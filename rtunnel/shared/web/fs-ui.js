@@ -1943,8 +1943,9 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
             var te = this._entryByPath.get(this._rowItems[ti]);
             if (te && te.type === 'file') totalSize += te.size || 0;
         }
+        // 只累加“选中根”：选中目录会连带勾选子树，再加一遍子项就重复了
         var selCount = this.sel.size, selSize = 0, sizePending = false, sizeUnknown = false;
-        this.sel.forEach(function (p) {
+        this.selectedRoots().forEach(function (p) {
             var en = self._entryByPath.get(p) || self.findEntry(p);
             if (!en) { sizeUnknown = true; return; }
             if (en.type === 'file') selSize += en.size || 0;
@@ -2241,6 +2242,23 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
             .then(function (r) {
                 self.dirPending.delete(path);
                 self.dirSizes.set(path, { bytes: r.bytes || 0, truncated: !!r.truncated });
+                // 服务端顺带给了子树里每个目录的合计：一起缓存，选中子目录时直接显示
+                if (r && r.subdirs) {
+                    for (var k in r.subdirs) {
+                        if (!Object.prototype.hasOwnProperty.call(r.subdirs, k)) continue;
+                        self.dirSizes.set(k, { bytes: Number(r.subdirs[k]) || 0, truncated: !!r.truncated });
+                    }
+                }
+                else {
+                    // 设备端 WS 只回单个目录：把同批勾选的子目录也补算上
+                    self.sel.forEach(function (p) {
+                        if (p === path) return;
+                        var en = self.entryOf(p);
+                        if (!en || en.type !== 'dir') return;
+                        if (self.dirSizes.has(p) || self.dirPending.has(p)) return;
+                        self.fetchDirSize(p);
+                    });
+                }
                 self.render();
             })
             .catch(function (e) {

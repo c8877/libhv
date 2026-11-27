@@ -181,6 +181,8 @@ export function createRepoBackend(opts = {}) {
       return Api.get('/api/v1/files?action=size&dir=' + enc(relOf(path || '/'))).then((r) => ({
         bytes: Number(r && r.bytes) || 0,
         truncated: !!(r && r.truncated),
+        // 一次遍历带回子目录各自合计，省得逐层再请求
+        subdirs: (r && r.subdirs) || null,
       }))
     },
 
