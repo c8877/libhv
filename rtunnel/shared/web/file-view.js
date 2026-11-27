@@ -342,9 +342,67 @@
         return ctrl;
     }
 
+    // ---------------------------------------------------------------- Text
+
+    // 只读文本：最多读 1 MiB，超出部分提示用 TAIL / HEX 看
+    function openText(opts) {
+        opts = opts || {};
+        var size = Number(opts.size) || 0;
+        var MAX = 1024 * 1024;
+        var ctrl = shell(opts.name || '文本查看', fmtSize(size));
+        ctrl.close = function () { teardown(ctrl, opts.onClose); };
+
+        var wrapLabel = document.createElement('label');
+        var wrap = document.createElement('input');
+        wrap.type = 'checkbox';
+        wrap.checked = true;
+        wrapLabel.appendChild(wrap);
+        wrapLabel.appendChild(document.createTextNode('自动换行'));
+        var refresh = h('button', '', '刷新');
+        var info = h('span', 'muted', '');
+        ctrl.bar.appendChild(wrapLabel);
+        ctrl.bar.appendChild(refresh);
+        ctrl.bar.appendChild(h('span', 'sp'));
+        ctrl.bar.appendChild(info);
+
+        var pre = document.createElement('pre');
+        pre.className = 'txt';
+        ctrl.body.appendChild(pre);
+
+        function applyWrap() {
+            pre.style.whiteSpace = wrap.checked ? 'pre-wrap' : 'pre';
+            pre.style.wordBreak = wrap.checked ? 'break-word' : 'normal';
+        }
+        wrap.addEventListener('change', applyWrap);
+        applyWrap();
+
+        function load() {
+            var len = Math.min(size, MAX);
+            info.textContent = '读取中…';
+            return Promise.resolve(opts.read(0, len)).then(function (bytes) {
+                if (ctrl.closed) return;
+                if (pre.parentNode !== ctrl.body) {
+                    while (ctrl.body.firstChild) ctrl.body.removeChild(ctrl.body.firstChild);
+                    ctrl.body.appendChild(pre);
+                }
+                var arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+                pre.textContent = new TextDecoder('utf-8', { fatal: false }).decode(arr);
+                info.textContent = fmtSize(len) + (size > len ? '（仅前 1 MiB，更多用 TAIL / HEX）' : '');
+                ctrl.body.scrollTop = 0;
+            }).catch(function (e) {
+                if (ctrl.closed) return;
+                message(ctrl, '读取失败：' + (e.message || e), true);
+            });
+        }
+        refresh.addEventListener('click', load);
+        load();
+        return ctrl;
+    }
+
     global.RtunnelFileView = {
         openHex: openHex,
         openTail: openTail,
+        openText: openText,
         isOpen: function () { return !!active; },
         close: function () { if (active) active.close(); }
     };

@@ -294,6 +294,10 @@ tr.editing td{background:var(--sel)}
 .rowmenu .mi svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .rowmenu button.danger .mi{color:#ef4444}
 .rowmenu .sep{height:1px;background:var(--line);margin:5px 4px}
+.rowmenu button .arw{margin-left:auto;padding-left:12px;color:var(--muted);font-size:14px;line-height:1}
+.rowmenu button.subon{background:var(--hover)}
+.rowmenu .sub{position:fixed;z-index:2147483201;min-width:118px;background:var(--panel);border:1px solid var(--line);
+  border-radius:9px;box-shadow:0 10px 30px var(--shadow);padding:4px;display:flex;flex-direction:column}
 .empty{padding:44px 16px;text-align:center;color:var(--muted)}
 .empty .et{font-size:14px;color:var(--fg);margin-bottom:6px}
 .empty .eh{font-size:12px;margin-bottom:14px}
@@ -1285,7 +1289,10 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
 
     Manager.prototype.statEntry = function (path) {
         if (this.backend) {
-            return this.backend.stat(path).then(function (e) { return { entry: e }; });
+            // 后端可能已经返回 {entry}，别再包一层，否则 size 取不到
+            return this.backend.stat(path).then(function (r) {
+                return r && r.entry ? r : { entry: r };
+            });
         }
         return this.request({ op: 'stat', id: this.id(), path: path }, 'stat');
     };
@@ -1999,7 +2006,20 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
         }
         var isDir = type === 'dir';
         var canWrite = !this.readonly && this.rw;
-        items.push({ op: 'open', label: '打开', icon: isDir ? ICONS.folder : ICONS.file });
+        if (isDir) {
+            items.push({ op: 'open', label: '打开', icon: ICONS.folder });
+        } else {
+            // 文件：默认打开动作收进二级菜单，避免一级菜单堆四个查看项
+            items.push({
+                label: '打开', icon: ICONS.file,
+                submenu: [
+                    { op: 'edit', label: '编辑', icon: ICONS.pencil },
+                    { op: 'hex', label: 'HEX', icon: ICONS.file },
+                    { op: 'txt', label: 'TXT', icon: ICONS.file },
+                    { op: 'tail', label: 'TAIL', icon: ICONS.file },
+                ],
+            });
+        }
         if (isDir) {
             if (canWrite && this.caps.mkdir) items.push({ op: 'mkdir', label: '新建文件夹', icon: ICONS.mkdir });
             if (canWrite && this.caps.touch) items.push({ op: 'touch', label: '新建文件', icon: ICONS.touch });
@@ -2009,10 +2029,6 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
                 items.push({ op: 'expandAll', label: '全部展开', icon: ICONS.expandAll });
                 items.push({ op: 'collapseAll', label: '全部折叠', icon: ICONS.collapseAll });
             }
-        } else {
-            items.push({ op: 'edit', label: '编辑（文本）', icon: ICONS.pencil });
-            items.push({ op: 'hex', label: '查看 Hex', icon: ICONS.file });
-            items.push({ op: 'tail', label: '查看尾部', icon: ICONS.file });
         }
         items.push({ sep: true });
         items.push({ op: 'dl', label: isDir ? '打包下载' : '下载', icon: ICONS.pack });
@@ -2038,6 +2054,7 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
         else if (op === 'collapseAll') this.collapseSubtree(path);
         else if (op === 'edit') this.openEditor(path);
         else if (op === 'hex') this.openHexView(name, path);
+        else if (op === 'txt') this.openTextView(name, path);
         else if (op === 'tail') this.openTailView(name, path);
         else if (op === 'info') this.showInfo(path);
         else if (op === 'dl') {
@@ -2052,14 +2069,64 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
 
     Manager.prototype.closeRowMenu = function () {
         if (!this.q.rowmenu) return;
+        this.closeSubMenu();
         this.q.rowmenu.hidden = true;
         this.q.rowmenu.dataset.path = '';
         this.q.rowmenu.dataset.type = '';
     };
 
     // 菜单渲染（行菜单与空白处菜单共用同一套样式与定位）
+    Manager.prototype.closeSubMenu = function () {
+        var menu = this.q && this.q.rowmenu;
+        if (!menu) return;
+        var old = menu.querySelector('.sub');
+        if (old && old.parentNode) old.parentNode.removeChild(old);
+        var on = menu.querySelector('button.subon');
+        if (on) on.classList.remove('subon');
+    };
+
+    // 二级菜单：贴着一级项右侧展开，右侧放不下就翻到左边
+    Manager.prototype.openSubMenu = function (btn, items) {
+        var menu = this.q.rowmenu;
+        this.closeSubMenu();
+        if (!items || !items.length) return;
+        var sub = document.createElement('div');
+        sub.className = 'sub';
+        for (var i = 0; i < items.length; i++) {
+            if (items[i].sep) {
+                var sp = document.createElement('div');
+                sp.className = 'sep';
+                sub.appendChild(sp);
+                continue;
+            }
+            var b = document.createElement('button');
+            b.setAttribute('data-op', items[i].op);
+            if (items[i].danger) b.className = 'danger';
+            var ic = document.createElement('span');
+            ic.className = 'mi';
+            if (items[i].icon) ic.innerHTML = items[i].icon;
+            var tx = document.createElement('span');
+            tx.textContent = items[i].label;
+            b.appendChild(ic);
+            b.appendChild(tx);
+            sub.appendChild(b);
+        }
+        menu.appendChild(sub);
+        btn.classList.add('subon');
+        sub.style.left = '0px';
+        sub.style.top = '0px';
+        var rb = btn.getBoundingClientRect();
+        var sw = sub.offsetWidth, sh = sub.offsetHeight;
+        var left = rb.right + 4;
+        if (left + sw > global.innerWidth - 8) left = rb.left - sw - 4;
+        var top = Math.min(Math.max(8, rb.top - 4), global.innerHeight - sh - 8);
+        sub.style.left = left + 'px';
+        sub.style.top = top + 'px';
+    };
+
     Manager.prototype.showActionMenu = function (anchor, path, type, acts) {
         if (!acts || !acts.length) return;
+        var self = this;
         var menu = this.q.rowmenu;
         while (menu.firstChild) menu.removeChild(menu.firstChild);
         var pendingSep = false, shown = 0;
@@ -2072,7 +2139,6 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
                 pendingSep = false;
             }
             var b = document.createElement('button');
-            b.setAttribute('data-op', acts[i].op);
             if (acts[i].danger) b.className = 'danger';
             var ic = document.createElement('span');
             ic.className = 'mi';
@@ -2081,6 +2147,26 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
             tx.textContent = acts[i].label;
             b.appendChild(ic);
             b.appendChild(tx);
+            if (acts[i].submenu) {
+                b.classList.add('has-sub');
+                var arw = document.createElement('span');
+                arw.className = 'arw';
+                arw.textContent = '›';
+                b.appendChild(arw);
+                (function (btn, subs) {
+                    btn.addEventListener('mouseenter', function () { self.openSubMenu(btn, subs); });
+                    btn.addEventListener('click', function (e) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        // 悬停已经展开时点击不该收起，直接重新定位保持展开
+                        self.openSubMenu(btn, subs);
+                    });
+                })(b, acts[i].submenu);
+            }
+            else {
+                b.setAttribute('data-op', acts[i].op);
+                b.addEventListener('mouseenter', function () { self.closeSubMenu(); });
+            }
             menu.appendChild(b);
             shown++;
         }
@@ -2913,6 +2999,19 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
             return self.statPath(path).then(function (st) {
                 lib.openHex({
                     name: name + ' · Hex',
+                    size: st.entry.size,
+                    read: function (off, len) { return self.readRange(path, off, len); }
+                });
+            });
+        }).catch(function (e) { self.toast(e.message || '查看失败', true); });
+    };
+
+    Manager.prototype.openTextView = function (name, path) {
+        var self = this;
+        this.ensureViewLib().then(function (lib) {
+            return self.statPath(path).then(function (st) {
+                lib.openText({
+                    name: name + ' · TXT',
                     size: st.entry.size,
                     read: function (off, len) { return self.readRange(path, off, len); }
                 });
