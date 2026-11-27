@@ -68,7 +68,7 @@ function tarHeader(name, size, mtime) {
 }
 
 // 打包在浏览器里完成：逐个取文件拼 tar，再视情况 gzip；目录结构保留在 tar 内
-async function buildArchive(rows, onProgress) {
+async function buildArchive(rows, onProgress, baseNameOverride) {
   const parts = []
   let done = 0
   const total = rows.reduce((n, r) => n + r.size, 0)
@@ -95,7 +95,7 @@ async function buildArchive(rows, onProgress) {
       ext = '.tar'
     }
   }
-  const base = rows.length === 1 ? baseOf(rows[0].path) : ('repo-' + rows.length)
+  const base = baseNameOverride || (rows.length === 1 ? baseOf(rows[0].path) : ('repo-' + rows.length))
   return { blob: out, name: base.replace(/\.[^.]+$/, '') + '-' + stamp() + ext }
 }
 
@@ -298,10 +298,16 @@ export function createRepoBackend(opts = {}) {
     },
 
     archive(paths, onProgress) {
-      return Promise.all(paths.map((p) => this.stat(p).then((r) => {
-        if (r.entry.type === 'dir') throw new Error('目录暂不支持打包')
-        return { path: p, name: baseOf(p), size: r.entry.size, mtime: r.entry.mtime }
-      }))).then((rows) => buildArchive(rows, onProgress))
+      // 目录按层递归展开成文件列表，tar 里保留相对路径
+      const collect = (p) => this.stat(p).then((r) => {
+        const e = r.entry
+        if (e.type !== 'dir') return [{ path: p, name: baseOf(p), size: e.size, mtime: e.mtime }]
+        return this.list(p).then((r2) => Promise.all(r2.entries.map((c) =>
+          collect((p === '/' ? '' : p) + '/' + c.name)))).then((groups) => [].concat(...groups))
+      })
+      const base = paths.length === 1 ? baseOf(paths[0]) : ('repo-' + paths.length)
+      return Promise.all(paths.map(collect))
+        .then((groups) => buildArchive([].concat(...groups), onProgress, base))
     },
 
     close() {},

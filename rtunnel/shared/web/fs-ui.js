@@ -176,7 +176,6 @@ header .grow{flex:1;min-width:0}
 .x{border:0;background:transparent;color:var(--muted);font-size:22px;line-height:1;cursor:pointer;padding:2px 8px;border-radius:8px}
 .x:hover{background:var(--hover);color:var(--fg)}
 .bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
-.bar.tools{background:var(--bg)}
 button{border:1px solid var(--line);background:var(--btn);color:var(--fg);border-radius:8px;padding:5px 10px;font-size:13px;cursor:pointer;white-space:nowrap}
 button:hover:not(:disabled){background:var(--hover)}
 button:disabled{opacity:.45;cursor:not-allowed}
@@ -190,9 +189,9 @@ button.danger{color:#ef4444;border-color:rgba(239,68,68,.4)}
 .crumb .seg.cur{color:var(--fg);font-weight:600;cursor:default}
 .crumb .seg.cur:hover{background:transparent;text-decoration:none}
 .crumb .sep{color:var(--muted);font-size:11px;padding:0 1px}
-.search{border:1px solid var(--line);background:var(--input);color:var(--fg);border-radius:8px;padding:5px 9px;font-size:13px;width:170px}
+.search{border:1px solid var(--line);background:var(--input);color:var(--fg);border-radius:8px;padding:5px 9px;font-size:13px;flex:0 1 170px;min-width:96px;width:170px}
 label.chk{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:12px;white-space:nowrap}
-.meta{margin-left:auto;color:var(--muted);font-size:12px;white-space:nowrap}
+.meta{color:var(--muted);font-size:12px;white-space:nowrap}
 .note{display:block;min-width:0;max-width:100%;padding-left:10px;margin-left:2px;border-left:1px solid var(--line);
   line-height:20px;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .note.warn{color:#c98a12}
@@ -338,7 +337,7 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
   .path{min-width:100px}
   .search{width:110px;flex:0 1 150px;min-width:90px}
   .meta{display:none}
-  .tools .spacer{display:none}
+  .bar .spacer{display:none}
   .overlay.inline #fullscreen{display:none}
   th:nth-child(3),td:nth-child(3),th:nth-child(4),td:nth-child(4){display:none}
   .name .nm{max-width:150px}
@@ -403,20 +402,11 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
       <button class="ibtn" id="viewToggle" title="切换为列表视图" aria-label="切换视图">${ICONS.list}</button>
       <button class="ibtn" id="expandAll" title="全部展开" aria-label="全部展开" hidden>${ICONS.expandAll}</button>
       <button class="ibtn" id="collapseAll" title="全部折叠" aria-label="全部折叠" hidden>${ICONS.collapseAll}</button>
-    </div>
-    <div class="bar tools">
-      <button class="ibtn" id="mkdir" title="新建文件夹" aria-label="新建文件夹">${ICONS.mkdir}</button>
-      <button class="ibtn" id="touch" title="新建文件" aria-label="新建文件">${ICONS.touch}</button>
-      <button class="ibtn primary" id="upload" title="上传到当前目录" aria-label="上传">${ICONS.upload}</button>
-      <button class="ibtn" id="pack" title="打包下载" aria-label="打包下载" hidden>${ICONS.pack}</button>
-      <button class="ibtn danger" id="del" title="删除选中" aria-label="删除选中">${ICONS.del}</button>
-      <span class="note" id="note" hidden></span>
       <span class="spacer"></span>
       <input class="search" id="search" placeholder="搜索当前目录">
       <button class="ibtn" id="hiddenBtn" title="显示隐藏文件" aria-label="显示隐藏文件">${ICONS.eye}</button>
       <button class="ibtn" id="fullscreen" title="全屏" aria-label="全屏" hidden>${ICONS.fullscreen}</button>
       <input type="checkbox" id="hidden" hidden>
-      <span class="meta" id="meta"></span>
     </div>
     <div class="tablewrap">
       <table>
@@ -433,6 +423,8 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
     </div>
     <footer>
       <div class="summary" id="summary">—</div>
+      <span class="note" id="note" hidden></span>
+      <span class="meta" id="meta"></span>
       <div class="dest" id="dest"></div>
       <div class="up" id="upbox">
         <span class="nm" id="upname"></span>
@@ -717,7 +709,7 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
         if (this.opts.searchPlaceholder) this.sh.getElementById('search').placeholder = this.opts.searchPlaceholder;
         var q = this.q = {};
         var ids = ['close', 'title', 'rootLine', 'crumb', 'path', 'editPath', 'refresh', 'hidden', 'rowmenu',
-            'mkdir', 'touch', 'upload', 'pack', 'del', 'note', 'search', 'meta', 'all', 'rows', 'empty', 'summary', 'dest', 'viewToggle',
+            'note', 'search', 'meta', 'all', 'rows', 'empty', 'summary', 'dest', 'viewToggle',
             'expandAll', 'collapseAll', 'fullscreen', 'hiddenBtn',
             'upbox', 'upname', 'upbar', 'uppct', 'upcancel', 'editor', 'edTitle', 'edHost', 'edTree',
             'edClose', 'edCancel', 'edSave', 'preview', 'pvTitle', 'pvBody', 'pvClose',
@@ -735,7 +727,7 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
         this.setNote(this.opts.note || '', this.opts.noteWarn);
     };
 
-    // 工具栏上的补充说明（根目录、容量、只读等）；空串时整段隐藏
+    // 底栏上的补充说明（根目录、容量、只读等）；空串时整段隐藏
     Manager.prototype.setNote = function (text, warn) {
         if (!this.q || !this.q.note) return;
         var s = String(text || '');
@@ -770,16 +762,17 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
             self.syncHiddenBtn();
             self.load(self.cwd);
         });
-        on('mkdir', 'click', function () { self.mkdir(); });
-        on('touch', 'click', function () { self.touch(); });
-        on('upload', 'click', function () { self.q.file.click(); });
-        on('file', 'change', function () { self.uploadFiles(self.q.file.files, self.targetDir()); self.q.file.value = ''; });
+        // 上传/新建都在目录节点的菜单里；选文件时记下目标目录，避免选中态变化后落错地方
+        on('file', 'change', function () {
+            var dest = self._uploadDir || self.targetDir();
+            self._uploadDir = null;
+            self.uploadFiles(self.q.file.files, dest);
+            self.q.file.value = '';
+        });
         on('viewToggle', 'click', function () { self.setView(self.isTree() ? 'list' : 'tree'); });
         on('expandAll', 'click', function () { self.expandAll(); });
         on('collapseAll', 'click', function () { self.collapseAll(); });
         on('fullscreen', 'click', function () { self.toggleFullscreen(); });
-        on('pack', 'click', function () { self.archiveSelected(); });
-        on('del', 'click', function () { self.removeSelected(); });
         on('all', 'change', function () { self.selectAll(self.q.all.checked); });
         on('search', 'input', function () { self.setFilter(self.q.search.value); });
         on('upcancel', 'click', function () { self.uploadCancel = true; });
@@ -821,16 +814,12 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
                 return;
             }
             if (e.target.closest('button')) return;
-            if (tr.dataset.type !== 'dir') return;
-            if (self.isTree()) {
-                self.toggleExpand(tr.dataset.path);
-            } else if (e.target.closest('.nm')) {
-                self._navAt = Date.now();
-                self.openEntry(tr.dataset.path, 'dir');
-            }
+            // 单击只做选中，进目录/看详情走双击；展开仍用行首箭头
+            self.clickSelect(tr, tr.dataset.path);
         });
         this.q.rows.addEventListener('dblclick', function (e) {
             if (e.target.closest('button')) return;
+            self.cancelSelRender();
             var tr = e.target.closest('tr');
             if (!tr || tr.dataset.path === undefined) return;
             if (tr.dataset.type === 'dir') {
@@ -846,7 +835,17 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
             if (!tr || tr.dataset.path === undefined) return;
             e.preventDefault();
             e.stopPropagation();
-            self.showRowMenu({ x: e.clientX, y: e.clientY }, tr.dataset.path, tr.dataset.type, true);
+            self.showRowMenu({ x: e.clientX, y: e.clientY }, tr.dataset.path, tr.dataset.type);
+        });
+        // 表格空白处右键 = 对当前目录新建/上传（否则功能都收进节点菜单后，空目录没法建东西）
+        var wrap = this.q.rows.closest('.tablewrap');
+        if (wrap) wrap.addEventListener('contextmenu', function (e) {
+            if (e.target.closest('tr')) return;
+            var acts = self.blankMenuActions();
+            if (!acts.length) return;
+            e.preventDefault();
+            e.stopPropagation();
+            self.showActionMenu({ x: e.clientX, y: e.clientY }, self.cwd, 'dir', acts);
         });
         // 触屏长按 500ms 走同一套菜单；移动超过 10px 视为滚动
         this.q.rows.addEventListener('touchstart', function (e) {
@@ -857,7 +856,7 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
             var timer = setTimeout(function () {
                 if (moved) return;
                 self._lpAt = Date.now();
-                self.showRowMenu({ x: sx, y: sy }, tr.dataset.path, tr.dataset.type, true);
+                self.showRowMenu({ x: sx, y: sy }, tr.dataset.path, tr.dataset.type);
                 if (navigator.vibrate) { try { navigator.vibrate(10); } catch (err) {} }
             }, 500);
             function move(ev) {
@@ -877,6 +876,33 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
             tr.addEventListener('touchend', end);
             tr.addEventListener('touchcancel', end);
         }, { passive: true });
+        // 触屏没有右键：空白处长按等同右键，空目录里也能新建/上传
+        (function () {
+            var wrap = self.q.rows.closest('.tablewrap');
+            if (!wrap) return;
+            var sx = 0, sy = 0, timer = null;
+            var cancel = function () { if (timer) { clearTimeout(timer); timer = null; } };
+            wrap.addEventListener('touchstart', function (e) {
+                if (e.target.closest('tr') || e.touches.length !== 1) return;
+                var acts = self.blankMenuActions();
+                if (!acts.length) return;
+                var t = e.touches[0];
+                sx = t.clientX; sy = t.clientY;
+                timer = setTimeout(function () {
+                    timer = null;
+                    self._lpAt = Date.now();
+                    self.showActionMenu({ x: sx, y: sy }, self.cwd, 'dir', acts);
+                    if (navigator.vibrate) { try { navigator.vibrate(10); } catch (err) {} }
+                }, 500);
+            }, { passive: true });
+            wrap.addEventListener('touchmove', function (e) {
+                var t = e.touches[0];
+                if (!t) return cancel();
+                if (Math.abs(t.clientX - sx) > 10 || Math.abs(t.clientY - sy) > 10) cancel();
+            }, { passive: true });
+            wrap.addEventListener('touchend', cancel);
+            wrap.addEventListener('touchcancel', cancel);
+        })();
         this.q.rows.addEventListener('click', function (e) {
             var caret = e.target.closest('button[data-act=expand]');
             if (!caret) return;
@@ -891,7 +917,7 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
             var tr = mb.closest('tr');
             if (!tr) return;
             // 树形行只有 ⋯，直接给完整菜单
-            self.showRowMenu(mb, tr.dataset.path, tr.dataset.type, self.isTree());
+            self.showRowMenu(mb, tr.dataset.path, tr.dataset.type);
         });
         this.q.rows.addEventListener('click', function (e) {
             var b = e.target.closest('button[data-op]');
@@ -1165,10 +1191,6 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
             this.q.rootLine.textContent = '根目录: ' + (w.root || '/') + ' · 可用 ' + fmtSize(w.free_kb * 1024) +
                 ' / ' + fmtSize(w.total_kb * 1024) + (ro ? ' · 只读' : '');
         }
-        this.q.mkdir.disabled = ro;
-        this.q.touch.disabled = ro;
-        this.q.upload.disabled = ro;
-        this.q.del.disabled = ro;
         this.space = { root: w.root || '/', free_kb: w.free_kb, total_kb: w.total_kb };
         if (this.onSpace) this.onSpace(this.space);
     };
@@ -1179,20 +1201,14 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
         var self = this;
         for (var k in caps) if (Object.prototype.hasOwnProperty.call(caps, k)) this.caps[k] = caps[k];
         var c = this.caps, q = this.q;
-        q.mkdir.hidden = !c.mkdir;
-        q.touch.hidden = !c.touch;
         if (c.flat) {
-            // 仓库只有一层：固定列表视图，去掉路径栏，刷新并到工具栏
+            // 只有一层目录：没有“路径”可看，收起路径控件，保留刷新/搜索/全屏
             this.viewMode = 'list';
             q.viewToggle.hidden = true;
-            var bar1 = q.crumb.parentNode;
-            var tools = q.mkdir.parentNode;
-            if (q.refresh.parentNode !== tools) tools.insertBefore(q.refresh, q.mkdir);
-            if (q.editPath.parentNode === bar1) bar1.hidden = true;
+            q.crumb.hidden = true;
+            q.editPath.hidden = true;
+            q.path.hidden = true;
         }
-        q.pack.hidden = !c.pack;
-        q.upload.hidden = !c.upload;
-        q.del.hidden = !c.del;
         q.hiddenBtn.hidden = c.hidden === false;
         if (this.backend && !c.tree) {
             // 后端只有一层：不提供视图切换
@@ -1801,30 +1817,11 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
 
         var td4 = document.createElement('td');
         td4.className = 'ops';
-        if (tree || flat) {
-            var mb = document.createElement('button');
-            mb.setAttribute('data-menu', '1');
-            mb.textContent = '⋯';
-            mb.title = '更多操作';
-            td4.appendChild(mb);
-        } else {
-            var acts = this.rowActions(e.type, e.name);
-            var slots = Math.min(this._opSlots, acts.length);
-            for (var ai = 0; ai < slots; ai++) {
-                var ab = document.createElement('button');
-                ab.setAttribute('data-op', acts[ai].op);
-                ab.textContent = acts[ai].label;
-                if (acts[ai].danger) ab.className = 'danger';
-                td4.appendChild(ab);
-            }
-            if (slots < acts.length) {
-                var mb2 = document.createElement('button');
-                mb2.setAttribute('data-menu', '1');
-                mb2.textContent = '⋯';
-                mb2.title = '更多操作';
-                td4.appendChild(mb2);
-            }
-        }
+        var mb = document.createElement('button');
+        mb.setAttribute('data-menu', '1');
+        mb.textContent = '⋯';
+        mb.title = '更多操作';
+        td4.appendChild(mb);
         tr.appendChild(td4);
         return tr;
     };
@@ -1846,16 +1843,6 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
             var arw = th.querySelector('.arw');
             if (arw) arw.textContent = RtunnelTable.arrow(sortState, th.getAttribute('data-sort'));
         });
-        // 操作列可用宽度 → 最多平铺几个按钮，剩下的进 ⋯
-        var wrapW = rows.parentElement ? rows.parentElement.clientWidth : 0;
-        var avail = wrapW >= 560 ? wrapW - 480 : 0;
-        var cum = [0, 44, 90, 138, 186, 238, 290];
-        this._opSlots = 0;
-        if (!tree) {
-            for (var ci = 0; ci < cum.length; ci++) if (avail >= cum[ci]) this._opSlots = ci;
-            // 窄屏隐藏了大小/时间列，仍有空间放一个主操作
-            if (wrapW > 0 && wrapW < 560) this._opSlots = 1;
-        }
         var count = 0;
         // 有后代被选中、但自身未选中的目录 → 半选状态
         this._partial = this.partialDirs();
@@ -1916,23 +1903,19 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
         }
         this.q.all.checked = allOn;
         this.q.all.indeterminate = anyOn && !allOn;
-        this.q.del.disabled = this.readonly || !this.rw || !this.caps.del || !selCount;
-        this.q.pack.disabled = !selCount;
-        // 条目总数在底部 footer 已有，工具条只在筛选/搜索时补充计数
+        // 条目总数在底部 footer 已有，只在筛选/搜索时补充计数
         this.q.meta.textContent = this._searchHits
             ? '搜索 ' + count + ' 项'
             : (this.filter ? '筛选 ' + count + ' / ' + this.entries.length : '');
         var dest = (!this.readonly && this.rw && !this.caps.flat) ? this.targetDir() : '';
         this.q.dest.textContent = dest ? '上传到 ' + dest : '';
-        this.q.upload.title = '上传到 ' + (dest || this.cwd);
-        this.q.upload.setAttribute('aria-label', this.q.upload.title);
         if (keepInfo) {
             var ke = this._entryByPath.get(keepInfo);
             if (ke) this.showInfo(keepInfo);
         }
     };
 
-    // 右键 / ⋯ 的完整菜单（顺序按使用频率，与行内按钮不同）
+    // 右键 / ⋯ 的完整菜单（顺序按使用频率）
     Manager.prototype.rowMenuActions = function (type, name) {
         var items = [];
         if (this.menuExtras) {
@@ -1943,9 +1926,12 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
             }
         }
         items.push({ op: 'open', label: '打开' });
-        if (type === 'dir' && this.isTree()) {
-            items.push({ op: 'expandAll', label: '全部展开' });
-            items.push({ op: 'collapseAll', label: '全部折叠' });
+        if (type === 'dir') {
+            // 新建/上传只作用在这个节点指向的目录，不再依赖“当前选中项”
+            var canWrite = !this.readonly && this.rw;
+            if (canWrite && this.caps.mkdir) items.push({ op: 'mkdir', label: '新建文件夹' });
+            if (canWrite && this.caps.touch) items.push({ op: 'touch', label: '新建文件' });
+            if (canWrite && this.caps.upload) items.push({ op: 'upload', label: '上传到这里' });
         }
         if (type === 'file') {
             items.push({ op: 'edit', label: '编辑（文本）' });
@@ -1966,23 +1952,16 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
         return items;
     };
 
-    Manager.prototype.rowActions = function (type, name) {
-        var items = [{ op: 'dl', label: '下载' }];
-        var w = !this.readonly && this.rw;
-        if (w && type === 'file' && isImage(name)) items.push({ op: 'pv', label: '预览' });
-        if (w) {
-            if (this.caps.rename) items.push({ op: 'rename', label: '重命名' });
-            if (this.caps.move) items.push({ op: 'move', label: '移动' });
-            if (this.caps.del) items.push({ op: 'del', label: '删除', danger: true });
-        }
-        if (this.caps.rowEdit && type === 'file') items.push({ op: 'edit', label: '编辑' });
-        return items;
-    };
-
     Manager.prototype.runAction = function (path, type, op) {
         var name = baseName(path);
         if (this.onMenuAction && this.onMenuAction(op, name, type, path)) return;
         if (op === 'open') this.openEntry(path, type);
+        else if (op === 'mkdir') this.createEntry('mkdir', '新建文件夹名称：', 'newdir', path);
+        else if (op === 'touch') this.createEntry('touch', '新建文件名称：', 'new.txt', path);
+        else if (op === 'upload') this.pickUpload(path);
+        else if (op === 'refresh') this.load(this.cwd);
+        else if (op === 'packSel') this.archiveSelected();
+        else if (op === 'delSel') this.removeSelected();
         else if (op === 'expandAll') this.expandSubtree(path);
         else if (op === 'collapseAll') this.collapseSubtree(path);
         else if (op === 'edit') this.openEditor(path);
@@ -2006,15 +1985,9 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
         this.q.rowmenu.dataset.type = '';
     };
 
-    Manager.prototype.showRowMenu = function (anchor, path, type, full) {
-        var name = baseName(path);
-        var acts;
-        if (full) acts = this.rowMenuActions(type, name);
-        else {
-            var all = this.rowActions(type, name);
-            acts = all.slice(Math.min(this._opSlots, all.length));
-        }
-        if (!acts.length) return;
+    // 菜单渲染（行菜单与空白处菜单共用同一套样式与定位）
+    Manager.prototype.showActionMenu = function (anchor, path, type, acts) {
+        if (!acts || !acts.length) return;
         var menu = this.q.rowmenu;
         while (menu.firstChild) menu.removeChild(menu.firstChild);
         var pendingSep = false, shown = 0;
@@ -2033,8 +2006,9 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
             menu.appendChild(b);
             shown++;
         }
-        menu.dataset.path = path;
-        menu.dataset.type = type;
+        if (!shown) return;
+        menu.dataset.path = path || '';
+        menu.dataset.type = type || '';
         this._menuAt = Date.now();
         menu.style.left = '0px';
         menu.style.top = '0px';
@@ -2053,6 +2027,34 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
         }
         menu.style.left = left + 'px';
         menu.style.top = top + 'px';
+    };
+
+    Manager.prototype.showRowMenu = function (anchor, path, type) {
+        // 行尾 ⋯ 与右键用同一套完整菜单：这一行能做的事都在这里
+        this.showActionMenu(anchor, path, type, this.rowMenuActions(type, baseName(path)));
+    };
+
+    // 空白处右键：只给“当前目录”的新建/上传，不提供删除当前目录
+    Manager.prototype.blankMenuActions = function () {
+        var items = [];
+        var hasSel = this.sel.size > 0;
+        // 工具条去掉后，批量动作只在有选中项时出现在空白菜单里
+        if (hasSel && this.backend && this.backend.archive && this.caps.pack) {
+            items.push({ op: 'packSel', label: '打包选中（' + this.sel.size + ' 项）' });
+        }
+        if (hasSel && !this.readonly && this.rw && this.caps.del) {
+            items.push({ op: 'delSel', label: '删除选中', danger: true });
+        }
+        if (items.length) items.push({ sep: true });
+        if (!this.readonly && this.rw) {
+            if (this.caps.mkdir) items.push({ op: 'mkdir', label: '新建文件夹' });
+            if (this.caps.touch) items.push({ op: 'touch', label: '新建文件' });
+            if (this.caps.upload) items.push({ op: 'upload', label: '上传到这里' });
+        }
+        if (!items.length) return items;
+        items.push({ sep: true });
+        items.push({ op: 'refresh', label: '刷新' });
+        return items;
     };
 
     Manager.prototype.sizeForSort = function (e, path) {
@@ -2136,7 +2138,8 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
         this.render();
     };
 
-    Manager.prototype.toggleSel = function (path, on) {
+    // 只改选中集合，不重绘：行点击要留给双击进入，重绘会把行换掉
+    Manager.prototype.applySel = function (path, on) {
         var e = this.entryOf(path);
         if (this.isTree() && e && e.type === 'dir') {
             // 树形视图勾选目录：递归选中/取消整棵子树
@@ -2151,7 +2154,29 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
                 this.unmarkAncestors(path);
             }
         }
+    };
+
+    Manager.prototype.toggleSel = function (path, on) {
+        this.applySel(path, on);
         this.render();
+    };
+
+    // 行点击：先就地改这一行，再延迟重绘（双击时取消，避免行被替换）
+    Manager.prototype.clickSelect = function (tr, path) {
+        var on = !this.sel.has(path);
+        this.applySel(path, on);
+        tr.classList.toggle('sel', on);
+        var cb = tr.querySelector('input[type=checkbox]');
+        if (cb) cb.checked = on;
+        var self = this;
+        if (this._selTimer) clearTimeout(this._selTimer);
+        this._selTimer = setTimeout(function () { self._selTimer = null; self.render(); }, 260);
+    };
+
+    Manager.prototype.cancelSelRender = function () {
+        if (!this._selTimer) return;
+        clearTimeout(this._selTimer);
+        this._selTimer = null;
     };
 
     // 勾选目录时按需递归统计，结果按绝对路径缓存
@@ -2165,12 +2190,13 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
             .then(function (r) {
                 self.dirPending.delete(path);
                 self.dirSizes.set(path, { bytes: r.bytes || 0, truncated: !!r.truncated });
-                self.render();
+                // 行点击的选中重绘已经排上队，别再插一次，否则双击会换掉行
+                if (!self._selTimer) self.render();
             })
             .catch(function (e) {
                 self.dirPending.delete(path);
                 self.toast('统计大小失败：' + (e.message || e), true);
-                self.render();
+                if (!self._selTimer) self.render();
             });
     };
 
@@ -2265,7 +2291,7 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
         this._infoPath = path;
     };
 
-    Manager.prototype.createEntry = function (op, label, defName) {
+    Manager.prototype.createEntry = function (op, label, defName, dirPath) {
         var self = this;
         var name = global.prompt(label, defName);
         if (!name) return;
@@ -2273,14 +2299,21 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
             this.toast('名称不能包含 /');
             return;
         }
-        // 选中目录时新建到该目录，否则建在当前目录
-        var dir = this.targetDir();
+        // 菜单里点的是哪个目录就建到哪；没有指定时退回“选中目录，否则当前目录”
+        var dir = dirPath || this.targetDir();
         var call = op === 'mkdir' ? this.mkPath(join(dir, name)) : this.touchPath(join(dir, name));
         call.then(function () {
             if (dir !== self.cwd) self.expanded.add(dir);
             self.load(self.cwd);
         })
             .catch(function (e) { self.toast(e.message, true); });
+    };
+
+    // 记下这次上传的落点，再打开文件选择框（回调里读它）
+    Manager.prototype.pickUpload = function (dir) {
+        if (this.readonly || !this.rw || !this.caps.upload) return;
+        this._uploadDir = dir || this.targetDir() || this.cwd;
+        this.q.file.click();
     };
 
     Manager.prototype.mkdir = function () {
@@ -2560,8 +2593,21 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
     // 目录打包成 tar.gz 边压边传；支持 File System Access API 时直接写入磁盘，否则回退 Blob。
     Manager.prototype.downloadArchive = function (path) {
         var self = this;
-        // 仓库后端暂不支持目录打包，逐文件下载或勾选文件打包
-        if (this.backend) { this.toast('目录暂不支持打包，请勾选文件后打包', true); return; }
+        // 仓库后端在浏览器里拼 tar（后端提供逐文件读取），走同一套递归打包
+        if (this.backend) {
+            if (!this.backend.archive) { this.toast('当前后端不支持打包下载', true); return; }
+            this.toast('正在打包 ' + (path === '/' ? '根目录' : baseName(path)) + ' …');
+            this.backend.archive([path], function (done, total) {
+                self.q.summary.textContent = '打包中 ' + fmtSize(done) + (total ? ' / ' + fmtSize(total) : '');
+            }).then(function (r) {
+                saveBlob(r.blob, r.name);
+                self.toast('已打包 ' + (path === '/' ? '根目录' : baseName(path)));
+                self.render();
+            }).catch(function (e) {
+                self.toast('打包下载失败：' + (e.message || e), true);
+            });
+            return;
+        }
         if (this._dlBusy) { this.toast('已有下载任务进行中', true); return; }
         var id = this.id();
         var base = path === '/' ? 'root' : path.split('/').pop();
