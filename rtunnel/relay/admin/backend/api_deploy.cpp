@@ -1068,7 +1068,7 @@ void AdminServer::deployRunJob(long long job_id) {
             auto dr = dRemote(conn,
                               "m=$(uname -m); "
                               "mac=$(cat /sys/class/net/*/address 2>/dev/null | "
-                              "grep -v '^00:00:00:00:00:00$' | head -1 | tr -d ':\n'); "
+                              "grep -Ev '^$|^00:00:00:00:00:00$' | head -1 | tr -d ':\n'); "
                               "echo DEVID=$m$mac",
                               20, job_id);
             std::string got;
