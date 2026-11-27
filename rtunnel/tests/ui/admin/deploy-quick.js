@@ -1,0 +1,87 @@
+// 运维 → 部署 → 一键安装：生成临时 atk + curl 命令（后端用 route 拦截）
+const h = require('../lib/harness')
+
+;(async () => {
+  const b = await h.launch()
+  const { ctx, page: p, errs } = await h.openPage(b, { viewport: { width: 1440, height: 1000 } })
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {})
+  await h.login(p)
+
+  let posted = null
+  const expires = Date.now() + 30 * 60000
+  await p.route(/\/api\/v1\/deploy\/install-token$/, (route) => {
+    posted = JSON.parse(route.request().postData() || '{}')
+    const q = '?server=' + encodeURIComponent(posted.server) +
+      (posted.allow ? '&allow=' + encodeURIComponent(posted.allow) : '')
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        token: 'atk-testtoken',
+        variant: posted.variant,
+        expires_at_ms: expires,
+        url: 'https://relay:9443/install/atk-testtoken' + q,
+        command: "curl -fsSLk 'https://relay:9443/install/atk-testtoken" + q + "' | sh",
+      }),
+    })
+  })
+
+  await p.goto(h.A + '/#/deploy')
+  await p.waitForSelector('.dep-form', { timeout: 20000 })
+  await p.waitForTimeout(500)
+
+  const tabs = await p.locator('.el-tabs__item').allInnerTexts()
+  h.check('有一键安装页签', tabs.some((t) => t.includes('一键安装')), tabs)
+
+  await p.locator('.el-tabs__item', { hasText: '一键安装' }).click()
+  await p.waitForTimeout(500)
+  const pane = p.locator('.el-tab-pane:visible')
+  h.check('页签内容可见', (await pane.innerText()).includes('只需要 Linux'))
+  h.check('没有生成前不显示命令', (await p.locator('pre.cmd').count()) === 0)
+
+  // 默认 relay 地址取当前管理台主机的 18443
+  const serverVal = await pane.locator('.el-form-item', { hasText: 'relay 地址' })
+    .locator('input').first().inputValue()
+  h.check('默认 relay 地址', /:18443$/.test(serverVal), serverVal)
+
+  // 选 lite + 10 分钟，生成
+  await pane.locator('.el-radio-button', { hasText: 'lite' }).click()
+  await pane.locator('.el-form-item', { hasText: '令牌有效期' }).locator('.el-select').click()
+  await p.locator('.el-select-dropdown__item:visible', { hasText: '10 分钟' }).click()
+  await p.waitForTimeout(300)
+  await pane.locator('button', { hasText: '生成命令' }).click()
+  await p.waitForTimeout(900)
+
+  h.check('请求带上变体与有效期',
+    posted && posted.variant === 'lite' && posted.ttl_minutes === 10, posted)
+  h.check('请求带上 relay 地址与端口',
+    posted && /:18443$/.test(posted.server) && posted.allow === '22', posted)
+
+  const cmd = await p.locator('pre.cmd').innerText()
+  h.check('命令是 curl | sh', /^curl -fsSLk .*\/install\/atk-testtoken.*\| sh$/.test(cmd.trim()), cmd)
+  h.check('命令里带 relay 地址', cmd.includes('server='), cmd)
+
+  const meta = await p.locator('.cmdmeta').innerText()
+  h.check('显示剩余有效期', /剩余|已过期/.test(meta), meta)
+  h.check('显示变体', meta.includes('lite'), meta)
+  h.check('显示到期时间', meta.includes('到期'), meta)
+
+  const alert = await p.locator('.el-alert__title').first().innerText()
+  h.check('提示令牌只能用一次', alert.includes('不能登录管理台'), alert)
+
+  // 复制按钮把命令写进剪贴板
+  await p.locator('button', { hasText: '复制命令' }).click()
+  await p.waitForTimeout(300)
+  const clip = await p.evaluate(() => navigator.clipboard.readText().catch(() => ''))
+  h.check('复制得到完整命令', clip === cmd.trim(), clip)
+
+  // 重新生成会再请求一次
+  posted = null
+  await p.locator('button', { hasText: '重新生成' }).click()
+  await p.waitForTimeout(700)
+  h.check('可以重新生成', posted !== null)
+
+  await h.shot(p, 'deploy-quick')
+  h.check('没有 JS 错误', errs.length === 0, errs)
+  h.finish()
+})()

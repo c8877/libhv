@@ -912,6 +912,37 @@ export const DOCS = [
     curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" "$RT/api/v1/deploy/jobs/12/cancel"`,
   },
 
+  {
+    group: 'ops', method: 'POST', path: '/api/v1/deploy/install-token', minRole: 'manager',
+    summary: '一键安装：签发临时 atk 并返回 curl 命令',
+    note: '令牌 `purpose=install`，只能取安装脚本与安装包，不能调管理 API；`ttl_minutes` 1~1440（默认 30）。' +
+      '命令里的设备 ID 由目标机「架构 + MAC」生成，同一条命令可在多台机器执行',
+    body: `{ "variant": "web", "server": "10.0.0.10:18443", "allow": "22", "ttl_minutes": 30 }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"variant":"web","server":"10.0.0.10:18443","allow":"22","ttl_minutes":30}' \\\n  "$RT/api/v1/deploy/install-token"`,
+    resp: `{ "token": "atk-...", "command": "curl -fsSLk 'https://relay:9443/install/atk-...' | sh", "url": "https://relay:9443/install/atk-...", "expires_at_ms": 1790000000000, "variant": "web" }`,
+  },
+  {
+    group: 'ops', method: 'GET', path: '/install/:token', minRole: 'public',
+    summary: '一键安装脚本（目标机直连，令牌在路径里）',
+    note: '不需要 Authorization；脚本只依赖 sh + curl + tar。`server` / `allow` 由生成的命令带在查询串里',
+    params: [
+      { name: 'token', in: 'path', desc: '临时安装 atk' },
+      { name: 'server', in: 'query', desc: '写进设备的 --server' },
+      { name: 'allow', in: 'query', desc: '允许转发的端口' },
+    ],
+    curl: `curl -fsSLk "$RT/install/atk-xxx?server=10.0.0.10:18443&allow=22"`,
+  },
+  {
+    group: 'ops', method: 'GET', path: '/install/:token/pkg', minRole: 'public',
+    summary: '下载 agent 安装包（目标机直连，令牌在路径里）',
+    note: '按 `arch` 在 `packages/agent/` 里找该变体的最新包；armv6l/armv7l/armv8l/arm 都会回落到 armv7l',
+    params: [
+      { name: 'token', in: 'path', desc: '临时安装 atk' },
+      { name: 'arch', in: 'query', desc: '目标机 uname -m' },
+    ],
+    curl: `curl -fsSLk "$RT/install/atk-xxx/pkg?arch=armv7l" -o agent.tar.gz`,
+  },
+
   // ---------------------------------------------------------------- 中继列表
   {
     group: 'ops', method: 'GET', path: '/api/v1/relay-dict', minRole: 'manager',

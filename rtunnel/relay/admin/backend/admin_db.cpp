@@ -389,7 +389,11 @@ bool AdminDb::migrate(std::string& err) {
         " last_used_ms INTEGER NOT NULL DEFAULT 0,"
         " last_used_ip TEXT NOT NULL DEFAULT '',"
         " revoked_ms INTEGER NOT NULL DEFAULT 0,"
-        " groups_explicit INTEGER NOT NULL DEFAULT 0);"
+        " groups_explicit INTEGER NOT NULL DEFAULT 0,"
+        // purpose='install' 是部署页发的一次性安装令牌：只能取安装脚本/安装包，
+        // 不能调管理 API（adminTokenAuth 会拒绝），到期自动失效。
+        " purpose TEXT NOT NULL DEFAULT '',"
+        " variant TEXT NOT NULL DEFAULT '');"
         "CREATE INDEX IF NOT EXISTS idx_admin_token_user ON admin_tokens(user_id);"
         // 用量流水：append-only，按事件落一行；day 是事件归属日（relay 本地时区）
         "CREATE TABLE IF NOT EXISTS usage_events("
@@ -673,6 +677,15 @@ bool AdminDb::migrate(std::string& err) {
     // 令牌绑定过权限组 = 显式；显式但组为空是「无权限」，不再回落到归属账号
     if (!hasColumn("admin_tokens", "groups_explicit")) {
         if (!exec("ALTER TABLE admin_tokens ADD COLUMN groups_explicit INTEGER NOT NULL DEFAULT 0", err))
+            return false;
+    }
+    // 部署页的一键安装令牌：老库补列，默认空串表示普通 Token，行为不变
+    if (!hasColumn("admin_tokens", "purpose")) {
+        if (!exec("ALTER TABLE admin_tokens ADD COLUMN purpose TEXT NOT NULL DEFAULT ''", err))
+            return false;
+    }
+    if (!hasColumn("admin_tokens", "variant")) {
+        if (!exec("ALTER TABLE admin_tokens ADD COLUMN variant TEXT NOT NULL DEFAULT ''", err))
             return false;
     }
     if (!hasColumn("client_tokens", "groups_explicit")) {

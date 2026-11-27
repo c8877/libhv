@@ -108,7 +108,7 @@
 - 证书签发/吊销在「证书」，权限在「权限组/授权对象」，费用在「费用」，OTA 在「Agent 升级」。
 - 找不到入口时先说“这个账号可能没有该资源权限”，再给出需要哪个权限键/找谁开。
 
-## deploy | 部署,安装,装,接入,上线,新主机,新机器,内网,install,install.sh,自举,安装包,agent,ota,升级,deploy,new host
+## deploy | 部署,安装,装,接入,上线,新主机,新机器,内网,install,install.sh,自举,安装包,agent,ota,升级,deploy,new host,一键安装,curl,临时令牌,临时atk
 把 rtunnel 部署到一台内网主机的正确路径：
 1. 前置条件：主机能访问 relay 的数据面端口（部署参数 --port，测试环境常用 18443）；CPU 架构在支持范围内（x86_64/aarch64/armv7l）；有一个可用的接入账号和 rtk- 令牌；主机有写权限的安装目录。
 2. 拿到 agent 部署包：仓库里 packages/agent/<版本>/<架构>/rtunnel-agent-web-<版本>-<架构>.tar.gz（带本地页）或 lite 包；也可以用 deploy/package_agent.sh 现场打包。包内有 bin/rtunnel-agent、install.sh、service/rtunnel-agent.service、manifest.json、SHA256SUMS。
@@ -128,6 +128,15 @@
 地址），relay 会用 nmap（`-Pn`，跳过 ping）扫出开着 SSH 的主机，没装 nmap 的精简镜像用内置
 TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登记」直接把地址和端口带进表单。只允许
 私有网段，公网段、/15 及更大的网段会被拒绝。
+
+没有 SSH 凭据、或者要在“一台陌生 Linux 上快速装一个”时用「部署 → 一键安装」：选 web/lite 变体、
+填 relay 地址（host:port）和端口白名单、选令牌有效期，页面生成一条
+`curl -fsSLk 'https://<relay>/install/atk-…?server=…&allow=…' | sh`。目标机只需要 sh + curl + tar
+和 root 权限，脚本自己识别架构与 MAC，设备 ID 就是「架构+MAC」（如 armv7laabbccddeeff），
+下载仓库里该架构最新的 agent 包，写 /opt/data/etc/rtunnel-agent.args 再执行包内 install.sh 并启动。
+生成的 atk 是 purpose=install 的临时令牌：只能取安装脚本和安装包，不能调管理 API，到期自动失效；
+同一个令牌可以在多台机器上执行（设备 ID 由各自 MAC 决定）。令牌会出现在「API Token」列表里，
+需要提前作废就在那里删。
 
 注意：部署和扫描都是**页面上的操作**，助手的工具集里没有部署写接口，所以助手只能告诉
 你怎么填、按什么顺序做、失败时先看哪一步的日志，不能替你在页面上点「开始部署」，更不能自己连 SSH。

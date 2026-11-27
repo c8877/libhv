@@ -89,37 +89,37 @@ const JOBS = [
     }))
 
   await p.goto(h.A + '/#/deploy')
-  await p.waitForSelector('.dep-form', { timeout: 20000 })
+  await p.waitForSelector('.el-tab-pane:visible .dep-form', { timeout: 20000 })
   await p.waitForTimeout(600)
 
   h.check('部署页可打开', await p.locator('.panel-head h2').first().innerText() === '部署')
   const tabs = await p.locator('.el-tabs__item').allInnerTexts()
   h.check('安装包来自文件仓库', (await p.locator('.panel').innerText()).includes('文件仓库'))
-  h.check('有三个页签', tabs.join('|').includes('部署') && tabs.join('|').includes('主机') &&
-    tabs.join('|').includes('记录'), tabs)
+  h.check('有四个页签', tabs.join('|').includes('部署') && tabs.join('|').includes('一键安装') &&
+    tabs.join('|').includes('主机') && tabs.join('|').includes('记录'), tabs)
 
   h.check('没选主机和包时不能提交',
     await p.locator('button', { hasText: '开始部署' }).isDisabled())
 
   // 组件默认 agent，显示设备 ID 与 relay 地址
   h.check('默认装 agent', (await p.locator('.el-radio-button.is-active').first().innerText()).includes('agent'))
-  h.check('agent 需要设备 ID', (await p.locator('.dep-form').innerText()).includes('设备 ID'))
+  h.check('agent 需要设备 ID', (await p.locator('.el-tab-pane:visible .dep-form').innerText()).includes('设备 ID'))
 
   // 选择主机后自动探测，并把探测结果展示出来
-  await p.locator('.dep-form .el-select').first().click()
+  await p.locator('.el-tab-pane:visible .dep-form .el-select').first().click()
   await p.locator('.el-select-dropdown__item').first().click()
   await p.waitForTimeout(800)
   const devidVal = await p.locator('.el-form-item', { hasText: '设备 ID' }).locator('input').first().inputValue()
   h.check('选中主机后自动填设备 ID', (devidVal || '').length > 0, devidVal)
   h.check('探测到目标架构', (await p.locator('.probe').innerText()).includes('x86_64'))
   h.check('探测到 systemd', (await p.locator('.probe').innerText()).includes('systemd'))
-  h.check('提交前有目标摘要', (await p.locator('.dep-actions .summary').innerText()).includes('→'))
+  h.check('提交前有目标摘要', (await p.locator('.el-tab-pane:visible .dep-actions .summary').innerText()).includes('→'))
 
   // 选到架构不符的包要提前提示，而不是等预检失败
-  await p.locator('.dep-form .el-select').nth(1).click()
+  await p.locator('.el-tab-pane:visible .dep-form .el-select').nth(1).click()
   await p.locator('.el-select-dropdown__item:visible', { hasText: 'aarch64' }).first().click()
   await p.waitForTimeout(400)
-  h.check('架构不符有提示', (await p.locator('.dep-form').innerText()).includes('预检会拒绝'))
+  h.check('架构不符有提示', (await p.locator('.el-tab-pane:visible .dep-form').innerText()).includes('预检会拒绝'))
 
   // 网段扫描：默认用已选主机的 /24，结果里区分已登记/待登记
   await p.locator('.panel-head button', { hasText: '扫描网段' }).click()
@@ -149,7 +149,7 @@ const JOBS = [
   // 切到 relay：只留管理端口/初始令牌
   await p.locator('.el-radio-button', { hasText: 'relay（中继节点）' }).first().click()
   await p.waitForTimeout(300)
-  const relayText = await p.locator('.dep-form').innerText()
+  const relayText = await p.locator('.el-tab-pane:visible .dep-form').innerText()
   h.check('relay 要管理端口', relayText.includes('管理端口'))
   h.check('relay 不要设备 ID', !relayText.includes('设备 ID'))
   h.check('切换组件后清空安装包',

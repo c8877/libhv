@@ -28,6 +28,8 @@ json tokenJson(sqlite3_stmt* st) {
     t["group_count"] = dbColInt(st, 12);
     t["groups"] = dbColText(st, 13);
     t["role"] = dbColText(st, 14);
+    t["purpose"] = dbColText(st, 15);
+    t["variant"] = dbColText(st, 16);
     return t;
 }
 
@@ -38,7 +40,7 @@ const char* kTokenSelect =
     " AND m.subject_id=CAST(t.id AS TEXT)),"
     "(SELECT GROUP_CONCAT(g.name, ', ') FROM perm_group_members m JOIN perm_groups g ON g.id=m.group_id "
     " WHERE m.subject_type='atk' AND m.subject_id=CAST(t.id AS TEXT)),"
-    "COALESCE(u.role,'') "
+    "COALESCE(u.role,''),t.purpose,t.variant "
     "FROM admin_tokens t LEFT JOIN users u ON u.id=t.user_id";
 
 // 读取 token 归属，用于权限判断
@@ -161,6 +163,109 @@ bool AdminDb::adminTokenCreate(long long user_id, const std::string& username,
     return true;
 }
 
+bool AdminDb::adminTokenCreateInstall(long long user_id, const std::string& username,
+                                     const std::string& name, const std::string& variant,
+                                     long long expires_at_ms, const std::string& by,
+                                     std::string& plain_out, std::string& json_out, std::string& err) {
+    if (variant != "lite" && variant != "web") { err = "variant 只能是 lite/web"; return false; }
+    std::string uname, ustatus;
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT username,status FROM users WHERE id=?", -1, &st, nullptr) != SQLITE_OK) {
+        err = "db error";
+        return false;
+    }
+    sqlite3_bind_int64(st, 1, user_id);
+    if (sqlite3_step(st) != SQLITE_ROW) { sqlite3_finalize(st); err = "账号不存在"; return false; }
+    uname = dbColText(st, 0);
+    ustatus = dbColText(st, 1);
+    sqlite3_finalize(st);
+    if (ustatus != "active") { err = "账号已停用"; return false; }
+    if (!username.empty() && username != uname) { err = "账号不匹配"; return false; }
+
+    plain_out = rtutil::newAdminToken();
+    if (plain_out.empty()) { err = "随机数不可用"; return false; }
+    std::string hash = rtutil::sha256Hex(plain_out);
+    std::string prefix = rtutil::tokenPrefix(plain_out);
+
+    const char* sql =
+        "INSERT INTO admin_tokens(user_id,username,name,token_hash,token_prefix,status,"
+        "expires_at_ms,created_by,created_ms,purpose,variant) "
+        "VALUES(?,?,?,?,?,'active',?,?,?,'install',?)";
+    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) { err = "db error"; return false; }
+    sqlite3_bind_int64(st, 1, user_id);
+    sqlite3_bind_text(st, 2, uname.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 3, name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 4, hash.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 5, prefix.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 6, expires_at_ms);
+    sqlite3_bind_text(st, 7, by.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 8, nowMs());
+    sqlite3_bind_text(st, 9, variant.c_str(), -1, SQLITE_TRANSIENT);
+    bool ok = sqlite3_step(st) == SQLITE_DONE;
+    if (!ok) err = sqlite3_errmsg(db_);
+    sqlite3_finalize(st);
+    if (!ok) return false;
+    long long id = sqlite3_last_insert_rowid(db_);
+
+    sqlite3_stmt* q = nullptr;
+    std::string qsql = std::string(kTokenSelect) + " WHERE t.id=?";
+    if (sqlite3_prepare_v2(db_, qsql.c_str(), -1, &q, nullptr) == SQLITE_OK) {
+        sqlite3_bind_int64(q, 1, id);
+        if (sqlite3_step(q) == SQLITE_ROW) json_out = tokenJson(q).dump();
+        sqlite3_finalize(q);
+    }
+    return true;
+}
+
+bool AdminDb::adminTokenInstallAuth(const std::string& hash, long long now_ms, std::string& variant,
+                                    long long& token_id, std::string& err) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    const char* sql =
+        "SELECT t.id,t.status,t.expires_at_ms,t.revoked_ms,t.purpose,t.variant,u.status "
+        "FROM admin_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=?";
+    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) { err = "db error"; return false; }
+    sqlite3_bind_text(st, 1, hash.c_str(), -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(st) != SQLITE_ROW) { sqlite3_finalize(st); err = "token not found"; return false; }
+    long long id = dbColInt(st, 0);
+    std::string status = dbColText(st, 1);
+    long long expires = dbColInt(st, 2);
+    long long revoked = dbColInt(st, 3);
+    std::string purpose = dbColText(st, 4);
+    variant = dbColText(st, 5);
+    std::string ustatus = dbColText(st, 6);
+    sqlite3_finalize(st);
+
+    if (purpose != "install") { err = "not an install token"; return false; }
+    if (status != "active" || revoked != 0) { err = "token disabled"; return false; }
+    if (expires > 0 && now_ms >= expires) { err = "token expired"; return false; }
+    if (ustatus != "active") { err = "account disabled"; return false; }
+
+    sqlite3_stmt* u = nullptr;
+    if (sqlite3_prepare_v2(db_, "UPDATE admin_tokens SET last_used_ms=? WHERE id=?",
+                           -1, &u, nullptr) == SQLITE_OK) {
+        sqlite3_bind_int64(u, 1, now_ms);
+        sqlite3_bind_int64(u, 2, id);
+        sqlite3_step(u);
+        sqlite3_finalize(u);
+    }
+    token_id = id;
+    return true;
+}
+
+void AdminDb::adminTokenPurgeExpiredInstall(long long now_ms) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, "DELETE FROM admin_tokens WHERE purpose='install'"
+                                " AND expires_at_ms>0 AND expires_at_ms<?",
+                           -1, &st, nullptr) != SQLITE_OK)
+        return;
+    sqlite3_bind_int64(st, 1, now_ms);
+    sqlite3_step(st);
+    sqlite3_finalize(st);
+}
+
 bool AdminDb::adminTokenSpec(long long id, DbTokenSpec& spec, long long& user_id, std::string& username,
                              std::string* status, std::string& err) {
     std::lock_guard<std::mutex> lk(mu_);
@@ -258,7 +363,7 @@ bool AdminDb::adminTokenAuth(const std::string& hash, long long now_ms, const st
     sqlite3_stmt* st = nullptr;
     const char* sql =
         "SELECT t.id,t.status,t.expires_at_ms,t.revoked_ms,t.last_used_ms,"
-        "u.id,u.username,u.role,u.status,u.created_ms "
+        "u.id,u.username,u.role,u.status,u.created_ms,t.purpose "
         "FROM admin_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=?";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) { err = "db error"; return false; }
     sqlite3_bind_text(st, 1, hash.c_str(), -1, SQLITE_TRANSIENT);
@@ -277,8 +382,11 @@ bool AdminDb::adminTokenAuth(const std::string& hash, long long now_ms, const st
     user.role = dbColText(st, 7);
     user.status = dbColText(st, 8);
     user.created_ms = dbColInt(st, 9);
+    std::string purpose = dbColText(st, 10);
     sqlite3_finalize(st);
 
+    // 临时安装令牌只能下载安装包，不能当管理 API 凭据用
+    if (!purpose.empty()) { err = "token is not an admin token"; return false; }
     if (tstatus != "active" || revoked != 0) { err = "token disabled"; return false; }
     if (expires > 0 && now_ms >= expires) { err = "token expired"; return false; }
     if (user.status != "active") { err = "account disabled"; return false; }

@@ -20,6 +20,9 @@
                        sortable :sort-orders="TEXT_ORDERS">
         <template #default="{ row }">
           <b>{{ row.name || '未命名' }}</b>
+          <el-tag v-if="row.purpose === 'install'" size="small" type="warning" effect="plain" class="gtag">
+            临时安装
+          </el-tag>
           <div class="mono muted">{{ row.token_prefix }}</div>
           <div v-if="isPhone && canListUsers" class="muted">{{ row.username }}</div>
         </template>
@@ -41,6 +44,7 @@
           <template v-if="row.group_count > 0">
             <el-tag v-for="g in splitGroups(row.groups)" :key="g" size="small" class="gtag">{{ g }}</el-tag>
           </template>
+          <span v-else-if="row.purpose === 'install'" class="muted">仅安装包</span>
           <span v-else class="muted">全部（继承账号）</span>
         </template>
       </el-table-column>

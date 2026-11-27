@@ -351,9 +351,20 @@ public:
     bool adminTokenRotate(long long id, std::string& plain_out, std::string& json_out,
                           std::string& err);
     bool adminTokenDelete(long long id, std::string& err);
-    // Bearer atk- 鉴权：校验 Token + 归属账号状态，更新最近使用
+    // Bearer atk- 鉴权：校验 Token + 归属账号状态，更新最近使用。
+    // purpose='install' 的临时安装令牌不在这里通过，只能走 adminTokenInstallAuth。
     bool adminTokenAuth(const std::string& hash, long long now_ms, const std::string& ip,
                         DbUser& user, long long& token_id, std::string& err);
+    // 部署页一键安装：签发只用于下载安装包的临时 atk（带 variant，到期失效）
+    bool adminTokenCreateInstall(long long user_id, const std::string& username,
+                                 const std::string& name, const std::string& variant,
+                                 long long expires_at_ms, const std::string& by,
+                                 std::string& plain_out, std::string& json_out, std::string& err);
+    // 安装令牌鉴权：只认 purpose='install'，返回绑定的 variant
+    bool adminTokenInstallAuth(const std::string& hash, long long now_ms, std::string& variant,
+                               long long& token_id, std::string& err);
+    // 清掉已过期的安装令牌（签发时顺手做，避免越积越多）
+    void adminTokenPurgeExpiredInstall(long long now_ms);
     // Bearer rtk_ 鉴权：接入账号 Token，返回账号与 Token id
     bool clientTokenAuth(const std::string& hash, long long now_ms, const std::string& ip,
                          long long& account_id, std::string& username, long long& token_id,

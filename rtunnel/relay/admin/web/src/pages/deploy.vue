@@ -170,6 +170,79 @@
         </div>
       </el-tab-pane>
 
+      <!-- ------------------------------------------------ 一键安装 -->
+      <el-tab-pane label="一键安装" name="quick">
+        <el-form ref="qFormRef" :model="qform" :rules="qRules" label-width="104px"
+                 class="dep-form" @submit.prevent>
+          <div class="sec"><span class="sec-no">1</span>目标系统
+            <span class="muted">只需要 Linux + sh + curl，不用 SSH、不用先装 client</span>
+          </div>
+
+          <el-form-item label="安装包">
+            <el-radio-group v-model="qform.variant">
+              <el-radio-button value="web">web（含设备本地页）</el-radio-button>
+              <el-radio-button value="lite">lite（体积小）</el-radio-button>
+            </el-radio-group>
+            <span class="muted unit">取文件仓库 packages/agent 里该架构的最新包</span>
+          </el-form-item>
+
+          <el-form-item label="relay 地址" prop="server">
+            <el-input v-model="qform.server" placeholder="host:port，如 192.168.1.133:18443" class="w340" />
+            <span class="muted unit">写进设备的 --server，是数据面地址</span>
+          </el-form-item>
+
+          <el-form-item label="允许端口" prop="allow">
+            <el-input v-model="qform.allow" placeholder="22,8080 或留空" class="w340" />
+            <span class="muted unit">设备侧可被转发的端口，留空表示不开放</span>
+          </el-form-item>
+
+          <el-form-item label="令牌有效期">
+            <el-select v-model="qform.ttl_minutes" class="w160">
+              <el-option :value="10" label="10 分钟" />
+              <el-option :value="30" label="30 分钟" />
+              <el-option :value="120" label="2 小时" />
+              <el-option :value="1440" label="24 小时" />
+            </el-select>
+            <span class="muted unit">过期后命令失效，回这里重新生成</span>
+          </el-form-item>
+
+          <div class="dep-actions">
+            <div class="summary">
+              <div class="muted">设备 ID 由目标机的「架构 + MAC」生成，同一条命令可以在多台机器上执行</div>
+            </div>
+            <el-button type="primary" size="large" :loading="qbusy" @click="genInstall">
+              生成命令
+            </el-button>
+          </div>
+        </el-form>
+
+        <template v-if="qresult">
+          <div class="sec"><span class="sec-no">2</span>在目标机上执行</div>
+          <div class="cmdbox">
+            <pre class="cmd mono">{{ qresult.command }}</pre>
+            <div class="cmdact">
+              <el-button size="small" @click="copyCmd">复制命令</el-button>
+              <el-button size="small" link type="primary" @click="genInstall">重新生成</el-button>
+            </div>
+          </div>
+          <div class="cmdmeta">
+            <el-tag :type="qexpired ? 'danger' : 'success'" size="small">
+              {{ qexpired ? '已过期' : '剩余 ' + qleft }}
+            </el-tag>
+            <span class="muted">变体 {{ qresult.variant }}</span>
+            <span class="muted">到期 {{ time(qresult.expires_at_ms) }}</span>
+          </div>
+          <el-alert type="warning" :closable="false" show-icon class="ml0"
+                    title="临时令牌只能下载安装包，不能登录管理台；到期自动失效。命令里带令牌，别贴到公开地方。" />
+        </template>
+
+        <div class="hint muted">
+          脚本会在目标机上做：识别架构与 MAC → 生成设备 ID（&lt;架构&gt;&lt;MAC&gt;）→
+          下载安装包 → 写 /opt/data/etc/rtunnel-agent.args → 执行包内 install.sh → 启动服务。
+          安装完成后回「主机」页或设备列表看是否上线。
+        </div>
+      </el-tab-pane>
+
       <!-- ------------------------------------------------ 主机 -->
       <el-tab-pane :label="`主机 ${hosts.length}`" name="hosts">
         <div class="bar">
@@ -480,6 +553,79 @@ function archMismatch(p) {
     p.arch !== probeResult.value.arch)
 }
 
+// ---------------------------------------------------------------- 一键安装
+const qform = reactive({
+  variant: 'web',
+  server: '',
+  allow: '22',
+  ttl_minutes: 30,
+})
+const qbusy = ref(false)
+const qresult = ref(null)
+const qFormRef = ref(null)
+const qRules = {
+  server: [{ required: true, message: '填 relay 的 host:port', trigger: 'blur' }],
+  allow: [{ pattern: /^[0-9,-]*$/, message: '只能填端口、逗号和 -', trigger: 'blur' }],
+}
+const qleft = ref('')
+const qexpired = computed(() => !!qresult.value && Date.now() >= qresult.value.expires_at_ms)
+
+function defaultInstallServer() {
+  const host = location.hostname || '127.0.0.1'
+  return host + ':18443'
+}
+
+function fmtLeft(ms) {
+  const s = Math.max(0, Math.round(ms / 1000))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const sec = s % 60
+  if (h > 0) return h + ' 小时' + (m ? ' ' + m + ' 分' : '')
+  if (m > 0) return m + ' 分' + (m < 10 && sec ? ' ' + sec + ' 秒' : '')
+  return sec + ' 秒'
+}
+
+function tickLeft() {
+  if (!qresult.value) {
+    qleft.value = ''
+    return
+  }
+  const left = qresult.value.expires_at_ms - Date.now()
+  qleft.value = left > 0 ? fmtLeft(left) : ''
+}
+
+async function genInstall() {
+  const ok = await qFormRef.value.validate().catch(() => false)
+  if (!ok) return
+  const server = qform.server.trim()
+  qbusy.value = true
+  try {
+    qresult.value = await Api.post('/api/v1/deploy/install-token', {
+      variant: qform.variant,
+      server,
+      allow: qform.allow.trim(),
+      ttl_minutes: qform.ttl_minutes,
+    })
+    tickLeft()
+    ElMessage.success('已生成，令牌 ' + fmtLeft(qform.ttl_minutes * 60000) + '后失效')
+  } catch (e) {
+    ElMessage.error('生成失败：' + e.message)
+  } finally {
+    qbusy.value = false
+  }
+}
+
+async function copyCmd() {
+  const cmd = qresult.value && qresult.value.command
+  if (!cmd) return
+  try {
+    await navigator.clipboard.writeText(cmd)
+    ElMessage.success('命令已复制')
+  } catch (e) {
+    ElMessage.error('复制失败：' + e.message)
+  }
+}
+
 const activeJobs = computed(() =>
   jobs.value.filter((j) => j.status === 'running' || j.status === 'queued').length)
 
@@ -586,6 +732,7 @@ async function reload() {
 }
 
 function onTab(name) {
+  if (name === 'quick' && !qform.server) qform.server = defaultInstallServer()
   if (name === 'hosts') loadHosts()
   if (name === 'jobs') loadJobs()
   if (name === 'new') loadPkgs()
@@ -967,11 +1114,17 @@ function stopPoll() {
   if (timer) { clearInterval(timer); timer = null }
 }
 
+let qTimer = null
 onMounted(() => {
   reload()
   startPoll()
+  qform.server = defaultInstallServer()
+  qTimer = setInterval(tickLeft, 1000)
 })
-onBeforeUnmount(stopPoll)
+onBeforeUnmount(() => {
+  stopPoll()
+  if (qTimer) clearInterval(qTimer)
+})
 </script>
 
 <style scoped>
@@ -981,6 +1134,25 @@ onBeforeUnmount(stopPoll)
 .w300 { width: 300px; }
 .w340 { width: 340px; }
 .w120 { width: 120px; }
+.w160 { width: 160px; }
+.cmdbox {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--el-fill-color-light);
+  border-radius: 8px;
+}
+.cmd {
+  flex: 1;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.cmdact { display: flex; flex-direction: column; gap: 6px; }
+.cmdmeta { display: flex; align-items: center; gap: 12px; margin: 10px 0 14px; }
 .unit { margin-left: 10px; }
 .port { width: 120px; margin-left: 10px; }
 .ml0 { margin-left: 0; }

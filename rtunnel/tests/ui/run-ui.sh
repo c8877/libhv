@@ -20,6 +20,7 @@ SUITES=(
   admin/smoke
   admin/home
   admin/deploy
+  admin/deploy-quick
   admin/tables
   admin/proc-net
   admin/files

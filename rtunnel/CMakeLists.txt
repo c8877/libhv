@@ -66,6 +66,7 @@ set(RTUNNEL_RELAY_SOURCES
                relay/admin/backend/api_playbooks.cpp
                relay/admin/backend/api_ai.cpp
                relay/admin/backend/api_deploy.cpp
+               relay/admin/backend/api_install.cpp
                relay/admin/backend/deploy_ssh.cpp
                relay/admin/backend/deploy_scan.cpp
                relay/admin/backend/admin_db_deploy.cpp
