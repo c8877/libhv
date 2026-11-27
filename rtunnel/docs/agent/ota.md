@@ -8,10 +8,12 @@ relay 下发安装指令，统一记录在 `distribution_tasks`（`kind: "ota"`�
 
 1. **打包**：`deploy/package_agent.sh` 生成 `rtunnel-agent-lite-<ver>-<arch>.tar.gz` 与
    `rtunnel-agent-web-<ver>-<arch>.tar.gz`。解压目录 `rtunnel-agent-<ver>-<arch>/`，
-   包里固定 `bin/rtunnel-agent`、`bin/agent-boot-check.sh`、`bin/rtunnel-client`、
-   `etc/rtunnel-agent.json`、`service/rtunnel-agent.service`、`manifest.json`、`SHA256SUMS`。
-   variant 只体现在文件名与 manifest；版本取二进制 `--version`，架构取 `uname -m`
-   （交叉编译用 `RTUNNEL_ARCH`）。
+   包里固定 `bin/rtunnel-agent`、`bin/agent-boot-check.sh`、`etc/rtunnel-agent.json`、
+   `service/rtunnel-agent.service`、`manifest.json`、`SHA256SUMS`；`bin/rtunnel-client`
+   是设备侧自举/排障用的附赠品，**只有架构与目标一致时才带**（`RTUNNEL_PKG_CLIENT` 可指定
+   路径，设 `0` 则完全不带）。交叉编译时若忘了换 client，打包会告警并跳过，不会把宿主架构的
+   client 塞进 ARM 包。variant 只体现在文件名与 manifest；版本取二进制 `--version`，
+   架构取 `uname -m`（交叉编译用 `RTUNNEL_ARCH`，`build_mp135.sh` 已固定传 `armv7l`）。
 2. **发布**：`deploy/publish.sh --component agent --variant web` 用 `rtunnel-client repo`
    上传到 `packages/agent/<版本>/<架构>/`（需要 atk）。`/ota` 页按文件名递归搜索该目录，
    解析 variant/版本/架构，并按架构过滤设备。

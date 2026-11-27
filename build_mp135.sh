@@ -23,7 +23,11 @@ cmake -S . -B build_mp135 \
     -DWITH_RPC=OFF -DWITH_MQTT=OFF -DWITH_KCP=OFF -DWITH_NGHTTP2=OFF \
     -DRTUNNEL_AGENT_WEB=ON -DHV_SECTION_GC=ON
 
-cmake --build build_mp135 -j"$(nproc)" --target rtunnel-agent rtunnel-agent-noweb
+# client 一起交叉编译：包里的 bin/rtunnel-client 是设备侧自举/排障用的，
+# 必须是目标架构。以前这一步只换 agent，build/deploy/agent/bin/rtunnel-client
+# 还留着上一次宿主构建的 x86_64 版本，打包时被塞进 ARM 包（压缩后约 300 KiB），
+# 既跑不起来又把 lite 包撑到 500 KiB。
+cmake --build build_mp135 -j"$(nproc)" --target rtunnel-agent rtunnel-agent-noweb rtunnel-client
 
 mkdir -p build/deploy/agent/bin build/deploy/agent/service \
          build/deploy/agent-web/bin build/deploy/agent-web/service
@@ -31,9 +35,18 @@ install -m 0755 build_mp135/bin/rtunnel-agent-noweb build/deploy/agent/bin/rtunn
 install -m 0755 build_mp135/bin/rtunnel-agent       build/deploy/agent-web/bin/rtunnel-agent
 "${STRIP}" --strip-all build/deploy/agent/bin/rtunnel-agent
 "${STRIP}" --strip-all build/deploy/agent-web/bin/rtunnel-agent
+if [ -x build_mp135/bin/rtunnel-client ]; then
+    install -m 0755 build_mp135/bin/rtunnel-client build/deploy/agent/bin/rtunnel-client
+    "${STRIP}" --strip-all build/deploy/agent/bin/rtunnel-client
+else
+    echo "warning: 没有 build_mp135/bin/rtunnel-client，包里不带 client" >&2
+    rm -f build/deploy/agent/bin/rtunnel-client
+fi
 install -m 0644 rtunnel/deploy/agent/rtunnel-agent.service     build/deploy/agent/service/rtunnel-agent.service
 install -m 0644 rtunnel/deploy/agent/rtunnel-agent.service     build/deploy/agent-web/service/rtunnel-agent.service
-file build/deploy/agent/bin/rtunnel-agent build/deploy/agent-web/bin/rtunnel-agent
+file build/deploy/agent/bin/rtunnel-agent build/deploy/agent-web/bin/rtunnel-agent \
+     build/deploy/agent/bin/rtunnel-client
 
 # 两份可拷贝部署包：rtunnel-agent-lite-<ver>.tar.gz / rtunnel-agent-web-<ver>.tar.gz
-bash rtunnel/deploy/package_agent.sh
+# 架构必须显式给，否则包名会按宿主写成 x86_64，实际装的却是 ARM 二进制
+RTUNNEL_ARCH="${RTUNNEL_ARCH:-armv7l}" bash rtunnel/deploy/package_agent.sh

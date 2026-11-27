@@ -22,11 +22,36 @@ DEPLOY="${RTUNNEL_DEPLOY_DIR:-$ROOT/build/deploy}"
 SRC_DIR="$ROOT/rtunnel/deploy/agent"
 LITE="$DEPLOY/agent/bin/rtunnel-agent"
 WEB="$DEPLOY/agent-web/bin/rtunnel-agent"
-CLIENT="$DEPLOY/agent/bin/rtunnel-client"
+# 设备包里的 client 必须与目标架构一致：它只是“自举/排障”用的附赠品，
+# 塞错架构既不能执行又白白撑大包（x86_64 静态 client 压缩后约 300 KiB）。
+#   RTUNNEL_PKG_CLIENT=<path>  指定要带进去的 client
+#   RTUNNEL_PKG_CLIENT=0       完全不带
+CLIENT="${RTUNNEL_PKG_CLIENT:-$DEPLOY/agent/bin/rtunnel-client}"
 ARCH="${RTUNNEL_ARCH:-$(uname -m)}"
 
 [ -x "$LITE" ] || { echo "缺少 $LITE，先构建 rtunnel-deploy" >&2; exit 1; }
 case "$ARCH" in ''|*/*|*' '*) echo "架构不合法: $ARCH" >&2; exit 1 ;; esac
+
+norm_arch() {
+    case "$1" in
+        x86_64|amd64) echo x86_64 ;;
+        aarch64|arm64) echo aarch64 ;;
+        arm|armv[0-9]*|armhf) echo arm ;;
+        *) echo "$1" ;;
+    esac
+}
+
+# 从 ELF 头判断架构；文件不存在/不是 ELF 就回 unknown
+elf_arch() {
+    local info
+    info=$(file -b "$1" 2>/dev/null || true)
+    case "$info" in
+        *x86-64*) echo x86_64 ;;
+        *aarch64*) echo aarch64 ;;
+        *ARM*) echo arm ;;
+        *) echo unknown ;;
+    esac
+}
 
 # 交叉编译时用 qemu 跑目标二进制做版本自检，例如：
 #   RTUNNEL_PKG_RUNNER="qemu-arm-static -L /opt/st/.../sysroots/cortexa7t2hf-neon-vfpv4-ostl-linux-gnueabi"
@@ -71,7 +96,13 @@ make_one() {
     chmod 0755 "$d/bin/rtunnel-agent"
     cp "$SRC_DIR/agent-boot-check.sh" "$d/bin/agent-boot-check.sh"
     chmod 0755 "$d/bin/agent-boot-check.sh"
-    if [ -x "$CLIENT" ]; then
+    if [ "${RTUNNEL_PKG_CLIENT:-}" = 0 ]; then
+        :
+    elif [ ! -x "$CLIENT" ]; then
+        echo "  提示: 未带 rtunnel-client（$CLIENT 不存在）" >&2
+    elif [ "$(elf_arch "$CLIENT")" != "$(norm_arch "$ARCH")" ]; then
+        echo "  警告: $CLIENT 是 $(elf_arch "$CLIENT")，与目标 $ARCH 不符，跳过（要带请设 RTUNNEL_PKG_CLIENT）" >&2
+    else
         cp "$CLIENT" "$d/bin/rtunnel-client"
         chmod 0755 "$d/bin/rtunnel-client"
     fi

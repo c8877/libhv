@@ -115,6 +115,11 @@ RTUNNEL_PKG_RUNNER="qemu-arm-static -L <sysroot>" \
   ./rtunnel/deploy/package_agent.sh <ver>
 ```
 
+包里的 `bin/rtunnel-client` 会按 ELF 架构校验，和目标架构不符就跳过并告警——它只是自举/
+排障附赠，塞错架构会让 lite 包从 220 KiB 涨到 500 KiB；需要指定或彻底不带用
+`RTUNNEL_PKG_CLIENT=<path>` / `RTUNNEL_PKG_CLIENT=0`。`build_mp135.sh` 会一起交叉编译
+client 并传 `RTUNNEL_ARCH=armv7l`。
+
 `install.sh` 的退出码：2 参数错、3 权限不足、5 包校验失败、6 版本降级（`--force` 才装）。
 `--start/--restart` 才动 systemd，重启失败自动回滚一次；没有 systemd 时改调
 `restart.sh`，不会“假装启动成功”。容器里用 `--no-units`（`RTUNNEL_INSTALL_NO_UNITS=1`）
