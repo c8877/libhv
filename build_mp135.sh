@@ -48,5 +48,10 @@ file build/deploy/agent/bin/rtunnel-agent build/deploy/agent-web/bin/rtunnel-age
      build/deploy/agent/bin/rtunnel-client
 
 # 两份可拷贝部署包：rtunnel-agent-lite-<ver>.tar.gz / rtunnel-agent-web-<ver>.tar.gz
-# 架构必须显式给，否则包名会按宿主写成 x86_64，实际装的却是 ARM 二进制
-RTUNNEL_ARCH="${RTUNNEL_ARCH:-armv7l}" bash rtunnel/deploy/package_agent.sh
+# 架构必须显式给，否则包名会按宿主写成 x86_64，实际装的却是 ARM 二进制；
+# ARM 二进制在本机跑不起来（宿主没有 /lib/ld-linux-armhf.so.3），
+# 用 qemu + 编译器 sysroot 跑 --version 做版本自检。
+SYSROOT="$("${CC}" -print-sysroot)"
+RTUNNEL_ARCH="${RTUNNEL_ARCH:-armv7l}" \
+RTUNNEL_PKG_RUNNER="${RTUNNEL_PKG_RUNNER:-qemu-arm-static -L $SYSROOT}" \
+    bash rtunnel/deploy/package_agent.sh
