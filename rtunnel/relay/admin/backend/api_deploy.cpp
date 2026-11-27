@@ -1179,7 +1179,23 @@ void AdminServer::deployRunJob(long long job_id) {
         dLog(db_, job_id, "安装", tail);
     }
 
-    // 6. 验证
+    // 6. 重启：install.sh --start 只 enable，已在跑的服务不会换到新二进制/新参数
+    if (!no_units) {
+        std::string unit = component == "agent" ? "rtunnel-agent"
+                         : component == "relay" ? "rtunnel-relay"
+                                                : "rtunnel-client-socks";
+        std::string restart = "if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; "
+                              "then systemctl restart " + unit + " && sleep 2; fi";
+        dLog(db_, job_id, "重启", "systemctl restart " + unit);
+        auto rr = dRemote(conn, sudop + "sh -c " + dQuote(restart), 90, job_id);
+        if (!rr.ok) {
+            if (dCanceled(job_id)) { cancel("重启"); return; }
+            fail("重启", "重启服务失败：" + rr.err + (rr.out.empty() ? "" : "：" + dTrim(rr.out)));
+            return;
+        }
+    }
+
+    // 7. 验证
     dLog(db_, job_id, "验证", "确认版本与运行状态");
     std::string verify;
     if (component == "relay") {
