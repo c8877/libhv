@@ -335,8 +335,9 @@ void Session::handleSize(const nlohmann::json& j, uint32_t id) {
     std::string path = j.value("path", "/");
     uint64_t bytes = 0, files = 0, dirs = 0;
     bool truncated = false;
+    std::map<std::string, uint64_t> subdirs;
     std::string err;
-    int rc = svc_->dirSize(path, bytes, files, dirs, truncated, err);
+    int rc = svc_->dirSize(path, bytes, files, dirs, truncated, subdirs, err);
     if (rc != OK) {
         sendError(id, rc, err);
         return;
@@ -349,6 +350,9 @@ void Session::handleSize(const nlohmann::json& j, uint32_t id) {
     o["files"] = files;
     o["dirs"] = dirs;
     o["truncated"] = truncated;
+    json sub = json::object();
+    for (const auto& kv : subdirs) sub[kv.first] = kv.second;
+    o["subdirs"] = sub;
     sendJson(o);
 }
 

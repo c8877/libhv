@@ -1615,9 +1615,14 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
             self.loadingKids.delete(path);
             var es = r.entries || [];
             self.kids.set(path, es);
-            // 父目录是整棵选中的，加载出来的子项同步选中
+            // 父目录是整棵选中的，加载出来的子项同步选中，并补上子目录体积
             if (self.selAll.has(path)) {
                 for (var i = 0; i < es.length; i++) self.markSubtree(join(path, es[i].name), true);
+                for (var j = 0; j < es.length; j++) {
+                    if (es[j].type !== 'dir') continue;
+                    var kp = join(path, es[j].name);
+                    if (self.sel.has(kp) && !self.dirSizes.has(kp) && !self.dirPending.has(kp)) self.fetchDirSize(kp);
+                }
             }
             if (!quiet) self.render();
         }).catch(function (e) {

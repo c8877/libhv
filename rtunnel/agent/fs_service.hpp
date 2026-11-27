@@ -72,7 +72,8 @@ public:
     int list(const std::string& path, bool hidden, uint32_t offset, uint32_t limit, std::vector<Entry>& out, bool& has_more, std::string& err);
     int stat(const std::string& path, Entry& out, std::string& err);
     // 递归统计目录占用（不跟随符号链接；超限时 truncated=true）
-    int dirSize(const std::string& path, uint64_t& bytes, uint64_t& files, uint64_t& dirs, bool& truncated, std::string& err);
+    int dirSize(const std::string& path, uint64_t& bytes, uint64_t& files, uint64_t& dirs, bool& truncated,
+                std::map<std::string, uint64_t>& subdirs, std::string& err);
     Space space();
 
     int mkdir(const std::string& path, std::string& err);

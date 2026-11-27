@@ -410,19 +410,22 @@ struct SizeWalk {
     uint64_t dirs = 0;
     uint64_t budget = 200000; // 限制单次统计的目录项数，避免超大目录长时间占用 loop
     bool truncated = false;
+    std::map<std::string, uint64_t> subdirs;  // 相对统计根："" = 根自身
 };
 
-void walkDirSize(int dfd, SizeWalk& w, int depth) {
+// 返回该目录合计，并顺带记录每个子目录的合计（一次遍历，别让前端逐层再问）
+uint64_t walkDirSize(int dfd, const std::string& rel, SizeWalk& w, int depth) {
     if (depth > 64 || w.budget == 0) {
         w.truncated = true;
         ::close(dfd);
-        return;
+        return 0;
     }
     DIR* d = ::fdopendir(dfd);
     if (d == nullptr) {
         ::close(dfd);
-        return;
+        return 0;
     }
+    uint64_t total = 0;
     struct dirent* de;
     while ((de = ::readdir(d)) != nullptr) {
         std::string name = de->d_name;
@@ -435,6 +438,7 @@ void walkDirSize(int dfd, SizeWalk& w, int depth) {
         struct stat st;
         if (::fstatat(::dirfd(d), name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
         if (S_ISREG(st.st_mode)) {
+            total += (uint64_t)st.st_size;
             w.bytes += (uint64_t)st.st_size;
             ++w.files;
         }
@@ -442,19 +446,24 @@ void walkDirSize(int dfd, SizeWalk& w, int depth) {
             int cfd = ::openat(::dirfd(d), name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
             if (cfd < 0) continue;
             ++w.dirs;
-            walkDirSize(cfd, w, depth + 1);
+            std::string child = rel.empty() ? name : rel + "/" + name;
+            total += walkDirSize(cfd, child, w, depth + 1);
         }
     }
     ::closedir(d);
+    w.subdirs[rel] = total;
+    return total;
 }
 
 } // namespace
 
-int Service::dirSize(const std::string& path, uint64_t& bytes, uint64_t& files, uint64_t& dirs, bool& truncated, std::string& err) {
+int Service::dirSize(const std::string& path, uint64_t& bytes, uint64_t& files, uint64_t& dirs, bool& truncated,
+                     std::map<std::string, uint64_t>& subdirs, std::string& err) {
     bytes = 0;
     files = 0;
     dirs = 0;
     truncated = false;
+    subdirs.clear();
     int fd = -1;
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -480,11 +489,20 @@ int Service::dirSize(const std::string& path, uint64_t& bytes, uint64_t& files, 
         return BAD_REQUEST;
     }
     SizeWalk w;
-    walkDirSize(fd, w, 0); // fd 交给 fdopendir 关闭
-    bytes = w.bytes;
+    uint64_t total = walkDirSize(fd, "", w, 0); // fd 交给 fdopendir 关闭
+    bytes = total;
     files = w.files;
     dirs = w.dirs;
     truncated = w.truncated;
+    // 转成绝对路径（以请求的 path 为前缀），和设备文件管理器的路径一致
+    for (const auto& kv : w.subdirs) {
+        std::string key = path;
+        if (key.empty()) key = "/";
+        if (key.back() == '/') key.pop_back();
+        if (!kv.first.empty()) key += "/" + kv.first;
+        if (key.empty()) key = "/";
+        subdirs[key] = kv.second;
+    }
     return OK;
 }
 
