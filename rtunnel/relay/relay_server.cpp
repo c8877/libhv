@@ -1234,6 +1234,11 @@ int RelayServer::agentNetCap(const char* devid) {
     return it == caps_net.end() ? -1 : it->second;
 }
 
+int RelayServer::agentScanCap(const char* devid) {
+    auto it = caps_scan.find(devid);
+    return it == caps_scan.end() ? -1 : it->second;
+}
+
 int RelayServer::agentProcCap(const char* devid) {
     auto it = caps_proc.find(devid);
     return it == caps_proc.end() ? -1 : it->second;
@@ -1379,6 +1384,28 @@ bool RelayServer::startNetQuery(const char* devid, const std::string& json, uint
     w.str(json.c_str());
     rtnp::send(a->io, rtnp::NET_REQ, rid, w.data, (uint16_t)w.len);
     return true;
+}
+
+bool RelayServer::startScanQuery(const char* devid, const std::string& json, uint32_t& rid,
+                                 std::string& err) {
+    RelayConn* a = findAgent(devid);
+    if (!a || !a->io) {
+        err = "device offline";
+        return false;
+    }
+    rid = ++scan_seq;
+    rtnp::Writer w;
+    w.str(json.c_str());
+    rtnp::send(a->io, rtnp::SCAN_REQ, rid, w.data, (uint16_t)w.len);
+    return true;
+}
+
+std::string RelayServer::takeScanResult(uint32_t rid) {
+    auto it = scan_results.find(rid);
+    if (it == scan_results.end()) return std::string();
+    std::string s = it->second;
+    scan_results.erase(it);
+    return s;
 }
 
 std::string RelayServer::takeNetResult(uint32_t rid) {
@@ -1682,6 +1709,13 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
         if (!rr.err) net_results[f->sid] = std::string(nb);
         return;
     }
+    case rtnp::SCAN_INFO: {
+        rtnp::Reader rr(f->payload, f->len);
+        static char sb[256 * 1024];
+        rr.str(sb, sizeof sb);
+        if (!rr.err) scan_results[f->sid] = std::string(sb);
+        return;
+    }
     case rtnp::PROC_INFO: {
         rtnp::Reader rr(f->payload, f->len);
         static char pb[64 * 1024];
@@ -1924,6 +1958,9 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             }
             if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("exec")) {
                 caps_exec[c->devid] = sj["caps"]["exec"].get<bool>() ? 1 : 0;
+            }
+            if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("scan")) {
+                caps_scan[c->devid] = sj["caps"]["scan"].get<bool>() ? 1 : 0;
             }
             // 分钟级时序：任何一次 sysinfo 到达都可能触发（增量帧也带 CPU/内存/网卡），
             // 由 sampleMetrics 内部按 60s 节流，所以管理台频繁看页面也不会多写。

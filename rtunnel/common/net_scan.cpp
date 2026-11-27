@@ -1,9 +1,11 @@
-#include "deploy_scan.hpp"
+#include "net_scan.hpp"
 
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <string.h>
@@ -109,7 +111,7 @@ std::string runCapture(const std::string& cmd, int timeout_s, bool& timed_out) {
 }
 
 // nmap -oG 的可解析行：Host: 10.0.0.5 (name)\tPorts: 22/open/tcp//ssh///
-void parseNmap(const std::string& out, int port, std::vector<DeployScanHost>& items) {
+void parseNmap(const std::string& out, int port, std::vector<NetScanHost>& items) {
     size_t pos = 0;
     std::string porttag = std::to_string(port) + "/open/";
     while (pos < out.size()) {
@@ -124,7 +126,7 @@ void parseNmap(const std::string& out, int port, std::vector<DeployScanHost>& it
         std::string ip = line.substr(hp, (sp == std::string::npos ? line.size() : sp) - hp);
         std::string ports = line.substr(pp + 7);
         if (ports.find(porttag) == std::string::npos) continue;
-        DeployScanHost h;
+        NetScanHost h;
         h.host = ip;
         h.port = port;
         // 服务名在第 5 段：22/open/tcp//ssh///
@@ -143,8 +145,8 @@ void parseNmap(const std::string& out, int port, std::vector<DeployScanHost>& it
     }
 }
 
-DeployScanResult scanWithNmap(const std::string& cidr, int port, int scanned) {
-    DeployScanResult r;
+NetScanResult scanWithNmap(const std::string& cidr, int port, int scanned) {
+    NetScanResult r;
     r.engine = "nmap";
     r.scanned = scanned;
     std::string cmd = "nmap -Pn -n -p" + std::to_string(port) +
@@ -187,8 +189,8 @@ int readBanner(int fd) {
 }
 
 // 没有 nmap 时的兜底：非阻塞 connect + 并发
-DeployScanResult scanWithTcp(const std::vector<std::string>& ips, int port, int timeout_ms) {
-    DeployScanResult r;
+NetScanResult scanWithTcp(const std::vector<std::string>& ips, int port, int timeout_ms) {
+    NetScanResult r;
     r.engine = "tcp";
     r.scanned = (int)ips.size();
     auto t0 = std::chrono::steady_clock::now();
@@ -251,7 +253,7 @@ DeployScanResult scanWithTcp(const std::vector<std::string>& ips, int port, int 
                 continue;
             }
             if (ok) {
-                DeployScanHost h;
+                NetScanHost h;
                 h.host = ipStr(inflight[i].ip);
                 h.port = port;
                 h.service = readBanner(inflight[i].fd) ? "ssh" : "tcp";
@@ -265,7 +267,7 @@ DeployScanResult scanWithTcp(const std::vector<std::string>& ips, int port, int 
     r.duration_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - t0).count();
     std::sort(r.items.begin(), r.items.end(),
-              [](const DeployScanHost& a, const DeployScanHost& b) {
+              [](const NetScanHost& a, const NetScanHost& b) {
                   return ntohl(inet_addr(a.host.c_str())) < ntohl(inet_addr(b.host.c_str()));
               });
     r.ok = true;
@@ -274,7 +276,7 @@ DeployScanResult scanWithTcp(const std::vector<std::string>& ips, int port, int 
 
 }  // namespace
 
-bool deployParseCidr(const std::string& cidr, std::vector<std::string>& ips, std::string& err,
+bool netScanParseCidr(const std::string& cidr, std::vector<std::string>& ips, std::string& err,
                      int max_hosts) {
     std::string s = cidr;
     while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back();
@@ -324,13 +326,54 @@ bool deployParseCidr(const std::string& cidr, std::vector<std::string>& ips, std
     return true;
 }
 
-DeployScanResult deployScanSubnet(const std::string& cidr, int port, int timeout_ms,
+bool netScanPrivateV4(const std::string& ip) {
+    struct in_addr a{};
+    if (inet_pton(AF_INET, ip.c_str(), &a) != 1) return false;
+    return privateV4(ntohl(a.s_addr));
+}
+
+std::string netScanLocalCidr() {
+    struct ifaddrs* ifa = nullptr;
+    if (getifaddrs(&ifa) != 0 || !ifa) return std::string();
+    std::string best;
+    for (struct ifaddrs* p = ifa; p; p = p->ifa_next) {
+        if (!p->ifa_addr || p->ifa_addr->sa_family != AF_INET) continue;
+        if (!(p->ifa_flags & IFF_UP) || (p->ifa_flags & IFF_LOOPBACK)) continue;
+        auto* sin = reinterpret_cast<struct sockaddr_in*>(p->ifa_addr);
+        uint32_t ip = ntohl(sin->sin_addr.s_addr);
+        if (!privateV4(ip)) continue;
+        int prefix = 24;
+        if (p->ifa_netmask) {
+            auto* nm = reinterpret_cast<struct sockaddr_in*>(p->ifa_netmask);
+            uint32_t mask = ntohl(nm->sin_addr.s_addr);
+            int bits = 0;
+            while (bits < 32 && (mask & (1u << (31 - bits)))) ++bits;
+            if (bits >= 16) prefix = bits;
+        }
+        // 扫整段没意义：最多 /24
+        if (prefix < 24) prefix = 24;
+        uint32_t mask = prefix == 0 ? 0 : (prefix >= 32 ? 0xFFFFFFFFu : (0xFFFFFFFFu << (32 - prefix)));
+        char buf[64];
+        snprintf(buf, sizeof buf, "%s/%d", ipStr(ip & mask).c_str(), prefix);
+        std::string one = buf;
+        // /24 优先；否则保留第一个
+        if (one.size() >= 3 && one.compare(one.size() - 3, 3, "/24") == 0) {
+            best = one;
+            break;
+        }
+        if (best.empty()) best = one;
+    }
+    freeifaddrs(ifa);
+    return best;
+}
+
+NetScanResult netScanSubnet(const std::string& cidr, int port, int timeout_ms,
                                   const std::string& engine) {
-    DeployScanResult r;
+    NetScanResult r;
     if (port < 1 || port > 65535) port = 22;
     std::vector<std::string> ips;
     std::string err;
-    if (!deployParseCidr(cidr, ips, err, 1024)) {
+    if (!netScanParseCidr(cidr, ips, err, 1024)) {
         r.error = err;
         return r;
     }
@@ -347,7 +390,7 @@ DeployScanResult deployScanSubnet(const std::string& cidr, int port, int timeout
         if (engine == "nmap") return nr;
         // auto：nmap 跑失败（输出为空/超时）就退回内置扫描
     } else if (engine == "nmap") {
-        r.error = "这台 relay 上没有 nmap（/usr/bin/nmap），改用内置 TCP 扫描或装一个 nmap";
+        r.error = "这台机器上没有 nmap（/usr/bin/nmap），改用内置 TCP 扫描或装一个 nmap";
         return r;
     }
     return scanWithTcp(ips, port, timeout_ms);

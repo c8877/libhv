@@ -171,6 +171,13 @@ void AdminServer::registerRoutes() {
         if (rc) return rc;
         return handleAgentNet(ctx);
     });
+    // 经设备扫它所在子网：扫描在设备上跑，结果异步回来，不能同步返回
+    service_.Handle("POST", "/api/v1/agents/:devid/scan", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "deploy.read", role);
+        if (rc) return rc;
+        return handleAgentScan(ctx);
+    });
     service_.Handle("GET", "/api/v1/agents/:devid/procs", [this](const HttpContextPtr& ctx) {
         std::string role;
         int rc = requirePerm(ctx, "device.proc.read", role);

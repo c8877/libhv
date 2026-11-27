@@ -11,6 +11,7 @@
 #include "proc_service.hpp"
 #include "storage_service.hpp"
 #include "exec_service.hpp"
+#include "../common/net_scan.hpp"
 #include "ota_pkg.hpp"
 #ifdef RTUNNEL_AGENT_WEB
 #include "agent_web.hpp"
@@ -575,14 +576,37 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
     }
 
     rtnp::Reader r(f->payload, f->len);
-    uint16_t port = r.u16();
-    if (r.err || port == 0) {
-        sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "bad open");
-        return;
+    std::string host = "127.0.0.1";
+    uint16_t port = 0;
+    if (f->flags & rtnp::OPEN_LAN) {
+        // 子网跳板：payload = str host + u16 port，只允许私有 IPv4
+        std::string h = r.strBytes();
+        port = r.u16();
+        if (r.err || h.empty() || port == 0) {
+            sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "bad open");
+            return;
+        }
+        if (!netScanPrivateV4(h)) {
+            sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, "host not allowed");
+            return;
+        }
+        // 部署只需要 22；其它端口仍按 allow_ports 放行
+        if (port != 22 && !portAllowed(port)) {
+            sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, "port not allowed");
+            return;
+        }
+        host = h;
     }
-    if (!portAllowed(port)) {
-        sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, "port not allowed");
-        return;
+    else {
+        port = r.u16();
+        if (r.err || port == 0) {
+            sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "bad open");
+            return;
+        }
+        if (!portAllowed(port)) {
+            sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, "port not allowed");
+            return;
+        }
     }
     if (streamFind(f->sid) != NULL) {
         sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "sid in use");
@@ -599,7 +623,7 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
     s->next = streams;
     streams = s;
 
-    hio_t* io = hio_create_socket(loop, "127.0.0.1", port, HIO_TYPE_TCP, HIO_CLIENT_SIDE);
+    hio_t* io = hio_create_socket(loop, host.c_str(), port, HIO_TYPE_TCP, HIO_CLIENT_SIDE);
     if (io == NULL) {
         sendOpenFail(f->sid, rtnp::TARGET_REFUSED, "socket failed");
         streamFree(s);
@@ -2472,6 +2496,7 @@ nlohmann::json AgentApp::buildSysinfo() {
         caps["diag"] = true;        // 支持 DIAG_REQ 诊断包
         caps["net"] = true;         // 支持 NET_REQ 网络/IPC 快照
         caps["proc"] = true;        // 支持 PROC_REQ 进程列表与信号
+        caps["scan"] = true;        // 支持 SCAN_REQ 子网扫描（局域网接入）
         caps["exec"] = !allow_exec.empty();   // 支持 EXEC_REQ 受控命令执行
         caps["exec_allow"] = nlohmann::json::array();
         {
@@ -3491,6 +3516,64 @@ void AgentApp::handleExecReq(const rtnp::Frame* f) {
     }
 }
 
+// B→C：局域网扫描。只允许私网网段、单端口、最多 1024 个地址，
+// 交给查询线程执行，避免占住事件循环；没有 nmap 时退回内置 TCP 扫描。
+void AgentApp::handleScanReq(const rtnp::Frame* f) {
+    using nlohmann::json;
+    uint32_t sid = f->sid;
+    json rj = json::object();
+    if (f->len) {
+        rtnp::Reader r(f->payload, f->len);
+        auto j = json::parse(r.strBytes(), nullptr, false);
+        if (!j.is_discarded() && j.is_object()) rj = j;
+    }
+    std::string cidr = rj.value("cidr", std::string());
+    int port = rj.value("port", 22);
+    int timeout_ms = rj.value("timeout_ms", 600);
+    std::string engine = rj.value("engine", std::string("auto"));
+    if (engine != "nmap" && engine != "tcp") engine = "auto";
+    if (port < 1 || port > 65535) port = 22;
+    if (timeout_ms < 100) timeout_ms = 100;
+    if (timeout_ms > 2000) timeout_ms = 2000;
+
+    if (!querySubmit([this, sid, cidr, port, timeout_ms, engine]() {
+            std::string target = cidr.empty() ? netScanLocalCidr() : cidr;
+            NetScanResult r;
+            if (target.empty()) {
+                r.error = "设备没有可用的私有 IPv4 地址，请手动填网段";
+            }
+            else {
+                r = netScanSubnet(target, port, timeout_ms, engine);
+            }
+            json o;
+            o["ok"] = r.ok;
+            o["cidr"] = target;
+            o["port"] = port;
+            o["engine"] = r.engine;
+            o["scanned"] = r.scanned;
+            o["duration_ms"] = r.duration_ms;
+            if (!r.error.empty()) o["error"] = r.error;
+            json items = json::array();
+            for (auto& h : r.items) {
+                json it;
+                it["host"] = h.host;
+                it["port"] = h.port;
+                it["service"] = h.service;
+                it["rtt_ms"] = h.rtt_ms;
+                items.push_back(it);
+            }
+            o["items"] = items;
+            postFrame(this, loop, rtnp::SCAN_INFO, sid, o.dump());
+        })) {
+        json e;
+        e["ok"] = false;
+        e["error"] = "busy: 扫描队列已满";
+        e["cidr"] = cidr;
+        e["items"] = json::array();
+        sendJsonFrame(io, rtnp::SCAN_INFO, sid, e);
+    }
+}
+
 // B→C：设备详情页打开后按 ttl 续期预热（默认 120s，每 30s 采样一次）。
 void AgentApp::handleWarmReq(const rtnp::Frame* f) {
     using nlohmann::json;
@@ -3810,6 +3893,7 @@ void AgentApp::onFrame(rtnp::Frame* f) {
     case rtnp::DIAG_REQ: handleDiagReq(f); return;
     case rtnp::STORAGE_REQ: handleStorageReq(f); return;
     case rtnp::EXEC_REQ: handleExecReq(f); return;
+    case rtnp::SCAN_REQ: handleScanReq(f); return;
     case rtnp::TTY_LIST_REQ: {
         nlohmann::json arr = nlohmann::json::array();
         DIR* d = opendir("/dev");

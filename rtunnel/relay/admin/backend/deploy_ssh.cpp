@@ -171,6 +171,10 @@ bool DeploySsh::connect(const DeploySshTarget& t, std::string& err) {
         return false;
     }
 
+    return establish(t, err);
+}
+
+bool DeploySsh::establish(const DeploySshTarget& t, std::string& err) {
     LIBSSH2_SESSION* s = libssh2_session_init();
     if (!s) {
         err = "初始化 SSH 会话失败";
@@ -289,6 +293,22 @@ bool DeploySsh::connect(const DeploySshTarget& t, std::string& err) {
         return false;
     }
     return true;
+}
+
+bool DeploySsh::connectSocket(int fd, const DeploySshTarget& t, std::string& err) {
+    ensureInit();
+    close();
+    last_error_.clear();
+    if (fd < 0) {
+        err = "bad socket";
+        return false;
+    }
+    int fl = fcntl(fd, F_GETFL, 0);
+    fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+    int one = 1;
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    sock_ = fd;
+    return establish(t, err);
 }
 
 DeploySshResult DeploySsh::exec(const std::string& cmd, const std::string& stdin_data,

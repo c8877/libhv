@@ -68,7 +68,7 @@
       </div>
 
       <el-tabs class="dev-tabs" :model-value="mainTab" @tab-change="switchMainTab">
-        <el-tab-pane v-for="t in MAIN_TABS" :key="t.name" :label="t.label" :name="t.name" />
+        <el-tab-pane v-for="t in mainTabs" :key="t.name" :label="t.label" :name="t.name" />
       </el-tabs>
     </div>
 
@@ -307,6 +307,9 @@
                            :page-size="procPer" v-model:current-page="procPage"
                            @size-change="onProcSize" @current-change="onProcPage" />
           </div>
+        </el-tab-pane>
+        <el-tab-pane v-if="!isLocal && can('deploy.read')" label="局域网" name="lan" lazy>
+          <LanScanPanel :devid="devid" :sys="sys" :can-write="can('deploy.write')" />
         </el-tab-pane>
         <el-tab-pane label="能力" name="caps" lazy>
           <div v-if="sys" class="kv-rows">
@@ -1346,6 +1349,7 @@ import { ago, bytes, copyText, downloadJson, duration, kbPair, time } from '@/sh
 const FileManagerCard = defineAsyncComponent(() => import('@/components/FileManagerCard.vue'))
 const SvcManagerCard = defineAsyncComponent(() => import('@/components/SvcManagerCard.vue'))
 const StorageTreeCard = defineAsyncComponent(() => import('@/components/StorageTreeCard.vue'))
+const LanScanPanel = defineAsyncComponent(() => import('@/components/LanScanPanel.vue'))
 import DictChips from '@/components/DictChips.vue'
 
 const props = defineProps({
@@ -1464,7 +1468,10 @@ const MAIN_TABS = [
   { name: 'monitor', label: '监控' },
   { name: 'tty', label: '串口' },
   { name: 'caps', label: '能力' },
+  { name: 'lan', label: '局域网' },
 ]
+// 本地页没有 relay 会话，扫不了也装不了：局域网页签只在管理台出现
+const mainTabs = computed(() => (isLocal.value ? MAIN_TABS.filter((t) => t.name !== 'lan') : MAIN_TABS))
 const TAB_NAMES = new Set(MAIN_TABS.map((t) => t.name))
 function tabFromRoute() {
   const t = route.query.tab
@@ -2177,7 +2184,8 @@ async function pullHistory(force = false) {
 
 // ---------------------------------------------------------------- 主 tab
 function isFeatTab(name) {
-  return name === 'storage' || name === 'file' || name === 'service' || name === 'proc' || name === 'caps'
+  return name === 'storage' || name === 'file' || name === 'service' || name === 'proc' ||
+    name === 'caps' || name === 'lan'
 }
 
 function scrollPageTop() {

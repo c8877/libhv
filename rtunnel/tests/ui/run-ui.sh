@@ -21,6 +21,7 @@ SUITES=(
   admin/home
   admin/deploy
   admin/deploy-quick
+  admin/lan-scan
   admin/tables
   admin/proc-net
   admin/files

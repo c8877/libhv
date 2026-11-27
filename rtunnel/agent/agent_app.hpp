@@ -279,6 +279,7 @@ private:
     void handleDiagReq(const rtnp::Frame* f);
     void handleStorageReq(const rtnp::Frame* f);
     void handleExecReq(const rtnp::Frame* f);
+    void handleScanReq(const rtnp::Frame* f);
     static void powerTimerCb(htimer_t* t);
     // 校验本机 root 密码（/etc/shadow + crypt）。失败 err 给可展示的原因。
     bool verifyRootPassword(const std::string& password, std::string& err);

@@ -236,6 +236,7 @@ public:
     std::unordered_map<std::string, int> caps_net;                 // devid -> 支持 NET_REQ
     std::unordered_map<std::string, int> caps_proc;                // devid -> 支持 PROC_REQ
     std::unordered_map<std::string, int> caps_exec;                // devid -> 支持 EXEC_REQ
+    std::unordered_map<std::string, int> caps_scan;                // devid -> 支持 SCAN_REQ
     // 事件与分钟级指标：relay 线程写，管理面 worker 通过 takeXxx 取走（同一线程执行）
     std::vector<std::string> event_pending;
     std::vector<std::string> metric_pending;
@@ -254,7 +255,9 @@ public:
     uint32_t check_seq = 0;
     std::unordered_map<uint32_t, std::string> tty_list_results;
     std::unordered_map<uint32_t, std::string> net_results;
+    std::unordered_map<uint32_t, std::string> scan_results;
     uint32_t net_seq = 0;
+    uint32_t scan_seq = 0;
     std::unordered_map<uint32_t, std::string> proc_results;
     uint32_t proc_seq = 0;
     std::unordered_map<uint32_t, std::string> power_results;
@@ -369,6 +372,7 @@ private:
     int          agentNetCap(const char* devid);   // -1 未知 0 不支持 1 支持
     int          agentProcCap(const char* devid);  // -1 未知 0 不支持 1 支持
     int          agentExecCap(const char* devid);  // -1 未知 0 不支持 1 支持
+    int          agentScanCap(const char* devid);  // -1 未知 0 不支持 1 支持
     bool         startExec(const char* devid, const std::string& json, uint32_t& rid, std::string& err);
     // 取走执行结果；meta 是 EXEC_END 的 json，body 是带流标记的输出块。
     bool         takeExecResult(uint32_t rid, std::string& meta, std::string& body);
@@ -389,6 +393,9 @@ private:
     std::string  takeTtyListResult(uint32_t rid);
     bool         startNetQuery(const char* devid, const std::string& json, uint32_t& rid, std::string& err);
     std::string  takeNetResult(uint32_t rid);
+    // 让设备扫它所在子网（私网/单端口），结果里已经有 items
+    bool         startScanQuery(const char* devid, const std::string& json, uint32_t& rid, std::string& err);
+    std::string  takeScanResult(uint32_t rid);
     bool         netCacheGet(const std::string& key, uint64_t max_age_ms, std::string& out, uint64_t& ts);
     void         netCachePut(const std::string& key, const std::string& json);
     bool         startProcQuery(const char* devid, const std::string& json, uint32_t& rid, std::string& err);

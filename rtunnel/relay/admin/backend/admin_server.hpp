@@ -263,6 +263,8 @@ private:
     void handleDeployHostDelete(const HttpContextPtr& ctx);
     void handleDeployProbe(const HttpContextPtr& ctx);
     void handleDeployScan(const HttpContextPtr& ctx);
+    // 设备局域网扫描：让设备扫它所在子网，结果里标出已登记主机
+    int handleAgentScan(const HttpContextPtr& ctx);
     void handleDeployPackages(const HttpContextPtr& ctx);
     void handleDeployPackageUpload(const HttpContextPtr& ctx, const std::string& role);
     void handleDeployJobCreate(const HttpContextPtr& ctx);

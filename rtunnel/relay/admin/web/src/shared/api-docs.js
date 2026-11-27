@@ -409,6 +409,16 @@ export const DOCS = [
     resp: `{ "ts": 1763349000123, "scope": "tcp", "cached": false, "summary": { "tcp": 12, "udp": 6, "unix": 41, "ipc": 3 }, "tcp": { "total": 12, "listening": 5, "connected": 6, "entries": [{ "local_addr": "0.0.0.0", "local_port": 22, "remote_addr": "0.0.0.0", "remote_port": 0, "state": "LISTEN", "pid": 812, "comm": "sshd" }] } }`,
   },
   {
+    group: 'device', method: 'POST', path: '/api/v1/agents/:devid/scan', minRole: 'manager',
+    summary: '经设备扫描它所在的子网（找开着 SSH 的主机）',
+    params: [{ name: 'devid', in: 'path', desc: '设备 ID（跳板）' }],
+    note: '`cidr` 留空时设备用自己第一个私有 IPv4 所在网段（最多 /24）；只允许私有网段、' +
+      '最多 1024 个地址。有 nmap 用 nmap，没有就用内置 TCP connect。结果里的 `known` 表示已在' +
+      '「部署 → 主机」登记过；`via_devid` 回显是哪台设备扫的',
+    body: `{ "cidr": "192.168.1.0/24", "port": 22, "engine": "auto" }`,
+    resp: `{ "ok": true, "cidr": "192.168.1.0/24", "port": 22, "engine": "tcp", "scanned": 254, "duration_ms": 821, "via_devid": "mp135", "items": [{ "host": "192.168.1.50", "port": 22, "service": "ssh", "rtt_ms": 4, "known": false }] }`,
+  },
+  {
     group: 'device', method: 'GET', path: '/api/v1/agents/:devid/storage', minRole: 'viewer',
     summary: '分区与目录占用（按挂载点/路径/层级）',
     params: [

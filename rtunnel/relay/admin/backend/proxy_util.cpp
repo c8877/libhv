@@ -12,6 +12,11 @@
 #include <string.h>
 #include <ctype.h>
 
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <thread>
+
 std::atomic<int> g_proxy_active{0};
 
 ProxyGuard::ProxyGuard() { ++g_proxy_active; }
@@ -145,6 +150,11 @@ std::string dechunk(const std::string& in) {
 
 // 打开一条到本机 relay 的 RTNP 会话并 OPEN(devid, port)
 int openStream(const AdminConfig& cfg, const std::string& devid, int port, std::string& err) {
+    return openStreamTo(cfg, devid, std::string(), port, err);
+}
+
+int openStreamTo(const AdminConfig& cfg, const std::string& devid, const std::string& host,
+                 int port, std::string& err) {
     int fd = tcpConnect("127.0.0.1", cfg.shell_relay_port, 5000);
     if (fd < 0) { err = "relay connect failed"; return -1; }
 
@@ -166,8 +176,14 @@ int openStream(const AdminConfig& cfg, const std::string& devid, int port, std::
     if (!recvFrame(fd, t, sid, p) || t != 0x04) { err = "auth failed"; close(fd); return -1; }
 
     std::string open = rtnpStr(devid);
-    put16(open, (uint16_t)port);
-    sendFrame(fd, 0x10, 1, open);
+    if (!host.empty()) {
+        open += rtnpStr(host);            // OPEN_LAN：str host + u16 port
+        put16(open, (uint16_t)port);
+        sendFrame(fd, 0x10, 1, open, rtnp::OPEN_LAN);
+    } else {
+        put16(open, (uint16_t)port);
+        sendFrame(fd, 0x10, 1, open);
+    }
     if (!recvFrame(fd, t, sid, p) || t != 0x11) {
         if (t == 0x12 && p.size() > 2) {
             // OPEN_FAIL: u16 code + str msg
@@ -181,6 +197,76 @@ int openStream(const AdminConfig& cfg, const std::string& devid, int port, std::
     return fd;
 }
 
+
+namespace {
+
+// 设备流 ↔ socketpair 的双向桥。libssh2 只认 fd，所以给它本端，
+// 另一端由两个线程搬：本地字节 → DATA 帧；DATA 帧 → 本地字节。
+struct StreamBridge {
+    int relay_fd = -1;
+    int local_fd = -1;
+    std::mutex send_mu;
+    std::atomic<bool> dead{false};
+
+    void send(uint8_t type, uint32_t sid, const std::string& payload) {
+        std::lock_guard<std::mutex> lk(send_mu);
+        sendFrame(relay_fd, type, sid, payload);
+    }
+
+    void die() {
+        if (dead.exchange(true)) return;
+        ::shutdown(local_fd, SHUT_RDWR);
+        ::shutdown(relay_fd, SHUT_RDWR);
+    }
+};
+
+}  // namespace
+
+int openStreamSocket(const AdminConfig& cfg, const std::string& devid, const std::string& host,
+                     int port, std::string& err) {
+    int relay_fd = openStreamTo(cfg, devid, host, port, err);
+    if (relay_fd < 0) return -1;
+    int sp[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sp) != 0) {
+        err = "socketpair failed";
+        close(relay_fd);
+        return -1;
+    }
+    auto br = std::make_shared<StreamBridge>();
+    br->relay_fd = relay_fd;
+    br->local_fd = sp[1];
+
+    // 本地 → 设备：读到多少发多少；read 返回 0 说明调用方关了 fd
+    std::thread([br]() {
+        char buf[rtnp::MAX_PAYLOAD];
+        for (;;) {
+            ssize_t n = ::read(br->local_fd, buf, sizeof buf);
+            if (n <= 0) break;
+            br->send(0x13, 1, std::string(buf, (size_t)n));
+        }
+        br->die();
+    }).detach();
+
+    // 设备 → 本地：DATA 原样写回，并回窗口；关闭/错误时让本地端也断掉
+    std::thread([br]() {
+        uint8_t t = 0;
+        uint32_t sid = 0;
+        std::string p;
+        while (recvFrame(br->relay_fd, t, sid, p)) {
+            if (t == 0x13) {
+                if (!p.empty() && !writeAll(br->local_fd, p.data(), p.size())) break;
+                std::string w;
+                put32(w, (uint32_t)p.size());   // 窗口帧载荷是 u32 字节数
+                br->send(0x14, sid, w);
+                continue;
+            }
+            if (t == 0x15 || t == 0x16) break;   // CLOSE / RST
+        }
+        br->die();
+    }).detach();
+
+    return sp[0];
+}
 
 int openTtyStream(const AdminConfig& cfg, const std::string& devid, const std::string& path,
                   int baud, int data_bits, char parity, int stop_bits, uint16_t flags, std::string& err) {

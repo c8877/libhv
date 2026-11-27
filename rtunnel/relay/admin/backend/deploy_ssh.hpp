@@ -36,6 +36,10 @@ public:
 
     bool connect(const DeploySshTarget& t, std::string& err);
 
+    // 接管一个已经连通的 socket（例如经设备转发的流），只做握手与认证。
+    // 成功时 fd 归 DeploySsh 所有，close() 会关掉。
+    bool connectSocket(int fd, const DeploySshTarget& t, std::string& err);
+
     // 远端命令用登录用户的 shell 执行（同 ssh host 'cmd'）。
     // stdin_data 非空时先写入再关 stdin，用于 sudo -S。
     DeploySshResult exec(const std::string& cmd, const std::string& stdin_data,
@@ -49,6 +53,7 @@ public:
     const std::string& lastError() const { return last_error_; }
 
 private:
+    bool establish(const DeploySshTarget& t, std::string& err);
     void*       session_ = nullptr;
     void*       sftp_ = nullptr;
     int         sock_ = -1;

@@ -96,5 +96,8 @@ constexpr uint16_t OPEN_TTY_RDONLY   = 0x0040;   // 只读打开串口：agent �
 constexpr uint16_t OPEN_FS            = 0x0010;
 // 设备服务管理：payload = u8 trusted（是否可写由 agent 的 --svc-rw 决定）
 constexpr uint16_t OPEN_SVC           = 0x0020;
+// 经设备跳到它所在子网的主机（部署 agent 用）：payload = str host + u16 port。
+// agent 只接受私有 IPv4，端口限 22 或 allow_ports。
+constexpr uint16_t OPEN_LAN           = 0x0080;
 
 } // namespace rtnp

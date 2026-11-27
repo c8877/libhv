@@ -10,7 +10,8 @@
 #include "admin_server.hpp"
 #include "deploy_ssh.hpp"
 #include "proxy_util.hpp"
-#include "deploy_scan.hpp"
+#include "proxy_util.hpp"
+#include "../../../common/net_scan.hpp"
 #include "hash_util.hpp"
 #include "common/logging.hpp"
 #include "cpputil/json.hpp"
@@ -187,6 +188,10 @@ struct DeployConn {
     DeploySsh   ssh;
     bool        ready = false;
     DeployHostCtx h;
+    // 经某台在线设备跳板：连接先走到设备的 TCP 流，再交给 libssh2。
+    // 空串表示直连；cfg 由作业入口填，只在 ensure 里用。
+    std::string via_devid;
+    const AdminConfig* cfg = nullptr;
 
     bool ensure(const std::string& err_prefix, std::string& err) {
         if (ready) return true;
@@ -197,7 +202,21 @@ struct DeployConn {
         t.auth = h.auth;
         t.secret = h.secret;
         t.known_hosts = h.known_hosts;
-        if (!ssh.connect(t, err)) {
+        bool ok = false;
+        if (!via_devid.empty() && cfg) {
+            std::string perr;
+            int fd = openStreamSocket(*cfg, via_devid, h.host, h.port, perr);
+            if (fd < 0) {
+                err = err_prefix + "经设备 " + via_devid + " 连 " + h.host + ":" +
+                      std::to_string(h.port) + " 失败：" + perr;
+                return false;
+            }
+            ok = ssh.connectSocket(fd, t, err);
+        }
+        else {
+            ok = ssh.connect(t, err);
+        }
+        if (!ok) {
             err = err_prefix + err;
             return false;
         }
@@ -558,6 +577,11 @@ void AdminServer::handleDeployProbe(const HttpContextPtr& ctx) {
         "else echo INSTALLED=none; fi";
     DeployConn pc;
     pc.h = h;
+    pc.cfg = &cfg_;
+    {
+        auto bj = json::parse(ctx->body(), nullptr, false);
+        if (bj.is_object()) pc.via_devid = bj.value("via_devid", std::string());
+    }
     auto r = dRemote(pc, cmd, 25, 0);
     if (!r.ok) {
         db_.deployHostMark(id, "unreachable");
@@ -609,7 +633,7 @@ void AdminServer::handleDeployScan(const HttpContextPtr& ctx) {
     std::string engine = req.value("engine", std::string("auto"));
     if (engine != "nmap" && engine != "tcp") engine = "auto";
     if (port < 1 || port > 65535) port = 22;
-    auto r = deployScanSubnet(cidr, port, timeout_ms, engine);
+    auto r = netScanSubnet(cidr, port, timeout_ms, engine);
     if (!r.ok) {
         json out;
         out["error"] = r.error;
@@ -787,12 +811,13 @@ void AdminServer::handleDeployJobCreate(const HttpContextPtr& ctx) {
     // 组件参数校验（这些值会被拼进远端命令，先卡死字符集）
     if (component == "agent") {
         std::string devid = options.value("devid", std::string());
-        std::string server = options.value("server", std::string());
-        if (!dSafeToken(devid)) {
+        // devid 允许留空或 auto：真正部署时按目标机「架构+MAC」现算
+        if (!devid.empty() && devid != "auto" && !dSafeToken(devid)) {
             ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
             ctx->send("{\"error\":\"设备 ID 只能是字母数字和 . _ -\"}");
             return;
         }
+        std::string server = options.value("server", std::string());
         if (!dSafeHost(server) || server.find(':') == std::string::npos) {
             ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
             ctx->send("{\"error\":\"relay 地址要写成 host:port\"}");
@@ -917,6 +942,8 @@ void AdminServer::deployRunJob(long long job_id) {
     dFillHost(cfg_.db_path, hj, h);
     DeployConn conn;
     conn.h = h;
+    conn.cfg = &cfg_;
+    conn.via_devid = options.value("via_devid", std::string());
 
     std::string actor = job.value("actor", std::string("system"));
     auto fail = [&](const std::string& step, const std::string& msg) {
@@ -1034,6 +1061,30 @@ void AdminServer::deployRunJob(long long job_id) {
     // 4. 写配置（必须在 install.sh --start 之前，agent 会检查 args 文件）
     if (component == "agent") {
         std::string devid = options.value("devid", std::string());
+        // devid=auto/空：用目标机的「架构+MAC」现算，和「一键安装」一致，
+        // 经设备跳板部署时不需要事先知道 MAC。
+        if (devid.empty() || devid == "auto") {
+            dLog(db_, job_id, "配置", "按目标机架构与 MAC 生成设备 ID");
+            auto dr = dRemote(conn,
+                              "m=$(uname -m); "
+                              "mac=$(cat /sys/class/net/*/address 2>/dev/null | "
+                              "grep -v '^00:00:00:00:00:00$' | head -1 | tr -d ':\n'); "
+                              "echo DEVID=$m$mac",
+                              20, job_id);
+            std::string got;
+            size_t dp = dr.out.find("DEVID=");
+            if (dp != std::string::npos) {
+                got = dTrim(dr.out.substr(dp + 6));
+                size_t nl = got.find_first_of("\r\n");
+                if (nl != std::string::npos) got = got.substr(0, nl);
+            }
+            if (!dr.ok || got.empty() || !dSafeToken(got)) {
+                fail("配置", "生成设备 ID 失败（读不到架构或 MAC）" +
+                                 (dr.out.empty() ? std::string() : "：" + dTrim(dr.out)));
+                return;
+            }
+            devid = got;
+        }
         std::string server = options.value("server", std::string());
         std::string allow = options.value("allow", std::string());
         std::string args = "--devid " + devid + " --server " + server;

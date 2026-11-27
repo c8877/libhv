@@ -86,6 +86,8 @@ enum Type : uint8_t {
     EXEC_DATA      = 0x45,   // C→B：原始字节，首字节 0=stdout 1=stderr，顺序拼接；sid 回显
     EXEC_END       = 0x46,   // C→B：str json {ok,exit_code,signal,duration_ms,stdout_bytes,
                              //                     stderr_bytes,truncated,timed_out,error}；sid 回显
+    SCAN_REQ       = 0x47,   // B→C：str json {cidr,port,timeout_ms,engine}；sid=请求号
+    SCAN_INFO      = 0x48,   // C→B：str json {ok,error,engine,cidr,scanned,duration_ms,items}；sid 回显
 };
 
 // 错误码

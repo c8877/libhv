@@ -31,6 +31,30 @@ curl -fsSLk 'https://relay:9443/install/atk-…?server=10.0.0.10:18443&allow=22'
 - 脚本会写 `/opt/data/etc/rtunnel-agent.args`（devid / server / allow）后执行包内 `install.sh --start`，
   有 systemd 时再 `systemctl restart` 让新参数生效。
 
+## 设备局域网（经 agent 扫描与接入）
+
+设备详情 →「局域网」页签，让设备去扫它自己所在的子网，再把新主机装成主 relay 的设备：
+
+```
+[*] 设备 A（agent）-- ICMP/TCP --> 同子网的 B/C/D
+ |                                      ^
+ | SSH 经 OPEN_LAN 跳到 B:22            | B 直连主 relay 数据面
+ +--------------------------------------+
+```
+
+- 扫描由 agent 完成（`SCAN_REQ` / `SCAN_INFO`），relay 只转发与标注：
+  `POST /api/v1/agents/:devid/scan {cidr,port,engine}`，`cidr` 留空时设备用自己第一个私有
+  IPv4 所在网段（最多 /24）。只允许私有网段、最多 1024 个地址；有 nmap 用 nmap，没有就用
+  内置 TCP connect（128 并发）。结果里的 `known` 表示已在「部署 → 主机」登记。
+- 接入时凭据只保存在 relay：先 `POST /api/v1/deploy/hosts` 登记，再
+  `POST /api/v1/deploy/hosts/:id/probe {via_devid}` 验证并取目标架构，然后选该架构的
+  agent 包起作业，`options.via_devid` 指向跳板设备。
+- 跳转用 `OPEN_LAN`（payload = `str host + u16 port`）：agent 只接受私有 IPv4，端口限 22
+  或 `--allow` 里的端口，不跟随公网地址，避免设备被当成任意 TCP 出口。
+- 目标机仍然要能直连主 relay 数据面；设备只提供「到子网的 SSH 通道」，不做数据面中继。
+- `options.devid` 可以写 `auto`：作业会用目标机的 `uname -m` + 第一块网卡 MAC 现算
+  `<arch><mac>`，与「一键安装」一致。
+
 ## 扫描网段
 
 不知道要装哪台机器时，填一个私有网段（如 `192.168.1.0/24`，最多 1024 个地址）。

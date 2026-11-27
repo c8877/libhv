@@ -10,6 +10,7 @@
 #if defined(WITH_OPENSSL)
 #include "openssl/evp.h"
 #endif
+#include <map>
 #include <set>
 #include <ctype.h>
 
@@ -595,6 +596,118 @@ int AdminServer::handleAgentNet(const HttpContextPtr& ctx) {
         json j = json::parse(js, nullptr, false);
         if (!j.is_discarded()) j["cached"] = false;
         ctx->send(j.is_discarded() ? js : j.dump());
+    });
+    return HTTP_STATUS_NEXT;
+}
+
+// 经设备扫它所在子网：设备在子网里，扫描只能由它做；管理台只负责转发与标注。
+// 返回的设备列表里 known=true 表示这条主机已经在「部署 → 主机」里登记过。
+int AdminServer::handleAgentScan(const HttpContextPtr& ctx) {
+    std::string devid = ctx->param("devid");
+    if (!ownsDevid(devid)) {
+        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
+        ctx->send("{\"error\":\"forbidden\"}");
+        return HTTP_STATUS_OK;
+    }
+    auto req = json::parse(ctx->body(), nullptr, false);
+    if (req.is_discarded() || !req.is_object()) req = json::object();
+    std::string cidr = req.value("cidr", std::string());
+    int port = req.value("port", 22);
+    int timeout_ms = req.value("timeout_ms", 600);
+    std::string engine = req.value("engine", std::string("auto"));
+    if (engine != "nmap" && engine != "tcp") engine = "auto";
+    if (port < 1 || port > 65535) port = 22;
+    if (timeout_ms < 100) timeout_ms = 100;
+    if (timeout_ms > 2000) timeout_ms = 2000;
+
+    bool online = callRelay([this, &devid]() {
+                      return relay_->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
+                  }) == "1";
+    if (!online) {
+        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
+        ctx->send("{\"error\":\"device offline\"}");
+        return HTTP_STATUS_OK;
+    }
+    int cap = -1;
+    callRelay([this, &devid, &cap]() {
+        cap = relay_->agentScanCap(devid.c_str());
+        return std::string("1");
+    });
+    if (cap == 0) {
+        ctx->response->status_code = HTTP_STATUS_NOT_IMPLEMENTED;
+        ctx->send("{\"error\":\"agent 版本不支持局域网扫描，请先升级 agent\"}");
+        return HTTP_STATUS_OK;
+    }
+
+    json q;
+    q["cidr"] = cidr;
+    q["port"] = port;
+    q["timeout_ms"] = timeout_ms;
+    q["engine"] = engine;
+    std::string payload = q.dump();
+    uint32_t rid = 0;
+    std::string err;
+    bool sent = callRelay([this, &devid, &payload, &rid, &err]() {
+                    return relay_->startScanQuery(devid.c_str(), payload, rid, err) ? std::string("1")
+                                                                                    : std::string("0");
+                }) == "1";
+    if (!sent) {
+        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
+        ctx->send("{\"error\":\"" + (err.empty() ? std::string("device offline") : err) + "\"}");
+        return HTTP_STATUS_OK;
+    }
+
+    // /24 单端口在板子上通常几秒，给 20s 上限；扫描本身在 agent 的查询线程里跑
+    hv::async([this, ctx, rid, devid, port, cidr]() {
+        std::string js;
+        for (int i = 0; i < 400; ++i) {
+            usleep(50000);
+            js = callRelay([this, rid]() { return relay_->takeScanResult(rid); });
+            if (!js.empty()) break;
+        }
+        if (js.empty()) {
+            ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
+            ctx->send("{\"error\":\"扫描超时\",\"hint\":\"换小一点的网段，或稍后重试\"}");
+            return HTTP_STATUS_OK;
+        }
+        json j = json::parse(js, nullptr, false);
+        if (j.is_discarded()) {
+            ctx->response->status_code = HTTP_STATUS_BAD_GATEWAY;
+            ctx->send("{\"error\":\"bad scan result\"}");
+            return HTTP_STATUS_OK;
+        }
+        if (!j.value("ok", false)) {
+            // agent 报的是请求本身不合法（网段/权限），原样带回让页面提示
+            j["via_devid"] = devid;
+            ctx->send(j.dump());
+            return HTTP_STATUS_OK;
+        }
+        // 已登记过的主机标出来，并带上 host_id，页面可直接跳到部署表单
+        std::map<std::string, long long> known;
+        std::string hosts_raw;
+        if (db_.deployHostList(hosts_raw)) {
+            auto hj = json::parse(hosts_raw, nullptr, false);
+            if (hj.is_object() && hj.contains("items")) {
+                for (auto& h : hj["items"]) {
+                    known[h.value("host", std::string()) + ":" +
+                          std::to_string(h.value("port", 22))] = h.value("id", (long long)0);
+                }
+            }
+        }
+        if (j.contains("items") && j["items"].is_array()) {
+            for (auto& it : j["items"]) {
+                std::string key = it.value("host", std::string()) + ":" +
+                                  std::to_string(it.value("port", port));
+                auto f = known.find(key);
+                it["known"] = (f != known.end());
+                if (f != known.end()) it["host_id"] = f->second;
+            }
+        }
+        j["via_devid"] = devid;
+        if (!cidr.empty()) j["requested_cidr"] = cidr;
+        auditEx("deploy.scan", "agent", devid, "ok",
+                "via=" + devid + " found=" + std::to_string(j["items"].size()));
+        ctx->send(j.dump());
     });
     return HTTP_STATUS_NEXT;
 }
