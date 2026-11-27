@@ -52,8 +52,10 @@ curl -fsSLk 'https://relay:9443/install/atk-…?server=10.0.0.10:18443&allow=22'
 - 跳转用 `OPEN_LAN`（payload = `str host + u16 port`）：agent 只接受私有 IPv4，端口限 22
   或 `--allow` 里的端口，不跟随公网地址，避免设备被当成任意 TCP 出口。
 - 目标机仍然要能直连主 relay 数据面；设备只提供「到子网的 SSH 通道」，不做数据面中继。
-- `options.devid` 可以写 `auto`：作业会用目标机的 `uname -m` + 第一块网卡 MAC 现算
+- `options.devid` 可以写 `auto`：作业会用目标机的 `uname -m` + 第一块有 MAC 的网卡现算
   `<arch><mac>`，与「一键安装」一致。
+- 安装完成后会 `systemctl restart` 对应服务：`install.sh --start` 只做 `enable`，已在跑的服务
+  不会自动换到新二进制/新 devid。验证步骤在重启之后读版本与状态。
 
 ## 扫描网段
 
