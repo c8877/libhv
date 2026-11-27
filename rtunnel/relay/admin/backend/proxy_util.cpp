@@ -13,6 +13,8 @@
 #include <ctype.h>
 
 #include <atomic>
+#include <condition_variable>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -176,8 +178,9 @@ int openStreamTo(const AdminConfig& cfg, const std::string& devid, const std::st
     if (!recvFrame(fd, t, sid, p) || t != 0x04) { err = "auth failed"; close(fd); return -1; }
 
     if (!host.empty()) {
-        // OPEN_LAN 的 payload 是 str host + u16 port，devid 由 relay 自己消费
-        std::string open = rtnpStr(host);
+        // 客户端→relay：devid + str host + u16 port；relay 找设备后再只把 host+port 转给 agent
+        std::string open = rtnpStr(devid);
+        open += rtnpStr(host);
         put16(open, (uint16_t)port);
         sendFrame(fd, 0x10, 1, open, rtnp::OPEN_LAN);
     } else {
@@ -208,14 +211,61 @@ struct StreamBridge {
     int local_fd = -1;
     std::mutex send_mu;
     std::atomic<bool> dead{false};
+    // 发往设备的 DATA 受 credit 限制：超发会被 agent 判协议错误并断开
+    std::mutex credit_mu;
+    std::condition_variable credit_cv;
+    uint32_t credit = rtnp::DEFAULT_CREDIT;
+    // 设备→本地先入队，由独立线程写 socketpair：
+    // 直接写会在 libssh2 忙于写方向时阻塞收帧，进而把 relay 的发送缓冲撑爆而断链。
+    std::mutex q_mu;
+    std::condition_variable q_cv;
+    struct LocalChunk {
+        std::string data;
+        uint32_t sid = 0;
+    };
+    std::deque<LocalChunk> to_local;
+    size_t q_bytes = 0;
 
     void send(uint8_t type, uint32_t sid, const std::string& payload) {
         std::lock_guard<std::mutex> lk(send_mu);
         sendFrame(relay_fd, type, sid, payload);
     }
 
+    // 拿额度再发；返回 false 表示桥已断
+    bool takeCredit(size_t want, size_t& got) {
+        std::unique_lock<std::mutex> lk(credit_mu);
+        credit_cv.wait(lk, [&] { return dead.load() || credit > 0; });
+        if (dead.load()) return false;
+        got = want < credit ? want : credit;
+        credit -= (uint32_t)got;
+        return true;
+    }
+
+    void addCredit(uint32_t n) {
+        {
+            std::lock_guard<std::mutex> lk(credit_mu);
+            credit += n;
+        }
+        credit_cv.notify_all();
+    }
+
+    // 入队（最多 8MB，超了就让收帧线程等一等）
+    void pushLocal(const char* p, size_t n, uint32_t sid) {
+        std::unique_lock<std::mutex> lk(q_mu);
+        q_cv.wait(lk, [&] { return dead.load() || q_bytes < 8 * 1024 * 1024; });
+        if (dead.load()) return;
+        LocalChunk c;
+        c.data.assign(p, n);
+        c.sid = sid;
+        to_local.push_back(std::move(c));
+        q_bytes += n;
+        q_cv.notify_all();
+    }
+
     void die() {
         if (dead.exchange(true)) return;
+        credit_cv.notify_all();
+        q_cv.notify_all();
         ::shutdown(local_fd, SHUT_RDWR);
         ::shutdown(relay_fd, SHUT_RDWR);
     }
@@ -233,6 +283,10 @@ int openStreamSocket(const AdminConfig& cfg, const std::string& devid, const std
         close(relay_fd);
         return -1;
     }
+    // tcpConnect 设了 5s 收发超时，长连接必须清掉：SSH 静默超过 5s 不是断链
+    struct timeval no_to{};
+    setsockopt(relay_fd, SOL_SOCKET, SO_RCVTIMEO, &no_to, sizeof(no_to));
+    setsockopt(relay_fd, SOL_SOCKET, SO_SNDTIMEO, &no_to, sizeof(no_to));
     auto br = std::make_shared<StreamBridge>();
     br->relay_fd = relay_fd;
     br->local_fd = sp[1];
@@ -243,7 +297,13 @@ int openStreamSocket(const AdminConfig& cfg, const std::string& devid, const std
         for (;;) {
             ssize_t n = ::read(br->local_fd, buf, sizeof buf);
             if (n <= 0) break;
-            br->send(0x13, 1, std::string(buf, (size_t)n));
+            size_t off = 0;
+            while (off < (size_t)n) {
+                size_t got = 0;
+                if (!br->takeCredit((size_t)n - off, got)) return;
+                br->send(0x13, 1, std::string(buf + off, got));
+                off += got;
+            }
         }
         br->die();
     }).detach();
@@ -255,15 +315,49 @@ int openStreamSocket(const AdminConfig& cfg, const std::string& devid, const std
         std::string p;
         while (recvFrame(br->relay_fd, t, sid, p)) {
             if (t == 0x13) {
-                if (!p.empty() && !writeAll(br->local_fd, p.data(), p.size())) break;
-                std::string w;
-                put32(w, (uint32_t)p.size());   // 窗口帧载荷是 u32 字节数
-                br->send(0x14, sid, w);
+                // 窗口等本地真正写出去再回，形成端到端背压；
+                // 立刻 ack 会让 relay 的发送缓冲被撑爆（16MB 上限直接断链）。
+                if (!p.empty()) br->pushLocal(p.data(), p.size(), sid);
+                continue;
+            }
+            if (t == 0x14 && p.size() >= 4) {
+                // relay/agent 给的发送额度
+                uint32_t n = ((uint32_t)(uint8_t)p[0] << 24) | ((uint32_t)(uint8_t)p[1] << 16) |
+                             ((uint32_t)(uint8_t)p[2] << 8) | (uint8_t)p[3];
+                br->addCredit(n);
                 continue;
             }
             if (t == 0x15 || t == 0x16) break;   // CLOSE / RST
         }
         br->die();
+    }).detach();
+
+    // 本地写线程：只负责把队列写进 socketpair，不参与收帧
+    std::thread([br]() {
+        for (;;) {
+            StreamBridge::LocalChunk one;
+            bool has = false;
+            {
+                std::unique_lock<std::mutex> lk(br->q_mu);
+                br->q_cv.wait(lk, [&] { return br->dead.load() || !br->to_local.empty(); });
+                if (br->dead.load() && br->to_local.empty()) return;
+                if (!br->to_local.empty()) {
+                    one = std::move(br->to_local.front());
+                    br->to_local.pop_front();
+                    br->q_bytes -= one.data.size();
+                    has = true;
+                    br->q_cv.notify_all();
+                }
+            }
+            if (!has) continue;
+            if (!writeAll(br->local_fd, one.data.data(), one.data.size())) {
+                br->die();
+                return;
+            }
+            std::string w;
+            put32(w, (uint32_t)one.data.size());
+            br->send(0x14, one.sid, w);
+        }
     }).detach();
 
     return sp[0];
