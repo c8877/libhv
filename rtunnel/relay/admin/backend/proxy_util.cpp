@@ -175,12 +175,13 @@ int openStreamTo(const AdminConfig& cfg, const std::string& devid, const std::st
     sendFrame(fd, 0x03, 0, auth);
     if (!recvFrame(fd, t, sid, p) || t != 0x04) { err = "auth failed"; close(fd); return -1; }
 
-    std::string open = rtnpStr(devid);
     if (!host.empty()) {
-        open += rtnpStr(host);            // OPEN_LAN：str host + u16 port
+        // OPEN_LAN 的 payload 是 str host + u16 port，devid 由 relay 自己消费
+        std::string open = rtnpStr(host);
         put16(open, (uint16_t)port);
         sendFrame(fd, 0x10, 1, open, rtnp::OPEN_LAN);
     } else {
+        std::string open = rtnpStr(devid);
         put16(open, (uint16_t)port);
         sendFrame(fd, 0x10, 1, open);
     }
