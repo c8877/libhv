@@ -13,6 +13,24 @@ relay / client 装上去，不用先手工 scp。测试环境改用直推（不�
                                                   → install.sh → 验证 → 清理
 ```
 
+## 一键安装（免 SSH）
+
+「部署 → 一键安装」不需要登记主机和凭据：选 web/lite 变体、填 relay 地址（`host:port`）与端口
+白名单、选令牌有效期，页面生成一条 `curl | sh` 命令。目标机只要有 `sh`、`curl`、`tar` 和 root
+权限，就能自己下载安装：
+
+```sh
+curl -fsSLk 'https://relay:9443/install/atk-…?server=10.0.0.10:18443&allow=22' | sh
+```
+
+- 设备 ID 由目标机的架构与 MAC 拼成（如 `armv7laabbccddeeff`），同一条命令可以在多台机器上执行。
+- 令牌是 `purpose=install` 的临时 atk：只能取 `/install/:token` 与 `/install/:token/pkg`，不能调
+  管理 API，到期自动失效；在「API Token」里显示为「临时安装」，可提前停用或删除。
+- 安装包按 `uname -m` 在 `packages/agent/` 里找该变体的最新版本；`armv6l/armv7l/armv8l/arm`
+  统一按 `armv7l` 找，`arm64 → aarch64`、`amd64 → x86_64`。
+- 脚本会写 `/opt/data/etc/rtunnel-agent.args`（devid / server / allow）后执行包内 `install.sh --start`，
+  有 systemd 时再 `systemctl restart` 让新参数生效。
+
 ## 扫描网段
 
 不知道要装哪台机器时，填一个私有网段（如 `192.168.1.0/24`，最多 1024 个地址）。
