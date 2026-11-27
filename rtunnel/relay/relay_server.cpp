@@ -2197,11 +2197,17 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             bool is_tty = (f->flags & rtnp::OPEN_TTY) != 0;
             bool is_fs = (f->flags & rtnp::OPEN_FS) != 0;
             bool is_svc = (f->flags & rtnp::OPEN_SVC) != 0;
+            bool is_lan = (f->flags & rtnp::OPEN_LAN) != 0;
             uint16_t port = 0;
             uint8_t fs_rw = 0;
+            std::string lan_host;
             if (is_fs || is_svc) {
                 if (is_fs) fs_rw = r.u8();
                 r.u8();   // trusted：客户端值忽略，relay 转发时重写
+            } else if (is_lan) {
+                // OPEN_LAN：devid + 子网目标 host + port
+                lan_host = r.strBytes();
+                port = r.u16();
             } else if (!is_tty) {
                 // OPEN_TTY 的 payload 是 devid + tty_path + termios，没有端口
                 port = r.u16();
@@ -2211,7 +2217,8 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
                 // 负载布局：[devid/目标 devid][tty path][baud:u32][db][parity][stop]
                 r.str(tty_path, sizeof(tty_path));
             }
-            if (r.err || devid[0] == '\0' || (!is_shell && !is_tty && !is_fs && !is_svc && port == 0)) {
+            if (r.err || devid[0] == '\0' || (is_lan && lan_host.empty()) ||
+                (!is_shell && !is_tty && !is_fs && !is_svc && !is_lan && port == 0)) {
                 sendErr(c->io, rtnp::OPEN_FAIL, f->sid, rtnp::PROTOCOL_ERROR, "bad open");
                 return;
             }
@@ -2310,6 +2317,12 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
                 // payload: u8 trusted。是否可写由 agent 的 --svc-rw 决定
                 char pl[1] = {1};
                 rtnp::send(agent->io, rtnp::OPEN, s->c_sid, pl, sizeof(pl), f->flags);
+            } else if (is_lan) {
+                // 子网跳板：payload = str host + u16 port（agent 只接受私有 IPv4）
+                rtnp::Writer w;
+                w.str(lan_host.c_str());
+                w.u16(port);
+                rtnp::send(agent->io, rtnp::OPEN, s->c_sid, w.data, (uint16_t)w.len, f->flags);
             } else {
                 rtnp::Writer w;
                 w.u16(port);
