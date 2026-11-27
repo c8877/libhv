@@ -175,7 +175,7 @@
         <el-form ref="qFormRef" :model="qform" :rules="qRules" label-width="104px"
                  class="dep-form" @submit.prevent>
           <div class="sec"><span class="sec-no">1</span>目标系统
-            <span class="muted">只需要 Linux + sh + curl，不用 SSH、不用先装 client</span>
+            <span class="muted">只需要 Linux + sh + curl，root 执行；不用 SSH、不用先装 client</span>
           </div>
 
           <el-form-item label="安装包">
@@ -237,7 +237,7 @@
         </template>
 
         <div class="hint muted">
-          脚本会在目标机上做：识别架构与 MAC → 生成设备 ID（&lt;架构&gt;&lt;MAC&gt;）→
+          脚本用 root 执行，会在目标机上做：识别架构与 MAC → 生成设备 ID（&lt;架构&gt;&lt;MAC&gt;）→
           下载安装包 → 写 /opt/data/etc/rtunnel-agent.args → 执行包内 install.sh → 启动服务。
           安装完成后回「主机」页或设备列表看是否上线。
         </div>
