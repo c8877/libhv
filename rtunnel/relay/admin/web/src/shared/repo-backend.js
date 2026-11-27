@@ -130,7 +130,7 @@ export function createRepoBackend(opts = {}) {
         root: '/',
         rw: !!opts.writable,
         caps: {
-          flat: false, tree: true, hidden: false, dirSize: false,
+          flat: false, tree: true, hidden: false, dirSize: true,
           mkdir: !!opts.writable, touch: false,
           rename: !!opts.writable, move: !!opts.writable,
           pack: true, rowEdit: opts.canEdit === undefined ? !!opts.writable : !!opts.canEdit,
@@ -177,8 +177,11 @@ export function createRepoBackend(opts = {}) {
       })
     },
 
-    size() {
-      return Promise.resolve({ bytes: 0, truncated: false })
+    size(path) {
+      return Api.get('/api/v1/files?action=size&dir=' + enc(relOf(path || '/'))).then((r) => ({
+        bytes: Number(r && r.bytes) || 0,
+        truncated: !!(r && r.truncated),
+      }))
     },
 
     mkdir(path) {

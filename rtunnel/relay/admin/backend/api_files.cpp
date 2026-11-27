@@ -53,6 +53,29 @@ static void walkDir(const std::string& dir, const std::string& rel, const std::s
     closedir(d);
 }
 
+// 目录递归体积：不跟随符号链接；文件数超预算就停，返回 truncated
+static uint64_t dirBytes(const std::string& dir, int& budget, bool& truncated) {
+    DIR* d = opendir(dir.c_str());
+    if (!d) return 0;
+    uint64_t total = 0;
+    struct dirent* de;
+    while ((de = readdir(d)) != NULL) {
+        std::string name = de->d_name;
+        if (!adminValidFileName(name)) continue;
+        if (budget <= 0) { truncated = true; break; }
+        std::string path = dir + "/" + name;
+        struct stat st{};
+        if (lstat(path.c_str(), &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) total += dirBytes(path, budget, truncated);
+        else if (S_ISREG(st.st_mode)) {
+            total += (uint64_t)st.st_size;
+            budget--;
+        }
+    }
+    closedir(d);
+    return total;
+}
+
 static bool listDir(const std::string& dir, const std::string& rel, std::vector<FileEnt>& out) {
     DIR* d = opendir(dir.c_str());
     if (!d) return false;
@@ -117,6 +140,14 @@ void AdminServer::handleFiles(const HttpContextPtr& ctx) {
     }
     std::string rel = dir;
     if (!rel.empty() && rel[0] == '/') rel.erase(0, 1);
+    // 目录体积（选中目录时前端要显示大小），独立于列表排序
+    if (ctx->param("action") == "size") {
+        int budget = 200000;
+        bool truncated = false;
+        uint64_t bytes = dirBytes(abs, budget, truncated);
+        ctx->send(json{{"bytes", bytes}, {"truncated", truncated}}.dump());
+        return;
+    }
     std::string sort = ctx->param("sort", "name");
     std::string order = ctx->param("order", "asc");
     std::string q = ctx->param("q");

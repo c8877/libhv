@@ -286,16 +286,28 @@ tr.editing td{background:var(--sel)}
 .rowmenu{position:fixed;pointer-events:auto;z-index:2147483200;min-width:132px;background:var(--panel);border:1px solid var(--line);border-radius:9px;
   box-shadow:0 10px 30px var(--shadow);padding:4px}
 .rowmenu[hidden]{display:none}
-.rowmenu button{display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--fg);
+.rowmenu button{display:flex;align-items:center;gap:9px;width:100%;text-align:left;border:0;background:transparent;color:var(--fg);
   padding:6px 10px;border-radius:6px;font-size:13px;white-space:nowrap;margin:0}
 .rowmenu button:hover{background:var(--hover)}
 .rowmenu button.danger{color:#ef4444}
-.rowmenu .sep{height:1px;background:var(--line);margin:4px 2px}
-.empty{padding:48px 16px;text-align:center;color:var(--muted)}
+.rowmenu .mi{width:15px;height:15px;flex:0 0 15px;display:inline-flex;align-items:center;justify-content:center;color:var(--muted)}
+.rowmenu .mi svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.rowmenu button.danger .mi{color:#ef4444}
+.rowmenu .sep{height:1px;background:var(--line);margin:5px 4px}
+.empty{padding:44px 16px;text-align:center;color:var(--muted)}
+.empty .et{font-size:14px;color:var(--fg);margin-bottom:6px}
+.empty .eh{font-size:12px;margin-bottom:14px}
+.empty .ea{display:flex;gap:8px;justify-content:center}
+.empty .ea button{padding:5px 12px}
 footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px solid var(--line);background:var(--panel);font-size:12px;color:var(--muted);min-height:40px}
 .summary{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dest{margin-left:auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
 .dest:empty{display:none}
+.dest.drag{color:var(--accent)}
+.selbar{display:flex;align-items:center;gap:8px;width:100%;color:var(--fg)}
+.selbar .spacer{flex:1}
+.selbar button{padding:3px 10px;font-size:12px}
+footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode .note{display:none}
 .up{display:none;align-items:center;gap:8px;margin-left:auto;min-width:0}
 .up.show{display:flex}
 .up .nm{max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fg)}
@@ -381,7 +393,9 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
         folder: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
         file: '<svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>',
         image: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="9" r="1.6"/><path d="m4 17 5-5 4 4 2-2 5 4"/></svg>',
-        link: '<svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/></svg>'
+        link: '<svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/></svg>',
+        info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.6h.01"/></svg>',
+        move: '<svg viewBox="0 0 24 24"><path d="M4 12h15"/><path d="m14 7 5 5-5 5"/></svg>'
     };
 
     var HTML = `
@@ -419,9 +433,23 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
         </tr></thead>
         <tbody id="rows"></tbody>
       </table>
-      <div class="empty" id="empty" hidden>空目录</div>
+      <div class="empty" id="empty" hidden>
+        <div class="et" id="emptyTitle">空目录</div>
+        <div class="eh" id="emptyHint">把文件拖到这里，或右键空白处新建 / 上传</div>
+        <div class="ea" id="emptyActs">
+          <button id="emptyMkdir">新建文件夹</button>
+          <button class="primary" id="emptyUpload">上传文件</button>
+        </div>
+      </div>
     </div>
     <footer>
+      <div class="selbar" id="selbar" hidden>
+        <span class="seltxt" id="seltxt">已选 0 项</span>
+        <span class="spacer"></span>
+        <button id="selPack" hidden>打包下载</button>
+        <button class="danger" id="selDel">删除</button>
+        <button id="selClear">取消选择</button>
+      </div>
       <div class="summary" id="summary">—</div>
       <span class="note" id="note" hidden></span>
       <span class="meta" id="meta"></span>
@@ -711,6 +739,8 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
         var ids = ['close', 'title', 'rootLine', 'crumb', 'path', 'editPath', 'refresh', 'hidden', 'rowmenu',
             'note', 'search', 'meta', 'all', 'rows', 'empty', 'summary', 'dest', 'viewToggle',
             'expandAll', 'collapseAll', 'fullscreen', 'hiddenBtn',
+            'selbar', 'seltxt', 'selPack', 'selDel', 'selClear',
+            'emptyTitle', 'emptyHint', 'emptyActs', 'emptyMkdir', 'emptyUpload',
             'upbox', 'upname', 'upbar', 'uppct', 'upcancel', 'editor', 'edTitle', 'edHost', 'edTree',
             'edClose', 'edCancel', 'edSave', 'preview', 'pvTitle', 'pvBody', 'pvClose',
             'jsonview', 'jvTitle', 'jvBody', 'jvClose', 'jvSource', 'jvExpand', 'jvCollapse', 'toast', 'file'];
@@ -776,6 +806,13 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
         on('all', 'change', function () { self.selectAll(self.q.all.checked); });
         on('search', 'input', function () { self.setFilter(self.q.search.value); });
         on('upcancel', 'click', function () { self.uploadCancel = true; });
+        // 底栏：选中后的批量动作
+        on('selClear', 'click', function () { self.sel.clear(); self.render(); });
+        on('selPack', 'click', function () { self.archiveSelected(); });
+        on('selDel', 'click', function () { self.removeSelected(); });
+        // 空目录直接给入口，不要求用户先知道右键
+        on('emptyMkdir', 'click', function () { self.createEntry('mkdir', '新建文件夹名称：', 'newdir', self.cwd); });
+        on('emptyUpload', 'click', function () { self.pickUpload(self.cwd); });
         on('edClose', 'click', function () { self.closeEditor(); });
         on('edCancel', 'click', function () { self.closeEditor(); });
         on('edSave', 'click', function () { self.saveEditor(); });
@@ -814,12 +851,16 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
                 return;
             }
             if (e.target.closest('button')) return;
-            // 单击只做选中，进目录/看详情走双击；展开仍用行首箭头
-            self.clickSelect(tr, tr.dataset.path);
+            if (tr.dataset.type !== 'dir') return;
+            if (self.isTree()) {
+                self.toggleExpand(tr.dataset.path);
+            } else if (e.target.closest('.nm')) {
+                self._navAt = Date.now();
+                self.openEntry(tr.dataset.path, 'dir');
+            }
         });
         this.q.rows.addEventListener('dblclick', function (e) {
             if (e.target.closest('button')) return;
-            self.cancelSelRender();
             var tr = e.target.closest('tr');
             if (!tr || tr.dataset.path === undefined) return;
             if (tr.dataset.type === 'dir') {
@@ -961,16 +1002,31 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
             });
             this._ro.observe(this.overlay.querySelector('.win'));
         }
-        // 拖拽上传
-        this.overlay.addEventListener('dragover', function (e) { e.preventDefault(); });
+        // 拖拽上传：只有真的在拖文件时才提示落点，平时底栏留空
+        var dropDir = function (e) {
+            var tr = e.target && e.target.closest ? e.target.closest('tr') : null;
+            if (tr && tr.dataset && tr.dataset.type === 'dir') return tr.dataset.path;
+            return self.cwd;
+        };
+        var showDrop = function (e) {
+            if (self.readonly || !self.rw || !self.connected) return;
+            var d = dropDir(e);
+            self.q.dest.textContent = '松开上传到 ' + d;
+            self.q.dest.classList.add('drag');
+        };
+        this.overlay.addEventListener('dragover', function (e) { e.preventDefault(); showDrop(e); });
+        this.overlay.addEventListener('dragleave', function (e) {
+            if (e.target !== self.overlay && self.overlay.contains(e.relatedTarget)) return;
+            self.q.dest.textContent = '';
+            self.q.dest.classList.remove('drag');
+        });
         this.overlay.addEventListener('drop', function (e) {
             e.preventDefault();
+            self.q.dest.textContent = '';
+            self.q.dest.classList.remove('drag');
             if (self.readonly || !self.rw || !self.connected) return;
             if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
-                var dest = self.cwd;
-                var tr = e.target && e.target.closest ? e.target.closest('tr') : null;
-                if (tr && tr.dataset && tr.dataset.type === 'dir') dest = tr.dataset.path;
-                self.uploadFiles(e.dataTransfer.files, dest);
+                self.uploadFiles(e.dataTransfer.files, dropDir(e));
             }
         });
         this._keyHandler = function (e) {
@@ -1870,8 +1926,16 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
                 rows.appendChild(this.buildRow(e, this.cwd, 0, false));
             }
         }
-        this.q.empty.hidden = count > 0 || this._searching;
-        this.q.empty.textContent = this._searching ? '搜索中…' : this.filter ? '没有匹配项' : '空目录';
+        // 空态：区分“真空目录 / 搜不到 / 搜索中”，可写时直接给入口
+        var isEmpty = count === 0;
+        var canWrite = !this.readonly && this.rw;
+        this.q.empty.hidden = !isEmpty;
+        this.q.emptyTitle.textContent = this._searching ? '搜索中…' : (this.filter ? '没有匹配项' : '空目录');
+        this.q.emptyHint.textContent = this._searching ? ''
+            : this.filter ? '换个关键词，或清空搜索框' : '把文件拖到这里，或右键空白处新建 / 上传';
+        this.q.emptyActs.hidden = !(canWrite && !this.filter && !this._searching);
+        this.q.emptyMkdir.hidden = !(canWrite && this.caps.mkdir);
+        this.q.emptyUpload.hidden = !(canWrite && this.caps.upload);
 
         // 树形下汇总所有可见文件；列表下等同于当前目录
         var totalSize = 0;
@@ -1879,22 +1943,31 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
             var te = this._entryByPath.get(this._rowItems[ti]);
             if (te && te.type === 'file') totalSize += te.size || 0;
         }
-        var selCount = this.sel.size, selSize = 0, sizePending = false, selHasDir = false;
+        var selCount = this.sel.size, selSize = 0, sizePending = false, sizeUnknown = false;
         this.sel.forEach(function (p) {
             var en = self._entryByPath.get(p) || self.findEntry(p);
-            if (!en) return;
+            if (!en) { sizeUnknown = true; return; }
             if (en.type === 'file') selSize += en.size || 0;
             else if (en.type === 'dir') {
-                selHasDir = true;
                 var dsz = self.dirSizes.get(p);
                 if (dsz) selSize += dsz.bytes;
                 else if (self.dirPending.get(p)) sizePending = true;
+                else sizeUnknown = true;
             }
         });
-        // 目录不参与体积统计，只显示选中数量，避免出现「0 B」
+        var selSizeText = sizePending ? fmtSize(selSize) + '（统计中…）'
+            : sizeUnknown ? '' : fmtSize(selSize);
         this.q.summary.textContent = count + ' 项 · ' + fmtSize(totalSize) +
-            (selCount ? ' · 已选 ' + selCount + ' 项' +
-                (selHasDir ? '' : ' (' + fmtSize(selSize) + (sizePending ? '，统计中…' : '') + ')') : '');
+            (selCount ? ' · 已选 ' + selCount + ' 项' + (selSizeText ? ' · ' + selSizeText : '') : '');
+
+        // 有选中项时底栏切换成操作条，批量动作才有落点
+        this.q.selbar.parentNode.classList.toggle('selmode', selCount > 0);
+        this.q.selbar.hidden = selCount === 0;
+        if (selCount) {
+            this.q.seltxt.textContent = '已选 ' + selCount + ' 项' + (selSizeText ? ' · ' + selSizeText : '');
+            this.q.selPack.hidden = !(this.caps.pack && this.backend && this.backend.archive);
+            this.q.selDel.hidden = !(canWrite && this.caps.del);
+        }
         var allOn = this._rowItems.length > 0;
         var anyOn = false;
         for (var ri = 0; ri < this._rowItems.length; ri++) {
@@ -1907,15 +1980,13 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
         this.q.meta.textContent = this._searchHits
             ? '搜索 ' + count + ' 项'
             : (this.filter ? '筛选 ' + count + ' / ' + this.entries.length : '');
-        var dest = (!this.readonly && this.rw && !this.caps.flat) ? this.targetDir() : '';
-        this.q.dest.textContent = dest ? '上传到 ' + dest : '';
         if (keepInfo) {
             var ke = this._entryByPath.get(keepInfo);
             if (ke) this.showInfo(keepInfo);
         }
     };
 
-    // 右键 / ⋯ 的完整菜单（顺序按使用频率）
+    // 右键 / ⋯ 的完整菜单：打开 → 新建/上传 → 展开 → 下载/属性/改名 → 删除
     Manager.prototype.rowMenuActions = function (type, name) {
         var items = [];
         if (this.menuExtras) {
@@ -1925,29 +1996,31 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
                 items.push({ sep: true });
             }
         }
-        items.push({ op: 'open', label: '打开' });
-        if (type === 'dir') {
-            // 新建/上传只作用在这个节点指向的目录，不再依赖“当前选中项”
-            var canWrite = !this.readonly && this.rw;
-            if (canWrite && this.caps.mkdir) items.push({ op: 'mkdir', label: '新建文件夹' });
-            if (canWrite && this.caps.touch) items.push({ op: 'touch', label: '新建文件' });
-            if (canWrite && this.caps.upload) items.push({ op: 'upload', label: '上传到这里' });
-        }
-        if (type === 'file') {
-            items.push({ op: 'edit', label: '编辑（文本）' });
-            items.push({ op: 'hex', label: '查看 Hex' });
-            items.push({ op: 'tail', label: '查看尾部' });
-        }
-        items.push({ op: 'info', label: '属性' });
-        items.push({ sep: true });
-        items.push({ op: 'dl', label: type === 'dir' ? '打包下载' : '下载' });
-        if (!this.readonly && this.rw) {
-            if (this.caps.rename) items.push({ op: 'rename', label: '重命名' });
-            if (this.caps.move) items.push({ op: 'move', label: '移动' });
-            if (this.caps.del) {
+        var isDir = type === 'dir';
+        var canWrite = !this.readonly && this.rw;
+        items.push({ op: 'open', label: '打开', icon: isDir ? ICONS.folder : ICONS.file });
+        if (isDir) {
+            if (canWrite && this.caps.mkdir) items.push({ op: 'mkdir', label: '新建文件夹', icon: ICONS.mkdir });
+            if (canWrite && this.caps.touch) items.push({ op: 'touch', label: '新建文件', icon: ICONS.touch });
+            if (canWrite && this.caps.upload) items.push({ op: 'upload', label: '上传到这里', icon: ICONS.upload });
+            if (this.isTree()) {
                 items.push({ sep: true });
-                items.push({ op: 'del', label: '删除', danger: true });
+                items.push({ op: 'expandAll', label: '全部展开', icon: ICONS.expandAll });
+                items.push({ op: 'collapseAll', label: '全部折叠', icon: ICONS.collapseAll });
             }
+        } else {
+            items.push({ op: 'edit', label: '编辑（文本）', icon: ICONS.pencil });
+            items.push({ op: 'hex', label: '查看 Hex', icon: ICONS.file });
+            items.push({ op: 'tail', label: '查看尾部', icon: ICONS.file });
+        }
+        items.push({ sep: true });
+        items.push({ op: 'dl', label: isDir ? '打包下载' : '下载', icon: ICONS.pack });
+        items.push({ op: 'info', label: '属性', icon: ICONS.info });
+        if (canWrite && this.caps.rename) items.push({ op: 'rename', label: '重命名', icon: ICONS.pencil });
+        if (canWrite && this.caps.move) items.push({ op: 'move', label: '移动', icon: ICONS.move });
+        if (canWrite && this.caps.del) {
+            items.push({ sep: true });
+            items.push({ op: 'del', label: '删除', danger: true, icon: ICONS.del });
         }
         return items;
     };
@@ -1960,8 +2033,6 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
         else if (op === 'touch') this.createEntry('touch', '新建文件名称：', 'new.txt', path);
         else if (op === 'upload') this.pickUpload(path);
         else if (op === 'refresh') this.load(this.cwd);
-        else if (op === 'packSel') this.archiveSelected();
-        else if (op === 'delSel') this.removeSelected();
         else if (op === 'expandAll') this.expandSubtree(path);
         else if (op === 'collapseAll') this.collapseSubtree(path);
         else if (op === 'edit') this.openEditor(path);
@@ -2001,8 +2072,14 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
             }
             var b = document.createElement('button');
             b.setAttribute('data-op', acts[i].op);
-            b.textContent = acts[i].label;
             if (acts[i].danger) b.className = 'danger';
+            var ic = document.createElement('span');
+            ic.className = 'mi';
+            if (acts[i].icon) ic.innerHTML = acts[i].icon;
+            var tx = document.createElement('span');
+            tx.textContent = acts[i].label;
+            b.appendChild(ic);
+            b.appendChild(tx);
             menu.appendChild(b);
             shown++;
         }
@@ -2037,15 +2114,6 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
     // 空白处右键：只给“当前目录”的新建/上传，不提供删除当前目录
     Manager.prototype.blankMenuActions = function () {
         var items = [];
-        var hasSel = this.sel.size > 0;
-        // 工具条去掉后，批量动作只在有选中项时出现在空白菜单里
-        if (hasSel && this.backend && this.backend.archive && this.caps.pack) {
-            items.push({ op: 'packSel', label: '打包选中（' + this.sel.size + ' 项）' });
-        }
-        if (hasSel && !this.readonly && this.rw && this.caps.del) {
-            items.push({ op: 'delSel', label: '删除选中', danger: true });
-        }
-        if (items.length) items.push({ sep: true });
         if (!this.readonly && this.rw) {
             if (this.caps.mkdir) items.push({ op: 'mkdir', label: '新建文件夹' });
             if (this.caps.touch) items.push({ op: 'touch', label: '新建文件' });
@@ -2145,7 +2213,6 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
             // 树形视图勾选目录：递归选中/取消整棵子树
             this.markSubtree(path, on);
             if (!on) this.unmarkAncestors(path);
-            if (on) this.fetchDirSize(path);
         }
         else {
             if (on) this.sel.add(path);
@@ -2154,29 +2221,13 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
                 this.unmarkAncestors(path);
             }
         }
+        // 列表视图里目录不会展开，选中时也要算体积（大小列 + 底部合计）
+        if (on && e && e.type === 'dir') this.fetchDirSize(path);
     };
 
     Manager.prototype.toggleSel = function (path, on) {
         this.applySel(path, on);
         this.render();
-    };
-
-    // 行点击：先就地改这一行，再延迟重绘（双击时取消，避免行被替换）
-    Manager.prototype.clickSelect = function (tr, path) {
-        var on = !this.sel.has(path);
-        this.applySel(path, on);
-        tr.classList.toggle('sel', on);
-        var cb = tr.querySelector('input[type=checkbox]');
-        if (cb) cb.checked = on;
-        var self = this;
-        if (this._selTimer) clearTimeout(this._selTimer);
-        this._selTimer = setTimeout(function () { self._selTimer = null; self.render(); }, 260);
-    };
-
-    Manager.prototype.cancelSelRender = function () {
-        if (!this._selTimer) return;
-        clearTimeout(this._selTimer);
-        this._selTimer = null;
     };
 
     // 勾选目录时按需递归统计，结果按绝对路径缓存
@@ -2190,13 +2241,12 @@ footer{display:flex;align-items:center;gap:12px;padding:8px 14px;border-top:1px 
             .then(function (r) {
                 self.dirPending.delete(path);
                 self.dirSizes.set(path, { bytes: r.bytes || 0, truncated: !!r.truncated });
-                // 行点击的选中重绘已经排上队，别再插一次，否则双击会换掉行
-                if (!self._selTimer) self.render();
+                self.render();
             })
             .catch(function (e) {
                 self.dirPending.delete(path);
                 self.toast('统计大小失败：' + (e.message || e), true);
-                if (!self._selTimer) self.render();
+                self.render();
             });
     };
 
