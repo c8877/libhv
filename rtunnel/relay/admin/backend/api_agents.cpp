@@ -668,19 +668,19 @@ int AdminServer::handleAgentScan(const HttpContextPtr& ctx) {
         if (js.empty()) {
             ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
             ctx->send("{\"error\":\"扫描超时\",\"hint\":\"换小一点的网段，或稍后重试\"}");
-            return HTTP_STATUS_OK;
+            return;
         }
         json j = json::parse(js, nullptr, false);
         if (j.is_discarded()) {
             ctx->response->status_code = HTTP_STATUS_BAD_GATEWAY;
             ctx->send("{\"error\":\"bad scan result\"}");
-            return HTTP_STATUS_OK;
+            return;
         }
         if (!j.value("ok", false)) {
             // agent 报的是请求本身不合法（网段/权限），原样带回让页面提示
             j["via_devid"] = devid;
             ctx->send(j.dump());
-            return HTTP_STATUS_OK;
+            return;
         }
         // 已登记过的主机标出来，并带上 host_id，页面可直接跳到部署表单
         std::map<std::string, long long> known;
