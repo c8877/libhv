@@ -887,7 +887,7 @@ SSH 地址与凭据，平台直接连过去装 agent/relay/client。
 - **一键安装（免 SSH）**：不想登记主机/保存凭据时，部署页直接签发一个 `purpose=install` 的
   临时 atk（`admin_tokens.purpose/variant`），生成 `curl -fsSLk '<relay>/install/<atk>?server=…&allow=…' | sh`。
   目标机只要有 `sh/curl/tar` 和 root：脚本识别 `uname -m` 与第一块有 MAC 的网卡，设备 ID 即
-  `<arch><mac>`；按架构在 `packages/agent/` 找该变体最新包，写 `/opt/data/etc/rtunnel-agent.args`
+  MAC（去掉冒号）；按架构在 `packages/agent/` 找该变体最新包，写 `/opt/data/etc/rtunnel-agent.args`
   后执行包内 `install.sh --start`，有 systemd 再 restart。安装令牌不能调管理 API，
   只能取 `/install/:token` 与 `/install/:token/pkg`，到期自动失效；同一令牌可在多台机器执行。
 
@@ -915,7 +915,7 @@ SSH 地址与凭据，平台直接连过去装 agent/relay/client。
   背压（否则 relay 的发送缓冲会被撑爆而断链）。
 - **部署复用**：`deploy_jobs` 的 `options.via_devid` 指向跳板设备，预检/传包/解包/写参数/
   install.sh/重启/验证全部沿用 13.9.1。`options.devid=auto` 会用目标机 `uname -m` +
-  第一块有 MAC 的网卡现算 `<arch><mac>`。
+  第一块有 MAC 的网卡现算 `<mac>`（架构另由 `caps.arch` 上报，不再拼进 ID）。
 - **边界**：目标机仍要能直连主 relay 数据面；设备不做数据面中继。凭据只存在 relay 的
   `deploy/` 目录，不落设备。安装完成后统一 `systemctl restart`——`install.sh --start` 只
   enable，已在跑的服务不会自动换到新二进制/新 devid。

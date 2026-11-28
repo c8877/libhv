@@ -117,6 +117,22 @@ curl -H "Authorization: Bearer $TOKEN" --data-binary @app.tar.gz \
      "https://relay:9443/api/v1/files/app.tar.gz"
 ```
 
+## 设备列表
+
+列固定为「命名 / 设备 ID / agent 版本 / IP / 在线状态 / 操作」，其余信息进详情页：
+
+- **设备 ID** 就是设备 MAC（新装设备由一键安装或部署作业自动取第一块有 MAC 的网卡，去掉冒号）；
+  历史设备的 ID 可能是 `<arch><mac>` 或手工值，原样展示，不会因为改版而变化。
+- **命名** 是显示名，留空时展示 MAC（`aa:bb:cc:dd:ee:ff`），点名称即可改；`device.rename`
+  控制，命名只写 `res_devices.name`，不影响 `devid` 与授权，最多 64 字符、不能带控制字符。
+- **agent 版本** 取设备 HELLO 上报的版本；离线设备显示最后一次上报的值。
+- **IP** 是 relay 看到的对端地址（去掉端口）；离线设备为空。
+- **在线状态** 由 relay 的当前连接决定；曾经上线、现在掉线的设备仍会列出来（来自
+  `res_devices`），标「离线」并保留最后活跃时间，便于直接点进去看历史。`enabled=0` 的设备
+  额外标「已停用」，用于权限页停用后的可辨识。
+- 排序在整份列表上做（不是只排当前页）：默认在线优先、其次按命名；列头可切升降序。
+  搜索同时匹配命名、设备 ID、MAC 与 IP。
+
 ## 设备详情页
 
 - 单层 tab：概览 / 存储 / 文件 / 服务 / 进程 / 网络 / 监控 / 串口 / 局域网 / 能力。
@@ -195,7 +211,7 @@ agent `forkpty` 起交互 shell，经 WebSocket 接到浏览器 xterm.js。不 f
 
 - 身份固定为管理台内部代理（relay 启动时生成的进程内密钥，不落盘、不配置），
   **不接受浏览器指定用户**；操作者权限与设备范围在管理台侧校验。
-- 设备列表 devid = 设备 ID；客户端列表 devid = `a:<user>`（按需拉起）。
+- 设备列表的 devid = 设备 ID（MAC）；客户端列表 devid = `a:<user>`（按需拉起）。
 - 需要目标 agent 开 `--allow-shell`；终端尺寸经 `RESIZE`(0x17) 帧同步。
 - 前端支持多 tab；切换页面只摘 DOM，不关闭 WebSocket 会话。
 

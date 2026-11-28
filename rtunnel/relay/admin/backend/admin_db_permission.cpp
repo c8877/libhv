@@ -467,6 +467,7 @@ const PermResDef kPermRes[] = {
     {"device.tty.write", "设备", "修改串口", "串口配置与 allow_tty 白名单"},
     {"device.metrics.write", "设备", "修改采样", "采样指标、间隔与保留点数"},
     {"device.kick", "设备", "断开连接", "强制下线设备或结束会话"},
+    {"device.rename", "设备", "设备命名", "修改设备列表里的显示名称"},
     {"device.power", "设备", "电源操作", "重启或关闭设备"},
     {"device.diag", "设备", "下载诊断包", "生成并下载设备诊断信息"},
     {"device.proc.read", "设备", "查看进程", "进程列表、资源占用与进程详情"},
@@ -555,7 +556,7 @@ std::vector<std::string> presetResources(const std::string& builtin) {
             allow = k == "device.view" || k == "device.terminal" || k == "device.port" ||
                     k == "device.svc" || k == "device.tty.read" || k == "device.tty.write" ||
                     k == "device.proc.read" || k == "device.proc.signal" ||
-                    k == "device.exec" ||
+                    k == "device.exec" || k == "device.rename" ||
                     k == "file.read" || k == "file.write" || k == "dist.read" ||
                     k == "repo.read" || k == "repo.write" ||
                     k == "dict.read" || k == "account.read" || k == "settings.read" ||
@@ -1974,6 +1975,58 @@ bool AdminDb::resDeviceSync(const std::string& devid, const std::string& name, c
     sqlite3_bind_int64(st, 6, nowMs());
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     sqlite3_finalize(st);
+    return ok;
+}
+
+bool AdminDb::resDevicesMeta(std::string& json_out) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_,
+            "SELECT devid,name,version,online,last_seen_ms,enabled FROM res_devices",
+            -1, &st, nullptr) != SQLITE_OK)
+        return false;
+    json arr = json::array();
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        json j;
+        j["devid"] = dbColText(st, 0);
+        j["name"] = dbColText(st, 1);
+        j["version"] = dbColText(st, 2);
+        j["online"] = sqlite3_column_int(st, 3) != 0;
+        j["last_seen_ms"] = (long long)sqlite3_column_int64(st, 4);
+        j["enabled"] = sqlite3_column_int(st, 5) != 0;
+        arr.push_back(j);
+    }
+    sqlite3_finalize(st);
+    json_out = arr.dump();
+    return true;
+}
+
+// 只改显示名：设备页重命名不应该把 enabled 重置成 true，也不该把 source 改成 manual
+bool AdminDb::resDeviceRename(const std::string& devid, const std::string& name, std::string& err) {
+    if (devid.empty()) {
+        err = "bad devid";
+        return false;
+    }
+    if (name.size() > 64) {
+        err = "命名最多 64 个字符";
+        return false;
+    }
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_,
+            "INSERT INTO res_devices(devid,name,version,online,last_seen_ms,enabled,source,updated_ms)"
+            " VALUES(?,?,'',0,0,1,'manual',?)"
+            " ON CONFLICT(devid) DO UPDATE SET name=excluded.name,updated_ms=excluded.updated_ms",
+            -1, &st, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db_);
+        return false;
+    }
+    sqlite3_bind_text(st, 1, devid.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 3, nowMs());
+    bool ok = sqlite3_step(st) == SQLITE_DONE;
+    sqlite3_finalize(st);
+    if (!ok) err = sqlite3_errmsg(db_);
     return ok;
 }
 

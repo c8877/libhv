@@ -2,47 +2,54 @@
   <div class="panel">
     <div class="panel-head">
       <h2>设备（C 侧）</h2>
-      <span class="muted">共 {{ list.length }} 台 · 5s 自动刷新</span>
+      <span class="muted">共 {{ list.length }} 台 · {{ onlineCount }} 在线 · 5s 自动刷新</span>
       <span class="spacer" />
-      <el-input v-model="q" placeholder="搜索 devid / 地址" clearable class="search">
+      <el-input v-model="q" placeholder="搜索命名 / 设备 ID / IP" clearable class="search">
         <template #prefix><el-icon><Search /></el-icon></template>
       </el-input>
     </div>
 
     <div ref="tableWrap">
       <el-table :data="pageRows" v-loading="loading" row-class-name="row-click"
-                @row-click="openRow" @row-contextmenu="openContextMenu">
-        <el-table-column label="devid" min-width="140" prop="devid" sortable :sort-orders="TEXT_ORDERS">
-          <template #default="{ row }"><b>{{ row.devid }}</b></template>
-        </el-table-column>
-        <el-table-column label="状态" width="90">
-          <template #default><el-tag type="success" size="small">在线</el-tag></template>
-        </el-table-column>
-        <el-table-column v-if="!isPhone" prop="remote_addr" label="远端地址" min-width="150"
-                         sortable :sort-orders="TEXT_ORDERS" />
-        <el-table-column v-if="!isPhone" label="最近活跃" min-width="120" prop="last_seen_ms"
-                         sortable :sort-orders="NUM_ORDERS">
-          <template #default="{ row }">{{ ago(row.last_seen_ms) }} 前活跃</template>
-        </el-table-column>
-        <el-table-column v-if="!isPhone" label="系统运行" min-width="110" prop="uptime"
-                         sortable :sort-by="(r) => (r.boot_ms ? nowMs - r.boot_ms : 0)" :sort-orders="NUM_ORDERS">
+                @row-click="openRow" @row-contextmenu="openContextMenu"
+                @sort-change="onSort">
+        <el-table-column label="命名" min-width="180" prop="name" sortable="custom">
           <template #default="{ row }">
-            <span v-if="row.boot_ms">{{ duration(nowMs - row.boot_ms) }}</span>
+            <div class="nm-cell">
+              <el-button v-if="canRename" link class="nm" :class="{ def: !row.name }"
+                         :title="row.name ? '点击重命名' : '默认使用 MAC，点击命名'"
+                         @click.stop="openRename(row)">
+                <span class="nm-txt">{{ displayName(row) }}</span>
+                <el-icon class="nm-ico"><EditPen /></el-icon>
+              </el-button>
+              <span v-else class="nm" :class="{ def: !row.name }">{{ displayName(row) }}</span>
+              <el-tag v-if="!row.enabled" size="small" type="info" effect="plain">已停用</el-tag>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="设备 ID" min-width="170" prop="devid" sortable="custom">
+          <template #default="{ row }">
+            <span class="mono" :title="row.devid">{{ row.devid }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="!isPhone" label="agent 版本" width="120" prop="version" sortable="custom">
+          <template #default="{ row }">
+            <span v-if="row.version" class="mono">v{{ row.version }}</span>
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isPhone" label="在线时长" min-width="110" prop="online_ms"
-                         sortable :sort-by="(r) => r.connected_at_ms || 0" :sort-orders="NUM_ORDERS">
+        <el-table-column v-if="!isPhone" label="IP" min-width="140" prop="ip" sortable="custom">
           <template #default="{ row }">
-            <span v-if="row.connected_at_ms">{{ duration(nowMs - row.connected_at_ms) }}</span>
+            <span v-if="row.ip" class="mono">{{ row.ip }}</span>
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isPhone" prop="streams" label="会话数" width="90" align="right"
-                         sortable :sort-orders="NUM_ORDERS" />
-        <el-table-column v-if="!isPhone" label="流量 ↓/↑" min-width="150" prop="traffic"
-                         sortable :sort-by="(r) => (r.bytes_in || 0) + (r.bytes_out || 0)" :sort-orders="NUM_ORDERS">
-          <template #default="{ row }">{{ bytes(row.bytes_in) }} / {{ bytes(row.bytes_out) }}</template>
+        <el-table-column label="在线状态" width="100" prop="online" sortable="custom">
+          <template #default="{ row }">
+            <el-tag :type="row.online ? 'success' : 'info'" size="small" effect="plain">
+              {{ row.online ? '在线' : '离线' }}
+            </el-tag>
+          </template>
         </el-table-column>
         <el-table-column :width="actionWidth" label="操作" align="center">
           <template #default="{ row }">
@@ -51,7 +58,7 @@
           </template>
         </el-table-column>
         <template #empty>
-          <el-empty :description="q ? '没有匹配的设备' : '暂无在线设备'" :image-size="70">
+          <el-empty :description="q ? '没有匹配的设备' : '暂无设备'" :image-size="70">
             <el-button v-if="!q" @click="$router.push('/deploy')">从「部署」装一台</el-button>
           </el-empty>
         </template>
@@ -63,7 +70,28 @@
                      layout="prev, pager, next, total" background />
     </div>
 
-    <el-dialog v-model="webDlg" :title="'打开 Web · ' + (webRow ? webRow.devid : '')"
+    <el-dialog v-model="nameDlg" title="设备命名" :width="isPhone ? '92%' : '440px'"
+               append-to-body @closed="nameRow = null">
+      <el-form ref="nameFormRef" :model="nameForm" :rules="nameRules" label-width="76px"
+               @submit.prevent="saveName">
+        <el-form-item label="设备 ID">
+          <span class="mono">{{ nameRow ? nameRow.devid : '' }}</span>
+        </el-form-item>
+        <el-form-item label="命名" prop="name">
+          <el-input v-model="nameForm.name" maxlength="64" show-word-limit clearable
+                    placeholder="留空则显示 MAC" @keyup.enter="saveName" />
+        </el-form-item>
+        <div class="name-tip muted">
+          命名只影响列表与详情页的显示，设备 ID 不变；留空恢复成 MAC。
+        </div>
+      </el-form>
+      <template #footer>
+        <el-button @click="nameDlg = false">取消</el-button>
+        <el-button type="primary" :loading="nameBusy" @click="saveName">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="webDlg" :title="'打开 Web · ' + (webRow ? displayName(webRow) : '')"
                :width="isPhone ? '92%' : '520px'" append-to-body @closed="webRow = null">
       <div v-loading="webLoading" class="web-pick">
         <div class="web-tip muted">选择 agent 已开放的转发端口</div>
@@ -94,13 +122,16 @@
       <!-- ui-allow-begin: 右键菜单跟随光标坐标，el-dropdown 只按触发元素定位 -->
       <div v-if="ctx.open" class="ctx-menu" :style="{ left: ctx.x + 'px', top: ctx.y + 'px' }"
            @contextmenu.prevent @mousedown.stop>
-        <div class="ctx-head">{{ ctx.row && ctx.row.devid }}</div>
+        <div class="ctx-head">{{ ctx.row ? displayName(ctx.row) : '' }}</div>
         <button class="ctx-item" @click="ctxAction('detail')">详情</button>
+        <button v-if="canRename && ctx.row" class="ctx-item" @click="ctxAction('rename')">重命名</button>
         <button v-if="can('device.terminal') && ctx.row && ctx.row.caps_shell !== 0" class="ctx-item"
                 @click="ctxAction('shell')">打开 Shell</button>
-        <button v-if="can('device.port')" class="ctx-item" @click="ctxAction('web')">打开 Web</button>
-        <div v-if="can('device.kick')" class="ctx-sep" />
-        <button v-if="can('device.kick')" class="ctx-item danger" @click="ctxAction('kick')">强制下线</button>
+        <button v-if="can('device.port') && ctx.row && ctx.row.online" class="ctx-item"
+                @click="ctxAction('web')">打开 Web</button>
+        <div v-if="can('device.kick') && ctx.row && ctx.row.online" class="ctx-sep" />
+        <button v-if="can('device.kick') && ctx.row && ctx.row.online" class="ctx-item danger"
+                @click="ctxAction('kick')">强制下线</button>
       </div>
       <!-- ui-allow-end -->
     </teleport>
@@ -108,35 +139,49 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import RowActions from '@/components/RowActions.vue'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
-import { ago, bytes, duration } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
-import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
 
 const router = useRouter()
 const { isPhone } = useBreakpoint()
 const list = ref([])
 const q = ref('')
 const loading = ref(false)
-const nowMs = ref(Date.now())
 const tableWrap = ref(null)
 const tableW = ref(0)
-// 其余列的最小宽度合计；剩余空间给操作列，放不下时由 RowActions 收进 ...
-const OTHER_COL_MIN = 960
+const canRename = computed(() => can('device.rename'))
+// 命名/ID/版本/IP/状态 的最小宽度合计；剩余空间给操作列，放不下时由 RowActions 收进 ...
+const OTHER_COL_MIN = 720
 const actionWidth = computed(() => {
   if (isPhone.value) return 56
   return Math.max(56, Math.min(210, tableW.value - OTHER_COL_MIN))
 })
 
+// 设备 ID 是 MAC（新装设备）或历史字符串；命名默认展示 MAC，读不出来就用 ID
+function macOf(devid) {
+  const m = String(devid || '').toLowerCase().match(/([0-9a-f]{12})$/)
+  return m ? m[1].replace(/(.{2})(?=.)/g, '$1:') : ''
+}
+
+function displayName(row) {
+  const n = (row && row.name ? String(row.name) : '').trim()
+  if (n) return n
+  return macOf(row && row.devid) || String((row && row.devid) || '')
+}
+
+const onlineCount = computed(() => list.value.filter((a) => a.online).length)
+
 function actionsOf(row) {
   const out = []
-  if (can('device.terminal') && row.caps_shell !== 0) out.push({ key: 'shell', label: 'Shell' })
-  if (can('device.port')) out.push({ key: 'web', label: 'Web' })
-  if (can('device.kick')) out.push({ key: 'kick', label: '下线', danger: true })
+  out.push({ key: 'detail', label: '详情' })
+  if (canRename.value) out.push({ key: 'rename', label: '重命名' })
+  if (can('device.terminal') && row.caps_shell !== 0 && row.online) out.push({ key: 'shell', label: 'Shell' })
+  if (can('device.port') && row.online) out.push({ key: 'web', label: 'Web' })
+  if (can('device.kick') && row.online) out.push({ key: 'kick', label: '下线', danger: true })
   return out
 }
 
@@ -144,26 +189,66 @@ const filtered = computed(() => {
   const k = q.value.trim().toLowerCase()
   if (!k) return list.value
   return list.value.filter((a) =>
+    displayName(a).toLowerCase().includes(k) ||
     String(a.devid).toLowerCase().includes(k) ||
-    String(a.remote_addr || '').toLowerCase().includes(k))
+    macOf(a.devid).includes(k) ||
+    String(a.ip || '').toLowerCase().includes(k))
+})
+
+// 排序在整份列表上做，避免只排当前页；默认在线优先，其次按命名
+const sortState = ref({ prop: '', order: '' })
+const sortVal = {
+  name: (r) => displayName(r).toLowerCase(),
+  devid: (r) => String(r.devid || '').toLowerCase(),
+  version: (r) => versionNum(r.version),
+  ip: (r) => ipNum(r.ip),
+  online: (r) => (r.online ? 1 : 0),
+}
+function versionNum(v) {
+  return String(v || '').split(/[^0-9]+/).filter(Boolean).slice(0, 4)
+    .reduce((acc, n) => acc * 1000 + Number(n), 0)
+}
+function ipNum(ip) {
+  const p = String(ip || '').split('.')
+  if (p.length !== 4 || p.some((x) => x === '' || isNaN(Number(x)))) return 0
+  return p.reduce((acc, n) => acc * 256 + Number(n), 0)
+}
+function onSort({ prop, order }) {
+  sortState.value = { prop: prop || '', order: order || '' }
+}
+const sorted = computed(() => {
+  const arr = filtered.value.slice()
+  const { prop, order } = sortState.value
+  const f = prop && order ? sortVal[prop] : null
+  if (f) {
+    arr.sort((a, b) => {
+      const x = f(a), y = f(b)
+      const r = typeof x === 'number' && typeof y === 'number'
+        ? x - y
+        : String(x).localeCompare(String(y))
+      return order === 'descending' ? -r : r
+    })
+  } else {
+    arr.sort((a, b) => (Number(b.online) - Number(a.online)) ||
+      displayName(a).localeCompare(displayName(b)))
+  }
+  return arr
 })
 
 // 设备多起来后一屏放不下：分页只在本地切，5s 刷新不影响当前页
 const page = ref(1)
 const per = 20
 const pageRows = computed(() => {
-  const max = Math.max(1, Math.ceil(filtered.value.length / per))
+  const max = Math.max(1, Math.ceil(sorted.value.length / per))
   if (page.value > max) page.value = max
-  return filtered.value.slice((page.value - 1) * per, page.value * per)
+  return sorted.value.slice((page.value - 1) * per, page.value * per)
 })
 watch(q, () => { page.value = 1 })
 
 async function refresh(silent) {
   if (!silent) loading.value = true
-  nowMs.value = Date.now()
   try {
     list.value = await Api.get('/api/v1/agents')
-    nowMs.value = Date.now()
   } catch (e) {
     if (!silent) ElMessage.error('加载失败：' + e.message)
   } finally {
@@ -173,6 +258,7 @@ async function refresh(silent) {
 
 function onAction(cmd, row) {
   if (cmd === 'detail') openRow(row)
+  else if (cmd === 'rename') openRename(row)
   else if (cmd === 'web') openWeb(row)
   else if (cmd === 'shell') openShell(row)
   else if (cmd === 'kick') kick(row)
@@ -183,7 +269,7 @@ const ctx = ref({ open: false, x: 0, y: 0, row: null })
 function openContextMenu(row, column, event) {
   event.preventDefault()
   const w = 176
-  const h = 250
+  const h = 280
   ctx.value = {
     open: true,
     row,
@@ -210,6 +296,47 @@ function openShell(row) {
   router.push('/terminal/' + encodeURIComponent(row.devid))
 }
 
+// ---------------------------------------------------------------- 命名
+const nameDlg = ref(false)
+const nameRow = ref(null)
+const nameBusy = ref(false)
+const nameFormRef = ref(null)
+const nameForm = reactive({ name: '' })
+const nameRules = {
+  name: [{ max: 64, message: '最多 64 个字符', trigger: 'blur' }],
+}
+
+function openRename(row) {
+  if (!canRename.value) return
+  nameRow.value = row
+  nameForm.name = row.name || ''
+  nameDlg.value = true
+  nextTick(() => {
+    if (nameFormRef.value) nameFormRef.value.clearValidate()
+  })
+}
+
+async function saveName() {
+  const ok = await nameFormRef.value.validate().catch(() => false)
+  if (!ok || !nameRow.value) return
+  nameBusy.value = true
+  try {
+    const devid = nameRow.value.devid
+    const r = await Api.put('/api/v1/agents/' + encodeURIComponent(devid) + '/name',
+      { name: nameForm.name })
+    // 就地更新，5s 轮询会再拉一次全量
+    const row = list.value.find((x) => x.devid === devid)
+    if (row) row.name = (r && r.name) || ''
+    nameDlg.value = false
+    ElMessage.success('已保存命名')
+  } catch (e) {
+    ElMessage.error('保存失败：' + e.message)
+  } finally {
+    nameBusy.value = false
+  }
+}
+
+// ---------------------------------------------------------------- 打开 Web
 const webDlg = ref(false)
 const webRow = ref(null)
 const webPort = ref('')
@@ -285,7 +412,7 @@ function confirmWeb() {
 
 async function kick(row) {
   try {
-    await ElMessageBox.confirm(row.devid + ' 将下线并由 agent 退避重连。', '强制下线', {
+    await ElMessageBox.confirm(displayName(row) + ' 将下线并由 agent 退避重连。', '强制下线', {
       type: 'warning',
       confirmButtonText: '下线',
       cancelButtonText: '取消',
@@ -293,7 +420,7 @@ async function kick(row) {
   } catch (e) { return }
   try {
     await Api.post('/api/v1/agents/' + encodeURIComponent(row.devid) + '/kick')
-    ElMessage.success('已下线 ' + row.devid)
+    ElMessage.success('已下线 ' + displayName(row))
     refresh(true)
   } catch (e) {
     ElMessage.error('操作失败：' + e.message)
@@ -333,8 +460,22 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .foot { display: flex; justify-content: flex-end; margin-top: 12px; }
-.search { width: 240px; }
+.search { width: 260px; }
+.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; }
 :deep(.row-click) { cursor: pointer; }
+.nm-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.nm {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%;
+  padding: 0; border: 0; background: none; font: inherit; color: var(--el-text-color-primary);
+  text-align: left;
+}
+.nm.def, .nm.def.el-button { color: var(--el-text-color-regular); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; }
+.nm.el-button { height: auto; padding: 0; border-radius: 4px; }
+.nm.el-button:hover { color: var(--el-color-primary); }
+.nm-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nm-ico { font-size: 12px; opacity: 0; transition: opacity .12s; }
+.nm.el-button:hover .nm-ico, .nm.el-button:focus-visible .nm-ico { opacity: 1; }
+.name-tip { margin: -4px 0 0 76px; font-size: 12px; line-height: 1.6; }
 .ctx-menu {
   position: fixed;
   z-index: 3000;

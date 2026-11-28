@@ -20,8 +20,21 @@
 
 using nlohmann::json;
 
+// remote_addr 是 ip:port（IPv6 带方括号），列表只显示主机部分
+static std::string peerIp(const std::string& addr) {
+    if (addr.empty()) return addr;
+    if (addr[0] == '[') {
+        size_t p = addr.find(']');
+        if (p != std::string::npos) return addr.substr(1, p - 1);
+    }
+    size_t p = addr.rfind(':');
+    if (p == std::string::npos) return addr;
+    return addr.substr(0, p);
+}
+
 static void fillConnCommon(RelayConn* c, json& j) {
     j["remote_addr"] = c->remote_addr;
+    j["ip"] = peerIp(c->remote_addr);
     j["connected_at_ms"] = c->connected_at_ms;
     j["last_seen_ms"] = c->last_seen_ms;
     j["bytes_in"] = c->bytes_in;
@@ -34,6 +47,16 @@ static void fillConnCommon(RelayConn* c, json& j) {
 void AdminServer::handleAgents(const HttpContextPtr& ctx) {
     bool all = !scopeRestricted();
     std::vector<std::string> mine = myDevids();
+    // 命名/停用/离线这些只存在库里，先取出来；relay 线程里不查库
+    std::string meta_json;
+    db_.resDevicesMeta(meta_json);
+    std::map<std::string, json> meta;
+    {
+        auto mj = json::parse(meta_json, nullptr, false);
+        if (mj.is_array()) {
+            for (auto& m : mj) meta[m.value("devid", std::string())] = m;
+        }
+    }
     std::vector<std::tuple<std::string, std::string>> seen;
     std::string body = callRelay([this, all, mine, &seen]() {
         json arr = json::array();
@@ -57,8 +80,6 @@ void AdminServer::handleAgents(const HttpContextPtr& ctx) {
                 j["caps_local_web"] = relay_->agentLocalWeb(c->devid);
                 j["caps_net"] = relay_->agentNetCap(c->devid);
                 j["caps_proc"] = relay_->agentProcCap(c->devid);
-        j["caps_nmap"] = relay_->agentNmapCap(c->devid);
-        j["caps_nmap_version"] = relay_->agentNmapVersion(c->devid);
                 j["caps_nmap"] = relay_->agentNmapCap(c->devid);
                 j["caps_nmap_version"] = relay_->agentNmapVersion(c->devid);
                 auto vt = relay_->agent_versions.find(c->devid);
@@ -81,7 +102,89 @@ void AdminServer::handleAgents(const HttpContextPtr& ctx) {
         }
         db_.resDevicesMarkOffline(online);
     }
-    ctx->send(body);
+
+    json arr = json::parse(body, nullptr, false);
+    if (!arr.is_array()) arr = json::array();
+    std::set<std::string> live;
+    for (auto& j : arr) {
+        std::string d = j.value("devid", std::string());
+        live.insert(d);
+        auto it = meta.find(d);
+        if (it == meta.end()) {
+            j["name"] = "";
+            j["enabled"] = true;
+            continue;
+        }
+        j["name"] = it->second.value("name", std::string());
+        j["enabled"] = it->second.value("enabled", true);
+        if (j.value("version", std::string()).empty())
+            j["version"] = it->second.value("version", std::string());
+        if (j.value("last_seen_ms", (long long)0) <= 0)
+            j["last_seen_ms"] = it->second.value("last_seen_ms", (long long)0);
+    }
+    // 已知但离线的设备也列出来，否则「在线状态」这一列没有意义
+    for (auto& kv : meta) {
+        const std::string& d = kv.first;
+        if (live.count(d)) continue;
+        if (!all && std::find(mine.begin(), mine.end(), d) == mine.end()) continue;
+        json j;
+        j["devid"] = d;
+        j["name"] = kv.second.value("name", std::string());
+        j["enabled"] = kv.second.value("enabled", true);
+        j["online"] = false;
+        j["version"] = kv.second.value("version", std::string());
+        j["last_seen_ms"] = kv.second.value("last_seen_ms", (long long)0);
+        j["ip"] = "";
+        j["remote_addr"] = "";
+        j["connected_at_ms"] = 0;
+        j["boot_ms"] = 0;
+        j["streams"] = 0;
+        j["bytes_in"] = 0;
+        j["bytes_out"] = 0;
+        j["caps_shell"] = -1;
+        arr.push_back(j);
+    }
+    ctx->send(arr.dump());
+}
+
+// 设备命名：只改显示名（默认展示 MAC），ID 不变
+void AdminServer::handleAgentRename(const HttpContextPtr& ctx) {
+    std::string devid = ctx->param("devid");
+    if (!ownsDevid(devid)) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
+        return;
+    }
+    auto req = json::parse(ctx->body(), nullptr, false);
+    if (req.is_discarded() || !req.is_object()) {
+        apiBad(ctx, "bad json");
+        return;
+    }
+    std::string name = req.value("name", std::string());
+    // 去掉首尾空白；中间控制字符会让列表与日志都难看
+    size_t b = name.find_first_not_of(" \t\r\n");
+    size_t e = name.find_last_not_of(" \t\r\n");
+    name = (b == std::string::npos) ? std::string() : name.substr(b, e - b + 1);
+    for (unsigned char c : name) {
+        if (c < 0x20 || c == 0x7f) {
+            apiBad(ctx, "命名不能包含控制字符");
+            return;
+        }
+    }
+    if (name.size() > 64) {
+        apiBad(ctx, "命名最多 64 个字符");
+        return;
+    }
+    std::string err;
+    if (!db_.resDeviceRename(devid, name, err)) {
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, err.empty() ? "保存失败" : err);
+        return;
+    }
+    auditEx("device.rename", "agent", devid, "ok", name.empty() ? "cleared" : "name=" + name);
+    json out;
+    out["ok"] = true;
+    out["devid"] = devid;
+    out["name"] = name;
+    ctx->send(out.dump());
 }
 
 void AdminServer::handleAgentDetail(const HttpContextPtr& ctx) {

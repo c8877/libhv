@@ -132,7 +132,7 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
 没有 SSH 凭据、或者要在“一台陌生 Linux 上快速装一个”时用「部署 → 一键安装」：选 web/lite 变体、
 填 relay 地址（host:port）和端口白名单、选令牌有效期，页面生成一条
 `curl -fsSLk 'https://<relay>/install/atk-…?server=…&allow=…' | sh`。目标机只需要 sh + curl + tar
-和 root 权限，脚本自己识别架构与 MAC，设备 ID 就是「架构+MAC」（如 armv7laabbccddeeff），
+和 root 权限，脚本自己识别架构与 MAC，设备 ID 就是 MAC（去掉冒号，如 aabbccddeeff），
 下载仓库里该架构最新的 agent 包，写 /opt/data/etc/rtunnel-agent.args 再执行包内 install.sh 并启动。
 生成的 atk 是 purpose=install 的临时令牌：只能取安装脚本和安装包，不能调管理 API，到期自动失效；
 同一个令牌可以在多台机器上执行（设备 ID 由各自 MAC 决定）。令牌会出现在「API Token」列表里，
@@ -142,7 +142,7 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
 第一个私有 IPv4 的 /24），结果里「已登记」的是「部署 → 主机」里已有的，「新主机」可以直接点
 「接入」：填目标机的 SSH 账号密码、relay 地址和端口白名单，平台经这台设备跳到目标机的 22 端口
 （OPEN_LAN，只允许私有地址），把 agent 装上去，目标机仍然直连主 relay 数据面。设备 ID 留
-`auto` 会用目标机的架构+MAC 现算。这个能力要求 agent ≥ 1.4.174，凭据只存在 relay 上。
+`auto` 会用目标机 MAC 现算。这个能力要求 agent ≥ 1.4.174，凭据只存在 relay 上。
 
 同一页签左侧还有 nmap 场景：主机发现、端口扫描、服务识别、系统识别、脚本扫描、综合扫描、
 自定义。每页只放这一组的参数（时序、-Pn/-n/--open、端口 Top/指定、版本强度、脚本分类等），

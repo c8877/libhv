@@ -109,7 +109,7 @@
         </el-form-item>
         <el-form-item label="设备 ID">
           <el-input v-model="form.devid" placeholder="auto" />
-          <div class="muted lan-hint">auto 表示按目标机「架构 + MAC」生成，与一键安装一致</div>
+          <div class="muted lan-hint">auto 表示按目标机 MAC 生成，与一键安装一致</div>
         </el-form-item>
       </el-form>
 

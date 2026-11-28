@@ -3,7 +3,7 @@
 // 目标机只需要 sh + curl，不需要 SSH、不需要预置 rtunnel-client：
 //   curl -fsSLk 'https://<relay>/install/atk-xxx' | sh
 // 令牌是 purpose='install' 的临时 atk，只能取这个脚本和安装包，不能调管理 API，
-// 到期自动失效。设备 ID 用 <arch><mac> 生成，同一令牌可以在多台机器上装。
+// 到期自动失效。设备 ID 用 MAC 生成，同一令牌可以在多台机器上装。
 #include "admin_server.hpp"
 #include "admin_util.hpp"
 #include "api_reply.hpp"
@@ -219,7 +219,7 @@ case "$ARCH" in
     amd64) ARCH=x86_64 ;;
 esac
 
-# 设备 ID = <arch><mac>：取第一个真实网卡的 MAC，跳过容器/虚拟设备
+# 设备 ID = MAC：取第一个真实网卡的 MAC，跳过容器/虚拟设备
 MAC=""
 for f in /sys/class/net/*/address; do
     [ -r "$f" ] || continue
@@ -235,8 +235,7 @@ for f in /sys/class/net/*/address; do
 done
 [ -n "$MAC" ] || die "找不到网卡 MAC，无法生成设备 ID"
 
-ID_ARCH=$(printf '%s' "$ARCH" | tr -cd 'A-Za-z0-9')
-DEVID="${ID_ARCH}$(printf '%s' "$MAC" | tr -d ':-')"
+DEVID=$(printf '%s' "$MAC" | tr -d ':-')
 
 case "$VARIANT" in lite|web) ;; *) die "安装变体不对: $VARIANT" ;; esac
 

@@ -187,6 +187,10 @@ public:
     bool permResourcesPage(const std::string& q, int page, int page_size, std::string& json_out);
     bool resDevicesPage(const std::string& q, int page, int page_size, std::string& json_out);
     bool resDeviceUpdate(const std::string& devid, const std::string& name, int enabled, std::string& err);
+    // 设备列表用：全部已知设备的名字/版本/在线/停用，一次查完
+    bool resDevicesMeta(std::string& json_out);
+    // 只改显示名，不动 enabled/source（设备页重命名）
+    bool resDeviceRename(const std::string& devid, const std::string& name, std::string& err);
     bool resDeviceSync(const std::string& devid, const std::string& name, const std::string& version,
                        int online, long long seen_ms);
     bool resDevicesMarkOffline(const std::vector<std::string>& online);

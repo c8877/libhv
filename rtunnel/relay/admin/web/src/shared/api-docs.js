@@ -23,10 +23,21 @@ export const DOCS = [
   },
   {
     group: 'device', method: 'GET', path: '/api/v1/agents', minRole: 'viewer',
-    summary: '在线设备列表（按 Token 设备范围过滤）',
-    note: '只返回已注册且在线的设备；离线设备不出现',
+    summary: '设备列表（在线 + 已登记的离线设备，按 Token 设备范围过滤）',
+    note: '`online=false` 的是曾经上线、现在离线的设备；`name` 是命名（空表示用 MAC 展示），' +
+      '`ip` 是去掉端口的对端地址，`enabled=false` 表示设备已在权限页停用',
     curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/agents"`,
-    resp: `[{ "devid": "mp135", "online": true, "version": "1.4.2", "remote_addr": "10.0.0.8:51000", "streams": 0 }]`,
+    resp: `[{ "devid": "aabbccddeeff", "name": "车间网关", "online": true, "enabled": true, "version": "1.4.2", "ip": "10.0.0.8", "remote_addr": "10.0.0.8:51000", "streams": 0 }]`,
+  },
+  {
+    group: 'device', method: 'PUT', path: '/api/v1/agents/:devid/name', minRole: 'manager',
+    summary: '设备命名（只改显示名，ID 不变）',
+    params: [{ name: 'devid', in: 'path', desc: '设备 ID（MAC）' }],
+    note: '需要 `device.rename`；命名最多 64 个字符，不能含控制字符，传空串恢复成 MAC 展示',
+    body: `{ "name": "车间网关" }`,
+    curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\\
+  -d '{"name":"车间网关"}' "$RT/api/v1/agents/aabbccddeeff/name"`,
+    resp: `{ "ok": true, "devid": "aabbccddeeff", "name": "车间网关" }`,
   },
   {
     group: 'device', method: 'GET', path: '/api/v1/agents/:devid', minRole: 'viewer',
@@ -936,7 +947,7 @@ export const DOCS = [
     group: 'ops', method: 'POST', path: '/api/v1/deploy/install-token', minRole: 'manager',
     summary: '一键安装：签发临时 atk 并返回 curl 命令',
     note: '令牌 `purpose=install`，只能取安装脚本与安装包，不能调管理 API；`ttl_minutes` 1~1440（默认 30）。' +
-      '命令里的设备 ID 由目标机「架构 + MAC」生成，同一条命令可在多台机器执行',
+      '命令里的设备 ID 就是目标机的 MAC（去掉冒号），同一条命令可在多台机器执行',
     body: `{ "variant": "web", "server": "10.0.0.10:18443", "allow": "22", "ttl_minutes": 30 }`,
     curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"variant":"web","server":"10.0.0.10:18443","allow":"22","ttl_minutes":30}' \\\n  "$RT/api/v1/deploy/install-token"`,
     resp: `{ "token": "atk-...", "command": "curl -fsSLk 'https://relay:9443/install/atk-...' | sh", "url": "https://relay:9443/install/atk-...", "expires_at_ms": 1790000000000, "variant": "web" }`,

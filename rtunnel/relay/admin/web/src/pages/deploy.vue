@@ -208,7 +208,7 @@
 
           <div class="dep-actions">
             <div class="summary">
-              <div class="muted">设备 ID 由目标机的「架构 + MAC」生成，同一条命令可以在多台机器上执行</div>
+              <div class="muted">设备 ID 就是目标机的 MAC，同一条命令可以在多台机器上执行</div>
             </div>
             <el-button type="primary" size="large" :loading="qbusy" @click="genInstall">
               生成命令

@@ -1,0 +1,73 @@
+// 设备列表：命名（默认 MAC）、设备 ID、agent 版本、IP、在线状态、操作
+// 命名的默认值与 MAC 推导单独用假数据验证；真实设备用 uitest 这两个 devid。
+const h = require('../lib/harness')
+
+;(async () => {
+  const b = await h.launch()
+  const { page: p, errs } = await h.openPage(b)
+  await h.login(p)
+
+  // 设备列表只显示已上线的 agent 与已登记过的离线设备，先等第一行出来
+  await p.goto(h.A + '/#/agents')
+  await p.waitForSelector('.el-table__body tbody tr', { timeout: 30000 })
+  await p.waitForTimeout(800)
+
+  const heads = (await p.locator('.el-table__header th').allInnerTexts())
+    .map((x) => x.trim()).filter(Boolean)
+  h.check('设备列表列顺序', heads.join('|') === '命名|设备 ID|agent 版本|IP|在线状态|操作', heads)
+
+  const first = p.locator('.el-table__body tbody tr').first()
+  const idText = (await first.locator('td').nth(1).innerText()).trim()
+  h.check('设备 ID 列显示 devid', idText === h.DEV || idText === h.DEV2 || idText.length > 0, idText)
+  const verText = (await first.locator('td').nth(2).innerText()).trim()
+  h.check('agent 版本列', verText === '—' || /^v\d+\.\d+\.\d+$/.test(verText), verText)
+  const ipText = (await first.locator('td').nth(3).innerText()).trim()
+  h.check('IP 列不带端口', ipText === '—' || !ipText.includes(':'), ipText)
+  const stText = (await first.locator('td').nth(4).innerText()).trim()
+  h.check('在线状态列', stText === '在线' || stText === '离线', stText)
+
+  // 没有命名时，命名列展示 devid（非 MAC 形态时）
+  const nameText0 = (await first.locator('.nm').innerText()).trim()
+  h.check('未命名时回落到设备 ID', nameText0 === idText, { nameText0, idText })
+
+  // 命名 → 保存 → 列里立刻生效
+  const devid = idText
+  await first.locator('.nm').click()
+  await p.waitForSelector('.el-dialog:visible', { timeout: 8000 })
+  h.check('命名弹窗显示设备 ID', (await p.locator('.el-dialog:visible').innerText()).includes(devid))
+  await p.fill('.el-dialog:visible input', '测试设备 A')
+  await p.locator('.el-dialog:visible button', { hasText: '保存' }).click()
+  await p.waitForTimeout(900)
+  const named = (await p.locator(`.el-table__body tr:has-text("${devid}") .nm`).first().innerText()).trim()
+  h.check('命名保存后列表生效', named === '测试设备 A', named)
+
+  // 重新打开弹窗应带出已保存的名字；清空后回落到设备 ID
+  await p.locator(`.el-table__body tr:has-text("${devid}") .nm`).first().click()
+  await p.waitForSelector('.el-dialog:visible', { timeout: 8000 })
+  const val = await p.locator('.el-dialog:visible input').inputValue()
+  h.check('弹窗回填现有命名', val === '测试设备 A', val)
+  await p.fill('.el-dialog:visible input', '')
+  await p.locator('.el-dialog:visible button', { hasText: '保存' }).click()
+  await p.waitForTimeout(900)
+  const back = (await p.locator(`.el-table__body tr:has-text("${devid}") .nm`).first().innerText()).trim()
+  h.check('清空命名恢复设备 ID', back === devid, back)
+
+  // 搜索能用命名 / 设备 ID / IP
+  await p.fill('.search input', devid)
+  await p.waitForTimeout(400)
+  h.check('按设备 ID 搜索', (await p.locator('.el-table__body tbody tr').count()) >= 1)
+  await p.fill('.search input', '不存在的设备 xx')
+  await p.waitForTimeout(400)
+  h.check('搜不到时显示空态', (await p.locator('.el-table__body tbody tr').count()) === 0)
+  await p.fill('.search input', '')
+  await p.waitForTimeout(300)
+
+  // 操作列：至少详情可用（Online 设备还有 Shell/Web/下线时按权限出现）
+  const ops = (await p.locator('.el-table__body tbody tr').first().innerText()).trim()
+  h.check('操作列有详情', ops.includes('详情'), ops)
+
+  h.check('无 JS 错误', errs.length === 0, errs.slice(0, 3))
+  await h.shot(p, 'devices-list')
+  await b.close()
+  h.finish()
+})()

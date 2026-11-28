@@ -92,6 +92,8 @@ void AdminServer::registerRoutes() {
     access("device.view", "GET", "/api/v1/agents", &AdminServer::handleAgents);
     // operator：详情/会话/文件读写/ACL 读
     access("device.view", "GET", "/api/v1/agents/:devid", &AdminServer::handleAgentDetail);
+    // 设备命名：只改显示名，不影响 devid 与授权
+    access("device.rename", "PUT", "/api/v1/agents/:devid/name", &AdminServer::handleAgentRename);
     access("settings.read", "GET", "/api/v1/settings", &AdminServer::handleSettingsGet);
     // 运维 → 中继列表：地址字典 + 有序下发列表 + 同步任务
     access("relay.read", "GET", "/api/v1/relay-dict", &AdminServer::handleRelayDictList);

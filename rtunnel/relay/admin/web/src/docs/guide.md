@@ -88,7 +88,7 @@ rtunnel-agent --server relay.example.com --port 18443 --devid box-001
 「部署 → 一键安装」选 web/lite 变体、填 relay 地址（数据面 `host:port`）和端口白名单、选令牌
 有效期，页面会生成一条 `curl … | sh`。把命令粘到目标机的 root shell 执行即可：
 
-- 设备 ID 由目标机的「架构 + MAC」自动生成（如 `armv7laabbccddeeff`），同一条命令可以在多台
+- 设备 ID 就是目标机的 MAC（去掉冒号，如 `aabbccddeeff`），同一条命令可以在多台
   机器上执行。
 - 命令里的临时令牌只能下载安装脚本和安装包，不能登录管理台；到期自动失效，在「API Token」里
   显示为「临时安装」，可以提前停用或删除。

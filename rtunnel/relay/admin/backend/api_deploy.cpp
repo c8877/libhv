@@ -811,7 +811,7 @@ void AdminServer::handleDeployJobCreate(const HttpContextPtr& ctx) {
     // 组件参数校验（这些值会被拼进远端命令，先卡死字符集）
     if (component == "agent") {
         std::string devid = options.value("devid", std::string());
-        // devid 允许留空或 auto：真正部署时按目标机「架构+MAC」现算
+        // devid 允许留空或 auto：真正部署时按目标机 MAC 现算
         if (!devid.empty() && devid != "auto" && !dSafeToken(devid)) {
             ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
             ctx->send("{\"error\":\"设备 ID 只能是字母数字和 . _ -\"}");
@@ -1061,15 +1061,14 @@ void AdminServer::deployRunJob(long long job_id) {
     // 4. 写配置（必须在 install.sh --start 之前，agent 会检查 args 文件）
     if (component == "agent") {
         std::string devid = options.value("devid", std::string());
-        // devid=auto/空：用目标机的「架构+MAC」现算，和「一键安装」一致，
+        // devid=auto/空：用目标机的 MAC 现算，和「一键安装」一致，
         // 经设备跳板部署时不需要事先知道 MAC。
         if (devid.empty() || devid == "auto") {
-            dLog(db_, job_id, "配置", "按目标机架构与 MAC 生成设备 ID");
+            dLog(db_, job_id, "配置", "按目标机 MAC 生成设备 ID");
             auto dr = dRemote(conn,
-                              "m=$(uname -m); "
                               "mac=$(cat /sys/class/net/*/address 2>/dev/null | "
                               "grep -Ev '^$|^00:00:00:00:00:00$' | head -1 | tr -d ':\n'); "
-                              "echo DEVID=$m$mac",
+                              "echo DEVID=$mac",
                               20, job_id);
             std::string got;
             size_t dp = dr.out.find("DEVID=");
@@ -1079,7 +1078,7 @@ void AdminServer::deployRunJob(long long job_id) {
                 if (nl != std::string::npos) got = got.substr(0, nl);
             }
             if (!dr.ok || got.empty() || !dSafeToken(got)) {
-                fail("配置", "生成设备 ID 失败（读不到架构或 MAC）" +
+                fail("配置", "生成设备 ID 失败（读不到 MAC）" +
                                  (dr.out.empty() ? std::string() : "：" + dTrim(dr.out)));
                 return;
             }

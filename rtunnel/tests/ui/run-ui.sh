@@ -23,6 +23,7 @@ SUITES=(
   admin/deploy-quick
   admin/lan-scan
   admin/tables
+  admin/devices
   admin/proc-net
   admin/files
   admin/services

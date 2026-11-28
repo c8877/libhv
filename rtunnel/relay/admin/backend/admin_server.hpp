@@ -181,6 +181,7 @@ private:
     void handleOverview(const HttpContextPtr& ctx);
     void handleAgents(const HttpContextPtr& ctx);
     void handleAgentDetail(const HttpContextPtr& ctx);
+    void handleAgentRename(const HttpContextPtr& ctx);
     int  handleAgentSysinfo(const HttpContextPtr& ctx); // 返回 HTTP_STATUS_NEXT 表示异步回包
     int  handleAgentNet(const HttpContextPtr& ctx);     // 网络/IPC 快照，返回 HTTP_STATUS_NEXT
     int  handleAgentStorage(const HttpContextPtr& ctx); // 分区目录占用，返回 HTTP_STATUS_NEXT
