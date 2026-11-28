@@ -768,6 +768,7 @@ queued/scheduled → canceled
 |---|---|---|
 | 磁盘目录（默认） | `npm run build` | `--admin-docroot web/dist`；不传则页面 404，仅 API 可用 |
 | 内嵌（发布） | `-DRTUNNEL_ADMIN_WEB=ON` 后 `--target rtunnel-relay-embedded` | 无需 docroot，单二进制自带前端 |
+| 仅数据面 | `-DRTUNNEL_ADMIN=OFF` 后 `--target rtunnel-relay` | 不含管理面源码与后端依赖，带 `--admin*` 直接报错 |
 
 - 内嵌是独立 target，默认不构建：`rtunnel-relay` 仍是不带前端的小二进制，
   日常开发用 docroot 热改，发布用内嵌版，避免“换了 relay 忘了换 admin/web”的版本错配

@@ -214,7 +214,14 @@ class RelayServer {
     friend class AdminServer;
 
 public:
-    int run(int argc, char** argv);
+    // 数据面启动：建事件循环、监听、定时器。参数已由调用方解析（见 relay_options.hpp）。
+    // 返回 0 成功，2 监听失败，3 TLS 初始化失败。
+    int  start(const struct RelayOptions& opts);
+    // 阻塞跑事件循环；返回后由调用方先停管理面，再调用 releaseLoop()。
+    void runLoop();
+    void releaseLoop();
+    // 管理台内部代理用的一次性密钥（进程内生成，不落盘）
+    const std::string& adminSecret() const { return admin_proxy_secret; }
     void setGroupAcl(std::vector<GroupAclRule> rules, std::set<std::string> users,
                      std::set<long long> scoped_tokens,
                      std::map<std::string, long long> device_tenants);
@@ -253,7 +260,6 @@ public:
     std::string onlineAgentDevids();                 // JSON 数组，relay 线程
 
     hloop_t*    loop = nullptr;
-    void*       admin = nullptr;      // AdminServer*（--admin 启用时创建）
     uint64_t    started_at_ms = 0;
     RelayCounters stats;              // 自身累计指标（relay 线程）
     std::string cert_dir;             // 证书台账目录（--admin-cert-dir）

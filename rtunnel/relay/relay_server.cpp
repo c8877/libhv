@@ -6,7 +6,7 @@
 #include "common/logging.hpp"
 #include "common/sha256.hpp"
 #include "common/token_util.hpp"
-#include "relay/admin/backend/admin_server.hpp"
+#include "relay_options.hpp"
 #include "hsocket.h"
 
 #include <stdio.h>
@@ -2727,117 +2727,34 @@ void RelayServer::onShutdown(int signo) {
 
 // ---------------------------------------------------------------- 入口
 
-int RelayServer::run(int argc, char** argv) {
-    // 部署包与自举脚本靠 --version 对齐版本，必须与 agent/client 一致
-    for (int i = 1; i < argc; ++i) {
-        if (strcmp(argv[i], "--version") == 0 || strcmp(argv[i], "-v") == 0) {
-            printf("%s\n", hv_version());
-            return 0;
-        }
-    }
-    g_self = this;
-    const char* host = "0.0.0.0";
-    int port = 8443;
-    const char* tls_cert = NULL;
-    const char* tls_key  = NULL;
-    const char* tls_ca   = NULL;
-    const char* admin_addr = NULL;
-    const char* admin_token = NULL;
-    const char* admin_docroot = NULL;
-    const char* admin_ca_cert = NULL;
-    const char* admin_ca_key = NULL;
-    const char* admin_cert_dir = NULL;
-    const char* admin_file_dir = NULL;
-    const char* admin_db = NULL;
-    const char* admin_tls_cert = NULL;
-    const char* admin_tls_key = NULL;
-    const char* admin_tls_dir = NULL;
-    int         admin_tls_selfsigned = 0;
-    int         admin_tls_days = 3650;
-    int         admin_threads = 4;
-
-    for (int i = 1; i < argc; ++i) {
-        if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
-            port = atoi(argv[++i]);
-        } else if (strcmp(argv[i], "--host") == 0 && i + 1 < argc) {
-            host = argv[++i];
-        } else if (strcmp(argv[i], "--tls-cert") == 0 && i + 1 < argc) {
-            tls_cert = argv[++i];
-        } else if (strcmp(argv[i], "--tls-key") == 0 && i + 1 < argc) {
-            tls_key = argv[++i];
-        } else if (strcmp(argv[i], "--tls-ca") == 0 && i + 1 < argc) {
-            tls_ca = argv[++i];
-        } else if (strcmp(argv[i], "--allow-all") == 0) {
-            allow_all = 1;
-        } else if (strcmp(argv[i], "--admin-db") == 0 && i + 1 < argc) {
-            admin_db = argv[++i];
-        } else if (strcmp(argv[i], "--admin-tls-cert") == 0 && i + 1 < argc) {
-            admin_tls_cert = argv[++i];
-        } else if (strcmp(argv[i], "--admin-tls-key") == 0 && i + 1 < argc) {
-            admin_tls_key = argv[++i];
-        } else if (strcmp(argv[i], "--admin-tls-selfsigned") == 0) {
-            admin_tls_selfsigned = 1;
-        } else if (strcmp(argv[i], "--admin-tls-dir") == 0 && i + 1 < argc) {
-            admin_tls_dir = argv[++i];
-        } else if (strcmp(argv[i], "--admin-tls-days") == 0 && i + 1 < argc) {
-            admin_tls_days = atoi(argv[++i]);
-            if (admin_tls_days <= 0) admin_tls_days = 3650;
-        } else if (strcmp(argv[i], "--admin-threads") == 0 && i + 1 < argc) {
-            admin_threads = atoi(argv[++i]);
-            if (admin_threads < 1) admin_threads = 1;
-            if (admin_threads > 32) admin_threads = 32;
-        } else if (strcmp(argv[i], "--verbose") == 0) {
-            verbose = 1;
-        } else if (strcmp(argv[i], "--drain-timeout") == 0 && i + 1 < argc) {
-            drain_timeout_ms = (uint32_t)atoi(argv[++i]);
-        } else if (strcmp(argv[i], "--stream-idle") == 0 && i + 1 < argc) {
-            stream_idle_timeout_ms = (uint32_t)atoi(argv[++i]) * 1000;
-        } else if (strcmp(argv[i], "--admin") == 0 && i + 1 < argc) {
-            admin_addr = argv[++i];
-        } else if (strcmp(argv[i], "--admin-token") == 0 && i + 1 < argc) {
-            admin_token = argv[++i];
-        } else if (strcmp(argv[i], "--admin-docroot") == 0 && i + 1 < argc) {
-            admin_docroot = argv[++i];
-        } else if (strcmp(argv[i], "--admin-ca-cert") == 0 && i + 1 < argc) {
-            admin_ca_cert = argv[++i];
-        } else if (strcmp(argv[i], "--admin-ca-key") == 0 && i + 1 < argc) {
-            admin_ca_key = argv[++i];
-        } else if (strcmp(argv[i], "--admin-cert-dir") == 0 && i + 1 < argc) {
-            admin_cert_dir = argv[++i];
-        } else if (strcmp(argv[i], "--admin-file-dir") == 0 && i + 1 < argc) {
-            admin_file_dir = argv[++i];
-        } else {
-            fprintf(stderr,
-                "Usage: %s [--host H] [--port P] [--allow-all]\n"
-                "          [--drain-timeout MS] [--stream-idle SEC]\n"
-                "          [--tls-cert crt --tls-key key [--tls-ca ca]] [--verbose]\n"
-                "          [--admin 127.0.0.1:9443 [--admin-token T] [--admin-db PATH]\n"
-                "            [--admin-docroot DIR]\n"
-                "            [--admin-ca-cert C --admin-ca-key K --admin-cert-dir D]\n"
-                "            [--admin-tls-cert C --admin-tls-key K | --admin-tls-selfsigned\n"
-                "             [--admin-tls-dir D] [--admin-tls-days N]]\n"
-                "            [--admin-threads N]]\n",
-                argv[0]);
-            return 1;
-        }
-    }
-
-    if (tls_ca) require_mtls = 1;
-    if (require_mtls && !(tls_cert && tls_key)) {
+int RelayServer::start(const RelayOptions& opts) {
+    const std::string& host = opts.host;
+    const int port = opts.port;
+    allow_all = opts.allow_all ? 1 : 0;
+    verbose = opts.verbose ? 1 : 0;
+    require_mtls = opts.tls_ca.empty() ? 0 : 1;
+    drain_timeout_ms = opts.drain_timeout_ms;
+    stream_idle_timeout_ms = opts.stream_idle_timeout_ms;
+    if (require_mtls && (opts.tls_cert.empty() || opts.tls_key.empty())) {
         fprintf(stderr, "--tls-ca requires --tls-cert/--tls-key\n");
         return 1;
     }
 
+    g_self = this;
     loop = hloop_new(0);
-    if (tls_cert && tls_key) {
-        listenio = hloop_create_ssl_server(loop, host, port, acceptCb);
+    if (loop == NULL) {
+        fprintf(stderr, "hloop_new failed\n");
+        return 3;
+    }
+    if (!opts.tls_cert.empty() && !opts.tls_key.empty()) {
+        listenio = hloop_create_ssl_server(loop, host.c_str(), port, acceptCb);
         if (listenio) {
             hssl_ctx_opt_t opt;
             memset(&opt, 0, sizeof(opt));
-            opt.crt_file = tls_cert;
-            opt.key_file = tls_key;
-            opt.ca_file  = tls_ca;
-            opt.verify_peer = tls_ca ? 1 : 0;
+            opt.crt_file = opts.tls_cert.c_str();
+            opt.key_file = opts.tls_key.c_str();
+            opt.ca_file = opts.tls_ca.empty() ? NULL : opts.tls_ca.c_str();
+            opt.verify_peer = opts.tls_ca.empty() ? 0 : 1;
             opt.endpoint = HSSL_SERVER;
             if (hio_new_ssl_ctx(listenio, &opt) != 0) {
                 fprintf(stderr, "ssl ctx init failed\n");
@@ -2845,51 +2762,16 @@ int RelayServer::run(int argc, char** argv) {
             }
         }
     } else {
-        listenio = hloop_create_tcp_server(loop, host, port, acceptCb);
+        listenio = hloop_create_tcp_server(loop, host.c_str(), port, acceptCb);
     }
     if (listenio == NULL) {
-        fprintf(stderr, "listen %s:%d failed\n", host, port);
+        fprintf(stderr, "listen %s:%d failed\n", host.c_str(), port);
         return 2;
     }
     started_at_ms = hloop_now_ms(loop);
-    admin_proxy_secret = rtutil::newAdminToken();   // 每次启动重新生成，不落盘
-    if (admin_addr) {
-        auto* adm = new AdminServer(this);
-        admin = adm;
-        AdminConfig cfg;
-        cfg.addr = admin_addr;
-        cfg.shell_relay_port = port;   // 终端 direct 模式连本机 relay 的端口，必须跟 --port 一致
-        cfg.token = admin_token ? admin_token : "";
-        cfg.docroot = admin_docroot ? admin_docroot : "";
-        cfg.ca_cert = admin_ca_cert ? admin_ca_cert : "";
-        cfg.ca_key = admin_ca_key ? admin_ca_key : "";
-        cfg.cert_dir = admin_cert_dir ? admin_cert_dir : "";
-        cfg.file_dir = admin_file_dir ? admin_file_dir : "";
-        cfg.proxy_secret = admin_proxy_secret;
-        if (admin_db) cfg.db_path = admin_db;
-        cfg.tls_cert = admin_tls_cert ? admin_tls_cert : "";
-        cfg.tls_key = admin_tls_key ? admin_tls_key : "";
-        cfg.tls_selfsigned = admin_tls_selfsigned != 0;
-        cfg.tls_dir = admin_tls_dir ? admin_tls_dir : "";
-        cfg.tls_days = admin_tls_days;
-        cfg.threads = admin_threads;
-        if (adm->start(cfg) != 0) {
-            delete adm;
-            admin = NULL;
-            return 4;
-        }
-    }
-    logf_("[relay] listening on %s:%d (%s, acl=%s)", host, port,
-          (tls_cert && tls_key) ? "tls" : "tcp", allow_all ? "allow-all" : "permission-groups");
-    if (!require_mtls) {
-        logf_("[relay] WARNING: no peer identity verification (--tls-ca off); "
-              "peers can claim any devid/user");
-    }
-    if (admin != NULL) {
-        logf_("[relay] client auth: rtk- token only (签发自管理台接入账号)");
-    } else {
-        logf_("[relay] WARNING: admin disabled; clients cannot authenticate (rtk- token required)");
-    }
+    // 每次启动重新生成，不落盘；管理面通过 adminSecret() 取走
+    admin_proxy_secret = rtutil::newAdminToken();
+
     hsignal_t* sig;
     sig = hsignal_add(loop, shutdownCb, SIGTERM);
     hevent_set_userdata(sig, this);
@@ -2907,24 +2789,32 @@ int RelayServer::run(int argc, char** argv) {
     hevent_set_userdata(t, this);
     // 过期 / 配额的兜底扫描（限流与计量本身在收发路径上实时完成）
     htimer_t* tk = htimer_add(loop, tokenCb, 5000, INFINITE);
+    hevent_set_userdata(tk, this);
     // 分钟级指标：30s 一轮，只给到点的设备要增量 sysinfo（对比全量帧省一半以上）
     htimer_t* mt = htimer_add(loop,
-                              [](htimer_t* t) { ((RelayServer*)hevent_userdata(t))->metricsTick(); }, 30000,
+                              [](htimer_t* t2) { ((RelayServer*)hevent_userdata(t2))->metricsTick(); }, 30000,
                               INFINITE);
     hevent_set_userdata(mt, this);
     // 带宽整形恢复：50ms 粒度，只有被暂停的连接才会被遍历到
     htimer_t* rt = htimer_add(loop,
-                              [](htimer_t* t) { ((RelayServer*)hevent_userdata(t))->rateSweep(); }, 50,
+                              [](htimer_t* t2) { ((RelayServer*)hevent_userdata(t2))->rateSweep(); }, 50,
                               INFINITE);
     hevent_set_userdata(rt, this);
-    hevent_set_userdata(tk, this);
-    hloop_run(loop);
-    if (admin) {
-        auto* adm = (AdminServer*)admin;
-        adm->stop();
-        delete adm;
-        admin = NULL;
+
+    logf_("[relay] listening on %s:%d (%s, acl=%s)", host.c_str(), port,
+          (!opts.tls_cert.empty() && !opts.tls_key.empty()) ? "tls" : "tcp",
+          allow_all ? "allow-all" : "permission-groups");
+    if (!require_mtls) {
+        logf_("[relay] WARNING: no peer identity verification (--tls-ca off); "
+              "peers can claim any devid/user");
     }
-    hloop_free(&loop);
     return 0;
+}
+
+void RelayServer::runLoop() {
+    if (loop) hloop_run(loop);
+}
+
+void RelayServer::releaseLoop() {
+    hloop_free(&loop);
 }

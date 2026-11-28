@@ -33,75 +33,58 @@ find_package(OpenSSL REQUIRED)
 add_subdirectory(3rd/libssh2 EXCLUDE_FROM_ALL)
 
 set(RTUNNEL_RELAY_SOURCES
-               relay/main.cpp relay/relay_server.cpp relay/audit_log.cpp
-               relay/usage_meter.cpp
-               relay/telemetry.cpp
-               common/endpoint.cpp
+               relay/main.cpp relay/relay_server.cpp relay/relay_options.cpp
+               relay/audit_log.cpp relay/usage_meter.cpp
+               relay/telemetry.cpp common/endpoint.cpp
                common/sha256.cpp common/token_util.cpp
-               relay/admin/backend/admin_server.cpp
-               relay/admin/backend/admin_util.cpp
-               relay/admin/backend/admin_tls.cpp
-               relay/admin/backend/alert_notifier.cpp
-               relay/admin/backend/admin_routes.cpp
-               relay/admin/backend/api_agents.cpp
-               relay/admin/backend/api_streams.cpp
-               relay/admin/backend/api_ops.cpp
-               relay/admin/backend/api_certs.cpp
-               relay/admin/backend/api_files.cpp
-               relay/admin/backend/api_upload.cpp
-               relay/admin/backend/api_tty.cpp
-               relay/admin/backend/api_metric_series.cpp
-               relay/admin/backend/api_tty_ws.cpp
-               relay/admin/backend/api_fs_ws.cpp
-               relay/admin/backend/admin_db.cpp
-               relay/admin/backend/admin_db_permission.cpp
-               relay/admin/backend/admin_db_dict.cpp
-               relay/admin/backend/admin_db_relay.cpp
-               relay/admin/backend/api_relay.cpp
-               relay/admin/backend/admin_db_accounts.cpp
-               relay/admin/backend/admin_db_usage.cpp
-               relay/admin/backend/admin_db_ops.cpp
-               relay/admin/backend/admin_db_playbook.cpp
-               relay/admin/backend/admin_db_ai.cpp
-               relay/admin/backend/api_playbooks.cpp
-               relay/admin/backend/api_ai.cpp
-               relay/admin/backend/api_deploy.cpp
-               relay/admin/backend/api_install.cpp
-               relay/admin/backend/deploy_ssh.cpp
-               common/net_scan.cpp
-               common/nmap_run.cpp
+               common/net_scan.cpp common/nmap_run.cpp
                common/device_fp.cpp
-               relay/admin/backend/admin_db_deploy.cpp
-               relay/admin/backend/admin_db_alert.cpp
-               relay/admin/backend/ai_prompt_library.cpp
-               relay/admin/backend/admin_db_metrics_minute.cpp
-               relay/admin/backend/event_bus.cpp
-               relay/admin/backend/api_events.cpp
-               relay/admin/backend/api_operations.cpp
-               relay/admin/backend/admin_db_tenant.cpp
-               relay/admin/backend/admin_db_billing.cpp
-               relay/admin/backend/api_usage.cpp
-               relay/admin/backend/api_tenant.cpp
-               relay/admin/backend/api_billing.cpp
-               relay/admin/backend/admin_db_admin_tokens.cpp
-               relay/admin/backend/api_accounts.cpp
-               relay/admin/backend/api_admin_tokens.cpp
-               relay/admin/backend/admin_db_dist.cpp
-               relay/admin/backend/admin_db_tty.cpp
-               relay/admin/backend/admin_db_metric_series.cpp
-               relay/admin/backend/api_users.cpp
-               relay/admin/backend/api_groups.cpp
-               relay/admin/backend/api_permission.cpp
-               relay/admin/backend/api_proxy.cpp
-               relay/admin/backend/api_proxy_ws.cpp
-               relay/admin/backend/proxy_util.cpp
-               relay/admin/backend/api_settings.cpp
-               relay/admin/backend/api_dist.cpp
-               relay/admin/backend/hash_util.cpp
-               relay/admin/backend/dist_scheduler.cpp
-               relay/admin/backend/relay_sync.cpp
-               relay/admin/backend/terminal.cpp)
-add_executable(rtunnel-relay ${RTUNNEL_RELAY_SOURCES} relay/admin/backend/admin_web_stub.cpp)
+)
+
+# 管理面后端（HTTP API、SQLite、前端资源）。数据面本身不依赖这些文件：
+# RTUNNEL_ADMIN=OFF 时 rtunnel-relay 只剩余数据面，可以单独构建与压测。
+set(RTUNNEL_ADMIN_SOURCES
+               relay/admin/backend/admin_server.cpp relay/admin/backend/admin_util.cpp
+               relay/admin/backend/admin_tls.cpp relay/admin/backend/alert_notifier.cpp
+               relay/admin/backend/admin_routes.cpp relay/admin/backend/api_agents.cpp
+               relay/admin/backend/api_streams.cpp relay/admin/backend/api_ops.cpp
+               relay/admin/backend/api_certs.cpp relay/admin/backend/api_files.cpp
+               relay/admin/backend/api_upload.cpp relay/admin/backend/api_tty.cpp
+               relay/admin/backend/api_metric_series.cpp relay/admin/backend/api_tty_ws.cpp
+               relay/admin/backend/api_fs_ws.cpp relay/admin/backend/admin_db.cpp
+               relay/admin/backend/admin_db_permission.cpp relay/admin/backend/admin_db_dict.cpp
+               relay/admin/backend/admin_db_relay.cpp relay/admin/backend/api_relay.cpp
+               relay/admin/backend/admin_db_accounts.cpp relay/admin/backend/admin_db_usage.cpp
+               relay/admin/backend/admin_db_ops.cpp relay/admin/backend/admin_db_playbook.cpp
+               relay/admin/backend/admin_db_ai.cpp relay/admin/backend/api_playbooks.cpp
+               relay/admin/backend/api_ai.cpp relay/admin/backend/api_deploy.cpp
+               relay/admin/backend/api_install.cpp relay/admin/backend/deploy_ssh.cpp
+               relay/admin/backend/admin_db_deploy.cpp relay/admin/backend/admin_db_alert.cpp
+               relay/admin/backend/ai_prompt_library.cpp relay/admin/backend/admin_db_metrics_minute.cpp
+               relay/admin/backend/event_bus.cpp relay/admin/backend/api_events.cpp
+               relay/admin/backend/api_operations.cpp relay/admin/backend/admin_db_tenant.cpp
+               relay/admin/backend/admin_db_billing.cpp relay/admin/backend/api_usage.cpp
+               relay/admin/backend/api_tenant.cpp relay/admin/backend/api_billing.cpp
+               relay/admin/backend/admin_db_admin_tokens.cpp relay/admin/backend/api_accounts.cpp
+               relay/admin/backend/api_admin_tokens.cpp relay/admin/backend/admin_db_dist.cpp
+               relay/admin/backend/admin_db_tty.cpp relay/admin/backend/admin_db_metric_series.cpp
+               relay/admin/backend/api_users.cpp relay/admin/backend/api_groups.cpp
+               relay/admin/backend/api_permission.cpp relay/admin/backend/api_proxy.cpp
+               relay/admin/backend/api_proxy_ws.cpp relay/admin/backend/proxy_util.cpp
+               relay/admin/backend/api_settings.cpp relay/admin/backend/api_dist.cpp
+               relay/admin/backend/hash_util.cpp relay/admin/backend/dist_scheduler.cpp
+               relay/admin/backend/relay_sync.cpp relay/admin/backend/terminal.cpp
+)
+
+option(RTUNNEL_ADMIN "rtunnel-relay 内嵌管理面（HTTP API + 前端）" ON)
+if (RTUNNEL_ADMIN)
+    add_executable(rtunnel-relay ${RTUNNEL_RELAY_SOURCES} ${RTUNNEL_ADMIN_SOURCES}
+                   relay/admin/backend/admin_web_stub.cpp)
+    target_compile_definitions(rtunnel-relay PRIVATE RTUNNEL_WITH_ADMIN=1)
+else()
+    add_executable(rtunnel-relay ${RTUNNEL_RELAY_SOURCES})
+endif()
+
 
 # 独立发布 target：把管理台前端（web/dist，构建期已预压缩）内嵌进 relay。
 # 默认关闭，日常构建仍是只读 --admin-docroot 的小二进制；发布包用
@@ -217,9 +200,10 @@ if (RTUNNEL_ADMIN_WEB)
                     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_admin_web.cmake"
             COMMENT "rtunnel-admin-web: embedding web/dist"
             VERBATIM)
-        add_executable(rtunnel-relay-embedded ${RTUNNEL_RELAY_SOURCES}
+        add_executable(rtunnel-relay-embedded ${RTUNNEL_RELAY_SOURCES} ${RTUNNEL_ADMIN_SOURCES}
                        relay/admin/backend/admin_web_embedded.cpp
                        "${RTUNNEL_ADMIN_DATA}")
+        target_compile_definitions(rtunnel-relay-embedded PRIVATE RTUNNEL_WITH_ADMIN=1)
         target_include_directories(rtunnel-relay-embedded PRIVATE
                                    ${CMAKE_CURRENT_SOURCE_DIR}/3rd/sqlite3
                                    "${CMAKE_CURRENT_BINARY_DIR}/generated")

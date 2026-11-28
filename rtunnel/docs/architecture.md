@@ -40,6 +40,18 @@ rtunnel/
 - **协议只有一份**：帧编解码在 `rtnp/`，任何一个端改字段都要同时改
   `tests/protocol_doc_test.py` 覆盖的协议文档。
 
+### 数据面与管理面是两块可分开的东西
+
+- `relay/relay_server.cpp` 只做数据面：`start(RelayOptions)` 建事件循环/监听/定时器，
+  `runLoop()` 阻塞跑，`releaseLoop()` 收尾。它不 include 管理面头文件，也不知道
+  `--admin*` 参数。
+- 命令行解析在 `relay/relay_options.cpp`（`RelayOptions` / `AdminOptions` 两份），进程组装与
+  生命周期在 `relay/main.cpp`：先起数据面，再按需 `new AdminServer(&relay)`，退出时先
+  `adm->stop()` 再释放事件循环（管理面的 worker 线程可能回调数据面）。
+- CMake 里数据面源码是 `RTUNNEL_RELAY_SOURCES`，管理面后端是 `RTUNNEL_ADMIN_SOURCES`。
+  `-DRTUNNEL_ADMIN=OFF` 构建出的 `rtunnel-relay` 只有数据面（0.7MB vs 6.1MB），
+  可用于压测或不需要管理台的部署；此时带 `--admin*` 会直接报错退出。
+
 ### 管理面 ↔ 数据面的边界
 
 - 管理台的 HTTP worker 不直接读数据面的连接表。设备状态统一走

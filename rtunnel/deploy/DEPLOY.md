@@ -89,6 +89,9 @@ sh /opt/rtunnel/agent/install.sh --rollback && systemctl restart rtunnel-agent
 cd <repo 根目录>
 cmake -S . -B build_static -DRTUNNEL_ADMIN_WEB=ON -DBUILD_SHARED=OFF
 cmake --build build_static --target rtunnel-relay-embedded rtunnel-agent rtunnel-client -j8
+
+# 只要数据面（压测/无管理台）：-DRTUNNEL_ADMIN=OFF 后编 rtunnel-relay，
+# 产物不含管理面源码与 SQLite/HTTP 依赖，带 --admin* 启动会直接报错。
 cmake --build build_static --target rtunnel-deploy -j8     # 组装 build/deploy
 ```
 
