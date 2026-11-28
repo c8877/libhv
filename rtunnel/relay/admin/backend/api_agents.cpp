@@ -59,12 +59,12 @@ static json deviceStateJson(const DeviceState& d) {
     return j;
 }
 
-void AdminServer::handleAgents(const HttpContextPtr& ctx) {
-    bool all = !scopeRestricted();
-    std::vector<std::string> mine = myDevids();
+void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
+    bool all = !devScopeRestricted();
+    std::vector<std::string> mine = myDevidsOf(d);
     // 命名/停用/离线这些只存在库里，先取出来；relay 线程里不查库
     std::string meta_json;
-    db_.resDevicesMeta(meta_json);
+    d.db->resDevicesMeta(meta_json);
     std::map<std::string, json> meta;
     {
         auto mj = json::parse(meta_json, nullptr, false);
@@ -73,9 +73,9 @@ void AdminServer::handleAgents(const HttpContextPtr& ctx) {
         }
     }
     std::vector<std::tuple<std::string, std::string>> seen;
-    std::string body = callRelay([this, all, mine, &seen]() {
+    std::string body = callRelayVia(d, [d, all, mine, &seen]() {
         json arr = json::array();
-        for (const auto& d : relay_->deviceStates()) {
+        for (const auto& d : d.relay->deviceStates()) {
             if (!all && std::find(mine.begin(), mine.end(), d.devid) == mine.end()) continue;
             seen.emplace_back(d.devid, d.version);
             arr.push_back(deviceStateJson(d));
@@ -87,10 +87,10 @@ void AdminServer::handleAgents(const HttpContextPtr& ctx) {
         std::vector<std::string> online;
         long long now = AdminDb::nowMs();
         for (auto& s : seen) {
-            db_.resDeviceSync(std::get<0>(s), "", std::get<1>(s), 1, now);
+            d.db->resDeviceSync(std::get<0>(s), "", std::get<1>(s), 1, now);
             online.push_back(std::get<0>(s));
         }
-        db_.resDevicesMarkOffline(online);
+        d.db->resDevicesMarkOffline(online);
     }
 
     json arr = json::parse(body, nullptr, false);
@@ -138,9 +138,9 @@ void AdminServer::handleAgents(const HttpContextPtr& ctx) {
 }
 
 // 设备命名：只改显示名（默认展示 MAC），ID 不变
-void AdminServer::handleAgentRename(const HttpContextPtr& ctx) {
+void handleAgentRename(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
         return;
     }
@@ -165,11 +165,11 @@ void AdminServer::handleAgentRename(const HttpContextPtr& ctx) {
         return;
     }
     std::string err;
-    if (!db_.resDeviceRename(devid, name, err)) {
+    if (!d.db->resDeviceRename(devid, name, err)) {
         apiError(ctx, HTTP_STATUS_BAD_REQUEST, err.empty() ? "保存失败" : err);
         return;
     }
-    auditEx("device.rename", "agent", devid, "ok", name.empty() ? "cleared" : "name=" + name);
+    writeAuditEx(d, "device.rename", "agent", devid, "ok", name.empty() ? "cleared" : "name=" + name);
     json out;
     out["ok"] = true;
     out["devid"] = devid;
@@ -177,40 +177,40 @@ void AdminServer::handleAgentRename(const HttpContextPtr& ctx) {
     ctx->send(out.dump());
 }
 
-void AdminServer::handleAgentDetail(const HttpContextPtr& ctx) {
+void handleAgentDetail(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return;
     }
     int found = 0;
-    std::string body = callRelay([this, &devid, &found]() {
-        DeviceState d;
-        if (!relay_->deviceState(devid.c_str(), d)) return std::string("{}");
+    std::string body = callRelayVia(d, [d, &devid, &found]() {
+        DeviceState st;
+        if (!d.relay->deviceState(devid.c_str(), st)) return std::string("{}");
         found = 1;
         // 详情页（含 5s 轮询）打开期间让 agent 预热进程与服务缓存
-        relay_->warmDevice(devid.c_str());
-        json j = deviceStateJson(d);
+        d.relay->warmDevice(devid.c_str());
+        json j = deviceStateJson(st);
         // 详情要的是每个流的明细，数量已经由快照给出
         j["streams"] = json::array();
-        for (const auto& s : relay_->streamStates(devid.c_str())) {
-            json st;
-            st["a_user"] = s.a_user;
-            st["a_sid"] = s.a_sid;
-            st["c_sid"] = s.c_sid;
-            st["opened"] = s.opened;
-            st["opened_at_ms"] = s.opened_at_ms;
-            st["a_closed"] = s.a_closed;
-            st["c_closed"] = s.c_closed;
-            j["streams"].push_back(st);
+        for (const auto& s : d.relay->streamStates(devid.c_str())) {
+            json sj;
+            sj["a_user"] = s.a_user;
+            sj["a_sid"] = s.a_sid;
+            sj["c_sid"] = s.c_sid;
+            sj["opened"] = s.opened;
+            sj["opened_at_ms"] = s.opened_at_ms;
+            sj["a_closed"] = s.a_closed;
+            sj["c_closed"] = s.c_closed;
+            j["streams"].push_back(sj);
         }
         return j.dump();
     });
     if (!found) {
         // 离线设备仍返回元信息（命名/版本/最后活跃），详情页据此展示「离线」与历史
         std::string meta;
-        if (!db_.resDeviceGet(devid, meta)) {
+        if (!d.db->resDeviceGet(devid, meta)) {
             ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
             ctx->send("{\"error\":\"device not found\"}");
             return;
@@ -231,7 +231,7 @@ void AdminServer::handleAgentDetail(const HttpContextPtr& ctx) {
         j["bytes_out"] = 0;
         j["caps_shell"] = -1;
         std::string cred;
-        if (db_.deviceCredGet(devid, cred)) {
+        if (d.db->deviceCredGet(devid, cred)) {
             auto cj = json::parse(cred, nullptr, false);
             if (cj.is_object()) {
                 for (auto& kv : cj.items()) j[kv.key()] = kv.value();
@@ -244,7 +244,7 @@ void AdminServer::handleAgentDetail(const HttpContextPtr& ctx) {
     if (!out.is_object()) out = json::object();
     // 指纹与签到状态只存在库里，在线/离线都要带上
     std::string cred;
-    if (db_.deviceCredGet(devid, cred)) {
+    if (d.db->deviceCredGet(devid, cred)) {
         auto cj = json::parse(cred, nullptr, false);
         if (cj.is_object()) {
             for (auto& kv : cj.items()) out[kv.key()] = kv.value();
@@ -255,9 +255,9 @@ void AdminServer::handleAgentDetail(const HttpContextPtr& ctx) {
 
 static std::atomic<uint32_t> g_cfg_sid{0};
 
-void AdminServer::handleAgentCaps(const HttpContextPtr& ctx, const AdminActor& actor) {
+void handleAgentCaps(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor) {
     std::string devid = ctx->param("devid");
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return;
@@ -291,17 +291,17 @@ void AdminServer::handleAgentCaps(const HttpContextPtr& ctx, const AdminActor& a
     // 每个字段组独立资源：能力配置 / OTA 开关 / 串口白名单
     if ((has_ports || has_shell || has_dir || has_fs || has_fs_root || has_fs_rw || has_fs_max ||
          has_svc || has_svc_rw || has_reboot || has_poweroff) &&
-        !hasPerm("device.caps.write")) {
+        !hasPermIn(d, "device.caps.write")) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\",\"need\":\"device.caps.write\"}");
         return;
     }
-    if (has_ota && !hasPerm("device.ota.write")) {
+    if (has_ota && !hasPermIn(d, "device.ota.write")) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\",\"need\":\"device.ota.write\"}");
         return;
     }
-    if (has_tty && !hasPerm("device.tty.write")) {
+    if (has_tty && !hasPermIn(d, "device.tty.write")) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\",\"need\":\"device.tty.write\"}");
         return;
@@ -468,17 +468,17 @@ void AdminServer::handleAgentCaps(const HttpContextPtr& ctx, const AdminActor& a
     }
     uint32_t sid = ++g_cfg_sid;
     std::string body = out.dump();
-    std::string sent = callRelay([this, &devid, sid, &body]() { return relay_->sendConfig(devid.c_str(), sid, body) ? std::string("1") : std::string("0"); });
+    std::string sent = callRelayVia(d, [d, &devid, sid, &body]() { return d.relay->sendConfig(devid.c_str(), sid, body) ? std::string("1") : std::string("0"); });
     if (sent != "1") {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
         ctx->send("{\"error\":\"device offline\"}");
         return;
     }
     std::string ack;
-    int waits = settingInt("proxy.config_wait_ms", 2000) / 50;
+    int waits = d.settings->intOf("proxy.config_wait_ms", 2000) / 50;
     for (int i = 0; i < waits && ack.empty(); ++i) {
         usleep(50000);
-        ack = callRelay([this, &devid, sid]() { return relay_->configAck(devid.c_str(), sid, nullptr); });
+        ack = callRelayVia(d, [d, &devid, sid]() { return d.relay->configAck(devid.c_str(), sid, nullptr); });
     }
     if (ack.empty()) {
         ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
@@ -491,13 +491,13 @@ void AdminServer::handleAgentCaps(const HttpContextPtr& ctx, const AdminActor& a
         ctx->send("{\"error\":\"" + a.value("error", std::string("agent rejected")) + "\"}");
         return;
     }
-    audit(actor.username, "agent.caps", devid + " " + body);
+    writeAudit(d, actor.username, "agent.caps", devid + " " + body);
     ctx->send(ack);
 }
 
-int AdminServer::handleAgentSysinfo(const HttpContextPtr& ctx) {
+int handleAgentSysinfo(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return HTTP_STATUS_FORBIDDEN;
@@ -505,10 +505,10 @@ int AdminServer::handleAgentSysinfo(const HttpContextPtr& ctx) {
     bool inc = ctx->param("mode") == "inc";
     std::string cached;
     uint64_t cache_ts = 0;
-    cached = callRelay([this, &devid, &cache_ts]() { return relay_->sysinfoOf(devid.c_str(), &cache_ts); });
+    cached = callRelayVia(d, [d, &devid, &cache_ts]() { return d.relay->sysinfoOf(devid.c_str(), &cache_ts); });
     if (cached.empty()) inc = false;
-    bool online = callRelay([this, &devid]() {
-                      return relay_->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
+    bool online = callRelayVia(d, [d, &devid]() {
+                      return d.relay->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
                   }) == "1";
     if (!online) {
         // 设备离线：直接回缓存，不为一个不可能到达的请求等待
@@ -522,8 +522,8 @@ int AdminServer::handleAgentSysinfo(const HttpContextPtr& ctx) {
     }
 
     uint64_t start_ms = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    bool sent = callRelay([this, &devid, inc]() {
-                    return relay_->sendSysinfoReq(devid.c_str(), inc ? 1 : 0) ? std::string("1") : std::string("0");
+    bool sent = callRelayVia(d, [d, &devid, inc]() {
+                    return d.relay->sendSysinfoReq(devid.c_str(), inc ? 1 : 0) ? std::string("1") : std::string("0");
                 }) == "1";
     if (!sent) {
         if (cached.empty()) {
@@ -537,15 +537,15 @@ int AdminServer::handleAgentSysinfo(const HttpContextPtr& ctx) {
 
     // 等 agent 回帧最多 sysinfo_wait_ms。管理台只有一个 HTTP 线程，这里不能阻塞，
     // 否则一个慢设备会卡住整个管理台；放到线程池等，回帧后直接写响应。
-    int wait_ms = settingInt("proxy.sysinfo_wait_ms", 2000);
+    int wait_ms = d.settings->intOf("proxy.sysinfo_wait_ms", 2000);
     if (wait_ms < 0) wait_ms = 0;
-    hv::async([this, ctx, devid, inc, cached, cache_ts, start_ms, wait_ms]() {
+    hv::async([d, ctx, devid, inc, cached, cache_ts, start_ms, wait_ms]() {
         std::string js;
         uint64_t ts = 0;
         int waits = wait_ms / 50;
         for (int i = 0; i < waits; ++i) {
             usleep(50000);
-            js = callRelay([this, &devid, &ts]() { return relay_->sysinfoOf(devid.c_str(), &ts); });
+            js = callRelayVia(d, [d, &devid, &ts]() { return d.relay->sysinfoOf(devid.c_str(), &ts); });
             if (!js.empty() && ts >= start_ms) break;
             js.clear();
         }
@@ -562,7 +562,7 @@ int AdminServer::handleAgentSysinfo(const HttpContextPtr& ctx) {
         }
         bool last_full = true;
         uint64_t last_ts = 0;
-        std::string last = callRelay([this, &devid, &last_full, &last_ts]() { return relay_->sysinfoLastOf(devid.c_str(), &last_full, &last_ts); });
+        std::string last = callRelayVia(d, [d, &devid, &last_full, &last_ts]() { return d.relay->sysinfoLastOf(devid.c_str(), &last_full, &last_ts); });
         if (inc && !stale && !last.empty() && !last_full) {
             ctx->send("{\"ts\":" + std::to_string(last_ts) + ",\"mode\":\"inc\",\"sysinfo\":" + last + "}");
             return;
@@ -573,9 +573,9 @@ int AdminServer::handleAgentSysinfo(const HttpContextPtr& ctx) {
     return HTTP_STATUS_NEXT;
 }
 
-int AdminServer::handleAgentNet(const HttpContextPtr& ctx) {
+int handleAgentNet(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return HTTP_STATUS_FORBIDDEN;
@@ -611,8 +611,8 @@ int AdminServer::handleAgentNet(const HttpContextPtr& ctx) {
     if (!refresh) {
         std::string cj;
         uint64_t cts = 0;
-        bool hit = callRelay([this, &key, &cj, &cts]() {
-                       return relay_->netCacheGet(key, 3000, cj, cts) ? std::string("1") : std::string("0");
+        bool hit = callRelayVia(d, [d, &key, &cj, &cts]() {
+                       return d.relay->netCacheGet(key, 3000, cj, cts) ? std::string("1") : std::string("0");
                    }) == "1";
         if (hit) {
             json j = json::parse(cj, nullptr, false);
@@ -627,15 +627,15 @@ int AdminServer::handleAgentNet(const HttpContextPtr& ctx) {
         }
     }
 
-    bool online = callRelay([this, &devid]() {
-                      return relay_->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
+    bool online = callRelayVia(d, [d, &devid]() {
+                      return d.relay->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
                   }) == "1";
     if (!online) {
         // 离线时给最后一次快照，不限制时长，前端会标出数据时间
         std::string cj;
         uint64_t cts = 0;
-        bool hit = callRelay([this, &key, &cj, &cts]() {
-                       return relay_->netCacheGet(key, ~0ULL, cj, cts) ? std::string("1") : std::string("0");
+        bool hit = callRelayVia(d, [d, &key, &cj, &cts]() {
+                       return d.relay->netCacheGet(key, ~0ULL, cj, cts) ? std::string("1") : std::string("0");
                    }) == "1";
         if (hit) {
             json j = json::parse(cj, nullptr, false);
@@ -652,8 +652,8 @@ int AdminServer::handleAgentNet(const HttpContextPtr& ctx) {
     }
 
     int cap = -1;
-    callRelay([this, &devid, &cap]() {
-        cap = relay_->agentNetCap(devid.c_str());
+    callRelayVia(d, [d, &devid, &cap]() {
+        cap = d.relay->agentNetCap(devid.c_str());
         return std::string("1");
     });
     if (cap != 1) {
@@ -678,8 +678,8 @@ int AdminServer::handleAgentNet(const HttpContextPtr& ctx) {
     std::string payload = req.dump();
     uint32_t rid = 0;
     std::string err;
-    bool sent = callRelay([this, &devid, &payload, &rid, &err]() {
-                    return relay_->startNetQuery(devid.c_str(), payload, rid, err) ? std::string("1")
+    bool sent = callRelayVia(d, [d, &devid, &payload, &rid, &err]() {
+                    return d.relay->startNetQuery(devid.c_str(), payload, rid, err) ? std::string("1")
                                                                                    : std::string("0");
                 }) == "1";
     if (!sent) {
@@ -688,21 +688,21 @@ int AdminServer::handleAgentNet(const HttpContextPtr& ctx) {
         return HTTP_STATUS_NOT_FOUND;
     }
 
-    int wait_ms = settingInt("proxy.net_wait_ms", 3000);
+    int wait_ms = d.settings->intOf("proxy.net_wait_ms", 3000);
     if (wait_ms < 0) wait_ms = 0;
-    hv::async([this, ctx, key, rid, wait_ms]() {
+    hv::async([d, ctx, key, rid, wait_ms]() {
         std::string js;
         int waits = wait_ms / 50;
         for (int i = 0; i < waits; ++i) {
             usleep(50000);
-            js = callRelay([this, rid]() { return relay_->takeNetResult(rid); });
+            js = callRelayVia(d, [d, rid]() { return d.relay->takeNetResult(rid); });
             if (!js.empty()) break;
         }
         if (js.empty()) {
             std::string cj;
             uint64_t cts = 0;
-            bool hit = callRelay([this, &key, &cj, &cts]() {
-                           return relay_->netCacheGet(key, ~0ULL, cj, cts) ? std::string("1") : std::string("0");
+            bool hit = callRelayVia(d, [d, &key, &cj, &cts]() {
+                           return d.relay->netCacheGet(key, ~0ULL, cj, cts) ? std::string("1") : std::string("0");
                        }) == "1";
             if (hit) {
                 json j = json::parse(cj, nullptr, false);
@@ -717,8 +717,8 @@ int AdminServer::handleAgentNet(const HttpContextPtr& ctx) {
             ctx->send("{\"error\":\"timeout\"}");
             return;
         }
-        callRelay([this, &key, &js]() {
-            relay_->netCachePut(key, js);
+        callRelayVia(d, [d, &key, &js]() {
+            d.relay->netCachePut(key, js);
             return std::string("1");
         });
         json j = json::parse(js, nullptr, false);
@@ -730,9 +730,9 @@ int AdminServer::handleAgentNet(const HttpContextPtr& ctx) {
 
 // 经设备扫它所在子网：设备在子网里，扫描只能由它做；管理台只负责转发与标注。
 // 返回的设备列表里 known=true 表示这条主机已经在「部署 → 主机」里登记过。
-int AdminServer::handleAgentScan(const HttpContextPtr& ctx) {
+int handleAgentScan(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return HTTP_STATUS_OK;
@@ -748,8 +748,8 @@ int AdminServer::handleAgentScan(const HttpContextPtr& ctx) {
     if (timeout_ms < 100) timeout_ms = 100;
     if (timeout_ms > 2000) timeout_ms = 2000;
 
-    bool online = callRelay([this, &devid]() {
-                      return relay_->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
+    bool online = callRelayVia(d, [d, &devid]() {
+                      return d.relay->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
                   }) == "1";
     if (!online) {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
@@ -757,8 +757,8 @@ int AdminServer::handleAgentScan(const HttpContextPtr& ctx) {
         return HTTP_STATUS_OK;
     }
     int cap = -1;
-    callRelay([this, &devid, &cap]() {
-        cap = relay_->agentScanCap(devid.c_str());
+    callRelayVia(d, [d, &devid, &cap]() {
+        cap = d.relay->agentScanCap(devid.c_str());
         return std::string("1");
     });
     if (cap == 0) {
@@ -775,8 +775,8 @@ int AdminServer::handleAgentScan(const HttpContextPtr& ctx) {
     std::string payload = q.dump();
     uint32_t rid = 0;
     std::string err;
-    bool sent = callRelay([this, &devid, &payload, &rid, &err]() {
-                    return relay_->startScanQuery(devid.c_str(), payload, rid, err) ? std::string("1")
+    bool sent = callRelayVia(d, [d, &devid, &payload, &rid, &err]() {
+                    return d.relay->startScanQuery(devid.c_str(), payload, rid, err) ? std::string("1")
                                                                                     : std::string("0");
                 }) == "1";
     if (!sent) {
@@ -786,11 +786,11 @@ int AdminServer::handleAgentScan(const HttpContextPtr& ctx) {
     }
 
     // /24 单端口在板子上通常几秒，给 20s 上限；扫描本身在 agent 的查询线程里跑
-    hv::async([this, ctx, rid, devid, port, cidr]() {
+    hv::async([d, ctx, rid, devid, port, cidr]() {
         std::string js;
         for (int i = 0; i < 400; ++i) {
             usleep(50000);
-            js = callRelay([this, rid]() { return relay_->takeScanResult(rid); });
+            js = callRelayVia(d, [d, rid]() { return d.relay->takeScanResult(rid); });
             if (!js.empty()) break;
         }
         if (js.empty()) {
@@ -813,7 +813,7 @@ int AdminServer::handleAgentScan(const HttpContextPtr& ctx) {
         // 已登记过的主机标出来，并带上 host_id，页面可直接跳到部署表单
         std::map<std::string, long long> known;
         std::string hosts_raw;
-        if (db_.deployHostList(hosts_raw)) {
+        if (d.db->deployHostList(hosts_raw)) {
             auto hj = json::parse(hosts_raw, nullptr, false);
             if (hj.is_object() && hj.contains("items")) {
                 for (auto& h : hj["items"]) {
@@ -833,7 +833,7 @@ int AdminServer::handleAgentScan(const HttpContextPtr& ctx) {
         }
         j["via_devid"] = devid;
         if (!cidr.empty()) j["requested_cidr"] = cidr;
-        auditEx("deploy.scan", "agent", devid, "ok",
+        writeAuditEx(d, "deploy.scan", "agent", devid, "ok",
                 "via=" + devid + " found=" + std::to_string(j["items"].size()));
         ctx->send(j.dump());
     });
@@ -842,9 +842,9 @@ int AdminServer::handleAgentScan(const HttpContextPtr& ctx) {
 
 // 场景化 nmap：参数由设备端做完整校验与拼装，管理端只转发。
 // 扫描可能跑几分钟，handler 异步等待，不占用 HTTP 工作线程做阻塞读。
-int AdminServer::handleAgentNmap(const HttpContextPtr& ctx) {
+int handleAgentNmap(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return HTTP_STATUS_FORBIDDEN;
@@ -872,8 +872,8 @@ int AdminServer::handleAgentNmap(const HttpContextPtr& ctx) {
     if (timeout_s > 300) timeout_s = 300;
     req["timeout_s"] = timeout_s;
 
-    bool online = callRelay([this, &devid]() {
-                      return relay_->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
+    bool online = callRelayVia(d, [d, &devid]() {
+                      return d.relay->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
                   }) == "1";
     if (!online) {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
@@ -881,8 +881,8 @@ int AdminServer::handleAgentNmap(const HttpContextPtr& ctx) {
         return HTTP_STATUS_NOT_FOUND;
     }
     int cap = -1;
-    callRelay([this, &devid, &cap]() {
-        cap = relay_->agentNmapCap(devid.c_str());
+    callRelayVia(d, [d, &devid, &cap]() {
+        cap = d.relay->agentNmapCap(devid.c_str());
         return std::string("1");
     });
     if (cap == 0) {
@@ -894,8 +894,8 @@ int AdminServer::handleAgentNmap(const HttpContextPtr& ctx) {
     std::string payload = req.dump();
     uint32_t rid = 0;
     std::string err;
-    bool sent = callRelay([this, &devid, &payload, &rid, &err]() {
-                    return relay_->startNmapQuery(devid.c_str(), payload, rid, err) ? std::string("1")
+    bool sent = callRelayVia(d, [d, &devid, &payload, &rid, &err]() {
+                    return d.relay->startNmapQuery(devid.c_str(), payload, rid, err) ? std::string("1")
                                                                                      : std::string("0");
                 }) == "1";
     if (!sent) {
@@ -904,12 +904,12 @@ int AdminServer::handleAgentNmap(const HttpContextPtr& ctx) {
         return HTTP_STATUS_NOT_FOUND;
     }
 
-    hv::async([this, ctx, rid, devid, profile, timeout_s]() {
+    hv::async([d, ctx, rid, devid, profile, timeout_s]() {
         std::string js;
         int loops = (timeout_s + 10) * 4;   // 250ms 一次
         for (int i = 0; i < loops; ++i) {
             usleep(250 * 1000);
-            js = callRelay([this, rid]() { return relay_->takeNmapResult(rid); });
+            js = callRelayVia(d, [d, rid]() { return d.relay->takeNmapResult(rid); });
             if (!js.empty()) break;
         }
         if (js.empty()) {
@@ -925,7 +925,7 @@ int AdminServer::handleAgentNmap(const HttpContextPtr& ctx) {
         }
         j["via_devid"] = devid;
         if (j.value("ok", false)) {
-            auditEx("device.nmap", "agent", devid, "ok",
+            writeAuditEx(d, "device.nmap", "agent", devid, "ok",
                     "profile=" + profile + " hosts=" + std::to_string(j["hosts"].size()));
         }
         ctx->send(j.dump());
@@ -933,14 +933,14 @@ int AdminServer::handleAgentNmap(const HttpContextPtr& ctx) {
     return HTTP_STATUS_NEXT;
 }
 
-int AdminServer::proxyAgentProc(const HttpContextPtr& ctx, const std::string& devid, const json& req) {
-    if (!ownsDevid(devid)) {
+int proxyAgentProc(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& devid, const json& req) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return HTTP_STATUS_FORBIDDEN;
     }
-    bool online = callRelay([this, &devid]() {
-                      return relay_->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
+    bool online = callRelayVia(d, [d, &devid]() {
+                      return d.relay->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
                   }) == "1";
     if (!online) {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
@@ -948,8 +948,8 @@ int AdminServer::proxyAgentProc(const HttpContextPtr& ctx, const std::string& de
         return HTTP_STATUS_NOT_FOUND;
     }
     int cap = -1;
-    callRelay([this, &devid, &cap]() {
-        cap = relay_->agentProcCap(devid.c_str());
+    callRelayVia(d, [d, &devid, &cap]() {
+        cap = d.relay->agentProcCap(devid.c_str());
         return std::string("1");
     });
     if (cap != 1) {
@@ -962,8 +962,8 @@ int AdminServer::proxyAgentProc(const HttpContextPtr& ctx, const std::string& de
     std::string payload = req.dump();
     uint32_t rid = 0;
     std::string err;
-    bool sent = callRelay([this, &devid, &payload, &rid, &err]() {
-                    return relay_->startProcQuery(devid.c_str(), payload, rid, err) ? std::string("1")
+    bool sent = callRelayVia(d, [d, &devid, &payload, &rid, &err]() {
+                    return d.relay->startProcQuery(devid.c_str(), payload, rid, err) ? std::string("1")
                                                                                      : std::string("0");
                 }) == "1";
     if (!sent) {
@@ -973,14 +973,14 @@ int AdminServer::proxyAgentProc(const HttpContextPtr& ctx, const std::string& de
     }
 
     bool signal = req.value("op", std::string()) == "signal";
-    int wait_ms = settingInt(signal ? "proxy.proc_signal_wait_ms" : "proxy.proc_wait_ms", signal ? 2000 : 4000);
+    int wait_ms = d.settings->intOf(signal ? "proxy.proc_signal_wait_ms" : "proxy.proc_wait_ms", signal ? 2000 : 4000);
     if (wait_ms < 0) wait_ms = 0;
-    hv::async([this, ctx, rid, wait_ms]() {
+    hv::async([d, ctx, rid, wait_ms]() {
         std::string js;
         int waits = wait_ms / 50;
         for (int i = 0; i < waits; ++i) {
             usleep(50000);
-            js = callRelay([this, rid]() { return relay_->takeProcResult(rid); });
+            js = callRelayVia(d, [d, rid]() { return d.relay->takeProcResult(rid); });
             if (!js.empty()) break;
         }
         if (js.empty()) {
@@ -1053,17 +1053,17 @@ bool execOnDeviceIn(const AdminDeps& d, const std::string& devid, const std::str
     return true;
 }
 
-bool AdminServer::execOnDevice(const std::string& devid, const std::string& payload, int timeout_ms,
-                              json& out, std::string& err) {
+bool AdminServer::execOnDevice(const std::string& devid, const std::string& payload,
+                               int timeout_ms, json& out, std::string& err) {
     return execOnDeviceIn(deps(), devid, payload, timeout_ms, out, err);
 }
 
 // 受控命令执行。请求体 {"argv":["df","-h"],"cwd":"/tmp","timeout_ms":5000,"max_bytes":65536}，
 // 不接受 shell 字符串：agent 侧按白名单逐段匹配 argv，再做 fork/exec。
-int AdminServer::handleAgentExec(const HttpContextPtr& ctx, const std::string& role) {
+int handleAgentExec(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     (void)role;   // 审计主体由 actorLabel 自动带上，这里只需要权限已通过
     std::string devid = ctx->param("devid");
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
         return HTTP_STATUS_FORBIDDEN;
     }
@@ -1114,16 +1114,16 @@ int AdminServer::handleAgentExec(const HttpContextPtr& ctx, const std::string& r
     if (body.contains("cwd") && body["cwd"].is_string()) payload["cwd"] = body["cwd"];
     std::string js = payload.dump();
 
-    bool online = callRelay([this, &devid]() {
-                      return relay_->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
+    bool online = callRelayVia(d, [d, &devid]() {
+                      return d.relay->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
                   }) == "1";
     if (!online) {
         apiError(ctx, HTTP_STATUS_NOT_FOUND, "device offline");
         return HTTP_STATUS_NOT_FOUND;
     }
     int cap = -1;
-    callRelay([this, &devid, &cap]() {
-        cap = relay_->agentExecCap(devid.c_str());
+    callRelayVia(d, [d, &devid, &cap]() {
+        cap = d.relay->agentExecCap(devid.c_str());
         return std::string("1");
     });
     if (cap != 1) {
@@ -1131,15 +1131,15 @@ int AdminServer::handleAgentExec(const HttpContextPtr& ctx, const std::string& r
         return HTTP_STATUS_NOT_IMPLEMENTED;
     }
 
-    // 异步等待前先固化身份：审计线程里没有请求上下文，actorLabel() 会是空
-    std::string who = actorLabel();
+    // 异步等待前先固化身份：审计线程里没有请求上下文，currentActorLabel() 会是空
+    std::string who = currentActorLabel();
     if (who.empty()) who = "anonymous";
 
     // 单独起线程等待：命令可能跑满 30s，不能占 hv 的公共异步池
-    std::thread([this, ctx, devid, js, timeout_ms, argv, who]() {
+    std::thread([d, ctx, devid, js, timeout_ms, argv, who]() {
         json resp;
         std::string err;
-        if (!execOnDevice(devid, js, timeout_ms, resp, err)) {
+        if (!execOnDeviceIn(d, devid, js, timeout_ms, resp, err)) {
             ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
             apiError(ctx, HTTP_STATUS_GATEWAY_TIMEOUT, err);
             return;
@@ -1161,13 +1161,13 @@ int AdminServer::handleAgentExec(const HttpContextPtr& ctx, const std::string& r
         ae.target_id = devid;
         ae.result = resp["ok"].get<bool>() ? "ok" : "error";
         ae.detail = detail;
-        audit_.writeEntry(ae);
+        d.audit->writeEntry(ae);
         ctx->send(resp.dump(-1, ' ', false, json::error_handler_t::replace));
     }).detach();
     return HTTP_STATUS_NEXT;
 }
 
-int AdminServer::handleAgentPower(const HttpContextPtr& ctx) {
+int handleAgentPower(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     json body = json::parse(ctx->body(), nullptr, false);
     if (body.is_discarded() || !body.is_object()) {
@@ -1190,12 +1190,12 @@ int AdminServer::handleAgentPower(const HttpContextPtr& ctx) {
     int delay = body.value("delay_ms", 1000);
     if (delay < 0) delay = 0;
     if (delay > 60000) delay = 60000;
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return HTTP_STATUS_FORBIDDEN;
     }
-    audit(currentActor().username, "agent.power", devid + " " + action);
+    writeAudit(d, currentActorSnapshot().username, "agent.power", devid + " " + action);
     json req;
     req["action"] = action;
     req["delay_ms"] = delay;
@@ -1203,8 +1203,8 @@ int AdminServer::handleAgentPower(const HttpContextPtr& ctx) {
     std::string payload = req.dump();
     uint32_t rid = 0;
     std::string err;
-    bool sent = callRelay([this, &devid, &payload, &rid, &err]() {
-                    return relay_->startPowerAction(devid.c_str(), payload, rid, err) ? std::string("1")
+    bool sent = callRelayVia(d, [d, &devid, &payload, &rid, &err]() {
+                    return d.relay->startPowerAction(devid.c_str(), payload, rid, err) ? std::string("1")
                                                                                         : std::string("0");
                 }) == "1";
     if (!sent) {
@@ -1212,11 +1212,11 @@ int AdminServer::handleAgentPower(const HttpContextPtr& ctx) {
         ctx->send("{\"error\":\"" + (err.empty() ? std::string("device offline") : err) + "\"}");
         return HTTP_STATUS_NOT_FOUND;
     }
-    hv::async([this, ctx, rid]() {
+    hv::async([d, ctx, rid]() {
         std::string js;
         for (int i = 0; i < 40; ++i) { // 最多 2s，agent 收到即回，实际远小于此
             usleep(50000);
-            js = callRelay([this, rid]() { return relay_->takePowerResult(rid); });
+            js = callRelayVia(d, [d, rid]() { return d.relay->takePowerResult(rid); });
             if (!js.empty()) break;
         }
         if (js.empty()) {
@@ -1229,21 +1229,21 @@ int AdminServer::handleAgentPower(const HttpContextPtr& ctx) {
     return HTTP_STATUS_NEXT;
 }
 
-int AdminServer::handleAgentDiag(const HttpContextPtr& ctx) {
+int handleAgentDiag(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return HTTP_STATUS_FORBIDDEN;
     }
-    audit(currentActor().username, "agent.diag", devid);
+    writeAudit(d, currentActorSnapshot().username, "agent.diag", devid);
     json req;
     req["max_mb"] = 8;
     std::string payload = req.dump();
     uint32_t rid = 0;
     std::string err;
-    bool sent = callRelay([this, &devid, &payload, &rid, &err]() {
-                    return relay_->startDiag(devid.c_str(), payload, rid, err) ? std::string("1")
+    bool sent = callRelayVia(d, [d, &devid, &payload, &rid, &err]() {
+                    return d.relay->startDiag(devid.c_str(), payload, rid, err) ? std::string("1")
                                                                                : std::string("0");
                 }) == "1";
     if (!sent) {
@@ -1251,12 +1251,12 @@ int AdminServer::handleAgentDiag(const HttpContextPtr& ctx) {
         ctx->send("{\"error\":\"" + (err.empty() ? std::string("device offline") : err) + "\"}");
         return HTTP_STATUS_NOT_FOUND;
     }
-    hv::async([this, ctx, rid]() {
+    hv::async([d, ctx, rid]() {
         std::string meta, body;
         bool got = false;
         for (int i = 0; i < 600; ++i) { // 最多 30s：journal/tar 在单核设备上要几秒
             usleep(50000);
-            got = callRelay([this, rid, &meta, &body]() { return relay_->takeDiag(rid, meta, body) ? std::string("1") : std::string("0"); }) == "1";
+            got = callRelayVia(d, [d, rid, &meta, &body]() { return d.relay->takeDiag(rid, meta, body) ? std::string("1") : std::string("0"); }) == "1";
             if (got) break;
         }
         if (!got) {
@@ -1288,9 +1288,9 @@ int AdminServer::handleAgentDiag(const HttpContextPtr& ctx) {
     return HTTP_STATUS_NEXT;
 }
 
-int AdminServer::handleAgentStorage(const HttpContextPtr& ctx) {
+int handleAgentStorage(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return HTTP_STATUS_FORBIDDEN;
@@ -1324,8 +1324,8 @@ int AdminServer::handleAgentStorage(const HttpContextPtr& ctx) {
     std::string payload = req.dump();
     uint32_t rid = 0;
     std::string err;
-    bool sent = callRelay([this, &devid, &payload, &rid, &err]() {
-                    return relay_->startStorageQuery(devid.c_str(), payload, rid, err) ? std::string("1")
+    bool sent = callRelayVia(d, [d, &devid, &payload, &rid, &err]() {
+                    return d.relay->startStorageQuery(devid.c_str(), payload, rid, err) ? std::string("1")
                                                                                        : std::string("0");
                 }) == "1";
     if (!sent) {
@@ -1333,14 +1333,14 @@ int AdminServer::handleAgentStorage(const HttpContextPtr& ctx) {
         ctx->send("{\"error\":\"" + (err.empty() ? std::string("device offline") : err) + "\"}");
         return HTTP_STATUS_NOT_FOUND;
     }
-    hv::async([this, ctx, rid]() {
+    hv::async([d, ctx, rid]() {
         std::string meta, body;
         bool got = false;
         // 单核设备整盘遍历约 1-2s，入口上限给 30s
         for (int i = 0; i < 600; ++i) {
             usleep(50000);
-            got = callRelay([this, rid, &meta, &body]() {
-                      return relay_->takeStorageResult(rid, meta, body) ? std::string("1") : std::string("0");
+            got = callRelayVia(d, [d, rid, &meta, &body]() {
+                      return d.relay->takeStorageResult(rid, meta, body) ? std::string("1") : std::string("0");
                   }) == "1";
             if (got) break;
         }
@@ -1391,10 +1391,10 @@ int AdminServer::handleAgentStorage(const HttpContextPtr& ctx) {
     return HTTP_STATUS_NEXT;
 }
 
-int AdminServer::handleAgentProcs(const HttpContextPtr& ctx) {
+int handleAgentProcs(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
-    callRelay([this, &devid]() {
-        relay_->warmDevice(devid.c_str());
+    callRelayVia(d, [d, &devid]() {
+        d.relay->warmDevice(devid.c_str());
         return std::string("1");
     });
     json req;
@@ -1416,10 +1416,10 @@ int AdminServer::handleAgentProcs(const HttpContextPtr& ctx) {
     req["page"] = page;
     req["page_size"] = page_size;
     req["refresh"] = ctx->param("refresh") == "1";
-    return proxyAgentProc(ctx, devid, req);
+    return proxyAgentProc(d, ctx, devid, req);
 }
 
-int AdminServer::handleAgentProcDetail(const HttpContextPtr& ctx) {
+int handleAgentProcDetail(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     int pid = atoi(ctx->param("pid").c_str());
     if (pid <= 0) {
@@ -1430,10 +1430,10 @@ int AdminServer::handleAgentProcDetail(const HttpContextPtr& ctx) {
     json req;
     req["op"] = "detail";
     req["pid"] = pid;
-    return proxyAgentProc(ctx, devid, req);
+    return proxyAgentProc(d, ctx, devid, req);
 }
 
-int AdminServer::handleAgentProcSignal(const HttpContextPtr& ctx) {
+int handleAgentProcSignal(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     json body = json::parse(ctx->body(), nullptr, false);
     if (body.is_discarded() || !body.is_object()) {
@@ -1453,22 +1453,22 @@ int AdminServer::handleAgentProcSignal(const HttpContextPtr& ctx) {
         ctx->send("{\"error\":\"invalid signal\"}");
         return HTTP_STATUS_BAD_REQUEST;
     }
-    audit(currentActor().username, "agent.proc.signal",
+    writeAudit(d, currentActorSnapshot().username, "agent.proc.signal",
           devid + " pid=" + std::to_string(pid) + " signal=" + std::to_string(sig));
     json req;
     req["op"] = "signal";
     req["pid"] = pid;
     req["signal"] = sig;
-    return proxyAgentProc(ctx, devid, req);
+    return proxyAgentProc(d, ctx, devid, req);
 }
 
-void AdminServer::handleClients(const HttpContextPtr& ctx) {
-    auto actor = currentActor();
-    bool scoped = scopeRestricted();
-    std::vector<std::string> mine = scoped ? myDevids() : std::vector<std::string>();
-    std::string body = callRelay([this, actor, scoped, mine]() {
+void handleClients(const AdminDeps& d, const HttpContextPtr& ctx) {
+    auto actor = currentActorSnapshot();
+    bool scoped = devScopeRestricted();
+    std::vector<std::string> mine = scoped ? myDevidsOf(d) : std::vector<std::string>();
+    std::string body = callRelayVia(d, [d, actor, scoped, mine]() {
         json arr = json::array();
-        for (const auto& c : relay_->clientStates()) {
+        for (const auto& c : d.relay->clientStates()) {
             if (c.internal) continue;
             if ((actor.role == "operator" || actor.role == "viewer") && actor.username != c.user) continue;
             if (scoped && actor.username != c.user) {
@@ -1502,14 +1502,17 @@ void AdminServer::handleClients(const HttpContextPtr& ctx) {
 // ---- 路由注册（与上面的 handler 同一模块）----
 void AdminServer::registerDeviceRoutes() {
     AdminDeps d = deps();
-    on("device.view", "GET", "/api/v1/agents", &AdminServer::handleAgents);
+    onRoute(d, "device.view", "GET", "/api/v1/agents", ::handleAgents);
     // operator：详情/会话/文件读写/ACL 读
-    on("device.view", "GET", "/api/v1/agents/:devid", &AdminServer::handleAgentDetail);
+    onRoute(d, "device.view", "GET", "/api/v1/agents/:devid", ::handleAgentDetail);
     // 设备命名：只改显示名，不影响 devid 与授权
-    on("device.rename", "PUT", "/api/v1/agents/:devid/name", &AdminServer::handleAgentRename);
-    onRoute(d, "device.view", "GET", "/api/v1/agents/:devid/metrics/series/config", ::adminMetricSeriesCfgGet);
-    onRoute(d, "device.metrics.write", "PUT", "/api/v1/agents/:devid/metrics/series/config", ::adminMetricSeriesCfgPut);
-    onRoute(d, "device.view", "GET", "/api/v1/agents/:devid/metrics/series", ::adminMetricSeriesData);
+    onRoute(d, "device.rename", "PUT", "/api/v1/agents/:devid/name", ::handleAgentRename);
+    onRoute(d, "device.view", "GET", "/api/v1/agents/:devid/metrics/series/config",
+            ::adminMetricSeriesCfgGet);
+    onRoute(d, "device.metrics.write", "PUT", "/api/v1/agents/:devid/metrics/series/config",
+            ::adminMetricSeriesCfgPut);
+    onRoute(d, "device.view", "GET", "/api/v1/agents/:devid/metrics/series",
+            ::adminMetricSeriesData);
     onRoute(d, "device.view", "GET", "/api/v1/agents/:devid/metrics/history",
             ::adminMetricHistory);
     // 事件流：按连接打开时的权限快照过滤（受限账号只收自己设备的事件）
@@ -1517,84 +1520,26 @@ void AdminServer::registerDeviceRoutes() {
     onRoute(d, "device.tty.read", "GET", "/api/v1/agents/:devid/ttys", ::adminTtyList);
     onRoute(d, "device.tty.write", "PUT", "/api/v1/agents/:devid/ttys", ::adminTtyPut);
     onRoute(d, "device.tty.write", "DELETE", "/api/v1/agents/:devid/ttys", ::adminTtyDelete);
-    onRoute(d, "device.tty.read", "GET", "/api/v1/agents/:devid/ttys/discovered", ::adminTtyDiscovered);
+    onRoute(d, "device.tty.read", "GET", "/api/v1/agents/:devid/ttys/discovered",
+            ::adminTtyDiscovered);
     onRoute(d, "device.tty.read", "GET", "/api/v1/ttylogs/:name", ::adminTtyLogDownload);
-    // sysinfo 要等设备回帧，放到线程池里等，避免阻塞管理台唯一的 HTTP 线程
-    service_.Handle("GET", "/api/v1/agents/:devid/sysinfo", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "device.view", role);
-        if (rc) return rc;
-        return handleAgentSysinfo(ctx);
-    });
-    service_.Handle("GET", "/api/v1/agents/:devid/net", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "device.view", role);
-        if (rc) return rc;
-        return handleAgentNet(ctx);
-    });
+    // 下面这些要等设备回帧或在设备上跑命令，handler 内部异步等待，必须走 Async 版本
+    onRouteAsync(d, "device.view", "GET", "/api/v1/agents/:devid/sysinfo", ::handleAgentSysinfo);
+    onRouteAsync(d, "device.view", "GET", "/api/v1/agents/:devid/net", ::handleAgentNet);
     // 经设备扫它所在子网：扫描在设备上跑，结果异步回来，不能同步返回
-    service_.Handle("POST", "/api/v1/agents/:devid/scan", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "deploy.read", role);
-        if (rc) return rc;
-        return handleAgentScan(ctx);
-    });
-    // 场景化 nmap：扫描可能跑几分钟，handler 内部异步等待，不能同步返回
-    service_.Handle("POST", "/api/v1/agents/:devid/nmap", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "deploy.read", role);
-        if (rc) return rc;
-        return handleAgentNmap(ctx);
-    });
-    service_.Handle("GET", "/api/v1/agents/:devid/procs", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "device.proc.read", role);
-        if (rc) return rc;
-        return handleAgentProcs(ctx);
-    });
-    service_.Handle("GET", "/api/v1/agents/:devid/procs/:pid", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "device.proc.read", role);
-        if (rc) return rc;
-        return handleAgentProcDetail(ctx);
-    });
-    service_.Handle("POST", "/api/v1/agents/:devid/procs/signal", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "device.proc.signal", role);
-        if (rc) return rc;
-        return handleAgentProcSignal(ctx);
-    });
-    service_.Handle("POST", "/api/v1/agents/:devid/exec", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "device.exec", role);
-        if (rc) return rc;
-        return handleAgentExec(ctx, role);
-    });
-    service_.Handle("GET", "/api/v1/agents/:devid/storage", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "device.view", role);
-        if (rc) return rc;
-        return handleAgentStorage(ctx);
-    });
-    service_.Handle("POST", "/api/v1/agents/:devid/power", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "device.power", role);
-        if (rc) return rc;
-        return handleAgentPower(ctx);
-    });
-    service_.Handle("GET", "/api/v1/agents/:devid/diag", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "device.diag", role);
-        if (rc) return rc;
-        return handleAgentDiag(ctx);
-    });
-    service_.Handle("PUT", "/api/v1/agents/:devid/caps", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        // 逐字段鉴权在 handler 内完成：能力/OTA/串口分别对应不同资源
-        int rc = requirePerm(ctx, "auth", role);
-        if (rc) return rc;
-        handleAgentCaps(ctx, currentActor());
-        return (int)ctx->response->status_code;
-    });
+    onRouteAsync(d, "deploy.read", "POST", "/api/v1/agents/:devid/scan", ::handleAgentScan);
+    // 场景化 nmap：扫描可能跑几分钟
+    onRouteAsync(d, "deploy.read", "POST", "/api/v1/agents/:devid/nmap", ::handleAgentNmap);
+    onRouteAsync(d, "device.proc.read", "GET", "/api/v1/agents/:devid/procs", ::handleAgentProcs);
+    onRouteAsync(d, "device.proc.read", "GET", "/api/v1/agents/:devid/procs/:pid",
+                 ::handleAgentProcDetail);
+    onRouteAsync(d, "device.proc.signal", "POST", "/api/v1/agents/:devid/procs/signal",
+                 ::handleAgentProcSignal);
+    onRoleRouteAsync(d, "device.exec", "POST", "/api/v1/agents/:devid/exec", ::handleAgentExec);
+    onRouteAsync(d, "device.view", "GET", "/api/v1/agents/:devid/storage", ::handleAgentStorage);
+    onRouteAsync(d, "device.power", "POST", "/api/v1/agents/:devid/power", ::handleAgentPower);
+    onRouteAsync(d, "device.diag", "GET", "/api/v1/agents/:devid/diag", ::handleAgentDiag);
+    // 逐字段鉴权在 handler 内完成：能力/OTA/串口分别对应不同资源
+    onActorRoute(d, "auth", "PUT", "/api/v1/agents/:devid/caps", ::handleAgentCaps);
     onRoleRoute(d, "device.kick", "POST", "/api/v1/agents/:devid/kick", ::handleKickAgent);
 }

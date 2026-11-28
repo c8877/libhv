@@ -204,7 +204,7 @@ static void handleMetrics(const AdminDeps& d, const HttpContextPtr& ctx) {
 void AdminServer::registerStreamRoutes() {
     AdminDeps d = deps();
     onRoute(d, "device.view", "GET", "/api/v1/overview", ::handleOverview);
-    on("device.view", "GET", "/api/v1/clients", &AdminServer::handleClients);
+    onRoute(d, "device.view", "GET", "/api/v1/clients", ::handleClients);
     onRoute(d, "device.view", "GET", "/api/v1/streams", ::handleStreams);
     onRoute(d, "device.view", "GET", "/metrics", ::handleMetrics);
 }

@@ -284,6 +284,9 @@ void adminMetricSeriesCfgPut(const AdminDeps& d, const HttpContextPtr& ctx);
 void adminMetricSeriesData(const AdminDeps& d, const HttpContextPtr& ctx);
 // 把设备的指标采样配置推给 agent（api_metric_series.cpp）
 bool pushMetricSeriesConfigIn(const AdminDeps& d, const std::string& devid);
+// 接入会话列表（api_agents.cpp 的 GET /clients，api_streams 注册）
+void handleClients(const AdminDeps& d, const HttpContextPtr& ctx);
+
 // 踢设备下线（api_ops.cpp，api_agents 注册到 /agents/:devid/kick）
 void handleKickAgent(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
 

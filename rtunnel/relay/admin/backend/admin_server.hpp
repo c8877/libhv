@@ -258,7 +258,6 @@ private:
     // 告警事件：列表 / 确认单条 / 全部确认
     void cleanupAudit(int days);
     void cleanupUploads();
-    void handleClients(const HttpContextPtr& ctx);
     // api_ops.cpp
     // api_groups.cpp
 
