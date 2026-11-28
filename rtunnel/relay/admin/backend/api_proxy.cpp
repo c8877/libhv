@@ -230,7 +230,7 @@ void adminProxyShutdown() {
     g_proxy_cv.wait_for(lk, std::chrono::seconds(6), [] { return g_proxy_jobs.empty(); });
 }
 
-int AdminServer::handleDeviceProxy(const HttpContextPtr& ctx) {
+int handleDeviceProxy(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string path = ctx->path();
     // /device/<devid>/<port>/<rest>
     if (path.compare(0, 8, "/device/") != 0) {
@@ -259,18 +259,18 @@ int AdminServer::handleDeviceProxy(const HttpContextPtr& ctx) {
 
     std::string role;
     // 等价于一次端口转发：需要 device.port，且端口在自己的范围里
-    if (requirePerm(ctx, "device.port", role)) return (int)ctx->response->status_code;
-    if (!adminPortsCovered(currentActor().ports, std::to_string(port))) {
+    if (checkPerm(d, ctx, "device.port", role)) return (int)ctx->response->status_code;
+    if (!adminPortsCovered(currentActorSnapshot().ports, std::to_string(port))) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"port not allowed\"}");
         return (int)ctx->response->status_code;
     }
-    if (g_proxy_active.load() >= settingInt("proxy.max_concurrent", 32)) {
+    if (g_proxy_active.load() >= d.settings->intOf("proxy.max_concurrent", 32)) {
         ctx->response->status_code = HTTP_STATUS_SERVICE_UNAVAILABLE;
         ctx->send("{\"error\":\"too many concurrent proxy requests\"}");
         return (int)ctx->response->status_code;
     }
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("forbidden");
         return (int)ctx->response->status_code;
@@ -329,7 +329,7 @@ int AdminServer::handleDeviceProxy(const HttpContextPtr& ctx) {
         g_proxy_jobs.insert(job);
     }
     // 代理线程只需要两项配置，别把整个 AdminConfig 复制进去
-    ProxyDeps deps = proxyDeps();
+    ProxyDeps deps = proxyDepsOf(d);
     std::thread([job, ctx, req = std::move(req), prefix = std::move(prefix), devid = std::move(devid),
                  port_s = std::move(port_s), port, deps, head_request]() mutable {
         runDeviceProxy(std::move(job), ctx, std::move(req), prefix, devid, port_s, port, deps, head_request);

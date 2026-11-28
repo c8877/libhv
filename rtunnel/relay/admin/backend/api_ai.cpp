@@ -860,7 +860,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
         o["bytes_in"] = bin;
         o["bytes_out"] = bout;
         o["scoped"] = scoped;
-        json al = json::parse(alertStatusJson(), nullptr, false);
+        json al = json::parse(alertStatusJsonIn(deps()), nullptr, false);
         if (!al.is_discarded()) o["alerts"] = al;
         out = o.dump();
         return true;

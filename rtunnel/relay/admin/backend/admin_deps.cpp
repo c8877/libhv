@@ -169,6 +169,111 @@ std::string currentActorLabel() {
     return who;
 }
 
+bool wsAuthorizeIn(const AdminDeps& d, const HttpRequestPtr& req, AdminActor& actor,
+                   std::string& role) {
+    actor = AdminActor{};
+    role.clear();
+    // 鉴权失败时不能沿用同一 worker 线程上一个请求的身份（hasPerm 读 tl_actor）
+    tl_actor = AdminActor{};
+    std::string origin = req->GetHeader("Origin");
+    if (!origin.empty()) {
+        // 只比较 scheme://authority 的 authority 部分，必须与 Host 完全一致；
+        // 子串匹配会把 evil-admin.example 当成 admin.example 的合法来源。
+        std::string host = req->GetHeader("Host");
+        size_t sp = origin.find("://");
+        std::string authority = (sp == std::string::npos) ? std::string() : origin.substr(sp + 3);
+        size_t slash = authority.find('/');
+        if (slash != std::string::npos) authority = authority.substr(0, slash);
+        auto lower = [](std::string v) {
+            for (char& c : v) c = (char)tolower((unsigned char)c);
+            return v;
+        };
+        if (host.empty() || sp == std::string::npos || lower(authority) != lower(host)) {
+            fprintf(stderr, "[admin] ws origin mismatch: %s host=%s\n", origin.c_str(), host.c_str());
+            return false;
+        }
+    }
+    const HttpCookie& ck = req->GetCookie("rt_sid");
+    if (!ck.name.empty() && d.db->ok()) {
+        DbUser u;
+        if (d.db->getSession(AdminDb::sha256Hex(ck.value), u, AdminDb::nowMs())) {
+            actor.id = u.id; actor.username = u.username; actor.role = u.role;
+            role = u.role;
+            tl_actor = actor;   // 供随后的 ownsDevid() 使用，避免沿用上一个请求的身份
+            loadActorPermsFrom(d);
+            actor = tl_actor;
+            return true;
+        }
+    }
+    // 非浏览器客户端：只接受 Authorization 头。浏览器走上面的会话 Cookie，
+    // 不要再用 ?atk= 传令牌——查询串会进反向代理日志和访问记录。
+    std::string auth = req->GetHeader("Authorization");
+    const std::string prefix = "Bearer ";
+    std::vector<std::string> cand;
+    if (auth.compare(0, prefix.size(), prefix) == 0) cand.push_back(auth.substr(prefix.size()));
+    for (const auto& tok : cand) {
+        if (rtutil::isAdminToken(tok) && d.db->ok()) {
+            DbUser u;
+            long long token_id = 0;
+            std::string err;
+            std::string ip = req->client_addr.ip;
+            if (d.db->adminTokenAuth(AdminDb::sha256Hex(tok), AdminDb::nowMs(), ip, u, token_id, err)) {
+                actor.id = u.id; actor.username = u.username; actor.role = u.role;
+                actor.token_id = token_id;
+                role = u.role;
+                tl_actor = actor;
+                loadActorPermsFrom(d);
+                actor = tl_actor;
+                return true;
+            }
+            return false;
+        }
+        if (rtutil::isClientToken(tok) && d.db->ok()) {
+            long long account_id = 0, token_id = 0;
+            std::string uname, err;
+            if (d.db->clientTokenAuth(AdminDb::sha256Hex(tok), AdminDb::nowMs(), req->client_addr.ip,
+                                    account_id, uname, token_id, err)) {
+                actor.username = uname;
+                actor.role = "client";
+                actor.token_id = token_id;
+                actor.is_client = true;
+                actor.client_id = account_id;
+                role = "client";
+                tl_actor = actor;
+                loadActorPermsFrom(d);
+                actor = tl_actor;
+                return true;
+            }
+            return false;
+        }
+    }
+    // 初始化前仅放行 /api/v1/setup*
+    if (auth.compare(0, prefix.size(), prefix) == 0) {
+        std::string tok = auth.substr(prefix.size());
+        bool initialized = d.db->ok() && d.db->initialized();
+        if (!d.cfg->token.empty() && tok == d.cfg->token && !initialized) {
+            actor.id = 0; actor.username = "bootstrap"; actor.role = "admin";
+            role = "admin";
+            tl_actor = actor;
+            return true;
+        }
+    }
+    return false;
+}
+
+
+bool permAllowed(const std::string& key);   // 定义在下面
+
+void writeAuditAs(const AdminDeps& d, const std::string& who, const std::string& action,
+                  const std::string& detail) {
+    if (d.audit) d.audit->write(who, action, detail);
+}
+
+bool hasPermIn(const AdminDeps& d, const std::string& key) {
+    (void)d;   // 身份在 thread_local 里，d 只为与其它 helper 保持一致的签名
+    return permAllowed(key);
+}
+
 bool permAllowed(const std::string& key) {
     if (tl_actor.super) return true;
     if (tl_actor.is_client && permIsOperatorKey(key)) return false;

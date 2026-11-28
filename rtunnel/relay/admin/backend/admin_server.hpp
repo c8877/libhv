@@ -42,16 +42,6 @@ struct AiActor {
 };
 
 // 一条待发告警：由采集线程入队，通知线程发送
-struct AlertEvent {
-    std::string key;        // 去重键（同键在冷却期内只发一次）
-    std::string event;      // device.offline / device.online / cert.expiring / task.failed / test
-    std::string level;      // info / warning / critical
-    std::string title;
-    std::string text;
-    std::string details;    // JSON 对象字符串
-    int         cooldown_s = 0;   // 0 = 用全局 alert.cooldown_s
-};
-
 // 关闭所有进行中的 /device 代理线程并等待退出（api_proxy.cpp）
 void adminProxyShutdown();
 
@@ -69,7 +59,9 @@ public:
     const AdminConfig& config() const { return cfg_; }
     // 已迁移成自由函数的 handler（api_certs.cpp 等）通过它取依赖
     AdminDeps deps() {
-        return AdminDeps(&cfg_, &db_, &settings_, &console_ws_, &audit_, &bus_, &service_, relay_);
+        return AdminDeps(&cfg_, &db_, &settings_, &console_ws_, &terminal_hub_, &alert_state_,
+                         &playbook_state_, &stop_, &http_stats_, &dist_active_count_, &audit_,
+                         &bus_, &service_, relay_);
     }
     // 建设备流（终端/文件/服务/跳板）只需要这两项，代理层因此不依赖 AdminConfig
     ProxyDeps proxyDeps() const { return ProxyDeps{cfg_.proxy_secret, cfg_.shell_relay_port}; }
@@ -171,7 +163,6 @@ private:
                               int source = kAdminWebBoth);
 
     // handlers（api_*.cpp）
-    void handleOverview(const HttpContextPtr& ctx);
     void handleAgents(const HttpContextPtr& ctx);
     void handleAgentDetail(const HttpContextPtr& ctx);
     void handleAgentRename(const HttpContextPtr& ctx);
@@ -186,13 +177,6 @@ private:
     // 同步执行并等待单片结果（工作线程调用）；exec 接口与 operations 共用
     bool execOnDevice(const std::string& devid, const std::string& payload, int timeout_ms,
                       nlohmann::json& out, std::string& err);
-    void handlePlaybooksList(const HttpContextPtr& ctx);
-    void handlePlaybookGet(const HttpContextPtr& ctx);
-    void handlePlaybookSave(const HttpContextPtr& ctx, const std::string& role);
-    void handlePlaybookDelete(const HttpContextPtr& ctx, const std::string& role);
-    void handlePlaybookEnable(const HttpContextPtr& ctx, const std::string& role);
-    void handlePlaybookRun(const HttpContextPtr& ctx, const std::string& role);
-    void handlePlaybookFires(const HttpContextPtr& ctx);
     // AI 助手：配置、密钥、对话
     void handleAiConfigGet(const HttpContextPtr& ctx);
     void handleAiConfigSet(const HttpContextPtr& ctx, const std::string& role);
@@ -208,14 +192,6 @@ private:
     void handleAiSessionDelete(const HttpContextPtr& ctx);
     int  handleAgentProcSignal(const HttpContextPtr& ctx);
     int  proxyAgentProc(const HttpContextPtr& ctx, const std::string& devid, const nlohmann::json& req);
-    void handleTtyList(const HttpContextPtr& ctx);
-    void handleTtyPut(const HttpContextPtr& ctx);
-    void handleTtyDelete(const HttpContextPtr& ctx);
-    void handleTtyDiscovered(const HttpContextPtr& ctx);
-    void handleMetricSeriesCfgGet(const HttpContextPtr& ctx);
-    void handleMetricSeriesCfgPut(const HttpContextPtr& ctx);
-    void handleMetricSeriesData(const HttpContextPtr& ctx);
-    bool pushMetricSeriesConfig(const std::string& devid);
     void handleAgentCaps(const HttpContextPtr& ctx, const AdminActor& actor);
     // api_dist.cpp
     void distLoop();
@@ -257,13 +233,7 @@ private:
     int  settingInt(const std::string& key, int def);
     std::string settingStr(const std::string& key, const std::string& def);
     // api_alerts.cpp + alert_notifier.cpp
-    void alertLoop();
-    void alertEnqueue(const AlertEvent& ev);
     // 自愈：告警匹配 → 生成 operation →（可选）自动执行 → verify
-    void playbookOnAlert(const AlertEvent& ev);
-    void playbookWorker();
-    bool playbookEnqueueOp(long long op_id);
-    void playbookRunOp(long long op_id);
     // AI 工具执行：按请求线程快照的权限判定，不读 tl_actor。
     // 读工具直接查；写工具只“提议”，落一个 operation 等人确认。
     bool aiRunTool(const AiActor& a, const std::string& name, const nlohmann::json& args,
@@ -285,53 +255,26 @@ private:
     void alertCheckDevices(long long now_ms);
     void alertCheckCerts(long long now_ms);
     bool alertSend(const AlertEvent& ev);
-    std::string alertStatusJson();
-    void handleAlertStatus(const HttpContextPtr& ctx);
-    void handleAlertTest(const HttpContextPtr& ctx);
     // 告警事件：列表 / 确认单条 / 全部确认
-    void handleAlerts(const HttpContextPtr& ctx);
-    void handleAlertAck(const HttpContextPtr& ctx, const std::string& role);
-    void handleAlertAckAll(const HttpContextPtr& ctx, const std::string& role);
     void cleanupAudit(int days);
     void cleanupUploads();
     void handleClients(const HttpContextPtr& ctx);
-    void handleStreams(const HttpContextPtr& ctx);
     // api_ops.cpp
-    void handleKickStream(const HttpContextPtr& ctx, const std::string& role);
-    void handleKickAgent(const HttpContextPtr& ctx, const std::string& role);
     // api_groups.cpp
 
 
 
 
-    void handleAudit(const HttpContextPtr& ctx);
     // api_usage.cpp：用量流水日聚合查询
     void handleEvents(const HttpContextPtr& ctx);          // SSE 事件流
     void handleMetricsHistory(const HttpContextPtr& ctx);  // 分钟级指标
     static void sseTickCb(htimer_t* t);
     // 结算单存在且在当前身份可见（接入令牌限本租户）
     // api_certs.cpp
-    void handleShutdown(const HttpContextPtr& ctx, const std::string& role);
-    void handleMetrics(const HttpContextPtr& ctx);
     // api_users.cpp
     // 管理台账号 API Token（api_admin_tokens.cpp）
     // api_proxy.cpp
-    int  handleDeviceProxy(const HttpContextPtr& ctx);
-    void handleDeviceWsOpen(const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
-    bool handleTtyWsOpen(const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
-    bool handleTtyWsMessage(const WebSocketChannelPtr& channel, const std::string& msg);
-    bool handleTtyWsClose(const WebSocketChannelPtr& channel);
     // api_fs_ws.cpp：文件管理 / 服务管理共用的设备内建通道桥
-    bool handleFsWsOpen(const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
-    bool handleSvcWsOpen(const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
-    bool handleAgentWsOpen(const WebSocketChannelPtr& channel, const HttpRequestPtr& req,
-                           uint16_t flags, const std::string& prefix, const char* tag);
-    bool handleAgentWsMessage(const WebSocketChannelPtr& channel, const std::string& msg);
-    bool handleAgentWsClose(const WebSocketChannelPtr& channel);
-    void handleTtyLogDownload(const HttpContextPtr& ctx);
-    void cleanupTtyLogs();
-    bool handleDeviceWsMessage(const WebSocketChannelPtr& channel, const std::string& msg);
-    bool handleDeviceWsClose(const WebSocketChannelPtr& channel);
     // api_files.cpp
     // forced_dir 非空时忽略请求里的 dir（部署包固定落 deploy/）
 
@@ -348,59 +291,30 @@ private:
     std::atomic<int>      dist_active_count_{0};  // 仅供 /metrics 近似读取（每秒更新）
 
     // 后台 worker：统一受 stop() 管理，避免 detached 线程在析构后访问 this
-    std::atomic<bool>       stopping_{false};
+    StopFlag                stop_;
     std::vector<std::thread> workers_;
     std::mutex              worker_mu_;
-    std::condition_variable worker_cv_;
     void spawnWorker(std::function<void()> fn);
     bool waitStop(int ms);       // 等待 ms；stop 请求时立即返回 true
     void joinWorkers();
 
     // 管理面 HTTP 统计（pre/postprocessor 写入，/metrics 读取）
-    std::atomic<uint64_t> http_req_total_{0};
-    std::atomic<uint64_t> http_req_2xx_{0};
-    std::atomic<uint64_t> http_req_4xx_{0};
-    std::atomic<uint64_t> http_req_5xx_{0};
-    std::atomic<uint64_t> http_us_total_{0};
-    std::atomic<uint64_t> http_slow_total_{0};
-    std::atomic<int64_t>  http_inflight_{0};
+    RequestStats            http_stats_;
 
     // Web 终端
     hv::WebSocketService ws_service_;
-    std::map<hv::WebSocketChannel*, std::shared_ptr<TerminalSession>> terms_;
-    std::mutex terms_mu_;          // 多个 HTTP worker 会并发进出 WS open/message/close
+    TerminalHub             terminal_hub_;   // Web 终端/文件/端口 WS 会话表（terminal.cpp）
     // 管理台 WS 主体（所有 WS 入口共用，key 为 channel 指针，value 里存 weak 避免续命）
     // 管理台 WS 会话登记（实现见 admin_console_ws.cpp）
     ConsoleWsRegistry console_ws_;
-    void onWsOpen(const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
-    void onWsMessage(const WebSocketChannelPtr& channel, const std::string& msg);
-    void onWsClose(const WebSocketChannelPtr& channel);
 
 public:
     // 分发任务失败/超时（dist_scheduler 调用，随时可能来自 worker 线程）
-    void notifyTaskFailed(long long id, const std::string& devid,
-                          const std::string& status, const std::string& err,
-                          const std::string& kind = "file");
 
 private:
-    // 告警状态（notifier 线程 + 采集共用，全部走 alert_mu_）
-    // 自愈规则：告警线程匹配后入队，单个 worker 串行执行
-    std::mutex                      playbook_mu_;
-    std::deque<long long>           playbook_jobs_;
-    std::map<long long, long long>  playbook_last_fire_ms_;
-    uint64_t                        playbook_dropped_ = 0;
-    std::deque<AlertEvent>          alert_q_;
-    std::mutex                      alert_mu_;
-    std::map<std::string, long long> alert_last_sent_;    // key -> ms
-    std::map<std::string, long long> alert_agent_seen_;   // devid -> 最后在线 ms
-    std::map<std::string, int>       alert_agent_online_; // devid -> 1 在线
-    std::map<std::string, int>       alert_cert_level_;   // san -> 已发级别
-    long long alert_last_ok_ms_ = 0;
-    long long alert_last_try_ms_ = 0;
-    long long alert_sent_total_ = 0;
-    std::string alert_last_error_;
-    bool alert_baseline_done_ = false;
-    std::string admin_cert_path_;   // 管理台 TLS 证书（自签时为生成路径）
+    // 告警与自愈剧本的共享状态（见 admin_alerts.hpp）
+    AlertState      alert_state_;
+    PlaybookState   playbook_state_;
 };
 
 // 角色权重：viewer=1 operator=2 admin=3

@@ -23,6 +23,13 @@
 #include "admin_db.hpp"
 #include "admin_settings.hpp"
 #include "admin_console_ws.hpp"
+#include "admin_alerts.hpp"
+#include "admin_metrics.hpp"
+#include "admin_ws.hpp"
+#include "proxy_util.hpp"
+
+#include <atomic>
+#include "admin_runtime.hpp"
 #include "event_bus.hpp"
 
 struct AdminConfig {
@@ -72,6 +79,12 @@ struct AdminDeps {
     AdminDb*           db = nullptr;
     AdminSettings*     settings = nullptr;   // 系统配置缓存（admin_settings.hpp）
     ConsoleWsRegistry* console_ws = nullptr; // 管理台 WS 会话登记（admin_console_ws.hpp）
+    TerminalHub*       terminal = nullptr;   // Web 终端/文件/端口 WS 会话表（terminal.cpp）
+    AlertState*        alert = nullptr;      // 告警队列与发送统计（admin_alerts.hpp）
+    PlaybookState*     playbook = nullptr;   // 自愈剧本队列（admin_alerts.hpp）
+    StopFlag*          stop = nullptr;       // 后台线程停止信号（admin_runtime.hpp）
+    RequestStats*      http_stats = nullptr; // 管理面 HTTP 统计（admin_metrics.hpp）
+    std::atomic<int>*  dist_active = nullptr; // 进行中的分发任务数（/metrics 用）
     AuditLog*          audit = nullptr;
     EventBus*          bus = nullptr;
     hv::HttpService*   service = nullptr;
@@ -80,8 +93,10 @@ struct AdminDeps {
     AdminDeps() = default;
     // C++11 下带默认成员初始化的类型不是聚合，显式给构造函数
     AdminDeps(const AdminConfig* c, AdminDb* a, AdminSettings* st, ConsoleWsRegistry* cw,
-              AuditLog* au, EventBus* e, hv::HttpService* sv, RelayServer* r)
-        : cfg(c), db(a), settings(st), console_ws(cw), audit(au), bus(e), service(sv), relay(r) {}
+              TerminalHub* th, AlertState* al, PlaybookState* pb, StopFlag* sf, RequestStats* hs,
+              std::atomic<int>* da, AuditLog* au, EventBus* e, hv::HttpService* sv, RelayServer* r)
+        : cfg(c), db(a), settings(st), console_ws(cw), terminal(th), alert(al), playbook(pb),
+          stop(sf), http_stats(hs), dist_active(da), audit(au), bus(e), service(sv), relay(r) {}
 };
 
 using AdminHandler = void (*)(const AdminDeps&, const HttpContextPtr&);
@@ -151,6 +166,10 @@ void writeAuditEx(const AdminDeps& d, const std::string& action, const std::stri
                   const std::string& target_id, const std::string& result,
                   const std::string& detail, const std::string& op_id = std::string());
 
+// 后台线程没有请求上下文，用打开时抓取的主体串写审计
+void writeAuditAs(const AdminDeps& d, const std::string& who, const std::string& action,
+                  const std::string& detail);
+
 // ---- 数据面调用 ----
 // 把 fn 投递到 relay 线程执行并等待结果；超时/未接数据面返回 {"error":...} JSON。
 // 只能在 HTTP worker 线程调用（不能从 relay 线程自己调，否则死等）。
@@ -167,6 +186,54 @@ void refreshTokenCacheIn(const AdminDeps& d);
 int  adminFileUpload(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role,
                      const std::string& forced_dir);
 int  adminFileUpload(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
+// ---- WebSocket 辅助 ----
+// WS 没有 HttpContext：身份在 open 时按请求解析一次，之后存在会话里。
+// 解析失败必须清空 thread_local 身份，否则会沿用同线程上一个请求的身份。
+bool wsAuthorizeIn(const AdminDeps& d, const HttpRequestPtr& req, AdminActor& actor,
+                   std::string& role);
+// 当前请求身份是否具备 key
+bool hasPermIn(const AdminDeps& d, const std::string& key);
+// 管理台 WS 会话登记（终端/串口/文件/服务/端口代理），撤权时要能主动断开
+inline void registerConsoleWsOf(const AdminDeps& d, const WebSocketChannelPtr& ws,
+                                const AdminActor& a, const char* kind) {
+    if (d.console_ws) d.console_ws->add(ws, a.id, a.token_id, a.username, kind);
+}
+inline void unregisterConsoleWsOf(const AdminDeps& d, const hv::WebSocketChannel* ws) {
+    if (d.console_ws) d.console_ws->remove(ws);
+}
+// 反向代理/文件通道连接所需的密钥与本机 relay 端口
+inline ProxyDeps proxyDepsOf(const AdminDeps& d) {
+    return ProxyDeps{d.cfg ? d.cfg->proxy_secret : std::string(),
+                     d.cfg ? d.cfg->shell_relay_port : 0};
+}
+
+// 设备反向代理（api_proxy.cpp，registerRoutes 直接挂 /device/* 上）
+int handleDeviceProxy(const AdminDeps& d, const HttpContextPtr& ctx);
+
+// ---- WebSocket 入口（terminal.cpp 分发到各模块）----
+void adminWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
+void adminWsMessage(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg);
+void adminWsClose(const AdminDeps& d, const WebSocketChannelPtr& channel);
+
+// WebSocket 各子通道（api_proxy_ws / api_fs_ws / api_tty_ws）
+void handleDeviceWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
+bool handleDeviceWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg);
+bool handleDeviceWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel);
+bool handleFsWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
+bool handleSvcWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
+bool handleAgentWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg);
+bool handleAgentWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel);
+bool handleTtyWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
+bool handleTtyWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg);
+bool handleTtyWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel);
+// 串口日志下载（api_tty_ws.cpp，api_agents 注册）与每小时清理
+void adminTtyLogDownload(const AdminDeps& d, const HttpContextPtr& ctx);
+void cleanupTtyLogsIn(const AdminDeps& d);
+
+// SSE 事件流（api_events）：返回 NEXT，连接由 writer + 定时器接管
+int  adminEventStream(const AdminDeps& d, const HttpContextPtr& ctx);
+// 分钟级指标历史（api_events，api_agents 注册到 /agents/:devid/metrics/history）
+void adminMetricHistory(const AdminDeps& d, const HttpContextPtr& ctx);
 // 上传进度查询（api_files 的 GET /uploads/:name）
 int  adminUploadStatus(const AdminDeps& d, const HttpContextPtr& ctx);
 // 文件仓库列表 JSON（api_ai 也用它）
@@ -189,6 +256,36 @@ bool relayListSpecIn(const AdminDeps& d, std::string& servers);
 // 建中继列表同步任务（批量/分批下发，复用 distribution_tasks 的 kind='relay'）
 void createRelaySyncTaskIn(const AdminDeps& d, const HttpContextPtr& ctx,
                            const nlohmann::json& req);
+
+// ---- 告警与自愈（admin_alerts.hpp + alert_notifier.cpp / api_playbooks.cpp）----
+// 采集在告警 worker 里跑，enqueue 只做入队 + 事件流 + 落库 + 驱动规则
+void alertEnqueueIn(const AdminDeps& d, const AlertEvent& ev);
+// 分发/OTA 任务失败或超时（调度线程调用）
+void notifyTaskFailedIn(const AdminDeps& d, long long id, const std::string& devid,
+                        const std::string& status, const std::string& err,
+                        const std::string& kind);
+// 告警 worker 主循环（阻塞到 stop）
+void alertLoopIn(const AdminDeps& d);
+// 状态 JSON（含队列长度、发送统计、设备在线数）
+std::string alertStatusJsonIn(const AdminDeps& d);
+// 一条告警是否命中任何启用中的自愈规则（命中则入队）
+void playbookOnAlertIn(const AdminDeps& d, const AlertEvent& ev);
+// 自愈动作入队（队列上限 64，满了计入 dropped）与串行执行线程
+bool playbookEnqueueOpIn(const AdminDeps& d, long long op_id);
+void playbookWorkerIn(const AdminDeps& d);
+
+// 串口配置（api_tty.cpp）与指标采样配置（api_metric_series.cpp）：注册在 api_agents
+void adminTtyList(const AdminDeps& d, const HttpContextPtr& ctx);
+void adminTtyPut(const AdminDeps& d, const HttpContextPtr& ctx);
+void adminTtyDelete(const AdminDeps& d, const HttpContextPtr& ctx);
+void adminTtyDiscovered(const AdminDeps& d, const HttpContextPtr& ctx);
+void adminMetricSeriesCfgGet(const AdminDeps& d, const HttpContextPtr& ctx);
+void adminMetricSeriesCfgPut(const AdminDeps& d, const HttpContextPtr& ctx);
+void adminMetricSeriesData(const AdminDeps& d, const HttpContextPtr& ctx);
+// 把设备的指标采样配置推给 agent（api_metric_series.cpp）
+bool pushMetricSeriesConfigIn(const AdminDeps& d, const std::string& devid);
+// 踢设备下线（api_ops.cpp，api_agents 注册到 /agents/:devid/kick）
+void handleKickAgent(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
 
 // ---- 事件流 ----
 void emitEventTo(const AdminDeps& d, const std::string& type, const std::string& data_json);

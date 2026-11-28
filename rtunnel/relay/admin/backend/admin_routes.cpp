@@ -30,28 +30,22 @@ void AdminServer::registerRoutes() {
     service_.preprocessor = [this](const HttpContextPtr&) {
         tl_req_start_us = routeNowUs();
         tl_req_timed = true;
-        http_req_total_.fetch_add(1, std::memory_order_relaxed);
-        http_inflight_.fetch_add(1, std::memory_order_relaxed);
+        http_stats_.begin();
         return (int)HTTP_STATUS_NEXT;
     };
     service_.postprocessor = [this](const HttpContextPtr& ctx) {
+        long long us = 0;
         if (tl_req_timed) {
-            uint64_t us = routeNowUs() - tl_req_start_us;
-            http_us_total_.fetch_add(us, std::memory_order_relaxed);
-            if (us >= 1000000) http_slow_total_.fetch_add(1, std::memory_order_relaxed);
-            http_inflight_.fetch_sub(1, std::memory_order_relaxed);
+            us = (long long)(routeNowUs() - tl_req_start_us);
             tl_req_timed = false;
         }
         // /device 的响应由数据面线程写，状态码也在那边设置；这里不读，
         // 避免和代理线程并发改 response。其余路由照常按状态码分桶。
         bool device_proxy = ctx->request && ctx->request->path.compare(0, 8, "/device/") == 0;
         if (device_proxy) {
-            http_req_2xx_.fetch_add(1, std::memory_order_relaxed);
+            http_stats_.endDeviceProxy(us);
         } else {
-            int code = ctx->response ? (int)ctx->response->status_code : 0;
-            if (code >= 500) http_req_5xx_.fetch_add(1, std::memory_order_relaxed);
-            else if (code >= 400) http_req_4xx_.fetch_add(1, std::memory_order_relaxed);
-            else http_req_2xx_.fetch_add(1, std::memory_order_relaxed);
+            http_stats_.end(us, ctx->response ? (int)ctx->response->status_code : 0);
         }
         return (int)HTTP_STATUS_NEXT;
     };
@@ -78,8 +72,9 @@ void AdminServer::registerRoutes() {
     registerTenantRoutes();
     registerUsageRoutes();
 
-    auto devproxy = [this](const HttpContextPtr& ctx) {
-        return handleDeviceProxy(ctx);
+    AdminDeps d = deps();
+    auto devproxy = [d](const HttpContextPtr& ctx) {
+        return handleDeviceProxy(d, ctx);
     };
     service_.Handle("GET", "/device/*", devproxy);
     service_.Handle("POST", "/device/*", devproxy);

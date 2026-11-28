@@ -101,7 +101,7 @@ bool deviceWsHandshake(int fd, const std::string& devid, int port, const std::st
 
 } // namespace
 
-void AdminServer::handleDeviceWsOpen(const WebSocketChannelPtr& channel, const HttpRequestPtr& req) {
+void handleDeviceWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req) {
     std::string path = req->path;
     if (path.compare(0, 8, "/device/") != 0) { channel->close(); return; }
     std::string rest = path.substr(8);
@@ -117,15 +117,15 @@ void AdminServer::handleDeviceWsOpen(const WebSocketChannelPtr& channel, const H
 
     std::string role;
     AdminActor actor;
-    if (!wsAuthorize(req, actor, role) || !hasPerm("device.terminal") || !ownsDevid(devid)) {
+    if (!wsAuthorizeIn(d, req, actor, role) || !hasPermIn(d, "device.terminal") || !ownsDevidIn(d, devid)) {
         logf_("[admin] device ws denied: %s", devid.c_str());
         channel->close();
         return;
     }
 
-    audit(role, "proxy.open", devid + ":" + port_s);
+    writeAudit(d, role, "proxy.open", devid + ":" + port_s);
     std::string err;
-    int fd = openStream(proxyDeps(), devid, port, err);
+    int fd = openStream(proxyDepsOf(d), devid, port, err);
     if (fd < 0) {
         logf_("[admin] device ws open %s:%d failed: %s", devid.c_str(), port, err.c_str());
         channel->close();
@@ -194,10 +194,10 @@ void AdminServer::handleDeviceWsOpen(const WebSocketChannelPtr& channel, const H
         std::lock_guard<std::mutex> lk(g_ws_mu);
         g_ws[channel.get()] = s;
     }
-    registerConsoleWs(channel, actor, "proxy");
+    registerConsoleWsOf(d, channel, actor, "proxy");
 }
 
-bool AdminServer::handleDeviceWsMessage(const WebSocketChannelPtr& channel, const std::string& msg) {
+bool handleDeviceWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg) {
     std::shared_ptr<WsProxySession> s;
     {
         std::lock_guard<std::mutex> lk(g_ws_mu);
@@ -212,7 +212,7 @@ bool AdminServer::handleDeviceWsMessage(const WebSocketChannelPtr& channel, cons
     return true;
 }
 
-bool AdminServer::handleDeviceWsClose(const WebSocketChannelPtr& channel) {
+bool handleDeviceWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel) {
     std::shared_ptr<WsProxySession> s;
     {
         std::lock_guard<std::mutex> lk(g_ws_mu);

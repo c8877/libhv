@@ -84,11 +84,11 @@ std::string relayName() {
 
 // ---------------------------------------------------------------- 采集
 
-void AdminServer::alertEnqueue(const AlertEvent& ev) {
+void alertEnqueueIn(const AdminDeps& d, const AlertEvent& ev) {
     {
-        std::lock_guard<std::mutex> lk(alert_mu_);
-        if (alert_q_.size() >= 256) alert_q_.pop_front();   // 队列有界，避免内存涨
-        alert_q_.push_back(ev);
+        std::lock_guard<std::mutex> lk(d.alert->mu);
+        if (d.alert->q.size() >= 256) d.alert->q.pop_front();   // 队列有界，避免内存涨
+        d.alert->q.push_back(ev);
     }
     // 事件流：告警本身与 webhook 无关（webhook 关掉也要能订阅）
     json j;
@@ -102,17 +102,17 @@ void AdminServer::alertEnqueue(const AlertEvent& ev) {
             for (auto it = d.begin(); it != d.end(); ++it) j[it.key()] = it.value();
         }
     }
-    bus_.publish("alert", j.dump());
+    d.bus->publish("alert", j.dump());
     // 落库供「告警」页查看与确认：事件流只推给当前打开页面的人，刷新就没了
-    db_.alertInsert(wallMs(), ev.event, ev.level, ev.title, ev.text, ev.details);
+    d.db->alertInsert(wallMs(), ev.event, ev.level, ev.title, ev.text, ev.details);
     // 自愈：同一条告警驱动规则匹配（匹配失败不影响告警本身）
-    playbookOnAlert(ev);
+    playbookOnAlertIn(d, ev);
 }
 
-void AdminServer::notifyTaskFailed(long long id, const std::string& devid,
-                                   const std::string& status, const std::string& err,
-                                   const std::string& kind) {
-    if (!settingInt("alert.task_fail", 1)) return;
+void notifyTaskFailedIn(const AdminDeps& d, long long id, const std::string& devid,
+                         const std::string& status, const std::string& err,
+                         const std::string& kind) {
+    if (!d.settings->intOf("alert.task_fail", 1)) return;
     AlertEvent ev;
     ev.key = "task:" + std::to_string(id) + ":" + status;
     ev.event = "task.failed";
@@ -120,56 +120,56 @@ void AdminServer::notifyTaskFailed(long long id, const std::string& devid,
     ev.title = (kind == "ota" ? "OTA 任务" : "分发任务") + status;
     ev.text = "任务 #" + std::to_string(id) + " → " + devid + " " + status;
     if (!err.empty()) ev.text += "：" + err;
-    json d;
-    d["task_id"] = id;
-    d["devid"] = devid;
-    d["status"] = status;
-    d["kind"] = kind;
-    d["error"] = err;
-    ev.details = d.dump();
-    alertEnqueue(ev);
+    json det;
+    det["task_id"] = id;
+    det["devid"] = devid;
+    det["status"] = status;
+    det["kind"] = kind;
+    det["error"] = err;
+    ev.details = det.dump();
+    alertEnqueueIn(d, ev);
 }
 
 // 设备在线表：每次快照更新；消失超过阈值发一次离线，恢复时发一次上线
-void AdminServer::alertCheckDevices(long long now_ms) {
-    if (!settingInt("alert.device_offline", 1)) return;
-    int after_s = settingInt("alert.offline_after_s", 120);
+static void alertCheckDevicesIn(const AdminDeps& d, long long now_ms) {
+    if (!d.settings->intOf("alert.device_offline", 1)) return;
+    int after_s = d.settings->intOf("alert.offline_after_s", 120);
     if (after_s < 1) after_s = 1;
 
     // 在线设备只取 devid：last_seen 由快照一起给出，这里用不到
     std::set<std::string> online;
-    callRelay([this, &online]() {
-        for (const auto& d : relay_->deviceStates()) {
-            if (!d.devid.empty()) online.insert(d.devid);
+    callRelayVia(d, [d, &online]() {
+        for (const auto& one : d.relay->deviceStates()) {
+            if (!one.devid.empty()) online.insert(one.devid);
         }
         return std::string("1");
     });
 
     std::vector<AlertEvent> out;
     {
-        std::lock_guard<std::mutex> lk(alert_mu_);
-        for (auto& d : online) {
-            auto it = alert_agent_online_.find(d);
-            bool was_offline = (it != alert_agent_online_.end() && it->second == 0);
-            alert_agent_seen_[d] = now_ms;
-            alert_agent_online_[d] = 1;
+        std::lock_guard<std::mutex> lk(d.alert->mu);
+        for (auto& dev : online) {
+            auto it = d.alert->agent_online.find(dev);
+            bool was_offline = (it != d.alert->agent_online.end() && it->second == 0);
+            d.alert->agent_seen[dev] = now_ms;
+            d.alert->agent_online[dev] = 1;
             if (was_offline) {
                 AlertEvent ev;
-                ev.key = "device.online:" + d;
+                ev.key = "device.online:" + dev;
                 ev.event = "device.online";
                 ev.level = "info";
                 ev.title = "设备恢复在线";
-                ev.text = "设备 " + d + " 已重新连接 relay";
+                ev.text = "设备 " + dev + " 已重新连接 relay";
                 json det;
-                det["devid"] = d;
+                det["devid"] = dev;
                 ev.details = det.dump();
                 out.push_back(ev);
             }
         }
-        for (auto& kv : alert_agent_online_) {
+        for (auto& kv : d.alert->agent_online) {
             if (kv.second != 1) continue;
             if (online.count(kv.first)) continue;
-            long long seen = alert_agent_seen_.count(kv.first) ? alert_agent_seen_[kv.first] : 0;
+            long long seen = d.alert->agent_seen.count(kv.first) ? d.alert->agent_seen[kv.first] : 0;
             if (now_ms - seen < (long long)after_s * 1000) continue;
             kv.second = 0;
             AlertEvent ev;
@@ -185,16 +185,16 @@ void AdminServer::alertCheckDevices(long long now_ms) {
             out.push_back(ev);
         }
         // 首次采集只建基线，不对“启动前就离线”的设备刷屏
-        bool baseline = !alert_baseline_done_;
-        alert_baseline_done_ = true;
+        bool baseline = !d.alert->baseline_done;
+        d.alert->baseline_done = true;
         if (baseline) out.clear();
     }
-    for (auto& e : out) alertEnqueue(e);
+    for (auto& e : out) alertEnqueueIn(d, e);
 }
 
-void AdminServer::alertCheckCerts(long long now_ms) {
-    int warn = settingInt("alert.cert_warn_days", 30);
-    int crit = settingInt("alert.cert_crit_days", 7);
+static void alertCheckCertsIn(const AdminDeps& d, long long now_ms) {
+    int warn = d.settings->intOf("alert.cert_warn_days", 30);
+    int crit = d.settings->intOf("alert.cert_crit_days", 7);
     if (warn < 1) warn = 1;
     if (crit < 1) crit = 1;
     if (crit > warn) crit = warn;
@@ -208,8 +208,8 @@ void AdminServer::alertCheckCerts(long long now_ms) {
     };
     std::vector<Item> items;
 
-    if (!cfg_.cert_dir.empty()) {
-        FILE* fp = fopen((cfg_.cert_dir + "/index.txt").c_str(), "r");
+    if (!d.cfg->cert_dir.empty()) {
+        FILE* fp = fopen((d.cfg->cert_dir + "/index.txt").c_str(), "r");
         if (fp) {
             char line[512];
             while (fgets(line, sizeof(line), fp)) {
@@ -228,9 +228,9 @@ void AdminServer::alertCheckCerts(long long now_ms) {
             fclose(fp);
         }
     }
-    if (!admin_cert_path_.empty()) {
+    if (!d.alert->admin_cert_path.empty()) {
         int days = 0;
-        if (admin_tls_cert_days_left(admin_cert_path_, days)) {
+        if (admin_tls_cert_days_left(d.alert->admin_cert_path, days)) {
             Item it;
             it.san = "admin-console";
             it.role = "admin";
@@ -240,7 +240,7 @@ void AdminServer::alertCheckCerts(long long now_ms) {
     }
 
     {
-        std::lock_guard<std::mutex> lk(alert_mu_);
+        std::lock_guard<std::mutex> lk(d.alert->mu);
         for (auto& it : items) {
             if (it.expire_ms <= 0) continue;
             long long left_ms = it.expire_ms - now_ms;
@@ -249,8 +249,8 @@ void AdminServer::alertCheckCerts(long long now_ms) {
             if (level == 0) continue;
             std::string key = "cert:" + it.san + ":" + std::to_string(it.expire_ms) + ":" +
                               std::to_string(level);
-            if (alert_cert_level_[key]) continue;
-            alert_cert_level_[key] = 1;
+            if (d.alert->cert_level[key]) continue;
+            d.alert->cert_level[key] = 1;
             AlertEvent ev;
             ev.key = key;
             ev.event = "cert.expiring";
@@ -268,30 +268,30 @@ void AdminServer::alertCheckCerts(long long now_ms) {
             out.push_back(ev);
         }
         // 保留最近 4096 条去重记录，防止无限增长
-        while (alert_cert_level_.size() > 4096) alert_cert_level_.erase(alert_cert_level_.begin());
+        while (d.alert->cert_level.size() > 4096) d.alert->cert_level.erase(d.alert->cert_level.begin());
     }
-    for (auto& e : out) alertEnqueue(e);
+    for (auto& e : out) alertEnqueueIn(d, e);
 }
 
 // ---------------------------------------------------------------- 发送
 
-bool AdminServer::alertSend(const AlertEvent& ev) {
-    if (!settingInt("alert.enabled", 0)) return false;
-    std::string url = settingStr("alert.webhook_url", "");
+static bool alertSendIn(const AdminDeps& d, const AlertEvent& ev) {
+    if (!d.settings->intOf("alert.enabled", 0)) return false;
+    std::string url = d.settings->strOf("alert.webhook_url", "");
     if (url.empty()) return false;
 
-    int cooldown = ev.cooldown_s > 0 ? ev.cooldown_s : settingInt("alert.cooldown_s", 300);
+    int cooldown = ev.cooldown_s > 0 ? ev.cooldown_s : d.settings->intOf("alert.cooldown_s", 300);
     long long now = wallMs();
     {
-        std::lock_guard<std::mutex> lk(alert_mu_);
-        auto it = alert_last_sent_.find(ev.key);
-        if (it != alert_last_sent_.end() && now - it->second < (long long)cooldown * 1000) return false;
-        alert_last_sent_[ev.key] = now;
-        alert_last_try_ms_ = now;
+        std::lock_guard<std::mutex> lk(d.alert->mu);
+        auto it = d.alert->last_sent.find(ev.key);
+        if (it != d.alert->last_sent.end() && now - it->second < (long long)cooldown * 1000) return false;
+        d.alert->last_sent[ev.key] = now;
+        d.alert->last_try_ms = now;
     }
 
-    std::string kind = settingStr("alert.kind", "generic");
-    std::string secret = settingStr("alert.webhook_secret", "");
+    std::string kind = d.settings->strOf("alert.kind", "generic");
+    std::string secret = d.settings->strOf("alert.webhook_secret", "");
     std::string relay = relayName();
     std::string body;
     std::string sign_header, sign_value;
@@ -353,80 +353,80 @@ bool AdminServer::alertSend(const AlertEvent& ev) {
     int rc = cli.send(&req, &resp);
     bool ok = (rc == 0 && resp.status_code >= 200 && resp.status_code < 300);
 
-    std::lock_guard<std::mutex> lk(alert_mu_);
+    std::lock_guard<std::mutex> lk(d.alert->mu);
     if (ok) {
-        alert_last_ok_ms_ = now;
-        alert_sent_total_++;
-        alert_last_error_.clear();
+        d.alert->last_ok_ms = now;
+        d.alert->sent_total++;
+        d.alert->last_error.clear();
         logf_("[alert] sent %s (%s) -> %d", ev.event.c_str(), ev.title.c_str(), resp.status_code);
     } else {
-        alert_last_error_ = rc != 0 ? ("http rc=" + std::to_string(rc))
+        d.alert->last_error = rc != 0 ? ("http rc=" + std::to_string(rc))
                                     : ("http status " + std::to_string(resp.status_code));
-        logf_("[alert] send failed: %s (%s)", ev.event.c_str(), alert_last_error_.c_str());
+        logf_("[alert] send failed: %s (%s)", ev.event.c_str(), d.alert->last_error.c_str());
     }
     return ok;
 }
 
-void AdminServer::alertLoop() {
+void alertLoopIn(const AdminDeps& d) {
     long long last_check = 0;
     long long last_cert_check = 0;
-    while (!waitStop(500)) {
+    while (!d.stop->wait(500)) {
         long long now = wallMs();
         // 采集与「是否发 webhook」解耦：自愈规则和事件流都要靠它产生上下线事件，
         // 没配 webhook 的用户也应该能收到 device.offline 并触发规则。
-        bool enabled = settingInt("alert.enabled", 0) != 0 || settingInt("playbook.enabled", 1) != 0;
+        bool enabled = d.settings->intOf("alert.enabled", 0) != 0 || d.settings->intOf("playbook.enabled", 1) != 0;
         if (enabled && now - last_check >= 5000) {
             last_check = now;
-            alertCheckDevices(now);
+            alertCheckDevicesIn(d, now);
             if (now - last_cert_check >= 60000) {
                 last_cert_check = now;
-                alertCheckCerts(now);
+                alertCheckCertsIn(d, now);
             }
         }
         std::vector<AlertEvent> batch;
         {
-            std::lock_guard<std::mutex> lk(alert_mu_);
-            while (!alert_q_.empty() && batch.size() < 10) {
-                batch.push_back(alert_q_.front());
-                alert_q_.pop_front();
+            std::lock_guard<std::mutex> lk(d.alert->mu);
+            while (!d.alert->q.empty() && batch.size() < 10) {
+                batch.push_back(d.alert->q.front());
+                d.alert->q.pop_front();
             }
         }
         for (auto& ev : batch) {
-            if (waitStop(0)) return;
-            alertSend(ev);
+            if (d.stop->wait(0)) return;
+            alertSendIn(d, ev);
         }
     }
 }
 
 // ---------------------------------------------------------------- API
 
-std::string AdminServer::alertStatusJson() {
-    std::string url = settingStr("alert.webhook_url", "");
+std::string alertStatusJsonIn(const AdminDeps& d) {
+    std::string url = d.settings->strOf("alert.webhook_url", "");
     json j;
-    j["enabled"] = settingInt("alert.enabled", 0);
-    j["kind"] = settingStr("alert.kind", "generic");
+    j["enabled"] = d.settings->intOf("alert.enabled", 0);
+    j["kind"] = d.settings->strOf("alert.kind", "generic");
     j["url"] = url.empty() ? "" : adminMaskUrl(url);
     {
-        std::lock_guard<std::mutex> lk(alert_mu_);
-        j["last_try_ms"] = alert_last_try_ms_;
-        j["last_ok_ms"] = alert_last_ok_ms_;
-        j["last_error"] = alert_last_error_;
-        j["sent_total"] = alert_sent_total_;
-        j["queue"] = (long long)alert_q_.size();
+        std::lock_guard<std::mutex> lk(d.alert->mu);
+        j["last_try_ms"] = d.alert->last_try_ms;
+        j["last_ok_ms"] = d.alert->last_ok_ms;
+        j["last_error"] = d.alert->last_error;
+        j["sent_total"] = d.alert->sent_total;
+        j["queue"] = (long long)d.alert->q.size();
         int online = 0, offline = 0;
-        for (auto& kv : alert_agent_online_) (kv.second ? online : offline)++;
+        for (auto& kv : d.alert->agent_online) (kv.second ? online : offline)++;
         j["devices_online"] = online;
         j["devices_offline"] = offline;
     }
     return j.dump();
 }
 
-void AdminServer::handleAlerts(const HttpContextPtr& ctx) {
+static void handleAlerts(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string state = ctx->param("state", "open");
     if (state != "open" && state != "acked" && state != "all") state = "open";
     int limit = atoi(ctx->param("limit").c_str());
     std::string out;
-    if (!db_.alertList(state, limit, out)) {
+    if (!d.db->alertList(state, limit, out)) {
         ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
         ctx->send("{\"error\":\"db error\"}");
         return;
@@ -434,10 +434,10 @@ void AdminServer::handleAlerts(const HttpContextPtr& ctx) {
     ctx->send(out);
 }
 
-void AdminServer::handleAlertAck(const HttpContextPtr& ctx, const std::string& role) {
+static void handleAlertAck(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     long long id = atoll(ctx->param("id").c_str());
     bool found = false;
-    if (id <= 0 || !db_.alertAck(id, role, found)) {
+    if (id <= 0 || !d.db->alertAck(id, role, found)) {
         ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
         ctx->send("{\"error\":\"db error\"}");
         return;
@@ -447,29 +447,29 @@ void AdminServer::handleAlertAck(const HttpContextPtr& ctx, const std::string& r
         ctx->send("{\"error\":\"告警不存在或已确认\"}");
         return;
     }
-    audit(role, "alerts.ack", std::to_string(id));
+    writeAudit(d, role, "alerts.ack", std::to_string(id));
     ctx->send("{\"acked\":true}");
 }
 
-void AdminServer::handleAlertAckAll(const HttpContextPtr& ctx, const std::string& role) {
+static void handleAlertAckAll(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     int n = 0;
-    if (!db_.alertAckAll(role, n)) {
+    if (!d.db->alertAckAll(role, n)) {
         ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
         ctx->send("{\"error\":\"db error\"}");
         return;
     }
-    audit(role, "alerts.ack_all", std::to_string(n));
+    writeAudit(d, role, "alerts.ack_all", std::to_string(n));
     json out;
     out["acked"] = n;
     ctx->send(out.dump());
 }
 
-void AdminServer::handleAlertStatus(const HttpContextPtr& ctx) {
-    ctx->send(alertStatusJson());
+static void handleAlertStatus(const AdminDeps& d, const HttpContextPtr& ctx) {
+    ctx->send(alertStatusJsonIn(d));
 }
 
-void AdminServer::handleAlertTest(const HttpContextPtr& ctx) {
-    if (settingInt("alert.enabled", 0) == 0) {
+static void handleAlertTest(const AdminDeps& d, const HttpContextPtr& ctx) {
+    if (d.settings->intOf("alert.enabled", 0) == 0) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"alert disabled\"}");
         return;
@@ -482,36 +482,19 @@ void AdminServer::handleAlertTest(const HttpContextPtr& ctx) {
     ev.text = "收到这条消息说明 webhook 配置可用";
     ev.details = "{\"source\":\"admin\"}";
     ev.cooldown_s = 1;
-    alertEnqueue(ev);
-    audit(currentActor().username, "alerts.test", "");
+    alertEnqueueIn(d, ev);
+    writeAudit(d, currentActorSnapshot().username, "alerts.test", "");
     ctx->send("{\"ok\":true,\"queued\":true}");
 }
 
 
 // ---- 路由注册（与上面的 handler 同一模块）----
 void AdminServer::registerAlertRoutes() {
-    on("settings.read", "GET", "/api/v1/alerts/status", &AdminServer::handleAlertStatus);
+    AdminDeps d = deps();
+    onRoute(d, "settings.read", "GET", "/api/v1/alerts/status", ::handleAlertStatus);
     // 告警事件（与 webhook 配置无关）：列表给所有能看设备的人，确认要 alert.write
-    on("alert.read", "GET", "/api/v1/alerts", &AdminServer::handleAlerts);
-    service_.Handle("POST", "/api/v1/alerts/ack-all", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "alert.write", role);
-        if (rc) return rc;
-        handleAlertAckAll(ctx, role);
-        return (int)ctx->response->status_code;
-    });
-    service_.Handle("POST", "/api/v1/alerts/:id/ack", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "alert.write", role);
-        if (rc) return rc;
-        handleAlertAck(ctx, role);
-        return (int)ctx->response->status_code;
-    });
-    service_.Handle("POST", "/api/v1/alerts/test", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "settings.write", role);
-        if (rc) return rc;
-        handleAlertTest(ctx);
-        return (int)ctx->response->status_code;
-    });
+    onRoute(d, "alert.read", "GET", "/api/v1/alerts", ::handleAlerts);
+    onRoleRoute(d, "alert.write", "POST", "/api/v1/alerts/ack-all", ::handleAlertAckAll);
+    onRoleRoute(d, "alert.write", "POST", "/api/v1/alerts/:id/ack", ::handleAlertAck);
+    onRoute(d, "settings.write", "POST", "/api/v1/alerts/test", ::handleAlertTest);
 }

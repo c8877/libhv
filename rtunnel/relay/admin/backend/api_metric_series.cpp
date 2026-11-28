@@ -5,9 +5,9 @@
 
 using nlohmann::json;
 
-bool AdminServer::pushMetricSeriesConfig(const std::string& devid) {
+bool pushMetricSeriesConfigIn(const AdminDeps& d, const std::string& devid) {
     std::string list;
-    if (!db_.metricSeriesList(devid, list)) return false;
+    if (!d.db->metricSeriesList(devid, list)) return false;
     auto rows = json::parse(list, nullptr, false);
     if (rows.is_discarded() || !rows.is_array()) return false;
     long long rev = 0;
@@ -24,30 +24,30 @@ bool AdminServer::pushMetricSeriesConfig(const std::string& devid) {
     }
     out["revision"] = rev;
     out["series"] = arr;
-    return relay_->pushMetricCfg(devid.c_str(), out.dump());
+    return d.relay->pushMetricCfg(devid.c_str(), out.dump());
 }
 
-void AdminServer::handleMetricSeriesCfgGet(const HttpContextPtr& ctx) {
+void adminMetricSeriesCfgGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return;
     }
-    std::string st = relay_->takeMetricStatus(devid);
+    std::string st = d.relay->takeMetricStatus(devid);
     auto sj = nlohmann::json::parse(st, nullptr, false);
     if (!sj.is_discarded() && sj.value("applied", false)) {
-        db_.metricSeriesAck(devid, sj.value("revision", (long long)0));
+        d.db->metricSeriesAck(devid, sj.value("revision", (long long)0));
     }
     std::string out;
-    db_.metricSeriesList(devid, out);
-    pushMetricSeriesConfig(devid);
+    d.db->metricSeriesList(devid, out);
+    pushMetricSeriesConfigIn(d, devid);
     ctx->send(out);
 }
 
-void AdminServer::handleMetricSeriesCfgPut(const HttpContextPtr& ctx) {
+void adminMetricSeriesCfgPut(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return;
@@ -58,24 +58,24 @@ void AdminServer::handleMetricSeriesCfgPut(const HttpContextPtr& ctx) {
         ctx->send("{\"error\":\"bad config\"}");
         return;
     }
-    AdminActor actor = currentActor();
+    AdminActor actor = currentActorSnapshot();
     long long rev = 0;
     std::string err;
-    if (!db_.metricSeriesPut(devid, body.dump(), actor.username, rev, err)) {
+    if (!d.db->metricSeriesPut(devid, body.dump(), actor.username, rev, err)) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"" + err + "\"}");
         return;
     }
-    audit(actor.username, "metrics.series_config", devid);
-    pushMetricSeriesConfig(devid);
+    writeAudit(d, actor.username, "metrics.series_config", devid);
+    pushMetricSeriesConfigIn(d, devid);
     std::string out;
-    db_.metricSeriesList(devid, out);
+    d.db->metricSeriesList(devid, out);
     ctx->send(out);
 }
 
-void AdminServer::handleMetricSeriesData(const HttpContextPtr& ctx) {
+void adminMetricSeriesData(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return;
@@ -92,8 +92,8 @@ void AdminServer::handleMetricSeriesData(const HttpContextPtr& ctx) {
     q["since_ts"] = since.empty() ? 0LL : atoll(since.c_str());
     uint32_t rid = 0;
     std::string err;
-    std::string ok = callRelay([this, &devid, &q, &rid, &err]() {
-        return relay_->startMetricQuery(devid.c_str(), q.dump(), rid, err) ? "1" : "0";
+    std::string ok = callRelayVia(d, [d, &devid, &q, &rid, &err]() {
+        return d.relay->startMetricQuery(devid.c_str(), q.dump(), rid, err) ? "1" : "0";
     });
     if (ok != "1") {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
@@ -103,7 +103,7 @@ void AdminServer::handleMetricSeriesData(const HttpContextPtr& ctx) {
     std::string data;
     for (int i = 0; i < 30 && data.empty(); ++i) {
         usleep(100000);
-        data = callRelay([this, rid]() { return relay_->takeMetricData(rid); });
+        data = callRelayVia(d, [d, rid]() { return d.relay->takeMetricData(rid); });
     }
     if (data.empty()) {
         ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;

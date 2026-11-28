@@ -19,26 +19,26 @@ static bool validBaud(int b) {
     return false;
 }
 
-void AdminServer::handleTtyList(const HttpContextPtr& ctx) {
+void adminTtyList(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return;
     }
     std::string out;
-    if (!db_.ttyList(devid, out)) {
+    if (!d.db->ttyList(devid, out)) {
         ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
         ctx->send("{\"error\":\"db\"}");
         return;
     }
-    relay_->pushTtyCfg(devid.c_str(), out);
+    d.relay->pushTtyCfg(devid.c_str(), out);
     ctx->send(out);
 }
 
-void AdminServer::handleTtyPut(const HttpContextPtr& ctx) {
+void adminTtyPut(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return;
@@ -66,24 +66,24 @@ void AdminServer::handleTtyPut(const HttpContextPtr& ctx) {
         ctx->send("{\"error\":\"bad tty config\"}");
         return;
     }
-    AdminActor actor = currentActor();
+    AdminActor actor = currentActorSnapshot();
     std::string err;
-    if (!db_.ttyUpsert(devid, path, alias, enabled, baud, data_bits, parity, stop_bits,
+    if (!d.db->ttyUpsert(devid, path, alias, enabled, baud, data_bits, parity, stop_bits,
                        roles, actor.username, err)) {
         ctx->response->status_code = HTTP_STATUS_CONFLICT;
         ctx->send("{\"error\":\"" + err + "\"}");
         return;
     }
-    audit(actor.username, "tty.config", devid + " " + path + " alias=" + alias);
+    writeAudit(d, actor.username, "tty.config", devid + " " + path + " alias=" + alias);
     std::string out;
-    db_.ttyList(devid, out);
-    relay_->pushTtyCfg(devid.c_str(), out);
+    d.db->ttyList(devid, out);
+    d.relay->pushTtyCfg(devid.c_str(), out);
     ctx->send(out);
 }
 
-void AdminServer::handleTtyDelete(const HttpContextPtr& ctx) {
+void adminTtyDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return;
@@ -95,30 +95,30 @@ void AdminServer::handleTtyDelete(const HttpContextPtr& ctx) {
         return;
     }
     std::string err;
-    if (!db_.ttyDelete(devid, path, err)) {
+    if (!d.db->ttyDelete(devid, path, err)) {
         ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
         ctx->send("{\"error\":\"" + err + "\"}");
         return;
     }
-    AdminActor actor = currentActor();
-    audit(actor.username, "tty.delete", devid + " " + path);
+    AdminActor actor = currentActorSnapshot();
+    writeAudit(d, actor.username, "tty.delete", devid + " " + path);
     std::string out;
-    db_.ttyList(devid, out);
-    relay_->pushTtyCfg(devid.c_str(), out);
+    d.db->ttyList(devid, out);
+    d.relay->pushTtyCfg(devid.c_str(), out);
     ctx->send("{\"ok\":true}");
 }
 
-void AdminServer::handleTtyDiscovered(const HttpContextPtr& ctx) {
+void adminTtyDiscovered(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return;
     }
     uint32_t rid = 0;
     std::string err;
-    std::string ok = callRelay([this, &devid, &rid, &err]() {
-        return relay_->startTtyList(devid.c_str(), rid, err) ? "1" : "0";
+    std::string ok = callRelayVia(d, [d, &devid, &rid, &err]() {
+        return d.relay->startTtyList(devid.c_str(), rid, err) ? "1" : "0";
     });
     if (ok != "1") {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
@@ -128,7 +128,7 @@ void AdminServer::handleTtyDiscovered(const HttpContextPtr& ctx) {
     std::string acc;
     for (int i = 0; i < 20 && acc.empty(); ++i) {
         usleep(100000);
-        acc = callRelay([this, rid]() { return relay_->takeTtyListResult(rid); });
+        acc = callRelayVia(d, [d, rid]() { return d.relay->takeTtyListResult(rid); });
     }
     ctx->send(acc.empty() ? "[]" : acc);
 }

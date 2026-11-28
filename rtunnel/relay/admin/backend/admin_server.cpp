@@ -81,94 +81,7 @@ int AdminServer::requirePerm(const HttpContextPtr& ctx, const std::string& need,
 }
 
 bool AdminServer::wsAuthorize(const HttpRequestPtr& req, AdminActor& actor, std::string& role) {
-    actor = AdminActor{};
-    role.clear();
-    // 鉴权失败时不能沿用同一 worker 线程上一个请求的身份（hasPerm 读 tl_actor）
-    tl_actor = AdminActor{};
-    std::string origin = req->GetHeader("Origin");
-    if (!origin.empty()) {
-        // 只比较 scheme://authority 的 authority 部分，必须与 Host 完全一致；
-        // 子串匹配会把 evil-admin.example 当成 admin.example 的合法来源。
-        std::string host = req->GetHeader("Host");
-        size_t sp = origin.find("://");
-        std::string authority = (sp == std::string::npos) ? std::string() : origin.substr(sp + 3);
-        size_t slash = authority.find('/');
-        if (slash != std::string::npos) authority = authority.substr(0, slash);
-        auto lower = [](std::string v) {
-            for (char& c : v) c = (char)tolower((unsigned char)c);
-            return v;
-        };
-        if (host.empty() || sp == std::string::npos || lower(authority) != lower(host)) {
-            logf_("[admin] ws origin mismatch: %s host=%s", origin.c_str(), host.c_str());
-            return false;
-        }
-    }
-    const HttpCookie& ck = req->GetCookie("rt_sid");
-    if (!ck.name.empty() && db_.ok()) {
-        DbUser u;
-        if (db_.getSession(AdminDb::sha256Hex(ck.value), u, AdminDb::nowMs())) {
-            actor.id = u.id; actor.username = u.username; actor.role = u.role;
-            role = u.role;
-            tl_actor = actor;   // 供随后的 ownsDevid() 使用，避免沿用上一个请求的身份
-            loadActorPerms();
-            actor = tl_actor;
-            return true;
-        }
-    }
-    // 非浏览器客户端：只接受 Authorization 头。浏览器走上面的会话 Cookie，
-    // 不要再用 ?atk= 传令牌——查询串会进反向代理日志和访问记录。
-    std::string auth = req->GetHeader("Authorization");
-    const std::string prefix = "Bearer ";
-    std::vector<std::string> cand;
-    if (auth.compare(0, prefix.size(), prefix) == 0) cand.push_back(auth.substr(prefix.size()));
-    for (const auto& tok : cand) {
-        if (rtutil::isAdminToken(tok) && db_.ok()) {
-            DbUser u;
-            long long token_id = 0;
-            std::string err;
-            std::string ip = req->client_addr.ip;
-            if (db_.adminTokenAuth(AdminDb::sha256Hex(tok), AdminDb::nowMs(), ip, u, token_id, err)) {
-                actor.id = u.id; actor.username = u.username; actor.role = u.role;
-                actor.token_id = token_id;
-                role = u.role;
-                tl_actor = actor;
-                loadActorPerms();
-                actor = tl_actor;
-                return true;
-            }
-            return false;
-        }
-        if (rtutil::isClientToken(tok) && db_.ok()) {
-            long long account_id = 0, token_id = 0;
-            std::string uname, err;
-            if (db_.clientTokenAuth(AdminDb::sha256Hex(tok), AdminDb::nowMs(), req->client_addr.ip,
-                                    account_id, uname, token_id, err)) {
-                actor.username = uname;
-                actor.role = "client";
-                actor.token_id = token_id;
-                actor.is_client = true;
-                actor.client_id = account_id;
-                role = "client";
-                tl_actor = actor;
-                loadActorPerms();
-                actor = tl_actor;
-                return true;
-            }
-            return false;
-        }
-    }
-    // 初始化前仅放行 /api/v1/setup*
-    if (auth.compare(0, prefix.size(), prefix) == 0) {
-        std::string tok = auth.substr(prefix.size());
-        bool initialized = db_.ok() && db_.initialized();
-        if (!cfg_.token.empty() && tok == cfg_.token && !initialized) {
-            actor.id = 0; actor.username = "bootstrap"; actor.role = "admin";
-            role = "admin";
-            tl_actor = actor;
-            return true;
-        }
-    }
-    return false;
+    return wsAuthorizeIn(deps(), req, actor, role);
 }
 
 long long AdminServer::actorUserId() const {
@@ -360,9 +273,7 @@ void AdminServer::spawnWorker(std::function<void()> fn) {
 }
 
 bool AdminServer::waitStop(int ms) {
-    std::unique_lock<std::mutex> lk(worker_mu_);
-    return worker_cv_.wait_for(lk, std::chrono::milliseconds(ms),
-                               [this]() { return stopping_.load(); });
+    return stop_.wait(ms);
 }
 
 void AdminServer::joinWorkers() {
@@ -380,7 +291,7 @@ void AdminServer::joinWorkers() {
 
 int AdminServer::start(const AdminConfig& cfg) {
     cfg_ = cfg;
-    stopping_.store(false);
+    stop_.reset();
 
     {
         std::string db_err;
@@ -436,14 +347,14 @@ int AdminServer::start(const AdminConfig& cfg) {
     // Token 用量：relay 只保留内存计数，这里按周期拉快照落库；
     // 同时取走用量事件（流量增量/会话/在线时长）写入流水与日聚合。
     // 自愈 worker：与告警线程解耦，串行执行规则生成的作业
-    spawnWorker([this]() { playbookWorker(); });
+    spawnWorker([this]() { playbookWorkerIn(deps()); });
 
     // 事件流与分钟级指标：500ms 从 relay 取一次，事件进总线广播，指标写库。
     // 采样本身是 60s 一条，这里只是把 relay 线程的队列搬进 SQLite/SSE。
     spawnWorker([this]() {
         long long last_prune = 0;
         std::string metric_backlog;   // 写库失败时留着下一轮补写
-        while (!stopping_.load()) {
+        while (!stop_.stopped()) {
             if (waitStop(500)) break;
             if (relay_ != nullptr) {
                 std::string ev = callRelay([this]() { return relay_->takeEvents(); });
@@ -495,7 +406,7 @@ int AdminServer::start(const AdminConfig& cfg) {
 
     spawnWorker([this]() {
         std::string backlog;   // 上次写库失败的事件，下一轮先补写，避免丢账
-        while (!stopping_.load()) {
+        while (!stop_.stopped()) {
             int ms = settingInt("token.usage_flush_ms", 5000);
             if (ms < 1000) ms = 1000;
             if (waitStop(ms)) break;
@@ -536,7 +447,7 @@ int AdminServer::start(const AdminConfig& cfg) {
             db_.metricSeriesDevids(mdevs);
             for (auto& d : mdevs) {
                 if (!relay_->hasAgent(d.c_str())) continue;
-                pushMetricSeriesConfig(d);
+                pushMetricSeriesConfigIn(deps(), d);
                 std::string st = relay_->takeMetricStatus(d);
                 auto sj = json::parse(st, nullptr, false);
                 if (!sj.is_discarded() && sj.value("applied", false)) {
@@ -549,7 +460,7 @@ int AdminServer::start(const AdminConfig& cfg) {
         while (!waitStop(3600 * 1000)) {
             cleanupAudit(settingInt("audit.retention_days", 30));
             cleanupUploads();
-            cleanupTtyLogs();
+            cleanupTtyLogsIn(deps());
             audit_.rotate(100 * 1024 * 1024);
             // 流水按天保留（默认 180 天）；日聚合不清理，出账/报表依赖它
             int raw_days = settingInt("usage.raw_retention_days", 180);
@@ -561,7 +472,7 @@ int AdminServer::start(const AdminConfig& cfg) {
             }
         }
     });
-    spawnWorker([this]() { alertLoop(); });
+    spawnWorker([this]() { alertLoopIn(deps()); });
 
     char host[64] = "127.0.0.1";
     int port = 9443;
@@ -635,7 +546,7 @@ int AdminServer::start(const AdminConfig& cfg) {
             return -1;
         }
         server_.https_port = port;   // 只开 HTTPS，不开明文 HTTP
-        admin_cert_path_ = tls_crt;  // 证书到期检查也会盯它
+        alert_state_.admin_cert_path = tls_crt;  // 证书到期检查也会盯它
     } else {
         server_.setPort(port);
     }
@@ -668,11 +579,7 @@ int AdminServer::start(const AdminConfig& cfg) {
 
 void AdminServer::stop() {
     if (relay_ != nullptr) relay_->setAgentAuthHook(nullptr);
-    {
-        std::lock_guard<std::mutex> lk(worker_mu_);
-        stopping_.store(true);
-    }
-    worker_cv_.notify_all();
+    stop_.requestStop();
     // 先在管理面 loop 还活着时收掉 /device 代理线程，避免它们继续往已关闭的连接写
     adminProxyShutdown();
     server_.stop();

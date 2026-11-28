@@ -25,7 +25,7 @@ int        g_sse_clients = 0;
 
 // 权限快照：定时器里没有请求上下文，绝不能读 tl_actor（会被同线程其它请求覆盖）
 struct SseConn {
-    AdminServer* srv = nullptr;
+    AdminDeps    deps;          // 依赖包（指针，relay/db/bus 生命周期长于连接）
     hv::HttpResponseWriter* writer = nullptr;
     hio_t*     io = nullptr;
     hloop_t*   loop = nullptr;
@@ -119,7 +119,7 @@ std::string sseFrame(long long seq, const char* type, const std::string& data) {
 
 }  // namespace
 
-void AdminServer::sseTickCb(htimer_t* t) {
+static void sseTickCb(htimer_t* t) {
     SseConn* c = (SseConn*)hevent_userdata(t);
     if (c == nullptr) return;
     if (c->io == nullptr || hio_is_closed(c->io) || (c->io_id != 0 && hio_id(c->io) != c->io_id)) {
@@ -135,7 +135,7 @@ void AdminServer::sseTickCb(htimer_t* t) {
 
     std::vector<EventEntry> evs;
     bool lost = false;
-    long long latest = c->srv->bus_.drain(c->cursor, evs, lost);
+    long long latest = c->deps.bus->drain(c->cursor, evs, lost);
     if (lost) {
         json j;
         j["reason"] = "cursor expired";
@@ -151,7 +151,7 @@ void AdminServer::sseTickCb(htimer_t* t) {
         if (c->since_ms > 0 && e.ts_ms > 0 && e.ts_ms < c->since_ms - 1000) continue;
         json data = json::parse(e.data, nullptr, false);
         if (data.is_discarded()) data = json::object();
-        if (!sseAllow(c, e.type, data, &c->srv->db_)) continue;
+        if (!sseAllow(c, e.type, data, c->deps.db)) continue;
         data["ts"] = e.ts_ms;
         if (sseWrite(c, sseFrame(e.seq, e.type.c_str(), data.dump())) < 0) {
             sseFree(c);
@@ -169,24 +169,24 @@ void AdminServer::sseTickCb(htimer_t* t) {
     }
 }
 
-void AdminServer::handleEvents(const HttpContextPtr& ctx) {
+int adminEventStream(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (ctx->writer == nullptr) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "streaming unavailable");
-        return;
+        return (int)ctx->response->status_code;
     }
     {
         std::lock_guard<std::mutex> lk(g_sse_mu);
         if (g_sse_clients >= kSseMaxClients) {
             apiError(ctx, HTTP_STATUS_TOO_MANY_REQUESTS,
                      "事件流连接已达上限 " + std::to_string(kSseMaxClients) + "，请稍后再试");
-            return;
+            return (int)ctx->response->status_code;
         }
         ++g_sse_clients;
     }
 
-    AdminActor a = currentActor();
+    AdminActor a = currentActorSnapshot();
     auto* c = new SseConn;
-    c->srv = this;
+    c->deps = d;
     c->writer = ctx->writer.get();
     c->io = ctx->writer->io();
     c->io_id = c->io ? hio_id(c->io) : 0;
@@ -194,9 +194,9 @@ void AdminServer::handleEvents(const HttpContextPtr& ctx) {
     if (c->loop == nullptr) {
         sseFree(c);
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "no event loop");
-        return;
+        return (int)ctx->response->status_code;
     }
-    c->who = actorLabel();
+    c->who = currentActorLabel();
     c->super = a.super;
     c->all_devices = a.all_devices;
     c->is_client = a.is_client;
@@ -212,7 +212,7 @@ void AdminServer::handleEvents(const HttpContextPtr& ctx) {
     if (le.empty()) le = ctx->param("last");
     if (!le.empty()) cursor = atoll(le.c_str());
     if (cursor <= 0) {
-        cursor = bus_.head();
+        cursor = d.bus->head();
         c->since_ms = AdminDb::nowMs();   // 新连接：只要这之后产生的
     }
     c->cursor = cursor;
@@ -223,7 +223,7 @@ void AdminServer::handleEvents(const HttpContextPtr& ctx) {
     if (ctx->writer->EndHeaders("Content-Type", "text/event-stream") < 0) {
         sseFree(c);
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "streaming unavailable");
-        return;
+        return (int)ctx->response->status_code;
     }
     json hello;
     hello["cursor"] = c->cursor;
@@ -231,26 +231,27 @@ void AdminServer::handleEvents(const HttpContextPtr& ctx) {
     hello["restricted"] = c->restricted;
     if (sseWrite(c, sseFrame(0, "hello", hello.dump())) < 0) {
         sseFree(c);
-        return;
+        return (int)ctx->response->status_code;
     }
 
-    c->timer = htimer_add(c->loop, &AdminServer::sseTickCb, kSsePollMs, INFINITE);
+    c->timer = htimer_add(c->loop, sseTickCb, kSsePollMs, INFINITE);
     if (c->timer == nullptr) {
         sseFree(c);
-        return;
+        return (int)ctx->response->status_code;
     }
     hevent_set_userdata(c->timer, c);
     // 返回 NEXT：hv 不再接管这个连接，直到我们自己 End/close。ctx->writer 已写过 header，
     // HttpHandler 也会自动把状态改成 NEXT。
+    return HTTP_STATUS_NEXT;
 }
 
-void AdminServer::handleMetricsHistory(const HttpContextPtr& ctx) {
+void adminMetricHistory(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     if (devid.empty()) {
         apiBad(ctx, "devid required");
         return;
     }
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
         return;
     }
@@ -274,7 +275,7 @@ void AdminServer::handleMetricsHistory(const HttpContextPtr& ctx) {
     if (step <= 0) step = 60;
 
     std::string out, err;
-    if (!db_.metricsQuery(devid, from, to, step, out, err)) {
+    if (!d.db->metricsQuery(devid, from, to, step, out, err)) {
         if (err == "range too large (max 31 days)") {
             apiBad(ctx, err);
         } else {

@@ -1501,23 +1501,24 @@ void AdminServer::handleClients(const HttpContextPtr& ctx) {
 
 // ---- 路由注册（与上面的 handler 同一模块）----
 void AdminServer::registerDeviceRoutes() {
+    AdminDeps d = deps();
     on("device.view", "GET", "/api/v1/agents", &AdminServer::handleAgents);
     // operator：详情/会话/文件读写/ACL 读
     on("device.view", "GET", "/api/v1/agents/:devid", &AdminServer::handleAgentDetail);
     // 设备命名：只改显示名，不影响 devid 与授权
     on("device.rename", "PUT", "/api/v1/agents/:devid/name", &AdminServer::handleAgentRename);
-    on("device.view", "GET", "/api/v1/agents/:devid/metrics/series/config", &AdminServer::handleMetricSeriesCfgGet);
-    on("device.metrics.write", "PUT", "/api/v1/agents/:devid/metrics/series/config", &AdminServer::handleMetricSeriesCfgPut);
-    on("device.view", "GET", "/api/v1/agents/:devid/metrics/series", &AdminServer::handleMetricSeriesData);
-    on("device.view", "GET", "/api/v1/agents/:devid/metrics/history",
-           &AdminServer::handleMetricsHistory);
+    onRoute(d, "device.view", "GET", "/api/v1/agents/:devid/metrics/series/config", ::adminMetricSeriesCfgGet);
+    onRoute(d, "device.metrics.write", "PUT", "/api/v1/agents/:devid/metrics/series/config", ::adminMetricSeriesCfgPut);
+    onRoute(d, "device.view", "GET", "/api/v1/agents/:devid/metrics/series", ::adminMetricSeriesData);
+    onRoute(d, "device.view", "GET", "/api/v1/agents/:devid/metrics/history",
+            ::adminMetricHistory);
     // 事件流：按连接打开时的权限快照过滤（受限账号只收自己设备的事件）
-    on("device.view", "GET", "/api/v1/events", &AdminServer::handleEvents);
-    on("device.tty.read", "GET", "/api/v1/agents/:devid/ttys", &AdminServer::handleTtyList);
-    on("device.tty.write", "PUT", "/api/v1/agents/:devid/ttys", &AdminServer::handleTtyPut);
-    on("device.tty.write", "DELETE", "/api/v1/agents/:devid/ttys", &AdminServer::handleTtyDelete);
-    on("device.tty.read", "GET", "/api/v1/agents/:devid/ttys/discovered", &AdminServer::handleTtyDiscovered);
-    on("device.tty.read", "GET", "/api/v1/ttylogs/:name", &AdminServer::handleTtyLogDownload);
+    onRouteAsync(d, "device.view", "GET", "/api/v1/events", ::adminEventStream);
+    onRoute(d, "device.tty.read", "GET", "/api/v1/agents/:devid/ttys", ::adminTtyList);
+    onRoute(d, "device.tty.write", "PUT", "/api/v1/agents/:devid/ttys", ::adminTtyPut);
+    onRoute(d, "device.tty.write", "DELETE", "/api/v1/agents/:devid/ttys", ::adminTtyDelete);
+    onRoute(d, "device.tty.read", "GET", "/api/v1/agents/:devid/ttys/discovered", ::adminTtyDiscovered);
+    onRoute(d, "device.tty.read", "GET", "/api/v1/ttylogs/:name", ::adminTtyLogDownload);
     // sysinfo 要等设备回帧，放到线程池里等，避免阻塞管理台唯一的 HTTP 线程
     service_.Handle("GET", "/api/v1/agents/:devid/sysinfo", [this](const HttpContextPtr& ctx) {
         std::string role;
@@ -1595,11 +1596,5 @@ void AdminServer::registerDeviceRoutes() {
         handleAgentCaps(ctx, currentActor());
         return (int)ctx->response->status_code;
     });
-    service_.Handle("POST", "/api/v1/agents/:devid/kick", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "device.kick", role);
-        if (rc) return rc;
-        handleKickAgent(ctx, role);
-        return 200;
-    });
+    onRoleRoute(d, "device.kick", "POST", "/api/v1/agents/:devid/kick", ::handleKickAgent);
 }

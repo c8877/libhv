@@ -11,7 +11,8 @@
 #include <sys/ioctl.h>
 
 struct TerminalSession {
-    AdminServer*         admin = nullptr;
+    AdminDeps           deps;                 // 依赖包（audit/cfg 都在里面）
+    TerminalHub*        hub = nullptr;
     WebSocketChannelPtr  ws;
     hio_t*               link_io = nullptr;   // 到 relay 的 RTNP 连接
     rtnp::Decoder        in;
@@ -29,9 +30,7 @@ static void sessionClose(TerminalSession* s) {
         hio_close(s->link_io);
         s->link_io = nullptr;
     }
-    if (s->admin) {
-        s->admin->auditPublic("operator", "terminal.close", s->devid);
-    }
+    writeAudit(s->deps, "operator", "terminal.close", s->devid);
 }
 
 // ---------------------------------------------------------------- direct：RTNP client 直连 relay
@@ -64,7 +63,7 @@ static void directFrame(TerminalSession* s, rtnp::Frame* f) {
     case rtnp::HELLO_ACK: {
         rtnp::Writer w;
         // 身份固定为管理台内部代理：浏览器传的 user 一律忽略
-        const std::string& secret = s->admin->config().proxy_secret;
+        const std::string& secret = s->deps.cfg->proxy_secret;
         w.str("console");
         w.u8(secret.empty() ? 0 : 3);
         w.str(secret.c_str());
@@ -128,7 +127,7 @@ static void directReadCb(hio_t* io, void* buf, int readbytes) {
     }
 }
 
-static void directOpen(AdminServer* adm, TerminalSession* s) {
+static void directOpen(TerminalSession* s) {
     // 和 WebSocket 绑在同一个 worker loop：admin 有多个 HTTP worker 时，
     // 终端链路的回调与 ws 收发必须同线程，避免跨线程改 link_io/closed。
     hloop_t* loop = (s->ws && s->ws->io()) ? hevent_loop(s->ws->io()) : NULL;
@@ -136,7 +135,7 @@ static void directOpen(AdminServer* adm, TerminalSession* s) {
         if (s->ws && s->ws->isConnected()) s->ws->close();
         return;
     }
-    s->link_io = hloop_create_tcp_client(loop, "127.0.0.1", adm->config().shell_relay_port,
+    s->link_io = hloop_create_tcp_client(loop, "127.0.0.1", s->deps.cfg->shell_relay_port,
                                          directConnectCb, directCloseCb);
     if (s->link_io == NULL) {
         if (s->ws && s->ws->isConnected()) s->ws->close();
@@ -149,22 +148,22 @@ static void directOpen(AdminServer* adm, TerminalSession* s) {
 
 // ---------------------------------------------------------------- ws 回调
 
-void AdminServer::onWsOpen(const WebSocketChannelPtr& channel, const HttpRequestPtr& req) {
+void adminWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req) {
     if (req->path.compare(0, 8, "/device/") == 0) {
-        handleDeviceWsOpen(channel, req);
+        handleDeviceWsOpenIn(d, channel, req);
         return;
     }
     if (req->path.compare(0, 8, "/ws/tty/") == 0) {
         // 缺少 /<alias> 时鉴权不会执行，必须显式断开，避免留下空连接
-        if (!handleTtyWsOpen(channel, req)) channel->close();
+        if (!handleTtyWsOpenIn(d, channel, req)) channel->close();
         return;
     }
     if (req->path.compare(0, 7, "/ws/fs/") == 0) {
-        handleFsWsOpen(channel, req);
+        handleFsWsOpenIn(d, channel, req);
         return;
     }
     if (req->path.compare(0, 8, "/ws/svc/") == 0) {
-        handleSvcWsOpen(channel, req);
+        handleSvcWsOpenIn(d, channel, req);
         return;
     }
     // WebSocket 用会话 Cookie 鉴权；devid 由 query 指定，身份固定为管理台内部代理
@@ -174,23 +173,24 @@ void AdminServer::onWsOpen(const WebSocketChannelPtr& channel, const HttpRequest
     }
     std::string role;
     AdminActor actor;
-    if (!wsAuthorize(req, actor, role)) {
+    if (!wsAuthorizeIn(d, req, actor, role)) {
         logf_("[terminal] reject: unauthorized (devid=%s)", devid.c_str());
         channel->close();
         return;
     }
     {
-        int maxs = settingInt("term.max_sessions", 4);
+        int maxs = d.settings->intOf("term.max_sessions", 4);
         int cur = 0;
-        std::lock_guard<std::mutex> lk(terms_mu_);
-        for (auto& kv : terms_) if (kv.second && kv.second->actor == actor.username) cur++;
+        std::lock_guard<std::mutex> lk(d.terminal->mu);
+        for (auto& kv : d.terminal->sessions)
+            if (kv.second && kv.second->actor == actor.username) cur++;
         if (cur >= maxs) {
             logf_("[terminal] reject: too many sessions for %s", actor.username.c_str());
             channel->close();
             return;
         }
     }
-    if (!hasPerm("device.terminal") || !ownsDevid(devid)) {
+    if (!hasPermIn(d, "device.terminal") || !ownsDevidIn(d, devid)) {
         logf_("[terminal] reject: unauthorized (devid=%s)", devid.c_str());
         channel->close();
         return;
@@ -200,31 +200,32 @@ void AdminServer::onWsOpen(const WebSocketChannelPtr& channel, const HttpRequest
         channel->close();
         return;
     }
-    audit(role, "terminal.open", devid);
+    writeAudit(d, role, "terminal.open", devid);
 
     auto s = std::make_shared<TerminalSession>();
     s->actor = actor.username;
-    s->admin = this;
+    s->deps = d;
+    s->hub = d.terminal;
     s->ws = channel;
     s->devid = devid;
     {
-        std::lock_guard<std::mutex> lk(terms_mu_);
-        terms_[channel.get()] = s;
+        std::lock_guard<std::mutex> lk(d.terminal->mu);
+        d.terminal->sessions[channel.get()] = s;
     }
-    registerConsoleWs(channel, actor, "terminal");
+    registerConsoleWsOf(d, channel, actor, "terminal");
 
-    directOpen(this, s.get());
+    directOpen(s.get());
 }
 
-void AdminServer::onWsMessage(const WebSocketChannelPtr& channel, const std::string& msg) {
-    if (handleTtyWsMessage(channel, msg)) return;
-    if (handleAgentWsMessage(channel, msg)) return;
-    if (handleDeviceWsMessage(channel, msg)) return;
+void adminWsMessage(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg) {
+    if (handleTtyWsMessageIn(d, channel, msg)) return;
+    if (handleAgentWsMessageIn(d, channel, msg)) return;
+    if (handleDeviceWsMessageIn(d, channel, msg)) return;
     std::shared_ptr<TerminalSession> s;
     {
-        std::lock_guard<std::mutex> lk(terms_mu_);
-        auto it = terms_.find(channel.get());
-        if (it == terms_.end()) return;
+        std::lock_guard<std::mutex> lk(d.terminal->mu);
+        auto it = d.terminal->sessions.find(channel.get());
+        if (it == d.terminal->sessions.end()) return;
         s = it->second;
     }
     if (!s) return;
@@ -252,18 +253,18 @@ void AdminServer::onWsMessage(const WebSocketChannelPtr& channel, const std::str
     }
 }
 
-void AdminServer::onWsClose(const WebSocketChannelPtr& channel) {
-    unregisterConsoleWs(channel.get());
-    if (handleTtyWsClose(channel)) return;
-    if (handleAgentWsClose(channel)) return;
-    if (handleDeviceWsClose(channel)) return;
+void adminWsClose(const AdminDeps& d, const WebSocketChannelPtr& channel) {
+    unregisterConsoleWsOf(d, channel.get());
+    if (handleTtyWsCloseIn(d, channel)) return;
+    if (handleAgentWsCloseIn(d, channel)) return;
+    if (handleDeviceWsCloseIn(d, channel)) return;
     std::shared_ptr<TerminalSession> s;
     {
-        std::lock_guard<std::mutex> lk(terms_mu_);
-        auto it = terms_.find(channel.get());
-        if (it == terms_.end()) return;
+        std::lock_guard<std::mutex> lk(d.terminal->mu);
+        auto it = d.terminal->sessions.find(channel.get());
+        if (it == d.terminal->sessions.end()) return;
         s = it->second;
-        terms_.erase(it);
+        d.terminal->sessions.erase(it);
     }
     sessionClose(s.get());
 }
@@ -271,7 +272,11 @@ void AdminServer::onWsClose(const WebSocketChannelPtr& channel) {
 // start() 里调用：绑定 ws 回调
 void AdminServer::initTerminal() {
     server_.ws = &ws_service_;
-    ws_service_.onopen = [this](const WebSocketChannelPtr& c, const HttpRequestPtr& r) { onWsOpen(c, r); };
-    ws_service_.onmessage = [this](const WebSocketChannelPtr& c, const std::string& m) { onWsMessage(c, m); };
-    ws_service_.onclose = [this](const WebSocketChannelPtr& c) { onWsClose(c); };
+    ws_service_.onopen = [this](const WebSocketChannelPtr& c, const HttpRequestPtr& r) {
+        adminWsOpen(deps(), c, r);
+    };
+    ws_service_.onmessage = [this](const WebSocketChannelPtr& c, const std::string& m) {
+        adminWsMessage(deps(), c, m);
+    };
+    ws_service_.onclose = [this](const WebSocketChannelPtr& c) { adminWsClose(deps(), c); };
 }

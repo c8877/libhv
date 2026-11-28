@@ -228,16 +228,21 @@ static void runRepoPush(const AdminConfig& cfg, const std::string& devid, const 
 
 } // namespace
 
-bool AdminServer::handleFsWsOpen(const WebSocketChannelPtr& channel, const HttpRequestPtr& req) {
-    return handleAgentWsOpen(channel, req, rtnp::OPEN_FS, "/ws/fs/", "fs");
+// 三个入口（fs/svc）共用：打开 /ws/{fs,svc}/<devid>
+bool handleAgentWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel,
+                       const HttpRequestPtr& req, uint16_t flags, const std::string& prefix,
+                       const char* tag);
+
+bool handleFsWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req) {
+    return handleAgentWsOpen(d, channel, req, rtnp::OPEN_FS, "/ws/fs/", "fs");
 }
 
-bool AdminServer::handleSvcWsOpen(const WebSocketChannelPtr& channel, const HttpRequestPtr& req) {
-    return handleAgentWsOpen(channel, req, rtnp::OPEN_SVC, "/ws/svc/", "svc");
+bool handleSvcWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req) {
+    return handleAgentWsOpen(d, channel, req, rtnp::OPEN_SVC, "/ws/svc/", "svc");
 }
 
-bool AdminServer::handleAgentWsOpen(const WebSocketChannelPtr& channel, const HttpRequestPtr& req,
-                                    uint16_t flags, const std::string& prefix, const char* tag) {
+bool handleAgentWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req,
+                       uint16_t flags, const std::string& prefix, const char* tag) {
     std::string rest = req->path.substr(prefix.size());
     size_t q = rest.find('?');
     if (q != std::string::npos) rest = rest.substr(0, q);
@@ -249,19 +254,19 @@ bool AdminServer::handleAgentWsOpen(const WebSocketChannelPtr& channel, const Ht
     std::string role;
     AdminActor actor;
     bool svc_stream = (flags & rtnp::OPEN_SVC) != 0;
-    if (!wsAuthorize(req, actor, role) || !ownsDevid(devid) ||
-        (svc_stream ? !hasPerm("device.svc")
-                    : !(hasPerm("file.read") || hasPerm("file.write")))) {
+    if (!wsAuthorizeIn(d, req, actor, role) || !ownsDevidIn(d, devid) ||
+        (svc_stream ? !hasPermIn(d, "device.svc")
+                    : !(hasPermIn(d, "file.read") || hasPermIn(d, "file.write")))) {
         channel->close();
         return true;
     }
-    bool want_rw = hasPerm("file.write");
+    bool want_rw = hasPermIn(d, "file.write");
     // 部署权限在打开时判定并落到会话上：WS 消息回调与 HTTP 请求共用 worker 线程，
     // tl_actor 会被同线程上其它请求覆盖，消息路径不能再读它。
-    bool can_deploy = !svc_stream && hasPerm("repo.read") && want_rw;
+    bool can_deploy = !svc_stream && hasPermIn(d, "repo.read") && want_rw;
     std::string err;
-    int fd = (flags & rtnp::OPEN_SVC) ? openSvcStream(proxyDeps(), devid, err)
-                                      : openFsStream(proxyDeps(), devid, want_rw, err);
+    int fd = (flags & rtnp::OPEN_SVC) ? openSvcStream(proxyDepsOf(d), devid, err)
+                                      : openFsStream(proxyDepsOf(d), devid, want_rw, err);
     if (fd < 0) {
         nlohmann::json e;
         e["op"] = "error";
@@ -273,21 +278,21 @@ bool AdminServer::handleAgentWsOpen(const WebSocketChannelPtr& channel, const Ht
         return true;
     }
     bool is_svc = (flags & rtnp::OPEN_SVC) != 0;
-    audit(role, std::string(tag) + ".open", devid + (is_svc ? "" : (want_rw ? " rw" : " ro")));
+    writeAudit(d, role, std::string(tag) + ".open", devid + (is_svc ? "" : (want_rw ? " rw" : " ro")));
 
     auto s = std::make_shared<DevWsSession>();
     s->ws = channel;
     s->fd = fd;
     s->devid = devid;
     s->role = role;
-    s->actor_label = actorLabel();
+    s->actor_label = currentActorLabel();
     s->tag = tag;
     s->can_deploy = can_deploy;
     {
         std::lock_guard<std::mutex> lk(g_dev_mu);
         g_dev_ws[channel.get()] = s;
     }
-    registerConsoleWs(channel, actor, tag);
+    registerConsoleWsOf(d, channel, actor, tag);
     s->th = std::thread([s, channel]() {
         uint8_t t;
         uint32_t sid;
@@ -326,7 +331,7 @@ bool AdminServer::handleAgentWsOpen(const WebSocketChannelPtr& channel, const Ht
     return true;
 }
 
-bool AdminServer::handleAgentWsMessage(const WebSocketChannelPtr& channel, const std::string& msg) {
+bool handleAgentWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg) {
     std::shared_ptr<DevWsSession> s;
     {
         std::lock_guard<std::mutex> lk(g_dev_mu);
@@ -373,16 +378,16 @@ bool AdminServer::handleAgentWsMessage(const WebSocketChannelPtr& channel, const
                 std::string devid = s->devid, role = s->role;
                 std::string repoName = repo, dest = target;
                 std::shared_ptr<DevWsSession> ss = s;
-                std::thread([this, ss, job, devid, role, repoName, dest, overwrite, req_id]() {
+                std::thread([d, ss, job, devid, role, repoName, dest, overwrite, req_id]() {
                     auto wsSend = [ss](const std::string& t) {
                         std::lock_guard<std::mutex> lk(ss->ws_mu);
                         if (ss->ws && ss->ws->isConnected()) ss->ws->send(t);
                     };
                     std::string who = ss->actor_label;
-                    auto auditFn = [this, who](const std::string& r, const std::string& a, const std::string& d) {
-                        auditAs(who.empty() ? r : who, a, d);
+                    auto auditFn = [d, who](const std::string& r, const std::string& a, const std::string& detail) {
+                        writeAuditAs(d, who.empty() ? r : who, a, detail);
                     };
-                    runRepoPush(cfg_, devid, role, repoName, dest, overwrite, req_id, job, wsSend, auditFn);
+                    runRepoPush(*d.cfg, devid, role, repoName, dest, overwrite, req_id, job, wsSend, auditFn);
                 }).detach();
                 return true;
             }
@@ -407,7 +412,7 @@ bool AdminServer::handleAgentWsMessage(const WebSocketChannelPtr& channel, const
     return true;
 }
 
-bool AdminServer::handleAgentWsClose(const WebSocketChannelPtr& channel) {
+bool handleAgentWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel) {
     std::shared_ptr<DevWsSession> s;
     {
         std::lock_guard<std::mutex> lk(g_dev_mu);
@@ -425,6 +430,6 @@ bool AdminServer::handleAgentWsClose(const WebSocketChannelPtr& channel) {
             shutdown(s->fd, SHUT_RDWR);
         }
     }
-    audit(s->role, s->tag + ".close", s->devid);
+    writeAudit(d, s->role, s->tag + ".close", s->devid);
     return true;
 }

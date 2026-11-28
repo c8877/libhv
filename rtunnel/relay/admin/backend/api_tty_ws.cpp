@@ -52,7 +52,7 @@ void capWrite(TtyWsSession* s, const char* dir, const unsigned char* p, size_t n
 
 } // namespace
 
-bool AdminServer::handleTtyWsOpen(const WebSocketChannelPtr& channel, const HttpRequestPtr& req) {
+bool handleTtyWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req) {
     // /ws/tty/<devid>/<alias>
     std::string rest = req->path.substr(8);
     size_t s1 = rest.find('/');
@@ -63,22 +63,22 @@ bool AdminServer::handleTtyWsOpen(const WebSocketChannelPtr& channel, const Http
     if (q != std::string::npos) alias = alias.substr(0, q);
     AdminActor actor;
     std::string role;
-    if (!wsAuthorize(req, actor, role) || !ownsDevid(devid) ||
-        !(hasPerm("device.tty.read") || hasPerm("device.tty.write"))) {
+    if (!wsAuthorizeIn(d, req, actor, role) || !ownsDevidIn(d, devid) ||
+        !(hasPermIn(d, "device.tty.read") || hasPermIn(d, "device.tty.write"))) {
         channel->close();
         return true;
     }
     std::string path, parity;
     int baud = 115200, db = 8, stop = 1;
     bool enabled = false;
-    if (!db_.ttyResolve(devid, alias, path, baud, db, parity, stop, enabled) || !enabled) {
+    if (!d.db->ttyResolve(devid, alias, path, baud, db, parity, stop, enabled) || !enabled) {
         channel->send("{\"op\":\"error\",\"msg\":\"tty not available\"}");
         channel->close();
         return true;
     }
     bool monitor = req->GetParam("monitor") == "1";
     bool takeover = req->GetParam("takeover") == "1";
-    bool can_write = hasPerm("device.tty.write");
+    bool can_write = hasPermIn(d, "device.tty.write");
     if (monitor && takeover) {
         channel->send("{\"op\":\"error\",\"msg\":\"monitor 与 takeover 不能同时使用\"}");
         channel->close();
@@ -98,7 +98,7 @@ bool AdminServer::handleTtyWsOpen(const WebSocketChannelPtr& channel, const Http
     }
     if (takeover) flags |= rtnp::OPEN_TTY_TAKEOVER;
     std::string err;
-    int fd = openTtyStream(proxyDeps(), devid, path, baud, db, parity.empty() ? 'N' : parity[0], stop,
+    int fd = openTtyStream(proxyDepsOf(d), devid, path, baud, db, parity.empty() ? 'N' : parity[0], stop,
                           flags, err);
     if (fd < 0) {
         channel->send("{\"op\":\"error\",\"msg\":\"" + err + "\"}");
@@ -109,9 +109,9 @@ bool AdminServer::handleTtyWsOpen(const WebSocketChannelPtr& channel, const Http
     s->ws = channel;
     s->fd = fd;
     s->readonly = monitor || !can_write;
-    if (!cfg_.file_dir.empty()) {
-        mkdir(cfg_.file_dir.c_str(), 0755);
-        std::string dir = cfg_.file_dir + "/ttylogs";
+    if (!d.cfg->file_dir.empty()) {
+        mkdir(d.cfg->file_dir.c_str(), 0755);
+        std::string dir = d.cfg->file_dir + "/ttylogs";
         mkdir(dir.c_str(), 0755);
         char ts[32];
         snprintf(ts, sizeof(ts), "%lld", (long long)time(NULL));
@@ -126,8 +126,8 @@ bool AdminServer::handleTtyWsOpen(const WebSocketChannelPtr& channel, const Http
         std::lock_guard<std::mutex> lk(g_tty_mu);
         g_tty_ws[channel.get()] = s;
     }
-    registerConsoleWs(channel, actor, "tty");
-    audit(actor.username, takeover ? "tty.takeover" : monitor ? "tty.monitor" : "tty.debug_open",
+    registerConsoleWsOf(d, channel, actor, "tty");
+    writeAudit(d, actor.username, takeover ? "tty.takeover" : monitor ? "tty.monitor" : "tty.debug_open",
           devid + " " + path);
     s->th = std::thread([s, channel, devid, path]() {
         uint8_t t; uint32_t sid; std::string p;
@@ -150,7 +150,7 @@ bool AdminServer::handleTtyWsOpen(const WebSocketChannelPtr& channel, const Http
     return true;
 }
 
-bool AdminServer::handleTtyWsMessage(const WebSocketChannelPtr& channel, const std::string& msg) {
+bool handleTtyWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg) {
     std::shared_ptr<TtyWsSession> s;
     {
         std::lock_guard<std::mutex> lk(g_tty_mu);
@@ -170,7 +170,7 @@ bool AdminServer::handleTtyWsMessage(const WebSocketChannelPtr& channel, const s
     return true;
 }
 
-bool AdminServer::handleTtyWsClose(const WebSocketChannelPtr& channel) {
+bool handleTtyWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel) {
     std::shared_ptr<TtyWsSession> s;
     {
         std::lock_guard<std::mutex> lk(g_tty_mu);
@@ -185,18 +185,18 @@ bool AdminServer::handleTtyWsClose(const WebSocketChannelPtr& channel) {
     return true;
 }
 
-void AdminServer::handleTtyLogDownload(const HttpContextPtr& ctx) {
+void adminTtyLogDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string name = ctx->param("name");
     if (name.empty() || name.find('/') != std::string::npos || name.find("..") != std::string::npos ||
-        cfg_.file_dir.empty()) {
+        d.cfg->file_dir.empty()) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"bad name\"}");
         return;
     }
     // 文件名是 tty-<devid>-<alias>-<ts>.jsonl：受限账号只能下载自己设备的日志
-    if (scopeRestricted()) {
+    if (devScopeRestricted()) {
         bool ok = false;
-        for (const auto& d : myDevids()) {
+        for (const auto& d : myDevidsOf(d)) {
             std::string prefix = "tty-" + ttySafePart(d) + "-";
             if (name.compare(0, prefix.size(), prefix) == 0) { ok = true; break; }
         }
@@ -206,7 +206,7 @@ void AdminServer::handleTtyLogDownload(const HttpContextPtr& ctx) {
             return;
         }
     }
-    std::string path = cfg_.file_dir + "/ttylogs/" + name;
+    std::string path = d.cfg->file_dir + "/ttylogs/" + name;
     FILE* f = fopen(path.c_str(), "rb");
     if (!f) { ctx->response->status_code = HTTP_STATUS_NOT_FOUND; ctx->send("{\"error\":\"not found\"}"); return; }
     std::string data;
@@ -218,19 +218,19 @@ void AdminServer::handleTtyLogDownload(const HttpContextPtr& ctx) {
     ctx->send(data);
 }
 
-void AdminServer::cleanupTtyLogs() {
-    if (cfg_.file_dir.empty()) return;
-    std::string dir = cfg_.file_dir + "/ttylogs";
-    DIR* d = opendir(dir.c_str());
-    if (!d) return;
+void cleanupTtyLogsIn(const AdminDeps& d) {
+    if (d.cfg->file_dir.empty()) return;
+    std::string dir = d.cfg->file_dir + "/ttylogs";
+    DIR* dp = opendir(dir.c_str());
+    if (!dp) return;
     time_t cutoff = time(NULL) - 7 * 24 * 3600;
     struct dirent* e;
-    while ((e = readdir(d)) != NULL) {
+    while ((e = readdir(dp)) != NULL) {
         std::string n = e->d_name;
         if (n == "." || n == "..") continue;
         std::string p = dir + "/" + n;
         struct stat st{};
         if (stat(p.c_str(), &st) == 0 && st.st_mtime < cutoff) unlink(p.c_str());
     }
-    closedir(d);
+    closedir(dp);
 }

@@ -25,13 +25,13 @@ bool clientRelevant(const ClientState& c, const std::vector<std::string>& mine, 
 
 } // namespace
 
-void AdminServer::handleStreams(const HttpContextPtr& ctx) {
-    bool all = !scopeRestricted();
-    std::vector<std::string> mine = myDevids();
-    std::string body = callRelay([this, all, mine]() {
+static void handleStreams(const AdminDeps& d, const HttpContextPtr& ctx) {
+    bool all = !devScopeRestricted();
+    std::vector<std::string> mine = myDevidsOf(d);
+    std::string body = callRelayVia(d, [d, all, mine]() {
         json arr = json::array();
         // 数据面按 agent 侧遍历给出快照，避免一条流双算
-        for (const auto& s : relay_->streamStates()) {
+        for (const auto& s : d.relay->streamStates()) {
             if (!all && std::find(mine.begin(), mine.end(), s.c_devid) == mine.end()) continue;
             json st;
             st["c_devid"] = s.c_devid;
@@ -48,28 +48,28 @@ void AdminServer::handleStreams(const HttpContextPtr& ctx) {
     ctx->send(body);
 }
 
-void AdminServer::handleOverview(const HttpContextPtr& ctx) {
+static void handleOverview(const AdminDeps& d, const HttpContextPtr& ctx) {
     // 受限账号（未获全部设备）只看自己范围内的设备与会话
-    bool scoped = scopeRestricted();
-    std::vector<std::string> mine = scoped ? myDevids() : std::vector<std::string>();
-    std::string body = callRelay([this, scoped, mine]() {
+    bool scoped = devScopeRestricted();
+    std::vector<std::string> mine = scoped ? myDevidsOf(d) : std::vector<std::string>();
+    std::string body = callRelayVia(d, [d, scoped, mine]() {
         json j;
         int nagent = 0, nclient = 0, nstream = 0;
         uint64_t in = 0, out = 0;
-        for (const auto& d : relay_->deviceStates()) {
+        for (const auto& d : d.relay->deviceStates()) {
             if (!devAllowed(mine, scoped, d.devid.c_str())) continue;
             ++nagent;
             nstream += d.streams;
             in += d.bytes_in;
             out += d.bytes_out;
         }
-        for (const auto& c : relay_->clientStates()) {
+        for (const auto& c : d.relay->clientStates()) {
             if (c.internal || !clientRelevant(c, mine, scoped)) continue;
             ++nclient;
             in += c.bytes_in;
             out += c.bytes_out;
         }
-        RelayTotals t = relay_->totals();
+        RelayTotals t = d.relay->totals();
         j["agents"] = nagent;
         j["clients"] = nclient;
         j["streams"] = nstream;
@@ -86,29 +86,29 @@ void AdminServer::handleOverview(const HttpContextPtr& ctx) {
 }
 
 // Prometheus 文本指标（text/plain）
-void AdminServer::handleMetrics(const HttpContextPtr& ctx) {
-    bool scoped = scopeRestricted();
-    std::vector<std::string> mine = scoped ? myDevids() : std::vector<std::string>();
-    std::string body = callRelay([this, scoped, mine]() {
+static void handleMetrics(const AdminDeps& d, const HttpContextPtr& ctx) {
+    bool scoped = devScopeRestricted();
+    std::vector<std::string> mine = scoped ? myDevidsOf(d) : std::vector<std::string>();
+    std::string body = callRelayVia(d, [d, scoped, mine]() {
         int nagent = 0, nclient = 0, nstream = 0;
         uint64_t in = 0, out = 0;
-        for (const auto& d : relay_->deviceStates()) {
+        for (const auto& d : d.relay->deviceStates()) {
             if (!devAllowed(mine, scoped, d.devid.c_str())) continue;
             ++nagent;
             nstream += d.streams;
             in += d.bytes_in;
             out += d.bytes_out;
         }
-        for (const auto& c : relay_->clientStates()) {
+        for (const auto& c : d.relay->clientStates()) {
             if (c.internal || !clientRelevant(c, mine, scoped)) continue;
             ++nclient;
             in += c.bytes_in;
             out += c.bytes_out;
         }
-        RelayTotals tot = relay_->totals();
+        RelayTotals tot = d.relay->totals();
         int pending = tot.pending_opens;
         uint64_t uptime = tot.uptime_ms / 1000;
-        const RelayCounters st = relay_->counters();
+        const RelayCounters st = d.relay->counters();
         std::string s;
         s += "# HELP rtunnel_agents online agents\n# TYPE rtunnel_agents gauge\n";
         s += "rtunnel_agents " + std::to_string(nagent) + "\n";
@@ -160,27 +160,27 @@ void AdminServer::handleMetrics(const HttpContextPtr& ctx) {
         return;
     }
     DbStats ds;
-    db_.stats(ds);
+    d.db->stats(ds);
     int alert_q = 0;
     {
-        std::lock_guard<std::mutex> lk(alert_mu_);
-        alert_q = (int)alert_q_.size();
+        std::lock_guard<std::mutex> lk(d.alert->mu);
+        alert_q = (int)d.alert->q.size();
     }
-    uint64_t reqs = http_req_total_.load(std::memory_order_relaxed);
-    uint64_t us = http_us_total_.load(std::memory_order_relaxed);
+    uint64_t reqs = d.http_stats->total.load(std::memory_order_relaxed);
+    uint64_t us = d.http_stats->us_total.load(std::memory_order_relaxed);
     body += "# HELP rtunnel_admin_http_requests_total admin HTTP requests\n# TYPE rtunnel_admin_http_requests_total counter\n";
     body += "rtunnel_admin_http_requests_total " + std::to_string(reqs) + "\n";
     body += "# HELP rtunnel_admin_http_responses_total admin HTTP responses by status class\n# TYPE rtunnel_admin_http_responses_total counter\n";
-    body += "rtunnel_admin_http_responses_total{class=\"2xx\"} " + std::to_string(http_req_2xx_.load()) + "\n";
-    body += "rtunnel_admin_http_responses_total{class=\"4xx\"} " + std::to_string(http_req_4xx_.load()) + "\n";
-    body += "rtunnel_admin_http_responses_total{class=\"5xx\"} " + std::to_string(http_req_5xx_.load()) + "\n";
+    body += "rtunnel_admin_http_responses_total{class=\"2xx\"} " + std::to_string(d.http_stats->c2xx.load()) + "\n";
+    body += "rtunnel_admin_http_responses_total{class=\"4xx\"} " + std::to_string(d.http_stats->c4xx.load()) + "\n";
+    body += "rtunnel_admin_http_responses_total{class=\"5xx\"} " + std::to_string(d.http_stats->c5xx.load()) + "\n";
     body += "# HELP rtunnel_admin_http_handler_inflight handlers currently executing\n# TYPE rtunnel_admin_http_handler_inflight gauge\n";
-    body += "rtunnel_admin_http_handler_inflight " + std::to_string(http_inflight_.load()) + "\n";
+    body += "rtunnel_admin_http_handler_inflight " + std::to_string(d.http_stats->inflight.load()) + "\n";
     body += "# HELP rtunnel_admin_http_handler_seconds_total handler dispatch time\n# TYPE rtunnel_admin_http_handler_seconds_total counter\n";
     body += "rtunnel_admin_http_handler_seconds_total ";
     body += std::to_string((double)us / 1e6) + "\n";
     body += "# HELP rtunnel_admin_http_slow_total requests taking >= 1s to dispatch\n# TYPE rtunnel_admin_http_slow_total counter\n";
-    body += "rtunnel_admin_http_slow_total " + std::to_string(http_slow_total_.load()) + "\n";
+    body += "rtunnel_admin_http_slow_total " + std::to_string(d.http_stats->slow.load()) + "\n";
     body += "# HELP rtunnel_admin_db_queries_total SQLite statements executed\n# TYPE rtunnel_admin_db_queries_total counter\n";
     body += "rtunnel_admin_db_queries_total " + std::to_string(ds.queries) + "\n";
     body += "# HELP rtunnel_admin_db_seconds_total SQLite statement time\n# TYPE rtunnel_admin_db_seconds_total counter\n";
@@ -192,7 +192,7 @@ void AdminServer::handleMetrics(const HttpContextPtr& ctx) {
     body += "# HELP rtunnel_admin_alert_queue queued alert notifications\n# TYPE rtunnel_admin_alert_queue gauge\n";
     body += "rtunnel_admin_alert_queue " + std::to_string(alert_q) + "\n";
     body += "# HELP rtunnel_admin_dist_active active distribution tasks\n# TYPE rtunnel_admin_dist_active gauge\n";
-    body += "rtunnel_admin_dist_active " + std::to_string(dist_active_count_.load()) + "\n";
+    body += "rtunnel_admin_dist_active " + std::to_string(d.dist_active->load()) + "\n";
 
     ctx->response->content_type = TEXT_PLAIN;
     ctx->response->body = body;
@@ -200,17 +200,11 @@ void AdminServer::handleMetrics(const HttpContextPtr& ctx) {
 
 
 // ---- 路由注册（与上面的 handler 同一模块）----
+// ---- 路由注册（与上面的 handler 同一模块）----
 void AdminServer::registerStreamRoutes() {
-    // viewer：概览 + 设备列表
-    on("device.view", "GET", "/api/v1/overview", &AdminServer::handleOverview);
+    AdminDeps d = deps();
+    onRoute(d, "device.view", "GET", "/api/v1/overview", ::handleOverview);
     on("device.view", "GET", "/api/v1/clients", &AdminServer::handleClients);
-    on("device.view", "GET", "/api/v1/streams", &AdminServer::handleStreams);
-    on("device.view", "GET", "/metrics", &AdminServer::handleMetrics);
-    service_.Handle("DELETE", "/api/v1/streams/:a_sid", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "device.kick", role);
-        if (rc) return rc;
-        handleKickStream(ctx, role);
-        return 200;
-    });
+    onRoute(d, "device.view", "GET", "/api/v1/streams", ::handleStreams);
+    onRoute(d, "device.view", "GET", "/metrics", ::handleMetrics);
 }

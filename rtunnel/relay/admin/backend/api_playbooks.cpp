@@ -88,8 +88,8 @@ std::vector<std::string> jsonStrArray(const json& arr) {
 
 // 告警线程调用：匹配规则、生成 operation，（必要时）入队执行。
 // 这里不阻塞：opsCreate 是一次本地写库，执行全部交给 worker。
-void AdminServer::playbookOnAlert(const AlertEvent& ev) {
-    if (!settingInt("playbook.enabled", 1)) return;
+void playbookOnAlertIn(const AdminDeps& d, const AlertEvent& ev) {
+    if (!d.settings->intOf("playbook.enabled", 1)) return;
 
     json det = json::parse(ev.details, nullptr, false);
     if (det.is_discarded() || !det.is_object()) return;
@@ -98,16 +98,16 @@ void AdminServer::playbookOnAlert(const AlertEvent& ev) {
     if (devid.empty()) return;   // 证书/系统级告警没有单台设备，不做自愈
 
     std::string list;
-    if (!db_.playbookList(list)) return;
+    if (!d.db->playbookList(list)) return;
     json doc = json::parse(list, nullptr, false);
     if (doc.is_discarded() || !doc.contains("items")) return;
 
-    int auto_max_risk = settingInt("playbook.auto_apply_max_risk", 1);
+    int auto_max_risk = d.settings->intOf("playbook.auto_apply_max_risk", 1);
     if (auto_max_risk < 1) auto_max_risk = 1;
     if (auto_max_risk > 3) auto_max_risk = 3;
-    int global_hour = settingInt("playbook.max_per_hour", 30);
+    int global_hour = d.settings->intOf("playbook.max_per_hour", 30);
     long long now = AdminDb::nowMs();
-    int threshold = settingInt("ops.require_approval_risk", 2);
+    int threshold = d.settings->intOf("ops.require_approval_risk", 2);
     if (threshold < 1) threshold = 1;
 
     for (auto& pb : doc["items"]) {
@@ -124,31 +124,31 @@ void AdminServer::playbookOnAlert(const AlertEvent& ev) {
 
         // 冷却：内存里记最近一次触发（跨进程重启会丢，但下面还有库里的每小时上限兜底）
         {
-            std::lock_guard<std::mutex> lk(playbook_mu_);
-            auto it = playbook_last_fire_ms_.find(pb_id);
-            if (it != playbook_last_fire_ms_.end() && cooldown > 0 &&
+            std::lock_guard<std::mutex> lk(d.playbook->mu);
+            auto it = d.playbook->last_fire_ms.find(pb_id);
+            if (it != d.playbook->last_fire_ms.end() && cooldown > 0 &&
                 now - it->second < (long long)cooldown * 1000) {
                 continue;
             }
         }
-        if (per_hour > 0 && db_.playbookCountRecent(pb_id, now - 3600LL * 1000) >= per_hour) {
+        if (per_hour > 0 && d.db->playbookCountRecent(pb_id, now - 3600LL * 1000) >= per_hour) {
             json skip;
             skip["playbook_id"] = pb_id;
             skip["playbook"] = pb.value("name", std::string());
             skip["devid"] = devid;
             skip["event"] = ev.event;
             skip["reason"] = "hourly_limit";
-            bus_.publish("playbook.skipped", skip.dump());
+            d.bus->publish("playbook.skipped", skip.dump());
             continue;
         }
         if (global_hour > 0) {
-            long long total = db_.playbookCountRecentAll(now - 3600LL * 1000);
+            long long total = d.db->playbookCountRecentAll(now - 3600LL * 1000);
             if (total >= global_hour) {
                 json skip;
                 skip["devid"] = devid;
                 skip["event"] = ev.event;
                 skip["reason"] = "global_limit";
-                bus_.publish("playbook.skipped", skip.dump());
+                d.bus->publish("playbook.skipped", skip.dump());
                 return;
             }
         }
@@ -174,17 +174,17 @@ void AdminServer::playbookOnAlert(const AlertEvent& ev) {
         std::string actor = "playbook:" + std::to_string(pb_id) + ":" + pb.value("name", std::string());
         long long op_id = 0;
         std::string err;
-        if (!db_.opsCreate(actor, "playbook", "exec", "device", devid, plan.dump(),
+        if (!d.db->opsCreate(actor, "playbook", "exec", "device", devid, plan.dump(),
                            AdminDb::sha256Hex(plan.dump()), risk, !auto_apply && risk >= threshold, "",
                            op_id, err)) {
             continue;
         }
         {
-            std::lock_guard<std::mutex> lk(playbook_mu_);
-            playbook_last_fire_ms_[pb_id] = now;
+            std::lock_guard<std::mutex> lk(d.playbook->mu);
+            d.playbook->last_fire_ms[pb_id] = now;
         }
 
-        if (auto_apply) playbookEnqueueOp(op_id);
+        if (auto_apply) playbookEnqueueOpIn(d, op_id);
 
         json evj;
         evj["playbook_id"] = pb_id;
@@ -195,7 +195,7 @@ void AdminServer::playbookOnAlert(const AlertEvent& ev) {
         evj["risk"] = risk;
         evj["auto"] = auto_apply;
         evj["status"] = auto_apply ? "queued" : (risk >= threshold ? "pending_approval" : "planned");
-        bus_.publish("playbook.fired", evj.dump());
+        d.bus->publish("playbook.fired", evj.dump());
 
         AuditEntry ae;
         ae.actor = actor;
@@ -206,37 +206,39 @@ void AdminServer::playbookOnAlert(const AlertEvent& ev) {
         ae.detail = "trigger=" + ev.event + " op=" + std::to_string(op_id) +
                     (auto_apply ? " auto" : " manual-approval");
         ae.op_id = std::to_string(op_id);
-        audit_.writeEntry(ae);
+        d.audit->writeEntry(ae);
     }
 }
 
-bool AdminServer::playbookEnqueueOp(long long op_id) {
-    std::lock_guard<std::mutex> lk(playbook_mu_);
-    if (playbook_jobs_.size() >= 64) {
-        ++playbook_dropped_;
+static void playbookRunOpIn(const AdminDeps& d, long long op_id);
+
+bool playbookEnqueueOpIn(const AdminDeps& d, long long op_id) {
+    std::lock_guard<std::mutex> lk(d.playbook->mu);
+    if (d.playbook->jobs.size() >= 64) {
+        ++d.playbook->dropped;
         return false;
     }
-    playbook_jobs_.push_back(op_id);
+    d.playbook->jobs.push_back(op_id);
     return true;
 }
 
 // 单线程串行执行：同一时刻只有一个自愈动作在跑，避免故障时把设备群同时重启。
-void AdminServer::playbookWorker() {
-    while (!waitStop(200)) {
+void playbookWorkerIn(const AdminDeps& d) {
+    while (!d.stop->wait(200)) {
         long long op_id = 0;
         {
-            std::lock_guard<std::mutex> lk(playbook_mu_);
-            if (playbook_jobs_.empty()) continue;
-            op_id = playbook_jobs_.front();
-            playbook_jobs_.pop_front();
+            std::lock_guard<std::mutex> lk(d.playbook->mu);
+            if (d.playbook->jobs.empty()) continue;
+            op_id = d.playbook->jobs.front();
+            d.playbook->jobs.pop_front();
         }
-        playbookRunOp(op_id);
+        playbookRunOpIn(d, op_id);
     }
 }
 
-void AdminServer::playbookRunOp(long long op_id) {
+static void playbookRunOpIn(const AdminDeps& d, long long op_id) {
     std::string cur;
-    if (!db_.opsGet(op_id, cur)) return;
+    if (!d.db->opsGet(op_id, cur)) return;
     json op = json::parse(cur, nullptr, false);
     if (op.is_discarded()) return;
     std::string status = op.value("status", std::string());
@@ -249,7 +251,7 @@ void AdminServer::playbookRunOp(long long op_id) {
     std::vector<std::string> verify = jsonStrArray(plan.value("verify_argv", json::array()));
 
     auto finish = [&](const std::string& st, const json& payload, const std::string& err) {
-        db_.opsSetStatus(op_id, st, payload.is_null() ? std::string() : payload.dump(), err);
+        d.db->opsSetStatus(op_id, st, payload.is_null() ? std::string() : payload.dump(), err);
         json ev;
         ev["op_id"] = op_id;
         ev["playbook"] = plan.value("playbook", std::string());
@@ -257,7 +259,7 @@ void AdminServer::playbookRunOp(long long op_id) {
         ev["devid"] = devid;
         ev["status"] = st;
         if (!err.empty()) ev["error"] = err;
-        bus_.publish("playbook.done", ev.dump());
+        d.bus->publish("playbook.done", ev.dump());
 
         AuditEntry ae;
         ae.actor = actor;
@@ -273,19 +275,19 @@ void AdminServer::playbookRunOp(long long op_id) {
         if (cmd.size() > 200) cmd = cmd.substr(0, 200) + "…";
         ae.detail = "op=" + std::to_string(op_id) + " `" + cmd + "`" + (err.empty() ? "" : " " + err);
         ae.op_id = std::to_string(op_id);
-        audit_.writeEntry(ae);
+        d.audit->writeEntry(ae);
     };
 
-    bool online = callRelay([this, &devid]() {
-                      return relay_->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
+    bool online = callRelayVia(d, [d, &devid]() {
+                      return d.relay->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
                   }) == "1";
     if (!online) {
         finish("failed", json::object(), "device offline");
         return;
     }
     int cap = -1;
-    callRelay([this, &devid, &cap]() {
-        cap = relay_->agentExecCap(devid.c_str());
+    callRelayVia(d, [d, &devid, &cap]() {
+        cap = d.relay->agentExecCap(devid.c_str());
         return std::string("1");
     });
     if (cap != 1) {
@@ -293,7 +295,7 @@ void AdminServer::playbookRunOp(long long op_id) {
         return;
     }
 
-    db_.opsSetStatus(op_id, "running", "", "");
+    d.db->opsSetStatus(op_id, "running", "", "");
     json payload;
     payload["argv"] = argv;
     payload["timeout_ms"] = plan.value("timeout_ms", 30000);
@@ -302,7 +304,7 @@ void AdminServer::playbookRunOp(long long op_id) {
     json resp;
     std::string err;
     int timeout_ms = plan.value("timeout_ms", 30000);
-    bool ok = execOnDevice(devid, payload.dump(), timeout_ms, resp, err);
+    bool ok = execOnDeviceIn(d, devid, payload.dump(), timeout_ms, resp, err);
     if (!ok || !resp.value("ok", false)) {
         finish("failed", ok ? resp : json::object(), ok ? std::string("command failed") : err);
         return;
@@ -319,7 +321,7 @@ void AdminServer::playbookRunOp(long long op_id) {
     probe["max_bytes"] = (long long)65536;
     json presp;
     std::string perr;
-    bool pok = execOnDevice(devid, probe.dump(), 30000, presp, perr);
+    bool pok = execOnDeviceIn(d, devid, probe.dump(), 30000, presp, perr);
     bool passed = pok && presp.value("ok", false) && presp.value("exit_code", -1) == 0;
     json combined;
     combined["apply"] = resp;
@@ -329,41 +331,41 @@ void AdminServer::playbookRunOp(long long op_id) {
 
 // ---------------------------------------------------------------- API
 
-void AdminServer::handlePlaybooksList(const HttpContextPtr& ctx) {
+static void handlePlaybooksList(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string out;
-    if (!db_.playbookList(out)) {
+    if (!d.db->playbookList(out)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     ctx->send(out);
 }
 
-void AdminServer::handlePlaybookGet(const HttpContextPtr& ctx) {
+static void handlePlaybookGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long id = atoll(ctx->param("id").c_str());
     std::string out;
-    if (id <= 0 || !db_.playbookGet(id, out)) {
+    if (id <= 0 || !d.db->playbookGet(id, out)) {
         apiNotFound(ctx, "规则不存在");
         return;
     }
     ctx->send(out);
 }
 
-void AdminServer::handlePlaybookFires(const HttpContextPtr& ctx) {
+static void handlePlaybookFires(const AdminDeps& d, const HttpContextPtr& ctx) {
     int limit = 50;
     for (const auto& kv : ctx->request->query_params) {
         if (kv.first == "limit") limit = atoi(kv.second.c_str());
     }
     std::string out;
-    if (!db_.playbookFires(limit, out)) {
+    if (!d.db->playbookFires(limit, out)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     // 受限账号只看自己设备上的触发记录
-    if (scopeRestricted()) {
+    if (devScopeRestricted()) {
         json doc = json::parse(out, nullptr, false);
         json keep = json::array();
         for (auto& x : doc.value("items", json::array())) {
-            if (ownsDevid(x.value("devid", std::string()))) keep.push_back(x);
+            if (ownsDevidIn(d, x.value("devid", std::string()))) keep.push_back(x);
         }
         json resp;
         resp["items"] = keep;
@@ -373,7 +375,7 @@ void AdminServer::handlePlaybookFires(const HttpContextPtr& ctx) {
     ctx->send(out);
 }
 
-void AdminServer::handlePlaybookSave(const HttpContextPtr& ctx, const std::string& role) {
+static void handlePlaybookSave(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     (void)role;
     json req = json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object()) {
@@ -399,7 +401,7 @@ void AdminServer::handlePlaybookSave(const HttpContextPtr& ctx, const std::strin
 
     long long out_id = 0;
     std::string err;
-    if (!db_.playbookSave(id, req.value("name", std::string()), req.value("event", std::string("*")),
+    if (!d.db->playbookSave(id, req.value("name", std::string()), req.value("event", std::string("*")),
                           req.value("devid_glob", std::string("*")), json(argv).dump(), verify_json, risk,
                           req.value("auto_apply", false), req.value("cooldown_s", 300),
                           req.value("max_per_hour", 6), req.value("note", std::string()),
@@ -407,46 +409,46 @@ void AdminServer::handlePlaybookSave(const HttpContextPtr& ctx, const std::strin
         apiBad(ctx, err.empty() ? "db error" : err);
         return;
     }
-    auditEx(id > 0 ? "playbook.update" : "playbook.create", "playbook", std::to_string(out_id), "ok",
+    writeAuditEx(d, id > 0 ? "playbook.update" : "playbook.create", "playbook", std::to_string(out_id), "ok",
             req.value("name", std::string()) + " risk=" + std::to_string(risk));
     std::string out;
-    if (!db_.playbookGet(out_id, out)) {
+    if (!d.db->playbookGet(out_id, out)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     ctx->send(out);
 }
 
-void AdminServer::handlePlaybookDelete(const HttpContextPtr& ctx, const std::string& role) {
+static void handlePlaybookDelete(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     (void)role;
     long long id = atoll(ctx->param("id").c_str());
     std::string cur;
-    if (id <= 0 || !db_.playbookGet(id, cur)) {
+    if (id <= 0 || !d.db->playbookGet(id, cur)) {
         apiNotFound(ctx, "规则不存在");
         return;
     }
-    if (!db_.playbookDelete(id)) {
+    if (!d.db->playbookDelete(id)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     // 只删规则，不改历史作业：已经触发的流水要能回查
-    auditEx("playbook.delete", "playbook", std::to_string(id), "ok",
+    writeAuditEx(d, "playbook.delete", "playbook", std::to_string(id), "ok",
             json::parse(cur, nullptr, false).value("name", std::string()));
     ctx->send("{\"ok\":true}");
 }
 
-void AdminServer::handlePlaybookEnable(const HttpContextPtr& ctx, const std::string& role) {
+static void handlePlaybookEnable(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     (void)role;
     long long id = atoll(ctx->param("id").c_str());
     json req = json::parse(ctx->body(), nullptr, false);
     bool enabled = req.is_object() ? req.value("enabled", true) : true;
-    if (id <= 0 || !db_.playbookSetEnabled(id, enabled)) {
+    if (id <= 0 || !d.db->playbookSetEnabled(id, enabled)) {
         apiNotFound(ctx, "规则不存在");
         return;
     }
-    auditEx("playbook.enable", "playbook", std::to_string(id), "ok", enabled ? "on" : "off");
+    writeAuditEx(d, "playbook.enable", "playbook", std::to_string(id), "ok", enabled ? "on" : "off");
     std::string out;
-    if (!db_.playbookGet(id, out)) {
+    if (!d.db->playbookGet(id, out)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
@@ -455,11 +457,11 @@ void AdminServer::handlePlaybookEnable(const HttpContextPtr& ctx, const std::str
 
 // 手动跑一次：用规则自己的 argv 给指定设备生成作业。
 // 走和自动触发完全一样的路径（同一套审批与 auto_apply 判定），不会因为“人点的”就免批。
-void AdminServer::handlePlaybookRun(const HttpContextPtr& ctx, const std::string& role) {
+static void handlePlaybookRun(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     (void)role;
     long long id = atoll(ctx->param("id").c_str());
     std::string cur;
-    if (id <= 0 || !db_.playbookGet(id, cur)) {
+    if (id <= 0 || !d.db->playbookGet(id, cur)) {
         apiNotFound(ctx, "规则不存在");
         return;
     }
@@ -470,7 +472,7 @@ void AdminServer::handlePlaybookRun(const HttpContextPtr& ctx, const std::string
         apiBad(ctx, "缺少 devid");
         return;
     }
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
         return;
     }
@@ -481,11 +483,11 @@ void AdminServer::handlePlaybookRun(const HttpContextPtr& ctx, const std::string
         return;
     }
     int risk = pb.value("risk", 2);
-    int auto_max_risk = settingInt("playbook.auto_apply_max_risk", 1);
+    int auto_max_risk = d.settings->intOf("playbook.auto_apply_max_risk", 1);
     if (auto_max_risk < 1) auto_max_risk = 1;
     if (auto_max_risk > 3) auto_max_risk = 3;
     bool auto_apply = pb.value("auto_apply", false) && risk <= auto_max_risk;
-    int threshold = settingInt("ops.require_approval_risk", 2);
+    int threshold = d.settings->intOf("ops.require_approval_risk", 2);
     if (threshold < 1) threshold = 1;
 
     json plan;
@@ -503,18 +505,18 @@ void AdminServer::handlePlaybookRun(const HttpContextPtr& ctx, const std::string
     std::string actor = "playbook:" + std::to_string(id) + ":" + pb.value("name", std::string());
     long long op_id = 0;
     std::string err;
-    if (!db_.opsCreate(actor, "playbook", "exec", "device", devid, plan.dump(),
+    if (!d.db->opsCreate(actor, "playbook", "exec", "device", devid, plan.dump(),
                        AdminDb::sha256Hex(plan.dump()), risk, !auto_apply && risk >= threshold, "", op_id,
                        err)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err.empty() ? "db error" : err);
         return;
     }
-    if (auto_apply) playbookEnqueueOp(op_id);
-    auditEx("playbook.run", "device", devid, "ok",
+    if (auto_apply) playbookEnqueueOpIn(d, op_id);
+    writeAuditEx(d, "playbook.run", "device", devid, "ok",
             "playbook=" + std::to_string(id) + " op=" + std::to_string(op_id) +
                 (auto_apply ? " auto" : ""));
     std::string out;
-    if (!db_.opsGet(op_id, out)) {
+    if (!d.db->opsGet(op_id, out)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
@@ -523,43 +525,15 @@ void AdminServer::handlePlaybookRun(const HttpContextPtr& ctx, const std::string
 
 
 // ---- 路由注册（与上面的 handler 同一模块）----
+// ---- 路由注册（与上面的 handler 同一模块）----
 void AdminServer::registerPlaybookRoutes() {
-    on("playbook.read", "GET", "/api/v1/playbooks/fires", &AdminServer::handlePlaybookFires);
-    on("playbook.read", "GET", "/api/v1/playbooks", &AdminServer::handlePlaybooksList);
-    on("playbook.read", "GET", "/api/v1/playbooks/:id", &AdminServer::handlePlaybookGet);
-    service_.Handle("POST", "/api/v1/playbooks", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "playbook.write", role);
-        if (rc) return rc;
-        handlePlaybookSave(ctx, role);
-        return 200;
-    });
-    service_.Handle("PUT", "/api/v1/playbooks/:id", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "playbook.write", role);
-        if (rc) return rc;
-        handlePlaybookSave(ctx, role);
-        return 200;
-    });
-    service_.Handle("DELETE", "/api/v1/playbooks/:id", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "playbook.write", role);
-        if (rc) return rc;
-        handlePlaybookDelete(ctx, role);
-        return 200;
-    });
-    service_.Handle("POST", "/api/v1/playbooks/:id/enable", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "playbook.write", role);
-        if (rc) return rc;
-        handlePlaybookEnable(ctx, role);
-        return 200;
-    });
-    service_.Handle("POST", "/api/v1/playbooks/:id/run", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "playbook.write", role);
-        if (rc) return rc;
-        handlePlaybookRun(ctx, role);
-        return 200;
-    });
+    AdminDeps d = deps();
+    onRoute(d, "playbook.read", "GET", "/api/v1/playbooks/fires", ::handlePlaybookFires);
+    onRoute(d, "playbook.read", "GET", "/api/v1/playbooks", ::handlePlaybooksList);
+    onRoute(d, "playbook.read", "GET", "/api/v1/playbooks/:id", ::handlePlaybookGet);
+    onRoleRoute(d, "playbook.write", "POST", "/api/v1/playbooks", ::handlePlaybookSave);
+    onRoleRoute(d, "playbook.write", "PUT", "/api/v1/playbooks/:id", ::handlePlaybookSave);
+    onRoleRoute(d, "playbook.write", "DELETE", "/api/v1/playbooks/:id", ::handlePlaybookDelete);
+    onRoleRoute(d, "playbook.write", "POST", "/api/v1/playbooks/:id/enable", ::handlePlaybookEnable);
+    onRoleRoute(d, "playbook.write", "POST", "/api/v1/playbooks/:id/run", ::handlePlaybookRun);
 }

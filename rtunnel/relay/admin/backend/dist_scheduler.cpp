@@ -61,7 +61,7 @@ void AdminServer::distTick() {
         if (final_status) {
             std::string devid = j.value("devid", std::string());
             std::string kind = j.value("kind", std::string("file"));
-            notifyTaskFailed(id, devid, final_status, err, kind);
+            notifyTaskFailedIn(deps(), id, devid, final_status, err, kind);
             json ev;
             ev["task_id"] = id;
             ev["devid"] = devid;
