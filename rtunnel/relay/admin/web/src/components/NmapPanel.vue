@@ -272,9 +272,13 @@ async function run() {
       ...form,
     })
     if (stopped) return
-    result.value = r || null
     if (!r || r.ok === false) {
+      // 失败时不显示 0 台在线的摘要，避免被当成“扫完了但没结果”
       error.value = (r && r.error) || '扫描失败'
+      result.value = null
+    }
+    else {
+      result.value = r
     }
   } catch (e) {
     if (!stopped) error.value = e.message
