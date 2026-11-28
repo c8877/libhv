@@ -437,20 +437,17 @@ void AdminServer::handleInstallRegister(const HttpContextPtr& ctx) {
     }
     // 分量本身由 relay 重新规范化+哈希，不信任客户端传的摘要
     std::string fp_out;
+    std::string machine_id = req.value("machine_id", std::string());
+    std::string product_uuid = req.value("product_uuid", std::string());
+    std::string board_serial = req.value("board_serial", std::string());
+    std::string product_serial = req.value("product_serial", std::string());
+    std::string mac = req.value("mac", std::string());
+    // 展示用的来源名与 agent 的 device_fp 保持一致（machine-id/dmi/mac）
     std::string source;
-    auto part = [&req, &source](const char* key) {
-        std::string v = req.value(key, std::string());
-        if (!v.empty()) {
-            if (!source.empty()) source += "+";
-            source += key;
-        }
-        return v;
-    };
-    std::string machine_id = part("machine_id");
-    std::string product_uuid = part("product_uuid");
-    std::string board_serial = part("board_serial");
-    std::string product_serial = part("product_serial");
-    std::string mac = part("mac");
+    if (!machine_id.empty()) source = "machine-id";
+    if (!product_uuid.empty() || !board_serial.empty() || !product_serial.empty())
+        source += source.empty() ? "dmi" : "+dmi";
+    if (!mac.empty()) source += source.empty() ? "mac" : "+mac";
     if (!installSafeField(machine_id, 128) || !installSafeField(product_uuid, 128) ||
         !installSafeField(board_serial, 128) || !installSafeField(product_serial, 128) ||
         !installSafeField(mac, 64)) {
