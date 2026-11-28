@@ -794,14 +794,12 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
         std::string raw = callRelay([this]() {
             json j;
             json agents = json::array();
-            for (RelayConn* c = relay_->agents; c; c = c->reg_next) {
-                int n = 0;
-                for (RelayStream* st = c->streams; st; st = st->next_c) ++n;
+            for (const auto& d : relay_->deviceStates()) {
                 json x;
-                x["devid"] = c->devid;
-                x["streams"] = n;
-                x["bytes_in"] = (long long)c->bytes_in;
-                x["bytes_out"] = (long long)c->bytes_out;
+                x["devid"] = d.devid;
+                x["streams"] = d.streams;
+                x["bytes_in"] = (long long)d.bytes_in;
+                x["bytes_out"] = (long long)d.bytes_out;
                 agents.push_back(x);
             }
             json clients = json::array();

@@ -40,6 +40,17 @@ rtunnel/
 - **协议只有一份**：帧编解码在 `rtnp/`，任何一个端改字段都要同时改
   `tests/protocol_doc_test.py` 覆盖的协议文档。
 
+### 管理面 ↔ 数据面的边界
+
+- 管理台的 HTTP worker 不直接读数据面的连接表。设备状态统一走
+  `RelayServer::deviceStates()` / `deviceState()`：在 relay 线程内取纯数据快照，
+  由 `api_agents.cpp` 的一处 `deviceStateJson()` 序列化，列表 / 详情 / AI 总览共用。
+  新增设备字段只改 `DeviceState` 和这个序列化函数（`admin/devices` 有快照一致性断言）。
+- 建设备流（终端、文件、服务、部署跳板）只传 `ProxyDeps{proxy_secret, shell_relay_port}`，
+  `proxy_util` 因此不依赖 `AdminConfig`，也不 include 管理面头文件。
+- 所有 `relay_` 状态访问必须在 `callRelay()` 的 lambda 内执行；不要在新 handler 里
+  自己遍历 `relay_->conns`/`relay_->agents`（不在 relay 线程会读到正在被改的链表）。
+
 ## 协议要点
 
 | 项 | 值 |

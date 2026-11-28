@@ -25,6 +25,7 @@
 #include "relay/audit_log.hpp"
 #include "admin_db.hpp"
 #include "event_bus.hpp"
+#include "proxy_util.hpp"
 
 struct TerminalSession;
 
@@ -103,6 +104,8 @@ public:
 
     // 供 terminal.cpp 等协作模块使用
     const AdminConfig& config() const { return cfg_; }
+    // 建设备流（终端/文件/服务/跳板）只需要这两项，代理层因此不依赖 AdminConfig
+    ProxyDeps proxyDeps() const { return ProxyDeps{cfg_.proxy_secret, cfg_.shell_relay_port}; }
     hv::HttpServer&    httpServer() { return server_; }
     void auditPublic(const std::string& role, const std::string& action, const std::string& detail) {
         audit(role, action, detail);

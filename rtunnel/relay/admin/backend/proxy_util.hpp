@@ -1,8 +1,24 @@
 #pragma once
-#include "admin_server.hpp"
+// 设备代理共用的 RTNP 帧工具与建流入口。
+//
+// 这里刻意不依赖 AdminServer/AdminConfig：建流只需要「管理台内部代理密钥」和
+// 「本机 relay 的 shell 端口」两项，收成 ProxyDeps 后，调用方不必为了开一条流
+// 而把整个管理面配置传进来（也避免这个文件被管理面头文件反向绑架）。
 #include <atomic>
 #include <string>
 #include <cstdint>
+#include <utility>
+#include <vector>
+
+struct ProxyDeps {
+    std::string proxy_secret;      // 进程内代理密钥（auth_type=3），空表示不走代理认证
+    int         shell_relay_port = 0;
+
+    ProxyDeps() = default;
+    // C++11 下带默认成员初始化的类型不是聚合，显式给构造函数
+    ProxyDeps(std::string secret, int port)
+        : proxy_secret(std::move(secret)), shell_relay_port(port) {}
+};
 
 extern std::atomic<int> g_proxy_active;
 struct ProxyGuard { ProxyGuard(); ~ProxyGuard(); };
@@ -21,17 +37,17 @@ std::string urlDecode(const std::string& in);
 std::string lower(std::string s);
 std::string trim(const std::string& s);
 std::string dechunk(const std::string& in);
-int openStream(const AdminConfig& cfg, const std::string& devid, int port, std::string& err);
+int openStream(const ProxyDeps& deps, const std::string& devid, int port, std::string& err);
 // 让设备连它所在子网里的另一台主机（OPEN_LAN）。host 必须是私有 IPv4。
-int openStreamTo(const AdminConfig& cfg, const std::string& devid, const std::string& host,
+int openStreamTo(const ProxyDeps& deps, const std::string& devid, const std::string& host,
                  int port, std::string& err);
 // 把一个设备 TCP 连接伪装成普通 socket：返回本端 fd，直接交给 libssh2 等同步库用。
 // 内部线程做 RTNP DATA 帧与字节流的双向搬运；关闭返回的 fd 即可结束。
-int openStreamSocket(const AdminConfig& cfg, const std::string& devid, const std::string& host,
+int openStreamSocket(const ProxyDeps& deps, const std::string& devid, const std::string& host,
                      int port, std::string& err);
-int openTtyStream(const AdminConfig& cfg, const std::string& devid, const std::string& path,
+int openTtyStream(const ProxyDeps& deps, const std::string& devid, const std::string& path,
                   int baud, int data_bits, char parity, int stop_bits, uint16_t flags, std::string& err);
 // 打开设备文件管理流（OPEN_FS）。rw=false 时对方按只读处理。
-int openFsStream(const AdminConfig& cfg, const std::string& devid, bool rw, std::string& err);
+int openFsStream(const ProxyDeps& deps, const std::string& devid, bool rw, std::string& err);
 // 打开设备服务管理流（OPEN_SVC）
-int openSvcStream(const AdminConfig& cfg, const std::string& devid, std::string& err);
+int openSvcStream(const ProxyDeps& deps, const std::string& devid, std::string& err);

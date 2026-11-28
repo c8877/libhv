@@ -151,13 +151,13 @@ std::string dechunk(const std::string& in) {
 }
 
 // 打开一条到本机 relay 的 RTNP 会话并 OPEN(devid, port)
-int openStream(const AdminConfig& cfg, const std::string& devid, int port, std::string& err) {
-    return openStreamTo(cfg, devid, std::string(), port, err);
+int openStream(const ProxyDeps& deps, const std::string& devid, int port, std::string& err) {
+    return openStreamTo(deps, devid, std::string(), port, err);
 }
 
-int openStreamTo(const AdminConfig& cfg, const std::string& devid, const std::string& host,
+int openStreamTo(const ProxyDeps& deps, const std::string& devid, const std::string& host,
                  int port, std::string& err) {
-    int fd = tcpConnect("127.0.0.1", cfg.shell_relay_port, 5000);
+    int fd = tcpConnect("127.0.0.1", deps.shell_relay_port, 5000);
     if (fd < 0) { err = "relay connect failed"; return -1; }
 
     std::string hello;
@@ -172,8 +172,8 @@ int openStreamTo(const AdminConfig& cfg, const std::string& devid, const std::st
 
     // 管理台内部代理：auth_type=3 + 进程内密钥，relay 校验后按 console 身份放行
     std::string auth = rtnpStr("console");
-    auth.push_back(cfg.proxy_secret.empty() ? 0 : 3);
-    auth += rtnpStr(cfg.proxy_secret);
+    auth.push_back(deps.proxy_secret.empty() ? 0 : 3);
+    auth += rtnpStr(deps.proxy_secret);
     sendFrame(fd, 0x03, 0, auth);
     if (!recvFrame(fd, t, sid, p) || t != 0x04) { err = "auth failed"; close(fd); return -1; }
 
@@ -273,9 +273,9 @@ struct StreamBridge {
 
 }  // namespace
 
-int openStreamSocket(const AdminConfig& cfg, const std::string& devid, const std::string& host,
+int openStreamSocket(const ProxyDeps& deps, const std::string& devid, const std::string& host,
                      int port, std::string& err) {
-    int relay_fd = openStreamTo(cfg, devid, host, port, err);
+    int relay_fd = openStreamTo(deps, devid, host, port, err);
     if (relay_fd < 0) return -1;
     int sp[2];
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sp) != 0) {
@@ -363,9 +363,9 @@ int openStreamSocket(const AdminConfig& cfg, const std::string& devid, const std
     return sp[0];
 }
 
-int openTtyStream(const AdminConfig& cfg, const std::string& devid, const std::string& path,
+int openTtyStream(const ProxyDeps& deps, const std::string& devid, const std::string& path,
                   int baud, int data_bits, char parity, int stop_bits, uint16_t flags, std::string& err) {
-    int fd = tcpConnect("127.0.0.1", cfg.shell_relay_port, 5000);
+    int fd = tcpConnect("127.0.0.1", deps.shell_relay_port, 5000);
     if (fd < 0) { err = "relay connect failed"; return -1; }
     std::string hello;
     hello.push_back(2);
@@ -377,8 +377,8 @@ int openTtyStream(const AdminConfig& cfg, const std::string& devid, const std::s
     if (!recvFrame(fd, t, sid, p) || t != 0x02) { err = "no HELLO_ACK"; close(fd); return -1; }
     // 管理台内部代理：auth_type=3 + 进程内密钥，relay 校验后按 console 身份放行
     std::string auth = rtnpStr("console");
-    auth.push_back(cfg.proxy_secret.empty() ? 0 : 3);
-    auth += rtnpStr(cfg.proxy_secret);
+    auth.push_back(deps.proxy_secret.empty() ? 0 : 3);
+    auth += rtnpStr(deps.proxy_secret);
     sendFrame(fd, 0x03, 0, auth);
     if (!recvFrame(fd, t, sid, p) || t != 0x04) { err = "auth failed"; close(fd); return -1; }
 
@@ -398,9 +398,9 @@ int openTtyStream(const AdminConfig& cfg, const std::string& devid, const std::s
 }
 
 // 打开设备内建服务流（OPEN_FS / OPEN_SVC）。payload 由调用方按各自协议拼好。
-static int openBuiltinStream(const AdminConfig& cfg, const std::string& devid, uint16_t flags,
+static int openBuiltinStream(const ProxyDeps& deps, const std::string& devid, uint16_t flags,
                              const std::string& payload, const char* tag, std::string& err) {
-    int fd = tcpConnect("127.0.0.1", cfg.shell_relay_port, 5000);
+    int fd = tcpConnect("127.0.0.1", deps.shell_relay_port, 5000);
     if (fd < 0) { err = "relay connect failed"; return -1; }
     std::string hello;
     hello.push_back(2);
@@ -412,8 +412,8 @@ static int openBuiltinStream(const AdminConfig& cfg, const std::string& devid, u
     if (!recvFrame(fd, t, sid, p) || t != 0x02) { err = "no HELLO_ACK"; close(fd); return -1; }
     // 管理台内部代理：auth_type=3 + 进程内密钥，relay 校验后按 console 身份放行
     std::string auth = rtnpStr("console");
-    auth.push_back(cfg.proxy_secret.empty() ? 0 : 3);
-    auth += rtnpStr(cfg.proxy_secret);
+    auth.push_back(deps.proxy_secret.empty() ? 0 : 3);
+    auth += rtnpStr(deps.proxy_secret);
     sendFrame(fd, 0x03, 0, auth);
     if (!recvFrame(fd, t, sid, p) || t != 0x04) { err = "auth failed"; close(fd); return -1; }
 
@@ -431,15 +431,15 @@ static int openBuiltinStream(const AdminConfig& cfg, const std::string& devid, u
     return fd;
 }
 
-int openFsStream(const AdminConfig& cfg, const std::string& devid, bool rw, std::string& err) {
+int openFsStream(const ProxyDeps& deps, const std::string& devid, bool rw, std::string& err) {
     std::string op;
     op.push_back((char)(rw ? 1 : 0));
     op.push_back((char)1);   // trusted：relay 已完成用户认证
-    return openBuiltinStream(cfg, devid, rtnp::OPEN_FS, op, "admin-fs", err);
+    return openBuiltinStream(deps, devid, rtnp::OPEN_FS, op, "admin-fs", err);
 }
 
-int openSvcStream(const AdminConfig& cfg, const std::string& devid, std::string& err) {
+int openSvcStream(const ProxyDeps& deps, const std::string& devid, std::string& err) {
     std::string op;
     op.push_back((char)1);   // trusted：relay 已完成用户认证
-    return openBuiltinStream(cfg, devid, rtnp::OPEN_SVC, op, "admin-svc", err);
+    return openBuiltinStream(deps, devid, rtnp::OPEN_SVC, op, "admin-svc", err);
 }

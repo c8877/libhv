@@ -188,9 +188,10 @@ struct DeployConn {
     bool        ready = false;
     DeployHostCtx h;
     // 经某台在线设备跳板：连接先走到设备的 TCP 流，再交给 libssh2。
-    // 空串表示直连；cfg 由作业入口填，只在 ensure 里用。
+    // 空串表示直连；deps 由作业入口填，只在 ensure 里用。
     std::string via_devid;
-    const AdminConfig* cfg = nullptr;
+    ProxyDeps   deps;
+    bool        has_deps = false;
 
     bool ensure(const std::string& err_prefix, std::string& err) {
         if (ready) return true;
@@ -202,9 +203,9 @@ struct DeployConn {
         t.secret = h.secret;
         t.known_hosts = h.known_hosts;
         bool ok = false;
-        if (!via_devid.empty() && cfg) {
+        if (!via_devid.empty() && has_deps) {
             std::string perr;
-            int fd = openStreamSocket(*cfg, via_devid, h.host, h.port, perr);
+            int fd = openStreamSocket(deps, via_devid, h.host, h.port, perr);
             if (fd < 0) {
                 err = err_prefix + "经设备 " + via_devid + " 连 " + h.host + ":" +
                       std::to_string(h.port) + " 失败：" + perr;
@@ -576,7 +577,8 @@ void AdminServer::handleDeployProbe(const HttpContextPtr& ctx) {
         "else echo INSTALLED=none; fi";
     DeployConn pc;
     pc.h = h;
-    pc.cfg = &cfg_;
+    pc.deps = proxyDeps();
+    pc.has_deps = true;
     {
         auto bj = json::parse(ctx->body(), nullptr, false);
         if (bj.is_object()) pc.via_devid = bj.value("via_devid", std::string());
@@ -943,7 +945,8 @@ void AdminServer::deployRunJob(long long job_id) {
     dFillHost(cfg_.db_path, hj, h);
     DeployConn conn;
     conn.h = h;
-    conn.cfg = &cfg_;
+    conn.deps = proxyDeps();
+    conn.has_deps = true;
     conn.via_devid = options.value("via_devid", std::string());
 
     std::string actor = job.value("actor", std::string("system"));

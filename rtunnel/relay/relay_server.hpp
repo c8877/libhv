@@ -20,6 +20,30 @@ struct SysinfoEntry {
     uint64_t    ts = 0;
 };
 
+// 设备状态快照（纯数据，不含 JSON）：数据面唯一的「读设备状态」出口。
+// 管理面通过 deviceStates()/deviceState() 取走副本，不再自己遍历连接表与 caps 表，
+// 新增一个能力位只改这里 + 控制面的一处序列化。
+struct DeviceState {
+    std::string devid;
+    std::string version;
+    std::string arch;
+    std::string local_web;
+    std::string nmap_version;
+    std::string remote_addr;
+    std::vector<int> ports;
+    int         caps_shell = -1;   // -1 未知 0 不支持 1 支持
+    int         caps_ota = -1;
+    int         caps_net = -1;
+    int         caps_proc = -1;
+    int         caps_nmap = -1;
+    uint64_t    boot_ms = 0;
+    uint64_t    connected_at_ms = 0;
+    uint64_t    last_seen_ms = 0;
+    uint64_t    bytes_in = 0;
+    uint64_t    bytes_out = 0;
+    int         streams = 0;
+};
+
 struct FilePush {
     FILE*       fp = nullptr;
     uint64_t    size = 0;
@@ -196,6 +220,10 @@ public:
                      std::map<std::string, long long> device_tenants);
     // 认证策略全量替换（relay 线程）；JSON 由 admin 的 clientAuthPolicies 生成
     void setAuthPolicies(const std::string& json);
+    // 设备状态快照（relay 线程；管理面通过 callRelay 取副本）。
+    // 这是管理面读取设备状态的唯一入口，避免它自己遍历连接表与 caps 表。
+    std::vector<DeviceState> deviceStates();
+    bool         deviceState(const char* devid, DeviceState& out);
     // 用量快照（relay 线程），JSON 数组
     std::string tokenUsageSnapshot();
     // 取走待落库的用量事件（relay 线程），JSON 数组；含 token 字节增量与设备在线时长
@@ -351,6 +379,7 @@ private:
     void         sweepIdleAgents();       // 回收长时间没有帧的 agent 控制连接
     void         dropPendingFor(RelayConn* a);
     RelayConn*   findAgent(const char* devid);
+    DeviceState  snapshotOf(RelayConn* c);
     RelayStream* findStreamByA(RelayConn* a, uint32_t sid, RelayStream** prev);
     RelayStream* findStreamByC(RelayConn* c, uint32_t sid, RelayStream** prev);
     void         streamRemove(RelayStream* s);

@@ -125,7 +125,7 @@ void AdminServer::handleDeviceWsOpen(const WebSocketChannelPtr& channel, const H
 
     audit(role, "proxy.open", devid + ":" + port_s);
     std::string err;
-    int fd = openStream(cfg_, devid, port, err);
+    int fd = openStream(proxyDeps(), devid, port, err);
     if (fd < 0) {
         logf_("[admin] device ws open %s:%d failed: %s", devid.c_str(), port, err.c_str());
         channel->close();

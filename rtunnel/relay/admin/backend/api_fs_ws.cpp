@@ -88,7 +88,7 @@ static void runRepoPush(const AdminConfig& cfg, const std::string& devid, const 
         return;
     }
     std::string err;
-    int fd = openFsStream(cfg, devid, true, err);
+    int fd = openFsStream(ProxyDeps(cfg.proxy_secret, cfg.shell_relay_port), devid, true, err);
     if (fd < 0) {
         fclose(fp);
         reply(false, err, false, 0);
@@ -260,8 +260,8 @@ bool AdminServer::handleAgentWsOpen(const WebSocketChannelPtr& channel, const Ht
     // tl_actor 会被同线程上其它请求覆盖，消息路径不能再读它。
     bool can_deploy = !svc_stream && hasPerm("repo.read") && want_rw;
     std::string err;
-    int fd = (flags & rtnp::OPEN_SVC) ? openSvcStream(cfg_, devid, err)
-                                      : openFsStream(cfg_, devid, want_rw, err);
+    int fd = (flags & rtnp::OPEN_SVC) ? openSvcStream(proxyDeps(), devid, err)
+                                      : openFsStream(proxyDeps(), devid, want_rw, err);
     if (fd < 0) {
         nlohmann::json e;
         e["op"] = "error";

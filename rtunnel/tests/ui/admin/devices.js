@@ -90,6 +90,31 @@ const h = require('../lib/harness')
   h.check('详情显示设备指纹', detailText.includes('设备指纹') &&
     (await p.locator('.fp').count()) >= 1, detailText.slice(0, 200))
 
+  // 快照一致性：列表与详情必须来自同一份设备状态（此前两处各拼一遍，容易漏字段）
+  const snap = await p.evaluate(async () => {
+    const lst = await (await fetch('/api/v1/agents')).json()
+    const ids = (lst || []).filter((x) => x.online).map((x) => x.devid).slice(0, 2)
+    const out = []
+    for (const id of ids) {
+      const d = await (await fetch('/api/v1/agents/' + encodeURIComponent(id))).json()
+      out.push({ list: lst.find((x) => x.devid === id), detail: d })
+    }
+    return out
+  })
+  const FIELDS = ['devid', 'online', 'version', 'ip', 'caps_shell', 'caps_ota', 'caps_arch',
+    'caps_ports', 'caps_local_web', 'caps_net', 'caps_proc', 'caps_nmap',
+    'caps_nmap_version', 'boot_ms', 'bytes_in', 'bytes_out']
+  const mismatched = []
+  for (const one of snap) {
+    for (const f of FIELDS) {
+      if (JSON.stringify(one.list[f]) !== JSON.stringify(one.detail[f])) {
+        mismatched.push(f + '@' + one.list.devid)
+      }
+    }
+  }
+  h.check('列表与详情字段一致', snap.length > 0 && mismatched.length === 0,
+    { rows: snap.length, mismatched })
+
   h.check('无 JS 错误', errs.length === 0, errs.slice(0, 3))
   await h.shot(p, 'devices-list')
   await b.close()

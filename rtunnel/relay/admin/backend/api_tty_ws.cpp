@@ -98,7 +98,8 @@ bool AdminServer::handleTtyWsOpen(const WebSocketChannelPtr& channel, const Http
     }
     if (takeover) flags |= rtnp::OPEN_TTY_TAKEOVER;
     std::string err;
-    int fd = openTtyStream(cfg_, devid, path, baud, db, parity.empty() ? 'N' : parity[0], stop, flags, err);
+    int fd = openTtyStream(proxyDeps(), devid, path, baud, db, parity.empty() ? 'N' : parity[0], stop,
+                          flags, err);
     if (fd < 0) {
         channel->send("{\"op\":\"error\",\"msg\":\"" + err + "\"}");
         channel->close();

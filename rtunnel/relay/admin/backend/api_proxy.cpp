@@ -58,11 +58,11 @@ void closeJobFd(const std::shared_ptr<ProxyJob>& job, int fd) {
 
 void runDeviceProxy(std::shared_ptr<ProxyJob> job, const HttpContextPtr& ctx,
                     std::string req, const std::string& prefix, const std::string& devid,
-                    const std::string& /*port_s*/, int port, const AdminConfig& cfg,
+                    const std::string& /*port_s*/, int port, const ProxyDeps& deps,
                     bool head_request) {
     ProxyGuard guard;
     std::string err;
-    int fd = openStream(cfg, devid, port, err);
+    int fd = openStream(deps, devid, port, err);
     if (fd < 0) {
         if (!job->stop.load()) {
             ctx->response->status_code = HTTP_STATUS_BAD_GATEWAY;
@@ -328,10 +328,11 @@ int AdminServer::handleDeviceProxy(const HttpContextPtr& ctx) {
         std::lock_guard<std::mutex> lk(g_proxy_mu);
         g_proxy_jobs.insert(job);
     }
-    AdminConfig cfg = cfg_;
+    // 代理线程只需要两项配置，别把整个 AdminConfig 复制进去
+    ProxyDeps deps = proxyDeps();
     std::thread([job, ctx, req = std::move(req), prefix = std::move(prefix), devid = std::move(devid),
-                 port_s = std::move(port_s), port, cfg = std::move(cfg), head_request]() mutable {
-        runDeviceProxy(std::move(job), ctx, std::move(req), prefix, devid, port_s, port, cfg, head_request);
+                 port_s = std::move(port_s), port, deps, head_request]() mutable {
+        runDeviceProxy(std::move(job), ctx, std::move(req), prefix, devid, port_s, port, deps, head_request);
     }).detach();
     // 返回 HTTP_STATUS_NEXT：响应由数据面线程写，管理面 worker 立即释放
     return (int)HTTP_STATUS_NEXT;

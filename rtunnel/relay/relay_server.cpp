@@ -698,6 +698,50 @@ RelayConn* RelayServer::findAgent(const char* devid) {
     return NULL;
 }
 
+// 一台设备的完整状态。caps 的缺省语义与 agentBootMs 一致：表里没有就是「未知」。
+DeviceState RelayServer::snapshotOf(RelayConn* c) {
+    DeviceState d;
+    if (c == NULL) return d;
+    d.devid = c->devid;
+    d.remote_addr = c->remote_addr;
+    d.connected_at_ms = c->connected_at_ms;
+    d.last_seen_ms = c->last_seen_ms;
+    d.bytes_in = c->bytes_in;
+    d.bytes_out = c->bytes_out;
+    for (RelayStream* s = c->streams; s; s = s->next_c) ++d.streams;
+
+    d.version = agentVersion(c->devid);
+    d.arch = agentArch(c->devid);
+    d.local_web = agentLocalWeb(c->devid);
+    d.nmap_version = agentNmapVersion(c->devid);
+    d.ports = agentPorts(c->devid);
+    d.boot_ms = agentBootMs(c->devid);
+
+    auto sh = caps_shell.find(c->devid);
+    d.caps_shell = (sh == caps_shell.end()) ? 1 : sh->second;  // 旧 agent 默认允许 shell
+    d.caps_ota = agentOtaCap(c->devid);
+    d.caps_net = agentNetCap(c->devid);
+    d.caps_proc = agentProcCap(c->devid);
+    d.caps_nmap = agentNmapCap(c->devid);
+    return d;
+}
+
+std::vector<DeviceState> RelayServer::deviceStates() {
+    std::vector<DeviceState> out;
+    for (RelayConn* c = agents; c; c = c->reg_next) {
+        if (c->role != rtnp::ROLE_AGENT || !c->authed) continue;
+        out.push_back(snapshotOf(c));
+    }
+    return out;
+}
+
+bool RelayServer::deviceState(const char* devid, DeviceState& out) {
+    RelayConn* c = findAgent(devid);
+    if (c == NULL || c->role != rtnp::ROLE_AGENT || !c->authed) return false;
+    out = snapshotOf(c);
+    return true;
+}
+
 RelayStream* RelayServer::findStreamByA(RelayConn* a, uint32_t sid, RelayStream** prev) {
     RelayStream* p = NULL;
     for (RelayStream* s = a->streams; s; p = s, s = s->next_a) {

@@ -32,6 +32,34 @@ static std::string peerIp(const std::string& addr) {
     return addr.substr(0, p);
 }
 
+// 设备快照 → JSON。列表与详情共用；新增能力位只改这一个函数，
+// 不再出现「详情里有、列表里没有」。
+static json deviceStateJson(const DeviceState& d) {
+    json j;
+    j["devid"] = d.devid;
+    j["online"] = true;   // 快照只包含已注册且已认证的设备
+    j["ip"] = peerIp(d.remote_addr);
+    j["remote_addr"] = d.remote_addr;
+    j["connected_at_ms"] = d.connected_at_ms;
+    j["last_seen_ms"] = d.last_seen_ms;
+    j["bytes_in"] = d.bytes_in;
+    j["bytes_out"] = d.bytes_out;
+    j["streams"] = d.streams;
+    j["version"] = d.version;
+    j["boot_ms"] = d.boot_ms;
+    j["caps_shell"] = d.caps_shell;
+    j["caps_ota"] = d.caps_ota;
+    j["caps_arch"] = d.arch;
+    j["caps_ports"] = d.ports;
+    j["caps_local_web"] = d.local_web;
+    j["caps_net"] = d.caps_net;
+    j["caps_proc"] = d.caps_proc;
+    j["caps_nmap"] = d.caps_nmap;
+    j["caps_nmap_version"] = d.nmap_version;
+    return j;
+}
+
+// 客户端连接（rtk- 接入账号）的通用字段；设备用上面的快照
 static void fillConnCommon(RelayConn* c, json& j) {
     j["remote_addr"] = c->remote_addr;
     j["ip"] = peerIp(c->remote_addr);
@@ -60,35 +88,10 @@ void AdminServer::handleAgents(const HttpContextPtr& ctx) {
     std::vector<std::tuple<std::string, std::string>> seen;
     std::string body = callRelay([this, all, mine, &seen]() {
         json arr = json::array();
-        for (RelayConn* c = relay_->conns; c; c = c->next_all) {
-            if (c->role != rtnp::ROLE_AGENT || !c->authed) continue;
-            if (!all && std::find(mine.begin(), mine.end(), std::string(c->devid)) == mine.end()) continue;
-            json j;
-            j["devid"] = c->devid;
-            j["online"] = true; // 注册表在册即在线
-            {
-                int sh = 1;
-                auto it = relay_->caps_shell.find(c->devid);
-                if (it != relay_->caps_shell.end()) sh = it->second;
-                j["caps_shell"] = sh;
-            }
-            {
-                auto it = relay_->caps_ota.find(c->devid);
-                j["caps_ota"] = it == relay_->caps_ota.end() ? -1 : it->second;
-                j["caps_arch"] = relay_->agentArch(c->devid);
-                j["caps_ports"] = relay_->agentPorts(c->devid);
-                j["caps_local_web"] = relay_->agentLocalWeb(c->devid);
-                j["caps_net"] = relay_->agentNetCap(c->devid);
-                j["caps_proc"] = relay_->agentProcCap(c->devid);
-                j["caps_nmap"] = relay_->agentNmapCap(c->devid);
-                j["caps_nmap_version"] = relay_->agentNmapVersion(c->devid);
-                auto vt = relay_->agent_versions.find(c->devid);
-                j["version"] = vt == relay_->agent_versions.end() ? "" : vt->second;
-            }
-            j["boot_ms"] = relay_->agentBootMs(c->devid);
-            fillConnCommon(c, j);
-            seen.emplace_back(c->devid, j.value("version", std::string()));
-            arr.push_back(j);
+        for (const auto& d : relay_->deviceStates()) {
+            if (!all && std::find(mine.begin(), mine.end(), d.devid) == mine.end()) continue;
+            seen.emplace_back(d.devid, d.version);
+            arr.push_back(deviceStateJson(d));
         }
         return arr.dump();
     });
@@ -196,20 +199,15 @@ void AdminServer::handleAgentDetail(const HttpContextPtr& ctx) {
     }
     int found = 0;
     std::string body = callRelay([this, &devid, &found]() {
+        DeviceState d;
+        if (!relay_->deviceState(devid.c_str(), d)) return std::string("{}");
         RelayConn* c = relay_->findAgent(devid.c_str());
         if (c == NULL) return std::string("{}");
         found = 1;
-        json j;
         // 详情页（含 5s 轮询）打开期间让 agent 预热进程与服务缓存
         relay_->warmDevice(c->devid);
-        j["devid"] = c->devid;
-        j["online"] = true;
-        fillConnCommon(c, j);
-        j["boot_ms"] = relay_->agentBootMs(c->devid);
-        j["caps_ports"] = relay_->agentPorts(c->devid);
-        j["caps_local_web"] = relay_->agentLocalWeb(c->devid);
-        j["caps_net"] = relay_->agentNetCap(c->devid);
-        j["caps_proc"] = relay_->agentProcCap(c->devid);
+        json j = deviceStateJson(d);
+        // 详情要的是每个流的明细，数量已经由快照给出
         j["streams"] = json::array();
         for (RelayStream* s = c->streams; s; s = s->next_c) {
             json st;
