@@ -516,6 +516,9 @@ StreamMeta { a_conn_id, a_sid, c_conn_id, c_sid, state, opened_at }
     已登记 dtk 的设备必须带同一个 dtk，指纹不一致直接拒绝并记录 `fp_mismatch_*`。
   - 没有登记的旧设备（无 dtk）保持原行为，只记录观察到的指纹，不强制；SSH 部署默认走这条。
   - 指纹哈希在两端各自计算，网络只传分量；规范化规则见 `common/device_fp.cpp`。
+  - 边界：指纹是设备**自报**的分量，能拦住换机、克隆镜像和手工改 devid，但不是 TPM 级证明；
+    dtk 仍是 bearer secret，AUTH 在明文 TCP 上可被嗅探。生产环境应开数据面 TLS，
+    并把 dtk 当成和 rtk 同级的凭据管理。
 - **开发者身份**：A 只能用管理台签发的 `rtk-` 接入令牌，身份由令牌决定（`identity` 字段
   不参与认证）；mTLS 开启时再叠加证书 SAN 校验。`atk-` 只用于管理台 HTTP 接口。
 - **设备授权**：按权限组（资源键 + 设备范围 + 端口范围）判断，未分组等于无权限；
