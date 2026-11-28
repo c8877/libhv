@@ -7,8 +7,13 @@
             <el-icon><ArrowLeft /></el-icon>返回
           </el-button>
           <h2>{{ devid }}</h2>
-          <el-tag type="success" size="small">在线</el-tag>
+          <el-tag :type="isOnline ? 'success' : 'info'" size="small" effect="plain">
+            {{ isOnline ? '在线' : '离线' }}
+          </el-tag>
           <el-tag v-if="agentVersion" class="ver-tag" size="small" effect="plain">v{{ agentVersion }}</el-tag>
+          <el-tag v-else-if="detail && detail.version" class="ver-tag" size="small" effect="plain">
+            v{{ detail.version }}
+          </el-tag>
           <span class="spacer" />
           <template v-if="!isPhone">
             <el-switch v-model="auto" active-text="自动刷新" @change="onAutoChange" />
@@ -66,6 +71,9 @@
           <span class="dh-ts">采集 {{ time(sysTs) }}</span>
         </div>
       </div>
+
+      <el-alert v-if="!isLocal && !isOnline" class="offline-tip" type="info" :closable="false" show-icon
+                title="设备当前离线，这里展示最后一次上报的信息；重新上线后会自动恢复。" />
 
       <el-tabs class="dev-tabs" :model-value="mainTab" @tab-change="switchMainTab">
         <el-tab-pane v-for="t in mainTabs" :key="t.name" :label="t.label" :name="t.name" />
@@ -1381,6 +1389,8 @@ const canMetricEdit = computed(() => !isLocal.value && can('device.metrics.write
 const canTtyEdit = computed(() => !isLocal.value && can('device.tty.write'))
 
 const detail = ref(null)
+// 本地页直连 agent，能打开就是在跑；管理台按详情接口的 online 判断
+const isOnline = computed(() => (isLocal.value ? true : !detail.value || detail.value.online !== false))
 const sys = ref(null)
 const sysTs = ref(0)
 const sysCached = ref(false)
@@ -2452,7 +2462,7 @@ async function loadSysinfo(silent) {
     sysTs.value = r.ts || 0
     sysErr.value = ''
   } catch (e) {
-    if (!silent) sysErr.value = '系统信息获取失败：' + e.message
+    if (!silent) sysErr.value = isOnline.value ? ('系统信息获取失败：' + e.message) : '设备离线，暂无可采集的数据'
   }
 }
 
@@ -3684,6 +3694,7 @@ onBeforeUnmount(() => {
 .feat-panel { padding-top: 12px; }
 
 /* ---- 设备摘要 + 主 tab + 概览 ---- */
+.offline-tip { margin: 0 0 12px; }
 .dev-sticky {
   position: sticky;
   top: calc(-1 * var(--page-pad, 24px));

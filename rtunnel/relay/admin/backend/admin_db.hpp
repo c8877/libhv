@@ -189,6 +189,8 @@ public:
     bool resDeviceUpdate(const std::string& devid, const std::string& name, int enabled, std::string& err);
     // 设备列表用：全部已知设备的名字/版本/在线/停用，一次查完
     bool resDevicesMeta(std::string& json_out);
+    // 单台设备的元信息（离线设备详情页用）
+    bool resDeviceGet(const std::string& devid, std::string& json_out);
     // 只改显示名，不动 enabled/source（设备页重命名）
     bool resDeviceRename(const std::string& devid, const std::string& name, std::string& err);
     bool resDeviceSync(const std::string& devid, const std::string& name, const std::string& version,

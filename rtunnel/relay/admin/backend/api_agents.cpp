@@ -225,8 +225,29 @@ void AdminServer::handleAgentDetail(const HttpContextPtr& ctx) {
         return j.dump();
     });
     if (!found) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"device not online\"}");
+        // 离线设备仍返回元信息（命名/版本/最后活跃），详情页据此展示「离线」与历史
+        std::string meta;
+        if (!db_.resDeviceGet(devid, meta)) {
+            ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
+            ctx->send("{\"error\":\"device not found\"}");
+            return;
+        }
+        json j = json::parse(meta, nullptr, false);
+        if (j.is_discarded() || !j.is_object()) {
+            ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
+            ctx->send("{\"error\":\"device not found\"}");
+            return;
+        }
+        j["online"] = false;
+        j["ip"] = "";
+        j["remote_addr"] = "";
+        j["connected_at_ms"] = 0;
+        j["boot_ms"] = 0;
+        j["streams"] = json::array();
+        j["bytes_in"] = 0;
+        j["bytes_out"] = 0;
+        j["caps_shell"] = -1;
+        ctx->send(j.dump());
         return;
     }
     ctx->send(body);

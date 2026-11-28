@@ -2001,6 +2001,29 @@ bool AdminDb::resDevicesMeta(std::string& json_out) {
     return true;
 }
 
+bool AdminDb::resDeviceGet(const std::string& devid, std::string& json_out) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_,
+            "SELECT devid,name,version,online,last_seen_ms,enabled FROM res_devices WHERE devid=?",
+            -1, &st, nullptr) != SQLITE_OK)
+        return false;
+    sqlite3_bind_text(st, 1, devid.c_str(), -1, SQLITE_TRANSIENT);
+    bool ok = sqlite3_step(st) == SQLITE_ROW;
+    if (ok) {
+        json j;
+        j["devid"] = dbColText(st, 0);
+        j["name"] = dbColText(st, 1);
+        j["version"] = dbColText(st, 2);
+        j["online"] = sqlite3_column_int(st, 3) != 0;
+        j["last_seen_ms"] = (long long)sqlite3_column_int64(st, 4);
+        j["enabled"] = sqlite3_column_int(st, 5) != 0;
+        json_out = j.dump();
+    }
+    sqlite3_finalize(st);
+    return ok;
+}
+
 // 只改显示名：设备页重命名不应该把 enabled 重置成 true，也不该把 source 改成 manual
 bool AdminDb::resDeviceRename(const std::string& devid, const std::string& name, std::string& err) {
     if (devid.empty()) {
