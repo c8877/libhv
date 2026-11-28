@@ -317,7 +317,7 @@ void AdminServer::handleRelayListSet(const HttpContextPtr& ctx) {
     std::string er = callRelay([this, spec, leave]() {
         std::string e;
         if (!relay_->setRelayList(spec, leave, e)) return std::string("ERR:") + e;
-        return std::to_string((unsigned long long)relay_->relay_list_rev);
+        return std::to_string((unsigned long long)relay_->relayListRev());
     });
     if (er.rfind("ERR:", 0) == 0) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
@@ -430,10 +430,10 @@ void AdminServer::createRelaySyncTask(const HttpContextPtr& ctx, const json& req
         if (!relay_->setRelayList(spec, leave, e)) {
             return std::string("ERR:") + e;
         }
-        if (relay_->relay_list_json.empty()) return std::string("ERR:empty");
+        if (relay_->relayListJson().empty()) return std::string("ERR:empty");
         json j;
-        j["payload"] = relay_->relay_list_json;
-        j["rev"] = relay_->relay_list_rev;
+        j["payload"] = relay_->relayListJson();
+        j["rev"] = relay_->relayListRev();
         return j.dump();
     });
     if (snap.rfind("ERR:", 0) == 0) {
@@ -686,4 +686,61 @@ void AdminServer::handleRelaySyncAction(const HttpContextPtr& ctx, const std::st
     }
     audit(currentActor().username, "relay.sync." + action, batch);
     ctx->send("{\"ok\":true}");
+}
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerRelayRoutes() {
+    // 运维 → 中继列表：地址字典 + 有序下发列表 + 同步任务
+    on("relay.read", "GET", "/api/v1/relay-dict", &AdminServer::handleRelayDictList);
+    on("relay.write", "POST", "/api/v1/relay-dict", &AdminServer::handleRelayDictAdd);
+    on("relay.write", "POST", "/api/v1/relay-dict/batch", &AdminServer::handleRelayDictBatchAdd);
+    on("relay.write", "PUT", "/api/v1/relay-dict/:id", &AdminServer::handleRelayDictUpdate);
+    on("relay.write", "DELETE", "/api/v1/relay-dict/:id", &AdminServer::handleRelayDictDelete);
+    on("relay.read", "GET", "/api/v1/relay-list", &AdminServer::handleRelayListGet);
+    service_.Handle("PUT", "/api/v1/relay-list", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "relay.write", role);
+        if (rc) return rc;
+        handleRelayListSet(ctx);
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/relay-list/push", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "relay.write", role);
+        if (rc) return rc;
+        handleRelayListPush(ctx);
+        return (int)ctx->response->status_code;
+    });
+    on("relay.read", "GET", "/api/v1/relay-sync/tasks", &AdminServer::handleRelaySyncList);
+    on("relay.write", "POST", "/api/v1/relay-sync/tasks", &AdminServer::handleRelaySyncCreate);
+    on("relay.read", "GET", "/api/v1/relay-sync/tasks/:batch", &AdminServer::handleRelaySyncGet);
+    service_.Handle("POST", "/api/v1/relay-sync/tasks/:batch/pause", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "relay.write", role);
+        if (rc) return rc;
+        handleRelaySyncAction(ctx, "pause");
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/relay-sync/tasks/:batch/resume", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "relay.write", role);
+        if (rc) return rc;
+        handleRelaySyncAction(ctx, "resume");
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/relay-sync/tasks/:batch/cancel", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "relay.write", role);
+        if (rc) return rc;
+        handleRelaySyncAction(ctx, "cancel");
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/relay-sync/tasks/:batch/retry", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "relay.write", role);
+        if (rc) return rc;
+        handleRelaySyncAction(ctx, "retry");
+        return (int)ctx->response->status_code;
+    });
 }

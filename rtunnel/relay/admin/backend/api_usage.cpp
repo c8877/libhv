@@ -48,3 +48,9 @@ void AdminServer::handleUsage(const HttpContextPtr& ctx) {
     }
     ctx->send(out);
 }
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerUsageRoutes() {
+    on("usage.read", "GET", "/api/v1/usage", &AdminServer::handleUsage);
+}

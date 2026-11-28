@@ -139,3 +139,27 @@ void AdminServer::handleBillingStatementCsv(const HttpContextPtr& ctx) {
                              "attachment; filename=\"statement-" + std::to_string(id) + ".csv\"");
     ctx->send(out);
 }
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerBillingRoutes() {
+    on("billing.read", "GET", "/api/v1/billing/prices", &AdminServer::handleBillingPrices);
+    on("billing.read", "GET", "/api/v1/billing/summary", &AdminServer::handleBillingSummary);
+    service_.Handle("PUT", "/api/v1/billing/prices/:metric", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "billing.write", role); if (rc) return rc;
+        handleBillingPriceSet(ctx, role); return 200;
+    });
+    on("billing.read", "GET", "/api/v1/billing/statements", &AdminServer::handleBillingStatements);
+    // 具体路径先于 :id 注册，避免被通配吃掉
+    on("billing.read", "GET", "/api/v1/billing/statements/:id/csv",
+           &AdminServer::handleBillingStatementCsv);
+    service_.Handle("POST", "/api/v1/billing/statements", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "billing.write", role); if (rc) return rc;
+        handleBillingStatementGenerate(ctx, role); return 200;
+    });
+    on("billing.read", "GET", "/api/v1/billing/statements/:id", &AdminServer::handleBillingStatementGet);
+    service_.Handle("PUT", "/api/v1/billing/statements/:id", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "billing.write", role); if (rc) return rc;
+        handleBillingStatementStatus(ctx, role); return 200;
+    });
+}

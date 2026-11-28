@@ -338,3 +338,37 @@ void AdminServer::handleLogoutAll(const HttpContextPtr& ctx) {
     ctx->response->headers["Set-Cookie"] = "rt_sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict";
     ctx->send("{\"ok\":true}");
 }
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerSettingsRoutes() {
+    on("settings.read", "GET", "/api/v1/settings", &AdminServer::handleSettingsGet);
+    on("auth", "GET", "/api/v1/me/profile", &AdminServer::handleProfileGet);
+    service_.Handle("PUT", "/api/v1/settings", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "settings.write", role);
+        if (rc) return rc;
+        handleSettingsSet(ctx);
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("PUT", "/api/v1/me/profile", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "auth", role);
+        if (rc) return rc;
+        handleProfileSet(ctx);
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/me/logout-all", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "auth", role);
+        if (rc) return rc;
+        handleLogoutAll(ctx);
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("GET", "/api/v1/me", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "auth", role);
+        if (rc) return rc;
+        handleMe(ctx); return (int)ctx->response->status_code;
+    });
+}

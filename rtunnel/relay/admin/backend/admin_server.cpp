@@ -22,8 +22,6 @@ using nlohmann::json;
 
 // 在 relay 线程执行 fn 并同步等结果。relay 状态只在 relay 线程被访问。
 std::string AdminServer::callRelay(std::function<std::string()> fn) {
-    if (relay_->loop == NULL) return "{\"error\":\"relay not running\"}";
-
     // fn 可能按引用捕获调用方栈上的变量（含输出参数）。等待超时后调用方会返回，
     // 此时若 relay 线程再执行 fn 就是悬空引用；用 abandoned 标记让回调跳过它。
     // 回调与超时路径用同一把锁互斥：fn 已经开始执行时，超时方必须等它结束才能返回。
@@ -38,33 +36,27 @@ std::string AdminServer::callRelay(std::function<std::string()> fn) {
     task->fn = std::move(fn);
     std::future<std::string> fut = task->promise.get_future();
 
-    // holder 保证事件被执行前 task 一直存活（即使等待方超时返回）
-    auto* holder = new std::shared_ptr<Task>(task);
-    hevent_t ev;
-    memset(&ev, 0, sizeof(ev));
-    ev.event_type = (hevent_type_e)(HEVENT_TYPE_CUSTOM + 1);
-    ev.cb = [](hevent_t* e) {
-        auto* holder = (std::shared_ptr<Task>*)e->userdata;
-        Task* t = holder->get();
-        std::string result;
-        {
-            std::lock_guard<std::mutex> lk(t->mu);
-            if (t->abandoned) {
-                result = "{\"error\":\"relay timeout\"}";
-            } else {
-                try {
-                    result = t->fn();
-                } catch (...) {
-                    result = "{\"error\":\"internal\"}";
+    // task 由 shared_ptr 持有：即使等待方超时返回，投递出去的回调也能安全执行
+    if (!relay_->postToLoop([task]() {
+            Task* t = task.get();
+            std::string result;
+            {
+                std::lock_guard<std::mutex> lk(t->mu);
+                if (t->abandoned) {
+                    result = "{\"error\":\"relay timeout\"}";
+                } else {
+                    try {
+                        result = t->fn();
+                    } catch (...) {
+                        result = "{\"error\":\"internal\"}";
+                    }
+                    t->done = true;
                 }
-                t->done = true;
             }
-        }
-        t->promise.set_value(result);
-        delete holder;
-    };
-    ev.userdata = holder;
-    hloop_post_event(relay_->loop, &ev);
+            t->promise.set_value(result);
+        })) {
+        return "{\"error\":\"relay not running\"}";
+    }
 
     if (fut.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
         std::unique_lock<std::mutex> lk(task->mu);
@@ -811,7 +803,7 @@ int AdminServer::start(const AdminConfig& cfg) {
     }
 
     if (!cfg_.cert_dir.empty()) {
-        relay_->cert_dir = cfg_.cert_dir;
+        relay_->setCertDir(cfg_.cert_dir);
         mkdir(cfg_.cert_dir.c_str(), 0700);
         relay_->loadRevoked();
         audit_.init(cfg_.cert_dir + "/audit.log");
@@ -843,7 +835,7 @@ int AdminServer::start(const AdminConfig& cfg) {
         std::string metric_backlog;   // 写库失败时留着下一轮补写
         while (!stopping_.load()) {
             if (waitStop(500)) break;
-            if (relay_ != nullptr && relay_->loop != NULL) {
+            if (relay_ != nullptr) {
                 std::string ev = callRelay([this]() { return relay_->takeEvents(); });
                 if (ev.size() > 2 && ev[0] == '[') {
                     nlohmann::json arr = nlohmann::json::parse(ev, nullptr, false);

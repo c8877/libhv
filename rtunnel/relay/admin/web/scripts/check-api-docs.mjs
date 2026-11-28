@@ -1,16 +1,20 @@
-// 校验 src/shared/api-docs.js 与 relay/admin/backend/admin_routes.cpp 是否对表。
+// 校验 src/shared/api-docs.js 与 relay/admin/backend/*.cpp 是否对表。
 // 用法：cd relay/admin/web && npm run check:docs
 //
 // 只比较 method + path 是否存在，不校验角色（角色在 handler 里还可能二次判断）。
 // 忽略：静态资源、登录/初始化、API Token 自身管理（文档中以「不可用」说明）、/device/* 反代（文档合并为一条）。
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 import { DOCS } from '../src/shared/api-docs.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const routesFile = resolve(here, '../../backend/admin_routes.cpp')
-const src = readFileSync(routesFile, 'utf8')
+// 端点按模块注册（每个 api_*.cpp 末尾有自己的 registerXxxRoutes），所以全目录扫一遍
+const backendDir = resolve(here, '../../backend')
+const src = readdirSync(backendDir)
+  .filter((f) => f.endsWith('.cpp'))
+  .map((f) => readFileSync(resolve(backendDir, f), 'utf8'))
+  .join('\n')
 
 const ignore = (method, path) =>
   path === '/' ||
@@ -30,8 +34,8 @@ for (const m of src.matchAll(/service_\.Handle\("([A-Z]+)",\s*"([^"]+)"/g)) {
   const [, method, path] = m
   if (!ignore(method, path)) routes.set(key(method, path), { method, path })
 }
-// access("<resource>", "GET", "/api/v1/xxx", ...)
-for (const m of src.matchAll(/access\(\s*"[^"]*"\s*,\s*"([A-Z]+)"\s*,\s*"([^"]+)"/g)) {
+// access("<resource>", "GET", "/api/v1/xxx", ...) 与 on(...)（同一个辅助的新名字）
+for (const m of src.matchAll(/\b(?:access|on)\(\s*"[^"]*"\s*,\s*"([A-Z]+)"\s*,\s*"([^"]+)"/g)) {
   const [, method, path] = m
   if (!ignore(method, path)) routes.set(key(method, path), { method, path })
 }
@@ -63,7 +67,7 @@ const stale = [...documented.values()].filter((d) => !routes.has(key(d.method, d
 const deviceDoc = DOCS.some((d) => d.path.startsWith('/device/'))
 
 if (missing.length || stale.length || !deviceDoc) {
-  console.error('[api-docs] 与 admin_routes.cpp 不一致')
+  console.error('[api-docs] 与后端路由不一致')
   if (missing.length) {
     console.error('\n文档缺少以下接口：')
     for (const r of missing) console.error(`  ${r.method} ${r.path}`)

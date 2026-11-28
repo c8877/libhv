@@ -658,32 +658,33 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
         // 详情：只用 relay 的公开查询，不依赖 api_agents.cpp 里的 static 辅助
         std::string body = callRelay([this, &devid]() {
             json j;
-            RelayConn* c = relay_->findAgent(devid.c_str());
             j["devid"] = devid;
-            j["online"] = (c != nullptr);
-            if (c != nullptr) {
-                uint64_t now = hloop_now_ms(relay_->loop);
-                j["peer_proto"] = c->peer_proto;
-                j["connected_ms"] = now > c->connected_at_ms ? (long long)(now - c->connected_at_ms) : 0;
-                j["remote_addr"] = c->remote_addr;
-                int streams = 0;
-                for (RelayStream* s = c->streams; s; s = s->next_c) ++streams;
-                j["streams"] = streams;
+            DeviceState d;
+            bool online = relay_->deviceState(devid.c_str(), d);
+            j["online"] = online;
+            if (online) {
+                uint64_t now = relay_->nowMs();
+                j["peer_proto"] = d.peer_proto;
+                j["connected_ms"] = now > d.connected_at_ms ? (long long)(now - d.connected_at_ms) : 0;
+                j["remote_addr"] = d.remote_addr;
+                j["streams"] = d.streams;
+                j["bytes_in"] = (long long)d.bytes_in;
+                j["bytes_out"] = (long long)d.bytes_out;
             }
-            std::string ver = relay_->agentVersion(c ? c->devid : devid.c_str());
+            std::string ver = relay_->agentVersion(devid.c_str());
             if (!ver.empty()) j["version"] = ver;
-            std::string arch = relay_->agentArch(c ? c->devid : devid.c_str());
+            std::string arch = relay_->agentArch(devid.c_str());
             if (!arch.empty()) j["arch"] = arch;
             j["caps_ports"] = relay_->agentPorts(devid.c_str());
             j["caps_proc"] = relay_->agentProcCap(devid.c_str());
             j["caps_exec"] = relay_->agentExecCap(devid.c_str());
-            auto it = relay_->sysinfo_last.find(devid);
-            if (it != relay_->sysinfo_last.end()) {
-                json si = json::parse(it->second.json, nullptr, false);
+            bool full = false;
+            uint64_t ts = 0;
+            std::string si_json = relay_->sysinfoLastOf(devid.c_str(), &full, &ts);
+            if (!si_json.empty()) {
+                json si = json::parse(si_json, nullptr, false);
                 if (!si.is_discarded()) j["sysinfo"] = si;
-                j["sysinfo_age_ms"] = it->second.ts > 0
-                                          ? (long long)(hloop_now_ms(relay_->loop) - it->second.ts)
-                                          : 0;
+                j["sysinfo_age_ms"] = ts > 0 ? (long long)(relay_->nowMs() - ts) : 0;
             }
             return j.dump();
         });
@@ -803,23 +804,21 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
                 agents.push_back(x);
             }
             json clients = json::array();
-            for (RelayConn* c = relay_->conns; c; c = c->next_all) {
-                if (c->role != rtnp::ROLE_CLIENT || !c->authed || c->internal) continue;
-                json dv = json::array();
-                for (RelayStream* st = c->streams; st; st = st->next_c)
-                    if (st->a && st->a->devid[0]) dv.push_back(st->a->devid);
+            for (const auto& c : relay_->clientStates()) {
+                if (c.internal) continue;
                 json x;
-                x["user"] = c->user;
-                x["devids"] = dv;
-                x["bytes_in"] = (long long)c->bytes_in;
-                x["bytes_out"] = (long long)c->bytes_out;
+                x["user"] = c.user;
+                x["devids"] = c.devids;
+                x["bytes_in"] = (long long)c.bytes_in;
+                x["bytes_out"] = (long long)c.bytes_out;
                 clients.push_back(x);
             }
             j["agents"] = agents;
             j["clients"] = clients;
-            j["uptime_ms"] = (long long)(hloop_now_ms(relay_->loop) - relay_->started_at_ms);
-            j["mtls"] = (bool)relay_->require_mtls;
-            j["allow_all"] = (bool)relay_->allow_all;
+            RelayTotals tot = relay_->totals();
+            j["uptime_ms"] = (long long)tot.uptime_ms;
+            j["mtls"] = (bool)tot.mtls;
+            j["allow_all"] = (bool)tot.allow_all;
             return j.dump();
         });
         json r = json::parse(raw, nullptr, false);
@@ -875,18 +874,15 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
         }
         std::string raw = callRelay([this]() {
             json arr = json::array();
-            for (RelayConn* c = relay_->agents; c; c = c->reg_next) {
-                for (RelayStream* st = c->streams; st; st = st->next_c) {
-                    json x;
-                    x["devid"] = c->devid;
-                    x["user"] = st->a ? st->a->user : "";
-                    x["state"] = !st->opened ? "OPENING"
-                                 : (st->a_closed || st->c_closed) ? "HALF_CLOSED" : "OPEN";
-                    x["opened_at_ms"] = (long long)st->opened_at_ms;
-                    x["bytes_up"] = (long long)st->bytes_up;
-                    x["bytes_down"] = (long long)st->bytes_down;
-                    arr.push_back(x);
-                }
+            for (const auto& st : relay_->streamStates()) {
+                json x;
+                x["devid"] = st.c_devid;
+                x["user"] = st.a_user;
+                x["state"] = st.state;
+                x["opened_at_ms"] = (long long)st.opened_at_ms;
+                x["bytes_up"] = (long long)st.bytes_up;
+                x["bytes_down"] = (long long)st.bytes_down;
+                arr.push_back(x);
             }
             return arr.dump();
         });
@@ -911,17 +907,14 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
         bool scoped = !(a.super || a.all_devices);
         std::string raw = callRelay([this]() {
             json arr = json::array();
-            for (RelayConn* c = relay_->conns; c; c = c->next_all) {
-                if (c->role != rtnp::ROLE_CLIENT || !c->authed || c->internal) continue;
-                json dv = json::array();
-                for (RelayStream* st = c->streams; st; st = st->next_c)
-                    if (st->a && st->a->devid[0]) dv.push_back(st->a->devid);
+            for (const auto& c : relay_->clientStates()) {
+                if (c.internal) continue;
                 json x;
-                x["user"] = c->user;
-                x["remote_addr"] = c->remote_addr;
-                x["devids"] = dv;
-                x["bytes_in"] = (long long)c->bytes_in;
-                x["bytes_out"] = (long long)c->bytes_out;
+                x["user"] = c.user;
+                x["remote_addr"] = c.remote_addr;
+                x["devids"] = c.devids;
+                x["bytes_in"] = (long long)c.bytes_in;
+                x["bytes_out"] = (long long)c.bytes_out;
                 arr.push_back(x);
             }
             return arr.dump();
@@ -2048,4 +2041,72 @@ void AdminServer::handleAiSessionDelete(const HttpContextPtr& ctx) {
     }
     auditEx("ai.session.delete", "ai", subject, "ok", "删除会话 " + std::to_string(id));
     ctx->send("{\"ok\":true}");
+}
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerAiRoutes() {
+    // 自愈规则：fires 必须注册在 /:id 之前，否则 "fires" 会被当成 id
+    // AI 助手：配置按账号隔离，改的是自己的，所以只需要 ai.chat（不再有 ai.config）
+    on("ai.chat", "GET", "/api/v1/ai/config", &AdminServer::handleAiConfigGet);
+    service_.Handle("PUT", "/api/v1/ai/config", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "ai.chat", role);
+        if (rc) return rc;
+        handleAiConfigSet(ctx, role);
+        return 200;
+    });
+    service_.Handle("PUT", "/api/v1/ai/key", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "ai.chat", role);
+        if (rc) return rc;
+        handleAiKeySet(ctx, role);
+        return 200;
+    });
+    service_.Handle("DELETE", "/api/v1/ai/key", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "ai.chat", role);
+        if (rc) return rc;
+        handleAiKeyClear(ctx, role);
+        return 200;
+    });
+    service_.Handle("POST", "/api/v1/ai/chat", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "ai.chat", role);
+        if (rc) return rc;
+        handleAiChat(ctx, role);
+        return HTTP_STATUS_NEXT;
+    });
+    // 会话记录：按账号隔离、永久保留（列表/新建/读取/改名/删除）
+    on("ai.chat", "GET", "/api/v1/ai/sessions", &AdminServer::handleAiSessions);
+    on("ai.chat", "GET", "/api/v1/ai/sessions/:id", &AdminServer::handleAiSessionGet);
+    service_.Handle("POST", "/api/v1/ai/sessions", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "ai.chat", role);
+        if (rc) return rc;
+        handleAiSessionCreate(ctx);
+        return 200;
+    });
+    service_.Handle("PUT", "/api/v1/ai/sessions/:id", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "ai.chat", role);
+        if (rc) return rc;
+        handleAiSessionRename(ctx);
+        return 200;
+    });
+    service_.Handle("DELETE", "/api/v1/ai/sessions/:id", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "ai.chat", role);
+        if (rc) return rc;
+        handleAiSessionDelete(ctx);
+        return 200;
+    });
+    // 连通性测试：发一次最小请求，把上游错误原文带回来
+    service_.Handle("POST", "/api/v1/ai/test", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "ai.chat", role);
+        if (rc) return rc;
+        handleAiTest(ctx);
+        return HTTP_STATUS_NEXT;
+    });
 }

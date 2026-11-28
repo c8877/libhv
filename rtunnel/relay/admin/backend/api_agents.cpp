@@ -59,19 +59,6 @@ static json deviceStateJson(const DeviceState& d) {
     return j;
 }
 
-// 客户端连接（rtk- 接入账号）的通用字段；设备用上面的快照
-static void fillConnCommon(RelayConn* c, json& j) {
-    j["remote_addr"] = c->remote_addr;
-    j["ip"] = peerIp(c->remote_addr);
-    j["connected_at_ms"] = c->connected_at_ms;
-    j["last_seen_ms"] = c->last_seen_ms;
-    j["bytes_in"] = c->bytes_in;
-    j["bytes_out"] = c->bytes_out;
-    int nstream = 0;
-    for (RelayStream* s = c->streams; s; s = (c->role == rtnp::ROLE_AGENT ? s->next_c : s->next_a)) nstream++;
-    j["streams"] = nstream;
-}
-
 void AdminServer::handleAgents(const HttpContextPtr& ctx) {
     bool all = !scopeRestricted();
     std::vector<std::string> mine = myDevids();
@@ -201,23 +188,21 @@ void AdminServer::handleAgentDetail(const HttpContextPtr& ctx) {
     std::string body = callRelay([this, &devid, &found]() {
         DeviceState d;
         if (!relay_->deviceState(devid.c_str(), d)) return std::string("{}");
-        RelayConn* c = relay_->findAgent(devid.c_str());
-        if (c == NULL) return std::string("{}");
         found = 1;
         // 详情页（含 5s 轮询）打开期间让 agent 预热进程与服务缓存
-        relay_->warmDevice(c->devid);
+        relay_->warmDevice(devid.c_str());
         json j = deviceStateJson(d);
         // 详情要的是每个流的明细，数量已经由快照给出
         j["streams"] = json::array();
-        for (RelayStream* s = c->streams; s; s = s->next_c) {
+        for (const auto& s : relay_->streamStates(devid.c_str())) {
             json st;
-            st["a_user"] = s->a ? s->a->user : "";
-            st["a_sid"] = s->a_sid;
-            st["c_sid"] = s->c_sid;
-            st["opened"] = (bool)s->opened;
-            st["opened_at_ms"] = s->opened_at_ms;
-            st["a_closed"] = (bool)s->a_closed;
-            st["c_closed"] = (bool)s->c_closed;
+            st["a_user"] = s.a_user;
+            st["a_sid"] = s.a_sid;
+            st["c_sid"] = s.c_sid;
+            st["opened"] = s.opened;
+            st["opened_at_ms"] = s.opened_at_ms;
+            st["a_closed"] = s.a_closed;
+            st["c_closed"] = s.c_closed;
             j["streams"].push_back(st);
         }
         return j.dump();
@@ -1478,24 +1463,138 @@ void AdminServer::handleClients(const HttpContextPtr& ctx) {
     std::vector<std::string> mine = scoped ? myDevids() : std::vector<std::string>();
     std::string body = callRelay([this, actor, scoped, mine]() {
         json arr = json::array();
-        for (RelayConn* c = relay_->conns; c; c = c->next_all) {
-            if (c->role != rtnp::ROLE_CLIENT || !c->authed || c->internal) continue;
-            if ((actor.role == "operator" || actor.role == "viewer") && actor.username != c->user) continue;
-            if (scoped && actor.username != c->user) {
+        for (const auto& c : relay_->clientStates()) {
+            if (c.internal) continue;
+            if ((actor.role == "operator" || actor.role == "viewer") && actor.username != c.user) continue;
+            if (scoped && actor.username != c.user) {
                 // 受限账号只看到与自己设备有活动会话的客户端，避免暴露全局接入账号
                 bool relevant = false;
-                for (RelayStream* s = c->streams; s && !relevant; s = s->next_c) {
-                    if (s->a && std::find(mine.begin(), mine.end(), s->a->devid) != mine.end())
+                for (const auto& d : c.devids) {
+                    if (std::find(mine.begin(), mine.end(), d) != mine.end()) {
                         relevant = true;
+                        break;
+                    }
                 }
                 if (!relevant) continue;
             }
             json j;
-            j["user"] = c->user;
-            fillConnCommon(c, j);
+            j["user"] = c.user;
+            j["ip"] = peerIp(c.remote_addr);
+            j["remote_addr"] = c.remote_addr;
+            j["connected_at_ms"] = c.connected_at_ms;
+            j["last_seen_ms"] = c.last_seen_ms;
+            j["bytes_in"] = c.bytes_in;
+            j["bytes_out"] = c.bytes_out;
+            j["streams"] = c.streams;
             arr.push_back(j);
         }
         return arr.dump();
     });
     ctx->send(body);
+}
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerDeviceRoutes() {
+    on("device.view", "GET", "/api/v1/agents", &AdminServer::handleAgents);
+    // operator：详情/会话/文件读写/ACL 读
+    on("device.view", "GET", "/api/v1/agents/:devid", &AdminServer::handleAgentDetail);
+    // 设备命名：只改显示名，不影响 devid 与授权
+    on("device.rename", "PUT", "/api/v1/agents/:devid/name", &AdminServer::handleAgentRename);
+    on("device.view", "GET", "/api/v1/agents/:devid/metrics/series/config", &AdminServer::handleMetricSeriesCfgGet);
+    on("device.metrics.write", "PUT", "/api/v1/agents/:devid/metrics/series/config", &AdminServer::handleMetricSeriesCfgPut);
+    on("device.view", "GET", "/api/v1/agents/:devid/metrics/series", &AdminServer::handleMetricSeriesData);
+    on("device.view", "GET", "/api/v1/agents/:devid/metrics/history",
+           &AdminServer::handleMetricsHistory);
+    // 事件流：按连接打开时的权限快照过滤（受限账号只收自己设备的事件）
+    on("device.view", "GET", "/api/v1/events", &AdminServer::handleEvents);
+    on("device.tty.read", "GET", "/api/v1/agents/:devid/ttys", &AdminServer::handleTtyList);
+    on("device.tty.write", "PUT", "/api/v1/agents/:devid/ttys", &AdminServer::handleTtyPut);
+    on("device.tty.write", "DELETE", "/api/v1/agents/:devid/ttys", &AdminServer::handleTtyDelete);
+    on("device.tty.read", "GET", "/api/v1/agents/:devid/ttys/discovered", &AdminServer::handleTtyDiscovered);
+    on("device.tty.read", "GET", "/api/v1/ttylogs/:name", &AdminServer::handleTtyLogDownload);
+    // sysinfo 要等设备回帧，放到线程池里等，避免阻塞管理台唯一的 HTTP 线程
+    service_.Handle("GET", "/api/v1/agents/:devid/sysinfo", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "device.view", role);
+        if (rc) return rc;
+        return handleAgentSysinfo(ctx);
+    });
+    service_.Handle("GET", "/api/v1/agents/:devid/net", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "device.view", role);
+        if (rc) return rc;
+        return handleAgentNet(ctx);
+    });
+    // 经设备扫它所在子网：扫描在设备上跑，结果异步回来，不能同步返回
+    service_.Handle("POST", "/api/v1/agents/:devid/scan", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "deploy.read", role);
+        if (rc) return rc;
+        return handleAgentScan(ctx);
+    });
+    // 场景化 nmap：扫描可能跑几分钟，handler 内部异步等待，不能同步返回
+    service_.Handle("POST", "/api/v1/agents/:devid/nmap", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "deploy.read", role);
+        if (rc) return rc;
+        return handleAgentNmap(ctx);
+    });
+    service_.Handle("GET", "/api/v1/agents/:devid/procs", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "device.proc.read", role);
+        if (rc) return rc;
+        return handleAgentProcs(ctx);
+    });
+    service_.Handle("GET", "/api/v1/agents/:devid/procs/:pid", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "device.proc.read", role);
+        if (rc) return rc;
+        return handleAgentProcDetail(ctx);
+    });
+    service_.Handle("POST", "/api/v1/agents/:devid/procs/signal", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "device.proc.signal", role);
+        if (rc) return rc;
+        return handleAgentProcSignal(ctx);
+    });
+    service_.Handle("POST", "/api/v1/agents/:devid/exec", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "device.exec", role);
+        if (rc) return rc;
+        return handleAgentExec(ctx, role);
+    });
+    service_.Handle("GET", "/api/v1/agents/:devid/storage", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "device.view", role);
+        if (rc) return rc;
+        return handleAgentStorage(ctx);
+    });
+    service_.Handle("POST", "/api/v1/agents/:devid/power", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "device.power", role);
+        if (rc) return rc;
+        return handleAgentPower(ctx);
+    });
+    service_.Handle("GET", "/api/v1/agents/:devid/diag", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "device.diag", role);
+        if (rc) return rc;
+        return handleAgentDiag(ctx);
+    });
+    service_.Handle("PUT", "/api/v1/agents/:devid/caps", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        // 逐字段鉴权在 handler 内完成：能力/OTA/串口分别对应不同资源
+        int rc = requirePerm(ctx, "auth", role);
+        if (rc) return rc;
+        handleAgentCaps(ctx, currentActor());
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/agents/:devid/kick", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "device.kick", role);
+        if (rc) return rc;
+        handleKickAgent(ctx, role);
+        return 200;
+    });
 }

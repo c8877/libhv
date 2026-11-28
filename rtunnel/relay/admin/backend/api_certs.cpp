@@ -218,8 +218,8 @@ static bool validSan(const std::string& s) {
 std::string AdminServer::certsJson() {
     return callRelay([this]() {
         json arr = json::array();
-        uint64_t now = hloop_now_ms(relay_->loop);
-        FILE* fp = fopen((relay_->cert_dir + "/index.txt").c_str(), "r");
+        uint64_t now = relay_->nowMs();
+        FILE* fp = fopen((relay_->certDir() + "/index.txt").c_str(), "r");
         if (fp) {
             char line[512];
             while (fgets(line, sizeof(line), fp)) {
@@ -372,4 +372,31 @@ void AdminServer::handleCertSign(const HttpContextPtr& ctx, const std::string& r
     ctx->response->status_code = HTTP_STATUS_NOT_IMPLEMENTED;
     ctx->send("{\"error\":\"built without OpenSSL\"}");
 #endif
+}
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerCertRoutes() {
+    on("cert.read", "GET", "/api/v1/certs", &AdminServer::handleCerts);
+    service_.Handle("POST", "/api/v1/certs/issue", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "cert.write", role);
+        if (rc) return rc;
+        handleCertIssue(ctx, role);
+        return 200;
+    });
+    service_.Handle("POST", "/api/v1/certs/revoke", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "cert.write", role);
+        if (rc) return rc;
+        handleCertRevoke(ctx, role);
+        return 200;
+    });
+    service_.Handle("POST", "/api/v1/certs/sign", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "cert.write", role);
+        if (rc) return rc;
+        handleCertSign(ctx, role);
+        return 200;
+    });
 }

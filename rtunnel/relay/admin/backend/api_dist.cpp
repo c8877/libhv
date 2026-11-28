@@ -401,3 +401,53 @@ void AdminServer::handleDistExtend(const HttpContextPtr& ctx, const AdminActor& 
     audit(actor.username, "distribution.extend", std::to_string(id) + " -> " + std::to_string(nd));
     ctx->send("{\"ok\":true,\"deadline_at_ms\":" + std::to_string(nd) + "}");
 }
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerDistRoutes() {
+    service_.Handle("POST", "/api/v1/distributions", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "dist.write", role);
+        if (rc) return rc;
+        handleDistCreate(ctx, currentActor());
+        return (int)ctx->response->status_code;
+    });
+    on("dist.read", "GET", "/api/v1/distributions", &AdminServer::handleDistList);
+    on("dist.read", "GET", "/api/v1/distributions/summary", &AdminServer::handleDistSummary);
+    on("dist.read", "GET", "/api/v1/distributions/:id", &AdminServer::handleDistGet);
+    service_.Handle("POST", "/api/v1/distributions/:id/retry", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "dist.write", role);
+        if (rc) return rc;
+        handleDistRetry(ctx, currentActor());
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/distributions/:id/cancel", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "dist.write", role);
+        if (rc) return rc;
+        handleDistCancel(ctx, currentActor());
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/distributions/:id/verify", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "dist.write", role);
+        if (rc) return rc;
+        handleDistVerify(ctx, currentActor());
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/distributions/:id/force", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "dist.write", role);
+        if (rc) return rc;
+        handleDistVerify(ctx, currentActor());
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/distributions/:id/extend", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "dist.write", role);
+        if (rc) return rc;
+        handleDistExtend(ctx, currentActor());
+        return (int)ctx->response->status_code;
+    });
+}

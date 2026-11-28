@@ -62,6 +62,13 @@ rtunnel/
   `proxy_util` 因此不依赖 `AdminConfig`，也不 include 管理面头文件。
 - 所有 `relay_` 状态访问必须在 `callRelay()` 的 lambda 内执行；不要在新 handler 里
   自己遍历 `relay_->conns`/`relay_->agents`（不在 relay 线程会读到正在被改的链表）。
+- 数据面只暴露 4 类只读快照与一组控制方法（`kickStream`/`kickAgent`/`pushTtyCfg`/`sendSysinfoReq`…），
+  管理面不再直读连接表、caps 缓存或 `hloop_t`：设备 `deviceStates()`、客户端 `clientStates()`、
+  流 `streamStates(devid)`、汇总 `totals()`/`counters()`，跨线程统一 `postToLoop()`。
+  这四个快照是唯一出口，新增字段只改 `relay_server.hpp` 的结构体与对应的 `snapshotX()`。
+- 管理台的端点按模块注册：`admin_routes.cpp` 只做请求计数、登录/首页/静态资源与设备代理，
+  其余每个 `api_*.cpp` 在文件末尾实现自己的 `registerXxxRoutes()`，`on(need, method, path, handler)`
+  负责权限校验。新增端点写在对应模块里，不再往单个 900 行的路由表里塞。
 
 ## 协议要点
 

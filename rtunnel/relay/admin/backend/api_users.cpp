@@ -438,3 +438,68 @@ void AdminServer::handleDeviceList(const HttpContextPtr& ctx) {
     ctx->send(arr.dump());
 }
 
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerAccountRoutes() {
+    // 账号/会话（公开接口由 handler 自己校验）
+    service_.Handle("GET", "/api/v1/setup/status", [this](const HttpContextPtr& ctx) {
+        handleSetupStatus(ctx); return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/setup", [this](const HttpContextPtr& ctx) {
+        handleSetup(ctx); return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/login", [this](const HttpContextPtr& ctx) {
+        handleLogin(ctx); return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/logout", [this](const HttpContextPtr& ctx) {
+        handleLogout(ctx); return (int)ctx->response->status_code;
+    });
+    service_.Handle("GET", "/api/v1/users", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "account.read", role);
+        if (rc) return rc;
+        handleUsers(ctx); return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/users", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "account.write", role);
+        if (rc) return rc;
+        handleUserCreate(ctx, currentActor());
+        return 200;
+    });
+    service_.Handle("PUT", "/api/v1/users/:id/password", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "auth", role);
+        if (rc) return rc;
+        handleUserPassword(ctx, currentActor());
+        return 200;
+    });
+    service_.Handle("PUT", "/api/v1/users/:id/status", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "account.write", role);
+        if (rc) return rc;
+        handleUserStatus(ctx, currentActor());
+        return 200;
+    });
+    service_.Handle("PUT", "/api/v1/users/:id/role", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "account.write", role);
+        if (rc) return rc;
+        handleUserRole(ctx, currentActor());
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("DELETE", "/api/v1/users/:id", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "account.delete", role);
+        if (rc) return rc;
+        handleUserDelete(ctx, currentActor());
+        return 200;
+    });
+    service_.Handle("GET", "/api/v1/devices", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "device.view", role);
+        if (rc) return rc;
+        handleDeviceList(ctx); return (int)ctx->response->status_code;
+    });
+}

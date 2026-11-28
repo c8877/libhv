@@ -136,22 +136,14 @@ void AdminServer::alertCheckDevices(long long now_ms) {
     int after_s = settingInt("alert.offline_after_s", 120);
     if (after_s < 1) after_s = 1;
 
-    std::string snap = callRelay([this]() {
-        json arr = json::array();
-        for (RelayConn* c = relay_->agents; c; c = c->reg_next) {
-            if (!c->authed) continue;
-            arr.push_back({{"devid", c->devid}, {"last_seen_ms", c->last_seen_ms}});
-        }
-        return arr.dump();
-    });
-    auto arr = json::parse(snap, nullptr, false);
-    if (arr.is_discarded() || !arr.is_array()) return;
-
+    // 在线设备只取 devid：last_seen 由快照一起给出，这里用不到
     std::set<std::string> online;
-    for (auto& j : arr) {
-        std::string devid = j.value("devid", "");
-        if (!devid.empty()) online.insert(devid);
-    }
+    callRelay([this, &online]() {
+        for (const auto& d : relay_->deviceStates()) {
+            if (!d.devid.empty()) online.insert(d.devid);
+        }
+        return std::string("1");
+    });
 
     std::vector<AlertEvent> out;
     {
@@ -493,4 +485,33 @@ void AdminServer::handleAlertTest(const HttpContextPtr& ctx) {
     alertEnqueue(ev);
     audit(currentActor().username, "alerts.test", "");
     ctx->send("{\"ok\":true,\"queued\":true}");
+}
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerAlertRoutes() {
+    on("settings.read", "GET", "/api/v1/alerts/status", &AdminServer::handleAlertStatus);
+    // 告警事件（与 webhook 配置无关）：列表给所有能看设备的人，确认要 alert.write
+    on("alert.read", "GET", "/api/v1/alerts", &AdminServer::handleAlerts);
+    service_.Handle("POST", "/api/v1/alerts/ack-all", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "alert.write", role);
+        if (rc) return rc;
+        handleAlertAckAll(ctx, role);
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/alerts/:id/ack", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "alert.write", role);
+        if (rc) return rc;
+        handleAlertAck(ctx, role);
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/alerts/test", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "settings.write", role);
+        if (rc) return rc;
+        handleAlertTest(ctx);
+        return (int)ctx->response->status_code;
+    });
 }

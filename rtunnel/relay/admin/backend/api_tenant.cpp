@@ -73,3 +73,17 @@ void AdminServer::handleTenantUpdate(const HttpContextPtr& ctx, const std::strin
     refreshGroupAcl();
     ctx->send("{\"ok\":true}");
 }
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerTenantRoutes() {
+    on("tenant.read", "GET", "/api/v1/tenants", &AdminServer::handleTenants);
+    service_.Handle("POST", "/api/v1/tenants", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "tenant.write", role); if (rc) return rc;
+        handleTenantCreate(ctx, role); return 200;
+    });
+    service_.Handle("PUT", "/api/v1/tenants/:id", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "tenant.write", role); if (rc) return rc;
+        handleTenantUpdate(ctx, role); return 200;
+    });
+}

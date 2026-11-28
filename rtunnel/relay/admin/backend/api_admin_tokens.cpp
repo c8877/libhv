@@ -152,3 +152,34 @@ void AdminServer::handleAdminTokenDelete(const HttpContextPtr& ctx, const AdminA
     audit(actor.username, "admin_token.revoke", "user=" + uname + " id=" + std::to_string(id));
     ctx->send("{\"ok\":true}");
 }
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerAdminTokenRoutes() {
+    // 管理台账号 API Token（atk-）
+    service_.Handle("GET", "/api/v1/admin-tokens", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "token.read", role); if (rc) return rc;
+        handleAdminTokens(ctx, currentActor());
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/admin-tokens", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "token.write", role); if (rc) return rc;
+        handleAdminTokenCreate(ctx, currentActor());
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("PUT", "/api/v1/admin-tokens/:id", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "token.write", role); if (rc) return rc;
+        handleAdminTokenUpdate(ctx, currentActor());
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/admin-tokens/:id/rotate", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "token.write", role); if (rc) return rc;
+        handleAdminTokenRotate(ctx, currentActor());
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("DELETE", "/api/v1/admin-tokens/:id", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "token.write", role); if (rc) return rc;
+        handleAdminTokenDelete(ctx, currentActor());
+        return (int)ctx->response->status_code;
+    });
+}

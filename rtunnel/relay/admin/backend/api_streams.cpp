@@ -14,12 +14,12 @@ bool devAllowed(const std::vector<std::string>& mine, bool scoped, const char* d
     return std::find(mine.begin(), mine.end(), std::string(devid ? devid : "")) != mine.end();
 }
 
-// 绑定了权限组的 atk Token 只统计组内设备：agent 连接按 devid 过滤，
-// client 连接只有在与组内 agent 存在会话时才计入。
-bool clientRelevant(RelayConn* c, const std::vector<std::string>& mine, bool scoped) {
+// 绑定了权限组的 atk Token 只统计组内设备：agent 按 devid 过滤，
+// client 只有在与组内 agent 存在会话时才计入。
+bool clientRelevant(const ClientState& c, const std::vector<std::string>& mine, bool scoped) {
     if (!scoped) return true;
-    for (RelayStream* s = c->streams; s; s = s->next_c)
-        if (s->a && devAllowed(mine, scoped, s->a->devid)) return true;
+    for (const auto& d : c.devids)
+        if (devAllowed(mine, scoped, d.c_str())) return true;
     return false;
 }
 
@@ -30,21 +30,18 @@ void AdminServer::handleStreams(const HttpContextPtr& ctx) {
     std::vector<std::string> mine = myDevids();
     std::string body = callRelay([this, all, mine]() {
         json arr = json::array();
-        // 按 agent 侧遍历，避免一条流双算
-        for (RelayConn* c = relay_->agents; c; c = c->reg_next) {
-            if (!all && std::find(mine.begin(), mine.end(), std::string(c->devid)) == mine.end()) continue;
-            for (RelayStream* s = c->streams; s; s = s->next_c) {
-                json st;
-                st["c_devid"] = c->devid;
-                st["c_sid"] = s->c_sid;
-                st["a_user"] = s->a ? s->a->user : "";
-                st["a_sid"] = s->a_sid;
-                st["state"] = !s->opened ? "OPENING"
-                              : (s->a_closed || s->c_closed) ? "HALF_CLOSED" : "OPEN";
-                st["opened_at_ms"] = s->opened_at_ms;
-                st["last_active_ms"] = s->last_active_ms;
-                arr.push_back(st);
-            }
+        // 数据面按 agent 侧遍历给出快照，避免一条流双算
+        for (const auto& s : relay_->streamStates()) {
+            if (!all && std::find(mine.begin(), mine.end(), s.c_devid) == mine.end()) continue;
+            json st;
+            st["c_devid"] = s.c_devid;
+            st["c_sid"] = s.c_sid;
+            st["a_user"] = s.a_user;
+            st["a_sid"] = s.a_sid;
+            st["state"] = s.state;
+            st["opened_at_ms"] = s.opened_at_ms;
+            st["last_active_ms"] = s.last_active_ms;
+            arr.push_back(st);
         }
         return arr.dump();
     });
@@ -59,28 +56,29 @@ void AdminServer::handleOverview(const HttpContextPtr& ctx) {
         json j;
         int nagent = 0, nclient = 0, nstream = 0;
         uint64_t in = 0, out = 0;
-        for (RelayConn* c = relay_->conns; c; c = c->next_all) {
-            if (!c->authed) continue;
-            if (c->role == rtnp::ROLE_AGENT && !devAllowed(mine, scoped, c->devid)) continue;
-            if (c->role == rtnp::ROLE_CLIENT && !clientRelevant(c, mine, scoped)) continue;
-            if (c->role == rtnp::ROLE_AGENT) {
-                nagent++;
-                for (RelayStream* s = c->streams; s; s = s->next_c) nstream++;
-            } else if (c->role == rtnp::ROLE_CLIENT) {
-                if (!c->internal) nclient++;
-            }
-            in += c->bytes_in;
-            out += c->bytes_out;
+        for (const auto& d : relay_->deviceStates()) {
+            if (!devAllowed(mine, scoped, d.devid.c_str())) continue;
+            ++nagent;
+            nstream += d.streams;
+            in += d.bytes_in;
+            out += d.bytes_out;
         }
+        for (const auto& c : relay_->clientStates()) {
+            if (c.internal || !clientRelevant(c, mine, scoped)) continue;
+            ++nclient;
+            in += c.bytes_in;
+            out += c.bytes_out;
+        }
+        RelayTotals t = relay_->totals();
         j["agents"] = nagent;
         j["clients"] = nclient;
         j["streams"] = nstream;
         j["bytes_in"] = in;
         j["bytes_out"] = out;
-        j["uptime_ms"] = hloop_now_ms(relay_->loop) - relay_->started_at_ms;
+        j["uptime_ms"] = t.uptime_ms;
         j["version"] = hv_version();
-        j["mtls"] = (bool)relay_->require_mtls;
-        j["allow_all"] = (bool)relay_->allow_all;
+        j["mtls"] = (bool)t.mtls;
+        j["allow_all"] = (bool)t.allow_all;
         j["scoped"] = scoped;
         return j.dump();
     });
@@ -94,23 +92,23 @@ void AdminServer::handleMetrics(const HttpContextPtr& ctx) {
     std::string body = callRelay([this, scoped, mine]() {
         int nagent = 0, nclient = 0, nstream = 0;
         uint64_t in = 0, out = 0;
-        for (RelayConn* c = relay_->conns; c; c = c->next_all) {
-            if (!c->authed) continue;
-            if (c->role == rtnp::ROLE_AGENT && !devAllowed(mine, scoped, c->devid)) continue;
-            if (c->role == rtnp::ROLE_CLIENT && !clientRelevant(c, mine, scoped)) continue;
-            if (c->role == rtnp::ROLE_AGENT) {
-                nagent++;
-                for (RelayStream* s = c->streams; s; s = s->next_c) nstream++;
-            } else if (c->role == rtnp::ROLE_CLIENT) {
-                if (!c->internal) nclient++;
-            }
-            in += c->bytes_in;
-            out += c->bytes_out;
+        for (const auto& d : relay_->deviceStates()) {
+            if (!devAllowed(mine, scoped, d.devid.c_str())) continue;
+            ++nagent;
+            nstream += d.streams;
+            in += d.bytes_in;
+            out += d.bytes_out;
         }
-        int pending = 0;
-        for (PendingOpen* p = relay_->pending; p; p = p->next) ++pending;
-        uint64_t uptime = (hloop_now_ms(relay_->loop) - relay_->started_at_ms) / 1000;
-        const RelayCounters& st = relay_->stats;
+        for (const auto& c : relay_->clientStates()) {
+            if (c.internal || !clientRelevant(c, mine, scoped)) continue;
+            ++nclient;
+            in += c.bytes_in;
+            out += c.bytes_out;
+        }
+        RelayTotals tot = relay_->totals();
+        int pending = tot.pending_opens;
+        uint64_t uptime = tot.uptime_ms / 1000;
+        const RelayCounters st = relay_->counters();
         std::string s;
         s += "# HELP rtunnel_agents online agents\n# TYPE rtunnel_agents gauge\n";
         s += "rtunnel_agents " + std::to_string(nagent) + "\n";
@@ -149,7 +147,7 @@ void AdminServer::handleMetrics(const HttpContextPtr& ctx) {
         s += "# HELP rtunnel_uptime_seconds relay uptime\n# TYPE rtunnel_uptime_seconds gauge\n";
         s += "rtunnel_uptime_seconds " + std::to_string(uptime) + "\n";
         s += "# HELP rtunnel_revoked_identities revoked SAN count\n# TYPE rtunnel_revoked_identities gauge\n";
-        s += "rtunnel_revoked_identities " + std::to_string(relay_->revoked_sans.size()) + "\n";
+        s += "rtunnel_revoked_identities " + std::to_string(tot.revoked) + "\n";
         }  // !scoped：全局累计计数不暴露给按设备收窄的 Token
         return s;
     });
@@ -198,4 +196,21 @@ void AdminServer::handleMetrics(const HttpContextPtr& ctx) {
 
     ctx->response->content_type = TEXT_PLAIN;
     ctx->response->body = body;
+}
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerStreamRoutes() {
+    // viewer：概览 + 设备列表
+    on("device.view", "GET", "/api/v1/overview", &AdminServer::handleOverview);
+    on("device.view", "GET", "/api/v1/clients", &AdminServer::handleClients);
+    on("device.view", "GET", "/api/v1/streams", &AdminServer::handleStreams);
+    on("device.view", "GET", "/metrics", &AdminServer::handleMetrics);
+    service_.Handle("DELETE", "/api/v1/streams/:a_sid", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "device.kick", role);
+        if (rc) return rc;
+        handleKickStream(ctx, role);
+        return 200;
+    });
 }

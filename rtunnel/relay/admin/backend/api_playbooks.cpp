@@ -520,3 +520,46 @@ void AdminServer::handlePlaybookRun(const HttpContextPtr& ctx, const std::string
     }
     ctx->send(out);
 }
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerPlaybookRoutes() {
+    on("playbook.read", "GET", "/api/v1/playbooks/fires", &AdminServer::handlePlaybookFires);
+    on("playbook.read", "GET", "/api/v1/playbooks", &AdminServer::handlePlaybooksList);
+    on("playbook.read", "GET", "/api/v1/playbooks/:id", &AdminServer::handlePlaybookGet);
+    service_.Handle("POST", "/api/v1/playbooks", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "playbook.write", role);
+        if (rc) return rc;
+        handlePlaybookSave(ctx, role);
+        return 200;
+    });
+    service_.Handle("PUT", "/api/v1/playbooks/:id", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "playbook.write", role);
+        if (rc) return rc;
+        handlePlaybookSave(ctx, role);
+        return 200;
+    });
+    service_.Handle("DELETE", "/api/v1/playbooks/:id", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "playbook.write", role);
+        if (rc) return rc;
+        handlePlaybookDelete(ctx, role);
+        return 200;
+    });
+    service_.Handle("POST", "/api/v1/playbooks/:id/enable", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "playbook.write", role);
+        if (rc) return rc;
+        handlePlaybookEnable(ctx, role);
+        return 200;
+    });
+    service_.Handle("POST", "/api/v1/playbooks/:id/run", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "playbook.write", role);
+        if (rc) return rc;
+        handlePlaybookRun(ctx, role);
+        return 200;
+    });
+}

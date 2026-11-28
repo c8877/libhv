@@ -1318,3 +1318,45 @@ void AdminServer::deployRunJob(long long job_id) {
             std::to_string(job_id) + " " + component + " " + h.host + " " +
                 job.value("version", std::string()));
 }
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerDeployRoutes() {
+    // 运维 → 部署：SSH/SCP 直连目标主机（凭据只在 relay 本地，接口不回显）
+    on("deploy.read", "GET", "/api/v1/deploy/hosts", &AdminServer::handleDeployHosts);
+    on("deploy.write", "POST", "/api/v1/deploy/hosts", &AdminServer::handleDeployHostCreate);
+    on("deploy.write", "PUT", "/api/v1/deploy/hosts/:id", &AdminServer::handleDeployHostUpdate);
+    on("deploy.write", "DELETE", "/api/v1/deploy/hosts/:id", &AdminServer::handleDeployHostDelete);
+    on("deploy.read", "POST", "/api/v1/deploy/hosts/:id/probe", &AdminServer::handleDeployProbe);
+    on("deploy.read", "POST", "/api/v1/deploy/scan", &AdminServer::handleDeployScan);
+    on("deploy.read", "GET", "/api/v1/deploy/packages", &AdminServer::handleDeployPackages);
+    on("deploy.read", "GET", "/api/v1/deploy/jobs", &AdminServer::handleDeployJobs);
+    on("deploy.read", "GET", "/api/v1/deploy/jobs/:id", &AdminServer::handleDeployJobGet);
+    on("deploy.write", "POST", "/api/v1/deploy/jobs", &AdminServer::handleDeployJobCreate);
+    on("deploy.write", "POST", "/api/v1/deploy/jobs/:id/cancel", &AdminServer::handleDeployJobCancel);
+    // 一键安装：签发临时 atk（只能下载安装包），返回可直接粘贴的 curl 命令
+    on("deploy.write", "POST", "/api/v1/deploy/install-token",
+           &AdminServer::handleDeployInstallToken);
+    // 目标机直连：令牌在路径里，不走管理台鉴权；handler 自己校验 purpose=install
+    service_.Handle("GET", "/install/:token", [this](const HttpContextPtr& ctx) {
+        handleInstallScript(ctx);
+        return 200;
+    });
+    service_.Handle("GET", "/install/:token/pkg", [this](const HttpContextPtr& ctx) {
+        handleInstallPkg(ctx);
+        return 200;
+    });
+    // 目标机装之前先登记设备指纹，relay 才能在 AUTH 时核对
+    service_.Handle("POST", "/install/:token/register", [this](const HttpContextPtr& ctx) {
+        handleInstallRegister(ctx);
+        return 200;
+    });
+    // 安装包上传：复用仓库分片上传，落到 packages/<组件>/<版本>/<架构>/，只需要 deploy.write
+    service_.Handle("POST", "/api/v1/deploy/packages/:name", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "deploy.write", role);
+        if (rc) return rc;
+        handleDeployPackageUpload(ctx, role);
+        return 200;
+    });
+}

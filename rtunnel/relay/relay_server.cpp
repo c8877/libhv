@@ -708,6 +708,7 @@ DeviceState RelayServer::snapshotOf(RelayConn* c) {
     d.last_seen_ms = c->last_seen_ms;
     d.bytes_in = c->bytes_in;
     d.bytes_out = c->bytes_out;
+    d.peer_proto = c->peer_proto;
     for (RelayStream* s = c->streams; s; s = s->next_c) ++d.streams;
 
     d.version = agentVersion(c->devid);
@@ -740,6 +741,103 @@ bool RelayServer::deviceState(const char* devid, DeviceState& out) {
     if (c == NULL || c->role != rtnp::ROLE_AGENT || !c->authed) return false;
     out = snapshotOf(c);
     return true;
+}
+
+ClientState RelayServer::snapshotClient(RelayConn* c) {
+    ClientState d;
+    if (c == NULL) return d;
+    d.user = c->user;
+    d.remote_addr = c->remote_addr;
+    d.connected_at_ms = c->connected_at_ms;
+    d.last_seen_ms = c->last_seen_ms;
+    d.bytes_in = c->bytes_in;
+    d.bytes_out = c->bytes_out;
+    d.internal = c->internal != 0;
+    for (RelayStream* s = c->streams; s; s = s->next_c) {
+        ++d.streams;
+        if (s->a && s->a->devid[0]) {
+            bool dup = false;
+            for (const auto& x : d.devids) {
+                if (x == s->a->devid) { dup = true; break; }
+            }
+            if (!dup) d.devids.push_back(s->a->devid);
+        }
+    }
+    return d;
+}
+
+std::vector<ClientState> RelayServer::clientStates() {
+    std::vector<ClientState> out;
+    for (RelayConn* c = conns; c; c = c->next_all) {
+        if (c->role != rtnp::ROLE_CLIENT || !c->authed) continue;
+        out.push_back(snapshotClient(c));
+    }
+    return out;
+}
+
+StreamState RelayServer::snapshotStream(RelayConn* a, RelayStream* s) {
+    StreamState st;
+    if (a == NULL || s == NULL) return st;
+    st.c_devid = a->devid;
+    st.c_sid = s->c_sid;
+    st.a_sid = s->a_sid;
+    st.a_user = s->a ? s->a->user : "";
+    st.state = !s->opened ? "OPENING" : (s->a_closed || s->c_closed) ? "HALF_CLOSED" : "OPEN";
+    st.opened = s->opened != 0;
+    st.a_closed = s->a_closed != 0;
+    st.c_closed = s->c_closed != 0;
+    st.opened_at_ms = s->opened_at_ms;
+    st.last_active_ms = s->last_active_ms;
+    st.bytes_up = s->bytes_up;
+    st.bytes_down = s->bytes_down;
+    return st;
+}
+
+std::vector<StreamState> RelayServer::streamStates(const char* only_devid) {
+    std::vector<StreamState> out;
+    for (RelayConn* c = agents; c; c = c->reg_next) {
+        if (!c->authed) continue;
+        if (only_devid && *only_devid && strcmp(c->devid, only_devid) != 0) continue;
+        for (RelayStream* s = c->streams; s; s = s->next_c) out.push_back(snapshotStream(c, s));
+    }
+    return out;
+}
+
+bool RelayServer::streamOwnerDevid(uint32_t a_sid, std::string& devid) {
+    for (RelayConn* c = agents; c; c = c->reg_next) {
+        for (RelayStream* s = c->streams; s; s = s->next_c) {
+            if (s->a_sid != a_sid) continue;
+            devid = c->devid;
+            return true;
+        }
+    }
+    return false;
+}
+
+RelayTotals RelayServer::totals() {
+    RelayTotals t;
+    for (RelayConn* c = conns; c; c = c->next_all) {
+        if (!c->authed) continue;
+        if (c->role == rtnp::ROLE_AGENT) {
+            ++t.agents;
+            for (RelayStream* s = c->streams; s; s = s->next_c) ++t.streams;
+        }
+        else if (c->role == rtnp::ROLE_CLIENT) {
+            if (!c->internal) ++t.clients;
+        }
+        t.bytes_in += c->bytes_in;
+        t.bytes_out += c->bytes_out;
+    }
+    for (PendingOpen* p = pending; p; p = p->next) ++t.pending_opens;
+    t.uptime_ms = hloop_now_ms(loop) - started_at_ms;
+    t.mtls = require_mtls;
+    t.allow_all = allow_all;
+    t.revoked = revoked_sans.size();
+    return t;
+}
+
+RelayCounters RelayServer::counters() {
+    return stats;
 }
 
 RelayStream* RelayServer::findStreamByA(RelayConn* a, uint32_t sid, RelayStream** prev) {
@@ -2809,6 +2907,26 @@ int RelayServer::start(const RelayOptions& opts) {
               "peers can claim any devid/user");
     }
     return 0;
+}
+
+bool RelayServer::postToLoop(std::function<void()> fn) {
+    if (loop == NULL) return false;
+    auto* boxed = new std::function<void()>(std::move(fn));
+    hevent_t ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.event_type = (hevent_type_e)(HEVENT_TYPE_CUSTOM + 1);
+    ev.cb = [](hevent_t* e) {
+        auto* f = (std::function<void()>*)e->userdata;
+        (*f)();
+        delete f;
+    };
+    ev.userdata = boxed;
+    hloop_post_event(loop, &ev);
+    return true;
+}
+
+uint64_t RelayServer::nowMs() {
+    return loop ? hloop_now_ms(loop) : 0;
 }
 
 void RelayServer::runLoop() {

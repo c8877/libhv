@@ -13,17 +13,13 @@ void AdminServer::handleKickStream(const HttpContextPtr& ctx, const std::string&
     std::vector<std::string> mine = myDevids();
     int found = 0;
     callRelay([this, a_sid, &found, all, mine]() {
-        for (RelayConn* ag = relay_->agents; ag; ag = ag->reg_next) {
-            for (RelayStream* s = ag->streams; s; s = s->next_c) {
-                if (s->a_sid != a_sid) continue;
-                if (!all && std::find(mine.begin(), mine.end(), std::string(ag->devid)) == mine.end()) {
-                    found = 2;
-                    return std::string();
-                }
-                found = relay_->kickStream(a_sid) ? 1 : 0;
-                return std::string();
-            }
+        std::string owner;
+        if (!relay_->streamOwnerDevid(a_sid, owner)) return std::string();
+        if (!all && std::find(mine.begin(), mine.end(), owner) == mine.end()) {
+            found = 2;
+            return std::string();
         }
+        found = relay_->kickStream(a_sid) ? 1 : 0;
         return std::string();
     });
     if (found == 2) {
@@ -81,5 +77,49 @@ void AdminServer::handleShutdown(const HttpContextPtr& ctx, const std::string& r
     callRelay([this]() {
         relay_->onShutdown(SIGTERM);
         return std::string();
+    });
+}
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerOpsRoutes() {
+    // 操作作业：plan 冻结 → apply 执行 → verify 复核
+    service_.Handle("POST", "/api/v1/operations/plan", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "device.exec", role);
+        if (rc) return rc;
+        handleOpsPlan(ctx, role);
+        return 200;
+    });
+    service_.Handle("POST", "/api/v1/operations/:id/apply", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "device.exec", role);
+        if (rc) return rc;
+        handleOpsApply(ctx, role);
+        return HTTP_STATUS_NEXT;
+    });
+    service_.Handle("POST", "/api/v1/operations/:id/verify", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "device.exec", role);
+        if (rc) return rc;
+        handleOpsVerify(ctx, role);
+        return HTTP_STATUS_NEXT;
+    });
+    service_.Handle("POST", "/api/v1/operations/:id/approve", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "op.approve", role);
+        if (rc) return rc;
+        handleOpsApprove(ctx, role);
+        return 200;
+    });
+    on("device.view", "GET", "/api/v1/operations", &AdminServer::handleOpsList);
+    // manager：审计/证书列表
+    on("audit.read", "GET", "/api/v1/audit", &AdminServer::handleAudit);
+    service_.Handle("POST", "/api/v1/shutdown", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "system.shutdown", role);
+        if (rc) return rc;
+        handleShutdown(ctx, role);
+        return 200;
     });
 }

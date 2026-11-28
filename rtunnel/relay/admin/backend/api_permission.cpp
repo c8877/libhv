@@ -622,3 +622,125 @@ void AdminServer::handleSubjectGroupsSave(const HttpContextPtr& ctx, const std::
     else kickSubjectShrunk(type, id, before, "subject groups narrowed");
     ctx->send("{\"ok\":true}");
 }
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerPermissionRoutes() {
+    // 权限字典（资源/设备/端口/串口）与权限组
+    on("dict.read", "GET", "/api/v1/permission/dicts", &AdminServer::handlePermissionDicts);
+    on("group.read", "GET", "/api/v1/permission/resources", &AdminServer::handlePermResources);
+    on("group.read", "GET", "/api/v1/permission/groups", &AdminServer::handlePermGroups);
+    on("group.read", "GET", "/api/v1/permission/subjects", &AdminServer::handlePermSubjects);
+    on("group.read", "GET", "/api/v1/permission/groups/:id", &AdminServer::handlePermGroupDetail);
+    on("group.read", "GET", "/api/v1/permission/subjects/:type/:id/groups",
+           &AdminServer::handleSubjectGroups);
+    on("group.read", "GET", "/api/v1/permission/groups/:id/members", &AdminServer::handlePermGroupMembers);
+    // 给主体换组 = 改变授权面，单独用 group.member 控制
+    service_.Handle("PUT", "/api/v1/permission/subjects/:type/:id/groups", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "group.member", role);
+        if (rc) return rc;
+        handleSubjectGroupsSave(ctx, role);
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("PUT", "/api/v1/permission/devices/:devid", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "dict.write", role);
+        if (rc) return rc;
+        handleResDeviceUpdate(ctx, role);
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("PUT", "/api/v1/permission/resources/:key", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "dict.write", role);
+        if (rc) return rc;
+        handlePermResourceUpdate(ctx, role);
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("POST", "/api/v1/permission/groups", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "group.write", role);
+        if (rc) return rc;
+        handlePermGroupSave(ctx, role);
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("PUT", "/api/v1/permission/groups/:id", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "group.write", role);
+        if (rc) return rc;
+        handlePermGroupSave(ctx, role);
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("DELETE", "/api/v1/permission/groups/:id", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "group.write", role);
+        if (rc) return rc;
+        handlePermGroupDelete(ctx, role);
+        return (int)ctx->response->status_code;
+    });
+    service_.Handle("PUT", "/api/v1/permission/groups/:id/members", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "group.member", role);
+        if (rc) return rc;
+        handlePermGroupMembersSave(ctx, role);
+        return (int)ctx->response->status_code;
+    });
+    on("account.read", "GET", "/api/v1/client-accounts/:id/perm-groups", &AdminServer::handleClientPermGroups);
+    service_.Handle("PUT", "/api/v1/client-accounts/:id/perm-groups", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "group.member", role);
+        if (rc) return rc;
+        handleClientPermGroupsSave(ctx, role);
+        return (int)ctx->response->status_code;
+    });
+    on("account.read", "GET", "/api/v1/users/:id/perm-groups", &AdminServer::handleUserPermGroups);
+    service_.Handle("PUT", "/api/v1/users/:id/perm-groups", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "group.member", role);
+        if (rc) return rc;
+        handleUserPermGroupsSave(ctx, role);
+        return (int)ctx->response->status_code;
+    });
+    on("dict.read", "GET", "/api/v1/permission/dict/ports", &AdminServer::handleDictPorts);
+    on("dict.read", "GET", "/api/v1/permission/dict/ttys", &AdminServer::handleDictTtys);
+    service_.Handle("POST", "/api/v1/permission/dict/ports/batch-delete", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "dict.write", role); if (rc) return rc;
+        handleDictBatchDelete(ctx, role, "ports"); return 200;
+    });
+    service_.Handle("POST", "/api/v1/permission/dict/ttys/batch-delete", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "dict.write", role); if (rc) return rc;
+        handleDictBatchDelete(ctx, role, "ttys"); return 200;
+    });
+    service_.Handle("POST", "/api/v1/permission/dict/ports/batch", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "dict.write", role); if (rc) return rc;
+        handleDictBatchAdd(ctx, role, "ports"); return 200;
+    });
+    service_.Handle("POST", "/api/v1/permission/dict/ttys/batch", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "dict.write", role); if (rc) return rc;
+        handleDictBatchAdd(ctx, role, "ttys"); return 200;
+    });
+    service_.Handle("PUT", "/api/v1/permission/dict/ports/:id", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "dict.write", role); if (rc) return rc;
+        handleDictUpdate(ctx, role, "ports"); return 200;
+    });
+    service_.Handle("PUT", "/api/v1/permission/dict/ttys/:id", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "dict.write", role); if (rc) return rc;
+        handleDictUpdate(ctx, role, "ttys"); return 200;
+    });
+    service_.Handle("DELETE", "/api/v1/permission/dict/ports/:id", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "dict.write", role); if (rc) return rc;
+        handleDictDelete(ctx, role, "ports"); return 200;
+    });
+    service_.Handle("DELETE", "/api/v1/permission/dict/ttys/:id", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "dict.write", role); if (rc) return rc;
+        handleDictDelete(ctx, role, "ttys"); return 200;
+    });
+    service_.Handle("POST", "/api/v1/permission/dict/ports", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "dict.write", role); if (rc) return rc;
+        handleDictPortAdd(ctx, role); return 200;
+    });
+    service_.Handle("POST", "/api/v1/permission/dict/ttys", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "dict.write", role); if (rc) return rc;
+        handleDictTtyAdd(ctx, role); return 200;
+    });
+}

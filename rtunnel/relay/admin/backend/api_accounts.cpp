@@ -284,3 +284,45 @@ void AdminServer::handleClientAccountEffective(const HttpContextPtr& ctx) {
     if (!db_.permEffectiveClient(user, out, err)) { apiBad(ctx, err); return; }
     ctx->send(out);
 }
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerAccessRoutes() {
+    // 接入账号与 Token
+    on("account.read", "GET", "/api/v1/client-accounts", &AdminServer::handleClientAccounts);
+    on("account.read", "GET", "/api/v1/client-accounts/:id", &AdminServer::handleClientAccountGet);
+    service_.Handle("POST", "/api/v1/client-accounts", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "account.write", role); if (rc) return rc;
+        handleClientAccountCreate(ctx, role); return 200;
+    });
+    service_.Handle("PUT", "/api/v1/client-accounts/:id", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "account.write", role); if (rc) return rc;
+        handleClientAccountUpdate(ctx, role); return 200;
+    });
+    service_.Handle("DELETE", "/api/v1/client-accounts/:id", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "account.delete", role); if (rc) return rc;
+        handleClientAccountDelete(ctx, role); return 200;
+    });
+    service_.Handle("POST", "/api/v1/client-accounts/:id/kick", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "account.write", role); if (rc) return rc;
+        handleClientAccountKick(ctx, role); return 200;
+    });
+    on("account.read", "GET", "/api/v1/client-accounts/:id/effective", &AdminServer::handleClientAccountEffective);
+    on("account.read", "GET", "/api/v1/client-accounts/:id/tokens", &AdminServer::handleClientTokens);
+    service_.Handle("POST", "/api/v1/client-accounts/:id/tokens", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "account.write", role); if (rc) return rc;
+        handleClientTokenCreate(ctx, role); return 200;
+    });
+    service_.Handle("PUT", "/api/v1/client-tokens/:id", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "account.write", role); if (rc) return rc;
+        handleClientTokenUpdate(ctx, role); return 200;
+    });
+    service_.Handle("POST", "/api/v1/client-tokens/:id/rotate", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "account.write", role); if (rc) return rc;
+        handleClientTokenRotate(ctx, role); return 200;
+    });
+    service_.Handle("DELETE", "/api/v1/client-tokens/:id", [this](const HttpContextPtr& ctx) {
+        std::string role; int rc = requirePerm(ctx, "account.write", role); if (rc) return rc;
+        handleClientTokenDelete(ctx, role); return 200;
+    });
+}

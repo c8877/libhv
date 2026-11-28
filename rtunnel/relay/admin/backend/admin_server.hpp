@@ -172,6 +172,30 @@ private:
     void        refreshGroupAcl();
     void        refreshTokenCache();
     void        registerRoutes();
+    // 需要资源权限的端点：requirePerm 通过后调用 handler。handler 自己 send()，
+    // 这里统一返回 200（与原 access 辅助一致）。各模块在 api_*.cpp 里用它登记路由。
+    void        on(const char* need, const char* method, const char* path,
+                   void (AdminServer::*h)(const HttpContextPtr&));
+    // 各模块自己的端点：声明在这里，实现在与 handler 同一个 .cpp 末尾
+    void        registerAccountRoutes();      // api_users.cpp
+    void        registerAccessRoutes();       // api_accounts.cpp
+    void        registerAdminTokenRoutes();   // api_admin_tokens.cpp
+    void        registerAiRoutes();           // api_ai.cpp
+    void        registerAlertRoutes();        // alert_notifier.cpp
+    void        registerBillingRoutes();      // api_billing.cpp
+    void        registerCertRoutes();         // api_certs.cpp
+    void        registerDeployRoutes();       // api_deploy.cpp
+    void        registerDeviceRoutes();       // api_agents.cpp
+    void        registerDistRoutes();         // api_dist.cpp
+    void        registerOpsRoutes();          // api_ops.cpp
+    void        registerPermissionRoutes();   // api_permission.cpp
+    void        registerPlaybookRoutes();     // api_playbooks.cpp
+    void        registerRelayRoutes();        // api_relay.cpp
+    void        registerRepoRoutes();         // api_files.cpp
+    void        registerSettingsRoutes();     // api_settings.cpp
+    void        registerStreamRoutes();       // api_streams.cpp
+    void        registerTenantRoutes();       // api_tenant.cpp
+    void        registerUsageRoutes();        // api_usage.cpp
     // 前端来源：磁盘目录与内嵌资源可以分别尝试。/ 先后试 admin.html 与 index.html，
     // 必须先两个都查完磁盘再查内嵌，否则内嵌的 admin.html 会盖掉磁盘的 index.html。
     enum AdminWebSource { kAdminWebBoth = 0, kAdminWebDiskOnly, kAdminWebEmbeddedOnly };

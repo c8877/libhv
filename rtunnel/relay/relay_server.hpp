@@ -42,6 +42,50 @@ struct DeviceState {
     uint64_t    bytes_in = 0;
     uint64_t    bytes_out = 0;
     int         streams = 0;
+    int         peer_proto = 0;    // 对端协议版本（排障用）
+};
+
+// 客户端（rtk- 接入账号）连接快照
+struct ClientState {
+    std::string user;
+    std::string remote_addr;
+    uint64_t    connected_at_ms = 0;
+    uint64_t    last_seen_ms = 0;
+    uint64_t    bytes_in = 0;
+    uint64_t    bytes_out = 0;
+    int         streams = 0;
+    bool        internal = false;          // 管理台内部代理连接，不在列表里出现
+    std::vector<std::string> devids;       // 当前会话关联的设备（去重、仅已认证）
+};
+
+// 一条转发流的只读快照
+struct StreamState {
+    std::string c_devid;
+    uint32_t    c_sid = 0;
+    std::string a_user;
+    uint32_t    a_sid = 0;
+    std::string state;                     // OPENING / OPEN / HALF_CLOSED
+    bool        opened = false;
+    bool        a_closed = false;
+    bool        c_closed = false;
+    uint64_t    opened_at_ms = 0;
+    uint64_t    last_active_ms = 0;
+    uint64_t    bytes_up = 0;
+    uint64_t    bytes_down = 0;
+};
+
+// 全局汇总（概览 / Prometheus 共用），避免管理面各自再遍历一遍
+struct RelayTotals {
+    int      agents = 0;
+    int      clients = 0;
+    int      streams = 0;
+    int      pending_opens = 0;
+    uint64_t bytes_in = 0;
+    uint64_t bytes_out = 0;
+    uint64_t uptime_ms = 0;
+    int      mtls = 0;
+    int      allow_all = 0;
+    size_t   revoked = 0;
 };
 
 struct FilePush {
@@ -211,8 +255,6 @@ struct GroupAclRule {
 };
 
 class RelayServer {
-    friend class AdminServer;
-
 public:
     // 数据面启动：建事件循环、监听、定时器。参数已由调用方解析（见 relay_options.hpp）。
     // 返回 0 成功，2 监听失败，3 TLS 初始化失败。
@@ -222,6 +264,10 @@ public:
     void releaseLoop();
     // 管理台内部代理用的一次性密钥（进程内生成，不落盘）
     const std::string& adminSecret() const { return admin_proxy_secret; }
+    // 在 relay 线程投递一次回调；返回 false 表示事件循环还没起/已停。
+    // 管理面所有跨线程调用都走这里，不直接碰 hloop_t。
+    bool postToLoop(std::function<void()> fn);
+    uint64_t nowMs();
     void setGroupAcl(std::vector<GroupAclRule> rules, std::set<std::string> users,
                      std::set<long long> scoped_tokens,
                      std::map<std::string, long long> device_tenants);
@@ -231,6 +277,15 @@ public:
     // 这是管理面读取设备状态的唯一入口，避免它自己遍历连接表与 caps 表。
     std::vector<DeviceState> deviceStates();
     bool         deviceState(const char* devid, DeviceState& out);
+    // 客户端连接快照（同上，只读副本）
+    std::vector<ClientState> clientStates();
+    // 流转发快照；devid 非空时只取该设备下的流
+    std::vector<StreamState> streamStates(const char* only_devid = NULL);
+    // 按 a_sid 找流所属设备（踢流前的归属校验）
+    bool         streamOwnerDevid(uint32_t a_sid, std::string& devid);
+    // 全局汇总与累计计数副本
+    RelayTotals  totals();
+    RelayCounters counters();
     // 用量快照（relay 线程），JSON 数组
     std::string tokenUsageSnapshot();
     // 取走待落库的用量事件（relay 线程），JSON 数组；含 token 字节增量与设备在线时长
@@ -386,6 +441,8 @@ private:
     void         dropPendingFor(RelayConn* a);
     RelayConn*   findAgent(const char* devid);
     DeviceState  snapshotOf(RelayConn* c);
+    ClientState  snapshotClient(RelayConn* c);
+    StreamState  snapshotStream(RelayConn* a, RelayStream* s);
     RelayStream* findStreamByA(RelayConn* a, uint32_t sid, RelayStream** prev);
     RelayStream* findStreamByC(RelayConn* c, uint32_t sid, RelayStream** prev);
     void         streamRemove(RelayStream* s);
@@ -394,7 +451,10 @@ private:
     int          checkPeerSan(RelayConn* c, const char* claimed, const char* what, const char* id_name);
     void         registryRemove(RelayConn* c);
     void         connCloseAllStreams(RelayConn* c, uint16_t code);
-    // 管理台写操作（均在 relay 线程内调用）
+public:
+    // ---- 设备控制与查询（控制面调用）----
+    // 管理台通过 callRelay 在本对象的线程里调用这些方法：它们会直接改连接表、
+    // 写 caps 缓存、给设备发帧。不要在其他线程直接调用。
     bool         kickStream(uint32_t a_sid);          // 双侧 RESET + 回收映射
     bool         kickAgent(const char* devid);        // 强制下线（agent 会退避重连）
     // 撤权联动：关闭接入账号的活跃会话（含控制连接）。
@@ -469,7 +529,14 @@ private:
     std::string  takeMetricStatus(const std::string& devid);
     bool         hasAgent(const char* devid);
     bool         agentOnline(const char* devid) { return findAgent(devid) != nullptr; }
-    std::string  fileDirOf(const char* devid);
+    std::string  fileDirOf(const char* devid);   // 设备文件仓库的根目录（分发用）
+    // 证书台账目录（由管理面配置注入）与中继下发列表的只读视图
+    void         setCertDir(const std::string& dir) { cert_dir = dir; }
+    std::string  certDir() const { return cert_dir; }
+    std::string  relayListJson() const { return relay_list_json; }
+    uint32_t     relayListRev() const { return relay_list_rev; }
+
+private:
     void         onFileAck(RelayConn* c, const rtnp::Frame* f);
     void         onOtaAck(RelayConn* c, const rtnp::Frame* f);    void         onHsTimeout(RelayConn* c);
     void         handleFrame(RelayConn* c, rtnp::Frame* f);
@@ -478,7 +545,12 @@ private:
     void         onAccept(hio_t* io);
     void         onStats();
     void         onDrain(htimer_t* timer);
+
+public:
+    // 停机请求（信号处理与「系统 → 关机」共用）；可在管理台线程调用
     void         onShutdown(int signo);
+
+private:
     void         tokenSweep();
     const TokenPolicy* tokenById(long long id) const;
     TokenPolicy* tokenById(long long id);

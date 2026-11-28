@@ -545,3 +545,35 @@ void AdminServer::handleFileMove(const HttpContextPtr& ctx, const std::string& r
     j["path"] = "/" + relTo;
     ctx->send(j.dump());
 }
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerRepoRoutes() {
+    on("repo.read", "GET", "/api/v1/files", &AdminServer::handleFiles);
+    on("repo.read", "GET", "/api/v1/files/:name", &AdminServer::handleFileDownload);
+    on("repo.write", "GET", "/api/v1/uploads/:name", &AdminServer::handleUploadStatus);
+    service_.Handle("POST", "/api/v1/files/:name", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "repo.write", role);
+        if (rc) return rc;
+        std::string action = ctx->param("action");
+        if (action == "mkdir") handleFileMkdir(ctx, role);
+        else if (action == "move") handleFileMove(ctx, role);
+        else handleFileUpload(ctx, role);
+        return 200;
+    });
+    service_.Handle("DELETE", "/api/v1/files/:name", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "repo.delete", role);
+        if (rc) return rc;
+        handleFileDelete(ctx, role);
+        return 200;
+    });
+    service_.Handle("PUT", "/api/v1/files/:name", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "repo.write", role);
+        if (rc) return rc;
+        handleFilePut(ctx, role);
+        return 200;
+    });
+}
