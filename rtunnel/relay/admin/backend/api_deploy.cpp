@@ -1079,7 +1079,10 @@ void AdminServer::deployRunJob(long long job_id) {
         dLog(db_, job_id, "配置", "采集设备指纹");
         auto dr = dRemote(conn,
                           "echo \"MAC=$(" + pickMac + ")\"; "
-                          "echo \"MID=$(head -n1 /etc/machine-id 2>/dev/null /var/lib/dbus/machine-id 2>/dev/null | head -n1)\"; "
+                          // head 传两个文件会输出 ==> 文件名 <== 头，必须一个个试
+                          "mid=$(head -n1 /etc/machine-id 2>/dev/null); "
+                          "[ -n \"$mid\" ] || mid=$(head -n1 /var/lib/dbus/machine-id 2>/dev/null); "
+                          "echo \"MID=$mid\"; "
                           "echo \"UUID=$(head -n1 /sys/class/dmi/id/product_uuid 2>/dev/null)\"; "
                           "echo \"BOARD=$(head -n1 /sys/class/dmi/id/board_serial 2>/dev/null)\"; "
                           "echo \"SERIAL=$(head -n1 /sys/class/dmi/id/product_serial 2>/dev/null)\"; "
