@@ -67,38 +67,39 @@ rtunnel/
   流 `streamStates(devid)`、汇总 `totals()`/`counters()`，跨线程统一 `postToLoop()`。
   这四个快照是唯一出口，新增字段只改 `relay_server.hpp` 的结构体与对应的 `snapshotX()`。
 - 端点分两层：`admin_route` 是「哪个路径 + 需要什么资源」的登记，`handle*` 是「怎么处理」。
-  已迁移的模块把 handler 写成**自由函数** `void handleX(const AdminDeps& d, const HttpContextPtr&)`
-  （`admin_types.hpp`），依赖只有 `AdminDeps{cfg, db, audit, bus, service, relay}` 和
+  handler 一律写成**自由函数** `void handleX(const AdminDeps& d, const HttpContextPtr&)`
+  （`admin_types.hpp`），依赖只有 `AdminDeps`（cfg/db/settings/bus/relay/…）和
   `admin_deps.cpp` 里的鉴权/审计/投放辅助（`checkPerm` / `writeAudit` / `callRelayVia` /
   `myDevidsOf` / `ownsDevidIn` …）。handler 与 `registerXxxRoutes()` 同文件，声明不再进
   `admin_server.hpp`，改一个 handler 只重编它自己。
-  - 已迁移：`api_certs`（5）、`api_usage`（1）、`api_tenant`（3）、`api_billing`（8）、
-    `api_settings`（5，含 profile/logout-all）、`api_upload`（2）、`api_files`（6）、
-    `api_relay`（12）、`api_dist`（8）、`api_operations`（5）、
-    `api_permission`（25）、`api_users`（12）、`api_accounts`（12）、`api_admin_tokens`（5）。
-  - 两块共享状态也抽成了对象/自由函数，不再挂在 AdminServer 上：
-    - `ConsoleWsRegistry`（`admin_console_ws.hpp`）：管理台 WS 会话登记（add/remove/kickUser/
-      kickToken/kickAll）。`AdminDeps.console_ws` 直接可用，撤权后断开旧连接不必回到 AdminServer。
-    - `admin_authz.cpp`：授权边界与撤权联动——`grantDeniedIn` / `manageDeniedIn` /
-      `subjectScopeIn` / `accountDeniedIn` / `accountTenantDeniedIn` / `subjectTenantDeniedIn` /
-      `grantGroupsDeniedIn` / `snapshotUserScopesIn`，以及 `kickClientsIn` /
-      `kickClientsByIdIn` / `kickSubjectShrunkIn` / `kickConsoleWsShrunkIn` / `kickDevicesOfDtkIn`。
-      这些只依赖 `tl_actor` + `AdminDb` + 数据面回调，所以能独立成 free function。
-  - 路由辅助按「要不要角色 / 要不要操作者 / 要不要额外参数」分了四个：
+  - 已全部迁移（除 `admin_server.cpp` 自身的生命周期与 `admin_routes.cpp` 的前端/代理入口）：
+    `api_certs`、`api_usage`、`api_tenant`、`api_billing`、`api_settings`、`api_upload`、
+    `api_files`、`api_relay`、`api_dist`、`api_operations`、`api_permission`、`api_users`、
+    `api_accounts`、`api_admin_tokens`、`api_alerts`/`alert_notifier`、`api_playbooks`、
+    `api_streams`、`api_events`（SSE）、`api_ops`、`api_agents`、`api_deploy`、`api_ai`、
+    `api_install`、`api_tty`、`api_metric_series`、`terminal`、`api_proxy`、
+    `api_proxy_ws`、`api_fs_ws`、`api_tty_ws`。
+  - 共享状态都抽成了对象，不再挂在 AdminServer 上（都经 `AdminDeps` 传入）：
+    - `ConsoleWsRegistry`（`admin_console_ws.hpp`）：管理台 WS 会话登记。撤权后断开旧连接不必回到 AdminServer。
+    - `TerminalHub`（`admin_ws.hpp`）：Web 终端/文件/端口 WS 会话表。
+    - `AlertState` / `PlaybookState`（`admin_alerts.hpp`）：告警队列、发送统计、设备在线表、
+      证书去重与自愈剧本队列。
+    - `RequestStats`（`admin_metrics.hpp`）：请求数/耗时/状态码分桶，pre/postprocessor 只写它。
+    - `StopFlag`（`admin_runtime.hpp`）：后台线程的停止信号，线程体只问「要停了吗」。
+    - `AdminSettings`（`admin_settings.cpp`）：系统配置的进程内缓存。
+    - `admin_authz.cpp`：授权边界与撤权联动（`grantDeniedIn` / `kickClientsIn` …）。
+  - 路由辅助按「要不要角色 / 要不要操作者 / 要不要额外参数」分了四类：
     `onRoute` / `onRoleRoute` / `onActorRoute`（分发这类要记 actor）/ `onActionRoute`
     （pause/resume 共用一个 handler），异步回包的用 `onRouteAsync` / `onRoleRouteAsync`。
-  - 系统配置的进程内缓存抽成了 `AdminSettings`（`admin_settings.cpp`）：`load/set/intOf/strOf/snapshot`，
-    写库与缓存更新在同一处，handler 拿 `d.settings`。`AdminServer::settingInt` 等只是转调，其余模块不用改。
-  - 剩余模块仍是成员函数（成员版本转调同一份自由函数实现，行为一致）。逐个迁移时先看它依赖了
-    哪些服务端状态：
-    | 依赖 | 迁移前要先抽出来 |
-    |---|---|
-    | `settings_` / `settings_mu_` 缓存 | 抽成 `AdminSettings`（settings 模块本身） |
-    | `grantDenied` / `manageDenied` / `subjectScope` 等授权边界 | 抽成自由函数（api_permission/api_users/api_accounts） |
-    | `kickClients*` / `kickConsoleWsOf*` | 抽成自由函数（api_accounts/api_admin_tokens） |
-    | `alert_q_` / `http_req_*` / SSE 连接表 | 先抽成独立的小对象（api_streams/alert_notifier） |
+  - WebSocket 没有 `HttpContext`：`adminWsOpen/adminWsMessage/adminWsClose`（terminal.cpp）
+    按路径分发到 `handleFsWsOpenIn` / `handleTtyWsOpenIn` / `handleDeviceWsOpenIn` 等，
+    身份在 open 时用 `wsAuthorizeIn` 解析一次并存进会话。
+  - 需要后台线程的 handler 用 `AdminDeps::spawn`（部署作业），由 AdminServer 统一 join，
+    handler 里不再出现 `std::thread().detach()`。
+  - `admin_server.hpp` 只剩生命周期：`start/stop`、worker 容器、`registerXxxRoutes()` 声明、
+    设置缓存与 relay 线程投递（`callRelay`）。新增端点不需要改它。
 - 管理台的端点按模块注册：`admin_routes.cpp` 只做请求计数、登录/首页/静态资源与设备代理，
-  其余每个 `api_*.cpp` 在文件末尾实现自己的 `registerXxxRoutes()`，`on(need, method, path, handler)`
+  其余每个 `api_*.cpp` 在文件末尾实现自己的 `registerXxxRoutes()`，`onRoute(need, method, path, handler)`
   负责权限校验。新增端点写在对应模块里，不再往单个 900 行的路由表里塞。
 
 ## 协议要点
