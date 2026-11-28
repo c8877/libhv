@@ -74,8 +74,5 @@ std::string nmapPath();
 // 参数校验 + 生成 argv。失败时 err 是可直接展示给用户的原因。
 bool nmapValidate(const NmapOptions& opt, std::string& err);
 bool nmapBuildArgv(const NmapOptions& opt, std::vector<std::string>& argv, std::string& err);
-// 合法时返回可复制的命令行，非法时返回空串并把原因写进 err
-std::string nmapCommandLine(const NmapOptions& opt, std::string& err);
-
 // 同步执行。cancel 非空时每 100ms 检查一次，置位会杀掉 nmap 进程组。
 NmapRunResult nmapRun(const NmapOptions& opt, std::atomic<bool>* cancel = nullptr);

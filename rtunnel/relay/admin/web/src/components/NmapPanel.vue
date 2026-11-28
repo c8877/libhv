@@ -266,10 +266,16 @@ async function run() {
     elapsed.value += 1
   }, 1000)
   try {
+    // script_names 在表单里是逗号分隔的字符串，协议要数组
+    const names = String(form.script_names || '')
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean)
     const r = await Api.post(`/api/v1/agents/${encodeURIComponent(props.devid)}/nmap`, {
       target,
       profile: props.profile,
       ...form,
+      script_names: names,
     })
     if (stopped) return
     if (!r || r.ok === false) {

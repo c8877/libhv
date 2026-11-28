@@ -566,7 +566,11 @@ bool nmapBuildArgv(const NmapOptions& opt, std::vector<std::string>& argv, std::
         version = true;
         os = true;
         trace = true;
-        if (groups.empty() && opt.script_names.empty()) groups.push_back("default");
+    }
+    // 脚本页什么都不选时按 default 跑，和界面预览保持一致
+    if ((opt.profile == "scripts" || opt.profile == "intense") &&
+        groups.empty() && opt.script_names.empty()) {
+        groups.push_back("default");
     }
     if (version) {
         argv.push_back("-sV");
@@ -596,15 +600,6 @@ bool nmapBuildArgv(const NmapOptions& opt, std::vector<std::string>& argv, std::
         }
     }
     return true;
-}
-
-std::string nmapCommandLine(const NmapOptions& opt, std::string& err) {
-    std::vector<std::string> argv;
-    if (!nmapBuildArgv(opt, argv, err)) return std::string();
-    // 预览里补上结果文件，让用户知道输出去了哪里
-    std::string cmd = joinCommand(argv);
-    cmd += " -oN <tmp>/normal.txt -oG <tmp>/grep.txt " + shellQuote(opt.target);
-    return cmd;
 }
 
 NmapRunResult nmapRun(const NmapOptions& opt, std::atomic<bool>* cancel) {
