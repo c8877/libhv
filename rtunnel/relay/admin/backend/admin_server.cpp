@@ -38,123 +38,37 @@ void AdminServer::loadActorPerms() {
     loadActorPermsFrom(deps());
 }
 
-std::string AdminServer::grantDenied(const DbPermScope& want) const {
-    if (tl_actor.super) return std::string();
-    if (want.super) return "只有超级管理员可以操作超级权限组";
-    for (const auto& r : want.resources) {
-        if (!tl_actor.perms.count(r)) return "不能授予自己没有的资源: " + r;
-        // 全局键会影响范围外设备/整机配置，需要自己拥有「全局权限」
-        if (permIsGlobal(r) && !tl_actor.global_scope)
-            return "不能授予全局资源（需要全局权限）: " + r;
-    }
-    if (want.global_scope && !tl_actor.global_scope) return "不能授予全局权限";
-    if (want.all_devices && !tl_actor.all_devices) return "不能授予全部设备";
-    if (!tl_actor.all_devices) {
-        for (const auto& d : want.devices) {
-            if (!tl_actor.devices.count(d)) return "不能授予自己无权访问的设备: " + d;
-        }
-    }
-    if (!adminPortsCovered(tl_actor.ports, want.ports)) return "不能授予超出自己范围的端口: " + want.ports;
-    return std::string();
+std::string AdminServer::grantDenied(const DbPermScope& want) {
+    return grantDeniedIn(deps(), want);
 }
 
-std::string AdminServer::manageDenied(const DbPermScope& target) const {
-    if (tl_actor.super) return std::string();
-    if (target.super) return "只有超级管理员可以操作超级权限组";
-    for (const auto& r : target.resources) {
-        if (!tl_actor.perms.count(r))
-            return "目标当前权限高于你的权限，不能修改: " + r;
-        if (permIsGlobal(r) && !tl_actor.global_scope)
-            return "目标拥有全局权限，不能修改: " + r;
-    }
-    if (target.global_scope && !tl_actor.global_scope) return "目标拥有全局权限，不能修改";
-    if (target.all_devices && !tl_actor.all_devices) return "目标拥有全部设备权限，不能修改";
-    if (!tl_actor.all_devices) {
-        for (const auto& d : target.devices) {
-            if (!tl_actor.devices.count(d))
-                return "目标当前设备超出你的范围，不能修改: " + d;
-        }
-    }
-    if (!adminPortsCovered(tl_actor.ports, target.ports))
-        return "目标当前端口范围超出你的范围，不能修改: " + target.ports;
-    return std::string();
+std::string AdminServer::manageDenied(const DbPermScope& target) {
+    return manageDeniedIn(deps(), target);
 }
 
 bool AdminServer::subjectScope(const std::string& type, const std::string& sid, DbPermScope& out) {
-    if (type == "user") {
-        DbUser u;
-        if (!db_.findUserById(atoll(sid.c_str()), u)) return false;
-        return db_.permScopeOfUser(u.id, out);
-    }
-    if (type == "client") return db_.permScopeOfClient(atoll(sid.c_str()), out);
-    if (type == "atk") {
-        DbTokenSpec spec;
-        long long uid = 0;
-        std::string uname, terr;
-        if (!db_.adminTokenSpec(atoll(sid.c_str()), spec, uid, uname, nullptr, terr)) return false;
-        DbUser u;
-        if (!db_.findUserById(uid, u)) return false;
-        return db_.permScopeOfAdminToken(atoll(sid.c_str()), uid, out);
-    }
-    if (type == "rtk") {
-        DbTokenSpec spec;
-        long long aid = 0;
-        std::string terr;
-        if (!db_.clientTokenSpec(atoll(sid.c_str()), spec, aid, nullptr, terr)) return false;
-        return db_.permScopeOfClientToken(atoll(sid.c_str()), aid, out);
-    }
-    return false;
+    return subjectScopeIn(deps(), type, sid, out);
 }
 
 std::string AdminServer::accountDenied(long long account_id) {
-    DbPermScope sc;
-    if (!db_.permScopeOfClient(account_id, sc)) return "接入账号不存在";
-    return manageDenied(sc);
+    return accountDeniedIn(deps(), account_id);
 }
 
 std::string AdminServer::accountTenantDenied(long long account_id) {
-    if (!tl_actor.is_client) return std::string();   // 控制台账号可以跨租户运维
-    long long t = 0;
-    if (!db_.tenantOfClient(account_id, t)) return "接入账号不存在";
-    if (t != tl_actor.tenant_id) return "不在本租户";
-    return std::string();
+    return accountTenantDeniedIn(deps(), account_id);
 }
 
 std::string AdminServer::subjectTenantDenied(const std::string& type, const std::string& id) {
-    if (!tl_actor.is_client) return std::string();
-    if (type == "client") return accountTenantDenied(atoll(id.c_str()));
-    if (type == "rtk") {
-        DbTokenSpec spec;
-        long long acc = 0;
-        std::string err;
-        if (!db_.clientTokenSpec(atoll(id.c_str()), spec, acc, nullptr, err)) return "令牌不存在";
-        return accountTenantDenied(acc);
-    }
-    return "接入令牌不能操作该对象";
+    return subjectTenantDeniedIn(deps(), type, id);
 }
 
 void AdminServer::kickSubjectShrunk(const std::string& type, const std::string& sid,
                                     const DbPermScope& before, const char* reason) {
-    DbPermScope after;
-    if (!subjectScope(type, sid, after)) return;
-    if (dbPermCovers(after, before)) return;   // 扩容/改名不打断
-    if (type == "client") {
-        kickClientsById(atoll(sid.c_str()), reason);
-    } else if (type == "rtk") {
-        kickClients({}, atoll(sid.c_str()), reason);
-    } else if (type == "atk") {
-        kickConsoleWsOfToken(atoll(sid.c_str()), reason);
-    }
+    kickSubjectShrunkIn(deps(), type, sid, before, reason);
 }
 
 std::string AdminServer::grantGroupsDenied(const std::vector<long long>& ids) {
-    for (long long id : ids) {
-        DbPermScope gs;
-        if (!db_.permGroupScope(id, gs)) return "权限组不存在: " + std::to_string(id);
-        std::string why = grantDenied(gs);
-        if (!why.empty()) return why;
-    }
-    return std::string();
+    return grantGroupsDeniedIn(deps(), ids);
 }
 
 
@@ -279,24 +193,13 @@ void AdminServer::auditEx(const std::string& action, const std::string& target_t
     writeAuditEx(deps(), action, target_type, target_id, result, detail, op_id);
 }
 
-int AdminServer::kickClients(const std::vector<std::string>& users, long long token_id, const char* reason) {
-    if (users.empty() && token_id <= 0) return 0;
-    std::string why = reason ? reason : "revoked";
-    std::string out = callRelay([this, users, token_id, why]() {
-        return std::to_string(relay_->kickClientSessions(users, token_id, why.c_str()));
-    });
-    int n = atoi(out.c_str());
-    if (n > 0) logf_("[admin] %s: closed %d client session(s)", why.c_str(), n);
-    return n;
+int AdminServer::kickClients(const std::vector<std::string>& users, long long token_id,
+                             const char* reason) {
+    return kickClientsIn(deps(), users, token_id, reason);
 }
 
 void AdminServer::kickClientsById(long long account_id, const char* reason) {
-    std::string aj, err;
-    if (!db_.clientAccountGet(account_id, aj, err)) return;
-    auto a = nlohmann::json::parse(aj, nullptr, false);
-    if (a.is_discarded()) return;
-    std::string user = a.value("username", std::string());
-    if (!user.empty()) kickClients({user}, -1, reason);
+    kickClientsByIdIn(deps(), account_id, reason);
 }
 
 // ---------------------------------------------------------------- 管理台 WS 会话
@@ -304,93 +207,30 @@ void AdminServer::kickClientsById(long long account_id, const char* reason) {
 // 这里登记每条的所属账号（和 atk 令牌），撤权/停用/吊销后主动断开，避免旧连接
 // 继续用已经撤销的权限操作设备。
 
-void AdminServer::registerConsoleWs(const WebSocketChannelPtr& ws, const AdminActor& a, const char* kind) {
-    if (!ws) return;
-    ConsoleWsEntry e;
-    e.ws = ws;
-    e.user_id = a.id;
-    e.token_id = a.token_id;
-    e.username = a.username;
-    e.kind = kind ? kind : "";
-    e.opened_ms = AdminDb::nowMs();
-    std::lock_guard<std::mutex> lk(console_ws_mu_);
-    console_ws_[ws.get()] = std::move(e);
+void AdminServer::registerConsoleWs(const WebSocketChannelPtr& ws, const AdminActor& a,
+                                    const char* kind) {
+    console_ws_.add(ws, a.id, a.token_id, a.username, kind);
 }
 
 void AdminServer::unregisterConsoleWs(const hv::WebSocketChannel* ws) {
-    if (!ws) return;
-    std::lock_guard<std::mutex> lk(console_ws_mu_);
-    console_ws_.erase(ws);
-}
-
-// 关闭匹配的会话。先在锁内摘出来再关：close() 会同步触发 onclose → unregister，
-// 持锁关会自锁。
-static int closeConsoleWs(std::vector<WebSocketChannelPtr>& victims, const char* reason) {
-    int n = 0;
-    for (auto& ws : victims) {
-        if (!ws) continue;
-        logf_("[admin] console ws closed: %s", reason ? reason : "revoked");
-        ++n;
-        if (ws->isConnected()) ws->close();
-    }
-    return n;
+    console_ws_.remove(ws);
 }
 
 int AdminServer::kickConsoleWsOfUser(long long user_id, const char* reason) {
-    if (user_id <= 0) return 0;
-    std::vector<WebSocketChannelPtr> victims;
-    {
-        std::lock_guard<std::mutex> lk(console_ws_mu_);
-        for (auto it = console_ws_.begin(); it != console_ws_.end();) {
-            if (it->second.user_id != user_id) { ++it; continue; }
-            if (auto ws = it->second.ws.lock()) victims.push_back(std::move(ws));
-            it = console_ws_.erase(it);
-        }
-    }
-    return closeConsoleWs(victims, reason);
+    return console_ws_.kickUser(user_id, reason);
 }
 
 int AdminServer::kickConsoleWsOfToken(long long token_id, const char* reason) {
-    if (token_id <= 0) return 0;
-    std::vector<WebSocketChannelPtr> victims;
-    {
-        std::lock_guard<std::mutex> lk(console_ws_mu_);
-        for (auto it = console_ws_.begin(); it != console_ws_.end();) {
-            if (it->second.token_id != token_id) { ++it; continue; }
-            if (auto ws = it->second.ws.lock()) victims.push_back(std::move(ws));
-            it = console_ws_.erase(it);
-        }
-    }
-    return closeConsoleWs(victims, reason);
+    return console_ws_.kickToken(token_id, reason);
 }
 
 std::map<long long, DbPermScope> AdminServer::snapshotUserScopes() {
-    std::map<long long, DbPermScope> out;
-    std::vector<DbUser> us;
-    if (!db_.ok() || !db_.listUsers(us)) return out;
-    for (auto& u : us) {
-        DbPermScope sc;
-        db_.permScopeOfUser(u.id, sc);
-        out[u.id] = std::move(sc);
-    }
-    return out;
+    return snapshotUserScopesIn(deps());
 }
 
-void AdminServer::kickConsoleWsShrunk(const std::map<long long, DbPermScope>& before, const char* reason) {
-    if (before.empty()) return;
-    int n = 0;
-    for (auto& kv : before) {
-        DbUser u;
-        if (!db_.findUserById(kv.first, u) || u.status != "active") {
-            n += kickConsoleWsOfUser(kv.first, reason);
-            continue;
-        }
-        DbPermScope after;
-        db_.permScopeOfUser(u.id, after);
-        // 新范围覆盖旧范围 = 没缩；否则断开
-        if (!dbPermCovers(after, kv.second)) n += kickConsoleWsOfUser(kv.first, reason);
-    }
-    if (n > 0) logf_("[admin] console ws: %d session(s) closed (%s)", n, reason ? reason : "revoked");
+void AdminServer::kickConsoleWsShrunk(const std::map<long long, DbPermScope>& before,
+                                      const char* reason) {
+    kickConsoleWsShrunkIn(deps(), before, reason);
 }
 
 // ---------------------------------------------------------------- 前端

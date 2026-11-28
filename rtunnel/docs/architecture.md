@@ -74,7 +74,16 @@ rtunnel/
   `admin_server.hpp`，改一个 handler 只重编它自己。
   - 已迁移：`api_certs`（5）、`api_usage`（1）、`api_tenant`（3）、`api_billing`（8）、
     `api_settings`（5，含 profile/logout-all）、`api_upload`（2）、`api_files`（6）、
-    `api_relay`（12）、`api_dist`（8）、`api_operations`（5）。
+    `api_relay`（12）、`api_dist`（8）、`api_operations`（5）、
+    `api_permission`（25）、`api_users`（12）、`api_accounts`（12）、`api_admin_tokens`（5）。
+  - 两块共享状态也抽成了对象/自由函数，不再挂在 AdminServer 上：
+    - `ConsoleWsRegistry`（`admin_console_ws.hpp`）：管理台 WS 会话登记（add/remove/kickUser/
+      kickToken/kickAll）。`AdminDeps.console_ws` 直接可用，撤权后断开旧连接不必回到 AdminServer。
+    - `admin_authz.cpp`：授权边界与撤权联动——`grantDeniedIn` / `manageDeniedIn` /
+      `subjectScopeIn` / `accountDeniedIn` / `accountTenantDeniedIn` / `subjectTenantDeniedIn` /
+      `grantGroupsDeniedIn` / `snapshotUserScopesIn`，以及 `kickClientsIn` /
+      `kickClientsByIdIn` / `kickSubjectShrunkIn` / `kickConsoleWsShrunkIn` / `kickDevicesOfDtkIn`。
+      这些只依赖 `tl_actor` + `AdminDb` + 数据面回调，所以能独立成 free function。
   - 路由辅助按「要不要角色 / 要不要操作者 / 要不要额外参数」分了四个：
     `onRoute` / `onRoleRoute` / `onActorRoute`（分发这类要记 actor）/ `onActionRoute`
     （pause/resume 共用一个 handler），异步回包的用 `onRouteAsync` / `onRoleRouteAsync`。

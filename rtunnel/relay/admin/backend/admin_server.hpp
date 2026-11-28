@@ -68,7 +68,9 @@ public:
     // 供 terminal.cpp 等协作模块使用
     const AdminConfig& config() const { return cfg_; }
     // 已迁移成自由函数的 handler（api_certs.cpp 等）通过它取依赖
-    AdminDeps deps() { return AdminDeps(&cfg_, &db_, &settings_, &audit_, &bus_, &service_, relay_); }
+    AdminDeps deps() {
+        return AdminDeps(&cfg_, &db_, &settings_, &console_ws_, &audit_, &bus_, &service_, relay_);
+    }
     // 建设备流（终端/文件/服务/跳板）只需要这两项，代理层因此不依赖 AdminConfig
     ProxyDeps proxyDeps() const { return ProxyDeps{cfg_.proxy_secret, cfg_.shell_relay_port}; }
     hv::HttpServer&    httpServer() { return server_; }
@@ -90,11 +92,11 @@ private:
     bool        scopeRestricted();
     // 给予边界：返回空串表示允许，否则是拒绝原因。
     // want 描述要授予的资源/设备/端口；一律要求是本操作者有效权限的子集。
-    std::string grantDenied(const DbPermScope& want) const;
+    std::string grantDenied(const DbPermScope& want);
     // 一组权限组是否都能被当前操作者授予（组的 super 与授权面都要在自己范围内）
     std::string grantGroupsDenied(const std::vector<long long>& ids);
     // 能否操作这个主体：目标当前有效权限必须是自己权限的子集（防止横向降权/越权改组）
-    std::string manageDenied(const DbPermScope& target) const;
+    std::string manageDenied(const DbPermScope& target);
     // 接入账号是否在自己可管理的范围内（不在返回原因，空串表示可以）
     std::string accountDenied(long long account_id);
     // 接入令牌只能操作本租户的接入账号（控制台账号不受限）
@@ -298,31 +300,6 @@ private:
     void handleKickStream(const HttpContextPtr& ctx, const std::string& role);
     void handleKickAgent(const HttpContextPtr& ctx, const std::string& role);
     // api_groups.cpp
-    void handlePermissionDicts(const HttpContextPtr& ctx);
-    void handlePermResources(const HttpContextPtr& ctx);
-    void handlePermGroupDetail(const HttpContextPtr& ctx);
-    void handlePermSubjects(const HttpContextPtr& ctx);
-    void handleResDeviceUpdate(const HttpContextPtr& ctx, const std::string& role);
-    void handleSubjectGroups(const HttpContextPtr& ctx);
-    void handleSubjectGroupsSave(const HttpContextPtr& ctx, const std::string& role);
-    void handlePermResourceUpdate(const HttpContextPtr& ctx, const std::string& role);
-    void handlePermGroups(const HttpContextPtr& ctx);
-    void handlePermGroupSave(const HttpContextPtr& ctx, const std::string& role);
-    void handlePermGroupDelete(const HttpContextPtr& ctx, const std::string& role);
-    void handlePermGroupMembers(const HttpContextPtr& ctx);
-    void handlePermGroupMembersSave(const HttpContextPtr& ctx, const std::string& role);
-    void handleClientPermGroups(const HttpContextPtr& ctx);
-    void handleClientPermGroupsSave(const HttpContextPtr& ctx, const std::string& role);
-    void handleUserPermGroups(const HttpContextPtr& ctx);
-    void handleUserPermGroupsSave(const HttpContextPtr& ctx, const std::string& role);
-    void handleDictPorts(const HttpContextPtr& ctx);
-    void handleDictPortAdd(const HttpContextPtr& ctx, const std::string& role);
-    void handleDictTtys(const HttpContextPtr& ctx);
-    void handleDictTtyAdd(const HttpContextPtr& ctx, const std::string& role);
-    void handleDictBatchAdd(const HttpContextPtr& ctx, const std::string& role, const std::string& kind);
-    void handleDictUpdate(const HttpContextPtr& ctx, const std::string& role, const std::string& kind);
-    void handleDictDelete(const HttpContextPtr& ctx, const std::string& role, const std::string& kind);
-    void handleDictBatchDelete(const HttpContextPtr& ctx, const std::string& role, const std::string& kind);
 
 
 
@@ -337,36 +314,7 @@ private:
     void handleShutdown(const HttpContextPtr& ctx, const std::string& role);
     void handleMetrics(const HttpContextPtr& ctx);
     // api_users.cpp
-    void handleSetupStatus(const HttpContextPtr& ctx);
-    void handleSetup(const HttpContextPtr& ctx);
-    void handleLogin(const HttpContextPtr& ctx);
-    void handleLogout(const HttpContextPtr& ctx);
-    void handleMe(const HttpContextPtr& ctx);
-    void handleUsers(const HttpContextPtr& ctx);
-    void handleUserCreate(const HttpContextPtr& ctx, const AdminActor& actor);
-    void handleUserPassword(const HttpContextPtr& ctx, const AdminActor& actor);
-    void handleUserStatus(const HttpContextPtr& ctx, const AdminActor& actor);
-    void handleUserRole(const HttpContextPtr& ctx, const AdminActor& actor);
-    void handleUserDelete(const HttpContextPtr& ctx, const AdminActor& actor);
-    void handleClientAccounts(const HttpContextPtr& ctx);
-    void handleClientAccountGet(const HttpContextPtr& ctx);
-    void handleClientAccountCreate(const HttpContextPtr& ctx, const std::string& role);
-    void handleClientAccountUpdate(const HttpContextPtr& ctx, const std::string& role);
-    void handleClientAccountDelete(const HttpContextPtr& ctx, const std::string& role);
-    void handleClientAccountKick(const HttpContextPtr& ctx, const std::string& role);
-    void handleClientAccountEffective(const HttpContextPtr& ctx);
-    void handleClientTokens(const HttpContextPtr& ctx);
-    void handleClientTokenCreate(const HttpContextPtr& ctx, const std::string& role);
-    void handleClientTokenUpdate(const HttpContextPtr& ctx, const std::string& role);
-    void handleClientTokenRotate(const HttpContextPtr& ctx, const std::string& role);
-    void handleClientTokenDelete(const HttpContextPtr& ctx, const std::string& role);
     // 管理台账号 API Token（api_admin_tokens.cpp）
-    void handleAdminTokens(const HttpContextPtr& ctx, const AdminActor& actor);
-    void handleAdminTokenCreate(const HttpContextPtr& ctx, const AdminActor& actor);
-    void handleAdminTokenUpdate(const HttpContextPtr& ctx, const AdminActor& actor);
-    void handleAdminTokenRotate(const HttpContextPtr& ctx, const AdminActor& actor);
-    void handleAdminTokenDelete(const HttpContextPtr& ctx, const AdminActor& actor);
-    void handleDeviceList(const HttpContextPtr& ctx);
     // api_proxy.cpp
     int  handleDeviceProxy(const HttpContextPtr& ctx);
     void handleDeviceWsOpen(const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
@@ -422,16 +370,8 @@ private:
     std::map<hv::WebSocketChannel*, std::shared_ptr<TerminalSession>> terms_;
     std::mutex terms_mu_;          // 多个 HTTP worker 会并发进出 WS open/message/close
     // 管理台 WS 主体（所有 WS 入口共用，key 为 channel 指针，value 里存 weak 避免续命）
-    struct ConsoleWsEntry {
-        std::weak_ptr<hv::WebSocketChannel> ws;
-        long long   user_id = 0;
-        long long   token_id = 0;
-        std::string username;
-        std::string kind;          // terminal / tty / fs / svc / proxy
-        long long   opened_ms = 0;
-    };
-    std::map<const hv::WebSocketChannel*, ConsoleWsEntry> console_ws_;
-    std::mutex console_ws_mu_;
+    // 管理台 WS 会话登记（实现见 admin_console_ws.cpp）
+    ConsoleWsRegistry console_ws_;
     void onWsOpen(const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
     void onWsMessage(const WebSocketChannelPtr& channel, const std::string& msg);
     void onWsClose(const WebSocketChannelPtr& channel);

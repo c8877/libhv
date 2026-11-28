@@ -22,6 +22,7 @@
 #include "relay/audit_log.hpp"
 #include "admin_db.hpp"
 #include "admin_settings.hpp"
+#include "admin_console_ws.hpp"
 #include "event_bus.hpp"
 
 struct AdminConfig {
@@ -70,6 +71,7 @@ struct AdminDeps {
     const AdminConfig* cfg = nullptr;
     AdminDb*           db = nullptr;
     AdminSettings*     settings = nullptr;   // 系统配置缓存（admin_settings.hpp）
+    ConsoleWsRegistry* console_ws = nullptr; // 管理台 WS 会话登记（admin_console_ws.hpp）
     AuditLog*          audit = nullptr;
     EventBus*          bus = nullptr;
     hv::HttpService*   service = nullptr;
@@ -77,9 +79,9 @@ struct AdminDeps {
 
     AdminDeps() = default;
     // C++11 下带默认成员初始化的类型不是聚合，显式给构造函数
-    AdminDeps(const AdminConfig* c, AdminDb* a, AdminSettings* st, AuditLog* au, EventBus* e,
-              hv::HttpService* sv, RelayServer* r)
-        : cfg(c), db(a), settings(st), audit(au), bus(e), service(sv), relay(r) {}
+    AdminDeps(const AdminConfig* c, AdminDb* a, AdminSettings* st, ConsoleWsRegistry* cw,
+              AuditLog* au, EventBus* e, hv::HttpService* sv, RelayServer* r)
+        : cfg(c), db(a), settings(st), console_ws(cw), audit(au), bus(e), service(sv), relay(r) {}
 };
 
 using AdminHandler = void (*)(const AdminDeps&, const HttpContextPtr&);
@@ -108,6 +110,39 @@ int         checkPerm(const AdminDeps& d, const HttpContextPtr& ctx, const std::
 bool devScopeRestricted();
 std::vector<std::string> myDevidsOf(const AdminDeps& d);
 bool ownsDevidIn(const AdminDeps& d, const std::string& devid);
+
+// ---- 授权边界（把「能不能授予/修改某个范围」的判断从 handler 里独立出来）----
+// 授予：目标范围不能超过自己的权限（资源键、全局、全部设备、设备列表、端口）
+std::string grantDeniedIn(const AdminDeps& d, const DbPermScope& want);
+// 修改：目标当前范围不能高于自己
+std::string manageDeniedIn(const AdminDeps& d, const DbPermScope& target);
+// 主体（user/atk/client/rtk）的当前有效范围；主体不存在返回 false
+bool subjectScopeIn(const AdminDeps& d, const std::string& type, const std::string& id,
+                    DbPermScope& out);
+std::string accountDeniedIn(const AdminDeps& d, long long account_id);
+// 接入令牌只能操作本租户的接入账号（控制台账号不受限）
+std::string accountTenantDeniedIn(const AdminDeps& d, long long account_id);
+std::string subjectTenantDeniedIn(const AdminDeps& d, const std::string& type,
+                                  const std::string& id);
+// 一次校验一组权限组是否都在自己的授予范围内
+std::string grantGroupsDeniedIn(const AdminDeps& d, const std::vector<long long>& ids);
+// 所有管理账号当前的有效范围（权限组变更前后对比用）
+std::map<long long, DbPermScope> snapshotUserScopesIn(const AdminDeps& d);
+
+// ---- 撤权联动（权限变化后断开已收窄的在线会话）----
+// token_id > 0 时只关该令牌的会话；users 为空且 token_id <= 0 时什么都不做
+int  kickClientsIn(const AdminDeps& d, const std::vector<std::string>& users, long long token_id,
+                   const char* reason);
+void kickClientsByIdIn(const AdminDeps& d, long long account_id, const char* reason);
+// 主体换组后按类型断开已收窄的会话（user→管理台 WS，atk→管理台 WS，client/rtk→接入会话）
+void kickSubjectShrunkIn(const AdminDeps& d, const std::string& type, const std::string& id,
+                         const DbPermScope& before, const char* reason);
+// 权限组变更前后对比：只断开有效权限变小的管理账号
+void kickConsoleWsShrunkIn(const AdminDeps& d, const std::map<long long, DbPermScope>& before,
+                           const char* reason);
+
+// 设备令牌被删/停用/轮换后，绑在它上面的设备立即踢下线（改设置页/令牌页都用）
+void kickDevicesOfDtkIn(const AdminDeps& d, long long dtk_id);
 
 // ---- 审计 ----
 void writeAudit(const AdminDeps& d, const std::string& role, const std::string& action,

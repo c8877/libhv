@@ -42,10 +42,10 @@ DbTokenSpec specFromJson(const json& req, DbTokenSpec def) {
 }
 } // namespace
 
-void AdminServer::handleClientAccounts(const HttpContextPtr& ctx) {
+static void handleClientAccounts(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string q = ctx->param("q");
     std::string out;
-    if (!db_.clientAccountList(q, out)) {
+    if (!d.db->clientAccountList(q, out)) {
         ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
         ctx->send("{\"error\":\"db error\"}");
         return;
@@ -64,49 +64,52 @@ void AdminServer::handleClientAccounts(const HttpContextPtr& ctx) {
     ctx->send(out);
 }
 
-void AdminServer::handleClientAccountGet(const HttpContextPtr& ctx) {
+
+static void handleClientAccountGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long id = atoll(ctx->param("id").c_str());
-    std::string td = accountTenantDenied(id);
+    std::string td = accountTenantDeniedIn(d, id);
     if (!td.empty()) { apiError(ctx, HTTP_STATUS_FORBIDDEN, td); return; }
     std::string out, err;
-    if (!db_.clientAccountGet(id, out, err)) { apiNotFound(ctx, err); return; }
+    if (!d.db->clientAccountGet(id, out, err)) { apiNotFound(ctx, err); return; }
     ctx->send(out);
 }
 
-void AdminServer::handleClientAccountCreate(const HttpContextPtr& ctx, const std::string& role) {
+
+static void handleClientAccountCreate(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     json req = json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
     std::string username = req.value("username", "");
     long long tenant_id = req.value("tenant_id", (long long)1);
     // 接入令牌只能在自租户内建账号，不能通过 tenant_id 跳到别的租户
     if (tl_actor.is_client) tenant_id = tl_actor.tenant_id;
-    if (!db_.tenantExists(tenant_id)) { apiBad(ctx, "租户不存在"); return; }
+    if (!d.db->tenantExists(tenant_id)) { apiBad(ctx, "租户不存在"); return; }
     long long id = 0;
     std::string err;
-    if (!db_.clientAccountCreate(username, req.value("display_name", ""), req.value("note", ""),
+    if (!d.db->clientAccountCreate(username, req.value("display_name", ""), req.value("note", ""),
                                  tenant_id, role, id, err)) {
         apiBad(ctx, err);
         return;
     }
-    audit(role, "client_account.create", username);
-    refreshTokenCache();
-    refreshGroupAcl();
+    writeAudit(d, role, "client_account.create", username);
+    refreshTokenCacheIn(d);
+    refreshGroupAclIn(d);
     json out; out["id"] = id; out["username"] = username;
     ctx->send(out.dump());
 }
 
-void AdminServer::handleClientAccountUpdate(const HttpContextPtr& ctx, const std::string& role) {
+
+static void handleClientAccountUpdate(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     long long id = atoll(ctx->param("id").c_str());
     json req = json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
-    std::string denied = accountTenantDenied(id);
-    if (denied.empty()) denied = currentActor().super ? std::string() : accountDenied(id);
+    std::string denied = accountTenantDeniedIn(d, id);
+    if (denied.empty()) denied = currentActorSnapshot().super ? std::string() : accountDeniedIn(d, id);
     if (!denied.empty()) { apiError(ctx, HTTP_STATUS_FORBIDDEN, denied); return; }
     std::string username, cur_status = "active";
     long long cur_tenant = 1;
     {
         std::string aj, aerr;
-        if (db_.clientAccountGet(id, aj, aerr)) {
+        if (d.db->clientAccountGet(id, aj, aerr)) {
             auto a = json::parse(aj, nullptr, false);
             if (!a.is_discarded()) {
                 username = a.value("username", std::string());
@@ -120,96 +123,101 @@ void AdminServer::handleClientAccountUpdate(const HttpContextPtr& ctx, const std
     if (req.contains("status") && req["status"].is_string()) status = req["status"].get<std::string>();
     long long tenant_id = req.value("tenant_id", cur_tenant);
     if (tl_actor.is_client) tenant_id = tl_actor.tenant_id;
-    if (!db_.tenantExists(tenant_id)) { apiBad(ctx, "租户不存在"); return; }
+    if (!d.db->tenantExists(tenant_id)) { apiBad(ctx, "租户不存在"); return; }
     std::string err;
-    if (!db_.clientAccountUpdate(id, req.value("display_name", ""), req.value("note", ""), status,
+    if (!d.db->clientAccountUpdate(id, req.value("display_name", ""), req.value("note", ""), status,
                                  tenant_id, err)) {
         apiNotFound(ctx, err);
         return;
     }
-    audit(role, "client_account.update", std::to_string(id) + " status=" + status);
-    refreshTokenCache();
-    refreshGroupAcl();
+    writeAudit(d, role, "client_account.update", std::to_string(id) + " status=" + status);
+    refreshTokenCacheIn(d);
+    refreshGroupAclIn(d);
     if (status != "active" && !username.empty())
-        kickClients({username}, -1, "account disabled");
+        kickClientsIn(d, {username}, -1, "account disabled");
     ctx->send("{\"ok\":true}");
 }
 
-void AdminServer::handleClientAccountDelete(const HttpContextPtr& ctx, const std::string& role) {
+
+static void handleClientAccountDelete(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     long long id = atoll(ctx->param("id").c_str());
-    std::string denied = accountTenantDenied(id);
-    if (denied.empty()) denied = currentActor().super ? std::string() : accountDenied(id);
+    std::string denied = accountTenantDeniedIn(d, id);
+    if (denied.empty()) denied = currentActorSnapshot().super ? std::string() : accountDeniedIn(d, id);
     if (!denied.empty()) { apiError(ctx, HTTP_STATUS_FORBIDDEN, denied); return; }
     std::string username;
     {
         std::string aj, aerr;
-        if (db_.clientAccountGet(id, aj, aerr)) {
+        if (d.db->clientAccountGet(id, aj, aerr)) {
             auto a = json::parse(aj, nullptr, false);
             if (!a.is_discarded()) username = a.value("username", std::string());
         }
     }
     std::string err;
-    if (!db_.clientAccountDelete(id, err)) { apiNotFound(ctx, err); return; }
-    audit(role, "client_account.delete", std::to_string(id));
-    refreshTokenCache();
-    refreshGroupAcl();
-    if (!username.empty()) kickClients({username}, -1, "account deleted");
+    if (!d.db->clientAccountDelete(id, err)) { apiNotFound(ctx, err); return; }
+    writeAudit(d, role, "client_account.delete", std::to_string(id));
+    refreshTokenCacheIn(d);
+    refreshGroupAclIn(d);
+    if (!username.empty()) kickClientsIn(d, {username}, -1, "account deleted");
     ctx->send("{\"ok\":true}");
 }
 
-void AdminServer::handleClientAccountKick(const HttpContextPtr& ctx, const std::string& role) {
+
+static void handleClientAccountKick(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     long long id = atoll(ctx->param("id").c_str());
-    std::string denied = accountTenantDenied(id);
-    if (denied.empty()) denied = currentActor().super ? std::string() : accountDenied(id);
+    std::string denied = accountTenantDeniedIn(d, id);
+    if (denied.empty()) denied = currentActorSnapshot().super ? std::string() : accountDeniedIn(d, id);
     if (!denied.empty()) { apiError(ctx, HTTP_STATUS_FORBIDDEN, denied); return; }
     std::string aj, err;
-    if (!db_.clientAccountGet(id, aj, err)) { apiNotFound(ctx, err); return; }
+    if (!d.db->clientAccountGet(id, aj, err)) { apiNotFound(ctx, err); return; }
     auto a = json::parse(aj, nullptr, false);
     std::string username = a.is_discarded() ? "" : a.value("username", std::string());
     if (username.empty()) { apiBad(ctx, "account not found"); return; }
-    int n = kickClients({username}, -1, "manual kick");
-    audit(role, "client_account.kick", username + " closed=" + std::to_string(n));
+    int n = kickClientsIn(d, {username}, -1, "manual kick");
+    writeAudit(d, role, "client_account.kick", username + " closed=" + std::to_string(n));
     json out;
     out["ok"] = true;
     out["closed"] = n;
     ctx->send(out.dump());
 }
 
-void AdminServer::handleClientTokens(const HttpContextPtr& ctx) {
+
+static void handleClientTokens(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long id = atoll(ctx->param("id").c_str());
-    std::string td = accountTenantDenied(id);
+    std::string td = accountTenantDeniedIn(d, id);
     if (!td.empty()) { apiError(ctx, HTTP_STATUS_FORBIDDEN, td); return; }
     std::string out, err;
-    if (!db_.clientTokenList(id, out, err)) { apiBad(ctx, err); return; }
+    if (!d.db->clientTokenList(id, out, err)) { apiBad(ctx, err); return; }
     ctx->send(out);
 }
 
-void AdminServer::handleClientTokenCreate(const HttpContextPtr& ctx, const std::string& role) {
+
+static void handleClientTokenCreate(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     long long account_id = atoll(ctx->param("id").c_str());
     json req = json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
     // 令牌继承归属账号的权限：账号超出自己范围就不能给它签令牌
-    std::string denied = accountTenantDenied(account_id);
-    if (denied.empty()) denied = currentActor().super ? std::string() : accountDenied(account_id);
+    std::string denied = accountTenantDeniedIn(d, account_id);
+    if (denied.empty()) denied = currentActorSnapshot().super ? std::string() : accountDeniedIn(d, account_id);
     if (!denied.empty()) { apiError(ctx, HTTP_STATUS_FORBIDDEN, denied); return; }
     DbTokenSpec spec = specFromJson(req, DbTokenSpec{});
     std::string plain, out, err;
-    if (!db_.clientTokenCreate(account_id, spec, role, settingInt("token.max_per_account", 20),
+    if (!d.db->clientTokenCreate(account_id, spec, role, d.settings->intOf("token.max_per_account", 20),
                                plain, out, err)) {
         apiBad(ctx, err);
         return;
     }
-    audit(role, "client_token.create", "account=" + std::to_string(account_id) +
+    writeAudit(d, role, "client_token.create", "account=" + std::to_string(account_id) +
           " name=" + spec.name);
-    refreshTokenCache();
-    refreshGroupAcl();
+    refreshTokenCacheIn(d);
+    refreshGroupAclIn(d);
     json j = json::parse(out, nullptr, false);
     if (j.is_discarded()) j = json::object();
     j["token"] = plain;   // 仅此一次返回明文
     ctx->send(j.dump());
 }
 
-void AdminServer::handleClientTokenUpdate(const HttpContextPtr& ctx, const std::string& role) {
+
+static void handleClientTokenUpdate(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     long long id = atoll(ctx->param("id").c_str());
     json req = json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
@@ -217,112 +225,117 @@ void AdminServer::handleClientTokenUpdate(const HttpContextPtr& ctx, const std::
     DbTokenSpec spec;
     long long account_id = 0;
     std::string status, err;
-    if (!db_.clientTokenSpec(id, spec, account_id, &status, err)) { apiNotFound(ctx, err); return; }
-    std::string denied = accountTenantDenied(account_id);
-    if (denied.empty()) denied = currentActor().super ? std::string() : accountDenied(account_id);
+    if (!d.db->clientTokenSpec(id, spec, account_id, &status, err)) { apiNotFound(ctx, err); return; }
+    std::string denied = accountTenantDeniedIn(d, account_id);
+    if (denied.empty()) denied = currentActorSnapshot().super ? std::string() : accountDeniedIn(d, account_id);
     if (!denied.empty()) { apiError(ctx, HTTP_STATUS_FORBIDDEN, denied); return; }
     spec = specFromJson(req, spec);
     // 未显式传 status 时保持原状态，避免改限额时把停用的 Token 意外启用
     if (req.contains("status") && req["status"].is_string()) status = req["status"].get<std::string>();
-    if (!db_.clientTokenUpdate(id, spec, status, err)) { apiNotFound(ctx, err); return; }
-    audit(role, "client_token.update", std::to_string(id) + " status=" + status);
-    refreshTokenCache();
-    refreshGroupAcl();
+    if (!d.db->clientTokenUpdate(id, spec, status, err)) { apiNotFound(ctx, err); return; }
+    writeAudit(d, role, "client_token.update", std::to_string(id) + " status=" + status);
+    refreshTokenCacheIn(d);
+    refreshGroupAclIn(d);
     // 令牌状态或权限组可能已变：已有会话必须重新认证
-    kickClients({}, id, "token updated");
+    kickClientsIn(d, {}, id, "token updated");
     ctx->send("{\"ok\":true}");
 }
 
-void AdminServer::handleClientTokenRotate(const HttpContextPtr& ctx, const std::string& role) {
+
+static void handleClientTokenRotate(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     long long id = atoll(ctx->param("id").c_str());
     DbTokenSpec spec;
     long long account_id = 0;
     std::string err;
-    if (!db_.clientTokenSpec(id, spec, account_id, nullptr, err)) { apiNotFound(ctx, err); return; }
+    if (!d.db->clientTokenSpec(id, spec, account_id, nullptr, err)) { apiNotFound(ctx, err); return; }
     // 轮换会返回新明文，等价于重新签发：同样要求归属账号在自己范围内
-    std::string denied = accountTenantDenied(account_id);
-    if (denied.empty()) denied = currentActor().super ? std::string() : accountDenied(account_id);
+    std::string denied = accountTenantDeniedIn(d, account_id);
+    if (denied.empty()) denied = currentActorSnapshot().super ? std::string() : accountDeniedIn(d, account_id);
     if (!denied.empty()) { apiError(ctx, HTTP_STATUS_FORBIDDEN, denied); return; }
     std::string plain, out;
-    if (!db_.clientTokenRotate(id, plain, out, err)) { apiNotFound(ctx, err); return; }
-    audit(role, "client_token.rotate", std::to_string(id));
-    refreshTokenCache();
-    refreshGroupAcl();
-    kickClients({}, id, "token rotated");
+    if (!d.db->clientTokenRotate(id, plain, out, err)) { apiNotFound(ctx, err); return; }
+    writeAudit(d, role, "client_token.rotate", std::to_string(id));
+    refreshTokenCacheIn(d);
+    refreshGroupAclIn(d);
+    kickClientsIn(d, {}, id, "token rotated");
     json j = json::parse(out, nullptr, false);
     if (j.is_discarded()) j = json::object();
     j["token"] = plain;
     ctx->send(j.dump());
 }
 
-void AdminServer::handleClientTokenDelete(const HttpContextPtr& ctx, const std::string& role) {
+
+static void handleClientTokenDelete(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     long long id = atoll(ctx->param("id").c_str());
     DbTokenSpec spec;
     long long account_id = 0;
     std::string err;
-    if (!db_.clientTokenSpec(id, spec, account_id, nullptr, err)) { apiNotFound(ctx, err); return; }
-    std::string denied = accountTenantDenied(account_id);
-    if (denied.empty()) denied = currentActor().super ? std::string() : accountDenied(account_id);
+    if (!d.db->clientTokenSpec(id, spec, account_id, nullptr, err)) { apiNotFound(ctx, err); return; }
+    std::string denied = accountTenantDeniedIn(d, account_id);
+    if (denied.empty()) denied = currentActorSnapshot().super ? std::string() : accountDeniedIn(d, account_id);
     if (!denied.empty()) { apiError(ctx, HTTP_STATUS_FORBIDDEN, denied); return; }
-    if (!db_.clientTokenDelete(id, err)) { apiNotFound(ctx, err); return; }
-    audit(role, "client_token.delete", std::to_string(id));
-    refreshTokenCache();
-    refreshGroupAcl();
-    kickClients({}, id, "token revoked");
+    if (!d.db->clientTokenDelete(id, err)) { apiNotFound(ctx, err); return; }
+    writeAudit(d, role, "client_token.delete", std::to_string(id));
+    refreshTokenCacheIn(d);
+    refreshGroupAclIn(d);
+    kickClientsIn(d, {}, id, "token revoked");
     ctx->send("{\"ok\":true}");
 }
 
-void AdminServer::handleClientAccountEffective(const HttpContextPtr& ctx) {
+
+static void handleClientAccountEffective(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long id = atoll(ctx->param("id").c_str());
-    std::string td = accountTenantDenied(id);
+    std::string td = accountTenantDeniedIn(d, id);
     if (!td.empty()) { apiError(ctx, HTTP_STATUS_FORBIDDEN, td); return; }
     std::string aj, err;
-    if (!db_.clientAccountGet(id, aj, err)) { apiNotFound(ctx, err); return; }
+    if (!d.db->clientAccountGet(id, aj, err)) { apiNotFound(ctx, err); return; }
     json a = json::parse(aj, nullptr, false);
     std::string user = a.is_discarded() ? "" : a.value("username", "");
     std::string out;
-    if (!db_.permEffectiveClient(user, out, err)) { apiBad(ctx, err); return; }
+    if (!d.db->permEffectiveClient(user, out, err)) { apiBad(ctx, err); return; }
     ctx->send(out);
 }
 
 
+
 // ---- 路由注册（与上面的 handler 同一模块）----
 void AdminServer::registerAccessRoutes() {
+    AdminDeps d = deps();
     // 接入账号与 Token
-    on("account.read", "GET", "/api/v1/client-accounts", &AdminServer::handleClientAccounts);
-    on("account.read", "GET", "/api/v1/client-accounts/:id", &AdminServer::handleClientAccountGet);
-    service_.Handle("POST", "/api/v1/client-accounts", [this](const HttpContextPtr& ctx) {
-        std::string role; int rc = requirePerm(ctx, "account.write", role); if (rc) return rc;
-        handleClientAccountCreate(ctx, role); return 200;
+    onRoute(d, "account.read", "GET", "/api/v1/client-accounts", handleClientAccounts);
+    onRoute(d, "account.read", "GET", "/api/v1/client-accounts/:id", handleClientAccountGet);
+    d.service->Handle("POST", "/api/v1/client-accounts", [d](const HttpContextPtr& ctx) {
+        std::string role; int rc = checkPerm(d, ctx, "account.write", role); if (rc) return rc;
+        handleClientAccountCreate(d, ctx, role); return 200;
     });
-    service_.Handle("PUT", "/api/v1/client-accounts/:id", [this](const HttpContextPtr& ctx) {
-        std::string role; int rc = requirePerm(ctx, "account.write", role); if (rc) return rc;
-        handleClientAccountUpdate(ctx, role); return 200;
+    d.service->Handle("PUT", "/api/v1/client-accounts/:id", [d](const HttpContextPtr& ctx) {
+        std::string role; int rc = checkPerm(d, ctx, "account.write", role); if (rc) return rc;
+        handleClientAccountUpdate(d, ctx, role); return 200;
     });
-    service_.Handle("DELETE", "/api/v1/client-accounts/:id", [this](const HttpContextPtr& ctx) {
-        std::string role; int rc = requirePerm(ctx, "account.delete", role); if (rc) return rc;
-        handleClientAccountDelete(ctx, role); return 200;
+    d.service->Handle("DELETE", "/api/v1/client-accounts/:id", [d](const HttpContextPtr& ctx) {
+        std::string role; int rc = checkPerm(d, ctx, "account.delete", role); if (rc) return rc;
+        handleClientAccountDelete(d, ctx, role); return 200;
     });
-    service_.Handle("POST", "/api/v1/client-accounts/:id/kick", [this](const HttpContextPtr& ctx) {
-        std::string role; int rc = requirePerm(ctx, "account.write", role); if (rc) return rc;
-        handleClientAccountKick(ctx, role); return 200;
+    d.service->Handle("POST", "/api/v1/client-accounts/:id/kick", [d](const HttpContextPtr& ctx) {
+        std::string role; int rc = checkPerm(d, ctx, "account.write", role); if (rc) return rc;
+        handleClientAccountKick(d, ctx, role); return 200;
     });
-    on("account.read", "GET", "/api/v1/client-accounts/:id/effective", &AdminServer::handleClientAccountEffective);
-    on("account.read", "GET", "/api/v1/client-accounts/:id/tokens", &AdminServer::handleClientTokens);
-    service_.Handle("POST", "/api/v1/client-accounts/:id/tokens", [this](const HttpContextPtr& ctx) {
-        std::string role; int rc = requirePerm(ctx, "account.write", role); if (rc) return rc;
-        handleClientTokenCreate(ctx, role); return 200;
+    onRoute(d, "account.read", "GET", "/api/v1/client-accounts/:id/effective", handleClientAccountEffective);
+    onRoute(d, "account.read", "GET", "/api/v1/client-accounts/:id/tokens", handleClientTokens);
+    d.service->Handle("POST", "/api/v1/client-accounts/:id/tokens", [d](const HttpContextPtr& ctx) {
+        std::string role; int rc = checkPerm(d, ctx, "account.write", role); if (rc) return rc;
+        handleClientTokenCreate(d, ctx, role); return 200;
     });
-    service_.Handle("PUT", "/api/v1/client-tokens/:id", [this](const HttpContextPtr& ctx) {
-        std::string role; int rc = requirePerm(ctx, "account.write", role); if (rc) return rc;
-        handleClientTokenUpdate(ctx, role); return 200;
+    d.service->Handle("PUT", "/api/v1/client-tokens/:id", [d](const HttpContextPtr& ctx) {
+        std::string role; int rc = checkPerm(d, ctx, "account.write", role); if (rc) return rc;
+        handleClientTokenUpdate(d, ctx, role); return 200;
     });
-    service_.Handle("POST", "/api/v1/client-tokens/:id/rotate", [this](const HttpContextPtr& ctx) {
-        std::string role; int rc = requirePerm(ctx, "account.write", role); if (rc) return rc;
-        handleClientTokenRotate(ctx, role); return 200;
+    d.service->Handle("POST", "/api/v1/client-tokens/:id/rotate", [d](const HttpContextPtr& ctx) {
+        std::string role; int rc = checkPerm(d, ctx, "account.write", role); if (rc) return rc;
+        handleClientTokenRotate(d, ctx, role); return 200;
     });
-    service_.Handle("DELETE", "/api/v1/client-tokens/:id", [this](const HttpContextPtr& ctx) {
-        std::string role; int rc = requirePerm(ctx, "account.write", role); if (rc) return rc;
-        handleClientTokenDelete(ctx, role); return 200;
+    d.service->Handle("DELETE", "/api/v1/client-tokens/:id", [d](const HttpContextPtr& ctx) {
+        std::string role; int rc = checkPerm(d, ctx, "account.write", role); if (rc) return rc;
+        handleClientTokenDelete(d, ctx, role); return 200;
     });
 }
