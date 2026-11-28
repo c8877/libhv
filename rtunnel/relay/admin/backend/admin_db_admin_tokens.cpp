@@ -362,25 +362,14 @@ bool AdminDb::deviceAuth(const std::string& devid, const std::string& dtk,
     }
 
     bool ok = true;
-    std::string update;
     if (cred_dtk < 0 && dtk.empty()) {
-        // 旧设备：没有登记过 dtk，只记录观察到的指纹（有就记），不强制
-        if (!fph.empty()) {
-            sqlite3_stmt* st = nullptr;
-            if (sqlite3_prepare_v2(db_,
-                    "INSERT OR IGNORE INTO device_creds(devid,dtk_id,fingerprint,registered_ms,"
-                    " bound_ms,last_auth_ms,last_ip) VALUES(?,0,?,?,?,?,?)",
-                    -1, &st, nullptr) == SQLITE_OK) {
-                sqlite3_bind_text(st, 1, devid.c_str(), -1, SQLITE_TRANSIENT);
-                sqlite3_bind_text(st, 2, fph.c_str(), -1, SQLITE_TRANSIENT);
-                sqlite3_bind_int64(st, 3, now);
-                sqlite3_bind_int64(st, 4, now);
-                sqlite3_bind_int64(st, 5, now);
-                sqlite3_bind_text(st, 6, peer_ip.c_str(), -1, SQLITE_TRANSIENT);
-                sqlite3_step(st);
-                sqlite3_finalize(st);
-            }
-        }
+        // 旧设备：没有登记过 dtk，只记录观察到的指纹（有就记），不强制；
+        // 实际写入在下面的 ok 分支，避免重复 INSERT。
+    }
+    else if (cred_dtk < 0 && !dtk.empty()) {
+        // 带 dtk 但不在 device_creds 里：必须走一键安装的 register，不能靠首次连接自封
+        err = "device not registered for this token";
+        ok = false;
     }
     else if (cred_dtk > 0 && dtk.empty()) {
         err = "device token required";
@@ -396,7 +385,7 @@ bool AdminDb::deviceAuth(const std::string& devid, const std::string& dtk,
     }
     if (ok) {
         if (cred_dtk < 0) {
-            // dtk 首次签到：直接建记录并绑定指纹（TOFU，正常首次安装会先走 register）
+            // 旧设备首次连接：记一条 dtk_id=0 的记录（只观察指纹，不强制）
             sqlite3_stmt* st = nullptr;
             if (sqlite3_prepare_v2(db_,
                     "INSERT INTO device_creds(devid,dtk_id,fingerprint,registered_ms,bound_ms,"

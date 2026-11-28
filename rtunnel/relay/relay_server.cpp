@@ -2065,7 +2065,8 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             uint8_t auth_type = 0;
             std::string dtk, fp_json;
             if (r.remaining() > 0) auth_type = r.u8();
-            if (!r.err && (auth_type == 1 || auth_type == 2)) dtk = r.strBytes();
+            // 令牌字段始终存在（agent 没令牌时是空串），后面才是指纹分量
+            if (!r.err && r.remaining() > 0) dtk = r.strBytes();
             if (!r.err && r.remaining() > 0) fp_json = r.strBytes();
             if (r.err || auth_type > 2 || (auth_type == 2 && dtk.empty())) {
                 sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::PROTOCOL_ERROR, "bad auth payload");

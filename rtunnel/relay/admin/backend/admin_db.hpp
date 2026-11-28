@@ -373,7 +373,8 @@ public:
     // 安装命令里带来的 dtk 是否就是该设备令牌（只比对哈希）
     bool adminTokenDeviceMatches(long long device_token_id, const std::string& hash);
     // 设备签到：devid + dtk（空=旧设备）+ 指纹分量 JSON。
-    // 首次遇到已登记 dtk 的设备会绑定指纹；已绑定后指纹变化直接拒绝。
+    // 带 dtk 的设备必须先在 device_creds 里登记（一键安装的 register）；
+    // 指纹为空时首次通过就绑定，之后指纹变化直接拒绝。
     bool deviceAuth(const std::string& devid, const std::string& dtk, const std::string& fp_json,
                     const std::string& peer_ip, std::string& err);
     // 一键安装的登记：把 devid 与安装令牌绑定的 dtk、现场指纹写进 device_creds
