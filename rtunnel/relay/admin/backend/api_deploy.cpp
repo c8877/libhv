@@ -1063,68 +1063,47 @@ void AdminServer::deployRunJob(long long job_id) {
     if (component == "agent") {
         std::string devid = options.value("devid", std::string());
         long long actor_uid = options.value("actor_user_id", (long long)0);
-        // 与一键安装同一套取网卡规则（跳过容器/虚拟网卡、按字典序取第一块），
-        // 否则两边会算出不同的指纹。
-        const std::string pickMac =
-            "for d in /sys/class/net/*; do "
-            "n=${d##*/}; "
-            "case \"$n\" in lo|docker*|veth*|br-*|virbr*|cni*|flannel*|tun*|tap*|wg*|tailscale*|zt*) "
-            "continue;; esac; "
-            "a=$(head -n1 \"$d/address\" 2>/dev/null | tr -d ' \\r\\n' | tr 'A-F' 'a-f'); "
-            "[ -n \"$a\" ] || continue; "
-            "if [ \"$a\" = 00:00:00:00:00:00 ]; then continue; fi; "
-            "printf '%s' \"$a\"; break; "
-            "done";
-
-        dLog(db_, job_id, "配置", "采集设备指纹");
-        auto dr = dRemote(conn,
-                          "echo \"MAC=$(" + pickMac + ")\"; "
-                          // head 传两个文件会输出 ==> 文件名 <== 头，必须一个个试
-                          "mid=$(head -n1 /etc/machine-id 2>/dev/null); "
-                          "[ -n \"$mid\" ] || mid=$(head -n1 /var/lib/dbus/machine-id 2>/dev/null); "
-                          "echo \"MID=$mid\"; "
-                          "echo \"UUID=$(head -n1 /sys/class/dmi/id/product_uuid 2>/dev/null)\"; "
-                          "echo \"BOARD=$(head -n1 /sys/class/dmi/id/board_serial 2>/dev/null)\"; "
-                          "echo \"SERIAL=$(head -n1 /sys/class/dmi/id/product_serial 2>/dev/null)\"; "
-                          "echo \"HOST=$(hostname 2>/dev/null)\"; "
-                          "echo \"ARCH=$(uname -m 2>/dev/null)\"",
-                          20, job_id);
-        auto field = [&dr](const char* key) {
-            std::string k = std::string(key) + "=";
-            size_t p2 = dr.out.find(k);
-            if (p2 == std::string::npos) return std::string();
-            std::string v = dTrim(dr.out.substr(p2 + k.size()));
-            size_t nl = v.find_first_of("\r\n");
-            if (nl != std::string::npos) v = dTrim(v.substr(0, nl));
-            return v;
-        };
-        std::string mac = field("MAC");
-        std::string mid = field("MID");
-        std::string uuid = field("UUID");
-        std::string board = field("BOARD");
-        std::string serial = field("SERIAL");
-        std::string hostname = field("HOST");
-        std::string tarch = field("ARCH");
-        if (!dr.ok || mac.empty()) {
-            fail("配置", "采集设备指纹失败（读不到网卡 MAC）" +
-                             (dr.out.empty() ? std::string() : "：" + dTrim(dr.out)));
+        if (actor_uid <= 0) {
+            fail("配置", "没有可用的操作者账号，无法签发设备令牌；请用账号登录后再部署");
             return;
         }
-        // devid 默认就是 MAC（去掉分隔符），与一键安装一致
+
+        // 指纹用「刚解包出来的 agent 自己」算：--print-fingerprint 与设备运行时
+        // 完全同一条代码路径，避免在 relay 侧再抄一份取网卡/读 machine-id 的逻辑
+        // （抄一份就有第二次算错的余地）。
+        dLog(db_, job_id, "配置", "读取设备指纹");
+        auto fr = dRemote(conn, dQuote(remote_dir + "/bin/rtunnel-agent") + " --print-fingerprint",
+                          30, job_id);
+        std::string fp_hash, fp_src, fp_comp;
+        if (fr.ok) {
+            size_t pos = 0;
+            while (pos < fr.out.size()) {
+                size_t nl = fr.out.find('\n', pos);
+                std::string line = fr.out.substr(pos, nl == std::string::npos ? std::string::npos
+                                                                             : nl - pos);
+                pos = (nl == std::string::npos) ? fr.out.size() : nl + 1;
+                if (line.compare(0, 12, "fingerprint ") == 0) fp_hash = dTrim(line.substr(12));
+                else if (line.compare(0, 7, "source ") == 0) fp_src = dTrim(line.substr(7));
+                else if (line.compare(0, 11, "components ") == 0) fp_comp = dTrim(line.substr(11));
+            }
+        }
+        json fpj = json::parse(fp_comp, nullptr, false);
+        if (!fr.ok || fp_hash.empty() || !fpj.is_object()) {
+            fail("配置", "读取设备指纹失败（目标机上跑不了包里的 agent？）" +
+                             (fr.out.empty() ? std::string() : "：" + dTrim(fr.out)));
+            return;
+        }
+        std::string mac = fpj.value("mac", std::string());
         if (devid.empty() || devid == "auto") {
             std::string got;
             for (char c : mac) {
                 if (isxdigit((unsigned char)c)) got += (char)tolower(c);
             }
             if (!dSafeToken(got)) {
-                fail("配置", "生成设备 ID 失败：MAC 不可用（" + mac + "）");
+                fail("配置", "生成设备 ID 失败：读不到网卡 MAC");
                 return;
             }
             devid = got;
-        }
-        if (actor_uid <= 0) {
-            fail("配置", "没有可用的操作者账号，无法签发设备令牌；请用账号登录后再部署");
-            return;
         }
 
         // 设备令牌：与一键安装一致，设备连接时用它 + 指纹签到
@@ -1136,24 +1115,20 @@ void AdminServer::deployRunJob(long long job_id) {
             fail("配置", "签发设备令牌失败：" + tok_err);
             return;
         }
-        json fpj;
-        fpj["machine_id"] = mid;
-        fpj["product_uuid"] = uuid;
-        fpj["board_serial"] = board;
-        fpj["product_serial"] = serial;
-        fpj["mac"] = mac;
-        std::string fp_src;
-        if (!mid.empty()) fp_src += fp_src.empty() ? "machine-id" : "+machine-id";
-        if (!uuid.empty() || !board.empty() || !serial.empty()) {
-            fp_src += fp_src.empty() ? "dmi" : "+dmi";
-        }
-        fp_src += fp_src.empty() ? "mac" : "+mac";
         std::string fp_out, reg_err;
-        if (!db_.deviceRegisterWithToken(devid, dtk_id, fpj.dump(), tarch, hostname, fp_src,
-                                         fp_out, reg_err)) {
+        if (!db_.deviceRegisterWithToken(devid, dtk_id, fpj.dump(), fpj.value("arch", std::string()),
+                                         fpj.value("hostname", std::string()), fp_src, fp_out,
+                                         reg_err)) {
             std::string del_err;
             db_.adminTokenDelete(dtk_id, del_err);
             fail("配置", "登记设备指纹失败：" + reg_err);
+            return;
+        }
+        if (fp_out != fp_hash) {
+            std::string del_err;
+            db_.adminTokenDelete(dtk_id, del_err);
+            fail("配置", "设备指纹前后不一致（agent 自报 " + fp_hash.substr(0, 16) +
+                             "，relay 计算 " + fp_out.substr(0, 16) + "）");
             return;
         }
         dLog(db_, job_id, "配置", "设备指纹 " + fp_out.substr(0, 16) + "…（" + fp_src + "）");
