@@ -314,6 +314,8 @@ public:
     std::string relayListAcksJson();                 // JSON 对象：devid -> 最近 ACK
     std::string onlineAgentDevids();                 // JSON 数组，relay 线程
 
+private:
+    // ---- 以下都是数据面内部状态：外部只能通过上面的快照/控制方法访问 ----
     hloop_t*    loop = nullptr;
     uint64_t    started_at_ms = 0;
     RelayCounters stats;              // 自身累计指标（relay 线程）
