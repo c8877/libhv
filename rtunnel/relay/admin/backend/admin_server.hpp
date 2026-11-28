@@ -265,6 +265,8 @@ private:
     void handleDeployScan(const HttpContextPtr& ctx);
     // 设备局域网扫描：让设备扫它所在子网，结果里标出已登记主机
     int handleAgentScan(const HttpContextPtr& ctx);
+    // 场景化 nmap：参数校验由设备端做，这里只负责转发与等待
+    int handleAgentNmap(const HttpContextPtr& ctx);
     void handleDeployPackages(const HttpContextPtr& ctx);
     void handleDeployPackageUpload(const HttpContextPtr& ctx, const std::string& role);
     void handleDeployJobCreate(const HttpContextPtr& ctx);

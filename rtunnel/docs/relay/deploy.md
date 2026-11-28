@@ -54,6 +54,31 @@ curl -fsSLk 'https://relay:9443/install/atk-…?server=10.0.0.10:18443&allow=22'
 - 目标机仍然要能直连主 relay 数据面；设备只提供「到子网的 SSH 通道」，不做数据面中继。
 - `options.devid` 可以写 `auto`：作业会用目标机的 `uname -m` + 第一块有 MAC 的网卡现算
   `<arch><mac>`，与「一键安装」一致。
+
+### nmap 控制面板
+
+「设备详情 → 局域网」左侧是场景页签，除「接入新主机」外都由设备上的 nmap 执行：
+
+| 页签 | 组合 | 用途 |
+|---|---|---|
+| 主机发现 | `-sn`，可选 `-PE/-PS/-PR` | 先摸清网段里有哪些主机 |
+| 端口扫描 | `-sT/-sS` + `--top-ports` 或 `-p` | 找开放端口 |
+| 服务识别 | `-sV --version-intensity` | 服务与版本 |
+| 系统识别 | `-O [--osscan-guess]` | 猜操作系统，需 root |
+| 脚本扫描 | `--script <分类/脚本名>` | NSE 细节，可带 `--script-args` |
+| 综合扫描 | `-sV -O --traceroute --script default` | 信息最全，最慢 |
+| 自定义 | 全部开关自由组合 | 排障/特殊目标 |
+
+- 通用参数：`-T0~5`、`-Pn`、`-n`、`--open`、`--reason`、`--max-retries`、`--host-timeout`、
+  `--exclude`、`--min-rate/--max-rate`、总超时（上限 300 秒）。
+- 校验和 argv 拼装都在 `common/nmap_run.cpp`，不经过 shell；目标只允许私有 IPv4 网段、
+  最多 1024 个地址，排除项允许 `/8~/32` 私有网段。
+- 结果按主机聚合，展开是端口/服务/版本；22 端口开放的主机可以直接「接入」，复用上面的
+  经设备跳板部署。原始输出和实际命令行放在折叠区，可复制。
+- 设备没装 nmap 时 `caps_nmap=0`，面板给出安装提示并禁用执行；「接入新主机」的内置 TCP
+  扫描不受影响。装好 nmap 后不用重启 agent，下一次请求会重新探测路径。
+- 协议：`NMAP_REQ(0x49)` / `NMAP_INFO(0x4A)`，结果按 24KB 分块回传，relay 拼好后交给
+  管理端；单次结果上限 2MB。
 - 安装完成后会 `systemctl restart` 对应服务：`install.sh --start` 只做 `enable`，已在跑的服务
   不会自动换到新二进制/新 devid。验证步骤在重启之后读版本与状态。
 

@@ -178,6 +178,13 @@ void AdminServer::registerRoutes() {
         if (rc) return rc;
         return handleAgentScan(ctx);
     });
+    // 场景化 nmap：扫描可能跑几分钟，handler 内部异步等待，不能同步返回
+    service_.Handle("POST", "/api/v1/agents/:devid/nmap", [this](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = requirePerm(ctx, "deploy.read", role);
+        if (rc) return rc;
+        return handleAgentNmap(ctx);
+    });
     service_.Handle("GET", "/api/v1/agents/:devid/procs", [this](const HttpContextPtr& ctx) {
         std::string role;
         int rc = requirePerm(ctx, "device.proc.read", role);

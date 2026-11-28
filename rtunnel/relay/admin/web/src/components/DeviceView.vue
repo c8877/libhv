@@ -3725,7 +3725,7 @@ onBeforeUnmount(() => {
 }
 .dev-tabs :deep(.el-tabs__content) { display: none; }
 
-.feat-tabs.hide-nav :deep(.el-tabs__header) { display: none; }
+.feat-tabs.hide-nav > :deep(.el-tabs__header) { display: none; }
 .feat-tabs.hide-nav :deep(.el-tabs__content) { padding-top: 0; }
 
 .monitor-switch { margin-bottom: 12px; }

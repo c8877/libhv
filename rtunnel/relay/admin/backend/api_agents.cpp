@@ -57,6 +57,10 @@ void AdminServer::handleAgents(const HttpContextPtr& ctx) {
                 j["caps_local_web"] = relay_->agentLocalWeb(c->devid);
                 j["caps_net"] = relay_->agentNetCap(c->devid);
                 j["caps_proc"] = relay_->agentProcCap(c->devid);
+        j["caps_nmap"] = relay_->agentNmapCap(c->devid);
+        j["caps_nmap_version"] = relay_->agentNmapVersion(c->devid);
+                j["caps_nmap"] = relay_->agentNmapCap(c->devid);
+                j["caps_nmap_version"] = relay_->agentNmapVersion(c->devid);
                 auto vt = relay_->agent_versions.find(c->devid);
                 j["version"] = vt == relay_->agent_versions.end() ? "" : vt->second;
             }
@@ -707,6 +711,99 @@ int AdminServer::handleAgentScan(const HttpContextPtr& ctx) {
         if (!cidr.empty()) j["requested_cidr"] = cidr;
         auditEx("deploy.scan", "agent", devid, "ok",
                 "via=" + devid + " found=" + std::to_string(j["items"].size()));
+        ctx->send(j.dump());
+    });
+    return HTTP_STATUS_NEXT;
+}
+
+// 场景化 nmap：参数由设备端做完整校验与拼装，管理端只转发。
+// 扫描可能跑几分钟，handler 异步等待，不占用 HTTP 工作线程做阻塞读。
+int AdminServer::handleAgentNmap(const HttpContextPtr& ctx) {
+    std::string devid = ctx->param("devid");
+    if (!ownsDevid(devid)) {
+        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
+        ctx->send("{\"error\":\"forbidden\"}");
+        return HTTP_STATUS_FORBIDDEN;
+    }
+    auto req = json::parse(ctx->body(), nullptr, false);
+    if (req.is_discarded() || !req.is_object()) {
+        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
+        ctx->send("{\"error\":\"bad json\"}");
+        return HTTP_STATUS_BAD_REQUEST;
+    }
+    std::string target = req.value("target", std::string());
+    if (target.empty()) {
+        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
+        ctx->send("{\"error\":\"先填要扫描的网段，例如 192.168.1.0/24\"}");
+        return HTTP_STATUS_BAD_REQUEST;
+    }
+    std::string profile = req.value("profile", std::string("ports"));
+    int def = 300;
+    if (profile == "discover") def = 60;
+    else if (profile == "ports") def = 180;
+    else if (profile == "service") def = 240;
+    else if (profile == "os") def = 180;
+    int timeout_s = req.value("timeout_s", 0);
+    if (timeout_s <= 0) timeout_s = def;
+    if (timeout_s > 300) timeout_s = 300;
+    req["timeout_s"] = timeout_s;
+
+    bool online = callRelay([this, &devid]() {
+                      return relay_->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
+                  }) == "1";
+    if (!online) {
+        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
+        ctx->send("{\"error\":\"device offline\"}");
+        return HTTP_STATUS_NOT_FOUND;
+    }
+    int cap = -1;
+    callRelay([this, &devid, &cap]() {
+        cap = relay_->agentNmapCap(devid.c_str());
+        return std::string("1");
+    });
+    if (cap == 0) {
+        ctx->response->status_code = HTTP_STATUS_NOT_IMPLEMENTED;
+        ctx->send("{\"error\":\"设备上没有可用的 nmap，先装 nmap 再用这个面板\",\"caps_nmap\":0}");
+        return HTTP_STATUS_NOT_IMPLEMENTED;
+    }
+
+    std::string payload = req.dump();
+    uint32_t rid = 0;
+    std::string err;
+    bool sent = callRelay([this, &devid, &payload, &rid, &err]() {
+                    return relay_->startNmapQuery(devid.c_str(), payload, rid, err) ? std::string("1")
+                                                                                     : std::string("0");
+                }) == "1";
+    if (!sent) {
+        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
+        ctx->send("{\"error\":\"" + (err.empty() ? std::string("device offline") : err) + "\"}");
+        return HTTP_STATUS_NOT_FOUND;
+    }
+
+    hv::async([this, ctx, rid, devid, profile, timeout_s]() {
+        std::string js;
+        int loops = (timeout_s + 10) * 4;   // 250ms 一次
+        for (int i = 0; i < loops; ++i) {
+            usleep(250 * 1000);
+            js = callRelay([this, rid]() { return relay_->takeNmapResult(rid); });
+            if (!js.empty()) break;
+        }
+        if (js.empty()) {
+            ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
+            ctx->send("{\"error\":\"扫描超时\",\"hint\":\"缩小网段、减少端口、降低版本探测强度，或提高总超时\"}");
+            return;
+        }
+        auto j = json::parse(js, nullptr, false);
+        if (j.is_discarded() || !j.is_object()) {
+            ctx->response->status_code = HTTP_STATUS_BAD_GATEWAY;
+            ctx->send("{\"error\":\"bad nmap result\"}");
+            return;
+        }
+        j["via_devid"] = devid;
+        if (j.value("ok", false)) {
+            auditEx("device.nmap", "agent", devid, "ok",
+                    "profile=" + profile + " hosts=" + std::to_string(j["hosts"].size()));
+        }
         ctx->send(j.dump());
     });
     return HTTP_STATUS_NEXT;

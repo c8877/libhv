@@ -419,6 +419,16 @@ export const DOCS = [
     resp: `{ "ok": true, "cidr": "192.168.1.0/24", "port": 22, "engine": "tcp", "scanned": 254, "duration_ms": 821, "via_devid": "mp135", "items": [{ "host": "192.168.1.50", "port": 22, "service": "ssh", "rtt_ms": 4, "known": false }] }`,
   },
   {
+    group: 'device', method: 'POST', path: '/api/v1/agents/:devid/nmap', minRole: 'manager',
+    summary: '场景化 nmap：主机发现 / 端口 / 服务 / 系统 / 脚本 / 综合 / 自定义',
+    params: [{ name: 'devid', in: 'path', desc: '设备 ID（nmap 在它上面执行）' }],
+    note: '`profile` 决定参数组合；其余字段按场景生效。目标只允许私有 IPv4 网段、最多 1024 个地址，' +
+      '参数由 agent 校验并拼成 argv（不经过 shell）。脚本结果多、耗时长，`timeout_s` 上限 300 秒；' +
+      '需要设备上装有 nmap（`caps_nmap`）。返回的 `command` 是实际执行的命令行',
+    body: `{ "target": "192.168.1.0/24", "profile": "service", "port_mode": "top", "top_ports": 1000, "version_intensity": 7, "timing": 4 }`,
+    resp: `{ "ok": true, "target": "192.168.1.0/24", "profile": "service", "hosts_up": 13, "duration_ms": 41230, "version": "Nmap version 7.94", "command": "/usr/bin/nmap -T4 -n -Pn ...", "hosts": [{ "host": "192.168.1.10", "state": "up", "os": "", "ports": [{ "port": 22, "proto": "tcp", "state": "open", "service": "ssh", "version": "OpenSSH 8.9" }] }], "text": "..." }`,
+  },
+  {
     group: 'device', method: 'GET', path: '/api/v1/agents/:devid/storage', minRole: 'viewer',
     summary: '分区与目录占用（按挂载点/路径/层级）',
     params: [

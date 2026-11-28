@@ -88,6 +88,9 @@ enum Type : uint8_t {
                              //                     stderr_bytes,truncated,timed_out,error}；sid 回显
     SCAN_REQ       = 0x47,   // B→C：str json {cidr,port,timeout_ms,engine}；sid=请求号
     SCAN_INFO      = 0x48,   // C→B：str json {ok,error,engine,cidr,scanned,duration_ms,items}；sid 回显
+    NMAP_REQ       = 0x49,   // B→C：str json 场景化 nmap 参数；sid=请求号
+    // C→B：u16 part + u16 total + str chunk；结果可能几百 KB，按 24KB 分块顺序回传
+    NMAP_INFO      = 0x4A,
 };
 
 // 错误码

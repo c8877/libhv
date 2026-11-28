@@ -1234,6 +1234,16 @@ int RelayServer::agentNetCap(const char* devid) {
     return it == caps_net.end() ? -1 : it->second;
 }
 
+int RelayServer::agentNmapCap(const char* devid) {
+    auto it = caps_nmap.find(devid);
+    return it == caps_nmap.end() ? -1 : it->second;
+}
+
+std::string RelayServer::agentNmapVersion(const char* devid) {
+    auto it = caps_nmap_ver.find(devid);
+    return it == caps_nmap_ver.end() ? std::string() : it->second;
+}
+
 int RelayServer::agentScanCap(const char* devid) {
     auto it = caps_scan.find(devid);
     return it == caps_scan.end() ? -1 : it->second;
@@ -1398,6 +1408,31 @@ bool RelayServer::startScanQuery(const char* devid, const std::string& json, uin
     w.str(json.c_str());
     rtnp::send(a->io, rtnp::SCAN_REQ, rid, w.data, (uint16_t)w.len);
     return true;
+}
+
+bool RelayServer::startNmapQuery(const char* devid, const std::string& json, uint32_t& rid,
+                                 std::string& err) {
+    RelayConn* a = findAgent(devid);
+    if (!a || !a->io) {
+        err = "device offline";
+        return false;
+    }
+    // 结果没人取（请求超时/页面关掉）时会留下大对象：简单限个量
+    if (nmap_results.size() > 16) nmap_results.clear();
+    if (nmap_parts.size() > 16) nmap_parts.clear();
+    rid = ++nmap_seq;
+    rtnp::Writer w;
+    w.str(json.c_str());
+    rtnp::send(a->io, rtnp::NMAP_REQ, rid, w.data, (uint16_t)w.len);
+    return true;
+}
+
+std::string RelayServer::takeNmapResult(uint32_t rid) {
+    auto it = nmap_results.find(rid);
+    if (it == nmap_results.end()) return std::string();
+    std::string s = std::move(it->second);
+    nmap_results.erase(it);
+    return s;
 }
 
 std::string RelayServer::takeScanResult(uint32_t rid) {
@@ -1709,6 +1744,37 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
         if (!rr.err) net_results[f->sid] = std::string(nb);
         return;
     }
+    case rtnp::NMAP_INFO: {
+        rtnp::Reader rr(f->payload, f->len);
+        uint16_t part = rr.u16();
+        uint16_t total = rr.u16();
+        std::string chunk = rr.strBytes();
+        if (rr.err || total == 0 || part >= total) return;
+        auto& as = nmap_parts[f->sid];
+        if (as.total != total) {
+            as.total = total;
+            as.got = 0;
+            as.data.clear();
+        }
+        // TCP 是有序的：只有当前该到的分片才收，否则整组丢弃
+        if (part != as.got) {
+            nmap_parts.erase(f->sid);
+            return;
+        }
+        if (as.data.size() + chunk.size() > 2 * 1024 * 1024) {
+            nmap_parts.erase(f->sid);
+            nmap_results[f->sid] =
+                "{\"ok\":false,\"error\":\"nmap 结果超过 2MB，缩小范围或减少端口再试\",\"hosts\":[]}";
+            return;
+        }
+        as.data += chunk;
+        ++as.got;
+        if (as.got >= as.total) {
+            nmap_results[f->sid] = std::move(as.data);
+            nmap_parts.erase(f->sid);
+        }
+        return;
+    }
     case rtnp::SCAN_INFO: {
         rtnp::Reader rr(f->payload, f->len);
         static char sb[256 * 1024];
@@ -1961,6 +2027,12 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             }
             if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("scan")) {
                 caps_scan[c->devid] = sj["caps"]["scan"].get<bool>() ? 1 : 0;
+            }
+            if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("nmap")) {
+                caps_nmap[c->devid] = sj["caps"]["nmap"].get<bool>() ? 1 : 0;
+            }
+            if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("nmap_version")) {
+                caps_nmap_ver[c->devid] = sj["caps"]["nmap_version"].get<std::string>();
             }
             // 分钟级时序：任何一次 sysinfo 到达都可能触发（增量帧也带 CPU/内存/网卡），
             // 由 sampleMetrics 内部按 60s 节流，所以管理台频繁看页面也不会多写。

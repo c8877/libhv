@@ -12,6 +12,7 @@
 #include "storage_service.hpp"
 #include "exec_service.hpp"
 #include "../common/net_scan.hpp"
+#include "../common/nmap_run.hpp"
 #include "ota_pkg.hpp"
 #ifdef RTUNNEL_AGENT_WEB
 #include "agent_web.hpp"
@@ -2497,6 +2498,11 @@ nlohmann::json AgentApp::buildSysinfo() {
         caps["net"] = true;         // 支持 NET_REQ 网络/IPC 快照
         caps["proc"] = true;        // 支持 PROC_REQ 进程列表与信号
         caps["scan"] = true;        // 支持 SCAN_REQ 子网扫描（局域网接入）
+        {
+            std::string nver;
+            caps["nmap"] = nmapAvailable(nver);
+            if (!nver.empty()) caps["nmap_version"] = nver;
+        }
         caps["exec"] = !allow_exec.empty();   // 支持 EXEC_REQ 受控命令执行
         caps["exec_allow"] = nlohmann::json::array();
         {
@@ -2691,14 +2697,21 @@ struct AsyncPost {
     uint16_t type = rtnp::NET_INFO;
     uint32_t sid = 0;
     std::string body;
+    bool raw = false;   // true：body 已经是完整 payload（分块帧用）
 };
 
 void asyncPostCb(hevent_t* ev) {
     AsyncPost* p = static_cast<AsyncPost*>(hevent_userdata(ev));
     if (p->app && p->app->io) {
-        rtnp::Writer w;
-        w.str(p->body.c_str());
-        rtnp::send(p->app->io, p->type, p->sid, w.data, (uint16_t)w.len);
+        if (p->raw) {
+            rtnp::send(p->app->io, p->type, p->sid, p->body.data(),
+                       (uint16_t)p->body.size());
+        }
+        else {
+            rtnp::Writer w;
+            w.str(p->body.c_str());
+            rtnp::send(p->app->io, p->type, p->sid, w.data, (uint16_t)w.len);
+        }
     }
     delete p;
 }
@@ -2713,6 +2726,20 @@ void postFrame(AgentApp* app, hloop_t* lp, uint8_t type, uint32_t sid, std::stri
     t->type = type;
     t->sid = sid;
     t->body = std::move(body);
+    hloop_post_event(lp, &t->ev);
+}
+
+// 不套 str 包装：调用方自己拼好 payload（nmap 分块帧）
+void postRawFrame(AgentApp* app, hloop_t* lp, uint8_t type, uint32_t sid, std::string body) {
+    AsyncPost* t = new AsyncPost;
+    memset(&t->ev, 0, sizeof t->ev);
+    t->ev.cb = asyncPostCb;
+    t->ev.userdata = t;
+    t->app = app;
+    t->type = type;
+    t->sid = sid;
+    t->body = std::move(body);
+    t->raw = true;
     hloop_post_event(lp, &t->ev);
 }
 
@@ -3181,6 +3208,51 @@ bool AgentApp::execSubmit(std::function<void()> fn) {
     return true;
 }
 
+void AgentApp::nmapStart() {
+    std::lock_guard<std::mutex> lk(nmap_start_mu_);
+    if (nmap_stop_.load() || nmap_thread_.joinable()) return;
+    nmap_thread_ = std::thread([this]() {
+        agentThreadName("rtagent-nmap");
+        nmapLoop();
+    });
+}
+
+void AgentApp::nmapStop() {
+    std::lock_guard<std::mutex> lk(nmap_start_mu_);
+    nmap_stop_.store(true);
+    {
+        std::lock_guard<std::mutex> qlk(nmap_mu_);
+        nmap_q_.clear();
+    }
+    nmap_cv_.notify_all();
+    if (nmap_thread_.joinable()) nmap_thread_.join();
+}
+
+void AgentApp::nmapLoop() {
+    for (;;) {
+        std::function<void()> fn;
+        {
+            std::unique_lock<std::mutex> lk(nmap_mu_);
+            nmap_cv_.wait(lk, [this]() { return nmap_stop_.load() || !nmap_q_.empty(); });
+            if (nmap_stop_.load()) return;
+            fn = std::move(nmap_q_.front());
+            nmap_q_.pop_front();
+        }
+        fn();
+    }
+}
+
+bool AgentApp::nmapSubmit(std::function<void()> fn) {
+    nmapStart();
+    {
+        std::lock_guard<std::mutex> lk(nmap_mu_);
+        if (nmap_stop_.load() || nmap_q_.size() >= kNmapMaxQueue) return false;
+        nmap_q_.push_back(std::move(fn));
+    }
+    nmap_cv_.notify_one();
+    return true;
+}
+
 bool AgentApp::querySubmit(std::function<void()> fn) {
     queryStart();
     {
@@ -3574,6 +3646,138 @@ void AgentApp::handleScanReq(const rtnp::Frame* f) {
     }
 }
 
+// nmap 结果可能几百 KB，单帧放不下：u16 part + u16 total + str chunk。
+// 从工作线程投递，顺序由 hloop 的事件队列保证。
+static void postNmapJson(AgentApp* app, hloop_t* lp, uint32_t sid, const std::string& body) {
+    const size_t kChunk = 24 * 1024;
+    size_t total = body.empty() ? 1 : (body.size() + kChunk - 1) / kChunk;
+    if (total > 60000) total = 60000;   // 兜底，正常不会接近
+    for (size_t i = 0; i < total; ++i) {
+        size_t off = i * kChunk;
+        size_t n = std::min(kChunk, body.size() > off ? body.size() - off : (size_t)0);
+        rtnp::Writer w;
+        w.u16((uint16_t)i);
+        w.u16((uint16_t)total);
+        w.strn(body.data() + off, n);
+        postRawFrame(app, lp, rtnp::NMAP_INFO, sid, std::string((const char*)w.data, w.len));
+    }
+}
+
+// B→C：场景化 nmap。参数在 common/nmap_run 里校验并拼 argv，不经过 shell；
+// 目标只允许私有 IPv4 网段，最多 1024 个地址。
+void AgentApp::handleNmapReq(const rtnp::Frame* f) {
+    using nlohmann::json;
+    uint32_t sid = f->sid;
+    json rj = json::object();
+    if (f->len) {
+        rtnp::Reader r(f->payload, f->len);
+        auto j = json::parse(r.strBytes(), nullptr, false);
+        if (!j.is_discarded() && j.is_object()) rj = j;
+    }
+
+    NmapOptions opt;
+    opt.target = rj.value("target", std::string());
+    opt.profile = rj.value("profile", std::string("ports"));
+    opt.timing = rj.value("timing", 4);
+    opt.skip_ping = rj.value("skip_ping", true);
+    opt.no_dns = rj.value("no_dns", true);
+    opt.open_only = rj.value("open_only", true);
+    opt.reason = rj.value("reason", true);
+    opt.traceroute = rj.value("traceroute", false);
+    opt.os_guess = rj.value("os_guess", false);
+    opt.max_retries = rj.value("max_retries", 2);
+    opt.host_timeout_s = rj.value("host_timeout_s", 0);
+    opt.discovery_method = rj.value("discovery_method", std::string("default"));
+    opt.scan_type = rj.value("scan_type", std::string("connect"));
+    opt.port_mode = rj.value("port_mode", std::string("top"));
+    opt.top_ports = rj.value("top_ports", 1000);
+    opt.port_list = rj.value("port_list", std::string());
+    opt.version = rj.value("version", false);
+    opt.version_intensity = rj.value("version_intensity", 7);
+    opt.os_scan = rj.value("os_scan", false);
+    opt.script_args = rj.value("script_args", std::string());
+    opt.exclude = rj.value("exclude", std::string());
+    opt.min_rate = rj.value("min_rate", 0);
+    opt.max_rate = rj.value("max_rate", 0);
+    opt.timeout_s = rj.value("timeout_s", 0);
+    if (rj.contains("script_groups") && rj["script_groups"].is_array()) {
+        for (auto& x : rj["script_groups"]) {
+            if (x.is_string()) opt.script_groups.push_back(x.get<std::string>());
+        }
+    }
+    if (rj.contains("script_names") && rj["script_names"].is_array()) {
+        for (auto& x : rj["script_names"]) {
+            if (x.is_string()) opt.script_names.push_back(x.get<std::string>());
+        }
+    }
+
+    auto sendErr = [this, sid](const std::string& msg) {
+        nlohmann::json e;
+        e["ok"] = false;
+        e["error"] = msg;
+        e["hosts"] = nlohmann::json::array();
+        postNmapJson(this, loop, sid, e.dump());
+    };
+
+    std::string err;
+    if (!nmapValidate(opt, err)) {
+        sendErr(err);
+        return;
+    }
+    std::string ver;
+    if (!nmapAvailable(ver)) {
+        sendErr("设备上没有可用的 nmap（/usr/bin/nmap）。装好 nmap 后再用这个面板，"
+                "或回到「接入新主机」用内置 TCP 扫描找 SSH。");
+        return;
+    }
+    if (!nmapSubmit([this, sid, opt]() {
+            NmapRunResult r = nmapRun(opt, &nmap_stop_);
+            nlohmann::json o;
+            o["ok"] = r.ok;
+            if (!r.error.empty()) o["error"] = r.error;
+            o["version"] = r.version;
+            o["command"] = r.command;
+            o["duration_ms"] = r.duration_ms;
+            o["scanned"] = r.scanned;
+            o["hosts_up"] = r.hosts_up;
+            o["truncated"] = r.truncated;
+            o["target"] = opt.target;
+            o["profile"] = opt.profile;
+            const size_t kTextMax = 120 * 1024;
+            if (r.text.size() > kTextMax) {
+                o["text"] = r.text.substr(0, kTextMax);
+                o["truncated"] = true;
+            }
+            else {
+                o["text"] = r.text;
+            }
+            nlohmann::json hs = nlohmann::json::array();
+            for (auto& h : r.hosts) {
+                nlohmann::json one;
+                one["host"] = h.host;
+                one["name"] = h.name;
+                one["state"] = h.state;
+                one["os"] = h.os;
+                nlohmann::json ps = nlohmann::json::array();
+                for (auto& p : h.ports) {
+                    nlohmann::json pp;
+                    pp["port"] = p.port;
+                    pp["proto"] = p.proto;
+                    pp["state"] = p.state;
+                    pp["service"] = p.service;
+                    pp["version"] = p.version;
+                    ps.push_back(pp);
+                }
+                one["ports"] = ps;
+                hs.push_back(one);
+            }
+            o["hosts"] = hs;
+            postNmapJson(this, loop, sid, o.dump());
+        })) {
+        sendErr("busy: 已经有 nmap 在跑，等它结束再试");
+    }
+}
+
 // B→C：设备详情页打开后按 ttl 续期预热（默认 120s，每 30s 采样一次）。
 void AgentApp::handleWarmReq(const rtnp::Frame* f) {
     using nlohmann::json;
@@ -3894,6 +4098,7 @@ void AgentApp::onFrame(rtnp::Frame* f) {
     case rtnp::STORAGE_REQ: handleStorageReq(f); return;
     case rtnp::EXEC_REQ: handleExecReq(f); return;
     case rtnp::SCAN_REQ: handleScanReq(f); return;
+    case rtnp::NMAP_REQ: handleNmapReq(f); return;
     case rtnp::TTY_LIST_REQ: {
         nlohmann::json arr = nlohmann::json::array();
         DIR* d = opendir("/dev");
@@ -4496,6 +4701,7 @@ int AgentApp::run(int argc, char** argv) {
     workerStop();
     queryStop();
     execStop();
+    nmapStop();
 #ifdef RTUNNEL_AGENT_WEB
     if (web_enabled) agentWebStop();
 #endif

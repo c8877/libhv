@@ -1,47 +1,84 @@
 <template>
   <div class="lan-wrap">
-    <div class="tab-bar">
-      <el-input v-model="cidr" size="small" class="lan-cidr" placeholder="留空扫本机所在网段，如 192.168.1.0/24" />
-      <el-input-number v-model="port" size="small" :min="1" :max="65535" :controls="false" class="lan-port" />
-      <el-select v-model="engine" size="small" class="lan-engine">
-        <el-option label="自动" value="auto" />
-        <el-option label="内置 TCP" value="tcp" />
-        <el-option label="nmap" value="nmap" />
-      </el-select>
+    <div class="lan-target">
+      <span class="lan-label">目标</span>
+      <el-input
+        v-model="target"
+        size="small"
+        class="lan-cidr"
+        placeholder="留空扫本机所在网段，如 192.168.1.0/24"
+        @keyup.enter="onEnter"
+      />
+      <el-button link size="small" @click="fillLocal">用本机网段</el-button>
       <span class="spacer" />
-      <el-button size="small" type="primary" :loading="scanning" @click="scan">扫描</el-button>
+      <el-tag v-if="nmapCap === 1" size="small" type="success" effect="plain">
+        nmap {{ shortVersion || '已安装' }}
+      </el-tag>
+      <el-tag v-else-if="nmapCap === 0" size="small" type="danger" effect="plain">未安装 nmap</el-tag>
+      <el-tag v-else size="small" type="info" effect="plain">nmap 状态未知</el-tag>
     </div>
 
-    <div class="lan-tip">
-      <span>从设备 <b class="mono">{{ devid }}</b> 扫它所在子网，只探一个端口；只允许私有网段，最多 1024 个地址。</span>
-      <span v-if="lastCidr" class="muted mono">上次 {{ lastCidr }} · {{ lastMs }} ms</span>
-    </div>
+    <el-tabs v-model="tab" type="border-card" tab-position="left" class="lan-tabs">
+      <!-- ------------------------------------------------ 接入 -->
+      <el-tab-pane label="接入新主机" name="access">
+        <div class="lan-tab-body">
+          <div class="lan-tip">
+            <span>只探一个端口，找装了 SSH 的主机；点「接入」经这台设备装 agent。</span>
+            <span class="muted">需要更深的信息用上面的扫描场景。</span>
+          </div>
+          <div class="lan-quick">
+            <span class="lan-label">端口</span>
+            <el-input-number v-model="port" size="small" :min="1" :max="65535" :controls="false" class="lan-port" />
+            <el-select v-model="engine" size="small" class="lan-engine">
+              <el-option label="自动" value="auto" />
+              <el-option label="内置 TCP" value="tcp" />
+              <el-option label="nmap" value="nmap" />
+            </el-select>
+            <el-button size="small" type="primary" :loading="scanning" @click="scan">扫描</el-button>
+            <span class="spacer" />
+            <span v-if="lastCidr" class="muted mono">上次 {{ lastCidr }} · {{ lastMs }} ms</span>
+          </div>
 
-    <el-alert v-if="err" :title="err" type="error" :closable="false" show-icon class="lan-alert" />
+          <el-alert v-if="err" :title="err" type="error" :closable="false" show-icon class="lan-alert" />
 
-    <el-table v-loading="scanning" :data="rows" size="small" class="lan-table" empty-text="还没有结果，点「扫描」">
-      <el-table-column label="地址" min-width="150">
-        <template #default="{ row }">
-          <span class="mono">{{ row.host }}</span><span class="muted">:{{ row.port }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="RTT" width="90">
-        <template #default="{ row }">
-          <span class="mono muted">{{ row.rtt_ms != null ? row.rtt_ms + ' ms' : '—' }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="状态" width="120">
-        <template #default="{ row }">
-          <el-tag v-if="row.known" size="small" type="info">已登记</el-tag>
-          <el-tag v-else size="small" type="success" effect="plain">新主机</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="150" align="right">
-        <template #default="{ row }">
-          <el-button size="small" :disabled="!canWrite" @click="openDeploy(row)">接入</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+          <el-table v-loading="scanning" :data="rows" size="small" class="lan-table" empty-text="还没有结果，点「扫描」">
+            <el-table-column label="地址" min-width="150">
+              <template #default="{ row }">
+                <span class="mono">{{ row.host }}</span><span class="muted">:{{ row.port }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="RTT" width="90">
+              <template #default="{ row }">
+                <span class="mono muted">{{ row.rtt_ms != null ? row.rtt_ms + ' ms' : '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="状态" width="120">
+              <template #default="{ row }">
+                <el-tag v-if="row.known" size="small" type="info">已登记</el-tag>
+                <el-tag v-else size="small" type="success" effect="plain">新主机</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="100" align="right">
+              <template #default="{ row }">
+                <el-button size="small" :disabled="!canWrite" @click="openDeploy(row)">接入</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </el-tab-pane>
+
+      <!-- ------------------------------------------------ nmap 场景 -->
+      <el-tab-pane v-for="s in SCENARIOS" :key="s.id" :label="s.label" :name="s.id" lazy>
+        <NmapPanel
+          :devid="devid"
+          :target="target"
+          :profile="s.id"
+          :nmap-cap="nmapCap"
+          :can-write="canWrite"
+          @deploy="openDeploy"
+        />
+      </el-tab-pane>
+    </el-tabs>
 
     <el-dialog v-model="dlg" title="经设备接入新主机" width="520px" destroy-on-close>
       <el-form ref="formRef" :model="form" :rules="rules" label-width="96px" @submit.prevent>
@@ -96,9 +133,12 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Api } from '@/shared/api.js'
+import { SCENARIOS } from '@/shared/nmap-scenarios.js'
+
+const NmapPanel = defineAsyncComponent(() => import('@/components/NmapPanel.vue'))
 
 const props = defineProps({
   devid: { type: String, default: '' },
@@ -106,14 +146,19 @@ const props = defineProps({
   canWrite: { type: Boolean, default: false },
 })
 
-const cidr = ref('')
-const port = ref(22)
-const engine = ref('auto')
-const scanning = ref(false)
-const err = ref('')
-const rows = ref([])
-const lastCidr = ref('')
-const lastMs = ref(0)
+const tab = ref('access')
+const target = ref('')
+
+const nmapCap = computed(() => {
+  const c = (props.sys && props.sys.caps) || null
+  if (!c || c.nmap === undefined) return -1
+  return c.nmap ? 1 : 0
+})
+const nmapVersion = computed(() => ((props.sys && props.sys.caps && props.sys.caps.nmap_version) || ''))
+const shortVersion = computed(() => {
+  const m = nmapVersion.value.match(/Nmap version\s+([0-9.]+)/i)
+  return m ? 'v' + m[1] : nmapVersion.value
+})
 
 function localCidr() {
   const nics = (props.sys && props.sys.nics) || []
@@ -129,13 +174,46 @@ function localCidr() {
   return ''
 }
 
+function fillLocal() {
+  const c = localCidr()
+  if (!c) {
+    ElMessage.warning('设备没有可用的私有 IPv4 地址，手动填网段')
+    return
+  }
+  target.value = c
+}
+
+onMounted(() => {
+  if (!target.value) target.value = localCidr()
+})
+watch(
+  () => props.sys,
+  () => {
+    if (!target.value) target.value = localCidr()
+  },
+)
+
+// ---------------------------------------------------------------- 快速接入
+const port = ref(22)
+const engine = ref('auto')
+const scanning = ref(false)
+const err = ref('')
+const rows = ref([])
+const lastCidr = ref('')
+const lastMs = ref(0)
+
+function onEnter() {
+  if (tab.value !== 'access') return
+  scan()
+}
+
 async function scan() {
   if (scanning.value) return
   err.value = ''
   scanning.value = true
   try {
     const r = await Api.post(`/api/v1/agents/${encodeURIComponent(props.devid)}/scan`, {
-      cidr: cidr.value.trim(),
+      cidr: target.value.trim(),
       port: port.value,
       engine: engine.value,
     })
@@ -145,7 +223,7 @@ async function scan() {
       return
     }
     rows.value = r.items || []
-    lastCidr.value = r.cidr || cidr.value
+    lastCidr.value = r.cidr || target.value
     lastMs.value = r.duration_ms || 0
     if (!rows.value.length) ElMessage.info('这个网段没扫到开着 SSH 的主机')
   } catch (e) {
@@ -311,10 +389,17 @@ onBeforeUnmount(stopPoll)
 
 <style scoped>
 .lan-wrap { display: flex; flex-direction: column; gap: 10px; }
-.lan-cidr { width: 300px; }
+.lan-target { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lan-label { font-size: 13px; color: var(--el-text-color-regular); }
+.lan-cidr { width: 320px; }
+.lan-tabs { width: 100%; }
+.lan-tabs :deep(.el-tabs__header.is-left) { min-width: 108px; }
+.lan-tabs :deep(.el-tabs__item.is-left) { justify-content: flex-start; padding: 0 14px; font-size: 13px; }
+.lan-tab-body { display: flex; flex-direction: column; gap: 10px; }
+.lan-tip { display: flex; gap: 16px; flex-wrap: wrap; color: var(--el-text-color-secondary); font-size: 12.5px; }
+.lan-quick { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .lan-port { width: 88px; }
 .lan-engine { width: 118px; }
-.lan-tip { display: flex; gap: 16px; flex-wrap: wrap; color: var(--el-text-color-secondary); font-size: 12.5px; }
 .lan-alert { margin: 0; }
 .lan-table { width: 100%; }
 .lan-via { margin-left: 10px; }

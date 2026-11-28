@@ -92,6 +92,10 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 按需采集（relay 只内�
 - 子网扫描：`SCAN_REQ(0x47)` / `SCAN_INFO(0x48)`，管理台
   `POST /api/v1/agents/{devid}/scan` 转发。只允许私有 IPv4、单端口、最多 1024 个地址；
   有 nmap 用 nmap，没有就用内置非阻塞 TCP 扫描（128 并发）。
+- 场景化 nmap：`NMAP_REQ(0x49)` / `NMAP_INFO(0x4A)`，参数在 `common/nmap_run.cpp` 校验后
+  直接 `execv`（不经 shell），支持主机发现/端口/服务/系统/脚本/综合/自定义；结果按 24KB
+  分块回传。能力位 `caps.nmap` 与 `caps.nmap_version` 随 HELLO/SYSINFO 上报，没有 nmap 时
+  面板会被禁用。
   `OPEN_LAN(0x0080)` 让设备连它子网里的主机（`str host + u16 port`），只接受私有 IPv4，
   端口限 22 或 `--allow`，供「部署」经设备跳板装 agent 用。
 - 受控执行：`POST /api/v1/agents/{devid}/exec` 执行 `--allow-exec` 白名单里的 argv
