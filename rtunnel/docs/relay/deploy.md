@@ -23,9 +23,15 @@ relay / client 装上去，不用先手工 scp。测试环境改用直推（不�
 curl -fsSLk 'https://relay:9443/install/atk-…?server=10.0.0.10:18443&allow=22' | sh
 ```
 
-- 设备 ID 由目标机的架构与 MAC 拼成（如 `armv7laabbccddeeff`），同一条命令可以在多台机器上执行。
-- 令牌是 `purpose=install` 的临时 atk：只能取 `/install/:token` 与 `/install/:token/pkg`，不能调
-  管理 API，到期自动失效；在「API Token」里显示为「临时安装」，可提前停用或删除。
+- 设备 ID 就是目标机的 MAC（去掉冒号，如 `aabbccddeeff`），同一条命令可以在多台机器上执行。
+- 每生成一条命令会同时生成一个 `dtk-…` 设备令牌（`purpose='device'`）。安装脚本先采集
+  machine-id / DMI / MAC，`POST /install/:token/register` 登记指纹，再把 dtk 写到
+  `/opt/data/etc/rtunnel-agent.token`（0600），args 里只放 `--dtk-file`。设备 AUTH 时带
+  dtk + 指纹分量，relay 核对通过才允许上线；指纹对不上会拒绝并留下失配记录。
+- 安装 atk 到期不影响已装设备：dtk 长期有效，吊销/删除它会让所有用这个令牌的设备掉线。
+- 安装令牌是 `purpose=install` 的临时 atk：只能取 `/install/:token`、`/install/:token/pkg` 和
+  `/install/:token/register`，不能调管理 API，到期自动失效；在「API Token」里显示为「临时安装」。
+  dtk 显示为「设备令牌」，停用/删除后对应设备无法再签到。
 - 安装包按 `uname -m` 在 `packages/agent/` 里找该变体的最新版本；`armv6l/armv7l/armv8l/arm`
   统一按 `armv7l` 找，`arm64 → aarch64`、`amd64 → x86_64`。
 - 脚本会写 `/opt/data/etc/rtunnel-agent.args`（devid / server / allow）后执行包内 `install.sh --start`，

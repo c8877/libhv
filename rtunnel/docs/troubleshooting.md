@@ -58,6 +58,23 @@ Dropbear 这类服务端连上后要等几百毫秒才发 banner，超时判断�
 | 一键安装 404 取不到包 | 仓库里没有该架构/变体的 agent 包；先上传包，或确认 `uname -m` 归一化后是 `armv7l/aarch64/x86_64` |
 | 一键安装跑完版本没变 | `install.sh --start` 只 enable，服务已在跑时不会换二进制；脚本末尾会 restart，若仍旧版看是不是自定义前缀/容器无 systemd |
 
+### 设备一直连不上，日志是 `auth failed: device token required`
+
+设备已经用一键安装登记过 dtk，但现在的启动参数没有 `--dtk-file`（常见于手工改过
+`/opt/data/etc/rtunnel-agent.args`）。把 args 恢复成安装脚本写的内容，并确认
+`/opt/data/etc/rtunnel-agent.token` 存在且是 0600。
+
+### `device fingerprint mismatch`
+
+设备硬件/系统标识变了（换网卡、重装系统导致 machine-id 变化、克隆镜像），或有人拿同一个
+dtk 在另一台机器上冒用。确认是前者后，回管理台重新生成一键安装命令并执行一次（会重新登记
+指纹）；后者说明 dtk 泄漏，先删掉「设备令牌」再重装。
+
+### `device token invalid / disabled`
+
+dtk 被删除/停用，或这条命令是从旧版本（没有 dtk）生成的。重新生成一键安装命令；已装设备
+重新执行新命令即可，配置和文件不会被清掉。
+
 ## 管理台
 
 | 现象 | 处理 |

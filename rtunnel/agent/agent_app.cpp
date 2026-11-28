@@ -13,6 +13,8 @@
 #include "exec_service.hpp"
 #include "../common/net_scan.hpp"
 #include "../common/nmap_run.hpp"
+#include "../common/device_fp.hpp"
+#include "../common/token_util.hpp"
 #include "ota_pkg.hpp"
 #ifdef RTUNNEL_AGENT_WEB
 #include "agent_web.hpp"
@@ -2512,6 +2514,8 @@ nlohmann::json AgentApp::buildSysinfo() {
         caps["exec_timeout_ms"] = exec_timeout_ms;
         caps["exec_max_bytes"] = exec_max_bytes;
         caps["warm"] = true;        // 支持 WARM_REQ 详情页预采样
+        caps["fingerprint"] = !fingerprint_hash.empty();
+        caps["device_token"] = !dtk.empty();
         caps["allow_tty"] = nlohmann::json::array();
         {
             std::string list = allow_tty;
@@ -2561,6 +2565,9 @@ nlohmann::json AgentApp::buildSysinfo() {
     }
 
     j["devid"] = devid;
+    j["fingerprint"] = fingerprint_hash;
+    j["fingerprint_source"] = fingerprint_source;
+    j["fingerprint_bound"] = !dtk.empty();
     j["online"] = ready();
     if (!endpoints.empty()) {
         const TunnelEndpoint& ep = currentEndpoint();
@@ -4431,6 +4438,7 @@ int AgentApp::run(int argc, char** argv) {
         app_prefix_ = (pfx && pfx[0]) ? pfx : "/opt/rtunnel/agent";
     }
     std::vector<std::string> servers;
+    int print_fp = 0;
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--server") == 0 && i + 1 < argc) {
             servers.push_back(argv[++i]);
@@ -4523,9 +4531,18 @@ int AgentApp::run(int argc, char** argv) {
         else if (strcmp(argv[i], "--svc-token") == 0 && i + 1 < argc) {
             svc_token = argv[++i];
         }
+        else if (strcmp(argv[i], "--print-fingerprint") == 0) {
+            print_fp = 1;
+        }
         else if (strcmp(argv[i], "--version") == 0) {
             printf("%s\n", hv_version());
             return 0;
+        }
+        else if (strcmp(argv[i], "--dtk") == 0 && i + 1 < argc) {
+            dtk = argv[++i];
+        }
+        else if (strcmp(argv[i], "--dtk-file") == 0 && i + 1 < argc) {
+            dtk_file = argv[++i];
         }
         else if (strcmp(argv[i], "--max-idle") == 0 && i + 1 < argc) {
             max_idle = atoi(argv[++i]);
@@ -4549,6 +4566,8 @@ int AgentApp::run(int argc, char** argv) {
             fprintf(stderr,
                     "Usage: %s --devid ID [--server H[:P] ...] [--port P] [--allow 22,80] [--allow-all]\n"
                     "          [--config-file FILE] [--allow-shell [--max-idle SEC]] [--allow-ota]\n"
+                    "          [--dtk TOKEN | --dtk-file FILE] 设备连接令牌（一键安装写入，配合设备指纹）\n"
+                    "          [--print-fingerprint] 打印本机设备指纹与分量后退出\n"
                     "          [--allow-tty /dev/ttyS0,/dev/ttyS1] [--verbose]\n"
 #ifdef RTUNNEL_AGENT_WEB
                     "          [--local-web [ADDR:]PORT]\n"
@@ -4560,9 +4579,58 @@ int AgentApp::run(int argc, char** argv) {
             return 1;
         }
     }
+    if (print_fp) {
+        rtfp::DeviceFp fp = rtfp::collect();
+        printf("fingerprint %s\n", fp.hash.c_str());
+        printf("source %s\n", fp.source.c_str());
+        printf("components %s\n", fp.json().c_str());
+        return 0;
+    }
     if (devid[0] == '\0') {
         fprintf(stderr, "--devid is required\n");
         return 1;
+    }
+
+    // dtk 可以放文件（一键安装用 0600），也可以直接 --dtk；进程参数里不留明文
+    if (dtk.empty() && !dtk_file.empty()) {
+        std::ifstream tf(dtk_file);
+        if (!tf) {
+            fprintf(stderr, "--dtk-file: 读不到 %s\n", dtk_file.c_str());
+            return 1;
+        }
+        std::getline(tf, dtk);
+        size_t b = dtk.find_first_not_of(" \t\r\n");
+        size_t e = dtk.find_last_not_of(" \t\r\n");
+        dtk = (b == std::string::npos) ? std::string() : dtk.substr(b, e - b + 1);
+    }
+    if (!dtk.empty() && !rtutil::isDeviceToken(dtk)) {
+        fprintf(stderr, "--dtk: 格式不对，期望 dtk- 开头\n");
+        return 1;
+    }
+
+    // 指纹在启动时采一次：机器-id / DMI / MAC 都不会在运行中变化
+    {
+        rtfp::DeviceFp fp = rtfp::collect();
+        fingerprint_hash = fp.hash;
+        fingerprint_source = fp.source;
+        fingerprint_json = fp.json();
+        if (!fingerprint_hash.empty()) {
+            logf_("[agent] fingerprint %s (%s)", fingerprint_hash.substr(0, 16).c_str(),
+                  fingerprint_source.c_str());
+        }
+        else {
+            logf_("[agent] fingerprint unavailable: no stable machine id or MAC");
+        }
+    }
+    if (!dtk.empty()) {
+        if (fingerprint_hash.empty()) {
+            fprintf(stderr, "设备指纹采集失败，无法用 dtk 认证；请检查 /etc/machine-id 或网卡\n");
+            return 1;
+        }
+        // TunnelLink 的 AUTH 载荷：agent 用 auth_type=2 + dtk
+        snprintf(auth_token, sizeof(auth_token), "%s", dtk.c_str());
+        logf_("[agent] device token %.12s… (fingerprint %s)", dtk.c_str(),
+              fingerprint_hash.substr(0, 16).c_str());
     }
 
     {

@@ -54,6 +54,9 @@ protected:
     virtual uint8_t     role() const = 0;      // rtnp::ROLE_AGENT / ROLE_CLIENT
     virtual const char* identity() const = 0;  // AUTH 载荷：devid / user
     virtual const char* logTag() const = 0;    // 日志前缀："agent" / "client"
+    // AUTH 尾部扩展（str）：agent 用来上报设备指纹分量，client 留空。
+    // 旧 relay 只读 identity/token，会忽略这段。
+    virtual std::string authExtra() const { return std::string(); }
     virtual void        onReady() {}           // AUTH_OK 之后
     // AUTH_OK 携带扩展信息（账号 Token）。默认忽略；带 token 的客户端用它回填用户名
     virtual void        onAuthInfo(const char* username) { (void)username; }

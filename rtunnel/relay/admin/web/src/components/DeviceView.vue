@@ -74,6 +74,9 @@
 
       <el-alert v-if="!isLocal && !isOnline" class="offline-tip" type="info" :closable="false" show-icon
                 title="设备当前离线，这里展示最后一次上报的信息；重新上线后会自动恢复。" />
+      <el-alert v-else-if="!isLocal && detail && detail.fp_mismatch_ms" class="offline-tip" type="error"
+                :closable="false" show-icon
+                :title="'最近一次设备签到指纹不匹配（' + detail.fp_mismatch_count + ' 次），设备已被拒绝；确认硬件变更后重新执行一键安装登记。'" />
 
       <el-tabs class="dev-tabs" :model-value="mainTab" @tab-change="switchMainTab">
         <el-tab-pane v-for="t in mainTabs" :key="t.name" :label="t.label" :name="t.name" />
@@ -193,6 +196,13 @@
             <span>温度</span><b :class="{ 'temp-hot': ovTempHot }">{{ ovTempText }}</b>
             <span>存储</span><b>{{ ovDiskHealthText }}</b>
             <span>mTLS</span><b>{{ sys.mtls ? '已启用' : '未启用' }}</b>
+            <span>设备指纹</span>
+            <b v-if="fpHash" class="mono fp" :title="fpHash">{{ fpHash.slice(0, 16) }}…</b>
+            <b v-else class="muted">未登记</b>
+            <span>指纹绑定</span>
+            <b>{{ detail && detail.fp_bound_ms ? time(detail.fp_bound_ms) : '—' }}</b>
+            <span>签到令牌</span>
+            <b>{{ fpBound ? '已绑定' : '未启用' }}</b>
             <span>采集</span><b>{{ time(sysTs) }}</b>
           </div>
           <div v-else-if="sysErr" class="ov-empty">{{ sysErr }}</div>
@@ -1391,6 +1401,11 @@ const canTtyEdit = computed(() => !isLocal.value && can('device.tty.write'))
 const detail = ref(null)
 // 本地页直连 agent，能打开就是在跑；管理台按详情接口的 online 判断
 const isOnline = computed(() => (isLocal.value ? true : !detail.value || detail.value.online !== false))
+// 管理台从详情拿指纹（含绑定时间），本地页从 SYSINFO 拿
+const fpHash = computed(() => (detail.value && detail.value.fingerprint) ||
+  (sys.value && sys.value.fingerprint) || '')
+const fpBound = computed(() => !!((detail.value && detail.value.dtk_id) ||
+  (sys.value && sys.value.fingerprint_bound)))
 const sys = ref(null)
 const sysTs = ref(0)
 const sysCached = ref(false)
@@ -3695,6 +3710,7 @@ onBeforeUnmount(() => {
 
 /* ---- 设备摘要 + 主 tab + 概览 ---- */
 .offline-tip { margin: 0 0 12px; }
+.fp { font-size: 12px; cursor: help; }
 .dev-sticky {
   position: sticky;
   top: calc(-1 * var(--page-pad, 24px));

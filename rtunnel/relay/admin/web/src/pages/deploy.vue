@@ -230,15 +230,17 @@
               {{ qexpired ? '已过期' : '剩余 ' + qleft }}
             </el-tag>
             <span class="muted">变体 {{ qresult.variant }}</span>
+            <span v-if="qresult.device_token" class="muted">设备令牌 {{ qresult.device_token }}</span>
             <span class="muted">到期 {{ time(qresult.expires_at_ms) }}</span>
           </div>
           <el-alert type="warning" :closable="false" show-icon class="ml0"
-                    title="临时令牌只能下载安装包，不能登录管理台；到期自动失效。命令里带令牌，别贴到公开地方。" />
+                    title="临时令牌只能下载安装包，不能登录管理台；命令里带安装令牌和设备令牌（dtk），别贴到公开地方。" />
         </template>
 
         <div class="hint muted">
-          脚本用 root 执行，会在目标机上做：识别架构与 MAC → 生成设备 ID（&lt;架构&gt;&lt;MAC&gt;）→
-          下载安装包 → 写 /opt/data/etc/rtunnel-agent.args → 执行包内 install.sh → 启动服务。
+          脚本用 root 执行，会在目标机上做：识别架构与 MAC → 采集设备指纹并登记 →
+          下载安装包 → 写 /opt/data/etc/rtunnel-agent.args 和 0600 的 dtk 文件 →
+          执行包内 install.sh → 启动服务。设备连接时用 dtk + 指纹签到，指纹对不上会被拒绝。
           安装完成后回「主机」页或设备列表看是否上线。
         </div>
       </el-tab-pane>

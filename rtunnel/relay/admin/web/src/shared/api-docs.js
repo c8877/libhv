@@ -964,6 +964,15 @@ export const DOCS = [
     curl: `curl -fsSLk "$RT/install/atk-xxx?server=10.0.0.10:18443&allow=22"`,
   },
   {
+    group: 'ops', method: 'POST', path: '/install/:token/register', minRole: 'public',
+    summary: '一键安装：目标机登记设备指纹',  // 安装脚本在下载前调用
+    note: '由安装脚本自动调用，不需要 Authorization；`token` 是临时安装 atk（purpose=install）。' +
+      'relay 用分量重新计算指纹并与安装令牌绑定的 dtk 关联，之后设备 AUTH 必须带同一个 dtk 和指纹',
+    params: [{ name: 'token', in: 'path', desc: '临时安装 atk' }],
+    body: `{ "devid": "aabbccddeeff", "arch": "armv7l", "hostname": "gw1", "machine_id": "...", "product_uuid": "...", "board_serial": "...", "product_serial": "...", "mac": "aa:bb:cc:dd:ee:ff" }`,
+    resp: `{ "ok": true, "devid": "aabbccddeeff", "fingerprint": "f31c1992…", "variant": "web" }`,
+  },
+  {
     group: 'ops', method: 'GET', path: '/install/:token/pkg', minRole: 'public',
     summary: '下载 agent 安装包（目标机直连，令牌在路径里）',
     note: '按 `arch` 在 `packages/agent/` 里找该变体的最新包；armv6l/armv7l/armv8l/arm 都会回落到 armv7l',

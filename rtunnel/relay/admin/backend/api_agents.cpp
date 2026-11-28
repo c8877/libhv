@@ -247,10 +247,27 @@ void AdminServer::handleAgentDetail(const HttpContextPtr& ctx) {
         j["bytes_in"] = 0;
         j["bytes_out"] = 0;
         j["caps_shell"] = -1;
+        std::string cred;
+        if (db_.deviceCredGet(devid, cred)) {
+            auto cj = json::parse(cred, nullptr, false);
+            if (cj.is_object()) {
+                for (auto& kv : cj.items()) j[kv.key()] = kv.value();
+            }
+        }
         ctx->send(j.dump());
         return;
     }
-    ctx->send(body);
+    json out = json::parse(body, nullptr, false);
+    if (!out.is_object()) out = json::object();
+    // 指纹与签到状态只存在库里，在线/离线都要带上
+    std::string cred;
+    if (db_.deviceCredGet(devid, cred)) {
+        auto cj = json::parse(cred, nullptr, false);
+        if (cj.is_object()) {
+            for (auto& kv : cj.items()) out[kv.key()] = kv.value();
+        }
+    }
+    ctx->send(out.dump());
 }
 
 static std::atomic<uint32_t> g_cfg_sid{0};

@@ -28,6 +28,8 @@ build/bin/rtunnel-agent --server 192.168.1.133 --port 18443 --devid board01 \
 | `--file-rw` / `--file-ro` | 允许/禁止写操作；二进制默认只读，部署服务默认开读写 |
 | `--file-max-mb N` | 单文件上传上限，默认 512 |
 | `--file-token T` | 本地页写操作令牌（relay 代理路径由 relay 认证，不需要） |
+| `--dtk TOKEN` / `--dtk-file FILE` | 设备连接令牌；一键安装写入 0600 文件，args 只放 `--dtk-file` |
+| `--print-fingerprint` | 打印本机指纹摘要、来源与分量后退出（排障/登记用） |
 | `--svc-rw` / `--svc-token` / `--no-svc` | 服务管理写权限 / 令牌 / 完全关闭 |
 | `--tls-ca/--tls-cert/--tls-key/--tls-sni` | TLS / mTLS |
 
@@ -89,6 +91,10 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 按需采集（relay 只内�
 - `POST /api/v1/agents/{devid}/power {action,delay_ms,password}`：必须带设备 root 密码，
   agent 用 `/etc/shadow` 哈希校验，连续 5 次失败冷却 5 分钟；ACK 先回，到点再执行。
   `reboot` / `poweroff` 是两个独立开关（能力页分别开启），资源 `device.power`，默认关闭。
+- 设备指纹：启动时采集 `/etc/machine-id`、DMI `product_uuid/board_serial/product_serial`
+  与第一块物理网卡 MAC，按固定规则算 SHA-256（`common/device_fp.cpp`）。`SYSINFO` 里回
+  `fingerprint` / `fingerprint_source` / `fingerprint_bound`；AUTH 尾部把分量一起发给 relay。
+  没有 dtk 时只记录指纹，有 dtk 时 relay 会强制核对（见「一键安装」）。
 - 子网扫描：`SCAN_REQ(0x47)` / `SCAN_INFO(0x48)`，管理台
   `POST /api/v1/agents/{devid}/scan` 转发。只允许私有 IPv4、单端口、最多 1024 个地址；
   有 nmap 用 nmap，没有就用内置非阻塞 TCP 扫描（128 并发）。

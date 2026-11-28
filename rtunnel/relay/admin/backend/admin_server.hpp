@@ -277,6 +277,7 @@ private:
     // 部署页一键安装：签发临时 atk，并提供目标机直连的脚本/安装包
     void handleDeployInstallToken(const HttpContextPtr& ctx);
     void handleInstallScript(const HttpContextPtr& ctx);
+    void handleInstallRegister(const HttpContextPtr& ctx);
     void handleInstallPkg(const HttpContextPtr& ctx);
     void deployRunJob(long long job_id);          // 后台 worker
     // api_settings.cpp

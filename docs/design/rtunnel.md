@@ -327,7 +327,7 @@ sequenceDiagram
 |---|---|---|---|
 | `0x01` | `HELLO` | 双向 | `u8 role`(1=C,2=A) + `u8 ver` + `str agent_ver` + `u32 capabilities` |
 | `0x02` | `HELLO_ACK` | B→对端 | `u16 max_payload` + `u8 auth_methods`(bit0 mTLS,1 token) + `u32 keepalive_ms` + `u32 capabilities` |
-| `0x03` | `AUTH` | 双向 | C：`str devid`；A：`str identity`（保留）+ `u8 auth_type`(0=none,1=`rtk-` 令牌,3=管理台内部代理) + `str token` |
+| `0x03` | `AUTH` | 双向 | C：`str devid` + `u8 auth_type`(0=none,1=`dtk-` 设备令牌) + `str dtk` + `str 指纹分量 JSON`；A：`str identity`（保留）+ `u8 auth_type`(0=none,1=`rtk-` 令牌,3=管理台内部代理) + `str token`（尾部扩展字段旧端忽略） |
 | `0x04` | `AUTH_OK` | B→对端 | `str devid`（规范化）+ `u32 keepalive_ms` |
 | `0x05` | `AUTH_FAIL` | B→对端 | `u16 code + str msg` |
 | `0x06` | `PING` | 双向 | `u64 时间戳ms` |
@@ -509,7 +509,13 @@ StreamMeta { a_conn_id, a_sid, c_conn_id, c_sid, state, opened_at }
 ## 12. 安全边界
 
 - **信任模型**：B 是可信中继，TLS 在 B 终结；SSH 仍是 A↔C 端到端加密，B 只见密文与元数据。
-- **设备身份**：mTLS，devid 取自证书 SAN；`AUTH.devid` 只是断言，与 SAN 不符即 `AUTH_FAIL`。
+- **设备身份**：mTLS（可选）+ 设备令牌（dtk）+ 设备指纹。
+  - mTLS 开启时 devid 取自证书 SAN，`AUTH.devid` 与 SAN 不符即 `AUTH_FAIL`。
+  - 一键安装会签发 `purpose='device'` 的 dtk，只存 SHA-256；设备把 dtk 与现场采集的
+    machine-id/DMI/MAC 分量一起放在 `AUTH` 尾部。relay 查 `device_creds` 核对：
+    已登记 dtk 的设备必须带同一个 dtk，指纹不一致直接拒绝并记录 `fp_mismatch_*`。
+  - 没有登记的旧设备（无 dtk）保持原行为，只记录观察到的指纹，不强制；SSH 部署默认走这条。
+  - 指纹哈希在两端各自计算，网络只传分量；规范化规则见 `common/device_fp.cpp`。
 - **开发者身份**：A 只能用管理台签发的 `rtk-` 接入令牌，身份由令牌决定（`identity` 字段
   不参与认证）；mTLS 开启时再叠加证书 SAN 校验。`atk-` 只用于管理台 HTTP 接口。
 - **设备授权**：按权限组（资源键 + 设备范围 + 端口范围）判断，未分组等于无权限；
@@ -630,6 +636,7 @@ B 内置管理台（libhv HttpService + WebSocket），**独立 worker 线程**�
 | PUT | `/api/v1/agents/{devid}/caps` | 在线改端口/Shell/串口/OTA 开关（按字段校验资源键） |
 | POST | `/api/v1/agents/{devid}/scan`、`/api/v1/agents/{devid}/nmap` | 设备子网扫描、场景化 nmap，见 §13.9.2 |
 | GET | `/install/{token}`、`/install/{token}/pkg` | 一键安装脚本与安装包（`purpose=install` 临时 atk，不走管理鉴权） |
+| POST | `/install/{token}/register` | 目标机登记设备指纹，绑定安装令牌签发的 dtk |
 | POST | `/api/v1/agents/{devid}/kick` | 强制设备下线（agent 自动重连） |
 | GET | `/api/v1/clients`、`/api/v1/streams` | 客户端与流列表 |
 | DELETE | `/api/v1/streams/{a_sid}` | 踢单个会话（双侧 RESET） |
@@ -885,11 +892,15 @@ SSH 地址与凭据，平台直接连过去装 agent/relay/client。
   停在记录页或抽屉打开时自动刷新，日志追加时若用户没往上翻就跟随到底，并提供复制日志。
 
 - **一键安装（免 SSH）**：不想登记主机/保存凭据时，部署页直接签发一个 `purpose=install` 的
-  临时 atk（`admin_tokens.purpose/variant`），生成 `curl -fsSLk '<relay>/install/<atk>?server=…&allow=…' | sh`。
+  临时 atk（`admin_tokens.purpose/variant`）与一个 `purpose=device` 的 dtk，生成
+  `curl -fsSLk '<relay>/install/<atk>?server=…&dtk=…&allow=…'` 管道给 sh。
   目标机只要有 `sh/curl/tar` 和 root：脚本识别 `uname -m` 与第一块有 MAC 的网卡，设备 ID 即
-  MAC（去掉冒号）；按架构在 `packages/agent/` 找该变体最新包，写 `/opt/data/etc/rtunnel-agent.args`
+  MAC（去掉冒号）；先采集 machine-id/DMI/MAC 调 `/register` 登记指纹，再按架构在
+  `packages/agent/` 找该变体最新包，写 `/opt/data/etc/rtunnel-agent.args`（含 `--dtk-file`）
   后执行包内 `install.sh --start`，有 systemd 再 restart。安装令牌不能调管理 API，
-  只能取 `/install/:token` 与 `/install/:token/pkg`，到期自动失效；同一令牌可在多台机器执行。
+  只能取 `/install/:token`、`/install/:token/pkg` 与 `/install/:token/register`，到期自动失效；
+  同一令牌可在多台机器执行。设备 AUTH 带 dtk+指纹，relay 查 `device_creds` 核对
+  （`dtk_id=0` 的旧设备只记录不强制）。
 
 权限：`deploy.read`（看主机与作业、扫描网段）、`deploy.write`（增删改主机、上传包、签发安装令牌、提交/取消作业）。
 

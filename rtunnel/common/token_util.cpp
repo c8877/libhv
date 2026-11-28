@@ -4,6 +4,7 @@
 
 #include "openssl/rand.h"
 
+#include <ctype.h>
 #include <string.h>
 #include <time.h>
 
@@ -105,6 +106,20 @@ std::string newAdminToken() {
     unsigned char raw[32];
     if (!randomBytes(raw, sizeof(raw))) return std::string();
     return "atk-" + sha256Hex(raw, sizeof(raw));
+}
+
+bool isDeviceToken(const std::string& s) {
+    if (s.size() != 68 || s.compare(0, 4, "dtk-") != 0) return false;
+    for (size_t i = 4; i < s.size(); ++i) {
+        if (!isxdigit((unsigned char)s[i])) return false;
+    }
+    return true;
+}
+
+std::string newDeviceToken() {
+    unsigned char raw[32];
+    if (!randomBytes(raw, sizeof(raw))) return std::string();
+    return "dtk-" + sha256Hex(raw, sizeof(raw));
 }
 
 } // namespace rtutil

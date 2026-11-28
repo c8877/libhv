@@ -365,10 +365,24 @@ public:
     bool adminTokenCreateInstall(long long user_id, const std::string& username,
                                  const std::string& name, const std::string& variant,
                                  long long expires_at_ms, const std::string& by,
-                                 std::string& plain_out, std::string& json_out, std::string& err);
-    // 安装令牌鉴权：只认 purpose='install'，返回绑定的 variant
+                                 std::string& plain_out, std::string& dtk_out,
+                                 std::string& json_out, std::string& err);
+    // 安装令牌鉴权：只认 purpose='install'，返回绑定的 variant 与设备令牌 id
     bool adminTokenInstallAuth(const std::string& hash, long long now_ms, std::string& variant,
-                               long long& token_id, std::string& err);
+                               long long& token_id, long long& device_token_id, std::string& err);
+    // 安装命令里带来的 dtk 是否就是该设备令牌（只比对哈希）
+    bool adminTokenDeviceMatches(long long device_token_id, const std::string& hash);
+    // 设备签到：devid + dtk（空=旧设备）+ 指纹分量 JSON。
+    // 首次遇到已登记 dtk 的设备会绑定指纹；已绑定后指纹变化直接拒绝。
+    bool deviceAuth(const std::string& devid, const std::string& dtk, const std::string& fp_json,
+                    const std::string& peer_ip, std::string& err);
+    // 一键安装的登记：把 devid 与安装令牌绑定的 dtk、现场指纹写进 device_creds
+    bool deviceInstallRegister(const std::string& devid, long long install_token_id,
+                               const std::string& fp_json, const std::string& arch,
+                               const std::string& hostname, const std::string& fp_source,
+                               std::string& fp_out, std::string& err);
+    // 设备详情：指纹/绑定时间/最近校验失败
+    bool deviceCredGet(const std::string& devid, std::string& json_out);
     // 清掉已过期的安装令牌（签发时顺手做，避免越积越多）
     void adminTokenPurgeExpiredInstall(long long now_ms);
     // Bearer rtk_ 鉴权：接入账号 Token，返回账号与 Token id

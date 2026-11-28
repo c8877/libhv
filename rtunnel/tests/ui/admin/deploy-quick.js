@@ -22,6 +22,7 @@ const h = require('../lib/harness')
         expires_at_ms: expires,
         url: 'https://relay:9443/install/atk-testtoken' + q,
         command: "curl -fsSLk 'https://relay:9443/install/atk-testtoken" + q + "' | sh",
+        device_token: 'dtk-testtoken…',
       }),
     })
   })
@@ -65,6 +66,7 @@ const h = require('../lib/harness')
   h.check('显示剩余有效期', /剩余|已过期/.test(meta), meta)
   h.check('显示变体', meta.includes('lite'), meta)
   h.check('显示到期时间', meta.includes('到期'), meta)
+  h.check('显示设备令牌前缀', meta.includes('设备令牌') && meta.includes('dtk-'), meta)
 
   const alert = await p.locator('.el-alert__title').first().innerText()
   h.check('提示令牌只能用一次', alert.includes('不能登录管理台'), alert)

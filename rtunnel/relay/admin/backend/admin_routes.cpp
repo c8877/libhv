@@ -79,6 +79,11 @@ void AdminServer::registerRoutes() {
         handleInstallPkg(ctx);
         return 200;
     });
+    // 目标机装之前先登记设备指纹，relay 才能在 AUTH 时核对
+    service_.Handle("POST", "/install/:token/register", [this](const HttpContextPtr& ctx) {
+        handleInstallRegister(ctx);
+        return 200;
+    });
     // 安装包上传：复用仓库分片上传，落到 packages/<组件>/<版本>/<架构>/，只需要 deploy.write
     service_.Handle("POST", "/api/v1/deploy/packages/:name", [this](const HttpContextPtr& ctx) {
         std::string role;

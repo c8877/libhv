@@ -83,6 +83,13 @@ const h = require('../lib/harness')
   const ops = (await p.locator('.el-table__body tbody tr').first().innerText()).trim()
   h.check('操作列有详情', ops.includes('详情'), ops)
 
+  // 详情页展示设备指纹（没有 dtk 的测试 agent 也会在签到时报一次分量）
+  await p.locator('.el-table__body tbody tr').first().getByRole('button', { name: '详情' }).click()
+  await p.waitForTimeout(1500)
+  const detailText = await p.locator('body').innerText()
+  h.check('详情显示设备指纹', detailText.includes('设备指纹') &&
+    (await p.locator('.fp').count()) >= 1, detailText.slice(0, 200))
+
   h.check('无 JS 错误', errs.length === 0, errs.slice(0, 3))
   await h.shot(p, 'devices-list')
   await b.close()

@@ -90,8 +90,11 @@ rtunnel-agent --server relay.example.com --port 18443 --devid box-001
 
 - 设备 ID 就是目标机的 MAC（去掉冒号，如 `aabbccddeeff`），同一条命令可以在多台
   机器上执行。
-- 命令里的临时令牌只能下载安装脚本和安装包，不能登录管理台；到期自动失效，在「API Token」里
-  显示为「临时安装」，可以提前停用或删除。
+- 生成命令时会同时生成一个设备令牌（dtk）。脚本先在目标机采集 machine-id / DMI / MAC 并登记
+  指纹，再把 dtk 写到 `/opt/data/etc/rtunnel-agent.token`（0600）。设备连接时用 dtk + 指纹
+  签到，换机器或指纹变了会被拒绝。
+- 安装令牌只能下载脚本、安装包和登记指纹，不能登录管理台；到期自动失效，在「API Token」里
+  显示为「临时安装」。dtk 显示为「设备令牌」，停用/删除后对应设备会掉线。
 - 目标机只需要 `sh`、`curl`、`tar` 和 root 权限；装完会自动重启服务。
 
 #### 设备所在子网够不到主 relay

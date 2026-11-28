@@ -29,6 +29,10 @@ bool isClientToken(const std::string& s);
 std::string newAdminToken();
 bool isAdminToken(const std::string& s);
 
+// 设备连接令牌 dtk-<64 位十六进制>，与 atk 同源随机数；relay 只存 SHA-256
+std::string newDeviceToken();
+bool isDeviceToken(const std::string& s);
+
 // 明文前缀，用于列表展示：前 12 字符 + "…"
 std::string tokenPrefix(const std::string& token);
 

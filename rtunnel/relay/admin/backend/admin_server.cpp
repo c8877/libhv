@@ -783,6 +783,15 @@ int AdminServer::start(const AdminConfig& cfg) {
             db_.permSeed();
             db_.distRecover();
             logf_("[admin] db: %s", cfg_.db_path.c_str());
+            // 设备签到：relay 在 AUTH 时回调到这里查 dtk + 指纹。
+            // 同进程、SQLite 串行，握手频率低，不值得再做缓存。
+            if (relay_ != nullptr) {
+                relay_->setAgentAuthHook([this](const std::string& devid, const std::string& dtk,
+                                                const std::string& fp_json,
+                                                const std::string& peer_ip, std::string& err) {
+                    return db_.deviceAuth(devid, dtk, fp_json, peer_ip, err);
+                });
+            }
             // 启动时把下发表（relay_list）装进 relay（此时 loop 还没跑，仍在 relay 线程）
             {
                 std::string spec;
@@ -1052,6 +1061,7 @@ int AdminServer::start(const AdminConfig& cfg) {
 }
 
 void AdminServer::stop() {
+    if (relay_ != nullptr) relay_->setAgentAuthHook(nullptr);
     {
         std::lock_guard<std::mutex> lk(worker_mu_);
         stopping_.store(true);

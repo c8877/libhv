@@ -393,8 +393,26 @@ bool AdminDb::migrate(std::string& err) {
         // purpose='install' 是部署页发的一次性安装令牌：只能取安装脚本/安装包，
         // 不能调管理 API（adminTokenAuth 会拒绝），到期自动失效。
         " purpose TEXT NOT NULL DEFAULT '',"
-        " variant TEXT NOT NULL DEFAULT '');"
+        " variant TEXT NOT NULL DEFAULT '',"
+        // 安装令牌绑定的设备令牌（purpose='device' 的 admin_tokens.id）；0=无
+        " device_token_id INTEGER NOT NULL DEFAULT 0);"
         "CREATE INDEX IF NOT EXISTS idx_admin_token_user ON admin_tokens(user_id);"
+        // 设备签到：每台设备绑定一个 dtk 与首次登记的设备指纹。
+        // dtk_id=0 表示仅记录指纹（旧设备/SSH 部署），不做强制。
+        "CREATE TABLE IF NOT EXISTS device_creds("
+        " devid TEXT PRIMARY KEY,"
+        " dtk_id INTEGER NOT NULL DEFAULT 0,"
+        " fingerprint TEXT NOT NULL DEFAULT '',"
+        " arch TEXT NOT NULL DEFAULT '',"
+        " hostname TEXT NOT NULL DEFAULT '',"
+        " fp_source TEXT NOT NULL DEFAULT '',"
+        " registered_ms INTEGER NOT NULL DEFAULT 0,"
+        " bound_ms INTEGER NOT NULL DEFAULT 0,"
+        " last_auth_ms INTEGER NOT NULL DEFAULT 0,"
+        " last_ip TEXT NOT NULL DEFAULT '',"
+        " fp_mismatch_ms INTEGER NOT NULL DEFAULT 0,"
+        " fp_mismatch_count INTEGER NOT NULL DEFAULT 0);"
+        "CREATE INDEX IF NOT EXISTS idx_device_creds_dtk ON device_creds(dtk_id);"
         // 用量流水：append-only，按事件落一行；day 是事件归属日（relay 本地时区）
         "CREATE TABLE IF NOT EXISTS usage_events("
         " id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -686,6 +704,11 @@ bool AdminDb::migrate(std::string& err) {
     }
     if (!hasColumn("admin_tokens", "variant")) {
         if (!exec("ALTER TABLE admin_tokens ADD COLUMN variant TEXT NOT NULL DEFAULT ''", err))
+            return false;
+    }
+    // 一键安装：安装令牌指向一个设备令牌（dtk），设备签到用
+    if (!hasColumn("admin_tokens", "device_token_id")) {
+        if (!exec("ALTER TABLE admin_tokens ADD COLUMN device_token_id INTEGER NOT NULL DEFAULT 0", err))
             return false;
     }
     if (!hasColumn("client_tokens", "groups_explicit")) {

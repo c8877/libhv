@@ -5,6 +5,7 @@
 
 #include "rtnp/codec.hpp"
 
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -75,6 +76,8 @@ struct RelayConn {
     int          admin_proxy = 0; // 通过进程内代理密钥认证，跳过分组鉴权
     char         devid[128] = {0};
     char         user[128] = {0};
+    char         fingerprint[80] = {0};  // 设备签到用的指纹摘要（管理台展示）
+    int          cred_bound = 0;         // 本次连接是否通过 dtk+指纹校验
     rtnp::Decoder in;
     RelayStream* streams = nullptr;
     uint32_t     next_c_sid = 0;
@@ -209,6 +212,14 @@ public:
     // 更新下发给 agent 的地址列表（relay 线程）。servers 为空表示停用下发。
     // 内容变化时更新 rev 并清空旧 ACK；只改期望状态，设备上线在 AUTH_OK 后自动对齐。
     bool setRelayList(const std::string& servers, bool allow_leave, std::string& err);
+
+    // 设备签到校验：devid + dtk（空=旧设备）+ 指纹分量 JSON。
+    // 由管理台注入（同进程，直接查 SQLite）；返回 false 时 err 会回给设备。
+    // 未注入时按旧行为只信 devid（独立 relay 没有账号库）。
+    using AgentAuthHook = std::function<bool(const std::string& devid, const std::string& dtk,
+                                             const std::string& fp_json, const std::string& peer_ip,
+                                             std::string& err)>;
+    void setAgentAuthHook(AgentAuthHook fn) { agent_auth_hook_ = std::move(fn); }
     std::string relayListStatus();    // JSON：配置 + 在线 agent 的采纳情况
     // 按任务快照下行（同步任务用，内容可与当前运行时列表不同）
     bool sendRelayListJson(const char* devid, const std::string& json);
@@ -238,6 +249,7 @@ public:
     std::unordered_map<std::string, int> caps_exec;                // devid -> 支持 EXEC_REQ
     std::unordered_map<std::string, int> caps_scan;                // devid -> 支持 SCAN_REQ
     std::unordered_map<std::string, int> caps_nmap;                // devid -> 设备上有 nmap
+    AgentAuthHook agent_auth_hook_;
     std::unordered_map<std::string, std::string> caps_nmap_ver;    // devid -> nmap 版本行
     // 事件与分钟级指标：relay 线程写，管理面 worker 通过 takeXxx 取走（同一线程执行）
     std::vector<std::string> event_pending;

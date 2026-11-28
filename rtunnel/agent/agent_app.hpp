@@ -106,6 +106,13 @@ public:
     int svc_rw = 0;         // --svc-rw：允许启停/屏蔽服务
     int svc_enabled = 1;    // --no-svc 关闭
     std::string svc_token;  // --svc-token
+    // 设备指纹与设备连接令牌（dtk）：一键安装时由脚本落到
+    // /opt/data/etc/rtunnel-agent.token，args 里只放 --dtk-file。
+    std::string fingerprint_hash;    // 64 位十六进制，空=采集失败
+    std::string fingerprint_json;    // AUTH 尾部上报的分量
+    std::string fingerprint_source;  // machine-id+dmi+mac
+    std::string dtk;                 // 只在内存里保留，不打印
+    std::string dtk_file;            // --dtk-file
 
     rtfs::Service& fsService() { return fs_; }
     bool fsReady() const { return fs_.ready(); }
@@ -154,6 +161,7 @@ protected:
     uint8_t role() const override { return rtnp::ROLE_AGENT; }
     const char* identity() const override { return devid; }
     const char* logTag() const override { return "agent"; }
+    std::string authExtra() const override { return fingerprint_json; }
     void onFrame(rtnp::Frame* f) override;
     void onLinkDown() override;
 
