@@ -30,10 +30,6 @@ std::string AdminServer::callRelay(std::function<std::string()> fn) {
 thread_local AdminActor tl_actor;
 
 
-int AdminServer::requirePerm(const HttpContextPtr& ctx, const std::string& need, std::string& role) {
-    return checkPerm(deps(), ctx, need, role);
-}
-
 long long AdminServer::actorUserId() const {
     return currentActorSnapshot().id;
 }

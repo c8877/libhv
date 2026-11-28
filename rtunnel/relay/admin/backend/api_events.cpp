@@ -65,7 +65,7 @@ void sseFree(SseConn* c) {
     delete c;
 }
 
-// 与 AdminServer::ownsDevid 同语义，但身份来自快照而不是 thread_local
+// 与 ownsDevidIn 同语义，但身份来自快照而不是 thread_local
 bool sseDevidAllowed(const SseConn* c, const std::string& devid, AdminDb* db) {
     if (devid.empty()) return !c->restricted;
     if (c->is_client) {

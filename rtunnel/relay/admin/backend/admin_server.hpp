@@ -59,8 +59,6 @@ public:
 
 private:
     std::string callRelay(std::function<std::string()> fn);
-    // 资源鉴权：need 为 perm_resources.key（"auth" 表示只要求登录）
-    int         requirePerm(const HttpContextPtr& ctx, const std::string& need, std::string& role);
     // 当前请求的操作者账号 id（0 = bootstrap/未登录）
     long long actorUserId() const;
     // 发布一条事件（线程安全）：写审计的地方顺手发，AI 与页面都从这里订阅
@@ -68,10 +66,6 @@ private:
     void        refreshGroupAcl();
     void        refreshTokenCache();
     void        registerRoutes();
-    // 需要资源权限的端点：requirePerm 通过后调用 handler。handler 自己 send()，
-    // 这里统一返回 200（与原 access 辅助一致）。各模块在 api_*.cpp 里用它登记路由。
-    void        on(const char* need, const char* method, const char* path,
-                   void (AdminServer::*h)(const HttpContextPtr&));
     // 各模块自己的端点：声明在这里，实现在与 handler 同一个 .cpp 末尾
     void        registerAccountRoutes();      // api_users.cpp
     void        registerAccessRoutes();       // api_accounts.cpp

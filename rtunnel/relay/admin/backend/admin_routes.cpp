@@ -11,17 +11,6 @@ static uint64_t routeNowUs() {
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-void AdminServer::on(const char* need, const char* method, const char* path,
-                     void (AdminServer::*h)(const HttpContextPtr&)) {
-    service_.Handle(method, path, [this, need, h](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, need, role);
-        if (rc) return rc;
-        (this->*h)(ctx);
-        return 200;
-    });
-}
-
 void AdminServer::registerRoutes() {
     // 请求计数与耗时：只在 pre/postprocessor 里碰原子变量，
     // 业务 handler 不感知；异步接口（返回 NEXT）统计的是 handler 派发耗时。
