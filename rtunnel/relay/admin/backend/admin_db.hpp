@@ -393,6 +393,8 @@ public:
                                 std::string& plain_out, long long& id_out, std::string& err);
     // 设备详情：指纹/绑定时间/最近校验失败
     bool deviceCredGet(const std::string& devid, std::string& json_out);
+    // 某个 dtk 当前绑定到哪些设备（删/停/轮换令牌后要把它们踢下线）
+    bool deviceDevidsForDtk(long long dtk_id, std::vector<std::string>& out);
     // 清掉已过期的安装令牌（签发时顺手做，避免越积越多）
     void adminTokenPurgeExpiredInstall(long long now_ms);
     // Bearer rtk_ 鉴权：接入账号 Token，返回账号与 Token id

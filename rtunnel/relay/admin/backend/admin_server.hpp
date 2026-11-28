@@ -280,6 +280,8 @@ private:
     void handleDeployInstallToken(const HttpContextPtr& ctx);
     void handleInstallScript(const HttpContextPtr& ctx);
     void handleInstallRegister(const HttpContextPtr& ctx);
+    // 设备令牌被删/停用/轮换后，绑在它上面的设备立即踢下线
+    void kickDevicesOfDtk(long long dtk_id);
     void handleInstallPkg(const HttpContextPtr& ctx);
     void deployRunJob(long long job_id);          // 后台 worker
     // api_settings.cpp

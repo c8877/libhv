@@ -578,6 +578,20 @@ bool AdminDb::deviceRegisterWithToken(const std::string& devid, long long dtk_id
     return true;
 }
 
+bool AdminDb::deviceDevidsForDtk(long long dtk_id, std::vector<std::string>& out) {
+    out.clear();
+    if (dtk_id <= 0) return true;
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT devid FROM device_creds WHERE dtk_id=?", -1, &st,
+                           nullptr) != SQLITE_OK)
+        return false;
+    sqlite3_bind_int64(st, 1, dtk_id);
+    while (sqlite3_step(st) == SQLITE_ROW) out.push_back(dbColText(st, 0));
+    sqlite3_finalize(st);
+    return true;
+}
+
 bool AdminDb::deviceCredGet(const std::string& devid, std::string& json_out) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;

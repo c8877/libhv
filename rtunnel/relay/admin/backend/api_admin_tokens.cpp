@@ -79,6 +79,18 @@ void AdminServer::handleAdminTokenCreate(const HttpContextPtr& ctx, const AdminA
     ctx->send(j.dump());
 }
 
+void AdminServer::kickDevicesOfDtk(long long dtk_id) {
+    std::vector<std::string> devids;
+    if (!db_.deviceDevidsForDtk(dtk_id, devids) || devids.empty()) return;
+    callRelay([this, &devids]() {
+        for (const auto& d : devids) relay_->kickAgent(d.c_str());
+        return std::string("1");
+    });
+    for (const auto& d : devids) {
+        auditEx("device.kick", "agent", d, "ok", "device token revoked/rotated");
+    }
+}
+
 void AdminServer::handleAdminTokenUpdate(const HttpContextPtr& ctx, const AdminActor& actor) {
     long long id = atoll(ctx->param("id").c_str());
     DbTokenSpec spec;
@@ -100,6 +112,7 @@ void AdminServer::handleAdminTokenUpdate(const HttpContextPtr& ctx, const AdminA
     if (!db_.adminTokenUpdate(id, spec, status, err)) { apiNotFound(ctx, err); return; }
     // 停用的令牌不能再维持已经打开的管理台 WS
     if (status != "active") kickConsoleWsOfToken(id, "token disabled");
+    if (status != "active") kickDevicesOfDtk(id);
     audit(actor.username, "admin_token.update", "user=" + uname + " id=" + std::to_string(id) +
           " status=" + status);
     ctx->send("{\"ok\":true}");
@@ -117,6 +130,7 @@ void AdminServer::handleAdminTokenRotate(const HttpContextPtr& ctx, const AdminA
     std::string plain, out;
     if (!db_.adminTokenRotate(id, plain, out, err)) { apiNotFound(ctx, err); return; }
     kickConsoleWsOfToken(id, "token rotated");   // 旧明文已失效
+    kickDevicesOfDtk(id);                        // 设备上的旧 dtk 同时失效
     json j = json::parse(out, nullptr, false);
     if (j.is_discarded()) j = json::object();
     audit(actor.username, "admin_token.rotate",
@@ -132,6 +146,7 @@ void AdminServer::handleAdminTokenDelete(const HttpContextPtr& ctx, const AdminA
     std::string uname, status, err;
     if (!db_.adminTokenSpec(id, spec, owner, uname, &status, err)) { apiNotFound(ctx, err); return; }
     if (!canTouch(actor, owner)) { apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权管理该 Token"); return; }
+    kickDevicesOfDtk(id);   // 设备令牌：先踢掉在线设备，再删记录
     if (!db_.adminTokenDelete(id, err)) { apiNotFound(ctx, err); return; }
     kickConsoleWsOfToken(id, "token revoked");
     audit(actor.username, "admin_token.revoke", "user=" + uname + " id=" + std::to_string(id));
