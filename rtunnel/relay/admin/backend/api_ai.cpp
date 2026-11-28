@@ -379,7 +379,7 @@ json toolDefsFor(const AiActor& a) {
 }
 
 
-// 对话跑在独立线程里，actorLabel() 在那里为空；审计必须显式带主体，
+// 对话跑在独立线程里，currentActorLabel() 在那里为空；审计必须显式带主体，
 // 否则会写成一堆 anonymous，事后分不清是谁/哪个模型触发的。
 void aiAudit(AuditLog& log, const std::string& actor, const std::string& action,
              const std::string& target_type, const std::string& target_id,
@@ -403,25 +403,25 @@ std::string clampResult(const std::string& s) {
 
 }  // namespace
 
-AiActor AdminServer::aiSnapshot() {
+AiActor aiSnapshotIn(const AdminDeps& d) {
     AiActor a;
-    AdminActor cur = currentActor();
+    AdminActor cur = currentActorSnapshot();
     a.is_client = cur.is_client;
     a.super = cur.super;
     a.all_devices = cur.all_devices;
     a.tenant_id = cur.tenant_id;
     a.devices = cur.devices;
     a.perms = cur.perms;
-    a.label = actorLabel();
+    a.label = currentActorLabel();
     if (a.label.empty()) a.label = "anonymous";
     return a;
 }
 
 // ---------------------------------------------------------------- 配置接口
 
-void AdminServer::handleAiConfigGet(const HttpContextPtr& ctx) {
-    std::string subject = aiSubject(currentActor());
-    AiProfile p = loadAiProfile(db_, cfg_.db_path, subject);
+void handleAiConfigGet(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string subject = aiSubject(currentActorSnapshot());
+    AiProfile p = loadAiProfile(*d.db, d.cfg->db_path, subject);
     json j;
     j["subject"] = subject;
     j["saved"] = p.saved;
@@ -436,7 +436,7 @@ void AdminServer::handleAiConfigGet(const HttpContextPtr& ctx) {
     j["ready"] = p.ready();
     j["providers"] = providerCatalog();
     // 当前账号实际可用的工具数（toolDefsFor 会按权限裁剪）
-    j["tools"] = (int)toolDefsFor(aiSnapshot()).size();
+    j["tools"] = (int)toolDefsFor(aiSnapshotIn(d)).size();
     j["tools_total"] = (int)toolDefs().size();
     ctx->send(j.dump());
 }
@@ -444,8 +444,8 @@ void AdminServer::handleAiConfigGet(const HttpContextPtr& ctx) {
 // 只接受三件事：provider、model、可选的 endpoint 覆盖（自定义/网关时需要）。
 // max_tokens/temperature/timeout 之类不再暴露：运维答问题用默认值足够，
 // 暴露出来只会让人不知道该填什么。
-void AdminServer::handleAiConfigSet(const HttpContextPtr& ctx, const std::string& /*role*/) {
-    std::string subject = aiSubject(currentActor());
+void handleAiConfigSet(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& /*role*/) {
+    std::string subject = aiSubject(currentActorSnapshot());
     if (subject.empty()) {
         apiError(ctx, HTTP_STATUS_UNAUTHORIZED, "请先登录管理台再配置模型");
         return;
@@ -455,7 +455,7 @@ void AdminServer::handleAiConfigSet(const HttpContextPtr& ctx, const std::string
         apiBad(ctx, "bad json");
         return;
     }
-    AiProfile cur = loadAiProfile(db_, cfg_.db_path, subject);
+    AiProfile cur = loadAiProfile(*d.db, d.cfg->db_path, subject);
     std::string provider = trimStr(req.value("provider", cur.provider));
     if (provider.empty()) provider = "deepseek";
     const ProviderDef* def = findProvider(provider);
@@ -504,16 +504,16 @@ void AdminServer::handleAiConfigSet(const HttpContextPtr& ctx, const std::string
     if (insecure) adv["insecure"] = true;
 
     std::string err;
-    if (!db_.aiProfileSave(subject, provider, endpoint, model, adv.dump(), err)) {
+    if (!d.db->aiProfileSave(subject, provider, endpoint, model, adv.dump(), err)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err.empty() ? "db error" : err);
         return;
     }
-    auditEx("ai.profile", "ai", subject, "ok", provider + " / " + model);
-    handleAiConfigGet(ctx);
+    writeAuditEx(d, "ai.profile", "ai", subject, "ok", provider + " / " + model);
+    handleAiConfigGet(d, ctx);
 }
 
-void AdminServer::handleAiKeySet(const HttpContextPtr& ctx, const std::string& /*role*/) {
-    std::string subject = aiSubject(currentActor());
+void handleAiKeySet(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& /*role*/) {
+    std::string subject = aiSubject(currentActorSnapshot());
     if (subject.empty()) {
         apiError(ctx, HTTP_STATUS_UNAUTHORIZED, "请先登录管理台再配置模型");
         return;
@@ -537,42 +537,42 @@ void AdminServer::handleAiKeySet(const HttpContextPtr& ctx, const std::string& /
         return;
     }
     std::string err;
-    std::string kp = aiKeyPath(cfg_.db_path, subject);
+    std::string kp = aiKeyPath(d.cfg->db_path, subject);
     if (!writeAiKey(kp, key, err)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err);
         return;
     }
     long long now = AdminDb::nowMs();
     std::string hint = keyHint(key);
-    if (!db_.aiProfileSetKey(subject, hint, now, err)) {
+    if (!d.db->aiProfileSetKey(subject, hint, now, err)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err.empty() ? "db error" : err);
         return;
     }
     // 审计只记指纹，不记内容
-    auditEx("ai.key.set", "ai", subject, "ok", "更新模型密钥 " + hint);
-    handleAiConfigGet(ctx);
+    writeAuditEx(d, "ai.key.set", "ai", subject, "ok", "更新模型密钥 " + hint);
+    handleAiConfigGet(d, ctx);
 }
 
-void AdminServer::handleAiKeyClear(const HttpContextPtr& ctx, const std::string& /*role*/) {
-    std::string subject = aiSubject(currentActor());
+void handleAiKeyClear(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& /*role*/) {
+    std::string subject = aiSubject(currentActorSnapshot());
     if (subject.empty()) {
         apiError(ctx, HTTP_STATUS_UNAUTHORIZED, "请先登录管理台再配置模型");
         return;
     }
     std::string err;
-    std::string kp = aiKeyPath(cfg_.db_path, subject);
+    std::string kp = aiKeyPath(d.cfg->db_path, subject);
     if (!writeAiKey(kp, std::string(), err)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err);
         return;
     }
-    db_.aiProfileSetKey(subject, std::string(), 0, err);
-    auditEx("ai.key.clear", "ai", subject, "ok", "清除模型密钥");
-    handleAiConfigGet(ctx);
+    d.db->aiProfileSetKey(subject, std::string(), 0, err);
+    writeAuditEx(d, "ai.key.clear", "ai", subject, "ok", "清除模型密钥");
+    handleAiConfigGet(d, ctx);
 }
 
 // ---------------------------------------------------------------- 工具执行
 
-bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const json& args,
+bool aiRunToolIn(const AdminDeps& d, const AiActor& a, const std::string& name, const json& args,
                             std::string& out, std::string& err) {
     // 权限按工具逐个判定（toolDefsFor 已经过滤过一次，这里仍然要查：
     // 模型可以编造工具名，不能指望它只用列表里的）。
@@ -586,7 +586,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
         }
         if (a.is_client) {
             long long t = 0;
-            if (!db_.deviceTenant(devid, t) || t != a.tenant_id) return false;
+            if (!d.db->deviceTenant(devid, t) || t != a.tenant_id) return false;
         }
         if (a.super || a.all_devices) return true;
         return a.devices.count(devid) > 0;
@@ -594,29 +594,29 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
 
     if (name == "list_devices") {
         bool online_only = args.value("online_only", false);
-        json online = json::parse(callRelay([this]() { return relay_->onlineAgentDevids(); }),
+        json online = json::parse(callRelayVia(d, [d]() { return d.relay->onlineAgentDevids(); }),
                                   nullptr, false);
         std::set<std::string> on;
         if (online.is_array()) {
-            for (auto& d : online) {
-                if (d.is_string()) on.insert(d.get<std::string>());
+            for (auto& one : online) {
+                if (one.is_string()) on.insert(one.get<std::string>());
             }
         }
         std::vector<std::string> all;
-        db_.deviceList(all);
+        d.db->deviceList(all);
         json arr = json::array();
-        for (const auto& d : all) {
-            if (!owns(d)) continue;
-            bool is_on = on.count(d) > 0;
+        for (const auto& dev : all) {
+            if (!owns(dev)) continue;
+            bool is_on = on.count(dev) > 0;
             if (online_only && !is_on) continue;
             json item;
-            item["devid"] = d;
+            item["devid"] = dev;
             item["online"] = is_on;
             long long t = 1;
-            if (db_.deviceTenant(d, t)) item["tenant_id"] = t;
+            if (d.db->deviceTenant(dev, t)) item["tenant_id"] = t;
             if (is_on) {
-                std::string ver = callRelay([this, &d]() { return relay_->agentVersion(d.c_str()); });
-                std::string arch = callRelay([this, &d]() { return relay_->agentArch(d.c_str()); });
+                std::string ver = callRelayVia(d, [d, dev]() { return d.relay->agentVersion(dev.c_str()); });
+                std::string arch = callRelayVia(d, [d, dev]() { return d.relay->agentArch(dev.c_str()); });
                 if (!ver.empty()) item["version"] = ver;
                 if (!arch.empty()) item["arch"] = arch;
             }
@@ -648,7 +648,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
             long long from = to - (long long)hours * 3600 * 1000;
             std::string js;
             std::string e;
-            if (!db_.metricsQuery(devid, from, to, 300, js, e)) {
+            if (!d.db->metricsQuery(devid, from, to, 300, js, e)) {
                 err = e.empty() ? "查询失败" : e;
                 return false;
             }
@@ -656,35 +656,35 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
             return true;
         }
         // 详情：只用 relay 的公开查询，不依赖 api_agents.cpp 里的 static 辅助
-        std::string body = callRelay([this, &devid]() {
+        std::string body = callRelayVia(d, [d, &devid]() {
             json j;
             j["devid"] = devid;
-            DeviceState d;
-            bool online = relay_->deviceState(devid.c_str(), d);
+            DeviceState st;
+            bool online = d.relay->deviceState(devid.c_str(), st);
             j["online"] = online;
             if (online) {
-                uint64_t now = relay_->nowMs();
-                j["peer_proto"] = d.peer_proto;
-                j["connected_ms"] = now > d.connected_at_ms ? (long long)(now - d.connected_at_ms) : 0;
-                j["remote_addr"] = d.remote_addr;
-                j["streams"] = d.streams;
-                j["bytes_in"] = (long long)d.bytes_in;
-                j["bytes_out"] = (long long)d.bytes_out;
+                uint64_t now = d.relay->nowMs();
+                j["peer_proto"] = st.peer_proto;
+                j["connected_ms"] = now > st.connected_at_ms ? (long long)(now - st.connected_at_ms) : 0;
+                j["remote_addr"] = st.remote_addr;
+                j["streams"] = st.streams;
+                j["bytes_in"] = (long long)st.bytes_in;
+                j["bytes_out"] = (long long)st.bytes_out;
             }
-            std::string ver = relay_->agentVersion(devid.c_str());
+            std::string ver = d.relay->agentVersion(devid.c_str());
             if (!ver.empty()) j["version"] = ver;
-            std::string arch = relay_->agentArch(devid.c_str());
+            std::string arch = d.relay->agentArch(devid.c_str());
             if (!arch.empty()) j["arch"] = arch;
-            j["caps_ports"] = relay_->agentPorts(devid.c_str());
-            j["caps_proc"] = relay_->agentProcCap(devid.c_str());
-            j["caps_exec"] = relay_->agentExecCap(devid.c_str());
+            j["caps_ports"] = d.relay->agentPorts(devid.c_str());
+            j["caps_proc"] = d.relay->agentProcCap(devid.c_str());
+            j["caps_exec"] = d.relay->agentExecCap(devid.c_str());
             bool full = false;
             uint64_t ts = 0;
-            std::string si_json = relay_->sysinfoLastOf(devid.c_str(), &full, &ts);
+            std::string si_json = d.relay->sysinfoLastOf(devid.c_str(), &full, &ts);
             if (!si_json.empty()) {
                 json si = json::parse(si_json, nullptr, false);
                 if (!si.is_discarded()) j["sysinfo"] = si;
-                j["sysinfo_age_ms"] = ts > 0 ? (long long)(relay_->nowMs() - ts) : 0;
+                j["sysinfo_age_ms"] = ts > 0 ? (long long)(d.relay->nowMs() - ts) : 0;
             }
             return j.dump();
         });
@@ -697,7 +697,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
         if (limit < 1) limit = 1;
         if (limit > 50) limit = 50;
         std::string prefix = args.value("action_prefix", std::string());
-        json arr = json::parse(audit_.tailJson(limit * 4), nullptr, false);   // 留过滤余量
+        json arr = json::parse(d.audit->tailJson(limit * 4), nullptr, false);   // 留过滤余量
         json keep = json::array();
         if (arr.is_array()) {
             for (auto& e : arr) {
@@ -729,7 +729,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
             return false;
         }
         std::string js;
-        if (!db_.opsList(devid, std::string(), limit, js)) {
+        if (!d.db->opsList(devid, std::string(), limit, js)) {
             err = "查询失败";
             return false;
         }
@@ -765,7 +765,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
         strftime(from, sizeof(from), "%Y-%m-%d", &tmv);
         std::string js;
         std::string e;
-        if (!db_.usageQuery(from, to, std::string(), std::string(), std::string(), tenant_id, true, js, e)) {
+        if (!d.db->usageQuery(from, to, std::string(), std::string(), std::string(), tenant_id, true, js, e)) {
             err = e.empty() ? "查询失败" : e;
             return false;
         }
@@ -775,13 +775,13 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
 
     if (name == "list_playbooks") {
         std::string js;
-        if (!db_.playbookList(js)) {
+        if (!d.db->playbookList(js)) {
             err = "查询失败";
             return false;
         }
         json doc = json::parse(js, nullptr, false);
         std::string fires;
-        db_.playbookFires(10, fires);
+        d.db->playbookFires(10, fires);
         json r;
         r["playbooks"] = doc.is_discarded() ? json::array() : doc.value("items", json::array());
         json fj = json::parse(fires, nullptr, false);
@@ -792,10 +792,10 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
 
     if (name == "platform_overview") {
         // relay 线程只做一次原始快照（不碰 DB），过滤放到管理面线程
-        std::string raw = callRelay([this]() {
+        std::string raw = callRelayVia(d, [d]() {
             json j;
             json agents = json::array();
-            for (const auto& d : relay_->deviceStates()) {
+            for (const auto& d : d.relay->deviceStates()) {
                 json x;
                 x["devid"] = d.devid;
                 x["streams"] = d.streams;
@@ -804,7 +804,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
                 agents.push_back(x);
             }
             json clients = json::array();
-            for (const auto& c : relay_->clientStates()) {
+            for (const auto& c : d.relay->clientStates()) {
                 if (c.internal) continue;
                 json x;
                 x["user"] = c.user;
@@ -815,7 +815,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
             }
             j["agents"] = agents;
             j["clients"] = clients;
-            RelayTotals tot = relay_->totals();
+            RelayTotals tot = d.relay->totals();
             j["uptime_ms"] = (long long)tot.uptime_ms;
             j["mtls"] = (bool)tot.mtls;
             j["allow_all"] = (bool)tot.allow_all;
@@ -860,7 +860,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
         o["bytes_in"] = bin;
         o["bytes_out"] = bout;
         o["scoped"] = scoped;
-        json al = json::parse(alertStatusJsonIn(deps()), nullptr, false);
+        json al = json::parse(alertStatusJsonIn(d), nullptr, false);
         if (!al.is_discarded()) o["alerts"] = al;
         out = o.dump();
         return true;
@@ -872,9 +872,9 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
             err = "设备不在授权范围内: " + only;
             return false;
         }
-        std::string raw = callRelay([this]() {
+        std::string raw = callRelayVia(d, [d]() {
             json arr = json::array();
-            for (const auto& st : relay_->streamStates()) {
+            for (const auto& st : d.relay->streamStates()) {
                 json x;
                 x["devid"] = st.c_devid;
                 x["user"] = st.a_user;
@@ -905,9 +905,9 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
 
     if (name == "list_clients") {
         bool scoped = !(a.super || a.all_devices);
-        std::string raw = callRelay([this]() {
+        std::string raw = callRelayVia(d, [d]() {
             json arr = json::array();
-            for (const auto& c : relay_->clientStates()) {
+            for (const auto& c : d.relay->clientStates()) {
                 if (c.internal) continue;
                 json x;
                 x["user"] = c.user;
@@ -949,7 +949,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
         if (limit > 50) limit = 50;
         std::string js;
         int total = 0;
-        if (!db_.distList(status, std::string(), std::string(), std::string(),
+        if (!d.db->distList(status, std::string(), std::string(), std::string(),
                           std::vector<std::string>(), std::string("created_ms"), -1, 1, limit, js,
                           total)) {
             err = "查询失败";
@@ -987,7 +987,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
 
     if (name == "list_tenants") {
         std::string js;
-        if (!db_.tenantList(js)) {
+        if (!d.db->tenantList(js)) {
             err = "查询失败";
             return false;
         }
@@ -1026,7 +1026,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
         strftime(from, sizeof(from), "%Y-%m-%d", &tmv);
         std::string js;
         std::string e;
-        if (!db_.billingSummary(from, to, tenant_id, js, e)) {
+        if (!d.db->billingSummary(from, to, tenant_id, js, e)) {
             err = e.empty() ? "查询失败" : e;
             return false;
         }
@@ -1037,7 +1037,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
     if (name == "list_accounts") {
         std::string q = args.value("q", std::string());
         std::string js;
-        if (!db_.clientAccountList(q, js)) {
+        if (!d.db->clientAccountList(q, js)) {
             err = "查询失败";
             return false;
         }
@@ -1073,7 +1073,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
             return false;
         }
         std::vector<DbUser> users;
-        if (!db_.listUsers(users)) {
+        if (!d.db->listUsers(users)) {
             err = "查询失败";
             return false;
         }
@@ -1085,7 +1085,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
             y["role"] = u.role;
             y["status"] = u.status;
             std::vector<long long> gids;
-            if (db_.permGroupsOfUser(u.id, gids)) {
+            if (d.db->permGroupsOfUser(u.id, gids)) {
                 y["groups"] = (int)gids.size();
                 y["group_ids"] = gids;
             }
@@ -1100,7 +1100,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
 
     if (name == "list_permission_groups") {
         std::string js;
-        if (!db_.permGroups(js)) {
+        if (!d.db->permGroups(js)) {
             err = "查询失败";
             return false;
         }
@@ -1131,7 +1131,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
     }
 
     if (name == "list_certs") {
-        json arr = json::parse(certsJson(deps()), nullptr, false);
+        json arr = json::parse(certsJson(d), nullptr, false);
         if (arr.is_discarded()) {
             err = "查询失败";
             return false;
@@ -1159,7 +1159,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
 
     if (name == "list_relays") {
         std::string js;
-        if (!db_.relayListJson(js)) {
+        if (!d.db->relayListJson(js)) {
             err = "查询失败";
             return false;
         }
@@ -1169,7 +1169,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
 
     if (name == "list_files") {
         std::string dir = args.value("dir", std::string());
-        out = repoListJson(dir, 200);
+        out = repoListJsonIn(d, dir, 200);
         return true;
     }
 
@@ -1202,8 +1202,8 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
             return false;
         }
         // 设备没开受控执行时，作业发下去必然失败；提前说清楚比让用户点两下更好
-        std::string caps = callRelay(
-            [this, &devid]() { return std::to_string(relay_->agentExecCap(devid.c_str())); });
+        std::string caps = callRelayVia(d, 
+            [d, &devid]() { return std::to_string(d.relay->agentExecCap(devid.c_str())); });
         int cap = atoi(caps.c_str());
         if (cap != 1) {
             err = "设备 " + devid +
@@ -1213,7 +1213,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
         long long id = 0;
         std::string opjs, e2;
         std::string actor = "ai:assistant|" + a.label;
-        if (!opsCreateExecPlan(actor, "ai", devid, argv, std::string(),
+        if (!opsCreateExecPlanIn(d, actor, "ai", devid, argv, std::string(),
                                args.value("timeout_ms", 30000),
                                args.value("max_bytes", (long long)65536), std::string(), id, opjs,
                                e2)) {
@@ -1234,7 +1234,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
         r["need_approval"] = r["status"] == "pending_approval";
         r["reason"] = args.value("reason", std::string());
         r["hint"] = "作业已生成，尚未执行：需要用户在对话里点确认（必要时还要另一账号批准）";
-        aiAudit(audit_, actor, "ai.propose", "device", devid, "ok",
+        aiAudit(*d.audit, actor, "ai.propose", "device", devid, "ok",
                 "op=" + std::to_string(id) + " risk=" + std::to_string(risk) + " cmd=" +
                     (argv.empty() ? std::string() : argv[0]),
                 std::to_string(id));
@@ -1284,7 +1284,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
         d["note"] = args.value("reason", std::string("由 AI 助手生成"));
         json r;
         r["draft"] = d;
-        r["risk"] = opsArgvRisk(argv);
+        r["risk"] = opsArgvRiskIn(argv);
         r["hint"] = "草稿不会自动生效：用户在页面上创建后默认停用，需要显式启用";
         out = r.dump();
         return true;
@@ -1405,13 +1405,13 @@ void aiWriteBrief(const std::string& path, const std::string& libver,
 
 }  // namespace
 
-void AdminServer::handleAiChat(const HttpContextPtr& ctx, const std::string& /*role*/) {
+int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& /*role*/) {
     // 每个账号用自己的配置：换人登录就是换模型/换密钥，不共享
-    std::string subject = aiSubject(currentActor());
-    AiProfile prof = loadAiProfile(db_, cfg_.db_path, subject);
+    std::string subject = aiSubject(currentActorSnapshot());
+    AiProfile prof = loadAiProfile(*d.db, d.cfg->db_path, subject);
     if (!prof.ready()) {
         apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, prof.missing());
-        return;
+        return (int)ctx->response->status_code;
     }
     std::string endpoint = prof.endpoint;
     std::string model = prof.model;
@@ -1421,19 +1421,19 @@ void AdminServer::handleAiChat(const HttpContextPtr& ctx, const std::string& /*r
     if (req.is_discarded() || !req.is_object() || !req.contains("messages") ||
         !req["messages"].is_array()) {
         apiBad(ctx, "需要 messages 数组");
-        return;
+        return (int)ctx->response->status_code;
     }
 
     // 快照身份：新线程里 tl_actor 是空的
     AiActor actor;
-    AdminActor cur = currentActor();
+    AdminActor cur = currentActorSnapshot();
     actor.is_client = cur.is_client;
     actor.super = cur.super;
     actor.all_devices = cur.all_devices;
     actor.tenant_id = cur.tenant_id;
     actor.devices = cur.devices;
     actor.perms = cur.perms;
-    actor.label = actorLabel();
+    actor.label = currentActorLabel();
     if (actor.label.empty()) actor.label = "anonymous";
 
     // 只接受 user/assistant，防客户端伪造 system 覆盖规则
@@ -1452,14 +1452,14 @@ void AdminServer::handleAiChat(const HttpContextPtr& ctx, const std::string& /*r
     }
     if (msgs.empty()) {
         apiBad(ctx, "没有有效消息");
-        return;
+        return (int)ctx->response->status_code;
     }
     while (msgs.size() > kMaxMessages) msgs.erase(msgs.begin());
 
     std::string devid = req.value("devid", std::string());
-    if (!devid.empty() && !ownsDevid(devid)) {
+    if (!devid.empty() && !ownsDevidIn(d, devid)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
-        return;
+        return (int)ctx->response->status_code;
     }
 
     // 会话：0/缺省表示新建（线程里落库后把 id 带回去），>0 表示续在已有会话上。
@@ -1475,25 +1475,25 @@ void AdminServer::handleAiChat(const HttpContextPtr& ctx, const std::string& /*r
     bool insecure = prof.insecure;
     double temperature = 0.3;
 
-    std::thread([this, ctx, msgs, endpoint, model, key, max_tokens, timeout_s, max_rounds,
+    std::thread([d, ctx, msgs, endpoint, model, key, max_tokens, timeout_s, max_rounds,
                  temperature, insecure, devid, actor, session_id, subject, user_text]() {
       long long sid = session_id;
       // 记一轮问答：新建会话用问句做标题；失败也记下来，历史里能看到当时为什么没答上来
       auto save_turn = [&](const std::string& reply, const json& extra) {
           std::string e;
           if (sid > 0) {
-              if (db_.aiSessionAddTurn(sid, subject, user_text, reply, extra.dump(), e)) return;
+              if (d.db->aiSessionAddTurn(sid, subject, user_text, reply, extra.dump(), e)) return;
               logf_("[ai] save turn failed: %s (session %lld)", e.c_str(), sid);
               if (e != "会话不存在") return;
               // 不是自己的会话（或已被删）：别把消息塞给别人，另起一个
               sid = 0;
           }
-          if (!db_.aiSessionCreate(subject, std::string(), sid, e) || sid <= 0) {
+          if (!d.db->aiSessionCreate(subject, std::string(), sid, e) || sid <= 0) {
               logf_("[ai] create session failed: %s", e.c_str());
               sid = 0;
               return;
           }
-          if (!db_.aiSessionAddTurn(sid, subject, user_text, reply, extra.dump(), e))
+          if (!d.db->aiSessionAddTurn(sid, subject, user_text, reply, extra.dump(), e))
               logf_("[ai] save turn failed: %s", e.c_str());
       };
       try {
@@ -1504,7 +1504,7 @@ void AdminServer::handleAiChat(const HttpContextPtr& ctx, const std::string& /*r
         // 预热：第一次对话（或换模型/换语料）先让模型读一遍完整手册，压成内部备忘，
         // 之后同账号直接复用。这一步就是“用自己的模型接口做预训练”，失败不影响主流程。
         std::string brief;
-        std::string bp = aiBriefPath(cfg_.db_path, subject);
+        std::string bp = aiBriefPath(d.cfg->db_path, subject);
         brief = aiReadBrief(bp, libver, model);
         static std::mutex warm_mu;
         static std::map<std::string, time_t> warm_fail;
@@ -1568,11 +1568,11 @@ void AdminServer::handleAiChat(const HttpContextPtr& ctx, const std::string& /*r
             for (auto& t : tools) tn.push_back(t["function"].value("name", std::string()));
             facts["available_tools"] = tn;
             std::string out, terr;
-            if (aiRunTool(actor, "platform_overview", json::object(), out, terr)) {
+            if (aiRunToolIn(d, actor, "platform_overview", json::object(), out, terr)) {
                 json o = json::parse(out, nullptr, false);
                 if (!o.is_discarded()) facts["overview"] = o;
             }
-            if (aiRunTool(actor, "list_devices", json::object(), out, terr)) {
+            if (aiRunToolIn(d, actor, "list_devices", json::object(), out, terr)) {
                 json d = json::parse(out, nullptr, false);
                 if (!d.is_discarded() && d.contains("devices") && d["devices"].is_array()) {
                     json preview = json::array();
@@ -1698,7 +1698,7 @@ void AdminServer::handleAiChat(const HttpContextPtr& ctx, const std::string& /*r
                     ok = true;
                     cached = true;
                 } else {
-                    ok = !fn_name.empty() && aiRunTool(actor, fn_name, args, out, terr);
+                    ok = !fn_name.empty() && aiRunToolIn(d, actor, fn_name, args, out, terr);
                     if (ok) seen_calls[call_key] = out;
                 }
                 // 提议类工具的结果要单独回给前端渲染成“确认卡片”
@@ -1810,11 +1810,11 @@ void AdminServer::handleAiChat(const HttpContextPtr& ctx, const std::string& /*r
             extra["tools"] = used;
             save_turn(std::string(), extra);
             resp["session_id"] = sid;
-            aiAudit(audit_, "ai:assistant|" + actor.label, "ai.chat", "ai", devid, "error",
+            aiAudit(*d.audit, "ai:assistant|" + actor.label, "ai.chat", "ai", devid, "error",
                     (devid.empty() ? "-" : devid) + " err=" + err.substr(0, 160), std::string());
             ctx->response->status_code = HTTP_STATUS_BAD_GATEWAY;
             ctx->send(resp.dump(-1, ' ', false, json::error_handler_t::replace));
-            return;
+            return (int)ctx->response->status_code;
         }
         if (!aiBlank(reply)) reply = trimStr(reply);
         resp["reply"] = reply;
@@ -1839,7 +1839,7 @@ void AdminServer::handleAiChat(const HttpContextPtr& ctx, const std::string& /*r
             save_turn(reply, extra);
         }
         resp["session_id"] = sid;
-        aiAudit(audit_, "ai:assistant|" + actor.label, "ai.chat", "device", devid, "ok",
+        aiAudit(*d.audit, "ai:assistant|" + actor.label, "ai.chat", "device", devid, "ok",
                 "tools=" + std::to_string(used.size()) + " actions=" + std::to_string(actions.size()) +
                     " rounds=" + std::to_string(rounds) +
                     (devid.empty() ? "" : " devid=" + devid), std::string());
@@ -1865,6 +1865,7 @@ void AdminServer::handleAiChat(const HttpContextPtr& ctx, const std::string& /*r
     }).detach();
 
     // 线程已接管响应；路由层返回 HTTP_STATUS_NEXT 表示不要收尾
+    return HTTP_STATUS_NEXT;
 }
 
 // ---------------------------------------------------------------- 连通性测试
@@ -1872,9 +1873,9 @@ void AdminServer::handleAiChat(const HttpContextPtr& ctx, const std::string& /*r
 // 用当前配置发一次最小请求：不写业务数据、不带工具，只回答“配置是否能用”。
 // 运维最容易出问题的是 endpoint 多了/少了 /v1、模型名写错、密钥没权限，
 // 这里把真实错误原文回给页面，比让人猜日志快。
-void AdminServer::handleAiTest(const HttpContextPtr& ctx) {
-    std::string subject = aiSubject(currentActor());
-    AiProfile prof = loadAiProfile(db_, cfg_.db_path, subject);
+void handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string subject = aiSubject(currentActorSnapshot());
+    AiProfile prof = loadAiProfile(*d.db, d.cfg->db_path, subject);
     if (!prof.ready()) {
         apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, prof.missing());
         return;
@@ -1884,7 +1885,7 @@ void AdminServer::handleAiTest(const HttpContextPtr& ctx) {
     std::string key = prof.key;
     bool insecure = prof.insecure;
     int timeout_s = 90;
-    std::thread([this, ctx, endpoint, model, key, insecure, timeout_s, prof]() {
+    std::thread([d, ctx, endpoint, model, key, insecure, timeout_s, prof]() {
         json messages = json::array();
         json m;
         m["role"] = "user";
@@ -1929,8 +1930,8 @@ void AdminServer::handleAiTest(const HttpContextPtr& ctx) {
 // 会话永久保留：这里没有任何清理逻辑，只有用户主动删除。
 // 列表默认最近 10 个（updated_ms 倒序），传 before_ms 继续往前翻。
 
-void AdminServer::handleAiSessions(const HttpContextPtr& ctx) {
-    std::string subject = aiSubject(currentActor());
+void handleAiSessions(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string subject = aiSubject(currentActorSnapshot());
     if (subject.empty()) {
         apiError(ctx, HTTP_STATUS_UNAUTHORIZED, "请先登录管理台");
         return;
@@ -1945,15 +1946,15 @@ void AdminServer::handleAiSessions(const HttpContextPtr& ctx) {
     if (limit < 1) limit = 10;
     if (limit > 100) limit = 100;
     std::string out;
-    if (!db_.aiSessionList(subject, limit, before_ms, before_id, out)) {
+    if (!d.db->aiSessionList(subject, limit, before_ms, before_id, out)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     ctx->send(out);
 }
 
-void AdminServer::handleAiSessionCreate(const HttpContextPtr& ctx) {
-    std::string subject = aiSubject(currentActor());
+void handleAiSessionCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string subject = aiSubject(currentActorSnapshot());
     if (subject.empty()) {
         apiError(ctx, HTTP_STATUS_UNAUTHORIZED, "请先登录管理台");
         return;
@@ -1962,7 +1963,7 @@ void AdminServer::handleAiSessionCreate(const HttpContextPtr& ctx) {
     std::string title = req.is_object() ? req.value("title", std::string()) : std::string();
     long long id = 0;
     std::string err;
-    if (!db_.aiSessionCreate(subject, title, id, err)) {
+    if (!d.db->aiSessionCreate(subject, title, id, err)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err.empty() ? "db error" : err);
         return;
     }
@@ -1974,8 +1975,8 @@ void AdminServer::handleAiSessionCreate(const HttpContextPtr& ctx) {
     ctx->send(resp.dump());
 }
 
-void AdminServer::handleAiSessionGet(const HttpContextPtr& ctx) {
-    std::string subject = aiSubject(currentActor());
+void handleAiSessionGet(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string subject = aiSubject(currentActorSnapshot());
     if (subject.empty()) {
         apiError(ctx, HTTP_STATUS_UNAUTHORIZED, "请先登录管理台");
         return;
@@ -1986,15 +1987,15 @@ void AdminServer::handleAiSessionGet(const HttpContextPtr& ctx) {
         return;
     }
     std::string out;
-    if (!db_.aiSessionGet(id, subject, out)) {
+    if (!d.db->aiSessionGet(id, subject, out)) {
         apiNotFound(ctx, "会话不存在");
         return;
     }
     ctx->send(out);
 }
 
-void AdminServer::handleAiSessionRename(const HttpContextPtr& ctx) {
-    std::string subject = aiSubject(currentActor());
+void handleAiSessionRename(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string subject = aiSubject(currentActorSnapshot());
     if (subject.empty()) {
         apiError(ctx, HTTP_STATUS_UNAUTHORIZED, "请先登录管理台");
         return;
@@ -2007,7 +2008,7 @@ void AdminServer::handleAiSessionRename(const HttpContextPtr& ctx) {
         return;
     }
     std::string err;
-    if (!db_.aiSessionRename(id, subject, title, err)) {
+    if (!d.db->aiSessionRename(id, subject, title, err)) {
         if (err == "会话不存在")
             apiNotFound(ctx, err);
         else
@@ -2020,8 +2021,8 @@ void AdminServer::handleAiSessionRename(const HttpContextPtr& ctx) {
     ctx->send(resp.dump());
 }
 
-void AdminServer::handleAiSessionDelete(const HttpContextPtr& ctx) {
-    std::string subject = aiSubject(currentActor());
+void handleAiSessionDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string subject = aiSubject(currentActorSnapshot());
     if (subject.empty()) {
         apiError(ctx, HTTP_STATUS_UNAUTHORIZED, "请先登录管理台");
         return;
@@ -2032,81 +2033,34 @@ void AdminServer::handleAiSessionDelete(const HttpContextPtr& ctx) {
         return;
     }
     std::string err;
-    if (!db_.aiSessionDelete(id, subject, err)) {
+    if (!d.db->aiSessionDelete(id, subject, err)) {
         if (err == "会话不存在")
             apiNotFound(ctx, err);
         else
             apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err.empty() ? "db error" : err);
         return;
     }
-    auditEx("ai.session.delete", "ai", subject, "ok", "删除会话 " + std::to_string(id));
+    writeAuditEx(d, "ai.session.delete", "ai", subject, "ok", "删除会话 " + std::to_string(id));
     ctx->send("{\"ok\":true}");
 }
 
 
 // ---- 路由注册（与上面的 handler 同一模块）----
 void AdminServer::registerAiRoutes() {
-    // 自愈规则：fires 必须注册在 /:id 之前，否则 "fires" 会被当成 id
+    AdminDeps d = deps();
     // AI 助手：配置按账号隔离，改的是自己的，所以只需要 ai.chat（不再有 ai.config）
-    on("ai.chat", "GET", "/api/v1/ai/config", &AdminServer::handleAiConfigGet);
-    service_.Handle("PUT", "/api/v1/ai/config", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "ai.chat", role);
-        if (rc) return rc;
-        handleAiConfigSet(ctx, role);
-        return 200;
-    });
-    service_.Handle("PUT", "/api/v1/ai/key", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "ai.chat", role);
-        if (rc) return rc;
-        handleAiKeySet(ctx, role);
-        return 200;
-    });
-    service_.Handle("DELETE", "/api/v1/ai/key", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "ai.chat", role);
-        if (rc) return rc;
-        handleAiKeyClear(ctx, role);
-        return 200;
-    });
-    service_.Handle("POST", "/api/v1/ai/chat", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "ai.chat", role);
-        if (rc) return rc;
-        handleAiChat(ctx, role);
-        return HTTP_STATUS_NEXT;
-    });
+    onRoute(d, "ai.chat", "GET", "/api/v1/ai/config", ::handleAiConfigGet);
+    onRoleRoute(d, "ai.chat", "PUT", "/api/v1/ai/config", ::handleAiConfigSet);
+    onRoleRoute(d, "ai.chat", "PUT", "/api/v1/ai/key", ::handleAiKeySet);
+    onRoleRoute(d, "ai.chat", "DELETE", "/api/v1/ai/key", ::handleAiKeyClear);
+    // 对话是流式的：handler 自己接管响应，返回 NEXT
+    onRoleRouteAsync(d, "ai.chat", "POST", "/api/v1/ai/chat", ::handleAiChat);
     // 会话记录：按账号隔离、永久保留（列表/新建/读取/改名/删除）
-    on("ai.chat", "GET", "/api/v1/ai/sessions", &AdminServer::handleAiSessions);
-    on("ai.chat", "GET", "/api/v1/ai/sessions/:id", &AdminServer::handleAiSessionGet);
-    service_.Handle("POST", "/api/v1/ai/sessions", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "ai.chat", role);
-        if (rc) return rc;
-        handleAiSessionCreate(ctx);
-        return 200;
-    });
-    service_.Handle("PUT", "/api/v1/ai/sessions/:id", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "ai.chat", role);
-        if (rc) return rc;
-        handleAiSessionRename(ctx);
-        return 200;
-    });
-    service_.Handle("DELETE", "/api/v1/ai/sessions/:id", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "ai.chat", role);
-        if (rc) return rc;
-        handleAiSessionDelete(ctx);
-        return 200;
-    });
+    onRoute(d, "ai.chat", "GET", "/api/v1/ai/sessions", ::handleAiSessions);
+    onRoute(d, "ai.chat", "GET", "/api/v1/ai/sessions/:id", ::handleAiSessionGet);
+    onRoute(d, "ai.chat", "POST", "/api/v1/ai/sessions", ::handleAiSessionCreate);
+    onRoute(d, "ai.chat", "PUT", "/api/v1/ai/sessions/:id", ::handleAiSessionRename);
+    onRoute(d, "ai.chat", "DELETE", "/api/v1/ai/sessions/:id", ::handleAiSessionDelete);
     // 连通性测试：发一次最小请求，把上游错误原文带回来
-    service_.Handle("POST", "/api/v1/ai/test", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "ai.chat", role);
-        if (rc) return rc;
-        handleAiTest(ctx);
-        return HTTP_STATUS_NEXT;
-    });
+    onRoute(d, "ai.chat", "POST", "/api/v1/ai/test", ::handleAiTest);
 }

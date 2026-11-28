@@ -81,8 +81,6 @@ static void handleAdminTokenCreate(const AdminDeps& d, const HttpContextPtr& ctx
 }
 
 
-void AdminServer::kickDevicesOfDtk(long long dtk_id) { kickDevicesOfDtkIn(deps(), dtk_id); }
-
 static void handleAdminTokenUpdate(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor) {
     long long id = atoll(ctx->param("id").c_str());
     DbTokenSpec spec;

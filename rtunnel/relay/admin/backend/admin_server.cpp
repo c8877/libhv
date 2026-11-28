@@ -30,121 +30,22 @@ std::string AdminServer::callRelay(std::function<std::string()> fn) {
 thread_local AdminActor tl_actor;
 
 
-std::string AdminServer::roleOf(const HttpContextPtr& ctx) {
-    return resolveActor(deps(), ctx);
-}
-
-void AdminServer::loadActorPerms() {
-    loadActorPermsFrom(deps());
-}
-
-std::string AdminServer::grantDenied(const DbPermScope& want) {
-    return grantDeniedIn(deps(), want);
-}
-
-std::string AdminServer::manageDenied(const DbPermScope& target) {
-    return manageDeniedIn(deps(), target);
-}
-
-bool AdminServer::subjectScope(const std::string& type, const std::string& sid, DbPermScope& out) {
-    return subjectScopeIn(deps(), type, sid, out);
-}
-
-std::string AdminServer::accountDenied(long long account_id) {
-    return accountDeniedIn(deps(), account_id);
-}
-
-std::string AdminServer::accountTenantDenied(long long account_id) {
-    return accountTenantDeniedIn(deps(), account_id);
-}
-
-std::string AdminServer::subjectTenantDenied(const std::string& type, const std::string& id) {
-    return subjectTenantDeniedIn(deps(), type, id);
-}
-
-void AdminServer::kickSubjectShrunk(const std::string& type, const std::string& sid,
-                                    const DbPermScope& before, const char* reason) {
-    kickSubjectShrunkIn(deps(), type, sid, before, reason);
-}
-
-std::string AdminServer::grantGroupsDenied(const std::vector<long long>& ids) {
-    return grantGroupsDeniedIn(deps(), ids);
-}
-
-
-bool AdminServer::hasPerm(const std::string& key) const {
-    return permAllowed(key);
-}
-
 int AdminServer::requirePerm(const HttpContextPtr& ctx, const std::string& need, std::string& role) {
     return checkPerm(deps(), ctx, need, role);
 }
 
-bool AdminServer::wsAuthorize(const HttpRequestPtr& req, AdminActor& actor, std::string& role) {
-    return wsAuthorizeIn(deps(), req, actor, role);
-}
-
 long long AdminServer::actorUserId() const {
-    return currentActor().id;
-}
-
-std::string AdminServer::actorLabel() const {
-    return currentActorLabel();
-}
-
-void AdminServer::audit(const std::string& role, const std::string& action, const std::string& detail) {
-    writeAudit(deps(), role, action, detail);
+    return currentActorSnapshot().id;
 }
 
 void AdminServer::emitEvent(const std::string& type, const std::string& data_json) {
     emitEventTo(deps(), type, data_json);
 }
 
-void AdminServer::auditEx(const std::string& action, const std::string& target_type,
-                          const std::string& target_id, const std::string& result,
-                          const std::string& detail, const std::string& op_id) {
-    writeAuditEx(deps(), action, target_type, target_id, result, detail, op_id);
-}
-
-int AdminServer::kickClients(const std::vector<std::string>& users, long long token_id,
-                             const char* reason) {
-    return kickClientsIn(deps(), users, token_id, reason);
-}
-
-void AdminServer::kickClientsById(long long account_id, const char* reason) {
-    kickClientsByIdIn(deps(), account_id, reason);
-}
-
 // ---------------------------------------------------------------- 管理台 WS 会话
 // 管理台的终端/串口/文件/服务 WS 都跑在独立线程，登录态在握手时只查一次。
 // 这里登记每条的所属账号（和 atk 令牌），撤权/停用/吊销后主动断开，避免旧连接
 // 继续用已经撤销的权限操作设备。
-
-void AdminServer::registerConsoleWs(const WebSocketChannelPtr& ws, const AdminActor& a,
-                                    const char* kind) {
-    console_ws_.add(ws, a.id, a.token_id, a.username, kind);
-}
-
-void AdminServer::unregisterConsoleWs(const hv::WebSocketChannel* ws) {
-    console_ws_.remove(ws);
-}
-
-int AdminServer::kickConsoleWsOfUser(long long user_id, const char* reason) {
-    return console_ws_.kickUser(user_id, reason);
-}
-
-int AdminServer::kickConsoleWsOfToken(long long token_id, const char* reason) {
-    return console_ws_.kickToken(token_id, reason);
-}
-
-std::map<long long, DbPermScope> AdminServer::snapshotUserScopes() {
-    return snapshotUserScopesIn(deps());
-}
-
-void AdminServer::kickConsoleWsShrunk(const std::map<long long, DbPermScope>& before,
-                                      const char* reason) {
-    kickConsoleWsShrunkIn(deps(), before, reason);
-}
 
 // ---------------------------------------------------------------- 前端
 

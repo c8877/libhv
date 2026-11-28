@@ -73,6 +73,17 @@ struct AdminActor {
     std::string ai_actor;            // X-Actor: ai:...（模型调用的标记，只影响审计标签）
 };
 
+// AI 对话的权限快照：对话跑在独立线程，tl_actor 在那里是空的
+struct AiActor {
+    bool is_client = false;
+    bool super = false;
+    bool all_devices = false;
+    long long tenant_id = 0;
+    std::set<std::string> devices;
+    std::set<std::string> perms;
+    std::string label;
+};
+
 // handler 的依赖面：只放指针，可随处拷贝（AdminServer 在 run 期间才填好值）
 struct AdminDeps {
     const AdminConfig* cfg = nullptr;
@@ -85,6 +96,8 @@ struct AdminDeps {
     StopFlag*          stop = nullptr;       // 后台线程停止信号（admin_runtime.hpp）
     RequestStats*      http_stats = nullptr; // 管理面 HTTP 统计（admin_metrics.hpp）
     std::atomic<int>*  dist_active = nullptr; // 进行中的分发任务数（/metrics 用）
+    // 托管后台线程：受 AdminServer::stop() 统一 join，禁止从 handler 直接 detach
+    std::function<void(std::function<void()>)> spawn;
     AuditLog*          audit = nullptr;
     EventBus*          bus = nullptr;
     hv::HttpService*   service = nullptr;
@@ -284,6 +297,26 @@ void adminMetricSeriesCfgPut(const AdminDeps& d, const HttpContextPtr& ctx);
 void adminMetricSeriesData(const AdminDeps& d, const HttpContextPtr& ctx);
 // 把设备的指标采样配置推给 agent（api_metric_series.cpp）
 bool pushMetricSeriesConfigIn(const AdminDeps& d, const std::string& devid);
+// AI 助手（api_ai.cpp）：配置按账号隔离，工具调用受当前身份的设备范围限制
+AiActor aiSnapshotIn(const AdminDeps& d);
+void handleAiConfigGet(const AdminDeps& d, const HttpContextPtr& ctx);
+void handleAiConfigSet(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
+void handleAiKeySet(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
+void handleAiKeyClear(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
+int  handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
+void handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx);
+void handleAiSessions(const AdminDeps& d, const HttpContextPtr& ctx);
+void handleAiSessionCreate(const AdminDeps& d, const HttpContextPtr& ctx);
+void handleAiSessionGet(const AdminDeps& d, const HttpContextPtr& ctx);
+void handleAiSessionRename(const AdminDeps& d, const HttpContextPtr& ctx);
+void handleAiSessionDelete(const AdminDeps& d, const HttpContextPtr& ctx);
+
+// 一键安装脚本/注册/安装包与安装令牌（api_install.cpp）
+void handleInstallScript(const AdminDeps& d, const HttpContextPtr& ctx);
+void handleInstallRegister(const AdminDeps& d, const HttpContextPtr& ctx);
+void handleInstallPkg(const AdminDeps& d, const HttpContextPtr& ctx);
+void handleDeployInstallToken(const AdminDeps& d, const HttpContextPtr& ctx);
+
 // 接入会话列表（api_agents.cpp 的 GET /clients，api_streams 注册）
 void handleClients(const AdminDeps& d, const HttpContextPtr& ctx);
 

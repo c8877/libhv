@@ -19,8 +19,6 @@ static std::mutex g_login_mu;
 static std::unordered_map<std::string, std::pair<int, time_t>> g_login_fail;
 static std::unordered_map<std::string, std::pair<int, time_t>> g_ip_fail;
 
-AdminActor AdminServer::currentActor() const { return tl_actor; }
-
 namespace {
 bool roleKnown(const std::string& r) {
     return r == "admin" || r == "manager" || r == "operator" || r == "viewer";
@@ -41,13 +39,6 @@ bool canCreateRole(const AdminActor& a, const std::string& r) {
     return false;
 }
 } // namespace
-
-// 只按设备列表过滤（全部设备 / 超级权限不限制）
-bool AdminServer::scopeRestricted() { return devScopeRestricted(); }
-
-std::vector<std::string> AdminServer::myDevids() { return myDevidsOf(deps()); }
-
-bool AdminServer::ownsDevid(const std::string& devid) { return ownsDevidIn(deps(), devid); }
 
 static void handleSetupStatus(const AdminDeps& d, const HttpContextPtr& ctx) {
     json j;

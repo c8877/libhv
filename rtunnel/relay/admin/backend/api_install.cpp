@@ -354,10 +354,10 @@ bool installSafeAllow(const std::string& s) {
 } // namespace
 
 // GET /install/:token —— 安装脚本
-void AdminServer::handleInstallScript(const HttpContextPtr& ctx) {
+void handleInstallScript(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string variant, err;
     long long token_id = 0, device_token_id = 0;
-    if (!installAuth(db_, ctx, variant, token_id, device_token_id, err)) {
+    if (!installAuth(*d.db, ctx, variant, token_id, device_token_id, err)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->response->content_type = TEXT_PLAIN;
         ctx->send("安装令牌无效或已过期，请回管理台重新生成\n");
@@ -395,7 +395,7 @@ void AdminServer::handleInstallScript(const HttpContextPtr& ctx) {
         ctx->send("命令缺少设备令牌，请回管理台重新生成\n");
         return;
     }
-    if (!db_.adminTokenDeviceMatches(device_token_id, AdminDb::sha256Hex(dtk_plain))) {
+    if (!d.db->adminTokenDeviceMatches(device_token_id, AdminDb::sha256Hex(dtk_plain))) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->response->content_type = TEXT_PLAIN;
         ctx->send("设备令牌与安装令牌不匹配，请回管理台重新生成\n");
@@ -417,10 +417,10 @@ void AdminServer::handleInstallScript(const HttpContextPtr& ctx) {
 }
 
 // POST /install/:token/register —— 目标机登记设备指纹
-void AdminServer::handleInstallRegister(const HttpContextPtr& ctx) {
+void handleInstallRegister(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string variant, err;
     long long token_id = 0, device_token_id = 0;
-    if (!installAuth(db_, ctx, variant, token_id, device_token_id, err)) {
+    if (!installAuth(*d.db, ctx, variant, token_id, device_token_id, err)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "安装令牌无效或已过期");
         return;
     }
@@ -454,7 +454,7 @@ void AdminServer::handleInstallRegister(const HttpContextPtr& ctx) {
         apiBad(ctx, "指纹分量不合法");
         return;
     }
-    if (!db_.deviceInstallRegister(devid, token_id, req.dump(), arch, hostname, source, fp_out, err)) {
+    if (!d.db->deviceInstallRegister(devid, token_id, req.dump(), arch, hostname, source, fp_out, err)) {
         apiError(ctx, HTTP_STATUS_BAD_REQUEST, err);
         return;
     }
@@ -463,23 +463,23 @@ void AdminServer::handleInstallRegister(const HttpContextPtr& ctx) {
     out["devid"] = devid;
     out["fingerprint"] = fp_out;
     out["variant"] = variant;
-    auditEx("device.register", "install", devid, "ok",
+    writeAuditEx(d, "device.register", "install", devid, "ok",
             "variant=" + variant + " fp=" + fp_out.substr(0, 16));
     ctx->send(out.dump());
 }
 
 // GET /install/:token/pkg —— 安装包
-void AdminServer::handleInstallPkg(const HttpContextPtr& ctx) {
+void handleInstallPkg(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string variant, err;
     long long token_id = 0, device_token_id = 0;
-    if (!installAuth(db_, ctx, variant, token_id, device_token_id, err)) {
+    if (!installAuth(*d.db, ctx, variant, token_id, device_token_id, err)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "安装令牌无效或已过期");
         return;
     }
     std::string arch = ctx->param("arch");
     if (arch.empty()) arch = "x86_64";
     AgentPkg p;
-    if (!findAgentPkg(cfg_.file_dir, arch, variant, p, err)) {
+    if (!findAgentPkg(d.cfg->file_dir, arch, variant, p, err)) {
         apiError(ctx, HTTP_STATUS_NOT_FOUND, err);
         return;
     }
@@ -519,8 +519,8 @@ void AdminServer::handleInstallPkg(const HttpContextPtr& ctx) {
 }
 
 // POST /api/v1/deploy/install-token —— 签发临时安装 atk 并返回 curl 命令
-void AdminServer::handleDeployInstallToken(const HttpContextPtr& ctx) {
-    AdminActor actor = currentActor();
+void handleDeployInstallToken(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor actor = currentActorSnapshot();
     if (actor.token_id > 0) { apiError(ctx, HTTP_STATUS_FORBIDDEN, "API Token 不能签发安装令牌"); return; }
     json req = json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
@@ -550,10 +550,10 @@ void AdminServer::handleDeployInstallToken(const HttpContextPtr& ctx) {
     if (ttl_min > 1440) ttl_min = 1440;   // 最长 24 小时
     long long expires = AdminDb::nowMs() + ttl_min * 60000LL;
 
-    db_.adminTokenPurgeExpiredInstall(AdminDb::nowMs());
+    d.db->adminTokenPurgeExpiredInstall(AdminDb::nowMs());
     std::string plain, dtk, out, err;
     std::string name = std::string("一键安装 ") + variant;
-    if (!db_.adminTokenCreateInstall(actor.id, actor.username, name, variant, expires,
+    if (!d.db->adminTokenCreateInstall(actor.id, actor.username, name, variant, expires,
                                      actor.username, plain, dtk, out, err)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err);
         return;
@@ -575,7 +575,7 @@ void AdminServer::handleDeployInstallToken(const HttpContextPtr& ctx) {
     j["expires_at_ms"] = expires;
     j["variant"] = variant;
     j["device_token"] = rtutil::tokenPrefix(dtk);
-    audit(actor.username, "deploy.install_token",
+    writeAudit(d, actor.username, "deploy.install_token",
           "variant=" + variant + " ttl=" + std::to_string(ttl_min) + "m");
     ctx->send(j.dump());
 }

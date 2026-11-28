@@ -128,10 +128,6 @@ std::string repoListJsonIn(const AdminDeps& d, const std::string& dir, int limit
     }
     return arr.dump();
 }
-std::string AdminServer::repoListJson(const std::string& dir, int limit) {
-    return repoListJsonIn(deps(), dir, limit);
-}
-
 static void handleFiles(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (d.cfg->file_dir.empty()) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;

@@ -399,9 +399,9 @@ void dLog(AdminDb& db, long long job_id, const std::string& step, const std::str
 
 // ---------------------------------------------------------------- HTTP
 
-void AdminServer::handleDeployHosts(const HttpContextPtr& ctx) {
+void handleDeployHosts(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string out;
-    if (!db_.deployHostList(out)) {
+    if (!d.db->deployHostList(out)) {
         ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
         ctx->send("{\"error\":\"db error\"}");
         return;
@@ -409,7 +409,7 @@ void AdminServer::handleDeployHosts(const HttpContextPtr& ctx) {
     ctx->send(out);
 }
 
-void AdminServer::handleDeployHostCreate(const HttpContextPtr& ctx) {
+void handleDeployHostCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
     auto req = json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object()) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
@@ -442,33 +442,33 @@ void AdminServer::handleDeployHostCreate(const HttpContextPtr& ctx) {
     }
     std::string err;
     long long id = 0;
-    if (!db_.deployHostSave(0, name, host, port, user, auth, sudo, note, id, err)) {
+    if (!d.db->deployHostSave(0, name, host, port, user, auth, sudo, note, id, err)) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":" + json(err).dump() + "}");
         return;
     }
-    std::string base = dBaseDir(cfg_.db_path);
+    std::string base = dBaseDir(d.cfg->db_path);
     dEnsureDir(base);
     std::string path = base + "/" + std::to_string(id) + (auth == "key" ? ".key" : ".secret");
     if (!dWriteFile(path, auth == "key" ? secret : secret + "\n", 0600)) {
-        db_.deployHostDelete(id);
+        d.db->deployHostDelete(id);
         ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
         ctx->send("{\"error\":\"凭据保存失败\"}");
         return;
     }
     chmod(path.c_str(), 0600);
-    db_.deployHostSetSecret(id, true);
-    auditEx("deploy.host.add", "deploy_host", std::to_string(id), "ok",
+    d.db->deployHostSetSecret(id, true);
+    writeAuditEx(d, "deploy.host.add", "deploy_host", std::to_string(id), "ok",
             host + ":" + std::to_string(port) + " " + user);
     json out;
     out["id"] = id;
     ctx->send(out.dump());
 }
 
-void AdminServer::handleDeployHostUpdate(const HttpContextPtr& ctx) {
+void handleDeployHostUpdate(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long id = atoll(ctx->param("id").c_str());
     std::string cur;
-    if (id <= 0 || !db_.deployHostGet(id, cur)) {
+    if (id <= 0 || !d.db->deployHostGet(id, cur)) {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
         ctx->send("{\"error\":\"host not found\"}");
         return;
@@ -494,17 +494,17 @@ void AdminServer::handleDeployHostUpdate(const HttpContextPtr& ctx) {
         return;
     }
     std::string err;
-    if (!db_.deployHostSave(id, name, host, port, user, auth, sudo, note, id, err)) {
+    if (!d.db->deployHostSave(id, name, host, port, user, auth, sudo, note, id, err)) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":" + json(err).dump() + "}");
         return;
     }
     // 换认证方式要把旧凭据删掉，避免钥匙串里留一份
-    std::string base = dBaseDir(cfg_.db_path);
+    std::string base = dBaseDir(d.cfg->db_path);
     if (auth != old.value("auth", std::string("password"))) {
         unlink((base + "/" + std::to_string(id) + ".secret").c_str());
         unlink((base + "/" + std::to_string(id) + ".key").c_str());
-        db_.deployHostSetSecret(id, false);
+        d.db->deployHostSetSecret(id, false);
     }
     std::string secret = req.value("secret", std::string());
     if (!secret.empty()) {
@@ -516,37 +516,37 @@ void AdminServer::handleDeployHostUpdate(const HttpContextPtr& ctx) {
             return;
         }
         chmod(path.c_str(), 0600);
-        db_.deployHostSetSecret(id, true);
+        d.db->deployHostSetSecret(id, true);
     }
-    auditEx("deploy.host.update", "deploy_host", std::to_string(id), "ok", host + ":" + std::to_string(port));
+    writeAuditEx(d, "deploy.host.update", "deploy_host", std::to_string(id), "ok", host + ":" + std::to_string(port));
     ctx->send("{\"ok\":true}");
 }
 
-void AdminServer::handleDeployHostDelete(const HttpContextPtr& ctx) {
+void handleDeployHostDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long id = atoll(ctx->param("id").c_str());
     if (id <= 0) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"bad id\"}");
         return;
     }
-    if (db_.deployJobRunningForHost(id)) {
+    if (d.db->deployJobRunningForHost(id)) {
         ctx->response->status_code = HTTP_STATUS_CONFLICT;
         ctx->send("{\"error\":\"这台主机还有正在执行的部署作业\"}");
         return;
     }
-    std::string base = dBaseDir(cfg_.db_path);
+    std::string base = dBaseDir(d.cfg->db_path);
     unlink((base + "/" + std::to_string(id) + ".secret").c_str());
     unlink((base + "/" + std::to_string(id) + ".key").c_str());
-    db_.deployHostDelete(id);
-    auditEx("deploy.host.delete", "deploy_host", std::to_string(id), "ok", "");
+    d.db->deployHostDelete(id);
+    writeAuditEx(d, "deploy.host.delete", "deploy_host", std::to_string(id), "ok", "");
     ctx->send("{\"ok\":true}");
 }
 
 // 连接测试 + 环境探测：返回架构、是否 root、是否 systemd、/tmp 剩余、已装版本
-void AdminServer::handleDeployProbe(const HttpContextPtr& ctx) {
+void handleDeployProbe(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long id = atoll(ctx->param("id").c_str());
     std::string cur;
-    if (id <= 0 || !db_.deployHostGet(id, cur)) {
+    if (id <= 0 || !d.db->deployHostGet(id, cur)) {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
         ctx->send("{\"error\":\"host not found\"}");
         return;
@@ -558,7 +558,7 @@ void AdminServer::handleDeployProbe(const HttpContextPtr& ctx) {
         return;
     }
     DeployHostCtx h;
-    dFillHost(cfg_.db_path, hj, h);
+    dFillHost(d.cfg->db_path, hj, h);
     if (h.secret.empty()) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"这台主机还没有保存凭据\"}");
@@ -577,7 +577,7 @@ void AdminServer::handleDeployProbe(const HttpContextPtr& ctx) {
         "else echo INSTALLED=none; fi";
     DeployConn pc;
     pc.h = h;
-    pc.deps = proxyDeps();
+    pc.deps = proxyDepsOf(d);
     pc.has_deps = true;
     {
         auto bj = json::parse(ctx->body(), nullptr, false);
@@ -585,7 +585,7 @@ void AdminServer::handleDeployProbe(const HttpContextPtr& ctx) {
     }
     auto r = dRemote(pc, cmd, 25, 0);
     if (!r.ok) {
-        db_.deployHostMark(id, "unreachable");
+        d.db->deployHostMark(id, "unreachable");
         json out;
         out["ok"] = false;
         out["error"] = r.err + (r.out.empty() ? std::string() : ("：" + dTrim(r.out)));
@@ -614,14 +614,14 @@ void AdminServer::handleDeployProbe(const HttpContextPtr& ctx) {
     out["installed"] = grab("INSTALLED");
     out["agent_status"] = grab("AGENT_current");
     out["relay_status"] = grab("RELAY_current");
-    db_.deployHostMark(id, "ok");
-    auditEx("deploy.probe", "deploy_host", std::to_string(id), "ok",
+    d.db->deployHostMark(id, "ok");
+    writeAuditEx(d, "deploy.probe", "deploy_host", std::to_string(id), "ok",
             "arch=" + out.value("arch", std::string()));
     ctx->send(out.dump());
 }
 
 // 扫描网段里开着 SSH 的主机：nmap 优先，没有 nmap 的镜像退回内置 TCP 扫描
-void AdminServer::handleDeployScan(const HttpContextPtr& ctx) {
+void handleDeployScan(const AdminDeps& d, const HttpContextPtr& ctx) {
     auto req = json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object()) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
@@ -645,7 +645,7 @@ void AdminServer::handleDeployScan(const HttpContextPtr& ctx) {
     // 已经登记过的主机标出来，页面上就不用重复添加
     std::map<std::string, long long> known;
     std::string hosts_raw;
-    if (db_.deployHostList(hosts_raw)) {
+    if (d.db->deployHostList(hosts_raw)) {
         auto hj = json::parse(hosts_raw, nullptr, false);
         if (hj.is_object() && hj.contains("items")) {
             for (auto& h : hj["items"]) {
@@ -672,16 +672,16 @@ void AdminServer::handleDeployScan(const HttpContextPtr& ctx) {
     out["scanned"] = r.scanned;
     out["duration_ms"] = r.duration_ms;
     out["items"] = items;
-    auditEx("deploy.scan", "deploy_host", cidr, "ok",
+    writeAuditEx(d, "deploy.scan", "deploy_host", cidr, "ok",
             "engine=" + r.engine + " found=" + std::to_string(items.size()));
     ctx->send(out.dump());
 }
 
-void AdminServer::handleDeployPackages(const HttpContextPtr& ctx) {
+void handleDeployPackages(const AdminDeps& d, const HttpContextPtr& ctx) {
     json out;
     json items = json::array();
     std::vector<PkgInfo> pkgs;
-    if (cfg_.file_dir.empty() || !dListPackages(cfg_.file_dir, pkgs)) {
+    if (d.cfg->file_dir.empty() || !dListPackages(d.cfg->file_dir, pkgs)) {
         out["items"] = items;
         out["hint"] = "文件仓库没配置，或 packages/ 下还没有安装包";
         ctx->send(out.dump());
@@ -703,9 +703,11 @@ void AdminServer::handleDeployPackages(const HttpContextPtr& ctx) {
     ctx->send(out.dump());
 }
 
+void deployRunJob(const AdminDeps& d, long long job_id);   // 定义在文件后半段
+
 // 上传安装包：和 publish.sh 一样落到 packages/<组件>/<版本>/<架构>/，
 // 这样页面上传的包 OTA 也能直接用，不用维护第二个包目录。
-void AdminServer::handleDeployPackageUpload(const HttpContextPtr& ctx, const std::string& role) {
+void handleDeployPackageUpload(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     std::string name = urlDecode(ctx->param("name"));
     PkgInfo p;
     if (!dParsePkg(name, p)) {
@@ -713,22 +715,22 @@ void AdminServer::handleDeployPackageUpload(const HttpContextPtr& ctx, const std
         ctx->send("{\"error\":\"文件名要按 rtunnel-<组件>[-<变体>]-<版本>-<架构>.tar.gz\"}");
         return;
     }
-    if (cfg_.file_dir.empty()) {
+    if (d.cfg->file_dir.empty()) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"没有配置文件仓库（--admin-file-dir）\"}");
         return;
     }
     std::string dir = "packages/" + p.component + "/" + p.version + "/" + p.arch;
     std::string abs;
-    if (!adminRepoPath(cfg_.file_dir, dir, abs) || !dMkdirP(abs)) {
+    if (!adminRepoPath(d.cfg->file_dir, dir, abs) || !dMkdirP(abs)) {
         ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
         ctx->send("{\"error\":\"建仓库目录失败\"}");
         return;
     }
-    adminFileUpload(deps(), ctx, role, dir);
+    adminFileUpload(d, ctx, role, dir);
 }
 
-void AdminServer::handleDeployJobCreate(const HttpContextPtr& ctx) {
+void handleDeployJobCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
     auto req = json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object()) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
@@ -737,7 +739,7 @@ void AdminServer::handleDeployJobCreate(const HttpContextPtr& ctx) {
     }
     long long host_id = req.value("host_id", (long long)0);
     std::string cur;
-    if (host_id <= 0 || !db_.deployHostGet(host_id, cur)) {
+    if (host_id <= 0 || !d.db->deployHostGet(host_id, cur)) {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
         ctx->send("{\"error\":\"host not found\"}");
         return;
@@ -754,7 +756,7 @@ void AdminServer::handleDeployJobCreate(const HttpContextPtr& ctx) {
     PkgInfo pi;
     bool found = false;
     std::vector<PkgInfo> pkgs;
-    if (!pkg_arg.empty() && !cfg_.file_dir.empty() && dListPackages(cfg_.file_dir, pkgs)) {
+    if (!pkg_arg.empty() && !d.cfg->file_dir.empty() && dListPackages(d.cfg->file_dir, pkgs)) {
         for (auto& p : pkgs) {
             if (p.path == pkg_arg || (pkg_arg.find('/') == std::string::npos && p.name == pkg_arg)) {
                 pi = p;
@@ -776,7 +778,7 @@ void AdminServer::handleDeployJobCreate(const HttpContextPtr& ctx) {
     std::string pkg = pi.name;
     std::string path;
     struct stat st{};
-    if (!adminRepoPath(cfg_.file_dir, pi.path, path) || stat(path.c_str(), &st) != 0 ||
+    if (!adminRepoPath(d.cfg->file_dir, pi.path, path) || stat(path.c_str(), &st) != 0 ||
         !S_ISREG(st.st_mode) || st.st_size <= 0) {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
         ctx->send("{\"error\":\"安装包文件读不到，可能在扫描后又被删掉了\"}");
@@ -844,39 +846,39 @@ void AdminServer::handleDeployJobCreate(const HttpContextPtr& ctx) {
             return;
         }
     }
-    if (db_.deployJobRunningForHost(host_id)) {
+    if (d.db->deployJobRunningForHost(host_id)) {
         ctx->response->status_code = HTTP_STATUS_CONFLICT;
         ctx->send("{\"error\":\"这台主机已有排队中或执行中的部署，等它结束再试\"}");
         return;
     }
-    std::string actor = actorLabel();
+    std::string actor = currentActorLabel();
     // 设备令牌要挂在账号下：作业线程里没有请求身份，创建时先记下来
-    options["actor_user_id"] = actorUserId();
+    options["actor_user_id"] = currentActorId();
     long long job_id = 0;
     std::string err;
-    if (!db_.deployJobCreate(host_id, hj.value("host", std::string()), hj.value("username", std::string()),
+    if (!d.db->deployJobCreate(host_id, hj.value("host", std::string()), hj.value("username", std::string()),
                              component, pi.version, pi.arch, variant, pkg, prefix,
                              options.dump(), actor, job_id, err)) {
         ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
         ctx->send("{\"error\":" + json(err).dump() + "}");
         return;
     }
-    auditEx("deploy.job.create", "deploy_job", std::to_string(job_id), "ok",
+    writeAuditEx(d, "deploy.job.create", "deploy_job", std::to_string(job_id), "ok",
             component + " -> " + hj.value("host", std::string()) + " " + pi.version);
     {
         std::lock_guard<std::mutex> lk(g_run_mu);
         g_cancel.erase(job_id);
     }
-    spawnWorker([this, job_id]() { deployRunJob(job_id); });
+    d.spawn([d, job_id]() { deployRunJob(d, job_id); });
     json out;
     out["id"] = job_id;
     ctx->send(out.dump());
 }
 
-void AdminServer::handleDeployJobs(const HttpContextPtr& ctx) {
+void handleDeployJobs(const AdminDeps& d, const HttpContextPtr& ctx) {
     int limit = atoi(ctx->param("limit").c_str());
     std::string out;
-    if (!db_.deployJobList(limit, out)) {
+    if (!d.db->deployJobList(limit, out)) {
         ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
         ctx->send("{\"error\":\"db error\"}");
         return;
@@ -884,10 +886,10 @@ void AdminServer::handleDeployJobs(const HttpContextPtr& ctx) {
     ctx->send(out);
 }
 
-void AdminServer::handleDeployJobGet(const HttpContextPtr& ctx) {
+void handleDeployJobGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long id = atoll(ctx->param("id").c_str());
     std::string out;
-    if (id <= 0 || !db_.deployJobGet(id, out)) {
+    if (id <= 0 || !d.db->deployJobGet(id, out)) {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
         ctx->send("{\"error\":\"job not found\"}");
         return;
@@ -895,10 +897,10 @@ void AdminServer::handleDeployJobGet(const HttpContextPtr& ctx) {
     ctx->send(out);
 }
 
-void AdminServer::handleDeployJobCancel(const HttpContextPtr& ctx) {
+void handleDeployJobCancel(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long id = atoll(ctx->param("id").c_str());
     std::string out;
-    if (id <= 0 || !db_.deployJobGet(id, out)) {
+    if (id <= 0 || !d.db->deployJobGet(id, out)) {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
         ctx->send("{\"error\":\"job not found\"}");
         return;
@@ -915,15 +917,15 @@ void AdminServer::handleDeployJobCancel(const HttpContextPtr& ctx) {
         std::lock_guard<std::mutex> lk(g_run_mu);
         g_cancel.insert(id);
     }
-    auditEx("deploy.job.cancel", "deploy_job", std::to_string(id), "ok", "");
+    writeAuditEx(d, "deploy.job.cancel", "deploy_job", std::to_string(id), "ok", "");
     ctx->send("{\"ok\":true}");
 }
 
 // ---------------------------------------------------------------- 执行
 
-void AdminServer::deployRunJob(long long job_id) {
+void deployRunJob(const AdminDeps& d, long long job_id) {
     std::string job_json;
-    if (!db_.deployJobGet(job_id, job_json)) return;
+    if (!d.db->deployJobGet(job_id, job_json)) return;
     auto job = json::parse(job_json, nullptr, false);
     if (job.is_discarded()) return;
     long long host_id = job.value("host_id", (long long)0);
@@ -936,16 +938,16 @@ void AdminServer::deployRunJob(long long job_id) {
     bool no_units = options.value("no_units", false);
 
     std::string host_json;
-    if (!db_.deployHostGet(host_id, host_json)) {
-        dLog(db_, job_id, "准备", "主机记录不存在", "failed", "host not found");
+    if (!d.db->deployHostGet(host_id, host_json)) {
+        dLog(*d.db, job_id, "准备", "主机记录不存在", "failed", "host not found");
         return;
     }
     auto hj = json::parse(host_json, nullptr, false);
     DeployHostCtx h;
-    dFillHost(cfg_.db_path, hj, h);
+    dFillHost(d.cfg->db_path, hj, h);
     DeployConn conn;
     conn.h = h;
-    conn.deps = proxyDeps();
+    conn.deps = proxyDepsOf(d);
     conn.has_deps = true;
     conn.via_devid = options.value("via_devid", std::string());
 
@@ -955,40 +957,40 @@ void AdminServer::deployRunJob(long long job_id) {
             std::lock_guard<std::mutex> lk(g_run_mu);
             g_cancel.erase(job_id);
         }
-        dLog(db_, job_id, step, "失败：" + msg, "failed", msg);
+        dLog(*d.db, job_id, step, "失败：" + msg, "failed", msg);
         json ev;
         ev["id"] = job_id;
         ev["component"] = component;
         ev["host"] = h.host;
         ev["status"] = "failed";
         ev["error"] = msg;
-        emitEvent("deploy", ev.dump());
-        auditAs(actor, "deploy.job.failed", std::to_string(job_id) + " " + component + " " + msg);
+        emitEventTo(d, "deploy", ev.dump());
+        writeAuditAs(d, actor, "deploy.job.failed", std::to_string(job_id) + " " + component + " " + msg);
     };
     auto cancel = [&](const std::string& step) {
         {
             std::lock_guard<std::mutex> lk(g_run_mu);
             g_cancel.erase(job_id);
         }
-        dLog(db_, job_id, step, "已取消", "canceled", "用户取消");
+        dLog(*d.db, job_id, step, "已取消", "canceled", "用户取消");
         json ev;
         ev["id"] = job_id;
         ev["component"] = component;
         ev["host"] = h.host;
         ev["status"] = "canceled";
-        emitEvent("deploy", ev.dump());
+        emitEventTo(d, "deploy", ev.dump());
     };
 
     if (h.secret.empty()) {
         fail("准备", "这台主机没有可用的凭据，请重新保存密码或私钥");
         return;
     }
-    dLog(db_, job_id, "准备",
+    dLog(*d.db, job_id, "准备",
          "开始部署 " + component + " " + job.value("version", std::string()) +
              " 到 " + h.user + "@" + h.host + ":" + std::to_string(h.port));
 
     // 1. 预检：连得上、架构对得上、不是 Windows
-    dLog(db_, job_id, "预检", "检查连通性与目标架构");
+    dLog(*d.db, job_id, "预检", "检查连通性与目标架构");
     auto pre = dRemote(conn,
                        "echo \"ARCH=$(uname -m)\"; echo \"UID=$(id -u)\"; "
                        "if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then "
@@ -1015,7 +1017,7 @@ void AdminServer::deployRunJob(long long job_id) {
         fail("预检", "架构不匹配：安装包是 " + pkg_arch + "，目标是 " + arch);
         return;
     }
-    dLog(db_, job_id, "预检", "架构 " + arch + "，systemd=" + (systemd ? "1" : "0") +
+    dLog(*d.db, job_id, "预检", "架构 " + arch + "，systemd=" + (systemd ? "1" : "0") +
                                       "，uid=" + std::to_string(uid));
 
     // 只有装到系统默认目录才强制 root/sudo；自定义前缀按目标目录权限自然失败
@@ -1030,11 +1032,11 @@ void AdminServer::deployRunJob(long long job_id) {
     std::string remote_dir = "/tmp/rtunnel-deploy-" + std::to_string(job_id);
     std::string pkg_rel = options.value("pkg_path", std::string());
     std::string local_pkg;
-    if (pkg_rel.empty() || !adminRepoPath(cfg_.file_dir, pkg_rel, local_pkg)) {
+    if (pkg_rel.empty() || !adminRepoPath(d.cfg->file_dir, pkg_rel, local_pkg)) {
         fail("上传", "安装包路径不合法：" + pkg_rel);
         return;
     }
-    dLog(db_, job_id, "上传", "传输 " + pkg);
+    dLog(*d.db, job_id, "上传", "传输 " + pkg);
     auto mk = dRemote(conn, "mkdir -p " + dQuote(remote_dir), 20, job_id);
     if (!mk.ok) {
         if (dCanceled(job_id)) { cancel("上传"); return; }
@@ -1049,7 +1051,7 @@ void AdminServer::deployRunJob(long long job_id) {
     }
 
     // 3. 解包（包内一层目录，--strip-components=1 摊平）
-    dLog(db_, job_id, "解包", "解压到 " + remote_dir);
+    dLog(*d.db, job_id, "解包", "解压到 " + remote_dir);
     std::string tar_cmd = "cd " + dQuote(remote_dir) + " && tar -xzf " + dQuote(pkg) +
                           " --strip-components=1 -C " + dQuote(remote_dir);
     auto tx = dRemote(conn, tar_cmd, 300, job_id);
@@ -1073,7 +1075,7 @@ void AdminServer::deployRunJob(long long job_id) {
         // 指纹用「刚解包出来的 agent 自己」算：--print-fingerprint 与设备运行时
         // 完全同一条代码路径，避免在 relay 侧再抄一份取网卡/读 machine-id 的逻辑
         // （抄一份就有第二次算错的余地）。
-        dLog(db_, job_id, "配置", "读取设备指纹");
+        dLog(*d.db, job_id, "配置", "读取设备指纹");
         auto fr = dRemote(conn, dQuote(remote_dir + "/bin/rtunnel-agent") + " --print-fingerprint",
                           30, job_id);
         std::string fp_hash, fp_src, fp_comp;
@@ -1112,28 +1114,28 @@ void AdminServer::deployRunJob(long long job_id) {
         std::string dtk_plain, tok_err;
         long long dtk_id = 0;
         std::string tok_name = "部署设备 " + devid;
-        if (!db_.adminTokenCreateDevice(actor_uid, tok_name, variant.empty() ? "web" : variant,
+        if (!d.db->adminTokenCreateDevice(actor_uid, tok_name, variant.empty() ? "web" : variant,
                                         actor, dtk_plain, dtk_id, tok_err)) {
             fail("配置", "签发设备令牌失败：" + tok_err);
             return;
         }
         std::string fp_out, reg_err;
-        if (!db_.deviceRegisterWithToken(devid, dtk_id, fpj.dump(), fpj.value("arch", std::string()),
+        if (!d.db->deviceRegisterWithToken(devid, dtk_id, fpj.dump(), fpj.value("arch", std::string()),
                                          fpj.value("hostname", std::string()), fp_src, fp_out,
                                          reg_err)) {
             std::string del_err;
-            db_.adminTokenDelete(dtk_id, del_err);
+            d.db->adminTokenDelete(dtk_id, del_err);
             fail("配置", "登记设备指纹失败：" + reg_err);
             return;
         }
         if (fp_out != fp_hash) {
             std::string del_err;
-            db_.adminTokenDelete(dtk_id, del_err);
+            d.db->adminTokenDelete(dtk_id, del_err);
             fail("配置", "设备指纹前后不一致（agent 自报 " + fp_hash.substr(0, 16) +
                              "，relay 计算 " + fp_out.substr(0, 16) + "）");
             return;
         }
-        dLog(db_, job_id, "配置", "设备指纹 " + fp_out.substr(0, 16) + "…（" + fp_src + "）");
+        dLog(*d.db, job_id, "配置", "设备指纹 " + fp_out.substr(0, 16) + "…（" + fp_src + "）");
 
         std::string server = options.value("server", std::string());
         std::string allow = options.value("allow", std::string());
@@ -1154,12 +1156,12 @@ void AdminServer::deployRunJob(long long job_id) {
                           " && printf %s " + dQuote(body) + " > " + dQuote(args_path + ".new") +
                           " && chmod 0600 " + dQuote(args_path + ".new") + " && mv -f " +
                           dQuote(args_path + ".new") + " " + dQuote(args_path);
-        dLog(db_, job_id, "配置", "写入 " + args_path + "（devid=" + devid +
+        dLog(*d.db, job_id, "配置", "写入 " + args_path + "（devid=" + devid +
                                       " server=" + server + "）");
         auto cr = dRemote(conn, sudop + "sh -c " + dQuote(cmd), 60, job_id);
         if (!cr.ok) {
             std::string del_err;
-            db_.adminTokenDelete(dtk_id, del_err);
+            d.db->adminTokenDelete(dtk_id, del_err);
             if (dCanceled(job_id)) { cancel("配置"); return; }
             fail("配置", "写 agent 参数失败：" + cr.err + (cr.out.empty() ? "" : " " + dTrim(cr.out)));
             return;
@@ -1178,7 +1180,7 @@ void AdminServer::deployRunJob(long long job_id) {
         std::string cmd = "mkdir -p " + dQuote(conf_dir) + " && printf %s " + dQuote(body) +
                           " > " + dQuote(conf + ".new") + " && chmod 0600 " + dQuote(conf + ".new") +
                           " && mv -f " + dQuote(conf + ".new") + " " + dQuote(conf);
-        dLog(db_, job_id, "配置", "写入 " + conf + "（管理端口 " +
+        dLog(*d.db, job_id, "配置", "写入 " + conf + "（管理端口 " +
                                              std::to_string(admin_port) + "）");
         auto cr = dRemote(conn, sudop + "sh -c " + dQuote(cmd), 60, job_id);
         if (!cr.ok) {
@@ -1187,7 +1189,7 @@ void AdminServer::deployRunJob(long long job_id) {
             return;
         }
         if (token_generated)
-            dLog(db_, job_id, "配置", "管理台初始令牌：" + token + "（登录后请修改）");
+            dLog(*d.db, job_id, "配置", "管理台初始令牌：" + token + "（登录后请修改）");
     } else if (component == "client") {
         std::string server = options.value("server", std::string());
         if (!server.empty()) {
@@ -1201,7 +1203,7 @@ void AdminServer::deployRunJob(long long job_id) {
                               " > " + dQuote(conf + ".new") + " && chmod 0600 " +
                               dQuote(conf + ".new") + " && mv -f " + dQuote(conf + ".new") + " " +
                               dQuote(conf);
-            dLog(db_, job_id, "配置", "写入 " + conf + "（SERVER=" + server + "）");
+            dLog(*d.db, job_id, "配置", "写入 " + conf + "（SERVER=" + server + "）");
             auto cr = dRemote(conn, sudop + "sh -c " + dQuote(cmd), 60, job_id);
             if (!cr.ok) {
                 if (dCanceled(job_id)) { cancel("配置"); return; }
@@ -1223,7 +1225,7 @@ void AdminServer::deployRunJob(long long job_id) {
     } else {
         inst += " --start";
     }
-    dLog(db_, job_id, "安装", "执行包内 install.sh");
+    dLog(*d.db, job_id, "安装", "执行包内 install.sh");
     auto in = dRemote(conn, sudop + "sh -c " + dQuote(inst), 600, job_id);
     if (!in.ok) {
         if (dCanceled(job_id)) { cancel("安装"); return; }
@@ -1235,7 +1237,7 @@ void AdminServer::deployRunJob(long long job_id) {
     {
         std::string tail = dTrim(in.out);
         if (tail.size() > 4000) tail = tail.substr(tail.size() - 4000);
-        dLog(db_, job_id, "安装", tail);
+        dLog(*d.db, job_id, "安装", tail);
     }
 
     // 6. 重启：install.sh --start 只 enable，已在跑的服务不会换到新二进制/新参数
@@ -1245,7 +1247,7 @@ void AdminServer::deployRunJob(long long job_id) {
                                                 : "rtunnel-client-socks";
         std::string restart = "if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; "
                               "then systemctl restart " + unit + " && sleep 2; fi";
-        dLog(db_, job_id, "重启", "systemctl restart " + unit);
+        dLog(*d.db, job_id, "重启", "systemctl restart " + unit);
         auto rr = dRemote(conn, sudop + "sh -c " + dQuote(restart), 90, job_id);
         if (!rr.ok) {
             if (dCanceled(job_id)) { cancel("重启"); return; }
@@ -1255,7 +1257,7 @@ void AdminServer::deployRunJob(long long job_id) {
     }
 
     // 7. 验证
-    dLog(db_, job_id, "验证", "确认版本与运行状态");
+    dLog(*d.db, job_id, "验证", "确认版本与运行状态");
     std::string verify;
     if (component == "relay") {
         int admin_port = options.value("admin_port", 9443);
@@ -1276,7 +1278,7 @@ void AdminServer::deployRunJob(long long job_id) {
     }
     auto vf = dRemote(conn, verify, 60, job_id);
     std::string vtxt = dTrim(vf.out);
-    dLog(db_, job_id, "验证", vtxt.empty() ? "没有返回状态" : vtxt);
+    dLog(*d.db, job_id, "验证", vtxt.empty() ? "没有返回状态" : vtxt);
 
     bool svc_ok = true;
     if (no_units) {
@@ -1305,16 +1307,16 @@ void AdminServer::deployRunJob(long long job_id) {
 
     std::string okmsg = "部署完成：" + component + " " + job.value("version", std::string()) +
                         " @ " + h.host;
-    db_.deployHostMark(host_id, "ok");
-    db_.deployJobUpdate(job_id, "success", "完成", "", "[" + dNowStamp() + "] " + okmsg + "\n");
+    d.db->deployHostMark(host_id, "ok");
+    d.db->deployJobUpdate(job_id, "success", "完成", "", "[" + dNowStamp() + "] " + okmsg + "\n");
     json ev;
     ev["id"] = job_id;
     ev["component"] = component;
     ev["host"] = h.host;
     ev["status"] = "success";
     ev["version"] = job.value("version", std::string());
-    emitEvent("deploy", ev.dump());
-    auditAs(actor, "deploy.job.success",
+    emitEventTo(d, "deploy", ev.dump());
+    writeAuditAs(d, actor, "deploy.job.success",
             std::to_string(job_id) + " " + component + " " + h.host + " " +
                 job.value("version", std::string()));
 }
@@ -1322,41 +1324,36 @@ void AdminServer::deployRunJob(long long job_id) {
 
 // ---- 路由注册（与上面的 handler 同一模块）----
 void AdminServer::registerDeployRoutes() {
+    AdminDeps d = deps();
     // 运维 → 部署：SSH/SCP 直连目标主机（凭据只在 relay 本地，接口不回显）
-    on("deploy.read", "GET", "/api/v1/deploy/hosts", &AdminServer::handleDeployHosts);
-    on("deploy.write", "POST", "/api/v1/deploy/hosts", &AdminServer::handleDeployHostCreate);
-    on("deploy.write", "PUT", "/api/v1/deploy/hosts/:id", &AdminServer::handleDeployHostUpdate);
-    on("deploy.write", "DELETE", "/api/v1/deploy/hosts/:id", &AdminServer::handleDeployHostDelete);
-    on("deploy.read", "POST", "/api/v1/deploy/hosts/:id/probe", &AdminServer::handleDeployProbe);
-    on("deploy.read", "POST", "/api/v1/deploy/scan", &AdminServer::handleDeployScan);
-    on("deploy.read", "GET", "/api/v1/deploy/packages", &AdminServer::handleDeployPackages);
-    on("deploy.read", "GET", "/api/v1/deploy/jobs", &AdminServer::handleDeployJobs);
-    on("deploy.read", "GET", "/api/v1/deploy/jobs/:id", &AdminServer::handleDeployJobGet);
-    on("deploy.write", "POST", "/api/v1/deploy/jobs", &AdminServer::handleDeployJobCreate);
-    on("deploy.write", "POST", "/api/v1/deploy/jobs/:id/cancel", &AdminServer::handleDeployJobCancel);
+    onRoute(d, "deploy.read", "GET", "/api/v1/deploy/hosts", ::handleDeployHosts);
+    onRoute(d, "deploy.write", "POST", "/api/v1/deploy/hosts", ::handleDeployHostCreate);
+    onRoute(d, "deploy.write", "PUT", "/api/v1/deploy/hosts/:id", ::handleDeployHostUpdate);
+    onRoute(d, "deploy.write", "DELETE", "/api/v1/deploy/hosts/:id", ::handleDeployHostDelete);
+    onRoute(d, "deploy.read", "POST", "/api/v1/deploy/hosts/:id/probe", ::handleDeployProbe);
+    onRoute(d, "deploy.read", "POST", "/api/v1/deploy/scan", ::handleDeployScan);
+    onRoute(d, "deploy.read", "GET", "/api/v1/deploy/packages", ::handleDeployPackages);
+    onRoute(d, "deploy.read", "GET", "/api/v1/deploy/jobs", ::handleDeployJobs);
+    onRoute(d, "deploy.read", "GET", "/api/v1/deploy/jobs/:id", ::handleDeployJobGet);
+    onRoute(d, "deploy.write", "POST", "/api/v1/deploy/jobs", ::handleDeployJobCreate);
+    onRoute(d, "deploy.write", "POST", "/api/v1/deploy/jobs/:id/cancel", ::handleDeployJobCancel);
     // 一键安装：签发临时 atk（只能下载安装包），返回可直接粘贴的 curl 命令
-    on("deploy.write", "POST", "/api/v1/deploy/install-token",
-           &AdminServer::handleDeployInstallToken);
+    onRoute(d, "deploy.write", "POST", "/api/v1/deploy/install-token", ::handleDeployInstallToken);
     // 目标机直连：令牌在路径里，不走管理台鉴权；handler 自己校验 purpose=install
-    service_.Handle("GET", "/install/:token", [this](const HttpContextPtr& ctx) {
-        handleInstallScript(ctx);
+    d.service->Handle("GET", "/install/:token", [d](const HttpContextPtr& ctx) {
+        handleInstallScript(d, ctx);
         return 200;
     });
-    service_.Handle("GET", "/install/:token/pkg", [this](const HttpContextPtr& ctx) {
-        handleInstallPkg(ctx);
+    d.service->Handle("GET", "/install/:token/pkg", [d](const HttpContextPtr& ctx) {
+        handleInstallPkg(d, ctx);
         return 200;
     });
     // 目标机装之前先登记设备指纹，relay 才能在 AUTH 时核对
-    service_.Handle("POST", "/install/:token/register", [this](const HttpContextPtr& ctx) {
-        handleInstallRegister(ctx);
+    d.service->Handle("POST", "/install/:token/register", [d](const HttpContextPtr& ctx) {
+        handleInstallRegister(d, ctx);
         return 200;
     });
     // 安装包上传：复用仓库分片上传，落到 packages/<组件>/<版本>/<架构>/，只需要 deploy.write
-    service_.Handle("POST", "/api/v1/deploy/packages/:name", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "deploy.write", role);
-        if (rc) return rc;
-        handleDeployPackageUpload(ctx, role);
-        return 200;
-    });
+    onRoleRoute(d, "deploy.write", "POST", "/api/v1/deploy/packages/:name",
+                ::handleDeployPackageUpload);
 }

@@ -1053,11 +1053,6 @@ bool execOnDeviceIn(const AdminDeps& d, const std::string& devid, const std::str
     return true;
 }
 
-bool AdminServer::execOnDevice(const std::string& devid, const std::string& payload,
-                               int timeout_ms, json& out, std::string& err) {
-    return execOnDeviceIn(deps(), devid, payload, timeout_ms, out, err);
-}
-
 // 受控命令执行。请求体 {"argv":["df","-h"],"cwd":"/tmp","timeout_ms":5000,"max_bytes":65536}，
 // 不接受 shell 字符串：agent 侧按白名单逐段匹配 argv，再做 fork/exec。
 int handleAgentExec(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {

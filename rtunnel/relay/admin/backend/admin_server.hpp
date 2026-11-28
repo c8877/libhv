@@ -28,19 +28,6 @@
 #include "event_bus.hpp"
 #include "proxy_util.hpp"
 
-struct TerminalSession;
-
-// AI 对话的权限快照：对话跑在独立线程，tl_actor 在那里是空的
-struct AiActor {
-    bool is_client = false;
-    bool super = false;
-    bool all_devices = false;
-    long long tenant_id = 0;
-    std::set<std::string> devices;
-    std::set<std::string> perms;
-    std::string label;
-};
-
 // 一条待发告警：由采集线程入队，通知线程发送
 // 关闭所有进行中的 /device 代理线程并等待退出（api_proxy.cpp）
 void adminProxyShutdown();
@@ -59,75 +46,25 @@ public:
     const AdminConfig& config() const { return cfg_; }
     // 已迁移成自由函数的 handler（api_certs.cpp 等）通过它取依赖
     AdminDeps deps() {
-        return AdminDeps(&cfg_, &db_, &settings_, &console_ws_, &terminal_hub_, &alert_state_,
-                         &playbook_state_, &stop_, &http_stats_, &dist_active_count_, &audit_,
-                         &bus_, &service_, relay_);
+        AdminDeps d(&cfg_, &db_, &settings_, &console_ws_, &terminal_hub_, &alert_state_,
+                    &playbook_state_, &stop_, &http_stats_, &dist_active_count_, &audit_, &bus_,
+                    &service_, relay_);
+        d.spawn = [this](std::function<void()> fn) { spawnWorker(std::move(fn)); };
+        return d;
     }
     // 建设备流（终端/文件/服务/跳板）只需要这两项，代理层因此不依赖 AdminConfig
     ProxyDeps proxyDeps() const { return ProxyDeps{cfg_.proxy_secret, cfg_.shell_relay_port}; }
     hv::HttpServer&    httpServer() { return server_; }
-    void auditPublic(const std::string& role, const std::string& action, const std::string& detail) {
-        audit(role, action, detail);
-    }
     void initTerminal();
 
 private:
     std::string callRelay(std::function<std::string()> fn);
-    std::string roleOf(const HttpContextPtr& ctx);          // "" = 未授权
-    void        loadActorPerms();
     // 资源鉴权：need 为 perm_resources.key（"auth" 表示只要求登录）
     int         requirePerm(const HttpContextPtr& ctx, const std::string& need, std::string& role);
-    bool        hasPerm(const std::string& key) const;
-    AdminActor  currentActor() const;
-    std::vector<std::string> myDevids();
-    bool        ownsDevid(const std::string& devid);
-    bool        scopeRestricted();
-    // 给予边界：返回空串表示允许，否则是拒绝原因。
-    // want 描述要授予的资源/设备/端口；一律要求是本操作者有效权限的子集。
-    std::string grantDenied(const DbPermScope& want);
-    // 一组权限组是否都能被当前操作者授予（组的 super 与授权面都要在自己范围内）
-    std::string grantGroupsDenied(const std::vector<long long>& ids);
-    // 能否操作这个主体：目标当前有效权限必须是自己权限的子集（防止横向降权/越权改组）
-    std::string manageDenied(const DbPermScope& target);
-    // 接入账号是否在自己可管理的范围内（不在返回原因，空串表示可以）
-    std::string accountDenied(long long account_id);
-    // 接入令牌只能操作本租户的接入账号（控制台账号不受限）
-    std::string accountTenantDenied(long long account_id);
-    // 授权对象（client/rtk）同样受租户约束；user/atk 不对接入令牌开放
-    std::string subjectTenantDenied(const std::string& type, const std::string& id);
-    // 主体（user/atk/client/rtk）的当前有效范围；主体不存在返回 false
-    bool        subjectScope(const std::string& type, const std::string& id, DbPermScope& out);
-    // 主体换组后按类型断开已收窄的会话
-    void        kickSubjectShrunk(const std::string& type, const std::string& id,
-                                  const DbPermScope& before, const char* reason);
-    // WebSocket 握手鉴权（浏览器自动带 Cookie）
-    bool        wsAuthorize(const HttpRequestPtr& req, AdminActor& actor, std::string& role);
-    void        audit(const std::string& role, const std::string& action, const std::string& detail);
-    // 结构化审计：target/result/op_id 进 JSONL，AI 与外部系统按字段聚合
-    void        auditEx(const std::string& action, const std::string& target_type,
-                        const std::string& target_id, const std::string& result,
-                        const std::string& detail, const std::string& op_id = std::string());
-    // 后台线程没有请求上下文，用打开时抓取的主体串写审计
-    void        auditAs(const std::string& who, const std::string& action, const std::string& detail) {
-        audit_.write(who, action, detail);
-    }
-    std::string actorLabel() const;
     // 当前请求的操作者账号 id（0 = bootstrap/未登录）
     long long actorUserId() const;
     // 发布一条事件（线程安全）：写审计的地方顺手发，AI 与页面都从这里订阅
-    void emitEvent(const std::string& type, const std::string& data_json);
-    // 撤权联动：关闭接入账号的在线会话（token_id>0 时只关该令牌）。
-    // 令牌吊销/轮换、账号停用/删除、权限组变更都会调用，避免旧会话继续用已撤销的权限。
-    int         kickClients(const std::vector<std::string>& users, long long token_id, const char* reason);
-    void        kickClientsById(long long account_id, const char* reason);
-    // 管理台 WS（终端/串口/文件/服务/设备代理）主体登记：撤权、停用、吊销后主动断开
-    void        registerConsoleWs(const WebSocketChannelPtr& ws, const AdminActor& a, const char* kind);
-    void        unregisterConsoleWs(const hv::WebSocketChannel* ws);
-    int         kickConsoleWsOfUser(long long user_id, const char* reason);
-    int         kickConsoleWsOfToken(long long token_id, const char* reason);
-    // 权限组变更前后对比：只断开有效权限变小的管理账号
-    std::map<long long, DbPermScope> snapshotUserScopes();
-    void        kickConsoleWsShrunk(const std::map<long long, DbPermScope>& before, const char* reason);
+    void        emitEvent(const std::string& type, const std::string& data_json);
     void        refreshGroupAcl();
     void        refreshTokenCache();
     void        registerRoutes();
@@ -162,120 +99,24 @@ private:
     int         serveFrontend(const HttpContextPtr& ctx, const char* name, const char* ctype,
                               int source = kAdminWebBoth);
 
-    // handlers（api_*.cpp）
-    void handleAgents(const HttpContextPtr& ctx);
-    void handleAgentDetail(const HttpContextPtr& ctx);
-    void handleAgentRename(const HttpContextPtr& ctx);
-    int  handleAgentSysinfo(const HttpContextPtr& ctx); // 返回 HTTP_STATUS_NEXT 表示异步回包
-    int  handleAgentNet(const HttpContextPtr& ctx);     // 网络/IPC 快照，返回 HTTP_STATUS_NEXT
-    int  handleAgentStorage(const HttpContextPtr& ctx); // 分区目录占用，返回 HTTP_STATUS_NEXT
-    int  handleAgentPower(const HttpContextPtr& ctx);   // 重启/关机，返回 HTTP_STATUS_NEXT
-    int  handleAgentDiag(const HttpContextPtr& ctx);    // 诊断包下载，返回 HTTP_STATUS_NEXT
-    int  handleAgentProcs(const HttpContextPtr& ctx);   // 进程列表，返回 HTTP_STATUS_NEXT
-    int  handleAgentProcDetail(const HttpContextPtr& ctx);
-    int  handleAgentExec(const HttpContextPtr& ctx, const std::string& role);
-    // 同步执行并等待单片结果（工作线程调用）；exec 接口与 operations 共用
-    bool execOnDevice(const std::string& devid, const std::string& payload, int timeout_ms,
-                      nlohmann::json& out, std::string& err);
-    // AI 助手：配置、密钥、对话
-    void handleAiConfigGet(const HttpContextPtr& ctx);
-    void handleAiConfigSet(const HttpContextPtr& ctx, const std::string& role);
-    void handleAiKeySet(const HttpContextPtr& ctx, const std::string& role);
-    void handleAiKeyClear(const HttpContextPtr& ctx, const std::string& role);
-    void handleAiChat(const HttpContextPtr& ctx, const std::string& role);
-    void handleAiTest(const HttpContextPtr& ctx);
-    // 会话记录：按账号隔离，永久保留；列表默认最近 10 个，可翻页
-    void handleAiSessions(const HttpContextPtr& ctx);
-    void handleAiSessionCreate(const HttpContextPtr& ctx);
-    void handleAiSessionGet(const HttpContextPtr& ctx);
-    void handleAiSessionRename(const HttpContextPtr& ctx);
-    void handleAiSessionDelete(const HttpContextPtr& ctx);
-    int  handleAgentProcSignal(const HttpContextPtr& ctx);
-    int  proxyAgentProc(const HttpContextPtr& ctx, const std::string& devid, const nlohmann::json& req);
-    void handleAgentCaps(const HttpContextPtr& ctx, const AdminActor& actor);
-    // api_dist.cpp
+    // 后台 worker（api_dist.cpp / api_relay.cpp）：由 spawnWorker 托管，stop 时 join
     void distLoop();
     void distTick();
-    // api_relay.cpp：中继地址字典、有序下发列表、同步任务
-    void createRelaySyncTask(const HttpContextPtr& ctx, const nlohmann::json& req);
-    bool relayListSpec(std::string& servers);   // DB 有序列表 → "h:p,..."（启动与保存后应用）
     void relaySyncLoop();
     void relaySyncTick();
-    // api_deploy.cpp：通过 SSH/SCP 向目标主机装 agent/relay/client
-    void handleDeployHosts(const HttpContextPtr& ctx);
-    void handleDeployHostCreate(const HttpContextPtr& ctx);
-    void handleDeployHostUpdate(const HttpContextPtr& ctx);
-    void handleDeployHostDelete(const HttpContextPtr& ctx);
-    void handleDeployProbe(const HttpContextPtr& ctx);
-    void handleDeployScan(const HttpContextPtr& ctx);
-    // 设备局域网扫描：让设备扫它所在子网，结果里标出已登记主机
-    int handleAgentScan(const HttpContextPtr& ctx);
-    // 场景化 nmap：参数校验由设备端做，这里只负责转发与等待
-    int handleAgentNmap(const HttpContextPtr& ctx);
-    void handleDeployPackages(const HttpContextPtr& ctx);
-    void handleDeployPackageUpload(const HttpContextPtr& ctx, const std::string& role);
-    void handleDeployJobCreate(const HttpContextPtr& ctx);
-    void handleDeployJobs(const HttpContextPtr& ctx);
-    void handleDeployJobGet(const HttpContextPtr& ctx);
-    void handleDeployJobCancel(const HttpContextPtr& ctx);
-    // 部署页一键安装：签发临时 atk，并提供目标机直连的脚本/安装包
-    void handleDeployInstallToken(const HttpContextPtr& ctx);
-    void handleInstallScript(const HttpContextPtr& ctx);
-    void handleInstallRegister(const HttpContextPtr& ctx);
-    // 设备令牌被删/停用/轮换后，绑在它上面的设备立即踢下线
-    void kickDevicesOfDtk(long long dtk_id);
-    void handleInstallPkg(const HttpContextPtr& ctx);
-    void deployRunJob(long long job_id);          // 后台 worker
-    // api_settings.cpp
+    // 中继地址字典：DB 有序列表 → "h:p,..."（启动与保存后应用）
+    bool relayListSpec(std::string& servers);
+    // 中继同步任务（api_relay.cpp）
+    void createRelaySyncTask(const HttpContextPtr& ctx, const nlohmann::json& req);
+
+    // 设置缓存（api_settings.cpp）：运行期改设置都走 setSettingCached，否则读到旧值
     void loadSettings();
-    // 写库 + 同步内存缓存：所有运行期改设置的地方都走它，否则 settingStr 读不到新值
     bool setSettingCached(const std::string& key, const std::string& val, const std::string& by);
     int  settingInt(const std::string& key, int def);
     std::string settingStr(const std::string& key, const std::string& def);
-    // api_alerts.cpp + alert_notifier.cpp
-    // 自愈：告警匹配 → 生成 operation →（可选）自动执行 → verify
-    // AI 工具执行：按请求线程快照的权限判定，不读 tl_actor。
-    // 读工具直接查；写工具只“提议”，落一个 operation 等人确认。
-    bool aiRunTool(const AiActor& a, const std::string& name, const nlohmann::json& args,
-                   std::string& out, std::string& err);
-    // 请求线程里抓一份身份快照（对话线程里 tl_actor 为空，不能直接读）
-    AiActor aiSnapshot();
-    // 证书台账 / 文件仓库列表：分别给 /certs、/files 与 AI 工具共用
-    // 证书台账 JSON 在 api_certs.cpp 里（自由函数，AI 工具也要读）
-    std::string repoListJson(const std::string& dir, int limit);
-    // 内部路径（AI/自愈）创建 exec 作业：与 /operations/plan 共用风险分级、
-    // plan_hash 与审批阈值，避免两处各算一套。
-    // 命令风险分级（1 只读 / 2 改状态 / 3 破坏性）：plan 与自愈规则草稿共用
-    int  opsArgvRisk(const std::vector<std::string>& argv);
-    bool opsCreateExecPlan(const std::string& actor, const std::string& actor_type,
-                           const std::string& devid, const std::vector<std::string>& argv,
-                           const std::string& cwd, int timeout_ms, long long max_bytes,
-                           const std::string& idem, long long& out_id, std::string& out_json,
-                           std::string& err);
-    void alertCheckDevices(long long now_ms);
-    void alertCheckCerts(long long now_ms);
-    bool alertSend(const AlertEvent& ev);
-    // 告警事件：列表 / 确认单条 / 全部确认
+    // 每小时清理：审计 JSONL、上传分片
     void cleanupAudit(int days);
     void cleanupUploads();
-    // api_ops.cpp
-    // api_groups.cpp
-
-
-
-
-    // api_usage.cpp：用量流水日聚合查询
-    void handleEvents(const HttpContextPtr& ctx);          // SSE 事件流
-    void handleMetricsHistory(const HttpContextPtr& ctx);  // 分钟级指标
-    static void sseTickCb(htimer_t* t);
-    // 结算单存在且在当前身份可见（接入令牌限本租户）
-    // api_certs.cpp
-    // api_users.cpp
-    // 管理台账号 API Token（api_admin_tokens.cpp）
-    // api_proxy.cpp
-    // api_fs_ws.cpp：文件管理 / 服务管理共用的设备内建通道桥
-    // api_files.cpp
-    // forced_dir 非空时忽略请求里的 dir（部署包固定落 deploy/）
 
     RelayServer*    relay_;
     hv::HttpService service_;

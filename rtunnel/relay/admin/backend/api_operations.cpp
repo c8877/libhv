@@ -103,10 +103,6 @@ std::string planHash(const json& plan) {
 
 int opsArgvRiskIn(const std::vector<std::string>& argv) { return argvRisk(argv); }
 
-int AdminServer::opsArgvRisk(const std::vector<std::string>& argv) {
-    return opsArgvRiskIn(argv);
-}
-
 bool opsCreateExecPlanIn(const AdminDeps& d, const std::string& actor,
                          const std::string& actor_type, const std::string& devid,
                          const std::vector<std::string>& argv, const std::string& cwd,
@@ -150,15 +146,6 @@ bool opsCreateExecPlanIn(const AdminDeps& d, const std::string& actor,
         return false;
     }
     return true;
-}
-
-bool AdminServer::opsCreateExecPlan(const std::string& actor, const std::string& actor_type,
-                                   const std::string& devid, const std::vector<std::string>& argv,
-                                   const std::string& cwd, int timeout_ms, long long max_bytes,
-                                   const std::string& idem, long long& out_id, std::string& out_json,
-                                   std::string& err) {
-    return opsCreateExecPlanIn(deps(), actor, actor_type, devid, argv, cwd, timeout_ms, max_bytes,
-                               idem, out_id, out_json, err);
 }
 
 static void handleOpsPlan(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
