@@ -72,7 +72,14 @@ rtunnel/
   `admin_deps.cpp` 里的鉴权/审计/投放辅助（`checkPerm` / `writeAudit` / `callRelayVia` /
   `myDevidsOf` / `ownsDevidIn` …）。handler 与 `registerXxxRoutes()` 同文件，声明不再进
   `admin_server.hpp`，改一个 handler 只重编它自己。
-  - 已迁移：`api_certs`（5）、`api_usage`（1）、`api_tenant`（3）、`api_billing`（8）。
+  - 已迁移：`api_certs`（5）、`api_usage`（1）、`api_tenant`（3）、`api_billing`（8）、
+    `api_settings`（5，含 profile/logout-all）、`api_upload`（2）、`api_files`（6）、
+    `api_relay`（12）、`api_dist`（8）、`api_operations`（5）。
+  - 路由辅助按「要不要角色 / 要不要操作者 / 要不要额外参数」分了四个：
+    `onRoute` / `onRoleRoute` / `onActorRoute`（分发这类要记 actor）/ `onActionRoute`
+    （pause/resume 共用一个 handler），异步回包的用 `onRouteAsync` / `onRoleRouteAsync`。
+  - 系统配置的进程内缓存抽成了 `AdminSettings`（`admin_settings.cpp`）：`load/set/intOf/strOf/snapshot`，
+    写库与缓存更新在同一处，handler 拿 `d.settings`。`AdminServer::settingInt` 等只是转调，其余模块不用改。
   - 剩余模块仍是成员函数（成员版本转调同一份自由函数实现，行为一致）。逐个迁移时先看它依赖了
     哪些服务端状态：
     | 依赖 | 迁移前要先抽出来 |

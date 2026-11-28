@@ -22,7 +22,7 @@ static bool otaVersionValid(const std::string& v) {
     return true;
 }
 
-void AdminServer::handleDistCreate(const HttpContextPtr& ctx, const AdminActor& actor) {
+static void handleDistCreate(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor) {
     auto req = json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object()) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
@@ -64,7 +64,7 @@ void AdminServer::handleDistCreate(const HttpContextPtr& ctx, const AdminActor& 
         return;
     }
     for (const auto& devid : devids) {
-        if (!ownsDevid(devid)) {
+        if (!ownsDevidIn(d, devid)) {
             ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
             ctx->send("{\"error\":\"forbidden device: " + devid + "\"}");
             return;
@@ -82,7 +82,7 @@ void AdminServer::handleDistCreate(const HttpContextPtr& ctx, const AdminActor& 
     }
     std::string path;
     struct stat st{};
-    if (cfg_.file_dir.empty() || !adminRepoPath(cfg_.file_dir, file, path) ||
+    if (d.cfg->file_dir.empty() || !adminRepoPath(d.cfg->file_dir, file, path) ||
         stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
         ctx->send("{\"error\":\"file not found\"}");
@@ -101,21 +101,21 @@ void AdminServer::handleDistCreate(const HttpContextPtr& ctx, const AdminActor& 
     std::vector<long long> ids;
     std::string bad;
     for (auto& devid : devids) {
-        bool online = callRelay([this, &devid]() {
-            return relay_->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
+        bool online = callRelayVia(d, [d, &devid]() {
+            return d.relay->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
         }) == "1";
         // 普通分发保持原语义：离线设备直接跳过；OTA 允许先入队等上线
         if (!online && kind == "file") { bad += (bad.empty() ? "" : ",") + devid; continue; }
-        std::string base = callRelay([this, &devid]() { return relay_->fileDirOf(devid.c_str()); });
+        std::string base = callRelayVia(d, [d, &devid]() { return d.relay->fileDirOf(devid.c_str()); });
         std::string target = base.empty() ? ("/" + sub) : (base + (sub.empty() ? "" : "/" + sub));
         std::string status;
         std::string note;
         if (kind == "ota") {
-            int cap = online ? atoi(callRelay([this, &devid]() {
-                return std::to_string(relay_->agentOtaCap(devid.c_str()));
+            int cap = online ? atoi(callRelayVia(d, [d, &devid]() {
+                return std::to_string(d.relay->agentOtaCap(devid.c_str()));
             }).c_str()) : -1;
-            std::string cur = online ? callRelay([this, &devid]() {
-                return relay_->agentVersion(devid.c_str());
+            std::string cur = online ? callRelayVia(d, [d, &devid]() {
+                return d.relay->agentVersion(devid.c_str());
             }) : std::string();
             if (cap == 0) {
                 status = "unsupported";
@@ -123,29 +123,29 @@ void AdminServer::handleDistCreate(const HttpContextPtr& ctx, const AdminActor& 
             } else if (!force && !cur.empty() && cur == version) {
                 status = "conflict";
                 note = "already at version " + version;
-            } else if (!force && db_.distOtaSucceeded(devid, version)) {
+            } else if (!force && d.db->distOtaSucceeded(devid, version)) {
                 status = "conflict";
                 note = "already upgraded to " + version;
-            } else if (db_.distOtaActive(devid)) {
+            } else if (d.db->distOtaActive(devid)) {
                 status = "conflict";
                 note = "another ota task is active";
             } else {
                 status = (start <= now) ? "queued" : "scheduled";
             }
         } else {
-            bool dup = db_.distAlreadyPushed(devid, sha);
+            bool dup = d.db->distAlreadyPushed(devid, sha);
             status = dup ? "conflict" : ((start <= now) ? "queued" : "scheduled");
             if (dup) note = "file already pushed";
         }
         long long id = 0;
-        if (!db_.distInsert(batch, devid, file, (long long)st.st_size, sha, sub, target,
+        if (!d.db->distInsert(batch, devid, file, (long long)st.st_size, sha, sub, target,
                             status, start, deadline, max_retries, actor.username,
                             kind, version, &id)) {
             ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
             ctx->send("{\"error\":\"db error\"}");
             return;
         }
-        if (!note.empty()) db_.distUpdate(id, status, note, 0, 0, 0, 0, 0);
+        if (!note.empty()) d.db->distUpdate(id, status, note, 0, 0, 0, 0, 0);
         ids.push_back(id);
     }
     if (ids.empty()) {
@@ -153,7 +153,7 @@ void AdminServer::handleDistCreate(const HttpContextPtr& ctx, const AdminActor& 
         ctx->send("{\"error\":\"all devices offline: " + bad + "\"}");
         return;
     }
-    audit(actor.username, kind == "ota" ? "ota.create" : "distribution.create",
+    writeAudit(d, actor.username, kind == "ota" ? "ota.create" : "distribution.create",
           batch + " file=" + file + " n=" + std::to_string(ids.size()));
     json out;
     out["batch_id"] = batch;
@@ -165,7 +165,7 @@ void AdminServer::handleDistCreate(const HttpContextPtr& ctx, const AdminActor& 
     int conflicts = 0;
     for (auto id : ids) {
         std::string tj;
-        if (db_.distGet(id, tj)) {
+        if (d.db->distGet(id, tj)) {
             auto tjx = json::parse(tj, nullptr, false);
             if (!tjx.is_discarded() && tjx.value("status", "") == "conflict") conflicts++;
         }
@@ -175,7 +175,8 @@ void AdminServer::handleDistCreate(const HttpContextPtr& ctx, const AdminActor& 
     ctx->send(out.dump());
 }
 
-void AdminServer::handleDistList(const HttpContextPtr& ctx) {
+
+static void handleDistList(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string status = ctx->param("status");
     std::string q = ctx->param("q");
     std::string batch = ctx->param("batch");
@@ -191,30 +192,31 @@ void AdminServer::handleDistList(const HttpContextPtr& ctx) {
     std::string arr;
     int total = 0;
     std::vector<std::string> devs;
-    if (scopeRestricted()) {
-        devs = myDevids();
+    if (devScopeRestricted()) {
+        devs = myDevidsOf(d);
         if (devs.empty()) {
             ctx->send("{\"total\":0,\"page\":" + std::to_string(page) +
                       ",\"per_page\":" + std::to_string(per) + ",\"items\":[]}");
             return;
         }
     }
-    db_.distList(status, q, batch, kind, devs, sort, dir, page, per, arr, total);
+    d.db->distList(status, q, batch, kind, devs, sort, dir, page, per, arr, total);
     ctx->send("{\"total\":" + std::to_string(total) + ",\"page\":" + std::to_string(page) +
               ",\"per_page\":" + std::to_string(per) + ",\"items\":" + arr + "}");
 }
 
-void AdminServer::handleDistSummary(const HttpContextPtr& ctx) {
+
+static void handleDistSummary(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::vector<std::string> devs;
-    if (scopeRestricted()) {
-        devs = myDevids();
+    if (devScopeRestricted()) {
+        devs = myDevidsOf(d);
         if (devs.empty()) {
             ctx->send("{\"all\":0,\"active\":0,\"done\":0,\"failed\":0,\"conflict\":0}");
             return;
         }
     }
     std::string j;
-    if (!db_.distSummary(devs, j)) {
+    if (!d.db->distSummary(devs, j)) {
         ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
         ctx->send("{\"error\":\"db error\"}");
         return;
@@ -222,16 +224,17 @@ void AdminServer::handleDistSummary(const HttpContextPtr& ctx) {
     ctx->send(j);
 }
 
-void AdminServer::handleDistGet(const HttpContextPtr& ctx) {
+
+static void handleDistGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long id = atoll(ctx->param("id").c_str());
     std::string j;
-    if (!db_.distGet(id, j)) {
+    if (!d.db->distGet(id, j)) {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
         ctx->send("{\"error\":\"not found\"}");
         return;
     }
     auto task = json::parse(j, nullptr, false);
-    if (task.is_discarded() || !ownsDevid(task.value("devid", std::string()))) {
+    if (task.is_discarded() || !ownsDevidIn(d, task.value("devid", std::string()))) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return;
@@ -239,16 +242,17 @@ void AdminServer::handleDistGet(const HttpContextPtr& ctx) {
     ctx->send(j);
 }
 
-void AdminServer::handleDistRetry(const HttpContextPtr& ctx, const AdminActor& actor) {
+
+static void handleDistRetry(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor) {
     long long id = atoll(ctx->param("id").c_str());
     std::string js;
-    if (!db_.distGet(id, js)) {
+    if (!d.db->distGet(id, js)) {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
         ctx->send("{\"error\":\"not found\"}");
         return;
     }
     auto j = json::parse(js);
-    if (!ownsDevid(j.value("devid", std::string()))) {
+    if (!ownsDevidIn(d, j.value("devid", std::string()))) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return;
@@ -270,21 +274,22 @@ void AdminServer::handleDistRetry(const HttpContextPtr& ctx, const AdminActor& a
         return;
     }
     int retry = j.value("retry_count", 0) + 1;
-    db_.distUpdate(id, "queued", "", j.value("sent", 0LL), 0, 0, 0, retry);
-    audit(actor.username, "distribution.retry", std::to_string(id));
+    d.db->distUpdate(id, "queued", "", j.value("sent", 0LL), 0, 0, 0, retry);
+    writeAudit(d, actor.username, "distribution.retry", std::to_string(id));
     ctx->send("{\"ok\":true,\"retry_count\":" + std::to_string(retry) + "}");
 }
 
-void AdminServer::handleDistCancel(const HttpContextPtr& ctx, const AdminActor& actor) {
+
+static void handleDistCancel(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor) {
     long long id = atoll(ctx->param("id").c_str());
     std::string js;
-    if (!db_.distGet(id, js)) {
+    if (!d.db->distGet(id, js)) {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
         ctx->send("{\"error\":\"not found\"}");
         return;
     }
     auto j = json::parse(js);
-    if (!ownsDevid(j.value("devid", std::string()))) {
+    if (!ownsDevidIn(d, j.value("devid", std::string()))) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return;
@@ -298,24 +303,25 @@ void AdminServer::handleDistCancel(const HttpContextPtr& ctx, const AdminActor& 
     }
     uint32_t tid = (uint32_t)j.value("relay_tid", 0);
     if (st == "running" && tid) {
-        callRelay([this, tid]() { return relay_->cancelFilePush(tid) ? "1" : "0"; });
+        callRelayVia(d, [d, tid]() { return d.relay->cancelFilePush(tid) ? "1" : "0"; });
     }
-    db_.distUpdate(id, "canceled", "canceled", j.value("sent", 0LL), 0, AdminDb::nowMs(), 0,
+    d.db->distUpdate(id, "canceled", "canceled", j.value("sent", 0LL), 0, AdminDb::nowMs(), 0,
                    j.value("retry_count", 0));
-    audit(actor.username, "distribution.cancel", std::to_string(id));
+    writeAudit(d, actor.username, "distribution.cancel", std::to_string(id));
     ctx->send("{\"ok\":true}");
 }
 
-void AdminServer::handleDistVerify(const HttpContextPtr& ctx, const AdminActor& actor) {
+
+static void handleDistVerify(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor) {
     long long id = atoll(ctx->param("id").c_str());
     std::string js;
-    if (!db_.distGet(id, js)) {
+    if (!d.db->distGet(id, js)) {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
         ctx->send("{\"error\":\"not found\"}");
         return;
     }
     auto j = json::parse(js);
-    if (!ownsDevid(j.value("devid", std::string()))) {
+    if (!ownsDevidIn(d, j.value("devid", std::string()))) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return;
@@ -331,8 +337,8 @@ void AdminServer::handleDistVerify(const HttpContextPtr& ctx, const AdminActor& 
     std::string want = j.value("file_sha", std::string());
     uint32_t cid = 0;
     std::string err;
-    std::string started = callRelay([this, &devid, &dir, &name, &err, &cid]() {
-        return relay_->startFileCheck(devid.c_str(), dir.c_str(), name.c_str(), cid, err) ? "1" : "0";
+    std::string started = callRelayVia(d, [d, &devid, &dir, &name, &err, &cid]() {
+        return d.relay->startFileCheck(devid.c_str(), dir.c_str(), name.c_str(), cid, err) ? "1" : "0";
     });
     if (started != "1") {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
@@ -342,7 +348,7 @@ void AdminServer::handleDistVerify(const HttpContextPtr& ctx, const AdminActor& 
     std::string acc;
     for (int i = 0; i < 30 && acc.empty(); ++i) {
         usleep(100000);
-        acc = callRelay([this, cid]() { return relay_->takeCheckResult(cid); });
+        acc = callRelayVia(d, [d, cid]() { return d.relay->takeCheckResult(cid); });
     }
     if (acc.empty()) {
         ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
@@ -354,30 +360,31 @@ void AdminServer::handleDistVerify(const HttpContextPtr& ctx, const AdminActor& 
     std::string got = a.is_discarded() ? std::string() : a.value("sha256", std::string());
     long long now = AdminDb::nowMs();
     if (exists && !want.empty() && got == want) {
-        db_.distUpdate(id, "success", "", j.value("file_size", 0LL), 0, now, 0,
+        d.db->distUpdate(id, "success", "", j.value("file_size", 0LL), 0, now, 0,
                        j.value("retry_count", 0));
-        audit(actor.username, "distribution.verify_same", std::to_string(id));
+        writeAudit(d, actor.username, "distribution.verify_same", std::to_string(id));
         ctx->send("{\"ok\":true,\"same\":true,\"status\":\"success\"}");
         return;
     }
-    db_.distUpdate(id, "queued", "device file differs; queued", 0, 0, 0, 0,
+    d.db->distUpdate(id, "queued", "device file differs; queued", 0, 0, 0, 0,
                    j.value("retry_count", 0));
-    audit(actor.username, "distribution.verify_diff", std::to_string(id) + " exists=" +
+    writeAudit(d, actor.username, "distribution.verify_diff", std::to_string(id) + " exists=" +
           (exists ? "1" : "0"));
     ctx->send("{\"ok\":true,\"same\":false,\"exists\":" + std::string(exists ? "true" : "false") +
               ",\"status\":\"queued\"}");
 }
 
-void AdminServer::handleDistExtend(const HttpContextPtr& ctx, const AdminActor& actor) {
+
+static void handleDistExtend(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor) {
     long long id = atoll(ctx->param("id").c_str());
     std::string js;
-    if (!db_.distGet(id, js)) {
+    if (!d.db->distGet(id, js)) {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
         ctx->send("{\"error\":\"not found\"}");
         return;
     }
     auto j = json::parse(js);
-    if (!ownsDevid(j.value("devid", std::string()))) {
+    if (!ownsDevidIn(d, j.value("devid", std::string()))) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\"}");
         return;
@@ -397,57 +404,24 @@ void AdminServer::handleDistExtend(const HttpContextPtr& ctx, const AdminActor& 
         ctx->send("{\"error\":\"bad new deadline\"}");
         return;
     }
-    db_.distExtend(id, nd);
-    audit(actor.username, "distribution.extend", std::to_string(id) + " -> " + std::to_string(nd));
+    d.db->distExtend(id, nd);
+    writeAudit(d, actor.username, "distribution.extend", std::to_string(id) + " -> " + std::to_string(nd));
     ctx->send("{\"ok\":true,\"deadline_at_ms\":" + std::to_string(nd) + "}");
 }
 
 
+
 // ---- 路由注册（与上面的 handler 同一模块）----
 void AdminServer::registerDistRoutes() {
-    service_.Handle("POST", "/api/v1/distributions", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "dist.write", role);
-        if (rc) return rc;
-        handleDistCreate(ctx, currentActor());
-        return (int)ctx->response->status_code;
-    });
-    on("dist.read", "GET", "/api/v1/distributions", &AdminServer::handleDistList);
-    on("dist.read", "GET", "/api/v1/distributions/summary", &AdminServer::handleDistSummary);
-    on("dist.read", "GET", "/api/v1/distributions/:id", &AdminServer::handleDistGet);
-    service_.Handle("POST", "/api/v1/distributions/:id/retry", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "dist.write", role);
-        if (rc) return rc;
-        handleDistRetry(ctx, currentActor());
-        return (int)ctx->response->status_code;
-    });
-    service_.Handle("POST", "/api/v1/distributions/:id/cancel", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "dist.write", role);
-        if (rc) return rc;
-        handleDistCancel(ctx, currentActor());
-        return (int)ctx->response->status_code;
-    });
-    service_.Handle("POST", "/api/v1/distributions/:id/verify", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "dist.write", role);
-        if (rc) return rc;
-        handleDistVerify(ctx, currentActor());
-        return (int)ctx->response->status_code;
-    });
-    service_.Handle("POST", "/api/v1/distributions/:id/force", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "dist.write", role);
-        if (rc) return rc;
-        handleDistVerify(ctx, currentActor());
-        return (int)ctx->response->status_code;
-    });
-    service_.Handle("POST", "/api/v1/distributions/:id/extend", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "dist.write", role);
-        if (rc) return rc;
-        handleDistExtend(ctx, currentActor());
-        return (int)ctx->response->status_code;
-    });
+    AdminDeps d = deps();
+    onRoute(d, "dist.read", "GET", "/api/v1/distributions", handleDistList);
+    onRoute(d, "dist.read", "GET", "/api/v1/distributions/summary", handleDistSummary);
+    onRoute(d, "dist.read", "GET", "/api/v1/distributions/:id", handleDistGet);
+
+    onActorRoute(d, "dist.write", "POST", "/api/v1/distributions", handleDistCreate);
+    onActorRoute(d, "dist.write", "POST", "/api/v1/distributions/:id/retry", handleDistRetry);
+    onActorRoute(d, "dist.write", "POST", "/api/v1/distributions/:id/cancel", handleDistCancel);
+    onActorRoute(d, "dist.write", "POST", "/api/v1/distributions/:id/verify", handleDistVerify);
+    onActorRoute(d, "dist.write", "POST", "/api/v1/distributions/:id/force", handleDistVerify);
+    onActorRoute(d, "dist.write", "POST", "/api/v1/distributions/:id/extend", handleDistExtend);
 }

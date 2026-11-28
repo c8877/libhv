@@ -382,3 +382,30 @@ void onRoleRouteAsync(const AdminDeps& d, const char* need, const char* method, 
         return h(deps, ctx, role);
     });
 }
+
+void onActorRoute(const AdminDeps& d, const char* need, const char* method, const char* path,
+                  AdminActorHandler h) {
+    if (d.service == nullptr) return;
+    AdminDeps deps = d;
+    d.service->Handle(method, path, [deps, need, h](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = checkPerm(deps, ctx, need, role);
+        if (rc) return rc;
+        h(deps, ctx, currentActorSnapshot());
+        return (int)ctx->response->status_code;
+    });
+}
+
+void onActionRoute(const AdminDeps& d, const char* need, const char* method, const char* path,
+                   const char* action, AdminActionHandler h) {
+    if (d.service == nullptr) return;
+    AdminDeps deps = d;
+    const std::string act = action ? action : "";
+    d.service->Handle(method, path, [deps, need, h, act](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = checkPerm(deps, ctx, need, role);
+        if (rc) return rc;
+        h(deps, ctx, act);
+        return (int)ctx->response->status_code;
+    });
+}

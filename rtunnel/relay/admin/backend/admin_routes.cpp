@@ -68,6 +68,7 @@ void AdminServer::registerRoutes() {
     registerDeviceRoutes();
     registerDistRoutes();
     registerOpsRoutes();
+    registerOperationRoutes();
     registerPermissionRoutes();
     registerPlaybookRoutes();
     registerRelayRoutes();

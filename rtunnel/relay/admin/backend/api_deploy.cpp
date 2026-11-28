@@ -725,7 +725,7 @@ void AdminServer::handleDeployPackageUpload(const HttpContextPtr& ctx, const std
         ctx->send("{\"error\":\"建仓库目录失败\"}");
         return;
     }
-    handleFileUpload(ctx, role, dir);
+    adminFileUpload(deps(), ctx, role, dir);
 }
 
 void AdminServer::handleDeployJobCreate(const HttpContextPtr& ctx) {

@@ -124,111 +124,98 @@ const char* kPrefs[] = {"display_name", "avatar_color", "default_page", "time_fo
 
 } // namespace
 
-void AdminServer::loadSettings() {
-    std::map<std::string, std::string> dbv;
-    db_.getSettings(dbv);
-    std::lock_guard<std::mutex> lk(settings_mu_);
-    settings_.clear();
-    for (auto& d : kDefs) {
-        auto it = dbv.find(d.key);
-        settings_[d.key] = (it != dbv.end()) ? it->second : d.val;
-    }
+// 缺省值表 → map：AdminSettings::load 用它补齐库里没有的键
+static std::map<std::string, std::string> defaultSettings() {
+    std::map<std::string, std::string> m;
+    for (const auto& d : kDefs) m[d.key] = d.val;
     // 内部键：由「运维 → 中继列表」写入，不在设置页展示，但要随进程重启恢复
-    {
-        auto it = dbv.find("relay.allow_leave");
-        settings_["relay.allow_leave"] = (it != dbv.end()) ? it->second : "0";
-    }
+    m["relay.allow_leave"] = "0";
+    return m;
 }
+
+void AdminServer::loadSettings() { settings_.load(db_, defaultSettings()); }
 
 bool AdminServer::setSettingCached(const std::string& key, const std::string& val,
                                    const std::string& by) {
-    if (!db_.setSetting(key, val, by)) return false;
-    std::lock_guard<std::mutex> lk(settings_mu_);
-    settings_[key] = val;
-    return true;
+    return settings_.set(db_, key, val, by);
 }
 
 int AdminServer::settingInt(const std::string& key, int def) {
-    std::lock_guard<std::mutex> lk(settings_mu_);
-    auto it = settings_.find(key);
-    if (it == settings_.end()) return def;
-    return atoi(it->second.c_str());
+    return settings_.intOf(key, def);
 }
 
 std::string AdminServer::settingStr(const std::string& key, const std::string& def) {
-    std::lock_guard<std::mutex> lk(settings_mu_);
-    auto it = settings_.find(key);
-    if (it == settings_.end()) return def;
-    return it->second;
+    return settings_.strOf(key, def);
 }
 
-void AdminServer::handleSettingsGet(const HttpContextPtr& ctx) {
-    std::string role = roleOf(ctx);
-    bool admin = (role == "admin");
-    std::lock_guard<std::mutex> lk(settings_mu_);
+static void handleSettingsGet(const AdminDeps& d, const HttpContextPtr& ctx) {
+    bool admin = (currentActorSnapshot().role == "admin");
+    auto all = d.settings->snapshot();
     nlohmann::json j = nlohmann::json::object();
-    for (auto& kv : settings_) {
+    for (const auto& kv : all) {
         if (!admin && isSecretKey(kv.first)) continue;   // 非 admin 不下发敏感项
         j[kv.first] = kv.second;
     }
     if (!admin) {
-        j["alert.webhook_url"] = adminMaskUrl(settings_.count("alert.webhook_url")
-                                             ? settings_["alert.webhook_url"] : "");
+        auto it = all.find("alert.webhook_url");
+        j["alert.webhook_url"] = adminMaskUrl(it != all.end() ? it->second : "");
         j["_redacted"] = true;
     }
     nlohmann::json schema = nlohmann::json::array();
-    for (auto& d : kDefs) {
-        schema.push_back({{"key", d.key}, {"label", d.label}, {"unit", d.unit},
-                          {"group", d.group}, {"min", d.lo}, {"max", d.hi},
-                          {"desc", d.desc}, {"maxlen", maxLenOf(d.key)},
-                          {"secret", isSecretKey(d.key)}});
+    for (const auto& def : kDefs) {
+        schema.push_back({{"key", def.key}, {"label", def.label}, {"unit", def.unit},
+                          {"group", def.group}, {"min", def.lo}, {"max", def.hi},
+                          {"desc", def.desc}, {"maxlen", maxLenOf(def.key)},
+                          {"secret", isSecretKey(def.key)}});
     }
     j["_schema"] = schema;
     ctx->send(j.dump());
 }
 
-void AdminServer::handleSettingsSet(const HttpContextPtr& ctx) {
+static int handleSettingsSet(const AdminDeps& d, const HttpContextPtr& ctx) {
     auto req = nlohmann::json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object()) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"bad json\"}");
-        return;
+        return HTTP_STATUS_BAD_REQUEST;
     }
     std::map<std::string, std::string> next;
     for (auto it = req.begin(); it != req.end(); ++it) {
         std::string k = it.key();
-        std::string v = it.value().is_string() ? it.value().get<std::string>() : nlohmann::to_string(it.value());
+        std::string v = it.value().is_string() ? it.value().get<std::string>()
+                                               : nlohmann::to_string(it.value());
         std::string err;
         if (!validate(k, v, err)) {
             ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
             ctx->send("{\"error\":\"" + k + ": " + err + "\"}");
-            return;
+            return HTTP_STATUS_BAD_REQUEST;
         }
         next[k] = v;
     }
     if (next.empty()) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"nothing to update\"}");
-        return;
+        return HTTP_STATUS_BAD_REQUEST;
     }
-    std::string by = currentActor().username;
-    for (auto& kv : next) {
-        if (!setSettingCached(kv.first, kv.second, by)) {
+    std::string by = currentActorLabel();
+    for (const auto& kv : next) {
+        if (!d.settings->set(*d.db, kv.first, kv.second, by)) {
             ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
             ctx->send("{\"error\":\"db error\"}");
-            return;
+            return HTTP_STATUS_INTERNAL_SERVER_ERROR;
         }
-        audit(by, "settings.update", isSecretKey(kv.first)
-                                          ? kv.first + " = ***"
-                                          : kv.first + " = " + kv.second);
+        writeAudit(d, by, "settings.update", isSecretKey(kv.first)
+                                                ? kv.first + " = ***"
+                                                : kv.first + " = " + kv.second);
     }
-    handleSettingsGet(ctx);
+    handleSettingsGet(d, ctx);
+    return (int)ctx->response->status_code;
 }
 
-void AdminServer::handleProfileGet(const HttpContextPtr& ctx) {
-    AdminActor actor = currentActor();
+static void handleProfileGet(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor actor = currentActorSnapshot();
     std::map<std::string, std::string> p;
-    db_.getUserPrefs(actor.id, p);
+    d.db->getUserPrefs(actor.id, p);
     nlohmann::json j;
     j["username"] = actor.username;
     j["role"] = actor.role;
@@ -242,70 +229,77 @@ void AdminServer::handleProfileGet(const HttpContextPtr& ctx) {
     ctx->send(j.dump());
 }
 
-void AdminServer::handleProfileSet(const HttpContextPtr& ctx) {
-    AdminActor actor = currentActor();
+static int handleProfileSet(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor actor = currentActorSnapshot();
     auto req = nlohmann::json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object()) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"bad json\"}");
-        return;
+        return HTTP_STATUS_BAD_REQUEST;
     }
     for (auto it = req.begin(); it != req.end(); ++it) {
         std::string k = it.key();
         bool ok = false;
-        for (auto* p : kPrefs) if (k == p) ok = true;
+        for (const auto* p : kPrefs) if (k == p) ok = true;
         if (!ok) {
             ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
             ctx->send("{\"error\":\"unknown key " + k + "\"}");
-            return;
+            return HTTP_STATUS_BAD_REQUEST;
         }
-        std::string v = it.value().is_string() ? it.value().get<std::string>() : nlohmann::to_string(it.value());
+        std::string v = it.value().is_string() ? it.value().get<std::string>()
+                                               : nlohmann::to_string(it.value());
         if (v.size() > 64) {
             ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
             ctx->send("{\"error\":\"value too long\"}");
-            return;
+            return HTTP_STATUS_BAD_REQUEST;
         }
         if (k == "term_font") {
             int f = atoi(v.c_str());
-            if (f < 10 || f > 24) { ctx->response->status_code = HTTP_STATUS_BAD_REQUEST; ctx->send("{\"error\":\"term_font 10-24\"}"); return; }
+            if (f < 10 || f > 24) {
+                ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
+                ctx->send("{\"error\":\"term_font 10-24\"}");
+                return HTTP_STATUS_BAD_REQUEST;
+            }
         }
         if (k == "default_page" && v != "overview" && v != "agents") {
             ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
             ctx->send("{\"error\":\"bad default_page\"}");
-            return;
+            return HTTP_STATUS_BAD_REQUEST;
         }
         if (k == "time_format" && v != "local" && v != "relative") {
             ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
             ctx->send("{\"error\":\"bad time_format\"}");
-            return;
+            return HTTP_STATUS_BAD_REQUEST;
         }
         if (k == "theme" && v != "light" && v != "dark" && v != "color") {
             ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
             ctx->send("{\"error\":\"bad theme\"}");
-            return;
+            return HTTP_STATUS_BAD_REQUEST;
         }
         if (k == "theme_color" && !v.empty() && (v.size() != 7 || v[0] != '#')) {
             ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
             ctx->send("{\"error\":\"bad theme_color\"}");
-            return;
+            return HTTP_STATUS_BAD_REQUEST;
         }
         if (k == "avatar_color" && v.size() != 7 && !v.empty()) {
             ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
             ctx->send("{\"error\":\"bad color\"}");
-            return;
+            return HTTP_STATUS_BAD_REQUEST;
         }
-        if (!db_.setUserPref(actor.id, k, v)) {
+        if (!d.db->setUserPref(actor.id, k, v)) {
             ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
             ctx->send("{\"error\":\"db error\"}");
-            return;
+            return HTTP_STATUS_INTERNAL_SERVER_ERROR;
         }
     }
-    handleProfileGet(ctx);
+    handleProfileGet(d, ctx);
+    return (int)ctx->response->status_code;
 }
 
-void AdminServer::cleanupAudit(int days) {
-    if (cfg_.cert_dir.empty()) return;
-    std::string path = cfg_.cert_dir + "/audit.log";
+// 审计日志按天清理：只留最近 days 天（文件在 cert_dir/audit.log）
+void cleanupAuditLog(const AdminConfig& cfg, int days) {
+    if (cfg.cert_dir.empty()) return;
+    std::string path = cfg.cert_dir + "/audit.log";
     FILE* fp = fopen(path.c_str(), "r");
     if (!fp) return;
     time_t cutoff = time(NULL) - (time_t)days * 86400;
@@ -331,44 +325,25 @@ void AdminServer::cleanupAudit(int days) {
     rename(tmp.c_str(), path.c_str());
 }
 
-void AdminServer::handleLogoutAll(const HttpContextPtr& ctx) {
-    AdminActor actor = currentActor();
-    db_.dropUserSessions(actor.id);
-    audit(actor.username, "account.logout_all", "");
-    ctx->response->headers["Set-Cookie"] = "rt_sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict";
+void AdminServer::cleanupAudit(int days) { cleanupAuditLog(cfg_, days); }
+
+static int handleLogoutAll(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor actor = currentActorSnapshot();
+    d.db->dropUserSessions(actor.id);
+    writeAudit(d, actor.username, "account.logout_all", "");
+    ctx->response->headers["Set-Cookie"] =
+        "rt_sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict";
     ctx->send("{\"ok\":true}");
+    return (int)ctx->response->status_code;
 }
 
-
 // ---- 路由注册（与上面的 handler 同一模块）----
+// /api/v1/me 的 handler 在 api_users.cpp（registerAccountRoutes），这里不重复登记。
 void AdminServer::registerSettingsRoutes() {
-    on("settings.read", "GET", "/api/v1/settings", &AdminServer::handleSettingsGet);
-    on("auth", "GET", "/api/v1/me/profile", &AdminServer::handleProfileGet);
-    service_.Handle("PUT", "/api/v1/settings", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "settings.write", role);
-        if (rc) return rc;
-        handleSettingsSet(ctx);
-        return (int)ctx->response->status_code;
-    });
-    service_.Handle("PUT", "/api/v1/me/profile", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "auth", role);
-        if (rc) return rc;
-        handleProfileSet(ctx);
-        return (int)ctx->response->status_code;
-    });
-    service_.Handle("POST", "/api/v1/me/logout-all", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "auth", role);
-        if (rc) return rc;
-        handleLogoutAll(ctx);
-        return (int)ctx->response->status_code;
-    });
-    service_.Handle("GET", "/api/v1/me", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "auth", role);
-        if (rc) return rc;
-        handleMe(ctx); return (int)ctx->response->status_code;
-    });
+    AdminDeps d = deps();
+    onRoute(d, "settings.read", "GET", "/api/v1/settings", handleSettingsGet);
+    onRouteAsync(d, "settings.write", "PUT", "/api/v1/settings", handleSettingsSet);
+    onRoute(d, "auth", "GET", "/api/v1/me/profile", handleProfileGet);
+    onRouteAsync(d, "auth", "PUT", "/api/v1/me/profile", handleProfileSet);
+    onRouteAsync(d, "auth", "POST", "/api/v1/me/logout-all", handleLogoutAll);
 }

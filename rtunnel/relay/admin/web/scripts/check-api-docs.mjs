@@ -29,33 +29,31 @@ const ignore = (method, path) =>
 const key = (method, path) => method.toUpperCase() + ' ' + path
 
 const routes = new Map()
-// service_.Handle("GET", "/api/v1/xxx", ...)
-for (const m of src.matchAll(/service_\.Handle\("([A-Z]+)",\s*"([^"]+)"/g)) {
-  const [, method, path] = m
+const add = (method, path) => {
   if (!ignore(method, path)) routes.set(key(method, path), { method, path })
 }
-// access("<resource>", "GET", "/api/v1/xxx", ...) 与 on(...)；迁移成自由函数的模块
-// 用 onRoute(d, "<resource>", "GET", "/api/v1/xxx", handler)，第一个参数是依赖包。
+
+// 注册写法有新有旧，四种都要认（迁移过程中并存）：
+//   service_.Handle("METHOD", "/path", ...)                成员函数里直接用 HttpService
+//   access/on(need, "METHOD", "/path", handler)             带资源键的辅助
+//   onXxxRoute(d, need, "METHOD", "/path", handler)         迁移成自由函数后的辅助
+//   d.service->Handle("METHOD", "/path", handler)           需要自定义分发时
+for (const m of src.matchAll(/service_\.Handle\(\s*"([A-Z]+)"\s*,\s*"([^"]+)"/g)) {
+  add(m[1], m[2])
+}
 for (const m of src.matchAll(
-  /\b(?:access|on|onRoute|onRoleRoute|onRouteAsync|onRoleRouteAsync)\(\s*(?:[A-Za-z_]+\s*,\s*)?"[^"]*"\s*,\s*"([A-Z]+)"\s*,\s*"([^"]+)"/g,
+  /\b(?:access|on|onRoute|onRoleRoute|onRouteAsync|onRoleRouteAsync|onActorRoute|onActionRoute)\(\s*(?:[A-Za-z_]+\s*,\s*)?"[^"]*"\s*,\s*"([A-Z]+)"\s*,\s*"([^"]+)"/g,
 )) {
-  const [, method, path] = m
-  if (!ignore(method, path)) routes.set(key(method, path), { method, path })
+  add(m[1], m[2])
 }
-// 旧式 access(ROLE_X, "GET", "/api/v1/xxx", ...)
-for (const m of src.matchAll(/access\(ROLE_[A-Z]+,\s*"([A-Z]+)",\s*"([^"]+)"/g)) {
-  const [, method, path] = m
-  if (!ignore(method, path)) routes.set(key(method, path), { method, path })
+for (const m of src.matchAll(/\bservice(?:->|\.)Handle\(\s*"([A-Z]+)"\s*,\s*"([^"]+)"/g)) {
+  add(m[1], m[2])
 }
-// 兜底：多行书写的 access
-for (const m of src.matchAll(/access\(\s*\n\s*"[^"]*",\s*\n\s*"([A-Z]+)",\s*\n\s*"([^"]+)"/g)) {
-  const [, method, path] = m
-  if (!ignore(method, path)) routes.set(key(method, path), { method, path })
-}
-// 兜底：多行书写的 service_.Handle
-for (const m of src.matchAll(/service_\.Handle\(\s*\n\s*"([A-Z]+)",\s*\n\s*"([^"]+)"/g)) {
-  const [, method, path] = m
-  if (!ignore(method, path)) routes.set(key(method, path), { method, path })
+// 兜底：多行书写的注册
+for (const m of src.matchAll(
+  /\b(?:access|on|onRoute|onRoleRoute|onRouteAsync|onRoleRouteAsync|onActorRoute|onActionRoute)\(\s*\n\s*(?:[A-Za-z_]+\s*,\s*\n\s*)?"[^"]*"\s*,\s*\n\s*"([A-Z]+)"\s*,\s*\n\s*"([^"]+)"/g,
+)) {
+  add(m[1], m[2])
 }
 
 const documented = new Map()

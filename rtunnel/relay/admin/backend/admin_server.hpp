@@ -68,7 +68,7 @@ public:
     // 供 terminal.cpp 等协作模块使用
     const AdminConfig& config() const { return cfg_; }
     // 已迁移成自由函数的 handler（api_certs.cpp 等）通过它取依赖
-    AdminDeps deps() { return AdminDeps(&cfg_, &db_, &audit_, &bus_, &service_, relay_); }
+    AdminDeps deps() { return AdminDeps(&cfg_, &db_, &settings_, &audit_, &bus_, &service_, relay_); }
     // 建设备流（终端/文件/服务/跳板）只需要这两项，代理层因此不依赖 AdminConfig
     ProxyDeps proxyDeps() const { return ProxyDeps{cfg_.proxy_secret, cfg_.shell_relay_port}; }
     hv::HttpServer&    httpServer() { return server_; }
@@ -152,7 +152,8 @@ private:
     void        registerDeployRoutes();       // api_deploy.cpp
     void        registerDeviceRoutes();       // api_agents.cpp
     void        registerDistRoutes();         // api_dist.cpp
-    void        registerOpsRoutes();          // api_ops.cpp
+    void        registerOpsRoutes();
+    void        registerOperationRoutes();  // api_operations.cpp          // api_ops.cpp
     void        registerPermissionRoutes();   // api_permission.cpp
     void        registerPlaybookRoutes();     // api_playbooks.cpp
     void        registerRelayRoutes();        // api_relay.cpp
@@ -183,9 +184,6 @@ private:
     // 同步执行并等待单片结果（工作线程调用）；exec 接口与 operations 共用
     bool execOnDevice(const std::string& devid, const std::string& payload, int timeout_ms,
                       nlohmann::json& out, std::string& err);
-    void handleOpsPlan(const HttpContextPtr& ctx, const std::string& role);
-    void handleOpsApply(const HttpContextPtr& ctx, const std::string& role);
-    void handleOpsVerify(const HttpContextPtr& ctx, const std::string& role);
     void handlePlaybooksList(const HttpContextPtr& ctx);
     void handlePlaybookGet(const HttpContextPtr& ctx);
     void handlePlaybookSave(const HttpContextPtr& ctx, const std::string& role);
@@ -206,8 +204,6 @@ private:
     void handleAiSessionGet(const HttpContextPtr& ctx);
     void handleAiSessionRename(const HttpContextPtr& ctx);
     void handleAiSessionDelete(const HttpContextPtr& ctx);
-    void handleOpsApprove(const HttpContextPtr& ctx, const std::string& role);
-    void handleOpsList(const HttpContextPtr& ctx);
     int  handleAgentProcSignal(const HttpContextPtr& ctx);
     int  proxyAgentProc(const HttpContextPtr& ctx, const std::string& devid, const nlohmann::json& req);
     void handleTtyList(const HttpContextPtr& ctx);
@@ -220,30 +216,10 @@ private:
     bool pushMetricSeriesConfig(const std::string& devid);
     void handleAgentCaps(const HttpContextPtr& ctx, const AdminActor& actor);
     // api_dist.cpp
-    void handleDistCreate(const HttpContextPtr& ctx, const AdminActor& actor);
-    void handleDistList(const HttpContextPtr& ctx);
-    void handleDistSummary(const HttpContextPtr& ctx);
-    void handleDistGet(const HttpContextPtr& ctx);
-    void handleDistRetry(const HttpContextPtr& ctx, const AdminActor& actor);
-    void handleDistCancel(const HttpContextPtr& ctx, const AdminActor& actor);
-    void handleDistExtend(const HttpContextPtr& ctx, const AdminActor& actor);
-    void handleDistVerify(const HttpContextPtr& ctx, const AdminActor& actor);
     void distLoop();
     void distTick();
     // api_relay.cpp：中继地址字典、有序下发列表、同步任务
-    void handleRelayDictList(const HttpContextPtr& ctx);
-    void handleRelayDictAdd(const HttpContextPtr& ctx);
-    void handleRelayDictBatchAdd(const HttpContextPtr& ctx);
-    void handleRelayDictUpdate(const HttpContextPtr& ctx);
-    void handleRelayDictDelete(const HttpContextPtr& ctx);
-    void handleRelayListGet(const HttpContextPtr& ctx);
-    void handleRelayListSet(const HttpContextPtr& ctx);
-    void handleRelayListPush(const HttpContextPtr& ctx);
-    void handleRelaySyncCreate(const HttpContextPtr& ctx);
     void createRelaySyncTask(const HttpContextPtr& ctx, const nlohmann::json& req);
-    void handleRelaySyncList(const HttpContextPtr& ctx);
-    void handleRelaySyncGet(const HttpContextPtr& ctx);
-    void handleRelaySyncAction(const HttpContextPtr& ctx, const std::string& action);
     bool relayListSpec(std::string& servers);   // DB 有序列表 → "h:p,..."（启动与保存后应用）
     void relaySyncLoop();
     void relaySyncTick();
@@ -278,8 +254,6 @@ private:
     bool setSettingCached(const std::string& key, const std::string& val, const std::string& by);
     int  settingInt(const std::string& key, int def);
     std::string settingStr(const std::string& key, const std::string& def);
-    void handleSettingsGet(const HttpContextPtr& ctx);
-    void handleSettingsSet(const HttpContextPtr& ctx);
     // api_alerts.cpp + alert_notifier.cpp
     void alertLoop();
     void alertEnqueue(const AlertEvent& ev);
@@ -316,9 +290,6 @@ private:
     void handleAlerts(const HttpContextPtr& ctx);
     void handleAlertAck(const HttpContextPtr& ctx, const std::string& role);
     void handleAlertAckAll(const HttpContextPtr& ctx, const std::string& role);
-    void handleProfileGet(const HttpContextPtr& ctx);
-    void handleProfileSet(const HttpContextPtr& ctx);
-    void handleLogoutAll(const HttpContextPtr& ctx);
     void cleanupAudit(int days);
     void cleanupUploads();
     void handleClients(const HttpContextPtr& ctx);
@@ -414,16 +385,7 @@ private:
     bool handleDeviceWsMessage(const WebSocketChannelPtr& channel, const std::string& msg);
     bool handleDeviceWsClose(const WebSocketChannelPtr& channel);
     // api_files.cpp
-    void handleFiles(const HttpContextPtr& ctx);
-    void handleFileDownload(const HttpContextPtr& ctx);
     // forced_dir 非空时忽略请求里的 dir（部署包固定落 deploy/）
-    void handleFileUpload(const HttpContextPtr& ctx, const std::string& role,
-                          const std::string& forced_dir = std::string());
-    void handleFileMkdir(const HttpContextPtr& ctx, const std::string& role);
-    void handleFileMove(const HttpContextPtr& ctx, const std::string& role);
-    void handleFilePut(const HttpContextPtr& ctx, const std::string& role);
-    void handleUploadStatus(const HttpContextPtr& ctx);
-    void handleFileDelete(const HttpContextPtr& ctx, const std::string& role);
 
     RelayServer*    relay_;
     hv::HttpService service_;
@@ -432,8 +394,7 @@ private:
     AdminDb          db_;
     AuditLog        audit_;
     EventBus        bus_;        // SSE 事件流：审计/设备上下线/会话/任务/告警
-    std::map<std::string, std::string> settings_;
-    std::mutex settings_mu_;
+    AdminSettings settings_;
     std::map<long long, uint32_t> dist_active;   // task id -> relay tid
     std::set<std::string> dist_busy_dev;
     std::atomic<int>      dist_active_count_{0};  // 仅供 /metrics 近似读取（每秒更新）

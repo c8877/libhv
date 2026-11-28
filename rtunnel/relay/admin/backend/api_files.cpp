@@ -102,12 +102,12 @@ static bool listDir(const std::string& dir, const std::string& rel, std::vector<
 }
 
 // 仓库某一层的条目（不含 sha，给 AI 看目录用）；dir 为空表示仓库根
-std::string AdminServer::repoListJson(const std::string& dir, int limit) {
+std::string repoListJsonIn(const AdminDeps& d, const std::string& dir, int limit) {
     json arr = json::array();
-    if (cfg_.file_dir.empty()) return arr.dump();
+    if (d.cfg->file_dir.empty()) return arr.dump();
     std::string rel, path;
-    if (!adminRepoPath(cfg_.file_dir, dir, rel)) return arr.dump();
-    path = rel.empty() ? cfg_.file_dir : rel;
+    if (!adminRepoPath(d.cfg->file_dir, dir, rel)) return arr.dump();
+    path = rel.empty() ? d.cfg->file_dir : rel;
     std::vector<FileEnt> files;
     if (!listDir(path, rel, files)) return arr.dump();
     std::sort(files.begin(), files.end(), [](const FileEnt& a, const FileEnt& b) {
@@ -128,16 +128,19 @@ std::string AdminServer::repoListJson(const std::string& dir, int limit) {
     }
     return arr.dump();
 }
+std::string AdminServer::repoListJson(const std::string& dir, int limit) {
+    return repoListJsonIn(deps(), dir, limit);
+}
 
-void AdminServer::handleFiles(const HttpContextPtr& ctx) {
-    if (cfg_.file_dir.empty()) {
+static void handleFiles(const AdminDeps& d, const HttpContextPtr& ctx) {
+    if (d.cfg->file_dir.empty()) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"--admin-file-dir not configured\"}");
         return;
     }
     std::string dir = urlDecode(ctx->param("dir"));
     std::string abs;
-    if (!adminRepoPath(cfg_.file_dir, dir, abs)) {
+    if (!adminRepoPath(d.cfg->file_dir, dir, abs)) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"bad dir\"}");
         return;
@@ -207,9 +210,9 @@ void AdminServer::handleFiles(const HttpContextPtr& ctx) {
         j["mtime_ms"] = f.mtime_ms;
         std::string sha;
         if (!f.dir) {
-            if (!db_.fileMetaGet(f.rel, (long long)f.size, (long long)f.mtime_ms, sha)) {
+            if (!d.db->fileMetaGet(f.rel, (long long)f.size, (long long)f.mtime_ms, sha)) {
                 sha = adminSha256File(abs + "/" + f.name);
-                if (!sha.empty()) db_.fileMetaPut(f.rel, (long long)f.size, (long long)f.mtime_ms, sha);
+                if (!sha.empty()) d.db->fileMetaPut(f.rel, (long long)f.size, (long long)f.mtime_ms, sha);
             }
         }
         j["sha256"] = sha;
@@ -218,16 +221,17 @@ void AdminServer::handleFiles(const HttpContextPtr& ctx) {
     ctx->send(arr.dump());
 }
 
-void AdminServer::handleFileDownload(const HttpContextPtr& ctx) {
+
+static void handleFileDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string name = urlDecode(ctx->param("name"));
-    if (cfg_.file_dir.empty() || !adminValidFileName(name)) {
+    if (d.cfg->file_dir.empty() || !adminValidFileName(name)) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"bad file name\"}");
         return;
     }
     std::string dir = urlDecode(ctx->param("dir"));
     std::string rel, path;
-    if (!adminRepoPath(cfg_.file_dir, dir, rel)) {
+    if (!adminRepoPath(d.cfg->file_dir, dir, rel)) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"bad dir\"}");
         return;
@@ -248,7 +252,7 @@ void AdminServer::handleFileDownload(const HttpContextPtr& ctx) {
     fseek(fp, 0, SEEK_END);
     long n = ftell(fp);
     fseek(fp, 0, SEEK_SET);
-    size_t max_dl = (size_t)settingInt("file.max_download_mb", 32) * 1024 * 1024;
+    size_t max_dl = (size_t)d.settings->intOf("file.max_download_mb", 32) * 1024 * 1024;
     if (n < 0 || (size_t)n > max_dl) {
         fclose(fp);
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
@@ -326,25 +330,26 @@ void AdminServer::handleFileDownload(const HttpContextPtr& ctx) {
     w->End();
 }
 
-void AdminServer::handleFilePut(const HttpContextPtr& ctx, const std::string& role) {
+
+static void handleFilePut(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     std::string name = urlDecode(ctx->param("name"));
-    if (cfg_.file_dir.empty() || !adminValidFileName(name)) {
+    if (d.cfg->file_dir.empty() || !adminValidFileName(name)) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"bad file name\"}");
         return;
     }
     const std::string& body = ctx->body();
-    size_t max_edit = (size_t)settingInt("file.max_edit_mb", 4) * 1024 * 1024;
+    size_t max_edit = (size_t)d.settings->intOf("file.max_edit_mb", 4) * 1024 * 1024;
     if (body.size() > max_edit) {
         ctx->response->status_code = HTTP_STATUS_PAYLOAD_TOO_LARGE;
         ctx->send("{\"error\":\"file too large for inline edit (max " +
-                  std::to_string(settingInt("file.max_edit_mb", 4)) + "MiB)\"}");
+                  std::to_string(d.settings->intOf("file.max_edit_mb", 4)) + "MiB)\"}");
         return;
     }
-    mkdir(cfg_.file_dir.c_str(), 0700);
+    mkdir(d.cfg->file_dir.c_str(), 0700);
     std::string dir = urlDecode(ctx->param("dir"));
     std::string base, path;
-    if (!adminRepoPath(cfg_.file_dir, dir, base)) {
+    if (!adminRepoPath(d.cfg->file_dir, dir, base)) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"bad dir\"}");
         return;
@@ -385,8 +390,8 @@ void AdminServer::handleFilePut(const HttpContextPtr& ctx, const std::string& ro
     std::string sha = adminSha256File(path);
     std::string metaKey = (dir.empty() || dir == "/") ? name : (dir + "/" + name);
     if (!metaKey.empty() && metaKey[0] == '/') metaKey.erase(0, 1);
-    if (!sha.empty()) db_.fileMetaPut(metaKey, sz, mtime_ms, sha);
-    audit(role, "files.edit", metaKey + " size=" + std::to_string(body.size()));
+    if (!sha.empty()) d.db->fileMetaPut(metaKey, sz, mtime_ms, sha);
+    writeAudit(d, role, "files.edit", metaKey + " size=" + std::to_string(body.size()));
     json j;
     j["name"] = name;
     j["size"] = sz;
@@ -394,6 +399,7 @@ void AdminServer::handleFilePut(const HttpContextPtr& ctx, const std::string& ro
     j["sha256"] = sha;
     ctx->send(j.dump());
 }
+
 
 // 递归删除；不跟随符号链接
 static bool removeTree(const std::string& path) {
@@ -414,16 +420,16 @@ static bool removeTree(const std::string& path) {
     return rmdir(path.c_str()) == 0;
 }
 
-void AdminServer::handleFileDelete(const HttpContextPtr& ctx, const std::string& role) {
+static void handleFileDelete(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     std::string name = urlDecode(ctx->param("name"));
     std::string dir = urlDecode(ctx->param("dir"));
-    if (cfg_.file_dir.empty() || !adminValidFileName(name)) {
+    if (d.cfg->file_dir.empty() || !adminValidFileName(name)) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"bad file name\"}");
         return;
     }
     std::string base, path;
-    if (!adminRepoPath(cfg_.file_dir, dir, base)) {
+    if (!adminRepoPath(d.cfg->file_dir, dir, base)) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"bad dir\"}");
         return;
@@ -449,7 +455,7 @@ void AdminServer::handleFileDelete(const HttpContextPtr& ctx, const std::string&
     std::string rel = dir;
     if (!rel.empty() && rel[0] == '/') rel.erase(0, 1);
     std::string metaKey = rel.empty() ? name : (rel + "/" + name);
-    audit(role, "files.delete", metaKey);
+    writeAudit(d, role, "files.delete", metaKey);
     json j;
     j["name"] = name;
     j["type"] = isDir ? "dir" : "file";
@@ -457,16 +463,17 @@ void AdminServer::handleFileDelete(const HttpContextPtr& ctx, const std::string&
     ctx->send(j.dump());
 }
 
-void AdminServer::handleFileMkdir(const HttpContextPtr& ctx, const std::string& role) {
+
+static void handleFileMkdir(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     std::string name = urlDecode(ctx->param("name"));
     std::string dir = urlDecode(ctx->param("dir"));
-    if (cfg_.file_dir.empty() || !adminValidFileName(name)) {
+    if (d.cfg->file_dir.empty() || !adminValidFileName(name)) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"bad dir name\"}");
         return;
     }
     std::string base, path;
-    if (!adminRepoPath(cfg_.file_dir, dir, base)) {
+    if (!adminRepoPath(d.cfg->file_dir, dir, base)) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"bad dir\"}");
         return;
@@ -480,7 +487,7 @@ void AdminServer::handleFileMkdir(const HttpContextPtr& ctx, const std::string& 
     std::string rel = dir;
     if (!rel.empty() && rel[0] == '/') rel.erase(0, 1);
     std::string relNew = rel.empty() ? name : (rel + "/" + name);
-    audit(role, "files.mkdir", relNew);
+    writeAudit(d, role, "files.mkdir", relNew);
     json j;
     j["name"] = name;
     j["type"] = "dir";
@@ -488,19 +495,20 @@ void AdminServer::handleFileMkdir(const HttpContextPtr& ctx, const std::string& 
     ctx->send(j.dump());
 }
 
-void AdminServer::handleFileMove(const HttpContextPtr& ctx, const std::string& role) {
+
+static void handleFileMove(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     std::string name = urlDecode(ctx->param("name"));
     std::string dir = urlDecode(ctx->param("dir"));
     std::string to = urlDecode(ctx->param("to"));
-    if (cfg_.file_dir.empty() || !adminValidFileName(name) || to.empty() ||
+    if (d.cfg->file_dir.empty() || !adminValidFileName(name) || to.empty() ||
         !adminValidRepoPath(to)) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"bad source or target\"}");
         return;
     }
     std::string fromBase, from, toPath;
-    if (!adminRepoPath(cfg_.file_dir, dir, fromBase) ||
-        !adminRepoPath(cfg_.file_dir, to, toPath)) {
+    if (!adminRepoPath(d.cfg->file_dir, dir, fromBase) ||
+        !adminRepoPath(d.cfg->file_dir, to, toPath)) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"bad source or target\"}");
         return;
@@ -538,7 +546,7 @@ void AdminServer::handleFileMove(const HttpContextPtr& ctx, const std::string& r
     }
     std::string relTo = to;
     if (!relTo.empty() && relTo[0] == '/') relTo.erase(0, 1);
-    audit(role, "files.move", std::string(fromBase) + "/" + name + " -> " + relTo);
+    writeAudit(d, role, "files.move", std::string(fromBase) + "/" + name + " -> " + relTo);
     size_t slash = relTo.rfind('/');
     json j;
     j["name"] = slash == std::string::npos ? relTo : relTo.substr(slash + 1);
@@ -547,33 +555,24 @@ void AdminServer::handleFileMove(const HttpContextPtr& ctx, const std::string& r
 }
 
 
+
 // ---- 路由注册（与上面的 handler 同一模块）----
 void AdminServer::registerRepoRoutes() {
-    on("repo.read", "GET", "/api/v1/files", &AdminServer::handleFiles);
-    on("repo.read", "GET", "/api/v1/files/:name", &AdminServer::handleFileDownload);
-    on("repo.write", "GET", "/api/v1/uploads/:name", &AdminServer::handleUploadStatus);
-    service_.Handle("POST", "/api/v1/files/:name", [this](const HttpContextPtr& ctx) {
+    AdminDeps d = deps();
+    onRoute(d, "repo.read", "GET", "/api/v1/files", handleFiles);
+    onRoute(d, "repo.read", "GET", "/api/v1/files/:name", handleFileDownload);
+    onRouteAsync(d, "repo.write", "GET", "/api/v1/uploads/:name", adminUploadStatus);
+    // 同一个路径按 action 分发：mkdir / move 在本文件，上传实现在 api_upload.cpp
+    d.service->Handle("POST", "/api/v1/files/:name", [d](const HttpContextPtr& ctx) {
         std::string role;
-        int rc = requirePerm(ctx, "repo.write", role);
+        int rc = checkPerm(d, ctx, "repo.write", role);
         if (rc) return rc;
         std::string action = ctx->param("action");
-        if (action == "mkdir") handleFileMkdir(ctx, role);
-        else if (action == "move") handleFileMove(ctx, role);
-        else handleFileUpload(ctx, role);
-        return 200;
+        if (action == "mkdir") handleFileMkdir(d, ctx, role);
+        else if (action == "move") handleFileMove(d, ctx, role);
+        else return adminFileUpload(d, ctx, role);
+        return (int)ctx->response->status_code;
     });
-    service_.Handle("DELETE", "/api/v1/files/:name", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "repo.delete", role);
-        if (rc) return rc;
-        handleFileDelete(ctx, role);
-        return 200;
-    });
-    service_.Handle("PUT", "/api/v1/files/:name", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "repo.write", role);
-        if (rc) return rc;
-        handleFilePut(ctx, role);
-        return 200;
-    });
+    onRoleRoute(d, "repo.delete", "DELETE", "/api/v1/files/:name", handleFileDelete);
+    onRoleRoute(d, "repo.write", "PUT", "/api/v1/files/:name", handleFilePut);
 }

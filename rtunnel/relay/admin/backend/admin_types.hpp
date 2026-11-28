@@ -16,10 +16,12 @@
 
 #include "http/server/HttpContext.h"
 #include "http/server/HttpService.h"
+#include "cpputil/json.hpp"
 
 #include "relay/relay_server.hpp"
 #include "relay/audit_log.hpp"
 #include "admin_db.hpp"
+#include "admin_settings.hpp"
 #include "event_bus.hpp"
 
 struct AdminConfig {
@@ -67,6 +69,7 @@ struct AdminActor {
 struct AdminDeps {
     const AdminConfig* cfg = nullptr;
     AdminDb*           db = nullptr;
+    AdminSettings*     settings = nullptr;   // 系统配置缓存（admin_settings.hpp）
     AuditLog*          audit = nullptr;
     EventBus*          bus = nullptr;
     hv::HttpService*   service = nullptr;
@@ -74,9 +77,9 @@ struct AdminDeps {
 
     AdminDeps() = default;
     // C++11 下带默认成员初始化的类型不是聚合，显式给构造函数
-    AdminDeps(const AdminConfig* c, AdminDb* a, AuditLog* au, EventBus* e, hv::HttpService* sv,
-              RelayServer* r)
-        : cfg(c), db(a), audit(au), bus(e), service(sv), relay(r) {}
+    AdminDeps(const AdminConfig* c, AdminDb* a, AdminSettings* st, AuditLog* au, EventBus* e,
+              hv::HttpService* sv, RelayServer* r)
+        : cfg(c), db(a), settings(st), audit(au), bus(e), service(sv), relay(r) {}
 };
 
 using AdminHandler = void (*)(const AdminDeps&, const HttpContextPtr&);
@@ -123,6 +126,35 @@ std::string callRelayVia(const AdminDeps& d, std::function<std::string()> fn);
 void refreshGroupAclIn(const AdminDeps& d);
 void refreshTokenCacheIn(const AdminDeps& d);
 
+// ---- 跨模块复用的 handler（同一份实现，声明在这里）----
+// 文件上传：仓库上传（api_files 的 POST /files/:name）与部署包上传（api_deploy）共用。
+// forced_dir 非空时忽略请求里的 dir，用于「传到固定目录」。
+int  adminFileUpload(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role,
+                     const std::string& forced_dir);
+int  adminFileUpload(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
+// 上传进度查询（api_files 的 GET /uploads/:name）
+int  adminUploadStatus(const AdminDeps& d, const HttpContextPtr& ctx);
+// 文件仓库列表 JSON（api_ai 也用它）
+std::string repoListJsonIn(const AdminDeps& d, const std::string& dir, int limit);
+
+// 在设备上跑一次命令（EXEC_REQ）并等结果；ops/playbooks 共用
+bool execOnDeviceIn(const AdminDeps& d, const std::string& devid, const std::string& payload,
+                    int timeout_ms, nlohmann::json& out, std::string& err);
+
+// 操作作业：命令风险分级与「建 exec 作业」（api_ai 也用它）
+int  opsArgvRiskIn(const std::vector<std::string>& argv);
+bool opsCreateExecPlanIn(const AdminDeps& d, const std::string& actor,
+                         const std::string& actor_type, const std::string& devid,
+                         const std::vector<std::string>& argv, const std::string& cwd,
+                         int timeout_ms, long long max_bytes, const std::string& idem,
+                         long long& out_id, std::string& out_json, std::string& err);
+
+// 中继下发列表：DB 有序列表 → "host:port,..."（保存后与启动时都要用）
+bool relayListSpecIn(const AdminDeps& d, std::string& servers);
+// 建中继列表同步任务（批量/分批下发，复用 distribution_tasks 的 kind='relay'）
+void createRelaySyncTaskIn(const AdminDeps& d, const HttpContextPtr& ctx,
+                           const nlohmann::json& req);
+
 // ---- 事件流 ----
 void emitEventTo(const AdminDeps& d, const std::string& type, const std::string& data_json);
 
@@ -132,6 +164,14 @@ void onRoute(const AdminDeps& d, const char* need, const char* method, const cha
              AdminHandler h);
 void onRoleRoute(const AdminDeps& d, const char* need, const char* method, const char* path,
                  AdminRoleHandler h);
+// 需要「当前操作者」的写接口（分发、审批这类要记 actor 的）
+using AdminActorHandler = void (*)(const AdminDeps&, const HttpContextPtr&, const AdminActor&);
+void onActorRoute(const AdminDeps& d, const char* need, const char* method, const char* path,
+                  AdminActorHandler h);
+// 同一 handler 按动作名复用（pause/resume/cancel/retry）
+using AdminActionHandler = void (*)(const AdminDeps&, const HttpContextPtr&, const std::string&);
+void onActionRoute(const AdminDeps& d, const char* need, const char* method, const char* path,
+                   const char* action, AdminActionHandler h);
 void onRouteAsync(const AdminDeps& d, const char* need, const char* method, const char* path,
                   AdminHandlerR h);
 void onRoleRouteAsync(const AdminDeps& d, const char* need, const char* method, const char* path,

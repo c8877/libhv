@@ -83,36 +83,7 @@ void AdminServer::handleShutdown(const HttpContextPtr& ctx, const std::string& r
 
 // ---- 路由注册（与上面的 handler 同一模块）----
 void AdminServer::registerOpsRoutes() {
-    // 操作作业：plan 冻结 → apply 执行 → verify 复核
-    service_.Handle("POST", "/api/v1/operations/plan", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "device.exec", role);
-        if (rc) return rc;
-        handleOpsPlan(ctx, role);
-        return 200;
-    });
-    service_.Handle("POST", "/api/v1/operations/:id/apply", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "device.exec", role);
-        if (rc) return rc;
-        handleOpsApply(ctx, role);
-        return HTTP_STATUS_NEXT;
-    });
-    service_.Handle("POST", "/api/v1/operations/:id/verify", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "device.exec", role);
-        if (rc) return rc;
-        handleOpsVerify(ctx, role);
-        return HTTP_STATUS_NEXT;
-    });
-    service_.Handle("POST", "/api/v1/operations/:id/approve", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "op.approve", role);
-        if (rc) return rc;
-        handleOpsApprove(ctx, role);
-        return 200;
-    });
-    on("device.view", "GET", "/api/v1/operations", &AdminServer::handleOpsList);
+    // 操作作业的端点在 api_operations.cpp（registerOperationRoutes），这里只剩设备级动作
     // manager：审计/证书列表
     on("audit.read", "GET", "/api/v1/audit", &AdminServer::handleAudit);
     service_.Handle("POST", "/api/v1/shutdown", [this](const HttpContextPtr& ctx) {

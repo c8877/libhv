@@ -995,11 +995,11 @@ int AdminServer::proxyAgentProc(const HttpContextPtr& ctx, const std::string& de
 
 // 同步执行并等待结果：exec 接口与 operations.apply/verify 共用。
 // 必须在工作线程调用（最多阻塞 timeout_ms + 3s）。
-bool AdminServer::execOnDevice(const std::string& devid, const std::string& payload, int timeout_ms,
-                               json& out, std::string& err) {
+bool execOnDeviceIn(const AdminDeps& d, const std::string& devid, const std::string& payload,
+                    int timeout_ms, json& out, std::string& err) {
     uint32_t rid = 0;
-    bool sent = callRelay([this, &devid, &payload, &rid, &err]() {
-                    return relay_->startExec(devid.c_str(), payload, rid, err) ? std::string("1")
+    bool sent = callRelayVia(d, [d, &devid, &payload, &rid, &err]() {
+                    return d.relay->startExec(devid.c_str(), payload, rid, err) ? std::string("1")
                                                                               : std::string("0");
                 }) == "1";
     if (!sent) {
@@ -1011,8 +1011,8 @@ bool AdminServer::execOnDevice(const std::string& devid, const std::string& payl
     int waits = (timeout_ms + 3000) / 50;
     for (int i = 0; i < waits; ++i) {
         usleep(50000);
-        got = callRelay([this, rid, &meta, &raw]() {
-            return relay_->takeExecResult(rid, meta, raw) ? std::string("1") : std::string("0");
+        got = callRelayVia(d, [d, rid, &meta, &raw]() {
+            return d.relay->takeExecResult(rid, meta, raw) ? std::string("1") : std::string("0");
         }) == "1";
         if (got) break;
     }
@@ -1051,6 +1051,11 @@ bool AdminServer::execOnDevice(const std::string& devid, const std::string& payl
     out["stdout"] = json::parse(json(outbuf).dump(-1, ' ', false, json::error_handler_t::replace));
     out["stderr"] = json::parse(json(errbuf).dump(-1, ' ', false, json::error_handler_t::replace));
     return true;
+}
+
+bool AdminServer::execOnDevice(const std::string& devid, const std::string& payload, int timeout_ms,
+                              json& out, std::string& err) {
+    return execOnDeviceIn(deps(), devid, payload, timeout_ms, out, err);
 }
 
 // 受控命令执行。请求体 {"argv":["df","-h"],"cwd":"/tmp","timeout_ms":5000,"max_bytes":65536}，

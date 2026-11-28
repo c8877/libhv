@@ -418,6 +418,8 @@ void AdminServer::handleDeviceList(const HttpContextPtr& ctx) {
 
 // ---- 路由注册（与上面的 handler 同一模块）----
 void AdminServer::registerAccountRoutes() {
+    // 当前登录账号（/me 的 handler 在本文件，所以在这里登记；设置模块只登记 settings 与 profile）
+    on("auth", "GET", "/api/v1/me", &AdminServer::handleMe);
     // 账号/会话（公开接口由 handler 自己校验）
     service_.Handle("GET", "/api/v1/setup/status", [this](const HttpContextPtr& ctx) {
         handleSetupStatus(ctx); return (int)ctx->response->status_code;

@@ -101,15 +101,17 @@ std::string planHash(const json& plan) {
 
 } // namespace
 
+int opsArgvRiskIn(const std::vector<std::string>& argv) { return argvRisk(argv); }
+
 int AdminServer::opsArgvRisk(const std::vector<std::string>& argv) {
-    return argvRisk(argv);
+    return opsArgvRiskIn(argv);
 }
 
-bool AdminServer::opsCreateExecPlan(const std::string& actor, const std::string& actor_type,
-                                   const std::string& devid, const std::vector<std::string>& argv,
-                                   const std::string& cwd, int timeout_ms, long long max_bytes,
-                                   const std::string& idem, long long& out_id, std::string& out_json,
-                                   std::string& err) {
+bool opsCreateExecPlanIn(const AdminDeps& d, const std::string& actor,
+                         const std::string& actor_type, const std::string& devid,
+                         const std::vector<std::string>& argv, const std::string& cwd,
+                         int timeout_ms, long long max_bytes, const std::string& idem,
+                         long long& out_id, std::string& out_json, std::string& err) {
     out_id = 0;
     if (devid.empty()) {
         err = "缺少 devid";
@@ -133,24 +135,33 @@ bool AdminServer::opsCreateExecPlan(const std::string& actor, const std::string&
     if (!cwd.empty()) plan["cwd"] = cwd;
 
     int risk = argvRisk(argv);
-    int threshold = settingInt("ops.require_approval_risk", 2);
+    int threshold = d.settings->intOf("ops.require_approval_risk", 2);
     if (threshold < 1) threshold = 1;   // 0 也当 1：只读命令不需要审批
     bool need_approval = risk >= threshold;
 
     std::string who = actor.empty() ? std::string("anonymous") : actor;
     std::string type = actor_type.empty() ? (who.rfind("ai:", 0) == 0 ? "ai" : "user") : actor_type;
-    if (!db_.opsCreate(who, type, "exec", "device", devid, plan.dump(), planHash(plan), risk,
+    if (!d.db->opsCreate(who, type, "exec", "device", devid, plan.dump(), planHash(plan), risk,
                        need_approval, idem, out_id, err)) {
         return false;
     }
-    if (!db_.opsGet(out_id, out_json)) {
+    if (!d.db->opsGet(out_id, out_json)) {
         err = "db error";
         return false;
     }
     return true;
 }
 
-void AdminServer::handleOpsPlan(const HttpContextPtr& ctx, const std::string& role) {
+bool AdminServer::opsCreateExecPlan(const std::string& actor, const std::string& actor_type,
+                                   const std::string& devid, const std::vector<std::string>& argv,
+                                   const std::string& cwd, int timeout_ms, long long max_bytes,
+                                   const std::string& idem, long long& out_id, std::string& out_json,
+                                   std::string& err) {
+    return opsCreateExecPlanIn(deps(), actor, actor_type, devid, argv, cwd, timeout_ms, max_bytes,
+                               idem, out_id, out_json, err);
+}
+
+static void handleOpsPlan(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     (void)role;
     json req = json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object()) {
@@ -163,7 +174,7 @@ void AdminServer::handleOpsPlan(const HttpContextPtr& ctx, const std::string& ro
         return;
     }
     std::string devid = req.value("devid", std::string());
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
         return;
     }
@@ -185,7 +196,7 @@ void AdminServer::handleOpsPlan(const HttpContextPtr& ctx, const std::string& ro
 
     long long id = 0;
     std::string out, err;
-    if (!opsCreateExecPlan(actorLabel(), std::string(), devid, argv, cwd,
+    if (!opsCreateExecPlanIn(d, currentActorLabel(), std::string(), devid, argv, cwd,
                            req.value("timeout_ms", 30000), req.value("max_bytes", (long long)65536),
                            idem, id, out, err)) {
         apiBad(ctx, err.empty() ? "db error" : err);
@@ -194,26 +205,27 @@ void AdminServer::handleOpsPlan(const HttpContextPtr& ctx, const std::string& ro
     ctx->send(out);
 }
 
-void AdminServer::handleOpsApply(const HttpContextPtr& ctx, const std::string& role) {
+
+static int handleOpsApply(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     (void)role;
     long long id = atoll(ctx->param("id").c_str());
     std::string cur;
-    if (id <= 0 || !db_.opsGet(id, cur)) {
+    if (id <= 0 || !d.db->opsGet(id, cur)) {
         apiNotFound(ctx, "操作不存在");
-        return;
+        return (int)ctx->response->status_code;
     }
     json op = json::parse(cur, nullptr, false);
     if (op.is_discarded()) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
-        return;
+        return (int)ctx->response->status_code;
     }
     std::string devid = op.value("target_id", std::string());
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
-        return;
+        return (int)ctx->response->status_code;
     }
     std::string status = op.value("status", std::string());
-    std::string who = actorLabel();
+    std::string who = currentActorLabel();
     if (who.empty()) who = "anonymous";
 
     // 幂等：同 actor + key 已经执行过，直接返回那次的结果
@@ -221,66 +233,66 @@ void AdminServer::handleOpsApply(const HttpContextPtr& ctx, const std::string& r
     if (idem.size() > 128) idem = idem.substr(0, 128);
     if (!idem.empty()) {
         std::string prev;
-        if (db_.opsFindByIdem(who, idem, prev)) {
+        if (d.db->opsFindByIdem(who, idem, prev)) {
             json p = json::parse(prev, nullptr, false);
             if (!p.is_discarded() && p.value("id", (long long)0) != id &&
                 p.value("status", std::string()) != "planned") {
                 ctx->send(prev);
-                return;
+                return (int)ctx->response->status_code;
             }
         }
     }
 
     if (status == "applied" || status == "verified") {
         ctx->send(cur);   // 已经执行过：重放不会重复执行
-        return;
+        return (int)ctx->response->status_code;
     }
     if (status == "pending_approval") {
         apiError(ctx, HTTP_STATUS_CONFLICT,
                  "作业待审批（risk=" + std::to_string(op.value("risk", 0)) + "），先由其他账号批准");
-        return;
+        return (int)ctx->response->status_code;
     }
     if (status == "rejected") {
         apiError(ctx, HTTP_STATUS_CONFLICT, "作业已被拒绝，需要重新 plan");
-        return;
+        return (int)ctx->response->status_code;
     }
     if (status != "planned" && status != "approved") {
         apiError(ctx, HTTP_STATUS_CONFLICT, "操作状态不允许执行: " + status);
-        return;
+        return (int)ctx->response->status_code;
     }
 
     json body = json::parse(ctx->body(), nullptr, false);
     std::string want_hash = body.is_object() ? body.value("plan_hash", std::string()) : std::string();
     if (want_hash.empty() || want_hash != op.value("plan_hash", std::string())) {
         apiError(ctx, HTTP_STATUS_CONFLICT, "plan_hash 不匹配，请重新 plan");
-        return;
+        return (int)ctx->response->status_code;
     }
 
     // 变更窗口：配置了 ops.window 就只在时段内允许执行写操作
-    std::string win = settingStr("ops.window", std::string());
+    std::string win = d.settings->strOf("ops.window", std::string());
     if (!win.empty() && !inExecWindow(win, localMinutes())) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "当前不在允许执行的时段（" + win + "），现在 " + localHHMM());
-        return;
+        return (int)ctx->response->status_code;
     }
 
     // 配额：只统计真正执行过的（running/applied/verified/failed），plan 不占额度
     long long now_ms = AdminDb::nowMs();
-    int per_min = settingInt("ops.max_per_minute", 0);
+    int per_min = d.settings->intOf("ops.max_per_minute", 0);
     if (per_min > 0) {
-        long long n = db_.opsCountRecent(who, std::string(), now_ms - 60 * 1000);
+        long long n = d.db->opsCountRecent(who, std::string(), now_ms - 60 * 1000);
         if (n >= per_min) {
             apiError(ctx, HTTP_STATUS_TOO_MANY_REQUESTS,
                      "每分钟最多执行 " + std::to_string(per_min) + " 个作业，稍后再试");
-            return;
+            return (int)ctx->response->status_code;
         }
     }
-    int per_hour_dev = settingInt("ops.max_per_hour_device", 0);
+    int per_hour_dev = d.settings->intOf("ops.max_per_hour_device", 0);
     if (per_hour_dev > 0) {
-        long long n = db_.opsCountRecent(std::string(), devid, now_ms - 3600LL * 1000);
+        long long n = d.db->opsCountRecent(std::string(), devid, now_ms - 3600LL * 1000);
         if (n >= per_hour_dev) {
             apiError(ctx, HTTP_STATUS_TOO_MANY_REQUESTS,
                      "该设备每小时最多执行 " + std::to_string(per_hour_dev) + " 个作业");
-            return;
+            return (int)ctx->response->status_code;
         }
     }
 
@@ -296,38 +308,38 @@ void AdminServer::handleOpsApply(const HttpContextPtr& ctx, const std::string& r
     if (plan.contains("cwd")) payload["cwd"] = plan["cwd"];
 
     // 设备在线与能力检查：失败就不能把作业留在 running
-    bool online = callRelay([this, &devid]() {
-                      return relay_->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
+    bool online = callRelayVia(d, [d, &devid]() {
+                      return d.relay->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
                   }) == "1";
     if (!online) {
-        db_.opsSetStatus(id, "failed", "", "device offline");
+        d.db->opsSetStatus(id, "failed", "", "device offline");
         apiError(ctx, HTTP_STATUS_NOT_FOUND, "device offline");
-        return;
+        return (int)ctx->response->status_code;
     }
     int cap = -1;
-    callRelay([this, &devid, &cap]() {
-        cap = relay_->agentExecCap(devid.c_str());
+    callRelayVia(d, [d, &devid, &cap]() {
+        cap = d.relay->agentExecCap(devid.c_str());
         return std::string("1");
     });
     if (cap != 1) {
-        db_.opsSetStatus(id, "failed", "", "agent 未启用命令执行");
+        d.db->opsSetStatus(id, "failed", "", "agent 未启用命令执行");
         apiError(ctx, HTTP_STATUS_NOT_IMPLEMENTED, "agent 未启用命令执行（需要 --allow-exec）");
-        return;
+        return (int)ctx->response->status_code;
     }
 
-    if (!db_.opsSetStatus(id, "running", "", "")) {
+    if (!d.db->opsSetStatus(id, "running", "", "")) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
-        return;
+        return (int)ctx->response->status_code;
     }
 
-    std::thread([this, ctx, id, devid, payload, timeout_ms, argv, who]() {
+    std::thread([d, ctx, id, devid, payload, timeout_ms, argv, who]() {
         json resp;
         std::string err;
-        bool ok = execOnDevice(devid, payload.dump(), timeout_ms, resp, err);
+        bool ok = execOnDeviceIn(d, devid, payload.dump(), timeout_ms, resp, err);
         std::string result = ok ? resp.dump() : std::string();
         if (!ok) resp["error"] = err;
         std::string status = ok && resp.value("ok", false) ? "applied" : "failed";
-        db_.opsSetStatus(id, status, result, ok ? std::string() : err);
+        d.db->opsSetStatus(id, status, result, ok ? std::string() : err);
 
         std::string cmdline;
         for (size_t k = 0; k < argv.size(); ++k) {
@@ -344,37 +356,39 @@ void AdminServer::handleOpsApply(const HttpContextPtr& ctx, const std::string& r
         ae.detail = "op=" + std::to_string(id) + " `" + cmdline + "` exit=" +
                     std::to_string(resp.value("exit_code", -1));
         ae.op_id = std::to_string(id);
-        audit_.writeEntry(ae);
+        d.audit->writeEntry(ae);
 
         std::string out;
-        if (!db_.opsGet(id, out)) out = resp.dump();
+        if (!d.db->opsGet(id, out)) out = resp.dump();
         ctx->send(out);
     }).detach();
-    return;   // 响应在线程里发送
+    return HTTP_STATUS_NEXT;   // 响应在后台线程里发送
+    return HTTP_STATUS_NEXT;   // 响应在后台线程里发送
 }
 
-void AdminServer::handleOpsVerify(const HttpContextPtr& ctx, const std::string& role) {
+
+static int handleOpsVerify(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     (void)role;
     long long id = atoll(ctx->param("id").c_str());
     std::string cur;
-    if (id <= 0 || !db_.opsGet(id, cur)) {
+    if (id <= 0 || !d.db->opsGet(id, cur)) {
         apiNotFound(ctx, "操作不存在");
-        return;
+        return (int)ctx->response->status_code;
     }
     json op = json::parse(cur, nullptr, false);
     if (op.is_discarded()) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
-        return;
+        return (int)ctx->response->status_code;
     }
     std::string devid = op.value("target_id", std::string());
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
-        return;
+        return (int)ctx->response->status_code;
     }
     std::string status = op.value("status", std::string());
     if (status != "applied" && status != "failed") {
         apiError(ctx, HTTP_STATUS_CONFLICT, "只有已执行的操作可以复核");
-        return;
+        return (int)ctx->response->status_code;
     }
 
     json body = json::parse(ctx->body(), nullptr, false);
@@ -386,14 +400,14 @@ void AdminServer::handleOpsVerify(const HttpContextPtr& ctx, const std::string& 
         }
         if (argv.empty()) {
             apiBad(ctx, "argv 不能为空");
-            return;
+            return (int)ctx->response->status_code;
         }
         probe["argv"] = argv;
         probe["timeout_ms"] = body.value("timeout_ms", 30000);
         probe["max_bytes"] = body.value("max_bytes", (long long)65536);
     }
 
-    std::string who = actorLabel();
+    std::string who = currentActorLabel();
     if (who.empty()) who = "anonymous";
     if (probe.is_null()) {
         // 没有探针：以 apply 的结果为准
@@ -403,24 +417,24 @@ void AdminServer::handleOpsVerify(const HttpContextPtr& ctx, const std::string& 
         out["id"] = id;
         out["verified"] = ok;
         out["detail"] = ok ? "apply 已成功" : "apply 失败";
-        db_.opsSetStatus(id, ok ? "verified" : "failed", r.is_object() ? r.dump() : std::string(),
+        d.db->opsSetStatus(id, ok ? "verified" : "failed", r.is_object() ? r.dump() : std::string(),
                          ok ? std::string() : std::string("apply failed"));
         ctx->send(out.dump());
-        return;
+        return (int)ctx->response->status_code;
     }
 
-    std::thread([this, ctx, id, devid, probe, who]() {
+    std::thread([d, ctx, id, devid, probe, who]() {
         json resp;
         std::string err;
         int timeout_ms = probe.value("timeout_ms", 30000);
-        bool ok = execOnDevice(devid, probe.dump(), timeout_ms, resp, err);
+        bool ok = execOnDeviceIn(d, devid, probe.dump(), timeout_ms, resp, err);
         bool passed = ok && resp.value("ok", false) && resp.value("exit_code", -1) == 0;
         json out;
         out["id"] = id;
         out["verified"] = passed;
         out["probe"] = resp;
         if (!err.empty()) out["error"] = err;
-        db_.opsSetStatus(id, passed ? "verified" : "failed", resp.is_object() ? resp.dump() : std::string(),
+        d.db->opsSetStatus(id, passed ? "verified" : "failed", resp.is_object() ? resp.dump() : std::string(),
                          err);
         AuditEntry ae;
         ae.actor = who;
@@ -430,12 +444,14 @@ void AdminServer::handleOpsVerify(const HttpContextPtr& ctx, const std::string& 
         ae.result = passed ? "ok" : "error";
         ae.detail = "op=" + std::to_string(id);
         ae.op_id = std::to_string(id);
-        audit_.writeEntry(ae);
+        d.audit->writeEntry(ae);
         ctx->send(out.dump());
     }).detach();
+    return HTTP_STATUS_NEXT;   // 响应在后台线程里发送
 }
 
-void AdminServer::handleOpsList(const HttpContextPtr& ctx) {
+
+static void handleOpsList(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid, status;
     int limit = 50;
     for (const auto& kv : ctx->request->query_params) {
@@ -444,16 +460,16 @@ void AdminServer::handleOpsList(const HttpContextPtr& ctx) {
         else if (kv.first == "limit") limit = atoi(kv.second.c_str());
     }
     // 接入令牌与受限账号只看自己范围内的设备
-    if (!devid.empty() && !ownsDevid(devid)) {
+    if (!devid.empty() && !ownsDevidIn(d, devid)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
         return;
     }
     std::string out;
-    if (!db_.opsList(devid, status, limit, out)) {
+    if (!d.db->opsList(devid, status, limit, out)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
-    if (!scopeRestricted()) {
+    if (!devScopeRestricted()) {
         ctx->send(out);
         return;
     }
@@ -463,7 +479,7 @@ void AdminServer::handleOpsList(const HttpContextPtr& ctx) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
-    std::vector<std::string> mine = myDevids();
+    std::vector<std::string> mine = myDevidsOf(d);
     json keep = json::array();
     for (auto& o : doc.value("items", json::array())) {
         std::string d = o.value("target_id", std::string());
@@ -474,13 +490,14 @@ void AdminServer::handleOpsList(const HttpContextPtr& ctx) {
     ctx->send(resp.dump());
 }
 
+
 // 审批：只有 pending_approval 能批，且不能自己批自己。
 // 审批人除此之外还必须能管到目标设备——否则拿一个只读账号就能给任意设备放行。
-void AdminServer::handleOpsApprove(const HttpContextPtr& ctx, const std::string& role) {
+static void handleOpsApprove(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     (void)role;
     long long id = atoll(ctx->param("id").c_str());
     std::string cur;
-    if (id <= 0 || !db_.opsGet(id, cur)) {
+    if (id <= 0 || !d.db->opsGet(id, cur)) {
         apiNotFound(ctx, "操作不存在");
         return;
     }
@@ -490,7 +507,7 @@ void AdminServer::handleOpsApprove(const HttpContextPtr& ctx, const std::string&
         return;
     }
     std::string devid = op.value("target_id", std::string());
-    if (!ownsDevid(devid)) {
+    if (!ownsDevidIn(d, devid)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
         return;
     }
@@ -498,7 +515,7 @@ void AdminServer::handleOpsApprove(const HttpContextPtr& ctx, const std::string&
         apiError(ctx, HTTP_STATUS_CONFLICT, "只有待审批的作业可以批准或拒绝");
         return;
     }
-    std::string who = actorLabel();
+    std::string who = currentActorLabel();
     if (who.empty()) who = "anonymous";
     std::string proposer = op.value("actor", std::string());
     if (who == proposer) {
@@ -517,7 +534,7 @@ void AdminServer::handleOpsApprove(const HttpContextPtr& ctx, const std::string&
     }
 
     std::string err;
-    if (!db_.opsSetApproval(id, decision == "approve" ? "approved" : "rejected", who, note, err)) {
+    if (!d.db->opsSetApproval(id, decision == "approve" ? "approved" : "rejected", who, note, err)) {
         apiError(ctx, HTTP_STATUS_CONFLICT, err.empty() ? "db error" : err);
         return;
     }
@@ -531,12 +548,24 @@ void AdminServer::handleOpsApprove(const HttpContextPtr& ctx, const std::string&
     ae.detail = "op=" + std::to_string(id) + " proposer=" + proposer +
                 (note.empty() ? std::string() : " note=" + note);
     ae.op_id = std::to_string(id);
-    audit_.writeEntry(ae);
+    d.audit->writeEntry(ae);
 
     std::string out;
-    if (!db_.opsGet(id, out)) {
+    if (!d.db->opsGet(id, out)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     ctx->send(out);
+}
+
+
+// ---- 路由注册（与上面的 handler 同一模块）----
+void AdminServer::registerOperationRoutes() {
+    AdminDeps d = deps();
+    // plan 冻结 → apply 执行 → verify 复核；apply/verify 异步回包，所以返回 NEXT
+    onRoleRoute(d, "device.exec", "POST", "/api/v1/operations/plan", handleOpsPlan);
+    onRoleRouteAsync(d, "device.exec", "POST", "/api/v1/operations/:id/apply", handleOpsApply);
+    onRoleRouteAsync(d, "device.exec", "POST", "/api/v1/operations/:id/verify", handleOpsVerify);
+    onRoleRoute(d, "op.approve", "POST", "/api/v1/operations/:id/approve", handleOpsApprove);
+    onRoute(d, "device.view", "GET", "/api/v1/operations", handleOpsList);
 }
