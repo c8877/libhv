@@ -3,6 +3,11 @@
     <div class="panel-head">
       <h2>设备（C 侧）</h2>
       <span class="muted">共 {{ list.length }} 台 · {{ onlineCount }} 在线 · 5s 自动刷新</span>
+      <el-radio-group v-model="statusFilter" size="small" class="filters">
+        <el-radio-button value="all">全部 {{ list.length }}</el-radio-button>
+        <el-radio-button value="online">在线 {{ onlineCount }}</el-radio-button>
+        <el-radio-button value="offline">离线 {{ list.length - onlineCount }}</el-radio-button>
+      </el-radio-group>
       <span class="spacer" />
       <el-input v-model="q" placeholder="搜索命名 / 设备 ID / IP" clearable class="search">
         <template #prefix><el-icon><Search /></el-icon></template>
@@ -46,7 +51,8 @@
         </el-table-column>
         <el-table-column label="在线状态" width="100" prop="online" sortable="custom">
           <template #default="{ row }">
-            <el-tag :type="row.online ? 'success' : 'info'" size="small" effect="plain">
+            <el-tag :type="row.online ? 'success' : 'info'" size="small" effect="plain"
+                    :title="row.online ? '' : (row.last_seen_ms ? '最后活跃 ' + ago(row.last_seen_ms) + ' 前' : '从未上线')">
               {{ row.online ? '在线' : '离线' }}
             </el-tag>
           </template>
@@ -144,6 +150,7 @@ import { useRouter } from 'vue-router'
 import RowActions from '@/components/RowActions.vue'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
+import { ago } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 
 const router = useRouter()
@@ -185,10 +192,13 @@ function actionsOf(row) {
   return out
 }
 
+const statusFilter = ref('all')
 const filtered = computed(() => {
   const k = q.value.trim().toLowerCase()
-  if (!k) return list.value
-  return list.value.filter((a) =>
+  const byStatus = list.value.filter((a) => statusFilter.value === 'all' ||
+    (statusFilter.value === 'online' ? a.online : !a.online))
+  if (!k) return byStatus
+  return byStatus.filter((a) =>
     displayName(a).toLowerCase().includes(k) ||
     String(a.devid).toLowerCase().includes(k) ||
     macOf(a.devid).includes(k) ||
@@ -243,7 +253,7 @@ const pageRows = computed(() => {
   if (page.value > max) page.value = max
   return sorted.value.slice((page.value - 1) * per, page.value * per)
 })
-watch(q, () => { page.value = 1 })
+watch([q, statusFilter], () => { page.value = 1 })
 
 async function refresh(silent) {
   if (!silent) loading.value = true
@@ -461,6 +471,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .foot { display: flex; justify-content: flex-end; margin-top: 12px; }
 .search { width: 260px; }
+.filters { flex: 0 0 auto; }
 .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; }
 :deep(.row-click) { cursor: pointer; }
 .nm-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -538,6 +549,7 @@ onBeforeUnmount(() => {
 @media (max-width: 599px) {
   .search { width: 100%; }
   .panel-head { flex-wrap: wrap; }
+  .filters { order: 3; width: 100%; }
   .web-label { max-width: 110px; }
 }
 </style>

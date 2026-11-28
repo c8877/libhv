@@ -52,6 +52,23 @@ const h = require('../lib/harness')
   const back = (await p.locator(`.el-table__body tr:has-text("${devid}") .nm`).first().innerText()).trim()
   h.check('清空命名恢复设备 ID', back === devid, back)
 
+  // 状态筛选：全部 / 在线 / 离线
+  await p.locator('.filters .el-radio-button', { hasText: '在线' }).click()
+  await p.waitForTimeout(400)
+  h.check('在线筛选仍有设备', (await p.locator('.el-table__body tbody tr').count()) >= 1)
+  const onlineTags = await p.locator('.el-table__body .el-tag', { hasText: '在线' }).count()
+  h.check('在线筛选只显示在线', onlineTags >= 1)
+  await p.locator('.filters .el-radio-button', { hasText: '离线' }).click()
+  await p.waitForTimeout(400)
+  const offRows = await p.locator('.el-table__body tbody tr').count()
+  if (offRows) {
+    h.check('离线筛选只显示离线', (await p.locator('.el-table__body .el-tag', { hasText: '离线' }).count()) === offRows)
+  } else {
+    h.check('无离线设备时显示空态', await p.locator('.el-table__empty-block').isVisible())
+  }
+  await p.locator('.filters .el-radio-button', { hasText: '全部' }).click()
+  await p.waitForTimeout(300)
+
   // 搜索能用命名 / 设备 ID / IP
   await p.fill('.search input', devid)
   await p.waitForTimeout(400)
