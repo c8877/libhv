@@ -4,14 +4,16 @@
 
 using nlohmann::json;
 
-void AdminServer::refreshGroupAcl() {
-    if (!db_.ok()) return;
+void refreshGroupAclIn(const AdminDeps& d) {
+    AdminDb* db = d.db;
+    if (db == nullptr) return;
+    if (!db->ok()) return;
     std::vector<DbGroupAclRule> rules;
     std::set<std::string> users;
     std::set<long long> scoped_tokens;
-    if (!db_.permClientRules(rules, users, scoped_tokens)) return;
+    if (!db->permClientRules(rules, users, scoped_tokens)) return;
     std::map<std::string, long long> device_tenants;
-    db_.deviceTenants(device_tenants);
+    db->deviceTenants(device_tenants);
     std::vector<GroupAclRule> out;
     for (auto& r : rules) {
         GroupAclRule g;
@@ -28,18 +30,22 @@ void AdminServer::refreshGroupAcl() {
         out.push_back(g);
         users.insert(r.user);
     }
-    callRelay([this, out, users, scoped_tokens, device_tenants]() {
-        relay_->setGroupAcl(out, users, scoped_tokens, device_tenants);
+    callRelayVia(d, [d, out, users, scoped_tokens, device_tenants]() {
+        d.relay->setGroupAcl(out, users, scoped_tokens, device_tenants);
         return std::string();
     });
 }
 
-void AdminServer::refreshTokenCache() {
-    if (!db_.ok()) return;
+void refreshTokenCacheIn(const AdminDeps& d) {
+    if (d.db == nullptr || !d.db->ok()) return;
     std::string policies;
-    if (!db_.clientAuthPolicies(policies)) return;
-    callRelay([this, policies]() {
-        relay_->setAuthPolicies(policies);
+    if (!d.db->clientAuthPolicies(policies)) return;
+    callRelayVia(d, [d, policies]() {
+        d.relay->setAuthPolicies(policies);
         return std::string();
     });
 }
+
+// ---- 成员版本（其余模块还在用）----
+void AdminServer::refreshGroupAcl() { refreshGroupAclIn(deps()); }
+void AdminServer::refreshTokenCache() { refreshTokenCacheIn(deps()); }

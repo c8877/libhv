@@ -9,7 +9,7 @@ using nlohmann::json;
 
 extern thread_local AdminActor tl_actor;
 
-void AdminServer::handleUsage(const HttpContextPtr& ctx) {
+static void handleUsage(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string from, to, subject_type, subject_id, metric, granularity, tenant_arg;
     for (const auto& kv : ctx->request->query_params) {
         if (kv.first == "from") from = kv.second;
@@ -40,7 +40,7 @@ void AdminServer::handleUsage(const HttpContextPtr& ctx) {
         tenant_id = atoll(tenant_arg.c_str());
     }
     std::string out, err;
-    if (!db_.usageQuery(from, to, subject_type, subject_id, metric, tenant_id,
+    if (!d.db->usageQuery(from, to, subject_type, subject_id, metric, tenant_id,
                         granularity == "total", out, err)) {
         ctx->response->status_code = err == "bad date" ? HTTP_STATUS_BAD_REQUEST : HTTP_STATUS_INTERNAL_SERVER_ERROR;
         ctx->send("{\"error\":\"" + err + "\"}");
@@ -50,7 +50,9 @@ void AdminServer::handleUsage(const HttpContextPtr& ctx) {
 }
 
 
+
 // ---- 路由注册（与上面的 handler 同一模块）----
 void AdminServer::registerUsageRoutes() {
-    on("usage.read", "GET", "/api/v1/usage", &AdminServer::handleUsage);
+    AdminDeps d = deps();
+    onRoute(d, "usage.read", "GET", "/api/v1/usage", handleUsage);
 }

@@ -22,53 +22,7 @@ using nlohmann::json;
 
 // 在 relay 线程执行 fn 并同步等结果。relay 状态只在 relay 线程被访问。
 std::string AdminServer::callRelay(std::function<std::string()> fn) {
-    // fn 可能按引用捕获调用方栈上的变量（含输出参数）。等待超时后调用方会返回，
-    // 此时若 relay 线程再执行 fn 就是悬空引用；用 abandoned 标记让回调跳过它。
-    // 回调与超时路径用同一把锁互斥：fn 已经开始执行时，超时方必须等它结束才能返回。
-    struct Task {
-        std::function<std::string()> fn;
-        std::promise<std::string>    promise;
-        std::mutex                   mu;
-        bool                         abandoned = false;
-        bool                         done = false;
-    };
-    auto task = std::make_shared<Task>();
-    task->fn = std::move(fn);
-    std::future<std::string> fut = task->promise.get_future();
-
-    // task 由 shared_ptr 持有：即使等待方超时返回，投递出去的回调也能安全执行
-    if (!relay_->postToLoop([task]() {
-            Task* t = task.get();
-            std::string result;
-            {
-                std::lock_guard<std::mutex> lk(t->mu);
-                if (t->abandoned) {
-                    result = "{\"error\":\"relay timeout\"}";
-                } else {
-                    try {
-                        result = t->fn();
-                    } catch (...) {
-                        result = "{\"error\":\"internal\"}";
-                    }
-                    t->done = true;
-                }
-            }
-            t->promise.set_value(result);
-        })) {
-        return "{\"error\":\"relay not running\"}";
-    }
-
-    if (fut.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
-        std::unique_lock<std::mutex> lk(task->mu);
-        if (!task->done) {
-            task->abandoned = true;
-            return "{\"error\":\"relay timeout\"}";
-        }
-        // 刚好在超时与取锁之间完成，返回真实结果
-        lk.unlock();
-        return fut.get();
-    }
-    return fut.get();
+    return callRelayVia(deps(), std::move(fn));
 }
 
 // ---------------------------------------------------------------- 鉴权与角色
@@ -77,117 +31,11 @@ thread_local AdminActor tl_actor;
 
 
 std::string AdminServer::roleOf(const HttpContextPtr& ctx) {
-    tl_actor = AdminActor{};
-    if (ctx->request) tl_actor.ip = ctx->request->client_addr.ip;
-    // AI 调用方用 X-Actor: ai:<模型/会话> 自报身份，只进审计标签，不参与授权。
-    // 限制前缀与长度，避免被伪造成普通账号名。
-    {
-        std::string xa = ctx->header("X-Actor");
-        if (xa.rfind("ai:", 0) == 0 && xa.size() <= 80) tl_actor.ai_actor = xa;
-    }
-
-    // 1) 会话 Cookie
-    std::string sid = adminCookieValue(ctx, "rt_sid");
-    if (!sid.empty() && db_.ok()) {
-        DbUser u;
-        bool got = db_.getSession(AdminDb::sha256Hex(sid), u, AdminDb::nowMs());
-        if (got) {
-            tl_actor.id = u.id;
-            tl_actor.username = u.username;
-            tl_actor.role = u.role;
-            loadActorPerms();
-            return u.role;
-        }
-    }
-
-    // 2) 管理台 API Token（atk-）：不受数据库初始化状态影响
-    bool initialized = db_.ok() && db_.initialized();
-    std::string auth = ctx->header("Authorization");
-    const std::string prefix = "Bearer ";
-    if (auth.compare(0, prefix.size(), prefix) != 0) return "";
-    std::string tok = auth.substr(prefix.size());
-
-    if (rtutil::isAdminToken(tok) && db_.ok()) {
-        DbUser u;
-        long long token_id = 0;
-        std::string err;
-        std::string ip = ctx->request ? ctx->request->client_addr.ip : "";
-        if (db_.adminTokenAuth(AdminDb::sha256Hex(tok), AdminDb::nowMs(), ip, u, token_id, err)) {
-            tl_actor.id = u.id;
-            tl_actor.username = u.username;
-            tl_actor.role = u.role;
-            tl_actor.token_id = token_id;
-            loadActorPerms();
-            return u.role;
-        }
-        return "";
-    }
-
-    // 2b) 接入账号 Token（rtk_）：继承所在权限组的资源
-    if (rtutil::isClientToken(tok) && db_.ok()) {
-        long long account_id = 0, token_id = 0;
-        std::string uname, err;
-        std::string ip = ctx->request ? ctx->request->client_addr.ip : "";
-        if (db_.clientTokenAuth(AdminDb::sha256Hex(tok), AdminDb::nowMs(), ip, account_id, uname, token_id,
-                                err)) {
-            tl_actor.username = uname;
-            tl_actor.role = "client";
-            tl_actor.token_id = token_id;
-            tl_actor.is_client = true;
-            tl_actor.client_id = account_id;
-            long long t = 0;
-            if (db_.tenantOfClient(account_id, t)) tl_actor.tenant_id = t;
-            loadActorPerms();
-            return "client";
-        }
-        return "";
-    }
-
-    // 3) 首次初始化前，或显式配置了紧急 token 时，允许 Bearer
-    if (!cfg_.token.empty() && tok == cfg_.token) {
-        bool allow = !initialized;
-        if (allow) {
-            // 初始化前 token 只放行 setup 接口
-            if (ctx->request->path.find("/api/v1/setup") != 0) allow = false;
-        }
-        if (allow) {
-            tl_actor.username = "bootstrap";
-            tl_actor.role = "admin";
-            tl_actor.super = true;
-            return "admin";
-        }
-    }
-    return "";
+    return resolveActor(deps(), ctx);
 }
 
 void AdminServer::loadActorPerms() {
-    tl_actor.perms.clear();
-    tl_actor.devices.clear();
-    tl_actor.ports.clear();
-    tl_actor.super = false;
-    tl_actor.all_devices = false;
-    tl_actor.global_scope = false;
-    tl_actor.token_scoped = false;
-    DbPermScope sc;
-    if (!db_.ok()) return;   // 权限只在库里求值，库不可用就 fail closed
-    if (tl_actor.is_client) {
-        if (tl_actor.token_id > 0) db_.permScopeOfClientToken(tl_actor.token_id, tl_actor.client_id, sc);
-        else db_.permScopeOfClient(tl_actor.client_id, sc);
-    } else if (tl_actor.token_id > 0 && tl_actor.id > 0) {
-        db_.permScopeOfAdminToken(tl_actor.token_id, tl_actor.id, sc);
-    } else if (tl_actor.id > 0) {
-        db_.permScopeOfUser(tl_actor.id, sc);
-    } else {
-        return;   // 只有 bootstrap 初始化令牌走这里，它的 super 在 roleOf 里显式设置
-    }
-    tl_actor.super = sc.super;
-    tl_actor.all_devices = sc.all_devices;
-    // 全部设备本身就意味着能影响整个部署；显式 global_scope 用于受限设备的委派管理员
-    tl_actor.global_scope = sc.super || sc.all_devices || sc.global_scope;
-    tl_actor.token_scoped = sc.token_groups;
-    tl_actor.perms = sc.resources;
-    tl_actor.devices = sc.devices;
-    tl_actor.ports = sc.ports;
+    loadActorPermsFrom(deps());
 }
 
 std::string AdminServer::grantDenied(const DbPermScope& want) const {
@@ -309,47 +157,13 @@ std::string AdminServer::grantGroupsDenied(const std::vector<long long>& ids) {
     return std::string();
 }
 
-namespace {
-// 运营商侧资源：权限组/字典/中继/证书/系统设置/atk 管理属于平台自身运维，
-// 接入令牌（客户）即使被误授也不能用，避免跨租户看到别人的设备与配置。
-bool permIsOperatorKey(const std::string& k) {
-    static const char* kPrefix[] = {"group.", "dict.",   "relay.",  "cert.",
-                                    "settings.", "token.", "playbook."};
-    for (const char* p : kPrefix)
-        if (k.rfind(p, 0) == 0) return true;
-    // 价目与审批是运营方动作：接入令牌可以看本租户费用、也能用自己的 AI 助手
-    // （模型配置按账号隔离，改的是自己的，不影响别人），但不能改单价或放行设备写操作。
-    return k == "system.shutdown" || k == "billing.write" || k == "op.approve";
-}
-}  // namespace
 
 bool AdminServer::hasPerm(const std::string& key) const {
-    if (tl_actor.super) return true;
-    if (tl_actor.is_client && permIsOperatorKey(key)) return false;
-    if (!tl_actor.perms.count(key)) return false;
-    // 全局资源需要组显式开启「全局权限」（全部设备与 super 自动视为开启），
-    // 避免受限设备的组通过 relay/dict 等全局键影响范围外的设备。
-    if (permIsGlobal(key) && !tl_actor.global_scope) return false;
-    return true;
+    return permAllowed(key);
 }
 
 int AdminServer::requirePerm(const HttpContextPtr& ctx, const std::string& need, std::string& role) {
-    role = roleOf(ctx);
-    if (role.empty()) {
-        ctx->response->status_code = HTTP_STATUS_UNAUTHORIZED;
-        ctx->response->content_type = APPLICATION_JSON;
-        ctx->response->body = "{\"error\":\"unauthorized\"}";
-        return 401;
-    }
-    if (need.empty() || need == "auth" || hasPerm(need)) return 0;
-    // 越权也要留痕：审计里“拒绝”比“成功”更该看得见（谁、从哪、要什么）
-    std::string path = ctx->request ? ctx->request->path : std::string();
-    auditEx("perm.denied", "perm", need, "denied",
-            "path=" + path + " need=" + need + " role=" + role);
-    ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-    ctx->response->content_type = APPLICATION_JSON;
-    ctx->response->body = "{\"error\":\"forbidden\",\"need\":\"" + need + "\"}";
-    return 403;
+    return checkPerm(deps(), ctx, need, role);
 }
 
 bool AdminServer::wsAuthorize(const HttpRequestPtr& req, AdminActor& actor, std::string& role) {
@@ -448,65 +262,21 @@ long long AdminServer::actorUserId() const {
 }
 
 std::string AdminServer::actorLabel() const {
-    AdminActor a = currentActor();
-    if (a.username.empty()) return std::string();
-    std::string who = a.is_client ? "client:" + a.username : a.username;
-    if (a.id > 0) who += "#" + std::to_string(a.id);
-    if (a.token_id > 0) who += "/token" + std::to_string(a.token_id);
-    if (!a.role.empty()) who += "/" + a.role;
-    if (!a.ip.empty()) who += "/" + a.ip;
-    // 模型调用：把标签放最前面，审计可按 actor_type=ai 过滤
-    if (!a.ai_actor.empty()) who = a.ai_actor + "|" + who;
-    return who;
+    return currentActorLabel();
 }
 
 void AdminServer::audit(const std::string& role, const std::string& action, const std::string& detail) {
-    // 审计主体：优先用当前请求的真实账号（含 id / 令牌 / 来源），没有请求上下文时才退回角色
-    std::string who = actorLabel();
-    if (who.empty()) who = role.empty() ? "anonymous" : role;
-    audit_.write(who, action, detail);
-
-    // 事件流只带概要（detail 可能很长）：完整内容仍在 audit.log/.jsonl
-    nlohmann::json j;
-    j["actor"] = who;
-    j["action"] = action;
-    j["ts"] = AdminDb::nowMs();   // 事件发生时刻，SSE 用它过滤「连接前」的旧事件
-    if (!detail.empty()) {
-        j["detail"] = detail.size() > 200 ? detail.substr(0, 200) + "…" : detail;
-    }
-    bus_.publish("audit", j.dump());
+    writeAudit(deps(), role, action, detail);
 }
 
 void AdminServer::emitEvent(const std::string& type, const std::string& data_json) {
-    bus_.publish(type, data_json);
+    emitEventTo(deps(), type, data_json);
 }
 
 void AdminServer::auditEx(const std::string& action, const std::string& target_type,
                           const std::string& target_id, const std::string& result,
                           const std::string& detail, const std::string& op_id) {
-    std::string who = actorLabel();
-    if (who.empty()) who = "anonymous";
-    AuditEntry e;
-    e.actor = who;
-    e.action = action;
-    e.target_type = target_type;
-    e.target_id = target_id;
-    e.result = result.empty() ? "ok" : result;
-    e.detail = detail;
-    e.op_id = op_id;
-    audit_.writeEntry(e);
-
-    // 同一条审计也进事件流：AI/页面不需要轮询 /audit 就能看到「谁在做什么」
-    nlohmann::json j;
-    j["actor"] = e.actor;
-    j["action"] = e.action;
-    j["target_type"] = e.target_type;
-    j["target_id"] = e.target_id;
-    j["result"] = e.result;
-    j["ts"] = AdminDb::nowMs();
-    if (!e.detail.empty()) j["detail"] = e.detail;
-    if (!e.op_id.empty()) j["op_id"] = e.op_id;
-    bus_.publish("audit", j.dump());
+    writeAuditEx(deps(), action, target_type, target_id, result, detail, op_id);
 }
 
 int AdminServer::kickClients(const std::vector<std::string>& users, long long token_id, const char* reason) {

@@ -23,52 +23,12 @@
 
 #include "relay/relay_server.hpp"
 #include "relay/audit_log.hpp"
+#include "admin_types.hpp"
 #include "admin_db.hpp"
 #include "event_bus.hpp"
 #include "proxy_util.hpp"
 
 struct TerminalSession;
-
-struct AdminConfig {
-    std::string addr;        // 形如 127.0.0.1:9443
-    std::string token;       // 仅首次初始化使用的 token
-    std::string docroot;     // 前端磁盘目录（开发用；为空时用内嵌前端，普通构建没有内嵌）
-    std::string ca_cert;     // 签发用 CA 证书
-    std::string ca_key;      // 签发用 CA 私钥
-    std::string cert_dir;    // 证书台账目录（index.txt/revoked.txt/audit.log）
-    std::string file_dir;    // 文件管理目录（--admin-file-dir）
-    // Web 终端 / 文件 / 服务代理：admin 作为 RTNP client 直连本机 relay。
-    // 身份由 relay 启动时生成的进程内密钥认证（auth_type=3），不落盘、不配置。
-    std::string proxy_secret;
-    int         shell_relay_port = 8443; // direct 模式连接的 relay 端口（本机）
-    std::string db_path = "rtunnel-admin.db"; // SQLite 账号库
-    // 管理台 TLS：显式证书或自签；都为空时保持明文 HTTP
-    std::string tls_cert;                // --admin-tls-cert
-    std::string tls_key;                 // --admin-tls-key
-    bool        tls_selfsigned = false;  // --admin-tls-selfsigned
-    std::string tls_dir;                 // --admin-tls-dir（默认 cert_dir/admin-tls）
-    int         tls_days = 3650;         // --admin-tls-days
-    int         threads = 4;             // --admin-threads（HTTP worker 数，1..32）
-};
-
-struct AdminActor {
-    long long   id = 0;          // 0 = bootstrap token
-    std::string username;
-    std::string role;            // admin / manager / operator / viewer（只用于账号管理层级）
-    std::string ip;              // 请求来源地址，审计用
-    long long   token_id = 0;    // >0 表示本次请求由 atk- Token 鉴权
-    bool        super = false;   // 超级权限组：跳过资源校验
-    std::set<std::string> perms; // 有效资源键（权限组并集）
-    bool        is_client = false;   // 本次请求来自 rtk_ 接入账号 Token
-    long long   client_id = 0;       // 接入账号 id（client_accounts.id）
-    long long   tenant_id = 0;       // 接入账号归属租户（0 = 运营方/控制台账号）
-    bool        all_devices = false; // 有效授权包含全部设备
-    bool        global_scope = false; // 有效授权包含全局权限（仓库/设置/审计等跨设备资源）
-    bool        token_scoped = false;// 令牌自带权限组（设备范围需按令牌收窄）
-    std::set<std::string> devices;   // 有效设备列表（all_devices 时为空）
-    std::string ports;               // 有效端口范围（组级并集，空 = 无端口）
-    std::string ai_actor;            // X-Actor: ai:...（模型调用的标记，只影响审计标签）
-};
 
 // AI 对话的权限快照：对话跑在独立线程，tl_actor 在那里是空的
 struct AiActor {
@@ -95,6 +55,9 @@ struct AlertEvent {
 // 关闭所有进行中的 /device 代理线程并等待退出（api_proxy.cpp）
 void adminProxyShutdown();
 
+// 证书台账 → JSON（api_certs.cpp）
+std::string certsJson(const AdminDeps& d);
+
 class AdminServer {
 public:
     explicit AdminServer(RelayServer* relay) : relay_(relay), server_(&service_) {}
@@ -104,6 +67,8 @@ public:
 
     // 供 terminal.cpp 等协作模块使用
     const AdminConfig& config() const { return cfg_; }
+    // 已迁移成自由函数的 handler（api_certs.cpp 等）通过它取依赖
+    AdminDeps deps() { return AdminDeps(&cfg_, &db_, &audit_, &bus_, &service_, relay_); }
     // 建设备流（终端/文件/服务/跳板）只需要这两项，代理层因此不依赖 AdminConfig
     ProxyDeps proxyDeps() const { return ProxyDeps{cfg_.proxy_secret, cfg_.shell_relay_port}; }
     hv::HttpServer&    httpServer() { return server_; }
@@ -330,7 +295,7 @@ private:
     // 请求线程里抓一份身份快照（对话线程里 tl_actor 为空，不能直接读）
     AiActor aiSnapshot();
     // 证书台账 / 文件仓库列表：分别给 /certs、/files 与 AI 工具共用
-    std::string certsJson();
+    // 证书台账 JSON 在 api_certs.cpp 里（自由函数，AI 工具也要读）
     std::string repoListJson(const std::string& dir, int limit);
     // 内部路径（AI/自愈）创建 exec 作业：与 /operations/plan 共用风险分级、
     // plan_hash 与审批阈值，避免两处各算一套。
@@ -396,25 +361,8 @@ private:
     void handleEvents(const HttpContextPtr& ctx);          // SSE 事件流
     void handleMetricsHistory(const HttpContextPtr& ctx);  // 分钟级指标
     static void sseTickCb(htimer_t* t);
-    void handleUsage(const HttpContextPtr& ctx);
-    void handleTenants(const HttpContextPtr& ctx);
-    void handleTenantCreate(const HttpContextPtr& ctx, const std::string& role);
-    void handleTenantUpdate(const HttpContextPtr& ctx, const std::string& role);
-    void handleBillingPrices(const HttpContextPtr& ctx);
-    void handleBillingPriceSet(const HttpContextPtr& ctx, const std::string& role);
-    void handleBillingSummary(const HttpContextPtr& ctx);
-    void handleBillingStatementGenerate(const HttpContextPtr& ctx, const std::string& role);
-    void handleBillingStatements(const HttpContextPtr& ctx);
-    void handleBillingStatementGet(const HttpContextPtr& ctx);
-    void handleBillingStatementStatus(const HttpContextPtr& ctx, const std::string& role);
-    void handleBillingStatementCsv(const HttpContextPtr& ctx);
     // 结算单存在且在当前身份可见（接入令牌限本租户）
-    bool billingStatementVisible(long long id, const HttpContextPtr& ctx);
     // api_certs.cpp
-    void handleCerts(const HttpContextPtr& ctx);
-    void handleCertIssue(const HttpContextPtr& ctx, const std::string& role);
-    void handleCertRevoke(const HttpContextPtr& ctx, const std::string& role);
-    void handleCertSign(const HttpContextPtr& ctx, const std::string& role);
     void handleShutdown(const HttpContextPtr& ctx, const std::string& role);
     void handleMetrics(const HttpContextPtr& ctx);
     // api_users.cpp

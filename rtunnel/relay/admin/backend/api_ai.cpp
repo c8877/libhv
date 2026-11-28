@@ -1131,7 +1131,7 @@ bool AdminServer::aiRunTool(const AiActor& a, const std::string& name, const jso
     }
 
     if (name == "list_certs") {
-        json arr = json::parse(certsJson(), nullptr, false);
+        json arr = json::parse(certsJson(deps()), nullptr, false);
         if (arr.is_discarded()) {
             err = "查询失败";
             return false;

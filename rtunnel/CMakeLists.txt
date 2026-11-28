@@ -44,7 +44,7 @@ set(RTUNNEL_RELAY_SOURCES
 # 管理面后端（HTTP API、SQLite、前端资源）。数据面本身不依赖这些文件：
 # RTUNNEL_ADMIN=OFF 时 rtunnel-relay 只剩余数据面，可以单独构建与压测。
 set(RTUNNEL_ADMIN_SOURCES
-               relay/admin/backend/admin_server.cpp relay/admin/backend/admin_util.cpp
+               relay/admin/backend/admin_server.cpp relay/admin/backend/admin_deps.cpp relay/admin/backend/admin_util.cpp
                relay/admin/backend/admin_tls.cpp relay/admin/backend/alert_notifier.cpp
                relay/admin/backend/admin_routes.cpp relay/admin/backend/api_agents.cpp
                relay/admin/backend/api_streams.cpp relay/admin/backend/api_ops.cpp

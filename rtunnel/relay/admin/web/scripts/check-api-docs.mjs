@@ -34,8 +34,11 @@ for (const m of src.matchAll(/service_\.Handle\("([A-Z]+)",\s*"([^"]+)"/g)) {
   const [, method, path] = m
   if (!ignore(method, path)) routes.set(key(method, path), { method, path })
 }
-// access("<resource>", "GET", "/api/v1/xxx", ...) 与 on(...)（同一个辅助的新名字）
-for (const m of src.matchAll(/\b(?:access|on)\(\s*"[^"]*"\s*,\s*"([A-Z]+)"\s*,\s*"([^"]+)"/g)) {
+// access("<resource>", "GET", "/api/v1/xxx", ...) 与 on(...)；迁移成自由函数的模块
+// 用 onRoute(d, "<resource>", "GET", "/api/v1/xxx", handler)，第一个参数是依赖包。
+for (const m of src.matchAll(
+  /\b(?:access|on|onRoute|onRoleRoute|onRouteAsync|onRoleRouteAsync)\(\s*(?:[A-Za-z_]+\s*,\s*)?"[^"]*"\s*,\s*"([A-Z]+)"\s*,\s*"([^"]+)"/g,
+)) {
   const [, method, path] = m
   if (!ignore(method, path)) routes.set(key(method, path), { method, path })
 }

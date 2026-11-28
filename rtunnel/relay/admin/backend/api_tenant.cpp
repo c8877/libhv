@@ -9,9 +9,9 @@ using nlohmann::json;
 
 extern thread_local AdminActor tl_actor;
 
-void AdminServer::handleTenants(const HttpContextPtr& ctx) {
+static void handleTenants(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string out;
-    if (!db_.tenantList(out)) { apiBad(ctx, "db error"); return; }
+    if (!d.db->tenantList(out)) { apiBad(ctx, "db error"); return; }
     // 接入令牌只看得到自己所属的租户，避免跨租户泄露名称与设备规模
     if (!tl_actor.is_client) { ctx->send(out); return; }
     json doc = json::parse(out, nullptr, false);
@@ -25,24 +25,26 @@ void AdminServer::handleTenants(const HttpContextPtr& ctx) {
     ctx->send(resp.dump());
 }
 
-void AdminServer::handleTenantCreate(const HttpContextPtr& ctx, const std::string& role) {
+
+static void handleTenantCreate(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     if (tl_actor.is_client) { apiError(ctx, HTTP_STATUS_FORBIDDEN, "接入令牌不能管理租户"); return; }
     json req = json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
     long long id = 0;
     std::string err;
-    if (!db_.tenantCreate(req.value("name", ""), req.value("note", ""), actorLabel(), id, err)) {
+    if (!d.db->tenantCreate(req.value("name", ""), req.value("note", ""), currentActorLabel(), id, err)) {
         apiBad(ctx, err);
         return;
     }
-    audit(role, "tenant.create", std::to_string(id) + " " + req.value("name", ""));
+    writeAudit(d, role, "tenant.create", std::to_string(id) + " " + req.value("name", ""));
     json out;
     out["ok"] = true;
     out["id"] = id;
     ctx->send(out.dump());
 }
 
-void AdminServer::handleTenantUpdate(const HttpContextPtr& ctx, const std::string& role) {
+
+static void handleTenantUpdate(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     if (tl_actor.is_client) { apiError(ctx, HTTP_STATUS_FORBIDDEN, "接入令牌不能管理租户"); return; }
     long long id = atoll(ctx->param("id").c_str());
     if (id <= 0) { apiBad(ctx, "bad id"); return; }
@@ -61,29 +63,25 @@ void AdminServer::handleTenantUpdate(const HttpContextPtr& ctx, const std::strin
     else if (req.contains("quota_gb") && req["quota_gb"].is_number())
         quota_bytes = (long long)(req["quota_gb"].get<double>() * 1073741824.0 + 0.5);
     std::string err;
-    if (!db_.tenantUpdate(id, req.value("name", ""), req.value("note", ""),
+    if (!d.db->tenantUpdate(id, req.value("name", ""), req.value("note", ""),
                           req.value("status", std::string("active")), max_devices, max_sessions,
                           quota_bytes, err)) {
         apiBad(ctx, err);
         return;
     }
-    audit(role, "tenant.update", std::to_string(id) + " " + req.value("status", std::string("active")));
+    writeAudit(d, role, "tenant.update", std::to_string(id) + " " + req.value("status", std::string("active")));
     // 停用/启用租户会改变其下全部账号的有效状态，重新下发令牌策略（停用会断开在线连接）
-    refreshTokenCache();
-    refreshGroupAcl();
+    refreshTokenCacheIn(d);
+    refreshGroupAclIn(d);
     ctx->send("{\"ok\":true}");
 }
 
 
+
 // ---- 路由注册（与上面的 handler 同一模块）----
 void AdminServer::registerTenantRoutes() {
-    on("tenant.read", "GET", "/api/v1/tenants", &AdminServer::handleTenants);
-    service_.Handle("POST", "/api/v1/tenants", [this](const HttpContextPtr& ctx) {
-        std::string role; int rc = requirePerm(ctx, "tenant.write", role); if (rc) return rc;
-        handleTenantCreate(ctx, role); return 200;
-    });
-    service_.Handle("PUT", "/api/v1/tenants/:id", [this](const HttpContextPtr& ctx) {
-        std::string role; int rc = requirePerm(ctx, "tenant.write", role); if (rc) return rc;
-        handleTenantUpdate(ctx, role); return 200;
-    });
+    AdminDeps d = deps();
+    onRoute(d, "tenant.read", "GET", "/api/v1/tenants", handleTenants);
+    onRoleRoute(d, "tenant.write", "POST", "/api/v1/tenants", handleTenantCreate);
+    onRoleRoute(d, "tenant.write", "PUT", "/api/v1/tenants/:id", handleTenantUpdate);
 }

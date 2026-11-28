@@ -66,6 +66,21 @@ rtunnel/
   管理面不再直读连接表、caps 缓存或 `hloop_t`：设备 `deviceStates()`、客户端 `clientStates()`、
   流 `streamStates(devid)`、汇总 `totals()`/`counters()`，跨线程统一 `postToLoop()`。
   这四个快照是唯一出口，新增字段只改 `relay_server.hpp` 的结构体与对应的 `snapshotX()`。
+- 端点分两层：`admin_route` 是「哪个路径 + 需要什么资源」的登记，`handle*` 是「怎么处理」。
+  已迁移的模块把 handler 写成**自由函数** `void handleX(const AdminDeps& d, const HttpContextPtr&)`
+  （`admin_types.hpp`），依赖只有 `AdminDeps{cfg, db, audit, bus, service, relay}` 和
+  `admin_deps.cpp` 里的鉴权/审计/投放辅助（`checkPerm` / `writeAudit` / `callRelayVia` /
+  `myDevidsOf` / `ownsDevidIn` …）。handler 与 `registerXxxRoutes()` 同文件，声明不再进
+  `admin_server.hpp`，改一个 handler 只重编它自己。
+  - 已迁移：`api_certs`（5）、`api_usage`（1）、`api_tenant`（3）、`api_billing`（8）。
+  - 剩余模块仍是成员函数（成员版本转调同一份自由函数实现，行为一致）。逐个迁移时先看它依赖了
+    哪些服务端状态：
+    | 依赖 | 迁移前要先抽出来 |
+    |---|---|
+    | `settings_` / `settings_mu_` 缓存 | 抽成 `AdminSettings`（settings 模块本身） |
+    | `grantDenied` / `manageDenied` / `subjectScope` 等授权边界 | 抽成自由函数（api_permission/api_users/api_accounts） |
+    | `kickClients*` / `kickConsoleWsOf*` | 抽成自由函数（api_accounts/api_admin_tokens） |
+    | `alert_q_` / `http_req_*` / SSE 连接表 | 先抽成独立的小对象（api_streams/alert_notifier） |
 - 管理台的端点按模块注册：`admin_routes.cpp` 只做请求计数、登录/首页/静态资源与设备代理，
   其余每个 `api_*.cpp` 在文件末尾实现自己的 `registerXxxRoutes()`，`on(need, method, path, handler)`
   负责权限校验。新增端点写在对应模块里，不再往单个 900 行的路由表里塞。

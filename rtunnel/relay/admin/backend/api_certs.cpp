@@ -215,24 +215,27 @@ static bool validSan(const std::string& s) {
 }
 
 // 台账快照：/certs 与 AI 工具共用同一份，避免两处各读一遍 index.txt
-std::string AdminServer::certsJson() {
-    return callRelay([this]() {
+// 证书台账 → JSON。管理面其它模块（AI 工具）也用它，所以放在头文件里声明。
+std::string certsJson(const AdminDeps& d) {
+    return callRelayVia(d, [d]() {
         json arr = json::array();
-        uint64_t now = relay_->nowMs();
-        FILE* fp = fopen((relay_->certDir() + "/index.txt").c_str(), "r");
+        uint64_t now = d.relay->nowMs();
+        FILE* fp = fopen((d.relay->certDir() + "/index.txt").c_str(), "r");
         if (fp) {
             char line[512];
             while (fgets(line, sizeof(line), fp)) {
                 char san[128] = {0}, role[32] = {0};
                 unsigned long long serial = 0, issue = 0, expire = 0;
-                if (sscanf(line, "%127[^|]|%31[^|]|%llu|%llu|%llu", san, role, &serial, &issue, &expire) != 5) continue;
+                if (sscanf(line, "%127[^|]|%31[^|]|%llu|%llu|%llu", san, role, &serial, &issue,
+                           &expire) != 5)
+                    continue;
                 json j;
                 j["san"] = san;
                 j["role"] = role;
                 j["serial"] = serial;
                 j["issue_ms"] = issue;
                 j["expire_ms"] = expire;
-                if (relay_->isRevoked(san)) j["status"] = "revoked";
+                if (d.relay->isRevoked(san)) j["status"] = "revoked";
                 else if (expire && expire < now) j["status"] = "expired";
                 else if (expire && expire < now + 30ULL * 86400 * 1000) j["status"] = "expiring";
                 else j["status"] = "valid";
@@ -244,11 +247,11 @@ std::string AdminServer::certsJson() {
     });
 }
 
-void AdminServer::handleCerts(const HttpContextPtr& ctx) {
-    ctx->send(certsJson());
+static void handleCerts(const AdminDeps& d, const HttpContextPtr& ctx) {
+    ctx->send(certsJson(d));
 }
 
-void AdminServer::handleCertIssue(const HttpContextPtr& ctx, const std::string& role) {
+static void handleCertIssue(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     json req = json::parse(ctx->body(), nullptr, false);
     std::string san = req.value("san", "");
     std::string certRole = req.value("role", "device");
@@ -258,7 +261,8 @@ void AdminServer::handleCertIssue(const HttpContextPtr& ctx, const std::string& 
         ctx->send("{\"error\":\"bad san or days\"}");
         return;
     }
-    if (cfg_.ca_cert.empty() || cfg_.ca_key.empty() || cfg_.cert_dir.empty()) {
+    const AdminConfig& cfg = *d.cfg;
+    if (cfg.ca_cert.empty() || cfg.ca_key.empty() || cfg.cert_dir.empty()) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"ca/cert-dir not configured\"}");
         return;
@@ -267,7 +271,7 @@ void AdminServer::handleCertIssue(const HttpContextPtr& ctx, const std::string& 
 #if defined(WITH_OPENSSL)
     std::string certPem, keyPem;
     unsigned long long serial = 0;
-    if (issueCert(cfg_, san, days, certPem, keyPem, serial) != 0) {
+    if (issueCert(cfg, san, days, certPem, keyPem, serial) != 0) {
         ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
         ctx->send("{\"error\":\"issue failed\"}");
         return;
@@ -276,19 +280,19 @@ void AdminServer::handleCertIssue(const HttpContextPtr& ctx, const std::string& 
     unsigned long long expireMs = issueMs + (unsigned long long)days * 86400 * 1000;
 
     // 落盘：crt/key（0600）+ index.txt 台账
-    mkdir(cfg_.cert_dir.c_str(), 0700);
-    std::string base = cfg_.cert_dir + "/" + san;
+    mkdir(cfg.cert_dir.c_str(), 0700);
+    std::string base = cfg.cert_dir + "/" + san;
     FILE* fp = fopen((base + ".crt").c_str(), "w");
     if (fp) { fputs(certPem.c_str(), fp); fclose(fp); chmod((base + ".crt").c_str(), 0600); }
     fp = fopen((base + ".key").c_str(), "w");
     if (fp) { fputs(keyPem.c_str(), fp); fclose(fp); chmod((base + ".key").c_str(), 0600); }
-    fp = fopen((cfg_.cert_dir + "/index.txt").c_str(), "a");
+    fp = fopen((cfg.cert_dir + "/index.txt").c_str(), "a");
     if (fp) {
         fprintf(fp, "%s|%s|%llu|%llu|%llu\n", san.c_str(), certRole.c_str(), serial, issueMs, expireMs);
         fclose(fp);
     }
 
-    audit(role, "certs.issue", san + " days=" + std::to_string(days));
+    writeAudit(d, role, "certs.issue", san + " days=" + std::to_string(days));
     json j;
     j["san"] = san;
     j["serial"] = serial;
@@ -302,25 +306,26 @@ void AdminServer::handleCertIssue(const HttpContextPtr& ctx, const std::string& 
 #endif
 }
 
-void AdminServer::handleCertRevoke(const HttpContextPtr& ctx, const std::string& role) {    json req = json::parse(ctx->body(), nullptr, false);
+static void handleCertRevoke(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
+    json req = json::parse(ctx->body(), nullptr, false);
     std::string san = req.value("san", "");
     if (san.empty()) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"bad san\"}");
         return;
     }
-    callRelay([this, &san]() {
-        relay_->revokeSan(san);
+    callRelayVia(d, [d, &san]() {
+        d.relay->revokeSan(san);
         return std::string();
     });
-    audit(role, "certs.revoke", san);
+    writeAudit(d, role, "certs.revoke", san);
     json j;
     j["san"] = san;
     j["revoked"] = true;
     ctx->send(j.dump());
 }
 
-void AdminServer::handleCertSign(const HttpContextPtr& ctx, const std::string& role) {
+static void handleCertSign(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     json req = json::parse(ctx->body(), nullptr, false);
     std::string csrPem = req.value("csr", "");
     int days = req.value("days", 30);
@@ -329,7 +334,8 @@ void AdminServer::handleCertSign(const HttpContextPtr& ctx, const std::string& r
         ctx->send("{\"error\":\"bad csr or days\"}");
         return;
     }
-    if (cfg_.ca_cert.empty() || cfg_.ca_key.empty() || cfg_.cert_dir.empty()) {
+    const AdminConfig& cfg = *d.cfg;
+    if (cfg.ca_cert.empty() || cfg.ca_key.empty() || cfg.cert_dir.empty()) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"ca/cert-dir not configured\"}");
         return;
@@ -337,7 +343,7 @@ void AdminServer::handleCertSign(const HttpContextPtr& ctx, const std::string& r
 #if defined(WITH_OPENSSL)
     std::string san, certPem;
     unsigned long long serial = 0;
-    if (signCsr(cfg_, csrPem, days, san, certPem, serial) != 0) {
+    if (signCsr(cfg, csrPem, days, san, certPem, serial) != 0) {
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
         ctx->send("{\"error\":\"csr parse/verify failed or bad identity\"}");
         return;
@@ -346,22 +352,22 @@ void AdminServer::handleCertSign(const HttpContextPtr& ctx, const std::string& r
     unsigned long long expireMs = issueMs + (unsigned long long)days * 86400 * 1000;
 
     // 只落 crt（私钥不出设备，relay 不接触）
-    mkdir(cfg_.cert_dir.c_str(), 0700);
-    std::string base = cfg_.cert_dir + "/" + san;
+    mkdir(cfg.cert_dir.c_str(), 0700);
+    std::string base = cfg.cert_dir + "/" + san;
     FILE* fp = fopen((base + ".crt").c_str(), "w");
     if (fp) {
         fputs(certPem.c_str(), fp);
         fclose(fp);
         chmod((base + ".crt").c_str(), 0600);
     }
-    fp = fopen((cfg_.cert_dir + "/index.txt").c_str(), "a");
+    fp = fopen((cfg.cert_dir + "/index.txt").c_str(), "a");
     if (fp) {
         fprintf(fp, "%s|%s|%llu|%llu|%llu\n", san.c_str(), req.value("role", "device").c_str(),
                 serial, issueMs, expireMs);
         fclose(fp);
     }
 
-    audit(role, "certs.sign", san + " days=" + std::to_string(days));
+    writeAudit(d, role, "certs.sign", san + " days=" + std::to_string(days));
     json j;
     j["san"] = san;
     j["serial"] = serial;
@@ -374,29 +380,11 @@ void AdminServer::handleCertSign(const HttpContextPtr& ctx, const std::string& r
 #endif
 }
 
-
 // ---- 路由注册（与上面的 handler 同一模块）----
 void AdminServer::registerCertRoutes() {
-    on("cert.read", "GET", "/api/v1/certs", &AdminServer::handleCerts);
-    service_.Handle("POST", "/api/v1/certs/issue", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "cert.write", role);
-        if (rc) return rc;
-        handleCertIssue(ctx, role);
-        return 200;
-    });
-    service_.Handle("POST", "/api/v1/certs/revoke", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "cert.write", role);
-        if (rc) return rc;
-        handleCertRevoke(ctx, role);
-        return 200;
-    });
-    service_.Handle("POST", "/api/v1/certs/sign", [this](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = requirePerm(ctx, "cert.write", role);
-        if (rc) return rc;
-        handleCertSign(ctx, role);
-        return 200;
-    });
+    AdminDeps d = deps();
+    onRoute(d, "cert.read", "GET", "/api/v1/certs", handleCerts);
+    onRoleRoute(d, "cert.write", "POST", "/api/v1/certs/issue", handleCertIssue);
+    onRoleRoute(d, "cert.write", "POST", "/api/v1/certs/revoke", handleCertRevoke);
+    onRoleRoute(d, "cert.write", "POST", "/api/v1/certs/sign", handleCertSign);
 }
