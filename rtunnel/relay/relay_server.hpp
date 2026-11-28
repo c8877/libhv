@@ -76,8 +76,6 @@ struct RelayConn {
     int          admin_proxy = 0; // 通过进程内代理密钥认证，跳过分组鉴权
     char         devid[128] = {0};
     char         user[128] = {0};
-    char         fingerprint[80] = {0};  // 设备签到用的指纹摘要（管理台展示）
-    int          cred_bound = 0;         // 本次连接是否通过 dtk+指纹校验
     rtnp::Decoder in;
     RelayStream* streams = nullptr;
     uint32_t     next_c_sid = 0;
@@ -213,9 +211,9 @@ public:
     // 内容变化时更新 rev 并清空旧 ACK；只改期望状态，设备上线在 AUTH_OK 后自动对齐。
     bool setRelayList(const std::string& servers, bool allow_leave, std::string& err);
 
-    // 设备签到校验：devid + dtk（空=旧设备）+ 指纹分量 JSON。
+    // 设备签到校验：devid + dtk + 指纹分量 JSON。
     // 由管理台注入（同进程，直接查 SQLite）；返回 false 时 err 会回给设备。
-    // 未注入时按旧行为只信 devid（独立 relay 没有账号库）。
+    // 未注入时一律拒绝——没有账号库的 relay 不再接受任何设备。
     using AgentAuthHook = std::function<bool(const std::string& devid, const std::string& dtk,
                                              const std::string& fp_json, const std::string& peer_ip,
                                              std::string& err)>;

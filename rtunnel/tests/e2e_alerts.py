@@ -23,6 +23,7 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import dev_cred  # noqa: E402
 import e2e  # noqa: E402
 
 BIN, LIB = e2e.BIN, e2e.LIB
@@ -177,7 +178,7 @@ def main():
         Sink.events.clear()
         agent = subprocess.Popen(
             [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1:%d" % relay_port,
-             "--devid", "dev-alert", "--allow", str(echo_port), "--verbose"],
+             "--devid", "dev-alert", "--dtk", dev_cred.ensure(os.path.join(LOG, "admin.db"), "dev-alert"), "--allow", str(echo_port), "--verbose"],
             stdout=open(os.path.join(LOG, "agent.log"), "w"),
             stderr=subprocess.STDOUT, env=ENV)
         online = e2e.wait_log(os.path.join(LOG, "agent.log"), "authenticated as dev-alert", timeout=10)

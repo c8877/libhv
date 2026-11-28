@@ -15,6 +15,8 @@ import urllib.request
 import urllib.error
 import time
 
+import dev_cred  # noqa: E402
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BIN = os.environ.get("RTUNNEL_BIN", os.path.join(ROOT, "build", "bin"))
 LIB = os.environ.get("RTUNNEL_LIB", os.path.join(ROOT, "build", "lib"))
@@ -411,7 +413,7 @@ def main():
 
         agent = subprocess.Popen(
             [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_port),
-             "--devid", "dev1", "--allow", "%d,%d" % (echo_port, close_port),
+             "--devid", "dev1", "--dtk", dev_cred.ensure(os.path.join(logdir, "admin.db"), "dev1"), "--allow", "%d,%d" % (echo_port, close_port),
              "--allow-shell", "--config-file", agentcfg] + tls_agent + ["--verbose"],
             stdout=logs["agent"], stderr=subprocess.STDOUT, env=env)
         procs.append(agent)
@@ -789,7 +791,7 @@ def main():
                 new_log = open(os.path.join(logdir, "agent900001.log"), "w")
                 new_agent = subprocess.Popen(
                     [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_port),
-                     "--devid", "PILE-900001", "--allow", str(echo_port),
+                     "--devid", "PILE-900001", "--dtk", dev_cred.ensure(os.path.join(logdir, "admin.db"), "PILE-900001"), "--allow", str(echo_port),
                      "--tls-ca", os.path.join(certdir, "ca.crt"), "--tls-sni", "localhost",
                      "--tls-cert", newcrt, "--tls-key", newkey, "--verbose"],
                     stdout=new_log, stderr=subprocess.STDOUT, env=env)
@@ -819,7 +821,7 @@ def main():
                 new_log2 = open(os.path.join(logdir, "agent900002.log"), "w")
                 new_agent2 = subprocess.Popen(
                     [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_port),
-                     "--devid", "PILE-900002", "--allow", str(echo_port),
+                     "--devid", "PILE-900002", "--dtk", dev_cred.ensure(os.path.join(logdir, "admin.db"), "PILE-900002"), "--allow", str(echo_port),
                      "--tls-ca", os.path.join(certdir, "ca.crt"), "--tls-sni", "localhost",
                      "--tls-cert", os.path.join(certout, "PILE-900002.crt"), "--tls-key", csr_key, "--verbose"],
                     stdout=new_log2, stderr=subprocess.STDOUT, env=env)
@@ -864,7 +866,7 @@ def main():
             rogue_log = open(os.path.join(logdir, "rogue.log"), "w")
             rogue = subprocess.Popen(
                 [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_port),
-                 "--devid", "dev1", "--allow", str(echo_port),
+                 "--devid", "dev1", "--dtk", dev_cred.ensure(os.path.join(logdir, "admin.db"), "dev1"), "--allow", str(echo_port),
                  "--tls-ca", os.path.join(certdir, "ca.crt"), "--tls-sni", "localhost",
                  "--tls-cert", rogue_crt, "--tls-key", rogue_key, "--verbose"],
                 stdout=rogue_log, stderr=subprocess.STDOUT, env=env)

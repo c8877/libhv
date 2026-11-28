@@ -1404,8 +1404,10 @@ const isOnline = computed(() => (isLocal.value ? true : !detail.value || detail.
 // 管理台从详情拿指纹（含绑定时间），本地页从 SYSINFO 拿
 const fpHash = computed(() => (detail.value && detail.value.fingerprint) ||
   (sys.value && sys.value.fingerprint) || '')
-const fpBound = computed(() => !!((detail.value && detail.value.dtk_id) ||
-  (sys.value && sys.value.fingerprint_bound)))
+// 管理台以 device_creds 为准；本地页没有账号库，只能看 agent 自报的 dtk 状态
+const fpBound = computed(() => (isLocal.value
+  ? !!(sys.value && sys.value.fingerprint_bound)
+  : !!(detail.value && detail.value.dtk_id > 0)))
 const sys = ref(null)
 const sysTs = ref(0)
 const sysCached = ref(false)

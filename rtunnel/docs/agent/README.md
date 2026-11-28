@@ -94,7 +94,8 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 按需采集（relay 只内�
 - 设备指纹：启动时采集 `/etc/machine-id`、DMI `product_uuid/board_serial/product_serial`
   与第一块物理网卡 MAC，按固定规则算 SHA-256（`common/device_fp.cpp`）。`SYSINFO` 里回
   `fingerprint` / `fingerprint_source` / `fingerprint_bound`；AUTH 尾部把分量一起发给 relay。
-  没有 dtk 时只记录指纹，有 dtk 时 relay 会强制核对（见「一键安装」）。
+  普通设备必须带 `--dtk/--dtk-file`，relay 会强制核对 dtk 与指纹；只有 devid 为
+  `a:<user>` 的按需 agent（relay 拉起、复用客户端证书）可以不带。
 - 子网扫描：`SCAN_REQ(0x47)` / `SCAN_INFO(0x48)`，管理台
   `POST /api/v1/agents/{devid}/scan` 转发。只允许私有 IPv4、单端口、最多 1024 个地址；
   有 nmap 用 nmap，没有就用内置非阻塞 TCP 扫描（128 并发）。

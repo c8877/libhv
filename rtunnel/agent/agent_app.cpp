@@ -4622,6 +4622,13 @@ int AgentApp::run(int argc, char** argv) {
             logf_("[agent] fingerprint unavailable: no stable machine id or MAC");
         }
     }
+    // 普通设备必须带 dtk：与 relay 的准入规则一致，没令牌就直接拒绝启动。
+    // 例外只有 devid = a:<user> 的按需 agent（由 relay 自己拉起，复用客户端证书）。
+    const bool ondemand_agent = strncmp(devid, "a:", 2) == 0;
+    if (dtk.empty() && !ondemand_agent) {
+        fprintf(stderr, "缺少 --dtk/--dtk-file：设备必须用一键安装签发的设备令牌连接 relay\n");
+        return 1;
+    }
     if (!dtk.empty()) {
         if (fingerprint_hash.empty()) {
             fprintf(stderr, "设备指纹采集失败，无法用 dtk 认证；请检查 /etc/machine-id 或网卡\n");

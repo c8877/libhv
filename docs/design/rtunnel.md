@@ -511,10 +511,14 @@ StreamMeta { a_conn_id, a_sid, c_conn_id, c_sid, state, opened_at }
 - **信任模型**：B 是可信中继，TLS 在 B 终结；SSH 仍是 A↔C 端到端加密，B 只见密文与元数据。
 - **设备身份**：mTLS（可选）+ 设备令牌（dtk）+ 设备指纹。
   - mTLS 开启时 devid 取自证书 SAN，`AUTH.devid` 与 SAN 不符即 `AUTH_FAIL`。
-  - 一键安装会签发 `purpose='device'` 的 dtk，只存 SHA-256；设备把 dtk 与现场采集的
-    machine-id/DMI/MAC 分量一起放在 `AUTH` 尾部。relay 查 `device_creds` 核对：
-    已登记 dtk 的设备必须带同一个 dtk，指纹不一致直接拒绝并记录 `fp_mismatch_*`。
-  - 没有登记的旧设备（无 dtk）保持原行为，只记录观察到的指纹，不强制；SSH 部署默认走这条。
+  - 每个设备都必须有 `purpose='device'` 的 dtk（只存 SHA-256）。一键安装与 SSH 部署都会
+    在安装前签发并在 `device_creds` 登记 devid→dtk→指纹，一个 dtk 只能登记一台设备。
+  - 设备把 dtk 与现场采集的 machine-id/DMI/MAC 分量一起放在 `AUTH` 尾部；relay 查库核对：
+    dtk 必须与登记值一致，指纹必须一致，不一致直接拒绝并记录 `fp_mismatch_*`。
+  - 没有 `device_creds` 记录的设备一律拒绝（不能靠首次连接自封）；relay 没接账号库
+    （未注入校验器）时同样拒绝所有设备。
+  - 唯一例外是 relay 自己拉起的按需 agent（devid = `a:<user>`）：它复用客户端证书，
+    不需要 dtk，只校验 mTLS SAN。
   - 指纹哈希在两端各自计算，网络只传分量；规范化规则见 `common/device_fp.cpp`。
   - 边界：指纹是设备**自报**的分量，能拦住换机、克隆镜像和手工改 devid，但不是 TPM 级证明；
     dtk 仍是 bearer secret，AUTH 在明文 TCP 上可被嗅探。生产环境应开数据面 TLS，
@@ -902,8 +906,8 @@ SSH 地址与凭据，平台直接连过去装 agent/relay/client。
   `packages/agent/` 找该变体最新包，写 `/opt/data/etc/rtunnel-agent.args`（含 `--dtk-file`）
   后执行包内 `install.sh --start`，有 systemd 再 restart。安装令牌不能调管理 API，
   只能取 `/install/:token`、`/install/:token/pkg` 与 `/install/:token/register`，到期自动失效；
-  同一令牌可在多台机器执行。设备 AUTH 带 dtk+指纹，relay 查 `device_creds` 核对
-  （`dtk_id=0` 的旧设备只记录不强制）。
+  同一令牌可在多台机器执行。设备 AUTH 必须带 dtk+指纹，relay 查 `device_creds` 核对。
+  用 SSH 部署装 agent 时由作业内部签发 dtk 并登记指纹（不需要安装 atk），产物与一键安装一致。
 
 权限：`deploy.read`（看主机与作业、扫描网段）、`deploy.write`（增删改主机、上传包、签发安装令牌、提交/取消作业）。
 

@@ -10,7 +10,6 @@
 #include "admin_server.hpp"
 #include "deploy_ssh.hpp"
 #include "proxy_util.hpp"
-#include "proxy_util.hpp"
 #include "../../../common/net_scan.hpp"
 #include "hash_util.hpp"
 #include "common/logging.hpp"
@@ -849,6 +848,8 @@ void AdminServer::handleDeployJobCreate(const HttpContextPtr& ctx) {
         return;
     }
     std::string actor = actorLabel();
+    // 设备令牌要挂在账号下：作业线程里没有请求身份，创建时先记下来
+    options["actor_user_id"] = actorUserId();
     long long job_id = 0;
     std::string err;
     if (!db_.deployJobCreate(host_id, hj.value("host", std::string()), hj.value("username", std::string()),
@@ -1061,45 +1062,124 @@ void AdminServer::deployRunJob(long long job_id) {
     // 4. 写配置（必须在 install.sh --start 之前，agent 会检查 args 文件）
     if (component == "agent") {
         std::string devid = options.value("devid", std::string());
-        // devid=auto/空：用目标机的 MAC 现算，和「一键安装」一致，
-        // 经设备跳板部署时不需要事先知道 MAC。
+        long long actor_uid = options.value("actor_user_id", (long long)0);
+        // 与一键安装同一套取网卡规则（跳过容器/虚拟网卡、按字典序取第一块），
+        // 否则两边会算出不同的指纹。
+        const std::string pickMac =
+            "for d in /sys/class/net/*; do "
+            "n=${d##*/}; "
+            "case \"$n\" in lo|docker*|veth*|br-*|virbr*|cni*|flannel*|tun*|tap*|wg*|tailscale*|zt*) "
+            "continue;; esac; "
+            "a=$(head -n1 \"$d/address\" 2>/dev/null | tr -d ' \\r\\n' | tr 'A-F' 'a-f'); "
+            "[ -n \"$a\" ] || continue; "
+            "if [ \"$a\" = 00:00:00:00:00:00 ]; then continue; fi; "
+            "printf '%s' \"$a\"; break; "
+            "done";
+
+        dLog(db_, job_id, "配置", "采集设备指纹");
+        auto dr = dRemote(conn,
+                          "echo \"MAC=$(" + pickMac + ")\"; "
+                          "echo \"MID=$(head -n1 /etc/machine-id 2>/dev/null /var/lib/dbus/machine-id 2>/dev/null | head -n1)\"; "
+                          "echo \"UUID=$(head -n1 /sys/class/dmi/id/product_uuid 2>/dev/null)\"; "
+                          "echo \"BOARD=$(head -n1 /sys/class/dmi/id/board_serial 2>/dev/null)\"; "
+                          "echo \"SERIAL=$(head -n1 /sys/class/dmi/id/product_serial 2>/dev/null)\"; "
+                          "echo \"HOST=$(hostname 2>/dev/null)\"; "
+                          "echo \"ARCH=$(uname -m 2>/dev/null)\"",
+                          20, job_id);
+        auto field = [&dr](const char* key) {
+            std::string k = std::string(key) + "=";
+            size_t p2 = dr.out.find(k);
+            if (p2 == std::string::npos) return std::string();
+            std::string v = dTrim(dr.out.substr(p2 + k.size()));
+            size_t nl = v.find_first_of("\r\n");
+            if (nl != std::string::npos) v = dTrim(v.substr(0, nl));
+            return v;
+        };
+        std::string mac = field("MAC");
+        std::string mid = field("MID");
+        std::string uuid = field("UUID");
+        std::string board = field("BOARD");
+        std::string serial = field("SERIAL");
+        std::string hostname = field("HOST");
+        std::string tarch = field("ARCH");
+        if (!dr.ok || mac.empty()) {
+            fail("配置", "采集设备指纹失败（读不到网卡 MAC）" +
+                             (dr.out.empty() ? std::string() : "：" + dTrim(dr.out)));
+            return;
+        }
+        // devid 默认就是 MAC（去掉分隔符），与一键安装一致
         if (devid.empty() || devid == "auto") {
-            dLog(db_, job_id, "配置", "按目标机 MAC 生成设备 ID");
-            auto dr = dRemote(conn,
-                              "mac=$(cat /sys/class/net/*/address 2>/dev/null | "
-                              "grep -Ev '^$|^00:00:00:00:00:00$' | head -1 | tr -d ':\n'); "
-                              "echo DEVID=$mac",
-                              20, job_id);
             std::string got;
-            size_t dp = dr.out.find("DEVID=");
-            if (dp != std::string::npos) {
-                got = dTrim(dr.out.substr(dp + 6));
-                size_t nl = got.find_first_of("\r\n");
-                if (nl != std::string::npos) got = got.substr(0, nl);
+            for (char c : mac) {
+                if (isxdigit((unsigned char)c)) got += (char)tolower(c);
             }
-            if (!dr.ok || got.empty() || !dSafeToken(got)) {
-                fail("配置", "生成设备 ID 失败（读不到 MAC）" +
-                                 (dr.out.empty() ? std::string() : "：" + dTrim(dr.out)));
+            if (!dSafeToken(got)) {
+                fail("配置", "生成设备 ID 失败：MAC 不可用（" + mac + "）");
                 return;
             }
             devid = got;
         }
+        if (actor_uid <= 0) {
+            fail("配置", "没有可用的操作者账号，无法签发设备令牌；请用账号登录后再部署");
+            return;
+        }
+
+        // 设备令牌：与一键安装一致，设备连接时用它 + 指纹签到
+        std::string dtk_plain, tok_err;
+        long long dtk_id = 0;
+        std::string tok_name = "部署设备 " + devid;
+        if (!db_.adminTokenCreateDevice(actor_uid, tok_name, variant.empty() ? "web" : variant,
+                                        actor, dtk_plain, dtk_id, tok_err)) {
+            fail("配置", "签发设备令牌失败：" + tok_err);
+            return;
+        }
+        json fpj;
+        fpj["machine_id"] = mid;
+        fpj["product_uuid"] = uuid;
+        fpj["board_serial"] = board;
+        fpj["product_serial"] = serial;
+        fpj["mac"] = mac;
+        std::string fp_src;
+        if (!mid.empty()) fp_src += fp_src.empty() ? "machine-id" : "+machine-id";
+        if (!uuid.empty() || !board.empty() || !serial.empty()) {
+            fp_src += fp_src.empty() ? "dmi" : "+dmi";
+        }
+        fp_src += fp_src.empty() ? "mac" : "+mac";
+        std::string fp_out, reg_err;
+        if (!db_.deviceRegisterWithToken(devid, dtk_id, fpj.dump(), tarch, hostname, fp_src,
+                                         fp_out, reg_err)) {
+            std::string del_err;
+            db_.adminTokenDelete(dtk_id, del_err);
+            fail("配置", "登记设备指纹失败：" + reg_err);
+            return;
+        }
+        dLog(db_, job_id, "配置", "设备指纹 " + fp_out.substr(0, 16) + "…（" + fp_src + "）");
+
         std::string server = options.value("server", std::string());
         std::string allow = options.value("allow", std::string());
-        std::string args = "--devid " + devid + " --server " + server;
-        if (!allow.empty()) args += " --allow " + allow;
         std::string conf_dir = (prefix == "/opt/rtunnel/agent") ? std::string("/opt/data/etc")
                                                                 : (prefix + "/etc");
+        std::string tok_path = conf_dir + "/rtunnel-agent.token";
         std::string args_path = conf_dir + "/rtunnel-agent.args";
+        std::string args = "--devid " + devid + " --server " + server +
+                           " --dtk-file " + tok_path;
+        if (!allow.empty()) args += " --allow " + allow;
         std::string body = "AGENT_ARGS=" + dQuote(args) + "\n";
-        std::string cmd = "mkdir -p " + dQuote(conf_dir) + " && printf %s " + dQuote(body) +
-                          " > " + dQuote(args_path + ".new") + " && chmod 0644 " +
-                          dQuote(args_path + ".new") + " && mv -f " + dQuote(args_path + ".new") +
-                          " " + dQuote(args_path);
+        // dtk 单独 0600 落盘，args 只写路径，进程参数里不留明文
+        std::string cmd = "umask 077 && mkdir -p " + dQuote(conf_dir) +
+                          " && printf '%s\\n' " + dQuote(dtk_plain) + " > " +
+                          dQuote(tok_path + ".new") + " && chmod 0600 " +
+                          dQuote(tok_path + ".new") + " && mv -f " + dQuote(tok_path + ".new") +
+                          " " + dQuote(tok_path) +
+                          " && printf %s " + dQuote(body) + " > " + dQuote(args_path + ".new") +
+                          " && chmod 0600 " + dQuote(args_path + ".new") + " && mv -f " +
+                          dQuote(args_path + ".new") + " " + dQuote(args_path);
         dLog(db_, job_id, "配置", "写入 " + args_path + "（devid=" + devid +
                                       " server=" + server + "）");
         auto cr = dRemote(conn, sudop + "sh -c " + dQuote(cmd), 60, job_id);
         if (!cr.ok) {
+            std::string del_err;
+            db_.adminTokenDelete(dtk_id, del_err);
             if (dCanceled(job_id)) { cancel("配置"); return; }
             fail("配置", "写 agent 参数失败：" + cr.err + (cr.out.empty() ? "" : " " + dTrim(cr.out)));
             return;

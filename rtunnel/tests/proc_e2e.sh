@@ -35,7 +35,8 @@ mkdir -p "$T/files"
 RELAY_PID=$!
 sleep 0.6
 
-"$AGENT" --server 127.0.0.1 --port "$RP" --devid tproc \
+DTK=$(python3 "$ROOT/rtunnel/tests/dev_cred.py" $T/a.db tproc)
+"$AGENT" --server 127.0.0.1 --port "$RP" --devid tproc --dtk "$DTK" \
     --file-root "$T/f" --file-dir "$T/f" --config-file "$T/agent.json" >"$T/agent.log" 2>&1 &
 AGENT_PID=$!
 sleep 1.0

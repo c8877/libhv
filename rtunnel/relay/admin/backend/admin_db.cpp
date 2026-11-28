@@ -397,11 +397,10 @@ bool AdminDb::migrate(std::string& err) {
         // 安装令牌绑定的设备令牌（purpose='device' 的 admin_tokens.id）；0=无
         " device_token_id INTEGER NOT NULL DEFAULT 0);"
         "CREATE INDEX IF NOT EXISTS idx_admin_token_user ON admin_tokens(user_id);"
-        // 设备签到：每台设备绑定一个 dtk 与首次登记的设备指纹。
-        // dtk_id=0 表示仅记录指纹（旧设备/SSH 部署），不做强制。
+        // 设备签到：每台设备必须绑定一个 dtk 与登记时的设备指纹，两者缺一不可。
         "CREATE TABLE IF NOT EXISTS device_creds("
         " devid TEXT PRIMARY KEY,"
-        " dtk_id INTEGER NOT NULL DEFAULT 0,"
+        " dtk_id INTEGER NOT NULL,"
         " fingerprint TEXT NOT NULL DEFAULT '',"
         " arch TEXT NOT NULL DEFAULT '',"
         " hostname TEXT NOT NULL DEFAULT '',"
@@ -706,6 +705,8 @@ bool AdminDb::migrate(std::string& err) {
         if (!exec("ALTER TABLE admin_tokens ADD COLUMN variant TEXT NOT NULL DEFAULT ''", err))
             return false;
     }
+    // 早期版本允许 dtk_id=0（只记指纹不强制）的行，现在准入要求 dtk+指纹，清掉
+    if (!exec("DELETE FROM device_creds WHERE dtk_id<=0", err)) return false;
     // 一键安装：安装令牌指向一个设备令牌（dtk），设备签到用
     if (!hasColumn("admin_tokens", "device_token_id")) {
         if (!exec("ALTER TABLE admin_tokens ADD COLUMN device_token_id INTEGER NOT NULL DEFAULT 0", err))

@@ -20,6 +20,7 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import dev_cred  # noqa: E402
 import e2e  # noqa: E402
 
 BIN, LIB = e2e.BIN, e2e.LIB
@@ -137,7 +138,7 @@ def main():
 
         agent = subprocess.Popen(
             [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_port),
-             "--devid", "dev1", "--allow", str(echo_port),
+             "--devid", "dev1", "--dtk", dev_cred.ensure(os.path.join(LOG, "admin.db"), "dev1"), "--allow", str(echo_port),
              "--config-file", os.path.join(LOG, "agent.json"), "--verbose"],
             stdout=logs["agent"], stderr=subprocess.STDOUT, env=env)
         procs.append(agent)
@@ -266,7 +267,7 @@ def main():
         # 3.7) 设备数上限：分配给已满租户被拒
         dev2 = subprocess.Popen(
             [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_port),
-             "--devid", "dev2", "--allow", str(echo_port),
+             "--devid", "dev2", "--dtk", dev_cred.ensure(os.path.join(LOG, "admin.db"), "dev2"), "--allow", str(echo_port),
              "--config-file", os.path.join(LOG, "agent2.json"), "--verbose"],
             stdout=logs["agent"], stderr=subprocess.STDOUT, env=env)
         procs.append(dev2)

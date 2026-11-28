@@ -451,6 +451,10 @@ bool AdminServer::wsAuthorize(const HttpRequestPtr& req, AdminActor& actor, std:
     return false;
 }
 
+long long AdminServer::actorUserId() const {
+    return currentActor().id;
+}
+
 std::string AdminServer::actorLabel() const {
     AdminActor a = currentActor();
     if (a.username.empty()) return std::string();

@@ -499,6 +499,13 @@ void AdminServer::handleResDeviceUpdate(const HttpContextPtr& ctx, const std::st
             return;
         }
     }
+    // 停用要立刻生效：在线连接不会自己断，这里主动踢一次（重连会被 deviceAuth 拒绝）
+    if (!req.value("enabled", true)) {
+        callRelay([this, &devid]() {
+            relay_->kickAgent(devid.c_str());
+            return std::string("1");
+        });
+    }
     audit(role, "permission.device.update", devid);
     refreshGroupAcl();
     ctx->send("{\"ok\":true}");

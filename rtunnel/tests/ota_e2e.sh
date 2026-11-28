@@ -56,8 +56,9 @@ RELAY_PID=$!
 sleep 0.6
 
 echo "== agent"
+DTK=$(python3 "$ROOT/rtunnel/tests/dev_cred.py" $T/admin.db otae2e)
 RTUNNEL_AGENT_PREFIX="$T/agent" "$T/agent/bin/rtunnel-agent" \
-    --server 127.0.0.1 --port "$RP" --devid otae2e \
+    --server 127.0.0.1 --port "$RP" --devid otae2e --dtk "$DTK" \
     --file-dir "$T/files" --config-file "$T/etc/rtunnel-agent.json" \
     >"$T/agent.log" 2>&1 &
 AGENT_PID=$!

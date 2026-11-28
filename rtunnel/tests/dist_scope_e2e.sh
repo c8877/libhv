@@ -44,8 +44,9 @@ RTUNNEL_CONF_DIR="$T/etc" sh "$PKGROOT/install.sh" \
     --admin-token admintok --admin-db "$T/admin.db" --admin-file-dir "$T/repo" >"$T/relay.log" 2>&1 &
 RELAY_PID=$!
 sleep 0.6
+DTK=$(python3 "$ROOT/rtunnel/tests/dev_cred.py" $T/admin.db owndev)
 RTUNNEL_AGENT_PREFIX="$T/agent" "$T/agent/bin/rtunnel-agent" \
-    --server 127.0.0.1 --port "$RP" --devid owndev \
+    --server 127.0.0.1 --port "$RP" --devid owndev --dtk "$DTK" \
     --file-dir "$T/files" --config-file "$T/etc/rtunnel-agent.json" >"$T/agent.log" 2>&1 &
 AGENT_PID=$!
 sleep 0.8

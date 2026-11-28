@@ -24,6 +24,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+import dev_cred  # noqa: E402
 import e2e  # noqa: E402
 
 BIN, LIB = e2e.BIN, e2e.LIB

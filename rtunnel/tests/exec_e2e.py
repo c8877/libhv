@@ -24,6 +24,7 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import dev_cred  # noqa: E402
 import e2e  # noqa: E402
 
 BIN, LIB = e2e.BIN, e2e.LIB
@@ -140,13 +141,13 @@ def main():
 
         agent1 = subprocess.Popen(
             [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_port),
-             "--devid", "dev1", "--allow-exec", ALLOW,
+             "--devid", "dev1", "--dtk", dev_cred.ensure(os.path.join(LOG, "admin.db"), "dev1"), "--allow-exec", ALLOW,
              "--config-file", os.path.join(LOG, "agent1.json"), "--verbose"],
             stdout=logs["agent1"], stderr=subprocess.STDOUT, env=env)
         procs.append(agent1)
         agent2 = subprocess.Popen(
             [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_port),
-             "--devid", "dev2", "--config-file", os.path.join(LOG, "agent2.json"), "--verbose"],
+             "--devid", "dev2", "--dtk", dev_cred.ensure(os.path.join(LOG, "admin.db"), "dev2"), "--config-file", os.path.join(LOG, "agent2.json"), "--verbose"],
             stdout=logs["agent2"], stderr=subprocess.STDOUT, env=env)
         procs.append(agent2)
 

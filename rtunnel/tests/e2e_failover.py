@@ -17,6 +17,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import dev_cred  # noqa: E402
 import e2e  # noqa: E402
 
 BIN, LIB = e2e.BIN, e2e.LIB
@@ -96,7 +97,7 @@ def main():
                    "--server", "127.0.0.1:%d" % r2_port]
         agent = subprocess.Popen(
             [os.path.join(BIN, "rtunnel-agent")] + servers +
-            ["--devid", "dev1", "--allow", str(echo_port),
+            ["--devid", "dev1", "--dtk", dev_cred.ensure(db, "dev1"), "--allow", str(echo_port),
              "--config-file", os.path.join(LOG, "agent-config.json"), "--verbose"],
             stdout=logs["agent"], stderr=subprocess.STDOUT, env=ENV)
         procs.append(agent)

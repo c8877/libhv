@@ -193,14 +193,6 @@ RELAY_PID=$!
 
 sleep 0.8
 
-"$BIN/rtunnel-agent" --server 127.0.0.1 --port "$RP" --devid uitest \
-  --config-file "$T/agent.json" >"$T/agent.log" 2>&1 &
-AGENT_PID=$!
-
-"$BIN/rtunnel-agent" --server 127.0.0.1 --port "$RP" --devid uitest2 \
-  --config-file "$T/agent2.json" >"$T/agent2.log" 2>&1 &
-AGENT2_PID=$!
-
 # 管理面就绪 + 首次 setup
 ready=0
 for _ in $(seq 1 50); do
@@ -214,6 +206,42 @@ fi
 curl -fsS -X POST -H 'Content-Type: application/json' \
   -d '{"token":"t0k","username":"admin","password":"pass12345"}' \
   "http://127.0.0.1:$AP/api/v1/setup" >/dev/null
+
+# 设备准入只认 dtk + 指纹（与一键安装等价）：先给两台测试设备登记，
+# 否则 agent 会被 relay 以 "device token required" 拒绝。
+FP=$("$BIN/rtunnel-agent" --print-fingerprint 2>/dev/null | sed -n 's/^fingerprint //p')
+if [ -z "$FP" ]; then
+  echo "拿不到设备指纹，无法准备测试设备" >&2
+  exit 3
+fi
+DTK1="dtk-$(printf '1%.0s' $(seq 1 64))"
+DTK2="dtk-$(printf '2%.0s' $(seq 1 64))"
+python3 - "$T/a.db" "$FP" "$DTK1" "$DTK2" <<'PY'
+import hashlib, sqlite3, sys, time
+db_path, fp, dtk1, dtk2 = sys.argv[1:5]
+db = sqlite3.connect(db_path)
+now = int(time.time() * 1000)
+for devid, dtk in (('uitest', dtk1), ('uitest2', dtk2)):
+    cur = db.execute(
+        "insert into admin_tokens(user_id,username,name,token_hash,token_prefix,status,"
+        "expires_at_ms,created_by,created_ms,purpose,variant) "
+        "values(1,'admin',?,?,?,'active',0,'ui-test',?,'device','web')",
+        ('UI 测试设备 ' + devid, hashlib.sha256(dtk.encode()).hexdigest(), dtk[:12], now))
+    db.execute(
+        "insert or replace into device_creds(devid,dtk_id,fingerprint,arch,hostname,fp_source,"
+        "registered_ms,bound_ms,fp_mismatch_ms,fp_mismatch_count) "
+        "values(?,?,?,'x86_64','ui-test','machine-id+mac',?,?,0,0)",
+        (devid, cur.lastrowid, fp, now, now))
+db.commit()
+PY
+
+"$BIN/rtunnel-agent" --server 127.0.0.1 --port "$RP" --devid uitest --dtk "$DTK1" \
+  --config-file "$T/agent.json" >"$T/agent.log" 2>&1 &
+AGENT_PID=$!
+
+"$BIN/rtunnel-agent" --server 127.0.0.1 --port "$RP" --devid uitest2 --dtk "$DTK2" \
+  --config-file "$T/agent2.json" >"$T/agent2.log" 2>&1 &
+AGENT2_PID=$!
 
 # 等两台设备上线（用登录会话，setup 令牌只在初始化前有效）
 curl -fsS -c "$T/cookie" -X POST -H 'Content-Type: application/json' \

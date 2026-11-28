@@ -154,6 +154,8 @@ private:
         audit_.write(who, action, detail);
     }
     std::string actorLabel() const;
+    // 当前请求的操作者账号 id（0 = bootstrap/未登录）
+    long long actorUserId() const;
     // 发布一条事件（线程安全）：写审计的地方顺手发，AI 与页面都从这里订阅
     void emitEvent(const std::string& type, const std::string& data_json);
     // 撤权联动：关闭接入账号的在线会话（token_id>0 时只关该令牌）。

@@ -166,6 +166,38 @@ bool AdminDb::adminTokenCreate(long long user_id, const std::string& username,
     return true;
 }
 
+bool AdminDb::adminTokenCreateDevice(long long user_id, const std::string& name,
+                                    const std::string& variant, const std::string& by,
+                                    std::string& plain_out, long long& id_out, std::string& err) {
+    if (variant != "lite" && variant != "web") { err = "variant 只能是 lite/web"; return false; }
+    plain_out = rtutil::newDeviceToken();
+    if (plain_out.empty()) { err = "随机数不可用"; return false; }
+
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    const char* sql =
+        "INSERT INTO admin_tokens(user_id,username,name,token_hash,token_prefix,status,"
+        "expires_at_ms,created_by,created_ms,purpose,variant) "
+        "SELECT ?,username,?,?,?,'active',0,?,?, 'device',? FROM users WHERE id=?";
+    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) { err = "db error"; return false; }
+    std::string hash = rtutil::sha256Hex(plain_out);
+    std::string prefix = rtutil::tokenPrefix(plain_out);
+    sqlite3_bind_int64(st, 1, user_id);
+    sqlite3_bind_text(st, 2, name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 3, hash.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 4, prefix.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 5, by.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 6, nowMs());
+    sqlite3_bind_text(st, 7, variant.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 8, user_id);
+    bool ok = sqlite3_step(st) == SQLITE_DONE;
+    if (!ok) err = sqlite3_errmsg(db_);
+    sqlite3_finalize(st);
+    if (!ok) return false;
+    id_out = sqlite3_last_insert_rowid(db_);
+    return true;
+}
+
 bool AdminDb::adminTokenCreateInstall(long long user_id, const std::string& username,
                                      const std::string& name, const std::string& variant,
                                      long long expires_at_ms, const std::string& by,
@@ -310,21 +342,25 @@ bool AdminDb::deviceAuth(const std::string& devid, const std::string& dtk,
                          const std::string& fp_json, const std::string& peer_ip,
                          std::string& err) {
     if (devid.empty()) { err = "bad devid"; return false; }
+    if (!rtutil::isDeviceToken(dtk)) { err = "device token required"; return false; }
     std::string fph = rtfp::hashOfJson(fp_json);
+    if (fph.empty()) { err = "device fingerprint required"; return false; }
     long long now = nowMs();
-    long long dtk_id = 0;
-    std::string dtk_hash;
 
     std::lock_guard<std::mutex> lk(mu_);
-    if (!dtk.empty()) {
-        if (!rtutil::isDeviceToken(dtk)) { err = "device token invalid"; return false; }
-        dtk_hash = rtutil::sha256Hex(dtk);
+
+    // 1) 设备令牌：purpose='device'、active、未过期
+    long long dtk_id = 0;
+    {
         sqlite3_stmt* st = nullptr;
         const char* sql =
             "SELECT id,status,expires_at_ms,revoked_ms FROM admin_tokens"
             " WHERE token_hash=? AND purpose='device'";
-        if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) { err = "db error"; return false; }
-        sqlite3_bind_text(st, 1, dtk_hash.c_str(), -1, SQLITE_TRANSIENT);
+        if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
+            err = "db error";
+            return false;
+        }
+        sqlite3_bind_text(st, 1, rtutil::sha256Hex(dtk).c_str(), -1, SQLITE_TRANSIENT);
         if (sqlite3_step(st) != SQLITE_ROW) {
             sqlite3_finalize(st);
             err = "device token invalid";
@@ -338,15 +374,30 @@ bool AdminDb::deviceAuth(const std::string& devid, const std::string& dtk,
         if (status != "active" || revoked != 0) { err = "device token disabled"; return false; }
         if (expires > 0 && now >= expires) { err = "device token expired"; return false; }
     }
-    if (!dtk.empty() && fph.empty()) { err = "device fingerprint required"; return false; }
 
-    long long cred_dtk = -1;   // -1 = 没有记录
+    // 2) 设备是否被停用（权限页「停用设备」要真的挡住连接）。
+    //    没有 res_devices 记录的设备走后续 register 检查，这里不拦。
+    {
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(db_, "SELECT enabled FROM res_devices WHERE devid=?", -1, &st,
+                               nullptr) == SQLITE_OK) {
+            sqlite3_bind_text(st, 1, devid.c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(st) == SQLITE_ROW && sqlite3_column_int(st, 0) == 0) {
+                sqlite3_finalize(st);
+                err = "device disabled";
+                return false;
+            }
+            sqlite3_finalize(st);
+        }
+    }
+
+    // 3) 登记信息：dtk 必须一致，指纹必须一致
+    long long cred_dtk = -1;
     std::string cred_fp;
-    long long cred_registered = 0, cred_bound = 0;
     {
         sqlite3_stmt* st = nullptr;
         if (sqlite3_prepare_v2(db_,
-                "SELECT dtk_id,fingerprint,registered_ms,bound_ms FROM device_creds WHERE devid=?",
+                "SELECT dtk_id,fingerprint FROM device_creds WHERE devid=?",
                 -1, &st, nullptr) != SQLITE_OK) {
             err = "db error";
             return false;
@@ -355,90 +406,23 @@ bool AdminDb::deviceAuth(const std::string& devid, const std::string& dtk,
         if (sqlite3_step(st) == SQLITE_ROW) {
             cred_dtk = dbColInt(st, 0);
             cred_fp = dbColText(st, 1);
-            cred_registered = dbColInt(st, 2);
-            cred_bound = dbColInt(st, 3);
         }
         sqlite3_finalize(st);
     }
-
-    bool ok = true;
-    if (cred_dtk < 0 && dtk.empty()) {
-        // 旧设备：没有登记过 dtk，只记录观察到的指纹（有就记），不强制；
-        // 实际写入在下面的 ok 分支，避免重复 INSERT。
+    if (cred_dtk <= 0) {
+        // 没有登记记录：不能用“首次连接”自封，必须先走一键安装/部署的 register
+        err = "device not registered";
+        return false;
     }
-    else if (cred_dtk < 0 && !dtk.empty()) {
-        // 带 dtk 但不在 device_creds 里：必须走一键安装的 register，不能靠首次连接自封
-        err = "device not registered for this token";
-        ok = false;
-    }
-    else if (cred_dtk > 0 && dtk.empty()) {
-        err = "device token required";
-        ok = false;
-    }
-    else if (cred_dtk > 0 && cred_dtk != dtk_id) {
+    if (cred_dtk != dtk_id) {
         err = "device bound to another token";
-        ok = false;
+        return false;
     }
-    else if (cred_dtk > 0 && !cred_fp.empty() && fph != cred_fp) {
-        err = "device fingerprint mismatch";
-        ok = false;
+    if (cred_fp.empty()) {
+        err = "device fingerprint not bound";
+        return false;
     }
-    if (ok) {
-        if (cred_dtk < 0) {
-            // 旧设备首次连接：记一条 dtk_id=0 的记录（只观察指纹，不强制）
-            sqlite3_stmt* st = nullptr;
-            if (sqlite3_prepare_v2(db_,
-                    "INSERT INTO device_creds(devid,dtk_id,fingerprint,registered_ms,bound_ms,"
-                    " last_auth_ms,last_ip) VALUES(?,?,?,?,?,?,?)",
-                    -1, &st, nullptr) != SQLITE_OK) {
-                err = "db error";
-                return false;
-            }
-            sqlite3_bind_text(st, 1, devid.c_str(), -1, SQLITE_TRANSIENT);
-            sqlite3_bind_int64(st, 2, dtk_id);
-            sqlite3_bind_text(st, 3, fph.c_str(), -1, SQLITE_TRANSIENT);
-            sqlite3_bind_int64(st, 4, now);
-            sqlite3_bind_int64(st, 5, fph.empty() ? 0 : now);
-            sqlite3_bind_int64(st, 6, now);
-            sqlite3_bind_text(st, 7, peer_ip.c_str(), -1, SQLITE_TRANSIENT);
-            bool iok = sqlite3_step(st) == SQLITE_DONE;
-            if (!iok) err = sqlite3_errmsg(db_);
-            sqlite3_finalize(st);
-            ok = iok;
-        }
-        else if (cred_fp.empty() && !fph.empty()) {
-            // 旧设备第一次带指纹 / 登记时没拿到指纹：绑定
-            sqlite3_stmt* st = nullptr;
-            if (sqlite3_prepare_v2(db_,
-                    "UPDATE device_creds SET fingerprint=?,bound_ms=?,last_auth_ms=?,last_ip=?,"
-                    " dtk_id=CASE WHEN dtk_id=0 THEN ? ELSE dtk_id END WHERE devid=?",
-                    -1, &st, nullptr) == SQLITE_OK) {
-                sqlite3_bind_text(st, 1, fph.c_str(), -1, SQLITE_TRANSIENT);
-                sqlite3_bind_int64(st, 2, now);
-                sqlite3_bind_int64(st, 3, now);
-                sqlite3_bind_text(st, 4, peer_ip.c_str(), -1, SQLITE_TRANSIENT);
-                sqlite3_bind_int64(st, 5, dtk_id);
-                sqlite3_bind_text(st, 6, devid.c_str(), -1, SQLITE_TRANSIENT);
-                sqlite3_step(st);
-                sqlite3_finalize(st);
-            }
-        }
-        else {
-            sqlite3_stmt* st = nullptr;
-            if (sqlite3_prepare_v2(db_,
-                    "UPDATE device_creds SET last_auth_ms=?,last_ip=?,"
-                    " dtk_id=CASE WHEN dtk_id=0 THEN ? ELSE dtk_id END WHERE devid=?",
-                    -1, &st, nullptr) == SQLITE_OK) {
-                sqlite3_bind_int64(st, 1, now);
-                sqlite3_bind_text(st, 2, peer_ip.c_str(), -1, SQLITE_TRANSIENT);
-                sqlite3_bind_int64(st, 3, dtk_id);
-                sqlite3_bind_text(st, 4, devid.c_str(), -1, SQLITE_TRANSIENT);
-                sqlite3_step(st);
-                sqlite3_finalize(st);
-            }
-        }
-    }
-    else if (!fph.empty() && !cred_fp.empty()) {
+    if (fph != cred_fp) {
         sqlite3_stmt* st = nullptr;
         if (sqlite3_prepare_v2(db_,
                 "UPDATE device_creds SET fp_mismatch_ms=?,fp_mismatch_count=fp_mismatch_count+1,"
@@ -451,10 +435,22 @@ bool AdminDb::deviceAuth(const std::string& devid, const std::string& dtk,
             sqlite3_step(st);
             sqlite3_finalize(st);
         }
+        err = "device fingerprint mismatch";
+        return false;
     }
 
-    if (ok && dtk_id > 0) {
+    // 4) 记录本次签到
+    {
         sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(db_,
+                "UPDATE device_creds SET last_auth_ms=?,last_ip=? WHERE devid=?",
+                -1, &st, nullptr) == SQLITE_OK) {
+            sqlite3_bind_int64(st, 1, now);
+            sqlite3_bind_text(st, 2, peer_ip.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 3, devid.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_step(st);
+            sqlite3_finalize(st);
+        }
         if (sqlite3_prepare_v2(db_,
                 "UPDATE admin_tokens SET last_used_ms=?,last_used_ip=? WHERE id=?",
                 -1, &st, nullptr) == SQLITE_OK) {
@@ -465,9 +461,7 @@ bool AdminDb::deviceAuth(const std::string& devid, const std::string& dtk,
             sqlite3_finalize(st);
         }
     }
-    (void)cred_registered;
-    (void)cred_bound;
-    return ok;
+    return true;
 }
 
 bool AdminDb::deviceInstallRegister(const std::string& devid, long long install_token_id,
@@ -475,28 +469,49 @@ bool AdminDb::deviceInstallRegister(const std::string& devid, long long install_
                                     const std::string& hostname, const std::string& fp_source,
                                     std::string& fp_out, std::string& err) {
     if (devid.empty() || devid.size() > 96) { err = "bad devid"; return false; }
+    long long dtk_id = 0;
+    {
+        long long now = nowMs();
+        std::lock_guard<std::mutex> lk(mu_);
+        sqlite3_stmt* st = nullptr;
+        const char* sql =
+            "SELECT device_token_id,status,expires_at_ms,revoked_ms FROM admin_tokens"
+            " WHERE id=? AND purpose='install'";
+        if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
+            err = "db error";
+            return false;
+        }
+        sqlite3_bind_int64(st, 1, install_token_id);
+        if (sqlite3_step(st) != SQLITE_ROW) {
+            sqlite3_finalize(st);
+            err = "安装令牌不存在";
+            return false;
+        }
+        dtk_id = dbColInt(st, 0);
+        std::string status = dbColText(st, 1);
+        long long expires = dbColInt(st, 2);
+        long long revoked = dbColInt(st, 3);
+        sqlite3_finalize(st);
+        if (status != "active" || revoked != 0) { err = "安装令牌已失效"; return false; }
+        if (expires > 0 && now >= expires) { err = "安装令牌已过期"; return false; }
+        if (dtk_id <= 0) { err = "安装令牌没有绑定设备令牌"; return false; }
+    }
+    return deviceRegisterWithToken(devid, dtk_id, fp_json, arch, hostname, fp_source, fp_out, err);
+}
+
+bool AdminDb::deviceRegisterWithToken(const std::string& devid, long long dtk_id,
+                                      const std::string& fp_json, const std::string& arch,
+                                      const std::string& hostname, const std::string& fp_source,
+                                      std::string& fp_out, std::string& err) {
+    if (devid.empty() || devid.size() > 96) { err = "bad devid"; return false; }
+    if (dtk_id <= 0) { err = "设备令牌不存在"; return false; }
     std::string fph = rtfp::hashOfJson(fp_json);
     if (fph.empty()) { err = "设备指纹为空：找不到 machine-id / DMI / MAC"; return false; }
     long long now = nowMs();
 
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    const char* sql =
-        "SELECT device_token_id,status,expires_at_ms,revoked_ms FROM admin_tokens"
-        " WHERE id=? AND purpose='install'";
-    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) { err = "db error"; return false; }
-    sqlite3_bind_int64(st, 1, install_token_id);
-    if (sqlite3_step(st) != SQLITE_ROW) { sqlite3_finalize(st); err = "安装令牌不存在"; return false; }
-    long long dtk_id = dbColInt(st, 0);
-    std::string status = dbColText(st, 1);
-    long long expires = dbColInt(st, 2);
-    long long revoked = dbColInt(st, 3);
-    sqlite3_finalize(st);
-    if (status != "active" || revoked != 0) { err = "安装令牌已失效"; return false; }
-    if (expires > 0 && now >= expires) { err = "安装令牌已过期"; return false; }
-    if (dtk_id <= 0) { err = "安装令牌没有绑定设备令牌"; return false; }
-
-    // 设备令牌本身也可能被停用/删除
+    // 设备令牌本身可能被停用/删除
     if (sqlite3_prepare_v2(db_,
             "SELECT status,revoked_ms FROM admin_tokens WHERE id=? AND purpose='device'",
             -1, &st, nullptr) != SQLITE_OK) {
@@ -509,6 +524,22 @@ bool AdminDb::deviceInstallRegister(const std::string& devid, long long install_
     long long drevoked = dbColInt(st, 1);
     sqlite3_finalize(st);
     if (dstatus != "active" || drevoked != 0) { err = "设备令牌已被停用，请重新生成安装命令"; return false; }
+
+    // 一个 dtk 只能登记一台设备：否则同一令牌可以克隆到多台机器上冒充
+    {
+        sqlite3_stmt* st2 = nullptr;
+        if (sqlite3_prepare_v2(db_, "SELECT devid FROM device_creds WHERE dtk_id=? AND devid<>?",
+                               -1, &st2, nullptr) == SQLITE_OK) {
+            sqlite3_bind_int64(st2, 1, dtk_id);
+            sqlite3_bind_text(st2, 2, devid.c_str(), -1, SQLITE_TRANSIENT);
+            bool taken = sqlite3_step(st2) == SQLITE_ROW;
+            sqlite3_finalize(st2);
+            if (taken) {
+                err = "设备令牌已经绑定到另一台设备，请重新生成安装命令";
+                return false;
+            }
+        }
+    }
 
     const char* upsert =
         "INSERT INTO device_creds(devid,dtk_id,fingerprint,arch,hostname,fp_source,"
@@ -530,8 +561,8 @@ bool AdminDb::deviceInstallRegister(const std::string& devid, long long install_
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     if (!ok) err = sqlite3_errmsg(db_);
     sqlite3_finalize(st);
-    if (ok) fp_out = fph;
     if (!ok) return false;
+    fp_out = fph;
 
     // 先落一条设备记录：刚登记还没连上（或指纹被拒）时，列表里也能看到这台机器
     sqlite3_stmt* rs = nullptr;

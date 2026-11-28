@@ -170,7 +170,14 @@ void TunnelLink::onTunnelClose() {
     in_.reset();
 
     if (auth_fatal_) {
-        logf_("[%s] credential rejected, stop reconnecting", logTag());
+        // 准入被拒通常是 relay 侧状态（设备停用/未登记/令牌轮换），
+        // 不让设备就此躺平：清掉标记，用最长退避继续重试，修好后自动回来。
+        logf_("[%s] credential rejected, retry with max backoff", logTag());
+        auth_fatal_ = 0;
+        for (auto& bad : ep_auth_bad_) bad = 0;
+        backoff_ms = 30000;
+        if (!autoReconnect()) return;
+        scheduleReconnect();
         return;
     }
     if (!autoReconnect()) return;

@@ -135,7 +135,10 @@ SSH/SFTP 由内置 libssh2 完成（`3rd/libssh2`，OpenSSL 后端，裁剪源�
 2. **上传**：SFTP 到 `/tmp/rtunnel-deploy-<id>`。
 3. **解包**：`tar --strip-components=1`。
 4. **写配置**（在 `install.sh --start` 之前）：
-   - agent：`/opt/data/etc/rtunnel-agent.args`（`--devid/--server/--allow`）
+   - agent：先采集 machine-id / DMI / MAC，作业内部签发一个设备令牌并登记指纹，然后写
+     `/opt/data/etc/rtunnel-agent.token`（0600，dtk）与 `/opt/data/etc/rtunnel-agent.args`
+     （`--devid/--server/--allow/--dtk-file`）。设备与一键安装装出来的完全一致，同样要过
+     dtk + 指纹签到；签发的 dtk 挂在作业创建人的账号下，失败会回滚删除。
    - relay：`/etc/rtunnel/relay.env`（`RELAY_ARGS`，含 `--admin` 与初始令牌）
    - client：`/etc/rtunnel/client.env`（relay 地址）
    - 自定义前缀时配置目录跟随为 `<prefix>/etc`
@@ -151,7 +154,7 @@ SSH/SFTP 由内置 libssh2 完成（`3rd/libssh2`，OpenSSL 后端，裁剪源�
 
 | 组件 | 必填 | 说明 |
 |---|---|---|
-| agent | 设备 ID、relay 地址 `host:port` | 地址是数据面端口，不是管理台；端口白名单留空表示不转发 |
+| agent | relay 地址 `host:port` | 设备 ID 留空/`auto` 时用目标机 MAC；地址是数据面端口，不是管理台；端口白名单留空表示不转发 |
 | relay | 管理端口（默认 9443）、初始令牌 | 令牌留空自动生成并写进作业日志 |
 | client | relay 地址 | 令牌在管理台签发后写到目标机 |
 

@@ -19,6 +19,8 @@ import subprocess
 import sys
 import tempfile
 import time
+
+import dev_cred  # noqa: E402
 import urllib.error
 import urllib.request
 
@@ -153,7 +155,7 @@ def main():
             stdout=logs[0], stderr=subprocess.STDOUT))
         procs.append(subprocess.Popen(
             [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_p),
-             "--devid", "dev1", "--allow", str(echo_p),
+             "--devid", "dev1", "--dtk", dev_cred.ensure(os.path.join(tmp, "admin.db"), "dev1"), "--allow", str(echo_p),
              "--config-file", os.path.join(tmp, "agent.json")],
             stdout=logs[1], stderr=subprocess.STDOUT))
 

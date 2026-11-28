@@ -23,6 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import dev_cred  # noqa: E402
 import e2e  # noqa: E402
 
 BIN, LIB = e2e.BIN, e2e.LIB
@@ -374,7 +375,7 @@ def main():
         # 起一个带受控执行的 agent：propose_exec 要求 caps.exec=1，否则工具会提前拒绝
         agent = subprocess.Popen(
             [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_port),
-             "--devid", "dev1", "--allow-exec", "echo *;rm *",
+             "--devid", "dev1", "--dtk", dev_cred.ensure(os.path.join(LOG, "admin.db"), "dev1"), "--allow-exec", "echo *;rm *",
              "--config-file", os.path.join(LOG, "agent1.json")],
             stdout=open(os.path.join(LOG, "agent1.log"), "w"), stderr=subprocess.STDOUT, env=env)
         online = False

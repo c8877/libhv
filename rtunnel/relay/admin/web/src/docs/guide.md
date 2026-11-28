@@ -96,6 +96,7 @@ rtunnel-agent --server relay.example.com --port 18443 --devid box-001
 - 安装令牌只能下载脚本、安装包和登记指纹，不能登录管理台；到期自动失效，在「API Token」里
   显示为「临时安装」。dtk 显示为「设备令牌」，停用/删除后对应设备会掉线。
 - 目标机只需要 `sh`、`curl`、`tar` 和 root 权限；装完会自动重启服务。
+- 用 SSH 部署装 agent 时同样会自动签发设备令牌并登记指纹，不需要额外配置。
 
 #### 设备所在子网够不到主 relay
 

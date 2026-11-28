@@ -1,5 +1,4 @@
 #include "relay_server.hpp"
-#include "../common/device_fp.hpp"
 
 #include "hversion.h"
 #include "cpputil/json.hpp"
@@ -2060,26 +2059,48 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
                 hio_close(c->io);
                 return;
             }
-            // 可选尾部（新 agent 才发）：auth_type + dtk + 指纹分量 JSON。
-            // 旧 agent 在 devid 之后就结束，r.remaining()==0。
+            // AUTH 尾部固定为 auth_type + dtk + 指纹分量 JSON，缺字段即协议错误。
+            // 按需 agent（devid = a:<user>）由 relay 自己拉起、复用客户端证书，
+            // 没有独立设备令牌，是唯一允许 auth_type=0 的情形。
+            const bool ondemand = strncmp(c->devid, "a:", 2) == 0;
             uint8_t auth_type = 0;
             std::string dtk, fp_json;
             if (r.remaining() > 0) auth_type = r.u8();
-            // 令牌字段始终存在（agent 没令牌时是空串），后面才是指纹分量
-            if (!r.err && r.remaining() > 0) dtk = r.strBytes();
-            if (!r.err && r.remaining() > 0) fp_json = r.strBytes();
-            if (r.err || auth_type > 2 || (auth_type == 2 && dtk.empty())) {
+            if (r.remaining() > 0) dtk = r.strBytes();
+            if (r.remaining() > 0) fp_json = r.strBytes();
+            if (r.err) {
+                sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::PROTOCOL_ERROR, "bad auth payload");
+                hio_close(c->io);
+                return;
+            }
+            if (!ondemand) {
+                // 普通设备必须用一键安装签发的 dtk + 现场指纹签到
+                if (auth_type != rtnp::AUTH_TOKEN || dtk.empty() || fp_json.empty()) {
+                    logf_("[relay] device auth rejected: %s (device token required)",
+                          c->devid);
+                    sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::UNAUTHORIZED, "device token required");
+                    hio_close(c->io);
+                    return;
+                }
+            }
+            else if (auth_type != 0 && auth_type != rtnp::AUTH_TOKEN) {
                 sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::PROTOCOL_ERROR, "bad auth payload");
                 hio_close(c->io);
                 return;
             }
             // A 侧按需 agent 用 a:<user> 注册，证书 SAN 仍是 user（复用客户端证书）
             const char* san_expect = c->devid;
-            if (strncmp(san_expect, "a:", 2) == 0) san_expect += 2;
+            if (ondemand) san_expect += 2;
             if (!checkPeerSan(c, san_expect, "device", "devid")) return;
-            // 设备签到：dtk + 指纹。管理台注入的校验器负责查库与首次绑定；
-            // 独立 relay 没注入时保持旧行为（只信 devid/mTLS）。
-            if (agent_auth_hook_) {
+            // 设备签到：dtk + 指纹由管理台的账号库校验；没有注入校验器说明
+            // 这套 relay 没接账号库，任何设备都不放行（不再有“只信 devid”的退路）。
+            if (!agent_auth_hook_) {
+                logf_("[relay] device auth rejected: %s (admin db not attached)", c->devid);
+                sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::UNAUTHORIZED, "device auth unavailable");
+                hio_close(c->io);
+                return;
+            }
+            if (!ondemand) {
                 std::string aerr;
                 if (!agent_auth_hook_(c->devid, dtk, fp_json, c->remote_addr, aerr)) {
                     logf_("[relay] device auth rejected: %s (%s)", c->devid, aerr.c_str());
@@ -2088,9 +2109,6 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
                     hio_close(c->io);
                     return;
                 }
-                c->cred_bound = !dtk.empty();
-                std::string fph = rtfp::hashOfJson(fp_json);
-                snprintf(c->fingerprint, sizeof(c->fingerprint), "%s", fph.c_str());
             }
             // 顶替旧连接
             RelayConn* old = findAgent(c->devid);
