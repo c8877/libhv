@@ -50,17 +50,30 @@ bool contains(const std::string& hay, const std::string& needle) {
     return !needle.empty() && hay.find(needle) != std::string::npos;
 }
 
-// 逗号分隔（中英文逗号都认）
+// 关键词分隔：中英文逗号、顿号、空格、制表符。
+// 中文标点是多字节 UTF-8，按字节匹配（用 '，' 这种多字符常量永远匹配不上）。
 std::vector<std::string> splitKeywords(const std::string& s) {
+    static const char* kSeps[] = {"\xEF\xBC\x8C",  // ，
+                                  "\xE3\x80\x81",  // 、
+                                  ",", " ", "\t"};
     std::vector<std::string> out;
     std::string cur;
-    for (char c : s) {
-        if (c == ',' || c == '，' || c == ' ' || c == '\t') {
+    for (size_t i = 0; i < s.size();) {
+        bool sep = false;
+        for (const char* sp : kSeps) {
+            size_t n = strlen(sp);
+            if (s.compare(i, n, sp) == 0) {
+                i += n;
+                sep = true;
+                break;
+            }
+        }
+        if (sep) {
             if (!cur.empty()) out.push_back(cur);
             cur.clear();
-        } else {
-            cur.push_back(c);
+            continue;
         }
+        cur.push_back(s[i++]);
     }
     if (!cur.empty()) out.push_back(cur);
     return out;

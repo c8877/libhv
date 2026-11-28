@@ -214,18 +214,7 @@ die() { printf '安装失败: %s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" = "0" ] || die "需要 root 权限，请用 sudo sh 重跑"
 [ -n "$DTK" ] || die "安装令牌没有绑定设备令牌，请回管理台重新生成命令"
 
-# 只保留能安全放进 JSON 的字符；与 agent/common/device_fp 的规范化一致
-clean() { printf '%s' "$1" | tr -cd 'A-Za-z0-9._:/-' | tr 'A-F' 'a-f' | cut -c1-128; }
-read_first() {
-    for f in "$@"; do
-        [ -r "$f" ] || continue
-        v=$(head -n1 "$f" 2>/dev/null | tr -d ' \t\r\n')
-        if [ -n "$v" ]; then printf '%s' "$v"; return 0; fi
-    done
-    return 0
-}
-
-# 架构归一：与仓库里的包名一致
+# 架构归一：与仓库里的包名一致（要在下载前决定取哪个包）
 ARCH=$(uname -m)
 case "$ARCH" in
     armv6l|armv7l|armv8l|arm|armhf) ARCH=armv7l ;;
@@ -233,61 +222,16 @@ case "$ARCH" in
     amd64) ARCH=x86_64 ;;
 esac
 
-# 设备 ID = MAC：取第一个真实网卡的 MAC，跳过容器/虚拟设备
-MAC=""
-for f in /sys/class/net/*/address; do
-    [ -r "$f" ] || continue
-    n=${f#/sys/class/net/}
-    n=${n%/address}
-    case "$n" in
-        lo|docker*|veth*|br-*|virbr*|cni*|flannel*|tun*|tap*|wg*|tailscale*|zt*) continue ;;
-    esac
-    a=$(tr 'A-F' 'a-f' < "$f" 2>/dev/null | tr -d ' \n')
-    case "$a" in ""|00:00:00:00:00:00) continue ;; esac
-    MAC=$a
-    break
-done
-[ -n "$MAC" ] || die "找不到网卡 MAC，无法生成设备 ID"
-
-DEVID=$(printf '%s' "$MAC" | tr -d ':-')
-
-# 设备指纹分量：machine-id / DMI / MAC。agent 启动时会用同样的分量重算，
-# 这里先登记，relay 才能把 dtk 和这台机器绑定起来。
-FP_MACHINE_ID=$(clean "$(read_first /etc/machine-id /var/lib/dbus/machine-id)")
-FP_PRODUCT_UUID=$(clean "$(read_first /sys/class/dmi/id/product_uuid)")
-FP_BOARD_SERIAL=$(clean "$(read_first /sys/class/dmi/id/board_serial)")
-FP_PRODUCT_SERIAL=$(clean "$(read_first /sys/class/dmi/id/product_serial)")
-FP_HOSTNAME=$(clean "$(hostname 2>/dev/null || true)")
-FP_MAC=$(clean "$MAC")
-
 case "$VARIANT" in lite|web) ;; *) die "安装变体不对: $VARIANT" ;; esac
 
 TMP=$(mktemp -d /tmp/rtunnel-install.XXXXXX) || die "mktemp 失败"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
-say "设备 ID : $DEVID"
 say "架构    : $ARCH"
 say "变体    : $VARIANT"
 say "relay   : $SERVER"
 
-# 先把设备指纹登记到 relay：这之后 dtk 才和这台机器绑定
-REG_JSON=$(printf '{"devid":"%s","arch":"%s","hostname":"%s","machine_id":"%s","product_uuid":"%s","board_serial":"%s","product_serial":"%s","mac":"%s"}' \
-    "$DEVID" "$ARCH" "$FP_HOSTNAME" "$FP_MACHINE_ID" "$FP_PRODUCT_UUID" \
-    "$FP_BOARD_SERIAL" "$FP_PRODUCT_SERIAL" "$FP_MAC")
-say "登记设备指纹…"
-curl -fsSLk --retry 2 --connect-timeout 10 -X POST \
-    -H 'Content-Type: application/json' -d "$REG_JSON" \
-    "$BASE/install/$TOKEN/register" -o "$TMP/register.json" \
-    || die "设备登记失败（令牌可能已过期，回管理台重新生成）"
-FP=$(sed -n 's/.*"fingerprint"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/register.json" | head -1)
-if [ -n "$FP" ]; then
-    say "设备指纹: $(printf '%s' "$FP" | cut -c1-16)…"
-else
-    say "设备指纹: 已登记（relay 未返回摘要）"
-fi
-
 say "下载安装包…"
-
 curl -fsSLk --retry 2 --connect-timeout 10 \
     "$BASE/install/$TOKEN/pkg?arch=$ARCH" -o "$TMP/pkg.tar.gz" \
     || die "下载失败（令牌可能已过期，回管理台重新生成）"
@@ -295,6 +239,30 @@ curl -fsSLk --retry 2 --connect-timeout 10 \
 tar -tzf "$TMP/pkg.tar.gz" >/dev/null 2>&1 || die "安装包不完整"
 mkdir -p "$TMP/pkg"
 tar -xzf "$TMP/pkg.tar.gz" --strip-components=1 -C "$TMP/pkg" || die "解压失败"
+
+# 设备 ID 与指纹都取自包里这个 agent 自己：安装脚本不再复制一份取网卡/读
+# machine-id 的规则，指纹因此不会因为「两处各算一份」而对不上。
+say "读取设备指纹…"
+FP_OUT=$("$TMP/pkg/bin/rtunnel-agent" --print-fingerprint 2>/dev/null) \
+    || die "包里的 agent 不支持 --print-fingerprint，请先在管理台发布新版安装包"
+FP_JSON=$(printf '%s\n' "$FP_OUT" | sed -n 's/^components //p' | head -1)
+FP_HASH=$(printf '%s\n' "$FP_OUT" | sed -n 's/^fingerprint //p' | head -1)
+FP_SRC=$(printf '%s\n' "$FP_OUT" | sed -n 's/^source //p' | head -1)
+[ -n "$FP_JSON" ] || die "读取设备指纹失败（读不到 machine-id / DMI / MAC）"
+
+DEVID=$(printf '%s' "$FP_JSON" | sed -n 's/.*"mac":"\([^"]*\)".*/\1/p' | tr -d ':-')
+[ -n "$DEVID" ] || die "找不到网卡 MAC，无法生成设备 ID"
+
+say "设备 ID : $DEVID"
+say "设备指纹: $(printf '%s' "$FP_HASH" | cut -c1-16)…（$FP_SRC）"
+
+# 登记：把 devid 拼进 agent 给的分量里，字段名与 relay 的 deviceInstallRegister 一致
+REG_JSON=$(printf '{"devid":"%s",%s' "$DEVID" "${FP_JSON#\{}")
+say "登记设备指纹…"
+curl -fsSLk --retry 2 --connect-timeout 10 -X POST \
+    -H 'Content-Type: application/json' -d "$REG_JSON" \
+    "$BASE/install/$TOKEN/register" -o "$TMP/register.json" \
+    || die "设备登记失败（令牌可能已过期，回管理台重新生成）"
 
 # 身份参数必须在 install.sh --start 之前落盘（agent 启动时会检查 --devid）。
 # dtk 单独放 0600 文件，args 里只保存路径，避免明文出现在进程参数里。

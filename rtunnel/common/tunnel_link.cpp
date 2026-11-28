@@ -73,12 +73,12 @@ void TunnelLink::handleFrame(rtnp::Frame* f) {
         rtnp::Writer w;
         w.str(identity());
         // AUTH：identity + auth_type + token + extra
-        //   0 = 无凭证；1 = client 的 rtk-；2 = agent 的 dtk-
+        //   0 = 无凭证（仅按需 agent）；1 = client 的 rtk-；2 = agent 的 dtk-
         // client 的身份完全由令牌决定，identity 只对 agent（devid）有意义。
         // extra 是 agent 的设备指纹分量（str json），旧 relay 忽略。
         bool has_token = auth_token[0] != '\0';
         uint8_t at = 0;
-        if (has_token) at = (role() == rtnp::ROLE_AGENT) ? rtnp::AUTH_TOKEN : 1;
+        if (has_token) at = (role() == rtnp::ROLE_AGENT) ? rtnp::AUTH_DTK : rtnp::AUTH_RTK;
         w.u8(at);
         w.str(has_token ? auth_token : "");
         std::string extra = authExtra();

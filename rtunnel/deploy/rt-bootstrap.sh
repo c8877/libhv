@@ -4,7 +4,8 @@
 # 前置：机器上已有一个可用的 rtunnel-client（首次用 scp/镜像预置），并且有
 # 可读的 atk- 令牌文件（只需 repo.read；发布机才有 repo.write）。
 #
-#   rt-bootstrap.sh --component relay|agent|client [--version latest|1.4.130]
+#   rt-bootstrap.sh --component relay|client [--version latest|1.4.130]
+#   rt-bootstrap.sh --component agent      # 仅升级：设备必须已由一键安装接入
 #                   [--arch $(uname -m)] [--variant web|lite]
 #                   [--rt URL] [--atk-file F] [--insecure] [--tls-ca F]
 #                   [--client BIN] [--workdir DIR] [--prefix P]
@@ -72,6 +73,16 @@ if [ -z "$PREFIX" ]; then
         agent) PREFIX=/opt/rtunnel/agent ;;
         client) PREFIX=/opt/rtunnel/client ;;
     esac
+fi
+
+# 设备首次接入必须由管理台签发 dtk 并登记指纹；这个脚本只负责换包，
+# 所以只在设备已经有身份参数时才允许安装 agent。
+if [ "$COMPONENT" = agent ] && [ "$ACTION" = install ]; then
+    ARGS_FILE=${RTUNNEL_ARGS_FILE:-/opt/data/etc/rtunnel-agent.args}
+    if ! grep -q -- '--dtk' "$ARGS_FILE" 2>/dev/null; then
+        echo "首次接入设备请用管理台「部署 → 一键安装」；rt-bootstrap 只用于升级已接入的设备" >&2
+        exit 2
+    fi
 fi
 
 # ---- 运维子命令：交给已安装的 install.sh

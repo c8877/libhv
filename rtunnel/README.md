@@ -22,8 +22,9 @@ curl/scp/ssh。
 # B
 build/bin/rtunnel-relay --host 0.0.0.0 --port 8443 \
     --admin 0.0.0.0:9443 --admin-token <首次初始化令牌> --admin-db /var/lib/rtunnel/admin.db
-# C
-build/bin/rtunnel-agent --server B_IP --port 8443 --devid PILE-000123 --allow 22
+# C（首次接入用管理台「部署 → 一键安装」；手工启动必须带 --dtk-file）
+build/bin/rtunnel-agent --server B_IP --port 8443 --devid PILE-000123 \
+    --dtk-file /opt/data/etc/rtunnel-agent.token --allow 22
 # A（rtk- 令牌在管理台「组织与权限 → 接入账号」签发）
 build/bin/rtunnel-client --server B_IP --port 8443 --token rtk-... --socks5 127.0.0.1:1080
 ```

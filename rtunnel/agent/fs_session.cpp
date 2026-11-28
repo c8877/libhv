@@ -619,7 +619,7 @@ void Session::handleDownloadAck(const nlohmann::json& j, uint32_t id) {
     pumpDownload();
 }
 
-void Session::handleDownloadCancel(const nlohmann::json& j, uint32_t id) {
+void Session::handleDownloadCancel(const nlohmann::json& /*j*/, uint32_t id) {
     if (dl_active_ && id == dl_id_) {
         cancelDownload();
         json o;

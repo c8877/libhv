@@ -117,8 +117,15 @@ if [ -f "$PKG_DIR/SHA256SUMS" ]; then
 fi
 
 if [ "$START" = 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-    if ! grep -q -- '--devid' /opt/data/etc/rtunnel-agent.args 2>/dev/null; then
-        echo "请先在 /opt/data/etc/rtunnel-agent.args 设置 AGENT_ARGS（至少包含 --devid 和 --server）" >&2
+    # 设备准入只认 dtk + 指纹（见 docs/relay/deploy.md），args 必须由一键安装或
+    # 部署作业写入；这里只做前置检查，装完启动不起来比装失败更难查。
+    ARGS_FILE=${RTUNNEL_ARGS_FILE:-/opt/data/etc/rtunnel-agent.args}
+    if ! grep -q -- '--devid' "$ARGS_FILE" 2>/dev/null; then
+        echo "缺少 $ARGS_FILE：首次接入请用管理台「部署 → 一键安装」生成的命令" >&2
+        exit 5
+    fi
+    if ! grep -q -- '--dtk' "$ARGS_FILE" 2>/dev/null; then
+        echo "$ARGS_FILE 里没有设备令牌（--dtk-file）：请重新生成一键安装命令" >&2
         exit 5
     fi
 fi

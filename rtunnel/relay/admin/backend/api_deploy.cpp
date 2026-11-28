@@ -1057,7 +1057,6 @@ void AdminServer::deployRunJob(long long job_id) {
     }
 
     const std::string sudop = dSudoPrefix(h);
-    auto feed = [&]() { return (h.sudo && h.auth == "password") ? h.secret + "\n" : std::string(); };
 
     // 4. 写配置（必须在 install.sh --start 之前，agent 会检查 args 文件）
     if (component == "agent") {

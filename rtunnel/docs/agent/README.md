@@ -5,13 +5,20 @@
 
 ## 运行
 
+首次接入由管理台「部署 → 一键安装」完成：脚本采集指纹、登记并写好 dtk 与 args。
+手工启动时 `--dtk-file` 必须有，否则 agent 直接退出（准入只认 dtk + 指纹）：
+
 ```bash
-build/bin/rtunnel-agent --server 192.168.1.133 --port 8443 --devid board01 --allow 22
+build/bin/rtunnel-agent --server 192.168.1.133 --port 8443 --devid board01 \
+    --dtk-file /opt/data/etc/rtunnel-agent.token --allow 22
 
 # 带本地页（局域网可访问）
 build/bin/rtunnel-agent --server 192.168.1.133 --port 18443 --devid board01 \
+    --dtk-file /opt/data/etc/rtunnel-agent.token \
     --allow 22 --local-web 0.0.0.0:8080 --file-rw --file-token <token>
 ```
+
+唯一例外是 relay 拉起的按需 agent（`--devid a:<user>`），它复用客户端证书、不需要 dtk。
 
 ## 参数
 
@@ -115,6 +122,7 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 按需采集（relay 只内�
 
 ```bash
 ./rtunnel-agent --server 192.168.1.133 --port 18443 --devid board01 \
+    --dtk-file /opt/data/etc/rtunnel-agent.token \
     --allow 22 --local-web 0.0.0.0:8080
 ```
 

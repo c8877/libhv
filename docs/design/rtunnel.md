@@ -327,7 +327,7 @@ sequenceDiagram
 |---|---|---|---|
 | `0x01` | `HELLO` | 双向 | `u8 role`(1=C,2=A) + `u8 ver` + `str agent_ver` + `u32 capabilities` |
 | `0x02` | `HELLO_ACK` | B→对端 | `u16 max_payload` + `u8 auth_methods`(bit0 mTLS,1 token) + `u32 keepalive_ms` + `u32 capabilities` |
-| `0x03` | `AUTH` | 双向 | C：`str devid` + `u8 auth_type`(0=none,1=`dtk-` 设备令牌) + `str dtk` + `str 指纹分量 JSON`；A：`str identity`（保留）+ `u8 auth_type`(0=none,1=`rtk-` 令牌,3=管理台内部代理) + `str token`（尾部扩展字段旧端忽略） |
+| `0x03` | `AUTH` | 双向 | C：`str devid` + `u8 auth_type`(0=无凭证，仅按需 agent `a:<user>`；2=`AUTH_DTK` dtk- 设备令牌) + `str dtk` + `str 指纹分量 JSON`；A：`str identity`（保留）+ `u8 auth_type`(0=none,1=`AUTH_RTK` rtk-,3=`AUTH_INTERNAL_PROXY` 内部代理) + `str token`（尾部扩展字段旧端忽略） |
 | `0x04` | `AUTH_OK` | B→对端 | `str devid`（规范化）+ `u32 keepalive_ms` |
 | `0x05` | `AUTH_FAIL` | B→对端 | `u16 code + str msg` |
 | `0x06` | `PING` | 双向 | `u64 时间戳ms` |

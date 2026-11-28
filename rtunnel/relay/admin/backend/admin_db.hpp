@@ -175,7 +175,6 @@ public:
     // 接入账号（subject_type='client'）的权限组
     bool permGroupsOfClient(long long account_id, std::vector<long long>& ids);
     bool permSetClientGroups(long long account_id, const std::vector<long long>& ids, std::string& err);
-    bool clientPermsOf(long long account_id, std::set<std::string>& out, bool& super);
     bool permSetUserGroups(long long user_id, const std::vector<long long>& ids, std::string& err);
     // 有效授权：账号只由组成员关系求值，角色不参与
     bool permScopeOfUser(long long user_id, DbPermScope& out);
@@ -197,7 +196,6 @@ public:
                        int online, long long seen_ms);
     bool resDevicesMarkOffline(const std::vector<std::string>& online);
     bool permSubjects(std::string& json_out);
-    bool permMembersOfGroup(long long gid, std::string& json_out);
     std::string permMembersOfGroupLocked(long long gid);
 
     bool dictPorts(const std::string& q, std::string& json_out);
@@ -292,8 +290,6 @@ public:
     // （before_ms 传上一页最后一条的 updated_ms，0 表示从头），会话内消息按 id 升序。
     bool aiSessionCreate(const std::string& subject, const std::string& title, long long& out_id,
                          std::string& err);
-    bool aiSessionAppend(long long session_id, const std::string& subject, const std::string& role,
-                         const std::string& content, const std::string& extra, std::string& err);
     // 一轮问答：一次事务写 user + assistant，顺带更新计数/时间，并在标题为空时用问句生成
     bool aiSessionAddTurn(long long session_id, const std::string& subject,
                           const std::string& user_content, const std::string& reply,

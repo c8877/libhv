@@ -120,8 +120,13 @@ enum Role : uint8_t {
     ROLE_CLIENT = 2,
 };
 
-constexpr uint8_t AUTH_MTLS  = 0x01;
-constexpr uint8_t AUTH_TOKEN = 0x02;
+// AUTH 帧里的凭证类型（不是 TLS 状态，mTLS 由连接层单独判断）：
+//   0 = 无凭证，仅 relay 拉起的按需 agent(a:<user>) 用
+//   1 = 接入令牌 rtk-（client）；3 = 管理台内部代理（进程内密钥）
+//   2 = 设备令牌 dtk-（agent），必须与设备指纹一起通过签到
+constexpr uint8_t AUTH_RTK = 0x01;
+constexpr uint8_t AUTH_DTK = 0x02;
+constexpr uint8_t AUTH_INTERNAL_PROXY = 0x03;
 
 struct Frame {
     uint8_t        type;

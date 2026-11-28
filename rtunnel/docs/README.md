@@ -20,7 +20,11 @@ rtunnel 用 A（开发者机）→ B（有公网的 relay）→ C（设备）三
 | [`agent/ota.md`](agent/ota.md) | OTA 流程、状态机、失败回滚 | 发版/现场 |
 
 设计推演（反向通道的取舍、协议表、状态机）在
-[`../../docs/design/rtunnel.md`](../../docs/design/rtunnel.md)；测试环境直推在
+[`../../docs/design/rtunnel.md`](../../docs/design/rtunnel.md)；图表汇总在
+[`rtunnel-diagrams.md`](../../docs/design/rtunnel-diagrams.md)，接入账号/Token 与详情页的
+设计稿在 [`account-token.md`](../../docs/design/account-token.md)、
+[`account-detail.md`](../../docs/design/account-detail.md)，部署包格式在
+[`deploy-packages.md`](../../docs/design/deploy-packages.md)；测试环境直推在
 [`../deploy/DEPLOY.md`](../deploy/DEPLOY.md)。
 
 ## 5 分钟跑通（明文）
@@ -35,9 +39,10 @@ rtunnel 用 A（开发者机）→ B（有公网的 relay）→ C（设备）三
     --admin-ca-cert ca.crt --admin-ca-key ca.key --admin-cert-dir certs \
     --admin-file-dir files
 
-# C：板子 192.168.1.55
+# C：板子 192.168.1.55（首次接入用管理台「部署 → 一键安装」生成的命令；
+#    手工启动必须带 --dtk-file，准入只认 dtk + 设备指纹）
 ./build/bin/rtunnel-agent --server 192.168.1.133 --port 18443 --devid board01 \
-    --allow 22 --allow-shell
+    --dtk-file /opt/data/etc/rtunnel-agent.token --allow 22 --allow-shell
 
 # A：开发机（rtk- 令牌来自管理台「组织与权限 → 接入账号」）
 ./build/bin/rtunnel-client --server 192.168.1.133 --port 18443 --token rtk-... \

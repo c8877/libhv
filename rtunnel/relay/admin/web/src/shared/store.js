@@ -22,11 +22,6 @@ export function roleOf() {
   return (auth.me && auth.me.role) || 'viewer'
 }
 
-// 资源权限：/me 返回 super + perms，菜单与按钮都按资源键判断
-export function permsOf() {
-  return new Set((auth.me && auth.me.perms) || [])
-}
-
 export function isSuper() {
   return !!(auth.me && auth.me.super)
 }
@@ -35,10 +30,6 @@ export function can(key) {
   if (!key || key === 'auth') return !!auth.me
   if (isSuper()) return true
   return !!(auth.me && Array.isArray(auth.me.perms) && auth.me.perms.includes(key))
-}
-
-export function canAny(...keys) {
-  return keys.some((k) => can(k))
 }
 
 export function siteTitle() {

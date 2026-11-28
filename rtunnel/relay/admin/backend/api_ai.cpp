@@ -444,7 +444,7 @@ void AdminServer::handleAiConfigGet(const HttpContextPtr& ctx) {
 // 只接受三件事：provider、model、可选的 endpoint 覆盖（自定义/网关时需要）。
 // max_tokens/temperature/timeout 之类不再暴露：运维答问题用默认值足够，
 // 暴露出来只会让人不知道该填什么。
-void AdminServer::handleAiConfigSet(const HttpContextPtr& ctx, const std::string& role) {
+void AdminServer::handleAiConfigSet(const HttpContextPtr& ctx, const std::string& /*role*/) {
     std::string subject = aiSubject(currentActor());
     if (subject.empty()) {
         apiError(ctx, HTTP_STATUS_UNAUTHORIZED, "请先登录管理台再配置模型");
@@ -512,7 +512,7 @@ void AdminServer::handleAiConfigSet(const HttpContextPtr& ctx, const std::string
     handleAiConfigGet(ctx);
 }
 
-void AdminServer::handleAiKeySet(const HttpContextPtr& ctx, const std::string& role) {
+void AdminServer::handleAiKeySet(const HttpContextPtr& ctx, const std::string& /*role*/) {
     std::string subject = aiSubject(currentActor());
     if (subject.empty()) {
         apiError(ctx, HTTP_STATUS_UNAUTHORIZED, "请先登录管理台再配置模型");
@@ -553,7 +553,7 @@ void AdminServer::handleAiKeySet(const HttpContextPtr& ctx, const std::string& r
     handleAiConfigGet(ctx);
 }
 
-void AdminServer::handleAiKeyClear(const HttpContextPtr& ctx, const std::string& role) {
+void AdminServer::handleAiKeyClear(const HttpContextPtr& ctx, const std::string& /*role*/) {
     std::string subject = aiSubject(currentActor());
     if (subject.empty()) {
         apiError(ctx, HTTP_STATUS_UNAUTHORIZED, "请先登录管理台再配置模型");
@@ -1414,7 +1414,7 @@ void aiWriteBrief(const std::string& path, const std::string& libver,
 
 }  // namespace
 
-void AdminServer::handleAiChat(const HttpContextPtr& ctx, const std::string& role) {
+void AdminServer::handleAiChat(const HttpContextPtr& ctx, const std::string& /*role*/) {
     // 每个账号用自己的配置：换人登录就是换模型/换密钥，不共享
     std::string subject = aiSubject(currentActor());
     AiProfile prof = loadAiProfile(db_, cfg_.db_path, subject);

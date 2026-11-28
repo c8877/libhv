@@ -289,7 +289,7 @@ AUTH 载荷：
 
 ```
 str  identity          // 保留字段，不参与认证
-u8   auth_type         // 0=none（agent） 1=rtk- 接入令牌 3=管理台内部代理
+u8   auth_type         // 0=none（仅按需 agent） 1=rtk- 接入令牌 2=dtk- 设备令牌 3=管理台内部代理
 str  token
 ```
 

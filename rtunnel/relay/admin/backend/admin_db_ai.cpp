@@ -165,42 +165,6 @@ bool AdminDb::aiSessionCreate(const std::string& subject, const std::string& tit
     return ok;
 }
 
-bool AdminDb::aiSessionAppend(long long session_id, const std::string& subject,
-                              const std::string& role, const std::string& content,
-                              const std::string& extra, std::string& err) {
-    std::lock_guard<std::mutex> lk(mu_);
-    sqlite3_stmt* st = nullptr;
-    // 用 subject 做条件，避免拼错 id 写到别人的会话里
-    if (sqlite3_prepare_v2(db_,
-            "INSERT INTO ai_messages(session_id,role,content,extra,created_ms)"
-            " SELECT id,?,?,?,? FROM ai_sessions WHERE id=? AND subject=?",
-            -1, &st, nullptr) != SQLITE_OK) {
-        err = "db error";
-        return false;
-    }
-    sqlite3_bind_text(st, 1, role.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 2, content.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 3, extra.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(st, 4, AdminDb::nowMs());
-    sqlite3_bind_int64(st, 5, session_id);
-    sqlite3_bind_text(st, 6, subject.c_str(), -1, SQLITE_TRANSIENT);
-    bool ok = sqlite3_step(st) == SQLITE_DONE && sqlite3_changes(db_) > 0;
-    if (!ok) err = "会话不存在";
-    sqlite3_finalize(st);
-    if (!ok) return false;
-
-    st = nullptr;
-    if (sqlite3_prepare_v2(db_,
-            "UPDATE ai_sessions SET msg_count=msg_count+1,updated_ms=? WHERE id=?",
-            -1, &st, nullptr) != SQLITE_OK)
-        return true;   // 消息已写入，计数没更新不影响读取
-    sqlite3_bind_int64(st, 1, AdminDb::nowMs());
-    sqlite3_bind_int64(st, 2, session_id);
-    sqlite3_step(st);
-    sqlite3_finalize(st);
-    return true;
-}
-
 bool AdminDb::aiSessionAddTurn(long long session_id, const std::string& subject,
                                const std::string& user_content, const std::string& reply,
                                const std::string& extra, std::string& err) {

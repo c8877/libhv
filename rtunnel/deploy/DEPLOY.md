@@ -36,7 +36,13 @@ RTUNNEL_ARCH=armv7l RTUNNEL_PKG_RUNNER="qemu-arm-static -L $SYSROOT" \
 
 ### 2. 推送安装
 
-paramiko（`sshpass` 没装，用 python + paramiko 最省事）：
+**首次接入不要用这一步**：设备准入只认 dtk + 指纹，身份参数必须由管理台写入。
+
+- 有 SSH：管理台「部署 → 主机」登记后起作业，作业内部签发 dtk、登记指纹并写
+  `/opt/data/etc/rtunnel-agent.{token,args}`（见 `../docs/relay/deploy.md`）。
+- 没有 SSH：管理台「部署 → 一键安装」生成 `curl … | sh` 命令，在设备上执行。
+
+这一步只用于**换二进制（升级）**，不改身份参数：
 
 1. sftp 上传 tar.gz 到设备 `/tmp`，比对 sha256
 2. 解到 `/tmp/rtunnel-pkg-<版本>`
@@ -44,9 +50,10 @@ paramiko（`sshpass` 没装，用 python + paramiko 最省事）：
 4. `systemctl restart rtunnel-agent`
 
 `install.sh` 只在配置不存在时写 `/opt/data/etc/rtunnel-agent.json`，升级不会覆盖现有能力配置；
-旧版本目录保留，软链切到新版本，`--rollback` 可退回。
+旧版本目录保留，软链切到新版本，`--rollback` 可退回。启动前它会检查 args 里有
+`--devid` 与 `--dtk`，缺了直接报错（不然会装成功但连不上）。
 
-或者走仓库自举（设备上有 `rtunnel-client` 时）：
+设备上已有 `rtunnel-client` 时也可以用它换包（同样是升级，不写身份）：
 
 ```bash
 RT=https://192.168.1.133:9443 ATK_FILE=/etc/rtunnel/atk \

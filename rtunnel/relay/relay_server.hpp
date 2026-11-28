@@ -56,7 +56,7 @@ struct RelayStream {
     int          a_closed = 0;
     int          c_closed = 0;
     int          opened = 0;             // OPEN_OK 经过 relay 时置位
-    int          a_readonly = 0;         // 只读串口流：丢弃 client 方向的 DATA（兼容旧 agent）
+    int          a_readonly = 0;         // 只读串口流：relay 侧也丢弃 client 方向的 DATA
     uint16_t     port = 0;               // OPEN 目标端口，用量上报用
     const char*  kind = nullptr;         // shell/tty/fs/svc/port，事件用
     uint64_t     opened_at_ms = 0;       // 建流时间（管理台展示）

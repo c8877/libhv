@@ -42,25 +42,6 @@ bool canCreateRole(const AdminActor& a, const std::string& r) {
 }
 } // namespace
 
-bool AdminServer::tokenGroupDevids(std::vector<std::string>& out) {
-    // 令牌组：以 actor.token_scoped 表示
-    if (!tl_actor.is_client && tl_actor.token_scoped) {
-        out.assign(tl_actor.devices.begin(), tl_actor.devices.end());
-        return true;
-    }
-    return false;
-}
-
-bool AdminServer::clientGroupDevids(std::vector<std::string>& out) {
-    if (!tl_actor.is_client) return false;
-    out.assign(tl_actor.devices.begin(), tl_actor.devices.end());
-    return true;
-}
-
-bool AdminServer::tokenScoped() {
-    return tl_actor.token_scoped || (tl_actor.is_client && tl_actor.token_id > 0);
-}
-
 // 只按设备列表过滤（全部设备 / 超级权限不限制）
 bool AdminServer::scopeRestricted() {
     // 接入账号的「全部设备」只在租户内成立，列表仍要按租户过滤

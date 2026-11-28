@@ -58,7 +58,7 @@ void closeJobFd(const std::shared_ptr<ProxyJob>& job, int fd) {
 
 void runDeviceProxy(std::shared_ptr<ProxyJob> job, const HttpContextPtr& ctx,
                     std::string req, const std::string& prefix, const std::string& devid,
-                    const std::string& port_s, int port, const AdminConfig& cfg,
+                    const std::string& /*port_s*/, int port, const AdminConfig& cfg,
                     bool head_request) {
     ProxyGuard guard;
     std::string err;

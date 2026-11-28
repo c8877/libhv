@@ -2,13 +2,6 @@
 export const TEXT_ORDERS = ['ascending', 'descending']
 export const NUM_ORDERS = ['descending', 'ascending']
 
-export function numBy(fn) {
-  return (row) => {
-    const n = Number(fn(row))
-    return Number.isFinite(n) ? n : 0
-  }
-}
-
 // 先按全量数据排序再分页时用：order 为 Element 的 ascending / descending
 export function sortByOrder(rows, prop, order, getters = {}) {
   if (!prop || !order) return rows

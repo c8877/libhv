@@ -53,7 +53,7 @@ struct AdminConfig {
 struct AdminActor {
     long long   id = 0;          // 0 = bootstrap token
     std::string username;
-    std::string role;            // superadmin / admin / user / token-role
+    std::string role;            // admin / manager / operator / viewer（只用于账号管理层级）
     std::string ip;              // 请求来源地址，审计用
     long long   token_id = 0;    // >0 表示本次请求由 atk- Token 鉴权
     bool        super = false;   // 超级权限组：跳过资源校验
@@ -119,9 +119,7 @@ private:
     AdminActor  currentActor() const;
     std::vector<std::string> myDevids();
     bool        ownsDevid(const std::string& devid);
-    bool        clientGroupDevids(std::vector<std::string>& out);
     bool        scopeRestricted();
-    bool        tokenScoped();   // 仅当本次请求由绑定了权限组的 atk Token 发起
     // 给予边界：返回空串表示允许，否则是拒绝原因。
     // want 描述要授予的资源/设备/端口；一律要求是本操作者有效权限的子集。
     std::string grantDenied(const DbPermScope& want) const;
@@ -140,8 +138,6 @@ private:
     // 主体换组后按类型断开已收窄的会话
     void        kickSubjectShrunk(const std::string& type, const std::string& id,
                                   const DbPermScope& before, const char* reason);
-    // atk Token 授权范围内的设备；未绑定权限组时返回 false
-    bool        tokenGroupDevids(std::vector<std::string>& out);
     // WebSocket 握手鉴权（浏览器自动带 Cookie）
     bool        wsAuthorize(const HttpRequestPtr& req, AdminActor& actor, std::string& role);
     void        audit(const std::string& role, const std::string& action, const std::string& detail);

@@ -1377,12 +1377,6 @@ std::string AdminDb::permMembersOfGroupLocked(long long gid) {
     return arr.dump();
 }
 
-bool AdminDb::permMembersOfGroup(long long gid, std::string& json_out) {
-    std::lock_guard<std::mutex> lk(mu_);
-    json_out = permMembersOfGroupLocked(gid);
-    return true;
-}
-
 bool AdminDb::permGroupSetMembers(long long id,
                                   const std::vector<std::pair<std::string, std::string>>& members,
                                   std::string& err) {
@@ -1648,41 +1642,6 @@ bool AdminDb::permSetClientGroups(long long account_id, const std::vector<long l
     exec("COMMIT", e);
     return true;
 }
-
-bool AdminDb::clientPermsOf(long long account_id, std::set<std::string>& out, bool& super) {
-    out.clear();
-    super = false;
-    std::lock_guard<std::mutex> lk(mu_);
-    sqlite3_stmt* st = nullptr;
-    const char* sql =
-        "SELECT g.super,r.resource_key FROM perm_group_members m"
-        " JOIN perm_groups g ON g.id=m.group_id"
-        " JOIN perm_group_resources r ON r.group_id=g.id AND r.allowed=1"
-        " JOIN perm_resources p ON p.key=r.resource_key AND p.enabled=1"
-        " WHERE m.subject_type='client' AND m.subject_id=?";
-    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
-    std::string sid = std::to_string(account_id);
-    sqlite3_bind_text(st, 1, sid.c_str(), -1, SQLITE_TRANSIENT);
-    while (sqlite3_step(st) == SQLITE_ROW) {
-        if (sqlite3_column_int(st, 0) != 0) super = true;
-        std::string k = dbColText(st, 1);
-        if (!k.empty()) out.insert(k);
-    }
-    sqlite3_finalize(st);
-    // 超级组没有逐条资源，单独判断一次
-    st = nullptr;
-    if (!super &&
-        sqlite3_prepare_v2(db_, "SELECT MAX(g.super) FROM perm_group_members m"
-                               " JOIN perm_groups g ON g.id=m.group_id"
-                               " WHERE m.subject_type='client' AND m.subject_id=?",
-                           -1, &st, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(st, 1, sid.c_str(), -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(st) == SQLITE_ROW) super = sqlite3_column_int(st, 0) != 0;
-    }
-    sqlite3_finalize(st);
-    return true;
-}
-
 
 // ---------------------------------------------------------------- 有效授权与设备资源
 

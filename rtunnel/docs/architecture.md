@@ -20,7 +20,8 @@
 rtunnel/
 ├── rtnp/       协议库：Frame / Decoder / Writer / Reader（纯 C++11，无依赖）
 ├── common/     共享组件：TunnelLink（长连接 HELLO/AUTH 状态机、心跳、退避重连）、
-│               net_scan（子网扫描）、nmap_run（nmap 参数校验与执行）
+│               device_fp（设备指纹采集与摘要）、net_scan（子网扫描）、
+│               nmap_run（nmap 参数校验与执行）、token_util（atk/dtk 生成与校验）
 ├── relay/      relay 主程序 + admin/（管理台：HTTP、SQLite、AI、部署）
 ├── agent/      agent 主程序 + web/（内嵌设备本地页，构建产物）
 ├── client/     client 主程序

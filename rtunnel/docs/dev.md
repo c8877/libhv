@@ -78,6 +78,10 @@ build/bin/rtunnel-endpoint-test            # --server 地址解析单测
 不碰 `~/.ssh`，也不需要 root；覆盖 RSA/ed25519 私钥、密码错、主机密钥变化、
 服务端慢发 banner、扫描双引擎、包路径越界。
 
+e2e 里起 agent 的用例都要先登记设备凭据（准入只认 dtk + 指纹）：直接
+`dev_cred.ensure(db, devid)`（Python）或 `tests/dev_cred.py <db> <devid>`（shell）拿一个 dtk
+传给 `--dtk`，脚本会往测试库里写设备令牌与指纹。新增用例照这个模式写，不要绕过登记。
+
 ### UI（Playwright）
 
 ```bash

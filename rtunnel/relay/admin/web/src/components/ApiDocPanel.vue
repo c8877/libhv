@@ -174,7 +174,7 @@ import { ArrowRight, Search } from '@element-plus/icons-vue'
 import { copyText } from '@/shared/utils.js'
 import { ATK_UNAVAILABLE, DOCS, ERRORS, GROUPS } from '@/shared/api-docs.js'
 
-const props = defineProps({
+defineProps({
   token: { type: Object, default: null },
   compact: { type: Boolean, default: false },
 })

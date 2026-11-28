@@ -1479,7 +1479,7 @@ uint64_t RelayServer::agentBootMs(const char* devid) {
     return it == agent_boot_ms.end() ? 0 : it->second;
 }
 
-void RelayServer::onOtaAck(RelayConn* c, const rtnp::Frame* f) {
+void RelayServer::onOtaAck(RelayConn* /*c*/, const rtnp::Frame* f) {
     auto it = ota_applies.find(f->sid);
     if (it == ota_applies.end()) return;
     OtaApply& s = it->second;
@@ -1701,7 +1701,7 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
         }
         rtnp::Writer w;
         w.u16(rtnp::MAX_PAYLOAD);
-        w.u8(rtnp::AUTH_MTLS);
+        w.u8(rtnp::AUTH_RTK);
         w.u32(15000);
         w.u32(0);
         // 尾部（旧端忽略）：relay 的语义版本与最低支持版本
@@ -2075,7 +2075,7 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             }
             if (!ondemand) {
                 // 普通设备必须用一键安装签发的 dtk + 现场指纹签到
-                if (auth_type != rtnp::AUTH_TOKEN || dtk.empty() || fp_json.empty()) {
+                if (auth_type != rtnp::AUTH_DTK || dtk.empty() || fp_json.empty()) {
                     logf_("[relay] device auth rejected: %s (device token required)",
                           c->devid);
                     sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::UNAUTHORIZED, "device token required");
@@ -2083,7 +2083,7 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
                     return;
                 }
             }
-            else if (auth_type != 0 && auth_type != rtnp::AUTH_TOKEN) {
+            else if (auth_type != 0 && auth_type != rtnp::AUTH_DTK) {
                 sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::PROTOCOL_ERROR, "bad auth payload");
                 hio_close(c->io);
                 return;
@@ -2167,12 +2167,13 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
         } else {
             // identity 字段仍保留在协议里（mTLS 下用于比对证书），但 client 不再用它登录
             r.str(c->user, sizeof(c->user));
-            // 凭证：u8 auth_type(0=none,1=接入令牌 rtk-,3=管理台内部代理) + str token
+            // 凭证：u8 auth_type(0=none, 1=rtk-, 3=内部代理) + str token
             uint8_t auth_type = r.err ? 0 : r.u8();
             char tok[256] = {0};
-            if (!r.err && (auth_type == 1 || auth_type == 3)) r.str(tok, sizeof(tok));
+            if (!r.err && (auth_type == rtnp::AUTH_RTK || auth_type == rtnp::AUTH_INTERNAL_PROXY))
+                r.str(tok, sizeof(tok));
 
-            if (!r.err && auth_type == 3) {
+            if (!r.err && auth_type == rtnp::AUTH_INTERNAL_PROXY) {
                 // AdminServer 与本对象同进程：启动时生成的随机密钥不落盘、不配置，
                 // 管理台侧已按账号/设备范围鉴权，这里只校验密钥后放行。
                 if (admin_proxy_secret.empty() || tok != admin_proxy_secret) {
@@ -2194,7 +2195,7 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
                 return;
             }
 
-            if (r.err || auth_type != 1 || !rtutil::isClientToken(tok)) {
+            if (r.err || auth_type != rtnp::AUTH_RTK || !rtutil::isClientToken(tok)) {
                 sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::UNAUTHORIZED, "rtk- token required");
                 hio_close(c->io);
                 return;

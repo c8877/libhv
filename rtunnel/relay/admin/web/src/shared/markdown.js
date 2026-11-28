@@ -263,8 +263,3 @@ export function renderMarkdown(src) {
 
   return { html: blocks.join('\n'), headings }
 }
-
-// 提取标题（不生成 HTML），给只需要目录的地方用
-export function markdownHeadings(src) {
-  return renderMarkdown(src).headings
-}

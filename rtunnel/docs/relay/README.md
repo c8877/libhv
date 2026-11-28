@@ -48,6 +48,9 @@ build/bin/rtunnel-relay --port 8443 --tls-cert server.crt --tls-key server.key
 
 - mTLS：`--tls-ca` 让 B 要求客户端证书。C 侧校验证书 SAN 与 `AUTH.devid` 一致，
   A 侧校验 SAN 与 `AUTH.user` 一致——**身份以证书为准，不接受自报**。
+- 设备除了（可选的）mTLS，还必须过设备签到：`AUTH` 带 `dtk` 与现场采集的指纹分量，
+  relay 查 `device_creds` 核对，dtk 不一致/指纹变化/设备停用都拒绝。dtk 由管理台的一键
+  安装或部署作业签发，见 [`deploy.md`](deploy.md)。
 - C 侧用 `--tls-cert/--tls-key` 提供设备证书；`--tls-sni` 填 B 证书的主机名。
 - 管理台 HTTPS 与数据面 TLS 是两套参数，互不影响。自签证书首次访问需手动信任。
 
@@ -62,7 +65,8 @@ A/C 都支持多个 relay 地址，按顺序尝试，连上后保持（sticky，
 
 ```bash
 # 重复 --server 或逗号分隔都行；host[:port] 用 --port 作默认端口
-build/bin/rtunnel-agent  --server r1.example.com:8443,r2.example.com:8443 --devid dev1 --allow 22
+build/bin/rtunnel-agent  --server r1.example.com:8443,r2.example.com:8443 --devid dev1 \
+    --dtk-file /opt/data/etc/rtunnel-agent.token --allow 22
 build/bin/rtunnel-client --server r1.example.com --server r2.example.com --port 8443 \
     --token rtk-... --socks5 127.0.0.1:1080
 # IPv6 用方括号：--server [2001:db8::1]:8443

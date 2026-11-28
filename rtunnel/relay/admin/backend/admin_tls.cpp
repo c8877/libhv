@@ -175,7 +175,7 @@ static std::string buildSan(const std::string& extra_host) {
     return san;
 }
 
-static bool generate(const std::string& dir, const std::string& extra_host, int days,
+static bool generate(const std::string& /*dir*/, const std::string& extra_host, int days,
                      std::string& cert_path, std::string& key_path, std::string& err) {
     EVP_PKEY* pkey = NULL;
     X509* x = NULL;
