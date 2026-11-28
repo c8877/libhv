@@ -24,8 +24,10 @@
 ### 1.2 非目标（v1）
 
 - 不做通用 VPN、不做 UDP 转发。
-- 不支持从 C 访问设备内网其他主机（仅 `127.0.0.1`）。
-- 不做设备发现/端口扫描。
+- 数据面不中继设备内网：`OPEN` 默认只连 `127.0.0.1`；`OPEN_LAN` 只用于管理台经设备跳到
+  同子网主机的 22 端口做部署，不是通用的内网转发。
+- 设备发现由 agent 侧完成（`SCAN_REQ` / `NMAP_REQ`），只允许私有 IPv4 网段；relay 不提供
+  公网扫描能力，也不做扫描结果的长期存储。
 - 不承担设备业务协议（OCPP 等）；本隧道是运维旁路。
 
 ---
@@ -374,12 +376,16 @@ sequenceDiagram
 | `0x44` | `EXEC_REQ` | B→C | `str json {argv,cwd,timeout_ms,max_bytes}`，sid 为请求号；argv 逐段匹配 `--allow-exec`，不经过 shell |
 | `0x45` | `EXEC_DATA` | C→B | 每块 `u8 tag + u32 大端长度 + 数据`：tag `0`=stdout、`1`=stderr；按序拼接，sid 回显 |
 | `0x46` | `EXEC_END` | C→B | `str json {ok,exit_code,signal,duration_ms,stdout_bytes,stderr_bytes,truncated,timed_out,error}` |
+| `0x47` | `SCAN_REQ` | B→C | `str json {cidr,port,timeout_ms,engine}`，sid 为请求号；`cidr` 空表示用设备第一个私有 IPv4 的网段（最多 /24） |
+| `0x48` | `SCAN_INFO` | C→B | `str json {ok,error,engine,cidr,scanned,duration_ms,items}`，sid 回显；`items` 每项 `{host,port,service,rtt_ms}` |
+| `0x49` | `NMAP_REQ` | B→C | `str json` 场景化 nmap 参数（`target/profile/timing/port_mode/…`），sid 为请求号；目标只允许私有 IPv4 网段 |
+| `0x4A` | `NMAP_INFO` | C→B | `u16 part + u16 total + str chunk`，按 24KB 顺序分块回传；拼好后是 `{ok,error,version,command,hosts,text,…}`，sid 回显 |
 
 **会话级（stream_id > 0）**
 
 | type | 名称 | 方向 | payload |
 |---|---|---|---|
-| `0x10` | `OPEN` | A→B / B→C | A→B：`str devid + u16 port`；B→C：`u16 port`（C 固定连 `127.0.0.1`）；`flags & 0x0001 = OPEN_SHELL`，`0x0002 = OPEN_TTY`（payload `str devid + str tty_path + u32 baud + u8 db/par/stop`，`0x0004` 只读监听 / `0x0008` 接管 / `0x0040` 只读打开），`0x0010 = OPEN_FS`，`0x0020 = OPEN_SVC` |
+| `0x10` | `OPEN` | A→B / B→C | A→B：`str devid + u16 port`；B→C：`u16 port`（C 固定连 `127.0.0.1`）；`flags & 0x0001 = OPEN_SHELL`，`0x0002 = OPEN_TTY`（payload `str devid + str tty_path + u32 baud + u8 db/par/stop`，`0x0004` 只读监听 / `0x0008` 接管 / `0x0040` 只读打开），`0x0010 = OPEN_FS`，`0x0020 = OPEN_SVC`，`0x0080 = OPEN_LAN`（B→C payload 改为 `str host + u16 port`，只允许私有 IPv4，端口限 22 或 `--allow`） |
 | `0x11` | `OPEN_OK` | C→B→A | `str bound_host + u16 bound_port` |
 | `0x12` | `OPEN_FAIL` | C/B→A | `u16 code + str msg` |
 | `0x13` | `DATA` | 双向 | 原始字节 |
@@ -622,6 +628,8 @@ B 内置管理台（libhv HttpService + WebSocket），**独立 worker 线程**�
 | POST | `/api/v1/operations/plan`、`/{id}/apply`、`/{id}/verify` | 操作作业三阶段，见 §13.13 |
 | GET | `/api/v1/operations` | 作业列表（按 devid / limit） |
 | PUT | `/api/v1/agents/{devid}/caps` | 在线改端口/Shell/串口/OTA 开关（按字段校验资源键） |
+| POST | `/api/v1/agents/{devid}/scan`、`/api/v1/agents/{devid}/nmap` | 设备子网扫描、场景化 nmap，见 §13.9.2 |
+| GET | `/install/{token}`、`/install/{token}/pkg` | 一键安装脚本与安装包（`purpose=install` 临时 atk，不走管理鉴权） |
 | POST | `/api/v1/agents/{devid}/kick` | 强制设备下线（agent 自动重连） |
 | GET | `/api/v1/clients`、`/api/v1/streams` | 客户端与流列表 |
 | DELETE | `/api/v1/streams/{a_sid}` | 踢单个会话（双侧 RESET） |
@@ -859,7 +867,7 @@ SSH 地址与凭据，平台直接连过去装 agent/relay/client。
   只接受列表里存在的包，仓库外的路径和 `..` 一律拒绝。页面上的「上传安装包」复用
   `/api/v1/files` 的分片协议，但落点按包名自动建成 `packages/<组件>/<版本>/<架构>/`
   （目录不存在就逐级创建），只需要 `deploy.write`，上传完 OTA 也能直接用。
-- **网段扫描**（`POST /api/v1/deploy/scan`，`relay/admin/backend/deploy_scan.cpp`）：登记主机前
+- **网段扫描**（`POST /api/v1/deploy/scan`，`common/net_scan.cpp`）：登记主机前
   先找出网段里开着 SSH 的机器，扫到的地址直接带进登记表单。relay 上装了 nmap 就用
   `nmap -Pn -n -p<port> --open -T4 --max-retries 1 --host-timeout 4s -oG -`（`-Pn` 避免屏蔽 ICMP
   的主机被漏掉；`-n` 不反解 DNS）；没有 nmap 的精简镜像/静态版退回内置的非阻塞 TCP connect
@@ -868,14 +876,49 @@ SSH 地址与凭据，平台直接连过去装 agent/relay/client。
   个地址，拒 /15 及更大；`engine=nmap` 时没有 nmap 直接报错，而不是悄悄换成内置扫描。
   扫描结果会和已登记的 host:port 比对，回 `known`/`host_id`，避免重复登记。
 
-- **页面结构**：顶部是全局动作（扫描网段 / 登记主机 / 刷新），下面三个页签「部署 / 主机 / 记录」。
+- **页面结构**：顶部是全局动作（扫描网段 / 登记主机 / 刷新），下面四个页签「部署 / 一键安装 /
+  主机 / 记录」。
   部署表单按「目标主机 → 安装内容 → 接入参数」分节，安装目录与服务接管收进「高级」；
   选中主机自动探测，架构 / systemd / 是否 root / `/tmp` 剩余空间内联展示，包架构与目标不符时
   就地告警并在提交前二次确认；底部摘要行给出「装什么 → 装到哪 → 怎么接管」，主机或包没选好
   时提交按钮不可点。主机行只留「部署」主操作，测试/编辑/删除收进「更多」；记录页可按状态筛选，
   停在记录页或抽屉打开时自动刷新，日志追加时若用户没往上翻就跟随到底，并提供复制日志。
 
-权限：`deploy.read`（看主机与作业、扫描网段）、`deploy.write`（增删改主机、上传包、提交/取消作业）。
+- **一键安装（免 SSH）**：不想登记主机/保存凭据时，部署页直接签发一个 `purpose=install` 的
+  临时 atk（`admin_tokens.purpose/variant`），生成 `curl -fsSLk '<relay>/install/<atk>?server=…&allow=…' | sh`。
+  目标机只要有 `sh/curl/tar` 和 root：脚本识别 `uname -m` 与第一块有 MAC 的网卡，设备 ID 即
+  `<arch><mac>`；按架构在 `packages/agent/` 找该变体最新包，写 `/opt/data/etc/rtunnel-agent.args`
+  后执行包内 `install.sh --start`，有 systemd 再 restart。安装令牌不能调管理 API，
+  只能取 `/install/:token` 与 `/install/:token/pkg`，到期自动失效；同一令牌可在多台机器执行。
+
+权限：`deploy.read`（看主机与作业、扫描网段）、`deploy.write`（增删改主机、上传包、签发安装令牌、提交/取消作业）。
+
+### 13.9.2 设备局域网（扫描、nmap 与跳板部署）
+
+目标：设备所在子网够不到主 relay 时，不用去现场——让设备自己扫子网、经它把 agent 装到新主机；
+新主机装完仍然直连主 relay 数据面，设备只当 SSH 跳板。
+
+- **扫描在设备上做**：`SCAN_REQ(0x47)` → `SCAN_INFO(0x48)`，管理台
+  `POST /api/v1/agents/:devid/scan` 转发。`cidr` 留空时 agent 取自己第一个私有 IPv4 的网段
+  （最多 /24）；只允许私有网段、单次最多 1024 个地址；有 nmap 用 nmap，没有就退回内置
+  TCP connect（128 并发、读 `SSH-` 横幅）。relay 只做转发与 `known` 标注，不参与探测。
+- **nmap 场景面板**：`NMAP_REQ(0x49)` / `NMAP_INFO(0x4A)`，参数在 `common/nmap_run.cpp`
+  校验后直接 `execv`（不经过 shell），覆盖主机发现/端口/服务/系统/脚本/综合/自定义；
+  结果按 24KB 分块，relay 按 `part/total` 顺序拼装，单次上限 2MB。扫描跑在独立的
+  `rtagent-nmap` 线程（队列深度 2），不占进程/网络/存储查询线程，也不和 exec 排队。
+  能力位 `caps.nmap` / `caps.nmap_version` 随 SYSINFO 上报；没有 nmap 时面板禁用，
+  「接入新主机」的内置扫描不受影响，装好 nmap 后下一次请求重新探测路径。
+- **跳板连接**：`OPEN_LAN(0x0080)`，B→C payload 是 `str host + u16 port`。agent 只接受
+  私有 IPv4，端口限 22 或 `--allow` 里的端口，避免设备被当成任意 TCP 出口。relay 侧
+  `openStreamSocket()` 用 socketpair + 收发线程把 RTNP DATA 流伪装成普通 fd，直接交给
+  libssh2；发送方向受 credit 限制，接收方向先入队、写完本地再回 `WINDOW`，形成端到端
+  背压（否则 relay 的发送缓冲会被撑爆而断链）。
+- **部署复用**：`deploy_jobs` 的 `options.via_devid` 指向跳板设备，预检/传包/解包/写参数/
+  install.sh/重启/验证全部沿用 13.9.1。`options.devid=auto` 会用目标机 `uname -m` +
+  第一块有 MAC 的网卡现算 `<arch><mac>`。
+- **边界**：目标机仍要能直连主 relay 数据面；设备不做数据面中继。凭据只存在 relay 的
+  `deploy/` 目录，不落设备。安装完成后统一 `systemctl restart`——`install.sh --start` 只
+  enable，已在跑的服务不会自动换到新二进制/新 devid。
 
 ### 13.10 用量与配额（按量计费底座）
 

@@ -10,7 +10,7 @@ relay / client 装上去，不用先手工 scp。测试环境改用直推（不�
 扫描网段（可选）→ 登记主机 → 测试连接 → 选安装包 → 填参数 → 开始部署
       ↓                                         ↓
    nmap / TCP                          预检 → 传包 → 解包 → 写配置
-                                                  → install.sh → 验证 → 清理
+                                                  → install.sh → 重启 → 验证 → 清理
 ```
 
 ## 一键安装（免 SSH）
@@ -79,8 +79,6 @@ curl -fsSLk 'https://relay:9443/install/atk-…?server=10.0.0.10:18443&allow=22'
   扫描不受影响。装好 nmap 后不用重启 agent，下一次请求会重新探测路径。
 - 协议：`NMAP_REQ(0x49)` / `NMAP_INFO(0x4A)`，结果按 24KB 分块回传，relay 拼好后交给
   管理端；单次结果上限 2MB。
-- 安装完成后会 `systemctl restart` 对应服务：`install.sh --start` 只做 `enable`，已在跑的服务
-  不会自动换到新二进制/新 devid。验证步骤在重启之后读版本与状态。
 
 ## 扫描网段
 
@@ -136,9 +134,12 @@ SSH/SFTP 由内置 libssh2 完成（`3rd/libssh2`，OpenSSL 后端，裁剪源�
    - client：`/etc/rtunnel/client.env`（relay 地址）
    - 自定义前缀时配置目录跟随为 `<prefix>/etc`
 5. **执行**包内 `install.sh`（`--no-units` 时只装文件，不 enable/start）。
-6. **验证**：版本、`systemctl is-active`、relay 额外探 `https://127.0.0.1:<admin>/`；
+6. **重启**：有 systemd 时 `systemctl restart` 对应服务（`rtunnel-agent` / `rtunnel-relay` /
+   `rtunnel-client-socks`）。`install.sh --start` 只做 `enable`，已在跑的服务不会自动换到新
+   二进制/新 devid；`--no-units` 时跳过。
+7. **验证**：版本、`systemctl is-active`、relay 额外探 `https://127.0.0.1:<admin>/`；
    只装文件时只比对版本。
-7. **清理**临时目录。
+8. **清理**临时目录。
 
 ## 参数与约束
 

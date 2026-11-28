@@ -13,10 +13,10 @@ rtunnel 用 A（开发者机）→ B（有公网的 relay）→ C（设备）三
 | [`dev.md`](dev.md) | 构建、测试、打包、发布、自举 | 开发/发版 |
 | [`troubleshooting.md`](troubleshooting.md) | 连不上、打不开、权限拒绝的排查表 | 现场 |
 | [`relay/README.md`](relay/README.md) | relay 运行、TLS/mTLS、多 relay、下发列表、运维 | 部署 B 的人 |
-| [`relay/admin.md`](relay/admin.md) | 管理台：权限、Token、设备页、文件/分发/OTA、AI、Web 终端 | 用管理台的人 |
-| [`relay/deploy.md`](relay/deploy.md) | 从管理台 SSH 到内网主机装组件、扫网段 | 运维 |
+| [`relay/admin.md`](relay/admin.md) | 管理台：权限、Token、设备页、文件/分发/OTA、局域网/nmap、AI、Web 终端 | 用管理台的人 |
+| [`relay/deploy.md`](relay/deploy.md) | SSH 到内网主机装组件、扫网段、一键安装、经设备接入子网主机 | 运维 |
 | [`client/README.md`](client/README.md) | A 端：SOCKS5、端口映射、按需 shell、repo 子命令 | 开发者 |
-| [`agent/README.md`](agent/README.md) | C 端：能力开关、系统信息、本地页、文件/服务管理 | 设备侧 |
+| [`agent/README.md`](agent/README.md) | C 端：能力开关、系统信息、本地页、文件/服务管理、子网扫描/nmap | 设备侧 |
 | [`agent/ota.md`](agent/ota.md) | OTA 流程、状态机、失败回滚 | 发版/现场 |
 
 设计推演（反向通道的取舍、协议表、状态机）在

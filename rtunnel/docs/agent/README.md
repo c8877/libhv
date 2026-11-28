@@ -96,8 +96,8 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 按需采集（relay 只内�
   直接 `execv`（不经 shell），支持主机发现/端口/服务/系统/脚本/综合/自定义；结果按 24KB
   分块回传。能力位 `caps.nmap` 与 `caps.nmap_version` 随 HELLO/SYSINFO 上报，没有 nmap 时
   面板会被禁用。
-  `OPEN_LAN(0x0080)` 让设备连它子网里的主机（`str host + u16 port`），只接受私有 IPv4，
-  端口限 22 或 `--allow`，供「部署」经设备跳板装 agent 用。
+- 子网跳板：`OPEN_LAN(0x0080)` 让设备连它子网里的主机（B→C payload `str host + u16 port`），
+  只接受私有 IPv4，端口限 22 或 `--allow`，供「部署」经设备跳板装 agent 用。
 - 受控执行：`POST /api/v1/agents/{devid}/exec` 执行 `--allow-exec` 白名单里的 argv
   （不经 shell），stdout/stderr 分流、超时强杀、超字节截断，写审计 `device.exec`。
 
@@ -145,6 +145,7 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 按需采集（relay 只内�
 | 主事件循环 | 启动 | 隧道帧、定时器、所有 agent 状态 |
 | 查询 worker（`rtagent-query`） | 首次进程/网络/诊断请求；web 版本地页预热 | 进程双采样、网络/IPC 快照、诊断包 |
 | 阻塞 worker（`rtagent-work`） | 首次服务列表或展开存储分区 | systemctl/journalctl 与目录树扫描共用一个线程，服务优先；存储结果 60s 复用 |
+| nmap worker（`rtagent-nmap`） | 首次 nmap 场景扫描 | 一次扫描可能几分钟，单独一条线程、队列深度 2，不与进程/网络/存储/exec 排队 |
 | HTTP IO | 启用 `--local-web` | 本地页与 WebSocket |
 | `hv::async` | 首个异步接口请求 | 进程/网络/存储接口，上限 4、空闲 15s 退出 |
 

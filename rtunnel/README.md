@@ -42,7 +42,7 @@ build/bin/rtunnel-client --server B_IP --port 8443 --token rtk-... --socks5 127.
 | 管理台/设备页怎么设计、怎么改 | [`docs/uiue.md`](docs/uiue.md) |
 | relay 运行、TLS、多 relay、运维 | [`docs/relay/README.md`](docs/relay/README.md) |
 | 管理台功能（权限、文件、OTA、AI） | [`docs/relay/admin.md`](docs/relay/admin.md) |
-| 从管理台把组件装到内网主机 | [`docs/relay/deploy.md`](docs/relay/deploy.md) |
+| 装组件到内网主机（SSH / 一键安装 / 经设备接入子网） | [`docs/relay/deploy.md`](docs/relay/deploy.md) |
 | A 端（client）用法 | [`docs/client/README.md`](docs/client/README.md) |
 | C 端（agent）能力、本地页 | [`docs/agent/README.md`](docs/agent/README.md) |
 | agent OTA 升级与回滚 | [`docs/agent/ota.md`](docs/agent/ota.md) |
