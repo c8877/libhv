@@ -25,6 +25,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <mutex>
 #include <string>
 
@@ -152,7 +153,7 @@ inline void hvJsonHandler(int level, const char* buf, int len) {
 struct LogState {
     logger_t*  err      = nullptr;   // stderr sink
     logger_t*  file     = nullptr;   // 文件 sink（不设 handler，hlog 自己落盘与轮转）
-    int        level    = RTLOG_INFO;
+    std::atomic<int> level{RTLOG_INFO};   // logEnabled 走无锁读
     bool       json     = false;
     bool       has_file = false;
     bool       inited   = false;
@@ -169,14 +170,14 @@ inline LogState& logState() {
 inline void logInitLocked(LogState& st) {
     if (st.inited) return;
     st.inited = true;
-    st.level = logDefaultLevel();
+    st.level.store(logDefaultLevel());
 
     st.err = logger_create();
     logger_set_handler(st.err, stderr_logger);
     logger_enable_color(st.err, 0);
     logger_set_format(st.err, RTLOG_TEXT_FORMAT);
     logger_set_max_bufsize(st.err, 4096);
-    logger_set_level(st.err, logToHlogLevel(st.level));
+    logger_set_level(st.err, logToHlogLevel(st.level.load()));
 
     st.file = logger_create();
     logger_enable_color(st.file, 0);
@@ -202,13 +203,13 @@ inline void logSetLevel(int level) {
     LogState& st = logState();
     std::lock_guard<std::mutex> lk(st.mu);
     logInitLocked(st);
-    st.level = level;
+    st.level.store(level);
     logger_set_level(st.err, logToHlogLevel(level));
     logger_set_level(st.file, st.has_file ? logToHlogLevel(level) : LOG_LEVEL_SILENT);
     logger_set_level(hv_default_logger(), logToHlogLevel(level));
 }
 
-inline int  logLevel() { return logState().level; }
+inline int  logLevel() { return logState().level.load(std::memory_order_relaxed); }
 inline bool logEnabled(int level) {
     int current = logLevel();
     return current != RTLOG_OFF && level <= current;
@@ -250,7 +251,7 @@ inline void logSetFile(const char* prefix, unsigned max_mb) {
     logger_set_file(st.file, prefix);
     logger_set_max_filesize(st.file, max_mb ? (unsigned long long)max_mb * 1024ULL * 1024ULL
                                             : (unsigned long long)-1);
-    logger_set_level(st.file, logToHlogLevel(st.level));
+    logger_set_level(st.file, logToHlogLevel(st.level.load()));
     st.has_file = true;
 }
 
