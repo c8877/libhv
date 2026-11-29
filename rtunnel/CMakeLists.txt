@@ -33,7 +33,7 @@ find_package(OpenSSL REQUIRED)
 add_subdirectory(3rd/libssh2 EXCLUDE_FROM_ALL)
 
 set(RTUNNEL_RELAY_SOURCES
-               relay/main.cpp relay/relay_server.cpp relay/relay_list.cpp relay/relay_acl.cpp relay/relay_options.cpp
+               relay/main.cpp relay/relay_server.cpp relay/relay_list.cpp relay/relay_acl.cpp relay/relay_ota.cpp relay/relay_options.cpp
                relay/audit_log.cpp relay/usage_meter.cpp
                relay/telemetry.cpp common/endpoint.cpp
                common/sha256.cpp common/token_util.cpp
@@ -180,6 +180,8 @@ add_executable(rtunnel-client client/main.cpp client/client_app.cpp client/shell
                client/client_repo.cpp)
 add_executable(rtnp-codec-test tests/codec_test.cpp)
 add_executable(rtunnel-endpoint-test tests/endpoint_test.cpp)
+add_executable(rtunnel-ota-test tests/ota_tracker_test.cpp relay/relay_ota.cpp)
+target_include_directories(rtunnel-ota-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 target_include_directories(rtunnel-relay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/3rd/sqlite3
                             "${CMAKE_CURRENT_BINARY_DIR}/generated")

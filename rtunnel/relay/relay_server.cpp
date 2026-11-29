@@ -1195,21 +1195,7 @@ bool RelayServer::startOtaApply(const char* devid, const char* path, const std::
                                 uint64_t size, const std::string& sha, std::string& err, uint32_t& tid) {
     RelayConn* a = findAgent(devid);
     if (!a || !a->io) { err = "device offline"; return false; }
-    for (auto& kv : ota_applies) {
-        if (kv.second.devid == devid && !kv.second.done) { err = "ota already running"; return false; }
-    }
-    if (ota_applies.size() > 512) {
-        for (auto i = ota_applies.begin(); i != ota_applies.end(); ) {
-            if (i->second.done) i = ota_applies.erase(i);
-            else ++i;
-        }
-    }
-    tid = ++ota_seq;
-    OtaApply st;
-    st.devid = devid;
-    st.version = version;
-    st.ts = (uint64_t)time(NULL) * 1000;
-    ota_applies[tid] = st;
+    if (!ota_.begin(devid, version, tid, err)) return false;
     nlohmann::json j;
     j["path"] = path;
     j["version"] = version;
@@ -1223,26 +1209,14 @@ bool RelayServer::startOtaApply(const char* devid, const char* path, const std::
 }
 
 std::string RelayServer::otaApplyProgress(uint32_t tid) {
-    nlohmann::json j;
-    auto it = ota_applies.find(tid);
-    if (it == ota_applies.end()) { j["found"] = false; return j.dump(); }
-    auto& s = it->second;
-    j["found"] = true;
-    j["done"] = s.done != 0;
-    j["ok"] = s.ok != 0;
-    j["phase"] = s.phase;
-    if (!s.error.empty()) j["error"] = s.error;
-    return j.dump();
+    return ota_.progress(tid);
 }
 
 bool RelayServer::cancelOtaApply(uint32_t tid) {
-    auto it = ota_applies.find(tid);
-    if (it == ota_applies.end() || it->second.done) return false;
-    RelayConn* a = findAgent(it->second.devid.c_str());
+    std::string devid = ota_.cancel(tid);
+    if (devid.empty()) return false;
+    RelayConn* a = findAgent(devid.c_str());
     if (a && a->io) rtnp::send(a->io, rtnp::OTA_CANCEL, tid, NULL, 0);
-    it->second.done = 1;
-    it->second.ok = 0;
-    it->second.error = "canceled";
     return true;
 }
 
@@ -1539,23 +1513,10 @@ uint64_t RelayServer::agentBootMs(const char* devid) {
 }
 
 void RelayServer::onOtaAck(RelayConn* /*c*/, const rtnp::Frame* f) {
-    auto it = ota_applies.find(f->sid);
-    if (it == ota_applies.end()) return;
-    OtaApply& s = it->second;
     rtnp::Reader rr(f->payload, f->len);
     static char buf[1024];
     rr.str(buf, sizeof buf);
-    auto j = nlohmann::json::parse(rr.err ? std::string() : std::string(buf), nullptr, false);
-    if (j.is_discarded()) { s.done = 1; s.ok = 0; s.error = "bad ack"; return; }
-    s.phase = j.value("phase", s.phase);
-    if (!j.value("ok", false)) {
-        s.done = 1;
-        s.ok = 0;
-        s.error = j.value("error", std::string("install failed"));
-        return;
-    }
-    if (s.phase == "installed") { s.done = 1; s.ok = 1; }
-    s.ts = (uint64_t)time(NULL) * 1000;
+    ota_.ack(f->sid, rr.err ? std::string() : std::string(buf));
 }
 
 bool RelayServer::sendConfig(const char* devid, uint32_t sid, const std::string& json) {    RelayConn* a = findAgent(devid);
@@ -2560,16 +2521,7 @@ void RelayServer::onClose(RelayConn* c) {
     dropPendingFor(c);
     if (c->role == rtnp::ROLE_AGENT) {
         // 该设备未完成的安装立即失败；已安装（等重启重连）的保留成功结果
-        if (c->devid[0]) {
-            for (auto& kv : ota_applies) {
-                OtaApply& s = kv.second;
-                if (s.devid == c->devid && !s.done) {
-                    s.done = 1;
-                    s.ok = 0;
-                    s.error = "device disconnected";
-                }
-            }
-        }
+        if (c->devid[0]) ota_.failDevice(c->devid, "device disconnected");
         registryRemove(c);
         usageOnAgentClose(c);
         if (c->devid[0]) {

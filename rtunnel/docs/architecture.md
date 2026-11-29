@@ -23,8 +23,8 @@ rtunnel/
 │               device_fp（设备指纹采集与摘要）、net_scan（子网扫描）、
 │               nmap_run（nmap 参数校验与执行）、token_util（atk/dtk 生成与校验）
 ├── relay/      relay 主程序 + admin/（管理台：HTTP、SQLite、AI、部署）；
-│               relay_acl（权限组规则求值）、relay_list（地址下发：规范化/rev/设备 ACK）
-│               各自一个单元，只处理数据不碰连接
+│               relay_acl（权限组规则求值）、relay_list（地址下发：规范化/rev/设备 ACK）、
+│               relay_ota（OTA 安装跟踪：阶段/取消/掉线）各自一个单元，只处理数据不碰连接
 ├── agent/      agent 主程序 + web/（内嵌设备本地页，构建产物）
 ├── client/     client 主程序
 ├── shared/     两端共用的 C++ 小工具
@@ -56,7 +56,8 @@ rtunnel/
   `--admin*` 参数。
 - 数据面里能把「状态」和「连接」分开的就分出去：`RelayList`（`relay/relay_list.*`）
   管地址列表的规范化、版本号和设备 ACK，`GroupAcl`（`relay/relay_acl.*`）管权限组规则的
-  求值（设备级/能力级/租户归属），`RelayServer` 只管挑连接、组帧、发送。
+  求值（设备级/能力级/租户归属），`OtaTracker`（`relay/relay_ota.*`）管安装阶段与结果，
+  `RelayServer` 只管挑连接、组帧、发送。
   新增类似能力时按这个粒度拆，不要把新状态再塞回 `relay_server.cpp`。
 - 命令行解析在 `relay/relay_options.cpp`（`RelayOptions` / `AdminOptions` 两份），进程组装与
   生命周期在 `relay/main.cpp`：先起数据面，再按需 `new AdminServer(&relay)`，退出时先

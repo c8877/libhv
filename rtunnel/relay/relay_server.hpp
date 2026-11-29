@@ -7,6 +7,7 @@
 
 #include "relay_acl.hpp"
 #include "relay_list.hpp"
+#include "relay_ota.hpp"
 
 #include <functional>
 #include <string>
@@ -106,17 +107,6 @@ struct ConfigAck {
     uint32_t    sid = 0;
     std::string json;
     uint64_t    ts = 0;
-};
-
-// agent OTA：文件已由分发通道落到设备 file_dir，这里只下发安装指令并跟踪阶段
-struct OtaApply {
-    std::string  devid;
-    std::string  version;
-    std::string  phase;      // verifying / installing / installed
-    std::string  error;
-    int          done = 0;
-    int          ok = 0;
-    uint64_t     ts = 0;
 };
 
 struct RelayStream {
@@ -343,8 +333,7 @@ private:
     std::unordered_map<uint32_t, FilePush> pushes;
     std::unordered_map<uint32_t, std::string> push_results;
     uint32_t push_seq = 0;
-    std::unordered_map<uint32_t, OtaApply> ota_applies;
-    uint32_t ota_seq = 0;
+    OtaTracker   ota_;   // agent OTA 安装跟踪（只在 relay 线程读写）
     std::unordered_map<uint32_t, std::string> check_results;
     uint32_t check_seq = 0;
     std::unordered_map<uint32_t, std::string> tty_list_results;

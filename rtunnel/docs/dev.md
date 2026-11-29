@@ -73,6 +73,7 @@ python3 rtunnel/tests/compat_e2e.py        # HELLO 版本区间、低版本拒�
 python3 rtunnel/tests/protocol_doc_test.py # 协议文档覆盖率（帧类型/常量）
 python3 rtunnel/tests/deploy_e2e.py        # 管理台部署：私有 sshd 上真实 SSH/SFTP/install.sh
 build/bin/rtunnel-endpoint-test            # --server 地址解析单测
+build/bin/rtunnel-ota-test                 # OTA 安装跟踪状态机（开始/重复/取消/掉线/坏 ACK）
 ```
 
 ### CI
