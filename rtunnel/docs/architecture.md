@@ -88,14 +88,23 @@ rtunnel/
     - `StopFlag`（`admin_runtime.hpp`）：后台线程的停止信号，线程体只问「要停了吗」。
     - `AdminSettings`（`admin_settings.cpp`）：系统配置的进程内缓存。
     - `admin_authz.cpp`：授权边界与撤权联动（`grantDeniedIn` / `kickClientsIn` …）。
-  - 路由辅助按「要不要角色 / 要不要操作者 / 要不要额外参数」分了四类：
+  - 路由登记只有一套写法，按「要不要角色 / 要不要操作者 / 要不要额外参数」分：
     `onRoute` / `onRoleRoute` / `onActorRoute`（分发这类要记 actor）/ `onActionRoute`
-    （pause/resume 共用一个 handler），异步回包的用 `onRouteAsync` / `onRoleRouteAsync`。
+    （pause/resume 共用一个 handler），异步回包的用 `onRouteAsync` / `onRoleRouteAsync`，
+    免鉴权的（login/setup/安装脚本）用 `onPublicRoute`——它在路由表里一眼可见「这里不校验」。
+    只有 9 个端点保留手写 `service->Handle`：api_files 的 action 分支、api_permission 的
+    字典批量操作（handler 需要额外字面量参数，闭包表达不了）。
   - WebSocket 没有 `HttpContext`：`adminWsOpen/adminWsMessage/adminWsClose`（terminal.cpp）
     按路径分发到 `handleFsWsOpenIn` / `handleTtyWsOpenIn` / `handleDeviceWsOpenIn` 等，
     身份在 open 时用 `wsAuthorizeIn` 解析一次并存进会话。
-  - 需要后台线程的 handler 用 `AdminDeps::spawn`（部署作业），由 AdminServer 统一 join，
-    handler 里不再出现 `std::thread().detach()`。
+  - 一次性后台作业（等设备回帧、等模型回包、推包、部署）统一用 `AdminDeps::spawn`
+    提交到 `TaskGroup`：停机后提交被拒，`stop()` 里 join（上限 5s），超时的转 detach。
+    作业回写响应走 `sendIfRunning()`，停机后不再写已关闭的连接。
+    仍然 detach 的只剩「会话自有线程」：Web 终端/串口号、`/device` 代理（由
+    `adminProxyShutdown()` 等）、`proxy_util` 的双向泵（随连接关闭退出）。
+  - 共享状态的持有者是 `AdminCore`（`admin_types.hpp`），`AdminDeps` 里带一份
+    `shared_ptr<AdminCore>` 做保活：作业/会话把 `AdminDeps` 拷贝出去跑过停机点也不会
+    悬垂。`AdminDeps` 只有一个构造入口，指针全部从 core 派生，不存在「全 nullptr」的句柄。
   - `admin_server.hpp` 只剩生命周期：`start/stop`、worker 容器、`registerXxxRoutes()` 声明、
     设置缓存与 relay 线程投递（`callRelay`）。新增端点不需要改它。
 - 管理台的端点按模块注册：`admin_routes.cpp` 只做请求计数、登录/首页/静态资源与设备代理，
