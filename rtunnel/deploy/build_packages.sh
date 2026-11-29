@@ -44,13 +44,50 @@ ver_of() {
 }
 
 RELAY_BIN="$DEPLOY/relay/bin/rtunnel-relay"
-CLIENT_BIN="$DEPLOY/agent/bin/rtunnel-client"
+# client 取 relay/ 下那份（宿主构建产物）。agent/bin 是交叉构建目录（build_mp135.sh
+# 写 ARM 版），宿主打包时读它会把 ARM 二进制塞进 x86_64 包——架构检查会拦，但没必要先踩。
+CLIENT_BIN="${RTUNNEL_CLIENT_BIN:-$DEPLOY/relay/bin/rtunnel-client}"
+[ -x "$CLIENT_BIN" ] || CLIENT_BIN="$DEPLOY/agent/bin/rtunnel-client"
+
+# 包内二进制架构必须与 --arch 一致：build/deploy 是宿主/交叉共用的暂存目录，
+# 谁后跑谁覆盖，曾经打出过 x86_64 的 relay 包却塞着 ARM client。
+want_arch() {
+    case "$ARCH" in
+        arm|armv7l|armhf) echo armv7l ;;
+        arm64|aarch64)    echo aarch64 ;;
+        amd64|x86_64)     echo x86_64 ;;
+        *)                echo "$ARCH" ;;
+    esac
+}
+bin_arch() {
+    local m
+    m=$(od -An -tu2 -j18 -N2 "$1" 2>/dev/null | tr -d ' \n')
+    case "$m" in
+        62)  echo x86_64 ;;
+        40)  echo armv7l ;;
+        183) echo aarch64 ;;
+        3)   echo i386 ;;
+        *)   echo unknown ;;
+    esac
+}
+check_arch() {
+    local want got
+    want=$(want_arch)
+    got=$(bin_arch "$1")
+    [ "$got" = "$want" ] || {
+        echo "架构不匹配: $1 是 $got，包声明的 --arch 是 $ARCH" >&2
+        echo "  宿主包先跑 rtunnel-deploy（build_static）；ARM 包先跑 build_mp135.sh" >&2
+        exit 1
+    }
+}
 
 if [ "$COMPONENT" = all ] || [ "$COMPONENT" = relay ]; then
     [ -x "$RELAY_BIN" ] || { echo "缺少 $RELAY_BIN，先构建 rtunnel-deploy（含 relay 变体）" >&2; exit 1; }
+    check_arch "$RELAY_BIN"
 fi
 if [ "$COMPONENT" = all ] || [ "$COMPONENT" = client ]; then
     [ -x "$CLIENT_BIN" ] || { echo "缺少 $CLIENT_BIN，先构建 rtunnel-deploy" >&2; exit 1; }
+    check_arch "$CLIENT_BIN"
 fi
 
 if [ -z "$VER" ]; then

@@ -27,6 +27,34 @@ WEB="$DEPLOY/agent-web/bin/rtunnel-agent"
 #   RTUNNEL_PKG_CLIENT=<path>  指定要带进去的 client
 #   RTUNNEL_PKG_CLIENT=0       完全不带
 CLIENT="${RTUNNEL_PKG_CLIENT:-$DEPLOY/agent/bin/rtunnel-client}"
+
+# 包内二进制架构必须与 RTUNNEL_ARCH 一致：build/deploy 是宿主/交叉共用的暂存目录，
+# 宿主的 rtunnel-deploy 会覆盖 agent/bin 里的同名文件（曾经打出 ARM 包却带 x86_64 agent）。
+bin_arch() {
+    local m
+    m=$(od -An -tu2 -j18 -N2 "$1" 2>/dev/null | tr -d ' \n')
+    case "$m" in
+        62)  echo x86_64 ;;
+        40)  echo armv7l ;;
+        183) echo aarch64 ;;
+        3)   echo i386 ;;
+        *)   echo unknown ;;
+    esac
+}
+check_arch() {
+    local want="$1" got
+    got=$(bin_arch "$2")
+    [ "$got" = "$want" ] || {
+        echo "架构不匹配: $2 是 $got，包声明的 RTUNNEL_ARCH 是 $RTUNNEL_ARCH" >&2
+        echo "  重新跑 build_mp135.sh（它会把交叉产物放回 build/deploy/agent{,-web}）" >&2
+        exit 1
+    }
+}
+case "$RTUNNEL_ARCH" in arm|armv7l|armhf) WANT_ARCH=armv7l ;;
+                      arm64|aarch64)    WANT_ARCH=aarch64 ;;
+                      amd64|x86_64)     WANT_ARCH=x86_64 ;;
+                      *)                WANT_ARCH="$RTUNNEL_ARCH" ;;
+esac
 ARCH="${RTUNNEL_ARCH:-$(uname -m)}"
 
 [ -x "$LITE" ] || { echo "缺少 $LITE，先构建 rtunnel-deploy" >&2; exit 1; }
@@ -92,6 +120,7 @@ make_one() {
     local d="$STAGE/$name"
     rm -rf "$d"
     mkdir -p "$d/bin" "$d/etc" "$d/service"
+    check_arch "$WANT_ARCH" "$src"
     cp "$src" "$d/bin/rtunnel-agent"
     chmod 0755 "$d/bin/rtunnel-agent"
     cp "$SRC_DIR/agent-boot-check.sh" "$d/bin/agent-boot-check.sh"
@@ -103,6 +132,7 @@ make_one() {
     elif [ "$(elf_arch "$CLIENT")" != "$(norm_arch "$ARCH")" ]; then
         echo "  警告: $CLIENT 是 $(elf_arch "$CLIENT")，与目标 $ARCH 不符，跳过（要带请设 RTUNNEL_PKG_CLIENT）" >&2
     else
+        check_arch "$WANT_ARCH" "$CLIENT"
         cp "$CLIENT" "$d/bin/rtunnel-client"
         chmod 0755 "$d/bin/rtunnel-client"
     fi

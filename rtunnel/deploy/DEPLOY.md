@@ -5,16 +5,41 @@
 | 角色 | 主机 | 方式 |
 |---|---|---|
 | B：relay + 管理台 | 192.168.1.133 | `guest` 已配免密，`ssh`/`scp` 直连；程序、数据、日志全在 `/tmp/rtunnel`，没有 systemd |
-| C：设备 mp135b | 192.168.1.55 | `root` 密码登录（未配密钥），本机没装 `sshpass`，用 python + paramiko |
+| C：设备 mp135b | 192.168.1.135 | `root` 已配免密；第二台同型号设备 `192.168.1.87` 仍要密码 |
 
-板子密码不在仓库里（写入会被钩子拦截）。需要时先从本机 `/tmp` 的历史部署脚本取连接参数：
+设备地址会变（DHCP）：连不上时先在 B 上查 `device_creds.last_ip`，不要照抄本文的 IP。
 
 ```bash
-grep -l "192.168.1.55" /tmp/*.py    # deploy_board.py / probe_board.py 等
+ssh guest@192.168.1.133 "sqlite3 /tmp/rtunnel/admin.db \
+  'select devid,hostname,last_ip from device_creds;'"
 ```
+
+`.87` 这类只开密码认证的设备，密码不在仓库里；先从本机 `/tmp` 的历史部署脚本取连接参数。
 
 直推模式**不需要** `RT` / `ATK`。只有走「上传文件仓库 → 管理台 OTA 分发」时才需要
 API Token，见 `../docs/agent/ota.md`。
+
+## 发布规范（新版本只走这一条）
+
+版本号就是 `hv_version()`（pre-commit 自增），三端必须同号。**先发布到仓库，再让目标机从仓库安装**；
+顺序固定，不要跳步、不要换着来：
+
+| 步骤 | 命令 |
+|---|---|
+| 1 提交 | `git commit`（钩子把 `HV_VERSION_PATCH` +1） |
+| 2 宿主构建 | `cmake -S . -B build_static -DRTUNNEL_ADMIN_WEB=ON -DBUILD_SHARED=OFF` → `cmake --build build_static --target rtunnel-relay-embedded rtunnel-client` → `cmake --build build_static --target rtunnel-deploy` |
+| 3 交叉构建 | 改过设备页先 `(cd rtunnel/relay/admin/web && npm run build:local)`；再 `./build_mp135.sh` |
+| 4 打包 | `./rtunnel/deploy/build_packages.sh <ver> --arch $(uname -m) --component all`；`SYSROOT=… RTUNNEL_ARCH=armv7l RTUNNEL_PKG_RUNNER="qemu-arm-static -L $SYSROOT" bash rtunnel/deploy/package_agent.sh <ver>` |
+| 5 发布 | `RT=… ATK_FILE=… ./rtunnel/deploy/publish.sh --component relay --version <ver> --arch $(uname -m)`；同法发 `--component agent --variant all --arch armv7l`（client 用 `--component client`） |
+| 6 安装 | relay：`rt-bootstrap.sh --component relay --version <ver> --arch … --prefix … [--no-units]`；设备：管理台 OTA，或设备上 `rt-bootstrap.sh --component agent --variant web --version <ver>` |
+| 7 验证 | 版本 / 软链 / `is-active` / ESTAB / 本地页 health；relay 再走一遍 `/device/<devid>/<port>/` |
+
+**第 2、3 步谁先谁后都可以**，但两者写的是不同目录：`rtunnel-deploy` 只写 `relay/`（含它自己的
+client），`build_mp135.sh` 只写 `agent/`、`agent-web/`。打包脚本会读 ELF 校验包内二进制架构，
+对不上直接失败——以前两个构建共用 `build/deploy/agent`，包里的架构取决于最后跑的是哪一个。
+
+例外只有一种：目标机没有 client、或发布机没有 atk。这时允许 `scp` 包 + `install.sh` 直推，
+但同一轮必须补第 5 步，保证仓库里有这个版本，否则新设备和 OTA 拿不到。
 
 ## C：设备侧
 

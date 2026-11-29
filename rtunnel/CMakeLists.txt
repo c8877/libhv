@@ -250,11 +250,6 @@ endif()
 if(NOT EXISTS "${RTUNNEL_WEB_DIST}/admin.html")
     message(STATUS "rtunnel-deploy: ${RTUNNEL_WEB_DIST} 未构建，先执行 npm run build")
 endif()
-if (TARGET rtunnel-agent-noweb)
-    set(RTUNNEL_AGENT_LITE_TARGET rtunnel-agent-noweb)
-else()
-    set(RTUNNEL_AGENT_LITE_TARGET rtunnel-agent)
-endif()
 # 内嵌前端的发布变体：部署目录里只放一个二进制，不再带 web/dist
 if (TARGET rtunnel-relay-embedded)
     set(RTUNNEL_DEPLOY_RELAY_TARGET rtunnel-relay-embedded)
@@ -262,18 +257,13 @@ else()
     set(RTUNNEL_DEPLOY_RELAY_TARGET rtunnel-relay)
 endif()
 # 只裁剪部署副本，保留构建目录里的调试符号
+# agent/ 与 agent-web/ 里的二进制只由 build_mp135.sh 写（交叉产物）；宿主构建不要碰，
+# 否则同一个暂存目录被两边轮流覆盖，打出来的包架构取决于最后一次构建。
 set(RTUNNEL_STRIP_ARGS "")
 if(CMAKE_STRIP)
     list(APPEND RTUNNEL_STRIP_ARGS
         COMMAND ${CMAKE_STRIP} --strip-all "${RTUNNEL_DEPLOY_DIR}/relay/bin/rtunnel-relay"
-        COMMAND ${CMAKE_STRIP} --strip-all "${RTUNNEL_DEPLOY_DIR}/agent/bin/rtunnel-client"
-        COMMAND ${CMAKE_STRIP} --strip-all "${RTUNNEL_DEPLOY_DIR}/agent/bin/rtunnel-agent")
-endif()
-set(RTUNNEL_AGENT_WEB_STRIP_ARGS "")
-if(CMAKE_STRIP AND RTUNNEL_AGENT_WEB)
-    list(APPEND RTUNNEL_AGENT_WEB_STRIP_ARGS
-        COMMAND ${CMAKE_STRIP} --strip-all "${RTUNNEL_DEPLOY_DIR}/agent-web/bin/rtunnel-agent"
-        COMMAND ${CMAKE_STRIP} --strip-all "${RTUNNEL_DEPLOY_DIR}/agent-web/bin/rtunnel-client")
+        COMMAND ${CMAKE_STRIP} --strip-all "${RTUNNEL_DEPLOY_DIR}/relay/bin/rtunnel-client")
 endif()
 # 内嵌版不再分发 web/dist，避免二进制与磁盘前端版本不一致
 if (TARGET rtunnel-relay-embedded)
@@ -296,9 +286,7 @@ add_custom_target(rtunnel-deploy
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:${RTUNNEL_DEPLOY_RELAY_TARGET}> "${RTUNNEL_DEPLOY_DIR}/relay/bin/rtunnel-relay"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            $<TARGET_FILE:rtunnel-client> "${RTUNNEL_DEPLOY_DIR}/agent/bin/rtunnel-client"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            $<TARGET_FILE:${RTUNNEL_AGENT_LITE_TARGET}> "${RTUNNEL_DEPLOY_DIR}/agent/bin/rtunnel-agent"
+            $<TARGET_FILE:rtunnel-client> "${RTUNNEL_DEPLOY_DIR}/relay/bin/rtunnel-client"
     ${RTUNNEL_STRIP_ARGS}
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/deploy/relay/rtunnel-relay.service"
@@ -316,7 +304,7 @@ add_custom_target(rtunnel-deploy
             "${CMAKE_CURRENT_SOURCE_DIR}/deploy/agent/rtunnel-agent.json"
             "${RTUNNEL_DEPLOY_DIR}/agent/etc/rtunnel-agent.json"
     ${RTUNNEL_DEPLOY_WEB_ARGS}
-    DEPENDS ${RTUNNEL_DEPLOY_RELAY_TARGET} rtunnel-client ${RTUNNEL_AGENT_LITE_TARGET}
+    DEPENDS ${RTUNNEL_DEPLOY_RELAY_TARGET} rtunnel-client
     COMMENT "assembling rtunnel deploy directory (agent: build_mp135.sh)")
 
 if (RTUNNEL_AGENT_WEB)
@@ -325,11 +313,6 @@ if (RTUNNEL_AGENT_WEB)
                 "${RTUNNEL_DEPLOY_DIR}/agent-web/bin"
                 "${RTUNNEL_DEPLOY_DIR}/agent-web/etc"
                 "${RTUNNEL_DEPLOY_DIR}/agent-web/service"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                $<TARGET_FILE:rtunnel-agent> "${RTUNNEL_DEPLOY_DIR}/agent-web/bin/rtunnel-agent"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                $<TARGET_FILE:rtunnel-client> "${RTUNNEL_DEPLOY_DIR}/agent-web/bin/rtunnel-client"
-        ${RTUNNEL_AGENT_WEB_STRIP_ARGS}
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_CURRENT_SOURCE_DIR}/deploy/agent/rtunnel-agent.service"
                 "${RTUNNEL_DEPLOY_DIR}/agent-web/service/rtunnel-agent.service"
