@@ -464,6 +464,15 @@ void onRoleRoute(const AdminDeps& d, const char* need, const char* method, const
     });
 }
 
+void onPublicRoute(const AdminDeps& d, const char* method, const char* path, AdminHandler h) {
+    if (d.service == nullptr) return;
+    AdminDeps deps = d;
+    d.service->Handle(method, path, [deps, h](const HttpContextPtr& ctx) {
+        h(deps, ctx);
+        return (int)ctx->response->status_code;
+    });
+}
+
 void onRouteAsync(const AdminDeps& d, const char* need, const char* method, const char* path,
                   AdminHandlerR h) {
     if (d.service == nullptr) return;

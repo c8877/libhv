@@ -425,63 +425,15 @@ void AdminServer::registerAccountRoutes() {
     // 当前登录账号（/me 的 handler 在本文件，所以在这里登记；设置模块只登记 settings 与 profile）
     onRoute(d, "auth", "GET", "/api/v1/me", handleMe);
     // 账号/会话（公开接口由 handler 自己校验）
-    d.service->Handle("GET", "/api/v1/setup/status", [d](const HttpContextPtr& ctx) {
-        handleSetupStatus(d, ctx); return (int)ctx->response->status_code;
-    });
-    d.service->Handle("POST", "/api/v1/setup", [d](const HttpContextPtr& ctx) {
-        handleSetup(d, ctx); return (int)ctx->response->status_code;
-    });
-    d.service->Handle("POST", "/api/v1/login", [d](const HttpContextPtr& ctx) {
-        handleLogin(d, ctx); return (int)ctx->response->status_code;
-    });
-    d.service->Handle("POST", "/api/v1/logout", [d](const HttpContextPtr& ctx) {
-        handleLogout(d, ctx); return (int)ctx->response->status_code;
-    });
-    d.service->Handle("GET", "/api/v1/users", [d](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = checkPerm(d, ctx, "account.read", role);
-        if (rc) return rc;
-        handleUsers(d, ctx); return (int)ctx->response->status_code;
-    });
-    d.service->Handle("POST", "/api/v1/users", [d](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = checkPerm(d, ctx, "account.write", role);
-        if (rc) return rc;
-        handleUserCreate(d, ctx, currentActorSnapshot());
-        return 200;
-    });
-    d.service->Handle("PUT", "/api/v1/users/:id/password", [d](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = checkPerm(d, ctx, "auth", role);
-        if (rc) return rc;
-        handleUserPassword(d, ctx, currentActorSnapshot());
-        return 200;
-    });
-    d.service->Handle("PUT", "/api/v1/users/:id/status", [d](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = checkPerm(d, ctx, "account.write", role);
-        if (rc) return rc;
-        handleUserStatus(d, ctx, currentActorSnapshot());
-        return 200;
-    });
-    d.service->Handle("PUT", "/api/v1/users/:id/role", [d](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = checkPerm(d, ctx, "account.write", role);
-        if (rc) return rc;
-        handleUserRole(d, ctx, currentActorSnapshot());
-        return (int)ctx->response->status_code;
-    });
-    d.service->Handle("DELETE", "/api/v1/users/:id", [d](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = checkPerm(d, ctx, "account.delete", role);
-        if (rc) return rc;
-        handleUserDelete(d, ctx, currentActorSnapshot());
-        return 200;
-    });
-    d.service->Handle("GET", "/api/v1/devices", [d](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = checkPerm(d, ctx, "device.view", role);
-        if (rc) return rc;
-        handleDeviceList(d, ctx); return (int)ctx->response->status_code;
-    });
+    onPublicRoute(d, "GET", "/api/v1/setup/status", ::handleSetupStatus);
+    onPublicRoute(d, "POST", "/api/v1/setup", ::handleSetup);
+    onPublicRoute(d, "POST", "/api/v1/login", ::handleLogin);
+    onPublicRoute(d, "POST", "/api/v1/logout", ::handleLogout);
+    onRoute(d, "account.read", "GET", "/api/v1/users", ::handleUsers);
+    onActorRoute(d, "account.write", "POST", "/api/v1/users", ::handleUserCreate);
+    onActorRoute(d, "auth", "PUT", "/api/v1/users/:id/password", ::handleUserPassword);
+    onActorRoute(d, "account.write", "PUT", "/api/v1/users/:id/status", ::handleUserStatus);
+    onActorRoute(d, "account.write", "PUT", "/api/v1/users/:id/role", ::handleUserRole);
+    onActorRoute(d, "account.delete", "DELETE", "/api/v1/users/:id", ::handleUserDelete);
+    onRoute(d, "device.view", "GET", "/api/v1/devices", ::handleDeviceList);
 }

@@ -378,6 +378,9 @@ void onRoute(const AdminDeps& d, const char* need, const char* method, const cha
              AdminHandler h);
 void onRoleRoute(const AdminDeps& d, const char* need, const char* method, const char* path,
                  AdminRoleHandler h);
+// 不经过管理台鉴权的端点：登录/初始化、目标机直连的安装脚本（凭据在路径里，
+// handler 自己校验）。集中在这里是为了让「免鉴权」在路由表里一眼可见。
+void onPublicRoute(const AdminDeps& d, const char* method, const char* path, AdminHandler h);
 // 需要「当前操作者」的写接口（分发、审批这类要记 actor 的）
 using AdminActorHandler = void (*)(const AdminDeps&, const HttpContextPtr&, const AdminActor&);
 void onActorRoute(const AdminDeps& d, const char* need, const char* method, const char* path,

@@ -304,38 +304,14 @@ void AdminServer::registerAccessRoutes() {
     // 接入账号与 Token
     onRoute(d, "account.read", "GET", "/api/v1/client-accounts", handleClientAccounts);
     onRoute(d, "account.read", "GET", "/api/v1/client-accounts/:id", handleClientAccountGet);
-    d.service->Handle("POST", "/api/v1/client-accounts", [d](const HttpContextPtr& ctx) {
-        std::string role; int rc = checkPerm(d, ctx, "account.write", role); if (rc) return rc;
-        handleClientAccountCreate(d, ctx, role); return 200;
-    });
-    d.service->Handle("PUT", "/api/v1/client-accounts/:id", [d](const HttpContextPtr& ctx) {
-        std::string role; int rc = checkPerm(d, ctx, "account.write", role); if (rc) return rc;
-        handleClientAccountUpdate(d, ctx, role); return 200;
-    });
-    d.service->Handle("DELETE", "/api/v1/client-accounts/:id", [d](const HttpContextPtr& ctx) {
-        std::string role; int rc = checkPerm(d, ctx, "account.delete", role); if (rc) return rc;
-        handleClientAccountDelete(d, ctx, role); return 200;
-    });
-    d.service->Handle("POST", "/api/v1/client-accounts/:id/kick", [d](const HttpContextPtr& ctx) {
-        std::string role; int rc = checkPerm(d, ctx, "account.write", role); if (rc) return rc;
-        handleClientAccountKick(d, ctx, role); return 200;
-    });
+    onRoleRoute(d, "account.write", "POST", "/api/v1/client-accounts", ::handleClientAccountCreate);
+    onRoleRoute(d, "account.write", "PUT", "/api/v1/client-accounts/:id", ::handleClientAccountUpdate);
+    onRoleRoute(d, "account.delete", "DELETE", "/api/v1/client-accounts/:id", ::handleClientAccountDelete);
+    onRoleRoute(d, "account.write", "POST", "/api/v1/client-accounts/:id/kick", ::handleClientAccountKick);
     onRoute(d, "account.read", "GET", "/api/v1/client-accounts/:id/effective", handleClientAccountEffective);
     onRoute(d, "account.read", "GET", "/api/v1/client-accounts/:id/tokens", handleClientTokens);
-    d.service->Handle("POST", "/api/v1/client-accounts/:id/tokens", [d](const HttpContextPtr& ctx) {
-        std::string role; int rc = checkPerm(d, ctx, "account.write", role); if (rc) return rc;
-        handleClientTokenCreate(d, ctx, role); return 200;
-    });
-    d.service->Handle("PUT", "/api/v1/client-tokens/:id", [d](const HttpContextPtr& ctx) {
-        std::string role; int rc = checkPerm(d, ctx, "account.write", role); if (rc) return rc;
-        handleClientTokenUpdate(d, ctx, role); return 200;
-    });
-    d.service->Handle("POST", "/api/v1/client-tokens/:id/rotate", [d](const HttpContextPtr& ctx) {
-        std::string role; int rc = checkPerm(d, ctx, "account.write", role); if (rc) return rc;
-        handleClientTokenRotate(d, ctx, role); return 200;
-    });
-    d.service->Handle("DELETE", "/api/v1/client-tokens/:id", [d](const HttpContextPtr& ctx) {
-        std::string role; int rc = checkPerm(d, ctx, "account.write", role); if (rc) return rc;
-        handleClientTokenDelete(d, ctx, role); return 200;
-    });
+    onRoleRoute(d, "account.write", "POST", "/api/v1/client-accounts/:id/tokens", ::handleClientTokenCreate);
+    onRoleRoute(d, "account.write", "PUT", "/api/v1/client-tokens/:id", ::handleClientTokenUpdate);
+    onRoleRoute(d, "account.write", "POST", "/api/v1/client-tokens/:id/rotate", ::handleClientTokenRotate);
+    onRoleRoute(d, "account.write", "DELETE", "/api/v1/client-tokens/:id", ::handleClientTokenDelete);
 }

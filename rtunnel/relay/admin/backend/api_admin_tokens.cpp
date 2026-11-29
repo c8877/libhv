@@ -151,29 +151,9 @@ static void handleAdminTokenDelete(const AdminDeps& d, const HttpContextPtr& ctx
 void AdminServer::registerAdminTokenRoutes() {
     AdminDeps d = deps();
     // 管理台账号 API Token（atk-）
-    d.service->Handle("GET", "/api/v1/admin-tokens", [d](const HttpContextPtr& ctx) {
-        std::string role; int rc = checkPerm(d, ctx, "token.read", role); if (rc) return rc;
-        handleAdminTokens(d, ctx, currentActorSnapshot());
-        return (int)ctx->response->status_code;
-    });
-    d.service->Handle("POST", "/api/v1/admin-tokens", [d](const HttpContextPtr& ctx) {
-        std::string role; int rc = checkPerm(d, ctx, "token.write", role); if (rc) return rc;
-        handleAdminTokenCreate(d, ctx, currentActorSnapshot());
-        return (int)ctx->response->status_code;
-    });
-    d.service->Handle("PUT", "/api/v1/admin-tokens/:id", [d](const HttpContextPtr& ctx) {
-        std::string role; int rc = checkPerm(d, ctx, "token.write", role); if (rc) return rc;
-        handleAdminTokenUpdate(d, ctx, currentActorSnapshot());
-        return (int)ctx->response->status_code;
-    });
-    d.service->Handle("POST", "/api/v1/admin-tokens/:id/rotate", [d](const HttpContextPtr& ctx) {
-        std::string role; int rc = checkPerm(d, ctx, "token.write", role); if (rc) return rc;
-        handleAdminTokenRotate(d, ctx, currentActorSnapshot());
-        return (int)ctx->response->status_code;
-    });
-    d.service->Handle("DELETE", "/api/v1/admin-tokens/:id", [d](const HttpContextPtr& ctx) {
-        std::string role; int rc = checkPerm(d, ctx, "token.write", role); if (rc) return rc;
-        handleAdminTokenDelete(d, ctx, currentActorSnapshot());
-        return (int)ctx->response->status_code;
-    });
+    onActorRoute(d, "token.read", "GET", "/api/v1/admin-tokens", ::handleAdminTokens);
+    onActorRoute(d, "token.write", "POST", "/api/v1/admin-tokens", ::handleAdminTokenCreate);
+    onActorRoute(d, "token.write", "PUT", "/api/v1/admin-tokens/:id", ::handleAdminTokenUpdate);
+    onActorRoute(d, "token.write", "POST", "/api/v1/admin-tokens/:id/rotate", ::handleAdminTokenRotate);
+    onActorRoute(d, "token.write", "DELETE", "/api/v1/admin-tokens/:id", ::handleAdminTokenDelete);
 }

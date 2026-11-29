@@ -661,71 +661,17 @@ void AdminServer::registerPermissionRoutes() {
     onRoute(d, "group.read", "GET", "/api/v1/permission/subjects/:type/:id/groups", handleSubjectGroups);
     onRoute(d, "group.read", "GET", "/api/v1/permission/groups/:id/members", handlePermGroupMembers);
     // 给主体换组 = 改变授权面，单独用 group.member 控制
-    d.service->Handle("PUT", "/api/v1/permission/subjects/:type/:id/groups", [d](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = checkPerm(d, ctx, "group.member", role);
-        if (rc) return rc;
-        handleSubjectGroupsSave(d, ctx, role);
-        return (int)ctx->response->status_code;
-    });
-    d.service->Handle("PUT", "/api/v1/permission/devices/:devid", [d](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = checkPerm(d, ctx, "dict.write", role);
-        if (rc) return rc;
-        handleResDeviceUpdate(d, ctx, role);
-        return (int)ctx->response->status_code;
-    });
-    d.service->Handle("PUT", "/api/v1/permission/resources/:key", [d](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = checkPerm(d, ctx, "dict.write", role);
-        if (rc) return rc;
-        handlePermResourceUpdate(d, ctx, role);
-        return (int)ctx->response->status_code;
-    });
-    d.service->Handle("POST", "/api/v1/permission/groups", [d](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = checkPerm(d, ctx, "group.write", role);
-        if (rc) return rc;
-        handlePermGroupSave(d, ctx, role);
-        return (int)ctx->response->status_code;
-    });
-    d.service->Handle("PUT", "/api/v1/permission/groups/:id", [d](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = checkPerm(d, ctx, "group.write", role);
-        if (rc) return rc;
-        handlePermGroupSave(d, ctx, role);
-        return (int)ctx->response->status_code;
-    });
-    d.service->Handle("DELETE", "/api/v1/permission/groups/:id", [d](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = checkPerm(d, ctx, "group.write", role);
-        if (rc) return rc;
-        handlePermGroupDelete(d, ctx, role);
-        return (int)ctx->response->status_code;
-    });
-    d.service->Handle("PUT", "/api/v1/permission/groups/:id/members", [d](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = checkPerm(d, ctx, "group.member", role);
-        if (rc) return rc;
-        handlePermGroupMembersSave(d, ctx, role);
-        return (int)ctx->response->status_code;
-    });
+    onRoleRoute(d, "group.member", "PUT", "/api/v1/permission/subjects/:type/:id/groups", ::handleSubjectGroupsSave);
+    onRoleRoute(d, "dict.write", "PUT", "/api/v1/permission/devices/:devid", ::handleResDeviceUpdate);
+    onRoleRoute(d, "dict.write", "PUT", "/api/v1/permission/resources/:key", ::handlePermResourceUpdate);
+    onRoleRoute(d, "group.write", "POST", "/api/v1/permission/groups", ::handlePermGroupSave);
+    onRoleRoute(d, "group.write", "PUT", "/api/v1/permission/groups/:id", ::handlePermGroupSave);
+    onRoleRoute(d, "group.write", "DELETE", "/api/v1/permission/groups/:id", ::handlePermGroupDelete);
+    onRoleRoute(d, "group.member", "PUT", "/api/v1/permission/groups/:id/members", ::handlePermGroupMembersSave);
     onRoute(d, "account.read", "GET", "/api/v1/client-accounts/:id/perm-groups", handleClientPermGroups);
-    d.service->Handle("PUT", "/api/v1/client-accounts/:id/perm-groups", [d](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = checkPerm(d, ctx, "group.member", role);
-        if (rc) return rc;
-        handleClientPermGroupsSave(d, ctx, role);
-        return (int)ctx->response->status_code;
-    });
+    onRoleRoute(d, "group.member", "PUT", "/api/v1/client-accounts/:id/perm-groups", ::handleClientPermGroupsSave);
     onRoute(d, "account.read", "GET", "/api/v1/users/:id/perm-groups", handleUserPermGroups);
-    d.service->Handle("PUT", "/api/v1/users/:id/perm-groups", [d](const HttpContextPtr& ctx) {
-        std::string role;
-        int rc = checkPerm(d, ctx, "group.member", role);
-        if (rc) return rc;
-        handleUserPermGroupsSave(d, ctx, role);
-        return (int)ctx->response->status_code;
-    });
+    onRoleRoute(d, "group.member", "PUT", "/api/v1/users/:id/perm-groups", ::handleUserPermGroupsSave);
     onRoute(d, "dict.read", "GET", "/api/v1/permission/dict/ports", handleDictPorts);
     onRoute(d, "dict.read", "GET", "/api/v1/permission/dict/ttys", handleDictTtys);
     d.service->Handle("POST", "/api/v1/permission/dict/ports/batch-delete", [d](const HttpContextPtr& ctx) {
@@ -760,12 +706,6 @@ void AdminServer::registerPermissionRoutes() {
         std::string role; int rc = checkPerm(d, ctx, "dict.write", role); if (rc) return rc;
         handleDictDelete(d, ctx, role, "ttys"); return 200;
     });
-    d.service->Handle("POST", "/api/v1/permission/dict/ports", [d](const HttpContextPtr& ctx) {
-        std::string role; int rc = checkPerm(d, ctx, "dict.write", role); if (rc) return rc;
-        handleDictPortAdd(d, ctx, role); return 200;
-    });
-    d.service->Handle("POST", "/api/v1/permission/dict/ttys", [d](const HttpContextPtr& ctx) {
-        std::string role; int rc = checkPerm(d, ctx, "dict.write", role); if (rc) return rc;
-        handleDictTtyAdd(d, ctx, role); return 200;
-    });
+    onRoleRoute(d, "dict.write", "POST", "/api/v1/permission/dict/ports", ::handleDictPortAdd);
+    onRoleRoute(d, "dict.write", "POST", "/api/v1/permission/dict/ttys", ::handleDictTtyAdd);
 }

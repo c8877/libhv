@@ -1340,19 +1340,10 @@ void AdminServer::registerDeployRoutes() {
     // 一键安装：签发临时 atk（只能下载安装包），返回可直接粘贴的 curl 命令
     onRoute(d, "deploy.write", "POST", "/api/v1/deploy/install-token", ::handleDeployInstallToken);
     // 目标机直连：令牌在路径里，不走管理台鉴权；handler 自己校验 purpose=install
-    d.service->Handle("GET", "/install/:token", [d](const HttpContextPtr& ctx) {
-        handleInstallScript(d, ctx);
-        return 200;
-    });
-    d.service->Handle("GET", "/install/:token/pkg", [d](const HttpContextPtr& ctx) {
-        handleInstallPkg(d, ctx);
-        return 200;
-    });
+    onPublicRoute(d, "GET", "/install/:token", ::handleInstallScript);
+    onPublicRoute(d, "GET", "/install/:token/pkg", ::handleInstallPkg);
     // 目标机装之前先登记设备指纹，relay 才能在 AUTH 时核对
-    d.service->Handle("POST", "/install/:token/register", [d](const HttpContextPtr& ctx) {
-        handleInstallRegister(d, ctx);
-        return 200;
-    });
+    onPublicRoute(d, "POST", "/install/:token/register", ::handleInstallRegister);
     // 安装包上传：复用仓库分片上传，落到 packages/<组件>/<版本>/<架构>/，只需要 deploy.write
     onRoleRoute(d, "deploy.write", "POST", "/api/v1/deploy/packages/:name",
                 ::handleDeployPackageUpload);
