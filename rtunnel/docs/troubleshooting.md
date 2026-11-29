@@ -29,6 +29,9 @@ WebSocket 建流、`[proxy]` 建流和 relay 的 `OPEN ... rid=` 是同一个 id
 接口派发超过 500ms 会额外打一条 `[slow] rid=... GET /api/... 1832ms`；线上可以把
 `--log-level` 调到 `warn`，常规访问日志不刷屏，慢请求和错误仍然留着。
 
+接采集时加 `--log-json`：每行变成 `{"ts":毫秒,"level":"INFO","msg":"..."}`，
+stderr 和文件同一格式，按行 `json.loads` 即可。
+
 ## 连不上
 
 | 现象 | 原因 / 处理 |

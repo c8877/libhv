@@ -18,6 +18,7 @@ struct RelayOptions {
     uint32_t    stream_idle_timeout_ms = 1800000;  // 流空闲回收（0 = 关闭）
     std::string log_file;                     // 非空则同时写文件（stderr 仍保留）
     unsigned    log_max_mb = 32;              // 文件超过该大小轮转成 .1；0 = 不轮转
+    bool        log_json = false;             // 每行输出 JSON（stderr 与文件一致）
 };
 
 struct AdminOptions {

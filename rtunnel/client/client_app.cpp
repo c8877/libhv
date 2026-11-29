@@ -590,6 +590,7 @@ int ClientApp::run(int argc, char** argv) {
     std::vector<std::string> servers;
     std::string log_file;
     unsigned    log_max_mb = 32;
+    bool        log_json = false;
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "shell") == 0 && i + 1 < argc) {
             shell_devid = argv[++i];
@@ -662,6 +663,8 @@ int ClientApp::run(int argc, char** argv) {
             logSetLevel(level);
         } else if (strcmp(argv[i], "--verbose") == 0) {
             logSetLevel(RTLOG_DEBUG);
+        } else if (strcmp(argv[i], "--log-json") == 0) {
+            log_json = true;
         } else if (strcmp(argv[i], "--log-file") == 0 && i + 1 < argc) {
             log_file = argv[++i];
         } else if (strcmp(argv[i], "--log-max-mb") == 0 && i + 1 < argc) {
@@ -672,7 +675,7 @@ int ClientApp::run(int argc, char** argv) {
                 "Usage: %s --token rtk-... [--server H[:P] ...] [--port P] [--socks5 HOST:PORT]\n"
                 "          [--forward 127.0.0.1:16022=devid:22 ...]\n"
                 "          [--allow-shell [--agent-path P] [--agent-idle S] [--agent-config F]]\n"
-                "          [--log-level LEVEL] [--verbose] [--log-file PATH [--log-max-mb N]]\n"
+                "          [--log-level LEVEL] [--verbose] [--log-file PATH [--log-max-mb N]] [--log-json]\n"
                 "          shell <devid>   # 直连设备免密 shell\n"
                 "       --server 可重复或逗号分隔，故障时按顺序自动切换（最多 8 个）\n"
                 "       --token 是管理台「权限 → 接入账号」签发的接入令牌（rtk- 前缀）\n",
@@ -681,6 +684,7 @@ int ClientApp::run(int argc, char** argv) {
         }
     }
 
+    logSetJson(log_json);
     if (!log_file.empty()) logSetFile(log_file.c_str(), log_max_mb);
     {
         std::string spec, err;
