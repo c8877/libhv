@@ -10,7 +10,7 @@
 #include "common/logging.hpp"
 
 #if defined(RTUNNEL_WITH_ADMIN)
-#include "admin/backend/admin_server.hpp"
+#include "admin/backend/core/admin_server.hpp"
 #endif
 
 namespace {

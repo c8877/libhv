@@ -4,6 +4,28 @@ relay 加 `--admin 127.0.0.1:9443` 后由 libhv HttpService 提供（独立 work
 页面在 `relay/admin/web`（Vue 3 + Element Plus），接口在 `relay/admin/backend`。
 页面设计规范见 [`../uiue.md`](../uiue.md)。
 
+## 后端目录
+
+按功能域分目录，一个模块的 handler、DB 访问、后台任务放在同一目录；新增文件按域放，
+不要再堆到 `backend/` 根下。
+
+| 目录 | 放什么 |
+|---|---|
+| `core/` | 服务生命周期（`admin_server`）、路由装饰器（`admin_routes`/`admin_deps`）、事件总线、设置、DB 连接与迁移、通用工具 |
+| `web/` | TLS、内嵌前端资源、WS 基础设施与连接登记（`admin_console_ws`） |
+| `auth/` | 账号、权限组与权限求值、API 令牌、租户、设备证书 |
+| `device/` | 设备列表/详情/能力、设备 Web 代理、Web 终端、TTY 别名 |
+| `deploy/` | 部署主机与作业、一键安装、分发包与调度 |
+| `files/` | 文件仓库（上传/下载/列表） |
+| `ops/` | 会话、审计、作业与巡检、指标序列 |
+| `relay/` | 中继地址列表与同步任务 |
+| `ai/` | AI 助手（配置、工具、会话）与 `prompt_library.md` |
+| `billing/` | 计费与用量 |
+| `alerts/` | 告警规则与通知 |
+
+`admin_routes.cpp` 只做 pre/postprocessor 和 20 个 `registerXxxRoutes()` 调用，各域的
+`register` 与 handler 同文件；`check:docs` 递归扫描 `backend/**/*.cpp`。
+
 ## 页面清单
 
 | 组 | 页面 | 做什么 |

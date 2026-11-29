@@ -43,47 +43,91 @@ set(RTUNNEL_RELAY_SOURCES
 
 # 管理面后端（HTTP API、SQLite、前端资源）。数据面本身不依赖这些文件：
 # RTUNNEL_ADMIN=OFF 时 rtunnel-relay 只剩余数据面，可以单独构建与压测。
+# 按功能域分目录：一个模块的 handler、DB 访问和后台任务放在同一目录。
+set(RTUNNEL_ADMIN_BACKEND relay/admin/backend)
 set(RTUNNEL_ADMIN_SOURCES
-               relay/admin/backend/admin_server.cpp relay/admin/backend/admin_deps.cpp
-               relay/admin/backend/admin_runtime.cpp
-               relay/admin/backend/admin_settings.cpp
-               relay/admin/backend/admin_console_ws.cpp
-               relay/admin/backend/admin_authz.cpp relay/admin/backend/admin_util.cpp
-               relay/admin/backend/admin_tls.cpp relay/admin/backend/alert_notifier.cpp
-               relay/admin/backend/admin_routes.cpp relay/admin/backend/api_agents.cpp
-               relay/admin/backend/api_streams.cpp relay/admin/backend/api_ops.cpp
-               relay/admin/backend/api_certs.cpp relay/admin/backend/api_files.cpp
-               relay/admin/backend/api_upload.cpp relay/admin/backend/api_tty.cpp
-               relay/admin/backend/api_metric_series.cpp relay/admin/backend/api_tty_ws.cpp
-               relay/admin/backend/api_fs_ws.cpp relay/admin/backend/admin_db.cpp
-               relay/admin/backend/admin_db_permission.cpp relay/admin/backend/admin_db_dict.cpp
-               relay/admin/backend/admin_db_relay.cpp relay/admin/backend/api_relay.cpp
-               relay/admin/backend/admin_db_accounts.cpp relay/admin/backend/admin_db_usage.cpp
-               relay/admin/backend/admin_db_ops.cpp relay/admin/backend/admin_db_playbook.cpp
-               relay/admin/backend/admin_db_ai.cpp relay/admin/backend/api_playbooks.cpp
-               relay/admin/backend/api_ai.cpp relay/admin/backend/api_deploy.cpp
-               relay/admin/backend/api_install.cpp relay/admin/backend/deploy_ssh.cpp
-               relay/admin/backend/admin_db_deploy.cpp relay/admin/backend/admin_db_alert.cpp
-               relay/admin/backend/ai_prompt_library.cpp relay/admin/backend/admin_db_metrics_minute.cpp
-               relay/admin/backend/event_bus.cpp relay/admin/backend/api_events.cpp
-               relay/admin/backend/api_operations.cpp relay/admin/backend/admin_db_tenant.cpp
-               relay/admin/backend/admin_db_billing.cpp relay/admin/backend/api_usage.cpp
-               relay/admin/backend/api_tenant.cpp relay/admin/backend/api_billing.cpp
-               relay/admin/backend/admin_db_admin_tokens.cpp relay/admin/backend/api_accounts.cpp
-               relay/admin/backend/api_admin_tokens.cpp relay/admin/backend/admin_db_dist.cpp
-               relay/admin/backend/admin_db_tty.cpp relay/admin/backend/admin_db_metric_series.cpp
-               relay/admin/backend/api_users.cpp relay/admin/backend/api_groups.cpp
-               relay/admin/backend/api_permission.cpp relay/admin/backend/api_proxy.cpp
-               relay/admin/backend/api_proxy_ws.cpp relay/admin/backend/proxy_util.cpp
-               relay/admin/backend/api_settings.cpp relay/admin/backend/api_dist.cpp
-               relay/admin/backend/hash_util.cpp relay/admin/backend/dist_scheduler.cpp
-               relay/admin/backend/relay_sync.cpp relay/admin/backend/terminal.cpp
+    # core：服务生命周期、路由装饰器、事件总线、设置与通用工具
+    ${RTUNNEL_ADMIN_BACKEND}/core/admin_db.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/core/admin_deps.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/core/admin_routes.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/core/admin_runtime.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/core/admin_server.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/core/admin_settings.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/core/admin_util.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/core/api_settings.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/core/event_bus.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/core/hash_util.cpp
+    # web：TLS、内嵌前端资源、WS 基础设施
+    ${RTUNNEL_ADMIN_BACKEND}/web/admin_console_ws.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/web/admin_tls.cpp
+    # auth：账号 / 权限组 / 令牌 / 租户 / 设备证书
+    ${RTUNNEL_ADMIN_BACKEND}/auth/admin_authz.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/auth/admin_db_accounts.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/auth/admin_db_admin_tokens.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/auth/admin_db_dict.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/auth/admin_db_permission.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/auth/admin_db_tenant.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/auth/api_accounts.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/auth/api_admin_tokens.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/auth/api_certs.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/auth/api_groups.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/auth/api_permission.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/auth/api_tenant.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/auth/api_users.cpp
+    # device：设备列表与详情、设备代理、Web 终端
+    ${RTUNNEL_ADMIN_BACKEND}/device/admin_db_tty.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/device/api_agents.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/device/api_fs_ws.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/device/api_proxy.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/device/api_proxy_ws.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/device/api_tty.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/device/api_tty_ws.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/device/proxy_util.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/device/terminal.cpp
+    # deploy：部署主机与作业、一键安装、分发包
+    ${RTUNNEL_ADMIN_BACKEND}/deploy/admin_db_deploy.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/deploy/admin_db_dist.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/deploy/api_deploy.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/deploy/api_dist.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/deploy/api_install.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/deploy/deploy_ssh.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/deploy/dist_scheduler.cpp
+    # files：文件仓库（上传 / 下载 / 列表）
+    ${RTUNNEL_ADMIN_BACKEND}/files/api_files.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/files/api_upload.cpp
+    # ops：会话 / 审计 / 作业 / 巡检 / 指标
+    ${RTUNNEL_ADMIN_BACKEND}/ops/admin_db_metric_series.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ops/admin_db_metrics_minute.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ops/admin_db_ops.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ops/admin_db_playbook.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ops/api_events.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ops/api_metric_series.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ops/api_operations.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ops/api_ops.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ops/api_playbooks.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ops/api_streams.cpp
+    # relay：中继列表与同步任务
+    ${RTUNNEL_ADMIN_BACKEND}/relay/admin_db_relay.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/relay/api_relay.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/relay/relay_sync.cpp
+    # ai：AI 助手（配置、工具、会话）
+    ${RTUNNEL_ADMIN_BACKEND}/ai/admin_db_ai.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ai/ai_prompt_library.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ai/api_ai.cpp
+    # billing：计费与用量
+    ${RTUNNEL_ADMIN_BACKEND}/billing/admin_db_billing.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/billing/admin_db_usage.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/billing/api_billing.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/billing/api_usage.cpp
+    # alerts：告警
+    ${RTUNNEL_ADMIN_BACKEND}/alerts/admin_db_alert.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/alerts/alert_notifier.cpp
 )
 
 option(RTUNNEL_ADMIN "rtunnel-relay 内嵌管理面（HTTP API + 前端）" ON)
 if (RTUNNEL_ADMIN)
     add_executable(rtunnel-relay ${RTUNNEL_RELAY_SOURCES} ${RTUNNEL_ADMIN_SOURCES}
-                   relay/admin/backend/admin_web_stub.cpp)
+                   ${RTUNNEL_ADMIN_BACKEND}/web/admin_web_stub.cpp)
     target_compile_definitions(rtunnel-relay PRIVATE RTUNNEL_WITH_ADMIN=1)
 else()
     add_executable(rtunnel-relay ${RTUNNEL_RELAY_SOURCES})
@@ -185,6 +229,7 @@ target_include_directories(rtunnel-ota-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
 target_include_directories(rtunnel-relay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/3rd/sqlite3
                             "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_include_directories(rtunnel-relay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/relay/admin/backend)
 target_link_libraries(rtunnel-relay  rtnp rtunnel_sqlite rtunnel_gzip rtunnel_ssh2 OpenSSL::Crypto)
 
 if (RTUNNEL_ADMIN_WEB)
@@ -207,12 +252,13 @@ if (RTUNNEL_ADMIN_WEB)
             COMMENT "rtunnel-admin-web: embedding web/dist"
             VERBATIM)
         add_executable(rtunnel-relay-embedded ${RTUNNEL_RELAY_SOURCES} ${RTUNNEL_ADMIN_SOURCES}
-                       relay/admin/backend/admin_web_embedded.cpp
+                       ${RTUNNEL_ADMIN_BACKEND}/web/admin_web_embedded.cpp
                        "${RTUNNEL_ADMIN_DATA}")
         target_compile_definitions(rtunnel-relay-embedded PRIVATE RTUNNEL_WITH_ADMIN=1)
         target_include_directories(rtunnel-relay-embedded PRIVATE
                                    ${CMAKE_CURRENT_SOURCE_DIR}/3rd/sqlite3
-                                   "${CMAKE_CURRENT_BINARY_DIR}/generated")
+                                   "${CMAKE_CURRENT_BINARY_DIR}/generated"
+                                   ${CMAKE_CURRENT_SOURCE_DIR}/relay/admin/backend)
         target_link_libraries(rtunnel-relay-embedded rtnp rtunnel_sqlite rtunnel_gzip
                               rtunnel_ssh2 OpenSSL::Crypto)
     endif()

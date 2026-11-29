@@ -68,8 +68,13 @@ const emptyNeed = []
 const lineOf = (text, idx) => text.slice(0, idx).split('\n').length
 const S = String.raw`\s*` // 允许换行，注册写法有单行也有多行
 
-for (const file of readdirSync(backendDir).filter((f) => f.endsWith('.cpp'))) {
-  const text = readFileSync(resolve(backendDir, file), 'utf8')
+// 后端按功能域分了子目录（core/ web/ auth/ device/ ...），递归扫
+const walk = (dir, rel = '') => readdirSync(resolve(dir, rel), { withFileTypes: true })
+  .flatMap((e) => (e.isDirectory() ? walk(dir, rel + e.name + '/') : [rel + e.name]))
+
+for (const relPath of walk(backendDir).filter((f) => f.endsWith('.cpp'))) {
+  const file = relPath.split('/').pop()   // 白名单与报错仍用文件名
+  const text = readFileSync(resolve(backendDir, relPath), 'utf8')
 
   // onRoute(d, "need", "METHOD", "/path", handler) 及其同族
   const wrapperRe = new RegExp(

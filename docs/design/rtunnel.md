@@ -855,7 +855,7 @@ SSH 地址与凭据，平台直接连过去装 agent/relay/client。
 
 实现要点：
 
-- **SSH 用 libssh2，不再调用外部 ssh/scp**：`relay/admin/backend/deploy_ssh.cpp` 封装连接、
+- **SSH 用 libssh2，不再调用外部 ssh/scp**：`relay/admin/backend/deploy/deploy_ssh.cpp` 封装连接、
   密码/私钥认证、命令执行、SFTP 上传，`3rd/libssh2` 是裁剪后的 1.11.1（OpenSSL 后端）。
   好处是 relay 主机不需要装 ssh 客户端/sshpass，也不需要目标机预装 agent；密码认证不依赖
   `SSH_ASKPASS` 这类 tty 技巧，sudo 密码直接写进通道 stdin（`sudo -S`）。

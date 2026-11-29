@@ -163,7 +163,7 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - `shared/web/*.js`（`fs-ui` / `svc-ui` / `storage-ui` / `table-ui`）只作为 Vue 卡片/组件内部的渲染内核；不要再基于它们写页面级表格、表单或弹层。
 - AI 对话只有一份实现 `components/AiChat.vue`，**登录后的首页 `/` 就是对话页**（`pages/home.vue`），仪表盘在 `/overview`，不要再把助手塞回仪表盘。`/assistant` 只是重定向；侧栏「AI 助手」是 flat 顶级项。不要另写聊天界面，对话逻辑、模型设置弹窗都留在该组件里。
 - 对话消息用普通 `v-for` 追加节点、滚主区 `.page`，不要再套 `el-scrollbar` 做内部滚动；头部和输入框都随页面滚，不许 `position: sticky/fixed`。离开底部时显示右下角「回到底端」浮动按钮（`scrollBottom(true)`），不要用吸底输入框。
-- AI 的平台知识写在 `rtunnel/relay/admin/backend/ai/prompt_library.md`（构建期嵌入）：**新增/修改平台能力时必须同步这份手册**，并保持 `## id | 关键词` 结构；内容指纹会自动让预热备忘失效。回答规则不要写回 `api_ai.cpp` 的大段字符串。
+- AI 的平台知识写在 `rtunnel/relay/admin/backend/ai/prompt_library.md`（构建期嵌入）：**新增/修改平台能力时必须同步这份手册**，并保持 `## id | 关键词` 结构；内容指纹会自动让预热备忘失效。回答规则不要写回 `ai/api_ai.cpp` 的大段字符串。
 - 助手不允许“问死”：没有查询工具也要能回答能力问题；工具轮次不是固定 4 轮（24 轮 + 180s 预算），无论怎么截断都要有收尾回答，且不能让用户自己拆问题。
 - 顶部品牌区（侧栏 logo、手机页头 `brand-mini`）都要能点回首页，新增布局时别把这条去掉。
 
