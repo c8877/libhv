@@ -65,6 +65,23 @@ E2E_RES = ["device.view", "device.port", "device.terminal",
            "device.tty.read", "device.tty.write", "file.read", "file.write"]
 
 
+def wait_http(base, path="/", timeout=15.0):
+    """等到能建立 HTTP 连接为止（任何状态码都算就绪）。
+
+    relay 打管理台 DB 要几百毫秒，慢机器/CI 上固定 sleep 会抢跑。
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            urllib.request.urlopen(base + path, timeout=1.0).close()
+            return
+        except urllib.error.HTTPError:
+            return          # 401/404 都说明已经在监听
+        except Exception:
+            time.sleep(0.05)
+    raise RuntimeError("admin 未就绪: " + base)
+
+
 def create_client_token(base, username, grant_all=True, **kw):
     """建接入账号并签发 rtk- 令牌；grant_all=True 时同时授权全部设备。"""
     _, call = admin_client(base, **kw)
@@ -405,7 +422,7 @@ def main():
              "--admin-cert-dir", certout, "--admin-file-dir", filedir] + docroot_args + tls_relay + ["--verbose"],
             stdout=logs["relay"], stderr=subprocess.STDOUT, env=env)
         procs.append(relay)
-        time.sleep(0.3)
+        wait_http(admin_base)
 
         tok_tester = create_client_token(admin_base, "tester")
         tok_bob = create_client_token(admin_base, "bob", grant_all=False)

@@ -134,7 +134,7 @@ def main():
              "--admin-file-dir", filedir, "--verbose"],
             stdout=logs["relay"], stderr=subprocess.STDOUT, env=env)
         procs.append(relay)
-        time.sleep(0.6)
+        e2e.wait_http(base)      # 固定 sleep 在慢机器上会抢跑
 
         agent = subprocess.Popen(
             [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_port),
