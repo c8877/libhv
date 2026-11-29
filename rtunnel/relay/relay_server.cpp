@@ -102,14 +102,6 @@ void RelayServer::shutdownCb(hsignal_t* sig) {
 
 // ---------------------------------------------------------------- ACL
 
-static int pattern_match(const char* pat, const char* s) {
-    size_t n = strlen(pat);
-    if (n > 0 && pat[n - 1] == '*') {
-        return strncmp(pat, s, n - 1) == 0;
-    }
-    return strcmp(pat, s) == 0;
-}
-
 RelayConn* RelayServer::findClientByUser(const char* user) {
     for (RelayConn* c = conns; c; c = c->next_all) {
         if (c->role == rtnp::ROLE_CLIENT && c->authed && strcmp(c->user, user) == 0) return c;
@@ -232,20 +224,7 @@ void RelayServer::dropPendingFor(RelayConn* a) {
 void RelayServer::setGroupAcl(std::vector<GroupAclRule> rules, std::set<std::string> users,
                               std::set<long long> scoped_tokens,
                               std::map<std::string, long long> device_tenants) {
-    acl_groups = std::move(rules);
-    acl_grouped_users = std::move(users);
-    acl_scoped_tokens = std::move(scoped_tokens);
-    acl_device_tenant = std::move(device_tenants);
-    logf_d_("[relay] group acl: %zu rules, %zu grouped users, %zu scoped tokens",
-                       acl_groups.size(), acl_grouped_users.size(), acl_scoped_tokens.size());
-}
-
-// 规则是否适用于本次连接：配了 rtk 权限组的令牌只认令牌级规则（哪怕规则为空 = 拒绝），
-// 未配组的令牌用账号级规则（token_id=0）
-bool RelayServer::groupAclApplies(const GroupAclRule& r, const char* user, long long token_id) const {
-    if (r.user != user) return false;
-    if (token_id != 0 && acl_scoped_tokens.count(token_id)) return r.token_id == token_id;
-    return r.token_id == 0;
+    acl_.set(std::move(rules), std::move(users), std::move(scoped_tokens), std::move(device_tenants));
 }
 
 // ---------------------------------------------------------------- Token 运行时
@@ -615,76 +594,16 @@ void RelayServer::tokenSessionRemove(RelayConn* c) {
     if (it != token_usage.end() && it->second.active_sessions > 0) it->second.active_sessions--;
 }
 
-static bool aclPortAllowed(const std::string& ports, uint16_t port) {
-    if (ports.empty()) return false;
-    size_t pos = 0;
-    while (pos <= ports.size()) {
-        size_t comma = ports.find(',', pos);
-        std::string one = ports.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
-        while (!one.empty() && (one[0] == ' ' || one[0] == '\t')) one.erase(0, 1);
-        if (one == "*") return true;
-        size_t dash = one.find('-');
-        if (dash == std::string::npos) {
-            if (atoi(one.c_str()) == port) return true;
-        } else {
-            int lo = atoi(one.substr(0, dash).c_str());
-            int hi = atoi(one.substr(dash + 1).c_str());
-            if (lo <= port && port <= hi) return true;
-        }
-        if (comma == std::string::npos) break;
-        pos = comma + 1;
-    }
-    return false;
-}
-
-static bool aclTtyAllowed(const std::string& ttys, const char* path) {
-    if (ttys.empty() || !path || !path[0]) return false;
-    size_t pos = 0;
-    while (pos <= ttys.size()) {
-        size_t comma = ttys.find(',', pos);
-        std::string one = ttys.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
-        while (!one.empty() && (one[0] == ' ' || one[0] == '\t')) one.erase(0, 1);
-        if (!one.empty() && pattern_match(one.c_str(), path)) return true;
-        if (comma == std::string::npos) break;
-        pos = comma + 1;
-    }
-    return false;
-}
-
 bool RelayServer::groupAclDevice(const char* user, long long token_id, const char* devid) {
     if (allow_all) return true;
-    for (auto& r : acl_groups) {
-        if (!groupAclApplies(r, user, token_id)) continue;
-        if (pattern_match(r.devid.c_str(), devid)) return true;
-    }
-    return false;
+    return acl_.device(user, token_id, devid);
 }
 
 bool RelayServer::groupAclCheck(const char* user, long long token_id, const char* devid, uint16_t port,
                                 int is_shell, const char* tty_path, int tty_write, int is_fs, int fs_rw,
                                 int is_svc) {
     if (allow_all) return true;
-    long long dev_tenant = 1;   // 未登记的设备按默认租户
-    auto dt = acl_device_tenant.find(devid);
-    if (dt != acl_device_tenant.end()) dev_tenant = dt->second;
-    for (auto& r : acl_groups) {
-        if (!groupAclApplies(r, user, token_id)) continue;
-        if (r.tenant_id != dev_tenant) continue;   // 跨租户一律不匹配
-        if (!pattern_match(r.devid.c_str(), devid)) continue;
-        if (is_shell) {
-            if (r.shell) return true;
-        } else if (tty_path && tty_path[0]) {
-            // 只读监听只需 tty.read；普通打开 / 强制接管要求 tty.write
-            if (aclTtyAllowed(r.tty, tty_path) && (tty_write == 0 || r.tty_write)) return true;
-        } else if (is_fs) {
-            if (r.file >= (fs_rw ? 2 : 1)) return true;
-        } else if (is_svc) {
-            if (r.svc) return true;
-        } else if (aclPortAllowed(r.ports, port)) {
-            return true;
-        }
-    }
-    return false;
+    return acl_.check(user, token_id, devid, port, is_shell, tty_path, tty_write, is_fs, fs_rw, is_svc);
 }
 
 // ---------------------------------------------------------------- 注册表与流
@@ -2185,17 +2104,13 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             }
             // 租户在线设备席位：管理台按需 agent（a:）不占席位
             if (strncmp(c->devid, "a:", 2) != 0) {
-                long long tid = 1;   // 未登记设备按默认租户
-                auto dt = acl_device_tenant.find(c->devid);
-                if (dt != acl_device_tenant.end()) tid = dt->second;
+                long long tid = acl_.tenantOf(c->devid);   // 未登记设备按默认租户
                 auto lt = tenant_limit.find(tid);
                 if (lt != tenant_limit.end() && lt->second.max_devices > 0) {
                     int n = 0;
                     for (RelayConn* o = agents; o; o = o->reg_next) {
                         if (!o->authed || strncmp(o->devid, "a:", 2) == 0) continue;
-                        long long ot = 1;
-                        auto od = acl_device_tenant.find(o->devid);
-                        if (od != acl_device_tenant.end()) ot = od->second;
+                        long long ot = acl_.tenantOf(o->devid);
                         if (ot == tid) ++n;
                     }
                     if (n >= lt->second.max_devices) {

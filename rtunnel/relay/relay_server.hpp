@@ -5,6 +5,7 @@
 
 #include "rtnp/codec.hpp"
 
+#include "relay_acl.hpp"
 #include "relay_list.hpp"
 
 #include <functional>
@@ -244,19 +245,6 @@ struct RelayCounters {
     uint64_t streams_idle_reset_total = 0;
 };
 
-struct GroupAclRule {
-    std::string user;
-    std::string devid;
-    std::string ports;
-    std::string tty;         // 可读的串口（* = 全部）
-    bool        tty_write = false; // 是否允许写串口 / 强制接管
-    bool        shell = false;
-    int         file = 0;    // 0 无 / 1 只读 / 2 读写
-    bool        svc = false;
-    long long   token_id = 0; // 0 = 账号级规则；>0 = 仅该 rtk 令牌
-    long long   tenant_id = 1; // 只对本租户的设备生效
-};
-
 class RelayServer {
 public:
     // 数据面启动：建事件循环、监听、定时器。参数已由调用方解析（见 relay_options.hpp）。
@@ -399,10 +387,7 @@ private:
     uint32_t tty_list_seq = 0;
     int         allow_all = 0;   // --allow-all 测试开关：跳过分组鉴权
     int         require_mtls = 0;
-    std::vector<GroupAclRule> acl_groups;       // 管理台分组授权（relay 线程只读）
-    std::set<std::string>     acl_grouped_users;
-    std::set<long long>       acl_scoped_tokens; // 配了 rtk 权限组的令牌：只认令牌级规则
-    std::map<std::string, long long> acl_device_tenant; // devid -> 租户，ACL 判定用
+    GroupAcl                  acl_;   // 管理台分组授权（relay 线程只读）
     std::unordered_map<std::string, TokenPolicy> token_cache;  // sha256 hex -> policy
     std::unordered_map<std::string, int> account_active;       // username -> 1/0
     std::unordered_map<long long, TokenUsage>    token_usage;  // token id -> usage
@@ -430,7 +415,6 @@ private:
     bool         groupAclCheck(const char* user, long long token_id, const char* devid, uint16_t port,
                                int is_shell, const char* tty_path, int tty_write, int is_fs, int fs_rw,
                                int is_svc);
-    bool         groupAclApplies(const GroupAclRule& r, const char* user, long long token_id) const;
     RelayConn*   findClientByUser(const char* user);
     void         addPending(RelayConn* a, uint32_t a_sid, const char* devid, uint16_t port, uint16_t flags);
     void         completePending(const char* devid);

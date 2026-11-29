@@ -105,9 +105,7 @@ void RelayServer::usageFlushOnline(const std::string& devid, bool erase) {
     if (it == usage_online.end()) return;
     long long secs = it->second.ms / 1000;
     if (secs > 0) {
-        long long tenant = 1;   // 未登记的设备按默认租户
-        auto dt = acl_device_tenant.find(devid);
-        if (dt != acl_device_tenant.end()) tenant = dt->second;
+        long long tenant = acl_.tenantOf(devid.c_str());   // 未登记的设备按默认租户
         usagePushRaw("device", devid, "online_seconds", secs, "", it->second.day, tenant);
         it->second.ms -= secs * 1000;
     }
