@@ -133,19 +133,19 @@ static std::map<std::string, std::string> defaultSettings() {
     return m;
 }
 
-void AdminServer::loadSettings() { settings_.load(db_, defaultSettings()); }
+void AdminServer::loadSettings() { core_->settings.load(core_->db, defaultSettings()); }
 
 bool AdminServer::setSettingCached(const std::string& key, const std::string& val,
                                    const std::string& by) {
-    return settings_.set(db_, key, val, by);
+    return core_->settings.set(core_->db, key, val, by);
 }
 
 int AdminServer::settingInt(const std::string& key, int def) {
-    return settings_.intOf(key, def);
+    return core_->settings.intOf(key, def);
 }
 
 std::string AdminServer::settingStr(const std::string& key, const std::string& def) {
-    return settings_.strOf(key, def);
+    return core_->settings.strOf(key, def);
 }
 
 static void handleSettingsGet(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -325,7 +325,7 @@ void cleanupAuditLog(const AdminConfig& cfg, int days) {
     rename(tmp.c_str(), path.c_str());
 }
 
-void AdminServer::cleanupAudit(int days) { cleanupAuditLog(cfg_, days); }
+void AdminServer::cleanupAudit(int days) { cleanupAuditLog(core_->cfg, days); }
 
 static int handleLogoutAll(const AdminDeps& d, const HttpContextPtr& ctx) {
     AdminActor actor = currentActorSnapshot();

@@ -1,6 +1,6 @@
 // handler 迁移用的自由函数层：鉴权、审计、投递数据面、路由登记。
 //
-// 这些逻辑原来都是 AdminServer 的成员（只能用 this 访问 cfg_/db_/audit_/bus_），
+// 这些逻辑原来都是 AdminServer 的成员（只能用 this 访问 core_->cfg/core_->db/core_->audit/core_->bus），
 // 迁移后 handler 是自由函数，只拿 AdminDeps。成员版本在 admin_server.cpp 里保留为
 // 一行转调，所以尚未迁移的 handler 行为完全不变，实现也只有一份。
 

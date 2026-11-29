@@ -45,6 +45,7 @@ set(RTUNNEL_RELAY_SOURCES
 # RTUNNEL_ADMIN=OFF 时 rtunnel-relay 只剩余数据面，可以单独构建与压测。
 set(RTUNNEL_ADMIN_SOURCES
                relay/admin/backend/admin_server.cpp relay/admin/backend/admin_deps.cpp
+               relay/admin/backend/admin_runtime.cpp
                relay/admin/backend/admin_settings.cpp
                relay/admin/backend/admin_console_ws.cpp
                relay/admin/backend/admin_authz.cpp relay/admin/backend/admin_util.cpp

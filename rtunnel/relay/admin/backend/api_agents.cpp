@@ -1131,7 +1131,7 @@ int handleAgentExec(const AdminDeps& d, const HttpContextPtr& ctx, const std::st
     if (who.empty()) who = "anonymous";
 
     // 单独起线程等待：命令可能跑满 30s，不能占 hv 的公共异步池
-    std::thread([d, ctx, devid, js, timeout_ms, argv, who]() {
+    d.spawn([d, ctx, devid, js, timeout_ms, argv, who]() {
         json resp;
         std::string err;
         if (!execOnDeviceIn(d, devid, js, timeout_ms, resp, err)) {
@@ -1157,8 +1157,8 @@ int handleAgentExec(const AdminDeps& d, const HttpContextPtr& ctx, const std::st
         ae.result = resp["ok"].get<bool>() ? "ok" : "error";
         ae.detail = detail;
         d.audit->writeEntry(ae);
-        ctx->send(resp.dump(-1, ' ', false, json::error_handler_t::replace));
-    }).detach();
+        sendIfRunning(d, ctx, resp.dump(-1, ' ', false, json::error_handler_t::replace));
+    });
     return HTTP_STATUS_NEXT;
 }
 

@@ -11,7 +11,8 @@
 #include <sys/ioctl.h>
 
 struct TerminalSession {
-    AdminDeps           deps;                 // 依赖包（audit/cfg 都在里面）
+    explicit TerminalSession(const AdminDeps& d) : deps(d) {}
+    AdminDeps           deps;                 // 依赖包（内含 core 保活）
     TerminalHub*        hub = nullptr;
     WebSocketChannelPtr  ws;
     hio_t*               link_io = nullptr;   // 到 relay 的 RTNP 连接
@@ -202,9 +203,8 @@ void adminWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, const H
     }
     writeAudit(d, role, "terminal.open", devid);
 
-    auto s = std::make_shared<TerminalSession>();
+    auto s = std::make_shared<TerminalSession>(d);
     s->actor = actor.username;
-    s->deps = d;
     s->hub = d.terminal;
     s->ws = channel;
     s->devid = devid;

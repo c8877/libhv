@@ -8,7 +8,10 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <mutex>
+#include <thread>
+#include <vector>
 
 class StopFlag {
 public:
@@ -36,4 +39,32 @@ private:
     std::atomic<bool>       stopping_{false};
     std::mutex              mu_;
     std::condition_variable cv_;
+};
+
+// 一次性的后台作业（等设备回帧、等模型回包、推包到设备…）。
+//
+// 和 AdminServer 的常驻 worker 不同，这些作业是「一个请求派生一个」的，随时可能
+// 和停机撞上。约定：
+//   * 只经 spawn() 提交：停机后提交会被拒绝，调用方拿到 false；
+//   * join() 带超时：等不到就 detach，进程正在退出，作业持有的 AdminDeps 里有
+//     shared_ptr 保活，不会出现悬垂指针；
+//   * 作业内访问响应前先看 stop->stopped()，停机后不再回写已关闭的连接。
+class TaskGroup {
+public:
+    explicit TaskGroup(StopFlag* stop = nullptr) : stop_(stop) {}
+    ~TaskGroup();
+
+    // 已请求停止时返回 false（不再新建线程）
+    bool spawn(std::function<void()> fn);
+
+    // 等待全部完成，最多等 timeout_ms；超时的线程转 detach 并记日志
+    void join(int timeout_ms);
+
+    int running() const { return running_.load(); }
+
+private:
+    StopFlag*                stop_;
+    std::mutex               mu_;
+    std::vector<std::thread> ths_;
+    std::atomic<int>         running_{0};
 };

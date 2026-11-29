@@ -16,6 +16,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <unordered_map>
+#include <memory>
 
 #include "http/server/HttpServer.h"
 #include "http/server/HttpContext.h"
@@ -37,23 +38,24 @@ std::string certsJson(const AdminDeps& d);
 
 class AdminServer {
 public:
-    explicit AdminServer(RelayServer* relay) : relay_(relay), server_(&service_) {}
+    explicit AdminServer(RelayServer* relay)
+        : relay_(relay), server_(&service_), core_(std::make_shared<AdminCore>()) {}
 
     int  start(const AdminConfig& cfg);
     void stop();
 
     // 供 terminal.cpp 等协作模块使用
-    const AdminConfig& config() const { return cfg_; }
+    const AdminConfig& config() const { return core_->cfg; }
     // 已迁移成自由函数的 handler（api_certs.cpp 等）通过它取依赖
     AdminDeps deps() {
-        AdminDeps d(&cfg_, &db_, &settings_, &console_ws_, &terminal_hub_, &alert_state_,
-                    &playbook_state_, &stop_, &http_stats_, &dist_active_count_, &audit_, &bus_,
-                    &service_, relay_);
-        d.spawn = [this](std::function<void()> fn) { spawnWorker(std::move(fn)); };
+        AdminDeps d(core_, &service_, relay_);
+        d.spawn = [tg = &core_->tasks](std::function<void()> fn) { return tg->spawn(std::move(fn)); };
         return d;
     }
     // 建设备流（终端/文件/服务/跳板）只需要这两项，代理层因此不依赖 AdminConfig
-    ProxyDeps proxyDeps() const { return ProxyDeps{cfg_.proxy_secret, cfg_.shell_relay_port}; }
+    ProxyDeps proxyDeps() const {
+        return ProxyDeps{core_->cfg.proxy_secret, core_->cfg.shell_relay_port};
+    }
     hv::HttpServer&    httpServer() { return server_; }
     void initTerminal();
 
@@ -115,40 +117,26 @@ private:
     RelayServer*    relay_;
     hv::HttpService service_;
     hv::HttpServer  server_;
-    AdminConfig     cfg_;
-    AdminDb          db_;
-    AuditLog        audit_;
-    EventBus        bus_;        // SSE 事件流：审计/设备上下线/会话/任务/告警
-    AdminSettings settings_;
+    // 所有会被 handler / 后台线程共享的状态都在这里；AdminDeps 持有同一个 shared_ptr，
+    // 所以本对象先析构也不会让作业手里的指针悬垂。
+    std::shared_ptr<AdminCore> core_;
+
+    // 分发调度自己的簿记（只在 relay 线程的 distTick 里读写）
     std::map<long long, uint32_t> dist_active;   // task id -> relay tid
     std::set<std::string> dist_busy_dev;
-    std::atomic<int>      dist_active_count_{0};  // 仅供 /metrics 近似读取（每秒更新）
 
-    // 后台 worker：统一受 stop() 管理，避免 detached 线程在析构后访问 this
-    StopFlag                stop_;
+    // 常驻后台 worker：统一受 stop() 管理，避免 detached 线程在析构后访问 this
     std::vector<std::thread> workers_;
     std::mutex              worker_mu_;
     void spawnWorker(std::function<void()> fn);
     bool waitStop(int ms);       // 等待 ms；stop 请求时立即返回 true
     void joinWorkers();
 
-    // 管理面 HTTP 统计（pre/postprocessor 写入，/metrics 读取）
-    RequestStats            http_stats_;
-
     // Web 终端
     hv::WebSocketService ws_service_;
-    TerminalHub             terminal_hub_;   // Web 终端/文件/端口 WS 会话表（terminal.cpp）
-    // 管理台 WS 主体（所有 WS 入口共用，key 为 channel 指针，value 里存 weak 避免续命）
-    // 管理台 WS 会话登记（实现见 admin_console_ws.cpp）
-    ConsoleWsRegistry console_ws_;
 
 public:
     // 分发任务失败/超时（dist_scheduler 调用，随时可能来自 worker 线程）
-
-private:
-    // 告警与自愈剧本的共享状态（见 admin_alerts.hpp）
-    AlertState      alert_state_;
-    PlaybookState   playbook_state_;
 };
 
 // 角色权重：viewer=1 operator=2 admin=3

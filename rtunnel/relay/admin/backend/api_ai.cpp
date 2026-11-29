@@ -1475,8 +1475,8 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
     bool insecure = prof.insecure;
     double temperature = 0.3;
 
-    std::thread([d, ctx, msgs, endpoint, model, key, max_tokens, timeout_s, max_rounds,
-                 temperature, insecure, devid, actor, session_id, subject, user_text]() {
+    d.spawn([d, ctx, msgs, endpoint, model, key, max_tokens, timeout_s, max_rounds,
+             temperature, insecure, devid, actor, session_id, subject, user_text]() {
       long long sid = session_id;
       // 记一轮问答：新建会话用问句做标题；失败也记下来，历史里能看到当时为什么没答上来
       auto save_turn = [&](const std::string& reply, const json& extra) {
@@ -1813,7 +1813,7 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
             aiAudit(*d.audit, "ai:assistant|" + actor.label, "ai.chat", "ai", devid, "error",
                     (devid.empty() ? "-" : devid) + " err=" + err.substr(0, 160), std::string());
             ctx->response->status_code = HTTP_STATUS_BAD_GATEWAY;
-            ctx->send(resp.dump(-1, ' ', false, json::error_handler_t::replace));
+            sendIfRunning(d, ctx, resp.dump(-1, ' ', false, json::error_handler_t::replace));
             return (int)ctx->response->status_code;
         }
         if (!aiBlank(reply)) reply = trimStr(reply);
@@ -1843,7 +1843,7 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
                 "tools=" + std::to_string(used.size()) + " actions=" + std::to_string(actions.size()) +
                     " rounds=" + std::to_string(rounds) +
                     (devid.empty() ? "" : " devid=" + devid), std::string());
-        ctx->send(resp.dump(-1, ' ', false, json::error_handler_t::replace));
+        sendIfRunning(d, ctx, resp.dump(-1, ' ', false, json::error_handler_t::replace));
       } catch (const std::exception& e) {
         logf_("[ai] chat exception: %s", e.what());
         json resp;
@@ -1853,16 +1853,16 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
         save_turn(std::string(), extra);
         resp["session_id"] = sid;
         ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send(resp.dump(-1, ' ', false, json::error_handler_t::replace));
+        sendIfRunning(d, ctx, resp.dump(-1, ' ', false, json::error_handler_t::replace));
       } catch (...) {
         logf_("[ai] chat exception: unknown");
         json extra;
         extra["error"] = "处理失败";
         save_turn(std::string(), extra);
         ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"处理失败\",\"session_id\":" + std::to_string(sid) + "}");
+        sendIfRunning(d, ctx, "{\"error\":\"处理失败\",\"session_id\":" + std::to_string(sid) + "}");
       }
-    }).detach();
+    });
 
     // 线程已接管响应；路由层返回 HTTP_STATUS_NEXT 表示不要收尾
     return HTTP_STATUS_NEXT;
@@ -1885,7 +1885,7 @@ void handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string key = prof.key;
     bool insecure = prof.insecure;
     int timeout_s = 90;
-    std::thread([d, ctx, endpoint, model, key, insecure, timeout_s, prof]() {
+    d.spawn([d, ctx, endpoint, model, key, insecure, timeout_s, prof]() {
         json messages = json::array();
         json m;
         m["role"] = "user";
@@ -1907,7 +1907,7 @@ void handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx) {
         resp["latency_ms"] = ms;
         if (!ok) {
             resp["error"] = err;
-            ctx->send(resp.dump(-1, ' ', false, json::error_handler_t::replace));
+            sendIfRunning(d, ctx, resp.dump(-1, ' ', false, json::error_handler_t::replace));
             return;
         }
         std::string reply;
@@ -1921,8 +1921,8 @@ void handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx) {
         // 网关可能把请求路由到别的模型；把它回的实际 model 带回来，便于确认
         if (doc.contains("model") && doc["model"].is_string())
             resp["served_model"] = doc["model"].get<std::string>();
-        ctx->send(resp.dump(-1, ' ', false, json::error_handler_t::replace));
-    }).detach();
+        sendIfRunning(d, ctx, resp.dump(-1, ' ', false, json::error_handler_t::replace));
+    });
 }
 
 // ---------------------------------------------------------------- 会话记录

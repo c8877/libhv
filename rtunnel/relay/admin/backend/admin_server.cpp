@@ -105,12 +105,12 @@ int AdminServer::serveFrontend(const HttpContextPtr& ctx, const char* name, cons
     const bool br_ok = adminAcceptsEncoding(ae, "br");
     const bool gzip_ok = adminAcceptsEncoding(ae, "gzip");
 
-    const bool try_disk = (source != kAdminWebEmbeddedOnly) && !cfg_.docroot.empty();
+    const bool try_disk = (source != kAdminWebEmbeddedOnly) && !core_->cfg.docroot.empty();
     const bool try_embedded = (source != kAdminWebDiskOnly);
 
     // 1) 磁盘目录优先：开发时用 --admin-docroot 指到 web/dist 即可热改
     if (try_disk) {
-        std::string path = cfg_.docroot + "/" + name;
+        std::string path = core_->cfg.docroot + "/" + name;
         // 构建期生成的 .br/.gz 预压缩文件，按 Accept-Encoding 直接返回
         const char* encoding = NULL;
         const char* ext = NULL;
@@ -150,7 +150,7 @@ int AdminServer::serveFrontend(const HttpContextPtr& ctx, const char* name, cons
         return 200;
     }
 
-    if (source == kAdminWebBoth && cfg_.docroot.empty() && !adminWebAssetsAvailable()) {
+    if (source == kAdminWebBoth && core_->cfg.docroot.empty() && !adminWebAssetsAvailable()) {
         ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
         ctx->response->content_type = http_content_type_enum("text/plain");
         ctx->response->body =
@@ -162,6 +162,9 @@ int AdminServer::serveFrontend(const HttpContextPtr& ctx, const char* name, cons
     return 404;
 }
 
+// 停机等待一次性作业的上限：作业本身有设备/模型超时兜底，这里只是别再拖长关停
+static const int kTaskJoinMs = 5000;
+
 // ---------------------------------------------------------------- 后台 worker
 
 void AdminServer::spawnWorker(std::function<void()> fn) {
@@ -170,7 +173,7 @@ void AdminServer::spawnWorker(std::function<void()> fn) {
 }
 
 bool AdminServer::waitStop(int ms) {
-    return stop_.wait(ms);
+    return core_->stop.wait(ms);
 }
 
 void AdminServer::joinWorkers() {
@@ -187,23 +190,23 @@ void AdminServer::joinWorkers() {
 // ---------------------------------------------------------------- 路由与启动
 
 int AdminServer::start(const AdminConfig& cfg) {
-    cfg_ = cfg;
-    stop_.reset();
+    core_->cfg = cfg;
+    core_->stop.reset();
 
     {
         std::string db_err;
-        if (db_.open(cfg_.db_path, db_err)) {
+        if (core_->db.open(core_->cfg.db_path, db_err)) {
             loadSettings();
-            db_.permSeed();
-            db_.distRecover();
-            logf_("[admin] db: %s", cfg_.db_path.c_str());
+            core_->db.permSeed();
+            core_->db.distRecover();
+            logf_("[admin] db: %s", core_->cfg.db_path.c_str());
             // 设备签到：relay 在 AUTH 时回调到这里查 dtk + 指纹。
             // 同进程、SQLite 串行，握手频率低，不值得再做缓存。
             if (relay_ != nullptr) {
                 relay_->setAgentAuthHook([this](const std::string& devid, const std::string& dtk,
                                                 const std::string& fp_json,
                                                 const std::string& peer_ip, std::string& err) {
-                    return db_.deviceAuth(devid, dtk, fp_json, peer_ip, err);
+                    return core_->db.deviceAuth(devid, dtk, fp_json, peer_ip, err);
                 });
             }
             // 启动时把下发表（relay_list）装进 relay（此时 loop 还没跑，仍在 relay 线程）
@@ -216,15 +219,15 @@ int AdminServer::start(const AdminConfig& cfg) {
                 }
             }
         } else {
-            logf_("[admin] db open failed: %s (%s)", cfg_.db_path.c_str(), db_err.c_str());
+            logf_("[admin] db open failed: %s (%s)", core_->cfg.db_path.c_str(), db_err.c_str());
         }
     }
 
-    if (!cfg_.cert_dir.empty()) {
-        relay_->setCertDir(cfg_.cert_dir);
-        mkdir(cfg_.cert_dir.c_str(), 0700);
+    if (!core_->cfg.cert_dir.empty()) {
+        relay_->setCertDir(core_->cfg.cert_dir);
+        mkdir(core_->cfg.cert_dir.c_str(), 0700);
         relay_->loadRevoked();
-        audit_.init(cfg_.cert_dir + "/audit.log");
+        core_->audit.init(core_->cfg.cert_dir + "/audit.log");
     }
 
     spawnWorker([this]() {
@@ -233,11 +236,11 @@ int AdminServer::start(const AdminConfig& cfg) {
         refreshTokenCache();
     });
 
-    db_.purgeExpiredSessions(AdminDb::nowMs());
-    bool want_tls = !cfg_.tls_cert.empty() || cfg_.tls_selfsigned;
-    if (!want_tls && cfg_.addr.rfind("0.0.0.0", 0) == 0) {
+    core_->db.purgeExpiredSessions(AdminDb::nowMs());
+    bool want_tls = !core_->cfg.tls_cert.empty() || core_->cfg.tls_selfsigned;
+    if (!want_tls && core_->cfg.addr.rfind("0.0.0.0", 0) == 0) {
         logf_("[admin] WARNING: 明文监听 %s，请使用 --admin-tls-selfsigned 或反向代理 TLS",
-              cfg_.addr.c_str());
+              core_->cfg.addr.c_str());
     }
     spawnWorker([this]() { distLoop(); });
     spawnWorker([this]() { relaySyncLoop(); });
@@ -251,7 +254,7 @@ int AdminServer::start(const AdminConfig& cfg) {
     spawnWorker([this]() {
         long long last_prune = 0;
         std::string metric_backlog;   // 写库失败时留着下一轮补写
-        while (!stop_.stopped()) {
+        while (!core_->stop.stopped()) {
             if (waitStop(500)) break;
             if (relay_ != nullptr) {
                 std::string ev = callRelay([this]() { return relay_->takeEvents(); });
@@ -263,7 +266,7 @@ int AdminServer::start(const AdminConfig& cfg) {
                             std::string type = e.value("type", std::string());
                             if (type.empty()) continue;
                             e.erase("type");
-                            bus_.publish(type, e.dump());
+                            core_->bus.publish(type, e.dump());
                         }
                     }
                 }
@@ -279,10 +282,10 @@ int AdminServer::start(const AdminConfig& cfg) {
                         }
                         metric_backlog.clear();
                     }
-                    if (db_.ok()) {
+                    if (core_->db.ok()) {
                         int n = 0;
                         std::string err;
-                        if (!db_.metricsAppend(rows, n, err)) metric_backlog = rows;
+                        if (!core_->db.metricsAppend(rows, n, err)) metric_backlog = rows;
                     } else {
                         metric_backlog = rows;
                     }
@@ -296,21 +299,21 @@ int AdminServer::start(const AdminConfig& cfg) {
                 if (days < 1) days = 1;
                 if (days > 90) days = 90;
                 int n = 0;
-                db_.metricsPrune(now - (long long)days * 86400LL * 1000, n);
+                core_->db.metricsPrune(now - (long long)days * 86400LL * 1000, n);
             }
         }
     });
 
     spawnWorker([this]() {
         std::string backlog;   // 上次写库失败的事件，下一轮先补写，避免丢账
-        while (!stop_.stopped()) {
+        while (!core_->stop.stopped()) {
             int ms = settingInt("token.usage_flush_ms", 5000);
             if (ms < 1000) ms = 1000;
             if (waitStop(ms)) break;
-            if (!db_.ok()) continue;
+            if (!core_->db.ok()) continue;
             if (!backlog.empty()) {
                 std::string err;
-                if (!db_.usageAppend(backlog, err)) {
+                if (!core_->db.usageAppend(backlog, err)) {
                     logf_("[usage] append retry failed: %s", err.c_str());
                     continue;
                 }
@@ -319,12 +322,12 @@ int AdminServer::start(const AdminConfig& cfg) {
             std::string snap = callRelay([this]() { return relay_->tokenUsageSnapshot(); });
             if (!snap.empty() && snap[0] == '[') {
                 std::string err;
-                db_.clientTokenUsageApply(snap, err);
+                core_->db.clientTokenUsageApply(snap, err);
             }
             std::string ev = callRelay([this]() { return relay_->takeUsageEvents(); });
             if (ev.size() > 2) {
                 std::string err;
-                if (!db_.usageAppend(ev, err)) {
+                if (!core_->db.usageAppend(ev, err)) {
                     backlog = ev;
                     logf_("[usage] append failed: %s", err.c_str());
                 }
@@ -334,21 +337,21 @@ int AdminServer::start(const AdminConfig& cfg) {
     spawnWorker([this]() {
         while (!waitStop(10000)) {
             std::vector<std::string> devs;
-            db_.ttyDevids(devs);
+            core_->db.ttyDevids(devs);
             for (auto& d : devs) {
                 if (!relay_->hasAgent(d.c_str())) continue;
                 std::string out;
-                if (db_.ttyList(d, out)) relay_->pushTtyCfg(d.c_str(), out);
+                if (core_->db.ttyList(d, out)) relay_->pushTtyCfg(d.c_str(), out);
             }
             std::vector<std::string> mdevs;
-            db_.metricSeriesDevids(mdevs);
+            core_->db.metricSeriesDevids(mdevs);
             for (auto& d : mdevs) {
                 if (!relay_->hasAgent(d.c_str())) continue;
                 pushMetricSeriesConfigIn(deps(), d);
                 std::string st = relay_->takeMetricStatus(d);
                 auto sj = json::parse(st, nullptr, false);
                 if (!sj.is_discarded() && sj.value("applied", false)) {
-                    db_.metricSeriesAck(d, sj.value("revision", 0LL));
+                    core_->db.metricSeriesAck(d, sj.value("revision", 0LL));
                 }
             }
         }
@@ -358,13 +361,13 @@ int AdminServer::start(const AdminConfig& cfg) {
             cleanupAudit(settingInt("audit.retention_days", 30));
             cleanupUploads();
             cleanupTtyLogsIn(deps());
-            audit_.rotate(100 * 1024 * 1024);
+            core_->audit.rotate(100 * 1024 * 1024);
             // 流水按天保留（默认 180 天）；日聚合不清理，出账/报表依赖它
             int raw_days = settingInt("usage.raw_retention_days", 180);
             if (raw_days < 7) raw_days = 7;
             int pruned = 0;
             long long before = (long long)time(NULL) * 1000 - (long long)raw_days * 86400000;
-            if (db_.usagePrune(before, pruned) && pruned > 0) {
+            if (core_->db.usagePrune(before, pruned) && pruned > 0) {
                 logf_("[usage] pruned %d raw events older than %d days", pruned, raw_days);
             }
         }
@@ -373,17 +376,17 @@ int AdminServer::start(const AdminConfig& cfg) {
 
     char host[64] = "127.0.0.1";
     int port = 9443;
-    const char* colon = strrchr(cfg_.addr.c_str(), ':');
+    const char* colon = strrchr(core_->cfg.addr.c_str(), ':');
     if (colon) {
-        snprintf(host, sizeof(host), "%.*s", (int)(colon - cfg_.addr.c_str()), cfg_.addr.c_str());
+        snprintf(host, sizeof(host), "%.*s", (int)(colon - core_->cfg.addr.c_str()), core_->cfg.addr.c_str());
         port = atoi(colon + 1);
     } else {
-        port = atoi(cfg_.addr.c_str());
+        port = atoi(core_->cfg.addr.c_str());
     }
     // 安全护栏：非回环监听必须配置凭据
     bool loopback = strcmp(host, "127.0.0.1") == 0 || strcmp(host, "localhost") == 0 ||
                     strcmp(host, "::1") == 0;
-    if (!loopback && cfg_.token.empty()) {
+    if (!loopback && core_->cfg.token.empty()) {
         logf_("[admin] refuse to listen on %s without credentials", host);
         stop();
         return -1;
@@ -394,27 +397,27 @@ int AdminServer::start(const AdminConfig& cfg) {
     server_.setHost(host);
     // 管理面用多个 HTTP worker：单线程时一个大文件下载/慢 SQL 会挡住所有管理操作。
     // 数据面的 /device 代理另有独立线程（api_proxy.cpp），终端/文件 WS 也有各自的读线程。
-    int nthreads = cfg_.threads;
+    int nthreads = core_->cfg.threads;
     if (nthreads < 1) nthreads = 1;
     if (nthreads > 32) nthreads = 32;
     server_.setThreadNum(nthreads);
 
     // 管理台 TLS：显式 cert/key 或自签；未配置时维持原有明文行为
-    std::string tls_crt = cfg_.tls_cert;
-    std::string tls_key = cfg_.tls_key;
+    std::string tls_crt = core_->cfg.tls_cert;
+    std::string tls_key = core_->cfg.tls_key;
     if (want_tls) {
         if (!admin_tls_supported()) {
             logf_("[admin] 请求了 TLS，但当前构建没有可用的 TLS 后端（WITH_OPENSSL=OFF）");
             stop();
             return -1;
         }
-        if (cfg_.tls_selfsigned && cfg_.tls_cert.empty()) {
-            std::string dir = cfg_.tls_dir;
+        if (core_->cfg.tls_selfsigned && core_->cfg.tls_cert.empty()) {
+            std::string dir = core_->cfg.tls_dir;
             if (dir.empty()) {
-                dir = cfg_.cert_dir.empty() ? "admin-tls" : cfg_.cert_dir + "/admin-tls";
+                dir = core_->cfg.cert_dir.empty() ? "admin-tls" : core_->cfg.cert_dir + "/admin-tls";
             }
             std::string err;
-            if (!admin_tls_ensure_selfsigned(dir, host, cfg_.tls_days, 30,
+            if (!admin_tls_ensure_selfsigned(dir, host, core_->cfg.tls_days, 30,
                                              tls_crt, tls_key, err)) {
                 logf_("[admin] 自签证书生成失败: %s", err.c_str());
                 stop();
@@ -443,7 +446,7 @@ int AdminServer::start(const AdminConfig& cfg) {
             return -1;
         }
         server_.https_port = port;   // 只开 HTTPS，不开明文 HTTP
-        alert_state_.admin_cert_path = tls_crt;  // 证书到期检查也会盯它
+        core_->alert.admin_cert_path = tls_crt;  // 证书到期检查也会盯它
     } else {
         server_.setPort(port);
     }
@@ -455,16 +458,16 @@ int AdminServer::start(const AdminConfig& cfg) {
     }
     if (want_tls) {
         logf_("[admin] listening on https://%s:%d/ (%s, cert=%s)", host, port,
-              cfg_.token.empty() ? "no auth (loopback)" : "bearer token", tls_crt.c_str());
-        if (cfg_.tls_selfsigned && cfg_.tls_cert.empty()) {
+              core_->cfg.token.empty() ? "no auth (loopback)" : "bearer token", tls_crt.c_str());
+        if (core_->cfg.tls_selfsigned && core_->cfg.tls_cert.empty()) {
             logf_("[admin] 自签证书：浏览器首次访问需手动信任，或把 %s 加入系统信任库",
                   tls_crt.c_str());
         }
     } else {
         logf_("[admin] listening on http://%s:%d/ (%s, users=%zu)", host, port,
-              cfg_.token.empty() ? "no auth (loopback)" : "bearer token", 0);
+              core_->cfg.token.empty() ? "no auth (loopback)" : "bearer token", 0);
     }
-    if (cfg_.docroot.empty()) {
+    if (core_->cfg.docroot.empty()) {
         if (adminWebAssetsAvailable()) {
             logf_("[admin] serving embedded frontend (no --admin-docroot)");
         } else {
@@ -476,9 +479,12 @@ int AdminServer::start(const AdminConfig& cfg) {
 
 void AdminServer::stop() {
     if (relay_ != nullptr) relay_->setAgentAuthHook(nullptr);
-    stop_.requestStop();
+    core_->stop.requestStop();
     // 先在管理面 loop 还活着时收掉 /device 代理线程，避免它们继续往已关闭的连接写
     adminProxyShutdown();
     server_.stop();
+    // 一次性作业（等设备回帧/等模型回包/推包）在 stop 后不再提交，这里等它们收尾；
+    // 超时的那几个转 detach：它们手里的 AdminDeps 持有 core_ 的 shared_ptr，不会悬垂。
+    core_->tasks.join(kTaskJoinMs);
     joinWorkers();
 }

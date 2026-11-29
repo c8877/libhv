@@ -20,7 +20,7 @@ void AdminServer::distLoop() {
 
 void AdminServer::distTick() {
     std::string js;
-    if (!db_.distDue(js)) return;
+    if (!core_->db.distDue(js)) return;
     auto arr = json::parse(js, nullptr, false);
     if (arr.is_discarded() || !arr.is_array()) return;
 
@@ -39,7 +39,7 @@ void AdminServer::distTick() {
             if (st == "running") running++;
         }
     }
-    dist_active_count_.store((int)dist_active.size(), std::memory_order_relaxed);
+    core_->dist_active.store((int)dist_active.size(), std::memory_order_relaxed);
 
     auto finishRetry = [&](const json& j, const std::string& err, long long sent, const char* statusNow) {
         long long id = j["id"].get<long long>();
@@ -50,12 +50,12 @@ void AdminServer::distTick() {
         long long backoff = nr == 1 ? 30000 : (nr == 2 ? 60000 : 120000);
         const char* final_status = NULL;
         if (std::string(statusNow) == "timeout" || now >= deadline) {
-            db_.distUpdate(id, "timeout", err, sent, 0, now, 0, retry);
+            core_->db.distUpdate(id, "timeout", err, sent, 0, now, 0, retry);
             final_status = "timeout";
         } else if (nr <= maxr && now + backoff < deadline) {
-            db_.distUpdate(id, "queued", err, sent, 0, 0, now + backoff, nr);
+            core_->db.distUpdate(id, "queued", err, sent, 0, 0, now + backoff, nr);
         } else {
-            db_.distUpdate(id, "failed", err, sent, 0, now, 0, nr);
+            core_->db.distUpdate(id, "failed", err, sent, 0, now, 0, nr);
             final_status = "failed";
         }
         if (final_status) {
@@ -101,7 +101,7 @@ void AdminServer::distTick() {
             auto pg = json::parse(p, nullptr, false);
             if (!pg.is_discarded()) {
                 sent = pg.value("sent", sent);
-                db_.distProgress(id, sent);
+                core_->db.distProgress(id, sent);
                 if (pg.value("done", false)) {
                     if (pg.value("ok", false)) {
                         if (kind == "ota") {
@@ -120,13 +120,13 @@ void AdminServer::distTick() {
                             if (ok != "1") {
                                 finishRetry(j, err.empty() ? "ota start failed" : err, sent, "failed");
                             } else {
-                                db_.distSetPhase(id, "verifying", "", sent, atid, now);
+                                core_->db.distSetPhase(id, "verifying", "", sent, atid, now);
                                 logf_("[dist] ota verify %s version=%s tid=%u", devid.c_str(),
                                       version.c_str(), atid);
                             }
                             continue;
                         }
-                        db_.distUpdate(id, "success", "", j.value("file_size", 0LL), 0, now, 0,
+                        core_->db.distUpdate(id, "success", "", j.value("file_size", 0LL), 0, now, 0,
                                        j.value("retry_count", 0));
                         dist_active.erase(id);
                         dist_busy_dev.erase(devid);
@@ -173,13 +173,13 @@ void AdminServer::distTick() {
             std::string phase = pg.value("phase", std::string());
             if (st == "verifying" && (phase == "verified" || phase == "installed")) {
                 // 先把“版本校验通过”落库，下一 tick 再进入安装/确认，阶段可在任务页看到
-                db_.distSetPhase(id, "installing", "", sent, tid, started ? started : now);
+                core_->db.distSetPhase(id, "installing", "", sent, tid, started ? started : now);
                 continue;
             }
             if (pg.value("done", false)) {
                 dist_active.erase(id);
                 if (pg.value("ok", false)) {
-                    db_.distSetPhase(id, "confirming", "", sent, tid, now);
+                    core_->db.distSetPhase(id, "confirming", "", sent, tid, now);
                 } else {
                     finishRetry(j, pg.value("error", std::string("install failed")), sent, "failed");
                 }
@@ -209,7 +209,7 @@ void AdminServer::distTick() {
             }
             std::string cur = callRelay([this, &devid]() { return relay_->agentVersion(devid.c_str()); });
             if (!cur.empty() && cur == version) {
-                db_.distUpdate(id, "success", "", j.value("file_size", 0LL), 0, now, 0,
+                core_->db.distUpdate(id, "success", "", j.value("file_size", 0LL), 0, now, 0,
                                j.value("retry_count", 0));
                 dist_active.erase(id);
                 dist_busy_dev.erase(devid);
@@ -236,7 +236,7 @@ void AdminServer::distTick() {
 
         if (st == "scheduled") {
             if (now >= j.value("start_at_ms", 0LL)) {
-                db_.distUpdate(id, "queued", "", sent, 0, 0, 0, j.value("retry_count", 0));
+                core_->db.distUpdate(id, "queued", "", sent, 0, 0, 0, j.value("retry_count", 0));
             }
             continue;
         }
@@ -245,7 +245,7 @@ void AdminServer::distTick() {
             long long nextRetry = j.value("next_retry_ms", 0LL);
             if (now < nextRetry) continue;
             if (now >= deadline) {
-                db_.distUpdate(id, "timeout", "deadline exceeded", sent, 0, now, 0,
+                core_->db.distUpdate(id, "timeout", "deadline exceeded", sent, 0, now, 0,
                                j.value("retry_count", 0));
                 continue;
             }
@@ -257,7 +257,7 @@ void AdminServer::distTick() {
             if (kind == "ota") {
                 if (!online) {
                     // 设备不在线不消耗重试次数，等它上线
-                    db_.distUpdate(id, "queued", "device offline", sent, 0, 0,
+                    core_->db.distUpdate(id, "queued", "device offline", sent, 0, 0,
                                    now + 60000, j.value("retry_count", 0));
                     continue;
                 }
@@ -265,12 +265,12 @@ void AdminServer::distTick() {
                     return std::to_string(relay_->agentOtaCap(devid.c_str()));
                 }).c_str());
                 if (cap == 0) {
-                    db_.distUpdate(id, "unsupported", "agent does not support ota", sent, 0, now, 0,
+                    core_->db.distUpdate(id, "unsupported", "agent does not support ota", sent, 0, now, 0,
                                    j.value("retry_count", 0));
                     continue;
                 }
                 if (cap < 0) {
-                    db_.distUpdate(id, "queued", "", sent, 0, 0, now + 60000,
+                    core_->db.distUpdate(id, "queued", "", sent, 0, 0, now + 60000,
                                    j.value("retry_count", 0));
                     continue;
                 }
@@ -280,7 +280,7 @@ void AdminServer::distTick() {
             }
 
             std::string path;
-            if (!adminRepoPath(cfg_.file_dir, j.value("file_name", std::string()), path)) {
+            if (!adminRepoPath(core_->cfg.file_dir, j.value("file_name", std::string()), path)) {
                 finishRetry(j, "bad repo file path", sent, "failed");
                 continue;
             }
@@ -295,11 +295,11 @@ void AdminServer::distTick() {
                         err, tid) ? "1" : "0";
             });
             if (ok != "1") { finishRetry(j, err.empty() ? "start failed" : err, sent, "failed"); continue; }
-            db_.distUpdate(id, "running", "", sent, tid, 0, 0, j.value("retry_count", 0));
+            core_->db.distUpdate(id, "running", "", sent, tid, 0, 0, j.value("retry_count", 0));
             dist_active[id] = tid;
             dist_busy_dev.insert(devid);
             running++;
         }
     }
-    dist_active_count_.store((int)dist_active.size(), std::memory_order_relaxed);
+    core_->dist_active.store((int)dist_active.size(), std::memory_order_relaxed);
 }

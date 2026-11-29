@@ -44,7 +44,7 @@ void AdminServer::relaySyncTick() {
     std::map<std::string, TaskInfo> tasks;
     {
         std::string js;
-        if (db_.relayTaskActive(js)) {
+        if (core_->db.relayTaskActive(js)) {
             auto arr = json::parse(js, nullptr, false);
             if (!arr.is_discarded() && arr.is_array()) {
                 for (auto& j : arr) {
@@ -59,7 +59,7 @@ void AdminServer::relaySyncTick() {
 
     // ---- 逐设备行
     std::string dj;
-    if (db_.relayTaskDue(dj)) {
+    if (core_->db.relayTaskDue(dj)) {
         auto rows = json::parse(dj, nullptr, false);
         if (!rows.is_discarded() && rows.is_array()) {
             std::string acks_js = callRelay([this]() { return relay_->relayListAcksJson(); });
@@ -109,7 +109,7 @@ void AdminServer::relaySyncTick() {
                 bool task_active = ti != tasks.end() &&
                                    (ti->second.status == "scheduled" || ti->second.status == "running");
                 if (ti != tasks.end() && !ti->second.payload_loaded) {
-                    db_.relayTaskPayload(batch, ti->second.payload, ti->second.rev);
+                    core_->db.relayTaskPayload(batch, ti->second.payload, ti->second.rev);
                     ti->second.payload_loaded = true;
                 }
 
@@ -128,7 +128,7 @@ void AdminServer::relaySyncTick() {
 
                 // 已对齐：不用再发，直接收敛（设备可能在上一次自动下发里就采纳了这份列表）
                 if (ack_hit && st != "success" && st != "failed" && st != "timeout" && st != "cancelled") {
-                    db_.distUpdate(id, ack_ok ? "success" : "failed",
+                    core_->db.distUpdate(id, ack_ok ? "success" : "failed",
                                    ack_ok ? std::string() : ack_err, 0, 0, now, 0, retry);
                     logf_("[relay-sync] %s %s already aligned (rev=%lld ok=%d)", batch.c_str(), devid.c_str(),
                           ack_rev, ack_ok ? 1 : 0);
@@ -137,13 +137,13 @@ void AdminServer::relaySyncTick() {
 
                 if (st == "pending") {
                     if (!task_active) continue;   // 任务已收尾，不再补发旧快照
-                    if (isOnline(devid)) db_.distUpdate(id, "queued", "", 0, 0, 0, 0, retry);
+                    if (isOnline(devid)) core_->db.distUpdate(id, "queued", "", 0, 0, 0, 0, retry);
                     continue;
                 }
 
                 if (st == "scheduled") {
                     if (task_active && now >= r.value("start_at_ms", 0LL)) {
-                        db_.distUpdate(id, "queued", "", 0, 0, 0, 0, retry);
+                        core_->db.distUpdate(id, "queued", "", 0, 0, 0, 0, retry);
                     }
                     continue;
                 }
@@ -154,9 +154,9 @@ void AdminServer::relaySyncTick() {
                         int nr = retry + 1;
                         long long backoff = nr == 1 ? 5000 : (nr == 2 ? 15000 : 30000);
                         if (nr <= maxr && (deadline == 0 || now + backoff < deadline)) {
-                            db_.distUpdate(id, "queued", "ack timeout", 0, 0, 0, now + backoff, nr);
+                            core_->db.distUpdate(id, "queued", "ack timeout", 0, 0, 0, now + backoff, nr);
                         } else {
-                            db_.distUpdate(id, "failed", "ack timeout", 0, 0, now, 0, nr);
+                            core_->db.distUpdate(id, "failed", "ack timeout", 0, 0, now, 0, nr);
                         }
                     }
                     continue;
@@ -166,25 +166,25 @@ void AdminServer::relaySyncTick() {
                 long long next_retry = r.value("next_retry_ms", 0LL);
                 if (now < next_retry) continue;
                 if (deadline > 0 && now >= deadline) {
-                    db_.distUpdate(id, "timeout", "deadline exceeded", 0, 0, now, 0, retry);
+                    core_->db.distUpdate(id, "timeout", "deadline exceeded", 0, 0, now, 0, retry);
                     continue;
                 }
                 if (!task_active) continue;
                 if (!isOnline(devid)) {
-                    db_.distUpdate(id, "pending", "device offline", 0, 0, 0, 0, retry);
+                    core_->db.distUpdate(id, "pending", "device offline", 0, 0, 0, 0, retry);
                     logf_("[relay-sync] %s %s offline -> pending", batch.c_str(), devid.c_str());
                     continue;
                 }
                 std::string ver = versionOf(devid);
                 if (!versionAtLeast(ver, 1, 4, 98)) {
-                    db_.distUpdate(id, "failed",
+                    core_->db.distUpdate(id, "failed",
                                    "agent " + (ver.empty() ? std::string("unknown") : ver) +
                                        " 不支持 RELAY_LIST（需 >= 1.4.98）",
                                    0, 0, now, 0, retry);
                     continue;
                 }
                 if (ti == tasks.end() || ti->second.payload.empty()) {
-                    db_.distUpdate(id, "failed", "task snapshot missing", 0, 0, now, 0, retry);
+                    core_->db.distUpdate(id, "failed", "task snapshot missing", 0, 0, now, 0, retry);
                     continue;
                 }
                 std::string payload = ti->second.payload;
@@ -192,11 +192,11 @@ void AdminServer::relaySyncTick() {
                     return relay_->sendRelayListJson(devid.c_str(), payload) ? "1" : "0";
                 }) == "1";
                 if (!sent) {
-                    db_.distUpdate(id, "pending", "send failed", 0, 0, 0, 0, retry);
+                    core_->db.distUpdate(id, "pending", "send failed", 0, 0, 0, 0, retry);
                     logf_("[relay-sync] %s %s send failed -> pending", batch.c_str(), devid.c_str());
                     continue;
                 }
-                db_.relayItemMarkRunning(id, now);
+                core_->db.relayItemMarkRunning(id, now);
                 logf_("[relay-sync] %s %s sent (rev=%lld)", batch.c_str(), devid.c_str(), row_rev);
             }
         }
@@ -208,13 +208,13 @@ void AdminServer::relaySyncTick() {
         TaskInfo& ti = kv.second;
         if (ti.status == "scheduled") {
             std::string js, err;
-            if (!db_.relayTaskGet(batch, js, err)) continue;
+            if (!core_->db.relayTaskGet(batch, js, err)) continue;
             auto t = json::parse(js, nullptr, false);
             if (t.is_discarded()) continue;
             long long start = t.value("start_at_ms", 0LL);
             if (now >= start) {
-                db_.relayTaskSetStatus(batch, "running", 0);
-                db_.relayTaskSetWave(batch, 1, 0);
+                core_->db.relayTaskSetStatus(batch, "running", 0);
+                core_->db.relayTaskSetWave(batch, 1, 0);
                 logf_("[relay-sync] task %s started (wave 1)", batch.c_str());
             }
             continue;
@@ -222,7 +222,7 @@ void AdminServer::relaySyncTick() {
         if (ti.status != "running") continue;
 
         std::string js, err;
-        if (!db_.relayTaskGet(batch, js, err)) continue;
+        if (!core_->db.relayTaskGet(batch, js, err)) continue;
         auto t = json::parse(js, nullptr, false);
         if (t.is_discarded()) continue;
         int wave = t.value("current_wave", 0);
@@ -234,13 +234,13 @@ void AdminServer::relaySyncTick() {
         long long deadline = t.value("deadline_at_ms", 0LL);
 
         int success = 0, failed = 0, timeout = 0, pending = 0, active = 0, total = 0;
-        db_.relayTaskWaveStats(batch, wave, success, failed, timeout, pending, active, total);
+        core_->db.relayTaskWaveStats(batch, wave, success, failed, timeout, pending, active, total);
 
         // 截止时间到了：未完成的（含待上线、未释放批次）一起收尾
         if (deadline > 0 && now >= deadline && (active > 0 || pending > 0 || wave < total_waves)) {
             int n = 0;
-            db_.relayTaskCancelPending(batch, n);
-            db_.relayTaskSetStatus(batch, "failed", now);
+            core_->db.relayTaskCancelPending(batch, n);
+            core_->db.relayTaskSetStatus(batch, "failed", now);
             logf_("[relay-sync] task %s deadline exceeded, cancelled %d", batch.c_str(), n);
             continue;
         }
@@ -250,25 +250,25 @@ void AdminServer::relaySyncTick() {
             int rate = denom > 0 ? (failed + timeout) * 100 / denom : 0;
             // 还有后续批次时才需要暂停闸门；最后一批直接收敛成最终状态
             if (rate > threshold && wave < total_waves) {
-                db_.relayTaskSetWave(batch, wave, now);
-                db_.relayTaskSetStatus(batch, "paused", 0);
+                core_->db.relayTaskSetWave(batch, wave, now);
+                core_->db.relayTaskSetStatus(batch, "paused", 0);
                 logf_("[relay-sync] task %s paused: wave %d failure %d%% > %d%%", batch.c_str(), wave, rate,
                       threshold);
                 continue;
             }
-            db_.relayTaskSetWave(batch, wave, now);
+            core_->db.relayTaskSetWave(batch, wave, now);
             logf_("[relay-sync] task %s wave %d done (%d/%d ok)", batch.c_str(), wave, success,
                   success + failed + timeout);
             continue;
         }
         if (wave >= total_waves) {
             int os = 0, of = 0, ot = 0, op = 0, oa = 0, otot = 0;
-            db_.relayTaskOverall(batch, os, of, ot, op, oa, otot);
+            core_->db.relayTaskOverall(batch, os, of, ot, op, oa, otot);
             std::string final;
             if (of + ot > 0) final = (os > 0) ? "partial" : "failed";
             else if (op > 0) final = "partial";   // 没有失败，但仍有设备没上线/没确认，不能算成功
             else final = "success";
-            db_.relayTaskSetStatus(batch, final, now);
+            core_->db.relayTaskSetStatus(batch, final, now);
             logf_("[relay-sync] task %s finished: %s (ok=%d fail=%d timeout=%d pending=%d)", batch.c_str(),
                   final.c_str(), os, of, ot, op);
             continue;
@@ -276,11 +276,11 @@ void AdminServer::relaySyncTick() {
         long long wait_ms = (long long)interval_s * 1000;
         if (now - wave_done >= wait_ms) {
             std::string e;
-            if (!db_.relayTaskReleaseWave(batch, wave + 1, now, e)) {
+            if (!core_->db.relayTaskReleaseWave(batch, wave + 1, now, e)) {
                 logf_("[relay-sync] task %s release wave %d failed: %s", batch.c_str(), wave + 1, e.c_str());
                 continue;
             }
-            db_.relayTaskSetWave(batch, wave + 1, 0);
+            core_->db.relayTaskSetWave(batch, wave + 1, 0);
             logf_("[relay-sync] task %s released wave %d/%d", batch.c_str(), wave + 1, total_waves);
         }
     }

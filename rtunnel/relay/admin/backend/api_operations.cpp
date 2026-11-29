@@ -319,7 +319,7 @@ static int handleOpsApply(const AdminDeps& d, const HttpContextPtr& ctx, const s
         return (int)ctx->response->status_code;
     }
 
-    std::thread([d, ctx, id, devid, payload, timeout_ms, argv, who]() {
+    d.spawn([d, ctx, id, devid, payload, timeout_ms, argv, who]() {
         json resp;
         std::string err;
         bool ok = execOnDeviceIn(d, devid, payload.dump(), timeout_ms, resp, err);
@@ -347,8 +347,8 @@ static int handleOpsApply(const AdminDeps& d, const HttpContextPtr& ctx, const s
 
         std::string out;
         if (!d.db->opsGet(id, out)) out = resp.dump();
-        ctx->send(out);
-    }).detach();
+        sendIfRunning(d, ctx, out);
+    });
     return HTTP_STATUS_NEXT;   // 响应在后台线程里发送
     return HTTP_STATUS_NEXT;   // 响应在后台线程里发送
 }
@@ -410,7 +410,7 @@ static int handleOpsVerify(const AdminDeps& d, const HttpContextPtr& ctx, const 
         return (int)ctx->response->status_code;
     }
 
-    std::thread([d, ctx, id, devid, probe, who]() {
+    d.spawn([d, ctx, id, devid, probe, who]() {
         json resp;
         std::string err;
         int timeout_ms = probe.value("timeout_ms", 30000);
@@ -432,8 +432,8 @@ static int handleOpsVerify(const AdminDeps& d, const HttpContextPtr& ctx, const 
         ae.detail = "op=" + std::to_string(id);
         ae.op_id = std::to_string(id);
         d.audit->writeEntry(ae);
-        ctx->send(out.dump());
-    }).detach();
+        sendIfRunning(d, ctx, out.dump());
+    });
     return HTTP_STATUS_NEXT;   // 响应在后台线程里发送
 }
 

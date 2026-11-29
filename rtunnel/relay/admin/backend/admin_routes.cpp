@@ -19,7 +19,7 @@ void AdminServer::registerRoutes() {
     service_.preprocessor = [this](const HttpContextPtr&) {
         tl_req_start_us = routeNowUs();
         tl_req_timed = true;
-        http_stats_.begin();
+        core_->http_stats.begin();
         return (int)HTTP_STATUS_NEXT;
     };
     service_.postprocessor = [this](const HttpContextPtr& ctx) {
@@ -32,9 +32,9 @@ void AdminServer::registerRoutes() {
         // 避免和代理线程并发改 response。其余路由照常按状态码分桶。
         bool device_proxy = ctx->request && ctx->request->path.compare(0, 8, "/device/") == 0;
         if (device_proxy) {
-            http_stats_.endDeviceProxy(us);
+            core_->http_stats.endDeviceProxy(us);
         } else {
-            http_stats_.end(us, ctx->response ? (int)ctx->response->status_code : 0);
+            core_->http_stats.end(us, ctx->response ? (int)ctx->response->status_code : 0);
         }
         return (int)HTTP_STATUS_NEXT;
     };
@@ -91,7 +91,7 @@ void AdminServer::registerRoutes() {
         if (rc == HTTP_STATUS_NOT_FOUND)
             rc = serveFrontend(ctx, "index.html", "text/html", kAdminWebEmbeddedOnly);
         // 两种来源都没有：给一条能照着做的提示，而不是 hv 的空白 404
-        if (rc == HTTP_STATUS_NOT_FOUND && cfg_.docroot.empty() && !adminWebAssetsAvailable()) {
+        if (rc == HTTP_STATUS_NOT_FOUND && core_->cfg.docroot.empty() && !adminWebAssetsAvailable()) {
             ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
             ctx->response->content_type = http_content_type_enum("text/plain");
             ctx->response->body =

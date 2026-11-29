@@ -25,7 +25,8 @@ int        g_sse_clients = 0;
 
 // 权限快照：定时器里没有请求上下文，绝不能读 tl_actor（会被同线程其它请求覆盖）
 struct SseConn {
-    AdminDeps    deps;          // 依赖包（指针，relay/db/bus 生命周期长于连接）
+    explicit SseConn(const AdminDeps& d) : deps(d) {}
+    AdminDeps    deps;          // 依赖包（内含 core 保活，连接生命周期内安全）
     hv::HttpResponseWriter* writer = nullptr;
     hio_t*     io = nullptr;
     hloop_t*   loop = nullptr;
@@ -185,8 +186,7 @@ int adminEventStream(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
 
     AdminActor a = currentActorSnapshot();
-    auto* c = new SseConn;
-    c->deps = d;
+    auto* c = new SseConn(d);
     c->writer = ctx->writer.get();
     c->io = ctx->writer->io();
     c->io_id = c->io ? hio_id(c->io) : 0;

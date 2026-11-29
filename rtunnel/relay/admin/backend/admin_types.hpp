@@ -29,6 +29,7 @@
 #include "proxy_util.hpp"
 
 #include <atomic>
+#include <memory>
 #include "admin_runtime.hpp"
 #include "event_bus.hpp"
 
@@ -85,7 +86,32 @@ struct AiActor {
 };
 
 // handler 的依赖面：只放指针，可随处拷贝（AdminServer 在 run 期间才填好值）
+// 管理面共享状态：生命周期由 shared_ptr 管，而不是 AdminServer 的成员。
+//
+// 为什么要独立：一次性的后台作业（等设备回帧、等模型回包、推包）会持有 AdminDeps
+// 跑过 stop()。如果这些字段是 AdminServer 的成员，delete AdminServer 就等于把它们
+// 一起释放 → 悬垂指针。放进 AdminCore 后，作业手里的 AdminDeps 复制品同时持有
+// shared_ptr，AdminServer 先退出也只是少一个引用。
+struct AdminCore {
+    AdminConfig        cfg;
+    AdminDb            db;
+    AdminSettings      settings;
+    AuditLog           audit;
+    EventBus           bus;        // SSE 事件流：审计/设备上下线/会话/任务/告警
+    ConsoleWsRegistry  console_ws; // 管理台 WS 会话登记
+    TerminalHub        terminal;   // Web 终端/文件/端口 WS 会话表
+    AlertState         alert;      // 告警队列与发送统计
+    PlaybookState      playbook;   // 自愈剧本队列
+    RequestStats       http_stats; // 管理面 HTTP 统计
+    std::atomic<int>   dist_active{0};   // 进行中的分发任务数（/metrics 用）
+    StopFlag           stop;       // 后台线程停止信号
+    TaskGroup          tasks{&stop};     // 一次性后台作业（停机时 join）
+    std::string        admin_cert_path;  // 管理台 TLS 证书（自签时为生成路径）
+};
+
 struct AdminDeps {
+    // 保活：拷贝到后台线程/会话里的 AdminDeps 会让 AdminCore 活到最后一份用完
+    std::shared_ptr<AdminCore> core;
     const AdminConfig* cfg = nullptr;
     AdminDb*           db = nullptr;
     AdminSettings*     settings = nullptr;   // 系统配置缓存（admin_settings.hpp）
@@ -96,20 +122,31 @@ struct AdminDeps {
     StopFlag*          stop = nullptr;       // 后台线程停止信号（admin_runtime.hpp）
     RequestStats*      http_stats = nullptr; // 管理面 HTTP 统计（admin_metrics.hpp）
     std::atomic<int>*  dist_active = nullptr; // 进行中的分发任务数（/metrics 用）
-    // 托管后台线程：受 AdminServer::stop() 统一 join，禁止从 handler 直接 detach
-    std::function<void(std::function<void()>)> spawn;
+    // 一次性后台作业：停机后提交会被拒绝；禁止在 handler 里直接 std::thread().detach()
+    std::function<bool(std::function<void()>)> spawn;
     AuditLog*          audit = nullptr;
     EventBus*          bus = nullptr;
     hv::HttpService*   service = nullptr;
     RelayServer*       relay = nullptr;   // 未接数据面时为 nullptr
 
-    AdminDeps() = default;
-    // C++11 下带默认成员初始化的类型不是聚合，显式给构造函数
-    AdminDeps(const AdminConfig* c, AdminDb* a, AdminSettings* st, ConsoleWsRegistry* cw,
-              TerminalHub* th, AlertState* al, PlaybookState* pb, StopFlag* sf, RequestStats* hs,
-              std::atomic<int>* da, AuditLog* au, EventBus* e, hv::HttpService* sv, RelayServer* r)
-        : cfg(c), db(a), settings(st), console_ws(cw), terminal(th), alert(al), playbook(pb),
-          stop(sf), http_stats(hs), dist_active(da), audit(au), bus(e), service(sv), relay(r) {}
+    // 唯一构造入口：指针全部从 core 派生，不存在「半空」的依赖包。
+    // 调用点仍是 d.db / d.cfg，语义没变。
+    AdminDeps(std::shared_ptr<AdminCore> c, hv::HttpService* sv, RelayServer* r)
+        : core(std::move(c)), service(sv), relay(r) {
+        if (!core) return;
+        cfg = &core->cfg;
+        db = &core->db;
+        settings = &core->settings;
+        console_ws = &core->console_ws;
+        terminal = &core->terminal;
+        alert = &core->alert;
+        playbook = &core->playbook;
+        stop = &core->stop;
+        http_stats = &core->http_stats;
+        dist_active = &core->dist_active;
+        audit = &core->audit;
+        bus = &core->bus;
+    }
 };
 
 using AdminHandler = void (*)(const AdminDeps&, const HttpContextPtr&);
@@ -182,6 +219,14 @@ void writeAuditEx(const AdminDeps& d, const std::string& action, const std::stri
 // 后台线程没有请求上下文，用打开时抓取的主体串写审计
 void writeAuditAs(const AdminDeps& d, const std::string& who, const std::string& action,
                   const std::string& detail);
+
+// ---- 后台作业回写 ----
+// 一次性作业等设备/模型回包时可能已经停机：连接已关，写回只会踩到已释放的 writer。
+// 作业里回写响应统一走这里，其它逻辑（落库、审计）不受影响。
+inline void sendIfRunning(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& body) {
+    if (d.stop != nullptr && d.stop->stopped()) return;
+    ctx->send(body);
+}
 
 // ---- 数据面调用 ----
 // 把 fn 投递到 relay 线程执行并等待结果；超时/未接数据面返回 {"error":...} JSON。
