@@ -280,7 +280,7 @@ http://B:9443/device/<devid>/<port>/<path>
   收尾回答，收尾失败也会说明“查过什么”。
 
 平台知识在 `relay/admin/backend/ai/prompt_library.md`（构建期嵌入）。**新增/修改平台能力必须
-同步这份手册**，内容指纹会自动让预热备忘失效。回答规则不要写回 `api_ai.cpp` 的长字符串。
+同步这份手册**，内容指纹会自动让预热备忘失效。回答规则不要写回 `ai/ai_chat.cpp` 的长字符串。
 
 模型配置按账号隔离：在「AI 助手 → 更多 → 模型设置」选服务商（DeepSeek / Kimi / OpenAI /
 通义 / GLM / 本地 Ollama / 自定义网关）、确认模型名、贴 API Key、点「测试连接」。

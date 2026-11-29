@@ -1,0 +1,21 @@
+// AI 助手的路由注册：装饰器（权限点）集中在这里，handler 在各自文件。
+#include "ai/ai_internal.hpp"
+
+void AdminServer::registerAiRoutes() {
+    AdminDeps d = deps();
+    // AI 助手：配置按账号隔离，改的是自己的，所以只需要 ai.chat（不再有 ai.config）
+    onRoute(d, "ai.chat", "GET", "/api/v1/ai/config", ::handleAiConfigGet);
+    onRoleRoute(d, "ai.chat", "PUT", "/api/v1/ai/config", ::handleAiConfigSet);
+    onRoleRoute(d, "ai.chat", "PUT", "/api/v1/ai/key", ::handleAiKeySet);
+    onRoleRoute(d, "ai.chat", "DELETE", "/api/v1/ai/key", ::handleAiKeyClear);
+    // 对话是流式的：handler 自己接管响应，返回 NEXT
+    onRoleRouteAsync(d, "ai.chat", "POST", "/api/v1/ai/chat", ::handleAiChat);
+    // 会话记录：按账号隔离、永久保留（列表/新建/读取/改名/删除）
+    onRoute(d, "ai.chat", "GET", "/api/v1/ai/sessions", ::handleAiSessions);
+    onRoute(d, "ai.chat", "GET", "/api/v1/ai/sessions/:id", ::handleAiSessionGet);
+    onRoute(d, "ai.chat", "POST", "/api/v1/ai/sessions", ::handleAiSessionCreate);
+    onRoute(d, "ai.chat", "PUT", "/api/v1/ai/sessions/:id", ::handleAiSessionRename);
+    onRoute(d, "ai.chat", "DELETE", "/api/v1/ai/sessions/:id", ::handleAiSessionDelete);
+    // 连通性测试：发一次最小请求，把上游错误原文带回来
+    onRouteAsync(d, "ai.chat", "POST", "/api/v1/ai/test", ::handleAiTest);
+}

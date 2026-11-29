@@ -113,7 +113,12 @@ set(RTUNNEL_ADMIN_SOURCES
     # ai：AI 助手（配置、工具、会话）
     ${RTUNNEL_ADMIN_BACKEND}/ai/admin_db_ai.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_prompt_library.cpp
-    ${RTUNNEL_ADMIN_BACKEND}/ai/api_ai.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ai/ai_common.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ai/ai_tools.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ai/ai_chat.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ai/ai_config.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ai/ai_sessions.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ai/ai_routes.cpp
     # billing：计费与用量
     ${RTUNNEL_ADMIN_BACKEND}/billing/admin_db_billing.cpp
     ${RTUNNEL_ADMIN_BACKEND}/billing/admin_db_usage.cpp
