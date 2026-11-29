@@ -239,6 +239,16 @@ def main():
         msg = push_open(ops_ws, "ops after low")
         check("ops 部署权限不被其它请求吞掉", msg is not None and msg != "没有部署权限", msg)
 
+        # 设备 Web 代理（/device/<devid>/<port>/）的端口范围：超级组不写资源行，
+        # 端口并集曾经被算成空集，导致 super 打开任何设备页都得 403 "port not allowed"。
+        r = call("GET", "/device/dev1/8099/")
+        check("super: 设备代理不被端口范围拦", r.get("_status") != 403, r)
+
+        call("PUT", "/api/v1/users/%d/perm-groups" % uid["low"], {"ids": [g_p22]})
+        r = low_call("GET", "/device/dev1/8099/")
+        check("low(端口 22): 设备代理端口越界被拒",
+              r.get("_status") == 403 and "port not allowed" in (r.get("_body") or ""), r)
+
         low_ws.close()
         ops_ws.close()
     finally:

@@ -25,7 +25,7 @@ build/bin/rtunnel-agent --server 192.168.1.133 --port 18443 --devid board01 \
 | 参数 | 说明 |
 |---|---|
 | `--server/--port --devid` | relay 地址与设备 ID；`--server` 可重复或逗号分隔（最多 8 个） |
-| `--allow 22,80` / `--allow-all` | 目标端口白名单（不配则不能转发） |
+| `--allow 22,80` / `--allow-all` | 目标端口白名单（不配则不能转发）；本地页自己的监听端口不用写，自动放行 |
 | `--allow-shell` / `--max-idle` | 允许 `OPEN_SHELL` / 空闲自退秒数 |
 | `--allow-exec "cmd a *;cmd b"` | 受控执行白名单（分号分隔的 argv 模板，逐段通配）；不配则 `EXEC` 不可用 |
 | `--exec-timeout` / `--exec-max-bytes` | 单次执行超时（默认 30000ms）与输出上限（默认 256 KiB） |
@@ -51,7 +51,7 @@ build/bin/rtunnel-agent --server 192.168.1.133 --port 18443 --devid board01 \
   "devid": "board01",
   "relay_servers": ["r1.example.com:8443", "r2.example.com:8443"],
   "relay_servers_rev": 7,
-  "allow": [22, 8080],
+  "allow": [22],
   "allow_shell": true,
   "allow_exec": ["systemctl restart {svc}"],
   "ota": true,

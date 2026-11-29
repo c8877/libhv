@@ -1739,6 +1739,19 @@ void scopeFromGroupsLocked(sqlite3* db, const char* type, const std::string& id,
 // 没有端口转发能力的组即使带了 ports（新建组默认 "*"）也不能放大别人的端口范围。
 std::string subjectPortsLocked(sqlite3* db, const char* type, const std::string& id) {
     sqlite3_stmt* st = nullptr;
+    // 超级组不写 perm_group_resources（super 列就代表全部资源），按下面那条 SQL 它的端口会被
+    // 算成空集：super 账号转发设备 Web / 新建带端口的组都会被判 "port not allowed"。
+    if (sqlite3_prepare_v2(db,
+            "SELECT 1 FROM perm_group_members m JOIN perm_groups g ON g.id=m.group_id"
+            " WHERE m.subject_type=? AND m.subject_id=? AND g.super=1",
+            -1, &st, nullptr) == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, type, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, id.c_str(), -1, SQLITE_TRANSIENT);
+        bool is_super = sqlite3_step(st) == SQLITE_ROW;
+        sqlite3_finalize(st);
+        if (is_super) return "*";
+    }
+    st = nullptr;
     std::vector<PortRange> rs;
     if (sqlite3_prepare_v2(db,
             "SELECT g.ports FROM perm_group_members m JOIN perm_groups g ON g.id=m.group_id"

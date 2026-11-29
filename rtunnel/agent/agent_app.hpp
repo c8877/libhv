@@ -268,6 +268,7 @@ private:
     rtvs::Service svc_;
 
     int portAllowed(int port);
+    int webPort() const;   // 本地页监听端口（0 = 未开）
     LocalStream* streamFind(uint32_t sid);
     void streamFree(LocalStream* s);
     void onCloseTimeout(LocalStream* s);

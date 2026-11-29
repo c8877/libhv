@@ -131,6 +131,8 @@ dtk 被删除/停用，或设备的 `--dtk-file` 丢了。重新生成一键安�
 | 能打开但文件不能写 | `--file-rw` 没开，或配置里 `file_rw` 为 false；本地页只读是默认 |
 | 对外开放后谁都能改 | 必须同时配 `--file-token` / `--svc-token`，同源检查只防浏览器跨站 |
 | 服务列表空白 | 设备没有 systemd（`/run/systemd/system` 不存在），能力里 `caps.svc=false` |
+| 管理台打开设备页提示 `port not allowed`（403） | 你的账号没有把该端口放进端口范围：给权限组加上（设备页一般是 8080）；super 不受此限 |
+| 管理台打开设备页提示 `open failed: port not allowed`（502） | relay 已经把流开到设备，被 agent 的 `--allow` 拒了。本地页自己的监听端口会自动放行，这条说明端口不是 `--local-web` 的那个；核对页面上用的端口和 `--local-web` 是否一致 |
 
 ## 其他
 

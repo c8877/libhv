@@ -158,6 +158,15 @@ int AgentApp::portAllowed(int port) {
     return 0;
 }
 
+// 本地页端口：管理台按 /device/<devid>/<port>/ 代开时，relay 会向它开一条 TCP 流。
+// --allow 管的是设备上的远端目标，本进程自己的监听不该要求现场再写一遍。
+int AgentApp::webPort() const {
+    if (web_listen.empty()) return 0;
+    size_t p = web_listen.rfind(':');
+    const char* s = (p == std::string::npos) ? web_listen.c_str() : web_listen.c_str() + p + 1;
+    return atoi(s);
+}
+
 LocalStream* AgentApp::streamFind(uint32_t sid) {
     for (LocalStream* s = streams; s; s = s->next) {
         if (s->sid == sid) return s;
@@ -606,7 +615,7 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
             sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "bad open");
             return;
         }
-        if (!portAllowed(port)) {
+        if (!portAllowed(port) && port != webPort()) {
             sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, "port not allowed");
             return;
         }
@@ -2397,11 +2406,7 @@ nlohmann::json AgentApp::buildSysinfo() {
     {
         // 通过 relay 的 /device/<devid>/10080/ 打开本页时，代理自身会占一条
         // 到本地 Web 端口的 TCP 流；它不是用户会话，不能出现在卡片里。
-        int self_web_port = 0;
-        {
-            size_t p = web_listen.rfind(':');
-            if (p != std::string::npos) self_web_port = atoi(web_listen.c_str() + p + 1);
-        }
+        int self_web_port = webPort();
         json arr = json::array();
         for (LocalStream* s = streams; s; s = s->next) {
             if (s->freed) continue;
