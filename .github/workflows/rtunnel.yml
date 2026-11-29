@@ -1,0 +1,93 @@
+name: rtunnel
+
+# rtunnel 子系统的回归：后端编译 + 端到端用例，管理台前端规约检查 + 构建。
+# libhv 本体的多平台构建在 CI.yml，这里只管 rtunnel，失败信息更聚焦。
+on:
+  push:
+    paths:
+      - 'rtunnel/**'
+      - 'base/**'
+      - 'event/**'
+      - 'http/**'
+      - 'ssl/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/rtunnel.yml'
+  pull_request:
+    paths:
+      - 'rtunnel/**'
+      - 'base/**'
+      - 'event/**'
+      - 'http/**'
+      - 'ssl/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/rtunnel.yml'
+
+concurrency:
+  group: rtunnel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: backend (build + e2e)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev zlib1g-dev cmake g++ python3
+
+      - name: configure
+        run: |
+          cmake -S . -B build \
+            -DWITH_OPENSSL=ON \
+            -DBUILD_EXAMPLES=OFF \
+            -DBUILD_UNITTEST=OFF \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: build
+        run: cmake --build build --target rtunnel-relay rtunnel-agent rtunnel-client -j"$(nproc)"
+
+      - name: protocol doc
+        run: python3 rtunnel/tests/protocol_doc_test.py
+
+      - name: e2e
+        run: python3 rtunnel/tests/e2e.py
+
+      - name: rid / permission
+        run: |
+          python3 rtunnel/tests/rid_e2e.py
+          python3 rtunnel/tests/permission_e2e.py
+
+      - name: relay logs on failure
+        if: failure()
+        run: |
+          for f in /tmp/rtunnel-e2e/*.log; do
+            [ -f "$f" ] || continue
+            echo "===== $f ====="
+            tail -60 "$f"
+          done
+
+  frontend:
+    name: admin web (check + build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: rtunnel/relay/admin/web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: rtunnel/relay/admin/web/package-lock.json
+
+      - name: install
+        run: npm ci
+
+      # check:ui（组件规约）、check:docs（路由↔文档 + 权限约定）、vite build、openapi、precompress
+      - name: build
+        run: npm run build

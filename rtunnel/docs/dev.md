@@ -75,6 +75,25 @@ python3 rtunnel/tests/deploy_e2e.py        # 管理台部署：私有 sshd 上�
 build/bin/rtunnel-endpoint-test            # --server 地址解析单测
 ```
 
+### CI
+
+`.github/workflows/rtunnel.yml` 在 `rtunnel/**` 等路径变更时跑两个 job：
+
+- **backend**：CMake（`-DWITH_OPENSSL=ON`）编 `rtunnel-relay/agent/client`，再跑
+  `protocol_doc_test.py`、`e2e.py`、`rid_e2e.py`、`permission_e2e.py`（合计约 1 分钟）。
+  失败时打印 `/tmp/rtunnel-e2e/*.log`。
+- **frontend**：`npm ci && npm run build`，也就是 `check:ui`（组件规约）+ `check:docs`
+  （路由↔文档、权限约定）+ `vite build` + openapi + precompress。
+
+本地等价命令：
+
+```bash
+cmake -S . -B build -DWITH_OPENSSL=ON -DBUILD_EXAMPLES=OFF && \
+  cmake --build build --target rtunnel-relay rtunnel-agent rtunnel-client -j"$(nproc)"
+python3 rtunnel/tests/e2e.py && python3 rtunnel/tests/rid_e2e.py && python3 rtunnel/tests/permission_e2e.py
+(cd rtunnel/relay/admin/web && npm ci && npm run build)
+```
+
 `deploy_e2e.py` 会在随机端口起一个只认 `/tmp` 下 `authorized_keys` 的私有 sshd，
 不碰 `~/.ssh`，也不需要 root；覆盖 RSA/ed25519 私钥、密码错、主机密钥变化、
 服务端慢发 banner、扫描双引擎、包路径越界。
