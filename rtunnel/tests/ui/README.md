@@ -21,10 +21,12 @@ rtunnel/tests/ui/run-ui.sh admin/smoke      # 跑单个
 rtunnel/tests/ui/run-ui.sh local/page local/metrics
 rtunnel/tests/ui/run-ui.sh list             # 列出用例
 UI_KEEP=1 rtunnel/tests/ui/run-ui.sh admin/forms   # 保留临时目录
+UI_SUITE_TIMEOUT=60 rtunnel/tests/ui/run-ui.sh      # 单个用例硬超时（默认 120s）
 ```
 
 失败时会打印临时目录，里面有 `relay.log` / `agent.log` / `agent2.log` 和
-`artifacts/` 下的截图。成功默认清理。
+`artifacts/` 下的截图。成功默认清理。用例超时（`rc=124`）说明它跑完了却没退出，
+基本都是漏了 `await b.close()`——浏览器没关，node 的事件循环一直不空。
 
 ## 用例
 
@@ -58,7 +60,7 @@ UI_KEEP=1 rtunnel/tests/ui/run-ui.sh admin/forms   # 保留临时目录
 ## 新增用例
 
 1. 在 `admin/` 或 `local/` 下新建 `.js`，`require('../lib/harness')`；
-2. 用 `h.check(name, ok, extra)` 断言，`h.finish()` 汇总退出码；
+2. 用 `h.check(name, ok, extra)` 断言，`await b.close()` 关浏览器，`h.finish()` 汇总退出码；
 3. 把用例名加到 `run-ui.sh` 的 `SUITES` 数组。
 
 约定：

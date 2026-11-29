@@ -139,6 +139,8 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+# 被 timeout/CI 取消时也要走同一套清理，否则临时目录和日志会悄悄留下
+trap 'exit 143' TERM INT
 
 # ---- 启动 relay + 两台 agent ---------------------------------------------
 echo "临时目录 $T  relay=$AP admin=$AP local=$LP"
@@ -306,13 +308,23 @@ export L="http://127.0.0.1:$LP"
 export T ART DEV=uitest DEV2=uitest2
 export UI_ARTIFACTS="$ART"
 
+# 单个用例的硬超时：用例忘了关浏览器会让 node 一直不退出，
+# 整个套件就停在那里。超时按失败处理并提示原因。
+SUITE_TIMEOUT=${UI_SUITE_TIMEOUT:-120}
+
 rc=0
 for s in "${RUN[@]}"; do
   echo
   echo "=== $s ==="
-  if ! node "$UI_DIR/$s.js"; then
+  timeout "$SUITE_TIMEOUT" node "$UI_DIR/$s.js"
+  code=$?
+  if [ $code -ne 0 ]; then
     rc=1
-    echo "--- $s 失败 ---"
+    if [ $code -eq 124 ]; then
+      echo "--- $s 超时（${SUITE_TIMEOUT}s）：用例结束但没有退出，检查是否漏了 browser.close() ---"
+    else
+      echo "--- $s 失败 ---"
+    fi
   fi
 done
 

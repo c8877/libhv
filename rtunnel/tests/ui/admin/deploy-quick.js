@@ -85,5 +85,6 @@ const h = require('../lib/harness')
 
   await h.shot(p, 'deploy-quick')
   h.check('没有 JS 错误', errs.length === 0, errs)
+  await b.close()
   h.finish()
 })()

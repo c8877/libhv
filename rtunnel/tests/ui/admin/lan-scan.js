@@ -135,5 +135,6 @@ const h = require('../lib/harness')
 
   h.check('无脚本错误', errs.length === 0, errs)
   await p.screenshot({ path: h.ART + '/lan-scan.png' })
+  await b.close()
   h.finish()
 })()
