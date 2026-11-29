@@ -59,8 +59,9 @@
         </el-table-column>
         <el-table-column :width="actionWidth" label="操作" align="center">
           <template #default="{ row }">
-            <RowActions :items="actionsOf(row)" :dropdown-only="isPhone"
+            <RowActions v-if="actionsOf(row).length" :items="actionsOf(row)" :dropdown-only="isPhone"
                         @action="(c) => onAction(c, row)" />
+            <span v-else class="muted">—</span>
           </template>
         </el-table-column>
         <template #empty>
@@ -129,8 +130,6 @@
       <div v-if="ctx.open" class="ctx-menu" :style="{ left: ctx.x + 'px', top: ctx.y + 'px' }"
            @contextmenu.prevent @mousedown.stop>
         <div class="ctx-head">{{ ctx.row ? displayName(ctx.row) : '' }}</div>
-        <button class="ctx-item" @click="ctxAction('detail')">详情</button>
-        <button v-if="canRename && ctx.row" class="ctx-item" @click="ctxAction('rename')">重命名</button>
         <button v-if="can('device.terminal') && ctx.row && ctx.row.caps_shell !== 0" class="ctx-item"
                 @click="ctxAction('shell')">打开 Shell</button>
         <button v-if="can('device.port') && ctx.row && ctx.row.online" class="ctx-item"
@@ -182,10 +181,9 @@ function displayName(row) {
 
 const onlineCount = computed(() => list.value.filter((a) => a.online).length)
 
+// 详情走行点击、重命名走命名列点击，操作列只留在列表里做不到的动作
 function actionsOf(row) {
   const out = []
-  out.push({ key: 'detail', label: '详情' })
-  if (canRename.value) out.push({ key: 'rename', label: '重命名' })
   if (can('device.terminal') && row.caps_shell !== 0 && row.online) out.push({ key: 'shell', label: 'Shell' })
   if (can('device.port') && row.online) out.push({ key: 'web', label: 'Web' })
   if (can('device.kick') && row.online) out.push({ key: 'kick', label: '下线', danger: true })
@@ -267,9 +265,7 @@ async function refresh(silent) {
 }
 
 function onAction(cmd, row) {
-  if (cmd === 'detail') openRow(row)
-  else if (cmd === 'rename') openRename(row)
-  else if (cmd === 'web') openWeb(row)
+  if (cmd === 'web') openWeb(row)
   else if (cmd === 'shell') openShell(row)
   else if (cmd === 'kick') kick(row)
 }
@@ -278,6 +274,8 @@ const ctx = ref({ open: false, x: 0, y: 0, row: null })
 
 function openContextMenu(row, column, event) {
   event.preventDefault()
+  // 离线设备没有可用动作时不弹菜单，避免右键只出一个标题
+  if (!actionsOf(row).length) return
   const w = 176
   const h = 280
   ctx.value = {

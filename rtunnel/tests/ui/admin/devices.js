@@ -79,12 +79,13 @@ const h = require('../lib/harness')
   await p.fill('.search input', '')
   await p.waitForTimeout(300)
 
-  // 操作列：至少详情可用（Online 设备还有 Shell/Web/下线时按权限出现）
-  const ops = (await p.locator('.el-table__body tbody tr').first().innerText()).trim()
-  h.check('操作列有详情', ops.includes('详情'), ops)
+  // 操作列只留 Shell/Web/下线：详情走行点击，重命名走命名列点击
+  const opsCell = (await first.locator('td').last().innerText()).trim()
+  h.check('操作列不含详情/重命名',
+    !opsCell.includes('详情') && !opsCell.includes('重命名'), opsCell)
 
   // 详情页展示设备指纹（没有 dtk 的测试 agent 也会在签到时报一次分量）
-  await p.locator('.el-table__body tbody tr').first().getByRole('button', { name: '详情' }).click()
+  await first.locator('td').nth(1).click()
   await p.waitForTimeout(1500)
   const detailText = await p.locator('body').innerText()
   h.check('详情显示设备指纹', detailText.includes('设备指纹') &&
