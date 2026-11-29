@@ -173,9 +173,7 @@ static void handleLogout(const AdminDeps& d, const HttpContextPtr& ctx) {
 }
 
 
-static void handleMe(const AdminDeps& d, const HttpContextPtr& ctx) {
-    std::string role;
-    if (checkPerm(d, ctx, "auth", role)) return;
+static void handleMe(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     json j;
     j["id"] = tl_actor.id;
     j["username"] = tl_actor.username;
@@ -204,8 +202,6 @@ static void handleMe(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 
 static void handleUsers(const AdminDeps& d, const HttpContextPtr& ctx) {
-    std::string role;
-    if (checkPerm(d, ctx, "account.read", role)) return;
     std::vector<DbUser> us;
     d.db->listUsers(us);
     json arr = json::array();
@@ -402,8 +398,6 @@ static void handleUserRole(const AdminDeps& d, const HttpContextPtr& ctx, const 
 
 
 static void handleDeviceList(const AdminDeps& d, const HttpContextPtr& ctx) {
-    std::string role;
-    if (checkPerm(d, ctx, "device.view", role)) return;
     std::vector<std::string> ds;
     d.db->deviceList(ds);
     json arr = json::array();
@@ -423,7 +417,7 @@ static void handleDeviceList(const AdminDeps& d, const HttpContextPtr& ctx) {
 void AdminServer::registerAccountRoutes() {
     AdminDeps d = deps();
     // 当前登录账号（/me 的 handler 在本文件，所以在这里登记；设置模块只登记 settings 与 profile）
-    onRoute(d, "auth", "GET", "/api/v1/me", handleMe);
+    onRoleRoute(d, "auth", "GET", "/api/v1/me", handleMe);
     // 账号/会话（公开接口由 handler 自己校验）
     onPublicRoute(d, "GET", "/api/v1/setup/status", ::handleSetupStatus);
     onPublicRoute(d, "POST", "/api/v1/setup", ::handleSetup);
