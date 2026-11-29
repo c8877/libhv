@@ -4,6 +4,7 @@
 #include "cpputil/json.hpp"
 #include "common/endpoint.hpp"
 #include "common/logging.hpp"
+#include "cpputil/hstring.h"
 #include "common/sha256.hpp"
 #include "common/token_util.hpp"
 #include "relay_options.hpp"
@@ -1676,10 +1677,7 @@ bool RelayServer::sendRelayList(RelayConn* c) {
 bool RelayServer::setRelayList(const std::string& servers, bool allow_leave, std::string& err) {
     err.clear();
     std::vector<TunnelEndpoint> eps;
-    std::string trimmed = servers;
-    size_t b = trimmed.find_first_not_of(" \t");
-    if (b == std::string::npos) trimmed.clear();
-    else trimmed = trimmed.substr(b, trimmed.find_last_not_of(" \t") - b + 1);
+    std::string trimmed = hv::trim(servers);
 
     if (!trimmed.empty() && !tunnel_parse_endpoints(trimmed, 8443, eps, err)) return false;
     std::string canon = tunnel_format_endpoints(eps);

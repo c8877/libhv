@@ -1,4 +1,5 @@
 #include "exec_service.hpp"
+#include "cpputil/hstring.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -20,13 +21,6 @@ long long monoMs() {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
-std::string trim(const std::string& s) {
-    size_t b = s.find_first_not_of(" \t\r\n");
-    if (b == std::string::npos) return std::string();
-    size_t e = s.find_last_not_of(" \t\r\n");
-    return s.substr(b, e - b + 1);
 }
 
 std::vector<std::string> splitWs(const std::string& s) {
@@ -126,7 +120,7 @@ std::vector<std::string> parseAllow(const std::string& spec) {
     size_t pos = 0;
     while (pos <= spec.size()) {
         size_t semi = spec.find(';', pos);
-        std::string one = trim(spec.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos));
+        std::string one = hv::trim(spec.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos));
         if (!one.empty()) out.push_back(one);
         if (semi == std::string::npos) break;
         pos = semi + 1;

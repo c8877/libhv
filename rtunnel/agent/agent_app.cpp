@@ -4591,7 +4591,7 @@ int AgentApp::run(int argc, char** argv) {
                     "          [--dtk TOKEN | --dtk-file FILE] 设备连接令牌（一键安装写入，配合设备指纹）\n"
                     "          [--print-fingerprint] 打印本机设备指纹与分量后退出\n"
                     "          [--allow-tty /dev/ttyS0,/dev/ttyS1] [--log-level LEVEL] [--verbose]\n"
-                    "          [--log-file PATH [--log-max-mb N]] [--log-json]\n"
+                    "          [--log-file PREFIX [--log-max-mb N]] [--log-json]\n"
 #ifdef RTUNNEL_AGENT_WEB
                     "          [--local-web [ADDR:]PORT]\n"
 #endif

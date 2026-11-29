@@ -23,8 +23,10 @@ WebSocket 建流、`[proxy]` 建流和 relay 的 `OPEN ... rid=` 是同一个 id
 `grep rid=1a227387efd-0002` 就能把整条链路串起来。接口报错时页面提示也会带上 rid。
 
 日志默认写 stderr（systemd 走 journald）。现场需要留档时加
-`--log-file /var/log/rtunnel.log --log-max-mb 32`：stderr 仍保留，文件超过 32 MB
-轮转成 `.1`（`--log-max-mb 0` 不轮转）。
+`--log-file /var/log/rtunnel --log-max-mb 32`：参数是**文件前缀**，实际按天写
+`/var/log/rtunnel.20261129.log`，保留 7 天；stderr 仍然保留。单文件超过 32 MB 时
+丢掉最早的九成内容（`--log-max-mb 0` 不限大小）。文件与轮转由 libhv 的 hlog 负责，
+libhv 内部诊断（HttpClient 连接失败等）只进 stderr，不写文件。
 
 接口派发超过 500ms 会额外打一条 `[slow] rid=... GET /api/... 1832ms`；线上可以把
 `--log-level` 调到 `warn`，常规访问日志不刷屏，慢请求和错误仍然留着。

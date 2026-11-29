@@ -39,6 +39,13 @@ rtunnel/
   `hevent_userdata` 取回对象；Buffer/Writer 等用 RAII 管理。
 - **协议只有一份**：帧编解码在 `rtnp/`，任何一个端改字段都要同时改
   `tests/protocol_doc_test.py` 覆盖的协议文档。
+- **libhv 已有的能力直接用**：日志（`hlog`：级别、格式、按天分文件、截断、保留天数）、
+  JSON（`cpputil/json.hpp`）、base64、HTTP/WS 解析与分发、线程池与跨线程投递
+  （`hv::async`、`hloop_post_event`）、字符串与时间工具（`hv::trim`/`hv::split`/
+  `datetime_fmt`）。`common/logging.hpp` 只是 hlog 的适配层（级别名映射、stderr+文件双写、
+  `--log-json` 外壳），不要再往里加格式化或轮转逻辑。
+  只有 libhv 没有的部分才自己写：gzip（`common/gzip_util.cpp`）、url 编解码、
+  设备指纹、子网扫描、RTNP 帧。
 
 ### 数据面与管理面是两块可分开的东西
 

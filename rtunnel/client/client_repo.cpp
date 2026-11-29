@@ -13,6 +13,7 @@
 #include "client_repo.hpp"
 
 #include "common/sha256.hpp"
+#include "cpputil/hstring.h"
 #include "cpputil/json.hpp"
 
 #include "http/client/HttpClient.h"
@@ -97,13 +98,6 @@ std::string baseName(const std::string& p) {
     return pos == std::string::npos ? p : p.substr(pos + 1);
 }
 
-std::string trim(const std::string& s) {
-    size_t b = s.find_first_not_of(" \t\r\n");
-    if (b == std::string::npos) return std::string();
-    size_t e = s.find_last_not_of(" \t\r\n");
-    return s.substr(b, e - b + 1);
-}
-
 std::string urlEncode(const std::string& in) {
     static const char* hex = "0123456789ABCDEF";
     std::string out;
@@ -123,7 +117,7 @@ std::string urlEncode(const std::string& in) {
 
 // 仓库目录：去掉多余的 /，并拒绝 .. 与绝对路径
 bool normDir(const std::string& in, std::string& out, std::string& err) {
-    std::string s = trim(in);
+    std::string s = hv::trim(in);
     while (!s.empty() && s.front() == '/') s.erase(0, 1);
     while (!s.empty() && s.back() == '/') s.pop_back();
     if (s.find("..") != std::string::npos) { err = "目录不能包含 .."; return false; }
@@ -150,7 +144,7 @@ struct Api {
             if (!f) { err = "读不到 --atk-file: " + opt.atk_file; return false; }
             std::string line;
             while (std::getline(f, line)) {
-                line = trim(line);
+                line = hv::trim(line);
                 if (!line.empty()) { opt.atk = line; break; }
             }
         }

@@ -1,5 +1,6 @@
 // A/C 连接列表与设备详情（在 relay 线程内取快照，JSON 序列化后回 admin 线程）
 #include "admin_server.hpp"
+#include "cpputil/hstring.h"
 #include "api_reply.hpp"
 #include "cpputil/hasync.h"
 #include "cpputil/json.hpp"
@@ -149,11 +150,8 @@ void handleAgentRename(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiBad(ctx, "bad json");
         return;
     }
-    std::string name = req.value("name", std::string());
     // 去掉首尾空白；中间控制字符会让列表与日志都难看
-    size_t b = name.find_first_not_of(" \t\r\n");
-    size_t e = name.find_last_not_of(" \t\r\n");
-    name = (b == std::string::npos) ? std::string() : name.substr(b, e - b + 1);
+    std::string name = hv::trim(req.value("name", std::string()));
     for (unsigned char c : name) {
         if (c < 0x20 || c == 0x7f) {
             apiBad(ctx, "命名不能包含控制字符");

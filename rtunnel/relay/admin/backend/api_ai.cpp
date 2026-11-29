@@ -13,6 +13,7 @@
 #include "api_reply.hpp"
 #include "common/logging.hpp"
 #include "cpputil/json.hpp"
+#include "cpputil/hstring.h"
 #include "http/client/HttpClient.h"
 #include "hversion.h"
 
@@ -42,13 +43,6 @@ const size_t kMaxToolResultBytes = 6000; // 单个工具结果进上下文的字
 // 无论哪种原因停下，都会再要一次不带工具的收尾回答。
 const int    kMaxToolRounds = 24;
 const int    kToolPhaseBudgetSec = 180;
-
-std::string trimStr(const std::string& s) {
-    size_t b = s.find_first_not_of(" \t\r\n");
-    if (b == std::string::npos) return std::string();
-    size_t e = s.find_last_not_of(" \t\r\n");
-    return s.substr(b, e - b + 1);
-}
 
 // 每个账号一份配置：控制台账号 u-<users.id>，接入账号 c-<client_accounts.id>。
 // 同一个账号的多个 atk 令牌共享这一份（本来就是同一个人的凭据）。
@@ -85,7 +79,7 @@ std::string readAiKey(const std::string& path) {
     size_t n = fread(buf, 1, sizeof(buf) - 1, f);
     fclose(f);
     buf[n] = 0;
-    return trimStr(std::string(buf, n));
+    return hv::trim(std::string(buf, n));
 }
 
 bool writeAiKey(const std::string& path, const std::string& key, std::string& err) {
@@ -456,7 +450,7 @@ void handleAiConfigSet(const AdminDeps& d, const HttpContextPtr& ctx, const std:
         return;
     }
     AiProfile cur = loadAiProfile(*d.db, d.cfg->db_path, subject);
-    std::string provider = trimStr(req.value("provider", cur.provider));
+    std::string provider = hv::trim(req.value("provider", cur.provider));
     if (provider.empty()) provider = "deepseek";
     const ProviderDef* def = findProvider(provider);
     if (def == nullptr) {
@@ -465,7 +459,7 @@ void handleAiConfigSet(const AdminDeps& d, const HttpContextPtr& ctx, const std:
     }
 
     std::string endpoint = req.contains("endpoint") && req["endpoint"].is_string()
-                               ? trimStr(req["endpoint"].get<std::string>())
+                               ? hv::trim(req["endpoint"].get<std::string>())
                                : cur.endpoint;
     // 换厂商时没给地址：用该厂商的预置地址
     if (endpoint.empty() || (provider != cur.provider && !req.contains("endpoint")))
@@ -484,7 +478,7 @@ void handleAiConfigSet(const AdminDeps& d, const HttpContextPtr& ctx, const std:
     }
 
     std::string model = req.contains("model") && req["model"].is_string()
-                            ? trimStr(req["model"].get<std::string>())
+                            ? hv::trim(req["model"].get<std::string>())
                             : cur.model;
     if (model.empty() || (provider != cur.provider && !req.contains("model")))
         model = def->model;
@@ -523,7 +517,7 @@ void handleAiKeySet(const AdminDeps& d, const HttpContextPtr& ctx, const std::st
         apiBad(ctx, "bad json");
         return;
     }
-    std::string key = trimStr(req.value("key", std::string()));
+    std::string key = hv::trim(req.value("key", std::string()));
     if (key.empty()) {
         apiBad(ctx, "API Key 不能为空");
         return;
@@ -1384,7 +1378,7 @@ std::string aiReadBrief(const std::string& path, const std::string& libver,
     if (nl == std::string::npos) return std::string();
     std::string head = all.substr(0, nl);
     if (head != "#rtunnel-brief " + libver + " " + model) return std::string();
-    return trimStr(all.substr(nl + 1));
+    return hv::trim(all.substr(nl + 1));
 }
 
 void aiWriteBrief(const std::string& path, const std::string& libver,
@@ -1536,7 +1530,7 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
                     if (bmsg.contains("content") && bmsg["content"].is_string())
                         bt = bmsg["content"].get<std::string>();
                 }
-                bt = trimStr(bt);
+                bt = hv::trim(bt);
                 if (!bt.empty()) {
                     brief = aiClampUtf8(bt, 1600);
                     aiWriteBrief(bp, libver, model, brief);
@@ -1772,7 +1766,7 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
             std::string content;
             if (msg.contains("content") && msg["content"].is_string())
                 content = msg["content"].get<std::string>();
-            content = trimStr(content);
+            content = hv::trim(content);
             if (content.empty()) return false;
             reply = content;
             err.clear();
@@ -1816,7 +1810,7 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
                           resp.dump(-1, ' ', false, json::error_handler_t::replace));
             return;   // 作业线程：响应已回写，函数返回 void（不能 return 状态码）
         }
-        if (!aiBlank(reply)) reply = trimStr(reply);
+        if (!aiBlank(reply)) reply = hv::trim(reply);
         resp["reply"] = reply;
         resp["actions"] = actions;
         resp["tools"] = used;
@@ -2004,7 +1998,7 @@ void handleAiSessionRename(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     long long id = atoll(ctx->param("id").c_str());
     json req = json::parse(ctx->body(), nullptr, false);
-    std::string title = req.is_object() ? trimStr(req.value("title", std::string())) : std::string();
+    std::string title = req.is_object() ? hv::trim(req.value("title", std::string())) : std::string();
     if (id <= 0 || title.empty()) {
         apiBad(ctx, "需要会话 id 和非空标题");
         return;

@@ -1,4 +1,5 @@
 #include "nmap_run.hpp"
+#include "cpputil/hstring.h"
 
 #include "net_scan.hpp"
 
@@ -33,13 +34,6 @@ bool inList(const std::string& v, const char* const* list, size_t n) {
         if (v == list[i]) return true;
     }
     return false;
-}
-
-std::string trim(const std::string& s) {
-    size_t b = 0, e = s.size();
-    while (b < e && isspace((unsigned char)s[b])) ++b;
-    while (e > b && isspace((unsigned char)s[e - 1])) --e;
-    return s.substr(b, e - b);
 }
 
 std::vector<std::string> split(const std::string& s, char sep) {
@@ -82,7 +76,7 @@ bool validPortSpec(const std::string& spec, std::string& err) {
         return false;
     }
     for (auto& raw : parts) {
-        std::string p = trim(raw);
+        std::string p = hv::trim(raw);
         if (p.empty()) {
             err = "端口列表里有空项";
             return false;
@@ -101,8 +95,8 @@ bool validPortSpec(const std::string& spec, std::string& err) {
             return false;
         }
         int a = 0, b = 0;
-        if (!parsePortNum(trim(p.substr(0, dash)), a) ||
-            !parsePortNum(trim(p.substr(dash + 1)), b)) {
+        if (!parsePortNum(hv::trim(p.substr(0, dash)), a) ||
+            !parsePortNum(hv::trim(p.substr(dash + 1)), b)) {
             err = "端口范围不合法：" + p;
             return false;
         }
@@ -296,7 +290,7 @@ void parseGrepable(const std::string& text, std::vector<NmapHost>& hosts) {
                 name = head.substr(lp + 1, rp - lp - 1);
             }
         }
-        ip = trim(ip);
+        ip = hv::trim(ip);
         if (ip.empty()) continue;
 
         size_t hi;
@@ -315,7 +309,7 @@ void parseGrepable(const std::string& text, std::vector<NmapHost>& hosts) {
         if (!name.empty() && h.name.empty()) h.name = name;
 
         if (tail.compare(0, 8, "Status: ") == 0) {
-            h.state = trim(tail.substr(8));
+            h.state = hv::trim(tail.substr(8));
             std::transform(h.state.begin(), h.state.end(), h.state.begin(),
                            [](unsigned char c) { return (char)tolower(c); });
             continue;
@@ -325,7 +319,7 @@ void parseGrepable(const std::string& text, std::vector<NmapHost>& hosts) {
             size_t itab = list.find('\t');
             if (itab != std::string::npos) list = list.substr(0, itab);
             for (auto& one : split(list, ',')) {
-                std::string spec = trim(one);
+                std::string spec = hv::trim(one);
                 if (spec.empty()) continue;
                 auto f = split(spec, '/');
                 if (f.size() < 3) continue;
@@ -339,13 +333,13 @@ void parseGrepable(const std::string& text, std::vector<NmapHost>& hosts) {
                 if (f.size() > 5) {
                     // 末尾的 / 会被 split 成空段，先丢掉再拼，避免版本号多个尾斜杠
                     size_t last = f.size();
-                    while (last > 5 && trim(f[last - 1]).empty()) --last;
+                    while (last > 5 && hv::trim(f[last - 1]).empty()) --last;
                     std::string ver;
                     for (size_t i = 5; i < last; ++i) {
                         if (!ver.empty()) ver += '/';
                         ver += f[i];
                     }
-                    np.version = trim(ver);
+                    np.version = hv::trim(ver);
                 }
                 h.ports.push_back(std::move(np));
             }
@@ -355,7 +349,7 @@ void parseGrepable(const std::string& text, std::vector<NmapHost>& hosts) {
             std::string os = tail.substr(4);
             size_t otab = os.find('\t');
             if (otab != std::string::npos) os = os.substr(0, otab);
-            h.os = trim(os);
+            h.os = hv::trim(os);
         }
     }
 }
@@ -389,7 +383,7 @@ bool nmapAvailable(std::string& version) {
         cached = (!killed && rc == 0 && out.find("Nmap version") != std::string::npos) ? 1 : 0;
         if (cached == 1) {
             size_t nl = out.find('\n');
-            cached_version = trim(out.substr(0, nl == std::string::npos ? out.size() : nl));
+            cached_version = hv::trim(out.substr(0, nl == std::string::npos ? out.size() : nl));
         }
     }
     version = cached_version;
@@ -488,7 +482,7 @@ bool nmapValidate(const NmapOptions& opt, std::string& err) {
             return false;
         }
         for (auto& raw : list) {
-            std::string one = trim(raw);
+            std::string one = hv::trim(raw);
             if (one.empty()) {
                 err = "排除列表里有空项";
                 return false;
@@ -672,7 +666,7 @@ NmapRunResult nmapRun(const NmapOptions& opt, std::atomic<bool>* cancel) {
     if (netScanParseCidr(opt.target, ips, e2, 1024)) r.scanned = (int)ips.size();
 
     if (rc != 0) {
-        std::string detail = trim(console);
+        std::string detail = hv::trim(console);
         if (detail.size() > 400) detail = detail.substr(0, 400) + "…";
         r.error = detail.empty() ? ("nmap 退出码 " + std::to_string(rc)) : detail;
         return r;

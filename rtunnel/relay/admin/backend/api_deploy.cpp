@@ -8,6 +8,7 @@
 // SSH/SFTP 走 libssh2（deploy_ssh.cpp）：不依赖 relay 主机上装 ssh/scp/sshpass，
 // 密码和私钥都在进程内完成认证，sudo 的密码直接写进通道 stdin。
 #include "admin_server.hpp"
+#include "cpputil/hstring.h"
 #include "deploy_ssh.hpp"
 #include "proxy_util.hpp"
 #include "../../../common/net_scan.hpp"
@@ -36,13 +37,6 @@ using nlohmann::json;
 namespace {
 
 // ---------------------------------------------------------------- 小工具
-
-std::string dTrim(const std::string& s) {
-    size_t b = s.find_first_not_of(" \t\r\n");
-    if (b == std::string::npos) return std::string();
-    size_t e = s.find_last_not_of(" \t\r\n");
-    return s.substr(b, e - b + 1);
-}
 
 // 目标地址：字母数字和 . : _ -（IPv6 用冒号），不允许以 - 开头（避免被当成 ssh 选项）
 bool dSafeHost(const std::string& s) {
@@ -416,9 +410,9 @@ void handleDeployHostCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
         ctx->send("{\"error\":\"bad json\"}");
         return;
     }
-    std::string name = dTrim(req.value("name", std::string()));
-    std::string host = dTrim(req.value("host", std::string()));
-    std::string user = dTrim(req.value("username", std::string()));
+    std::string name = hv::trim(req.value("name", std::string()));
+    std::string host = hv::trim(req.value("host", std::string()));
+    std::string user = hv::trim(req.value("username", std::string()));
     std::string auth = req.value("auth", std::string("password"));
     std::string note = req.value("note", std::string());
     int port = req.value("port", 22);
@@ -480,9 +474,9 @@ void handleDeployHostUpdate(const AdminDeps& d, const HttpContextPtr& ctx) {
         ctx->send("{\"error\":\"bad json\"}");
         return;
     }
-    std::string name = dTrim(req.value("name", old.value("name", std::string())));
-    std::string host = dTrim(req.value("host", old.value("host", std::string())));
-    std::string user = dTrim(req.value("username", old.value("username", std::string())));
+    std::string name = hv::trim(req.value("name", old.value("name", std::string())));
+    std::string host = hv::trim(req.value("host", old.value("host", std::string())));
+    std::string user = hv::trim(req.value("username", old.value("username", std::string())));
     std::string auth = req.value("auth", old.value("auth", std::string("password")));
     std::string note = req.value("note", old.value("note", std::string()));
     int port = req.value("port", old.value("port", 22));
@@ -588,7 +582,7 @@ void handleDeployProbe(const AdminDeps& d, const HttpContextPtr& ctx) {
         d.db->deployHostMark(id, "unreachable");
         json out;
         out["ok"] = false;
-        out["error"] = r.err + (r.out.empty() ? std::string() : ("：" + dTrim(r.out)));
+        out["error"] = r.err + (r.out.empty() ? std::string() : ("：" + hv::trim(r.out)));
         ctx->response->status_code = HTTP_STATUS_BAD_GATEWAY;
         ctx->send(out.dump());
         return;
@@ -604,7 +598,7 @@ void handleDeployProbe(const AdminDeps& d, const HttpContextPtr& ctx) {
         size_t e = r.out.find('\n', p);
         std::string v = r.out.substr(p, (e == std::string::npos ? r.out.size() : e) - p);
         if (!v.empty() && v.back() == '\r') v.pop_back();
-        return dTrim(v);
+        return hv::trim(v);
     };
     out["arch"] = grab("ARCH");
     out["uid"] = atoi(grab("UID").c_str());
@@ -628,7 +622,7 @@ void handleDeployScan(const AdminDeps& d, const HttpContextPtr& ctx) {
         ctx->send("{\"error\":\"bad json\"}");
         return;
     }
-    std::string cidr = dTrim(req.value("cidr", std::string()));
+    std::string cidr = hv::trim(req.value("cidr", std::string()));
     int port = req.value("port", 22);
     int timeout_ms = req.value("timeout_ms", 800);
     std::string engine = req.value("engine", std::string("auto"));
@@ -752,7 +746,7 @@ void handleDeployJobCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
         return;
     }
     // 安装包只从文件仓库取：package 传列表里的 path（也接受文件名，按仓库解析）
-    std::string pkg_arg = dTrim(req.value("package", std::string()));
+    std::string pkg_arg = hv::trim(req.value("package", std::string()));
     PkgInfo pi;
     bool found = false;
     std::vector<PkgInfo> pkgs;
@@ -790,7 +784,7 @@ void handleDeployJobCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
         ctx->send("{\"error\":\"agent 变体只能是 lite 或 web\"}");
         return;
     }
-    std::string prefix = dTrim(req.value("prefix", std::string()));
+    std::string prefix = hv::trim(req.value("prefix", std::string()));
     if (prefix.empty()) {
         prefix = component == "agent" ? "/opt/rtunnel/agent"
                  : component == "relay" ? "/opt/rtunnel/relay"
@@ -998,7 +992,7 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
                        30, job_id);
     if (!pre.ok) {
         if (dCanceled(job_id)) { cancel("预检"); return; }
-        fail("预检", pre.err + (pre.out.empty() ? "" : " " + dTrim(pre.out)));
+        fail("预检", pre.err + (pre.out.empty() ? "" : " " + hv::trim(pre.out)));
         return;
     }
     auto grab = [&](const char* key) -> std::string {
@@ -1007,7 +1001,7 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
         if (p == std::string::npos) return std::string();
         p += k.size();
         size_t e = pre.out.find('\n', p);
-        return dTrim(pre.out.substr(p, (e == std::string::npos ? pre.out.size() : e) - p));
+        return hv::trim(pre.out.substr(p, (e == std::string::npos ? pre.out.size() : e) - p));
     };
     std::string arch = grab("ARCH");
     bool systemd = grab("SYSTEMD") == "1";
@@ -1046,7 +1040,7 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
     auto scp = dUpload(conn, local_pkg, remote_dir + "/" + pkg, job_id);
     if (!scp.ok) {
         if (dCanceled(job_id)) { cancel("上传"); return; }
-        fail("上传", "传包失败：" + scp.err + (scp.out.empty() ? "" : " " + dTrim(scp.out)));
+        fail("上传", "传包失败：" + scp.err + (scp.out.empty() ? "" : " " + hv::trim(scp.out)));
         return;
     }
 
@@ -1057,7 +1051,7 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
     auto tx = dRemote(conn, tar_cmd, 300, job_id);
     if (!tx.ok) {
         if (dCanceled(job_id)) { cancel("解包"); return; }
-        fail("解包", "解压失败：" + tx.err + (tx.out.empty() ? "" : " " + dTrim(tx.out)));
+        fail("解包", "解压失败：" + tx.err + (tx.out.empty() ? "" : " " + hv::trim(tx.out)));
         return;
     }
 
@@ -1086,15 +1080,15 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
                 std::string line = fr.out.substr(pos, nl == std::string::npos ? std::string::npos
                                                                              : nl - pos);
                 pos = (nl == std::string::npos) ? fr.out.size() : nl + 1;
-                if (line.compare(0, 12, "fingerprint ") == 0) fp_hash = dTrim(line.substr(12));
-                else if (line.compare(0, 7, "source ") == 0) fp_src = dTrim(line.substr(7));
-                else if (line.compare(0, 11, "components ") == 0) fp_comp = dTrim(line.substr(11));
+                if (line.compare(0, 12, "fingerprint ") == 0) fp_hash = hv::trim(line.substr(12));
+                else if (line.compare(0, 7, "source ") == 0) fp_src = hv::trim(line.substr(7));
+                else if (line.compare(0, 11, "components ") == 0) fp_comp = hv::trim(line.substr(11));
             }
         }
         json fpj = json::parse(fp_comp, nullptr, false);
         if (!fr.ok || fp_hash.empty() || !fpj.is_object()) {
             fail("配置", "读取设备指纹失败（目标机上跑不了包里的 agent？）" +
-                             (fr.out.empty() ? std::string() : "：" + dTrim(fr.out)));
+                             (fr.out.empty() ? std::string() : "：" + hv::trim(fr.out)));
             return;
         }
         std::string mac = fpj.value("mac", std::string());
@@ -1163,7 +1157,7 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
             std::string del_err;
             d.db->adminTokenDelete(dtk_id, del_err);
             if (dCanceled(job_id)) { cancel("配置"); return; }
-            fail("配置", "写 agent 参数失败：" + cr.err + (cr.out.empty() ? "" : " " + dTrim(cr.out)));
+            fail("配置", "写 agent 参数失败：" + cr.err + (cr.out.empty() ? "" : " " + hv::trim(cr.out)));
             return;
         }
     } else if (component == "relay") {
@@ -1185,7 +1179,7 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
         auto cr = dRemote(conn, sudop + "sh -c " + dQuote(cmd), 60, job_id);
         if (!cr.ok) {
             if (dCanceled(job_id)) { cancel("配置"); return; }
-            fail("配置", "写 relay 配置失败：" + cr.err + (cr.out.empty() ? "" : " " + dTrim(cr.out)));
+            fail("配置", "写 relay 配置失败：" + cr.err + (cr.out.empty() ? "" : " " + hv::trim(cr.out)));
             return;
         }
         if (token_generated)
@@ -1229,13 +1223,13 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
     auto in = dRemote(conn, sudop + "sh -c " + dQuote(inst), 600, job_id);
     if (!in.ok) {
         if (dCanceled(job_id)) { cancel("安装"); return; }
-        std::string tail = dTrim(in.out);
+        std::string tail = hv::trim(in.out);
         if (tail.size() > 4000) tail = tail.substr(tail.size() - 4000);
         fail("安装", "install.sh 失败（" + in.err + "）：" + tail);
         return;
     }
     {
-        std::string tail = dTrim(in.out);
+        std::string tail = hv::trim(in.out);
         if (tail.size() > 4000) tail = tail.substr(tail.size() - 4000);
         dLog(*d.db, job_id, "安装", tail);
     }
@@ -1251,7 +1245,7 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
         auto rr = dRemote(conn, sudop + "sh -c " + dQuote(restart), 90, job_id);
         if (!rr.ok) {
             if (dCanceled(job_id)) { cancel("重启"); return; }
-            fail("重启", "重启服务失败：" + rr.err + (rr.out.empty() ? "" : "：" + dTrim(rr.out)));
+            fail("重启", "重启服务失败：" + rr.err + (rr.out.empty() ? "" : "：" + hv::trim(rr.out)));
             return;
         }
     }
@@ -1277,7 +1271,7 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
                  "sed 's/^/SVC=/'; else echo SVC=unknown; fi";
     }
     auto vf = dRemote(conn, verify, 60, job_id);
-    std::string vtxt = dTrim(vf.out);
+    std::string vtxt = hv::trim(vf.out);
     dLog(*d.db, job_id, "验证", vtxt.empty() ? "没有返回状态" : vtxt);
 
     bool svc_ok = true;

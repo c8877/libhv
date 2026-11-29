@@ -24,7 +24,7 @@ void printRelayUsage(const char* argv0) {
             "          [--drain-timeout MS] [--stream-idle SEC]\n"
             "          [--tls-cert crt --tls-key key [--tls-ca ca]]\n"
             "          [--log-level debug|info|warn|error|off] [--verbose]\n"
-            "          [--log-file PATH [--log-max-mb N]] [--log-json]\n"
+            "          [--log-file PREFIX [--log-max-mb N]] [--log-json]\n"
             "          [--admin 127.0.0.1:9443 [--admin-token T] [--admin-db PATH]\n"
             "            [--admin-docroot DIR]\n"
             "            [--admin-ca-cert C --admin-ca-key K --admin-cert-dir D]\n"

@@ -675,7 +675,7 @@ int ClientApp::run(int argc, char** argv) {
                 "Usage: %s --token rtk-... [--server H[:P] ...] [--port P] [--socks5 HOST:PORT]\n"
                 "          [--forward 127.0.0.1:16022=devid:22 ...]\n"
                 "          [--allow-shell [--agent-path P] [--agent-idle S] [--agent-config F]]\n"
-                "          [--log-level LEVEL] [--verbose] [--log-file PATH [--log-max-mb N]] [--log-json]\n"
+                "          [--log-level LEVEL] [--verbose] [--log-file PREFIX [--log-max-mb N]] [--log-json]\n"
                 "          shell <devid>   # 直连设备免密 shell\n"
                 "       --server 可重复或逗号分隔，故障时按顺序自动切换（最多 8 个）\n"
                 "       --token 是管理台「权限 → 接入账号」签发的接入令牌（rtk- 前缀）\n",
