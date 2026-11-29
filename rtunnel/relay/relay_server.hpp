@@ -5,6 +5,8 @@
 
 #include "rtnp/codec.hpp"
 
+#include "relay_list.hpp"
+
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -416,12 +418,7 @@ private:
     std::set<long long> pending_tenant_cuts;      // 租户流量到顶，待断开其全部令牌
     PendingOpen* pending = nullptr;   // 等待 A 侧 agent 上线的 OPEN_SHELL
     // relay 下发的地址列表（只在 relay 线程读写）
-    std::string relay_list_json;      // 空 = 不下发
-    std::string relay_list_servers;   // 规范化后的 "h:p,..."
-    bool        relay_list_allow_leave = false;
-    uint32_t    relay_list_rev = 0;
-    struct RelayListAck { std::string json; uint64_t ts = 0; };
-    std::unordered_map<std::string, RelayListAck> relay_list_acks;  // devid -> 最近一次 ACK
+    RelayList   relay_list_;
     hio_t*      listenio = nullptr;
     int         draining = 0;
     uint64_t    drain_deadline = 0;
@@ -535,8 +532,8 @@ public:
     // 证书台账目录（由管理面配置注入）与中继下发列表的只读视图
     void         setCertDir(const std::string& dir) { cert_dir = dir; }
     std::string  certDir() const { return cert_dir; }
-    std::string  relayListJson() const { return relay_list_json; }
-    uint32_t     relayListRev() const { return relay_list_rev; }
+    std::string  relayListJson() const { return relay_list_.payload(); }
+    uint32_t     relayListRev() const { return relay_list_.rev(); }
 
 private:
     void         onFileAck(RelayConn* c, const rtnp::Frame* f);

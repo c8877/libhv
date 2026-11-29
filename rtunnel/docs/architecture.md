@@ -22,7 +22,8 @@ rtunnel/
 ├── common/     共享组件：TunnelLink（长连接 HELLO/AUTH 状态机、心跳、退避重连）、
 │               device_fp（设备指纹采集与摘要）、net_scan（子网扫描）、
 │               nmap_run（nmap 参数校验与执行）、token_util（atk/dtk 生成与校验）
-├── relay/      relay 主程序 + admin/（管理台：HTTP、SQLite、AI、部署）
+├── relay/      relay 主程序 + admin/（管理台：HTTP、SQLite、AI、部署）；
+│               relay_list（地址下发：规范化/rev/设备 ACK）单独一个单元
 ├── agent/      agent 主程序 + web/（内嵌设备本地页，构建产物）
 ├── client/     client 主程序
 ├── shared/     两端共用的 C++ 小工具
@@ -52,6 +53,9 @@ rtunnel/
 - `relay/relay_server.cpp` 只做数据面：`start(RelayOptions)` 建事件循环/监听/定时器，
   `runLoop()` 阻塞跑，`releaseLoop()` 收尾。它不 include 管理面头文件，也不知道
   `--admin*` 参数。
+- 数据面里能把「状态」和「连接」分开的就分出去：`RelayList`（`relay/relay_list.*`）
+  管地址列表的规范化、版本号和设备 ACK，`RelayServer` 只管挑连接、组帧、发送。
+  新增类似能力时按这个粒度拆，不要把新状态再塞回 `relay_server.cpp`。
 - 命令行解析在 `relay/relay_options.cpp`（`RelayOptions` / `AdminOptions` 两份），进程组装与
   生命周期在 `relay/main.cpp`：先起数据面，再按需 `new AdminServer(&relay)`，退出时先
   `adm->stop()` 再释放事件循环（管理面的 worker 线程可能回调数据面）。

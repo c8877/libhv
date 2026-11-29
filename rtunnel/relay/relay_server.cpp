@@ -4,7 +4,6 @@
 #include "cpputil/json.hpp"
 #include "common/endpoint.hpp"
 #include "common/logging.hpp"
-#include "cpputil/hstring.h"
 #include "common/sha256.hpp"
 #include "common/token_util.hpp"
 #include "relay_options.hpp"
@@ -1656,103 +1655,35 @@ std::string RelayServer::configAck(const char* devid, uint32_t sid, uint64_t* ts
 }
 
 // ---------------------------------------------------------------- relay 地址列表下发
-
-// 内容哈希当版本号：relay 重启后同一份列表的 rev 不变，agent 侧无需比较大小。
-static uint32_t relayListHash(const std::string& servers, bool allow_leave) {
-    uint32_t h = 2166136261u;
-    for (unsigned char c : servers) { h ^= c; h *= 16777619u; }
-    h ^= allow_leave ? 1u : 0u;
-    h *= 16777619u;
-    return h;
-}
-
+// 状态在 RelayList（relay_list.hpp）：这里只负责「选连接、组帧、发送」。
 bool RelayServer::sendRelayList(RelayConn* c) {
     if (c == NULL || c->io == NULL || c->role != rtnp::ROLE_AGENT) return false;
-    if (relay_list_json.empty()) return false;
+    if (!relay_list_.enabled()) return false;
     rtnp::Writer w;
-    w.str(relay_list_json.c_str());
+    w.str(relay_list_.payload().c_str());
     return rtnp::send(c->io, rtnp::RELAY_LIST, 0, w.data, (uint16_t)w.len) == 0;
 }
 
 bool RelayServer::setRelayList(const std::string& servers, bool allow_leave, std::string& err) {
-    err.clear();
-    std::vector<TunnelEndpoint> eps;
-    std::string trimmed = hv::trim(servers);
-
-    if (!trimmed.empty() && !tunnel_parse_endpoints(trimmed, 8443, eps, err)) return false;
-    std::string canon = tunnel_format_endpoints(eps);
-
-    bool changed = (canon != relay_list_servers) || (allow_leave != relay_list_allow_leave);
-    if (changed) {
-        relay_list_servers = canon;
-        relay_list_allow_leave = allow_leave;
-        relay_list_acks.clear();
-        if (canon.empty()) {
-            relay_list_json.clear();
-            relay_list_rev = 0;
-            logf_("[relay] relay list disabled");
-        } else {
-            relay_list_rev = relayListHash(canon, allow_leave);
-            nlohmann::json j;
-            j["servers"] = canon;
-            j["rev"] = relay_list_rev;
-            j["allow_leave"] = allow_leave;
-            relay_list_json = j.dump();
-            logf_("[relay] relay list set: %s (rev=%u leave=%d)", canon.c_str(), relay_list_rev,
-                  allow_leave ? 1 : 0);
-        }
-    }
-    // 列表变更只更新期望状态；主动下发由同步任务触发，设备上线时 AUTH_OK 自动对齐
-    return true;
+    return relay_list_.set(servers, allow_leave, err);
 }
 
 std::string RelayServer::relayListStatus() {
-    nlohmann::json j;
-    j["servers"] = relay_list_servers;
-    j["allow_leave"] = relay_list_allow_leave;
-    j["rev"] = relay_list_rev;
-    j["configured"] = !relay_list_json.empty();
-    nlohmann::json arr = nlohmann::json::array();
-    for (RelayConn* c = agents; c != NULL; c = c->reg_next) {
-        nlohmann::json a = nlohmann::json::object();
-        a["devid"] = c->devid;
-        auto it = relay_list_acks.find(c->devid);
-        if (it == relay_list_acks.end()) {
-            a["pending"] = true;
-        } else {
-            auto aj = nlohmann::json::parse(it->second.json, nullptr, false);
-            if (!aj.is_discarded() && aj.is_object()) {
-                a = aj;
-                a["devid"] = c->devid;
-            } else {
-                a["raw"] = it->second.json;
-            }
-            a["ts"] = it->second.ts;
-        }
-        arr.push_back(a);
-    }
-    j["agents"] = arr;
-    return j.dump();
+    std::vector<std::string> online;
+    for (RelayConn* c = agents; c != NULL; c = c->reg_next) online.push_back(c->devid);
+    return relay_list_.status(online);
 }
 
 bool RelayServer::sendRelayListJson(const char* devid, const std::string& json) {
     RelayConn* c = findAgent(devid);
-    if (c == NULL || c->io == NULL) return false;
-    if (json.empty()) return false;
+    if (c == NULL || c->io == NULL || json.empty()) return false;
     rtnp::Writer w;
     w.str(json.c_str());
     return rtnp::send(c->io, rtnp::RELAY_LIST, 0, w.data, (uint16_t)w.len) == 0;
 }
 
 std::string RelayServer::relayListAcksJson() {
-    nlohmann::json out = nlohmann::json::object();
-    for (auto& kv : relay_list_acks) {
-        auto j = nlohmann::json::parse(kv.second.json, nullptr, false);
-        if (j.is_discarded() || !j.is_object()) continue;
-        j["ts"] = kv.second.ts;
-        out[kv.first] = j;
-    }
-    return out.dump();
+    return relay_list_.acksJson();
 }
 
 std::string RelayServer::onlineAgentDevids() {
@@ -2030,11 +1961,8 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
         static char buf[4096];
         r.str(buf, sizeof(buf));
         if (r.err) return;
-        RelayListAck a;
-        a.json = std::string(buf);
-        a.ts = hloop_now_ms(loop);
-        relay_list_acks[c->devid] = a;
-        logf_d_("[relay] relay list ack from %s: %s", c->devid, a.json.c_str());
+        relay_list_.ack(c->devid, std::string(buf), hloop_now_ms(loop));
+        logf_d_("[relay] relay list ack from %s: %s", c->devid, buf);
         return;
     }
     case rtnp::CONFIG_ACK: {
@@ -2732,7 +2660,7 @@ void RelayServer::onClose(RelayConn* c) {
         if (c->devid[0]) {
             // 断线后旧的 RELAY_LIST ACK 不再可信：设备可能重装/换机，
             // 重连时 AUTH_OK 会重新下发并重新 ACK。
-            relay_list_acks.erase(c->devid);
+            relay_list_.forget(c->devid);
             logf_("[relay] agent offline: %s", c->devid);
             if (strncmp(c->devid, "a:", 2) != 0) {
                 nlohmann::json ev;
