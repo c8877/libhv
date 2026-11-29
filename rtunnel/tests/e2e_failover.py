@@ -84,6 +84,8 @@ def main():
         procs.append(r1)
         time.sleep(0.5)
         tok = e2e.create_client_token("http://127.0.0.1:%d" % admin1, "tester")
+        # 设备准入只认 dtk + 指纹：先登记到 r1 的库，随备份一起带到 r2
+        dtk = dev_cred.ensure(db1, "dev1")
         # 两个 relay 是独立管理域：用 SQLite backup 复制同一份库，让 r2 认识同一个令牌
         src, dst = sqlite3.connect(db1), sqlite3.connect(db2)
         src.backup(dst)
@@ -97,7 +99,7 @@ def main():
                    "--server", "127.0.0.1:%d" % r2_port]
         agent = subprocess.Popen(
             [os.path.join(BIN, "rtunnel-agent")] + servers +
-            ["--devid", "dev1", "--dtk", dev_cred.ensure(db, "dev1"), "--allow", str(echo_port),
+            ["--devid", "dev1", "--dtk", dtk, "--allow", str(echo_port),
              "--config-file", os.path.join(LOG, "agent-config.json"), "--verbose"],
             stdout=logs["agent"], stderr=subprocess.STDOUT, env=ENV)
         procs.append(agent)

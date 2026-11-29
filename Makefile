@@ -38,6 +38,9 @@ clean-master:
 # rtunnel 端到端验收（需先 make x86 或 ./enp_build.sh 构建）
 rtunnel_test:
 	python3 rtunnel/tests/e2e.py
+	python3 rtunnel/tests/e2e_failover.py
+	python3 rtunnel/tests/stream_idle_e2e.py
+	python3 rtunnel/tests/rid_e2e.py
 	python3 rtunnel/tests/permission_e2e.py
 	python3 rtunnel/tests/usage_e2e.py
 	python3 rtunnel/tests/tenant_e2e.py

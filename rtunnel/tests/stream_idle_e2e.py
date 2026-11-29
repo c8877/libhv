@@ -11,6 +11,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BIN = os.environ.get("RTUNNEL_BIN", os.path.join(ROOT, "build", "bin"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dev_cred  # noqa: E402
 import e2e  # noqa: E402
 
 HELLO, HELLO_ACK, AUTH, AUTH_OK = 0x01, 0x02, 0x03, 0x04
@@ -65,17 +66,20 @@ def check(name, cond, detail=""):
 
 
 class Peer:
-    def __init__(self, port, role, ident, token=None):
+    def __init__(self, port, role, ident, token=None, fp=None):
         self.s = socket.create_connection(("127.0.0.1", port), 5)
         self.s.settimeout(15)
         self.s.sendall(hdr(HELLO, 0, bytes([role, 1]) + rstr("stream-idle-test")))
         t, _, _ = recv_frame(self.s)
         if t != HELLO_ACK:
             raise RuntimeError("hello ack: 0x%02x" % t)
+        # AUTH 尾部固定为 auth_type + 令牌 + 指纹分量：agent 用 dtk（2），client 用 rtk（1）
         if role == 1:
-            self.s.sendall(hdr(AUTH, 0, rstr(ident)))
+            self.s.sendall(hdr(AUTH, 0, rstr(ident) + bytes([2]) +
+                               rstr(token or "") + rstr(fp or "")))
         else:
-            self.s.sendall(hdr(AUTH, 0, rstr(ident) + bytes([1]) + rstr(token or "")))
+            self.s.sendall(hdr(AUTH, 0, rstr(ident) + bytes([1]) +
+                               rstr(token or "") + rstr("")))
         t, _, _ = recv_frame(self.s)
         if t != AUTH_OK:
             raise RuntimeError("auth: 0x%02x" % t)
@@ -132,7 +136,8 @@ def main():
     try:
         time.sleep(0.6)
         token = e2e.create_client_token("http://127.0.0.1:%d" % admin_port, "idle-user")
-        agent = Peer(relay_port, 1, "idle-dev")
+        dtk = dev_cred.ensure(db, "idle-dev")
+        agent = Peer(relay_port, 1, "idle-dev", token=dtk, fp=dev_cred.components())
         client = Peer(relay_port, 2, "", token)
 
         # 1. 建流后不发数据，应在 idle(2s) + 扫描周期(5s) 内被 RESET
