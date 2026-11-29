@@ -1812,9 +1812,9 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
             resp["session_id"] = sid;
             aiAudit(*d.audit, "ai:assistant|" + actor.label, "ai.chat", "ai", devid, "error",
                     (devid.empty() ? "-" : devid) + " err=" + err.substr(0, 160), std::string());
-            ctx->response->status_code = HTTP_STATUS_BAD_GATEWAY;
-            sendIfRunning(d, ctx, resp.dump(-1, ' ', false, json::error_handler_t::replace));
-            return (int)ctx->response->status_code;
+            sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY,
+                          resp.dump(-1, ' ', false, json::error_handler_t::replace));
+            return;   // 作业线程：响应已回写，函数返回 void（不能 return 状态码）
         }
         if (!aiBlank(reply)) reply = trimStr(reply);
         resp["reply"] = reply;
@@ -1852,15 +1852,15 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
         extra["error"] = resp["error"];
         save_turn(std::string(), extra);
         resp["session_id"] = sid;
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        sendIfRunning(d, ctx, resp.dump(-1, ' ', false, json::error_handler_t::replace));
+        sendIfRunning(d, ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR,
+                      resp.dump(-1, ' ', false, json::error_handler_t::replace));
       } catch (...) {
         logf_("[ai] chat exception: unknown");
         json extra;
         extra["error"] = "处理失败";
         save_turn(std::string(), extra);
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        sendIfRunning(d, ctx, "{\"error\":\"处理失败\",\"session_id\":" + std::to_string(sid) + "}");
+        sendIfRunning(d, ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR,
+                      "{\"error\":\"处理失败\",\"session_id\":" + std::to_string(sid) + "}");
       }
     });
 
@@ -1873,12 +1873,12 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
 // 用当前配置发一次最小请求：不写业务数据、不带工具，只回答“配置是否能用”。
 // 运维最容易出问题的是 endpoint 多了/少了 /v1、模型名写错、密钥没权限，
 // 这里把真实错误原文回给页面，比让人猜日志快。
-void handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx) {
+int handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string subject = aiSubject(currentActorSnapshot());
     AiProfile prof = loadAiProfile(*d.db, d.cfg->db_path, subject);
     if (!prof.ready()) {
         apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, prof.missing());
-        return;
+        return (int)ctx->response->status_code;
     }
     std::string endpoint = prof.endpoint;
     std::string model = prof.model;
@@ -1923,6 +1923,8 @@ void handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx) {
             resp["served_model"] = doc["model"].get<std::string>();
         sendIfRunning(d, ctx, resp.dump(-1, ' ', false, json::error_handler_t::replace));
     });
+    // 线程已接管响应；路由层返回 HTTP_STATUS_NEXT 表示不要收尾
+    return HTTP_STATUS_NEXT;
 }
 
 // ---------------------------------------------------------------- 会话记录
@@ -2062,5 +2064,5 @@ void AdminServer::registerAiRoutes() {
     onRoute(d, "ai.chat", "PUT", "/api/v1/ai/sessions/:id", ::handleAiSessionRename);
     onRoute(d, "ai.chat", "DELETE", "/api/v1/ai/sessions/:id", ::handleAiSessionDelete);
     // 连通性测试：发一次最小请求，把上游错误原文带回来
-    onRoute(d, "ai.chat", "POST", "/api/v1/ai/test", ::handleAiTest);
+    onRouteAsync(d, "ai.chat", "POST", "/api/v1/ai/test", ::handleAiTest);
 }

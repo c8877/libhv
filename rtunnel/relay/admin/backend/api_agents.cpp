@@ -1135,8 +1135,9 @@ int handleAgentExec(const AdminDeps& d, const HttpContextPtr& ctx, const std::st
         json resp;
         std::string err;
         if (!execOnDeviceIn(d, devid, js, timeout_ms, resp, err)) {
-            ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
-            apiError(ctx, HTTP_STATUS_GATEWAY_TIMEOUT, err);
+            json e;
+            e["error"] = err;
+            sendIfRunning(d, ctx, HTTP_STATUS_GATEWAY_TIMEOUT, e.dump());
             return;
         }
         std::string cmdline;

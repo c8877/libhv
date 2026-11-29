@@ -13,6 +13,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <cstring>
 
 #include "http/server/HttpContext.h"
 #include "http/server/HttpService.h"
@@ -223,9 +224,56 @@ void writeAuditAs(const AdminDeps& d, const std::string& who, const std::string&
 // ---- 后台作业回写 ----
 // 一次性作业等设备/模型回包时可能已经停机：连接已关，写回只会踩到已释放的 writer。
 // 作业里回写响应统一走这里，其它逻辑（落库、审计）不受影响。
-inline void sendIfRunning(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& body) {
+//
+// 必须在连接自己的 IO 线程上写：HttpResponseWriter 的 state/end 位与
+// HttpHandler::HandleHttpRequest 的 isBegin() 判断是无锁共享的，后台线程直接
+// ctx->send() 是数据竞争（TSan 可复现：写坏 writer 状态机后进程崩溃）。
+namespace admin_send_detail {
+
+struct PostedSend {
+    HttpContextPtr ctx;
+    std::string    body;
+    int            status;   // >0 时在 IO 线程里设置状态码
+};
+
+inline void postedSendCb(hevent_t* ev) {
+    PostedSend* p = static_cast<PostedSend*>(ev->userdata);
+    if (p->ctx) {
+        if (p->status > 0) p->ctx->response->status_code = (http_status)p->status;
+        p->ctx->send(p->body);
+    }
+    delete p;
+}
+
+}  // namespace admin_send_detail
+
+inline void sendIfRunningStatus(const AdminDeps& d, const HttpContextPtr& ctx, int status,
+                                const std::string& body) {
     if (d.stop != nullptr && d.stop->stopped()) return;
-    ctx->send(body);
+    if (!ctx) return;
+    hio_t* io = ctx->writer ? ctx->writer->io() : nullptr;
+    hloop_t* loop = io ? hevent_loop(io) : nullptr;
+    if (loop == nullptr) {
+        // 没有连接（单测里的假 ctx）：保持原语义，直接写
+        if (status > 0) ctx->response->status_code = (http_status)status;
+        ctx->send(body);
+        return;
+    }
+    admin_send_detail::PostedSend* p = new admin_send_detail::PostedSend{ctx, body, status};
+    hevent_t ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.cb = admin_send_detail::postedSendCb;
+    ev.userdata = p;
+    hloop_post_event(loop, &ev);
+}
+
+inline void sendIfRunning(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& body) {
+    sendIfRunningStatus(d, ctx, 0, body);
+}
+
+inline void sendIfRunning(const AdminDeps& d, const HttpContextPtr& ctx, int status,
+                          const std::string& body) {
+    sendIfRunningStatus(d, ctx, status, body);
 }
 
 // ---- 数据面调用 ----
@@ -349,7 +397,7 @@ void handleAiConfigSet(const AdminDeps& d, const HttpContextPtr& ctx, const std:
 void handleAiKeySet(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
 void handleAiKeyClear(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
 int  handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
-void handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx);
+int  handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx);
 void handleAiSessions(const AdminDeps& d, const HttpContextPtr& ctx);
 void handleAiSessionCreate(const AdminDeps& d, const HttpContextPtr& ctx);
 void handleAiSessionGet(const AdminDeps& d, const HttpContextPtr& ctx);

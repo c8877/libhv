@@ -155,6 +155,7 @@ static int handleFileUploadImpl(const AdminDeps& d, const HttpContextPtr& ctx,
     j["name"] = name;
     j["size"] = body.size();
     ctx->send(j.dump());
+    return (int)ctx->response->status_code;
 }
 
 int adminUploadStatus(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -175,6 +176,7 @@ int adminUploadStatus(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string tmp = base + "/." + name + "." + uid + ".uploading";
     if (stat(tmp.c_str(), &st) == 0) sz = (long long)st.st_size;
     ctx->send("{\"received\":" + std::to_string(sz) + "}");
+    return (int)ctx->response->status_code;
 }
 
 

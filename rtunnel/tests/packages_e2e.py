@@ -165,10 +165,24 @@ def main():
         e2e.check("boot: 非法间隔被拒", rc == 2, "rc=%d" % rc)
 
         # 自举：agent（统一布局 bin/rtunnel-agent + manifest + SHA256SUMS）
+        # agent 只允许升级已接入的设备：先放一份一键安装生成的 args（devid + dtk），
+        # 再用同一个前缀验证「没有身份参数时拒绝安装」。
         p_agent = os.path.join(LOG, "prefix-agent")
+        args_file = os.path.join(LOG, "rtunnel-agent.args")
+        with open(args_file, "w") as f:
+            f.write("--devid dev-pkg-test\n--dtk dtk-pkg-test\n")
+        env_enrolled = dict(env, RTUNNEL_ARGS_FILE=args_file)
+
         rc, out = run(["bash", os.path.join(ROOT, "rtunnel/deploy/rt-bootstrap.sh"),
                        "--component", "agent", "--version", "latest", "--arch", "x86_64",
-                       "--variant", "lite", "--prefix", p_agent, "--no-units"], env)
+                       "--variant", "lite", "--prefix", p_agent, "--no-units"],
+                      dict(env, RTUNNEL_ARGS_FILE=os.path.join(LOG, "missing.args")))
+        e2e.check("bootstrap: agent 未接入时拒绝安装",
+                  rc == 2 and "首次接入" in out, "rc=%d out=%s" % (rc, out[-200:]))
+
+        rc, out = run(["bash", os.path.join(ROOT, "rtunnel/deploy/rt-bootstrap.sh"),
+                       "--component", "agent", "--version", "latest", "--arch", "x86_64",
+                       "--variant", "lite", "--prefix", p_agent, "--no-units"], env_enrolled)
         e2e.check("bootstrap: agent 安装成功", rc == 0, out[-400:])
         rc, out = run([os.path.join(p_agent, "bin/rtunnel-agent"), "--version"], env)
         e2e.check("bootstrap: agent 版本正确", out.strip() == VER, out.strip())
