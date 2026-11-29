@@ -50,11 +50,17 @@ void AdminServer::registerRoutes() {
             core_->http_stats.end(us, ctx->response ? (int)ctx->response->status_code : 0);
         }
         if (ctx->request && accessLogged(ctx->request->path)) {
+            const char* method = http_method_str(ctx->request->method);
+            const std::string& path = ctx->request->path;
             std::string status = "-";
             if (!device_proxy && ctx->response) status = std::to_string((int)ctx->response->status_code);
-            logf_("[http] rid=%s %s %s %s %.1fms ip=%s", rid.c_str(),
-                  http_method_str(ctx->request->method), ctx->request->path.c_str(),
+            logf_("[http] rid=%s %s %s %s %.1fms ip=%s", rid.c_str(), method, path.c_str(),
                   status.c_str(), (double)us / 1000.0, ctx->ip().c_str());
+            // 慢请求单独一条：访问日志可以调成 warn 级，慢样本仍留得住
+            if (!device_proxy && us >= 500000) {
+                logf_w_("[slow] rid=%s %s %s %s %.0fms", rid.c_str(), method, path.c_str(),
+                        status.c_str(), (double)us / 1000.0);
+            }
         }
         return (int)HTTP_STATUS_NEXT;
     };

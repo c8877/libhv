@@ -6,6 +6,7 @@
 //   --log-level debug|info|warn|error|off   命令行（三端都支持）
 //   RTUNNEL_LOG=debug|info|warn|error|off   环境变量，优先级低于命令行
 //   --verbose                               等价于 --log-level debug
+//   --log-file PATH [--log-max-mb N]        同时写文件，超过 N MB 轮转成 PATH.1（N=0 不轮转）
 // 调用方按语义选：logf_e_（错误）、logf_w_（可恢复异常）、logf_（常规信息）、
 // logf_d_（排查用明细，默认不打印）。行内的 [relay]/[agent]/[client] 前缀维持不变。
 
@@ -17,6 +18,7 @@
 
 #include <atomic>
 #include <mutex>
+#include <string>
 
 enum {
     RTLOG_ERROR = 0,
@@ -59,6 +61,80 @@ inline std::atomic<int>& logLevelRef() {
     return level;
 }
 
+// ---- 文件输出：默认只写 stderr，配置 --log-file 后同时写文件（stderr 保留给 journald）
+struct LogFileSink {
+    FILE*       fp = nullptr;
+    std::string path;
+    size_t      max_bytes = 0;   // 0 = 不轮转
+    size_t      written = 0;
+    bool        warned = false;
+};
+
+inline std::mutex& logMutexRef() {
+    static std::mutex mu;
+    return mu;
+}
+
+inline LogFileSink& logFileSinkRef() {
+    static LogFileSink sink;
+    return sink;
+}
+
+// 以下两个都要求已持有 logMutexRef()
+inline void logReopenLocked(LogFileSink& sink) {
+    if (sink.fp) {
+        fclose(sink.fp);
+        sink.fp = nullptr;
+    }
+    sink.written = 0;
+    sink.fp = fopen(sink.path.c_str(), "a");
+    if (!sink.fp) {
+        if (!sink.warned) {
+            sink.warned = true;
+            fprintf(stderr, "[log] 无法打开日志文件: %s\n", sink.path.c_str());
+        }
+        return;
+    }
+    if (fseek(sink.fp, 0, SEEK_END) == 0) {
+        long size = ftell(sink.fp);
+        if (size > 0) sink.written = (size_t)size;
+    }
+}
+
+inline void logRotateLocked(LogFileSink& sink) {
+    if (sink.fp) {
+        fclose(sink.fp);
+        sink.fp = nullptr;
+    }
+    std::string backup = sink.path + ".1";
+    ::remove(backup.c_str());
+    if (::rename(sink.path.c_str(), backup.c_str()) != 0) {
+        // 目录只读/文件被占用：继续写原文件，但别再每行重试轮转
+        if (!sink.warned) {
+            sink.warned = true;
+            fprintf(stderr, "[log] 轮转失败，停止轮转: %s\n", sink.path.c_str());
+        }
+        sink.max_bytes = 0;
+    }
+    logReopenLocked(sink);
+}
+
+// max_mb = 0 表示不轮转；path 为空则关闭文件输出
+inline void logSetFile(const char* path, unsigned max_mb) {
+    std::lock_guard<std::mutex> lk(logMutexRef());
+    LogFileSink& sink = logFileSinkRef();
+    if (sink.fp) {
+        fclose(sink.fp);
+        sink.fp = nullptr;
+    }
+    sink.path = path ? path : "";
+    sink.max_bytes = (size_t)max_mb * 1024 * 1024;
+    sink.warned = false;
+    if (sink.path.empty()) return;
+    logReopenLocked(sink);
+    if (sink.fp && sink.max_bytes && sink.written >= sink.max_bytes) logRotateLocked(sink);
+}
+
 inline void   logSetLevel(int level) { logLevelRef().store(level, std::memory_order_relaxed); }
 inline int    logLevel() { return logLevelRef().load(std::memory_order_relaxed); }
 inline bool   logEnabled(int level) {
@@ -89,10 +165,21 @@ inline void logEmit(int level, const char* fmt, va_list ap) {
     if (m >= room) m = room - 1;   // 超长时截断，保留结尾换行
     int total = n + m;
 
-    static std::mutex mu;
-    std::lock_guard<std::mutex> lk(mu);
+    std::lock_guard<std::mutex> lk(logMutexRef());
     line[total++] = '\n';
     fwrite(line, 1, (size_t)total, stderr);
+
+    LogFileSink& sink = logFileSinkRef();
+    if (sink.fp) {
+        if (sink.max_bytes && sink.written + (size_t)total > sink.max_bytes) {
+            logRotateLocked(sink);
+        }
+        if (sink.fp) {
+            size_t n = fwrite(line, 1, (size_t)total, sink.fp);
+            sink.written += n;
+            fflush(sink.fp);   // 现场排障要能看到最后一行
+        }
+    }
 }
 
 inline void logf_(const char* fmt, ...) {

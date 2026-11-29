@@ -24,6 +24,7 @@ void printRelayUsage(const char* argv0) {
             "          [--drain-timeout MS] [--stream-idle SEC]\n"
             "          [--tls-cert crt --tls-key key [--tls-ca ca]]\n"
             "          [--log-level debug|info|warn|error|off] [--verbose]\n"
+            "          [--log-file PATH [--log-max-mb N]]\n"
             "          [--admin 127.0.0.1:9443 [--admin-token T] [--admin-db PATH]\n"
             "            [--admin-docroot DIR]\n"
             "            [--admin-ca-cert C --admin-ca-key K --admin-cert-dir D]\n"
@@ -71,6 +72,15 @@ OptionsResult parseRelayOptions(int argc, char** argv, RelayOptions& relay, Admi
             logSetLevel(level);
         } else if (strcmp(a, "--verbose") == 0) {
             logSetLevel(RTLOG_DEBUG);
+        } else if (strcmp(a, "--log-file") == 0) {
+            const char* v = valueOf(argc, argv, i);
+            if (!v) return OptionsResult::UsageError;
+            relay.log_file = v;
+        } else if (strcmp(a, "--log-max-mb") == 0) {
+            const char* v = valueOf(argc, argv, i);
+            if (!v) return OptionsResult::UsageError;
+            int n = atoi(v);
+            relay.log_max_mb = n < 0 ? 0u : (unsigned)n;
         } else if (strcmp(a, "--drain-timeout") == 0) {
             const char* v = valueOf(argc, argv, i);
             if (!v) return OptionsResult::UsageError;

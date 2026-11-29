@@ -16,6 +16,8 @@ struct RelayOptions {
     bool        allow_all = false;            // 测试开关：跳过分组鉴权
     uint32_t    drain_timeout_ms = 10000;     // SIGTERM 后等连接收尾的上限
     uint32_t    stream_idle_timeout_ms = 1800000;  // 流空闲回收（0 = 关闭）
+    std::string log_file;                     // 非空则同时写文件（stderr 仍保留）
+    unsigned    log_max_mb = 32;              // 文件超过该大小轮转成 .1；0 = 不轮转
 };
 
 struct AdminOptions {

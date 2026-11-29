@@ -4419,6 +4419,8 @@ int AgentApp::run(int argc, char** argv) {
         args_line += argv[i];
     }
     saved_argv.assign(argv, argv + argc);
+    std::string log_file;
+    unsigned    log_max_mb = 32;
 #ifdef RTUNNEL_AGENT_WEB
     // 合并 lite/web 为同一个 unit 后，带 Web 的构建默认开启本地页；
     // 配置文件里的 local_web 可以改地址或设为 false 关闭。
@@ -4571,6 +4573,13 @@ int AgentApp::run(int argc, char** argv) {
         else if (strcmp(argv[i], "--verbose") == 0) {
             logSetLevel(RTLOG_DEBUG);
         }
+        else if (strcmp(argv[i], "--log-file") == 0 && i + 1 < argc) {
+            log_file = argv[++i];
+        }
+        else if (strcmp(argv[i], "--log-max-mb") == 0 && i + 1 < argc) {
+            int n = atoi(argv[++i]);
+            log_max_mb = n < 0 ? 0u : (unsigned)n;
+        }
         else {
             fprintf(stderr,
                     "Usage: %s --devid ID [--server H[:P] ...] [--port P] [--allow 22,80] [--allow-all]\n"
@@ -4578,6 +4587,7 @@ int AgentApp::run(int argc, char** argv) {
                     "          [--dtk TOKEN | --dtk-file FILE] 设备连接令牌（一键安装写入，配合设备指纹）\n"
                     "          [--print-fingerprint] 打印本机设备指纹与分量后退出\n"
                     "          [--allow-tty /dev/ttyS0,/dev/ttyS1] [--log-level LEVEL] [--verbose]\n"
+                    "          [--log-file PATH [--log-max-mb N]]\n"
 #ifdef RTUNNEL_AGENT_WEB
                     "          [--local-web [ADDR:]PORT]\n"
 #endif
@@ -4588,6 +4598,7 @@ int AgentApp::run(int argc, char** argv) {
             return 1;
         }
     }
+    if (!log_file.empty()) logSetFile(log_file.c_str(), log_max_mb);
     if (print_fp) {
         rtfp::DeviceFp fp = rtfp::collect();
         printf("fingerprint %s\n", fp.hash.c_str());

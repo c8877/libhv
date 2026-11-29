@@ -53,6 +53,7 @@ int main(int argc, char** argv) {
     case OptionsResult::Ok:
         break;
     }
+    if (!relay.log_file.empty()) logSetFile(relay.log_file.c_str(), relay.log_max_mb);
 
 #if !defined(RTUNNEL_WITH_ADMIN)
     if (admin.enabled()) {
