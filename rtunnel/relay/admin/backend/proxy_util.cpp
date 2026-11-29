@@ -2,6 +2,7 @@
 #include "proxy_util.hpp"
 #include "rtnp/codec.hpp"
 #include "cpputil/hstring.h"
+#include "common/logging.hpp"
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -150,6 +151,52 @@ std::string dechunk(const std::string& in) {
     return out;
 }
 
+// 日志行尾的请求 id：没有请求上下文（后台作业）时留空，不占位
+static std::string ridSuffix(const ProxyDeps& deps) {
+    return deps.rid.empty() ? std::string() : (" rid=" + deps.rid);
+}
+
+// 连本机 relay 并完成内部代理认证；成功返回 fd，失败返回 -1 并填 err。
+// 三条建流路径（端口/串口/FS-SVC）共用，避免握手和请求 id 各写一份。
+static int proxyConnect(const ProxyDeps& deps, const char* tag, std::string& err) {
+    int fd = tcpConnect("127.0.0.1", deps.shell_relay_port, 5000);
+    if (fd < 0) {
+        err = "relay connect failed";
+        logf_w_("[proxy] %s connect failed (relay %d)%s", tag, deps.shell_relay_port,
+                ridSuffix(deps).c_str());
+        return -1;
+    }
+
+    std::string hello;
+    hello.push_back(2);            // ROLE_CLIENT
+    hello.push_back(1);            // ver
+    hello += rtnpStr(tag);
+    put32(hello, 0);
+    sendFrame(fd, 0x01, 0, hello);
+
+    uint8_t t; uint32_t sid; std::string p;
+    if (!recvFrame(fd, t, sid, p) || t != 0x02) {
+        err = "no HELLO_ACK";
+        close(fd);
+        return -1;
+    }
+
+    // 管理台内部代理：auth_type=3 + 进程内密钥，relay 校验后按 console 身份放行。
+    // 尾部附加请求 id，relay 侧写进 OPEN/拒绝日志，便于和访问日志对表。
+    std::string auth = rtnpStr("console");
+    auth.push_back(deps.proxy_secret.empty() ? 0 : 3);
+    auth += rtnpStr(deps.proxy_secret);
+    auth += rtnpStr(deps.rid);
+    sendFrame(fd, 0x03, 0, auth);
+    if (!recvFrame(fd, t, sid, p) || t != 0x04) {
+        err = "auth failed";
+        logf_e_("[proxy] %s auth failed (proxy secret mismatch?)%s", tag, ridSuffix(deps).c_str());
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 // 打开一条到本机 relay 的 RTNP 会话并 OPEN(devid, port)
 int openStream(const ProxyDeps& deps, const std::string& devid, int port, std::string& err) {
     return openStreamTo(deps, devid, std::string(), port, err);
@@ -157,25 +204,10 @@ int openStream(const ProxyDeps& deps, const std::string& devid, int port, std::s
 
 int openStreamTo(const ProxyDeps& deps, const std::string& devid, const std::string& host,
                  int port, std::string& err) {
-    int fd = tcpConnect("127.0.0.1", deps.shell_relay_port, 5000);
-    if (fd < 0) { err = "relay connect failed"; return -1; }
-
-    std::string hello;
-    hello.push_back(2);            // ROLE_CLIENT
-    hello.push_back(1);            // ver
-    hello += rtnpStr("admin-proxy");
-    put32(hello, 0);
-    sendFrame(fd, 0x01, 0, hello);
+    int fd = proxyConnect(deps, "admin-proxy", err);
+    if (fd < 0) return -1;
 
     uint8_t t; uint32_t sid; std::string p;
-    if (!recvFrame(fd, t, sid, p) || t != 0x02) { err = "no HELLO_ACK"; close(fd); return -1; }
-
-    // 管理台内部代理：auth_type=3 + 进程内密钥，relay 校验后按 console 身份放行
-    std::string auth = rtnpStr("console");
-    auth.push_back(deps.proxy_secret.empty() ? 0 : 3);
-    auth += rtnpStr(deps.proxy_secret);
-    sendFrame(fd, 0x03, 0, auth);
-    if (!recvFrame(fd, t, sid, p) || t != 0x04) { err = "auth failed"; close(fd); return -1; }
 
     if (!host.empty()) {
         // 客户端→relay：devid + str host + u16 port；relay 找设备后再只把 host+port 转给 agent
@@ -195,9 +227,12 @@ int openStreamTo(const ProxyDeps& deps, const std::string& devid, const std::str
         } else {
             err = "open failed";
         }
+        logf_w_("[proxy] open %s:%d rejected: %s%s", devid.c_str(), port, err.c_str(),
+                ridSuffix(deps).c_str());
         close(fd);
         return -1;
     }
+    logf_d_("[proxy] open %s:%d ok fd=%d%s", devid.c_str(), port, fd, ridSuffix(deps).c_str());
     return fd;
 }
 
@@ -365,23 +400,10 @@ int openStreamSocket(const ProxyDeps& deps, const std::string& devid, const std:
 
 int openTtyStream(const ProxyDeps& deps, const std::string& devid, const std::string& path,
                   int baud, int data_bits, char parity, int stop_bits, uint16_t flags, std::string& err) {
-    int fd = tcpConnect("127.0.0.1", deps.shell_relay_port, 5000);
-    if (fd < 0) { err = "relay connect failed"; return -1; }
-    std::string hello;
-    hello.push_back(2);
-    hello.push_back(1);
-    hello += rtnpStr("admin-tty");
-    put32(hello, 0);
-    sendFrame(fd, 0x01, 0, hello);
-    uint8_t t; uint32_t sid; std::string p;
-    if (!recvFrame(fd, t, sid, p) || t != 0x02) { err = "no HELLO_ACK"; close(fd); return -1; }
-    // 管理台内部代理：auth_type=3 + 进程内密钥，relay 校验后按 console 身份放行
-    std::string auth = rtnpStr("console");
-    auth.push_back(deps.proxy_secret.empty() ? 0 : 3);
-    auth += rtnpStr(deps.proxy_secret);
-    sendFrame(fd, 0x03, 0, auth);
-    if (!recvFrame(fd, t, sid, p) || t != 0x04) { err = "auth failed"; close(fd); return -1; }
+    int fd = proxyConnect(deps, "admin-tty", err);
+    if (fd < 0) return -1;
 
+    uint8_t t; uint32_t sid; std::string p;
     std::string op = rtnpStr(devid);
     op += rtnpStr(path);
     put32(op, (uint32_t)baud);
@@ -391,6 +413,8 @@ int openTtyStream(const ProxyDeps& deps, const std::string& devid, const std::st
     sendFrame(fd, 0x10, 1, op, flags);
     if (!recvFrame(fd, t, sid, p) || t != 0x11) {
         err = (t == 0x12 && p.size() > 2) ? ("open failed: " + p.substr(4)) : "open failed";
+        logf_w_("[proxy] open %s rejected: %s%s", devid.c_str(), err.c_str(),
+                ridSuffix(deps).c_str());
         close(fd);
         return -1;
     }
@@ -400,28 +424,17 @@ int openTtyStream(const ProxyDeps& deps, const std::string& devid, const std::st
 // 打开设备内建服务流（OPEN_FS / OPEN_SVC）。payload 由调用方按各自协议拼好。
 static int openBuiltinStream(const ProxyDeps& deps, const std::string& devid, uint16_t flags,
                              const std::string& payload, const char* tag, std::string& err) {
-    int fd = tcpConnect("127.0.0.1", deps.shell_relay_port, 5000);
-    if (fd < 0) { err = "relay connect failed"; return -1; }
-    std::string hello;
-    hello.push_back(2);
-    hello.push_back(1);
-    hello += rtnpStr(tag);
-    put32(hello, 0);
-    sendFrame(fd, 0x01, 0, hello);
-    uint8_t t; uint32_t sid; std::string p;
-    if (!recvFrame(fd, t, sid, p) || t != 0x02) { err = "no HELLO_ACK"; close(fd); return -1; }
-    // 管理台内部代理：auth_type=3 + 进程内密钥，relay 校验后按 console 身份放行
-    std::string auth = rtnpStr("console");
-    auth.push_back(deps.proxy_secret.empty() ? 0 : 3);
-    auth += rtnpStr(deps.proxy_secret);
-    sendFrame(fd, 0x03, 0, auth);
-    if (!recvFrame(fd, t, sid, p) || t != 0x04) { err = "auth failed"; close(fd); return -1; }
+    int fd = proxyConnect(deps, tag, err);
+    if (fd < 0) return -1;
 
+    uint8_t t; uint32_t sid; std::string p;
     std::string op = rtnpStr(devid);
     op += payload;
     sendFrame(fd, 0x10, 1, op, flags);
     if (!recvFrame(fd, t, sid, p) || t != 0x11) {
         err = (t == 0x12 && p.size() > 2) ? ("open failed: " + p.substr(4)) : "open failed";
+        logf_w_("[proxy] open %s rejected: %s%s", devid.c_str(), err.c_str(),
+                ridSuffix(deps).c_str());
         close(fd);
         return -1;
     }

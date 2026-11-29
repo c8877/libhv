@@ -103,7 +103,7 @@ void ClientApp::armCloseTimer(ClientStream* s) {
 
 void ClientApp::socksReply(hio_t* io, uint8_t rep) {
     uint8_t r[10] = { 0x05, rep, 0x00, 0x01, 0, 0, 0, 0, 0, 0 };
-    if (verbose) logf_("[client] socks5 reply rep=0x%02x", rep);
+    logf_d_("[client] socks5 reply rep=0x%02x", rep);
     hio_write(io, r, sizeof(r));
 }
 
@@ -205,7 +205,7 @@ void ClientApp::trySocks(ClientStream* s) {
             w.str(devid);
             w.u16(port);
             rtnp::send(io, rtnp::OPEN, s->sid, w.data, (uint16_t)w.len);
-            if (verbose) logf_("[client] OPEN %s:%u sid=%u", devid, port, s->sid);
+            logf_d_("[client] OPEN %s:%u sid=%u", devid, port, s->sid);
             return;
         }
         return;
@@ -349,7 +349,7 @@ int ClientApp::openTty() {
     w.u8((uint8_t)tty_par);
     w.u8((uint8_t)tty_stop);
     rtnp::send(this->io, rtnp::OPEN, s->sid, w.data, (uint16_t)w.len, rtnp::OPEN_TTY);
-    if (verbose) logf_("[client] tty %s -> %s (%d,%d%c%d)", tty_path,
+    logf_d_("[client] tty %s -> %s (%d,%d%c%d)", tty_path,
         tty_link[0] ? tty_link : slave, tty_baud, tty_db,
         par == 1 ? 'E' : par == 2 ? 'O' : 'N', tty_stop);
     return 0;
@@ -361,12 +361,12 @@ void ClientApp::onSpawnAgent(const rtnp::Frame* f) {
     r.str(devid, sizeof(devid));
     if (r.err || devid[0] == '\0') return;
     if (!allow_shell) {
-        logf_("[client] SPAWN_AGENT %s ignored (--allow-shell off)", devid);
+        logf_w_("[client] SPAWN_AGENT %s ignored (--allow-shell off)", devid);
         return;
     }
     // 只允许给自己起 agent：devid 必须是 a:<本连接 user>
     if (strncmp(devid, "a:", 2) != 0 || strcmp(devid + 2, user) != 0) {
-        logf_("[client] SPAWN_AGENT %s rejected (not self)", devid);
+        logf_w_("[client] SPAWN_AGENT %s rejected (not self)", devid);
         return;
     }
     spawnAgent(devid);
@@ -382,7 +382,7 @@ void ClientApp::spawnAgent(const char* devid) {
     for (int i = 0; i < 8; ++i) {
         if (children[i].pid <= 0 || kill(children[i].pid, 0) != 0) { slot = i; break; }
     }
-    if (slot < 0) { logf_("[client] spawn %s: too many agents", devid); return; }
+    if (slot < 0) { logf_e_("[client] spawn %s: too many agents", devid); return; }
 
     char path[600];
     if (agent_path[0]) {
@@ -390,7 +390,7 @@ void ClientApp::spawnAgent(const char* devid) {
     } else {
         char exe[512] = {0};
         ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
-        if (n <= 0) { logf_("[client] readlink /proc/self/exe failed"); return; }
+        if (n <= 0) { logf_e_("[client] readlink /proc/self/exe failed"); return; }
         exe[n] = '\0';
         char* slash = strrchr(exe, '/');
         if (slash) *slash = '\0'; else snprintf(exe, sizeof(exe), ".");
@@ -432,11 +432,11 @@ void ClientApp::spawnAgent(const char* devid) {
     if (tls_cert[0]) { argv[argc++] = "--tls-cert"; argv[argc++] = tls_cert; }
     if (tls_key[0])  { argv[argc++] = "--tls-key";  argv[argc++] = tls_key; }
     if (tls_sni[0])  { argv[argc++] = "--tls-sni";  argv[argc++] = tls_sni; }
-    if (verbose) argv[argc++] = "--verbose";
+    if (logEnabled(RTLOG_DEBUG)) argv[argc++] = "--verbose";
     argv[argc] = NULL;
 
     pid_t pid = fork();
-    if (pid < 0) { logf_("[client] fork agent failed"); return; }
+    if (pid < 0) { logf_e_("[client] fork agent failed"); return; }
     if (pid == 0) {
         setsid();
         int fd = open("/tmp/rtunnel-agent.log", O_CREAT | O_WRONLY | O_APPEND, 0600);
@@ -477,7 +477,7 @@ void ClientApp::onFwdAccept(hio_t* io) {
     w.str(fwd[idx].devid);
     w.u16((uint16_t)fwd[idx].target_port);
     rtnp::send(this->io, rtnp::OPEN, s->sid, w.data, (uint16_t)w.len);
-    if (verbose) logf_("[client] forward %s:%d -> %s:%d sid=%u",
+    logf_d_("[client] forward %s:%d -> %s:%d sid=%u",
                        fwd[idx].listen_host, lport,
                        fwd[idx].devid, fwd[idx].target_port, s->sid);
 }
@@ -486,7 +486,7 @@ void ClientApp::onFwdAccept(hio_t* io) {
 void ClientApp::onFrame(rtnp::Frame* f) {
     if (f->type == rtnp::SPAWN_AGENT) { onSpawnAgent(f); return; }
     ClientStream* s = streamFind(f->sid);
-    if (verbose) logf_("[client] frame type=0x%02x sid=%u found=%d", f->type, f->sid, s ? 1 : 0);
+    logf_d_("[client] frame type=0x%02x sid=%u found=%d", f->type, f->sid, s ? 1 : 0);
     if (s == NULL) return;
 
     switch (f->type) {
@@ -506,7 +506,7 @@ void ClientApp::onFrame(rtnp::Frame* f) {
         if (s->open_timer) { htimer_del(s->open_timer); s->open_timer = NULL; }
         rtnp::Reader r(f->payload, f->len);
         uint16_t code = r.u16();
-        if (verbose) logf_("[client] OPEN_FAIL sid=%u code=%u", s->sid, code);
+        logf_w_("[client] OPEN_FAIL sid=%u code=%u", s->sid, code);
         uint8_t rep = 0x01;
         if (code == rtnp::DEVICE_OFFLINE || code == rtnp::TIMEOUT) rep = 0x04;
         else if (code == rtnp::TARGET_REFUSED) rep = 0x05;
@@ -522,7 +522,7 @@ void ClientApp::onFrame(rtnp::Frame* f) {
         if (s->state != CS_OPEN || s->local == NULL) return;
         if (f->len > 0) {
             int wr = hio_write(s->local, f->payload, f->len);
-            if (verbose && s == tty_stream) logf_("[client] tty write %d -> %d", f->len, wr);
+            if (s == tty_stream) logf_d_("[client] tty write %d -> %d", f->len, wr);
             s->unacked += f->len;
         }
         maybeGrantWindow(s);
@@ -650,13 +650,22 @@ int ClientApp::run(int argc, char** argv) {
             snprintf(tls_key, sizeof(tls_key), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--tls-sni") == 0 && i + 1 < argc) {
             snprintf(tls_sni, sizeof(tls_sni), "%s", argv[++i]);
+        } else if (strcmp(argv[i], "--log-level") == 0) {
+            const char* v = i + 1 < argc ? argv[++i] : nullptr;
+            int level = v ? logParseLevel(v) : -1;
+            if (level < 0) {
+                fprintf(stderr, "--log-level 需要 debug|info|warn|error|off\n");
+                return 1;
+            }
+            logSetLevel(level);
         } else if (strcmp(argv[i], "--verbose") == 0) {
-            verbose = 1;
+            logSetLevel(RTLOG_DEBUG);
         } else {
             fprintf(stderr,
                 "Usage: %s --token rtk-... [--server H[:P] ...] [--port P] [--socks5 HOST:PORT]\n"
                 "          [--forward 127.0.0.1:16022=devid:22 ...]\n"
-                "          [--allow-shell [--agent-path P] [--agent-idle S] [--agent-config F]] [--verbose]\n"
+                "          [--allow-shell [--agent-path P] [--agent-idle S] [--agent-config F]]\n"
+                "          [--log-level LEVEL] [--verbose]\n"
                 "          shell <devid>   # 直连设备免密 shell\n"
                 "       --server 可重复或逗号分隔，故障时按顺序自动切换（最多 8 个）\n"
                 "       --token 是管理台「权限 → 接入账号」签发的接入令牌（rtk- 前缀）\n",
@@ -694,7 +703,6 @@ int ClientApp::run(int argc, char** argv) {
         sc.host = host;
         sc.port = port;
         sc.endpoints = endpoints;
-        sc.verbose = verbose;
         snprintf(sc.user, sizeof(sc.user), "%s", user);
         snprintf(sc.auth_token, sizeof(sc.auth_token), "%s", auth_token);
         snprintf(sc.tls_ca, sizeof(sc.tls_ca), "%s", tls_ca);

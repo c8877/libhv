@@ -118,7 +118,7 @@ void handleDeviceWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel
     std::string role;
     AdminActor actor;
     if (!wsAuthorizeIn(d, req, actor, role) || !hasPermIn(d, "device.terminal") || !ownsDevidIn(d, devid)) {
-        logf_("[admin] device ws denied: %s", devid.c_str());
+        logf_w_("[admin] device ws denied: %s", devid.c_str());
         channel->close();
         return;
     }

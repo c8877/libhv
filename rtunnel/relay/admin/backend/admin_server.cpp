@@ -239,8 +239,8 @@ int AdminServer::start(const AdminConfig& cfg) {
     core_->db.purgeExpiredSessions(AdminDb::nowMs());
     bool want_tls = !core_->cfg.tls_cert.empty() || core_->cfg.tls_selfsigned;
     if (!want_tls && core_->cfg.addr.rfind("0.0.0.0", 0) == 0) {
-        logf_("[admin] WARNING: 明文监听 %s，请使用 --admin-tls-selfsigned 或反向代理 TLS",
-              core_->cfg.addr.c_str());
+        logf_w_("[admin] 明文监听 %s，请使用 --admin-tls-selfsigned 或反向代理 TLS",
+                core_->cfg.addr.c_str());
     }
     spawnWorker([this]() { distLoop(); });
     spawnWorker([this]() { relaySyncLoop(); });
@@ -314,7 +314,7 @@ int AdminServer::start(const AdminConfig& cfg) {
             if (!backlog.empty()) {
                 std::string err;
                 if (!core_->db.usageAppend(backlog, err)) {
-                    logf_("[usage] append retry failed: %s", err.c_str());
+                    logf_e_("[usage] append retry failed: %s", err.c_str());
                     continue;
                 }
                 backlog.clear();
@@ -329,7 +329,7 @@ int AdminServer::start(const AdminConfig& cfg) {
                 std::string err;
                 if (!core_->db.usageAppend(ev, err)) {
                     backlog = ev;
-                    logf_("[usage] append failed: %s", err.c_str());
+                    logf_e_("[usage] append failed: %s", err.c_str());
                 }
             }
         }
@@ -471,7 +471,7 @@ int AdminServer::start(const AdminConfig& cfg) {
         if (adminWebAssetsAvailable()) {
             logf_("[admin] serving embedded frontend (no --admin-docroot)");
         } else {
-            logf_("[admin] WARNING: --admin-docroot not set and no embedded frontend, admin UI disabled");
+            logf_w_("[admin] --admin-docroot not set and no embedded frontend, admin UI disabled");
         }
     }
     return 0;

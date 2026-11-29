@@ -13,11 +13,12 @@
 struct ProxyDeps {
     std::string proxy_secret;      // 进程内代理密钥（auth_type=3），空表示不走代理认证
     int         shell_relay_port = 0;
+    std::string rid;               // 触发本次建流的管理面请求 id（日志关联用，可空）
 
     ProxyDeps() = default;
     // C++11 下带默认成员初始化的类型不是聚合，显式给构造函数
-    ProxyDeps(std::string secret, int port)
-        : proxy_secret(std::move(secret)), shell_relay_port(port) {}
+    ProxyDeps(std::string secret, int port, std::string request_id = std::string())
+        : proxy_secret(std::move(secret)), shell_relay_port(port), rid(std::move(request_id)) {}
 };
 
 extern std::atomic<int> g_proxy_active;

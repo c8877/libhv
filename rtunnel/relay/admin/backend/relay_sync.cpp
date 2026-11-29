@@ -193,7 +193,7 @@ void AdminServer::relaySyncTick() {
                 }) == "1";
                 if (!sent) {
                     core_->db.distUpdate(id, "pending", "send failed", 0, 0, 0, 0, retry);
-                    logf_("[relay-sync] %s %s send failed -> pending", batch.c_str(), devid.c_str());
+                    logf_w_("[relay-sync] %s %s send failed -> pending", batch.c_str(), devid.c_str());
                     continue;
                 }
                 core_->db.relayItemMarkRunning(id, now);
@@ -252,8 +252,8 @@ void AdminServer::relaySyncTick() {
             if (rate > threshold && wave < total_waves) {
                 core_->db.relayTaskSetWave(batch, wave, now);
                 core_->db.relayTaskSetStatus(batch, "paused", 0);
-                logf_("[relay-sync] task %s paused: wave %d failure %d%% > %d%%", batch.c_str(), wave, rate,
-                      threshold);
+                logf_w_("[relay-sync] task %s paused: wave %d failure %d%% > %d%%", batch.c_str(), wave, rate,
+                        threshold);
                 continue;
             }
             core_->db.relayTaskSetWave(batch, wave, now);
@@ -277,7 +277,7 @@ void AdminServer::relaySyncTick() {
         if (now - wave_done >= wait_ms) {
             std::string e;
             if (!core_->db.relayTaskReleaseWave(batch, wave + 1, now, e)) {
-                logf_("[relay-sync] task %s release wave %d failed: %s", batch.c_str(), wave + 1, e.c_str());
+                logf_e_("[relay-sync] task %s release wave %d failed: %s", batch.c_str(), wave + 1, e.c_str());
                 continue;
             }
             core_->db.relayTaskSetWave(batch, wave + 1, 0);

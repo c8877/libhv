@@ -56,7 +56,8 @@ static std::string pathName(const std::string& p) {
 }
 
 // 把仓库文件直推到设备路径：单独开一条 OPEN_FS 流，浏览器只收进度，不中转文件内容。
-static void runRepoPush(const AdminConfig& cfg, const std::string& devid, const std::string& role,
+static void runRepoPush(const AdminConfig& cfg, const ProxyDeps& deps,
+                        const std::string& devid, const std::string& role,
                         const std::string& repo, const std::string& target, bool overwrite,
                         uint32_t req_id, const std::shared_ptr<PushJob>& job,
                         std::function<void(const std::string&)> wsSend,
@@ -88,7 +89,7 @@ static void runRepoPush(const AdminConfig& cfg, const std::string& devid, const 
         return;
     }
     std::string err;
-    int fd = openFsStream(ProxyDeps(cfg.proxy_secret, cfg.shell_relay_port), devid, true, err);
+    int fd = openFsStream(deps, devid, true, err);
     if (fd < 0) {
         fclose(fp);
         reply(false, err, false, 0);
@@ -387,7 +388,7 @@ bool handleAgentWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& chann
                     auto auditFn = [d, who](const std::string& r, const std::string& a, const std::string& detail) {
                         writeAuditAs(d, who.empty() ? r : who, a, detail);
                     };
-                    runRepoPush(*d.cfg, devid, role, repoName, dest, overwrite, req_id, job, wsSend, auditFn);
+                    runRepoPush(*d.cfg, proxyDepsOf(d), devid, role, repoName, dest, overwrite, req_id, job, wsSend, auditFn);
                 });
                 return true;
             }

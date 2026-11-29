@@ -14,7 +14,7 @@ using nlohmann::json;
 
 void AdminServer::distLoop() {
     while (!waitStop(1000)) {
-        try { distTick(); } catch (...) { logf_("[dist] tick exception"); }
+        try { distTick(); } catch (...) { logf_e_("[dist] tick exception"); }
     }
 }
 

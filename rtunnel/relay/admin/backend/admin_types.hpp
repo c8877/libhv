@@ -9,11 +9,14 @@
 // 未迁移的 handler 仍然是 AdminServer 的成员；它们调用的是同名成员函数，成员
 // 函数内部转调这里的自由函数，实现只有一份。
 
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
 #include <functional>
 #include <set>
 #include <string>
 #include <vector>
-#include <cstring>
 
 #include "http/server/HttpContext.h"
 #include "http/server/HttpService.h"
@@ -307,10 +310,31 @@ inline void registerConsoleWsOf(const AdminDeps& d, const WebSocketChannelPtr& w
 inline void unregisterConsoleWsOf(const AdminDeps& d, const hv::WebSocketChannel* ws) {
     if (d.console_ws) d.console_ws->remove(ws);
 }
+// 请求 id：毫秒时间 + 进程内序号，够短、可排序、同一毫秒内不重复。
+// HTTP 请求在 preprocessor 生成；WebSocket 升级不走 preprocessor，在 adminWsOpen 生成。
+inline std::string newRequestId() {
+    static std::atomic<uint64_t> seq(0);
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    long long ms = (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%llx-%04x", (unsigned long long)ms,
+             (unsigned)(seq.fetch_add(1) & 0xffff));
+    return buf;
+}
+
+// 当前线程正在处理的请求 id：入口（preprocessor）生成，响应头回带，
+// 同一次请求里建的设备流通过 ProxyDeps 带到数据面日志。
+inline std::string& requestIdRef() {
+    static thread_local std::string id;
+    return id;
+}
+
 // 反向代理/文件通道连接所需的密钥与本机 relay 端口
 inline ProxyDeps proxyDepsOf(const AdminDeps& d) {
     return ProxyDeps{d.cfg ? d.cfg->proxy_secret : std::string(),
-                     d.cfg ? d.cfg->shell_relay_port : 0};
+                     d.cfg ? d.cfg->shell_relay_port : 0,
+                     requestIdRef()};
 }
 
 // 设备反向代理（api_proxy.cpp，registerRoutes 直接挂 /device/* 上）

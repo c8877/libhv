@@ -14,7 +14,6 @@ struct RelayOptions {
     std::string tls_key;
     std::string tls_ca;                       // 非空即要求对端证书（mTLS）
     bool        allow_all = false;            // 测试开关：跳过分组鉴权
-    bool        verbose = false;
     uint32_t    drain_timeout_ms = 10000;     // SIGTERM 后等连接收尾的上限
     uint32_t    stream_idle_timeout_ms = 1800000;  // 流空闲回收（0 = 关闭）
 };

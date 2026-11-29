@@ -54,7 +54,7 @@ static void directConnectCb(hio_t* io) {
 static void directCloseCb(hio_t* io) {
     auto* s = (TerminalSession*)hio_context(io);
     if (s) {
-        logf_("[terminal] direct link closed devid=%s error=%d", s->devid.c_str(), hio_error(io));
+        logf_w_("[terminal] direct link closed devid=%s error=%d", s->devid.c_str(), hio_error(io));
         if (s->ws && s->ws->isConnected()) s->ws->close();
     }
 }
@@ -150,6 +150,11 @@ static void directOpen(TerminalSession* s) {
 // ---------------------------------------------------------------- ws 回调
 
 void adminWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req) {
+    // WS 升级不走 HTTP preprocessor，这里单独生成请求 id：
+    // 本次连接建的设备流、relay 的 OPEN 日志都用它关联。
+    requestIdRef() = newRequestId();
+    logf_("[http] rid=%s WS %s 101 ip=%s", requestIdRef().c_str(), req->path.c_str(),
+          req->client_addr.ip.c_str());
     if (req->path.compare(0, 8, "/device/") == 0) {
         handleDeviceWsOpenIn(d, channel, req);
         return;
@@ -175,7 +180,7 @@ void adminWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, const H
     std::string role;
     AdminActor actor;
     if (!wsAuthorizeIn(d, req, actor, role)) {
-        logf_("[terminal] reject: unauthorized (devid=%s)", devid.c_str());
+        logf_w_("[terminal] reject: unauthorized (devid=%s)", devid.c_str());
         channel->close();
         return;
     }
@@ -186,18 +191,18 @@ void adminWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, const H
         for (auto& kv : d.terminal->sessions)
             if (kv.second && kv.second->actor == actor.username) cur++;
         if (cur >= maxs) {
-            logf_("[terminal] reject: too many sessions for %s", actor.username.c_str());
+            logf_w_("[terminal] reject: too many sessions for %s", actor.username.c_str());
             channel->close();
             return;
         }
     }
     if (!hasPermIn(d, "device.terminal") || !ownsDevidIn(d, devid)) {
-        logf_("[terminal] reject: unauthorized (devid=%s)", devid.c_str());
+        logf_w_("[terminal] reject: unauthorized (devid=%s)", devid.c_str());
         channel->close();
         return;
     }
     if (devid.empty()) {
-        logf_("[terminal] reject: bad devid");
+        logf_w_("[terminal] reject: bad devid");
         channel->close();
         return;
     }

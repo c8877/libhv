@@ -3,6 +3,26 @@
 先确认“在哪一段”：A→B 断、B→C 断、还是设备上服务没起来。relay 日志里每次认证失败、
 每次 OPEN 拒绝都有一行原因码，比页面上的提示更具体。
 
+## 日志级别
+
+三端都支持 `--log-level debug|info|warn|error|off`，默认 `info`；`--verbose` 等价于
+`--log-level debug`。也可以先用环境变量 `RTUNNEL_LOG=warn`（命令行优先）。每行带本地
+时间戳和级别：
+
+```
+2026-11-29 18:51:51.650 [WARN ] [relay] no peer identity verification (--tls-ca off); ...
+```
+
+- 线上只看异常：`--log-level warn`（错误和告警，不含常规建连/认证信息）；
+- 只看硬错误：`--log-level error`；
+- 排查单条流：`--log-level debug`，再用输出里的 `sid=` 过滤。
+
+管理面每个请求都有 `rid=`（响应头也会回 `X-Request-Id`）：同一次页面操作的
+`[http]` 访问日志、WebSocket 建流、`[proxy]` 建流和 relay 的 `OPEN ... rid=` 是同一个 id，
+`grep rid=1a227387efd-0002` 就能把整条链路串起来。
+
+日志仍然只写 stderr：systemd 部署走 journald，容器或临时排查重定向到文件即可。
+
 ## 连不上
 
 | 现象 | 原因 / 处理 |

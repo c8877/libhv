@@ -362,7 +362,7 @@ static bool alertSendIn(const AdminDeps& d, const AlertEvent& ev) {
     } else {
         d.alert->last_error = rc != 0 ? ("http rc=" + std::to_string(rc))
                                     : ("http status " + std::to_string(resp.status_code));
-        logf_("[alert] send failed: %s (%s)", ev.event.c_str(), d.alert->last_error.c_str());
+        logf_e_("[alert] send failed: %s (%s)", ev.event.c_str(), d.alert->last_error.c_str());
     }
     return ok;
 }

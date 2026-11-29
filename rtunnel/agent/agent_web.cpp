@@ -246,9 +246,9 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
     int port = 0;
     if (!parseListen(listen, host, port, err)) return -1;
     if (host != "127.0.0.1" && host != "localhost" && host != "::1") {
-        logf_("[agent] WARNING: local web on %s:%d; file/service WebSocket access control is "
-              "same-origin only unless --file-token/--svc-token is configured",
-              host.c_str(), port);
+        logf_w_("[agent] local web on %s:%d; file/service WebSocket access control is "
+                "same-origin only unless --file-token/--svc-token is configured",
+                host.c_str(), port);
     }
 
     // 异步 handler 跑在 hv::async 线程池。默认 min=1 会常驻一个线程、

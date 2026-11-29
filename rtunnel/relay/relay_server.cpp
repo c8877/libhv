@@ -166,7 +166,7 @@ void RelayServer::sweepPending() {
         if (p->a && p->a->io && !hio_is_closed(p->a->io)) {
             sendErr(p->a->io, rtnp::OPEN_FAIL, p->a_sid, rtnp::TIMEOUT, "agent spawn timeout");
         }
-        logf_("[relay] OPEN_SHELL %s: spawn timeout", p->devid);
+        logf_e_("[relay] OPEN_SHELL %s: spawn timeout", p->devid);
         delete p;
     }
 }
@@ -186,7 +186,7 @@ void RelayServer::sweepIdleAgents() {
         devids.push_back(c->devid);
     }
     for (size_t i = 0; i < dead.size(); ++i) {
-        logf_("[relay] agent idle timeout (60s), close: %s", devids[i].c_str());
+        logf_w_("[relay] agent idle timeout (60s), close: %s", devids[i].c_str());
         hio_close(dead[i]);
     }
 }
@@ -205,11 +205,9 @@ void RelayServer::sweepStreams() {
     }
     for (auto* s : dead) {
         uint64_t idle_s = (now - s->last_active_ms) / 1000;
-        if (verbose) {
-            logf_("[relay] stream idle %llus, reset: a=%s a_sid=%u c=%s c_sid=%u",
-                  (unsigned long long)idle_s, s->a ? s->a->user : "", s->a_sid,
-                  s->c ? s->c->devid : "", s->c_sid);
-        }
+        logf_d_("[relay] stream idle %llus, reset: a=%s a_sid=%u c=%s c_sid=%u",
+                (unsigned long long)idle_s, s->a ? s->a->user : "", s->a_sid,
+                s->c ? s->c->devid : "", s->c_sid);
         if (s->a && s->a->io && !hio_is_closed(s->a->io)) {
             sendErr(s->a->io, rtnp::RESET, s->a_sid, rtnp::TIMEOUT, "stream idle timeout");
         }
@@ -238,7 +236,7 @@ void RelayServer::setGroupAcl(std::vector<GroupAclRule> rules, std::set<std::str
     acl_grouped_users = std::move(users);
     acl_scoped_tokens = std::move(scoped_tokens);
     acl_device_tenant = std::move(device_tenants);
-    if (verbose) logf_("[relay] group acl: %zu rules, %zu grouped users, %zu scoped tokens",
+    logf_d_("[relay] group acl: %zu rules, %zu grouped users, %zu scoped tokens",
                        acl_groups.size(), acl_grouped_users.size(), acl_scoped_tokens.size());
 }
 
@@ -378,7 +376,7 @@ void RelayServer::setAuthPolicies(const std::string& json) {
         connCloseAllStreams(c, rtnp::TOKEN_DISABLED);
         hio_close(c->io);
     }
-    if (verbose) logf_("[relay] auth policies: %zu tokens, %zu accounts",
+    logf_d_("[relay] auth policies: %zu tokens, %zu accounts",
                        token_cache.size(), account_active.size());
 }
 
@@ -919,7 +917,7 @@ int RelayServer::checkPeerSan(RelayConn* c, const char* claimed, const char* wha
     char san[256] = {0};
     if (peer_cert_san(hio_get_ssl(c->io), san, sizeof(san)) != 0 ||
         strcmp(san, claimed) != 0) {
-        logf_("[relay] %s cert SAN mismatch: %s=%s san=%s", what, id_name, claimed, san);
+        logf_e_("[relay] %s cert SAN mismatch: %s=%s san=%s", what, id_name, claimed, san);
         sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::UNAUTHORIZED, "cert identity mismatch");
         hio_close(c->io);
         return 0;
@@ -1807,7 +1805,7 @@ void RelayServer::loadRevoked() {
 void RelayServer::onHsTimeout(RelayConn* c) {
     c->hs_timer = NULL;
     if (!c->authed) {
-        logf_("[relay] handshake/auth timeout fd=%d", hio_fd(c->io));
+        logf_w_("[relay] handshake/auth timeout fd=%d", hio_fd(c->io));
         hio_close(c->io);
     }
 }
@@ -1815,7 +1813,7 @@ void RelayServer::onHsTimeout(RelayConn* c) {
 // ---------------------------------------------------------------- 读循环
 
 void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
-    if (verbose) logf_("[relay] frame role=%d type=0x%02x sid=%u len=%u", c->role, f->type, f->sid, f->len);
+    logf_d_("[relay] frame role=%d type=0x%02x sid=%u len=%u", c->role, f->type, f->sid, f->len);
 
     switch (f->type) {
     case rtnp::HELLO: {
@@ -1838,8 +1836,8 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
         if (role == rtnp::ROLE_AGENT) ++stats.conns_agent_total;
         else ++stats.conns_client_total;
         if (ver > rtnp::PROTO_VERSION) {
-            logf_("[relay] HELLO proto=%d newer than relay %d, unknown frames will be rejected",
-                  ver, rtnp::PROTO_VERSION);
+            logf_w_("[relay] HELLO proto=%d newer than relay %d, unknown frames will be rejected",
+                    ver, rtnp::PROTO_VERSION);
         }
         rtnp::Writer w;
         w.u16(rtnp::MAX_PAYLOAD);
@@ -1850,7 +1848,7 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
         w.u8((uint8_t)rtnp::PROTO_VERSION);
         w.u8((uint8_t)rtnp::PROTO_MIN_VERSION);
         rtnp::send(c->io, rtnp::HELLO_ACK, 0, w.data, (uint16_t)w.len);
-        if (verbose) logf_("[relay] HELLO role=%d fd=%d", role, hio_fd(c->io));
+        logf_d_("[relay] HELLO role=%d fd=%d", role, hio_fd(c->io));
         return;
     }
     case rtnp::FILE_ACK:
@@ -2038,7 +2036,7 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
         a.json = std::string(buf);
         a.ts = hloop_now_ms(loop);
         relay_list_acks[c->devid] = a;
-        if (verbose) logf_("[relay] relay list ack from %s: %s", c->devid, a.json.c_str());
+        logf_d_("[relay] relay list ack from %s: %s", c->devid, a.json.c_str());
         return;
     }
     case rtnp::CONFIG_ACK: {
@@ -2218,8 +2216,8 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             if (!ondemand) {
                 // 普通设备必须用一键安装签发的 dtk + 现场指纹签到
                 if (auth_type != rtnp::AUTH_DTK || dtk.empty() || fp_json.empty()) {
-                    logf_("[relay] device auth rejected: %s (device token required)",
-                          c->devid);
+                    logf_e_("[relay] device auth rejected: %s (device token required)",
+                            c->devid);
                     sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::UNAUTHORIZED, "device token required");
                     hio_close(c->io);
                     return;
@@ -2237,7 +2235,7 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             // 设备签到：dtk + 指纹由管理台的账号库校验；没有注入校验器说明
             // 这套 relay 没接账号库，任何设备都不放行（不再有“只信 devid”的退路）。
             if (!agent_auth_hook_) {
-                logf_("[relay] device auth rejected: %s (admin db not attached)", c->devid);
+                logf_e_("[relay] device auth rejected: %s (admin db not attached)", c->devid);
                 sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::UNAUTHORIZED, "device auth unavailable");
                 hio_close(c->io);
                 return;
@@ -2245,7 +2243,7 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             if (!ondemand) {
                 std::string aerr;
                 if (!agent_auth_hook_(c->devid, dtk, fp_json, c->remote_addr, aerr)) {
-                    logf_("[relay] device auth rejected: %s (%s)", c->devid, aerr.c_str());
+                    logf_e_("[relay] device auth rejected: %s (%s)", c->devid, aerr.c_str());
                     sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::UNAUTHORIZED,
                             aerr.empty() ? "device auth failed" : aerr.c_str());
                     hio_close(c->io);
@@ -2275,8 +2273,8 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
                         if (ot == tid) ++n;
                     }
                     if (n >= lt->second.max_devices) {
-                        logf_("[relay] tenant %lld device limit reached, reject %s", (long long)tid,
-                              c->devid);
+                        logf_w_("[relay] tenant %lld device limit reached, reject %s", (long long)tid,
+                                c->devid);
                         sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::LIMIT_EXCEEDED,
                                 "tenant device limit reached");
                         hio_close(c->io);
@@ -2314,6 +2312,10 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             char tok[256] = {0};
             if (!r.err && (auth_type == rtnp::AUTH_RTK || auth_type == rtnp::AUTH_INTERNAL_PROXY))
                 r.str(tok, sizeof(tok));
+            // 内部代理在密钥后附加管理面请求 id（老版本没有这一段，读到空串即可）
+            std::string req_id;
+            if (!r.err && auth_type == rtnp::AUTH_INTERNAL_PROXY && r.remaining() > 0)
+                req_id = r.strBytes();
 
             if (!r.err && auth_type == rtnp::AUTH_INTERNAL_PROXY) {
                 // AdminServer 与本对象同进程：启动时生成的随机密钥不落盘、不配置，
@@ -2326,6 +2328,8 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
                 c->admin_proxy = 1;
                 c->internal = 1;
                 c->authed = 1;
+                c->rid = req_id;
+                if (!c->rid.empty()) logf_d_("[relay] proxy auth rid=%s fd=%d", c->rid.c_str(), hio_fd(c->io));
                 c->token_id = 0;
                 snprintf(c->user, sizeof(c->user), "console");
                 snprintf(c->token_prefix, sizeof(c->token_prefix), "proxy");
@@ -2350,7 +2354,7 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             std::string hash = rtutil::sha256Hex(std::string(tok));
             auto it = token_cache.find(hash);
             if (it == token_cache.end()) {
-                logf_("[relay] token auth rejected: unknown token prefix=%.12s", tok);
+                logf_e_("[relay] token auth rejected: unknown token prefix=%.12s", tok);
                 sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::TOKEN_DISABLED, "invalid token");
                 hio_close(c->io);
                 return;
@@ -2590,7 +2594,9 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
                 w.u16(port);
                 rtnp::send(agent->io, rtnp::OPEN, s->c_sid, w.data, (uint16_t)w.len, f->flags);
             }
-            if (verbose) logf_("[relay] OPEN %s:%u a_sid=%u c_sid=%u flags=0x%04x", devid, port, s->a_sid, s->c_sid, f->flags);
+            std::string rid_note = c->rid.empty() ? std::string() : (" rid=" + c->rid);
+            logf_d_("[relay] OPEN %s:%u a_sid=%u c_sid=%u flags=0x%04x%s", devid, port, s->a_sid,
+                    s->c_sid, f->flags, rid_note.c_str());
             return;
         }
         case rtnp::DATA:
@@ -2769,7 +2775,7 @@ void RelayServer::onAccept(hio_t* io) {
     // 未认证连接 10s 未走完 HELLO+AUTH 即回收
     c->hs_timer = htimer_add(loop, hsTimeoutCb, 10000, 1);
     hevent_set_userdata(c->hs_timer, c);
-    if (verbose) logf_("[relay] accept fd=%d", hio_fd(io));
+    logf_d_("[relay] accept fd=%d", hio_fd(io));
 }
 
 // ---------------------------------------------------------------- 运维面
@@ -2829,7 +2835,6 @@ int RelayServer::start(const RelayOptions& opts) {
     const std::string& host = opts.host;
     const int port = opts.port;
     allow_all = opts.allow_all ? 1 : 0;
-    verbose = opts.verbose ? 1 : 0;
     require_mtls = opts.tls_ca.empty() ? 0 : 1;
     drain_timeout_ms = opts.drain_timeout_ms;
     stream_idle_timeout_ms = opts.stream_idle_timeout_ms;
@@ -2903,8 +2908,8 @@ int RelayServer::start(const RelayOptions& opts) {
           (!opts.tls_cert.empty() && !opts.tls_key.empty()) ? "tls" : "tcp",
           allow_all ? "allow-all" : "permission-groups");
     if (!require_mtls) {
-        logf_("[relay] WARNING: no peer identity verification (--tls-ca off); "
-              "peers can claim any devid/user");
+        logf_w_("[relay] no peer identity verification (--tls-ca off); "
+                "peers can claim any devid/user");
     }
     return 0;
 }

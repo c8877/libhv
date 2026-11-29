@@ -65,8 +65,8 @@ void TunnelLink::handleFrame(rtnp::Frame* f) {
                 int rv = hr.u8();   // relay 自身版本
                 int rm = hr.u8();   // relay 要求的最低版本
                 if (rm > rtnp::PROTO_VERSION) {
-                    logf_("[%s] relay(v%d) requires protocol >= %d, local %d", logTag(), rv, rm,
-                          rtnp::PROTO_VERSION);
+                    logf_e_("[%s] relay(v%d) requires protocol >= %d, local %d", logTag(), rv, rm,
+                            rtnp::PROTO_VERSION);
                 }
             }
         }
@@ -114,7 +114,7 @@ void TunnelLink::handleFrame(rtnp::Frame* f) {
         rtnp::Reader r(f->payload, f->len);
         uint16_t code = r.u16();
         std::string msg = r.strBytes();
-        logf_("[%s] auth failed: code=%u %s", logTag(), code, msg.c_str());
+        logf_e_("[%s] auth failed: code=%u %s", logTag(), code, msg.c_str());
         // 凭证问题不会自愈：该地址标记失败，继续试其它 relay；
         // 全部地址都拒绝才彻底停止重连（运维改完配置后重启进程即可）。
         if (ep_index_ < ep_auth_bad_.size()) ep_auth_bad_[ep_index_] = 1;
@@ -127,7 +127,7 @@ void TunnelLink::handleFrame(rtnp::Frame* f) {
         return;
     }
     case rtnp::ERROR:
-        logf_("[%s] rejected by relay", logTag());
+        logf_e_("[%s] rejected by relay", logTag());
         hio_close(io);
         return;
     case rtnp::PING:
@@ -154,7 +154,7 @@ void TunnelLink::onTunnelRead(void* buf, int readbytes) {
         int rc = in_.next(f);
         if (rc == 0) return;
         if (rc < 0) { hio_close(io); return; }
-        if (verbose) logf_("[%s] frame type=0x%02x sid=%u len=%u", logTag(), f.type, f.sid, f.len);
+        logf_d_("[%s] frame type=0x%02x sid=%u len=%u", logTag(), f.type, f.sid, f.len);
         handleFrame(&f);
         if (io == NULL || hio_is_closed(io)) return;
     }
@@ -172,7 +172,7 @@ void TunnelLink::onTunnelClose() {
     if (auth_fatal_) {
         // 准入被拒通常是 relay 侧状态（设备停用/未登记/令牌轮换），
         // 不让设备就此躺平：清掉标记，用最长退避继续重试，修好后自动回来。
-        logf_("[%s] credential rejected, retry with max backoff", logTag());
+        logf_e_("[%s] credential rejected, retry with max backoff", logTag());
         auth_fatal_ = 0;
         for (auto& bad : ep_auth_bad_) bad = 0;
         backoff_ms = 30000;
@@ -200,7 +200,7 @@ void TunnelLink::onTunnelClose() {
 void TunnelLink::onHsTimeout() {
     hs_timer_ = NULL;
     if (state == 2) return;
-    logf_("[%s] handshake/auth timeout", logTag());
+    logf_e_("[%s] handshake/auth timeout", logTag());
     if (io) hio_close(io);
 }
 
@@ -212,13 +212,13 @@ void TunnelLink::armHsTimer(uint32_t ms) {
 
 void TunnelLink::onConnect(hio_t* io) {
     if (hio_error(io) != 0) {
-        logf_("[%s] connect to relay failed: %d", logTag(), hio_error(io));
+        logf_w_("[%s] connect to relay failed: %d", logTag(), hio_error(io));
         hio_close(io);
         return;
     }
     this->io = io;
     state = 1;
-    if (verbose) logf_("[%s] connected to relay", logTag());
+    logf_d_("[%s] connected to relay", logTag());
     hio_read(io);
     char agent_ver[64];
     snprintf(agent_ver, sizeof(agent_ver), "rtunnel-%s/1", logTag());
@@ -235,7 +235,7 @@ void TunnelLink::onPing() {
     if (state == 2 && io) {
         if (ping_unacked_ >= 3) {
             // 连续 3 个 PING 无 PONG：连接半开，断开走重连（设计 §5.3）
-            logf_("[%s] heartbeat lost, reconnecting", logTag());
+            logf_w_("[%s] heartbeat lost, reconnecting", logTag());
             hio_close(io);
             return;
         }
@@ -262,7 +262,7 @@ void TunnelLink::onReconnect() {
         opt.verify_peer = 1;
         opt.endpoint = HSSL_CLIENT;
         if (hio_new_ssl_ctx(nio, &opt) != 0) {
-            logf_("[%s] ssl ctx init failed", logTag());
+            logf_e_("[%s] ssl ctx init failed", logTag());
             hio_close(nio);
             return;
         }

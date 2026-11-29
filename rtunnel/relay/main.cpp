@@ -85,8 +85,8 @@ int main(int argc, char** argv) {
     if (admin_handle != nullptr) {
         logf_("[relay] client auth: rtk- token only (签发自管理台接入账号)");
     } else {
-        logf_("[relay] WARNING: admin disabled; clients cannot authenticate "
-              "(rtk- token required)");
+        logf_w_("[relay] admin disabled; clients cannot authenticate "
+                "(rtk- token required)");
     }
 
     server.runLoop();

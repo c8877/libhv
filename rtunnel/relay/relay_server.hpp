@@ -142,6 +142,7 @@ struct RelayConn {
     int          authed = 0;
     int          internal = 0;   // 管理台内部链路（终端/代理），不在客户端列表展示
     int          admin_proxy = 0; // 通过进程内代理密钥认证，跳过分组鉴权
+    std::string  rid;             // 管理面请求 id（admin_proxy 连接才有），日志关联用
     char         devid[128] = {0};
     char         user[128] = {0};
     rtnp::Decoder in;
@@ -396,7 +397,6 @@ private:
     uint32_t tty_list_seq = 0;
     int         allow_all = 0;   // --allow-all 测试开关：跳过分组鉴权
     int         require_mtls = 0;
-    int         verbose = 0;
     std::vector<GroupAclRule> acl_groups;       // 管理台分组授权（relay 线程只读）
     std::set<std::string>     acl_grouped_users;
     std::set<long long>       acl_scoped_tokens; // 配了 rtk 权限组的令牌：只认令牌级规则

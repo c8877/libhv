@@ -271,7 +271,7 @@ void AgentApp::onLocalWrite(LocalStream* s) {
 }
 
 void AgentApp::onLocalClose(LocalStream* s) {
-    if (verbose) logf_("[agent] local close sid=%u", s->sid);
+    logf_d_("[agent] local close sid=%u", s->sid);
     killShellChild(s);
     if (!s->connected) {
         // 本地 connect 失败
@@ -296,7 +296,7 @@ void AgentApp::onLocalClose(LocalStream* s) {
 }
 
 void AgentApp::onLocalRead(LocalStream* s, void* buf, int readbytes) {
-    if (verbose) logf_("[agent] local read sid=%u len=%d", s->sid, readbytes);
+    logf_d_("[agent] local read sid=%u len=%d", s->sid, readbytes);
     if (readbytes <= 0) {
         // pty 的 io_type 不是 socket，libhv 不会自动 close；read==0 视为 EOF
         if (s->local && !hio_is_closed(s->local)) hio_close(s->local);
@@ -326,11 +326,11 @@ void AgentApp::onLocalConnect(LocalStream* s) {
     rtnp::send(io, rtnp::OPEN_OK, s->sid, w.data, (uint16_t)w.len);
     hio_setcb_read(s->local, localReadCb);
     hio_read(s->local);
-    if (verbose) logf_("[agent] stream %u -> local fd=%d ok", s->sid, hio_fd(s->local));
+    logf_d_("[agent] stream %u -> local fd=%d ok", s->sid, hio_fd(s->local));
 }
 
 void AgentApp::handleOpen(const rtnp::Frame* f) {
-    if (verbose) logf_("[agent] OPEN sid=%u flags=0x%04x", f->sid, f->flags);
+    logf_d_("[agent] OPEN sid=%u flags=0x%04x", f->sid, f->flags);
     // OPEN_FS：设备文件管理协议，payload = u8 want_rw + u8 trusted
     if (f->flags & rtnp::OPEN_FS) {
         if (!fs_.ready()) {
@@ -360,7 +360,7 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
         w.str("fs");
         w.u16(0);
         rtnp::send(io, rtnp::OPEN_OK, f->sid, w.data, (uint16_t)w.len);
-        if (verbose) logf_("[agent] fs stream %u rw=%d trusted=%d", f->sid, (int)want_rw, (int)trusted);
+        logf_d_("[agent] fs stream %u rw=%d trusted=%d", f->sid, (int)want_rw, (int)trusted);
         return;
     }
     // OPEN_SVC：设备服务管理协议，payload = u8 trusted
@@ -389,7 +389,7 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
         w.str("svc");
         w.u16(0);
         rtnp::send(io, rtnp::OPEN_OK, f->sid, w.data, (uint16_t)w.len);
-        if (verbose) logf_("[agent] svc stream %u trusted=%d", f->sid, (int)trusted);
+        logf_d_("[agent] svc stream %u trusted=%d", f->sid, (int)trusted);
         return;
     }
     // OPEN_SHELL：设备侧直接起 shell（forkpty），独立于端口白名单，须 --allow-shell 显式开启
@@ -405,7 +405,7 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
             sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "bad tty");
             return;
         }
-        if (verbose) logf_("[agent] tty req path=%s allow=%s baud=%u", path, allow_tty, baud);
+        logf_d_("[agent] tty req path=%s allow=%s baud=%u", path, allow_tty, baud);
         bool allowed = false;
         std::string list = allow_tty;
         size_t pos = 0;
@@ -419,7 +419,7 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
             if (comma == std::string::npos) break;
             pos = comma + 1;
         }
-        if (verbose) logf_("[agent] tty check %s static=%d cfgs=%zu", path, (int)allowed, tty_cfgs_.size());
+        logf_d_("[agent] tty check %s static=%d cfgs=%zu", path, (int)allowed, tty_cfgs_.size());
         auto ci = tty_cfgs_.find(path);
         if (!allowed) {
             if (ci != tty_cfgs_.end() && ci->second.enabled) allowed = true;
@@ -554,7 +554,7 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
         w.u16(0);
         rtnp::send(io == NULL ? NULL : this->io, rtnp::OPEN_OK, f->sid, w.data, (uint16_t)w.len);
         hio_read(io);
-        if (verbose) logf_("[agent] tty %s opened fd=%d", path, fd);
+        logf_d_("[agent] tty %s opened fd=%d", path, fd);
         return;
     }
     if (f->flags & rtnp::OPEN_SHELL) {
@@ -656,7 +656,7 @@ int AgentApp::openShellStream(LocalStream* s) {
     w.str("127.0.0.1");
     w.u16(0);
     rtnp::send(io, rtnp::OPEN_OK, s->sid, w.data, (uint16_t)w.len);
-    if (verbose) logf_("[agent] shell stream %u spawned pid=%d", s->sid, (int)pid);
+    logf_d_("[agent] shell stream %u spawned pid=%d", s->sid, (int)pid);
     return 0;
 }
 
@@ -1673,7 +1673,7 @@ void AgentApp::restartAgentNow() {
     if (otaUnderSystemd()) {
         logf_("[agent] ota restart via systemd");
         int rc = system("systemctl --no-block restart rtunnel-agent.service");
-        if (rc != 0) logf_("[agent] systemctl restart rc=%d", rc);
+        if (rc != 0) logf_w_("[agent] systemctl restart rc=%d", rc);
         _exit(0);
     }
     std::vector<char*> av;
@@ -1720,7 +1720,7 @@ void AgentApp::handleOtaApply(const rtnp::Frame* f) {
         j["ok"] = ok;
         if (phase && phase[0]) j["phase"] = phase;
         if (!err.empty()) j["error"] = err.size() > 600 ? err.substr(0, 600) + "..." : err;
-        if (!ok) logf_("[agent] ota: %s", err.c_str());
+        if (!ok) logf_e_("[agent] ota: %s", err.c_str());
         std::string s = j.dump();
         rtnp::Writer w;
         w.str(s.c_str());
@@ -4146,7 +4146,7 @@ void AgentApp::onFrame(rtnp::Frame* f) {
         auto arr = nlohmann::json::parse(cbuf, nullptr, false);
         if (arr.is_discarded() || !arr.is_array()) return;
         tty_cfgs_.clear();
-        if (verbose) logf_("[agent] TTY_CFG_SET n=%zu", arr.size());
+        logf_d_("[agent] TTY_CFG_SET n=%zu", arr.size());
         for (auto& j : arr) {
             if (!j.is_object()) continue;
             std::string path = j.value("path", "");
@@ -4159,7 +4159,7 @@ void AgentApp::onFrame(rtnp::Frame* f) {
             c.parity = par.empty() ? 'N' : par[0];
             c.stop_bits = j.value("stop_bits", 1);
             tty_cfgs_[path] = c;
-            if (verbose) logf_("[agent] tty cfg %s enabled=%d", path.c_str(), c.enabled);
+            logf_d_("[agent] tty cfg %s enabled=%d", path.c_str(), c.enabled);
         }
         return;
     }
@@ -4559,8 +4559,17 @@ int AgentApp::run(int argc, char** argv) {
         else if (strcmp(argv[i], "--tls-sni") == 0 && i + 1 < argc) {
             snprintf(tls_sni, sizeof(tls_sni), "%s", argv[++i]);
         }
+        else if (strcmp(argv[i], "--log-level") == 0) {
+            const char* v = i + 1 < argc ? argv[++i] : nullptr;
+            int level = v ? logParseLevel(v) : -1;
+            if (level < 0) {
+                fprintf(stderr, "--log-level 需要 debug|info|warn|error|off\n");
+                return 1;
+            }
+            logSetLevel(level);
+        }
         else if (strcmp(argv[i], "--verbose") == 0) {
-            verbose = 1;
+            logSetLevel(RTLOG_DEBUG);
         }
         else {
             fprintf(stderr,
@@ -4568,7 +4577,7 @@ int AgentApp::run(int argc, char** argv) {
                     "          [--config-file FILE] [--allow-shell [--max-idle SEC]] [--allow-ota]\n"
                     "          [--dtk TOKEN | --dtk-file FILE] 设备连接令牌（一键安装写入，配合设备指纹）\n"
                     "          [--print-fingerprint] 打印本机设备指纹与分量后退出\n"
-                    "          [--allow-tty /dev/ttyS0,/dev/ttyS1] [--verbose]\n"
+                    "          [--allow-tty /dev/ttyS0,/dev/ttyS1] [--log-level LEVEL] [--verbose]\n"
 #ifdef RTUNNEL_AGENT_WEB
                     "          [--local-web [ADDR:]PORT]\n"
 #endif

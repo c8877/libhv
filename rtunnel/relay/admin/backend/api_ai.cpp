@@ -1483,18 +1483,18 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
           std::string e;
           if (sid > 0) {
               if (d.db->aiSessionAddTurn(sid, subject, user_text, reply, extra.dump(), e)) return;
-              logf_("[ai] save turn failed: %s (session %lld)", e.c_str(), sid);
+              logf_e_("[ai] save turn failed: %s (session %lld)", e.c_str(), sid);
               if (e != "会话不存在") return;
               // 不是自己的会话（或已被删）：别把消息塞给别人，另起一个
               sid = 0;
           }
           if (!d.db->aiSessionCreate(subject, std::string(), sid, e) || sid <= 0) {
-              logf_("[ai] create session failed: %s", e.c_str());
+              logf_e_("[ai] create session failed: %s", e.c_str());
               sid = 0;
               return;
           }
           if (!d.db->aiSessionAddTurn(sid, subject, user_text, reply, extra.dump(), e))
-              logf_("[ai] save turn failed: %s", e.c_str());
+              logf_e_("[ai] save turn failed: %s", e.c_str());
       };
       try {
         json tools = toolDefsFor(actor);
@@ -1542,7 +1542,7 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
                     aiWriteBrief(bp, libver, model, brief);
                 }
             } else {
-                logf_("[ai] warmup failed: %s", berr.c_str());
+                logf_w_("[ai] warmup failed: %s", berr.c_str());
                 std::lock_guard<std::mutex> lk(warm_mu);
                 warm_fail[warm_key] = time(nullptr);
             }

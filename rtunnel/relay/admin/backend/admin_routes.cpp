@@ -3,6 +3,7 @@
 #include "admin_web_assets.hpp"
 
 #include "cpputil/json.hpp"
+#include "common/logging.hpp"
 
 #include <chrono>
 
@@ -11,12 +12,22 @@ static uint64_t routeNowUs() {
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+// 静态资源不刷访问日志；接口、设备代理、指标端点才记。
+static bool accessLogged(const std::string& path) {
+    return path.compare(0, 5, "/api/") == 0 ||
+           path.compare(0, 8, "/device/") == 0 ||
+           path == "/metrics";
+}
+
 void AdminServer::registerRoutes() {
     // 请求计数与耗时：只在 pre/postprocessor 里碰原子变量，
     // 业务 handler 不感知；异步接口（返回 NEXT）统计的是 handler 派发耗时。
     static thread_local uint64_t tl_req_start_us = 0;
     static thread_local bool     tl_req_timed = false;
-    service_.preprocessor = [this](const HttpContextPtr&) {
+    service_.preprocessor = [this](const HttpContextPtr& ctx) {
+        requestIdRef() = newRequestId();
+        // 在 handler 之前回填：部分接口直接用 writer 写响应，postprocessor 阶段再加就晚了
+        if (ctx && ctx->response) ctx->response->headers["X-Request-Id"] = requestIdRef();
         tl_req_start_us = routeNowUs();
         tl_req_timed = true;
         core_->http_stats.begin();
@@ -28,6 +39,8 @@ void AdminServer::registerRoutes() {
             us = (long long)(routeNowUs() - tl_req_start_us);
             tl_req_timed = false;
         }
+        if (requestIdRef().empty()) requestIdRef() = newRequestId();
+        const std::string& rid = requestIdRef();
         // /device 的响应由数据面线程写，状态码也在那边设置；这里不读，
         // 避免和代理线程并发改 response。其余路由照常按状态码分桶。
         bool device_proxy = ctx->request && ctx->request->path.compare(0, 8, "/device/") == 0;
@@ -35,6 +48,13 @@ void AdminServer::registerRoutes() {
             core_->http_stats.endDeviceProxy(us);
         } else {
             core_->http_stats.end(us, ctx->response ? (int)ctx->response->status_code : 0);
+        }
+        if (ctx->request && accessLogged(ctx->request->path)) {
+            std::string status = "-";
+            if (!device_proxy && ctx->response) status = std::to_string((int)ctx->response->status_code);
+            logf_("[http] rid=%s %s %s %s %.1fms ip=%s", rid.c_str(),
+                  http_method_str(ctx->request->method), ctx->request->path.c_str(),
+                  status.c_str(), (double)us / 1000.0, ctx->ip().c_str());
         }
         return (int)HTTP_STATUS_NEXT;
     };
