@@ -49,7 +49,8 @@ public:
     // 已迁移成自由函数的 handler（api_certs.cpp 等）通过它取依赖
     AdminDeps deps() {
         AdminDeps d(core_, &service_, relay_);
-        d.spawn = [tg = &core_->tasks](std::function<void()> fn) { return tg->spawn(std::move(fn)); };
+        TaskGroup* tg = &core_->tasks;
+        d.spawn = [tg](std::function<void()> fn) { return tg->spawn(std::move(fn)); };
         return d;
     }
     // 建设备流（终端/文件/服务/跳板）只需要这两项，代理层因此不依赖 AdminConfig

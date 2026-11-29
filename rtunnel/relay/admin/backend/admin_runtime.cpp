@@ -19,8 +19,11 @@ bool TaskGroup::spawn(std::function<void()> fn) {
                               [](std::thread& t) { return !t.joinable(); }),
                ths_.end());
     running_.fetch_add(1);
-    ths_.emplace_back([this, fn = std::move(fn)]() {
-        fn();
+    // 项目编译标准是 C++11，不能用初始化捕获（[fn = std::move(fn)]）；
+    // 这里先接住再按值捕获，多一次 std::function 拷贝，代价可忽略。
+    std::function<void()> task(std::move(fn));
+    ths_.emplace_back([this, task]() {
+        task();
         running_.fetch_sub(1);
     });
     return true;

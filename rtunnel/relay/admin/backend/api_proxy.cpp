@@ -330,8 +330,9 @@ int handleDeviceProxy(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     // 代理线程只需要两项配置，别把整个 AdminConfig 复制进去
     ProxyDeps deps = proxyDepsOf(d);
-    std::thread([job, ctx, req = std::move(req), prefix = std::move(prefix), devid = std::move(devid),
-                 port_s = std::move(port_s), port, deps, head_request]() mutable {
+    // 项目标准是 C++11，不能用初始化捕获（[req = std::move(req)]）：
+    // 按值捕获后线程体里再 move 进 runDeviceProxy，只多一次字符串拷贝。
+    std::thread([job, ctx, req, prefix, devid, port_s, port, deps, head_request]() mutable {
         runDeviceProxy(std::move(job), ctx, std::move(req), prefix, devid, port_s, port, deps, head_request);
     }).detach();
     // 返回 HTTP_STATUS_NEXT：响应由数据面线程写，管理面 worker 立即释放
