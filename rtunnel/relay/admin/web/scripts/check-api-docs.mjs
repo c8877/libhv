@@ -33,10 +33,11 @@ const add = (method, path) => {
   if (!ignore(method, path)) routes.set(key(method, path), { method, path })
 }
 
-// 注册写法有新有旧，四种都要认（迁移过程中并存）：
+// 注册写法有新有旧，五种都要认（迁移过程中并存）：
 //   service_.Handle("METHOD", "/path", ...)                成员函数里直接用 HttpService
 //   access/on(need, "METHOD", "/path", handler)             带资源键的辅助
 //   onXxxRoute(d, need, "METHOD", "/path", handler)         迁移成自由函数后的辅助
+//   onPublicRoute(d, "METHOD", "/path", handler)            无需登录的公开端点（一键安装）
 //   d.service->Handle("METHOD", "/path", handler)           需要自定义分发时
 for (const m of src.matchAll(/service_\.Handle\(\s*"([A-Z]+)"\s*,\s*"([^"]+)"/g)) {
   add(m[1], m[2])
@@ -47,6 +48,9 @@ for (const m of src.matchAll(
   add(m[1], m[2])
 }
 for (const m of src.matchAll(/\bservice(?:->|\.)Handle\(\s*"([A-Z]+)"\s*,\s*"([^"]+)"/g)) {
+  add(m[1], m[2])
+}
+for (const m of src.matchAll(/\bonPublicRoute\(\s*[A-Za-z_]+\s*,\s*"([A-Z]+)"\s*,\s*"([^"]+)"/g)) {
   add(m[1], m[2])
 }
 // 兜底：多行书写的注册
