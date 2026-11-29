@@ -7,6 +7,40 @@
 
 using nlohmann::json;
 
+// 踢一条转发会话：先按设备授权判断归属，再让数据面双侧 RESET。
+// 路由在 api_streams.cpp 登记（DELETE /api/v1/streams/:a_sid，连接页的「踢掉」）。
+void handleKickStream(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
+    uint32_t a_sid = (uint32_t)atoi(ctx->param("a_sid").c_str());
+    bool all = !devScopeRestricted();
+    std::vector<std::string> mine = myDevidsOf(d);
+    int found = 0;   // 0 不存在 / 1 已踢 / 2 不在授权范围
+    callRelayVia(d, [d, a_sid, &found, all, mine]() {
+        std::string owner;
+        if (!d.relay->streamOwnerDevid(a_sid, owner)) return std::string();
+        if (!all && std::find(mine.begin(), mine.end(), owner) == mine.end()) {
+            found = 2;
+            return std::string();
+        }
+        found = d.relay->kickStream(a_sid) ? 1 : 0;
+        return std::string();
+    });
+    if (found == 2) {
+        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
+        ctx->send("{\"error\":\"forbidden\"}");
+        return;
+    }
+    if (!found) {
+        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
+        ctx->send("{\"error\":\"stream not found\"}");
+        return;
+    }
+    writeAudit(d, role, "streams.kick", "a_sid=" + std::to_string(a_sid));
+    json j;
+    j["a_sid"] = a_sid;
+    j["kicked"] = true;
+    ctx->send(j.dump());
+}
+
 // 路由在 api_agents.cpp 登记（/api/v1/agents/:devid/kick）
 void handleKickAgent(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     std::string devid = ctx->param("devid");

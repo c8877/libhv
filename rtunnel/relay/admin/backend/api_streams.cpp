@@ -207,4 +207,6 @@ void AdminServer::registerStreamRoutes() {
     onRoute(d, "device.view", "GET", "/api/v1/clients", ::handleClients);
     onRoute(d, "device.view", "GET", "/api/v1/streams", ::handleStreams);
     onRoute(d, "device.view", "GET", "/metrics", ::handleMetrics);
+    // 连接页「踢掉」：按会话所属设备判权，双侧 RESET（连接页是唯一入口）
+    onRoleRoute(d, "device.kick", "DELETE", "/api/v1/streams/:a_sid", ::handleKickStream);
 }

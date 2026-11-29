@@ -23,23 +23,36 @@ BIN = os.environ.get("RTUNNEL_BIN", os.path.join(ROOT, "build", "bin"))
 AGENT = os.path.join(BIN, "rtunnel-agent")
 
 _fp = ""
+_comp = ""
 
 
-def fingerprint():
-    """本机指纹摘要（跑一次 agent 的 --print-fingerprint）。"""
-    global _fp
-    if _fp:
-        return _fp
+def _probe():
+    """跑一次 agent 的 --print-fingerprint，缓存摘要与分量 JSON。"""
+    global _fp, _comp
+    if _fp or _comp:
+        return
     try:
         out = subprocess.run([AGENT, "--print-fingerprint"], capture_output=True, text=True,
                              timeout=20).stdout
     except Exception:
-        return ""
+        return
     for line in out.splitlines():
         if line.startswith("fingerprint "):
             _fp = line.split(None, 1)[1].strip()
-            break
+        elif line.startswith("components "):
+            _comp = line.split(None, 1)[1].strip()
+
+
+def fingerprint():
+    """本机指纹摘要（跑一次 agent 的 --print-fingerprint）。"""
+    _probe()
     return _fp
+
+
+def components():
+    """指纹分量 JSON：AUTH 帧里要带这个（relay 按分量重算哈希比对）。"""
+    _probe()
+    return _comp
 
 
 def _wait_schema(db_path):
