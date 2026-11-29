@@ -1,6 +1,7 @@
 // 终端会话：跨路由保留 xterm 实例与 WebSocket
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { withRequestId } from './api.js'
 
 const sessions = new Map()
 let seq = 0
@@ -23,7 +24,7 @@ export const TermMgr = {
     term.loadAddon(fit)
 
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-    const ws = new WebSocket(proto + '://' + location.host + '/ws/shell?devid=' + encodeURIComponent(devid))
+    const ws = new WebSocket(withRequestId(proto + '://' + location.host + '/ws/shell?devid=' + encodeURIComponent(devid)))
     const s = { id, devid, term, fit, ws, box, opened: false, alive: true }
     ws.onmessage = (e) => term.write(e.data)
     ws.onclose = () => {

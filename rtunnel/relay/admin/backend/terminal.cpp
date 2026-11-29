@@ -150,9 +150,13 @@ static void directOpen(TerminalSession* s) {
 // ---------------------------------------------------------------- ws 回调
 
 void adminWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req) {
-    // WS 升级不走 HTTP preprocessor，这里单独生成请求 id：
-    // 本次连接建的设备流、relay 的 OPEN 日志都用它关联。
-    requestIdRef() = newRequestId();
+    // WS 升级不走 HTTP preprocessor。前端会把最近一次页面请求的 rid 放进 query，
+    // 校验通过就沿用（页面请求 → WS 建流 → 设备 OPEN 同一个 id），否则新生成。
+    std::string rid_from_client;
+    for (const auto& kv : req->query_params) {
+        if (kv.first == "rid") rid_from_client = kv.second;
+    }
+    requestIdRef() = validRequestId(rid_from_client) ? rid_from_client : newRequestId();
     logf_("[http] rid=%s WS %s 101 ip=%s", requestIdRef().c_str(), req->path.c_str(),
           req->client_addr.ip.c_str());
     if (req->path.compare(0, 8, "/device/") == 0) {

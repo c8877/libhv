@@ -17,9 +17,10 @@
 - 只看硬错误：`--log-level error`；
 - 排查单条流：`--log-level debug`，再用输出里的 `sid=` 过滤。
 
-管理面每个请求都有 `rid=`（响应头也会回 `X-Request-Id`）：同一次页面操作的
-`[http]` 访问日志、WebSocket 建流、`[proxy]` 建流和 relay 的 `OPEN ... rid=` 是同一个 id，
-`grep rid=1a227387efd-0002` 就能把整条链路串起来。
+管理面每个请求都有 `rid=`（响应头也会回 `X-Request-Id`）。前端把最近一次请求的 rid
+放进 WebSocket 的 query，relay 校验后沿用，所以同一次页面操作的 `[http]` 访问日志、
+WebSocket 建流、`[proxy]` 建流和 relay 的 `OPEN ... rid=` 是同一个 id；
+`grep rid=1a227387efd-0002` 就能把整条链路串起来。接口报错时页面提示也会带上 rid。
 
 日志仍然只写 stderr：systemd 部署走 journald，容器或临时排查重定向到文件即可。
 

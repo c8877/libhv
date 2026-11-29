@@ -57,7 +57,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Api } from '@/shared/api.js'
+import { Api, withRequestId } from '@/shared/api.js'
 import { auth, can, isSuper } from '@/shared/store.js'
 import { bytes } from '@/shared/utils.js'
 import { createRepoBackend } from '@/shared/repo-backend.js'
@@ -226,7 +226,7 @@ function runDeploy() {
   deploy.err = false
 
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://'
-  const ws = new WebSocket(proto + location.host + '/ws/fs/' + encodeURIComponent(deploy.devid))
+  const ws = new WebSocket(withRequestId(proto + location.host + '/ws/fs/' + encodeURIComponent(deploy.devid)))
   deployWs = ws
   const devid = deploy.devid
   ws.onopen = () => {

@@ -22,6 +22,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { bytes } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
+import { withRequestId } from '@/shared/api.js'
 import editorUrl from '../../../../../shared/web/cm-editor.bundle.js?url'
 import '../../../../../shared/web/table-ui.js'
 import '../../../../../shared/web/fs-ui.js'
@@ -84,7 +85,7 @@ function ensureManager() {
   fm = RtunnelFs.createManager({
     inline: true,
     container: fsHost.value,
-    wsUrl: props.wsUrl || (proto + location.host + '/ws/fs/' + encodeURIComponent(props.devid)),
+    wsUrl: props.wsUrl || withRequestId(proto + location.host + '/ws/fs/' + encodeURIComponent(props.devid)),
     title: '文件管理 - ' + props.devid,
     editorUrl: props.editorUrl || editorUrl,
     note: noteText.value,

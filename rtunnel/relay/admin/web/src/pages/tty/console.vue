@@ -56,6 +56,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { downloadBlob } from '@/shared/utils.js'
+import { withRequestId } from '@/shared/api.js'
 
 const route = useRoute()
 const devid = decodeURIComponent(route.params.devid || '')
@@ -145,7 +146,7 @@ function connect() {
   if (takeover) q.push('takeover=1')
   if (q.length) url += '?' + q.join('&')
   state.value = 'connecting'
-  const sock = new WebSocket(url)
+  const sock = new WebSocket(withRequestId(url))
   sock.binaryType = 'arraybuffer'
   ws = sock
   sock.onopen = () => { state.value = 'open' }

@@ -20,6 +20,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { withRequestId } from '@/shared/api.js'
 import '../../../../../shared/web/table-ui.js'
 import '../../../../../shared/web/svc-ui.js'
 
@@ -56,7 +57,7 @@ function ensureManager() {
   sm = RtunnelSvc.createManager({
     inline: true,
     container: svcHost.value,
-    wsUrl: props.wsUrl || (proto + location.host + '/ws/svc/' + encodeURIComponent(props.devid)),
+    wsUrl: props.wsUrl || withRequestId(proto + location.host + '/ws/svc/' + encodeURIComponent(props.devid)),
     title: '服务管理 - ' + props.devid,
     onClose: () => { expanded.value = false }
   })

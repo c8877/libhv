@@ -142,6 +142,16 @@ def main():
                   bool(open_line) and open_line.group(1) == ws_rid,
                   "ws=%r open=%r" % (ws_rid, open_line.group(1) if open_line else None))
         ws.close()
+
+        # 3) 前端把页面请求的 rid 放 query：relay 直接沿用，不再另生成
+        client_rid = "1a2b3c4d5e6-0042"
+        ws2, status2 = ws_upgrade(admin_port, "/ws/fs/dev1?rid=" + client_rid, sid[0] if sid else "")
+        e2e.check("rid: 回传 rid 的 WS 升级成功", "101" in status2, status2)
+        proxy2 = wait_line(relay_log, r"proxy auth rid=" + re.escape(client_rid))
+        e2e.check("rid: relay 沿用客户端 rid", bool(proxy2), "没等到 proxy auth rid=%s" % client_rid)
+        open2 = wait_line(relay_log, r"OPEN dev1:0 .* rid=" + re.escape(client_rid))
+        e2e.check("rid: 客户端 rid 直达 OPEN", bool(open2), "没等到 OPEN rid=%s" % client_rid)
+        ws2.close()
     finally:
         if agent is not None:
             agent.terminate()

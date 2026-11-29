@@ -323,6 +323,17 @@ inline std::string newRequestId() {
     return buf;
 }
 
+// 客户端回传的 rid 只接受本进程生成的字符集，避免把任意串写进日志。
+inline bool validRequestId(const std::string& s) {
+    if (s.size() < 3 || s.size() > 40) return false;
+    for (char c : s) {
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '-')
+            continue;
+        return false;
+    }
+    return true;
+}
+
 // 当前线程正在处理的请求 id：入口（preprocessor）生成，响应头回带，
 // 同一次请求里建的设备流通过 ProxyDeps 带到数据面日志。
 inline std::string& requestIdRef() {
