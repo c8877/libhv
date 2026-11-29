@@ -212,6 +212,8 @@ struct WebAsset {
     std::mutex mu;
     std::string plain;
     bool plain_ready = false;
+    std::string etag_gz;   // 压缩体/正文各一个 ETag：同一个 URL 有两种表示
+    std::string etag_raw;
 };
 
 WebAsset g_html(kAgentWebBlob, kAgentWebBlobLen, kAgentWebBlobGzip);
@@ -222,20 +224,47 @@ WebAsset g_fileView(kFileViewBlob, kFileViewBlobLen, kFileViewBlobGzip);
 WebAsset g_storage(kStorageUiBlob, kStorageUiBlobLen, kStorageUiBlobGzip);
 WebAsset g_editor(kCmEditorBlob, kCmEditorBlobLen, kCmEditorBlobGzip);
 
-void serveAsset(HttpRequest* req, HttpResponse* resp, WebAsset& a, http_content_type type) {
-    resp->content_type = type;
-    if (!a.gzip) {
-        resp->body.assign((const char*)a.blob, a.len);
-        return;
+// 资源 ETag：内容只随 agent 版本变，用 FNV-1a 算一次存下来。
+// 本地页是 1.2 MB 的单文件，之前发 no-store，每次打开都重新拉 380 KB gzip。
+std::string assetEtag(WebAsset& a, bool compressed) {
+    std::string& slot = compressed ? a.etag_gz : a.etag_raw;
+    if (!slot.empty()) return slot;
+    uint64_t h = 1469598103934665603ULL;
+    for (unsigned int i = 0; i < a.len; ++i) {
+        h ^= a.blob[i];
+        h *= 1099511628211ULL;
     }
-    if (acceptsGzip(req)) {
+    char buf[48];
+    snprintf(buf, sizeof buf, "\"%x-%08x%s\"", (unsigned)a.len, (unsigned)(h ^ (h >> 32)),
+             compressed ? "-g" : "-p");
+    slot = buf;
+    return slot;
+}
+
+int serveAsset(HttpRequest* req, HttpResponse* resp, WebAsset& a, http_content_type type) {
+    bool compressed = a.gzip && acceptsGzip(req);
+    std::string etag = assetEtag(a, compressed);
+    resp->content_type = type;
+    resp->SetHeader("ETag", etag);
+    resp->SetHeader("Cache-Control", "no-cache");   // 每次复验；内容没变回 304 不带正文
+    resp->SetHeader("Vary", "Accept-Encoding");
+    if (req->GetHeader("If-None-Match") == etag) {
+        resp->status_code = HTTP_STATUS_NOT_MODIFIED;
+        return (int)HTTP_STATUS_NOT_MODIFIED;
+    }
+    if (compressed) {
         resp->SetHeader("Content-Encoding", "gzip");
         resp->body.assign((const char*)a.blob, a.len);
-        return;
+        return 200;
+    }
+    if (!a.gzip) {
+        resp->body.assign((const char*)a.blob, a.len);
+        return 200;
     }
     std::lock_guard<std::mutex> lk(a.mu);
     if (!a.plain_ready) a.plain_ready = gzipDecompress((const char*)a.blob, a.len, a.plain);
     resp->body = a.plain;
+    return 200;
 }
 
 } // namespace
@@ -258,11 +287,8 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
     auto* service = new HttpService;
     auto serveJsAsset = [](WebAsset& asset) {
         return [&asset](HttpRequest* req, HttpResponse* resp) {
-            resp->SetHeader("Cache-Control", "no-cache");
             resp->SetHeader("X-Content-Type-Options", "nosniff");
-            resp->SetHeader("Vary", "Accept-Encoding");
-            serveAsset(req, resp, asset, APPLICATION_JAVASCRIPT);
-            return 200;
+            return serveAsset(req, resp, asset, APPLICATION_JAVASCRIPT);
         };
     };
     service->GET("/assets/cm-editor.js", serveJsAsset(g_editor));
@@ -275,9 +301,8 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
         // 页面一打开就预热进程/服务缓存，切到对应 tab 时不用等 systemctl
         app->requestWarm(90000);
         app->noteWebRequest();
-        setNoCacheHeaders(resp);
-        serveAsset(req, resp, g_html, TEXT_HTML);
-        return 200;
+        resp->SetHeader("X-Content-Type-Options", "nosniff");
+        return serveAsset(req, resp, g_html, TEXT_HTML);
     });
     service->GET("/api/v1/sysinfo", [app](HttpRequest* req, HttpResponse* resp) {
         // 页面打开期间靠 2s 轮询续期，关闭后 90s 内自然停止；
