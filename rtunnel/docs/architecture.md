@@ -99,8 +99,12 @@ rtunnel/
     `onRoute` / `onRoleRoute` / `onActorRoute`（分发这类要记 actor）/ `onActionRoute`
     （pause/resume 共用一个 handler），异步回包的用 `onRouteAsync` / `onRoleRouteAsync`，
     免鉴权的（login/setup/安装脚本）用 `onPublicRoute`——它在路由表里一眼可见「这里不校验」。
-    只有 9 个端点保留手写 `service->Handle`：api_files 的 action 分支、api_permission 的
-    字典批量操作（handler 需要额外字面量参数，闭包表达不了）。
+    只有 10 个端点保留手写 `service->Handle`：api_files 的 action 分支、api_permission 的
+    字典批量操作（handler 需要额外字面量参数，闭包表达不了）、openapi.json 静态文件。
+    这三条约定由 `npm run check:docs`（`scripts/check-api-docs.mjs`）强制：/api 路由必须经
+    装饰器且资源键非空（只要求登录写 `auth`）、裸 `Handle` 只认白名单、`onPublicRoute`
+    只认登录/初始化/安装脚本。装饰器之间的选择是编译期检查的——handler 签名不匹配就编不过，
+    不存在「注册错变体悄悄丢 role」。
   - WebSocket 没有 `HttpContext`：`adminWsOpen/adminWsMessage/adminWsClose`（terminal.cpp）
     按路径分发到 `handleFsWsOpenIn` / `handleTtyWsOpenIn` / `handleDeviceWsOpenIn` 等，
     身份在 open 时用 `wsAuthorizeIn` 解析一次并存进会话。
