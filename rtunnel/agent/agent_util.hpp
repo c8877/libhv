@@ -5,6 +5,8 @@
 
 struct AgentApp;
 
+// 墙钟毫秒（上报时间戳用）；与单调时钟分开，设备校时会跳变
+uint64_t wallMs();
 uint64_t agentMonotonicMs();
 void agentThreadName(const char* name);
 void agentSampleCpu(AgentApp* app);
