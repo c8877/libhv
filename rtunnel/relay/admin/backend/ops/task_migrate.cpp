@@ -4,6 +4,7 @@
 // 现在统一进 tasks / task_batches / task_events。迁移只跑一次：先复制、校验行数，
 // 再在同一个事务里删除旧表；中途失败整体回滚，下次启动重试。
 #include "core/admin_db.hpp"
+#include "core/db_stmt.hpp"
 
 #include "sqlite3.h"
 
@@ -13,37 +14,25 @@
 namespace {
 
 bool tableExists(sqlite3* db, const char* name) {
-    sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", -1, &st,
-                           nullptr) != SQLITE_OK)
-        return false;
-    sqlite3_bind_text(st, 1, name, -1, SQLITE_TRANSIENT);
-    bool found = sqlite3_step(st) == SQLITE_ROW;
-    sqlite3_finalize(st);
-    return found;
+    DbStmt q(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
+    return q.ok() && q.b(name).row();
 }
 
 bool hasColumn(sqlite3* db, const char* table, const char* col) {
-    std::string sql = std::string("PRAGMA table_info(") + table + ")";
-    sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
-    bool found = false;
-    while (sqlite3_step(st) == SQLITE_ROW) {
-        const char* n = (const char*)sqlite3_column_text(st, 1);
-        if (n && strcmp(n, col) == 0) { found = true; break; }
+    // 表名不能参数化，只接受本文件里的常量
+    DbStmt q(db, std::string("PRAGMA table_info(") + table + ")");
+    if (!q.ok()) return false;
+    while (q.row()) {
+        const char* n = (const char*)sqlite3_column_text(q.get(), 1);
+        if (n && strcmp(n, col) == 0) return true;
     }
-    sqlite3_finalize(st);
-    return found;
+    return false;
 }
 
 long long countRows(sqlite3* db, const char* table) {
-    std::string sql = std::string("SELECT COUNT(*) FROM ") + table;
-    sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return -1;
-    long long n = -1;
-    if (sqlite3_step(st) == SQLITE_ROW) n = sqlite3_column_int64(st, 0);
-    sqlite3_finalize(st);
-    return n;
+    DbStmt q(db, std::string("SELECT COUNT(*) FROM ") + table);
+    if (!q.ok() || !q.row()) return -1;
+    return sqlite3_column_int64(q.get(), 0);
 }
 
 }  // namespace

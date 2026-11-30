@@ -3,6 +3,7 @@
 // 逐 kind 的写入仍由各自的适配函数（distXxx / relayTaskXxx / deployJobXxx）负责，
 // 这里只做「一张表里怎么读」，给 /api/v1/tasks 与任务页用。
 #include "core/admin_db.hpp"
+#include "core/db_stmt.hpp"
 
 #include "cpputil/json.hpp"
 
@@ -129,26 +130,22 @@ bool AdminDb::taskList(const TaskQuery& q, int page, int per_page, std::string& 
         if (q.sort != "id") order += ", id DESC";
     }
 
-    sqlite3_stmt* st = nullptr;
     total = 0;
-    std::string countSql = "SELECT COUNT(*) FROM tasks" + where;
-    if (sqlite3_prepare_v2(db_, countSql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
-    for (size_t i = 0; i < args.size(); ++i)
-        sqlite3_bind_text(st, (int)i + 1, args[i].c_str(), -1, SQLITE_TRANSIENT);
-    if (sqlite3_step(st) == SQLITE_ROW) total = sqlite3_column_int(st, 0);
-    sqlite3_finalize(st);
+    {
+        DbStmt cnt(db_, "SELECT COUNT(*) FROM tasks" + where);
+        if (!cnt.ok()) return false;
+        for (const auto& a : args) cnt.b(a);
+        if (cnt.row()) total = (int)sqlite3_column_int64(cnt.get(), 0);
+    }
 
     std::string sql = std::string("SELECT ") + kTaskCols + " FROM tasks" + where +
                       " ORDER BY " + order + " LIMIT ? OFFSET ?";
-    if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
-    int idx = 1;
-    for (size_t i = 0; i < args.size(); ++i)
-        sqlite3_bind_text(st, idx++, args[i].c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(st, idx++, per_page);
-    sqlite3_bind_int(st, idx++, (page - 1) * per_page);
+    DbStmt st(db_, sql);
+    if (!st.ok()) return false;
+    for (const auto& a : args) st.b(a);
+    st.b(per_page).b((page - 1) * per_page);
     json arr = json::array();
-    while (sqlite3_step(st) == SQLITE_ROW) arr.push_back(taskRow(st));
-    sqlite3_finalize(st);
+    while (st.row()) arr.push_back(taskRow(st.get()));
     json_out = arr.dump();
     return true;
 }
@@ -161,14 +158,13 @@ bool AdminDb::taskSummary(const std::vector<std::string>& kinds,
     std::vector<std::string> args;
     buildTaskFilter(where, args, kinds, std::string(), std::string(), devids, dev_scoped);
     std::string sql = "SELECT status,COUNT(*) FROM tasks" + where + " GROUP BY status";
-    sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
-    for (size_t i = 0; i < args.size(); ++i)
-        sqlite3_bind_text(st, (int)i + 1, args[i].c_str(), -1, SQLITE_TRANSIENT);
+    DbStmt q(db_, sql);
+    if (!q.ok()) return false;
+    for (const auto& a : args) q.b(a);
     long long all = 0, active = 0, done = 0, failed = 0, conflict = 0;
-    while (sqlite3_step(st) == SQLITE_ROW) {
-        std::string s = dbColText(st, 0);
-        long long n = sqlite3_column_int64(st, 1);
+    while (q.row()) {
+        std::string s = dbColText(q.get(), 0);
+        long long n = sqlite3_column_int64(q.get(), 1);
         all += n;
         if (s == "success") done += n;
         else if (s == "conflict") conflict += n;
@@ -176,7 +172,6 @@ bool AdminDb::taskSummary(const std::vector<std::string>& kinds,
         else if (s == "canceled") { /* 已取消：计入全部，不算进行中 */ }
         else active += n;
     }
-    sqlite3_finalize(st);
     json j;
     j["all"] = all;
     j["active"] = active;
@@ -189,40 +184,31 @@ bool AdminDb::taskSummary(const std::vector<std::string>& kinds,
 
 bool AdminDb::taskGet(long long id, std::string& json_out) {
     std::lock_guard<std::mutex> lk(mu_);
-    sqlite3_stmt* st = nullptr;
-    std::string sql = std::string("SELECT ") + kTaskCols + " FROM tasks WHERE id=?";
-    if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
-    sqlite3_bind_int64(st, 1, id);
-    bool found = false;
-    if (sqlite3_step(st) == SQLITE_ROW) {
-        json_out = taskRow(st).dump();
-        found = true;
-    }
-    sqlite3_finalize(st);
-    return found;
+    DbStmt q(db_, std::string("SELECT ") + kTaskCols + " FROM tasks WHERE id=?");
+    if (!q.ok()) return false;
+    q.b(id);
+    if (!q.row()) return false;
+    json_out = taskRow(q.get()).dump();
+    return true;
 }
 
 bool AdminDb::taskEvents(long long id, int limit, std::string& json_out) {
     if (limit <= 0) limit = 200;
     if (limit > 2000) limit = 2000;
     std::lock_guard<std::mutex> lk(mu_);
-    sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db_,
-            "SELECT ts_ms,level,step,message FROM task_events WHERE task_id=? ORDER BY id DESC LIMIT ?",
-            -1, &st, nullptr) != SQLITE_OK)
-        return false;
-    sqlite3_bind_int64(st, 1, id);
-    sqlite3_bind_int(st, 2, limit);
+    DbStmt q(db_, "SELECT ts_ms,level,step,message FROM task_events"
+                  " WHERE task_id=? ORDER BY id DESC LIMIT ?");
+    if (!q.ok()) return false;
+    q.b(id).b(limit);
     json arr = json::array();
-    while (sqlite3_step(st) == SQLITE_ROW) {
+    while (q.row()) {
         json j;
-        j["ts_ms"] = (long long)sqlite3_column_int64(st, 0);
-        j["level"] = dbColText(st, 1);
-        j["step"] = dbColText(st, 2);
-        j["message"] = dbColText(st, 3);
+        j["ts_ms"] = (long long)sqlite3_column_int64(q.get(), 0);
+        j["level"] = dbColText(q.get(), 1);
+        j["step"] = dbColText(q.get(), 2);
+        j["message"] = dbColText(q.get(), 3);
         arr.push_back(j);
     }
-    sqlite3_finalize(st);
     // 查的时候按倒序取最近 N 条，返回前翻回时间顺序
     std::reverse(arr.begin(), arr.end());
     json_out = arr.dump();
@@ -232,17 +218,8 @@ bool AdminDb::taskEvents(long long id, int limit, std::string& json_out) {
 bool AdminDb::taskEventAdd(long long id, const std::string& level, const std::string& step,
                            const std::string& message) {
     std::lock_guard<std::mutex> lk(mu_);
-    sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db_,
-            "INSERT INTO task_events(task_id,ts_ms,level,step,message) VALUES(?,?,?,?,?)", -1, &st,
-            nullptr) != SQLITE_OK)
-        return false;
-    sqlite3_bind_int64(st, 1, id);
-    sqlite3_bind_int64(st, 2, nowMs());
-    sqlite3_bind_text(st, 3, level.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 4, step.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 5, message.c_str(), -1, SQLITE_TRANSIENT);
-    bool ok = sqlite3_step(st) == SQLITE_DONE;
-    sqlite3_finalize(st);
-    return ok;
+    DbStmt q(db_, "INSERT INTO task_events(task_id,ts_ms,level,step,message) VALUES(?,?,?,?,?)");
+    if (!q.ok()) return false;
+    q.b(id).b(nowMs()).b(level).b(step).b(message);
+    return q.done();
 }
