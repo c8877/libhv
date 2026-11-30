@@ -144,6 +144,14 @@ sysctl -w net.ipv4.tcp_max_syn_backlog=65535
 压测脚本：`python3 rtunnel/tests/load_agent.py --devices 100000 --db <admin.db> --port <relay> --batch 350 --hold 45`。
 注意它要求 relay 用空库启动（脚本会自行登记设备凭据）。
 
+**停服要留够时间**：连接是全量逐条收尾的（每条要结算用量、写审计、清缓存），10 万连接
+实测 SIGTERM 到退出约 70s。`restart.sh` 默认只等 15s 就 `kill -9`，大规模下会把最后一段
+用量截断，需要调大：
+
+```bash
+RTUNNEL_RELAY_STOP_WAIT=120 ./restart.sh --prefix ... --log ...
+```
+
 ## B：relay 侧
 
 二进制必须是**静态构建**（`build_static`）：共享库版本只拷二进制会报
