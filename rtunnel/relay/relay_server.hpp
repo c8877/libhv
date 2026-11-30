@@ -512,6 +512,10 @@ private:
     void         onFileAck(RelayConn* c, const rtnp::Frame* f);
     void         onOtaAck(RelayConn* c, const rtnp::Frame* f);    void         onHsTimeout(RelayConn* c);
     void         handleFrame(RelayConn* c, rtnp::Frame* f);
+    void         handleAuthFrame(RelayConn* c, rtnp::Frame* f);
+    void         handleClientOpen(RelayConn* c, rtnp::Frame* f);
+    void         handleClientStream(RelayConn* c, rtnp::Frame* f);
+    void         handleAgentStream(RelayConn* c, rtnp::Frame* f);
     void         onRead(RelayConn* c, void* buf, int readbytes);
     void         onClose(RelayConn* c);
     void         onAccept(hio_t* io);
