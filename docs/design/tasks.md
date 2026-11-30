@@ -357,7 +357,7 @@ rtunnel/tests/ui/run-ui.sh admin/tasks admin/deploy admin/relay-list local/page
 5. `file/ota/relay/deploy` 四个 kind 都有 e2e：`dist_scope_e2e.sh`、`ota_e2e.sh`、
    `deploy_e2e.py`、`relay_sync_e2e.py`（once/波次、暂停继续取消、统一视图）；
 6. `/api/v1/tasks` 覆盖四类；任务页能按 kind 过滤、进详情、执行 retry/cancel；
-7. 旧表已删除，`migrate()` 幂等用例通过。
+7. 旧表已删除，`task_migrate_e2e.py` 覆盖行映射、旧表删除与二次启动幂等。
 
 ## 13. 待定
 
