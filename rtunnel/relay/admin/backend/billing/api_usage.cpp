@@ -1,5 +1,6 @@
 // 用量报表：查 usage_daily（日聚合），不扫流水
 #include "core/admin_server.hpp"
+#include "core/api_reply.hpp"
 
 #include "cpputil/json.hpp"
 
@@ -22,13 +23,11 @@ static void handleUsage(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     if (granularity.empty()) granularity = "day";
     if (granularity != "day" && granularity != "total") {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"granularity must be day|total\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "granularity must be day|total");
         return;
     }
     if (subject_type != "" && subject_type != "token" && subject_type != "device") {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"subject_type must be token|device\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "subject_type must be token|device");
         return;
     }
 

@@ -302,8 +302,7 @@ void handleAgentRename(const AdminDeps& d, const HttpContextPtr& ctx) {
 void handleAgentDetail(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return;
     }
     int found = 0;
@@ -333,14 +332,12 @@ void handleAgentDetail(const AdminDeps& d, const HttpContextPtr& ctx) {
         // 离线设备仍返回元信息（命名/版本/最后活跃），详情页据此展示「离线」与历史
         std::string meta;
         if (!d.db->resDeviceGet(devid, meta)) {
-            ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-            ctx->send("{\"error\":\"device not found\"}");
+            apiError(ctx, HTTP_STATUS_NOT_FOUND, "device not found");
             return;
         }
         json j = json::parse(meta, nullptr, false);
         if (j.is_discarded() || !j.is_object()) {
-            ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-            ctx->send("{\"error\":\"device not found\"}");
+            apiError(ctx, HTTP_STATUS_NOT_FOUND, "device not found");
             return;
         }
         j["online"] = false;

@@ -1,5 +1,6 @@
 // 设备 TTY 配置
 #include "core/admin_server.hpp"
+#include "core/api_reply.hpp"
 #include "cpputil/json.hpp"
 
 using nlohmann::json;
@@ -22,14 +23,12 @@ static bool validBaud(int b) {
 void adminTtyList(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return;
     }
     std::string out;
     if (!d.db->ttyList(devid, out)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db");
         return;
     }
     d.relay->pushTtyCfg(devid.c_str(), out);
@@ -39,14 +38,12 @@ void adminTtyList(const AdminDeps& d, const HttpContextPtr& ctx) {
 void adminTtyPut(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return;
     }
     json body;
     try { body = json::parse(ctx->body()); } catch (...) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad json\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad json");
         return;
     }
     std::string path = body.value("path", "");
@@ -62,16 +59,14 @@ void adminTtyPut(const AdminDeps& d, const HttpContextPtr& ctx) {
         !validBaud(baud) || data_bits < 5 || data_bits > 8 ||
         (parity != "N" && parity != "E" && parity != "O") ||
         (stop_bits != 1 && stop_bits != 2)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad tty config\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad tty config");
         return;
     }
     AdminActor actor = currentActorSnapshot();
     std::string err;
     if (!d.db->ttyUpsert(devid, path, alias, enabled, baud, data_bits, parity, stop_bits,
                        roles, actor.username, err)) {
-        ctx->response->status_code = HTTP_STATUS_CONFLICT;
-        ctx->send("{\"error\":\"" + err + "\"}");
+        apiError(ctx, HTTP_STATUS_CONFLICT, err);
         return;
     }
     writeAudit(d, actor.username, "tty.config", devid + " " + path + " alias=" + alias);
@@ -84,20 +79,17 @@ void adminTtyPut(const AdminDeps& d, const HttpContextPtr& ctx) {
 void adminTtyDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return;
     }
     std::string path = ctx->param("path");
     if (path.empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"path required\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "path required");
         return;
     }
     std::string err;
     if (!d.db->ttyDelete(devid, path, err)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"" + err + "\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err);
         return;
     }
     AdminActor actor = currentActorSnapshot();
@@ -111,8 +103,7 @@ void adminTtyDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
 void adminTtyDiscovered(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return;
     }
     uint32_t rid = 0;
@@ -121,8 +112,7 @@ void adminTtyDiscovered(const AdminDeps& d, const HttpContextPtr& ctx) {
         return d.relay->startTtyList(devid.c_str(), rid, err) ? "1" : "0";
     });
     if (ok != "1") {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"" + err + "\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, err);
         return;
     }
     std::string acc;

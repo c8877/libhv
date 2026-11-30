@@ -2,6 +2,7 @@
 // 文件是 admin 自有资源（非 relay 状态），IO 直接在 admin worker 线程完成；
 // 审计照记。文件名白名单防目录穿越，写文件 tmp+rename 原子替换。
 #include "core/admin_server.hpp"
+#include "core/api_reply.hpp"
 #include "cpputil/hstring.h"
 #include "core/hash_util.hpp"
 #include "device/proxy_util.hpp"
@@ -130,15 +131,13 @@ std::string repoListJsonIn(const AdminDeps& d, const std::string& dir, int limit
 }
 static void handleFiles(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (d.cfg->file_dir.empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"--admin-file-dir not configured\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "--admin-file-dir not configured");
         return;
     }
     std::string dir = urlDecode(ctx->param("dir"));
     std::string abs;
     if (!adminRepoPath(d.cfg->file_dir, dir, abs)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad dir\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad dir");
         return;
     }
     std::string rel = dir;
@@ -181,8 +180,7 @@ static void handleFiles(const AdminDeps& d, const HttpContextPtr& ctx) {
         return;
     }
     if (!listDir(abs, rel, files)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"not found\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "not found");
         return;
     }
     auto cmp = [&](const FileEnt& a, const FileEnt& b) {
@@ -221,28 +219,24 @@ static void handleFiles(const AdminDeps& d, const HttpContextPtr& ctx) {
 static void handleFileDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string name = urlDecode(ctx->param("name"));
     if (d.cfg->file_dir.empty() || !adminValidFileName(name)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad file name\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad file name");
         return;
     }
     std::string dir = urlDecode(ctx->param("dir"));
     std::string rel, path;
     if (!adminRepoPath(d.cfg->file_dir, dir, rel)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad dir\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad dir");
         return;
     }
     path = rel + "/" + name;
     struct stat lst{};
     if (lstat(path.c_str(), &lst) != 0 || !S_ISREG(lst.st_mode)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"not found\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "not found");
         return;
     }
     FILE* fp = fopen(path.c_str(), "rb");
     if (!fp) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"not found\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "not found");
         return;
     }
     fseek(fp, 0, SEEK_END);
@@ -251,8 +245,7 @@ static void handleFileDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
     size_t max_dl = (size_t)d.settings->intOf("file.max_download_mb", 32) * 1024 * 1024;
     if (n < 0 || (size_t)n > max_dl) {
         fclose(fp);
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"file too large\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "file too large");
         return;
     }
     ctx->response->content_type = APPLICATION_OCTET_STREAM;
@@ -260,8 +253,7 @@ static void handleFileDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
     hv::HttpResponseWriter* w = ctx->writer.get();
     if (!w) {
         fclose(fp);
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"no writer\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "no writer");
         return;
     }
 
@@ -274,8 +266,7 @@ static void handleFileDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
         size_t dash = spec.find('-');
         if (dash == std::string::npos) {
             fclose(fp);
-            ctx->response->status_code = HTTP_STATUS_RANGE_NOT_SATISFIABLE;
-            ctx->send("{\"error\":\"bad range\"}");
+            apiError(ctx, HTTP_STATUS_RANGE_NOT_SATISFIABLE, "bad range");
             return;
         }
         std::string a = spec.substr(0, dash), b = spec.substr(dash + 1);
@@ -283,8 +274,7 @@ static void handleFileDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
             long long suffix = atoll(b.c_str());
             if (suffix <= 0) {
                 fclose(fp);
-                ctx->response->status_code = HTTP_STATUS_RANGE_NOT_SATISFIABLE;
-                ctx->send("{\"error\":\"bad range\"}");
+                apiError(ctx, HTTP_STATUS_RANGE_NOT_SATISFIABLE, "bad range");
                 return;
             }
             start = n > suffix ? (long long)n - suffix : 0;
@@ -294,8 +284,7 @@ static void handleFileDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
         }
         if (start < 0 || start >= n || end < start) {
             fclose(fp);
-            ctx->response->status_code = HTTP_STATUS_RANGE_NOT_SATISFIABLE;
-            ctx->send("{\"error\":\"range not satisfiable\"}");
+            apiError(ctx, HTTP_STATUS_RANGE_NOT_SATISFIABLE, "range not satisfiable");
             return;
         }
         if (end >= n) end = (long long)n - 1;
@@ -330,8 +319,7 @@ static void handleFileDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
 static void handleFilePut(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     std::string name = urlDecode(ctx->param("name"));
     if (d.cfg->file_dir.empty() || !adminValidFileName(name)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad file name\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad file name");
         return;
     }
     const std::string& body = ctx->body();
@@ -346,38 +334,33 @@ static void handleFilePut(const AdminDeps& d, const HttpContextPtr& ctx, const s
     std::string dir = urlDecode(ctx->param("dir"));
     std::string base, path;
     if (!adminRepoPath(d.cfg->file_dir, dir, base)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad dir\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad dir");
         return;
     }
     path = base + "/" + name;
     struct stat pst{};
     if (stat(base.c_str(), &pst) != 0 || !S_ISDIR(pst.st_mode)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"目录不存在\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "目录不存在");
         return;
     }
     // 写同目录隐藏临时文件，写完 fsync 再 rename，避免半截文件
     std::string tmp = base + "/." + name + ".edit";
     FILE* fp = fopen(tmp.c_str(), "wb");
     if (!fp) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"write failed\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "write failed");
         return;
     }
     size_t written = body.empty() ? 0 : fwrite(body.data(), 1, body.size(), fp);
     if (written != body.size() || fflush(fp) != 0 || fsync(fileno(fp)) != 0) {
         fclose(fp);
         unlink(tmp.c_str());
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"write failed\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "write failed");
         return;
     }
     fclose(fp);
     if (rename(tmp.c_str(), path.c_str()) != 0) {
         unlink(tmp.c_str());
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"rename failed\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "rename failed");
         return;
     }
     struct stat st{};
@@ -420,32 +403,27 @@ static void handleFileDelete(const AdminDeps& d, const HttpContextPtr& ctx, cons
     std::string name = urlDecode(ctx->param("name"));
     std::string dir = urlDecode(ctx->param("dir"));
     if (d.cfg->file_dir.empty() || !adminValidFileName(name)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad file name\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad file name");
         return;
     }
     std::string base, path;
     if (!adminRepoPath(d.cfg->file_dir, dir, base)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad dir\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad dir");
         return;
     }
     path = base + "/" + name;
     struct stat st{};
     if (lstat(path.c_str(), &st) != 0) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"not found\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "not found");
         return;
     }
     bool isDir = S_ISDIR(st.st_mode);
     if (isDir && ctx->param("recursive") != "1") {
-        ctx->response->status_code = HTTP_STATUS_CONFLICT;
-        ctx->send("{\"error\":\"目录需要 recursive=1 才能删除\"}");
+        apiError(ctx, HTTP_STATUS_CONFLICT, "目录需要 recursive=1 才能删除");
         return;
     }
     if (!removeTree(path)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"delete failed\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "delete failed");
         return;
     }
     std::string rel = dir;
@@ -464,20 +442,17 @@ static void handleFileMkdir(const AdminDeps& d, const HttpContextPtr& ctx, const
     std::string name = urlDecode(ctx->param("name"));
     std::string dir = urlDecode(ctx->param("dir"));
     if (d.cfg->file_dir.empty() || !adminValidFileName(name)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad dir name\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad dir name");
         return;
     }
     std::string base, path;
     if (!adminRepoPath(d.cfg->file_dir, dir, base)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad dir\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad dir");
         return;
     }
     path = base + "/" + name;
     if (mkdir(path.c_str(), 0755) != 0) {
-        ctx->response->status_code = HTTP_STATUS_CONFLICT;
-        ctx->send("{\"error\":\"目录已存在或无法创建\"}");
+        apiError(ctx, HTTP_STATUS_CONFLICT, "目录已存在或无法创建");
         return;
     }
     std::string rel = dir;
@@ -498,46 +473,39 @@ static void handleFileMove(const AdminDeps& d, const HttpContextPtr& ctx, const 
     std::string to = urlDecode(ctx->param("to"));
     if (d.cfg->file_dir.empty() || !adminValidFileName(name) || to.empty() ||
         !adminValidRepoPath(to)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad source or target\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad source or target");
         return;
     }
     std::string fromBase, from, toPath;
     if (!adminRepoPath(d.cfg->file_dir, dir, fromBase) ||
         !adminRepoPath(d.cfg->file_dir, to, toPath)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad source or target\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad source or target");
         return;
     }
     from = fromBase + "/" + name;
     struct stat fromSt{};
     if (lstat(from.c_str(), &fromSt) != 0) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"源不存在\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "源不存在");
         return;
     }
     struct stat dstSt{};
     if (lstat(toPath.c_str(), &dstSt) == 0) {
-        ctx->response->status_code = HTTP_STATUS_CONFLICT;
-        ctx->send("{\"error\":\"目标已存在\"}");
+        apiError(ctx, HTTP_STATUS_CONFLICT, "目标已存在");
         return;
     }
     // 目录不能移动到自身内部
     if (S_ISDIR(fromSt.st_mode) && toPath.compare(0, from.size() + 1, from + "/") == 0) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"不能移动到自身内部\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "不能移动到自身内部");
         return;
     }
     std::string parent = toPath.substr(0, toPath.rfind('/'));
     struct stat pst{};
     if (parent.empty() || stat(parent.c_str(), &pst) != 0 || !S_ISDIR(pst.st_mode)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"目标目录不存在\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "目标目录不存在");
         return;
     }
     if (rename(from.c_str(), toPath.c_str()) != 0) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"移动失败\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "移动失败");
         return;
     }
     std::string relTo = to;

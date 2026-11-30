@@ -26,6 +26,28 @@ relay 加 `--admin 127.0.0.1:9443` 后由 libhv HttpService 提供（独立 work
 `admin_routes.cpp` 只做 pre/postprocessor 和 20 个 `registerXxxRoutes()` 调用，各域的
 `register` 与 handler 同文件；`check:docs` 递归扫描 `backend/**/*.cpp`。
 
+## 三条硬约定
+
+**1. 管理面只依赖 `relay/relay_facade.hpp`，看不到数据面内部。**
+`d.relay` 是 `RelayFacade*`，接口在 `relay/relay_facade.hpp`，只读快照类型在
+`relay/relay_types.hpp`。`RelayConn`/`RelayStream`/`hio_t` 这些数据面类型不在管理面的
+include 闭包里——写 `d.relay->` 能调的方法就是那 87 个，越界是编译错误。
+要新增一个设备操作：先加 `RelayFacade` 声明 + `RelayServer` 实现，再在 handler 里用。
+写单测时实现一个假 `RelayFacade` 即可，不用造真的 relay。
+
+**2. 错误与成功响应只有一套写法。**
+`core/api_reply.hpp`：`apiError(ctx, status, msg)`（响应体统一 `{"error":...}`，字段由
+JSON 序列化转义）、`apiBad` / `apiNotFound` / `apiOk`；body 用 `reqObj(ctx, req)`，
+字段用 `reqInt/reqBool/reqStr(req, "key", 默认值)`。
+不要写 `ctx->response->status_code = X; ctx->send("{...}")`——手拼字符串在消息里带引号时
+会产生非法 JSON。
+
+**3. 写接口必须写审计，路由层会兜底检查。**
+`onRoute`/`onRoleRoute`/`onActorRoute`/`onActionRoute`（含 `*Async`）在写方法
+（POST/PUT/DELETE/PATCH）返回 2xx 后检查本线程是否产生过审计条目；没有就按路由打一条
+`[audit] ... 返回成功但没有写审计` 的 ERROR（同一路由每进程只报一次）。这只是兜底，
+正确的做法是 handler 自己 `writeAudit` / `writeAuditEx` 带上具体 action 与 target。
+
 ## 页面清单
 
 | 组 | 页面 | 做什么 |

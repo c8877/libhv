@@ -40,54 +40,45 @@ static void handleDistCreate(const AdminDeps& d, const HttpContextPtr& ctx, cons
     long long deadline = req.value("deadline_at_ms", start + 24LL * 3600 * 1000);
     int max_retries = req.value("max_retries", 3);
     if (kind != "file" && kind != "ota") {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"kind must be file|ota\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "kind must be file|ota");
         return;
     }
     if (kind == "ota" && !otaVersionValid(version)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad version\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad version");
         return;
     }
     if (file.empty() || !adminValidRepoPath(file) ||
         sub.size() > 128 || sub.find("..") != std::string::npos || (!sub.empty() && sub[0] == '/')) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad file or dir\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad file or dir");
         return;
     }
     if (devids.empty() || devids.size() > 200) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"devids required (1-200)\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "devids required (1-200)");
         return;
     }
     for (const auto& devid : devids) {
         if (!ownsDevidIn(d, devid)) {
-            ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-            ctx->send("{\"error\":\"forbidden device: " + devid + "\"}");
+            apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden device: " + devid);
             return;
         }
     }
     if (deadline <= start || deadline - start > 30LL * 86400 * 1000) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad time window (max 30 days)\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad time window (max 30 days)");
         return;
     }
     if (max_retries < 0 || max_retries > 10) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"max_retries 0-10\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "max_retries 0-10");
         return;
     }
     std::string path;
     struct stat st{};
     if (d.cfg->file_dir.empty() || !adminRepoPath(d.cfg->file_dir, file, path) ||
         stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"file not found\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "file not found");
         return;
     }
     if (kind == "ota" && (long long)st.st_size > 64LL * 1024 * 1024) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"agent binary too large (max 64MB)\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "agent binary too large (max 64MB)");
         return;
     }
     std::string sha = adminSha256File(path);
@@ -138,16 +129,14 @@ static void handleDistCreate(const AdminDeps& d, const HttpContextPtr& ctx, cons
         if (!d.db->distInsert(batch, devid, file, (long long)st.st_size, sha, sub, target,
                             status, start, deadline, max_retries, actor.username,
                             kind, version, &id)) {
-            ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-            ctx->send("{\"error\":\"db error\"}");
+            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
             return;
         }
         if (!note.empty()) d.db->distUpdate(id, status, note, 0, 0, 0, 0, 0);
         ids.push_back(id);
     }
     if (ids.empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"all devices offline: " + bad + "\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "all devices offline: " + bad);
         return;
     }
     writeAudit(d, actor.username, kind == "ota" ? "ota.create" : "distribution.create",
@@ -214,8 +203,7 @@ static void handleDistSummary(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     std::string j;
     if (!d.db->distSummary(devs, j)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db error\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     ctx->send(j);
@@ -226,14 +214,12 @@ static void handleDistGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long id = atoll(ctx->param("id").c_str());
     std::string j;
     if (!d.db->distGet(id, j)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"not found\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "not found");
         return;
     }
     auto task = json::parse(j, nullptr, false);
     if (task.is_discarded() || !ownsDevidIn(d, task.value("devid", std::string()))) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return;
     }
     ctx->send(j);
@@ -244,14 +230,12 @@ static void handleDistRetry(const AdminDeps& d, const HttpContextPtr& ctx, const
     long long id = atoll(ctx->param("id").c_str());
     std::string js;
     if (!d.db->distGet(id, js)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"not found\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "not found");
         return;
     }
     auto j = json::parse(js);
     if (!ownsDevidIn(d, j.value("devid", std::string()))) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return;
     }
     long long now = AdminDb::nowMs();
@@ -261,13 +245,11 @@ static void handleDistRetry(const AdminDeps& d, const HttpContextPtr& ctx, const
                (kind == "ota" && (st == "timeout" || st == "conflict" ||
                                   st == "unsupported" || st == "canceled"));
     if (!can) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"task status not retryable\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "task status not retryable");
         return;
     }
     if (now >= j.value("deadline_at_ms", 0LL)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"deadline passed, extend not available for failed\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "deadline passed, extend not available for failed");
         return;
     }
     int retry = j.value("retry_count", 0) + 1;
@@ -281,21 +263,18 @@ static void handleDistCancel(const AdminDeps& d, const HttpContextPtr& ctx, cons
     long long id = atoll(ctx->param("id").c_str());
     std::string js;
     if (!d.db->distGet(id, js)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"not found\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "not found");
         return;
     }
     auto j = json::parse(js);
     if (!ownsDevidIn(d, j.value("devid", std::string()))) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return;
     }
     std::string st = j.value("status", "");
     bool active = (st == "running");
     if (!active && st != "scheduled" && st != "queued") {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"task status not cancelable\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "task status not cancelable");
         return;
     }
     uint32_t tid = (uint32_t)j.value("relay_tid", 0);
@@ -312,19 +291,16 @@ static void handleDistVerify(const AdminDeps& d, const HttpContextPtr& ctx, cons
     long long id = atoll(ctx->param("id").c_str());
     std::string js;
     if (!d.db->distGet(id, js)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"not found\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "not found");
         return;
     }
     auto j = json::parse(js);
     if (!ownsDevidIn(d, j.value("devid", std::string()))) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return;
     }
     if (j.value("status", "") != "conflict") {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"only conflict tasks can verify/force\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "only conflict tasks can verify/force");
         return;
     }
     std::string devid = j.value("devid", std::string());
@@ -337,8 +313,7 @@ static void handleDistVerify(const AdminDeps& d, const HttpContextPtr& ctx, cons
         return d.relay->startFileCheck(devid.c_str(), dir.c_str(), name.c_str(), cid, err) ? "1" : "0";
     });
     if (started != "1") {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"" + err + "\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, err);
         return;
     }
     std::string acc;
@@ -347,8 +322,7 @@ static void handleDistVerify(const AdminDeps& d, const HttpContextPtr& ctx, cons
         acc = callRelayVia(d, [d, cid]() { return d.relay->takeCheckResult(cid); });
     }
     if (acc.empty()) {
-        ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
-        ctx->send("{\"error\":\"device check timeout\"}");
+        apiError(ctx, HTTP_STATUS_GATEWAY_TIMEOUT, "device check timeout");
         return;
     }
     auto a = json::parse(acc, nullptr, false);
@@ -375,14 +349,12 @@ static void handleDistExtend(const AdminDeps& d, const HttpContextPtr& ctx, cons
     long long id = atoll(ctx->param("id").c_str());
     std::string js;
     if (!d.db->distGet(id, js)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"not found\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "not found");
         return;
     }
     auto j = json::parse(js);
     if (!ownsDevidIn(d, j.value("devid", std::string()))) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return;
     }
     auto req = json::parse(ctx->body(), nullptr, false);
@@ -391,13 +363,11 @@ static void handleDistExtend(const AdminDeps& d, const HttpContextPtr& ctx, cons
     long long old = j.value("deadline_at_ms", 0LL);
     long long start = j.value("start_at_ms", 0LL);
     if (j.value("status", "") != "timeout" || j.value("extend_count", 0) != 0) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"only timeout tasks can extend once\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "only timeout tasks can extend once");
         return;
     }
     if (nd <= now || nd > old + 24LL * 3600 * 1000 || nd > start + 30LL * 86400 * 1000) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad new deadline\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad new deadline");
         return;
     }
     d.db->distExtend(id, nd);

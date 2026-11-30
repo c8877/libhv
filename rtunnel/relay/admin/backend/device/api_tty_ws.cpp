@@ -1,5 +1,7 @@
 // 管理台串口 WebSocket 调试
+#include "rtnp/codec.hpp"
 #include "core/admin_server.hpp"
+#include "core/api_reply.hpp"
 #include "core/ws_hub.hpp"
 #include "device/proxy_util.hpp"
 #include "cpputil/json.hpp"
@@ -175,8 +177,7 @@ void adminTtyLogDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string name = ctx->param("name");
     if (name.empty() || name.find('/') != std::string::npos || name.find("..") != std::string::npos ||
         d.cfg->file_dir.empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad name\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad name");
         return;
     }
     // 文件名是 tty-<devid>-<alias>-<ts>.jsonl：受限账号只能下载自己设备的日志
@@ -187,8 +188,7 @@ void adminTtyLogDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
             if (name.compare(0, prefix.size(), prefix) == 0) { ok = true; break; }
         }
         if (!ok) {
-            ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-            ctx->send("{\"error\":\"设备不在授权范围内\"}");
+            apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
             return;
         }
     }

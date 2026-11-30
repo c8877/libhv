@@ -1,5 +1,6 @@
 // 分指标采样配置与实时查询
 #include "core/admin_server.hpp"
+#include "core/api_reply.hpp"
 #include "cpputil/json.hpp"
 #include "common/gzip_util.hpp"
 
@@ -30,8 +31,7 @@ bool pushMetricSeriesConfigIn(const AdminDeps& d, const std::string& devid) {
 void adminMetricSeriesCfgGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return;
     }
     std::string st = d.relay->takeMetricStatus(devid);
@@ -48,22 +48,19 @@ void adminMetricSeriesCfgGet(const AdminDeps& d, const HttpContextPtr& ctx) {
 void adminMetricSeriesCfgPut(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return;
     }
     auto body = json::parse(ctx->body(), nullptr, false);
     if (body.is_discarded() || !body.is_array() || body.empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad config\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad config");
         return;
     }
     AdminActor actor = currentActorSnapshot();
     long long rev = 0;
     std::string err;
     if (!d.db->metricSeriesPut(devid, body.dump(), actor.username, rev, err)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"" + err + "\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, err);
         return;
     }
     writeAudit(d, actor.username, "metrics.series_config", devid);
@@ -76,15 +73,13 @@ void adminMetricSeriesCfgPut(const AdminDeps& d, const HttpContextPtr& ctx) {
 void adminMetricSeriesData(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return;
     }
     std::string series = ctx->param("series");
     std::string since = ctx->param("since_ts");
     if (series.empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"series required\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "series required");
         return;
     }
     json q;
@@ -96,8 +91,7 @@ void adminMetricSeriesData(const AdminDeps& d, const HttpContextPtr& ctx) {
         return d.relay->startMetricQuery(devid.c_str(), q.dump(), rid, err) ? "1" : "0";
     });
     if (ok != "1") {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"" + err + "\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, err);
         return;
     }
     std::string data;
@@ -106,8 +100,7 @@ void adminMetricSeriesData(const AdminDeps& d, const HttpContextPtr& ctx) {
         data = callRelayVia(d, [d, rid]() { return d.relay->takeMetricData(rid); });
     }
     if (data.empty()) {
-        ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
-        ctx->send("{\"error\":\"timeout\"}");
+        apiError(ctx, HTTP_STATUS_GATEWAY_TIMEOUT, "timeout");
         return;
     }
     std::string ae = ctx->header("Accept-Encoding");
@@ -123,16 +116,14 @@ void adminMetricSeriesData(const AdminDeps& d, const HttpContextPtr& ctx) {
         }
         std::string plain;
         if (!gzipDecompress(data.data() + 1, data.size() - 1, plain)) {
-            ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-            ctx->send("{\"error\":\"gunzip failed\"}");
+            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "gunzip failed");
             return;
         }
         data.swap(plain);
     } else if (data[0] == '\0') {
         data.erase(0, 1);
     } else {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"bad metric payload\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "bad metric payload");
         return;
     }
     ctx->response->content_type = APPLICATION_JSON;

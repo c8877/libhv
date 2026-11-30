@@ -45,6 +45,7 @@ void AuditLog::write(const std::string& role, const std::string& action, const s
 }
 
 void AuditLog::writeEntry(const AuditEntry& in) {
+    ++auditSeqTls();
     AuditEntry e = in;
     if (e.at.empty()) e.at = utcNow();
     if (e.actor.empty()) e.actor = "anonymous";

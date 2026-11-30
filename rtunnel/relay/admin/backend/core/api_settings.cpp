@@ -1,5 +1,6 @@
 // 系统配置与个人偏好
 #include "core/admin_server.hpp"
+#include "core/api_reply.hpp"
 #include "core/admin_util.hpp"
 #include "common/logging.hpp"
 #include "cpputil/json.hpp"
@@ -178,8 +179,7 @@ static void handleSettingsGet(const AdminDeps& d, const HttpContextPtr& ctx) {
 static int handleSettingsSet(const AdminDeps& d, const HttpContextPtr& ctx) {
     auto req = nlohmann::json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad json\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad json");
         return HTTP_STATUS_BAD_REQUEST;
     }
     std::map<std::string, std::string> next;
@@ -189,22 +189,19 @@ static int handleSettingsSet(const AdminDeps& d, const HttpContextPtr& ctx) {
                                                : nlohmann::to_string(it.value());
         std::string err;
         if (!validate(k, v, err)) {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"" + k + ": " + err + "\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, k + ": " + err);
             return HTTP_STATUS_BAD_REQUEST;
         }
         next[k] = v;
     }
     if (next.empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"nothing to update\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "nothing to update");
         return HTTP_STATUS_BAD_REQUEST;
     }
     std::string by = currentActorLabel();
     for (const auto& kv : next) {
         if (!d.settings->set(*d.db, kv.first, kv.second, by)) {
-            ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-            ctx->send("{\"error\":\"db error\"}");
+            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
             return HTTP_STATUS_INTERNAL_SERVER_ERROR;
         }
         writeAudit(d, by, "settings.update", isSecretKey(kv.first)
@@ -236,8 +233,7 @@ static int handleProfileSet(const AdminDeps& d, const HttpContextPtr& ctx) {
     AdminActor actor = currentActorSnapshot();
     auto req = nlohmann::json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad json\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad json");
         return HTTP_STATUS_BAD_REQUEST;
     }
     for (auto it = req.begin(); it != req.end(); ++it) {
@@ -245,53 +241,44 @@ static int handleProfileSet(const AdminDeps& d, const HttpContextPtr& ctx) {
         bool ok = false;
         for (const auto* p : kPrefs) if (k == p) ok = true;
         if (!ok) {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"unknown key " + k + "\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "unknown key " + k);
             return HTTP_STATUS_BAD_REQUEST;
         }
         std::string v = it.value().is_string() ? it.value().get<std::string>()
                                                : nlohmann::to_string(it.value());
         if (v.size() > 64) {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"value too long\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "value too long");
             return HTTP_STATUS_BAD_REQUEST;
         }
         if (k == "term_font") {
             int f = atoi(v.c_str());
             if (f < 10 || f > 24) {
-                ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-                ctx->send("{\"error\":\"term_font 10-24\"}");
+                apiError(ctx, HTTP_STATUS_BAD_REQUEST, "term_font 10-24");
                 return HTTP_STATUS_BAD_REQUEST;
             }
         }
         if (k == "default_page" && v != "overview" && v != "agents") {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"bad default_page\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad default_page");
             return HTTP_STATUS_BAD_REQUEST;
         }
         if (k == "time_format" && v != "local" && v != "relative") {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"bad time_format\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad time_format");
             return HTTP_STATUS_BAD_REQUEST;
         }
         if (k == "theme" && v != "light" && v != "dark" && v != "color") {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"bad theme\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad theme");
             return HTTP_STATUS_BAD_REQUEST;
         }
         if (k == "theme_color" && !v.empty() && (v.size() != 7 || v[0] != '#')) {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"bad theme_color\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad theme_color");
             return HTTP_STATUS_BAD_REQUEST;
         }
         if (k == "avatar_color" && v.size() != 7 && !v.empty()) {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"bad color\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad color");
             return HTTP_STATUS_BAD_REQUEST;
         }
         if (!d.db->setUserPref(actor.id, k, v)) {
-            ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-            ctx->send("{\"error\":\"db error\"}");
+            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
             return HTTP_STATUS_INTERNAL_SERVER_ERROR;
         }
     }

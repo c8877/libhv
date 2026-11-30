@@ -22,7 +22,7 @@
 #include "http/server/HttpService.h"
 #include "cpputil/json.hpp"
 
-#include "relay/relay_server.hpp"
+#include "relay/relay_facade.hpp"
 #include "relay/audit_log.hpp"
 #include "core/admin_db.hpp"
 #include "core/admin_settings.hpp"
@@ -131,11 +131,11 @@ struct AdminDeps {
     AuditLog*          audit = nullptr;
     EventBus*          bus = nullptr;
     hv::HttpService*   service = nullptr;
-    RelayServer*       relay = nullptr;   // 未接数据面时为 nullptr
+    RelayFacade*       relay = nullptr;   // 未接数据面时为 nullptr
 
     // 唯一构造入口：指针全部从 core 派生，不存在「半空」的依赖包。
     // 调用点仍是 d.db / d.cfg，语义没变。
-    AdminDeps(std::shared_ptr<AdminCore> c, hv::HttpService* sv, RelayServer* r)
+    AdminDeps(std::shared_ptr<AdminCore> c, hv::HttpService* sv, RelayFacade* r)
         : core(std::move(c)), service(sv), relay(r) {
         if (!core) return;
         cfg = &core->cfg;

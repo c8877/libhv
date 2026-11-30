@@ -6,8 +6,10 @@
 #include "rtnp/codec.hpp"
 
 #include "relay_acl.hpp"
+#include "relay_facade.hpp"
 #include "relay_list.hpp"
 #include "relay_ota.hpp"
+#include "relay_types.hpp"
 
 #include <functional>
 #include <string>
@@ -24,83 +26,15 @@ struct SysinfoEntry {
     uint64_t    ts = 0;
 };
 
-// 设备状态快照（纯数据，不含 JSON）：数据面唯一的「读设备状态」出口。
-// 管理面通过 deviceStates()/deviceState() 取走副本，不再自己遍历连接表与 caps 表，
-// 新增一个能力位只改这里 + 控制面的一处序列化。
-struct DeviceState {
-    std::string devid;
-    std::string version;
-    std::string arch;
-    std::string local_web;
-    std::string nmap_version;
-    std::string remote_addr;
-    std::vector<int> ports;
-    int         caps_shell = -1;   // -1 未知 0 不支持 1 支持
-    int         caps_ota = -1;
-    int         caps_net = -1;
-    int         caps_proc = -1;
-    int         caps_nmap = -1;
-    uint64_t    boot_ms = 0;
-    uint64_t    connected_at_ms = 0;
-    uint64_t    last_seen_ms = 0;
-    uint64_t    bytes_in = 0;
-    uint64_t    bytes_out = 0;
-    int         streams = 0;
-    int         peer_proto = 0;    // 对端协议版本（排障用）
-};
 
-// 客户端（rtk- 接入账号）连接快照
-struct ClientState {
-    std::string user;
-    std::string remote_addr;
-    uint64_t    connected_at_ms = 0;
-    uint64_t    last_seen_ms = 0;
-    uint64_t    bytes_in = 0;
-    uint64_t    bytes_out = 0;
-    int         streams = 0;
-    bool        internal = false;          // 管理台内部代理连接，不在列表里出现
-    std::vector<std::string> devids;       // 当前会话关联的设备（去重、仅已认证）
-};
 
-// 一条转发流的只读快照
-struct StreamState {
-    std::string c_devid;
-    uint32_t    c_sid = 0;
-    std::string a_user;
-    uint32_t    a_sid = 0;
-    std::string state;                     // OPENING / OPEN / HALF_CLOSED
-    bool        opened = false;
-    bool        a_closed = false;
-    bool        c_closed = false;
-    uint64_t    opened_at_ms = 0;
-    uint64_t    last_active_ms = 0;
-    uint64_t    bytes_up = 0;
-    uint64_t    bytes_down = 0;
-};
 
-// 全局汇总（概览 / Prometheus 共用），避免管理面各自再遍历一遍
-// 每设备缓存的条目数：容量评估与 /metrics 观测用。
-// sysinfo_live 只对在线连接有意义（增量合并、实时详情），设备下线即清；
-// sysinfo_last 是「离线设备的最后一次快照」，有上限，不会随历史上线设备无限增长。
-struct RelayCacheStats {
-    size_t sysinfo_live = 0;
-    size_t sysinfo_last = 0;
-    size_t metric_subs = 0;
-    size_t caps_devices = 0;
-};
 
-struct RelayTotals {
-    int      agents = 0;
-    int      clients = 0;
-    int      streams = 0;
-    int      pending_opens = 0;
-    uint64_t bytes_in = 0;
-    uint64_t bytes_out = 0;
-    uint64_t uptime_ms = 0;
-    int      mtls = 0;
-    int      allow_all = 0;
-    size_t   revoked = 0;
-};
+
+
+
+
+
 
 struct FilePush {
     FILE*       fp = nullptr;
@@ -230,22 +164,10 @@ struct TenantUsage {
     long long period_start_ms = 0;
 };
 
-// relay 自身累计计数（只在 relay 线程读写，管理台经 callRelay 取快照）
-struct RelayCounters {
-    uint64_t conns_agent_total = 0;
-    uint64_t conns_client_total = 0;
-    uint64_t auth_failed_total = 0;
-    uint64_t frames_in_total = 0;          // 从对端收到的完整帧
-    uint64_t frames_forwarded_total = 0;   // 成功转发给对端的帧
-    uint64_t frame_errors_total = 0;       // 坏帧 / 未知 sid / 协议错
-    uint64_t bytes_in_total = 0;
-    uint64_t bytes_forwarded_total = 0;
-    uint64_t streams_opened_total = 0;
-    uint64_t streams_open_failed_total = 0;
-    uint64_t streams_idle_reset_total = 0;
-};
 
-class RelayServer {
+
+// 数据面实现。管理面只依赖 RelayFacade，看不到这里的任何成员。
+class RelayServer : public RelayFacade {
 public:
     // 数据面启动：建事件循环、监听、定时器。参数已由调用方解析（见 relay_options.hpp）。
     // 返回 0 成功，2 监听失败，3 TLS 初始化失败。
@@ -301,12 +223,8 @@ public:
     // 内容变化时更新 rev 并清空旧 ACK；只改期望状态，设备上线在 AUTH_OK 后自动对齐。
     bool setRelayList(const std::string& servers, bool allow_leave, std::string& err);
 
-    // 设备签到校验：devid + dtk + 指纹分量 JSON。
-    // 由管理台注入（同进程，直接查 SQLite）；返回 false 时 err 会回给设备。
+    // 设备签到校验钩子：类型与语义见 RelayFacade::AgentAuthHook。
     // 未注入时一律拒绝——没有账号库的 relay 不再接受任何设备。
-    using AgentAuthHook = std::function<bool(const std::string& devid, const std::string& dtk,
-                                             const std::string& fp_json, const std::string& peer_ip,
-                                             std::string& err)>;
     void setAgentAuthHook(AgentAuthHook fn) { agent_auth_hook_ = std::move(fn); }
     std::string relayListStatus();    // JSON：配置 + 在线 agent 的采纳情况
     // 按任务快照下行（同步任务用，内容可与当前运行时列表不同）

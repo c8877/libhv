@@ -1,6 +1,7 @@
 // 告警：设备离线/恢复、证书到期、分发任务失败 → webhook。
 // 采集与发送都在 alertLoop 这一个受管 worker 里，不阻塞 relay 与 HTTP 线程。
 #include "core/admin_server.hpp"
+#include "core/api_reply.hpp"
 #include "core/admin_util.hpp"
 
 #include "web/admin_tls.hpp"
@@ -431,8 +432,7 @@ static void handleAlerts(const AdminDeps& d, const HttpContextPtr& ctx) {
     int limit = atoi(ctx->param("limit").c_str());
     std::string out;
     if (!d.db->alertList(state, limit, out)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db error\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     ctx->send(out);
@@ -442,13 +442,11 @@ static void handleAlertAck(const AdminDeps& d, const HttpContextPtr& ctx, const 
     long long id = atoll(ctx->param("id").c_str());
     bool found = false;
     if (id <= 0 || !d.db->alertAck(id, role, found)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db error\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     if (!found) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"告警不存在或已确认\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "告警不存在或已确认");
         return;
     }
     writeAudit(d, role, "alerts.ack", std::to_string(id));
@@ -458,8 +456,7 @@ static void handleAlertAck(const AdminDeps& d, const HttpContextPtr& ctx, const 
 static void handleAlertAckAll(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     int n = 0;
     if (!d.db->alertAckAll(role, n)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db error\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     writeAudit(d, role, "alerts.ack_all", std::to_string(n));
@@ -474,8 +471,7 @@ static void handleAlertStatus(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 static void handleAlertTest(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (d.settings->intOf("alert.enabled", 0) == 0) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"alert disabled\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "alert disabled");
         return;
     }
     AlertEvent ev;

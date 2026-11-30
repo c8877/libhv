@@ -26,15 +26,13 @@ void handleDeployJobCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long host_id = req.value("host_id", (long long)0);
     std::string cur;
     if (host_id <= 0 || !d.db->deployHostGet(host_id, cur)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"host not found\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "host not found");
         return;
     }
     auto hj = json::parse(cur, nullptr, false);
     std::string component = req.value("component", std::string());
     if (component != "agent" && component != "relay" && component != "client") {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"component 只能是 agent/relay/client\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "component 只能是 agent/relay/client");
         return;
     }
     // 安装包只从文件仓库取：package 传列表里的 path（也接受文件名，按仓库解析）
@@ -52,13 +50,11 @@ void handleDeployJobCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
         }
     }
     if (!found) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"文件仓库里没有这个安装包（packages/<组件>/<版本>/<架构>/）\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "文件仓库里没有这个安装包（packages/<组件>/<版本>/<架构>/）");
         return;
     }
     if (pi.component != component) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"安装包是 " + pi.component + "，和选的组件 " + component + " 不匹配\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "安装包是 " + pi.component + "，和选的组件 " + component + " 不匹配");
         return;
     }
     std::string pkg = pi.name;
@@ -66,14 +62,12 @@ void handleDeployJobCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
     struct stat st{};
     if (!adminRepoPath(d.cfg->file_dir, pi.path, path) || stat(path.c_str(), &st) != 0 ||
         !S_ISREG(st.st_mode) || st.st_size <= 0) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"安装包文件读不到，可能在扫描后又被删掉了\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "安装包文件读不到，可能在扫描后又被删掉了");
         return;
     }
     std::string variant = req.value("variant", pi.variant);
     if (component == "agent" && variant != "lite" && variant != "web") {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"agent 变体只能是 lite 或 web\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "agent 变体只能是 lite 或 web");
         return;
     }
     std::string prefix = hv::trim(req.value("prefix", std::string()));
@@ -83,15 +77,13 @@ void handleDeployJobCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
                                         : "/opt/rtunnel/client";
     }
     if (!dSafeAbsPath(prefix)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"安装目录必须是绝对路径且不含 ..\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "安装目录必须是绝对路径且不含 ..");
         return;
     }
     json options = req.value("options", json::object());
     if (!options.is_object()) options = json::object();
     if (req.contains("no_units") && !req["no_units"].is_boolean()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"no_units 必须是布尔值\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "no_units 必须是布尔值");
         return;
     }
     bool no_units = req.value("no_units", false);
@@ -102,39 +94,33 @@ void handleDeployJobCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
         std::string devid = options.value("devid", std::string());
         // devid 允许留空或 auto：真正部署时按目标机 MAC 现算
         if (!devid.empty() && devid != "auto" && !dSafeToken(devid)) {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"设备 ID 只能是字母数字和 . _ -\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "设备 ID 只能是字母数字和 . _ -");
             return;
         }
         std::string server = options.value("server", std::string());
         if (!dSafeHost(server) || server.find(':') == std::string::npos) {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"relay 地址要写成 host:port\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "relay 地址要写成 host:port");
             return;
         }
         if (!dSafePorts(options.value("allow", std::string()))) {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"端口白名单格式不对（如 22,8080）\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "端口白名单格式不对（如 22,8080）");
             return;
         }
     }
     if (component == "client" || component == "relay") {
         std::string server = options.value("server", std::string());
         if (!server.empty() && (!dSafeHost(server) || server.find(':') == std::string::npos)) {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"relay 地址要写成 host:port\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "relay 地址要写成 host:port");
             return;
         }
         int admin_port = options.value("admin_port", 9443);
         if (admin_port < 1 || admin_port > 65535) {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"管理端口不合法\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "管理端口不合法");
             return;
         }
     }
     if (d.db->deployJobRunningForHost(host_id)) {
-        ctx->response->status_code = HTTP_STATUS_CONFLICT;
-        ctx->send("{\"error\":\"这台主机已有排队中或执行中的部署，等它结束再试\"}");
+        apiError(ctx, HTTP_STATUS_CONFLICT, "这台主机已有排队中或执行中的部署，等它结束再试");
         return;
     }
     std::string actor = currentActorLabel();
@@ -162,8 +148,7 @@ void handleDeployJobs(const AdminDeps& d, const HttpContextPtr& ctx) {
     int limit = atoi(ctx->param("limit").c_str());
     std::string out;
     if (!d.db->deployJobList(limit, out)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db error\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     ctx->send(out);
@@ -173,8 +158,7 @@ void handleDeployJobGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long id = atoll(ctx->param("id").c_str());
     std::string out;
     if (id <= 0 || !d.db->deployJobGet(id, out)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"job not found\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "job not found");
         return;
     }
     ctx->send(out);
@@ -184,15 +168,13 @@ void handleDeployJobCancel(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long id = atoll(ctx->param("id").c_str());
     std::string out;
     if (id <= 0 || !d.db->deployJobGet(id, out)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"job not found\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "job not found");
         return;
     }
     auto j = json::parse(out, nullptr, false);
     std::string status = j.value("status", std::string());
     if (status != "queued" && status != "running") {
-        ctx->response->status_code = HTTP_STATUS_CONFLICT;
-        ctx->send("{\"error\":\"作业已经结束\"}");
+        apiError(ctx, HTTP_STATUS_CONFLICT, "作业已经结束");
         return;
     }
     // 只置标志：执行线程在每个读循环里检查，随后断开通道

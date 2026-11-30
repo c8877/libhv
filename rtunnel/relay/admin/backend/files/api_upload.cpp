@@ -1,5 +1,6 @@
 // 文件上传：分片、状态、整包，及 .uploading 清理
 #include "core/admin_server.hpp"
+#include "core/api_reply.hpp"
 #include "core/hash_util.hpp"
 #include "device/proxy_util.hpp"
 #include "common/logging.hpp"
@@ -17,8 +18,7 @@ static int handleFileUploadImpl(const AdminDeps& d, const HttpContextPtr& ctx,
                                 const std::string& role, const std::string& forced_dir) {
     std::string name = urlDecode(ctx->param("name"));
     if (d.cfg->file_dir.empty() || !adminValidFileName(name)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad file name\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad file name");
         return (int)ctx->response->status_code;
     }
     size_t max_ul = (size_t)d.settings->intOf("file.max_upload_mb", 32) * 1024 * 1024;
@@ -26,14 +26,12 @@ static int handleFileUploadImpl(const AdminDeps& d, const HttpContextPtr& ctx,
     std::string dir = forced_dir.empty() ? urlDecode(ctx->param("dir")) : forced_dir;
     std::string base;
     if (!adminRepoPath(d.cfg->file_dir, dir, base)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad dir\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad dir");
         return (int)ctx->response->status_code;
     }
     struct stat dstat{};
     if (stat(base.c_str(), &dstat) != 0 || !S_ISDIR(dstat.st_mode)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"目录不存在\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "目录不存在");
         return (int)ctx->response->status_code;
     }
     std::string path = base + "/" + name;
@@ -41,14 +39,12 @@ static int handleFileUploadImpl(const AdminDeps& d, const HttpContextPtr& ctx,
     if (!uid.empty() &&
         (uid.size() > 64 || uid.find_first_not_of(
             "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad upload id\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad upload id");
         return (int)ctx->response->status_code;
     }
     bool chunked_req = (ctx->param("append") == "1" || ctx->param("finalize") == "1");
     if (chunked_req && uid.empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"missing upload id\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "missing upload id");
         return (int)ctx->response->status_code;
     }
     std::string tmp = base + "/." + name + (uid.empty() ? ".uploading" : "." + uid + ".uploading");
@@ -56,8 +52,7 @@ static int handleFileUploadImpl(const AdminDeps& d, const HttpContextPtr& ctx,
     // 分片上传：?append=1&offset=N 追加到临时文件；?finalize=1 落盘
     if (ctx->param("finalize") == "1") {
         if (rename(tmp.c_str(), path.c_str()) != 0) {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"no upload in progress\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "no upload in progress");
             return (int)ctx->response->status_code;
         }
         struct stat st{};
@@ -83,8 +78,7 @@ static int handleFileUploadImpl(const AdminDeps& d, const HttpContextPtr& ctx,
         }
         FILE* fp = fopen(tmp.c_str(), off ? "r+b" : "wb");
         if (!fp) {
-            ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-            ctx->send("{\"error\":\"write failed\"}");
+            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "write failed");
             return (int)ctx->response->status_code;
         }
         if (off) {
@@ -92,8 +86,7 @@ static int handleFileUploadImpl(const AdminDeps& d, const HttpContextPtr& ctx,
             if ((size_t)ftell(fp) != off) {
                 fclose(fp);
                 unlink(tmp.c_str());
-                ctx->response->status_code = HTTP_STATUS_CONFLICT;
-                ctx->send("{\"error\":\"offset mismatch\"}");
+                apiError(ctx, HTTP_STATUS_CONFLICT, "offset mismatch");
                 return (int)ctx->response->status_code;
             }
         }
@@ -102,8 +95,7 @@ static int handleFileUploadImpl(const AdminDeps& d, const HttpContextPtr& ctx,
         fclose(fp);
         if (written != body.size()) {
             unlink(tmp.c_str());
-            ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-            ctx->send("{\"error\":\"short write\"}");
+            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "short write");
             return (int)ctx->response->status_code;
         }
         ctx->send("{\"name\":\"" + name + "\",\"received\":" + std::to_string(sz) + "}");
@@ -120,8 +112,7 @@ static int handleFileUploadImpl(const AdminDeps& d, const HttpContextPtr& ctx,
     const std::string& body = ctx->body();
     const size_t MAX_SINGLE = 8 * 1024 * 1024;
     if (body.size() > MAX_SINGLE) {
-        ctx->response->status_code = HTTP_STATUS_PAYLOAD_TOO_LARGE;
-        ctx->send("{\"error\":\"use chunked upload for files > 8MiB\"}");
+        apiError(ctx, HTTP_STATUS_PAYLOAD_TOO_LARGE, "use chunked upload for files > 8MiB");
         return (int)ctx->response->status_code;
     }
     if (body.size() > max_ul) {
@@ -132,22 +123,19 @@ static int handleFileUploadImpl(const AdminDeps& d, const HttpContextPtr& ctx,
     }
     FILE* fp = fopen(tmp.c_str(), "wb");
     if (!fp) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"write failed\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "write failed");
         return (int)ctx->response->status_code;
     }
     size_t written = body.empty() ? 0 : fwrite(body.data(), 1, body.size(), fp);
     fclose(fp);
     if (written != body.size()) {
         unlink(tmp.c_str());
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"short write\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "short write");
         return (int)ctx->response->status_code;
     }
     if (rename(tmp.c_str(), path.c_str()) != 0) {
         unlink(tmp.c_str());
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"rename failed\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "rename failed");
         return (int)ctx->response->status_code;
     }
     writeAudit(d, role, "files.upload", name + " size=" + std::to_string(body.size()));
@@ -167,8 +155,7 @@ int adminUploadStatus(const AdminDeps& d, const HttpContextPtr& ctx) {
         !adminRepoPath(d.cfg->file_dir, dir, base) ||
         uid.size() > 64 || uid.find_first_not_of(
             "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad request\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad request");
         return (int)ctx->response->status_code;
     }
     struct stat st{};

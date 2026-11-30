@@ -46,8 +46,7 @@ static void handleClientAccounts(const AdminDeps& d, const HttpContextPtr& ctx) 
     std::string q = ctx->param("q");
     std::string out;
     if (!d.db->clientAccountList(q, out)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db error\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     if (tl_actor.is_client) {

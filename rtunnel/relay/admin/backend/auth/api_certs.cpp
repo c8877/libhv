@@ -1,5 +1,6 @@
 // 证书面：台账查询 / OpenSSL 签发 / 吊销（黑名单即刻生效）
 #include "core/admin_server.hpp"
+#include "core/api_reply.hpp"
 #include "cpputil/json.hpp"
 
 #include <stdio.h>
@@ -257,14 +258,12 @@ static void handleCertIssue(const AdminDeps& d, const HttpContextPtr& ctx, const
     std::string certRole = req.value("role", "device");
     int days = req.value("days", 30);
     if (!validSan(san) || days < 1 || days > 3650) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad san or days\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad san or days");
         return;
     }
     const AdminConfig& cfg = *d.cfg;
     if (cfg.ca_cert.empty() || cfg.ca_key.empty() || cfg.cert_dir.empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"ca/cert-dir not configured\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "ca/cert-dir not configured");
         return;
     }
 
@@ -272,8 +271,7 @@ static void handleCertIssue(const AdminDeps& d, const HttpContextPtr& ctx, const
     std::string certPem, keyPem;
     unsigned long long serial = 0;
     if (issueCert(cfg, san, days, certPem, keyPem, serial) != 0) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"issue failed\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "issue failed");
         return;
     }
     unsigned long long issueMs = (unsigned long long)time(NULL) * 1000;
@@ -301,8 +299,7 @@ static void handleCertIssue(const AdminDeps& d, const HttpContextPtr& ctx, const
     j["key"] = keyPem;
     ctx->send(j.dump());
 #else
-    ctx->response->status_code = HTTP_STATUS_NOT_IMPLEMENTED;
-    ctx->send("{\"error\":\"built without OpenSSL\"}");
+    apiError(ctx, HTTP_STATUS_NOT_IMPLEMENTED, "built without OpenSSL");
 #endif
 }
 
@@ -310,8 +307,7 @@ static void handleCertRevoke(const AdminDeps& d, const HttpContextPtr& ctx, cons
     json req = json::parse(ctx->body(), nullptr, false);
     std::string san = req.value("san", "");
     if (san.empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad san\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad san");
         return;
     }
     callRelayVia(d, [d, &san]() {
@@ -330,22 +326,19 @@ static void handleCertSign(const AdminDeps& d, const HttpContextPtr& ctx, const 
     std::string csrPem = req.value("csr", "");
     int days = req.value("days", 30);
     if (csrPem.empty() || days < 1 || days > 3650) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad csr or days\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad csr or days");
         return;
     }
     const AdminConfig& cfg = *d.cfg;
     if (cfg.ca_cert.empty() || cfg.ca_key.empty() || cfg.cert_dir.empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"ca/cert-dir not configured\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "ca/cert-dir not configured");
         return;
     }
 #if defined(WITH_OPENSSL)
     std::string san, certPem;
     unsigned long long serial = 0;
     if (signCsr(cfg, csrPem, days, san, certPem, serial) != 0) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"csr parse/verify failed or bad identity\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "csr parse/verify failed or bad identity");
         return;
     }
     unsigned long long issueMs = (unsigned long long)time(NULL) * 1000;
@@ -375,8 +368,7 @@ static void handleCertSign(const AdminDeps& d, const HttpContextPtr& ctx, const 
     j["cert"] = certPem;
     ctx->send(j.dump());
 #else
-    ctx->response->status_code = HTTP_STATUS_NOT_IMPLEMENTED;
-    ctx->send("{\"error\":\"built without OpenSSL\"}");
+    apiError(ctx, HTTP_STATUS_NOT_IMPLEMENTED, "built without OpenSSL");
 #endif
 }
 

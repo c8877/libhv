@@ -1,6 +1,7 @@
 // 设备 Web 代理（路径式）：/device/<devid>/<port>/<rest>
 // 认证复用管理台会话；数据面走本机 relay 的 RTNP OPEN，与 Web 终端同一机制。
 #include "core/admin_server.hpp"
+#include "core/api_reply.hpp"
 #include "device/proxy_util.hpp"
 #include "http/server/HttpResponseWriter.h"
 #include "cpputil/json.hpp"
@@ -65,8 +66,7 @@ void runDeviceProxy(std::shared_ptr<ProxyJob> job, const HttpContextPtr& ctx,
     int fd = openStream(deps, devid, port, err);
     if (fd < 0) {
         if (!job->stop.load()) {
-            ctx->response->status_code = HTTP_STATUS_BAD_GATEWAY;
-            ctx->send("{\"error\":\"" + err + "\"}");
+            apiError(ctx, HTTP_STATUS_BAD_GATEWAY, err);
         }
         proxyJobEnd(job);
         return;
@@ -261,13 +261,11 @@ int handleDeviceProxy(const AdminDeps& d, const HttpContextPtr& ctx) {
     // 等价于一次端口转发：需要 device.port，且端口在自己的范围里
     if (checkPerm(d, ctx, "device.port", role)) return (int)ctx->response->status_code;
     if (!adminPortsCovered(currentActorSnapshot().ports, std::to_string(port))) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"port not allowed\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "port not allowed");
         return (int)ctx->response->status_code;
     }
     if (g_proxy_active.load() >= d.settings->intOf("proxy.max_concurrent", 32)) {
-        ctx->response->status_code = HTTP_STATUS_SERVICE_UNAVAILABLE;
-        ctx->send("{\"error\":\"too many concurrent proxy requests\"}");
+        apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, "too many concurrent proxy requests");
         return (int)ctx->response->status_code;
     }
     if (!ownsDevidIn(d, devid)) {

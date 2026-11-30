@@ -1,6 +1,7 @@
 // Web 终端（direct 免密）：浏览器 xterm.js ↔ WebSocket ↔ admin 作为 RTNP client
 // 直连本机 relay，OPEN_SHELL 由 agent forkpty 起 shell。
 // 只有一种实现：不 fork ssh、不起 A 子进程、不经手密码。
+#include "rtnp/codec.hpp"
 #include "core/admin_server.hpp"
 #include "common/logging.hpp"
 

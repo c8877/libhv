@@ -5,6 +5,7 @@
 // file/ota -> file.read，relay -> relay.read，deploy -> deploy.read；
 // 设备类任务再套设备范围，部署作业是主机维度，不套。
 #include "core/admin_server.hpp"
+#include "core/api_reply.hpp"
 
 #include "cpputil/json.hpp"
 
@@ -70,8 +71,7 @@ void handleTaskList(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string out;
     int total = 0;
     if (!d.db->taskList(tq, page, per_page, out, total)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db error\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     json j = json::parse(out, nullptr, false);
@@ -89,25 +89,21 @@ static bool loadVisibleTask(const AdminDeps& d, const HttpContextPtr& ctx, json&
     long long id = atoll(ctx->param("id").c_str());
     std::string out;
     if (id <= 0 || !d.db->taskGet(id, out)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"任务不存在\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "任务不存在");
         return false;
     }
     task = json::parse(out, nullptr, false);
     if (task.is_discarded()) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"任务不存在\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "任务不存在");
         return false;
     }
     std::string kind = task.value("kind", std::string());
     if (!kindReadable(d, kind)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"任务不存在\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "任务不存在");
         return false;
     }
     if (kindIsDevice(kind) && devScopeRestricted() && !inDevScope(myDevidsOf(d), task.value("target", std::string()))) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"任务不存在\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "任务不存在");
         return false;
     }
     return true;
@@ -119,8 +115,7 @@ void handleTaskSummary(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (scoped) devids = myDevidsOf(d);
     std::string out;
     if (!d.db->taskSummary(readableKinds(d), devids, scoped, out)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db error\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     ctx->send(out);
@@ -145,8 +140,7 @@ void handleTaskEvents(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string out;
     int limit = atoi(ctx->param("limit").c_str());
     if (!d.db->taskEvents(task.value("id", 0LL), limit, out)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db error\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     ctx->send(out);

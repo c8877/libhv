@@ -20,8 +20,7 @@ using nlohmann::json;
 void handleDeployHosts(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string out;
     if (!d.db->deployHostList(out)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db error\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     ctx->send(out);
@@ -39,19 +38,16 @@ void handleDeployHostCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
     bool sudo = req.value("sudo", false);
     if (name.empty()) name = host;
     if (!dSafeHost(host)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"主机地址不合法\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "主机地址不合法");
         return;
     }
     if (!dSafeToken(user)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"用户名不合法\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "用户名不合法");
         return;
     }
     std::string secret = req.value("secret", std::string());
     if (secret.empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"需要提供密码或私钥\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "需要提供密码或私钥");
         return;
     }
     std::string err;
@@ -66,8 +62,7 @@ void handleDeployHostCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string path = base + "/" + std::to_string(id) + (auth == "key" ? ".key" : ".secret");
     if (!dWriteFile(path, auth == "key" ? secret : secret + "\n", 0600)) {
         d.db->deployHostDelete(id);
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"凭据保存失败\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "凭据保存失败");
         return;
     }
     chmod(path.c_str(), 0600);
@@ -83,15 +78,13 @@ void handleDeployHostUpdate(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long id = atoll(ctx->param("id").c_str());
     std::string cur;
     if (id <= 0 || !d.db->deployHostGet(id, cur)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"host not found\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "host not found");
         return;
     }
     auto old = json::parse(cur, nullptr, false);
     auto req = json::parse(ctx->body(), nullptr, false);
     if (old.is_discarded() || req.is_discarded() || !req.is_object()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad json\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad json");
         return;
     }
     std::string name = hv::trim(req.value("name", old.value("name", std::string())));
@@ -103,8 +96,7 @@ void handleDeployHostUpdate(const AdminDeps& d, const HttpContextPtr& ctx) {
     bool sudo = req.value("sudo", old.value("sudo", false));
     if (name.empty()) name = host;
     if (!dSafeHost(host) || !dSafeToken(user)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"主机地址或用户名不合法\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "主机地址或用户名不合法");
         return;
     }
     std::string err;
@@ -125,8 +117,7 @@ void handleDeployHostUpdate(const AdminDeps& d, const HttpContextPtr& ctx) {
         dEnsureDir(base);
         std::string path = base + "/" + std::to_string(id) + (auth == "key" ? ".key" : ".secret");
         if (!dWriteFile(path, auth == "key" ? secret : secret + "\n", 0600)) {
-            ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-            ctx->send("{\"error\":\"凭据保存失败\"}");
+            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "凭据保存失败");
             return;
         }
         chmod(path.c_str(), 0600);
@@ -139,13 +130,11 @@ void handleDeployHostUpdate(const AdminDeps& d, const HttpContextPtr& ctx) {
 void handleDeployHostDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long id = atoll(ctx->param("id").c_str());
     if (id <= 0) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad id\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad id");
         return;
     }
     if (d.db->deployJobRunningForHost(id)) {
-        ctx->response->status_code = HTTP_STATUS_CONFLICT;
-        ctx->send("{\"error\":\"这台主机还有正在执行的部署作业\"}");
+        apiError(ctx, HTTP_STATUS_CONFLICT, "这台主机还有正在执行的部署作业");
         return;
     }
     std::string base = dBaseDir(d.cfg->db_path);
@@ -161,21 +150,18 @@ void handleDeployProbe(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long id = atoll(ctx->param("id").c_str());
     std::string cur;
     if (id <= 0 || !d.db->deployHostGet(id, cur)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"host not found\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "host not found");
         return;
     }
     auto hj = json::parse(cur, nullptr, false);
     if (hj.is_discarded()) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"bad host row\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "bad host row");
         return;
     }
     DeployHostCtx h;
     dFillHost(d.cfg->db_path, hj, h);
     if (h.secret.empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"这台主机还没有保存凭据\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "这台主机还没有保存凭据");
         return;
     }
     std::string cmd =
@@ -318,20 +304,17 @@ void handleDeployPackageUpload(const AdminDeps& d, const HttpContextPtr& ctx, co
     std::string name = urlDecode(ctx->param("name"));
     PkgInfo p;
     if (!dParsePkg(name, p)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"文件名要按 rtunnel-<组件>[-<变体>]-<版本>-<架构>.tar.gz\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "文件名要按 rtunnel-<组件>[-<变体>]-<版本>-<架构>.tar.gz");
         return;
     }
     if (d.cfg->file_dir.empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"没有配置文件仓库（--admin-file-dir）\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "没有配置文件仓库（--admin-file-dir）");
         return;
     }
     std::string dir = "packages/" + p.component + "/" + p.version + "/" + p.arch;
     std::string abs;
     if (!adminRepoPath(d.cfg->file_dir, dir, abs) || !dMkdirP(abs)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"建仓库目录失败\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "建仓库目录失败");
         return;
     }
     adminFileUpload(d, ctx, role, dir);

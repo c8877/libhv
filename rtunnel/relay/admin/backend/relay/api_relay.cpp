@@ -52,8 +52,7 @@ static void handleRelayDictList(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string out;
     int total = 0;
     if (!d.db->relayDictPage(q, page, page_size, out, total)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db error\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     auto j = json::parse(out, nullptr, false);
@@ -76,8 +75,7 @@ static void handleRelayDictAdd(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string name = req.value("name", std::string());
     std::string desc = req.value("description", std::string());
     if (name.size() > 64 || desc.size() > 256) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"name/description too long\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "name/description too long");
         return;
     }
     long long id = 0;
@@ -140,13 +138,11 @@ static void handleRelayDictBatchAdd(const AdminDeps& d, const HttpContextPtr& ct
         }
     }
     if (items.empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"no valid endpoint\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "no valid endpoint");
         return;
     }
     if (items.size() > 200) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"too many items (max 200)\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "too many items (max 200)");
         return;
     }
     int added = 0, dup = 0, bad = 0;
@@ -172,8 +168,7 @@ static void handleRelayDictUpdate(const AdminDeps& d, const HttpContextPtr& ctx)
     long long id = atoll(ctx->param("id").c_str());
     auto req = json::parse(ctx->body(), nullptr, false);
     if (id <= 0 || req.is_discarded() || !req.is_object()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad request\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad request");
         return;
     }
     std::string host = req.value("host", std::string());
@@ -200,8 +195,7 @@ static void handleRelayDictUpdate(const AdminDeps& d, const HttpContextPtr& ctx)
         if (in_list) {
             std::string spec;
             if (!relayListSpecIn(d, spec)) {
-                ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-                ctx->send("{\"error\":\"下发列表包含无效地址\"}");
+                apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "下发列表包含无效地址");
                 return;
             }
             bool leave = d.settings->intOf("relay.allow_leave", 0) != 0;
@@ -211,8 +205,7 @@ static void handleRelayDictUpdate(const AdminDeps& d, const HttpContextPtr& ctx)
                 return x;
             });
             if (!e.empty()) {
-                ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-                ctx->send("{\"error\":\"" + e + "\"}");
+                apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, e);
                 return;
             }
         }
@@ -225,8 +218,7 @@ static void handleRelayDictUpdate(const AdminDeps& d, const HttpContextPtr& ctx)
 static void handleRelayDictDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long id = atoll(ctx->param("id").c_str());
     if (id <= 0) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad id\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad id");
         return;
     }
     std::string err;
@@ -246,8 +238,7 @@ static void handleRelayDictDelete(const AdminDeps& d, const HttpContextPtr& ctx)
 static void handleRelayListGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string items;
     if (!d.db->relayListJson(items)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db error\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     std::string spec;
@@ -286,15 +277,13 @@ static int handleRelayListSet(const AdminDeps& d, const HttpContextPtr& ctx) {
     auto req = json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object() || !req.contains("endpoint_ids") ||
         !req["endpoint_ids"].is_array()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"endpoint_ids required\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "endpoint_ids required");
         return (int)ctx->response->status_code;
     }
     std::vector<long long> ids;
     for (auto& v : req["endpoint_ids"]) {
         if (!v.is_number_integer()) {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"bad endpoint_ids\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad endpoint_ids");
             return (int)ctx->response->status_code;
         }
         ids.push_back(v.get<long long>());
@@ -302,16 +291,14 @@ static int handleRelayListSet(const AdminDeps& d, const HttpContextPtr& ctx) {
     bool leave = req.value("allow_leave", d.settings->intOf("relay.allow_leave", 0) != 0);
     std::string err;
     if (!d.db->relayListSet(ids, currentActorSnapshot().username, err)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"" + err + "\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, err);
         return (int)ctx->response->status_code;
     }
     // 写库 + 同步缓存（setSettingCached 一起做，避免两处各写一遍）
     d.settings->set(*d.db, "relay.allow_leave", leave ? "1" : "0", currentActorSnapshot().username);
     std::string spec;
     if (!relayListSpecIn(d, spec)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"下发列表包含无效地址\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "下发列表包含无效地址");
         return (int)ctx->response->status_code;
     }
     std::string er = callRelayVia(d, [d, spec, leave]() {
@@ -320,8 +307,7 @@ static int handleRelayListSet(const AdminDeps& d, const HttpContextPtr& ctx) {
         return std::to_string((unsigned long long)d.relay->relayListRev());
     });
     if (er.rfind("ERR:", 0) == 0) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"" + er.substr(4) + "\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, er.substr(4));
         return (int)ctx->response->status_code;
     }
     long long new_rev = atoll(er.c_str());
@@ -347,8 +333,7 @@ static int handleRelayListPush(const AdminDeps& d, const HttpContextPtr& ctx) {
         body["devids"] = arr.is_discarded() ? json::array() : arr;
     }
     if (!body.contains("devids") || !body["devids"].is_array() || body["devids"].empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"没有在线设备\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "没有在线设备");
         return (int)ctx->response->status_code;
     }
     body["name"] = body.value("name", std::string("中继列表全量下发"));
@@ -362,8 +347,7 @@ static int handleRelayListPush(const AdminDeps& d, const HttpContextPtr& ctx) {
 void createRelaySyncTaskIn(const AdminDeps& d, const HttpContextPtr& ctx, const json& req) {
     std::vector<std::string> devids;
     if (!req.contains("devids") || !req["devids"].is_array()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"devids required\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "devids required");
         return;
     }
     // 去重但保留顺序：顺序决定分批，重复会虚增目标数和批次统计
@@ -375,14 +359,12 @@ void createRelaySyncTaskIn(const AdminDeps& d, const HttpContextPtr& ctx, const 
         devids.push_back(one);
     }
     if (devids.empty() || devids.size() > 200) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"devids required (1-200)\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "devids required (1-200)");
         return;
     }
     for (auto& dev : devids) {
         if (!ownsDevidIn(d, dev)) {
-            ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-            ctx->send("{\"error\":\"forbidden device: " + dev + "\"}");
+            apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden device: " + dev);
             return;
         }
     }
@@ -392,8 +374,7 @@ void createRelaySyncTaskIn(const AdminDeps& d, const HttpContextPtr& ctx, const 
     if (name.size() > 64) name = name.substr(0, 64);
     std::string mode = req.value("mode", std::string("once"));
     if (mode != "once" && mode != "wave") {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"mode must be once|wave\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "mode must be once|wave");
         return;
     }
     int wave_size = req.value("wave_size", (int)devids.size());
@@ -402,8 +383,7 @@ void createRelaySyncTaskIn(const AdminDeps& d, const HttpContextPtr& ctx, const 
     int max_retries = req.value("max_retries", 1);
     if (wave_size < 1 || wave_size > 200 || wave_interval_s < 0 || wave_interval_s > 7 * 86400 ||
         fail_pct < 0 || fail_pct > 100 || max_retries < 0 || max_retries > 10) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad task params\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad task params");
         return;
     }
     long long now = AdminDb::nowMs();
@@ -411,21 +391,18 @@ void createRelaySyncTaskIn(const AdminDeps& d, const HttpContextPtr& ctx, const 
     long long deadline = req.value("deadline_at_ms", start + 24LL * 3600 * 1000);
     if (start < now - 60000) start = now;
     if (deadline <= now || deadline - now > 30LL * 86400 * 1000) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad time window (max 30 days)\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad time window (max 30 days)");
         return;
     }
     if (deadline < start + 60000) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"deadline must be later than start\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "deadline must be later than start");
         return;
     }
 
     // 快照 = 已保存的有序列表；顺带把运行时列表对齐到它并取 rev
     std::string spec;
     if (!relayListSpecIn(d, spec) || spec.empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"下发列表为空，请先保存中继地址\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "下发列表为空，请先保存中继地址");
         return;
     }
     bool leave = d.settings->intOf("relay.allow_leave", 0) != 0;
@@ -441,14 +418,12 @@ void createRelaySyncTaskIn(const AdminDeps& d, const HttpContextPtr& ctx, const 
         return j.dump();
     });
     if (snap.rfind("ERR:", 0) == 0) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"" + snap.substr(4) + "\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, snap.substr(4));
         return;
     }
     auto sj = json::parse(snap, nullptr, false);
     if (sj.is_discarded() || !sj.is_object()) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"relay unavailable\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "relay unavailable");
         return;
     }
     std::string payload = sj.value("payload", std::string());
@@ -459,8 +434,7 @@ void createRelaySyncTaskIn(const AdminDeps& d, const HttpContextPtr& ctx, const 
     if (!d.db->relayTaskCreate(batch, name, payload, rev, leave ? 1 : 0, mode, wave_size,
                              wave_interval_s, fail_pct, devids, start, deadline, max_retries,
                              currentActorSnapshot().username, err)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"" + err + "\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, err);
         return;
     }
     // 立即开始的任务不用等下一轮调度：直接进入 running/第 1 批，
@@ -509,8 +483,7 @@ static void handleRelaySyncList(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string out;
     int total = 0;
     if (!d.db->relayTaskList(status, q, page, page_size, devids, scoped, out, total)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db error\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     auto j = json::parse(out, nullptr, false);
@@ -529,8 +502,7 @@ static void handleRelaySyncGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string batch = ctx->param("batch");
     std::string out, err;
     if (!d.db->relayTaskGet(batch, out, err)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"" + err + "\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, err);
         return;
     }
     if (devScopeRestricted()) {
@@ -544,15 +516,13 @@ static void handleRelaySyncGet(const AdminDeps& d, const HttpContextPtr& ctx) {
             }
         }
         if (!mine) {
-            ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-            ctx->send("{\"error\":\"forbidden\"}");
+            apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
             return;
         }
     }
     auto j = json::parse(out, nullptr, false);
     if (j.is_discarded()) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db error\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     std::string items;
@@ -591,14 +561,12 @@ static void handleRelaySyncAction(const AdminDeps& d, const HttpContextPtr& ctx,
     std::string batch = ctx->param("batch");
     std::string out, err;
     if (!d.db->relayTaskGet(batch, out, err)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"" + err + "\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, err);
         return;
     }
     auto t = json::parse(out, nullptr, false);
     if (t.is_discarded()) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db error\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     // 受限账号只能操作包含自己设备范围的任务
@@ -613,8 +581,7 @@ static void handleRelaySyncAction(const AdminDeps& d, const HttpContextPtr& ctx,
             }
         }
         if (!mine) {
-            ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-            ctx->send("{\"error\":\"forbidden\"}");
+            apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
             return;
         }
     }
@@ -623,15 +590,13 @@ static void handleRelaySyncAction(const AdminDeps& d, const HttpContextPtr& ctx,
     int wave = t.value("current_wave", 0);
     if (action == "pause") {
         if (st != "running" && st != "scheduled") {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"只能暂停进行中的任务\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "只能暂停进行中的任务");
             return;
         }
         d.db->relayTaskSetStatus(batch, "paused", 0);
     } else if (action == "resume") {
         if (st != "paused") {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"任务未暂停\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "任务未暂停");
             return;
         }
         long long start = t.value("start_at_ms", 0LL);
@@ -655,8 +620,7 @@ static void handleRelaySyncAction(const AdminDeps& d, const HttpContextPtr& ctx,
         if (wave_done != 0 && wave < total_waves) {
             std::string e;
             if (!d.db->relayTaskReleaseWave(batch, wave + 1, now, e)) {
-                ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-                ctx->send("{\"error\":\"" + e + "\"}");
+                apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, e);
                 return;
             }
             d.db->relayTaskSetWave(batch, wave + 1, 0);
@@ -687,8 +651,7 @@ static void handleRelaySyncAction(const AdminDeps& d, const HttpContextPtr& ctx,
         ctx->send(j.dump());
         return;
     } else {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"unknown action\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "unknown action");
         return;
     }
     writeAudit(d, currentActorSnapshot().username, "relay.sync." + action, batch);

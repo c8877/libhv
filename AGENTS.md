@@ -130,6 +130,16 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - 上传文件仓库用 `deploy/publish.sh`（rtunnel-client + atk）；令牌放 `ATK_FILE`（0600），不要写进脚本或仓库，需要新的就直接开口要。
 - 汇报只说结果：版本、服务状态、隧道是否 ESTAB、线程/RSS。不要复述步骤清单。
 
+## 管理面后端约定（rtunnel/relay/admin/backend）
+
+- **只依赖 `relay/relay_facade.hpp`**：`d.relay` 是 `RelayFacade*`，快照类型在
+  `relay/relay_types.hpp`。管理面看不到 `RelayConn`/`RelayStream`/`hio_t`；新增设备操作要先
+  加 `RelayFacade` 声明再实现，不能让 handler 直接摸数据面内部。
+- **响应只用 `core/api_reply.hpp`**：`apiError/apiBad/apiNotFound/apiOk`、`reqObj`、
+  `reqInt/reqBool/reqStr`。禁止 `status_code = X; ctx->send("{...}")` 手拼 JSON。
+- **写接口必须写审计**：`onRoute*` 在写方法返回 2xx 后会检查本线程是否产生审计，没有就报
+  `[audit] ... 没有写审计`。handler 自己 `writeAudit`/`writeAuditEx` 带上 action 与 target。
+
 ## 前端（管理台与设备本地页）组件规则
 
 管理台在 `rtunnel/relay/admin/web`（Vue 3 + Element Plus 2.x）。设备本地页与管理台共用

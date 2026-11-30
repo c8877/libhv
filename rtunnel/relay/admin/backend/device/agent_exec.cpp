@@ -21,16 +21,14 @@ using nlohmann::json;
 
 int proxyAgentProc(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& devid, const json& req) {
     if (!ownsDevidIn(d, devid)) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return HTTP_STATUS_FORBIDDEN;
     }
     bool online = callRelayVia(d, [d, &devid]() {
                       return d.relay->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
                   }) == "1";
     if (!online) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"device offline\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "device offline");
         return HTTP_STATUS_NOT_FOUND;
     }
     int cap = -1;
@@ -53,8 +51,7 @@ int proxyAgentProc(const AdminDeps& d, const HttpContextPtr& ctx, const std::str
                                                                                      : std::string("0");
                 }) == "1";
     if (!sent) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"" + (err.empty() ? std::string("device offline") : err) + "\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, (err.empty() ? std::string("device offline") : err));
         return HTTP_STATUS_NOT_FOUND;
     }
 
@@ -68,8 +65,7 @@ int proxyAgentProc(const AdminDeps& d, const HttpContextPtr& ctx, const std::str
             return !js.empty();
         });
         if (js.empty()) {
-            ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
-            ctx->send("{\"error\":\"timeout\"}");
+            apiError(ctx, HTTP_STATUS_GATEWAY_TIMEOUT, "timeout");
             return;
         }
         ctx->send(js);
@@ -247,28 +243,24 @@ int handleAgentPower(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     json body = json::parse(ctx->body(), nullptr, false);
     if (body.is_discarded() || !body.is_object()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad json\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad json");
         return HTTP_STATUS_BAD_REQUEST;
     }
     std::string action = body.value("action", std::string());
     if (action != "reboot" && action != "poweroff") {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"action must be reboot or poweroff\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "action must be reboot or poweroff");
         return HTTP_STATUS_BAD_REQUEST;
     }
     std::string password = body.value("password", std::string());
     if (password.empty() || password.size() > 256) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"root password required\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "root password required");
         return HTTP_STATUS_BAD_REQUEST;
     }
     int delay = body.value("delay_ms", 1000);
     if (delay < 0) delay = 0;
     if (delay > 60000) delay = 60000;
     if (!ownsDevidIn(d, devid)) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return HTTP_STATUS_FORBIDDEN;
     }
     writeAudit(d, currentActorSnapshot().username, "agent.power", devid + " " + action);
@@ -284,8 +276,7 @@ int handleAgentPower(const AdminDeps& d, const HttpContextPtr& ctx) {
                                                                                         : std::string("0");
                 }) == "1";
     if (!sent) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"" + (err.empty() ? std::string("device offline") : err) + "\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, (err.empty() ? std::string("device offline") : err));
         return HTTP_STATUS_NOT_FOUND;
     }
     hv::async([d, ctx, rid]() {
@@ -296,8 +287,7 @@ int handleAgentPower(const AdminDeps& d, const HttpContextPtr& ctx) {
             return !js.empty();
         });
         if (js.empty()) {
-            ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
-            ctx->send("{\"error\":\"timeout\"}");
+            apiError(ctx, HTTP_STATUS_GATEWAY_TIMEOUT, "timeout");
             return;
         }
         ctx->send(js);
@@ -310,20 +300,17 @@ int handleAgentProcSignal(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     json body = json::parse(ctx->body(), nullptr, false);
     if (body.is_discarded() || !body.is_object()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad json\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad json");
         return HTTP_STATUS_BAD_REQUEST;
     }
     int pid = body.value("pid", 0);
     int sig = body.value("signal", 15);
     if (pid <= 1) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"invalid pid\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "invalid pid");
         return HTTP_STATUS_BAD_REQUEST;
     }
     if (sig < 1 || sig > 64) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"invalid signal\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "invalid signal");
         return HTTP_STATUS_BAD_REQUEST;
     }
     writeAudit(d, currentActorSnapshot().username, "agent.proc.signal",

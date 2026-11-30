@@ -22,8 +22,7 @@ using nlohmann::json;
 int handleAgentSysinfo(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return HTTP_STATUS_FORBIDDEN;
     }
     bool inc = ctx->param("mode") == "inc";
@@ -53,8 +52,7 @@ int handleAgentSysinfo(const AdminDeps& d, const HttpContextPtr& ctx) {
         uint64_t ts = 0;
         std::string body = offlineBody(ts);
         if (body.empty()) {
-            ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-            ctx->send("{\"error\":\"device offline or no response\"}");
+            apiError(ctx, HTTP_STATUS_NOT_FOUND, "device offline or no response");
             return HTTP_STATUS_NOT_FOUND;
         }
         ctx->send("{\"ts\":" + std::to_string(ts) + ",\"mode\":\"full\",\"cached\":true,\"sysinfo\":" + body + "}");
@@ -69,8 +67,7 @@ int handleAgentSysinfo(const AdminDeps& d, const HttpContextPtr& ctx) {
         uint64_t ts = 0;
         std::string body = offlineBody(ts);
         if (body.empty()) {
-            ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-            ctx->send("{\"error\":\"device offline or no response\"}");
+            apiError(ctx, HTTP_STATUS_NOT_FOUND, "device offline or no response");
             return HTTP_STATUS_NOT_FOUND;
         }
         ctx->send("{\"ts\":" + std::to_string(ts) + ",\"mode\":\"full\",\"cached\":true,\"sysinfo\":" + body + "}");
@@ -98,8 +95,7 @@ int handleAgentSysinfo(const AdminDeps& d, const HttpContextPtr& ctx) {
             stale = !js.empty();
         }
         if (js.empty()) {
-            ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-            ctx->send("{\"error\":\"device offline or no response\"}");
+            apiError(ctx, HTTP_STATUS_NOT_FOUND, "device offline or no response");
             return;
         }
         bool last_full = true;
@@ -118,15 +114,13 @@ int handleAgentSysinfo(const AdminDeps& d, const HttpContextPtr& ctx) {
 int handleAgentNet(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return HTTP_STATUS_FORBIDDEN;
     }
     std::string scope = ctx->param("scope");
     if (scope.empty()) scope = "tcp";
     if (scope != "tcp" && scope != "udp" && scope != "unix" && scope != "ipc" && scope != "all") {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad scope\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad scope");
         return HTTP_STATUS_BAD_REQUEST;
     }
     bool with_proc = ctx->param("proc") != "0";
@@ -188,8 +182,7 @@ int handleAgentNet(const AdminDeps& d, const HttpContextPtr& ctx) {
             ctx->send(j.is_discarded() ? cj : j.dump());
             return HTTP_STATUS_OK;
         }
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"device offline or no response\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "device offline or no response");
         return HTTP_STATUS_NOT_FOUND;
     }
 
@@ -225,8 +218,7 @@ int handleAgentNet(const AdminDeps& d, const HttpContextPtr& ctx) {
                                                                                    : std::string("0");
                 }) == "1";
     if (!sent) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"" + (err.empty() ? std::string("device offline") : err) + "\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, (err.empty() ? std::string("device offline") : err));
         return HTTP_STATUS_NOT_FOUND;
     }
 
@@ -253,8 +245,7 @@ int handleAgentNet(const AdminDeps& d, const HttpContextPtr& ctx) {
                 ctx->send(j.is_discarded() ? cj : j.dump());
                 return;
             }
-            ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
-            ctx->send("{\"error\":\"timeout\"}");
+            apiError(ctx, HTTP_STATUS_GATEWAY_TIMEOUT, "timeout");
             return;
         }
         callRelayVia(d, [d, &key, &js]() {
@@ -273,8 +264,7 @@ int handleAgentNet(const AdminDeps& d, const HttpContextPtr& ctx) {
 int handleAgentScan(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return HTTP_STATUS_OK;
     }
     auto req = json::parse(ctx->body(), nullptr, false);
@@ -292,8 +282,7 @@ int handleAgentScan(const AdminDeps& d, const HttpContextPtr& ctx) {
                       return d.relay->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
                   }) == "1";
     if (!online) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"device offline\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "device offline");
         return HTTP_STATUS_OK;
     }
     int cap = -1;
@@ -302,8 +291,7 @@ int handleAgentScan(const AdminDeps& d, const HttpContextPtr& ctx) {
         return std::string("1");
     });
     if (cap == 0) {
-        ctx->response->status_code = HTTP_STATUS_NOT_IMPLEMENTED;
-        ctx->send("{\"error\":\"agent 版本不支持局域网扫描，请先升级 agent\"}");
+        apiError(ctx, HTTP_STATUS_NOT_IMPLEMENTED, "agent 版本不支持局域网扫描，请先升级 agent");
         return HTTP_STATUS_OK;
     }
 
@@ -320,8 +308,7 @@ int handleAgentScan(const AdminDeps& d, const HttpContextPtr& ctx) {
                                                                                     : std::string("0");
                 }) == "1";
     if (!sent) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"" + (err.empty() ? std::string("device offline") : err) + "\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, (err.empty() ? std::string("device offline") : err));
         return HTTP_STATUS_OK;
     }
 
@@ -339,8 +326,7 @@ int handleAgentScan(const AdminDeps& d, const HttpContextPtr& ctx) {
         }
         json j = json::parse(js, nullptr, false);
         if (j.is_discarded()) {
-            ctx->response->status_code = HTTP_STATUS_BAD_GATEWAY;
-            ctx->send("{\"error\":\"bad scan result\"}");
+            apiError(ctx, HTTP_STATUS_BAD_GATEWAY, "bad scan result");
             return;
         }
         if (!j.value("ok", false)) {
@@ -384,20 +370,17 @@ int handleAgentScan(const AdminDeps& d, const HttpContextPtr& ctx) {
 int handleAgentNmap(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return HTTP_STATUS_FORBIDDEN;
     }
     auto req = json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad json\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad json");
         return HTTP_STATUS_BAD_REQUEST;
     }
     std::string target = req.value("target", std::string());
     if (target.empty()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"先填要扫描的网段，例如 192.168.1.0/24\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "先填要扫描的网段，例如 192.168.1.0/24");
         return HTTP_STATUS_BAD_REQUEST;
     }
     std::string profile = req.value("profile", std::string("ports"));
@@ -415,8 +398,7 @@ int handleAgentNmap(const AdminDeps& d, const HttpContextPtr& ctx) {
                       return d.relay->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
                   }) == "1";
     if (!online) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"device offline\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "device offline");
         return HTTP_STATUS_NOT_FOUND;
     }
     int cap = -1;
@@ -438,8 +420,7 @@ int handleAgentNmap(const AdminDeps& d, const HttpContextPtr& ctx) {
                                                                                      : std::string("0");
                 }) == "1";
     if (!sent) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"" + (err.empty() ? std::string("device offline") : err) + "\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, (err.empty() ? std::string("device offline") : err));
         return HTTP_STATUS_NOT_FOUND;
     }
 
@@ -457,8 +438,7 @@ int handleAgentNmap(const AdminDeps& d, const HttpContextPtr& ctx) {
         }
         auto j = json::parse(js, nullptr, false);
         if (j.is_discarded() || !j.is_object()) {
-            ctx->response->status_code = HTTP_STATUS_BAD_GATEWAY;
-            ctx->send("{\"error\":\"bad nmap result\"}");
+            apiError(ctx, HTTP_STATUS_BAD_GATEWAY, "bad nmap result");
             return;
         }
         j["via_devid"] = devid;
@@ -475,8 +455,7 @@ int handleAgentNmap(const AdminDeps& d, const HttpContextPtr& ctx) {
 int handleAgentDiag(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return HTTP_STATUS_FORBIDDEN;
     }
     writeAudit(d, currentActorSnapshot().username, "agent.diag", devid);
@@ -490,8 +469,7 @@ int handleAgentDiag(const AdminDeps& d, const HttpContextPtr& ctx) {
                                                                                : std::string("0");
                 }) == "1";
     if (!sent) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"" + (err.empty() ? std::string("device offline") : err) + "\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, (err.empty() ? std::string("device offline") : err));
         return HTTP_STATUS_NOT_FOUND;
     }
     hv::async([d, ctx, rid]() {
@@ -503,8 +481,7 @@ int handleAgentDiag(const AdminDeps& d, const HttpContextPtr& ctx) {
                    }) == "1";
         });
         if (!got) {
-            ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
-            ctx->send("{\"error\":\"timeout\"}");
+            apiError(ctx, HTTP_STATUS_GATEWAY_TIMEOUT, "timeout");
             return;
         }
         json m = json::parse(meta, nullptr, false);
@@ -534,14 +511,12 @@ int handleAgentDiag(const AdminDeps& d, const HttpContextPtr& ctx) {
 int handleAgentStorage(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return HTTP_STATUS_FORBIDDEN;
     }
     std::string mount = ctx->param("mount", "/");
     if (mount.empty() || mount[0] != '/' || mount.size() > 256) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad mount\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad mount");
         return HTTP_STATUS_BAD_REQUEST;
     }
     // path 为空表示列分区根；depth 是相对 path 的回传层级
@@ -551,8 +526,7 @@ int handleAgentStorage(const AdminDeps& d, const HttpContextPtr& ctx) {
         if (path[0] != '/' || path.size() > 1024 || outside ||
             path.find("/../") != std::string::npos ||
             (path.size() >= 3 && path.compare(path.size() - 3, 3, "/..") == 0)) {
-            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-            ctx->send("{\"error\":\"bad path\"}");
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad path");
             return HTTP_STATUS_BAD_REQUEST;
         }
     }
@@ -572,8 +546,7 @@ int handleAgentStorage(const AdminDeps& d, const HttpContextPtr& ctx) {
                                                                                        : std::string("0");
                 }) == "1";
     if (!sent) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"" + (err.empty() ? std::string("device offline") : err) + "\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, (err.empty() ? std::string("device offline") : err));
         return HTTP_STATUS_NOT_FOUND;
     }
     hv::async([d, ctx, rid]() {
@@ -585,8 +558,7 @@ int handleAgentStorage(const AdminDeps& d, const HttpContextPtr& ctx) {
                    }) == "1";
         });
         if (!got) {
-            ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
-            ctx->send("{\"error\":\"timeout\"}");
+            apiError(ctx, HTTP_STATUS_GATEWAY_TIMEOUT, "timeout");
             return;
         }
         json m = json::parse(meta, nullptr, false);
@@ -611,8 +583,7 @@ int handleAgentStorage(const AdminDeps& d, const HttpContextPtr& ctx) {
             }
             std::string plain;
             if (!gzipDecompress(body.data() + 1, body.size() - 1, plain)) {
-                ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-                ctx->send("{\"error\":\"gunzip failed\"}");
+                apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "gunzip failed");
                 return;
             }
             ctx->response->content_type = APPLICATION_JSON;
@@ -625,8 +596,7 @@ int handleAgentStorage(const AdminDeps& d, const HttpContextPtr& ctx) {
             return;
         }
         // 首字节只可能是 '\1'（gzip）或 '\0'（明文），其它都是协议错误
-        ctx->response->status_code = HTTP_STATUS_BAD_GATEWAY;
-        ctx->send("{\"error\":\"bad storage response\"}");
+        apiError(ctx, HTTP_STATUS_BAD_GATEWAY, "bad storage response");
     });
     return HTTP_STATUS_NEXT;
 }
@@ -663,8 +633,7 @@ int handleAgentProcDetail(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     int pid = atoi(ctx->param("pid").c_str());
     if (pid <= 0) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"invalid pid\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "invalid pid");
         return HTTP_STATUS_BAD_REQUEST;
     }
     json req;

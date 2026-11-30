@@ -7,6 +7,7 @@
 #include "core/admin_types.hpp"
 
 #include "core/admin_util.hpp"
+#include "common/logging.hpp"
 #include "common/token_util.hpp"
 
 #include <atomic>
@@ -438,15 +439,40 @@ void emitEventTo(const AdminDeps& d, const std::string& type, const std::string&
     if (d.bus) d.bus->publish(type, data_json);
 }
 
+namespace {
+
+// 写接口必须留下审计。之前靠每个 handler 自觉：新增一条 POST 忘了 writeAudit，
+// 没有任何检查会失败（check:docs 只校验「路由 ↔ 文档」对表）。
+// 这里在路由层做一次运行期自检：写方法返回 2xx 但本线程一条审计都没写，
+// 就按路由名告警一次——同一个路由只报一次，不刷屏。
+void auditRequire(const char* method, const char* path, int before) {
+    if (before != auditSeqTls()) return;
+    if (strcmp(method, "POST") != 0 && strcmp(method, "PUT") != 0 &&
+        strcmp(method, "DELETE") != 0 && strcmp(method, "PATCH") != 0)
+        return;
+    static std::mutex mu;
+    static std::set<std::string> seen;
+    std::string key = std::string(method) + " " + path;
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        if (!seen.insert(key).second) return;
+    }
+    logf_e_("[audit] %s 返回成功但没有写审计：写接口必须调用 writeAudit/writeAuditEx", key.c_str());
+}
+
+}  // namespace
+
 void onRoute(const AdminDeps& d, const char* need, const char* method, const char* path,
              AdminHandler h) {
     if (d.service == nullptr) return;
     AdminDeps deps = d;
-    d.service->Handle(method, path, [deps, need, h](const HttpContextPtr& ctx) {
+    d.service->Handle(method, path, [deps, need, h, method, path](const HttpContextPtr& ctx) {
         std::string role;
         int rc = checkPerm(deps, ctx, need, role);
         if (rc) return rc;
+        const int audit_before = auditSeqTls();
         h(deps, ctx);
+        if ((int)ctx->response->status_code < 400) auditRequire(method, path, audit_before);
         return 200;
     });
 }
@@ -455,11 +481,13 @@ void onRoleRoute(const AdminDeps& d, const char* need, const char* method, const
                  AdminRoleHandler h) {
     if (d.service == nullptr) return;
     AdminDeps deps = d;
-    d.service->Handle(method, path, [deps, need, h](const HttpContextPtr& ctx) {
+    d.service->Handle(method, path, [deps, need, h, method, path](const HttpContextPtr& ctx) {
         std::string role;
         int rc = checkPerm(deps, ctx, need, role);
         if (rc) return rc;
+        const int audit_before = auditSeqTls();
         h(deps, ctx, role);
+        if ((int)ctx->response->status_code < 400) auditRequire(method, path, audit_before);
         return 200;
     });
 }
@@ -477,11 +505,14 @@ void onRouteAsync(const AdminDeps& d, const char* need, const char* method, cons
                   AdminHandlerR h) {
     if (d.service == nullptr) return;
     AdminDeps deps = d;
-    d.service->Handle(method, path, [deps, need, h](const HttpContextPtr& ctx) {
+    d.service->Handle(method, path, [deps, need, h, method, path](const HttpContextPtr& ctx) {
         std::string role;
         int rc = checkPerm(deps, ctx, need, role);
         if (rc) return rc;
-        return h(deps, ctx);
+        const int audit_before = auditSeqTls();
+        const int code = h(deps, ctx);
+        if ((int)ctx->response->status_code < 400 && code < 400) auditRequire(method, path, audit_before);
+        return code;
     });
 }
 
@@ -489,11 +520,14 @@ void onRoleRouteAsync(const AdminDeps& d, const char* need, const char* method, 
                       AdminRoleHandlerR h) {
     if (d.service == nullptr) return;
     AdminDeps deps = d;
-    d.service->Handle(method, path, [deps, need, h](const HttpContextPtr& ctx) {
+    d.service->Handle(method, path, [deps, need, h, method, path](const HttpContextPtr& ctx) {
         std::string role;
         int rc = checkPerm(deps, ctx, need, role);
         if (rc) return rc;
-        return h(deps, ctx, role);
+        const int audit_before = auditSeqTls();
+        const int code = h(deps, ctx, role);
+        if ((int)ctx->response->status_code < 400 && code < 400) auditRequire(method, path, audit_before);
+        return code;
     });
 }
 
@@ -501,11 +535,13 @@ void onActorRoute(const AdminDeps& d, const char* need, const char* method, cons
                   AdminActorHandler h) {
     if (d.service == nullptr) return;
     AdminDeps deps = d;
-    d.service->Handle(method, path, [deps, need, h](const HttpContextPtr& ctx) {
+    d.service->Handle(method, path, [deps, need, h, method, path](const HttpContextPtr& ctx) {
         std::string role;
         int rc = checkPerm(deps, ctx, need, role);
         if (rc) return rc;
+        const int audit_before = auditSeqTls();
         h(deps, ctx, currentActorSnapshot());
+        if ((int)ctx->response->status_code < 400) auditRequire(method, path, audit_before);
         return (int)ctx->response->status_code;
     });
 }
@@ -515,11 +551,13 @@ void onActionRoute(const AdminDeps& d, const char* need, const char* method, con
     if (d.service == nullptr) return;
     AdminDeps deps = d;
     const std::string act = action ? action : "";
-    d.service->Handle(method, path, [deps, need, h, act](const HttpContextPtr& ctx) {
+    d.service->Handle(method, path, [deps, need, h, act, method, path](const HttpContextPtr& ctx) {
         std::string role;
         int rc = checkPerm(deps, ctx, need, role);
         if (rc) return rc;
+        const int audit_before = auditSeqTls();
         h(deps, ctx, act);
+        if ((int)ctx->response->status_code < 400) auditRequire(method, path, audit_before);
         return (int)ctx->response->status_code;
     });
 }

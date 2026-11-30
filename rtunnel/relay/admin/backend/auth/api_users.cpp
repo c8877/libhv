@@ -2,6 +2,7 @@
 // 账号/会话/设备归属 API（SQLite）
 #include "common/logging.hpp"
 #include "core/admin_server.hpp"
+#include "core/api_reply.hpp"
 #include "core/admin_util.hpp"
 #include "cpputil/json.hpp"
 
@@ -50,13 +51,11 @@ static void handleSetupStatus(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 static void handleSetup(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (!d.db->ok()) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db not available\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db not available");
         return;
     }
     if (d.db->initialized()) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"already initialized\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "already initialized");
         return;
     }
     json req = json::parse(ctx->body(), nullptr, false);
@@ -64,14 +63,12 @@ static void handleSetup(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string user = req.value("username", "");
     std::string pass = req.value("password", "");
     if (d.cfg->token.empty() || token != d.cfg->token) {
-        ctx->response->status_code = HTTP_STATUS_UNAUTHORIZED;
-        ctx->send("{\"error\":\"bad bootstrap token\"}");
+        apiError(ctx, HTTP_STATUS_UNAUTHORIZED, "bad bootstrap token");
         return;
     }
     std::string err;
     if (!d.db->createUser(user, pass, "admin", err)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"" + err + "\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, err);
         return;
     }
     writeAudit(d, "setup", "account.create", "admin " + user);
@@ -81,8 +78,7 @@ static void handleSetup(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 static void handleLogin(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (!d.db->ok()) {
-        ctx->response->status_code = HTTP_STATUS_SERVICE_UNAVAILABLE;
-        ctx->send("{\"error\":\"db not available\"}");
+        apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, "db not available");
         return;
     }
     json req = json::parse(ctx->body(), nullptr, false);
@@ -107,14 +103,12 @@ static void handleLogin(const AdminDeps& d, const HttpContextPtr& ctx) {
         }
         auto it = g_login_fail.find(user);
         if (it != g_login_fail.end() && it->second.second > time(NULL)) {
-            ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-            ctx->send("{\"error\":\"locked, try later\"}");
+            apiError(ctx, HTTP_STATUS_FORBIDDEN, "locked, try later");
             return;
         }
         auto ii = g_ip_fail.find(ip);
         if (ii != g_ip_fail.end() && ii->second.second > time(NULL)) {
-            ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-            ctx->send("{\"error\":\"too many attempts, try later\"}");
+            apiError(ctx, HTTP_STATUS_FORBIDDEN, "too many attempts, try later");
             return;
         }
     }
@@ -132,8 +126,7 @@ static void handleLogin(const AdminDeps& d, const HttpContextPtr& ctx) {
             auto& is = g_ip_fail[ip];
             if (++is.first >= lf * 3) { is.first = 0; is.second = time(NULL) + lm * 60; }
         }
-        ctx->response->status_code = HTTP_STATUS_UNAUTHORIZED;
-        ctx->send("{\"error\":\"bad username or password\"}");
+        apiError(ctx, HTTP_STATUS_UNAUTHORIZED, "bad username or password");
         return;
     }
     {
@@ -144,8 +137,7 @@ static void handleLogin(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string sid = AdminDb::randomHex(32);
     int hours = d.settings->intOf("auth.session_hours", 12);
     if (sid.empty() || !d.db->createSession(AdminDb::sha256Hex(sid), u.id, AdminDb::nowMs() + (long long)hours * 3600 * 1000)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"session create failed\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "session create failed");
         return;
     }
     bool https = adminReqIsHttps(ctx);
@@ -230,8 +222,7 @@ static void handleUserCreate(const AdminDeps& d, const HttpContextPtr& ctx, cons
     std::string pass = req.value("password", "");
     std::string role = req.value("role", "viewer");
     if (!canCreateRole(actor, role)) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"cannot create this role\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "cannot create this role");
         return;
     }
     // 建账号 = 把该角色的内置组授予对方：组的授权面必须在自己范围内
@@ -239,16 +230,14 @@ static void handleUserCreate(const AdminDeps& d, const HttpContextPtr& ctx, cons
     if (d.db->permRoleScope(role, rs)) {
         std::string why = grantDeniedIn(d, rs);
         if (!why.empty()) {
-            ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-            ctx->send("{\"error\":\"" + why + "\"}");
+            apiError(ctx, HTTP_STATUS_FORBIDDEN, why);
             return;
         }
     }
     std::string err;
     if (!d.db->createUser(user, pass, role, err)) {
         logf_e_("[admin] create user '%s' failed: %s", user.c_str(), err.c_str());
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"" + err + "\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, err);
         return;
     }
     writeAudit(d, actor.username, "account.create", role + " " + user);
@@ -262,22 +251,19 @@ static void handleUserPassword(const AdminDeps& d, const HttpContextPtr& ctx, co
     std::string oldp = req.value("old_password", "");
     std::string newp = req.value("new_password", "");
     if ((int)newp.size() < d.settings->intOf("auth.password_min", 8)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"password too short\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "password too short");
         return;
     }
     DbUser target;
     if (!d.db->findUserById(id, target)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"no such user\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "no such user");
         return;
     }
     if (actor.id == id) {
         DbUser me;
         std::string hash;
         if (!d.db->findUser(actor.username, me, &hash) || !AdminDb::verifyPassword(oldp, hash)) {
-            ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-            ctx->send("{\"error\":\"old password wrong\"}");
+            apiError(ctx, HTTP_STATUS_FORBIDDEN, "old password wrong");
             return;
         }
     } else {
@@ -285,15 +271,13 @@ static void handleUserPassword(const AdminDeps& d, const HttpContextPtr& ctx, co
         d.db->permScopeOfUser(id, ts);
         // 重置他人密码等同于接管账号：目标当前权限必须在自己的范围内
         if (!permAllowed("account.write") || !manageDeniedIn(d, ts).empty()) {
-            ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-            ctx->send("{\"error\":\"forbidden\"}");
+            apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
             return;
         }
     }
     std::string err;
     if (!d.db->setPassword(id, newp, err)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"" + err + "\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, err);
         return;
     }
     d.db->dropUserSessions(id);
@@ -308,22 +292,19 @@ static void handleUserStatus(const AdminDeps& d, const HttpContextPtr& ctx, cons
     json req = json::parse(ctx->body(), nullptr, false);
     std::string status = req.value("status", "");
     if (status != "active" && status != "disabled") {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad status\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad status");
         return;
     }
     DbUser target;
     if (!d.db->findUserById(id, target)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"no such user\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "no such user");
         return;
     }
     DbPermScope ts;
     d.db->permScopeOfUser(id, ts);
     bool allowed = canManage(actor, target) && manageDeniedIn(d, ts).empty();
     if (!allowed || id == actor.id) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return;
     }
     d.db->setStatus(id, status);
@@ -340,16 +321,14 @@ static void handleUserDelete(const AdminDeps& d, const HttpContextPtr& ctx, cons
     long long id = atoll(ctx->param("id").c_str());
     DbUser target;
     if (!d.db->findUserById(id, target)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"no such user\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "no such user");
         return;
     }
     DbPermScope ts;
     d.db->permScopeOfUser(id, ts);
     bool allowed = canManage(actor, target) && manageDeniedIn(d, ts).empty();
     if (!allowed || id == actor.id) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return;
     }
     d.db->removeUser(id);
@@ -364,14 +343,12 @@ static void handleUserRole(const AdminDeps& d, const HttpContextPtr& ctx, const 
     json req = json::parse(ctx->body(), nullptr, false);
     std::string role = req.value("role", "");
     if (!roleKnown(role)) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad role\"}");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad role");
         return;
     }
     DbUser target;
     if (!d.db->findUserById(id, target)) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"no such user\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "no such user");
         return;
     }
     DbPermScope before;
@@ -381,13 +358,11 @@ static void handleUserRole(const AdminDeps& d, const HttpContextPtr& ctx, const 
     std::string why = manageDeniedIn(d, before);
     if (why.empty() && have_role_scope) why = grantDeniedIn(d, rs);
     if (!canManage(actor, target) || id == actor.id || !canCreateRole(actor, role) || !why.empty()) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"" + (why.empty() ? std::string("forbidden") : why) + "\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, (why.empty() ? std::string("forbidden") : why));
         return;
     }
     if (!d.db->setRole(id, role)) {
-        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
-        ctx->send("{\"error\":\"db error\"}");
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
         return;
     }
     writeAudit(d, actor.username, "account.role", target.username + " -> " + role);

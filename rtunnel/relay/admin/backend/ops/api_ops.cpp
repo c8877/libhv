@@ -25,13 +25,11 @@ void handleKickStream(const AdminDeps& d, const HttpContextPtr& ctx, const std::
         return std::string();
     });
     if (found == 2) {
-        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
-        ctx->send("{\"error\":\"forbidden\"}");
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return;
     }
     if (!found) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"stream not found\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "stream not found");
         return;
     }
     writeAudit(d, role, "streams.kick", "a_sid=" + std::to_string(a_sid));
@@ -54,8 +52,7 @@ void handleKickAgent(const AdminDeps& d, const HttpContextPtr& ctx, const std::s
         return std::string();
     });
     if (!found) {
-        ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
-        ctx->send("{\"error\":\"device not online\"}");
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "device not online");
         return;
     }
     writeAudit(d, role, "agents.kick", devid);

@@ -22,7 +22,7 @@
 #include "http/server/HttpContext.h"
 #include "http/server/WebSocketServer.h"
 
-#include "relay/relay_server.hpp"
+#include "relay/relay_facade.hpp"
 #include "relay/audit_log.hpp"
 #include "core/admin_types.hpp"
 #include "core/admin_db.hpp"
@@ -40,7 +40,7 @@ std::string certsJson(const AdminDeps& d);
 
 class AdminServer {
 public:
-    explicit AdminServer(RelayServer* relay)
+    explicit AdminServer(RelayFacade* relay)
         : relay_(relay), server_(&service_), core_(std::make_shared<AdminCore>()) {}
 
     int  start(const AdminConfig& cfg);
@@ -128,7 +128,7 @@ private:
     void cleanupAudit(int days);
     void cleanupUploads();
 
-    RelayServer*    relay_;
+    RelayFacade*    relay_;
     hv::HttpService service_;
     hv::HttpServer  server_;
     // 所有会被 handler / 后台线程共享的状态都在这里；AdminDeps 持有同一个 shared_ptr，

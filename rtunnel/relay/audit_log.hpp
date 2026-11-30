@@ -20,6 +20,14 @@ struct AuditEntry {
     std::string op_id;         // operations.id（可空）
 };
 
+// 本线程写过多少条审计。路由层用它判断「写接口成功后到底有没有写审计」：
+// 写方法返回 2xx 但计数器没变，就说明这个 handler 忘了。计数只用于自检，
+// 不进任何持久化。定义为 inline 变量（局部 static thread_local）避免额外源文件。
+inline int& auditSeqTls() {
+    static thread_local int n = 0;
+    return n;
+}
+
 class AuditLog {
 public:
     void init(const std::string& path);   // 空 path = 仅内存，不落盘
