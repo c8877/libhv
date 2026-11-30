@@ -21,7 +21,8 @@ const h = require('../lib/harness')
   h.check('有类型筛选', /全部类型/.test(kinds), kinds)
   const tabs = await p.locator('.el-tabs__item').allInnerTexts()
   h.check('状态 tab', tabs.length === 5 && tabs[0].includes('全部') && tabs[3].includes('失败'), tabs)
-  h.check('初始为空', (await p.locator('.el-table__row:visible').count()) === 0)
+  // 播种数据里有 5 条（file/ota），首屏应能列出来；空态在「部署」过滤里验证
+  h.check('初始加载列表', (await p.locator('.el-table__row:visible').count()) >= 1)
 
   // 造一条文件分发任务
   const created = await api('/api/v1/distributions', {
@@ -78,5 +79,5 @@ const h = require('../lib/harness')
 
   h.check('无脚本错误', errs.length === 0, errs.slice(0, 3))
   await b.close()
-  process.exit(h.failed ? 1 : 0)
+  h.finish()
 })().catch((e) => { console.error(e); process.exit(1) })

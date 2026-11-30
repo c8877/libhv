@@ -115,7 +115,7 @@
       <el-table-column prop="status" label="状态" width="100" sortable="custom"
                        :sort-orders="TEXT_ORDERS">
         <template #default="{ row }">
-          <el-tag :type="statusType(row.status)" size="small">{{ statusText(row.status) }}</el-tag>
+          <el-tag :type="statusType(row.status, row.phase)" size="small">{{ statusText(row.status, row.phase) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="进度" width="150">

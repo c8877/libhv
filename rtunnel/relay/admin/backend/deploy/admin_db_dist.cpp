@@ -33,6 +33,8 @@ static void fillDistRow(sqlite3_stmt* st, nlohmann::json& j) {
     j["file_sha"] = dbColText(st, 21);
     j["kind"] = dbColText(st, 22);
     j["target_version"] = dbColText(st, 23);
+    // OTA 阶段：空 = 传输中，之后 verifying/installing/confirming
+    j["phase"] = dbColText(st, 24);
 }
 
 bool AdminDb::distInsert(const std::string& batch, const std::string& devid, const std::string& file,
@@ -216,7 +218,8 @@ bool AdminDb::distList(const std::string& status, const std::string& q, const st
 
     std::string sql = "SELECT id,batch_id,devid,file_name,file_size,sub_dir,target_path,status,"
         "start_at_ms,deadline_at_ms,retry_count,max_retries,next_retry_ms,extend_count,sent,error,"
-        "relay_tid,actor,created_ms,started_ms,finished_ms,file_sha,kind,target_version FROM tasks"+where +
+        "relay_tid,actor,created_ms,started_ms,finished_ms,file_sha,kind,target_version,"
+        "json_extract(progress,'$.phase') FROM tasks"+where +
         " ORDER BY " + order + " LIMIT ? OFFSET ?";
     if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
     int idx = 1;
@@ -241,7 +244,7 @@ bool AdminDb::distDue(std::string& json_out) {
     const char* sql = "SELECT id,batch_id,devid,file_name,file_size,sub_dir,target_path,status,"
         "start_at_ms,deadline_at_ms,retry_count,max_retries,next_retry_ms,extend_count,sent,error,"
         "relay_tid,actor,created_ms,started_ms,finished_ms,file_sha,kind,target_version FROM tasks"
-        " WHERE kind IN ('file','ota') AND status IN ('scheduled','queued','running','verifying','installing','confirming') ORDER BY id";
+        " WHERE kind IN ('file','ota') AND status IN ('scheduled','queued','running') ORDER BY id";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     nlohmann::json arr = nlohmann::json::array();
     while (sqlite3_step(st) == SQLITE_ROW) {
@@ -333,15 +336,17 @@ bool AdminDb::distAlreadyPushed(const std::string& devid, const std::string& sha
     return found;
 }
 
-bool AdminDb::distSetPhase(long long id, const std::string& status, const std::string& error,
+bool AdminDb::distSetPhase(long long id, const std::string& phase, const std::string& error,
                            long long sent, long long relay_tid, long long started_ms) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    const char* sql = "UPDATE tasks SET status=?, error=?,"
-        " progress=json_set(progress,'$.sent',?,'$.relay_tid',?), started_ms=? WHERE id=?";
+    // OTA 的阶段不再占用 status：status 始终 running，阶段进 progress.phase，
+    // 列表页按 phase 显示「版本校验 / 安装中 / 等待重启」
+    const char* sql = "UPDATE tasks SET status='running', error=?,"
+        " progress=json_set(progress,'$.phase',?,'$.sent',?,'$.relay_tid',?), started_ms=? WHERE id=?";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
-    sqlite3_bind_text(st, 1, status.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 2, error.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 1, error.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, phase.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int64(st, 3, sent);
     sqlite3_bind_int64(st, 4, relay_tid);
     sqlite3_bind_int64(st, 5, started_ms);
@@ -355,7 +360,7 @@ bool AdminDb::distOtaActive(const std::string& devid) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
     const char* sql = "SELECT 1 FROM tasks WHERE target=? AND kind='ota'"
-        " AND status IN ('scheduled','queued','running','verifying','installing','confirming') LIMIT 1";
+        " AND status IN ('scheduled','queued','running') LIMIT 1";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_text(st, 1, devid.c_str(), -1, SQLITE_TRANSIENT);
     bool found = (sqlite3_step(st) == SQLITE_ROW);
@@ -380,9 +385,10 @@ bool AdminDb::distRecover() {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
     const char* sql = "UPDATE tasks SET status='queued',"
-        " progress=json_set(progress,'$.relay_tid',0), next_run_ms=0,"
+        " progress=json_set(progress,'$.relay_tid',0,'$.phase',''), next_run_ms=0,"
         " error=CASE WHEN kind='relay' THEN 'relay sync restarted' ELSE 'relay restarted' END"
-        " WHERE status IN ('running','verifying','installing')";
+        " WHERE status='running' AND COALESCE(json_extract(progress,'$.phase'),'')"
+        "     IN ('','verifying','installing')";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     int rc = sqlite3_step(st);
     sqlite3_finalize(st);

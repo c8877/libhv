@@ -31,9 +31,10 @@ relay 下发安装指令，统一记录在 `distribution_tasks`（`kind: "ota"`�
 7. **确认**：新 agent 启动时 `ExecStartPre=agent-boot-check.sh` 计数；AUTH_OK 后清 pending、
    上报 SYSINFO（含版本与 `caps.arch`），relay 在 `confirming` 阶段比对目标版本 → `success`。
 
-状态：`scheduled → queued → running → verifying → installing → confirming → success`；
-失败分支 `failed / timeout / conflict / unsupported / canceled`。重试沿用分发任务的退避与
-截止时间。
+状态：`scheduled → queued → running → success`；OTA 的阶段记在 `progress.phase`：
+`verifying`（版本校验）→ `installing`（安装）→ `confirming`（等待重启确认），
+`status` 在三个阶段里始终是 `running`。失败分支 `failed / timeout / conflict / unsupported / canceled`。
+重试沿用分发任务的退避与截止时间。
 
 ## 失败与回滚
 

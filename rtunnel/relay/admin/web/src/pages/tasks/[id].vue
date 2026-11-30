@@ -11,7 +11,7 @@
       <div class="panel-head">
         <h2>任务 #{{ t.id }}</h2>
         <el-tag :type="taskKindType(t.kind)" size="small">{{ taskKindText(t.kind) }}</el-tag>
-        <el-tag :type="statusType(t.status)" size="small">{{ statusText(t.status) }}</el-tag>
+        <el-tag :type="statusType(t.status, t.phase)" size="small">{{ statusText(t.status, t.phase) }}</el-tag>
         <span class="spacer" />
         <el-button v-if="canRetry(t.status, t.kind)" type="primary" @click="retry">重试</el-button>
         <el-button v-if="canCancel(t.status, t.kind)" @click="cancel">取消</el-button>

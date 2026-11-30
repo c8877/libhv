@@ -7,6 +7,7 @@ const TASK_STATUS = {
   queued: ['排队中', 'warning'],
   pending: ['待设备上线', 'info'],     // relay：设备离线/发送失败，等重连
   running: ['进行中', 'warning'],
+  // 这三个只会出现在旧库里；启动迁移会把它们搬进 progress.phase
   verifying: ['版本校验', 'warning'],
   installing: ['安装中', 'warning'],
   confirming: ['等待重启', 'warning'],
@@ -22,11 +23,20 @@ const TASK_STATUS = {
 
 const UNKNOWN = ['未知', 'warning']
 
-export function taskStatusText(s) {
+// OTA 阶段：status 始终 running，阶段在 progress.phase / 接口摊平的 phase 字段
+const TASK_PHASE = {
+  verifying: '版本校验',
+  installing: '安装中',
+  confirming: '等待重启',
+}
+
+export function taskStatusText(s, phase) {
+  if (s === 'running' && TASK_PHASE[phase]) return TASK_PHASE[phase]
   return (TASK_STATUS[s] || UNKNOWN)[0]
 }
 
-export function taskStatusType(s) {
+export function taskStatusType(s, phase) {
+  if (s === 'running' && TASK_PHASE[phase]) return 'warning'
   return (TASK_STATUS[s] || UNKNOWN)[1]
 }
 
@@ -76,7 +86,7 @@ export function taskPercent(task) {
   const size = Number(p.size != null ? p.size : task.file_size) || 0
   const sent = Number(g.sent != null ? g.sent : task.sent) || 0
   if (task.status === 'success') return 100
-  if (['verifying', 'installing', 'confirming'].includes(task.status)) return 100
+  if (task.phase || g.phase) return 100
   if (!size) return 0
   return Math.min(100, Math.floor((sent * 100) / size))
 }

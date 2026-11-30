@@ -117,7 +117,11 @@ void notifyTaskFailedIn(const AdminDeps& d, long long id, const std::string& dev
     ev.key = "task:" + std::to_string(id) + ":" + status;
     ev.event = "task.failed";
     ev.level = (status == "timeout") ? "warning" : "critical";
-    ev.title = (kind == "ota" ? "OTA 任务" : "分发任务") + status;
+    const char* kind_text = "分发任务";
+    if (kind == "ota") kind_text = "OTA 任务";
+    else if (kind == "relay") kind_text = "中继下发任务";
+    else if (kind == "deploy") kind_text = "部署作业";
+    ev.title = std::string(kind_text) + status;
     ev.text = "任务 #" + std::to_string(id) + " → " + devid + " " + status;
     if (!err.empty()) ev.text += "：" + err;
     json det;

@@ -30,10 +30,11 @@ void AdminServer::distTick(long long now) {
     int running = 0;
     for (auto& j : arr) {
         std::string st = j.value("status", "");
-        if (st == "running" || st == "verifying" || st == "installing" || st == "confirming") {
+        if (st == "running") {
             dist_active[j["id"].get<long long>()] = (uint32_t)j.value("relay_tid", 0);
             dist_busy_dev.insert(j.value("devid", std::string()));
-            if (st == "running") running++;
+            // 只有传输阶段占并发名额；校验/安装/确认不占
+            if (j.value("phase", std::string()).empty()) running++;
         }
     }
     core_->dist_active.store((int)dist_active.size(), std::memory_order_relaxed);
@@ -68,8 +69,77 @@ void AdminServer::distTick(long long now) {
         std::string devid = j.value("devid", std::string());
         std::string kind = j.value("kind", std::string("file"));
         std::string version = j.value("target_version", std::string());
+        std::string phase = j.value("phase", std::string());
 
         if (st == "running") {
+            // OTA 的阶段写在 progress.phase：空 = 传输中，之后依次
+            // verifying（版本校验）→ installing（安装）→ confirming（等待重启确认）
+            if (phase == "verifying" || phase == "installing") {
+                uint32_t tid = (uint32_t)j.value("relay_tid", 0);
+                long long started = j.value("started_ms", 0LL);
+                std::string p = callRelay([this, tid]() { return relay_->otaApplyProgress(tid); });
+                auto pg = json::parse(p, nullptr, false);
+                if (pg.is_discarded() || !pg.value("found", false)) {
+                    dist_active.erase(id);
+                    failRow(j, "relay lost ota apply", sent, "failed");
+                    continue;
+                }
+                std::string ap_phase = pg.value("phase", std::string());
+                if (phase == "verifying" && (ap_phase == "verified" || ap_phase == "installed")) {
+                    // 先把“版本校验通过”落库，下一 tick 再进入安装/确认，阶段可在任务页看到
+                    core_->db.distSetPhase(id, "installing", "", sent, tid, started ? started : now);
+                    continue;
+                }
+                if (pg.value("done", false)) {
+                    dist_active.erase(id);
+                    if (pg.value("ok", false)) {
+                        core_->db.distSetPhase(id, "confirming", "", sent, tid, now);
+                    } else {
+                        failRow(j, pg.value("error", std::string("install failed")), sent, "failed");
+                    }
+                    continue;
+                }
+                if (started > 0 && now - started > apply_timeout_ms) {
+                    callRelay([this, tid]() { return relay_->cancelOtaApply(tid) ? "1" : "0"; });
+                    dist_active.erase(id);
+                    failRow(j, "ota apply timeout", sent, "timeout");
+                }
+                continue;
+            }
+
+            if (phase == "confirming") {
+                long long started = j.value("started_ms", 0LL);
+                uint32_t tid = (uint32_t)j.value("relay_tid", 0);
+                if (tid) {
+                    // exec 失败时 agent 会补发失败 ACK，立即收敛不必等满超时
+                    std::string ap = callRelay([this, tid]() { return relay_->otaApplyProgress(tid); });
+                    auto ag = json::parse(ap, nullptr, false);
+                    if (!ag.is_discarded() && ag.value("done", false) && !ag.value("ok", false)) {
+                        dist_active.erase(id);
+                        dist_busy_dev.erase(devid);
+                        failRow(j, ag.value("error", std::string("restart failed")), sent, "failed");
+                        continue;
+                    }
+                }
+                std::string cur = callRelay([this, &devid]() { return relay_->agentVersion(devid.c_str()); });
+                if (!cur.empty() && cur == version) {
+                    dist_active.erase(id);
+                    dist_busy_dev.erase(devid);
+                    taskFinishOk(id, kind, devid, j.value("retry_count", 0), j.value("file_size", 0LL),
+                                 now, version);
+                    continue;
+                }
+                if (started > 0 && now - started > apply_timeout_ms) {
+                    std::string err = "version not confirmed";
+                    if (!cur.empty()) err += " (agent reports " + cur + ")";
+                    dist_active.erase(id);
+                    dist_busy_dev.erase(devid);
+                    failRow(j, err, sent, "failed");
+                }
+                continue;
+            }
+
+            // 传输阶段（phase 为空）
             uint32_t tid = (uint32_t)j.value("relay_tid", 0);
             std::string p = callRelay([this, tid]() { return relay_->pushProgress(tid); });
             auto pg = json::parse(p, nullptr, false);
@@ -122,71 +192,6 @@ void AdminServer::distTick(long long now) {
                 dist_busy_dev.erase(devid);
                 running--;
                 failRow(j, "deadline exceeded", sent, "timeout");
-            }
-            continue;
-        }
-
-        if (st == "verifying" || st == "installing") {
-            uint32_t tid = (uint32_t)j.value("relay_tid", 0);
-            long long started = j.value("started_ms", 0LL);
-            std::string p = callRelay([this, tid]() { return relay_->otaApplyProgress(tid); });
-            auto pg = json::parse(p, nullptr, false);
-            if (pg.is_discarded() || !pg.value("found", false)) {
-                dist_active.erase(id);
-                failRow(j, "relay lost ota apply", sent, "failed");
-                continue;
-            }
-            std::string phase = pg.value("phase", std::string());
-            if (st == "verifying" && (phase == "verified" || phase == "installed")) {
-                // 先把“版本校验通过”落库，下一 tick 再进入安装/确认，阶段可在任务页看到
-                core_->db.distSetPhase(id, "installing", "", sent, tid, started ? started : now);
-                continue;
-            }
-            if (pg.value("done", false)) {
-                dist_active.erase(id);
-                if (pg.value("ok", false)) {
-                    core_->db.distSetPhase(id, "confirming", "", sent, tid, now);
-                } else {
-                    failRow(j, pg.value("error", std::string("install failed")), sent, "failed");
-                }
-                continue;
-            }
-            if (started > 0 && now - started > apply_timeout_ms) {
-                callRelay([this, tid]() { return relay_->cancelOtaApply(tid) ? "1" : "0"; });
-                dist_active.erase(id);
-                failRow(j, "ota apply timeout", sent, "timeout");
-            }
-            continue;
-        }
-
-        if (st == "confirming") {
-            long long started = j.value("started_ms", 0LL);
-            uint32_t tid = (uint32_t)j.value("relay_tid", 0);
-            if (tid) {
-                // exec 失败时 agent 会补发失败 ACK，立即收敛不必等满超时
-                std::string ap = callRelay([this, tid]() { return relay_->otaApplyProgress(tid); });
-                auto ag = json::parse(ap, nullptr, false);
-                if (!ag.is_discarded() && ag.value("done", false) && !ag.value("ok", false)) {
-                    dist_active.erase(id);
-                    dist_busy_dev.erase(devid);
-                    failRow(j, ag.value("error", std::string("restart failed")), sent, "failed");
-                    continue;
-                }
-            }
-            std::string cur = callRelay([this, &devid]() { return relay_->agentVersion(devid.c_str()); });
-            if (!cur.empty() && cur == version) {
-                dist_active.erase(id);
-                dist_busy_dev.erase(devid);
-                taskFinishOk(id, kind, devid, j.value("retry_count", 0), j.value("file_size", 0LL),
-                             now, version);
-                continue;
-            }
-            if (started > 0 && now - started > apply_timeout_ms) {
-                std::string err = "version not confirmed";
-                if (!cur.empty()) err += " (agent reports " + cur + ")";
-                dist_active.erase(id);
-                dist_busy_dev.erase(devid);
-                failRow(j, err, sent, "failed");
             }
             continue;
         }

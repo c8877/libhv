@@ -634,6 +634,12 @@ bool AdminDb::migrate(std::string& err) {
     exec("DELETE FROM settings WHERE key LIKE 'ai.%'", err);
     exec("DELETE FROM perm_group_resources WHERE resource_key='ai.config'", err);
     exec("DELETE FROM perm_resources WHERE key='ai.config'", err);
+    // 老库的 OTA 阶段还写在 status 上（verifying/installing/confirming），
+    // 统一搬进 progress.phase，status 回到 running；幂等，没有这类行时是空操作。
+    if (!exec("UPDATE tasks SET progress=json_set(progress,'$.phase',status), status='running'"
+              " WHERE status IN ('verifying','installing','confirming')",
+              err))
+        return false;
     // 三张旧任务表（distribution_tasks / relay_sync_task / deploy_jobs）迁到
     // tasks / task_batches / task_events，迁完校验行数并删旧表。幂等：标记位 + 行数。
     if (!taskMigrateLegacy(err)) return false;

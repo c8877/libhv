@@ -20,7 +20,9 @@ namespace {
 // 任务状态分组：active 含进行中的行；done/failed_group 是对外的筛选口径
 void appendStatusFilter(std::string& where, std::vector<std::string>& args, const std::string& status) {
     if (status == "active") {
-        where += " AND status IN ('scheduled','queued','running','verifying','installing','confirming')";
+        // 行级进行中：分发/OTA 只有 scheduled/queued/running；中继还有 pending（待上线）、
+        // waiting（等下一波）。阶段（verifying 等）已挪到 progress.phase，不再是状态。
+        where += " AND status IN ('scheduled','queued','running','pending','waiting')";
     } else if (status == "done") {
         where += " AND status='success'";
     } else if (status == "failed_group") {
@@ -53,6 +55,8 @@ json taskRow(sqlite3_stmt* st) {
     j["payload"] = payload;
     j["progress"] = json::parse(dbColText(st, 15), nullptr, false);
     if (j["progress"].is_discarded()) j["progress"] = json::object();
+    // OTA 阶段摊平到行上，表格不必自己解 progress
+    j["phase"] = j["progress"].value("phase", std::string());
     // 常用字段摊平：老的表格/脚本按 file_name/file_size 读，不必自己解 payload
     j["file_name"] = payload.value("file", std::string());
     j["file_size"] = (long long)payload.value("size", (long long)0);

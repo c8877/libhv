@@ -27,7 +27,7 @@
 | 表 | `distribution_tasks`（`kind=file/ota`） | `relay_sync_task` + 同表 `kind=relay` 逐设备行 | `deploy_jobs` | `operations` |
 | 驱动 | `distLoop()` 1s tick（`deploy/dist_scheduler.cpp:16`） | `relaySyncLoop()` 1s tick（`relay/relay_sync.cpp:25`） | API 里 `d.spawn` 起线程（`deploy/api_deploy_jobs.cpp:158`） | API 里 `d.spawn` 同步跑完（`ops/api_operations.cpp:322`） |
 | 目标 | 多设备 | 多设备，分批 | 单主机（SSH） | 单设备 |
-| 状态 | scheduled/queued/running/verifying/installing/confirming/success/failed/timeout/canceled/conflict/unsupported | 批次 scheduled/running/paused/success/failed/partial/cancelled + 行状态 | queued/running/success/failed/canceled + `step` | planned/pending_approval/approved/rejected/running/applied/verified/failed |
+| 状态 | 行 scheduled/queued/running/success/failed/timeout/canceled/conflict/unsupported；OTA 阶段在 `progress.phase` | 批次 scheduled/running/paused/success/failed/partial/canceled + 行状态 | queued/running/success/failed/canceled + `step` | planned/pending_approval/approved/rejected/running/applied/verified/failed |
 | 重试 | 行级，30/60/120s，截止前有效（`:47-56`） | 批次失败率闸门 + 行级 | 无 | 无 |
 | 取消 | 状态 + 撤销传输（`cancelFilePush`/`cancelOtaApply`） | 批次暂停/取消 + 行置 cancelled | 内存 set（`dCancelAdd/dCancelClear`） | 无（同步执行） |
 | 审批 | 无 | 无 | 无 | 有（`approver`/`approved_ms`） |
@@ -184,46 +184,41 @@ void TaskEngine::tick() {
 ## 6. Runner 接口
 
 ```cpp
-struct TaskProgress {
-    bool done = false, ok = false;
-    std::string error, phase, step;
-    long long sent = 0, total = 0;
-    int pct = -1;
+// 落地的形态：一个 kind（或一个 kind 的一个阶段）一个 tick。
+// 行状态每次从 tasks 表重读，status + next_run_ms 决定这一行该做什么，
+// 所以 queued->起传输（start）与 running->查进度（poll）是同一次 tick 内的分支。
+// 拆成两个接口要每 tick 扫两遍表、再加一套 claim 协议，行为不会变。
+struct TaskStage {
+    std::string                        name;   // 日志与排障用
+    bool                               batch;  // 批次阶段先跑
+    std::function<void(long long now)> tick;   // 行级：queued 起传输 / running 推进阶段
 };
 
-class TaskRunner {
+class TaskEngine {
   public:
-    virtual const char* kind() const = 0;
-    virtual bool busy(const std::string& target) const = 0;      // 设备互斥
-    virtual bool start(const TaskItem& t, std::string& err) = 0; // 内部决定线程：relay hop 或 spawn
-    virtual bool poll(const TaskItem& t, TaskProgress& p, std::string& err) = 0;
-    virtual void cancel(const TaskItem& t) = 0;
+    void add(TaskStage s);
+    void tick(long long now);   // 批次 -> 行级，逐阶段异常隔离
 };
 ```
 
-批次单独一层接口，不与行级 runner 混（中继下发的 wave 释放、失败率闸门、批次收尾都在这里）：
+当前注册的三个阶段（`core/admin_server.cpp` 的 `start()`）：
 
-```cpp
-class BatchRunner {
-  public:
-    virtual const char* kind() const = 0;
-    virtual void tickBatch(const TaskBatch& b, BatchProgress& p) = 0;              // 释放下一批 / 闸门 / 收尾
-    virtual bool action(const TaskBatch& b, const char* act, std::string& err) = 0; // pause/resume/cancel/retry
-};
-```
+| 阶段 | batch | 实现 | 职责 |
+|---|---|---|---|
+| `relay-batches` | 是 | `relayBatchTick` | 启动到点批次、波次闸门、截止收尾、释放下一波 |
+| `relay-rows` | 否 | `relaySyncTick` | ACK 对齐、补发、ACK 超时重试、上线后下发 |
+| `file-ota` | 否 | `distTick` | 并发上限、传输、OTA 阶段推进（`progress.phase`） |
 
-engine 每 tick 的顺序：先对 `batch_id` 非空的任务调 `tickBatch()`，再跑行级 `start/poll`；
-file/ota 没有批次，不注册即可。
+`cancel` 不放在阶段接口里：分发/中继的取消是改库状态（`canceled`），下一 tick 自然收敛；
+部署作业是线程自驱动，用 `TaskCancelSet` 内存标记。两条路都在接口层写入，engine 不参与。
 
 线程约定（这是最容易出错的地方，必须写在接口注释里）：
 
-- `start/poll/cancel` 都在 engine 线程（管理台 worker）调用，**不允许**直接摸 relay 的连接表或
+- 阶段 `tick` 都在 engine 线程（管理台 worker）调用，**不允许**直接摸 relay 的连接表或
   `hloop_t`；要 relay 状态就 `callRelay(...)`（`distTick` 现在就是这么做的）。
-- 会阻塞的动作（SSH、设备命令）由 runner 自己 `d.spawn` 到 worker，`start()` 立刻返回；
-  `poll()` 只读内存/DB 里的进度，不等待。
-- OTA 的阶段推进留在 ota runner：`pushProgress → startOtaApply → otaApplyProgress` 三步
-  现在写在 `distTick` 的 `kind == "ota"` 分支里（`deploy/dist_scheduler.cpp:107-230`），
-  搬进 runner 后 engine 不再认识 `verifying/installing`。
+- 会阻塞的动作（SSH、设备命令）由作业自己 `d.spawn` 到 worker；阶段 tick 只读内存/DB 里的进度，不等待。
+- OTA 的阶段推进留在 `distTick` 里：`pushProgress → startOtaApply → otaApplyProgress`
+  三步按 `progress.phase` 分支（`deploy/dist_scheduler.cpp:72` 起），engine 不认识这些阶段。
 
 ## 7. 事件、审计、权限
 
@@ -378,12 +373,13 @@ rtunnel/tests/ui/run-ui.sh admin/tasks admin/deploy admin/relay-list local/page
 | 三个适配层改读写新表 | 已完成 | `deploy/admin_db_dist.cpp`、`relay/admin_db_relay.cpp`、`deploy/admin_db_deploy.cpp` |
 | 统一读接口 | 已完成 | `ops/api_tasks.cpp`：`GET /api/v1/tasks`、`/summary`、`/:id`、`/:id/events` |
 | 页面统一 | 已完成 | 任务页 `pages/tasks/` 走 `/api/v1/tasks`，按 kind 过滤；详情含事件时间线 |
-| Runner 抽象（`start/poll/cancel` + `BatchRunner`） | 未开始 | 现在仍是 `distTick` / `relaySyncTick` 两个函数按 kind 分支 |
+| OTA 阶段降到 `progress.phase` | 已完成 | `db_schema.cpp` 启动时把旧 `status` 搬进 `progress.phase`；前端按 phase 显示 |
+| 调度收口（engine + 阶段 + 共用收尾） | 已完成 | `ops/task_engine.{hpp,cpp}`、`taskLoop()`；失败重试/成功事件在 `AdminServer::taskFail/taskFinishOk` |
 
 说明：
 
 - 生成列让旧读法（`devid`/`file_name`/`sent`/`step`/`host`/`options`…）不用改 SQL，写入只写
   `target`/`payload`/`progress`；`deploy_jobs.log` 变成 `task_events` 的逐条追加，读取时按序拼回。
 - 迁移只在有旧表时执行；结束后 `settings.task_migrated=1`，重复启动是无操作。
-- 中继的 `waiting`（等下一批）与 `pending`（待设备上线）暂保留为 relay 内部状态；
-  OTA 的 `verifying/installing/confirming` 仍写在 `status` 上，等 runner 抽象时再降到 `progress.phase`。
+- 中继的 `waiting`（等下一批）与 `pending`（待设备上线）保留为 relay 内部状态；
+  OTA 的 `verifying/installing/confirming` 已降到 `progress.phase`，`status` 始终是 `running`。

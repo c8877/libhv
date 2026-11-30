@@ -43,8 +43,8 @@
       </el-table-column>
       <el-table-column prop="status" label="状态" :min-width="isPhone ? 100 : 110" sortable="custom">
         <template #default="{ row }">
-          <el-tag :type="statusType(row.status)" size="small" :title="row.error || ''">
-            {{ statusText(row.status) }}
+          <el-tag :type="statusType(row.status, row.phase)" size="small" :title="row.error || ''">
+            {{ statusText(row.status, row.phase) }}
           </el-tag>
           <div v-if="isPhone" class="muted">{{ progressText(row) }}</div>
         </template>
