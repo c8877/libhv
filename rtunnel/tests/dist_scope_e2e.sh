@@ -36,7 +36,8 @@ RP=$(free_port)
 AP=$(free_port)
 mkdir -p "$T/agent" "$T/etc" "$T/files" "$T/repo"
 tar -C "$T" -xzf "$PKG"
-PKGROOT="$T/rtunnel-agent-lite-$VER-$ARCH"
+# 包内解压目录不带 variant（见 deploy/package_agent.sh），从 tar 里取实际目录名
+PKGROOT="$T/$(tar -tzf "$PKG" | awk -F/ 'NR==1{print $1}')"
 RTUNNEL_CONF_DIR="$T/etc" sh "$PKGROOT/install.sh" \
     --pkg-dir "$PKGROOT" --variant lite --version "$VER" --prefix "$T/agent" --no-units >/dev/null
 

@@ -171,6 +171,13 @@ void TaskEngine::tick() {
 - **线程自驱动的 kind**（deploy）：`start()` 内 `d.spawn`，worker 通过 `taskProgress/taskEvent/taskFinish`
   写库并上报心跳；engine 只检查 `deadline` 与取消。这是刻意的例外，写进 runner 接口说明，
   不要为了「纯」把 SSH 执行塞回 tick。
+- **线程归属**：engine 替换现有的 `distLoop()` 与 `relaySyncLoop()` 两个 worker
+  （`core/admin_server.cpp:245-246`），只留一个线程跑 tick；`AdminServer::waitStop()` 负责退出。
+  deploy 的 worker 与 engine 并发写库，`AdminDb` 自带锁，worker 只能写自己那条任务的
+  `progress`/`events`，不得改别的行。
+- **依赖注入**：`TaskEngine` 构造时拿 `AdminServer*`（或 `AdminDeps`），runner 构造时拿 `AdminDeps`
+  与 `relay_` 指针；不引入全局单例。需要 relay 状态时在 runner 内 `callRelay(...)`，
+  与 `distTick` 现在的写法一致（`deploy/dist_scheduler.cpp:115` 起）。
 
 ## 6. Runner 接口
 
@@ -191,6 +198,20 @@ class TaskRunner {
     virtual void cancel(const TaskItem& t) = 0;
 };
 ```
+
+批次单独一层接口，不与行级 runner 混（中继下发的 wave 释放、失败率闸门、批次收尾都在这里）：
+
+```cpp
+class BatchRunner {
+  public:
+    virtual const char* kind() const = 0;
+    virtual void tickBatch(const TaskBatch& b, BatchProgress& p) = 0;              // 释放下一批 / 闸门 / 收尾
+    virtual bool action(const TaskBatch& b, const char* act, std::string& err) = 0; // pause/resume/cancel/retry
+};
+```
+
+engine 每 tick 的顺序：先对 `batch_id` 非空的任务调 `tickBatch()`，再跑行级 `start/poll`；
+file/ota 没有批次，不注册即可。
 
 线程约定（这是最容易出错的地方，必须写在接口注释里）：
 
@@ -216,6 +237,15 @@ class TaskRunner {
 | `relay` | `relay.read` | `relay.write` |
 | `deploy` | `deploy.read` | `deploy.write` |
 | `exec`（若把自愈执行变成任务） | `device.view` | `playbook.write` |
+
+混合列表（`/api/v1/tasks`）的过滤规则必须写死：
+
+1. 先按调用者拥有的权限点筛 kind：没有 `relay.read` 就不返回 relay 行，以此类推；
+2. 有设备维度的 kind（file/ota/relay 逐设备行）再套设备范围：
+   `devScopeRestricted()` 时用 `myDevidsOf(d)` 过滤，与现在的分发列表一致
+   （`deploy/api_dist.cpp:195-202`）；
+3. `deploy` 的主机不是设备，不套设备范围，只认 `deploy.read`；
+4. 批次行按批次所属 kind 的读权限返回，批次下的逐设备行仍按第 2 条过滤。
 
 ## 8. 接口与页面
 
@@ -256,8 +286,22 @@ class TaskRunner {
    `deploy_jobs → tasks(kind='deploy') + task_events`。
 2. 仓库约定「开发阶段不写兼容层」（`rtunnel/docs/README.md` 末尾），旧表在迁移后删除，
    不留双写/双读；旧库升级走一次 `migrate()`。
-3. DB 访问层保留函数名（`distList` 等改为查 `tasks`），API 响应字段不变，页面可以后改。
-4. 补一条迁移用例：造一个含三种旧行的库，跑 `migrate()`，断言行数、状态、payload 关键字段。
+3. DB 访问层保留函数名（`distList` 等改为查 `tasks`），API 响应字段不变：用生成列把老字段
+   映射出来，SQL 基本不用改（仓库自带 SQLite 3.51，支持 VIRTUAL 生成列）：
+
+   ```sql
+   ALTER TABLE tasks ADD COLUMN devid TEXT GENERATED ALWAYS AS (target) VIRTUAL;
+   ALTER TABLE tasks ADD COLUMN file_name TEXT
+       GENERATED ALWAYS AS (json_extract(payload, '$.file')) VIRTUAL;
+   ALTER TABLE tasks ADD COLUMN target_version TEXT
+       GENERATED ALWAYS AS (json_extract(payload, '$.version')) VIRTUAL;
+   ```
+
+   生成列只用于读；写入仍然只写 `target`/`payload`，避免两处真相。
+4. 迁移必须幂等：`migrate()` 每次启动都跑，用 `settings` 里的 `task_migrated=1` 做标记，
+   并且校验旧表行数与 `tasks` 行数一致后才删旧表；中途失败回滚，下次启动重试。
+5. 补一条迁移用例：造一个含三种旧行的库，跑 `migrate()`，断言行数、状态、payload 关键字段；
+   再跑一次 `migrate()`，断言行数不变（幂等）。
 
 **L3 接口与页面**
 
@@ -301,9 +345,22 @@ python3 rtunnel/tests/deploy_e2e.py
 rtunnel/tests/ui/run-ui.sh admin/tasks admin/deploy admin/relay-list local/page
 ```
 
-## 12. 待定
+## 12. 验收标准
 
-1. 部署作业是否接受「线程自驱动」这个例外，还是改成 worker 只写进度、engine 统一收尾？
-2. `task_batches` 是否也要支持 `fail_threshold_pct` 以外的闸门（例如按版本/架构过滤）？
-3. 任务保留策略：`task_events` 会持续增长，按天裁剪还是跟任务一起删？
-4. 自愈执行是否改成 `kind='exec'` 的任务（批准后生成），还是维持同步执行？
+抽完的标志，缺一条都算没落地：
+
+1. 全仓库只有一处任务 tick（`TaskEngine::tick`），`distLoop`/`relaySyncLoop` 删除；
+2. 只有一处退避计算（`taskRetryDelayMs`），`dist_scheduler`/`relay_sync` 里的 `30/60/120`、
+   `5/15/30` 变成命名策略常量；
+3. 只有一处取消实现（`TaskCancelSet` + `cancel_requested`），不再有内存 set 与状态标记两套；
+4. 只有一处终态判断（`taskStatusIsTerminal`），`canceled` 拼写统一；
+5. `kept: file/ota/relay/deploy` 四个 kind 都有 e2e：`dist_scope_e2e.sh`、`ota_e2e.sh`、
+   `deploy_e2e.py`，以及中继下发的批次用例；
+6. `/api/v1/tasks` 覆盖四类；任务页能按 kind 过滤、进详情、执行 retry/cancel；
+7. 旧表已删除，`migrate()` 幂等用例通过。
+
+## 13. 待定
+
+1. `task_batches` 是否也要支持 `fail_threshold_pct` 以外的闸门（例如按版本/架构过滤）？
+2. 任务保留策略：`task_events` 会持续增长，按天裁剪还是跟任务一起删？
+3. 自愈执行是否改成 `kind='exec'` 的任务（批准后生成），还是维持同步执行？

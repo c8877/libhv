@@ -115,6 +115,7 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/ops/admin_db_ops.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/admin_db_playbook.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/api_events.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ops/task_core.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/api_metric_series.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/api_operations.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/api_ops.cpp

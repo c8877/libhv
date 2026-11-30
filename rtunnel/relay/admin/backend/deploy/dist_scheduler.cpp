@@ -2,12 +2,16 @@
 #include "core/admin_server.hpp"
 #include "core/hash_util.hpp"
 #include "common/logging.hpp"
+#include "ops/task_core.hpp"
 #include "cpputil/json.hpp"
 
 #include <chrono>
 #include <thread>
 
 using nlohmann::json;
+
+// 分发/OTA：30s、60s，之后每次 120s
+static const TaskRetryPolicy kDistRetry;
 
 
 // ---------------------------------------------------------------- 调度
@@ -47,7 +51,7 @@ void AdminServer::distTick() {
         int maxr = j.value("max_retries", 3);
         long long deadline = j.value("deadline_at_ms", 0LL);
         int nr = retry + 1;
-        long long backoff = nr == 1 ? 30000 : (nr == 2 ? 60000 : 120000);
+        long long backoff = taskRetryDelayMs(kDistRetry, nr);
         const char* final_status = NULL;
         if (std::string(statusNow) == "timeout" || now >= deadline) {
             core_->db.distUpdate(id, "timeout", err, sent, 0, now, 0, retry);

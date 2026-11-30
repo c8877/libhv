@@ -5,6 +5,7 @@
 #include "deploy/deploy_internal.hpp"
 
 #include "common/logging.hpp"
+#include "ops/task_core.hpp"
 #include "cpputil/hstring.h"
 
 #include <dirent.h>
@@ -121,23 +122,13 @@ std::string dNowStamp() {
 // ---------------------------------------------------------------- 取消
 
 // 请求取消的作业：接口线程写，执行线程在读循环里尽快看到。
-static std::mutex          g_run_mu;
-static std::set<long long> g_cancel;
+static TaskCancelSet g_cancel;
 
-void dCancelAdd(long long job_id) {
-    std::lock_guard<std::mutex> lk(g_run_mu);
-    g_cancel.insert(job_id);
-}
+void dCancelAdd(long long job_id) { g_cancel.add(job_id); }
 
-void dCancelClear(long long job_id) {
-    std::lock_guard<std::mutex> lk(g_run_mu);
-    g_cancel.erase(job_id);
-}
+void dCancelClear(long long job_id) { g_cancel.clear(job_id); }
 
-bool dCanceled(long long job_id) {
-    std::lock_guard<std::mutex> lk(g_run_mu);
-    return g_cancel.count(job_id) > 0;
-}
+bool dCanceled(long long job_id) { return g_cancel.contains(job_id); }
 
 // ---------------------------------------------------------------- 主机
 

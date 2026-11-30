@@ -1,6 +1,7 @@
 // 中继列表同步任务调度：到点释放批次、下发快照、等 ACK、失败闸门与重试
 #include "core/admin_server.hpp"
 #include "common/logging.hpp"
+#include "ops/task_core.hpp"
 #include "cpputil/json.hpp"
 
 #include <cstdio>
@@ -9,6 +10,9 @@
 #include <string>
 
 using nlohmann::json;
+
+// 中继下发等 ACK 的窗口短：5s、15s，之后每次 30s
+static const TaskRetryPolicy kRelayRetry(5000, 15000, 30000, 30000);
 
 
 // "1.4.98" / "1.4.98-armv7l" → 至少 1.4.98
@@ -127,7 +131,7 @@ void AdminServer::relaySyncTick() {
                 }
 
                 // 已对齐：不用再发，直接收敛（设备可能在上一次自动下发里就采纳了这份列表）
-                if (ack_hit && st != "success" && st != "failed" && st != "timeout" && st != "cancelled") {
+                if (ack_hit && !taskStatusIsTerminal(st)) {
                     core_->db.distUpdate(id, ack_ok ? "success" : "failed",
                                    ack_ok ? std::string() : ack_err, 0, 0, now, 0, retry);
                     logf_("[relay-sync] %s %s already aligned (rev=%lld ok=%d)", batch.c_str(), devid.c_str(),
@@ -152,7 +156,7 @@ void AdminServer::relaySyncTick() {
                     long long started = r.value("started_ms", 0LL);
                     if (started > 0 && now - started > 15000) {
                         int nr = retry + 1;
-                        long long backoff = nr == 1 ? 5000 : (nr == 2 ? 15000 : 30000);
+                        long long backoff = taskRetryDelayMs(kRelayRetry, nr);
                         if (nr <= maxr && (deadline == 0 || now + backoff < deadline)) {
                             core_->db.distUpdate(id, "queued", "ack timeout", 0, 0, 0, now + backoff, nr);
                         } else {
