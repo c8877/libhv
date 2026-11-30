@@ -376,8 +376,8 @@ rtunnel/tests/ui/run-ui.sh admin/tasks admin/deploy admin/relay-list local/page
 | `tasks` / `task_batches` / `task_events` | 已完成 | `core/db_schema.cpp` |
 | 旧表迁移（含行数校验、幂等、日志转事件） | 已完成 | `ops/task_migrate.cpp` |
 | 三个适配层改读写新表 | 已完成 | `deploy/admin_db_dist.cpp`、`relay/admin_db_relay.cpp`、`deploy/admin_db_deploy.cpp` |
-| 统一读接口 | 已完成 | `ops/api_tasks.cpp`：`GET /api/v1/tasks`、`/:id`、`/:id/events` |
-| 页面统一 | 未开始 | 任务页仍是分发列表（L3） |
+| 统一读接口 | 已完成 | `ops/api_tasks.cpp`：`GET /api/v1/tasks`、`/summary`、`/:id`、`/:id/events` |
+| 页面统一 | 已完成 | 任务页 `pages/tasks/` 走 `/api/v1/tasks`，按 kind 过滤；详情含事件时间线 |
 | Runner 抽象（`start/poll/cancel` + `BatchRunner`） | 未开始 | 现在仍是 `distTick` / `relaySyncTick` 两个函数按 kind 分支 |
 
 说明：

@@ -1,10 +1,12 @@
-// 分发/OTA 任务共用的状态文案、可操作判断与进度
+// 任务（file/ota/relay/deploy）共用的状态文案、可操作判断与进度
 import { ElMessageBox } from 'element-plus'
 
 const TASK_STATUS = {
   scheduled: ['等待开始', 'warning'],
+  waiting: ['等下一批', 'info'],      // relay 批次内：还没轮到这一波
   queued: ['排队中', 'warning'],
-  running: ['传输中', 'warning'],
+  pending: ['待设备上线', 'info'],     // relay：设备离线/发送失败，等重连
+  running: ['进行中', 'warning'],
   verifying: ['版本校验', 'warning'],
   installing: ['安装中', 'warning'],
   confirming: ['等待重启', 'warning'],
@@ -14,6 +16,8 @@ const TASK_STATUS = {
   canceled: ['已取消', 'info'],
   conflict: ['冲突', 'warning'],
   unsupported: ['不支持 OTA', 'info'],
+  paused: ['已暂停', 'info'],
+  partial: ['部分完成', 'warning'],
 }
 
 const UNKNOWN = ['未知', 'warning']
@@ -26,18 +30,51 @@ export function taskStatusType(s) {
   return (TASK_STATUS[s] || UNKNOWN)[1]
 }
 
-export function taskCanCancel(status) {
+const TASK_KIND = {
+  file: ['文件', 'info'],
+  ota: ['OTA', 'warning'],
+  relay: ['中继下发', 'success'],
+  deploy: ['部署', 'primary'],
+}
+
+export function taskKindText(k) {
+  return (TASK_KIND[k] || [k || '—'])[0]
+}
+
+export function taskKindType(k) {
+  return (TASK_KIND[k] || ['info'])[1]
+}
+
+// 只有文件分发与 OTA 在任务页上直接操作；中继按批次、部署按作业，各自回自己的页面
+export function taskIsFileLike(kind) {
+  return kind === 'file' || kind === 'ota'
+}
+
+export function taskCanCancel(status, kind) {
+  if (!taskIsFileLike(kind)) return false
   return ['scheduled', 'queued', 'running'].includes(status)
 }
 
 export function taskCanRetry(status, kind) {
+  if (!taskIsFileLike(kind)) return false
   if (status === 'failed') return true
   return kind === 'ota' && ['timeout', 'conflict', 'unsupported', 'canceled'].includes(status)
 }
 
+// 一行任务的“内容”：文件/OTA 是文件名，部署是组件+版本，中继是列表下发
+export function taskContent(t) {
+  const p = t.payload || {}
+  if (t.kind === 'deploy') return [p.component, p.version].filter(Boolean).join(' ') || '部署'
+  if (t.kind === 'relay') return '中继列表下发'
+  return p.file || '—'
+}
+
 export function taskPercent(task) {
-  const size = Number(task.file_size) || 0
-  const sent = Number(task.sent) || 0
+  // 统一任务行把进度放在 payload/progress；OTA 页仍读分发接口的平铺字段
+  const p = task.payload || {}
+  const g = task.progress || {}
+  const size = Number(p.size != null ? p.size : task.file_size) || 0
+  const sent = Number(g.sent != null ? g.sent : task.sent) || 0
   if (task.status === 'success') return 100
   if (['verifying', 'installing', 'confirming'].includes(task.status)) return 100
   if (!size) return 0

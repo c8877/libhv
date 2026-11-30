@@ -133,7 +133,7 @@
       </el-table-column>
       <el-table-column label="操作" width="130" fixed="right">
         <template #default="{ row }">
-          <el-button v-if="canCancel(row.status)" link type="danger" size="small" @click="cancel(row)">取消</el-button>
+          <el-button v-if="canCancel(row.status, row.kind)" link type="danger" size="small" @click="cancel(row)">取消</el-button>
           <el-button v-if="canRetry(row.status, row.kind)" link type="primary" size="small" @click="retry(row)">重试</el-button>
         </template>
       </el-table-column>

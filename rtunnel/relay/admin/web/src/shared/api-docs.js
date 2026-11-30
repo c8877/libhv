@@ -647,6 +647,13 @@ export const DOCS = [
     curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/tasks?status=active"`,
   },
   {
+    group: 'task', method: 'GET', path: '/api/v1/tasks/summary', minRole: 'viewer',
+    summary: '任务汇总（按状态分组计数）',
+    note: '与列表相同的 kind / 设备范围过滤；冲突只对文件分发生效',
+    params: [{ name: 'kind', in: 'query', desc: 'file / ota / relay / deploy，留空为全部可读' }],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/tasks/summary"`,
+  },
+  {
     group: 'task', method: 'GET', path: '/api/v1/tasks/:id', minRole: 'viewer',
     summary: '任务详情（含最近 200 条事件）',
     params: [{ name: 'id', in: 'path', desc: '任务 ID' }],

@@ -58,18 +58,10 @@ const char* kTaskCols =
     "id,kind,batch_id,target,status,attempt,max_attempts,next_run_ms,deadline_ms,error,actor,"
     "created_ms,started_ms,finished_ms,payload,progress";
 
-}  // namespace
-
-bool AdminDb::taskList(const std::vector<std::string>& kinds, const std::string& status,
-                       const std::string& q, const std::vector<std::string>& devids, bool dev_scoped,
-                       int page, int per_page, std::string& json_out, int& total) {
-    if (page < 1) page = 1;
-    if (per_page < 1) per_page = 20;
-    if (per_page > 200) per_page = 200;
-    std::lock_guard<std::mutex> lk(mu_);
-
-    std::string where = " WHERE 1=1";
-    std::vector<std::string> args;
+// 列表与汇总共用的过滤条件：kind 白名单 + 状态分组 + 关键词 + 设备范围
+void buildTaskFilter(std::string& where, std::vector<std::string>& args,
+                     const std::vector<std::string>& kinds, const std::string& status,
+                     const std::string& q, const std::vector<std::string>& devids, bool dev_scoped) {
     if (kinds.empty()) {
         // 没有可读的 kind：直接空结果，不能退化成「不过滤」
         where += " AND 0";
@@ -105,6 +97,26 @@ bool AdminDb::taskList(const std::vector<std::string>& kinds, const std::string&
             where += "))";
         }
     }
+}
+
+}  // namespace
+
+bool AdminDb::taskList(const std::vector<std::string>& kinds, const std::string& status,
+                       const std::string& q, const std::string& batch,
+                       const std::vector<std::string>& devids, bool dev_scoped, int page, int per_page,
+                       std::string& json_out, int& total) {
+    if (page < 1) page = 1;
+    if (per_page < 1) per_page = 20;
+    if (per_page > 200) per_page = 200;
+    std::lock_guard<std::mutex> lk(mu_);
+
+    std::string where = " WHERE 1=1";
+    std::vector<std::string> args;
+    buildTaskFilter(where, args, kinds, status, q, devids, dev_scoped);
+    if (!batch.empty()) {
+        where += " AND batch_id=?";
+        args.push_back(batch);
+    }
 
     sqlite3_stmt* st = nullptr;
     total = 0;
@@ -126,6 +138,40 @@ bool AdminDb::taskList(const std::vector<std::string>& kinds, const std::string&
     while (sqlite3_step(st) == SQLITE_ROW) arr.push_back(taskRow(st));
     sqlite3_finalize(st);
     json_out = arr.dump();
+    return true;
+}
+
+bool AdminDb::taskSummary(const std::vector<std::string>& kinds,
+                           const std::vector<std::string>& devids, bool dev_scoped,
+                           std::string& json_out) {
+    std::lock_guard<std::mutex> lk(mu_);
+    std::string where = " WHERE 1=1";
+    std::vector<std::string> args;
+    buildTaskFilter(where, args, kinds, std::string(), std::string(), devids, dev_scoped);
+    std::string sql = "SELECT status,COUNT(*) FROM tasks" + where + " GROUP BY status";
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
+    for (size_t i = 0; i < args.size(); ++i)
+        sqlite3_bind_text(st, (int)i + 1, args[i].c_str(), -1, SQLITE_TRANSIENT);
+    long long all = 0, active = 0, done = 0, failed = 0, conflict = 0;
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        std::string s = dbColText(st, 0);
+        long long n = sqlite3_column_int64(st, 1);
+        all += n;
+        if (s == "success") done += n;
+        else if (s == "conflict") conflict += n;
+        else if (s == "failed" || s == "timeout" || s == "unsupported") failed += n;
+        else if (s == "canceled") { /* 已取消：计入全部，不算进行中 */ }
+        else active += n;
+    }
+    sqlite3_finalize(st);
+    json j;
+    j["all"] = all;
+    j["active"] = active;
+    j["done"] = done;
+    j["failed"] = failed;
+    j["conflict"] = conflict;
+    json_out = j.dump();
     return true;
 }
 

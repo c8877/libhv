@@ -141,8 +141,10 @@ public:
     // kinds 为空表示「没有任何可读的 kind」；dev_scoped 时只对设备类任务套设备范围，
     // 部署作业是主机维度，不参与设备过滤（见 docs/design/tasks.md §7）。
     bool taskList(const std::vector<std::string>& kinds, const std::string& status, const std::string& q,
-                  const std::vector<std::string>& devids, bool dev_scoped, int page, int per_page,
-                  std::string& json_out, int& total);
+                  const std::string& batch, const std::vector<std::string>& devids, bool dev_scoped,
+                  int page, int per_page, std::string& json_out, int& total);
+    bool taskSummary(const std::vector<std::string>& kinds, const std::vector<std::string>& devids,
+                     bool dev_scoped, std::string& json_out);
     bool taskGet(long long id, std::string& json_out);
     bool taskEvents(long long id, int limit, std::string& json_out);
     bool taskEventAdd(long long id, const std::string& level, const std::string& step,

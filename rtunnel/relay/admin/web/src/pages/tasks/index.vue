@@ -4,7 +4,10 @@
       <h2>任务</h2>
       <span class="muted">共 {{ total }} 条</span>
       <span class="spacer" />
-      <el-input v-model="q" placeholder="搜索设备 / 文件" clearable class="search">
+      <el-select v-model="kind" class="kind" placeholder="全部类型" @change="onKind">
+        <el-option v-for="k in kinds" :key="k.value" :label="k.label" :value="k.value" />
+      </el-select>
+      <el-input v-model="q" placeholder="搜索目标 / 文件 / 组件" clearable class="search">
         <template #prefix><el-icon><Search /></el-icon></template>
       </el-input>
       <el-button :loading="loading" @click="load">刷新</el-button>
@@ -20,36 +23,25 @@
       </el-tab-pane>
     </el-tabs>
 
-    <el-table :data="items" v-loading="loading" @sort-change="onSortChange">
-      <el-table-column v-if="!isPhone" prop="id" label="ID" width="60" sortable="custom"
-                       :sort-orders="NUM_ORDERS" />
-      <el-table-column prop="file_name" label="文件" min-width="130" sortable="custom"
-                       :sort-orders="TEXT_ORDERS">
+    <el-table :data="items" v-loading="loading">
+      <el-table-column v-if="!isPhone" prop="id" label="ID" width="60" />
+      <el-table-column label="内容" min-width="150">
         <template #default="{ row }">
-          {{ row.file_name }}
-          <div v-if="row.kind === 'ota'" class="muted">目标版本 {{ row.target_version }}</div>
-          <div v-if="isPhone" class="muted">{{ row.devid }}</div>
+          {{ taskContent(row) }}
+          <div v-if="row.kind === 'ota'" class="muted">目标版本 {{ (row.payload || {}).version || '—' }}</div>
+          <div v-if="isPhone" class="muted">{{ row.target }}</div>
         </template>
       </el-table-column>
-      <el-table-column prop="kind" label="类型" width="76" sortable="custom" :sort-orders="TEXT_ORDERS">
+      <el-table-column label="类型" width="86">
         <template #default="{ row }">
-          <el-tag :type="row.kind === 'ota' ? 'warning' : 'info'" size="small">
-            {{ row.kind === 'ota' ? 'OTA' : '文件' }}
-          </el-tag>
+          <el-tag :type="taskKindType(row.kind)" size="small">{{ taskKindText(row.kind) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column v-if="!isPhone" prop="devid" label="设备" min-width="100" sortable="custom"
-                       :sort-orders="TEXT_ORDERS" />
-      <el-table-column v-if="!isPhone" prop="target_path" label="目标路径" min-width="130"
-                       sortable="custom" :sort-orders="TEXT_ORDERS">
-        <template #default="{ row }">{{ row.target_path || '—' }}</template>
-      </el-table-column>
-      <el-table-column v-if="!isPhone" prop="file_size" label="进度 / 大小" min-width="120"
-                       sortable="custom" :sort-orders="NUM_ORDERS">
+      <el-table-column v-if="!isPhone" prop="target" label="目标" min-width="110" />
+      <el-table-column v-if="!isPhone" label="目录 / 状态" min-width="150">
         <template #default="{ row }">{{ progressText(row) }}</template>
       </el-table-column>
-      <el-table-column prop="status" label="状态" :min-width="isPhone ? 100 : 110"
-                       sortable="custom" :sort-orders="TEXT_ORDERS">
+      <el-table-column prop="status" label="状态" :min-width="isPhone ? 100 : 110">
         <template #default="{ row }">
           <el-tag :type="statusType(row.status)" size="small" :title="row.error || ''">
             {{ statusText(row.status) }}
@@ -57,13 +49,11 @@
           <div v-if="isPhone" class="muted">{{ progressText(row) }}</div>
         </template>
       </el-table-column>
-      <el-table-column v-if="!isPhone" prop="retry_count" label="重试" width="70"
-                       sortable="custom" :sort-orders="NUM_ORDERS">
-        <template #default="{ row }">{{ row.retry_count }} / {{ row.max_retries }}</template>
+      <el-table-column v-if="!isPhone" label="重试" width="70">
+        <template #default="{ row }">{{ row.attempt }} / {{ row.max_attempts }}</template>
       </el-table-column>
-      <el-table-column v-if="!isPhone" prop="deadline_at_ms" label="截止" min-width="140"
-                       sortable="custom" :sort-orders="NUM_ORDERS">
-        <template #default="{ row }">{{ time(row.deadline_at_ms) }}</template>
+      <el-table-column v-if="!isPhone" label="截止" min-width="140">
+        <template #default="{ row }">{{ time(row.deadline_ms) }}</template>
       </el-table-column>
       <el-table-column :min-width="isPhone ? 92 : 210" label="操作">
         <template #default="{ row }">
@@ -73,20 +63,20 @@
               <el-dropdown-menu>
                 <el-dropdown-item command="detail">详情</el-dropdown-item>
                 <el-dropdown-item v-if="canRetry(row.status, row.kind)" command="retry">重试</el-dropdown-item>
-                <el-dropdown-item v-if="canCancel(row.status)" command="cancel">取消</el-dropdown-item>
-                <el-dropdown-item v-if="row.status === 'timeout' && row.extend_count === 0" command="extend">延长</el-dropdown-item>
-                <el-dropdown-item v-if="row.kind !== 'ota' && row.status === 'conflict'" command="verify">校验</el-dropdown-item>
-                <el-dropdown-item v-if="row.kind !== 'ota' && row.status === 'conflict'" command="force">强制重发</el-dropdown-item>
+                <el-dropdown-item v-if="canCancel(row.status, row.kind)" command="cancel">取消</el-dropdown-item>
+                <el-dropdown-item v-if="canExtend(row)" command="extend">延长</el-dropdown-item>
+                <el-dropdown-item v-if="canCheck(row)" command="verify">校验</el-dropdown-item>
+                <el-dropdown-item v-if="canCheck(row)" command="force">强制重发</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
           <template v-else>
             <el-button link type="primary" @click="$router.push('/tasks/' + row.id)">详情</el-button>
             <el-button v-if="canRetry(row.status, row.kind)" size="small" @click="retry(row)">重试</el-button>
-            <el-button v-if="canCancel(row.status)" size="small" @click="cancel(row)">取消</el-button>
-            <el-button v-if="row.status === 'timeout' && row.extend_count === 0" size="small" @click="extend(row)">延长</el-button>
-            <el-button v-if="row.kind !== 'ota' && row.status === 'conflict'" size="small" @click="check(row, 'verify')">校验</el-button>
-            <el-button v-if="row.kind !== 'ota' && row.status === 'conflict'" size="small" @click="check(row, 'force')">强制重发</el-button>
+            <el-button v-if="canCancel(row.status, row.kind)" size="small" @click="cancel(row)">取消</el-button>
+            <el-button v-if="canExtend(row)" size="small" @click="extend(row)">延长</el-button>
+            <el-button v-if="canCheck(row)" size="small" @click="check(row, 'verify')">校验</el-button>
+            <el-button v-if="canCheck(row)" size="small" @click="check(row, 'force')">强制重发</el-button>
           </template>
         </template>
       </el-table-column>
@@ -101,14 +91,14 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
 import { bytes, time } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
-import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
 import {
   askExtendDeadline, taskCanCancel as canCancel, taskCanRetry as canRetry,
+  taskContent, taskIsFileLike, taskKindText, taskKindType,
   taskStatusText as statusText, taskStatusType as statusType,
 } from '@/shared/tasks.js'
 
@@ -116,15 +106,23 @@ const route = useRoute()
 const router = useRouter()
 const { isPhone } = useBreakpoint()
 
+const kind = ref('')
 const tab = ref('all')
 const q = ref('')
 const page = ref(1)
 const per = 20
-const sort = reactive({ key: '', dir: 0 })
 const batch = ref(String(route.query.batch || ''))
 const items = ref([])
 const total = ref(0)
 const loading = ref(false)
+
+const kinds = [
+  { value: '', label: '全部类型' },
+  { value: 'file', label: '文件分发' },
+  { value: 'ota', label: 'OTA' },
+  { value: 'relay', label: '中继下发' },
+  { value: 'deploy', label: '部署作业' },
+]
 
 const tabs = ref([
   { key: 'all', label: '全部', count: 0 },
@@ -134,25 +132,43 @@ const tabs = ref([
   { key: 'conflict', label: '冲突', count: 0 },
 ])
 
+// 只能对文件/OTA 行做重试与延长；中继按批次、部署按作业，回各自页面
+function canExtend(row) {
+  return taskIsFileLike(row.kind) && row.status === 'timeout' &&
+    Number((row.progress || {}).extend || 0) === 0
+}
+
+function canCheck(row) {
+  return taskIsFileLike(row.kind) && row.status === 'conflict'
+}
+
 function progressText(t) {
-  const size = Number(t.file_size) || 0
-  const sent = Number(t.sent) || 0
-  if (t.status !== 'running') return bytes(size)
+  const p = t.payload || {}
+  const g = t.progress || {}
+  if (t.kind === 'deploy') return g.step || '—'
+  if (t.kind === 'relay') return t.batch_id ? '批次 ' + t.batch_id : '—'
+  const size = Number(p.size) || 0
+  const sent = Number(g.sent) || 0
+  if (t.status !== 'running') return (p.dir || '—') + (size ? ' · ' + bytes(size) : '')
   const pct = size ? Math.min(100, Math.floor((sent * 100) / size)) : 0
   return bytes(sent) + ' / ' + bytes(size) + ' ' + pct + '%'
 }
 
-async function load(silent) {
-  if (!silent) loading.value = true
-  let url = '/api/v1/distributions?page=' + page.value + '&per_page=' + per +
-    (sort.key ? '&sort=' + encodeURIComponent(sort.key) + '&dir=' + sort.dir : '')
+function query() {
+  let url = '/api/v1/tasks?page=' + page.value + '&per_page=' + per
+  if (kind.value) url += '&kind=' + encodeURIComponent(kind.value)
   if (tab.value !== 'all') url += '&status=' + tab.value
   if (q.value.trim()) url += '&q=' + encodeURIComponent(q.value.trim())
   if (batch.value) url += '&batch=' + encodeURIComponent(batch.value)
+  return url
+}
+
+async function load(silent) {
+  if (!silent) loading.value = true
   try {
     const [r, sum] = await Promise.all([
-      Api.get(url),
-      Api.get('/api/v1/distributions/summary').catch(() => ({})),
+      Api.get(query()),
+      Api.get('/api/v1/tasks/summary' + (kind.value ? '?kind=' + encodeURIComponent(kind.value) : '')).catch(() => ({})),
     ])
     items.value = r.items || []
     total.value = r.total || 0
@@ -170,27 +186,24 @@ async function load(silent) {
   }
 }
 
-let debounce = null
-function onSortChange({ prop, order }) {
-  sort.key = order ? prop : ''
-  sort.dir = order === 'descending' ? -1 : (order === 'ascending' ? 1 : 0)
+function onKind() {
   page.value = 1
+  tab.value = 'all'
   load()
 }
 
 function onTab() {
   page.value = 1
-  sort.key = ''
-  sort.dir = 0
   load()
 }
+
 function clearBatch() {
   batch.value = ''
   page.value = 1
   load()
 }
 
-import { watch } from 'vue'
+let debounce = null
 watch(q, () => {
   clearTimeout(debounce)
   debounce = setTimeout(() => { page.value = 1; load(true) }, 250)
@@ -247,6 +260,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 </script>
 
 <style scoped>
+.kind { width: 130px; }
 .search { width: 220px; }
 .batch { margin-bottom: 8px; }
 .cnt {
@@ -256,7 +270,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 }
 .foot { display: flex; justify-content: flex-end; margin-top: 12px; }
 @media (max-width: 599px) {
-  .search { width: 100%; }
+  .search, .kind { width: 100%; }
   .panel-head { flex-wrap: wrap; }
 }
 </style>

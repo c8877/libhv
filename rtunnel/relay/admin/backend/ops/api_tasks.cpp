@@ -59,8 +59,8 @@ void handleTaskList(const AdminDeps& d, const HttpContextPtr& ctx) {
     int per_page = atoi(ctx->param("per_page").c_str());
     std::string out;
     int total = 0;
-    if (!d.db->taskList(kinds, ctx->param("status"), ctx->param("q"), devids, scoped, page, per_page,
-                        out, total)) {
+    if (!d.db->taskList(kinds, ctx->param("status"), ctx->param("q"), ctx->param("batch"), devids,
+                        scoped, page, per_page, out, total)) {
         ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
         ctx->send("{\"error\":\"db error\"}");
         return;
@@ -104,6 +104,19 @@ static bool loadVisibleTask(const AdminDeps& d, const HttpContextPtr& ctx, json&
     return true;
 }
 
+void handleTaskSummary(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::vector<std::string> devids;
+    bool scoped = devScopeRestricted();
+    if (scoped) devids = myDevidsOf(d);
+    std::string out;
+    if (!d.db->taskSummary(readableKinds(d), devids, scoped, out)) {
+        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
+        ctx->send("{\"error\":\"db error\"}");
+        return;
+    }
+    ctx->send(out);
+}
+
 void handleTaskGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     json task;
     if (!loadVisibleTask(d, ctx, task)) return;
@@ -136,6 +149,7 @@ void AdminServer::registerTaskRoutes() {
     AdminDeps d = deps();
     // 混合列表：权限在 handler 里按 kind 求，路由只要求已登录
     onRoute(d, "auth", "GET", "/api/v1/tasks", handleTaskList);
+    onRoute(d, "auth", "GET", "/api/v1/tasks/summary", handleTaskSummary);
     onRoute(d, "auth", "GET", "/api/v1/tasks/:id", handleTaskGet);
     onRoute(d, "auth", "GET", "/api/v1/tasks/:id/events", handleTaskEvents);
 }
