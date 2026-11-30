@@ -1,0 +1,47 @@
+// 设备路由注册：权限点与 handler 分开文件，但仍在同一模块目录。
+#include "core/admin_server.hpp"
+#include "device/agents_internal.hpp"
+
+void AdminServer::registerDeviceRoutes() {
+    AdminDeps d = deps();
+    onRoute(d, "device.view", "GET", "/api/v1/agents", ::handleAgents);
+    // operator：详情/会话/文件读写/ACL 读
+    onRoute(d, "device.view", "GET", "/api/v1/agents/:devid", ::handleAgentDetail);
+    // 设备命名：只改显示名，不影响 devid 与授权
+    onRoute(d, "device.rename", "PUT", "/api/v1/agents/:devid/name", ::handleAgentRename);
+    onRoute(d, "device.view", "GET", "/api/v1/agents/:devid/metrics/series/config",
+            ::adminMetricSeriesCfgGet);
+    onRoute(d, "device.metrics.write", "PUT", "/api/v1/agents/:devid/metrics/series/config",
+            ::adminMetricSeriesCfgPut);
+    onRoute(d, "device.view", "GET", "/api/v1/agents/:devid/metrics/series",
+            ::adminMetricSeriesData);
+    onRoute(d, "device.view", "GET", "/api/v1/agents/:devid/metrics/history",
+            ::adminMetricHistory);
+    // 事件流：按连接打开时的权限快照过滤（受限账号只收自己设备的事件）
+    onRouteAsync(d, "device.view", "GET", "/api/v1/events", ::adminEventStream);
+    onRoute(d, "device.tty.read", "GET", "/api/v1/agents/:devid/ttys", ::adminTtyList);
+    onRoute(d, "device.tty.write", "PUT", "/api/v1/agents/:devid/ttys", ::adminTtyPut);
+    onRoute(d, "device.tty.write", "DELETE", "/api/v1/agents/:devid/ttys", ::adminTtyDelete);
+    onRoute(d, "device.tty.read", "GET", "/api/v1/agents/:devid/ttys/discovered",
+            ::adminTtyDiscovered);
+    onRoute(d, "device.tty.read", "GET", "/api/v1/ttylogs/:name", ::adminTtyLogDownload);
+    // 下面这些要等设备回帧或在设备上跑命令，handler 内部异步等待，必须走 Async 版本
+    onRouteAsync(d, "device.view", "GET", "/api/v1/agents/:devid/sysinfo", ::handleAgentSysinfo);
+    onRouteAsync(d, "device.view", "GET", "/api/v1/agents/:devid/net", ::handleAgentNet);
+    // 经设备扫它所在子网：扫描在设备上跑，结果异步回来，不能同步返回
+    onRouteAsync(d, "deploy.read", "POST", "/api/v1/agents/:devid/scan", ::handleAgentScan);
+    // 场景化 nmap：扫描可能跑几分钟
+    onRouteAsync(d, "deploy.read", "POST", "/api/v1/agents/:devid/nmap", ::handleAgentNmap);
+    onRouteAsync(d, "device.proc.read", "GET", "/api/v1/agents/:devid/procs", ::handleAgentProcs);
+    onRouteAsync(d, "device.proc.read", "GET", "/api/v1/agents/:devid/procs/:pid",
+                 ::handleAgentProcDetail);
+    onRouteAsync(d, "device.proc.signal", "POST", "/api/v1/agents/:devid/procs/signal",
+                 ::handleAgentProcSignal);
+    onRoleRouteAsync(d, "device.exec", "POST", "/api/v1/agents/:devid/exec", ::handleAgentExec);
+    onRouteAsync(d, "device.view", "GET", "/api/v1/agents/:devid/storage", ::handleAgentStorage);
+    onRouteAsync(d, "device.power", "POST", "/api/v1/agents/:devid/power", ::handleAgentPower);
+    onRouteAsync(d, "device.diag", "GET", "/api/v1/agents/:devid/diag", ::handleAgentDiag);
+    // 逐字段鉴权在 handler 内完成：能力/OTA/串口分别对应不同资源
+    onActorRoute(d, "auth", "PUT", "/api/v1/agents/:devid/caps", ::handleAgentCaps);
+    onRoleRoute(d, "device.kick", "POST", "/api/v1/agents/:devid/kick", ::handleKickAgent);
+}
