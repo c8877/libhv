@@ -351,8 +351,8 @@ rtunnel/tests/ui/run-ui.sh admin/tasks admin/deploy admin/relay-list local/page
    `5/15/30` 变成命名策略常量；
 3. 只有一处取消实现（`TaskCancelSet` + `cancel_requested`），不再有内存 set 与状态标记两套；
 4. 只有一处终态判断（`taskStatusIsTerminal`），`canceled` 拼写统一；
-5. `kept: file/ota/relay/deploy` 四个 kind 都有 e2e：`dist_scope_e2e.sh`、`ota_e2e.sh`、
-   `deploy_e2e.py`，以及中继下发的批次用例；
+5. `file/ota/relay/deploy` 四个 kind 都有 e2e：`dist_scope_e2e.sh`、`ota_e2e.sh`、
+   `deploy_e2e.py`、`relay_sync_e2e.py`（once/波次、暂停继续取消、统一视图）；
 6. `/api/v1/tasks` 覆盖四类；任务页能按 kind 过滤、进详情、执行 retry/cancel；
 7. 旧表已删除，`migrate()` 幂等用例通过。
 

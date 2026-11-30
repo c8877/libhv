@@ -72,6 +72,7 @@ python3 rtunnel/tests/mcp_e2e.py           # OpenAPI 与 MCP：工具清单、�
 python3 rtunnel/tests/compat_e2e.py        # HELLO 版本区间、低版本拒绝、高版本兼容
 python3 rtunnel/tests/protocol_doc_test.py # 协议文档覆盖率（帧类型/常量）
 python3 rtunnel/tests/deploy_e2e.py        # 管理台部署：私有 sshd 上真实 SSH/SFTP/install.sh
+python3 rtunnel/tests/relay_sync_e2e.py    # 中继列表下发：once/波次、暂停继续取消、统一任务视图
 build/bin/rtunnel-endpoint-test            # --server 地址解析单测
 build/bin/rtunnel-ota-test                 # OTA 安装跟踪状态机（开始/重复/取消/掉线/坏 ACK）
 ```
