@@ -1,0 +1,660 @@
+// 流会话：本机连接回调、sid 表、窗口与关闭、OPEN 建流（TCP / shell / 文件 / 服务）。
+//
+// 这是 agent 里最长的一条链路，但边界清楚：所有 LocalStream 的生命周期都在这，
+// 协议分发（onFrame）只负责把帧转进来。
+#include "agent_app.hpp"
+#include "agent_util.hpp"
+#include "common/gzip_util.hpp"
+#include "common/stream_util.hpp"
+#include "common/sha256.hpp"
+#include "hversion.h"
+#include "cpputil/json.hpp"
+#include "common/logging.hpp"
+#include "common/shell_spawn.hpp"
+#include "fs_session.hpp"
+#include "net_service.hpp"
+#include "proc_service.hpp"
+#include "storage_service.hpp"
+#include "exec_service.hpp"
+#include "../common/net_scan.hpp"
+#include "../common/nmap_run.hpp"
+#include "../common/device_fp.hpp"
+#include "../common/token_util.hpp"
+#include "ota_pkg.hpp"
+#include "ota_internal.hpp"
+#ifdef RTUNNEL_AGENT_WEB
+#include "agent_web.hpp"
+#endif
+#include "agent_streams.hpp"
+#include "agent_post.hpp"
+
+#include <stdio.h>
+#include <sys/utsname.h>
+#include <sys/statvfs.h>
+#include <dirent.h>
+#include <ctype.h>
+#include <sys/sysinfo.h>
+#include <sys/reboot.h>
+#include <shadow.h>
+#include <crypt.h>
+#include <ifaddrs.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <net/if.h>
+#include <string.h>
+#include <unistd.h>
+#include <fstream>
+#include <chrono>
+#include <pthread.h>
+#include <set>
+#include <sstream>
+#include <thread>
+#include <vector>
+#if defined(WITH_OPENSSL)
+#include "openssl/evp.h"
+#include "openssl/x509.h"
+#include "openssl/pem.h"
+#include "openssl/bio.h"
+#endif
+
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <pty.h>
+
+namespace {
+
+// 把 FsSession 的输出装进 RTNP DATA：u8 kind + WebSocket 原始消息
+class FsTunnelSink : public rtfs::Sink {
+public:
+    FsTunnelSink(AgentApp* app, uint32_t sid) : app_(app), sid_(sid) {}
+    void send(bool binary, const std::string& msg) override {
+        if (!app_->ready()) return;
+        std::string p;
+        p.reserve(msg.size() + 1);
+        p.push_back(binary ? (char)1 : (char)0);
+        p.append(msg);
+        rtnp::send(app_->io, rtnp::DATA, sid_, p.data(), (uint16_t)p.size());
+    }
+
+private:
+    AgentApp* app_;
+    uint32_t sid_;
+};
+
+// 服务管理流：文本 JSON 帧，同样加 1 字节 kind=0 复用 DATA 载荷
+class SvcTunnelSink : public rtvs::Sink {
+public:
+    SvcTunnelSink(AgentApp* app, uint32_t sid) : app_(app), sid_(sid) {}
+    void send(const std::string& msg) override {
+        if (!app_->ready()) return;
+        std::string p;
+        p.reserve(msg.size() + 1);
+        p.push_back((char)0);
+        p.append(msg);
+        rtnp::send(app_->io, rtnp::DATA, sid_, p.data(), (uint16_t)p.size());
+    }
+
+private:
+    AgentApp* app_;
+    uint32_t sid_;
+};
+
+} // namespace
+
+
+void AgentApp::localReadCb(hio_t* io, void* buf, int n) {
+    auto* s = (LocalStream*)hio_context(io);
+    if (s) s->app->onLocalRead(s, buf, n);
+}
+
+void AgentApp::localWriteCb(hio_t* io, const void* buf, int len) {
+    (void)buf;
+    (void)len;
+    auto* s = (LocalStream*)hio_context(io);
+    if (s) s->app->onLocalWrite(s);
+}
+
+void AgentApp::localCloseCb(hio_t* io) {
+    auto* s = (LocalStream*)hio_context(io);
+    if (s) s->app->onLocalClose(s);
+}
+
+void AgentApp::localConnectCb(hio_t* io) {
+    auto* s = (LocalStream*)hio_context(io);
+    if (s) s->app->onLocalConnect(s);
+}
+
+void AgentApp::closeTimeoutCb(htimer_t* t) {
+    auto* s = (LocalStream*)hevent_userdata(t);
+    if (s) s->app->onCloseTimeout(s);
+}
+
+// ---------------------------------------------------------------- 会话管理
+
+int AgentApp::portAllowed(int port) {
+    if (allow_all) return 1;
+    for (int i = 0; i < 32 && allow_ports[i] > 0; ++i) {
+        if (allow_ports[i] == port) return 1;
+    }
+    return 0;
+}
+
+// 本地页端口：管理台按 /device/<devid>/<port>/ 代开时，relay 会向它开一条 TCP 流。
+// --allow 管的是设备上的远端目标，本进程自己的监听不该要求现场再写一遍。
+int AgentApp::webPort() const {
+    if (web_listen.empty()) return 0;
+    size_t p = web_listen.rfind(':');
+    const char* s = (p == std::string::npos) ? web_listen.c_str() : web_listen.c_str() + p + 1;
+    return atoi(s);
+}
+
+LocalStream* AgentApp::streamFind(uint32_t sid) {
+    for (LocalStream* s = streams; s; s = s->next) {
+        if (s->sid == sid) return s;
+    }
+    return NULL;
+}
+
+void AgentApp::streamFree(LocalStream* s) {
+    if (s == NULL || s->freed) return;
+    s->freed = 1;
+    LocalStream** pp = &streams;
+    while (*pp) {
+        if (*pp == s) {
+            *pp = s->next;
+            break;
+        }
+        pp = &(*pp)->next;
+    }
+    if (s->close_timer) {
+        htimer_del(s->close_timer);
+        s->close_timer = NULL;
+    }
+    killShellChild(s);
+    if (s->fs_session) {
+        s->fs_session->onClose();
+        delete s->fs_session;
+        s->fs_session = NULL;
+    }
+    if (s->svc_session) {
+        s->svc_session->onClose();
+        delete s->svc_session;
+        s->svc_session = NULL;
+    }
+    if (s->local && !hio_is_closed(s->local)) {
+        hio_set_context(s->local, NULL);
+        hio_close(s->local);
+    }
+    delete s;
+}
+
+// 半关闭 60s 未收到对端 CLOSE：RESET(CLOSE_TIMEOUT) 并回收（设计 §7.5）
+void AgentApp::onCloseTimeout(LocalStream* s) {
+    s->close_timer = NULL;
+    if (io && state == 2 && !hio_is_closed(io)) {
+        rtnp::Writer w;
+        w.u16(rtnp::CLOSE_TIMEOUT);
+        rtnp::send(io, rtnp::RESET, s->sid, w.data, (uint16_t)w.len);
+    }
+    streamFree(s);
+}
+
+void AgentApp::armCloseTimer(LocalStream* s) {
+    if (s->close_timer) return;
+    s->close_timer = htimer_add(loop, closeTimeoutCb, 60000, 1);
+    hevent_set_userdata(s->close_timer, s);
+}
+
+void AgentApp::sendOpenFail(uint32_t sid, uint16_t code, const char* msg) {
+    rtnp::Writer w;
+    w.u16(code);
+    w.str(msg ? msg : "");
+    rtnp::send(io, rtnp::OPEN_FAIL, sid, w.data, (uint16_t)w.len);
+}
+
+void teeToMonitors(AgentApp* app, LocalStream* s, const char* p, size_t n) {
+    for (LocalStream* m = app->streams; m; m = m->next) {
+        if (!m->is_monitor || m->monitor_of != s->sid) continue;
+        if (m->credit == 0) continue;
+        size_t k = n < m->credit ? n : m->credit;
+        if (rtnp::send(app->io, rtnp::DATA, m->sid, (const char*)p, (uint16_t)k) == 0) m->credit -= (uint32_t)k;
+    }
+}
+
+void AgentApp::flushPending(LocalStream* s) {
+    // remote_closed 只表示 A→C 方向 EOF，不影响 C→A 的数据回传
+    if (!s->connected) return;
+    while (s->pending.len > 0 && s->credit > 0) {
+        size_t n = s->pending.len;
+        if (n > s->credit) n = s->credit;
+        if (n > rtnp::MAX_PAYLOAD) n = rtnp::MAX_PAYLOAD;
+        if (rtnp::send(io, rtnp::DATA, s->sid, s->pending.data, (uint16_t)n) != 0) {
+            return;
+        }
+        teeToMonitors(this, s, (const char*)s->pending.data, n);
+        s->credit -= (uint32_t)n;
+        s->pending.consume(n);
+    }
+    if (s->pending.len > 0) {
+        if (!s->paused) {
+            hio_read_stop(s->local);
+            s->paused = 1;
+        }
+    }
+    else if (s->paused) {
+        s->paused = 0;
+        hio_read(s->local);
+    }
+}
+
+void AgentApp::maybeGrantWindow(LocalStream* s) {
+    rtMaybeGrantWindow(s->local, io, s->sid, s->unacked, s->want_shutdown, localWriteCb);
+}
+
+void AgentApp::maybeShutdownWrite(LocalStream* s) {
+    rtShutdownLocalWrite(s->local, s->want_shutdown);
+}
+
+void AgentApp::onLocalWrite(LocalStream* s) {
+    maybeShutdownWrite(s);
+    maybeGrantWindow(s);
+}
+
+void AgentApp::onLocalClose(LocalStream* s) {
+    logf_d_("[agent] local close sid=%u", s->sid);
+    killShellChild(s);
+    if (!s->connected) {
+        // 本地 connect 失败
+        sendOpenFail(s->sid, rtnp::TARGET_REFUSED, "connect refused");
+        s->local = NULL;
+        streamFree(s);
+        return;
+    }
+    if (!s->local_eof) {
+        s->local_eof = 1;
+        if (state == 2 && io && !hio_is_closed(io)) {
+            rtnp::send(io, rtnp::CLOSE, s->sid, NULL, 0);
+        }
+    }
+    s->local = NULL;
+    if (s->remote_closed) {
+        streamFree(s);
+    }
+    else {
+        armCloseTimer(s);
+    }
+}
+
+void AgentApp::onLocalRead(LocalStream* s, void* buf, int readbytes) {
+    logf_d_("[agent] local read sid=%u len=%d", s->sid, readbytes);
+    if (readbytes <= 0) {
+        // pty 的 io_type 不是 socket，libhv 不会自动 close；read==0 视为 EOF
+        if (s->local && !hio_is_closed(s->local)) hio_close(s->local);
+        return;
+    }
+    // 注意：remote_closed 只表示 A→C 方向已 EOF，C→A 方向仍要把数据发回去。
+    if (s->pending.append(buf, (size_t)readbytes) != 0) {
+        rtnp::send(io, rtnp::RESET, s->sid, NULL, 0);
+        streamFree(s);
+        return;
+    }
+    flushPending(s);
+}
+
+void AgentApp::onLocalConnect(LocalStream* s) {
+    int err = hio_error(s->local);
+    if (err != 0) {
+        sendOpenFail(s->sid, rtnp::TARGET_REFUSED, "connect failed");
+        s->local = NULL;
+        streamFree(s);
+        return;
+    }
+    s->connected = 1;
+    rtnp::Writer w;
+    w.str("127.0.0.1");
+    w.u16(0);
+    rtnp::send(io, rtnp::OPEN_OK, s->sid, w.data, (uint16_t)w.len);
+    hio_setcb_read(s->local, localReadCb);
+    hio_read(s->local);
+    logf_d_("[agent] stream %u -> local fd=%d ok", s->sid, hio_fd(s->local));
+}
+
+void AgentApp::handleOpen(const rtnp::Frame* f) {
+    logf_d_("[agent] OPEN sid=%u flags=0x%04x", f->sid, f->flags);
+    // OPEN_FS：设备文件管理协议，payload = u8 want_rw + u8 trusted
+    if (f->flags & rtnp::OPEN_FS) {
+        if (!fs_.ready()) {
+            sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, "file service disabled");
+            return;
+        }
+        if (streamFind(f->sid) != NULL) {
+            sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "sid in use");
+            return;
+        }
+        bool want_rw = f->len >= 1 && f->payload[0] != 0;
+        bool trusted = f->len >= 2 && f->payload[1] != 0;
+        auto* s = new LocalStream{};
+        s->app = this;
+        s->sid = f->sid;
+        s->credit = rtnp::DEFAULT_CREDIT;
+        s->connected = 1;
+        s->is_fs = 1;
+        had_stream = 1;
+        s->opened_ms = wallMs();
+        s->next = streams;
+        streams = s;
+        auto* sink = new FsTunnelSink(this, f->sid);
+        s->fs_session = new rtfs::Session(&fs_, sink, devid, trusted, want_rw);
+        s->fs_session->setCredit(rtnp::DEFAULT_CREDIT);
+        rtnp::Writer w;
+        w.str("fs");
+        w.u16(0);
+        rtnp::send(io, rtnp::OPEN_OK, f->sid, w.data, (uint16_t)w.len);
+        logf_d_("[agent] fs stream %u rw=%d trusted=%d", f->sid, (int)want_rw, (int)trusted);
+        return;
+    }
+    // OPEN_SVC：设备服务管理协议，payload = u8 trusted
+    if (f->flags & rtnp::OPEN_SVC) {
+        if (!svc_.ready()) {
+            sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, svc_enabled == 0 ? "service manager disabled" : "systemd not available");
+            return;
+        }
+        if (streamFind(f->sid) != NULL) {
+            sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "sid in use");
+            return;
+        }
+        bool trusted = f->len >= 1 && f->payload[0] != 0;
+        auto* s = new LocalStream{};
+        s->app = this;
+        s->sid = f->sid;
+        s->credit = rtnp::DEFAULT_CREDIT;
+        s->connected = 1;
+        s->is_svc = 1;
+        had_stream = 1;
+        s->opened_ms = wallMs();
+        s->next = streams;
+        streams = s;
+        s->svc_session = new rtvs::Session(&svc_, new SvcTunnelSink(this, f->sid), loop, devid, trusted, true);
+        rtnp::Writer w;
+        w.str("svc");
+        w.u16(0);
+        rtnp::send(io, rtnp::OPEN_OK, f->sid, w.data, (uint16_t)w.len);
+        logf_d_("[agent] svc stream %u trusted=%d", f->sid, (int)trusted);
+        return;
+    }
+    // OPEN_SHELL：设备侧直接起 shell（forkpty），独立于端口白名单，须 --allow-shell 显式开启
+    if (f->flags & rtnp::OPEN_TTY) {
+        rtnp::Reader tr(f->payload, f->len);
+        char tdev[128] = {0};
+        char path[256] = {0};
+        tr.str(tdev, sizeof(tdev));
+        tr.str(path, sizeof(path));
+        uint32_t baud = tr.u32();
+        uint8_t db = tr.u8(), par = tr.u8(), stop = tr.u8();
+        if (tr.err || path[0] != '/') {
+            sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "bad tty");
+            return;
+        }
+        logf_d_("[agent] tty req path=%s allow=%s baud=%u", path, allow_tty, baud);
+        bool allowed = false;
+        std::string list = allow_tty;
+        size_t pos = 0;
+        while (pos <= list.size()) {
+            size_t comma = list.find(',', pos);
+            std::string one = list.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+            if (!one.empty() && one == path) {
+                allowed = true;
+                break;
+            }
+            if (comma == std::string::npos) break;
+            pos = comma + 1;
+        }
+        logf_d_("[agent] tty check %s static=%d cfgs=%zu", path, (int)allowed, tty_cfgs_.size());
+        auto ci = tty_cfgs_.find(path);
+        if (!allowed) {
+            if (ci != tty_cfgs_.end() && ci->second.enabled) allowed = true;
+        }
+        if (!allowed) {
+            sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, "tty not allowed");
+            return;
+        }
+        if (streamFind(f->sid) != NULL) {
+            sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "sid in use");
+            return;
+        }
+        bool want_monitor = (f->flags & rtnp::OPEN_TTY_MONITOR) != 0;
+        bool want_takeover = (f->flags & rtnp::OPEN_TTY_TAKEOVER) != 0;
+        bool want_readonly = (f->flags & rtnp::OPEN_TTY_RDONLY) != 0;
+        if (want_monitor) {
+            LocalStream* target = nullptr;
+            for (LocalStream* it = streams; it; it = it->next) {
+                if (!it->is_monitor && it->tty_path == path) {
+                    target = it;
+                    break;
+                }
+            }
+            if (!target) {
+                sendOpenFail(f->sid, rtnp::TARGET_REFUSED, "tty not open");
+                return;
+            }
+            auto* m = new LocalStream{};
+            m->app = this;
+            m->sid = f->sid;
+            m->credit = rtnp::DEFAULT_CREDIT;
+            m->connected = 1;
+            m->is_monitor = 1;
+            m->monitor_of = target->sid;
+            m->tty_path = path;
+            m->opened_ms = wallMs();
+            m->next = streams;
+            streams = m;
+            rtnp::Writer w;
+            w.str("monitor");
+            w.u16(0);
+            rtnp::send(io, rtnp::OPEN_OK, f->sid, w.data, (uint16_t)w.len);
+            return;
+        }
+        if (want_takeover) {
+            LocalStream* it = streams;
+            while (it) {
+                LocalStream* nx = it->next;
+                if (!it->is_monitor && it->tty_path == path) {
+                    rtnp::send(io, rtnp::CLOSE, it->sid, NULL, 0);
+                    if (it->local) hio_close(it->local);
+                    streamFree(it);
+                }
+                it = nx;
+            }
+        }
+        int fd = open(path, (want_readonly ? O_RDONLY : O_RDWR) | O_NOCTTY | O_NONBLOCK);
+        if (fd < 0) {
+            sendOpenFail(f->sid, rtnp::TARGET_REFUSED, "open tty failed");
+            return;
+        }
+        struct termios tio {};
+        if (tcgetattr(fd, &tio) != 0) {
+            close(fd);
+            sendOpenFail(f->sid, rtnp::TARGET_REFUSED, "termios failed");
+            return;
+        }
+        cfmakeraw(&tio);
+        speed_t sp = B115200;
+        switch (baud) {
+        case 9600: sp = B9600; break;
+        case 19200: sp = B19200; break;
+        case 38400: sp = B38400; break;
+        case 57600: sp = B57600; break;
+        case 115200: sp = B115200; break;
+        case 230400: sp = B230400; break;
+        case 460800: sp = B460800; break;
+        case 921600: sp = B921600; break;
+        default: sp = B115200; break;
+        }
+        cfsetispeed(&tio, sp);
+        cfsetospeed(&tio, sp);
+        tio.c_cflag &= ~CSIZE;
+        tio.c_cflag |= (db == 5 ? CS5 : db == 6 ? CS6 : db == 7 ? CS7 : CS8);
+        if (par == 1) {
+            tio.c_cflag |= PARENB;
+            tio.c_cflag &= ~PARODD;
+        }
+        else if (par == 2) {
+            tio.c_cflag |= PARENB | PARODD;
+        }
+        else
+            tio.c_cflag &= ~PARENB;
+        if (stop == 2)
+            tio.c_cflag |= CSTOPB;
+        else
+            tio.c_cflag &= ~CSTOPB;
+        tio.c_cflag |= CLOCAL | CREAD;
+        tio.c_cc[VMIN] = 0;
+        tio.c_cc[VTIME] = 0;
+        if (tcsetattr(fd, TCSANOW, &tio) != 0) {
+            close(fd);
+            sendOpenFail(f->sid, rtnp::TARGET_REFUSED, "termios set failed");
+            return;
+        }
+
+        auto* s = new LocalStream{};
+        s->app = this;
+        s->sid = f->sid;
+        s->credit = rtnp::DEFAULT_CREDIT;
+        had_stream = 1;
+        s->opened_ms = wallMs();
+        s->next = streams;
+        streams = s;
+        hio_t* io = hio_get(loop, fd);
+        if (!io) {
+            close(fd);
+            streamFree(s);
+            sendOpenFail(f->sid, rtnp::TARGET_REFUSED, "hio failed");
+            return;
+        }
+        s->local = io;
+        s->connected = 1;
+        s->tty_path = path;
+        s->tty_readonly = want_readonly ? 1 : 0;
+        hio_set_context(io, s);
+        hio_setcb_read(io, localReadCb);
+        hio_setcb_close(io, localCloseCb);
+        hio_set_max_write_bufsize(io, rtnp::CONN_INFLIGHT + rtnp::MAX_PAYLOAD);
+        rtnp::Writer w;
+        w.str("tty");
+        w.u16(0);
+        rtnp::send(io == NULL ? NULL : this->io, rtnp::OPEN_OK, f->sid, w.data, (uint16_t)w.len);
+        hio_read(io);
+        logf_d_("[agent] tty %s opened fd=%d", path, fd);
+        return;
+    }
+    if (f->flags & rtnp::OPEN_SHELL) {
+        if (!allow_shell) {
+            sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, "shell disabled");
+            return;
+        }
+        auto* s = new LocalStream{};
+        s->app = this;
+        s->sid = f->sid;
+        s->credit = rtnp::DEFAULT_CREDIT;
+        s->is_shell = 1;
+        had_stream = 1;
+        s->opened_ms = wallMs();
+        s->next = streams;
+        streams = s;
+        if (openShellStream(s) != 0) {
+            sendOpenFail(f->sid, rtnp::TARGET_REFUSED, "shell spawn failed");
+            streamFree(s);
+        }
+        return;
+    }
+
+    rtnp::Reader r(f->payload, f->len);
+    std::string host = "127.0.0.1";
+    uint16_t port = 0;
+    if (f->flags & rtnp::OPEN_LAN) {
+        // 子网跳板：payload = str host + u16 port，只允许私有 IPv4
+        std::string h = r.strBytes();
+        port = r.u16();
+        if (r.err || h.empty() || port == 0) {
+            sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "bad open");
+            return;
+        }
+        if (!netScanPrivateV4(h)) {
+            sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, "host not allowed");
+            return;
+        }
+        // 部署只需要 22；其它端口仍按 allow_ports 放行
+        if (port != 22 && !portAllowed(port)) {
+            sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, "port not allowed");
+            return;
+        }
+        host = h;
+    }
+    else {
+        port = r.u16();
+        if (r.err || port == 0) {
+            sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "bad open");
+            return;
+        }
+        if (!portAllowed(port) && port != webPort()) {
+            sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, "port not allowed");
+            return;
+        }
+    }
+    if (streamFind(f->sid) != NULL) {
+        sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "sid in use");
+        return;
+    }
+
+    auto* s = new LocalStream{};
+    s->app = this;
+    s->sid = f->sid;
+    s->target_port = port;
+    had_stream = 1;
+    s->credit = rtnp::DEFAULT_CREDIT;
+    s->opened_ms = wallMs();
+    s->next = streams;
+    streams = s;
+
+    hio_t* io = hio_create_socket(loop, host.c_str(), port, HIO_TYPE_TCP, HIO_CLIENT_SIDE);
+    if (io == NULL) {
+        sendOpenFail(f->sid, rtnp::TARGET_REFUSED, "socket failed");
+        streamFree(s);
+        return;
+    }
+    s->local = io;
+    hio_set_context(io, s);
+    hio_setcb_connect(io, localConnectCb);
+    hio_setcb_close(io, localCloseCb);
+    hio_set_max_write_bufsize(io, rtnp::CONN_INFLIGHT + rtnp::MAX_PAYLOAD);
+    if (hio_connect(io) != 0) {
+        sendOpenFail(f->sid, rtnp::TARGET_REFUSED, "connect failed");
+        s->local = NULL;
+        streamFree(s);
+    }
+}
+
+// OPEN_SHELL：forkpty 起交互 shell，pty 挂进事件循环，复用现有 DATA/流控逻辑
+int AgentApp::openShellStream(LocalStream* s) {
+    pid_t pid = -1;
+    hio_t* pty = shellSpawnPty(loop, s, localReadCb, localCloseCb, &pid);
+    if (pty == NULL) return -1;
+    s->child_pid = pid;
+    s->local = pty;
+    s->connected = 1;
+    rtnp::Writer w;
+    w.str("127.0.0.1");
+    w.u16(0);
+    rtnp::send(io, rtnp::OPEN_OK, s->sid, w.data, (uint16_t)w.len);
+    logf_d_("[agent] shell stream %u spawned pid=%d", s->sid, (int)pid);
+    return 0;
+}
+
+void AgentApp::killShellChild(LocalStream* s) {
+    if (s->child_pid > 0) {
+        kill(s->child_pid, SIGHUP);
+        waitpid(s->child_pid, NULL, WNOHANG);
+        s->child_pid = -1;
+    }
+}
