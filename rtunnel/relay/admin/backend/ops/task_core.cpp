@@ -2,10 +2,9 @@
 #include "ops/task_core.hpp"
 
 bool taskStatusIsTerminal(const std::string& status) {
-    // 两种拼写都算终态：分发用 canceled，中继批次历史数据里有 cancelled，迁移时再统一
+    // 统一拼写 canceled（历史行在启动迁移里已改写）
     return status == "success" || status == "failed" || status == "timeout" ||
-           status == "canceled" || status == "cancelled" || status == "conflict" ||
-           status == "unsupported";
+           status == "canceled" || status == "conflict" || status == "unsupported";
 }
 
 long long taskRetryDelayMs(const TaskRetryPolicy& p, int next_attempt) {
