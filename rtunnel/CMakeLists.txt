@@ -85,6 +85,7 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/device/admin_db_tty.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agents.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_caps.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/device/device_poll.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_query.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_exec.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_routes.cpp

@@ -2,6 +2,7 @@
 #include "core/admin_server.hpp"
 #include "core/api_reply.hpp"
 #include "device/agents_internal.hpp"
+#include "device/device_poll.hpp"
 
 #include "common/gzip_util.hpp"
 #include "cpputil/hasync.h"
@@ -62,12 +63,10 @@ int proxyAgentProc(const AdminDeps& d, const HttpContextPtr& ctx, const std::str
     if (wait_ms < 0) wait_ms = 0;
     hv::async([d, ctx, rid, wait_ms]() {
         std::string js;
-        int waits = wait_ms / 50;
-        for (int i = 0; i < waits; ++i) {
-            usleep(50000);
+        device_poll::pollUntil(device_poll::kFastMs, wait_ms, [d, &js, rid]() {
             js = callRelayVia(d, [d, rid]() { return d.relay->takeProcResult(rid); });
-            if (!js.empty()) break;
-        }
+            return !js.empty();
+        });
         if (js.empty()) {
             ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
             ctx->send("{\"error\":\"timeout\"}");
@@ -92,15 +91,11 @@ bool execOnDeviceIn(const AdminDeps& d, const std::string& devid, const std::str
         return false;
     }
     std::string meta, raw;
-    bool got = false;
-    int waits = (timeout_ms + 3000) / 50;
-    for (int i = 0; i < waits; ++i) {
-        usleep(50000);
-        got = callRelayVia(d, [d, rid, &meta, &raw]() {
-            return d.relay->takeExecResult(rid, meta, raw) ? std::string("1") : std::string("0");
-        }) == "1";
-        if (got) break;
-    }
+    bool got = device_poll::pollUntil(device_poll::kFastMs, timeout_ms + 3000, [d, rid, &meta, &raw]() {
+        return callRelayVia(d, [d, rid, &meta, &raw]() {
+                   return d.relay->takeExecResult(rid, meta, raw) ? std::string("1") : std::string("0");
+               }) == "1";
+    });
     if (!got) {
         err = "timeout waiting for device";
         return false;
@@ -295,11 +290,11 @@ int handleAgentPower(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     hv::async([d, ctx, rid]() {
         std::string js;
-        for (int i = 0; i < 40; ++i) { // 最多 2s，agent 收到即回，实际远小于此
-            usleep(50000);
+        // 2s 上限：agent 收到即回，实际远小于此
+        device_poll::pollUntil(device_poll::kFastMs, 2000, [d, &js, rid]() {
             js = callRelayVia(d, [d, rid]() { return d.relay->takePowerResult(rid); });
-            if (!js.empty()) break;
-        }
+            return !js.empty();
+        });
         if (js.empty()) {
             ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
             ctx->send("{\"error\":\"timeout\"}");

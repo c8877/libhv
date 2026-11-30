@@ -2,6 +2,7 @@
 #include "core/admin_server.hpp"
 #include "core/api_reply.hpp"
 #include "device/agents_internal.hpp"
+#include "device/device_poll.hpp"
 
 #include "common/gzip_util.hpp"
 #include "cpputil/hasync.h"
@@ -240,11 +241,13 @@ void handleAgentCaps(const AdminDeps& d, const HttpContextPtr& ctx, const AdminA
         return;
     }
     std::string ack;
-    int waits = d.settings->intOf("proxy.config_wait_ms", 2000) / 50;
-    for (int i = 0; i < waits && ack.empty(); ++i) {
-        usleep(50000);
-        ack = callRelayVia(d, [d, &devid, sid]() { return d.relay->configAck(devid.c_str(), sid, nullptr); });
-    }
+    device_poll::pollUntil(device_poll::kFastMs, d.settings->intOf("proxy.config_wait_ms", 2000),
+                           [d, &devid, sid, &ack]() {
+                               ack = callRelayVia(d, [d, &devid, sid]() {
+                                   return d.relay->configAck(devid.c_str(), sid, nullptr);
+                               });
+                               return !ack.empty();
+                           });
     if (ack.empty()) {
         ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
         ctx->send("{\"error\":\"device did not respond\"}");

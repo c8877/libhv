@@ -2,6 +2,7 @@
 #include "core/admin_server.hpp"
 #include "core/api_reply.hpp"
 #include "device/agents_internal.hpp"
+#include "device/device_poll.hpp"
 
 #include "common/gzip_util.hpp"
 #include "cpputil/hasync.h"
@@ -65,11 +66,11 @@ int handleAgentSysinfo(const AdminDeps& d, const HttpContextPtr& ctx) {
     hv::async([d, ctx, devid, inc, cached, cache_ts, start_ms, wait_ms]() {
         std::string js;
         uint64_t ts = 0;
-        int waits = wait_ms / 50;
-        for (int i = 0; i < waits; ++i) {
-            usleep(50000);
-            js = callRelayVia(d, [d, &devid, &ts]() { return d.relay->sysinfoOf(devid.c_str(), &ts); });
-            if (!js.empty() && ts >= start_ms) break;
+        // 只认「本次请求之后」的采样；拿到的旧值丢掉继续等
+        if (!device_poll::pollUntil(device_poll::kFastMs, wait_ms, [d, &devid, &js, &ts, start_ms]() {
+                js = callRelayVia(d, [d, &devid, &ts]() { return d.relay->sysinfoOf(devid.c_str(), &ts); });
+                return !js.empty() && ts >= start_ms;
+            })) {
             js.clear();
         }
         bool stale = false;
@@ -215,12 +216,10 @@ int handleAgentNet(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (wait_ms < 0) wait_ms = 0;
     hv::async([d, ctx, key, rid, wait_ms]() {
         std::string js;
-        int waits = wait_ms / 50;
-        for (int i = 0; i < waits; ++i) {
-            usleep(50000);
+        device_poll::pollUntil(device_poll::kFastMs, wait_ms, [d, &js, rid]() {
             js = callRelayVia(d, [d, rid]() { return d.relay->takeNetResult(rid); });
-            if (!js.empty()) break;
-        }
+            return !js.empty();
+        });
         if (js.empty()) {
             std::string cj;
             uint64_t cts = 0;
@@ -311,11 +310,10 @@ int handleAgentScan(const AdminDeps& d, const HttpContextPtr& ctx) {
     // /24 单端口在板子上通常几秒，给 20s 上限；扫描本身在 agent 的查询线程里跑
     hv::async([d, ctx, rid, devid, port, cidr]() {
         std::string js;
-        for (int i = 0; i < 400; ++i) {
-            usleep(50000);
+        device_poll::pollUntil(device_poll::kFastMs, 20000, [d, &js, rid]() {
             js = callRelayVia(d, [d, rid]() { return d.relay->takeScanResult(rid); });
-            if (!js.empty()) break;
-        }
+            return !js.empty();
+        });
         if (js.empty()) {
             ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
             ctx->send("{\"error\":\"扫描超时\",\"hint\":\"换小一点的网段，或稍后重试\"}");
@@ -429,12 +427,11 @@ int handleAgentNmap(const AdminDeps& d, const HttpContextPtr& ctx) {
 
     hv::async([d, ctx, rid, devid, profile, timeout_s]() {
         std::string js;
-        int loops = (timeout_s + 10) * 4;   // 250ms 一次
-        for (int i = 0; i < loops; ++i) {
-            usleep(250 * 1000);
+        // nmap 是秒级任务：250ms 取一次就够，总上限比 agent 自己的超时多留 10s
+        device_poll::pollUntil(device_poll::kSlowMs, (timeout_s + 10) * 1000, [d, &js, rid]() {
             js = callRelayVia(d, [d, rid]() { return d.relay->takeNmapResult(rid); });
-            if (!js.empty()) break;
-        }
+            return !js.empty();
+        });
         if (js.empty()) {
             ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
             ctx->send("{\"error\":\"扫描超时\",\"hint\":\"缩小网段、减少端口、降低版本探测强度，或提高总超时\"}");
@@ -481,12 +478,12 @@ int handleAgentDiag(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     hv::async([d, ctx, rid]() {
         std::string meta, body;
-        bool got = false;
-        for (int i = 0; i < 600; ++i) { // 最多 30s：journal/tar 在单核设备上要几秒
-            usleep(50000);
-            got = callRelayVia(d, [d, rid, &meta, &body]() { return d.relay->takeDiag(rid, meta, body) ? std::string("1") : std::string("0"); }) == "1";
-            if (got) break;
-        }
+        // 30s 上限：journal/tar 在单核设备上要几秒
+        bool got = device_poll::pollUntil(device_poll::kFastMs, 30000, [d, rid, &meta, &body]() {
+            return callRelayVia(d, [d, rid, &meta, &body]() {
+                       return d.relay->takeDiag(rid, meta, body) ? std::string("1") : std::string("0");
+                   }) == "1";
+        });
         if (!got) {
             ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
             ctx->send("{\"error\":\"timeout\"}");
@@ -563,15 +560,12 @@ int handleAgentStorage(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     hv::async([d, ctx, rid]() {
         std::string meta, body;
-        bool got = false;
         // 单核设备整盘遍历约 1-2s，入口上限给 30s
-        for (int i = 0; i < 600; ++i) {
-            usleep(50000);
-            got = callRelayVia(d, [d, rid, &meta, &body]() {
-                      return d.relay->takeStorageResult(rid, meta, body) ? std::string("1") : std::string("0");
-                  }) == "1";
-            if (got) break;
-        }
+        bool got = device_poll::pollUntil(device_poll::kFastMs, 30000, [d, rid, &meta, &body]() {
+            return callRelayVia(d, [d, rid, &meta, &body]() {
+                       return d.relay->takeStorageResult(rid, meta, body) ? std::string("1") : std::string("0");
+                   }) == "1";
+        });
         if (!got) {
             ctx->response->status_code = HTTP_STATUS_GATEWAY_TIMEOUT;
             ctx->send("{\"error\":\"timeout\"}");
