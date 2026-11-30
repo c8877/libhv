@@ -77,7 +77,7 @@ private:
     void        registerAlertRoutes();        // alert_notifier.cpp
     void        registerBillingRoutes();      // api_billing.cpp
     void        registerCertRoutes();         // api_certs.cpp
-    void        registerDeployRoutes();       // api_deploy.cpp
+    void        registerDeployRoutes();       // deploy/api_deploy_routes.cpp
     void        registerDeviceRoutes();       // api_agents.cpp
     void        registerDistRoutes();         // api_dist.cpp
     void        registerOpsRoutes();

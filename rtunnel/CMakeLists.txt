@@ -94,7 +94,10 @@ set(RTUNNEL_ADMIN_SOURCES
     # deploy：部署主机与作业、一键安装、分发包
     ${RTUNNEL_ADMIN_BACKEND}/deploy/admin_db_deploy.cpp
     ${RTUNNEL_ADMIN_BACKEND}/deploy/admin_db_dist.cpp
-    ${RTUNNEL_ADMIN_BACKEND}/deploy/api_deploy.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/deploy/deploy_util.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/deploy/api_deploy_hosts.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/deploy/api_deploy_jobs.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/deploy/api_deploy_routes.cpp
     ${RTUNNEL_ADMIN_BACKEND}/deploy/api_dist.cpp
     ${RTUNNEL_ADMIN_BACKEND}/deploy/api_install.cpp
     ${RTUNNEL_ADMIN_BACKEND}/deploy/deploy_ssh.cpp
