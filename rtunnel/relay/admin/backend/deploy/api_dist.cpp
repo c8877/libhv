@@ -109,9 +109,10 @@ static void handleDistCreate(const AdminDeps& d, const HttpContextPtr& ctx, cons
                 f.agent_version = callRelayVia(d, [d, &devid]() { return d.relay->agentVersion(devid.c_str()); });
             }
             // 与原来的短路顺序一致：force 时不查「已升级过」，但「另一个 OTA 在跑」始终查
-            if (!pp.force) f.ota_succeeded = d.db->distOtaSucceeded(devid, version);
+            if (!pp.force && f.agent_version != version) f.ota_succeeded = d.db->distOtaSucceeded(devid, version);
             f.ota_active = d.db->distOtaActive(devid);
-        } else {
+        } else if (f.online) {
+            // 离线会被判 skip，这一行不会插，不必查重
             f.file_pushed = d.db->distAlreadyPushed(devid, sha);
         }
 
