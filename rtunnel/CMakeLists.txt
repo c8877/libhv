@@ -256,6 +256,12 @@ add_executable(rtnp-codec-test tests/codec_test.cpp)
 add_executable(rtunnel-endpoint-test tests/endpoint_test.cpp)
 add_executable(rtunnel-ota-test tests/ota_tracker_test.cpp relay/relay_ota.cpp)
 target_include_directories(rtunnel-ota-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# 管理面请求参数校验：只依赖 json，脱离 relay/DB 也能跑
+add_executable(rtunnel-api-input-test tests/api_input_test.cpp)
+target_include_directories(rtunnel-api-input-test PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR}
+                           ${CMAKE_CURRENT_SOURCE_DIR}/relay/admin/backend
+                           ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 target_include_directories(rtunnel-relay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/3rd/sqlite3
                             "${CMAKE_CURRENT_BINARY_DIR}/generated")

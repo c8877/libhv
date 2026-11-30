@@ -5,6 +5,7 @@
 // 设备上线时由 AUTH_OK 自动对齐当前列表。
 #include "core/admin_server.hpp"
 #include "core/api_reply.hpp"
+#include "core/api_input.hpp"
 #include "common/endpoint.hpp"
 #include "common/logging.hpp"
 #include "cpputil/json.hpp"
@@ -346,27 +347,14 @@ static int handleRelayListPush(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 void createRelaySyncTaskIn(const AdminDeps& d, const HttpContextPtr& ctx, const json& req) {
     std::vector<std::string> devids;
-    if (!req.contains("devids") || !req["devids"].is_array()) {
-        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "devids required");
+    std::string err;
+    if (!parseDevids(req, devids, err)) {
+        apiBad(ctx, err);
         return;
     }
-    // 去重但保留顺序：顺序决定分批，重复会虚增目标数和批次统计
-    std::set<std::string> seen;
-    for (auto& v : req["devids"]) {
-        if (!v.is_string()) continue;
-        std::string one = v.get<std::string>();
-        if (one.empty() || !seen.insert(one).second) continue;
-        devids.push_back(one);
-    }
-    if (devids.empty() || devids.size() > 200) {
-        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "devids required (1-200)");
+    if (!ownsAllDevids(d, devids, err)) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden device: " + err);
         return;
-    }
-    for (auto& dev : devids) {
-        if (!ownsDevidIn(d, dev)) {
-            apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden device: " + dev);
-            return;
-        }
     }
 
     std::string name = req.value("name", std::string());
@@ -380,22 +368,17 @@ void createRelaySyncTaskIn(const AdminDeps& d, const HttpContextPtr& ctx, const 
     int wave_size = req.value("wave_size", (int)devids.size());
     int wave_interval_s = req.value("wave_interval_s", 600);
     int fail_pct = req.value("fail_threshold_pct", 20);
-    int max_retries = req.value("max_retries", 1);
+    int max_retries = 0;
     if (wave_size < 1 || wave_size > 200 || wave_interval_s < 0 || wave_interval_s > 7 * 86400 ||
-        fail_pct < 0 || fail_pct > 100 || max_retries < 0 || max_retries > 10) {
-        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad task params");
+        fail_pct < 0 || fail_pct > 100 || !parseRetries(req, max_retries, err, 1)) {
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, err.empty() ? "bad task params" : err);
         return;
     }
     long long now = AdminDb::nowMs();
-    long long start = req.value("start_at_ms", now);
-    long long deadline = req.value("deadline_at_ms", start + 24LL * 3600 * 1000);
-    if (start < now - 60000) start = now;
-    if (deadline <= now || deadline - now > 30LL * 86400 * 1000) {
-        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad time window (max 30 days)");
-        return;
-    }
-    if (deadline < start + 60000) {
-        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "deadline must be later than start");
+    long long start = 0, deadline = 0;
+    // 批次至少要留 1 分钟窗口，否则还没释放第一波就已经过期
+    if (!parseTimeWindow(req, now, start, deadline, err, kMaxTaskWindowMs, 60000)) {
+        apiBad(ctx, err);
         return;
     }
 
@@ -430,7 +413,6 @@ void createRelaySyncTaskIn(const AdminDeps& d, const HttpContextPtr& ctx, const 
     long long rev = sj.value("rev", 0LL);
 
     std::string batch = "r" + std::to_string(now) + "-" + AdminDb::randomHex(3);
-    std::string err;
     if (!d.db->relayTaskCreate(batch, name, payload, rev, leave ? 1 : 0, mode, wave_size,
                              wave_interval_s, fail_pct, devids, start, deadline, max_retries,
                              currentActorSnapshot().username, err)) {

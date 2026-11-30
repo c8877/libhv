@@ -42,6 +42,11 @@ JSON 序列化转义）、`apiBad` / `apiNotFound` / `apiOk`；body 用 `reqObj(
 不要写 `ctx->response->status_code = X; ctx->send("{...}")`——手拼字符串在消息里带引号时
 会产生非法 JSON。
 
+批量任务的参数用 `core/api_input.hpp`：`parseDevids`（去重保序、1..200 上限）、
+`parseTimeWindow`（start 收敛到 now、deadline 跨度 ≤30 天、可选最小窗口）、
+`parseRetries`（0..10），设备范围用 `ownsAllDevids`。这几个数字以前在分发和中继下发
+各写一份，改一处漏一处；现在单测在 `tests/api_input_test.cpp`。
+
 **3. 写接口必须写审计，路由层会兜底检查。**
 `onRoute`/`onRoleRoute`/`onActorRoute`/`onActionRoute`（含 `*Async`）在写方法
 （POST/PUT/DELETE/PATCH）返回 2xx 后检查本线程是否产生过审计条目；没有就按路由打一条

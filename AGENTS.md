@@ -139,6 +139,8 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   `reqInt/reqBool/reqStr`。禁止 `status_code = X; ctx->send("{...}")` 手拼 JSON。
 - **写接口必须写审计**：`onRoute*` 在写方法返回 2xx 后会检查本线程是否产生审计，没有就报
   `[audit] ... 没有写审计`。handler 自己 `writeAudit`/`writeAuditEx` 带上 action 与 target。
+- **批量任务参数走 `core/api_input.hpp`**：`parseDevids` / `parseTimeWindow` / `parseRetries`
+  + `ownsAllDevids`。设备上限、时间窗、重试次数只在这里定义，别在 handler 里再写一遍数字。
 
 ## 前端（管理台与设备本地页）组件规则
 

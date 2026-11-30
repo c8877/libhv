@@ -192,7 +192,9 @@ def main():
         g_files = group("files", ["file.read"], "*")
         g_ro = group("ro", ["file.read"], "*")
         g_rw = group("rw", ["file.read", "file.write", "repo.read"], "*", global_scope=True)
-        check("groups created", all([g_p22, g_files, g_ro, g_rw]), [g_p22, g_files, g_ro, g_rw])
+        g_dist = group("dist1", ["dist.write"], "*")
+        check("groups created", all([g_p22, g_files, g_ro, g_rw, g_dist]),
+              [g_p22, g_files, g_ro, g_rw, g_dist])
 
         # ---- 端口范围：混合组不能放大
         acc = call("POST", "/api/v1/client-accounts", {"username": "c1", "display_name": "", "note": ""})
@@ -248,6 +250,23 @@ def main():
         r = low_call("GET", "/device/dev1/8099/")
         check("low(端口 22): 设备代理端口越界被拒",
               r.get("_status") == 403 and "port not allowed" in (r.get("_body") or ""), r)
+
+        # ---- 批量任务的设备范围：devids 必须逐个在授权范围内。
+        #      dist.write 不是全局键，组可以带设备范围；relay.write 是全局键，只能做全局组。
+        with open(os.path.join(tmp, "files", "scope.bin"), "wb") as f:
+            f.write(b"x" * 16)
+        call("PUT", "/api/v1/users/%d/perm-groups" % uid["low"], {"ids": [g_dist]})
+        r = low_call("POST", "/api/v1/distributions",
+                     {"file": "scope.bin", "devids": ["dev2"], "kind": "file"})
+        check("设备范围: 越界设备的分发任务被拒",
+              r.get("_status") == 403 and "forbidden device" in (r.get("_body") or ""), r)
+        r = low_call("POST", "/api/v1/distributions",
+                     {"file": "scope.bin", "devids": ["dev1", "dev2"], "kind": "file"})
+        check("设备范围: 混入一台越界设备也整体拒绝",
+              r.get("_status") == 403 and "forbidden device" in (r.get("_body") or ""), r)
+        r = low_call("POST", "/api/v1/distributions",
+                     {"file": "scope.bin", "devids": ["dev1"], "kind": "file"})
+        check("设备范围: 范围内设备可以建任务", r.get("_status") in (None, 200), r)
 
         low_ws.close()
         ops_ws.close()

@@ -78,6 +78,7 @@ python3 rtunnel/tests/metrics_sample_e2e.py # 指标采样：订阅才采、未�
 python3 rtunnel/tests/load_agent.py --devices 10000 --db <admin.db> --port <relay> --batch 1000  # 假 agent 建连压测
 build/bin/rtunnel-endpoint-test            # --server 地址解析单测
 build/bin/rtunnel-ota-test                 # OTA 安装跟踪状态机（开始/重复/取消/掉线/坏 ACK）
+build/bin/rtunnel-api-input-test           # 管理面请求参数：devids 上限/去重、时间窗、重试次数
 ```
 
 ### CI

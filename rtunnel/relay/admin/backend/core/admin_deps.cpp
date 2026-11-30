@@ -335,6 +335,17 @@ bool ownsDevidIn(const AdminDeps& d, const std::string& devid) {
     return tl_actor.devices.count(devid) > 0;
 }
 
+bool ownsAllDevids(const AdminDeps& d, const std::vector<std::string>& devids, std::string& bad) {
+    bad.clear();
+    for (const auto& devid : devids) {
+        if (!ownsDevidIn(d, devid)) {
+            bad = devid;
+            return false;
+        }
+    }
+    return true;
+}
+
 void writeAudit(const AdminDeps& d, const std::string& role, const std::string& action,
                 const std::string& detail) {
     // 审计主体：优先用当前请求的真实账号（含 id / 令牌 / 来源），没有请求上下文时才退回角色

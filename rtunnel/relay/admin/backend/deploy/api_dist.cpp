@@ -1,6 +1,7 @@
 // 分发任务：创建、查询、重试、取消、延长 + 后台调度
 #include "core/admin_server.hpp"
 #include "core/api_reply.hpp"
+#include "core/api_input.hpp"
 #include "core/hash_util.hpp"
 #include "common/logging.hpp"
 #include "cpputil/json.hpp"
@@ -32,13 +33,10 @@ static void handleDistCreate(const AdminDeps& d, const HttpContextPtr& ctx, cons
     std::string version = req.value("version", "");
     int force = req.value("force", false) ? 1 : 0;
     std::vector<std::string> devids;
-    if (req.contains("devids") && req["devids"].is_array()) {
-        for (auto& v : req["devids"]) if (v.is_string()) devids.push_back(v.get<std::string>());
-    }
+    std::string err;
     long long now = AdminDb::nowMs();
-    long long start = req.value("start_at_ms", now);
-    long long deadline = req.value("deadline_at_ms", start + 24LL * 3600 * 1000);
-    int max_retries = req.value("max_retries", 3);
+    long long start = 0, deadline = 0;
+    int max_retries = 0;
     if (kind != "file" && kind != "ota") {
         apiError(ctx, HTTP_STATUS_BAD_REQUEST, "kind must be file|ota");
         return;
@@ -52,22 +50,17 @@ static void handleDistCreate(const AdminDeps& d, const HttpContextPtr& ctx, cons
         apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad file or dir");
         return;
     }
-    if (devids.empty() || devids.size() > 200) {
-        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "devids required (1-200)");
+    if (!parseDevids(req, devids, err)) {
+        apiBad(ctx, err);
         return;
     }
-    for (const auto& devid : devids) {
-        if (!ownsDevidIn(d, devid)) {
-            apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden device: " + devid);
-            return;
-        }
-    }
-    if (deadline <= start || deadline - start > 30LL * 86400 * 1000) {
-        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad time window (max 30 days)");
+    if (!ownsAllDevids(d, devids, err)) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden device: " + err);
         return;
     }
-    if (max_retries < 0 || max_retries > 10) {
-        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "max_retries 0-10");
+    if (!parseTimeWindow(req, now, start, deadline, err) ||
+        !parseRetries(req, max_retries, err)) {
+        apiBad(ctx, err);
         return;
     }
     std::string path;

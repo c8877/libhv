@@ -179,6 +179,9 @@ int         checkPerm(const AdminDeps& d, const HttpContextPtr& ctx, const std::
 bool devScopeRestricted();
 std::vector<std::string> myDevidsOf(const AdminDeps& d);
 bool ownsDevidIn(const AdminDeps& d, const std::string& devid);
+// 批量版本：任一设备越界就返回 false 并把第一个越界的设备写进 bad。
+// 批量任务的入口都用它，别各自写循环——漏一处就是越权下发。
+bool ownsAllDevids(const AdminDeps& d, const std::vector<std::string>& devids, std::string& bad);
 
 // ---- 授权边界（把「能不能授予/修改某个范围」的判断从 handler 里独立出来）----
 // 授予：目标范围不能超过自己的权限（资源键、全局、全部设备、设备列表、端口）
