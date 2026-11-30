@@ -65,7 +65,9 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/auth/admin_db_accounts.cpp
     ${RTUNNEL_ADMIN_BACKEND}/auth/admin_db_admin_tokens.cpp
     ${RTUNNEL_ADMIN_BACKEND}/auth/admin_db_dict.cpp
-    ${RTUNNEL_ADMIN_BACKEND}/auth/admin_db_permission.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/auth/perm_internal.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/auth/perm_groups.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/auth/perm_scope.cpp
     ${RTUNNEL_ADMIN_BACKEND}/auth/admin_db_tenant.cpp
     ${RTUNNEL_ADMIN_BACKEND}/auth/api_accounts.cpp
     ${RTUNNEL_ADMIN_BACKEND}/auth/api_admin_tokens.cpp
