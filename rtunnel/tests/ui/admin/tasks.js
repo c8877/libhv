@@ -63,6 +63,7 @@ const h = require('../lib/harness')
   await p.locator('.el-select-dropdown__item', { hasText: '部署作业' }).click()
   await p.waitForTimeout(1200)
   h.check('部署过滤后为空', (await p.locator('.el-table__row:visible').count()) === 0)
+
   await p.locator('.panel-head .el-select').first().click()
   await p.waitForTimeout(300)
   await p.locator('.el-select-dropdown__item', { hasText: '全部类型' }).click()

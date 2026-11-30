@@ -63,7 +63,7 @@
               <el-dropdown-menu>
                 <el-dropdown-item command="detail">详情</el-dropdown-item>
                 <el-dropdown-item v-if="canRetry(row.status, row.kind)" command="retry">重试</el-dropdown-item>
-                <el-dropdown-item v-if="canCancel(row.status, row.kind)" command="cancel">取消</el-dropdown-item>
+                <el-dropdown-item v-if="canCancel(row.status, row.kind, row.batch_id)" command="cancel">取消</el-dropdown-item>
                 <el-dropdown-item v-if="canExtend(row)" command="extend">延长</el-dropdown-item>
                 <el-dropdown-item v-if="canCheck(row)" command="verify">校验</el-dropdown-item>
                 <el-dropdown-item v-if="canCheck(row)" command="force">强制重发</el-dropdown-item>
@@ -73,7 +73,7 @@
           <template v-else>
             <el-button link type="primary" @click="$router.push('/tasks/' + row.id)">详情</el-button>
             <el-button v-if="canRetry(row.status, row.kind)" size="small" @click="retry(row)">重试</el-button>
-            <el-button v-if="canCancel(row.status, row.kind)" size="small" @click="cancel(row)">取消</el-button>
+            <el-button v-if="canCancel(row.status, row.kind, row.batch_id)" size="small" @click="cancel(row)">取消</el-button>
             <el-button v-if="canExtend(row)" size="small" @click="extend(row)">延长</el-button>
             <el-button v-if="canCheck(row)" size="small" @click="check(row, 'verify')">校验</el-button>
             <el-button v-if="canCheck(row)" size="small" @click="check(row, 'force')">强制重发</el-button>
@@ -93,11 +93,12 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { bytes, time } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import {
-  askExtendDeadline, taskCanCancel as canCancel, taskCanRetry as canRetry,
+  askExtendDeadline, taskCanCancel as canCancel, taskCancelPath, taskCanRetry as canRetry,
   taskContent, taskIsFileLike, taskKindText, taskKindType,
   taskStatusText as statusText, taskStatusType as statusType,
 } from '@/shared/tasks.js'
@@ -234,9 +235,17 @@ async function retry(row) {
 }
 
 async function cancel(row) {
+  // 中继下发的取消粒度是批次：行只是批次里的一个目标，必须在确认框里说清楚
+  if (row.kind === 'relay') {
+    try {
+      await ElMessageBox.confirm(
+        '将取消整个下发批次 ' + (row.batch_id || '') + '（含其余未完成设备）？', '取消任务',
+        { type: 'warning' })
+    } catch (e) { return }
+  }
   try {
-    await Api.post('/api/v1/distributions/' + row.id + '/cancel', {})
-    ElMessage.success('已取消')
+    await Api.post(taskCancelPath(row), {})
+    ElMessage.success(row.kind === 'relay' ? '已取消整个批次' : '已取消')
     await load(true)
   } catch (e) { ElMessage.error('取消失败：' + e.message) }
 }

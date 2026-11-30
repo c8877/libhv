@@ -55,14 +55,24 @@ export function taskKindType(k) {
   return (TASK_KIND[k] || ['info'])[1]
 }
 
-// 只有文件分发与 OTA 在任务页上直接操作；中继按批次、部署按作业，各自回自己的页面
+// 文件/OTA 的行就是一次投递；中继是整批、部署是单条作业，取消走各自接口（见 taskCancelPath）
 export function taskIsFileLike(kind) {
   return kind === 'file' || kind === 'ota'
 }
 
-export function taskCanCancel(status, kind) {
-  if (!taskIsFileLike(kind)) return false
-  return ['scheduled', 'queued', 'running'].includes(status)
+// 取消的粒度按 kind 不同：文件/OTA 是单行，中继是整批，部署作业是单条
+export function taskCanCancel(status, kind, batchId) {
+  if (taskIsFileLike(kind)) return ['scheduled', 'queued', 'running'].includes(status)
+  if (kind === 'relay') return !!batchId && ['scheduled', 'running', 'paused', 'queued'].includes(status)
+  if (kind === 'deploy') return ['queued', 'running'].includes(status)
+  return false
+}
+
+export function taskCancelPath(t) {
+  if (taskIsFileLike(t.kind)) return '/api/v1/distributions/' + t.id + '/cancel'
+  if (t.kind === 'relay' && t.batch_id) return '/api/v1/relay-sync/tasks/' + t.batch_id + '/cancel'
+  if (t.kind === 'deploy') return '/api/v1/deploy/jobs/' + t.id + '/cancel'
+  return ''
 }
 
 export function taskCanRetry(status, kind) {

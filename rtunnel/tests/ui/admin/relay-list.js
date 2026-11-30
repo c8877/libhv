@@ -97,6 +97,37 @@ const h = require('../lib/harness')
   await p.waitForTimeout(1200)
   h.check('刷新后仍显示已启用', (await p.locator('.panel-head').first().innerText()).includes('已启用'))
 
+  // 任务页按批次取消：派一个离线目标，批次会停在 running，取消入口可见。
+  // 取消粒度是整批，所以确认框要说清楚，并且落到 canceled（不是 cancelled）。
+  const off = await p.evaluate(async () => {
+    const r = await fetch('/api/v1/relay-sync/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ devids: ['uitest-offline'], name: 'ui-cancel', mode: 'once' }),
+    })
+    return { status: r.status, body: await r.json().catch(() => null) }
+  })
+  h.check('创建离线同步任务', off.status === 200 && off.body && off.body.batch, off)
+  await p.goto(h.A + '/#/tasks?kind=relay')
+  await p.waitForSelector('.panel', { timeout: 20000 })
+  await p.waitForTimeout(1500)
+  const offRow = p.locator('.el-table__row:visible', { hasText: off.body.batch })
+  h.check('任务页能看到中继行', (await offRow.count()) === 1, await p.locator('.el-table__row:visible').allInnerTexts())
+  await offRow.first().locator('button', { hasText: '取消' }).click()
+  await p.waitForTimeout(500)
+  const box = await p.locator('.el-message-box').innerText().catch(() => '')
+  h.check('取消中继提示整批', /整个下发批次/.test(box), box.replace(/\n/g, ' '))
+  await p.locator('.el-message-box__btns button', { hasText: '确定' }).click()
+  await p.waitForTimeout(1500)
+  const batchAfter = await p.evaluate(async (b) => {
+    const r = await fetch('/api/v1/relay-sync/tasks/' + b)
+    return { status: r.status, body: await r.json().catch(() => null) }
+  }, off.body.batch)
+  h.check('批次状态为 canceled', batchAfter.body && batchAfter.body.status === 'canceled',
+    batchAfter.body && batchAfter.body.status)
+  h.check('任务页行显示已取消',
+    /已取消/.test(await offRow.first().innerText()), await offRow.first().innerText())
+
   h.check('无 JS 错误', errs.length === 0, errs)
   await h.shot(p, 'admin-relay-list')
   await b.close()
