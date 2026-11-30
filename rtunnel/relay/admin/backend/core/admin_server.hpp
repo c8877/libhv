@@ -27,6 +27,8 @@
 #include "core/admin_types.hpp"
 #include "core/admin_db.hpp"
 #include "core/event_bus.hpp"
+#include "ops/task_core.hpp"
+#include "ops/task_engine.hpp"
 #include "device/proxy_util.hpp"
 
 // 一条待发告警：由采集线程入队，通知线程发送
@@ -99,8 +101,19 @@ private:
 
     // 任务调度（ops/task_engine.cpp）：一个线程推进所有 kind，由 spawnWorker 托管
     void taskLoop();
-    void distTick();        // file/ota 行级状态机（api_dist.cpp）
-    void relaySyncTick();   // 中继下发批次与逐设备行（api_relay.cpp）
+    // 各阶段的 tick 由 start() 注册进 task_engine_，这里只保留实现
+    void distTick(long long now);        // file/ota 行级状态机（deploy/dist_scheduler.cpp）
+    void relayBatchTick(long long now);  // 中继下发：批次推进（relay/relay_sync.cpp）
+    void relaySyncTick(long long now);   // 中继下发：逐设备行
+    // 任务收尾的统一出口：失败按策略重试或终止并记事件；成功写库并发事件。
+    // 返回 true 表示已进入终态。
+    bool taskFail(long long id, const std::string& kind, const std::string& target,
+                  int attempt, int max_attempts, long long deadline_ms,
+                  const std::string& err, long long sent, const TaskRetryPolicy& policy,
+                  bool timeout, bool retryable, long long now);
+    void taskFinishOk(long long id, const std::string& kind, const std::string& target,
+                      int attempt, long long sent, long long now,
+                      const std::string& version = std::string());
     // 中继地址字典：DB 有序列表 → "h:p,..."（启动与保存后应用）
     bool relayListSpec(std::string& servers);
     // 中继同步任务（api_relay.cpp）
@@ -125,6 +138,9 @@ private:
     // 分发调度自己的簿记（只在 relay 线程的 distTick 里读写）
     std::map<long long, uint32_t> dist_active;   // task id -> relay tid
     std::set<std::string> dist_busy_dev;
+
+    // 任务阶段表：start() 里按「批次 -> 行级」顺序注册
+    TaskEngine task_engine_;
 
     // 常驻后台 worker：统一受 stop() 管理，避免 detached 线程在析构后访问 this
     std::vector<std::thread> workers_;

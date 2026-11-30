@@ -1,24 +1,29 @@
-// 任务调度入口：一个线程按 1s 推进所有 kind。
-//
-// 现在仍是「按 kind 调各自的 tick」：file/ota 的行级状态机在 distTick，中继下发的
-// 批次与逐设备行在 relaySyncTick。两者原来各占一个 worker，串行化后顺序固定：
-// 先批次（可能释放新一批），再行级（同一 tick 内就能推进刚释放的行）。
-// 后续把行级逻辑搬进 runner 后，这里只剩 engine 的 claim/poll 循环，见 docs/design/tasks.md。
-#include "core/admin_server.hpp"
+// 任务引擎与调度线程主体（见 task_engine.hpp）。
+#include "ops/task_engine.hpp"
 
+#include "core/admin_server.hpp"
 #include "common/logging.hpp"
 
-void AdminServer::taskLoop() {
-    while (!waitStop(1000)) {
+void TaskEngine::tick(long long now) {
+    // 先批次：中继下发释放新一批后，同一秒内即可开始下发
+    for (auto& s : stages_) {
+        if (!s.batch || !s.tick) continue;
         try {
-            relaySyncTick();
+            s.tick(now);
         } catch (...) {
-            logf_e_("[task] relay tick exception");
-        }
-        try {
-            distTick();
-        } catch (...) {
-            logf_e_("[task] dist tick exception");
+            logf_e_("[task] stage %s exception", s.name.c_str());
         }
     }
+    for (auto& s : stages_) {
+        if (s.batch || !s.tick) continue;
+        try {
+            s.tick(now);
+        } catch (...) {
+            logf_e_("[task] stage %s exception", s.name.c_str());
+        }
+    }
+}
+
+void AdminServer::taskLoop() {
+    while (!waitStop(1000)) task_engine_.tick(AdminDb::nowMs());
 }

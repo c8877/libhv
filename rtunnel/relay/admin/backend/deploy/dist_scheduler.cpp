@@ -16,13 +16,12 @@ static const TaskRetryPolicy kDistRetry;
 
 // ---------------------------------------------------------------- 调度
 
-void AdminServer::distTick() {
+void AdminServer::distTick(long long now) {
     std::string js;
     if (!core_->db.distDue(js)) return;
     auto arr = json::parse(js, nullptr, false);
     if (arr.is_discarded() || !arr.is_array()) return;
 
-    long long now = AdminDb::nowMs();
     int apply_timeout_ms = settingInt("ota.apply_timeout_s", 180) * 1000;
     if (apply_timeout_ms < 30000) apply_timeout_ms = 30000;
 
@@ -39,35 +38,12 @@ void AdminServer::distTick() {
     }
     core_->dist_active.store((int)dist_active.size(), std::memory_order_relaxed);
 
-    auto finishRetry = [&](const json& j, const std::string& err, long long sent, const char* statusNow) {
-        long long id = j["id"].get<long long>();
-        int retry = j.value("retry_count", 0);
-        int maxr = j.value("max_retries", 3);
-        long long deadline = j.value("deadline_at_ms", 0LL);
-        int nr = retry + 1;
-        long long backoff = taskRetryDelayMs(kDistRetry, nr);
-        const char* final_status = NULL;
-        if (std::string(statusNow) == "timeout" || now >= deadline) {
-            core_->db.distUpdate(id, "timeout", err, sent, 0, now, 0, retry);
-            final_status = "timeout";
-        } else if (nr <= maxr && now + backoff < deadline) {
-            core_->db.distUpdate(id, "queued", err, sent, 0, 0, now + backoff, nr);
-        } else {
-            core_->db.distUpdate(id, "failed", err, sent, 0, now, 0, nr);
-            final_status = "failed";
-        }
-        if (final_status) {
-            std::string devid = j.value("devid", std::string());
-            std::string kind = j.value("kind", std::string("file"));
-            notifyTaskFailedIn(deps(), id, devid, final_status, err, kind);
-            json ev;
-            ev["task_id"] = id;
-            ev["devid"] = devid;
-            ev["kind"] = kind;
-            ev["status"] = final_status;
-            if (!err.empty()) ev["error"] = err;
-            emitEvent("task.failed", ev.dump());
-        }
+    // 失败统一走 taskFail：超时判定、退避、终态事件只有一处实现
+    auto failRow = [&](const json& j, const std::string& err, long long sent, const char* statusNow) {
+        taskFail(j["id"].get<long long>(), j.value("kind", std::string("file")),
+                 j.value("devid", std::string()), j.value("retry_count", 0),
+                 j.value("max_retries", 3), j.value("deadline_at_ms", 0LL), err, sent, kDistRetry,
+                 std::string(statusNow) == "timeout", true, now);
     };
 
     // 仓库文件可能带子目录，传输名只用最后一段
@@ -116,7 +92,7 @@ void AdminServer::distTick() {
                             dist_busy_dev.erase(devid);
                             running--;
                             if (ok != "1") {
-                                finishRetry(j, err.empty() ? "ota start failed" : err, sent, "failed");
+                                failRow(j, err.empty() ? "ota start failed" : err, sent, "failed");
                             } else {
                                 core_->db.distSetPhase(id, "verifying", "", sent, atid, now);
                                 logf_("[dist] ota verify %s version=%s tid=%u", devid.c_str(),
@@ -124,19 +100,11 @@ void AdminServer::distTick() {
                             }
                             continue;
                         }
-                        core_->db.distUpdate(id, "success", "", j.value("file_size", 0LL), 0, now, 0,
-                                       j.value("retry_count", 0));
                         dist_active.erase(id);
                         dist_busy_dev.erase(devid);
                         running--;
-                        {
-                            json ev;
-                            ev["task_id"] = id;
-                            ev["devid"] = devid;
-                            ev["kind"] = j.value("kind", std::string("file"));
-                            ev["status"] = "success";
-                            emitEvent("task.success", ev.dump());
-                        }
+                        taskFinishOk(id, kind, devid, j.value("retry_count", 0),
+                                     j.value("file_size", 0LL), now);
                         continue;
                     }
                     std::string err = pg.value("error", std::string("transfer failed"));
@@ -144,7 +112,7 @@ void AdminServer::distTick() {
                     dist_active.erase(id);
                     dist_busy_dev.erase(devid);
                     running--;
-                    finishRetry(j, err, sent, "failed");
+                    failRow(j, err, sent, "failed");
                     continue;
                 }
             }
@@ -153,7 +121,7 @@ void AdminServer::distTick() {
                 dist_active.erase(id);
                 dist_busy_dev.erase(devid);
                 running--;
-                finishRetry(j, "deadline exceeded", sent, "timeout");
+                failRow(j, "deadline exceeded", sent, "timeout");
             }
             continue;
         }
@@ -165,7 +133,7 @@ void AdminServer::distTick() {
             auto pg = json::parse(p, nullptr, false);
             if (pg.is_discarded() || !pg.value("found", false)) {
                 dist_active.erase(id);
-                finishRetry(j, "relay lost ota apply", sent, "failed");
+                failRow(j, "relay lost ota apply", sent, "failed");
                 continue;
             }
             std::string phase = pg.value("phase", std::string());
@@ -179,14 +147,14 @@ void AdminServer::distTick() {
                 if (pg.value("ok", false)) {
                     core_->db.distSetPhase(id, "confirming", "", sent, tid, now);
                 } else {
-                    finishRetry(j, pg.value("error", std::string("install failed")), sent, "failed");
+                    failRow(j, pg.value("error", std::string("install failed")), sent, "failed");
                 }
                 continue;
             }
             if (started > 0 && now - started > apply_timeout_ms) {
                 callRelay([this, tid]() { return relay_->cancelOtaApply(tid) ? "1" : "0"; });
                 dist_active.erase(id);
-                finishRetry(j, "ota apply timeout", sent, "timeout");
+                failRow(j, "ota apply timeout", sent, "timeout");
             }
             continue;
         }
@@ -201,25 +169,16 @@ void AdminServer::distTick() {
                 if (!ag.is_discarded() && ag.value("done", false) && !ag.value("ok", false)) {
                     dist_active.erase(id);
                     dist_busy_dev.erase(devid);
-                    finishRetry(j, ag.value("error", std::string("restart failed")), sent, "failed");
+                    failRow(j, ag.value("error", std::string("restart failed")), sent, "failed");
                     continue;
                 }
             }
             std::string cur = callRelay([this, &devid]() { return relay_->agentVersion(devid.c_str()); });
             if (!cur.empty() && cur == version) {
-                core_->db.distUpdate(id, "success", "", j.value("file_size", 0LL), 0, now, 0,
-                               j.value("retry_count", 0));
                 dist_active.erase(id);
                 dist_busy_dev.erase(devid);
-                {
-                    json ev;
-                    ev["task_id"] = id;
-                    ev["devid"] = devid;
-                    ev["kind"] = j.value("kind", std::string("file"));
-                    ev["status"] = "success";
-                    if (!version.empty()) ev["version"] = version;
-                    emitEvent("task.success", ev.dump());
-                }
+                taskFinishOk(id, kind, devid, j.value("retry_count", 0), j.value("file_size", 0LL),
+                             now, version);
                 continue;
             }
             if (started > 0 && now - started > apply_timeout_ms) {
@@ -227,7 +186,7 @@ void AdminServer::distTick() {
                 if (!cur.empty()) err += " (agent reports " + cur + ")";
                 dist_active.erase(id);
                 dist_busy_dev.erase(devid);
-                finishRetry(j, err, sent, "failed");
+                failRow(j, err, sent, "failed");
             }
             continue;
         }
@@ -273,13 +232,13 @@ void AdminServer::distTick() {
                     continue;
                 }
             } else if (!online) {
-                finishRetry(j, "device offline", sent, "failed");
+                failRow(j, "device offline", sent, "failed");
                 continue;
             }
 
             std::string path;
             if (!adminRepoPath(core_->cfg.file_dir, j.value("file_name", std::string()), path)) {
-                finishRetry(j, "bad repo file path", sent, "failed");
+                failRow(j, "bad repo file path", sent, "failed");
                 continue;
             }
             std::string sub = j.value("sub_dir", std::string());
@@ -292,7 +251,7 @@ void AdminServer::distTick() {
                         (uint64_t)j.value("file_size", 0LL), j.value("file_sha", std::string()),
                         err, tid) ? "1" : "0";
             });
-            if (ok != "1") { finishRetry(j, err.empty() ? "start failed" : err, sent, "failed"); continue; }
+            if (ok != "1") { failRow(j, err.empty() ? "start failed" : err, sent, "failed"); continue; }
             core_->db.distUpdate(id, "running", "", sent, tid, 0, 0, j.value("retry_count", 0));
             dist_active[id] = tid;
             dist_busy_dev.insert(devid);
