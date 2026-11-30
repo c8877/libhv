@@ -20,13 +20,20 @@ set -e
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DEPLOY="${RTUNNEL_DEPLOY_DIR:-$ROOT/build/deploy}"
 SRC_DIR="$ROOT/rtunnel/deploy/agent"
-LITE="$DEPLOY/agent/bin/rtunnel-agent"
-WEB="$DEPLOY/agent-web/bin/rtunnel-agent"
+# 包里的 agent 二进制。默认取 build_mp135.sh 的交叉产物（ARM）。
+# 宿主构建（rtunnel-deploy）不会往 build/deploy/agent{,-web} 写 agent —— 那两个目录
+# 是交叉专用的暂存区，两边都写会互相覆盖（曾经打出 ARM 包却装着 x86_64 agent）。
+# 所以在宿主机上打本机架构的包时必须显式指定产物：
+#   RTUNNEL_PKG_AGENT=<path>      lite 变体（不内嵌本地页）
+#   RTUNNEL_PKG_AGENT_WEB=<path>  web 变体（内嵌本地页）
+# 宿主构建里两者分别是 build/bin/rtunnel-agent-noweb 和 build/bin/rtunnel-agent。
+LITE="${RTUNNEL_PKG_AGENT:-$DEPLOY/agent/bin/rtunnel-agent}"
+WEB="${RTUNNEL_PKG_AGENT_WEB:-$DEPLOY/agent-web/bin/rtunnel-agent}"
 # 设备包里的 client 必须与目标架构一致：它只是“自举/排障”用的附赠品，
 # 塞错架构既不能执行又白白撑大包（x86_64 静态 client 压缩后约 300 KiB）。
 #   RTUNNEL_PKG_CLIENT=<path>  指定要带进去的 client
 #   RTUNNEL_PKG_CLIENT=0       完全不带
-CLIENT="${RTUNNEL_PKG_CLIENT:-$DEPLOY/agent/bin/rtunnel-client}"
+# 不给时按目标架构在 agent/bin 和 relay/bin 里各找一次（宿主构建只更新后者）。
 
 # 包内二进制架构必须与 RTUNNEL_ARCH 一致：build/deploy 是宿主/交叉共用的暂存目录，
 # 宿主的 rtunnel-deploy 会覆盖 agent/bin 里的同名文件（曾经打出 ARM 包却带 x86_64 agent）。
@@ -46,7 +53,11 @@ check_arch() {
     got=$(bin_arch "$2")
     [ "$got" = "$want" ] || {
         echo "架构不匹配: $2 是 $got，包声明的 RTUNNEL_ARCH 是 $RTUNNEL_ARCH" >&2
-        echo "  重新跑 build_mp135.sh（它会把交叉产物放回 build/deploy/agent{,-web}）" >&2
+        echo "  ARM 包：先跑 build_mp135.sh（它会把交叉产物放回 build/deploy/agent{,-web}）" >&2
+        echo "  本机架构：显式指到宿主产物，例如" >&2
+        echo "    RTUNNEL_PKG_AGENT=$ROOT/build/bin/rtunnel-agent-noweb \\" >&2
+        echo "    RTUNNEL_PKG_AGENT_WEB=$ROOT/build/bin/rtunnel-agent \\" >&2
+        echo "    RTUNNEL_ARCH=$want bash $0 <版本>" >&2
         exit 1
     }
 }
@@ -80,6 +91,19 @@ elf_arch() {
         *) echo unknown ;;
     esac
 }
+
+# client 与 agent 一起进包，必须同架构。宿主构建只更新 relay/bin/rtunnel-client，
+# 交叉构建只更新 agent/bin/rtunnel-client，所以按目标架构挑第一个能用的。
+if [ -n "${RTUNNEL_PKG_CLIENT:-}" ]; then
+    CLIENT="$RTUNNEL_PKG_CLIENT"
+else
+    CLIENT=""
+    for cand in "$DEPLOY/agent/bin/rtunnel-client" "$DEPLOY/relay/bin/rtunnel-client"; do
+        [ -x "$cand" ] || continue
+        if [ "$(elf_arch "$cand")" = "$(norm_arch "$ARCH")" ]; then CLIENT="$cand"; break; fi
+    done
+    [ -n "$CLIENT" ] || CLIENT="$DEPLOY/agent/bin/rtunnel-client"   # 让它走下面的“跳过”提示
+fi
 
 # 交叉编译时用 qemu 跑目标二进制做版本自检，例如：
 #   RTUNNEL_PKG_RUNNER="qemu-arm-static -L /opt/st/.../sysroots/cortexa7t2hf-neon-vfpv4-ostl-linux-gnueabi"
@@ -120,6 +144,7 @@ make_one() {
     local d="$STAGE/$name"
     rm -rf "$d"
     mkdir -p "$d/bin" "$d/etc" "$d/service"
+    echo "  $variant <- $src"
     check_arch "$WANT_ARCH" "$src"
     cp "$src" "$d/bin/rtunnel-agent"
     chmod 0755 "$d/bin/rtunnel-agent"

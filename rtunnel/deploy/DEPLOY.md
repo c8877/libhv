@@ -29,7 +29,7 @@ API Token，见 `../docs/agent/ota.md`。
 | 1 提交 | `git commit`（钩子把 `HV_VERSION_PATCH` +1） |
 | 2 宿主构建 | `cmake -S . -B build_static -DRTUNNEL_ADMIN_WEB=ON -DBUILD_SHARED=OFF` → `cmake --build build_static --target rtunnel-relay-embedded rtunnel-client` → `cmake --build build_static --target rtunnel-deploy` |
 | 3 交叉构建 | 改过设备页先 `(cd rtunnel/relay/admin/web && npm run build:local)`；再 `./build_mp135.sh` |
-| 4 打包 | `./rtunnel/deploy/build_packages.sh <ver> --arch $(uname -m) --component all`；`SYSROOT=… RTUNNEL_ARCH=armv7l RTUNNEL_PKG_RUNNER="qemu-arm-static -L $SYSROOT" bash rtunnel/deploy/package_agent.sh <ver>` |
+| 4 打包 | `./rtunnel/deploy/build_packages.sh <ver> --arch $(uname -m) --component all`；设备包：ARM 用 `SYSROOT=… RTUNNEL_ARCH=armv7l RTUNNEL_PKG_RUNNER="qemu-arm-static -L $SYSROOT" bash rtunnel/deploy/package_agent.sh <ver>`，本机架构用 `RTUNNEL_ARCH=$(uname -m) RTUNNEL_PKG_AGENT=$PWD/build/bin/rtunnel-agent-noweb RTUNNEL_PKG_AGENT_WEB=$PWD/build/bin/rtunnel-agent bash rtunnel/deploy/package_agent.sh <ver>` |
 | 5 发布 | `RT=… ATK_FILE=… ./rtunnel/deploy/publish.sh --component relay --version <ver> --arch $(uname -m)`；同法发 `--component agent --variant all --arch armv7l`（client 用 `--component client`） |
 | 6 安装 | relay：`rt-bootstrap.sh --component relay --version <ver> --arch … --prefix … [--no-units]`；设备：管理台 OTA，或设备上 `rt-bootstrap.sh --component agent --variant web --version <ver>` |
 | 7 验证 | 版本 / 软链 / `is-active` / ESTAB / 本地页 health；relay 再走一遍 `/device/<devid>/<port>/` |
@@ -58,6 +58,23 @@ RTUNNEL_ARCH=armv7l RTUNNEL_PKG_RUNNER="qemu-arm-static -L $SYSROOT" \
 `package_agent.sh` 用 qemu 跑目标二进制取 `--version` 自检，所以 `RTUNNEL_PKG_RUNNER`
 必须给，否则版本对不上。产物：`build/deploy/packages/rtunnel-agent-{web,lite}-<版本>-armv7l.tar.gz`
 （解压目录是 `rtunnel-agent-<版本>-armv7l/`，包内固定 `bin/rtunnel-agent`）。
+
+#### 在宿主机上打本机架构的 agent 包
+
+`build/deploy/agent{,-web}` 是**交叉编译专用暂存区**，宿主构建（`rtunnel-deploy`）不会往里写
+agent —— 两边都写会互相覆盖，曾经打出「ARM 包却装着 x86_64 agent」。所以在本机打 x86_64 /
+aarch64 包时要把产物显式指过去：
+
+```bash
+RTUNNEL_ARCH=$(uname -m) \
+RTUNNEL_PKG_AGENT=$PWD/build/bin/rtunnel-agent-noweb \   # lite 变体
+RTUNNEL_PKG_AGENT_WEB=$PWD/build/bin/rtunnel-agent \     # web 变体（内嵌本地页）
+    bash rtunnel/deploy/package_agent.sh <版本>
+```
+
+不指的话脚本会明确报错（`架构不匹配: .../rtunnel-agent 是 armv7l，包声明的 RTUNNEL_ARCH 是 x86_64`），
+不会静默打出错架构的包。包里的 `rtunnel-client` 会按目标架构在 `agent/bin` 和 `relay/bin`
+里各找一次，所以宿主上也能带上同架构的 client。
 
 ### 2. 推送安装
 
@@ -172,9 +189,13 @@ cmake --build build_static --target rtunnel-deploy -j8     # 组装 build/deploy
 ### 方式 A：部署包 + client 自举（推荐，可复现）
 
 ```bash
-# 1) 打包：relay/client 统一入口，agent 由 package_agent.sh 生成
+# 1) 打包：relay/client 统一入口；agent 要单独打，且必须指到宿主产物
+#    （build/deploy/agent 是交叉专用暂存区，宿主构建不往里写 agent）
 ./rtunnel/deploy/build_packages.sh <版本> --arch $(uname -m)
-./rtunnel/deploy/package_agent.sh <版本>
+RTUNNEL_ARCH=$(uname -m) \
+RTUNNEL_PKG_AGENT=$PWD/build/bin/rtunnel-agent-noweb \
+RTUNNEL_PKG_AGENT_WEB=$PWD/build/bin/rtunnel-agent \
+    ./rtunnel/deploy/package_agent.sh <版本>
 
 # 2) 发布到文件仓库（幂等，可重复执行）
 RT=https://192.168.1.133:9443 ATK_FILE=/etc/rtunnel/atk \
