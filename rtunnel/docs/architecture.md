@@ -53,7 +53,10 @@ rtunnel/
 
 - `relay/relay_server.cpp` 只做数据面：`start(RelayOptions)` 建事件循环/监听/定时器，
   `runLoop()` 阻塞跑，`releaseLoop()` 收尾。它不 include 管理面头文件，也不知道
-  `--admin*` 参数。
+  `--admin*` 参数。同目录按用途分文件：`relay_conn.cpp`（读循环）、`relay_frames.cpp`
+  （帧分发）、`relay_auth.cpp`（AUTH）、`relay_stream_frames.cpp`（OPEN 与流帧）、
+  `relay_token.cpp`（令牌/限速）、`relay_registry.cpp`（连接表与踢人）、
+  `relay_file_push.cpp`（文件推送）、`relay_device_ops.cpp`（设备侧写操作）。
 - 数据面里能把「状态」和「连接」分开的就分出去：`RelayList`（`relay/relay_list.*`）
   管地址列表的规范化、版本号和设备 ACK，`GroupAcl`（`relay/relay_acl.*`）管权限组规则的
   求值（设备级/能力级/租户归属），`OtaTracker`（`relay/relay_ota.*`）管安装阶段与结果，
@@ -70,7 +73,7 @@ rtunnel/
 
 - 管理台的 HTTP worker 不直接读数据面的连接表。设备状态统一走
   `RelayServer::deviceStates()` / `deviceState()`：在 relay 线程内取纯数据快照，
-  由 `api_agents.cpp` 的一处 `deviceStateJson()` 序列化，列表 / 详情 / AI 总览共用。
+  由 `device/agents.cpp` 的一处 `deviceStateJson()` 序列化，列表 / 详情 / AI 总览共用。
   新增设备字段只改 `DeviceState` 和这个序列化函数（`admin/devices` 有快照一致性断言）。
 - 建设备流（终端、文件、服务、部署跳板）只传 `ProxyDeps{proxy_secret, shell_relay_port}`，
   `proxy_util` 因此不依赖 `AdminConfig`，也不 include 管理面头文件。
