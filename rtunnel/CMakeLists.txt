@@ -33,7 +33,7 @@ find_package(OpenSSL REQUIRED)
 add_subdirectory(3rd/libssh2 EXCLUDE_FROM_ALL)
 
 set(RTUNNEL_RELAY_SOURCES
-               relay/main.cpp relay/relay_server.cpp relay/relay_list.cpp relay/relay_acl.cpp relay/relay_ota.cpp relay/relay_options.cpp
+               relay/main.cpp relay/relay_server.cpp relay/relay_device_ops.cpp relay/relay_list.cpp relay/relay_acl.cpp relay/relay_ota.cpp relay/relay_options.cpp
                relay/audit_log.cpp relay/usage_meter.cpp
                relay/telemetry.cpp common/endpoint.cpp
                common/sha256.cpp common/token_util.cpp
@@ -48,6 +48,7 @@ set(RTUNNEL_ADMIN_BACKEND relay/admin/backend)
 set(RTUNNEL_ADMIN_SOURCES
     # core：服务生命周期、路由装饰器、事件总线、设置与通用工具
     ${RTUNNEL_ADMIN_BACKEND}/core/admin_db.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/core/db_schema.cpp
     ${RTUNNEL_ADMIN_BACKEND}/core/admin_deps.cpp
     ${RTUNNEL_ADMIN_BACKEND}/core/admin_routes.cpp
     ${RTUNNEL_ADMIN_BACKEND}/core/admin_runtime.cpp
