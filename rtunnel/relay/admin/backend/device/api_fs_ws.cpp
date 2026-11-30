@@ -3,6 +3,7 @@
 // 浏览器 <-> relay-admin <-> RTNP(OPEN_FS / OPEN_SVC) <-> agent
 // relay-admin 只搬运 WebSocket 消息，不解析业务协议；权限由 relay 校验、数据由 agent 校验。
 #include "core/admin_server.hpp"
+#include "core/ws_hub.hpp"
 #include "cpputil/json.hpp"
 #include "core/hash_util.hpp"
 #include "device/proxy_util.hpp"
@@ -42,8 +43,7 @@ struct DevWsSession {
     std::shared_ptr<PushJob> push;
 };
 
-std::mutex g_dev_mu;
-std::map<hv::WebSocketChannel*, std::shared_ptr<DevWsSession>> g_dev_ws;
+WsHub<DevWsSession> g_dev_ws;
 
 static std::string pathDir(const std::string& p) {
     size_t i = p.rfind('/');
@@ -289,10 +289,7 @@ bool handleAgentWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, c
     s->actor_label = currentActorLabel();
     s->tag = tag;
     s->can_deploy = can_deploy;
-    {
-        std::lock_guard<std::mutex> lk(g_dev_mu);
-        g_dev_ws[channel.get()] = s;
-    }
+    g_dev_ws.add(channel.get(), s);
     registerConsoleWsOf(d, channel, actor, tag);
     s->th = std::thread([s, channel]() {
         uint8_t t;
@@ -333,13 +330,8 @@ bool handleAgentWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, c
 }
 
 bool handleAgentWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg) {
-    std::shared_ptr<DevWsSession> s;
-    {
-        std::lock_guard<std::mutex> lk(g_dev_mu);
-        auto it = g_dev_ws.find(channel.get());
-        if (it == g_dev_ws.end()) return false;
-        s = it->second;
-    }
+    std::shared_ptr<DevWsSession> s = g_dev_ws.get(channel.get());
+    if (!s) return false;
     if (s->closed) return true;
 
     // 部署：浏览器只发一个命令，文件由 relay 从本地仓库直推给设备（仅文件通道）
@@ -414,14 +406,9 @@ bool handleAgentWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& chann
 }
 
 bool handleAgentWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel) {
-    std::shared_ptr<DevWsSession> s;
-    {
-        std::lock_guard<std::mutex> lk(g_dev_mu);
-        auto it = g_dev_ws.find(channel.get());
-        if (it == g_dev_ws.end()) return false;
-        s = it->second;
-        g_dev_ws.erase(it);
-    }
+    // 先摘表再关通道：close() 会同步回调 onclose 重新进表，持锁关会自锁
+    std::shared_ptr<DevWsSession> s = g_dev_ws.take(channel.get());
+    if (!s) return false;
     s->closed = true;
     if (s->push && !s->push->done) s->push->cancel = true;
     {

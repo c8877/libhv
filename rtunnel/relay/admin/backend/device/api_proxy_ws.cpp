@@ -1,5 +1,6 @@
 // 设备 WebSocket 代理
 #include "core/admin_server.hpp"
+#include "core/ws_hub.hpp"
 #include "device/proxy_util.hpp"
 #include "common/logging.hpp"
 #include "http/WebSocketParser.h"
@@ -27,8 +28,7 @@ struct WsProxySession {
     bool        closed = false;
 };
 
-std::mutex g_ws_mu;
-std::unordered_map<hv::WebSocketChannel*, std::shared_ptr<WsProxySession>> g_ws;
+WsHub<WsProxySession> g_ws;
 
 std::string buildClientFrame(const std::string& payload, int opcode) {
     int data_len = (int)payload.size();
@@ -190,21 +190,13 @@ void handleDeviceWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel
     hio_setcb_read(s->link, wsProxyReadCb);
     hio_setcb_close(s->link, wsProxyCloseCb);
     hio_read(s->link);
-    {
-        std::lock_guard<std::mutex> lk(g_ws_mu);
-        g_ws[channel.get()] = s;
-    }
+    g_ws.add(channel.get(), s);
     registerConsoleWsOf(d, channel, actor, "proxy");
 }
 
 bool handleDeviceWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg) {
-    std::shared_ptr<WsProxySession> s;
-    {
-        std::lock_guard<std::mutex> lk(g_ws_mu);
-        auto it = g_ws.find(channel.get());
-        if (it == g_ws.end()) return false;
-        s = it->second;
-    }
+    std::shared_ptr<WsProxySession> s = g_ws.get(channel.get());
+    if (!s) return false;
     if (!s->link || s->closed) return true;
     int op = (channel->opcode == WS_OPCODE_BINARY) ? 0x2 : 0x1;
     std::string frame = buildClientFrame(msg, op);
@@ -213,14 +205,8 @@ bool handleDeviceWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& chan
 }
 
 bool handleDeviceWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel) {
-    std::shared_ptr<WsProxySession> s;
-    {
-        std::lock_guard<std::mutex> lk(g_ws_mu);
-        auto it = g_ws.find(channel.get());
-        if (it == g_ws.end()) return false;
-        s = it->second;
-        g_ws.erase(it);
-    }
+    std::shared_ptr<WsProxySession> s = g_ws.take(channel.get());
+    if (!s) return false;
     s->closed = true;
     if (s->link) {
         std::string f = buildClientFrame(std::string(), 0x8);

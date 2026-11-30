@@ -1,5 +1,6 @@
 // 管理台串口 WebSocket 调试
 #include "core/admin_server.hpp"
+#include "core/ws_hub.hpp"
 #include "device/proxy_util.hpp"
 #include "cpputil/json.hpp"
 #include "common/logging.hpp"
@@ -30,8 +31,7 @@ struct TtyWsSession {
     std::string file;
 };
 
-std::mutex g_tty_mu;
-std::map<hv::WebSocketChannel*, std::shared_ptr<TtyWsSession>> g_tty_ws;
+WsHub<TtyWsSession> g_tty_ws;
 
 // 与写日志时一致：非 [A-Za-z0-9_-.\\] 一律替换为 '_'
 std::string ttySafePart(const std::string& s) {
@@ -122,10 +122,7 @@ bool handleTtyWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, c
     }
     channel->send("{\"op\":\"open_ok\",\"readonly\":" + std::string(s->readonly ? "true" : "false") +
                   ",\"file\":\"" + s->file + "\"}");
-    {
-        std::lock_guard<std::mutex> lk(g_tty_mu);
-        g_tty_ws[channel.get()] = s;
-    }
+    g_tty_ws.add(channel.get(), s);
     registerConsoleWsOf(d, channel, actor, "tty");
     writeAudit(d, actor.username, takeover ? "tty.takeover" : monitor ? "tty.monitor" : "tty.debug_open",
           devid + " " + path);
@@ -151,13 +148,8 @@ bool handleTtyWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, c
 }
 
 bool handleTtyWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg) {
-    std::shared_ptr<TtyWsSession> s;
-    {
-        std::lock_guard<std::mutex> lk(g_tty_mu);
-        auto it = g_tty_ws.find(channel.get());
-        if (it == g_tty_ws.end()) return false;
-        s = it->second;
-    }
+    std::shared_ptr<TtyWsSession> s = g_tty_ws.get(channel.get());
+    if (!s) return false;
     auto j = json::parse(msg, nullptr, false);
     if (j.is_discarded() || j.value("op", "") != "write") return true;
     if (s->readonly) return true;
@@ -171,14 +163,8 @@ bool handleTtyWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel
 }
 
 bool handleTtyWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel) {
-    std::shared_ptr<TtyWsSession> s;
-    {
-        std::lock_guard<std::mutex> lk(g_tty_mu);
-        auto it = g_tty_ws.find(channel.get());
-        if (it == g_tty_ws.end()) return false;
-        s = it->second;
-        g_tty_ws.erase(it);
-    }
+    std::shared_ptr<TtyWsSession> s = g_tty_ws.take(channel.get());
+    if (!s) return false;
     s->closed = true;
     if (s->cap) { fclose(s->cap); s->cap = nullptr; }
     if (s->fd >= 0) { close(s->fd); s->fd = -1; }
