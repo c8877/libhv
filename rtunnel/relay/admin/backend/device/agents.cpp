@@ -56,6 +56,58 @@ static json deviceStateJson(const DeviceState& d) {
     return j;
 }
 
+namespace {
+
+std::string lowerAscii(std::string v) {
+    for (auto& c : v) {
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    }
+    return v;
+}
+
+// 版本号比较键：1.4.270 -> [1,4,270]，用于「按版本排序」
+long long versionKey(const std::string& v) {
+    long long acc = 0;
+    int parts = 0;
+    long long cur = 0;
+    bool has = false;
+    for (size_t i = 0; i <= v.size(); ++i) {
+        char c = i < v.size() ? v[i] : '.';
+        if (c >= '0' && c <= '9') {
+            cur = cur * 10 + (c - '0');
+            has = true;
+        } else if (has) {
+            if (parts < 4) acc = acc * 1000 + std::min(cur, 999LL);
+            ++parts;
+            cur = 0;
+            has = false;
+        }
+    }
+    while (parts++ < 4) acc *= 1000;
+    return acc;
+}
+
+long long ipKey(const std::string& ip) {
+    int a = 0, b = 0, c = 0, d0 = 0;
+    if (sscanf(ip.c_str(), "%d.%d.%d.%d", &a, &b, &c, &d0) != 4) return 0;
+    return ((long long)a << 24) | (b << 16) | (c << 8) | d0;
+}
+
+struct AgentRow {
+    const DeviceState* st = nullptr;   // 在线时非空
+    std::string devid, name, version, ip;
+    long long   last_seen_ms = 0;
+    bool        online = false;
+    bool        enabled = true;
+    std::string sort_name;             // 小写，排序与搜索都用它
+};
+
+}  // namespace
+
+// 设备列表：默认 20 条一页。10 万台一次性返回是 38MB，libhv 的写缓冲上限 16MB，
+// 直接会被服务端关连接；浏览器拿到几十万个对象也会卡死。
+// 参数：page / per_page / q / status(all|online|offline) / sort / dir。
+// 不带 page 和 per_page 时仍返回完整数组（脚本与老调用方）。
 void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
     bool all = !devScopeRestricted();
     std::vector<std::string> mine = myDevidsOf(d);
@@ -69,58 +121,110 @@ void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
             for (auto& m : mj) meta[m.value("devid", std::string())] = m;
         }
     }
-    std::vector<std::tuple<std::string, std::string>> seen;
-    std::string body = callRelayVia(d, [d, all, mine, &seen]() {
-        json arr = json::array();
-        for (const auto& d : d.relay->deviceStates()) {
-            if (!all && std::find(mine.begin(), mine.end(), d.devid) == mine.end()) continue;
-            seen.emplace_back(d.devid, d.version);
-            arr.push_back(deviceStateJson(d));
-        }
-        return arr.dump();
+    // 在线集合整份拷出来：JSON 序列化只在当前页做，relay 线程里不做大对象
+    std::vector<DeviceState> states;
+    callRelayVia(d, [d, &states]() {
+        states = d.relay->deviceStates();
+        return std::string("1");
     });
-    // 设备资源表跟随全量在线列表刷新；受限账号只看到部分设备，不能据此标记其它设备离线
-    if (all) {
-        std::vector<std::string> online;
-        long long now = AdminDb::nowMs();
-        for (auto& s : seen) {
-            d.db->resDeviceSync(std::get<0>(s), "", std::get<1>(s), 1, now);
-            online.push_back(std::get<0>(s));
+    std::vector<std::pair<std::string, std::string>> online_pairs;
+    online_pairs.reserve(states.size());
+    std::vector<AgentRow> rows;
+    rows.reserve(states.size() + meta.size());
+    std::set<std::string> live;
+    for (auto& s : states) {
+        if (!all && std::find(mine.begin(), mine.end(), s.devid) == mine.end()) continue;
+        online_pairs.emplace_back(s.devid, s.version);
+        AgentRow r;
+        r.st = &s;
+        r.devid = s.devid;
+        r.version = s.version;
+        r.ip = peerIp(s.remote_addr);
+        r.last_seen_ms = (long long)s.last_seen_ms;
+        r.online = true;
+        auto it = meta.find(s.devid);
+        if (it != meta.end()) {
+            r.name = it->second.value("name", std::string());
+            r.enabled = it->second.value("enabled", true);
         }
-        d.db->resDevicesMarkOffline(online);
+        r.sort_name = lowerAscii(r.name.empty() ? r.devid : r.name);
+        live.insert(s.devid);
+        rows.push_back(std::move(r));
+    }
+    // 设备资源表跟随全量在线列表刷新；受限账号只看到部分设备，不能据此标记其它设备离线。
+    if (all) d.db->resDevicesSyncOnline(online_pairs, AdminDb::nowMs());
+
+    // 已知但离线的设备也要列出来，否则「在线状态」这一列没有意义
+    for (auto& kv : meta) {
+        if (live.count(kv.first)) continue;
+        if (!all && std::find(mine.begin(), mine.end(), kv.first) == mine.end()) continue;
+        AgentRow r;
+        r.devid = kv.first;
+        r.name = kv.second.value("name", std::string());
+        r.version = kv.second.value("version", std::string());
+        r.last_seen_ms = kv.second.value("last_seen_ms", (long long)0);
+        r.enabled = kv.second.value("enabled", true);
+        r.online = false;
+        r.sort_name = lowerAscii(r.name.empty() ? r.devid : r.name);
+        rows.push_back(std::move(r));
     }
 
-    json arr = json::parse(body, nullptr, false);
-    if (!arr.is_array()) arr = json::array();
-    std::set<std::string> live;
-    for (auto& j : arr) {
-        std::string d = j.value("devid", std::string());
-        live.insert(d);
-        auto it = meta.find(d);
-        if (it == meta.end()) {
-            j["name"] = "";
-            j["enabled"] = true;
-            continue;
+    int online_total = 0;
+    for (auto& r : rows) if (r.online) ++online_total;
+    int all_total = (int)rows.size();
+
+    // 过滤
+    std::string q = lowerAscii(ctx->param("q"));
+    std::string status = ctx->param("status");
+    std::vector<const AgentRow*> view;
+    view.reserve(rows.size());
+    for (auto& r : rows) {
+        if (status == "online" && !r.online) continue;
+        if (status == "offline" && r.online) continue;
+        if (!q.empty()) {
+            bool hit = r.sort_name.find(q) != std::string::npos ||
+                       lowerAscii(r.devid).find(q) != std::string::npos ||
+                       lowerAscii(r.ip).find(q) != std::string::npos;
+            if (!hit) continue;
         }
-        j["name"] = it->second.value("name", std::string());
-        j["enabled"] = it->second.value("enabled", true);
-        if (j.value("version", std::string()).empty())
-            j["version"] = it->second.value("version", std::string());
-        if (j.value("last_seen_ms", (long long)0) <= 0)
-            j["last_seen_ms"] = it->second.value("last_seen_ms", (long long)0);
+        view.push_back(&r);
     }
-    // 已知但离线的设备也列出来，否则「在线状态」这一列没有意义
-    for (auto& kv : meta) {
-        const std::string& d = kv.first;
-        if (live.count(d)) continue;
-        if (!all && std::find(mine.begin(), mine.end(), d) == mine.end()) continue;
+
+    // 排序：默认在线优先、其次命名
+    std::string sort = ctx->param("sort");
+    int dir = ctx->param("dir") == "1" ? 1 : -1;
+    if (sort == "name" || sort == "devid" || sort == "version" || sort == "ip" || sort == "online") {
+        std::stable_sort(view.begin(), view.end(), [&](const AgentRow* a, const AgentRow* b) {
+            int r = 0;
+            if (sort == "name") r = a->sort_name.compare(b->sort_name);
+            else if (sort == "devid") r = a->devid.compare(b->devid);
+            else if (sort == "version") r = versionKey(a->version) < versionKey(b->version) ? -1 : 1;
+            else if (sort == "ip") { long long x = ipKey(a->ip), y = ipKey(b->ip); r = x < y ? -1 : (x > y ? 1 : 0); }
+            else r = (a->online ? 1 : 0) - (b->online ? 1 : 0);
+            if (r == 0) r = a->sort_name.compare(b->sort_name);
+            return dir > 0 ? r < 0 : r > 0;
+        });
+    } else {
+        std::stable_sort(view.begin(), view.end(), [](const AgentRow* a, const AgentRow* b) {
+            if (a->online != b->online) return a->online;
+            return a->sort_name < b->sort_name;
+        });
+    }
+
+    auto rowJson = [](const AgentRow& r) {
+        if (r.st != nullptr) {
+            json j = deviceStateJson(*r.st);
+            j["name"] = r.name;
+            j["enabled"] = r.enabled;
+            return j;
+        }
         json j;
-        j["devid"] = d;
-        j["name"] = kv.second.value("name", std::string());
-        j["enabled"] = kv.second.value("enabled", true);
+        j["devid"] = r.devid;
+        j["name"] = r.name;
+        j["enabled"] = r.enabled;
         j["online"] = false;
-        j["version"] = kv.second.value("version", std::string());
-        j["last_seen_ms"] = kv.second.value("last_seen_ms", (long long)0);
+        j["version"] = r.version;
+        j["last_seen_ms"] = r.last_seen_ms;
         j["ip"] = "";
         j["remote_addr"] = "";
         j["connected_at_ms"] = 0;
@@ -129,9 +233,36 @@ void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
         j["bytes_in"] = 0;
         j["bytes_out"] = 0;
         j["caps_shell"] = -1;
-        arr.push_back(j);
+        return j;
+    };
+
+    bool paged = !ctx->param("page").empty() || !ctx->param("per_page").empty();
+    if (!paged) {
+        json arr = json::array();
+        for (auto* r : view) arr.push_back(rowJson(*r));
+        ctx->send(arr.dump());
+        return;
     }
-    ctx->send(arr.dump());
+
+    int per_page = atoi(ctx->param("per_page").c_str());
+    if (per_page <= 0) per_page = 20;
+    if (per_page > 200) per_page = 200;
+    int page = atoi(ctx->param("page").c_str());
+    if (page < 1) page = 1;
+    int total = (int)view.size();
+    size_t begin = (size_t)(page - 1) * (size_t)per_page;
+    json items = json::array();
+    for (size_t i = begin; i < view.size() && (int)items.size() < per_page; ++i) {
+        items.push_back(rowJson(*view[i]));
+    }
+    json out;
+    out["items"] = items;
+    out["total"] = total;
+    out["online"] = online_total;
+    out["offline"] = all_total - online_total;
+    out["page"] = page;
+    out["per_page"] = per_page;
+    ctx->send(out.dump());
 }
 
 // 设备命名：只改显示名（默认展示 MAC），ID 不变

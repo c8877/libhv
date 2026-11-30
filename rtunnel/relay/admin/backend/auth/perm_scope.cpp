@@ -316,6 +316,60 @@ bool AdminDb::resDeviceSync(const std::string& devid, const std::string& name, c
     return ok;
 }
 
+bool AdminDb::resDevicesSyncOnline(const std::vector<std::pair<std::string, std::string>>& online,
+                                   long long seen_ms) {
+    std::lock_guard<std::mutex> lk(mu_);
+    std::string e;
+    if (!exec("CREATE TEMP TABLE IF NOT EXISTS tmp_online("
+              "devid TEXT PRIMARY KEY, version TEXT)", e))
+        return false;
+    if (!exec("DELETE FROM tmp_online", e)) return false;
+    if (!exec("BEGIN IMMEDIATE", e)) return false;
+    {
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(db_, "INSERT OR REPLACE INTO tmp_online(devid,version) VALUES(?,?)",
+                               -1, &st, nullptr) != SQLITE_OK) {
+            exec("ROLLBACK", e);
+            return false;
+        }
+        for (const auto& kv : online) {
+            sqlite3_bind_text(st, 1, kv.first.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 2, kv.second.c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(st) != SQLITE_DONE) {
+                sqlite3_finalize(st);
+                exec("ROLLBACK", e);
+                return false;
+            }
+            sqlite3_reset(st);
+        }
+        sqlite3_finalize(st);
+    }
+    long long now = nowMs();
+    sqlite3_stmt* st = nullptr;
+    bool ok = sqlite3_prepare_v2(db_,
+        "INSERT INTO res_devices(devid,name,version,online,last_seen_ms,enabled,source,updated_ms)"
+        " SELECT devid,'',version,1,?,1,'agent',? FROM tmp_online"
+        " WHERE true"
+        " ON CONFLICT(devid) DO UPDATE SET version=excluded.version, online=1,"
+        " last_seen_ms=excluded.last_seen_ms, updated_ms=excluded.updated_ms",
+        -1, &st, nullptr) == SQLITE_OK;
+    if (ok) {
+        sqlite3_bind_int64(st, 1, seen_ms);
+        sqlite3_bind_int64(st, 2, now);
+        ok = sqlite3_step(st) == SQLITE_DONE;
+        sqlite3_finalize(st);
+    }
+    if (ok) {
+        ok = exec("UPDATE res_devices SET online=0 WHERE online=1"
+                  " AND devid NOT IN (SELECT devid FROM tmp_online)", e);
+    }
+    if (!ok) {
+        exec("ROLLBACK", e);
+        return false;
+    }
+    return exec("COMMIT", e);
+}
+
 bool AdminDb::resDevicesMeta(std::string& json_out) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;

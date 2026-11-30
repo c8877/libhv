@@ -25,9 +25,19 @@ export const DOCS = [
   {
     group: 'device', method: 'GET', path: '/api/v1/agents', minRole: 'viewer',
     summary: '设备列表（在线 + 已登记的离线设备，按 Token 设备范围过滤）',
-    note: '`online=false` 的是曾经上线、现在离线的设备；`name` 是命名（空表示用 MAC 展示），' +
-      '`ip` 是去掉端口的对端地址，`enabled=false` 表示设备已在权限页停用',
-    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/agents"`,
+    note: '带 `page`/`per_page` 时返回 `{items,total,online,offline,page,per_page}`，' +
+      '不带则返回完整数组（脚本用）。10 万台时完整数组约 38MB，超过 libhv 16MB 写缓冲，' +
+      '所以管理台一律按页取。`online=false` 的是曾经上线、现在离线的设备；`name` 是命名' +
+      '（空表示用 MAC 展示），`ip` 是去掉端口的对端地址，`enabled=false` 表示设备已在权限页停用',
+    params: [
+      { name: 'page', in: 'query', desc: '页码，默认 1' },
+      { name: 'per_page', in: 'query', desc: '每页条数，默认 20，上限 200' },
+      { name: 'q', in: 'query', desc: '按命名 / 设备 ID / IP 过滤' },
+      { name: 'status', in: 'query', desc: 'all / online / offline' },
+      { name: 'sort', in: 'query', desc: 'name / devid / version / ip / online，其他值回默认（在线优先）' },
+      { name: 'dir', in: 'query', desc: '1 升序，其余降序' },
+    ],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/agents?page=1&per_page=20&status=online"`,
     resp: `[{ "devid": "aabbccddeeff", "name": "车间网关", "online": true, "enabled": true, "version": "1.4.2", "ip": "10.0.0.8", "remote_addr": "10.0.0.8:51000", "streams": 0 }]`,
   },
   {

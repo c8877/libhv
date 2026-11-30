@@ -2,11 +2,11 @@
   <div class="panel">
     <div class="panel-head">
       <h2>设备（C 侧）</h2>
-      <span class="muted">共 {{ list.length }} 台 · {{ onlineCount }} 在线 · 5s 自动刷新</span>
+      <span class="muted">共 {{ allCount }} 台 · {{ onlineCount }} 在线 · 5s 自动刷新</span>
       <el-radio-group v-model="statusFilter" size="small" class="filters">
-        <el-radio-button value="all">全部 {{ list.length }}</el-radio-button>
+        <el-radio-button value="all">全部 {{ allCount }}</el-radio-button>
         <el-radio-button value="online">在线 {{ onlineCount }}</el-radio-button>
-        <el-radio-button value="offline">离线 {{ list.length - onlineCount }}</el-radio-button>
+        <el-radio-button value="offline">离线 {{ offlineCount }}</el-radio-button>
       </el-radio-group>
       <span class="spacer" />
       <el-input v-model="q" placeholder="搜索命名 / 设备 ID / IP" clearable class="search">
@@ -73,8 +73,9 @@
     </div>
 
     <div class="foot">
-      <el-pagination v-model:current-page="page" :page-size="per" :total="filtered.length"
-                     layout="prev, pager, next, total" background />
+      <el-pagination v-model:current-page="page" :page-size="per" :total="total"
+                     layout="prev, pager, next, total" background
+                     @current-change="() => refresh(false)" />
     </div>
 
     <el-dialog v-model="nameDlg" title="设备命名" :width="isPhone ? '92%' : '440px'"
@@ -179,7 +180,11 @@ function displayName(row) {
   return macOf(row && row.devid) || String((row && row.devid) || '')
 }
 
-const onlineCount = computed(() => list.value.filter((a) => a.online).length)
+// 汇总来自服务端（整份在线/离线集合），当前页只是其中一段
+const total = ref(0)
+const onlineCount = ref(0)
+const offlineCount = ref(0)
+const allCount = computed(() => onlineCount.value + offlineCount.value)
 
 // 详情走行点击、重命名走命名列点击，操作列只留在列表里做不到的动作
 function actionsOf(row) {
@@ -191,72 +196,40 @@ function actionsOf(row) {
 }
 
 const statusFilter = ref('all')
-const filtered = computed(() => {
-  const k = q.value.trim().toLowerCase()
-  const byStatus = list.value.filter((a) => statusFilter.value === 'all' ||
-    (statusFilter.value === 'online' ? a.online : !a.online))
-  if (!k) return byStatus
-  return byStatus.filter((a) =>
-    displayName(a).toLowerCase().includes(k) ||
-    String(a.devid).toLowerCase().includes(k) ||
-    macOf(a.devid).includes(k) ||
-    String(a.ip || '').toLowerCase().includes(k))
-})
 
-// 排序在整份列表上做，避免只排当前页；默认在线优先，其次按命名
+// 排序交给服务端：只排当前页是错的
 const sortState = ref({ prop: '', order: '' })
-const sortVal = {
-  name: (r) => displayName(r).toLowerCase(),
-  devid: (r) => String(r.devid || '').toLowerCase(),
-  version: (r) => versionNum(r.version),
-  ip: (r) => ipNum(r.ip),
-  online: (r) => (r.online ? 1 : 0),
-}
-function versionNum(v) {
-  return String(v || '').split(/[^0-9]+/).filter(Boolean).slice(0, 4)
-    .reduce((acc, n) => acc * 1000 + Number(n), 0)
-}
-function ipNum(ip) {
-  const p = String(ip || '').split('.')
-  if (p.length !== 4 || p.some((x) => x === '' || isNaN(Number(x)))) return 0
-  return p.reduce((acc, n) => acc * 256 + Number(n), 0)
-}
 function onSort({ prop, order }) {
   sortState.value = { prop: prop || '', order: order || '' }
+  page.value = 1
+  refresh(false)
 }
-const sorted = computed(() => {
-  const arr = filtered.value.slice()
-  const { prop, order } = sortState.value
-  const f = prop && order ? sortVal[prop] : null
-  if (f) {
-    arr.sort((a, b) => {
-      const x = f(a), y = f(b)
-      const r = typeof x === 'number' && typeof y === 'number'
-        ? x - y
-        : String(x).localeCompare(String(y))
-      return order === 'descending' ? -r : r
-    })
-  } else {
-    arr.sort((a, b) => (Number(b.online) - Number(a.online)) ||
-      displayName(a).localeCompare(displayName(b)))
-  }
-  return arr
-})
 
-// 设备多起来后一屏放不下：分页只在本地切，5s 刷新不影响当前页
 const page = ref(1)
 const per = 20
-const pageRows = computed(() => {
-  const max = Math.max(1, Math.ceil(sorted.value.length / per))
-  if (page.value > max) page.value = max
-  return sorted.value.slice((page.value - 1) * per, page.value * per)
+const pageRows = computed(() => list.value)
+
+let filterTimer = 0
+watch([q, statusFilter], () => {
+  page.value = 1
+  clearTimeout(filterTimer)
+  filterTimer = setTimeout(() => refresh(false), 250)
 })
-watch([q, statusFilter], () => { page.value = 1 })
 
 async function refresh(silent) {
   if (!silent) loading.value = true
   try {
-    list.value = await Api.get('/api/v1/agents')
+    let url = '/api/v1/agents?page=' + page.value + '&per_page=' + per +
+      '&status=' + encodeURIComponent(statusFilter.value)
+    const kw = q.value.trim()
+    if (kw) url += '&q=' + encodeURIComponent(kw)
+    const { prop, order } = sortState.value
+    if (prop && order) url += '&sort=' + prop + '&dir=' + (order === 'ascending' ? 1 : -1)
+    const r = await Api.get(url)
+    list.value = r.items || []
+    total.value = r.total || 0
+    onlineCount.value = r.online || 0
+    offlineCount.value = r.offline || 0
   } catch (e) {
     if (!silent) ElMessage.error('加载失败：' + e.message)
   } finally {

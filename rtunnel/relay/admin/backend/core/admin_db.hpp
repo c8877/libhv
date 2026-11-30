@@ -222,6 +222,11 @@ public:
     bool resDeviceSync(const std::string& devid, const std::string& name, const std::string& version,
                        int online, long long seen_ms);
     bool resDevicesMarkOffline(const std::vector<std::string>& online);
+    // 设备列表刷新：一次把「当前在线集合」写进 res_devices 并把不在集合里的置离线。
+    // 单事务 + 临时表，避免每台设备一次提交；也不能用 NOT IN (?,?,...) ——
+    // SQLite 的绑定变量有上限，10 万台时那条语句根本 prepare 不出来。
+    bool resDevicesSyncOnline(const std::vector<std::pair<std::string, std::string>>& online,
+                              long long seen_ms);
     bool permSubjects(std::string& json_out);
     std::string permMembersOfGroupLocked(long long gid);
 
