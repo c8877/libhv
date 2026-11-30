@@ -1,0 +1,309 @@
+# 任务模型：分发 / OTA / 中继下发 / 部署作业
+
+目标：把「往一批目标投递一个动作，并按状态、重试、截止、取消推进」这件事收敛成一套记录和
+一个调度内核；执行语义（SSH、relay 帧、设备命令）留在各自的 runner 里，不强行合并。
+
+现状是这件事已经做了一半：文件分发、OTA、中继列表下发共用 `distribution_tasks` 与
+`distTick()`，部署作业和自愈（operations）各自独立。本文说明差在哪、怎么收口，以及不能动的地方。
+
+```
+                  ┌──────────────── TaskEngine（1 个 tick，1s）────────────────┐
+  due/queued ───▶ │ claim → start(kind) → poll → 迁移/退避/截止 → finish/emit │
+                  └───────┬───────────────┬────────────────┬─────────────────┘
+                          │               │                │
+                   file runner      ota runner       relay runner      deploy runner
+                   (relay 帧)       (relay 帧)       (批次 + relay 帧)  (worker + SSH)
+                          │               │                │                │
+                   distribution      distribution     distribution      deploy_jobs
+                     tasks             tasks             tasks            (待并入)
+```
+
+## 1. 现状盘点
+
+| | 分发 / OTA | 中继列表下发 | 部署作业 | 自愈（operations） |
+|---|---|---|---|---|
+| 表 | `distribution_tasks`（`kind=file/ota`） | `relay_sync_task` + 同表 `kind=relay` 逐设备行 | `deploy_jobs` | `operations` |
+| 驱动 | `distLoop()` 1s tick（`deploy/dist_scheduler.cpp:16`） | `relaySyncLoop()` 1s tick（`relay/relay_sync.cpp:25`） | API 里 `d.spawn` 起线程（`deploy/api_deploy_jobs.cpp:158`） | API 里 `d.spawn` 同步跑完（`ops/api_operations.cpp:322`） |
+| 目标 | 多设备 | 多设备，分批 | 单主机（SSH） | 单设备 |
+| 状态 | scheduled/queued/running/verifying/installing/confirming/success/failed/timeout/canceled/conflict/unsupported | 批次 scheduled/running/paused/success/failed/partial/cancelled + 行状态 | queued/running/success/failed/canceled + `step` | planned/pending_approval/approved/rejected/running/applied/verified/failed |
+| 重试 | 行级，30/60/120s，截止前有效（`:47-56`） | 批次失败率闸门 + 行级 | 无 | 无 |
+| 取消 | 状态 + 撤销传输（`cancelFilePush`/`cancelOtaApply`） | 批次暂停/取消 + 行置 cancelled | 内存 set（`dCancelAdd/dCancelClear`） | 无（同步执行） |
+| 审批 | 无 | 无 | 无 | 有（`approver`/`approved_ms`） |
+| 页面 | `pages/tasks/index.vue` | `pages/relay-list.vue` | `pages/deploy.vue` | `pages/operations.vue` |
+
+已经共享的部分：
+
+- 逐设备行只有一个模型：`relay_sync` 直接往 `distribution_tasks` 写 `kind='relay'` 的行
+  （`relay/admin_db_relay.cpp:2`、`:337`），进度、取消、超时都复用 `distUpdate`/`distProgress`。
+- `distribution_tasks` 从设计时的 22 列长到 26 列（`kind`、`target_version`、`payload_rev`、`wave` 都是后加的，
+  迁移见 `core/db_schema.cpp:497-526`），file/ota/relay 共用同一批列、靠 `kind` 分支。
+- 任务页已存在，只是数据源限定 `kind != 'relay'`（`deploy/admin_db_dist.cpp:154`）。
+
+没共享的部分，按重复次数排：
+
+1. 状态词表与终态判断：`canceled` 与 `cancelled` 两个拼写并存（分发 vs 中继批次）。
+2. 重试/退避/截止：只有分发有完整实现，其余各写各的。
+3. tick 壳：`while (!waitStop(1000)) { try { tick(); } catch (...) {} }` 两份。
+4. 取消：三种机制（帧撤销、状态标记、内存 set）。
+5. 事件与审计：`task.success`/`task.failed`（分发）与 `deploy.job.*`（部署）两套命名。
+6. 列表/详情 JSON：`distList`/`distSummary`、`relayTaskOverall`/`relayTaskWaveStats`、
+   `deployJobList` 各拼一份。
+
+## 2. 任务是什么
+
+一个任务 = **目标 × 动作 × 策略**：
+
+- 目标：一台设备（`devid`）、一台主机（SSH 地址），或一批（`batch_id` + 逐行）；
+- 动作：推文件、装 OTA、下发 relay 列表、跑安装脚本、执行命令；
+- 策略：何时开始、重试几次、退避多久、什么时候算超时、能否取消、要不要审批。
+
+批次不是新概念，是任务的集合：`task_batches` 只放「怎么分批、失败率闸门、当前第几批」，
+逐目标的状态仍在任务行上。中继下发现有的 `relay_sync_task` 就是这种批次。
+
+审批不是任务的属性：`operations` 记录的是「谁提议、谁批准、批准了什么」，批准之后才产生
+执行任务。两者分开，权限和审计才不会混。
+
+## 3. 记录模型
+
+三张表，替代 `distribution_tasks` + `relay_sync_task` + `deploy_jobs`：
+
+```sql
+tasks(
+  id, kind, batch_id, target,          -- target: devid 或 host 地址
+  payload, progress,                   -- JSON，见下
+  status, attempt, max_attempts, next_run_ms, deadline_ms,
+  error, actor, created_ms, started_ms, finished_ms
+);
+task_batches(
+  id, kind, name, payload, status,
+  wave_size, wave_interval_s, fail_threshold_pct, current_wave, total_waves,
+  actor, created_ms, started_ms, finished_ms
+);
+task_events(id, task_id, ts_ms, level, step, message);
+```
+
+`payload` 按 kind 放各自的字段，不再给表加列：
+
+| kind | payload 示例 |
+|---|---|
+| `file` | `{"file":"a.tar.gz","size":123,"sha":"...","dir":"/opt/x","sub":"pkg"}` |
+| `ota` | `{"version":"1.4.241","file":"...","sha":"...","arch":"aarch64"}` |
+| `relay` | `{"list_rev":42,"allow_leave":false}`（逐行只需 `target`） |
+| `deploy` | `{"host_id":3,"component":"agent","version":"1.4.241","pkg":"...","options":{...}}` |
+
+`progress` 由 runner 写，结构由 kind 自己定，页面只读固定几个键：
+
+```json
+{"sent": 1048576, "total": 2097152, "phase": "installing", "step": "上传安装包", "pct": 50}
+```
+
+`task_events` 承接部署作业现在的 `step + log`（`deploy_jobs.log` 是整段追加文本），
+也让 OTA 的 verifying → installing → confirming 有可回看的阶段历史。
+
+## 4. 状态机
+
+通用状态（所有 kind 共用，写进字典常量，不再手写字面量）：
+
+```
+scheduled ──▶ queued ──▶ running ──▶ success
+                 ▲          │
+                 │          ├── 可重试 ──▶ queued（next_run_ms = now + backoff[attempt]）
+                 │          ├── 重试用尽 ──▶ failed
+                 │          ├── 超过 deadline ──▶ timeout
+                 │          └── 用户取消 ──▶ canceled
+scheduled/queued ──▶ canceled
+```
+
+约束：
+
+- 行状态只允许上面这些；`verifying/installing/confirming` 是 **ota runner 内部阶段**，
+  写 `progress.phase`，不占 `status`。
+- 批次状态：`scheduled/running/paused/success/failed/partial/canceled`；`partial` 只出现在批次上
+  （无失败但仍有离线未完成的行）。
+- `canceled` 统一一个拼写；现有 `cancelled`（`relay/relay_sync.cpp:130`）迁移时改掉。
+- 终态集合：`success/failed/timeout/canceled`；进入终态必须写 `finished_ms`、发事件、记审计。
+
+状态迁移用一张表描述，engine 校验非法跳转（现在是各 handler 自己 `if status != ...`）：
+
+```cpp
+bool taskCanMove(TaskPhase from, TaskPhase to);
+```
+
+## 5. 调度内核
+
+一个线程，一个 tick，所有 kind 共用：
+
+```cpp
+void TaskEngine::tick() {
+    for (auto& t : db.dueTasks(now)) {          // status IN (scheduled,queued) AND next_run_ms <= now
+        if (t.kind == "file" || t.kind == "ota" || t.kind == "relay") {
+            auto& r = runner(t.kind);
+            if (r.busy(t.target)) continue;      // 同一设备同时只跑一个传输类任务
+            if (!r.start(t, err)) { retryOrFail(t, err); continue; }
+            db.markRunning(t.id, now);
+        }
+        else if (t.kind == "deploy") {
+            // 线程自驱动的 kind：start() 自己 spawn，engine 只负责超时与取消
+            if (!runner(t.kind).start(t, err)) retryOrFail(t, err);
+            else db.markRunning(t.id, now);
+        }
+    }
+    for (auto& t : db.runningTasks()) {
+        auto& r = runner(t.kind);
+        TaskProgress p;
+        if (!r.poll(t, p, err)) { retryOrFail(t, err); continue; }
+        db.saveProgress(t.id, p);
+        if (p.done) finish(t, p.ok, p.error);
+        else if (now >= t.deadline_ms) { r.cancel(t); finish(t, false, "deadline exceeded", timeout); }
+    }
+}
+```
+
+规则：
+
+- **claim 只有 engine 做**：`UPDATE ... SET status='running' WHERE id=? AND status='queued'`，
+  避免两个 tick 抢同一行（现在 tick 是唯一写者，但取消/重试接口也会改状态，必须用条件更新）。
+- **退避可配**：`RetryPolicy{delays_ms[], max_attempts, extend_once, extend_max_ms}`；
+  默认沿用 30/60/120s，分发页的「延长截止」映射成 `extend_once`。
+- **截止优先于重试**：`now + backoff >= deadline` 时直接 timeout，不再排队。
+- **取消走两段**：接口置 `cancel_requested`（或 status），engine 在下一 tick 调 `runner.cancel()`，
+  成功撤销传输后再落 `canceled`；runner 没有可撤销资源时直接落。
+- **线程自驱动的 kind**（deploy）：`start()` 内 `d.spawn`，worker 通过 `taskProgress/taskEvent/taskFinish`
+  写库并上报心跳；engine 只检查 `deadline` 与取消。这是刻意的例外，写进 runner 接口说明，
+  不要为了「纯」把 SSH 执行塞回 tick。
+
+## 6. Runner 接口
+
+```cpp
+struct TaskProgress {
+    bool done = false, ok = false;
+    std::string error, phase, step;
+    long long sent = 0, total = 0;
+    int pct = -1;
+};
+
+class TaskRunner {
+  public:
+    virtual const char* kind() const = 0;
+    virtual bool busy(const std::string& target) const = 0;      // 设备互斥
+    virtual bool start(const TaskItem& t, std::string& err) = 0; // 内部决定线程：relay hop 或 spawn
+    virtual bool poll(const TaskItem& t, TaskProgress& p, std::string& err) = 0;
+    virtual void cancel(const TaskItem& t) = 0;
+};
+```
+
+线程约定（这是最容易出错的地方，必须写在接口注释里）：
+
+- `start/poll/cancel` 都在 engine 线程（管理台 worker）调用，**不允许**直接摸 relay 的连接表或
+  `hloop_t`；要 relay 状态就 `callRelay(...)`（`distTick` 现在就是这么做的）。
+- 会阻塞的动作（SSH、设备命令）由 runner 自己 `d.spawn` 到 worker，`start()` 立刻返回；
+  `poll()` 只读内存/DB 里的进度，不等待。
+- OTA 的阶段推进留在 ota runner：`pushProgress → startOtaApply → otaApplyProgress` 三步
+  现在写在 `distTick` 的 `kind == "ota"` 分支里（`deploy/dist_scheduler.cpp:107-230`），
+  搬进 runner 后 engine 不再认识 `verifying/installing`。
+
+## 7. 事件、审计、权限
+
+- 事件统一 `task.created / task.started / task.progress / task.success / task.failed / task.timeout / task.canceled`，
+  payload 固定 `{task_id, kind, batch_id, target, status, error}`；`task.progress` 只在跨 10% 时发，避免刷屏。
+- 审计动作统一 `task.<kind>.<action>`（如 `task.deploy.create`、`task.relay.cancel`），
+  取代现在的 `deploy.job.*`。
+- 权限仍按 kind 求值，统一接口不新增 `tasks.read`：
+
+| kind | 读 | 写 |
+|---|---|---|
+| `file` / `ota` | `dist.read` | `dist.write` |
+| `relay` | `relay.read` | `relay.write` |
+| `deploy` | `deploy.read` | `deploy.write` |
+| `exec`（若把自愈执行变成任务） | `device.view` | `playbook.write` |
+
+## 8. 接口与页面
+
+保留现有 per-kind 路径（内部适配到 `tasks`，页面不必一次改完），新增统一入口：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/tasks?kind=&status=&batch=&q=&page=` | 全部 kind 的列表 |
+| GET | `/api/v1/tasks/summary?kind=` | 分组计数（待跑/进行/成功/失败） |
+| GET | `/api/v1/tasks/:id` | 详情 + progress + events |
+| POST | `/api/v1/tasks/:id/{retry,cancel}` | 通用动作，权限按 kind 校验 |
+| GET/POST | `/api/v1/task-batches` | relay 下发的批次（原 `relay-sync/tasks`） |
+
+页面合并方式：
+
+- `pages/tasks/index.vue` 已存在（file/ota），把数据源换成 `/api/v1/tasks`，加 kind 列与 tab；
+- 批次行从 `task-batches` 进详情，逐设备行复用同一个表格；
+- `pages/deploy.vue` 只留「新建部署」向导，作业列表与日志进任务页（日志用 `task_events` 渲染）；
+- `pages/relay-list.vue` 只留地址字典与列表编辑，同步任务列表进任务页；
+- 不新增表格实现，继续用 `el-table`/`el-pagination`，与服务、文件页保持同一套交互。
+
+## 9. 迁移步骤
+
+按可独立交付切三段，前一段不依赖后一段：
+
+**L1 内核（不动表、不动 API）**
+
+1. `ops/task_core.{hpp,cpp}`：`TaskPhase` 与迁移表、`RetryPolicy`、`taskEmit()`、`taskAudit()`、
+   `runTicker(interval, fn)`。
+2. `dist_scheduler`/`relay_sync` 改用它：tick 壳、退避计算、终态事件、`canceled` 拼写。
+3. deploy 的取消集合改成内核里的 `CancelSet`；事件名逐步切到 `task.*`（页面只读 status，不读事件名）。
+4. 这一步不改数据库，`deploy_e2e`/`e2e`/`permission_e2e` 是主要回归面。
+
+**L2 记录统一（一次迁移，不留双读）**
+
+1. `db_schema.cpp` 建 `tasks`/`task_batches`/`task_events`，启动迁移从三张旧表灌入：
+   `distribution_tasks → tasks(kind 原样)`，`relay_sync_task → task_batches`，
+   `deploy_jobs → tasks(kind='deploy') + task_events`。
+2. 仓库约定「开发阶段不写兼容层」（`rtunnel/docs/README.md` 末尾），旧表在迁移后删除，
+   不留双写/双读；旧库升级走一次 `migrate()`。
+3. DB 访问层保留函数名（`distList` 等改为查 `tasks`），API 响应字段不变，页面可以后改。
+4. 补一条迁移用例：造一个含三种旧行的库，跑 `migrate()`，断言行数、状态、payload 关键字段。
+
+**L3 接口与页面**
+
+1. 新增 `/api/v1/tasks*`；per-kind 路由保留，内部转发。
+2. 任务页接统一接口；部署/中继页面收窄为各自的编辑入口。
+3. UI 用例按页面拆：`admin/tasks`（列表/筛选/动作）、`admin/deploy`（新建向导）、
+   `admin/relay-list`（字典与批次详情）。
+
+## 10. 不做的事
+
+- **不把 `operations` 并进 `tasks`**：它是审批对象（提议、批准、驳回），执行才产生任务。
+  以后要做「批准后自动生成 exec 任务」，在批准处 `taskCreate(kind='exec')` 即可。
+- **不把 OTA 阶段做成通用状态**：`verifying/installing/confirming` 只有 OTA 有，
+  放 `progress.phase` 就够，engine 不该为它加分支。
+- **不为了统一改掉设备执行语义**：relay 帧、SSH、设备 HTTP 各自留在 runner 里。
+- **不新建一套前端表格/弹层**：任务页复用 `el-table` 与现有组件（`AGENTS.md` 的前端规则）。
+- **不让统一接口绕过权限**：kind → 权限点映射固定，新增 kind 必须同时声明权限点。
+
+## 11. 风险与回归清单
+
+| 风险 | 处理 |
+|---|---|
+| 迁移把状态迁错（尤其 `cancelled`/`canceled`、`partial` 批次） | 迁移用例覆盖三种旧行；状态词表集中定义，禁止手写字符串 |
+| tick 条件更新漏了取消/重试并发 | claim 用 `WHERE status=...` 条件更新；取消走 `cancel_requested` 两段式 |
+| 部署线程自驱动绕过 engine 超时 | worker 必须写心跳；engine 对 deploy 只做 deadline/cancel |
+| 页面合并后丢掉「部署作业日志」 | `task_events` 承接 `deploy_jobs.log`，详情页保留原日志视图 |
+| 一次性改四个页面导致 UI 用例大面积失效 | L2 保持 API 字段不变，L3 再迁页面；每步跑 `run-ui.sh` 对应套件 |
+
+回归命令（按阶段）：
+
+```bash
+# L1
+python3 rtunnel/tests/e2e.py && python3 rtunnel/tests/deploy_e2e.py
+python3 rtunnel/tests/permission_e2e.py
+rtunnel/tests/ui/run-ui.sh admin/tables admin/deploy admin/relay-list
+# L2
+bash rtunnel/tests/dist_scope_e2e.sh     # 分发/OTA 范围与状态
+bash rtunnel/tests/ota_e2e.sh            # OTA 阶段（需要对应架构的安装包）
+python3 rtunnel/tests/deploy_e2e.py
+# L3
+rtunnel/tests/ui/run-ui.sh admin/tasks admin/deploy admin/relay-list local/page
+```
+
+## 12. 待定
+
+1. 部署作业是否接受「线程自驱动」这个例外，还是改成 worker 只写进度、engine 统一收尾？
+2. `task_batches` 是否也要支持 `fail_threshold_pct` 以外的闸门（例如按版本/架构过滤）？
+3. 任务保留策略：`task_events` 会持续增长，按天裁剪还是跟任务一起删？
+4. 自愈执行是否改成 `kind='exec'` 的任务（批准后生成），还是维持同步执行？

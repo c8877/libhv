@@ -20,7 +20,8 @@ rtunnel 用 A（开发者机）→ B（有公网的 relay）→ C（设备）三
 | [`agent/ota.md`](agent/ota.md) | OTA 流程、状态机、失败回滚 | 发版/现场 |
 
 设计推演（反向通道的取舍、协议表、状态机）在
-[`../../docs/design/rtunnel.md`](../../docs/design/rtunnel.md)；图表汇总在
+[`../../docs/design/rtunnel.md`](../../docs/design/rtunnel.md)，任务（分发/OTA/中继下发/部署作业）
+的统一模型在 [`../../docs/design/tasks.md`](../../docs/design/tasks.md)；图表汇总在
 [`rtunnel-diagrams.md`](../../docs/design/rtunnel-diagrams.md)，接入账号/Token 与详情页的
 设计稿在 [`account-token.md`](../../docs/design/account-token.md)、
 [`account-detail.md`](../../docs/design/account-detail.md)，部署包格式在
