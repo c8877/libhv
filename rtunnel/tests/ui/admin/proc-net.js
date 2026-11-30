@@ -89,21 +89,24 @@ const h = require('../lib/harness')
   // ---- 任务列表 ----
   await p.goto(h.A + '/#/tasks')
   await p.waitForSelector('.el-table__body tbody tr', { timeout: 30000 })
+  // 任务页已统一到 /api/v1/tasks，排序仍由服务端做（sort/dir 白名单）
   async function sortTasks(label, dir, field) {
     const [resp] = await Promise.all([
-      p.waitForResponse((r) => /\/distributions\?/.test(r.url())
+      p.waitForResponse((r) => /\/api\/v1\/tasks\?/.test(r.url())
         && r.url().includes('sort=' + field) && r.url().includes('dir=' + dir), { timeout: 30000 }),
-      p.locator('.el-table__header th', { hasText: label }).click({ position: { x: 6, y: 8 } }),
+      // 精确匹配表头文字：「状态」与「目录 / 状态」都含“状态”，不能子串匹配
+      p.locator('.el-table__header th', { hasText: new RegExp('^' + label + '$') })
+        .click({ position: { x: 6, y: 8 } }),
     ])
     await p.waitForTimeout(300)
     return resp.json()
   }
-  let t = await sortTasks('文件', 1, 'file_name')
+  let t = await sortTasks('内容', 1, 'file_name')
   v = t.items.map((x) => x.file_name)
   h.check('任务文件名升序', v.length > 1 && h.sorted(v, 1), v)
-  t = await sortTasks('进度 / 大小', -1, 'file_size')
-  v = t.items.map((x) => x.file_size)
-  h.check('任务大小降序', v.length > 1 && h.sorted(v, -1), v)
+  t = await sortTasks('目标', 1, 'target')
+  v = t.items.map((x) => x.target)
+  h.check('任务目标升序', v.length > 1 && h.sorted(v, 1), v)
   t = await sortTasks('状态', 1, 'status')
   v = t.items.map((x) => x.status)
   h.check('任务状态升序', h.sorted(v, 1), v)

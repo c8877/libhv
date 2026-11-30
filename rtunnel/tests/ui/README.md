@@ -53,7 +53,7 @@ UI_SUITE_TIMEOUT=60 rtunnel/tests/ui/run-ui.sh      # 单个用例硬超时（�
 采样配置通过管理台 API 写进 relay 的库。**relay 的库是采样配置的准**，agent 配置文件
 只是首次/离线默认值；测试里要改默认指标就改 `run-ui.sh` 里那段 PUT。
 
-脚本还往 `distribution_tasks` 插入 5 行，供任务列表和 OTA 页排序断言使用。
+脚本还往 `tasks` 插入 5 行（kind=file/ota，其余字段放 payload），供任务列表和 OTA 页排序断言使用。
 
 测试通过 `lib/harness.js` 读取 `A`（管理台）、`L`（本地页）、`DEV` / `DEV2`、`T`、`UI_ARTIFACTS`。
 

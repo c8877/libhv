@@ -57,10 +57,19 @@ void handleTaskList(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (scoped) devids = myDevidsOf(d);
     int page = atoi(ctx->param("page").c_str());
     int per_page = atoi(ctx->param("per_page").c_str());
+    TaskQuery tq;
+    tq.kinds = kinds;
+    tq.status = ctx->param("status");
+    tq.q = ctx->param("q");
+    tq.batch = ctx->param("batch");
+    tq.sort = ctx->param("sort");
+    // 与旧的 /distributions 一致：dir=1 升序，其余降序
+    tq.dir = ctx->param("dir") == "1" ? 1 : -1;
+    tq.devids = devids;
+    tq.dev_scoped = scoped;
     std::string out;
     int total = 0;
-    if (!d.db->taskList(kinds, ctx->param("status"), ctx->param("q"), ctx->param("batch"), devids,
-                        scoped, page, per_page, out, total)) {
+    if (!d.db->taskList(tq, page, per_page, out, total)) {
         ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
         ctx->send("{\"error\":\"db error\"}");
         return;

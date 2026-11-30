@@ -23,9 +23,9 @@
       </el-tab-pane>
     </el-tabs>
 
-    <el-table :data="items" v-loading="loading">
-      <el-table-column v-if="!isPhone" prop="id" label="ID" width="60" />
-      <el-table-column label="内容" min-width="150">
+    <el-table :data="items" v-loading="loading" @sort-change="onSort">
+      <el-table-column v-if="!isPhone" prop="id" label="ID" width="70" sortable="custom" />
+      <el-table-column prop="file_name" label="内容" min-width="150" sortable="custom">
         <template #default="{ row }">
           {{ taskContent(row) }}
           <div v-if="row.kind === 'ota'" class="muted">目标版本 {{ (row.payload || {}).version || '—' }}</div>
@@ -37,11 +37,11 @@
           <el-tag :type="taskKindType(row.kind)" size="small">{{ taskKindText(row.kind) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column v-if="!isPhone" prop="target" label="目标" min-width="110" />
+      <el-table-column v-if="!isPhone" prop="target" label="目标" min-width="110" sortable="custom" />
       <el-table-column v-if="!isPhone" label="目录 / 状态" min-width="150">
         <template #default="{ row }">{{ progressText(row) }}</template>
       </el-table-column>
-      <el-table-column prop="status" label="状态" :min-width="isPhone ? 100 : 110">
+      <el-table-column prop="status" label="状态" :min-width="isPhone ? 100 : 110" sortable="custom">
         <template #default="{ row }">
           <el-tag :type="statusType(row.status)" size="small" :title="row.error || ''">
             {{ statusText(row.status) }}
@@ -52,7 +52,7 @@
       <el-table-column v-if="!isPhone" label="重试" width="70">
         <template #default="{ row }">{{ row.attempt }} / {{ row.max_attempts }}</template>
       </el-table-column>
-      <el-table-column v-if="!isPhone" label="截止" min-width="140">
+      <el-table-column v-if="!isPhone" prop="deadline_ms" label="截止" min-width="150" sortable="custom">
         <template #default="{ row }">{{ time(row.deadline_ms) }}</template>
       </el-table-column>
       <el-table-column :min-width="isPhone ? 92 : 210" label="操作">
@@ -112,6 +112,9 @@ const q = ref('')
 const page = ref(1)
 const per = 20
 const batch = ref(String(route.query.batch || ''))
+// 排序与旧的分发页一致：snake_case 列名，交给服务端排序（只对当前页排序是错的）
+const sort = ref('')
+const dir = ref(-1)
 const items = ref([])
 const total = ref(0)
 const loading = ref(false)
@@ -160,6 +163,7 @@ function query() {
   if (tab.value !== 'all') url += '&status=' + tab.value
   if (q.value.trim()) url += '&q=' + encodeURIComponent(q.value.trim())
   if (batch.value) url += '&batch=' + encodeURIComponent(batch.value)
+  if (sort.value) url += '&sort=' + encodeURIComponent(sort.value) + '&dir=' + dir.value
   return url
 }
 
@@ -189,6 +193,18 @@ async function load(silent) {
 function onKind() {
   page.value = 1
   tab.value = 'all'
+  load()
+}
+
+function onSort({ prop, order }) {
+  if (!order || !prop) {
+    sort.value = ''
+    dir.value = -1
+  } else {
+    sort.value = prop
+    dir.value = order === 'ascending' ? 1 : -1
+  }
+  page.value = 1
   load()
 }
 

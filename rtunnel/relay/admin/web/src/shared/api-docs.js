@@ -643,8 +643,11 @@ export const DOCS = [
       { name: 'status', in: 'query', desc: 'active / done / failed_group / 具体状态' },
       { name: 'page', in: 'query', desc: '页码，默认 1' },
       { name: 'per_page', in: 'query', desc: '每页条数，默认 20' },
+      { name: 'batch', in: 'query', desc: '只看某个批次的任务' },
+      { name: 'sort', in: 'query', desc: 'id / target / status / file_name / file_size / created_ms / finished_ms / deadline_ms，其他值回默认' },
+      { name: 'dir', in: 'query', desc: '1 升序，其余降序（默认按 id 降序）' },
     ],
-    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/tasks?status=active"`,
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/tasks?status=active&sort=created_ms&dir=-1"`,
   },
   {
     group: 'task', method: 'GET', path: '/api/v1/tasks/summary', minRole: 'viewer',

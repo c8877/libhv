@@ -47,10 +47,14 @@ json taskRow(sqlite3_stmt* st) {
     j["created_ms"] = (long long)sqlite3_column_int64(st, 11);
     j["started_ms"] = (long long)sqlite3_column_int64(st, 12);
     j["finished_ms"] = (long long)sqlite3_column_int64(st, 13);
-    j["payload"] = json::parse(dbColText(st, 14), nullptr, false);
-    if (j["payload"].is_discarded()) j["payload"] = json::object();
+    json payload = json::parse(dbColText(st, 14), nullptr, false);
+    if (payload.is_discarded() || !payload.is_object()) payload = json::object();
+    j["payload"] = payload;
     j["progress"] = json::parse(dbColText(st, 15), nullptr, false);
     if (j["progress"].is_discarded()) j["progress"] = json::object();
+    // 常用字段摊平：老的表格/脚本按 file_name/file_size 读，不必自己解 payload
+    j["file_name"] = payload.value("file", std::string());
+    j["file_size"] = (long long)payload.value("size", (long long)0);
     return j;
 }
 
@@ -101,10 +105,8 @@ void buildTaskFilter(std::string& where, std::vector<std::string>& args,
 
 }  // namespace
 
-bool AdminDb::taskList(const std::vector<std::string>& kinds, const std::string& status,
-                       const std::string& q, const std::string& batch,
-                       const std::vector<std::string>& devids, bool dev_scoped, int page, int per_page,
-                       std::string& json_out, int& total) {
+bool AdminDb::taskList(const TaskQuery& q, int page, int per_page, std::string& json_out,
+                       int& total) {
     if (page < 1) page = 1;
     if (per_page < 1) per_page = 20;
     if (per_page > 200) per_page = 200;
@@ -112,10 +114,19 @@ bool AdminDb::taskList(const std::vector<std::string>& kinds, const std::string&
 
     std::string where = " WHERE 1=1";
     std::vector<std::string> args;
-    buildTaskFilter(where, args, kinds, status, q, devids, dev_scoped);
-    if (!batch.empty()) {
+    buildTaskFilter(where, args, q.kinds, q.status, q.q, q.devids, q.dev_scoped);
+    if (!q.batch.empty()) {
         where += " AND batch_id=?";
-        args.push_back(batch);
+        args.push_back(q.batch);
+    }
+
+    // 排序键白名单：只接受下面这几个列名常量，其他一律回默认（id 倒序），不拼用户输入
+    std::string order = "id DESC";
+    if (q.sort == "id" || q.sort == "target" || q.sort == "status" || q.sort == "file_name" ||
+        q.sort == "file_size" || q.sort == "created_ms" || q.sort == "finished_ms" ||
+        q.sort == "deadline_ms") {
+        order = q.sort + (q.dir >= 0 ? " ASC" : " DESC");
+        if (q.sort != "id") order += ", id DESC";
     }
 
     sqlite3_stmt* st = nullptr;
@@ -127,7 +138,8 @@ bool AdminDb::taskList(const std::vector<std::string>& kinds, const std::string&
     if (sqlite3_step(st) == SQLITE_ROW) total = sqlite3_column_int(st, 0);
     sqlite3_finalize(st);
 
-    std::string sql = std::string("SELECT ") + kTaskCols + " FROM tasks" + where + " ORDER BY id DESC LIMIT ? OFFSET ?";
+    std::string sql = std::string("SELECT ") + kTaskCols + " FROM tasks" + where +
+                      " ORDER BY " + order + " LIMIT ? OFFSET ?";
     if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
     int idx = 1;
     for (size_t i = 0; i < args.size(); ++i)

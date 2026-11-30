@@ -281,24 +281,26 @@ curl -fsS -b "$T/cookie" -X PUT -H 'Content-Type: application/json' \
   "http://127.0.0.1:$AP/api/v1/agents/uitest2/metrics/series/config" >/dev/null
 sleep 0.5
 
-# 分发任务样本：任务列表和 OTA 页需要多行才能验证排序
+# 任务样本：任务列表和 OTA 页需要多行才能验证排序。
+# 统一任务表里逐 kind 的差异都在 payload/progress，devid/file_name 是生成列。
 python3 - "$T/a.db" <<'PY'
-import sqlite3, sys, time
+import json, sqlite3, sys, time
 db = sqlite3.connect(sys.argv[1])
 now = int(time.time() * 1000)
 rows = [
-    ('ui-1', 'uitest', 'file', '', 'charlie.bin', 3000, '/tmp/charlie.bin', 'success', 30, now - 30000, now - 20000),
-    ('ui-2', 'uitest', 'file', '', 'alpha.bin', 1000, '/tmp/alpha.bin', 'failed', 10, now - 20000, now - 10000),
-    ('ui-3', 'uitest2', 'file', '', 'bravo.bin', 2000, '/tmp/bravo.bin', 'running', 20, now - 10000, 0),
+    ('ui-1', 'uitest', 'file', '', 'charlie.bin', 3000, '/tmp/charlie.bin', 'success', 0, now - 30000, now - 20000),
+    ('ui-2', 'uitest', 'file', '', 'alpha.bin', 1000, '/tmp/alpha.bin', 'failed', 1, now - 20000, now - 10000),
+    ('ui-3', 'uitest2', 'file', '', 'bravo.bin', 2000, '/tmp/bravo.bin', 'running', 0, now - 10000, 0),
     ('ui-4', 'uitest', 'ota', '1.0.0', 'fw-a.tar.gz', 400, '/tmp/fw-a.tar.gz', 'success', 0, now - 9000, now - 8000),
-    ('ui-5', 'uitest2', 'ota', '1.1.0', 'fw-b.tar.gz', 500, '/tmp/fw-b.tar.gz', 'failed', 0, now - 8000, now - 7000),
+    ('ui-5', 'uitest2', 'ota', '1.1.0', 'fw-b.tar.gz', 500, '/tmp/fw-b.tar.gz', 'failed', 1, now - 8000, now - 7000),
 ]
-for batch, devid, kind, ver, name, size, path, status, retry, created, finished in rows:
+for batch, devid, kind, ver, name, size, path, status, attempt, created, finished in rows:
+    payload = json.dumps({'file': name, 'size': size, 'dir': path, 'version': ver})
+    progress = json.dumps({'sent': size})
     db.execute(
-        'INSERT INTO distribution_tasks(batch_id,devid,kind,target_version,file_name,file_size,'
-        'target_path,status,retry_count,sent,created_ms,finished_ms) '
-        'VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-        (batch, devid, kind, ver, name, size, path, status, retry, size, created, finished))
+        'INSERT INTO tasks(kind,batch_id,target,payload,progress,status,attempt,created_ms,finished_ms) '
+        'VALUES(?,?,?,?,?,?,?,?,?)',
+        (kind, batch, devid, payload, progress, status, attempt, created, finished))
 db.commit()
 db.close()
 PY

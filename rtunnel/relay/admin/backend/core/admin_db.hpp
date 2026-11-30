@@ -80,6 +80,18 @@ struct DbStats {
     unsigned long long slow_queries = 0;   // >= 100ms
 };
 
+// 任务列表的查询条件。条件项已经不少，收成结构体，避免十几个位置参数。
+struct TaskQuery {
+    std::vector<std::string> kinds;   // 可读 kind；空 = 一个都不可读（返回空）
+    std::string status;               // 具体状态，或分组 active / done / failed_group
+    std::string q;                    // 目标 / 文件名 / 组件
+    std::string batch;                // 批次过滤
+    std::string sort;                 // id / target / status / file_name / file_size / created_ms / finished_ms / deadline_ms
+    int         dir = -1;             // 1 升序，-1 降序
+    std::vector<std::string> devids;  // 受限账号可见的设备
+    bool        dev_scoped = false;   // 是否套设备范围（部署作业不受限）
+};
+
 class AdminDb {
 public:
     ~AdminDb();
@@ -140,9 +152,7 @@ public:
     // 逐 kind 的读写仍走各自的适配函数，这里只做「一张表里怎么读」。
     // kinds 为空表示「没有任何可读的 kind」；dev_scoped 时只对设备类任务套设备范围，
     // 部署作业是主机维度，不参与设备过滤（见 docs/design/tasks.md §7）。
-    bool taskList(const std::vector<std::string>& kinds, const std::string& status, const std::string& q,
-                  const std::string& batch, const std::vector<std::string>& devids, bool dev_scoped,
-                  int page, int per_page, std::string& json_out, int& total);
+    bool taskList(const TaskQuery& q, int page, int per_page, std::string& json_out, int& total);
     bool taskSummary(const std::vector<std::string>& kinds, const std::vector<std::string>& devids,
                      bool dev_scoped, std::string& json_out);
     bool taskGet(long long id, std::string& json_out);
