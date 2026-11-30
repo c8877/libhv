@@ -33,7 +33,9 @@ find_package(OpenSSL REQUIRED)
 add_subdirectory(3rd/libssh2 EXCLUDE_FROM_ALL)
 
 set(RTUNNEL_RELAY_SOURCES
-               relay/main.cpp relay/relay_server.cpp relay/relay_device_ops.cpp relay/relay_list.cpp relay/relay_acl.cpp relay/relay_ota.cpp relay/relay_options.cpp
+               relay/main.cpp relay/relay_server.cpp relay/relay_token.cpp
+                           relay/relay_registry.cpp relay/relay_file_push.cpp
+                           relay/relay_frames.cpp relay/relay_device_ops.cpp relay/relay_list.cpp relay/relay_acl.cpp relay/relay_ota.cpp relay/relay_options.cpp
                relay/audit_log.cpp relay/usage_meter.cpp
                relay/telemetry.cpp common/endpoint.cpp
                common/sha256.cpp common/token_util.cpp
