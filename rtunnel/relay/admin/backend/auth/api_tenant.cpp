@@ -28,8 +28,8 @@ static void handleTenants(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 static void handleTenantCreate(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     if (tl_actor.is_client) { apiError(ctx, HTTP_STATUS_FORBIDDEN, "接入令牌不能管理租户"); return; }
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     long long id = 0;
     std::string err;
     if (!d.db->tenantCreate(req.value("name", ""), req.value("note", ""), currentActorLabel(), id, err)) {
@@ -48,8 +48,8 @@ static void handleTenantUpdate(const AdminDeps& d, const HttpContextPtr& ctx, co
     if (tl_actor.is_client) { apiError(ctx, HTTP_STATUS_FORBIDDEN, "接入令牌不能管理租户"); return; }
     long long id = atoll(ctx->param("id").c_str());
     if (id <= 0) { apiBad(ctx, "bad id"); return; }
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     // 缺省字段表示保持原值（-1），避免只改名称/状态时把套餐清空
     int max_devices = -1;
     int max_sessions = -1;

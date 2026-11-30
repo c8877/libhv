@@ -3,6 +3,7 @@
 // 执行部分是整个部署里最长的一段：准备环境、传包、跑安装、健康检查、清理，
 // 因此在 jobs 这边集中，hosts 侧只做登记与探测。
 #include "core/admin_server.hpp"
+#include "core/api_reply.hpp"
 #include "core/hash_util.hpp"
 #include "deploy/deploy_internal.hpp"
 #include "device/proxy_util.hpp"
@@ -20,12 +21,8 @@
 using nlohmann::json;
 
 void handleDeployJobCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
-    auto req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad json\"}");
-        return;
-    }
+    json req;
+    if (!reqObj(ctx, req)) return;
     long long host_id = req.value("host_id", (long long)0);
     std::string cur;
     if (host_id <= 0 || !d.db->deployHostGet(host_id, cur)) {

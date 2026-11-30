@@ -377,11 +377,8 @@ static void handlePlaybookFires(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 static void handlePlaybookSave(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     (void)role;
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) {
-        apiBad(ctx, "bad json");
-        return;
-    }
+    json req;
+    if (!reqObj(ctx, req)) return;
     long long id = req.value("id", (long long)0);
     if (id <= 0) id = atoll(ctx->param("id").c_str());
 

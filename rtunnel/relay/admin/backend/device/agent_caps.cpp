@@ -28,12 +28,8 @@ void handleAgentCaps(const AdminDeps& d, const HttpContextPtr& ctx, const AdminA
         ctx->send("{\"error\":\"forbidden\"}");
         return;
     }
-    auto req = nlohmann::json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad json\"}");
-        return;
-    }
+    json req;
+    if (!reqObj(ctx, req)) return;
     nlohmann::json out = nlohmann::json::object();
     bool has_ports = req.contains("ports");
     bool has_shell = req.contains("shell");

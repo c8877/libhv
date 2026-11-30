@@ -1,5 +1,6 @@
 // 运维 → 部署：主机列表/增删改、连通性探测、网段扫描、安装包列表与上传。
 #include "core/admin_server.hpp"
+#include "core/api_reply.hpp"
 #include "core/hash_util.hpp"
 #include "deploy/deploy_internal.hpp"
 #include "device/proxy_util.hpp"
@@ -27,12 +28,8 @@ void handleDeployHosts(const AdminDeps& d, const HttpContextPtr& ctx) {
 }
 
 void handleDeployHostCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
-    auto req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad json\"}");
-        return;
-    }
+    json req;
+    if (!reqObj(ctx, req)) return;
     std::string name = hv::trim(req.value("name", std::string()));
     std::string host = hv::trim(req.value("host", std::string()));
     std::string user = hv::trim(req.value("username", std::string()));
@@ -239,12 +236,8 @@ void handleDeployProbe(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 // 扫描网段里开着 SSH 的主机：nmap 优先，没有 nmap 的镜像退回内置 TCP 扫描
 void handleDeployScan(const AdminDeps& d, const HttpContextPtr& ctx) {
-    auto req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad json\"}");
-        return;
-    }
+    json req;
+    if (!reqObj(ctx, req)) return;
     std::string cidr = hv::trim(req.value("cidr", std::string()));
     int port = req.value("port", 22);
     int timeout_ms = req.value("timeout_ms", 800);

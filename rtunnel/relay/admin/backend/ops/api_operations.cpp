@@ -150,11 +150,8 @@ bool opsCreateExecPlanIn(const AdminDeps& d, const std::string& actor,
 
 static void handleOpsPlan(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     (void)role;
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) {
-        apiBad(ctx, "bad json");
-        return;
-    }
+    json req;
+    if (!reqObj(ctx, req)) return;
     std::string kind = req.value("kind", std::string("exec"));
     if (kind != "exec") {
         apiBad(ctx, "目前只支持 kind=exec");

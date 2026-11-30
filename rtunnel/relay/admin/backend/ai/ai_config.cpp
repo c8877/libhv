@@ -39,11 +39,8 @@ void handleAiConfigSet(const AdminDeps& d, const HttpContextPtr& ctx, const std:
         apiError(ctx, HTTP_STATUS_UNAUTHORIZED, "请先登录管理台再配置模型");
         return;
     }
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) {
-        apiBad(ctx, "bad json");
-        return;
-    }
+    json req;
+    if (!reqObj(ctx, req)) return;
     AiProfile cur = loadAiProfile(*d.db, d.cfg->db_path, subject);
     std::string provider = hv::trim(req.value("provider", cur.provider));
     if (provider.empty()) provider = "deepseek";
@@ -107,11 +104,8 @@ void handleAiKeySet(const AdminDeps& d, const HttpContextPtr& ctx, const std::st
         apiError(ctx, HTTP_STATUS_UNAUTHORIZED, "请先登录管理台再配置模型");
         return;
     }
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) {
-        apiBad(ctx, "bad json");
-        return;
-    }
+    json req;
+    if (!reqObj(ctx, req)) return;
     std::string key = hv::trim(req.value("key", std::string()));
     if (key.empty()) {
         apiBad(ctx, "API Key 不能为空");

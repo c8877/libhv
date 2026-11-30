@@ -1,5 +1,6 @@
 // 分发任务：创建、查询、重试、取消、延长 + 后台调度
 #include "core/admin_server.hpp"
+#include "core/api_reply.hpp"
 #include "core/hash_util.hpp"
 #include "common/logging.hpp"
 #include "cpputil/json.hpp"
@@ -23,12 +24,8 @@ static bool otaVersionValid(const std::string& v) {
 }
 
 static void handleDistCreate(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor) {
-    auto req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad json\"}");
-        return;
-    }
+    json req;
+    if (!reqObj(ctx, req)) return;
     std::string file = req.value("file", "");
     std::string sub = req.value("dir", "");
     std::string kind = req.value("kind", "file");

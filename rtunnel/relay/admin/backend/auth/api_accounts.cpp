@@ -76,8 +76,8 @@ static void handleClientAccountGet(const AdminDeps& d, const HttpContextPtr& ctx
 
 
 static void handleClientAccountCreate(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     std::string username = req.value("username", "");
     long long tenant_id = req.value("tenant_id", (long long)1);
     // 接入令牌只能在自租户内建账号，不能通过 tenant_id 跳到别的租户
@@ -100,8 +100,8 @@ static void handleClientAccountCreate(const AdminDeps& d, const HttpContextPtr& 
 
 static void handleClientAccountUpdate(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     long long id = atoll(ctx->param("id").c_str());
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     std::string denied = accountTenantDeniedIn(d, id);
     if (denied.empty()) denied = currentActorSnapshot().super ? std::string() : accountDeniedIn(d, id);
     if (!denied.empty()) { apiError(ctx, HTTP_STATUS_FORBIDDEN, denied); return; }
@@ -193,8 +193,8 @@ static void handleClientTokens(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 static void handleClientTokenCreate(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     long long account_id = atoll(ctx->param("id").c_str());
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     // 令牌继承归属账号的权限：账号超出自己范围就不能给它签令牌
     std::string denied = accountTenantDeniedIn(d, account_id);
     if (denied.empty()) denied = currentActorSnapshot().super ? std::string() : accountDeniedIn(d, account_id);
@@ -219,8 +219,8 @@ static void handleClientTokenCreate(const AdminDeps& d, const HttpContextPtr& ct
 
 static void handleClientTokenUpdate(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     long long id = atoll(ctx->param("id").c_str());
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     // 更新时未提供的字段保持原值：先读当前值
     DbTokenSpec spec;
     long long account_id = 0;

@@ -4,6 +4,7 @@
 // 保存只更新期望状态，主动下发走同步任务（task_batches + tasks，kind='relay'），
 // 设备上线时由 AUTH_OK 自动对齐当前列表。
 #include "core/admin_server.hpp"
+#include "core/api_reply.hpp"
 #include "common/endpoint.hpp"
 #include "common/logging.hpp"
 #include "cpputil/json.hpp"
@@ -68,12 +69,8 @@ static void handleRelayDictList(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 
 static void handleRelayDictAdd(const AdminDeps& d, const HttpContextPtr& ctx) {
-    auto req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad json\"}");
-        return;
-    }
+    json req;
+    if (!reqObj(ctx, req)) return;
     std::string host = req.value("host", std::string());
     int port = req.value("port", 18443);
     std::string name = req.value("name", std::string());
@@ -98,12 +95,8 @@ static void handleRelayDictAdd(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 
 static void handleRelayDictBatchAdd(const AdminDeps& d, const HttpContextPtr& ctx) {
-    auto req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad json\"}");
-        return;
-    }
+    json req;
+    if (!reqObj(ctx, req)) return;
     struct Item { std::string host, name, desc; int port = 18443; };
     std::vector<Item> items;
     if (req.contains("text") && req["text"].is_string()) {
@@ -497,12 +490,8 @@ void AdminServer::createRelaySyncTask(const HttpContextPtr& ctx, const json& req
 }
 
 static void handleRelaySyncCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
-    auto req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) {
-        ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send("{\"error\":\"bad json\"}");
-        return;
-    }
+    json req;
+    if (!reqObj(ctx, req)) return;
     createRelaySyncTaskIn(d, ctx, req);
 }
 

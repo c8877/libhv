@@ -17,8 +17,8 @@ static void handleDictPorts(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 
 static void handleDictPortAdd(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     long long id = 0; std::string err;
     if (!d.db->dictPortAdd(req.value("value", ""), req.value("name", ""), req.value("description", ""), id, err)) {
         apiBad(ctx, err); return;
@@ -36,8 +36,8 @@ static void handleDictTtys(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 
 static void handleDictTtyAdd(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     long long id = 0; std::string err;
     if (!d.db->dictTtyAdd(req.value("value", ""), req.value("name", ""), req.value("description", ""), id, err)) {
         apiBad(ctx, err); return;
@@ -48,8 +48,8 @@ static void handleDictTtyAdd(const AdminDeps& d, const HttpContextPtr& ctx, cons
 
 
 static void handleDictBatchAdd(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role, const std::string& kind) {
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     std::vector<std::string> values;
     if (req.contains("values")) for (auto& v : req["values"]) if (v.is_string()) values.push_back(v.get<std::string>());
     std::string out, err;
@@ -65,8 +65,8 @@ static void handleDictBatchAdd(const AdminDeps& d, const HttpContextPtr& ctx, co
 
 static void handleDictUpdate(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role, const std::string& kind) {
     long long id = atoll(ctx->param("id").c_str());
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     std::string err;
     if (!d.db->dictUpdate(kind, id, req.value("name", ""), req.value("description", ""),
                         req.value("enabled", true) ? 1 : 0, err)) { apiBad(ctx, err); return; }
@@ -90,8 +90,8 @@ static void handleDictDelete(const AdminDeps& d, const HttpContextPtr& ctx, cons
 
 
 static void handleDictBatchDelete(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role, const std::string& kind) {
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     std::vector<long long> ids;
     if (req.contains("ids")) for (auto& v : req["ids"]) if (v.is_number_integer()) ids.push_back(v.get<long long>());
     std::string out;
@@ -130,8 +130,8 @@ static void handlePermResources(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 static void handlePermResourceUpdate(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     std::string key = ctx->param("key");
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     std::string name = req.value("name", "");
     std::string desc = req.value("description", "");
     int enabled = req.contains("enabled") ? (req.value("enabled", true) ? 1 : 0) : 1;
@@ -152,8 +152,8 @@ static void handlePermGroups(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 static void handlePermGroupSave(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     long long id = atoll(ctx->param("id").c_str());
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     // 变更前的管理账号有效范围：保存后只断开权限变小的账号
     auto scope_before = snapshotUserScopesIn(d);
     std::vector<std::string> resources, devices;
@@ -333,8 +333,8 @@ static void handlePermGroupMembers(const AdminDeps& d, const HttpContextPtr& ctx
 
 static void handlePermGroupMembersSave(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     long long id = atoll(ctx->param("id").c_str());
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     std::vector<std::pair<std::string, std::string>> members;
     if (req.contains("members") && req["members"].is_array()) {
         for (auto& v : req["members"]) {
@@ -491,8 +491,8 @@ static void handlePermSubjects(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 static void handleResDeviceUpdate(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     std::string devid = ctx->param("devid");
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     // 停用设备资源会把它从所有非 super 组的授权面里去掉，必须限定在自己范围内
     if (!ownsDevidIn(d, devid)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");

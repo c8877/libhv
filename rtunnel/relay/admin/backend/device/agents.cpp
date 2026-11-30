@@ -141,11 +141,8 @@ void handleAgentRename(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
         return;
     }
-    auto req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) {
-        apiBad(ctx, "bad json");
-        return;
-    }
+    json req;
+    if (!reqObj(ctx, req)) return;
     // 去掉首尾空白；中间控制字符会让列表与日志都难看
     std::string name = hv::trim(req.value("name", std::string()));
     for (unsigned char c : name) {

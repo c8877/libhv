@@ -45,8 +45,8 @@ static void handleAdminTokens(const AdminDeps& d, const HttpContextPtr& ctx, con
 
 static void handleAdminTokenCreate(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor) {
     if (viaToken(actor)) { apiError(ctx, HTTP_STATUS_FORBIDDEN, "API Token 不能创建 Token"); return; }
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
 
     long long target = req.value("user_id", 0LL);
     if (target <= 0) target = actor.id;
@@ -90,8 +90,8 @@ static void handleAdminTokenUpdate(const AdminDeps& d, const HttpContextPtr& ctx
     if (!canTouch(actor, owner)) { apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权管理该 Token"); return; }
     if (status == "revoked") { apiBad(ctx, "Token 已吊销，只能轮换或删除"); return; }
 
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     if (req.contains("name") && req["name"].is_string()) spec.name = req["name"].get<std::string>();
     spec.expires_at_ms = expiresFrom(req, spec.expires_at_ms);
     if (req.contains("status") && req["status"].is_string()) {

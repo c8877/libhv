@@ -424,8 +424,8 @@ void handleInstallRegister(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "安装令牌无效或已过期");
         return;
     }
-    auto req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
 
     std::string devid = req.value("devid", std::string());
     std::string arch = req.value("arch", std::string());
@@ -522,8 +522,8 @@ void handleInstallPkg(const AdminDeps& d, const HttpContextPtr& ctx) {
 void handleDeployInstallToken(const AdminDeps& d, const HttpContextPtr& ctx) {
     AdminActor actor = currentActorSnapshot();
     if (actor.token_id > 0) { apiError(ctx, HTTP_STATUS_FORBIDDEN, "API Token 不能签发安装令牌"); return; }
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
 
     std::string variant = req.value("variant", std::string("web"));
     if (variant != "lite" && variant != "web") { apiBad(ctx, "variant 只能是 lite/web"); return; }

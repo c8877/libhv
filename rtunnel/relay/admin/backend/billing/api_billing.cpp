@@ -18,8 +18,8 @@ static void handleBillingPrices(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 static void handleBillingPriceSet(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     std::string metric = ctx->param("metric");
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     long long unit_size = req.value("unit_size", (long long)1);
     long long price_micro = req.value("price_micro", (long long)0);
     // 也接受“元”为单位的浮点，避免前端自己乘 1e6 丢精度
@@ -64,8 +64,8 @@ static void handleBillingSummary(const AdminDeps& d, const HttpContextPtr& ctx) 
 // ---- 结算单 ----
 
 static void handleBillingStatementGenerate(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     std::string period = req.value("period", std::string());
     long long tenant_id = req.value("tenant_id", (long long)0);
     std::string out, err;
@@ -122,8 +122,8 @@ static void handleBillingStatementGet(const AdminDeps& d, const HttpContextPtr& 
 
 static void handleBillingStatementStatus(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     long long id = atoll(ctx->param("id").c_str());
-    json req = json::parse(ctx->body(), nullptr, false);
-    if (req.is_discarded() || !req.is_object()) { apiBad(ctx, "bad json"); return; }
+    json req;
+    if (!reqObj(ctx, req)) return;
     std::string status = req.value("status", std::string());
     bool set_note = req.contains("note") && req["note"].is_string();
     std::string out, err;
