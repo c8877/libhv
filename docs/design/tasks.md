@@ -349,7 +349,10 @@ rtunnel/tests/ui/run-ui.sh admin/tasks admin/deploy admin/relay-list local/page
 1. 全仓库只有一处任务 tick（`TaskEngine::tick`），`distLoop`/`relaySyncLoop` 删除；
 2. 只有一处退避计算（`taskRetryDelayMs`），`dist_scheduler`/`relay_sync` 里的 `30/60/120`、
    `5/15/30` 变成命名策略常量；
-3. 只有一处取消实现（`TaskCancelSet` + `cancel_requested`），不再有内存 set 与状态标记两套；
+3. 取消的判定只有一处：单行取消统一走 `AdminDb::taskSetCanceled()`（写 `status=canceled`，
+   库是真相，重启后仍是取消态；中继批次取消走 `relayTaskCancelPending`，粒度是整批），
+   部署作业写内存 `TaskCancelSet`（worker 正阻塞在 SSH 读循环里，需要一个立即能被看到的信号）；
+   除这三处入口外，调用方不得自己拼取消状态；
 4. 只有一处终态判断（`taskStatusIsTerminal`），`canceled` 拼写统一；
 5. `file/ota/relay/deploy` 四个 kind 都有 e2e：`dist_scope_e2e.sh`、`ota_e2e.sh`、
    `deploy_e2e.py`、`relay_sync_e2e.py`（once/波次、暂停继续取消、统一视图）；

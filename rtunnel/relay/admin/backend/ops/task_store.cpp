@@ -219,6 +219,15 @@ bool AdminDb::taskEvents(long long id, int limit, std::string& json_out) {
     return true;
 }
 
+bool AdminDb::taskSetCanceled(long long id, const std::string& error) {
+    std::lock_guard<std::mutex> lk(mu_);
+    DbStmt q(db_, "UPDATE tasks SET status='canceled', error=?, finished_ms=?"
+                  " WHERE id=? AND status IN ('scheduled','queued','running','waiting','pending')");
+    if (!q.ok()) return false;
+    q.b(error).b(nowMs()).b(id);
+    return q.done();
+}
+
 bool AdminDb::taskEventAdd(long long id, const std::string& level, const std::string& step,
                            const std::string& message) {
     std::lock_guard<std::mutex> lk(mu_);

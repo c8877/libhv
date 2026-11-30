@@ -302,8 +302,7 @@ static void handleDistCancel(const AdminDeps& d, const HttpContextPtr& ctx, cons
     if (st == "running" && tid) {
         callRelayVia(d, [d, tid]() { return d.relay->cancelFilePush(tid) ? "1" : "0"; });
     }
-    d.db->distUpdate(id, "canceled", "canceled", j.value("sent", 0LL), 0, AdminDb::nowMs(), 0,
-                   j.value("retry_count", 0));
+    d.db->taskSetCanceled(id, "canceled");
     writeAudit(d, actor.username, "distribution.cancel", std::to_string(id));
     ctx->send("{\"ok\":true}");
 }

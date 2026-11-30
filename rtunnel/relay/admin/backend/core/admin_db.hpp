@@ -160,6 +160,9 @@ public:
     bool taskEventAdd(long long id, const std::string& level, const std::string& step,
                       const std::string& message);
 
+    // 单行取消的唯一入口：分发/OTA/中继行的取消都走这里，保留 progress 里的进度。
+    bool taskSetCanceled(long long id, const std::string& error);
+
     // ---- 资源权限：资源字典 + 权限组 ----
     bool permSeed();                        // 幂等：补资源、预置权限组
     // 数据面规则：账号规则 + 令牌级收窄规则
