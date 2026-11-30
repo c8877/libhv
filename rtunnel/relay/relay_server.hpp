@@ -277,6 +277,14 @@ public:
     std::string takeEvents();
     // 指标采样：{"ts","devid","cpu","mem","mem_total","load1","rx","tx"}
     std::string takeMetricSamples();
+    // 指标订阅：只有「有人正在看图表」的设备才按 60s 主动拉 sysinfo。
+    // 没人订阅就不采样，10 万台在线时也不会每 30s 扫全表发帧。
+    // ttl_ms 由管理面按 metrics.subscribe_min 传入；重复订阅是续期。
+    void subscribeMetrics(const char* devid, long long ttl_ms);
+    // 兼容旧行为：true 时回到「所有在线设备都采」。管理面按 metrics.sample_all 推送。
+    void setMetricsSampleAll(bool on);
+    // 采样间隔（默认 60s）。设备多时可以调大，测试时可以调小。
+    void setMetricsSampleIntervalMs(long long ms);
 
     // 更新下发给 agent 的地址列表（relay 线程）。servers 为空表示停用下发。
     // 内容变化时更新 rev 并清空旧 ACK；只改期望状态，设备上线在 AUTH_OK 后自动对齐。
@@ -325,6 +333,11 @@ private:
     std::vector<std::string> event_pending;
     std::vector<std::string> metric_pending;
     std::unordered_map<std::string, uint64_t> metric_sampled_ms;
+    // 订阅到期时刻（relay 时钟毫秒）。过期条目在 metricsTick 里顺手清掉。
+    std::unordered_map<std::string, uint64_t> metric_subscribed_until;
+    bool     metric_sample_all = false;
+    long long metric_interval_ms = 60000;   // 一台设备多久采一个点（metrics.sample_interval_s）
+    uint64_t  metric_tick_ms = 0;           // 上次 metricsTick 的时刻（调度用）
     uint64_t event_dropped = 0;
     uint64_t metric_dropped = 0;
     std::string admin_proxy_secret;   // 进程内生成的随机密钥，仅供 AdminServer 代理连接 relay

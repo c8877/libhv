@@ -74,6 +74,7 @@ python3 rtunnel/tests/protocol_doc_test.py # 协议文档覆盖率（帧类型/�
 python3 rtunnel/tests/deploy_e2e.py        # 管理台部署：私有 sshd 上真实 SSH/SFTP/install.sh
 python3 rtunnel/tests/relay_sync_e2e.py    # 中继列表下发：once/波次、暂停继续取消、统一任务视图
 python3 rtunnel/tests/task_migrate_e2e.py   # 旧任务表迁移：三类行映射、旧表删除、二次启动幂等
+python3 rtunnel/tests/metrics_sample_e2e.py # 指标采样：订阅才采、未订阅不采、sample_all 兼容开关
 build/bin/rtunnel-endpoint-test            # --server 地址解析单测
 build/bin/rtunnel-ota-test                 # OTA 安装跟踪状态机（开始/重复/取消/掉线/坏 ACK）
 ```

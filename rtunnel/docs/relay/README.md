@@ -130,8 +130,12 @@ build/bin/rtunnel-client --server r1.example.com --server r2.example.com --port 
   另有每分钟/每设备配额与 `HH:MM-HH:MM` 执行窗口。
 - **事件流**：`GET /api/v1/events`（SSE）推上下线、会话、审计、告警、任务状态，带 `id`（seq）
   支持 `Last-Event-ID` 续传；受限账号只收自己设备的事件。
-- **分钟级指标**：每分钟给在线设备要一份增量 sysinfo，落 `metrics_minute`（cpu/内存/负载/网卡），
-  `GET /api/v1/agents/:devid/metrics/history?from=&to=&step=` 查趋势，默认留 7 天。
+- **分钟级指标**：设备上线时报一次并落一个点；之后**按订阅采集**——只有人打开设备详情/图表
+  （查 `/metrics/history`）或 AI 查历史时才续订，relay 按 `metrics.sample_interval_s`（默认 60s）
+  拉增量 sysinfo 落 `metrics_minute`（cpu/内存/负载/网卡）。订阅 `metrics.subscribe_min`
+  分钟没续就自动过期，关掉页面即停。需要「全部设备都采」时把 `metrics.sample_all` 打开
+  （10 万台不要开）。默认留 7 天（`metrics.retention_days`）。
+  `GET /api/v1/agents/:devid/metrics/history?from=&to=&step=` 查趋势。
 - **自身指标**：`GET /metrics` 输出 Prometheus 文本（在线设备/会话/流、连接与认证失败、
   收发包与字节、打开/失败/空闲回收的流、HTTP 派发耗时、SQLite 语句耗时与慢查询、告警队列、
   分发任务数）。需要 `device.view`，用 `atk-` Token 最方便：

@@ -257,9 +257,29 @@ int AdminServer::start(const AdminConfig& cfg) {
     spawnWorker([this]() {
         long long last_prune = 0;
         std::string metric_backlog;   // 写库失败时留着下一轮补写
+        int sample_all_pushed = -1;   // -1 = 还没同步给 relay
+        int interval_pushed = -1;
         while (!core_->stop.stopped()) {
             if (waitStop(500)) break;
             if (relay_ != nullptr) {
+                // 采样范围是 relay 的决定（它才知道谁在线），但开关在系统配置里：
+                // 变化时推一次，之后 relay 自己按订阅过滤。
+                int sample_all = settingInt("metrics.sample_all", 0) != 0 ? 1 : 0;
+                if (sample_all != sample_all_pushed) {
+                    sample_all_pushed = sample_all;
+                    callRelay([this, sample_all]() {
+                        relay_->setMetricsSampleAll(sample_all != 0);
+                        return std::string("1");
+                    });
+                }
+                int interval_s = settingInt("metrics.sample_interval_s", 60);
+                if (interval_s != interval_pushed) {
+                    interval_pushed = interval_s;
+                    callRelay([this, interval_s]() {
+                        relay_->setMetricsSampleIntervalMs((long long)interval_s * 1000);
+                        return std::string("1");
+                    });
+                }
                 std::string ev = callRelay([this]() { return relay_->takeEvents(); });
                 if (ev.size() > 2 && ev[0] == '[') {
                     nlohmann::json arr = nlohmann::json::parse(ev, nullptr, false);

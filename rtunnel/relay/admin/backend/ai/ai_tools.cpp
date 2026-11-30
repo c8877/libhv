@@ -232,6 +232,14 @@ bool aiRunToolIn(const AdminDeps& d, const AiActor& a, const std::string& name, 
             int hours = args.value("hours", 6);
             if (hours < 1) hours = 1;
             if (hours > 168) hours = 168;
+            // AI 查历史也算「有人在看」：续订采样，否则图表/回答里没有新点
+            if (d.relay) {
+                long long ttl = (long long)(d.settings ? d.settings->intOf("metrics.subscribe_min", 10) : 10) * 60000;
+                callRelayVia(d, [d, &devid, ttl]() {
+                    d.relay->subscribeMetrics(devid.c_str(), ttl);
+                    return std::string("1");
+                });
+            }
             long long to = AdminDb::nowMs();
             long long from = to - (long long)hours * 3600 * 1000;
             std::string js;

@@ -16,7 +16,6 @@ using nlohmann::json;
 namespace {
 const size_t kEventMax = 1000;    // 管理面长期不在时兜底，丢最旧
 const size_t kMetricMax = 2000;
-const long long kSampleIntervalMs = 60000;   // 一台设备一分钟一条
 }  // namespace
 
 void RelayServer::pushEvent(const char* type, const std::string& extra_json) {
@@ -76,7 +75,7 @@ void RelayServer::sampleMetrics(const char* devid) {
     // 只采集 CLI 白名单里登记过的设备？不：默认全采，靠 retention 控制体积。
     uint64_t now = hloop_now_ms(loop);
     auto sit = metric_sampled_ms.find(devid);
-    if (sit != metric_sampled_ms.end() && now - sit->second < (uint64_t)kSampleIntervalMs * 9 / 10) {
+    if (sit != metric_sampled_ms.end() && now - sit->second < (uint64_t)metric_interval_ms * 9 / 10) {
         return;   // 60s 内已经采过（留 10% 余量给 timer 抖动）
     }
     auto it = sysinfo_cache.find(devid);
@@ -125,18 +124,56 @@ void RelayServer::sampleMetrics(const char* devid) {
     metric_sampled_ms[devid] = now;
 }
 
-// 30s 一次：给「距上次采样已满 60s」的在线设备要一份增量 sysinfo。
+void RelayServer::subscribeMetrics(const char* devid, long long ttl_ms) {
+    if (devid == NULL || devid[0] == 0) return;
+    if (strncmp(devid, "a:", 2) == 0) return;
+    if (ttl_ms <= 0) ttl_ms = 600000;
+    // 管理面每打开一次图表就会调一次，重复订阅是续期
+    metric_subscribed_until[devid] = hloop_now_ms(loop) + (uint64_t)ttl_ms;
+}
+
+void RelayServer::setMetricsSampleAll(bool on) {
+    metric_sample_all = on;
+}
+
+void RelayServer::setMetricsSampleIntervalMs(long long ms) {
+    if (ms < 5000) ms = 5000;
+    if (ms > 3600000) ms = 3600000;
+    metric_interval_ms = ms;
+}
+
+// 30s 一次：给「已订阅且距上次采样已满 60s」的在线设备要一份增量 sysinfo。
 // 用增量模式（mode=1）：只带 CPU/负载/内存/网卡，比全量省一半以上。
 // 设备不回也没关系，下一轮会再要一次。
+//
+// 默认只采被订阅的设备（有人打开了设备详情/图表，或 AI 在查历史）；
+// metrics.sample_all 打开时退回旧行为——所有在线设备都采，10 万台不要再开。
 void RelayServer::metricsTick() {
     char payload = 1;
+    const uint64_t now = hloop_now_ms(loop);
+
+    // 顺手清过期订阅：设备下线后条目不会自己消失
+    for (auto it = metric_subscribed_until.begin(); it != metric_subscribed_until.end();) {
+        if (it->second <= now) it = metric_subscribed_until.erase(it);
+        else ++it;
+    }
+    // 节流时间戳只需要留最近一小时；不然历史上线过的设备会一直占着内存
+    if (metric_sampled_ms.size() > 1024) {
+        for (auto it = metric_sampled_ms.begin(); it != metric_sampled_ms.end();) {
+            if (now - it->second > 3600000ULL) it = metric_sampled_ms.erase(it);
+            else ++it;
+        }
+    }
+
     for (RelayConn* c = agents; c; c = c->reg_next) {
         if (!c->authed || c->io == NULL || c->devid[0] == 0) continue;
         if (strncmp(c->devid, "a:", 2) == 0) continue;
-        uint64_t now = hloop_now_ms(loop);
+        if (!metric_sample_all && metric_subscribed_until.find(c->devid) == metric_subscribed_until.end()) {
+            continue;   // 没人看这台设备的历史，不花帧也不落库
+        }
         auto it = metric_sampled_ms.find(c->devid);
         if (it != metric_sampled_ms.end() &&
-            now - it->second < (uint64_t)kSampleIntervalMs) {
+            now - it->second < (uint64_t)metric_interval_ms) {
             continue;
         }
         rtnp::send(c->io, rtnp::SYSINFO_REQ, 0, &payload, 1);

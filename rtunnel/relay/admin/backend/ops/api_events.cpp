@@ -255,6 +255,15 @@ void adminMetricHistory(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
         return;
     }
+    // 有人在看这台设备的历史：向 relay 续订指标采样（默认 10 分钟）。
+    // 关掉页面后订阅自然过期，不会为没人看的设备继续拉 sysinfo。
+    if (d.relay) {
+        long long ttl = (long long)d.settings->intOf("metrics.subscribe_min", 10) * 60000;
+        callRelayVia(d, [d, &devid, ttl]() {
+            d.relay->subscribeMetrics(devid.c_str(), ttl);
+            return std::string("1");
+        });
+    }
     long long now = AdminDb::nowMs();
     long long from = 0, to = 0;
     int step = 60;

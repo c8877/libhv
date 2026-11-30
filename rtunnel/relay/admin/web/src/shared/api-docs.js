@@ -388,7 +388,9 @@ export const DOCS = [
       { name: 'to', in: 'query', desc: '结束时间；默认现在' },
       { name: 'step', in: 'query', desc: '聚合步长（秒，按 60 对齐），默认 60；区间最大 31 天' },
     ],
-    note: '需要 device.view 且设备在授权范围内。relay 每分钟给在线设备要一份增量 sysinfo 落一条，'
+    note: '需要 device.view 且设备在授权范围内。查一次即向 relay 订阅该设备：之后按 '
+      + 'metrics.sample_interval_s（默认 60s）拉增量 sysinfo 落一条，metrics.subscribe_min '
+      + '（默认 10 分钟）不续订就停——没人看图表就不会采。设备上线本身也会落一个首点。'
       + '保留 metrics.retention_days（默认 7 天）。step>60 按桶取平均，rx/tx 取桶内最大值',
     curl: `curl -sS -H "Authorization: Bearer $ATK" \\\\
   "$RT/api/v1/agents/mp135/metrics/history?from=1764115200000&to=1764136800000&step=300"`,
