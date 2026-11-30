@@ -34,14 +34,30 @@ int handleAgentSysinfo(const AdminDeps& d, const HttpContextPtr& ctx) {
     bool online = callRelayVia(d, [d, &devid]() {
                       return d.relay->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
                   }) == "1";
+    // 离线（或还没拿到实时缓存）时回「最后一次全量快照」。实时缓存 sysinfoOf 在断开时
+    // 就清了，这里必须回落到 sysinfoLastOf，否则设备一断线详情页立刻 404。
+    // 增量帧只带部分字段，不能当全量返回，所以只认 full=true 的快照。
+    auto offlineBody = [&](uint64_t& ts) -> std::string {
+        if (!cached.empty()) { ts = cache_ts; return cached; }
+        bool full = true;
+        uint64_t lts = 0;
+        std::string last = callRelayVia(d, [d, &devid, &full, &lts]() {
+            return d.relay->sysinfoLastOf(devid.c_str(), &full, &lts);
+        });
+        if (last.empty() || !full) return std::string();
+        ts = lts;
+        return last;
+    };
     if (!online) {
         // 设备离线：直接回缓存，不为一个不可能到达的请求等待
-        if (cached.empty()) {
+        uint64_t ts = 0;
+        std::string body = offlineBody(ts);
+        if (body.empty()) {
             ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
             ctx->send("{\"error\":\"device offline or no response\"}");
             return HTTP_STATUS_NOT_FOUND;
         }
-        ctx->send("{\"ts\":" + std::to_string(cache_ts) + ",\"mode\":\"full\",\"cached\":true,\"sysinfo\":" + cached + "}");
+        ctx->send("{\"ts\":" + std::to_string(ts) + ",\"mode\":\"full\",\"cached\":true,\"sysinfo\":" + body + "}");
         return HTTP_STATUS_OK;
     }
 
@@ -50,12 +66,14 @@ int handleAgentSysinfo(const AdminDeps& d, const HttpContextPtr& ctx) {
                     return d.relay->sendSysinfoReq(devid.c_str(), inc ? 1 : 0) ? std::string("1") : std::string("0");
                 }) == "1";
     if (!sent) {
-        if (cached.empty()) {
+        uint64_t ts = 0;
+        std::string body = offlineBody(ts);
+        if (body.empty()) {
             ctx->response->status_code = HTTP_STATUS_NOT_FOUND;
             ctx->send("{\"error\":\"device offline or no response\"}");
             return HTTP_STATUS_NOT_FOUND;
         }
-        ctx->send("{\"ts\":" + std::to_string(cache_ts) + ",\"mode\":\"full\",\"cached\":true,\"sysinfo\":" + cached + "}");
+        ctx->send("{\"ts\":" + std::to_string(ts) + ",\"mode\":\"full\",\"cached\":true,\"sysinfo\":" + body + "}");
         return HTTP_STATUS_OK;
     }
 

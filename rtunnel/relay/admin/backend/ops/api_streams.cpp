@@ -144,6 +144,13 @@ static void handleMetrics(const AdminDeps& d, const HttpContextPtr& ctx) {
         s += "rtunnel_streams_open_failed_total " + std::to_string(st.streams_open_failed_total) + "\n";
         s += "# HELP rtunnel_streams_idle_reset_total streams reclaimed by idle timeout\n# TYPE rtunnel_streams_idle_reset_total counter\n";
         s += "rtunnel_streams_idle_reset_total " + std::to_string(st.streams_idle_reset_total) + "\n";
+        const RelayCacheStats cs = d.relay->cacheStats();
+        s += "# HELP rtunnel_relay_cache_entries per-device cache entries kept in relay memory\n"
+             "# TYPE rtunnel_relay_cache_entries gauge\n";
+        s += "rtunnel_relay_cache_entries{kind=\"sysinfo_live\"} " + std::to_string(cs.sysinfo_live) + "\n";
+        s += "rtunnel_relay_cache_entries{kind=\"sysinfo_last\"} " + std::to_string(cs.sysinfo_last) + "\n";
+        s += "rtunnel_relay_cache_entries{kind=\"metric_subs\"} " + std::to_string(cs.metric_subs) + "\n";
+        s += "rtunnel_relay_cache_entries{kind=\"caps_devices\"} " + std::to_string(cs.caps_devices) + "\n";
         s += "# HELP rtunnel_uptime_seconds relay uptime\n# TYPE rtunnel_uptime_seconds gauge\n";
         s += "rtunnel_uptime_seconds " + std::to_string(uptime) + "\n";
         s += "# HELP rtunnel_revoked_identities revoked SAN count\n# TYPE rtunnel_revoked_identities gauge\n";

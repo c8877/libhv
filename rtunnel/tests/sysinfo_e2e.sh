@@ -76,6 +76,10 @@ for m in mounts:
 print("incremental mounts ok:", len(mounts))
 PY
 
+# 在线时实时缓存有这台设备（详情页重复打开不再打设备）
+curl -fsS -b "$T/c" "$A/metrics" >"$T/m1.txt"
+grep -q 'rtunnel_relay_cache_entries{kind="sysinfo_live"} 1' "$T/m1.txt" || { echo "在线 sysinfo_live != 1" >&2; exit 1; }
+
 # 慢设备不能卡住管理台：暂停 agent（TCP 仍在），sysinfo 等回帧期间其它接口应仍然秒回
 kill -STOP "$AGENT_PID"
 T0=$(date +%s%N)
@@ -114,6 +118,13 @@ assert d["ts"] > 0, d["ts"]
 assert d["sysinfo"].get("mounts"), "cached sysinfo empty"
 print("offline cache ok")
 PY
+
+# 离线后实时缓存必须清掉（否则历史上线设备会把 relay 内存吃满），
+# 但「最后一次快照」要留着——上面那条 200 + cached:true 就是它。
+curl -fsS -b "$T/c" "$A/metrics" >"$T/m2.txt"
+grep -q 'rtunnel_relay_cache_entries{kind="sysinfo_live"} 0' "$T/m2.txt" || { echo "离线后 sysinfo_live 未清" >&2; exit 1; }
+grep -q 'rtunnel_relay_cache_entries{kind="sysinfo_last"} 1' "$T/m2.txt" || { echo "离线快照丢了" >&2; exit 1; }
+echo "cache lifecycle ok"
 
 code=$(curl -s -o /dev/null -w '%{http_code}' -b "$T/c" "$A/api/v1/agents/ghost/sysinfo?mode=full")
 [ "$code" = "404" ] || { echo "unknown device -> $code, want 404" >&2; exit 1; }

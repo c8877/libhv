@@ -11,6 +11,10 @@
 #include <string.h>
 #include <time.h>
 
+#include <algorithm>
+#include <utility>
+#include <vector>
+
 using nlohmann::json;
 
 namespace {
@@ -164,6 +168,27 @@ void RelayServer::metricsTick() {
             else ++it;
         }
     }
+    // 离线快照：先按时间淘汰（超过一天没上报的设备，快照已无参考价值），
+    // 再按数量封顶（只留最近 4096 台）——这是给「打开设备页看最后一次状态」用的，
+    // 不是给全量历史上线设备留档，10 万台规模下必须封顶，否则内存只增不减。
+    if (sysinfo_last.size() > 1024) {
+        const uint64_t keep_ms = 24ULL * 3600 * 1000;
+        for (auto it = sysinfo_last.begin(); it != sysinfo_last.end();) {
+            if (now > it->second.ts && now - it->second.ts > keep_ms) it = sysinfo_last.erase(it);
+            else ++it;
+        }
+        const size_t kLastMax = 4096;
+        if (sysinfo_last.size() > kLastMax) {
+            std::vector<std::pair<uint64_t, std::string>> order;
+            order.reserve(sysinfo_last.size());
+            for (const auto& kv : sysinfo_last) order.emplace_back(kv.second.ts, kv.first);
+            std::sort(order.begin(), order.end(), [](const std::pair<uint64_t, std::string>& a,
+                                                     const std::pair<uint64_t, std::string>& b) {
+                return a.first > b.first;   // 新的在前
+            });
+            for (size_t i = kLastMax; i < order.size(); ++i) sysinfo_last.erase(order[i].second);
+        }
+    }
 
     for (RelayConn* c = agents; c; c = c->reg_next) {
         if (!c->authed || c->io == NULL || c->devid[0] == 0) continue;
@@ -178,4 +203,36 @@ void RelayServer::metricsTick() {
         }
         rtnp::send(c->io, rtnp::SYSINFO_REQ, 0, &payload, 1);
     }
+}
+
+// 设备下线：实时 sysinfo 只服务于在线连接（增量帧合并、详情页每秒刷新），
+// 连接一断就没有读者了；采样节流与订阅同理。留着只会随「历史上线过的设备数」无限增长。
+// 离线仍要能查到的信息在 sysinfo_last（有上限）和 caps_*（小字符串）里。
+void RelayServer::forgetLiveState(const char* devid) {
+    if (devid == NULL || devid[0] == 0) return;
+    // 断开前把「合并后的全量」留一份给离线页：采样用的是增量帧，
+    // 若最后一条正好是增量，直接拿 sysinfo_last 会是残缺对象，离线页就看不到数据了。
+    auto it = sysinfo_cache.find(devid);
+    if (it != sysinfo_cache.end()) {
+        SysinfoLast& sl = sysinfo_last[devid];
+        if (sl.json.empty() || !sl.full || sl.ts <= it->second.ts) {
+            sl.json = it->second.json;
+            sl.full = true;
+            sl.ts = it->second.ts;
+        }
+    }
+    sysinfo_cache.erase(devid);
+    config_acks.erase(devid);        // 配置 ack 只在一次下发后等几秒，断线即废
+    metric_sampled_ms.erase(devid);
+    metric_subscribed_until.erase(devid);
+}
+
+RelayCacheStats RelayServer::cacheStats() const {
+    RelayCacheStats st;
+    st.sysinfo_live = sysinfo_cache.size();
+    st.sysinfo_last = sysinfo_last.size();
+    st.metric_subs = metric_subscribed_until.size();
+    // 以 arch（每台设备必有）作为能力缓存的覆盖数，不逐个 map 相加
+    st.caps_devices = caps_arch.size();
+    return st;
 }

@@ -79,6 +79,16 @@ struct StreamState {
 };
 
 // 全局汇总（概览 / Prometheus 共用），避免管理面各自再遍历一遍
+// 每设备缓存的条目数：容量评估与 /metrics 观测用。
+// sysinfo_live 只对在线连接有意义（增量合并、实时详情），设备下线即清；
+// sysinfo_last 是「离线设备的最后一次快照」，有上限，不会随历史上线设备无限增长。
+struct RelayCacheStats {
+    size_t sysinfo_live = 0;
+    size_t sysinfo_last = 0;
+    size_t metric_subs = 0;
+    size_t caps_devices = 0;
+};
+
 struct RelayTotals {
     int      agents = 0;
     int      clients = 0;
@@ -265,6 +275,7 @@ public:
     // 按 a_sid 找流所属设备（踢流前的归属校验）
     bool         streamOwnerDevid(uint32_t a_sid, std::string& devid);
     // 全局汇总与累计计数副本
+    RelayCacheStats cacheStats() const;   // 每设备缓存条目数（容量观测）
     RelayTotals  totals();
     RelayCounters counters();
     // 用量快照（relay 线程），JSON 数组
@@ -312,6 +323,8 @@ private:
     std::vector<std::string> revoked_sans;  // 已吊销身份（cert_dir/revoked.txt 持久化）
     RelayConn*  conns = nullptr;      // 全局连接表
     RelayConn*  agents = nullptr;     // devid 注册表
+    // 设备下线时清掉只对在线连接有意义的缓存（sysinfo 实时值、采样节流、订阅）
+    void forgetLiveState(const char* devid);
     std::unordered_map<std::string, SysinfoEntry> sysinfo_cache;
     struct SysinfoLast { std::string json; bool full = true; uint64_t ts = 0; };
     std::unordered_map<std::string, SysinfoLast> sysinfo_last;

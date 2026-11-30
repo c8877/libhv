@@ -136,6 +136,10 @@ build/bin/rtunnel-client --server r1.example.com --server r2.example.com --port 
   分钟没续就自动过期，关掉页面即停。需要「全部设备都采」时把 `metrics.sample_all` 打开
   （10 万台不要开）。默认留 7 天（`metrics.retention_days`）。
   `GET /api/v1/agents/:devid/metrics/history?from=&to=&step=` 查趋势。
+- **每设备缓存的生命周期**：在线实时 sysinfo（增量帧合并用）、采样节流、订阅、配置 ack
+  都在设备断开时清掉；只留一份「最后一次全量快照」给离线设备页看，且按 24 小时 / 4096 台封顶。
+  所以内存随**在线设备数**涨，不随**历史上线过的设备数**涨；用 `/metrics` 的
+  `rtunnel_relay_cache_entries{kind="sysinfo_live|sysinfo_last|metric_subs|caps_devices"}` 观测。
 - **自身指标**：`GET /metrics` 输出 Prometheus 文本（在线设备/会话/流、连接与认证失败、
   收发包与字节、打开/失败/空闲回收的流、HTTP 派发耗时、SQLite 语句耗时与慢查询、告警队列、
   分发任务数）。需要 `device.view`，用 `atk-` Token 最方便：

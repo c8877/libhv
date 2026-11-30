@@ -49,6 +49,9 @@ void RelayServer::onClose(RelayConn* c) {
         if (c->devid[0]) ota_.failDevice(c->devid, "device disconnected");
         registryRemove(c);
         usageOnAgentClose(c);
+        // 实时 sysinfo / 采样节流 / 订阅都只对在线连接有意义，断开即清；
+        // 离线要展示的「最后一次快照」在 sysinfo_last 里，另有上限
+        forgetLiveState(c->devid);
         if (c->devid[0]) {
             // 断线后旧的 RELAY_LIST ACK 不再可信：设备可能重装/换机，
             // 重连时 AUTH_OK 会重新下发并重新 ACK。
