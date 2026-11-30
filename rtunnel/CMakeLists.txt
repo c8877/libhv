@@ -100,6 +100,7 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/deploy/admin_db_deploy.cpp
     ${RTUNNEL_ADMIN_BACKEND}/deploy/admin_db_dist.cpp
     ${RTUNNEL_ADMIN_BACKEND}/deploy/deploy_util.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/deploy/dist_plan.cpp
     ${RTUNNEL_ADMIN_BACKEND}/deploy/api_deploy_hosts.cpp
     ${RTUNNEL_ADMIN_BACKEND}/deploy/api_deploy_jobs.cpp
     ${RTUNNEL_ADMIN_BACKEND}/deploy/api_deploy_routes.cpp
@@ -262,6 +263,12 @@ target_include_directories(rtunnel-api-input-test PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR}
                            ${CMAKE_CURRENT_SOURCE_DIR}/relay/admin/backend
                            ${CMAKE_CURRENT_SOURCE_DIR}/..)
+# 分发任务行级规划：离线跳过 / OTA 冲突 / force / 目标路径
+add_executable(rtunnel-dist-plan-test tests/dist_plan_test.cpp
+               relay/admin/backend/deploy/dist_plan.cpp)
+target_include_directories(rtunnel-dist-plan-test PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR}
+                           ${CMAKE_CURRENT_SOURCE_DIR}/relay/admin/backend)
 
 target_include_directories(rtunnel-relay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/3rd/sqlite3
                             "${CMAKE_CURRENT_BINARY_DIR}/generated")

@@ -79,6 +79,7 @@ python3 rtunnel/tests/load_agent.py --devices 10000 --db <admin.db> --port <rela
 build/bin/rtunnel-endpoint-test            # --server 地址解析单测
 build/bin/rtunnel-ota-test                 # OTA 安装跟踪状态机（开始/重复/取消/掉线/坏 ACK）
 build/bin/rtunnel-api-input-test           # 管理面请求参数：devids 上限/去重、时间窗、重试次数
+build/bin/rtunnel-dist-plan-test           # 分发行级规划：离线跳过、OTA 三种冲突、force、目标路径
 ```
 
 ### CI

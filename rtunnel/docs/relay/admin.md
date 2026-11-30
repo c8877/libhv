@@ -42,6 +42,11 @@ JSON 序列化转义）、`apiBad` / `apiNotFound` / `apiOk`；body 用 `reqObj(
 不要写 `ctx->response->status_code = X; ctx->send("{...}")`——手拼字符串在消息里带引号时
 会产生非法 JSON。
 
+分发的行级判定（离线跳过、OTA 的「同版本 / 已升级过 / 另一个 OTA 在跑」、
+`force`、设备侧落盘路径）在 `deploy/dist_plan.{hpp,cpp}` 的 `distplan::plan()`：输入是
+一台设备的事实，输出这一行插不插、什么状态、要不要带备注。handler 只负责查事实和落库，
+所以这些规则有单测（`tests/dist_plan_test.cpp`）而不是只能起进程验证。
+
 批量任务的参数用 `core/api_input.hpp`：`parseDevids`（去重保序、1..200 上限）、
 `parseTimeWindow`（start 收敛到 now、deadline 跨度 ≤30 天、可选最小窗口）、
 `parseRetries`（0..10），设备范围用 `ownsAllDevids`。这几个数字以前在分发和中继下发

@@ -2,6 +2,7 @@
 #include "core/admin_server.hpp"
 #include "core/api_reply.hpp"
 #include "core/api_input.hpp"
+#include "deploy/dist_plan.hpp"
 #include "core/hash_util.hpp"
 #include "common/logging.hpp"
 #include "cpputil/json.hpp"
@@ -79,53 +80,52 @@ static void handleDistCreate(const AdminDeps& d, const HttpContextPtr& ctx, cons
     size_t slash = file.rfind('/');
     if (slash != std::string::npos && sub.empty()) sub = file.substr(0, slash);
     std::string batch = (kind == "ota" ? "o" : "b") + std::to_string(now) + "-" + AdminDb::randomHex(3);
+    distplan::Params pp;
+    pp.kind = kind;
+    pp.sub = sub;
+    pp.version = version;
+    pp.start = start;
+    pp.now = now;
+    pp.force = force != 0;
     std::vector<long long> ids;
     std::string bad;
     for (auto& devid : devids) {
-        bool online = callRelayVia(d, [d, &devid]() {
+        // 事实：在线状态、设备接收目录、OTA 能力/版本、是否已推过。
+        // 这里只做查询，判定全部交给 distplan::plan（纯函数，可单测）。
+        distplan::Facts f;
+        f.devid = devid;
+        f.online = callRelayVia(d, [d, &devid]() {
             return d.relay->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
         }) == "1";
-        // 普通分发保持原语义：离线设备直接跳过；OTA 允许先入队等上线
-        if (!online && kind == "file") { bad += (bad.empty() ? "" : ",") + devid; continue; }
-        std::string base = callRelayVia(d, [d, &devid]() { return d.relay->fileDirOf(devid.c_str()); });
-        std::string target = base.empty() ? ("/" + sub) : (base + (sub.empty() ? "" : "/" + sub));
-        std::string status;
-        std::string note;
+        // 离线且非 OTA 的行会被 plan 判成 skip，不必再去问设备目录
+        if (f.online || kind == "ota") {
+            f.file_dir = callRelayVia(d, [d, &devid]() { return d.relay->fileDirOf(devid.c_str()); });
+        }
         if (kind == "ota") {
-            int cap = online ? atoi(callRelayVia(d, [d, &devid]() {
+            f.ota_cap = f.online ? atoi(callRelayVia(d, [d, &devid]() {
                 return std::to_string(d.relay->agentOtaCap(devid.c_str()));
             }).c_str()) : -1;
-            std::string cur = online ? callRelayVia(d, [d, &devid]() {
-                return d.relay->agentVersion(devid.c_str());
-            }) : std::string();
-            if (cap == 0) {
-                status = "unsupported";
-                note = "agent does not support ota";
-            } else if (!force && !cur.empty() && cur == version) {
-                status = "conflict";
-                note = "already at version " + version;
-            } else if (!force && d.db->distOtaSucceeded(devid, version)) {
-                status = "conflict";
-                note = "already upgraded to " + version;
-            } else if (d.db->distOtaActive(devid)) {
-                status = "conflict";
-                note = "another ota task is active";
-            } else {
-                status = (start <= now) ? "queued" : "scheduled";
+            if (f.online) {
+                f.agent_version = callRelayVia(d, [d, &devid]() { return d.relay->agentVersion(devid.c_str()); });
             }
+            // 与原来的短路顺序一致：force 时不查「已升级过」，但「另一个 OTA 在跑」始终查
+            if (!pp.force) f.ota_succeeded = d.db->distOtaSucceeded(devid, version);
+            f.ota_active = d.db->distOtaActive(devid);
         } else {
-            bool dup = d.db->distAlreadyPushed(devid, sha);
-            status = dup ? "conflict" : ((start <= now) ? "queued" : "scheduled");
-            if (dup) note = "file already pushed";
+            f.file_pushed = d.db->distAlreadyPushed(devid, sha);
         }
+
+        distplan::Row row = distplan::plan(pp, f);
+        if (row.skip) { bad += (bad.empty() ? "" : ",") + devid; continue; }
+
         long long id = 0;
-        if (!d.db->distInsert(batch, devid, file, (long long)st.st_size, sha, sub, target,
-                            status, start, deadline, max_retries, actor.username,
+        if (!d.db->distInsert(batch, devid, file, (long long)st.st_size, sha, sub, row.target,
+                            row.status, start, deadline, max_retries, actor.username,
                             kind, version, &id)) {
             apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "db error");
             return;
         }
-        if (!note.empty()) d.db->distUpdate(id, status, note, 0, 0, 0, 0, 0);
+        if (!row.note.empty()) d.db->distUpdate(id, row.status, row.note, 0, 0, 0, 0, 0);
         ids.push_back(id);
     }
     if (ids.empty()) {

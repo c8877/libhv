@@ -48,12 +48,13 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
 
       - name: build
-        run: cmake --build build --target rtunnel-relay rtunnel-agent rtunnel-client rtunnel-ota-test rtunnel-api-input-test -j"$(nproc)"
+        run: cmake --build build --target rtunnel-relay rtunnel-agent rtunnel-client rtunnel-ota-test rtunnel-api-input-test rtunnel-dist-plan-test -j"$(nproc)"
 
       - name: unit
         run: |
           build/bin/rtunnel-ota-test
           build/bin/rtunnel-api-input-test
+          build/bin/rtunnel-dist-plan-test
 
       - name: protocol doc
         run: python3 rtunnel/tests/protocol_doc_test.py
