@@ -16,12 +16,6 @@ static const TaskRetryPolicy kDistRetry;
 
 // ---------------------------------------------------------------- 调度
 
-void AdminServer::distLoop() {
-    while (!waitStop(1000)) {
-        try { distTick(); } catch (...) { logf_e_("[dist] tick exception"); }
-    }
-}
-
 void AdminServer::distTick() {
     std::string js;
     if (!core_->db.distDue(js)) return;

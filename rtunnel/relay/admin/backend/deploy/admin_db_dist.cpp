@@ -10,13 +10,13 @@ using nlohmann::json;
 
 static void fillDistRow(sqlite3_stmt* st, nlohmann::json& j) {
     j["id"] = sqlite3_column_int64(st, 0);
-    j["batch_id"] = (const char*)sqlite3_column_text(st, 1);
-    j["devid"] = (const char*)sqlite3_column_text(st, 2);
-    j["file_name"] = (const char*)sqlite3_column_text(st, 3);
+    j["batch_id"] = dbColText(st, 1);
+    j["devid"] = dbColText(st, 2);
+    j["file_name"] = dbColText(st, 3);
     j["file_size"] = sqlite3_column_int64(st, 4);
-    j["sub_dir"] = (const char*)sqlite3_column_text(st, 5);
-    j["target_path"] = (const char*)sqlite3_column_text(st, 6);
-    j["status"] = (const char*)sqlite3_column_text(st, 7);
+    j["sub_dir"] = dbColText(st, 5);
+    j["target_path"] = dbColText(st, 6);
+    j["status"] = dbColText(st, 7);
     j["start_at_ms"] = sqlite3_column_int64(st, 8);
     j["deadline_at_ms"] = sqlite3_column_int64(st, 9);
     j["retry_count"] = sqlite3_column_int(st, 10);
@@ -24,15 +24,15 @@ static void fillDistRow(sqlite3_stmt* st, nlohmann::json& j) {
     j["next_retry_ms"] = sqlite3_column_int64(st, 12);
     j["extend_count"] = sqlite3_column_int(st, 13);
     j["sent"] = sqlite3_column_int64(st, 14);
-    j["error"] = (const char*)sqlite3_column_text(st, 15);
+    j["error"] = dbColText(st, 15);
     j["relay_tid"] = sqlite3_column_int64(st, 16);
-    j["actor"] = (const char*)sqlite3_column_text(st, 17);
+    j["actor"] = dbColText(st, 17);
     j["created_ms"] = sqlite3_column_int64(st, 18);
     j["started_ms"] = sqlite3_column_int64(st, 19);
     j["finished_ms"] = sqlite3_column_int64(st, 20);
-    j["file_sha"] = (const char*)sqlite3_column_text(st, 21);
-    j["kind"] = (const char*)sqlite3_column_text(st, 22);
-    j["target_version"] = (const char*)sqlite3_column_text(st, 23);
+    j["file_sha"] = dbColText(st, 21);
+    j["kind"] = dbColText(st, 22);
+    j["target_version"] = dbColText(st, 23);
 }
 
 bool AdminDb::distInsert(const std::string& batch, const std::string& devid, const std::string& file,
@@ -43,25 +43,28 @@ bool AdminDb::distInsert(const std::string& batch, const std::string& devid, con
                          const std::string& version, long long* id) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    const char* sql = "INSERT INTO distribution_tasks(batch_id,devid,kind,target_version,file_name,"
-        "file_size,file_sha,sub_dir,target_path,status,start_at_ms,deadline_at_ms,max_retries,actor,created_ms)"
-        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+    // 逐 kind 的差异都在 payload 里（见 docs/design/tasks.md §3）
+    json payload;
+    payload["file"] = file;
+    payload["size"] = size;
+    payload["sha"] = sha;
+    payload["sub"] = sub;
+    payload["dir"] = target;
+    payload["version"] = version;
+    const char* sql = "INSERT INTO tasks(kind,batch_id,target,payload,status,next_run_ms,"
+        "deadline_ms,max_attempts,actor,created_ms) VALUES(?,?,?,?,?,?,?,?,?,?)";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
-    sqlite3_bind_text(st, 1, batch.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 2, devid.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 3, kind.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 4, version.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 5, file.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(st, 6, size);
-    sqlite3_bind_text(st, 7, sha.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 8, sub.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 9, target.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 10, status.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(st, 11, start_ms);
-    sqlite3_bind_int64(st, 12, deadline_ms);
-    sqlite3_bind_int(st, 13, max_retries);
-    sqlite3_bind_text(st, 14, actor.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(st, 15, nowMs());
+    sqlite3_bind_text(st, 1, kind.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, batch.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 3, devid.c_str(), -1, SQLITE_TRANSIENT);
+    std::string pj = payload.dump();
+    sqlite3_bind_text(st, 4, pj.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 5, status.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 6, start_ms);
+    sqlite3_bind_int64(st, 7, deadline_ms);
+    sqlite3_bind_int(st, 8, max_retries);
+    sqlite3_bind_text(st, 9, actor.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 10, nowMs());
     int rc = sqlite3_step(st);
     sqlite3_finalize(st);
     if (rc != SQLITE_DONE) return false;
@@ -74,8 +77,9 @@ bool AdminDb::distUpdate(long long id, const std::string& status, const std::str
                          long long next_retry_ms, int retry_count) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    const char* sql = "UPDATE distribution_tasks SET status=?, error=?, sent=?, relay_tid=?,"
-        " finished_ms=?, next_retry_ms=?, retry_count=? WHERE id=?";
+    const char* sql = "UPDATE tasks SET status=?, error=?,"
+        " progress=json_set(progress,'$.sent',?,'$.relay_tid',?),"
+        " finished_ms=?, next_run_ms=?, attempt=? WHERE id=?";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_text(st, 1, status.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 2, error.c_str(), -1, SQLITE_TRANSIENT);
@@ -93,7 +97,7 @@ bool AdminDb::distUpdate(long long id, const std::string& status, const std::str
 bool AdminDb::distProgress(long long id, long long sent) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db_, "UPDATE distribution_tasks SET sent=? WHERE id=?", -1, &st, nullptr) != SQLITE_OK) return false;
+    if (sqlite3_prepare_v2(db_, "UPDATE tasks SET progress=json_set(progress,'$.sent',?) WHERE id=?", -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_int64(st, 1, sent);
     sqlite3_bind_int64(st, 2, id);
     int rc = sqlite3_step(st);
@@ -104,8 +108,9 @@ bool AdminDb::distProgress(long long id, long long sent) {
 bool AdminDb::distExtend(long long id, long long deadline_ms) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    const char* sql = "UPDATE distribution_tasks SET status='queued', deadline_at_ms=?,"
-        " extend_count=extend_count+1, next_retry_ms=0 WHERE id=?";
+    const char* sql = "UPDATE tasks SET status='queued', deadline_ms=?,"
+        " progress=json_set(progress,'$.extend',COALESCE(json_extract(progress,'$.extend'),0)+1),"
+        " next_run_ms=0 WHERE id=?";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_int64(st, 1, deadline_ms);
     sqlite3_bind_int64(st, 2, id);
@@ -119,7 +124,7 @@ bool AdminDb::distGet(long long id, std::string& json_out) {
     sqlite3_stmt* st = nullptr;
     const char* sql = "SELECT id,batch_id,devid,file_name,file_size,sub_dir,target_path,status,"
         "start_at_ms,deadline_at_ms,retry_count,max_retries,next_retry_ms,extend_count,sent,error,"
-        "relay_tid,actor,created_ms,started_ms,finished_ms,file_sha,kind,target_version FROM distribution_tasks WHERE id=?";
+        "relay_tid,actor,created_ms,started_ms,finished_ms,file_sha,kind,target_version FROM tasks WHERE id=?";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_int64(st, 1, id);
     bool ok = false;
@@ -150,8 +155,8 @@ bool AdminDb::distList(const std::string& status, const std::string& q, const st
                        const std::string& sort, int dir,
                        int page, int per_page, std::string& json_out, int& total) {
     std::lock_guard<std::mutex> lk(mu_);
-    // 中继同步任务的逐设备行也放在这张表里，但由中继列表页单独展示和操作
-    std::string where = " WHERE kind != 'relay'";
+    // 同表里还有中继逐设备行与部署作业，各自由自己的页面展示
+    std::string where = " WHERE kind IN ('file','ota')";
     std::vector<std::string> args;
     if (!kind.empty()) {
         where += " AND kind=?";
@@ -177,7 +182,7 @@ bool AdminDb::distList(const std::string& status, const std::string& q, const st
         args.push_back("%" + q + "%");
     }
     appendDevidFilter(where, args, devids);
-    std::string countSql = "SELECT COUNT(*) FROM distribution_tasks" + where;
+    std::string countSql = "SELECT COUNT(*) FROM tasks"+where;
     sqlite3_stmt* st = nullptr;
     total = 0;
     if (sqlite3_prepare_v2(db_, countSql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
@@ -210,7 +215,7 @@ bool AdminDb::distList(const std::string& status, const std::string& q, const st
 
     std::string sql = "SELECT id,batch_id,devid,file_name,file_size,sub_dir,target_path,status,"
         "start_at_ms,deadline_at_ms,retry_count,max_retries,next_retry_ms,extend_count,sent,error,"
-        "relay_tid,actor,created_ms,started_ms,finished_ms,file_sha,kind,target_version FROM distribution_tasks" + where +
+        "relay_tid,actor,created_ms,started_ms,finished_ms,file_sha,kind,target_version FROM tasks"+where +
         " ORDER BY " + order + " LIMIT ? OFFSET ?";
     if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
     int idx = 1;
@@ -234,8 +239,8 @@ bool AdminDb::distDue(std::string& json_out) {
     sqlite3_stmt* st = nullptr;
     const char* sql = "SELECT id,batch_id,devid,file_name,file_size,sub_dir,target_path,status,"
         "start_at_ms,deadline_at_ms,retry_count,max_retries,next_retry_ms,extend_count,sent,error,"
-        "relay_tid,actor,created_ms,started_ms,finished_ms,file_sha,kind,target_version FROM distribution_tasks"
-        " WHERE kind != 'relay' AND status IN ('scheduled','queued','running','verifying','installing','confirming') ORDER BY id";
+        "relay_tid,actor,created_ms,started_ms,finished_ms,file_sha,kind,target_version FROM tasks"
+        " WHERE kind IN ('file','ota') AND status IN ('scheduled','queued','running','verifying','installing','confirming') ORDER BY id";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     nlohmann::json arr = nlohmann::json::array();
     while (sqlite3_step(st) == SQLITE_ROW) {
@@ -251,10 +256,10 @@ bool AdminDb::distDue(std::string& json_out) {
 bool AdminDb::distSummary(const std::vector<std::string>& devids, std::string& json_out) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    std::string where = " WHERE kind != 'relay'";
+    std::string where = " WHERE kind IN ('file','ota')";
     std::vector<std::string> args;
     appendDevidFilter(where, args, devids);
-    std::string sql = "SELECT status,COUNT(*) FROM distribution_tasks" + where + " GROUP BY status";
+    std::string sql = "SELECT status,COUNT(*) FROM tasks"+where + " GROUP BY status";
     if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
     for (size_t i = 0; i < args.size(); ++i)
         sqlite3_bind_text(st, (int)i + 1, args[i].c_str(), -1, SQLITE_TRANSIENT);
@@ -317,7 +322,7 @@ bool AdminDb::fileMetaPut(const std::string& name, long long size, long long mti
 bool AdminDb::distAlreadyPushed(const std::string& devid, const std::string& sha) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    const char* sql = "SELECT 1 FROM distribution_tasks WHERE devid=? AND file_sha=?"
+    const char* sql = "SELECT 1 FROM tasks WHERE target=? AND file_sha=?"
                       " AND status IN ('success','conflict') LIMIT 1";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_text(st, 1, devid.c_str(), -1, SQLITE_TRANSIENT);
@@ -331,8 +336,8 @@ bool AdminDb::distSetPhase(long long id, const std::string& status, const std::s
                            long long sent, long long relay_tid, long long started_ms) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    const char* sql = "UPDATE distribution_tasks SET status=?, error=?, sent=?, relay_tid=?,"
-        " started_ms=? WHERE id=?";
+    const char* sql = "UPDATE tasks SET status=?, error=?,"
+        " progress=json_set(progress,'$.sent',?,'$.relay_tid',?), started_ms=? WHERE id=?";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_text(st, 1, status.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 2, error.c_str(), -1, SQLITE_TRANSIENT);
@@ -348,7 +353,7 @@ bool AdminDb::distSetPhase(long long id, const std::string& status, const std::s
 bool AdminDb::distOtaActive(const std::string& devid) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    const char* sql = "SELECT 1 FROM distribution_tasks WHERE devid=? AND kind='ota'"
+    const char* sql = "SELECT 1 FROM tasks WHERE target=? AND kind='ota'"
         " AND status IN ('scheduled','queued','running','verifying','installing','confirming') LIMIT 1";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_text(st, 1, devid.c_str(), -1, SQLITE_TRANSIENT);
@@ -360,7 +365,7 @@ bool AdminDb::distOtaActive(const std::string& devid) {
 bool AdminDb::distOtaSucceeded(const std::string& devid, const std::string& version) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    const char* sql = "SELECT 1 FROM distribution_tasks WHERE devid=? AND kind='ota'"
+    const char* sql = "SELECT 1 FROM tasks WHERE target=? AND kind='ota'"
         " AND target_version=? AND status='success' LIMIT 1";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_text(st, 1, devid.c_str(), -1, SQLITE_TRANSIENT);
@@ -373,7 +378,8 @@ bool AdminDb::distOtaSucceeded(const std::string& devid, const std::string& vers
 bool AdminDb::distRecover() {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    const char* sql = "UPDATE distribution_tasks SET status='queued', relay_tid=0, next_retry_ms=0,"
+    const char* sql = "UPDATE tasks SET status='queued',"
+        " progress=json_set(progress,'$.relay_tid',0), next_run_ms=0,"
         " error=CASE WHEN kind='relay' THEN 'relay sync restarted' ELSE 'relay restarted' END"
         " WHERE status IN ('running','verifying','installing')";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
@@ -381,4 +387,3 @@ bool AdminDb::distRecover() {
     sqlite3_finalize(st);
     return rc == SQLITE_DONE;
 }
-

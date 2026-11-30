@@ -25,16 +25,6 @@ static bool versionAtLeast(const std::string& v, int maj, int min, int patch) {
     return c >= patch;
 }
 
-void AdminServer::relaySyncLoop() {
-    while (!waitStop(1000)) {
-        try {
-            relaySyncTick();
-        } catch (...) {
-            logf_("[relay-sync] tick exception");
-        }
-    }
-}
-
 void AdminServer::relaySyncTick() {
     long long now = AdminDb::nowMs();
 

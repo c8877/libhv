@@ -136,6 +136,18 @@ public:
     bool distOtaSucceeded(const std::string& devid, const std::string& version);
     bool distRecover();   // relay 重启后把中断的传输/安装阶段重新入队
 
+    // 统一任务视图（ops/task_store.cpp）：跨 kind 的列表/详情/事件，给 /api/v1/tasks 用。
+    // 逐 kind 的读写仍走各自的适配函数，这里只做「一张表里怎么读」。
+    // kinds 为空表示「没有任何可读的 kind」；dev_scoped 时只对设备类任务套设备范围，
+    // 部署作业是主机维度，不参与设备过滤（见 docs/design/tasks.md §7）。
+    bool taskList(const std::vector<std::string>& kinds, const std::string& status, const std::string& q,
+                  const std::vector<std::string>& devids, bool dev_scoped, int page, int per_page,
+                  std::string& json_out, int& total);
+    bool taskGet(long long id, std::string& json_out);
+    bool taskEvents(long long id, int limit, std::string& json_out);
+    bool taskEventAdd(long long id, const std::string& level, const std::string& step,
+                      const std::string& message);
+
     // ---- 资源权限：资源字典 + 权限组 ----
     bool permSeed();                        // 幂等：补资源、预置权限组
     // 数据面规则：账号规则 + 令牌级收窄规则
@@ -450,7 +462,7 @@ public:
     // 有序下发列表：[{position,endpoint_id,host,port,name,enabled}]
     bool relayListJson(std::string& json_out);
     bool relayListSet(const std::vector<long long>& ids, const std::string& by, std::string& err);
-    // 同步任务（任务级 meta；逐设备行复用 distribution_tasks，kind='relay'）
+    // 同步任务（批次 meta 在 task_batches，逐设备行在 tasks，kind='relay'）
     bool relayTaskCreate(const std::string& batch, const std::string& name,
                          const std::string& list_json, long long list_rev, int allow_leave,
                          const std::string& mode, int wave_size, int wave_interval_s,
@@ -511,6 +523,7 @@ public:
 private:
     bool exec(const char* sql, std::string& err);
     bool migrate(std::string& err);
+    bool taskMigrateLegacy(std::string& err);   // 三张旧任务表 -> tasks/task_batches
 
     sqlite3*   db_ = nullptr;
     std::mutex mu_;

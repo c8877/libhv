@@ -6,6 +6,7 @@ export const GROUPS = [
   { key: 'device', label: '设备与监控' },
   { key: 'fs', label: '文件仓库' },
   { key: 'dist', label: '分发与 OTA' },
+  { key: 'task', label: '任务' },
   { key: 'perm', label: '权限与接入账号' },
   { key: 'ops', label: '会话、ACL 与指标' },
   { key: 'sys', label: '账号与系统' },
@@ -629,6 +630,36 @@ export const DOCS = [
     ],
     note: '非空目录不带 recursive=1 返回 409',
     curl: `curl -sS -X DELETE -H "Authorization: Bearer $ATK" "$RT/api/v1/files/agent?dir=&recursive=1"`,
+  },
+
+  // ---------------------------------------------------------------- 任务
+  {
+    group: 'task', method: 'GET', path: '/api/v1/tasks', minRole: 'viewer',
+    summary: '统一任务列表（文件/OTA/中继下发/部署作业）',
+    note: '按 kind 映射读权限：file/ota -> file.read，relay -> relay.read，deploy -> deploy.read；' +
+      '设备类任务套设备范围，部署作业是主机维度不套',
+    params: [
+      { name: 'kind', in: 'query', desc: 'file / ota / relay / deploy，留空为全部可读' },
+      { name: 'status', in: 'query', desc: 'active / done / failed_group / 具体状态' },
+      { name: 'page', in: 'query', desc: '页码，默认 1' },
+      { name: 'per_page', in: 'query', desc: '每页条数，默认 20' },
+    ],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/tasks?status=active"`,
+  },
+  {
+    group: 'task', method: 'GET', path: '/api/v1/tasks/:id', minRole: 'viewer',
+    summary: '任务详情（含最近 200 条事件）',
+    params: [{ name: 'id', in: 'path', desc: '任务 ID' }],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/tasks/12"`,
+  },
+  {
+    group: 'task', method: 'GET', path: '/api/v1/tasks/:id/events', minRole: 'viewer',
+    summary: '任务事件（按时间顺序；部署作业的日志就是这些事件）',
+    params: [
+      { name: 'id', in: 'path', desc: '任务 ID' },
+      { name: 'limit', in: 'query', desc: '最多返回多少条，默认 200' },
+    ],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/tasks/12/events"`,
   },
 
   // ---------------------------------------------------------------- 分发

@@ -242,8 +242,8 @@ int AdminServer::start(const AdminConfig& cfg) {
         logf_w_("[admin] 明文监听 %s，请使用 --admin-tls-selfsigned 或反向代理 TLS",
                 core_->cfg.addr.c_str());
     }
-    spawnWorker([this]() { distLoop(); });
-    spawnWorker([this]() { relaySyncLoop(); });
+    // 任务调度：一个线程串行推进所有 kind（批次在前，行级在后）
+    spawnWorker([this]() { taskLoop(); });
     // Token 用量：relay 只保留内存计数，这里按周期拉快照落库；
     // 同时取走用量事件（流量增量/会话/在线时长）写入流水与日聚合。
     // 自愈 worker：与告警线程解耦，串行执行规则生成的作业

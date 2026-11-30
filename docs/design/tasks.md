@@ -3,8 +3,10 @@
 目标：把「往一批目标投递一个动作，并按状态、重试、截止、取消推进」这件事收敛成一套记录和
 一个调度内核；执行语义（SSH、relay 帧、设备命令）留在各自的 runner 里，不强行合并。
 
-现状是这件事已经做了一半：文件分发、OTA、中继列表下发共用 `distribution_tasks` 与
-`distTick()`，部署作业和自愈（operations）各自独立。本文说明差在哪、怎么收口，以及不能动的地方。
+本文是任务模型的唯一依据：`docs/design/rtunnel.md` 里 `distribution_tasks` / `relay_sync_task` /
+`deploy_jobs` 三张表的描述已被 `tasks` / `task_batches` / `task_events` 取代。
+
+落地进度见 §14。
 
 ```
                   ┌──────────────── TaskEngine（1 个 tick，1s）────────────────┐
@@ -364,3 +366,24 @@ rtunnel/tests/ui/run-ui.sh admin/tasks admin/deploy admin/relay-list local/page
 1. `task_batches` 是否也要支持 `fail_threshold_pct` 以外的闸门（例如按版本/架构过滤）？
 2. 任务保留策略：`task_events` 会持续增长，按天裁剪还是跟任务一起删？
 3. 自愈执行是否改成 `kind='exec'` 的任务（批准后生成），还是维持同步执行？
+
+## 14. 实现状态
+
+| 项 | 状态 | 位置 |
+|---|---|---|
+| 终态词表 / 退避策略 / 取消集合 | 已完成 | `ops/task_core.{hpp,cpp}` |
+| 单一线程推进所有 kind | 已完成 | `ops/task_engine.cpp` 的 `taskLoop()`，替换 `distLoop`/`relaySyncLoop` |
+| `tasks` / `task_batches` / `task_events` | 已完成 | `core/db_schema.cpp` |
+| 旧表迁移（含行数校验、幂等、日志转事件） | 已完成 | `ops/task_migrate.cpp` |
+| 三个适配层改读写新表 | 已完成 | `deploy/admin_db_dist.cpp`、`relay/admin_db_relay.cpp`、`deploy/admin_db_deploy.cpp` |
+| 统一读接口 | 已完成 | `ops/api_tasks.cpp`：`GET /api/v1/tasks`、`/:id`、`/:id/events` |
+| 页面统一 | 未开始 | 任务页仍是分发列表（L3） |
+| Runner 抽象（`start/poll/cancel` + `BatchRunner`） | 未开始 | 现在仍是 `distTick` / `relaySyncTick` 两个函数按 kind 分支 |
+
+说明：
+
+- 生成列让旧读法（`devid`/`file_name`/`sent`/`step`/`host`/`options`…）不用改 SQL，写入只写
+  `target`/`payload`/`progress`；`deploy_jobs.log` 变成 `task_events` 的逐条追加，读取时按序拼回。
+- 迁移只在有旧表时执行；结束后 `settings.task_migrated=1`，重复启动是无操作。
+- 中继的 `waiting`（等下一批）与 `pending`（待设备上线）暂保留为 relay 内部状态；
+  OTA 的 `verifying/installing/confirming` 仍写在 `status` 上，等 runner 抽象时再降到 `progress.phase`。

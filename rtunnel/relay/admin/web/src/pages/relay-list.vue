@@ -178,7 +178,7 @@
         <el-option label="已暂停" value="paused" />
         <el-option label="已完成" value="done" />
         <el-option label="失败" value="failed_group" />
-        <el-option label="已取消" value="cancelled" />
+        <el-option label="已取消" value="canceled" />
       </el-select>
       <el-button @click="loadTasks">刷新</el-button>
     </div>
@@ -713,7 +713,7 @@ function taskState(s) {
     success: { text: '成功', type: 'success' },
     partial: { text: '部分完成', type: 'warning' },
     failed: { text: '失败', type: 'danger' },
-    cancelled: { text: '已取消', type: 'info' },
+    canceled: { text: '已取消', type: 'info' },
   }
   return m[s] || { text: s || '—', type: 'info' }
 }
@@ -728,7 +728,7 @@ function itemState(s) {
     failed: { text: '失败', type: 'danger' },
     timeout: { text: '超时', type: 'danger' },
     pending: { text: '待上线', type: 'warning' },
-    cancelled: { text: '已取消', type: 'info' },
+    canceled: { text: '已取消', type: 'info' },
   }
   return m[s] || { text: s || '—', type: 'info' }
 }

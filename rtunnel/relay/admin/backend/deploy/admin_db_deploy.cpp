@@ -179,30 +179,31 @@ bool AdminDb::deployJobCreate(long long host_id, const std::string& host, const 
                               long long& out_id, std::string& err) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    const char* sql =
-        "INSERT INTO deploy_jobs(host_id,host,username,component,version,arch,variant,pkg,prefix,"
-        "options,status,step,log,error,actor,created_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+    // 部署作业也是一种任务：目标主机在 target，安装参数在 payload（见 docs/design/tasks.md §3）
+    json payload;
+    payload["host_id"] = host_id;
+    payload["user"] = user;
+    payload["component"] = component;
+    payload["version"] = version;
+    payload["arch"] = arch;
+    payload["variant"] = variant;
+    payload["pkg"] = pkg;
+    payload["prefix"] = prefix;
+    payload["options"] = options;
+    json progress;
+    progress["step"] = "排队";
+    std::string pj = payload.dump(), gj = progress.dump();
+    const char* sql = "INSERT INTO tasks(kind,batch_id,target,payload,progress,status,"
+        "max_attempts,actor,created_ms) VALUES('deploy','',?,?,?,'queued',1,?,?)";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
         err = "db error";
         return false;
     }
-    long long now = AdminDb::nowMs();
-    sqlite3_bind_int64(st, 1, host_id);
-    sqlite3_bind_text(st, 2, host.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 3, user.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 4, component.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 5, version.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 6, arch.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 7, variant.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 8, pkg.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 9, prefix.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 10, options.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 11, "queued", -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 12, "排队", -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 13, "", -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 14, "", -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 15, actor.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(st, 16, now);
+    sqlite3_bind_text(st, 1, host.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, pj.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 3, gj.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 4, actor.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 5, nowMs());
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     if (!ok) err = sqlite3_errmsg(db_);
     if (ok) out_id = sqlite3_last_insert_rowid(db_);
@@ -213,24 +214,38 @@ bool AdminDb::deployJobCreate(long long host_id, const std::string& host, const 
 bool AdminDb::deployJobUpdate(long long id, const std::string& status, const std::string& step,
                               const std::string& error, const std::string& log_add) {
     std::lock_guard<std::mutex> lk(mu_);
+    {
+        sqlite3_stmt* st = nullptr;
+        const char* sql =
+            "UPDATE tasks SET status=?, error=?, progress=json_set(progress,'$.step',?),"
+            " started_ms=CASE WHEN started_ms=0 AND ?='running' THEN ? ELSE started_ms END,"
+            " finished_ms=CASE WHEN ? IN ('success','failed','canceled','timeout') THEN ? ELSE finished_ms END"
+            " WHERE id=?";
+        if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
+        long long now = nowMs();
+        sqlite3_bind_text(st, 1, status.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, error.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 3, step.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 4, status.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(st, 5, now);
+        sqlite3_bind_text(st, 6, status.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(st, 7, now);
+        sqlite3_bind_int64(st, 8, id);
+        bool ok = sqlite3_step(st) == SQLITE_DONE;
+        sqlite3_finalize(st);
+        if (!ok) return false;
+    }
+    // 旧 deploy_jobs.log 是不断追加的文本；现在每次追加落一条事件，读取时按顺序拼回去
+    if (log_add.empty()) return true;
     sqlite3_stmt* st = nullptr;
-    const char* sql =
-        "UPDATE deploy_jobs SET status=?,step=?,error=?,"
-        "log=substr(log || ?, -131072),"
-        "started_ms=CASE WHEN started_ms=0 AND ?='running' THEN ? ELSE started_ms END,"
-        "finished_ms=CASE WHEN ? IN ('success','failed','canceled') THEN ? ELSE finished_ms END"
-        " WHERE id=?";
-    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
-    long long now = AdminDb::nowMs();
-    sqlite3_bind_text(st, 1, status.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 2, step.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 3, error.c_str(), -1, SQLITE_TRANSIENT);
+    if (sqlite3_prepare_v2(db_,
+            "INSERT INTO task_events(task_id,ts_ms,level,step,message) VALUES(?,?,'info',?,?)", -1,
+            &st, nullptr) != SQLITE_OK)
+        return false;
+    sqlite3_bind_int64(st, 1, id);
+    sqlite3_bind_int64(st, 2, nowMs());
+    sqlite3_bind_text(st, 3, step.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 4, log_add.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 5, status.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(st, 6, now);
-    sqlite3_bind_text(st, 7, status.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(st, 8, now);
-    sqlite3_bind_int64(st, 9, id);
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     sqlite3_finalize(st);
     return ok;
@@ -241,7 +256,8 @@ bool AdminDb::deployJobRunningForHost(long long host_id) {
     sqlite3_stmt* st = nullptr;
     bool running = false;
     if (sqlite3_prepare_v2(db_,
-            "SELECT COUNT(*) FROM deploy_jobs WHERE host_id=? AND status IN ('queued','running')",
+            "SELECT COUNT(*) FROM tasks WHERE kind='deploy' AND host_id=?"
+            " AND status IN ('queued','running')",
             -1, &st, nullptr) == SQLITE_OK) {
         sqlite3_bind_int64(st, 1, host_id);
         if (sqlite3_step(st) == SQLITE_ROW) running = sqlite3_column_int64(st, 0) > 0;
@@ -255,7 +271,7 @@ bool AdminDb::deployJobGet(long long id, std::string& json_out) {
     sqlite3_stmt* st = nullptr;
     const char* sql =
         "SELECT id,host_id,host,username,component,version,arch,variant,pkg,prefix,options,status,"
-        "step,log,error,actor,created_ms,started_ms,finished_ms FROM deploy_jobs WHERE id=?";
+        "step,error,actor,created_ms,started_ms,finished_ms FROM tasks WHERE id=? AND kind='deploy'";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_int64(st, 1, id);
     bool found = false;
@@ -274,17 +290,32 @@ bool AdminDb::deployJobGet(long long id, std::string& json_out) {
         j["options"] = dbColText(st, 10);
         j["status"] = dbColText(st, 11);
         j["step"] = dbColText(st, 12);
-        j["log"] = dbColText(st, 13);
-        j["error"] = dbColText(st, 14);
-        j["actor"] = dbColText(st, 15);
-        j["created_ms"] = (long long)sqlite3_column_int64(st, 16);
-        j["started_ms"] = (long long)sqlite3_column_int64(st, 17);
-        j["finished_ms"] = (long long)sqlite3_column_int64(st, 18);
+        j["error"] = dbColText(st, 13);
+        j["actor"] = dbColText(st, 14);
+        j["created_ms"] = (long long)sqlite3_column_int64(st, 15);
+        j["started_ms"] = (long long)sqlite3_column_int64(st, 16);
+        j["finished_ms"] = (long long)sqlite3_column_int64(st, 17);
+        j["log"] = "";
         json_out = j.dump();
         found = true;
     }
     sqlite3_finalize(st);
-    return found;
+    if (!found) return false;
+    // 事件拼成整段日志，保留尾部 128KB（与旧列的上限一致）
+    std::string log;
+    if (sqlite3_prepare_v2(db_, "SELECT message FROM task_events WHERE task_id=? ORDER BY id", -1,
+                           &st, nullptr) == SQLITE_OK) {
+        sqlite3_bind_int64(st, 1, id);
+        while (sqlite3_step(st) == SQLITE_ROW) log += dbColText(st, 0);
+    }
+    sqlite3_finalize(st);
+    if (log.size() > 131072) log = log.substr(log.size() - 131072);
+    json j = json::parse(json_out, nullptr, false);
+    if (!j.is_discarded()) {
+        j["log"] = log;
+        json_out = j.dump();
+    }
+    return true;
 }
 
 bool AdminDb::deployJobList(int limit, std::string& json_out) {
@@ -294,7 +325,7 @@ bool AdminDb::deployJobList(int limit, std::string& json_out) {
     sqlite3_stmt* st = nullptr;
     const char* sql =
         "SELECT id,host_id,host,username,component,version,arch,variant,pkg,prefix,status,step,error,"
-        "actor,created_ms,started_ms,finished_ms FROM deploy_jobs ORDER BY id DESC LIMIT ?";
+        "actor,created_ms,started_ms,finished_ms FROM tasks WHERE kind='deploy' ORDER BY id DESC LIMIT ?";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_int(st, 1, limit);
     json items = json::array();

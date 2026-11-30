@@ -394,7 +394,7 @@ bool opsCreateExecPlanIn(const AdminDeps& d, const std::string& actor,
 
 // 中继下发列表：DB 有序列表 → "host:port,..."（保存后与启动时都要用）
 bool relayListSpecIn(const AdminDeps& d, std::string& servers);
-// 建中继列表同步任务（批量/分批下发，复用 distribution_tasks 的 kind='relay'）
+// 建中继列表同步任务（批次在 task_batches，逐设备行在 tasks，kind='relay'）
 void createRelaySyncTaskIn(const AdminDeps& d, const HttpContextPtr& ctx,
                            const nlohmann::json& req);
 

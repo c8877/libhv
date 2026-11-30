@@ -1,7 +1,7 @@
 // 中继地址字典、有序下发列表、同步任务（运维 → 中继列表）
 //
 // 下发列表 = 全局有序的期望状态（顺序即故障切换顺序），只存端点的引用；
-// 保存只更新期望状态，主动下发走同步任务（复用 distribution_tasks，kind='relay'），
+// 保存只更新期望状态，主动下发走同步任务（task_batches + tasks，kind='relay'），
 // 设备上线时由 AUTH_OK 自动对齐当前列表。
 #include "core/admin_server.hpp"
 #include "common/endpoint.hpp"
@@ -676,7 +676,7 @@ static void handleRelaySyncAction(const AdminDeps& d, const HttpContextPtr& ctx,
     } else if (action == "cancel") {
         int n = 0;
         d.db->relayTaskCancelPending(batch, n);
-        d.db->relayTaskSetStatus(batch, "cancelled", now);
+        d.db->relayTaskSetStatus(batch, "canceled", now);
         writeAudit(d, currentActorSnapshot().username, "relay.sync.cancel", batch + " cancelled=" + std::to_string(n));
         json j;
         j["ok"] = true;

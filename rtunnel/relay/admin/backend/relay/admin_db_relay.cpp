@@ -1,5 +1,5 @@
 // relay 地址字典、有序下发列表、同步任务（任务级 meta）。
-// 逐设备执行行复用 distribution_tasks（kind='relay'），这里只维护任务级状态。
+// 批次在 task_batches（kind='relay'），逐设备执行行在 tasks（kind='relay'）。
 #include "core/admin_db.hpp"
 #include "cpputil/json.hpp"
 #include "sqlite3.h"
@@ -14,7 +14,7 @@ namespace {
 int itemCountLocked(sqlite3* db, const char* batch) {
     sqlite3_stmt* st = nullptr;
     int n = 0;
-    if (sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM distribution_tasks WHERE batch_id=? AND kind='relay'",
+    if (sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM tasks WHERE batch_id=? AND kind='relay'",
                            -1, &st, nullptr) == SQLITE_OK) {
         sqlite3_bind_text(st, 1, batch, -1, SQLITE_TRANSIENT);
         if (sqlite3_step(st) == SQLITE_ROW) n = sqlite3_column_int(st, 0);
@@ -26,7 +26,7 @@ int itemCountLocked(sqlite3* db, const char* batch) {
 // 单条件计数：一张表上的一批状态
 int countByStatus(sqlite3* db, const char* batch, const char* statuses, int wave = -1) {
     sqlite3_stmt* st = nullptr;
-    std::string sql = "SELECT COUNT(*) FROM distribution_tasks WHERE batch_id=? AND kind='relay'"
+    std::string sql = "SELECT COUNT(*) FROM tasks WHERE batch_id=? AND kind='relay'"
                       " AND status IN (" + std::string(statuses) + ")";
     if (wave > 0) sql += " AND wave=?";
     int n = 0;
@@ -293,12 +293,19 @@ bool AdminDb::relayTaskCreate(const std::string& batch, const std::string& name,
     long long now = nowMs();
     if (!exec("BEGIN IMMEDIATE", err)) return false;
     {
+        // 批次快照：下发内容与 rev 都固化在 payload 里，列表后续修改不影响已建任务
+        json bp;
+        bp["list"] = list_json;
+        bp["rev"] = list_rev;
+        bp["allow_leave"] = allow_leave ? 1 : 0;
+        bp["mode"] = wave ? "wave" : "once";
+        std::string bj = bp.dump();
         sqlite3_stmt* st = nullptr;
         const char* sql =
-            "INSERT INTO relay_sync_task(batch_id,name,list_json,list_rev,allow_leave,mode,"
-            " wave_size,wave_interval_s,fail_threshold_pct,total_waves,current_wave,wave_done_ms,"
-            " status,start_at_ms,deadline_at_ms,max_retries,actor,created_ms,finished_ms)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,0,0,'scheduled',?,?,?,?,?,0)";
+            "INSERT INTO task_batches(id,kind,name,payload,status,wave_size,wave_interval_s,"
+            " fail_threshold_pct,total_waves,current_wave,wave_done_ms,start_at_ms,deadline_ms,"
+            " max_attempts,actor,created_ms,finished_ms)"
+            " VALUES(?,'relay',?,?,'scheduled',?,?,?,?,0,0,?,?,?,?,?,0)";
         if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
             exec("ROLLBACK", err);
             err = "db error";
@@ -306,19 +313,16 @@ bool AdminDb::relayTaskCreate(const std::string& batch, const std::string& name,
         }
         sqlite3_bind_text(st, 1, batch.c_str(), -1, SQLITE_TRANSIENT);
         sqlite3_bind_text(st, 2, name.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(st, 3, list_json.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int64(st, 4, list_rev);
-        sqlite3_bind_int(st, 5, allow_leave ? 1 : 0);
-        sqlite3_bind_text(st, 6, wave ? "wave" : "once", -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int(st, 7, wave_size);
-        sqlite3_bind_int(st, 8, wave_interval_s);
-        sqlite3_bind_int(st, 9, fail_threshold_pct);
-        sqlite3_bind_int(st, 10, total_waves);
-        sqlite3_bind_int64(st, 11, start_ms);
-        sqlite3_bind_int64(st, 12, deadline_ms);
-        sqlite3_bind_int(st, 13, max_retries);
-        sqlite3_bind_text(st, 14, actor.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int64(st, 15, now);
+        sqlite3_bind_text(st, 3, bj.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(st, 4, wave_size);
+        sqlite3_bind_int(st, 5, wave_interval_s);
+        sqlite3_bind_int(st, 6, fail_threshold_pct);
+        sqlite3_bind_int(st, 7, total_waves);
+        sqlite3_bind_int64(st, 8, start_ms);
+        sqlite3_bind_int64(st, 9, deadline_ms);
+        sqlite3_bind_int(st, 10, max_retries);
+        sqlite3_bind_text(st, 11, actor.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(st, 12, now);
         int rc = sqlite3_step(st);
         sqlite3_finalize(st);
         if (rc != SQLITE_DONE) {
@@ -332,11 +336,16 @@ bool AdminDb::relayTaskCreate(const std::string& batch, const std::string& name,
         int w = i / wave_size + 1;
         const char* status = (w == 1) ? "scheduled" : "waiting";
         long long row_start = (w == 1) ? start_ms : 0;
+        json tp;
+        tp["file"] = name;
+        tp["size"] = 0;
+        tp["rev"] = list_rev;
+        tp["wave"] = w;
+        std::string tj = tp.dump();
         sqlite3_stmt* st = nullptr;
         const char* sql =
-            "INSERT INTO distribution_tasks(batch_id,devid,kind,file_name,file_size,status,"
-            " start_at_ms,deadline_at_ms,max_retries,actor,created_ms,payload_rev,wave)"
-            " VALUES(?,?,'relay',?,0,?,?,?,?,?,?,?,?)";
+            "INSERT INTO tasks(kind,batch_id,target,payload,status,next_run_ms,deadline_ms,"
+            " max_attempts,actor,created_ms) VALUES('relay',?,?,?,?,?,?,?,?,?)";
         if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
             exec("ROLLBACK", err);
             err = "db error";
@@ -344,15 +353,13 @@ bool AdminDb::relayTaskCreate(const std::string& batch, const std::string& name,
         }
         sqlite3_bind_text(st, 1, batch.c_str(), -1, SQLITE_TRANSIENT);
         sqlite3_bind_text(st, 2, devids[i].c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(st, 3, name.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 3, tj.c_str(), -1, SQLITE_TRANSIENT);
         sqlite3_bind_text(st, 4, status, -1, SQLITE_TRANSIENT);
         sqlite3_bind_int64(st, 5, row_start);
         sqlite3_bind_int64(st, 6, deadline_ms);
         sqlite3_bind_int(st, 7, max_retries);
         sqlite3_bind_text(st, 8, actor.c_str(), -1, SQLITE_TRANSIENT);
         sqlite3_bind_int64(st, 9, now);
-        sqlite3_bind_int64(st, 10, list_rev);
-        sqlite3_bind_int(st, 11, w);
         int rc = sqlite3_step(st);
         sqlite3_finalize(st);
         if (rc != SQLITE_DONE) {
@@ -370,9 +377,9 @@ bool AdminDb::relayTaskActive(std::string& json_out) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
     const char* sql =
-        "SELECT batch_id,name,list_rev,allow_leave,mode,wave_size,wave_interval_s,"
+        "SELECT id,name,list_rev,allow_leave,mode,wave_size,wave_interval_s,"
         " fail_threshold_pct,total_waves,current_wave,wave_done_ms,start_at_ms,deadline_at_ms,status"
-        " FROM relay_sync_task WHERE status IN ('scheduled','running','paused') ORDER BY created_ms";
+        " FROM task_batches WHERE kind='relay' AND status IN ('scheduled','running','paused') ORDER BY created_ms";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     json arr = json::array();
     while (sqlite3_step(st) == SQLITE_ROW) {
@@ -419,8 +426,8 @@ bool AdminDb::relayTaskList(const std::string& status, const std::string& q, int
             // 受限账号一台设备都没分配：不能退化成“不过滤”
             where += " AND 0";
         } else {
-            where += " AND EXISTS(SELECT 1 FROM distribution_tasks i WHERE i.batch_id=t.batch_id"
-                     " AND i.kind='relay' AND i.devid IN (";
+            where += " AND EXISTS(SELECT 1 FROM tasks i WHERE i.batch_id=t.id"
+                     " AND i.kind='relay' AND i.target IN (";
             for (size_t i = 0; i < devids.size(); ++i) {
                 if (i) where += ",";
                 where += "?";
@@ -433,7 +440,7 @@ bool AdminDb::relayTaskList(const std::string& status, const std::string& q, int
     if (page_size < 1 || page_size > 200) page_size = 20;
 
     sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db_, ("SELECT COUNT(*) FROM relay_sync_task t" + where).c_str(), -1, &st, nullptr) != SQLITE_OK)
+    if (sqlite3_prepare_v2(db_, ("SELECT COUNT(*) FROM task_batches t" + where).c_str(), -1, &st, nullptr) != SQLITE_OK)
         return false;
     for (size_t i = 0; i < args.size(); ++i)
         sqlite3_bind_text(st, (int)i + 1, args[i].c_str(), -1, SQLITE_TRANSIENT);
@@ -442,15 +449,15 @@ bool AdminDb::relayTaskList(const std::string& status, const std::string& q, int
     sqlite3_finalize(st);
 
     std::string sql =
-        "SELECT t.batch_id,t.name,t.list_rev,t.mode,t.total_waves,t.current_wave,t.status,"
+        "SELECT t.id,t.name,t.list_rev,t.mode,t.total_waves,t.current_wave,t.status,"
         " t.start_at_ms,t.deadline_at_ms,t.actor,t.created_ms,t.finished_ms,t.allow_leave,"
-        " (SELECT COUNT(*) FROM distribution_tasks i WHERE i.batch_id=t.batch_id AND i.kind='relay'),"
-        " (SELECT COUNT(*) FROM distribution_tasks i WHERE i.batch_id=t.batch_id AND i.kind='relay' AND i.status='success'),"
-        " (SELECT COUNT(*) FROM distribution_tasks i WHERE i.batch_id=t.batch_id AND i.kind='relay' AND i.status='failed'),"
-        " (SELECT COUNT(*) FROM distribution_tasks i WHERE i.batch_id=t.batch_id AND i.kind='relay' AND i.status='timeout'),"
-        " (SELECT COUNT(*) FROM distribution_tasks i WHERE i.batch_id=t.batch_id AND i.kind='relay' AND i.status='pending'),"
-        " (SELECT COUNT(*) FROM distribution_tasks i WHERE i.batch_id=t.batch_id AND i.kind='relay' AND i.status IN ('scheduled','queued','running'))"
-        " FROM relay_sync_task t" + where + " ORDER BY t.created_ms DESC LIMIT ? OFFSET ?";
+        " (SELECT COUNT(*) FROM tasks i WHERE i.batch_id=t.id AND i.kind='relay'),"
+        " (SELECT COUNT(*) FROM tasks i WHERE i.batch_id=t.id AND i.kind='relay' AND i.status='success'),"
+        " (SELECT COUNT(*) FROM tasks i WHERE i.batch_id=t.id AND i.kind='relay' AND i.status='failed'),"
+        " (SELECT COUNT(*) FROM tasks i WHERE i.batch_id=t.id AND i.kind='relay' AND i.status='timeout'),"
+        " (SELECT COUNT(*) FROM tasks i WHERE i.batch_id=t.id AND i.kind='relay' AND i.status='pending'),"
+        " (SELECT COUNT(*) FROM tasks i WHERE i.batch_id=t.id AND i.kind='relay' AND i.status IN ('scheduled','queued','running'))"
+        " FROM task_batches t" + where + " ORDER BY t.created_ms DESC LIMIT ? OFFSET ?";
     if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
     int idx = 1;
     for (size_t i = 0; i < args.size(); ++i)
@@ -496,10 +503,10 @@ bool AdminDb::relayTaskGet(const std::string& batch, std::string& json_out, std:
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
     const char* sql =
-        "SELECT batch_id,name,list_json,list_rev,allow_leave,mode,wave_size,wave_interval_s,"
+        "SELECT id,name,list_json,list_rev,allow_leave,mode,wave_size,wave_interval_s,"
         " fail_threshold_pct,total_waves,current_wave,wave_done_ms,status,start_at_ms,"
         " deadline_at_ms,max_retries,actor,created_ms,finished_ms"
-        " FROM relay_sync_task WHERE batch_id=?";
+        " FROM task_batches WHERE id=? AND kind='relay'";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) { err = "db error"; return false; }
     sqlite3_bind_text(st, 1, batch.c_str(), -1, SQLITE_TRANSIENT);
     if (sqlite3_step(st) != SQLITE_ROW) {
@@ -544,8 +551,8 @@ bool AdminDb::relayTaskItems(const std::string& batch, std::string& json_out) {
     sqlite3_stmt* st = nullptr;
     const char* sql =
         "SELECT id,devid,wave,status,error,payload_rev,start_at_ms,started_ms,finished_ms,"
-        " retry_count,max_retries FROM distribution_tasks"
-        " WHERE batch_id=? AND kind='relay' ORDER BY wave,devid";
+        " retry_count,max_retries FROM tasks"
+        " WHERE batch_id=? AND kind='relay' ORDER BY wave,target";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_text(st, 1, batch.c_str(), -1, SQLITE_TRANSIENT);
     json arr = json::array();
@@ -573,10 +580,10 @@ bool AdminDb::relayTaskDue(std::string& json_out) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
     const char* sql =
-        "SELECT id,batch_id,devid,status,start_at_ms,deadline_at_ms,retry_count,max_retries,"
-        " next_retry_ms,started_ms,payload_rev,error,wave FROM distribution_tasks"
+        "SELECT id,batch_id,target,status,start_at_ms,deadline_at_ms,retry_count,max_retries,"
+        " next_retry_ms,started_ms,payload_rev,error,wave FROM tasks"
         " WHERE kind='relay' AND status IN ('scheduled','queued','running','pending')"
-        " AND batch_id IN (SELECT batch_id FROM relay_sync_task WHERE status IN ('scheduled','running'))"
+        " AND batch_id IN (SELECT id FROM task_batches WHERE kind='relay' AND status IN ('scheduled','running'))"
         " ORDER BY wave,id";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     json arr = json::array();
@@ -605,7 +612,7 @@ bool AdminDb::relayTaskDue(std::string& json_out) {
 bool AdminDb::relayTaskPayload(const std::string& batch, std::string& json_out, long long& rev) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db_, "SELECT list_json,list_rev FROM relay_sync_task WHERE batch_id=?",
+    if (sqlite3_prepare_v2(db_, "SELECT list_json,list_rev FROM task_batches WHERE id=? AND kind='relay'",
                            -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_text(st, 1, batch.c_str(), -1, SQLITE_TRANSIENT);
     bool ok = false;
@@ -622,7 +629,7 @@ bool AdminDb::relayTaskSetStatus(const std::string& batch, const std::string& st
                                 long long finished_ms) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db_, "UPDATE relay_sync_task SET status=?, finished_ms=? WHERE batch_id=?",
+    if (sqlite3_prepare_v2(db_, "UPDATE task_batches SET status=?, finished_ms=? WHERE id=?",
                            -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_text(st, 1, status.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int64(st, 2, finished_ms);
@@ -635,8 +642,8 @@ bool AdminDb::relayTaskSetStatus(const std::string& batch, const std::string& st
 bool AdminDb::relayTaskPauseStale(long long rev, int& n) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    const char* sql = "UPDATE relay_sync_task SET status='paused'"
-                      " WHERE status IN ('scheduled','running') AND list_rev<>?";
+    const char* sql = "UPDATE task_batches SET status='paused'"
+                      " WHERE kind='relay' AND status IN ('scheduled','running') AND list_rev<>?";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_int64(st, 1, rev);
     int rc = sqlite3_step(st);
@@ -648,7 +655,7 @@ bool AdminDb::relayTaskPauseStale(long long rev, int& n) {
 bool AdminDb::relayTaskSetWave(const std::string& batch, int wave, long long wave_done_ms) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db_, "UPDATE relay_sync_task SET current_wave=?, wave_done_ms=? WHERE batch_id=?",
+    if (sqlite3_prepare_v2(db_, "UPDATE task_batches SET current_wave=?, wave_done_ms=? WHERE id=?",
                            -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_int(st, 1, wave);
     sqlite3_bind_int64(st, 2, wave_done_ms);
@@ -662,7 +669,7 @@ bool AdminDb::relayTaskReleaseWave(const std::string& batch, int wave, long long
                                    std::string& err) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    const char* sql = "UPDATE distribution_tasks SET status='scheduled', start_at_ms=?"
+    const char* sql = "UPDATE tasks SET status='scheduled', next_run_ms=?"
                       " WHERE batch_id=? AND kind='relay' AND wave=? AND status='waiting'";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
         err = "db error";
@@ -686,7 +693,7 @@ bool AdminDb::relayTaskWaveStats(const std::string& batch, int wave, int& succes
     pending = countByStatus(db_, batch.c_str(), "'pending'", wave);
     active = countByStatus(db_, batch.c_str(), "'scheduled','queued','running'", wave);
     total = countByStatus(db_, batch.c_str(),
-                          "'success','failed','timeout','pending','cancelled','scheduled','queued','running'", wave);
+                          "'success','failed','timeout','pending','canceled','scheduled','queued','running'", wave);
     return true;
 }
 
@@ -705,7 +712,7 @@ bool AdminDb::relayTaskOverall(const std::string& batch, int& success, int& fail
 bool AdminDb::relayTaskCancelPending(const std::string& batch, int& n) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    const char* sql = "UPDATE distribution_tasks SET status='cancelled', error='cancelled'"
+    const char* sql = "UPDATE tasks SET status='canceled', error='canceled'"
                       " WHERE batch_id=? AND kind='relay'"
                       " AND status IN ('waiting','scheduled','queued','running','pending')";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
@@ -719,7 +726,7 @@ bool AdminDb::relayTaskCancelPending(const std::string& batch, int& n) {
 bool AdminDb::relayItemMarkRunning(long long id, long long started_ms) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    const char* sql = "UPDATE distribution_tasks SET status='running', started_ms=?, error='' WHERE id=?";
+    const char* sql = "UPDATE tasks SET status='running', started_ms=?, error='' WHERE id=?";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_int64(st, 1, started_ms);
     sqlite3_bind_int64(st, 2, id);
@@ -733,7 +740,7 @@ bool AdminDb::relayTaskRetryFailed(const std::string& batch, int& n, int& min_wa
     min_wave = 0;
     sqlite3_stmt* st = nullptr;
     if (sqlite3_prepare_v2(db_,
-                           "SELECT MIN(wave) FROM distribution_tasks WHERE batch_id=? AND kind='relay'"
+                           "SELECT MIN(wave) FROM tasks WHERE batch_id=? AND kind='relay'"
                            " AND status IN ('failed','timeout')",
                            -1, &st, nullptr) == SQLITE_OK) {
         sqlite3_bind_text(st, 1, batch.c_str(), -1, SQLITE_TRANSIENT);
@@ -742,8 +749,8 @@ bool AdminDb::relayTaskRetryFailed(const std::string& batch, int& n, int& min_wa
     sqlite3_finalize(st);
     st = nullptr;
     // 手动重试给的是新一轮机会：重置重试计数，否则已用满的设备一超时就再次失败
-    const char* sql = "UPDATE distribution_tasks SET status='queued', next_retry_ms=0, error='',"
-                      " retry_count=0 WHERE batch_id=? AND kind='relay'"
+    const char* sql = "UPDATE tasks SET status='queued', next_run_ms=0, error='',"
+                      " attempt=0 WHERE batch_id=? AND kind='relay'"
                       " AND status IN ('failed','timeout')";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_text(st, 1, batch.c_str(), -1, SQLITE_TRANSIENT);

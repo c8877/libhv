@@ -206,7 +206,7 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
 - 指标为空通常是没有采样（设备离线/刚接入）或超出保留期，不要当成故障。
 
 ## tasks | 任务,分发,ota,升级,包,失败,重试,超时,冲突,版本
-- 任务分普通文件分发与 OTA；都落 distribution_tasks，状态：scheduled→queued→running→（verifying→installing→confirming）→success，失败为 failed/timeout/conflict/unsupported/canceled。
+- 任务分文件分发、OTA、中继列表下发、部署作业四类，统一落 tasks 表（kind=file/ota/relay/deploy），批次在 task_batches，日志与阶段历史在 task_events；统一读接口是 `GET /api/v1/tasks`、`/api/v1/tasks/:id`、`/api/v1/tasks/:id/events`。文件/OTA 状态：scheduled→queued→running→success，失败为 failed/timeout/conflict/unsupported/canceled。
 - OTA 流程：包上传仓库 → 按架构选设备 → 传输 → agent 校验大小/哈希/版本/架构 → 安装 → 重启确认；新版本连续起不来会回滚。
 - 失败处理：retry（截止前）、extend（timeout 可延一次 ≤24h）、verify（比对设备文件哈希）、force。
 - 常见失败：包不存在/哈希不符、架构不匹配、磁盘空间不足、设备离线、截止时间到、同设备同文件已成功（conflict）。
@@ -255,6 +255,6 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
 - 401：未登录/会话过期/令牌无效；403：资源键或设备范围不足；404：设备不存在或离线；409：作业 hash 不一致或待审批。
 - OPEN_FAIL acl denied：接入账号没加组或组里没该设备/端口；shell disabled：agent 未开 shell。
 - 502（助手）：上游模型 4xx/5xx 或连不上；看错误里的原始原因，先修 endpoint/key/model。
-- 任务失败：看 distribution_tasks 的 error/retry/deadline；OTA 看 verifying/installing/confirming 停在哪一步。
+- 任务失败：看 `/api/v1/tasks/:id` 的 error/attempt/next_run_ms/deadline_ms 与 events；OTA 的阶段在 progress.phase（verifying/installing/confirming）。
 - 平台级异常：看 /metrics、实时事件里的 bus.dropped/lost、relay 日志；不要凭单条告警下结论。
 给出排查建议时要可执行：查哪个页面/接口、看哪个字段、下一步命令（已接入且有 exec 的设备可以提议执行）。

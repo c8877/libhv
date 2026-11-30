@@ -80,6 +80,7 @@ private:
     void        registerDeployRoutes();       // deploy/api_deploy_routes.cpp
     void        registerDeviceRoutes();       // api_agents.cpp
     void        registerDistRoutes();         // api_dist.cpp
+    void        registerTaskRoutes();       // ops/api_tasks.cpp
     void        registerOpsRoutes();
     void        registerOperationRoutes();  // api_operations.cpp          // api_ops.cpp
     void        registerPermissionRoutes();   // api_permission.cpp
@@ -96,11 +97,10 @@ private:
     int         serveFrontend(const HttpContextPtr& ctx, const char* name, const char* ctype,
                               int source = kAdminWebBoth);
 
-    // 后台 worker（api_dist.cpp / api_relay.cpp）：由 spawnWorker 托管，stop 时 join
-    void distLoop();
-    void distTick();
-    void relaySyncLoop();
-    void relaySyncTick();
+    // 任务调度（ops/task_engine.cpp）：一个线程推进所有 kind，由 spawnWorker 托管
+    void taskLoop();
+    void distTick();        // file/ota 行级状态机（api_dist.cpp）
+    void relaySyncTick();   // 中继下发批次与逐设备行（api_relay.cpp）
     // 中继地址字典：DB 有序列表 → "h:p,..."（启动与保存后应用）
     bool relayListSpec(std::string& servers);
     // 中继同步任务（api_relay.cpp）

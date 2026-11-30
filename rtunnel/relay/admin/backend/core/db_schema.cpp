@@ -26,33 +26,95 @@ bool AdminDb::migrate(std::string& err) {
         " value TEXT NOT NULL DEFAULT '',"
         " updated_ms INTEGER NOT NULL DEFAULT 0,"
         " updated_by TEXT NOT NULL DEFAULT '');"
-        "CREATE TABLE IF NOT EXISTS distribution_tasks("
+        // 任务：file/ota/relay/deploy 共用一张表。kind 之间的差异都在 payload/progress
+        // 两个 JSON 里，不再给表加列；后面的 GENERATED 列只是给旧的读法留别名，
+        // 写入仍然只写真实列（target/payload/progress/...），避免两处真相。
+        "CREATE TABLE IF NOT EXISTS tasks("
         " id INTEGER PRIMARY KEY AUTOINCREMENT,"
-        " batch_id TEXT NOT NULL,"
-        " devid TEXT NOT NULL,"
         " kind TEXT NOT NULL DEFAULT 'file',"
-        " target_version TEXT NOT NULL DEFAULT '',"
-        " file_name TEXT NOT NULL,"
-        " file_size INTEGER NOT NULL,"
-        " file_sha TEXT NOT NULL DEFAULT '',"
-        " sub_dir TEXT NOT NULL DEFAULT '',"
-        " target_path TEXT NOT NULL DEFAULT '',"
-        " status TEXT NOT NULL DEFAULT 'scheduled',"
-        " start_at_ms INTEGER NOT NULL DEFAULT 0,"
-        " deadline_at_ms INTEGER NOT NULL DEFAULT 0,"
-        " retry_count INTEGER NOT NULL DEFAULT 0,"
-        " max_retries INTEGER NOT NULL DEFAULT 3,"
-        " next_retry_ms INTEGER NOT NULL DEFAULT 0,"
-        " extend_count INTEGER NOT NULL DEFAULT 0,"
-        " sent INTEGER NOT NULL DEFAULT 0,"
+        " batch_id TEXT NOT NULL DEFAULT '',"
+        " target TEXT NOT NULL DEFAULT '',"
+        " payload TEXT NOT NULL DEFAULT '{}',"
+        " progress TEXT NOT NULL DEFAULT '{}',"
+        " status TEXT NOT NULL DEFAULT 'queued',"
+        " attempt INTEGER NOT NULL DEFAULT 0,"
+        " max_attempts INTEGER NOT NULL DEFAULT 3,"
+        " next_run_ms INTEGER NOT NULL DEFAULT 0,"
+        " deadline_ms INTEGER NOT NULL DEFAULT 0,"
         " error TEXT NOT NULL DEFAULT '',"
-        " relay_tid INTEGER NOT NULL DEFAULT 0,"
         " actor TEXT NOT NULL DEFAULT '',"
         " created_ms INTEGER NOT NULL DEFAULT 0,"
         " started_ms INTEGER NOT NULL DEFAULT 0,"
-        " finished_ms INTEGER NOT NULL DEFAULT 0);"
-        "CREATE INDEX IF NOT EXISTS idx_dist_due ON distribution_tasks(status, start_at_ms);"
-        "CREATE INDEX IF NOT EXISTS idx_dist_dead ON distribution_tasks(status, deadline_at_ms);"
+        " finished_ms INTEGER NOT NULL DEFAULT 0,"
+        " devid TEXT GENERATED ALWAYS AS (target) VIRTUAL,"
+        " target_version TEXT GENERATED ALWAYS AS (json_extract(payload,'$.version')) VIRTUAL,"
+        " file_name TEXT GENERATED ALWAYS AS (json_extract(payload,'$.file')) VIRTUAL,"
+        " file_size INTEGER GENERATED ALWAYS AS (CAST(json_extract(payload,'$.size') AS INTEGER)) VIRTUAL,"
+        " file_sha TEXT GENERATED ALWAYS AS (json_extract(payload,'$.sha')) VIRTUAL,"
+        " sub_dir TEXT GENERATED ALWAYS AS (json_extract(payload,'$.sub')) VIRTUAL,"
+        " target_path TEXT GENERATED ALWAYS AS (json_extract(payload,'$.dir')) VIRTUAL,"
+        " payload_rev INTEGER GENERATED ALWAYS AS (CAST(json_extract(payload,'$.rev') AS INTEGER)) VIRTUAL,"
+        " wave INTEGER GENERATED ALWAYS AS (CAST(json_extract(payload,'$.wave') AS INTEGER)) VIRTUAL,"
+        " host_id INTEGER GENERATED ALWAYS AS (CAST(json_extract(payload,'$.host_id') AS INTEGER)) VIRTUAL,"
+        " host TEXT GENERATED ALWAYS AS (target) VIRTUAL,"
+        " username TEXT GENERATED ALWAYS AS (json_extract(payload,'$.user')) VIRTUAL,"
+        " component TEXT GENERATED ALWAYS AS (json_extract(payload,'$.component')) VIRTUAL,"
+        " version TEXT GENERATED ALWAYS AS (json_extract(payload,'$.version')) VIRTUAL,"
+        " arch TEXT GENERATED ALWAYS AS (json_extract(payload,'$.arch')) VIRTUAL,"
+        " variant TEXT GENERATED ALWAYS AS (json_extract(payload,'$.variant')) VIRTUAL,"
+        " pkg TEXT GENERATED ALWAYS AS (json_extract(payload,'$.pkg')) VIRTUAL,"
+        " prefix TEXT GENERATED ALWAYS AS (json_extract(payload,'$.prefix')) VIRTUAL,"
+        " options TEXT GENERATED ALWAYS AS (json_extract(payload,'$.options')) VIRTUAL,"
+        " step TEXT GENERATED ALWAYS AS (json_extract(progress,'$.step')) VIRTUAL,"
+        " sent INTEGER GENERATED ALWAYS AS (CAST(json_extract(progress,'$.sent') AS INTEGER)) VIRTUAL,"
+        " relay_tid INTEGER GENERATED ALWAYS AS (CAST(json_extract(progress,'$.relay_tid') AS INTEGER)) VIRTUAL,"
+        " extend_count INTEGER GENERATED ALWAYS AS (CAST(json_extract(progress,'$.extend') AS INTEGER)) VIRTUAL,"
+        " start_at_ms INTEGER GENERATED ALWAYS AS (next_run_ms) VIRTUAL,"
+        " next_retry_ms INTEGER GENERATED ALWAYS AS (next_run_ms) VIRTUAL,"
+        " deadline_at_ms INTEGER GENERATED ALWAYS AS (deadline_ms) VIRTUAL,"
+        " retry_count INTEGER GENERATED ALWAYS AS (attempt) VIRTUAL,"
+        " max_retries INTEGER GENERATED ALWAYS AS (max_attempts) VIRTUAL);"
+        "CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(kind, status, next_run_ms);"
+        "CREATE INDEX IF NOT EXISTS idx_tasks_dead ON tasks(status, deadline_ms);"
+        "CREATE INDEX IF NOT EXISTS idx_tasks_batch ON tasks(batch_id, kind, status);"
+        "CREATE INDEX IF NOT EXISTS idx_tasks_target ON tasks(kind, target);"
+        "CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_ms);"
+        // 事件：部署作业的 step log、OTA 的阶段历史都落这里，按 task_id 顺序回放
+        "CREATE TABLE IF NOT EXISTS task_events("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " task_id INTEGER NOT NULL,"
+        " ts_ms INTEGER NOT NULL DEFAULT 0,"
+        " level TEXT NOT NULL DEFAULT 'info',"
+        " step TEXT NOT NULL DEFAULT '',"
+        " message TEXT NOT NULL DEFAULT '');"
+        "CREATE INDEX IF NOT EXISTS idx_task_events_task ON task_events(task_id, id);"
+        // 批次：任务集合。wave 释放、失败率闸门、批次收尾都挂在批次上
+        "CREATE TABLE IF NOT EXISTS task_batches("
+        " id TEXT PRIMARY KEY,"
+        " kind TEXT NOT NULL DEFAULT 'relay',"
+        " name TEXT NOT NULL DEFAULT '',"
+        " payload TEXT NOT NULL DEFAULT '{}',"
+        " status TEXT NOT NULL DEFAULT 'scheduled',"
+        " wave_size INTEGER NOT NULL DEFAULT 0,"
+        " wave_interval_s INTEGER NOT NULL DEFAULT 0,"
+        " fail_threshold_pct INTEGER NOT NULL DEFAULT 0,"
+        " current_wave INTEGER NOT NULL DEFAULT 0,"
+        " total_waves INTEGER NOT NULL DEFAULT 1,"
+        " start_at_ms INTEGER NOT NULL DEFAULT 0,"
+        " deadline_ms INTEGER NOT NULL DEFAULT 0,"
+        " wave_done_ms INTEGER NOT NULL DEFAULT 0,"
+        " max_attempts INTEGER NOT NULL DEFAULT 3,"
+        " actor TEXT NOT NULL DEFAULT '',"
+        " created_ms INTEGER NOT NULL DEFAULT 0,"
+        " started_ms INTEGER NOT NULL DEFAULT 0,"
+        " finished_ms INTEGER NOT NULL DEFAULT 0,"
+        " list_rev INTEGER GENERATED ALWAYS AS (CAST(json_extract(payload,'$.rev') AS INTEGER)) VIRTUAL,"
+        " allow_leave INTEGER GENERATED ALWAYS AS (CAST(json_extract(payload,'$.allow_leave') AS INTEGER)) VIRTUAL,"
+        " mode TEXT GENERATED ALWAYS AS (json_extract(payload,'$.mode')) VIRTUAL,"
+        " list_json TEXT GENERATED ALWAYS AS (json_extract(payload,'$.list')) VIRTUAL,"
+        " deadline_at_ms INTEGER GENERATED ALWAYS AS (deadline_ms) VIRTUAL,"
+        " max_retries INTEGER GENERATED ALWAYS AS (max_attempts) VIRTUAL);"
+        "CREATE INDEX IF NOT EXISTS idx_task_batches_status ON task_batches(kind, status);"
         "CREATE TABLE IF NOT EXISTS file_meta("
         " name TEXT PRIMARY KEY,"
         " size INTEGER NOT NULL DEFAULT 0,"
@@ -402,7 +464,7 @@ bool AdminDb::migrate(std::string& err) {
         " extra TEXT NOT NULL DEFAULT '',"
         " created_ms INTEGER NOT NULL);"
         "CREATE INDEX IF NOT EXISTS idx_ai_messages_session ON ai_messages(session_id,id);"
-        // relay 地址字典 + 有序下发列表 + 同步任务（逐设备行复用 distribution_tasks）
+        // relay 地址字典 + 有序下发列表（同步任务在 task_batches/tasks，kind='relay'）
         "CREATE TABLE IF NOT EXISTS relay_dict("
         " id INTEGER PRIMARY KEY AUTOINCREMENT,"
         " host TEXT NOT NULL,"
@@ -418,27 +480,7 @@ bool AdminDb::migrate(std::string& err) {
         " endpoint_id INTEGER NOT NULL UNIQUE,"
         " added_by TEXT NOT NULL DEFAULT '',"
         " added_ms INTEGER NOT NULL DEFAULT 0);"
-        "CREATE TABLE IF NOT EXISTS relay_sync_task("
-        " batch_id TEXT PRIMARY KEY,"
-        " name TEXT NOT NULL DEFAULT '',"
-        " list_json TEXT NOT NULL DEFAULT '',"
-        " list_rev INTEGER NOT NULL DEFAULT 0,"
-        " allow_leave INTEGER NOT NULL DEFAULT 0,"
-        " mode TEXT NOT NULL DEFAULT 'once',"
-        " wave_size INTEGER NOT NULL DEFAULT 0,"
-        " wave_interval_s INTEGER NOT NULL DEFAULT 0,"
-        " fail_threshold_pct INTEGER NOT NULL DEFAULT 0,"
-        " total_waves INTEGER NOT NULL DEFAULT 1,"
-        " current_wave INTEGER NOT NULL DEFAULT 0,"
-        " wave_done_ms INTEGER NOT NULL DEFAULT 0,"
-        " status TEXT NOT NULL DEFAULT 'scheduled',"
-        " start_at_ms INTEGER NOT NULL DEFAULT 0,"
-        " deadline_at_ms INTEGER NOT NULL DEFAULT 0,"
-        " max_retries INTEGER NOT NULL DEFAULT 3,"
-        " actor TEXT NOT NULL DEFAULT '',"
-        " created_ms INTEGER NOT NULL DEFAULT 0,"
-        " finished_ms INTEGER NOT NULL DEFAULT 0);"
-        "CREATE INDEX IF NOT EXISTS idx_relay_task_due ON relay_sync_task(status, start_at_ms);"
+
         // 告警事件：给人看与确认的队列，只留最近 2000 条（长期记录在审计文件）
         "CREATE TABLE IF NOT EXISTS alert_events("
         " id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -467,34 +509,12 @@ bool AdminDb::migrate(std::string& err) {
         " created_ms INTEGER NOT NULL DEFAULT 0,"
         " updated_ms INTEGER NOT NULL DEFAULT 0);"
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_deploy_host_addr ON deploy_hosts(host,port,username);"
-        // 部署作业：一条 = 一次把某个组件装到某台主机；日志不断追加（保留尾部 128KB）
-        "CREATE TABLE IF NOT EXISTS deploy_jobs("
-        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
-        " host_id INTEGER NOT NULL DEFAULT 0,"
-        " host TEXT NOT NULL DEFAULT '',"
-        " username TEXT NOT NULL DEFAULT '',"
-        " component TEXT NOT NULL DEFAULT '',"
-        " version TEXT NOT NULL DEFAULT '',"
-        " arch TEXT NOT NULL DEFAULT '',"
-        " variant TEXT NOT NULL DEFAULT '',"
-        " pkg TEXT NOT NULL DEFAULT '',"
-        " prefix TEXT NOT NULL DEFAULT '',"
-        " options TEXT NOT NULL DEFAULT '',"
-        " status TEXT NOT NULL DEFAULT 'queued',"
-        " step TEXT NOT NULL DEFAULT '',"
-        " log TEXT NOT NULL DEFAULT '',"
-        " error TEXT NOT NULL DEFAULT '',"
-        " actor TEXT NOT NULL DEFAULT '',"
-        " created_ms INTEGER NOT NULL DEFAULT 0,"
-        " started_ms INTEGER NOT NULL DEFAULT 0,"
-        " finished_ms INTEGER NOT NULL DEFAULT 0);"
-        "CREATE INDEX IF NOT EXISTS idx_deploy_jobs_host ON deploy_jobs(host_id,id);"
-        "CREATE INDEX IF NOT EXISTS idx_deploy_jobs_status ON deploy_jobs(status,id);"
+
         "UPDATE users SET role='admin' WHERE role='superadmin';"
         "UPDATE users SET role='viewer' WHERE role='user';",
         err)) return false;
 
-    // 增量迁移：distribution_tasks 增加 OTA 字段（老库没有）
+    // 增量迁移：老库补列
     auto hasColumn = [&](const char* table, const char* col) {
         std::string sql = std::string("PRAGMA table_info(") + table + ")";
         sqlite3_stmt* st = nullptr;
@@ -508,22 +528,6 @@ bool AdminDb::migrate(std::string& err) {
         }
         return found;
     };
-    if (!hasColumn("distribution_tasks", "kind")) {
-        if (!exec("ALTER TABLE distribution_tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'file'", err)) return false;
-    }
-    if (!hasColumn("distribution_tasks", "target_version")) {
-        if (!exec("ALTER TABLE distribution_tasks ADD COLUMN target_version TEXT NOT NULL DEFAULT ''", err)) return false;
-    }
-    // relay 同步任务：列表版本与灰度批次（老库没有）
-    if (!hasColumn("distribution_tasks", "payload_rev")) {
-        if (!exec("ALTER TABLE distribution_tasks ADD COLUMN payload_rev INTEGER NOT NULL DEFAULT 0", err)) return false;
-    }
-    if (!hasColumn("distribution_tasks", "wave")) {
-        if (!exec("ALTER TABLE distribution_tasks ADD COLUMN wave INTEGER NOT NULL DEFAULT 0", err)) return false;
-    }
-    exec("CREATE INDEX IF NOT EXISTS idx_dist_kind ON distribution_tasks(kind, status)", err);
-    // 任务详情/巡检都按 batch_id + kind + status 过滤
-    exec("CREATE INDEX IF NOT EXISTS idx_dist_batch ON distribution_tasks(batch_id, kind, status)", err);
     // 角色不再直接授予权限：老库把「未显式分组」的账号补进对应内置组，再删掉旧标记。
     // 显式分过组（perm_explicit=1）但不属于任何组的账号保持零权限；
     // 例外：role=admin 的账号没有组时补进超级组，避免唯一管理员被锁在门外。
@@ -630,5 +634,8 @@ bool AdminDb::migrate(std::string& err) {
     exec("DELETE FROM settings WHERE key LIKE 'ai.%'", err);
     exec("DELETE FROM perm_group_resources WHERE resource_key='ai.config'", err);
     exec("DELETE FROM perm_resources WHERE key='ai.config'", err);
+    // 三张旧任务表（distribution_tasks / relay_sync_task / deploy_jobs）迁到
+    // tasks / task_batches / task_events，迁完校验行数并删旧表。幂等：标记位 + 行数。
+    if (!taskMigrateLegacy(err)) return false;
     return true;
 }
