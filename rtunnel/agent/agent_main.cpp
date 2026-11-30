@@ -1,0 +1,431 @@
+// agent 入口：构造、命令行解析、信号处理与启动顺序。
+#include "agent_app.hpp"
+#include "agent_util.hpp"
+#include "ota_internal.hpp"
+
+#include "common/device_fp.hpp"
+#include "common/logging.hpp"
+#include "common/sha256.hpp"
+#include "common/token_util.hpp"
+#include "hversion.h"
+#include "cpputil/hstring.h"
+
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <string>
+
+#include <signal.h>
+#include <unistd.h>
+
+#ifdef RTUNNEL_AGENT_WEB
+#include "agent_web.hpp"
+#endif
+
+// ---------------------------------------------------------------- 入口
+
+AgentApp::AgentApp() {
+    // 服务操作与目录扫描共用 AgentApp 的阻塞 worker：
+    // 高优先级给列表/启停，低优先级给 unit-file 清单这类后台补充。
+    svc_.setExecutor([this](std::function<void()> fn, bool high) {
+        return workerSubmit(std::move(fn), high);
+    });
+}
+
+int AgentApp::run(int argc, char** argv) {
+    started_ms_ = agentMonotonicMs();
+    for (int i = 0; i < argc; ++i) {
+        if (i) args_line += " ";
+        args_line += argv[i];
+    }
+    saved_argv.assign(argv, argv + argc);
+    std::string log_file;
+    unsigned    log_max_mb = 32;
+    bool        log_json = false;
+#ifdef RTUNNEL_AGENT_WEB
+    // 合并 lite/web 为同一个 unit 后，带 Web 的构建默认开启本地页；
+    // 配置文件里的 local_web 可以改地址或设为 false 关闭。
+    web_listen = "127.0.0.1:8080";
+    web_enabled = 1;
+#endif
+    {
+        char buf[4096];
+        ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+        if (n > 0) {
+            buf[n] = '\0';
+            self_path = buf;
+        }
+    }
+    {
+        const char* pfx = getenv("RTUNNEL_AGENT_PREFIX");
+        app_prefix_ = (pfx && pfx[0]) ? pfx : "/opt/rtunnel/agent";
+    }
+    std::vector<std::string> servers;
+    int print_fp = 0;
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--server") == 0 && i + 1 < argc) {
+            servers.push_back(argv[++i]);
+        }
+        else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
+            port = atoi(argv[++i]);
+        }
+        else if (strcmp(argv[i], "--devid") == 0 && i + 1 < argc) {
+            snprintf(devid, sizeof(devid), "%s", argv[++i]);
+        }
+        else if (strcmp(argv[i], "--allow") == 0 && i + 1 < argc) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "%s", argv[++i]);
+            char* save = NULL;
+            for (char* p = strtok_r(buf, ",", &save); p; p = strtok_r(NULL, ",", &save)) {
+                if (nallow < (int)(sizeof(allow_ports) / sizeof(int))) {
+                    allow_ports[nallow++] = atoi(p);
+                }
+            }
+        }
+        else if (strcmp(argv[i], "--allow-all") == 0) {
+            allow_all = 1;
+        }
+        else if (strcmp(argv[i], "--config-file") == 0 && i + 1 < argc) {
+            config_file = argv[++i];
+        }
+        else if (strcmp(argv[i], "--file-dir") == 0 && i + 1 < argc) {
+            file_dir = argv[++i];
+        }
+        else if (strcmp(argv[i], "--allow-tty") == 0 && i + 1 < argc) {
+            snprintf(allow_tty, sizeof(allow_tty), "%s", argv[++i]);
+        }
+        else if (strcmp(argv[i], "--allow-shell") == 0) {
+            allow_shell = 1;
+        }
+        else if (strcmp(argv[i], "--allow-exec") == 0 && i + 1 < argc) {
+            allow_exec = argv[++i];
+        }
+        else if (strcmp(argv[i], "--exec-timeout") == 0 && i + 1 < argc) {
+            exec_timeout_ms = atoi(argv[++i]);
+            if (exec_timeout_ms < 1000) exec_timeout_ms = 1000;
+            if (exec_timeout_ms > 300000) exec_timeout_ms = 300000;
+        }
+        else if (strcmp(argv[i], "--exec-max-bytes") == 0 && i + 1 < argc) {
+            exec_max_bytes = atoi(argv[++i]);
+            if (exec_max_bytes < 1024) exec_max_bytes = 1024;
+            if (exec_max_bytes > 4 * 1024 * 1024) exec_max_bytes = 4 * 1024 * 1024;
+        }
+        else if (strcmp(argv[i], "--allow-ota") == 0) {
+            allow_ota = 1;
+        }
+        else if (strcmp(argv[i], "--local-web") == 0) {
+#ifdef RTUNNEL_AGENT_WEB
+            if (i + 1 < argc && argv[i + 1][0] != '-')
+                web_listen = argv[++i];
+            else
+                web_listen = "127.0.0.1:8080";
+            web_enabled = 1;
+#else
+            // 老 web unit 会传 --local-web；lite 包升级到 web 设备时忽略而不是退出，
+            // 否则服务会 crash loop，设备再也无法通过 relay 完成下一次 OTA。
+            if (i + 1 < argc && argv[i + 1][0] != '-') ++i;
+            fprintf(stderr, "[agent] --local-web ignored: binary built without local web\n");
+#endif
+        }
+        else if (strcmp(argv[i], "--file-root") == 0 && i + 1 < argc) {
+            file_root = argv[++i];
+        }
+        else if (strcmp(argv[i], "--file-rw") == 0) {
+            file_rw = 1;
+        }
+        else if (strcmp(argv[i], "--file-ro") == 0) {
+            file_rw = 0;
+        }
+        else if (strcmp(argv[i], "--file-max-mb") == 0 && i + 1 < argc) {
+            file_max_mb = atoi(argv[++i]);
+        }
+        else if (strcmp(argv[i], "--file-token") == 0 && i + 1 < argc) {
+            file_token = argv[++i];
+        }
+        else if (strcmp(argv[i], "--svc-rw") == 0) {
+            svc_rw = 1;
+        }
+        else if (strcmp(argv[i], "--svc-ro") == 0) {
+            svc_rw = 0;
+        }
+        else if (strcmp(argv[i], "--no-svc") == 0) {
+            svc_enabled = 0;
+        }
+        else if (strcmp(argv[i], "--svc-token") == 0 && i + 1 < argc) {
+            svc_token = argv[++i];
+        }
+        else if (strcmp(argv[i], "--print-fingerprint") == 0) {
+            print_fp = 1;
+        }
+        else if (strcmp(argv[i], "--version") == 0) {
+            printf("%s\n", hv_version());
+            return 0;
+        }
+        else if (strcmp(argv[i], "--dtk") == 0 && i + 1 < argc) {
+            dtk = argv[++i];
+        }
+        else if (strcmp(argv[i], "--dtk-file") == 0 && i + 1 < argc) {
+            dtk_file = argv[++i];
+        }
+        else if (strcmp(argv[i], "--max-idle") == 0 && i + 1 < argc) {
+            max_idle = atoi(argv[++i]);
+        }
+        else if (strcmp(argv[i], "--tls-ca") == 0 && i + 1 < argc) {
+            snprintf(tls_ca, sizeof(tls_ca), "%s", argv[++i]);
+        }
+        else if (strcmp(argv[i], "--tls-cert") == 0 && i + 1 < argc) {
+            snprintf(tls_cert, sizeof(tls_cert), "%s", argv[++i]);
+        }
+        else if (strcmp(argv[i], "--tls-key") == 0 && i + 1 < argc) {
+            snprintf(tls_key, sizeof(tls_key), "%s", argv[++i]);
+        }
+        else if (strcmp(argv[i], "--tls-sni") == 0 && i + 1 < argc) {
+            snprintf(tls_sni, sizeof(tls_sni), "%s", argv[++i]);
+        }
+        else if (strcmp(argv[i], "--log-level") == 0) {
+            const char* v = i + 1 < argc ? argv[++i] : nullptr;
+            int level = v ? logParseLevel(v) : -1;
+            if (level < 0) {
+                fprintf(stderr, "--log-level 需要 debug|info|warn|error|off\n");
+                return 1;
+            }
+            logSetLevel(level);
+        }
+        else if (strcmp(argv[i], "--verbose") == 0) {
+            logSetLevel(RTLOG_DEBUG);
+        }
+        else if (strcmp(argv[i], "--log-json") == 0) {
+            log_json = true;
+        }
+        else if (strcmp(argv[i], "--log-file") == 0 && i + 1 < argc) {
+            log_file = argv[++i];
+        }
+        else if (strcmp(argv[i], "--log-max-mb") == 0 && i + 1 < argc) {
+            int n = atoi(argv[++i]);
+            log_max_mb = n < 0 ? 0u : (unsigned)n;
+        }
+        else {
+            fprintf(stderr,
+                    "Usage: %s --devid ID [--server H[:P] ...] [--port P] [--allow 22,80] [--allow-all]\n"
+                    "          [--config-file FILE] [--allow-shell [--max-idle SEC]] [--allow-ota]\n"
+                    "          [--dtk TOKEN | --dtk-file FILE] 设备连接令牌（一键安装写入，配合设备指纹）\n"
+                    "          [--print-fingerprint] 打印本机设备指纹与分量后退出\n"
+                    "          [--allow-tty /dev/ttyS0,/dev/ttyS1] [--log-level LEVEL] [--verbose]\n"
+                    "          [--log-file PREFIX [--log-max-mb N]] [--log-json]\n"
+#ifdef RTUNNEL_AGENT_WEB
+                    "          [--local-web [ADDR:]PORT]\n"
+#endif
+                    "          [--file-dir DIR] [--file-root DIR] [--file-rw|--file-ro] [--file-max-mb N] [--file-token T]\n"
+                    "          [--svc-rw|--svc-ro] [--no-svc] [--svc-token T]\n"
+                    "       --server 可重复或逗号分隔，故障时按顺序自动切换（最多 8 个）\n",
+                    argv[0]);
+            return 1;
+        }
+    }
+    logSetJson(log_json);
+    if (!log_file.empty()) logSetFile(log_file.c_str(), log_max_mb);
+    if (print_fp) {
+        rtfp::DeviceFp fp = rtfp::collect();
+        printf("fingerprint %s\n", fp.hash.c_str());
+        printf("source %s\n", fp.source.c_str());
+        printf("components %s\n", fp.json().c_str());
+        return 0;
+    }
+    if (devid[0] == '\0') {
+        fprintf(stderr, "--devid is required\n");
+        return 1;
+    }
+
+    // dtk 可以放文件（一键安装用 0600），也可以直接 --dtk；进程参数里不留明文
+    if (dtk.empty() && !dtk_file.empty()) {
+        std::ifstream tf(dtk_file);
+        if (!tf) {
+            fprintf(stderr, "--dtk-file: 读不到 %s\n", dtk_file.c_str());
+            return 1;
+        }
+        std::getline(tf, dtk);
+        size_t b = dtk.find_first_not_of(" \t\r\n");
+        size_t e = dtk.find_last_not_of(" \t\r\n");
+        dtk = (b == std::string::npos) ? std::string() : dtk.substr(b, e - b + 1);
+    }
+    if (!dtk.empty() && !rtutil::isDeviceToken(dtk)) {
+        fprintf(stderr, "--dtk: 格式不对，期望 dtk- 开头\n");
+        return 1;
+    }
+
+    // 指纹在启动时采一次：机器-id / DMI / MAC 都不会在运行中变化
+    {
+        rtfp::DeviceFp fp = rtfp::collect();
+        fingerprint_hash = fp.hash;
+        fingerprint_source = fp.source;
+        fingerprint_json = fp.json();
+        if (!fingerprint_hash.empty()) {
+            logf_("[agent] fingerprint %s (%s)", fingerprint_hash.substr(0, 16).c_str(),
+                  fingerprint_source.c_str());
+        }
+        else {
+            logf_("[agent] fingerprint unavailable: no stable machine id or MAC");
+        }
+    }
+    // 普通设备必须带 dtk：与 relay 的准入规则一致，没令牌就直接拒绝启动。
+    // 例外只有 devid = a:<user> 的按需 agent（由 relay 自己拉起，复用客户端证书）。
+    const bool ondemand_agent = strncmp(devid, "a:", 2) == 0;
+    if (dtk.empty() && !ondemand_agent) {
+        fprintf(stderr, "缺少 --dtk/--dtk-file：设备必须用一键安装签发的设备令牌连接 relay\n");
+        return 1;
+    }
+    if (!dtk.empty()) {
+        if (fingerprint_hash.empty()) {
+            fprintf(stderr, "设备指纹采集失败，无法用 dtk 认证；请检查 /etc/machine-id 或网卡\n");
+            return 1;
+        }
+        // TunnelLink 的 AUTH 载荷：agent 用 auth_type=2 + dtk
+        snprintf(auth_token, sizeof(auth_token), "%s", dtk.c_str());
+        logf_("[agent] device token %.12s… (fingerprint %s)", dtk.c_str(),
+              fingerprint_hash.substr(0, 16).c_str());
+    }
+
+    {
+        std::string spec, err;
+        for (auto& s : servers) {
+            if (!spec.empty()) spec += ",";
+            spec += s;
+        }
+        if (spec.empty()) spec = "127.0.0.1";
+        if (!tunnel_parse_endpoints(spec, port, endpoints, err)) {
+            fprintf(stderr, "--server: %s\n", err.c_str());
+            return 1;
+        }
+        host = endpoints[0].host.c_str();
+        bootstrap_endpoints = endpoints;   // 配置文件损坏/列表被推错时的兜底
+    }
+
+    hloop_t* lp = hloop_new(0);
+    last_active_ms = hloop_now_ms(lp);
+    if (max_idle > 0) {
+        agentSampleCpu(this);
+        htimer_t* cpu_timer = htimer_add(
+            lp, [](htimer_t* t) { agentSampleCpu((AgentApp*)hevent_userdata(t)); }, 1000, INFINITE);
+        hevent_set_userdata(cpu_timer, this);
+        htimer_t* idle_timer = htimer_add(
+            lp,
+            [](htimer_t* t) {
+                auto* app = (AgentApp*)hevent_userdata(t);
+                uint64_t now = hloop_now_ms(app->loop);
+                if (app->streams != NULL) {
+                    app->last_active_ms = now;
+                    app->had_stream = 1;
+                    app->idle_since_ms = 0;
+                    return;
+                }
+                if (app->had_stream) {
+                    // 按需 agent：最后一个会话结束后 2s 退出
+                    if (!app->idle_since_ms) app->idle_since_ms = now;
+                    if (now - app->idle_since_ms >= 2000) {
+                        logf_("[agent] no sessions, exiting (on-demand agent)");
+                        hloop_stop(app->loop);
+                    }
+                    return;
+                }
+                if (now - app->last_active_ms >= (uint64_t)app->max_idle * 1000) {
+                    logf_("[agent] idle %ds, exiting (on-demand agent)", app->max_idle);
+                    hloop_stop(app->loop);
+                }
+            },
+            1000, INFINITE);
+        hevent_set_userdata(idle_timer, this);
+    }
+    htimer_t* part_timer = htimer_add(
+        lp,
+        [](htimer_t* t) {
+            auto* app = (AgentApp*)hevent_userdata(t);
+            app->cleanupParts(app->file_dir, time(NULL) - 24 * 3600);
+        },
+        3600 * 1000, INFINITE);
+    hevent_set_userdata(part_timer, this);
+    loadConfig();
+    if (otaUnderSystemd() && hasOtaPending()) {
+        logf_("[agent] ota pending: waiting for relay before commit");
+        htimer_t* ota_wd = htimer_add(
+            lp,
+            [](htimer_t* t) {
+                auto* app = (AgentApp*)hevent_userdata(t);
+                if (!app->ota_connected_) {
+                    logf_("[agent] ota: relay not reached in 45s, exiting for boot-check rollback");
+                    _exit(1);
+                }
+            },
+            45000, 1);
+        hevent_set_userdata(ota_wd, this);
+    }
+    {
+        std::string ferr;
+        int frc = applyFileConfig(file_root, file_rw, file_max_mb, file_enabled, ferr);
+        if (!file_enabled)
+            logf_("[agent] file service disabled by config");
+        else if (frc != 0)
+            logf_("[agent] file service disabled: %s", ferr.c_str());
+        else
+            logf_("[agent] file root %s (%s)", fs_.root().c_str(), fs_.writable() ? "rw" : "ro");
+    }
+    svc_.setEnabled(svc_enabled != 0);
+    svc_.setWritable(svc_rw != 0);
+    svc_.setToken(svc_token);
+    if (!svc_enabled)
+        logf_("[agent] service manager disabled");
+    else if (!svc_.systemd())
+        logf_("[agent] service manager disabled: systemd not running");
+    else
+        logf_("[agent] service manager ready (%s)", svc_.writable() ? "rw" : "ro");
+    init(lp);
+#ifdef RTUNNEL_AGENT_WEB
+    if (web_enabled) {
+        // 只有启用本地页才预热：没有本地页时进程/服务缓存没人用，
+        // 常驻这几 MB 不值得。relay 打开设备详情页会自己发 WARM_REQ。
+        requestWarm(60000);
+        // 先产出一份快照再起 HTTP，避免首屏拿到 "not ready"
+        refreshWebSnapshot();
+        std::string werr;
+        if (agentWebStart(this, web_listen, werr) != 0) {
+            // 本地页是辅助能力，端口被占用时不拖垮隧道/OTA
+            fprintf(stderr, "[agent] local web disabled: %s\n", werr.c_str());
+            web_enabled = 0;
+            web_listen.clear();
+        }
+        else {
+            logf_("[agent] local web on %s", web_listen.c_str());
+            htimer_t* web_timer = htimer_add(
+                lp, [](htimer_t* t) { ((AgentApp*)hevent_userdata(t))->refreshWebSnapshot(); }, 2000, INFINITE);
+            hevent_set_userdata(web_timer, this);
+        }
+    }
+#endif
+    if (series_cfgs.empty()) {
+        SeriesCfg def;
+        def.enabled = 1;
+        def.interval = 5;
+        def.points = 720;
+        series_cfgs["cpu"] = def;
+        series_cfgs["mem"] = def;
+        series_cfgs["load"] = def;
+    }
+    htimer_t* series_timer = htimer_add(
+        lp,
+        [](htimer_t* t) {
+            auto* app = (AgentApp*)hevent_userdata(t);
+            app->seriesTick();
+        },
+        1000, INFINITE);
+    hevent_set_userdata(series_timer, this);
+    hloop_run(lp);
+    workerStop();
+    queryStop();
+    execStop();
+    nmapStop();
+#ifdef RTUNNEL_AGENT_WEB
+    if (web_enabled) agentWebStop();
+#endif
+    fs_.close();
+    hloop_free(&lp);
+    return 0;
+}

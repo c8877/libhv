@@ -153,7 +153,8 @@ option(RTUNNEL_ADMIN_WEB "构建 rtunnel-relay-embedded（内嵌管理台前端�
 # agent 两件套：rtunnel-agent 带本地设备详情页；rtunnel-agent-noweb 不含 Web 代码。
 # 页面是内嵌单文件 HTML，无外部资源，适合离线设备。
 option(RTUNNEL_AGENT_WEB "rtunnel-agent 内置本地 Web 设备详情页" ON)
-set(RTUNNEL_AGENT_SOURCES agent/main.cpp agent/agent_app.cpp agent/ota_install.cpp agent/ota_pkg.cpp
+set(RTUNNEL_AGENT_SOURCES agent/main.cpp agent/agent_app.cpp agent/agent_workers.cpp agent/agent_main.cpp
+                           agent/ota_install.cpp agent/ota_pkg.cpp
                            agent/fs_service.cpp agent/fs_session.cpp agent/fs_archive.cpp
                            agent/svc_service.cpp agent/svc_session.cpp agent/net_service.cpp
                            agent/proc_service.cpp agent/storage_service.cpp agent/exec_service.cpp
