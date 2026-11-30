@@ -4,8 +4,8 @@
 历史上的 30s 轮询是不管有没有人看，给所有在线设备都发 SYSINFO_REQ；10 万台时
 等于每分钟 20 万帧 + 14 万行/天。现在改成订阅驱动：
 
-1. 设备上线时本身会报一次 sysinfo，落一个点（首屏不至于空白）；
-2. 之后没有订阅就不再有新点；
+1. 设备上线时报一次 sysinfo，但**不落指标点**（重连风暴不能变成写入风暴）；
+2. 没有订阅就一直没有点；
 3. 调一次 `/metrics/history`（打开图表）会订阅该设备，之后按间隔出点；
 4. `metrics.sample_all=1` 时退回旧行为，全量采。
 
@@ -157,14 +157,15 @@ def main():
         procs.append(agent)
         check("agent dev1 上线", wait_log(os.path.join(logdir, "agent.log"), "authenticated", 25))
 
-        # 1) 上线本身会报一次 sysinfo → 至少一个点
-        n1 = wait_points(db_path, 1)
-        check("上线后有首个采样点", n1 >= 1, n1)
+        # 1) 上线会报一次全量 sysinfo，但没人看就不落指标点
+        time.sleep(6)
+        n1 = count_points(db_path)
+        check("未订阅时上线不落点", n1 == 0, n1)
 
-        # 2) 没有订阅：等两个采样间隔，行数不应增加
+        # 2) 没有订阅：再等两个采样间隔，行数仍不应增加
         time.sleep(12)
         n2 = count_points(db_path)
-        check("未订阅时不再采样", n2 == n1, "before=%d after=%d" % (n1, n2))
+        check("未订阅时一直不采样", n2 == 0, n2)
 
         # 3) 打开图表（查一次历史）→ 订阅 → 按 5s 出点
         now = int(time.time() * 1000)

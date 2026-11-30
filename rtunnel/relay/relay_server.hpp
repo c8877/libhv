@@ -322,7 +322,13 @@ private:
     std::string cert_dir;             // 证书台账目录（--admin-cert-dir）
     std::vector<std::string> revoked_sans;  // 已吊销身份（cert_dir/revoked.txt 持久化）
     RelayConn*  conns = nullptr;      // 全局连接表
-    RelayConn*  agents = nullptr;     // devid 注册表
+    RelayConn*  agents = nullptr;     // devid 注册表（遍历用：指标采样、设备列表、席位统计）
+    // devid -> 连接，findAgent 的唯一实现。链表遍历是 O(N)：10 万设备时
+    // 每次 AUTH/OPEN/设备操作扫一遍，重连风暴会把 loop 线程堵死几十秒。
+    std::unordered_map<std::string, RelayConn*> agents_by_devid;
+    // 租户在线设备数：AUTH 的席位判断不能遍历整张设备表（10 万重连时是 O(N²)）
+    std::map<long long, int> tenant_online;
+    void registryAdd(RelayConn* c);
     // 设备下线时清掉只对在线连接有意义的缓存（sysinfo 实时值、采样节流、订阅）
     void forgetLiveState(const char* devid);
     std::unordered_map<std::string, SysinfoEntry> sysinfo_cache;

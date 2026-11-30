@@ -86,12 +86,9 @@ void RelayServer::handleAuthFrame(RelayConn* c, rtnp::Frame* f) {
                 long long tid = acl_.tenantOf(c->devid);   // 未登记设备按默认租户
                 auto lt = tenant_limit.find(tid);
                 if (lt != tenant_limit.end() && lt->second.max_devices > 0) {
-                    int n = 0;
-                    for (RelayConn* o = agents; o; o = o->reg_next) {
-                        if (!o->authed || strncmp(o->devid, "a:", 2) == 0) continue;
-                        long long ot = acl_.tenantOf(o->devid);
-                        if (ot == tid) ++n;
-                    }
+                    // 计数器随注册表增删维护，不再每次 AUTH 扫全表
+                    auto on = tenant_online.find(tid);
+                    int n = (on == tenant_online.end()) ? 0 : on->second;
                     if (n >= lt->second.max_devices) {
                         logf_w_("[relay] tenant %lld device limit reached, reject %s", (long long)tid,
                                 c->devid);
@@ -105,8 +102,7 @@ void RelayServer::handleAuthFrame(RelayConn* c, rtnp::Frame* f) {
             c->authed = 1;
             c->usage_online_ms = hloop_now_ms(loop);
             if (c->hs_timer) { htimer_del(c->hs_timer); c->hs_timer = NULL; }
-            c->reg_next = agents;
-            agents = c;
+            registryAdd(c);
             rtnp::Writer w;
             w.str(c->devid);
             w.u32(15000);

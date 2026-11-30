@@ -277,8 +277,10 @@ void TunnelLink::onReconnect() {
 
 void TunnelLink::scheduleReconnect() {
     int delay = backoff_ms;
-    // 多地址时加 ±20% 抖动，避免所有设备同时重连打爆 relay
-    if (endpoints.size() > 1) {
+    // ±20% 抖动，避免所有设备同时重连打爆 relay。
+    // 单地址也要抖动：relay 重启时 10 万台设备会在同一秒醒来，
+    // 抖动 + 退避才能把 SYN 摊开，否则全压在 listen backlog（默认 4096）上。
+    {
         jitter_seed_ = jitter_seed_ * 1103515245u + 12345u;
         int span = delay / 5;
         if (span > 0) delay += (int)(jitter_seed_ % (uint32_t)(2 * span + 1)) - span;

@@ -152,7 +152,13 @@ bool AdminDb::open(const std::string& path, std::string& err) {
     // 语句耗时统计：/metrics 的 rtunnel_admin_db_* 由此而来
     sqlite3_profile(db_, dbProfileCb, this);
     std::string e;
-    if (!exec("PRAGMA journal_mode=WAL;", e) || !migrate(e)) {
+    // WAL + NORMAL：每个事务不再等 fsync。设备 AUTH 会在数据面线程里写
+    // last_auth/last_ip，默认的 FULL 让每条写都要落盘，重连风暴时直接把
+    // relay 的事件循环按在磁盘延迟上（实测上限 ~150 次认证/秒）。
+    // NORMAL 下事务对进程崩溃仍然安全，只有掉电可能丢最后几条提交；
+    // 这几张表存的是会话/签到元数据，不是业务账，取舍可接受。
+    if (!exec("PRAGMA journal_mode=WAL;", e) || !exec("PRAGMA synchronous=NORMAL;", e) ||
+        !migrate(e)) {
         err = e;
         sqlite3_close(db_);
         db_ = nullptr;

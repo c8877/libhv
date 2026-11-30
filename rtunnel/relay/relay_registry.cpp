@@ -55,11 +55,20 @@ static int peer_cert_san(hssl_t ssl, char* buf, int bufsize) {
 
 // ---------------------------------------------------------------- 注册表与流
 
+// devid 精确查找走哈希表；链表只留给需要遍历的场景（采样、列表、席位统计）。
+// 表与链表必须同步维护：registryAdd 插入，registryRemove 摘除。
 RelayConn* RelayServer::findAgent(const char* devid) {
-    for (RelayConn* c = agents; c; c = c->reg_next) {
-        if (strcmp(c->devid, devid) == 0) return c;
-    }
-    return NULL;
+    if (devid == NULL || devid[0] == 0) return NULL;
+    auto it = agents_by_devid.find(devid);
+    return it == agents_by_devid.end() ? NULL : it->second;
+}
+
+void RelayServer::registryAdd(RelayConn* c) {
+    c->reg_next = agents;
+    agents = c;
+    if (c->devid[0]) agents_by_devid[c->devid] = c;
+    // 按需 agent（a:）不占租户席位
+    if (c->devid[0] && strncmp(c->devid, "a:", 2) != 0) ++tenant_online[acl_.tenantOf(c->devid)];
 }
 
 // 一台设备的完整状态。caps 的缺省语义与 agentBootMs 一致：表里没有就是「未知」。
@@ -299,9 +308,19 @@ int RelayServer::checkPeerSan(RelayConn* c, const char* claimed, const char* wha
 
 void RelayServer::registryRemove(RelayConn* c) {
     RelayConn** pp = &agents;
+    bool found = false;
     while (*pp) {
-        if (*pp == c) { *pp = c->reg_next; break; }
+        if (*pp == c) { *pp = c->reg_next; found = true; break; }
         pp = &(*pp)->reg_next;
+    }
+    if (found && c->devid[0]) {
+        auto it = agents_by_devid.find(c->devid);
+        // 同一 devid 可能已被新连接顶替：只删指向自己的那条
+        if (it != agents_by_devid.end() && it->second == c) agents_by_devid.erase(it);
+        if (strncmp(c->devid, "a:", 2) != 0) {
+            auto ti = tenant_online.find(acl_.tenantOf(c->devid));
+            if (ti != tenant_online.end() && --ti->second <= 0) tenant_online.erase(ti);
+        }
     }
 }
 

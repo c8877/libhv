@@ -99,12 +99,20 @@ static void nio_accept_ready(hio_t* io) {
     __accept_cb(io);
 }
 
+// 每次监听可读时最多收多少个连接。
+// 原来是 3，重连风暴（几万台设备同时连）时会变成硬上限：epoll 是水平触发，
+// 但一轮事件里只收 3 个，剩下的全压在 accept 队列里超时。积压越深越慢。
+// 收到 EAGAIN 就退出，所以值大一点只影响单次处理时长，不会空转。
+#ifndef HIO_ACCEPT_BATCH
+#define HIO_ACCEPT_BATCH 128
+#endif
+
 static void nio_accept(hio_t* io) {
     // printd("nio_accept listenfd=%d\n", io->fd);
     int connfd = 0, err = 0, accept_cnt = 0;
     socklen_t addrlen;
     hio_t* connio = NULL;
-    while (accept_cnt++ < 3) {
+    while (accept_cnt++ < HIO_ACCEPT_BATCH) {
         addrlen = sizeof(sockaddr_u);
         connfd = accept(io->fd, io->peeraddr, &addrlen);
         if (connfd < 0) {

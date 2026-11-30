@@ -130,12 +130,13 @@ build/bin/rtunnel-client --server r1.example.com --server r2.example.com --port 
   另有每分钟/每设备配额与 `HH:MM-HH:MM` 执行窗口。
 - **事件流**：`GET /api/v1/events`（SSE）推上下线、会话、审计、告警、任务状态，带 `id`（seq）
   支持 `Last-Event-ID` 续传；受限账号只收自己设备的事件。
-- **分钟级指标**：设备上线时报一次并落一个点；之后**按订阅采集**——只有人打开设备详情/图表
+- **分钟级指标**：**按订阅采集**——只有人打开设备详情/图表
   （查 `/metrics/history`）或 AI 查历史时才续订，relay 按 `metrics.sample_interval_s`（默认 60s）
   拉增量 sysinfo 落 `metrics_minute`（cpu/内存/负载/网卡）。订阅 `metrics.subscribe_min`
   分钟没续就自动过期，关掉页面即停。需要「全部设备都采」时把 `metrics.sample_all` 打开
   （10 万台不要开）。默认留 7 天（`metrics.retention_days`）。
-  `GET /api/v1/agents/:devid/metrics/history?from=&to=&step=` 查趋势。
+  设备上线时虽然会报一次全量 sysinfo，但没人看就不落点——否则 relay 重启后的重连风暴
+  会变成「每台设备一行」的写入。`GET /api/v1/agents/:devid/metrics/history?from=&to=&step=` 查趋势。
 - **每设备缓存的生命周期**：在线实时 sysinfo（增量帧合并用）、采样节流、订阅、配置 ack
   都在设备断开时清掉；只留一份「最后一次全量快照」给离线设备页看，且按 24 小时 / 4096 台封顶。
   所以内存随**在线设备数**涨，不随**历史上线过的设备数**涨；用 `/metrics` 的

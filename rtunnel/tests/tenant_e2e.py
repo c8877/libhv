@@ -282,6 +282,50 @@ def main():
         e2e.check("quota: 设备数达上限后拒绝分配", code == 400, "status=%d" % code)
         call("PUT", "/api/v1/tenants/%d" % tid, {"name": "租户二", "max_devices": 0})
 
+        # 3.8) 在线席位：AUTH 时按「该租户在线设备数」拦截，断线要释放。
+        #      分配阶段的检查看的是已分配设备数，所以在上限放开时先分配、再收紧上限。
+        t3 = call("POST", "/api/v1/tenants", {"name": "席位租户", "note": "seat"})
+        tid3 = t3.get("id", 0)
+        e2e.check("quota: 创建席位租户", tid3 > 0, str(t3))
+
+        def start_seat_agent(devid):
+            dev_cred.ensure(os.path.join(LOG, "admin.db"), devid)
+            proc = subprocess.Popen(
+                [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port",
+                 str(relay_port), "--devid", devid,
+                 "--dtk", dev_cred.ensure(os.path.join(LOG, "admin.db"), devid),
+                 "--allow", str(echo_port),
+                 "--config-file", os.path.join(LOG, "agent-%s.json" % devid), "--verbose"],
+                stdout=logs["agent"], stderr=subprocess.STDOUT, env=env)
+            procs.append(proc)
+            return proc
+
+        for d in ("dev5", "dev6"):
+            call("PUT", "/api/v1/permission/devices/%s" % d,
+                 {"name": "", "enabled": True, "tenant_id": tid3})
+        call("PUT", "/api/v1/tenants/%d" % tid3, {"name": "席位租户", "max_devices": 1})
+        time.sleep(6)   # 租户策略 5s 一轮下发
+
+        p5 = start_seat_agent("dev5")
+        e2e.check("quota: 席位内设备可上线",
+                  e2e.wait_log(os.path.join(LOG, "relay.log"), "agent online: dev5", 10), "")
+        p6 = start_seat_agent("dev6")
+        e2e.check("quota: 在线席位满后 AUTH 被拒",
+                  e2e.wait_log(os.path.join(LOG, "relay.log"),
+                               "tenant %d device limit reached" % tid3, 10), "")
+        for p in (p5, p6):
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+        time.sleep(2)   # 等断链清理，席位应随之释放
+        p6b = start_seat_agent("dev6")
+        e2e.check("quota: 断线释放席位后可上线",
+                  e2e.wait_log(os.path.join(LOG, "relay.log"), "agent online: dev6", 10), "")
+        if p6b.poll() is None:
+            p6b.kill()
+        p6b.wait()
+        call("PUT", "/api/v1/tenants/%d" % tid3, {"name": "席位租户", "max_devices": 0})
+
         # 4) 停用租户 → 令牌认证被拒（relay 5s 内下发策略并断开旧连接）
         call("PUT", "/api/v1/tenants/%d" % tid, {"name": "租户二", "status": "disabled"})
         blocked, last = False, ""

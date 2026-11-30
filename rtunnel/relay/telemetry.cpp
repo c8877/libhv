@@ -76,8 +76,14 @@ std::string RelayServer::takeMetricSamples() {
 void RelayServer::sampleMetrics(const char* devid) {
     if (devid == NULL || devid[0] == 0) return;
     if (strncmp(devid, "a:", 2) == 0) return;   // 管理台按需拉起的临时 agent 不计
-    // 只采集 CLI 白名单里登记过的设备？不：默认全采，靠 retention 控制体积。
     uint64_t now = hloop_now_ms(loop);
+    // 没有订阅就不落点：设备重连时会主动推一份全量 sysinfo，如果这里无条件采样，
+    // 一次重连风暴就是「每台设备一行」的写入（10 万台 ≈ 10 万行）。
+    // 指标由「有人看」驱动：查 history 会订阅，metrics.sample_all=1 才退回全量。
+    if (!metric_sample_all) {
+        auto sub = metric_subscribed_until.find(devid);
+        if (sub == metric_subscribed_until.end() || sub->second <= now) return;
+    }
     auto sit = metric_sampled_ms.find(devid);
     if (sit != metric_sampled_ms.end() && now - sit->second < (uint64_t)metric_interval_ms * 9 / 10) {
         return;   // 60s 内已经采过（留 10% 余量给 timer 抖动）

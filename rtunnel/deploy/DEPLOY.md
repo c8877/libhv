@@ -103,6 +103,47 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:10080/api/v1/health
 sh /opt/rtunnel/agent/install.sh --rollback && systemctl restart rtunnel-agent
 ```
 
+## 容量与系统参数（上千台设备必看）
+
+relay 一条设备一条连接，默认 `ulimit -n 1024` 在第 1025 台就 `accept` 失败。程序启动时会
+把软上限抬到硬上限，并打印实际值：
+
+```
+[relay] fd limit raised 1024 -> 1048576
+```
+
+硬上限不够时（systemd 默认 `LimitNOFILE=1024`）必须显式放开，否则只能连到 1024 台：
+
+```ini
+# /etc/systemd/system/rtunnel-relay.service.d/limits.conf
+[Service]
+LimitNOFILE=262144
+```
+
+无 systemd（`/tmp` 手工部署）时写进 `restart.sh` 的启动环境或 `limits.conf`：
+
+```bash
+ulimit -n 262144   # 启动前；cron @reboot 那一行也要加
+```
+
+重连风暴还要看内核排队参数。relay 每次监听可读最多收 128 个连接（库里 `HIO_ACCEPT_BATCH`），
+超过 `somaxconn` 的 SYN 会被内核丢掉，表现是设备侧「连接超时」：
+
+```bash
+sysctl -w net.core.somaxconn=65535
+sysctl -w net.ipv4.tcp_max_syn_backlog=65535
+```
+
+实测（本机 loopback，假 agent 只做 HELLO/AUTH/PING）：
+
+| 设备数 | 建连耗时 | relay RSS | 备注 |
+|---|---|---|---|
+| 1 万 | ~2s | ~40 MB | 单进程客户端即可压满 |
+| 10 万 | ~15s | ~275 MB | 需 `--batch` 限制在途握手，否则 SYN 被丢 |
+
+压测脚本：`python3 rtunnel/tests/load_agent.py --devices 100000 --db <admin.db> --port <relay> --batch 350 --hold 45`。
+注意它要求 relay 用空库启动（脚本会自行登记设备凭据）。
+
 ## B：relay 侧
 
 二进制必须是**静态构建**（`build_static`）：共享库版本只拷二进制会报

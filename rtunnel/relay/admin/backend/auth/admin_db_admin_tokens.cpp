@@ -393,11 +393,12 @@ bool AdminDb::deviceAuth(const std::string& devid, const std::string& dtk,
 
     // 3) 登记信息：dtk 必须一致，指纹必须一致
     long long cred_dtk = -1;
-    std::string cred_fp;
+    long long cred_auth_ms = 0;
+    std::string cred_fp, cred_ip;
     {
         sqlite3_stmt* st = nullptr;
         if (sqlite3_prepare_v2(db_,
-                "SELECT dtk_id,fingerprint FROM device_creds WHERE devid=?",
+                "SELECT dtk_id,fingerprint,last_auth_ms,last_ip FROM device_creds WHERE devid=?",
                 -1, &st, nullptr) != SQLITE_OK) {
             err = "db error";
             return false;
@@ -406,6 +407,8 @@ bool AdminDb::deviceAuth(const std::string& devid, const std::string& dtk,
         if (sqlite3_step(st) == SQLITE_ROW) {
             cred_dtk = dbColInt(st, 0);
             cred_fp = dbColText(st, 1);
+            cred_auth_ms = dbColInt(st, 2);
+            cred_ip = dbColText(st, 3);
         }
         sqlite3_finalize(st);
     }
@@ -439,7 +442,10 @@ bool AdminDb::deviceAuth(const std::string& devid, const std::string& dtk,
         return false;
     }
 
-    // 4) 记录本次签到
+    // 4) 记录本次签到。
+    //    一分钟内、同一来源 IP 的重连不再写：重连风暴时设备会连续重连，
+    //    每次都写两行没有信息量，却把 WAL 撑大、把数据面线程拖进磁盘。
+    if (now - cred_auth_ms < 60000 && cred_ip == peer_ip) return true;
     {
         sqlite3_stmt* st = nullptr;
         if (sqlite3_prepare_v2(db_,

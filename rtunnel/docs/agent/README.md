@@ -74,7 +74,7 @@ AGENT_ARGS=--devid board01 --server 10.0.0.10:18443 --allow 22
 
 ## 系统信息与受控能力
 
-relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报一次，之后**只有在有人看**（打开设备详情/图表，或 AI 查历史）时 relay 才按 `metrics.sample_interval_s` 续拉并落 `metrics_minute`；没人看就不采。详情页的实时值是同一对帧的按需请求，不进库。
+relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报一次全量（只更新内存里的实时状态，不落指标），之后**只有在有人看**（打开设备详情/图表，或 AI 查历史）时 relay 才按 `metrics.sample_interval_s` 续拉并落 `metrics_minute`；没人看就不采。详情页的实时值是同一对帧的按需请求，不进库。
 `CONFIG_SET(0x1B)` / `CONFIG_ACK(0x1C)` 在线改能力，agent 原子生效并写配置文件。
 
 - `GET /api/v1/agents/{devid}/sysinfo?mode=full|inc`：CPU/内存/负载/网卡/存储/温度/eMMC 寿命/

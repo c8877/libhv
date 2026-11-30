@@ -248,14 +248,23 @@ def main():
         e2e.check("events: 续传只返回 cursor 之后的事件",
                   bool(ids) and all(i > cursor for i in ids), "ids=%s cursor=%s" % (ids, cursor))
 
-        # 5) 分钟级指标：上线即写一条
+        # 5) 分钟级指标：订阅驱动。查一次 history 即订阅，之后按采样间隔出点。
+        #    把间隔调到 5s，省掉等一分钟。
+        call("PUT", "/api/v1/settings", {"metrics.sample_interval_s": "5"})
         now_ms = int(time.time() * 1000)
-        code, hist = bearer_get(base, "/api/v1/agents/dev1/metrics/history?from=%d&to=%d&step=60"
-                                % (now_ms - 900000, now_ms + 60000), atk)
+        deadline = time.time() + 30
+        hist, pts = {}, []
+        while time.time() < deadline:
+            code, hist = bearer_get(base, "/api/v1/agents/dev1/metrics/history?from=%d&to=%d&step=60"
+                                    % (now_ms - 900000, now_ms + 60000), atk)
+            pts = hist.get("points", []) if isinstance(hist, dict) else []
+            if code == 200 and pts:
+                break
+            time.sleep(2)
         e2e.check("metrics: 历史查询成功", code == 200 and hist.get("devid") == "dev1",
                   "code=%d body=%s" % (code, str(hist)[:160]))
-        pts = hist.get("points", [])
-        e2e.check("metrics: 有采样点", len(pts) >= 1, "points=%d" % len(pts))
+        e2e.check("metrics: 订阅后出采样点", len(pts) >= 1, "points=%d" % len(pts))
+        call("PUT", "/api/v1/settings", {"metrics.sample_interval_s": "60"})
         if pts:
             p = pts[-1]
             e2e.check("metrics: 字段完整",

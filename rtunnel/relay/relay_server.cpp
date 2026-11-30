@@ -14,6 +14,8 @@
 #include <string.h>
 #include <signal.h>
 
+#include <sys/resource.h>
+
 // accept 回调拿不到 hio_context（新连接尚未挂对象），用进程内单例指针
 static RelayServer* g_self = nullptr;
 
@@ -330,6 +332,33 @@ void RelayServer::onShutdown(int signo) {
 
 // ---------------------------------------------------------------- 入口
 
+// 每个设备一条连接，10 万设备需要 10 万+ fd。默认 ulimit -n 往往是 1024，
+// 第 1025 个 accept 就失败；这里主动抬到硬上限，抬不上去就明确报警，
+// 而不是让连接在没有任何日志的情况下被拒。
+static void raiseFdLimit() {
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl) != 0) return;
+    const rlim_t want = 262144;
+    if (rl.rlim_cur >= want) {
+        fprintf(stderr, "[relay] fd limit %llu (ok)\n", (unsigned long long)rl.rlim_cur);
+        return;
+    }
+    rlim_t target = want;
+    if (rl.rlim_max != RLIM_INFINITY && rl.rlim_max < target) target = rl.rlim_max;
+    if (target > rl.rlim_cur) {
+        struct rlimit nl = rl;
+        nl.rlim_cur = target;
+        if (setrlimit(RLIMIT_NOFILE, &nl) == 0) {
+            fprintf(stderr, "[relay] fd limit raised %llu -> %llu\n",
+                    (unsigned long long)rl.rlim_cur, (unsigned long long)target);
+            return;
+        }
+    }
+    fprintf(stderr, "[relay] WARN fd limit is %llu; connections beyond it will fail. "
+                    "Raise it: LimitNOFILE=%llu (systemd) or ulimit -n %llu\n",
+            (unsigned long long)rl.rlim_cur, (unsigned long long)want, (unsigned long long)want);
+}
+
 int RelayServer::start(const RelayOptions& opts) {
     const std::string& host = opts.host;
     const int port = opts.port;
@@ -341,6 +370,8 @@ int RelayServer::start(const RelayOptions& opts) {
         fprintf(stderr, "--tls-ca requires --tls-cert/--tls-key\n");
         return 1;
     }
+
+    raiseFdLimit();
 
     g_self = this;
     loop = hloop_new(0);
