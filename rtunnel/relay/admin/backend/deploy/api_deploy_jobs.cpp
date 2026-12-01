@@ -509,12 +509,18 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
     }
 
     // 6. 重启：install.sh --start 只 enable，已在跑的服务不会换到新二进制/新参数
+    uint64_t restart_at_ms = 0;
     if (!no_units) {
         std::string unit = component == "agent" ? "rtunnel-agent"
                          : component == "relay" ? "rtunnel-relay"
                                                 : "rtunnel-client-socks";
         std::string restart = "if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; "
                               "then systemctl restart " + unit + " && sleep 2; fi";
+        // 记下 relay 时钟：下面确认「上线」时必须是一条重启之后建立的连接，
+        // 否则旧进程还没断干净会让检查误判成功（换参数后连不上时尤其明显）。
+        restart_at_ms = (uint64_t)std::stoull(callRelayVia(d, [d]() {
+            return std::to_string(d.relay->nowMs());
+        }));
         dLog(*d.db, job_id, "重启", "systemctl restart " + unit);
         auto rr = dRemote(conn, sudop + "sh -c " + dQuote(restart), 90, job_id);
         if (!rr.ok) {
@@ -572,13 +578,13 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
         dLog(*d.db, job_id, "验证", "等待设备连上 relay（" + agent_devid + "）");
         bool online = false;
         for (int i = 0; i < 40; ++i) {
-            if (callRelayVia(d, [d, &agent_devid]() {
-                    return d.relay->agentOnline(agent_devid.c_str()) ? std::string("1")
-                                                                    : std::string("0");
-                }) == "1") {
-                online = true;
-                break;
-            }
+            online = callRelayVia(d, [d, &agent_devid, restart_at_ms]() {
+                         DeviceState st;
+                         if (!d.relay->deviceState(agent_devid.c_str(), st)) return std::string("0");
+                         bool fresh = restart_at_ms == 0 || st.connected_at_ms >= restart_at_ms;
+                         return fresh ? std::string("1") : std::string("0");
+                     }) == "1";
+            if (online) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
         }
         if (!online) {
