@@ -715,6 +715,12 @@ def main():
             check("admin overview", ov.get("agents") >= 1 and ov.get("clients") == 2, str(ov))
             ag = admin_get("/api/v1/agents")
             check("admin agents 列表", any(a["devid"] == "dev1" for a in ag), str(ag))
+            # 分页走「简报 + 当前页详情」两段取数：在线行必须仍是完整状态
+            pg = admin_get("/api/v1/agents?page=1&per_page=50")
+            item = next((a for a in pg.get("items", []) if a["devid"] == "dev1"), None)
+            check("admin agents 分页带完整状态",
+                  bool(item) and item.get("online") is True and "caps_shell" in item and
+                  "caps_arch" in item and pg.get("total", 0) >= 1, str(pg)[:160])
             cl = admin_get("/api/v1/clients")
             check("admin clients 列表", {c["user"] for c in cl} == {"tester", "bob"}, str(cl))
             d = admin_get("/api/v1/agents/dev1")

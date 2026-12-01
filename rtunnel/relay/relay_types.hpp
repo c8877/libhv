@@ -12,8 +12,8 @@
 #include <vector>
 
 // 设备状态快照（纯数据，不含 JSON）：数据面唯一的「读设备状态」出口。
-// 管理面通过 deviceStates()/deviceState() 取走副本，不再自己遍历连接表与 caps 表，
-// 新增一个能力位只改这里 + 控制面的一处序列化。
+// 管理面通过 deviceBriefs()/deviceStatesFor()/deviceState() 取走副本，不再自己遍历连接表与
+// caps 表，新增一个能力位只改这里 + 控制面的一处序列化。
 struct DeviceState {
     std::string devid;
     std::string version;
@@ -34,6 +34,20 @@ struct DeviceState {
     uint64_t    bytes_out = 0;
     int         streams = 0;
     int         peer_proto = 0;    // 对端协议版本（排障用）
+};
+
+// 设备简报：列表、告警、总览这类「每台都要看」的场景只需要少数字段。
+// 完整 DeviceState 还要拼 arch / ports / local_web / nmap 版本等，
+// 10 万在线时构造一次要几十毫秒，这段时间 relay 线程不转发任何帧。
+// 需要详情的（列表当前页、详情页）再用 deviceStatesFor 按 devid 单独取。
+struct DeviceBrief {
+    std::string devid;
+    std::string version;
+    std::string remote_addr;
+    uint64_t    last_seen_ms = 0;
+    uint64_t    bytes_in = 0;
+    uint64_t    bytes_out = 0;
+    int         streams = 0;
 };
 
 // 客户端（rtk- 接入账号）连接快照

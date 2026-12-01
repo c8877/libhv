@@ -96,7 +96,6 @@ long long ipKey(const std::string& ip) {
 }
 
 struct AgentRow {
-    const DeviceState* st = nullptr;   // 在线时非空
     std::string devid, name, version, ip;
     long long   last_seen_ms = 0;
     bool        online = false;
@@ -120,21 +119,21 @@ void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::unordered_map<std::string, DeviceMeta*> meta_of;
     meta_of.reserve(metas.size() * 2);
     for (auto& m : metas) meta_of[m.devid] = &m;
-    // 在线集合整份拷出来：JSON 序列化只在当前页做，relay 线程里不做大对象
-    std::vector<DeviceState> states;
-    callRelayVia(d, [d, &states]() {
-        states = d.relay->deviceStates();
+    // 在线集合只取简报：10 万在线时构造完整 DeviceState 要几十毫秒，
+    // 而 relay 线程这段时间不转发任何帧。详情等分页后再按 devid 取。
+    std::vector<DeviceBrief> briefs;
+    callRelayVia(d, [d, &briefs]() {
+        briefs = d.relay->deviceBriefs();
         return std::string("1");
     });
     std::vector<std::pair<std::string, std::string>> online_pairs;
-    online_pairs.reserve(states.size());
+    online_pairs.reserve(briefs.size());
     std::vector<AgentRow> rows;
-    rows.reserve(states.size() + metas.size());
-    for (auto& s : states) {
+    rows.reserve(briefs.size() + metas.size());
+    for (auto& s : briefs) {
         if (!all && std::find(mine.begin(), mine.end(), s.devid) == mine.end()) continue;
         online_pairs.emplace_back(s.devid, s.version);
         AgentRow r;
-        r.st = &s;
         r.devid = s.devid;
         r.version = s.version;
         r.ip = peerIp(s.remote_addr);
@@ -232,12 +231,33 @@ void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
         });
     }
 
-    auto rowJson = [](const AgentRow& r) {
-        if (r.st != nullptr) {
-            json j = deviceStateJson(*r.st);
-            j["name"] = r.name;
-            j["enabled"] = r.enabled;
-            return j;
+    // 只有要发出去的这些行才去 relay 取完整状态：排序、过滤、分页都在简报上做，
+    // 一页 20 台就只构造 20 个 DeviceState。
+    auto fetchStates = [&](const std::vector<const AgentRow*>& page_rows) {
+        std::vector<std::string> want;
+        want.reserve(page_rows.size());
+        for (const AgentRow* r : page_rows) {
+            if (r->online) want.push_back(r->devid);
+        }
+        std::unordered_map<std::string, DeviceState> full;
+        if (want.empty()) return full;
+        callRelayVia(d, [d, &want, &full]() {
+            for (auto& st : d.relay->deviceStatesFor(want)) full.emplace(st.devid, std::move(st));
+            return std::string("1");
+        });
+        return full;
+    };
+
+    auto rowJson = [](const AgentRow& r, const std::unordered_map<std::string, DeviceState>& full) {
+        if (r.online) {
+            auto it = full.find(r.devid);
+            if (it != full.end()) {
+                json j = deviceStateJson(it->second);
+                j["name"] = r.name;
+                j["enabled"] = r.enabled;
+                return j;
+            }
+            // 取简报后、取详情前掉线：按离线的字段返回，结构保持一致
         }
         json j;
         j["devid"] = r.devid;
@@ -259,8 +279,9 @@ void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
 
     bool paged = !ctx->param("page").empty() || !ctx->param("per_page").empty();
     if (!paged) {
+        auto full = fetchStates(view);
         json arr = json::array();
-        for (auto* r : view) arr.push_back(rowJson(*r));
+        for (auto* r : view) arr.push_back(rowJson(*r, full));
         ctx->send(arr.dump());
         return;
     }
@@ -272,10 +293,13 @@ void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (page < 1) page = 1;
     int total = (int)view.size();
     size_t begin = (size_t)(page - 1) * (size_t)per_page;
-    json items = json::array();
-    for (size_t i = begin; i < view.size() && (int)items.size() < per_page; ++i) {
-        items.push_back(rowJson(*view[i]));
+    std::vector<const AgentRow*> page_rows;
+    for (size_t i = begin; i < view.size() && (int)page_rows.size() < per_page; ++i) {
+        page_rows.push_back(view[i]);
     }
+    auto full = fetchStates(page_rows);
+    json items = json::array();
+    for (auto* r : page_rows) items.push_back(rowJson(*r, full));
     json out;
     out["items"] = items;
     out["total"] = total;

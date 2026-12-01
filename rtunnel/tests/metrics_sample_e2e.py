@@ -122,6 +122,27 @@ def wait_points(db_path, n, timeout=25.0):
     return cur
 
 
+def caps_devices(admin):
+    """relay 内存里还留着多少台设备的 caps 缓存（/metrics 的 gauge）。"""
+    with admin.op.open(admin.base + "/metrics", timeout=10) as r:
+        text = r.read().decode()
+    for line in text.splitlines():
+        if line.startswith('rtunnel_relay_cache_entries{kind="caps_devices"}'):
+            return int(line.rsplit(" ", 1)[1])
+    return -1
+
+
+def wait_caps(admin, want, timeout=15.0):
+    deadline = time.time() + timeout
+    cur = caps_devices(admin)
+    while time.time() < deadline:
+        cur = caps_devices(admin)
+        if cur == want:
+            return cur
+        time.sleep(0.3)
+    return cur
+
+
 def main():
     logdir = tempfile.mkdtemp(prefix="rtunnel-metrics-")
     db_path = os.path.join(logdir, "admin.db")
@@ -185,6 +206,15 @@ def main():
 
         # 5) 恢复默认，避免影响同一进程后续用例（这里是独立进程，主要是留痕）
         admin.raw("PUT", "/api/v1/settings", {"metrics.sample_interval_s": "60"})
+
+        # 6) 能力表随断链释放：在线时有条目，断开后归零。
+        #    不清的话这些表会按「历史上线过的设备数」常驻（10 万台几十 MB）。
+        check("在线时能力缓存有条目", caps_devices(admin) >= 1, caps_devices(admin))
+        agent.terminate()
+        agent.wait(10)
+        procs.remove(agent)
+        got = wait_caps(admin, 0)
+        check("断链后能力缓存释放", got == 0, got)
     finally:
         for p in reversed(procs):
             p.terminate()

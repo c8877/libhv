@@ -100,10 +100,30 @@ DeviceState RelayServer::snapshotOf(RelayConn* c) {
     return d;
 }
 
-std::vector<DeviceState> RelayServer::deviceStates() {
-    std::vector<DeviceState> out;
+std::vector<DeviceBrief> RelayServer::deviceBriefs() {
+    std::vector<DeviceBrief> out;
+    out.reserve(agents_by_devid.size());
     for (RelayConn* c = agents; c; c = c->reg_next) {
         if (c->role != rtnp::ROLE_AGENT || !c->authed) continue;
+        DeviceBrief b;
+        b.devid = c->devid;
+        b.version = agentVersion(c->devid);
+        b.remote_addr = c->remote_addr;
+        b.last_seen_ms = c->last_seen_ms;
+        b.bytes_in = c->bytes_in;
+        b.bytes_out = c->bytes_out;
+        for (RelayStream* s = c->streams; s; s = s->next_c) ++b.streams;
+        out.push_back(std::move(b));
+    }
+    return out;
+}
+
+std::vector<DeviceState> RelayServer::deviceStatesFor(const std::vector<std::string>& devids) {
+    std::vector<DeviceState> out;
+    out.reserve(devids.size());
+    for (const auto& id : devids) {
+        RelayConn* c = findAgent(id.c_str());
+        if (c == NULL || c->role != rtnp::ROLE_AGENT || !c->authed) continue;
         out.push_back(snapshotOf(c));
     }
     return out;

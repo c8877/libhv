@@ -56,7 +56,7 @@ static void handleOverview(const AdminDeps& d, const HttpContextPtr& ctx) {
         json j;
         int nagent = 0, nclient = 0, nstream = 0;
         uint64_t in = 0, out = 0;
-        for (const auto& d : d.relay->deviceStates()) {
+        for (const auto& d : d.relay->deviceBriefs()) {
             if (!devAllowed(mine, scoped, d.devid.c_str())) continue;
             ++nagent;
             nstream += d.streams;
@@ -92,7 +92,7 @@ static void handleMetrics(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string body = callRelayVia(d, [d, scoped, mine]() {
         int nagent = 0, nclient = 0, nstream = 0;
         uint64_t in = 0, out = 0;
-        for (const auto& d : d.relay->deviceStates()) {
+        for (const auto& d : d.relay->deviceBriefs()) {
             if (!devAllowed(mine, scoped, d.devid.c_str())) continue;
             ++nagent;
             nstream += d.streams;

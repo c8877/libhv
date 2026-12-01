@@ -29,7 +29,9 @@ public:
     virtual ~RelayFacade() {}
 
     // ---- 快照：读设备/连接/流的只读副本 ----------------------------------
-    virtual std::vector<DeviceState> deviceStates() = 0;
+    // 全量遍历只用简报；要完整状态时按 devid 单独取（列表当前页、详情页）。
+    virtual std::vector<DeviceBrief> deviceBriefs() = 0;
+    virtual std::vector<DeviceState> deviceStatesFor(const std::vector<std::string>& devids) = 0;
     virtual bool deviceState(const char* devid, DeviceState& out) = 0;
     virtual std::vector<ClientState> clientStates() = 0;
     virtual std::vector<StreamState> streamStates(const char* only_devid = NULL) = 0;

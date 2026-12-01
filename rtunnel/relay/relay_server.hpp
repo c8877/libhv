@@ -188,7 +188,9 @@ public:
     void setAuthPolicies(const std::string& json);
     // 设备状态快照（relay 线程；管理面通过 callRelay 取副本）。
     // 这是管理面读取设备状态的唯一入口，避免它自己遍历连接表与 caps 表。
-    std::vector<DeviceState> deviceStates();
+    // 全量遍历给简报（字段少、拷贝便宜），完整状态按 devid 批量取。
+    std::vector<DeviceBrief> deviceBriefs();
+    std::vector<DeviceState> deviceStatesFor(const std::vector<std::string>& devids);
     bool         deviceState(const char* devid, DeviceState& out);
     // 客户端连接快照（同上，只读副本）
     std::vector<ClientState> clientStates();

@@ -213,7 +213,7 @@ void RelayServer::metricsTick() {
 
 // 设备下线：实时 sysinfo 只服务于在线连接（增量帧合并、详情页每秒刷新），
 // 连接一断就没有读者了；采样节流与订阅同理。留着只会随「历史上线过的设备数」无限增长。
-// 离线仍要能查到的信息在 sysinfo_last（有上限）和 caps_*（小字符串）里。
+// 离线仍要能查到的信息在 sysinfo_last（有上限）与 res_devices 表里。
 void RelayServer::forgetLiveState(const char* devid) {
     if (devid == NULL || devid[0] == 0) return;
     // 断开前把「合并后的全量」留一份给离线页：采样用的是增量帧，
@@ -231,6 +231,21 @@ void RelayServer::forgetLiveState(const char* devid) {
     config_acks.erase(devid);        // 配置 ack 只在一次下发后等几秒，断线即废
     metric_sampled_ms.erase(devid);
     metric_subscribed_until.erase(devid);
+    // 能力表同理：文件下发、OTA、端口/本地页查询都要求设备在线，离线时这些值没人读得到
+    // （deviceState 对离线设备直接返回 false，版本与命名以 res_devices 为准）。
+    // 不清的话 12 张表会按「历史上线过的设备数」累积，10 万台是几十 MB 的常驻内存。
+    caps_shell.erase(devid);
+    caps_file_dir.erase(devid);
+    caps_ota.erase(devid);
+    caps_arch.erase(devid);
+    caps_ports.erase(devid);
+    caps_local_web.erase(devid);
+    caps_net.erase(devid);
+    caps_proc.erase(devid);
+    caps_exec.erase(devid);
+    caps_scan.erase(devid);
+    caps_nmap.erase(devid);
+    caps_nmap_ver.erase(devid);
 }
 
 RelayCacheStats RelayServer::cacheStats() const {

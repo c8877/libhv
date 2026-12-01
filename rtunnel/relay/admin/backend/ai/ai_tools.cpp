@@ -391,7 +391,7 @@ bool aiRunToolIn(const AdminDeps& d, const AiActor& a, const std::string& name, 
         std::string raw = callRelayVia(d, [d]() {
             json j;
             json agents = json::array();
-            for (const auto& d : d.relay->deviceStates()) {
+            for (const auto& d : d.relay->deviceBriefs()) {
                 json x;
                 x["devid"] = d.devid;
                 x["streams"] = d.streams;
