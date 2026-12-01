@@ -315,7 +315,11 @@
             + '<button class="link" type="button" data-rescan="' + esc(mount) + '">重新扫描</button>'
             + '</div></div>';
         if (c.error) html += '<div class="st-error">' + esc(c.error) + '</div>';
-        if (isScanning(info)) {
+        if (this.loading) {
+            // 重扫：旧结果先留着，顶部给一条明确反馈，别让人以为没反应
+            html += '<div class="st-warn info">正在重新扫描 ' + esc(mount) + ' … ' + this.elapsed + 's</div>';
+        }
+        else if (isScanning(info)) {
             html += '<div class="st-warn info">正在扫描：已统计 ' + num(info.entries)
                 + ' 项 · 已用 ' + (num(info.scan_ms) / 1000).toFixed(1)
                 + 's，结果每 2 秒刷新（合上页面扫描也会继续）</div>';
@@ -531,26 +535,33 @@
         var self = this;
         var pk = mount + '\n' + path + '\n' + depth;
         if (this.polls[pk]) return;
+        // 分区根请求用的是空 path（从挂载点开始扫），缓存里的根节点路径却是 mount，
+        // merge 必须按真实根路径合并，否则根节点会被当成自己的子项、每轮重复追加。
+        var rootPath = path || mount;
         var seq = this.seq;
+        var busy = false;
         var iv = setInterval(function () {
             if (seq !== self.seq || !self.cache[mount]) {
                 clearInterval(iv);
                 delete self.polls[pk];
                 return;
             }
+            if (busy) return;   // 上一轮还没回来（首次要等设备出快照），别叠加请求
+            busy = true;
             Promise.resolve(self.fetchNodes(mount, path, depth, false))
                 .then(function (r) {
                     var c = self.cache[mount];
                     if (!r || !r.ok || !c) return;
                     if (root) c.info = r;
-                    self.merge(c, r, path, depth);
+                    self.merge(c, r, rootPath, depth);
                     if (!isScanning(r)) {
                         clearInterval(iv);
                         delete self.polls[pk];
                     }
                     self.render();
                 })
-                .catch(function () { /* 下一轮再试 */ });
+                .catch(function () { /* 下一轮再试 */ })
+                .then(function () { busy = false; });
         }, 2000);
         this.polls[pk] = iv;
     };
@@ -575,6 +586,17 @@
             .then(function (r) {
                 if (seq !== self.seq) return;
                 if (!r || !r.ok) throw new Error((r && r.error) || 'scan failed');
+                var old = self.cache[mount];
+                if (old && isScanning(r) && (!r.nodes || !r.nodes.length)) {
+                    // 刚起扫还没有新数据：保留旧树，只把状态标成扫描中，
+                    // 等第一份真实快照回来再逐级更新，避免整棵树先闪成空。
+                    old.info.state = 'starting';
+                    old.info.entries = num(r.entries);
+                    old.info.scan_ms = 0;
+                    if (r.total_kb) old.info.total_kb = r.total_kb;
+                    self.pollScan(mount, '', 1, true);
+                    return;
+                }
                 var cur = { info: r, map: {}, ts: Date.now(), loading: {}, error: '' };
                 self.merge(cur, r, mount, 1);
                 self.cache[mount] = cur;
