@@ -316,7 +316,7 @@ int AdminServer::start(const AdminConfig& cfg) {
                 }
             }
             long long now = AdminDb::nowMs();
-            // 目录树快照：agent 每 3s 推一份，取回后进管理面缓存，页面轮询直接读内存。
+            // 目录树快照：agent 扫描中每 1.2s 推一份，取回后进管理面缓存，页面轮询直接读内存。
             // 和事件/指标同一个 500ms 节拍，不再为它单开线程。
             if (relay_ != nullptr) {
                 std::vector<StorageSnap> snaps;

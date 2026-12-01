@@ -189,7 +189,7 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
         return;
     }
     case rtnp::STORAGE_SNAP: {
-        // agent 主动推的目录树快照（大分区扫描中每 3 秒一份）。
+        // agent 主动推的目录树快照（大分区扫描中每 1.2 秒一份）。
         // 分片按 (devid,key) 组装，gen 变了说明是新一轮扫描，丢掉半截重来。
         if (c->role != rtnp::ROLE_AGENT || c->devid[0] == 0) return;
         rtnp::Reader rr(f->payload, f->len);

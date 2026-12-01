@@ -63,7 +63,7 @@ struct ClientState {
     std::vector<std::string> devids;       // 当前会话关联的设备（去重、仅已认证）
 };
 
-// agent 主动推来的目录树快照。大分区整盘遍历要几分钟，扫描期间每 3 秒推一份
+// agent 主动推来的目录树快照。大分区整盘遍历要几分钟，扫描期间每 1.2 秒推一份
 // 「截至目前」的结果，扫完再推一份 done=1；relay 按设备缓存，页面读缓存不等设备。
 struct StorageSnap {
     std::string devid;

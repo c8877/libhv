@@ -634,7 +634,7 @@ int handleAgentStorage(const AdminDeps& d, const HttpContextPtr& ctx) {
         const uint32_t ce_gen = cached ? ce.gen : 0;
         const long long ce_ts = cached ? ce.ts_ms : 0;
         hv::async([ctx, devid, key, mount, path, cached, ce_gen, ce_ts]() {
-            // 首次请求要等设备扫出第一份快照（progress_ms=1s，push 节流 3s）；
+            // 首次请求要等设备扫出第一份快照（progress_ms=1s，push 间隔 1.2s）；
             // 已经在扫或已有结果时下面第一次 get 就命中，不会真等。
             for (int i = 0; i < 40; ++i) {
                 storage_cache::Entry e;
