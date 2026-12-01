@@ -45,6 +45,7 @@ struct Child {
     std::string path;
     bool dir = false;
     bool reg = false;
+    dev_t dev = 0;
     long long mtime = 0;
     uint64_t bytes = 0;
     bool seen = false;
@@ -57,6 +58,11 @@ struct Ctx {
     uint64_t entries = 0;    // 已完成的统计项（进度用）
     uint64_t files = 0;
     uint64_t dirs = 0;
+    dev_t root_dev = 0;      // 统计根所在设备；其它挂载点不展开（和 du -x / 一致）
+    uint64_t total_kb = 0;   // 分区容量（statvfs），进度快照也要带上，页面据此画条
+    uint64_t used_kb = 0;
+    uint64_t free_kb = 0;
+    uint64_t reserved_kb = 0;
     uint64_t own = 0;        // 根目录自身的块占用（du 也把它算进去）
     uint64_t kid_bytes = 0;  // 已统计的直接子项合计
     size_t agg_idx = (size_t)-1; // 小文件聚合节点下标
@@ -328,6 +334,10 @@ void fillResult(Ctx& c, Result& r, bool done) {
     r.ok = true;
     r.mount = c.opt.mount;
     r.path = c.nodes.empty() ? std::string() : c.nodes[0].path;
+    r.total_kb = c.total_kb;
+    r.used_kb = c.used_kb;
+    r.free_kb = c.free_kb;
+    r.reserved_kb = c.reserved_kb;
     r.bytes = c.own + c.kid_bytes;
     r.files = c.files;
     r.dirs = c.dirs;
@@ -431,11 +441,23 @@ bool scanLevel(Ctx& c, const std::string& start, std::string& err) {
         if (::lstat(ch.path.c_str(), &cs) != 0) continue;
         ch.dir = S_ISDIR(cs.st_mode);
         ch.reg = S_ISREG(cs.st_mode);
+        ch.dev = cs.st_dev;
         ch.mtime = (long long)cs.st_mtime;
         kids.push_back(std::move(ch));
     }
     ::closedir(d);
     if (kids.empty()) return true;
+
+    // 其它分区（/disk4、/boot…）不展开、也不计入本分区：du 是按「命令行参数所在的
+    // 文件系统」判 -x 的，把挂载点逐个传进去会把整块盘算进来，和 df 对不上。
+    // 它们在挂载点列表里本来就是独立的条目，这里直接略过（和 du -x / 一致）。
+    std::vector<Child> walk;
+    walk.reserve(kids.size());
+    for (Child& k : kids) {
+        if (k.dir && k.dev != c.root_dev) continue;
+        walk.push_back(std::move(k));
+    }
+    if (walk.empty()) return true;
 
     // 名字清单走临时文件，交给 du --files0-from，避免 argv 过长
     FILE* list = ::tmpfile();
@@ -443,7 +465,7 @@ bool scanLevel(Ctx& c, const std::string& start, std::string& err) {
         err = "tmpfile failed: " + std::string(strerror(errno));
         return false;
     }
-    for (const Child& k : kids) {
+    for (const Child& k : walk) {
         ::fwrite(k.path.data(), 1, k.path.size(), list);
         ::fputc('\0', list);
     }
@@ -452,8 +474,8 @@ bool scanLevel(Ctx& c, const std::string& start, std::string& err) {
     ::lseek(lfd, 0, SEEK_SET);
 
     std::unordered_map<std::string, size_t> pos;
-    pos.reserve(kids.size() * 2);
-    for (size_t i = 0; i < kids.size(); ++i) pos.emplace(kids[i].path, i);
+    pos.reserve(walk.size() * 2);
+    for (size_t i = 0; i < walk.size(); ++i) pos.emplace(walk[i].path, i);
 
     Proc p;
     if (!spawnProc({"du", "-skx", "--files0-from=-"}, lfd, -1, p, err)) {
@@ -467,7 +489,7 @@ bool scanLevel(Ctx& c, const std::string& start, std::string& err) {
             if (tab == std::string::npos) return;
             auto it = pos.find(line.substr(tab + 1));
             if (it == pos.end()) return;
-            Child& k = kids[it->second];
+            Child& k = walk[it->second];
             if (k.seen) return;
             k.seen = true;
             k.bytes = (uint64_t)::strtoull(line.c_str(), nullptr, 10) * 1024;
@@ -709,6 +731,11 @@ bool scan(const Options& opt_in, const std::atomic<bool>& cancel, Result& out) {
     }
 
     Ctx c(opt, cancel);
+    c.root_dev = st.st_dev;
+    c.total_kb = out.total_kb;
+    c.used_kb = out.used_kb;
+    c.free_kb = out.free_kb;
+    c.reserved_kb = out.reserved_kb;
     c.cap = opt.max_nodes;
     c.t0 = monoMs();
     c.last_emit = 0; // elapsed 口径，从 0 开始

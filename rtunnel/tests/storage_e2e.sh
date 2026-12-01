@@ -93,6 +93,8 @@ d = json.load(open(sys.argv[1]))
 root = sys.argv[2]
 assert d["ok"] is True, d
 assert d["path"] == root, d.get("path")
+# 容量字段来自 statvfs，扫描结果里也要带上（页面画条、和 df 对比都靠它）
+assert d["total_kb"] > 0 and d["used_kb"] > 0, (d["total_kb"], d["used_kb"])
 paths = [n["p"] for n in d["nodes"]]
 assert sorted(paths) == sorted([root, root + "/a", root + "/b", root + "/.hidden"]), paths
 assert all(n.get("t") == "d" for n in d["nodes"]), d["nodes"]

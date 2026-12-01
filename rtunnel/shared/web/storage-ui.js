@@ -319,8 +319,9 @@
             html += '<div class="st-warn info">正在重新扫描 ' + esc(mount) + ' … ' + this.elapsed + 's</div>';
         }
         else if (isScanning(info)) {
-            html += '<div class="st-warn info">正在扫描：已统计 ' + num(info.entries)
-                + ' 项 · 已用 ' + (num(info.scan_ms) / 1000).toFixed(1)
+            html += '<div class="st-warn info">正在扫描：已统计 ' + fmtBytes(num(info.bytes))
+                + ' · 当前层级 ' + num(info.entries) + ' 项 · 已用 '
+                + (num(info.scan_ms) / 1000).toFixed(1)
                 + 's，结果每 2 秒刷新（合上页面扫描也会继续）</div>';
         }
         html += this.rowsHtml(c).map(function (r) { return rowHtml(r, total); }).join('');
