@@ -126,7 +126,10 @@ bool AdminDb::distGet(long long id, std::string& json_out) {
     sqlite3_stmt* st = nullptr;
     const char* sql = "SELECT id,batch_id,devid,file_name,file_size,sub_dir,target_path,status,"
         "start_at_ms,deadline_at_ms,retry_count,max_retries,next_retry_ms,extend_count,sent,error,"
-        "relay_tid,actor,created_ms,started_ms,finished_ms,file_sha,kind,target_version"
+        // 与 fillDistRow 的索引对齐：少了 phase，详情接口的 phase 恒为空，
+        // 任务详情页就看不到「版本校验 / 安装中 / 等待重启」。
+        "relay_tid,actor,created_ms,started_ms,finished_ms,file_sha,kind,target_version,"
+        "json_extract(progress,'$.phase')"
         " FROM tasks WHERE id=? AND kind IN ('file','ota')";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_int64(st, 1, id);

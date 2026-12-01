@@ -8,6 +8,7 @@
 #include "openssl/evp.h"
 #include "openssl/rand.h"
 
+#include <atomic>
 #include <time.h>
 #include <string.h>
 #include <stdio.h>
@@ -68,12 +69,35 @@ void AdminDb::stats(DbStats& out) const {
     out.slow_queries = q_slow_.load(std::memory_order_relaxed);
 }
 
+namespace {
+
+// 列索引越界时 sqlite3_column_* 只返回 NULL，不报错——
+// 「SELECT 少写了一列、读取索引却没改」这类 bug 就是靠这个静默漏过去的
+// （distDue 漏掉 phase 那次，表现是每个 tick 都重新下发 OTA）。
+// 这里把越界变成一条明确的告警，前 20 次全打，之后静默，避免刷日志。
+bool colInRange(sqlite3_stmt* st, int col) {
+    if (st == nullptr) return false;
+    int n = sqlite3_column_count(st);
+    if (col >= 0 && col < n) return true;
+    static std::atomic<int> warned{0};
+    if (warned.fetch_add(1) < 20) {
+        logf_e_("[db] 读取第 %d 列越界（该语句只有 %d 列）：SELECT 与读取索引不一致", col, n);
+    }
+    return false;
+}
+
+}  // namespace
+
 std::string dbColText(sqlite3_stmt* st, int col) {
+    if (!colInRange(st, col)) return "";
     const unsigned char* p = sqlite3_column_text(st, col);
     return p ? (const char*)p : "";
 }
 
-long long dbColInt(sqlite3_stmt* st, int col) { return sqlite3_column_int64(st, col); }
+long long dbColInt(sqlite3_stmt* st, int col) {
+    if (!colInRange(st, col)) return 0;
+    return sqlite3_column_int64(st, col);
+}
 
 bool dbIsDay(const std::string& s) {
     if (s.size() != 10 || s[4] != '-' || s[7] != '-') return false;

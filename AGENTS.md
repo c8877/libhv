@@ -141,8 +141,12 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - **只依赖 `relay/relay_facade.hpp`**：`d.relay` 是 `RelayFacade*`，快照类型在
   `relay/relay_types.hpp`。管理面看不到 `RelayConn`/`RelayStream`/`hio_t`；新增设备操作要先
   加 `RelayFacade` 声明再实现，不能让 handler 直接摸数据面内部。
-- **响应只用 `core/api_reply.hpp`**：`apiError/apiBad/apiNotFound/apiOk`、`reqObj`、
+- **响应只用 `core/api_reply.hpp`**：`apiError/apiBad/apiNotFound/apiOk`、`reqObj`、`reqBodyObj`、
   `reqInt/reqBool/reqStr`。禁止 `status_code = X; ctx->send("{...}")` 手拼 JSON。
+- **body 一律用 `reqBodyObj`/`reqObj`，字段一律用 `reqStr/reqInt/reqBool`**：
+  `json::parse(...).value("k", std::string())` 在 body 是数组或字段类型不对时抛 type_error，
+  异常穿出 HTTP 回调会 `std::terminate`（一条畸形请求把整个 relay 带走）。路由层虽有兜底 500，
+  但那是最后一道网，不是写法许可。
 - **写接口必须写审计**：`onRoute*` 在写方法返回 2xx 后会检查本线程是否产生审计，没有就报
   `[audit] ... 没有写审计`。handler 自己 `writeAudit`/`writeAuditEx` 带上 action 与 target。
 - **批量任务参数走 `core/api_input.hpp`**：`parseDevids` / `parseTimeWindow` / `parseRetries`

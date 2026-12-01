@@ -25,6 +25,16 @@ inline void apiNotFound(const HttpContextPtr& ctx, const std::string& msg) {
 
 // 读取 JSON 对象 body：解析失败或不是对象时直接回 400 {"error":"bad json"}。
 // 调用方只处理成功路径；数组、空 body、非 JSON 都算失败（与原来的写法一致）。
+// body 解析成 JSON 对象：坏 JSON / 数组 / 字符串 / 数字 / null 都当空对象。
+// 不要写 json::parse(ctx->body(), nullptr, false).value("k", d)：body 是数组时
+// value() 抛 type_error 306，异常从 handler 逃出去会 std::terminate 掉整个 relay
+// （一条请求把所有人的隧道一起断掉）。
+inline nlohmann::json reqBodyObj(const HttpContextPtr& ctx) {
+    nlohmann::json j = nlohmann::json::parse(ctx->body(), nullptr, false);
+    if (j.is_discarded() || !j.is_object()) return nlohmann::json::object();
+    return j;
+}
+
 inline bool reqObj(const HttpContextPtr& ctx, nlohmann::json& out) {
     out = nlohmann::json::parse(ctx->body(), nullptr, false);
     if (out.is_discarded() || !out.is_object()) {

@@ -200,9 +200,9 @@ fi
 
 # 3.6 运行用户、目录归属与特权白名单。
 #     unit 里 `User=` 决定进程身份。专用系统用户能拿到的特权只剩下面几条：
-#       - 重启自己的服务（OTA 装完要生效）
-#       - 给新版本的二进制补 cap_net_raw（nmap SYN 扫描）
+#       - 重启自己的服务（OTA 装完要生效，免密）
 #       - 重启/关机（要密码，由 sudo -S 校验，不是免密）
+#     nmap 的 cap_net_raw 直接加在 nmap 可执行文件上，不经过 sudo。
 #     远程命令和终端会以这个用户身份执行 —— 这是降权的主要目的。
 RUN_USER=${RTUNNEL_AGENT_USER:-rtunnel}
 if [ "$(id -u)" = 0 ]; then

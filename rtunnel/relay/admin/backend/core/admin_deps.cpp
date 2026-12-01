@@ -13,6 +13,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <exception>
 #include <future>
 #include <mutex>
 
@@ -471,6 +472,27 @@ void auditRequire(const char* method, const char* path, int before) {
     logf_e_("[audit] %s 返回成功但没有写审计：写接口必须调用 writeAudit/writeAuditEx", key.c_str());
 }
 
+// handler 里的异常绝不能逃出去：libhv 的 HTTP 回调跑在 worker 线程里，
+// 异常穿过回调就是 std::terminate —— 一条畸形请求能让整个 relay 退出，
+// 所有人的隧道一起断（POST /api/v1/login 带 "[]" 就是这么崩的）。
+// 这里统一兜住：记路由与异常内容，回 500。
+template <class F>
+int guardHandler(const char* path, const HttpContextPtr& ctx, const F& fn) {
+    try {
+        return fn();
+    } catch (const std::exception& e) {
+        logf_e_("[admin] %s handler 抛异常: %s", path, e.what());
+    } catch (...) {
+        logf_e_("[admin] %s handler 抛未知异常", path);
+    }
+    try {
+        ctx->response->status_code = HTTP_STATUS_INTERNAL_SERVER_ERROR;
+        ctx->send("{\"error\":\"internal error\"}");
+    } catch (...) {
+    }
+    return HTTP_STATUS_INTERNAL_SERVER_ERROR;
+}
+
 }  // namespace
 
 void onRoute(const AdminDeps& d, const char* need, const char* method, const char* path,
@@ -482,8 +504,12 @@ void onRoute(const AdminDeps& d, const char* need, const char* method, const cha
         int rc = checkPerm(deps, ctx, need, role);
         if (rc) return rc;
         const int audit_before = auditSeqTls();
-        h(deps, ctx);
-        if ((int)ctx->response->status_code < 400) auditRequire(method, path, audit_before);
+        const int code = guardHandler(path, ctx, [&]() {
+            h(deps, ctx);
+            return (int)ctx->response->status_code;
+        });
+        if (code >= 400) return code;
+        auditRequire(method, path, audit_before);
         return 200;
     });
 }
@@ -497,8 +523,12 @@ void onRoleRoute(const AdminDeps& d, const char* need, const char* method, const
         int rc = checkPerm(deps, ctx, need, role);
         if (rc) return rc;
         const int audit_before = auditSeqTls();
-        h(deps, ctx, role);
-        if ((int)ctx->response->status_code < 400) auditRequire(method, path, audit_before);
+        const int code = guardHandler(path, ctx, [&]() {
+            h(deps, ctx, role);
+            return (int)ctx->response->status_code;
+        });
+        if (code >= 400) return code;
+        auditRequire(method, path, audit_before);
         return 200;
     });
 }
@@ -506,9 +536,11 @@ void onRoleRoute(const AdminDeps& d, const char* need, const char* method, const
 void onPublicRoute(const AdminDeps& d, const char* method, const char* path, AdminHandler h) {
     if (d.service == nullptr) return;
     AdminDeps deps = d;
-    d.service->Handle(method, path, [deps, h](const HttpContextPtr& ctx) {
-        h(deps, ctx);
-        return (int)ctx->response->status_code;
+    d.service->Handle(method, path, [deps, h, path](const HttpContextPtr& ctx) {
+        return guardHandler(path, ctx, [&]() {
+            h(deps, ctx);
+            return (int)ctx->response->status_code;
+        });
     });
 }
 
@@ -521,7 +553,7 @@ void onRouteAsync(const AdminDeps& d, const char* need, const char* method, cons
         int rc = checkPerm(deps, ctx, need, role);
         if (rc) return rc;
         const int audit_before = auditSeqTls();
-        const int code = h(deps, ctx);
+        const int code = guardHandler(path, ctx, [&]() { return h(deps, ctx); });
         if ((int)ctx->response->status_code < 400 && code < 400) auditRequire(method, path, audit_before);
         return code;
     });
@@ -536,7 +568,7 @@ void onRoleRouteAsync(const AdminDeps& d, const char* need, const char* method, 
         int rc = checkPerm(deps, ctx, need, role);
         if (rc) return rc;
         const int audit_before = auditSeqTls();
-        const int code = h(deps, ctx, role);
+        const int code = guardHandler(path, ctx, [&]() { return h(deps, ctx, role); });
         if ((int)ctx->response->status_code < 400 && code < 400) auditRequire(method, path, audit_before);
         return code;
     });
@@ -551,9 +583,13 @@ void onActorRoute(const AdminDeps& d, const char* need, const char* method, cons
         int rc = checkPerm(deps, ctx, need, role);
         if (rc) return rc;
         const int audit_before = auditSeqTls();
-        h(deps, ctx, currentActorSnapshot());
-        if ((int)ctx->response->status_code < 400) auditRequire(method, path, audit_before);
-        return (int)ctx->response->status_code;
+        const int code = guardHandler(path, ctx, [&]() {
+            h(deps, ctx, currentActorSnapshot());
+            return (int)ctx->response->status_code;
+        });
+        if (code >= 400) return code;
+        auditRequire(method, path, audit_before);
+        return code;
     });
 }
 
@@ -567,8 +603,12 @@ void onActionRoute(const AdminDeps& d, const char* need, const char* method, con
         int rc = checkPerm(deps, ctx, need, role);
         if (rc) return rc;
         const int audit_before = auditSeqTls();
-        h(deps, ctx, act);
-        if ((int)ctx->response->status_code < 400) auditRequire(method, path, audit_before);
-        return (int)ctx->response->status_code;
+        const int code = guardHandler(path, ctx, [&]() {
+            h(deps, ctx, act);
+            return (int)ctx->response->status_code;
+        });
+        if (code >= 400) return code;
+        auditRequire(method, path, audit_before);
+        return code;
     });
 }

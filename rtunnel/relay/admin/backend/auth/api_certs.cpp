@@ -253,7 +253,7 @@ static void handleCerts(const AdminDeps& d, const HttpContextPtr& ctx) {
 }
 
 static void handleCertIssue(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
-    json req = json::parse(ctx->body(), nullptr, false);
+    json req = reqBodyObj(ctx);
     std::string san = req.value("san", "");
     std::string certRole = req.value("role", "device");
     int days = req.value("days", 30);
@@ -304,7 +304,7 @@ static void handleCertIssue(const AdminDeps& d, const HttpContextPtr& ctx, const
 }
 
 static void handleCertRevoke(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
-    json req = json::parse(ctx->body(), nullptr, false);
+    json req = reqBodyObj(ctx);
     std::string san = req.value("san", "");
     if (san.empty()) {
         apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad san");
@@ -322,7 +322,7 @@ static void handleCertRevoke(const AdminDeps& d, const HttpContextPtr& ctx, cons
 }
 
 static void handleCertSign(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
-    json req = json::parse(ctx->body(), nullptr, false);
+    json req = reqBodyObj(ctx);
     std::string csrPem = req.value("csr", "");
     int days = req.value("days", 30);
     if (csrPem.empty() || days < 1 || days > 3650) {

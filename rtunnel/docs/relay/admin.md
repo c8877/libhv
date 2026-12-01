@@ -52,7 +52,14 @@ JSON 序列化转义）、`apiBad` / `apiNotFound` / `apiOk`；body 用 `reqObj(
 `parseRetries`（0..10），设备范围用 `ownsAllDevids`。这几个数字以前在分发和中继下发
 各写一份，改一处漏一处；现在单测在 `tests/api_input_test.cpp`。
 
-**3. 写接口必须写审计，路由层会兜底检查。**
+**3. body 与字段都用助手取，异常不许穿出 handler。**
+`reqBodyObj(ctx)`（坏 JSON / 数组 / 字符串 / null 都当空对象）、`reqObj(ctx, j)`（要 400 就用它）；
+字段用 `reqStr/reqInt/reqBool`。`json::parse(...).value("k", std::string())` 在 body 是数组、
+或字段类型不对时会抛 `type_error`，异常从 libhv 的 HTTP 回调里逃出去就是 `std::terminate`——
+`POST /api/v1/login` 带 `[]` 曾把整个 relay 打崩（所有隧道一起断）。
+路由层 `guardHandler` 会兜住 500 并记日志，但那是最后一道网。
+
+**4. 写接口必须写审计，路由层会兜底检查。**
 `onRoute`/`onRoleRoute`/`onActorRoute`/`onActionRoute`（含 `*Async`）在写方法
 （POST/PUT/DELETE/PATCH）返回 2xx 后检查本线程是否产生过审计条目；没有就按路由打一条
 `[audit] ... 返回成功但没有写审计` 的 ERROR（同一路由每进程只报一次）。这只是兜底，

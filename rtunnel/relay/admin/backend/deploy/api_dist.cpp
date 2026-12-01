@@ -272,11 +272,26 @@ static void handleDistCancel(const AdminDeps& d, const HttpContextPtr& ctx, cons
         return;
     }
     uint32_t tid = (uint32_t)j.value("relay_tid", 0);
+    std::string phase = j.value("phase", std::string());
+    // 传输中和 OTA 安装用的是两套 tid：除了 transfer，其余阶段都要走 cancelOtaApply，
+    // 否则取消一个 OTA 会拿推送的 tid 去解一个不存在的传输（返回 false、什么也没停）。
     if (st == "running" && tid) {
-        callRelayVia(d, [d, tid]() { return d.relay->cancelFilePush(tid) ? "1" : "0"; });
+        if (phase.empty()) {
+            callRelayVia(d, [d, tid]() { return d.relay->cancelFilePush(tid) ? "1" : "0"; });
+        } else {
+            callRelayVia(d, [d, tid]() { return d.relay->cancelOtaApply(tid) ? "1" : "0"; });
+        }
     }
     d.db->taskSetCanceled(id, "canceled");
-    writeAudit(d, actor.username, "distribution.cancel", std::to_string(id));
+    writeAudit(d, actor.username, "distribution.cancel",
+               std::to_string(id) + (phase.empty() ? "" : " phase=" + phase));
+    // 安装一旦开始（installing/confirming），agent 侧已无法中止：这里只能把任务置终态、
+    // 停止继续跟踪，设备仍可能完成这次升级并重启。如实回给调用方，别让人以为升级被取消了。
+    if (phase == "installing" || phase == "confirming") {
+        logf_e_("[dist] task %lld 在 %s 阶段被取消，设备可能仍会完成本次升级", id, phase.c_str());
+        ctx->send("{\"ok\":true,\"note\":\"安装已开始，设备可能仍会完成本次升级\"}");
+        return;
+    }
     ctx->send("{\"ok\":true}");
 }
 
@@ -351,7 +366,7 @@ static void handleDistExtend(const AdminDeps& d, const HttpContextPtr& ctx, cons
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return;
     }
-    auto req = json::parse(ctx->body(), nullptr, false);
+    json req = reqBodyObj(ctx);
     long long nd = req.is_discarded() ? 0 : req.value("deadline_at_ms", 0LL);
     long long now = AdminDb::nowMs();
     long long old = j.value("deadline_at_ms", 0LL);

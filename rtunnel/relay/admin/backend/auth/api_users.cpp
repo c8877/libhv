@@ -58,10 +58,10 @@ static void handleSetup(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "already initialized");
         return;
     }
-    json req = json::parse(ctx->body(), nullptr, false);
-    std::string token = req.value("token", "");
-    std::string user = req.value("username", "");
-    std::string pass = req.value("password", "");
+    json req = reqBodyObj(ctx);
+    std::string token = reqStr(req, "token");
+    std::string user = reqStr(req, "username");
+    std::string pass = reqStr(req, "password");
     if (d.cfg->token.empty() || token != d.cfg->token) {
         apiError(ctx, HTTP_STATUS_UNAUTHORIZED, "bad bootstrap token");
         return;
@@ -81,9 +81,9 @@ static void handleLogin(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, "db not available");
         return;
     }
-    json req = json::parse(ctx->body(), nullptr, false);
-    std::string user = req.value("username", "");
-    std::string pass = req.value("password", "");
+    json req = reqBodyObj(ctx);
+    std::string user = reqStr(req, "username");
+    std::string pass = reqStr(req, "password");
     std::string ip = ctx->request->client_addr.ip;
     {
         std::lock_guard<std::mutex> lk(g_login_mu);
@@ -217,7 +217,7 @@ static void handleUsers(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 
 static void handleUserCreate(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor) {
-    json req = json::parse(ctx->body(), nullptr, false);
+    json req = reqBodyObj(ctx);
     std::string user = req.value("username", "");
     std::string pass = req.value("password", "");
     std::string role = req.value("role", "viewer");
@@ -247,7 +247,7 @@ static void handleUserCreate(const AdminDeps& d, const HttpContextPtr& ctx, cons
 
 static void handleUserPassword(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor) {
     long long id = atoll(ctx->param("id").c_str());
-    json req = json::parse(ctx->body(), nullptr, false);
+    json req = reqBodyObj(ctx);
     std::string oldp = req.value("old_password", "");
     std::string newp = req.value("new_password", "");
     if ((int)newp.size() < d.settings->intOf("auth.password_min", 8)) {
@@ -289,7 +289,7 @@ static void handleUserPassword(const AdminDeps& d, const HttpContextPtr& ctx, co
 
 static void handleUserStatus(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor) {
     long long id = atoll(ctx->param("id").c_str());
-    json req = json::parse(ctx->body(), nullptr, false);
+    json req = reqBodyObj(ctx);
     std::string status = req.value("status", "");
     if (status != "active" && status != "disabled") {
         apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad status");
@@ -340,7 +340,7 @@ static void handleUserDelete(const AdminDeps& d, const HttpContextPtr& ctx, cons
 
 static void handleUserRole(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor) {
     long long id = atoll(ctx->param("id").c_str());
-    json req = json::parse(ctx->body(), nullptr, false);
+    json req = reqBodyObj(ctx);
     std::string role = req.value("role", "");
     if (!roleKnown(role)) {
         apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad role");
