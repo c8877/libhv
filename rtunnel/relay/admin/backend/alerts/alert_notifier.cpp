@@ -141,10 +141,10 @@ static void alertCheckDevicesIn(const AdminDeps& d, long long now_ms) {
     int after_s = d.settings->intOf("alert.offline_after_s", 120);
     if (after_s < 1) after_s = 1;
 
-    // 在线设备只取 devid：last_seen 由快照一起给出，这里用不到
+    // 在线设备只取 devid 与心跳时间：简报就够，不必为 10 万设备构造完整状态
     std::set<std::string> online;
     callRelayVia(d, [d, &online]() {
-        for (const auto& one : d.relay->deviceStates()) {
+        for (const auto& one : d.relay->deviceBriefs()) {
             if (!one.devid.empty()) online.insert(one.devid);
         }
         return std::string("1");
@@ -375,11 +375,23 @@ static bool alertSendIn(const AdminDeps& d, const AlertEvent& ev) {
 void alertLoopIn(const AdminDeps& d) {
     long long last_check = 0;
     long long last_cert_check = 0;
+    bool had_channel = false;
     while (!d.stop->wait(500)) {
         long long now = wallMs();
         // 采集与「是否发 webhook」解耦：自愈规则和事件流都要靠它产生上下线事件，
         // 没配 webhook 的用户也应该能收到 device.offline 并触发规则。
         bool enabled = d.settings->intOf("alert.enabled", 0) != 0 || d.settings->intOf("playbook.enabled", 1) != 0;
+        // 通道从「没有」变成「有」时重新评估一次持续中的状况（证书快到期这类条件不会自己
+        // 再变一次）。否则启动时就存在的告警会因为当时发不出去而被去重表永久压住，
+        // 用户配好 webhook 后反而一条都收不到。
+        bool has_channel = d.settings->intOf("alert.enabled", 0) != 0 &&
+                           !d.settings->strOf("alert.webhook_url", "").empty();
+        if (has_channel && !had_channel) {
+            std::lock_guard<std::mutex> lk(d.alert->mu);
+            d.alert->cert_level.clear();
+            last_cert_check = 0;
+        }
+        had_channel = has_channel;
         if (enabled && now - last_check >= 5000) {
             last_check = now;
             alertCheckDevicesIn(d, now);
