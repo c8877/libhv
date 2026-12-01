@@ -61,9 +61,15 @@ stop_all() {
         sleep 1
         i=$((i + 1))
     done
-    # 超时仍未退出：再等不到就只能强杀，避免端口永久占用
+    # 超时仍未退出：再等不到就只能强杀，避免端口永久占用。
+    # 万级连接时每条都要结算用量/写审计，10 万台实测要 70s 左右；
+    # 15s 就杀会把最后一段用量截断，所以这里必须说清楚而不是静默 kill。
     p=$(pids)
-    [ -n "$p" ] && kill -9 $p 2>/dev/null || true
+    if [ -n "$p" ]; then
+        echo "警告: relay 在 ${WAIT}s 内没有退出，强制终止（未结算的连接用量会丢）。" >&2
+        echo "      连接量大时用 RTUNNEL_RELAY_STOP_WAIT=120 留足 drain 时间。" >&2
+        kill -9 $p 2>/dev/null || true
+    fi
     sleep 1
 }
 
