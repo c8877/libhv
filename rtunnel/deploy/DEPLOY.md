@@ -145,6 +145,34 @@ RT=https://192.168.1.133:9443 ATK_FILE=/etc/rtunnel/atk \
   ./rt-bootstrap.sh --component agent --variant web --version latest --arch armv7l --restart
 ```
 
+#### 运行用户与特权（agent 不以 root 跑）
+
+unit 里是 `User=rtunnel`，远程命令和终端就是这个用户的权限。安装时（root）会做四件事：
+
+| 动作 | 为什么 |
+|---|---|
+| 建系统用户 `rtunnel` | 无登录 shell 的专用账号 |
+| `/opt/rtunnel/agent` 归 rtunnel | OTA 要切软链、写 `state/` |
+| `/opt/data` 0750 root:rtunnel，`etc/` 归 root 只读 | 运行用户能进、能读配置，但**不能改配置**（改配置等于给自己加能力） |
+| `/etc/sudoers.d/rtunnel-agent` | 只放三条：重启自己（免密，OTA 用）、重启/关机（**要密码**） |
+
+设备指纹在**安装期**由 root 采集一次写到 `/opt/data/etc/rtunnel-agent.fp`
+（DMI 是 `0400 root`，降权后读不到；不落盘就会出现「装的时候有 DMI、跑的时候没有」，
+AUTH 一直指纹不匹配）。运行时只读这个文件，`arch`/`hostname` 仍取实时值。
+
+降权带来的能力变化：
+
+| 能力 | 变化 |
+|---|---|
+| 执行命令 / Web 终端 | 以 `rtunnel` 身份执行，读不到仅 root 可读的文件 |
+| 服务管理（启停其它服务） | 需要被管服务自己的授权，缺省会失败（`systemctl` 要 root） |
+| 电源（重启/关机） | 仍可用，但要输入**该账号的 sudo 密码**（不是 root 密码）；连续 5 次错误冷却 5 分钟 |
+| nmap SYN 扫描 | 安装时给 nmap 加了 `cap_net_raw,cap_net_admin` |
+| OTA | 只换二进制和软链；**unit 变更（比如加 `User=`）必须走部署页面重装**，OTA 不改 unit |
+
+已按 root 部署过的设备要**用部署页面重装一次**才切换运行用户——OTA 到新版本不改 unit，
+仍以 root 运行。
+
 ### 3. 验证（必须做，别只看 install 返回 ok）
 
 ```bash
