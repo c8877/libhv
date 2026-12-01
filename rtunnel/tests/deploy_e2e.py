@@ -83,10 +83,29 @@ LogLevel ERROR
     raise RuntimeError("私有 sshd 没起来，看 " + os.path.join(SSH_DIR, "sshd.log"))
 
 
+def pick_client_bin():
+    """找一个能在本机执行的 client 二进制。
+
+    build/deploy/agent 是宿主与交叉构建共用的暂存目录：为板子打过 ARM 包之后，
+    那里的 client 在本机是 exec format error。优先用发布流程产出的那份，
+    跑不起来就退回本机构建的 RTUNNEL_BIN。
+    """
+    for p in (os.path.join(ROOT, "build", "deploy", "agent", "bin", "rtunnel-client"),
+              os.path.join(BIN, "rtunnel-client")):
+        if not os.path.exists(p):
+            continue
+        try:
+            subprocess.run([p, "--version"], check=True, capture_output=True, timeout=10)
+            return p
+        except (subprocess.CalledProcessError, OSError, subprocess.TimeoutExpired):
+            continue
+    return None
+
+
 def make_package(repo, ver):
     """用真实 client 二进制打一个部署包，按仓库布局放到 packages/client/<版本>/<架构>/。"""
-    binp = os.path.join(ROOT, "build", "deploy", "agent", "bin", "rtunnel-client")
-    if not os.path.exists(binp):
+    binp = pick_client_bin()
+    if binp is None:
         return None
     # 版本必须与包内二进制一致，否则 install.sh 的版本自检会拒绝
     ver = sh("%s --version" % binp).strip() or ver
@@ -210,7 +229,7 @@ def main():
     pkg_ver = None
     if pkg:
         pkg_ver = pkg[len("rtunnel-client-"):-len("-x86_64.tar.gz")]
-    e2e.check("deploy: 打包出 client 安装包", pkg is not None, "缺 build/deploy/agent/bin/rtunnel-client")
+    e2e.check("deploy: 打包出 client 安装包", pkg is not None, "找不到可执行的 rtunnel-client")
 
     info = {}
     relay_port, admin_port = e2e.free_port(), e2e.free_port()

@@ -574,10 +574,12 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
     // 8. 设备侧确认：服务 active 不等于设备能用。
     //    AUTH 被拒（指纹是在别的权限下算的、设备被停用、relay 地址写错）时 systemd 照样 active，
     //    页面却一直离线——部署的目的就是一台在线设备，所以这里等它真的连上。
+    //    窗口给 40 秒：低配 ARM 上 systemd 启动 + 首次读取指纹落盘可能要十几秒，
+    //    20 秒会把慢板误判成 AUTH 失败并回滚。
     if (component == "agent" && !no_units && !agent_devid.empty()) {
         dLog(*d.db, job_id, "验证", "等待设备连上 relay（" + agent_devid + "）");
         bool online = false;
-        for (int i = 0; i < 40; ++i) {
+        for (int i = 0; i < 80; ++i) {
             online = callRelayVia(d, [d, &agent_devid, restart_at_ms]() {
                          DeviceState st;
                          if (!d.relay->deviceState(agent_devid.c_str(), st)) return std::string("0");
@@ -589,7 +591,7 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
         }
         if (!online) {
             dRemote(conn, "rm -rf " + dQuote(remote_dir), 30, job_id);
-            fail("验证", "服务已启动，但设备 20 秒内没有连上 relay：多半是 AUTH 被拒（指纹/令牌/设备被停用）"
+            fail("验证", "服务已启动，但设备 40 秒内没有连上 relay：多半是 AUTH 被拒（指纹/令牌/设备被停用）"
                          "或 --server 地址不通。在 relay 日志里搜 `device auth rejected` 确认原因。");
             return;
         }
