@@ -312,7 +312,9 @@ bool Jobs::takePush(std::string& key, uint32_t& gen, bool& done, std::string& gz
         Entry& e = *kv.second;
         if (!e.dirty || e.body.empty()) continue;
         if (e.state == "queued" || e.state == "starting") continue;
-        if (e.last_push_ms && now - e.last_push_ms < 3000) continue;
+        // 扫描中 1.2s 一推：页面 2s 轮询一次，每次都能看到新数字；
+        // 整份快照只有几十 KB（gzip 后更小），不值得为了省流量让人等 3 秒。
+        if (e.last_push_ms && now - e.last_push_ms < 1200) continue;
         e.dirty = false;
         e.last_push_ms = now;
         key = e.key;

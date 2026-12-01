@@ -359,7 +359,7 @@ int AgentApp::run(int argc, char** argv) {
             auto* app = (AgentApp*)hevent_userdata(t);
             app->storagePushTick();
         },
-        1000, INFINITE);
+        500, INFINITE);
     hevent_set_userdata(storage_timer, this);
     loadConfig();
     if (otaUnderSystemd() && hasOtaPending()) {
