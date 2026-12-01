@@ -43,7 +43,7 @@ const PUBLIC_ALLOW = new Set([
   'POST /api/v1/logout',
 ])
 
-const WRAPPERS = 'onRoute|onRoleRoute|onActorRoute|onActionRoute|onRouteAsync|onRoleRouteAsync'
+const WRAPPERS = 'onRoute|onRoleRoute|onActorRoute|onActionRoute|onRouteAsync|onRoleRouteAsync|onActorRouteAsync'
 
 const ignore = (method, path) =>
   path === '/' ||
