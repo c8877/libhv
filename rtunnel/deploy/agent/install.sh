@@ -162,14 +162,20 @@ if [ -f "$PKG_DIR/bin/rtunnel-client" ]; then
     mv -f "$BIN/.rtunnel-client.tmp.$$" "$BIN/rtunnel-client"
 fi
 
-# 3. 配置：不存在才装，已有配置不覆盖
-mkdir -p "$CONF_DIR"
-if [ ! -f "$CONF_DIR/$CONF" ]; then
-    cp "$PKG_DIR/etc/$CONF" "$CONF_DIR/$CONF"
-    echo "配置已安装: $CONF_DIR/$CONF"
+# 3. 配置：不存在才装，已有配置不覆盖。
+#    配置目录归 root:运行用户（只读），OTA 以运行用户跑时不能写，这里跳过 ——
+#    新增的配置键由程序内的默认值兜住，不需要升级时改文件。
+mkdir -p "$CONF_DIR" 2>/dev/null || true
+if [ "$(id -u)" = 0 ]; then
+    if [ ! -f "$CONF_DIR/$CONF" ]; then
+        cp "$PKG_DIR/etc/$CONF" "$CONF_DIR/$CONF"
+        echo "配置已安装: $CONF_DIR/$CONF"
+    fi
+    # 参考副本，便于以后对比新增键，不参与运行
+    cp "$PKG_DIR/etc/$CONF" "$CONF_DIR/$CONF.dist"
+else
+    [ -f "$CONF_DIR/$CONF" ] || echo "警告: 缺少 $CONF_DIR/$CONF（非 root 无法安装）" >&2
 fi
-# 参考副本，便于以后对比新增键，不参与运行
-cp "$PKG_DIR/etc/$CONF" "$CONF_DIR/$CONF.dist"
 
 # 3.5 设备指纹落盘。
 #     /sys/class/dmi/id/* 是 0400 root：root 装的时候能读到，降权后的 agent
