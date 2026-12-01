@@ -223,8 +223,15 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
         snap.ts_ms = (uint64_t)time(NULL) * 1000;
         storage_snap_acc.erase(ak);
         storage_snap_pending.push_back(std::move(snap));
-        // 管理面每 500ms 取一次；正常不会堆积，超过上限丢最旧的
-        if (storage_snap_pending.size() > 64) storage_snap_pending.erase(storage_snap_pending.begin());
+        // 管理面每 500ms 取一次；正常不会堆积。除了份数，再按总字节收一道：
+        // 单份上限 4MB，64 份极端情况下是 256MB，不该让一个 agent 撑爆 relay。
+        size_t pending_bytes = 0;
+        for (const auto& s : storage_snap_pending) pending_bytes += s.body.size();
+        while (storage_snap_pending.size() > 1 &&
+               (storage_snap_pending.size() > 64 || pending_bytes > 16 * 1024 * 1024)) {
+            pending_bytes -= storage_snap_pending.front().body.size();
+            storage_snap_pending.erase(storage_snap_pending.begin());
+        }
         return;
     }
     case rtnp::STORAGE_END: {

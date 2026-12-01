@@ -310,6 +310,17 @@ int runProc(Proc& p, const std::function<void(const std::string&)>& on_line,
     return -1;
 }
 
+// du 完全没跑起来（没装、不支持参数）时要明确报错，别让页面显示一棵空树；
+// 有输出说明只是部分目录无权限，du 退出码非 0 也照常返回。
+bool procFailed(int code, uint64_t entries, const std::string& errbuf, std::string& err) {
+    if (code == 0 || entries > 0) return false;
+    size_t nl = errbuf.find('\n');
+    std::string why = errbuf.substr(0, nl == std::string::npos ? errbuf.size() : nl);
+    if (code == 127) why = "du not found";
+    err = why.empty() ? "du failed (code " + std::to_string(code) + ")" : why;
+    return true;
+}
+
 void addSkipped(Ctx& c, const std::string& text) {
     size_t pos = 0;
     while (pos < text.size()) {
@@ -500,11 +511,7 @@ bool scanLevel(Ctx& c, const std::string& start, std::string& err) {
         [&]() { return tick(c); });
     ::fclose(list);
     addSkipped(c, p.errbuf);
-    if (code == 127) {
-        err = "du not found";
-        return false;
-    }
-    return true;
+    return !procFailed(code, c.entries, p.errbuf, err);
 }
 
 struct NodeDepthLess {
@@ -563,10 +570,7 @@ bool scanTree(Ctx& c, const std::string& start, std::string& err) {
             },
             [&]() { return tick(c); });
         addSkipped(c, p.errbuf);
-        if (code == 127) {
-            err = "du not found";
-            return false;
-        }
+        if (procFailed(code, c.entries, p.errbuf, err)) return false;
     }
     while (!top.empty()) {
         c.nodes.push_back(top.top());
@@ -610,9 +614,11 @@ bool scanTree(Ctx& c, const std::string& start, std::string& err) {
             if (c.file_nodes >= c.opt.max_file_nodes) return;
             size_t tab = line.find('\t');
             if (tab == std::string::npos) return;
+            uint64_t kb = (uint64_t)::strtoull(line.c_str(), nullptr, 10);
+            if (kb == 0) return; // 稀疏文件：find 按 st_size 选中，du 记 0 块，不占空间就不列
             Node n;
             n.path = line.substr(tab + 1);
-            n.bytes = (uint64_t)::strtoull(line.c_str(), nullptr, 10) * 1024;
+            n.bytes = kb * 1024;
             struct stat ns;
             n.mtime = ::lstat(n.path.c_str(), &ns) == 0 ? (long long)ns.st_mtime : 0;
             n.kind = 'f';
@@ -645,11 +651,7 @@ bool scanOnly(Ctx& c, const std::string& start, std::string& err) {
         },
         [&]() { return tick(c); });
     addSkipped(c, p.errbuf);
-    if (code == 127) {
-        err = "du not found";
-        return false;
-    }
-    return true;
+    return !procFailed(code, c.entries, p.errbuf, err);
 }
 
 std::string normalizeMount(const std::string& in) {

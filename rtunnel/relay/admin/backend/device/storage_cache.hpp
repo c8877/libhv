@@ -25,7 +25,8 @@ struct Entry {
     std::string body;      // '\1'+gzip 或 '\0'+明文（与 STORAGE_DATA 一致）
     bool        done = false;
     uint32_t    gen = 0;
-    long long   ts_ms = 0; // 快照时间（agent 侧扫描进度）
+    long long   ts_ms = 0;   // 快照时间（agent 侧的钟，只用于展示）
+    long long   recv_ms = 0; // relay 收到这份快照的时间（判断过期只看它）
     bool        has = false;
 };
 
@@ -34,14 +35,13 @@ std::string makeKey(const std::string& mount, const std::string& path, int depth
 
 // 写入一份快照（管理面 500ms worker 调用）
 void put(const StorageSnap& s, long long now_ms);
-// 读取；同时刷新 LRU 时间。没有则 has=false
+// 读取；没有则 has=false。recv_ms 是 relay 收到这份快照的时间，过期判断只看它。
 bool get(const std::string& devid, const std::string& key, Entry& out);
 // 强制重扫前清掉旧结果，避免页面看到上一轮的 done
 void dropKey(const std::string& devid, const std::string& key);
 // 按容量/设备数限制淘汰
 void prune(long long now_ms);
 // 设备下线/删除时清掉它的所有快照
-void dropDevice(const std::string& devid);
 void clear();
 
 } // namespace storage_cache

@@ -47,8 +47,8 @@ void put(const StorageSnap& s, long long now_ms) {
     auto it = g_map.find(sk);
     if (it != g_map.end()) {
         // 同一轮（gen 相同）里，扫描中的快照不能盖掉已经 done 的结果；
-        // gen 变大说明设备重新扫过，必须整份替换（进度也要能覆盖旧的最终结果）。
-        if (s.gen < it->second.gen) return;
+        // gen 变了说明设备重新扫过，必须整份替换（进度也要能覆盖旧的最终结果）。
+        // 注意不能比大小：agent 重启后 gen 从头算，比旧值小，一比较就永远被丢掉。
         if (s.gen == it->second.gen && it->second.done && !s.done) return;
         g_bytes -= it->second.body.size();
         it->second.body = s.body;
@@ -80,6 +80,7 @@ bool get(const std::string& devid, const std::string& key, Entry& out) {
     out.done = s.done;
     out.gen = s.gen;
     out.ts_ms = s.ts_ms;
+    out.recv_ms = s.used_ms;
     out.has = !s.body.empty();
     return out.has;
 }
@@ -88,19 +89,6 @@ void dropKey(const std::string& devid, const std::string& key) {
     std::lock_guard<std::mutex> lk(g_mu);
     auto it = g_map.find(slotKey(devid, key));
     if (it != g_map.end()) eraseSlot(it);
-}
-
-void dropDevice(const std::string& devid) {
-    std::lock_guard<std::mutex> lk(g_mu);
-    for (auto it = g_map.begin(); it != g_map.end();) {
-        if (it->second.devid == devid) {
-            g_bytes -= it->second.body.size();
-            it = g_map.erase(it);
-        }
-        else {
-            ++it;
-        }
-    }
 }
 
 void prune(long long now_ms) {

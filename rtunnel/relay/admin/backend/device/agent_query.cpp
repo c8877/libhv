@@ -575,7 +575,7 @@ int handleAgentStorage(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                            std::chrono::system_clock::now().time_since_epoch())
                            .count();
-    bool fresh = cached && ce.ts_ms > 0 && now_ms - ce.ts_ms <= storage_cache::kStaleMs;
+    bool fresh = cached && ce.recv_ms > 0 && now_ms - ce.recv_ms <= storage_cache::kStaleMs;
 
     // 已经有最终结果：直接回缓存，连设备都不用叫
     if (!force && fresh && ce.done) {
@@ -682,6 +682,12 @@ int handleAgentStorage(const AdminDeps& d, const HttpContextPtr& ctx) {
                                                                                        : std::string("0");
                 }) == "1";
     if (!sent) {
+        // 设备离线（caps 也随断链清了，走到这条旧路径）：有旧结果就给最后一份，
+        // 过期也比 404 有用；没有才报离线。
+        if (cached) {
+            sendStorageBody(ctx, ce.body);
+            return HTTP_STATUS_OK;
+        }
         apiError(ctx, HTTP_STATUS_NOT_FOUND, (err.empty() ? std::string("device offline") : err));
         return HTTP_STATUS_NOT_FOUND;
     }

@@ -316,7 +316,7 @@
         if (c.error) html += '<div class="st-error">' + esc(c.error) + '</div>';
         if (this.loading) {
             // 重扫：旧结果先留着，顶部给一条明确反馈，别让人以为没反应
-            html += '<div class="st-warn info">正在重新扫描 ' + esc(mount) + ' … ' + this.elapsed + 's</div>';
+            html += '<div class="st-warn info">正在扫描 ' + esc(mount) + ' … ' + this.elapsed + 's</div>';
         }
         else if (isScanning(info)) {
             html += '<div class="st-warn info">正在扫描：已统计 ' + fmtBytes(num(info.bytes))
@@ -551,7 +551,17 @@
             Promise.resolve(self.fetchNodes(mount, path, depth, false))
                 .then(function (r) {
                     var c = self.cache[mount];
-                    if (!r || !r.ok || !c) return;
+                    if (!c || !r) return;
+                    if (!r.ok) {
+                        // 扫描本身失败（du 没装、目录不可读）：停止轮询并把原因显示出来，
+                        // 否则这里一直 return，2 秒一次白刷到页面关闭。
+                        clearInterval(iv);
+                        delete self.polls[pk];
+                        if (root) c.info = r;
+                        c.error = '扫描失败：' + (r.error || 'scan failed');
+                        self.render();
+                        return;
+                    }
                     if (root) c.info = r;
                     self.merge(c, r, rootPath, depth);
                     if (!isScanning(r)) {

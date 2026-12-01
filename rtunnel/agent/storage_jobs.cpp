@@ -232,6 +232,9 @@ bool Jobs::acquire(const std::string& mount, const std::string& path, int depth,
         e->path = path;
         e->depth = depth;
         e->state = "starting";
+        // gen 用墙钟秒做种子：relay 侧靠它区分「新一轮扫描」，进程重启后
+        // 不能退回到 0，否则和上一进程的同号轮次撞在一起。
+        e->gen = (uint32_t)(wallNow() / 1000);
         bool loaded = !force && loadDisk(e);
         std::lock_guard<std::mutex> lk(mu_);
         auto it = entries_.find(key);
@@ -318,7 +321,8 @@ bool Jobs::takePush(std::string& key, uint32_t& gen, bool& done, std::string& gz
         e.last_push_ms = now;
         key = e.key;
         gen = e.gen;
-        done = (e.state == "done");
+        // 出错也是终态：relay 要把它当「已完成」缓存住，否则页面永远等一份新快照
+        done = (e.state == "done" || e.state == "error");
         gz_body.clear();
         std::string gz;
         if (gzipCompress(e.body, gz, 6)) {
