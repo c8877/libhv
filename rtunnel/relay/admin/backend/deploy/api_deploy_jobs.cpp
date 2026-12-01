@@ -13,9 +13,11 @@
 
 #include <unistd.h>
 
+#include <chrono>
 #include <cstring>
 #include <ctime>
 #include <string>
+#include <thread>
 #include <vector>
 
 using nlohmann::json;
@@ -319,6 +321,8 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
     const std::string sudop = dSudoPrefix(h);
 
     // 4. 写配置（必须在 install.sh --start 之前，agent 会检查 args 文件）
+    // agent_devid 在验证阶段还要用（等设备真的连上来），所以放在外层
+    std::string agent_devid;
     if (component == "agent") {
         std::string devid = options.value("devid", std::string());
         long long actor_uid = options.value("actor_user_id", (long long)0);
@@ -371,6 +375,8 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
             }
             devid = got;
         }
+
+        agent_devid = devid;
 
         // 设备令牌：与一键安装一致，设备连接时用它 + 指纹签到
         std::string dtk_plain, tok_err;
@@ -557,6 +563,31 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
     if (!vf.ok || !svc_ok) {
         fail("验证", "文件装好了但服务没有正常起来：" + vtxt);
         return;
+    }
+
+    // 8. 设备侧确认：服务 active 不等于设备能用。
+    //    AUTH 被拒（指纹是在别的权限下算的、设备被停用、relay 地址写错）时 systemd 照样 active，
+    //    页面却一直离线——部署的目的就是一台在线设备，所以这里等它真的连上。
+    if (component == "agent" && !no_units && !agent_devid.empty()) {
+        dLog(*d.db, job_id, "验证", "等待设备连上 relay（" + agent_devid + "）");
+        bool online = false;
+        for (int i = 0; i < 40; ++i) {
+            if (callRelayVia(d, [d, &agent_devid]() {
+                    return d.relay->agentOnline(agent_devid.c_str()) ? std::string("1")
+                                                                    : std::string("0");
+                }) == "1") {
+                online = true;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        }
+        if (!online) {
+            dRemote(conn, "rm -rf " + dQuote(remote_dir), 30, job_id);
+            fail("验证", "服务已启动，但设备 20 秒内没有连上 relay：多半是 AUTH 被拒（指纹/令牌/设备被停用）"
+                         "或 --server 地址不通。在 relay 日志里搜 `device auth rejected` 确认原因。");
+            return;
+        }
+        dLog(*d.db, job_id, "验证", "设备已上线");
     }
 
     // 7. 清理临时目录（失败不算部署失败）
