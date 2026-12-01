@@ -336,9 +336,9 @@
                     + '<span class="pc">' + p + '%</span></div>';
             });
         html += '</div>';
-        html += '<div class="st-note">统计合计 ' + fmtBytes(info.bytes) + ' · df 已用 '
+        html += '<div class="st-note">du 合计 ' + fmtBytes(info.bytes) + ' · df 已用 '
             + fmtBytes(num(info.used_kb) * 1024)
-            + ' · 差额来自文件系统元数据、保留块、已删除未释放的文件和无权限目录</div>';
+            + ' · 差额来自其它分区、被挂载点遮住的数据、已删除未释放的文件和无权限目录</div>';
         if (info.truncated) {
             html += '<div class="st-warn warn">结果可能偏低：' + esc(truncText(info.truncated_reason)) + '</div>';
         }
