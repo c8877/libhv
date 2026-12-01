@@ -49,6 +49,17 @@ API Token，见 `../docs/agent/ota.md`。
 2. `build_packages.sh` 对 relay/client 做 `readelf -d` 检查，见到 `libhv.so` 报「不可移植」；
 3. `package_agent.sh` 对 agent/client 做同样的检查。
 
+**包内二进制一律 `strip --strip-all`。** Release 构建没有 `-g`，但 `.symtab` 还留着，裸文件里占
+10%~16%（relay 7.4 MB、agent 1.6 MB、client 702 KB 都是 strip 之后的）；压缩后只省 3%~4%，
+真正在意的是设备上的安装体积。两条打包脚本都会 strip，并在 strip **之后**再跑一次
+`--version` 自检（架构检查只看 ELF 头，改坏的头照样能过）。
+
+- `RTUNNEL_PKG_STRIP=0` 保留符号（现场排查用，包会大一点）；
+- 交叉编译用 `RTUNNEL_STRIP=<cross>strip`；交叉产物已经 strip 过时会自动跳过（用本机 `strip` 处理
+  ARM 文件会报 `Unable to recognise the format`）；
+- 回溯不要指望设备上这份：要用**同版本构建树**里带符号的产物来符号化，所以镜像/构建缓存里
+  留着对应版本的 `build_static/bin/`。
+
 **第 2、3 步谁先谁后都可以**，但两者写的是不同目录：`rtunnel-deploy` 只写 `relay/`（含它自己的
 client），`build_mp135.sh` 只写 `agent/`、`agent-web/`。打包脚本会读 ELF 校验包内二进制架构，
 对不上直接失败——以前两个构建共用 `build/deploy/agent`，包里的架构取决于最后跑的是哪一个。

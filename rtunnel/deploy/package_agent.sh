@@ -34,6 +34,9 @@ WEB="${RTUNNEL_PKG_AGENT_WEB:-$DEPLOY/agent-web/bin/rtunnel-agent}"
 # 塞错架构既不能执行又白白撑大包（x86_64 静态 client 压缩后约 300 KiB）。
 #   RTUNNEL_PKG_CLIENT=<path>  指定要带进去的 client
 #   RTUNNEL_PKG_CLIENT=0       完全不带
+#   RTUNNEL_PKG_STRIP=0        不 strip（默认 strip --strip-all，包内二进制不带符号表）
+#   RTUNNEL_STRIP=<path>       指定 strip；交叉编译用 <cross>strip（默认用本机 strip，
+#                              交叉产物已 strip 过时会自动跳过）
 # 不给时按目标架构在 agent/bin 和 relay/bin 里各找一次（宿主构建只更新后者）。
 
 # 包内二进制架构必须与 RTUNNEL_ARCH 一致：build/deploy 是宿主/交叉共用的暂存目录，
@@ -127,6 +130,33 @@ else
     [ -n "$CLIENT" ] || CLIENT="$DEPLOY/agent/bin/rtunnel-client"   # 让它走下面的“跳过”提示
 fi
 
+# 包里的二进制一律去符号：Release 构建没有 -g，但 .symtab 还留着，裸文件里占 10%~16%。
+# 压缩后只省 3%~4%，真正在意的是设备上的安装体积（嵌入式 flash）。
+# 回溯不要指望设备上这份：要用同版本构建树里的产物（带符号）来符号化。
+#   RTUNNEL_STRIP=<path>        指定 strip（交叉编译时用 <cross>strip）
+#   RTUNNEL_PKG_STRIP=0         保留符号（现场排查用，包会大一点）
+strip_pkg_bin() {
+    local f="$1" tool=""
+    [ "${RTUNNEL_PKG_STRIP:-1}" = 0 ] && return 0
+    # 交叉产物常常已经 strip 过（build_mp135.sh 会做），没有 .symtab 就不必再动；
+    # 否则用本机 strip 处理 ARM 文件会报 "Unable to recognise the format"。
+    if command -v readelf >/dev/null 2>&1 && ! readelf -S "$f" 2>/dev/null | grep -q '\.symtab'; then
+        return 0
+    fi
+    if [ -n "${RTUNNEL_STRIP:-}" ]; then
+        tool="$RTUNNEL_STRIP"
+    elif [ -n "${RTUNNEL_CROSS:-}" ] && command -v "${RTUNNEL_CROSS}strip" >/dev/null 2>&1; then
+        tool="${RTUNNEL_CROSS}strip"
+    else
+        tool="$(command -v strip || true)"
+    fi
+    [ -n "$tool" ] || { echo "  警告: 找不到 strip，保留符号（可设 RTUNNEL_STRIP）" >&2; return 0; }
+    "$tool" --strip-all "$f" 2>/dev/null || {
+        echo "  警告: $tool 处理不了 $(basename "$f")（架构不符？），保留符号；可设 RTUNNEL_STRIP=<cross>strip" >&2
+    }
+    return 0
+}
+
 # 交叉编译时用 qemu 跑目标二进制做版本自检，例如：
 #   RTUNNEL_PKG_RUNNER="qemu-arm-static -L /opt/st/.../sysroots/cortexa7t2hf-neon-vfpv4-ostl-linux-gnueabi"
 RUN=${RTUNNEL_PKG_RUNNER:-}
@@ -171,6 +201,11 @@ make_one() {
     check_portable "$src"
     cp "$src" "$d/bin/rtunnel-agent"
     chmod 0755 "$d/bin/rtunnel-agent"
+    strip_pkg_bin "$d/bin/rtunnel-agent"
+    # strip 之后再验一次：符号表是最不该影响运行的东西，验一次能挡住「strip 用错
+    # 工具把文件改坏」这种情况（架构自检只看 ELF 头，改坏的头还是对的）。
+    local got; got=$(run_bin "$d/bin/rtunnel-agent" --version 2>/dev/null | tr -d '\r\n')
+    [ "$got" = "$VER" ] || { echo "agent 版本自检失败（strip 后）: $VER vs ${got:-?}" >&2; exit 1; }
     cp "$SRC_DIR/agent-boot-check.sh" "$d/bin/agent-boot-check.sh"
     chmod 0755 "$d/bin/agent-boot-check.sh"
     if [ "${RTUNNEL_PKG_CLIENT:-}" = 0 ]; then
@@ -184,6 +219,7 @@ make_one() {
         check_portable "$CLIENT"
         cp "$CLIENT" "$d/bin/rtunnel-client"
         chmod 0755 "$d/bin/rtunnel-client"
+        strip_pkg_bin "$d/bin/rtunnel-client"
     fi
     cp "$SRC_DIR/install.sh" "$d/install.sh"
     chmod 0755 "$d/install.sh"

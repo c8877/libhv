@@ -17,6 +17,8 @@
 #   RTUNNEL_CLIENT_BIN  client 二进制，默认 $RTUNNEL_DEPLOY_DIR/relay/bin/rtunnel-client
 #   RTUNNEL_ARCH        目标架构，默认 uname -m
 #   RTUNNEL_PKG_RUNNER  交叉编译时用 qemu 跑目标二进制做 --version 自检
+#   RTUNNEL_PKG_STRIP=0 不 strip（默认 strip --strip-all）
+#   RTUNNEL_STRIP       strip 路径，默认本机 strip（交叉产物已 strip 过则自动跳过）
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -106,6 +108,30 @@ check_portable() {
     fi
 }
 
+# 包里的二进制一律去符号：Release 没有 -g，但 .symtab 还留着（裸文件 10%~16%）。
+# rtunnel-deploy 组装暂存目录时已经 strip 过；但如果直接把 RTUNNEL_*_BIN 指到
+# build_static/bin（常见做法），拿到的就是带符号的原始产物，所以打包时再兜一次。
+#   RTUNNEL_PKG_STRIP=0  保留符号；RTUNNEL_STRIP=<path> 指定 strip
+strip_pkg_bin() {
+    local f="$1" tool=""
+    [ "${RTUNNEL_PKG_STRIP:-1}" = 0 ] && return 0
+    if command -v readelf >/dev/null 2>&1 && ! readelf -S "$f" 2>/dev/null | grep -q '\.symtab'; then
+        return 0
+    fi
+    if [ -n "${RTUNNEL_STRIP:-}" ]; then
+        tool="$RTUNNEL_STRIP"
+    elif [ -n "${RTUNNEL_CROSS:-}" ] && command -v "${RTUNNEL_CROSS}strip" >/dev/null 2>&1; then
+        tool="${RTUNNEL_CROSS}strip"
+    else
+        tool="$(command -v strip || true)"
+    fi
+    [ -n "$tool" ] || { echo "  警告: 找不到 strip，保留符号（可设 RTUNNEL_STRIP）" >&2; return 0; }
+    "$tool" --strip-all "$f" 2>/dev/null || {
+        echo "  警告: $tool 处理不了 $(basename "$f")（架构不符？），保留符号" >&2
+    }
+    return 0
+}
+
 if [ "$COMPONENT" = all ] || [ "$COMPONENT" = relay ]; then
     [ -x "$RELAY_BIN" ] || { echo "缺少 $RELAY_BIN，先构建 rtunnel-deploy（含 relay 变体）" >&2; exit 1; }
     check_arch "$RELAY_BIN"
@@ -145,9 +171,11 @@ build_relay() {
     mkdir -p "$d/bin" "$d/etc" "$d/service"
     cp "$bin" "$d/bin/rtunnel-relay"
     chmod 0755 "$d/bin/rtunnel-relay"
+    strip_pkg_bin "$d/bin/rtunnel-relay"
     if [ -x "$CLIENT_BIN" ]; then
         cp "$CLIENT_BIN" "$d/bin/rtunnel-client"
         chmod 0755 "$d/bin/rtunnel-client"
+        strip_pkg_bin "$d/bin/rtunnel-client"
     fi
     cp "$ROOT/rtunnel/deploy/relay/install.sh" "$d/install.sh"
     chmod 0755 "$d/install.sh"
@@ -184,6 +212,7 @@ build_client() {
     mkdir -p "$d/bin" "$d/etc" "$d/service"
     cp "$CLIENT_BIN" "$d/bin/rtunnel-client"
     chmod 0755 "$d/bin/rtunnel-client"
+    strip_pkg_bin "$d/bin/rtunnel-client"
     cp "$ROOT/rtunnel/deploy/client/install.sh" "$d/install.sh"
     chmod 0755 "$d/install.sh"
     cp "$ROOT/rtunnel/deploy/rt-bootstrap.sh" "$d/bin/rt-bootstrap.sh"
