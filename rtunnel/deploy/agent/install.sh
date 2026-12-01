@@ -57,10 +57,14 @@ if [ "$PREFIX" != "/opt/rtunnel/agent" ] && [ -z "${RTUNNEL_CONF_DIR:-}" ]; then
     CONF_DIR=$PREFIX/etc
 fi
 
-# 只有标准安装路径强制 root；指定了别的 prefix 时按目标目录权限自然失败即可
+# 标准路径也允许运行用户自己升级（OTA 就是它以非 root 跑）。
+# 真正需要 root 的只有「装 unit / 建用户 / 改配置属主」，这些在非 root 时跳过；
+# 这里只拦住「目录都写不了」的情况，避免半途失败留下半套文件。
 if [ "$(id -u)" != 0 ] && [ "$PREFIX" = "/opt/rtunnel/agent" ]; then
-    echo "需要 root 安装到 $PREFIX" >&2
-    exit 3
+    if [ ! -d "$PREFIX" ] || [ ! -w "$PREFIX" ]; then
+        echo "需要 root 或对 $PREFIX 的写权限" >&2
+        exit 3
+    fi
 fi
 
 if [ "$ACTION" = status ]; then
