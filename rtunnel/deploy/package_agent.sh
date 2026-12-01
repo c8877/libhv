@@ -26,7 +26,8 @@ SRC_DIR="$ROOT/rtunnel/deploy/agent"
 # 所以在宿主机上打本机架构的包时必须显式指定产物：
 #   RTUNNEL_PKG_AGENT=<path>      lite 变体（不内嵌本地页）
 #   RTUNNEL_PKG_AGENT_WEB=<path>  web 变体（内嵌本地页）
-# 宿主构建里两者分别是 build/bin/rtunnel-agent-noweb 和 build/bin/rtunnel-agent。
+# 宿主构建里两者分别是 build_static/bin/rtunnel-agent-noweb 和
+# build_static/bin/rtunnel-agent（必须是静态构建：build/bin 依赖 libhv.so，设备上加载不到）。
 LITE="${RTUNNEL_PKG_AGENT:-$DEPLOY/agent/bin/rtunnel-agent}"
 WEB="${RTUNNEL_PKG_AGENT_WEB:-$DEPLOY/agent-web/bin/rtunnel-agent}"
 # 设备包里的 client 必须与目标架构一致：它只是“自举/排障”用的附赠品，
@@ -55,9 +56,30 @@ check_arch() {
         echo "架构不匹配: $2 是 $got，包声明的 RTUNNEL_ARCH 是 $RTUNNEL_ARCH" >&2
         echo "  ARM 包：先跑 build_mp135.sh（它会把交叉产物放回 build/deploy/agent{,-web}）" >&2
         echo "  本机架构：显式指到宿主产物，例如" >&2
-        echo "    RTUNNEL_PKG_AGENT=$ROOT/build/bin/rtunnel-agent-noweb \\" >&2
-        echo "    RTUNNEL_PKG_AGENT_WEB=$ROOT/build/bin/rtunnel-agent \\" >&2
+        echo "    RTUNNEL_PKG_AGENT=$ROOT/build_static/bin/rtunnel-agent-noweb \\" >&2
+        echo "    RTUNNEL_PKG_AGENT_WEB=$ROOT/build_static/bin/rtunnel-agent \\" >&2
         echo "    RTUNNEL_ARCH=$want bash $0 <版本>" >&2
+        exit 1
+    }
+}
+
+# 包里的二进制必须自带依赖：build/bin 是共享构建（NEEDED libhv.so，RPATH 指向构建机
+# 的 build/lib），打进包里设备上根本加载不到。而且 hv_version() 来自动态库，
+# 所以连 --version 都会报成构建树当前版本 —— 曾经因此打出一串「标签是 1.4.145、
+# 运行时自称 1.4.279」的包，install.sh 自检只在构建机上能过。
+check_portable() {
+    local so=""
+    if command -v readelf >/dev/null 2>&1; then
+        so=$(readelf -d "$1" 2>/dev/null | grep -o 'libhv\.so[^]]*' | head -1)
+    fi
+    [ -n "$so" ] || so=$(grep -ao 'libhv\.so' "$1" 2>/dev/null | head -1)
+    [ -z "$so" ] || {
+        echo "不可移植: $1 依赖 libhv.so（共享构建），设备上没有这个库" >&2
+        echo "  改用静态构建产物（-DBUILD_SHARED=OFF），例如" >&2
+        echo "    cmake -S . -B build_static -DBUILD_SHARED=OFF && cmake --build build_static --target rtunnel-agent rtunnel-agent-noweb" >&2
+        echo "    RTUNNEL_PKG_AGENT=$ROOT/build_static/bin/rtunnel-agent-noweb \\" >&2
+        echo "    RTUNNEL_PKG_AGENT_WEB=$ROOT/build_static/bin/rtunnel-agent \\" >&2
+        echo "    RTUNNEL_ARCH=$WANT_ARCH bash $0 <版本>" >&2
         exit 1
     }
 }
@@ -146,6 +168,7 @@ make_one() {
     mkdir -p "$d/bin" "$d/etc" "$d/service"
     echo "  $variant <- $src"
     check_arch "$WANT_ARCH" "$src"
+    check_portable "$src"
     cp "$src" "$d/bin/rtunnel-agent"
     chmod 0755 "$d/bin/rtunnel-agent"
     cp "$SRC_DIR/agent-boot-check.sh" "$d/bin/agent-boot-check.sh"
@@ -158,6 +181,7 @@ make_one() {
         echo "  警告: $CLIENT 是 $(elf_arch "$CLIENT")，与目标 $ARCH 不符，跳过（要带请设 RTUNNEL_PKG_CLIENT）" >&2
     else
         check_arch "$WANT_ARCH" "$CLIENT"
+        check_portable "$CLIENT"
         cp "$CLIENT" "$d/bin/rtunnel-client"
         chmod 0755 "$d/bin/rtunnel-client"
     fi

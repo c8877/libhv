@@ -29,7 +29,7 @@ API Token，见 `../docs/agent/ota.md`。
 | 1 提交 | `git commit`（钩子把 `HV_VERSION_PATCH` +1） |
 | 2 宿主构建 | `cmake -S . -B build_static -DRTUNNEL_ADMIN_WEB=ON -DBUILD_SHARED=OFF` → `cmake --build build_static --target rtunnel-relay-embedded rtunnel-client` → `cmake --build build_static --target rtunnel-deploy` |
 | 3 交叉构建 | 改过设备页先 `(cd rtunnel/relay/admin/web && npm run build:local)`；再 `./build_mp135.sh` |
-| 4 打包 | `./rtunnel/deploy/build_packages.sh <ver> --arch $(uname -m) --component all`；设备包：ARM 用 `SYSROOT=… RTUNNEL_ARCH=armv7l RTUNNEL_PKG_RUNNER="qemu-arm-static -L $SYSROOT" bash rtunnel/deploy/package_agent.sh <ver>`，本机架构用 `RTUNNEL_ARCH=$(uname -m) RTUNNEL_PKG_AGENT=$PWD/build/bin/rtunnel-agent-noweb RTUNNEL_PKG_AGENT_WEB=$PWD/build/bin/rtunnel-agent bash rtunnel/deploy/package_agent.sh <ver>` |
+| 4 打包 | `./rtunnel/deploy/build_packages.sh <ver> --arch $(uname -m) --component all`；设备包：ARM 用 `SYSROOT=… RTUNNEL_ARCH=armv7l RTUNNEL_PKG_RUNNER="qemu-arm-static -L $SYSROOT" bash rtunnel/deploy/package_agent.sh <ver>`，本机架构用 `RTUNNEL_ARCH=$(uname -m) RTUNNEL_PKG_AGENT=$PWD/build_static/bin/rtunnel-agent-noweb RTUNNEL_PKG_AGENT_WEB=$PWD/build_static/bin/rtunnel-agent bash rtunnel/deploy/package_agent.sh <ver>` |
 | 5 发布 | `RT=… ATK_FILE=… ./rtunnel/deploy/publish.sh --component relay --version <ver> --arch $(uname -m)`；同法发 `--component agent --variant all --arch armv7l`（client 用 `--component client`） |
 | 6 安装 | relay：`rt-bootstrap.sh --component relay --version <ver> --arch … --prefix … [--no-units]`；设备：管理台 OTA，或设备上 `rt-bootstrap.sh --component agent --variant web --version <ver>` |
 | 7 验证 | 版本 / 软链 / `is-active` / ESTAB / 本地页 health；relay 再走一遍 `/device/<devid>/<port>/` |
@@ -67,14 +67,31 @@ aarch64 包时要把产物显式指过去：
 
 ```bash
 RTUNNEL_ARCH=$(uname -m) \
-RTUNNEL_PKG_AGENT=$PWD/build/bin/rtunnel-agent-noweb \   # lite 变体
-RTUNNEL_PKG_AGENT_WEB=$PWD/build/bin/rtunnel-agent \     # web 变体（内嵌本地页）
+RTUNNEL_PKG_AGENT=$PWD/build_static/bin/rtunnel-agent-noweb \   # lite 变体（静态）
+RTUNNEL_PKG_AGENT_WEB=$PWD/build_static/bin/rtunnel-agent \     # web 变体（静态，内嵌本地页）
     bash rtunnel/deploy/package_agent.sh <版本>
 ```
 
 不指的话脚本会明确报错（`架构不匹配: .../rtunnel-agent 是 armv7l，包声明的 RTUNNEL_ARCH 是 x86_64`），
 不会静默打出错架构的包。包里的 `rtunnel-client` 会按目标架构在 `agent/bin` 和 `relay/bin`
-里各找一次，所以宿主上也能带上同架构的 client。
+里各找一次，所以宿主上也能带上同架构的 client；但这两处的 client 也是共享构建，要用
+`RTUNNEL_PKG_CLIENT=$PWD/build_static/bin/rtunnel-client` 换成静态的。
+
+**必须用 `build_static`，不能用 `build/bin`。** `build/bin` 是共享构建（`BUILD_SHARED=ON`），
+产出的二进制 `NEEDED libhv.so` 且 RPATH 指向构建机的 `build/lib`：
+
+- 设备上没有这个库，agent 直接起不来（`error while loading shared libraries: libhv.so`）；
+- 更隐蔽的是 `--version` 由动态库里的 `hv_version()` 提供，在构建机上会打印**当前构建树的版本**，
+  所以 `install.sh` 的版本自检在构建机能通过、到设备上就失败。历史上一批 x86_64 包
+  （1.4.11–1.4.279）都是这么来的，已清掉。
+
+`package_agent.sh` 现在会拦：发现 `libhv.so` 依赖直接报「不可移植」并给出静态构建命令。
+本机没有 `build_static` 时先建一次：
+
+```bash
+cmake -S . -B build_static -DBUILD_SHARED=OFF
+cmake --build build_static --target rtunnel-agent rtunnel-agent-noweb rtunnel-client -j"$(nproc)"
+```
 
 ### 2. 推送安装
 
@@ -193,8 +210,8 @@ cmake --build build_static --target rtunnel-deploy -j8     # 组装 build/deploy
 #    （build/deploy/agent 是交叉专用暂存区，宿主构建不往里写 agent）
 ./rtunnel/deploy/build_packages.sh <版本> --arch $(uname -m)
 RTUNNEL_ARCH=$(uname -m) \
-RTUNNEL_PKG_AGENT=$PWD/build/bin/rtunnel-agent-noweb \
-RTUNNEL_PKG_AGENT_WEB=$PWD/build/bin/rtunnel-agent \
+RTUNNEL_PKG_AGENT=$PWD/build_static/bin/rtunnel-agent-noweb \
+RTUNNEL_PKG_AGENT_WEB=$PWD/build_static/bin/rtunnel-agent \
     ./rtunnel/deploy/package_agent.sh <版本>
 
 # 2) 发布到文件仓库（幂等，可重复执行）
