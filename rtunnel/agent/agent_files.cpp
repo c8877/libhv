@@ -225,35 +225,56 @@ std::string AgentApp::storageSync(const std::function<std::string()>& fn) {
 #endif
 
 // 扫描一个挂载点，返回 rtstorage 的 JSON。relay 的 STORAGE_REQ 与本地页共用。
-// 同一 mount/path/depth 在 60s 内重复请求直接复用上次结果，避免反复整盘遍历；
-// 前端「重新扫描」带 force=1 跳过缓存。缓存只在 worker 线程访问。
+// 目录统计：只返回「当前快照」，没扫完也立即回（state=running），
+// 真正的遍历在 storage_jobs 的后台线程里继续；本地页与 relay 的 STORAGE_REQ 共用。
 std::string AgentApp::storageTreeJson(const nlohmann::json& req) {
-    rtstorage::Options opt;
-    opt.mount = req.value("mount", std::string("/"));
-    opt.path = req.value("path", std::string());
+    using nlohmann::json;
+    std::string mount = req.value("mount", std::string("/"));
+    std::string path = req.value("path", std::string());
     // depth 是相对 path 的回传层级：1 = 只回直接子项
     int depth = req.value("depth", 1);
     if (depth < 0) depth = 0;
     if (depth > 64) depth = 64;
-    opt.emit_depth = depth;
-
     bool force = req.value("force", false);
-    uint64_t now = agentMonotonicMs();
-    std::string key = opt.mount + '\n' + opt.path + '\n' + std::to_string(depth);
-    if (!force && !storage_cache_body_.empty() && storage_cache_key_ == key &&
-        now - (uint64_t)storage_cache_ms_ < 60000) {
-        return storage_cache_body_;
-    }
+    bool push_now = req.value("ensure", false);
 
-    rtstorage::Result r;
-    rtstorage::scan(opt, storage_cancel_, r);
-    std::string body = rtstorage::toJson(r);
-    if (r.ok) {
-        storage_cache_key_ = std::move(key);
-        storage_cache_body_ = body;
-        storage_cache_ms_ = (long long)agentMonotonicMs();
+    rtstorage::Jobs::Snapshot snap;
+    std::string err;
+    if (!storage_jobs_.acquire(mount, path, depth, force, push_now, snap, err)) {
+        json j;
+        j["ok"] = false;
+        j["error"] = err;
+        j["mount"] = mount;
+        j["path"] = path;
+        j["nodes"] = json::array();
+        return j.dump();
     }
-    return body;
+    if (snap.has) return snap.body;
+
+    // 还没扫出第一份快照：先给分区容量，前端据此显示「扫描中」而不是空白
+    json j;
+    j["ok"] = true;
+    j["state"] = snap.state;
+    j["mount"] = mount;
+    j["path"] = path;
+    struct statvfs vfs;
+    if (::statvfs(mount.c_str(), &vfs) == 0) {
+        uint64_t frsize = vfs.f_frsize ? vfs.f_frsize : vfs.f_bsize;
+        j["total_kb"] = (uint64_t)vfs.f_blocks * frsize / 1024;
+        j["used_kb"] = (uint64_t)(vfs.f_blocks - vfs.f_bfree) * frsize / 1024;
+        j["free_kb"] = (uint64_t)vfs.f_bavail * frsize / 1024;
+        uint64_t reserved = vfs.f_bfree > vfs.f_bavail ? vfs.f_bfree - vfs.f_bavail : 0;
+        j["reserved_kb"] = reserved * frsize / 1024;
+    }
+    j["bytes"] = 0;
+    j["files"] = 0;
+    j["dirs"] = 0;
+    j["entries"] = 0;
+    j["scan_ms"] = 0;
+    j["ts_ms"] = 0;
+    j["truncated"] = false;
+    j["nodes"] = json::array();
+    return j.dump();
 }
 
 void AgentApp::handleStorageReq(const rtnp::Frame* f) {
@@ -266,8 +287,30 @@ void AgentApp::handleStorageReq(const rtnp::Frame* f) {
         auto j = json::parse(req, nullptr, false);
         if (!j.is_discarded() && j.is_object()) rj = j;
     }
+    // ensure：新 relay 只是让后台任务跑起来，不回任何帧；进度与最终结果都靠
+    // STORAGE_SNAP 推送 + relay 侧缓存。老 relay 不带这个字段，仍等到扫完再回整棵树。
+    const bool ensure = rj.value("ensure", false);
+    if (ensure) {
+        // acquire 只在第一次请求时读盘/入队，之后就是刷新 last_req_ms 让任务别被取消
+        if (!storageSubmit([this, rj]() { storageTreeJson(rj); })) {
+            // 队列满：丢这一次也没关系，页面 2s 后会再催
+        }
+        return;
+    }
     if (!storageSubmit([this, sid, rj]() {
             std::string body = storageTreeJson(rj);
+            {
+                // 老 relay 只认「一次请求一棵树」：在这里等扫描结束，最多 22s。
+                // 超过就回当前快照（带 state=running），比原来 20s 强行截断更完整。
+                for (int i = 0; i < 44 && !worker_stop_.load(); ++i) {
+                    json cur = json::parse(body, nullptr, false);
+                    if (cur.is_discarded() || !cur.value("ok", false)) break;
+                    std::string st = cur.value("state", std::string("done"));
+                    if (st != "running" && st != "queued" && st != "starting") break;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                    body = storageTreeJson(rj);
+                }
+            }
             json meta;
             json info = json::parse(body, nullptr, false);
             if (info.is_discarded() || !info.value("ok", false)) {
@@ -281,6 +324,7 @@ void AgentApp::handleStorageReq(const rtnp::Frame* f) {
                 meta["ok"] = true;
                 meta["mount"] = info.value("mount", rj.value("mount", std::string("/")));
                 meta["path"] = info.value("path", rj.value("path", std::string()));
+                meta["state"] = info.value("state", std::string("done"));
             }
             ChunkPost* p = new ChunkPost;
             memset(&p->ev, 0, sizeof p->ev);
@@ -323,5 +367,32 @@ void AgentApp::handleStorageReq(const rtnp::Frame* f) {
         e["path"] = rj.value("path", std::string());
         sendJsonFrame(io, rtnp::STORAGE_INFO, sid, e);
         sendJsonFrame(io, rtnp::STORAGE_END, sid, e);
+    }
+}
+
+// 定时把有新内容的快照推给 relay：大分区扫描期间每 3 秒一次，扫完补推一次。
+// 这样页面读的是 relay 缓存，设备再慢也不占着请求；关掉页面后 relay 仍留着结果。
+void AgentApp::storagePushTick() {
+    if (!io) return;
+    std::string key, body;
+    uint32_t gen = 0;
+    bool done = false;
+    if (!storage_jobs_.takePush(key, gen, done, body)) return;
+    // payload: u32 gen + u16 part + u16 total + u8 flags + str key + bytes chunk
+    const size_t kChunk = 24 * 1024;
+    size_t total = (body.size() + kChunk - 1) / kChunk;
+    if (total == 0) total = 1;
+    if (total > 65535) return;
+    for (size_t i = 0; i < total; ++i) {
+        size_t off = i * kChunk;
+        size_t n = std::min(kChunk, body.size() - off);
+        rtnp::Writer w;
+        w.u32(gen);
+        w.u16((uint16_t)i);
+        w.u16((uint16_t)total);
+        w.u8((uint8_t)((body.size() > 0 && body[0] == '\1' ? 0x01 : 0x00) | (done ? 0x02 : 0x00)));
+        w.str(key.c_str());
+        w.strn(body.data() + off, n);
+        rtnp::send(io, rtnp::STORAGE_SNAP, 0, w.data, (uint16_t)w.len);
     }
 }

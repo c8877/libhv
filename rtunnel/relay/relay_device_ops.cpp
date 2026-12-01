@@ -94,6 +94,30 @@ int RelayServer::agentNmapCap(const char* devid) {
     return it == caps_nmap.end() ? -1 : it->second;
 }
 
+int RelayServer::agentStorageSnap(const char* devid) {
+    auto it = caps_storage_snap.find(devid);
+    return it == caps_storage_snap.end() ? -1 : it->second;
+}
+
+// 让 agent 确保后台扫描任务在跑。只发请求、不等结果：agent 立即回一个骨架，
+// 进度和最终结果都走 STORAGE_SNAP 主动上报，页面读 relay 侧缓存。
+bool RelayServer::ensureStorageJob(const char* devid, const std::string& json, std::string& err) {
+    RelayConn* a = findAgent(devid);
+    if (!a || !a->io) {
+        err = "device offline";
+        return false;
+    }
+    ++storage_seq;
+    rtnp::Writer w;
+    w.str(json.c_str());
+    rtnp::send(a->io, rtnp::STORAGE_REQ, storage_seq, w.data, (uint16_t)w.len);
+    return true;
+}
+
+void RelayServer::takeStorageSnapshots(std::vector<StorageSnap>& out) {
+    out.swap(storage_snap_pending);
+}
+
 std::string RelayServer::agentNmapVersion(const char* devid) {
     auto it = caps_nmap_ver.find(devid);
     return it == caps_nmap_ver.end() ? std::string() : it->second;

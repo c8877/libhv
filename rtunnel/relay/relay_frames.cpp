@@ -188,6 +188,45 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
         acc.body.append((const char*)f->payload, f->len);
         return;
     }
+    case rtnp::STORAGE_SNAP: {
+        // agent 主动推的目录树快照（大分区扫描中每 3 秒一份）。
+        // 分片按 (devid,key) 组装，gen 变了说明是新一轮扫描，丢掉半截重来。
+        if (c->role != rtnp::ROLE_AGENT || c->devid[0] == 0) return;
+        rtnp::Reader rr(f->payload, f->len);
+        uint32_t gen = rr.u32();
+        uint16_t part = rr.u16();
+        uint16_t total = rr.u16();
+        uint8_t flags = rr.u8();
+        std::string key = rr.strBytes();
+        std::string chunk = rr.strBytes();
+        if (rr.err || total == 0 || part >= total || key.empty() || key.size() > 2048) return;
+        std::string ak = std::string(c->devid) + '\n' + key;
+        StorageSnapAcc& acc = storage_snap_acc[ak];
+        if (acc.gen != gen || acc.total != total) {
+            acc.gen = gen;
+            acc.total = total;
+            acc.got = 0;
+            acc.data.clear();
+        }
+        if (part != acc.got || acc.data.size() + chunk.size() > 4 * 1024 * 1024) {
+            storage_snap_acc.erase(ak);
+            return;
+        }
+        acc.data += chunk;
+        if (++acc.got < acc.total) return;
+        StorageSnap snap;
+        snap.devid = c->devid;
+        snap.key = std::move(key);
+        snap.body = std::move(acc.data);
+        snap.done = (flags & 0x02) != 0;
+        snap.gen = gen;
+        snap.ts_ms = (uint64_t)time(NULL) * 1000;
+        storage_snap_acc.erase(ak);
+        storage_snap_pending.push_back(std::move(snap));
+        // 管理面每 500ms 取一次；正常不会堆积，超过上限丢最旧的
+        if (storage_snap_pending.size() > 64) storage_snap_pending.erase(storage_snap_pending.begin());
+        return;
+    }
     case rtnp::STORAGE_END: {
         auto it = storage_acc.find(f->sid);
         if (it != storage_acc.end()) {
@@ -369,6 +408,11 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             }
             if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("scan")) {
                 caps_scan[c->devid] = sj["caps"]["scan"].get<bool>() ? 1 : 0;
+            }
+            // 大分区目录统计：支持后台扫描 + STORAGE_SNAP 推送。没有这一位的旧 agent
+            // 走「一次请求一棵树」的旧路径，管理面按这个位切换。
+            if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("storage_snap")) {
+                caps_storage_snap[c->devid] = sj["caps"]["storage_snap"].get<bool>() ? 1 : 0;
             }
             if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("nmap")) {
                 caps_nmap[c->devid] = sj["caps"]["nmap"].get<bool>() ? 1 : 0;

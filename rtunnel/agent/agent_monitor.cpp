@@ -669,6 +669,9 @@ nlohmann::json AgentApp::buildSysinfo() {
         caps["exec_timeout_ms"] = exec_timeout_ms;
         caps["exec_max_bytes"] = exec_max_bytes;
         caps["warm"] = true;        // 支持 WARM_REQ 详情页预采样
+        // 大分区目录统计：后台扫描 + 本地缓存 + STORAGE_SNAP 定时上报。
+        // relay 据此决定是「读缓存/轮询」还是退回旧的阻塞式取整棵树。
+        caps["storage_snap"] = true;
         caps["fingerprint"] = !fingerprint_hash.empty();
         caps["device_token"] = !dtk.empty();
         caps["allow_tty"] = nlohmann::json::array();

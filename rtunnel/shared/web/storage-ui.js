@@ -164,6 +164,13 @@
         }[reason] || '超出扫描上限';
     }
 
+    // 快照还没扫完：agent 后台任务在跑，页面每 2s 拉一次进度
+    function isScanning(r) {
+        if (!r) return false;
+        var st = r.state;
+        return st === 'starting' || st === 'queued' || st === 'running';
+    }
+
     function Tree(opts) {
         this.opts = opts || {};
         this.container = this.opts.container;
@@ -177,6 +184,7 @@
         this.showHidden = true;
         this.menu = { show: false, x: 0, y: 0, path: '' };
         this.timer = null;
+        this.polls = {};
         this.seq = 0;
         this.loading = false;
         this.elapsed = 0;
@@ -226,6 +234,8 @@
     Tree.prototype.destroy = function () {
         clearInterval(this.timer);
         this.timer = null;
+        for (var k in this.polls) clearInterval(this.polls[k]);
+        this.polls = {};
         document.removeEventListener('click', this.onDocClick);
         window.removeEventListener('scroll', this.onScroll, true);
         window.removeEventListener('resize', this.onResize);
@@ -305,6 +315,11 @@
             + '<button class="link" type="button" data-rescan="' + esc(mount) + '">重新扫描</button>'
             + '</div></div>';
         if (c.error) html += '<div class="st-error">' + esc(c.error) + '</div>';
+        if (isScanning(info)) {
+            html += '<div class="st-warn info">正在扫描：已统计 ' + num(info.entries)
+                + ' 项 · 已用 ' + (num(info.scan_ms) / 1000).toFixed(1)
+                + 's，结果每 2 秒刷新（合上页面扫描也会继续）</div>';
+        }
         html += this.rowsHtml(c).map(function (r) { return rowHtml(r, total); }).join('');
 
         html += '<div class="st-foot">';
@@ -499,10 +514,53 @@
         this.loadRoot(mount, false);
     };
 
+    // 清掉某个分区的轮询（重扫/关闭时用，避免旧快照的定时器挡住新任务）
+    Tree.prototype.clearPolls = function (mount) {
+        var prefix = mount + '\n';
+        for (var k in this.polls) {
+            if (k.indexOf(prefix) === 0) {
+                clearInterval(this.polls[k]);
+                delete this.polls[k];
+            }
+        }
+    };
+
+    // 扫描中每 2s 拉一次进度；root=true 时同时刷新分区合计（info）。
+    // 设备侧的后台任务不受页面开关影响，关掉页面后 relay 仍会缓存最终结果。
+    Tree.prototype.pollScan = function (mount, path, depth, root) {
+        var self = this;
+        var pk = mount + '\n' + path + '\n' + depth;
+        if (this.polls[pk]) return;
+        var seq = this.seq;
+        var iv = setInterval(function () {
+            if (seq !== self.seq || !self.cache[mount]) {
+                clearInterval(iv);
+                delete self.polls[pk];
+                return;
+            }
+            Promise.resolve(self.fetchNodes(mount, path, depth, false))
+                .then(function (r) {
+                    var c = self.cache[mount];
+                    if (!r || !r.ok || !c) return;
+                    if (root) c.info = r;
+                    self.merge(c, r, path, depth);
+                    if (!isScanning(r)) {
+                        clearInterval(iv);
+                        delete self.polls[pk];
+                    }
+                    self.render();
+                })
+                .catch(function () { /* 下一轮再试 */ });
+        }, 2000);
+        this.polls[pk] = iv;
+    };
+
     Tree.prototype.loadRoot = function (mount, force) {
         var self = this;
         var c = this.cache[mount];
-        if (!force && c) return;        var seq = ++this.seq;
+        if (!force && c) return;
+        this.clearPolls(mount);
+        var seq = ++this.seq;
         this.loading = true;
         this.error = '';
         this.elapsed = 0;
@@ -520,6 +578,7 @@
                 var cur = { info: r, map: {}, ts: Date.now(), loading: {}, error: '' };
                 self.merge(cur, r, mount, 1);
                 self.cache[mount] = cur;
+                if (isScanning(r)) self.pollScan(mount, '', 1, true);
             })
             .catch(function (e) {
                 if (seq === self.seq) self.error = '扫描失败：' + (e && e.message ? e.message : e);
@@ -543,17 +602,23 @@
         return Promise.resolve(this.fetchNodes(mount, path, depth))
             .then(function (r) {
                 if (!r || !r.ok) throw new Error((r && r.error) || 'scan failed');
-                self.merge(c, r, path, depth);
-                c.error = '';
+                var cur = self.cache[mount];
+                if (!cur) return false;
+                // 扫描刚起时只有骨架（没有节点）：先别把 kidsLoaded 置真，等它出结果
+                if (!isScanning(r) || (r.nodes && r.nodes.length)) self.merge(cur, r, path, depth);
+                if (isScanning(r)) self.pollScan(mount, path, depth, false);
+                cur.error = '';
                 return true;
             })
             .catch(function (e) {
                 delete self.expanded[path];
-                c.error = '加载 ' + path + ' 失败：' + (e && e.message ? e.message : e);
+                var cur = self.cache[mount];
+                if (cur) cur.error = '加载 ' + path + ' 失败：' + (e && e.message ? e.message : e);
                 return false;
             })
             .then(function (ok) {
-                c.loading[path] = false;
+                var cur = self.cache[mount];
+                if (cur) cur.loading[path] = false;
                 self.render();
                 return ok;
             });

@@ -47,8 +47,18 @@ struct Walker {
     std::string reason;
     std::vector<std::string> skipped;
     std::chrono::steady_clock::time_point t0;
+    long long last_progress_ms = 0;
 
     explicit Walker(const Options& o, const std::atomic<bool>& c) : opt(o), cancel(c) {}
+
+    long long elapsedMs() const {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::steady_clock::now() - t0)
+            .count();
+    }
+
+    // 把「截至目前」的累计结果交给回调（大分区要扫几分钟，上层据此持续上报）。
+    void emitProgress();
 
     bool outOfBudget() {
         if (cancel.load(std::memory_order_relaxed)) {
@@ -62,9 +72,11 @@ struct Walker {
             return true;
         }
         if ((entries & 0x3FF) == 0) {
-            auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                          std::chrono::steady_clock::now() - t0)
-                          .count();
+            long long ms = elapsedMs();
+            if (opt.on_progress && ms - last_progress_ms >= opt.progress_ms) {
+                last_progress_ms = ms;
+                emitProgress();
+            }
             if (ms > (long long)opt.max_seconds * 1000) {
                 truncated = true;
                 reason = "time";
@@ -169,6 +181,58 @@ struct Walker {
         return true;
     }
 };
+
+// nodes/files → 回传 JSON。进度快照与最终结果用同一套字段，前端不用分两套渲染。
+nlohmann::json buildNodes(const Options& opt, const std::vector<NodeAcc>& nodes,
+                          const std::vector<FileNode>& files) {
+    nlohmann::json arr = nlohmann::json::array();
+    // c=1 表示该目录还有未回传的子项，前端展开时需要按路径再取一次
+    auto addDir = [&arr](const NodeAcc& n) {
+        nlohmann::json o = {{"p", n.path}, {"b", n.bytes}, {"n", n.files},
+                            {"d", n.dirs}, {"m", n.mtime}, {"t", "d"}};
+        if (n.dirs > 0 || n.files > 0) o["c"] = 1;
+        arr.push_back(std::move(o));
+    };
+    if (nodes.empty()) return arr;
+    addDir(nodes[0]);
+    for (size_t i = 1; i < nodes.size(); ++i) {
+        if (nodes[i].path.empty()) continue; // sink 节点
+        addDir(nodes[i]);
+    }
+    // 大文件作为叶子节点，前端按路径挂到所属目录下
+    for (const FileNode& f : files) {
+        arr.push_back({{"p", f.path}, {"b", f.bytes}, {"n", 1},
+                       {"d", 0}, {"m", f.mtime}, {"t", "f"}});
+    }
+    // 小于阈值的文件按目录聚合成一条，路径用一个不会与实际文件重名的后缀
+    for (const NodeAcc& n : nodes) {
+        if (n.path.empty() || n.small_files == 0 || n.depth >= opt.emit_depth) continue;
+        std::string ap = n.path;
+        if (ap.back() != '/') ap += '/';
+        ap += std::string("\x01") + "files";
+        arr.push_back({{"p", ap}, {"b", n.small_bytes}, {"n", n.small_files},
+                       {"d", 0}, {"m", n.mtime}, {"t", "o"}});
+    }
+    return arr;
+}
+
+void Walker::emitProgress() {
+    if (nodes.empty() || !opt.on_progress) return;
+    Result r;
+    r.ok = true;
+    r.mount = opt.mount;
+    r.path = nodes[0].path;
+    r.bytes = nodes[0].bytes;
+    r.files = nodes[0].files;
+    r.dirs = nodes[0].dirs;
+    r.entries = entries;
+    r.scan_ms = (int)elapsedMs();
+    r.truncated = truncated;
+    r.truncated_reason = reason;
+    r.skipped = skipped;
+    r.nodes = buildNodes(opt, nodes, files);
+    opt.on_progress(r);
+}
 
 std::string normalizeMount(const std::string& in) {
     if (in.empty()) return "/";
@@ -288,35 +352,9 @@ bool scan(const Options& opt_in, const std::atomic<bool>& cancel, Result& out) {
     out.files = w.nodes[0].files;
     out.dirs = w.nodes[0].dirs;
 
-    nlohmann::json arr = nlohmann::json::array();
-    // c=1 表示该目录还有未回传的子项，前端展开时需要按路径再取一次
-    auto addDir = [&arr](const NodeAcc& n) {
-        nlohmann::json o = {{"p", n.path}, {"b", n.bytes}, {"n", n.files},
-                            {"d", n.dirs}, {"m", n.mtime}, {"t", "d"}};
-        if (n.dirs > 0 || n.files > 0) o["c"] = 1;
-        arr.push_back(std::move(o));
-    };
-    addDir(w.nodes[0]);
-    for (size_t i = 1; i < w.nodes.size(); ++i) {
-        if (w.nodes[i].path.empty()) continue; // sink 节点
-        addDir(w.nodes[i]);
-    }
-    // 大文件作为叶子节点，前端按路径挂到所属目录下
-    for (const FileNode& f : w.files) {
-        arr.push_back({{"p", f.path}, {"b", f.bytes}, {"n", 1},
-                       {"d", 0}, {"m", f.mtime}, {"t", "f"}});
-    }
-    // 小于阈值的文件按目录聚合成一条，路径用一个不会与实际文件重名的后缀
-    for (const NodeAcc& n : w.nodes) {
-        if (n.path.empty() || n.small_files == 0 || n.depth >= opt.emit_depth) continue;
-        std::string ap = n.path;
-        if (ap.back() != '/') ap += '/';
-        ap += std::string("\x01") + "files";
-        arr.push_back({{"p", ap}, {"b", n.small_bytes}, {"n", n.small_files},
-                       {"d", 0}, {"m", n.mtime}, {"t", "o"}});
-    }
-    out.nodes = std::move(arr);
+    out.nodes = buildNodes(opt, w.nodes, w.files);
     out.ok = true;
+    out.done = true;
     return true;
 }
 
@@ -335,8 +373,10 @@ std::string toJson(const Result& r) {
     j["dirs"] = r.dirs;
     j["entries"] = r.entries;
     j["scan_ms"] = r.scan_ms;
+    j["ts_ms"] = r.ts_ms;
     j["truncated"] = r.truncated;
     j["truncated_reason"] = r.truncated_reason;
+    j["state"] = r.done ? "done" : "running";
     j["skipped"] = r.skipped;
     j["nodes"] = r.nodes;
     return j.dump();

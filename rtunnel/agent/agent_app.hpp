@@ -8,6 +8,7 @@
 #include "fs_service.hpp"
 #include "svc_session.hpp"
 #include "proc_service.hpp"
+#include "storage_jobs.hpp"
 #include "cpputil/json.hpp"
 
 #include <atomic>
@@ -147,9 +148,11 @@ public:
     std::string querySync(const std::function<std::string()>& fn);
 #endif
 
-    // 分区目录占用扫描单独占一个线程：整盘遍历要 1-2s，放查询队列会
-    // 让同时打开的进程/网络页一起等。
+    // 分区目录占用扫描独立成一个后台任务线程：整盘遍历要几十秒到几分钟，
+    // 放查询队列会让同时打开的进程/网络页一起等。请求只取当前快照，扫不完不阻塞。
     bool storageSubmit(std::function<void()> fn);
+    // 把「有新快照」的扫描结果推给 relay（loop 线程每秒调一次）
+    void storagePushTick();
 #ifdef RTUNNEL_AGENT_WEB
     std::string storageSync(const std::function<std::string()>& fn);
 
@@ -230,14 +233,11 @@ private:
     std::deque<std::function<void()>> worker_hi_;
     std::deque<std::function<void()>> worker_lo_;
     std::atomic<bool> worker_stop_{false};
-    std::atomic<bool> storage_cancel_{false};
     static const size_t kWorkerMaxQueue = 16;
 
-    // 存储扫描 60s 去重：同一 mount/path/depth 的重复请求复用上次结果，
-    // 前端「重新扫描」带 force=1 跳过。只在 worker 线程访问。
-    std::string storage_cache_key_;
-    std::string storage_cache_body_;
-    long long   storage_cache_ms_ = 0;
+    // 大分区目录统计：后台扫描线程 + 快照缓存 + 落盘（见 storage_jobs.hpp）。
+    // 同一 (mount,path,depth) 只跑一个任务，扫完的结果写 <prefix>/state/storage。
+    rtstorage::Jobs storage_jobs_;
 
     // sysinfo 里不随运行变化的字段只取一次：uname/device-tree/cpuinfo/证书
     struct SysinfoStatic {

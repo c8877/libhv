@@ -351,6 +351,16 @@ int AgentApp::run(int argc, char** argv) {
         },
         3600 * 1000, INFINITE);
     hevent_set_userdata(part_timer, this);
+    // 大分区目录统计：结果缓存在 <prefix>/state/storage，扫描由请求触发，扫完落盘
+    storage_jobs_.configure(app_prefix_ + "/state");
+    htimer_t* storage_timer = htimer_add(
+        lp,
+        [](htimer_t* t) {
+            auto* app = (AgentApp*)hevent_userdata(t);
+            app->storagePushTick();
+        },
+        1000, INFINITE);
+    hevent_set_userdata(storage_timer, this);
     loadConfig();
     if (otaUnderSystemd() && hasOtaPending()) {
         logf_("[agent] ota pending: waiting for relay before commit");

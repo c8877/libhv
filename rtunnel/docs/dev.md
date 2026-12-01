@@ -53,7 +53,7 @@ bash    rtunnel/tests/dist_scope_e2e.sh    # 分发/OTA 的设备范围授权
 bash    rtunnel/tests/sysinfo_e2e.sh       # 挂载字段全量/增量 + 离线缓存
 bash    rtunnel/tests/net_e2e.sh           # 网络/IPC 快照、进程归属、缓存与回退
 bash    rtunnel/tests/proc_e2e.sh          # 进程列表/详情/信号与 device.proc 权限
-bash    rtunnel/tests/storage_e2e.sh       # 目录树按路径/层级、子项求和、越界校验
+bash    rtunnel/tests/storage_e2e.sh       # 目录树按路径/层级、子项求和、越界校验、relay 缓存
 python3 rtunnel/tests/stream_idle_e2e.py   # 流空闲回收：闲置 RESET、活跃流保留
 python3 rtunnel/tests/rid_e2e.py           # 请求 id：响应头 → 访问日志 → 内部代理 → OPEN
 python3 rtunnel/tests/permission_e2e.py    # 权限：混合组端口范围、WS 按会话判定身份

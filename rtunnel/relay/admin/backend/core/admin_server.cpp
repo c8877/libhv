@@ -1,6 +1,7 @@
 #include "core/admin_server.hpp"
 #include "web/admin_tls.hpp"
 #include "core/admin_util.hpp"
+#include "device/storage_cache.hpp"
 #include "web/admin_web_assets.hpp"
 #include "common/logging.hpp"
 #include "common/token_util.hpp"
@@ -315,6 +316,19 @@ int AdminServer::start(const AdminConfig& cfg) {
                 }
             }
             long long now = AdminDb::nowMs();
+            // 目录树快照：agent 每 3s 推一份，取回后进管理面缓存，页面轮询直接读内存。
+            // 和事件/指标同一个 500ms 节拍，不再为它单开线程。
+            if (relay_ != nullptr) {
+                std::vector<StorageSnap> snaps;
+                callRelay([this, &snaps]() {
+                    relay_->takeStorageSnapshots(snaps);
+                    return std::string("1");
+                });
+                if (!snaps.empty()) {
+                    for (const auto& s : snaps) storage_cache::put(s, now);
+                    storage_cache::prune(now);
+                }
+            }
             if (last_prune == 0) last_prune = now;
             if (now - last_prune > 3600LL * 1000) {
                 last_prune = now;

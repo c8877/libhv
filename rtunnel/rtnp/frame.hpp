@@ -76,7 +76,8 @@ enum Type : uint8_t {
     DIAG_INFO      = 0x3B,   // C→B：str json {ok,name,size,sha256,error}；sid 回显
     DIAG_DATA      = 0x3C,   // C→B：原始字节（顺序拼接）；sid 回显
     DIAG_END       = 0x3D,   // C→B：str json {ok,size,sha256,error}；sid 回显
-    STORAGE_REQ    = 0x3E,   // B→C：str json {mount,path,depth}；sid=请求号
+    STORAGE_REQ    = 0x3E,   // B→C：str json {mount,path,depth,force}；sid=请求号。
+                             //   新 agent 只负责「确保后台任务在跑」，立即回当前快照
     STORAGE_INFO   = 0x3F,   // C→B：str json {ok,mount,total_kb,used_kb,...,error}；sid 回显
     STORAGE_DATA   = 0x40,   // C→B：原始字节，首字节 \\1=gzip / \\0=明文，顺序拼接；sid 回显
     STORAGE_END    = 0x41,   // C→B：str json {ok,size,error}；sid 回显
@@ -91,6 +92,10 @@ enum Type : uint8_t {
     NMAP_REQ       = 0x49,   // B→C：str json 场景化 nmap 参数；sid=请求号
     // C→B：u16 part + u16 total + str chunk；结果可能几百 KB，按 24KB 分块顺序回传
     NMAP_INFO      = 0x4A,
+    // C→B：大分区后台扫描主动上报。分块是 u32 gen + u16 part + u16 total +
+    //       u8 flags(bit0=gzip,bit1=done) + str key + bytes chunk，按 key 组装，gen 变了就重来。
+    // 只在扫描中/完成时推，relay 按设备缓存，页面直接读 relay 不用等设备。
+    STORAGE_SNAP   = 0x4B,
 };
 
 // 错误码

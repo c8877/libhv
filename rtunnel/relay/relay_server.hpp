@@ -210,6 +210,12 @@ public:
     // 事件流与分钟级指标 sampling（都在 relay 线程）
     // 事件：一行一条 JSON {"type":..,"ts":..,...}，管理面取走后广播给 SSE 并与审计合并
     std::string takeEvents();
+    // 取走 agent 推来的目录树快照（relay 线程），管理面写进自己的缓存后直接给页面用
+    void takeStorageSnapshots(std::vector<StorageSnap>& out);
+    // agent 是否支持后台扫描 + 快照推送（caps.storage_snap）；-1 未知
+    int  agentStorageSnap(const char* devid);
+    // 让 agent 确保后台任务在跑（不取整棵树，结果靠快照推送）
+    bool ensureStorageJob(const char* devid, const std::string& json, std::string& err);
     // 指标采样：{"ts","devid","cpu","mem","mem_total","load1","rx","tx"}
     std::string takeMetricSamples();
     // 指标订阅：只有「有人正在看图表」的设备才按 60s 主动拉 sysinfo。
@@ -265,6 +271,7 @@ private:
     std::unordered_map<std::string, int> caps_proc;                // devid -> 支持 PROC_REQ
     std::unordered_map<std::string, int> caps_exec;                // devid -> 支持 EXEC_REQ
     std::unordered_map<std::string, int> caps_scan;                // devid -> 支持 SCAN_REQ
+    std::unordered_map<std::string, int> caps_storage_snap;        // devid -> 支持后台扫描+快照推送
     std::unordered_map<std::string, int> caps_nmap;                // devid -> 设备上有 nmap
     AgentAuthHook agent_auth_hook_;
     std::unordered_map<std::string, std::string> caps_nmap_ver;    // devid -> nmap 版本行
@@ -316,6 +323,16 @@ private:
     std::unordered_map<uint32_t, ChunkAcc> storage_acc;
     std::unordered_map<uint32_t, ChunkAcc> storage_results;
     uint32_t storage_seq = 0;
+    // agent 主动推的目录树快照：分片按 (devid,key) 组装，收齐了进待取队列，
+    // 管理面 worker 通过 takeStorageSnapshots() 取走写进缓存。
+    struct StorageSnapAcc {
+        uint32_t gen = 0;
+        uint16_t total = 0;
+        uint16_t got = 0;
+        std::string data;
+    };
+    std::unordered_map<std::string, StorageSnapAcc> storage_snap_acc;
+    std::vector<StorageSnap> storage_snap_pending;
     std::unordered_map<uint32_t, ChunkAcc> exec_acc;
     std::unordered_map<uint32_t, ChunkAcc> exec_results;
     uint32_t exec_seq = 0;

@@ -10,24 +10,11 @@
 #include "cpputil/json.hpp"
 
 #include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
 
 namespace rtstorage {
-
-struct Options {
-    std::string mount = "/";
-    // 子树根；空表示从 mount 开始。必须在 mount 内且同一文件系统。
-    std::string path;
-    int max_depth = 32;          // 统计深度，超过后不再累加（防深目录爆栈）
-    uint64_t max_entries = 200000; // 单次扫描的目录项上限
-    int max_seconds = 20;        // 单次扫描的时间上限
-    // 回传层级（相对 path）：1 = 只回直接子项，0 = 只回 path 本身
-    int emit_depth = 1;
-    size_t max_nodes = 5000;     // 回传的目录节点上限
-    uint64_t min_file_bytes = 64 * 1024; // 文件小于此值时按目录聚合，不单独成行
-    size_t max_file_nodes = 4000;        // 回传的文件节点上限，超出后转入聚合
-};
 
 struct Result {
     bool ok = false;
@@ -45,8 +32,28 @@ struct Result {
     int scan_ms = 0;
     bool truncated = false;
     std::string truncated_reason;
+    bool done = false;   // false = 扫描中（进度快照），true = 这次是完整结果
+    long long ts_ms = 0; // 快照时间（扫描中每次刷新；由上层盖章）
     std::vector<std::string> skipped; // 读不到的目录（最多 8 个）
     nlohmann::json nodes = nlohmann::json::array();
+};
+
+struct Options {
+    std::string mount = "/";
+    // 子树根；空表示从 mount 开始。必须在 mount 内且同一文件系统。
+    std::string path;
+    int max_depth = 32;          // 统计深度，超过后不再累加（防深目录爆栈）
+    uint64_t max_entries = 200000; // 单次扫描的目录项上限
+    int max_seconds = 20;        // 单次扫描的时间上限
+    // 回传层级（相对 path）：1 = 只回直接子项，0 = 只回 path 本身
+    int emit_depth = 1;
+    size_t max_nodes = 5000;     // 回传的目录节点上限
+    uint64_t min_file_bytes = 64 * 1024; // 文件小于此值时按目录聚合，不单独成行
+    size_t max_file_nodes = 4000;        // 回传的文件节点上限，超出后转入聚合
+    // 扫描过程中的进度快照（每 progress_ms 一次，在扫描线程内同步调用）。
+    // 大分区要扫几分钟，调用方据此把「截至目前」的结果推给上层，而不是干等。
+    std::function<void(Result&)> on_progress;
+    int progress_ms = 1000;
 };
 
 // 扫描挂载点。cancel 置位时尽快返回，ok=false、error="cancelled"。

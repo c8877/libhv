@@ -188,7 +188,6 @@ std::string AgentApp::querySync(const std::function<std::string()>& fn) {
 void AgentApp::workerStart() {
     std::lock_guard<std::mutex> lk(worker_start_mu_);
     if (worker_stop_.load() || worker_thread_.joinable()) return;
-    storage_cancel_.store(false);
     worker_thread_ = std::thread([this]() {
         agentThreadName("rtagent-work");
         workerLoop();
@@ -198,7 +197,6 @@ void AgentApp::workerStart() {
 void AgentApp::workerStop() {
     std::lock_guard<std::mutex> lk(worker_start_mu_);
     worker_stop_.store(true);
-    storage_cancel_.store(true);
     {
         std::lock_guard<std::mutex> qlk(worker_mu_);
         worker_hi_.clear();

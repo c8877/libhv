@@ -162,4 +162,26 @@ assert d["ok"] is True
 print("PASS 无 gzip 客户端回明文")
 PY
 
+# 8) 结果来自 relay 侧缓存：设备下线后仍能取到，且不再转请求
+api "mount=$(enc "$M")&depth=1" >"$T/before.json"
+kill "$AGENT_PID" 2>/dev/null
+wait "$AGENT_PID" 2>/dev/null || true
+AGENT_PID=
+sleep 0.3
+T0=$(date +%s%N)
+curl -fsS -b "$T/c" -o "$T/after.json" \
+    "$A/api/v1/agents/tstore/storage?mount=$(enc "$M")&depth=1"
+T1=$(date +%s%N)
+python3 - "$T/before.json" "$T/after.json" <<'PY'
+import json, sys
+a = json.load(open(sys.argv[1])); b = json.load(open(sys.argv[2]))
+assert b["ok"] is True and b["state"] == "done", b
+assert b["ts_ms"] == a["ts_ms"], (a["ts_ms"], b["ts_ms"])
+assert sorted(n["p"] for n in b["nodes"]) == sorted(n["p"] for n in a["nodes"])
+print("PASS 设备下线后读 relay 缓存")
+PY
+MS=$(( (T1 - T0) / 1000000 ))
+[ "$MS" -lt 500 ] || { echo "FAIL 缓存命中耗时 ${MS}ms" >&2; exit 1; }
+echo "PASS 缓存命中 ${MS}ms"
+
 echo "storage e2e ok"
