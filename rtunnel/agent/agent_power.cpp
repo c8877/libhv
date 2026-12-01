@@ -55,6 +55,7 @@
 
 #include <fcntl.h>
 #include <sys/ioctl.h>
+#include <signal.h>
 #include <sys/wait.h>
 #include <pty.h>
 
@@ -68,6 +69,51 @@ struct PowerAction {
     AgentApp* app = nullptr;
     std::string action;
 };
+
+// 跑一个命令并把 data 写进它的 stdin，返回退出码（超时/启动失败返回 -1）。
+// 用于非 root 时把密码喂给 sudo -S：不用临时文件，也不进命令行参数。
+int runWithStdin(const char* const argv[], const std::string& data, int timeout_ms) {
+    int in[2];
+    if (pipe(in) != 0) return -1;
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(in[0]);
+        close(in[1]);
+        return -1;
+    }
+    if (pid == 0) {
+        dup2(in[0], STDIN_FILENO);
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) dup2(devnull, STDERR_FILENO);
+        close(in[0]);
+        close(in[1]);
+        execvp(argv[0], const_cast<char* const*>(argv));
+        _exit(127);
+    }
+    close(in[0]);
+    ssize_t w = write(in[1], data.data(), data.size());
+    (void)w;
+    close(in[1]);
+
+    int waited = 0;
+    int status = 0;
+    while (waited < timeout_ms) {
+        pid_t r = waitpid(pid, &status, WNOHANG);
+        if (r == pid) return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+        if (r < 0) return -1;
+        usleep(20 * 1000);
+        waited += 20;
+    }
+    kill(pid, SIGKILL);
+    waitpid(pid, &status, 0);
+    return -1;
+}
+
+// 不带 stdin 的版本（走 sudo 时间戳，不需要再喂密码）
+int runWait(const char* const argv[], int timeout_ms) {
+    return runWithStdin(argv, std::string(), timeout_ms);
+}
+
 } // namespace
 
 // 电源动作延迟执行：先把 ACK 发出去，再重启/关机，避免调用方只看到断连。
@@ -79,17 +125,40 @@ void AgentApp::powerTimerCb(htimer_t* t) {
         logf_("[agent] poweroff requested via relay");
     else
         logf_("[agent] reboot requested via relay");
-    // systemctl 会正常停服务；没有 systemd 时退回 syscall
-    int rc = system(action == "poweroff" ? "systemctl --no-block poweroff" : "systemctl --no-block reboot");
-    if (rc != 0) {
-        sync();
-        reboot(action == "poweroff" ? RB_POWER_OFF : RB_AUTOBOOT);
+    // systemctl 会正常停服务；没有 systemd 时退回 syscall（只有 root 能调）
+    int rc = 0;
+    if (geteuid() == 0) {
+        rc = system(action == "poweroff" ? "systemctl --no-block poweroff" : "systemctl --no-block reboot");
+        if (rc != 0) {
+            sync();
+            reboot(action == "poweroff" ? RB_POWER_OFF : RB_AUTOBOOT);
+        }
+    } else {
+        // 降权运行：密码已在 ACK 前用 `sudo -v` 校验过，这里借用 sudo 时间戳。
+        // sudoers 里 reboot/poweroff 不带 NOPASSWD，所以没有时间戳就会被拒。
+        const char* argv[] = {"sudo",          "-n",   "systemctl", "--no-block",
+                              action == "poweroff" ? "poweroff" : "reboot", nullptr};
+        rc = runWait(argv, 10000);
+        if (rc != 0) {
+            logf_("[agent] power %s failed: sudo 白名单缺失或时间戳过期 (rc=%d)",
+                  action.c_str(), rc);
+        }
     }
 }
 
 // 校验本机 root 密码。用 /etc/shadow 的哈希 + crypt_r，不依赖 PAM，
 // 这样静态/裁剪镜像也能用；密码只在内存里存在，不写日志。
 bool AgentApp::verifyRootPassword(const std::string& password, std::string& err) {
+    // 降权运行：读不到 /etc/shadow，改用 sudo 校验同一个密码。
+    // sudoers 里 reboot/poweroff 故意不带 NOPASSWD，所以 -v 会真的验证密码；
+    // -k 先清掉时间戳，避免上一次成功让这次空过（否则输错密码也能重启）。
+    if (geteuid() != 0) {
+        const char* argv[] = {"sudo", "-S", "-k", "-v", nullptr};
+        int rc = runWithStdin(argv, password + "\n", 8000);
+        if (rc == 0) return true;
+        err = rc == -1 ? "sudo 校验超时" : "密码错误（或该账号没有重启/关机权限）";
+        return false;
+    }
     struct spwd spbuf;
     struct spwd* sp = nullptr;
     char buf[4096];

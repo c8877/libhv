@@ -167,14 +167,105 @@ fi
 # 参考副本，便于以后对比新增键，不参与运行
 cp "$PKG_DIR/etc/$CONF" "$CONF_DIR/$CONF.dist"
 
-# 4. unit：只 enable/disable，不 stop/start/restart
-if [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-    cp "$PKG_DIR/service/$UNIT" "$PREFIX/service/$UNIT"
-    if ! cmp -s "$PREFIX/service/$UNIT" "/etc/systemd/system/$UNIT"; then
-        cp "$PREFIX/service/$UNIT" "/etc/systemd/system/$UNIT"
-        systemctl daemon-reload >/dev/null 2>&1 || true
+# 3.5 设备指纹落盘。
+#     /sys/class/dmi/id/* 是 0400 root：root 装的时候能读到，降权后的 agent
+#     运行时读不到。若运行时再采一次，摘要就和安装时算的不一样，AUTH 会一直
+#     指纹不匹配。所以安装期（root）采一次写文件，运行时只读文件。
+FP_FILE=${RTUNNEL_FP_FILE:-$CONF_DIR/rtunnel-agent.fp}
+if [ "$(id -u)" = 0 ]; then
+    # --print-fingerprint 输出三行，第二行 components 是分量 JSON
+    fp=$("$BIN/$NEW_TARGET" --print-fingerprint 2>/dev/null | sed -n 's/^components //p' || true)
+    if [ -n "$fp" ]; then
+        printf '%s\n' "$fp" > "$FP_FILE.tmp.$$"
+        chmod 0644 "$FP_FILE.tmp.$$"
+        mv -f "$FP_FILE.tmp.$$" "$FP_FILE"
+        echo "设备指纹已落盘: $FP_FILE"
+    else
+        echo "警告: 无法计算设备指纹，agent 会在运行时现场采集（降权后可能读不到 DMI）" >&2
     fi
-    systemctl enable "$UNIT" >/dev/null 2>&1 || true
+elif [ ! -s "$FP_FILE" ]; then
+    echo "警告: 非 root 安装且没有 $FP_FILE；agent 只能以当前用户权限现场采集指纹，" >&2
+    echo "      如果运行时权限变了（例如以 root 装、普通用户跑），AUTH 会指纹不匹配。" >&2
+fi
+
+# 3.6 运行用户、目录归属与特权白名单。
+#     unit 里 `User=` 决定进程身份。专用系统用户能拿到的特权只剩下面几条：
+#       - 重启自己的服务（OTA 装完要生效）
+#       - 给新版本的二进制补 cap_net_raw（nmap SYN 扫描）
+#       - 重启/关机（要密码，由 sudo -S 校验，不是免密）
+#     远程命令和终端会以这个用户身份执行 —— 这是降权的主要目的。
+RUN_USER=${RTUNNEL_AGENT_USER:-rtunnel}
+if [ "$(id -u)" = 0 ]; then
+    if ! id -u "$RUN_USER" >/dev/null 2>&1; then
+        useradd -r -d "$PREFIX" -s /usr/sbin/nologin "$RUN_USER" 2>/dev/null ||
+            useradd -r -d "$PREFIX" -s /sbin/nologin "$RUN_USER" 2>/dev/null || true
+    fi
+    if id -u "$RUN_USER" >/dev/null 2>&1; then
+        # 程序目录归运行用户（OTA 要切软链、写 state），配置只给读：
+        # 配置可写等于运行用户能给自己开能力，等于提权。
+        chown -R "$RUN_USER:$RUN_USER" "$PREFIX" 2>/dev/null || true
+        chown root:"$RUN_USER" "$CONF_DIR" 2>/dev/null || true
+        chmod 0750 "$CONF_DIR" 2>/dev/null || true
+        # 设备数据分区默认 0700 root：运行用户连门都进不去。
+        # 目录给「可进入」而不是可写，只有文件服务的工作目录归运行用户。
+        DATA_ROOT=$(dirname "$CONF_DIR")
+        if [ -d "$DATA_ROOT" ] && [ "$DATA_ROOT" != "$PREFIX" ]; then
+            chown root:"$RUN_USER" "$DATA_ROOT" 2>/dev/null || true
+            chmod 0750 "$DATA_ROOT" 2>/dev/null || true
+        fi
+        for d in "$DATA_ROOT/files"; do
+            [ -d "$d" ] && chown -R "$RUN_USER:$RUN_USER" "$d" 2>/dev/null || true
+        done
+        for f in "$CONF_DIR/$CONF" "$CONF_DIR/$CONF.dist" "$CONF_DIR/rtunnel-agent.fp" \
+                 "$CONF_DIR/rtunnel-agent.args" "$CONF_DIR/rtunnel-agent.token"; do
+            [ -f "$f" ] || continue
+            chown root:"$RUN_USER" "$f" 2>/dev/null || true
+            chmod 0640 "$f" 2>/dev/null || true
+        done
+        echo "运行用户: $RUN_USER"
+
+        SYSCTL=$(command -v systemctl || true)
+        SETCAP=$(command -v setcap || true)
+        SUDOERS=/etc/sudoers.d/rtunnel-agent
+        if [ -n "$SYSCTL" ] && [ -d /etc/sudoers.d ]; then
+            {
+                echo "# 由 rtunnel-agent 的 install.sh 生成：服务以 $RUN_USER 运行，"
+                echo "# 这里只放它必须的特权；改完用 visudo -c 校验。"
+                echo "$RUN_USER ALL=(root) NOPASSWD: $SYSCTL restart $UNIT"
+                # 不带 NOPASSWD：agent 用 sudo -S 校验密码后才执行
+                echo "$RUN_USER ALL=(root) $SYSCTL reboot, $SYSCTL poweroff"
+            } > "$SUDOERS.tmp.$$"
+            chmod 0440 "$SUDOERS.tmp.$$"
+            if visudo -cf "$SUDOERS.tmp.$$" >/dev/null 2>&1; then
+                mv -f "$SUDOERS.tmp.$$" "$SUDOERS"
+            else
+                rm -f "$SUDOERS.tmp.$$"
+                echo "警告: sudoers 校验失败，OTA 重启与电源操作需要手工授权" >&2
+            fi
+        fi
+        # nmap 的 SYN 扫描要 raw socket；装的时候就给它，免得非 root 后扫不了
+        NMAP=$(command -v nmap || true)
+        if [ -n "$NMAP" ] && [ -n "$SETCAP" ]; then
+            setcap cap_net_raw,cap_net_admin+ep "$NMAP" 2>/dev/null ||
+                echo "提示: 给 nmap 加 cap_net_raw 失败，SYN 扫描会退化为 connect 扫描" >&2
+        fi
+    fi
+fi
+
+# 4. unit：只 enable/disable，不 stop/start/restart。
+#    非 root（OTA）时跳过：unit 在 /etc/systemd/system，改不了也不该改。
+#    unit 结构变更（比如加 User=）只能走部署页面重装。
+if [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    if [ "$(id -u)" = 0 ]; then
+        cp "$PKG_DIR/service/$UNIT" "$PREFIX/service/$UNIT"
+        if ! cmp -s "$PREFIX/service/$UNIT" "/etc/systemd/system/$UNIT"; then
+            cp "$PREFIX/service/$UNIT" "/etc/systemd/system/$UNIT"
+            systemctl daemon-reload >/dev/null 2>&1 || true
+        fi
+        systemctl enable "$UNIT" >/dev/null 2>&1 || true
+    else
+        echo "提示: 非 root，跳过 unit 安装与 daemon-reload" >&2
+    fi
 fi
 
 # 5. 状态：pending 先落盘，symlink 是事务提交点

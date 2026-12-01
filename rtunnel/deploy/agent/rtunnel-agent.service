@@ -10,6 +10,11 @@ StartLimitIntervalSec=120
 
 [Service]
 Type=simple
+# 不以 root 运行：远程命令/终端就是这个用户的权限。需要的特权（重启自己、
+# 给新版本补 cap_net_raw、带密码的重启/关机）由 install.sh 写进
+# /etc/sudoers.d/rtunnel-agent，白名单之外一律拒绝。
+User=rtunnel
+Group=rtunnel
 WorkingDirectory=/opt/rtunnel/agent
 # 每台设备不同的身份与 relay 地址放在 /opt/data/etc/rtunnel-agent.args：
 #   AGENT_ARGS=--devid board01 --server 10.0.0.10:18443 --allow 22,8080

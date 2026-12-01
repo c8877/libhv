@@ -29,6 +29,17 @@ struct DeviceFp {
 // 采集本机指纹（不访问网络，失败的分量留空）
 DeviceFp collect();
 
+// 指纹落盘：安装期以 root 采集一次（此时能读 0400 的 DMI），运行时只读文件。
+// 这样 agent 降权到普通用户后仍算出同一个摘要 —— 否则装的时候有 DMI、跑的时候
+// 没有，AUTH 会一直不匹配。
+bool saveTo(const DeviceFp& fp, const std::string& path);
+
+// 从落盘文件还原（多余字段忽略，摘要按分量重算）。文件缺失/损坏返回 false。
+bool loadFrom(const std::string& path, DeviceFp& out);
+
+// 运行时用：优先落盘文件，没有就现场采集。arch/hostname 始终用实时值（只做展示）。
+DeviceFp collectPersistent(const std::string& path);
+
 // 把分量规范化后算摘要；规则必须与安装脚本一致：
 //   - 只保留 [A-Za-z0-9._:/-]，转小写，最长 128 字节
 //   - 摘要输入固定为 fp1 + 各行 "name=value"，空值也占一行

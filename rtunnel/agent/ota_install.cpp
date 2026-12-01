@@ -250,7 +250,12 @@ void AgentApp::restartAgentNow() {
     for (int fd = 3; fd < 1024; ++fd) fcntl(fd, F_SETFD, FD_CLOEXEC);
     if (otaUnderSystemd()) {
         logf_("[agent] ota restart via systemd");
-        int rc = system("systemctl --no-block restart rtunnel-agent.service");
+        // 降权运行：unit 不归自己，restart 走 sudoers 白名单（免密）。
+        // root 安装的老设备直接调 systemctl，两条都保留。
+        const char* cmd = (geteuid() == 0)
+                              ? "systemctl --no-block restart rtunnel-agent.service"
+                              : "sudo -n systemctl --no-block restart rtunnel-agent.service";
+        int rc = system(cmd);
         if (rc != 0) logf_w_("[agent] systemctl restart rc=%d", rc);
         _exit(0);
     }

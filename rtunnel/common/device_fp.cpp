@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <vector>
 
 namespace rtfp {
@@ -133,8 +134,7 @@ DeviceFp collect() {
     return fp;
 }
 
-std::string hashOfJson(const std::string& body) {
-    auto j = nlohmann::json::parse(body, nullptr, false);
+std::string hashOfJson(const std::string& body) {    auto j = nlohmann::json::parse(body, nullptr, false);
     if (j.is_discarded() || !j.is_object()) return std::string();
     auto str = [&j](const char* k) {
         return j.contains(k) && j[k].is_string() ? j[k].get<std::string>() : std::string();
@@ -153,6 +153,68 @@ std::string DeviceFp::json() const {
     j["arch"] = normalize(arch);
     j["hostname"] = normalize(hostname);
     return j.dump();
+}
+
+bool saveTo(const DeviceFp& fp, const std::string& path) {
+    if (fp.hash.empty()) return false;
+    std::string tmp = path + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::trunc);
+        if (!out) return false;
+        out << fp.json() << "\n";
+        if (!out.good()) return false;
+    }
+    // 先写临时文件再 rename：OTA 中断不会留下半截指纹
+    if (std::rename(tmp.c_str(), path.c_str()) != 0) {
+        std::remove(tmp.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool loadFrom(const std::string& path, DeviceFp& out) {
+    std::ifstream in(path);
+    if (!in) return false;
+    std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    auto j = nlohmann::json::parse(body, nullptr, false);
+    if (j.is_discarded() || !j.is_object()) return false;
+    auto str = [&j](const char* k) {
+        return j.contains(k) && j[k].is_string() ? j[k].get<std::string>() : std::string();
+    };
+    DeviceFp fp;
+    fp.machine_id = str("machine_id");
+    fp.product_uuid = str("product_uuid");
+    fp.board_serial = str("board_serial");
+    fp.product_serial = str("product_serial");
+    fp.mac = str("mac");
+    fp.hash = hashOf(fp.machine_id, fp.product_uuid, fp.board_serial, fp.product_serial, fp.mac);
+    if (fp.hash.empty()) return false;
+    fp.source.clear();
+    if (!normalize(fp.machine_id).empty()) fp.source += "machine-id";
+    if (!normalize(fp.product_uuid).empty() || !normalize(fp.board_serial).empty() ||
+        !normalize(fp.product_serial).empty()) {
+        if (!fp.source.empty()) fp.source += "+";
+        fp.source += "dmi";
+    }
+    if (!normalize(fp.mac).empty()) {
+        if (!fp.source.empty()) fp.source += "+";
+        fp.source += "mac";
+    }
+    fp.source += "(saved)";
+    out = fp;
+    return true;
+}
+
+DeviceFp collectPersistent(const std::string& path) {
+    DeviceFp live = collect();
+    DeviceFp saved;
+    if (!path.empty() && loadFrom(path, saved)) {
+        // 展示字段用实时值，摘要用落盘分量：主机名/内核变了不影响认设备
+        saved.arch = live.arch;
+        saved.hostname = live.hostname;
+        return saved;
+    }
+    return live;
 }
 
 }  // namespace rtfp

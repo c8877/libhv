@@ -32,6 +32,14 @@ AgentApp::AgentApp() {
     });
 }
 
+// 指纹文件：安装期以 root 采集（能读 0400 的 DMI），运行时只读它。
+// agent 降权到普通用户后读不到 DMI，若运行时重新采集，摘要会和安装时算的不一致。
+static std::string fpFilePath() {
+    const char* p = getenv("RTUNNEL_FP_FILE");
+    if (p != nullptr && p[0] != 0) return std::string(p);
+    return std::string("/opt/data/etc/rtunnel-agent.fp");
+}
+
 int AgentApp::run(int argc, char** argv) {
     started_ms_ = agentMonotonicMs();
     for (int i = 0; i < argc; ++i) {
@@ -253,9 +261,9 @@ int AgentApp::run(int argc, char** argv) {
         return 1;
     }
 
-    // 指纹在启动时采一次：机器-id / DMI / MAC 都不会在运行中变化
+    // 指纹在启动时定一次：优先用安装期落盘的分量（普通用户读不到 DMI）
     {
-        rtfp::DeviceFp fp = rtfp::collect();
+        rtfp::DeviceFp fp = rtfp::collectPersistent(fpFilePath());
         fingerprint_hash = fp.hash;
         fingerprint_source = fp.source;
         fingerprint_json = fp.json();
