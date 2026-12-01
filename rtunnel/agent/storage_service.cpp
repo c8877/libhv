@@ -2,236 +2,632 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <chrono>
+#include <queue>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
-#include <set>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace rtstorage {
 
 namespace {
 
-struct NodeAcc {
+long long monoMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+// 一个回传节点。bytes 一律来自 du（按块计），和 `du -sh` 的数字一致。
+struct Node {
     std::string path;
     uint64_t bytes = 0;
-    uint64_t files = 0;
-    uint64_t dirs = 0;
-    uint64_t small_bytes = 0; // 本层未单独成行的小文件
-    uint64_t small_files = 0;
+    uint64_t count = 0; // 小文件聚合行的文件数
     long long mtime = 0;
-    int depth = 0;
+    char kind = 'd'; // d=目录 f=文件 o=小文件聚合
+    int depth = 0;   // 相对本次统计根的层级（depth>1 时用来挑最上面几层）
+    bool has_kids = false;
 };
 
-// 单独回传的大文件；小文件按目录汇总进 NodeAcc::small_*
-struct FileNode {
+// 直接子项：du 的一行输出对应一个
+struct Child {
     std::string path;
-    uint64_t bytes = 0;
+    bool dir = false;
+    bool reg = false;
     long long mtime = 0;
+    uint64_t bytes = 0;
+    bool seen = false;
 };
 
-struct Walker {
+struct Ctx {
     const Options& opt;
     const std::atomic<bool>& cancel;
-    dev_t root_dev = 0;
-    std::vector<NodeAcc> nodes; // nodes[0] 是挂载点
-    std::vector<FileNode> files;
-    std::set<std::pair<uint64_t, uint64_t>> seen_inodes;
-    uint64_t entries = 0;
+    std::vector<Node> nodes; // nodes[0] 是本次统计的根
+    uint64_t entries = 0;    // 已完成的统计项（进度用）
+    uint64_t files = 0;
+    uint64_t dirs = 0;
+    uint64_t own = 0;        // 根目录自身的块占用（du 也把它算进去）
+    uint64_t kid_bytes = 0;  // 已统计的直接子项合计
+    size_t agg_idx = (size_t)-1; // 小文件聚合节点下标
+    uint64_t agg_bytes = 0;
+    uint64_t agg_count = 0;
+    uint64_t file_nodes = 0;
+    size_t cap = 0;          // 本次阶段允许回传的节点上限（0 = 不限制）
     bool truncated = false;
     bool cancelled = false;
     std::string reason;
     std::vector<std::string> skipped;
-    std::chrono::steady_clock::time_point t0;
-    long long last_progress_ms = 0;
+    long long t0 = 0;
+    long long last_emit = 0;
 
-    explicit Walker(const Options& o, const std::atomic<bool>& c) : opt(o), cancel(c) {}
+    Ctx(const Options& o, const std::atomic<bool>& c) : opt(o), cancel(c) {}
 
-    long long elapsedMs() const {
-        return std::chrono::duration_cast<std::chrono::milliseconds>(
-                   std::chrono::steady_clock::now() - t0)
-            .count();
+    long long elapsedMs() const { return monoMs() - t0; }
+};
+
+std::string joinPath(const std::string& dir, const char* name) {
+    std::string s = dir;
+    if (s.empty() || s.back() != '/') s += '/';
+    s += name;
+    return s;
+}
+
+// path 是否是 root 的直接子项（用于把 du 的累计值加进根合计）
+bool isDirectChild(const std::string& root, const std::string& path) {
+    std::string prefix = root == "/" ? std::string("/") : root + "/";
+    if (path.size() <= prefix.size()) return false;
+    if (path.compare(0, prefix.size(), prefix) != 0) return false;
+    return path.find('/', prefix.size()) == std::string::npos;
+}
+
+bool dirNonEmpty(const std::string& path) {
+    DIR* d = ::opendir(path.c_str());
+    if (d == nullptr) return false;
+    bool found = false;
+    struct dirent* de;
+    while ((de = ::readdir(d)) != nullptr) {
+        const char* n = de->d_name;
+        if (n[0] == '.' && (n[1] == 0 || (n[1] == '.' && n[2] == 0))) continue;
+        found = true;
+        break;
+    }
+    ::closedir(d);
+    return found;
+}
+
+// du/find 的子进程。stdout 可以接管道（逐行读），也可以直接重定向到文件。
+struct Proc {
+    pid_t pid = -1;
+    int out = -1;
+    int err = -1;
+    bool reaped = false;
+    int status = 0;
+    std::string errbuf;
+
+    Proc() = default;
+    Proc(const Proc&) = delete;
+    Proc& operator=(const Proc&) = delete;
+    ~Proc() { killNow(); }
+
+    void killNow() {
+        if (pid > 0 && !reaped) {
+            ::kill(-pid, SIGKILL);
+            ::kill(pid, SIGKILL);
+            int st = 0;
+            while (::waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+            }
+            reaped = true;
+        }
+        closeFds();
     }
 
-    // 把「截至目前」的累计结果交给回调（大分区要扫几分钟，上层据此持续上报）。
-    void emitProgress();
-
-    bool outOfBudget() {
-        if (cancel.load(std::memory_order_relaxed)) {
-            cancelled = true;
-            reason = "cancelled";
-            return true;
+    void closeFds() {
+        if (out >= 0) {
+            ::close(out);
+            out = -1;
         }
-        if (entries >= opt.max_entries) {
-            truncated = true;
-            reason = "entries";
-            return true;
+        if (err >= 0) {
+            ::close(err);
+            err = -1;
         }
-        if ((entries & 0x3FF) == 0) {
-            long long ms = elapsedMs();
-            if (opt.on_progress && ms - last_progress_ms >= opt.progress_ms) {
-                last_progress_ms = ms;
-                emitProgress();
-            }
-            if (ms > (long long)opt.max_seconds * 1000) {
-                truncated = true;
-                reason = "time";
-                return true;
-            }
-        }
-        return false;
-    }
-
-    void skip(const std::string& path) {
-        if (skipped.size() < 8) skipped.push_back(path);
-    }
-
-    // 返回 false 表示遇到无法继续的错误（权限/IO），调用方计入 skipped。
-    bool walk(int dfd, size_t idx, int depth) {
-        DIR* d = ::fdopendir(dfd);
-        if (d == nullptr) {
-            ::close(dfd);
-            skip(nodes[idx].path);
-            return false;
-        }
-        struct dirent* de;
-        while ((de = ::readdir(d)) != nullptr) {
-            std::string name = de->d_name;
-            if (name == "." || name == "..") continue;
-            if (outOfBudget()) break;
-            ++entries;
-
-            struct stat st;
-            if (::fstatat(::dirfd(d), name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
-            if (S_ISREG(st.st_mode)) {
-                // 硬链接只算一次，和 du 口径一致
-                if (st.st_nlink > 1) {
-                    auto key = std::make_pair((uint64_t)st.st_dev, (uint64_t)st.st_ino);
-                    if (!seen_inodes.insert(key).second) continue;
-                }
-                uint64_t sz = (uint64_t)st.st_size;
-                nodes[idx].bytes += sz;
-                ++nodes[idx].files;
-                // 大文件单独成行；小文件按目录聚合，保证子项之和等于父项。
-                // 只有回传层级内的目录才需要生成子项，更深的只做累加。
-                if (sz >= opt.min_file_bytes && !nodes[idx].path.empty() &&
-                    nodes[idx].depth < opt.emit_depth && files.size() < opt.max_file_nodes) {
-                    std::string child = nodes[idx].path;
-                    if (child.back() != '/') child += '/';
-                    child += name;
-                    FileNode fn;
-                    fn.path = std::move(child);
-                    fn.bytes = sz;
-                    fn.mtime = (long long)st.st_mtime;
-                    files.push_back(std::move(fn));
-                }
-                else {
-                    nodes[idx].small_bytes += sz;
-                    ++nodes[idx].small_files;
-                }
-                continue;
-            }
-            if (!S_ISDIR(st.st_mode)) continue;
-            if (st.st_dev != root_dev) continue; // 不跨分区
-            if (depth + 1 > opt.max_depth) {
-                truncated = true;
-                if (reason.empty()) reason = "depth";
-                continue;
-            }
-
-            std::string child = nodes[idx].path;
-            if (child.empty() || child.back() != '/') child += '/';
-            child += name;
-
-            int cfd = ::openat(::dirfd(d), name.c_str(),
-                               O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-            if (cfd < 0) {
-                skip(child);
-                continue;
-            }
-
-            // 超出回传层级或节点数达到上限时只做累加、不保留节点，
-            // 避免内存随目录数增长
-            bool in_range = depth + 1 <= opt.emit_depth;
-            bool keep = in_range && nodes.size() < opt.max_nodes;
-            if (in_range && !keep) {
-                truncated = true;
-                if (reason.empty()) reason = "nodes";
-            }
-            size_t cidx = nodes.size();
-            NodeAcc n;
-            n.path = keep ? child : std::string();
-            n.mtime = (long long)st.st_mtime;
-            n.depth = depth + 1;
-            nodes.push_back(std::move(n));
-
-            walk(cfd, cidx, depth + 1);
-
-            // 子目录统计汇总到父节点；未保留的节点折叠后立即丢弃
-            nodes[idx].bytes += nodes[cidx].bytes;
-            nodes[idx].files += nodes[cidx].files;
-            nodes[idx].dirs += nodes[cidx].dirs + 1;
-            if (!keep) nodes.pop_back();
-        }
-        ::closedir(d);
-        return true;
     }
 };
 
-// nodes/files → 回传 JSON。进度快照与最终结果用同一套字段，前端不用分两套渲染。
-nlohmann::json buildNodes(const Options& opt, const std::vector<NodeAcc>& nodes,
-                          const std::vector<FileNode>& files) {
-    nlohmann::json arr = nlohmann::json::array();
-    // c=1 表示该目录还有未回传的子项，前端展开时需要按路径再取一次
-    auto addDir = [&arr](const NodeAcc& n) {
-        nlohmann::json o = {{"p", n.path}, {"b", n.bytes}, {"n", n.files},
-                            {"d", n.dirs}, {"m", n.mtime}, {"t", "d"}};
-        if (n.dirs > 0 || n.files > 0) o["c"] = 1;
-        arr.push_back(std::move(o));
-    };
-    if (nodes.empty()) return arr;
-    addDir(nodes[0]);
-    for (size_t i = 1; i < nodes.size(); ++i) {
-        if (nodes[i].path.empty()) continue; // sink 节点
-        addDir(nodes[i]);
+bool spawnProc(const std::vector<std::string>& args, int stdin_fd, int stdout_fd, Proc& p,
+               std::string& err) {
+    int op[2] = {-1, -1};
+    int ep[2] = {-1, -1};
+    if (stdout_fd < 0) {
+        if (::pipe(op) != 0) {
+            err = std::string("pipe: ") + strerror(errno);
+            return false;
+        }
     }
-    // 大文件作为叶子节点，前端按路径挂到所属目录下
-    for (const FileNode& f : files) {
-        arr.push_back({{"p", f.path}, {"b", f.bytes}, {"n", 1},
-                       {"d", 0}, {"m", f.mtime}, {"t", "f"}});
+    if (::pipe(ep) != 0) {
+        if (op[0] >= 0) ::close(op[0]);
+        if (op[1] >= 0) ::close(op[1]);
+        err = std::string("pipe: ") + strerror(errno);
+        return false;
     }
-    // 小于阈值的文件按目录聚合成一条，路径用一个不会与实际文件重名的后缀
-    for (const NodeAcc& n : nodes) {
-        if (n.path.empty() || n.small_files == 0 || n.depth >= opt.emit_depth) continue;
-        std::string ap = n.path;
-        if (ap.back() != '/') ap += '/';
-        ap += std::string("\x01") + "files";
-        arr.push_back({{"p", ap}, {"b", n.small_bytes}, {"n", n.small_files},
-                       {"d", 0}, {"m", n.mtime}, {"t", "o"}});
+    pid_t pid = ::fork();
+    if (pid < 0) {
+        for (int fd : {op[0], op[1], ep[0], ep[1]})
+            if (fd >= 0) ::close(fd);
+        err = std::string("fork: ") + strerror(errno);
+        return false;
     }
-    return arr;
+    if (pid == 0) {
+        ::setsid();
+        int in = stdin_fd >= 0 ? stdin_fd : ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+        if (in >= 0) {
+            ::dup2(in, 0);
+            if (in != 0) ::close(in);
+        }
+        int out = stdout_fd >= 0 ? stdout_fd : op[1];
+        ::dup2(out, 1);
+        ::dup2(ep[1], 2);
+        for (int fd : {op[0], op[1], ep[0], ep[1]})
+            if (fd > 2) ::close(fd);
+        ::setenv("LC_ALL", "C", 1);
+        ::setenv("LANG", "C", 1);
+        std::vector<char*> av;
+        av.reserve(args.size() + 1);
+        for (const auto& a : args) av.push_back(const_cast<char*>(a.c_str()));
+        av.push_back(nullptr);
+        ::execvp(av[0], av.data());
+        _exit(127);
+    }
+    if (stdout_fd < 0) {
+        ::close(op[1]);
+        p.out = op[0];
+        ::fcntl(p.out, F_SETFL, ::fcntl(p.out, F_GETFL) | O_NONBLOCK);
+    }
+    ::close(ep[1]);
+    p.pid = pid;
+    p.err = ep[0];
+    ::fcntl(p.err, F_SETFL, ::fcntl(p.err, F_GETFL) | O_NONBLOCK);
+    return true;
 }
 
-void Walker::emitProgress() {
-    if (nodes.empty() || !opt.on_progress) return;
-    Result r;
+void drainErrors(Proc& p) {
+    char buf[4096];
+    for (;;) {
+        ssize_t n = ::read(p.err, buf, sizeof buf);
+        if (n > 0) {
+            if (p.errbuf.size() < 8192) p.errbuf.append(buf, (size_t)n);
+            continue;
+        }
+        break;
+    }
+}
+
+// 读子进程输出直到结束。on_line 逐行回调（p.out < 0 时不读），tick 返回 true 表示中止。
+int runProc(Proc& p, const std::function<void(const std::string&)>& on_line,
+            const std::function<bool()>& tick) {
+    std::string obuf;
+    bool killed = false;
+    for (;;) {
+        // stdout 直接重定向到文件时没有管道可读，靠 WNOHANG 判断子进程结束
+        if (p.out < 0) {
+            int st = 0;
+            pid_t w = ::waitpid(p.pid, &st, WNOHANG);
+            if (w == p.pid) {
+                p.status = st;
+                p.reaped = true;
+                break;
+            }
+        }
+        struct pollfd fds[2];
+        int nfds = 0;
+        int oi = -1, ei = -1;
+        if (p.out >= 0) {
+            oi = nfds;
+            fds[nfds].fd = p.out;
+            fds[nfds].events = POLLIN;
+            fds[nfds].revents = 0;
+            ++nfds;
+        }
+        ei = nfds;
+        fds[nfds].fd = p.err;
+        fds[nfds].events = POLLIN;
+        fds[nfds].revents = 0;
+        ++nfds;
+
+        int pr = ::poll(fds, (nfds_t)nfds, 200);
+        if (pr < 0) {
+            if (errno == EINTR) continue;
+            killed = true;
+            break;
+        }
+        if (pr > 0) {
+            if (oi >= 0 && (fds[oi].revents & (POLLIN | POLLHUP))) {
+                char buf[16384];
+                ssize_t n = ::read(p.out, buf, sizeof buf);
+                if (n > 0) {
+                    obuf.append(buf, (size_t)n);
+                    size_t pos;
+                    while ((pos = obuf.find('\n')) != std::string::npos) {
+                        std::string line = obuf.substr(0, pos);
+                        obuf.erase(0, pos + 1);
+                        if (!line.empty() && line.back() == '\r') line.pop_back();
+                        if (!line.empty() && on_line) on_line(line);
+                    }
+                }
+                else if (n == 0) {
+                    if (!obuf.empty() && on_line) on_line(obuf);
+                    obuf.clear();
+                    // stdout 关了，进程马上退出：把 stderr 读完再等
+                    for (int i = 0; i < 10; ++i) {
+                        struct pollfd f = {p.err, POLLIN, 0};
+                        if (::poll(&f, 1, 50) <= 0) break;
+                        drainErrors(p);
+                    }
+                    break;
+                }
+                else if (errno != EAGAIN && errno != EINTR) {
+                    killed = true;
+                    break;
+                }
+            }
+            if (fds[ei].revents & (POLLIN | POLLHUP)) drainErrors(p);
+        }
+        if (tick && tick()) {
+            killed = true;
+            break;
+        }
+    }
+    if (killed) {
+        p.killNow();
+        return -1;
+    }
+    if (!p.reaped) {
+        int st = 0;
+        while (::waitpid(p.pid, &st, 0) < 0 && errno == EINTR) {
+        }
+        p.status = st;
+        p.reaped = true;
+    }
+    drainErrors(p);
+    p.closeFds();
+    if (WIFEXITED(p.status)) return WEXITSTATUS(p.status);
+    return -1;
+}
+
+void addSkipped(Ctx& c, const std::string& text) {
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t nl = text.find('\n', pos);
+        std::string line =
+            text.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+        pos = (nl == std::string::npos) ? text.size() : nl + 1;
+        size_t q1 = line.find('\'');
+        if (q1 == std::string::npos) continue;
+        size_t q2 = line.find('\'', q1 + 1);
+        if (q2 == std::string::npos) continue;
+        if (c.skipped.size() < 8) c.skipped.push_back(line.substr(q1 + 1, q2 - q1 - 1));
+    }
+}
+
+void fillResult(Ctx& c, Result& r, bool done) {
+    if (!c.nodes.empty()) {
+        c.nodes[0].bytes = c.own + c.kid_bytes;
+        if (c.nodes.size() > 1) c.nodes[0].has_kids = true;
+    }
+    r = Result();
     r.ok = true;
-    r.mount = opt.mount;
-    r.path = nodes[0].path;
-    r.bytes = nodes[0].bytes;
-    r.files = nodes[0].files;
-    r.dirs = nodes[0].dirs;
-    r.entries = entries;
-    r.scan_ms = (int)elapsedMs();
-    r.truncated = truncated;
-    r.truncated_reason = reason;
-    r.skipped = skipped;
-    r.nodes = buildNodes(opt, nodes, files);
-    opt.on_progress(r);
+    r.mount = c.opt.mount;
+    r.path = c.nodes.empty() ? std::string() : c.nodes[0].path;
+    r.bytes = c.own + c.kid_bytes;
+    r.files = c.files;
+    r.dirs = c.dirs;
+    r.entries = c.entries;
+    long long ms = c.elapsedMs();
+    r.scan_ms = (int)(ms > 0 ? ms : 0);
+    r.truncated = c.truncated;
+    r.truncated_reason = c.reason;
+    r.skipped = c.skipped;
+    r.done = done;
+    nlohmann::json arr = nlohmann::json::array();
+    for (const Node& n : c.nodes) {
+        nlohmann::json o = {{"p", n.path},        {"b", n.bytes}, {"n", n.count},
+                            {"d", 0},             {"m", n.mtime},
+                            {"t", std::string(1, n.kind)}};
+        if (n.has_kids) o["c"] = 1;
+        arr.push_back(std::move(o));
+    }
+    r.nodes = std::move(arr);
+}
+
+// 扫描心跳：取消/超时/节点超上限就中止，到点就把「截至目前」推给上层。
+bool tick(Ctx& c) {
+    if (c.cancel.load(std::memory_order_relaxed)) {
+        c.cancelled = true;
+        return true;
+    }
+    if (c.cap > 0 && c.nodes.size() > c.cap) {
+        c.truncated = true;
+        if (c.reason.empty()) c.reason = "nodes";
+        return true;
+    }
+    long long ms = c.elapsedMs();
+    if (c.opt.on_progress && ms - c.last_emit >= c.opt.progress_ms) {
+        c.last_emit = ms;
+        Result r;
+        fillResult(c, r, false);
+        c.opt.on_progress(r);
+    }
+    if (ms > (long long)c.opt.max_seconds * 1000) {
+        c.truncated = true;
+        if (c.reason.empty()) c.reason = "time";
+        return true;
+    }
+    return false;
+}
+
+void addChild(Ctx& c, const Child& k) {
+    if (k.dir) {
+        Node n;
+        n.path = k.path;
+        n.bytes = k.bytes;
+        n.mtime = k.mtime;
+        n.kind = 'd';
+        n.has_kids = dirNonEmpty(k.path);
+        c.nodes.push_back(std::move(n));
+        ++c.dirs;
+        return;
+    }
+    if (!k.reg) return; // 符号链接/设备/fifo：du 记 0，不单独成行
+    ++c.files;
+    if (k.bytes >= c.opt.min_file_bytes && c.file_nodes < c.opt.max_file_nodes) {
+        Node n;
+        n.path = k.path;
+        n.bytes = k.bytes;
+        n.mtime = k.mtime;
+        n.kind = 'f';
+        c.nodes.push_back(std::move(n));
+        ++c.file_nodes;
+        return;
+    }
+    c.agg_bytes += k.bytes;
+    ++c.agg_count;
+    if (c.agg_idx == (size_t)-1) {
+        Node n;
+        n.path = joinPath(c.nodes[0].path, "\x01" "files");
+        n.mtime = c.nodes[0].mtime;
+        n.kind = 'o';
+        c.agg_idx = c.nodes.size();
+        c.nodes.push_back(std::move(n));
+    }
+    c.nodes[c.agg_idx].bytes = c.agg_bytes;
+    c.nodes[c.agg_idx].count = c.agg_count;
+}
+
+// 一层：把每个直接子项交给一次 du，和 `du -sh <path>/*` 完全同源。
+bool scanLevel(Ctx& c, const std::string& start, std::string& err) {
+    DIR* d = ::opendir(start.c_str());
+    if (d == nullptr) {
+        err = "open failed: " + std::string(strerror(errno));
+        return false;
+    }
+    std::vector<Child> kids;
+    struct dirent* de;
+    while ((de = ::readdir(d)) != nullptr) {
+        const char* name = de->d_name;
+        if (name[0] == '.' && (name[1] == 0 || (name[1] == '.' && name[2] == 0))) continue;
+        Child ch;
+        ch.path = joinPath(start, name);
+        struct stat cs;
+        if (::lstat(ch.path.c_str(), &cs) != 0) continue;
+        ch.dir = S_ISDIR(cs.st_mode);
+        ch.reg = S_ISREG(cs.st_mode);
+        ch.mtime = (long long)cs.st_mtime;
+        kids.push_back(std::move(ch));
+    }
+    ::closedir(d);
+    if (kids.empty()) return true;
+
+    // 名字清单走临时文件，交给 du --files0-from，避免 argv 过长
+    FILE* list = ::tmpfile();
+    if (list == nullptr) {
+        err = "tmpfile failed: " + std::string(strerror(errno));
+        return false;
+    }
+    for (const Child& k : kids) {
+        ::fwrite(k.path.data(), 1, k.path.size(), list);
+        ::fputc('\0', list);
+    }
+    ::fflush(list);
+    int lfd = ::fileno(list);
+    ::lseek(lfd, 0, SEEK_SET);
+
+    std::unordered_map<std::string, size_t> pos;
+    pos.reserve(kids.size() * 2);
+    for (size_t i = 0; i < kids.size(); ++i) pos.emplace(kids[i].path, i);
+
+    Proc p;
+    if (!spawnProc({"du", "-skx", "--files0-from=-"}, lfd, -1, p, err)) {
+        ::fclose(list);
+        return false;
+    }
+    int code = runProc(
+        p,
+        [&](const std::string& line) {
+            size_t tab = line.find('\t');
+            if (tab == std::string::npos) return;
+            auto it = pos.find(line.substr(tab + 1));
+            if (it == pos.end()) return;
+            Child& k = kids[it->second];
+            if (k.seen) return;
+            k.seen = true;
+            k.bytes = (uint64_t)::strtoull(line.c_str(), nullptr, 10) * 1024;
+            ++c.entries;
+            c.kid_bytes += k.bytes;
+            addChild(c, k);
+        },
+        [&]() { return tick(c); });
+    ::fclose(list);
+    addSkipped(c, p.errbuf);
+    if (code == 127) {
+        err = "du not found";
+        return false;
+    }
+    return true;
+}
+
+struct NodeDepthLess {
+    bool operator()(const Node& a, const Node& b) const { return a.depth < b.depth; }
+};
+
+// 整棵子树（depth>1）：目录用 du --max-depth 一次算完，大文件再单独取一次大小。
+//
+// du 是后序遍历（子项先出、父项最后出），直接按输出顺序截断会只剩一堆没有父节点的
+// 深层目录，前端一棵都挂不上。所以这里不按顺序截断，而是只保留最上面的几层：
+// 堆里按层级维持上限，后来的浅节点挤掉已有的深节点，最后一定是一棵从根连得起来的树。
+bool scanTree(Ctx& c, const std::string& start, std::string& err) {
+    int depth = c.opt.emit_depth;
+    if (depth > 64) depth = 64;
+    const size_t base_depth = (size_t)std::count(start.begin(), start.end(), '/');
+    // 大顶堆：堆顶是当前保留节点里最深的一个
+    std::priority_queue<Node, std::vector<Node>, NodeDepthLess> top;
+    bool evicted = false;
+
+    auto keep = [&](Node&& n) {
+        if (top.size() < c.opt.max_nodes) {
+            top.push(std::move(n));
+            return;
+        }
+        if (n.depth < top.top().depth) {
+            top.pop();
+            top.push(std::move(n));
+        }
+        evicted = true;
+    };
+
+    {
+        Proc p;
+        if (!spawnProc({"du", "-kx", "--max-depth=" + std::to_string(depth), "--", start}, -1,
+                       -1, p, err))
+            return false;
+        int code = runProc(
+            p,
+            [&](const std::string& line) {
+                size_t tab = line.find('\t');
+                if (tab == std::string::npos) return;
+                std::string path = line.substr(tab + 1);
+                if (path == start) return;
+                Node n;
+                n.path = path;
+                n.bytes = (uint64_t)::strtoull(line.c_str(), nullptr, 10) * 1024;
+                struct stat ns;
+                n.mtime = ::lstat(path.c_str(), &ns) == 0 ? (long long)ns.st_mtime : 0;
+                n.kind = 'd';
+                n.has_kids = true;
+                n.depth = (int)((size_t)std::count(path.begin(), path.end(), '/') - base_depth);
+                ++c.entries;
+                ++c.dirs;
+                if (n.depth == 1) c.kid_bytes += n.bytes;
+                keep(std::move(n));
+            },
+            [&]() { return tick(c); });
+        addSkipped(c, p.errbuf);
+        if (code == 127) {
+            err = "du not found";
+            return false;
+        }
+    }
+    while (!top.empty()) {
+        c.nodes.push_back(top.top());
+        top.pop();
+    }
+    if (evicted) {
+        c.truncated = true;
+        if (c.reason.empty()) c.reason = "nodes";
+    }
+    if (c.truncated) return true; // 节点已经到上限，文件不必再取
+
+    // 大文件清单：find 只挑 >= min_file_bytes 的，再让 du 逐个算（和目录分开跑，
+    // 免得 du 认为「已经在父目录里统计过」而直接跳过）。
+    FILE* list = ::tmpfile();
+    if (list == nullptr) return true;
+    uint64_t minb = c.opt.min_file_bytes > 0 ? c.opt.min_file_bytes - 1 : 0;
+    {
+        Proc p;
+        if (!spawnProc({"find", start, "-xdev", "-maxdepth", std::to_string(depth), "-type", "f",
+                        "-size", "+" + std::to_string(minb) + "c", "-print0"},
+                       -1, ::fileno(list), p, err)) {
+            ::fclose(list);
+            return true;
+        }
+        runProc(p, nullptr, [&]() { return tick(c); });
+    }
+    if (c.truncated) {
+        ::fclose(list);
+        return true;
+    }
+    int lfd = ::fileno(list);
+    ::lseek(lfd, 0, SEEK_SET);
+    Proc p;
+    if (!spawnProc({"du", "-skx", "--files0-from=-"}, lfd, -1, p, err)) {
+        ::fclose(list);
+        return true;
+    }
+    runProc(
+        p,
+        [&](const std::string& line) {
+            if (c.file_nodes >= c.opt.max_file_nodes) return;
+            size_t tab = line.find('\t');
+            if (tab == std::string::npos) return;
+            Node n;
+            n.path = line.substr(tab + 1);
+            n.bytes = (uint64_t)::strtoull(line.c_str(), nullptr, 10) * 1024;
+            struct stat ns;
+            n.mtime = ::lstat(n.path.c_str(), &ns) == 0 ? (long long)ns.st_mtime : 0;
+            n.kind = 'f';
+            n.depth = (int)((size_t)std::count(n.path.begin(), n.path.end(), '/') - base_depth);
+            ++c.entries;
+            ++c.files;
+            ++c.file_nodes;
+            if (n.depth == 1) c.kid_bytes += n.bytes;
+            c.nodes.push_back(std::move(n));
+        },
+        [&]() { return tick(c); });
+    ::fclose(list);
+    addSkipped(c, p.errbuf);
+    return true;
+}
+
+// 只要这个目录本身的合计（depth=0）
+bool scanOnly(Ctx& c, const std::string& start, std::string& err) {
+    Proc p;
+    if (!spawnProc({"du", "-skx", "--", start}, -1, -1, p, err)) return false;
+    int code = runProc(
+        p,
+        [&](const std::string& line) {
+            size_t tab = line.find('\t');
+            if (tab == std::string::npos) return;
+            if (line.substr(tab + 1) != start) return;
+            c.own = (uint64_t)::strtoull(line.c_str(), nullptr, 10) * 1024;
+            c.kid_bytes = 0;
+            c.entries = 1;
+        },
+        [&]() { return tick(c); });
+    addSkipped(c, p.errbuf);
+    if (code == 127) {
+        err = "du not found";
+        return false;
+    }
+    return true;
 }
 
 std::string normalizeMount(const std::string& in) {
@@ -265,13 +661,12 @@ bool scan(const Options& opt_in, const std::atomic<bool>& cancel, Result& out) {
         // 合并重复斜杠，保证节点路径与前端拼出来的一致
         std::string clean;
         clean.reserve(start.size());
-        for (char c : start) {
-            if (c == '/' && !clean.empty() && clean.back() == '/') continue;
-            clean += c;
+        for (char ch : start) {
+            if (ch == '/' && !clean.empty() && clean.back() == '/') continue;
+            clean += ch;
         }
         start.swap(clean);
-        if (opt.mount != "/" && start != opt.mount &&
-            start.rfind(opt.mount + "/", 0) != 0) {
+        if (opt.mount != "/" && start != opt.mount && start.rfind(opt.mount + "/", 0) != 0) {
             out.error = "path outside mount";
             return false;
         }
@@ -303,58 +698,47 @@ bool scan(const Options& opt_in, const std::atomic<bool>& cancel, Result& out) {
         return false;
     }
     ::close(mfd);
-    int fd = ::open(start.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (fd < 0) {
-        out.error = "open failed: " + std::string(strerror(errno));
-        return false;
-    }
     struct stat st;
-    if (::fstat(fd, &st) != 0) {
-        int e = errno;
-        ::close(fd);
-        out.error = "stat failed: " + std::string(strerror(e));
+    if (::lstat(start.c_str(), &st) != 0) {
+        out.error = "stat failed: " + std::string(strerror(errno));
         return false;
     }
     if (st.st_dev != mst.st_dev) {
-        ::close(fd);
         out.error = "path is on another filesystem";
         return false;
     }
-    Walker w(opt, cancel);
-    w.root_dev = st.st_dev;
-    w.t0 = std::chrono::steady_clock::now();
-    {
-        NodeAcc root;
-        root.path = start;
-        root.mtime = (long long)st.st_mtime;
-        root.depth = 0;
-        w.nodes.push_back(std::move(root));
-    }
-    w.walk(fd, 0, 0);
 
-    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                  std::chrono::steady_clock::now() - w.t0)
-                  .count();
-    out.scan_ms = (int)(ms > 0 ? ms : 0);
-    out.entries = w.entries;
-    out.truncated = w.truncated;
-    out.truncated_reason = w.reason;
-    out.skipped = w.skipped;
-    if (w.cancelled) {
+    Ctx c(opt, cancel);
+    c.cap = opt.max_nodes;
+    c.t0 = monoMs();
+    c.last_emit = c.t0;
+    Node root;
+    root.path = start;
+    root.mtime = (long long)st.st_mtime;
+    root.kind = 'd';
+    c.nodes.push_back(std::move(root));
+    c.own = (uint64_t)st.st_blocks * 512; // du 会把目录自身占的块也算进合计
+
+    std::string err;
+    bool ok = false;
+    if (opt.emit_depth <= 0)
+        ok = scanOnly(c, start, err);
+    else if (opt.emit_depth == 1)
+        ok = scanLevel(c, start, err);
+    else
+        ok = scanTree(c, start, err);
+
+    if (c.cancelled) {
         out.error = "cancelled";
         return false;
     }
-    if (w.nodes.empty()) {
-        out.error = "empty";
+    if (!ok) {
+        out.error = err.empty() ? std::string("scan failed") : err;
+        out.nodes = nlohmann::json::array();
+        out.scan_ms = (int)c.elapsedMs();
         return false;
     }
-    out.bytes = w.nodes[0].bytes;
-    out.files = w.nodes[0].files;
-    out.dirs = w.nodes[0].dirs;
-
-    out.nodes = buildNodes(opt, w.nodes, w.files);
-    out.ok = true;
-    out.done = true;
+    fillResult(c, out, true);
     return true;
 }
 

@@ -157,7 +157,6 @@
 
     function truncText(reason) {
         return {
-            entries: '达到目录项上限',
             time: '达到时间上限',
             depth: '超过统计深度',
             nodes: '目录节点过多，只保留前 5000 个',
@@ -307,7 +306,7 @@
         var total = Math.max(1, num(info.total_kb) * 1024);
         var html = '<div class="store-tools"><span>条长 = 占分区容量 · 缩进 = 层级</span>'
             + '<div class="store-actions">'
-            + '<span>' + num(info.files) + ' 个文件 · 扫描 ' + (num(info.scan_ms) / 1000).toFixed(1) + 's</span>'
+            + '<span>' + num(info.entries) + ' 项 · 扫描 ' + (num(info.scan_ms) / 1000).toFixed(1) + 's</span>'
             + '<button class="store-eye" type="button" data-toggle-hidden="1" title="'
             + (this.showHidden ? '隐藏隐藏项' : '显示隐藏项') + '" aria-label="'
             + (this.showHidden ? '隐藏隐藏项' : '显示隐藏项') + '">'

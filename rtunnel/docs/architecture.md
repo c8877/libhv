@@ -151,7 +151,7 @@ rtunnel/
 | 空闲 | relay 每 5s 扫描，`--stream-idle` 秒内无帧则 `RESET(stream idle timeout)` |
 | 局域网扫描 | `SCAN_REQ(0x47)` / `SCAN_INFO(0x48)`；`cidr` 空时设备取自己第一个私有 /24，单次≤1024 地址 |
 | nmap | `NMAP_REQ(0x49)` / `NMAP_INFO(0x4A)`，结果按 24KB 分块；单次结果≤2MB |
-| 目录统计 | `STORAGE_REQ(0x3E)`：`ensure=1` 只让后台任务跑起来；`STORAGE_SNAP(0x42)`：agent 每 3s 推一份进度（`gen + part/total + key`，24KB 分块，≤4MB），relay 按 `(devid,key)` 拼好给管理面缓存 |
+| 目录统计 | `STORAGE_REQ(0x3E)`：`ensure=1` 只让后台任务跑起来；`STORAGE_SNAP(0x42)`：agent 每 1.2s 推一份进度（`gen + part/total + key`，24KB 分块，≤4MB），relay 按 `(devid,key)` 拼好给管理面缓存 |
 | 子网跳板 | `OPEN_LAN(0x0080)`：B→C payload 为 `str host + u16 port`，只连私有 IPv4、端口限 22 或 `--allow` |
 | 版本 | `HELLO` 带版本区间；低版本拒绝，高版本向前兼容（`compat_e2e.py`） |
 

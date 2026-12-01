@@ -104,10 +104,9 @@ void Jobs::configure(const std::string& state_dir) {
     // 线程按需启动：没人看存储页的 agent 不该多一条常驻线程
 }
 
-void Jobs::setLimits(int max_seconds, uint64_t max_entries) {
+void Jobs::setLimits(int max_seconds) {
     std::lock_guard<std::mutex> lk(mu_);
     max_seconds_ = max_seconds > 0 ? max_seconds : 600;
-    max_entries_ = max_entries > 0 ? max_entries : 1;
 }
 
 void Jobs::ensureThread() {
@@ -363,7 +362,6 @@ void Jobs::runJob(const std::shared_ptr<Entry>& e) {
     {
         std::lock_guard<std::mutex> lk(mu_);
         opt.max_seconds = max_seconds_;
-        opt.max_entries = max_entries_;
         e->state = "running";
     }
     // 扫描中每秒刷新一次快照：请求和 relay 推送都读它，不用等整盘遍历结束。

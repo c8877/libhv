@@ -40,8 +40,8 @@ public:
 
     // state_dir 为空时只用内存缓存（单元测试/无前缀场景）。
     void configure(const std::string& state_dir);
-    // 运维/测试用：单次扫描的时间与目录项上限
-    void setLimits(int max_seconds, uint64_t max_entries);
+    // 运维/测试用：单次扫描的时间上限
+    void setLimits(int max_seconds);
 
     // 取当前快照；没有就发起或续跑后台扫描。force=true 丢掉已有结果重扫。
     // push_now=true（relay 的 ensure 请求）时，把已有结果立刻再推一次：
@@ -78,8 +78,7 @@ private:
     // relay 用 ensure 请求过才开推送（老 relay 不认识 STORAGE_SNAP）
     std::atomic<bool> push_on_{false};
     std::string state_dir_;
-    int max_seconds_ = 600;                 // 10 分钟：133 上 1.2M 项约 21s
-    uint64_t max_entries_ = 20 * 1000 * 1000;
+    int max_seconds_ = 600;                 // 10 分钟：整盘 du 也够用
     static const size_t kMaxEntries = 8;    // 同时保留的快照数（含落盘）
 };
 

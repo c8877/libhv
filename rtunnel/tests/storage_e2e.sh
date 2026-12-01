@@ -29,6 +29,7 @@ AP=$(free_port)
 mkdir -p "$T/files"
 
 # 已知大小的目录树：3M + 2M 大文件、512K 中文件、20 个 1K 小文件、隐藏目录
+# 必须写真实数据：稀疏文件的块数是 0，而统计口径就是 du（按块计）。
 python3 - "$T/tree" <<'PY'
 import os, sys
 root = sys.argv[1]
@@ -36,7 +37,7 @@ for d in ("a/sub", "b/sub", ".hidden"):
     os.makedirs(os.path.join(root, d), exist_ok=True)
 def make(rel, n):
     with open(os.path.join(root, rel), "wb") as f:
-        f.truncate(n)
+        f.write(os.urandom(n))
 make("a/big1.bin", 3 * 1024 * 1024)
 make("a/big2.bin", 2 * 1024 * 1024)
 make("a/sub/mid.bin", 512 * 1024)
@@ -64,16 +65,30 @@ curl -fsS -c "$T/c" -X POST -H 'Content-Type: application/json' \
     -d '{"username":"admin","password":"pass12345"}' "$A/api/v1/login" >/dev/null
 
 M="$T/tree"
+# 独立的 du 口径参考实现：目录自身占的块 + 递归子项，和 du -sk 等价
+cat > "$T/duchk.py" <<'PY'
+import os, stat
+def du_bytes(p):
+    st = os.lstat(p)
+    total = st.st_blocks * 512
+    if stat.S_ISDIR(st.st_mode):
+        with os.scandir(p) as it:
+            for e in it:
+                total += du_bytes(e.path)
+    return total
+PY
 enc() { python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$1"; }
 
 api() { # api <query>
     curl -fsS -b "$T/c" "$A/api/v1/agents/tstore/storage?$1"
 }
 
-# 1) 分区根：只回一级子项
+# 1) 分区根：只回一级子项，数字与 du 一致
 api "mount=$(enc "$M")&depth=1" >"$T/root.json"
-python3 - "$T/root.json" "$M" <<'PY'
-import json, sys
+python3 - "$T/root.json" "$M" "$T" <<'PY'
+import json, os, sys
+sys.path.insert(0, sys.argv[3])
+from duchk import du_bytes
 d = json.load(open(sys.argv[1]))
 root = sys.argv[2]
 assert d["ok"] is True, d
@@ -83,49 +98,73 @@ assert sorted(paths) == sorted([root, root + "/a", root + "/b", root + "/.hidden
 assert all(n.get("t") == "d" for n in d["nodes"]), d["nodes"]
 # 隐藏目录也统计在内，只是前端默认可以隐藏
 assert all(n.get("c") == 1 for n in d["nodes"]), d["nodes"]
+# 每个子项的大小就是 du 的口径
+for n in d["nodes"]:
+    if n["p"] == root:
+        continue
+    want = du_bytes(n["p"])
+    assert n["b"] == want, (n["p"], n["b"], want)
+# 合计 = 子项之和 + 根目录自身占的块
+assert d["bytes"] == sum(n["b"] for n in d["nodes"] if n["p"] != root) + os.lstat(root).st_blocks * 512, d["bytes"]
 print("PASS 分区根只回一级子项")
 PY
 
 # 2) 展开 a：直接子项之和等于 a 本身，大文件单列、小文件聚合
 api "mount=$(enc "$M")&path=$(enc "$M/a")&depth=1" >"$T/a.json"
-python3 - "$T/a.json" "$M" <<'PY'
-import json, sys
+python3 - "$T/a.json" "$M" "$T" <<'PY'
+import json, os, sys
+sys.path.insert(0, sys.argv[3])
+from duchk import du_bytes
 d = json.load(open(sys.argv[1]))
 root = sys.argv[2]
 node = next(n for n in d["nodes"] if n["p"] == root + "/a")
 kids = [n for n in d["nodes"] if n["p"] != root + "/a"]
-assert sum(n["b"] for n in kids) == node["b"], (node["b"], sum(n["b"] for n in kids))
+# du 口径：父项 = 子项之和 + 目录自身占的块（通常 4K）
+gap = node["b"] - sum(n["b"] for n in kids)
+assert 0 <= gap <= 8192, (node["b"], sum(n["b"] for n in kids))
 files = sorted(n["p"] for n in kids if n.get("t") == "f")
 assert files == [root + "/a/big1.bin", root + "/a/big2.bin"], files
+for n in kids:
+    assert n["b"] == du_bytes(n["p"]), (n["p"], n["b"], du_bytes(n["p"]))
 sub = next(n for n in kids if n["p"] == root + "/a/sub")
-assert sub["b"] == 512 * 1024, sub
+assert sub["b"] == du_bytes(sub["p"]), sub
 print("PASS 目录求和与文件节点")
 PY
 
 # 3) b 下的小文件聚合成一条
 api "mount=$(enc "$M")&path=$(enc "$M/b")&depth=1" >"$T/b.json"
-python3 - "$T/b.json" "$M" <<'PY'
-import json, sys
+python3 - "$T/b.json" "$M" "$T" <<'PY'
+import json, os, sys
+sys.path.insert(0, sys.argv[3])
+from duchk import du_bytes
 d = json.load(open(sys.argv[1]))
 root = sys.argv[2]
 agg = [n for n in d["nodes"] if n.get("t") == "o"]
 assert len(agg) == 1, d["nodes"]
 # 聚合行的 p 是「所属目录 + 不可见后缀」，前端按父目录挂载
 assert agg[0]["p"].startswith(root + "/b/"), agg[0]
-assert agg[0]["n"] == 20 and agg[0]["b"] == 20 * 1000, agg[0]
+assert agg[0]["n"] == 20, agg[0]
+# 1000 字节的小文件各占一个块（du 口径），不是 1000 字节
+assert agg[0]["b"] == sum(du_bytes(root + "/b/small%02d.dat" % i)
+                          for i in range(20)), agg[0]
 print("PASS 小文件按目录聚合")
 PY
 
 # 4) 整棵子树：depth=32 取回所有层级
 api "mount=$(enc "$M")&path=$(enc "$M/a")&depth=32" >"$T/tree.json"
-python3 - "$T/tree.json" "$M" <<'PY'
-import json, sys
+python3 - "$T/tree.json" "$M" "$T" <<'PY'
+import json, os, sys
+sys.path.insert(0, sys.argv[3])
+from duchk import du_bytes
 d = json.load(open(sys.argv[1]))
 root = sys.argv[2]
 paths = {n["p"] for n in d["nodes"]}
 assert root + "/a/sub/mid.bin" in paths, paths
 assert root + "/a/sub" in paths and root + "/a" in paths
 assert d["truncated"] is False
+sizes = {n["p"]: n["b"] for n in d["nodes"]}
+assert sizes[root + "/a/sub"] == du_bytes(root + "/a/sub"), sizes
+assert sizes[root + "/a/sub/mid.bin"] == du_bytes(root + "/a/sub/mid.bin"), sizes
 print("PASS 整棵子树按 depth 回传")
 PY
 

@@ -89,12 +89,15 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报�
   信号要 `device.proc.signal`。
 - `GET /api/v1/agents/{devid}/storage?mount=/&path=&depth=`：只回 `path` 下 `depth` 层内节点，
   展开再按路径请求。node = `{p,b,n,d,m,t,c}`（路径/字节/文件数/子目录数/修改时间/类型/还有子项）；
-  `t` 为 `d`/`f`/`o`（小文件聚合）。文件只回 ≥64KB 的，其余按目录聚合，保证子项之和等于父项。
-  跳过无权限目录与其它分区，只读元数据，权限复用 `device.view`。
+  `t` 为 `d`/`f`/`o`（小文件聚合）。文件只回 ≥64KB 的，其余按目录聚合。
+  **数字直接取自 `du`**（`du -skx`，`depth=1` 时等价于 `du -sh <path>/*`）：按块计、
+  不跨分区、硬链接只算一次，和设备上跑 du 的结果一致；`depth>1` 用
+  `du --max-depth` 取目录、`find -size +64k` 取大文件，所以父项会比子项之和多出
+  各级目录自身占的块。跳过无权限目录并回报给页面，权限复用 `device.view`。
   大分区不再「限时 20s 扫一小段」：请求只触发/读取后台任务并立即返回当前快照
-  （`state=starting|queued|running|done`），整盘遍历在 `rtagent-scan` 线程里继续，
-  agent 通过 `STORAGE_SNAP` 每 3s 把进度推给 relay，页面轮询拿进度。上限放宽到
-  600s / 2000 万目录项；扫完的结果写 `<prefix>/state/storage/*.json`，重启后直接复用。
+  （`state=starting|queued|running|done`），du 在 `rtagent-scan` 线程里继续，
+  agent 通过 `STORAGE_SNAP` 每 1.2s 把进度推给 relay，页面轮询拿进度。单次上限
+  600s；扫完的结果写 `<prefix>/state/storage/*.json`，重启后直接复用。
   同一 `mount/path/depth` 只跑一个任务，结果超过 5 分钟自动重扫（`force=1` 立即重扫）；
   超过 2 分钟没人再请求则取消，避免关掉页面后空转。
 - `GET /api/v1/agents/{devid}/diag`：返回 `application/gzip` 诊断包（sysinfo、dmesg、
@@ -165,7 +168,7 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报�
 | 主事件循环 | 启动 | 隧道帧、定时器、所有 agent 状态 |
 | 查询 worker（`rtagent-query`） | 首次进程/网络/诊断请求；web 版本地页预热 | 进程双采样、网络/IPC 快照、诊断包 |
 | 阻塞 worker（`rtagent-work`） | 首次服务列表 | systemctl/journalctl 与文件仓库收尾共用一个线程，服务优先 |
-| 扫描 worker（`rtagent-scan`） | 首次请求分区目录统计 | 整盘遍历，单独一条线程；同一时间只跑一个任务，其余排队，进度每 3s 推 relay |
+| 扫描 worker（`rtagent-scan`） | 首次请求分区目录统计 | 跑 `du` 统计整盘，单独一条线程；同一时间只跑一个任务，其余排队，进度每 1.2s 推 relay |
 | nmap worker（`rtagent-nmap`） | 首次 nmap 场景扫描 | 一次扫描可能几分钟，单独一条线程、队列深度 2，不与进程/网络/存储/exec 排队 |
 | HTTP IO | 启用 `--local-web` | 本地页与 WebSocket |
 | `hv::async` | 首个异步接口请求 | 进程/网络/存储接口，上限 4、空闲 15s 退出 |
