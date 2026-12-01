@@ -72,16 +72,19 @@ rtunnel/
 ### 管理面 ↔ 数据面的边界
 
 - 管理台的 HTTP worker 不直接读数据面的连接表。设备状态统一走
-  `RelayServer::deviceStates()` / `deviceState()`：在 relay 线程内取纯数据快照，
+  `deviceBriefs()` / `deviceStatesFor(devids)` / `deviceState()`：在 relay 线程内取纯数据快照，
   由 `device/agents.cpp` 的一处 `deviceStateJson()` 序列化，列表 / 详情 / AI 总览共用。
+  全量遍历只取简报（`DeviceBrief`：devid/版本/地址/计数），要完整状态时按 devid 批量取——
+  10 万在线时构造 10 万份 `DeviceState` 要几十毫秒，而这段时间 relay 线程不转发任何帧。
   新增设备字段只改 `DeviceState` 和这个序列化函数（`admin/devices` 有快照一致性断言）。
 - 建设备流（终端、文件、服务、部署跳板）只传 `ProxyDeps{proxy_secret, shell_relay_port}`，
   `proxy_util` 因此不依赖 `AdminConfig`，也不 include 管理面头文件。
 - 所有 `relay_` 状态访问必须在 `callRelay()` 的 lambda 内执行；不要在新 handler 里
   自己遍历 `relay_->conns`/`relay_->agents`（不在 relay 线程会读到正在被改的链表）。
 - 数据面只暴露 4 类只读快照与一组控制方法（`kickStream`/`kickAgent`/`pushTtyCfg`/`sendSysinfoReq`…），
-  管理面不再直读连接表、caps 缓存或 `hloop_t`：设备 `deviceStates()`、客户端 `clientStates()`、
-  流 `streamStates(devid)`、汇总 `totals()`/`counters()`，跨线程统一 `postToLoop()`。
+  管理面不再直读连接表、caps 缓存或 `hloop_t`：设备 `deviceBriefs()`/`deviceStatesFor()`、
+  客户端 `clientStates()`、流 `streamStates(devid)`、汇总 `totals()`/`counters()`，
+  跨线程统一 `postToLoop()`。
   这四个快照是唯一出口，新增字段只改 `relay_server.hpp` 的结构体与对应的 `snapshotX()`。
 - 端点分两层：`admin_route` 是「哪个路径 + 需要什么资源」的登记，`handle*` 是「怎么处理」。
   handler 一律写成**自由函数** `void handleX(const AdminDeps& d, const HttpContextPtr&)`
