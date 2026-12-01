@@ -203,6 +203,42 @@ void AgentApp::loadConfig() {
     logf_("[agent] config loaded from %s (allow=%d shell=%d)", config_file.c_str(), allow_ports[0], allow_shell);
 }
 
+// 把配置写回文件。
+//
+// 两种写法，取决于权限模型：
+//  1) 文件本身可写（降权后 /opt/data/etc 归 root:rtunnel 0750，配置文件归运行用户）：
+//     原地写。目录不可写时无法创建 .tmp 也做不了 rename，只能这样。
+//  2) 文件不可写但目录可写（root 部署的老设备）：写 .tmp 再 rename，避免半截文件。
+//
+// 之前只有第 2 种，agent 降到普通用户后 config 目录是 root 只读的，
+// saveConfig 永远失败 —— 表现为 ack 里 persisted=false，设备重启后
+// 能力配置与 relay 地址列表全部回退。
+static bool writeConfigFile(const std::string& path, const std::string& body) {
+    FILE* fp = fopen(path.c_str(), "w");
+    if (fp != nullptr) {
+        bool ok = fwrite(body.data(), 1, body.size(), fp) == body.size();
+        if (ok) ok = fflush(fp) == 0;
+        if (ok) ok = fsync(fileno(fp)) == 0;
+        if (fclose(fp) != 0) ok = false;
+        if (ok) return true;
+        // 原地写失败就把文件留成半截？再尝试临时文件路径（目录可写时可用）
+    }
+    std::string tmp = path + ".tmp";
+    fp = fopen(tmp.c_str(), "w");
+    if (fp == nullptr) return false;
+    bool ok = fwrite(body.data(), 1, body.size(), fp) == body.size();
+    fclose(fp);
+    if (!ok) {
+        unlink(tmp.c_str());
+        return false;
+    }
+    if (rename(tmp.c_str(), path.c_str()) != 0) {
+        unlink(tmp.c_str());
+        return false;
+    }
+    return true;
+}
+
 bool AgentApp::saveConfig() {
     if (config_file.empty()) return false;
     std::string dir = config_file.substr(0, config_file.find_last_of('/'));
@@ -281,17 +317,7 @@ bool AgentApp::saveConfig() {
     j["exec_max_bytes"] = exec_max_bytes;
     // relay 下发的地址列表：saveRelayList 单独维护，这里只保证不被能力配置覆盖。
     // 以现有文件为底稿读写，本函数不认识该键时也会原样保留。
-    std::string tmp = config_file + ".tmp";
-    FILE* fp = fopen(tmp.c_str(), "w");
-    if (!fp) return false;
-    std::string body = j.dump(2);
-    bool ok = fwrite(body.data(), 1, body.size(), fp) == body.size();
-    fclose(fp);
-    if (!ok) {
-        unlink(tmp.c_str());
-        return false;
-    }
-    if (rename(tmp.c_str(), config_file.c_str()) != 0) return false;
+    if (!writeConfigFile(config_file, j.dump(2))) return false;
     config_loaded = true;
     return true;
 }
@@ -321,17 +347,7 @@ bool AgentApp::saveRelayList() {
     }
     j["relay_servers"] = relay_servers_spec;
     j["relay_servers_rev"] = relay_servers_rev;
-    std::string tmp = config_file + ".tmp";
-    FILE* fp = fopen(tmp.c_str(), "w");
-    if (!fp) return false;
-    std::string body = j.dump(2);
-    bool ok = fwrite(body.data(), 1, body.size(), fp) == body.size();
-    fclose(fp);
-    if (!ok) {
-        unlink(tmp.c_str());
-        return false;
-    }
-    return rename(tmp.c_str(), config_file.c_str()) == 0;
+    return writeConfigFile(config_file, j.dump(2));
 }
 
 int AgentApp::applyFileConfig(const std::string& root, int rw, int max_mb, int enabled, std::string& err) {

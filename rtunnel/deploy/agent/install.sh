@@ -232,6 +232,13 @@ if [ "$(id -u)" = 0 ]; then
             chown root:"$RUN_USER" "$f" 2>/dev/null || true
             chmod 0640 "$f" 2>/dev/null || true
         done
+        # 唯一的例外：能力配置要能被运行中的 agent 写回去。
+        # 否则 relay 下发的 caps / relay 地址列表只在内存里生效，重启即回退
+        # （ack 里会带 persisted=false）。目录本身仍不可写：改不了 args/指纹/令牌。
+        if [ -f "$CONF_DIR/$CONF" ]; then
+            chown "$RUN_USER:$RUN_USER" "$CONF_DIR/$CONF" 2>/dev/null || true
+            chmod 0640 "$CONF_DIR/$CONF" 2>/dev/null || true
+        fi
         echo "运行用户: $RUN_USER"
 
         SYSCTL=$(command -v systemctl || true)

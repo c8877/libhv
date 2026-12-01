@@ -153,7 +153,8 @@ unit 里是 `User=rtunnel`，远程命令和终端就是这个用户的权限。
 |---|---|
 | 建系统用户 `rtunnel` | 无登录 shell 的专用账号 |
 | `/opt/rtunnel/agent` 归 rtunnel | OTA 要切软链、写 `state/` |
-| `/opt/data` 0750 root:rtunnel，`etc/` 归 root 只读 | 运行用户能进、能读配置，但**不能改配置**（改配置等于给自己加能力） |
+| `/opt/data` 0750 root:rtunnel，`etc/` 归 root 只读 | 运行用户能进、能读 `args`/指纹/令牌，但**不能改这些** |
+| `etc/rtunnel-agent.json` 归运行用户 0640 | 唯一可写的一份：relay 下发的能力与 relay 地址要能落盘，否则重启即回退（ack 里 `persisted=false`） |
 | `/etc/sudoers.d/rtunnel-agent` | 只放三条：重启自己（免密，OTA 用）、重启/关机（**要密码**） |
 
 设备指纹在**安装期**由 root 采集一次写到 `/opt/data/etc/rtunnel-agent.fp`
