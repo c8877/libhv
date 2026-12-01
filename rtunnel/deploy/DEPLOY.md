@@ -339,6 +339,30 @@ RT=https://192.168.1.133:9443 ATK_FILE=/etc/rtunnel/atk \
 
 上传单文件受 `file.max_upload_mb`（默认 32 MiB）限制；包更大时先在「系统设置」调大。
 
+## 部署成功了但设备一直离线
+
+管理台的「一键安装」在作业日志里已经确认过设备上线（`[验证] 设备已上线`），所以出现
+「作业 success、设备列表离线」基本只有两种情况：设备之后自己掉了，或者用了旧版本 relay
+（旧版只检查 `systemctl is-active`，AUTH 被拒也算成功）。
+
+设备侧 AUTH 被拒时，relay 日志里是：
+
+```
+device auth rejected: <devid> (device fingerprint mismatch)
+```
+
+原因是**算指纹的权限和跑服务的权限不一致**：`/sys/class/dmi/id/{product_uuid,board_serial,product_serial}`
+是 `0400 root`，agent 服务以 root 运行；如果部署作业用普通登录用户（uid≠0）去跑
+`--print-fingerprint`，算出来的指纹少了 DMI 三项，安装一切正常、服务也 active，但每次 AUTH
+都被拒。现在的部署作业已经用 sudo 跑这条命令（`api_deploy_jobs.cpp` 里 `sudop + "sh -c"`）。
+
+排查顺序：
+
+1. `ssh <host> "systemctl status rtunnel-agent"` —— active 只说明进程在，不代表连上了；
+2. relay 日志搜 `device auth rejected`，看具体原因（fingerprint mismatch / device disabled / invalid token）；
+3. 指纹不一致就重跑一次一键安装（会用 root 重新登记）；
+4. 设备被停用（`device disabled`）去「权限 → 设备」把它启用。
+
 ## 部署后怎么报
 
 只报结论：版本、服务状态、隧道是否 ESTAB、线程/RSS。不要贴复述性的清单，
