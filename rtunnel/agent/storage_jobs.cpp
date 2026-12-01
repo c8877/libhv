@@ -104,11 +104,6 @@ void Jobs::configure(const std::string& state_dir) {
     // 线程按需启动：没人看存储页的 agent 不该多一条常驻线程
 }
 
-void Jobs::setLimits(int max_seconds) {
-    std::lock_guard<std::mutex> lk(mu_);
-    max_seconds_ = max_seconds > 0 ? max_seconds : 600;
-}
-
 void Jobs::ensureThread() {
     std::lock_guard<std::mutex> lk(start_mu_);
     if (th_.joinable()) return;
@@ -289,20 +284,6 @@ bool Jobs::acquire(const std::string& mount, const std::string& path, int depth,
         }
         cv_.notify_one();
     }
-    return true;
-}
-
-bool Jobs::peek(const std::string& mount, const std::string& path, int depth, Snapshot& out) {
-    const std::string key = makeKey(mount, path, depth);
-    std::lock_guard<std::mutex> lk(mu_);
-    auto it = entries_.find(key);
-    if (it == entries_.end()) return false;
-    auto& e = *it->second;
-    e.last_req_ms = monoNow();
-    out.body = e.body;
-    out.state = e.state;
-    out.ts_ms = e.ts_ms;
-    out.has = !e.body.empty();
     return true;
 }
 

@@ -40,8 +40,6 @@ public:
 
     // state_dir 为空时只用内存缓存（单元测试/无前缀场景）。
     void configure(const std::string& state_dir);
-    // 运维/测试用：单次扫描的时间上限
-    void setLimits(int max_seconds);
 
     // 取当前快照；没有就发起或续跑后台扫描。force=true 丢掉已有结果重扫。
     // push_now=true（relay 的 ensure 请求）时，把已有结果立刻再推一次：
@@ -50,7 +48,6 @@ public:
     // 返回 false 表示参数不合法或队列已满，err 带原因。
     bool acquire(const std::string& mount, const std::string& path, int depth, bool force,
                  bool push_now, Snapshot& out, std::string& err);
-    bool peek(const std::string& mount, const std::string& path, int depth, Snapshot& out);
 
     // 取一份待推送的快照（只在 loop 线程调用）。key 是 mount\npath\ndepth，
     // gen 每次重扫递增（relay 据此丢弃上一轮的半截分片），done 表示这是完整结果。

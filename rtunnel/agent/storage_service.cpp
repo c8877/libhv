@@ -328,11 +328,17 @@ void addSkipped(Ctx& c, const std::string& text) {
         std::string line =
             text.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
         pos = (nl == std::string::npos) ? text.size() : nl + 1;
+        // 只收集「无权限」：du 也会抱怨文件刚好被删掉（No such file or directory），
+        // 那不是权限问题，页面提示会误导。
+        if (line.find("Permission denied") == std::string::npos) continue;
         size_t q1 = line.find('\'');
         if (q1 == std::string::npos) continue;
         size_t q2 = line.find('\'', q1 + 1);
         if (q2 == std::string::npos) continue;
-        if (c.skipped.size() < 8) c.skipped.push_back(line.substr(q1 + 1, q2 - q1 - 1));
+        std::string path = line.substr(q1 + 1, q2 - q1 - 1);
+        if (c.skipped.size() < 8 &&
+            std::find(c.skipped.begin(), c.skipped.end(), path) == c.skipped.end())
+            c.skipped.push_back(std::move(path));
     }
 }
 

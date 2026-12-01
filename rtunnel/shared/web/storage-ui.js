@@ -343,9 +343,10 @@
             html += '<div class="st-warn warn">结果可能偏低：' + esc(truncText(info.truncated_reason)) + '</div>';
         }
         if (info.skipped && info.skipped.length) {
-            html += '<div class="st-warn info">已跳过 ' + info.skipped.length + ' 个无权限目录：'
+            // 上报的清单最多 8 条，不能当成总数说「已跳过 N 个」
+            html += '<div class="st-warn info">这些目录没有读取权限，未计入：'
                 + esc(info.skipped.slice(0, 3).join('  '))
-                + (info.skipped.length > 3 ? '  等 ' + info.skipped.length + ' 个' : '') + '</div>';
+                + (info.skipped.length > 3 ? '  等' : '') + '</div>';
         }
         return html;
     };
