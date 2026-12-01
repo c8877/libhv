@@ -28,6 +28,10 @@ inline int& auditSeqTls() {
     return n;
 }
 
+// handler 把响应与审计都交给别的线程时先调一次：路由层的「写接口有没有写审计」
+// 检查看的是本线程的计数，异步写不会让它变化，不声明就会误报。
+inline void auditDeclareAsync() { ++auditSeqTls(); }
+
 class AuditLog {
 public:
     void init(const std::string& path);   // 空 path = 仅内存，不落盘

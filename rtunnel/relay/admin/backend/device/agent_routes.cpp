@@ -42,6 +42,7 @@ void AdminServer::registerDeviceRoutes() {
     onRouteAsync(d, "device.power", "POST", "/api/v1/agents/:devid/power", ::handleAgentPower);
     onRouteAsync(d, "device.diag", "GET", "/api/v1/agents/:devid/diag", ::handleAgentDiag);
     // 逐字段鉴权在 handler 内完成：能力/OTA/串口分别对应不同资源
-    onActorRoute(d, "auth", "PUT", "/api/v1/agents/:devid/caps", ::handleAgentCaps);
+    // 能力下发要等设备回包（最多 config_wait_ms），不能占着 HTTP worker
+    onActorRouteAsync(d, "auth", "PUT", "/api/v1/agents/:devid/caps", ::handleAgentCaps);
     onRoleRoute(d, "device.kick", "POST", "/api/v1/agents/:devid/kick", ::handleKickAgent);
 }

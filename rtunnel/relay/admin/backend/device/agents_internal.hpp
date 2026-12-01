@@ -14,7 +14,7 @@ int proxyAgentProc(const AdminDeps& d, const HttpContextPtr& ctx, const std::str
 void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx);
 void handleAgentRename(const AdminDeps& d, const HttpContextPtr& ctx);
 void handleAgentDetail(const AdminDeps& d, const HttpContextPtr& ctx);
-void handleAgentCaps(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor);
+int handleAgentCaps(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor);
 int handleAgentSysinfo(const AdminDeps& d, const HttpContextPtr& ctx);
 int handleAgentNet(const AdminDeps& d, const HttpContextPtr& ctx);
 int handleAgentScan(const AdminDeps& d, const HttpContextPtr& ctx);

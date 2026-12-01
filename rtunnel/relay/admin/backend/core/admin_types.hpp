@@ -477,5 +477,9 @@ void onActionRoute(const AdminDeps& d, const char* need, const char* method, con
                    const char* action, AdminActionHandler h);
 void onRouteAsync(const AdminDeps& d, const char* need, const char* method, const char* path,
                   AdminHandlerR h);
+// 要 actor、并且自己写响应的写接口（如能力下发：等设备回包后才知道结果）
+using AdminActorHandlerR = int (*)(const AdminDeps&, const HttpContextPtr&, const AdminActor&);
+void onActorRouteAsync(const AdminDeps& d, const char* need, const char* method, const char* path,
+                       AdminActorHandlerR h);
 void onRoleRouteAsync(const AdminDeps& d, const char* need, const char* method, const char* path,
                       AdminRoleHandlerR h);

@@ -559,6 +559,23 @@ void onRouteAsync(const AdminDeps& d, const char* need, const char* method, cons
     });
 }
 
+void onActorRouteAsync(const AdminDeps& d, const char* need, const char* method, const char* path,
+                       AdminActorHandlerR h) {
+    if (d.service == nullptr) return;
+    AdminDeps deps = d;
+    d.service->Handle(method, path, [deps, need, h, method, path](const HttpContextPtr& ctx) {
+        std::string role;
+        int rc = checkPerm(deps, ctx, need, role);
+        if (rc) return rc;
+        const int audit_before = auditSeqTls();
+        const int code = guardHandler(path, ctx, [&]() { return h(deps, ctx, currentActorSnapshot()); });
+        // code == HTTP_STATUS_NEXT(0)：handler 已把响应交给别的线程，此刻状态码还没意义
+        if (code != HTTP_STATUS_NEXT && (int)ctx->response->status_code < 400 && code < 400)
+            auditRequire(method, path, audit_before);
+        return code;
+    });
+}
+
 void onRoleRouteAsync(const AdminDeps& d, const char* need, const char* method, const char* path,
                       AdminRoleHandlerR h) {
     if (d.service == nullptr) return;
