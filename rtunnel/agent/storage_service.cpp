@@ -711,7 +711,7 @@ bool scan(const Options& opt_in, const std::atomic<bool>& cancel, Result& out) {
     Ctx c(opt, cancel);
     c.cap = opt.max_nodes;
     c.t0 = monoMs();
-    c.last_emit = c.t0;
+    c.last_emit = 0; // elapsed 口径，从 0 开始
     Node root;
     root.path = start;
     root.mtime = (long long)st.st_mtime;
