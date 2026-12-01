@@ -601,6 +601,7 @@
                 if (old && isScanning(r) && (!r.nodes || !r.nodes.length)) {
                     // 刚起扫还没有新数据：保留旧树，只把状态标成扫描中，
                     // 等第一份真实快照回来再逐级更新，避免整棵树先闪成空。
+                    old.error = '';
                     old.info.state = 'starting';
                     old.info.entries = num(r.entries);
                     old.info.scan_ms = 0;
@@ -614,7 +615,12 @@
                 if (isScanning(r)) self.pollScan(mount, '', 1, true);
             })
             .catch(function (e) {
-                if (seq === self.seq) self.error = '扫描失败：' + (e && e.message ? e.message : e);
+                if (seq !== self.seq) return;
+                var msg = '扫描失败：' + (e && e.message ? e.message : e);
+                self.error = msg;
+                // 重扫失败时旧树还在，bodyHtml 只看 c.error；只写 self.error 会被藏起来
+                var cur = self.cache[mount];
+                if (cur) cur.error = msg;
             })
             .then(function () {
                 if (seq !== self.seq) return;
