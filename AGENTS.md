@@ -126,6 +126,7 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   组件细节看 `relay/`、`client/`、`agent/`。`rtunnel/README.md` 只是入口页，不要再往里堆细节。
 
 - 测试环境用直推：板子跑 `install.sh`，relay 换静态二进制 + `admin/web` 目录。**直推不需要 `RT` / `ATK`**；只有「上传文件仓库 → OTA 分发」才需要令牌，别把直推当成缺凭据。
+- **部署包只发静态单文件**（`BUILD_SHARED=OFF`）：relay 用 `rtunnel-relay-embedded`（前端内嵌），agent 用 `build_static/bin/rtunnel-agent{,-noweb}`，client 用 `build_static/bin/rtunnel-client`。共享构建的产物 `NEEDED libhv.so`，装到目标机上起不来；`rtunnel-deploy` 在共享构建里会失败，两个打包脚本会拦 `libhv.so` 依赖。
 - 部署前先找本机已有的脚本和通道（`/tmp/*.py`、免密 SSH、`relay.opts`），找不到再问；不要用"需要你提供……"收尾。
 - 上传文件仓库用 `deploy/publish.sh`（rtunnel-client + atk）；令牌放 `ATK_FILE`（0600），不要写进脚本或仓库，需要新的就直接开口要。
 - 汇报只说结果：版本、服务状态、隧道是否 ESTAB、线程/RSS。不要复述步骤清单。

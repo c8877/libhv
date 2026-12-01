@@ -333,9 +333,11 @@ install(TARGETS rtunnel-relay rtunnel-agent rtunnel-client
 # build/deploy/agent-web/{bin,service}  带本地 Web（页面内嵌，无需额外文件）
 set(RTUNNEL_DEPLOY_DIR "${CMAKE_SOURCE_DIR}/build/deploy" CACHE PATH "rtunnel deploy output directory")
 set(RTUNNEL_WEB_DIST "${CMAKE_CURRENT_SOURCE_DIR}/relay/admin/web/dist")
-if(BUILD_SHARED)
-    message(WARNING "rtunnel-deploy: BUILD_SHARED=ON，部署二进制依赖 libhv.so；请用 -DBUILD_SHARED=OFF 的构建目录")
-endif()
+# 部署目录与部署包只放静态单文件：BUILD_SHARED=ON 的产物 NEEDED libhv.so、RUNPATH 指向
+# 构建机，装到目标机上直接起不来；更隐蔽的是 --version 由动态库里的 hv_version() 提供，
+# 在构建机会打印构建树里的版本，install.sh 的版本自检在构建机通过、到设备失败。
+# 所以这里不做「警告后照常生成」，而是让目标失败并给出正确命令。
+set(RTUNNEL_DEPLOY_BLOCKED ${BUILD_SHARED})
 if(NOT EXISTS "${RTUNNEL_WEB_DIST}/admin.html")
     message(STATUS "rtunnel-deploy: ${RTUNNEL_WEB_DIST} 未构建，先执行 npm run build")
 endif()
@@ -364,6 +366,15 @@ else()
         COMMAND ${CMAKE_COMMAND} -E copy_directory
                 "${RTUNNEL_WEB_DIST}" "${RTUNNEL_DEPLOY_DIR}/relay/web/dist")
 endif()
+if(RTUNNEL_DEPLOY_BLOCKED)
+    add_custom_target(rtunnel-deploy
+        COMMAND ${CMAKE_COMMAND} -E echo "rtunnel-deploy 拒绝在共享构建（BUILD_SHARED=ON）里生成部署产物："
+        COMMAND ${CMAKE_COMMAND} -E echo "  cmake -S ${CMAKE_SOURCE_DIR} -B build_static -DBUILD_SHARED=OFF -DRTUNNEL_ADMIN_WEB=ON"
+        COMMAND ${CMAKE_COMMAND} -E echo "  cmake --build build_static --target rtunnel-deploy"
+        COMMAND ${CMAKE_COMMAND} -E echo "部署与 OTA 只发静态单文件，动态链接的包到设备上起不来。"
+        COMMAND sh -c "exit 1"
+        COMMENT "rtunnel-deploy: 请改用静态构建")
+else()
 add_custom_target(rtunnel-deploy
     COMMAND ${CMAKE_COMMAND} -E make_directory
             "${RTUNNEL_DEPLOY_DIR}/relay/bin"
@@ -395,6 +406,7 @@ add_custom_target(rtunnel-deploy
     ${RTUNNEL_DEPLOY_WEB_ARGS}
     DEPENDS ${RTUNNEL_DEPLOY_RELAY_TARGET} rtunnel-client
     COMMENT "assembling rtunnel deploy directory (agent: build_mp135.sh)")
+endif()
 
 if (RTUNNEL_AGENT_WEB)
     add_custom_target(rtunnel-deploy-web

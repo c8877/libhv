@@ -27,12 +27,27 @@ API Token，见 `../docs/agent/ota.md`。
 | 步骤 | 命令 |
 |---|---|
 | 1 提交 | `git commit`（钩子把 `HV_VERSION_PATCH` +1） |
-| 2 宿主构建 | `cmake -S . -B build_static -DRTUNNEL_ADMIN_WEB=ON -DBUILD_SHARED=OFF` → `cmake --build build_static --target rtunnel-relay-embedded rtunnel-client` → `cmake --build build_static --target rtunnel-deploy` |
+| 2 宿主构建 | `cmake -S . -B build_static -DRTUNNEL_ADMIN_WEB=ON -DBUILD_SHARED=OFF` → `cmake --build build_static --target rtunnel-relay-embedded rtunnel-client` → `cmake --build build_static --target rtunnel-deploy`（这一步在 `BUILD_SHARED=ON` 的构建里会直接失败） |
 | 3 交叉构建 | 改过设备页先 `(cd rtunnel/relay/admin/web && npm run build:local)`；再 `./build_mp135.sh` |
-| 4 打包 | `./rtunnel/deploy/build_packages.sh <ver> --arch $(uname -m) --component all`；设备包：ARM 用 `SYSROOT=… RTUNNEL_ARCH=armv7l RTUNNEL_PKG_RUNNER="qemu-arm-static -L $SYSROOT" bash rtunnel/deploy/package_agent.sh <ver>`，本机架构用 `RTUNNEL_ARCH=$(uname -m) RTUNNEL_PKG_AGENT=$PWD/build_static/bin/rtunnel-agent-noweb RTUNNEL_PKG_AGENT_WEB=$PWD/build_static/bin/rtunnel-agent bash rtunnel/deploy/package_agent.sh <ver>` |
+| 4 打包 | `./rtunnel/deploy/build_packages.sh <ver> --arch $(uname -m) --component all`；设备包：ARM 用 `SYSROOT=… RTUNNEL_ARCH=armv7l RTUNNEL_PKG_RUNNER="qemu-arm-static -L $SYSROOT" bash rtunnel/deploy/package_agent.sh <ver>`，本机架构用 `RTUNNEL_ARCH=$(uname -m) RTUNNEL_PKG_AGENT=$PWD/build_static/bin/rtunnel-agent-noweb RTUNNEL_PKG_AGENT_WEB=$PWD/build_static/bin/rtunnel-agent RTUNNEL_PKG_CLIENT=$PWD/build_static/bin/rtunnel-client bash rtunnel/deploy/package_agent.sh <ver>` |
 | 5 发布 | `RT=… ATK_FILE=… ./rtunnel/deploy/publish.sh --component relay --version <ver> --arch $(uname -m)`；同法发 `--component agent --variant all --arch armv7l`（client 用 `--component client`） |
 | 6 安装 | relay：`rt-bootstrap.sh --component relay --version <ver> --arch … --prefix … [--no-units]`；设备：管理台 OTA，或设备上 `rt-bootstrap.sh --component agent --variant web --version <ver>` |
 | 7 验证 | 版本 / 软链 / `is-active` / ESTAB / 本地页 health；relay 再走一遍 `/device/<devid>/<port>/` |
+
+**部署包只发静态单文件，不做动态链接。** 三类包都是这么发的：
+
+| 包 | 形态 |
+|---|---|
+| relay | `rtunnel-relay-embedded`：前端内嵌，`build/deploy/relay/` 里只有 `bin/rtunnel-relay` 一个可执行文件 |
+| agent | lite（不含本地页）/ web（页面内嵌），都是静态，`build_static/bin/rtunnel-agent{,-noweb}` |
+| client | 静态单文件 `build_static/bin/rtunnel-client` |
+
+`BUILD_SHARED=ON` 的产物 `NEEDED libhv.so`、`RUNPATH` 指向构建机，装到目标机上起不来；而且
+`--version` 由动态库提供，构建机能过版本自检、设备上失败。所以三道闸门都拦：
+
+1. `cmake --build <shared> --target rtunnel-deploy` 直接失败，并打印静态构建命令（不再「警告后照常生成」）；
+2. `build_packages.sh` 对 relay/client 做 `readelf -d` 检查，见到 `libhv.so` 报「不可移植」；
+3. `package_agent.sh` 对 agent/client 做同样的检查。
 
 **第 2、3 步谁先谁后都可以**，但两者写的是不同目录：`rtunnel-deploy` 只写 `relay/`（含它自己的
 client），`build_mp135.sh` 只写 `agent/`、`agent-web/`。打包脚本会读 ELF 校验包内二进制架构，

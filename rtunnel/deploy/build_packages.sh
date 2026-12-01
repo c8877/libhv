@@ -7,8 +7,14 @@
 # 用法：
 #   ./deploy/build_packages.sh [VERSION] [--arch ARCH] [--out DIR] [--component all|relay|client]
 #
+# 部署包只发静态单文件：二进制必须不依赖 libhv.so（BUILD_SHARED=OFF 的构建）。
+# 动态链接的包在设备上加载不到 libhv.so，起不来；而且 --version 由动态库提供，
+# 版本自检在构建机能过、到设备就失败。脚本会拦，别绕过。
+#
 # 环境变量：
 #   RTUNNEL_DEPLOY_DIR  构建产物目录，默认 build/deploy
+#   RTUNNEL_RELAY_BIN   relay 二进制，默认 $RTUNNEL_DEPLOY_DIR/relay/bin/rtunnel-relay
+#   RTUNNEL_CLIENT_BIN  client 二进制，默认 $RTUNNEL_DEPLOY_DIR/relay/bin/rtunnel-client
 #   RTUNNEL_ARCH        目标架构，默认 uname -m
 #   RTUNNEL_PKG_RUNNER  交叉编译时用 qemu 跑目标二进制做 --version 自检
 set -euo pipefail
@@ -43,11 +49,16 @@ ver_of() {
     run_bin "$1" --version 2>/dev/null | tr -d '\r\n'
 }
 
-RELAY_BIN="$DEPLOY/relay/bin/rtunnel-relay"
+RELAY_BIN="${RTUNNEL_RELAY_BIN:-$DEPLOY/relay/bin/rtunnel-relay}"
 # client 取 relay/ 下那份（宿主构建产物）。agent/bin 是交叉构建目录（build_mp135.sh
 # 写 ARM 版），宿主打包时读它会把 ARM 二进制塞进 x86_64 包——架构检查会拦，但没必要先踩。
-CLIENT_BIN="${RTUNNEL_CLIENT_BIN:-$DEPLOY/relay/bin/rtunnel-client}"
-[ -x "$CLIENT_BIN" ] || CLIENT_BIN="$DEPLOY/agent/bin/rtunnel-client"
+# 显式给了 RTUNNEL_CLIENT_BIN 就不再回退：回退可能悄悄换成一个架构对、但是共享构建的文件。
+if [ -n "${RTUNNEL_CLIENT_BIN:-}" ]; then
+    CLIENT_BIN="$RTUNNEL_CLIENT_BIN"
+else
+    CLIENT_BIN="$DEPLOY/relay/bin/rtunnel-client"
+    [ -x "$CLIENT_BIN" ] || CLIENT_BIN="$DEPLOY/agent/bin/rtunnel-client"
+fi
 
 # 包内二进制架构必须与 --arch 一致：build/deploy 是宿主/交叉共用的暂存目录，
 # 谁后跑谁覆盖，曾经打出过 x86_64 的 relay 包却塞着 ARM client。
@@ -81,13 +92,29 @@ check_arch() {
     }
 }
 
+# 部署包只发静态单文件：见到 libhv.so 依赖就直接拒，不产出装不上的包
+check_portable() {
+    if readelf -d "$1" 2>/dev/null | grep -q 'libhv\.so'; then
+        echo "不可移植: $1 依赖 libhv.so（BUILD_SHARED=ON 的产物），目标机上加载不到" >&2
+        echo "  用静态构建重新产出：" >&2
+        echo "    cmake -S $ROOT -B $ROOT/build_static -DBUILD_SHARED=OFF -DRTUNNEL_ADMIN_WEB=ON" >&2
+        echo "    cmake --build $ROOT/build_static --target rtunnel-deploy" >&2
+        echo "  或直接指到静态产物：" >&2
+        echo "    RTUNNEL_RELAY_BIN=$ROOT/build_static/bin/rtunnel-relay-embedded \\" >&2
+        echo "    RTUNNEL_CLIENT_BIN=$ROOT/build_static/bin/rtunnel-client $0 <版本>" >&2
+        exit 1
+    fi
+}
+
 if [ "$COMPONENT" = all ] || [ "$COMPONENT" = relay ]; then
     [ -x "$RELAY_BIN" ] || { echo "缺少 $RELAY_BIN，先构建 rtunnel-deploy（含 relay 变体）" >&2; exit 1; }
     check_arch "$RELAY_BIN"
+    check_portable "$RELAY_BIN"
 fi
 if [ "$COMPONENT" = all ] || [ "$COMPONENT" = client ]; then
     [ -x "$CLIENT_BIN" ] || { echo "缺少 $CLIENT_BIN，先构建 rtunnel-deploy" >&2; exit 1; }
     check_arch "$CLIENT_BIN"
+    check_portable "$CLIENT_BIN"
 fi
 
 if [ -z "$VER" ]; then
