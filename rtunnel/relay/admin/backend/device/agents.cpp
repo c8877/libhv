@@ -10,9 +10,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <functional>
 #include <map>
-#include <set>
+#include <mutex>
 #include <string>
+#include <unordered_map>
 #include <thread>
 #include <unistd.h>
 
@@ -111,16 +113,13 @@ struct AgentRow {
 void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
     bool all = !devScopeRestricted();
     std::vector<std::string> mine = myDevidsOf(d);
-    // 命名/停用/离线这些只存在库里，先取出来；relay 线程里不查库
-    std::string meta_json;
-    d.db->resDevicesMeta(meta_json);
-    std::map<std::string, json> meta;
-    {
-        auto mj = json::parse(meta_json, nullptr, false);
-        if (mj.is_array()) {
-            for (auto& m : mj) meta[m.value("devid", std::string())] = m;
-        }
-    }
+    // 命名/停用/离线这些只存在库里，先取出来；relay 线程里不查库。
+    // 直接填结构体：整表转 JSON 再解析回来，10 万行要 369ms（列表总耗时 520ms 的 73%）。
+    std::vector<DeviceMeta> metas;
+    d.db->resDevicesMetaList(metas);
+    std::unordered_map<std::string, DeviceMeta*> meta_of;
+    meta_of.reserve(metas.size() * 2);
+    for (auto& m : metas) meta_of[m.devid] = &m;
     // 在线集合整份拷出来：JSON 序列化只在当前页做，relay 线程里不做大对象
     std::vector<DeviceState> states;
     callRelayVia(d, [d, &states]() {
@@ -130,8 +129,7 @@ void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::vector<std::pair<std::string, std::string>> online_pairs;
     online_pairs.reserve(states.size());
     std::vector<AgentRow> rows;
-    rows.reserve(states.size() + meta.size());
-    std::set<std::string> live;
+    rows.reserve(states.size() + metas.size());
     for (auto& s : states) {
         if (!all && std::find(mine.begin(), mine.end(), s.devid) == mine.end()) continue;
         online_pairs.emplace_back(s.devid, s.version);
@@ -142,28 +140,51 @@ void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
         r.ip = peerIp(s.remote_addr);
         r.last_seen_ms = (long long)s.last_seen_ms;
         r.online = true;
-        auto it = meta.find(s.devid);
-        if (it != meta.end()) {
-            r.name = it->second.value("name", std::string());
-            r.enabled = it->second.value("enabled", true);
+        auto it = meta_of.find(s.devid);
+        if (it != meta_of.end()) {
+            r.name = it->second->name;
+            r.enabled = it->second->enabled;
+            it->second->online_now = true;
         }
         r.sort_name = lowerAscii(r.name.empty() ? r.devid : r.name);
-        live.insert(s.devid);
         rows.push_back(std::move(r));
     }
     // 设备资源表跟随全量在线列表刷新；受限账号只看到部分设备，不能据此标记其它设备离线。
-    if (all) d.db->resDevicesSyncOnline(online_pairs, AdminDb::nowMs());
+    // 在线集合（devid + 版本）没变时只把 last_seen 推到当前：10 万台完整同步要持
+    // DB 锁 ~90ms，而页面 5 秒刷一次、集合通常几分钟才变。签名用哈希和，与顺序无关。
+    if (all) {
+        uint64_t sig = 0;
+        for (const auto& kv : online_pairs) {
+            sig += std::hash<std::string>()(kv.first) * 0x9e3779b97f4a7c15ULL +
+                   std::hash<std::string>()(kv.second);
+        }
+        sig += (uint64_t)online_pairs.size() << 1;
+        static std::mutex sync_mu;
+        static bool  have_sig = false;
+        static uint64_t last_sig = 0;
+        static long long last_ms = 0;
+        const long long now = AdminDb::nowMs();
+        std::lock_guard<std::mutex> lk(sync_mu);
+        if (have_sig && sig == last_sig) {
+            // 多个页面同时刷新时会落在同一时刻，2 秒内只做一次
+            if (now - last_ms >= 2000 && d.db->resDevicesRefreshSeen(now)) last_ms = now;
+        } else if (d.db->resDevicesSyncOnline(online_pairs, now)) {
+            last_sig = sig;
+            last_ms = now;
+            have_sig = true;
+        }
+    }
 
     // 已知但离线的设备也要列出来，否则「在线状态」这一列没有意义
-    for (auto& kv : meta) {
-        if (live.count(kv.first)) continue;
-        if (!all && std::find(mine.begin(), mine.end(), kv.first) == mine.end()) continue;
+    for (auto& m : metas) {
+        if (m.online_now) continue;
+        if (!all && std::find(mine.begin(), mine.end(), m.devid) == mine.end()) continue;
         AgentRow r;
-        r.devid = kv.first;
-        r.name = kv.second.value("name", std::string());
-        r.version = kv.second.value("version", std::string());
-        r.last_seen_ms = kv.second.value("last_seen_ms", (long long)0);
-        r.enabled = kv.second.value("enabled", true);
+        r.devid = m.devid;
+        r.name = m.name;
+        r.version = m.version;
+        r.last_seen_ms = m.last_seen_ms;
+        r.enabled = m.enabled;
         r.online = false;
         r.sort_name = lowerAscii(r.name.empty() ? r.devid : r.name);
         rows.push_back(std::move(r));

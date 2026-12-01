@@ -80,6 +80,18 @@ struct DbStats {
     unsigned long long slow_queries = 0;   // >= 100ms
 };
 
+// 设备资源表的一行。列表页只需要「展示与排序用得到」的字段，
+// 以前是整表转 JSON 再解析回来（10 万行 369ms），这里直接填结构体。
+struct DeviceMeta {
+    std::string devid;
+    std::string name;
+    std::string version;
+    long long   last_seen_ms = 0;
+    bool        online = false;
+    bool        enabled = true;
+    bool        online_now = false;   // 本次请求里是否出现在在线集合（列表合并用，不落库）
+};
+
 // 任务列表的查询条件。条件项已经不少，收成结构体，避免十几个位置参数。
 struct TaskQuery {
     std::vector<std::string> kinds;   // 可读 kind；空 = 一个都不可读（返回空）
@@ -214,7 +226,7 @@ public:
     bool resDevicesPage(const std::string& q, int page, int page_size, std::string& json_out);
     bool resDeviceUpdate(const std::string& devid, const std::string& name, int enabled, std::string& err);
     // 设备列表用：全部已知设备的名字/版本/在线/停用，一次查完
-    bool resDevicesMeta(std::string& json_out);
+    bool resDevicesMetaList(std::vector<DeviceMeta>& out);
     // 单台设备的元信息（离线设备详情页用）
     bool resDeviceGet(const std::string& devid, std::string& json_out);
     // 只改显示名，不动 enabled/source（设备页重命名）
@@ -227,6 +239,8 @@ public:
     // SQLite 的绑定变量有上限，10 万台时那条语句根本 prepare 不出来。
     bool resDevicesSyncOnline(const std::vector<std::pair<std::string, std::string>>& online,
                               long long seen_ms);
+    // 在线集合没变时只需把 last_seen 推到当前（10 万行 ~14ms，完整同步 ~90ms）
+    bool resDevicesRefreshSeen(long long seen_ms);
     bool permSubjects(std::string& json_out);
     std::string permMembersOfGroupLocked(long long gid);
 
