@@ -330,8 +330,15 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
         // 指纹用「刚解包出来的 agent 自己」算：--print-fingerprint 与设备运行时
         // 完全同一条代码路径，避免在 relay 侧再抄一份取网卡/读 machine-id 的逻辑
         // （抄一份就有第二次算错的余地）。
+        //
+        // 必须带上 sudo：/sys/class/dmi/id/{product_uuid,board_serial,product_serial}
+        // 是 0400 root，agent 服务又跑在 root 下。用登录用户（uid 1002）算出来的指纹
+        // 少了 DMI 三项，install 一切正常、服务也起来，但 AUTH 每次都
+        // 「device fingerprint mismatch」——安装成功、设备永远离线。
         dLog(*d.db, job_id, "配置", "读取设备指纹");
-        auto fr = dRemote(conn, dQuote(remote_dir + "/bin/rtunnel-agent") + " --print-fingerprint",
+        auto fr = dRemote(conn, sudop + "sh -c " +
+                                    dQuote(dQuote(remote_dir + "/bin/rtunnel-agent") +
+                                           " --print-fingerprint"),
                           30, job_id);
         std::string fp_hash, fp_src, fp_comp;
         if (fr.ok) {
