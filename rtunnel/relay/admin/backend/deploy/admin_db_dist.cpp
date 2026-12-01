@@ -243,7 +243,10 @@ bool AdminDb::distDue(std::string& json_out) {
     sqlite3_stmt* st = nullptr;
     const char* sql = "SELECT id,batch_id,devid,file_name,file_size,sub_dir,target_path,status,"
         "start_at_ms,deadline_at_ms,retry_count,max_retries,next_retry_ms,extend_count,sent,error,"
-        "relay_tid,actor,created_ms,started_ms,finished_ms,file_sha,kind,target_version FROM tasks"
+        "relay_tid,actor,created_ms,started_ms,finished_ms,file_sha,kind,target_version,"
+        // 必须与 fillDistRow 的索引对齐：少了这一列，phase 恒为空，
+        // 每个 tick 都会当成「传输刚完成」重新 startOtaApply。
+        "json_extract(progress,'$.phase') FROM tasks"
         " WHERE kind IN ('file','ota') AND status IN ('scheduled','queued','running') ORDER BY id";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     nlohmann::json arr = nlohmann::json::array();
