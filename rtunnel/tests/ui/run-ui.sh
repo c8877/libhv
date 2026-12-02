@@ -43,6 +43,7 @@ SUITES=(
   admin/alerts
   admin/audit
   admin/settings
+  admin/certs
   admin/billing
   admin/terminal
   local/page
@@ -115,7 +116,12 @@ RP=$(free_port)
 AP=$(free_port)
 LP=$(free_port)
 ART="$T/artifacts"
-mkdir -p "$T/files/dir1" "$T/files2" "$ART"
+mkdir -p "$T/files/dir1" "$T/files2" "$ART" "$T/certs"
+
+# 证书页要有一个本机 CA，签出来的证书才是同源的
+openssl ecparam -genkey -name prime256v1 -out "$T/ca.key" 2>/dev/null
+openssl req -x509 -new -key "$T/ca.key" -sha256 -days 3650 \
+  -subj "/CN=rtunnel-ui-ca" -out "$T/ca.crt" 2>/dev/null
 
 printf 'aaa' > "$T/files/a.txt"
 printf 'bbbbbb' > "$T/files/b.txt"
@@ -191,6 +197,7 @@ JSON
 "$BIN/rtunnel-relay" --host 127.0.0.1 --port "$RP" \
   --admin "127.0.0.1:$AP" --admin-token t0k \
   --admin-db "$T/a.db" --admin-file-dir "$T/files" \
+  --admin-ca-cert "$T/ca.crt" --admin-ca-key "$T/ca.key" --admin-cert-dir "$T/certs" \
   --admin-docroot "$DIST" >"$T/relay.log" 2>&1 &
 RELAY_PID=$!
 

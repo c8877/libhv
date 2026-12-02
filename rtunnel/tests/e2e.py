@@ -809,6 +809,35 @@ def main():
             cl = admin_get("/api/v1/certs")
             check("证书台账", any(c["san"] == "PILE-900001" and c["status"] == "valid" for c in cl), str(cl))
 
+            # 12.1 CA 下载（agent --tls-ca 用）
+            ca = admin_get("/api/v1/certs/ca")
+            check("下载 CA", "BEGIN CERTIFICATE" in (ca.get("cert") or ""))
+
+            # 12.2 手动模式：多 SAN / RSA / 自定义用途
+            rm = admin_req("POST", "/api/v1/certs/issue", {
+                "cn": "svc-manual", "role": "server", "days": 7,
+                "key_type": "rsa", "key_bits": 3072,
+                "key_usage": ["digitalSignature", "keyEncipherment"],
+                "ext_key_usage": ["serverAuth"],
+                "sans": [{"type": "dns", "value": "svc-manual"},
+                         {"type": "ip", "value": "127.0.0.1"}],
+            })
+            check("手动签发多 SAN", rm.get("san") == "svc-manual" and "PRIVATE KEY" in (rm.get("key") or ""))
+            check("手动签发带 CA", "BEGIN CERTIFICATE" in (rm.get("ca") or ""))
+
+            # 12.3 参数校验
+            for body, why in (
+                ({"sans": [{"type": "dns", "value": "bad san"}]}, "DNS SAN 带空格"),
+                ({"sans": [{"type": "ip", "value": "999.1.1.1"}]}, "非法 IP"),
+                ({"sans": [{"type": "dns", "value": "ok1"}], "days": 0}, "有效期 0"),
+                ({"sans": [{"type": "dns", "value": "ok1"}], "key_type": "dsa"}, "未知算法"),
+            ):
+                try:
+                    admin_req("POST", "/api/v1/certs/issue", body)
+                    check("拒绝非法参数：" + why, False)
+                except urllib.error.HTTPError as e:
+                    check("拒绝非法参数：" + why, e.code == 400, "code=%d" % e.code)
+
             if mtls:
                 # 新证书可注册上线（与 relay 的认证 CA 同源）
                 new_log = open(os.path.join(logdir, "agent900001.log"), "w")

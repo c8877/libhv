@@ -1370,9 +1370,16 @@ export const DOCS = [
     curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/certs"`,
   },
   {
+    group: 'sys', method: 'GET', path: '/api/v1/certs/ca', minRole: 'manager',
+    summary: '下载 CA 证书（PEM）',
+    note: 'agent 的 `--tls-ca` 用这份；未配置 `--admin-ca-cert` 时返回 404。',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/certs/ca"`,
+  },
+  {
     group: 'sys', method: 'POST', path: '/api/v1/certs/issue', minRole: 'admin',
     summary: '签发证书（CA 在本机）',
-    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"san":"mp135","role":"device","days":365}' "$RT/api/v1/certs/issue"`,
+    note: '自动模式最小调用只要 `sans`；手动模式可指定 CN、有效期、EC 曲线/RSA 位数、keyUsage 与 extKeyUsage。',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"cn":"mp135","role":"device","days":365,"key_type":"ec","curve":"prime256v1",\\n       "key_usage":["digitalSignature"],"ext_key_usage":["clientAuth"],\\n       "sans":[{"type":"dns","value":"mp135"}]}' "$RT/api/v1/certs/issue"`,
   },
   {
     group: 'sys', method: 'POST', path: '/api/v1/certs/revoke', minRole: 'admin',

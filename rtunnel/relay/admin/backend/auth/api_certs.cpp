@@ -8,8 +8,35 @@
 #include <time.h>
 #include <ctype.h>
 #include <sys/stat.h>
+#include <arpa/inet.h>
+#include <atomic>
 
 using nlohmann::json;
+
+// 签发参数：自动模式只填身份，手动模式把 SAN/密钥/用途都放开。
+struct CertIssueOpts {
+    std::string cn;
+    std::string primary;                 // 台账与文件名用的身份（第一个 DNS SAN）
+    struct SanItem { std::string type; std::string value; };
+    std::vector<SanItem> sans;
+    int days = 30;
+    std::string key_type = "ec";         // ec | rsa
+    std::string curve = "prime256v1";    // prime256v1 | secp384r1 | secp521r1
+    int key_bits = 2048;                 // rsa: 2048 | 3072 | 4096
+    std::vector<std::string> key_usage;
+    std::vector<std::string> eku;
+};
+
+static std::string readFileText(const std::string& path) {
+    FILE* fp = fopen(path.c_str(), "rb");
+    if (!fp) return std::string();
+    std::string out;
+    char buf[8192];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), fp)) > 0) out.append(buf, n);
+    fclose(fp);
+    return out;
+}
 
 #if defined(WITH_OPENSSL)
 #include <openssl/evp.h>
@@ -134,7 +161,56 @@ static int signCsr(const AdminConfig& cfg, const std::string& csrPem, int days,
     return rc;
 }
 
-static int issueCert(const AdminConfig& cfg, const std::string& san, int days,
+static int curveNidOf(const std::string& name) {
+    if (name == "secp384r1") return NID_secp384r1;
+    if (name == "secp521r1") return NID_secp521r1;
+    return NID_X9_62_prime256v1;
+}
+
+static bool genPkey(const CertIssueOpts& o, EVP_PKEY** pkey) {
+    EVP_PKEY_CTX* kctx = NULL;
+    bool ec = o.key_type != "rsa";
+    kctx = EVP_PKEY_CTX_new_id(ec ? EVP_PKEY_EC : EVP_PKEY_RSA, NULL);
+    if (!kctx) return false;
+    bool ok = EVP_PKEY_keygen_init(kctx) > 0;
+    if (ok && ec) ok = EVP_PKEY_CTX_set_ec_paramgen_curve_nid(kctx, curveNidOf(o.curve)) > 0;
+    if (ok && !ec) ok = EVP_PKEY_CTX_set_rsa_keygen_bits(kctx, o.key_bits) > 0;
+    if (ok) ok = EVP_PKEY_keygen(kctx, pkey) > 0;
+    EVP_PKEY_CTX_free(kctx);
+    return ok;
+}
+
+static void addExt(X509* x, X509* ca, int nid, const std::string& value) {
+    X509V3_CTX v3ctx;
+    X509V3_set_ctx_nodb(&v3ctx);
+    X509V3_set_ctx(&v3ctx, ca, x, NULL, NULL, 0);
+    X509_EXTENSION* ext = X509V3_EXT_conf_nid(NULL, &v3ctx, nid, const_cast<char*>(value.c_str()));
+    if (ext) {
+        X509_add_ext(x, ext, -1);
+        X509_EXTENSION_free(ext);
+    }
+}
+
+static unsigned long long nextSerial() {
+    static std::atomic<unsigned long long> last{0};
+    unsigned long long v = last.load(std::memory_order_relaxed);
+    unsigned long long want = (unsigned long long)time(NULL) * 1000;
+    for (;;) {
+        if (want <= v) want = v + 1;
+        if (last.compare_exchange_weak(v, want)) return want;
+    }
+}
+
+static std::string joinList(const std::vector<std::string>& v) {
+    std::string out;
+    for (size_t i = 0; i < v.size(); ++i) {
+        if (i) out += ",";
+        out += v[i];
+    }
+    return out;
+}
+
+static int issueCert(const AdminConfig& cfg, const CertIssueOpts& o,
                      std::string& certPem, std::string& keyPem,
                      unsigned long long& serial) {
     int rc = -1;
@@ -143,48 +219,33 @@ static int issueCert(const AdminConfig& cfg, const std::string& san, int days,
     X509* x = NULL;
     EVP_PKEY* pkey = NULL;
     BIO* bio = NULL;
+    std::string sanExt;
 
-    FILE* fp = fopen(cfg.ca_cert.c_str(), "r");
-    if (!fp) return -1;
-    ca = PEM_read_X509(fp, NULL, NULL, NULL);
-    fclose(fp);
-    fp = fopen(cfg.ca_key.c_str(), "r");
-    if (!fp) { X509_free(ca); return -1; }
-    caKey = PEM_read_PrivateKey(fp, NULL, NULL, NULL);
-    fclose(fp);
-    if (!ca || !caKey) goto done;
-
-    {
-        EVP_PKEY_CTX* kctx = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, NULL);
-        if (!kctx) goto done;
-        int ok = EVP_PKEY_keygen_init(kctx) > 0 &&
-                 EVP_PKEY_CTX_set_ec_paramgen_curve_nid(kctx, NID_X9_62_prime256v1) > 0 &&
-                 EVP_PKEY_keygen(kctx, &pkey) > 0;
-        EVP_PKEY_CTX_free(kctx);
-        if (!ok) goto done;
-    }
+    if (!loadCA(cfg, &ca, &caKey)) goto done;
+    if (!genPkey(o, &pkey)) goto done;
 
     x = X509_new();
     if (!x) goto done;
     X509_set_version(x, 2);
-    serial = (unsigned long long)time(NULL);
+    serial = nextSerial();
     ASN1_INTEGER_set_uint64(X509_get_serialNumber(x), serial);
     X509_gmtime_adj(X509_get_notBefore(x), 0);
-    X509_gmtime_adj(X509_get_notAfter(x), (long)days * 86400);
+    X509_gmtime_adj(X509_get_notAfter(x), (long)o.days * 86400);
     X509_NAME_add_entry_by_txt(X509_get_subject_name(x), "CN", MBSTRING_ASC,
-                               (const unsigned char*)san.c_str(), -1, -1, 0);
+                               (const unsigned char*)o.cn.c_str(), -1, -1, 0);
     X509_set_issuer_name(x, X509_get_subject_name(ca));
-    {
-        X509V3_CTX v3ctx;
-        X509V3_set_ctx_nodb(&v3ctx);
-        X509V3_set_ctx(&v3ctx, ca, x, NULL, NULL, 0);
-        std::string sanExt = "DNS:" + san;
-        X509_EXTENSION* ext = X509V3_EXT_conf_nid(NULL, &v3ctx, NID_subject_alt_name, sanExt.c_str());
-        if (ext) {
-            X509_add_ext(x, ext, -1);
-            X509_EXTENSION_free(ext);
-        }
+
+    for (size_t i = 0; i < o.sans.size(); ++i) {
+        if (i) sanExt += ",";
+        sanExt += (o.sans[i].type == "ip" ? "IP:" : "DNS:") + o.sans[i].value;
     }
+    if (!sanExt.empty()) addExt(x, ca, NID_subject_alt_name, sanExt);
+    addExt(x, ca, NID_basic_constraints, "critical,CA:FALSE");
+    if (!o.key_usage.empty()) addExt(x, ca, NID_key_usage, joinList(o.key_usage));
+    if (!o.eku.empty()) addExt(x, ca, NID_ext_key_usage, joinList(o.eku));
+    addExt(x, ca, NID_subject_key_identifier, "hash");
+    addExt(x, ca, NID_authority_key_identifier, "keyid:always");
+
     X509_set_pubkey(x, pkey);
     if (!X509_sign(x, caKey, EVP_sha256())) goto done;
 
@@ -216,6 +277,28 @@ static bool validSan(const std::string& s) {
     }
     return true;
 }
+
+// SAN 取值：DNS 允许通配符，IP 必须是合法地址；两者都不允许逗号/空白，
+// 否则拼接扩展时会变成额外的 SAN 条目。
+static bool validDnsSan(const std::string& s) {
+    if (s.empty() || s.size() > 253) return false;
+    for (unsigned char c : s) {
+        if (!isalnum(c) && c != '.' && c != '-' && c != '_' && c != '*') return false;
+    }
+    return true;
+}
+
+static bool validIpSan(const std::string& s) {
+    unsigned char buf[16];
+    return inet_pton(AF_INET, s.c_str(), buf) == 1 ||
+           inet_pton(AF_INET6, s.c_str(), buf) == 1;
+}
+
+static bool oneOf(const std::string& v, std::initializer_list<const char*> allowed) {
+    for (const char* a : allowed) if (v == a) return true;
+    return false;
+}
+
 
 // 台账快照：/certs 与 AI 工具共用同一份，避免两处各读一遍 index.txt
 // 证书台账 → JSON。管理面其它模块（AI 工具）也用它，所以放在头文件里声明。
@@ -256,13 +339,109 @@ static void handleCerts(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 static void handleCertIssue(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     json req = reqBodyObj(ctx);
-    std::string san = req.value("san", "");
+    CertIssueOpts o;
     std::string certRole = req.value("role", "device");
-    int days = req.value("days", 30);
-    if (!validSan(san) || days < 1 || days > 3650) {
-        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad san or days");
+    o.days = req.value("days", 30);
+    o.cn = req.value("cn", "");
+    o.key_type = req.value("key_type", "ec");
+    o.curve = req.value("curve", "prime256v1");
+    o.key_bits = req.value("key_bits", 2048);
+
+    if (certRole != "device" && certRole != "user" && certRole != "server") {
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "role must be device/user/server");
         return;
     }
+    if (o.days < 1 || o.days > 3650) {
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "days must be 1..3650");
+        return;
+    }
+    if (o.key_type != "ec" && o.key_type != "rsa") {
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "key_type must be ec/rsa");
+        return;
+    }
+    if (o.key_type == "ec" &&
+        !oneOf(o.curve, {"prime256v1", "secp384r1", "secp521r1"})) {
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "curve must be prime256v1/secp384r1/secp521r1");
+        return;
+    }
+    if (o.key_type == "rsa" && o.key_bits != 2048 && o.key_bits != 3072 && o.key_bits != 4096) {
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "key_bits must be 2048/3072/4096");
+        return;
+    }
+
+    // sans 优先；老调用只传 san 时按一个 DNS 条目处理
+    auto it = req.find("sans");
+    if (it != req.end() && it->is_array()) {
+        for (const auto& v : *it) {
+            if (!v.is_object()) {
+                apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad sans item");
+                return;
+            }
+            std::string type = v.value("type", "dns");
+            std::string val = v.value("value", "");
+            if (type == "dns" && validDnsSan(val)) {
+                o.sans.push_back({"dns", val});
+            } else if (type == "ip" && validIpSan(val)) {
+                o.sans.push_back({"ip", val});
+            } else {
+                apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad san type/value: " + type + " " + val);
+                return;
+            }
+        }
+    } else {
+        std::string san = req.value("san", "");
+        if (!san.empty()) o.sans.push_back({"dns", san});
+    }
+    if (o.sans.empty() || o.sans.size() > 16) {
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "need 1..16 SAN entries");
+        return;
+    }
+    // 台账/文件名用第一个 DNS SAN；只有 IP SAN 时退回 CN
+    for (const auto& s : o.sans) {
+        if (s.type == "dns") { o.primary = s.value; break; }
+    }
+    if (o.primary.empty()) o.primary = o.cn;
+    if (!validSan(o.primary)) {
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "identity (first DNS SAN or CN) must match [A-Za-z][A-Za-z0-9._-]{0,63}");
+        return;
+    }
+    if (o.cn.empty()) o.cn = o.primary;
+    if (o.cn.size() > 64) {
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "cn too long");
+        return;
+    }
+
+    // 用途：不传时按角色给默认值
+    auto readList = [&req](const char* key) {
+        std::vector<std::string> out;
+        auto it = req.find(key);
+        if (it != req.end() && it->is_array()) {
+            for (const auto& v : *it) if (v.is_string()) out.push_back(v.get<std::string>());
+        }
+        return out;
+    };
+    o.key_usage = readList("key_usage");
+    o.eku = readList("ext_key_usage");
+    for (const auto& u : o.key_usage) {
+        if (!oneOf(u, {"digitalSignature", "nonRepudiation", "keyEncipherment",
+                       "dataEncipherment", "keyAgreement"})) {
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad key_usage: " + u);
+            return;
+        }
+    }
+    for (const auto& u : o.eku) {
+        if (!oneOf(u, {"serverAuth", "clientAuth", "codeSigning", "emailProtection"})) {
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "bad ext_key_usage: " + u);
+            return;
+        }
+    }
+    if (o.key_usage.empty()) {
+        o.key_usage = (certRole == "server")
+                          ? std::vector<std::string>{"digitalSignature", "keyEncipherment"}
+                          : std::vector<std::string>{"digitalSignature"};
+    }
+    if (o.eku.empty()) o.eku = {certRole == "server" ? "serverAuth" : "clientAuth"};
+
     const AdminConfig& cfg = *d.cfg;
     if (cfg.ca_cert.empty() || cfg.ca_key.empty() || cfg.cert_dir.empty()) {
         apiError(ctx, HTTP_STATUS_BAD_REQUEST, "ca/cert-dir not configured");
@@ -272,37 +451,54 @@ static void handleCertIssue(const AdminDeps& d, const HttpContextPtr& ctx, const
 #if defined(WITH_OPENSSL)
     std::string certPem, keyPem;
     unsigned long long serial = 0;
-    if (issueCert(cfg, san, days, certPem, keyPem, serial) != 0) {
+    if (issueCert(cfg, o, certPem, keyPem, serial) != 0) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "issue failed");
         return;
     }
     unsigned long long issueMs = (unsigned long long)time(NULL) * 1000;
-    unsigned long long expireMs = issueMs + (unsigned long long)days * 86400 * 1000;
+    unsigned long long expireMs = issueMs + (unsigned long long)o.days * 86400 * 1000;
 
     // 落盘：crt/key（0600）+ index.txt 台账
     mkdir(cfg.cert_dir.c_str(), 0700);
-    std::string base = cfg.cert_dir + "/" + san;
+    std::string base = cfg.cert_dir + "/" + o.primary;
     FILE* fp = fopen((base + ".crt").c_str(), "w");
     if (fp) { fputs(certPem.c_str(), fp); fclose(fp); chmod((base + ".crt").c_str(), 0600); }
     fp = fopen((base + ".key").c_str(), "w");
     if (fp) { fputs(keyPem.c_str(), fp); fclose(fp); chmod((base + ".key").c_str(), 0600); }
     fp = fopen((cfg.cert_dir + "/index.txt").c_str(), "a");
     if (fp) {
-        fprintf(fp, "%s|%s|%llu|%llu|%llu\n", san.c_str(), certRole.c_str(), serial, issueMs, expireMs);
+        fprintf(fp, "%s|%s|%llu|%llu|%llu\n", o.primary.c_str(), certRole.c_str(), serial,
+                issueMs, expireMs);
         fclose(fp);
     }
 
-    writeAudit(d, role, "certs.issue", san + " days=" + std::to_string(days));
+    writeAudit(d, role, "certs.issue",
+               o.primary + " days=" + std::to_string(o.days) + " key=" + o.key_type +
+                   (o.key_type == "rsa" ? "/" + std::to_string(o.key_bits) : "/" + o.curve));
     json j;
-    j["san"] = san;
+    j["san"] = o.primary;
+    j["cn"] = o.cn;
     j["serial"] = serial;
     j["expire_ms"] = expireMs;
     j["cert"] = certPem;
     j["key"] = keyPem;
+    j["ca"] = readFileText(cfg.ca_cert);
     ctx->send(j.dump());
 #else
     apiError(ctx, HTTP_STATUS_NOT_IMPLEMENTED, "built without OpenSSL");
 #endif
+}
+
+static void handleCertCa(const AdminDeps& d, const HttpContextPtr& ctx) {
+    const AdminConfig& cfg = *d.cfg;
+    std::string pem = cfg.ca_cert.empty() ? std::string() : readFileText(cfg.ca_cert);
+    if (pem.empty()) {
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "ca certificate not configured");
+        return;
+    }
+    json j;
+    j["cert"] = pem;
+    ctx->send(j.dump());
 }
 
 static void handleCertRevoke(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
@@ -378,6 +574,7 @@ static void handleCertSign(const AdminDeps& d, const HttpContextPtr& ctx, const 
 void AdminServer::registerCertRoutes() {
     AdminDeps d = deps();
     onRoute(d, "cert.read", "GET", "/api/v1/certs", handleCerts);
+    onRoute(d, "cert.read", "GET", "/api/v1/certs/ca", handleCertCa);
     onRoleRoute(d, "cert.write", "POST", "/api/v1/certs/issue", handleCertIssue);
     onRoleRoute(d, "cert.write", "POST", "/api/v1/certs/revoke", handleCertRevoke);
     onRoleRoute(d, "cert.write", "POST", "/api/v1/certs/sign", handleCertSign);
