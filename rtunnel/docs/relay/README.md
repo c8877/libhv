@@ -8,8 +8,8 @@ relay 本身不解析 SSH，也不存业务数据（除 SQLite 管理库与文�
 ```bash
 build/bin/rtunnel-relay --host 0.0.0.0 --port 8443 \
     --admin 0.0.0.0:9443 --admin-token <首次初始化令牌> \
-    --admin-db /var/lib/rtunnel/admin.db \
-    --admin-file-dir /var/lib/rtunnel/files
+    --admin-db /var/lib/rtunnel/relay/admin.db \
+    --admin-file-dir /var/lib/rtunnel/relay/files
 ```
 
 第一次部署：浏览器打开管理台 → 输入 `--admin-token` + 管理员用户名/密码 → 创建 admin。
