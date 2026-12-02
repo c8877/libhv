@@ -179,7 +179,7 @@ bool AdminDb::deployJobCreate(long long host_id, const std::string& host, const 
                               long long& out_id, std::string& err) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    // 部署作业也是一种任务：目标主机在 target，安装参数在 payload（见 docs/design/tasks.md §3）
+    // 部署作业也是一种任务：目标主机在 target，安装参数在 payload（见 rtunnel/docs/design/tasks.md §3）
     json payload;
     payload["host_id"] = host_id;
     payload["user"] = user;

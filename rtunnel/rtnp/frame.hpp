@@ -1,5 +1,5 @@
 #pragma once
-// RTNP v1 —— 反向通道协议（见 docs/design/rtunnel.md）
+// RTNP v1 —— 反向通道协议（见 rtunnel/docs/design/rtunnel.md）
 //
 // 帧头固定 16 字节，大端：
 //   magic[4] "RTNP" | version(1) | type(1) | flags(2) | stream_id(4) | length(2) | reserved(2)

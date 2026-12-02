@@ -3,7 +3,7 @@
 // 每一行任务的状态都在 tasks 表里：status + next_run_ms 决定这次该做什么，
 // 所以 start（queued -> 起传输）与 poll（running -> 查进度）不是两个接口，
 // 而是同一次 tick 内的状态分支。拆成接口要每 tick 扫两遍表、再加一套 claim
-// 协议，行为不会变；见 docs/design/tasks.md §6。
+// 协议，行为不会变；见 rtunnel/docs/design/tasks.md §6。
 //
 // 阶段顺序固定：批次（batch=true）先跑，行级后跑。同一 tick 里刚被释放的
 // 批次因此能立刻推进，不用等下一秒。

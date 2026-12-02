@@ -1,7 +1,7 @@
 # 接入账号与 Token（设计稿）
 
 状态：P1–P3 已实现；P4 仅完成审计与文档，旧凭据导入未做（原因见 §10）  
-关联：`docs/design/rtunnel.md`
+关联：[`rtunnel.md`](rtunnel.md)
 
 ---
 
@@ -771,9 +771,9 @@ P4  审计完善、文档与运维说明（旧凭据导入不做）
 ```
 rtunnel/common/sha256.*            自带 SHA-256（relay 无 OpenSSL 也能校验）
 rtunnel/common/token_util.*        Token 生成 / base64url / 周期边界
-rtunnel/relay/admin/backend/admin_db_accounts.cpp   账号与 Token 存取
-rtunnel/relay/admin/backend/api_accounts.cpp        管理 API
-rtunnel/relay/admin/web/src/pages/accounts.vue         接入账号页
+rtunnel/relay/admin/backend/auth/admin_db_accounts.cpp   账号与 Token 存取
+rtunnel/relay/admin/backend/auth/api_accounts.cpp        管理 API
+rtunnel/relay/admin/web/src/pages/access/index.vue       接入账号页（详情 `access/[id].vue`）
 ```
 
 协议扩展在 `rtnp/frame.hpp`（`TOKEN_*` 错误码）与 `common/tunnel_link.cpp`（auth_type=1、

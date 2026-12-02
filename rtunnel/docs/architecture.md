@@ -12,7 +12,7 @@
 连接把帧转过去。整条链路上 B 不解析 SSH，只搬字节。
 
 选择反向通道而不是端口映射/内网穿透的原因、被否掉的方案，见
-[`../../docs/design/rtunnel.md`](../../docs/design/rtunnel.md)。
+[`design/rtunnel.md`](design/rtunnel.md)。
 
 ## 模块划分
 
@@ -197,14 +197,13 @@ A/C 支持最多 8 个 relay 地址，顺序即优先级，按序尝试并保持
 
 ## 目录与部署形态
 
-| 组件 | 安装前缀 | 配置 | 二进制 |
-|---|---|---|---|
-| relay | `/opt/rtunnel/relay` | `/etc/rtunnel/relay.env` | `bin/rtunnel-relay`（版本化软链） |
-| agent | `/opt/rtunnel/agent` | `/opt/data/etc/rtunnel-agent.args` + `.json` | `bin/rtunnel-agent` |
-| client | `/opt/rtunnel/client` | `/etc/rtunnel/client.env` | `bin/rtunnel-client` |
+安装前缀、配置路径、数据与文件仓库位置只在 [`README.md`](README.md#默认端口与文件位置) 的
+「默认端口与文件位置」维护；包内布局与 `install.sh` 契约见
+[`design/deploy-packages.md`](design/deploy-packages.md) §1、§4、§5。
 
-自举只需要 `rtunnel-client`：`rt-bootstrap.sh` 取 `packages/<组件>/latest/<arch>.json`
-→ 下载 → 校验 sha256 → 解包 → `install.sh`。细节见 [`dev.md`](dev.md)。
+三个组件都是「版本化二进制 + 当前软链」的布局，只有 relay 主动监听；自举只需要
+`rtunnel-client`：`rt-bootstrap.sh` 取 `packages/<组件>/latest/<arch>.json` → 下载 →
+校验 sha256 → 解包 → `install.sh`。命令见 [`dev.md`](dev.md)。
 
 ## 已知限制
 

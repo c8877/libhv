@@ -2,7 +2,7 @@
 
 状态：已实现；交互设计保留在本文，代码见 `rtunnel/relay/admin/web/src/pages/access/[id].vue`
 
-关联：`docs/design/account-token.md`
+关联：[`account-token.md`](account-token.md)
 
 ---
 

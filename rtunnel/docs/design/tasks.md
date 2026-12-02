@@ -3,8 +3,8 @@
 目标：把「往一批目标投递一个动作，并按状态、重试、截止、取消推进」这件事收敛成一套记录和
 一个调度内核；执行语义（SSH、relay 帧、设备命令）留在各自的 runner 里，不强行合并。
 
-本文是任务模型的唯一依据：`docs/design/rtunnel.md` 里 `distribution_tasks` / `relay_sync_task` /
-`deploy_jobs` 三张表的描述已被 `tasks` / `task_batches` / `task_events` 取代。
+本文是任务模型的唯一依据。旧实现的三张表（`distribution_tasks` / `relay_sync_task` /
+`deploy_jobs`）已由 `tasks` / `task_batches` / `task_events` 取代，迁移过程见 §9。
 
 落地进度见 §14。
 
@@ -16,11 +16,13 @@
                    file runner      ota runner       relay runner      deploy runner
                    (relay 帧)       (relay 帧)       (批次 + relay 帧)  (worker + SSH)
                           │               │                │                │
-                   distribution      distribution     distribution      deploy_jobs
-                     tasks             tasks             tasks            (待并入)
+                     kind=file        kind=ota         kind=relay        kind=deploy
 ```
 
-## 1. 现状盘点
+## 1. 迁移前的现状（历史）
+
+> 这一节描述的是收敛之前的状态，只用于理解为什么要统一；当前实现已经全部落到
+> `tasks` / `task_batches` / `task_events`，见 §3–§5 和 §14。
 
 | | 分发 / OTA | 中继列表下发 | 部署作业 | 自愈（operations） |
 |---|---|---|---|---|
@@ -264,7 +266,9 @@ class TaskEngine {
 - `pages/relay-list.vue` 只留地址字典与列表编辑，同步任务列表进任务页；
 - 不新增表格实现，继续用 `el-table`/`el-pagination`，与服务、文件页保持同一套交互。
 
-## 9. 迁移步骤
+## 9. 迁移步骤（已完成）
+
+> 下面三段是当时的落地顺序，保留下来方便回溯；结果见 §14。
 
 按可独立交付切三段，前一段不依赖后一段：
 

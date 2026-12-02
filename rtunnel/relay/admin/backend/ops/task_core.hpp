@@ -1,8 +1,8 @@
 // 任务内核：状态词表、退避策略、取消集合。
 //
-// 分发（file/ota）、中继列表下发（relay）逐设备行已经共用 distribution_tasks 与同一个 tick，
-// 但它们各写各的状态判断、退避算式和取消机制。这里先把这三样收敛成一份，
-// 调度器本身（engine）与表结构在后续阶段再统一，见 docs/design/tasks.md。
+// 分发（file/ota）、中继列表下发（relay）逐设备行、部署（deploy）统一记在 tasks，
+// 状态词表、退避算式和取消机制只在这里维护一份；表结构与调度见
+// rtunnel/docs/design/tasks.md。
 #pragma once
 
 #include <mutex>

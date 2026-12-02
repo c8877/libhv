@@ -152,7 +152,8 @@ RTUNNEL_PKG_RUNNER="qemu-arm-static -L <sysroot>" \
 `RTUNNEL_PKG_CLIENT=<path>` / `RTUNNEL_PKG_CLIENT=0`。`build_mp135.sh` 会一起交叉编译
 client 并传 `RTUNNEL_ARCH=armv7l`。
 
-`install.sh` 的退出码：2 参数错、3 权限不足、5 包校验失败、6 版本降级（`--force` 才装）。
+`install.sh` 的退出码（2 参数错、3 权限不足、4 无可回滚版本、5 包校验失败、6 版本降级、
+7 启后健康检查失败）以 [`design/deploy-packages.md`](design/deploy-packages.md) §5 为准。
 `--start/--restart` 才动 systemd，重启失败自动回滚一次；没有 systemd 时改调
 `restart.sh`，不会“假装启动成功”。容器里用 `--no-units`（`RTUNNEL_INSTALL_NO_UNITS=1`）
 完全不碰 unit。

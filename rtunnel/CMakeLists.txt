@@ -1,4 +1,4 @@
-# rtunnel：A/B/C 三件套（协议见 docs/design/rtunnel.md）
+# rtunnel：A/B/C 三件套（协议见 rtunnel/docs/design/rtunnel.md）
 # C++ 对象化结构：rtnp/ 协议库 + common/ 共享组件 + client|agent|relay 各自目录
 if(NOT WITH_OPENSSL)
     message(STATUS "rtunnel: 需要 OpenSSL（SHA-256/HMAC/随机数/证书都复用 libssl），WITH_OPENSSL=OFF 时跳过")

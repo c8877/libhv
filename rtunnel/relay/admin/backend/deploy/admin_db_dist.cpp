@@ -45,7 +45,7 @@ bool AdminDb::distInsert(const std::string& batch, const std::string& devid, con
                          const std::string& version, long long* id) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    // 逐 kind 的差异都在 payload 里（见 docs/design/tasks.md §3）
+    // 逐 kind 的差异都在 payload 里（见 rtunnel/docs/design/tasks.md §3）
     json payload;
     payload["file"] = file;
     payload["size"] = size;

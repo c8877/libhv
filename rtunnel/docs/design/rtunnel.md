@@ -1,5 +1,8 @@
 # 反向通道 rtunnel 设计（A → B → C）
 
+> 状态：设计稿。协议以本文 §8 和 `rtnp/frame.hpp` 为准；管理台的操作、页面、权限与参数以
+> [`../relay/admin.md`](../relay/admin.md) 为准；两者与代码冲突时以代码为准并回填文档。
+
 > 拓扑/流程/时序/状态图（Mermaid + ASCII）与配置、状态、参数表见
 > [`rtunnel-diagrams.md`](rtunnel-diagrams.md)。
 
@@ -8,7 +11,7 @@
 > 隧道不解析上层协议，只搬字节。不支持 UDP：HTTP/3、QUIC、DNS over UDP 都无法承载。
 
 > 传输：A↔B、B↔C 均为 **TCP**（TLS 作为加密层，生产开启）
-> 关联：`docs/cn/socks5.md`、`examples/socks5_proxy_server.c`、`event/socks5.c`
+> 关联：[`docs/cn/socks5.md`](../../../docs/cn/socks5.md)、`examples/socks5_proxy_server.c`、`event/socks5.c`
 
 ---
 
@@ -367,7 +370,7 @@ sequenceDiagram
 | `0x3B` | `DIAG_INFO` | C→B | `str json {ok,name,size,sha256,error}`，sid 回显 |
 | `0x3C` | `DIAG_DATA` | C→B | 原始字节，按 32KiB 顺序分块，sid 回显 |
 | `0x3D` | `DIAG_END` | C→B | `str json {ok,size,sha256,error}`，sid 回显 |
-| `0x3E` | `STORAGE_REQ` | B→C | `str json {mount,path,depth}`，sid 为请求号；`path` 为子树根，`depth` 是相对该目录的回传层级 |
+| `0x3E` | `STORAGE_REQ` | B→C | `str json {mount,path,depth,force}`，sid 为请求号；`path` 为子树根，`depth` 是相对该目录的回传层级，`force=1` 跳过缓存重扫 |
 | `0x3F` | `STORAGE_INFO` | C→B | `str json {ok,mount,total_kb,used_kb,free_kb,reserved_kb,dirs,files,scan_ms,truncated,skipped,error}` |
 | `0x40` | `STORAGE_DATA` | C→B | 原始字节：首字节 `\1` + gzip(整份响应 JSON)，按 32KiB 顺序分块；`\0` 表示未压缩明文 |
 | `0x41` | `STORAGE_END` | C→B | `str json {ok,size,error}`，sid 回显 |
@@ -380,6 +383,7 @@ sequenceDiagram
 | `0x48` | `SCAN_INFO` | C→B | `str json {ok,error,engine,cidr,scanned,duration_ms,items}`，sid 回显；`items` 每项 `{host,port,service,rtt_ms}` |
 | `0x49` | `NMAP_REQ` | B→C | `str json` 场景化 nmap 参数（`target/profile/timing/port_mode/…`），sid 为请求号；目标只允许私有 IPv4 网段 |
 | `0x4A` | `NMAP_INFO` | C→B | `u16 part + u16 total + str chunk`，按 24KB 顺序分块回传；拼好后是 `{ok,error,version,command,hosts,text,…}`，sid 回显 |
+| `0x4B` | `STORAGE_SNAP` | C→B | 主动推：`u32 gen + u16 part + u16 total + u8 flags(bit0=gzip, bit1=done) + str key + 分块字节`，按 `key` 拼装、`gen` 变化即丢弃重来；扫描期间每 1.2s 一份，`ok=false` 是终态 |
 
 **会话级（stream_id > 0）**
 
@@ -595,6 +599,9 @@ StreamMeta { a_conn_id, a_sid, c_conn_id, c_sid, state, opened_at }
 
 ## 13. 管理台与运维面
 
+本节记设计取舍与数据模型；页面布局、权限点、操作步骤以
+[`../relay/admin.md`](../relay/admin.md) 为准，路由与字段以 `openapi.json` 为准。
+
 B 内置管理台（libhv HttpService + WebSocket），**独立 worker 线程**，relay 状态经
 `hloop_post_event` 回投到 relay 线程，数据面不加锁。
 
@@ -618,8 +625,8 @@ B 内置管理台（libhv HttpService + WebSocket），**独立 worker 线程**�
 ### 13.2 系统信息与能力配置
 
 - `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A, str json)`：B 按需请求，C 返回运行时/系统快照；
-- `NET_REQ(0x33, str json {scope,proc,limit})` / `NET_INFO(0x34, str json)`：B 按需请求
-  网络与 IPC 快照，C 在后台线程采集后回帧（sid 回显请求号）；
+- `NET_REQ(0x33, str json {scope,proc,page,page_size,q,listen,utype,ipc_kind,refresh})` /
+  `NET_INFO(0x34, str json)`：B 按需请求网络与 IPC 快照，C 在后台线程采集后回帧（sid 回显请求号）；
   relay 仅内存缓存，详情页打开时刷新一次，不周期上报
 - 快照字段：version/args/caps、uname/CPU/内存/分区/负载/网卡、证书（mTLS 未配置则 `mtls=false`）
 - `CONFIG_SET(0x1B)` / `CONFIG_ACK(0x1C, sid 回显)`：在线修改 `ports` 与 `shell`；
@@ -629,54 +636,18 @@ B 内置管理台（libhv HttpService + WebSocket），**独立 worker 线程**�
 
 ### 13.3 接口
 
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/api/v1/overview` | 汇总（agents/clients/streams/bytes/version） |
-| GET | `/api/v1/agents`、`/api/v1/agents/{devid}` | 设备列表/详情 |
-| GET | `/api/v1/agents/{devid}/{sysinfo,ttys,metrics/series}` | 设备运行信息、串口、指标 |
-| GET | `/api/v1/agents/{devid}/net` | 网络与 IPC 快照（scope/proc/limit/refresh） |
-| GET | `/api/v1/agents/{devid}/procs[/{pid}]` | 进程列表与详情 |
-| POST | `/api/v1/agents/{devid}/procs/signal` | 结束进程 / 发送信号 |
-| POST | `/api/v1/agents/{devid}/exec` | 执行白名单内的命令（argv，不经过 shell），见 §13.13 |
-| POST | `/api/v1/operations/plan`、`/{id}/apply`、`/{id}/verify` | 操作作业三阶段，见 §13.13 |
-| GET | `/api/v1/operations` | 作业列表（按 devid / limit） |
-| PUT | `/api/v1/agents/{devid}/caps` | 在线改端口/Shell/串口/OTA 开关（按字段校验资源键） |
-| POST | `/api/v1/agents/{devid}/scan`、`/api/v1/agents/{devid}/nmap` | 设备子网扫描、场景化 nmap，见 §13.9.2 |
-| GET | `/install/{token}`、`/install/{token}/pkg` | 一键安装脚本与安装包（`purpose=install` 临时 atk，不走管理鉴权） |
-| POST | `/install/{token}/register` | 目标机登记设备指纹，绑定安装令牌签发的 dtk |
-| POST | `/api/v1/agents/{devid}/kick` | 强制设备下线（agent 自动重连） |
-| GET | `/api/v1/clients`、`/api/v1/streams` | 客户端与流列表 |
-| DELETE | `/api/v1/streams/{a_sid}` | 踢单个会话（双侧 RESET） |
-| GET | `/api/v1/devices`、`PUT /api/v1/devices/{devid}/owner` | 设备归属 |
-| GET/POST/PUT/DELETE | `/api/v1/permission/groups[/{id}]` | 权限组（资源/设备/成员） |
-| GET/PUT | `/api/v1/permission/groups/{id}/members` | 权限组成员 |
-| GET | `/api/v1/permission/resources`、`PUT /permission/resources/{key}` | 功能资源字典 |
-| GET | `/api/v1/permission/subjects`、`GET/PUT /permission/subjects/{type}/{id}/groups` | 授权对象与权限组绑定 |
-| GET | `/api/v1/permission/dicts?kind=resources|devices|ports|ttys` | 四类字典分页 |
-| GET/POST/PUT/DELETE | `/api/v1/permission/dict/{ports,ttys}[/{id}]` | 端口/串口字典、批量新增与删除 |
-| PUT | `/api/v1/permission/devices/{devid}` | 设备资源改名/停用/换租户 |
-| GET/POST/PUT/DELETE | `/api/v1/client-accounts[/{id}]` | 接入账号（带 `tenant_id`）；含 `/effective`、`/{id}/tokens` |
-| PUT/POST/DELETE | `/api/v1/client-tokens/{id}`、`/rotate` | Token 限额、启停、轮换、吊销 |
-| GET/POST/PUT/DELETE | `/api/v1/admin-tokens[/{id}]`、`/{id}/rotate` | 管理台 API Token；manager 管自己的，admin 管全部，Token 不能管理 Token |
-| GET/POST/PUT/DELETE | `/api/v1/users[/{id}]` | 管理台账号、角色、状态、密码、权限组 |
-| GET/PUT | `/api/v1/settings` | 运行参数（上传上限、会话、锁定时长等） |
-| GET/POST | `/api/v1/distributions[/{id}]` | 文件分发任务与重试/取消/延长/校验 |
-| GET | `/api/v1/audit` | 审计（登录、OPEN、踢、证书、文件、终端、权限变更） |
-| GET | `/api/v1/events` | SSE 事件流（设备/会话/审计/告警/任务），支持 Last-Event-ID，见 §13.14 |
-| GET/POST/PUT/DELETE | `/api/v1/playbooks[/{id}]`、`/{id}/run`、`/fires` | 自愈规则与触发记录，见 §13.16 |
-| GET | `/api/v1/agents/{devid}/metrics/history` | 分钟级指标（cpu/内存/负载/网卡），见 §13.14 |
-| GET | `/api/v1/usage` | 用量报表（日聚合）：流量/会话/设备在线，可按 `tenant_id` 过滤，见 §13.10 |
-| GET/POST/PUT | `/api/v1/tenants[/{id}]` | 租户列表/新建/改名启停，见 §13.11 |
-| GET/PUT | `/api/v1/billing/prices[/{metric}]`、`/billing/summary` | 价目与费用试算，见 §13.12 |
-| GET/POST/PUT | `/api/v1/billing/statements[/{id}]`、`/{id}/csv` | 账期结算单与导出，见 §13.12 |
-| GET/POST | `/api/v1/certs`、`/api/v1/certs/issue`、`/sign`、`/revoke` | 证书台账/签发/CSR 签名/吊销（admin） |
-| GET/POST/DELETE/PUT | `/api/v1/files[/{name}]` | 文件列表/上传/下载/删除/原子编辑（编辑需 manager+，上限可配置，默认 32 MiB；文件名白名单） |
-| GET | `/api/v1/uploads/{name}` | 分片上传状态与续传 |
-| GET/POST | `/api/v1/alerts/status`、`/api/v1/alerts/test` | 告警发送结果与测试 |
-| GET | `/metrics` | Prometheus 文本指标 |
-| WS | `/ws/shell?devid=..`、`/ws/tty/{devid}/{alias}` | 浏览器终端、串口调试（会话 Cookie） |
-| WS | `/ws/fs/{devid}`、`/ws/svc/{devid}` | 设备文件/服务通道；浏览器用会话 Cookie，脚本用 `Authorization: Bearer` |
-| POST | `/api/v1/shutdown` | 优雅退出 |
+HTTP/WS 路由以构建期生成的 `openapi.json` 为准（管理台「接口文档」页与 MCP 工具同源），
+这里只留跨接口的约定，不再维护第二份路由表：
+
+- 管理面 `/api/v1/*` 一律经路由装饰器鉴权（`auth` 或资源键）；未鉴权的只有登录、初始化与
+  `/install/:token`。
+- `/install/{token}`、`/{token}/pkg`、`/{token}/register` 用 `purpose=install` 的临时 atk，
+  不走管理鉴权，只能取安装包、登记设备指纹，到期失效。
+- WebSocket：`/ws/shell`、`/ws/tty/{devid}/{alias}`、`/ws/fs/{devid}`、`/ws/svc/{devid}`；
+  浏览器用会话 Cookie，脚本用 `Authorization: Bearer`。WS 没有 `HttpContext`，身份在 open 时
+  解析一次并存进会话。
+- 列表的筛选/分页/排序规则见 [`../relay/admin.md`](../relay/admin.md)；权限点与页面入口也以
+  那份文档为准。
 
 ### 13.4 Web 终端
 
@@ -698,27 +669,11 @@ B 内置管理台（libhv HttpService + WebSocket），**独立 worker 线程**�
 
 ### 13.6 文件分发任务
 
-**数据表**
+**记录模型**
 
-```sql
-distribution_tasks(
-  id, batch_id, devid, file_name, file_size, file_sha, sub_dir, target_path,
-  status, start_at_ms, deadline_at_ms, retry_count, max_retries, next_retry_ms,
-  extend_count, sent, error, relay_tid, actor, created_ms, started_ms, finished_ms
-);
-file_meta(name, size, mtime_ms, sha256);
-```
-
-**状态**
-
-```
-scheduled → queued → running → success
-                       ├─ 失败且 retry < max → queued（30/60/120s）
-                       ├─ 重试耗尽 → failed
-                       └─ 超过截止 → timeout（可延长一次，≤+24h）
-queued/scheduled → canceled
-创建时同 devid + 同 sha 已有 success/conflict → conflict
-```
+逐设备任务记在 `tasks`（`kind=file`），批次在 `task_batches`；状态词表、迁移表、重试退避、
+截止与取消全部走任务内核（[`tasks.md`](tasks.md) §3–§5），这里不再重复。`file_meta` 是文件仓库
+的元数据缓存（name/size/mtime/sha256）。
 
 **接口**
 
@@ -838,7 +793,7 @@ relay 在 agent `AUTH_OK` 之后、以及同步任务下发时发送 `RELAY_LIST
 - 列表是全局的，不提供逐设备指派：要让设备换 relay，只能把当前 relay 移出列表并开启
   `allow_leave`，这会影响所有仍连在那台 relay 上的设备；逐设备迁移需要额外的设备级覆盖表
 - 主动下发走同步任务：任务快照当前列表（`list_json` + `list_rev` + `allow_leave`），
-  逐设备行复用 `distribution_tasks`（`kind='relay'`），支持定时开始、分批灰度、
+  逐设备行复用 `tasks`（`kind='relay'`，批次在 `task_batches`），支持定时开始、分批灰度、
   失败率闸门、暂停/继续/取消/重试
 - 逐设备以 ACK 的 `rev` 对齐：`rev` 相同且 `ok=true` 记成功；离线设备保持 `pending`。
   `AUTH_OK` 下发的是**当前**列表，因此只有当前 rev 仍等于任务快照时该行才收敛；
@@ -863,9 +818,10 @@ SSH 地址与凭据，平台直接连过去装 agent/relay/client。
   之后指纹不一致直接拒绝，提示删掉对应行（防中间人）。
 - **凭据不入库**：密码与私钥在 `<admin.db 同目录>/deploy/<host_id>.secret|.key`（0600），
   `deploy_hosts.secret_set` 只表示有没有存过；所有接口只回 `secret_set`。
-- **作业模型**：`deploy_hosts` + `deploy_jobs`。一台主机同时只允许一个未结束作业；
+- **作业模型**：`deploy_hosts` + `tasks`（`kind='deploy'`）。一台主机同时只允许一个未结束作业；
   作业在后台 worker 里执行，逐步写 `step` 与 `log`（保留尾部 128KB），页面轮询
-  `/api/v1/deploy/jobs/:id` 出实时日志；取消只置标志，SSH 读循环看到后断开通道。
+  `/api/v1/deploy/jobs/:id` 出实时日志；`step`/`log` 逐条落 `task_events`，任务列表也能按
+  `kind=deploy` 查。取消只置标志，SSH 读循环看到后断开通道。
 - **步骤**：预检（连通性、`uname -m` 与包架构比对、是否 root、有无 systemd）→ SFTP 传包到
   `/tmp/rtunnel-deploy-<id>` → `tar --strip-components=1` 解包 → 写配置（agent 的
   `/opt/data/etc/rtunnel-agent.args`、relay 的 `/etc/rtunnel/relay.env`、client 的
@@ -932,7 +888,7 @@ SSH 地址与凭据，平台直接连过去装 agent/relay/client。
   `openStreamSocket()` 用 socketpair + 收发线程把 RTNP DATA 流伪装成普通 fd，直接交给
   libssh2；发送方向受 credit 限制，接收方向先入队、写完本地再回 `WINDOW`，形成端到端
   背压（否则 relay 的发送缓冲会被撑爆而断链）。
-- **部署复用**：`deploy_jobs` 的 `options.via_devid` 指向跳板设备，预检/传包/解包/写参数/
+- **部署复用**：`tasks` 里 deploy 行的 `payload.options.via_devid` 指向跳板设备，预检/传包/解包/写参数/
   install.sh/重启/验证全部沿用 13.9.1。`options.devid=auto` 会用目标机 `uname -m` +
   第一块有 MAC 的网卡现算 `<mac>`（架构另由 `caps.arch` 上报，不再拼进 ID）。
 - **边界**：目标机仍要能直连主 relay 数据面；设备不做数据面中继。凭据只存在 relay 的
@@ -1470,7 +1426,7 @@ N 项数据…模型没有给出总结”），保证 `reply` 不为空——前
 | `platform_overview` | relay 实时计数 + 告警状态 | 平台整体是否正常 |
 | `list_streams` | relay `agents` 上的流 | 谁正连着设备、多少会话 |
 | `list_clients` | relay `conns` 里的 client | 哪些接入账号在线 |
-| `list_tasks` | `distribution_tasks` | 升级/分发到哪了、为什么失败 |
+| `list_tasks` | `tasks` / `task_batches` | 升级/分发到哪了、为什么失败 |
 | `list_tenants` | `tenants` + 当月用量 | 有几个客户、谁的额度快满 |
 | `billing_summary` | `usage_daily` × `price_rules` | 这个月大概多少钱 |
 | `list_accounts` | `client_accounts` | 客户账号与令牌数 |

@@ -75,32 +75,10 @@ rtunnel-agent-<ver>-<arch>/        （文件名 rtunnel-agent-<lite|web>-<ver>-<
 
 ## 3. 命令链路
 
-```bash
-# 0) 构建（内嵌前端版 relay，单二进制交付）
-cmake -S . -B build_static -DRTUNNEL_ADMIN_WEB=ON -DBUILD_SHARED=OFF
-cmake --build build_static --target rtunnel-relay-embedded rtunnel-agent rtunnel-client -j8
-cmake --build build_static --target rtunnel-deploy -j8
-
-# 1) 打包（三个组件同构）
-./rtunnel/deploy/build_packages.sh 1.4.130 --arch x86_64
-./rtunnel/deploy/package_agent.sh 1.4.130          # agent 的 lite/web 变体
-
-# 2) 发布（幂等：同 sha256 跳过）
-RT=https://relay:9443 ATK_FILE=/etc/rtunnel/atk \
-  ./rtunnel/deploy/publish.sh --component all --version 1.4.130 --arch x86_64
-
-# 3) 目标机自举（relay 为例；client 首次需预置）
-RT=https://relay:9443 ATK_FILE=/etc/rtunnel/atk \
-  ./rt-bootstrap.sh --component relay --version latest --arch x86_64 --start
-
-# 4) 日常运维
-/opt/rtunnel/relay/install.sh --status
-/opt/rtunnel/relay/install.sh --rollback --restart
-# 无 systemd（容器 / /tmp 部署）：装完用包内的 restart.sh，读 $PREFIX/etc/relay.env
-/tmp/rtunnel/relay/restart.sh --prefix /tmp/rtunnel/relay --log /tmp/rtunnel/relay.log
-# 无 systemd 的开机自启与存活看护（crontab，重复执行只替换自己的行）
-/tmp/rtunnel/relay/install-boot.sh --prefix /tmp/rtunnel/relay --log /tmp/rtunnel/relay.log
-```
+构建 → 打包 → 发布 → 自举的具体命令只在 [`../dev.md`](../dev.md) 的「打包」「发布与自举」
+维护，这里不重复。链路本身是：构建（静态、内嵌前端）→ 打包（三组件同构，agent 分 lite/web）
+→ 发布到 `<admin-file-dir>/packages/`（同 sha256 幂等跳过）→ 目标机用 `rt-bootstrap.sh`
+取 `latest` 指针、校验 sha256、解包、执行包内 `install.sh`。
 
 ## 4. 自举时序
 

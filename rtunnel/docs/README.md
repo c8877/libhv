@@ -18,14 +18,15 @@ rtunnel 用 A（开发者机）→ B（有公网的 relay）→ C（设备）三
 | [`client/README.md`](client/README.md) | A 端：SOCKS5、端口映射、按需 shell、repo 子命令 | 开发者 |
 | [`agent/README.md`](agent/README.md) | C 端：能力开关、系统信息、本地页、文件/服务管理、子网扫描/nmap | 设备侧 |
 | [`agent/ota.md`](agent/ota.md) | OTA 流程、状态机、失败回滚 | 发版/现场 |
+| [`design/rtunnel.md`](design/rtunnel.md) | 反向通道的取舍、协议表、状态机、管理面设计推演 | 要追根因的人 |
+| [`design/tasks.md`](design/tasks.md) | 任务模型：分发 / OTA / 中继下发 / 部署作业 | 改任务或调度的人 |
+| [`design/rtunnel-diagrams.md`](design/rtunnel-diagrams.md) | 拓扑、流程、时序、状态图（Mermaid + ASCII） | 汇报 / 理解链路 |
+| [`design/account-token.md`](design/account-token.md) | 接入账号与 Token 的身份模型、限速限额 | 改接入或权限 |
+| [`design/account-detail.md`](design/account-detail.md) | 账号详情页与 Token 管理的交互设计 | 改账号页的人 |
+| [`design/deploy-packages.md`](design/deploy-packages.md) | 包格式、仓库布局、自举链路 | 改打包/发布的人 |
 
-设计推演（反向通道的取舍、协议表、状态机）在
-[`../../docs/design/rtunnel.md`](../../docs/design/rtunnel.md)，任务（分发/OTA/中继下发/部署作业）
-的统一模型在 [`../../docs/design/tasks.md`](../../docs/design/tasks.md)；图表汇总在
-[`rtunnel-diagrams.md`](../../docs/design/rtunnel-diagrams.md)，接入账号/Token 与详情页的
-设计稿在 [`account-token.md`](../../docs/design/account-token.md)、
-[`account-detail.md`](../../docs/design/account-detail.md)，部署包格式在
-[`deploy-packages.md`](../../docs/design/deploy-packages.md)；测试环境直推在
+`design/` 保存的是「为什么这样做」和协议细节；行为以代码和 `architecture.md` 为准，
+发现两处不一致时先改代码再回填文档。测试环境直推在
 [`../deploy/DEPLOY.md`](../deploy/DEPLOY.md)。
 
 ## 5 分钟跑通（明文）
@@ -76,11 +77,11 @@ Host PILE-000123
 | 管理台 | 不开，需 `--admin ADDR` | 常用 `:9443`，可自签 HTTPS |
 | A 端 SOCKS5 | `127.0.0.1:1080` | `--socks5` 可省略，省略后不再占 1080 |
 | agent 本地页 | `127.0.0.1:8080` | `--local-web` 开启，`false` 关闭 |
-| relay 安装前缀 | `/opt/rtunnel/relay` | 配置 `PREFIX/etc/relay.env` |
+| relay 安装前缀 | `/opt/rtunnel/relay` | 配置 `/etc/rtunnel/relay.env`（无 systemd 用 `PREFIX/etc/relay.env`） |
 | agent 安装前缀 | `/opt/rtunnel/agent` | 配置 `/opt/data/etc/rtunnel-agent.{args,json}` |
-| client 安装前缀 | `/opt/rtunnel/client` | 配置 `/etc/rtunnel/client.env` |
-| 管理数据 | `--admin-db`（SQLite） | 部署包放 `PREFIX/var/admin.db` |
-| 文件仓库 | `--admin-file-dir` | 部署包放 `PREFIX/var/files` |
+| client 安装前缀 | `/opt/rtunnel/client` | 配置 `/etc/rtunnel/client.env`（无 systemd 用 `PREFIX/etc/client.env`） |
+| 管理数据 | `--admin-db`（SQLite） | systemd 下 `STATE_DIR/admin.db`（默认 `/var/lib/rtunnel/relay`），无 systemd 用 `PREFIX/var` |
+| 文件仓库 | `--admin-file-dir` | 同上，`STATE_DIR/files` |
 
 设备侧一切可变文件都在 `/opt/data`（数据分区，重启/升级保留）；
 relay 自己的配置在 `/etc/rtunnel/relay.env`。

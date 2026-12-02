@@ -163,7 +163,7 @@ public:
     // 统一任务视图（ops/task_store.cpp）：跨 kind 的列表/详情/事件，给 /api/v1/tasks 用。
     // 逐 kind 的读写仍走各自的适配函数，这里只做「一张表里怎么读」。
     // kinds 为空表示「没有任何可读的 kind」；dev_scoped 时只对设备类任务套设备范围，
-    // 部署作业是主机维度，不参与设备过滤（见 docs/design/tasks.md §7）。
+    // 部署作业是主机维度，不参与设备过滤（见 rtunnel/docs/design/tasks.md §7）。
     bool taskList(const TaskQuery& q, int page, int per_page, std::string& json_out, int& total);
     bool taskSummary(const std::vector<std::string>& kinds, const std::vector<std::string>& devids,
                      bool dev_scoped, std::string& json_out);

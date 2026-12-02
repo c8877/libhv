@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """协议文档与新代码的一致性检查。
 
-- `rtnp/frame.hpp` 里的每个帧类型都必须在 docs/design/rtunnel.md 出现
+- `rtnp/frame.hpp` 里的每个帧类型都必须在 rtunnel/docs/design/rtunnel.md 出现
 - 文档里的常量（MAX_PAYLOAD、版本号）要和代码一致
 - frame.hpp 顶部指向的文档路径必须存在
 
@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 REPO = os.path.dirname(ROOT)
 FRAME_HPP = os.path.join(ROOT, "rtnp", "frame.hpp")
-DOC = os.path.join(REPO, "docs", "design", "rtunnel.md")
+DOC = os.path.join(ROOT, "docs", "design", "rtunnel.md")
 
 ENUM_RE = re.compile(r"^\s*([A-Z][A-Z0-9_]*)\s*=\s*0x[0-9A-Fa-f]+\s*,?")
 
@@ -50,7 +50,7 @@ def main():
 
     # 代码顶部注释指向的文档
     head = src[:600]
-    m = re.search(r"docs/design/[a-z_]+\.md", head)
+    m = re.search(r"(?:rtunnel/)?docs/design/[a-z_]+\.md", head)
     if m:
         target = os.path.join(REPO, m.group(0))
         check("frame.hpp 引用的文档存在", os.path.isfile(target), m.group(0))
