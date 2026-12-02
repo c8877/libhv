@@ -23,6 +23,7 @@ void printRelayUsage(const char* argv0) {
             "Usage: %s [--host H] [--port P] [--allow-all]\n"
             "          [--drain-timeout MS] [--stream-idle SEC]\n"
             "          [--tls-cert crt --tls-key key [--tls-ca ca]]\n"
+            "          [--security-profile N]\n"
             "          [--log-level debug|info|warn|error|off] [--verbose]\n"
             "          [--log-file PREFIX [--log-max-mb N]] [--log-json]\n"
             "          [--admin 127.0.0.1:9443 [--admin-token T] [--admin-db PATH]\n"
@@ -59,6 +60,12 @@ OptionsResult parseRelayOptions(int argc, char** argv, RelayOptions& relay, Admi
             const char* v = valueOf(argc, argv, i);
             if (!v) return OptionsResult::UsageError;
             relay.tls_key = v;
+        } else if (strcmp(a, "--security-profile") == 0) {
+            const char* v = valueOf(argc, argv, i);
+            if (!v) return OptionsResult::UsageError;
+            relay.security_profile = atoi(v);
+            if (relay.security_profile < 0) relay.security_profile = 0;
+            if (relay.security_profile > 3) relay.security_profile = 3;
         } else if (strcmp(a, "--tls-ca") == 0) {
             const char* v = valueOf(argc, argv, i);
             if (!v) return OptionsResult::UsageError;

@@ -83,10 +83,11 @@ public:
                              std::set<long long> scoped_tokens,
                              std::map<std::string, long long> device_tenants) = 0;
     virtual void setAuthPolicies(const std::string& json) = 0;
-    // 设备签到校验：devid + dtk + 指纹分量 JSON，由管理面注入（同进程直接查库）
+    // 设备签到校验：devid + dtk + 指纹分量 JSON，由管理面注入（同进程直接查库）。
+    // allow_anonymous=true 对应准入等级 0：不校验令牌与指纹，只做停用等访问控制。
     using AgentAuthHook = std::function<bool(const std::string& devid, const std::string& dtk,
                                              const std::string& fp_json, const std::string& peer_ip,
-                                             std::string& err)>;
+                                             bool allow_anonymous, std::string& err)>;
     virtual void setAgentAuthHook(AgentAuthHook fn) = 0;
     virtual bool sendConfig(const char* devid, uint32_t sid, const std::string& json) = 0;
     virtual std::string configAck(const char* devid, uint32_t sid, uint64_t* ts) = 0;
@@ -159,6 +160,11 @@ public:
     virtual void subscribeMetrics(const char* devid, long long ttl_ms) = 0;
     virtual void setMetricsSampleAll(bool on) = 0;
     virtual void setMetricsSampleIntervalMs(long long ms) = 0;
+    // agent 准入等级 0..3 与数据面 TLS 能力（给设置页做保存前校验）
+    virtual void setSecurityProfile(int profile) = 0;
+    virtual int  securityProfile() const = 0;
+    virtual bool dataPlaneTls() const = 0;
+    virtual bool dataPlaneMtls() const = 0;
     virtual std::string tokenUsageSnapshot() = 0;
     virtual std::string takeUsageEvents() = 0;
 

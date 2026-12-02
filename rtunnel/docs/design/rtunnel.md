@@ -330,7 +330,7 @@ sequenceDiagram
 |---|---|---|---|
 | `0x01` | `HELLO` | 双向 | `u8 role`(1=C,2=A) + `u8 ver` + `str agent_ver` + `u32 capabilities` |
 | `0x02` | `HELLO_ACK` | B→对端 | `u16 max_payload` + `u8 auth_methods`(bit0 mTLS,1 token) + `u32 keepalive_ms` + `u32 capabilities` |
-| `0x03` | `AUTH` | 双向 | C：`str devid` + `u8 auth_type`(0=无凭证，仅按需 agent `a:<user>`；2=`AUTH_DTK` dtk- 设备令牌) + `str dtk` + `str 指纹分量 JSON`；A：`str identity`（保留）+ `u8 auth_type`(0=none,1=`AUTH_RTK` rtk-,3=`AUTH_INTERNAL_PROXY` 内部代理) + `str token`（尾部扩展字段旧端忽略） |
+| `0x03` | `AUTH` | 双向 | C：`str devid` + `u8 auth_type`(0=无凭证，仅准入等级 0 或按需 agent `a:<user>`；2=`AUTH_DTK` dtk- 设备令牌) + `str dtk` + `str 指纹分量 JSON`；A：`str identity`（保留）+ `u8 auth_type`(0=none,1=`AUTH_RTK` rtk-,3=`AUTH_INTERNAL_PROXY` 内部代理) + `str token`（尾部扩展字段旧端忽略） |
 | `0x04` | `AUTH_OK` | B→对端 | `str devid`（规范化）+ `u32 keepalive_ms` |
 | `0x05` | `AUTH_FAIL` | B→对端 | `u16 code + str msg` |
 | `0x06` | `PING` | 双向 | `u64 时间戳ms` |
@@ -513,10 +513,15 @@ StreamMeta { a_conn_id, a_sid, c_conn_id, c_sid, state, opened_at }
 ## 12. 安全边界
 
 - **信任模型**：B 是可信中继，TLS 在 B 终结；SSH 仍是 A↔C 端到端加密，B 只见密文与元数据。
-- **设备身份**：mTLS（可选）+ 设备令牌（dtk）+ 设备指纹。
+- **设备身份**：按管理台的准入等级（`security.profile`，0–3）决定校验强度：
+  - 0：不认证，`AUTH.devid` 直接注册；只保留停用设备检查。
+  - 1：dtk（`purpose='device'`，只存 SHA-256）+ 现场指纹；默认等级。
+  - 2：在 1 之上要求数据面走 TLS（relay 启动时配 `--tls-cert/--tls-key`）。
+  - 3：在 2 之上要求客户端证书（`--tls-ca`），devid 必须与证书 SAN 一致。
+  - 等级由管理面设置推送到数据面原子变量，改配置不用重启；2/3 缺少 TLS 能力时管理台拒绝保存。
   - mTLS 开启时 devid 取自证书 SAN，`AUTH.devid` 与 SAN 不符即 `AUTH_FAIL`。
-  - 每个设备都必须有 `purpose='device'` 的 dtk（只存 SHA-256）。一键安装与 SSH 部署都会
-    在安装前签发并在 `device_creds` 登记 devid→dtk→指纹，一个 dtk 只能登记一台设备。
+  - 等级 ≥1 时每个设备都必须有 dtk。一键安装与 SSH 部署都会在安装前签发并在
+    `device_creds` 登记 devid→dtk→指纹，一个 dtk 只能登记一台设备。
   - 设备把 dtk 与现场采集的 machine-id/DMI/MAC 分量一起放在 `AUTH` 尾部；relay 查库核对：
     dtk 必须与登记值一致，指纹必须一致，不一致直接拒绝并记录 `fp_mismatch_*`。
   - 没有 `device_creds` 记录的设备一律拒绝（不能靠首次连接自封）；relay 没接账号库
@@ -525,7 +530,7 @@ StreamMeta { a_conn_id, a_sid, c_conn_id, c_sid, state, opened_at }
     不需要 dtk，只校验 mTLS SAN。
   - 指纹哈希在两端各自计算，网络只传分量；规范化规则见 `common/device_fp.cpp`。
   - 边界：指纹是设备**自报**的分量，能拦住换机、克隆镜像和手工改 devid，但不是 TPM 级证明；
-    dtk 仍是 bearer secret，AUTH 在明文 TCP 上可被嗅探。生产环境应开数据面 TLS，
+    dtk 仍是 bearer secret，AUTH 在明文 TCP 上可被嗅探。生产环境应把等级提到 2/3，
     并把 dtk 当成和 rtk 同级的凭据管理。
 - **开发者身份**：A 只能用管理台签发的 `rtk-` 接入令牌，身份由令牌决定（`identity` 字段
   不参与认证）；mTLS 开启时再叠加证书 SAN 校验。`atk-` 只用于管理台 HTTP 接口。

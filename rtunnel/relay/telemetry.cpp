@@ -152,6 +152,20 @@ void RelayServer::setMetricsSampleIntervalMs(long long ms) {
     metric_interval_ms = ms;
 }
 
+void RelayServer::setSecurityProfile(int profile) {
+    if (profile < 0) profile = 0;
+    if (profile > 3) profile = 3;
+    int old = security_profile_.exchange(profile);
+    if (old == profile) return;
+    logf_("[relay] security profile %d -> %d", old, profile);
+    if (profile >= 2 && !data_plane_tls) {
+        logf_e_("[relay] security profile %d needs data-plane TLS (--tls-cert/--tls-key)", profile);
+    }
+    if (profile == 3 && !require_mtls) {
+        logf_e_("[relay] security profile 3 needs --tls-ca for client certificates");
+    }
+}
+
 // 30s 一次：给「已订阅且距上次采样已满 60s」的在线设备要一份增量 sysinfo。
 // 用增量模式（mode=1）：只带 CPU/负载/内存/网卡，比全量省一半以上。
 // 设备不回也没关系，下一轮会再要一次。

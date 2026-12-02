@@ -37,7 +37,25 @@ void RelayServer::handleAuthFrame(RelayConn* c, rtnp::Frame* f) {
                 hio_close(c->io);
                 return;
             }
-            if (!ondemand) {
+            // 准入等级：0 不认证、1 dtk、2 TLS + dtk、3 mTLS + dtk。
+            // 等级由管理面设置推送，数据面的 TLS 能力在启动时固定。
+            const int profile = securityProfile();
+            const bool tls_link = hio_get_ssl(c->io) != NULL;
+            if (profile >= 2 && !tls_link) {
+                logf_e_("[relay] device auth rejected: %s (profile %d requires TLS)",
+                        c->devid, profile);
+                sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::UNAUTHORIZED, "tls required");
+                hio_close(c->io);
+                return;
+            }
+            if (profile >= 3 && !dataPlaneMtls()) {
+                logf_e_("[relay] device auth rejected: %s (profile 3 requires --tls-ca)", c->devid);
+                sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::UNAUTHORIZED,
+                        "client certificate required");
+                hio_close(c->io);
+                return;
+            }
+            if (profile >= 1 && !ondemand) {
                 // 普通设备必须用一键安装签发的 dtk + 现场指纹签到
                 if (auth_type != rtnp::AUTH_DTK || dtk.empty() || fp_json.empty()) {
                     logf_e_("[relay] device auth rejected: %s (device token required)",
@@ -47,7 +65,7 @@ void RelayServer::handleAuthFrame(RelayConn* c, rtnp::Frame* f) {
                     return;
                 }
             }
-            else if (auth_type != 0 && auth_type != rtnp::AUTH_DTK) {
+            else if (ondemand && auth_type != 0 && auth_type != rtnp::AUTH_DTK) {
                 sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::PROTOCOL_ERROR, "bad auth payload");
                 hio_close(c->io);
                 return;
@@ -55,18 +73,34 @@ void RelayServer::handleAuthFrame(RelayConn* c, rtnp::Frame* f) {
             // A 侧按需 agent 用 a:<user> 注册，证书 SAN 仍是 user（复用客户端证书）
             const char* san_expect = c->devid;
             if (ondemand) san_expect += 2;
-            if (!checkPeerSan(c, san_expect, "device", "devid")) return;
-            // 设备签到：dtk + 指纹由管理台的账号库校验；没有注入校验器说明
-            // 这套 relay 没接账号库，任何设备都不放行（不再有“只信 devid”的退路）。
-            if (!agent_auth_hook_) {
-                logf_e_("[relay] device auth rejected: %s (admin db not attached)", c->devid);
-                sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::UNAUTHORIZED, "device auth unavailable");
-                hio_close(c->io);
-                return;
+            // 等级 3 必须出示证书；1/2 只在 relay 配了 --tls-ca 时校验
+            if (!checkPeerSan(c, san_expect, "device", "devid", profile >= 3)) return;
+            if (profile == 0 && !ondemand) {
+                // 无认证档：不校验 dtk 与指纹，但仍让管理面挡住已停用的设备。
+                if (agent_auth_hook_) {
+                    std::string aerr;
+                    if (!agent_auth_hook_(c->devid, std::string(), std::string(),
+                                          c->remote_addr, true, aerr)) {
+                        logf_e_("[relay] device rejected: %s (%s)", c->devid, aerr.c_str());
+                        sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::UNAUTHORIZED,
+                                aerr.empty() ? "device disabled" : aerr.c_str());
+                        hio_close(c->io);
+                        return;
+                    }
+                }
             }
-            if (!ondemand) {
+            else if (!ondemand) {
+                // 设备签到：dtk + 指纹由管理台的账号库校验；没有注入校验器说明
+                // 这套 relay 没接账号库，任何设备都不放行（不再有“只信 devid”的退路）。
+                if (!agent_auth_hook_) {
+                    logf_e_("[relay] device auth rejected: %s (admin db not attached)", c->devid);
+                    sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::UNAUTHORIZED,
+                            "device auth unavailable");
+                    hio_close(c->io);
+                    return;
+                }
                 std::string aerr;
-                if (!agent_auth_hook_(c->devid, dtk, fp_json, c->remote_addr, aerr)) {
+                if (!agent_auth_hook_(c->devid, dtk, fp_json, c->remote_addr, false, aerr)) {
                     logf_e_("[relay] device auth rejected: %s (%s)", c->devid, aerr.c_str());
                     sendErr(c->io, rtnp::AUTH_FAIL, 0, rtnp::UNAUTHORIZED,
                             aerr.empty() ? "device auth failed" : aerr.c_str());

@@ -364,6 +364,15 @@ int RelayServer::start(const RelayOptions& opts) {
     const int port = opts.port;
     allow_all = opts.allow_all ? 1 : 0;
     require_mtls = opts.tls_ca.empty() ? 0 : 1;
+    data_plane_tls = !opts.tls_cert.empty() && !opts.tls_key.empty();
+    security_profile_.store(opts.security_profile < 0 ? 0 : (opts.security_profile > 3 ? 3 : opts.security_profile));
+    if (security_profile_.load() >= 2 && !data_plane_tls) {
+        fprintf(stderr, "[relay] security profile %d requires --tls-cert/--tls-key; agents will be rejected\n",
+                security_profile_.load());
+    }
+    if (security_profile_.load() == 3 && !require_mtls) {
+        fprintf(stderr, "[relay] security profile 3 requires --tls-ca; agents will be rejected\n");
+    }
     drain_timeout_ms = opts.drain_timeout_ms;
     stream_idle_timeout_ms = opts.stream_idle_timeout_ms;
     if (require_mtls && (opts.tls_cert.empty() || opts.tls_key.empty())) {

@@ -58,6 +58,24 @@ const h = require('../lib/harness')
   h.check('告警组能跳到告警页',
     (await alertBar.locator('button', { hasText: '看告警列表' }).count()) === 1)
 
+  // 接入安全等级是 0–3 的下拉，不用手输数字
+  const secPanel = p.locator('.set-body .panel').filter({ hasText: '接入安全' }).first()
+  h.check('有接入安全分组', (await secPanel.count()) === 1)
+  await secPanel.locator('.panel-head button', { hasText: '编辑' }).click()
+  await p.waitForSelector('.el-dialog:visible', { timeout: 5000 })
+  await p.waitForTimeout(300)
+  const sel = p.locator('.el-dialog:visible .el-select')
+  h.check('等级用 el-select', (await sel.count()) === 1, await sel.count())
+  if (await sel.count()) {
+    await sel.click()
+    await p.waitForTimeout(200)
+    const opts = await p.locator('.el-select-dropdown:visible .el-select-dropdown__item').count()
+    h.check('等级下拉有 4 个选项', opts === 4, opts)
+    await p.keyboard.press('Escape')
+  }
+  await p.locator('.el-dialog:visible button', { hasText: '取消' }).click()
+  h.check('取消不提交设置', puts.length === 1, JSON.stringify(puts))
+
   h.check('无 JS 错误', errs.length === 0, errs)
   await b.close()
   h.finish()

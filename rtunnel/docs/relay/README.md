@@ -24,6 +24,7 @@ build/bin/rtunnel-relay --host 0.0.0.0 --port 8443 \
 | `--host/--port` | 隧道监听地址，默认 `0.0.0.0:8443` |
 | `--allow-all` | 跳过权限组鉴权（仅本地测试） |
 | `--tls-cert/--tls-key [--tls-ca]` | 服务端 TLS；给 `--tls-ca` 即要求客户端证书（mTLS） |
+| `--security-profile N` | agent 准入等级 0–3（默认 1）；管理台「设置 → 接入安全」可覆盖 |
 | `--admin ADDR --admin-token T` | 管理台监听；token 仅用于首次初始化 |
 | `--admin-threads N` | 管理面 HTTP worker 数，默认 4，范围 1..32 |
 | `--admin-db PATH` | SQLite 账号库，默认 `rtunnel-admin.db`（需 OpenSSL 构建） |
@@ -51,6 +52,8 @@ build/bin/rtunnel-relay --port 8443 --tls-cert server.crt --tls-key server.key
 - 设备除了（可选的）mTLS，还必须过设备签到：`AUTH` 带 `dtk` 与现场采集的指纹分量，
   relay 查 `device_creds` 核对，dtk 不一致/指纹变化/设备停用都拒绝。dtk 由管理台的一键
   安装或部署作业签发，见 [`deploy.md`](deploy.md)。
+- 准入等级 0–3 是上面的组合开关：0 无认证、1 dtk（默认）、2 TLS + dtk、3 mTLS + dtk。
+  等级 2/3 要求启动时已带对应的 TLS 参数；管理台设置页会按实际能力校验，不满足拒绝保存。
 - C 侧用 `--tls-cert/--tls-key` 提供设备证书；`--tls-sni` 填 B 证书的主机名。
 - 管理台 HTTPS 与数据面 TLS 是两套参数，互不影响。自签证书首次访问需手动信任。
 

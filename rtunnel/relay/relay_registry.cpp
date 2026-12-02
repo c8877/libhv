@@ -299,7 +299,8 @@ void RelayServer::forward(RelayConn* to, uint8_t type, uint32_t sid, const uint8
 
 // mTLS 身份校验：对端证书 SAN 必须与 AUTH 声称的身份一致（agent 的 devid、
 // client 的 user）——身份取自证书，不信任自报。返回 1 = 通过，0 = 已拒绝并关闭。
-int RelayServer::checkPeerSan(RelayConn* c, const char* claimed, const char* what, const char* id_name) {
+int RelayServer::checkPeerSan(RelayConn* c, const char* claimed, const char* what,
+                             const char* id_name, bool need_cert) {
     // 吊销黑名单优先于一切：身份被吊销即拒（与是否 mTLS 无关）
     if (isRevoked(claimed)) {
         logf_("[relay] %s identity revoked: %s=%s", what, id_name, claimed);
@@ -307,7 +308,7 @@ int RelayServer::checkPeerSan(RelayConn* c, const char* claimed, const char* wha
         hio_close(c->io);
         return 0;
     }
-    if (!require_mtls) return 1;
+    if (!require_mtls && !need_cert) return 1;
 #ifdef WITH_OPENSSL
     char san[256] = {0};
     if (peer_cert_san(hio_get_ssl(c->io), san, sizeof(san)) != 0 ||

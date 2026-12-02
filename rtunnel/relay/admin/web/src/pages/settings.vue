@@ -46,7 +46,10 @@
                :width="isPhone ? '94%' : '560px'">
       <el-form label-width="150px" class="edit-form">
         <el-form-item v-for="d in (group ? group.defs : [])" :key="d.key" :label="d.label">
-          <el-input v-if="isText(d)" v-model="form[d.key]"
+          <el-select v-if="d.key === 'security.profile'" v-model="form[d.key]">
+            <el-option v-for="o in profileOptions" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
+          <el-input v-else-if="isText(d)" v-model="form[d.key]"
                     :type="d.secret ? 'password' : 'text'" :show-password="!!d.secret"
                     :maxlength="Number(d.maxlen) || 64" />
           <template v-else>
@@ -91,6 +94,12 @@ const dlg = ref(false)
 const saving = ref(false)
 const group = ref(null)
 const form = reactive({})
+const profileOptions = [
+  { value: 0, label: '0 · 不认证直连' },
+  { value: 1, label: '1 · dtk 认证' },
+  { value: 2, label: '2 · TLS + dtk' },
+  { value: 3, label: '3 · 双向证书（mTLS）' },
+]
 const alertStatus = ref(null)
 const testing = ref(false)
 const alertText = computed(() => {
@@ -114,6 +123,10 @@ function isText(d) {
 function valueOf(d) {
   const v = st.value[d.key]
   if (d.secret) return v ? '已配置' : '—'
+  if (d.key === 'security.profile') {
+    const o = profileOptions.find((x) => String(x.value) === String(v))
+    return o ? o.label : (v === undefined || v === '' ? '—' : v)
+  }
   return v === undefined || v === '' ? '—' : v
 }
 

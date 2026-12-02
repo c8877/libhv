@@ -58,6 +58,7 @@ python3 rtunnel/tests/stream_idle_e2e.py   # 流空闲回收：闲置 RESET、�
 python3 rtunnel/tests/stream_kick_e2e.py   # 踢流：新连接抢占旧连接、旧连接收到 RESET
 python3 rtunnel/tests/rid_e2e.py           # 请求 id：响应头 → 访问日志 → 内部代理 → OPEN
 python3 rtunnel/tests/permission_e2e.py    # 权限：混合组端口范围、WS 按会话判定身份
+python3 rtunnel/tests/security_profile_e2e.py # 准入等级 0–3：dtk/TLS/mTLS 与设置页校验
 python3 rtunnel/tests/usage_e2e.py         # 用量：流量/会话/在线计量、日聚合
 python3 rtunnel/tests/tenant_e2e.py        # 多租户：隔离、停用、用量归集、套餐
 python3 rtunnel/tests/bandwidth_e2e.py     # 带宽整形：限速生效、不丢数据

@@ -62,10 +62,11 @@ jobs:
       - name: e2e
         run: python3 rtunnel/tests/e2e.py
 
-      - name: rid / permission
+      - name: rid / permission / security profile
         run: |
           python3 rtunnel/tests/rid_e2e.py
           python3 rtunnel/tests/permission_e2e.py
+          python3 rtunnel/tests/security_profile_e2e.py
 
       - name: relay logs on failure
         if: failure()

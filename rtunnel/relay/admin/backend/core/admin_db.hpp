@@ -417,8 +417,9 @@ public:
     // 设备签到：devid + dtk + 指纹分量 JSON，三者缺一不可。
     // 设备必须先登记（一键安装的 register，或部署作业内部登记），
     // dtk 必须与登记值一致、指纹必须一致，设备被停用时直接拒绝。
+    // allow_anonymous=true（准入等级 0）跳过令牌/指纹校验，只保留停用检查。
     bool deviceAuth(const std::string& devid, const std::string& dtk, const std::string& fp_json,
-                    const std::string& peer_ip, std::string& err);
+                    const std::string& peer_ip, bool allow_anonymous, std::string& err);
     // 一键安装的登记：把 devid 与安装令牌绑定的 dtk、现场指纹写进 device_creds
     bool deviceInstallRegister(const std::string& devid, long long install_token_id,
                                const std::string& fp_json, const std::string& arch,

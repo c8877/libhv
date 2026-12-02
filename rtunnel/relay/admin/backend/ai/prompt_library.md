@@ -189,6 +189,13 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
 - 连不上按层排查：client 是否上线（令牌/账号状态）→ 设备是否在线 → 接入账号是否有该设备与端口（ACL）→ agent 是否允许 shell/端口 → 网络与 relay 地址。
 - 典型错误：OPEN_FAIL acl denied（权限组没设备/端口）、shell disabled（agent 未 --allow-shell）、401（令牌无效/过期/账号停用）、404（设备不存在或离线）。
 
+## access-profiles | 安全等级,准入,profile,认证等级,直连,dtk,tls,mtls,双向证书,不认证
+- agent 连 relay 的门槛在「设置 → 接入安全」配置 `security.profile`，0–3，保存后约 0.5 秒生效，不用重启。
+- 0 不认证直连（仅可信内网）；1 dtk + 指纹（默认）；2 TLS + dtk；3 双向证书 mTLS + dtk。
+- 2 需要 relay 启动时带 --tls-cert/--tls-key，3 还需要 --tls-ca；不满足时设置页会拒绝保存。
+- 停用设备在所有等级都会被拒；降低等级不会断开已在线设备，只影响新连接。
+- agent 侧 2/3 仍要自己带 --tls-ca（3 还要 --tls-cert/--tls-key）；一键安装只签发 dtk。
+
 ## terminal-files | 终端,shell,文件,上传,下载,编辑,日志,服务,systemd,journalctl
 - Web 终端：管理台 /ws/shell?devid=...，需要 device.terminal；agent 侧还要允许 shell。
 - 文件管理：/ws/fs/{devid}，根目录受 agent --file-root 限制；文本编辑、上传（原子写 .part→rename）、下载、删除；默认上传上限 32 MiB，文件名白名单。

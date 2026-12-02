@@ -13,6 +13,7 @@ struct RelayOptions {
     std::string tls_cert;
     std::string tls_key;
     std::string tls_ca;                       // 非空即要求对端证书（mTLS）
+    int         security_profile = 1;         // agent 准入等级 0..3，管理面设置可覆盖
     bool        allow_all = false;            // 测试开关：跳过分组鉴权
     uint32_t    drain_timeout_ms = 10000;     // SIGTERM 后等连接收尾的上限
     uint32_t    stream_idle_timeout_ms = 1800000;  // 流空闲回收（0 = 关闭）

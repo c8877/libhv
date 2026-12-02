@@ -11,6 +11,7 @@
 #include "relay_ota.hpp"
 #include "relay_types.hpp"
 
+#include <atomic>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -226,6 +227,12 @@ public:
     void setMetricsSampleAll(bool on);
     // 采样间隔（默认 60s）。设备多时可以调大，测试时可以调小。
     void setMetricsSampleIntervalMs(long long ms);
+    // agent 准入等级 0..3（见 relay_auth）：0 无认证、1 dtk、2 TLS+dtk、3 mTLS。
+    // 由管理面按设置推送；数据面 TLS 能力在启动时固定，等级升到 2/3 时要求已配置。
+    void setSecurityProfile(int profile);
+    int  securityProfile() const { return security_profile_.load(std::memory_order_relaxed); }
+    bool dataPlaneTls() const { return data_plane_tls; }
+    bool dataPlaneMtls() const { return require_mtls != 0; }
 
     // 更新下发给 agent 的地址列表（relay 线程）。servers 为空表示停用下发。
     // 内容变化时更新 rev 并清空旧 ACK；只改期望状态，设备上线在 AUTH_OK 后自动对齐。
@@ -345,6 +352,8 @@ private:
     uint32_t tty_list_seq = 0;
     int         allow_all = 0;   // --allow-all 测试开关：跳过分组鉴权
     int         require_mtls = 0;
+    bool        data_plane_tls = false;  // 监听是否带服务端证书
+    std::atomic<int> security_profile_{1};
     GroupAcl                  acl_;   // 管理台分组授权（relay 线程只读）
     std::unordered_map<std::string, TokenPolicy> token_cache;  // sha256 hex -> policy
     std::unordered_map<std::string, int> account_active;       // username -> 1/0
@@ -389,7 +398,9 @@ private:
     void         streamRemove(RelayStream* s);
     void         sendErr(hio_t* io, uint8_t type, uint32_t sid, uint16_t code, const char* msg);
     void         forward(RelayConn* to, uint8_t type, uint32_t sid, const uint8_t* payload, uint16_t len, uint16_t flags = 0);
-    int          checkPeerSan(RelayConn* c, const char* claimed, const char* what, const char* id_name);
+    // need_cert=true 时即使没配 --tls-ca 也要求对端证书（准入等级 3）
+    int          checkPeerSan(RelayConn* c, const char* claimed, const char* what,
+                              const char* id_name, bool need_cert = false);
     void         registryRemove(RelayConn* c);
     void         connCloseAllStreams(RelayConn* c, uint16_t code);
 public:

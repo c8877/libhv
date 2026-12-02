@@ -206,8 +206,9 @@ int AdminServer::start(const AdminConfig& cfg) {
             if (relay_ != nullptr) {
                 relay_->setAgentAuthHook([this](const std::string& devid, const std::string& dtk,
                                                 const std::string& fp_json,
-                                                const std::string& peer_ip, std::string& err) {
-                    return core_->db.deviceAuth(devid, dtk, fp_json, peer_ip, err);
+                                                const std::string& peer_ip, bool allow_anonymous,
+                                                std::string& err) {
+                    return core_->db.deviceAuth(devid, dtk, fp_json, peer_ip, allow_anonymous, err);
                 });
             }
             // 启动时把下发表（relay_list）装进 relay（此时 loop 还没跑，仍在 relay 线程）
@@ -260,6 +261,7 @@ int AdminServer::start(const AdminConfig& cfg) {
         std::string metric_backlog;   // 写库失败时留着下一轮补写
         int sample_all_pushed = -1;   // -1 = 还没同步给 relay
         int interval_pushed = -1;
+        int profile_pushed = -1;
         while (!core_->stop.stopped()) {
             if (waitStop(500)) break;
             if (relay_ != nullptr) {
@@ -278,6 +280,15 @@ int AdminServer::start(const AdminConfig& cfg) {
                     interval_pushed = interval_s;
                     callRelay([this, interval_s]() {
                         relay_->setMetricsSampleIntervalMs((long long)interval_s * 1000);
+                        return std::string("1");
+                    });
+                }
+                // 准入等级同样只有 relay 知道怎么执行：设置一变就推过去
+                int profile = settingInt("security.profile", 1);
+                if (profile != profile_pushed) {
+                    profile_pushed = profile;
+                    callRelay([this, profile]() {
+                        relay_->setSecurityProfile(profile);
                         return std::string("1");
                     });
                 }

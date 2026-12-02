@@ -29,6 +29,7 @@ const Def kDefs[] = {
     {"auth.password_min",    "8",   6, 32,       "密码最小长度",   "位",  "账号安全", "密码允许的最小长度"},
     {"auth.lock_fails",      "5",   1, 20,       "登录失败锁定",   "次",  "账号安全", "连续失败多少次后锁定账号"},
     {"auth.lock_minutes",    "5",   1, 120,      "锁定时长",       "分钟","账号安全", "账号锁定持续时间"},
+    {"security.profile",     "1",   0, 3,        "接入安全等级",   "级",  "接入安全", "0 不认证直连；1 dtk 认证；2 TLS + dtk；3 双向证书（mTLS）"},
     {"term.max_sessions",    "4",   1, 32,       "单账号最大终端数","个", "终端", "单账号同时打开的终端数量"},
     {"audit.retention_days", "30",  7, 365,      "审计保留",       "天",  "审计", "审计日志保留天数"},
     {"ui.site_title",        "rtunnel", 0, 0,    "站点标题",       "",    "展示", "浏览器标题和页面标题"},
@@ -137,7 +138,13 @@ static std::map<std::string, std::string> defaultSettings() {
     return m;
 }
 
-void AdminServer::loadSettings() { core_->settings.load(core_->db, defaultSettings()); }
+void AdminServer::loadSettings() {
+    auto defs = defaultSettings();
+    // 库里没有这一项时用启动参数 --security-profile 作为默认值，
+    // 之后以管理台设置为准（改配置不需要重启）。
+    if (relay_ != nullptr) defs["security.profile"] = std::to_string(relay_->securityProfile());
+    core_->settings.load(core_->db, defs);
+}
 
 bool AdminServer::setSettingCached(const std::string& key, const std::string& val,
                                    const std::string& by) {
@@ -197,6 +204,23 @@ static int handleSettingsSet(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (next.empty()) {
         apiError(ctx, HTTP_STATUS_BAD_REQUEST, "nothing to update");
         return HTTP_STATUS_BAD_REQUEST;
+    }
+    // 等级 2/3 依赖数据面的 TLS 能力：能力在 relay 启动时固定，配置错只能重启，
+    // 所以保存前就按实际能力拒绝，避免“设置成功、设备全被拒”。
+    auto sp = next.find("security.profile");
+    if (sp != next.end() && d.relay != nullptr) {
+        int profile = atoi(sp->second.c_str());
+        if (profile >= 2 && !d.relay->dataPlaneTls()) {
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST,
+                     "security.profile: relay 未启用数据面 TLS（--tls-cert/--tls-key），"
+                     "不能启用等级 2/3");
+            return HTTP_STATUS_BAD_REQUEST;
+        }
+        if (profile >= 3 && !d.relay->dataPlaneMtls()) {
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST,
+                     "security.profile: relay 未配置 --tls-ca，不能启用等级 3");
+            return HTTP_STATUS_BAD_REQUEST;
+        }
     }
     std::string by = currentActorLabel();
     for (const auto& kv : next) {

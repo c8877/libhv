@@ -340,39 +340,44 @@ bool AdminDb::adminTokenDeviceMatches(long long device_token_id, const std::stri
 
 bool AdminDb::deviceAuth(const std::string& devid, const std::string& dtk,
                          const std::string& fp_json, const std::string& peer_ip,
-                         std::string& err) {
+                         bool allow_anonymous, std::string& err) {
     if (devid.empty()) { err = "bad devid"; return false; }
-    if (!rtutil::isDeviceToken(dtk)) { err = "device token required"; return false; }
-    std::string fph = rtfp::hashOfJson(fp_json);
-    if (fph.empty()) { err = "device fingerprint required"; return false; }
+    std::string fph;
+    long long dtk_id = 0;
     long long now = nowMs();
+    if (!allow_anonymous) {
+        if (!rtutil::isDeviceToken(dtk)) { err = "device token required"; return false; }
+        fph = rtfp::hashOfJson(fp_json);
+        if (fph.empty()) { err = "device fingerprint required"; return false; }
+    }
 
     std::lock_guard<std::mutex> lk(mu_);
 
-    // 1) 设备令牌：purpose='device'、active、未过期
-    long long dtk_id = 0;
-    {
-        sqlite3_stmt* st = nullptr;
-        const char* sql =
-            "SELECT id,status,expires_at_ms,revoked_ms FROM admin_tokens"
-            " WHERE token_hash=? AND purpose='device'";
-        if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
-            err = "db error";
-            return false;
-        }
-        sqlite3_bind_text(st, 1, rtutil::sha256Hex(dtk).c_str(), -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(st) != SQLITE_ROW) {
+    // 1) 设备令牌：purpose='device'、active、未过期（等级 0 跳过）
+    if (!allow_anonymous) {
+        {
+            sqlite3_stmt* st = nullptr;
+            const char* sql =
+                "SELECT id,status,expires_at_ms,revoked_ms FROM admin_tokens"
+                " WHERE token_hash=? AND purpose='device'";
+            if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
+                err = "db error";
+                return false;
+            }
+            sqlite3_bind_text(st, 1, rtutil::sha256Hex(dtk).c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(st) != SQLITE_ROW) {
+                sqlite3_finalize(st);
+                err = "device token invalid";
+                return false;
+            }
+            dtk_id = dbColInt(st, 0);
+            std::string status = dbColText(st, 1);
+            long long expires = dbColInt(st, 2);
+            long long revoked = dbColInt(st, 3);
             sqlite3_finalize(st);
-            err = "device token invalid";
-            return false;
+            if (status != "active" || revoked != 0) { err = "device token disabled"; return false; }
+            if (expires > 0 && now >= expires) { err = "device token expired"; return false; }
         }
-        dtk_id = dbColInt(st, 0);
-        std::string status = dbColText(st, 1);
-        long long expires = dbColInt(st, 2);
-        long long revoked = dbColInt(st, 3);
-        sqlite3_finalize(st);
-        if (status != "active" || revoked != 0) { err = "device token disabled"; return false; }
-        if (expires > 0 && now >= expires) { err = "device token expired"; return false; }
     }
 
     // 2) 设备是否被停用（权限页「停用设备」要真的挡住连接）。
@@ -390,6 +395,8 @@ bool AdminDb::deviceAuth(const std::string& devid, const std::string& dtk,
             sqlite3_finalize(st);
         }
     }
+    // 等级 0 只做上面的停用检查，不要求登记与令牌
+    if (allow_anonymous) return true;
 
     // 3) 登记信息：dtk 必须一致，指纹必须一致
     long long cred_dtk = -1;
