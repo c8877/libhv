@@ -143,7 +143,8 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报�
 - 单层 tab（概览/存储/文件/服务/进程/网络/监控/串口/能力）；本地页没有 relay 会话，
   概览不显示「会话」卡，能力/采样/串口配置只读。非活动 tab 不请求，首次进入才加载。
 - 本地页与 relay 详情共用预热：agent 启动和页面打开时刷新进程/服务缓存，页面打开期间由
-  2s 的 sysinfo 轮询续期（关闭后 90s 停止），服务列表不用等 `systemctl` 首次全量扫描
+  详情页轮询（默认 10s，可调到 5s）时续期；relay 对同一设备最多 15s 发一次 `WARM_REQ`，
+  TTL 120s，关掉页面约 2 分钟后停止预热，服务列表不用等 `systemctl` 首次全量扫描
   （单核设备约 4s）。
 - HTTP：`GET /`、`/api/v1/sysinfo`、`/api/v1/procs`、`/api/v1/net`、`/api/v1/metrics`、
   `/api/v1/storage/tree`、`/api/v1/health`；文件与服务走 `GET /ws/fs`、`GET /ws/svc`。

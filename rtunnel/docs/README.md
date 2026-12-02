@@ -76,7 +76,7 @@ Host PILE-000123
 | relay 数据面 | `0.0.0.0:8443` | 部署包里常用 18443 |
 | 管理台 | 不开，需 `--admin ADDR` | 常用 `:9443`，可自签 HTTPS |
 | A 端 SOCKS5 | `127.0.0.1:1080` | `--socks5` 可省略，省略后不再占 1080 |
-| agent 本地页 | `127.0.0.1:8080` | `--local-web` 开启，`false` 关闭 |
+| agent 本地页 | `127.0.0.1:8080` | `--local-web [ADDR]` 开启；配置里 `local_web:false` 关闭 |
 | relay 安装前缀 | `/opt/rtunnel/relay` | 配置 `/etc/rtunnel/relay.env`（无 systemd 用 `PREFIX/etc/relay.env`） |
 | agent 安装前缀 | `/opt/rtunnel/agent` | 配置 `/opt/data/etc/rtunnel-agent.{args,json}` |
 | client 安装前缀 | `/opt/rtunnel/client` | 配置 `/etc/rtunnel/client.env`（无 systemd 用 `PREFIX/etc/client.env`） |
