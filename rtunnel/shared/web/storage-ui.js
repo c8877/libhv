@@ -9,13 +9,17 @@
  *
  * 数据按需加载：分区根只取一级子项，展开目录时再按路径请求它的直接子项；
  * 右键「全展开」才按 depth=32 拉整棵子树。已取回的节点缓存 5 分钟。
+ * 每个目录一次只渲染「窗口能放下的行数」，其余折叠成「还有 N 项」：
+ * 点它换下一页、上一页立即折叠，DOM 行数始终只有一屏。
  * 样式全部挂在 .rtstore 下，注入一次到 document.head，不与页面其它样式冲突。
  */
 (function (global) {
     'use strict';
 
-    var MAX_KIDS = 10;
     var FETCH_DEPTH_ALL = 32;
+    var ROW_PX = 30;      // .st-row 的高度
+    var PAGE_MIN = 6;
+    var PAGE_MAX = 50;
 
     var CSS = ''
         + '.rtstore{position:relative;min-width:0;color:var(--rt-fg,#1f2329);font-size:12px}'
@@ -179,7 +183,7 @@
         this.open = '';
         this.cache = {};
         this.expanded = {};
-        this.showAll = {};
+        this.win = {};          // path -> 当前窗口的起始下标（分页）
         this.showHidden = true;
         this.menu = { show: false, x: 0, y: 0, path: '' };
         this.timer = null;
@@ -188,10 +192,12 @@
         this.loading = false;
         this.elapsed = 0;
         this.error = '';
+        this._rows = 0;         // 一屏能放下的行数（窗口变化时重算）
+        this._rsz = null;
         this.root = null;
         this.onDocClick = this.closeMenu.bind(this);
         this.onScroll = this.closeMenu.bind(this);
-        this.onResize = this.closeMenu.bind(this);
+        this.onResize = this.onViewportChange.bind(this);
         this.onKey = this.onKeydown.bind(this);
         this._build();
     }
@@ -230,8 +236,22 @@
         document.addEventListener('keydown', this.onKey);
     };
 
+    Tree.prototype.onViewportChange = function () {
+        var self = this;
+        this.closeMenu();
+        if (this._rsz) clearTimeout(this._rsz);
+        this._rsz = setTimeout(function () {
+            self._rsz = null;
+            var n = self.calcRows();
+            if (n === self._rows) return;
+            self._rows = n;
+            self.render();
+        }, 160);
+    };
+
     Tree.prototype.destroy = function () {
         clearInterval(this.timer);
+        if (this._rsz) clearTimeout(this._rsz);
         this.timer = null;
         for (var k in this.polls) clearInterval(this.polls[k]);
         this.polls = {};
@@ -242,6 +262,7 @@
         if (this.root && this.root.parentNode) this.root.parentNode.removeChild(this.root);
         this.root = null;
         this.cache = {};
+        this.win = {};
     };
 
     Tree.prototype.setMounts = function (list) {
@@ -271,6 +292,7 @@
 
     Tree.prototype.render = function () {
         if (!this.root) return;
+        this._rows = this.calcRows();
         var self = this;
         if (!this.mounts.length) {
             this.list.innerHTML = '<div class="empty">' + esc(this.opts.emptyText || '无挂载点') + '</div>';
@@ -362,6 +384,7 @@
         if (r.kind === 'file') cls += ' file';
         if (r.kind === 'small') cls += ' small';
         return '<div class="' + cls + '" data-path="' + esc(r.path) + '" data-kind="' + r.kind + '"'
+            + (r.page ? ' data-page="' + r.page + '"' : '')
             + (r.other ? ' data-other="1"' : '')
             + (r.toggle && !r.other ? ' data-kids="1"' : '')
             + ' style="padding-left:' + (6 + r.depth * 14) + 'px">'
@@ -373,7 +396,33 @@
             + '<span class="pc">' + pctText(r.b, total) + '</span></div>';
     }
 
-    // 子项分「目录 / 文件」两组，各自最多 10 项，其余合并成「其他…」。
+    function sumB(list) {
+        var sum = 0;
+        for (var i = 0; i < list.length; i++) sum += num(list[i].b);
+        return sum;
+    }
+
+    // 一屏能放几行：按可视高度算，最少 6、最多 50，行高固定 30px
+    Tree.prototype.calcRows = function () {
+        var vh = window.innerHeight || 800;
+        var top = 0;
+        if (this.root && this.root.getBoundingClientRect) {
+            top = Math.max(0, this.root.getBoundingClientRect().top);
+        }
+        var n = Math.floor((vh - top - 160) / ROW_PX);
+        if (n < PAGE_MIN) n = PAGE_MIN;
+        if (n > PAGE_MAX) n = PAGE_MAX;
+        return n;
+    };
+
+    Tree.prototype.pageRows = function () {
+        if (!this._rows) this._rows = this.calcRows();
+        return this._rows;
+    };
+
+    // 子项只回「当前窗口」：目录在前、文件在后，各自按大小降序。
+    // 窗口之外用两条折叠行表示（前面 N 项 / 还有 N 项），数据本身仍是整层
+    // 一次取回（算父项合计必须遍历全部子项），但 DOM 只渲染一屏。
     // 返回 null 表示该目录的子项还没取过。
     Tree.prototype.kids = function (c, path) {
         var node = c.map[path];
@@ -381,30 +430,29 @@
         if (!node.kidsLoaded) return null;
         var list = node.children;
         if (!this.showHidden) list = list.filter(function (k) { return !isHiddenPath(k.p); });
-        var groups = { dir: [], file: [] };
+        var dirs = [], files = [];
         list.forEach(function (k) {
-            (k.t === 'f' || k.t === 'o' ? groups.file : groups.dir).push(k);
+            (k.t === 'f' || k.t === 'o' ? files : dirs).push(k);
         });
-        var out = [];
-        var showAll = this.showAll[path];
-        ['dir', 'file'].forEach(function (kind) {
-            var arr = groups[kind];
-            if (!arr.length) return;
+        [dirs, files].forEach(function (arr) {
             arr.sort(function (a, b) { return b.b - a.b; });
-            if (showAll) { out = out.concat(arr); return; }
-            var threshold = Math.max(node.b * 0.01, 1), keep = [], rest = [];
-            arr.forEach(function (k, i) {
-                if (i < MAX_KIDS && (k.b >= threshold || i < 3)) keep.push(k);
-                else rest.push(k);
-            });
-            out = out.concat(keep);
-            if (rest.length) {
-                out.push({
-                    other: true, group: kind, count: rest.length,
-                    b: rest.reduce(function (a, x) { return a + num(x.b); }, 0),
-                });
-            }
         });
+        var all = dirs.concat(files);
+
+        var size = this.pageRows();
+        var start = this.win[path] || 0;
+        if (start < 0 || start >= all.length) start = 0;
+        this.win[path] = start;
+
+        var out = [];
+        if (start > 0) {
+            out.push({ prev: true, count: start, b: sumB(all.slice(0, start)) });
+        }
+        out = out.concat(all.slice(start, start + size));
+        var rest = all.length - start - size;
+        if (rest > 0) {
+            out.push({ other: true, count: rest, b: sumB(all.slice(start + size)) });
+        }
         return out;
     };
 
@@ -426,10 +474,15 @@
             return Object.assign(r, base(node, depth));
         }
 
-        function other(parent, kid, depth) {
+        // 窗口折叠行：prev=前面已折叠的一段，other=后面还没显示的一段。
+        // 点一下换页，上一页的实体行随之消失，行数不会越翻越多。
+        function fold(parent, kid, depth) {
+            var isPrev = !!kid.prev;
             var r = {
                 path: parent, kind: 'other', other: true,
-                name: (kid.group === 'file' ? '其他文件 ' : '其他目录 ') + kid.count + ' 项',
+                page: isPrev ? 'prev' : 'next',
+                name: (isPrev ? '前面 ' : '还有 ') + num(kid.count) + ' 项'
+                    + (isPrev ? '（已折叠）' : ''),
                 toggle: true, open: false,
             };
             return Object.assign(r, base(kid, depth));
@@ -437,7 +490,7 @@
 
         function emit(kids, depth, parent) {
             kids.forEach(function (kid) {
-                if (kid.other) rows.push(other(parent, kid, depth));
+                if (kid.other || kid.prev) rows.push(fold(parent, kid, depth));
                 else if (kid.t === 'f' || kid.t === 'o') rows.push(leaf(kid, depth));
                 else walk(kid.p, depth);
             });
@@ -679,14 +732,18 @@
         var kind = row.getAttribute('data-kind');
         if (kind === 'loading') return;
         var path = row.getAttribute('data-path');
-        if (row.getAttribute('data-other')) {
-            this.showAll[path] = true;
+        var page = row.getAttribute('data-page');
+        if (page) {
+            var step = this.pageRows() * (page === 'next' ? 1 : -1);
+            var next = (this.win[path] || 0) + step;
+            this.win[path] = next > 0 ? next : 0;
             this.render();
             return;
         }
         if (!row.getAttribute('data-kids')) return;
         if (this.expanded[path]) {
             delete this.expanded[path];
+            delete this.win[path];
             this.render();
             return;
         }
@@ -741,13 +798,10 @@
                 if (!node) return;
                 if (open) {
                     // 子树被截断时有些后代还没取过，不能标成展开（否则一直显示加载中）
-                    if (node.kidsLoaded) {
-                        self.expanded[p] = true;
-                        self.showAll[p] = true;
-                    }
+                    if (node.kidsLoaded) self.expanded[p] = true;
                 } else {
                     delete self.expanded[p];
-                    delete self.showAll[p];
+                    delete self.win[p];
                 }
                 node.children.forEach(function (k) { walk(k.p); });
             })(path);
