@@ -1,6 +1,6 @@
 # 反向通道 rtunnel 设计（A → B → C）
 
-> 状态：设计稿。协议以本文 §8 和 `rtnp/frame.hpp` 为准；管理台的操作、页面、权限与参数以
+> 状态：已落地，本文保留设计推演与协议细节。协议以 §8 和 `rtnp/frame.hpp` 为准；管理台的操作、页面、权限与参数以
 > [`../relay/admin.md`](../relay/admin.md) 为准；两者与代码冲突时以代码为准并回填文档。
 
 > 拓扑/流程/时序/状态图（Mermaid + ASCII）与配置、状态、参数表见
@@ -167,7 +167,7 @@ mTLS 模式下 user 以客户端证书 SAN 为准：AUTH.user 与 SAN 不符即�
 
 ### 6.1 SOCKS5（推荐）
 
-A 在 UDS `~/.rt/socks.sock`（默认）或 `127.0.0.1:1080` 提供 SOCKS5，**devid 就是 CONNECT 的目标地址**：
+A 默认在 `127.0.0.1:1080` 提供 SOCKS5（`--socks5 HOST:PORT` 或 `--socks5 unix:PATH` 可改），**devid 就是 CONNECT 的目标地址**：
 
 ```
 Dev: SOCKS5 CONNECT "PILE-000123":22   (ATYP=domain)
@@ -178,7 +178,7 @@ A  : devid=PILE-000123, port=22 → 发 OPEN
 Host PILE-000123
     HostName PILE-000123
     User root
-    ProxyCommand ncat --unixsock ~/.rt/socks.sock --proxy-type socks5 --proxy %h:%p
+    ProxyCommand nc -X 5 -x 127.0.0.1:1080 %h %p
     HostKeyAlias %h
 ```
 
@@ -186,7 +186,7 @@ Host PILE-000123
 
 ### 6.2 每设备本地端口
 
-`a-cli tunnel PILE-000123` → `127.0.0.1:16022`，开发者 `ssh -p 16022 root@127.0.0.1`。A 按「端口 → devid」映射发 OPEN，不需要 SOCKS5。同一 devid 复用同一端口，进程退出回收。
+`rtunnel-client --forward 127.0.0.1:16022=PILE-000123:22` → 本地 `16022`，开发者 `ssh -p 16022 root@127.0.0.1`。A 按「端口 → devid」映射发 OPEN，不需要 SOCKS5。同一 devid 可配多条映射，进程退出回收。
 
 ---
 
@@ -672,7 +672,7 @@ HTTP/WS 路由以构建期生成的 `openapi.json` 为准（管理台「接口�
 **记录模型**
 
 逐设备任务记在 `tasks`（`kind=file`），批次在 `task_batches`；状态词表、迁移表、重试退避、
-截止与取消全部走任务内核（[`tasks.md`](tasks.md) §3–§5），这里不再重复。`file_meta` 是文件仓库
+截止与取消全部走任务内核（[`tasks.md`](tasks.md) §2–§4），这里不再重复。`file_meta` 是文件仓库
 的元数据缓存（name/size/mtime/sha256）。
 
 **接口**
@@ -1117,7 +1117,7 @@ verify → 可带探针 argv；探针 exit_code=0 才算通过
 - `plan_hash` 是规范化 plan JSON 的 sha256，apply 时比对，拦住 TOCTOU
 - `Idempotency-Key`：`(actor,key)` 唯一，重复 apply 返回首次结果，不会重跑命令
 - `risk`：1 只读、2 改运行状态、3 破坏性，按 argv 分级
-- 目前只有 `kind=exec`；svc/ota 后续复用同一张表与同一套状态机
+- 只覆盖 `kind=exec`；svc/ota 走任务内核，不并进这张表
 
 **审批闸门**
 
@@ -1164,7 +1164,6 @@ JSONL 字段：`at / actor_type / actor / action / target_type / target_id / res
 #### 边界（当前不做）
 
 - 配额只有“次数”维度（每分钟/每设备每小时），没有带宽或执行时长维度
-- 没有 playbook/自愈策略（P4）
 - 不给模型“万能 exec”：没有白名单就不可用，也不提供 shell 模式
 - 模型只能提议动作，授权仍由权限组判定；不因“是 AI”而放宽资源键
 
@@ -1266,7 +1265,7 @@ admin_routes.cpp ──(check:docs 强制对表)──▶ api-docs.js
 
 **为什么不给模型直接持令牌调 REST**：可以，但那样没有工具边界的约束。
 MCP 这一层的价值是把「哪些接口该给模型」变成显式配置（只读默认、前缀白名单），
-而不是把 138 个接口一股脑塞进上下文。
+而不是把上百个接口一股脑塞进上下文。
 
 **仍未做**：工具级的调用配额（目前靠 `ops.max_per_minute` 与令牌频率限制）、
 多模型路由、把 `operations` 的审批嵌进 MCP 的交互式确认（现在要另开页面批）。

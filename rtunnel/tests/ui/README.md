@@ -30,9 +30,11 @@ UI_SUITE_TIMEOUT=60 rtunnel/tests/ui/run-ui.sh      # 单个用例硬超时（�
 
 ## 用例
 
+下表只列常用用例，完整清单以 `run-ui.sh` 的 `SUITES` 为准。
+
 | 用例 | 覆盖 |
 |---|---|
-| `admin/smoke` | 9 个主 tab、概览 KPI、摘要吸顶、网络/存储/文件/服务/进程/监控/串口/能力、电源确认框、手机布局 |
+| `admin/smoke` | 10 个主 tab、概览 KPI、摘要吸顶、网络/存储/文件/服务/进程/监控/串口/能力、电源确认框、手机布局 |
 | `admin/tables` | 10 个列表页表格渲染与表头排序、分发/OTA 表排序、设备网卡表 |
 | `admin/proc-net` | 进程列服务端排序、TCP/UNIX/IPC 服务端排序、任务列表与 OTA 任务排序 |
 | `admin/files` | 文件列表排序、部署到设备（el-dialog/el-form/进度）、落盘确认 |

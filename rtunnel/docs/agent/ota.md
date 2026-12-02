@@ -1,7 +1,7 @@
 # Agent OTA 升级
 
 OTA 不另建传输通道：部署包走「文件上传 + 文件分发」落到设备 `--file-dir`，分发完成后
-relay 下发安装指令，统一记录在 `distribution_tasks`（`kind: "ota"`）。任务在管理台
+relay 下发安装指令，统一记录在 `tasks`（`kind: "ota"`）。任务在管理台
 「文件与升级 → Agent 升级」和「任务」页查看。
 
 ## 流程
@@ -82,16 +82,16 @@ sh rtunnel-agent-<ver>-<arch>/install.sh \
 
 ```bash
 # lite + web 两个包（版本默认取二进制 --version，架构默认 uname -m）
-./deploy/package_agent.sh 1.4.9
+./deploy/package_agent.sh <版本>
 
 # 交叉编译（ARM）：qemu 跑目标二进制自检，并显式指定架构
 RTUNNEL_DEPLOY_DIR=build/deploy_mp135 RTUNNEL_ARCH=armv7l \
 RTUNNEL_PKG_RUNNER="qemu-arm-static -L <sysroot>" \
-./deploy/package_agent.sh 1.4.9
+./deploy/package_agent.sh <版本>
 
 # 上传（架构要与打包时一致）
 RT=https://relay:9443 ATK_FILE=/etc/rtunnel/atk RTUNNEL_ARCH=armv7l \
-  ./deploy/publish.sh --component agent --variant web --version 1.4.9 --arch armv7l
+  ./deploy/publish.sh --component agent --variant web --version <版本> --arch armv7l
 ```
 
 容器或临时目录试装时加 `RTUNNEL_INSTALL_NO_UNITS=1`（或 `--no-units`），

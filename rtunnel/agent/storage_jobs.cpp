@@ -19,6 +19,9 @@ namespace rtstorage {
 
 namespace {
 
+// 单次扫描上限：10 分钟，整盘 du 也够用
+const int kScanMaxSeconds = 600;
+
 long long monoNow() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
                std::chrono::steady_clock::now().time_since_epoch())
@@ -346,7 +349,7 @@ void Jobs::runJob(const std::shared_ptr<Entry>& e) {
     opt.emit_depth = e->depth;
     {
         std::lock_guard<std::mutex> lk(mu_);
-        opt.max_seconds = max_seconds_;
+        opt.max_seconds = kScanMaxSeconds;
         e->state = "running";
     }
     // 扫描中每秒刷新一次快照：请求和 relay 推送都读它，不用等整盘遍历结束。

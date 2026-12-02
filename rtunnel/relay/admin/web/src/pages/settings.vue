@@ -117,12 +117,11 @@ function valueOf(d) {
   return v === undefined || v === '' ? '—' : v
 }
 
-// g 为 null 时编辑全部（当前入口只按组编辑，保留这条路径给以后用）
+// 按设置分组编辑：字段由该组的 defs 决定
 function openEdit(g) {
   group.value = g
   Object.keys(form).forEach((k) => delete form[k])
-  const defs = g ? g.defs : schema.value
-  defs.forEach((d) => {
+  g.defs.forEach((d) => {
     const v = st.value[d.key]
     form[d.key] = isText(d) ? String(v == null ? '' : v) : (Number(v) || 0)
   })
@@ -133,8 +132,7 @@ async function save() {
   saving.value = true
   try {
     const body = {}
-    const defs = group.value ? group.value.defs : schema.value
-    defs.forEach((d) => {
+    group.value.defs.forEach((d) => {
       const next = String(form[d.key])
       // 没改的项不提交：避免把未回显的密钥重写一遍
       if (next !== String(st.value[d.key] == null ? '' : st.value[d.key])) body[d.key] = next

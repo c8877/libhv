@@ -336,9 +336,9 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
         // （抄一份就有第二次算错的余地）。
         //
         // 必须带上 sudo：/sys/class/dmi/id/{product_uuid,board_serial,product_serial}
-        // 是 0400 root，agent 服务又跑在 root 下。用登录用户（uid 1002）算出来的指纹
-        // 少了 DMI 三项，install 一切正常、服务也起来，但 AUTH 每次都
-        // 「device fingerprint mismatch」——安装成功、设备永远离线。
+        // 是 0400 root，agent 运行时以 rtunnel 身份读不到，所以指纹只能在安装期由 root
+        // 采集后落盘。用登录用户（uid 1002）算出来的指纹会少 DMI 三项，install 一切正常、
+        // 服务也起来，但 AUTH 每次都「device fingerprint mismatch」——安装成功、设备永远离线。
         dLog(*d.db, job_id, "配置", "读取设备指纹");
         auto fr = dRemote(conn, sudop + "sh -c " +
                                     dQuote(dQuote(remote_dir + "/bin/rtunnel-agent") +

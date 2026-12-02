@@ -609,6 +609,10 @@ int ClientApp::run(int argc, char** argv) {
                 snprintf(socks_uds, sizeof(socks_uds), "%s", buf + 5);
             } else if (colon) {
                 *colon = '\0';
+                if (strlen(buf) >= sizeof(socks_host)) {
+                    fprintf(stderr, "--socks5 地址过长\n");
+                    return 1;
+                }
                 snprintf(socks_host, sizeof(socks_host), "%s", buf);
                 socks_port = atoi(colon + 1);
                 socks_uds[0] = '\0';
@@ -626,9 +630,14 @@ int ClientApp::run(int argc, char** argv) {
             }
             if (lcolon) {
                 *lcolon = '\0';
-                snprintf(fwd[nfwd].listen_host, 64, "%s", buf);
+                if (strlen(buf) >= sizeof(fwd[nfwd].listen_host) ||
+                    strlen(eq + 1) >= sizeof(fwd[nfwd].devid)) {
+                    fprintf(stderr, "--forward 监听地址或设备 ID 过长\n");
+                    return 1;
+                }
+                snprintf(fwd[nfwd].listen_host, sizeof(fwd[nfwd].listen_host), "%s", buf);
                 fwd[nfwd].listen_port = atoi(lcolon + 1);
-                snprintf(fwd[nfwd].devid, 128, "%s", eq + 1);
+                snprintf(fwd[nfwd].devid, sizeof(fwd[nfwd].devid), "%s", eq + 1);
                 fwd[nfwd].target_port = atoi(colon + 1);
                 nfwd++;
             } else {

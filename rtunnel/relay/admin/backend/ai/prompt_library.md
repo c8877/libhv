@@ -46,7 +46,7 @@
 - 时延/超时：数据面按会话转发；exec 默认 30s、最大 300s；模型调用单次 90s。回答“为什么慢/超时”先分清是链路、设备还是上游模型。
 
 ## openapi-mcp | api,接口,openapi,mcp,集成,自动化,脚本,外部系统,atk
-- OpenAPI：`GET /api/v1/openapi.json`（约 158 个操作），schema 由前端 api-docs 构建期生成，与真实接口同源。
+- OpenAPI：`GET /api/v1/openapi.json`（当前 180 多个操作，随版本增长），schema 由前端 api-docs 构建期生成，与真实接口同源。
 - MCP：`deploy/rt-mcp.py` 把 OpenAPI 变成 MCP 工具，默认只暴露 GET（只读）；`--allow-write` 才暴露写接口，`--allow-prefix` 可再收窄。
 - 鉴权：管理台 API 用 atk- 令牌（归属 users，权限不超过归属账号），设备数据面用 rtk-；OpenAPI 文档本身不需要令牌。
 - 脚本/外部系统接入优先用 atk + OpenAPI；需要模型直接操作时用 MCP；两者都受权限组与设备范围约束，写操作同样走审计/审批。
@@ -148,7 +148,7 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
 第一个私有 IPv4 的 /24），结果里「已登记」的是「部署 → 主机」里已有的，「新主机」可以直接点
 「接入」：填目标机的 SSH 账号密码、relay 地址和端口白名单，平台经这台设备跳到目标机的 22 端口
 （OPEN_LAN，只允许私有地址），把 agent 装上去，目标机仍然直连主 relay 数据面。设备 ID 留
-`auto` 会用目标机 MAC 现算。这个能力要求 agent ≥ 1.4.174，凭据只存在 relay 上。
+`auto` 会用目标机 MAC 现算。这个能力要求 agent 上报 `caps.scan`，凭据只存在 relay 上。
 
 同一页签左侧还有 nmap 场景：主机发现、端口扫描、服务识别、系统识别、脚本扫描、综合扫描、
 自定义。每页只放这一组的参数（时序、-Pn/-n/--open、端口 Top/指定、版本强度、脚本分类等），

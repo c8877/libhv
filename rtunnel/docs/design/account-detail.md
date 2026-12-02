@@ -677,7 +677,7 @@ client_token.create / update / rotate / delete
 Token 级设备白名单       按 account-token.md 的结论，v1 不做
 用量历史曲线             需要新表存采样，当前只有累计值
 批量操作                 单账号 Token 数量受 token.max_per_account 限制
-账号导入导出             旧凭据迁移仍未做
+账号导入导出             明确不做（静态凭据已删除，见 account-token.md §9.5）
 多 relay                 策略与用量都在进程内，单实例
 ```
 

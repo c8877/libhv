@@ -142,7 +142,6 @@ static int issueCert(const AdminConfig& cfg, const std::string& san, int days,
     EVP_PKEY* caKey = NULL;
     X509* x = NULL;
     EVP_PKEY* pkey = NULL;
-    EC_KEY* ec = NULL;
     BIO* bio = NULL;
 
     FILE* fp = fopen(cfg.ca_cert.c_str(), "r");
@@ -155,11 +154,15 @@ static int issueCert(const AdminConfig& cfg, const std::string& san, int days,
     fclose(fp);
     if (!ca || !caKey) goto done;
 
-    ec = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);
-    if (!ec || !EC_KEY_generate_key(ec)) goto done;
-    pkey = EVP_PKEY_new();
-    if (!pkey || !EVP_PKEY_assign_EC_KEY(pkey, ec)) goto done;   // pkey 接管 ec
-    ec = NULL;
+    {
+        EVP_PKEY_CTX* kctx = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, NULL);
+        if (!kctx) goto done;
+        int ok = EVP_PKEY_keygen_init(kctx) > 0 &&
+                 EVP_PKEY_CTX_set_ec_paramgen_curve_nid(kctx, NID_X9_62_prime256v1) > 0 &&
+                 EVP_PKEY_keygen(kctx, &pkey) > 0;
+        EVP_PKEY_CTX_free(kctx);
+        if (!ok) goto done;
+    }
 
     x = X509_new();
     if (!x) goto done;
@@ -196,7 +199,6 @@ static int issueCert(const AdminConfig& cfg, const std::string& san, int days,
 
 done:
     if (bio) BIO_free(bio);
-    if (ec) EC_KEY_free(ec);
     if (pkey) EVP_PKEY_free(pkey);
     if (x) X509_free(x);
     if (ca) X509_free(ca);

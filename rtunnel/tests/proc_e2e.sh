@@ -177,7 +177,7 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -b "$T/c" "$A/api/v1/agents/tproc/
 [ "$code" = "400" ] || { echo "pid 0 detail -> $code, want 400" >&2; exit 1; }
 echo "validation ok"
 
-# 权限：只给 device.view 的账号看不到进程、也不能发信号
+# 权限：观察者能看进程（device.proc.read），但不能发信号（device.proc.signal）
 curl -fsS -b "$T/c" -X POST -H 'Content-Type: application/json' \
     -d '{"username":"limited","password":"pass12345","role":"viewer"}' \
     "$A/api/v1/users" >/dev/null
@@ -190,7 +190,7 @@ curl -fsS -c "$T/limited.cookie" -X POST -H 'Content-Type: application/json' \
     -d '{"username":"limited","password":"pass12345"}' "$A/api/v1/login" >/dev/null
 
 code=$(curl -s -o /dev/null -w '%{http_code}' -b "$T/limited.cookie" "$A/api/v1/agents/tproc/procs")
-[ "$code" = "403" ] || { echo "limited list -> $code, want 403" >&2; exit 1; }
+[ "$code" = "200" ] || { echo "limited list -> $code, want 200" >&2; exit 1; }
 code=$(curl -s -o /dev/null -w '%{http_code}' -b "$T/limited.cookie" -X POST \
     -H 'Content-Type: application/json' -d "{\"pid\":$$,\"signal\":15}" \
     "$A/api/v1/agents/tproc/procs/signal")

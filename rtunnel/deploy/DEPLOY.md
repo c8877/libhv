@@ -380,10 +380,9 @@ RT=https://192.168.1.133:9443 ATK_FILE=/etc/rtunnel/atk \
 device auth rejected: <devid> (device fingerprint mismatch)
 ```
 
-原因是**算指纹的权限和跑服务的权限不一致**：`/sys/class/dmi/id/{product_uuid,board_serial,product_serial}`
-是 `0400 root`，agent 服务以 root 运行；如果部署作业用普通登录用户（uid≠0）去跑
-`--print-fingerprint`，算出来的指纹少了 DMI 三项，安装一切正常、服务也 active，但每次 AUTH
-都被拒。现在的部署作业已经用 sudo 跑这条命令（`api_deploy_jobs.cpp` 里 `sudop + "sh -c"`）。
+指纹在**安装期**由 root 采集一次写到 `/opt/data/etc/rtunnel-agent.fp`：DMI 三项是 `0400 root`，
+agent 运行时以 `rtunnel` 身份读不到，所以运行期只读这个文件。换网卡、重装系统或克隆镜像会让
+硬件分量变化，必须重跑一键安装刷新指纹；部署作业里的 `--print-fingerprint` 也走 sudo。
 
 排查顺序：
 

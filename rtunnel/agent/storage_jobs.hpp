@@ -75,7 +75,6 @@ private:
     // relay 用 ensure 请求过才开推送（老 relay 不认识 STORAGE_SNAP）
     std::atomic<bool> push_on_{false};
     std::string state_dir_;
-    int max_seconds_ = 600;                 // 10 分钟：整盘 du 也够用
     static const size_t kMaxEntries = 8;    // 同时保留的快照数（含落盘）
 };
 

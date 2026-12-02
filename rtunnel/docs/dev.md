@@ -55,6 +55,7 @@ bash    rtunnel/tests/net_e2e.sh           # 网络/IPC 快照、进程归属、
 bash    rtunnel/tests/proc_e2e.sh          # 进程列表/详情/信号与 device.proc 权限
 bash    rtunnel/tests/storage_e2e.sh       # 目录树按路径/层级、du 口径、越界校验、relay 缓存
 python3 rtunnel/tests/stream_idle_e2e.py   # 流空闲回收：闲置 RESET、活跃流保留
+python3 rtunnel/tests/stream_kick_e2e.py   # 踢流：新连接抢占旧连接、旧连接收到 RESET
 python3 rtunnel/tests/rid_e2e.py           # 请求 id：响应头 → 访问日志 → 内部代理 → OPEN
 python3 rtunnel/tests/permission_e2e.py    # 权限：混合组端口范围、WS 按会话判定身份
 python3 rtunnel/tests/usage_e2e.py         # 用量：流量/会话/在线计量、日聚合
@@ -76,6 +77,7 @@ python3 rtunnel/tests/relay_sync_e2e.py    # 中继列表下发：once/波次、
 python3 rtunnel/tests/task_migrate_e2e.py   # 旧任务表迁移：三类行映射、旧表删除、二次启动幂等
 python3 rtunnel/tests/metrics_sample_e2e.py # 指标采样：订阅才采、未订阅不采、sample_all 兼容开关
 python3 rtunnel/tests/load_agent.py --devices 10000 --db <admin.db> --port <relay> --batch 1000  # 假 agent 建连压测
+build/bin/rtnp-codec-test                  # 帧编解码往返与边界
 build/bin/rtunnel-endpoint-test            # --server 地址解析单测
 build/bin/rtunnel-ota-test                 # OTA 安装跟踪状态机（开始/重复/取消/掉线/坏 ACK）
 build/bin/rtunnel-api-input-test           # 管理面请求参数：devids 上限/去重、时间窗、重试次数
@@ -86,7 +88,8 @@ build/bin/rtunnel-dist-plan-test           # 分发行级规划：离线跳过�
 
 `.github/workflows/rtunnel.yml` 在 `rtunnel/**` 等路径变更时跑两个 job：
 
-- **backend**：CMake（`-DWITH_OPENSSL=ON`）编 `rtunnel-relay/agent/client`，再跑
+- **backend**：CMake（`-DWITH_OPENSSL=ON`）编 `rtunnel-relay/agent/client`，跑三个 C++ 单测
+  （`rtunnel-ota-test` / `rtunnel-api-input-test` / `rtunnel-dist-plan-test`），再跑
   `protocol_doc_test.py`、`e2e.py`、`rid_e2e.py`、`permission_e2e.py`（合计约 1 分钟）。
   失败时打印 `/tmp/rtunnel-e2e/*.log`。
 - **frontend**：`npm ci && npm run build`，也就是 `check:ui`（组件规约）+ `check:docs`
