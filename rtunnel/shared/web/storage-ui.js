@@ -402,14 +402,11 @@
         return sum;
     }
 
-    // 一屏能放几行：按可视高度算，最少 6、最多 50，行高固定 30px
+    // 一屏能放几行：按视口高度估算（扣掉页头/卡片头），行高固定 30px。
+    // 不能用容器当前的 top：页面一滚动它就变小，窗口行数会越滚越少。
     Tree.prototype.calcRows = function () {
         var vh = window.innerHeight || 800;
-        var top = 0;
-        if (this.root && this.root.getBoundingClientRect) {
-            top = Math.max(0, this.root.getBoundingClientRect().top);
-        }
-        var n = Math.floor((vh - top - 160) / ROW_PX);
+        var n = Math.floor((vh - 180) / ROW_PX);
         if (n < PAGE_MIN) n = PAGE_MIN;
         if (n > PAGE_MAX) n = PAGE_MAX;
         return n;
