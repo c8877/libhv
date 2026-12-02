@@ -90,6 +90,9 @@ rtunnel/
   `(devid, key)` 把分块拼起来，管理面的 500ms worker 用 `takeStorageSnapshots()` 取走后
   进 `device/storage_cache`（64MB / 每设备 8 个 key 的 LRU）。storage handler 直接读这个
   缓存，不再让 HTTP 请求等着设备遍历整盘；缓存没有或超过 5 分钟时才发 `ensure` 催设备扫。
+  扫描期间每 1.2 秒推一份累计快照，完成后推 `done`；`ok=false`（`du` 不可用、路径不存在等）
+  是终态，relay 原样缓存错误并回给页面，不再当成「还在扫」反复催。缓存是否过期按 relay
+  收到快照的时间算，不用设备时钟（没有 RTC 的板子会跳到 1970 或慢几分钟）。
 - 端点分两层：`admin_route` 是「哪个路径 + 需要什么资源」的登记，`handle*` 是「怎么处理」。
   handler 一律写成**自由函数** `void handleX(const AdminDeps& d, const HttpContextPtr&)`
   （`admin_types.hpp`），依赖只有 `AdminDeps`（cfg/db/settings/bus/relay/…）和

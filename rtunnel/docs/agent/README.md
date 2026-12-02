@@ -240,7 +240,7 @@ journal。本地页与管理台共用 `rtunnel/shared/web/svc-ui.js`：
 |---|---|---|---|
 | `fs-ui.js` | 文件管理（WS 会话、上传下载、编辑器） | 打包进本地页 | `FileManagerCard.vue` 异步引入 |
 | `svc-ui.js` | 服务管理（systemd 列表/日志/启停） | 打包进本地页 | `SvcManagerCard.vue` 异步引入 |
-| `storage-ui.js` | 存储分区折叠、目录瀑布、右键递归展开 | 打包进本地页 | `StorageTreeCard.vue` 异步引入 |
+| `storage-ui.js` | 存储分区折叠、目录瀑布、按窗口分页渲染、右键递归展开 | 打包进本地页 | `StorageTreeCard.vue` 异步引入 |
 | `file-view.js` | Hex / 文本 / 图片查看器 | 打包进本地页 | 与 `fs-ui` 共用 |
 
 都用 `createXxx(opts)` 挂到传入容器，样式自带作用域（`fs-ui` 用 Shadow DOM，
