@@ -800,6 +800,10 @@
 
     <!-- 地址配置 -->
     <el-dialog v-model="netDlg.open" :title="netDlg.mode === 'dhcp' ? '改为 DHCP' : '静态地址'" width="500px" append-to-body>
+      <template #header>
+        <span>{{ netDlg.mode === 'dhcp' ? '改为 DHCP' : '静态地址' }}</span>
+        <el-tag v-if="aiReady" size="small" class="ai-fill-tag">✦ AI 可填</el-tag>
+      </template>
       <el-alert type="warning" :closable="false" show-icon
                 title="改的是设备上正在使用的接口；如果这条链路同时承载管理通道，连接会中断。窗口内没点「保留」会自动回滚。" />
       <el-form ref="netFormRef" :model="netDlg" :rules="netRules" label-width="96px" class="dlg-form">
@@ -814,22 +818,48 @@
         </el-form-item>
         <template v-if="netDlg.mode === 'static'">
           <el-form-item label="地址/前缀" prop="cidr">
-            <el-input v-model="netDlg.cidr" placeholder="192.168.1.20/24" />
+            <el-input v-model="netDlg.cidr" placeholder="192.168.1.20/24">
+              <template v-if="aiReady" #suffix>
+                <AiAssist mode="field" :devid="devid" page="sysop.network" action="net_static"
+                          :fields="netAiFields" :values="netAiValues" :context="netAiContext"
+                          focus="cidr" @apply="applyNetAssist" />
+              </template>
+            </el-input>
           </el-form-item>
           <el-form-item label="网关" prop="gateway">
-            <el-input v-model="netDlg.gateway" placeholder="192.168.1.1（可留空）" />
+            <el-input v-model="netDlg.gateway" placeholder="192.168.1.1（可留空）">
+              <template v-if="aiReady" #suffix>
+                <AiAssist mode="field" :devid="devid" page="sysop.network" action="net_static"
+                          :fields="netAiFields" :values="netAiValues" :context="netAiContext"
+                          focus="gateway" @apply="applyNetAssist" />
+              </template>
+            </el-input>
           </el-form-item>
           <el-form-item label="DNS" prop="dns">
-            <el-input v-model="netDlg.dns" placeholder="223.5.5.5 1.1.1.1（可留空，空格分隔）" />
+            <el-input v-model="netDlg.dns" placeholder="223.5.5.5 1.1.1.1（可留空，空格分隔）">
+              <template v-if="aiReady" #suffix>
+                <AiAssist mode="field" :devid="devid" page="sysop.network" action="net_static"
+                          :fields="netAiFields" :values="netAiValues" :context="netAiContext"
+                          focus="dns" @apply="applyNetAssist" />
+              </template>
+            </el-input>
           </el-form-item>
         </template>
         <el-form-item label="回滚窗口">
           <el-input-number v-model="netDlg.rollback" :min="0" :max="900" :step="30" controls-position="right" />
+          <AiAssist v-if="aiReady" mode="field" class="ai-inline" :devid="devid" page="sysop.network"
+                    :action="netDlg.mode === 'dhcp' ? 'net_dhcp' : 'net_static'"
+                    :fields="netAiFields" :values="netAiValues" :context="netAiContext"
+                    focus="rollback" @apply="applyNetAssist" />
           <span class="unit">秒（0 = 不回滚）</span>
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="netDlg.open = false">取消</el-button>
+        <AiAssist v-if="aiReady" mode="form" :devid="devid" page="sysop.network"
+                  :action="netDlg.mode === 'dhcp' ? 'net_dhcp' : 'net_static'"
+                  :fields="netAiFields" :values="netAiValues" :context="netAiContext"
+                  @apply="applyNetAssist" />
         <el-button type="primary" :loading="netDlg.saving" @click="submitNet">应用</el-button>
       </template>
     </el-dialog>
@@ -936,6 +966,7 @@ import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { bytes, copyText, time } from '@/shared/utils.js'
+import AiAssist from '@/components/AiAssist.vue'
 
 const props = defineProps({
   devid: { type: String, required: true },
@@ -1125,6 +1156,65 @@ const netDlg = reactive({
 })
 const routeFormRef = ref(null)
 const routeDlg = reactive({ open: false, dst: '', via: '', dev: '', metric: '', saving: false })
+
+// 本地页没有模型配置（也连不到 relay 的 AI 代理），不显示魔法入口
+const aiReady = computed(() => !props.isLocal)
+
+// 交给 AI 的字段定义：只描述格式，具体值由模型按上下文给
+const netAiFields = computed(() => {
+  if (netDlg.mode === 'dhcp') {
+    return [{ key: 'rollback', label: '回滚窗口', type: 'int', hint: '0-900 秒' }]
+  }
+  return [
+    { key: 'cidr', label: '地址/前缀', type: 'cidr', required: true, hint: 'CIDR，如 192.168.1.20/24' },
+    { key: 'gateway', label: '网关', type: 'ip', hint: '可留空' },
+    { key: 'dns', label: 'DNS', type: 'dns', hint: '多个用空格分隔' },
+    { key: 'rollback', label: '回滚窗口', type: 'int', hint: '0-900 秒，0 表示不回滚' },
+  ]
+})
+const netAiValues = computed(() => ({
+  cidr: netDlg.cidr,
+  gateway: netDlg.gateway,
+  dns: netDlg.dns,
+  rollback: String(netDlg.rollback),
+}))
+// 上下文只带页面已经取到的数据，AI 不额外发查询
+const netAiContext = computed(() => {
+  const cfg = netCfg.value || {}
+  return {
+    ifname: netDlg.ifname,
+    backend: cfg.backend,
+    backend_name: cfg.backend_name,
+    persistent: cfg.persistent,
+    nameservers: cfg.nameservers || [],
+    interfaces: (cfg.interfaces || []).map((i) => ({
+      ifname: i.ifname,
+      addresses: i.addresses,
+      method: i.method,
+      gateway: i.gateway,
+      dns: i.dns,
+    })),
+    default_routes: cfg.default_routes || [],
+  }
+})
+
+function applyNetAssist(r) {
+  const f = (r && r.fields) || {}
+  let n = 0
+  for (const k of ['cidr', 'gateway', 'dns']) {
+    if (typeof f[k] !== 'string') continue
+    netDlg[k] = f[k]
+    n += 1
+  }
+  if (f.rollback !== undefined && f.rollback !== null && f.rollback !== '') {
+    const v = Number(f.rollback)
+    if (Number.isFinite(v)) {
+      netDlg.rollback = Math.max(0, Math.min(900, Math.round(v)))
+      n += 1
+    }
+  }
+  if (n) ElMessage.success('已填入建议值，核对后点「应用」')
+}
 
 const netRules = computed(() => ({
   cidr: netDlg.mode === 'static'
@@ -1943,6 +2033,15 @@ onMounted(() => {
   margin-left: 6px;
   color: var(--el-text-color-secondary);
   font-size: 12px;
+}
+.ai-fill-tag {
+  margin-left: 8px;
+  border-color: #d9dffb;
+  color: #5b4bdd;
+  background: linear-gradient(135deg, #f3f6ff, #fbf2ff);
+}
+.ai-inline {
+  margin-left: 8px;
 }
 .w-pid {
   width: 130px;

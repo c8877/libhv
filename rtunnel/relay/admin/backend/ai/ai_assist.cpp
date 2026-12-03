@@ -1,0 +1,262 @@
+// 表单内的 AI 辅助：给定页面、操作、字段定义、当前值和已加载的上下文，返回逐字段建议。
+// 只生成草稿，不执行任何设备操作——填入与提交仍由页面和原有接口完成。
+#include "ai/ai_internal.hpp"
+
+#include "core/api_reply.hpp"
+#include "common/logging.hpp"
+
+#include <string>
+
+using nlohmann::json;
+
+namespace {
+
+bool fieldKeyOk(const std::string& k) {
+    if (k.empty() || k.size() > 32) return false;
+    for (size_t i = 0; i < k.size(); ++i) {
+        char c = k[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return false;
+    }
+    return true;
+}
+
+std::string clampText(std::string s, size_t max_bytes) {
+    if (s.size() > max_bytes) {
+        size_t n = max_bytes;
+        while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) --n;
+        s = s.substr(0, n) + "…";
+    }
+    return s;
+}
+
+// 模型偶尔会包一层 ```json，或前后带一句话：取最外层的一对花括号再解析。
+json parseLooseJson(const std::string& text) {
+    std::string s = text;
+    size_t a = s.find('{');
+    size_t b = s.rfind('}');
+    if (a == std::string::npos || b == std::string::npos || b <= a) return json::object();
+    json j = json::parse(s.substr(a, b - a + 1), nullptr, false);
+    return j.is_discarded() ? json::object() : j;
+}
+
+// 建议值统一成字符串：页面上的输入框都是字符串，数字/布尔转一下即可；
+// 数组（如 DNS）按空格拼起来，和表单里的写法一致。
+std::string valueText(const json& v) {
+    if (v.is_string()) return v.get<std::string>();
+    if (v.is_number_integer()) return std::to_string(v.get<long long>());
+    if (v.is_number_unsigned()) return std::to_string(v.get<unsigned long long>());
+    if (v.is_number_float()) return v.dump();
+    if (v.is_boolean()) return v.get<bool>() ? "true" : "false";
+    if (v.is_array()) {
+        std::string out;
+        for (size_t i = 0; i < v.size() && i < 8; ++i) {
+            if (!v[i].is_string() && !v[i].is_number()) continue;
+            std::string one = valueText(v[i]);
+            if (one.empty()) continue;
+            out += (out.empty() ? "" : " ") + one;
+        }
+        return out;
+    }
+    return std::string();
+}
+
+}  // namespace
+
+int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string subject = aiSubject(currentActorSnapshot());
+    AiProfile prof = loadAiProfile(*d.db, d.cfg->db_path, subject);
+    if (!prof.ready()) {
+        apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, prof.missing());
+        return (int)ctx->response->status_code;
+    }
+
+    json req = json::parse(ctx->body(), nullptr, false);
+    if (req.is_discarded() || !req.is_object()) {
+        apiBad(ctx, "请求体不是 JSON 对象");
+        return (int)ctx->response->status_code;
+    }
+
+    std::string page = clampText(req.value("page", std::string()), 48);
+    std::string action = clampText(req.value("action", std::string()), 32);
+    std::string devid = clampText(req.value("devid", std::string()), 64);
+    std::string intent = clampText(req.value("intent", std::string()), 600);
+    std::string focus = clampText(req.value("focus", std::string()), 32);
+    if (!devid.empty() && !ownsDevidIn(d, devid)) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
+        return (int)ctx->response->status_code;
+    }
+
+    json fields = json::array();
+    if (req.contains("fields") && req["fields"].is_array()) {
+        for (auto& f : req["fields"]) {
+            if (!f.is_object()) continue;
+            std::string key = f.value("key", std::string());
+            if (!fieldKeyOk(key)) continue;
+            bool dup = false;
+            for (auto& x : fields)
+                if (x.value("key", std::string()) == key) dup = true;
+            if (dup) continue;
+            json o;
+            o["key"] = key;
+            o["label"] = clampText(f.value("label", key), 40);
+            o["type"] = clampText(f.value("type", std::string("text")), 16);
+            o["hint"] = clampText(f.value("hint", std::string()), 160);
+            o["required"] = f.value("required", false);
+            fields.push_back(o);
+            if (fields.size() >= 16) break;
+        }
+    }
+    if (fields.empty()) {
+        apiBad(ctx, "缺少字段定义");
+        return (int)ctx->response->status_code;
+    }
+    if (!focus.empty()) {
+        bool found = false;
+        for (auto& f : fields)
+            if (f.value("key", std::string()) == focus) found = true;
+        if (!found) focus.clear();
+    }
+
+    json values = json::object();
+    if (req.contains("values") && req["values"].is_object()) {
+        for (auto it = req["values"].begin(); it != req["values"].end(); ++it) {
+            if (!fieldKeyOk(it.key())) continue;
+            std::string v = valueText(it.value());
+            if (v.size() > 200) continue;
+            values[it.key()] = v;
+        }
+    }
+
+    // 上下文只接受前端已经取到的数据；过大就丢掉，避免把整页塞进模型
+    json context = json::object();
+    if (req.contains("context") && req["context"].is_object()) {
+        if (req["context"].dump().size() <= 20000)
+            context = req["context"];
+        else
+            context["note"] = "页面上下文过大，已省略；需要更多信息请在 intent 里说明";
+    }
+
+    json sys;
+    sys["role"] = "system";
+    sys["content"] =
+        "你是 rtunnel 运维管理台的表单助手。用户正停在一个具体表单上，你只负责把字段填成可用、"
+        "安全的值，并说明依据。\n"
+        "规则：\n"
+        "1. 只输出一个 JSON 对象，不要 markdown 代码块，不要任何额外文字。\n"
+        "2. 只能使用 fields 里给出的 key，绝对不要新增字段。\n"
+        "3. 给出的值必须符合该字段的 type（cidr=地址/前缀，ip=单个 IP，dns=空格分隔的 IP，"
+        "int=整数，text=文本）。\n"
+        "4. 依据必须来自 context 里的事实；没有依据就少给一个字段，并在 summary 里说明还缺什么，"
+        "不要编造网段、网关或占用情况。\n"
+        "5. 如果变更会切断管理通道、改掉默认路由或影响在用的地址，写进 warnings。\n"
+        "6. 全部用中文，summary ≤ 60 字，每条 reason/warning ≤ 60 字。\n"
+        "输出格式：{\"summary\":\"…\",\"fields\":{\"<key>\":\"值\"},"
+        "\"reasons\":{\"<key>\":\"依据\"},\"warnings\":[\"…\"],"
+        "\"risk\":\"normal|warn|high\"}";
+
+    json payload;
+    payload["page"] = page;
+    payload["action"] = action;
+    payload["devid"] = devid;
+    payload["intent"] = intent;
+    payload["focus"] = focus;
+    payload["fields"] = fields;
+    payload["values"] = values;
+    payload["context"] = context;
+
+    json usr;
+    usr["role"] = "user";
+    usr["content"] = payload.dump(-1, ' ', false, json::error_handler_t::replace);
+    json messages = json::array({sys, usr});
+
+    std::string endpoint = prof.endpoint;
+    std::string model = prof.model;
+    std::string key = prof.key;
+    bool insecure = prof.insecure;
+    std::string actor = currentActorLabel();
+    if (actor.empty()) actor = "anonymous";
+
+    d.spawn([d, ctx, endpoint, model, key, insecure, messages, fields, focus, page, action, actor]() {
+        json doc;
+        std::string err;
+        if (!aiModelJson(endpoint, key, model, messages, 900, 0.2, 40, insecure, doc, err)) {
+            json resp;
+            resp["error"] = err;
+            sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY,
+                          resp.dump(-1, ' ', false, json::error_handler_t::replace));
+            return;
+        }
+
+        std::string content;
+        if (doc.contains("choices") && doc["choices"].is_array() && !doc["choices"].empty()) {
+            json msg = doc["choices"][0].contains("message") ? doc["choices"][0]["message"]
+                                                            : json::object();
+            if (msg.contains("content") && msg["content"].is_string())
+                content = msg["content"].get<std::string>();
+        }
+        json out = parseLooseJson(content);
+
+        json of = json::object();
+        json reasons = json::object();
+        if (out.contains("fields") && out["fields"].is_object()) {
+            for (auto& f : fields) {
+                std::string k = f.value("key", std::string());
+                if (k.empty() || !out["fields"].contains(k)) continue;
+                std::string v = valueText(out["fields"][k]);
+                if (v.empty() || v.size() > 200) continue;
+                of[k] = v;
+                if (out.contains("reasons") && out["reasons"].is_object() &&
+                    out["reasons"].contains(k) && out["reasons"][k].is_string())
+                    reasons[k] = clampText(out["reasons"][k].get<std::string>(), 200);
+            }
+        }
+        if (of.empty()) {
+            json resp;
+            resp["error"] = "模型没有给出可用的建议，换个说法再试一次";
+            sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY,
+                          resp.dump(-1, ' ', false, json::error_handler_t::replace));
+            return;
+        }
+        // 字段级调用只回一个字段，避免把整张表都改掉
+        if (!focus.empty() && of.contains(focus)) {
+            json one = json::object();
+            one[focus] = of[focus];
+            of = one;
+            if (reasons.contains(focus)) {
+                json r = json::object();
+                r[focus] = reasons[focus];
+                reasons = r;
+            }
+        }
+
+        json warnings = json::array();
+        if (out.contains("warnings") && out["warnings"].is_array()) {
+            for (auto& w : out["warnings"]) {
+                if (!w.is_string()) continue;
+                warnings.push_back(clampText(w.get<std::string>(), 200));
+                if (warnings.size() >= 4) break;
+            }
+        }
+        std::string risk = out.value("risk", std::string("normal"));
+        if (risk != "normal" && risk != "warn" && risk != "high") risk = "normal";
+
+        json data;
+        data["summary"] = clampText(out.value("summary", std::string()), 200);
+        data["fields"] = of;
+        data["reasons"] = reasons;
+        data["warnings"] = warnings;
+        data["risk"] = risk;
+
+        json resp;
+        resp["ok"] = true;
+        resp["data"] = data;
+        if (doc.contains("usage") && doc["usage"].is_object())
+            resp["usage"] = doc["usage"];
+        resp["model"] = doc.value("model", model);
+        sendIfRunning(d, ctx, resp.dump(-1, ' ', false, json::error_handler_t::replace));
+        aiAudit(*d.audit, "ai:assistant|" + actor, "ai.assist", page, action, "ok",
+                "fields=" + std::to_string(of.size()) + " risk=" + risk, std::string());
+    });
+
+    return HTTP_STATUS_NEXT;
+}

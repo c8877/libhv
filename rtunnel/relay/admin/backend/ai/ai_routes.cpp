@@ -18,4 +18,6 @@ void AdminServer::registerAiRoutes() {
     onRoute(d, "ai.chat", "DELETE", "/api/v1/ai/sessions/:id", ::handleAiSessionDelete);
     // 连通性测试：发一次最小请求，把上游错误原文带回来
     onRouteAsync(d, "ai.chat", "POST", "/api/v1/ai/test", ::handleAiTest);
+    // 表单辅助：给定字段与已加载的上下文，返回逐字段建议（只生成草稿，不执行）
+    onRouteAsync(d, "ai.chat", "POST", "/api/v1/ai/assist", ::handleAiAssist);
 }

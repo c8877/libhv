@@ -1,0 +1,144 @@
+// 表单 AI 辅助：入口可见性、字段级填入、整表抽屉、DHCP 模式字段、未配置模型的提示
+const h = require('../lib/harness')
+
+const NET = {
+  ok: true,
+  data: {
+    backend: 'networkd',
+    backend_name: 'systemd-networkd',
+    persistent: true,
+    config_dir: '/etc/systemd/network',
+    interfaces: [
+      { ifname: 'lo', state: 'UNKNOWN', addresses: ['127.0.0.1/8'], method: 'none', gateway: '', dns: [] },
+      { ifname: 'eth0', state: 'UP', addresses: ['192.168.123.123/24'], method: 'static', gateway: '', dns: [] },
+      { ifname: 'eth1', state: 'UP', addresses: ['192.168.1.135/24'], method: 'dhcp', gateway: '192.168.1.1', dns: ['223.5.5.5'] },
+    ],
+    default_routes: [{ dst: 'default', gateway: '192.168.1.1', dev: 'eth1', metric: 100 }],
+    nameservers: ['223.5.5.5'],
+  },
+}
+
+const SUGGEST = {
+  ok: true,
+  data: {
+    summary: '同网段 .200 未被占用，可在 DHCP 池外固定使用',
+    fields: {
+      cidr: '192.168.123.200/24',
+      gateway: '192.168.123.1',
+      dns: '223.5.5.5 119.29.29.29',
+      rollback: '60',
+    },
+    reasons: {
+      cidr: '.200 在 DHCP 池之外，同网段已用 .123 与网关 .1',
+      gateway: '同网段惯例取 .1',
+      dns: '沿用设备 resolv.conf 里的地址',
+      rollback: '这条链路不是管理通道',
+    },
+    warnings: ['eth0 当前没有载波，地址要插上网线后才生效'],
+    risk: 'warn',
+  },
+}
+
+;(async () => {
+  const b = await h.launch()
+  const { page: p, errs } = await h.openPage(b, { viewport: { width: 1440, height: 1000 } })
+
+  let failAssist = false
+  await p.route('**/api/v1/ai/assist', async (route) => {
+    if (failAssist) {
+      return route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: '还没配置模型：请在「AI 助手 → 模型设置」里选一家服务商' }),
+      })
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(SUGGEST) })
+  })
+  await p.route('**/api/v1/agents/**/sysop', async (route) => {
+    const body = route.request().postDataJSON() || {}
+    if (body.op === 'info') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, data: { root: true, priv: 'root', kernel: 'ui-test', tools: {} } }),
+      })
+    }
+    if (body.op === 'net_config') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(NET) })
+    }
+    return route.continue()
+  })
+
+  await h.login(p)
+  await p.goto(h.A + '/#/agents/' + h.DEV)
+  await p.waitForSelector('.dev-tabs', { timeout: 30000 })
+  await p.locator('.dev-tabs .el-tabs__item', { hasText: '系统运维' }).click()
+  await p.waitForSelector('.sysop', { timeout: 30000 })
+  await p.locator('.sysop-cats .el-tabs__item', { hasText: '网络' }).click()
+  await p.waitForTimeout(1200)
+
+  const cfgCard = p.locator('.sysop-card').filter({ hasText: '地址配置' }).first()
+  await cfgCard.locator('tbody tr').filter({ hasText: 'eth0' }).first().getByRole('button', { name: '配置' }).click()
+  await p.waitForSelector('.el-dialog:visible', { timeout: 10000 })
+  await p.waitForTimeout(400)
+  const dlg = p.locator('.el-dialog:visible')
+
+  // ---- 入口
+  h.check('弹窗标题有 AI 标记', (await dlg.innerText()).includes('AI 可填'))
+  h.check('三个输入框各有 ✦', (await dlg.locator('.ai-dot').count()) === 4, await dlg.locator('.ai-dot').count())
+  h.check('有整表入口', (await dlg.locator('.ai-form-btn').count()) === 1)
+
+  // ---- 字段级：点 ✦ → 生成 → 只改这一个字段
+  await dlg.locator('.ai-dot').first().click()
+  await p.waitForSelector('.ai-assist-popper:visible', { timeout: 8000 })
+  const pop = p.locator('.ai-assist-popper:visible')
+  await pop.getByRole('button', { name: '生成建议' }).click()
+  await p.waitForSelector('.ai-assist-popper:visible .aa-row', { timeout: 8000 })
+  h.check('字段级只显示一个字段', (await pop.locator('.aa-row').count()) === 1)
+  h.check('显示旧值 → 新值', (await pop.innerText()).includes('192.168.123.200/24'))
+  h.check('带风险提示', (await pop.innerText()).includes('没有载波'))
+  await pop.getByRole('button', { name: '填入' }).click()
+  await p.waitForTimeout(400)
+  const cidr = dlg.locator('.el-form-item').filter({ hasText: '地址/前缀' }).locator('input')
+  h.check('填入只改本字段', (await cidr.inputValue()) === '192.168.123.200/24', await cidr.inputValue())
+  const gw = dlg.locator('.el-form-item').filter({ hasText: '网关' }).locator('input')
+  h.check('其它字段没被改', (await gw.inputValue()) === '', await gw.inputValue())
+
+  // ---- 整表：抽屉逐字段
+  await dlg.locator('.ai-form-btn').click()
+  const drawer = p.locator('.ai-assist-drawer')
+  await drawer.waitFor({ state: 'visible', timeout: 8000 })
+  h.check('整表用抽屉展开', (await drawer.boundingBox()).width >= 380)
+  await drawer.getByRole('button', { name: '生成建议' }).click()
+  await p.waitForSelector('.ai-assist-drawer .aa-row', { timeout: 8000 })
+  h.check('整表列出全部字段', (await drawer.locator('.aa-row').count()) === 4, await drawer.locator('.aa-row').count())
+  await h.shot(p, 'ai-assist-drawer')
+  await drawer.getByRole('button', { name: '填入' }).click()
+  await p.waitForTimeout(500)
+  h.check('整表填入后抽屉关闭', !(await drawer.isVisible()))
+  h.check('网关已填入', (await gw.inputValue()) === '192.168.123.1', await gw.inputValue())
+  const dns = dlg.locator('.el-form-item').filter({ hasText: 'DNS' }).locator('input')
+  h.check('DNS 已填入', (await dns.inputValue()) === '223.5.5.5 119.29.29.29', await dns.inputValue())
+  const rb = dlg.locator('.el-form-item').filter({ hasText: '回滚窗口' }).locator('input')
+  h.check('回滚窗口是数字', (await rb.inputValue()) === '60', await rb.inputValue())
+
+  // ---- DHCP：只剩回滚窗口可建议
+  await dlg.locator('.el-radio-button', { hasText: 'DHCP' }).click()
+  await p.waitForTimeout(400)
+  h.check('DHCP 模式只留回滚窗口的 ✦', (await dlg.locator('.ai-dot').count()) === 1)
+
+  // ---- 未配置模型：给可读提示，不是空白
+  failAssist = true
+  await dlg.locator('.el-radio-button', { hasText: '静态' }).click()
+  await p.waitForTimeout(300)
+  await dlg.locator('.ai-dot').first().click()
+  await p.waitForSelector('.ai-assist-popper:visible', { timeout: 8000 })
+  const pop2 = p.locator('.ai-assist-popper:visible')
+  await pop2.getByRole('button', { name: '生成建议' }).click()
+  await p.waitForTimeout(700)
+  h.check('未配置时提示去设置模型', (await pop2.innerText()).includes('配置模型'), (await pop2.innerText()).slice(0, 80))
+
+  h.check('无 JS 错误', errs.length === 0, errs)
+  await b.close()
+  h.finish()
+})()

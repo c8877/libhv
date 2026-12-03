@@ -386,6 +386,32 @@ export const DOCS = [
     resp: `{ "ok": true, "provider": "deepseek", "endpoint": "https://api.deepseek.com/v1", "model": "deepseek-chat", "latency_ms": 860, "reply": "正常", "served_model": "deepseek-chat" }`,
   },
   {
+    group: 'sys', method: 'POST', path: '/api/v1/ai/assist', minRole: 'operator',
+    summary: '表单字段辅助：按页面上下文给出逐字段建议（只生成草稿，不落库、不执行）',
+    params: [
+      { name: 'page', in: 'body', desc: '页面标识，如 sysop.network' },
+      { name: 'action', in: 'body', desc: '目标操作，如 net_static' },
+      { name: 'devid', in: 'body', desc: '可选：设备 id' },
+      { name: 'intent', in: 'body', desc: '可选：用户那句人话，留空则由 focus 推断' },
+      { name: 'focus', in: 'body', desc: '可选：只给这一个字段建议（字段级 ✦）' },
+      { name: 'fields', in: 'body', desc: '[{key,label,type,hint,required}]，key 只允许小写字母/数字/下划线' },
+      { name: 'values', in: 'body', desc: '当前表单值，用于对比和避让' },
+      { name: 'context', in: 'body', desc: '页面已经取到的数据（接口/路由/DNS 等），超过 20KB 会被忽略' },
+    ],
+    note: '需要 ai.chat 且本账号配置完整。只返回建议值、依据和风险，不修改任何配置；'
+      + '前端把值填进表单后仍走原有校验与提交接口。只接受 fields 里声明过的 key，'
+      + 'focus 非空时只返回该字段',
+    body: `{ "page": "sysop.network", "action": "net_static", "focus": "cidr",
+  "fields": [{ "key": "cidr", "label": "地址/前缀", "type": "cidr", "required": true }],
+  "values": { "cidr": "192.168.123.123/24" },
+  "context": { "ifname": "eth0", "interfaces": [{ "ifname": "eth0", "addresses": ["192.168.123.123/24"] }] } }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \
+     -d '{"page":"sysop.network","action":"net_static","focus":"cidr","fields":[{"key":"cidr","label":"地址/前缀","type":"cidr"}],"values":{"cidr":"192.168.123.123/24"}}' \
+     "$RT/api/v1/ai/assist"`,
+    resp: `{ "ok": true, "data": { "summary": "同网段 .200 未被占用", "fields": { "cidr": "192.168.123.200/24" },
+  "reasons": { "cidr": ".200 在 DHCP 池之外" }, "warnings": [], "risk": "normal" } }`,
+  },
+  {
     group: 'sys', method: 'GET', path: '/api/v1/ai/sessions', minRole: 'operator',
     summary: '本账号的历史会话（最近 10 个，可翻页）',
     params: [

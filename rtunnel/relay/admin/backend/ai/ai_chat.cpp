@@ -211,6 +211,14 @@ static bool aiCallModel(const std::string& endpoint, const std::string& key, con
                        insecure, false, nullptr, out, err);
 }
 
+// 供表单辅助等模块复用：不挂工具的一次性调用。
+bool aiModelJson(const std::string& endpoint, const std::string& key, const std::string& model,
+                 const json& messages, int max_tokens, double temperature, int timeout_s,
+                 bool insecure, json& out, std::string& err) {
+    return aiModelSend(endpoint, key, model, messages, json::array(), max_tokens, temperature,
+                       timeout_s, insecure, false, nullptr, out, err);
+}
+
 static bool aiBlank(const std::string& s) {
     return s.find_first_not_of(" \t\r\n") == std::string::npos;
 }

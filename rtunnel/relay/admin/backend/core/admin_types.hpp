@@ -436,6 +436,7 @@ void handleAiKeySet(const AdminDeps& d, const HttpContextPtr& ctx, const std::st
 void handleAiKeyClear(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
 int  handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
 int  handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx);
+int  handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx);
 void handleAiSessions(const AdminDeps& d, const HttpContextPtr& ctx);
 void handleAiSessionCreate(const AdminDeps& d, const HttpContextPtr& ctx);
 void handleAiSessionGet(const AdminDeps& d, const HttpContextPtr& ctx);
