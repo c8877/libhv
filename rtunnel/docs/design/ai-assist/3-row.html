@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI 辅助草图 3 · 行/操作级</title>
+<link rel="stylesheet" href="mockup.css">
+<style>
+  .toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .toolbar .btn.ai { margin-left: 2px; }
+  .selbar {
+    display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 10px 12px;
+    background: #f0f7ff; border: 1px solid #d9ecff; border-radius: 6px; font-size: 13px;
+  }
+  .row-ai {
+    width: 24px; height: 24px; border-radius: 50%; border: 1px solid #d9dffb; cursor: pointer;
+    background: linear-gradient(135deg, #f3f6ff, #fbf2ff); color: #6b5cff;
+    display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
+  }
+  .row-ai svg { width: 13px; height: 13px; }
+  .op-list { padding: 2px 0; }
+  .op {
+    display: flex; align-items: flex-start; gap: 8px; padding: 7px 8px; border-radius: 6px;
+    cursor: pointer; font-size: 13px;
+  }
+  .op:hover { background: #f7f8ff; }
+  .op .t { flex: 1; min-width: 0; }
+  .op .d { display: block; font-size: 12px; color: #909399; margin-top: 1px; }
+  .risk { font-size: 11px; padding: 1px 6px; border-radius: 3px; height: 18px; display: inline-flex; align-items: center; }
+  .risk.r0 { background: #f0f9eb; color: #529b2e; }
+  .risk.r1 { background: #fdf6ec; color: #b88230; }
+  .risk.r2 { background: #fef0f0; color: #c45656; }
+  .pop.wide { width: 420px; }
+  .pop.anch-r::before { right: 26px; }
+  .pop-sec { font-size: 12px; color: #a8abb2; margin: 8px 0 2px 8px; }
+  .divider { height: 1px; background: #f0f0f0; margin: 6px 0; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><span class="dot"></span>RTunnel</div>
+    <div class="nav-group">工作台</div>
+    <div class="nav-item"><span class="ico"></span>AI 助手</div>
+    <div class="nav-item"><span class="ico"></span>概览</div>
+    <div class="nav-group">设备</div>
+    <div class="nav-item on"><span class="ico"></span>设备列表</div>
+    <div class="nav-item"><span class="ico"></span>分发</div>
+    <div class="nav-item"><span class="ico"></span>OTA 升级</div>
+    <div class="nav-group">接入</div>
+    <div class="nav-item"><span class="ico"></span>会话</div>
+    <div class="nav-item"><span class="ico"></span>文件仓库</div>
+  </aside>
+
+  <div class="main">
+    <div class="top">
+      <div class="crumb">设备 / <b>全部设备</b></div>
+      <span class="spacer"></span>
+      <span class="tag">共 12 台 · 在线 9</span>
+      <span class="tag">admin</span>
+    </div>
+
+    <div class="page">
+      <div class="dev-head">
+        <span class="dev-name">设备列表</span>
+        <span class="spacer"></span>
+        <button class="btn">新增设备</button>
+      </div>
+
+      <div class="toolbar">
+        <div class="input ph" style="width:220px">搜索名称 / devid</div>
+        <div class="input" style="width:120px">全部状态</div>
+        <span class="spacer"></span>
+        <button class="btn sm">批量升级</button>
+        <button class="btn sm">批量重启</button>
+        <button class="btn sm">导出</button>
+        <button class="btn sm ai">✦ 说需求，帮我选</button>
+      </div>
+
+      <div class="card" style="padding:0">
+        <table class="tb">
+          <thead>
+            <tr>
+              <th style="width:34px"><input type="checkbox"></th>
+              <th>设备</th><th>状态</th><th>版本</th><th>地址</th><th>最后在线</th><th style="width:150px"></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="hover">
+              <td><input type="checkbox"></td>
+              <td>enplus-yf13x-emmc<div class="hint mono">5a8e2223b9ef</div></td>
+              <td><span class="tag ok">在线</span></td>
+              <td class="mono">1.4.323</td>
+              <td class="mono">192.168.1.135</td>
+              <td>刚刚</td>
+              <td style="text-align:right; white-space:nowrap">
+                <button class="btn text">详情</button>
+                <button class="row-ai" title="AI 辅助">
+                  <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.9 5.6L19.5 9l-5.6 1.4L12 16l-1.9-5.6L4.5 9l5.6-1.4L12 2zm6.5 12l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9.9-2.6z"/></svg>
+                </button>
+                <span class="pin" style="margin-left:3px">1</span>
+              </td>
+            </tr>
+            <tr>
+              <td><input type="checkbox"></td>
+              <td>mp135-test<div class="hint mono">2ee314377c4d</div></td>
+              <td><span class="tag ok">在线</span></td>
+              <td class="mono">1.4.323</td>
+              <td class="mono">192.168.123.123</td>
+              <td>12 秒前</td>
+              <td style="text-align:right; white-space:nowrap">
+                <button class="btn text">详情</button>
+                <button class="row-ai"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.9 5.6L19.5 9l-5.6 1.4L12 16l-1.9-5.6L4.5 9l5.6-1.4L12 2z"/></svg></button>
+              </td>
+            </tr>
+            <tr>
+              <td><input type="checkbox"></td>
+              <td>lab-node-07<div class="hint mono">9c1f44a0b2d8</div></td>
+              <td><span class="tag warn">离线</span></td>
+              <td class="mono">1.4.311</td>
+              <td class="mono">—</td>
+              <td>3 小时前</td>
+              <td style="text-align:right; white-space:nowrap">
+                <button class="btn text">详情</button>
+                <button class="row-ai"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.9 5.6L19.5 9l-5.6 1.4L12 16l-1.9-5.6L4.5 9l5.6-1.4L12 2z"/></svg></button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="selbar">
+        <span class="pin">3</span>
+        <span>已选 <b>2</b> 项</span>
+        <span class="muted">|</span>
+        <button class="btn sm">批量升级</button>
+        <button class="btn sm">批量重启</button>
+        <button class="btn sm">移出分组</button>
+        <button class="btn sm ai">✦ 按条件帮我筛</button>
+        <span class="spacer"></span>
+        <span class="hint">选中项会带进 AI 上下文，不用再复述是哪几台</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 行级：点该行 ✦ 弹出 -->
+<div class="pop wide anch-r" style="right: 10px; top: 286px;">
+  <span class="pin abs" style="left: -9px; top: -9px;">2</span>
+  <div class="pop-h">✦ 对 enplus-yf13x-emmc</div>
+  <div class="pop-sec">问一问（只读）</div>
+  <div class="op-list">
+    <div class="op">
+      <span class="t">这台设备现在有什么异常？<span class="d">看负载、磁盘、温度、失败服务，给一段结论</span></span>
+      <span class="risk r0">只读</span>
+    </div>
+    <div class="op">
+      <span class="t">磁盘为什么涨这么快<span class="d">按目录列增长，标出可清理项</span></span>
+      <span class="risk r0">只读</span>
+    </div>
+  </div>
+  <div class="divider"></div>
+  <div class="pop-sec">做一做（需确认）</div>
+  <div class="op-list">
+    <div class="op">
+      <span class="t">清理可回收空间<span class="d">会先给出将删除的路径与大小，确认后才执行</span></span>
+      <span class="risk r1">需确认</span>
+    </div>
+    <div class="op">
+      <span class="t">升级到最新版本<span class="d">当前 1.4.323 已是最新，无可用升级</span></span>
+      <span class="risk r2">高危</span>
+    </div>
+  </div>
+  <div class="pop-act" style="border-top:1px solid #f0f0f0; padding-top:10px;">
+    <div class="input ph" style="flex:1; height:30px">或者直接说要对这台做什么…</div>
+    <button class="btn primary sm">发送</button>
+  </div>
+</div>
+
+<div class="note-bar">
+  <span><b>草图 3 · 行/操作级</b></span>
+  <span><span class="pin">1</span> 每行固定一个 ✦，不用先选中</span>
+  <span><span class="pin">2</span> 菜单本身就是提示：这台能问什么、能做什么</span>
+  <span><span class="pin">3</span> 工具条 / 批量条同一入口，带当前筛选与选中项</span>
+  <span class="spacer"></span>
+  <span>风险分级 只读 / 需确认 / 高危</span>
+</div>
+</body>
+</html>

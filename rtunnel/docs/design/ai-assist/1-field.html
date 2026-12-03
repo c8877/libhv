@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI 辅助草图 1 · 字段级</title>
+<link rel="stylesheet" href="mockup.css">
+<style>
+  .mask { position: fixed; inset: 0; background: rgba(0, 0, 0, .42); z-index: 20; }
+  .dialog {
+    position: fixed; left: 300px; top: 118px; width: 540px; background: #fff; border-radius: 10px;
+    z-index: 25; box-shadow: 0 16px 48px rgba(0, 0, 0, .2);
+  }
+  .dialog-h { padding: 16px 20px 10px; font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .dialog-b { padding: 6px 20px 4px; }
+  .dialog-f { padding: 10px 20px 16px; display: flex; justify-content: flex-end; gap: 8px; align-items: center; }
+  .dialog .alert { margin: 0 20px 12px; background: #fdf6ec; border: 1px solid #faecd8; color: #b88230;
+                   border-radius: 6px; padding: 8px 10px; font-size: 12px; display: flex; gap: 6px; }
+  .dialog .form-label { width: 132px; flex: 0 0 132px; padding-right: 10px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+  .pop .pin.abs { right: -9px; top: -9px; }
+  .pop.side-l::before { top: 32px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><span class="dot"></span>RTunnel</div>
+    <div class="nav-group">工作台</div>
+    <div class="nav-item"><span class="ico"></span>AI 助手</div>
+    <div class="nav-item"><span class="ico"></span>概览</div>
+    <div class="nav-group">设备</div>
+    <div class="nav-item on"><span class="ico"></span>设备列表</div>
+    <div class="nav-item"><span class="ico"></span>分发</div>
+    <div class="nav-item"><span class="ico"></span>OTA 升级</div>
+    <div class="nav-group">接入</div>
+    <div class="nav-item"><span class="ico"></span>会话</div>
+    <div class="nav-item"><span class="ico"></span>文件仓库</div>
+  </aside>
+
+  <div class="main">
+    <div class="top">
+      <div class="crumb">设备 / <b>enplus-yf13x-emmc</b> / 系统运维</div>
+      <span class="spacer"></span>
+      <span class="tag ok">连接正常</span>
+      <span class="tag">admin</span>
+    </div>
+
+    <div class="page">
+      <div class="dev-head">
+        <span class="dev-name">enplus-yf13x-emmc</span>
+        <span class="tag ok">在线</span>
+        <span class="tag">5a8e2223b9ef</span>
+        <span class="tag">1.4.323 · armv7l</span>
+        <span class="spacer"></span>
+        <button class="btn ai">✦ 问 AI 这台设备</button>
+      </div>
+
+      <div class="tabs">
+        <div class="tab">概览</div><div class="tab">存储</div><div class="tab">文件</div>
+        <div class="tab">服务</div><div class="tab">进程</div>
+        <div class="tab on">系统运维</div>
+        <div class="tab">网络</div><div class="tab">监控</div><div class="tab">串口</div>
+      </div>
+
+      <div class="subtabs">
+        <div class="subtab">进程诊断</div><div class="subtab">系统诊断</div><div class="subtab">资源限制</div>
+        <div class="subtab">防火墙</div><div class="subtab on">网络</div><div class="subtab">用户</div>
+        <div class="subtab">硬件设备</div>
+      </div>
+
+      <div class="card">
+        <div class="card-h">
+          <span class="card-t">地址配置</span>
+          <span class="hint">systemd-networkd · /etc/systemd/network</span>
+          <span class="spacer"></span>
+          <button class="btn sm">读取</button>
+        </div>
+        <table class="tb">
+          <thead><tr><th>接口</th><th>状态</th><th>地址</th><th>方式</th><th>网关</th><th>DNS</th><th></th></tr></thead>
+          <tbody>
+            <tr><td>lo</td><td>UNKNOWN</td><td class="mono">127.0.0.1/8</td><td><span class="tag">未配置</span></td><td>—</td><td>—</td><td><button class="btn text">配置</button></td></tr>
+            <tr class="hover"><td>eth0</td><td>UP</td><td class="mono">192.168.123.123/24</td><td><span class="tag ok">静态</span></td><td class="mono">—</td><td>—</td><td><button class="btn text">配置</button></td></tr>
+            <tr><td>eth1</td><td>UP</td><td class="mono">192.168.1.135/24</td><td><span class="tag info">DHCP</span></td><td class="mono">192.168.1.1</td><td class="mono">223.5.5.5</td><td><button class="btn text">配置</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="mask"></div>
+<div class="dialog">
+  <div class="dialog-h">静态地址 <span class="tag ai">✦ AI 可填</span></div>
+  <div class="alert">改的是设备上正在使用的接口；如果这条链路同时承载管理通道，连接会中断。窗口内没点「保留」会自动回滚。</div>
+  <div class="dialog-b">
+    <div class="form-row">
+      <div class="form-label">接口</div>
+      <div class="form-ctl"><span class="mono">eth0</span></div>
+    </div>
+    <div class="form-row">
+      <div class="form-label">方式</div>
+      <div class="form-ctl">
+        <span class="tag">静态</span> <span class="tag info">DHCP</span>
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-label"><span class="pin">1</span><span class="req">*</span>地址/前缀</div>
+      <div class="form-ctl">
+        <div class="wrap">
+          <div class="input focus" style="padding-right:34px;">192.168.123.200/24</div>
+          <button class="magic-sfx" title="AI 建议">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.9 5.6L19.5 9l-5.6 1.4L12 16l-1.9-5.6L4.5 9l5.6-1.4L12 2zm6.5 12l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9.9-2.6z"/></svg>
+          </button>
+        </div>
+        <div class="field-tip ai">✦ 按「避开 DHCP 池」建议 .200/24 · 点 ✦ 可换一个</div>
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-label">网关</div>
+      <div class="form-ctl">
+        <div class="wrap"><div class="input" style="padding-right:34px;">192.168.123.1</div>
+          <button class="magic-sfx"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.9 5.6L19.5 9l-5.6 1.4L12 16l-1.9-5.6L4.5 9l5.6-1.4L12 2z"/></svg></button>
+        </div>
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-label">DNS</div>
+      <div class="form-ctl">
+        <div class="wrap"><div class="input" style="padding-right:34px;">223.5.5.5</div>
+          <button class="magic-sfx"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l1.9 5.6L19.5 9l-5.6 1.4L12 16l-1.9-5.6L4.5 9l5.6-1.4L12 2z"/></svg></button>
+        </div>
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="form-label">回滚窗口</div>
+      <div class="form-ctl"><div class="input" style="width:180px">120 秒</div></div>
+    </div>
+  </div>
+  <div class="dialog-f">
+    <button class="btn">取消</button>
+    <button class="btn ai"><span class="pin">3</span>✦ 帮我填完整张表</button>
+    <button class="btn primary">应用</button>
+  </div>
+</div>
+
+<!-- 字段级气泡：开在字段右侧 -->
+<div class="pop side-l" style="left: 842px; top: 304px;">
+  <span class="pin abs">2</span>
+  <div class="pop-h">✦ 地址/前缀</div>
+  <div class="pop-q">「给 eth0 配一个静态地址，别和现有设备撞」</div>
+  <div class="kv"><span class="muted">建议</span><span class="pop-val mono">192.168.123.200/24</span></div>
+  <div class="pop-why">同网段 192.168.123.0/24，已用 .123 与网关 .1；.200 在 DHCP 池（.100–.199）之外。</div>
+  <div class="pop-note">⚠ 这个接口当前没有载波，改完只能等插上网线才生效。</div>
+  <div class="pop-act">
+    <button class="btn primary sm">填入</button>
+    <button class="btn sm">换一个</button>
+    <button class="btn sm">为什么是它</button>
+  </div>
+</div>
+
+<div class="note-bar">
+  <span><b>草图 1 · 字段级</b></span>
+  <span><span class="pin">1</span> 每个字段右侧一个 ✦，不打断输入</span>
+  <span><span class="pin">2</span> 建议值 + 一句理由 + 风险提示，只填入不提交</span>
+  <span><span class="pin">3</span> 整表填写入口</span>
+  <span class="spacer"></span>
+  <span>AI 不能直接提交；值仍走原有校验</span>
+</div>
+</body>
+</html>

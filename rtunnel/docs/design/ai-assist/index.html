@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI 魔法辅助 · 界面草图总览</title>
+<link rel="stylesheet" href="mockup.css">
+<style>
+  .doc { max-width: 1080px; margin: 0 auto; padding: 32px 24px 80px; }
+  .doc h1 { font-size: 24px; margin: 0 0 6px; }
+  .doc h2 { font-size: 16px; margin: 30px 0 12px; padding-bottom: 6px; border-bottom: 1px solid #e4e7ed; }
+  .lead { color: #606266; margin: 0 0 22px; }
+  .shots { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+  .shot { display: block; background: #fff; border: 1px solid #e4e7ed; border-radius: 10px; padding: 14px 16px;
+          color: inherit; text-decoration: none; transition: border-color .15s, box-shadow .15s; }
+  .shot:hover { border-color: #b3d8ff; box-shadow: 0 4px 16px rgba(64,158,255,.1); }
+  .shot .no { font-size: 12px; color: #a8abb2; }
+  .shot .t { font-size: 15px; font-weight: 600; margin: 2px 0 6px; }
+  .shot .d { font-size: 13px; color: #606266; }
+  .shot .go { font-size: 12px; color: #409eff; margin-top: 8px; }
+  table.cov { width: 100%; border-collapse: collapse; font-size: 13px; background: #fff;
+              border: 1px solid #e4e7ed; border-radius: 8px; overflow: hidden; }
+  .cov th { background: #fafafa; color: #909399; font-weight: 500; text-align: left; padding: 8px 10px; border-bottom: 1px solid #ebeef5; }
+  .cov td { padding: 9px 10px; border-bottom: 1px solid #ebeef5; vertical-align: top; }
+  .cov tr:last-child td { border-bottom: 0; }
+  .cov code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; background: #f5f7fa;
+              padding: 1px 5px; border-radius: 3px; }
+  ul.tight { margin: 6px 0; padding-left: 20px; color: #606266; }
+  ul.tight li { margin: 4px 0; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .box { background: #fff; border: 1px solid #e4e7ed; border-radius: 8px; padding: 12px 16px; }
+  .box h3 { font-size: 13px; margin: 0 0 8px; color: #303133; }
+  .yes { color: #529b2e; }
+  .no2 { color: #c45656; }
+</style>
+</head>
+<body>
+<div class="doc">
+  <h1>AI 魔法辅助 · 界面草图</h1>
+  <p class="lead">
+    目标：页面上每个能点、能填的地方旁边都有一个 ✦。点开能用人话问、能拿建议，写操作只填表或出确认卡，永远由人按下最后的按钮。
+  </p>
+
+  <div class="shots">
+    <a class="shot" href="1-field.html">
+      <div class="no">草图 01</div>
+      <div class="t">字段级</div>
+      <div class="d">输入框右侧一个 ✦，给值、给一句理由、给风险提示；点「填入」只改这个字段。</div>
+      <div class="go">打开 →</div>
+    </a>
+    <a class="shot" href="2-form.html">
+      <div class="no">草图 02</div>
+      <div class="t">表单级</div>
+      <div class="d">一张表一次说清需求，右侧抽屉逐字段列「当前值 → 建议值 + 理由」，可只填勾选项。</div>
+      <div class="go">打开 →</div>
+    </a>
+    <a class="shot" href="3-row.html">
+      <div class="no">草图 03</div>
+      <div class="t">行 / 操作级</div>
+      <div class="d">列表每行一个 ✦，菜单直接列出这台能问什么、能做什么，按只读 / 需确认 / 高危分级。</div>
+      <div class="go">打开 →</div>
+    </a>
+    <a class="shot" href="4-assist.html">
+      <div class="no">草图 04</div>
+      <div class="t">浮层助手</div>
+      <div class="d">右下角常驻，自动带上当前页面、选中行、未提交表单；先给计划，写操作出确认卡。</div>
+      <div class="go">打开 →</div>
+    </a>
+  </div>
+
+  <h2>三层入口，一个组件</h2>
+  <table class="cov">
+    <thead><tr><th style="width:120px">层级</th><th style="width:230px">放在哪</th><th>解决什么</th><th style="width:150px">产出</th></tr></thead>
+    <tbody>
+      <tr><td><b>字段</b></td><td>输入框右侧 ✦（仅在有建议能力时出现）</td><td>「这个值该填什么」——最频繁、最怕填错的一步</td><td>单个建议值 + 理由</td></tr>
+      <tr><td><b>表单</b></td><td>弹窗标题旁的「✦ 帮我填完整张表」</td><td>一次说清需求，AI 拆成逐字段建议，人逐项确认</td><td>多字段建议，带旧值对比</td></tr>
+      <tr><td><b>行 / 操作</b></td><td>表格行尾 ✦、工具条 ✦、批量操作条 ✦</td><td>「对这个对象能干什么」，顺带把能力教给用户</td><td>答案，或 <code>propose_exec</code> 确认卡</td></tr>
+      <tr><td><b>浮层</b></td><td>右下角常驻 ✦，任何页面可开</td><td>跨区域、需要前后文的操作（看诊断 → 改配置）</td><td>计划 + 确认卡</td></tr>
+    </tbody>
+  </table>
+
+  <h2>统一交互约定</h2>
+  <div class="cols">
+    <div class="box">
+      <h3>四个状态，组件自己管</h3>
+      <ul class="tight">
+        <li><b>空</b>：只有 ✦，不占版面、不闪烁</li>
+        <li><b>生成中</b>：按钮变转圈，可取消；不锁表单</li>
+        <li><b>已建议</b>：字段高亮 + 一句理由，旧值划掉</li>
+        <li><b>已填入</b>：淡紫底标出来源，人一改就恢复普通样式</li>
+      </ul>
+    </div>
+    <div class="box">
+      <h3>三条硬规则</h3>
+      <ul class="tight">
+        <li><span class="no2">AI 不写后端</span>：只有「填表单」和「出确认卡」两种出口</li>
+        <li><span class="no2">不越过权限</span>：当前账号没有的操作，不显示对应 ✦ 与菜单项</li>
+        <li><span class="no2">不改校验</span>：建议值仍走原有 <code>el-form rules</code>，非法值填不进去</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>每个页面怎么接</h2>
+  <table class="cov">
+    <thead><tr><th style="width:150px">区域</th><th style="width:250px">已有操作</th><th>AI 加在哪 / 能做什么</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>设备列表</td>
+        <td>搜索、筛选、批量升级、批量重启、导出</td>
+        <td>工具条「✦ 说需求，帮我选」（“把 1.4.31x 的筛出来”）；行尾 ✦ 提供该设备的问与做；批量条带上选中项。</td>
+      </tr>
+      <tr>
+        <td>系统运维 › 网络</td>
+        <td>静态 / DHCP、网关、DNS、路由增删</td>
+        <td>字段级 ✦ + 「帮我填完整张表」；AI 读当前接口与同网段占用，避开 DHCP 池，并提示是否管理通道。</td>
+      </tr>
+      <tr>
+        <td>系统运维 › 诊断</td>
+        <td>命令下拉、行数、关键字、执行</td>
+        <td>「✦ 我该看什么」按现象推荐命令；结果出来后「✦ 解释这段输出」。</td>
+      </tr>
+      <tr>
+        <td>系统运维 › 防火墙 / 用户 / 硬件</td>
+        <td>规则增删、锁定账号、GPIO、RTC</td>
+        <td>表单级填写；高危项（解锁、放宽规则）强制二次确认，菜单标红。</td>
+      </tr>
+      <tr>
+        <td>存储 / 文件</td>
+        <td>目录浏览、下载、改名、移动、删除</td>
+        <td>行 ✦：「这是什么、能删吗」；清理类只给候选清单与释放量，删除仍逐项确认。</td>
+      </tr>
+      <tr>
+        <td>OTA / 分发</td>
+        <td>选包、选设备、下发</td>
+        <td>「✦ 生成升级计划」：按架构与版本筛目标、分批、写回滚点；执行前出确认卡。</td>
+      </tr>
+      <tr>
+        <td>权限组 / 账号</td>
+        <td>建组、勾权限、加成员</td>
+        <td>「✦ 按岗位生成一组权限」：给最小权限集与理由，人再删改；不代提交。</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>落地方式</h2>
+  <ul class="tight">
+    <li><b>前端一个组件</b>：<code>AiAssistButton</code>（✦） + <code>AiAssistPopover</code>（建议卡） + <code>useAiAssist()</code>（状态与上下文）。每处接入只声明「对象、字段、可用动作」，不写提示词。</li>
+    <li><b>后端一个 op</b>：<code>assist</code>，入参是页面、操作名、字段定义、当前值、选中项和用户那句话；返回 <code>answer | suggest | propose</code> 三种之一。提示词与工具选择留在后端，前端只渲染。</li>
+    <li><b>复用现有链路</b>：写操作仍走 <code>propose_exec</code> 的确认卡、权限校验与 <code>ai.propose</code> 审计；不需要新的执行通道。</li>
+    <li><b>能力清单由权限生成</b>：菜单和 ✦ 的可见项从同一份 <code>perm_resources</code> 派生，避免“界面有、点了 403”。</li>
+  </ul>
+
+  <h2>边界</h2>
+  <ul class="tight">
+    <li>不是每个控件都要塞 ✦：纯展示、纯导航、值只有一种合法解的地方不加，避免噪音。</li>
+    <li>AI 给的是草稿，不是事实：涉及地址、删除、升级的结论都带「依据」和「影响」，并允许「为什么」追问。</li>
+    <li>离线 / 无模型时整套入口隐藏，页面行为与现在完全一致。</li>
+    <li>终端、画布、串口这类自由输入区不做字段级 ✦，只提供「解释当前内容」。</li>
+  </ul>
+</div>
+</body>
+</html>

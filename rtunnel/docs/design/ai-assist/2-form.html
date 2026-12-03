@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI 辅助草图 2 · 表单级</title>
+<link rel="stylesheet" href="mockup.css">
+<style>
+  .page { padding-right: 452px; }
+  .drawer { bottom: 34px; }
+  .dlg-mini { background: #fff; border: 1px solid #e4e7ed; border-radius: 8px; padding: 14px 16px; }
+  .dlg-mini .form-row:last-child { margin-bottom: 0; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><span class="dot"></span>RTunnel</div>
+    <div class="nav-group">工作台</div>
+    <div class="nav-item"><span class="ico"></span>AI 助手</div>
+    <div class="nav-item"><span class="ico"></span>概览</div>
+    <div class="nav-group">设备</div>
+    <div class="nav-item on"><span class="ico"></span>设备列表</div>
+    <div class="nav-item"><span class="ico"></span>分发</div>
+    <div class="nav-item"><span class="ico"></span>OTA 升级</div>
+    <div class="nav-group">接入</div>
+    <div class="nav-item"><span class="ico"></span>会话</div>
+    <div class="nav-item"><span class="ico"></span>文件仓库</div>
+  </aside>
+
+  <div class="main">
+    <div class="top">
+      <div class="crumb">设备 / <b>enplus-yf13x-emmc</b> / 系统运维</div>
+      <span class="spacer"></span>
+      <span class="tag ok">连接正常</span>
+      <span class="tag">admin</span>
+    </div>
+
+    <div class="page">
+      <div class="dev-head">
+        <span class="dev-name">enplus-yf13x-emmc</span>
+        <span class="tag ok">在线</span>
+        <span class="tag">1.4.323 · armv7l</span>
+        <span class="spacer"></span>
+        <button class="btn ai">✦ 问 AI 这台设备</button>
+      </div>
+
+      <div class="tabs">
+        <div class="tab">概览</div><div class="tab">存储</div><div class="tab">文件</div>
+        <div class="tab">服务</div><div class="tab">进程</div><div class="tab on">系统运维</div>
+        <div class="tab">网络</div><div class="tab">监控</div>
+      </div>
+
+      <div class="subtabs">
+        <div class="subtab">进程诊断</div><div class="subtab">系统诊断</div><div class="subtab">资源限制</div>
+        <div class="subtab">防火墙</div><div class="subtab on">网络</div><div class="subtab">用户</div>
+      </div>
+
+      <div class="card">
+        <div class="card-h">
+          <span class="card-t">地址配置</span>
+          <span class="hint">systemd-networkd · /etc/systemd/network</span>
+          <span class="spacer"></span>
+          <button class="btn sm">读取</button>
+        </div>
+        <table class="tb">
+          <thead><tr><th>接口</th><th>状态</th><th>地址</th><th>方式</th><th>网关</th><th>DNS</th><th></th></tr></thead>
+          <tbody>
+            <tr class="hover"><td>eth0</td><td>UP</td><td class="mono">192.168.123.123/24</td><td><span class="tag ok">静态</span></td><td>—</td><td>—</td><td><button class="btn text">配置</button></td></tr>
+            <tr><td>eth1</td><td>UP</td><td class="mono">192.168.1.135/24</td><td><span class="tag info">DHCP</span></td><td class="mono">192.168.1.1</td><td class="mono">223.5.5.5</td><td><button class="btn text">配置</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="dlg-mini">
+        <div class="card-h">
+          <span class="pin">1</span>
+          <span class="card-t">静态地址 · eth0</span>
+          <span class="tag ai">✦ 4 项建议待确认</span>
+          <span class="spacer"></span>
+          <button class="btn sm">取消</button>
+          <button class="btn primary sm">应用</button>
+        </div>
+        <div class="form-row">
+          <div class="form-label">地址/前缀</div>
+          <div class="form-ctl"><div class="input filled mono" style="border-color:#c9d2ff">192.168.123.200/24</div></div>
+        </div>
+        <div class="form-row">
+          <div class="form-label">网关</div>
+          <div class="form-ctl"><div class="input filled mono" style="border-color:#c9d2ff">192.168.123.1</div></div>
+        </div>
+        <div class="form-row">
+          <div class="form-label">DNS</div>
+          <div class="form-ctl"><div class="input filled mono" style="border-color:#c9d2ff">223.5.5.5, 119.29.29.29</div></div>
+        </div>
+        <div class="form-row">
+          <div class="form-label">回滚窗口</div>
+          <div class="form-ctl"><div class="input filled" style="width:150px;border-color:#c9d2ff">60 秒</div></div>
+        </div>
+        <div class="field-tip ai">✦ 4 个字段由 AI 填入，提交前可逐项改成自己的值</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<aside class="drawer">
+  <div class="drawer-h">
+    <span class="pin">2</span>
+    <span class="tag ai">✦</span>
+    <b>AI 建议</b>
+    <span class="muted" style="font-size:12px">eth0 · 静态地址</span>
+    <span class="spacer"></span>
+    <button class="btn text">×</button>
+  </div>
+  <div class="drawer-b">
+    <div class="ai-note" style="margin:0 0 10px">我看了这台设备的接口、路由和同网段在用地址，建议这样配：</div>
+
+    <div class="suggest hot">
+      <div class="suggest-h">地址/前缀 <span class="tag ai" style="height:18px">必填</span></div>
+      <div class="kv"><span class="old mono">192.168.123.123/24</span><span class="muted">→</span><span class="new mono">192.168.123.200/24</span></div>
+      <div class="ai-note">同网段 .123 是厂家默认值，.200 在 DHCP 池之外，避免和临时接入的设备抢地址。</div>
+    </div>
+
+    <div class="suggest">
+      <div class="suggest-h">网关</div>
+      <div class="kv"><span class="old mono">—</span><span class="muted">→</span><span class="new mono">192.168.123.1</span></div>
+      <div class="ai-note">eth1 的默认路由是 192.168.1.1；eth0 这段没有默认路由，按同网段惯例取 .1。</div>
+    </div>
+
+    <div class="suggest">
+      <div class="suggest-h">DNS</div>
+      <div class="kv"><span class="old mono">—</span><span class="muted">→</span><span class="new mono">223.5.5.5, 119.29.29.29</span></div>
+      <div class="ai-note">设备当前 resolv.conf 用的是这两个，保持和现网一致。</div>
+    </div>
+
+    <div class="suggest">
+      <div class="suggest-h">回滚窗口</div>
+      <div class="kv"><span class="old">120 秒</span><span class="muted">→</span><span class="new">60 秒</span></div>
+      <div class="ai-note">这条链路不是管理通道（管理走 eth1），可以短一点，失败了回滚更快。</div>
+    </div>
+
+    <div class="ai-warn">⚠ eth0 现在没有载波（DOWN），地址要等插上网线才会真正生效。</div>
+  </div>
+  <div class="drawer-f">
+    <button class="btn primary">全部填入</button>
+    <button class="btn">只填勾选的</button>
+    <span class="spacer"></span>
+    <span class="pin">3</span>
+    <span class="hint">只会改表单，不会提交</span>
+  </div>
+</aside>
+
+<div class="note-bar">
+  <span><b>草图 2 · 表单级</b></span>
+  <span><span class="pin">1</span> 填入的字段高亮，来源可追溯</span>
+  <span><span class="pin">2</span> 逐字段：当前值 → 建议值 + 理由</span>
+  <span><span class="pin">3</span> 只改表单，不会提交</span>
+  <span class="spacer"></span>
+  <span>人确认后填入，人点应用</span>
+</div>
+</body>
+</html>
