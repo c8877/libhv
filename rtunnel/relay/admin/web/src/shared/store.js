@@ -65,6 +65,10 @@ function applyTheme(mode, color) {
     root.setProperty('--el-color-primary-light-' + n, mix(accent, bg, n / 10))
   }
   root.setProperty('--el-color-primary-dark-2', mix(accent, '#000000', 0.2))
+  // 画布里的图表读不到 CSS 继承，靠这个事件重画（设备详情曲线、磁盘环等）
+  try {
+    window.dispatchEvent(new CustomEvent('rt-theme', { detail: { mode, color: accent } }))
+  } catch (e) { /* 非浏览器环境 */ }
   try {
     localStorage.setItem('rt_theme', mode)
     localStorage.setItem('rt_theme_color', color || '')

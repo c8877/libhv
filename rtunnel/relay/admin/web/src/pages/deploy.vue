@@ -13,7 +13,7 @@
       <!-- ------------------------------------------------ 部署 -->
       <el-tab-pane label="部署" name="new">
         <el-form ref="formRef" :model="form" :rules="rules" label-width="104px" class="dep-form">
-          <div class="sec"><span class="sec-no">1</span>目标主机
+          <div class="sec"><span class="sec-no">1</span><span class="sec-t">目标主机</span>
             <span class="muted">选一台登记过的主机，选中会自动探测环境</span>
           </div>
 
@@ -59,7 +59,7 @@
             </div>
           </el-form-item>
 
-          <div class="sec"><span class="sec-no">2</span>安装内容
+          <div class="sec"><span class="sec-no">2</span><span class="sec-t">安装内容</span>
             <span class="muted">安装包来自文件仓库，和 OTA 用的是同一份</span>
           </div>
 
@@ -95,7 +95,7 @@
                       :title="`安装包是 ${selectedPkg.arch}，目标机是 ${probeResult.arch}：预检会拒绝，换对应架构的包`" />
           </el-form-item>
 
-          <div class="sec"><span class="sec-no">3</span>接入参数
+          <div class="sec"><span class="sec-no">3</span><span class="sec-t">接入参数</span>
             <span class="muted">按组件不同，只需要填这几项</span>
           </div>
 
@@ -174,7 +174,7 @@
       <el-tab-pane label="一键安装" name="quick">
         <el-form ref="qFormRef" :model="qform" :rules="qRules" label-width="104px"
                  class="dep-form" @submit.prevent>
-          <div class="sec"><span class="sec-no">1</span>目标系统
+          <div class="sec"><span class="sec-no">1</span><span class="sec-t">目标系统</span>
             <span class="muted">只需要 Linux + sh + curl，root 执行；不用 SSH、不用先装 client</span>
           </div>
 
@@ -217,7 +217,7 @@
         </el-form>
 
         <template v-if="qresult">
-          <div class="sec"><span class="sec-no">2</span>在目标机上执行</div>
+          <div class="sec"><span class="sec-no">2</span><span class="sec-t">在目标机上执行</span></div>
           <div class="cmdbox">
             <pre class="cmd mono">{{ qresult.command }}</pre>
             <div class="cmdact">
@@ -1167,7 +1167,9 @@ onBeforeUnmount(() => {
   gap: 8px;
   margin: 22px 0 12px;
   font-weight: 600;
+  flex-wrap: wrap;
 }
+.sec-t { white-space: nowrap; }
 .sec:first-child { margin-top: 0; }
 .sec-no {
   display: inline-flex;
@@ -1223,5 +1225,19 @@ onBeforeUnmount(() => {
   overflow: auto;
   white-space: pre-wrap;
   word-break: break-all;
+}
+@media (max-width: 599px) {
+  /* 页头说明较长：单独占一行，别把标题挤成竖排、把按钮顶出屏幕 */
+  .panel-head { flex-wrap: wrap; row-gap: 8px; }
+  .panel-head > .muted { flex: 1 0 100%; order: 1; line-height: 1.6; }
+  .panel-head > .el-button, .panel-head > .el-input { order: 2; }
+  .panel-head > .spacer { display: none; }
+  .panel-head .el-button { margin-left: 0; }
+  .panel-head .el-button + .el-button { margin-left: 8px; }
+  .sec { align-items: flex-start; }
+  .sec .muted { flex: 1 0 100%; margin-left: 26px; line-height: 1.6; }
+  /* 开关后面的说明单独一行，避免在窄屏上被挤成零碎几段 */
+  .unit { flex: 1 0 100%; margin: 4px 0 0; line-height: 1.6; }
+  .log { max-height: 46vh; }
 }
 </style>

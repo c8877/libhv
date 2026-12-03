@@ -2,6 +2,7 @@
 #include "agent_app.hpp"
 #include "agent_util.hpp"
 #include "ota_internal.hpp"
+#include "sysop_service.hpp"
 
 #include "common/device_fp.hpp"
 #include "common/logging.hpp"
@@ -47,6 +48,16 @@ int AgentApp::run(int argc, char** argv) {
         args_line += argv[i];
     }
     saved_argv.assign(argv, argv + argc);
+    // root 辅助进程：由 rtunnel-agent-root.service 以 root 启动，只服务 sysop op。
+    // 必须在正常参数解析之前处理，避免被当成未知参数。
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--sysop-root") != 0) continue;
+        std::string sock = rtsysop::defaultRootSocket();
+        for (int k = i + 1; k + 1 < argc; ++k) {
+            if (strcmp(argv[k], "--socket") == 0) sock = argv[k + 1];
+        }
+        return rtsysop::runRootHelper(sock);
+    }
     std::string log_file;
     unsigned    log_max_mb = 32;
     bool        log_json = false;

@@ -1,8 +1,10 @@
 // 操作面：踢会话 / 设备下线 / 审计查询 / 停机
 #include "core/admin_server.hpp"
+#include "core/api_input.hpp"
 #include "core/api_reply.hpp"
 #include "cpputil/json.hpp"
 
+#include <set>
 #include <signal.h>
 
 using nlohmann::json;
@@ -37,6 +39,72 @@ void handleKickStream(const AdminDeps& d, const HttpContextPtr& ctx, const std::
     j["a_sid"] = a_sid;
     j["kicked"] = true;
     ctx->send(j.dump());
+}
+
+// 批量下线：一次请求处理完，逐台回结果。前端据此显示「成功 N 台 / 失败 M 台」。
+// 越权的设备不投递到数据面，单独标记；离线设备不是错误，只是「无需下线」。
+void handleBatchKickAgents(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& /*role*/) {
+    json req = reqBodyObj(ctx);
+    std::vector<std::string> devids;
+    std::string err;
+    if (!parseDevids(req, devids, err)) {
+        apiBad(ctx, err);
+        return;
+    }
+    std::set<std::string> allowed;
+    std::set<std::string> denied;
+    for (const auto& devid : devids) {
+        if (ownsDevidIn(d, devid)) allowed.insert(devid);
+        else denied.insert(devid);
+    }
+    std::vector<std::string> want(allowed.begin(), allowed.end());
+    std::vector<std::string> kicked;
+    if (!want.empty()) {
+        if (d.relay == nullptr) {
+            apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, "relay 未就绪，请稍后重试");
+            return;
+        }
+        std::string rc = callRelayVia(d, [d, &want, &kicked]() {
+            d.relay->kickAgents(want, kicked);
+            return std::string();
+        });
+        if (rc.find("\"error\"") != std::string::npos) {
+            writeAuditEx(d, "agents.batch-kick", "device", std::to_string(devids.size()) + " 台",
+                         "error", "relay=" + rc.substr(0, 120));
+            apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, "relay 暂不可用，请稍后重试");
+            return;
+        }
+    }
+    std::set<std::string> done(kicked.begin(), kicked.end());
+    json items = json::array();
+    int ok = 0;
+    int failed = 0;
+    for (const auto& devid : devids) {
+        json it;
+        it["devid"] = devid;
+        if (denied.count(devid)) {
+            it["ok"] = false;
+            it["error"] = "不在授权范围";
+            ++failed;
+        } else if (done.count(devid)) {
+            it["ok"] = true;
+            ++ok;
+        } else {
+            it["ok"] = false;
+            it["error"] = "设备不在线";
+            ++failed;
+        }
+        items.push_back(it);
+    }
+    json resp;
+    resp["items"] = items;
+    resp["ok"] = ok;
+    resp["failed"] = failed;
+    resp["total"] = (int)devids.size();
+    writeAuditEx(d, "agents.batch-kick", "device", std::to_string(devids.size()) + " 台",
+                 ok > 0 ? "ok" : "error",
+                 "ok=" + std::to_string(ok) + " failed=" + std::to_string(failed));
+    ctx->send(resp.dump());
 }
 
 // 路由在 api_agents.cpp 登记（/api/v1/agents/:devid/kick）

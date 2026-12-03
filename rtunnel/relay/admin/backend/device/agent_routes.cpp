@@ -38,6 +38,11 @@ void AdminServer::registerDeviceRoutes() {
     onRouteAsync(d, "device.proc.signal", "POST", "/api/v1/agents/:devid/procs/signal",
                  ::handleAgentProcSignal);
     onRoleRouteAsync(d, "device.exec", "POST", "/api/v1/agents/:devid/exec", ::handleAgentExec);
+    // 系统运维查询与控制：读操作走 device.sysop.read，写操作在 handler 内再校验 write
+    onRouteAsync(d, "device.sysop.read", "POST", "/api/v1/agents/:devid/sysop", ::handleAgentSysop);
+    // 条目的显示名称与备注：存 relay，不写设备
+    onRouteAsync(d, "device.sysop.read", "GET", "/api/v1/agents/:devid/sysop/meta", ::handleSysopMetaGet);
+    onRouteAsync(d, "device.sysop.meta", "PUT", "/api/v1/agents/:devid/sysop/meta", ::handleSysopMetaPut);
     onRouteAsync(d, "device.view", "GET", "/api/v1/agents/:devid/storage", ::handleAgentStorage);
     onRouteAsync(d, "device.power", "POST", "/api/v1/agents/:devid/power", ::handleAgentPower);
     onRouteAsync(d, "device.diag", "GET", "/api/v1/agents/:devid/diag", ::handleAgentDiag);
@@ -45,4 +50,6 @@ void AdminServer::registerDeviceRoutes() {
     // 能力下发要等设备回包（最多 config_wait_ms），不能占着 HTTP worker
     onActorRouteAsync(d, "auth", "PUT", "/api/v1/agents/:devid/caps", ::handleAgentCaps);
     onRoleRoute(d, "device.kick", "POST", "/api/v1/agents/:devid/kick", ::handleKickAgent);
+    // 批量下线：逐台回结果，前端显示「成功/失败」；上限与分发的 devids 一致（200 台）
+    onRoleRoute(d, "device.kick", "POST", "/api/v1/agents/batch-kick", ::handleBatchKickAgents);
 }

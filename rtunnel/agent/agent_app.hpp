@@ -297,6 +297,7 @@ private:
     void handleOtaApply(const rtnp::Frame* f);
     void handleNetReq(const rtnp::Frame* f);
     void handleProcReq(const rtnp::Frame* f);
+    void handleSysopReq(const rtnp::Frame* f);
     void handleWarmReq(const rtnp::Frame* f);
     void handlePowerReq(const rtnp::Frame* f);
     void handleDiagReq(const rtnp::Frame* f);

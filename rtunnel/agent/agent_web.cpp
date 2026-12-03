@@ -11,6 +11,7 @@
 #include "svc_session.hpp"
 #include "storage_ui_js.hpp"
 #include "svc_ui_js.hpp"
+#include "sysop_service.hpp"
 #include "table_ui_js.hpp"
 
 #include "HttpServer.h"
@@ -379,6 +380,18 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
         q["series"] = series;
         q["since_ts"] = atoll(req->GetParam("since_ts", "0").c_str());
         sendJson(req.get(), writer, app->metricPointsJson(q));
+    });
+    service->GET("/api/v1/sysop", [app](const HttpRequestPtr& req, const HttpResponseWriterPtr& writer) {
+        std::string op = req->GetParam("op");
+        nlohmann::json p = nlohmann::json::parse(req->GetParam("params"), nullptr, false);
+        if (p.is_discarded() || !p.is_object()) p = nlohmann::json::object();
+        std::string body = app->querySync([op, p]() {
+            std::string s = rtsysop::run(op, p).dump();
+            if (s.size() > 30000) s = "{\"ok\":false,\"error\":\"结果过大，请缩小查询范围\"}";
+            return s;
+        });
+        if (body.empty()) body = "{\"ok\":false,\"error\":\"busy\"}";
+        sendJson(req.get(), writer, body);
     });
     service->GET("/api/v1/health", [](HttpRequest*, HttpResponse* resp) {
         resp->content_type = APPLICATION_JSON;

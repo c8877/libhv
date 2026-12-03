@@ -454,6 +454,7 @@ void handleClients(const AdminDeps& d, const HttpContextPtr& ctx);
 // 踢会话/踢设备（api_ops.cpp；分别在 api_streams、api_agents 注册）
 void handleKickStream(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
 void handleKickAgent(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
+void handleBatchKickAgents(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
 
 // ---- 事件流 ----
 void emitEventTo(const AdminDeps& d, const std::string& type, const std::string& data_json);

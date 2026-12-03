@@ -56,6 +56,7 @@ public:
     virtual int agentOtaCap(const char* devid) = 0;    // -1 未知 0 不支持 1 支持
     virtual int agentNetCap(const char* devid) = 0;
     virtual int agentProcCap(const char* devid) = 0;
+    virtual int agentSysopCap(const char* devid) = 0;
     virtual int agentExecCap(const char* devid) = 0;
     virtual int agentScanCap(const char* devid) = 0;
     virtual int agentNmapCap(const char* devid) = 0;
@@ -71,6 +72,9 @@ public:
 
     // ---- 强制下线与撤权 --------------------------------------------------
     virtual bool kickAgent(const char* devid) = 0;
+    // 批量下线：一次进 relay 线程处理完；out 返回真正踢掉的 devid（离线的不在里面）
+    virtual int kickAgents(const std::vector<std::string>& devids,
+                           std::vector<std::string>& out) = 0;
     virtual bool kickStream(uint32_t a_sid) = 0;
     virtual int kickClientSessions(const std::vector<std::string>& users, long long token_id,
                                    const char* reason) = 0;
@@ -149,6 +153,9 @@ public:
     virtual bool startProcQuery(const char* devid, const std::string& json, uint32_t& rid,
                                 std::string& err) = 0;
     virtual std::string takeProcResult(uint32_t rid) = 0;
+    virtual bool startSysopQuery(const char* devid, const std::string& json, uint32_t& rid,
+                                 std::string& err) = 0;
+    virtual std::string takeSysopResult(uint32_t rid) = 0;
     virtual bool startMetricQuery(const char* devid, const std::string& json, uint32_t& rid,
                                   std::string& err) = 0;
     virtual std::string takeMetricData(uint32_t rid) = 0;

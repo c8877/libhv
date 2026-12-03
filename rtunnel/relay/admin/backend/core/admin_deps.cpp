@@ -554,7 +554,9 @@ void onRouteAsync(const AdminDeps& d, const char* need, const char* method, cons
         if (rc) return rc;
         const int audit_before = auditSeqTls();
         const int code = guardHandler(path, ctx, [&]() { return h(deps, ctx); });
-        if ((int)ctx->response->status_code < 400 && code < 400) auditRequire(method, path, audit_before);
+        // code == HTTP_STATUS_NEXT(0)：handler 已把响应交给别的线程，审计也在那边写
+        if (code != HTTP_STATUS_NEXT && (int)ctx->response->status_code < 400 && code < 400)
+            auditRequire(method, path, audit_before);
         return code;
     });
 }
@@ -586,7 +588,9 @@ void onRoleRouteAsync(const AdminDeps& d, const char* need, const char* method, 
         if (rc) return rc;
         const int audit_before = auditSeqTls();
         const int code = guardHandler(path, ctx, [&]() { return h(deps, ctx, role); });
-        if ((int)ctx->response->status_code < 400 && code < 400) auditRequire(method, path, audit_before);
+        // 同上：异步 handler 的审计在工作线程里写，这里不能提前判定“没写审计”
+        if (code != HTTP_STATUS_NEXT && (int)ctx->response->status_code < 400 && code < 400)
+            auditRequire(method, path, audit_before);
         return code;
     });
 }

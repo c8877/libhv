@@ -10,6 +10,14 @@
   --el-text-color-regular: #334155;
   --el-text-color-secondary: #64748b;
 
+  /* 图表与状态色：页面/图表读同一组变量，换主题或深色时一起变 */
+  --chart-cpu: #4a9eff;
+  --chart-mem: #f5a623;
+  --chart-ok: #57ab5a;
+  --chart-alt: #b083f0;
+  --chart-danger: #e5534b;
+  --chart-disk: #3b82f6;
+
   --app-radius: 12px;
   --app-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 32px -22px rgba(15, 23, 42, 0.28);
   --app-nav-width: 232px;
@@ -32,6 +40,13 @@ html.dark {
   --el-text-color-regular: #cbd5e1;
   --el-text-color-secondary: #94a3b8;
   --app-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 16px 36px -24px rgba(0, 0, 0, 0.65);
+  /* 深色底上提亮一档，保证 3:1 以上的线/点对比度 */
+  --chart-cpu: #6cb2ff;
+  --chart-mem: #f0b64b;
+  --chart-ok: #6cc070;
+  --chart-alt: #b99af5;
+  --chart-danger: #f07a73;
+  --chart-disk: #6aa6f7;
   color-scheme: dark;
 }
 
@@ -217,5 +232,16 @@ body {
   /* 手机上固定宽度会把一行挤爆，表单类控件统一铺满 */
   .w140, .w160, .w180, .w200, .w220, .w240, .w260, .w300, .w320, .w340 {
     width: 100%;
+  }
+  /* 弹窗大多是 520–660px 的固定宽度，手机上会溢出屏幕：统一收成 92vw */
+  .el-dialog {
+    width: 92vw !important;
+    max-width: 560px;
+    margin: 12vh auto 0;
+  }
+  .el-dialog__body { padding: 14px 16px; }
+  .el-message-box {
+    width: 88vw !important;
+    max-width: 420px;
   }
 }

@@ -13,11 +13,14 @@ import LocalFallback from './LocalFallback.vue'
 import { auth } from '@/shared/store.js'
 import { installLocalApi } from './api.js'
 
-// 本地页没有管理台账号体系：读权限全开，文件/服务按 agent 自身能力控制读写；
-// 能力配置、采样配置、串口配置、电源、诊断、终端都只属于管理台。
+// 本地页没有管理台账号体系：读权限全开，文件/服务/系统控制按 agent 自身能力控制；
+// 名称备注（device.sysop.meta）依赖 relay 元数据库，能力配置、采样配置、串口配置、
+// 电源、诊断、终端都只属于管理台。
 const LOCAL_PERMS = [
   'device.view',
   'device.proc.read',
+  'device.sysop.read',
+  'device.sysop.write',
   'device.net.read',
   'device.metrics.read',
   'device.tty.read',

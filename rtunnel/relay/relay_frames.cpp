@@ -134,6 +134,13 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
         if (!rr.err) proc_results[f->sid] = std::string(pb);
         return;
     }
+    case rtnp::SYSOP_INFO: {
+        rtnp::Reader rr(f->payload, f->len);
+        static char so[64 * 1024];
+        rr.str(so, sizeof so);
+        if (!rr.err) sysop_results[f->sid] = std::string(so);
+        return;
+    }
     case rtnp::POWER_ACK: {
         rtnp::Reader rr(f->payload, f->len);
         static char pw[1024];
@@ -409,6 +416,9 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             }
             if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("proc")) {
                 caps_proc[c->devid] = sj["caps"]["proc"].get<bool>() ? 1 : 0;
+            }
+            if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("sysop")) {
+                caps_sysop[c->devid] = sj["caps"]["sysop"].get<bool>() ? 1 : 0;
             }
             if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("exec")) {
                 caps_exec[c->devid] = sj["caps"]["exec"].get<bool>() ? 1 : 0;

@@ -12,18 +12,20 @@ const h = require('../lib/harness')
   await p.waitForSelector('.el-table__body tbody tr', { timeout: 30000 })
   await p.waitForTimeout(800)
 
-  const heads = (await p.locator('.el-table__header th').allInnerTexts())
-    .map((x) => x.trim()).filter(Boolean)
+  const rawHeads = (await p.locator('.el-table__header th').allInnerTexts()).map((x) => x.trim())
+  const heads = rawHeads.filter(Boolean)
   h.check('设备列表列顺序', heads.join('|') === '命名|设备 ID|agent 版本|IP|在线状态|操作', heads)
 
+  // 列位置按表头名字算，别写死序号（前面加了选择列会整体右移）
+  const col = (name) => rawHeads.indexOf(name)
   const first = p.locator('.el-table__body tbody tr').first()
-  const idText = (await first.locator('td').nth(1).innerText()).trim()
+  const idText = (await first.locator('td').nth(col('设备 ID')).innerText()).trim()
   h.check('设备 ID 列显示 devid', idText === h.DEV || idText === h.DEV2 || idText.length > 0, idText)
-  const verText = (await first.locator('td').nth(2).innerText()).trim()
+  const verText = (await first.locator('td').nth(col('agent 版本')).innerText()).trim()
   h.check('agent 版本列', verText === '—' || /^v\d+\.\d+\.\d+$/.test(verText), verText)
-  const ipText = (await first.locator('td').nth(3).innerText()).trim()
+  const ipText = (await first.locator('td').nth(col('IP')).innerText()).trim()
   h.check('IP 列不带端口', ipText === '—' || !ipText.includes(':'), ipText)
-  const stText = (await first.locator('td').nth(4).innerText()).trim()
+  const stText = (await first.locator('td').nth(col('在线状态')).innerText()).trim()
   h.check('在线状态列', stText === '在线' || stText === '离线', stText)
 
   // 没有命名时，命名列展示 devid（非 MAC 形态时）

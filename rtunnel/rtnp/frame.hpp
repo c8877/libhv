@@ -96,6 +96,8 @@ enum Type : uint8_t {
     //       u8 flags(bit0=gzip,bit1=done) + str key + bytes chunk，按 key 组装，gen 变了就重来。
     // 只在扫描中/完成时推，relay 按设备缓存，页面直接读 relay 不用等设备。
     STORAGE_SNAP   = 0x4B,
+    SYSOP_REQ      = 0x4C,   // B→C：str json {op,params}；sid=请求号
+    SYSOP_INFO     = 0x4D,   // C→B：str json {ok,op,data|error}；sid 回显
 };
 
 // 错误码

@@ -78,6 +78,7 @@ void AgentApp::onFrame(rtnp::Frame* f) {
     case rtnp::OTA_CANCEL: handleOtaApply(f); return;
     case rtnp::NET_REQ: handleNetReq(f); return;
     case rtnp::PROC_REQ: handleProcReq(f); return;
+    case rtnp::SYSOP_REQ: handleSysopReq(f); return;
     case rtnp::WARM_REQ: handleWarmReq(f); return;
     case rtnp::POWER_REQ: handlePowerReq(f); return;
     case rtnp::DIAG_REQ: handleDiagReq(f); return;

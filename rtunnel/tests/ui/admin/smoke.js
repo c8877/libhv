@@ -15,8 +15,8 @@ const h = require('../lib/harness')
   await p.waitForTimeout(8000)
 
   const tabs = await p.locator('.dev-tabs .el-tabs__item').allInnerTexts()
-  h.check('十个主 tab', tabs.length === 10 && tabs[0] === '概览' && tabs[8] === '能力' &&
-    tabs[9] === '局域网', tabs)
+  h.check('十一个主 tab', tabs.length === 11 && tabs[0] === '概览' && tabs[5] === '系统运维' &&
+    tabs[9] === '能力' && tabs[10] === '局域网', tabs)
 
   const kpis = await p.locator('.ov-kpi').count()
   h.check('四个 KPI', kpis === 4, kpis)
@@ -30,6 +30,24 @@ const h = require('../lib/harness')
   h.check('存储/网卡/系统卡',
     ovText.includes('存储') && ovText.includes('网卡') && ovText.includes('系统信息'), ovText.slice(0, 160))
   h.check('趋势图存在', (await p.locator('.ov-spark svg').count()) === 1)
+
+  // 系统信息：分组、标签不换行、一键复制（工单里要贴完整指纹）
+  await p.waitForSelector('.sys-card .ov-kv', { timeout: 20000 })
+  const sysGroups = (await p.locator('.sys-card .sys-sec').allInnerTexts()).map((x) => x.trim())
+  h.check('系统信息分硬件/身份两组', sysGroups.join(',') === '硬件,接入与身份', sysGroups)
+  const sysLabels = await p.locator('.sys-card .ov-kv > span').evaluateAll((els) =>
+    els.map((e) => ({ t: e.innerText.trim(), h: Math.round(e.getBoundingClientRect().height) })))
+  h.check('系统信息标签不换行', sysLabels.every((x) => x.h <= 20), sysLabels)
+  h.check('系统信息有采集时间', (await p.locator('.sys-card .sys-foot').innerText()).includes('采集'),
+    await p.locator('.sys-card .sys-foot').innerText())
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await p.locator('.sys-card button', { hasText: '复制' }).click()
+  await p.waitForTimeout(400)
+  const sysClip = await p.evaluate(() => navigator.clipboard.readText())
+  h.check('复制带完整指纹与关键字段',
+    /^设备 \S+/.test(sysClip) && sysClip.includes('架构：') && sysClip.includes('mTLS：') &&
+    (sysClip.match(/设备指纹：([0-9a-f]{32,})/) || [])[1] !== undefined,
+    sysClip.slice(0, 140))
 
   // 粘性头：概览可能不足一屏，切到进程再滚动
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '进程' }).click()
@@ -139,9 +157,16 @@ const h = require('../lib/harness')
   }))
   h.check('手机无横向溢出', mOver.s <= mOver.c + 1, mOver)
   h.check('手机四个 KPI', (await mp.locator('.ov-kpi').count()) === 4)
+  await mp.waitForSelector('.sys-card .ov-kv', { timeout: 20000 })
+  const mSysLabels = await mp.locator('.sys-card .ov-kv > span').evaluateAll((els) =>
+    els.map((e) => ({ t: e.innerText.trim(), h: Math.round(e.getBoundingClientRect().height) })))
+  h.check('手机系统信息标签不换行', mSysLabels.every((x) => x.h <= 20), mSysLabels)
   const mHeadTop = await mp.evaluate(() => Math.round(document.querySelector('.dev-head').getBoundingClientRect().top))
   h.check('手机摘要可见', mHeadTop >= 0, mHeadTop)
-  await mp.locator('.dev-tabs .el-tabs__item', { hasText: '网络' }).click()
+  // 手机上「网络」在「更多」下拉里
+  await mp.locator('.dev-tabbar .dev-tab-more .dev-tab').click()
+  await mp.waitForSelector('.el-dropdown-menu__item:visible', { timeout: 5000 })
+  await mp.locator('.el-dropdown-menu:visible .el-dropdown-menu__item', { hasText: '网络' }).click()
   await mp.waitForTimeout(1500)
   h.check('手机网络面板', (await mp.locator('.net-panel').count()) === 1)
   h.check('手机无 JS 错误', merrs.length === 0, merrs.slice(0, 3))

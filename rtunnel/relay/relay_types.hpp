@@ -26,6 +26,7 @@ struct DeviceState {
     int         caps_ota = -1;
     int         caps_net = -1;
     int         caps_proc = -1;
+    int         caps_sysop = -1;
     int         caps_nmap = -1;
     uint64_t    boot_ms = 0;
     uint64_t    connected_at_ms = 0;

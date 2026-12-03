@@ -1,5 +1,14 @@
 <template>
   <div>
+    <el-alert v-if="dashError" class="load-err" type="error" :closable="false" show-icon>
+      <template #title>
+        <span class="err-line">
+          概览数据刷新失败：{{ dashError }}
+          <el-button link type="primary" size="small" @click="retryAll">重试</el-button>
+        </span>
+      </template>
+    </el-alert>
+
     <!-- 待处理：概览先回答“现在有没有事要做”，再回答“有多少” -->
     <div v-if="todoTiles.length" class="panel todo">
       <div class="panel-head">
@@ -78,6 +87,7 @@ import { Api } from '@/shared/api.js'
 import { can, overview } from '@/shared/store.js'
 import { useRouter } from 'vue-router'
 import { bytes, duration, time } from '@/shared/utils.js'
+import { usePolling } from '@/shared/usePolling.js'
 
 const o = ref(overview.data)
 const router = useRouter()
@@ -110,18 +120,26 @@ const todoTiles = computed(() => {
 const todoTotal = computed(() => todoTiles.value.reduce((n, t) => n + (t.value || 0), 0))
 
 async function loadTodo() {
-  const [al, ops, dist, certs] = await Promise.all([
-    can('alert.read') ? Api.get('/api/v1/alerts?state=open&limit=1').catch(() => null) : null,
-    can('device.exec') ? Api.get('/api/v1/operations?status=pending_approval&limit=1').catch(() => null) : null,
-    can('dist.read') ? Api.get('/api/v1/distributions/summary').catch(() => null) : null,
-    can('cert.read') ? Api.get('/api/v1/certs').catch(() => null) : null,
-  ])
-  todo.value = {
-    alerts: (al && al.counts && al.counts.open) || 0,
-    pending: (ops && ops.total) || 0,
-    failed: (dist && dist.failed) || 0,
-    certs: Array.isArray(certs) ? certs.filter((c) => c.status === 'expiring').length : 0,
+  const asks = [
+    ['alerts', can('alert.read') ? Api.get('/api/v1/alerts?state=open&limit=1') : null],
+    ['pending', can('device.exec') ? Api.get('/api/v1/operations?status=pending_approval&limit=1') : null],
+    ['failed', can('dist.read') ? Api.get('/api/v1/distributions/summary') : null],
+    ['certs', can('cert.read') ? Api.get('/api/v1/certs') : null],
+  ]
+  const res = await Promise.allSettled(asks.filter((a) => a[1]).map((a) => a[1]))
+  let i = 0
+  const next = { alerts: 0, pending: 0, failed: 0, certs: 0 }
+  for (const [key, req] of asks) {
+    if (!req) continue
+    const r = res[i++]
+    if (r.status !== 'fulfilled') throw r.reason   // 部分失败：保留旧值并提示，别把 0 当「没有」
+    const v = r.value
+    if (key === 'alerts') next.alerts = (v && v.counts && v.counts.open) || 0
+    else if (key === 'pending') next.pending = (v && v.total) || 0
+    else if (key === 'failed') next.failed = (v && v.failed) || 0
+    else next.certs = Array.isArray(v) ? v.filter((c) => c.status === 'expiring').length : 0
   }
+  todo.value = next
 }
 
 const stats = computed(() => {
@@ -135,12 +153,17 @@ const stats = computed(() => {
   ]
 })
 
-let timer = null
 async function pull() {
-  try {
-    overview.data = await Api.get('/api/v1/overview')
-    o.value = overview.data
-  } catch (e) { /* 保留上次数据 */ }
+  overview.data = await Api.get('/api/v1/overview')
+  o.value = overview.data
+}
+
+const { error: pullError, refresh: retryPull } = usePolling(pull, { interval: 5000 })
+const { error: todoError, refresh: retryTodo } = usePolling(loadTodo, { interval: 15000, backoffMax: 60000 })
+const dashError = computed(() => pullError.value || todoError.value)
+function retryAll() {
+  retryPull()
+  retryTodo()
 }
 
 // ---------------------------------------------------------------- 实时事件
@@ -221,22 +244,17 @@ function diagnose() {
   router.push({ path: '/', query: { q } })
 }
 
-let todoTimer = null
 onMounted(() => {
-  pull()
-  loadTodo()
-  timer = setInterval(pull, 5000)
-  todoTimer = setInterval(loadTodo, 15000)
   connect()
 })
 onBeforeUnmount(() => {
-  if (timer) clearInterval(timer)
-  if (todoTimer) clearInterval(todoTimer)
   if (es) { es.close(); es = null }
 })
 </script>
 
 <style scoped>
+.load-err { margin-bottom: 14px; }
+.err-line { display: inline-flex; align-items: center; gap: 8px; }
 /* 待处理 */
 .tiles {
   display: grid;

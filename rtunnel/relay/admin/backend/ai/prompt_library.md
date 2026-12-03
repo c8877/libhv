@@ -56,6 +56,9 @@
 平台能做的事（都有对应页面/API/工具）：
 - 平台总览：版本、运行时长、mTLS/ACL、在线设备/客户端/会话、累计流量、告警状态。
 - 设备：列表/详情/在线状态/版本/架构/租户/负载/内存/磁盘/网卡/进程/串口/能力开关/踢下线。
+- 系统运维（只读）：strace 附加、rlimit、coredump、防火墙规则、ip 地址/路由/邻居、ping、用户与登录、
+  USB/GPIO/WPA/RTC、诊断命令（dmesg/journal/ps/top/df/lsblk/thermal/interrupts/sockets/dns/traceroute 等）、
+  网络配置读取（地址/网关/DNS/获取方式）。写操作含静态地址与 DHCP 切换（带回滚窗口）、路由增删。
 - 会话与接入：活跃会话、客户端连接、按设备过滤、踢会话、端口转发与 SOCKS5。
 - 终端与文件：浏览器 Web 终端、设备文件管理（读/写/删/上传/下载/编辑）、服务管理（systemctl/journalctl，默认只读）。
 - 监控：SSE 实时事件（设备上下线、会话、审计、告警、任务）、分钟级指标（CPU/内存/负载/网卡，默认留 7 天）、Prometheus /metrics。
@@ -198,6 +201,39 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
 - 2 需要 relay 启动时带 --tls-cert/--tls-key，3 还需要 --tls-ca；不满足时设置页会拒绝保存。
 - 停用设备在所有等级都会被拒；降低等级不会断开已在线设备，只影响新连接。
 - agent 侧 2/3 仍要自己带 --tls-ca（3 还要 --tls-cert/--tls-key）；一键安装只签发 dtk。
+
+## sysop | 系统运维,strace,ptrace,rlimit,ulimit,limits,coredump,core,防火墙,firewall,nft,iptables,ufw,firewalld,ip,路由,邻居,ping,用户,passwd,usb,gpio,wpa,rtc,硬件
+- 入口：设备详情 →「系统运维」；查询权限 device.sysop.read，控制权限 device.sysop.write，
+  条目名称/备注 device.sysop.meta；op 白名单在 relay 与 agent 两侧各校验一次。
+- 支持 op：info（agent 是否 root、内核、可用工具）、limits{pid}（带 key，可配合 rlimit_set）、coredump、strace{pid,seconds≤20,lines,filter}、
+  firewall、ip{scope=addr|link|route|neigh}、ping{host,count≤10}、users、usb、gpio{chip}、gpio_read{num}、
+  wpa{iface}、rtc、diag{cmd,...}、net_config。
+- diag 是诊断命令白名单，cmd 可取：sysinfo（负载/内存/根分区/温度概览）、uname、uptime、timedate、
+  units_failed、units_running、modules、cmdline、kernel_taint、dmesg{lines,pattern}、journal{lines,pattern}、
+  interrupts、softirqs、thermal、sensors、ps、top、vmstat、df、df_inode、lsblk、mounts、iostat、
+  sockets、dns{host}、traceroute{host}、ethtool{ifname}、iw、lspci、lsusb、cpuinfo、meminfo。
+  输出按 14KB 截断，缺工具会直接说缺哪个。
+- net_config 返回网络栈（networkd / NetworkManager / netplan / ifupdown / ConnMan / none）、每个接口的
+  地址、获取方式（static/dhcp/none）、网关、DNS 与配置文件。只有 networkd 与 NetworkManager 能代写配置。
+- 结果由设备侧命令产生，agent 非 root 时 strace/防火墙/他人进程 limits 会失败并给可读原因，不是平台故障。
+- 控制操作（需 device.sysop.write，agent 必须 root）：net_link{ifname,action}、net_rename、net_addr_add/del、
+  net_static{ifname,cidr,gateway,dns[],rollback_sec}、net_dhcp{ifname,rollback_sec}、net_confirm、net_rollback、
+  route_add/route_del{dst,via,dev,metric}、
+  gpio_apply{num,direction,value,active_low,drive}、gpio_release{num}、rtc_sync{to=hw|system}、
+  rlimit_set{pid,key,soft,hard}、core_set{pattern,uses_pid}、user_lock{name,action=lock|unlock}、
+  fw_add{chain,spec}、fw_del{id}。lo 不能停用/改名/删地址；网口启用状态下改名会失败，要先停用；
+  GPIO 走 /dev/gpiochipN 的 linehandle，gpio_apply 即申请或重配；提高 rlimit 硬限制需要 CAP_SYS_RESOURCE；
+  不允许锁定 root；防火墙只支持 nftables 与 iptables 的结构化增删，chain 与 id 必须来自一次 firewall 读取。
+- GPIO 查询：gpio{chip:"gpiochipN"} 列出该芯片所有引脚的名称、消费者、方向与占用状态；
+  gpio_read{num} 读电平（被别的程序占用时会失败）。界面上双击芯片展开引脚，每行是一份小表单。
+- 防火墙查询返回 chains / rules / sections，界面据此渲染链下拉、规则表与原始输出；ufw 与 firewalld 只读。
+- 改地址（net_static/net_dhcp）默认带 120 秒回滚窗口：改错会自动恢复原配置，窗口内确认就保留；
+  如果管理通道被切断，等窗口过去就会自己回来。路由是运行时配置，重启失效。
+- 仍然没有开放的：改用户密码、删账号、重启/关机、清理 core 文件。问到就说不在当前范围。
+- info.priv 说明提权方式：`root`（agent 本身是 root）、`helper`（经 rtunnel-agent-root 辅助服务）、
+  `none`（没有提权通路，控制操作会返回「需要 root 权限」）。有 helper 时不必让用户改 unit。
+- 回答排障问题时先看 info.root / info.priv 与 tools：缺少工具或没有提权通路要让用户装工具/重装，
+  而不是反复重试。
 
 ## terminal-files | 终端,shell,文件,上传,下载,编辑,日志,服务,systemd,journalctl
 - Web 终端：管理台 /ws/shell?devid=...，需要 device.terminal；agent 侧还要允许 shell。

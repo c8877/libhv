@@ -1,5 +1,7 @@
 <template>
   <div class="layout">
+    <!-- 键盘用户先跳过 30 项菜单；聚焦时才出现 -->
+    <a class="skip" href="#main" @click.prevent="focusMain">跳到主内容</a>
     <aside class="side">
       <NavMenu ref="deskNav" :items="items" :active="active" :initial-open="initialOpen"
                :title="title" :ov="ov" />
@@ -37,8 +39,12 @@
                          :plain="mode !== m.key" @click="setMode(m.key)">{{ m.label }}</el-button>
             </div>
             <div class="swatches">
-              <i v-for="c in swatches" :key="c" :style="{ background: c }"
-                 :class="{ on: mode === 'color' && color === c }" @click="setColor(c)" />
+              <el-button v-for="c in swatches" :key="c" class="swatch" circle
+                         :style="{ background: c }"
+                         :class="{ on: mode === 'color' && color === c }"
+                         :aria-label="'主题色 ' + c"
+                         :aria-pressed="mode === 'color' && color === c"
+                         @click="setColor(c)" />
             </div>
             <div class="custom">
               <span>自定义</span>
@@ -48,7 +54,7 @@
         </el-popover>
 
         <el-dropdown trigger="click" @command="onUserCommand">
-          <span class="user">
+          <span class="user" tabindex="0" aria-haspopup="menu" aria-label="账号菜单">
             <span class="avatar" :style="{ background: avatarColor(name) }">{{ initial }}</span>
             <span class="uname">{{ name }}</span>
             <el-icon class="caret"><ArrowDown /></el-icon>
@@ -68,7 +74,9 @@
         </el-dropdown>
       </header>
 
-      <main class="page">
+      <ConnBar />
+
+      <main id="main" class="page" tabindex="-1">
         <router-view />
       </main>
 
@@ -85,7 +93,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
 import {
@@ -94,6 +102,8 @@ import {
 import { navFor } from '@/shared/nav.js'
 import { iconOf } from '@/shared/icons.js'
 import NavMenu from '@/components/NavMenu.vue'
+import ConnBar from '@/components/ConnBar.vue'
+import { usePolling } from '@/shared/usePolling.js'
 import { duration } from '@/shared/utils.js'
 
 const route = useRoute()
@@ -105,6 +115,12 @@ const drawerNav = ref(null)
 const ov = ref(overview.data)
 
 const items = computed(() => navFor(can))
+
+// 跳到主内容：hash 路由下改 location.hash 会跳页，这里直接聚焦 <main>
+function focusMain() {
+  const el = document.getElementById('main')
+  if (el) el.focus()
+}
 
 // 手机底部导航：只放最常用的几页，按权限过滤；没有的就不占位
 const tabs = computed(() => [
@@ -185,20 +201,17 @@ async function onUserCommand(cmd) {
   }
 }
 
-let timer = null
 async function pullOverview() {
-  try {
-    overview.data = await Api.get('/api/v1/overview')
-    ov.value = overview.data
-  } catch (e) { /* 概览失败不影响导航 */ }
+  overview.data = await Api.get('/api/v1/overview')
+  ov.value = overview.data
 }
+
+// 概览只用于页头版本/在线数，失败时保留旧值，由 ConnBar 提示连接异常
+usePolling(pullOverview, { interval: 15000, backoffMax: 60000 })
 
 onMounted(() => {
   syncTheme()
-  pullOverview()
-  timer = setInterval(pullOverview, 15000)
 })
-onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 </script>
 
 <style scoped>
@@ -219,7 +232,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 html.dark .side {
   background: linear-gradient(180deg, #0b0f17 0%, #080b11 100%);
 }
-.main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100vh; }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 100vh; --tabbar-h: 0px; }
 .topbar {
   display: flex;
   align-items: center;
@@ -271,7 +284,19 @@ html.dark .side {
   font-variant-numeric: tabular-nums;
 }
 .icon-btn { color: var(--el-text-color-regular); }
-.user { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; outline: none; }
+.skip {
+  position: fixed; left: 12px; top: 8px; z-index: 4000;
+  padding: 8px 14px; border-radius: 8px;
+  background: var(--el-bg-color-overlay); color: var(--el-text-color-primary);
+  box-shadow: var(--app-shadow); font-size: 13px;
+  transform: translateY(-160%); transition: transform .12s;
+}
+.skip:focus { transform: translateY(0); outline: 2px solid var(--el-color-primary); }
+.user {
+  display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+  border-radius: 8px; padding: 2px 4px;
+}
+.user:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
 .avatar {
   width: 30px;
   height: 30px;
@@ -302,18 +327,17 @@ html.dark .side {
 }
 .theme-modes .el-button { flex: 1; }
 .swatches { display: flex; gap: 9px; }
-.swatches i {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  cursor: pointer;
+.swatch {
+  width: 22px; height: 22px; min-width: 22px; padding: 0;
   border: 2px solid transparent;
   box-shadow: 0 0 0 1px var(--el-border-color-darker) inset;
 }
-.swatches i.on {
-  border-color: var(--el-bg-color);
+.swatch :deep(span) { display: none; }
+.swatch.on {
+  border-color: var(--el-bg-color) !important;
   box-shadow: 0 0 0 2px var(--el-color-primary);
 }
+.swatch:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
 .custom { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--el-text-color-secondary); }
 
 @media (max-width: 959px) {
@@ -325,8 +349,13 @@ html.dark .side {
 @media (max-width: 599px) {
   .topbar { padding: 0 14px; gap: 8px; height: 56px; }
   .relay-info, .uname, .brand-mini .bname { display: none; }
-  /* 给底部导航留出空间，最后一屏内容不被盖住 */
-  .page { --page-pad: 12px; padding: var(--page-pad); padding-bottom: calc(var(--page-pad) + 56px); }
+  /* 顶栏图标按钮按触摸目标放大，保持 56px 栏高内居中 */
+  .hamburger, .icon-btn { min-width: 36px; min-height: 36px; }
+  .user { padding: 4px 6px; }
+  /* 底部导航高度统一成变量：页面留白、AI 输入框、回到底端按钮都按它算 */
+  .main { --tabbar-h: 56px; }
+  .page { --page-pad: 12px; padding: var(--page-pad);
+          padding-bottom: calc(var(--page-pad) + var(--tabbar-h) + env(safe-area-inset-bottom)); }
 
   .tabbar {
     display: flex;

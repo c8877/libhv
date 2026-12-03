@@ -11,6 +11,7 @@
 #include "fs_session.hpp"
 #include "net_service.hpp"
 #include "proc_service.hpp"
+#include "sysop_service.hpp"
 #include "storage_service.hpp"
 #include "exec_service.hpp"
 #include "../common/net_scan.hpp"
@@ -276,6 +277,41 @@ void AgentApp::handleProcReq(const rtnp::Frame* f) {
         e["op"] = "list";
         e["error"] = "busy";
         sendJsonFrame(io, rtnp::PROC_INFO, sid, e);
+    }
+}
+
+void AgentApp::handleSysopReq(const rtnp::Frame* f) {
+    using nlohmann::json;
+    uint32_t sid = f->sid;
+    std::string req;
+    if (f->len) {
+        rtnp::Reader r(f->payload, f->len);
+        req = r.strBytes();
+    }
+    json rj = json::parse(req, nullptr, false);
+    if (rj.is_discarded() || !rj.is_object()) rj = json::object();
+    std::string op = rj.value("op", std::string());
+    json params = json::object();
+    if (rj.contains("params") && rj["params"].is_object()) params = rj["params"];
+
+    // strace/ping 会阻塞到超时，必须放查询线程；结果裁到帧上限以内
+    if (!querySubmit([this, sid, op, params]() {
+            json out = rtsysop::run(op, params);
+            std::string body = out.dump();
+            if (body.size() > 30000) {
+                json e;
+                e["ok"] = false;
+                e["op"] = op;
+                e["error"] = "结果过大，请缩小查询范围";
+                body = e.dump();
+            }
+            postFrame(this, loop, rtnp::SYSOP_INFO, sid, body);
+        })) {
+        json e;
+        e["ok"] = false;
+        e["op"] = op;
+        e["error"] = "busy";
+        sendJsonFrame(io, rtnp::SYSOP_INFO, sid, e);
     }
 }
 

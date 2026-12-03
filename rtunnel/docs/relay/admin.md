@@ -71,7 +71,7 @@ JSON 序列化转义）、`apiBad` / `apiNotFound` / `apiOk`；body 用 `reqObj(
 |---|---|---|
 | 工作台 | AI 助手（`/`） | 自然语言问平台、设备、告警；可提议作业与自愈规则 |
 | 工作台 | 概览 | 待处理磁贴（告警/待审批/失败任务/证书到期）、KPI、事件流、AI 诊断 |
-| 设备与链路 | 设备 | 在线设备列表、详情（概览/存储/文件/服务/进程/网络/监控/串口/局域网/能力） |
+| 设备与链路 | 设备 | 在线设备列表、详情（概览/存储/文件/服务/进程/系统运维/网络/监控/串口/局域网/能力） |
 | 设备与链路 | 客户端 | `a:<user>` 列表，Shell 按钮按需拉起 agent |
 | 设备与链路 | 会话 | 实时会话、流量、踢会话 |
 | 设备与链路 | 中继列表 | 地址字典 + 下发列表 + 同步任务（见 [`README.md`](README.md)） |
@@ -122,7 +122,7 @@ JSON 序列化转义）、`apiBad` / `apiNotFound` / `apiOk`；body 用 `reqObj(
 |---|---|---|
 | admin | 超级管理员（super） | 全部资源 + 全部设备 |
 | manager | 管理员 | 除系统设置写、关机、证书写、删账号、计费写外的全部资源（全局权限默认开） |
-| operator | 操作员 | 设备查看/终端/端口转发/服务/串口读写/进程查看与信号/远程执行/改名、文件读写、分发读、仓库读写、字典读、账号读、设置读、用量读、告警读 |
+| operator | 操作员 | 设备查看/终端/端口转发/服务/串口读写/进程查看与信号/系统运维查询与控制/远程执行/改名、文件读写、分发读、仓库读写、字典读、账号读、设置读、用量读、告警读 |
 | viewer | 观察者 | 设备查看、串口读、进程查看、设置读、告警读 |
 
 资源分「设备级」与「全局」两类：仓库 `repo.*`、中继 `relay.*`、字典/权限组/账号/令牌/
@@ -200,7 +200,7 @@ agent 连 relay 的门槛在「设置 → 接入安全」配置，0–3 四级�
 
 ## 设备列表
 
-列固定为「命名 / 设备 ID / agent 版本 / IP / 在线状态 / 操作」，其余信息进详情页：
+列固定为「选择 / 命名 / 设备 ID / agent 版本 / IP / 在线状态 / 操作」，其余信息进详情页：
 
 - **设备 ID** 就是设备 MAC（新装设备由一键安装或部署作业自动取第一块有 MAC 的网卡，去掉冒号）；
   历史设备的 ID 可能是 `<arch><mac>` 或手工值，原样展示，不会因为改版而变化。
@@ -212,8 +212,11 @@ agent 连 relay 的门槛在「设置 → 接入安全」配置，0–3 四级�
   `res_devices`），标「离线」并保留最后活跃时间，便于直接点进去看历史。`enabled=0` 的设备
   额外标「已停用」：停用会立刻断开在线连接，之后的连接在 AUTH 阶段被拒（`device disabled`），
   列表里仍然保留，方便重新启用；重新启用后设备按最长 30 秒退避自动回来。
-- 详情页「概览 → 系统信息」显示设备指纹（前 16 位，悬停看完整值）、绑定时间与签到令牌状态；
-  指纹失配会在页头给出红色提示并累计次数。离线设备也显示最后一次登记的指纹。
+- 详情页「概览 → 系统信息」分「硬件」与「接入与身份」两组：指纹显示前 20 位（悬停看完整值，
+  右上「复制」可把整卡信息连同完整指纹一次拷走）、绑定时间与签到令牌状态；mTLS 开启时附证书
+  状态与颁发对象。闪存寿命任意一块 ≥75% 标黄、≥90% 标红，多块 eMMC/SD 取最差值并标出数量。
+  指纹失配会在页头给出红色提示并累计次数。离线设备显示最后一次缓存快照，签到状态退回 agent
+  自报值，不会把「查不到」显示成「未启用」。
 - 一键安装生成的 dtk 在「API Token」里显示为「设备令牌 / 设备签到」。停用、删除或轮换它
   会立刻把绑定的设备踢下线，之后的重连也会被拒（设备需重新跑安装命令/部署作业）。
 - 离线设备的详情页仍然能打开：头部标「离线」并按 `res_devices` 展示最后一次上报的版本与
@@ -222,10 +225,16 @@ agent 连 relay 的门槛在「设置 → 接入安全」配置，0–3 四级�
   活跃时间；从未上线过的（例如权限页手工登记）显示「从未上线」。
 - 排序在整份列表上做（不是只排当前页）：默认在线优先、其次按命名；列头可切升降序。
   搜索同时匹配命名、设备 ID、MAC 与 IP。
+- 页码、页大小（20/50/100）、搜索词、状态筛选、排序都同步到 URL query，刷新或把链接发给
+  同事能回到同一屏。
+- 勾选行后表格底部出现批量条：导出 CSV、分发、升级（跳转时带 `devids`，目标页自动预选）、
+  下线（`POST /api/v1/agents/batch-kick`，逐台返回结果，离线或越权的设备单独标错）。
+  跨页选择用 `row-key` + `reserve-selection` 保留；改筛选或排序会清空选择，避免操作到
+  当前看不见的行。
 
 ## 设备详情页
 
-- 单层 tab：概览 / 存储 / 文件 / 服务 / 进程 / 网络 / 监控 / 串口 / 局域网 / 能力。
+- 单层 tab：概览 / 存储 / 文件 / 服务 / 进程 / 系统运维 / 网络 / 监控 / 串口 / 局域网 / 能力。
   非活动 tab 不挂载、不请求，首次进入才加载，之后保留状态。
 - 一级 tab 同步到 URL 的 `?tab=`，刷新后保持，前进/后退可切。
 - 摘要条（设备名、agent 版本、连接信息、流量、采集时间）与 tab 一起吸顶。
@@ -233,6 +242,52 @@ agent 连 relay 的门槛在「设置 → 接入安全」配置，0–3 四级�
   mTLS 证书状态。
 - 表格默认 10 行/页，可选 5/10/20/50；进程、服务、网络、分发/OTA 任务在服务端排序后分页，
   只回当前页；网卡/串口/文件列表在浏览器端排序。数值列默认降序、文本列默认升序。
+- 「系统运维」tab：分「进程诊断 / 系统诊断 / 资源限制 / 防火墙 / 网络 / 用户 / 硬件设备」七组。
+  查询：strace 附加（pid、持续 1–20s、syscall 过滤、保留行数）、coredump（core_pattern 与已有 core）、
+  rlimit 表、防火墙（nft/iptables/ufw/firewalld 自动探测）、ip 地址/链路/路由/邻居、ping、
+  passwd 与在线会话、USB/GPIO/WPA/RTC。argv 全部由 agent 按 op 白名单拼装，不经过 shell；
+  参数做类型、枚举与范围校验；agent 非 root 时失败原因会显示在对应面板。
+  控制：网口启用/停用与改名、地址增删、静态地址与 DHCP 切换、路由增删、GPIO 申请/重配/释放、
+  RTC 与系统时间互校、rlimit 调整、core_pattern 修改、账号锁定/解锁、防火墙规则增删。
+- 「系统诊断」（`diag` op）：一个 op 带 `cmd` 选固定白名单命令，argv 由 agent 拼装，用户只提供
+  目标地址 / 接口名 / 行数 / 日志关键字。系统类 `uname/uptime/timedate/units_failed/units_running/
+  modules/cmdline/kernel_taint`；内核与日志 `dmesg/journal/interrupts/softirqs/thermal/sensors`；
+  进程 `ps/top/vmstat`；存储 `df/df_inode/lsblk/mounts/iostat`；网络 `sockets/dns/traceroute/
+  ethtool/iw`；硬件 `lspci/lsusb/cpuinfo/meminfo`；`sysinfo` 返回结构化概览（负载、内存、根分区、
+  SoC 温度）。输出按 14KB 截断，busybox 缺参数的命令（如 `netstat -p`）会自动退回可移植写法。
+- 静态地址配置（`net_config` / `net_static` / `net_dhcp` / `net_confirm` / `net_rollback`）：
+  只持久化 systemd-networkd 与 NetworkManager，其它栈（netplan / ifupdown / ConnMan）明确提示
+  不代写，避免和已有配置互相覆盖。networkd 写 `/etc/systemd/network/10-rtunnel-<if>.network`
+  （DHCP 与静态共用一个文件，切换时覆盖），应用走 `networkctl reload` + `reconfigure <if>`；
+  NM 用 `nmcli con mod` + `con up`。**每次应用默认带 120 秒回滚窗口**：窗口内没点「保留此配置」
+  就恢复原文件并重新应用，防止把管理通道自己切断后回不去；`rollback_sec=0` 可关闭。
+  地址只接受 CIDR，网关/DNS 做协议族与 IP 校验，`lo` 不允许改。
+- 路由：`route_add` / `route_del` 走 `ip route replace|del`，参数是 `dst`（`default` 或 CIDR）、
+  `via`、`dev`、`metric`；属于运行时配置，重启后恢复（持久默认网关写进静态地址配置的 `Gateway`）。
+  控制项只在 `info.root` 为真时出现，执行前二次确认，每次写操作落一条审计；`lo` 不允许
+  停用、改名或删地址。agent 以 `rtunnel` 运行时，这些 op 会转发给 root 辅助服务
+  `rtunnel-agent-root`（`info.priv=helper`）；辅助服务不可用时控制项直接给出原因，
+  只读项在本地降级。GPIO 统一走 `/dev/gpiochipN` 的 linehandle（sysfs export 在 STM32
+  这类板子上会先 claim pinctrl 再因 EXTI 冲突失败，并把引脚漏在已申请状态）。
+  - rlimit：按 `/proc/<pid>/limits` 的条目改软/硬限制，走 `prlimit64`，值可填数字或
+    `unlimited`；提高硬限制需要 CAP_SYS_RESOURCE（root），只影响目标进程，重启即恢复。
+  - core_pattern：直接写 `/proc/sys/kernel/core_pattern` 与 `core_uses_pid`，界面提供本地
+    文件、/var/crash、systemd-coredump 管道三种模板；以 `|` 开头的值交给管道程序处理。
+  - 账号：密码字段以 `!`/`*` 开头视为锁定；`has_password` 表示去掉 `!` 后是否还有真实密码。
+    用 `passwd -l/-u`（缺失时退回 `usermod -L/-U`）；空密码与 `*` 账号只能锁定不能解锁
+    （界面标「无密码」且不给解锁按钮），不允许操作 uid 0，`/etc/shadow` 读不到时不给按钮。
+  - 防火墙：读取时把 `nft -a list ruleset` 或 `iptables -S` 拆成 `chains`/`rules`；添加只接受
+    列表里的链 id 和受限字符集的表达式，删除用上一次读到的规则 id（nft 用 handle，iptables 用
+    原始规则文本）。ufw / firewalld 只读展示，不做结构化编辑。
+- GPIO 面板：芯片表一行一个 gpiochip（双击展开，或用行首箭头），展开后列出该芯片所有引脚，
+  每行是一份小表单：方向（输入/输出）、电平开关、低有效开关，配 `申请 / 应用 / 读取状态 / 释放`。
+  被其他程序占用的引脚置灰并显示消费者名；未申请的引脚状态显示 `—`，点「读取状态」临时按
+  输入申请读一次后立即释放。只改电平时不重新申请句柄，切换方向才释放重开。
+  权限点：查询 `device.sysop.read`，控制 `device.sysop.write`，名称备注 `device.sysop.meta`。
+  维护面 `POST /api/v1/agents/:devid/sysop`，op 与参数见接口文档。
+- 系统运维的条目可设「名称 / 备注」（网口、GPIO 引脚、USB 节点、用户、防火墙后端、RTC），
+  元数据存 relay 的 `sysop_meta` 表，不写设备；改的是展示名，原始标识仍参与查询。
+  设备本地页没有元数据库，这列只显示原始标识；本地页的系统控制按 agent 自身 root 能力开放。
 - 「能力」tab 展示运行时能力（端口/Shell/SYSINFO/mTLS/OTA/重启关机/文件/服务/串口白名单），
   `device.caps.write` 可在线编辑并落盘；设备本地页只读。
 - 监控 tab 内切「曲线 / 采样配置」；指标下拉可「添加进程…」，进程曲线单独成图。
@@ -343,6 +398,11 @@ http://B:9443/device/<devid>/<port>/<path>
 - 没有 `device.view` 的账号也能用：只靠手册与实时上下文回答边界与步骤，不会 403。
 - 工具轮次 24 轮 + 180s 预算；同名同参重复调用会被截断；无论怎么停下都会再要一次不带工具的
   收尾回答，收尾失败也会说明“查过什么”。
+- **回答是流式的**：`POST /api/v1/ai/chat` 带 `stream: true` 时返回 SSE（`open` 建会话、
+  `status` 说明正在查什么、`delta` 正文增量、`done` 收尾、`error` 失败），首字几百毫秒就能看到；
+  模型调用本身也按流式解析（含 `tool_calls` 分片），工具轮次之间会推 `status`。
+  前端用 `fetch` + `ReadableStream` 读，可随时「停止」（断开连接，服务端在下一个检查点收手，
+  已收到的部分照原样落库）。不支持分块的环境（HTTP/2、旧客户端）自动退回一次性 JSON。
 
 平台知识在 `relay/admin/backend/ai/prompt_library.md`（构建期嵌入）。**新增/修改平台能力必须
 同步这份手册**，内容指纹会自动让预热备忘失效。回答规则不要写回 `ai/ai_chat.cpp` 的长字符串。

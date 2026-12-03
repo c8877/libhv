@@ -25,7 +25,10 @@
       </template>
     </el-menu>
     <div class="side-foot">
-      <template v-if="ov">
+      <template v-if="connDown">
+        <span class="dot bad" /> relay 不可达 · 数据可能过期
+      </template>
+      <template v-else-if="ov">
         <span class="dot" /> relay 在线 · {{ ov.agents }} 设备 · {{ ov.streams }} 会话
       </template>
       <template v-else>…</template>
@@ -34,9 +37,10 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { iconOf } from '@/shared/icons.js'
+import { conn } from '@/shared/conn.js'
 
 defineProps({
   items: { type: Array, default: () => [] },
@@ -48,6 +52,8 @@ defineProps({
 
 const router = useRouter()
 const menuRef = ref(null)
+// 概览数据是缓存的，连接断了不能还写「relay 在线」
+const connDown = computed(() => conn.fails >= 2 && conn.failAt > conn.okAt)
 const titleOf = (path) => router.resolve(path).meta.title || path
 
 defineExpose({
@@ -182,5 +188,9 @@ defineExpose({
   background: #34d399;
   box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.15);
   vertical-align: 1px;
+}
+.dot.bad {
+  background: var(--el-color-danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--el-color-danger) 18%, transparent);
 }
 </style>

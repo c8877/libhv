@@ -12,6 +12,7 @@ PREFIX=/opt/rtunnel/agent
 CONF_DIR=${RTUNNEL_CONF_DIR:-/opt/data/etc}
 CONF=rtunnel-agent.json
 UNIT=rtunnel-agent.service
+ROOT_UNIT=rtunnel-agent-root.service
 
 PKG_DIR=
 VARIANT=
@@ -280,6 +281,23 @@ if [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/
             systemctl daemon-reload >/dev/null 2>&1 || true
         fi
         systemctl enable "$UNIT" >/dev/null 2>&1 || true
+
+        # root 辅助服务：只在 agent 以普通用户运行时需要。
+        # 它让「系统运维」的控制操作有 root 权限，同时远程命令/终端仍是 $RUN_USER。
+        if [ "$RUN_USER" != "root" ] && [ "${RTUNNEL_INSTALL_NO_ROOT_HELPER:-0}" != "1" ] &&
+           [ -f "$PKG_DIR/service/$ROOT_UNIT" ]; then
+            cp "$PKG_DIR/service/$ROOT_UNIT" "$PREFIX/service/$ROOT_UNIT"
+            if ! cmp -s "$PREFIX/service/$ROOT_UNIT" "/etc/systemd/system/$ROOT_UNIT"; then
+                cp "$PREFIX/service/$ROOT_UNIT" "/etc/systemd/system/$ROOT_UNIT"
+                systemctl daemon-reload >/dev/null 2>&1 || true
+            fi
+            systemctl enable "$ROOT_UNIT" >/dev/null 2>&1 || true
+            echo "已安装 root 辅助服务: $ROOT_UNIT"
+        elif [ -f "/etc/systemd/system/$ROOT_UNIT" ] &&
+             { [ "$RUN_USER" = "root" ] || [ "${RTUNNEL_INSTALL_NO_ROOT_HELPER:-0}" = "1" ]; }; then
+            # agent 本身就是 root（或显式关闭）时不需要辅助进程，停掉避免白占资源
+            systemctl disable --now "$ROOT_UNIT" >/dev/null 2>&1 || true
+        fi
     else
         echo "提示: 非 root，跳过 unit 安装与 daemon-reload" >&2
     fi
@@ -317,6 +335,10 @@ echo "INSTALLED=$BIN/$NEW_TARGET"
 if [ "$START" = 1 ]; then
     if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
         systemctl enable --now "$UNIT"
+        if [ "$(id -u)" = 0 ] && [ "$RUN_USER" != "root" ] &&
+           [ -f "/etc/systemd/system/$ROOT_UNIT" ]; then
+            systemctl enable --now "$ROOT_UNIT" || true
+        fi
     else
         echo "非 systemd 环境，请手动启动: $BIN/rtunnel-agent"
     fi

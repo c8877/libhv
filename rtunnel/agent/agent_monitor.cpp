@@ -654,6 +654,7 @@ nlohmann::json AgentApp::buildSysinfo() {
         caps["diag"] = true;        // 支持 DIAG_REQ 诊断包
         caps["net"] = true;         // 支持 NET_REQ 网络/IPC 快照
         caps["proc"] = true;        // 支持 PROC_REQ 进程列表与信号
+        caps["sysop"] = true;       // 支持 SYSOP_REQ 系统运维只读查询
         caps["scan"] = true;        // 支持 SCAN_REQ 子网扫描（局域网接入）
         {
             std::string nver;

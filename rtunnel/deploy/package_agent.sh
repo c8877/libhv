@@ -227,6 +227,9 @@ make_one() {
     chmod 0755 "$d/bin/rt-bootstrap.sh"
     cp "$SRC_DIR/rtunnel-agent.json" "$d/etc/rtunnel-agent.json"
     cp "$SRC_DIR/rtunnel-agent.service" "$d/service/rtunnel-agent.service"
+    if [ -f "$SRC_DIR/rtunnel-agent-root.service" ]; then
+        cp "$SRC_DIR/rtunnel-agent-root.service" "$d/service/rtunnel-agent-root.service"
+    fi
 
     # 解压目录与包内入口统一为 bin/rtunnel-agent；variant 只体现在 tar 文件名
     printf '{"name":"rtunnel-agent","variant":"%s","version":"%s","arch":"%s","binary":"bin/rtunnel-agent"}\n' \

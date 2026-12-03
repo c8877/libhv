@@ -87,6 +87,8 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_caps.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/device_poll.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_query.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/device/admin_db_sysop.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/device/sysop_meta.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/storage_cache.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_exec.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_routes.cpp
@@ -178,6 +180,7 @@ set(RTUNNEL_AGENT_SOURCES agent/main.cpp agent/agent_app.cpp agent/agent_streams
                            agent/fs_service.cpp agent/fs_session.cpp agent/fs_archive.cpp
                            agent/svc_service.cpp agent/svc_session.cpp agent/net_service.cpp
                            agent/proc_service.cpp agent/storage_service.cpp
+                           agent/sysop_service.cpp
                            agent/storage_jobs.cpp agent/exec_service.cpp
                            common/net_scan.cpp common/nmap_run.cpp common/device_fp.cpp)
 # 共享前端：同一份 fs-ui.js / svc-ui.js / file-view.js 同时给本地 Web 和 relay-admin 使用。

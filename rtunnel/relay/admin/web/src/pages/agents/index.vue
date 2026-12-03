@@ -2,7 +2,7 @@
   <div class="panel">
     <div class="panel-head">
       <h2>设备（C 侧）</h2>
-      <span class="muted">共 {{ allCount }} 台 · {{ onlineCount }} 在线 · 5s 自动刷新</span>
+      <span class="muted">共 {{ allCount }} 台 · {{ onlineCount }} 在线 · {{ listError ? '自动刷新' : '5s 自动刷新' }}</span>
       <el-radio-group v-model="statusFilter" size="small" class="filters">
         <el-radio-button value="all">全部 {{ allCount }}</el-radio-button>
         <el-radio-button value="online">在线 {{ onlineCount }}</el-radio-button>
@@ -14,13 +14,45 @@
       </el-input>
     </div>
 
-    <div ref="tableWrap">
-      <el-table :data="pageRows" v-loading="loading" row-class-name="row-click"
+    <el-alert v-if="listError" class="load-err" type="error" :closable="false" show-icon>
+      <template #title>
+        <span class="err-line">
+          列表加载失败：{{ listError }}
+          <el-button link type="primary" size="small" @click="reload">重试</el-button>
+        </span>
+      </template>
+    </el-alert>
+
+    <!-- 键盘：上下选行、回车开详情、Shift+F10/菜单键打开右键菜单 -->
+    <div ref="tableWrap" class="table-wrap" tabindex="0" role="region"
+         aria-label="设备列表：上下方向键选择设备，回车打开详情，Shift+F10 打开操作菜单"
+         @keydown="onTableKey">
+      <el-table ref="tableRef" :data="pageRows" v-loading="loading" row-key="devid"
+                highlight-current-row
+                row-class-name="row-click" @selection-change="onSelect"
                 @row-click="openRow" @row-contextmenu="openContextMenu"
                 @sort-change="onSort">
-        <el-table-column label="命名" min-width="180" prop="name" sortable="custom">
+        <!-- 跨页保留选中：批量下线/分发时经常要选好几页的设备 -->
+        <el-table-column type="selection" width="42" reserve-selection />
+        <el-table-column label="命名" :min-width="isPhone ? 210 : 180" prop="name" sortable="custom">
           <template #default="{ row }">
-            <div class="nm-cell">
+            <!-- 手机：名称 + 状态 + ID 挤在两行里，点名称进详情，改名走右侧铅笔 -->
+            <template v-if="isPhone">
+              <div class="nm-cell">
+                <span class="nm nm-static" :class="{ def: !row.name }">
+                  <span class="nm-txt">{{ displayName(row) }}</span>
+                </span>
+                <el-tag :type="row.online ? 'success' : 'info'" size="small" effect="plain"
+                        :title="statusTitle(row)">{{ row.online ? '在线' : '离线' }}</el-tag>
+                <el-tag v-if="!row.enabled" size="small" type="info" effect="plain">已停用</el-tag>
+                <el-button v-if="canRename" link class="nm-edit" aria-label="重命名"
+                           @click.stop="openRename(row)">
+                  <el-icon><EditPen /></el-icon>
+                </el-button>
+              </div>
+              <div class="nm-sub mono">{{ row.devid }}</div>
+            </template>
+            <div v-else class="nm-cell">
               <el-button v-if="canRename" link class="nm" :class="{ def: !row.name }"
                          :title="row.name ? '点击重命名' : '默认使用 MAC，点击命名'"
                          @click.stop="openRename(row)">
@@ -32,7 +64,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="设备 ID" min-width="170" prop="devid" sortable="custom">
+        <el-table-column v-if="!isPhone" label="设备 ID" min-width="170" prop="devid" sortable="custom">
           <template #default="{ row }">
             <span class="mono" :title="row.devid">{{ row.devid }}</span>
           </template>
@@ -49,10 +81,10 @@
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="在线状态" width="100" prop="online" sortable="custom">
+        <el-table-column v-if="!isPhone" label="在线状态" width="100" prop="online" sortable="custom">
           <template #default="{ row }">
             <el-tag :type="row.online ? 'success' : 'info'" size="small" effect="plain"
-                    :title="row.online ? '' : (row.last_seen_ms ? '最后活跃 ' + ago(row.last_seen_ms) + ' 前' : '从未上线')">
+                    :title="statusTitle(row)">
               {{ row.online ? '在线' : '离线' }}
             </el-tag>
           </template>
@@ -72,10 +104,22 @@
       </el-table>
     </div>
 
+    <!-- 有选中项才出现的批量操作条：动作跟着选择走，不常驻占位 -->
+    <div v-if="sel.length" class="selbar">
+      <span class="selcount">已选 {{ sel.length }} 台</span>
+      <span class="spacer" />
+      <el-button size="small" @click="exportSel">导出 CSV</el-button>
+      <el-button v-if="can('dist.write')" size="small" @click="toDistribute">分发</el-button>
+      <el-button v-if="can('dist.write')" size="small" @click="toOta">升级</el-button>
+      <el-button v-if="canKick" size="small" type="danger" plain :loading="kickBusy"
+                 @click="kickSel">下线</el-button>
+      <el-button size="small" text @click="clearSel">取消选择</el-button>
+    </div>
+
     <div class="foot">
-      <el-pagination v-model:current-page="page" :page-size="per" :total="total"
-                     layout="prev, pager, next, total" background
-                     @current-change="() => refresh(false)" />
+      <el-pagination v-model:current-page="page" v-model:page-size="per" :page-sizes="[20, 50, 100]"
+                     :total="total" :layout="pagerLayout" background
+                     @current-change="onPageChange" @size-change="onSizeChange" />
     </div>
 
     <el-dialog v-model="nameDlg" title="设备命名" :width="isPhone ? '92%' : '440px'"
@@ -128,8 +172,9 @@
 
     <teleport to="body">
       <!-- ui-allow-begin: 右键菜单跟随光标坐标，el-dropdown 只按触发元素定位 -->
-      <div v-if="ctx.open" class="ctx-menu" :style="{ left: ctx.x + 'px', top: ctx.y + 'px' }"
-           @contextmenu.prevent @mousedown.stop>
+      <div v-if="ctx.open" ref="ctxMenu" class="ctx-menu" role="group" aria-label="设备操作"
+           :style="{ left: ctx.x + 'px', top: ctx.y + 'px' }"
+           @contextmenu.prevent @mousedown.stop @keydown="onCtxKey">
         <div class="ctx-head">{{ ctx.row ? displayName(ctx.row) : '' }}</div>
         <button v-if="can('device.terminal') && ctx.row && ctx.row.caps_shell !== 0" class="ctx-item"
                 @click="ctxAction('shell')">打开 Shell</button>
@@ -146,18 +191,21 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import RowActions from '@/components/RowActions.vue'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
-import { ago } from '@/shared/utils.js'
+import { ago, downloadBlob } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
+import { usePolling } from '@/shared/usePolling.js'
 
 const router = useRouter()
+const route = useRoute()
 const { isPhone } = useBreakpoint()
 const list = ref([])
-const q = ref('')
-const loading = ref(false)
+// 搜索/状态直接从 URL 初始化，避免赋值再触发 watch 造成首屏多打一次请求
+const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
+const loading = ref(true)
 const tableWrap = ref(null)
 const tableW = ref(0)
 const canRename = computed(() => can('device.rename'))
@@ -172,6 +220,10 @@ const actionWidth = computed(() => {
 function macOf(devid) {
   const m = String(devid || '').toLowerCase().match(/([0-9a-f]{12})$/)
   return m ? m[1].replace(/(.{2})(?=.)/g, '$1:') : ''
+}
+
+function statusTitle(row) {
+  return row.online ? '' : (row.last_seen_ms ? '最后活跃 ' + ago(row.last_seen_ms) + ' 前' : '从未上线')
 }
 
 function displayName(row) {
@@ -195,45 +247,179 @@ function actionsOf(row) {
   return out
 }
 
-const statusFilter = ref('all')
+const statusFilter = ref(['all', 'online', 'offline'].includes(route.query.status)
+  ? route.query.status
+  : 'all')
 
 // 排序交给服务端：只排当前页是错的
 const sortState = ref({ prop: '', order: '' })
 function onSort({ prop, order }) {
   sortState.value = { prop: prop || '', order: order || '' }
   page.value = 1
-  refresh(false)
+  clearSelOnFilter()
+  syncQuery()
+  reload()
 }
 
 const page = ref(1)
-const per = 20
+const per = ref(20)
 const pageRows = computed(() => list.value)
+const pagerLayout = computed(() => (isPhone.value
+  ? 'prev, pager, next'
+  : 'total, sizes, prev, pager, next, jumper'))
+
+// ---------------------------------------------------------------- 选中与批量
+const tableRef = ref(null)
+const sel = ref([])          // 选中的 devid，跨页保留
+const selRows = ref([])      // 对应的行数据（导出用）
+const kickBusy = ref(false)
+const canKick = computed(() => can('device.kick'))
+
+function onSelect(rows) {
+  selRows.value = rows
+  sel.value = rows.map((r) => r.devid)
+}
+
+function clearSel() {
+  if (tableRef.value) tableRef.value.clearSelection()
+  sel.value = []
+  selRows.value = []
+}
+
+// 换筛选/排序后旧选择多半已经不在视野里，清掉免得误操作
+function clearSelOnFilter() {
+  if (sel.value.length) clearSel()
+}
 
 let filterTimer = 0
 watch([q, statusFilter], () => {
   page.value = 1
+  clearSelOnFilter()
   clearTimeout(filterTimer)
-  filterTimer = setTimeout(() => refresh(false), 250)
+  filterTimer = setTimeout(() => {
+    syncQuery()
+    reload()
+  }, 250)
 })
 
-async function refresh(silent) {
-  if (!silent) loading.value = true
+async function load() {
+  let url = '/api/v1/agents?page=' + page.value + '&per_page=' + per +
+    '&status=' + encodeURIComponent(statusFilter.value)
+  const kw = q.value.trim()
+  if (kw) url += '&q=' + encodeURIComponent(kw)
+  const { prop, order } = sortState.value
+  if (prop && order) url += '&sort=' + prop + '&dir=' + (order === 'ascending' ? 1 : -1)
   try {
-    let url = '/api/v1/agents?page=' + page.value + '&per_page=' + per +
-      '&status=' + encodeURIComponent(statusFilter.value)
-    const kw = q.value.trim()
-    if (kw) url += '&q=' + encodeURIComponent(kw)
-    const { prop, order } = sortState.value
-    if (prop && order) url += '&sort=' + prop + '&dir=' + (order === 'ascending' ? 1 : -1)
     const r = await Api.get(url)
     list.value = r.items || []
     total.value = r.total || 0
     onlineCount.value = r.online || 0
     offlineCount.value = r.offline || 0
-  } catch (e) {
-    if (!silent) ElMessage.error('加载失败：' + e.message)
   } finally {
     loading.value = false
+  }
+}
+
+// 轮询：页面不可见暂停、失败退避；错误就地显示，不再静默吞掉
+const { error: listError, refresh: reload } = usePolling(load, { interval: 5000 })
+
+function onPageChange() {
+  loading.value = true
+  syncQuery()
+  reload()
+}
+
+function onSizeChange() {
+  page.value = 1
+  syncQuery()
+  loading.value = true
+  reload()
+}
+
+// ---------------------------------------------------------------- URL 状态
+// 页码/筛选/排序写进 query：刷新、发给同事、收藏都能回到同一屏。
+// 用 replace 是为了不在每次输入时塞一条历史；代价是后退直接离开本页。
+function syncQuery() {
+  const nq = {}
+  if (page.value > 1) nq.page = String(page.value)
+  if (per.value !== 20) nq.per = String(per.value)
+  if (statusFilter.value !== 'all') nq.status = statusFilter.value
+  const kw = q.value.trim()
+  if (kw) nq.q = kw
+  const { prop, order } = sortState.value
+  if (prop && order) {
+    nq.sort = prop
+    nq.dir = order === 'ascending' ? '1' : '-1'
+  }
+  router.replace({ query: nq }).catch(() => {})
+}
+
+function readQuery() {
+  const qq = route.query
+  const p = parseInt(qq.page, 10)
+  if (p > 0) page.value = p
+  const pp = parseInt(qq.per, 10)
+  if (pp === 20 || pp === 50 || pp === 100) per.value = pp
+  if (typeof qq.sort === 'string' && qq.sort) {
+    sortState.value = { prop: qq.sort, order: qq.dir === '-1' ? 'descending' : 'ascending' }
+  }
+}
+
+// ---------------------------------------------------------------- 批量动作
+function csvCell(v) {
+  const t = String(v == null ? '' : v)
+  return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t
+}
+
+function exportSel() {
+  if (!selRows.value.length) return
+  const lines = ['devid,name,ip,version,online,last_seen_ms']
+  for (const r of selRows.value) {
+    lines.push([
+      csvCell(r.devid), csvCell(displayName(r)), csvCell(r.ip), csvCell(r.version),
+      r.online ? 'online' : 'offline', csvCell(r.last_seen_ms || ''),
+    ].join(','))
+  }
+  downloadBlob(new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }),
+    'devices-' + new Date().toISOString().slice(0, 10) + '.csv')
+}
+
+function toDistribute() {
+  router.push({ path: '/distribute', query: { devids: sel.value.join(',') } })
+}
+
+function toOta() {
+  router.push({ path: '/ota', query: { devids: sel.value.join(',') } })
+}
+
+async function kickSel() {
+  const n = sel.value.length
+  if (!n) return
+  try {
+    await ElMessageBox.confirm(
+      '将把选中的 ' + n + ' 台设备踢下线，agent 会自动退避重连。', '批量下线', {
+        type: 'warning',
+        confirmButtonText: '下线 ' + n + ' 台',
+        cancelButtonText: '取消',
+      })
+  } catch (e) { return }
+  kickBusy.value = true
+  try {
+    const r = await Api.post('/api/v1/agents/batch-kick', { devids: sel.value })
+    if (r.ok) ElMessage.success('已下线 ' + r.ok + ' 台')
+    const failed = (r.items || []).filter((x) => !x.ok)
+    if (failed.length) {
+      const lines = failed.slice(0, 30).map((x) => x.devid + '：' + (x.error || '失败'))
+      ElMessageBox.alert(
+        lines.join('\n') + (failed.length > 30 ? '\n…还有 ' + (failed.length - 30) + ' 台' : ''),
+        '有 ' + failed.length + ' 台未下线', { type: 'warning' })
+    }
+    clearSel()
+    reload()
+  } catch (e) {
+    ElMessage.error('批量下线失败：' + e.message)
+  } finally {
+    kickBusy.value = false
   }
 }
 
@@ -244,23 +430,100 @@ function onAction(cmd, row) {
 }
 
 const ctx = ref({ open: false, x: 0, y: 0, row: null })
+const ctxMenu = ref(null)
+const curIdx = ref(-1)
 
-function openContextMenu(row, column, event) {
-  event.preventDefault()
-  // 离线设备没有可用动作时不弹菜单，避免右键只出一个标题
-  if (!actionsOf(row).length) return
+// 弹出后把焦点交给第一项，键盘用户能直接选
+function focusCtx() {
+  nextTick(() => {
+    const el = ctxMenu.value && ctxMenu.value.querySelector('.ctx-item')
+    if (el) el.focus()
+  })
+}
+
+function placeCtx(row, x, y) {
   const w = 176
   const h = 280
   ctx.value = {
     open: true,
     row,
-    x: Math.max(8, Math.min(event.clientX, window.innerWidth - w - 8)),
-    y: Math.max(8, Math.min(event.clientY, window.innerHeight - h - 8)),
+    x: Math.max(8, Math.min(x, window.innerWidth - w - 8)),
+    y: Math.max(8, Math.min(y, window.innerHeight - h - 8)),
   }
+  focusCtx()
+}
+
+function openContextMenu(row, column, event) {
+  event.preventDefault()
+  // 离线设备没有可用动作时不弹菜单，避免右键只出一个标题
+  if (!actionsOf(row).length) return
+  placeCtx(row, event.clientX, event.clientY)
 }
 
 function closeContextMenu() {
   ctx.value = { ...ctx.value, open: false }
+}
+
+// 表格键盘：方向键在行间移动当前行，回车进详情，菜单键/Shift+F10 弹菜单
+function onTableKey(e) {
+  const rows = pageRows.value
+  if (!rows.length) return
+  // 行内按钮/输入框自己的键盘行为优先，别被表格的 Enter/方向键截走
+  const t = e.target
+  if (t && t !== tableWrap.value && t.closest && t.closest('button, a, input, textarea')) return
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    const step = e.key === 'ArrowDown' ? 1 : -1
+    curIdx.value = Math.max(0, Math.min(rows.length - 1, curIdx.value + step))
+    if (tableRef.value) tableRef.value.setCurrentRow(rows[curIdx.value])
+    return
+  }
+  if (e.key === 'Enter') {
+    const row = rows[curIdx.value]
+    if (row) {
+      e.preventDefault()
+      openRow(row)
+    }
+    return
+  }
+  if (e.key === 'Escape') {
+    closeContextMenu()
+    return
+  }
+  if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+    const row = rows[curIdx.value]
+    if (!row) return
+    e.preventDefault()
+    if (!actionsOf(row).length) return
+    const tr = tableWrap.value && tableWrap.value.querySelector('tr.current-row')
+    const r = tr ? tr.getBoundingClientRect() : { left: 40, bottom: 120 }
+    placeCtx(row, r.left + 28, r.bottom - 12)
+  }
+}
+
+// 菜单内：上下移动、Esc 关闭并把焦点还给表格
+function onCtxKey(e) {
+  const items = ctxMenu.value ? Array.from(ctxMenu.value.querySelectorAll('.ctx-item')) : []
+  if (!items.length) return
+  const i = items.indexOf(document.activeElement)
+  if (e.key === 'ArrowDown') {
+    e.preventDefault()
+    items[(i + 1 + items.length) % items.length].focus()
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault()
+    items[(i - 1 + items.length) % items.length].focus()
+  } else if (e.key === 'Escape') {
+    e.preventDefault()
+    closeContextMenu()
+    if (tableWrap.value) tableWrap.value.focus()
+  } else if (e.key === 'Tab') {
+    closeContextMenu()
+  }
+}
+
+// 鼠标点行时同步当前行，之后按方向键不会从第一行重新开始
+function rememberRow(row) {
+  curIdx.value = pageRows.value.indexOf(row)
 }
 
 function ctxAction(cmd) {
@@ -270,6 +533,7 @@ function ctxAction(cmd) {
 }
 
 function openRow(row) {
+  rememberRow(row)
   router.push('/agents/' + encodeURIComponent(row.devid))
 }
 
@@ -402,21 +666,20 @@ async function kick(row) {
   try {
     await Api.post('/api/v1/agents/' + encodeURIComponent(row.devid) + '/kick')
     ElMessage.success('已下线 ' + displayName(row))
-    refresh(true)
+    reload()
   } catch (e) {
     ElMessage.error('操作失败：' + e.message)
   }
 }
 
-let timer = null
 let ro = null
 function onKeydown(e) {
   if (e.key === 'Escape') closeContextMenu()
 }
 
+readQuery()
+
 onMounted(() => {
-  refresh()
-  timer = setInterval(() => refresh(true), 5000)
   window.addEventListener('click', closeContextMenu)
   window.addEventListener('scroll', closeContextMenu, true)
   window.addEventListener('resize', closeContextMenu)
@@ -430,7 +693,6 @@ onMounted(() => {
   }
 })
 onBeforeUnmount(() => {
-  if (timer) clearInterval(timer)
   if (ro) ro.disconnect()
   window.removeEventListener('click', closeContextMenu)
   window.removeEventListener('scroll', closeContextMenu, true)
@@ -445,7 +707,30 @@ onBeforeUnmount(() => {
 .filters { flex: 0 0 auto; }
 .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; }
 :deep(.row-click) { cursor: pointer; }
+.selbar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 10px;
+  background: var(--el-bg-color-overlay, var(--el-bg-color));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+  flex-wrap: wrap;
+}
+.selbar .selcount { font-size: 13px; font-weight: 600; }
+.table-wrap { border-radius: 10px; outline: none; }
+.table-wrap:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
+.load-err { margin-bottom: 10px; }
+.err-line { display: inline-flex; align-items: center; gap: 8px; }
 .nm-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.nm-static { cursor: inherit; }
+.nm-sub { margin-top: 2px; font-size: 11.5px; color: var(--el-text-color-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nm-edit { padding: 0 2px; height: auto; color: var(--el-text-color-secondary); }
 .nm {
   display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%;
   padding: 0; border: 0; background: none; font: inherit; color: var(--el-text-color-primary);
@@ -522,5 +807,7 @@ onBeforeUnmount(() => {
   .panel-head { flex-wrap: wrap; }
   .filters { order: 3; width: 100%; }
   .web-label { max-width: 110px; }
+  /* 底栏操作条吸在 tabbar 上方，长列表滚动时不会被盖住 */
+  .selbar { bottom: calc(var(--tabbar-h, 0px) + env(safe-area-inset-bottom)); }
 }
 </style>

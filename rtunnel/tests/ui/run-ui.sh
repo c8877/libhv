@@ -25,7 +25,11 @@ SUITES=(
   admin/tables
   admin/tasks
   admin/devices
+  admin/batch
+  admin/a11y
+  admin/mobile
   admin/proc-net
+  admin/sysop
   admin/files
   admin/services
   admin/forms
@@ -36,11 +40,13 @@ SUITES=(
   admin/operations
   admin/playbooks
   admin/assistant
+  admin/ai-stream
   admin/ai-empty
   admin/ai-session
   admin/guide
   admin/events
   admin/alerts
+  admin/resilience
   admin/audit
   admin/settings
   admin/certs

@@ -348,8 +348,12 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
 @media (max-width:720px){
   .overlay{padding:0}
   .win{width:100%;height:100%;border-radius:0;border:0}
-  .bar{gap:4px;padding:6px 8px}
-  .bar .ibtn{width:30px;height:30px}
+  .bar{gap:5px;padding:6px 8px}
+  /* 触摸目标至少 36px，图标按钮不再需要瞄准 */
+  .bar .ibtn{width:36px;height:36px}
+  .bar button:not(.ibtn){padding:7px 12px}
+  .x{padding:4px 12px}
+  thead th,tbody td{padding-top:8px;padding-bottom:8px}
   .path{min-width:100px}
   .search{width:110px;flex:0 1 150px;min-width:90px}
   .meta{display:none}

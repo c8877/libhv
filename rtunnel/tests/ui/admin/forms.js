@@ -49,24 +49,42 @@ const h = require('../lib/harness')
   await p.locator('.el-dialog__footer button', { hasText: '取消' }).click()
   await p.waitForTimeout(400)
 
-  // 证书签发：SAN / CSR 必填，空提交不发请求
+  // 证书签发：自动 / 手动 / CSR 三条路径都走 el-form 校验，空提交不发请求
   const certPosts = []
-  p.on('request', (r) => { if (r.method() === 'POST' && /certs/.test(r.url())) certPosts.push(r.url()) })
+  p.on('request', (r) => { if (r.method() === 'POST' && /certs\//.test(r.url())) certPosts.push(r.url()) })
   await p.setViewportSize({ width: 1440, height: 1000 })
   await p.goto(h.A + '/#/certs')
-  await p.waitForSelector('.issue-grid', { timeout: 25000 })
+  await p.waitForSelector('.auto-form', { timeout: 25000 })
   await p.waitForTimeout(500)
-  h.check('签发表单用 el-form', (await p.locator('.issue-grid.el-form').count()) === 1)
+
+  // 自动签发：不选设备直接提交
+  await p.getByRole('button', { name: '签发设备证书', exact: true }).click()
+  await p.waitForTimeout(400)
+  h.check('自动签发用 el-form', (await p.locator('.auto-form.el-form').count()) === 1)
+  h.check('未选设备显示校验错误',
+    (await p.locator('.auto-form .el-form-item__error').innerText()).includes('请选择或输入设备'),
+    await p.locator('.auto-form .el-form-item__error').allInnerTexts())
+  h.check('未选设备不发请求', certPosts.length === 0, certPosts)
+
+  // 手动签发：CN / SAN 必填
+  await p.locator('.gen-tabs .el-tabs__item', { hasText: '手动' }).click()
+  await p.waitForSelector('.manual-form', { timeout: 8000 })
   await p.getByRole('button', { name: '签发', exact: true }).click()
   await p.waitForTimeout(500)
-  h.check('SAN 为空显示校验错误',
-    (await p.locator('.issue-grid .el-form-item__error').innerText()).includes('请填写 SAN'),
-    await p.locator('.issue-grid .el-form-item__error').allInnerTexts())
-  h.check('SAN 为空不发请求', certPosts.length === 0, certPosts)
-  await p.locator('.issue-grid .el-form-item', { hasText: 'SAN' }).locator('input').fill('PILE-000200')
+  const merrs = await p.locator('.manual-form .el-form-item__error').allInnerTexts()
+  h.check('手动签发用 el-form', (await p.locator('.manual-form.el-form').count()) === 1)
+  h.check('CN 为空显示校验错误', merrs.some((t) => t.includes('请填写 CN')), merrs)
+  h.check('SAN 为空显示校验错误', merrs.some((t) => t.includes('至少填一个 SAN')), merrs)
+  h.check('手动签发空提交不发请求', certPosts.length === 0, certPosts)
+  await p.locator('.manual-form .el-form-item', { hasText: 'CN' }).first().locator('input').fill('PILE-000200')
+  await p.locator('.manual-form .el-form-item', { hasText: 'SAN' }).locator('input').last().fill('PILE-000200')
   await p.getByRole('button', { name: '签发', exact: true }).click()
-  await p.waitForTimeout(600)
-  h.check('填写 SAN 后通过校验并发请求', certPosts.some((u) => /certs\/issue/.test(u)), certPosts)
+  await p.waitForTimeout(700)
+  h.check('填写 CN 与 SAN 后通过校验并发请求', certPosts.some((u) => /certs\/issue/.test(u)), certPosts)
+
+  // CSR 签名：空 CSR 不发请求
+  await p.locator('.gen-tabs .el-tabs__item', { hasText: 'CSR 签名' }).click()
+  await p.waitForSelector('.csr-item', { timeout: 8000 })
   await p.getByRole('button', { name: '签名', exact: true }).click()
   await p.waitForTimeout(500)
   h.check('CSR 为空显示校验错误',

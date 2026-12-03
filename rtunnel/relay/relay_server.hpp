@@ -276,6 +276,7 @@ private:
     std::unordered_map<std::string, std::string> caps_local_web;  // devid -> 本地页监听地址
     std::unordered_map<std::string, int> caps_net;                 // devid -> 支持 NET_REQ
     std::unordered_map<std::string, int> caps_proc;                // devid -> 支持 PROC_REQ
+    std::unordered_map<std::string, int> caps_sysop;               // devid -> 支持 SYSOP_REQ
     std::unordered_map<std::string, int> caps_exec;                // devid -> 支持 EXEC_REQ
     std::unordered_map<std::string, int> caps_scan;                // devid -> 支持 SCAN_REQ
     std::unordered_map<std::string, int> caps_storage_snap;        // devid -> 支持后台扫描+快照推送
@@ -317,6 +318,8 @@ private:
     uint32_t nmap_seq = 0;
     std::unordered_map<uint32_t, std::string> proc_results;
     uint32_t proc_seq = 0;
+    std::unordered_map<uint32_t, std::string> sysop_results;
+    uint32_t sysop_seq = 0;
     std::unordered_map<uint32_t, std::string> power_results;
     uint32_t power_seq = 0;
     // 分块结果（诊断包 / 目录树）：meta 是 INFO 帧的 json，body 是原始字节
@@ -409,6 +412,8 @@ public:
     // 写 caps 缓存、给设备发帧。不要在其他线程直接调用。
     bool         kickStream(uint32_t a_sid);          // 双侧 RESET + 回收映射
     bool         kickAgent(const char* devid);        // 强制下线（agent 会退避重连）
+    int          kickAgents(const std::vector<std::string>& devids,
+                            std::vector<std::string>& out);   // 批量下线，返回成功台数
     // 撤权联动：关闭接入账号的活跃会话（含控制连接）。
     // token_id>0 时只关该令牌建立的连接；返回关闭的连接数。
     int          kickClientSessions(const std::vector<std::string>& users, long long token_id,
@@ -438,6 +443,7 @@ public:
     int          agentOtaCap(const char* devid);   // -1 未知 0 不支持 1 支持
     int          agentNetCap(const char* devid);   // -1 未知 0 不支持 1 支持
     int          agentProcCap(const char* devid);  // -1 未知 0 不支持 1 支持
+    int          agentSysopCap(const char* devid); // -1 未知 0 不支持 1 支持
     int          agentExecCap(const char* devid);  // -1 未知 0 不支持 1 支持
     int          agentScanCap(const char* devid);  // -1 未知 0 不支持 1 支持
     int          agentNmapCap(const char* devid);
@@ -472,6 +478,8 @@ public:
     void         netCachePut(const std::string& key, const std::string& json);
     bool         startProcQuery(const char* devid, const std::string& json, uint32_t& rid, std::string& err);
     std::string  takeProcResult(uint32_t rid);
+    bool         startSysopQuery(const char* devid, const std::string& json, uint32_t& rid, std::string& err);
+    std::string  takeSysopResult(uint32_t rid);
     // 详情页打开期间让 agent 每 30s 预采样（同一设备 15s 内只下发一次）
     void         warmDevice(const char* devid, uint32_t ttl_ms = 120000);
     bool         pushTtyCfg(const char* devid, const std::string& json);

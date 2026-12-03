@@ -96,6 +96,7 @@ DeviceState RelayServer::snapshotOf(RelayConn* c) {
     d.caps_ota = agentOtaCap(c->devid);
     d.caps_net = agentNetCap(c->devid);
     d.caps_proc = agentProcCap(c->devid);
+    d.caps_sysop = agentSysopCap(c->devid);
     d.caps_nmap = agentNmapCap(c->devid);
     return d;
 }
@@ -391,6 +392,22 @@ bool RelayServer::kickAgent(const char* devid) {
     hio_close(c->io);
     logf_("[relay] agent kicked: %s", devid);
     return true;
+}
+
+int RelayServer::kickAgents(const std::vector<std::string>& devids,
+                            std::vector<std::string>& out) {
+    out.clear();
+    // hio_close 会同步触发 onClose 并 delete 连接，所以每台都重新 find，别缓存指针
+    for (const auto& devid : devids) {
+        RelayConn* c = findAgent(devid.c_str());
+        if (c == NULL) continue;
+        connCloseAllStreams(c, rtnp::CANCELLED);
+        registryRemove(c);
+        hio_close(c->io);
+        logf_("[relay] agent kicked: %s", devid.c_str());
+        out.push_back(devid);
+    }
+    return (int)out.size();
 }
 
 int RelayServer::kickClientSessions(const std::vector<std::string>& users, long long token_id,

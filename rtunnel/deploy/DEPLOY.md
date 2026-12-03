@@ -156,6 +156,16 @@ unit 里是 `User=rtunnel`，远程命令和终端就是这个用户的权限。
 | `/opt/data` 0750 root:rtunnel，`etc/` 归 root 只读 | 运行用户能进、能读 `args`/指纹/令牌，但**不能改这些** |
 | `etc/rtunnel-agent.json` 归运行用户 0640 | 唯一可写的一份：relay 下发的能力与 relay 地址要能落盘，否则重启即回退（ack 里 `persisted=false`） |
 | `/etc/sudoers.d/rtunnel-agent` | 只放三条：重启自己（免密，OTA 用）、重启/关机（**要密码**） |
+| `rtunnel-agent-root.service` | 以 root 常驻，只在 agent 不是 root 时安装；监听 `/run/rtunnel-agent/sysop.sock`（0660 root:rtunnel） |
+
+「系统运维」里需要特权的操作（网口/地址、GPIO、账号锁定、rlimit、core_pattern、防火墙）
+由主进程转发给 `rtunnel-agent-root` 执行，**远程命令和终端仍然是 `rtunnel`**。这个辅助进程
+只认 sysop 的 op 白名单，不提供 shell/文件/终端；socket 在 agent 的组内可读，所以能拿到
+`rtunnel` shell 的人也能调用它（这是有意的：同一台设备上的 shell 权限已高于 sysop）。
+不想要这条通路时安装时设 `RTUNNEL_INSTALL_NO_ROOT_HELPER=1`。
+
+`core_pattern` 经辅助进程写入时拒绝任意管道程序（只允许 root 拥有、组/其他不可写的可执行文件），
+避免「改 core_pattern → 触发崩溃 → 以 root 执行任意程序」的提权链。
 
 设备指纹在**安装期**由 root 采集一次写到 `/opt/data/etc/rtunnel-agent.fp`
 （DMI 是 `0400 root`，降权后读不到；不落盘就会出现「装的时候有 DMI、跑的时候没有」，
@@ -166,6 +176,7 @@ AUTH 一直指纹不匹配）。运行时只读这个文件，`arch`/`hostname` 
 | 能力 | 变化 |
 |---|---|
 | 执行命令 / Web 终端 | 以 `rtunnel` 身份执行，读不到仅 root 可读的文件 |
+| 系统运维控制 | 经 `rtunnel-agent-root` 以 root 执行；`info.priv` 为 `helper`。辅助服务没装/没起时控制项返回「需要 root 权限」 |
 | 服务管理（启停其它服务） | 需要被管服务自己的授权，缺省会失败（`systemctl` 要 root） |
 | 电源（重启/关机） | 仍可用，但要输入**该账号的 sudo 密码**（不是 root 密码）；连续 5 次错误冷却 5 分钟 |
 | nmap SYN 扫描 | 安装时给 nmap 加了 `cap_net_raw,cap_net_admin` |

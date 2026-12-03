@@ -1,0 +1,24 @@
+[Unit]
+Description=rtunnel agent privileged helper (sysop)
+# 主进程以 rtunnel 运行；需要特权的 sysop 操作（网口、GPIO、账号、rlimit、
+# core_pattern、防火墙）通过 /run/rtunnel-agent/sysop.sock 交给这个进程。
+# 它只认 sysop op，不提供 shell / 文件 / 终端能力。
+After=network.target
+
+[Service]
+Type=simple
+# 必须是 root：这些操作本身就是 root 才能做的
+User=root
+# 组决定 socket 的属组，主进程靠它连进来
+Group=rtunnel
+RuntimeDirectory=rtunnel-agent
+RuntimeDirectoryMode=0750
+ExecStart=/opt/rtunnel/agent/bin/rtunnel-agent --sysop-root --socket /run/rtunnel-agent/sysop.sock
+Restart=always
+RestartSec=3
+# 只堵住 setuid 提权，不影响它写 /proc/sys、/etc/shadow 或调用 iptables
+NoNewPrivileges=yes
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

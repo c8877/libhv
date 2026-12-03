@@ -6,15 +6,24 @@
         未确认 {{ counts.open || 0 }} · 严重 {{ counts.critical || 0 }} · 共 {{ counts.total || 0 }} 条
       </span>
       <span class="spacer" />
-      <el-button :loading="loading" @click="load">刷新</el-button>
+      <el-button :loading="running" @click="reload">刷新</el-button>
       <el-button v-if="can('alert.write')" type="primary" :disabled="!counts.open"
                  :loading="acking" @click="ackAll">
         全部确认
       </el-button>
     </div>
 
+    <el-alert v-if="listError" class="load-err" type="error" :closable="false" show-icon>
+      <template #title>
+        <span class="err-line">
+          告警加载失败：{{ listError }}
+          <el-button link type="primary" size="small" @click="reload">重试</el-button>
+        </span>
+      </template>
+    </el-alert>
+
     <div class="bar">
-      <el-radio-group v-model="state" size="small" @change="load">
+      <el-radio-group v-model="state" size="small" @change="reload">
         <el-radio-button value="open">未确认 {{ counts.open || 0 }}</el-radio-button>
         <el-radio-button value="acked">已确认 {{ (counts.total || 0) - (counts.open || 0) }}</el-radio-button>
         <el-radio-button value="all">全部 {{ counts.total || 0 }}</el-radio-button>
@@ -78,7 +87,7 @@
       </template>
       <template #empty>
         <el-empty :description="emptyText" :image-size="70">
-          <el-button v-if="state === 'open' && counts.total" @click="state = 'all'; load()">看历史</el-button>
+          <el-button v-if="state === 'open' && counts.total" @click="state = 'all'; reload()">看历史</el-button>
         </el-empty>
       </template>
     </el-table>
@@ -91,17 +100,17 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Api } from '@/shared/api.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { can } from '@/shared/store.js'
+import { usePolling } from '@/shared/usePolling.js'
 
 const { isPhone } = useBreakpoint()
 
 const state = ref('open')
 const rows = ref([])
 const counts = ref({})
-const loading = ref(false)
 const acking = ref(false)
 const page = ref(1)
 const per = 20
@@ -154,23 +163,21 @@ function normalize(row) {
 }
 
 async function load() {
-  loading.value = true
-  try {
-    const r = await Api.get(`/api/v1/alerts?state=${state.value}&limit=200`)
-    rows.value = (r.items || []).map(normalize)
-    counts.value = r.counts || {}
-  } catch (e) {
-    ElMessage.error('加载失败：' + e.message)
-  } finally {
-    loading.value = false
-  }
+  const r = await Api.get(`/api/v1/alerts?state=${state.value}&limit=200`)
+  rows.value = (r.items || []).map(normalize)
+  counts.value = r.counts || {}
 }
+
+// 告警是「等你看」的东西：15s 一次；页面不可见时暂停，失败退避并由横幅/就地提示暴露
+const { error: listError, running, refresh: reload } = usePolling(load, { interval: 15000, backoffMax: 60000 })
+// 只有首次/空列表才铺整表遮罩，15s 轮询不该让表格每隔一会儿闪一下
+const loading = computed(() => running.value && !rows.value.length)
 
 async function ack(row) {
   try {
     await Api.post(`/api/v1/alerts/${row.id}/ack`, {})
     ElMessage.success('已确认')
-    await load()
+    await reload()
   } catch (e) {
     ElMessage.error('确认失败：' + e.message)
   }
@@ -181,26 +188,20 @@ async function ackAll() {
   try {
     const r = await Api.post('/api/v1/alerts/ack-all', {})
     ElMessage.success('已确认 ' + (r.acked || 0) + ' 条')
-    await load()
+    await reload()
   } catch (e) {
     ElMessage.error('确认失败：' + e.message)
   } finally {
     acking.value = false
   }
 }
-
-// 告警是“等你看”的东西：页面打开期间每 15 秒刷一次，不用手动点
-let timer = null
-onMounted(() => {
-  load()
-  timer = setInterval(() => { if (state.value === 'open') load() }, 15000)
-})
-onBeforeUnmount(() => clearInterval(timer))
 </script>
 
 <style scoped>
 .bar { display: flex; align-items: center; gap: 10px; margin: -4px 0 10px; flex-wrap: wrap; }
 .foot { display: flex; justify-content: flex-end; margin-top: 12px; }
+.load-err { margin-bottom: 10px; }
+.err-line { display: inline-flex; align-items: center; gap: 8px; }
 .ev { display: flex; align-items: center; gap: 8px; }
 .ev-sub { margin-top: 2px; font-size: 12px; word-break: break-all; }
 @media (max-width: 599px) {

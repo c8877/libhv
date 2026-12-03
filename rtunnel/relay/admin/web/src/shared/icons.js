@@ -1,6 +1,6 @@
 import {
   ArrowDown, Avatar, Bell, Collection, Connection, Document, Fold, FolderOpened, Key, List, Loading, Lock,
-  Memo, Share, UploadFilled,
+  Memo, Share, UploadFilled, WarningFilled,
   ChatDotRound, MagicStick, Monitor, Moon, MoreFilled, Odometer, OfficeBuilding, Postcard, Refresh, Search, Setting, Sort,
   Reading, Sunny, Tickets, TrendCharts, Upload, User, UserFilled, Wallet,
 } from '@element-plus/icons-vue'
@@ -8,7 +8,7 @@ import {
 // 全局注册的图标；新增菜单图标时在这里补一项（nav.js 只写名字）
 export const ICONS = {
   ArrowDown, Avatar, Bell, Collection, Connection, Document, Fold, FolderOpened, Key, List, Loading, Lock,
-  Memo, Share, UploadFilled,
+  Memo, Share, UploadFilled, WarningFilled,
   ChatDotRound, MagicStick, Monitor, Moon, MoreFilled, Odometer, OfficeBuilding, Postcard, Refresh, Search, Setting, Sort,
   Reading, Sunny, Tickets, TrendCharts, Upload, User, UserFilled, Wallet,
 }

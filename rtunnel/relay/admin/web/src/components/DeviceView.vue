@@ -78,7 +78,29 @@
                 :closable="false" show-icon
                 :title="'最近一次设备签到指纹不匹配（' + detail.fp_mismatch_count + ' 次），设备已被拒绝；确认硬件变更后重新执行一键安装登记。'" />
 
-      <el-tabs class="dev-tabs" :model-value="mainTab" @tab-change="switchMainTab">
+      <!-- 手机：4 个高频页签 + 「更多」下拉。el-tabs 没有溢出菜单，10 个横滑找串口太累 -->
+      <nav v-if="isPhone" class="dev-tabbar" aria-label="设备页签">
+        <el-button v-for="t in phoneTabs" :key="t.name" class="dev-tab"
+                   :class="{ on: mainTab === t.name }"
+                   :aria-current="mainTab === t.name ? 'page' : null"
+                   @click="switchMainTab(t.name)">{{ t.label }}</el-button>
+        <el-dropdown class="dev-tab-more" trigger="click" @command="switchMainTab">
+          <el-button class="dev-tab" :class="{ on: !!moreTab }"
+                     :aria-current="moreTab ? 'page' : null"
+                     :aria-label="moreTab ? '更多页签，当前 ' + moreTab.label : '更多页签'">
+            {{ moreTab ? moreTab.label : '更多' }}
+            <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-for="t in phoneMoreTabs" :key="t.name" :command="t.name">
+                {{ t.label }}
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </nav>
+      <el-tabs v-else class="dev-tabs" :model-value="mainTab" @tab-change="switchMainTab">
         <el-tab-pane v-for="t in mainTabs" :key="t.name" :label="t.label" :name="t.name" />
       </el-tabs>
     </div>
@@ -181,37 +203,54 @@
           <div v-if="!streams.length" class="ov-empty">当前无会话</div>
         </div>
 
-        <div class="ov-card">
+        <div class="ov-card sys-card">
           <div class="ov-head">
             <span class="ov-title">系统信息</span>
             <span class="spacer" />
-            <span v-if="sysCached" class="ov-sub">缓存快照</span>
+            <el-button v-if="sys" link type="primary" size="small" title="复制整机信息，便于贴进工单"
+                       @click="copySysInfo">复制</el-button>
           </div>
-          <div v-if="sys" class="ov-kv">
-            <span>架构</span><b>{{ sys.machine || '—' }}</b>
-            <span>内核</span><b>{{ sys.kernel || '—' }}</b>
-            <span>CPU</span><b>{{ sys.cpu_model || '—' }}</b>
-            <span>板卡</span><b>{{ sys.board || '—' }}</b>
-            <span>开机</span><b>{{ upFor }}</b>
-            <span>温度</span><b :class="{ 'temp-hot': ovTempHot }">{{ ovTempText }}</b>
-            <span>存储</span><b>{{ ovDiskHealthText }}</b>
-            <span>mTLS</span><b>{{ sys.mtls ? '已启用' : '未启用' }}</b>
-            <span>设备指纹</span>
-            <b v-if="fpHash" class="mono fp" :title="fpHash">{{ fpHash.slice(0, 16) }}…</b>
-            <b v-else class="muted">未登记</b>
-            <span>指纹绑定</span>
-            <b>{{ detail && detail.fp_bound_ms ? time(detail.fp_bound_ms) : '—' }}</b>
-            <span>签到令牌</span>
-            <b>{{ fpBound ? '已绑定' : '未启用' }}</b>
-            <span>采集</span><b>{{ time(sysTs) }}</b>
-          </div>
+          <template v-if="sys">
+            <!-- 分两组：硬件是一次性事实，接入与身份是排障时要核对的东西，混在一起很难扫 -->
+            <div class="sys-sec first">硬件</div>
+            <div class="ov-kv">
+              <span>架构</span><b>{{ sys.machine || '—' }}</b>
+              <span>内核</span><b class="mono" :title="sys.kernel || ''">{{ sys.kernel || '—' }}</b>
+              <span>CPU</span><b :title="sys.cpu_model || ''">{{ sys.cpu_model || '—' }}</b>
+              <span>板卡</span><b :title="sys.board || ''">{{ sys.board || '—' }}</b>
+              <span>开机</span><b>{{ upFor }}</b>
+              <span>温度</span><b :class="{ 'temp-hot': ovTempHot }">{{ ovTempText }}</b>
+              <span>闪存</span>
+              <b :class="ovDiskTone ? 'disk-' + ovDiskTone : ''" :title="ovDiskHealthText">{{ ovDiskHealthText }}</b>
+            </div>
+
+            <div class="sys-sec">接入与身份</div>
+            <div class="ov-kv">
+              <span>mTLS</span>
+              <b><el-tag size="small" effect="plain" :type="sys.mtls ? 'success' : 'info'">{{ sys.mtls ? '已启用' : '未启用' }}</el-tag></b>
+              <span>设备指纹</span>
+              <b v-if="fpHash" class="mono fp" :title="fpHash">{{ fpHash.slice(0, 20) }}…</b>
+              <b v-else class="muted">未登记</b>
+              <span>绑定时间</span>
+              <b>{{ detail && detail.fp_bound_ms ? time(detail.fp_bound_ms) : '—' }}</b>
+              <span>签到令牌</span>
+              <b><el-tag size="small" effect="plain" :type="fpBound ? 'success' : 'info'">{{ fpBound ? '已绑定' : '未启用' }}</el-tag></b>
+            </div>
+
+            <div v-if="sys.mtls" class="ov-cert">
+              <div class="cert-kv">
+                <span>证书</span>
+                <b><el-tag size="small" effect="plain" :type="sys.cert_valid ? 'success' : 'danger'">{{ sys.cert_valid ? '有效' : '已过期' }}</el-tag></b>
+              </div>
+              <div class="cert-kv"><span>颁发给</span><b class="mono">{{ sys.cert_subject || '—' }}</b></div>
+              <div class="cert-kv"><span>颁发者</span><b class="mono">{{ sys.cert_issuer || '—' }}</b></div>
+            </div>
+            <div class="sys-foot">
+              采集 {{ time(sysTs) }}<template v-if="sysCached"> · 缓存快照</template>
+            </div>
+          </template>
           <div v-else-if="sysErr" class="ov-empty">{{ sysErr }}</div>
           <div v-else class="ov-empty">读取中…</div>
-          <div v-if="sys && sys.mtls" class="ov-cert">
-            <div><span class="ov-sub">证书</span> {{ sys.cert_valid ? '有效' : '已过期' }}</div>
-            <div class="mono">{{ sys.cert_subject || '—' }}</div>
-            <div class="mono ov-sub">{{ sys.cert_issuer || '—' }}</div>
-          </div>
         </div>
       </div>
     </div>
@@ -325,6 +364,9 @@
                            :page-size="procPer" v-model:current-page="procPage"
                            @size-change="onProcSize" @current-change="onProcPage" />
           </div>
+        </el-tab-pane>
+        <el-tab-pane v-if="can('device.sysop.read')" label="系统运维" name="sysop" lazy>
+          <SysopPanel :devid="devid" :is-local="isLocal" />
         </el-tab-pane>
         <el-tab-pane v-if="!isLocal && can('deploy.read')" label="局域网" name="lan" lazy>
           <LanScanPanel :devid="devid" :sys="sys" :can-write="can('deploy.write')" />
@@ -1368,6 +1410,7 @@ const FileManagerCard = defineAsyncComponent(() => import('@/components/FileMana
 const SvcManagerCard = defineAsyncComponent(() => import('@/components/SvcManagerCard.vue'))
 const StorageTreeCard = defineAsyncComponent(() => import('@/components/StorageTreeCard.vue'))
 const LanScanPanel = defineAsyncComponent(() => import('@/components/LanScanPanel.vue'))
+const SysopPanel = defineAsyncComponent(() => import('@/components/SysopPanel.vue'))
 import DictChips from '@/components/DictChips.vue'
 
 const props = defineProps({
@@ -1404,10 +1447,13 @@ const isOnline = computed(() => (isLocal.value ? true : !detail.value || detail.
 // 管理台从详情拿指纹（含绑定时间），本地页从 SYSINFO 拿
 const fpHash = computed(() => (detail.value && detail.value.fingerprint) ||
   (sys.value && sys.value.fingerprint) || '')
-// 管理台以 device_creds 为准；本地页没有账号库，只能看 agent 自报的 dtk 状态
-const fpBound = computed(() => (isLocal.value
-  ? !!(sys.value && sys.value.fingerprint_bound)
-  : !!(detail.value && detail.value.dtk_id > 0)))
+// 管理台以 device_creds 为准；本地页没有账号库，只能看 agent 自报的 dtk 状态。
+// 设备离线时详情可能为空，此时退回缓存快照里 agent 自报的状态，别把「查不到」显示成「未启用」。
+const fpBound = computed(() => {
+  if (isLocal.value) return !!(sys.value && sys.value.fingerprint_bound)
+  if (detail.value) return detail.value.dtk_id > 0
+  return !!(sys.value && sys.value.fingerprint_bound)
+})
 const sys = ref(null)
 const sysTs = ref(0)
 const sysCached = ref(false)
@@ -1491,6 +1537,7 @@ const MAIN_TABS = [
   { name: 'file', label: '文件' },
   { name: 'service', label: '服务' },
   { name: 'proc', label: '进程' },
+  { name: 'sysop', label: '系统运维' },
   { name: 'net', label: '网络' },
   { name: 'monitor', label: '监控' },
   { name: 'tty', label: '串口' },
@@ -1499,6 +1546,13 @@ const MAIN_TABS = [
 ]
 // 本地页没有 relay 会话，扫不了也装不了：局域网页签只在管理台出现
 const mainTabs = computed(() => (isLocal.value ? MAIN_TABS.filter((t) => t.name !== 'lan') : MAIN_TABS))
+// 手机上只平铺这四个，其余收进「更多」；本地页没有局域网，自动跟着 mainTabs 走
+const PHONE_QUICK_TABS = ['overview', 'monitor', 'file', 'proc']
+const phoneTabs = computed(() => PHONE_QUICK_TABS
+  .map((name) => mainTabs.value.find((t) => t.name === name))
+  .filter(Boolean))
+const phoneMoreTabs = computed(() => mainTabs.value.filter((t) => !PHONE_QUICK_TABS.includes(t.name)))
+const moreTab = computed(() => phoneMoreTabs.value.find((t) => t.name === mainTab.value) || null)
 const TAB_NAMES = new Set(MAIN_TABS.map((t) => t.name))
 function tabFromRoute() {
   const t = route.query.tab
@@ -2053,8 +2107,16 @@ const DISK_BAD = 85
 function diskTone(p) {
   return p >= DISK_BAD ? 'bad' : p >= DISK_WARN ? 'warn' : ''
 }
+// 颜色从 CSS 变量取：深色/主题切换时和页面一起变（变量由 style.css 定义）
+function cssColor(name, fallback) {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return v || fallback
+}
 function diskColor(p) {
-  return { bad: '#e5534b', warn: '#f5a623' }[diskTone(p)] || '#3b82f6'
+  const tone = diskTone(p)
+  if (tone === 'bad') return cssColor('--chart-danger', '#e5534b')
+  if (tone === 'warn') return cssColor('--chart-mem', '#f5a623')
+  return cssColor('--chart-disk', '#3b82f6')
 }
 
 // ---------------------------------------------------------------- 概览
@@ -2124,10 +2186,54 @@ const ovDiskHealthText = computed(() => {
   if (!list.length) return '—'
   const d = list[0]
   const life = d.life_mlc != null ? d.life_mlc : d.life_slc
-  if (life != null) return `${d.device} 寿命已用 ${life}%`
-  if (d.pre_eol_text) return `${d.device} ${d.pre_eol_text}`
-  return d.device
+  let text = d.device
+  if (life != null) text += ` 寿命已用 ${life}%`
+  else if (d.pre_eol_text) text += ` ${d.pre_eol_text}`
+  // eMMC + SD 同时存在时只列第一个会漏掉另一块，标出总数
+  if (list.length > 1) text += ` 等 ${list.length} 个`
+  return text
 })
+// eMMC/SD 写穿是边缘设备最常见的硬故障：任意一块到 75% 提示、90% 标红
+const ovDiskTone = computed(() => {
+  const list = (sys.value && sys.value.disk_health) || []
+  let tone = ''
+  for (const d of list) {
+    const life = d.life_mlc != null ? d.life_mlc : d.life_slc
+    let t
+    if (life != null) {
+      const v = Number(life)
+      t = v >= 90 ? 'bad' : v >= 75 ? 'warn' : ''
+    } else {
+      const eol = Number(d.pre_eol) || 0
+      t = eol >= 3 ? 'bad' : eol >= 2 ? 'warn' : ''
+    }
+    if (t === 'bad') return 'bad'
+    if (t === 'warn') tone = 'warn'
+  }
+  return tone
+})
+
+// 排障时经常要把整机信息贴进工单：一次复制走，不用逐项手抄
+async function copySysInfo() {
+  const s = sys.value
+  if (!s) return
+  const rows = [
+    ['架构', s.machine || '—'],
+    ['内核', s.kernel || '—'],
+    ['CPU', s.cpu_model || '—'],
+    ['板卡', s.board || '—'],
+    ['开机', upFor.value],
+    ['温度', ovTempText.value],
+    ['闪存', ovDiskHealthText.value],
+    ['mTLS', s.mtls ? '已启用' : '未启用'],
+    ['设备指纹', fpHash.value || '未登记'],
+    ['绑定时间', detail.value && detail.value.fp_bound_ms ? time(detail.value.fp_bound_ms) : '—'],
+    ['签到令牌', fpBound.value ? '已绑定' : '未启用'],
+    ['采集', time(sysTs.value)],
+  ]
+  const head = '设备 ' + devid.value + (agentVersion.value ? ' · agent ' + agentVersion.value : '')
+  copyText([head].concat(rows.map(([k, v]) => k + '：' + v)).join('\n'), '系统信息已复制')
+}
 const ovNetRx = computed(() => bytes(nics.value.reduce((a, n) => a + (Number(n.rx_bytes) || 0), 0)))
 const ovNetTx = computed(() => bytes(nics.value.reduce((a, n) => a + (Number(n.tx_bytes) || 0), 0)))
 
@@ -2212,7 +2318,7 @@ async function pullHistory(force = false) {
 // ---------------------------------------------------------------- 主 tab
 function isFeatTab(name) {
   return name === 'storage' || name === 'file' || name === 'service' || name === 'proc' ||
-    name === 'caps' || name === 'lan'
+    name === 'sysop' || name === 'caps' || name === 'lan'
 }
 
 function scrollPageTop() {
@@ -2715,7 +2821,16 @@ function stopSample() {
   }
 }
 
-const palette = ['#4a9eff', '#f5a623', '#57ab5a', '#b083f0', '#e5534b']
+// 每次画图时读一次变量；主题切换会发 rt-theme 事件触发重画
+function palette() {
+  return [
+    cssColor('--chart-cpu', '#4a9eff'),
+    cssColor('--chart-mem', '#f5a623'),
+    cssColor('--chart-ok', '#57ab5a'),
+    cssColor('--chart-alt', '#b083f0'),
+    cssColor('--chart-danger', '#e5534b'),
+  ]
+}
 
 async function renderCharts() {
   const unitsAll = ['percent', 'load', 'rate', 'temp', 'proc-cpu', 'proc-mem']
@@ -2768,8 +2883,9 @@ async function renderCharts() {
       return out
     }
     const datasets = []
+    const colors = palette()
     groups[unit].forEach((name, si) => {
-      const color = palette[si % palette.length]
+      const color = colors[si % colors.length]
       const v = data[name]
       if (Array.isArray(v)) {
         datasets.push({
@@ -3632,18 +3748,25 @@ function onProcKeydown(e) {
   if (e.key === 'Escape') closeProcMenu()
 }
 
+// 深浅色/主题色切换后重画曲线；磁盘环等走的是渲染时的变量值
+function onThemeChange() {
+  renderCharts()
+}
+
 onMounted(() => {
   init()
   window.addEventListener('click', closeProcMenu)
   window.addEventListener('scroll', closeProcMenu, true)
   window.addEventListener('resize', closeProcMenu)
   window.addEventListener('keydown', onProcKeydown)
+  window.addEventListener('rt-theme', onThemeChange)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('click', closeProcMenu)
   window.removeEventListener('scroll', closeProcMenu, true)
   window.removeEventListener('resize', closeProcMenu)
   window.removeEventListener('keydown', onProcKeydown)
+  window.removeEventListener('rt-theme', onThemeChange)
   if (procQueryTimer) { clearTimeout(procQueryTimer); procQueryTimer = null }
   if (procPullTimer) { clearTimeout(procPullTimer); procPullTimer = null }
   if (netQueryTimer) { clearTimeout(netQueryTimer); netQueryTimer = null }
@@ -3655,6 +3778,40 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+/* 手机页签：一行按钮 + 更多下拉 */
+.dev-tabbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 12px;
+  padding: 5px 6px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  box-shadow: var(--app-shadow);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.dev-tabbar::-webkit-scrollbar { display: none; }
+.dev-tabbar .dev-tab {
+  flex: 0 0 auto;
+  height: auto;
+  margin-left: 0 !important;
+  padding: 7px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--el-text-color-regular);
+  font-size: 14px;
+  border-radius: 7px;
+}
+.dev-tabbar .dev-tab:hover { background: var(--el-fill-color-light); color: var(--el-text-color-primary); }
+.dev-tabbar .dev-tab.on {
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
+  font-weight: 600;
+}
+.dev-tab-more { margin-left: auto; }
+
 /* ---- 进程 tab ---- */
 .proc-search { width: 240px; }
 .proc-sort { width: 108px; }
@@ -3691,7 +3848,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .pctx-item:hover { background: var(--el-fill-color-light, #f5f7fa); }
-.pctx-item.danger { color: #e5534b; }
+.pctx-item.danger { color: var(--el-color-danger); }
 .pctx-item.danger:hover { background: rgba(229, 83, 75, 0.08); }
 .proc-detail { display: flex; flex-direction: column; gap: 4px; }
 .pd-row { display: flex; gap: 12px; padding: 4px 0; font-size: 13px; line-height: 20px; }
@@ -3786,14 +3943,14 @@ onBeforeUnmount(() => {
 }
 .ov-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-left: 6px; }
 .ov-dir { margin-top: 2px; font-size: 11px; text-align: right; }
-.ov-dot.cpu { background: #4a9eff; }
-.ov-dot.mem { background: #f5a623; }
+.ov-dot.cpu { background: var(--chart-cpu); }
+.ov-dot.mem { background: var(--chart-mem); }
 .ov-spark { height: 150px; }
 .ov-spark svg { width: 100%; height: 150px; display: block; }
 .ov-grid-line { stroke: var(--el-border-color-lighter); stroke-width: 1; vector-effect: non-scaling-stroke; stroke-dasharray: 3 4; }
 .ov-line { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
-.ov-line.cpu { stroke: #4a9eff; }
-.ov-line.mem { stroke: #f5a623; }
+.ov-line.cpu { stroke: var(--chart-cpu); }
+.ov-line.mem { stroke: var(--chart-mem); }
 .ov-empty { padding: 14px 0; font-size: 12px; color: var(--el-text-color-placeholder); }
 .ov-wait { padding: 62px 0; text-align: center; }
 .ov-nic-name { max-width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3801,8 +3958,8 @@ onBeforeUnmount(() => {
 .ov-disk-top { display: flex; align-items: baseline; gap: 10px; font-size: 12px; margin-bottom: 4px; }
 .ov-disk-top .ov-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ov-pct { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
-.ov-pct.warn { color: #c98a12; }
-.ov-pct.bad { color: #e5534b; }
+.ov-pct.warn { color: var(--el-color-warning); }
+.ov-pct.bad { color: var(--el-color-danger); }
 .ov-nic {
   display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 4px 8px; align-items: center;
   padding: 7px 0; border-bottom: 1px solid var(--el-border-color-lighter); font-size: 12px;
@@ -3816,14 +3973,23 @@ onBeforeUnmount(() => {
 }
 .ov-sess:last-child { border-bottom: 0; }
 .ov-sess > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ov-kv { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 4px 10px; font-size: 12px; line-height: 18px; }
+.ov-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; font-size: 12px; line-height: 18px; align-items: start; }
 .ov-kv span { color: var(--el-text-color-secondary); }
-.ov-kv b { font-weight: 500; word-break: break-word; }
-.ov-kv b.temp-hot { color: #e5534b; }
+.ov-kv b { font-weight: 500; word-break: break-word; line-height: 18px; }
+.ov-kv b.temp-hot { color: var(--el-color-danger); }
+.ov-kv b.disk-warn { color: var(--el-color-warning); }
+.ov-kv b.disk-bad { color: var(--el-color-danger); }
+/* 分组标题：把「硬件」和「接入与身份」分开，12 行等权重的清单太难扫 */
+.sys-sec { margin: 12px 0 6px; font-size: 11px; letter-spacing: .3px; color: var(--el-text-color-secondary); }
+.sys-sec.first { margin-top: 2px; }
+.sys-foot { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--el-border-color-lighter); font-size: 11.5px; color: var(--el-text-color-secondary); }
 .ov-cert {
-  display: flex; flex-direction: column; gap: 3px; margin-top: 10px; padding-top: 9px;
+  display: flex; flex-direction: column; gap: 4px; margin-top: 10px; padding-top: 9px;
   border-top: 1px solid var(--el-border-color-lighter); font-size: 12px; word-break: break-all;
 }
+.cert-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px; line-height: 18px; }
+.cert-kv > span { color: var(--el-text-color-secondary); }
+.cert-kv > b { font-weight: 500; word-break: break-all; }
 @media (max-width: 1100px) {
   .ov-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ov-grid { grid-template-columns: 1fr; }
@@ -3999,10 +4165,10 @@ onBeforeUnmount(() => {
 
 /* ---- 网络卡片 ---- */
 .nic-sub { margin-left: 6px; font-size: 12px; }
-.nic-err { color: #e5534b; }
+.nic-err { color: var(--el-color-danger); }
 .ipc-hint { margin: -2px 0 10px; font-size: 12px; }
 .net-alert { margin: 8px 0; }
-.net-cached { margin: 6px 0 8px; font-size: 12px; color: #c98a12; }
+.net-cached { margin: 6px 0 8px; font-size: 12px; color: var(--el-color-warning); }
 .net-tabs { margin-bottom: -6px; }
 .net-bar {
   display: flex;

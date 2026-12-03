@@ -53,6 +53,7 @@ static json deviceStateJson(const DeviceState& d) {
     j["caps_local_web"] = d.local_web;
     j["caps_net"] = d.caps_net;
     j["caps_proc"] = d.caps_proc;
+    j["caps_sysop"] = d.caps_sysop;
     j["caps_nmap"] = d.caps_nmap;
     j["caps_nmap_version"] = d.nmap_version;
     return j;

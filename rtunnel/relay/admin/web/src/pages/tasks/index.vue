@@ -80,7 +80,15 @@
           </template>
         </template>
       </el-table-column>
-      <template #empty><el-empty description="暂无任务" :image-size="70" /></template>
+      <template #empty>
+        <el-empty :description="hasFilter ? '没有符合条件的任务' : '还没有任务'" :image-size="70">
+          <el-button v-if="hasFilter" @click="clearFilters">清除筛选</el-button>
+          <template v-else>
+            <el-button @click="$router.push('/distribute')">分发文件</el-button>
+            <el-button @click="$router.push('/ota')">升级 Agent</el-button>
+          </template>
+        </el-empty>
+      </template>
     </el-table>
 
     <div class="foot">
@@ -91,7 +99,7 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
@@ -216,6 +224,18 @@ function onTab() {
 
 function clearBatch() {
   batch.value = ''
+  page.value = 1
+  load()
+}
+
+// 空态要回答「为什么空」：有筛选就一键清掉，没筛选就给下一步能做什么
+const hasFilter = computed(() => !!(kind.value || q.value.trim() || batch.value || tab.value !== 'all'))
+
+function clearFilters() {
+  kind.value = ''
+  tab.value = 'all'
+  batch.value = ''
+  q.value = ''
   page.value = 1
   load()
 }

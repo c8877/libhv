@@ -85,7 +85,10 @@
         </el-table-column>
       </template>
       <template #empty>
-        <el-empty :description="rows.length ? '没有符合条件的记录' : '暂无审计记录'" :image-size="70" />
+        <el-empty :description="rows.length ? '没有符合条件的记录' : '暂无审计记录'" :image-size="70">
+          <el-button v-if="rows.length && (q || resultFilter)" @click="clearFilters">清除筛选</el-button>
+          <el-button v-else-if="!rows.length" @click="$router.push('/agents')">去设备列表操作一台</el-button>
+        </el-empty>
       </template>
     </el-table>
 
@@ -170,6 +173,12 @@ function onSortChange({ prop, order }) {
 }
 
 watch([q, resultFilter], () => { page.value = 1 })
+
+function clearFilters() {
+  q.value = ''
+  resultFilter.value = ''
+  page.value = 1
+}
 
 async function load() {
   loading.value = true

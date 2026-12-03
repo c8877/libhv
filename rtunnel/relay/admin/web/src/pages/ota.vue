@@ -79,7 +79,11 @@
           <el-tag :type="row.online ? 'success' : 'info'" size="small">{{ row.online ? '在线' : '离线' }}</el-tag>
         </template>
       </el-table-column>
-      <template #empty><el-empty description="没有匹配的设备" :image-size="70" /></template>
+      <template #empty>
+        <el-empty description="没有匹配的设备" :image-size="70">
+          <el-button v-if="q" @click="q = ''">清除搜索</el-button>
+        </el-empty>
+      </template>
     </el-table>
 
     <div class="foot">
@@ -137,7 +141,11 @@
           <el-button v-if="canRetry(row.status, row.kind)" link type="primary" size="small" @click="retry(row)">重试</el-button>
         </template>
       </el-table-column>
-      <template #empty><el-empty description="暂无升级任务" :image-size="70" /></template>
+      <template #empty>
+        <el-empty description="暂无升级任务" :image-size="70">
+          <el-button :loading="taskLoading" @click="loadTasks">刷新</el-button>
+        </el-empty>
+      </template>
     </el-table>
     <div class="foot">
       <el-pagination v-model:current-page="taskPage" :page-size="taskPer" :total="taskTotal"
@@ -147,7 +155,8 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { Api } from '@/shared/api.js'
 import { NUM_ORDERS, TEXT_ORDERS, sortByOrder } from '@/shared/tableSort.js'
 import { bytes } from '@/shared/utils.js'
@@ -172,6 +181,8 @@ const q = ref('')
 const page = ref(1)
 const per = 10
 const selected = ref(new Set())
+// 设备列表「升级」跳过来时带的设备；只应用一次，之后用户改选/换包不再恢复
+let preset = new Set(String(useRoute().query.devids || '').split(',').map((x) => x.trim()).filter(Boolean))
 
 const tasks = ref([])
 const taskLoading = ref(false)
@@ -201,6 +212,8 @@ function onSortChange({ prop, order }) {
   page.value = 1
 }
 
+watch(pageRows, () => nextTick(applyPreset))
+
 function selectable(row) {
   if (row.caps_ota === 0) return false
   const p = pkgInfo.value
@@ -213,10 +226,25 @@ function ts(ms) {
   return new Date(Number(ms)).toLocaleString()
 }
 
+// 本页取消的删、本页选中的加，别的页保留（表格开了 reserve-selection）
 function onSelect(rows) {
-  const current = new Set(pageRows.value.map((r) => r.devid))
-  current.forEach((id) => selected.value.delete(id))
-  rows.forEach((r) => selected.value.add(r.devid))
+  const picked = new Set(rows.map((r) => r.devid))
+  const next = new Set(selected.value)
+  for (const id of pageRows.value.map((r) => r.devid)) {
+    if (!picked.has(id)) next.delete(id)
+  }
+  picked.forEach((id) => next.add(id))
+  selected.value = next
+}
+
+// 预选设备可能不在当前页：只给渲染出来的行打勾；架构不匹配的行由 selectable 拦住
+function applyPreset() {
+  if (!preset.size || !devTable.value) return
+  for (const row of pageRows.value) {
+    if (preset.has(row.devid) && selectable(row)) {
+      devTable.value.toggleRowSelection(row, true)
+    }
+  }
 }
 
 async function loadFiles() {
@@ -281,6 +309,15 @@ async function load() {
       byId.set(a.devid, cur)
     }
     devices.value = Array.from(byId.values()).sort((a, b) => (a.devid < b.devid ? -1 : 1))
+    if (preset.size) {
+      preset.forEach((id) => {
+        const d = devices.value.find((x) => x.devid === id)
+        if (d && selectable(d)) selected.value.add(id)
+      })
+      await nextTick()
+      applyPreset()
+      preset = new Set()
+    }
   } catch (e) {
     ElMessage.error('加载失败：' + e.message)
   } finally {

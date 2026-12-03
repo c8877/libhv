@@ -46,7 +46,8 @@
           设备、会话、任务、证书、费用、权限都能查。要改东西时，我会先给你一张待确认作业卡。
         </div>
         <div class="chips">
-          <div v-for="q in suggest" :key="q" class="chip" @click="ask(q)">{{ q }}</div>
+          <el-button v-for="q in suggest" :key="q" class="chip" size="small" round
+                     @click="ask(q)">{{ q }}</el-button>
         </div>
         <div class="muted empty-tip">
           也可以直接说“重启一下 nginx”“清理 /tmp 旧包”，我会生成作业卡等你要确认。
@@ -113,13 +114,18 @@
           </div>
           <div v-if="m.error && m.content" class="err">{{ m.error }}</div>
           <div v-if="m.meta" class="muted meta">{{ m.meta }}</div>
+          <div v-if="m.role === 'assistant' && (m.content || m.error) && !m._streaming" class="msg-ops">
+            <el-button v-if="m.content" link size="small" @click="copyMsg(m)">复制</el-button>
+            <el-button v-if="i === lastAssistantIdx && !busy" link size="small" @click="retry">重新生成</el-button>
+            <span v-if="m._stopped" class="muted stop-note">已停止生成</span>
+          </div>
         </div>
       </div>
 
-      <div v-if="busy" class="msg assistant">
+      <div v-if="busy && !streaming" class="msg assistant">
         <div class="bubble thinking">
           <span class="dot" /><span class="dot" /><span class="dot" />
-          <span class="muted">正在查数据…</span>
+          <span class="muted">{{ phase || '正在思考…' }}</span>
         </div>
       </div>
     </div>
@@ -130,12 +136,11 @@
                   maxlength="2000" class="composer-input"
                   :placeholder="devid ? ('问关于 ' + devid + ' 的问题…') : '问点什么，设备、任务、证书、费用、权限都能查…'"
                   @keydown="onKey" />
-        <el-button class="send-btn" type="primary" :loading="busy" :disabled="!canSend" @click="send">
-          发送
-        </el-button>
+        <el-button v-if="busy" class="send-btn" type="danger" plain @click="stopStream">停止</el-button>
+        <el-button v-else class="send-btn" type="primary" :disabled="!canSend" @click="send">发送</el-button>
       </div>
       <div class="muted compose-hint">
-        Enter 发送 · Shift + Enter 换行
+        {{ busy ? '正在生成，可点「停止」中断' : 'Enter 发送 · Shift + Enter 换行' }}
         <span class="spacer" />
         <span class="compose-note">回答由模型生成，数据来自本平台；变更请走「作业」并走审批</span>
       </div>
@@ -541,6 +546,7 @@ async function removeSession(s) {
 }
 
 function reset() {
+  stopStream()
   msgs.value = []
   input.value = ''
   sessionId.value = 0
@@ -558,45 +564,220 @@ function onKey(e) {
   }
 }
 
-async function send() {
-  const text = input.value.trim()
+// ---------------------------------------------------------------- 流式对话
+// 服务端按 SSE 推：status（正在查什么）、delta（正文增量）、done（收尾）、error。
+// 连接断了或用户点停止时不再新建消息，保留已经收到的部分并标注“已停止”。
+const phase = ref('')
+const streaming = ref(false)
+let ctrl = null
+let lastFollow = 0
+
+const TOOL_LABELS = {
+  platform_overview: '平台概览',
+  list_devices: '设备列表',
+  device_detail: '设备详情',
+  list_streams: '会话列表',
+  list_tasks: '任务列表',
+  list_alerts: '告警',
+  list_certs: '证书',
+  query_audit: '审计日志',
+  query_usage: '用量',
+}
+
+function statusText(p) {
+  if (!p) return ''
+  if (p.phase === 'tool' && p.name) return '正在查询' + (TOOL_LABELS[p.name] ? '「' + TOOL_LABELS[p.name] + '」' : ' ' + p.name) + '…'
+  return '正在思考…'
+}
+
+const lastAssistantIdx = computed(() => {
+  for (let i = msgs.value.length - 1; i >= 0; i--) if (msgs.value[i].role === 'assistant') return i
+  return -1
+})
+
+function stopStream() {
+  if (ctrl) ctrl.abort()
+}
+
+// 只在用户本来就在底部时跟随；自己滚上去看历史时不抢滚动位置
+async function followBottom() {
+  if (!atBottom.value) return
+  const now = Date.now()
+  if (now - lastFollow < 120) return
+  lastFollow = now
+  await nextTick()
+  const box = root.value && root.value.closest('.page')
+  if (box) box.scrollTop = box.scrollHeight
+}
+
+async function copyMsg(m) {
+  const text = (m && m.content) || ''
+  if (!text) return
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success('已复制')
+  } catch (e) {
+    ElMessage.warning('当前环境不允许写剪贴板，请手动选中复制')
+  }
+}
+
+// 重新生成：去掉最后一条回答，用同一个问题再问一次（不重复插入用户消息）
+function retry() {
+  if (busy.value || lastAssistantIdx.value < 0) return
+  msgs.value.splice(lastAssistantIdx.value)
+  while (msgs.value.length && msgs.value[msgs.value.length - 1].role !== 'user') msgs.value.pop()
+  const last = msgs.value[msgs.value.length - 1]
+  if (!last) return
+  send(last.content, { append: false })
+}
+
+// 直接用 fetch 发（要读流），网络错误的原始文案对用户没意义
+function netErr(e) {
+  if (e && (e.name === 'TypeError' || /Failed to fetch|NetworkError/i.test(e.message || ''))) {
+    return '无法连接服务器，请检查网络或 relay 是否在运行'
+  }
+  return (e && e.message) || '请求失败'
+}
+
+function applyFinal(r, holder) {
+  if (!r) return
+  if (r.session_id) sessionId.value = r.session_id
+  const meta = []
+  if (r.rounds) meta.push(r.rounds + ' 轮')
+  if (r.usage && r.usage.completion_tokens) meta.push(r.usage.completion_tokens + ' tokens')
+  const metaText = meta.join(' · ')
+  if (!holder) {
+    msgs.value.push({
+      role: 'assistant',
+      content: r.reply || '',
+      actions: r.actions || [],
+      tools: r.tools || [],
+      meta: metaText,
+      error: r.reply ? '' : (r.error || '这次没有回答内容，可以再问一次。'),
+    })
+    return
+  }
+  holder._streaming = false
+  if (r.reply) holder.content = r.reply
+  holder.actions = r.actions || []
+  holder.tools = r.tools || []
+  holder.meta = metaText
+  if (r.error) holder.error = r.error
+}
+
+async function send(textArg, opts) {
+  const text = (typeof textArg === 'string' ? textArg : input.value).trim()
+  const append = !opts || opts.append !== false
   if (!text || busy.value) return
   if (!cfg.value || !cfg.value.ready) {
     ElMessage.warning('先点「模型设置」选一个服务商并填 API Key')
     openSetup()
     return
   }
-  msgs.value.push({ role: 'user', content: text })
+  if (append) msgs.value.push({ role: 'user', content: text })
   input.value = ''
   busy.value = true
+  streaming.value = false
+  phase.value = ''
   scrollBottom(true)
   // 只发最近 20 条，避免上下文过长
-  const history = msgs.value.slice(-20).map((m) => ({ role: m.role, content: m.content }))
+  const history = msgs.value.slice(-20).filter((m) => m.content).map((m) => ({ role: m.role, content: m.content }))
+  const body = {
+    messages: history,
+    devid: devid.value || undefined,
+    session_id: sessionId.value || undefined,
+    stream: true,
+  }
+  ctrl = new AbortController()
+  let holder = null
+  let streamError = ''
   try {
-    const r = await Api.post('/api/v1/ai/chat', {
-      messages: history,
-      devid: devid.value || undefined,
-      session_id: sessionId.value || undefined,
+    const r = await fetch('/api/v1/ai/chat', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
     })
-    if (r.session_id) sessionId.value = r.session_id
-    const meta = []
-    if (r.rounds) meta.push(r.rounds + ' 轮')
-    if (r.usage && r.usage.completion_tokens) meta.push(r.usage.completion_tokens + ' tokens')
-    msgs.value.push({
-      role: 'assistant',
-      content: r.reply || '',
-      actions: r.actions || [],
-      tools: r.tools || [],
-      meta: meta.join(' · '),
-    })
+    if (!r.ok) {
+      let msg = 'HTTP ' + r.status
+      try {
+        const j = await r.json()
+        if (j && j.error) msg = j.error
+      } catch (e) { /* 非 JSON 错误体 */ }
+      throw new Error(msg)
+    }
+    const ct = r.headers.get('content-type') || ''
+    if (!ct.includes('text/event-stream')) {
+      // 服务端不支持分块（h2/旧版本）时退回一次性 JSON，行为与以前一致
+      applyFinal(await r.json(), null)
+      return
+    }
+    const reader = r.body.getReader()
+    const dec = new TextDecoder()
+    let buf = ''
+    let doneSeen = false
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buf += dec.decode(value, { stream: true })
+      let cut
+      while ((cut = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, cut)
+        buf = buf.slice(cut + 2)
+        let name = 'message'
+        let data = ''
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event:')) name = line.slice(6).trim()
+          else if (line.startsWith('data:')) data += (data ? '\n' : '') + line.slice(5).replace(/^ /, '')
+        }
+        if (!data) continue
+        let payload = null
+        try {
+          payload = JSON.parse(data)
+        } catch (e) { continue }
+        if (name === 'open') {
+          if (payload.session_id) sessionId.value = payload.session_id
+        } else if (name === 'status') {
+          // 正文告一段落后又要查工具：把进度气泡重新露出来，别让页面看起来卡住
+          phase.value = statusText(payload)
+          if (holder) streaming.value = false
+        } else if (name === 'delta') {
+          if (!holder) {
+            holder = reactive({ role: 'assistant', content: '', actions: [], tools: [], meta: '', _streaming: true })
+            msgs.value.push(holder)
+          }
+          holder.content += payload.text || ''
+          streaming.value = true
+          phase.value = ''
+          followBottom()
+        } else if (name === 'done') {
+          applyFinal(payload, holder)
+          holder = null
+          doneSeen = true
+        } else if (name === 'error') {
+          streamError = payload.error || '回答失败'
+          if (holder) holder.error = streamError
+        }
+      }
+    }
+    if (!doneSeen && !streamError && holder) holder._stopped = true
+    if (streamError && !holder) throw new Error(streamError)
   } catch (e) {
-    msgs.value.push({
-      role: 'assistant',
-      content: '',
-      error: e.message || '请求失败',
-    })
+    if (e.name === 'AbortError') {
+      if (holder) holder._stopped = true
+      else msgs.value.push({ role: 'assistant', content: '', error: '已停止生成' })
+    } else if (holder) {
+      holder.error = netErr(e)
+    } else {
+      msgs.value.push({ role: 'assistant', content: '', error: netErr(e) })
+    }
   } finally {
+    if (holder) holder._streaming = false
     busy.value = false
+    streaming.value = false
+    phase.value = ''
+    ctrl = null
     scrollBottom(true)
     touchSessionLocal()
   }
@@ -718,6 +899,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (ctrl) ctrl.abort()   // 离开页面别让服务端继续生成
   if (pageEl) pageEl.removeEventListener('scroll', onPageScroll)
   pageEl = null
 })
@@ -767,7 +949,8 @@ onBeforeUnmount(() => {
   padding: 10px 0 12px;
 }
 @media (max-width: 599px) {
-  .ai-chat { min-height: calc(100vh - 56px - 2 * var(--page-pad)); }
+  /* 减掉页头顶栏和底部 tabbar，否则输入框会压在导航下面 */
+  .ai-chat { min-height: calc(100vh - 56px - 2 * var(--page-pad) - var(--tabbar-h, 0px) - env(safe-area-inset-bottom)); }
   /* 手机上头部两行：标题+按钮一行，设备上下文单独一行 */
   .ai-chat .panel-head { flex-wrap: wrap; row-gap: 8px; padding: 2px 0 10px; }
   .ai-chat .panel-head .el-tag, .ai-chat .panel-head .spacer { display: none; }
@@ -776,6 +959,15 @@ onBeforeUnmount(() => {
   .ai-chat .msgs { padding: 12px 0 6px; }
   .ai-chat .composer { padding: 8px 0 10px; }
   .empty-title { font-size: 20px; }
+  /* 建议问题横排滑动：竖排 6 条会把输入框顶到屏幕外 */
+  .ai-chat .empty .chips {
+    flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start;
+    margin: 14px -12px 8px; padding: 0 12px 4px; scrollbar-width: none;
+  }
+  .ai-chat .empty .chips::-webkit-scrollbar { display: none; }
+  .ai-chat .empty .chip { flex: 0 0 auto; }
+  .ai-chat .empty { padding: 10px 4px 16px; }
+  .empty-lead { line-height: 1.7; }
 }
 .to-bottom {
   position: fixed;
@@ -792,7 +984,7 @@ onBeforeUnmount(() => {
 .fade-enter-active, .fade-leave-active { transition: opacity 0.18s ease, transform 0.18s ease; }
 .fade-enter-from, .fade-leave-to { opacity: 0; transform: translateY(6px); }
 @media (max-width: 599px) {
-  .to-bottom { right: 14px; bottom: 18px; }
+  .to-bottom { right: 14px; bottom: calc(18px + var(--tabbar-h, 0px) + env(safe-area-inset-bottom)); }
 }
 .setup { margin: 8px 0 4px; }
 .setup-text { margin: 4px 0 8px; font-size: 12.5px; }
@@ -832,11 +1024,10 @@ onBeforeUnmount(() => {
 .empty-tip { margin-top: 10px; font-size: 12.5px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip {
-  border: 1px solid var(--el-border-color);
-  border-radius: 14px;
-  padding: 6px 11px;
+  height: 30px;
+  padding: 0 12px;
   font-size: 12.5px;
-  cursor: pointer;
+  white-space: nowrap;
 }
 .chip:hover { border-color: var(--el-color-primary); color: var(--el-color-primary); }
 .msg { display: flex; margin: 14px 0; }
@@ -895,6 +1086,21 @@ onBeforeUnmount(() => {
 .tool-args { font-family: var(--el-font-family-mono, monospace); }
 .err { color: var(--el-color-danger); margin-top: 6px; font-size: 12.5px; }
 .meta { margin-top: 6px; font-size: 11.5px; }
+/* 每条回答底部的复制/重新生成：平时淡一点，hover 或触屏上清晰可见 */
+.msg-ops {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  opacity: .55;
+  transition: opacity .12s;
+}
+.msg:hover .msg-ops { opacity: 1; }
+.msg-ops .el-button { font-size: 12px; }
+.stop-note { font-size: 11.5px; margin-left: 2px; }
+@media (max-width: 599px) {
+  .msg-ops { opacity: 1; }
+}
 .thinking { display: flex; align-items: center; gap: 5px; }
 .dot {
   width: 5px; height: 5px; border-radius: 50%;

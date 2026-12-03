@@ -9,9 +9,12 @@
 #include "hversion.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
+#include <functional>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -31,15 +34,19 @@ static std::string joinPath(const std::string& base, const char* tail) {
     return b + tail;
 }
 
-static bool aiCallModel(const std::string& endpoint, const std::string& key, const std::string& model,
+// 调一次模型。stream=true 时按 SSE 解析上游增量，把正文片段交给 onDelta，
+// 最后仍组装成和一次性调用相同的 choices[0].message 形状，调用方无需分支。
+static bool aiModelSend(const std::string& endpoint, const std::string& key, const std::string& model,
                         const json& messages, const json& tools, int max_tokens, double temperature,
-                        int timeout_s, bool insecure, json& out, std::string& err) {
+                        int timeout_s, bool insecure, bool stream,
+                        const std::function<void(const std::string&)>& onDelta, json& out,
+                        std::string& err) {
     json req_body;
     req_body["model"] = model;
     req_body["messages"] = messages;
     req_body["max_tokens"] = max_tokens;
     req_body["temperature"] = temperature;
-    req_body["stream"] = false;
+    req_body["stream"] = stream;
     if (!tools.empty()) {
         req_body["tools"] = tools;
         req_body["tool_choice"] = "auto";
@@ -60,21 +67,132 @@ static bool aiCallModel(const std::string& endpoint, const std::string& key, con
     req.headers["Authorization"] = "Bearer " + key;
     req.body = req_body.dump();
     HttpResponse resp;
+
+    // 流式：逐行解析 data: {...}，正文增量回调给上层；tool_calls 分片按 index 拼回去
+    std::string buf;      // 未处理的半行
+    std::string acc;      // 正文
+    std::string raw;      // 原始响应：报错用，也用来识别“无视 stream 的网关”
+    json calls = json::array();
+    std::string finish;
+    bool saw_done = false;
+    if (stream) {
+        resp.http_cb = [&](HttpMessage* m, http_parser_state st, const char* d, size_t n) {
+            if (st != HP_BODY || d == nullptr || n == 0) return;
+            int code = (m != nullptr && m->type == HTTP_RESPONSE)
+                           ? (int)((HttpResponse*)m)->status_code
+                           : 200;
+            if (raw.size() < 65536) raw.append(d, std::min(n, (size_t)65536 - raw.size()));
+            if (code < 200 || code >= 300) return;
+            buf.append(d, n);
+            size_t pos;
+            while ((pos = buf.find('\n')) != std::string::npos) {
+                std::string line = buf.substr(0, pos);
+                buf.erase(0, pos + 1);
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line.rfind("data:", 0) != 0) continue;
+                std::string payload = line.substr(5);
+                if (!payload.empty() && payload[0] == ' ') payload.erase(0, 1);
+                if (payload == "[DONE]") {
+                    saw_done = true;
+                    continue;
+                }
+                json j = json::parse(payload, nullptr, false);
+                if (j.is_discarded() || !j.contains("choices") || !j["choices"].is_array() ||
+                    j["choices"].empty())
+                    continue;
+                const json& ch = j["choices"][0];
+                if (ch.contains("finish_reason") && ch["finish_reason"].is_string())
+                    finish = ch["finish_reason"].get<std::string>();
+                if (!ch.contains("delta") || !ch["delta"].is_object()) continue;
+                const json& dl = ch["delta"];
+                if (dl.contains("content") && dl["content"].is_string()) {
+                    std::string piece = dl["content"].get<std::string>();
+                    if (!piece.empty()) {
+                        acc += piece;
+                        if (onDelta) onDelta(piece);
+                    }
+                }
+                if (dl.contains("tool_calls") && dl["tool_calls"].is_array()) {
+                    for (const auto& tc : dl["tool_calls"]) {
+                        if (!tc.is_object()) continue;
+                        int idx = tc.value("index", 0);
+                        if (idx < 0 || idx > 64) continue;
+                        while ((int)calls.size() <= idx) calls.push_back(json::object());
+                        json& slot = calls[idx];
+                        if (!slot.is_object()) slot = json::object();
+                        if (tc.contains("id") && tc["id"].is_string()) {
+                            std::string id = tc["id"].get<std::string>();
+                            if (!id.empty()) slot["id"] = id;
+                        }
+                        if (tc.contains("type") && tc["type"].is_string()) slot["type"] = tc["type"];
+                        if (tc.contains("function") && tc["function"].is_object()) {
+                            if (!slot.contains("function") || !slot["function"].is_object())
+                                slot["function"] = json::object();
+                            json& fn = slot["function"];
+                            const json& src = tc["function"];
+                            if (src.contains("name") && src["name"].is_string()) {
+                                std::string n = src["name"].get<std::string>();
+                                if (!n.empty()) {
+                                    std::string cur = fn.value("name", std::string());
+                                    // 多数厂商一次给全名；分片时按序拼接
+                                    fn["name"] = cur.empty() ? n : cur + n;
+                                }
+                            }
+                            if (src.contains("arguments") && src["arguments"].is_string())
+                                fn["arguments"] = fn.value("arguments", std::string()) +
+                                                  src["arguments"].get<std::string>();
+                        }
+                    }
+                }
+            }
+        };
+    }
+
     int rc = cli.send(&req, &resp);
     if (rc != 0) {
         err = "连接模型服务失败（rc=" + std::to_string(rc) + "），检查 endpoint 与网络";
         return false;
     }
     if (resp.status_code < 200 || resp.status_code >= 300) {
-        json e = json::parse(resp.body, nullptr, false);
+        std::string body = stream ? raw : resp.body;
+        json e = json::parse(body, nullptr, false);
         std::string msg;
         if (!e.is_discarded() && e.contains("error")) {
             if (e["error"].is_object()) msg = e["error"].value("message", std::string());
             else if (e["error"].is_string()) msg = e["error"].get<std::string>();
         }
-        if (msg.empty()) msg = resp.body.substr(0, 200);
+        if (msg.empty()) msg = body.substr(0, 200);
         err = "模型返回 " + std::to_string(resp.status_code) + ": " + msg;
         return false;
+    }
+    if (stream) {
+        if (acc.empty() && calls.empty() && finish.empty()) {
+            // 有的 OpenAI 兼容网关无视 stream，直接回整包 JSON：按一次性响应处理
+            json doc = json::parse(raw, nullptr, false);
+            if (!doc.is_discarded() && doc.contains("choices") && doc["choices"].is_array() &&
+                !doc["choices"].empty()) {
+                std::string text;
+                const json& m0 = doc["choices"][0];
+                if (m0.contains("message") && m0["message"].contains("content") &&
+                    m0["message"]["content"].is_string())
+                    text = m0["message"]["content"].get<std::string>();
+                if (!text.empty() && onDelta) onDelta(text);
+                out = doc;
+                return true;
+            }
+            err = saw_done ? "模型没有返回内容" : "模型流式响应中断（未收到完整回答）";
+            return false;
+        }
+        json msg;
+        msg["role"] = "assistant";
+        msg["content"] = acc;
+        if (!calls.empty()) msg["tool_calls"] = calls;
+        json choice;
+        choice["message"] = msg;
+        if (!finish.empty()) choice["finish_reason"] = finish;
+        out = json::object();
+        out["choices"] = json::array({choice});
+        return true;
     }
     json doc = json::parse(resp.body, nullptr, false);
     if (doc.is_discarded() || !doc.contains("choices") || !doc["choices"].is_array() ||
@@ -84,6 +202,13 @@ static bool aiCallModel(const std::string& endpoint, const std::string& key, con
     }
     out = doc;
     return true;
+}
+
+static bool aiCallModel(const std::string& endpoint, const std::string& key, const std::string& model,
+                        const json& messages, const json& tools, int max_tokens, double temperature,
+                        int timeout_s, bool insecure, json& out, std::string& err) {
+    return aiModelSend(endpoint, key, model, messages, tools, max_tokens, temperature, timeout_s,
+                       insecure, false, nullptr, out, err);
 }
 
 static bool aiBlank(const std::string& s) {
@@ -141,6 +266,115 @@ static std::string clampResult(const std::string& s) {
     if (s.size() <= kMaxToolResultBytes) return s;
     return s.substr(0, kMaxToolResultBytes) + "\n…(已截断)";
 }
+
+// ---------------------------------------------------------------- 流式写回
+//
+// 模型的调用在 worker 线程，socket 只能在连接的 IO 线程写（HttpResponseWriter
+// 的状态位无锁，跨线程写会把状态机写坏）。所以 worker 只把 SSE 帧塞进队列，
+// 由 hloop_post_event 投递到 IO 线程落盘；帧按 400B / 50ms 合并，避免每个 token
+// 一次系统调用。
+namespace {
+
+struct AiSsePost {
+    HttpContextPtr ctx;
+    std::string    chunk;
+    bool           end;
+    uint32_t       io_id;
+    std::shared_ptr<std::atomic<bool>> gone;
+};
+
+inline void aiSsePostCb(hevent_t* ev) {
+    AiSsePost* p = static_cast<AiSsePost*>(ev->userdata);
+    if (p == nullptr) return;
+    if (!p->gone->load()) {
+        hv::HttpResponseWriter* w = p->ctx ? p->ctx->writer.get() : nullptr;
+        hio_t* io = w ? w->io() : nullptr;
+        // 客户端断开后 hv 会把同一块内存给下一个连接：id 变了就不能再写
+        bool dead = (w == nullptr || io == nullptr || hio_is_closed(io) ||
+                     (p->io_id != 0 && hio_id(io) != p->io_id));
+        if (dead) {
+            p->gone->store(true);
+        } else if (w->isBegin()) {
+            // 第一次写之前把响应头刷出去；Connection: close 让客户端以 EOF 收尾，
+            // End() 之后 handler 会正常回收连接，不会被下一条 keep-alive 请求判成残留响应。
+            if (w->EndHeaders("Content-Type", "text/event-stream") < 0) {
+                p->gone->store(true);
+            } else if (!p->chunk.empty()) {
+                w->WriteBody(p->chunk);
+            } else if (p->end) {
+                w->End();
+            }
+        } else if (!p->chunk.empty()) {
+            w->WriteBody(p->chunk);
+        } else if (p->end) {
+            w->End();
+        }
+    }
+    delete p;
+}
+
+class AiSse {
+public:
+    AiSse(const AdminDeps& deps, const HttpContextPtr& ctx)
+        : deps_(deps), ctx_(ctx), gone_(std::make_shared<std::atomic<bool>>(false)) {
+        hio_t* io = ctx && ctx->writer ? ctx->writer->io() : nullptr;
+        loop_ = io ? hevent_loop(io) : nullptr;
+        io_id_ = io ? hio_id(io) : 0;
+        ended_ = std::make_shared<std::atomic<bool>>(false);
+        if (io == nullptr || hio_is_closed(io)) gone_->store(true);
+    }
+
+    bool ok() const { return loop_ != nullptr; }
+    // 客户端已断开或本端已收尾：worker 看到就尽快别再往下跑
+    bool closed() const { return gone_->load() || ended_->load(); }
+
+    // 每个事件立刻投递：合并会让最后一个 token 卡到下一段才到，首屏反而更慢；
+    // 增量本身只有几十字节，投递的开销远小于多等一次的体感。
+    void event(const char* name, const std::string& data) {
+        if (closed() || name == nullptr) return;
+        std::string frame;
+        frame.reserve(data.size() + 32);
+        frame += "event: ";
+        frame += name;
+        frame += "\ndata: ";
+        frame += data;
+        frame += "\n\n";
+        post(std::move(frame), false);
+    }
+
+    // 最后一个事件 + 结束块，之后不再接受写入
+    void finish(const char* name, const std::string& data) {
+        if (closed()) return;
+        if (name != nullptr) event(name, data);
+        post(std::string(), true);
+        ended_->store(true);
+    }
+
+private:
+
+    void post(std::string chunk, bool end) {
+        if (loop_ == nullptr) return;
+        if (deps_.stop != nullptr && deps_.stop->stopped()) {
+            gone_->store(true);
+            return;
+        }
+        AiSsePost* p = new AiSsePost{ctx_, std::move(chunk), end, io_id_, gone_};
+        hevent_t ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.cb = aiSsePostCb;
+        ev.userdata = p;
+        hloop_post_event(loop_, &ev);
+    }
+
+    AdminDeps      deps_;
+    HttpContextPtr ctx_;
+    hloop_t*       loop_ = nullptr;
+    uint32_t       io_id_ = 0;
+    std::shared_ptr<std::atomic<bool>> gone_;
+    std::shared_ptr<std::atomic<bool>> ended_;
+};
+
+}  // namespace
 
 int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& /*role*/) {
     // 每个账号用自己的配置：换人登录就是换模型/换密钥，不共享
@@ -212,9 +446,39 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
     bool insecure = prof.insecure;
     double temperature = 0.3;
 
+    // 流式：只有 HTTP/1 连接能分块写（h2 的 SSE 在 libhv 里没实现），
+    // 不满足就退回一次性 JSON，客户端按 Content-Type 判断即可。
+    bool want_stream = req.value("stream", false);
+    hio_t* wio = ctx->writer ? ctx->writer->io() : nullptr;
+    bool stream_ok = want_stream && ctx->writer && wio != nullptr &&
+                     hevent_loop(wio) != nullptr && !ctx->writer->isHttp2();
+    if (stream_ok) {
+        ctx->response->headers["Cache-Control"] = "no-cache";
+        ctx->response->headers["X-Accel-Buffering"] = "no";   // nginx 不要攒着
+        ctx->response->headers["Content-Type"] = "text/event-stream";
+        // 流式响应没有 Content-Length，用关闭连接界定结束；也避免 keep-alive 复用
+        ctx->response->headers["Connection"] = "close";
+    }
+
     d.spawn([d, ctx, msgs, endpoint, model, key, max_tokens, timeout_s, max_rounds,
-             temperature, insecure, devid, actor, session_id, subject, user_text]() {
+             temperature, insecure, devid, actor, session_id, subject, user_text,
+             stream_ok]() {
       long long sid = session_id;
+      // 帧一律在 IO 线程写；这里只投递
+      std::shared_ptr<AiSse> sse;
+      if (stream_ok) sse = std::make_shared<AiSse>(d, ctx);
+      if (sse && !sse->ok()) sse.reset();
+      auto emit = [&](const char* ev, const std::string& data) {
+          if (sse) sse->event(ev, data);
+      };
+      auto emitStatus = [&](const std::string& phase, const std::string& name, const json& args) {
+          if (!sse) return;
+          json st;
+          st["phase"] = phase;
+          if (!name.empty()) st["name"] = name;
+          if (args.is_object() && !args.empty()) st["args"] = args;
+          sse->event("status", st.dump(-1, ' ', false, json::error_handler_t::replace));
+      };
       // 记一轮问答：新建会话用问句做标题；失败也记下来，历史里能看到当时为什么没答上来
       auto save_turn = [&](const std::string& reply, const json& extra) {
           std::string e;
@@ -234,6 +498,23 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
               logf_e_("[ai] save turn failed: %s", e.c_str());
       };
       try {
+        // 流式会话先把 id 建出来：用户中途点停止时前端已经拿到会话号，
+        // 下一句还能接在同一条会话里，而不是另起一条。
+        if (sse) {
+            if (sid <= 0) {
+                std::string ce;
+                long long nid = 0;
+                if (d.db->aiSessionCreate(subject, std::string(), nid, ce) && nid > 0)
+                    sid = nid;
+                else
+                    logf_e_("[ai] create session failed: %s", ce.c_str());
+            }
+            if (sid > 0) {
+                json o;
+                o["session_id"] = sid;
+                sse->event("open", o.dump());
+            }
+        }
         json tools = toolDefsFor(actor);
         // 没有工具也要能答：权限不足最多是查不了实时数据，不能连“平台能做什么”都拒绝。
         std::string libver = aiPromptLibraryVersion();
@@ -362,7 +643,31 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
         std::string last_call;
         int repeat_streak = 0;
 
+        // 流式时把正文增量直接推给前端；非流式仍然一次性拿完整 JSON
+        std::string streamed;   // 已经推给前端的正文（停止时用它落库）
+        auto callModel = [&](const json& msgs_in, const json& tools_in, json& doc,
+                             std::string& e) {
+            emitStatus("thinking", std::string(), json::object());
+            if (!sse) {
+                return aiCallModel(endpoint, key, model, msgs_in, tools_in, max_tokens, temperature,
+                                   timeout_s, insecure, doc, e);
+            }
+            return aiModelSend(endpoint, key, model, msgs_in, tools_in, max_tokens, temperature,
+                               timeout_s, insecure, true,
+                               [&](const std::string& piece) {
+                                   if (sse->closed()) return;
+                                   streamed += piece;
+                                   json dj;
+                                   dj["text"] = piece;
+                                   sse->event("delta",
+                                              dj.dump(-1, ' ', false,
+                                                      json::error_handler_t::replace));
+                               },
+                               doc, e);
+        };
+
         for (int i = 0; i < max_rounds; ++i) {
+            if (sse && sse->closed()) break;   // 前端点了停止
             auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
                                std::chrono::steady_clock::now() - started)
                                .count();
@@ -379,8 +684,7 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
                 messages.push_back(hint);
             }
             json doc;
-            if (!aiCallModel(endpoint, key, model, messages, tools, max_tokens, temperature, timeout_s,
-                             insecure, doc, err)) {
+            if (!callModel(messages, tools, doc, err)) {
                 break;
             }
             rounds = i + 1;
@@ -435,6 +739,7 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
                     ok = true;
                     cached = true;
                 } else {
+                    emitStatus("tool", fn_name, args);
                     ok = !fn_name.empty() && aiRunToolIn(d, actor, fn_name, args, out, terr);
                     if (ok) seen_calls[call_key] = out;
                 }
@@ -492,8 +797,7 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
             messages.push_back(stop);
             json doc;
             std::string ferr;
-            if (!aiCallModel(endpoint, key, model, messages, json::array(), max_tokens, temperature,
-                             timeout_s, insecure, doc, ferr)) {
+            if (!callModel(messages, json::array(), doc, ferr)) {
                 if (err.empty()) err = ferr;
                 return false;
             }
@@ -549,8 +853,12 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
             resp["session_id"] = sid;
             aiAudit(*d.audit, "ai:assistant|" + actor.label, "ai.chat", "ai", devid, "error",
                     (devid.empty() ? "-" : devid) + " err=" + err.substr(0, 160), std::string());
-            sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY,
-                          resp.dump(-1, ' ', false, json::error_handler_t::replace));
+            if (sse) {
+                sse->finish("error", resp.dump(-1, ' ', false, json::error_handler_t::replace));
+            } else {
+                sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY,
+                              resp.dump(-1, ' ', false, json::error_handler_t::replace));
+            }
             return;   // 作业线程：响应已回写，函数返回 void（不能 return 状态码）
         }
         if (!aiBlank(reply)) reply = hv::trim(reply);
@@ -573,14 +881,22 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
             }
             if (!actions.empty()) extra["actions"] = actions;
             if (!used.empty()) extra["tools"] = used;
-            save_turn(reply, extra);
+            // 用户中途停止：历史里存他已经看到的那段，别把没看到的也塞进去
+            std::string stored = reply;
+            if (sse && sse->closed() && !streamed.empty() && streamed.size() < stored.size())
+                stored = streamed + "…（已停止）";
+            save_turn(stored, extra);
         }
         resp["session_id"] = sid;
         aiAudit(*d.audit, "ai:assistant|" + actor.label, "ai.chat", "device", devid, "ok",
                 "tools=" + std::to_string(used.size()) + " actions=" + std::to_string(actions.size()) +
                     " rounds=" + std::to_string(rounds) +
                     (devid.empty() ? "" : " devid=" + devid), std::string());
-        sendIfRunning(d, ctx, resp.dump(-1, ' ', false, json::error_handler_t::replace));
+        if (sse) {
+            sse->finish("done", resp.dump(-1, ' ', false, json::error_handler_t::replace));
+        } else {
+            sendIfRunning(d, ctx, resp.dump(-1, ' ', false, json::error_handler_t::replace));
+        }
       } catch (const std::exception& e) {
         logf_("[ai] chat exception: %s", e.what());
         json resp;
@@ -589,15 +905,17 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
         extra["error"] = resp["error"];
         save_turn(std::string(), extra);
         resp["session_id"] = sid;
-        sendIfRunning(d, ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR,
-                      resp.dump(-1, ' ', false, json::error_handler_t::replace));
+        std::string body = resp.dump(-1, ' ', false, json::error_handler_t::replace);
+        if (sse) sse->finish("error", body);
+        else sendIfRunning(d, ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, body);
       } catch (...) {
         logf_("[ai] chat exception: unknown");
         json extra;
         extra["error"] = "处理失败";
         save_turn(std::string(), extra);
-        sendIfRunning(d, ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR,
-                      "{\"error\":\"处理失败\",\"session_id\":" + std::to_string(sid) + "}");
+        std::string body = "{\"error\":\"处理失败\",\"session_id\":" + std::to_string(sid) + "}";
+        if (sse) sse->finish("error", body);
+        else sendIfRunning(d, ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, body);
       }
     });
 

@@ -133,6 +133,11 @@ int RelayServer::agentProcCap(const char* devid) {
     return it == caps_proc.end() ? -1 : it->second;
 }
 
+int RelayServer::agentSysopCap(const char* devid) {
+    auto it = caps_sysop.find(devid);
+    return it == caps_sysop.end() ? -1 : it->second;
+}
+
 int RelayServer::agentExecCap(const char* devid) {
     auto it = caps_exec.find(devid);
     return it == caps_exec.end() ? -1 : it->second;
@@ -193,6 +198,27 @@ std::string RelayServer::takeProcResult(uint32_t rid) {
     if (it == proc_results.end()) return std::string();
     std::string s = it->second;
     proc_results.erase(it);
+    return s;
+}
+
+bool RelayServer::startSysopQuery(const char* devid, const std::string& json, uint32_t& rid, std::string& err) {
+    RelayConn* a = findAgent(devid);
+    if (!a || !a->io) {
+        err = "device offline";
+        return false;
+    }
+    rid = ++sysop_seq;
+    rtnp::Writer w;
+    w.str(json.c_str());
+    rtnp::send(a->io, rtnp::SYSOP_REQ, rid, w.data, (uint16_t)w.len);
+    return true;
+}
+
+std::string RelayServer::takeSysopResult(uint32_t rid) {
+    auto it = sysop_results.find(rid);
+    if (it == sysop_results.end()) return std::string();
+    std::string s = it->second;
+    sysop_results.erase(it);
     return s;
 }
 

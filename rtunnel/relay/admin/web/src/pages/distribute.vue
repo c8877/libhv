@@ -80,7 +80,7 @@
         </label>
       </div>
 
-      <el-table :data="pageRows" v-loading="loading" row-key="devid"
+      <el-table ref="devTable" :data="pageRows" v-loading="loading" row-key="devid"
                 :default-sort="{ prop: 'devid', order: 'ascending' }"
                 @sort-change="onSortChange" @selection-change="onSelect">
         <el-table-column type="selection" width="46" reserve-selection :selectable="(r) => r.online" />
@@ -96,7 +96,11 @@
                        sortable="custom" :sort-orders="TEXT_ORDERS">
           <template #default="{ row }">{{ row.remote_addr || '—' }}</template>
         </el-table-column>
-        <template #empty><el-empty description="没有匹配的设备" :image-size="70" /></template>
+        <template #empty>
+          <el-empty description="没有匹配的设备" :image-size="70">
+            <el-button v-if="q" @click="q = ''">清除搜索</el-button>
+          </el-empty>
+        </template>
       </el-table>
 
       <div class="foot">
@@ -111,7 +115,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
 import { NUM_ORDERS, TEXT_ORDERS, sortByOrder } from '@/shared/tableSort.js'
@@ -165,7 +169,9 @@ function openDir(dir) {
 }
 
 function pick(row) {
-  router.push({ path: '/distribute', query: { file: row.path } })
+  const query = { file: row.path }
+  if (route.query.devids) query.devids = route.query.devids
+  router.push({ path: '/distribute', query })
 }
 
 function bytes(n) {
@@ -194,6 +200,9 @@ const endAt = ref(now + 24 * 3600 * 1000)
 const page = ref(1)
 const per = 10
 const selected = ref(new Set())
+const devTable = ref(null)
+// 从设备列表「分发」跳过来时带着要操作的设备：只应用一次，之后用户手工改选不再覆盖
+let preset = new Set(String(route.query.devids || '').split(',').map((x) => x.trim()).filter(Boolean))
 
 const onlineCount = computed(() => devices.value.filter((d) => d.online).length)
 const filtered = computed(() => {
@@ -213,6 +222,7 @@ function onSortChange({ prop, order }) {
 }
 
 watch(q, () => { page.value = 1 })
+watch(pageRows, () => nextTick(applyPreset))
 
 async function load() {
   loading.value = true
@@ -229,6 +239,16 @@ async function load() {
       if (!map.has(d.devid)) map.set(d.devid, { devid: d.devid, online: false, remote_addr: '' })
     })
     devices.value = Array.from(map.values()).sort((a, b) => (a.devid < b.devid ? -1 : a.devid > b.devid ? 1 : 0))
+    if (preset.size) {
+      // 先记进集合（翻到别的页时也能被 submit 用上），再对当前页打勾
+      preset.forEach((id) => {
+        const d = devices.value.find((x) => x.devid === id)
+        if (d && d.online) selected.value.add(id)
+      })
+      await nextTick()
+      applyPreset()
+      preset = new Set()
+    }
   } catch (e) {
     ElMessage.error('加载失败：' + e.message)
   } finally {
@@ -236,10 +256,25 @@ async function load() {
   }
 }
 
+// 本页取消的从集合里删、本页选中的加进去；别的页保留（表格开了 reserve-selection）
 function onSelect(rows) {
-  const current = new Set(pageRows.value.map((r) => r.devid))
-  current.forEach((id) => selected.value.delete(id))
-  rows.forEach((r) => selected.value.add(r.devid))
+  const picked = new Set(rows.map((r) => r.devid))
+  const next = new Set(selected.value)
+  for (const id of pageRows.value.map((r) => r.devid)) {
+    if (!picked.has(id)) next.delete(id)
+  }
+  picked.forEach((id) => next.add(id))
+  selected.value = next
+}
+
+// 预选的设备可能不在当前页：只对渲染出来的行打勾，其余留在集合里后续翻页再打
+function applyPreset() {
+  if (!preset.size || !devTable.value) return
+  for (const row of pageRows.value) {
+    if (preset.has(row.devid) && row.online) {
+      devTable.value.toggleRowSelection(row, true)
+    }
+  }
 }
 
 async function submit() {
@@ -301,6 +336,12 @@ onMounted(() => {
 .foot { display: flex; align-items: center; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
 .foot .spacer { flex: 1; }
 @media (max-width: 599px) {
+  .panel-head { flex-wrap: wrap; row-gap: 8px; }
+  .panel-head > .muted { flex: 1 0 100%; order: 1; line-height: 1.6; }
+  .panel-head > .el-button, .panel-head > .el-input { order: 2; }
+  .panel-head > .spacer { display: none; }
+  /* 搜索框和刷新同一行：搜索占满剩余宽度 */
+  .panel-head > .el-input { flex: 1 1 200px; width: auto !important; }
   .w220 { width: 100%; }
   .cfg-item { flex: 1 1 100%; }
   .cfg-item :deep(.el-date-editor) { width: 100%; }
