@@ -146,7 +146,8 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         "2. 只能使用 fields 里给出的 key，绝对不要新增字段。\n"
         "3. 给出的值必须符合该字段的 type（cidr=地址/前缀，ip=单个 IP，dns=空格分隔的 IP，"
         "int=整数，text=文本）。\n"
-        "4. 依据必须来自 context 里的事实；没有依据就少给一个字段，并在 summary 里说明还缺什么，"
+        "4. 依据必须来自 context 里的事实；context.neighbors 是网段内已经出现过的地址，"
+        "给新地址时必须避开它和网关；没有依据就少给一个字段，并在 summary 里说明还缺什么，"
         "不要编造网段、网关或占用情况。\n"
         "5. 如果变更会切断管理通道、改掉默认路由或影响在用的地址，写进 warnings。\n"
         "6. 全部用中文，summary ≤ 60 字，每条 reason/warning ≤ 60 字。\n"
@@ -179,7 +180,9 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
     d.spawn([d, ctx, endpoint, model, key, insecure, messages, fields, focus, page, action, actor]() {
         json doc;
         std::string err;
-        if (!aiModelJson(endpoint, key, model, messages, 900, 0.2, 40, insecure, doc, err)) {
+        // 推理类模型（deepseek-reasoner 等）的思维链也算 completion_tokens，
+        // 900 会被思维链吃光、正文为空；给足预算，仍由 40s 超时兜底。
+        if (!aiModelJson(endpoint, key, model, messages, 2400, 0.2, 60, insecure, doc, err)) {
             json resp;
             resp["error"] = err;
             sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY,
@@ -188,9 +191,11 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         }
 
         std::string content;
+        std::string finish;
         if (doc.contains("choices") && doc["choices"].is_array() && !doc["choices"].empty()) {
-            json msg = doc["choices"][0].contains("message") ? doc["choices"][0]["message"]
-                                                            : json::object();
+            json ch = doc["choices"][0];
+            finish = ch.value("finish_reason", std::string());
+            json msg = ch.contains("message") ? ch["message"] : json::object();
             if (msg.contains("content") && msg["content"].is_string())
                 content = msg["content"].get<std::string>();
         }
@@ -211,8 +216,12 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
             }
         }
         if (of.empty()) {
+            logf_("[ai] assist empty fields: finish=%s raw=%s", finish.c_str(),
+                  clampText(content, 400).c_str());
             json resp;
-            resp["error"] = "模型没有给出可用的建议，换个说法再试一次";
+            resp["error"] = (finish == "length")
+                                ? "模型输出被截断（思维链占满了预算），换一个非推理模型或缩短说明再试"
+                                : "模型没有给出可用的建议，换个说法再试一次";
             sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY,
                           resp.dump(-1, ' ', false, json::error_handler_t::replace));
             return;

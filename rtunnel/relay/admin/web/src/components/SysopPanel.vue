@@ -1179,6 +1179,20 @@ const netAiValues = computed(() => ({
   rollback: String(netDlg.rollback),
 }))
 // 上下文只带页面已经取到的数据，AI 不额外发查询
+const netAiNeighbors = ref([])
+// 邻居表是这个网段“已经有人用”的唯一证据；打开弹窗时顺手取一次，取不到就不带
+async function loadAiNeighbors() {
+  netAiNeighbors.value = []
+  if (props.isLocal) return
+  const err = { value: '' }
+  const d = await call('ip', { scope: 'neigh' }, err)
+  const rows = (d && d.rows) || []
+  netAiNeighbors.value = rows
+    .map((r) => ({ ip: r.ip, dev: r.dev }))
+    .filter((r) => r.ip)
+    .slice(0, 80)
+}
+
 const netAiContext = computed(() => {
   const cfg = netCfg.value || {}
   return {
@@ -1187,6 +1201,7 @@ const netAiContext = computed(() => {
     backend_name: cfg.backend_name,
     persistent: cfg.persistent,
     nameservers: cfg.nameservers || [],
+    neighbors: netAiNeighbors.value,
     interfaces: (cfg.interfaces || []).map((i) => ({
       ifname: i.ifname,
       addresses: i.addresses,
@@ -1279,6 +1294,7 @@ function openNetDlg(row) {
   netDlg.dns = (row.dns || []).join(' ')
   netDlg.rollback = 120
   netDlg.open = true
+  loadAiNeighbors()
 }
 
 async function submitNet() {

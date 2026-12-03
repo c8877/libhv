@@ -9,9 +9,9 @@
 // =============================================================================
 #define HV_VERSION_MAJOR    1
 #define HV_VERSION_MINOR    4
-#define HV_VERSION_PATCH    326
+#define HV_VERSION_PATCH    327
 
-#define HV_VERSION_STRING   "1.4.326"
+#define HV_VERSION_STRING   "1.4.327"
 
 const char* hv_version(void) {
     return HV_VERSION_STRING;
