@@ -134,7 +134,9 @@ function judge(sc, data) {
   }
   if (e.avoid_context_ips) {
     const bad = contextIps(sc.context || {})
-    for (const k of ['cidr', 'gateway']) {
+    // 只看 cidr：网关本来就是路由器地址，出现在邻居表/默认路由里是正常的，
+    // 把它判成「冲突」会让正确答案（沿用现有网关）反而过不了。
+    for (const k of ['cidr']) {
       const host = String(fields[k] || '').split('/')[0]
       if (host && bad.has(host)) return `${k}=${fields[k]} 与上下文里的已有地址/网关冲突`
     }

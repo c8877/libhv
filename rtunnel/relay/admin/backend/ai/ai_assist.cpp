@@ -275,7 +275,7 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
 
     const bool evalCall = !ctx->header("X-AI-Eval").empty();
     d.spawn([d, ctx, endpoint, model, key, insecure, messages, fields, focus, focusDefs, focusLabel,
-             fieldMode, page, action, actor, form_key, values, context, evalCall]() {
+             fieldMode, wantOptions, page, action, actor, form_key, values, context, evalCall]() {
         json msgs = messages;
         json bestOpts = json::array();
         json bestOut = json::object();
@@ -477,7 +477,7 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
 
             bestOpts = opts;
             bestOut = out;
-            // 第一轮里最推荐的方案还有字段没处理：带着名单让模型补一次（旧方案留着兜底）
+            // 第一轮不够好：字段没交代、或方案数太少，带着具体要求让模型补一次（旧方案留着兜底）
             std::string gap;
             if (!fieldMode) {
                 for (auto& k : opts[0]["missing"]) {
@@ -485,13 +485,20 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
                     gap += (gap.empty() ? "" : "、") + k.get<std::string>();
                 }
             }
-            if (!gap.empty() && attempt == 0) {
-                logf_("[ai] assist incomplete: form=%s missing=%s", form_key.c_str(), gap.c_str());
+            std::string few;
+            if (opts.size() < 6)
+                few = "现在只有 " + std::to_string(opts.size()) + " 个方案，期望 " +
+                      std::to_string(wantOptions) + " 个";
+            if ((!gap.empty() || !few.empty()) && attempt == 0) {
+                logf_("[ai] assist incomplete: form=%s missing=%s options=%d", form_key.c_str(),
+                      gap.c_str(), (int)opts.size());
+                std::string ask = "这一版还不完整：";
+                if (!gap.empty()) ask += "这些字段没给值：" + gap + "。";
+                if (!few.empty()) ask += few + "。";
+                ask += "请补齐方案数与字段覆盖，每个方案的值要有实质差异"
+                       "（地址/端口/数量/风险不同），不要只改 summary；其余格式不变。";
                 msgs.push_back({{"role", "assistant"}, {"content", content}});
-                msgs.push_back({{"role", "user"},
-                                {"content", "这些字段还没给值：" + gap +
-                                                "。请补齐（required 的必须给非空值；实在无法判断才留空，"
-                                                "并写进 missing 说明原因），其余字段不要改，仍按同一格式输出。"}});
+                msgs.push_back({{"role", "user"}, {"content", ask}});
                 continue;
             }
             have = true;

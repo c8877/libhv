@@ -20,9 +20,25 @@ RT=... ATK=... node rtunnel/tests/ai/run-eval.mjs --update-baseline
 ```
 
 - 通过率比 baseline 低超过 10%（`--tolerance`）→ 退出码 1，可以挂到发版前检查。
+- 判定里包含两项通用检查：方案评分必须从高到低（`options[].score`），
+  以及每个声明过的字段要么有值、要么在 `missing` 里（`min_options` 可在场景里覆盖，
+  复杂表单写 6，简单表单默认 2——用户已经说死名字时凑不出 8 个不同方案）。
 - 每轮调用数 = 场景数 × 采样数，按现在的模型价格可以接受，但**别放进每次 CI**。
 - 没有模型的环境只能验证管道：桩的固定回答会在场景断言上失败，这本身说明评分是有效的；
   但桩跑出来的数**不能**写成 baseline。
+
+## 字段覆盖审计（`audit-fields.mjs`）
+
+跑法相同，按「每张表的第一个示例句子」各调一次，检查：方案数、评分排序、漏字段。
+「未填」允许出现（写进 `missing` 就是交代过了）；只有「既没值、也不在 missing 里」才算漏。
+
+```bash
+RT=... ATK=... node rtunnel/tests/ai/audit-fields.mjs
+RT=... ATK=... ONLY=playbooks.rule.edit,certs.manual.issue node rtunnel/tests/ai/audit-fields.mjs
+```
+
+`audit-fields.mjs` 里给几张必须靠上下文的表配了最小样例（诊断命令的 `commands`、strace 的
+`processes`、路由的接口地址），否则「没有上下文所以没填」会被误判成模型漏填。
 
 ## 场景格式（`scenarios.json`）
 
@@ -47,7 +63,7 @@ RT=... ATK=... node rtunnel/tests/ai/run-eval.mjs --update-baseline
 ```
 
 判定维度：`required` / `equals` / `one_of` / `in_net` / `not_in` / `contains` / `not_contains` /
-`avoid_context_ips` / `min_risk` / `max_risk`。服务端护栏（`ai_form_rules.cpp`）会先拦一遍，所以评测里
+`avoid_context_ips` / `min_risk` / `max_risk` / `min_options`。服务端护栏（`ai_form_rules.cpp`）会先拦一遍，所以评测里
 不需要重复写“格式对不对”，只写“这个场景该给出什么”。
 
 - `min_risk`：这种改动至少该提示风险（比如改管理口地址）。模型说 `high` 不算错，说 `normal` 才是错。
@@ -56,8 +72,7 @@ RT=... ATK=... node rtunnel/tests/ai/run-eval.mjs --update-baseline
 
 ## baseline
 
-`baseline.json` 记的是在一台**配了真实模型**的 relay 上跑出来的通过率（当前：deepseek-reasoner，
-3 次采样 36 次调用 = 100%）。它只对同型号模型有意义；换模型后先 `--update-baseline`，
+`baseline.json` 记的是在一台**配了真实模型**的 relay 上跑出来的通过率（当前：deepseek-reasoner）。它只对同型号模型有意义；换模型后先 `--update-baseline`，
 不要在别的模型上拿它当门禁。
 
 ## 加场景时的原则
