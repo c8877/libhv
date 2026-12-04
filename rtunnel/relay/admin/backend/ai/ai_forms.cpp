@@ -287,7 +287,8 @@ const FormSeed kFormSeeds[] = {
         "accounts", "create", "#/accounts",
         "账号 · 新建",
         R"TXT(新建一个管理台登录账号。
-- username 用小写字母/数字/._-，按「姓名拼音或工号」这类稳定写法；用户给了就原样用。
+- username 用小写字母/数字/._-，按「姓名拼音或工号」这类稳定写法；用户给了就逐字符照抄
+  （ops-ro 不能写成 ops.ro 或 ops_ro），连字符、下划线、点都要保留。
   context.existing_usernames 里已有的不要重复。
 - role：只看信息用 viewer；要执行操作用 operator；要管账号和配置用 manager。
   拿不准就给最小的 viewer，并在 summary 里说明可以再调高。
