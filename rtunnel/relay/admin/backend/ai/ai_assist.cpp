@@ -411,6 +411,8 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
                 }
                 std::string risk = item.value("risk", std::string("normal"));
                 if (risk != "normal" && risk != "warn" && risk != "high") risk = "normal";
+                // 改的是设备正在用的接口地址，最轻也是「需要确认」：不让模型偶尔给 normal
+                if (form_key == "sysop.network.net_static" && risk == "normal") risk = "warn";
 
                 json opt;
                 opt["score"] = score;
