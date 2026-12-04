@@ -299,6 +299,14 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
             if (of.empty()) {
                 logf_("[ai] assist empty fields: form=%s finish=%s raw=%s", form_key.c_str(),
                       finish.c_str(), clampText(content, 400).c_str());
+                if (attempt == 0) {
+                    // 空响应 / 全是解释文字：模型偶发抽风，重来一次，别把一次抖动当成「不会」
+                    msgs.push_back({{"role", "assistant"}, {"content", content.empty() ? "（空）" : content}});
+                    msgs.push_back({{"role", "user"},
+                                    {"content", "只输出那个 JSON 对象，不要任何解释、前后缀或 markdown。"
+                                                "字段要求与上面完全一致。"}});
+                    continue;
+                }
                 violation = !firstErr.empty()
                                 ? firstErr
                                 : ((finish == "length")
