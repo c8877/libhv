@@ -1,0 +1,42 @@
+{
+  "generated_at": "2026-12-04T05:06:39.904Z",
+  "rt": "192.168.1.133:9443",
+  "forms": {
+    "sysop.network.net_static": {
+      "pass_rate": 1,
+      "samples": 6
+    },
+    "sysop.network.net_dhcp": {
+      "pass_rate": 1,
+      "samples": 3
+    },
+    "sysop.addr.add_addr": {
+      "pass_rate": 1,
+      "samples": 3
+    },
+    "sysop.fw.fw_add": {
+      "pass_rate": 1,
+      "samples": 6
+    },
+    "sysop.rlimit.rlimit_set": {
+      "pass_rate": 1,
+      "samples": 3
+    },
+    "sysop.diag.diag_cmd": {
+      "pass_rate": 1,
+      "samples": 6
+    },
+    "sysop.network.iface_rename": {
+      "pass_rate": 1,
+      "samples": 3
+    },
+    "sysop.network.route_add": {
+      "pass_rate": 1,
+      "samples": 3
+    },
+    "certs.manual.issue": {
+      "pass_rate": 1,
+      "samples": 3
+    }
+  }
+}

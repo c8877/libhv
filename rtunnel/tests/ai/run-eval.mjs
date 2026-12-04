@@ -109,6 +109,8 @@ function judge(sc, data) {
   const rank = { normal: 0, warn: 1, high: 2 }
   if (e.max_risk && rank[data.risk || 'normal'] > rank[e.max_risk])
     return `risk=${data.risk} 超过 ${e.max_risk}`
+  if (e.min_risk && rank[data.risk || 'normal'] < rank[e.min_risk])
+    return `risk=${data.risk} 低于 ${e.min_risk}（这种改动应当提示风险）`
   return ''
 }
 
@@ -143,7 +145,10 @@ for (const sc of scenarios) {
       res = { ok: false, err: '请求失败：' + (e.message || e) }
     }
     if (!res.ok) {
-      st.errs.push(res.err)
+      // 允许拒绝的场景（如“对所有人放开 8080”）：没给出值本身就是正确答案。
+      // 只认“模型没给可用值 / 没过校验”这两种，网络与鉴权错误照样算失败。
+      if (sc.allow_refusal && /没给出可用的建议|没通过校验|^HTTP 422/.test(res.err)) st.pass += 1
+      else st.errs.push(res.err)
     } else {
       const bad = judge(sc, res.data)
       if (bad) st.errs.push(bad)

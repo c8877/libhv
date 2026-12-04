@@ -21,7 +21,8 @@ RT=... ATK=... node rtunnel/tests/ai/run-eval.mjs --update-baseline
 
 - 通过率比 baseline 低超过 10%（`--tolerance`）→ 退出码 1，可以挂到发版前检查。
 - 每轮调用数 = 场景数 × 采样数，按现在的模型价格可以接受，但**别放进每次 CI**。
-- 没有模型的环境只能验证管道：任何固定回答（包括桩）都会得到 0%，这本身说明评分是有效的。
+- 没有模型的环境只能验证管道：桩的固定回答会在场景断言上失败，这本身说明评分是有效的；
+  但桩跑出来的数**不能**写成 baseline。
 
 ## 场景格式（`scenarios.json`）
 
@@ -46,8 +47,18 @@ RT=... ATK=... node rtunnel/tests/ai/run-eval.mjs --update-baseline
 ```
 
 判定维度：`required` / `equals` / `one_of` / `in_net` / `not_in` / `contains` / `not_contains` /
-`avoid_context_ips` / `max_risk`。服务端护栏（`ai_form_rules.cpp`）会先拦一遍，所以评测里
+`avoid_context_ips` / `min_risk` / `max_risk`。服务端护栏（`ai_form_rules.cpp`）会先拦一遍，所以评测里
 不需要重复写“格式对不对”，只写“这个场景该给出什么”。
+
+- `min_risk`：这种改动至少该提示风险（比如改管理口地址）。模型说 `high` 不算错，说 `normal` 才是错。
+- `allow_refusal`：没给出值本身就是正确答案的场景（“把 8080 对所有人放开”），
+  只有“没给可用值 / 没过校验 / 422”算通过，网络与鉴权错误照样算失败。
+
+## baseline
+
+`baseline.json` 记的是在一台**配了真实模型**的 relay 上跑出来的通过率（当前：deepseek-reasoner，
+3 次采样 36 次调用 = 100%）。它只对同型号模型有意义；换模型后先 `--update-baseline`，
+不要在别的模型上拿它当门禁。
 
 ## 加场景时的原则
 

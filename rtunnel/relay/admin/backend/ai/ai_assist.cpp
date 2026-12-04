@@ -211,12 +211,14 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
 
         // 最多两轮：第一轮不过校验就带着原因让模型改一次，还不过就拒绝。
         // 不追求“总能给出值”——给错值比不给更麻烦。
+        // 推理类模型（deepseek-reasoner 等）的思维链也算 completion_tokens：被截断时
+        // 先加预算重来一次（不占修正轮），实在不行才报错——不能指望用户自己换模型。
+        int maxTok = 2400;
+        bool bumped = false;
         for (int attempt = 0; attempt < 2 && !have; ++attempt) {
             json doc;
             std::string err;
-            // 推理类模型（deepseek-reasoner 等）的思维链也算 completion_tokens，
-            // 900 会被思维链吃光、正文为空；给足预算，仍由 60s 超时兜底。
-            if (!aiModelJson(endpoint, key, model, msgs, 2400, 0.2, 60, insecure, doc, err)) {
+            if (!aiModelJson(endpoint, key, model, msgs, maxTok, 0.2, 60, insecure, doc, err)) {
                 json resp;
                 resp["error"] = err;
                 sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY,
@@ -247,6 +249,14 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
                         out["reasons"].contains(k) && out["reasons"][k].is_string())
                         reasons[k] = clampText(out["reasons"][k].get<std::string>(), 200);
                 }
+            }
+            if (of.empty() && finish == "length" && !bumped) {
+                bumped = true;
+                maxTok = 4096;
+                --attempt;   // 加预算重来，不算一次修正
+                logf_("[ai] assist truncated, retry with %d tokens: form=%s", maxTok,
+                      form_key.c_str());
+                continue;
             }
             if (of.empty()) {
                 logf_("[ai] assist empty fields: form=%s finish=%s raw=%s", form_key.c_str(),
