@@ -41,7 +41,8 @@ if (!scenarios.length) {
 }
 
 function headers() {
-  const h = { 'Content-Type': 'application/json' }
+  // 打标：服务端看到这个头就不写采纳/采纳率统计，评测不能污染真实使用数据
+  const h = { 'Content-Type': 'application/json', 'X-AI-Eval': '1' }
   if (ATK) h.Authorization = 'Bearer ' + ATK
   if (COOKIE) h.Cookie = COOKIE
   return h

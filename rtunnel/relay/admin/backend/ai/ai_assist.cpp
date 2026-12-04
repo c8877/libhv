@@ -197,8 +197,9 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string actor = currentActorLabel();
     if (actor.empty()) actor = "anonymous";
 
+    const bool evalCall = !ctx->header("X-AI-Eval").empty();
     d.spawn([d, ctx, endpoint, model, key, insecure, messages, fields, focus, page, action, actor,
-             form_key, values, context]() {
+             form_key, values, context, evalCall]() {
         json msgs = messages;
         json out = json::object();
         json of = json::object();
@@ -324,7 +325,9 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         data["risk"] = risk;
 
         long long sid = 0;
-        if (!form_key.empty())
+        // 评测台（run-eval.mjs）发的请求不算真实使用：混进来会把采纳率拉到底，
+        // 让「哪张表该改」的判断完全失效。它自己带 X-AI-Eval: 1。
+        if (!form_key.empty() && !evalCall)
             d.db->aiAssistLogAdd(form_key, actor, of.dump(), risk, sid);
 
         json resp;
