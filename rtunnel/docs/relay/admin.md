@@ -411,14 +411,21 @@ http://B:9443/device/<devid>/<port>/<path>
 
 对话之外，具体操作上还有一层轻量入口：字段右侧的 ✦、弹窗底部的「帮我填完整张表」。
 它把「页面、操作、字段定义、当前值、已取到的上下文」发到 `POST /api/v1/ai/assist`，
-模型只回三种东西：建议值、每个值的依据、风险提示（`risk` 为 `normal/warn/high`）。
+模型回一组按推荐度排序的方案（`options`，`score` 10→1），每个方案带值、依据、
+没填的字段（`missing`）和风险提示（`risk` 为 `normal/warn/high`）。
 
+- **字段级 10 个候选、整表 8 个完整方案**：由服务端按 `focus` 决定要哪种，页面只渲染，
+  不拼提示词。同一组值会去重，按 `score` 从高到低排；顶层 `fields` 就是第一条方案，
+  评测和旧页面不用改。
+- **不漏字段**：提示词要求每个 key 都要处理；实在判断不了的写进 `missing`。
+  模型没交代的字段由服务端补进 `missing`，页面显示「未填：…」。第一轮有遗漏时，
+  服务端会带着字段名单让模型补一次，第二轮更差就用第一轮的方案兜底。
 - **只生成草稿**：接口不落库、不改设备，也不执行任何操作；前端把值填进原有表单，
   提交仍走原有接口、原有校验和二次确认。
-- 只能返回 `fields` 里声明过的 key；`focus` 非空时只回该字段（字段级 ✦ 不会顺手改整张表）。
+- 只能返回 `fields` 里声明过的 key；`focus` 非空时每个候选只含该字段（字段级 ✦ 不会顺手改整张表）。
 - 上下文只接受页面已经取到的数据（如 `net_config` 的结果），超过 20KB 会被忽略；
   设备 id 会做归属校验。
-- 入口在同一套组件里：`AiAssist.vue`（气泡 / 抽屉） + `AiAssistBody.vue`（建议内容），
+- 入口在同一套组件里：`AiAssist.vue`（气泡 / 抽屉） + `AiAssistBody.vue`（候选/方案列表），
   页面只写一个 `form-key`，不写字段和提示词。设备本地页（`is-local`）不显示入口。
 
 #### 提示词库：`form_key` = 页面 + 表单
@@ -430,11 +437,15 @@ http://B:9443/device/<devid>/<port>/<path>
 |---|---|---|
 | `GET /api/v1/ai/forms` | `ai.chat` | 列出全部表单（含字段与提示词） |
 | `GET /api/v1/ai/forms/:key` | `ai.chat` | 组件挂载时取一份，同一张表一次会话只取一次 |
-| `PUT /api/v1/ai/forms/:key` | `settings.write` | 新增/改提示词、字段、示例句子、开关 |
+| `PUT /api/v1/ai/forms/:key` | `settings.write` | 新增/改提示词、字段、示例句子、字段级提示词、开关 |
 | `DELETE /api/v1/ai/forms/:key` | `settings.write` | 恢复内置默认值（自定义 key 则删除） |
 
-- 内置条目在 `ai/ai_forms.cpp` 的 `kFormSeeds`，启动时 `INSERT OR IGNORE` 补缺，
-  **用户改过的行不会被覆盖**；改坏了用「恢复内置」写回默认值。
+- 内置条目在 `ai/ai_forms.cpp` 的 `kFormSeeds`，启动时 `INSERT OR IGNORE` 补缺；
+  用户没改过的行（`updated_ms=0`）跟着代码升级，**改过的不覆盖**；改坏了用「恢复内置」写回默认值。
+- **字段级提示词单独存一份**：`ai_form_prompts.field_prompts` 是 `{字段: 要求}` 的对象，
+  点单个 ✦ 时只用这一段，不再套整表提示词（两者关注点不同）。内置默认按字段类型生成，
+  少数高风险字段在 `kFieldPromptOverrides` 里单独写死；「填表提示词」页可以逐字段改。
+  请求里没带 `field_prompts` 且是内置表时，服务端按字段定义重新生成。
 - 页面接一张新表只要两步：在库里加一行（或直接点「新增」），在页面上写
   `<AiAssist form-key="…" :values="…" :context="…" @apply="…" />`。
   写回统一走 `shared/ai-assist.js` 的 `applyAssist(model, result, { ints, bools, clamp, map })`。

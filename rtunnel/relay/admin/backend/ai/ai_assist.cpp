@@ -200,8 +200,9 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         "dns=空格分隔的 IP，int=整数（有 min/max 时必须落在范围内），bool=true/false，"
         "enum=只能从 options 里选一个（没有 options 就按 hint 列出的选项），"
         "list=英文逗号分隔，argv=每行一段，text=文本。\n"
-        "4. 字段覆盖：fields 里每个 key 都要处理，不能漏。有把握就给值；没把握就给最保守的可行值，"
-        "并在该方案的 warnings 里注明要人工确认；完全无法判断就给空字符串 \"\" 并把 key 写进 missing。"
+        "4. 字段覆盖：fields 里每个 key 都要处理，不能漏。有把握就给值；没把握就给最保守的可行值"
+        "（bool 给 false，enum 选最保守的选项，int 取范围内最小可用值），并在该方案的 warnings 里"
+        "注明要人工确认；完全无法判断就给空字符串 \"\" 并把 key 写进 missing。"
         "required=true 的字段必须给出非空值，不能改进 missing。\n"
         "5. 依据必须来自 context 里的事实；不要编造地址、名称、占用情况或上下文里没有的选项。\n"
         "6. 如果变更会切断管理通道、改掉默认路由、影响在用的地址或服务，写进 warnings。\n"
@@ -277,7 +278,6 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         std::string finish;
         std::string content;
         std::string violation;
-        std::string firstErr;   // 第一次没通过校验的原因：重试若连字段都没给，也要报这个
         bool have = false;
 
         // 最多两轮：第一轮不完整/不过校验就带着原因让模型补一次，还不行就用第一轮的兜底。
@@ -440,22 +440,28 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
                 continue;
             }
             if (opts.empty()) {
-                logf_("[ai] assist empty options: form=%s finish=%s raw=%s", form_key.c_str(),
-                      finish.c_str(), clampText(content, 400).c_str());
+                logf_("[ai] assist empty options: form=%s finish=%s why=%s raw=%s", form_key.c_str(),
+                      finish.c_str(), optErr.c_str(), clampText(content, 400).c_str());
                 if (attempt == 0) {
-                    // 空响应 / 全是解释文字：模型偶发抽风，重来一次，别把一次抖动当成「不会」
                     msgs.push_back({{"role", "assistant"}, {"content", content.empty() ? "（空）" : content}});
-                    msgs.push_back({{"role", "user"},
-                                    {"content", "只输出那个 JSON 对象，不要任何解释、前后缀或 markdown。"
-                                                "字段要求与上面完全一致，options 里每个方案都要给值。"}});
+                    if (!optErr.empty()) {
+                        // 有方案但都被校验拦下：带着原因让它改，别说成“没输出”
+                        msgs.push_back({{"role", "user"},
+                                        {"content", "上一版没通过校验：" + optErr +
+                                                        "。请按同样的 JSON 格式修正这一处，其它方案保持原样。"}});
+                    } else {
+                        // 空响应 / 全是解释文字：模型偶发抽风，重来一次，别把一次抖动当成「不会」
+                        msgs.push_back({{"role", "user"},
+                                        {"content", "只输出那个 JSON 对象，不要任何解释、前后缀或 markdown。"
+                                                    "字段要求与上面完全一致，options 里每个方案都要给值。"}});
+                    }
                     continue;
                 }
-                violation = !optErr.empty() ? optErr
-                            : (!firstErr.empty()
-                                   ? firstErr
-                                   : ((finish == "length")
-                                          ? "模型输出被截断（思维链占满了预算），换一个非推理模型或缩短说明再试"
-                                          : "模型没有给出可用的建议，换个说法再试一次"));
+                violation = !optErr.empty()
+                                ? optErr
+                                : ((finish == "length")
+                                       ? "模型输出被截断（思维链占满了预算），换一个非推理模型或缩短说明再试"
+                                       : "模型没有给出可用的建议，换个说法再试一次");
                 break;
             }
 
