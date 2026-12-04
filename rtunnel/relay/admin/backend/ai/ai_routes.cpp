@@ -26,4 +26,12 @@ void AdminServer::registerAiRoutes() {
     onRoute(d, "ai.chat", "GET", "/api/v1/ai/forms/:key", ::handleAiFormGet);
     onActorRoute(d, "settings.write", "PUT", "/api/v1/ai/forms/:key", ::handleAiFormPut);
     onActorRoute(d, "settings.write", "DELETE", "/api/v1/ai/forms/:key", ::handleAiFormReset);
+    // 改动历史与回滚：改坏了能看回改之前是什么
+    onRoute(d, "ai.chat", "GET", "/api/v1/ai/forms/:key/versions", ::handleAiFormVersions);
+    onActorRoute(d, "settings.write", "PUT", "/api/v1/ai/forms/:key/versions/:id",
+                 ::handleAiFormRestore);
+    // 采纳回执：只用于统计哪张表的建议真被用了（采纳率 = adopt / assist）
+    onActorRoute(d, "ai.chat", "POST", "/api/v1/ai/assist/adopt", ::handleAiAssistAdopt);
+    // 提交回执：用来算「改后编辑率」，看提示词给的值是不是被用户改掉了
+    onActorRoute(d, "ai.chat", "POST", "/api/v1/ai/assist/edited", ::handleAiAssistEdited);
 }

@@ -357,6 +357,19 @@ public:
                       bool builtin, const std::string& who, std::string& err);
     // 删掉用户改过的行；内置条目下次启动（或 reset 调用）会重新补回默认值
     bool aiFormDelete(const std::string& form_key);
+    // 改动历史：保存前存上一版，每张表只留最近 10 版
+    bool aiFormVersionAdd(const std::string& form_key, const std::string& title,
+                          const std::string& prompt, const std::string& fields_json,
+                          const std::string& chips_json, bool enabled, const std::string& who);
+    bool aiFormVersionList(const std::string& form_key, std::string& json_out);
+    bool aiFormVersionGet(long long id, std::string& json_out);
+    // 建议生成/采纳（采纳率 = 采纳 / 生成），30 天自动清
+    bool aiAssistLogAdd(const std::string& form_key, const std::string& subject,
+                        const std::string& fields_json, const std::string& risk,
+                        long long& out_id);
+    bool aiAssistAdopt(long long id, const std::string& subject);
+    // 提交回执：记下这次提交与建议不同的字段（只记 key，不记值）
+    bool aiAssistEdited(long long id, const std::string& changed_json);
     // 补内置条目：INSERT OR IGNORE，幂等，用户的修改不会被覆盖
     bool aiFormSeed(std::string& err);
 

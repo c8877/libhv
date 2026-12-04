@@ -33,6 +33,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { Api } from '@/shared/api'
 import AiAssistBody from '@/components/AiAssistBody.vue'
+import { rememberAssist } from '@/shared/ai-assist'
 
 defineOptions({ name: 'AiAssist' })
 
@@ -57,6 +58,8 @@ const intent = ref('')
 const loading = ref(false)
 const error = ref('')
 const result = ref(null)
+// 服务端给的建议 id：点「填入」时回执一次，用来算采纳率
+const suggestionId = ref(0)
 
 // 提示词是慢变数据：整个会话取一次就够，同一张表上的多个 ✦ 共用一份
 // （pending 去重：一张表上 5 个 ✦ 同时挂载时只发一次请求）
@@ -112,6 +115,7 @@ onMounted(loadMeta)
 watch(() => props.formKey, () => {
   result.value = null
   error.value = ''
+  suggestionId.value = 0
   loadMeta()
 })
 
@@ -138,7 +142,9 @@ async function ask(force = false) {
   error.value = ''
   const key = cacheKey()
   if (!force && cache.has(key)) {
-    result.value = cache.get(key)
+    const hit = cache.get(key)
+    result.value = hit.data
+    suggestionId.value = hit.id
     return
   }
   loading.value = true
@@ -157,9 +163,11 @@ async function ask(force = false) {
       error.value = '模型没有给出可用建议，换个说法再试'
       return
     }
+    const id = (r && r.id) || 0
     result.value = data
+    suggestionId.value = id
     if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value)
-    cache.set(key, data)
+    cache.set(key, { data, id })
   } catch (e) {
     error.value = e.message || String(e)
   } finally {
@@ -180,7 +188,13 @@ function apply() {
   } else {
     emit('apply', data)
   }
+  // 记下拿到的建议，提交时才能算出哪几个字段被用户改过（改后编辑率）
+  rememberAssist(props.formKey, suggestionId.value, data.fields)
   visible.value = false
+  // 采纳回执失败不影响填表，静默即可
+  if (suggestionId.value) {
+    Api.post('/api/v1/ai/assist/adopt', { id: suggestionId.value }).catch(() => {})
+  }
 }
 </script>
 

@@ -491,6 +491,30 @@ bool AdminDb::migrate(std::string& err) {
         " updated_by TEXT NOT NULL DEFAULT '',"
         " updated_ms INTEGER NOT NULL DEFAULT 0);"
         "CREATE INDEX IF NOT EXISTS idx_ai_form_prompts_page ON ai_form_prompts(page,action);"
+        // 提示词改动历史：每次保存前把上一版记下来，出问题能看回滚到哪一版
+        "CREATE TABLE IF NOT EXISTS ai_form_versions("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " form_key TEXT NOT NULL,"
+        " title TEXT NOT NULL DEFAULT '',"
+        " prompt TEXT NOT NULL DEFAULT '',"
+        " fields TEXT NOT NULL DEFAULT '[]',"
+        " chips TEXT NOT NULL DEFAULT '[]',"
+        " enabled INTEGER NOT NULL DEFAULT 1,"
+        " saved_by TEXT NOT NULL DEFAULT '',"
+        " saved_ms INTEGER NOT NULL);"
+        "CREATE INDEX IF NOT EXISTS idx_ai_form_versions_key ON ai_form_versions(form_key,id);"
+        // 建议的生成/采纳：只存字段与 key，不存上下文（可能含现场信息），30 天自动清
+        "CREATE TABLE IF NOT EXISTS ai_assist_log("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " form_key TEXT NOT NULL DEFAULT '',"
+        " subject TEXT NOT NULL DEFAULT '',"
+        " fields TEXT NOT NULL DEFAULT '{}',"
+        " risk TEXT NOT NULL DEFAULT 'normal',"
+        " created_ms INTEGER NOT NULL,"
+        " adopted_ms INTEGER NOT NULL DEFAULT 0,"
+        " checked_ms INTEGER NOT NULL DEFAULT 0,"
+        " changed TEXT NOT NULL DEFAULT '');"
+        "CREATE INDEX IF NOT EXISTS idx_ai_assist_log_form ON ai_assist_log(form_key,created_ms);"
         // relay 地址字典 + 有序下发列表（同步任务在 task_batches/tasks，kind='relay'）
         "CREATE TABLE IF NOT EXISTS relay_dict("
         " id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -655,6 +679,13 @@ bool AdminDb::migrate(std::string& err) {
         if (!exec("ALTER TABLE operations ADD COLUMN approved_ms INTEGER NOT NULL DEFAULT 0", err))
             return false;
         exec("CREATE INDEX IF NOT EXISTS idx_operations_status ON operations(status,risk)", err);
+    }
+    // 采纳回执的增量列：checked_ms=0 表示还没提交过这份建议，changed 是提交时与建议不同的字段
+    if (!hasColumn("ai_assist_log", "checked_ms")) {
+        if (!exec("ALTER TABLE ai_assist_log ADD COLUMN checked_ms INTEGER NOT NULL DEFAULT 0", err))
+            return false;
+        if (!exec("ALTER TABLE ai_assist_log ADD COLUMN changed TEXT NOT NULL DEFAULT ''", err))
+            return false;
     }
     // 提示词库的增量列（表可能是上一版建的，只有 form_key..prompt）
     if (!hasColumn("ai_form_prompts", "route")) {

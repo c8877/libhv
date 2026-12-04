@@ -271,10 +271,32 @@ bool AdminDb::aiFormSeed(std::string& err) {
 bool AdminDb::aiFormList(std::string& json_out) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    std::string sql = std::string(kSelectCols) + " ORDER BY page,action,form_key";
-    if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
+    const char* sql =
+        "SELECT f.form_key,f.page,f.action,f.route,f.title,f.prompt,f.fields,f.chips,"
+        "f.enabled,f.builtin,f.updated_by,f.updated_ms,"
+        " (SELECT COUNT(*) FROM ai_assist_log l WHERE l.form_key=f.form_key AND l.created_ms>=?),"
+        " (SELECT COUNT(*) FROM ai_assist_log l WHERE l.form_key=f.form_key AND l.adopted_ms>0"
+        "  AND l.created_ms>=?),"
+        " (SELECT COUNT(*) FROM ai_assist_log l WHERE l.form_key=f.form_key AND l.checked_ms>0"
+        "  AND l.created_ms>=?),"
+        " (SELECT COUNT(*) FROM ai_assist_log l WHERE l.form_key=f.form_key AND l.checked_ms>0"
+        "  AND l.changed<>'' AND l.created_ms>=?)"
+        " FROM ai_form_prompts f ORDER BY f.page,f.action,f.form_key";
+    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
+    const long long since = AdminDb::nowMs() - 30LL * 24 * 3600 * 1000;
+    sqlite3_bind_int64(st, 1, since);
+    sqlite3_bind_int64(st, 2, since);
+    sqlite3_bind_int64(st, 3, since);
+    sqlite3_bind_int64(st, 4, since);
     json arr = json::array();
-    while (sqlite3_step(st) == SQLITE_ROW) arr.push_back(rowJson(st));
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        json j = rowJson(st);
+        j["assist_count"] = sqlite3_column_int64(st, 12);
+        j["adopt_count"] = sqlite3_column_int64(st, 13);
+        j["submit_count"] = sqlite3_column_int64(st, 14);
+        j["edited_count"] = sqlite3_column_int64(st, 15);
+        arr.push_back(j);
+    }
     sqlite3_finalize(st);
     json_out = arr.dump();
     return true;
@@ -304,6 +326,18 @@ bool AdminDb::aiFormUpsert(const std::string& form_key, const std::string& page,
     if (!keyOk(form_key)) {
         err = "form_key 只能是 a-z 0-9 . _ -，长度 1-96";
         return false;
+    }
+    // 先留上一版：改坏了能看出改之前是什么
+    {
+        std::string prev;
+        if (aiFormGet(form_key, prev)) {
+            json pj = json::parse(prev, nullptr, false);
+            if (pj.is_object())
+                aiFormVersionAdd(form_key, pj.value("title", std::string()),
+                                 pj.value("prompt", std::string()), pj["fields"].dump(),
+                                 pj["chips"].dump(), pj.value("enabled", true),
+                                 pj.value("updated_by", std::string("builtin")));
+        }
     }
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
@@ -439,5 +473,268 @@ void handleAiFormReset(const AdminDeps& d, const HttpContextPtr& ctx, const Admi
     }
     aiAudit(*d.audit, "ai:assistant|" + who, "ai.form.reset", "ai_form", key, "ok",
             s ? "restore builtin" : "delete custom", std::string());
+    apiOk(ctx);
+}
+
+// ---------------------------------------------------------------- 改动历史 / 采纳记录
+
+bool AdminDb::aiFormVersionAdd(const std::string& form_key, const std::string& title,
+                               const std::string& prompt, const std::string& fields_json,
+                               const std::string& chips_json, bool enabled, const std::string& who) {
+    if (form_key.empty()) return false;
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_,
+            "INSERT INTO ai_form_versions(form_key,title,prompt,fields,chips,enabled,saved_by,saved_ms)"
+            " VALUES(?,?,?,?,?,?,?,?)", -1, &st, nullptr) != SQLITE_OK)
+        return false;
+    sqlite3_bind_text(st, 1, form_key.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, title.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 3, prompt.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 4, fields_json.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 5, chips_json.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(st, 6, enabled ? 1 : 0);
+    sqlite3_bind_text(st, 7, who.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 8, AdminDb::nowMs());
+    bool ok = sqlite3_step(st) == SQLITE_DONE;
+    sqlite3_finalize(st);
+    if (!ok) return false;
+    // 只留最近 10 版，别让历史无限长
+    sqlite3_stmt* del = nullptr;
+    if (sqlite3_prepare_v2(db_,
+            "DELETE FROM ai_form_versions WHERE form_key=? AND id NOT IN"
+            " (SELECT id FROM ai_form_versions WHERE form_key=? ORDER BY id DESC LIMIT 10)",
+            -1, &del, nullptr) == SQLITE_OK) {
+        sqlite3_bind_text(del, 1, form_key.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(del, 2, form_key.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_step(del);
+        sqlite3_finalize(del);
+    }
+    return true;
+}
+
+bool AdminDb::aiFormVersionList(const std::string& form_key, std::string& json_out) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_,
+            "SELECT id,form_key,title,prompt,fields,chips,enabled,saved_by,saved_ms"
+            " FROM ai_form_versions WHERE form_key=? ORDER BY id DESC LIMIT 10", -1, &st, nullptr) !=
+        SQLITE_OK)
+        return false;
+    sqlite3_bind_text(st, 1, form_key.c_str(), -1, SQLITE_TRANSIENT);
+    json arr = json::array();
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        auto text = [&](int i) {
+            const unsigned char* p = sqlite3_column_text(st, i);
+            return std::string(p ? (const char*)p : "");
+        };
+        json j;
+        j["id"] = (long long)sqlite3_column_int64(st, 0);
+        j["form_key"] = text(1);
+        j["title"] = text(2);
+        j["prompt"] = text(3);
+        j["fields"] = json::parse(text(4), nullptr, false);
+        if (!j["fields"].is_array()) j["fields"] = json::array();
+        j["chips"] = json::parse(text(5), nullptr, false);
+        if (!j["chips"].is_array()) j["chips"] = json::array();
+        j["enabled"] = sqlite3_column_int(st, 6) != 0;
+        j["saved_by"] = text(7);
+        j["saved_ms"] = (long long)sqlite3_column_int64(st, 8);
+        arr.push_back(j);
+    }
+    sqlite3_finalize(st);
+    json_out = arr.dump();
+    return true;
+}
+
+bool AdminDb::aiFormVersionGet(long long id, std::string& json_out) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_,
+            "SELECT id,form_key,title,prompt,fields,chips,enabled,saved_by,saved_ms"
+            " FROM ai_form_versions WHERE id=?", -1, &st, nullptr) != SQLITE_OK)
+        return false;
+    sqlite3_bind_int64(st, 1, id);
+    bool found = false;
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        auto text = [&](int i) {
+            const unsigned char* p = sqlite3_column_text(st, i);
+            return std::string(p ? (const char*)p : "");
+        };
+        json j;
+        j["id"] = (long long)sqlite3_column_int64(st, 0);
+        j["form_key"] = text(1);
+        j["title"] = text(2);
+        j["prompt"] = text(3);
+        j["fields"] = json::parse(text(4), nullptr, false);
+        if (!j["fields"].is_array()) j["fields"] = json::array();
+        j["chips"] = json::parse(text(5), nullptr, false);
+        if (!j["chips"].is_array()) j["chips"] = json::array();
+        j["enabled"] = sqlite3_column_int(st, 6) != 0;
+        j["saved_by"] = text(7);
+        j["saved_ms"] = (long long)sqlite3_column_int64(st, 8);
+        json_out = j.dump();
+        found = true;
+    }
+    sqlite3_finalize(st);
+    return found;
+}
+
+bool AdminDb::aiAssistLogAdd(const std::string& form_key, const std::string& subject,
+                             const std::string& fields_json, const std::string& risk,
+                             long long& out_id) {
+    std::lock_guard<std::mutex> lk(mu_);
+    // 顺手清 30 天前的记录：这张表只用来算采纳率，不需要长期留存
+    sqlite3_stmt* del = nullptr;
+    if (sqlite3_prepare_v2(db_, "DELETE FROM ai_assist_log WHERE created_ms<?", -1, &del, nullptr) ==
+        SQLITE_OK) {
+        sqlite3_bind_int64(del, 1, AdminDb::nowMs() - 30LL * 24 * 3600 * 1000);
+        sqlite3_step(del);
+        sqlite3_finalize(del);
+    }
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_,
+            "INSERT INTO ai_assist_log(form_key,subject,fields,risk,created_ms,adopted_ms)"
+            " VALUES(?,?,?,?,?,0)", -1, &st, nullptr) != SQLITE_OK)
+        return false;
+    sqlite3_bind_text(st, 1, form_key.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, subject.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 3, fields_json.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 4, risk.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 5, AdminDb::nowMs());
+    bool ok = sqlite3_step(st) == SQLITE_DONE;
+    if (ok) out_id = sqlite3_last_insert_rowid(db_);
+    sqlite3_finalize(st);
+    return ok;
+}
+
+bool AdminDb::aiAssistEdited(long long id, const std::string& changed_json) {
+    if (id <= 0) return false;
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    // 同一份建议只回执一次，重复提交不重复计数
+    if (sqlite3_prepare_v2(db_,
+            "UPDATE ai_assist_log SET checked_ms=?,changed=? WHERE id=? AND checked_ms=0", -1, &st,
+            nullptr) != SQLITE_OK)
+        return false;
+    sqlite3_bind_int64(st, 1, AdminDb::nowMs());
+    sqlite3_bind_text(st, 2, changed_json.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 3, id);
+    bool ok = sqlite3_step(st) == SQLITE_DONE;
+    sqlite3_finalize(st);
+    return ok;
+}
+
+bool AdminDb::aiAssistAdopt(long long id, const std::string& subject) {
+    if (id <= 0) return false;
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    // 只记第一次采纳，重复点不重复计数
+    if (sqlite3_prepare_v2(db_,
+            "UPDATE ai_assist_log SET adopted_ms=? WHERE id=? AND adopted_ms=0", -1, &st, nullptr) !=
+        SQLITE_OK)
+        return false;
+    sqlite3_bind_int64(st, 1, AdminDb::nowMs());
+    sqlite3_bind_int64(st, 2, id);
+    bool ok = sqlite3_step(st) == SQLITE_DONE;
+    sqlite3_finalize(st);
+    (void)subject;
+    return ok;
+}
+
+void handleAiFormVersions(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string key = clampText(ctx->param("key"), 96);
+    if (!keyOk(key)) {
+        apiBad(ctx, "form_key 不合法");
+        return;
+    }
+    std::string out;
+    if (!d.db->aiFormVersionList(key, out)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取改动历史失败");
+        return;
+    }
+    json arr = json::parse(out, nullptr, false);
+    sendRows(ctx, arr.is_array() ? arr : json::array());
+}
+
+// 把某一版写回当前提示词；历史本身不动（回滚也可再回滚）
+void handleAiFormRestore(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor) {
+    std::string who = currentActorLabel();
+    if (who.empty()) who = actor.username.empty() ? "anonymous" : actor.username;
+    std::string key = clampText(ctx->param("key"), 96);
+    long long vid = atoll(ctx->param("id").c_str());
+    if (!keyOk(key) || vid <= 0) {
+        apiBad(ctx, "参数不合法");
+        return;
+    }
+    std::string out;
+    if (!d.db->aiFormVersionGet(vid, out)) {
+        apiNotFound(ctx, "没有这一版");
+        return;
+    }
+    json v = json::parse(out, nullptr, false);
+    if (!v.is_object() || v.value("form_key", std::string()) != key) {
+        apiBad(ctx, "这一版不属于该表单");
+        return;
+    }
+    // page/action/route 不随提示词改动，取当前行；表不存在时按 form_key 兜底
+    json cur = aiFormResolve(*d.db, key);
+    std::string page = cur.value("page", std::string());
+    std::string action = cur.value("action", std::string());
+    std::string route = cur.value("route", std::string());
+    if (page.empty() && key.find('.') != std::string::npos) {
+        page = key.substr(0, key.rfind('.'));
+        action = key.substr(key.rfind('.') + 1);
+    }
+    std::string err;
+    if (!d.db->aiFormUpsert(key, page, action, route, v.value("title", std::string()),
+                            v.value("prompt", std::string()), v["fields"].dump(),
+                            v["chips"].dump(), v.value("enabled", true), false, who, err)) {
+        apiBad(ctx, err.empty() ? "回滚失败" : err);
+        return;
+    }
+    aiAudit(*d.audit, "ai:assistant|" + who, "ai.form.restore", "ai_form", key, "ok",
+            "version=" + std::to_string(vid), std::string());
+    apiOk(ctx);
+}
+
+// 提交回执：用户点提交时，把这次提交里与建议不同的字段报上来（只记 key 不记值）
+void handleAiAssistEdited(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor) {
+    json req = reqBodyObj(ctx);
+    long long id = reqInt(req, "id");
+    if (id <= 0) {
+        apiBad(ctx, "缺少建议 id");
+        return;
+    }
+    json changed = json::array();
+    if (req.contains("changed") && req["changed"].is_array()) {
+        for (auto& k : req["changed"]) {
+            if (!k.is_string()) continue;
+            std::string s = clampText(k.get<std::string>(), 64);
+            if (!s.empty() && changed.size() < 32) changed.push_back(s);
+        }
+    }
+    if (!d.db->aiAssistEdited(id, changed.dump())) {
+        apiBad(ctx, "记录失败");
+        return;
+    }
+    (void)actor;
+    apiOk(ctx);
+}
+
+// 采纳回执：前端点了「填入」才记，采纳率 = adopt / assist
+void handleAiAssistAdopt(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor) {
+    json req = reqBodyObj(ctx);
+    long long id = reqInt(req, "id");
+    if (id <= 0) {
+        apiBad(ctx, "缺少建议 id");
+        return;
+    }
+    std::string who = currentActorLabel();
+    if (who.empty()) who = actor.username.empty() ? "anonymous" : actor.username;
+    if (!d.db->aiAssistAdopt(id, who)) {
+        apiBad(ctx, "记录失败");
+        return;
+    }
     apiOk(ctx);
 }

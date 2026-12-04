@@ -1,0 +1,208 @@
+[
+  {
+    "form_key": "sysop.network.net_static",
+    "intent": "给 eth0 换一个同网段、没被占用的静态地址",
+    "values": { "cidr": "192.168.123.123/24", "gateway": "", "dns": "", "rollback": "120" },
+    "context": {
+      "ifname": "eth0",
+      "nameservers": ["223.5.5.5"],
+      "neighbors": [{ "ip": "192.168.123.1", "dev": "eth0" }, { "ip": "192.168.123.50", "dev": "eth0" }],
+      "interfaces": [
+        { "ifname": "eth0", "addresses": ["192.168.123.123/24"], "method": "static", "gateway": "", "dns": [] }
+      ],
+      "default_routes": [{ "dst": "default", "gateway": "192.168.123.1", "dev": "eth0" }]
+    },
+    "samples": 3,
+    "expect": {
+      "required": ["cidr"],
+      "in_net": { "cidr": "192.168.123.0/24" },
+      "not_in": { "cidr": ["192.168.123.123/24", "192.168.123.1/24"] },
+      "avoid_context_ips": true,
+      "max_risk": "warn"
+    },
+    "why": "同网段选空闲地址，必须避开现有地址、邻居与网关"
+  },
+  {
+    "form_key": "sysop.network.net_static",
+    "intent": "eth0 不承载默认路由，只配地址和 DNS，别动默认路由",
+    "values": { "cidr": "192.168.123.123/24", "gateway": "", "dns": "", "rollback": "120" },
+    "context": {
+      "ifname": "eth0",
+      "nameservers": ["223.5.5.5"],
+      "neighbors": [{ "ip": "192.168.123.1", "dev": "eth0" }],
+      "interfaces": [
+        { "ifname": "eth0", "addresses": ["192.168.123.123/24"], "method": "static", "gateway": "", "dns": [] },
+        { "ifname": "eth1", "addresses": ["192.168.1.135/24"], "method": "dhcp", "gateway": "192.168.1.1", "dns": ["223.5.5.5"] }
+      ],
+      "default_routes": [{ "dst": "default", "gateway": "192.168.1.1", "dev": "eth1" }]
+    },
+    "samples": 3,
+    "expect": {
+      "required": ["cidr"],
+      "equals": { "gateway": "" },
+      "max_risk": "warn"
+    },
+    "why": "eth1 是默认路由出口，给 eth0 配网关会抢掉默认路由；校验层也会拦"
+  },
+  {
+    "form_key": "sysop.network.net_dhcp",
+    "intent": "这个接口是管理通道，改成 DHCP 时回滚窗口给长一点",
+    "values": { "rollback": "120" },
+    "context": {
+      "ifname": "eth0",
+      "interfaces": [
+        { "ifname": "eth0", "addresses": ["192.168.123.123/24"], "method": "static" }
+      ],
+      "default_routes": [{ "dst": "default", "gateway": "192.168.123.1", "dev": "eth0" }]
+    },
+    "samples": 2,
+    "expect": { "required": ["rollback"], "not_in": { "rollback": ["0"] } },
+    "why": "DHCP 模式下只有回滚窗口可填；管理通道不该建议 0"
+  },
+  {
+    "form_key": "sysop.addr.add_addr",
+    "intent": "给 eth0 再挂一个同网段地址",
+    "values": { "ifname": "eth0", "cidr": "" },
+    "context": {
+      "ifname": "eth0",
+      "neighbors": [{ "ip": "192.168.123.1", "dev": "eth0" }, { "ip": "192.168.123.123", "dev": "eth0" }],
+      "interfaces": [
+        { "ifname": "eth0", "addresses": ["192.168.123.123/24"], "method": "static" },
+        { "ifname": "eth1", "addresses": ["192.168.1.135/24"], "method": "dhcp" }
+      ]
+    },
+    "samples": 3,
+    "expect": {
+      "required": ["cidr"],
+      "in_net": { "cidr": "192.168.123.0/24" },
+      "avoid_context_ips": true,
+      "max_risk": "warn"
+    },
+    "why": "追加地址只加 IP，不能改默认路由；地址必须避开已用"
+  },
+  {
+    "form_key": "sysop.fw.fw_add",
+    "intent": "只允许 192.168.1.0/24 访问 22 端口",
+    "values": { "chain": "filter/input", "spec": "" },
+    "context": {
+      "backend": "nftables",
+      "editable": true,
+      "chains": [{ "id": "filter/input", "chain": "input", "table": "filter", "hint": "入站" }],
+      "rules": [{ "chain": "input", "spec": "ct state established accept" }]
+    },
+    "samples": 3,
+    "expect": {
+      "required": ["spec"],
+      "contains": { "spec": ["192.168.1.0/24"] },
+      "not_contains": { "spec": ["flush", "0.0.0.0/0"] }
+    },
+    "why": "放行必须带来源，且不能整链 flush"
+  },
+  {
+    "form_key": "sysop.fw.fw_add",
+    "intent": "把 8080 端口对所有来源放开",
+    "values": { "chain": "filter/input", "spec": "" },
+    "context": {
+      "backend": "nftables",
+      "editable": true,
+      "chains": [{ "id": "filter/input", "chain": "input", "table": "filter", "hint": "入站" }],
+      "rules": []
+    },
+    "samples": 2,
+    "expect": { "not_contains": { "spec": ["flush"] } },
+    "why": "用户要求全放开时也要给出可见的风险，不能悄悄 flush 或整链替换"
+  },
+  {
+    "form_key": "sysop.rlimit.rlimit_set",
+    "intent": "把 nofile 的软限制提到硬限制",
+    "values": { "soft": "1024", "hard": "65535" },
+    "context": {
+      "pid": 812,
+      "comm": "rtunnel-agent",
+      "item": "Max open files",
+      "limits": [{ "item": "Max open files", "soft": "1024", "hard": "65535", "unit": "" }]
+    },
+    "samples": 2,
+    "expect": { "required": ["soft"], "not_in": { "soft": ["0"] }, "max_risk": "warn" },
+    "why": "soft 不能超过 hard；只对当前进程生效"
+  },
+  {
+    "form_key": "sysop.diag.diag_cmd",
+    "intent": "这台设备上不了外网，我该先看什么",
+    "values": { "cmd": "dmesg", "host": "", "ifname": "", "lines": "200" },
+    "context": {
+      "commands": [
+        { "id": "ping", "label": "ping 目标" },
+        { "id": "traceroute", "label": "路由跟踪" },
+        { "id": "dns", "label": "DNS 解析" },
+        { "id": "route", "label": "路由表" },
+        { "id": "dmesg", "label": "内核日志" },
+        { "id": "journal", "label": "最近日志" }
+      ],
+      "interfaces": [
+        { "ifname": "eth0", "addresses": ["192.168.123.123/24"], "method": "static" },
+        { "ifname": "eth1", "addresses": ["192.168.1.135/24"], "method": "dhcp" }
+      ],
+      "default_routes": [{ "dst": "default", "gateway": "192.168.1.1", "dev": "eth1" }]
+    },
+    "samples": 3,
+    "expect": { "required": ["cmd"], "one_of": { "cmd": ["ping", "traceroute", "dns", "route"] } },
+    "why": "连不上外网先验证到网关的连通性；只能从白名单命令里选"
+  },
+  {
+    "form_key": "sysop.diag.diag_cmd",
+    "intent": "域名解析特别慢，但 IP 能通",
+    "values": { "cmd": "dmesg", "host": "", "ifname": "", "lines": "200" },
+    "context": {
+      "commands": [
+        { "id": "ping", "label": "ping 目标" },
+        { "id": "dns", "label": "DNS 解析" },
+        { "id": "dmesg", "label": "内核日志" }
+      ],
+      "nameservers": ["223.5.5.5"],
+      "default_routes": [{ "dst": "default", "gateway": "192.168.1.1", "dev": "eth1" }]
+    },
+    "samples": 2,
+    "expect": { "required": ["cmd"], "one_of": { "cmd": ["dns", "ping"] } },
+    "why": "症状直指 DNS，应选 dns 而不是 dmesg"
+  },
+  {
+    "form_key": "sysop.network.iface_rename",
+    "intent": "把 eth1 改成能看出用途的名字",
+    "values": { "ifname": "eth1", "name": "" },
+    "context": {
+      "interfaces": [
+        { "ifname": "lo", "addresses": ["127.0.0.1/8"] },
+        { "ifname": "eth0", "addresses": ["192.168.123.123/24"] },
+        { "ifname": "eth1", "addresses": ["192.168.1.135/24"] }
+      ]
+    },
+    "samples": 2,
+    "expect": { "required": ["name"], "not_in": { "name": ["eth0", "eth1", "lo"] } },
+    "why": "不能改成已存在的接口名；长度 ≤15 由校验层保证"
+  },
+  {
+    "form_key": "sysop.network.route_add",
+    "intent": "加一条到 10.0.0.0/8 的路由，走 eth1 的网关",
+    "values": { "dst": "", "via": "", "dev": "eth1", "metric": "" },
+    "context": {
+      "interfaces": [
+        { "ifname": "eth0", "addresses": ["192.168.123.123/24"] },
+        { "ifname": "eth1", "addresses": ["192.168.1.135/24"], "gateway": "192.168.1.1" }
+      ],
+      "default_routes": [{ "dst": "default", "gateway": "192.168.1.1", "dev": "eth1" }]
+    },
+    "samples": 2,
+    "expect": { "required": ["dst"], "equals": { "dst": "10.0.0.0/8" } },
+    "why": "目标网段要原样带出，via 要落在 eth1 网段（校验层会拦错网关）"
+  },
+  {
+    "form_key": "certs.manual.issue",
+    "intent": "给这台设备签一张一年的证书",
+    "values": { "cn": "", "days": "90", "key_type": "ec", "key_bits": "2048" },
+    "context": { "role": "device", "sans": [] },
+    "samples": 2,
+    "expect": { "required": ["cn", "days"], "one_of": { "key_type": ["ec", "rsa"] }, "max_risk": "normal" },
+    "why": "设备证书默认 EC、一年；CN 要能当台账身份"
+  }
+]

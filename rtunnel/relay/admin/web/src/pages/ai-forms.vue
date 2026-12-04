@@ -44,15 +44,33 @@
           <el-tag v-if="!row.builtin" size="small" type="warning" effect="plain" class="ml4">改过</el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="近 30 天" width="150" prop="assist_count" sortable
+                       :sort-by="(r) => r.adopt_count || 0" :sort-orders="NUM_ORDERS">
+        <template #default="{ row }">
+          <span v-if="!row.assist_count" class="muted small">—</span>
+          <div v-else class="small">
+            <el-tooltip content="采纳率：生成后被点「填入」的比例" placement="top">
+              <span>用 {{ row.adopt_count }}/{{ row.assist_count }}
+                <span class="muted">· {{ pct(row.adopt_count, row.assist_count) }}</span></span>
+            </el-tooltip>
+            <el-tooltip v-if="row.submit_count"
+                        content="改后编辑率：提交时值和建议不一样的比例，越低越好" placement="top">
+              <span class="muted"> 改 {{ row.edited_count }}/{{ row.submit_count }}
+                · {{ pct(row.edited_count, row.submit_count) }}</span>
+            </el-tooltip>
+          </div>
+        </template>
+      </el-table-column>
       <el-table-column label="更新" width="150" prop="updated_ms" sortable :sort-orders="NUM_ORDERS">
         <template #default="{ row }">
           <span class="muted small">{{ row.updated_ms ? time(row.updated_ms) : '内置' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" :width="canWrite ? 150 : 70" fixed="right">
+      <el-table-column label="操作" :width="canWrite ? 200 : 70" fixed="right">
         <template #default="{ row }">
           <template v-if="canWrite">
             <el-button size="small" link type="primary" @click="openEdit(row)">编辑</el-button>
+            <el-button size="small" link @click="openHistory(row)">历史</el-button>
             <el-button size="small" link @click="copyKey(row)">复制 key</el-button>
           </template>
           <span v-else class="muted">—</span>
@@ -108,6 +126,29 @@
         <span class="spacer" />
         <el-button @click="dlg.open = false">取消</el-button>
         <el-button type="primary" :loading="dlg.saving" @click="save">保存</el-button>
+      </template>
+    </el-drawer>
+
+    <el-drawer v-model="hist.open" :title="'改动历史 · ' + hist.key" size="520px">
+      <div v-if="!hist.rows.length" class="muted">这张表还没有改过，当前就是第一版。</div>
+      <el-table v-else :data="hist.rows" size="small" highlight-current-row @row-click="pickVersion">
+        <el-table-column label="时间" width="150">
+          <template #default="{ row }"><span class="small">{{ time(row.saved_ms) }}</span></template>
+        </el-table-column>
+        <el-table-column label="保存人" prop="saved_by" width="110" show-overflow-tooltip />
+        <el-table-column label="提示词" min-width="160" show-overflow-tooltip>
+          <template #default="{ row }"><span class="muted small">{{ (row.prompt || '').slice(0, 40) }}</span></template>
+        </el-table-column>
+      </el-table>
+      <template v-if="hist.picked">
+        <div class="hist-h">
+          第 {{ hist.picked.id }} 版 · {{ time(hist.picked.saved_ms) }} · {{ hist.picked.saved_by || '—' }}
+        </div>
+        <pre class="hist-prompt">{{ hist.picked.prompt }}</pre>
+        <el-button type="primary" size="small" :loading="hist.restoring" @click="restoreVersion">
+          回滚到这一版
+        </el-button>
+        <span class="muted small ml8">会写回当前提示词，并作为新的一版记录</span>
       </template>
     </el-drawer>
   </div>
@@ -257,8 +298,52 @@ async function resetBuiltin() {
   }
 }
 
+function pct(a, b) {
+  return b ? Math.round((a / b) * 100) + '%' : '—'
+}
+
 async function copyKey(row) {
   await copyText(row.form_key)
+}
+
+// ---- 改动历史：列出版本、看全文、回滚
+const hist = reactive({ open: false, key: '', rows: [], picked: null, restoring: false })
+
+async function openHistory(row) {
+  hist.key = row.form_key
+  hist.picked = null
+  hist.rows = []
+  hist.open = true
+  try {
+    const r = await Api.get('/api/v1/ai/forms/' + encodeURIComponent(row.form_key) + '/versions')
+    hist.rows = (r && r.rows) || []
+  } catch (e) {
+    ElMessage.error(e.message || String(e))
+  }
+}
+
+function pickVersion(row) {
+  hist.picked = row
+}
+
+async function restoreVersion() {
+  if (!hist.picked) return
+  const ok = await ElMessageBox.confirm(
+    '把提示词回滚到第 ' + hist.picked.id + ' 版？当前内容会先存进历史，可以再回滚回来。', '回滚',
+    { type: 'warning' }).catch(() => false)
+  if (!ok) return
+  hist.restoring = true
+  try {
+    await Api.put('/api/v1/ai/forms/' + encodeURIComponent(hist.key) +
+      '/versions/' + hist.picked.id, {})
+    ElMessage.success('已回滚')
+    hist.open = false
+    await load()
+  } catch (e) {
+    ElMessage.error(e.message || String(e))
+  } finally {
+    hist.restoring = false
+  }
 }
 
 onMounted(load)
@@ -270,4 +355,18 @@ onMounted(load)
 .ml8 { margin-left: 8px; }
 .key { font-size: 12px; }
 .ff :deep(textarea) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.hist-h { margin: 14px 0 6px; font-size: 12px; color: var(--el-text-color-secondary); }
+.hist-prompt {
+  margin: 0 0 12px;
+  padding: 10px;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  background: var(--el-fill-color-lighter);
+  border-radius: 4px;
+}
 </style>

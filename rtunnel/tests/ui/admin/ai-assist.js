@@ -20,6 +20,7 @@ const NET = {
 
 const SUGGEST = {
   ok: true,
+  id: 7781,
   data: {
     summary: '同网段 .200 未被占用，可在 DHCP 池外固定使用',
     fields: {
@@ -45,6 +46,8 @@ const SUGGEST = {
 
   let failAssist = false
   let lastAsk = null
+  let adopted = false
+  let editedPost = null
   await p.route('**/api/v1/ai/assist', async (route) => {
     lastAsk = route.request().postDataJSON() || {}
     if (failAssist) {
@@ -56,6 +59,14 @@ const SUGGEST = {
     }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(SUGGEST) })
   })
+  await p.route('**/api/v1/ai/assist/edited', async (route) => {
+    editedPost = route.request().postDataJSON() || {}
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' })
+  })
+  await p.route('**/api/v1/ai/assist/adopt', async (route) => {
+    adopted = true
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' })
+  })
   await p.route('**/api/v1/agents/**/sysop', async (route) => {
     const body = route.request().postDataJSON() || {}
     if (body.op === 'info') {
@@ -63,6 +74,13 @@ const SUGGEST = {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({ ok: true, data: { root: true, priv: 'root', kernel: 'ui-test', tools: {} } }),
+      })
+    }
+    if (body.op === 'net_static' || body.op === 'net_dhcp') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, data: { ifname: body.params && body.params.ifname, rollback_sec: 0 } }),
       })
     }
     if (body.op === 'net_config') {
@@ -109,6 +127,8 @@ const SUGGEST = {
   h.check('填入只改本字段', (await cidr.inputValue()) === '192.168.123.200/24', await cidr.inputValue())
   const gw = dlg.locator('.el-form-item').filter({ hasText: '网关' }).locator('input')
   h.check('其它字段没被改', (await gw.inputValue()) === '', await gw.inputValue())
+  await p.waitForTimeout(300)
+  h.check('填入后回执采纳', adopted)
 
   // ---- 整表：抽屉逐字段
   await dlg.locator('.ai-form-btn').click()
@@ -143,6 +163,7 @@ const SUGGEST = {
   await pop2.getByRole('button', { name: '生成建议' }).click()
   await p.waitForTimeout(700)
   h.check('未配置时提示去设置模型', (await pop2.innerText()).includes('配置模型'), (await pop2.innerText()).slice(0, 80))
+  failAssist = false
 
   // ---- 别的表单也接上了：添加地址、诊断、防火墙都从库里的 key 取
   await p.keyboard.press('Escape')
@@ -190,6 +211,48 @@ const SUGGEST = {
   await p.locator('.el-message-box__btns button').filter({ hasText: '确定' }).click()
   await p.waitForTimeout(800)
   h.check('恢复内置后取消标记', !(await p.locator('.el-table tbody tr').first().innerText()).includes('改过'))
+  // 改过一次之后应该有历史版本，并且能回滚
+  await p.locator('.el-table tbody tr').first().getByRole('button', { name: '历史' }).click()
+  await p.waitForSelector('.el-drawer:visible', { timeout: 8000 })
+  await p.waitForTimeout(500)
+  const hd = p.locator('.el-drawer:visible')
+  h.check('历史里有改之前那一版', (await hd.locator('.el-table tbody tr').count()) >= 1)
+  await hd.locator('.el-table tbody tr').first().click()
+  await p.waitForTimeout(300)
+  h.check('点开能看全文', (await hd.locator('.hist-prompt').innerText()).length > 10)
+  await hd.getByRole('button', { name: '回滚到这一版' }).click()
+  await p.waitForTimeout(400)
+  await p.locator('.el-message-box__btns button').filter({ hasText: '确定' }).click()
+  await p.waitForTimeout(900)
+  h.check('回滚后抽屉关闭', !(await hd.isVisible()))
+
+  // ---- 提交回执：AI 填入后又改了一个字段，提交时要把改过的字段报上来
+  await p.goto(h.A + '/#/agents/' + h.DEV)
+  await p.waitForSelector('.dev-tabs', { timeout: 30000 })
+  await p.locator('.dev-tabs .el-tabs__item', { hasText: '系统运维' }).click()
+  await p.waitForSelector('.sysop', { timeout: 30000 })
+  await p.locator('.sysop-cats .el-tabs__item', { hasText: '网络' }).click()
+  await p.waitForTimeout(1200)
+  await p.locator('.sysop-card').filter({ hasText: '地址配置' }).first()
+    .locator('tbody tr').filter({ hasText: 'eth0' }).first().getByRole('button', { name: '配置' }).click()
+  await p.waitForSelector('.el-dialog:visible', { timeout: 10000 })
+  const dlg2 = p.locator('.el-dialog:visible')
+  await dlg2.locator('.ai-form-btn').click()
+  const dr2 = p.locator('.ai-assist-drawer:visible')
+  await dr2.waitFor({ state: 'visible', timeout: 8000 })
+  await dr2.getByRole('button', { name: '生成建议' }).click()
+  await p.waitForSelector('.ai-assist-drawer .aa-row', { timeout: 8000 })
+  await dr2.getByRole('button', { name: '填入' }).click()
+  await p.waitForTimeout(400)
+  const gw2 = dlg2.locator('.el-form-item').filter({ hasText: '网关' }).locator('input')
+  await gw2.fill('')
+  await dlg2.getByRole('button', { name: '应用' }).click()
+  await p.waitForTimeout(800)
+  h.check('提交时回报被改过的字段',
+    !!editedPost && Array.isArray(editedPost.changed) && editedPost.changed.includes('gateway'),
+    JSON.stringify(editedPost))
+  h.check('只报改过的，没改的不报',
+    !!editedPost && !editedPost.changed.includes('cidr'), JSON.stringify(editedPost))
 
   h.check('无 JS 错误', errs.length === 0, errs)
   await b.close()

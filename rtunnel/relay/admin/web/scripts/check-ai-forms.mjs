@@ -1,0 +1,110 @@
+// 校验「提示词库里的字段」和「页面上的表单字段」是否还对得上。
+//
+// 为什么需要：form_key 和字段名都是字符串。页面把 cidr 改名成 address、或者库里换了
+// 一套字段，编译和运行都不会报错——applyAssist 只会静默跳过，用户看到的是「AI 没反应」。
+// 这个脚本把这种漂移挡在构建前：库里每个字段，必须能在引用它的 .vue 里找到同名 v-model。
+//
+// 用法：cd relay/admin/web && npm run check:ai-forms
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, join, resolve, relative } from 'node:path'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const root = resolve(here, '../../../..')         // rtunnel/
+const webSrc = resolve(here, '../src')
+const seedFile = join(root, 'relay/admin/backend/ai/ai_forms.cpp')
+
+function walk(dir, out = []) {
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name)
+    if (statSync(p).isDirectory()) walk(p, out)
+    else if (name.endsWith('.vue')) out.push(p)
+  }
+  return out
+}
+
+// 从 kFormSeeds 里取 form_key 与 fields：key 行是 8 空格缩进、以逗号结尾的字符串；
+// fields 是紧随其后的第一个能解析成数组的 R"TXT(...)TXT" 块。
+function parseSeeds(src) {
+  const lines = src.split('\n')
+  const seeds = []
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^\s{8}"([a-z0-9][a-z0-9._-]*)",\s*$/)
+    if (!m) continue
+    const key = m[1]
+    const fields = []
+    for (let j = i + 1; j < Math.min(i + 20, lines.length); j++) {
+      if (!lines[j].includes('R"TXT(')) continue
+      // 收集到 ])TXT", 结束
+      let buf = lines[j].split('R"TXT(')[1] || ''
+      let k = j
+      while (!buf.includes(')TXT"') && k + 1 < lines.length) buf += '\n' + lines[++k]
+      buf = buf.split(')TXT"')[0]
+      try {
+        const arr = JSON.parse(buf)
+        if (Array.isArray(arr) && arr.every((x) => x && typeof x.key === 'string')) {
+          for (const f of arr) fields.push(f.key)
+          break
+        }
+      } catch (e) { /* 这段是提示词，不是字段定义 */ }
+    }
+    seeds.push({ key, fields, line: i + 1 })
+  }
+  return seeds
+}
+
+const seeds = parseSeeds(readFileSync(seedFile, 'utf8'))
+if (!seeds.length) {
+  console.error('[ai-forms] 没能从 ai_forms.cpp 解析出任何内置表单，检查 kFormSeeds 格式')
+  process.exit(1)
+}
+
+// 页面里出现的 form-key（静态属性 + 计算属性里的字符串字面量）
+const seedKeys = new Set(seeds.map((s) => s.key))
+const pages = new Map()   // file -> { keys:Set, models:Set }
+for (const file of walk(webSrc)) {
+  const src = readFileSync(file, 'utf8')
+  const keys = new Set()
+  for (const m of src.matchAll(/(?<!:)form-key="([^"]+)"/g)) keys.add(m[1])
+  for (const m of src.matchAll(/'([a-z0-9][a-z0-9._-]*)'/g)) {
+    if (seedKeys.has(m[1])) keys.add(m[1])
+  }
+  // 表单模型上的字段名：v-model="dlg.cidr" / v-model="obj['x']"
+  const models = new Set()
+  for (const m of src.matchAll(/v-model(?::[\w-]+)?="\s*[A-Za-z_$][\w$]*\.([A-Za-z_][\w]*)"/g)) models.add(m[1])
+  for (const m of src.matchAll(/v-model(?::[\w-]+)?="\s*[A-Za-z_$][\w$]*\['([\w-]+)'\]"/g)) models.add(m[1])
+  pages.set(file, { keys, models })
+}
+
+let errors = 0
+let warns = 0
+const err = (msg) => { errors++; console.error('FAIL ' + msg) }
+const warn = (msg) => { warns++; console.warn('warn ' + msg) }
+
+// 1) 库里每张表都要有页面在用
+for (const s of seeds) {
+  const users = [...pages.entries()].filter(([, p]) => p.keys.has(s.key))
+  if (!users.length) {
+    err(`${s.key}（ai_forms.cpp:${s.line}）没有任何页面用 form-key 引用`)
+    continue
+  }
+  // 2) 库里每个字段，都要能在同一页面找到同名 v-model
+  const missingAll = s.fields.filter((f) => !users.some(([, p]) => p.models.has(f)))
+  if (missingAll.length) {
+    const where = users.map(([f]) => relative(webSrc, f)).join('、')
+    err(`${s.key} 的字段 ${missingAll.join('、')} 在 ${where} 里找不到对应的 v-model`)
+  }
+}
+
+// 3) 页面用了库里没有的 key：允许（自定义行），但要提示会退回通用提示词
+for (const [file, p] of pages.entries()) {
+  for (const k of p.keys) {
+    if (!seedKeys.has(k)) {
+      warn(`${relative(webSrc, file)} 用了 ${k}，但内置种子里没有；库里若也没登记会退回通用提示词`)
+    }
+  }
+}
+
+console.log(`[ai-forms] ${seeds.length} 张内置表单，${pages.size} 个 .vue，`
+  + (errors ? `${errors} 个错误` : '字段与页面一致') + (warns ? `，${warns} 条提示` : ''))
+if (errors) process.exit(1)

@@ -7,23 +7,35 @@
 //   applyAssist(dlg, result, { map: { cidr: 'address' } })
 //   applyAssist(dlg, result, { ints: ['rollback'], bools: ['usesPid'], clamp: { rollback: [0, 900] } })
 //
-// 返回实际写入的字段数，调用方据此决定要不要提示「已填入」。
+// 返回 { applied, skipped }。skipped 非空说明提示词库里的 key 和页面模型对不上
+// （改了字段名、或库里的字段是给别的页面用的），这种情况必须提示出来，
+// 否则用户看到的是“AI 没反应”，而日志里一切正常。
+import { ElMessage } from 'element-plus'
+import { Api } from '@/shared/api'
+
 export function applyAssist(target, result, opts = {}) {
-  if (!target || !result) return 0
+  if (!target || !result) return { applied: 0, skipped: [] }
   const src = result.fields || {}
   const map = opts.map || {}
   const ints = new Set(opts.ints || [])
   const bools = new Set(opts.bools || [])
   const clamp = opts.clamp || {}
-  let n = 0
+  const skipped = []
+  let applied = 0
   for (const key of Object.keys(src)) {
     const field = map[key] || key
-    if (!(field in target)) continue          // 表单上没有这个字段，宁可不写
+    if (!(field in target)) {
+      skipped.push(key)
+      continue
+    }
     let v = src[key]
     if (v === undefined || v === null || v === '') continue
     if (ints.has(key)) {
       const num = Number(v)
-      if (!Number.isFinite(num)) continue
+      if (!Number.isFinite(num)) {
+        skipped.push(key)
+        continue
+      }
       v = Math.round(num)
     } else if (bools.has(key)) {
       v = v === true || v === 'true' || v === 1 || v === '1'
@@ -33,15 +45,45 @@ export function applyAssist(target, result, opts = {}) {
     const range = clamp[key]
     if (range && typeof v === 'number') v = Math.max(range[0], Math.min(range[1], v))
     target[field] = v
-    n += 1
+    applied += 1
   }
-  return n
+  if (skipped.length) {
+    // 不是致命错误：把对不上的字段名说清楚，方便改库或改页面
+    ElMessage.warning('AI 建议里有表单上没有的字段：' + skipped.join('、'))
+    console.warn('[ai-assist] 未写入的字段（提示词库与表单模型不一致）:', skipped)
+  }
+  return { applied, skipped }
 }
 
 // 字段级只填一个字段时用：服务端已经收窄，这里再确认一次，避免顺手改整张表
 export function applyAssistOne(target, result, key, opts = {}) {
-  if (!target || !result || !result.fields) return 0
+  if (!target || !result || !result.fields) return { applied: 0, skipped: [] }
   const one = result.fields[key]
-  if (one === undefined) return 0
+  if (one === undefined) return { applied: 0, skipped: [] }
   return applyAssist(target, { ...result, fields: { [key]: one } }, opts)
+}
+
+// ---------------------------------------------------------------------------
+// 改后编辑率：填入只是第一步，用户提交时值被改成什么才是提示词质量的真实反馈。
+// apply 时把建议原样记下，提交时对比；只有「提交了、又和拿到的不一样」才有信息量。
+const pending = new Map() // formKey -> { id, fields }
+
+export function rememberAssist(formKey, id, fields) {
+  if (!formKey || !id || !fields) return
+  pending.set(formKey, { id, fields: { ...fields } })
+}
+
+// values 传弹窗的表单模型（form key 与建议一致，页面改了名的字段对不上就跳过）
+export function noteAssistSubmit(formKey, values) {
+  const p = pending.get(formKey)
+  if (!p || !values) return
+  pending.delete(formKey)
+  const changed = []
+  for (const [k, v] of Object.entries(p.fields)) {
+    if (!(k in values)) continue
+    if (String(values[k] ?? '') !== String(v)) changed.push(k)
+  }
+  if (!changed.length) return
+  // 统计用，失败不影响提交
+  Api.post('/api/v1/ai/assist/edited', { id: p.id, changed }).catch(() => {})
 }

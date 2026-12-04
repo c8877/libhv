@@ -229,7 +229,7 @@ import { copyText, downloadBlob } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
 import AiAssist from '@/components/AiAssist.vue'
-import { applyAssist } from '@/shared/ai-assist.js'
+import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 
 const { isPhone } = useBreakpoint()
 
@@ -282,11 +282,11 @@ const certAiContext = computed(() => ({
   sans: (manual.sans || []).filter((x) => x.value).map((x) => ({ type: x.type, value: x.value })),
 }))
 function applyCertAssist(r) {
-  const n = applyAssist(manual, r, {
+  const { applied } = applyAssist(manual, r, {
     ints: ['days', 'key_bits'],
     clamp: { days: [1, 3650], key_bits: [2048, 4096] },
   })
-  if (n) ElMessage.success('已填入建议值，核对 SAN 后点「签发」')
+  if (applied) ElMessage.success('已填入建议值，核对 SAN 后点「签发」')
 }
 const manualRules = {
   cn: [
@@ -441,6 +441,7 @@ async function doAuto() {
 async function doManual() {
   const ok = await manualRef.value.validate().catch(() => false)
   if (!ok) return
+  noteAssistSubmit('certs.manual.issue', manual)
   await issue({
     cn: manual.cn.trim(),
     role: manual.role,

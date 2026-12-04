@@ -465,6 +465,52 @@ export const DOCS = [
     resp: `{ "ok": true }`,
   },
   {
+    group: 'sys', method: 'GET', path: '/api/v1/ai/forms/:key/versions', minRole: 'operator',
+    summary: '一张表的提示词改动历史（最近 10 版）',
+    params: [{ name: 'key', in: 'path', desc: 'form-key' }],
+    note: '需要 ai.chat。每次保存前会把上一版记下来，含提示词、字段、示例句子与保存人；'
+      + '只留最近 10 版，30 天内的生成/采纳数在列表接口里返回',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/ai/forms/sysop.network.net_static/versions"`,
+    resp: `{ "ok": true, "rows": [{ "id": 8, "form_key": "sysop.network.net_static", "prompt": "…",
+  "fields": [], "enabled": true, "saved_by": "admin#1", "saved_ms": 1796356537000 }] }`,
+  },
+  {
+    group: 'sys', method: 'PUT', path: '/api/v1/ai/forms/:key/versions/:id', minRole: 'admin',
+    summary: '回滚到某一版提示词',
+    params: [
+      { name: 'key', in: 'path', desc: 'form-key' },
+      { name: 'id', in: 'path', desc: '版本 id' },
+    ],
+    note: '需要 settings.write。当前内容会先存进历史，所以回滚本身也能再回滚；只改提示词，不动设备',
+    curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" "$RT/api/v1/ai/forms/sysop.network.net_static/versions/8"`,
+    resp: `{ "ok": true }`,
+  },
+  {
+    group: 'sys', method: 'POST', path: '/api/v1/ai/assist/edited', minRole: 'operator',
+    summary: '提交回执：记录提交时与建议不同的字段',
+    params: [
+      { name: 'id', in: 'body', desc: '建议 id' },
+      { name: 'changed', in: 'body', desc: '被改过的字段名数组' },
+    ],
+    note: '需要 ai.chat。只记字段名，不记值；每份建议只回执一次。'
+      + '「填表提示词」页的「改后编辑率」= 改过的提交数 / 有回执的提交数，越低说明提示词给的值越准',
+    body: `{ "id": 128, "changed": ["gateway"] }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\\
+     -d '{"id":128,"changed":["gateway"]}' "$RT/api/v1/ai/assist/edited"`,
+    resp: `{ "ok": true }`,
+  },
+  {
+    group: 'sys', method: 'POST', path: '/api/v1/ai/assist/adopt', minRole: 'operator',
+    summary: '采纳回执：记录某条建议被真正填入表单',
+    params: [{ name: 'id', in: 'body', desc: '「生成建议」返回的 id' }],
+    note: '需要 ai.chat。「填表提示词」页按 30 天窗口算采纳率（采纳/生成），'
+      + '用来发现哪张表的提示词或上下文该补；重复上报只记第一次',
+    body: `{ "id": 128 }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+     -d '{"id":128}' "$RT/api/v1/ai/assist/adopt"`,
+    resp: `{ "ok": true }`,
+  },
+  {
     group: 'sys', method: 'GET', path: '/api/v1/ai/sessions', minRole: 'operator',
     summary: '本账号的历史会话（最近 10 个，可翻页）',
     params: [

@@ -1016,7 +1016,7 @@ import { can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { bytes, copyText, time } from '@/shared/utils.js'
 import AiAssist from '@/components/AiAssist.vue'
-import { applyAssist } from '@/shared/ai-assist.js'
+import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 
 const props = defineProps({
   devid: { type: String, required: true },
@@ -1180,6 +1180,7 @@ async function loadSysinfo() {
 }
 
 async function runDiag() {
+  noteAssistSubmit('sysop.diag.diag_cmd', diagForm)
   const params = { cmd: diagForm.cmd }
   if (diagNeedsHost.value) params.host = (diagForm.host || '').trim()
   if (diagNeedsIface.value) params.ifname = (diagForm.ifname || '').trim()
@@ -1255,8 +1256,8 @@ const netAiContext = computed(() => {
 })
 
 function applyNetAssist(r) {
-  const n = applyAssist(netDlg, r, { ints: ['rollback'], clamp: { rollback: [0, 900] } })
-  if (n) ElMessage.success('已填入建议值，核对后点「应用」')
+  const { applied } = applyAssist(netDlg, r, { ints: ['rollback'], clamp: { rollback: [0, 900] } })
+  if (applied) ElMessage.success('已填入建议值，核对后点「应用」')
 }
 
 // ---------------------------------------------------------------- 其余表单的 AI 辅助
@@ -1264,22 +1265,22 @@ function applyNetAssist(r) {
 // 这里只做三件事：把当前值给出去、把页面已取到的数据当上下文、把结果写回模型。
 const addrAiValues = computed(() => ({ ifname: addrDlg.ifname, cidr: addrDlg.cidr }))
 function applyAddrAssist(r) {
-  const n = applyAssist(addrDlg, r)
-  if (n) ElMessage.success('已填入建议值，核对后点「添加」')
+  const { applied } = applyAssist(addrDlg, r)
+  if (applied) ElMessage.success('已填入建议值，核对后点「添加」')
 }
 
 const routeAiValues = computed(() => ({
   dst: routeDlg.dst, via: routeDlg.via, dev: routeDlg.dev, metric: routeDlg.metric,
 }))
 function applyRouteAssist(r) {
-  const n = applyAssist(routeDlg, r)
-  if (n) ElMessage.success('已填入建议值，核对后点「添加」')
+  const { applied } = applyAssist(routeDlg, r)
+  if (applied) ElMessage.success('已填入建议值，核对后点「添加」')
 }
 
 const renameAiValues = computed(() => ({ ifname: renameDlg.ifname, name: renameDlg.name }))
 function applyRenameAssist(r) {
-  const n = applyAssist(renameDlg, r)
-  if (n) ElMessage.success('已填入建议值，核对后点「改名」')
+  const { applied } = applyAssist(renameDlg, r)
+  if (applied) ElMessage.success('已填入建议值，核对后点「改名」')
 }
 
 const coreAiValues = computed(() => ({
@@ -1296,8 +1297,8 @@ const coreAiContext = computed(() => {
   }
 })
 function applyCoreAssist(r) {
-  const n = applyAssist(coreDlg, r, { bools: ['usesPid'] })
-  if (n) ElMessage.success('已填入建议值，核对后点「保存」')
+  const { applied } = applyAssist(coreDlg, r, { bools: ['usesPid'] })
+  if (applied) ElMessage.success('已填入建议值，核对后点「保存」')
 }
 
 const rlimitAiValues = computed(() => ({ soft: rlimitDlg.soft, hard: rlimitDlg.hard }))
@@ -1308,8 +1309,8 @@ const rlimitAiContext = computed(() => ({
   limits: (limitsOut.value && limitsOut.value.rows) || [],
 }))
 function applyRlimitAssist(r) {
-  const n = applyAssist(rlimitDlg, r)
-  if (n) ElMessage.success('已填入建议值，核对后点「保存」')
+  const { applied } = applyAssist(rlimitDlg, r)
+  if (applied) ElMessage.success('已填入建议值，核对后点「保存」')
 }
 
 const fwAiValues = computed(() => ({ chain: fwForm.chain, spec: fwForm.spec }))
@@ -1324,8 +1325,8 @@ const fwAiContext = computed(() => {
   }
 })
 function applyFwAssist(r) {
-  const n = applyAssist(fwForm, r)
-  if (n) ElMessage.success('已填入建议值，核对后点「添加」')
+  const { applied } = applyAssist(fwForm, r)
+  if (applied) ElMessage.success('已填入建议值，核对后点「添加」')
 }
 
 const diagAiValues = computed(() => ({
@@ -1344,8 +1345,8 @@ const diagAiContext = computed(() => {
   }
 })
 function applyDiagAssist(r) {
-  const n = applyAssist(diagForm, r, { ints: ['lines'], clamp: { lines: [10, 2000] } })
-  if (n) ElMessage.success('已填入建议值，核对后点「执行」')
+  const { applied } = applyAssist(diagForm, r, { ints: ['lines'], clamp: { lines: [10, 2000] } })
+  if (applied) ElMessage.success('已填入建议值，核对后点「执行」')
 }
 
 const straceAiValues = computed(() => ({
@@ -1357,11 +1358,11 @@ const straceAiValues = computed(() => ({
 // 页面上没有进程列表，只能如实告诉模型「pid 由用户确认」
 const straceAiContext = computed(() => ({ note: '页面没有进程列表，pid 需用户自己确认' }))
 function applyStraceAssist(r) {
-  const n = applyAssist(straceForm, r, {
+  const { applied } = applyAssist(straceForm, r, {
     ints: ['pid', 'seconds', 'lines'],
     clamp: { seconds: [1, 20], lines: [20, 800] },
   })
-  if (n) ElMessage.success('已填入建议值，核对后点「开始跟踪」')
+  if (applied) ElMessage.success('已填入建议值，核对后点「开始跟踪」')
 }
 
 const netRules = computed(() => ({
@@ -1433,6 +1434,7 @@ function openNetDlg(row) {
 async function submitNet() {
   if (!netFormRef.value) return
   try { await netFormRef.value.validate() } catch (e) { return }
+  noteAssistSubmit(netAiKey.value, netDlg)
   const op = netDlg.mode === 'dhcp' ? 'net_dhcp' : 'net_static'
   const params = { ifname: netDlg.ifname, rollback_sec: netDlg.rollback }
   if (netDlg.mode === 'static') {
@@ -1484,6 +1486,7 @@ function openRouteDlg() {
 async function submitRoute() {
   if (!routeFormRef.value) return
   try { await routeFormRef.value.validate() } catch (e) { return }
+  noteAssistSubmit('sysop.network.route_add', routeDlg)
   const params = { dst: routeDlg.dst.trim(), dev: routeDlg.dev.trim() }
   if (routeDlg.via.trim()) params.via = routeDlg.via.trim()
   if (routeDlg.metric.trim()) params.metric = Number(routeDlg.metric.trim())
@@ -1662,6 +1665,7 @@ function openAddrDlg() {
 async function submitAddr() {
   if (!addrFormRef.value) return
   try { await addrFormRef.value.validate() } catch (e) { return }
+  noteAssistSubmit('sysop.addr.add_addr', addrDlg)
   addrDlg.saving = true
   try {
     await doOp('net_addr_add', { ifname: addrDlg.ifname, cidr: addrDlg.cidr }, '地址已添加')
@@ -1683,6 +1687,7 @@ function openRenameDlg() {
 async function submitRename() {
   if (!renameFormRef.value) return
   try { await renameFormRef.value.validate() } catch (e) { return }
+  noteAssistSubmit('sysop.network.iface_rename', renameDlg)
   renameDlg.saving = true
   try {
     await doOp('net_rename', { ifname: renameDlg.ifname, name: renameDlg.name }, '接口已改名')
@@ -1735,6 +1740,7 @@ async function loadInfo() {
 }
 
 async function runStrace() {
+  noteAssistSubmit('sysop.diag.strace', straceForm)
   straceLoading.value = true
   straceOut.value = await call('strace', {
     pid: straceForm.pid,
@@ -1787,6 +1793,7 @@ async function saveCore() {
     ElMessage.warning('请填写 core_pattern')
     return
   }
+  noteAssistSubmit('sysop.core.core_pattern', coreDlg)
   coreDlg.saving = true
   try {
     const d = await doOp('core_set', {
@@ -1816,6 +1823,7 @@ function openRlimitDlg(row) {
 }
 
 async function saveRlimit() {
+  noteAssistSubmit('sysop.rlimit.rlimit_set', rlimitDlg)
   rlimitDlg.saving = true
   try {
     await doOp('rlimit_set', {
@@ -1851,6 +1859,7 @@ function addFwRule() {
     return
   }
   confirmed(`在 ${fwChainName(fwForm.chain)} 末尾添加规则：${fwForm.spec.trim()}？`, async () => {
+    noteAssistSubmit('sysop.fw.fw_add', fwForm)
     fwForm.saving = true
     try {
       await doOp('fw_add', { chain: fwForm.chain, spec: fwForm.spec.trim() }, '已添加')

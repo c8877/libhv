@@ -198,52 +198,88 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (actor.empty()) actor = "anonymous";
 
     d.spawn([d, ctx, endpoint, model, key, insecure, messages, fields, focus, page, action, actor,
-             form_key]() {
-        json doc;
-        std::string err;
-        // 推理类模型（deepseek-reasoner 等）的思维链也算 completion_tokens，
-        // 900 会被思维链吃光、正文为空；给足预算，仍由 40s 超时兜底。
-        if (!aiModelJson(endpoint, key, model, messages, 2400, 0.2, 60, insecure, doc, err)) {
-            json resp;
-            resp["error"] = err;
-            sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY,
-                          resp.dump(-1, ' ', false, json::error_handler_t::replace));
-            return;
-        }
-
-        std::string content;
-        std::string finish;
-        if (doc.contains("choices") && doc["choices"].is_array() && !doc["choices"].empty()) {
-            json ch = doc["choices"][0];
-            finish = ch.value("finish_reason", std::string());
-            json msg = ch.contains("message") ? ch["message"] : json::object();
-            if (msg.contains("content") && msg["content"].is_string())
-                content = msg["content"].get<std::string>();
-        }
-        json out = parseLooseJson(content);
-
+             form_key, values, context]() {
+        json msgs = messages;
+        json out = json::object();
         json of = json::object();
         json reasons = json::object();
-        if (out.contains("fields") && out["fields"].is_object()) {
-            for (auto& f : fields) {
-                std::string k = f.value("key", std::string());
-                if (k.empty() || !out["fields"].contains(k)) continue;
-                std::string v = valueText(out["fields"][k]);
-                if (v.empty() || v.size() > 200) continue;
-                of[k] = v;
-                if (out.contains("reasons") && out["reasons"].is_object() &&
-                    out["reasons"].contains(k) && out["reasons"][k].is_string())
-                    reasons[k] = clampText(out["reasons"][k].get<std::string>(), 200);
+        std::string finish;
+        std::string content;
+        std::string violation;
+        std::string firstErr;   // 第一次没通过校验的原因：重试若连字段都没给，也要报这个
+        bool have = false;
+
+        // 最多两轮：第一轮不过校验就带着原因让模型改一次，还不过就拒绝。
+        // 不追求“总能给出值”——给错值比不给更麻烦。
+        for (int attempt = 0; attempt < 2 && !have; ++attempt) {
+            json doc;
+            std::string err;
+            // 推理类模型（deepseek-reasoner 等）的思维链也算 completion_tokens，
+            // 900 会被思维链吃光、正文为空；给足预算，仍由 60s 超时兜底。
+            if (!aiModelJson(endpoint, key, model, msgs, 2400, 0.2, 60, insecure, doc, err)) {
+                json resp;
+                resp["error"] = err;
+                sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY,
+                              resp.dump(-1, ' ', false, json::error_handler_t::replace));
+                return;
+            }
+            content.clear();
+            finish.clear();
+            if (doc.contains("choices") && doc["choices"].is_array() && !doc["choices"].empty()) {
+                json ch = doc["choices"][0];
+                finish = ch.value("finish_reason", std::string());
+                json msg = ch.contains("message") ? ch["message"] : json::object();
+                if (msg.contains("content") && msg["content"].is_string())
+                    content = msg["content"].get<std::string>();
+            }
+            out = parseLooseJson(content);
+
+            of = json::object();
+            reasons = json::object();
+            if (out.contains("fields") && out["fields"].is_object()) {
+                for (auto& f : fields) {
+                    std::string k = f.value("key", std::string());
+                    if (k.empty() || !out["fields"].contains(k)) continue;
+                    std::string v = valueText(out["fields"][k]);
+                    if (v.empty() || v.size() > 200) continue;
+                    of[k] = v;
+                    if (out.contains("reasons") && out["reasons"].is_object() &&
+                        out["reasons"].contains(k) && out["reasons"][k].is_string())
+                        reasons[k] = clampText(out["reasons"][k].get<std::string>(), 200);
+                }
+            }
+            if (of.empty()) {
+                logf_("[ai] assist empty fields: form=%s finish=%s raw=%s", form_key.c_str(),
+                      finish.c_str(), clampText(content, 400).c_str());
+                violation = !firstErr.empty()
+                                ? firstErr
+                                : ((finish == "length")
+                                       ? "模型输出被截断（思维链占满了预算），换一个非推理模型或缩短说明再试"
+                                       : "模型没有给出可用的建议，换个说法再试一次");
+                break;
+            }
+
+            violation = aiValidateSuggestion(form_key, fields, of, values, context);
+            if (violation.empty()) {
+                have = true;
+                break;
+            }
+            logf_("[ai] assist rejected: form=%s why=%s attempt=%d", form_key.c_str(),
+                  violation.c_str(), attempt + 1);
+            if (firstErr.empty()) firstErr = violation;
+            if (attempt == 0) {
+                msgs.push_back({{"role", "assistant"}, {"content", content}});
+                msgs.push_back({{"role", "user"},
+                                {"content", "上一版没通过校验：" + violation +
+                                                "。请按上面同样的 JSON 格式修正这一处，不要改其它字段。"}});
             }
         }
-        if (of.empty()) {
-            logf_("[ai] assist empty fields: finish=%s raw=%s", finish.c_str(),
-                  clampText(content, 400).c_str());
+
+        if (!have) {
             json resp;
-            resp["error"] = (finish == "length")
-                                ? "模型输出被截断（思维链占满了预算），换一个非推理模型或缩短说明再试"
-                                : "模型没有给出可用的建议，换个说法再试一次";
-            sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY,
+            resp["error"] = violation.empty() ? "没有给出可用的建议"
+                                              : ("AI 给的值没通过校验：" + violation);
+            sendIfRunning(d, ctx, HTTP_STATUS_UNPROCESSABLE_ENTITY,
                           resp.dump(-1, ' ', false, json::error_handler_t::replace));
             return;
         }
@@ -277,12 +313,15 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         data["warnings"] = warnings;
         data["risk"] = risk;
 
+        long long sid = 0;
+        if (!form_key.empty())
+            d.db->aiAssistLogAdd(form_key, actor, of.dump(), risk, sid);
+
         json resp;
         resp["ok"] = true;
         resp["data"] = data;
-        if (doc.contains("usage") && doc["usage"].is_object())
-            resp["usage"] = doc["usage"];
-        resp["model"] = doc.value("model", model);
+        if (sid > 0) resp["id"] = sid;
+        resp["model"] = model;
         sendIfRunning(d, ctx, resp.dump(-1, ' ', false, json::error_handler_t::replace));
         std::string target = page.empty() ? std::string("-") : page;
         std::string detail = "fields=" + std::to_string(of.size()) + " risk=" + risk;
