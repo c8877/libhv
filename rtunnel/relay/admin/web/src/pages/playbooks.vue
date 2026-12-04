@@ -145,6 +145,8 @@
     </el-form>
     <template #footer>
       <el-button @click="dlg = false">取消</el-button>
+      <AiAssist v-if="aiReady" mode="form" form-key="playbooks.rule.edit"
+                :values="aiValues" :context="aiContext" @apply="applyAi" />
       <el-button type="primary" :loading="saving" @click="save">保存</el-button>
     </template>
   </el-dialog>
@@ -155,6 +157,8 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
 import { time } from '@/shared/utils.js'
+import AiAssist from '@/components/AiAssist.vue'
+import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 
 const rules = ref([])
 const fires = ref([])
@@ -165,6 +169,29 @@ const dlg = ref(false)
 const autoMaxRisk = ref(1)
 
 const canWrite = computed(() => can('playbook.write'))
+const aiReady = computed(() => can('ai.chat') && canWrite.value)
+
+// AI 只看得到页面上已有的东西：事件候选、已有规则名、全局风险上限
+const aiValues = computed(() => ({
+  name: form.name, event: form.event, devid_glob: form.devid_glob,
+  argvText: form.argvText, verifyText: form.verifyText,
+  auto_apply: String(form.auto_apply), cooldown_s: String(form.cooldown_s),
+  max_per_hour: String(form.max_per_hour), note: form.note,
+}))
+const aiContext = computed(() => ({
+  events: EVENTS.map((e) => e.value),
+  auto_max_risk: autoMaxRisk.value,
+  existing_names: rules.value.slice(0, 60).map((r) => r.name || ''),
+}))
+
+function applyAi(r) {
+  const { applied } = applyAssist(form, r, {
+    ints: ['cooldown_s', 'max_per_hour'],
+    bools: ['auto_apply'],
+    clamp: { cooldown_s: [0, 86400], max_per_hour: [0, 1000] },
+  })
+  if (applied) ElMessage.success('已填入建议值，核对命令后再点「保存」')
+}
 
 const EVENTS = [
   { value: 'device.online', label: '设备上线' },
@@ -263,6 +290,7 @@ async function save() {
   const argv = lines(form.argvText)
   if (!form.name.trim()) { ElMessage.warning('请填写名称'); return }
   if (!argv.length) { ElMessage.warning('命令不能为空'); return }
+  noteAssistSubmit('playbooks.rule.edit', form)
   saving.value = true
   try {
     const body = {

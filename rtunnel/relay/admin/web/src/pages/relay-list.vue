@@ -299,6 +299,8 @@
     </el-form>
     <template #footer>
       <el-button @click="dlg = false">取消</el-button>
+      <AiAssist v-if="aiReady && !editId" mode="form" form-key="relay.dict.add"
+                :values="aiValues" :context="aiContext" @apply="applyAi" />
       <el-button type="primary" :loading="saving" @click="submitDict">保存</el-button>
     </template>
   </el-dialog>
@@ -321,6 +323,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { time } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
+import { can } from '@/shared/store.js'
+import AiAssist from '@/components/AiAssist.vue'
+import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 
 const { isPhone } = useBreakpoint()
 
@@ -456,6 +461,18 @@ const importText = ref('')
 const editId = ref(0)
 const formRef = ref(null)
 const form = reactive({ host: '', port: 18443, name: '', description: '', enabled: true })
+const aiReady = computed(() => can('ai.chat'))
+// AI 只需要知道「已经有哪些地址」，别让它加重复的
+const aiValues = computed(() => ({
+  host: form.host, port: String(form.port), name: form.name, description: form.description,
+}))
+const aiContext = computed(() => ({
+  existing: dict.value.slice(0, 200).map((r) => (r.host || '') + ':' + r.port),
+}))
+function applyAi(r) {
+  const { applied } = applyAssist(form, r, { ints: ['port'], clamp: { port: [1, 65535] } })
+  if (applied) ElMessage.success('已填入建议值，核对后点「保存」')
+}
 const editPos = computed(() => (editId.value ? posOf(editId.value) : 0))
 const rules = {
   host: [{ required: true, message: '请填写地址', trigger: 'blur' }],
@@ -484,6 +501,7 @@ async function submitDict() {
   if (!formRef.value) return
   const ok = await formRef.value.validate().catch(() => false)
   if (!ok) return
+  noteAssistSubmit('relay.dict.add', form)
   saving.value = true
   try {
     const body = {

@@ -71,6 +71,8 @@
       </div>
 
       <div class="nm-run">
+        <AiAssist v-if="aiReady" mode="form" form-key="device.nmap.scan"
+                  :fields="aiFields" :values="aiValues" :context="aiContext" @apply="applyAi" />
         <el-button type="primary" :loading="running" :disabled="nmapCap === 0" @click="run">
           {{ running ? '扫描中… ' + elapsed + 's' : '开始扫描' }}
         </el-button>
@@ -192,7 +194,10 @@
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Api } from '@/shared/api.js'
+import { can } from '@/shared/store.js'
 import { SCENARIO_MAP, buildPreview, defaultsFor } from '@/shared/nmap-scenarios.js'
+import AiAssist from '@/components/AiAssist.vue'
+import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 
 const props = defineProps({
   devid: { type: String, default: '' },
@@ -219,6 +224,64 @@ const rules = computed(() => {
   return out
 })
 const preview = computed(() => buildPreview(props.profile, form, props.target))
+
+// ---------------------------------------------------------------- AI 参数建议
+// 字段定义直接取当前场景：这张表没有固定字段，提示词库里那一行 fields 是空的，
+// 页面把「现在能调的参数」连同类型、候选值、范围一起发给模型，和校验层用同一份定义。
+const aiReady = computed(() => can('ai.chat'))
+const aiFields = computed(() => fields.value.map((f) => {
+  const o = { key: f.key, label: f.label, hint: f.hint || '' }
+  if (f.type === 'number' || f.type === 'slider') {
+    o.type = 'int'
+    if (f.min != null) o.min = f.min
+    if (f.max != null) o.max = f.max
+  } else if (f.type === 'switch') {
+    o.type = 'bool'
+  } else if (f.type === 'checkbox-group') {
+    o.type = 'list'
+    o.options = f.options.map((x) => String(x.value))
+  } else if (f.type === 'radio' || f.type === 'select') {
+    o.type = 'enum'
+    o.options = f.options.map((x) => String(x.value))
+    o.hint = f.options.map((x) => x.value + '=' + x.label + (x.hint ? '(' + x.hint + ')' : '')).join('；')
+  } else {
+    o.type = 'text'
+  }
+  return o
+}))
+const aiOpts = computed(() => {
+  const out = { ints: [], bools: [], arrays: [], arrayOptions: {}, clamp: {} }
+  for (const f of fields.value) {
+    if (f.type === 'number' || f.type === 'slider') {
+      out.ints.push(f.key)
+      if (f.min != null) out.clamp[f.key] = [f.min, f.max]
+    } else if (f.type === 'switch') {
+      out.bools.push(f.key)
+    } else if (f.type === 'checkbox-group') {
+      out.arrays.push(f.key)
+      out.arrayOptions[f.key] = f.options.map((x) => String(x.value))
+    }
+  }
+  return out
+})
+const aiValues = computed(() => {
+  const o = {}
+  for (const f of fields.value) {
+    const v = form[f.key]
+    o[f.key] = Array.isArray(v) ? v.join(',') : String(v ?? '')
+  }
+  return o
+})
+const aiContext = computed(() => ({
+  scenario: { id: props.profile, label: scenario.value.label, hint: scenario.value.hint },
+  target: props.target,
+  nmap_installed: props.nmapCap !== 0,
+}))
+
+function applyAi(r) {
+  const { applied } = applyAssist(form, r, aiOpts.value)
+  if (applied) ElMessage.success('已填入参数，核对命令预览后再点「开始扫描」')
+}
 
 const running = ref(false)
 const elapsed = ref(0)
@@ -256,6 +319,7 @@ async function run() {
   }
   const ok = await formRef.value.validate().catch(() => false)
   if (!ok) return
+  noteAssistSubmit('device.nmap.scan', form)
   error.value = ''
   result.value = null
   stopped = false

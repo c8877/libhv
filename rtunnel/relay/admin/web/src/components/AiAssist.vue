@@ -128,6 +128,10 @@ function cacheKey() {
     k: props.formKey,
     f: props.focus,
     v: props.values,
+    // 字段和上下文都参与：同一张表的字段是动态给的时候（nmap 各场景共用一个 key），
+    // 只看 values 会把「主机发现」的建议拿给「端口扫描」用
+    d: props.fields,
+    c: props.context,
     i: intent.value.trim(),
   })
 }

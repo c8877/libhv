@@ -124,6 +124,8 @@
 
       <template #footer>
         <el-button @click="dlg = false">关闭</el-button>
+        <AiAssist v-if="aiReady" mode="form" form-key="lan.deploy.host"
+                  :values="aiValues" :context="aiContext" @apply="applyAi" />
         <el-button type="primary" :loading="deploying" :disabled="!!jobId && jobRunning" @click="submit">
           {{ jobId && !jobRunning ? '重新部署' : '开始部署' }}
         </el-button>
@@ -135,6 +137,9 @@
 <script setup>
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { can } from '@/shared/store.js'
+import AiAssist from '@/components/AiAssist.vue'
+import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 import { Api } from '@/shared/api.js'
 import { SCENARIOS } from '@/shared/nmap-scenarios.js'
 
@@ -254,6 +259,19 @@ const rules = {
   server: [{ required: true, message: '填 relay 的 host:port', trigger: 'blur' }],
 }
 
+const aiReady = computed(() => can('ai.chat') && props.canWrite)
+// 密码不交给模型：字段里只放用户名、提权、包类型、端口
+const aiValues = computed(() => ({
+  username: form.username, sudo: String(form.sudo), variant: form.variant, allow: form.allow,
+}))
+const aiContext = computed(() => ({
+  target: form.host, port: form.port, via: props.devid,
+}))
+function applyAi(r) {
+  const { applied } = applyAssist(form, r, { bools: ['sudo'] })
+  if (applied) ElMessage.success('已填入建议值，密码仍需你自己填')
+}
+
 const jobId = ref(0)
 const jobStatus = ref('')
 const jobStep = ref('')
@@ -308,6 +326,7 @@ function pickPkg(pkgs, arch, variant) {
 async function submit() {
   const ok = await formRef.value.validate().catch(() => false)
   if (!ok) return
+  noteAssistSubmit('lan.deploy.host', form)
   deploying.value = true
   jobError.value = ''
   try {

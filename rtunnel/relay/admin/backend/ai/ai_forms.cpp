@@ -160,6 +160,170 @@ const FormSeed kFormSeeds[] = {
         R"TXT([{"key":"cn","label":"CN（主题名）","type":"text","hint":"devid 或域名","required":true},{"key":"days","label":"有效期","type":"int","hint":"天，365 / 825 / 3650"},{"key":"key_type","label":"密钥算法","type":"enum","hint":"ec 或 rsa"},{"key":"key_bits","label":"密钥长度","type":"int","hint":"rsa 用 2048/4096"}])TXT",
         R"TXT(["给这台设备签一张一年的证书","内网服务，兼容老设备用 RSA"])TXT",
     },
+    // ---------------------------------------------------------------- 自动处置规则
+    {
+        "playbooks.rule.edit",
+        "playbooks", "edit", "#/playbooks",
+        "告警规则 · 新建/编辑",
+        R"TXT(写一条「事件触发的自动处置」规则。命令会在匹配的设备上按 argv 执行，不经过 shell，
+所以在设备上实际会跑什么，写之前就要想清楚。
+- name 说清「什么事件 → 做什么」，例如「离线后重启 agent」。
+- event 从 options 里选；只有用户明确说要匹配所有告警才用 *。
+- devid_glob 默认 *；用户点名了设备就写成那台（或 dev* 这类前缀）。
+- argvText 每行一段：第一行是可执行程序，后面是参数。不要写 sh -c、管道、重定向，这里没有 shell。
+  只给只读或低风险的命令（查看状态、重启单个服务）；清数据、改系统配置、关机重启这类不要主动给，
+  用户要求时在 warnings 里写明后果。
+- verifyText 是复核命令（exit_code=0 才算成功），能写就写，例如 systemctl is-active nginx。
+- auto_apply 默认 false；改成 true 必须同时给 max_per_hour（>0），否则事件反复触发会无限执行。
+- cooldown_s 按事件节奏给：上线/离线 300 左右，告警类 600 以上。)TXT",
+        R"TXT([{"key":"name","label":"名称","type":"text","required":true,"hint":"什么事件 → 做什么"},{"key":"event","label":"触发事件","type":"enum","options":["device.online","device.offline","task.failed","cert.expiring","*"],"hint":"设备上线/离线、任务失败、证书将过期、任意告警"},{"key":"devid_glob","label":"设备匹配","type":"text","hint":"* 或 dev*、mp135"},{"key":"argvText","label":"命令","type":"argv","required":true,"hint":"每行一段，第一行是程序，不经过 shell"},{"key":"verifyText","label":"复核命令","type":"argv","hint":"每行一段；exit_code=0 才算成功"},{"key":"auto_apply","label":"自动执行","type":"bool","hint":"true=不用审批直接执行"},{"key":"cooldown_s","label":"冷却","type":"int","min":0,"max":86400,"hint":"秒，0=不冷却"},{"key":"max_per_hour","label":"每小时上限","type":"int","min":0,"max":1000,"hint":"次，0=不限；自动执行时必须 >0"},{"key":"note","label":"备注","type":"text","hint":"可选"}])TXT",
+        R"TXT(["设备离线后自动重启 agent","证书快到期时发一条提醒"])TXT",
+    },
+    // ---------------------------------------------------------------- nmap（字段由场景动态给）
+    {
+        "device.nmap.scan",
+        "device.nmap", "scan", "#/agents/:devid",
+        "局域网 · nmap 参数",
+        R"TXT(这是在设备上跑 nmap 的参数表单。fields 由当前场景（主机发现/端口扫描/服务识别/系统识别/脚本/综合/自定义）
+动态给出，含义看每个字段的 label 和 hint。
+- 只调 fields 里出现的参数；场景没有的参数不要凭空补。
+- 目标在 context.target；exclude 只填用户点名的地址，不要替用户排除网关或管理机。
+- timing 越大越快也越容易被记录：生产网段默认 3-4，用户说要隐蔽时才往下调。
+- 脚本分类默认 default 或 safe；vuln 需要用户明确说要查漏洞；brute、exploit 不要主动给。
+- scan_type 用 syn 需要设备上有 root（看 context.priv）。
+- 一次扫不完就缩小范围（Top 100、限制端口），并在 summary 里说明预计耗时。)TXT",
+        R"TXT([])TXT",
+        R"TXT(["快速看一下这个网段里有哪些主机","只扫 Web 和数据库的常用端口","对这台做服务识别，看是什么版本"])TXT",
+    },
+    // ---------------------------------------------------------------- 部署选项
+    {
+        "deploy.agent.options",
+        "deploy", "options", "#/deploy",
+        "部署 · 安装选项",
+        R"TXT(给一台目标机装 rtunnel 组件时的安装选项。
+- devid 是设备的唯一标识，用小写字母/数字/._-，按用途或位置起名（line3-plc01、office-gw）；
+  用户给了名字就原样用，不要改写。
+- allow 是设备侧允许被转发的端口，逗号分隔；只放用户提到的服务端口，默认 22。
+- variant：目标机内存紧张、或用户要小包/不要本地页时用 lite，否则 web。
+- prefix 留空用默认；只有用户指定安装目录时才给，且必须是绝对路径。
+- no_units：context.probe.systemd 为 false（容器/临时目录）时才建议 true。
+- admin_port 只在装 relay 且用户要求改管理端口时给。)TXT",
+        R"TXT([{"key":"variant","label":"安装包","type":"enum","options":["web","lite"],"hint":"web 含设备本地页，lite 体积小"},{"key":"devid","label":"设备 ID","type":"text","required":true,"hint":"小写字母/数字/._-，1-64"},{"key":"allow","label":"允许端口","type":"list","hint":"逗号分隔，如 22,8080"},{"key":"admin_port","label":"管理端口","type":"int","min":1,"max":65535,"hint":"仅装 relay 时有意义"},{"key":"prefix","label":"安装目录","type":"text","hint":"留空用默认 /opt/rtunnel/<组件>"},{"key":"no_units","label":"只装文件","type":"bool","hint":"不接管 systemd"}])TXT",
+        R"TXT(["这是一台工控机，装精简版，只开 22","装到 /data/rtunnel 下"])TXT",
+    },
+    // ---------------------------------------------------------------- 中继地址
+    {
+        "relay.dict.add",
+        "relay-list", "add", "#/relay-list",
+        "中继地址 · 新增",
+        R"TXT(往中继地址字典里加一条 relay 地址。
+- host 来自用户给的地址；去掉协议头、路径和端口，端口写进 port（没说端口就是 18443）。
+- context.existing 里已有的地址不要再加一遍。
+- name 用「主 relay / 备 relay / 区域-用途」这类一眼能分清的短名；description 写用途或机房位置，没依据就留空。)TXT",
+        R"TXT([{"key":"host","label":"地址","type":"text","required":true,"hint":"IP 或域名，不带端口和协议"},{"key":"port","label":"端口","type":"int","min":1,"max":65535,"hint":"默认 18443"},{"key":"name","label":"名称","type":"text","hint":"如 主 relay / 备 relay"},{"key":"description","label":"备注","type":"text","hint":"用途或机房位置"}])TXT",
+        R"TXT(["把 10.0.0.3 加成备 relay"])TXT",
+    },
+    // ---------------------------------------------------------------- 经设备接入新主机
+    {
+        "lan.deploy.host",
+        "lan", "deploy", "#/agents/:devid",
+        "接入新主机 · 安装选项",
+        R"TXT(经一台已接入的设备，把局域网里另一台主机接入 rtunnel。
+- 只给 username、sudo、variant、allow；密码必须由用户自己填，绝对不要给。
+- username 默认 root；用户说是普通用户登录时就用那个用户名，并把 sudo 设为 true（装服务和写 /opt 要提权）。
+- allow 是新主机允许被转发的端口，默认 22；用户提到要访问的服务端口再加。
+- variant：目标是嵌入式/内存小、或用户要小包时用 lite，否则 web。)TXT",
+        R"TXT([{"key":"username","label":"SSH 用户","type":"text","hint":"默认 root"},{"key":"sudo","label":"sudo","type":"bool","hint":"需要 sudo 提权"},{"key":"variant","label":"安装包","type":"enum","options":["web","lite"],"hint":"web 含设备本地页，lite 体积小"},{"key":"allow","label":"允许端口","type":"list","hint":"逗号分隔，留空不开放"}])TXT",
+        R"TXT(["用 ops 账号登录，装精简版"])TXT",
+    },
+    // ---------------------------------------------------------------- 字典
+    {
+        "dicts.ports.add",
+        "dicts", "add_port", "#/dicts",
+        "字典 · 新增端口",
+        R"TXT(往端口字典里加一条。用户通常说的是服务名（「把 Modbus 加上」），要把它换成端口号。
+- value 写端口或范围：单个端口如 502，范围如 8000-8100；一个服务只加一条，范围从小到大。
+- name 用服务的通用名（Modbus TCP、RTSP），description 写一句用途或默认协议。
+- 不确定端口号就不要给：在 summary 里说明「需要确认端口」，不要猜。context.existing 里已有的不再加。)TXT",
+        R"TXT([{"key":"value","label":"端口","type":"text","required":true,"hint":"22 或 8000-8100"},{"key":"name","label":"名称","type":"text","hint":"服务通用名"},{"key":"description","label":"说明","type":"text","hint":"用途或协议"}])TXT",
+        R"TXT(["把 Modbus TCP 加上","加一段临时端口 8000-8100"])TXT",
+    },
+    {
+        "dicts.ttys.add",
+        "dicts", "add_tty", "#/dicts",
+        "字典 · 新增串口",
+        R"TXT(往串口字典里加一条。
+- value 是设备上的串口路径或通配：/dev/ttyS0、/dev/ttyUSB*、/dev/ttyAMA0；用户说了就用用户的，没说就别猜。
+- name 写接的是什么（PLC / 电表 / 条码枪），description 写波特率等参数（用户给了才写）。)TXT",
+        R"TXT([{"key":"value","label":"路径","type":"text","required":true,"hint":"/dev/ttyS0 或 ttyUSB*"},{"key":"name","label":"名称","type":"text","hint":"接的是什么设备"},{"key":"description","label":"说明","type":"text","hint":"波特率等"}])TXT",
+        R"TXT(["把 USB 转串口加进来，接的是电表"])TXT",
+    },
+    // ---------------------------------------------------------------- 账号 / 租户 / 令牌
+    {
+        "accounts.create",
+        "accounts", "create", "#/accounts",
+        "账号 · 新建",
+        R"TXT(新建一个管理台登录账号。
+- username 用小写字母/数字/._-，按「姓名拼音或工号」这类稳定写法；用户给了就原样用。
+  context.existing_usernames 里已有的不要重复。
+- role：只看信息用 viewer；要执行操作用 operator；要管账号和配置用 manager。
+  拿不准就给最小的 viewer，并在 summary 里说明可以再调高。
+- 密码由用户自己设，不要给。)TXT",
+        R"TXT([{"key":"username","label":"用户名","type":"text","required":true,"hint":"小写字母/数字/._-"},{"key":"role","label":"角色","type":"enum","options":["viewer","operator","manager"],"hint":"浏览者/操作员/管理员"}])TXT",
+        R"TXT(["给巡检同事建一个只读账号"])TXT",
+    },
+    {
+        "tenants.create",
+        "tenants", "create", "#/tenants",
+        "租户 · 新建",
+        R"TXT(新建一个租户（一组账号/设备/配额的隔离单元）。
+- name 用客户或产线的简称，2-32 个字；context.existing 里已有的不要重复。
+- note 写一句用途或联系人角色，不写具体姓名电话。)TXT",
+        R"TXT([{"key":"name","label":"名称","type":"text","required":true,"hint":"客户或产线简称"},{"key":"note","label":"备注","type":"text","hint":"用途"}])TXT",
+        R"TXT(["给三号线单独建一个租户"])TXT",
+    },
+    {
+        "tokens.create",
+        "tokens", "create", "#/tokens",
+        "API Token · 新建",
+        R"TXT(给脚本或外部系统签一个管理 API 令牌。
+- name 写用途或来源（构建机 / 监控采集 / 巡检脚本）。
+- expires_in_days 从 options 里选：临时联调 7，常用 30，长期 90；只有用户明确说要永久时才用 0。
+- 令牌本身和权限由页面后续步骤决定，这里只填这两项。)TXT",
+        R"TXT([{"key":"name","label":"名称","type":"text","required":true,"hint":"用途或来源"},{"key":"expires_in_days","label":"有效期","type":"int","options":[0,7,30,90,365],"hint":"天；0=永久"}])TXT",
+        R"TXT(["给监控采集用一个，一个月后过期"])TXT",
+    },
+    {
+        "access.account.create",
+        "access", "create_account", "#/access",
+        "接入账号 · 新建",
+        R"TXT(新建一个接入账号（客户端 --user 用的身份）。
+- username 用小写字母/数字/._-，一般是「设备或系统名-用途」；用户给了就原样用。
+  context.existing_usernames 里已有的不要重复。
+- display_name 写中文展示名，note 写一句用途；没依据就留空。)TXT",
+        R"TXT([{"key":"username","label":"用户名","type":"text","required":true,"hint":"与客户端 --user 一致"},{"key":"display_name","label":"展示名","type":"text","hint":"可选"},{"key":"note","label":"备注","type":"text","hint":"可选"}])TXT",
+        R"TXT(["给厂区的网关建一个接入账号"])TXT",
+    },
+    {
+        "access.token.create",
+        "access", "create_token", "#/access",
+        "接入 Token · 新建",
+        R"TXT(给一个接入账号新建一枚接入 Token。
+- name 写用途（构建机 / 巡检）。
+- expires_in_days 从 options 里选，默认 30；只有用户明确说要永久才用 0。
+- quota_gb：用户说了流量上限才给（GB，0=不限），周期默认 monthly。)TXT",
+        R"TXT([{"key":"name","label":"名称","type":"text","required":true,"hint":"用途"},{"key":"expires_in_days","label":"有效期","type":"int","options":[0,7,30,90,365],"hint":"天；0=永久"},{"key":"quota_gb","label":"流量配额","type":"text","hint":"GB，0=不限"},{"key":"quota_period","label":"周期","type":"enum","options":["monthly","daily","total"],"hint":"每月/每日/总量"}])TXT",
+        R"TXT(["给巡检脚本用，每月 10G"])TXT",
+    },
+    {
+        "agents.rename",
+        "agents", "rename", "#/agents",
+        "设备 · 命名",
+        R"TXT(给设备起一个展示名。名字要一眼看出位置或用途（三号线-PLC01 / 机房网关），
+保留用户给的名字不改写；context 里有型号或系统时可以参考，没有就不要编。最长 64 字。)TXT",
+        R"TXT([{"key":"name","label":"命名","type":"text","required":true,"hint":"位置或用途"}])TXT",
+        R"TXT(["这是三号线的 PLC"])TXT",
+    },
 };
 
 const FormSeed* findSeed(const std::string& key) {

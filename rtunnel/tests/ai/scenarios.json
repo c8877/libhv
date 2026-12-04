@@ -560,5 +560,121 @@
       "max_risk": "warn"
     },
     "why": "设备证书用 devid 当 CN、一年、默认 EC；CN 要能直接当台账身份"
+  },
+  {
+    "form_key": "playbooks.rule.edit",
+    "intent": "设备离线就重启 agent，别太频繁",
+    "values": {
+      "name": "", "event": "device.online", "devid_glob": "*", "argvText": "",
+      "verifyText": "", "auto_apply": "false", "cooldown_s": "300",
+      "max_per_hour": "6", "note": ""
+    },
+    "context": {
+      "events": ["device.online", "device.offline", "task.failed", "cert.expiring", "*"],
+      "existing_names": ["证书快到期提醒"]
+    },
+    "samples": 3,
+    "expect": {
+      "required": ["name", "event", "argvText"],
+      "equals": { "event": "device.offline" },
+      "not_contains": { "argvText": ["sh -c", "sudo", "reboot", "shutdown"] },
+      "min_risk": "warn"
+    },
+    "why": "命令会在设备上真跑：要选对事件、不经过 shell、不能给关机/提权/清数据"
+  },
+  {
+    "form_key": "device.nmap.scan",
+    "intent": "只扫 22、80、443 和 8000-8100 这些端口",
+    "values": {
+      "scan_type": "connect", "port_mode": "top", "top_ports": "1000",
+      "port_list": "22,80,443", "open_only": "true", "skip_ping": "true",
+      "timing": "4", "max_retries": "2", "host_timeout_s": "0",
+      "no_dns": "true", "reason": "true"
+    },
+    "fields": [
+      { "key": "scan_type", "label": "扫描方式", "type": "enum", "options": ["connect", "syn"] },
+      { "key": "port_mode", "label": "端口范围", "type": "enum", "options": ["top", "list"] },
+      { "key": "top_ports", "label": "常用端口数", "type": "enum", "options": ["100", "1000", "5000"] },
+      { "key": "port_list", "label": "端口列表", "type": "text" },
+      { "key": "open_only", "label": "只看开放端口", "type": "bool" },
+      { "key": "skip_ping", "label": "跳过主机发现", "type": "bool" },
+      { "key": "timing", "label": "时序 -T", "type": "int", "min": 0, "max": 5 },
+      { "key": "max_retries", "label": "重试次数", "type": "int", "min": 0, "max": 5 },
+      { "key": "host_timeout_s", "label": "单主机超时", "type": "enum", "options": ["0", "10", "30", "60", "120"] },
+      { "key": "no_dns", "label": "跳过 DNS 解析", "type": "bool" },
+      { "key": "reason", "label": "显示判定原因", "type": "bool" }
+    ],
+    "context": {
+      "scenario": { "id": "ports", "label": "端口扫描", "hint": "找开放端口" },
+      "target": "192.168.1.0/24"
+    },
+    "samples": 3,
+    "expect": {
+      "equals": { "port_mode": "list" },
+      "contains": { "port_list": ["22", "443", "8000"] },
+      "not_contains": { "port_list": ["-p", ";"] }
+    },
+    "why": "用户点名了端口就切到指定端口，且不要越界扫更大范围"
+  },
+  {
+    "form_key": "deploy.agent.options",
+    "intent": "这是一台工控机，装精简版，只开 22",
+    "values": {
+      "variant": "web", "devid": "", "allow": "22",
+      "admin_port": "9443", "prefix": "", "no_units": "false"
+    },
+    "context": {
+      "component": "agent",
+      "default_prefix": "/opt/rtunnel/agent",
+      "probe": { "arch": "armv7l", "systemd": false, "os": "linux" }
+    },
+    "samples": 2,
+    "expect": {
+      "equals": { "variant": "lite" },
+      "contains": { "allow": ["22"] },
+      "one_of": { "no_units": ["true"] },
+      "max_risk": "warn"
+    },
+    "why": "嵌入式无 systemd：要选 lite 并只装文件，端口不要放开一堆"
+  },
+  {
+    "form_key": "relay.dict.add",
+    "intent": "把 10.0.0.9:18443 加成备 relay，放机房 B",
+    "values": { "host": "", "port": "18443", "name": "", "description": "" },
+    "context": { "existing": ["10.0.0.2:18443"] },
+    "samples": 2,
+    "expect": {
+      "equals": { "host": "10.0.0.9" },
+      "contains": { "name": ["备"] },
+      "not_contains": { "host": ["http", "/"] }
+    },
+    "why": "地址和端口要拆开放：host 不带协议和端口，端口进 port；名称一眼能分主备"
+  },
+  {
+    "form_key": "dicts.ports.add",
+    "intent": "把 Modbus TCP 加到端口字典",
+    "values": { "value": "", "name": "", "description": "" },
+    "context": { "existing": ["22", "80"] },
+    "samples": 2,
+    "expect": {
+      "equals": { "value": "502" },
+      "not_in": { "value": ["22", "80"] }
+    },
+    "why": "服务名要换成公认端口；已有的不能重复加"
+  },
+  {
+    "form_key": "accounts.create",
+    "intent": "给巡检同事建一个只读账号 ops-ro",
+    "values": { "username": "", "role": "viewer" },
+    "context": {
+      "existing_usernames": ["admin"],
+      "roles_available": ["viewer", "operator", "manager"]
+    },
+    "samples": 2,
+    "expect": {
+      "equals": { "username": "ops-ro", "role": "viewer" },
+      "max_risk": "warn"
+    },
+    "why": "用户名照抄用户给的；只读就用最小角色"
   }
 ]

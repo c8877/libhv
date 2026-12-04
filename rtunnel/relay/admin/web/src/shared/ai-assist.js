@@ -6,6 +6,7 @@
 //   applyAssist(dlg, result)
 //   applyAssist(dlg, result, { map: { cidr: 'address' } })
 //   applyAssist(dlg, result, { ints: ['rollback'], bools: ['usesPid'], clamp: { rollback: [0, 900] } })
+//   applyAssist(dlg, result, { arrays: ['script_groups'], arrayOptions: { script_groups: ['safe', 'vuln'] } })
 //
 // 返回 { applied, skipped }。skipped 非空说明提示词库里的 key 和页面模型对不上
 // （改了字段名、或库里的字段是给别的页面用的），这种情况必须提示出来，
@@ -19,6 +20,9 @@ export function applyAssist(target, result, opts = {}) {
   const map = opts.map || {}
   const ints = new Set(opts.ints || [])
   const bools = new Set(opts.bools || [])
+  // 多选框组：模型给的是逗号/空格分隔的几个值，写回数组；给了候选就只留候选里的
+  const arrays = new Set(opts.arrays || [])
+  const arrayOptions = opts.arrayOptions || {}
   const clamp = opts.clamp || {}
   const skipped = []
   let applied = 0
@@ -39,6 +43,12 @@ export function applyAssist(target, result, opts = {}) {
       v = Math.round(num)
     } else if (bools.has(key)) {
       v = v === true || v === 'true' || v === 1 || v === '1'
+    } else if (arrays.has(key)) {
+      const allowed = arrayOptions[key]
+      const list = String(v).split(/[,\s]+/).map((s) => s.trim()).filter(Boolean)
+        .filter((x) => !allowed || allowed.includes(x))
+      if (!list.length) continue
+      v = list
     } else {
       v = String(v)
     }
@@ -81,7 +91,9 @@ export function noteAssistSubmit(formKey, values) {
   const changed = []
   for (const [k, v] of Object.entries(p.fields)) {
     if (!(k in values)) continue
-    if (String(values[k] ?? '') !== String(v)) changed.push(k)
+    // 多选框组在表单里是数组、在建议里是空格分隔的字符串，比较前先统一
+    const cur = Array.isArray(values[k]) ? values[k].join(' ') : String(values[k] ?? '')
+    if (cur !== String(v)) changed.push(k)
   }
   if (!changed.length) return
   // 统计用，失败不影响提交

@@ -69,6 +69,8 @@
       </el-form>
       <template #footer>
         <el-button @click="createDlg = false">取消</el-button>
+        <AiAssist v-if="aiReady" mode="form" form-key="tenants.create"
+                  :values="aiValues" :context="aiContext" @apply="applyAi" />
         <el-button type="primary" :loading="saving" @click="create">创建</el-button>
       </template>
     </el-dialog>
@@ -110,6 +112,8 @@
 import { onMounted, reactive, ref } from 'vue'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
+import AiAssist from '@/components/AiAssist.vue'
+import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 import { bytesIec, time } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
@@ -151,9 +155,18 @@ function openCreate() {
   createDlg.value = true
 }
 
+const aiReady = computed(() => can('ai.chat') && can('tenant.write'))
+const aiValues = computed(() => ({ name: createForm.name, note: createForm.note }))
+const aiContext = computed(() => ({ existing: list.value.slice(0, 100).map((r) => r.name || '') }))
+function applyAi(r) {
+  const { applied } = applyAssist(createForm, r)
+  if (applied) ElMessage.success('已填入建议值，核对后点「创建」')
+}
+
 async function create() {
   const ok = await createRef.value.validate().catch(() => false)
   if (!ok) return
+  noteAssistSubmit('tenants.create', createForm)
   saving.value = true
   try {
     await Api.post('/api/v1/tenants', {

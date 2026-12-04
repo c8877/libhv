@@ -152,6 +152,8 @@
           </el-collapse>
 
           <div class="dep-actions">
+            <AiAssist v-if="aiReady" mode="form" form-key="deploy.agent.options"
+                      :values="aiValues" :context="aiContext" @apply="applyAi" />
             <div class="summary">
               <div class="muted">{{ summary }}</div>
               <div class="muted">安装脚本会做版本自检与 sha256 校验，失败会保留日志</div>
@@ -484,6 +486,9 @@
 // 凭据只在 relay 本机，前端只提交、不回读。
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { can } from '@/shared/store.js'
+import AiAssist from '@/components/AiAssist.vue'
+import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 import { Api } from '@/shared/api.js'
 import { time } from '@/shared/utils.js'
 
@@ -496,6 +501,26 @@ const loadingJobs = ref(false)
 const refreshing = ref(false)
 const probing = ref(false)
 const probeResult = ref(null)
+const aiReady = computed(() => can('ai.chat') && can('deploy.write'))
+// 只让 AI 碰「装成什么样」这几项；目标主机和安装包由页面的选择决定，不交给模型
+const aiValues = computed(() => ({
+  variant: form.variant, devid: form.devid, allow: form.allow,
+  admin_port: String(form.admin_port), prefix: form.prefix, no_units: String(form.no_units),
+}))
+const aiContext = computed(() => {
+  const p = probeResult.value
+  return {
+    component: form.component,
+    default_prefix: defaultPrefix.value,
+    probe: p && p.ok ? { arch: p.arch, systemd: p.systemd, os: p.os || '' } : { ok: false },
+  }
+})
+function applyAi(r) {
+  const { applied } = applyAssist(form, r, {
+    ints: ['admin_port'], bools: ['no_units'], clamp: { admin_port: [1, 65535] },
+  })
+  if (applied) ElMessage.success('已填入安装选项，核对后点「开始部署」')
+}
 const starting = ref(false)
 const uploading = ref(false)
 const uploadPct = ref(0)
@@ -995,6 +1020,7 @@ async function uploadPkg(opt) {
 async function startDeploy() {
   const ok = await formRef.value.validate().catch(() => false)
   if (!ok) return
+  noteAssistSubmit('deploy.agent.options', form)
   if (selectedPkg.value && archMismatch(selectedPkg.value)) {
     try {
       await ElMessageBox.confirm(

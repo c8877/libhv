@@ -98,6 +98,8 @@
       </el-form>
       <template #footer>
         <el-button @click="createDlg = false">取消</el-button>
+        <AiAssist v-if="aiReady" mode="form" form-key="accounts.create"
+                  :values="aiValues" :context="aiContext" @apply="applyAi" />
         <el-button type="primary" :loading="saving" @click="createUser">创建</el-button>
       </template>
     </el-dialog>
@@ -154,6 +156,8 @@ import { auth, isSuper, roleOf, ROLE_NAMES, can } from '@/shared/store.js'
 import { time } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
+import AiAssist from '@/components/AiAssist.vue'
+import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 
 const { isPhone } = useBreakpoint()
 const users = ref([])
@@ -258,10 +262,22 @@ function openCreate() {
   createDlg.value = true
 }
 
+const aiReady = computed(() => can('ai.chat') && can('account.write'))
+const aiValues = computed(() => ({ username: createForm.username, role: createForm.role }))
+const aiContext = computed(() => ({
+  existing_usernames: users.value.slice(0, 200).map((u) => u.username || ''),
+  roles_available: roleChoices.value.map((r) => r.value),
+}))
+function applyAi(r) {
+  const { applied } = applyAssist(createForm, r)
+  if (applied) ElMessage.success('已填入建议值，密码仍需你自己设')
+}
+
 async function createUser() {
   const ok = await createRef.value.validate().catch(() => false)
   if (!ok) return
   const username = createForm.username.trim()
+  noteAssistSubmit('accounts.create', createForm)
   saving.value = true
   try {
     await Api.post('/api/v1/users', { username, password: createForm.password, role: createForm.role })

@@ -225,6 +225,8 @@
       <div class="muted">0 表示不限；修改周期会清零本周期已用流量。</div>
       <template #footer>
         <el-button @click="tokDlg = false">取消</el-button>
+        <AiAssist v-if="aiReady && tokMode === 'create'" mode="form" form-key="access.token.create"
+                  :values="aiValues" :context="aiContext" @apply="applyAi" />
         <el-button type="primary" :loading="saving" @click="saveToken">保存并生效</el-button>
       </template>
     </el-dialog>
@@ -252,6 +254,8 @@ import { bytes, copyText, time } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
 import { useTenants } from '@/shared/tenants.js'
+import AiAssist from '@/components/AiAssist.vue'
+import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -502,9 +506,23 @@ function tokenBody() {
   return body
 }
 
+const aiReady = computed(() => can('ai.chat'))
+const aiValues = computed(() => ({
+  name: tokForm.name, expires_in_days: String(tokForm.expires_in_days),
+  quota_gb: String(tokForm.quota_gb), quota_period: tokForm.quota_period,
+}))
+const aiContext = computed(() => ({
+  account: acc.value ? acc.value.username : '', existing: tokens.value.slice(0, 100).map((t) => t.name || ''),
+}))
+function applyAi(r) {
+  const { applied } = applyAssist(tokForm, r, { ints: ['expires_in_days'] })
+  if (applied) ElMessage.success('已填入建议值，核对后点「保存并生效」')
+}
+
 async function saveToken() {
   const ok = await tokFormRef.value.validate().catch(() => false)
   if (!ok) return
+  if (tokMode.value === 'create') noteAssistSubmit('access.token.create', tokForm)
   saving.value = true
   try {
     if (tokMode.value === 'create') {

@@ -67,6 +67,8 @@
       <div class="muted">账号创建后加入权限组并授权设备资源，才会获得对应访问权限。</div>
       <template #footer>
         <el-button @click="dlg = false">取消</el-button>
+        <AiAssist v-if="aiReady" mode="form" form-key="access.account.create"
+                  :values="aiValues" :context="aiContext" @apply="applyAi" />
         <el-button type="primary" :loading="saving" @click="create">创建</el-button>
       </template>
     </el-dialog>
@@ -82,6 +84,8 @@ import { time } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
 import { useTenants } from '@/shared/tenants.js'
+import AiAssist from '@/components/AiAssist.vue'
+import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 
 const { isPhone } = useBreakpoint()
 
@@ -132,10 +136,24 @@ function openCreate() {
   dlg.value = true
 }
 
+const aiReady = computed(() => can('ai.chat') && canCreate.value)
+const aiValues = computed(() => ({
+  username: form.username, display_name: form.display_name, note: form.note,
+}))
+const aiContext = computed(() => ({
+  existing_usernames: list.value.slice(0, 200).map((r) => r.username || ''),
+  tenants: tenants.value.map((t) => t.name || ''),
+}))
+function applyAi(r) {
+  const { applied } = applyAssist(form, r)
+  if (applied) ElMessage.success('已填入建议值，核对后点「创建」')
+}
+
 async function create() {
   const ok = await formRef.value.validate().catch(() => false)
   if (!ok) return
   const username = form.username.trim()
+  noteAssistSubmit('access.account.create', form)
   saving.value = true
   try {
     await Api.post('/api/v1/client-accounts', {

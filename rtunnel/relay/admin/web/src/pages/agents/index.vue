@@ -139,6 +139,8 @@
       </el-form>
       <template #footer>
         <el-button @click="nameDlg = false">取消</el-button>
+        <AiAssist v-if="aiReady && nameRow" mode="form" form-key="agents.rename"
+                  :values="aiValues" :context="aiContext" @apply="applyAi" />
         <el-button type="primary" :loading="nameBusy" @click="saveName">保存</el-button>
       </template>
     </el-dialog>
@@ -198,6 +200,8 @@ import { can } from '@/shared/store.js'
 import { ago, downloadBlob } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { usePolling } from '@/shared/usePolling.js'
+import AiAssist from '@/components/AiAssist.vue'
+import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -561,9 +565,23 @@ function openRename(row) {
   })
 }
 
+const aiReady = computed(() => can('ai.chat') && canRename.value)
+const aiValues = computed(() => ({ name: nameForm.name }))
+const aiContext = computed(() => ({
+  devid: nameRow.value ? nameRow.value.devid : '',
+  hostname: nameRow.value ? (nameRow.value.hostname || '') : '',
+  os: nameRow.value ? (nameRow.value.os || '') : '',
+  model: nameRow.value ? (nameRow.value.model || '') : '',
+}))
+function applyAi(r) {
+  const { applied } = applyAssist(nameForm, r)
+  if (applied) ElMessage.success('已填入建议名，确认后点「保存」')
+}
+
 async function saveName() {
   const ok = await nameFormRef.value.validate().catch(() => false)
   if (!ok || !nameRow.value) return
+  noteAssistSubmit('agents.rename', nameForm)
   nameBusy.value = true
   try {
     const devid = nameRow.value.devid

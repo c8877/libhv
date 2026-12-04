@@ -123,6 +123,8 @@ async function ask(sc) {
     devid: sc.devid || '',
     values: sc.values || {},
     context: sc.context || {},
+    // 字段动态给的表（nmap 各场景）在场景里声明；固定字段的表不用写
+    fields: sc.fields || [],
   }
   const r = await fetch(RT + '/api/v1/ai/assist', { method: 'POST', headers: headers(), body: JSON.stringify(body) })
   const text = await r.text()

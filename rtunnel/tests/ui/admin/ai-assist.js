@@ -40,6 +40,31 @@ const SUGGEST = {
   },
 }
 
+const RULE_SUGGEST = {
+  ok: true,
+  id: 7782,
+  data: {
+    summary: '设备离线后重启 agent，冷却 10 分钟，每小时最多 6 次',
+    fields: {
+      name: '离线后重启 agent',
+      event: 'device.offline',
+      devid_glob: '*',
+      argvText: 'systemctl\nrestart\nrtunnel-agent',
+      verifyText: 'systemctl\nis-active\nrtunnel-agent',
+      auto_apply: 'false',
+      cooldown_s: '600',
+      max_per_hour: '6',
+      note: '只重启 agent，不动别的服务',
+    },
+    reasons: {
+      argvText: '按 argv 执行，不经过 shell',
+      cooldown_s: '离线抖动时避免反复重启',
+    },
+    warnings: [],
+    risk: 'warn',
+  },
+}
+
 ;(async () => {
   const b = await h.launch()
   const { page: p, errs } = await h.openPage(b, { viewport: { width: 1440, height: 1000 } })
@@ -57,7 +82,9 @@ const SUGGEST = {
         body: JSON.stringify({ error: '还没配置模型：请在「AI 助手 → 模型设置」里选一家服务商' }),
       })
     }
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(SUGGEST) })
+    const ask = lastAsk || {}
+    const body = ask.form_key === 'playbooks.rule.edit' ? RULE_SUGGEST : SUGGEST
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   })
   await p.route('**/api/v1/ai/assist/edited', async (route) => {
     editedPost = route.request().postDataJSON() || {}
@@ -253,6 +280,31 @@ const SUGGEST = {
     JSON.stringify(editedPost))
   h.check('只报改过的，没改的不报',
     !!editedPost && !editedPost.changed.includes('cidr'), JSON.stringify(editedPost))
+
+  // ---- 别的页面也接上了同一套：告警规则整表填入
+  await p.goto(h.A + '/#/playbooks')
+  await p.waitForSelector('.el-table', { timeout: 20000 })
+  await p.waitForTimeout(600)
+  await p.getByRole('button', { name: /新建/ }).first().click()
+  await p.waitForSelector('.el-dialog:visible', { timeout: 8000 })
+  const rdlg = p.locator('.el-dialog:visible')
+  h.check('规则弹窗有整表入口', (await rdlg.locator('.ai-form-btn').count()) === 1)
+  await rdlg.locator('.ai-form-btn').click()
+  const rdr = p.locator('.ai-assist-drawer:visible')
+  await rdr.waitFor({ state: 'visible', timeout: 8000 })
+  await rdr.getByRole('button', { name: '生成建议' }).click()
+  await p.waitForSelector('.ai-assist-drawer .aa-row', { timeout: 8000 })
+  h.check('规则字段来自提示词库', (await rdr.locator('.aa-row').count()) >= 9,
+    await rdr.locator('.aa-row').count())
+  await rdr.getByRole('button', { name: '填入' }).click()
+  await p.waitForTimeout(500)
+  h.check('规则名已填入', (await rdlg.locator('.el-form-item').filter({ hasText: '名称' })
+    .locator('input').first().inputValue()) === '离线后重启 agent')
+  const argv = rdlg.locator('.el-form-item').filter({ hasText: '命令' })
+    .locator('textarea').first()
+  h.check('命令按行填入', (await argv.inputValue()).includes('rtunnel-agent'))
+  const cool = rdlg.locator('.el-form-item').filter({ hasText: '冷却' }).locator('input').first()
+  h.check('冷却按整数填入', (await cool.inputValue()) === '600', await cool.inputValue())
 
   h.check('无 JS 错误', errs.length === 0, errs)
   await b.close()

@@ -97,8 +97,9 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
 
     json fields = json::array();
+    // enum 的候选值、int 的范围也带给模型和校验层：模型只能从候选里选，校验层按同一份判
     auto pushField = [&](const json& f) {
-        if (!f.is_object() || fields.size() >= 16) return;
+        if (!f.is_object() || fields.size() >= 32) return;
         std::string key = f.value("key", std::string());
         if (!fieldKeyOk(key)) return;
         for (auto& x : fields)
@@ -109,6 +110,17 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         o["type"] = clampText(f.value("type", std::string("text")), 16);
         o["hint"] = clampText(f.value("hint", std::string()), 160);
         o["required"] = f.value("required", false);
+        if (f.contains("options") && f["options"].is_array() && !f["options"].empty()) {
+            json opts = json::array();
+            for (auto& x : f["options"]) {
+                if (opts.size() >= 24) break;
+                if (x.is_string()) opts.push_back(clampText(x.get<std::string>(), 48));
+                else if (x.is_number_integer()) opts.push_back(std::to_string(x.get<long long>()));
+            }
+            if (!opts.empty()) o["options"] = opts;
+        }
+        if (f.contains("min") && f["min"].is_number()) o["min"] = f["min"];
+        if (f.contains("max") && f["max"].is_number()) o["max"] = f["max"];
         fields.push_back(o);
     };
     // 库里的定义是主线（同一张表在所有页面上标签一致），请求里的只补缺
@@ -147,6 +159,15 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         else
             context["note"] = "页面上下文过大，已省略；需要更多信息请在 intent 里说明";
     }
+    // nmap 的侵入式脚本：只有用户自己在话里点了名（口令猜解/利用）才允许，校验层据此放行
+    if (form_key == "device.nmap.scan") {
+        std::string li;
+        for (char c : intent) li += char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        bool intrusive = li.find("brute") != std::string::npos || li.find("exploit") != std::string::npos ||
+                         intent.find("口令") != std::string::npos || intent.find("暴力") != std::string::npos ||
+                         intent.find("破解") != std::string::npos || intent.find("弱口令") != std::string::npos;
+        context["intrusive"] = intrusive;
+    }
 
     std::string rules =
         "你是 rtunnel 运维管理台的表单助手。用户正停在一个具体表单上，你只负责把字段填成可用、"
@@ -154,16 +175,26 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         "规则：\n"
         "1. 只输出一个 JSON 对象，不要 markdown 代码块，不要任何额外文字。\n"
         "2. 只能使用 fields 里给出的 key，绝对不要新增字段。\n"
-        "3. 给出的值必须符合该字段的 type（cidr=地址/前缀，ip=单个 IP，dns=空格分隔的 IP，"
-        "int=整数，text=文本）。\n"
-        "4. 依据必须来自 context 里的事实；context.neighbors 是网段内已经出现过的地址，"
-        "给新地址时必须避开它和网关；没有依据就少给一个字段，并在 summary 里说明还缺什么，"
-        "不要编造网段、网关或占用情况。\n"
-        "5. 如果变更会切断管理通道、改掉默认路由或影响在用的地址，写进 warnings。\n"
-        "6. 全部用中文，summary ≤ 60 字，每条 reason/warning ≤ 60 字。\n"
+        "3. 给出的值必须符合该字段的 type 与 hint：cidr=地址/前缀，ip=单个 IPv4，"
+        "dns=空格分隔的 IP，int=整数（有 min/max 时必须落在范围内），bool=true/false，"
+        "enum=只能从 options 里选一个（没有 options 就按 hint 列出的选项），"
+        "list=英文逗号分隔，argv=每行一段，text=文本。\n"
+        "4. 依据必须来自 context 里的事实；没有依据就少给一个字段，并在 summary 里说明还缺什么，"
+        "不要编造地址、名称、占用情况或上下文里没有的选项。\n"
+        "5. 如果变更会切断管理通道、改掉默认路由、影响在用的地址或服务，写进 warnings。\n"
+        "6. 全部用中文，summary ≤ 60 字，每条 reason/warning ≤ 60 字。\n";
         "输出格式：{\"summary\":\"…\",\"fields\":{\"<key>\":\"值\"},"
         "\"reasons\":{\"<key>\":\"依据\"},\"warnings\":[\"…\"],"
         "\"risk\":\"normal|warn|high\"}";
+
+    // 地址类字段才需要避开邻居/网关，别的表单别被这句话带偏
+    bool hasAddr = false;
+    for (auto& f : fields) {
+        std::string t = f.value("type", std::string());
+        if (t == "cidr" || t == "ip") hasAddr = true;
+    }
+    if (hasAddr)
+        rules += "地址字段：context.neighbors 是网段内已经出现过的地址，给新地址时必须避开它和网关。\n";
 
     if (!form.empty() && !form.value("prompt", std::string()).empty()) {
         rules += "\n这张表单（" + form.value("title", form_key) + "）的额外要求：\n";

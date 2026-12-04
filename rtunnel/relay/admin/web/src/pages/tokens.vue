@@ -132,6 +132,8 @@
     </div>
     <template #footer>
       <el-button @click="dlg = false">取消</el-button>
+      <AiAssist v-if="aiReady && mode === 'create'" mode="form" form-key="tokens.create"
+                :values="aiValues" :context="aiContext" @apply="applyAi" />
       <el-button type="primary" :loading="saving" @click="save">保存</el-button>
     </template>
   </el-dialog>
@@ -183,6 +185,8 @@ import { copyText, time } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import ApiDocPanel from '@/components/ApiDocPanel.vue'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
+import AiAssist from '@/components/AiAssist.vue'
+import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 
 const { isPhone } = useBreakpoint()
 const canListUsers = computed(() => can('account.read'))
@@ -290,9 +294,20 @@ function openEdit(row) {
   dlg.value = true
 }
 
+const aiReady = computed(() => can('ai.chat') && canListUsers.value)
+const aiValues = computed(() => ({
+  name: form.name, expires_in_days: String(form.expires_in_days),
+}))
+const aiContext = computed(() => ({ existing: list.value.slice(0, 100).map((r) => r.name || '') }))
+function applyAi(r) {
+  const { applied } = applyAssist(form, r, { ints: ['expires_in_days'] })
+  if (applied) ElMessage.success('已填入建议值，核对权限后点「保存」')
+}
+
 async function save() {
   const ok = await formRef.value.validate().catch(() => false)
   if (!ok) return
+  if (mode.value === 'create') noteAssistSubmit('tokens.create', form)
   saving.value = true
   try {
     if (mode.value === 'create') {

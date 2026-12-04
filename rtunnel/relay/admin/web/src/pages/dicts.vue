@@ -178,6 +178,8 @@
       </el-form>
       <template #footer>
         <el-button size="small" @click="dlg = false">取消</el-button>
+        <AiAssist v-if="aiReady && (tab === 'ports' || tab === 'ttys') && !form.id" mode="form"
+                  :form-key="dictAiKey" :values="aiValues" :context="aiContext" @apply="applyAi" />
         <el-button size="small" type="primary" :loading="saving" @click="save">保存</el-button>
       </template>
     </el-dialog>
@@ -191,6 +193,8 @@ import { Api } from '@/shared/api.js'
 import { time } from '@/shared/utils.js'
 import { can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
+import AiAssist from '@/components/AiAssist.vue'
+import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
 
 const { isPhone } = useBreakpoint()
@@ -218,6 +222,18 @@ const rules = {
     },
     trigger: 'blur',
   }],
+}
+
+const aiReady = computed(() => can('ai.chat') && canWrite.value)
+// 端口和串口是两张表：库里各有一行提示词，页面按当前 tab 报对应的 key
+const dictAiKey = computed(() => (tab.value === 'ttys' ? 'dicts.ttys.add' : 'dicts.ports.add'))
+const aiValues = computed(() => ({ value: form.value, name: form.name, description: form.description }))
+const aiContext = computed(() => ({
+  existing: rows.value.slice(0, 200).map((r) => String(r.value || '')),
+}))
+function applyAi(r) {
+  const { applied } = applyAssist(form, r)
+  if (applied) ElMessage.success('已填入建议值，核对后点「保存」')
 }
 
 const dlgTitle = computed(() => {
@@ -307,6 +323,7 @@ async function save() {
   if (tab.value === 'ports' || tab.value === 'ttys') {
     const ok = await formRef.value.validate().catch(() => false)
     if (!ok) return
+    noteAssistSubmit(dictAiKey.value, form)
   }
   saving.value = true
   try {
