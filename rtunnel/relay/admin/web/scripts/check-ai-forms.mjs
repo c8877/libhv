@@ -23,32 +23,30 @@ function walk(dir, out = []) {
   return out
 }
 
-// 从 kFormSeeds 里取 form_key 与 fields：key 行是 8 空格缩进、以逗号结尾的字符串；
-// fields 是紧随其后的第一个能解析成数组的 R"TXT(...)TXT" 块。
+// 从 kFormSeeds 里取 form_key、字段与预设议题：
+// 每张表有 3 段 R"TXT(...)TXT"（提示词、字段、chips），按数组形状区分。
 function parseSeeds(src) {
-  const lines = src.split('\n')
+  const start = src.indexOf('const FormSeed kFormSeeds[] = {')
+  const end = src.indexOf('\n};', start)
+  if (start < 0 || end < 0) return []
+  const body = src.slice(start, end)
   const seeds = []
-  for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(/^\s{8}"([a-z0-9][a-z0-9._-]*)",\s*$/)
-    if (!m) continue
-    const key = m[1]
-    const fields = []
-    for (let j = i + 1; j < Math.min(i + 20, lines.length); j++) {
-      if (!lines[j].includes('R"TXT(')) continue
-      // 收集到 ])TXT", 结束
-      let buf = lines[j].split('R"TXT(')[1] || ''
-      let k = j
-      while (!buf.includes(')TXT"') && k + 1 < lines.length) buf += '\n' + lines[++k]
-      buf = buf.split(')TXT"')[0]
-      try {
-        const arr = JSON.parse(buf)
-        if (Array.isArray(arr) && arr.every((x) => x && typeof x.key === 'string')) {
-          for (const f of arr) fields.push(f.key)
-          break
-        }
-      } catch (e) { /* 这段是提示词，不是字段定义 */ }
-    }
-    seeds.push({ key, fields, line: i + 1 })
+  for (const block of body.split(/\n    \{\n/).slice(1)) {
+    const km = block.match(/^\s*"([a-z0-9][a-z0-9._-]*)",/)
+    if (!km) continue
+    const txts = [...block.matchAll(/R"TXT\(([\s\S]*?)\)TXT"/g)].map((m) => m[1])
+    const parsed = txts.map((t) => {
+      try { return JSON.parse(t) } catch (e) { return null }
+    })
+    const fieldsArr = parsed.find((x) => Array.isArray(x) && x.every((y) => y && typeof y.key === 'string'))
+    const chipsArr = parsed.reverse().find((x) => Array.isArray(x) && x.every((y) => typeof y === 'string'))
+    const at = src.indexOf(block)
+    seeds.push({
+      key: km[1],
+      fields: fieldsArr ? fieldsArr.map((f) => f.key) : [],
+      chips: chipsArr || [],
+      line: src.slice(0, at).split('\n').length,
+    })
   }
   return seeds
 }
@@ -93,6 +91,13 @@ for (const s of seeds) {
   if (missingAll.length) {
     const where = users.map(([f]) => relative(webSrc, f)).join('、')
     err(`${s.key} 的字段 ${missingAll.join('、')} 在 ${where} 里找不到对应的 v-model`)
+  }
+  // 3) 打开 ✦ 就能选的预设议题：每张表 10 条，且不能是空串
+  if (s.chips.length < 10) {
+    err(`${s.key} 只有 ${s.chips.length} 条预设议题（chips），要求 10 条`)
+  }
+  for (const c of s.chips) {
+    if (!String(c).trim()) err(`${s.key} 的预设议题里有空条目`)
   }
 }
 

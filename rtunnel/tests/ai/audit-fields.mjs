@@ -1,5 +1,6 @@
-// 字段覆盖审计：按每张表的第一个示例句子调一次，看方案数、评分排序与字段覆盖。
-// 「未填」允许出现（写进 missing 就是交代过了）；只有「既没值、也不在 missing 里」才算漏字段。
+// 表单审计：每张表按第一个预设议题调一次，检查
+//   1) 库里预置的议题是否够 10 条（打开 ✦ 就能选，不依赖模型）
+//   2) 模型给的方案有没有字段「既没值、也没写进 missing」
 // 用法：RT=https://host:9443 ATK=... node rtunnel/tests/ai/audit-fields.mjs
 const RT = (process.env.RT || '').replace(/\/$/, '')
 const ATK = process.env.ATK || ''
@@ -53,23 +54,20 @@ for (const f of forms.rows) {
     else d = j.data
   } catch (e) { err = e.message }
   const keys = (f.fields || []).map((x) => x.key)
-  const opts = (d && d.options) || []
-  const top = opts[0] || {}
-  const got = Object.keys(top.fields || {})
-  const listed = new Set(top.missing || [])
+  const got = Object.keys((d && d.fields) || {})
+  const listed = new Set((d && d.missing) || [])
   const unfilled = keys.filter((k) => !got.includes(k))
   const lost = unfilled.filter((k) => !listed.has(k))
-  const scores = opts.map((o) => o.score)
-  const sorted = scores.every((s, i) => i === 0 || scores[i - 1] >= s)
+  const chips = (f.chips || []).length
   const flags = []
-  if (opts.length < 3) flags.push(`方案只有 ${opts.length} 个`)
-  if (!sorted) flags.push('评分没按从高到低排')
+  if (chips < 10) flags.push(`预设议题只有 ${chips} 条`)
   if (lost.length) flags.push('漏字段（没值也没说明）: ' + lost.join(','))
+  if (!got.length && !err) flags.push('没有给出任何字段')
   if (flags.length) bad++
-  console.log(`${f.form_key.padEnd(30)} 方案=${String(opts.length).padStart(2)} `
-    + `覆盖=${got.length}/${keys.length} 评分=${scores.slice(0, 4).join(',')}`
+  console.log(`${f.form_key.padEnd(30)} 预设=${String(chips).padStart(2)} `
+    + `覆盖=${got.length}/${keys.length}`
     + (unfilled.length ? ` 未填=${unfilled.join(',')}` : '')
     + (flags.length ? '  ⚠ ' + flags.join('；') : '') + (err ? '  错误: ' + err.slice(0, 50) : ''))
 }
-console.log(bad ? `\n${bad} 张表需要检查` : '\n全部表单方案数与字段覆盖正常')
+console.log(bad ? `\n${bad} 张表需要检查` : '\n全部表单的预设议题与字段覆盖正常')
 if (bad) process.exit(1)

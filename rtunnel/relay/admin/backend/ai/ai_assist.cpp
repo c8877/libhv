@@ -191,8 +191,6 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         fieldPrompt = fieldPrompts[focus].get<std::string>();
 
     const bool fieldMode = !focus.empty();
-    const int wantOptions = fieldMode ? 10 : 8;
-
     std::string rules =
         "你是 rtunnel 运维管理台的表单助手。用户正停在一个具体表单上，你只负责把字段填成可用、"
         "安全的值，并说明依据。\n"
@@ -209,10 +207,9 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         "required=true 的字段必须给出非空值，不能改进 missing。\n"
         "5. 依据必须来自 context 里的事实；不要编造地址、名称、占用情况或上下文里没有的选项。\n"
         "6. 如果变更会切断管理通道、改掉默认路由、影响在用的地址或服务，写进 warnings。\n"
-        "7. 全部用中文；每个方案的 summary ≤ 30 字；reasons 只写最关键的 1-2 个字段，"
+        "7. 全部用中文；summary ≤ 30 字；reasons 只写最关键的 1-2 个字段，"
         "其余字段不用写理由，每条 reason/warning ≤ 40 字。\n"
-        "8. 方案之间要有实质差异（保守 / 省事 / 性能优先 / 就地最小改动），不要只改一两个字；"
-        "有地址/端口/数值字段时，每个方案至少让其中一个值不同，重复的方案会被直接丢弃。\n";
+        "8. 只给一个方案，不要罗列备选；但每个字段都要在 fields 或 missing 里出现。\n";
 
     // 地址类字段才需要避开邻居/网关，别的表单别被这句话带偏
     bool hasAddr = false;
@@ -225,16 +222,12 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
 
     if (fieldMode) {
         rules += "\n这次只填一个字段：focus=" + focus + "（「" + focusLabel + "」）。" +
-                 "请在 options 里给 " + std::to_string(wantOptions) +
-                 " 个候选值，按推荐度排序：第一个 score=10，最后一个 score=1，score 互不相同。"
-                 "每个候选的 fields 与 reasons 里只能有 " + focus +
-                 " 这一个 key；候选值之间要真的不同（不同位置/不同粒度/不同风险），不要重复。\n";
+                 "options 里只放 1 个方案，fields 与 reasons 里只能有 " + focus +
+                 " 这一个 key。\n";
         if (!fieldPrompt.empty()) rules += "这个字段的额外要求：\n" + fieldPrompt + "\n";
     } else {
-        rules += "\n请在 options 里给 " + std::to_string(wantOptions) +
-                 " 个完整的填写方案，每个方案都要覆盖 fields 里的全部 key"
-                 "（确实无法判断的写进 missing）。第一个 score=10，按推荐度递减，score 互不相同，"
-                 "第一个必须是你最推荐的方案。\n";
+        rules += "\noptions 里只放 1 个完整的填写方案，覆盖 fields 里的全部 key"
+                 "（确实无法判断的写进 missing，但要说明原因）。\n";
         if (!form.empty() && !form.value("prompt", std::string()).empty()) {
             rules += "\n这张表单（" + form.value("title", form_key) + "）的额外要求：\n";
             rules += form.value("prompt", std::string());
@@ -276,7 +269,7 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
 
     const bool evalCall = !ctx->header("X-AI-Eval").empty();
     d.spawn([d, ctx, endpoint, model, key, insecure, messages, fields, focus, focusDefs, focusLabel,
-             fieldMode, wantOptions, page, action, actor, form_key, values, context, evalCall]() {
+             fieldMode, page, action, actor, form_key, values, context, evalCall]() {
         json msgs = messages;
         json bestOpts = json::array();
         json bestOut = json::object();
@@ -289,7 +282,7 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         // 不追求“总能给出值”——给错值比不给更麻烦。
         // 推理类模型（deepseek-reasoner 等）的思维链也算 completion_tokens：被截断时
         // 先加预算、并让它少给几个方案重来一次（不占修正轮），实在不行才报错。
-        int maxTok = fieldMode ? 3200 : 6144;
+        int maxTok = 4096;
         bool bumped = false;
         for (int attempt = 0; attempt < 2 && !have; ++attempt) {
             json doc;
@@ -440,16 +433,15 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
 
             if (opts.empty() && finish == "length" && !bumped) {
                 bumped = true;
-                maxTok = 8192;
+                maxTok = 6144;
                 --attempt;   // 加预算重来，不算一次修正
                 logf_("[ai] assist truncated, retry with %d tokens: form=%s", maxTok,
                       form_key.c_str());
-                // 只加预算往往还是被思维链吃光：这次明确少给几个方案，先把 JSON 收完整
+                // 只加预算往往还是被思维链吃光：让它把摘要和理由再压短，先把 JSON 收完整
                 msgs.push_back({{"role", "assistant"}, {"content", content.empty() ? "（空）" : content}});
                 msgs.push_back({{"role", "user"},
-                                {"content", "输出被截断了。这次" +
-                                                std::string(fieldMode ? "只给 5 个候选" : "只给 4 个方案") +
-                                                "，summary 与 reason 各不超过 20 字，其余要求不变。"}});
+                                {"content", "输出被截断了。这次只输出那一个方案，"
+                                            "summary 与 reason 各不超过 15 字，其余要求不变。"}});
                 continue;
             }
             if (opts.empty()) {
@@ -488,21 +480,13 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
                     gap += (gap.empty() ? "" : "、") + k.get<std::string>();
                 }
             }
-            std::string few;
-            if (opts.size() < 6)
-                few = "现在只有 " + std::to_string(opts.size()) + " 个方案，期望 " +
-                      std::to_string(wantOptions) + " 个";
-            if ((!gap.empty() || !few.empty()) && attempt == 0) {
-                logf_("[ai] assist incomplete: form=%s missing=%s options=%d", form_key.c_str(),
-                      gap.c_str(), (int)opts.size());
-                std::string ask = "这一版还不完整：";
-                if (!gap.empty()) ask += "这些字段没给值：" + gap + "。";
-                if (!few.empty()) ask += few + "。";
-                ask += "请补齐方案数与字段覆盖：重复的值会被直接去重丢弃，"
-                       "每个方案至少要有一个字段不同（地址/端口/数量/风险），不要只改 summary；"
-                       "其余格式不变。";
+            if (!gap.empty() && attempt == 0) {
+                logf_("[ai] assist incomplete: form=%s missing=%s", form_key.c_str(), gap.c_str());
                 msgs.push_back({{"role", "assistant"}, {"content", content}});
-                msgs.push_back({{"role", "user"}, {"content", ask}});
+                msgs.push_back({{"role", "user"},
+                                {"content", "这些字段还没给值：" + gap +
+                                                "。请补齐（required 的必须给非空值；实在无法判断才留空，"
+                                                "并写进 missing 说明原因），其余字段不要改，仍按同一格式输出。"}});
                 continue;
             }
             have = true;

@@ -23,7 +23,6 @@ const SUGGEST = {
   id: 7781,
   data: {
     summary: '同网段 .200 未被占用，可在 DHCP 池外固定使用',
-    mode: 'form',
     fields: {
       cidr: '192.168.123.200/24',
       gateway: '192.168.123.1',
@@ -39,55 +38,6 @@ const SUGGEST = {
     missing: [],
     warnings: ['eth0 当前没有载波，地址要插上网线后才生效'],
     risk: 'warn',
-    options: [
-      {
-        score: 10,
-        summary: '.200 固定地址，网关和 DNS 一起补齐',
-        fields: {
-          cidr: '192.168.123.200/24',
-          gateway: '192.168.123.1',
-          dns: '223.5.5.5 119.29.29.29',
-          rollback: '60',
-        },
-        reasons: { cidr: '.200 在 DHCP 池之外' },
-        missing: [],
-        warnings: ['eth0 当前没有载波，地址要插上网线后才生效'],
-        risk: 'warn',
-      },
-      {
-        score: 8,
-        summary: '只用最小改动：加地址，不动网关和 DNS',
-        fields: { cidr: '192.168.123.201/24', gateway: '', dns: '', rollback: '120' },
-        reasons: { cidr: '.201 同样在池外' },
-        missing: ['gateway', 'dns'],
-        warnings: [],
-        risk: 'normal',
-      },
-    ],
-  },
-}
-
-// 字段级：10 个候选值，按评分从高到低
-const FIELD_SUGGEST = {
-  ok: true,
-  id: 7791,
-  data: {
-    summary: '按占用情况从稳到激进给出 10 个候选',
-    mode: 'field',
-    fields: { cidr: '192.168.123.200/24' },
-    reasons: { cidr: '.200 在 DHCP 池之外' },
-    missing: [],
-    warnings: [],
-    risk: 'normal',
-    options: Array.from({ length: 10 }, (_, i) => ({
-      score: 10 - i,
-      summary: '',
-      fields: { cidr: '192.168.123.' + (200 + i) + '/24' },
-      reasons: { cidr: '.20' + i + ' 未被使用' },
-      missing: [],
-      warnings: i === 0 ? ['eth0 当前没有载波，地址要插上网线后才生效'] : [],
-      risk: 'normal',
-    })),
   },
 }
 
@@ -96,7 +46,6 @@ const RULE_SUGGEST = {
   id: 7782,
   data: {
     summary: '设备离线后重启 agent，冷却 10 分钟，每小时最多 6 次',
-    mode: 'form',
     fields: {
       name: '离线后重启 agent',
       event: 'device.offline',
@@ -115,44 +64,6 @@ const RULE_SUGGEST = {
     missing: [],
     warnings: [],
     risk: 'warn',
-    options: [
-      {
-        score: 10,
-        summary: '离线后重启 agent，冷却 10 分钟',
-        fields: {
-          name: '离线后重启 agent',
-          event: 'device.offline',
-          devid_glob: '*',
-          argvText: 'systemctl\nrestart\nrtunnel-agent',
-          verifyText: 'systemctl\nis-active\nrtunnel-agent',
-          auto_apply: 'false',
-          cooldown_s: '600',
-          max_per_hour: '6',
-          note: '只重启 agent，不动别的服务',
-        },
-        reasons: { argvText: '按 argv 执行，不经过 shell' },
-        missing: [],
-        warnings: [],
-        risk: 'warn',
-      },
-      {
-        score: 7,
-        summary: '只在 task.failed 时重启',
-        fields: {
-          name: '任务失败后重启 agent',
-          event: 'task.failed',
-          devid_glob: '*',
-          argvText: 'systemctl\nrestart\nrtunnel-agent',
-          auto_apply: 'false',
-          cooldown_s: '900',
-          max_per_hour: '3',
-        },
-        reasons: {},
-        missing: ['verifyText', 'note'],
-        warnings: [],
-        risk: 'normal',
-      },
-    ],
   },
 }
 
@@ -174,8 +85,7 @@ const RULE_SUGGEST = {
       })
     }
     const ask = lastAsk || {}
-    const body = ask.form_key === 'playbooks.rule.edit' ? RULE_SUGGEST
-      : (ask.focus ? FIELD_SUGGEST : SUGGEST)
+    const body = ask.form_key === 'playbooks.rule.edit' ? RULE_SUGGEST : SUGGEST
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   })
   await p.route('**/api/v1/ai/assist/edited', async (route) => {
@@ -231,11 +141,12 @@ const RULE_SUGGEST = {
   await dlg.locator('.ai-dot').first().click()
   await p.waitForSelector('.ai-assist-popper:visible', { timeout: 8000 })
   const pop = p.locator('.ai-assist-popper:visible')
-  await pop.getByRole('button', { name: '生成建议' }).click()
-  await p.waitForSelector('.ai-assist-popper:visible .aa-cand', { timeout: 8000 })
-  h.check('字段级给出 10 个候选', (await pop.locator('.aa-cand').count()) === 10,
-    await pop.locator('.aa-cand').count())
-  h.check('评分从高到低', (await pop.locator('.aa-score').first().innerText()) === '10')
+  await p.waitForTimeout(400)
+  h.check('字段级打开就有 10 条预设议题', (await pop.locator('.aa-chips .el-button').count()) === 10,
+    await pop.locator('.aa-chips .el-button').count())
+  await pop.locator('.aa-chips .el-button').first().click()
+  await p.waitForSelector('.ai-assist-popper:visible .aa-row', { timeout: 8000 })
+  h.check('字段级只显示一个字段', (await pop.locator('.aa-row').count()) === 1)
   h.check('显示建议值', (await pop.innerText()).includes('192.168.123.200/24'))
   h.check('带风险提示', (await pop.innerText()).includes('没有载波'))
   h.check('请求按 form_key 取提示词', lastAsk && lastAsk.form_key === 'sysop.network.net_static',
@@ -256,11 +167,12 @@ const RULE_SUGGEST = {
   const drawer = p.locator('.ai-assist-drawer:visible')
   await drawer.waitFor({ state: 'visible', timeout: 8000 })
   h.check('整表用抽屉展开', (await drawer.boundingBox()).width >= 380)
-  await drawer.getByRole('button', { name: '生成建议' }).click()
+  h.check('整表打开就有 10 条预设议题', (await drawer.locator('.aa-chips .el-button').count()) === 10,
+    await drawer.locator('.aa-chips .el-button').count())
+  await drawer.locator('.aa-chips .el-button').first().click()
   await p.waitForSelector('.ai-assist-drawer .aa-row', { timeout: 8000 })
-  h.check('整表列出全部字段', (await drawer.locator('.aa-row:visible').count()) === 4,
-    await drawer.locator('.aa-row:visible').count())
-  h.check('默认展开最推荐的方案', (await drawer.locator('.aa-plan-h .aa-score').first().innerText()) === '10')
+  h.check('整表列出全部字段', (await drawer.locator('.aa-row').count()) === 4,
+    await drawer.locator('.aa-row').count())
   await h.shot(p, 'ai-assist-drawer')
   await drawer.getByRole('button', { name: '填入' }).click()
   await p.waitForTimeout(500)
@@ -368,7 +280,7 @@ const RULE_SUGGEST = {
   await dlg2.locator('.ai-form-btn').click()
   const dr2 = p.locator('.ai-assist-drawer:visible')
   await dr2.waitFor({ state: 'visible', timeout: 8000 })
-  await dr2.getByRole('button', { name: '生成建议' }).click()
+  await dr2.locator('.aa-chips .el-button').first().click()
   await p.waitForSelector('.ai-assist-drawer .aa-row', { timeout: 8000 })
   await dr2.getByRole('button', { name: '填入' }).click()
   await p.waitForTimeout(400)
@@ -393,10 +305,12 @@ const RULE_SUGGEST = {
   await rdlg.locator('.ai-form-btn').click()
   const rdr = p.locator('.ai-assist-drawer:visible')
   await rdr.waitFor({ state: 'visible', timeout: 8000 })
-  await rdr.getByRole('button', { name: '生成建议' }).click()
+  h.check('规则页有 10 条预设议题', (await rdr.locator('.aa-chips .el-button').count()) === 10,
+    await rdr.locator('.aa-chips .el-button').count())
+  await rdr.locator('.aa-chips .el-button').first().click()
   await p.waitForSelector('.ai-assist-drawer .aa-row', { timeout: 8000 })
-  h.check('规则字段来自提示词库', (await rdr.locator('.aa-row:visible').count()) >= 9,
-    await rdr.locator('.aa-row:visible').count())
+  h.check('规则字段来自提示词库', (await rdr.locator('.aa-row').count()) >= 9,
+    await rdr.locator('.aa-row').count())
   await rdr.getByRole('button', { name: '填入' }).click()
   await p.waitForTimeout(500)
   h.check('规则名已填入', (await rdlg.locator('.el-form-item').filter({ hasText: '名称' })

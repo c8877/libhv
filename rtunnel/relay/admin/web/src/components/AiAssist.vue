@@ -11,7 +11,7 @@
     </template>
     <AiAssistBody :title="fieldLabel" :result="result" :error="error" :loading="loading"
                   :intent="intent" :chips="chips" :fields="defs" :values="values" :focus="focus"
-                  @update:intent="intent = $event" @ask="ask" @apply="apply" />
+                  @update:intent="intent = $event" @ask="ask" @apply="apply" @pick="pick" />
   </el-popover>
 
   <template v-else>
@@ -22,7 +22,7 @@
                class="ai-assist-drawer">
       <AiAssistBody :title="title || '整张表'" closable :result="result" :error="error" :loading="loading"
                     :intent="intent" :chips="chips" :fields="defs" :values="values"
-                    @update:intent="intent = $event" @ask="ask" @apply="apply"
+                    @update:intent="intent = $event" @ask="ask" @apply="apply" @pick="pick"
                     @close="visible = false" />
     </el-drawer>
   </template>
@@ -134,6 +134,14 @@ function cacheKey() {
     c: props.context,
     i: intent.value.trim(),
   })
+}
+
+// 预设议题：点了就用这句话直接生成，不用再点一次「生成建议」
+function pick(c) {
+  intent.value = c
+  result.value = null
+  error.value = ''
+  ask()
 }
 
 async function openForm() {

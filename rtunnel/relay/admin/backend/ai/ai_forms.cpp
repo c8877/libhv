@@ -39,7 +39,7 @@ const FormSeed kFormSeeds[] = {
 - cidr 优先用该接口已有网段里的空闲地址，必须避开 context.neighbors、该接口现有 addresses 和网段网关。
 - 这里不给网关和 DNS：它们属于「地址配置」表单，追加地址只加 IP。)TXT",
         R"TXT([{"key":"ifname","label":"接口","type":"text","hint":"context.interfaces 里的接口名","required":true},{"key":"cidr","label":"地址/前缀","type":"cidr","hint":"如 192.168.1.20/24","required":true}])TXT",
-        R"TXT(["加到 eth0 同网段","用现有接口的网段给个空闲地址"])TXT",
+        R"TXT(["加到 eth0 同网段","用现有接口的网段给个空闲地址","避开邻居表和网关","用 DHCP 池外的高位地址","保留当前地址再加一个别名","选一个不容易冲突的地址","按已有网段补一个管理地址","给 eth1 加同网段地址","在 .200-.250 里挑一个","离网关远一点的地址"])TXT",
     },
     {
         "sysop.network.net_static",
@@ -54,7 +54,7 @@ const FormSeed kFormSeeds[] = {
 - 改的是在用接口的地址，每个方案的 risk 至少给 warn；不要给 normal。
 - 多个方案之间 cidr 必须各不相同，不要重复同一个地址。)TXT",
         R"TXT([{"key":"cidr","label":"地址/前缀","type":"cidr","hint":"CIDR，如 192.168.1.20/24","required":true},{"key":"gateway","label":"网关","type":"ip","hint":"可留空"},{"key":"dns","label":"DNS","type":"dns","hint":"多个用空格分隔"},{"key":"rollback","label":"回滚窗口","type":"int","hint":"0-900 秒，0 表示不回滚"}])TXT",
-        R"TXT(["同网段找个没被占用的地址","按现有配置补全网关和 DNS","避开 DHCP 池"])TXT",
+        R"TXT(["同网段找个没被占用的地址","按现有配置补全网关和 DNS","避开 DHCP 池","只改地址，网关和 DNS 不动","网关沿用当前默认路由","DNS 用公共的","回滚窗口给 5 分钟","改成 DHCP 池外的高位地址","这是管理通道，回滚别关","换地址但保留原网关"])TXT",
     },
     {
         "sysop.network.net_dhcp",
@@ -65,7 +65,7 @@ const FormSeed kFormSeeds[] = {
 - 否则可以建议 0（不回滚）。
 - 在 summary 里说明地址将由上游下发，避免用户以为填的值会生效。)TXT",
         R"TXT([{"key":"rollback","label":"回滚窗口","type":"int","hint":"0-900 秒"}])TXT",
-        R"TXT(["管理通道，窗口给长一点","不是管理通道，可以关掉回滚"])TXT",
+        R"TXT(["管理通道，窗口给长一点","不是管理通道，可以关掉回滚","回滚窗口 60 秒","回滚窗口 5 分钟","用默认回滚窗口","切换前留足时间","这是临时调试，回滚短一点","生产设备，回滚长一点","别自动回滚","按上次成功配置回滚"])TXT",
     },
     {
         "sysop.network.route_add",
@@ -77,7 +77,7 @@ const FormSeed kFormSeeds[] = {
 - dst=default 且已有默认路由时，必须在 warnings 里说明会替换现有默认路由；via 要落在 dev 的网段内。
 - metric 可留空，只有同目标存在两条路由时才给具体值。)TXT",
         R"TXT([{"key":"dst","label":"目标","type":"text","hint":"default 或 10.0.0.0/8","required":true},{"key":"via","label":"网关","type":"ip","hint":"直连路由可留空"},{"key":"dev","label":"出口接口","type":"text","hint":"如 eth0"},{"key":"metric","label":"metric","type":"int","hint":"可留空"}])TXT",
-        R"TXT(["加一条到 10.0.0.0/8 的内网路由","默认路由指到 eth1 的网关"])TXT",
+        R"TXT(["加一条到 10.0.0.0/8 的内网路由","默认路由指到 eth1 的网关","走 eth0 的网关去 172.16.0.0/12","加到 192.168.0.0/16 的直连路由","给 eth1 加一条默认路由","内网走 eth1，其余走默认","metric 给 100 的备用路由","加一条测试网段的路由","上一跳用现有网关","只有一条出口，metric 留空"])TXT",
     },
     {
         "sysop.network.iface_rename",
@@ -88,7 +88,7 @@ const FormSeed kFormSeeds[] = {
 - 优先给能表达用途的名字（lan0/wan0/dmz0），不要大写、空格或中文。
 - 必须在 warnings 里提示：依赖旧名的配置要同步改，接口启用状态下改名可能失败。)TXT",
         R"TXT([{"key":"ifname","label":"原接口","type":"text","hint":"如 eth0","required":true},{"key":"name","label":"新名称","type":"text","hint":"最长 15 字符","required":true}])TXT",
-        R"TXT(["按用途改名，如 lan0","把 eth1 改成 wan0"])TXT",
+        R"TXT(["按用途改名，如 lan0","把 eth1 改成 wan0","用位置命名，如 rack2-eth0","改成 mgmt0","按 VLAN 命名","按机房和端口命名","用业务名，如 plc-net","改成 uplink0","保持 eth 前缀只改编号","用简短的英文名"])TXT",
     },
     {
         "sysop.core.core_pattern",
@@ -100,7 +100,7 @@ const FormSeed kFormSeeds[] = {
 - 不要建议写到 /tmp 或会被 tmpfs 清理的位置。
 - usesPid=true 只在内核较老、pattern 里没有 %p 时才有必要。)TXT",
         R"TXT([{"key":"pattern","label":"core_pattern","type":"text","hint":"如 core.%e.%p","required":true},{"key":"usesPid","label":"core_uses_pid","type":"bool","hint":"true/false"}])TXT",
-        R"TXT(["写本地 core 文件","交给 systemd-coredump"])TXT",
+        R"TXT(["写本地 core 文件","交给 systemd-coredump","按进程名分目录","文件名带 pid 和时间","只保留最近一次 core","写到 /var/crash","用 apport 接管","路径里带容器 id","不写 core，只记日志","用 %e-%p-%t 命名"])TXT",
     },
     {
         "sysop.rlimit.rlimit_set",
@@ -111,7 +111,7 @@ const FormSeed kFormSeeds[] = {
 - 提高 hard 需要 CAP_SYS_RESOURCE；没有 root 时只能降不能升，这种情况写进 warnings。
 - 没有明确需求时优先把 soft 提到 hard，而不是两个都给 unlimited。)TXT",
         R"TXT([{"key":"soft","label":"软限制","type":"text","hint":"数字或 unlimited"},{"key":"hard","label":"硬限制","type":"text","hint":"数字或 unlimited"}])TXT",
-        R"TXT(["软限制提到硬限制","两个都给 unlimited"])TXT",
+        R"TXT(["软限制提到硬限制","两个都给 unlimited","nofile 给 65535","soft 给 1024，hard 给 4096","按当前进程上限给","只提高 soft，hard 不动","给 nproc 放宽","按服务推荐值给","保守一点，不要 unlimited","恢复默认限制"])TXT",
     },
     {
         "sysop.fw.fw_add",
@@ -122,7 +122,7 @@ const FormSeed kFormSeeds[] = {
 - 放行规则必须带来源限制（-s / ip saddr）；管理端口不要对 0.0.0.0/0 开放。
 - 如果规则会切断当前管理通道（默认策略改 drop 且没放行 ssh/管理端口），写进 warnings。)TXT",
         R"TXT([{"key":"chain","label":"链","type":"text","hint":"context.chains 里的 id","required":true},{"key":"spec","label":"规则","type":"text","hint":"后端原生语法","required":true}])TXT",
-        R"TXT(["放行 22 端口","只允许 192.168.1.0/24 访问管理端口"])TXT",
+        R"TXT(["放行 22 端口","只允许 192.168.1.0/24 访问管理端口","只允许内网访问 80/443","允许内网网段访问数据库端口","给监控机放行 9100","限制来源后放行 8080","只允许本机回环访问","放行 ICMP","按接口限制来源","加一条带来源的拒绝规则"])TXT",
     },
     {
         "sysop.diag.diag_cmd",
@@ -135,7 +135,7 @@ const FormSeed kFormSeeds[] = {
 - lines 按信息量给 100-500，不要给极端值。
 - summary 用一句话说清「先看什么、什么算正常」。)TXT",
         R"TXT([{"key":"cmd","label":"项目","type":"text","hint":"context.commands 里的 id","required":true},{"key":"host","label":"目标","type":"text","hint":"IP 或域名"},{"key":"ifname","label":"接口","type":"text","hint":"如 eth0"},{"key":"lines","label":"行数","type":"int","hint":"10-2000"}])TXT",
-        R"TXT(["设备上不了外网，该看什么","DNS 解析慢","某个端口连不上"])TXT",
+        R"TXT(["设备上不了外网，该看什么","DNS 解析慢","某个端口连不上","看默认路由对不对","看接口有没有丢包","看最近的内核日志","看系统负载和内存","看防火墙规则","看磁盘空间","看某个进程还在不在"])TXT",
     },
     {
         "sysop.diag.strace",
@@ -147,7 +147,7 @@ const FormSeed kFormSeeds[] = {
 - filter 用逗号分隔的 syscall 名（如 openat,connect,read），只在与问题相关时给；不确定就留空。
 - 目标进程 CPU 很高或是关键服务时，在 warnings 里提示跟踪本身有开销。)TXT",
         R"TXT([{"key":"pid","label":"PID","type":"int","hint":"context.processes 里的 pid"},{"key":"seconds","label":"持续","type":"int","hint":"1-20 秒"},{"key":"lines","label":"行数","type":"int","hint":"20-800"},{"key":"filter","label":"syscall","type":"text","hint":"逗号分隔，留空=全部"}])TXT",
-        R"TXT(["跟文件打开失败","看网络相关调用"])TXT",
+        R"TXT(["跟文件打开失败","看网络相关调用","跟 DNS 解析卡住","看进程为什么退出","跟配置读取失败","只跟 5 秒别影响业务","看信号处理","跟子进程创建","跟权限被拒","抓一次完整的启动过程"])TXT",
     },
     {
         "certs.manual.issue",
@@ -160,7 +160,7 @@ const FormSeed kFormSeeds[] = {
 - rsa 时 key_bits 用 2048 或 4096，不要给 1024。
 - SAN 不在这几个字段里，需在页面上手工确认：用 IP 访问就必须有 IP SAN。)TXT",
         R"TXT([{"key":"cn","label":"CN（主题名）","type":"text","hint":"devid 或域名","required":true},{"key":"days","label":"有效期","type":"int","hint":"天，365 / 825 / 3650"},{"key":"key_type","label":"密钥算法","type":"enum","hint":"ec 或 rsa"},{"key":"key_bits","label":"密钥长度","type":"int","hint":"rsa 用 2048/4096"}])TXT",
-        R"TXT(["给这台设备签一张一年的证书","内网服务，兼容老设备用 RSA"])TXT",
+        R"TXT(["给这台设备签一张一年的证书","内网服务，兼容老设备用 RSA","签一张 90 天的短期证书","用设备 devid 当 CN","给域名签证书带 SAN","用 EC 密钥，体积小","内部 CA，签 10 年","给多个域名签一张","只签客户端证书","证书快到期，续一张"])TXT",
     },
     // ---------------------------------------------------------------- 自动处置规则
     {
@@ -183,7 +183,7 @@ const FormSeed kFormSeeds[] = {
 - auto_apply 默认 false；改成 true 必须同时给 max_per_hour（>0），否则事件反复触发会无限执行。
 - cooldown_s 按事件节奏给：上线/离线 300 左右，告警类 600 以上。)TXT",
         R"TXT([{"key":"name","label":"名称","type":"text","required":true,"hint":"什么事件 → 做什么"},{"key":"event","label":"触发事件","type":"enum","options":["device.online","device.offline","task.failed","cert.expiring","*"],"hint":"设备上线/离线、任务失败、证书将过期、任意告警"},{"key":"devid_glob","label":"设备匹配","type":"text","hint":"* 或 dev*、mp135"},{"key":"argvText","label":"命令","type":"argv","hint":"每行一段，如 systemctl / restart / rtunnel-agent"},{"key":"verifyText","label":"复核命令","type":"argv","hint":"每行一段；exit_code=0 才算成功"},{"key":"auto_apply","label":"自动执行","type":"bool","hint":"true=不用审批直接执行"},{"key":"cooldown_s","label":"冷却","type":"int","min":0,"max":86400,"hint":"秒，0=不冷却"},{"key":"max_per_hour","label":"每小时上限","type":"int","min":0,"max":1000,"hint":"次，0=不限；自动执行时必须 >0"},{"key":"note","label":"备注","type":"text","hint":"可选"}])TXT",
-        R"TXT(["设备离线后自动重启 agent","证书快到期时发一条提醒"])TXT",
+        R"TXT(["设备离线后自动重启 agent","证书快到期时发一条提醒","任务失败后重启 agent","设备上线后补一次配置","只对三号线的设备生效","关闭自动执行，只记录","每小时最多重启 3 次","冷却 10 分钟","重启后检查服务是否起来","先只匹配一台设备试运行"])TXT",
     },
     // ---------------------------------------------------------------- nmap（字段由场景动态给）
     {
@@ -199,7 +199,7 @@ const FormSeed kFormSeeds[] = {
 - scan_type 用 syn 需要设备上有 root（看 context.priv）。
 - 一次扫不完就缩小范围（Top 100、限制端口），并在 summary 里说明预计耗时。)TXT",
         R"TXT([])TXT",
-        R"TXT(["快速看一下这个网段里有哪些主机","只扫 Web 和数据库的常用端口","对这台做服务识别，看是什么版本"])TXT",
+        R"TXT(["快速看一下这个网段里有哪些主机","只扫 Web 和数据库的常用端口","对这台做服务识别，看是什么版本","扫 1-1000 端口，别太慢","跳过 ping 直接扫端口","只列开放端口，不做识别","用 -T4 快速扫内网","排除网关和管理机","识别操作系统（需要 root）","对指定主机做完整扫描"])TXT",
     },
     // ---------------------------------------------------------------- 部署选项
     {
@@ -215,7 +215,7 @@ const FormSeed kFormSeeds[] = {
 - no_units：context.probe.systemd 为 false（容器/临时目录）时才建议 true。
 - admin_port 只在装 relay 且用户要求改管理端口时给。)TXT",
         R"TXT([{"key":"variant","label":"安装包","type":"enum","options":["web","lite"],"hint":"web 含设备本地页，lite 体积小"},{"key":"devid","label":"设备 ID","type":"text","required":true,"hint":"小写字母/数字/._-，1-64"},{"key":"allow","label":"允许端口","type":"list","hint":"逗号分隔，如 22,8080"},{"key":"admin_port","label":"管理端口","type":"int","min":1,"max":65535,"hint":"仅装 relay 时有意义"},{"key":"prefix","label":"安装目录","type":"text","hint":"留空用默认 /opt/rtunnel/<组件>"},{"key":"no_units","label":"只装文件","type":"bool","hint":"不接管 systemd"}])TXT",
-        R"TXT(["这是一台工控机，装精简版，只开 22","装到 /data/rtunnel 下"])TXT",
+        R"TXT(["这是一台工控机，装精简版，只开 22","装到 /data/rtunnel 下","装完整版，含设备本地页","只开 22 和 8080","用默认安装目录","容器里装，不接管 systemd","设备 ID 用位置命名","装 relay，管理端口改 9443","内存小，用 lite","先只装文件，稍后手动起"])TXT",
     },
     // ---------------------------------------------------------------- 中继地址
     {
@@ -227,7 +227,7 @@ const FormSeed kFormSeeds[] = {
 - context.existing 里已有的地址不要再加一遍。
 - name 用「主 relay / 备 relay / 区域-用途」这类一眼能分清的短名；description 写用途或机房位置，没依据就留空。)TXT",
         R"TXT([{"key":"host","label":"地址","type":"text","required":true,"hint":"IP 或域名，不带端口和协议"},{"key":"port","label":"端口","type":"int","min":1,"max":65535,"hint":"默认 18443"},{"key":"name","label":"名称","type":"text","hint":"如 主 relay / 备 relay"},{"key":"description","label":"备注","type":"text","hint":"用途或机房位置"}])TXT",
-        R"TXT(["把 10.0.0.3 加成备 relay"])TXT",
+        R"TXT(["把 10.0.0.3 加成备 relay","加一台机房 B 的 relay","用域名加 relay，端口默认","加一台 18443 端口的 relay","加主 relay，备注机房位置","加一台测试 relay","加 IPv6 地址的 relay","加同城灾备 relay","加一台只给三号线用的 relay","加端口 8443 的 relay"])TXT",
     },
     // ---------------------------------------------------------------- 经设备接入新主机
     {
@@ -240,7 +240,7 @@ const FormSeed kFormSeeds[] = {
 - allow 是新主机允许被转发的端口，默认 22；用户提到要访问的服务端口再加。
 - variant：目标是嵌入式/内存小、或用户要小包时用 lite，否则 web。)TXT",
         R"TXT([{"key":"username","label":"SSH 用户","type":"text","hint":"默认 root"},{"key":"sudo","label":"sudo","type":"bool","hint":"需要 sudo 提权"},{"key":"variant","label":"安装包","type":"enum","options":["web","lite"],"hint":"web 含设备本地页，lite 体积小"},{"key":"allow","label":"允许端口","type":"list","hint":"逗号分隔，留空不开放"}])TXT",
-        R"TXT(["用 ops 账号登录，装精简版"])TXT",
+        R"TXT(["用 ops 账号登录，装精简版","用 root 登录，装完整版","普通用户加 sudo","只开 22 端口","开 22 和 3389","目标内存小，用 lite","装到默认目录","用厂区管理员账号","只开 SSH，其他不开放","给临时主机装，先不接管服务"])TXT",
     },
     // ---------------------------------------------------------------- 字典
     {
@@ -252,7 +252,7 @@ const FormSeed kFormSeeds[] = {
 - name 用服务的通用名（Modbus TCP、RTSP），description 写一句用途或默认协议。
 - 不确定端口号就不要给：在 summary 里说明「需要确认端口」，不要猜。context.existing 里已有的不再加。)TXT",
         R"TXT([{"key":"value","label":"端口","type":"text","required":true,"hint":"22 或 8000-8100"},{"key":"name","label":"名称","type":"text","hint":"服务通用名"},{"key":"description","label":"说明","type":"text","hint":"用途或协议"}])TXT",
-        R"TXT(["把 Modbus TCP 加上","加一段临时端口 8000-8100"])TXT",
+        R"TXT(["把 Modbus TCP 加上","加一段临时端口 8000-8100","加 HTTPS 443","加 MQTT 1883","加 RTSP 554","加数据库 3306","加 Redis 6379","加一段监控端口 9100-9200","加 OPC UA 4840","加自定义服务端口"])TXT",
     },
     {
         "dicts.ttys.add",
@@ -262,7 +262,7 @@ const FormSeed kFormSeeds[] = {
 - value 是设备上的串口路径或通配：/dev/ttyS0、/dev/ttyUSB*、/dev/ttyAMA0；用户说了就用用户的，没说就别猜。
 - name 写接的是什么（PLC / 电表 / 条码枪），description 写波特率等参数（用户给了才写）。)TXT",
         R"TXT([{"key":"value","label":"路径","type":"text","required":true,"hint":"/dev/ttyS0 或 ttyUSB*"},{"key":"name","label":"名称","type":"text","hint":"接的是什么设备"},{"key":"description","label":"说明","type":"text","hint":"波特率等"}])TXT",
-        R"TXT(["把 USB 转串口加进来，接的是电表"])TXT",
+        R"TXT(["把 USB 转串口加进来，接的是电表","加 /dev/ttyS0，接 PLC","加 /dev/ttyAMA0，树莓派串口","加 ttyUSB*，接多个设备","波特率 9600 的电表","波特率 115200 的 PLC","加 RS485 转换器","加调试串口","加条码枪串口","加一个预留串口"])TXT",
     },
     // ---------------------------------------------------------------- 账号 / 租户 / 令牌
     {
@@ -276,7 +276,7 @@ const FormSeed kFormSeeds[] = {
   拿不准就给最小的 viewer，并在 summary 里说明可以再调高。
 - 密码由用户自己设，不要给。)TXT",
         R"TXT([{"key":"username","label":"用户名","type":"text","required":true,"hint":"小写字母/数字/._-"},{"key":"role","label":"角色","type":"enum","options":["viewer","operator","manager"],"hint":"浏览者/操作员/管理员"}])TXT",
-        R"TXT(["给巡检同事建一个只读账号"])TXT",
+        R"TXT(["给巡检同事建一个只读账号","给运维建一个操作员账号","给管理员建一个 manager 账号","用户名用姓名拼音","用户名用工号","只读账号，最小权限","临时账号，先给 viewer","给外包建一个受限账号","按岗位起名，如 ops01","建一个只用来查看的账号"])TXT",
     },
     {
         "tenants.create",
@@ -286,7 +286,7 @@ const FormSeed kFormSeeds[] = {
 - name 用客户或产线的简称，2-32 个字；context.existing 里已有的不要重复。
 - note 写一句用途或联系人角色，不写具体姓名电话。)TXT",
         R"TXT([{"key":"name","label":"名称","type":"text","required":true,"hint":"客户或产线简称"},{"key":"note","label":"备注","type":"text","hint":"用途"}])TXT",
-        R"TXT(["给三号线单独建一个租户"])TXT",
+        R"TXT(["给三号线单独建一个租户","给客户 A 建一个租户","按产线建租户","按厂区建租户","给测试环境建租户","租户名用客户简称","给外包团队建租户","按项目建租户","备注写用途","建一个临时租户"])TXT",
     },
     {
         "tokens.create",
@@ -297,7 +297,7 @@ const FormSeed kFormSeeds[] = {
 - expires_in_days 从 options 里选：临时联调 7，常用 30，长期 90；只有用户明确说要永久时才用 0。
 - 令牌本身和权限由页面后续步骤决定，这里只填这两项。)TXT",
         R"TXT([{"key":"name","label":"名称","type":"text","required":true,"hint":"用途或来源"},{"key":"expires_in_days","label":"有效期","type":"int","options":[0,7,30,90,365],"hint":"天；0=永久"}])TXT",
-        R"TXT(["给监控采集用一个，一个月后过期"])TXT",
+        R"TXT(["给监控采集用一个，一个月后过期","给构建机用一个，90 天","给巡检脚本用，30 天","临时联调，7 天过期","长期集成，一年","给 CI 用，30 天","给告警系统用，90 天","只读用途的令牌","一次性令牌，7 天","给外部系统对接，90 天"])TXT",
     },
     {
         "access.account.create",
@@ -308,7 +308,7 @@ const FormSeed kFormSeeds[] = {
   context.existing_usernames 里已有的不要重复。
 - display_name 写中文展示名，note 写一句用途；没依据就留空。)TXT",
         R"TXT([{"key":"username","label":"用户名","type":"text","required":true,"hint":"与客户端 --user 一致"},{"key":"display_name","label":"展示名","type":"text","hint":"可选"},{"key":"note","label":"备注","type":"text","hint":"可选"}])TXT",
-        R"TXT(["给厂区的网关建一个接入账号"])TXT",
+        R"TXT(["给厂区的网关建一个接入账号","给三号线的 PLC 建账号","给测试设备建账号","用户名用 devid","用户名用位置-用途","给外包设备建账号","给临时设备建账号","给客户设备建账号","展示名写中文","备注写设备位置"])TXT",
     },
     {
         "access.token.create",
@@ -319,7 +319,7 @@ const FormSeed kFormSeeds[] = {
 - expires_in_days 从 options 里选，默认 30；只有用户明确说要永久才用 0。
 - quota_gb：用户说了流量上限才给（GB，0=不限），周期默认 monthly。)TXT",
         R"TXT([{"key":"name","label":"名称","type":"text","required":true,"hint":"用途"},{"key":"expires_in_days","label":"有效期","type":"int","options":[0,7,30,90,365],"hint":"天；0=永久"},{"key":"quota_gb","label":"流量配额","type":"text","hint":"GB，0=不限"},{"key":"quota_period","label":"周期","type":"enum","options":["monthly","daily","total"],"hint":"每月/每日/总量"}])TXT",
-        R"TXT(["给巡检脚本用，每月 10G"])TXT",
+        R"TXT(["给巡检脚本用，每月 10G","给构建机用，不限流量","临时联调，7 天","给监控用，每天 1G","长期使用，一年","只给 30 天","总量 100G 的令牌","给现场调试用，7 天","给第三方对接，每月 50G","不限流量，90 天"])TXT",
     },
     {
         "agents.rename",
@@ -328,7 +328,7 @@ const FormSeed kFormSeeds[] = {
         R"TXT(给设备起一个展示名。名字要一眼看出位置或用途（三号线-PLC01 / 机房网关），
 保留用户给的名字不改写；context 里有型号或系统时可以参考，没有就不要编。最长 64 字。)TXT",
         R"TXT([{"key":"name","label":"命名","type":"text","required":true,"hint":"位置或用途"}])TXT",
-        R"TXT(["这是三号线的 PLC"])TXT",
+        R"TXT(["这是三号线的 PLC","这是机房网关","按位置命名","按用途命名","用「产线-设备」格式","用「机房-机柜」格式","改成中文展示名","用设备型号命名","用资产编号命名","保持简短，一眼能认出"])TXT",
     },
 };
 

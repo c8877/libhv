@@ -82,18 +82,6 @@ function contextIps(ctx) {
 function judge(sc, data) {
   const e = sc.expect || {}
   const fields = data.fields || {}
-  const opts = data.options || []
-
-  // 方案数与排序：要的是「多给几个、从高分到低分」，不是一条
-  if (opts.length) {
-    if (!opts.every((o, i) => i === 0 || opts[i - 1].score >= o.score))
-      return '方案评分没有从高到低排'
-    // 简单表单（用户已经说死名字/角色）本来就凑不出 8 个不同方案，默认只要求「有得选」；
-    // 复杂表单在场景里用 min_options 单独要求。
-    const minOpts = e.min_options ?? (sc.focus ? 8 : 2)
-    if (opts.length < minOpts) return `只给了 ${opts.length} 个方案（至少 ${minOpts}）`
-  }
-
   // 字段覆盖：每个声明过的字段要么有值、要么明确写进 missing，不能静默消失
   if (!sc.focus) {
     const keys = FORM_FIELDS.get(sc.form_key) || []
