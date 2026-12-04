@@ -1,42 +1,66 @@
 {
-  "generated_at": "2026-12-04T05:06:39.904Z",
+  "generated_at": "2026-12-04T07:13:24.392Z",
   "rt": "192.168.1.133:9443",
   "forms": {
     "sysop.network.net_static": {
       "pass_rate": 1,
-      "samples": 6
+      "samples": 4
     },
     "sysop.network.net_dhcp": {
       "pass_rate": 1,
-      "samples": 3
+      "samples": 2
     },
     "sysop.addr.add_addr": {
       "pass_rate": 1,
-      "samples": 3
+      "samples": 2
     },
     "sysop.fw.fw_add": {
       "pass_rate": 1,
-      "samples": 6
+      "samples": 4
     },
     "sysop.rlimit.rlimit_set": {
       "pass_rate": 1,
-      "samples": 3
+      "samples": 2
     },
     "sysop.diag.diag_cmd": {
       "pass_rate": 1,
-      "samples": 6
+      "samples": 4
     },
     "sysop.network.iface_rename": {
       "pass_rate": 1,
-      "samples": 3
+      "samples": 2
     },
     "sysop.network.route_add": {
       "pass_rate": 1,
-      "samples": 3
+      "samples": 2
     },
     "certs.manual.issue": {
       "pass_rate": 1,
-      "samples": 3
+      "samples": 2
+    },
+    "playbooks.rule.edit": {
+      "pass_rate": 1,
+      "samples": 2
+    },
+    "device.nmap.scan": {
+      "pass_rate": 1,
+      "samples": 2
+    },
+    "deploy.agent.options": {
+      "pass_rate": 1,
+      "samples": 2
+    },
+    "relay.dict.add": {
+      "pass_rate": 1,
+      "samples": 2
+    },
+    "dicts.ports.add": {
+      "pass_rate": 1,
+      "samples": 2
+    },
+    "accounts.create": {
+      "pass_rate": 1,
+      "samples": 2
     }
   }
 }

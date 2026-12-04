@@ -190,7 +190,12 @@ function applyAi(r) {
     bools: ['auto_apply'],
     clamp: { cooldown_s: [0, 86400], max_per_hour: [0, 1000] },
   })
-  if (applied) ElMessage.success('已填入建议值，核对命令后再点「保存」')
+  if (!applied) return
+  // 模型经常不肯替用户在设备上决定命令（这是对的）：说清楚缺哪一步，别让人以为 AI 没反应
+  const noCmd = !String(r.fields && r.fields.argvText || '').trim()
+  ElMessage.success(noCmd
+    ? '已填入事件与频率；命令请在设备上确认后自己填（AI 不替你决定执行什么）'
+    : '已填入建议值，核对命令后再点「保存」')
 }
 
 const EVENTS = [

@@ -179,10 +179,11 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         "dns=空格分隔的 IP，int=整数（有 min/max 时必须落在范围内），bool=true/false，"
         "enum=只能从 options 里选一个（没有 options 就按 hint 列出的选项），"
         "list=英文逗号分隔，argv=每行一段，text=文本。\n"
-        "4. 依据必须来自 context 里的事实；没有依据就少给一个字段，并在 summary 里说明还缺什么，"
-        "不要编造地址、名称、占用情况或上下文里没有的选项。\n"
+        "4. 依据必须来自 context 里的事实；不要编造地址、名称、占用情况或上下文里没有的选项。"
+        "required=true 的字段必须给：拿不准时给最保守的可行值，并在 warnings 里写明要人工确认；"
+        "非必填字段没有依据就少给，在 summary 里说明还缺什么。\n"
         "5. 如果变更会切断管理通道、改掉默认路由、影响在用的地址或服务，写进 warnings。\n"
-        "6. 全部用中文，summary ≤ 60 字，每条 reason/warning ≤ 60 字。\n";
+        "6. 全部用中文，summary ≤ 60 字，每条 reason/warning ≤ 60 字。\n"
         "输出格式：{\"summary\":\"…\",\"fields\":{\"<key>\":\"值\"},"
         "\"reasons\":{\"<key>\":\"依据\"},\"warnings\":[\"…\"],"
         "\"risk\":\"normal|warn|high\"}";
@@ -270,11 +271,16 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
 
             of = json::object();
             reasons = json::object();
-            if (out.contains("fields") && out["fields"].is_object()) {
+            // 模型偶尔把字段平铺在顶层、或塞进 values：这两种也认，只取 fields 里声明过的 key
+            json src = json::object();
+            if (out.contains("fields") && out["fields"].is_object()) src = out["fields"];
+            else if (out.contains("values") && out["values"].is_object()) src = out["values"];
+            else if (out.is_object()) src = out;
+            if (!src.empty()) {
                 for (auto& f : fields) {
                     std::string k = f.value("key", std::string());
-                    if (k.empty() || !out["fields"].contains(k)) continue;
-                    std::string v = valueText(out["fields"][k]);
+                    if (k.empty() || !src.contains(k)) continue;
+                    std::string v = valueText(src[k]);
                     if (v.empty() || v.size() > 200) continue;
                     of[k] = v;
                     if (out.contains("reasons") && out["reasons"].is_object() &&
@@ -306,8 +312,8 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
                 have = true;
                 break;
             }
-            logf_("[ai] assist rejected: form=%s why=%s attempt=%d", form_key.c_str(),
-                  violation.c_str(), attempt + 1);
+            logf_("[ai] assist rejected: form=%s why=%s attempt=%d got=%s", form_key.c_str(),
+                  violation.c_str(), attempt + 1, clampText(of.dump(), 300).c_str());
             if (firstErr.empty()) firstErr = violation;
             if (attempt == 0) {
                 msgs.push_back({{"role", "assistant"}, {"content", content}});

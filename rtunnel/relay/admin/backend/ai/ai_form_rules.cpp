@@ -420,11 +420,11 @@ std::string checkPlaybook(const json& out, const json& values, const json& ctx) 
         if (!charsOk(g, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789*?._-"))
             return "devid_glob 只能用字母/数字和 * ? . _ -";
     }
+    // 命令可以留空（用户自己填）：给一条错命令比留空更糟，所以这里只校验「给出来的」
     std::string argv = val("argvText");
-    if (argv.empty()) return "命令不能为空";
-    if (strpbrk(argv.c_str(), ";|`$><") != nullptr)
+    if (!argv.empty() && strpbrk(argv.c_str(), ";|`$><") != nullptr)
         return "命令不经过 shell，不能带 ; | ` $ > <；要管道或重定向，这里做不到";
-    {
+    if (!argv.empty()) {
         size_t start = 0;
         while (start <= argv.size()) {
             size_t nl = argv.find('\n', start);

@@ -165,18 +165,22 @@ const FormSeed kFormSeeds[] = {
         "playbooks.rule.edit",
         "playbooks", "edit", "#/playbooks",
         "告警规则 · 新建/编辑",
-        R"TXT(写一条「事件触发的自动处置」规则。命令会在匹配的设备上按 argv 执行，不经过 shell，
-所以在设备上实际会跑什么，写之前就要想清楚。
+        R"TXT(写一条「事件触发的自动处置」规则。命令会在匹配的设备上按 argv 执行，不经过 shell。
+- argvText 能确定就给（用户说「重启 agent」就是 systemctl / restart / rtunnel-agent 三行）；
+  不确定服务名、或不想替用户下这种命令时留空，让用户自己填，并在 summary 里说明差哪一步。
+  这条规则没有命令就保存不了，但给一条错命令比留空更糟。
 - name 说清「什么事件 → 做什么」，例如「离线后重启 agent」。
 - event 从 options 里选；只有用户明确说要匹配所有告警才用 *。
 - devid_glob 默认 *；用户点名了设备就写成那台（或 dev* 这类前缀）。
 - argvText 每行一段：第一行是可执行程序，后面是参数。不要写 sh -c、管道、重定向，这里没有 shell。
+  设备上 rtunnel agent 的服务名就是 rtunnel-agent，用户没说具体服务名时用它（systemctl restart rtunnel-agent），
+  不要写 <服务名> 这种占位符。argvText 是必填项，不能因为"不确定"留空。
   只给只读或低风险的命令（查看状态、重启单个服务）；清数据、改系统配置、关机重启这类不要主动给，
   用户要求时在 warnings 里写明后果。
 - verifyText 是复核命令（exit_code=0 才算成功），能写就写，例如 systemctl is-active nginx。
 - auto_apply 默认 false；改成 true 必须同时给 max_per_hour（>0），否则事件反复触发会无限执行。
 - cooldown_s 按事件节奏给：上线/离线 300 左右，告警类 600 以上。)TXT",
-        R"TXT([{"key":"name","label":"名称","type":"text","required":true,"hint":"什么事件 → 做什么"},{"key":"event","label":"触发事件","type":"enum","options":["device.online","device.offline","task.failed","cert.expiring","*"],"hint":"设备上线/离线、任务失败、证书将过期、任意告警"},{"key":"devid_glob","label":"设备匹配","type":"text","hint":"* 或 dev*、mp135"},{"key":"argvText","label":"命令","type":"argv","required":true,"hint":"每行一段，第一行是程序，不经过 shell"},{"key":"verifyText","label":"复核命令","type":"argv","hint":"每行一段；exit_code=0 才算成功"},{"key":"auto_apply","label":"自动执行","type":"bool","hint":"true=不用审批直接执行"},{"key":"cooldown_s","label":"冷却","type":"int","min":0,"max":86400,"hint":"秒，0=不冷却"},{"key":"max_per_hour","label":"每小时上限","type":"int","min":0,"max":1000,"hint":"次，0=不限；自动执行时必须 >0"},{"key":"note","label":"备注","type":"text","hint":"可选"}])TXT",
+        R"TXT([{"key":"name","label":"名称","type":"text","required":true,"hint":"什么事件 → 做什么"},{"key":"event","label":"触发事件","type":"enum","options":["device.online","device.offline","task.failed","cert.expiring","*"],"hint":"设备上线/离线、任务失败、证书将过期、任意告警"},{"key":"devid_glob","label":"设备匹配","type":"text","hint":"* 或 dev*、mp135"},{"key":"argvText","label":"命令","type":"argv","hint":"每行一段，如 systemctl / restart / rtunnel-agent"},{"key":"verifyText","label":"复核命令","type":"argv","hint":"每行一段；exit_code=0 才算成功"},{"key":"auto_apply","label":"自动执行","type":"bool","hint":"true=不用审批直接执行"},{"key":"cooldown_s","label":"冷却","type":"int","min":0,"max":86400,"hint":"秒，0=不冷却"},{"key":"max_per_hour","label":"每小时上限","type":"int","min":0,"max":1000,"hint":"次，0=不限；自动执行时必须 >0"},{"key":"note","label":"备注","type":"text","hint":"可选"}])TXT",
         R"TXT(["设备离线后自动重启 agent","证书快到期时发一条提醒"])TXT",
     },
     // ---------------------------------------------------------------- nmap（字段由场景动态给）
