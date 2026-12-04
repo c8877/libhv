@@ -209,7 +209,8 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         "required=true 的字段必须给出非空值，不能改进 missing。\n"
         "5. 依据必须来自 context 里的事实；不要编造地址、名称、占用情况或上下文里没有的选项。\n"
         "6. 如果变更会切断管理通道、改掉默认路由、影响在用的地址或服务，写进 warnings。\n"
-        "7. 全部用中文；每个方案的 summary ≤ 60 字，每条 reason/warning ≤ 60 字。\n"
+        "7. 全部用中文；每个方案的 summary ≤ 30 字；reasons 只写最关键的 1-2 个字段，"
+        "其余字段不用写理由，每条 reason/warning ≤ 40 字。\n"
         "8. 方案之间要有实质差异（保守 / 省事 / 性能优先 / 就地最小改动），不要只改一两个字。\n";
 
     // 地址类字段才需要避开邻居/网关，别的表单别被这句话带偏

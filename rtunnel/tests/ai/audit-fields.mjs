@@ -16,7 +16,10 @@ const CTX = {
   },
   'sysop.diag.strace': { processes: [{ pid: 1234, name: 'rtunnel-agent' }] },
   'sysop.network.route_add': {
-    interfaces: [{ ifname: 'eth0' }, { ifname: 'eth1' }],
+    interfaces: [
+      { ifname: 'eth0', addresses: ['192.168.123.123/24'], gateway: '' },
+      { ifname: 'eth1', addresses: ['192.168.1.135/24'], gateway: '192.168.1.1' },
+    ],
     default_routes: [{ gateway: '192.168.1.1', dev: 'eth1' }],
   },
   'deploy.agent.options': {
