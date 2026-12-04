@@ -283,9 +283,11 @@ const aiContext = computed(() => ({
   nmap_installed: props.nmapCap !== 0,
 }))
 
-// 只给需要判断的字段挂 ✦：固定选项（扫描方式、常用端口数）和开关让控件自己表达
+// nmap 这张表全是参数，选哪个本身就是判断：除了开关（用户一眼能定）都挂 ✦。
+// 固定选项在这里不是"随便选一个"，而是"按意图挑一个"——扫描方式、端口范围、
+// 脚本分类都要看用户要干什么，所以不能像别的表那样交给控件。
 function aiFieldAssist(f) {
-  return f.type === 'input' || f.type === 'number' || f.type === 'slider'
+  return f.type !== 'switch'
 }
 
 function applyAi(r) {

@@ -119,7 +119,7 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
 import AiAssist from '@/components/AiAssist.vue'
