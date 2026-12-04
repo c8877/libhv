@@ -419,10 +419,31 @@ http://B:9443/device/<devid>/<port>/<path>
 - 上下文只接受页面已经取到的数据（如 `net_config` 的结果），超过 20KB 会被忽略；
   设备 id 会做归属校验。
 - 入口在同一套组件里：`AiAssist.vue`（气泡 / 抽屉） + `AiAssistBody.vue`（建议内容），
-  页面只声明字段与动作，不写提示词。设备本地页（`is-local`）不显示，避免没有模型时空点。
+  页面只写一个 `form-key`，不写字段和提示词。设备本地页（`is-local`）不显示入口。
 
-目前接入的是「系统运维 › 网络 › 静态地址」：地址/前缀、网关、DNS、回滚窗口四个字段，
-整表模式用右侧抽屉逐字段列「当前值 → 建议值 + 依据」。
+#### 提示词库：`form_key` = 页面 + 表单
+
+提示词、字段标签、示例句子都存在 `ai_form_prompts` 表里，按 `form_key`（如
+`sysop.network.net_static`）检索，「填表提示词」页面（`/#/ai-forms`）可查可改：
+
+| 接口 | 权限 | 用途 |
+|---|---|---|
+| `GET /api/v1/ai/forms` | `ai.chat` | 列出全部表单（含字段与提示词） |
+| `GET /api/v1/ai/forms/:key` | `ai.chat` | 组件挂载时取一份，同一张表一次会话只取一次 |
+| `PUT /api/v1/ai/forms/:key` | `settings.write` | 新增/改提示词、字段、示例句子、开关 |
+| `DELETE /api/v1/ai/forms/:key` | `settings.write` | 恢复内置默认值（自定义 key 则删除） |
+
+- 内置条目在 `ai/ai_forms.cpp` 的 `kFormSeeds`，启动时 `INSERT OR IGNORE` 补缺，
+  **用户改过的行不会被覆盖**；改坏了用「恢复内置」写回默认值。
+- 页面接一张新表只要两步：在库里加一行（或直接点「新增」），在页面上写
+  `<AiAssist form-key="…" :values="…" :context="…" @apply="…" />`。
+  写回统一走 `shared/ai-assist.js` 的 `applyAssist(model, result, { ints, bools, clamp, map })`。
+- 库里 `enabled=false` 时接口直接返回 403、页面上的 ✦ 不渲染；没有登记的 key
+  仍可用（走通用提示词，字段由页面自带），所以自定义表单不必先登记。
+
+已接入：系统运维（网络 › 静态地址 / DHCP / 添加地址 / 添加路由 / 接口改名，
+防火墙 › 添加规则，系统诊断 › 选命令，进程诊断 › strace，崩溃转储，资源限制）
+和证书 › 手动签发。新增设备写操作表单时优先走这条链路，不要另写一套提示词。
 
 模型配置按账号隔离：在「AI 助手 → 更多 → 模型设置」选服务商（DeepSeek / Kimi / OpenAI /
 通义 / GLM / 本地 Ollama / 自定义网关）、确认模型名、贴 API Key、点「测试连接」。

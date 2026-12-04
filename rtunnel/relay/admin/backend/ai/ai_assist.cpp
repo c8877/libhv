@@ -81,30 +81,42 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = clampText(req.value("devid", std::string()), 64);
     std::string intent = clampText(req.value("intent", std::string()), 600);
     std::string focus = clampText(req.value("focus", std::string()), 32);
+    std::string form_key = clampText(req.value("form_key", std::string()), 96);
     if (!devid.empty() && !ownsDevidIn(d, devid)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
         return (int)ctx->response->status_code;
     }
 
+    // 提示词库：form_key = 页面路由 + 表单 id。字段定义优先取这里，
+    // 页面只要报 key 就能用；请求里带的 fields 只是覆盖/补充（老页面兼容）。
+    json form;
+    if (!form_key.empty()) form = aiFormResolve(*d.db, form_key);
+    if (!form.empty() && !form.value("enabled", true)) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "这张表单的 AI 辅助已关闭");
+        return (int)ctx->response->status_code;
+    }
+
     json fields = json::array();
+    auto pushField = [&](const json& f) {
+        if (!f.is_object() || fields.size() >= 16) return;
+        std::string key = f.value("key", std::string());
+        if (!fieldKeyOk(key)) return;
+        for (auto& x : fields)
+            if (x.value("key", std::string()) == key) return;
+        json o;
+        o["key"] = key;
+        o["label"] = clampText(f.value("label", key), 40);
+        o["type"] = clampText(f.value("type", std::string("text")), 16);
+        o["hint"] = clampText(f.value("hint", std::string()), 160);
+        o["required"] = f.value("required", false);
+        fields.push_back(o);
+    };
+    // 库里的定义是主线（同一张表在所有页面上标签一致），请求里的只补缺
+    if (!form.empty() && form.contains("fields") && form["fields"].is_array()) {
+        for (auto& f : form["fields"]) pushField(f);
+    }
     if (req.contains("fields") && req["fields"].is_array()) {
-        for (auto& f : req["fields"]) {
-            if (!f.is_object()) continue;
-            std::string key = f.value("key", std::string());
-            if (!fieldKeyOk(key)) continue;
-            bool dup = false;
-            for (auto& x : fields)
-                if (x.value("key", std::string()) == key) dup = true;
-            if (dup) continue;
-            json o;
-            o["key"] = key;
-            o["label"] = clampText(f.value("label", key), 40);
-            o["type"] = clampText(f.value("type", std::string("text")), 16);
-            o["hint"] = clampText(f.value("hint", std::string()), 160);
-            o["required"] = f.value("required", false);
-            fields.push_back(o);
-            if (fields.size() >= 16) break;
-        }
+        for (auto& f : req["fields"]) pushField(f);
     }
     if (fields.empty()) {
         apiBad(ctx, "缺少字段定义");
@@ -136,9 +148,7 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
             context["note"] = "页面上下文过大，已省略；需要更多信息请在 intent 里说明";
     }
 
-    json sys;
-    sys["role"] = "system";
-    sys["content"] =
+    std::string rules =
         "你是 rtunnel 运维管理台的表单助手。用户正停在一个具体表单上，你只负责把字段填成可用、"
         "安全的值，并说明依据。\n"
         "规则：\n"
@@ -155,9 +165,19 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         "\"reasons\":{\"<key>\":\"依据\"},\"warnings\":[\"…\"],"
         "\"risk\":\"normal|warn|high\"}";
 
+    if (!form.empty() && !form.value("prompt", std::string()).empty()) {
+        rules += "\n这张表单（" + form.value("title", form_key) + "）的额外要求：\n";
+        rules += form.value("prompt", std::string());
+    }
+
+    json sys;
+    sys["role"] = "system";
+    sys["content"] = rules;
+
     json payload;
-    payload["page"] = page;
-    payload["action"] = action;
+    payload["form"] = form_key;
+    payload["page"] = page.empty() ? form.value("page", std::string()) : page;
+    payload["action"] = action.empty() ? form.value("action", std::string()) : action;
     payload["devid"] = devid;
     payload["intent"] = intent;
     payload["focus"] = focus;
@@ -177,7 +197,8 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string actor = currentActorLabel();
     if (actor.empty()) actor = "anonymous";
 
-    d.spawn([d, ctx, endpoint, model, key, insecure, messages, fields, focus, page, action, actor]() {
+    d.spawn([d, ctx, endpoint, model, key, insecure, messages, fields, focus, page, action, actor,
+             form_key]() {
         json doc;
         std::string err;
         // 推理类模型（deepseek-reasoner 等）的思维链也算 completion_tokens，
@@ -263,8 +284,11 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
             resp["usage"] = doc["usage"];
         resp["model"] = doc.value("model", model);
         sendIfRunning(d, ctx, resp.dump(-1, ' ', false, json::error_handler_t::replace));
-        aiAudit(*d.audit, "ai:assistant|" + actor, "ai.assist", page, action, "ok",
-                "fields=" + std::to_string(of.size()) + " risk=" + risk, std::string());
+        std::string target = page.empty() ? std::string("-") : page;
+        std::string detail = "fields=" + std::to_string(of.size()) + " risk=" + risk;
+        if (!form_key.empty()) detail += " form=" + form_key;
+        aiAudit(*d.audit, "ai:assistant|" + actor, "ai.assist", target, action, "ok", detail,
+                std::string());
     });
 
     return HTTP_STATUS_NEXT;

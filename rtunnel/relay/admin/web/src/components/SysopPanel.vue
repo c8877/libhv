@@ -39,6 +39,8 @@
               <el-input v-model="straceForm.filter" class="w-filter" placeholder="如 openat,read,write（留空=全部）" clearable />
             </el-form-item>
             <el-form-item>
+              <AiAssist v-if="aiReady" mode="form" form-key="sysop.diag.strace" :devid="devid"
+                        :values="straceAiValues" :context="straceAiContext" @apply="applyStraceAssist" />
               <el-button type="primary" :loading="straceLoading" @click="runStrace">开始跟踪</el-button>
             </el-form-item>
           </el-form>
@@ -163,6 +165,8 @@
               </el-form-item>
             </template>
             <el-form-item>
+              <AiAssist v-if="aiReady" mode="form" form-key="sysop.diag.diag_cmd" :devid="devid"
+                        :values="diagAiValues" :context="diagAiContext" @apply="applyDiagAssist" />
               <el-button type="primary" :loading="diagLoading" @click="runDiag">执行</el-button>
             </el-form-item>
           </el-form>
@@ -258,9 +262,17 @@
                   </el-select>
                 </el-form-item>
                 <el-form-item label="规则">
-                  <el-input v-model="fwForm.spec" class="w-spec" :placeholder="fwSpecExample" clearable />
+                  <el-input v-model="fwForm.spec" class="w-spec" :placeholder="fwSpecExample" clearable>
+                    <template v-if="aiReady" #suffix>
+                      <AiAssist mode="field" form-key="sysop.fw.fw_add" :devid="devid"
+                                :values="fwAiValues" :context="fwAiContext" focus="spec"
+                                @apply="applyFwAssist" />
+                    </template>
+                  </el-input>
                 </el-form-item>
                 <el-form-item>
+                  <AiAssist v-if="aiReady" mode="form" form-key="sysop.fw.fw_add" :devid="devid"
+                            :values="fwAiValues" :context="fwAiContext" @apply="applyFwAssist" />
                   <el-button type="primary" :loading="fwForm.saving" @click="addFwRule">添加</el-button>
                 </el-form-item>
               </el-form>
@@ -789,11 +801,19 @@
           <el-input v-model="addrDlg.ifname" placeholder="例如 eth0" />
         </el-form-item>
         <el-form-item label="地址" prop="cidr">
-          <el-input v-model="addrDlg.cidr" placeholder="例如 192.168.1.20/24" />
+          <el-input v-model="addrDlg.cidr" placeholder="例如 192.168.1.20/24">
+            <template v-if="aiReady" #suffix>
+              <AiAssist mode="field" form-key="sysop.addr.add_addr" :devid="devid"
+                        :values="addrAiValues" :context="netAiContext" focus="cidr"
+                        @apply="applyAddrAssist" />
+            </template>
+          </el-input>
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="addrDlg.open = false">取消</el-button>
+        <AiAssist v-if="aiReady" mode="form" form-key="sysop.addr.add_addr" :devid="devid"
+                  :values="addrAiValues" :context="netAiContext" @apply="applyAddrAssist" />
         <el-button type="primary" :loading="addrDlg.saving" @click="submitAddr">添加</el-button>
       </template>
     </el-dialog>
@@ -820,8 +840,8 @@
           <el-form-item label="地址/前缀" prop="cidr">
             <el-input v-model="netDlg.cidr" placeholder="192.168.1.20/24">
               <template v-if="aiReady" #suffix>
-                <AiAssist mode="field" :devid="devid" page="sysop.network" action="net_static"
-                          :fields="netAiFields" :values="netAiValues" :context="netAiContext"
+                <AiAssist mode="field" :form-key="netAiKey" :devid="devid"
+                          :values="netAiValues" :context="netAiContext"
                           focus="cidr" @apply="applyNetAssist" />
               </template>
             </el-input>
@@ -829,8 +849,8 @@
           <el-form-item label="网关" prop="gateway">
             <el-input v-model="netDlg.gateway" placeholder="192.168.1.1（可留空）">
               <template v-if="aiReady" #suffix>
-                <AiAssist mode="field" :devid="devid" page="sysop.network" action="net_static"
-                          :fields="netAiFields" :values="netAiValues" :context="netAiContext"
+                <AiAssist mode="field" :form-key="netAiKey" :devid="devid"
+                          :values="netAiValues" :context="netAiContext"
                           focus="gateway" @apply="applyNetAssist" />
               </template>
             </el-input>
@@ -838,8 +858,8 @@
           <el-form-item label="DNS" prop="dns">
             <el-input v-model="netDlg.dns" placeholder="223.5.5.5 1.1.1.1（可留空，空格分隔）">
               <template v-if="aiReady" #suffix>
-                <AiAssist mode="field" :devid="devid" page="sysop.network" action="net_static"
-                          :fields="netAiFields" :values="netAiValues" :context="netAiContext"
+                <AiAssist mode="field" :form-key="netAiKey" :devid="devid"
+                          :values="netAiValues" :context="netAiContext"
                           focus="dns" @apply="applyNetAssist" />
               </template>
             </el-input>
@@ -847,19 +867,16 @@
         </template>
         <el-form-item label="回滚窗口">
           <el-input-number v-model="netDlg.rollback" :min="0" :max="900" :step="30" controls-position="right" />
-          <AiAssist v-if="aiReady" mode="field" class="ai-inline" :devid="devid" page="sysop.network"
-                    :action="netDlg.mode === 'dhcp' ? 'net_dhcp' : 'net_static'"
-                    :fields="netAiFields" :values="netAiValues" :context="netAiContext"
+          <AiAssist v-if="aiReady" mode="field" class="ai-inline" :form-key="netAiKey"
+                    :devid="devid" :values="netAiValues" :context="netAiContext"
                     focus="rollback" @apply="applyNetAssist" />
           <span class="unit">秒（0 = 不回滚）</span>
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="netDlg.open = false">取消</el-button>
-        <AiAssist v-if="aiReady" mode="form" :devid="devid" page="sysop.network"
-                  :action="netDlg.mode === 'dhcp' ? 'net_dhcp' : 'net_static'"
-                  :fields="netAiFields" :values="netAiValues" :context="netAiContext"
-                  @apply="applyNetAssist" />
+        <AiAssist v-if="aiReady" mode="form" :form-key="netAiKey" :devid="devid"
+                  :values="netAiValues" :context="netAiContext" @apply="applyNetAssist" />
         <el-button type="primary" :loading="netDlg.saving" @click="submitNet">应用</el-button>
       </template>
     </el-dialog>
@@ -870,7 +887,13 @@
                 title="路由是临时生效，重启后恢复；要持久化请把网关写进静态地址配置。" />
       <el-form ref="routeFormRef" :model="routeDlg" :rules="routeRules" label-width="88px" class="dlg-form">
         <el-form-item label="目标" prop="dst">
-          <el-input v-model="routeDlg.dst" placeholder="default 或 10.0.0.0/8" />
+          <el-input v-model="routeDlg.dst" placeholder="default 或 10.0.0.0/8">
+            <template v-if="aiReady" #suffix>
+              <AiAssist mode="field" form-key="sysop.network.route_add" :devid="devid"
+                        :values="routeAiValues" :context="netAiContext" focus="dst"
+                        @apply="applyRouteAssist" />
+            </template>
+          </el-input>
         </el-form-item>
         <el-form-item label="网关" prop="via">
           <el-input v-model="routeDlg.via" placeholder="下一跳 IP（直连路由可留空）" />
@@ -884,6 +907,8 @@
       </el-form>
       <template #footer>
         <el-button @click="routeDlg.open = false">取消</el-button>
+        <AiAssist v-if="aiReady" mode="form" form-key="sysop.network.route_add" :devid="devid"
+                  :values="routeAiValues" :context="netAiContext" @apply="applyRouteAssist" />
         <el-button type="primary" :loading="routeDlg.saving" @click="submitRoute">添加</el-button>
       </template>
     </el-dialog>
@@ -897,11 +922,19 @@
           <el-input v-model="renameDlg.ifname" placeholder="例如 eth0" />
         </el-form-item>
         <el-form-item label="新名称" prop="name">
-          <el-input v-model="renameDlg.name" maxlength="15" show-word-limit placeholder="最长 15 个字符" />
+          <el-input v-model="renameDlg.name" maxlength="15" show-word-limit placeholder="最长 15 个字符">
+            <template v-if="aiReady" #suffix>
+              <AiAssist mode="field" form-key="sysop.network.iface_rename" :devid="devid"
+                        :values="renameAiValues" :context="netAiContext" focus="name"
+                        @apply="applyRenameAssist" />
+            </template>
+          </el-input>
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="renameDlg.open = false">取消</el-button>
+        <AiAssist v-if="aiReady" mode="form" form-key="sysop.network.iface_rename" :devid="devid"
+                  :values="renameAiValues" :context="netAiContext" @apply="applyRenameAssist" />
         <el-button type="primary" :loading="renameDlg.saving" @click="submitRename">改名</el-button>
       </template>
     </el-dialog>
@@ -920,7 +953,13 @@
           </el-select>
         </el-form-item>
         <el-form-item label="core_pattern">
-          <el-input v-model="coreDlg.pattern" maxlength="128" show-word-limit placeholder="core.%e.%p" />
+          <el-input v-model="coreDlg.pattern" maxlength="128" show-word-limit placeholder="core.%e.%p">
+            <template v-if="aiReady" #suffix>
+              <AiAssist mode="field" form-key="sysop.core.core_pattern" :devid="devid"
+                        :values="coreAiValues" :context="coreAiContext" focus="pattern"
+                        @apply="applyCoreAssist" />
+            </template>
+          </el-input>
         </el-form-item>
         <el-form-item label="core_uses_pid">
           <el-switch v-model="coreDlg.usesPid" />
@@ -928,6 +967,8 @@
       </el-form>
       <template #footer>
         <el-button @click="coreDlg.open = false">取消</el-button>
+        <AiAssist v-if="aiReady" mode="form" form-key="sysop.core.core_pattern" :devid="devid"
+                  :values="coreAiValues" :context="coreAiContext" @apply="applyCoreAssist" />
         <el-button type="primary" :loading="coreDlg.saving" @click="saveCore">保存</el-button>
       </template>
     </el-dialog>
@@ -943,7 +984,13 @@
         </el-form-item>
         <el-form-item label="项目"><span>{{ rlimitDlg.item }}</span></el-form-item>
         <el-form-item label="软限制">
-          <el-input v-model="rlimitDlg.soft" placeholder="数字或 unlimited" />
+          <el-input v-model="rlimitDlg.soft" placeholder="数字或 unlimited">
+            <template v-if="aiReady" #suffix>
+              <AiAssist mode="field" form-key="sysop.rlimit.rlimit_set" :devid="devid"
+                        :values="rlimitAiValues" :context="rlimitAiContext" focus="soft"
+                        @apply="applyRlimitAssist" />
+            </template>
+          </el-input>
         </el-form-item>
         <el-form-item label="硬限制">
           <el-input v-model="rlimitDlg.hard" placeholder="数字或 unlimited" />
@@ -951,6 +998,8 @@
       </el-form>
       <template #footer>
         <el-button @click="rlimitDlg.open = false">取消</el-button>
+        <AiAssist v-if="aiReady" mode="form" form-key="sysop.rlimit.rlimit_set" :devid="devid"
+                  :values="rlimitAiValues" :context="rlimitAiContext" @apply="applyRlimitAssist" />
         <el-button type="primary" :loading="rlimitDlg.saving" @click="saveRlimit">保存</el-button>
       </template>
     </el-dialog>
@@ -967,6 +1016,7 @@ import { can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { bytes, copyText, time } from '@/shared/utils.js'
 import AiAssist from '@/components/AiAssist.vue'
+import { applyAssist } from '@/shared/ai-assist.js'
 
 const props = defineProps({
   devid: { type: String, required: true },
@@ -1160,18 +1210,9 @@ const routeDlg = reactive({ open: false, dst: '', via: '', dev: '', metric: '', 
 // 本地页没有模型配置（也连不到 relay 的 AI 代理），不显示魔法入口
 const aiReady = computed(() => !props.isLocal)
 
-// 交给 AI 的字段定义：只描述格式，具体值由模型按上下文给
-const netAiFields = computed(() => {
-  if (netDlg.mode === 'dhcp') {
-    return [{ key: 'rollback', label: '回滚窗口', type: 'int', hint: '0-900 秒' }]
-  }
-  return [
-    { key: 'cidr', label: '地址/前缀', type: 'cidr', required: true, hint: 'CIDR，如 192.168.1.20/24' },
-    { key: 'gateway', label: '网关', type: 'ip', hint: '可留空' },
-    { key: 'dns', label: 'DNS', type: 'dns', hint: '多个用空格分隔' },
-    { key: 'rollback', label: '回滚窗口', type: 'int', hint: '0-900 秒，0 表示不回滚' },
-  ]
-})
+// 静态 / DHCP 是两张表：提示词和字段定义分别在库里
+const netAiKey = computed(() =>
+  netDlg.mode === 'dhcp' ? 'sysop.network.net_dhcp' : 'sysop.network.net_static')
 const netAiValues = computed(() => ({
   cidr: netDlg.cidr,
   gateway: netDlg.gateway,
@@ -1214,21 +1255,113 @@ const netAiContext = computed(() => {
 })
 
 function applyNetAssist(r) {
-  const f = (r && r.fields) || {}
-  let n = 0
-  for (const k of ['cidr', 'gateway', 'dns']) {
-    if (typeof f[k] !== 'string') continue
-    netDlg[k] = f[k]
-    n += 1
-  }
-  if (f.rollback !== undefined && f.rollback !== null && f.rollback !== '') {
-    const v = Number(f.rollback)
-    if (Number.isFinite(v)) {
-      netDlg.rollback = Math.max(0, Math.min(900, Math.round(v)))
-      n += 1
-    }
-  }
+  const n = applyAssist(netDlg, r, { ints: ['rollback'], clamp: { rollback: [0, 900] } })
   if (n) ElMessage.success('已填入建议值，核对后点「应用」')
+}
+
+// ---------------------------------------------------------------- 其余表单的 AI 辅助
+// 字段定义、提示词、示例句子都在提示词库（/api/v1/ai/forms）里，
+// 这里只做三件事：把当前值给出去、把页面已取到的数据当上下文、把结果写回模型。
+const addrAiValues = computed(() => ({ ifname: addrDlg.ifname, cidr: addrDlg.cidr }))
+function applyAddrAssist(r) {
+  const n = applyAssist(addrDlg, r)
+  if (n) ElMessage.success('已填入建议值，核对后点「添加」')
+}
+
+const routeAiValues = computed(() => ({
+  dst: routeDlg.dst, via: routeDlg.via, dev: routeDlg.dev, metric: routeDlg.metric,
+}))
+function applyRouteAssist(r) {
+  const n = applyAssist(routeDlg, r)
+  if (n) ElMessage.success('已填入建议值，核对后点「添加」')
+}
+
+const renameAiValues = computed(() => ({ ifname: renameDlg.ifname, name: renameDlg.name }))
+function applyRenameAssist(r) {
+  const n = applyAssist(renameDlg, r)
+  if (n) ElMessage.success('已填入建议值，核对后点「改名」')
+}
+
+const coreAiValues = computed(() => ({
+  pattern: coreDlg.pattern,
+  usesPid: coreDlg.usesPid ? 'true' : 'false',
+}))
+const coreAiContext = computed(() => {
+  const o = coreOut.value || {}
+  return {
+    current_pattern: o.pattern || '',
+    uses_pid: o.uses_pid || '',
+    systemd_coredump: !!o.systemd,
+    files: (o.files || []).slice(0, 10).map((f) => f.name || f.path || ''),
+  }
+})
+function applyCoreAssist(r) {
+  const n = applyAssist(coreDlg, r, { bools: ['usesPid'] })
+  if (n) ElMessage.success('已填入建议值，核对后点「保存」')
+}
+
+const rlimitAiValues = computed(() => ({ soft: rlimitDlg.soft, hard: rlimitDlg.hard }))
+const rlimitAiContext = computed(() => ({
+  pid: rlimitDlg.pid,
+  comm: rlimitDlg.comm,
+  item: rlimitDlg.item,
+  limits: (limitsOut.value && limitsOut.value.rows) || [],
+}))
+function applyRlimitAssist(r) {
+  const n = applyAssist(rlimitDlg, r)
+  if (n) ElMessage.success('已填入建议值，核对后点「保存」')
+}
+
+const fwAiValues = computed(() => ({ chain: fwForm.chain, spec: fwForm.spec }))
+const fwAiContext = computed(() => {
+  const o = fwOut.value || {}
+  return {
+    backend: o.backend,
+    editable: !!o.editable,
+    root: !!o.root,
+    chains: (o.chains || []).map((c) => ({ id: c.id, chain: c.chain, table: c.table, hint: c.hint })),
+    rules: (o.rules || []).slice(0, 60).map((r) => ({ chain: r.chain, spec: r.spec })),
+  }
+})
+function applyFwAssist(r) {
+  const n = applyAssist(fwForm, r)
+  if (n) ElMessage.success('已填入建议值，核对后点「添加」')
+}
+
+const diagAiValues = computed(() => ({
+  cmd: diagForm.cmd,
+  host: diagForm.host,
+  ifname: diagForm.ifname,
+  lines: String(diagForm.lines),
+}))
+const diagAiContext = computed(() => {
+  const cfg = netCfg.value || {}
+  return {
+    commands: diagGroups.flatMap((g) => (g.items || []).map((i) => ({ id: i.id, label: i.label, group: g.label }))),
+    interfaces: (cfg.interfaces || []).map((i) => ({ ifname: i.ifname, addresses: i.addresses, method: i.method })),
+    neighbors: netAiNeighbors.value,
+    default_routes: cfg.default_routes || [],
+  }
+})
+function applyDiagAssist(r) {
+  const n = applyAssist(diagForm, r, { ints: ['lines'], clamp: { lines: [10, 2000] } })
+  if (n) ElMessage.success('已填入建议值，核对后点「执行」')
+}
+
+const straceAiValues = computed(() => ({
+  pid: String(straceForm.pid || ''),
+  seconds: String(straceForm.seconds),
+  lines: String(straceForm.lines),
+  filter: straceForm.filter,
+}))
+// 页面上没有进程列表，只能如实告诉模型「pid 由用户确认」
+const straceAiContext = computed(() => ({ note: '页面没有进程列表，pid 需用户自己确认' }))
+function applyStraceAssist(r) {
+  const n = applyAssist(straceForm, r, {
+    ints: ['pid', 'seconds', 'lines'],
+    clamp: { seconds: [1, 20], lines: [20, 800] },
+  })
+  if (n) ElMessage.success('已填入建议值，核对后点「开始跟踪」')
 }
 
 const netRules = computed(() => ({

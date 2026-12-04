@@ -43,7 +43,12 @@
 
             <el-form-item label="CN（主题名）" prop="cn">
               <el-input v-model="manual.cn" maxlength="64" show-word-limit
-                        placeholder="例如 PILE-000200 或 relay.example.com" />
+                        placeholder="例如 PILE-000200 或 relay.example.com">
+                <template v-if="aiReady" #suffix>
+                  <AiAssist mode="field" form-key="certs.manual.issue" :values="certAiValues"
+                            :context="certAiContext" focus="cn" @apply="applyCertAssist" />
+                </template>
+              </el-input>
             </el-form-item>
 
             <el-form-item label="有效期" prop="days" class="span-2">
@@ -109,6 +114,8 @@
 
             <el-form-item class="span-2">
               <el-button type="primary" :loading="issuing" @click="doManual">签发</el-button>
+              <AiAssist v-if="aiReady" mode="form" form-key="certs.manual.issue"
+                        :values="certAiValues" :context="certAiContext" @apply="applyCertAssist" />
               <span class="muted">第一个 DNS SAN（没有则用 CN）会作为台账身份和文件名。</span>
             </el-form-item>
           </el-form>
@@ -217,9 +224,12 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Api } from '@/shared/api.js'
+import { can } from '@/shared/store.js'
 import { copyText, downloadBlob } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
+import AiAssist from '@/components/AiAssist.vue'
+import { applyAssist } from '@/shared/ai-assist.js'
 
 const { isPhone } = useBreakpoint()
 
@@ -256,6 +266,28 @@ const manual = reactive({
   sans: [{ type: 'dns', value: '' }],
 })
 const manualRef = ref(null)
+
+// 没有 AI 权限的账号不显示 ✦（请求也会被拒，这里只是别给空入口）
+const aiReady = computed(() => can('ai.chat'))
+const certAiValues = computed(() => ({
+  cn: manual.cn,
+  days: String(manual.days),
+  key_type: manual.key_type,
+  key_bits: String(manual.key_bits),
+}))
+// 上下文只带表单里已有的选择，AI 不额外查证书库
+const certAiContext = computed(() => ({
+  role: manual.role,
+  curve: manual.curve,
+  sans: (manual.sans || []).filter((x) => x.value).map((x) => ({ type: x.type, value: x.value })),
+}))
+function applyCertAssist(r) {
+  const n = applyAssist(manual, r, {
+    ints: ['days', 'key_bits'],
+    clamp: { days: [1, 3650], key_bits: [2048, 4096] },
+  })
+  if (n) ElMessage.success('已填入建议值，核对 SAN 后点「签发」')
+}
 const manualRules = {
   cn: [
     { required: true, message: '请填写 CN', trigger: 'blur' },

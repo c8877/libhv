@@ -437,6 +437,12 @@ void handleAiKeyClear(const AdminDeps& d, const HttpContextPtr& ctx, const std::
 int  handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
 int  handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx);
 int  handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx);
+
+// 填表提示词库（ai_forms.cpp）：按 form_key 读/改，页面只报 key
+void handleAiForms(const AdminDeps& d, const HttpContextPtr& ctx);
+void handleAiFormGet(const AdminDeps& d, const HttpContextPtr& ctx);
+void handleAiFormPut(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor);
+void handleAiFormReset(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor);
 void handleAiSessions(const AdminDeps& d, const HttpContextPtr& ctx);
 void handleAiSessionCreate(const AdminDeps& d, const HttpContextPtr& ctx);
 void handleAiSessionGet(const AdminDeps& d, const HttpContextPtr& ctx);

@@ -347,6 +347,19 @@ public:
                          std::string& err);
     bool aiSessionDelete(long long id, const std::string& subject, std::string& err);
 
+    // 表单辅助提示词：按 form_key 检索；page+action 作为没有 key 时的回退。
+    // list 返回全部行（含 prompt），量很小；get 找不到时 ok=false。
+    bool aiFormList(std::string& json_out);
+    bool aiFormGet(const std::string& form_key, std::string& json_out);
+    bool aiFormUpsert(const std::string& form_key, const std::string& page, const std::string& action,
+                      const std::string& route, const std::string& title, const std::string& prompt,
+                      const std::string& fields_json, const std::string& chips_json, bool enabled,
+                      bool builtin, const std::string& who, std::string& err);
+    // 删掉用户改过的行；内置条目下次启动（或 reset 调用）会重新补回默认值
+    bool aiFormDelete(const std::string& form_key);
+    // 补内置条目：INSERT OR IGNORE，幂等，用户的修改不会被覆盖
+    bool aiFormSeed(std::string& err);
+
     // 自愈规则（playbook）：告警匹配后生成 operation
     bool playbookList(std::string& json_out);
     bool playbookGet(long long id, std::string& json_out);

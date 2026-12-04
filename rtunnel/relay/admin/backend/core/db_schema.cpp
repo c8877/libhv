@@ -475,6 +475,22 @@ bool AdminDb::migrate(std::string& err) {
         " extra TEXT NOT NULL DEFAULT '',"
         " created_ms INTEGER NOT NULL);"
         "CREATE INDEX IF NOT EXISTS idx_ai_messages_session ON ai_messages(session_id,id);"
+        // 表单辅助的提示词：按 form_key 检索，page/action 用于没有 form_key 时回退。
+        // builtin=1 表示来自代码内置，可以 reset 回来；用户改过的行 builtin=0。
+        "CREATE TABLE IF NOT EXISTS ai_form_prompts("
+        " form_key TEXT PRIMARY KEY,"
+        " page TEXT NOT NULL DEFAULT '',"
+        " action TEXT NOT NULL DEFAULT '',"
+        " route TEXT NOT NULL DEFAULT '',"
+        " title TEXT NOT NULL DEFAULT '',"
+        " prompt TEXT NOT NULL DEFAULT '',"
+        " fields TEXT NOT NULL DEFAULT '[]',"
+        " chips TEXT NOT NULL DEFAULT '[]',"
+        " enabled INTEGER NOT NULL DEFAULT 1,"
+        " builtin INTEGER NOT NULL DEFAULT 1,"
+        " updated_by TEXT NOT NULL DEFAULT '',"
+        " updated_ms INTEGER NOT NULL DEFAULT 0);"
+        "CREATE INDEX IF NOT EXISTS idx_ai_form_prompts_page ON ai_form_prompts(page,action);"
         // relay 地址字典 + 有序下发列表（同步任务在 task_batches/tasks，kind='relay'）
         "CREATE TABLE IF NOT EXISTS relay_dict("
         " id INTEGER PRIMARY KEY AUTOINCREMENT,"
@@ -640,6 +656,22 @@ bool AdminDb::migrate(std::string& err) {
             return false;
         exec("CREATE INDEX IF NOT EXISTS idx_operations_status ON operations(status,risk)", err);
     }
+    // 提示词库的增量列（表可能是上一版建的，只有 form_key..prompt）
+    if (!hasColumn("ai_form_prompts", "route")) {
+        if (!exec("ALTER TABLE ai_form_prompts ADD COLUMN route TEXT NOT NULL DEFAULT ''", err))
+            return false;
+    }
+    if (!hasColumn("ai_form_prompts", "fields")) {
+        if (!exec("ALTER TABLE ai_form_prompts ADD COLUMN fields TEXT NOT NULL DEFAULT '[]'", err))
+            return false;
+    }
+    if (!hasColumn("ai_form_prompts", "chips")) {
+        if (!exec("ALTER TABLE ai_form_prompts ADD COLUMN chips TEXT NOT NULL DEFAULT '[]'", err))
+            return false;
+    }
+    // 内置条目：只补缺失的（INSERT OR IGNORE），用户改过或删掉的不动
+    if (!aiFormSeed(err)) return false;
+
     // 模型配置改成按账号隔离：旧的全局 ai.* 设置与 ai.config 资源键不再有读取方，
     // 留着只会让权限页出现一个改了没任何作用的开关
     exec("DELETE FROM settings WHERE key LIKE 'ai.%'", err);

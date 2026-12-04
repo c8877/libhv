@@ -21,6 +21,7 @@ const routes = [
   { path: '/tokens', component: () => import('./pages/tokens.vue'), meta: { title: 'API Token' } },
   { path: '/guide', component: () => import('./pages/guide.vue'), meta: { title: '使用指南' } },
   { path: '/assistant', redirect: '/', meta: { title: 'AI 助手' } },
+  { path: '/ai-forms', component: () => import('./pages/ai-forms.vue'), meta: { title: '填表提示词' } },
   { path: '/docs', component: () => import('./pages/docs.vue'), meta: { title: '接口文档' } },
   { path: '/streams', component: () => import('./pages/streams.vue'), meta: { title: '会话' } },
   { path: '/certs', component: () => import('./pages/certs.vue'), meta: { title: '证书' } },

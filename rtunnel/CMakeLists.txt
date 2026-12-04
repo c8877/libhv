@@ -141,6 +141,7 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_tools.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_chat.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_assist.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ai/ai_forms.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_config.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_sessions.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_routes.cpp

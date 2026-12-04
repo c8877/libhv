@@ -9,6 +9,7 @@ export const NAV_GROUPS = [
     label: '工作台',
     items: [
       { path: '/', icon: 'ChatDotRound', perm: 'ai.chat' },
+      { path: '/ai-forms', icon: 'EditPen', perm: 'ai.chat' },
       { path: '/overview', icon: 'Odometer', perm: 'device.view' },
     ],
   },

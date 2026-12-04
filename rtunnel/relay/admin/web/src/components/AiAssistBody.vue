@@ -38,7 +38,7 @@
         <el-button type="primary" size="small" @click="$emit('apply')">填入</el-button>
         <el-button size="small" :loading="loading" @click="$emit('ask', true)">换一个</el-button>
         <span class="spacer" />
-        <span class="aa-note">填入后仍要点「应用」</span>
+        <span class="aa-note">填入后仍要按表单上的按钮提交</span>
       </div>
     </template>
 

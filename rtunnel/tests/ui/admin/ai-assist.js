@@ -44,7 +44,9 @@ const SUGGEST = {
   const { page: p, errs } = await h.openPage(b, { viewport: { width: 1440, height: 1000 } })
 
   let failAssist = false
+  let lastAsk = null
   await p.route('**/api/v1/ai/assist', async (route) => {
+    lastAsk = route.request().postDataJSON() || {}
     if (failAssist) {
       return route.fulfill({
         status: 503,
@@ -97,6 +99,10 @@ const SUGGEST = {
   h.check('字段级只显示一个字段', (await pop.locator('.aa-row').count()) === 1)
   h.check('显示旧值 → 新值', (await pop.innerText()).includes('192.168.123.200/24'))
   h.check('带风险提示', (await pop.innerText()).includes('没有载波'))
+  h.check('请求按 form_key 取提示词', lastAsk && lastAsk.form_key === 'sysop.network.net_static',
+    lastAsk && lastAsk.form_key)
+  h.check('字段定义来自提示词库',
+    !!(lastAsk && (lastAsk.fields || []).some((f) => f.key === 'cidr' && f.label === '地址/前缀')))
   await pop.getByRole('button', { name: '填入' }).click()
   await p.waitForTimeout(400)
   const cidr = dlg.locator('.el-form-item').filter({ hasText: '地址/前缀' }).locator('input')
@@ -106,7 +112,7 @@ const SUGGEST = {
 
   // ---- 整表：抽屉逐字段
   await dlg.locator('.ai-form-btn').click()
-  const drawer = p.locator('.ai-assist-drawer')
+  const drawer = p.locator('.ai-assist-drawer:visible')
   await drawer.waitFor({ state: 'visible', timeout: 8000 })
   h.check('整表用抽屉展开', (await drawer.boundingBox()).width >= 380)
   await drawer.getByRole('button', { name: '生成建议' }).click()
@@ -137,6 +143,53 @@ const SUGGEST = {
   await pop2.getByRole('button', { name: '生成建议' }).click()
   await p.waitForTimeout(700)
   h.check('未配置时提示去设置模型', (await pop2.innerText()).includes('配置模型'), (await pop2.innerText()).slice(0, 80))
+
+  // ---- 别的表单也接上了：添加地址、诊断、防火墙都从库里的 key 取
+  await p.keyboard.press('Escape')
+  await p.waitForTimeout(300)
+  await p.locator('.el-dialog:visible').getByRole('button', { name: '取消' }).click().catch(() => {})
+  await p.waitForTimeout(500)
+  await p.goto(h.A + '/#/agents/' + h.DEV)
+  await p.waitForSelector('.dev-tabs', { timeout: 30000 })
+  await p.locator('.dev-tabs .el-tabs__item', { hasText: '系统运维' }).click()
+  await p.waitForSelector('.sysop', { timeout: 30000 })
+  await p.locator('.sysop-cats .el-tabs__item', { hasText: '网络' }).click()
+  await p.waitForTimeout(1200)
+  await p.locator('.sysop').getByRole('button', { name: '添加地址' }).first().click()
+  await p.waitForSelector('.el-dialog:visible', { timeout: 8000 })
+  await p.waitForTimeout(400)
+  h.check('添加地址也有 ✦', (await p.locator('.el-dialog:visible .ai-dot').count()) === 1)
+  await p.locator('.el-dialog:visible').getByRole('button', { name: '取消' }).click()
+  await p.waitForTimeout(300)
+  await p.locator('.sysop-cats .el-tabs__item', { hasText: '系统诊断' }).click()
+  await p.waitForTimeout(1200)
+  h.check('诊断表单有整表入口', (await p.locator('.sysop .ai-form-btn').count()) >= 1)
+
+  // ---- 提示词库页：按 key 检索、能改、能恢复
+  await p.goto(h.A + '/#/ai-forms')
+  await p.waitForSelector('.el-table tbody tr', { timeout: 20000 })
+  const total = await p.locator('.el-table tbody tr').count()
+  h.check('提示词库列出内置表单', total >= 10, total)
+  await p.locator('.toolbar input').fill('net_static')
+  await p.waitForTimeout(400)
+  h.check('能按 key 检索', (await p.locator('.el-table tbody tr').count()) === 1)
+  await p.locator('.el-table tbody tr').first().getByRole('button', { name: '编辑' }).click()
+  await p.waitForSelector('.el-drawer:visible', { timeout: 8000 })
+  await p.waitForTimeout(400)
+  const edit = p.locator('.el-drawer:visible')
+  h.check('编辑抽屉带内置提示词', (await edit.locator('textarea').last().inputValue()).length > 20)
+  await edit.locator('textarea').last().fill('UI 测试改过的提示词')
+  await edit.getByRole('button', { name: '保存' }).click()
+  await p.waitForTimeout(800)
+  h.check('保存后标记为改过', (await p.locator('.el-table tbody tr').first().innerText()).includes('改过'))
+  await p.locator('.el-table tbody tr').first().getByRole('button', { name: '编辑' }).click()
+  await p.waitForSelector('.el-drawer:visible')
+  await p.waitForTimeout(400)
+  await p.locator('.el-drawer:visible').getByRole('button', { name: '恢复内置' }).click()
+  await p.waitForTimeout(400)
+  await p.locator('.el-message-box__btns button').filter({ hasText: '确定' }).click()
+  await p.waitForTimeout(800)
+  h.check('恢复内置后取消标记', !(await p.locator('.el-table tbody tr').first().innerText()).includes('改过'))
 
   h.check('无 JS 错误', errs.length === 0, errs)
   await b.close()

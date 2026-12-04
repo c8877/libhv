@@ -59,6 +59,9 @@ void aiAudit(AuditLog& log, const std::string& actor, const std::string& action,
 bool aiRunToolIn(const AdminDeps& d, const AiActor& a, const std::string& name,
                  const nlohmann::json& args, std::string& out, std::string& err);
 
+// 按 form_key 取提示词库里的那一行（fields/prompt/chips/enabled）；没有就返回空对象。
+nlohmann::json aiFormResolve(AdminDb& db, const std::string& form_key);
+
 // 单次纯文本补全（不带工具）：表单辅助这类“给一段 JSON 就回来”的调用用它。
 bool aiModelJson(const std::string& endpoint, const std::string& key, const std::string& model,
                  const nlohmann::json& messages, int max_tokens, double temperature,

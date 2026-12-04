@@ -1,48 +1,54 @@
 <template>
+  <!-- 提示词库里把这张表关掉时，入口整个不出现 -->
+  <template v-if="!hidden">
   <!-- 字段级：贴着输入框出气泡；整表：从右侧抽屉展开，避免压住正在填的表单 -->
   <el-popover v-if="mode === 'field'" v-model:visible="visible" placement="bottom-end" :width="360"
               trigger="click" popper-class="ai-assist-popper">
     <template #reference>
-      <el-button circle size="small" class="ai-dot" title="AI 建议">
+      <el-button circle size="small" class="ai-dot" :title="title || 'AI 建议'">
         <span class="ai-star">✦</span>
       </el-button>
     </template>
     <AiAssistBody :title="fieldLabel" :result="result" :error="error" :loading="loading"
-                  :intent="intent" :chips="chips" :fields="fields" :values="values" :focus="focus"
+                  :intent="intent" :chips="chips" :fields="defs" :values="values" :focus="focus"
                   @update:intent="intent = $event" @ask="ask" @apply="apply" />
   </el-popover>
 
   <template v-else>
-    <el-button size="small" class="ai-form-btn" @click="visible = true">
+    <el-button size="small" class="ai-form-btn" @click="openForm">
       <span class="ai-star">✦</span> 帮我填完整张表
     </el-button>
     <el-drawer v-model="visible" :size="420" :with-header="false" append-to-body
                class="ai-assist-drawer">
-      <AiAssistBody title="整张表" closable :result="result" :error="error" :loading="loading"
-                    :intent="intent" :chips="chips" :fields="fields" :values="values"
+      <AiAssistBody :title="title || '整张表'" closable :result="result" :error="error" :loading="loading"
+                    :intent="intent" :chips="chips" :fields="defs" :values="values"
                     @update:intent="intent = $event" @ask="ask" @apply="apply"
                     @close="visible = false" />
     </el-drawer>
   </template>
+  </template>
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { Api } from '@/shared/api'
 import AiAssistBody from '@/components/AiAssistBody.vue'
 
 defineOptions({ name: 'AiAssist' })
 
 const props = defineProps({
+  // formKey = 页面路由 + 表单 id，例如 sysop.network.net_static。
+  // 提示词、字段标签、示例句子都在提示词库（/api/v1/ai/forms）里，页面不再抄一份。
+  formKey: { type: String, required: true },
   // field：输入框右侧的 ✦；form：整张表一次生成
   mode: { type: String, default: 'field' },
   devid: { type: String, default: '' },
-  page: { type: String, required: true },
-  action: { type: String, required: true },
-  fields: { type: Array, required: true },
+  // 当前表单的值与页面已取到的上下文（接口、路由、邻居表等）
   values: { type: Object, default: () => ({}) },
   context: { type: Object, default: () => ({}) },
   focus: { type: String, default: '' },
+  // 页面上的字段名和库里不一致时才需要补一份；默认以库里的定义为准
+  fields: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['apply'])
 
@@ -52,33 +58,79 @@ const loading = ref(false)
 const error = ref('')
 const result = ref(null)
 
+// 提示词是慢变数据：整个会话取一次就够，同一张表上的多个 ✦ 共用一份
+// （pending 去重：一张表上 5 个 ✦ 同时挂载时只发一次请求）
+const metaCache = new Map()
+const metaPending = new Map()
+const meta = ref(null)
+const hidden = ref(false)
+
+const defs = computed(() => {
+  const fromDb = (meta.value && meta.value.fields) || []
+  if (!props.fields.length) return fromDb
+  // 页面给的字段优先（可能带动态 required/hint），库里缺的补进来
+  const out = props.fields.slice()
+  for (const f of fromDb) {
+    if (!out.some((x) => x.key === f.key)) out.push(f)
+  }
+  return out
+})
+const title = computed(() => (meta.value && meta.value.title) || '')
+const chips = computed(() => (meta.value && meta.value.chips) || [])
+
+const fieldLabel = computed(() => {
+  const f = defs.value.find((x) => x.key === props.focus)
+  return (f && f.label) || title.value || '建议'
+})
+
+async function loadMeta() {
+  if (metaCache.has(props.formKey)) {
+    meta.value = metaCache.get(props.formKey)
+    hidden.value = meta.value.enabled === false
+    return
+  }
+  try {
+    let p = metaPending.get(props.formKey)
+    if (!p) {
+      p = Api.get('/api/v1/ai/forms/' + encodeURIComponent(props.formKey))
+        .then((r) => (r && r.data) || {})
+        // 没登记的 key 也能用：走通用提示词，字段由页面给
+        .catch(() => ({}))
+        .finally(() => metaPending.delete(props.formKey))
+      metaPending.set(props.formKey, p)
+    }
+    meta.value = await p
+  } catch (e) {
+    meta.value = {}
+  }
+  metaCache.set(props.formKey, meta.value)
+  hidden.value = meta.value.enabled === false
+}
+
+onMounted(loadMeta)
+// 同一张弹窗在「静态 / DHCP」之间切换时 formKey 会变，提示词要跟着换
+watch(() => props.formKey, () => {
+  result.value = null
+  error.value = ''
+  loadMeta()
+})
+
 // 同一个表单里点几次 ✦ 很常见；同输入直接复用，别每次都打一次模型。
 const cache = new Map()
 const CACHE_MAX = 24
 
-const fieldLabel = computed(() => {
-  const f = props.fields.find((x) => x.key === props.focus)
-  return (f && f.label) || '建议'
-})
-
-const chips = computed(() => {
-  const map = {
-    cidr: ['同网段找个没被占用的地址', '避开 DHCP 池'],
-    gateway: ['按同网段惯例给网关', '不要默认网关'],
-    dns: ['用设备现在在用的 DNS', '换成公共 DNS'],
-    rollback: ['这条不是管理通道，缩短窗口', '关掉回滚'],
-  }
-  if (props.focus) return map[props.focus] || []
-  return ['按当前接口给一套能用的配置']
-})
-
 function cacheKey() {
   return JSON.stringify({
-    a: props.action,
+    k: props.formKey,
     f: props.focus,
     v: props.values,
     i: intent.value.trim(),
   })
+}
+
+async function openForm() {
+  await loadMeta()
+  visible.value = true
 }
 
 async function ask(force = false) {
@@ -92,12 +144,11 @@ async function ask(force = false) {
   loading.value = true
   try {
     const r = await Api.post('/api/v1/ai/assist', {
-      page: props.page,
-      action: props.action,
+      form_key: props.formKey,
       devid: props.devid,
       intent: intent.value.trim(),
       focus: props.focus || '',
-      fields: props.fields,
+      fields: defs.value,
       values: props.values,
       context: props.context,
     })

@@ -20,4 +20,10 @@ void AdminServer::registerAiRoutes() {
     onRouteAsync(d, "ai.chat", "POST", "/api/v1/ai/test", ::handleAiTest);
     // 表单辅助：给定字段与已加载的上下文，返回逐字段建议（只生成草稿，不执行）
     onRouteAsync(d, "ai.chat", "POST", "/api/v1/ai/assist", ::handleAiAssist);
+    // 填表提示词库：按 form_key（url + 表单 id）取提示词与字段定义；
+    // 读给所有人（要能对话），改是系统级内容（settings.write）
+    onRoute(d, "ai.chat", "GET", "/api/v1/ai/forms", ::handleAiForms);
+    onRoute(d, "ai.chat", "GET", "/api/v1/ai/forms/:key", ::handleAiFormGet);
+    onActorRoute(d, "settings.write", "PUT", "/api/v1/ai/forms/:key", ::handleAiFormPut);
+    onActorRoute(d, "settings.write", "DELETE", "/api/v1/ai/forms/:key", ::handleAiFormReset);
 }
