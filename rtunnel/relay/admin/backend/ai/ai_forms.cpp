@@ -330,6 +330,99 @@ const FormSeed kFormSeeds[] = {
     },
 };
 
+// 字段级提示词：点单个 ✦ 时只用这一段，不再套整表提示词（两者关注点不一样：
+// 整表要讲字段之间的取舍，单字段只讲这个值怎么定）。
+// 内置默认按字段类型生成，少数高风险字段单独写死；两者都会落进 ai_form_prompts.field_prompts，
+// 用户可以在「填表提示词」页逐字段改。
+struct FieldPromptOverride {
+    const char* form;
+    const char* field;
+    const char* text;
+};
+
+const FieldPromptOverride kFieldPromptOverrides[] = {
+    {"sysop.network.net_static", "cidr",
+     "在这个接口现有网段里选一个没被占用的地址：避开 context.neighbors、接口已有 addresses 和默认网关；"
+     "没有邻居表时优先给 DHCP 池外的 .200-.250 段。"},
+    {"sysop.network.net_static", "gateway",
+     "只有这个接口本来就是默认路由出口（context.default_routes 里 dev 与它一致）时才给网关，"
+     "否则留空，别抢默认路由。"},
+    {"sysop.addr.add_addr", "cidr",
+     "沿用该接口已有网段，避开接口已有地址与邻居表里的地址；不要换网段。"},
+    {"sysop.fw.fw_add", "spec",
+     "一条可以追加的规则串：放行必须带 -s 来源，不能 flush、不能整链替换、不能对 0.0.0.0/0 放行。"},
+    {"sysop.rlimit.rlimit_set", "soft",
+     "不超过 hard 的数值；只有用户明确说要无限才用 unlimited。"},
+    {"sysop.rlimit.rlimit_set", "hard",
+     "必须大于或等于 soft；不要主动放大到 unlimited。"},
+    {"sysop.diag.strace", "pid",
+     "只能从 context.processes 里选一个真实存在的 pid；看不到进程就留空让用户自己选。"},
+    {"sysop.core.core_pattern", "pattern",
+     "绝对路径模板，可用 %e（进程名）、%p（pid）、%t（时间）；不要含空格和管道。"},
+    {"certs.manual.issue", "cn",
+     "设备证书用 devid，服务端证书用访问用的域名；只能字母/数字/._-，不要空格或中文。"},
+    {"certs.manual.issue", "days",
+     "默认 365；要兼容 iOS/macOS 就不超过 825；内网自用最长 3650。"},
+    {"playbooks.rule.edit", "argvText",
+     "每行一段，第一行是程序：例如 systemctl / restart / rtunnel-agent。不经过 shell，不要管道和重定向；"
+     "不确定就留空，让用户自己写。"},
+    {"deploy.agent.options", "variant",
+     "目标是嵌入式、内存小，或用户要小包时用 lite，否则 web。"},
+    {"deploy.agent.options", "no_units",
+     "context.probe.systemd 为 false（容器、临时目录、无 systemd）时给 true，否则 false。"},
+};
+
+json buildFieldPrompts(const FormSeed& s) {
+    json fields = json::parse(s.fields, nullptr, false);
+    json out = json::object();
+    if (!fields.is_array()) return out;
+    for (auto& f : fields) {
+        std::string k = f.value("key", std::string());
+        if (k.empty()) continue;
+        std::string text;
+        for (const auto& o : kFieldPromptOverrides) {
+            if (k == o.field && std::string(s.key) == o.form) text = o.text;
+        }
+        if (text.empty()) {
+            std::string label = f.value("label", k);
+            std::string type = f.value("type", std::string("text"));
+            bool req = f.value("required", false);
+            text = "只给「" + label + "」这一个值。";
+            if (type == "cidr" || type == "ip")
+                text += "必须是合法的地址，取自 context 里已有的事实，不要编造网段或占用情况。";
+            else if (type == "int") {
+                text += "填整数";
+                if (f.contains("min") && f["min"].is_number())
+                    text += "，不小于 " + std::to_string(f["min"].get<long long>());
+                if (f.contains("max") && f["max"].is_number())
+                    text += "，不大于 " + std::to_string(f["max"].get<long long>());
+                text += "；拿不准时给范围内最保守的那个值。";
+            } else if (type == "bool")
+                text += "给 true 或 false；没有明确依据就给 false。";
+            else if (type == "enum") {
+                text += "只能从这些里选：";
+                if (f.contains("options") && f["options"].is_array()) {
+                    bool first = true;
+                    for (auto& o : f["options"]) {
+                        if (o.is_string()) text += (first ? "" : " / ") + o.get<std::string>();
+                        else if (o.is_number_integer()) text += (first ? "" : " / ") + std::to_string(o.get<long long>());
+                        first = false;
+                    }
+                }
+                text += "；拿不准就选最保守的那个。";
+            } else if (type == "list")
+                text += "逗号分隔，只放用户明确提到的项。";
+            else if (type == "argv")
+                text += "每行一段（程序 + 参数），不经过 shell，不要管道和重定向。";
+            else
+                text += "按 label 与 hint 的意思给，简短、可直接保存；没有依据就留空并在理由里说明。";
+            if (req) text += "这是必填项，不能留空。";
+        }
+        out[k] = text;
+    }
+    return out;
+}
+
 const FormSeed* findSeed(const std::string& key) {
     for (const auto& s : kFormSeeds)
         if (key == s.key) return &s;
@@ -337,8 +430,8 @@ const FormSeed* findSeed(const std::string& key) {
 }
 
 const char* kSelectCols =
-    "SELECT form_key,page,action,route,title,prompt,fields,chips,enabled,builtin,updated_by,updated_ms"
-    " FROM ai_form_prompts";
+    "SELECT form_key,page,action,route,title,prompt,fields,chips,enabled,builtin,updated_by,updated_ms,"
+    "field_prompts FROM ai_form_prompts";
 
 json rowJson(sqlite3_stmt* st) {
     auto text = [&](int i) {
@@ -358,6 +451,8 @@ json rowJson(sqlite3_stmt* st) {
     if (!j["chips"].is_array()) j["chips"] = json::array();
     j["enabled"] = sqlite3_column_int(st, 8) != 0;
     j["builtin"] = sqlite3_column_int(st, 9) != 0;
+    j["field_prompts"] = json::parse(text(12), nullptr, false);
+    if (!j["field_prompts"].is_object()) j["field_prompts"] = json::object();
     j["updated_by"] = text(10);
     j["updated_ms"] = (long long)sqlite3_column_int64(st, 11);
     j["has_builtin"] = findSeed(j["form_key"].get<std::string>()) != nullptr;
@@ -409,8 +504,9 @@ bool AdminDb::aiFormSeed(std::string& err) {
     sqlite3_stmt* st = nullptr;
     const char* sql =
         "INSERT OR IGNORE INTO ai_form_prompts"
-        "(form_key,page,action,route,title,prompt,fields,chips,enabled,builtin,updated_by,updated_ms)"
-        " VALUES(?,?,?,?,?,?,?,?,1,1,'builtin',0)";
+        "(form_key,page,action,route,title,prompt,fields,chips,field_prompts,"
+        "enabled,builtin,updated_by,updated_ms)"
+        " VALUES(?,?,?,?,?,?,?,?,?,1,1,'builtin',0)";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
         err = sqlite3_errmsg(db_);
         return false;
@@ -424,6 +520,8 @@ bool AdminDb::aiFormSeed(std::string& err) {
         sqlite3_bind_text(st, 6, s.prompt, -1, SQLITE_STATIC);
         sqlite3_bind_text(st, 7, s.fields, -1, SQLITE_STATIC);
         sqlite3_bind_text(st, 8, s.chips, -1, SQLITE_STATIC);
+        std::string fps = buildFieldPrompts(s).dump();
+        sqlite3_bind_text(st, 9, fps.c_str(), -1, SQLITE_TRANSIENT);
         if (sqlite3_step(st) != SQLITE_DONE) {
             err = sqlite3_errmsg(db_);
             sqlite3_finalize(st);
@@ -433,6 +531,37 @@ bool AdminDb::aiFormSeed(std::string& err) {
         sqlite3_clear_bindings(st);
     }
     sqlite3_finalize(st);
+
+    // 内置条目升级：用户没改过的行（updated_ms=0 且 builtin=1）跟着代码走，
+    // 改了提示词、字段或新增了字段级提示词，重启即生效；用户改过的不动。
+    sqlite3_stmt* up = nullptr;
+    const char* usql =
+        "UPDATE ai_form_prompts SET page=?,action=?,route=?,title=?,prompt=?,fields=?,chips=?,"
+        "field_prompts=? WHERE form_key=? AND builtin=1 AND updated_ms=0";
+    if (sqlite3_prepare_v2(db_, usql, -1, &up, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db_);
+        return false;
+    }
+    for (const auto& s : kFormSeeds) {
+        sqlite3_bind_text(up, 1, s.page, -1, SQLITE_STATIC);
+        sqlite3_bind_text(up, 2, s.action, -1, SQLITE_STATIC);
+        sqlite3_bind_text(up, 3, s.route, -1, SQLITE_STATIC);
+        sqlite3_bind_text(up, 4, s.title, -1, SQLITE_STATIC);
+        sqlite3_bind_text(up, 5, s.prompt, -1, SQLITE_STATIC);
+        sqlite3_bind_text(up, 6, s.fields, -1, SQLITE_STATIC);
+        sqlite3_bind_text(up, 7, s.chips, -1, SQLITE_STATIC);
+        std::string fps = buildFieldPrompts(s).dump();
+        sqlite3_bind_text(up, 8, fps.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(up, 9, s.key, -1, SQLITE_STATIC);
+        if (sqlite3_step(up) != SQLITE_DONE) {
+            err = sqlite3_errmsg(db_);
+            sqlite3_finalize(up);
+            return false;
+        }
+        sqlite3_reset(up);
+        sqlite3_clear_bindings(up);
+    }
+    sqlite3_finalize(up);
     return true;
 }
 
@@ -441,7 +570,7 @@ bool AdminDb::aiFormList(std::string& json_out) {
     sqlite3_stmt* st = nullptr;
     const char* sql =
         "SELECT f.form_key,f.page,f.action,f.route,f.title,f.prompt,f.fields,f.chips,"
-        "f.enabled,f.builtin,f.updated_by,f.updated_ms,"
+        "f.enabled,f.builtin,f.updated_by,f.updated_ms,f.field_prompts,"
         " (SELECT COUNT(*) FROM ai_assist_log l WHERE l.form_key=f.form_key AND l.created_ms>=?),"
         " (SELECT COUNT(*) FROM ai_assist_log l WHERE l.form_key=f.form_key AND l.adopted_ms>0"
         "  AND l.created_ms>=?),"
@@ -459,10 +588,10 @@ bool AdminDb::aiFormList(std::string& json_out) {
     json arr = json::array();
     while (sqlite3_step(st) == SQLITE_ROW) {
         json j = rowJson(st);
-        j["assist_count"] = sqlite3_column_int64(st, 12);
-        j["adopt_count"] = sqlite3_column_int64(st, 13);
-        j["submit_count"] = sqlite3_column_int64(st, 14);
-        j["edited_count"] = sqlite3_column_int64(st, 15);
+        j["assist_count"] = sqlite3_column_int64(st, 13);
+        j["adopt_count"] = sqlite3_column_int64(st, 14);
+        j["submit_count"] = sqlite3_column_int64(st, 15);
+        j["edited_count"] = sqlite3_column_int64(st, 16);
         arr.push_back(j);
     }
     sqlite3_finalize(st);
@@ -490,7 +619,8 @@ bool AdminDb::aiFormUpsert(const std::string& form_key, const std::string& page,
                            const std::string& action, const std::string& route,
                            const std::string& title, const std::string& prompt,
                            const std::string& fields_json, const std::string& chips_json,
-                           bool enabled, bool builtin, const std::string& who, std::string& err) {
+                           const std::string& field_prompts_json, bool enabled, bool builtin,
+                           const std::string& who, std::string& err) {
     if (!keyOk(form_key)) {
         err = "form_key 只能是 a-z 0-9 . _ -，长度 1-96";
         return false;
@@ -503,7 +633,9 @@ bool AdminDb::aiFormUpsert(const std::string& form_key, const std::string& page,
             if (pj.is_object())
                 aiFormVersionAdd(form_key, pj.value("title", std::string()),
                                  pj.value("prompt", std::string()), pj["fields"].dump(),
-                                 pj["chips"].dump(), pj.value("enabled", true),
+                                 pj["chips"].dump(),
+                                 (pj.contains("field_prompts") ? pj["field_prompts"].dump() : "{}"),
+                                 pj.value("enabled", true),
                                  pj.value("updated_by", std::string("builtin")));
         }
     }
@@ -511,10 +643,11 @@ bool AdminDb::aiFormUpsert(const std::string& form_key, const std::string& page,
     sqlite3_stmt* st = nullptr;
     const char* sql =
         "INSERT INTO ai_form_prompts(form_key,page,action,route,title,prompt,fields,chips,"
-        "enabled,builtin,updated_by,updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"
+        "field_prompts,enabled,builtin,updated_by,updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)"
         " ON CONFLICT(form_key) DO UPDATE SET page=excluded.page,action=excluded.action,"
         "route=excluded.route,title=excluded.title,prompt=excluded.prompt,"
-        "fields=excluded.fields,chips=excluded.chips,enabled=excluded.enabled,"
+        "fields=excluded.fields,chips=excluded.chips,field_prompts=excluded.field_prompts,"
+        "enabled=excluded.enabled,"
         "builtin=excluded.builtin,updated_by=excluded.updated_by,updated_ms=excluded.updated_ms";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
         err = sqlite3_errmsg(db_);
@@ -528,10 +661,11 @@ bool AdminDb::aiFormUpsert(const std::string& form_key, const std::string& page,
     sqlite3_bind_text(st, 6, prompt.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 7, fields_json.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 8, chips_json.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(st, 9, enabled ? 1 : 0);
-    sqlite3_bind_int(st, 10, builtin ? 1 : 0);
-    sqlite3_bind_text(st, 11, who.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(st, 12, AdminDb::nowMs());
+    sqlite3_bind_text(st, 9, field_prompts_json.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(st, 10, enabled ? 1 : 0);
+    sqlite3_bind_int(st, 11, builtin ? 1 : 0);
+    sqlite3_bind_text(st, 12, who.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 13, AdminDb::nowMs());
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     if (!ok) err = sqlite3_errmsg(db_);
     sqlite3_finalize(st);
@@ -610,15 +744,37 @@ void handleAiFormPut(const AdminDeps& d, const HttpContextPtr& ctx, const AdminA
     std::string title = clampText(reqStr(req, "title"), 48);
     std::string prompt = clampText(reqStr(req, "prompt"), 4000);
 
+    // 字段级提示词：key 必须是本表声明过的字段，一段不超过 600 字。
+    // 没传就按字段定义重新生成（自定义表保持为空，等用户自己写）。
+    json fps = json::object();
+    if (req.contains("field_prompts") && req["field_prompts"].is_object()) {
+        for (auto it = req["field_prompts"].begin(); it != req["field_prompts"].end(); ++it) {
+            if (!it.value().is_string()) continue;
+            bool declared = false;
+            for (auto& f : fields)
+                if (f.value("key", std::string()) == it.key()) declared = true;
+            if (!declared) {
+                apiBad(ctx, "field_prompts 里的 key 不在 fields 里：" + it.key());
+                return;
+            }
+            std::string t = it.value().get<std::string>();
+            if (t.empty()) continue;
+            fps[it.key()] = clampText(t, 600);
+        }
+    } else if (const FormSeed* s = findSeed(key)) {
+        fps = buildFieldPrompts(*s);
+    }
+
     std::string err;
     bool builtin = false;
     if (!d.db->aiFormUpsert(key, page, action, route, title, prompt, fields.dump(), chips.dump(),
-                            reqBool(req, "enabled", true), builtin, who, err)) {
+                            fps.dump(), reqBool(req, "enabled", true), builtin, who, err)) {
         apiBad(ctx, err.empty() ? "保存失败" : err);
         return;
     }
     aiAudit(*d.audit, "ai:assistant|" + who, "ai.form.save", "ai_form", key, "ok",
-            "fields=" + std::to_string(fields.size()), std::string());
+            "fields=" + std::to_string(fields.size()) + " field_prompts=" + std::to_string(fps.size()),
+            std::string());
     apiOk(ctx);
 }
 
@@ -631,7 +787,8 @@ void handleAiFormReset(const AdminDeps& d, const HttpContextPtr& ctx, const Admi
     std::string err;
     if (s) {
         if (!d.db->aiFormUpsert(s->key, s->page, s->action, s->route, s->title, s->prompt,
-                                s->fields, s->chips, true, true, who, err)) {
+                                s->fields, s->chips, buildFieldPrompts(*s).dump(), true, true, who,
+                                err)) {
             apiBad(ctx, err.empty() ? "恢复失败" : err);
             return;
         }
@@ -648,22 +805,24 @@ void handleAiFormReset(const AdminDeps& d, const HttpContextPtr& ctx, const Admi
 
 bool AdminDb::aiFormVersionAdd(const std::string& form_key, const std::string& title,
                                const std::string& prompt, const std::string& fields_json,
-                               const std::string& chips_json, bool enabled, const std::string& who) {
+                               const std::string& chips_json, const std::string& field_prompts_json,
+                               bool enabled, const std::string& who) {
     if (form_key.empty()) return false;
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
     if (sqlite3_prepare_v2(db_,
-            "INSERT INTO ai_form_versions(form_key,title,prompt,fields,chips,enabled,saved_by,saved_ms)"
-            " VALUES(?,?,?,?,?,?,?,?)", -1, &st, nullptr) != SQLITE_OK)
+            "INSERT INTO ai_form_versions(form_key,title,prompt,fields,chips,field_prompts,"
+            "enabled,saved_by,saved_ms) VALUES(?,?,?,?,?,?,?,?,?)", -1, &st, nullptr) != SQLITE_OK)
         return false;
     sqlite3_bind_text(st, 1, form_key.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 2, title.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 3, prompt.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 4, fields_json.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 5, chips_json.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(st, 6, enabled ? 1 : 0);
-    sqlite3_bind_text(st, 7, who.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(st, 8, AdminDb::nowMs());
+    sqlite3_bind_text(st, 6, field_prompts_json.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(st, 7, enabled ? 1 : 0);
+    sqlite3_bind_text(st, 8, who.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 9, AdminDb::nowMs());
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     sqlite3_finalize(st);
     if (!ok) return false;
@@ -685,7 +844,7 @@ bool AdminDb::aiFormVersionList(const std::string& form_key, std::string& json_o
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
     if (sqlite3_prepare_v2(db_,
-            "SELECT id,form_key,title,prompt,fields,chips,enabled,saved_by,saved_ms"
+            "SELECT id,form_key,title,prompt,fields,chips,enabled,saved_by,saved_ms,field_prompts"
             " FROM ai_form_versions WHERE form_key=? ORDER BY id DESC LIMIT 10", -1, &st, nullptr) !=
         SQLITE_OK)
         return false;
@@ -708,6 +867,8 @@ bool AdminDb::aiFormVersionList(const std::string& form_key, std::string& json_o
         j["enabled"] = sqlite3_column_int(st, 6) != 0;
         j["saved_by"] = text(7);
         j["saved_ms"] = (long long)sqlite3_column_int64(st, 8);
+        j["field_prompts"] = json::parse(text(9), nullptr, false);
+        if (!j["field_prompts"].is_object()) j["field_prompts"] = json::object();
         arr.push_back(j);
     }
     sqlite3_finalize(st);
@@ -857,7 +1018,9 @@ void handleAiFormRestore(const AdminDeps& d, const HttpContextPtr& ctx, const Ad
     std::string err;
     if (!d.db->aiFormUpsert(key, page, action, route, v.value("title", std::string()),
                             v.value("prompt", std::string()), v["fields"].dump(),
-                            v["chips"].dump(), v.value("enabled", true), false, who, err)) {
+                            v["chips"].dump(),
+                            (v.contains("field_prompts") ? v["field_prompts"].dump() : "{}"),
+                            v.value("enabled", true), false, who, err)) {
         apiBad(ctx, err.empty() ? "回滚失败" : err);
         return;
     }

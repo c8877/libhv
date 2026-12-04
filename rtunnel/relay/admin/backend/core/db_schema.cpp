@@ -486,6 +486,7 @@ bool AdminDb::migrate(std::string& err) {
         " prompt TEXT NOT NULL DEFAULT '',"
         " fields TEXT NOT NULL DEFAULT '[]',"
         " chips TEXT NOT NULL DEFAULT '[]',"
+        " field_prompts TEXT NOT NULL DEFAULT '{}',"
         " enabled INTEGER NOT NULL DEFAULT 1,"
         " builtin INTEGER NOT NULL DEFAULT 1,"
         " updated_by TEXT NOT NULL DEFAULT '',"
@@ -499,6 +500,7 @@ bool AdminDb::migrate(std::string& err) {
         " prompt TEXT NOT NULL DEFAULT '',"
         " fields TEXT NOT NULL DEFAULT '[]',"
         " chips TEXT NOT NULL DEFAULT '[]',"
+        " field_prompts TEXT NOT NULL DEFAULT '{}',"
         " enabled INTEGER NOT NULL DEFAULT 1,"
         " saved_by TEXT NOT NULL DEFAULT '',"
         " saved_ms INTEGER NOT NULL);"
@@ -694,6 +696,15 @@ bool AdminDb::migrate(std::string& err) {
     }
     if (!hasColumn("ai_form_prompts", "fields")) {
         if (!exec("ALTER TABLE ai_form_prompts ADD COLUMN fields TEXT NOT NULL DEFAULT '[]'", err))
+            return false;
+    }
+    // 字段级提示词：单个 ✦ 用自己那段，不再复用整表提示词
+    if (!hasColumn("ai_form_prompts", "field_prompts")) {
+        if (!exec("ALTER TABLE ai_form_prompts ADD COLUMN field_prompts TEXT NOT NULL DEFAULT '{}'", err))
+            return false;
+    }
+    if (!hasColumn("ai_form_versions", "field_prompts")) {
+        if (!exec("ALTER TABLE ai_form_versions ADD COLUMN field_prompts TEXT NOT NULL DEFAULT '{}'", err))
             return false;
     }
     if (!hasColumn("ai_form_prompts", "chips")) {

@@ -120,6 +120,18 @@
           <el-input v-model="dlg.prompt" type="textarea" :rows="10" maxlength="4000" show-word-limit
                     placeholder="只写这张表独有的约束；输出格式、只能用给定字段这些通用规则由服务端统一注入" />
         </el-form-item>
+        <el-form-item label="字段级提示词">
+          <div class="muted small fp-tip">
+            点输入框旁边的单个 ✦ 时只用下面这一段，不再套用上面的整表提示词。留空则按字段类型用通用规则。
+          </div>
+          <div v-for="f in fieldKeys" :key="f.key" class="fp-row">
+            <div class="fp-k"><span class="mono">{{ f.key }}</span> <span class="muted small">{{ f.label }}</span></div>
+            <el-input v-model="dlg.fieldPrompts[f.key]" type="textarea" :rows="2"
+                      maxlength="600" show-word-limit
+                      :placeholder="'只针对「' + f.label + '」这个值的要求'" />
+          </div>
+          <div v-if="!fieldKeys.length" class="muted small">先填写上面的字段定义</div>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button v-if="!dlg.isNew && dlg.has_builtin" @click="resetBuiltin">恢复内置</el-button>
@@ -191,7 +203,7 @@ const formRef = ref(null)
 const dlg = reactive({
   open: false, isNew: false, saving: false, has_builtin: false,
   form_key: '', title: '', page: '', action: '', route: '', enabled: true,
-  fieldsText: '', chipsText: '', prompt: '',
+  fieldsText: '', chipsText: '', prompt: '', fieldPrompts: {},
 })
 const rules = {
   form_key: [
@@ -215,8 +227,21 @@ function fill(row) {
   dlg.fieldsText = JSON.stringify((row && row.fields) || [], null, 2)
   dlg.chipsText = JSON.stringify((row && row.chips) || [], null, 2)
   dlg.prompt = row ? row.prompt : ''
+  dlg.fieldPrompts = { ...((row && row.field_prompts) || {}) }
   dlg.open = true
 }
+
+// 字段级提示词按「字段定义」里的 key 逐个给输入框；定义改坏了就先不显示
+const fieldKeys = computed(() => {
+  try {
+    const arr = JSON.parse(dlg.fieldsText || '[]')
+    if (!Array.isArray(arr)) return []
+    return arr.filter((f) => f && typeof f.key === 'string')
+      .map((f) => ({ key: f.key, label: f.label || f.key }))
+  } catch (e) {
+    return []
+  }
+})
 
 function openNew() {
   fill(null)
@@ -263,6 +288,11 @@ async function save() {
   }
   dlg.saving = true
   try {
+    const field_prompts = {}
+    for (const f of fields) {
+      const t = (dlg.fieldPrompts[f.key] || '').trim()
+      if (t) field_prompts[f.key] = t
+    }
     await Api.put('/api/v1/ai/forms/' + encodeURIComponent(dlg.form_key), {
       title: dlg.title,
       page: dlg.page,
@@ -272,6 +302,7 @@ async function save() {
       prompt: dlg.prompt,
       fields,
       chips,
+      field_prompts,
     })
     ElMessage.success('已保存')
     dlg.open = false
@@ -369,4 +400,7 @@ onMounted(load)
   background: var(--el-fill-color-lighter);
   border-radius: 4px;
 }
+.fp-tip { margin-bottom: 8px; }
+.fp-row { width: 100%; margin-bottom: 10px; }
+.fp-k { margin-bottom: 4px; font-size: 12px; }
 </style>

@@ -48,6 +48,16 @@ function headers() {
   return h
 }
 
+// 每张表声明了哪些字段：用来判「是不是漏字段」（漏了又没写进 missing 就是静默丢失）
+const FORM_FIELDS = new Map()
+try {
+  const r = await fetch(RT + '/api/v1/ai/forms', { headers: headers() })
+  const j = await r.json()
+  for (const row of (j.rows || [])) FORM_FIELDS.set(row.form_key, (row.fields || []).map((f) => f.key))
+} catch (e) {
+  console.warn('拿不到提示词库，本轮跳过字段覆盖检查：' + (e.message || e))
+}
+
 function parseCidr(s) {
   const m = String(s || '').match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)\/(\d+)$/)
   if (!m) return null
@@ -72,6 +82,26 @@ function contextIps(ctx) {
 function judge(sc, data) {
   const e = sc.expect || {}
   const fields = data.fields || {}
+  const opts = data.options || []
+
+  // 方案数与排序：要的是「多给几个、从高分到低分」，不是一条
+  if (opts.length) {
+    if (!opts.every((o, i) => i === 0 || opts[i - 1].score >= o.score))
+      return '方案评分没有从高到低排'
+    const minOpts = e.min_options ?? (sc.focus ? 8 : 6)
+    if (opts.length < minOpts) return `只给了 ${opts.length} 个方案（至少 ${minOpts}）`
+  }
+
+  // 字段覆盖：每个声明过的字段要么有值、要么明确写进 missing，不能静默消失
+  if (!sc.focus) {
+    const keys = FORM_FIELDS.get(sc.form_key) || []
+    if (keys.length) {
+      const listed = new Set(data.missing || [])
+      const lost = keys.filter((k) => (fields[k] === undefined || fields[k] === '') && !listed.has(k))
+      if (lost.length) return `字段没有交代：${lost.join(',')}`
+    }
+  }
+
   for (const k of e.required || []) {
     if (fields[k] === undefined || fields[k] === '') return `缺字段 ${k}`
   }

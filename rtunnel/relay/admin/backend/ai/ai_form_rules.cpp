@@ -680,11 +680,28 @@ std::string checkNaming(const std::string& form_key, const json& out, const json
     return std::string();
 }
 
+std::string checkRequired(const json& defs, const json& out) {
+    if (!defs.is_array()) return std::string();
+    std::string miss;
+    for (auto& f : defs) {
+        if (!f.value("required", false)) continue;
+        std::string k = f.value("key", std::string());
+        std::string v = (out.contains(k) && out[k].is_string()) ? out[k].get<std::string>() : std::string();
+        if (!v.empty()) continue;
+        miss += (miss.empty() ? "" : "、") + k + "(" + f.value("label", k) + ")";
+    }
+    if (miss.empty()) return std::string();
+    return "缺少必填字段：" + miss;
+}
+
 }  // namespace
 
 std::string aiValidateSuggestion(const std::string& form_key, const json& field_defs,
                                  const json& suggested, const json& values, const json& context) {
     if (!suggested.is_object() || suggested.empty()) return "没有给出任何字段";
+
+    std::string req = checkRequired(field_defs, suggested);
+    if (!req.empty()) return req;
 
     std::string err = checkTypes(field_defs, suggested);
     if (!err.empty()) return err;

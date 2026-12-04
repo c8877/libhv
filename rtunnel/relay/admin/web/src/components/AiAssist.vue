@@ -179,21 +179,31 @@ async function ask(force = false) {
   }
 }
 
-function apply() {
+function apply(idx = 0) {
   if (!result.value) return
   const data = result.value
-  // 字段级只交这一个字段，页面上的其它输入框保持原样
-  if (props.focus && data.fields && data.fields[props.focus] !== undefined) {
-    emit('apply', {
-      ...data,
-      fields: { [props.focus]: data.fields[props.focus] },
-      reasons: { [props.focus]: (data.reasons || {})[props.focus] || '' },
-    })
-  } else {
-    emit('apply', data)
+  const list = (data.options && data.options.length) ? data.options : [data]
+  const o = list[idx] || list[0]
+  if (!o || !o.fields) return
+  let payload = {
+    summary: o.summary || data.summary || '',
+    fields: { ...o.fields },
+    reasons: { ...(o.reasons || {}) },
+    missing: [...(o.missing || [])],
+    warnings: [...(o.warnings || [])],
+    risk: o.risk || 'normal',
   }
+  // 字段级只交这一个字段，页面上的其它输入框保持原样
+  if (props.focus && payload.fields[props.focus] !== undefined) {
+    payload = {
+      ...payload,
+      fields: { [props.focus]: payload.fields[props.focus] },
+      reasons: { [props.focus]: payload.reasons[props.focus] || '' },
+    }
+  }
+  emit('apply', payload)
   // 记下拿到的建议，提交时才能算出哪几个字段被用户改过（改后编辑率）
-  rememberAssist(props.formKey, suggestionId.value, data.fields)
+  rememberAssist(props.formKey, suggestionId.value, payload.fields)
   visible.value = false
   // 采纳回执失败不影响填表，静默即可
   if (suggestionId.value) {

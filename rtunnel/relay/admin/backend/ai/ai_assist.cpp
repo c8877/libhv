@@ -5,6 +5,8 @@
 #include "core/api_reply.hpp"
 #include "common/logging.hpp"
 
+#include <algorithm>
+#include <cstdlib>
 #include <string>
 
 using nlohmann::json;
@@ -169,6 +171,25 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         context["intrusive"] = intrusive;
     }
 
+    // 字段级用字段自己的提示词；整表才用整表提示词。两者关注点不同：
+    // 整表要讲字段之间的取舍，单字段只讲这个值怎么定，不能互相复用。
+    json fieldPrompts = (form.contains("field_prompts") && form["field_prompts"].is_object())
+                            ? form["field_prompts"]
+                            : json::object();
+    std::string fieldPrompt;
+    std::string focusLabel = focus;
+    json focusDefs = json::array();
+    for (auto& f : fields) {
+        if (f.value("key", std::string()) != focus) continue;
+        focusLabel = f.value("label", focus);
+        focusDefs.push_back(f);
+    }
+    if (!focus.empty() && fieldPrompts.contains(focus) && fieldPrompts[focus].is_string())
+        fieldPrompt = fieldPrompts[focus].get<std::string>();
+
+    const bool fieldMode = !focus.empty();
+    const int wantOptions = fieldMode ? 10 : 8;
+
     std::string rules =
         "你是 rtunnel 运维管理台的表单助手。用户正停在一个具体表单上，你只负责把字段填成可用、"
         "安全的值，并说明依据。\n"
@@ -179,14 +200,13 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         "dns=空格分隔的 IP，int=整数（有 min/max 时必须落在范围内），bool=true/false，"
         "enum=只能从 options 里选一个（没有 options 就按 hint 列出的选项），"
         "list=英文逗号分隔，argv=每行一段，text=文本。\n"
-        "4. 依据必须来自 context 里的事实；不要编造地址、名称、占用情况或上下文里没有的选项。"
-        "required=true 的字段必须给：拿不准时给最保守的可行值，并在 warnings 里写明要人工确认；"
-        "非必填字段没有依据就少给，在 summary 里说明还缺什么。\n"
-        "5. 如果变更会切断管理通道、改掉默认路由、影响在用的地址或服务，写进 warnings。\n"
-        "6. 全部用中文，summary ≤ 60 字，每条 reason/warning ≤ 60 字。\n"
-        "输出格式：{\"summary\":\"…\",\"fields\":{\"<key>\":\"值\"},"
-        "\"reasons\":{\"<key>\":\"依据\"},\"warnings\":[\"…\"],"
-        "\"risk\":\"normal|warn|high\"}";
+        "4. 字段覆盖：fields 里每个 key 都要处理，不能漏。有把握就给值；没把握就给最保守的可行值，"
+        "并在该方案的 warnings 里注明要人工确认；完全无法判断就给空字符串 \"\" 并把 key 写进 missing。"
+        "required=true 的字段必须给出非空值，不能改进 missing。\n"
+        "5. 依据必须来自 context 里的事实；不要编造地址、名称、占用情况或上下文里没有的选项。\n"
+        "6. 如果变更会切断管理通道、改掉默认路由、影响在用的地址或服务，写进 warnings。\n"
+        "7. 全部用中文；每个方案的 summary ≤ 60 字，每条 reason/warning ≤ 60 字。\n"
+        "8. 方案之间要有实质差异（保守 / 省事 / 性能优先 / 就地最小改动），不要只改一两个字。\n";
 
     // 地址类字段才需要避开邻居/网关，别的表单别被这句话带偏
     bool hasAddr = false;
@@ -197,10 +217,29 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (hasAddr)
         rules += "地址字段：context.neighbors 是网段内已经出现过的地址，给新地址时必须避开它和网关。\n";
 
-    if (!form.empty() && !form.value("prompt", std::string()).empty()) {
-        rules += "\n这张表单（" + form.value("title", form_key) + "）的额外要求：\n";
-        rules += form.value("prompt", std::string());
+    if (fieldMode) {
+        rules += "\n这次只填一个字段：focus=" + focus + "（「" + focusLabel + "」）。" +
+                 "请在 options 里给 " + std::to_string(wantOptions) +
+                 " 个候选值，按推荐度排序：第一个 score=10，最后一个 score=1，score 互不相同。"
+                 "每个候选的 fields 与 reasons 里只能有 " + focus +
+                 " 这一个 key；候选值之间要真的不同（不同位置/不同粒度/不同风险），不要重复。\n";
+        if (!fieldPrompt.empty()) rules += "这个字段的额外要求：\n" + fieldPrompt + "\n";
+    } else {
+        rules += "\n请在 options 里给 " + std::to_string(wantOptions) +
+                 " 个完整的填写方案，每个方案都要覆盖 fields 里的全部 key"
+                 "（确实无法判断的写进 missing）。第一个 score=10，按推荐度递减，score 互不相同，"
+                 "第一个必须是你最推荐的方案。\n";
+        if (!form.empty() && !form.value("prompt", std::string()).empty()) {
+            rules += "\n这张表单（" + form.value("title", form_key) + "）的额外要求：\n";
+            rules += form.value("prompt", std::string());
+            rules += "\n";
+        }
     }
+
+    rules +=
+        "输出格式：{\"summary\":\"…\",\"options\":[{\"score\":10,\"summary\":\"…\","
+        "\"fields\":{\"<key>\":\"值\"},\"reasons\":{\"<key>\":\"依据\"},"
+        "\"missing\":[\"<key>\"],\"warnings\":[\"…\"],\"risk\":\"normal|warn|high\"}]}";
 
     json sys;
     sys["role"] = "system";
@@ -230,28 +269,27 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (actor.empty()) actor = "anonymous";
 
     const bool evalCall = !ctx->header("X-AI-Eval").empty();
-    d.spawn([d, ctx, endpoint, model, key, insecure, messages, fields, focus, page, action, actor,
-             form_key, values, context, evalCall]() {
+    d.spawn([d, ctx, endpoint, model, key, insecure, messages, fields, focus, focusDefs, focusLabel,
+             fieldMode, page, action, actor, form_key, values, context, evalCall]() {
         json msgs = messages;
-        json out = json::object();
-        json of = json::object();
-        json reasons = json::object();
+        json bestOpts = json::array();
+        json bestOut = json::object();
         std::string finish;
         std::string content;
         std::string violation;
         std::string firstErr;   // 第一次没通过校验的原因：重试若连字段都没给，也要报这个
         bool have = false;
 
-        // 最多两轮：第一轮不过校验就带着原因让模型改一次，还不过就拒绝。
+        // 最多两轮：第一轮不完整/不过校验就带着原因让模型补一次，还不行就用第一轮的兜底。
         // 不追求“总能给出值”——给错值比不给更麻烦。
         // 推理类模型（deepseek-reasoner 等）的思维链也算 completion_tokens：被截断时
         // 先加预算重来一次（不占修正轮），实在不行才报错——不能指望用户自己换模型。
-        int maxTok = 2400;
+        int maxTok = fieldMode ? 3200 : 4096;
         bool bumped = false;
         for (int attempt = 0; attempt < 2 && !have; ++attempt) {
             json doc;
             std::string err;
-            if (!aiModelJson(endpoint, key, model, msgs, maxTok, 0.2, 60, insecure, doc, err)) {
+            if (!aiModelJson(endpoint, key, model, msgs, maxTok, 0.2, 90, insecure, doc, err)) {
                 json resp;
                 resp["error"] = err;
                 sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY,
@@ -267,69 +305,183 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
                 if (msg.contains("content") && msg["content"].is_string())
                     content = msg["content"].get<std::string>();
             }
-            out = parseLooseJson(content);
+            json out = parseLooseJson(content);
 
-            of = json::object();
-            reasons = json::object();
-            // 模型偶尔把字段平铺在顶层、或塞进 values：这两种也认，只取 fields 里声明过的 key
-            json src = json::object();
-            if (out.contains("fields") && out["fields"].is_object()) src = out["fields"];
-            else if (out.contains("values") && out["values"].is_object()) src = out["values"];
-            else if (out.is_object()) src = out;
-            if (!src.empty()) {
+            // 认三种形状：options 数组、单个 fields/values、字段平铺在顶层
+            json raw = json::array();
+            if (out.contains("options") && out["options"].is_array()) raw = out["options"];
+            else if (out.contains("fields") || out.contains("values")) raw.push_back(out);
+            else if (out.is_object() && !out.empty()) raw.push_back(out);
+
+            json opts = json::array();
+            std::string optErr;
+            for (auto& item : raw) {
+                if (!item.is_object() || opts.size() >= 12) break;
+                json src = json::object();
+                if (item.contains("fields") && item["fields"].is_object()) src = item["fields"];
+                else if (item.contains("values") && item["values"].is_object()) src = item["values"];
+                else src = item;
+
+                json fo = json::object();
+                json ro = json::object();
                 for (auto& f : fields) {
                     std::string k = f.value("key", std::string());
                     if (k.empty() || !src.contains(k)) continue;
                     std::string v = valueText(src[k]);
                     if (v.empty() || v.size() > 200) continue;
-                    of[k] = v;
-                    if (out.contains("reasons") && out["reasons"].is_object() &&
-                        out["reasons"].contains(k) && out["reasons"][k].is_string())
-                        reasons[k] = clampText(out["reasons"][k].get<std::string>(), 200);
+                    fo[k] = v;
+                    if (item.contains("reasons") && item["reasons"].is_object() &&
+                        item["reasons"].contains(k) && item["reasons"][k].is_string())
+                        ro[k] = clampText(item["reasons"][k].get<std::string>(), 200);
                 }
+                if (fo.empty()) continue;
+                // 字段级：只保留 focus，模型顺手给的其它字段丢掉
+                if (fieldMode) {
+                    if (!fo.contains(focus)) continue;
+                    json one = json::object();
+                    one[focus] = fo[focus];
+                    fo = one;
+                    json r1 = json::object();
+                    if (ro.contains(focus)) r1[focus] = ro[focus];
+                    ro = r1;
+                }
+                // 字段级只校验这一个字段；整表按整张表校验（含必填）
+                std::string vErr = aiValidateSuggestion(form_key, fieldMode ? focusDefs : fields,
+                                                        fo, values, context);
+                if (!vErr.empty()) {
+                    if (optErr.empty()) {
+                        optErr = vErr;
+                        logf_("[ai] assist option rejected: form=%s focus=%s why=%s got=%s",
+                              form_key.c_str(), focus.c_str(), vErr.c_str(),
+                              clampText(fo.dump(), 160).c_str());
+                    }
+                    continue;
+                }
+
+                int score = 10 - (int)opts.size();
+                if (item.contains("score")) {
+                    if (item["score"].is_number_integer())
+                        score = item["score"].get<int>();
+                    else if (item["score"].is_string())
+                        score = atoi(item["score"].get<std::string>().c_str());
+                }
+                if (score > 10) score = 10;
+                if (score < 1) score = 1;
+
+                // missing：整表方案里「没填的字段」，页面上要能看出是哪些
+                json miss = json::array();
+                if (!fieldMode) {
+                    if (item.contains("missing") && item["missing"].is_array()) {
+                        for (auto& m : item["missing"]) {
+                            if (!m.is_string()) continue;
+                            std::string mk = m.get<std::string>();
+                            bool declared = false;
+                            for (auto& f : fields)
+                                if (f.value("key", std::string()) == mk) declared = true;
+                            if (!declared || fo.contains(mk)) continue;
+                            bool dup = false;
+                            for (auto& x : miss)
+                                if (x.get<std::string>() == mk) dup = true;
+                            if (!dup) miss.push_back(mk);
+                        }
+                    }
+                    // 模型没交代的也列出来，别让字段静默消失
+                    for (auto& f : fields) {
+                        std::string k = f.value("key", std::string());
+                        if (fo.contains(k)) continue;
+                        bool dup = false;
+                        for (auto& x : miss)
+                            if (x.get<std::string>() == k) dup = true;
+                        if (!dup) miss.push_back(k);
+                    }
+                }
+
+                json w = json::array();
+                if (item.contains("warnings") && item["warnings"].is_array()) {
+                    for (auto& x : item["warnings"]) {
+                        if (!x.is_string()) continue;
+                        w.push_back(clampText(x.get<std::string>(), 200));
+                        if (w.size() >= 4) break;
+                    }
+                }
+                std::string risk = item.value("risk", std::string("normal"));
+                if (risk != "normal" && risk != "warn" && risk != "high") risk = "normal";
+
+                json opt;
+                opt["score"] = score;
+                opt["summary"] = clampText(item.value("summary", std::string()), 200);
+                opt["fields"] = fo;
+                opt["reasons"] = ro;
+                opt["missing"] = miss;
+                opt["warnings"] = w;
+                opt["risk"] = risk;
+                opts.push_back(opt);
             }
-            if (of.empty() && finish == "length" && !bumped) {
+
+            // 去重（同一组值只留第一条）并按分数从高到低
+            json uniq = json::array();
+            for (auto& o : opts) {
+                bool same = false;
+                for (auto& u : uniq)
+                    if (u["fields"].dump() == o["fields"].dump()) same = true;
+                if (!same) uniq.push_back(o);
+            }
+            std::sort(uniq.begin(), uniq.end(), [](const json& a, const json& b) {
+                return a.value("score", 0) > b.value("score", 0);
+            });
+            opts = uniq;
+
+            if (opts.empty() && finish == "length" && !bumped) {
                 bumped = true;
-                maxTok = 4096;
+                maxTok = 6144;
                 --attempt;   // 加预算重来，不算一次修正
                 logf_("[ai] assist truncated, retry with %d tokens: form=%s", maxTok,
                       form_key.c_str());
                 continue;
             }
-            if (of.empty()) {
-                logf_("[ai] assist empty fields: form=%s finish=%s raw=%s", form_key.c_str(),
+            if (opts.empty()) {
+                logf_("[ai] assist empty options: form=%s finish=%s raw=%s", form_key.c_str(),
                       finish.c_str(), clampText(content, 400).c_str());
                 if (attempt == 0) {
                     // 空响应 / 全是解释文字：模型偶发抽风，重来一次，别把一次抖动当成「不会」
                     msgs.push_back({{"role", "assistant"}, {"content", content.empty() ? "（空）" : content}});
                     msgs.push_back({{"role", "user"},
                                     {"content", "只输出那个 JSON 对象，不要任何解释、前后缀或 markdown。"
-                                                "字段要求与上面完全一致。"}});
+                                                "字段要求与上面完全一致，options 里每个方案都要给值。"}});
                     continue;
                 }
-                violation = !firstErr.empty()
-                                ? firstErr
-                                : ((finish == "length")
-                                       ? "模型输出被截断（思维链占满了预算），换一个非推理模型或缩短说明再试"
-                                       : "模型没有给出可用的建议，换个说法再试一次");
+                violation = !optErr.empty() ? optErr
+                            : (!firstErr.empty()
+                                   ? firstErr
+                                   : ((finish == "length")
+                                          ? "模型输出被截断（思维链占满了预算），换一个非推理模型或缩短说明再试"
+                                          : "模型没有给出可用的建议，换个说法再试一次"));
                 break;
             }
 
-            violation = aiValidateSuggestion(form_key, fields, of, values, context);
-            if (violation.empty()) {
-                have = true;
-                break;
+            bestOpts = opts;
+            bestOut = out;
+            // 第一轮里最推荐的方案还有字段没处理：带着名单让模型补一次（旧方案留着兜底）
+            std::string gap;
+            if (!fieldMode) {
+                for (auto& k : opts[0]["missing"]) {
+                    if (!k.is_string()) continue;
+                    gap += (gap.empty() ? "" : "、") + k.get<std::string>();
+                }
             }
-            logf_("[ai] assist rejected: form=%s why=%s attempt=%d got=%s", form_key.c_str(),
-                  violation.c_str(), attempt + 1, clampText(of.dump(), 300).c_str());
-            if (firstErr.empty()) firstErr = violation;
-            if (attempt == 0) {
+            if (!gap.empty() && attempt == 0) {
+                logf_("[ai] assist incomplete: form=%s missing=%s", form_key.c_str(), gap.c_str());
                 msgs.push_back({{"role", "assistant"}, {"content", content}});
                 msgs.push_back({{"role", "user"},
-                                {"content", "上一版没通过校验：" + violation +
-                                                "。请按上面同样的 JSON 格式修正这一处，不要改其它字段。"}});
+                                {"content", "这些字段还没给值：" + gap +
+                                                "。请补齐（required 的必须给非空值；实在无法判断才留空，"
+                                                "并写进 missing 说明原因），其余字段不要改，仍按同一格式输出。"}});
+                continue;
             }
+            have = true;
         }
+
+        if (!have && !bestOpts.empty()) have = true;   // 第二轮更差时用第一轮兜底
 
         if (!have) {
             json resp;
@@ -339,34 +491,22 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
                           resp.dump(-1, ' ', false, json::error_handler_t::replace));
             return;
         }
-        // 字段级调用只回一个字段，避免把整张表都改掉
-        if (!focus.empty() && of.contains(focus)) {
-            json one = json::object();
-            one[focus] = of[focus];
-            of = one;
-            if (reasons.contains(focus)) {
-                json r = json::object();
-                r[focus] = reasons[focus];
-                reasons = r;
-            }
-        }
 
-        json warnings = json::array();
-        if (out.contains("warnings") && out["warnings"].is_array()) {
-            for (auto& w : out["warnings"]) {
-                if (!w.is_string()) continue;
-                warnings.push_back(clampText(w.get<std::string>(), 200));
-                if (warnings.size() >= 4) break;
-            }
-        }
-        std::string risk = out.value("risk", std::string("normal"));
-        if (risk != "normal" && risk != "warn" && risk != "high") risk = "normal";
+        json top = bestOpts[0];
+        json of = top["fields"];
+        std::string risk = top.value("risk", std::string("normal"));
+        std::string summary = bestOut.value("summary", std::string());
+        if (summary.empty()) summary = top.value("summary", std::string());
 
         json data;
-        data["summary"] = clampText(out.value("summary", std::string()), 200);
+        data["summary"] = clampText(summary, 200);
+        data["mode"] = fieldMode ? "field" : "form";
+        // options 是按 score 从高到低排好的候选；顶层 fields 就是第一条，页面/评测沿用
+        data["options"] = bestOpts;
         data["fields"] = of;
-        data["reasons"] = reasons;
-        data["warnings"] = warnings;
+        data["reasons"] = top["reasons"];
+        data["missing"] = top["missing"];
+        data["warnings"] = top["warnings"];
         data["risk"] = risk;
 
         long long sid = 0;
@@ -382,7 +522,8 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         resp["model"] = model;
         sendIfRunning(d, ctx, resp.dump(-1, ' ', false, json::error_handler_t::replace));
         std::string target = page.empty() ? std::string("-") : page;
-        std::string detail = "fields=" + std::to_string(of.size()) + " risk=" + risk;
+        std::string detail = "fields=" + std::to_string(of.size()) + " options=" +
+                             std::to_string(bestOpts.size()) + " risk=" + risk;
         if (!form_key.empty()) detail += " form=" + form_key;
         aiAudit(*d.audit, "ai:assistant|" + actor, "ai.assist", target, action, "ok", detail,
                 std::string());

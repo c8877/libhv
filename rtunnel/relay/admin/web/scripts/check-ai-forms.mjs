@@ -105,6 +105,21 @@ for (const [file, p] of pages.entries()) {
   }
 }
 
+// 4) 字段级提示词的手写覆盖必须指向真实存在的表单和字段（写错只会静默退回通用模板）
+const seedSrc = readFileSync(seedFile, 'utf8')
+const ovStart = seedSrc.indexOf('kFieldPromptOverrides[]')
+const ovEnd = ovStart < 0 ? -1 : seedSrc.indexOf('\n};', ovStart)
+const byKey = new Map(seeds.map((s) => [s.key, s]))
+if (ovStart >= 0 && ovEnd > ovStart) {
+  const block = seedSrc.slice(ovStart, ovEnd)
+  for (const m of block.matchAll(/\{"([a-z0-9][a-z0-9._-]*)",\s*"([a-z_]+)"/g)) {
+    const [, form, field] = m
+    const s = byKey.get(form)
+    if (!s) err(`字段级提示词指向了不存在的表单 ${form}`)
+    else if (!s.fields.includes(field)) err(`${form} 的字段级提示词指向了不存在的字段 ${field}`)
+  }
+}
+
 console.log(`[ai-forms] ${seeds.length} 张内置表单，${pages.size} 个 .vue，`
   + (errors ? `${errors} 个错误` : '字段与页面一致') + (warns ? `，${warns} 条提示` : ''))
 if (errors) process.exit(1)
