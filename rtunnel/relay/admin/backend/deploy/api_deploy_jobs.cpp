@@ -590,9 +590,25 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
         }
         if (!online) {
+            // 服务没起来和 AUTH 被拒在页面上长得一样（都是「没上线」），所以回滚前
+            // 先把设备侧的状态带回来：217/USER（unit 里的 User= 不存在）、退出码、
+            // 服务起来后又崩掉，这些只靠 relay 日志永远看不出来。
+            auto diag = dRemote(conn,
+                "if [ -d /run/systemd/system ]; then "
+                "systemctl is-active rtunnel-agent 2>&1 | sed 's/^/SVC=/'; "
+                "systemctl status rtunnel-agent --no-pager -l 2>&1 | "
+                "grep -E 'Active:|Main PID|Process:|status=' | tail -4; "
+                "journalctl -u rtunnel-agent -n 8 --no-pager 2>/dev/null | tail -8; fi",
+                20, job_id);
+            std::string dtxt = hv::trim(diag.out);
+            if (dtxt.size() > 700) dtxt = dtxt.substr(0, 700) + "…";
+            if (!dtxt.empty()) dLog(*d.db, job_id, "验证", "设备侧状态：\n" + dtxt);
             dRemote(conn, "rm -rf " + dQuote(remote_dir), 30, job_id);
-            fail("验证", "服务已启动，但设备 40 秒内没有连上 relay：多半是 AUTH 被拒（指纹/令牌/设备被停用）"
-                         "或 --server 地址不通。在 relay 日志里搜 `device auth rejected` 确认原因。");
+            std::string hint =
+                "服务已启动，但设备 40 秒内没有连上 relay：多半是 AUTH 被拒（指纹/令牌/设备被停用）"
+                "或 --server 地址不通。在 relay 日志里搜 `device auth rejected` 确认原因。";
+            if (!dtxt.empty()) hint += "\n设备侧：" + dtxt;
+            fail("验证", hint);
             return;
         }
         dLog(*d.db, job_id, "验证", "设备已上线");

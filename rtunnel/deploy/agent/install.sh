@@ -8,6 +8,13 @@
 #   install.sh --status [--prefix DIR]
 set -eu
 
+# 精简系统的非登录 shell（ssh 执行命令、systemd 拉起）PATH 往往只有 /usr/bin:/bin，
+# 而 useradd/setcap 在 /usr/sbin 下。不补 PATH 时这些调用直接 127，被 `|| true` 吞掉，
+# 最后 unit 里的 User= 指向不存在的账号：systemd 报 217/USER，部署侧只看到「设备没上线」
+# （2026-12-05 enplus-yf13x-emmc 上就是这样，useradd 在 /usr/sbin，PATH 里没有）。
+PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
+export PATH
+
 PREFIX=/opt/rtunnel/agent
 CONF_DIR=${RTUNNEL_CONF_DIR:-/opt/data/etc}
 CONF=rtunnel-agent.json
@@ -208,8 +215,23 @@ fi
 RUN_USER=${RTUNNEL_AGENT_USER:-rtunnel}
 if [ "$(id -u)" = 0 ]; then
     if ! id -u "$RUN_USER" >/dev/null 2>&1; then
-        useradd -r -d "$PREFIX" -s /usr/sbin/nologin "$RUN_USER" 2>/dev/null ||
-            useradd -r -d "$PREFIX" -s /sbin/nologin "$RUN_USER" 2>/dev/null || true
+        # nologin 的位置各系统不同（Debian/Ubuntu 在 /usr/sbin，BusyBox 系常在 /sbin），
+        # 挑一个存在的；都找不到就退到 /bin/false，保证账号能建出来。
+        NOLOGIN=/usr/sbin/nologin
+        [ -x "$NOLOGIN" ] || NOLOGIN=/sbin/nologin
+        [ -x "$NOLOGIN" ] || NOLOGIN=/bin/false
+        USERADD=$(command -v useradd || true)
+        if [ -z "$USERADD" ] || ! "$USERADD" -r -d "$PREFIX" -s "$NOLOGIN" "$RUN_USER" >/dev/null 2>&1; then
+            # unit 里写死了 User=$RUN_USER。账号建不出来还继续装，只会得到一个
+            # 217/USER 循环重启的服务——部署页面等 40 秒后报「AUTH 被拒或地址不通」，
+            # 把真正原因完全盖住。这里直接失败，让人先解决账号。
+            if [ "$UNITS" = 1 ] && [ -d /run/systemd/system ]; then
+                echo "错误: 无法创建运行用户 $RUN_USER（useradd: ${USERADD:-未找到}）" >&2
+                echo "      unit 里的 User= 需要这个账号；请手工创建后重试，" >&2
+                echo "      或用 RTUNNEL_AGENT_USER 指定一个已有账号。" >&2
+                exit 1
+            fi
+        fi
     fi
     if id -u "$RUN_USER" >/dev/null 2>&1; then
         # 程序目录归运行用户（OTA 要切软链、写 state），配置只给读：
