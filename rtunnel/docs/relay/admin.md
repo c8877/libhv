@@ -455,6 +455,8 @@ http://B:9443/device/<devid>/<port>/<path>
   名称、配额、时长、关键字这类；纯开关和固定枚举（`auto_apply`、`sudo`、`no_units`、`role`、
   `variant`、`key_type`、`key_bits`、`quota_period`、`ifname`/`chain`/`cmd` 这类选择）
   不挂，控件本身已经能表达。字段级气泡里不显示整表那 10 条预设议题。
+  nmap 例外：那张表的字段全是扫描参数，"选哪个"本身就是要判断的事，所以除开关外
+  （扫描方式、端口范围、脚本分类……）都挂。
 - 页面接一张新表只要两步：在库里加一行（或直接点「新增」），在页面上写
   `<AiAssist form-key="…" :values="…" :context="…" @apply="…" />`。
   写回统一走 `shared/ai-assist.js` 的 `applyAssist(model, result, { ints, bools, clamp, map })`。
