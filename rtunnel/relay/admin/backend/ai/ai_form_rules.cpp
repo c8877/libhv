@@ -85,6 +85,25 @@ bool cidrInAnyInterface(const json& ctx, const std::string& ifname, unsigned net
     return false;
 }
 
+// 按 cidr 反查它属于哪个接口：静态地址表单的 ifname 是弹窗上下文，不一定在 fields 里
+std::string ifnameOfCidr(const json& ctx, const std::string& cidr) {
+    unsigned net = 0;
+    int prefix = 0;
+    if (!parseCidr(cidr, net, prefix)) return std::string();
+    if (!ctx.contains("interfaces") || !ctx["interfaces"].is_array()) return std::string();
+    for (auto& i : ctx["interfaces"]) {
+        if (!i.contains("addresses") || !i["addresses"].is_array()) continue;
+        for (auto& a : i["addresses"]) {
+            if (!a.is_string()) continue;
+            unsigned n = 0;
+            int p = 0;
+            if (parseCidr(a.get<std::string>(), n, p) && n == net && p == prefix)
+                return i.value("ifname", std::string());
+        }
+    }
+    return std::string();
+}
+
 bool ipInList(const json& ctx, const char* arr, const char* field, const std::string& ip) {
     if (!ctx.contains(arr) || !ctx[arr].is_array()) return false;
     for (auto& x : ctx[arr]) {
@@ -126,8 +145,11 @@ std::string defaultGateway(const json& ctx) {
 // 地址类表单（添加地址 / 静态地址）
 std::string checkAddressForm(const json& defs, const json& out, const json& values, const json& ctx,
                              bool allow_gateway) {
-    std::string ifname = out.value("ifname", values.value("ifname", std::string()));
+    std::string ifname = out.value("ifname", values.value("ifname", ctx.value("ifname", std::string())));
     std::string cidr = out.value("cidr", values.value("cidr", std::string()));
+    // 静态地址的接口是弹窗上下文：字段里没有 ifname 时按 cidr 反查，
+    // 否则下面「不是默认路由出口就别给网关」这条会静默跳过。
+    if (ifname.empty()) ifname = ifnameOfCidr(ctx, cidr);
 
     if (out.contains("cidr")) {
         unsigned net = 0;
