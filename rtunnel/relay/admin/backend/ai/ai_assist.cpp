@@ -495,8 +495,9 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
                 std::string ask = "这一版还不完整：";
                 if (!gap.empty()) ask += "这些字段没给值：" + gap + "。";
                 if (!few.empty()) ask += few + "。";
-                ask += "请补齐方案数与字段覆盖，每个方案的值要有实质差异"
-                       "（地址/端口/数量/风险不同），不要只改 summary；其余格式不变。";
+                ask += "请补齐方案数与字段覆盖：重复的值会被直接去重丢弃，"
+                       "每个方案至少要有一个字段不同（地址/端口/数量/风险），不要只改 summary；"
+                       "其余格式不变。";
                 msgs.push_back({{"role", "assistant"}, {"content", content}});
                 msgs.push_back({{"role", "user"}, {"content", ask}});
                 continue;
