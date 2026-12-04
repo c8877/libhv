@@ -13,11 +13,14 @@ using nlohmann::json;
 
 namespace {
 
+// 字段 key 直接对应页面 v-model 上的名字，页面里有 argvText / usesPid 这种驼峰命名，
+// 这里必须放行；否则这些字段会被静默丢掉——模型看不到、校验也不管，表现就是「AI 漏填」。
 bool fieldKeyOk(const std::string& k) {
-    if (k.empty() || k.size() > 32) return false;
+    if (k.empty() || k.size() > 40) return false;
     for (size_t i = 0; i < k.size(); ++i) {
         char c = k[i];
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return false;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'))
+            return false;
     }
     return true;
 }
@@ -283,8 +286,8 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         // 最多两轮：第一轮不完整/不过校验就带着原因让模型补一次，还不行就用第一轮的兜底。
         // 不追求“总能给出值”——给错值比不给更麻烦。
         // 推理类模型（deepseek-reasoner 等）的思维链也算 completion_tokens：被截断时
-        // 先加预算重来一次（不占修正轮），实在不行才报错——不能指望用户自己换模型。
-        int maxTok = fieldMode ? 3200 : 4096;
+        // 先加预算、并让它少给几个方案重来一次（不占修正轮），实在不行才报错。
+        int maxTok = fieldMode ? 3200 : 6144;
         bool bumped = false;
         for (int attempt = 0; attempt < 2 && !have; ++attempt) {
             json doc;
@@ -433,10 +436,16 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
 
             if (opts.empty() && finish == "length" && !bumped) {
                 bumped = true;
-                maxTok = 6144;
+                maxTok = 8192;
                 --attempt;   // 加预算重来，不算一次修正
                 logf_("[ai] assist truncated, retry with %d tokens: form=%s", maxTok,
                       form_key.c_str());
+                // 只加预算往往还是被思维链吃光：这次明确少给几个方案，先把 JSON 收完整
+                msgs.push_back({{"role", "assistant"}, {"content", content.empty() ? "（空）" : content}});
+                msgs.push_back({{"role", "user"},
+                                {"content", "输出被截断了。这次" +
+                                                std::string(fieldMode ? "只给 5 个候选" : "只给 4 个方案") +
+                                                "，summary 与 reason 各不超过 20 字，其余要求不变。"}});
                 continue;
             }
             if (opts.empty()) {

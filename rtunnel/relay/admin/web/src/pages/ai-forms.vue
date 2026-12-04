@@ -281,8 +281,8 @@ async function save() {
     return
   }
   for (const f of fields) {
-    if (!f || typeof f.key !== 'string' || !/^[a-z0-9_]+$/.test(f.key)) {
-      ElMessage.error('字段定义里每项都要有合法的 key（小写字母/数字/下划线）')
+    if (!f || typeof f.key !== 'string' || !/^[A-Za-z0-9_]+$/.test(f.key)) {
+      ElMessage.error('字段定义里每项都要有合法的 key（字母/数字/下划线）')
       return
     }
   }

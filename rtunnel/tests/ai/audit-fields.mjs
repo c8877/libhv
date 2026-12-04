@@ -25,10 +25,12 @@ const CTX = {
   },
 }
 
+const ONLY = (process.env.ONLY || '').split(',').map((x) => x.trim()).filter(Boolean)
 const forms = await (await fetch(RT + '/api/v1/ai/forms', { headers: { Authorization: 'Bearer ' + ATK } })).json()
 let bad = 0
 for (const f of forms.rows) {
   if (f.form_key === 'device.nmap.scan') continue   // 字段按场景动态给，单独测
+  if (ONLY.length && !ONLY.includes(f.form_key)) continue
   const body = {
     form_key: f.form_key,
     intent: (f.chips || [])[0] || '',

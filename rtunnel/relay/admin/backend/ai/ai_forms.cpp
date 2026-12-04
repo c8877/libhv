@@ -469,6 +469,17 @@ bool keyOk(const std::string& k) {
     return true;
 }
 
+// 字段 key 跟着页面 v-model 走，允许驼峰（argvText / usesPid）
+bool fieldKeyOk(const std::string& k) {
+    if (k.empty() || k.size() > 40) return false;
+    for (char c : k) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')
+            continue;
+        return false;
+    }
+    return true;
+}
+
 std::string clampText(std::string s, size_t max_bytes) {
     if (s.size() > max_bytes) {
         size_t n = max_bytes;
@@ -732,8 +743,8 @@ void handleAiFormPut(const AdminDeps& d, const HttpContextPtr& ctx, const AdminA
     json fields = normArray(req.contains("fields") ? req["fields"] : json::array(), 16);
     json chips = normArray(req.contains("chips") ? req["chips"] : json::array(), 6);
     for (auto& f : fields) {
-        if (!f.is_object() || !keyOk(f.value("key", std::string()))) {
-            apiBad(ctx, "fields 里每项都要有合法的 key");
+        if (!f.is_object() || !fieldKeyOk(f.value("key", std::string()))) {
+            apiBad(ctx, "fields 里每项都要有合法的 key（字母/数字/下划线）");
             return;
         }
     }
