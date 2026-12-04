@@ -109,13 +109,15 @@ void ClientApp::socksReply(hio_t* io, uint8_t rep) {
 
 int ClientApp::validDevid(const char* s) {
     if (s == NULL || s[0] == '\0') return 0;
-    if (!((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z'))) return 0;
-    for (const char* p = s; *p; ++p) {
+    size_t n = 0;
+    // 首字符不要求是字母：部署页允许 devid 写成 IP（192.168.1.64），一键部署的默认
+    // devid 也是从主机名/IP 生成的，限制成「字母开头」会让这类设备的 SOCKS5 直接失败。
+    for (const char* p = s; *p; ++p, ++n) {
         char c = *p;
         if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
               (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-')) return 0;
     }
-    return 1;
+    return n <= 64;
 }
 
 void ClientApp::flushPending(ClientStream* s) {
@@ -178,16 +180,29 @@ void ClientApp::trySocks(ClientStream* s) {
             uint8_t* p = s->hs.data;
             if (p[0] != 0x05) { hio_close(s->local); return; }
             if (p[1] != 0x01) { socksReply(s->local, 0x07); hio_close(s->local); return; }
-            if (p[3] != 0x03) { socksReply(s->local, 0x08); hio_close(s->local); return; }
-            if (s->hs.len < 5) return;
-            size_t dlen = p[4];
-            size_t need = 5 + dlen + 2;
-            if (s->hs.len < need) return;
-
             char devid[128] = {0};
-            if (dlen >= sizeof(devid)) { socksReply(s->local, 0x01); hio_close(s->local); return; }
-            memcpy(devid, p + 5, dlen);
-            uint16_t port = (uint16_t)((p[5 + dlen] << 8) | p[6 + dlen]);
+            uint16_t port = 0;
+            size_t need = 0;
+            if (p[3] == 0x01) {
+                // IPv4 字面量：devid 允许写成 IP，标准客户端对 IP 目标发的是 ATYP=1。
+                // 以前只认 ATYP=3，curl --socks5 连 IP devid 会直接 0x08。
+                if (s->hs.len < 10) return;
+                snprintf(devid, sizeof(devid), "%u.%u.%u.%u", p[4], p[5], p[6], p[7]);
+                port = (uint16_t)((p[8] << 8) | p[9]);
+                need = 10;
+            } else if (p[3] == 0x03) {
+                if (s->hs.len < 5) return;
+                size_t dlen = p[4];
+                need = 5 + dlen + 2;
+                if (s->hs.len < need) return;
+                if (dlen >= sizeof(devid)) { socksReply(s->local, 0x01); hio_close(s->local); return; }
+                memcpy(devid, p + 5, dlen);
+                port = (uint16_t)((p[5 + dlen] << 8) | p[6 + dlen]);
+            } else {
+                socksReply(s->local, 0x08);
+                hio_close(s->local);
+                return;
+            }
             if (!validDevid(devid) || port == 0) { socksReply(s->local, 0x01); hio_close(s->local); return; }
             s->hs.consume(need);
 

@@ -25,6 +25,10 @@ RT=https://relay:9443 ATK_FILE=/etc/rtunnel/atk \
 
 `--socks5` **可以省略**：省略时只做 `--forward` / `shell`，不会再默认占用 1080。
 
+SOCKS5 的 host 就是 **devid**（不解析 DNS）：域名形式（ATYP=3）和 IPv4 字面量（ATYP=1）
+都支持，所以 devid 直接写成 `192.168.1.64` 时 `curl --socks5 127.0.0.1:1080 http://192.168.1.64:8080`
+也能用。devid 字符集 `A-Za-z0-9._-`，最长 64，不再要求字母开头。
+
 SOCKS5 方式的 `~/.ssh/config`：
 
 ```sshconfig
