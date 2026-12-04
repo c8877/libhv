@@ -281,16 +281,30 @@
   <el-dialog v-model="dlg" :title="editId ? '编辑中继地址' : '新增中继地址'" :width="isPhone ? '92%' : '460px'">
     <el-form ref="formRef" :model="form" :rules="rules" label-width="80">
       <el-form-item label="地址" prop="host">
-        <el-input v-model="form.host" placeholder="IP 或域名，IPv6 直接填裸地址" />
+        <el-input v-model="form.host" placeholder="IP 或域名，IPv6 直接填裸地址">
+          <template v-if="aiReady && !editId" #suffix>
+            <AiAssist v-if="aiReady && !editId" mode="field" form-key="relay.dict.add" :values="aiValues" :context="aiContext" focus="host" @apply="applyAi" />
+          </template>
+        </el-input>
       </el-form-item>
       <el-form-item label="端口" prop="port">
-        <el-input-number v-model="form.port" :min="1" :max="65535" controls-position="right" />
+        <div class="ai-fld">
+          <el-input-number v-model="form.port" :min="1" :max="65535" controls-position="right" />
+          <AiAssist v-if="aiReady && !editId" mode="field" form-key="relay.dict.add" :values="aiValues" :context="aiContext" focus="port" @apply="applyAi" />
+        </div>
       </el-form-item>
       <el-form-item label="名称">
-        <el-input v-model="form.name" maxlength="64" placeholder="如 主 relay / 备 relay" />
+        <el-input v-model="form.name" maxlength="64" placeholder="如 主 relay / 备 relay">
+          <template v-if="aiReady && !editId" #suffix>
+            <AiAssist v-if="aiReady && !editId" mode="field" form-key="relay.dict.add" :values="aiValues" :context="aiContext" focus="name" @apply="applyAi" />
+          </template>
+        </el-input>
       </el-form-item>
       <el-form-item label="备注">
-        <el-input v-model="form.description" maxlength="256" type="textarea" :rows="2" />
+        <div class="ai-fld">
+          <el-input v-model="form.description" maxlength="256" type="textarea" :rows="2" />
+          <AiAssist v-if="aiReady && !editId" mode="field" form-key="relay.dict.add" :values="aiValues" :context="aiContext" focus="description" @apply="applyAi" />
+        </div>
       </el-form-item>
       <el-form-item label="启用">
         <el-switch v-model="form.enabled" :disabled="!!editPos" />

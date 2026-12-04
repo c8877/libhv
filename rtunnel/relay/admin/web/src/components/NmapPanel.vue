@@ -19,53 +19,58 @@
           :prop="f.key"
           :class="f.span === 'full' ? 'nm-full' : ''"
         >
-          <el-radio-group v-if="f.type === 'radio'" v-model="form[f.key]" size="small">
-            <el-radio-button v-for="o in f.options" :key="o.value" :value="o.value">
-              {{ o.label }}
-            </el-radio-button>
-          </el-radio-group>
+          <div class="ai-fld">
+            <el-radio-group v-if="f.type === 'radio'" v-model="form[f.key]" size="small">
+              <el-radio-button v-for="o in f.options" :key="o.value" :value="o.value">
+                {{ o.label }}
+              </el-radio-button>
+            </el-radio-group>
 
-          <el-select v-else-if="f.type === 'select'" v-model="form[f.key]" class="nm-control">
-            <el-option v-for="o in f.options" :key="o.value" :value="o.value" :label="o.label" />
-          </el-select>
+            <el-select v-else-if="f.type === 'select'" v-model="form[f.key]" class="nm-control">
+              <el-option v-for="o in f.options" :key="o.value" :value="o.value" :label="o.label" />
+            </el-select>
 
-          <el-input
-            v-else-if="f.type === 'input'"
-            v-model="form[f.key]"
-            class="nm-control"
-            :placeholder="f.placeholder || ''"
-          />
+            <el-input
+              v-else-if="f.type === 'input'"
+              v-model="form[f.key]"
+              class="nm-control"
+              :placeholder="f.placeholder || ''"
+            />
 
-          <el-input-number
-            v-else-if="f.type === 'number'"
-            v-model="form[f.key]"
-            class="nm-control"
-            :min="f.min"
-            :max="f.max"
-            :step="f.step || 1"
-            controls-position="right"
-          />
+            <el-input-number
+              v-else-if="f.type === 'number'"
+              v-model="form[f.key]"
+              class="nm-control"
+              :min="f.min"
+              :max="f.max"
+              :step="f.step || 1"
+              controls-position="right"
+            />
 
-          <el-switch v-else-if="f.type === 'switch'" v-model="form[f.key]" />
+            <el-switch v-else-if="f.type === 'switch'" v-model="form[f.key]" />
 
-          <el-checkbox-group v-else-if="f.type === 'checkbox-group'" v-model="form[f.key]" class="nm-checks">
-            <el-checkbox v-for="o in f.options" :key="o.value" :value="o.value">
-              {{ o.label }}
-              <span class="nm-opt-hint">{{ o.hint }}</span>
-            </el-checkbox>
-          </el-checkbox-group>
+            <el-checkbox-group v-else-if="f.type === 'checkbox-group'" v-model="form[f.key]" class="nm-checks">
+              <el-checkbox v-for="o in f.options" :key="o.value" :value="o.value">
+                {{ o.label }}
+                <span class="nm-opt-hint">{{ o.hint }}</span>
+              </el-checkbox>
+            </el-checkbox-group>
 
-          <el-slider
-            v-else-if="f.type === 'slider'"
-            v-model="form[f.key]"
-            class="nm-slider"
-            :min="f.min"
-            :max="f.max"
-            :step="f.step || 1"
-            :marks="f.marks"
-            :show-stops="!!f.marks || !!f.showStops"
-          />
+            <el-slider
+              v-else-if="f.type === 'slider'"
+              v-model="form[f.key]"
+              class="nm-slider"
+              :min="f.min"
+              :max="f.max"
+              :step="f.step || 1"
+              :marks="f.marks"
+              :show-stops="!!f.marks || !!f.showStops"
+            />
 
+            <AiAssist v-if="aiReady && aiFieldAssist(f)" mode="field" form-key="device.nmap.scan"
+                      :fields="aiFields" :values="aiValues" :context="aiContext"
+                      :focus="f.key" @apply="applyAi" />
+          </div>
           <div v-if="f.hint" class="nm-hint">{{ f.hint }}</div>
         </el-form-item>
       </div>
@@ -277,6 +282,11 @@ const aiContext = computed(() => ({
   target: props.target,
   nmap_installed: props.nmapCap !== 0,
 }))
+
+// 只给需要判断的字段挂 ✦：固定选项（扫描方式、常用端口数）和开关让控件自己表达
+function aiFieldAssist(f) {
+  return f.type === 'input' || f.type === 'number' || f.type === 'slider'
+}
 
 function applyAi(r) {
   const { applied } = applyAssist(form, r, aiOpts.value)

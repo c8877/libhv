@@ -245,3 +245,14 @@ body {
     max-width: 420px;
   }
 }
+
+/* 字段级 AI（✦）：控件占满剩余宽度，按钮固定在右侧。用于没有 suffix 槽的控件
+   （textarea / select / input-number / 滑块 / 多选框组）。 */
+.ai-fld {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.ai-fld > :first-child { flex: 1 1 auto; min-width: 0; }
+.ai-fld > .ai-dot { flex: 0 0 auto; }

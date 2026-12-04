@@ -108,39 +108,66 @@
   <el-dialog v-model="dlg" :title="form.id ? '编辑规则 #' + form.id : '新建规则'" width="560px">
     <el-form :model="form" label-width="96px">
       <el-form-item label="名称" required>
-        <el-input v-model="form.name" maxlength="64" placeholder="例如：上线自检" />
+<el-input v-model="form.name" maxlength="64" placeholder="例如：上线自检">
+          <template v-if="aiReady" #suffix>
+            <AiAssist v-if="aiReady" mode="field" form-key="playbooks.rule.edit" :values="aiValues" :context="aiContext" focus="name" @apply="applyAi" />
+          </template>
+        </el-input>
       </el-form-item>
       <el-form-item label="触发事件">
-        <el-select v-model="form.event" style="width: 100%">
-          <el-option v-for="e in EVENTS" :key="e.value" :label="e.label" :value="e.value" />
-        </el-select>
+        <div class="ai-fld">
+          <el-select v-model="form.event" style="width: 100%">
+            <el-option v-for="e in EVENTS" :key="e.value" :label="e.label" :value="e.value" />
+          </el-select>
+          <AiAssist v-if="aiReady" mode="field" form-key="playbooks.rule.edit" :values="aiValues" :context="aiContext" focus="event" @apply="applyAi" />
+        </div>
       </el-form-item>
       <el-form-item label="设备匹配">
-        <el-input v-model="form.devid_glob" placeholder="* 或 dev*、mp135" />
+<el-input v-model="form.devid_glob" placeholder="* 或 dev*、mp135">
+          <template v-if="aiReady" #suffix>
+            <AiAssist v-if="aiReady" mode="field" form-key="playbooks.rule.edit" :values="aiValues" :context="aiContext" focus="devid_glob" @apply="applyAi" />
+          </template>
+        </el-input>
       </el-form-item>
       <el-form-item label="命令" required>
-        <el-input v-model="form.argvText" type="textarea" :rows="3"
-                  placeholder="每行一段，例如：&#10;systemctl&#10;restart&#10;nginx" />
+        <div class="ai-fld">
+          <el-input v-model="form.argvText" type="textarea" :rows="3"
+                    placeholder="每行一段，例如：&#10;systemctl&#10;restart&#10;nginx" />
+          <AiAssist v-if="aiReady" mode="field" form-key="playbooks.rule.edit" :values="aiValues" :context="aiContext" focus="argvText" @apply="applyAi" />
+        </div>
         <div class="muted">按 argv 逐段执行，不经过 shell；需在 agent 的 --allow-exec 白名单内。</div>
       </el-form-item>
       <el-form-item label="复核命令">
-        <el-input v-model="form.verifyText" type="textarea" :rows="2"
-                  placeholder="可选，每行一段；exit_code=0 才算自愈成功" />
+        <div class="ai-fld">
+          <el-input v-model="form.verifyText" type="textarea" :rows="2"
+                    placeholder="可选，每行一段；exit_code=0 才算自愈成功" />
+          <AiAssist v-if="aiReady" mode="field" form-key="playbooks.rule.edit" :values="aiValues" :context="aiContext" focus="verifyText" @apply="applyAi" />
+        </div>
       </el-form-item>
       <el-form-item label="自动执行">
         <el-switch v-model="form.auto_apply" />
         <span class="muted ml8">超过全局风险上限时仍会转为待审批</span>
       </el-form-item>
       <el-form-item label="冷却">
-        <el-input-number v-model="form.cooldown_s" :min="0" :max="86400" :step="60" />
+        <div class="ai-fld">
+          <el-input-number v-model="form.cooldown_s" :min="0" :max="86400" :step="60" />
+          <AiAssist v-if="aiReady" mode="field" form-key="playbooks.rule.edit" :values="aiValues" :context="aiContext" focus="cooldown_s" @apply="applyAi" />
+        </div>
         <span class="unit">秒（0 = 不冷却）</span>
       </el-form-item>
       <el-form-item label="每小时上限">
-        <el-input-number v-model="form.max_per_hour" :min="0" :max="1000" />
+        <div class="ai-fld">
+          <el-input-number v-model="form.max_per_hour" :min="0" :max="1000" />
+          <AiAssist v-if="aiReady" mode="field" form-key="playbooks.rule.edit" :values="aiValues" :context="aiContext" focus="max_per_hour" @apply="applyAi" />
+        </div>
         <span class="unit">次（0 = 不限）</span>
       </el-form-item>
       <el-form-item label="备注">
-        <el-input v-model="form.note" maxlength="256" placeholder="可选" />
+<el-input v-model="form.note" maxlength="256" placeholder="可选">
+          <template v-if="aiReady" #suffix>
+            <AiAssist v-if="aiReady" mode="field" form-key="playbooks.rule.edit" :values="aiValues" :context="aiContext" focus="note" @apply="applyAi" />
+          </template>
+        </el-input>
       </el-form-item>
     </el-form>
     <template #footer>

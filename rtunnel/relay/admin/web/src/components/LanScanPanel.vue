@@ -87,7 +87,12 @@
           <span class="muted lan-via">经 {{ devid }}</span>
         </el-form-item>
         <el-form-item label="SSH 用户" prop="username">
-          <el-input v-model="form.username" placeholder="root" />
+          <el-input v-model="form.username" placeholder="root">
+            <template v-if="aiReady" #suffix>
+              <AiAssist mode="field" form-key="lan.deploy.host" :values="aiValues"
+                        :context="aiContext" focus="username" @apply="applyAi" />
+            </template>
+          </el-input>
         </el-form-item>
         <el-form-item label="密码" prop="secret">
           <el-input v-model="form.secret" type="password" show-password placeholder="登录密码，只保存在 relay" />
@@ -105,7 +110,12 @@
           <el-input v-model="form.server" placeholder="host:port" />
         </el-form-item>
         <el-form-item label="允许端口">
-          <el-input v-model="form.allow" placeholder="22,8080，留空不开放" />
+          <el-input v-model="form.allow" placeholder="22,8080，留空不开放">
+            <template v-if="aiReady" #suffix>
+              <AiAssist mode="field" form-key="lan.deploy.host" :values="aiValues"
+                        :context="aiContext" focus="allow" @apply="applyAi" />
+            </template>
+          </el-input>
         </el-form-item>
         <el-form-item label="设备 ID">
           <el-input v-model="form.devid" placeholder="auto" />

@@ -180,19 +180,32 @@
     <el-dialog v-model="tokDlg" :title="tokMode === 'create' ? '新建 Token' : '编辑 Token'" width="520px">
       <el-form ref="tokFormRef" :model="tokForm" :rules="tokRules" label-width="96px">
         <el-form-item label="名称" prop="name">
-          <el-input v-model="tokForm.name" maxlength="64" placeholder="例如 构建机 / 巡检" />
+          <el-input v-model="tokForm.name" maxlength="64" placeholder="例如 构建机 / 巡检">
+            <template v-if="aiReady && tokMode === 'create'" #suffix>
+              <AiAssist mode="field" form-key="access.token.create" :values="aiValues"
+                        :context="aiContext" focus="name" @apply="applyAi" />
+            </template>
+          </el-input>
         </el-form-item>
         <el-form-item v-if="tokMode === 'create'" label="有效期">
-          <el-select v-model="tokForm.expires_in_days" style="width: 100%">
-            <el-option v-for="o in expireOptions" :key="o.value" :label="o.label" :value="o.value" />
-          </el-select>
+          <div class="ai-fld">
+            <el-select v-model="tokForm.expires_in_days" style="width: 100%">
+              <el-option v-for="o in expireOptions" :key="o.value" :label="o.label" :value="o.value" />
+            </el-select>
+            <AiAssist v-if="aiReady" mode="field" form-key="access.token.create" :values="aiValues"
+                      :context="aiContext" focus="expires_in_days" @apply="applyAi" />
+          </div>
         </el-form-item>
         <el-form-item v-else label="到期时间">
           <el-date-picker v-model="tokForm.expires_at" type="datetime" value-format="x"
                           placeholder="留空表示永久" style="width: 100%" />
         </el-form-item>
         <el-form-item label="流量配额">
-          <el-input-number v-model="tokForm.quota_gb" :min="0" :precision="2" :step="1" style="width: 180px" />
+          <div class="ai-fld">
+            <el-input-number v-model="tokForm.quota_gb" :min="0" :precision="2" :step="1" style="width: 180px" />
+            <AiAssist v-if="aiReady" mode="field" form-key="access.token.create" :values="aiValues"
+                      :context="aiContext" focus="quota_gb" @apply="applyAi" />
+          </div>
           <span class="unit">GB（0 = 不限）</span>
         </el-form-item>
         <el-form-item label="周期">

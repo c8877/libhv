@@ -50,7 +50,12 @@
     <el-dialog v-model="dlg" title="新建接入账号" width="440px">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="72px" @submit.prevent>
         <el-form-item label="用户名" prop="username">
-          <el-input v-model="form.username" maxlength="64" placeholder="与客户端 --user 一致" />
+          <el-input v-model="form.username" maxlength="64" placeholder="与客户端 --user 一致">
+            <template v-if="aiReady" #suffix>
+              <AiAssist mode="field" form-key="access.account.create" :values="aiValues"
+                        :context="aiContext" focus="username" @apply="applyAi" />
+            </template>
+          </el-input>
         </el-form-item>
         <el-form-item label="租户">
           <el-select v-model="form.tenant_id" style="width: 100%">
@@ -58,10 +63,20 @@
           </el-select>
         </el-form-item>
         <el-form-item label="展示名">
-          <el-input v-model="form.display_name" maxlength="128" placeholder="可选" />
+          <el-input v-model="form.display_name" maxlength="128" placeholder="可选">
+            <template v-if="aiReady" #suffix>
+              <AiAssist mode="field" form-key="access.account.create" :values="aiValues"
+                        :context="aiContext" focus="display_name" @apply="applyAi" />
+            </template>
+          </el-input>
         </el-form-item>
         <el-form-item label="备注">
-          <el-input v-model="form.note" maxlength="256" placeholder="可选" />
+          <el-input v-model="form.note" maxlength="256" placeholder="可选">
+            <template v-if="aiReady" #suffix>
+              <AiAssist mode="field" form-key="access.account.create" :values="aiValues"
+                        :context="aiContext" focus="note" @apply="applyAi" />
+            </template>
+          </el-input>
         </el-form-item>
       </el-form>
       <div class="muted">账号创建后加入权限组并授权设备资源，才会获得对应访问权限。</div>

@@ -131,7 +131,12 @@
         </el-form-item>
         <el-form-item label="命名" prop="name">
           <el-input v-model="nameForm.name" maxlength="64" show-word-limit clearable
-                    placeholder="留空则显示 MAC" @keyup.enter="saveName" />
+                    placeholder="留空则显示 MAC" @keyup.enter="saveName">
+            <template v-if="aiReady && nameRow" #suffix>
+              <AiAssist mode="field" form-key="agents.rename" :values="aiValues"
+                        :context="aiContext" focus="name" @apply="applyAi" />
+            </template>
+          </el-input>
         </el-form-item>
         <div class="name-tip muted">
           命名只影响列表与详情页的显示，设备 ID 不变；留空恢复成 MAC。

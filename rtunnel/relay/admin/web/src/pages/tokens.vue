@@ -115,12 +115,21 @@
         </el-select>
       </el-form-item>
       <el-form-item label="名称" prop="name">
-        <el-input v-model="form.name" maxlength="64" placeholder="例如 构建机 / 监控采集" />
+        <el-input v-model="form.name" maxlength="64" placeholder="例如 构建机 / 监控采集">
+          <template v-if="aiReady && mode === 'create'" #suffix>
+            <AiAssist mode="field" form-key="tokens.create" :values="aiValues"
+                      :context="aiContext" focus="name" @apply="applyAi" />
+          </template>
+        </el-input>
       </el-form-item>
       <el-form-item v-if="mode === 'create'" label="有效期">
-        <el-select v-model="form.expires_in_days" style="width: 100%">
-          <el-option v-for="o in expireOptions" :key="o.value" :label="o.label" :value="o.value" />
-        </el-select>
+        <div class="ai-fld">
+          <el-select v-model="form.expires_in_days" style="width: 100%">
+            <el-option v-for="o in expireOptions" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
+          <AiAssist v-if="aiReady" mode="field" form-key="tokens.create" :values="aiValues"
+                    :context="aiContext" focus="expires_in_days" @apply="applyAi" />
+        </div>
       </el-form-item>
       <el-form-item v-else label="到期时间">
         <el-date-picker v-model="form.expires_at" type="datetime" value-format="x"

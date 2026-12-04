@@ -101,7 +101,11 @@
 
           <template v-if="form.component === 'agent'">
             <el-form-item label="设备 ID" prop="devid">
-              <el-input v-model="form.devid" placeholder="唯一标识，如 board01" class="w340" maxlength="64" />
+              <el-input v-model="form.devid" placeholder="唯一标识，如 board01" class="w340" maxlength="64">
+                <template v-if="aiReady" #suffix>
+                  <AiAssist v-if="aiReady" mode="field" form-key="deploy.agent.options" :values="aiValues" :context="aiContext" focus="devid" @apply="applyAi" />
+                </template>
+              </el-input>
               <span class="muted unit">接入后设备列表里的名字，不能和已有设备重复</span>
             </el-form-item>
             <el-form-item label="relay 地址" prop="server">
@@ -109,7 +113,11 @@
               <span class="muted unit">数据面地址，不是管理台端口</span>
             </el-form-item>
             <el-form-item label="允许端口">
-              <el-input v-model="form.allow" placeholder="22,8080 或留空" class="w340" />
+              <el-input v-model="form.allow" placeholder="22,8080 或留空" class="w340">
+                <template v-if="aiReady" #suffix>
+                  <AiAssist v-if="aiReady" mode="field" form-key="deploy.agent.options" :values="aiValues" :context="aiContext" focus="allow" @apply="applyAi" />
+                </template>
+              </el-input>
               <span class="muted unit">设备侧可被转发的端口，留空表示不开放</span>
             </el-form-item>
             <el-form-item label="变体">
@@ -122,7 +130,10 @@
 
           <template v-else-if="form.component === 'relay'">
             <el-form-item label="管理端口">
-              <el-input-number v-model="form.admin_port" :min="1" :max="65535" controls-position="right" />
+              <div class="ai-fld">
+                <el-input-number v-model="form.admin_port" :min="1" :max="65535" controls-position="right" />
+                <AiAssist v-if="aiReady" mode="field" form-key="deploy.agent.options" :values="aiValues" :context="aiContext" focus="admin_port" @apply="applyAi" />
+              </div>
               <span class="muted unit">管理台 HTTPS 端口，默认 9443（自签证书）</span>
             </el-form-item>
             <el-form-item label="初始令牌">
@@ -141,7 +152,11 @@
           <el-collapse v-model="advanced" class="adv">
             <el-collapse-item title="高级：安装目录与服务接管" name="adv">
               <el-form-item label="安装目录">
-                <el-input v-model="form.prefix" :placeholder="defaultPrefix" class="w340" />
+                <el-input v-model="form.prefix" :placeholder="defaultPrefix" class="w340">
+                  <template v-if="aiReady" #suffix>
+                    <AiAssist v-if="aiReady" mode="field" form-key="deploy.agent.options" :values="aiValues" :context="aiContext" focus="prefix" @apply="applyAi" />
+                  </template>
+                </el-input>
                 <span class="muted unit">留空用默认 {{ defaultPrefix }}</span>
               </el-form-item>
               <el-form-item label="服务接管">

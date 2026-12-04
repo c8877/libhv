@@ -26,17 +26,39 @@
           </div>
           <el-form class="sysop-form" inline @submit.prevent="runStrace">
             <el-form-item label="PID">
-              <el-input v-model="straceForm.pid" class="w-pid" placeholder="进程号" clearable />
+              <el-input v-model="straceForm.pid" class="w-pid" placeholder="进程号" clearable>
+                <template v-if="aiReady" #suffix>
+                  <AiAssist mode="field" form-key="sysop.diag.strace" :devid="devid"
+                            :values="straceAiValues" :context="straceAiContext" focus="pid"
+                            @apply="applyStraceAssist" />
+                </template>
+              </el-input>
             </el-form-item>
             <el-form-item label="持续">
-              <el-input-number v-model="straceForm.seconds" :min="1" :max="20" controls-position="right" />
+              <div class="ai-fld">
+                <el-input-number v-model="straceForm.seconds" :min="1" :max="20" controls-position="right" />
+                <AiAssist v-if="aiReady" mode="field" form-key="sysop.diag.strace" :devid="devid"
+                          :values="straceAiValues" :context="straceAiContext" focus="seconds"
+                          @apply="applyStraceAssist" />
+              </div>
               <span class="unit">秒</span>
             </el-form-item>
             <el-form-item label="行数">
-              <el-input-number v-model="straceForm.lines" :min="20" :max="800" :step="20" controls-position="right" />
+              <div class="ai-fld">
+                <el-input-number v-model="straceForm.lines" :min="20" :max="800" :step="20" controls-position="right" />
+                <AiAssist v-if="aiReady" mode="field" form-key="sysop.diag.strace" :devid="devid"
+                          :values="straceAiValues" :context="straceAiContext" focus="lines"
+                          @apply="applyStraceAssist" />
+              </div>
             </el-form-item>
             <el-form-item label="syscall">
-              <el-input v-model="straceForm.filter" class="w-filter" placeholder="如 openat,read,write（留空=全部）" clearable />
+              <el-input v-model="straceForm.filter" class="w-filter" placeholder="如 openat,read,write（留空=全部）" clearable>
+                <template v-if="aiReady" #suffix>
+                  <AiAssist mode="field" form-key="sysop.diag.strace" :devid="devid"
+                            :values="straceAiValues" :context="straceAiContext" focus="filter"
+                            @apply="applyStraceAssist" />
+                </template>
+              </el-input>
             </el-form-item>
             <el-form-item>
               <AiAssist v-if="aiReady" mode="form" form-key="sysop.diag.strace" :devid="devid"
@@ -151,17 +173,34 @@
               </el-select>
             </el-form-item>
             <el-form-item v-if="diagNeedsHost" label="目标">
-              <el-input v-model="diagForm.host" class="w-host" placeholder="IP / 域名" clearable />
+              <el-input v-model="diagForm.host" class="w-host" placeholder="IP / 域名" clearable>
+                <template v-if="aiReady" #suffix>
+                  <AiAssist mode="field" form-key="sysop.diag.diag_cmd" :devid="devid"
+                            :values="diagAiValues" :context="diagAiContext" focus="host"
+                            @apply="applyDiagAssist" />
+                </template>
+              </el-input>
             </el-form-item>
             <el-form-item v-if="diagNeedsIface" label="接口">
               <el-input v-model="diagForm.ifname" class="w-iface" placeholder="eth0" clearable />
             </el-form-item>
             <template v-if="diagNeedsLines">
               <el-form-item label="行数">
-                <el-input-number v-model="diagForm.lines" :min="10" :max="2000" :step="50" controls-position="right" />
+                <div class="ai-fld">
+                  <el-input-number v-model="diagForm.lines" :min="10" :max="2000" :step="50" controls-position="right" />
+                  <AiAssist v-if="aiReady" mode="field" form-key="sysop.diag.diag_cmd" :devid="devid"
+                            :values="diagAiValues" :context="diagAiContext" focus="lines"
+                            @apply="applyDiagAssist" />
+                </div>
               </el-form-item>
               <el-form-item label="过滤">
-                <el-input v-model="diagForm.pattern" class="w-filter" placeholder="关键字（可选）" clearable />
+                <el-input v-model="diagForm.pattern" class="w-filter" placeholder="关键字（可选）" clearable>
+                  <template v-if="aiReady" #suffix>
+                    <AiAssist mode="field" form-key="sysop.diag.diag_cmd" :devid="devid"
+                              :values="diagAiValues" :context="diagAiContext" focus="pattern"
+                              @apply="applyDiagAssist" />
+                  </template>
+                </el-input>
               </el-form-item>
             </template>
             <el-form-item>
@@ -896,13 +935,31 @@
           </el-input>
         </el-form-item>
         <el-form-item label="网关" prop="via">
-          <el-input v-model="routeDlg.via" placeholder="下一跳 IP（直连路由可留空）" />
+          <el-input v-model="routeDlg.via" placeholder="下一跳 IP（直连路由可留空）">
+            <template v-if="aiReady" #suffix>
+              <AiAssist mode="field" form-key="sysop.network.route_add" :devid="devid"
+                        :values="routeAiValues" :context="netAiContext" focus="via"
+                        @apply="applyRouteAssist" />
+            </template>
+          </el-input>
         </el-form-item>
         <el-form-item label="出口接口" prop="dev">
-          <el-input v-model="routeDlg.dev" placeholder="eth0" />
+          <el-input v-model="routeDlg.dev" placeholder="eth0">
+            <template v-if="aiReady" #suffix>
+              <AiAssist mode="field" form-key="sysop.network.route_add" :devid="devid"
+                        :values="routeAiValues" :context="netAiContext" focus="dev"
+                        @apply="applyRouteAssist" />
+            </template>
+          </el-input>
         </el-form-item>
         <el-form-item label="metric" prop="metric">
-          <el-input v-model="routeDlg.metric" placeholder="可留空" />
+          <el-input v-model="routeDlg.metric" placeholder="可留空">
+            <template v-if="aiReady" #suffix>
+              <AiAssist mode="field" form-key="sysop.network.route_add" :devid="devid"
+                        :values="routeAiValues" :context="netAiContext" focus="metric"
+                        @apply="applyRouteAssist" />
+            </template>
+          </el-input>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -993,7 +1050,13 @@
           </el-input>
         </el-form-item>
         <el-form-item label="硬限制">
-          <el-input v-model="rlimitDlg.hard" placeholder="数字或 unlimited" />
+          <el-input v-model="rlimitDlg.hard" placeholder="数字或 unlimited">
+            <template v-if="aiReady" #suffix>
+              <AiAssist mode="field" form-key="sysop.rlimit.rlimit_set" :devid="devid"
+                        :values="rlimitAiValues" :context="rlimitAiContext" focus="hard"
+                        @apply="applyRlimitAssist" />
+            </template>
+          </el-input>
         </el-form-item>
       </el-form>
       <template #footer>

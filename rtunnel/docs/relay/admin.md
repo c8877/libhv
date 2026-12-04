@@ -447,6 +447,14 @@ http://B:9443/device/<devid>/<port>/<path>
   点单个 ✦ 时只用这一段，不再套整表提示词（两者关注点不同）。内置默认按字段类型生成，
   少数高风险字段在 `kFieldPromptOverrides` 里单独写死；「填表提示词」页可以逐字段改。
   请求里没带 `field_prompts` 且是内置表时，服务端按字段定义重新生成。
+- **关联靠同名 key，不建字段表**：`fields[].key` == `field_prompts` 的键 == 页面 `v-model`
+  的字段名 == 请求里的 `focus`。新增字段在 `fields` 和 `field_prompts` 各加一项即可；
+  删字段时按 `fields` 过滤，孤儿提示词不会生效。版本表 `ai_form_versions` 用同一套 JSON 整行回滚，
+  拆成字段表会让「保存/回滚」变成跨表事务，容易出现半新半旧。
+- **字段级入口只挂在「值需要判断」的字段上**（75 个字段里 61 个）：地址、端口、路径、命令、
+  名称、配额、时长、关键字这类；纯开关和固定枚举（`auto_apply`、`sudo`、`no_units`、`role`、
+  `variant`、`key_type`、`key_bits`、`quota_period`、`ifname`/`chain`/`cmd` 这类选择）
+  不挂，控件本身已经能表达。字段级气泡里不显示整表那 10 条预设议题。
 - 页面接一张新表只要两步：在库里加一行（或直接点「新增」），在页面上写
   `<AiAssist form-key="…" :values="…" :context="…" @apply="…" />`。
   写回统一走 `shared/ai-assist.js` 的 `applyAssist(model, result, { ints, bools, clamp, map })`。

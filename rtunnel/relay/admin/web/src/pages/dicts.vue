@@ -159,13 +159,25 @@
         </el-form-item>
         <el-form-item v-else :label="tab === 'ports' ? '端口' : '路径'" prop="value">
           <el-input v-model="form.value" :disabled="!!form.id"
-                    :placeholder="tab === 'ports' ? '22 或 8000-8100' : '/dev/ttyS0 或 ttyUSB*'" />
+                    :placeholder="tab === 'ports' ? '22 或 8000-8100' : '/dev/ttyS0 或 ttyUSB*'">
+            <template v-if="aiReady && !form.id" #suffix>
+              <AiAssist v-if="aiReady && (tab === 'ports' || tab === 'ttys') && !form.id" mode="field" :form-key="dictAiKey" :values="aiValues" :context="aiContext" focus="value" @apply="applyAi" />
+            </template>
+          </el-input>
         </el-form-item>
         <el-form-item label="名称">
-          <el-input v-model="form.name" maxlength="64" placeholder="可选" />
+          <el-input v-model="form.name" maxlength="64" placeholder="可选">
+            <template v-if="aiReady && (tab === 'ports' || tab === 'ttys') && !form.id" #suffix>
+              <AiAssist v-if="aiReady && (tab === 'ports' || tab === 'ttys') && !form.id" mode="field" :form-key="dictAiKey" :values="aiValues" :context="aiContext" focus="name" @apply="applyAi" />
+            </template>
+          </el-input>
         </el-form-item>
         <el-form-item v-if="tab !== 'devices'" label="说明">
-          <el-input v-model="form.description" maxlength="128" placeholder="可选" />
+          <el-input v-model="form.description" maxlength="128" placeholder="可选">
+            <template v-if="aiReady && (tab === 'ports' || tab === 'ttys') && !form.id" #suffix>
+              <AiAssist v-if="aiReady && (tab === 'ports' || tab === 'ttys') && !form.id" mode="field" :form-key="dictAiKey" :values="aiValues" :context="aiContext" focus="description" @apply="applyAi" />
+            </template>
+          </el-input>
         </el-form-item>
         <el-form-item v-if="tab === 'devices'" label="租户">
           <el-select v-model="form.tenant_id" style="width: 100%">

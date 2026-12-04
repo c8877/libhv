@@ -84,7 +84,12 @@
     <el-dialog v-model="createDlg" title="新建账号" width="440px">
       <el-form ref="createRef" :model="createForm" :rules="createRules" label-width="72px">
         <el-form-item label="用户名" prop="username">
-          <el-input v-model="createForm.username" maxlength="64" autocomplete="off" />
+          <el-input v-model="createForm.username" maxlength="64" autocomplete="off">
+            <template v-if="aiReady" #suffix>
+              <AiAssist mode="field" form-key="accounts.create" :values="aiValues"
+                        :context="aiContext" focus="username" @apply="applyAi" />
+            </template>
+          </el-input>
         </el-form-item>
         <el-form-item label="密码" prop="password">
           <el-input v-model="createForm.password" type="password" show-password autocomplete="new-password"

@@ -61,10 +61,20 @@
     <el-dialog v-model="createDlg" title="新建租户" width="440px">
       <el-form ref="createRef" :model="createForm" :rules="rules" label-width="72px" @submit.prevent>
         <el-form-item label="名称" prop="name">
-          <el-input v-model="createForm.name" maxlength="64" placeholder="例如 某客户 / 某产线" />
+          <el-input v-model="createForm.name" maxlength="64" placeholder="例如 某客户 / 某产线">
+            <template v-if="aiReady" #suffix>
+              <AiAssist mode="field" form-key="tenants.create" :values="aiValues"
+                        :context="aiContext" focus="name" @apply="applyAi" />
+            </template>
+          </el-input>
         </el-form-item>
         <el-form-item label="备注">
-          <el-input v-model="createForm.note" maxlength="256" placeholder="可选" />
+          <el-input v-model="createForm.note" maxlength="256" placeholder="可选">
+            <template v-if="aiReady" #suffix>
+              <AiAssist mode="field" form-key="tenants.create" :values="aiValues"
+                        :context="aiContext" focus="note" @apply="applyAi" />
+            </template>
+          </el-input>
         </el-form-item>
       </el-form>
       <template #footer>

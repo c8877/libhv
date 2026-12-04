@@ -52,8 +52,13 @@
             </el-form-item>
 
             <el-form-item label="有效期" prop="days" class="span-2">
-              <el-slider v-model="manual.days" :min="1" :max="3650" :step="1" show-input
-                         :marks="{ 30: '30 天', 90: '90 天', 365: '1 年', 1825: '5 年' }" />
+              <div class="ai-fld">
+                <el-slider v-model="manual.days" :min="1" :max="3650" :step="1" show-input
+                           :marks="{ 30: '30 天', 90: '90 天', 365: '1 年', 1825: '5 年' }" />
+                <AiAssist v-if="aiReady" mode="field" form-key="certs.manual.issue"
+                          :values="certAiValues" :context="certAiContext" focus="days"
+                          @apply="applyCertAssist" />
+              </div>
             </el-form-item>
 
             <el-form-item label="密钥算法">

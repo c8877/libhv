@@ -10,7 +10,7 @@
       </el-button>
     </template>
     <AiAssistBody :title="fieldLabel" :result="result" :error="error" :loading="loading"
-                  :intent="intent" :chips="chips" :fields="defs" :values="values" :focus="focus"
+                  :intent="intent" :chips="focus ? [] : chips" :fields="defs" :values="values" :focus="focus"
                   @update:intent="intent = $event" @ask="ask" @apply="apply" @pick="pick" />
   </el-popover>
 
@@ -21,7 +21,7 @@
     <el-drawer v-model="visible" :size="420" :with-header="false" append-to-body
                class="ai-assist-drawer">
       <AiAssistBody :title="title || '整张表'" closable :result="result" :error="error" :loading="loading"
-                    :intent="intent" :chips="chips" :fields="defs" :values="values"
+                    :intent="intent" :chips="focus ? [] : chips" :fields="defs" :values="values"
                     @update:intent="intent = $event" @ask="ask" @apply="apply" @pick="pick"
                     @close="visible = false" />
     </el-drawer>

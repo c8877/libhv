@@ -166,9 +166,10 @@ const CSR_SUGGEST = {
   await p.waitForSelector('.ai-assist-popper:visible', { timeout: 8000 })
   const pop = p.locator('.ai-assist-popper:visible')
   await p.waitForTimeout(400)
-  h.check('字段级打开就有 10 条预设议题', (await pop.locator('.aa-chips .el-button').count()) === 10,
+  // 字段级不再显示整表那 10 条议题（那是整表入口用的）；自己说一句或直接点生成
+  h.check('字段级不显示整表议题', (await pop.locator('.aa-chips .el-button').count()) === 0,
     await pop.locator('.aa-chips .el-button').count())
-  await pop.locator('.aa-chips .el-button').first().click()
+  await pop.getByRole('button', { name: '生成建议' }).click()
   await p.waitForSelector('.ai-assist-popper:visible .aa-row', { timeout: 8000 })
   h.check('字段级只显示一个字段', (await pop.locator('.aa-row').count()) === 1)
   h.check('显示建议值', (await pop.innerText()).includes('192.168.123.200/24'))
@@ -344,6 +345,18 @@ const CSR_SUGGEST = {
   h.check('命令按行填入', (await argv.inputValue()).includes('rtunnel-agent'))
   const cool = rdlg.locator('.el-form-item').filter({ hasText: '冷却' }).locator('input').first()
   h.check('冷却按整数填入', (await cool.inputValue()) === '600', await cool.inputValue())
+
+  // 每张表不止一个整表入口：名称这类需要判断的字段自己也有 ✦，只改一个字段
+  const nameDot = rdlg.locator('.el-form-item').filter({ hasText: '名称' }).locator('.ai-dot').first()
+  h.check('规则名称有字段级入口', (await nameDot.count()) === 1)
+  await nameDot.click()
+  await p.waitForSelector('.ai-assist-popper:visible', { timeout: 8000 })
+  const rpop = p.locator('.ai-assist-popper:visible')
+  await rpop.getByRole('button', { name: '生成建议' }).click()
+  await p.waitForSelector('.ai-assist-popper:visible .aa-row', { timeout: 8000 })
+  h.check('字段级只列名称一项', (await rpop.locator('.aa-row').count()) === 1,
+    await rpop.locator('.aa-row').count())
+  h.check('字段级按 focus 请求', lastAsk && lastAsk.focus === 'name', lastAsk && lastAsk.focus)
 
   // ---- CSR 表单：先解析出身份，AI 只填有效期（CSR 本身不归 AI 管）
   await p.goto(h.A + '/#/certs')
