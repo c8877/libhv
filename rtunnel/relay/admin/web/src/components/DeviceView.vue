@@ -72,7 +72,9 @@
         </div>
       </div>
 
-      <el-alert v-if="!isLocal && !isOnline" class="offline-tip" type="info" :closable="false" show-icon
+      <el-alert v-if="!isLocal && fatalErr" class="offline-tip" type="error" :closable="false" show-icon
+                :title="fatalErr" />
+      <el-alert v-else-if="!isLocal && !isOnline" class="offline-tip" type="info" :closable="false" show-icon
                 title="设备当前离线，这里展示最后一次上报的信息；重新上线后会自动恢复。" />
       <el-alert v-else-if="!isLocal && detail && detail.fp_mismatch_ms" class="offline-tip" type="error"
                 :closable="false" show-icon
@@ -260,15 +262,16 @@
         <el-tab-pane label="存储" name="storage" lazy>
           <StorageTreeCard v-if="sys && disks.length" :mounts="sys.mounts || []" :fetch-nodes="fetchStorageNodes" />
           <el-empty v-else-if="sys" description="无挂载点" :image-size="60" />
+          <el-empty v-else-if="fatalErr" :description="fatalErr" :image-size="60" />
           <el-skeleton v-else :rows="3" animated />
         </el-tab-pane>
         <el-tab-pane label="文件" name="file" lazy>
-          <FileManagerCard embedded :devid="devid" :sys="sys" :can-edit="canFileEdit"
+          <FileManagerCard embedded :devid="devid" :sys="sys" :sys-empty="fatalErr" :can-edit="canFileEdit"
                            :editor-url="isLocal ? 'assets/cm-editor.js' : ''"
                            :ws-url="isLocal ? localWs('fs') : ''" />
         </el-tab-pane>
         <el-tab-pane v-if="can('device.svc')" label="服务" name="service" lazy>
-          <SvcManagerCard embedded :devid="devid" :sys="sys" :can-edit="canSvcEdit"
+          <SvcManagerCard embedded :devid="devid" :sys="sys" :sys-empty="fatalErr" :can-edit="canSvcEdit"
                            :ws-url="isLocal ? localWs('svc') : ''" />
         </el-tab-pane>
         <el-tab-pane v-if="can('device.proc.read')" label="进程" name="proc" lazy>
@@ -1442,6 +1445,9 @@ const canMetricEdit = computed(() => !isLocal.value && can('device.metrics.write
 const canTtyEdit = computed(() => !isLocal.value && can('device.tty.write'))
 
 const detail = ref(null)
+// 详情接口 403/404 时页面拿不到任何设备数据：不能停在「正在读取设备能力…」上，
+// 那看起来像设备慢，实际是没有权限（设备范围由权限组授予）或设备已被删。
+const fatalErr = ref('')
 // 本地页直连 agent，能打开就是在跑；管理台按详情接口的 online 判断
 const isOnline = computed(() => (isLocal.value ? true : !detail.value || detail.value.online !== false))
 // 管理台从详情拿指纹（含绑定时间），本地页从 SYSINFO 拿
@@ -2595,8 +2601,12 @@ async function loadAll(opts = {}) {
   nowTick.value = Date.now()
   try {
     detail.value = await Api.get(agentBase.value)
+    fatalErr.value = ''
   } catch (e) {
-    if (!silent) ElMessage.error('设备详情加载失败：' + e.message)
+    if (e && e.status === 403) fatalErr.value = '没有这台设备的权限：设备范围由权限组授予，联系管理员把自己加进对应的组。'
+    else if (e && e.status === 404) fatalErr.value = '设备不存在或已被删除。'
+    else fatalErr.value = '设备详情加载失败：' + (e && e.message ? e.message : e)
+    if (!silent) ElMessage.error(fatalErr.value)
   }
   await loadSysinfo(silent)
   if (mainTab.value === 'net') await loadNet(true)

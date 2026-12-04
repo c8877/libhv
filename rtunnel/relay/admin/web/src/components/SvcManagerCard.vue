@@ -10,7 +10,7 @@
     <div v-show="!tabState" ref="svcHost" class="svc-host"></div>
     <div v-if="!embedded" class="svc-card">
       <div class="mono svc-line">
-        <template v-if="!sys">正在读取设备能力…</template>
+        <template v-if="!sys">{{ sysEmpty || '正在读取设备能力…' }}</template>
         <template v-else-if="svcOn">systemd 服务管理<span v-if="!writable"> · 当前角色只能查看和读日志</span></template>
         <template v-else>该设备未启用 systemd 服务管理</template>
       </div>
@@ -32,7 +32,9 @@ const props = defineProps({
   canEdit: { type: Boolean, default: false },
   embedded: { type: Boolean, default: false },   // 嵌在 tab 里时不画 .panel 与外层标题
   // 本地页经 relay 路径前缀访问，WS 地址由外层传入；管理台留空用默认地址
-  wsUrl: { type: String, default: '' }
+  wsUrl: { type: String, default: '' },
+  // sys 为空时的提示：没有设备权限/设备不存在时由外层传入
+  sysEmpty: { type: String, default: '' }
 })
 
 const caps = computed(() => (props.sys && props.sys.caps) || {})
@@ -42,7 +44,7 @@ const writable = computed(() => !!caps.value.svc_rw && props.canEdit)
 // 嵌在 tab 里时不再画说明条：能力未就绪/未开启展示空状态
 const tabState = computed(() => {
   if (!props.embedded) return ''
-  if (!props.sys) return '正在读取设备能力…'
+  if (!props.sys) return props.sysEmpty || '正在读取设备能力…'
   if (!svcOn.value) return '该设备未启用 systemd 服务管理'
   return ''
 })

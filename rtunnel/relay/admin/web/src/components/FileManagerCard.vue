@@ -10,7 +10,7 @@
     <div v-show="!tabState" ref="fsHost" class="fs-host"></div>
     <div v-if="!embedded" class="fs-card">
       <div class="mono fs-line">
-        <template v-if="!sys">正在读取设备能力…</template>
+        <template v-if="!sys">{{ sysEmpty || '正在读取设备能力…' }}</template>
         <template v-else-if="fsOn">{{ root }} · 单文件上限 {{ maxMb }} MB<span v-if="usage"> · {{ usage }}</span><span v-if="!writable"> · 当前角色只能浏览和下载</span></template>
         <template v-else>该设备未启用文件服务（可在「能力配置」中开启）</template>
       </div>
@@ -39,7 +39,9 @@ const props = defineProps({
   // 本地页经 relay 路径前缀访问，WS 地址由外层传入；管理台留空用默认地址
   wsUrl: { type: String, default: '' },
   // 本地页的编辑器脚本由 agent 内置资源提供
-  editorUrl: { type: String, default: '' }
+  editorUrl: { type: String, default: '' },
+  // sys 为空时的提示：没有设备权限/设备不存在时由外层传入，避免一直显示「正在读取」
+  sysEmpty: { type: String, default: '' }
 })
 
 const caps = computed(() => (props.sys && props.sys.caps) || {})
@@ -59,7 +61,7 @@ const usage = computed(() => {
 // 嵌在 tab 里时不再画说明条：能力未就绪/未开启展示空状态，正常时信息进管理器工具栏
 const tabState = computed(() => {
   if (!props.embedded) return ''
-  if (!props.sys) return '正在读取设备能力…'
+  if (!props.sys) return props.sysEmpty || '正在读取设备能力…'
   if (!fsOn.value) return '该设备未启用文件服务（可在「能力配置」中开启）'
   return ''
 })
