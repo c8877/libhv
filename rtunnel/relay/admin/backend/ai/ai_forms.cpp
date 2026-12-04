@@ -162,6 +162,23 @@ const FormSeed kFormSeeds[] = {
         R"TXT([{"key":"cn","label":"CN（主题名）","type":"text","hint":"devid 或域名","required":true},{"key":"days","label":"有效期","type":"int","hint":"天，365 / 825 / 3650"},{"key":"key_type","label":"密钥算法","type":"enum","hint":"ec 或 rsa"},{"key":"key_bits","label":"密钥长度","type":"int","hint":"rsa 用 2048/4096"}])TXT",
         R"TXT(["给这台设备签一张一年的证书","内网服务，兼容老设备用 RSA","签一张 90 天的短期证书","用设备 devid 当 CN","给域名签证书带 SAN","用 EC 密钥，体积小","内部 CA，签 10 年","给多个域名签一张","只签客户端证书","证书快到期，续一张"])TXT",
     },
+    // ---------------------------------------------------------------- CSR 签名
+    {
+        "certs.csr.sign",
+        "certs.csr", "sign", "#/certs",
+        "证书 · CSR 签名",
+        R"TXT(给设备侧生成的 CSR 签名。CSR 由设备生成，不要建议改写或重新生成它；
+这张表只有「有效期」一个字段。
+- days 只能是 1-3650 的整数。
+- 先看 context.csr：cn 与 sans 说明这是什么身份。域名、对外服务 → 服务端证书，90 或 365 天；
+  devid / PILE-xxxx / 纯主机名 → 设备证书，365 天；只有 IP SAN 时说明按地址访问，按设备处理。
+- 要兼容 iOS/macOS 的 TLS 证书不超过 825 天；内部自用设备证书最长 3650。
+- 用户明确说是临时联调就给 30 或 90。
+- context.csr 为空说明还没粘 CSR：只按用户的话给，并在 summary 里提醒先粘上 CSR 再签。
+- 不要建议 keyUsage / SAN / 密钥算法：这些已经写在 CSR 里，签名时以 CSR 为准。)TXT",
+        R"TXT([{"key":"days","label":"有效期(天)","type":"int","min":1,"max":3650,"hint":"365 / 825 / 3650"}])TXT",
+        R"TXT(["内网设备证书，签一年","公网服务，签 90 天","要兼容 iOS/macOS，不超过 825 天","内部自用，签 10 年","临时联调，30 天","证书快到期，续 365 天","测试环境，签 90 天","长期在线的网关，签 3 年","按公司规范签 365 天","先签短期，验证通过后再换长期"])TXT",
+    },
     // ---------------------------------------------------------------- 自动处置规则
     {
         "playbooks.rule.edit",
@@ -365,6 +382,9 @@ const FieldPromptOverride kFieldPromptOverrides[] = {
      "设备证书用 devid，服务端证书用访问用的域名；只能字母/数字/._-，不要空格或中文。"},
     {"certs.manual.issue", "days",
      "默认 365；要兼容 iOS/macOS 就不超过 825；内网自用最长 3650。"},
+    {"certs.csr.sign", "days",
+     "按 context.csr 的身份定：设备证书 365；服务端证书 90 或 365（要兼容 iOS/macOS 不超过 825）；"
+     "内部自用最长 3650；临时联调 30 或 90。还没粘 CSR 时按用户的话给，并提醒先粘 CSR。"},
     {"playbooks.rule.edit", "argvText",
      "每行一段，第一行是程序：例如 systemctl / restart / rtunnel-agent。不经过 shell，不要管道和重定向；"
      "不确定就留空，让用户自己写。"},

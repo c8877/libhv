@@ -1563,6 +1563,13 @@ export const DOCS = [
     curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"cn":"mp135","role":"device","days":365,"key_type":"ec","curve":"prime256v1",\\n       "key_usage":["digitalSignature"],"ext_key_usage":["clientAuth"],\\n       "sans":[{"type":"dns","value":"mp135"}]}' "$RT/api/v1/certs/issue"`,
   },
   {
+    group: 'sys', method: 'POST', path: '/api/v1/certs/csr/inspect', minRole: 'manager',
+    summary: '预检 CSR（只解析，不签名）',
+    note: '返回 `cn`、`sans`（`dns`/`ip`）、`key_type`、`key_bits`、`self_signed`；'
+      + '页面用它在签名前显示身份，表单 AI 用它判断该给多长有效期。私钥不在这里，也不落库。',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"csr":"-----BEGIN CERTIFICATE REQUEST-----\\n..."}' \\\n  "$RT/api/v1/certs/csr/inspect"`,
+  },
+  {
     group: 'sys', method: 'POST', path: '/api/v1/certs/revoke', minRole: 'admin',
     summary: '吊销证书',
     curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"san":"mp135"}' "$RT/api/v1/certs/revoke"`,

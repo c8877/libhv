@@ -126,12 +126,28 @@
           <el-form ref="csrRef" :model="csrForm" :rules="csrRules" @submit.prevent>
             <el-form-item prop="csr" class="csr-item">
               <el-input v-model="csrForm.csr" type="textarea" :rows="6" class="mono"
-                        placeholder="粘贴 CSR PEM（设备侧生成，SAN 或 CN 为身份）" />
+                        placeholder="粘贴 CSR PEM（设备侧生成，SAN 或 CN 为身份）"
+                        @blur="inspectCsr" />
             </el-form-item>
           </el-form>
+          <!-- 粘进来就先解析一遍：身份不对的 CSR 不该等到签完才发现 -->
+          <div v-if="csrInfo || csrErr" class="csr-hint">
+            <template v-if="csrInfo">
+              识别到 <b>{{ csrInfo.cn || '（无 CN）' }}</b>
+              · {{ csrInfo.key_type === 'rsa' ? 'RSA' : (csrInfo.key_type === 'ec' ? 'EC' : '其他') }}
+              {{ csrInfo.key_bits }} 位
+              <template v-if="csrInfo.sans && csrInfo.sans.length">
+                · SAN {{ csrInfo.sans.map((x) => x.type + ':' + x.value).join('、') }}
+              </template>
+              <span v-if="!csrInfo.self_signed" class="csr-warn">· 自签名校验未通过，签出来可能不可用</span>
+            </template>
+            <span v-else class="csr-warn">{{ csrErr }}</span>
+          </div>
           <div class="csr-foot">
             <span class="muted">有效期(天)</span>
-            <el-input-number v-model="csrDays" :min="1" :max="3650" />
+            <el-input-number v-model="csrForm.days" :min="1" :max="3650" />
+            <AiAssist v-if="aiReady" mode="field" form-key="certs.csr.sign"
+                      :values="csrAiValues" :context="csrAiContext" @apply="applyCsrAssist" />
             <el-button type="primary" :loading="signing" @click="doSign">签名</el-button>
             <span v-if="signed" class="muted">
               已签发 {{ signed.san }}：
@@ -222,7 +238,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
 import { copyText, downloadBlob } from '@/shared/utils.js'
@@ -309,11 +325,46 @@ const manualRules = {
   }],
 }
 
-const csrForm = reactive({ csr: '' })
-const csrDays = ref(30)
+// days 放在同一个模型里：AI 写回走 applyAssist，字段名和提示词库里的 key 对齐
+const csrForm = reactive({ csr: '', days: 30 })
 const csrRef = ref(null)
 const csrRules = {
   csr: [{ required: true, message: '请粘贴 CSR', trigger: 'blur' }],
+}
+
+// 解析 CSR 只为了显示身份和给 AI 上下文；签名仍走 /certs/sign，由后端重新解析
+const csrInfo = ref(null)
+const csrErr = ref('')
+let csrTimer = 0
+async function inspectCsr() {
+  clearTimeout(csrTimer)
+  const text = String(csrForm.csr || '').trim()
+  if (!text) {
+    csrInfo.value = null
+    csrErr.value = ''
+    return
+  }
+  try {
+    const r = await Api.post('/api/v1/certs/csr/inspect', { csr: text })
+    csrInfo.value = (r && r.data) || null
+    csrErr.value = ''
+  } catch (e) {
+    csrInfo.value = null
+    csrErr.value = 'CSR 解析失败：' + (e.message || String(e))
+  }
+}
+// 边粘边等：停止输入 600ms 后再解析，别每个字符都发一次
+watch(() => csrForm.csr, () => {
+  clearTimeout(csrTimer)
+  csrInfo.value = null
+  csrErr.value = ''
+  csrTimer = setTimeout(inspectCsr, 600)
+})
+const csrAiValues = computed(() => ({ days: String(csrForm.days) }))
+const csrAiContext = computed(() => ({ csr: csrInfo.value, ca: hasCa.value }))
+function applyCsrAssist(r) {
+  const { applied } = applyAssist(csrForm, r, { ints: ['days'], clamp: { days: [1, 3650] } })
+  if (applied) ElMessage.success('已填入有效期，确认身份无误后点「签名」')
 }
 
 const filtered = computed(() => {
@@ -462,8 +513,9 @@ async function doSign() {
   if (!ok) return
   signing.value = true
   try {
+    noteAssistSubmit('certs.csr.sign', csrForm)
     signed.value = await Api.post('/api/v1/certs/sign', {
-      csr: csrForm.csr, days: Number(csrDays.value) || 30,
+      csr: csrForm.csr, days: Number(csrForm.days) || 30,
     })
     ElMessage.success('已签发 ' + signed.value.san)
     await load()
@@ -517,6 +569,8 @@ onMounted(() => {
 .csr-item { margin-bottom: 0; }
 .csr-item :deep(.el-form-item__content) { width: 100%; }
 .csr-foot { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.csr-hint { font-size: 12px; line-height: 1.6; color: var(--el-text-color-regular); margin-top: 6px; }
+.csr-warn { color: var(--el-color-warning); }
 .result-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

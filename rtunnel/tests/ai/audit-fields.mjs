@@ -23,6 +23,13 @@ const CTX = {
     ],
     default_routes: [{ gateway: '192.168.1.1', dev: 'eth1' }],
   },
+  'certs.csr.sign': {
+    ca: true,
+    csr: {
+      cn: 'PILE-000200', key_type: 'ec', key_bits: 256, self_signed: true,
+      sans: [{ type: 'dns', value: 'PILE-000200' }],
+    },
+  },
   'deploy.agent.options': {
     component: 'agent', default_prefix: '/opt/rtunnel/agent',
     probe: { systemd: true, arch: 'x86_64', os: 'linux' },

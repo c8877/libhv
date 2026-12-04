@@ -67,6 +67,29 @@ const RULE_SUGGEST = {
   },
 }
 
+// CSR 表单：粘进来先解析身份，AI 只定有效期
+const CSR_PEM = `-----BEGIN CERTIFICATE REQUEST-----
+MIH6MIGhAgEAMBYxFDASBgNVBAMMC1BJTEUtMDAwMjAwMFkwEwYHKoZIzj0CAQYI
+KoZIzj0DAQcDQgAEywP7nQt0OqDNVUKh3vEzKcK13Wd8XKisPxBLUSx2gL4/Yl0j
+Mj6meewknGkPIyiAWwFBfqOzrXaI5ijNxk9cNKApMCcGCSqGSIb3DQEJDjEaMBgw
+FgYDVR0RBA8wDYILUElMRS0wMDAyMDAwCgYIKoZIzj0EAwIDSAAwRQIgLyqkYON5
+ypUB0VFGr8wILiRq2/YahnvbWVrPDholnCcCIQCDCQKGxbDkj100qRtvskZ3+3Vx
+ZDFMC2gwWFz9mPfohQ==
+-----END CERTIFICATE REQUEST-----`
+
+const CSR_SUGGEST = {
+  ok: true,
+  id: 7783,
+  data: {
+    summary: '设备证书，签一年',
+    fields: { days: '365' },
+    reasons: { days: 'CN 是设备标识，按内部设备证书给一年' },
+    missing: [],
+    warnings: [],
+    risk: 'normal',
+  },
+}
+
 ;(async () => {
   const b = await h.launch()
   const { page: p, errs } = await h.openPage(b, { viewport: { width: 1440, height: 1000 } })
@@ -85,7 +108,8 @@ const RULE_SUGGEST = {
       })
     }
     const ask = lastAsk || {}
-    const body = ask.form_key === 'playbooks.rule.edit' ? RULE_SUGGEST : SUGGEST
+    const body = ask.form_key === 'playbooks.rule.edit' ? RULE_SUGGEST
+      : (ask.form_key === 'certs.csr.sign' ? CSR_SUGGEST : SUGGEST)
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   })
   await p.route('**/api/v1/ai/assist/edited', async (route) => {
@@ -320,6 +344,31 @@ const RULE_SUGGEST = {
   h.check('命令按行填入', (await argv.inputValue()).includes('rtunnel-agent'))
   const cool = rdlg.locator('.el-form-item').filter({ hasText: '冷却' }).locator('input').first()
   h.check('冷却按整数填入', (await cool.inputValue()) === '600', await cool.inputValue())
+
+  // ---- CSR 表单：先解析出身份，AI 只填有效期（CSR 本身不归 AI 管）
+  await p.goto(h.A + '/#/certs')
+  await p.waitForSelector('.el-tabs', { timeout: 20000 })
+  await p.locator('.el-tabs__item', { hasText: 'CSR 签名' }).click()
+  await p.waitForTimeout(400)
+  await p.locator('.csr-item textarea').fill(CSR_PEM)
+  await p.waitForSelector('.csr-hint', { timeout: 15000 })
+  h.check('粘贴 CSR 后识别出身份', (await p.locator('.csr-hint').innerText()).includes('PILE-000200'),
+    await p.locator('.csr-hint').innerText())
+  await p.locator('.csr-foot .ai-dot').click()
+  const cpop = p.locator('.ai-assist-popper:visible')
+  await cpop.waitFor({ state: 'visible', timeout: 8000 })
+  await p.waitForTimeout(400)
+  h.check('CSR 表也有 10 条预设议题', (await cpop.locator('.aa-chips .el-button').count()) === 10,
+    await cpop.locator('.aa-chips .el-button').count())
+  await cpop.locator('.aa-chips .el-button').first().click()
+  await p.waitForSelector('.ai-assist-popper:visible .aa-row', { timeout: 8000 })
+  h.check('CSR 建议只动有效期', (await cpop.locator('.aa-row').count()) === 1,
+    await cpop.locator('.aa-row').count())
+  await cpop.getByRole('button', { name: '填入' }).click()
+  await p.waitForTimeout(400)
+  h.check('有效期已填入 365',
+    (await p.locator('.csr-foot .el-input-number input').inputValue()) === '365',
+    await p.locator('.csr-foot .el-input-number input').inputValue())
 
   h.check('无 JS 错误', errs.length === 0, errs)
   await b.close()

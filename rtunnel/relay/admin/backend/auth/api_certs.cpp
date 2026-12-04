@@ -570,11 +570,96 @@ static void handleCertSign(const AdminDeps& d, const HttpContextPtr& ctx, const 
 #endif
 }
 
+// CSR 预检：只解析、不签名、不落库。
+// 页面在签名前把 CN / SAN / 算法显示出来（粘错的 CSR 一眼能看出来）；
+// 表单 AI 也靠这份信息判断该给多长有效期——它读不了 PEM 里的 base64。
+static void handleCertCsrInspect(const AdminDeps& d, const HttpContextPtr& ctx) {
+    (void)d;
+    json req = reqBodyObj(ctx);
+    std::string pem = req.value("csr", std::string());
+    if (pem.empty() || pem.size() > 64 * 1024) {
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "csr 为空或过大");
+        return;
+    }
+#if !defined(WITH_OPENSSL)
+    apiError(ctx, HTTP_STATUS_BAD_REQUEST, "构建时未启用 OpenSSL，无法解析 CSR");
+#else
+    BIO* in = BIO_new_mem_buf(pem.data(), (int)pem.size());
+    X509_REQ* reqx = PEM_read_bio_X509_REQ(in, NULL, NULL, NULL);
+    BIO_free(in);
+    if (!reqx) {
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "不是合法的 CSR PEM");
+        return;
+    }
+
+    json data;
+    data["sans"] = json::array();
+    std::string cn;
+    X509_NAME* subj = X509_REQ_get_subject_name(reqx);
+    int idx = X509_NAME_get_index_by_NID(subj, NID_commonName, -1);
+    if (idx >= 0) {
+        ASN1_STRING* s = X509_NAME_ENTRY_get_data(X509_NAME_get_entry(subj, idx));
+        cn.assign((const char*)ASN1_STRING_get0_data(s), ASN1_STRING_length(s));
+    }
+    STACK_OF(X509_EXTENSION)* exts = X509_REQ_get_extensions(reqx);
+    if (exts) {
+        for (int i = 0; i < sk_X509_EXTENSION_num(exts); ++i) {
+            X509_EXTENSION* e = sk_X509_EXTENSION_value(exts, i);
+            if (OBJ_obj2nid(X509_EXTENSION_get_object(e)) != NID_subject_alt_name) continue;
+            GENERAL_NAMES* names = (GENERAL_NAMES*)X509V3_EXT_d2i(e);
+            if (!names) continue;
+            for (int j = 0; j < sk_GENERAL_NAME_num(names); ++j) {
+                GENERAL_NAME* gn = sk_GENERAL_NAME_value(names, j);
+                if (gn->type == GEN_DNS) {
+                    ASN1_STRING* s = gn->d.dNSName;
+                    if (!s) continue;
+                    std::string v((const char*)ASN1_STRING_get0_data(s), ASN1_STRING_length(s));
+                    if (v.empty()) continue;
+                    data["sans"].push_back({{"type", "dns"}, {"value", v}});
+                } else if (gn->type == GEN_IPADD) {
+                    ASN1_OCTET_STRING* s = gn->d.iPAddress;
+                    if (!s) continue;
+                    int n = ASN1_STRING_length(s);
+                    const unsigned char* p = ASN1_STRING_get0_data(s);
+                    char buf[64] = {0};
+                    if (n == 4 && inet_ntop(AF_INET, p, buf, sizeof(buf)))
+                        data["sans"].push_back({{"type", "ip"}, {"value", buf}});
+                    else if (n == 16 && inet_ntop(AF_INET6, p, buf, sizeof(buf)))
+                        data["sans"].push_back({{"type", "ip"}, {"value", buf}});
+                }
+            }
+            GENERAL_NAMES_free(names);
+        }
+        sk_X509_EXTENSION_pop_free(exts, X509_EXTENSION_free);
+    }
+    EVP_PKEY* pkey = X509_REQ_get_pubkey(reqx);
+    if (pkey) {
+        int id = EVP_PKEY_base_id(pkey);
+        data["key_type"] = id == EVP_PKEY_RSA ? "rsa" : (id == EVP_PKEY_EC ? "ec" : "other");
+        data["key_bits"] = EVP_PKEY_bits(pkey);
+        data["self_signed"] = X509_REQ_verify(reqx, pkey) == 1;
+        EVP_PKEY_free(pkey);
+    } else {
+        data["key_type"] = "other";
+        data["key_bits"] = 0;
+        data["self_signed"] = false;
+    }
+    data["cn"] = cn;
+    X509_REQ_free(reqx);
+
+    json resp;
+    resp["ok"] = true;
+    resp["data"] = data;
+    ctx->send(resp.dump(-1, ' ', false, json::error_handler_t::replace));
+#endif
+}
+
 // ---- 路由注册（与上面的 handler 同一模块）----
 void AdminServer::registerCertRoutes() {
     AdminDeps d = deps();
     onRoute(d, "cert.read", "GET", "/api/v1/certs", handleCerts);
     onRoute(d, "cert.read", "GET", "/api/v1/certs/ca", handleCertCa);
+    onRoute(d, "cert.read", "POST", "/api/v1/certs/csr/inspect", handleCertCsrInspect);
     onRoleRoute(d, "cert.write", "POST", "/api/v1/certs/issue", handleCertIssue);
     onRoleRoute(d, "cert.write", "POST", "/api/v1/certs/revoke", handleCertRevoke);
     onRoleRoute(d, "cert.write", "POST", "/api/v1/certs/sign", handleCertSign);

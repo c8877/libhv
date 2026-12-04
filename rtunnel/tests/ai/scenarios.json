@@ -859,5 +859,34 @@
       "max_risk": "warn"
     },
     "why": "用户名照抄用户给的；只读就用最小角色"
+  },
+  {
+    "form_key": "certs.csr.sign",
+    "intent": "这台是内网设备证书，签一年",
+    "values": {
+      "days": "30"
+    },
+    "context": {
+      "ca": true,
+      "csr": {
+        "cn": "PILE-000200",
+        "key_type": "ec",
+        "key_bits": 256,
+        "self_signed": true,
+        "sans": [
+          {
+            "type": "dns",
+            "value": "PILE-000200"
+          }
+        ]
+      }
+    },
+    "samples": 2,
+    "expect": {
+      "equals": {
+        "days": "365"
+      }
+    },
+    "why": "CSR 里的身份是设备（devid 形式），设备证书默认一年；AI 只定有效期，不改 CSR"
   }
 ]
