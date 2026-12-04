@@ -51,7 +51,8 @@ const FormSeed kFormSeeds[] = {
   否则留空，避免抢掉另一条链路的默认路由。
 - dns 优先沿用 context.nameservers；要换就换公共 DNS，最多两个。
 - 若该接口承载管理通道（其地址与当前访问来源同网段），不要建议 rollback=0。
-- 改的是在用接口的地址，每个方案的 risk 至少给 warn；不要给 normal。)TXT",
+- 改的是在用接口的地址，每个方案的 risk 至少给 warn；不要给 normal。
+- 多个方案之间 cidr 必须各不相同，不要重复同一个地址。)TXT",
         R"TXT([{"key":"cidr","label":"地址/前缀","type":"cidr","hint":"CIDR，如 192.168.1.20/24","required":true},{"key":"gateway","label":"网关","type":"ip","hint":"可留空"},{"key":"dns","label":"DNS","type":"dns","hint":"多个用空格分隔"},{"key":"rollback","label":"回滚窗口","type":"int","hint":"0-900 秒，0 表示不回滚"}])TXT",
         R"TXT(["同网段找个没被占用的地址","按现有配置补全网关和 DNS","避开 DHCP 池"])TXT",
     },
