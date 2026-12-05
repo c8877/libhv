@@ -649,6 +649,135 @@ void AdminDb::adminTokenPurgeExpiredInstall(long long now_ms) {
     sqlite3_finalize(st);
 }
 
+bool AdminDb::downloadTokenCreate(const std::string& hash, const std::string& file_path,
+                                  const std::string& file_name, long long expires_at_ms,
+                                  const std::string& created_by, std::string& err) {
+    if (hash.empty() || file_path.empty() || file_name.empty()) {
+        err = "bad download token";
+        return false;
+    }
+    long long now = nowMs();
+    if (expires_at_ms <= now) { err = "download token already expired"; return false; }
+    std::lock_guard<std::mutex> lk(mu_);
+    if (sqlite3_exec(db_, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db_);
+        return false;
+    }
+    auto rollback = [this]() { sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr); };
+
+    // 同一个人重新点「复制链接」时，之前没用的链接立即作废，避免一页堆出多个有效 URL。
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, "DELETE FROM deploy_download_tokens WHERE created_by=? AND used_ms=0",
+                           -1, &st, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db_);
+        rollback();
+        return false;
+    }
+    sqlite3_bind_text(st, 1, created_by.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_step(st);
+    sqlite3_finalize(st);
+
+    const char* sql =
+        "INSERT INTO deploy_download_tokens(token_hash,file_path,file_name,expires_at_ms,"
+        "used_ms,created_by,created_ms) VALUES(?,?,?,?,0,?,?)";
+    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db_);
+        rollback();
+        return false;
+    }
+    sqlite3_bind_text(st, 1, hash.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, file_path.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 3, file_name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 4, expires_at_ms);
+    sqlite3_bind_text(st, 5, created_by.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 6, now);
+    bool ok = sqlite3_step(st) == SQLITE_DONE;
+    if (!ok) err = sqlite3_errmsg(db_);
+    sqlite3_finalize(st);
+    if (!ok) {
+        rollback();
+        return false;
+    }
+    if (sqlite3_exec(db_, "COMMIT", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db_);
+        rollback();
+        return false;
+    }
+    return true;
+}
+
+bool AdminDb::downloadTokenUse(const std::string& hash, long long now_ms, long long expires_at_ms,
+                               std::string& file_path, std::string& file_name, std::string& err) {
+    if (hash.empty()) { err = "bad token"; return false; }
+    std::lock_guard<std::mutex> lk(mu_);
+    if (sqlite3_exec(db_, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db_);
+        return false;
+    }
+    auto rollback = [this]() { sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr); };
+
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_,
+            "SELECT id,file_path,file_name,expires_at_ms,used_ms FROM deploy_download_tokens"
+            " WHERE token_hash=?",
+            -1, &st, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db_);
+        rollback();
+        return false;
+    }
+    sqlite3_bind_text(st, 1, hash.c_str(), -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(st) != SQLITE_ROW) {
+        sqlite3_finalize(st);
+        rollback();
+        err = "下载链接无效";
+        return false;
+    }
+    long long id = dbColInt(st, 0);
+    file_path = dbColText(st, 1);
+    file_name = dbColText(st, 2);
+    long long exp = dbColInt(st, 3);
+    long long used = dbColInt(st, 4);
+    sqlite3_finalize(st);
+
+    if (used != 0) { rollback(); err = "下载链接已使用"; return false; }
+    if (exp <= now_ms) { rollback(); err = "下载链接已过期"; return false; }
+    if (expires_at_ms > 0 && expires_at_ms != exp) { rollback(); err = "下载链接时效校验失败"; return false; }
+
+    if (sqlite3_prepare_v2(db_,
+            "UPDATE deploy_download_tokens SET used_ms=? WHERE id=? AND used_ms=0",
+            -1, &st, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db_);
+        rollback();
+        return false;
+    }
+    sqlite3_bind_int64(st, 1, now_ms);
+    sqlite3_bind_int64(st, 2, id);
+    bool ok = sqlite3_step(st) == SQLITE_DONE && sqlite3_changes(db_) == 1;
+    if (!ok) err = "下载链接已使用";
+    sqlite3_finalize(st);
+    if (!ok) {
+        rollback();
+        return false;
+    }
+    if (sqlite3_exec(db_, "COMMIT", nullptr, nullptr, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db_);
+        rollback();
+        return false;
+    }
+    return true;
+}
+
+void AdminDb::downloadTokenPurgeExpired(long long now_ms) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, "DELETE FROM deploy_download_tokens WHERE expires_at_ms<?",
+                           -1, &st, nullptr) != SQLITE_OK)
+        return;
+    sqlite3_bind_int64(st, 1, now_ms);
+    sqlite3_step(st);
+    sqlite3_finalize(st);
+}
+
 bool AdminDb::adminTokenSpec(long long id, DbTokenSpec& spec, long long& user_id, std::string& username,
                              std::string* status, std::string& err) {
     std::lock_guard<std::mutex> lk(mu_);

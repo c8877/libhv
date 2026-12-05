@@ -468,6 +468,14 @@ public:
     bool deviceDevidsForDtk(long long dtk_id, std::vector<std::string>& out);
     // 清掉已过期的安装令牌（签发时顺手做，避免越积越多）
     void adminTokenPurgeExpiredInstall(long long now_ms);
+    // 部署页一次性下载：只存令牌哈希与文件路径；同一管理员新建时会清掉自己未用的旧令牌。
+    bool downloadTokenCreate(const std::string& hash, const std::string& file_path,
+                             const std::string& file_name, long long expires_at_ms,
+                             const std::string& created_by, std::string& err);
+    // 首次取用：校验过期/未使用，成功后立即置 used_ms；返回文件路径与文件名。
+    bool downloadTokenUse(const std::string& hash, long long now_ms, long long expires_at_ms,
+                          std::string& file_path, std::string& file_name, std::string& err);
+    void downloadTokenPurgeExpired(long long now_ms);
     // Bearer rtk_ 鉴权：接入账号 Token，返回账号与 Token id
     bool clientTokenAuth(const std::string& hash, long long now_ms, const std::string& ip,
                          long long& account_id, std::string& username, long long& token_id,

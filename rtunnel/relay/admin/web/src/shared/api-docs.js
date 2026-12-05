@@ -1187,6 +1187,23 @@ export const DOCS = [
     resp: `{ "token": "atk-...", "command": "curl -fsSLk 'https://relay:9443/install/atk-...' | sh", "url": "https://relay:9443/install/atk-...", "expires_at_ms": 1790000000000, "variant": "web" }`,
   },
   {
+    group: 'ops', method: 'POST', path: '/api/v1/deploy/agent-download', minRole: 'manager',
+    summary: '生成一次性 agent 下载 URL（600 秒有效）',
+    note: 'URL 里带独立 `dl-` 令牌与过期时间，只能下载一次；同一管理员再次生成时，上一条未使用的链接立即作废',
+    body: `{ "variant": "web", "arch": "x86_64" }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"variant":"web","arch":"x86_64"}' \\\n  "$RT/api/v1/deploy/agent-download"`,
+    resp: `{ "ok": true, "url": "https://relay:9443/download/dl-...?e=1790000000000", "filename": "rtunnel-agent-web-1.4.363-x86_64.tar.gz", "size": 2411724, "arch": "x86_64", "variant": "web", "version": "1.4.363", "expires_at_ms": 1790000000000, "ttl_seconds": 600 }`,
+  },
+  {
+    group: 'ops', method: 'GET', path: '/download/:token', minRole: 'public',
+    summary: '一次性下载 agent 安装包（令牌在路径里）',
+    note: '不需要 Authorization；令牌只能用一次，过期或重复访问返回 403',
+    params: [
+      { name: 'token', in: 'path', desc: '一次性下载令牌（dl-…）' },
+      { name: 'e', in: 'query', desc: '过期时间（毫秒时间戳），必须与签发时一致' },
+    ],
+  },
+  {
     group: 'ops', method: 'GET', path: '/install/:token', minRole: 'public',
     summary: '一键安装脚本（目标机直连，令牌在路径里）',
     note: '不需要 Authorization；脚本只依赖 sh + curl + tar。`server` / `allow` 由生成的命令带在查询串里',

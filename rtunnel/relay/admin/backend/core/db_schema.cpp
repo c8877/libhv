@@ -317,6 +317,17 @@ bool AdminDb::migrate(std::string& err) {
         // 安装令牌绑定的设备令牌（purpose='device' 的 admin_tokens.id）；0=无
         " device_token_id INTEGER NOT NULL DEFAULT 0);"
         "CREATE INDEX IF NOT EXISTS idx_admin_token_user ON admin_tokens(user_id);"
+        // 部署页「一次性下载」：URL 令牌只绑定一个安装包，600 秒到期，取一次即失效。
+        "CREATE TABLE IF NOT EXISTS deploy_download_tokens("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " token_hash TEXT NOT NULL UNIQUE,"
+        " file_path TEXT NOT NULL,"
+        " file_name TEXT NOT NULL,"
+        " expires_at_ms INTEGER NOT NULL,"
+        " used_ms INTEGER NOT NULL DEFAULT 0,"
+        " created_by TEXT NOT NULL DEFAULT '',"
+        " created_ms INTEGER NOT NULL);"
+        "CREATE INDEX IF NOT EXISTS idx_deploy_download_exp ON deploy_download_tokens(expires_at_ms);"
         // 设备签到：每台设备必须绑定一个 dtk 与登记时的设备指纹，两者缺一不可。
         "CREATE TABLE IF NOT EXISTS device_creds("
         " devid TEXT PRIMARY KEY,"

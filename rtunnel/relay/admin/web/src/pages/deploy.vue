@@ -254,6 +254,34 @@
                     title="临时令牌只能下载安装包，不能登录管理台；命令里带安装令牌和设备令牌（dtk），别贴到公开地方。" />
         </template>
 
+        <div class="sec"><span class="sec-t">直接下载 agent</span>
+          <span class="muted">生成 600 秒有效、只能用一次的 HTTP 链接；重新生成会立即作废上一条</span>
+        </div>
+        <div class="row" style="margin-bottom: 10px">
+          <el-select v-model="dform.arch" class="w160">
+            <el-option value="x86_64" label="x86_64" />
+            <el-option value="aarch64" label="aarch64 / arm64" />
+            <el-option value="armv7l" label="armv7l" />
+          </el-select>
+          <el-button type="primary" :loading="dbusy" @click="genDownload">复制下载链接</el-button>
+          <span class="muted">变体跟随上方「安装包」选择：{{ qform.variant }}</span>
+        </div>
+        <template v-if="dresult">
+          <div class="cmdbox">
+            <pre class="cmd mono">{{ dresult.url }}</pre>
+            <div class="cmdact">
+              <el-button size="small" @click="copyDownloadText">复制当前链接</el-button>
+            </div>
+          </div>
+          <div class="cmdmeta">
+            <el-tag :type="dexpired ? 'danger' : 'success'" size="small">
+              {{ dexpired ? '已过期' : '剩余 ' + dleft }}
+            </el-tag>
+            <span class="muted">{{ dresult.filename }} · {{ fmtSize(dresult.size) }}</span>
+            <span class="muted">下载一次后失效</span>
+          </div>
+        </template>
+
         <div class="hint muted">
           脚本用 root 执行，会在目标机上做：识别架构与 MAC → 采集设备指纹并登记 →
           下载安装包 → 写 /opt/data/etc/rtunnel-agent.args 和 0600 的 dtk 文件 →
@@ -611,6 +639,62 @@ const qRules = {
 }
 const qleft = ref('')
 const qexpired = computed(() => !!qresult.value && Date.now() >= qresult.value.expires_at_ms)
+
+// 一次性下载：每次点按钮都签发新 URL，旧 URL 在服务端立即作废
+const dform = reactive({ arch: 'x86_64' })
+const dbusy = ref(false)
+const dresult = ref(null)
+const dleft = ref('')
+const dexpired = computed(() => !!dresult.value && Date.now() >= dresult.value.expires_at_ms)
+
+function fmtSize(n) {
+  n = Number(n) || 0
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MiB'
+  if (n >= 1024) return Math.round(n / 1024) + ' KiB'
+  return n + ' B'
+}
+
+function tickDownload() {
+  if (!dresult.value) {
+    dleft.value = ''
+    return
+  }
+  const left = dresult.value.expires_at_ms - Date.now()
+  dleft.value = left > 0 ? fmtLeft(left) : ''
+}
+
+async function copyDownloadText() {
+  const url = dresult.value && dresult.value.url
+  if (!url) return
+  try {
+    await navigator.clipboard.writeText(url)
+    ElMessage.success('下载链接已复制')
+  } catch (e) {
+    ElMessage.error('复制失败：' + e.message)
+  }
+}
+
+async function genDownload() {
+  dbusy.value = true
+  try {
+    const r = await Api.post('/api/v1/deploy/agent-download', {
+      variant: qform.variant,
+      arch: dform.arch,
+    })
+    dresult.value = r
+    tickDownload()
+    try {
+      await navigator.clipboard.writeText(r.url)
+      ElMessage.success('已生成并复制，600 秒内有效且只能下载一次')
+    } catch (e) {
+      ElMessage.warning('已生成，浏览器未允许自动复制，请手动复制下方链接')
+    }
+  } catch (e) {
+    ElMessage.error('生成失败：' + e.message)
+  } finally {
+    dbusy.value = false
+  }
+}
 
 function defaultInstallServer() {
   const host = location.hostname || '127.0.0.1'
@@ -1162,7 +1246,10 @@ onMounted(() => {
   reload()
   startPoll()
   qform.server = defaultInstallServer()
-  qTimer = setInterval(tickLeft, 1000)
+  qTimer = setInterval(() => {
+    tickLeft()
+    tickDownload()
+  }, 1000)
 })
 onBeforeUnmount(() => {
   stopPoll()

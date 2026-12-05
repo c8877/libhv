@@ -523,6 +523,121 @@ void handleInstallPkg(const AdminDeps& d, const HttpContextPtr& ctx) {
     w->End();
 }
 
+// POST /api/v1/deploy/agent-download —— 生成 600 秒有效的一次性 agent 下载 URL
+void handleDeployAgentDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor actor = currentActorSnapshot();
+    json req;
+    if (!reqObj(ctx, req)) return;
+
+    std::string variant = req.value("variant", std::string("web"));
+    if (variant != "lite" && variant != "web") {
+        apiBad(ctx, "variant 只能是 lite/web");
+        return;
+    }
+    std::string arch = req.value("arch", std::string());
+    if (arch.empty() || arch.size() > 32) {
+        apiBad(ctx, "需要目标架构（如 x86_64 / aarch64 / armv7l）");
+        return;
+    }
+    AgentPkg p;
+    std::string err;
+    if (!findAgentPkg(d.cfg->file_dir, arch, variant, p, err)) {
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, err);
+        return;
+    }
+
+    std::string host;
+    if (!installHost(ctx, host)) { apiBad(ctx, "bad host"); return; }
+    std::string token = rtutil::newClientToken();
+    if (token.size() < 8) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "随机数不可用");
+        return;
+    }
+    token = "dl-" + token.substr(4);   // 独立前缀，避免看起来像接入令牌 rtk-
+    long long ttl_ms = 600000;
+    long long expires = AdminDb::nowMs() + ttl_ms;
+
+    d.db->downloadTokenPurgeExpired(AdminDb::nowMs());
+    if (!d.db->downloadTokenCreate(AdminDb::sha256Hex(token), p.path, p.file, expires,
+                                   actor.username, err)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err);
+        return;
+    }
+    std::string base = (adminReqIsHttps(ctx) ? "https://" : "http://") + host;
+    std::string url = base + "/download/" + token + "?e=" + std::to_string(expires);
+
+    json j;
+    j["ok"] = true;
+    j["url"] = url;
+    j["filename"] = p.file;
+    j["size"] = p.size;
+    j["arch"] = p.arch;
+    j["variant"] = p.variant;
+    j["version"] = p.version;
+    j["expires_at_ms"] = expires;
+    j["ttl_seconds"] = 600;
+    writeAudit(d, actor.username, "deploy.download_url",
+               "package=" + p.file + " ttl=600s");
+    ctx->send(j.dump());
+}
+
+// GET /download/:token?e=<expires> —— 一次性 agent 安装包
+void handleAgentDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string token = ctx->param("token");
+    if (!installTokenShape(token)) {
+        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
+        ctx->response->content_type = TEXT_PLAIN;
+        ctx->send("下载链接无效\n");
+        return;
+    }
+    long long expires = atoll(ctx->param("e").c_str());
+    std::string path, name, err;
+    if (!d.db->downloadTokenUse(AdminDb::sha256Hex(token), AdminDb::nowMs(), expires,
+                                path, name, err)) {
+        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
+        ctx->response->content_type = TEXT_PLAIN;
+        ctx->send(err + "\n");
+        return;
+    }
+    FILE* fp = fopen(path.c_str(), "rb");
+    if (!fp) {
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "安装包读不到");
+        return;
+    }
+    fseek(fp, 0, SEEK_END);
+    long n = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (n <= 0 || n > 64L * 1024 * 1024) {
+        fclose(fp);
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "安装包大小异常");
+        return;
+    }
+    hv::HttpResponseWriter* w = ctx->writer.get();
+    if (!w) {
+        fclose(fp);
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "no writer");
+        return;
+    }
+    ctx->response->content_type = APPLICATION_OCTET_STREAM;
+    ctx->response->headers["Content-Disposition"] = "attachment; filename=\"" + name + "\"";
+    ctx->response->headers["Cache-Control"] = "no-store";
+    w->Begin();
+    w->WriteStatus(HTTP_STATUS_OK);
+    w->EndHeaders("Content-Length", (long long)n);
+    char buf[64 * 1024];
+    long left = n;
+    while (left > 0) {
+        size_t want = left > (long)sizeof(buf) ? sizeof(buf) : (size_t)left;
+        size_t got = fread(buf, 1, want, fp);
+        if (got == 0) break;
+        if (w->WriteBody(buf, (int)got) < 0) break;
+        left -= (long)got;
+    }
+    fclose(fp);
+    w->End();
+    writeAuditEx(d, "deploy.download", "agent", name, "ok", "one-time url");
+}
+
 // POST /api/v1/deploy/install-token —— 签发临时安装 atk 并返回 curl 命令
 void handleDeployInstallToken(const AdminDeps& d, const HttpContextPtr& ctx) {
     AdminActor actor = currentActorSnapshot();

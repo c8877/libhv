@@ -27,6 +27,29 @@ const h = require('../lib/harness')
     })
   })
 
+  let dlPosted = null
+  let dlSeq = 0
+  const dlExpires = Date.now() + 10 * 60000
+  await p.route(/\/api\/v1\/deploy\/agent-download$/, (route) => {
+    dlPosted = JSON.parse(route.request().postData() || '{}')
+    dlSeq++
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ok: true,
+        url: `https://relay:9443/download/dl-test${dlSeq}?e=${dlExpires}`,
+        filename: 'rtunnel-agent-web-1.4.363-x86_64.tar.gz',
+        size: 2411724,
+        arch: dlPosted.arch,
+        variant: dlPosted.variant,
+        version: '1.4.363',
+        expires_at_ms: dlExpires,
+        ttl_seconds: 600,
+      }),
+    })
+  })
+
   await p.goto(h.A + '/#/deploy')
   await p.waitForSelector('.dep-form', { timeout: 20000 })
   await p.waitForTimeout(500)
@@ -82,6 +105,24 @@ const h = require('../lib/harness')
   await p.locator('button', { hasText: '重新生成' }).click()
   await p.waitForTimeout(700)
   h.check('可以重新生成', posted !== null)
+
+  // 一次性下载：点按钮 → 生成 URL 并复制；再点会生成新链接
+  h.check('下载区可见', (await pane.innerText()).includes('直接下载 agent'))
+  await pane.locator('button', { hasText: '复制下载链接' }).click()
+  await p.waitForTimeout(600)
+  h.check('下载请求带上变体与架构',
+    dlPosted && dlPosted.variant === 'lite' && dlPosted.arch === 'x86_64', dlPosted)
+  const dlUrl = await p.locator('pre.cmd').last().innerText()
+  h.check('下载链接是一次性令牌', /\/download\/dl-test1\?e=\d+$/.test(dlUrl.trim()), dlUrl)
+  const dlClip = await p.evaluate(() => navigator.clipboard.readText().catch(() => ''))
+  h.check('复制得到下载 URL', dlClip === dlUrl.trim(), dlClip)
+  const dlMeta = await p.locator('.cmdmeta').last().innerText()
+  h.check('下载区显示剩余有效期', /剩余|已过期/.test(dlMeta), dlMeta)
+  h.check('下载区显示文件名与次数限制', dlMeta.includes('rtunnel-agent-web') && dlMeta.includes('下载一次后失效'), dlMeta)
+
+  await pane.locator('button', { hasText: '复制下载链接' }).click()
+  await p.waitForTimeout(600)
+  h.check('再次点击生成新链接', dlSeq === 2, dlSeq)
 
   await h.shot(p, 'deploy-quick')
   h.check('没有 JS 错误', errs.length === 0, errs)

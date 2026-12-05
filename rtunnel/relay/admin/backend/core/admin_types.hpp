@@ -458,6 +458,8 @@ void handleInstallScript(const AdminDeps& d, const HttpContextPtr& ctx);
 void handleInstallRegister(const AdminDeps& d, const HttpContextPtr& ctx);
 void handleInstallPkg(const AdminDeps& d, const HttpContextPtr& ctx);
 void handleDeployInstallToken(const AdminDeps& d, const HttpContextPtr& ctx);
+void handleDeployAgentDownload(const AdminDeps& d, const HttpContextPtr& ctx);
+void handleAgentDownload(const AdminDeps& d, const HttpContextPtr& ctx);
 
 // 接入会话列表（api_agents.cpp 的 GET /clients，api_streams 注册）
 void handleClients(const AdminDeps& d, const HttpContextPtr& ctx);

@@ -37,6 +37,8 @@ const PUBLIC_ALLOW = new Set([
   'GET /install/:token',
   'GET /install/:token/pkg',
   'POST /install/:token/register',
+  'GET /download/:token', // 一次性 agent 下载：鉴权与时效都在随机令牌 + 过期参数里
+
   'GET /api/v1/setup/status',
   'POST /api/v1/setup',
   'POST /api/v1/login',
