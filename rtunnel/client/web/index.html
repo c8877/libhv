@@ -396,9 +396,6 @@ tbody tr:last-child td { border-bottom: 0; }
       $('tty-pts').textContent = text(tty.pts);
       $('tty-param').textContent = (tty.baud || '-') + ' ' + (tty.data_bits || 8) +
         (tty.parity === 1 ? 'E' : tty.parity === 2 ? 'O' : 'N') + (tty.stop_bits || 1);
-    } else {
-      if (document.activeElement !== $('tty-devid-in') && !$('tty-devid-in').value) $('tty-devid-in').value = d.user ? '' : '';
-      if (document.activeElement !== $('tty-link-in') && !$('tty-link-in').value) $('tty-link-in').value = '/tmp/rtunnel-tty';
     }
 
     var sbody = $('stream-body');
