@@ -1,5 +1,6 @@
 #include "client_app.hpp"
 #include "client_web.hpp"
+#include "client_store.hpp"
 #include "common/logging.hpp"
 #include "common/shell_spawn.hpp"
 #include "common/token_util.hpp"
@@ -790,6 +791,23 @@ int ClientApp::delForward(int listen_port, std::string& err) {
     return -1;
 }
 
+bool ClientApp::saveForwardsDb(std::string& err) {
+    if (!store_) {
+        err = "配置库未打开";
+        return false;
+    }
+    std::vector<ClientStoredForward> list;
+    for (int i = 0; i < nfwd; ++i) {
+        ClientStoredForward f;
+        f.host = fwd[i].listen_host;
+        f.listen_port = fwd[i].listen_port;
+        f.devid = fwd[i].devid;
+        f.target_port = fwd[i].target_port;
+        list.push_back(std::move(f));
+    }
+    return store_->saveForwards(list, err);
+}
+
 std::string ClientApp::webStatusJson() {
     using nlohmann::json;
     json j;
@@ -797,7 +815,14 @@ std::string ClientApp::webStatusJson() {
     j["version"] = hv_version();
     j["user"] = user;
     j["online"] = ready();
-    j["state"] = state == 2 ? "ready" : state == 1 ? "authing" : "connecting";
+    j["auth_configured"] = auth_token[0] != '\0';
+    j["db"] = store_ ? store_->path() : std::string();
+    j["server"] = endpoints.empty() ? std::string() : tunnel_format_endpoints(endpoints);
+    j["port"] = port;
+    j["state"] = auth_token[0] == '\0' ? "idle"
+                 : state == 2     ? "ready"
+                 : state == 1     ? "authing"
+                                  : "connecting";
     j["uptime"] = start_time > 0 ? (long long)(time(NULL) - start_time) : 0;
     if (!endpoints.empty()) j["endpoint"] = epText(currentEndpoint());
     json eps = json::array();
@@ -876,10 +901,51 @@ std::string ClientApp::webCommand(const std::string& op, const std::string& body
     }
     std::string err;
 
+    if (op == "connection") {
+        std::string token = b.value("token", std::string());
+        int new_port = b.value("port", port);
+        if (new_port <= 0 || new_port > 65535) { out["error"] = "relay 端口无效"; return out.dump(); }
+        if (!token.empty() &&
+            (token.size() >= sizeof(auth_token) || !rtutil::isClientToken(token))) {
+            out["error"] = "令牌需要 rtk- 接入令牌";
+            return out.dump();
+        }
+        std::string server = b.value("server", std::string());
+        if (server.empty())
+            server = endpoints.empty() ? std::string("127.0.0.1") : tunnel_format_endpoints(endpoints);
+        std::vector<TunnelEndpoint> eps;
+        std::string perr;
+        if (!tunnel_parse_endpoints(server, new_port, eps, perr)) {
+            out["error"] = "relay 地址: " + perr;
+            return out.dump();
+        }
+        if (token.empty() && auth_token[0] == '\0') {
+            out["error"] = "请填写 rtk- 接入令牌";
+            return out.dump();
+        }
+        port = new_port;
+        applyConfig(token, eps);
+
+        std::vector<std::pair<std::string, std::string>> kv;
+        if (!token.empty()) kv.push_back(std::make_pair(std::string("token"), token));
+        kv.push_back(std::make_pair(std::string("server"), tunnel_format_endpoints(eps)));
+        kv.push_back(std::make_pair(std::string("port"), std::to_string(new_port)));
+        if (store_) {
+            std::string se;
+            if (!store_->setMany(kv, se)) out["warning"] = "配置已生效，但保存失败：" + se;
+        }
+        out["ok"] = true;
+        return out.dump();
+    }
+
     if (op == "socks") {
         bool enable = b.value("enabled", true);
         if (!enable) {
             stopSocks();
+            if (store_) {
+                std::string se;
+                if (!store_->set("socks", "", se)) out["warning"] = "已停止，但保存失败：" + se;
+            }
             out["ok"] = true;
             return out.dump();
         }
@@ -888,13 +954,20 @@ std::string ClientApp::webCommand(const std::string& op, const std::string& body
         if (host.empty() || host.size() >= sizeof(socks_host)) { out["error"] = "监听地址无效"; return out.dump(); }
         if (port <= 0 || port > 65535) { out["error"] = "监听端口无效"; return out.dump(); }
         bool same = socks_io && host == socks_host && port == socks_port && !socks_uds[0];
-        if (same) { out["ok"] = true; return out.dump(); }
-        stopSocks();
-        snprintf(socks_host, sizeof(socks_host), "%s", host.c_str());
-        socks_port = port;
-        socks_uds[0] = '\0';
-        if (startSocks(err) != 0) { out["error"] = err; return out.dump(); }
-        socks_enabled = 1;
+        if (!same) {
+            stopSocks();
+            snprintf(socks_host, sizeof(socks_host), "%s", host.c_str());
+            socks_port = port;
+            socks_uds[0] = '\0';
+            if (startSocks(err) != 0) { out["error"] = err; return out.dump(); }
+            socks_enabled = 1;
+        }
+        if (store_) {
+            std::string se;
+            std::string val = socks_uds[0] ? std::string("unix:") + socks_uds
+                                           : host + ":" + std::to_string(socks_port);
+            if (!store_->set("socks", val, se)) out["warning"] = "已生效，但保存失败：" + se;
+        }
         out["ok"] = true;
         return out.dump();
     }
@@ -904,6 +977,8 @@ std::string ClientApp::webCommand(const std::string& op, const std::string& body
         if (action == "del") {
             int lport = b.value("port", 0);
             if (delForward(lport, err) != 0) { out["error"] = err; return out.dump(); }
+            std::string se;
+            if (!saveForwardsDb(se)) out["warning"] = "已删除，但保存失败：" + se;
             out["ok"] = true;
             return out.dump();
         }
@@ -922,6 +997,8 @@ std::string ClientApp::webCommand(const std::string& op, const std::string& body
         }
         int rc = addForward(host.c_str(), lport, devid.c_str(), target, err);
         if (rc != 0) { out["error"] = err; return out.dump(); }
+        std::string se;
+        if (!saveForwardsDb(se)) out["warning"] = "已添加，但保存失败：" + se;
         out["ok"] = true;
         return out.dump();
     }
@@ -947,6 +1024,10 @@ std::string ClientApp::webCommand(const std::string& op, const std::string& body
         std::string spec = devid + ":" + path + "@" + std::to_string(baud) + "," +
                            std::to_string(db) + pc + std::to_string(stop) + ":" + link;
         if (openTtySpec(spec, err) != 0) { out["error"] = err; return out.dump(); }
+        if (store_) {
+            std::string se;
+            if (!store_->set("tty", tty_spec, se)) out["warning"] = "已打开，但保存失败：" + se;
+        }
         out["ok"] = true;
         return out.dump();
     }
@@ -962,6 +1043,10 @@ std::string ClientApp::webCommand(const std::string& op, const std::string& body
             tty_link[0] = '\0';
         }
         tty_spec[0] = '\0';
+        if (store_) {
+            std::string se;
+            if (!store_->set("tty", "", se)) out["warning"] = "已关闭，但保存失败：" + se;
+        }
         out["ok"] = true;
         return out.dump();
     }
@@ -989,15 +1074,73 @@ int ClientApp::run(int argc, char** argv) {
     g_self = this;
     start_time = (long long)time(NULL);
 
-    const char* shell_devid = NULL;
     std::vector<std::string> servers;
+
+    // 配置库先于命令行解析：--db 可以换位置，其余参数以命令行显式值为准。
+    std::string db_path = clientDefaultDbPath();
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (strcmp(argv[i], "--db") == 0) db_path = argv[i + 1];
+    }
+    ClientStore store;
+    ClientStoredConfig saved;
+    std::string db_err;
+    if (!store.open(db_path, db_err)) {
+        fprintf(stderr, "配置库: %s\n", db_err.c_str());
+        return 1;
+    }
+    if (!store.load(saved, db_err)) {
+        fprintf(stderr, "配置库: %s\n", db_err.c_str());
+        return 1;
+    }
+    store_ = &store;
+    if (!saved.token.empty())
+        snprintf(auth_token, sizeof(auth_token), "%s", saved.token.c_str());
+    if (!saved.server.empty()) servers.push_back(saved.server);
+    if (saved.port > 0) port = saved.port;
+    if (!saved.socks.empty()) {
+        const std::string& ss = saved.socks;
+        if (ss.compare(0, 5, "unix:") == 0) {
+            socks_enabled = 1;
+            snprintf(socks_uds, sizeof(socks_uds), "%s", ss.c_str() + 5);
+        } else {
+            size_t c = ss.rfind(':');
+            if (c != std::string::npos && c > 0) {
+                snprintf(socks_host, sizeof(socks_host), "%s", ss.substr(0, c).c_str());
+                socks_port = atoi(ss.c_str() + c + 1);
+                socks_uds[0] = '\0';
+                socks_enabled = socks_port > 0 && socks_port <= 65535;
+            }
+        }
+    }
+    if (!saved.tty.empty()) snprintf(tty_spec, sizeof(tty_spec), "%s", saved.tty.c_str());
+    for (const auto& f : saved.forwards) {
+        if (nfwd >= 8) break;
+        if (!validDevid(f.devid.c_str())) continue;
+        snprintf(fwd[nfwd].listen_host, sizeof(fwd[nfwd].listen_host), "%s", f.host.c_str());
+        fwd[nfwd].listen_port = f.listen_port;
+        snprintf(fwd[nfwd].devid, sizeof(fwd[nfwd].devid), "%s", f.devid.c_str());
+        fwd[nfwd].target_port = f.target_port;
+        nfwd++;
+    }
+    if (!saved.token.empty() || !saved.server.empty() || !saved.socks.empty() || !saved.tty.empty())
+        logf_("[client] 已加载配置 %s", db_path.c_str());
+
+    const char* shell_devid = NULL;
     std::string log_file;
     unsigned    log_max_mb = 32;
     bool        log_json = false;
+    bool        cli_servers = false;
+    bool        cli_forward = false;
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "shell") == 0 && i + 1 < argc) {
             shell_devid = argv[++i];
+        } else if (strcmp(argv[i], "--db") == 0 && i + 1 < argc) {
+            ++i;   // 预扫描已经处理
         } else if (strcmp(argv[i], "--server") == 0 && i + 1 < argc) {
+            if (!cli_servers) {
+                servers.clear();
+                cli_servers = true;
+            }
             servers.push_back(argv[++i]);
         } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
             port = atoi(argv[++i]);
@@ -1024,7 +1167,15 @@ int ClientApp::run(int argc, char** argv) {
                 socks_port = atoi(colon + 1);
                 socks_uds[0] = '\0';
             }
-        } else if (strcmp(argv[i], "--forward") == 0 && i + 1 < argc && nfwd < 8) {
+        } else if (strcmp(argv[i], "--forward") == 0 && i + 1 < argc) {
+            if (!cli_forward) {
+                nfwd = 0;
+                cli_forward = true;
+            }
+            if (nfwd >= 8) {
+                fprintf(stderr, "--forward 最多 8 条\n");
+                return 1;
+            }
             char buf[384];
             snprintf(buf, sizeof(buf), "%s", argv[++i]);
             char* eq = strchr(buf, '=');
@@ -1088,14 +1239,15 @@ int ClientApp::run(int argc, char** argv) {
             log_max_mb = n < 0 ? 0u : (unsigned)n;
         } else {
             fprintf(stderr,
-                "Usage: %s --token rtk-... [--server H[:P] ...] [--port P] [--socks5 HOST:PORT]\n"
+                "Usage: %s [--token rtk-...] [--server H[:P] ...] [--port P] [--socks5 HOST:PORT]\n"
                 "          [--forward 127.0.0.1:16022=devid:22 ...]\n"
-                "          [--web 127.0.0.1:8081 [--web-token TOKEN]]\n"
+                "          [--web 127.0.0.1:8081 [--web-token TOKEN]] [--db PATH]\n"
                 "          [--allow-shell [--agent-path P] [--agent-idle S] [--agent-config F]]\n"
                 "          [--log-level LEVEL] [--verbose] [--log-file PREFIX [--log-max-mb N]] [--log-json]\n"
                 "          shell <devid>   # 直连设备免密 shell\n"
                 "       --server 可重复或逗号分隔，故障时按顺序自动切换（最多 8 个）\n"
-                "       --token 是管理台「权限 → 接入账号」签发的接入令牌（rtk- 前缀）\n",
+                "       --token 是管理台「权限 → 接入账号」签发的接入令牌（rtk- 前缀）；\n"
+                "               未传时读取 --db 配置（默认 ~/.rtunnel/client.db）\n",
                 argv[0]);
             return 1;
         }
@@ -1116,9 +1268,18 @@ int ClientApp::run(int argc, char** argv) {
         }
         host = endpoints[0].host.c_str();
     }
-    // 接入令牌自带身份，不再接受用户名登录
-    if (!rtutil::isClientToken(auth_token)) {
-        fprintf(stderr, "--token 需要 rtk- 接入令牌（管理台「权限 → 接入账号」签发）\n");
+    // 接入令牌自带身份，不再接受用户名登录。没有令牌时先允许启动本地控制台。
+    bool has_token = auth_token[0] != '\0';
+    if (has_token && !rtutil::isClientToken(auth_token)) {
+        fprintf(stderr, "令牌需要 rtk- 接入令牌（管理台「权限 → 接入账号」签发）\n");
+        return 1;
+    }
+    if (!has_token && !web_spec[0]) {
+        fprintf(stderr, "尚未配置接入令牌：用 --web 打开本地控制台配置，或传 --token\n");
+        return 1;
+    }
+    if (shell_devid && !has_token) {
+        fprintf(stderr, "shell 需要 --token 或先在配置库中保存令牌\n");
         return 1;
     }
     if (!shell_devid && !socks_enabled && nfwd == 0 && !tty_spec[0] && !web_spec[0]) {
@@ -1143,7 +1304,7 @@ int ClientApp::run(int argc, char** argv) {
 
     signal(SIGCHLD, SIG_IGN);   // 子 agent 退出自动回收
     hloop_t* lp = hloop_new(0);
-    init(lp);   // 先绑定 loop，运行时的 startSocks/forward/web 都依赖它
+    init(lp, has_token);   // 先绑定 loop；没令牌时只起控制台，保存后再连
 
     std::string sock_err;
     if (socks_enabled && startSocks(sock_err) != 0) {
@@ -1178,6 +1339,7 @@ int ClientApp::run(int argc, char** argv) {
     for (auto& c : children) {
         if (c.pid > 0) kill(c.pid, SIGTERM);
     }
+    store_ = nullptr;
     hloop_free(&lp);
     return 0;
 }

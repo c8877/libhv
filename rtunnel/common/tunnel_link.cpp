@@ -35,7 +35,9 @@ void TunnelLink::pingCb(htimer_t* t) {
 
 void TunnelLink::reconnectCb(htimer_t* t) {
     auto* self = (TunnelLink*)hevent_userdata(t);
-    if (self) self->onReconnect();
+    if (!self) return;
+    self->reconnect_timer_ = nullptr;
+    self->onReconnect();
 }
 
 void TunnelLink::hsTimeoutCb(htimer_t* t) {
@@ -288,8 +290,12 @@ void TunnelLink::scheduleReconnect() {
     }
     backoff_ms *= 2;
     if (backoff_ms > 30000) backoff_ms = 30000;
-    htimer_t* t = htimer_add(loop, reconnectCb, (uint32_t)delay, 1);
-    hevent_set_userdata(t, this);
+    if (reconnect_timer_) {
+        htimer_del(reconnect_timer_);
+        reconnect_timer_ = nullptr;
+    }
+    reconnect_timer_ = htimer_add(loop, reconnectCb, (uint32_t)delay, 1);
+    hevent_set_userdata(reconnect_timer_, this);
 }
 
 // 按优先级选地址：从下标 0 开始，跳过认证失败与冷却中的地址。
@@ -354,7 +360,7 @@ void TunnelLink::appendEndpoints(const std::vector<TunnelEndpoint>& extra) {
     }
 }
 
-void TunnelLink::init(hloop_t* loop) {
+void TunnelLink::init(hloop_t* loop, bool autoconnect) {
     this->loop = loop;
     if (endpoints.empty()) {
         TunnelEndpoint ep;
@@ -369,7 +375,35 @@ void TunnelLink::init(hloop_t* loop) {
         jitter_seed_ = (uint32_t)(hloop_now_ms(loop) ^ (uint64_t)(uintptr_t)this);
         if (jitter_seed_ == 0) jitter_seed_ = 1;
     }
-    onReconnect();
+    if (autoconnect) onReconnect();
     htimer_t* t = htimer_add(loop, pingCb, 15000, INFINITE);
     hevent_set_userdata(t, this);
+}
+
+void TunnelLink::applyConfig(const std::string& token, const std::vector<TunnelEndpoint>& eps) {
+    if (!token.empty()) snprintf(auth_token, sizeof(auth_token), "%s", token.c_str());
+    if (!eps.empty()) {
+        endpoints = eps;
+        ep_index_ = 0;
+        ep_auth_bad_.assign(endpoints.size(), 0);
+        ep_fail_until_.assign(endpoints.size(), 0);
+        pin_next_ = false;
+    }
+    reconnectNow();
+}
+
+void TunnelLink::reconnectNow() {
+    backoff_ms = 1000;
+    auth_fatal_ = 0;
+    for (auto& bad : ep_auth_bad_) bad = 0;
+    for (auto& until : ep_fail_until_) until = 0;
+    if (reconnect_timer_) {
+        htimer_del(reconnect_timer_);
+        reconnect_timer_ = nullptr;
+    }
+    if (io) {
+        hio_close(io);
+    } else if (!endpoints.empty() && auth_token[0] != '\0') {
+        onReconnect();
+    }
 }

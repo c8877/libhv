@@ -281,8 +281,10 @@ if (RTUNNEL_AGENT_WEB)
 endif()
 
 add_executable(rtunnel-client client/main.cpp client/client_app.cpp client/shell_client.cpp
-               client/client_repo.cpp client/client_web.cpp)
-target_include_directories(rtunnel-client PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+               client/client_repo.cpp client/client_web.cpp client/client_store.cpp)
+target_include_directories(rtunnel-client PRIVATE
+                           "${CMAKE_CURRENT_BINARY_DIR}/generated"
+                           "${CMAKE_CURRENT_SOURCE_DIR}/3rd/sqlite3")
 add_executable(rtnp-codec-test tests/codec_test.cpp)
 add_executable(rtunnel-endpoint-test tests/endpoint_test.cpp)
 add_executable(rtunnel-ota-test tests/ota_tracker_test.cpp relay/relay_ota.cpp)
@@ -338,7 +340,7 @@ if (RTUNNEL_ADMIN_WEB)
 endif()
 
 target_link_libraries(rtunnel-agent  rtunnel_common crypt)
-target_link_libraries(rtunnel-client rtunnel_common)
+target_link_libraries(rtunnel-client rtunnel_common rtunnel_sqlite)
 target_link_libraries(rtnp-codec-test rtnp)
 target_link_libraries(rtunnel-endpoint-test rtunnel_common)
 

@@ -18,6 +18,7 @@ enum ClientStreamState {
 };
 
 class ClientApp;
+class ClientStore;
 
 struct ClientStream {
     ClientApp*    app = nullptr;
@@ -79,6 +80,7 @@ public:
     char        web_token[128] = {0};
     hio_t*      socks_io = nullptr;    // socks5 监听句柄（运行时可开关）
     long long   start_time = 0;
+    ClientStore* store_ = nullptr;     // ~/.rtunnel/client.db（run() 栈上对象）
 
     // 以下接口都必须在 loop 线程调用；client_web.cpp 负责从 HTTP 线程投递并等待。
     std::string webStatusJson();
@@ -121,6 +123,7 @@ private:
     int           addForward(const char* host, int listen_port, const char* devid,
                              int target_port, std::string& err);
     int           delForward(int listen_port, std::string& err);
+    bool          saveForwardsDb(std::string& err);
     void          onLocalAccept(hio_t* io);
     void          onFwdAccept(hio_t* io);
     void          onSpawnAgent(const rtnp::Frame* f);

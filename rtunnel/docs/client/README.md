@@ -53,7 +53,8 @@ Host pile
 
 | 参数 | 说明 |
 |---|---|
-| `--server/--port --token` | relay 地址与 `rtk-` 令牌（身份由令牌决定）；`--server` 可重复或逗号分隔（最多 8 个，自动切换） |
+| `--server/--port --token` | relay 地址与 `rtk-` 令牌（身份由令牌决定）；`--server` 可重复或逗号分隔（最多 8 个，自动切换）；未显式传时读取配置库 |
+| `--db PATH` | 配置库路径，默认 `~/.rtunnel/client.db` |
 | `--socks5 HOST:PORT` / `unix:PATH` | 本地 SOCKS5 入口；可省略 |
 | `--forward 127.0.0.1:16022=devid:22` | 本地端口映射，可多次 |
 | `--tty devid:/dev/ttyUSB0@115200,8N1:/tmp/link` | 把设备串口映射成本地 PTY；最后一段是可选的软链路径 |
@@ -82,11 +83,26 @@ client 只做“拉起/回收”，shell 逻辑完全复用 agent；relay 只多
 ## 本地控制台
 
 ```bash
-build/bin/rtunnel-client --server 192.168.1.133 --port 8443 --token rtk-... \
-    --forward 127.0.0.1:16022=board01:22 --web 127.0.0.1:8081
+# 首次没有令牌也可以先起控制台
+build/bin/rtunnel-client --web 127.0.0.1:8081
 
-# 浏览器打开 http://127.0.0.1:8081
+# 浏览器打开 http://127.0.0.1:8081（页面名 rtunnel-client-admin），
+# 在「连接与鉴权」里填 relay 与 rtk- 令牌
 ```
+
+连接地址和令牌保存在 `~/.rtunnel/client.db`（SQLite，目录 0700、文件 0600），
+之后可直接启动：
+
+```bash
+build/bin/rtunnel-client --web 127.0.0.1:8081
+```
+
+命令行显式传入的 `--token/--server/--port/--socks5/--forward/--tty` 只覆盖本次运行，
+不会被写回配置库；界面里保存/增删的配置才落库。SOCKS5、端口映射、串口转发也会随界面操作
+自动保存，重启后恢复。
+
+配置库只有两张表：`settings(key,value)` 和 `forwards(...)`。令牌是明文存储，依赖
+目录/文件权限保护；多人共用的机器上不要把配置库放到共享目录。`--db PATH` 可以换位置。
 
 页面由 client 内置，无需额外文件，可查看连接状态、活动会话、上下行字节和按需 agent，
 并在运行时增删端口映射、开关 SOCKS5、打开/关闭串口转发。改动只作用于当前进程，不写回
@@ -95,8 +111,9 @@ build/bin/rtunnel-client --server 192.168.1.133 --port 8443 --token rtk-... \
 - **监听范围**：默认只监听回环地址。显式监听 `0.0.0.0` 等非回环地址时必须设置
   `--web-token`，否则拒绝启动。设置令牌后访问 `http://HOST:8081/?token=TOKEN`，
   页面会把令牌存进 sessionStorage 并放进 `X-Rtunnel-Token` 请求头。
-- **接口**：`GET /api/v1/status`、`POST /api/v1/socks`、`POST /api/v1/forward`、
-  `POST /api/v1/tty?action=open|close`、`POST /api/v1/child`、`GET /api/v1/health`。
+- **接口**：`GET /api/v1/status`、`POST /api/v1/connection`、`POST /api/v1/socks`、
+  `POST /api/v1/forward`、`POST /api/v1/tty?action=open|close`、`POST /api/v1/child`、
+  `GET /api/v1/health`。
   写请求要求 `Content-Type: application/json`，浏览器跨站请求还会校验 `Origin` 与 `Host` 一致。
 - **串口不是真 UART**：波特率等参数只在打开时传给 agent；本地工具修改 termios 不会同步到
   设备，调制解调器控制线、break、RS485 和硬件流控均不可用。断线重连后 PTY 会重建并更新软链，

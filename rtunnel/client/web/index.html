@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>rtunnel client</title>
+<title>rtunnel-client-admin</title>
 <style>
 :root {
   --bg: #f6f7f9;
@@ -105,7 +105,7 @@ tbody tr:last-child td { border-bottom: 0; }
 </head>
 <body>
 <header>
-  <div class="brand">rtunnel client <span id="ver">-</span></div>
+  <div class="brand">rtunnel-client-admin <span id="ver">-</span></div>
   <span id="state" class="chip">连接中</span>
   <span class="meta" id="endpoint">-</span>
   <nav id="tabs">
@@ -129,9 +129,25 @@ tbody tr:last-child td { border-bottom: 0; }
   </div>
 
   <section class="tab active" id="tab-overview">
+    <div class="card">
+      <h2>连接与鉴权 <small>保存到 <span id="db-path" class="mono">-</span></small></h2>
+      <form class="row" id="connform">
+        <label class="field">relay 地址
+          <input id="conn-server" placeholder="host:port,host2:port" class="mono">
+        </label>
+        <label class="field">默认端口
+          <input id="conn-port" type="number" min="1" max="65535" value="8443">
+        </label>
+        <label class="field">接入令牌
+          <input id="conn-token" type="password" autocomplete="off" placeholder="rtk-...">
+        </label>
+        <button class="primary" type="submit">保存并重连</button>
+      </form>
+      <div class="hint">令牌用于访问设备鉴权，明文保存在本机配置库（目录 0700、文件 0600）；已配置时留空表示不修改。</div>
+    </div>
     <div class="grid">
       <div class="card">
-        <h2>连接</h2>
+        <h2>连接状态</h2>
         <dl class="kv">
           <dt>状态</dt><dd id="ov-state">-</dd>
           <dt>当前 relay</dt><dd id="ov-endpoint">-</dd>
@@ -307,9 +323,13 @@ tbody tr:last-child td { border-bottom: 0; }
     if (body !== undefined) opts.body = body;
     return api(path, opts).then(function (r) {
       if (r.ok === false) throw new Error(r.error || '操作失败');
-      toast(okText || '已更新');
-      return refresh();
-    }).catch(function (e) { toast(e.message, true); });
+      if (r.warning) toast(r.warning, true);
+      else toast(okText || '已更新');
+      return refresh().then(function () { return true; });
+    }).catch(function (e) {
+      toast(e.message, true);
+      return false;
+    });
   }
 
   function text(v) { return v === undefined || v === null || v === '' ? '-' : String(v); }
@@ -355,12 +375,24 @@ tbody tr:last-child td { border-bottom: 0; }
     state.data = d;
     $('ver').textContent = d.version || '';
     var online = !!d.online;
+    var configured = !!d.auth_configured;
     var chip = $('state');
-    chip.className = 'chip ' + (online ? 'ok' : 'bad');
-    chip.textContent = online ? '已连接' : (d.state === 'authing' ? '认证中' : '重连中');
+    if (!configured) {
+      chip.className = 'chip bad';
+      chip.textContent = '未配置令牌';
+    } else {
+      chip.className = 'chip ' + (online ? 'ok' : 'bad');
+      chip.textContent = online ? '已连接' : (d.state === 'authing' ? '认证中' : '重连中');
+    }
     $('endpoint').textContent = d.endpoint || (d.endpoints && d.endpoints[0]) || '';
 
-    $('ov-state').textContent = online ? '已连接 relay' : (d.state === 'authing' ? '认证中' : '等待重连');
+    $('db-path').textContent = d.db || '-';
+    if (document.activeElement !== $('conn-server')) $('conn-server').value = d.server || '';
+    if (document.activeElement !== $('conn-port')) $('conn-port').value = d.port || 8443;
+    $('conn-token').placeholder = configured ? '已配置，留空保持不变' : 'rtk-...';
+
+    $('ov-state').textContent = !configured ? '未配置令牌，保存后自动连接'
+      : online ? '已连接 relay' : (d.state === 'authing' ? '认证中' : '等待重连');
     $('ov-endpoint').textContent = text(d.endpoint);
     $('ov-user').textContent = text(d.user);
     $('ov-uptime').textContent = fmtUptime(d.uptime);
@@ -451,6 +483,19 @@ tbody tr:last-child td { border-bottom: 0; }
       document.querySelectorAll('section.tab').forEach(function (x) { x.classList.remove('active'); });
       b.classList.add('active');
       $('tab-' + b.dataset.tab).classList.add('active');
+    });
+  });
+
+  $('connform').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var body = {
+      server: $('conn-server').value.trim(),
+      port: Number($('conn-port').value)
+    };
+    var token = $('conn-token').value.trim();
+    if (token) body.token = token;
+    command('/api/v1/connection', body, '连接配置已保存').then(function (ok) {
+      if (ok) $('conn-token').value = '';
     });
   });
 

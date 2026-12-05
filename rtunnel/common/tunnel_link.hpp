@@ -17,8 +17,13 @@ public:
     TunnelLink(const TunnelLink&) = delete;
     TunnelLink& operator=(const TunnelLink&) = delete;
 
-    // 建 loop 后调用：启动首次连接 + 心跳定时器（不跑 hloop_run）
-    void init(hloop_t* loop);
+    // 建 loop 后调用：启动首次连接 + 心跳定时器（不跑 hloop_run）。
+    // autoconnect=false 用于还没有凭证的 client：先起本地控制台，配好令牌再连。
+    void init(hloop_t* loop, bool autoconnect = true);
+
+    // 运行时改凭证 / 地址（本地控制台保存配置后调用）。只断开重连一次。
+    // eps 为空表示沿用当前地址列表；token 为空表示不修改凭证。
+    void applyConfig(const std::string& token, const std::vector<TunnelEndpoint>& eps);
 
     // 配置（init 前填）
     const char* host = "127.0.0.1";
@@ -75,12 +80,14 @@ private:
     void onPing();
     void onReconnect();
     void scheduleReconnect();
+    void reconnectNow();
     // 按优先级选下一个地址（下标 0 最高）：跳过认证失败与冷却中的地址，
     // 已建立的连接不主动抢占，只在断线/重连时重新选择。
     void pickPreferred(const char* why);
 
     rtnp::Decoder in_;
     htimer_t*     hs_timer_ = nullptr;   // 握手/认证阶段超时
+    htimer_t*     reconnect_timer_ = nullptr;
     int           ping_unacked_ = 0;     // 连续未获 PONG 的 PING 数
     int           auth_fatal_ = 0;       // 所有地址都拒绝过凭证：转成慢速重试
     size_t        ep_index_ = 0;         // 当前 relay 下标

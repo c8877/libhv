@@ -199,6 +199,9 @@ int clientWebStart(ClientApp* app, const std::string& listen, const std::string&
     service->GET("/api/v1/status", [ctx](HttpRequest* req, HttpResponse* resp) {
         return handleStatus(ctx.get(), req, resp);
     });
+    service->POST("/api/v1/connection", [ctx](HttpRequest* req, HttpResponse* resp) {
+        return handleCommand(ctx.get(), req, resp, "connection");
+    });
     service->POST("/api/v1/socks", [ctx](HttpRequest* req, HttpResponse* resp) {
         return handleCommand(ctx.get(), req, resp, "socks");
     });
