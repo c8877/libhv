@@ -234,7 +234,10 @@ if [ "$(id -u)" = 0 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] &&
         done
         [ ! -L "$ROOT_BIN" ] || { echo "root helper 可执行文件不能是软链" >&2; exit 1; }
     fi
-    systemctl stop "$ROOT_UNIT" || { echo "无法停止旧 root helper" >&2; exit 1; }
+    # 首次安装（例如 relay 主机）没有这个 unit，stop 会报 not loaded；只在已安装时停。
+    if systemctl cat "$ROOT_UNIT" >/dev/null 2>&1; then
+        systemctl stop "$ROOT_UNIT" || { echo "无法停止旧 root helper" >&2; exit 1; }
+    fi
 fi
 
 mkdir -p "$BIN" "$STATE" "$PREFIX/service"
