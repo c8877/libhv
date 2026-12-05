@@ -3,13 +3,13 @@
     <el-alert v-if="dashError" class="load-err" type="error" :closable="false" show-icon>
       <template #title>
         <span class="err-line">
-          概览数据刷新失败：{{ dashError }}
+          仪表盘数据刷新失败：{{ dashError }}
           <el-button link type="primary" size="small" @click="retryAll">重试</el-button>
         </span>
       </template>
     </el-alert>
 
-    <!-- 待处理：概览先回答“现在有没有事要做”，再回答“有多少” -->
+    <!-- 待处理：仪表盘先回答“现在有没有事要做”，再回答“有多少” -->
     <div v-if="todoTiles.length" class="panel todo">
       <div class="panel-head">
         <h2>待处理</h2>
@@ -28,6 +28,36 @@
       </div>
     </div>
 
+    <!-- 常用输入：部署与设备是最常来的两个页面，不让人先跳过去再填 -->
+    <div v-if="showQuick" class="panel">
+      <div class="panel-head">
+        <h2>常用操作</h2>
+        <span class="muted">装一台设备、找一台设备，在首页就能做完</span>
+        <span class="spacer" />
+        <el-button v-if="can('ai.chat')" size="small" @click="diagnose">AI 诊断</el-button>
+      </div>
+      <div class="quick">
+        <div v-if="can('deploy.write')" class="quick-card">
+          <div class="qc-head">
+            <span class="qc-t">部署 agent</span>
+            <span class="muted">生成一次性安装命令或下载链接</span>
+            <span class="spacer" />
+            <router-link class="qc-link" to="/deploy">完整部署页 →</router-link>
+          </div>
+          <DeployQuick compact />
+        </div>
+        <div v-if="can('device.view')" class="quick-card">
+          <div class="qc-head">
+            <span class="qc-t">找设备</span>
+            <span class="muted">输入即查，点一行进详情</span>
+            <span class="spacer" />
+            <router-link class="qc-link" to="/agents">设备列表 →</router-link>
+          </div>
+          <DeviceQuick />
+        </div>
+      </div>
+    </div>
+
     <div class="cards">
       <router-link v-for="s in stats" :key="s.label" :to="s.to" class="stat">
         <div class="num">{{ s.value }}</div>
@@ -35,48 +65,49 @@
       </router-link>
     </div>
 
-    <div class="panel">
-      <div class="panel-head">
-        <h2>运行信息</h2>
-        <span class="spacer" />
-        <el-button v-if="can('ai.chat')" size="small" @click="diagnose">AI 诊断</el-button>
-        <span class="muted">5s 自动刷新</span>
-      </div>
-      <el-descriptions v-if="o" :column="2" border>
-        <el-descriptions-item label="版本">{{ o.version }}</el-descriptions-item>
-        <el-descriptions-item label="运行时长">{{ duration(o.uptime_ms) }}</el-descriptions-item>
-        <el-descriptions-item label="mTLS">
-          <el-tag :type="o.mtls ? 'success' : 'warning'" size="small">{{ o.mtls ? '开启' : '关闭' }}</el-tag>
-        </el-descriptions-item>
-        <el-descriptions-item label="ACL">
-          <el-tag :type="o.allow_all ? 'warning' : 'primary'" size="small">
-            {{ o.allow_all ? 'allow-all' : '按表授权' }}
+    <div class="cols">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>实时事件</h2>
+          <el-tag size="small" :type="sseState === 'open' ? 'success' : (sseState === 'connecting' ? 'info' : 'warning')">
+            {{ sseText }}
           </el-tag>
-        </el-descriptions-item>
-      </el-descriptions>
-      <el-skeleton v-else :rows="2" animated />
-    </div>
-
-    <div class="panel">
-      <div class="panel-head">
-        <h2>实时事件</h2>
-        <el-tag size="small" :type="sseState === 'open' ? 'success' : (sseState === 'connecting' ? 'info' : 'warning')">
-          {{ sseText }}
-        </el-tag>
-        <span class="spacer" />
-        <span class="muted">新事件在上</span>
-        <el-button text size="small" @click="events = []">清空</el-button>
+          <span class="spacer" />
+          <span class="muted">新事件在上</span>
+          <el-button text size="small" @click="events = []">清空</el-button>
+        </div>
+        <el-scrollbar height="280px">
+          <div v-for="e in events" :key="e.seq" class="evt">
+            <span class="evt-time">{{ time(e.ts) }}</span>
+            <el-tag size="small" :type="tagType(e.type)" effect="plain">{{ label(e.type) }}</el-tag>
+            <span class="evt-text">{{ text(e) }}</span>
+          </div>
+          <div v-if="!events.length" class="muted evt-empty">
+            等待事件…（设备上下线、会话、审计、告警、任务都会出现在这里）
+          </div>
+        </el-scrollbar>
       </div>
-      <el-scrollbar height="240px">
-        <div v-for="e in events" :key="e.seq" class="evt">
-          <span class="evt-time">{{ time(e.ts) }}</span>
-          <el-tag size="small" :type="tagType(e.type)" effect="plain">{{ label(e.type) }}</el-tag>
-          <span class="evt-text">{{ text(e) }}</span>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>运行信息</h2>
+          <span class="spacer" />
+          <span class="muted">5s</span>
         </div>
-        <div v-if="!events.length" class="muted evt-empty">
-          等待事件…（设备上下线、会话、审计、告警、任务都会出现在这里）
-        </div>
-      </el-scrollbar>
+        <el-descriptions v-if="o" :column="1" border size="small">
+          <el-descriptions-item label="版本">{{ o.version }}</el-descriptions-item>
+          <el-descriptions-item label="运行时长">{{ duration(o.uptime_ms) }}</el-descriptions-item>
+          <el-descriptions-item label="mTLS">
+            <el-tag :type="o.mtls ? 'success' : 'warning'" size="small">{{ o.mtls ? '开启' : '关闭' }}</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="ACL">
+            <el-tag :type="o.allow_all ? 'warning' : 'primary'" size="small">
+              {{ o.allow_all ? 'allow-all' : '按表授权' }}
+            </el-tag>
+          </el-descriptions-item>
+        </el-descriptions>
+        <el-skeleton v-else :rows="2" animated />
+      </div>
     </div>
   </div>
 </template>
@@ -88,9 +119,12 @@ import { can, overview } from '@/shared/store.js'
 import { useRouter } from 'vue-router'
 import { bytes, duration, time } from '@/shared/utils.js'
 import { usePolling } from '@/shared/usePolling.js'
+import DeployQuick from '@/components/DeployQuick.vue'
+import DeviceQuick from '@/components/DeviceQuick.vue'
 
 const o = ref(overview.data)
 const router = useRouter()
+const showQuick = computed(() => can('deploy.write') || can('device.view'))
 
 // ---------------------------------------------------------------- 待处理
 const todo = ref({ alerts: 0, pending: 0, failed: 0, certs: 0 })
@@ -235,13 +269,13 @@ function connect() {
   }
 }
 
-// 一键巡检：跳到首页的助手，带着问题直接发问
+// 一键巡检：跳到 AI 助手，带着问题直接发问
 function diagnose() {
   const q = '请做一次平台巡检：1) 平台总览（在线设备/客户端/会话、告警状态）；' +
     '2) 指出离线设备、版本落后或负载/内存偏高的设备；' +
     '3) 汇总失败的分发/OTA 任务、最近的自愈触发与快过期证书；' +
     '4) 按优先级给出下一步排查建议。只依据工具数据，不要猜测。'
-  router.push({ path: '/', query: { q } })
+  router.push({ path: '/assistant', query: { q } })
 }
 
 onMounted(() => {
@@ -288,6 +322,41 @@ onBeforeUnmount(() => {
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 14px;
   margin-bottom: 18px;
+}
+/* 常用输入：宽屏两栏，窄屏一栏 */
+.quick {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.quick-card {
+  min-width: 0;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--el-fill-color-blank);
+}
+.qc-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.qc-t { font-weight: 650; }
+.qc-link { font-size: 12px; color: var(--el-color-primary); text-decoration: none; white-space: nowrap; }
+.qc-link:hover { text-decoration: underline; }
+/* 事件与运行信息：事件为主，信息卡在右 */
+.cols {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.cols .panel { margin-bottom: 0; }
+@media (max-width: 1100px) {
+  .quick, .cols { grid-template-columns: minmax(0, 1fr); }
+  .cols .panel { margin-bottom: 16px; }
 }
 .stat {
   position: relative;

@@ -189,98 +189,11 @@
 
       <!-- ------------------------------------------------ 一键安装 -->
       <el-tab-pane label="一键安装" name="quick">
-        <el-form ref="qFormRef" :model="qform" :rules="qRules" label-width="104px"
-                 class="dep-form" @submit.prevent>
-          <div class="sec"><span class="sec-no">1</span><span class="sec-t">目标系统</span>
-            <span class="muted">只需要 Linux + sh + curl，root 执行；不用 SSH、不用先装 client</span>
-          </div>
-
-          <el-form-item label="安装包">
-            <el-radio-group v-model="qform.variant">
-              <el-radio-button value="web">web（含设备本地页）</el-radio-button>
-              <el-radio-button value="lite">lite（体积小）</el-radio-button>
-            </el-radio-group>
-            <span class="muted unit">取文件仓库 packages/agent 里该架构的最新包</span>
-          </el-form-item>
-
-          <el-form-item label="relay 地址" prop="server">
-            <el-input v-model="qform.server" placeholder="host:port，如 192.168.1.133:18443" class="w340" />
-            <span class="muted unit">写进设备的 --server，是数据面地址</span>
-          </el-form-item>
-
-          <el-form-item label="允许端口" prop="allow">
-            <el-input v-model="qform.allow" placeholder="22,8080 或留空" class="w340" />
-            <span class="muted unit">设备侧可被转发的端口，留空表示不开放</span>
-          </el-form-item>
-
-          <el-form-item label="令牌有效期">
-            <el-select v-model="qform.ttl_minutes" class="w160">
-              <el-option :value="10" label="10 分钟" />
-              <el-option :value="30" label="30 分钟" />
-              <el-option :value="120" label="2 小时" />
-              <el-option :value="1440" label="24 小时" />
-            </el-select>
-            <span class="muted unit">过期后命令失效，回这里重新生成</span>
-          </el-form-item>
-
-          <div class="dep-actions">
-            <div class="summary">
-              <div class="muted">设备 ID 就是目标机的 MAC，同一条命令可以在多台机器上执行</div>
-            </div>
-            <el-button type="primary" size="large" :loading="qbusy" @click="genInstall">
-              生成命令
-            </el-button>
-          </div>
-        </el-form>
-
-        <template v-if="qresult">
-          <div class="sec"><span class="sec-no">2</span><span class="sec-t">在目标机上执行</span></div>
-          <div class="cmdbox">
-            <pre class="cmd mono">{{ qresult.command }}</pre>
-            <div class="cmdact">
-              <el-button size="small" @click="copyCmd">复制命令</el-button>
-              <el-button size="small" link type="primary" @click="genInstall">重新生成</el-button>
-            </div>
-          </div>
-          <div class="cmdmeta">
-            <el-tag :type="qexpired ? 'danger' : 'success'" size="small">
-              {{ qexpired ? '已过期' : '剩余 ' + qleft }}
-            </el-tag>
-            <span class="muted">变体 {{ qresult.variant }}</span>
-            <span v-if="qresult.device_token" class="muted">设备令牌 {{ qresult.device_token }}</span>
-            <span class="muted">到期 {{ time(qresult.expires_at_ms) }}</span>
-          </div>
-          <el-alert type="warning" :closable="false" show-icon class="ml0"
-                    title="临时令牌只能下载安装包，不能登录管理台；命令里带安装令牌和设备令牌（dtk），别贴到公开地方。" />
-        </template>
-
-        <div class="sec"><span class="sec-t">直接下载 agent</span>
-          <span class="muted">生成 600 秒有效、只能用一次的 HTTP 链接；重新生成会立即作废上一条</span>
+        <div class="sec"><span class="sec-no">1</span><span class="sec-t">目标系统</span>
+          <span class="muted">只需要 Linux + sh + curl，root 执行；不用 SSH、不用先装 client</span>
         </div>
-        <div class="row" style="margin-bottom: 10px">
-          <el-select v-model="dform.arch" class="w160">
-            <el-option value="x86_64" label="x86_64" />
-            <el-option value="aarch64" label="aarch64 / arm64" />
-            <el-option value="armv7l" label="armv7l" />
-          </el-select>
-          <el-button type="primary" :loading="dbusy" @click="genDownload">复制下载链接</el-button>
-          <span class="muted">变体跟随上方「安装包」选择：{{ qform.variant }}</span>
-        </div>
-        <template v-if="dresult">
-          <div class="cmdbox">
-            <pre class="cmd mono">{{ dresult.url }}</pre>
-            <div class="cmdact">
-              <el-button size="small" @click="copyDownloadText">复制当前链接</el-button>
-            </div>
-          </div>
-          <div class="cmdmeta">
-            <el-tag :type="dexpired ? 'danger' : 'success'" size="small">
-              {{ dexpired ? '已过期' : '剩余 ' + dleft }}
-            </el-tag>
-            <span class="muted">{{ dresult.filename }} · {{ fmtSize(dresult.size) }}</span>
-            <span class="muted">下载一次后失效</span>
-          </div>
-        </template>
+
+        <DeployQuick />
 
         <div class="hint muted">
           脚本用 root 执行，会在目标机上做：识别架构与 MAC → 采集设备指纹并登记 →
@@ -531,6 +444,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { can } from '@/shared/store.js'
 import AiAssist from '@/components/AiAssist.vue'
+import DeployQuick from '@/components/DeployQuick.vue'
 import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 import { Api } from '@/shared/api.js'
 import { time } from '@/shared/utils.js'
@@ -621,135 +535,6 @@ function pkgLabel(p) {
 function archMismatch(p) {
   return !!(probeResult.value && probeResult.value.ok && probeResult.value.arch &&
     p.arch !== probeResult.value.arch)
-}
-
-// ---------------------------------------------------------------- 一键安装
-const qform = reactive({
-  variant: 'web',
-  server: '',
-  allow: '22',
-  ttl_minutes: 30,
-})
-const qbusy = ref(false)
-const qresult = ref(null)
-const qFormRef = ref(null)
-const qRules = {
-  server: [{ required: true, message: '填 relay 的 host:port', trigger: 'blur' }],
-  allow: [{ pattern: /^[0-9,-]*$/, message: '只能填端口、逗号和 -', trigger: 'blur' }],
-}
-const qleft = ref('')
-const qexpired = computed(() => !!qresult.value && Date.now() >= qresult.value.expires_at_ms)
-
-// 一次性下载：每次点按钮都签发新 URL，旧 URL 在服务端立即作废
-const dform = reactive({ arch: 'x86_64' })
-const dbusy = ref(false)
-const dresult = ref(null)
-const dleft = ref('')
-const dexpired = computed(() => !!dresult.value && Date.now() >= dresult.value.expires_at_ms)
-
-function fmtSize(n) {
-  n = Number(n) || 0
-  if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MiB'
-  if (n >= 1024) return Math.round(n / 1024) + ' KiB'
-  return n + ' B'
-}
-
-function tickDownload() {
-  if (!dresult.value) {
-    dleft.value = ''
-    return
-  }
-  const left = dresult.value.expires_at_ms - Date.now()
-  dleft.value = left > 0 ? fmtLeft(left) : ''
-}
-
-async function copyDownloadText() {
-  const url = dresult.value && dresult.value.url
-  if (!url) return
-  try {
-    await navigator.clipboard.writeText(url)
-    ElMessage.success('下载链接已复制')
-  } catch (e) {
-    ElMessage.error('复制失败：' + e.message)
-  }
-}
-
-async function genDownload() {
-  dbusy.value = true
-  try {
-    const r = await Api.post('/api/v1/deploy/agent-download', {
-      variant: qform.variant,
-      arch: dform.arch,
-    })
-    dresult.value = r
-    tickDownload()
-    try {
-      await navigator.clipboard.writeText(r.url)
-      ElMessage.success('已生成并复制，600 秒内有效且只能下载一次')
-    } catch (e) {
-      ElMessage.warning('已生成，浏览器未允许自动复制，请手动复制下方链接')
-    }
-  } catch (e) {
-    ElMessage.error('生成失败：' + e.message)
-  } finally {
-    dbusy.value = false
-  }
-}
-
-function defaultInstallServer() {
-  const host = location.hostname || '127.0.0.1'
-  return host + ':18443'
-}
-
-function fmtLeft(ms) {
-  const s = Math.max(0, Math.round(ms / 1000))
-  const h = Math.floor(s / 3600)
-  const m = Math.floor((s % 3600) / 60)
-  const sec = s % 60
-  if (h > 0) return h + ' 小时' + (m ? ' ' + m + ' 分' : '')
-  if (m > 0) return m + ' 分' + (m < 10 && sec ? ' ' + sec + ' 秒' : '')
-  return sec + ' 秒'
-}
-
-function tickLeft() {
-  if (!qresult.value) {
-    qleft.value = ''
-    return
-  }
-  const left = qresult.value.expires_at_ms - Date.now()
-  qleft.value = left > 0 ? fmtLeft(left) : ''
-}
-
-async function genInstall() {
-  const ok = await qFormRef.value.validate().catch(() => false)
-  if (!ok) return
-  const server = qform.server.trim()
-  qbusy.value = true
-  try {
-    qresult.value = await Api.post('/api/v1/deploy/install-token', {
-      variant: qform.variant,
-      server,
-      allow: qform.allow.trim(),
-      ttl_minutes: qform.ttl_minutes,
-    })
-    tickLeft()
-    ElMessage.success('已生成，令牌 ' + fmtLeft(qform.ttl_minutes * 60000) + '后失效')
-  } catch (e) {
-    ElMessage.error('生成失败：' + e.message)
-  } finally {
-    qbusy.value = false
-  }
-}
-
-async function copyCmd() {
-  const cmd = qresult.value && qresult.value.command
-  if (!cmd) return
-  try {
-    await navigator.clipboard.writeText(cmd)
-    ElMessage.success('命令已复制')
-  } catch (e) {
-    ElMessage.error('复制失败：' + e.message)
-  }
 }
 
 const activeJobs = computed(() =>
@@ -858,7 +643,6 @@ async function reload() {
 }
 
 function onTab(name) {
-  if (name === 'quick' && !qform.server) qform.server = defaultInstallServer()
   if (name === 'hosts') loadHosts()
   if (name === 'jobs') loadJobs()
   if (name === 'new') loadPkgs()
@@ -1241,19 +1025,12 @@ function stopPoll() {
   if (timer) { clearInterval(timer); timer = null }
 }
 
-let qTimer = null
 onMounted(() => {
   reload()
   startPoll()
-  qform.server = defaultInstallServer()
-  qTimer = setInterval(() => {
-    tickLeft()
-    tickDownload()
-  }, 1000)
 })
 onBeforeUnmount(() => {
   stopPoll()
-  if (qTimer) clearInterval(qTimer)
 })
 </script>
 
@@ -1265,24 +1042,6 @@ onBeforeUnmount(() => {
 .w340 { width: 340px; }
 .w120 { width: 120px; }
 .w160 { width: 160px; }
-.cmdbox {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 12px 14px;
-  background: var(--el-fill-color-light);
-  border-radius: 8px;
-}
-.cmd {
-  flex: 1;
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.7;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-.cmdact { display: flex; flex-direction: column; gap: 6px; }
-.cmdmeta { display: flex; align-items: center; gap: 12px; margin: 10px 0 14px; }
 .unit { margin-left: 10px; }
 .port { width: 120px; margin-left: 10px; }
 .ml0 { margin-left: 0; }

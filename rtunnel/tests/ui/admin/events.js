@@ -1,4 +1,4 @@
-// 概览 → 实时事件面板：SSE 连上、收到审计事件、清空、无 JS 错误
+// 仪表盘 → 实时事件面板：SSE 连上、收到审计事件、清空、无 JS 错误
 const h = require('../lib/harness')
 
 ;(async () => {
@@ -6,14 +6,14 @@ const h = require('../lib/harness')
   const { page: p, errs } = await h.openPage(b, { viewport: { width: 1440, height: 1000 } })
   await h.login(p)
 
-  await p.goto(h.A + '/#/overview')
+  await p.goto(h.A + '/#/')
   await p.waitForSelector('.panel', { timeout: 20000 })
   await p.waitForTimeout(1000)
 
   const panel = p.locator('.panel').filter({
     has: p.locator('.panel-head h2', { hasText: '实时事件' }),
   })
-  h.check('概览有实时事件面板', (await panel.count()) === 1)
+  h.check('仪表盘有实时事件面板', (await panel.count()) === 1)
 
   const head = await panel.locator('.panel-head').innerText()
   h.check('面板标题与提示可见', head.includes('实时事件') && head.includes('新事件在上'), head)

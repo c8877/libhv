@@ -5,8 +5,9 @@ import { setUnauthorizedHandler } from './shared/api.js'
 
 const routes = [
   { path: '/login', component: () => import('./pages/login.vue'), meta: { public: true, title: '登录' } },
-  { path: '/', component: () => import('./pages/home.vue'), meta: { title: 'AI 助手' } },
-  { path: '/overview', component: () => import('./pages/overview.vue'), meta: { title: '概览' } },
+  // 登录后的首页就是仪表盘；AI 助手在 /assistant，旧书签 /overview 仍然可用
+  { path: '/', component: () => import('./pages/overview.vue'), meta: { title: '仪表盘' } },
+  { path: '/overview', redirect: (to) => ({ path: '/', query: to.query }), meta: { title: '仪表盘' } },
   { path: '/agents', component: () => import('./pages/agents/index.vue'), meta: { title: '设备' } },
   { path: '/agents/:devid', component: () => import('./pages/agents/[devid].vue'), meta: { title: '设备详情' } },
   { path: '/terminal/:devid', component: () => import('./pages/terminal/[devid].vue'), meta: { title: '终端' } },
@@ -20,7 +21,7 @@ const routes = [
   { path: '/access/:id', component: () => import('./pages/access/[id].vue'), meta: { title: '接入账号详情' } },
   { path: '/tokens', component: () => import('./pages/tokens.vue'), meta: { title: 'API Token' } },
   { path: '/guide', component: () => import('./pages/guide.vue'), meta: { title: '使用指南' } },
-  { path: '/assistant', redirect: '/', meta: { title: 'AI 助手' } },
+  { path: '/assistant', component: () => import('./pages/home.vue'), meta: { title: 'AI 助手' } },
   { path: '/ai-forms', component: () => import('./pages/ai-forms.vue'), meta: { title: '填表提示词' } },
   { path: '/docs', component: () => import('./pages/docs.vue'), meta: { title: '接口文档' } },
   { path: '/streams', component: () => import('./pages/streams.vue'), meta: { title: '会话' } },
@@ -42,7 +43,7 @@ const routes = [
   { path: '/audit', component: () => import('./pages/audit.vue'), meta: { title: '审计' } },
   { path: '/settings', component: () => import('./pages/settings.vue'), meta: { title: '设置' } },
   { path: '/profile', component: () => import('./pages/profile.vue'), meta: { title: '个人设置' } },
-  { path: '/:pathMatch(.*)*', redirect: '/overview' },
+  { path: '/:pathMatch(.*)*', redirect: '/' },
 ]
 
 const router = createRouter({
@@ -55,8 +56,8 @@ router.beforeEach(async (to) => {
   if (!to.meta.public && !auth.me) return { path: '/login', replace: true }
   if (to.path === '/login' && auth.me) return { path: '/', replace: true }
   if (!to.meta.public && auth.me && !canVisit(to.path, can)) {
-    // 没权限时给一个自己一定进得去的页面，避免 /overview 上反复重定向
-    const fallback = to.path === '/overview' ? '/guide' : '/overview'
+    // 没权限时给一个自己一定进得去的页面，避免在首页和 /guide 之间反复重定向
+    const fallback = to.path === '/' ? '/guide' : '/'
     if (to.path === fallback) return { path: '/guide', replace: true }
     return { path: fallback, replace: true }
   }

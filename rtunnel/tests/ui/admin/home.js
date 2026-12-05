@@ -1,4 +1,4 @@
-// 首页：AI 助手对话页（参考 deepseek-chat），仪表盘挪到「概览」。
+// AI 助手页（/assistant）：对话页（参考 deepseek-chat）；首页已经是仪表盘（见 admin/dashboard.js）。
 const h = require('../lib/harness')
 
 ;(async () => {
@@ -6,13 +6,13 @@ const h = require('../lib/harness')
   const { page: p, errs } = await h.openPage(b, { viewport: { width: 1440, height: 900 } })
   await h.login(p)
 
-  // 首页就是对话页：没有仪表盘卡片
-  await p.goto(h.A + '/#/')
+  // 助手页就是对话页：没有仪表盘卡片
+  await p.goto(h.A + '/#/assistant')
   await p.waitForSelector('.ai-chat', { timeout: 30000 })
   await p.waitForTimeout(800)
-  h.check('首页是 AI 助手', await p.locator('.ai-chat').isVisible())
-  h.check('首页不再有仪表盘卡片', (await p.locator('.cards').count()) === 0)
-  h.check('首页不再是概览卡片页', (await p.locator('.el-descriptions').count()) === 0)
+  h.check('助手页是 AI 对话', await p.locator('.ai-chat').isVisible())
+  h.check('助手页没有仪表盘卡片', (await p.locator('.cards').count()) === 0)
+  h.check('助手页没有运行信息卡', (await p.locator('.el-descriptions').count()) === 0)
 
   const greeting = await p.locator('.empty-title').innerText()
   h.check('有对话页问候语', greeting.includes('rtunnel'), greeting)
@@ -30,7 +30,7 @@ const h = require('../lib/harness')
     (await p.locator('.el-dropdown-menu:visible').innerText()).includes('模型设置'))
   await p.keyboard.press('Escape')
   await p.waitForTimeout(300)
-  h.check('首页不再有全屏按钮', !/全屏/.test(head), head.slice(0, 120))
+  h.check('助手页没有全屏按钮', !/全屏/.test(head), head.slice(0, 120))
   h.check('有设备上下文选择', (await p.locator('.panel-head .el-select').count()) >= 1)
 
   // 未配置模型：点建议填进输入框并引导去配置，而不是发空请求
@@ -73,16 +73,16 @@ const h = require('../lib/harness')
   h.check('点回到底端直接到页面底端', nearEnd)
   await p.evaluate(() => { const d = document.getElementById('ui-tall'); if (d) d.remove() })
 
-  // 仪表盘在「概览」，不再嵌助手
-  await p.goto(h.A + '/#/overview')
+  // 首页是仪表盘，助手只在 /assistant
+  await p.goto(h.A + '/#/')
   await p.waitForSelector('.cards', { timeout: 20000 })
-  h.check('概览有统计卡片', (await p.locator('.cards .stat').count()) >= 4)
-  h.check('概览不再嵌助手', (await p.locator('.ai-chat').count()) === 0)
+  h.check('首页是仪表盘', (await p.locator('.cards .stat').count()) >= 4)
+  h.check('仪表盘不嵌助手', (await p.locator('.ai-chat').count()) === 0)
 
-  // 概览的 AI 诊断 → 回首页并带着问题
+  // 仪表盘的 AI 诊断 → 助手页并带着问题
   await p.locator('button', { hasText: 'AI 诊断' }).first().click()
   await p.waitForTimeout(900)
-  h.check('AI 诊断回到首页', !p.url().includes('#/overview') && (await p.locator('.ai-chat').count()) === 1,
+  h.check('AI 诊断打开助手页', p.url().includes('#/assistant') && (await p.locator('.ai-chat').count()) === 1,
     p.url())
   h.check('AI 诊断把问题带进输入框',
     (await p.locator('.composer textarea').inputValue()).includes('平台巡检'),
@@ -97,8 +97,8 @@ const h = require('../lib/harness')
   await p.waitForTimeout(500)
   await p.locator('aside.side .logo').dispatchEvent('click')
   await p.waitForTimeout(700)
-  h.check('点侧栏品牌回对话首页', /#\/$/.test(p.url()) || p.url().endsWith('#/'), p.url())
-  h.check('回到首页看到助手', await p.locator('.ai-chat').isVisible())
+  h.check('点侧栏品牌回仪表盘', /#\/$/.test(p.url()) || p.url().endsWith('#/'), p.url())
+  h.check('回到首页看到仪表盘', await p.locator('.cards').isVisible())
 
   // 手机上品牌在页头
   await p.setViewportSize({ width: 420, height: 820 })

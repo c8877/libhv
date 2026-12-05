@@ -19,6 +19,7 @@ DIST=${RTUNNEL_ADMIN_DIST:-$ROOT/rtunnel/relay/admin/web/dist}
 SUITES=(
   admin/smoke
   admin/home
+  admin/dashboard
   admin/deploy
   admin/deploy-quick
   admin/lan-scan

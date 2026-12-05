@@ -13,7 +13,7 @@
         </el-descriptions-item>
         <el-descriptions-item label="显示名">{{ profile.display_name || '—' }}</el-descriptions-item>
         <el-descriptions-item label="默认页面">
-          {{ profile.default_page === 'agents' ? '设备列表' : '概览' }}
+          {{ profile.default_page === 'agents' ? '设备列表' : '仪表盘' }}
         </el-descriptions-item>
         <el-descriptions-item label="时间格式">
           {{ profile.time_format === 'relative' ? '相对时间' : '本地时间' }}
@@ -50,7 +50,7 @@
         </el-form-item>
         <el-form-item label="默认页面">
           <el-select v-model="pf.default_page" style="width: 100%">
-            <el-option label="概览" value="overview" />
+            <el-option label="仪表盘" value="overview" />
             <el-option label="设备列表" value="agents" />
           </el-select>
         </el-form-item>

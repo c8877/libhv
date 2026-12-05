@@ -124,10 +124,10 @@ function focusMain() {
 
 // 手机底部导航：只放最常用的几页，按权限过滤；没有的就不占位
 const tabs = computed(() => [
-  { path: '/', icon: 'ChatDotRound', label: '助手', show: can('ai.chat') },
+  { path: '/', icon: 'Odometer', label: '仪表盘', show: can('device.view') },
   { path: '/agents', icon: 'Monitor', label: '设备', show: can('device.view') },
+  { path: '/assistant', icon: 'ChatDotRound', label: '助手', show: can('ai.chat') },
   { path: '/alerts', icon: 'Bell', label: '告警', show: can('alert.read') },
-  { path: '/overview', icon: 'Odometer', label: '概览', show: can('device.view') },
   { path: '/profile', icon: 'Avatar', label: '我的', show: true },
 ].filter((t) => t.show))
 const tabActive = (path) => (path === '/' ? route.path === '/' : route.path.startsWith(path))

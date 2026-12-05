@@ -73,7 +73,7 @@ const h = require('../lib/harness')
   await pane.locator('.el-form-item', { hasText: '令牌有效期' }).locator('.el-select').click()
   await p.locator('.el-select-dropdown__item:visible', { hasText: '10 分钟' }).click()
   await p.waitForTimeout(300)
-  await pane.locator('button', { hasText: '生成命令' }).click()
+  await pane.locator('button', { hasText: '生成安装命令' }).click()
   await p.waitForTimeout(900)
 
   h.check('请求带上变体与有效期',
@@ -108,7 +108,7 @@ const h = require('../lib/harness')
 
   // 一次性下载：点按钮 → 生成 URL 并复制；再点会生成新链接
   h.check('下载区可见', (await pane.innerText()).includes('直接下载 agent'))
-  await pane.locator('button', { hasText: '复制下载链接' }).click()
+  await pane.locator('button', { hasText: '生成下载链接' }).click()
   await p.waitForTimeout(600)
   h.check('下载请求带上变体与架构',
     dlPosted && dlPosted.variant === 'lite' && dlPosted.arch === 'x86_64', dlPosted)
@@ -120,7 +120,7 @@ const h = require('../lib/harness')
   h.check('下载区显示剩余有效期', /剩余|已过期/.test(dlMeta), dlMeta)
   h.check('下载区显示文件名与次数限制', dlMeta.includes('rtunnel-agent-web') && dlMeta.includes('下载一次后失效'), dlMeta)
 
-  await pane.locator('button', { hasText: '复制下载链接' }).click()
+  await pane.locator('button', { hasText: '生成下载链接' }).click()
   await p.waitForTimeout(600)
   h.check('再次点击生成新链接', dlSeq === 2, dlSeq)
 

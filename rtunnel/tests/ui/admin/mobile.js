@@ -12,8 +12,8 @@ const h = require('../lib/harness')
     await page.waitForTimeout(1200)
   }
 
-  // ---------------------------------------------------------------- AI 首页
-  await goto('')
+  // ---------------------------------------------------------------- AI 助手页
+  await goto('assistant')
   await page.waitForSelector('.composer-inner', { timeout: 20000 })
   const home = await page.evaluate(() => {
     const c = document.querySelector('.composer-inner').getBoundingClientRect()

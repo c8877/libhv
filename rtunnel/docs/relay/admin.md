@@ -383,8 +383,8 @@ http://B:9443/device/<devid>/<port>/<path>
 
 ## AI 助手
 
-登录后的首页就是对话页（参考 DeepSeek chat：居中对话、底部输入框、历史会话抽屉），
-仪表盘在「概览」。设计细节见 [`../uiue.md`](../uiue.md) 的「对话页」。
+对话页在 `/assistant`（侧栏「工作台 → AI 助手」，参考 DeepSeek chat：居中对话、底部输入框、
+历史会话抽屉）；登录后的首页是仪表盘 `/`。设计细节见 [`../uiue.md`](../uiue.md) 的「对话页」。
 
 能力：
 

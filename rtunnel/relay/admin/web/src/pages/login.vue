@@ -64,7 +64,7 @@ async function submit() {
     if (auth.setupDone) await login(form.username, form.password)
     else await setup(form.token, form.username, form.password)
     ElMessage.success(auth.setupDone ? '已登录' : '管理员已创建')
-    const want = auth.profile && auth.profile.default_page === 'agents' ? '/agents' : '/overview'
+    const want = auth.profile && auth.profile.default_page === 'agents' ? '/agents' : '/'
     router.replace(want)
   } catch (e) {
     error.value = e.message || '操作失败'
