@@ -280,6 +280,9 @@ tbody tr:last-child td { border-bottom: 0; }
   var state = { data: null, token: '' };
   var $ = function (id) { return document.getElementById(id); };
   var toastTimer = null;
+  // 表单里用户改过、但还没保存的内容，轮询不能覆盖它。
+  // 只靠 document.activeElement 不够：光标移到下一个字段后，上一个字段就会被状态覆盖。
+  var dirty = { conn: false, socks: false };
 
   function toast(msg, isErr) {
     var el = $('toast');
@@ -397,8 +400,10 @@ tbody tr:last-child td { border-bottom: 0; }
     $('endpoint').textContent = d.endpoint || (d.endpoints && d.endpoints[0]) || '';
 
     $('db-path').textContent = d.db || '-';
-    if (document.activeElement !== $('conn-server')) $('conn-server').value = d.server || '';
-    if (document.activeElement !== $('conn-port')) $('conn-port').value = d.port || 18443;
+    if (!dirty.conn) {
+      $('conn-server').value = d.server || '';
+      $('conn-port').value = d.port || 18443;
+    }
     $('conn-token').placeholder = configured ? '已配置，留空保持不变' : 'rtk-...';
 
     var hasServer = !!(d.server || (d.endpoints && d.endpoints.length));
@@ -412,9 +417,11 @@ tbody tr:last-child td { border-bottom: 0; }
     $('ov-error').textContent = online ? '' : (d.last_error || '');
 
     var socks = d.socks || {};
-    $('socks-enabled').checked = !!socks.enabled;
-    if (document.activeElement !== $('socks-host')) $('socks-host').value = socks.host || '';
-    if (document.activeElement !== $('socks-port')) $('socks-port').value = socks.port || '';
+    if (!dirty.socks) {
+      $('socks-enabled').checked = !!socks.enabled;
+      $('socks-host').value = socks.host || '';
+      $('socks-port').value = socks.port || '';
+    }
     $('socks-uds').textContent = socks.uds ? ('当前使用 Unix Socket: ' + socks.uds + '（应用后切换到 TCP）') : '';
 
     var fbody = $('fwd-body');
@@ -499,6 +506,14 @@ tbody tr:last-child td { border-bottom: 0; }
     });
   });
 
+  ['conn-server', 'conn-port', 'conn-token'].forEach(function (id) {
+    $(id).addEventListener('input', function () { dirty.conn = true; });
+  });
+  ['socks-host', 'socks-port'].forEach(function (id) {
+    $(id).addEventListener('input', function () { dirty.socks = true; });
+  });
+  $('socks-enabled').addEventListener('change', function () { dirty.socks = true; });
+
   $('connform').addEventListener('submit', function (e) {
     e.preventDefault();
     var body = {
@@ -508,17 +523,23 @@ tbody tr:last-child td { border-bottom: 0; }
     var token = $('conn-token').value.trim();
     if (token) body.token = token;
     command('/api/v1/connection', body, '连接配置已保存').then(function (ok) {
-      if (ok) $('conn-token').value = '';
+      if (!ok) return;
+      dirty.conn = false;
+      $('conn-token').value = '';
+      refresh();   // 保存后用后端规范化后的地址/端口回填（例如补上默认端口）
     });
   });
 
   $('socksform').addEventListener('submit', function (e) {
     e.preventDefault();
+    var enabled = $('socks-enabled').checked;
     command('/api/v1/socks', {
-      enabled: $('socks-enabled').checked,
+      enabled: enabled,
       host: $('socks-host').value.trim(),
       port: Number($('socks-port').value)
-    }, $('socks-enabled').checked ? 'SOCKS5 已启动' : 'SOCKS5 已停止');
+    }, enabled ? 'SOCKS5 已启动' : 'SOCKS5 已停止').then(function (ok) {
+      if (ok) { dirty.socks = false; refresh(); }
+    });
   });
 
   $('fwdform').addEventListener('submit', function (e) {

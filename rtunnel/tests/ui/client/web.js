@@ -27,6 +27,20 @@ const { C, CTOK, RP, check, launch, openPage, shot, finish } = require('../lib/h
   const hint = await page.locator('.card', { hasText: '连接与鉴权' }).innerText()
   check('提示同时写明 18443 与 9443 的区别', hint.includes('18443') && hint.includes('9443'), hint)
 
+  // 状态每 2s 轮询一次；光标离开后也不能把刚输入的内容冲掉
+  await page.fill('#conn-server', '192.168.1.133')
+  await page.click('#conn-port')
+  await page.waitForTimeout(2600)
+  check('轮询不覆盖已输入的 relay 地址',
+    (await page.inputValue('#conn-server')) === '192.168.1.133', await page.inputValue('#conn-server'))
+  await page.fill('#conn-server', '')
+  await page.fill('#conn-port', '18443')
+
+  await page.locator('#socks-enabled').check()
+  await page.waitForTimeout(2600)
+  check('轮询不覆盖 SOCKS5 开关', await page.locator('#socks-enabled').isChecked())
+  await page.locator('#socks-enabled').uncheck()
+
   // 只填令牌、不填地址：不能悄悄连本机
   await page.fill('#conn-token', CTOK)
   await page.click('#connform button[type=submit]')
