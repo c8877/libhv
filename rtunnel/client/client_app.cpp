@@ -314,9 +314,8 @@ void ClientApp::onReady() {
 }
 
 void ClientApp::onAuthInfo(const char* username) {
-    if (user[0] == '\0' && username != NULL && username[0] != '\0') {
-        snprintf(user, sizeof(user), "%s", username);
-    }
+    // 换令牌重连后要跟着更新：只在为空时赋值会让页面一直显示上一个账号。
+    if (username != NULL && username[0] != '\0') snprintf(user, sizeof(user), "%s", username);
 }
 
 int ClientApp::openTty() {
@@ -831,6 +830,7 @@ void ClientApp::resetDeviceCache() {
     relay_devices_total_ = 0;
     relay_devices_ms_ = 0;
     relay_devices_loading_ = false;
+    dev_list_req_ms_ = 0;
     relay_devices_error_.clear();
     dev_list_sid_ = 0;
     dev_list_next_offset_ = 0;
@@ -859,6 +859,7 @@ void ClientApp::requestDeviceList(int offset) {
     if (offset <= 0) relay_devices_next_.clear();
     dev_list_sid_ = next_ctl_sid_++;
     dev_list_next_offset_ = offset > 0 ? offset : 0;
+    dev_list_req_ms_ = hloop_now_ms(loop);
     relay_devices_loading_ = true;
     relay_devices_error_.clear();
     rtnp::Writer w;
@@ -924,6 +925,7 @@ void ClientApp::onDeviceList(rtnp::Frame* f) {
     relay_devices_next_.clear();
     relay_devices_total_ = total;
     relay_devices_loading_ = false;
+    dev_list_req_ms_ = 0;
     relay_devices_ms_ = hloop_now_ms(loop);
     logf_("[client] device list: %d/%d", (int)json::parse(relay_devices_, nullptr, false).size(), total);
 }
@@ -943,8 +945,14 @@ void ClientApp::onDeviceInfo(rtnp::Frame* f) {
 }
 
 void ClientApp::maybeRefreshDevices() {
-    if (!ready() || relay_devices_loading_) return;
+    if (!ready()) return;
     uint64_t now = hloop_now_ms(loop);
+    if (relay_devices_loading_) {
+        // 回复丢一帧就永久卡在「刷新中」；超过 5 秒当失败，允许下一轮重发。
+        if (dev_list_req_ms_ == 0 || now - dev_list_req_ms_ < 5000) return;
+        relay_devices_loading_ = false;
+        relay_devices_error_ = "设备列表请求超时，正在重试";
+    }
     if (relay_devices_ms_ != 0 && now - relay_devices_ms_ < 10000) return;
     requestDeviceList(0);
 }

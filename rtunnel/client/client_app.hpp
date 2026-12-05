@@ -88,6 +88,7 @@ public:
     int         relay_devices_total_ = 0;
     uint64_t    relay_devices_ms_ = 0;       // 最近一次完整拉取的时刻（单调）
     bool        relay_devices_loading_ = false;
+    uint64_t    dev_list_req_ms_ = 0;        // 本次请求发出的时刻，用于超时重试
     std::string relay_devices_error_;
     uint32_t    dev_list_sid_ = 0;
     int         dev_list_next_offset_ = 0;
