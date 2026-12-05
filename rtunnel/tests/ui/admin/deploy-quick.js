@@ -130,7 +130,7 @@ const h = require('../lib/harness')
   await p.waitForTimeout(700)
   h.check('agent 下载请求带组件/架构/变体/最新版本',
     dlPosted && dlPosted.component === 'agent' && dlPosted.arch === 'x86_64' &&
-    dlPosted.variant === 'lite' && dlPosted.version === '', dlPosted)
+    dlPosted.variant === 'lite' && dlPosted.version === '1.4.363', dlPosted)
   const dlCmd = (await p.locator('pre.cmd').last().innerText()).trim()
   h.check('下载区给出可执行 curl 命令',
     /^curl -k 'https:\/\/relay:9443\/download\/dl-test1\?e=\d+' -o 'rtunnel-agent-lite-1\.4\.363-x86_64\.tar\.gz'$/
@@ -150,9 +150,18 @@ const h = require('../lib/harness')
   // client：版本、架构都能选，选中旧版本后按该版本生成
   await pane.locator('.el-radio-button', { hasText: 'client' }).click()
   await p.waitForTimeout(700)
-  const clientNote = await pane.locator('.dq-dl-note').innerText()
-  h.check('client 提示最新版本', clientNote.includes('1.4.366'), clientNote)
-  h.check('切到 client 会重新取可下载版本', clientNote.includes('client 装在本机'), clientNote)
+  const clientVer = await pane.locator('.dq-dl .el-select').first().innerText()
+  h.check('client 默认选中最新的具体版本', clientVer.includes('1.4.366') && clientVer.includes('最新'), clientVer)
+  h.check('切到 client 会重新取可下载版本',
+    (await pane.locator('.dq-dl-note').innerText()).includes('client 装在本机'))
+  await pane.locator('.dq-dl .el-select').first().click()
+  await p.waitForSelector('.el-select-dropdown__item:visible', { timeout: 5000 })
+  const clientVers = await p.locator('.el-select-dropdown__item:visible').allInnerTexts()
+  h.check('client 版本下拉包含历史版本',
+    clientVers.some((t) => t.trim() === '1.4.366（最新）') && clientVers.some((t) => t.trim() === '1.4.360'),
+    clientVers)
+  await p.keyboard.press('Escape')
+  await p.waitForTimeout(200)
 
   await pane.locator('.dq-dl .el-select').first().click()
   await p.waitForSelector('.el-select-dropdown__item:visible', { timeout: 5000 })

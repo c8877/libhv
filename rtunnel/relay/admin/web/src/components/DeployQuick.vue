@@ -73,10 +73,10 @@
           <el-radio-button value="agent">agent</el-radio-button>
           <el-radio-button value="client">client</el-radio-button>
         </el-radio-group>
-        <el-select v-model="dlVersion" :loading="dlLoading" :class="compact ? 'w150' : 'w170'"
-                   placeholder="最新版本">
-          <el-option value="" label="最新版本" />
-          <el-option v-for="v in dlVersionOptions" :key="v" :value="v" :label="v" />
+        <el-select v-model="dlVersion" :loading="dlLoading" :class="compact ? 'w170' : 'w190'"
+                   :placeholder="dlLoading ? '读取版本…' : '仓库里没有包'">
+          <el-option v-for="v in dlVersions" :key="v" :value="v"
+                     :label="v === dlLatest ? v + '（最新）' : v" />
         </el-select>
         <el-select v-model="dlArch" :class="compact ? 'w120' : 'w140'">
           <el-option v-for="a in dlArches" :key="a" :value="a" :label="a" />
@@ -85,8 +85,9 @@
       </div>
       <div class="muted dq-dl-note">
         <template v-if="!dlLoading && !dlOptions.length">文件仓库里还没有已发布的 {{ dlComponent }} 包</template>
-        <template v-else-if="dlComponent === 'agent'">最新 {{ dlLatest }} · 变体跟随上方「安装包」：{{ form.variant }}</template>
-        <template v-else>最新 {{ dlLatest }} · client 装在本机，用于端口转发、SOCKS5 和串口</template>
+        <template v-else-if="dlVersion && dlVersion !== dlLatest">旧版本 {{ dlVersion }}，最新是 {{ dlLatest }}</template>
+        <template v-else-if="dlComponent === 'agent'">变体跟随上方「安装包」选择：{{ form.variant }}</template>
+        <template v-else>client 装在本机，用于端口转发、SOCKS5 和串口</template>
       </div>
       <template v-if="dresult">
         <div class="cmdbox">
@@ -156,8 +157,6 @@ const dlVersions = computed(() => {
   return out
 })
 const dlLatest = computed(() => dlVersions.value[0] || '')
-// 「最新」已经由第一项覆盖，下拉里只列其余版本
-const dlVersionOptions = computed(() => dlVersions.value.slice(1))
 const dlArches = computed(() => {
   const v = dlVersion.value || dlLatest.value
   const out = []
@@ -184,6 +183,9 @@ async function loadDownloadOptions() {
     dlOptions.value = []
   } finally {
     dlLoading.value = false
+    const vs = dlVersions.value
+    // 默认就选最新版本，不在下拉里留一个口径模糊的「最新」项
+    if (!vs.includes(dlVersion.value)) dlVersion.value = vs[0] || ''
     if (!dlArches.value.includes(dlArch.value)) dlArch.value = dlArches.value[0]
   }
 }
@@ -323,6 +325,7 @@ onBeforeUnmount(() => {
 .w150 { width: 150px; }
 .w160 { width: 160px; }
 .w170 { width: 170px; }
+.w190 { width: 190px; }
 .w260 { width: 260px; }
 .w340 { width: 340px; }
 .unit { margin-left: 10px; }
