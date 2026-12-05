@@ -41,9 +41,10 @@ curl -fsSLk 'https://relay:9443/install/atk-…?server=10.0.0.10:18443&allow=22'
 
 不想在目标机上执行安装脚本、只想先拿到 agent 安装包时，用「部署 → 一键安装 → 直接下载 agent」：
 
-1. 选架构（x86_64 / aarch64 / armv7l），点「复制下载链接」；
+1. 选架构（x86_64 / aarch64 / armv7l），点「生成下载链接」；
 2. 页面调用 `POST /api/v1/deploy/agent-download {variant,arch}`，返回
-   `https://relay:9443/download/dl-…?e=<expires_ms>`，同时自动复制到剪贴板；
+   `https://relay:9443/download/dl-…?e=<expires_ms>`，并给出一条可直接粘贴的命令
+   `curl -k '<url>' -o '<filename>'`（自动复制，"只复制链接"可单独取 URL）；
 3. URL 600 秒内有效，且只能成功下载一次；再次点按钮会生成新 URL，并立即作废上一条未使用的链接。
 
 令牌只存在 `deploy_download_tokens` 表里（SHA-256，不存明文），绑定具体安装包路径；

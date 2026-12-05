@@ -79,9 +79,10 @@
       </div>
       <template v-if="dresult">
         <div class="cmdbox">
-          <pre class="cmd mono">{{ dresult.url }}</pre>
+          <pre class="cmd mono">{{ dlCommand }}</pre>
           <div class="cmdact">
-            <el-button size="small" @click="copyDownload">复制</el-button>
+            <el-button size="small" @click="copyDownload">复制命令</el-button>
+            <el-button size="small" link type="primary" @click="copyDownloadUrl">只复制链接</el-button>
           </div>
         </div>
         <div class="cmdmeta">
@@ -129,6 +130,12 @@ const dbusy = ref(false)
 const dresult = ref(null)
 const dleft = ref('')
 const dexpired = computed(() => !!dresult.value && Date.now() >= dresult.value.expires_at_ms)
+// 直接给可执行命令：URL 带 ?e=&s= 查询串，必须带引号，否则 shell 会把 & 当后台符
+const dlCommand = computed(() => {
+  const d = dresult.value
+  if (!d) return ''
+  return "curl -k '" + d.url + "' -o '" + d.filename + "'"
+})
 
 function defaultInstallServer() {
   return (location.hostname || '127.0.0.1') + ':18443'
@@ -202,8 +209,8 @@ async function genDownload() {
     })
     tick()
     try {
-      await navigator.clipboard.writeText(dresult.value.url)
-      ElMessage.success('已生成并复制，600 秒内有效且只能下载一次')
+      await navigator.clipboard.writeText(dlCommand.value)
+      ElMessage.success('已生成并复制下载命令，600 秒内有效且只能下载一次')
     } catch (e) {
       ElMessage.warning('已生成，浏览器未允许自动复制，请手动复制下方链接')
     }
@@ -215,6 +222,16 @@ async function genDownload() {
 }
 
 async function copyDownload() {
+  if (!dlCommand.value) return
+  try {
+    await navigator.clipboard.writeText(dlCommand.value)
+    ElMessage.success('下载命令已复制')
+  } catch (e) {
+    ElMessage.error('复制失败：' + e.message)
+  }
+}
+
+async function copyDownloadUrl() {
   const url = dresult.value && dresult.value.url
   if (!url) return
   try {
