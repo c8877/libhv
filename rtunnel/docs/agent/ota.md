@@ -43,7 +43,7 @@ relay 下发安装指令，统一记录在 `tasks`（`kind: "ota"`）。任务�
 |---|---|
 | 包校验/解包/`--version` 自检失败 | 不动现场，旧版继续跑 |
 | `install.sh` 失败 | 软链还没切换（切换是最后一步），旧版继续跑 |
-| root helper/unit 需要升级、路径不可信或服务不健康 | 安装前拒绝且不切主程序，必须从部署页以 root 重装 |
+| root helper/unit 需要升级、路径可被 `rtunnel` 改写或服务不健康 | 安装前拒绝且不切主程序，必须从部署页以 root 重装 |
 | 新版本连续 3 次没起来、连不上 relay 或 root helper 确认失败 | `agent-boot-check.sh` 把主程序软链切回 `state/previous`，任务显示确认失败；不会改动 root helper |
 | 手动回滚 | `/opt/rtunnel/agent/install.sh --rollback`，然后重启服务 |
 
@@ -55,8 +55,9 @@ relay 下发安装指令，统一记录在 `tasks`（`kind: "ota"`）。任务�
 - 配置里 `"ota": true`（部署包自带 `/opt/data/etc/rtunnel-agent.json` 默认开启）。
 - 只对常驻 agent 生效；按需 agent（`a:<user>`）拒绝。
 - `/opt/rtunnel/agent` 必须由运行用户 `rtunnel` 可写，`/opt/data/etc` 只给配置读取和能力 JSON 写回。
-  `/opt/rtunnel/agent-root` 及所有父目录必须由 root 拥有且不可由普通用户改写，root unit
-  固定从该独立目录启动。旧版 root unit 仍从可写主程序目录启动时，先走 root 部署重装迁移。
+  `/opt/rtunnel/agent-root` 及以下必须由 root 拥有且组/其他不可写；`/opt`、`/opt/rtunnel` 只要
+  `rtunnel` 写不了即可（允许管理员拥有，安装器会实测），root unit 固定从该独立目录启动。
+  旧版 root unit 仍从可写主程序目录启动时，先走 root 部署重装迁移。
 - root helper/unit 有变化时不能通过非 root OTA 更新，需以 root 执行部署安装（`--start`）。
   OTA 的自动回滚只针对主进程；root 重装失败需按设备的系统服务恢复流程处理。
 - 升级会重启 agent，隧道与 shell 会断。

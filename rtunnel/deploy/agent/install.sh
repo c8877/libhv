@@ -61,6 +61,35 @@ done
 BIN=$PREFIX/bin
 STATE=$PREFIX/state
 
+# 两条 unit 固定使用 rtunnel；安装期的路径检查也按这个账号判断可写性。
+RUN_USER=${RTUNNEL_AGENT_USER:-rtunnel}
+[ "$RUN_USER" = rtunnel ] || { echo "unit 固定使用 rtunnel，不能设置 RTUNNEL_AGENT_USER=$RUN_USER" >&2; exit 2; }
+
+# 特权执行路径是否可被运行用户改写。
+# root 安装时优先以目标用户实测（用户尚未创建时按权限位推断）；
+# 非 root OTA 的当前进程就是运行用户，直接 test -w。
+path_writable_by_agent() {
+    if [ "$(id -u)" != 0 ]; then
+        [ -w "$1" ]
+        return $?
+    fi
+    if id -u "$RUN_USER" >/dev/null 2>&1; then
+        su -s /bin/sh "$RUN_USER" -c "test -w '$1'" >/dev/null 2>&1
+        return $?
+    fi
+    mode=$(stat -c %a "$1" 2>/dev/null) || return 0
+    [ $((0$mode & 0002)) -ne 0 ] && return 0
+    [ $((0$mode & 0020)) -ne 0 ] && [ "$(stat -c %g "$1" 2>/dev/null)" != 0 ] && return 0
+    return 1
+}
+
+# 由 root 管理、绝不能交给运行用户的目录：root 拥有且组/其他不可写。
+root_owned_dir() {
+    [ ! -L "$1" ] || return 1
+    uid=$(stat -c %u "$1" 2>/dev/null) && mode=$(stat -c %a "$1" 2>/dev/null) || return 1
+    [ "$uid" = 0 ] && [ $((0$mode & 0022)) -eq 0 ]
+}
+
 # 临时前缀（测试/容器）默认把配置放在 prefix 下，正常安装仍用设备数据分区
 if [ "$PREFIX" != "/opt/rtunnel/agent" ] && [ -z "${RTUNNEL_CONF_DIR:-}" ]; then
     CONF_DIR=$PREFIX/etc
@@ -138,12 +167,16 @@ if [ "$(id -u)" != 0 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] &&
     [ "$(stat -c %u "/etc/systemd/system/$ROOT_UNIT" 2>/dev/null)" = 0 ] || {
         echo "root 辅助 unit 不匹配或路径不安全；请通过部署页以 root 重装 agent" >&2; exit 5;
     }
+    # 只要求运行用户改不了这条路径，不要求 /opt 等祖先归 root：
+    # 允许由管理员拥有的 /opt（如 755 admin:admin），只要 rtunnel 无写权限。
     for p in /opt /opt/rtunnel /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin "$ROOT_BIN"; do
-        [ ! -L "$p" ] && [ "$(stat -c %u "$p" 2>/dev/null)" = 0 ] &&
-        mode=$(stat -c %a "$p") && [ $((0$mode & 0022)) -eq 0 ] || {
+        [ ! -L "$p" ] && ! path_writable_by_agent "$p" || {
             echo "root 辅助程序执行路径不安全：$p；请通过部署页以 root 重装" >&2; exit 5;
         }
     done
+    [ "$(stat -c %u "$ROOT_BIN" 2>/dev/null)" = 0 ] || {
+        echo "root 辅助程序属主不是 root；请通过部署页以 root 重装" >&2; exit 5;
+    }
     [ "$("$ROOT_BIN" --helper-id 2>/dev/null)" = "$HELPER_ID" ] || {
         echo "root 辅助程序需要升级；请通过部署页以 root 重装 agent，OTA 未切换" >&2; exit 5;
     }
@@ -185,14 +218,18 @@ fi
 if [ "$(id -u)" = 0 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] &&
    [ "$PREFIX" = /opt/rtunnel/agent ]; then
     if [ "${RTUNNEL_INSTALL_NO_ROOT_HELPER:-0}" != 1 ]; then
-        for dir in /opt /opt/rtunnel /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin; do
+        # 祖先目录（/opt、/opt/rtunnel）只要运行用户写不了即可，允许管理员拥有；
+        # /opt/rtunnel/agent-root 及以下由本脚本创建，必须归 root 且组/其他不可写。
+        for dir in /opt /opt/rtunnel; do
             [ ! -L "$dir" ] || { echo "root helper 路径含软链：$dir" >&2; exit 1; }
             [ ! -e "$dir" ] || [ -d "$dir" ] || { echo "root helper 路径不是目录：$dir" >&2; exit 1; }
-            [ ! -e "$dir" ] || {
-                uid=$(stat -c %u "$dir"); mode=$(stat -c %a "$dir")
-                [ "$uid" = 0 ] && [ $((0$mode & 0022)) -eq 0 ] || {
-                    echo "root helper 父目录属主/权限不安全：$dir" >&2; exit 1;
-                }
+            [ ! -e "$dir" ] || ! path_writable_by_agent "$dir" || {
+                echo "运行用户可改写 root helper 路径：$dir" >&2; exit 1;
+            }
+        done
+        for dir in /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin; do
+            [ ! -e "$dir" ] || root_owned_dir "$dir" || {
+                echo "root helper 目录属主/权限不安全：$dir" >&2; exit 1;
             }
         done
         [ ! -L "$ROOT_BIN" ] || { echo "root helper 可执行文件不能是软链" >&2; exit 1; }
@@ -269,23 +306,20 @@ fi
 #     重启/关机若安装了 sudo，仍须输入密码并由 sudo -S 校验。
 #     nmap 的 cap_net_raw 直接加在 nmap 可执行文件上，不经过 sudo。
 #     远程命令和终端会以这个用户身份执行 —— 这是降权的主要目的。
-RUN_USER=${RTUNNEL_AGENT_USER:-rtunnel}
-# 两个 unit 固定使用 rtunnel；不能只改安装期账号而保留旧 unit 的身份。
-[ "$RUN_USER" = rtunnel ] || { echo "unit 固定使用 rtunnel，不能设置 RTUNNEL_AGENT_USER=$RUN_USER" >&2; exit 2; }
-
 # root 侧独立二进制绝不从 rtunnel 可写路径运行；先停掉旧 unit，防止旧版通过
 # __quit 或 systemd 重启旧的 /opt/rtunnel/agent/bin/rtunnel-agent。
 if [ "$(id -u)" = 0 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] &&
    [ "$PREFIX" = /opt/rtunnel/agent ]; then
     if [ "${RTUNNEL_INSTALL_NO_ROOT_HELPER:-0}" != 1 ]; then
         mkdir -p /opt/rtunnel/agent-root/bin
-        for dir in /opt /opt/rtunnel /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin; do
-            uid=$(stat -c %u "$dir")
-            mode=$(stat -c %a "$dir")
-            [ "$uid" = 0 ] && [ $((0$mode & 0022)) -eq 0 ] || {
-                echo "root helper 父目录属主/权限不安全：$dir（uid=$uid mode=$mode）" >&2; exit 1;
+        for dir in /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin; do
+            root_owned_dir "$dir" || {
+                echo "root helper 目录属主/权限不安全：$dir" >&2; exit 1;
             }
         done
+        [ ! -e /opt/rtunnel ] || ! path_writable_by_agent /opt/rtunnel || {
+            echo "运行用户可改写 root helper 路径：/opt/rtunnel" >&2; exit 1;
+        }
         if [ -e "$ROOT_BIN" ]; then
             uid=$(stat -c %u "$ROOT_BIN")
             mode=$(stat -c %a "$ROOT_BIN")
