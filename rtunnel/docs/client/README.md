@@ -56,6 +56,9 @@ Host pile
 | `--server/--port --token` | relay 地址与 `rtk-` 令牌（身份由令牌决定）；`--server` 可重复或逗号分隔（最多 8 个，自动切换） |
 | `--socks5 HOST:PORT` / `unix:PATH` | 本地 SOCKS5 入口；可省略 |
 | `--forward 127.0.0.1:16022=devid:22` | 本地端口映射，可多次 |
+| `--tty devid:/dev/ttyUSB0@115200,8N1:/tmp/link` | 把设备串口映射成本地 PTY；最后一段是可选的软链路径 |
+| `--web 127.0.0.1:8081` | 启动本地控制台；只写端口时监听 `127.0.0.1` |
+| `--web-token TOKEN` | 控制台访问令牌；监听非回环地址时必填 |
 | `--allow-shell` | 允许 relay 通知本机按需拉起 agent（默认关） |
 | `--agent-path` / `--agent-idle` | agent 路径 / 空闲自退秒数（默认 15） |
 | `--tls-ca/--tls-cert/--tls-key/--tls-sni` | TLS / mTLS |
@@ -75,6 +78,30 @@ client 加 `--allow-shell`（默认关）后：
 
 client 只做“拉起/回收”，shell 逻辑完全复用 agent；relay 只多一个挂起状态和新控制帧，
 不在 A-B 连接上叠双角色。
+
+## 本地控制台
+
+```bash
+build/bin/rtunnel-client --server 192.168.1.133 --port 8443 --token rtk-... \
+    --forward 127.0.0.1:16022=board01:22 --web 127.0.0.1:8081
+
+# 浏览器打开 http://127.0.0.1:8081
+```
+
+页面由 client 内置，无需额外文件，可查看连接状态、活动会话、上下行字节和按需 agent，
+并在运行时增删端口映射、开关 SOCKS5、打开/关闭串口转发。改动只作用于当前进程，不写回
+命令行参数；重启 client 后恢复到启动时的配置。
+
+- **监听范围**：默认只监听回环地址。显式监听 `0.0.0.0` 等非回环地址时必须设置
+  `--web-token`，否则拒绝启动。设置令牌后访问 `http://HOST:8081/?token=TOKEN`，
+  页面会把令牌存进 sessionStorage 并放进 `X-Rtunnel-Token` 请求头。
+- **接口**：`GET /api/v1/status`、`POST /api/v1/socks`、`POST /api/v1/forward`、
+  `POST /api/v1/tty?action=open|close`、`POST /api/v1/child`、`GET /api/v1/health`。
+  写请求要求 `Content-Type: application/json`，浏览器跨站请求还会校验 `Origin` 与 `Host` 一致。
+- **串口不是真 UART**：波特率等参数只在打开时传给 agent；本地工具修改 termios 不会同步到
+  设备，调制解调器控制线、break、RS485 和硬件流控均不可用。断线重连后 PTY 会重建并更新软链，
+  已经打开旧 fd 的工具需要重新打开路径。
+- **端口映射删除**只关闭监听，不断开已经建立的连接。运行时最多 8 条，且监听端口不能重复。
 
 ## 多 relay
 

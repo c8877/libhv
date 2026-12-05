@@ -243,6 +243,11 @@ set(RTUNNEL_AGENT_HTML "${CMAKE_CURRENT_SOURCE_DIR}/agent/web/index.html")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RTUNNEL_AGENT_HTML}")
 rtunnel_embed_asset("${RTUNNEL_AGENT_HTML}" kAgentWebBlob "${CMAKE_CURRENT_BINARY_DIR}/generated/agent_web_html.hpp" "agent/web/index.html")
 
+# A 侧客户端本地控制台：单文件 HTML，直接内嵌进 rtunnel-client。
+set(RTUNNEL_CLIENT_HTML "${CMAKE_CURRENT_SOURCE_DIR}/client/web/index.html")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RTUNNEL_CLIENT_HTML}")
+rtunnel_embed_asset("${RTUNNEL_CLIENT_HTML}" kClientWebBlob "${CMAKE_CURRENT_BINARY_DIR}/generated/client_web_html.hpp" "client/web/index.html")
+
 # AI 助手的平台能力提示词库：随二进制发布，改 md 重新构建即可生效
 set(RTUNNEL_AI_PROMPT "${CMAKE_CURRENT_SOURCE_DIR}/relay/admin/backend/ai/prompt_library.md")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RTUNNEL_AI_PROMPT}")
@@ -276,7 +281,8 @@ if (RTUNNEL_AGENT_WEB)
 endif()
 
 add_executable(rtunnel-client client/main.cpp client/client_app.cpp client/shell_client.cpp
-               client/client_repo.cpp)
+               client/client_repo.cpp client/client_web.cpp)
+target_include_directories(rtunnel-client PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 add_executable(rtnp-codec-test tests/codec_test.cpp)
 add_executable(rtunnel-endpoint-test tests/endpoint_test.cpp)
 add_executable(rtunnel-ota-test tests/ota_tracker_test.cpp relay/relay_ota.cpp)

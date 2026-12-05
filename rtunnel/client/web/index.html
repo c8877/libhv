@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rtunnel client</title>
+<style>
+:root {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --text: #1f2933;
+  --muted: #6b7785;
+  --line: #e3e8ee;
+  --accent: #2563eb;
+  --accent-soft: #e8efff;
+  --ok: #15803d;
+  --ok-soft: #e7f6ec;
+  --warn: #b45309;
+  --warn-soft: #fdf3e3;
+  --danger: #b91c1c;
+  --danger-soft: #fdeaea;
+  --radius: 10px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+               "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5; }
+header {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 12px 22px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.brand { display: flex; align-items: baseline; gap: 8px; font-weight: 650; font-size: 16px; }
+.brand span { color: var(--muted); font-weight: 400; font-size: 12px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+  border-radius: 999px; font-size: 12px; background: var(--warn-soft); color: var(--warn);
+}
+.chip.ok { background: var(--ok-soft); color: var(--ok); }
+.chip.bad { background: var(--danger-soft); color: var(--danger); }
+.chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.meta { color: var(--muted); font-size: 12px; }
+nav { display: flex; gap: 4px; margin-left: auto; flex-wrap: wrap; }
+nav button {
+  border: 0; background: transparent; color: var(--muted); padding: 7px 13px;
+  border-radius: 8px; cursor: pointer; font-size: 13px;
+}
+nav button:hover { background: var(--bg); color: var(--text); }
+nav button.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+main { max-width: 1080px; margin: 0 auto; padding: 20px 22px 48px; }
+section.tab { display: none; }
+section.tab.active { display: block; }
+.card {
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 16px 18px; margin-bottom: 16px;
+}
+.card h2 { margin: 0 0 12px; font-size: 14px; font-weight: 650; }
+.card h2 small { color: var(--muted); font-weight: 400; margin-left: 8px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.kv { display: grid; grid-template-columns: 96px 1fr; row-gap: 8px; font-size: 13px; }
+.kv dt { color: var(--muted); margin: 0; }
+.kv dd { margin: 0; word-break: break-all; }
+form.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+input, select {
+  height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px;
+  background: #fff; color: var(--text); font: inherit; min-width: 96px;
+}
+input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+input[type=checkbox] { height: auto; width: 16px; min-width: 0; accent-color: var(--accent); }
+button {
+  height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 7px;
+  background: #fff; color: var(--text); cursor: pointer; font: inherit;
+}
+button:hover { border-color: var(--accent); color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary:hover { filter: brightness(1.06); color: #fff; }
+button.danger { color: var(--danger); border-color: #f2c9c9; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+button.small { height: 26px; padding: 0 10px; font-size: 12px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th { color: var(--muted); font-weight: 500; font-size: 12px; }
+tbody tr:last-child td { border-bottom: 0; }
+.empty { color: var(--muted); padding: 10px 6px; font-size: 13px; }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-right: 6px; }
+.hint { color: var(--muted); font-size: 12px; margin-top: 10px; }
+#toast {
+  position: fixed; right: 20px; bottom: 20px; max-width: 420px; padding: 10px 14px;
+  border-radius: 8px; background: #111827; color: #fff; font-size: 13px;
+  opacity: 0; transform: translateY(8px); transition: .18s; pointer-events: none; z-index: 20;
+}
+#toast.show { opacity: .94; transform: none; }
+#toast.err { background: #991b1b; }
+#tokenbar { display: none; }
+#tokenbar.show { display: block; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.tag { display: inline-block; padding: 1px 7px; border-radius: 5px; background: var(--bg); color: var(--muted); font-size: 12px; }
+@media (max-width: 640px) {
+  header { padding: 10px 14px; }
+  nav { margin-left: 0; width: 100%; }
+  main { padding: 14px; }
+  .kv { grid-template-columns: 84px 1fr; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">rtunnel client <span id="ver">-</span></div>
+  <span id="state" class="chip">连接中</span>
+  <span class="meta" id="endpoint">-</span>
+  <nav id="tabs">
+    <button data-tab="overview" class="active">概览</button>
+    <button data-tab="forward">端口映射</button>
+    <button data-tab="tty">串口</button>
+    <button data-tab="streams">会话</button>
+  </nav>
+</header>
+
+<main>
+  <div class="card" id="tokenbar">
+    <h2>访问令牌</h2>
+    <form class="row" id="tokenform">
+      <label class="field">--web-token
+        <input id="tokeninput" type="password" autocomplete="off" placeholder="输入客户端启动时的令牌">
+      </label>
+      <button class="primary" type="submit">保存</button>
+    </form>
+    <div class="hint">令牌只保存在本标签页的 sessionStorage，关闭后需要重新输入。</div>
+  </div>
+
+  <section class="tab active" id="tab-overview">
+    <div class="grid">
+      <div class="card">
+        <h2>连接</h2>
+        <dl class="kv">
+          <dt>状态</dt><dd id="ov-state">-</dd>
+          <dt>当前 relay</dt><dd id="ov-endpoint">-</dd>
+          <dt>账号</dt><dd id="ov-user">-</dd>
+          <dt>运行时长</dt><dd id="ov-uptime">-</dd>
+          <dt>地址列表</dt><dd id="ov-endpoints">-</dd>
+        </dl>
+      </div>
+      <div class="card">
+        <h2>SOCKS5</h2>
+        <form class="row" id="socksform">
+          <label class="field">启用
+            <span><input id="socks-enabled" type="checkbox"> 监听</span>
+          </label>
+          <label class="field">地址
+            <input id="socks-host" placeholder="127.0.0.1">
+          </label>
+          <label class="field">端口
+            <input id="socks-port" type="number" min="1" max="65535" placeholder="1080">
+          </label>
+          <button class="primary" type="submit">应用</button>
+        </form>
+        <div class="hint" id="socks-uds"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-forward">
+    <div class="card">
+      <h2>端口映射 <small>本地监听 -> 设备端口</small></h2>
+      <table>
+        <thead><tr><th>监听</th><th>设备</th><th>目标端口</th><th></th></tr></thead>
+        <tbody id="fwd-body"><tr><td colspan="4" class="empty">暂无映射</td></tr></tbody>
+      </table>
+      <form class="row" id="fwdform" style="margin-top:14px">
+        <label class="field">监听地址
+          <input id="fwd-host" value="127.0.0.1">
+        </label>
+        <label class="field">监听端口
+          <input id="fwd-port" type="number" min="1" max="65535" placeholder="16022">
+        </label>
+        <label class="field">设备 ID
+          <input id="fwd-devid" placeholder="板子 devid">
+        </label>
+        <label class="field">目标端口
+          <input id="fwd-target" type="number" min="1" max="65535" placeholder="22">
+        </label>
+        <button class="primary" type="submit">添加</button>
+      </form>
+      <div class="hint">运行时添加/删除只影响新的连接，已经建立的会话不会中断；最多 8 条。</div>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-tty">
+    <div class="card" id="tty-open" style="display:none">
+      <h2>串口转发 <small>已打开</small></h2>
+      <dl class="kv">
+        <dt>设备</dt><dd id="tty-devid">-</dd>
+        <dt>设备串口</dt><dd id="tty-path" class="mono">-</dd>
+        <dt>本地链接</dt><dd id="tty-link" class="mono">-</dd>
+        <dt>PTY</dt><dd id="tty-pts" class="mono">-</dd>
+        <dt>参数</dt><dd id="tty-param">-</dd>
+      </dl>
+      <div class="hint">任何按串口打开的工具都可以使用上面的本地链接；关闭后链接会被删除。</div>
+      <p><button class="danger" id="tty-close">关闭串口转发</button></p>
+    </div>
+    <div class="card" id="tty-closed">
+      <h2>串口转发 <small>未打开</small></h2>
+      <form class="row" id="ttyform">
+        <label class="field">设备 ID
+          <input id="tty-devid-in" placeholder="板子 devid">
+        </label>
+        <label class="field">设备串口
+          <input id="tty-path-in" value="/dev/ttySTM1" class="mono">
+        </label>
+        <label class="field">波特率
+          <input id="tty-baud" type="number" value="115200">
+        </label>
+        <label class="field">数据位
+          <select id="tty-db"><option>8</option><option>7</option><option>6</option><option>5</option></select>
+        </label>
+        <label class="field">校验
+          <select id="tty-par"><option value="N">无</option><option value="E">偶</option><option value="O">奇</option></select>
+        </label>
+        <label class="field">停止位
+          <select id="tty-stop"><option>1</option><option>2</option></select>
+        </label>
+        <label class="field">本地链接
+          <input id="tty-link-in" value="/tmp/rtunnel-tty" class="mono">
+        </label>
+        <button class="primary" type="submit">打开</button>
+      </form>
+      <div class="hint">工具里设置的波特率不会传到设备，实际参数以这里为准。关闭后重新打开会生成新的 PTY。</div>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-streams">
+    <div class="grid">
+      <div class="card">
+        <h2>活动会话 <small>本地视角</small></h2>
+        <table>
+          <thead><tr><th>SID</th><th>类型</th><th>对端</th><th>状态</th><th>上行</th><th>下行</th></tr></thead>
+          <tbody id="stream-body"><tr><td colspan="6" class="empty">暂无会话</td></tr></tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h2>按需 agent <small>--allow-shell</small></h2>
+        <table>
+          <thead><tr><th>设备</th><th>PID</th><th></th></tr></thead>
+          <tbody id="child-body"><tr><td colspan="3" class="empty">无</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var state = { data: null, token: '' };
+  var $ = function (id) { return document.getElementById(id); };
+  var toastTimer = null;
+
+  function toast(msg, isErr) {
+    var el = $('toast');
+    el.textContent = msg;
+    el.className = 'show' + (isErr ? ' err' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.className = ''; }, 3200);
+  }
+
+  function readToken() {
+    var q = new URLSearchParams(location.search);
+    var t = q.get('token');
+    if (t) {
+      sessionStorage.setItem('rtunnel-web-token', t);
+      q.delete('token');
+      history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q.toString() : '') + location.hash);
+    }
+    state.token = sessionStorage.getItem('rtunnel-web-token') || '';
+    $('tokeninput').value = state.token;
+    $('tokenbar').classList.toggle('show', false);
+  }
+
+  function api(path, opts) {
+    opts = opts || {};
+    var headers = { 'Accept': 'application/json' };
+    if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+    if (state.token) headers['X-Rtunnel-Token'] = state.token;
+    return fetch(path, {
+      method: opts.method || 'GET',
+      headers: headers,
+      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+      cache: 'no-store'
+    }).then(function (resp) {
+      return resp.json().catch(function () { return { ok: false, error: 'HTTP ' + resp.status }; })
+        .then(function (body) {
+          if (resp.status === 401) {
+            $('tokenbar').classList.add('show');
+            throw new Error('需要访问令牌');
+          }
+          if (!resp.ok) throw new Error(body.error || ('HTTP ' + resp.status));
+          return body;
+        });
+    });
+  }
+
+  function command(path, body, okText) {
+    var opts = { method: 'POST' };
+    if (body !== undefined) opts.body = body;
+    return api(path, opts).then(function (r) {
+      if (r.ok === false) throw new Error(r.error || '操作失败');
+      toast(okText || '已更新');
+      return refresh();
+    }).catch(function (e) { toast(e.message, true); });
+  }
+
+  function text(v) { return v === undefined || v === null || v === '' ? '-' : String(v); }
+
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+    if (n < 1024 * 1024 * 1024) return (n / 1048576).toFixed(1) + ' MB';
+    return (n / 1073741824).toFixed(2) + ' GB';
+  }
+
+  function fmtUptime(s) {
+    s = Math.max(0, Number(s) || 0);
+    var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    if (d) return d + ' 天 ' + h + ' 小时';
+    if (h) return h + ' 小时 ' + m + ' 分';
+    return m + ' 分 ' + Math.floor(s % 60) + ' 秒';
+  }
+
+  function row(cells) {
+    var tr = document.createElement('tr');
+    cells.forEach(function (c) {
+      var td = document.createElement('td');
+      if (c instanceof Node) td.appendChild(c);
+      else td.textContent = c;
+      tr.appendChild(td);
+    });
+    return tr;
+  }
+
+  function emptyRow(cols, msg) {
+    var tr = document.createElement('tr');
+    var td = document.createElement('td');
+    td.colSpan = cols;
+    td.className = 'empty';
+    td.textContent = msg;
+    tr.appendChild(td);
+    return tr;
+  }
+
+  function render(d) {
+    state.data = d;
+    $('ver').textContent = d.version || '';
+    var online = !!d.online;
+    var chip = $('state');
+    chip.className = 'chip ' + (online ? 'ok' : 'bad');
+    chip.textContent = online ? '已连接' : (d.state === 'authing' ? '认证中' : '重连中');
+    $('endpoint').textContent = d.endpoint || (d.endpoints && d.endpoints[0]) || '';
+
+    $('ov-state').textContent = online ? '已连接 relay' : (d.state === 'authing' ? '认证中' : '等待重连');
+    $('ov-endpoint').textContent = text(d.endpoint);
+    $('ov-user').textContent = text(d.user);
+    $('ov-uptime').textContent = fmtUptime(d.uptime);
+    $('ov-endpoints').textContent = (d.endpoints && d.endpoints.length) ? d.endpoints.join('  ·  ') : '-';
+
+    var socks = d.socks || {};
+    $('socks-enabled').checked = !!socks.enabled;
+    if (document.activeElement !== $('socks-host')) $('socks-host').value = socks.host || '';
+    if (document.activeElement !== $('socks-port')) $('socks-port').value = socks.port || '';
+    $('socks-uds').textContent = socks.uds ? ('当前使用 Unix Socket: ' + socks.uds + '（应用后切换到 TCP）') : '';
+
+    var fbody = $('fwd-body');
+    fbody.replaceChildren();
+    var fwds = d.forwards || [];
+    if (!fwds.length) fbody.appendChild(emptyRow(4, '暂无映射'));
+    fwds.forEach(function (f) {
+      var del = document.createElement('button');
+      del.className = 'small danger';
+      del.textContent = '删除';
+      del.addEventListener('click', function () {
+        command('/api/v1/forward', { action: 'del', port: f.port }, '已删除映射');
+      });
+      fbody.appendChild(row([f.listen, f.devid, String(f.target), del]));
+    });
+
+    var tty = d.tty || {};
+    $('tty-open').style.display = tty.open ? '' : 'none';
+    $('tty-closed').style.display = tty.open ? 'none' : '';
+    if (tty.open) {
+      $('tty-devid').textContent = text(tty.devid);
+      $('tty-path').textContent = text(tty.path);
+      $('tty-link').textContent = text(tty.link);
+      $('tty-pts').textContent = text(tty.pts);
+      $('tty-param').textContent = (tty.baud || '-') + ' ' + (tty.data_bits || 8) +
+        (tty.parity === 1 ? 'E' : tty.parity === 2 ? 'O' : 'N') + (tty.stop_bits || 1);
+    } else {
+      if (document.activeElement !== $('tty-devid-in') && !$('tty-devid-in').value) $('tty-devid-in').value = d.user ? '' : '';
+      if (document.activeElement !== $('tty-link-in') && !$('tty-link-in').value) $('tty-link-in').value = '/tmp/rtunnel-tty';
+    }
+
+    var sbody = $('stream-body');
+    sbody.replaceChildren();
+    var streams = d.streams || [];
+    if (!streams.length) sbody.appendChild(emptyRow(6, '暂无会话'));
+    streams.forEach(function (s) {
+      var kind = s.kind === 'tty' ? '串口' : (s.kind === 'forward' ? '映射' : 'SOCKS5');
+      var tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = kind;
+      sbody.appendChild(row([
+        String(s.sid), tag, text(s.peer), text(s.state),
+        fmtBytes(s.up), fmtBytes(s.down)
+      ]));
+    });
+
+    var cbody = $('child-body');
+    cbody.replaceChildren();
+    var kids = d.children || [];
+    if (!kids.length) cbody.appendChild(emptyRow(3, '无'));
+    kids.forEach(function (c) {
+      var stop = document.createElement('button');
+      stop.className = 'small danger';
+      stop.textContent = '停止';
+      stop.addEventListener('click', function () {
+        command('/api/v1/child', { devid: c.devid }, '已发送停止信号');
+      });
+      cbody.appendChild(row([c.devid, String(c.pid), stop]));
+    });
+  }
+
+  var timer = null;
+  function refresh() {
+    return api('/api/v1/status').then(render).catch(function (e) {
+      var chip = $('state');
+      chip.className = 'chip bad';
+      chip.textContent = '无法连接控制台';
+      if (e.message !== '需要访问令牌') toast(e.message, true);
+    });
+  }
+
+  function schedule() {
+    clearInterval(timer);
+    timer = setInterval(function () {
+      if (!document.hidden) refresh();
+    }, 2000);
+  }
+
+  document.querySelectorAll('#tabs button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      document.querySelectorAll('#tabs button').forEach(function (x) { x.classList.remove('active'); });
+      document.querySelectorAll('section.tab').forEach(function (x) { x.classList.remove('active'); });
+      b.classList.add('active');
+      $('tab-' + b.dataset.tab).classList.add('active');
+    });
+  });
+
+  $('socksform').addEventListener('submit', function (e) {
+    e.preventDefault();
+    command('/api/v1/socks', {
+      enabled: $('socks-enabled').checked,
+      host: $('socks-host').value.trim(),
+      port: Number($('socks-port').value)
+    }, $('socks-enabled').checked ? 'SOCKS5 已启动' : 'SOCKS5 已停止');
+  });
+
+  $('fwdform').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var host = $('fwd-host').value.trim() || '127.0.0.1';
+    command('/api/v1/forward', {
+      listen: host + ':' + Number($('fwd-port').value),
+      devid: $('fwd-devid').value.trim(),
+      port: Number($('fwd-target').value)
+    }, '映射已添加');
+  });
+
+  $('ttyform').addEventListener('submit', function (e) {
+    e.preventDefault();
+    command('/api/v1/tty', {
+      devid: $('tty-devid-in').value.trim(),
+      path: $('tty-path-in').value.trim(),
+      baud: Number($('tty-baud').value) || 115200,
+      data_bits: Number($('tty-db').value),
+      parity: $('tty-par').value,
+      stop_bits: Number($('tty-stop').value),
+      link: $('tty-link-in').value.trim()
+    }, '串口转发已打开');
+  });
+
+  $('tty-close').addEventListener('click', function () {
+    command('/api/v1/tty?action=close', {}, '串口转发已关闭');
+  });
+
+  $('tokenform').addEventListener('submit', function (e) {
+    e.preventDefault();
+    state.token = $('tokeninput').value.trim();
+    if (state.token) sessionStorage.setItem('rtunnel-web-token', state.token);
+    else sessionStorage.removeItem('rtunnel-web-token');
+    $('tokenbar').classList.remove('show');
+    refresh();
+  });
+
+  readToken();
+  refresh();
+  schedule();
+})();
+</script>
+</body>
+</html>

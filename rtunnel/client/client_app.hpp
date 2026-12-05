@@ -6,6 +6,7 @@
 // 长连接（HELLO/AUTH/心跳/重连/收帧）由 common/TunnelLink 承担。
 
 #include "common/tunnel_link.hpp"
+#include <functional>
 #include <string>
 
 enum ClientStreamState {
@@ -30,6 +31,8 @@ struct ClientStream {
     int           want_shutdown = 0;
     uint32_t      credit = 0;
     uint32_t      unacked = 0;      // 已写入 local 但尚未回 WINDOW 的字节数
+    uint64_t      up_bytes = 0;     // 本地 -> 设备
+    uint64_t      down_bytes = 0;   // 设备 -> 本地
     rtnp::Buffer  hs;               // SOCKS5 握手缓冲 / 未发送数据
     rtnp::Buffer  pending;          // 受 credit 限制的待发数据
     htimer_t*     open_timer = nullptr;
@@ -71,6 +74,19 @@ public:
     ClientStream* streams = nullptr;
     uint32_t    next_sid = 0;
 
+    // 本地 Web 控制台（--web）。只监听回环地址；非回环必须配 --web-token。
+    char        web_spec[256] = {0};
+    char        web_token[128] = {0};
+    hio_t*      socks_io = nullptr;    // socks5 监听句柄（运行时可开关）
+    long long   start_time = 0;
+
+    // 以下接口都必须在 loop 线程调用；client_web.cpp 负责从 HTTP 线程投递并等待。
+    std::string webStatusJson();
+    std::string webCommand(const std::string& op, const std::string& body);
+    // HTTP 线程调用：把 fn 投递到 loop 线程执行，超时返回空串。
+    std::string webCall(const std::function<std::string()>& fn, int timeout_ms = 3000);
+    bool        webPost(std::function<void()> fn);
+
 protected:
     uint8_t     role() const override { return rtnp::ROLE_CLIENT; }
     const char* identity() const override { return user; }
@@ -99,6 +115,12 @@ private:
     void          onLocalClose(ClientStream* s);
     ClientStream* streamNew(hio_t* io);
     int           openTty();
+    int           openTtySpec(const std::string& spec, std::string& err);
+    int           startSocks(std::string& err);
+    void          stopSocks();
+    int           addForward(const char* host, int listen_port, const char* devid,
+                             int target_port, std::string& err);
+    int           delForward(int listen_port, std::string& err);
     void          onLocalAccept(hio_t* io);
     void          onFwdAccept(hio_t* io);
     void          onSpawnAgent(const rtnp::Frame* f);

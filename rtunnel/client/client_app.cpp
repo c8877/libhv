@@ -1,11 +1,21 @@
 #include "client_app.hpp"
+#include "client_web.hpp"
 #include "common/logging.hpp"
 #include "common/shell_spawn.hpp"
 #include "common/token_util.hpp"
 #include "common/stream_util.hpp"
+#include "cpputil/json.hpp"
+#include "hversion.h"
 
 #include <sys/ioctl.h>
 #include "shell_client.hpp"
+
+#include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <time.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -238,6 +248,7 @@ void ClientApp::onLocalRead(ClientStream* s, void* buf, int readbytes) {
         return;
     }
     if (s->state != CS_OPEN) return;
+    s->up_bytes += (uint64_t)readbytes;
     // 注意：remote_closed 只表示 C→A 方向已 EOF，A→C 方向仍要转发客户端数据。
     if (s->pending.append(buf, (size_t)readbytes) != 0) {
         if (io) rtnp::send(io, rtnp::RESET, s->sid, NULL, 0);
@@ -306,51 +317,71 @@ void ClientApp::onAuthInfo(const char* username) {
 }
 
 int ClientApp::openTty() {
-    // devid:/dev/ttyUSB0@115200,8N1:/tmp/board01-tty
-    std::string spec = tty_spec;
+    if (!tty_spec[0]) return -1;
+    std::string err;
+    int rc = openTtySpec(tty_spec, err);
+    if (rc != 0) fprintf(stderr, "%s\n", err.c_str());
+    return rc;
+}
+
+// devid:/dev/ttyUSB0@115200,8N1:/tmp/board01-tty（最后的 link 可为空）
+int ClientApp::openTtySpec(const std::string& spec, std::string& err) {
     size_t c1 = spec.find(':');
-    size_t at = spec.find('@', c1);
+    size_t at = spec.find('@', c1 == std::string::npos ? 0 : c1);
     size_t c2 = spec.rfind(':');
     if (c1 == std::string::npos || at == std::string::npos || c2 == std::string::npos || c2 <= at) {
-        fprintf(stderr, "bad --tty spec, want devid:/dev/ttyUSB0@115200,8N1:/tmp/link\n");
+        err = "串口格式应为 devid:/dev/ttyUSB0@115200,8N1:/tmp/link";
+        return -1;
+    }
+    if (state != 2 || io == nullptr || hio_is_closed(io)) {
+        err = "尚未连接 relay，无法打开串口";
         return -1;
     }
     std::string devid = spec.substr(0, c1);
     std::string path = spec.substr(c1 + 1, at - c1 - 1);
     std::string rest = spec.substr(at + 1, c2 - at - 1);
     std::string link = spec.substr(c2 + 1);
+    if (!validDevid(devid.c_str())) { err = "设备 ID 无效"; return -1; }
+    if (spec.size() >= sizeof(tty_spec)) { err = "串口参数过长"; return -1; }
     int baud = 115200, db = 8, par = 0, stop = 1;
     char ps = 'N';
     if (sscanf(rest.c_str(), "%d,%d%c%d", &baud, &db, &ps, &stop) < 3) {
-        fprintf(stderr, "bad --tty termios, want 115200,8N1\n");
+        err = "串口参数应为 115200,8N1";
         return -1;
     }
     if (ps == 'E' || ps == 'e') par = 1;
     else if (ps == 'O' || ps == 'o') par = 2;
+    if (path.empty() || path[0] != '/') {
+        err = "串口路径必须是绝对路径";
+        return -1;
+    }
+
+    int master = posix_openpt(O_RDWR | O_NOCTTY);
+    if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0) {
+        err = std::string("openpty 失败：") + strerror(errno);
+        if (master >= 0) close(master);
+        return -1;
+    }
+    const char* slave = ptsname(master);
+    if (!slave) { close(master); err = "ptsname 失败"; return -1; }
+    if (!link.empty()) {
+        unlink(link.c_str());
+        if (symlink(slave, link.c_str()) != 0) {
+            err = "创建链接 " + link + " 失败：" + strerror(errno);
+            close(master);
+            return -1;
+        }
+    }
+    hio_t* pty = hio_get(loop, master);
+    if (!pty) { close(master); err = "注册 PTY 到事件循环失败"; return -1; }
+
+    snprintf(tty_spec, sizeof(tty_spec), "%s", spec.c_str());
     snprintf(tty_devid, sizeof(tty_devid), "%s", devid.c_str());
     snprintf(tty_path, sizeof(tty_path), "%s", path.c_str());
     snprintf(tty_link, sizeof(tty_link), "%s", link.c_str());
     tty_baud = baud; tty_db = db; tty_par = par; tty_stop = stop;
 
-    int master = posix_openpt(O_RDWR | O_NOCTTY);
-    if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0) {
-        fprintf(stderr, "openpty failed: %s\n", strerror(errno));
-        if (master >= 0) close(master);
-        return -1;
-    }
-    const char* slave = ptsname(master);
-    if (!slave) { close(master); return -1; }
-    if (tty_link[0]) {
-        unlink(tty_link);
-        if (symlink(slave, tty_link) != 0) {
-            fprintf(stderr, "link %s failed: %s\n", tty_link, strerror(errno));
-            close(master);
-            return -1;
-        }
-    }
-    hio_t* io = hio_get(loop, master);
-    if (!io) { close(master); return -1; }
-    ClientStream* s = streamNew(io);
+    ClientStream* s = streamNew(pty);
     s->is_forward = 1;
     s->state = CS_OPEN;
     s->sid = ++next_sid;
@@ -364,7 +395,7 @@ int ClientApp::openTty() {
     w.u8((uint8_t)tty_par);
     w.u8((uint8_t)tty_stop);
     rtnp::send(this->io, rtnp::OPEN, s->sid, w.data, (uint16_t)w.len, rtnp::OPEN_TTY);
-    logf_d_("[client] tty %s -> %s (%d,%d%c%d)", tty_path,
+    logf_("[client] tty %s -> %s (%d,%d%c%d)", tty_path,
         tty_link[0] ? tty_link : slave, tty_baud, tty_db,
         par == 1 ? 'E' : par == 2 ? 'O' : 'N', tty_stop);
     return 0;
@@ -539,6 +570,7 @@ void ClientApp::onFrame(rtnp::Frame* f) {
             int wr = hio_write(s->local, f->payload, f->len);
             if (s == tty_stream) logf_d_("[client] tty write %d -> %d", f->len, wr);
             s->unacked += f->len;
+            s->down_bytes += (uint64_t)f->len;
         }
         maybeGrantWindow(s);
         return;
@@ -596,10 +628,366 @@ void ClientApp::onEndpointChange(size_t from, size_t to) {
     }
 }
 
+// ---------------------------------------------------------------- 本地 Web 控制台
+
+namespace {
+
+std::string epText(const TunnelEndpoint& ep) {
+    if (ep.host.find(':') != std::string::npos) return "[" + ep.host + "]:" + std::to_string(ep.port);
+    return ep.host + ":" + std::to_string(ep.port);
+}
+
+std::string addrText(struct sockaddr* sa) {
+    if (!sa) return std::string();
+    char ip[64] = {0};
+    sockaddr_ip((sockaddr_u*)sa, ip, sizeof(ip));
+    int port = sockaddr_port((sockaddr_u*)sa);
+    std::string s = ip;
+    if (s.find(':') != std::string::npos) s = "[" + s + "]";
+    return s + ":" + std::to_string(port);
+}
+
+const char* streamStateText(int st) {
+    switch (st) {
+    case CS_HANDSHAKE: return "handshake";
+    case CS_REQUEST:   return "request";
+    case CS_OPENING:   return "opening";
+    case CS_OPEN:      return "open";
+    default:           return "closed";
+    }
+}
+
+struct WebPost {
+    hevent_t             ev;
+    std::function<void()> fn;
+};
+
+void webPostCb(hevent_t* ev) {
+    auto* p = (WebPost*)hevent_userdata(ev);
+    if (p) {
+        if (p->fn) p->fn();
+        delete p;
+    }
+}
+
+struct WebResult {
+    std::mutex              mu;
+    std::condition_variable cv;
+    bool                    done = false;
+    std::string             out;
+};
+
+} // namespace
+
+bool ClientApp::webPost(std::function<void()> fn) {
+    if (!loop) return false;
+    auto* p = new WebPost;
+    memset(&p->ev, 0, sizeof p->ev);
+    p->ev.cb = webPostCb;
+    p->ev.userdata = p;
+    p->fn = std::move(fn);
+    hloop_post_event(loop, &p->ev);
+    return true;
+}
+
+std::string ClientApp::webCall(const std::function<std::string()>& fn, int timeout_ms) {
+    auto r = std::make_shared<WebResult>();
+    if (!webPost([fn, r]() {
+            std::string s;
+            try {
+                s = fn();
+            } catch (...) {
+                s = "{\"ok\":false,\"error\":\"内部错误\"}";
+            }
+            {
+                std::lock_guard<std::mutex> lk(r->mu);
+                r->out = std::move(s);
+                r->done = true;
+            }
+            r->cv.notify_all();
+        })) {
+        return std::string();
+    }
+    std::unique_lock<std::mutex> lk(r->mu);
+    if (!r->cv.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&]() { return r->done; }))
+        return std::string();
+    return r->out;
+}
+
+int ClientApp::startSocks(std::string& err) {
+    if (socks_io) return 0;
+    hio_t* lio = nullptr;
+#ifdef ENABLE_UDS
+    if (socks_uds[0]) {
+        unlink(socks_uds);
+        lio = hio_create_socket(loop, socks_uds, -1, HIO_TYPE_TCP, HIO_SERVER_SIDE);
+        if (lio) {
+            hio_setcb_accept(lio, acceptCb);
+            if (hio_accept(lio) != 0) { hio_close(lio); lio = nullptr; }
+        }
+        if (!lio) { err = std::string("监听 unix:") + socks_uds + " 失败"; return -1; }
+        chmod(socks_uds, 0600);
+        logf_("[client] socks5 listening on unix:%s", socks_uds);
+    }
+    else
+#endif
+    {
+        lio = hloop_create_tcp_server(loop, socks_host, socks_port, acceptCb);
+        if (!lio) {
+            err = std::string("监听 ") + socks_host + ":" + std::to_string(socks_port) + " 失败";
+            return -1;
+        }
+        logf_("[client] socks5 listening on %s:%d", socks_host, socks_port);
+    }
+    socks_io = lio;
+    return 0;
+}
+
+void ClientApp::stopSocks() {
+    if (socks_io) {
+        hio_close(socks_io);
+        socks_io = nullptr;
+    }
+#ifdef ENABLE_UDS
+    if (socks_uds[0]) unlink(socks_uds);
+#endif
+    socks_enabled = 0;
+}
+
+int ClientApp::addForward(const char* host, int listen_port, const char* devid,
+                          int target_port, std::string& err) {
+    if (nfwd >= 8) { err = "端口映射最多 8 条"; return -1; }
+    if (!host || !host[0]) host = "127.0.0.1";
+    if (listen_port <= 0 || listen_port > 65535) { err = "监听端口无效"; return -1; }
+    if (target_port <= 0 || target_port > 65535) { err = "目标端口无效"; return -1; }
+    if (!validDevid(devid)) { err = "设备 ID 无效"; return -1; }
+    for (int i = 0; i < nfwd; ++i) {
+        if (fwd[i].listen_port == listen_port) { err = "监听端口已在映射中"; return -1; }
+    }
+    hio_t* lio = hloop_create_tcp_server(loop, host, listen_port, fwdAcceptCb);
+    if (!lio) { err = "监听 " + std::string(host) + ":" + std::to_string(listen_port) + " 失败"; return -1; }
+    Forward& f = fwd[nfwd++];
+    snprintf(f.listen_host, sizeof(f.listen_host), "%s", host);
+    f.listen_port = listen_port;
+    snprintf(f.devid, sizeof(f.devid), "%s", devid);
+    f.target_port = target_port;
+    f.listen_io = lio;
+    logf_("[client] forward listening on %s:%d -> %s:%d", host, listen_port, devid, target_port);
+    return 0;
+}
+
+int ClientApp::delForward(int listen_port, std::string& err) {
+    for (int i = 0; i < nfwd; ++i) {
+        if (fwd[i].listen_port != listen_port) continue;
+        if (fwd[i].listen_io) hio_close(fwd[i].listen_io);
+        for (int j = i; j + 1 < nfwd; ++j) fwd[j] = fwd[j + 1];
+        nfwd--;
+        fwd[nfwd] = Forward{};
+        logf_("[client] forward removed on port %d", listen_port);
+        return 0;
+    }
+    err = "没有该监听端口的映射";
+    return -1;
+}
+
+std::string ClientApp::webStatusJson() {
+    using nlohmann::json;
+    json j;
+    j["ok"] = true;
+    j["version"] = hv_version();
+    j["user"] = user;
+    j["online"] = ready();
+    j["state"] = state == 2 ? "ready" : state == 1 ? "authing" : "connecting";
+    j["uptime"] = start_time > 0 ? (long long)(time(NULL) - start_time) : 0;
+    if (!endpoints.empty()) j["endpoint"] = epText(currentEndpoint());
+    json eps = json::array();
+    for (auto& e : endpoints) eps.push_back(epText(e));
+    j["endpoints"] = std::move(eps);
+
+    json socks;
+    socks["enabled"] = socks_io != nullptr;
+    socks["host"] = socks_host;
+    socks["port"] = socks_port;
+    socks["uds"] = socks_uds;
+    j["socks"] = std::move(socks);
+
+    json fwds = json::array();
+    for (int i = 0; i < nfwd; ++i) {
+        json f;
+        f["listen"] = std::string(fwd[i].listen_host) + ":" + std::to_string(fwd[i].listen_port);
+        f["host"] = fwd[i].listen_host;
+        f["port"] = fwd[i].listen_port;
+        f["devid"] = fwd[i].devid;
+        f["target"] = fwd[i].target_port;
+        fwds.push_back(std::move(f));
+    }
+    j["forwards"] = std::move(fwds);
+
+    json tty;
+    tty["open"] = tty_stream != nullptr;
+    tty["devid"] = tty_devid;
+    tty["path"] = tty_path;
+    tty["link"] = tty_link;
+    tty["baud"] = tty_baud;
+    tty["data_bits"] = tty_db;
+    tty["parity"] = tty_par;
+    tty["stop_bits"] = tty_stop;
+    if (tty_link[0]) {
+        char buf[256] = {0};
+        ssize_t n = readlink(tty_link, buf, sizeof(buf) - 1);
+        if (n > 0) tty["pts"] = std::string(buf, (size_t)n);
+    }
+    j["tty"] = std::move(tty);
+
+    json sarr = json::array();
+    for (ClientStream* s = this->streams; s; s = s->next) {
+        json o;
+        o["sid"] = s->sid;
+        o["kind"] = s == tty_stream ? "tty" : s->is_forward ? "forward" : "socks";
+        o["state"] = streamStateText(s->state);
+        if (s->local && !hio_is_closed(s->local))
+            o["peer"] = addrText(hio_peeraddr(s->local));
+        o["up"] = s->up_bytes;
+        o["down"] = s->down_bytes;
+        sarr.push_back(std::move(o));
+    }
+    j["streams"] = std::move(sarr);
+
+    json kids = json::array();
+    for (auto& c : children) {
+        if (c.pid <= 0) continue;
+        json o;
+        o["devid"] = c.devid;
+        o["pid"] = (int)c.pid;
+        kids.push_back(std::move(o));
+    }
+    j["children"] = std::move(kids);
+    return j.dump();
+}
+
+std::string ClientApp::webCommand(const std::string& op, const std::string& body) {
+    using nlohmann::json;
+    json out;
+    out["ok"] = false;
+    json b = json::parse(body, nullptr, false);
+    if (b.is_discarded() || !b.is_object()) {
+        out["error"] = "参数必须是 JSON 对象";
+        return out.dump();
+    }
+    std::string err;
+
+    if (op == "socks") {
+        bool enable = b.value("enabled", true);
+        if (!enable) {
+            stopSocks();
+            out["ok"] = true;
+            return out.dump();
+        }
+        std::string host = b.value("host", std::string(socks_host));
+        int port = b.value("port", socks_port);
+        if (host.empty() || host.size() >= sizeof(socks_host)) { out["error"] = "监听地址无效"; return out.dump(); }
+        if (port <= 0 || port > 65535) { out["error"] = "监听端口无效"; return out.dump(); }
+        bool same = socks_io && host == socks_host && port == socks_port && !socks_uds[0];
+        if (same) { out["ok"] = true; return out.dump(); }
+        stopSocks();
+        snprintf(socks_host, sizeof(socks_host), "%s", host.c_str());
+        socks_port = port;
+        socks_uds[0] = '\0';
+        if (startSocks(err) != 0) { out["error"] = err; return out.dump(); }
+        socks_enabled = 1;
+        out["ok"] = true;
+        return out.dump();
+    }
+
+    if (op == "forward") {
+        std::string action = b.value("action", std::string("add"));
+        if (action == "del") {
+            int lport = b.value("port", 0);
+            if (delForward(lport, err) != 0) { out["error"] = err; return out.dump(); }
+            out["ok"] = true;
+            return out.dump();
+        }
+        std::string listen = b.value("listen", std::string());
+        std::string devid = b.value("devid", std::string());
+        int target = b.value("port", 0);
+        std::string host = "127.0.0.1";
+        int lport = 0;
+        size_t colon = listen.rfind(':');
+        if (colon == std::string::npos) {
+            lport = atoi(listen.c_str());
+        } else {
+            host = listen.substr(0, colon);
+            if (host.empty()) host = "127.0.0.1";
+            lport = atoi(listen.c_str() + colon + 1);
+        }
+        int rc = addForward(host.c_str(), lport, devid.c_str(), target, err);
+        if (rc != 0) { out["error"] = err; return out.dump(); }
+        out["ok"] = true;
+        return out.dump();
+    }
+
+    if (op == "tty.open") {
+        if (tty_stream) { out["error"] = "串口已打开，请先关闭"; return out.dump(); }
+        std::string devid = b.value("devid", std::string());
+        std::string path = b.value("path", std::string());
+        std::string link = b.value("link", std::string());
+        int baud = b.value("baud", 115200);
+        int db = b.value("data_bits", 8);
+        int stop = b.value("stop_bits", 1);
+        int par = 0;
+        if (b.contains("parity")) {
+            if (b["parity"].is_number()) par = b["parity"].get<int>();
+            else {
+                std::string p = b.value("parity", std::string("N"));
+                if (!p.empty() && (p[0] == 'E' || p[0] == 'e')) par = 1;
+                else if (!p.empty() && (p[0] == 'O' || p[0] == 'o')) par = 2;
+            }
+        }
+        char pc = par == 1 ? 'E' : par == 2 ? 'O' : 'N';
+        std::string spec = devid + ":" + path + "@" + std::to_string(baud) + "," +
+                           std::to_string(db) + pc + std::to_string(stop) + ":" + link;
+        if (openTtySpec(spec, err) != 0) { out["error"] = err; return out.dump(); }
+        out["ok"] = true;
+        return out.dump();
+    }
+
+    if (op == "tty.close") {
+        if (tty_stream) {
+            hio_t* local = tty_stream->local;
+            tty_stream = nullptr;
+            if (local) hio_close(local);
+        }
+        if (tty_link[0]) {
+            unlink(tty_link);
+            tty_link[0] = '\0';
+        }
+        tty_spec[0] = '\0';
+        out["ok"] = true;
+        return out.dump();
+    }
+
+    if (op == "child.stop") {
+        std::string devid = b.value("devid", std::string());
+        for (auto& c : children) {
+            if (c.pid <= 0 || devid != c.devid) continue;
+            kill(c.pid, SIGTERM);
+            c.pid = -1;
+            out["ok"] = true;
+            return out.dump();
+        }
+        out["error"] = "没有该按需 agent";
+        return out.dump();
+    }
+
+    out["error"] = "未知操作";
+    return out.dump();
+}
+
 // ---------------------------------------------------------------- 入口
 
 int ClientApp::run(int argc, char** argv) {
     g_self = this;
+    start_time = (long long)time(NULL);
 
     const char* shell_devid = NULL;
     std::vector<std::string> servers;
@@ -615,6 +1003,10 @@ int ClientApp::run(int argc, char** argv) {
             port = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--tty") == 0 && i + 1 < argc) {
             snprintf(tty_spec, sizeof(tty_spec), "%s", argv[++i]);
+        } else if (strcmp(argv[i], "--web") == 0 && i + 1 < argc) {
+            snprintf(web_spec, sizeof(web_spec), "%s", argv[++i]);
+        } else if (strcmp(argv[i], "--web-token") == 0 && i + 1 < argc) {
+            snprintf(web_token, sizeof(web_token), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--socks5") == 0 && i + 1 < argc) {
             socks_enabled = 1;
             char buf[256];
@@ -698,6 +1090,7 @@ int ClientApp::run(int argc, char** argv) {
             fprintf(stderr,
                 "Usage: %s --token rtk-... [--server H[:P] ...] [--port P] [--socks5 HOST:PORT]\n"
                 "          [--forward 127.0.0.1:16022=devid:22 ...]\n"
+                "          [--web 127.0.0.1:8081 [--web-token TOKEN]]\n"
                 "          [--allow-shell [--agent-path P] [--agent-idle S] [--agent-config F]]\n"
                 "          [--log-level LEVEL] [--verbose] [--log-file PREFIX [--log-max-mb N]] [--log-json]\n"
                 "          shell <devid>   # 直连设备免密 shell\n"
@@ -728,8 +1121,8 @@ int ClientApp::run(int argc, char** argv) {
         fprintf(stderr, "--token 需要 rtk- 接入令牌（管理台「权限 → 接入账号」签发）\n");
         return 1;
     }
-    if (!shell_devid && !socks_enabled && nfwd == 0 && !tty_spec[0]) {
-        fprintf(stderr, "need --socks5, --forward, --tty or 'shell <devid>'\n");
+    if (!shell_devid && !socks_enabled && nfwd == 0 && !tty_spec[0] && !web_spec[0]) {
+        fprintf(stderr, "need --socks5, --forward, --tty, --web or 'shell <devid>'\n");
         return 1;
     }
 
@@ -750,31 +1143,12 @@ int ClientApp::run(int argc, char** argv) {
 
     signal(SIGCHLD, SIG_IGN);   // 子 agent 退出自动回收
     hloop_t* lp = hloop_new(0);
+    init(lp);   // 先绑定 loop，运行时的 startSocks/forward/web 都依赖它
 
-    hio_t* listenio = NULL;
-#ifdef ENABLE_UDS
-    if (socks_enabled && socks_uds[0]) {
-        unlink(socks_uds);
-        listenio = hio_create_socket(lp, socks_uds, -1, HIO_TYPE_TCP, HIO_SERVER_SIDE);
-        if (listenio) {
-            hio_setcb_accept(listenio, acceptCb);
-            if (hio_accept(listenio) != 0) listenio = NULL;
-        }
-        if (listenio == NULL) {
-            fprintf(stderr, "socks5 listen unix:%s failed\n", socks_uds);
-            return 2;
-        }
-        chmod(socks_uds, 0600);
-        logf_("[client] socks5 listening on unix:%s", socks_uds);
-    } else
-#endif
-    if (socks_enabled) {
-        listenio = hloop_create_tcp_server(lp, socks_host, socks_port, acceptCb);
-        if (listenio == NULL) {
-            fprintf(stderr, "socks5 listen %s:%d failed\n", socks_host, socks_port);
-            return 2;
-        }
-        logf_("[client] socks5 listening on %s:%d", socks_host, socks_port);
+    std::string sock_err;
+    if (socks_enabled && startSocks(sock_err) != 0) {
+        fprintf(stderr, "%s\n", sock_err.c_str());
+        return 2;
     }
 
     for (int i = 0; i < nfwd; ++i) {
@@ -791,8 +1165,16 @@ int ClientApp::run(int argc, char** argv) {
               fwd[i].devid, fwd[i].target_port);
     }
 
-    init(lp);
+    if (web_spec[0]) {
+        std::string werr;
+        if (clientWebStart(this, web_spec, web_token, werr) != 0) {
+            fprintf(stderr, "%s\n", werr.c_str());
+            return 2;
+        }
+    }
+
     hloop_run(lp);
+    clientWebStop();
     for (auto& c : children) {
         if (c.pid > 0) kill(c.pid, SIGTERM);
     }
