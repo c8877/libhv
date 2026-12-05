@@ -1,0 +1,119 @@
+.client-shell {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.client-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 22px;
+  background: var(--el-bg-color);
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.client-head .brand {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.client-head .endpoint {
+  max-width: 42vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.client-main {
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 20px 22px 48px;
+  box-sizing: border-box;
+}
+
+.form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0 16px;
+}
+
+.form-row .el-form-item {
+  margin-bottom: 14px;
+}
+
+.form-act {
+  margin-left: auto;
+}
+
+.grow {
+  flex: 1 1 260px;
+  min-width: 220px;
+}
+
+.w-full {
+  width: 100%;
+}
+
+.add-form {
+  margin-top: 16px;
+}
+
+.hint {
+  margin-top: 8px;
+  line-height: 1.6;
+}
+
+.last-error {
+  margin-top: 12px;
+}
+
+.token-panel {
+  max-width: 760px;
+}
+
+.tty-close {
+  margin-top: 16px;
+}
+
+@media (max-width: 720px) {
+  .client-head {
+    flex-wrap: wrap;
+    padding: 10px 14px;
+  }
+
+  .client-head .endpoint {
+    max-width: 100%;
+  }
+
+  .client-main {
+    padding: 12px 12px 40px;
+  }
+
+  .form-act {
+    margin-left: 0;
+  }
+}
+
+/* el-form-item 内的 el-select 会被 Element 的 100% 宽度规则吃掉 .w90，
+   导致选择框只剩内容宽度、选中值被裁掉；这里用更具体的选择器锁住宽度。 */
+.client-main .form-row .el-select.w90 {
+  width: 90px;
+  flex: 0 0 90px;
+}
+
+@media (max-width: 720px) {
+  .client-main .panel-head {
+    flex-wrap: wrap;
+  }
+
+  .client-main .panel-head .muted {
+    width: 100%;
+    word-break: break-all;
+  }
+}

@@ -125,6 +125,7 @@ RP=$(free_port)
 AP=$(free_port)
 LP=$(free_port)
 CP=$(free_port)
+FPORT=$(free_port)
 ART="$T/artifacts"
 mkdir -p "$T/files/dir1" "$T/files2" "$ART" "$T/certs"
 
@@ -347,7 +348,7 @@ PY
 export A="http://127.0.0.1:$AP"
 export L="http://127.0.0.1:$LP"
 export C="http://127.0.0.1:$CP"
-export CTOK RP
+export CTOK RP FPORT
 export T ART DEV=uitest DEV2=uitest2
 export UI_ARTIFACTS="$ART"
 

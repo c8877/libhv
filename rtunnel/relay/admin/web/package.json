@@ -13,6 +13,7 @@
     "check:markdown": "node scripts/check-markdown.mjs",
     "check:ui": "node scripts/check-ui-rules.mjs && node scripts/check-markdown.mjs && node scripts/check-ai-forms.mjs",
     "build:local": "npm run check:ui && npm run build:editor && vite build --config vite.local.config.js && node scripts/inline-local-page.mjs",
+    "build:client": "npm run check:ui && vite build --config vite.client.config.js && node scripts/inline-client-page.mjs",
     "check:ai-forms": "node scripts/check-ai-forms.mjs"
   },
   "dependencies": {

@@ -20,7 +20,7 @@ cmake --build build_static --target rtunnel-relay-embedded -j8
 ./build_mp135.sh
 ```
 
-管理台与设备本地页（`relay/admin/web`）：
+管理台、设备本地页和 client 控制台（`relay/admin/web`）：
 
 ```bash
 cd rtunnel/relay/admin/web
@@ -30,9 +30,10 @@ npm run check:docs    # 接口文档与 admin_routes.cpp 对表
 npm run dev           # 本地开发，代理到 relay 管理端口
 npm run build         # → dist/，配合 --admin-docroot
 npm run build:local   # → rtunnel/agent/web/index.html（设备本地页，构建产物不要手改）
+npm run build:client  # → rtunnel/client/web/index.html（client 控制台，构建产物不要手改）
 ```
 
-改页面必跑 `check:ui` + `build`；`build:local` 会调用后者，不用手抄步骤。
+改页面必跑 `check:ui` + `build`；`build:local` / `build:client` 已内置 `check:ui`，不用手抄步骤。
 
 ## 测试
 

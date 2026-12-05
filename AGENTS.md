@@ -152,11 +152,13 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - **批量任务参数走 `core/api_input.hpp`**：`parseDevids` / `parseTimeWindow` / `parseRetries`
   + `ownsAllDevids`。设备上限、时间窗、重试次数只在这里定义，别在 handler 里再写一遍数字。
 
-## 前端（管理台与设备本地页）组件规则
+## 前端（管理台、设备本地页与 client 控制台）组件规则
 
 管理台在 `rtunnel/relay/admin/web`（Vue 3 + Element Plus 2.x）。设备本地页与管理台共用
 `src/components/DeviceView.vue`，由 `src/local` 入口构建成单文件 HTML 内置到 agent，
-不再单独维护一套页面。**Element 已有的能力必须直接用，禁止再实现一份**；框架不满足时，用它的扩展点（插槽、`sortable="custom"` + `@sort-change`、`el-table` 的 `#empty` 等）扩展，不要另写一套替换。
+不再单独维护一套页面。client 本地控制台同样用 Vue 3 + Element Plus，源码在 `src/client`，
+`npm run build:client` 生成单文件 `rtunnel/client/web/index.html` 内嵌进客户端二进制；
+不要再写独立的原生 JS 页面。**Element 已有的能力必须直接用，禁止再实现一份**；框架不满足时，用它的扩展点（插槽、`sortable="custom"` + `@sort-change`、`el-table` 的 `#empty` 等）扩展，不要另写一套替换。
 
 | 需求 | 必须用 | 禁止 |
 |---|---|---|
@@ -173,9 +175,9 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 | DOM | 模板 + 响应式状态 | `document.createElement` / `innerHTML` / `insertAdjacentHTML` |
 
 - **体积不是复制实现的理由**。需要更小的部署包时发 lite 变体（`rtunnel-agent-noweb`，不含本地页），不要为体积另写一套页面、表格或组件，也不要靠构建裁剪维护第二份源码。功能差异只放在构建入口、路由和权限层。
-- 改完管理台或设备页必须跑 `cd rtunnel/relay/admin/web && npm run check:ui`；`npm run build`、`npm run dev`、`npm run build:local` 已内置，违反会直接失败。
+- 改完管理台、设备页或 client 控制台必须跑 `cd rtunnel/relay/admin/web && npm run check:ui`；`npm run build`、`npm run dev`、`npm run build:local`、`npm run build:client` 已内置，违反会直接失败。
 - Markdown 文档放 `rtunnel/relay/admin/web/src/docs/*.md`，用 `import doc from '@/docs/x.md?raw'` 交给 `MarkdownView`；不要写进 `.vue` 的字符串数组。文档里的站内链接写 `[权限组](#/groups)`，组件会走路由跳转。
-- 改管理台/设备页的行为要跑 `rtunnel/tests/ui/run-ui.sh`（Playwright，直连本机 relay + agent）。
+- 改管理台/设备页/client 控制台的行为要跑 `rtunnel/tests/ui/run-ui.sh`（Playwright，直连本机 relay + agent + client）。
   新增用例放 `rtunnel/tests/ui/{admin,local}/`，用 `lib/harness.js` 的 `check()`，
   再登记到 `run-ui.sh` 的 `SUITES`；不要再把 UI 测试写到 `/tmp`。
 - Element 确实没有对应能力时才允许自建，并写清原因，否则检查失败：

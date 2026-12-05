@@ -112,6 +112,8 @@ __pycache__/
 /rtunnel/shared/web/cm-editor.bundle.js
 # 设备本地页 Vite 中间产物（最终写入 agent/web/index.html）
 /rtunnel/agent/web/local-dist/
+# client 控制台 Vite 中间产物（最终写入 client/web/index.html）
+/rtunnel/client/web/client-dist/
 
 # 本地工具与临时打包产物
 /.studio/

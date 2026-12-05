@@ -13,6 +13,7 @@ const L = process.env.L || ''
 const C = process.env.C || ''
 const CTOK = process.env.CTOK || ''
 const RP = process.env.RP || ''
+const FPORT = process.env.FPORT || ''
 const T = process.env.T || ''
 const DEV = process.env.DEV || 'uitest'
 const DEV2 = process.env.DEV2 || 'uitest2'
@@ -107,7 +108,7 @@ function finish() {
 }
 
 module.exports = {
-  A, L, C, CTOK, RP, T, DEV, DEV2, USER, PASS, ART,
+  A, L, C, CTOK, RP, FPORT, T, DEV, DEV2, USER, PASS, ART,
   check, skip, launch, openPage, login, openDevice, shot, sorted, finish,
   chromium,
 }

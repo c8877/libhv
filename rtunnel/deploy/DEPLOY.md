@@ -27,7 +27,7 @@ API Token，见 `../docs/agent/ota.md`。
 | 步骤 | 命令 |
 |---|---|
 | 1 提交 | `git commit`（钩子把 `HV_VERSION_PATCH` +1） |
-| 2 宿主构建 | `cmake -S . -B build_static -DRTUNNEL_ADMIN_WEB=ON -DBUILD_SHARED=OFF` → `cmake --build build_static --target rtunnel-relay-embedded rtunnel-client` → `cmake --build build_static --target rtunnel-deploy`（这一步在 `BUILD_SHARED=ON` 的构建里会直接失败） |
+| 2 宿主构建 | 改过 client 控制台先 `(cd rtunnel/relay/admin/web && npm run build:client)`；再 `cmake -S . -B build_static -DRTUNNEL_ADMIN_WEB=ON -DBUILD_SHARED=OFF` → `cmake --build build_static --target rtunnel-relay-embedded rtunnel-client` → `cmake --build build_static --target rtunnel-deploy`（这一步在 `BUILD_SHARED=ON` 的构建里会直接失败） |
 | 3 交叉构建 | 改过设备页先 `(cd rtunnel/relay/admin/web && npm run build:local)`；再 `./build_mp135.sh` |
 | 4 打包 | `./rtunnel/deploy/build_packages.sh <ver> --arch $(uname -m) --component all`；设备包：ARM 用 `SYSROOT=… RTUNNEL_ARCH=armv7l RTUNNEL_PKG_RUNNER="qemu-arm-static -L $SYSROOT" bash rtunnel/deploy/package_agent.sh <ver>`，本机架构见下方命令（必须指定静态主程序、root helper、client） |
 | 5 发布 | `RT=… ATK_FILE=… ./rtunnel/deploy/publish.sh --component relay --version <ver> --arch $(uname -m)`；同法发 `--component agent --variant all --arch armv7l`（client 用 `--component client`） |

@@ -123,6 +123,16 @@ build/bin/rtunnel-client --web 127.0.0.1:8081
 配置库只有两张表：`settings(key,value)` 和 `forwards(...)`。令牌是明文存储，依赖
 目录/文件权限保护；多人共用的机器上不要把配置库放到共享目录。`--db PATH` 可以换位置。
 
+控制台前端与管理台、设备本地页共用 Vue 3 + Element Plus，源码在
+`rtunnel/relay/admin/web/src/client`；构建成单文件后内嵌进客户端二进制：
+
+```bash
+cd rtunnel/relay/admin/web
+npm run build:client   # → rtunnel/client/web/index.html（构建产物，不要手改）
+```
+
+改完控制台跑 `npm run check:ui`，再跑 `rtunnel/tests/ui/run-ui.sh client/web`。
+
 页面由 client 内置，无需额外文件，可查看连接状态、活动会话、上下行字节和按需 agent，
 并在运行时增删端口映射、开关 SOCKS5、打开/关闭串口转发。改动只作用于当前进程，不写回
 命令行参数；重启 client 后恢复到启动时的配置。
