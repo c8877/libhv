@@ -7,15 +7,15 @@
 
 ```bash
 # SOCKS5（最常用）
-build/bin/rtunnel-client --server 192.168.1.133 --port 8443 --token rtk-... \
+build/bin/rtunnel-client --server 192.168.1.133 --port 18443 --token rtk-... \
     --socks5 127.0.0.1:1080
 
 # 端口映射（不需要 SOCKS5 客户端）
-build/bin/rtunnel-client --server 192.168.1.133 --port 8443 --token rtk-... \
+build/bin/rtunnel-client --server 192.168.1.133 --port 18443 --token rtk-... \
     --forward 127.0.0.1:16022=board01:22
 
 # 只开 shell，不占本地端口
-build/bin/rtunnel-client --server 192.168.1.133 --port 8443 --token rtk-... \
+build/bin/rtunnel-client --server 192.168.1.133 --port 18443 --token rtk-... \
     shell board01
 
 # 读写文件仓库（HTTPS + atk-，不走隧道）
@@ -24,6 +24,10 @@ RT=https://relay:9443 ATK_FILE=/etc/rtunnel/atk \
 ```
 
 `--socks5` **可以省略**：省略时只做 `--forward` / `shell`，不会再默认占用 1080。
+
+端口别混：`18443` 是 relay 的**隧道端口**（部署包默认值），`9443` 是管理台的 **HTTPS 网页端口**。
+客户端连 9443 会在握手阶段被断开。用本地控制台时「relay 地址」要填 `host:18443`，
+比如 `192.168.1.133:18443`；留空不会退回本机，必须显式填写。
 
 SOCKS5 的 host 就是 **devid**（不解析 DNS）：域名形式（ATYP=3）和 IPv4 字面量（ATYP=1）
 都支持，所以 devid 直接写成 `192.168.1.64` 时 `curl --socks5 127.0.0.1:1080 http://192.168.1.64:8080`
@@ -138,7 +142,7 @@ build/bin/rtunnel-client --web 127.0.0.1:8081
 ## 多 relay
 
 ```bash
-build/bin/rtunnel-client --server r1.example.com --server r2.example.com --port 8443 \
+build/bin/rtunnel-client --server r1.example.com --server r2.example.com --port 18443 \
     --token rtk-... --socks5 127.0.0.1:1080
 ```
 

@@ -18,7 +18,7 @@ struct ClientStoredForward {
 struct ClientStoredConfig {
     std::string token;
     std::string server;     // "host:port,host2:port2"（tunnel_format_endpoints 的格式）
-    int         port = 8443;
+    int         port = 18443;   // relay 隧道端口；部署包统一 18443（管理台是 9443）
     std::string socks;      // "127.0.0.1:1080" / "unix:/path"，空=未启用
     std::string tty;        // devid:/dev/ttyUSB0@115200,8N1:/tmp/link
     std::vector<ClientStoredForward> forwards;

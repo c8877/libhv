@@ -94,6 +94,7 @@ void TunnelLink::handleFrame(rtnp::Frame* f) {
         state = 2;
         backoff_ms = 1000;
         ping_unacked_ = 0;
+        last_error.clear();
         if (ep_index_ < ep_fail_until_.size()) ep_fail_until_[ep_index_] = 0;
         if (hs_timer_) { htimer_del(hs_timer_); hs_timer_ = NULL; }
         // 可选尾部：账号 Token 会带回来用户名与限额，旧 relay 不发送
@@ -117,6 +118,7 @@ void TunnelLink::handleFrame(rtnp::Frame* f) {
         uint16_t code = r.u16();
         std::string msg = r.strBytes();
         logf_e_("[%s] auth failed: code=%u %s", logTag(), code, msg.c_str());
+        last_error = "接入被拒绝：" + (msg.empty() ? std::string("令牌无效或已停用") : msg);
         // 凭证问题不会自愈：该地址标记失败，继续试其它 relay；
         // 全部地址都拒绝才彻底停止重连（运维改完配置后重启进程即可）。
         if (ep_index_ < ep_auth_bad_.size()) ep_auth_bad_[ep_index_] = 1;
@@ -164,6 +166,7 @@ void TunnelLink::onTunnelRead(void* buf, int readbytes) {
 
 void TunnelLink::onTunnelClose() {
     bool was_ready = (state == 2);
+    int was_state = state;
     onLinkDown();
     if (hs_timer_) { htimer_del(hs_timer_); hs_timer_ = NULL; }
     io = NULL;
@@ -184,6 +187,18 @@ void TunnelLink::onTunnelClose() {
     }
     if (!autoReconnect()) return;
 
+    if (!was_ready) {
+        // 端口填成管理台 HTTPS 时，TCP 能连上但 RTNP 握手立刻被断开，
+        // 这是最常见的一次性错误，直接把原因写进状态里。
+        if (was_state == 1) {
+            last_error = "握手阶段被断开：确认地址是 relay 隧道端口（部署默认 18443）；管理台网页端口（默认 9443）不能用于隧道";
+        } else if (last_error.empty()) {
+            last_error = "连接 relay 失败";
+        }
+    } else {
+        last_error = "连接已断开，正在重连";
+    }
+
     if (pin_next_) {
         // 按 relay 下发的新列表迁移：已经设好 ep_index_，不再重新选
         pin_next_ = false;
@@ -203,6 +218,7 @@ void TunnelLink::onHsTimeout() {
     hs_timer_ = NULL;
     if (state == 2) return;
     logf_e_("[%s] handshake/auth timeout", logTag());
+    last_error = "握手/认证超时：对端没有回 RTNP，确认端口是 relay 隧道端口（部署默认 18443）";
     if (io) hio_close(io);
 }
 
@@ -214,12 +230,15 @@ void TunnelLink::armHsTimer(uint32_t ms) {
 
 void TunnelLink::onConnect(hio_t* io) {
     if (hio_error(io) != 0) {
-        logf_w_("[%s] connect to relay failed: %d", logTag(), hio_error(io));
+        int err = hio_error(io);
+        logf_w_("[%s] connect to relay failed: %d", logTag(), err);
+        last_error = std::string("连接 relay 失败：") + strerror(err);
         hio_close(io);
         return;
     }
     this->io = io;
     state = 1;
+    last_error.clear();   // 这一轮 TCP 已连上，上一轮的错误不再适用
     logf_d_("[%s] connected to relay", logTag());
     hio_read(io);
     char agent_ver[64];
@@ -252,7 +271,7 @@ void TunnelLink::onReconnect() {
     if (io != NULL || endpoints.empty()) return;
     const TunnelEndpoint& ep = endpoints[ep_index_];
     hio_t* nio = hloop_create_tcp_client(loop, ep.host.c_str(), ep.port, connectCb, tunnelCloseCb);
-    if (nio == NULL) { scheduleReconnect(); return; }
+    if (nio == NULL) { last_error = "创建连接失败"; scheduleReconnect(); return; }
     // RTNP 帧按「16 字节头 + payload」两次写，开 Nagle 时小帧要等对端延时 ACK（40ms）
     tcp_nodelay(hio_fd(nio), 1);
     if (tls_ca[0]) {
@@ -362,7 +381,7 @@ void TunnelLink::appendEndpoints(const std::vector<TunnelEndpoint>& extra) {
 
 void TunnelLink::init(hloop_t* loop, bool autoconnect) {
     this->loop = loop;
-    if (endpoints.empty()) {
+    if (endpoints.empty() && seedEndpoint()) {
         TunnelEndpoint ep;
         ep.host = (host && host[0]) ? host : "127.0.0.1";
         ep.port = port > 0 ? port : 8443;

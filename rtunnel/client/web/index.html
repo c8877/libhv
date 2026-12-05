@@ -84,6 +84,8 @@ tbody tr:last-child td { border-bottom: 0; }
 .empty { color: var(--muted); padding: 10px 6px; font-size: 13px; }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-right: 6px; }
 .hint { color: var(--muted); font-size: 12px; margin-top: 10px; }
+.conn-error { margin-top: 10px; color: var(--danger); font-size: 12px; line-height: 1.5; }
+.conn-error:empty { display: none; }
 #toast {
   position: fixed; right: 20px; bottom: 20px; max-width: 420px; padding: 10px 14px;
   border-radius: 8px; background: #111827; color: #fff; font-size: 13px;
@@ -133,16 +135,20 @@ tbody tr:last-child td { border-bottom: 0; }
       <h2>连接与鉴权 <small>保存到 <span id="db-path" class="mono">-</span></small></h2>
       <form class="row" id="connform">
         <label class="field">relay 地址
-          <input id="conn-server" placeholder="host:port,host2:port" class="mono">
+          <input id="conn-server" placeholder="192.168.1.133:18443" class="mono">
         </label>
-        <label class="field">默认端口
-          <input id="conn-port" type="number" min="1" max="65535" value="8443">
+        <label class="field">隧道端口
+          <input id="conn-port" type="number" min="1" max="65535" value="18443">
         </label>
         <label class="field">接入令牌
           <input id="conn-token" type="password" autocomplete="off" placeholder="rtk-...">
         </label>
         <button class="primary" type="submit">保存并重连</button>
       </form>
+      <div class="hint">
+        地址写 relay 的隧道端口，部署包默认 <span class="mono">18443</span>；管理台网页是
+        <span class="mono">https://host:9443</span>，不能拿来连隧道。地址里带端口时，下面的「隧道端口」不生效。
+      </div>
       <div class="hint">令牌用于访问设备鉴权，明文保存在本机配置库（目录 0700、文件 0600）；已配置时留空表示不修改。</div>
     </div>
     <div class="grid">
@@ -155,6 +161,7 @@ tbody tr:last-child td { border-bottom: 0; }
           <dt>运行时长</dt><dd id="ov-uptime">-</dd>
           <dt>地址列表</dt><dd id="ov-endpoints">-</dd>
         </dl>
+        <div class="conn-error" id="ov-error"></div>
       </div>
       <div class="card">
         <h2>SOCKS5</h2>
@@ -380,6 +387,9 @@ tbody tr:last-child td { border-bottom: 0; }
     if (!configured) {
       chip.className = 'chip bad';
       chip.textContent = '未配置令牌';
+    } else if (!(d.server || (d.endpoints && d.endpoints.length))) {
+      chip.className = 'chip bad';
+      chip.textContent = '未配置地址';
     } else {
       chip.className = 'chip ' + (online ? 'ok' : 'bad');
       chip.textContent = online ? '已连接' : (d.state === 'authing' ? '认证中' : '重连中');
@@ -388,15 +398,18 @@ tbody tr:last-child td { border-bottom: 0; }
 
     $('db-path').textContent = d.db || '-';
     if (document.activeElement !== $('conn-server')) $('conn-server').value = d.server || '';
-    if (document.activeElement !== $('conn-port')) $('conn-port').value = d.port || 8443;
+    if (document.activeElement !== $('conn-port')) $('conn-port').value = d.port || 18443;
     $('conn-token').placeholder = configured ? '已配置，留空保持不变' : 'rtk-...';
 
+    var hasServer = !!(d.server || (d.endpoints && d.endpoints.length));
     $('ov-state').textContent = !configured ? '未配置令牌，保存后自动连接'
+      : !hasServer ? '未配置 relay 地址'
       : online ? '已连接 relay' : (d.state === 'authing' ? '认证中' : '等待重连');
     $('ov-endpoint').textContent = text(d.endpoint);
     $('ov-user').textContent = text(d.user);
     $('ov-uptime').textContent = fmtUptime(d.uptime);
     $('ov-endpoints').textContent = (d.endpoints && d.endpoints.length) ? d.endpoints.join('  ·  ') : '-';
+    $('ov-error').textContent = online ? '' : (d.last_error || '');
 
     var socks = d.socks || {};
     $('socks-enabled').checked = !!socks.enabled;

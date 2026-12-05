@@ -56,6 +56,7 @@ SUITES=(
   admin/terminal
   local/page
   local/metrics
+  client/web
 )
 
 if [ "${1:-}" = "list" ]; then
@@ -65,7 +66,7 @@ fi
 
 # ---- 依赖检查 -------------------------------------------------------------
 missing=0
-for f in "$BIN/rtunnel-relay" "$BIN/rtunnel-agent"; do
+for f in "$BIN/rtunnel-relay" "$BIN/rtunnel-agent" "$BIN/rtunnel-client"; do
   if [ ! -x "$f" ]; then
     echo "缺少可执行文件: $f" >&2
     missing=1
@@ -123,6 +124,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/rtunnel-ui.XXXXXX")
 RP=$(free_port)
 AP=$(free_port)
 LP=$(free_port)
+CP=$(free_port)
 ART="$T/artifacts"
 mkdir -p "$T/files/dir1" "$T/files2" "$ART" "$T/certs"
 
@@ -137,10 +139,12 @@ printf 'hello' > "$T/files2/other.txt"
 
 AGENT_PID=""
 AGENT2_PID=""
+CLIENT_PID=""
 RELAY_PID=""
 
 cleanup() {
   local rc=$?
+  [ -n "$CLIENT_PID" ] && kill "$CLIENT_PID" 2>/dev/null
   [ -n "$AGENT2_PID" ] && kill "$AGENT2_PID" 2>/dev/null
   [ -n "$AGENT_PID" ] && kill "$AGENT_PID" 2>/dev/null
   [ -n "$RELAY_PID" ] && kill "$RELAY_PID" 2>/dev/null
@@ -149,6 +153,7 @@ cleanup() {
     echo "日志与截图保留在: $T"
     echo "--- relay.log ---"; tail -15 "$T/relay.log" 2>/dev/null
     echo "--- agent.log ---"; tail -15 "$T/agent.log" 2>/dev/null
+    echo "--- client.log ---"; tail -15 "$T/client.log" 2>/dev/null
   else
     rm -rf "$T"
   fi
@@ -158,7 +163,7 @@ trap cleanup EXIT
 trap 'exit 143' TERM INT
 
 # ---- 启动 relay + 两台 agent ---------------------------------------------
-echo "临时目录 $T  relay=$AP admin=$AP local=$LP"
+echo "临时目录 $T  relay=$AP admin=$AP local=$LP client=$CP"
 
 cat > "$T/agent.json" <<JSON
 {
@@ -296,6 +301,24 @@ curl -fsS -b "$T/cookie" -X PUT -H 'Content-Type: application/json' \
   "http://127.0.0.1:$AP/api/v1/agents/uitest2/metrics/series/config" >/dev/null
 sleep 0.5
 
+# A 侧控制台：独立客户端进程 + 一个真实的 rtk- 令牌，用例从页面里填地址连接。
+CACC=$(curl -fsS -b "$T/cookie" -X POST -H 'Content-Type: application/json' \
+  -d '{"username":"uiclient","display_name":"UI 客户端"}' \
+  "http://127.0.0.1:$AP/api/v1/client-accounts" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+CTOK=$(curl -fsS -b "$T/cookie" -X POST -H 'Content-Type: application/json' \
+  -d '{"name":"ui-test"}' \
+  "http://127.0.0.1:$AP/api/v1/client-accounts/$CACC/tokens" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+[ -n "$CACC" ] && [ -n "$CTOK" ] || { echo "创建接入令牌失败" >&2; exit 3; }
+"$BIN/rtunnel-client" --web "127.0.0.1:$CP" --web-token uitok --db "$T/client.db" \
+  >"$T/client.log" 2>&1 &
+CLIENT_PID=$!
+for _ in $(seq 1 50); do
+  if curl -fsS -o /dev/null 2>/dev/null -H 'X-Rtunnel-Token: uitok' "http://127.0.0.1:$CP/api/v1/status"; then break; fi
+  sleep 0.2
+done
+
 # 任务样本：任务列表和 OTA 页需要多行才能验证排序。
 # 统一任务表里逐 kind 的差异都在 payload/progress，devid/file_name 是生成列。
 python3 - "$T/a.db" <<'PY'
@@ -323,6 +346,8 @@ PY
 # ---- 跑用例 --------------------------------------------------------------
 export A="http://127.0.0.1:$AP"
 export L="http://127.0.0.1:$LP"
+export C="http://127.0.0.1:$CP"
+export CTOK RP
 export T ART DEV=uitest DEV2=uitest2
 export UI_ARTIFACTS="$ART"
 

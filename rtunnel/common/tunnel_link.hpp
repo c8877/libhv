@@ -42,6 +42,8 @@ public:
     int         backoff_ms = 1000;
 
     bool ready() const { return state == 2 && io && !hio_is_closed(io); }
+    // 最近一次连接失败/断开的原因，给本地控制台显示；READY 后清空。
+    std::string last_error;
     // relay 在 HELLO_ACK 尾部报告的语义版本；0 = 旧 relay 未上报
     size_t endpointIndex() const { return ep_index_; }
     const TunnelEndpoint& currentEndpoint() const { return endpoints[ep_index_]; }
@@ -58,6 +60,9 @@ protected:
     virtual uint8_t     role() const = 0;      // rtnp::ROLE_AGENT / ROLE_CLIENT
     virtual const char* identity() const = 0;  // AUTH 载荷：devid / user
     virtual const char* logTag() const = 0;    // 日志前缀："agent" / "client"
+    // 没配置地址时是否退回到 host/port（127.0.0.1:8443）。
+    // client 的地址由用户显式填写，留空就不该去连本机；agent 仍保留回退。
+    virtual bool        seedEndpoint() const { return true; }
     // AUTH 尾部扩展（str）：agent 用来上报设备指纹分量，client 留空。
     // 旧 relay 只读 identity/token，会忽略这段。
     virtual std::string authExtra() const { return std::string(); }

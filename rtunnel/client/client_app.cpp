@@ -819,10 +819,11 @@ std::string ClientApp::webStatusJson() {
     j["db"] = store_ ? store_->path() : std::string();
     j["server"] = endpoints.empty() ? std::string() : tunnel_format_endpoints(endpoints);
     j["port"] = port;
-    j["state"] = auth_token[0] == '\0' ? "idle"
+    j["state"] = (auth_token[0] == '\0' || endpoints.empty()) ? "idle"
                  : state == 2     ? "ready"
                  : state == 1     ? "authing"
                                   : "connecting";
+    j["last_error"] = last_error;
     j["uptime"] = start_time > 0 ? (long long)(time(NULL) - start_time) : 0;
     if (!endpoints.empty()) j["endpoint"] = epText(currentEndpoint());
     json eps = json::array();
@@ -911,8 +912,11 @@ std::string ClientApp::webCommand(const std::string& op, const std::string& body
             return out.dump();
         }
         std::string server = b.value("server", std::string());
-        if (server.empty())
-            server = endpoints.empty() ? std::string("127.0.0.1") : tunnel_format_endpoints(endpoints);
+        if (server.empty()) server = tunnel_format_endpoints(endpoints);
+        if (server.empty()) {
+            out["error"] = "请填写 relay 地址：host:port，例如 192.168.1.133:18443";
+            return out.dump();
+        }
         std::vector<TunnelEndpoint> eps;
         std::string perr;
         if (!tunnel_parse_endpoints(server, new_port, eps, perr)) {
@@ -1073,6 +1077,7 @@ std::string ClientApp::webCommand(const std::string& op, const std::string& body
 int ClientApp::run(int argc, char** argv) {
     g_self = this;
     start_time = (long long)time(NULL);
+    port = 18443;   // 部署包的 relay 隧道端口；管理台 HTTPS 是 9443，两者别混用
 
     std::vector<std::string> servers;
 
@@ -1246,6 +1251,7 @@ int ClientApp::run(int argc, char** argv) {
                 "          [--log-level LEVEL] [--verbose] [--log-file PREFIX [--log-max-mb N]] [--log-json]\n"
                 "          shell <devid>   # 直连设备免密 shell\n"
                 "       --server 可重复或逗号分隔，故障时按顺序自动切换（最多 8 个）\n"
+                "       --port 是 relay 隧道端口，默认 18443；管理台 HTTPS 的 9443 不能用于隧道\n"
                 "       --token 是管理台「权限 → 接入账号」签发的接入令牌（rtk- 前缀）；\n"
                 "               未传时读取 --db 配置（默认 ~/.rtunnel/client.db）\n",
                 argv[0]);
@@ -1261,12 +1267,13 @@ int ClientApp::run(int argc, char** argv) {
             if (!spec.empty()) spec += ",";
             spec += s;
         }
-        if (spec.empty()) spec = "127.0.0.1";
-        if (!tunnel_parse_endpoints(spec, port, endpoints, err)) {
+        // 没给地址就保持空：控制台里等用户填，不能悄悄退回 127.0.0.1
+        // （用户只改端口时会以为连的是 relay，实际连的是本机）。
+        if (!spec.empty() && !tunnel_parse_endpoints(spec, port, endpoints, err)) {
             fprintf(stderr, "--server: %s\n", err.c_str());
             return 1;
         }
-        host = endpoints[0].host.c_str();
+        if (!endpoints.empty()) host = endpoints[0].host.c_str();
     }
     // 接入令牌自带身份，不再接受用户名登录。没有令牌时先允许启动本地控制台。
     bool has_token = auth_token[0] != '\0';
@@ -1280,6 +1287,10 @@ int ClientApp::run(int argc, char** argv) {
     }
     if (shell_devid && !has_token) {
         fprintf(stderr, "shell 需要 --token 或先在配置库中保存令牌\n");
+        return 1;
+    }
+    if (shell_devid && endpoints.empty()) {
+        fprintf(stderr, "shell 需要 relay 地址：传 --server HOST:PORT 或先在控制台配置\n");
         return 1;
     }
     if (!shell_devid && !socks_enabled && nfwd == 0 && !tty_spec[0] && !web_spec[0]) {
@@ -1303,6 +1314,9 @@ int ClientApp::run(int argc, char** argv) {
     }
 
     signal(SIGCHLD, SIG_IGN);   // 子 agent 退出自动回收
+    if (has_token && endpoints.empty()) {
+        logf_w_("[client] 未配置 relay 地址：在本地控制台里填写 host:port（隧道端口，部署默认 18443）");
+    }
     hloop_t* lp = hloop_new(0);
     init(lp, has_token);   // 先绑定 loop；没令牌时只起控制台，保存后再连
 
