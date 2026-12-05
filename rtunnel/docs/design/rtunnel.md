@@ -316,8 +316,10 @@ sequenceDiagram
 | `payload` | n B | 按 `type` 解释 |
 
 - 全部**大端**；字符串为 `u16 len + bytes`（无 NUL）。
-- 协议版本由 `PROTO_VERSION` / `PROTO_MIN_VERSION` 定义（当前均为 1），帧头 `VERSION` 固定为 1；
+- 协议版本由 `PROTO_VERSION` / `PROTO_MIN_VERSION` 定义（当前 2 / 1），帧头 `VERSION` 固定为 1；
   单帧 payload 上限为 `MAX_PAYLOAD = 32768`，由 `HELLO_ACK.max_payload` 协商。
+  `HELLO_ACK` 尾部追加 `u8 relay_ver + u8 min_ver`（旧端忽略），客户端据此判断能否使用
+  新增的控制面帧；不知道版本的对端按最低版本对待。
 - **未知 type**：`stream_id > 0` → 对该 stream `RESET(PROTOCOL_ERROR)`（跳过 DATA 会让字节流错位）；`stream_id == 0` → 关闭连接。
 - `length > max_payload` 或 `reserved != 0` → 关闭连接。
 - 前向兼容预留：`type` 最高位为 1 表示「可选扩展」，不认识的连接级扩展按 length 跳过；v1 不定义任何可选类型。
@@ -441,9 +443,27 @@ sequenceDiagram
 
 B→C 同会话（c_sid=1）：`52 54 4E 50 01 10 00 00 00 00 00 01 00 02 00 00 00 16`。
 
-### 8.7 DEVICE_QUERY 的定位
+### 8.7 DEVICE_QUERY 与设备列表
 
-仅用于 UI（设备列表、自动补全）。数据面**永远以 OPEN 结果为准**（查询与 OPEN 之间有竞态）。对无权限的 devid 一律返回 `online=0`，不泄露存在性。
+`DEVICE_QUERY` 仅用于单台在线状态（自动补全等）。数据面**永远以 OPEN 结果为准**（查询与 OPEN 之间有竞态）。对无权限的 devid 一律返回 `online=0`，不泄露存在性。
+
+控制台需要「按权限组过滤的设备目录」，用协议 v2 新增的四个帧（`sid` 用调用方自己的
+编号段，回复原样回显）：
+
+| type | 名称 | 方向 | payload |
+|---|---|---|---|
+| `0x4E` | `DEVICE_LIST_REQ` | A→B | `str json {q?,offset,limit}`；`limit` 上限 40 |
+| `0x4F` | `DEVICE_LIST` | B→A | `str json {ok,total,offset,limit,next_offset,items[]}` |
+| `0x50` | `DEVICE_INFO_REQ` | A→B | `str devid` |
+| `0x51` | `DEVICE_INFO` | B→A | `str json {ok,device|error}` |
+
+- `items` 只含该接入账号权限组可见的**在线**设备：relay 不持久化设备表，离线设备由
+  client.db 的收藏补足。每项带 `caps`（agent 能力）与 `acl`（该账号在这台设备上的
+  端口/串口/shell/文件/服务权限），控制台据此生成可填参数，避免「填完才被拒绝」。
+- 单帧上限 32KB：relay 按 `next_offset` 分页，设备名过长时一页可能少于 `limit`；
+  客户端必须按返回的 `next_offset` 前进，不能假定 `offset + limit`。
+- 旧 relay（`HELLO_ACK` 版本 < 2）不认识这些帧，而未知帧会让连接断开；客户端在
+  `relay_ver < 2` 时直接提示「升级 relay」，不发送请求。
 
 ### 8.8 超时
 

@@ -26,6 +26,7 @@ bool permIsGlobal(const std::string& key);
 struct DbGroupAclRule {
     std::string user;
     std::string devid;
+    bool view = false;      // device.view：只读可见；没有它也没有任何能力位的是显式拒绝规则
     std::string ports;
     std::string tty;        // 可读的串口（* = 全部）
     bool tty_write = false; // 是否允许写串口 / 强制接管

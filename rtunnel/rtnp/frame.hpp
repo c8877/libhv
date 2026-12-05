@@ -15,7 +15,7 @@ constexpr int      VERSION       = 1;
 // 语义/载荷版本：HELLO 携带，relay 接受 >= PROTO_MIN_VERSION 的对端。
 // 新增可选字段、新增帧类型不改这个版本；只有破坏性改动才 +1，并把
 // PROTO_MIN_VERSION 抬到新值，让旧端明确知道不能再连。
-constexpr int      PROTO_VERSION     = 1;
+constexpr int      PROTO_VERSION     = 2;
 constexpr int      PROTO_MIN_VERSION = 1;
 constexpr size_t   HEADER_SIZE   = 16;
 constexpr uint16_t MAX_PAYLOAD   = 32768;   // 单帧 payload 上限（HELLO_ACK.max_payload）
@@ -98,6 +98,13 @@ enum Type : uint8_t {
     STORAGE_SNAP   = 0x4B,
     SYSOP_REQ      = 0x4C,   // B→C：str json {op,params}；sid=请求号
     SYSOP_INFO     = 0x4D,   // C→B：str json {ok,op,data|error}；sid 回显
+    // A→B：空载荷或 str json {q,offset,limit}；只返回该接入账号有权访问的在线设备
+    DEVICE_LIST_REQ = 0x4E,
+    // B→A：str json {total,offset,items:[{devid,online,version,arch,board,caps,...}]}
+    DEVICE_LIST     = 0x4F,
+    // A→B：str devid；返回单个设备的完整能力（含串口/允许端口/本地页）
+    DEVICE_INFO_REQ = 0x50,
+    DEVICE_INFO     = 0x51,  // B→A：str json {ok,device|error}
 };
 
 // 错误码

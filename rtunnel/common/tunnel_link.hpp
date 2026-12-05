@@ -44,6 +44,9 @@ public:
     bool ready() const { return state == 2 && io && !hio_is_closed(io); }
     // 最近一次连接失败/断开的原因，给本地控制台显示；READY 后清空。
     std::string last_error;
+    // relay 在 HELLO_ACK 尾部上报的协议版本；0 = 旧 relay 未上报。
+    // client 用它判断能不能发新增的控制面帧（如 DEVICE_LIST_REQ）。
+    int         relay_proto = 0;
     // relay 在 HELLO_ACK 尾部报告的语义版本；0 = 旧 relay 未上报
     size_t endpointIndex() const { return ep_index_; }
     const TunnelEndpoint& currentEndpoint() const { return endpoints[ep_index_]; }

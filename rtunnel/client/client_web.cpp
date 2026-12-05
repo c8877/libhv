@@ -162,6 +162,26 @@ int handleStatus(const WebCtx* ctx, HttpRequest* req, HttpResponse* resp) {
     return sendJson(resp, 200, body);
 }
 
+int handleDevices(const WebCtx* ctx, HttpRequest* req, HttpResponse* resp) {
+    if (!sameOrigin(req)) return reject(resp, 403, "origin not allowed");
+    if (!authorized(ctx, req)) return reject(resp, 401, "token required");
+    ClientApp* app = ctx->app;
+    std::string body = app->webCall([app]() { return app->webDevicesJson(); });
+    if (body.empty()) return reject(resp, 503, "client busy");
+    return sendJson(resp, 200, body);
+}
+
+int handleDeviceDetail(const WebCtx* ctx, HttpRequest* req, HttpResponse* resp) {
+    if (!sameOrigin(req)) return reject(resp, 403, "origin not allowed");
+    if (!authorized(ctx, req)) return reject(resp, 401, "token required");
+    std::string devid = req->GetParam("devid");
+    if (devid.empty()) return reject(resp, 400, "缺少 devid");
+    ClientApp* app = ctx->app;
+    std::string body = app->webCall([app, devid]() { return app->webDeviceJson(devid); });
+    if (body.empty()) return reject(resp, 503, "client busy");
+    return sendJson(resp, 200, body);
+}
+
 int handleCommand(const WebCtx* ctx, HttpRequest* req, HttpResponse* resp, const char* op) {
     if (!sameOrigin(req)) return reject(resp, 403, "origin not allowed");
     if (!authorized(ctx, req)) return reject(resp, 401, "token required");
@@ -198,6 +218,15 @@ int clientWebStart(ClientApp* app, const std::string& listen, const std::string&
     });
     service->GET("/api/v1/status", [ctx](HttpRequest* req, HttpResponse* resp) {
         return handleStatus(ctx.get(), req, resp);
+    });
+    service->GET("/api/v1/devices", [ctx](HttpRequest* req, HttpResponse* resp) {
+        return handleDevices(ctx.get(), req, resp);
+    });
+    service->GET("/api/v1/device", [ctx](HttpRequest* req, HttpResponse* resp) {
+        return handleDeviceDetail(ctx.get(), req, resp);
+    });
+    service->POST("/api/v1/devices", [ctx](HttpRequest* req, HttpResponse* resp) {
+        return handleCommand(ctx.get(), req, resp, "devices");
     });
     service->POST("/api/v1/connection", [ctx](HttpRequest* req, HttpResponse* resp) {
         return handleCommand(ctx.get(), req, resp, "connection");

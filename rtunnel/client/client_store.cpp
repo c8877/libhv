@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include <cstdio>
+#include <ctime>
 
 namespace {
 
@@ -99,6 +100,16 @@ bool ClientStore::open(const std::string& path, std::string& err) {
               "listen_port INTEGER NOT NULL,"
               "devid TEXT NOT NULL,"
               "target_port INTEGER NOT NULL"
+              ")", err))
+        return false;
+    if (!exec("CREATE TABLE IF NOT EXISTS devices("
+              "devid TEXT PRIMARY KEY,"
+              "name TEXT NOT NULL DEFAULT '',"
+              "note TEXT NOT NULL DEFAULT '',"
+              "last_seen TEXT NOT NULL DEFAULT '',"
+              "last_ip TEXT NOT NULL DEFAULT '',"
+              "prefs TEXT NOT NULL DEFAULT '{}',"
+              "saved_at INTEGER NOT NULL DEFAULT 0"
               ")", err))
         return false;
     return true;
@@ -195,8 +206,7 @@ bool ClientStore::setMany(const std::vector<std::pair<std::string, std::string>>
     return true;
 }
 
-bool ClientStore::saveForwards(const std::vector<ClientStoredForward>& forwards, std::string& err) {
-    if (!db_) {
+bool ClientStore::saveForwards(const std::vector<ClientStoredForward>& forwards, std::string& err) {    if (!db_) {
         err = "配置库未打开";
         return false;
     }
@@ -230,6 +240,95 @@ bool ClientStore::saveForwards(const std::vector<ClientStoredForward>& forwards,
     sqlite3_finalize(st);
     if (!exec("COMMIT", err)) {
         rollback();
+        return false;
+    }
+    return true;
+}
+
+bool ClientStore::loadDevices(std::vector<ClientStoredDevice>& out, std::string& err) {
+    if (!db_) {
+        err = "配置库未打开";
+        return false;
+    }
+    out.clear();
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_,
+            "SELECT devid,name,note,last_seen,last_ip,prefs,saved_at FROM devices ORDER BY saved_at DESC,devid",
+            -1, &st, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db_);
+        return false;
+    }
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        ClientStoredDevice d;
+        auto text = [st](int col) {
+            const char* v = (const char*)sqlite3_column_text(st, col);
+            return v ? std::string(v) : std::string();
+        };
+        d.devid = text(0);
+        d.name = text(1);
+        d.note = text(2);
+        d.last_seen = text(3);
+        d.last_ip = text(4);
+        d.prefs = text(5);
+        if (d.prefs.empty()) d.prefs = "{}";
+        d.saved_at = sqlite3_column_int64(st, 6);
+        if (d.devid.empty()) continue;
+        out.push_back(std::move(d));
+    }
+    sqlite3_finalize(st);
+    return true;
+}
+
+bool ClientStore::saveDevice(const ClientStoredDevice& d, std::string& err) {
+    if (!db_) {
+        err = "配置库未打开";
+        return false;
+    }
+    if (d.devid.empty() || d.devid.size() > 127) {
+        err = "设备 ID 无效";
+        return false;
+    }
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_,
+            "INSERT INTO devices(devid,name,note,last_seen,last_ip,prefs,saved_at) VALUES(?,?,?,?,?,?,?)"
+            " ON CONFLICT(devid) DO UPDATE SET name=excluded.name,note=excluded.note,"
+            " last_seen=excluded.last_seen,last_ip=excluded.last_ip,prefs=excluded.prefs",
+            -1, &st, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db_);
+        return false;
+    }
+    sqlite3_bind_text(st, 1, d.devid.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, d.name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 3, d.note.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 4, d.last_seen.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 5, d.last_ip.c_str(), -1, SQLITE_TRANSIENT);
+    std::string prefs = d.prefs.empty() ? std::string("{}") : d.prefs;
+    sqlite3_bind_text(st, 6, prefs.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 7, d.saved_at > 0 ? d.saved_at : (long long)time(nullptr));
+    int rc = sqlite3_step(st);
+    sqlite3_finalize(st);
+    if (rc != SQLITE_DONE) {
+        err = sqlite3_errmsg(db_);
+        return false;
+    }
+    return true;
+}
+
+bool ClientStore::deleteDevice(const std::string& devid, std::string& err) {
+    if (!db_) {
+        err = "配置库未打开";
+        return false;
+    }
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, "DELETE FROM devices WHERE devid=?", -1, &st, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db_);
+        return false;
+    }
+    sqlite3_bind_text(st, 1, devid.c_str(), -1, SQLITE_TRANSIENT);
+    int rc = sqlite3_step(st);
+    sqlite3_finalize(st);
+    if (rc != SQLITE_DONE) {
+        err = sqlite3_errmsg(db_);
         return false;
     }
     return true;

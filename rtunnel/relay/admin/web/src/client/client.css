@@ -1,40 +1,171 @@
+/* client 本地控制台：与 relay 管理台同一套 Element 视觉，左侧导航 + 内容区。 */
+
 .client-shell {
-  min-height: 100%;
+  min-height: 100vh;
+  display: flex;
+  background: var(--el-bg-color-page);
+}
+
+/* ---------------------------------------------------------------- 侧栏 */
+
+.app-side {
+  flex: 0 0 212px;
+  width: 212px;
+  height: 100vh;
+  position: sticky;
+  top: 0;
   display: flex;
   flex-direction: column;
-}
-
-.client-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 22px;
   background: var(--el-bg-color);
-  border-bottom: 1px solid var(--el-border-color-lighter);
+  border-right: 1px solid var(--el-border-color-lighter);
 }
 
-.client-head .brand {
+.brand {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  font-size: 16px;
-  font-weight: 650;
+  padding: 18px 18px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--el-text-color-primary);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
 }
 
-.client-head .endpoint {
-  max-width: 42vw;
+.brand > span {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.brand .mark {
+  color: var(--el-color-primary);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.brand .bname {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.brand .bsub {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.side-menu {
+  flex: 1;
+  border-right: 0;
+  padding: 4px 8px;
+  overflow-y: auto;
+}
+
+.side-menu .el-menu-item {
+  height: 42px;
+  line-height: 42px;
+  border-radius: 8px;
+  margin-bottom: 2px;
+}
+
+.side-menu .el-menu-item.is-active {
+  background: var(--el-color-primary-light-9);
+  font-weight: 600;
+}
+
+.side-foot {
+  padding: 12px 14px 16px;
+  border-top: 1px solid var(--el-border-color-lighter);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.side-endpoint {
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.client-main {
+.side-meta {
+  font-size: 11px;
+}
+
+/* ---------------------------------------------------------------- 主体 */
+
+.app-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-head {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 22px;
+  min-height: 56px;
+  box-sizing: border-box;
+  background: var(--el-bg-color);
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.app-head .spacer {
+  flex: 1;
+}
+
+.head-back {
+  padding: 0 4px;
+}
+
+/* 窄屏没有侧栏底部状态，页头补一个 */
+.head-state {
+  display: none;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.crumb-devid {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  max-width: 34vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-main {
   width: 100%;
-  max-width: 1200px;
+  max-width: 1320px;
   margin: 0 auto;
-  padding: 20px 22px 48px;
+  padding: 18px 22px 48px;
   box-sizing: border-box;
 }
+
+.page-alert {
+  margin: 12px 22px 0;
+}
+
+.page-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+/* ---------------------------------------------------------------- 通用表单 */
 
 .form-row {
   display: flex;
@@ -73,47 +204,380 @@
   margin-top: 12px;
 }
 
-.token-panel {
-  max-width: 760px;
+.small {
+  font-size: 12px;
+}
+
+/* el-form-item 内的 el-select 会被 Element 的 100% 宽度规则吃掉宽度类，
+   导致选择框只剩内容宽度、选中值被裁掉；这里用更具体的选择器锁住。 */
+.app-main .form-row .el-select.w90 {
+  width: 90px;
+  flex: 0 0 90px;
+}
+
+.app-main .form-row .el-select.w160 {
+  width: 160px;
+  flex: 0 0 160px;
+}
+
+.dev-pick {
+  width: 100%;
+  min-width: 240px;
+}
+
+/* ---------------------------------------------------------------- 设备列表 */
+
+.devices-head {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+
+.head-main {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dev-search {
+  width: 260px;
+}
+
+.dev-meta {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: -4px 0 8px;
+}
+
+.dev-table .el-table__row {
+  cursor: pointer;
+}
+
+.dot-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.dot.on {
+  background: var(--el-color-success);
+  box-shadow: 0 0 0 3px var(--el-color-success-light-9);
+}
+
+.dot.off {
+  background: var(--el-text-color-disabled);
+}
+
+.dev-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dev-name .mono {
+  font-weight: 600;
+}
+
+.tag-saved {
+  margin-left: 2px;
+}
+
+.chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.empty-box {
+  padding: 18px 0;
+  color: var(--el-text-color-secondary);
+}
+
+.empty-act {
+  margin-top: 10px;
+}
+
+/* ---------------------------------------------------------------- 设备详情 */
+
+.dev-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.hero-main {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+
+.hero-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.devid-lg {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  word-break: break-all;
+}
+
+.hero-name {
+  font-size: 14px;
+  color: var(--el-text-color-regular);
+}
+
+.hero-sub {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.hero-acts {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.dev-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.dev-grid > * {
+  min-width: 0;
+}
+
+.caps-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.caps-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.caps-label {
+  flex: 0 0 42px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  padding-top: 2px;
+}
+
+.caps-note {
+  margin-top: 2px;
 }
 
 .tty-close {
   margin-top: 16px;
 }
 
-@media (max-width: 720px) {
-  .client-head {
-    flex-wrap: wrap;
+/* ---------------------------------------------------------------- 快捷入口 */
+
+.quick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+}
+
+.quick-card {
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--el-fill-color-blank);
+}
+
+.quick-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.quick-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.quick-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quick-value {
+  font-size: 15px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--el-fill-color-light);
+  word-break: break-all;
+}
+
+.quick-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.quick-act {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ---------------------------------------------------------------- 登录 */
+
+.client-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 22px;
+  background: var(--el-bg-color);
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.client-head .brand {
+  padding: 0;
+  cursor: default;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.token-main {
+  width: 100%;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 32px 22px;
+  box-sizing: border-box;
+}
+
+.token-panel {
+  max-width: 760px;
+}
+
+/* ---------------------------------------------------------------- 窄屏 */
+
+@media (max-width: 900px) {
+  .client-shell {
+    flex-direction: column;
+  }
+
+  .app-side {
+    width: auto;
+    flex: 0 0 auto;
+    height: auto;
+    position: static;
+    flex-direction: row;
+    align-items: center;
+    border-right: 0;
+    border-bottom: 1px solid var(--el-border-color-lighter);
+    padding: 0 8px;
+    overflow-x: auto;
+  }
+
+  .app-side .brand {
+    display: none;
+  }
+
+  .head-state {
+    display: inline-flex;
+  }
+
+  .side-menu {
+    display: flex;
+    flex: 1 1 auto;
+    border: 0;
+    padding: 0;
+    overflow: visible;
+  }
+
+  .side-menu .el-menu-item {
+    height: 46px;
+    line-height: 46px;
+    margin: 0;
+    padding: 0 11px;
+    font-size: 13px;
+    flex: 0 0 auto;
+  }
+
+  /* 390px 宽放不下「图标 + 五项文字」；手机上只留文字，五项都能直接点到 */
+  .side-menu .el-menu-item .el-icon {
+    display: none;
+  }
+
+  .side-foot {
+    display: none;
+  }
+
+  .app-head {
     padding: 10px 14px;
   }
 
-  .client-head .endpoint {
-    max-width: 100%;
+  .app-main {
+    padding: 14px 12px 40px;
   }
 
-  .client-main {
-    padding: 12px 12px 40px;
+  .page-alert {
+    margin: 10px 12px 0;
+  }
+
+  .dev-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dev-search {
+    width: 100%;
   }
 
   .form-act {
     margin-left: 0;
   }
-}
 
-/* el-form-item 内的 el-select 会被 Element 的 100% 宽度规则吃掉 .w90，
-   导致选择框只剩内容宽度、选中值被裁掉；这里用更具体的选择器锁住宽度。 */
-.client-main .form-row .el-select.w90 {
-  width: 90px;
-  flex: 0 0 90px;
+  .page-title {
+    font-size: 16px;
+  }
+
+  .crumb-devid {
+    max-width: 100%;
+  }
 }
 
 @media (max-width: 720px) {
-  .client-main .panel-head {
+  .panel-head {
     flex-wrap: wrap;
   }
 
-  .client-main .panel-head .muted {
+  .panel-head .muted {
     width: 100%;
     word-break: break-all;
+  }
+
+  .dev-hero {
+    flex-direction: column;
+  }
+
+  .hero-acts {
+    width: 100%;
   }
 }

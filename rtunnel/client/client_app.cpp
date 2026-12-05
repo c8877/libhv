@@ -11,8 +11,10 @@
 #include <sys/ioctl.h>
 #include "shell_client.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -532,6 +534,8 @@ void ClientApp::onFwdAccept(hio_t* io) {
 // READY 后的会话级帧（连接级 HELLO/AUTH/PING 由 TunnelLink 处理）
 void ClientApp::onFrame(rtnp::Frame* f) {
     if (f->type == rtnp::SPAWN_AGENT) { onSpawnAgent(f); return; }
+    if (f->type == rtnp::DEVICE_LIST) { onDeviceList(f); return; }
+    if (f->type == rtnp::DEVICE_INFO) { onDeviceInfo(f); return; }
     ClientStream* s = streamFind(f->sid);
     logf_d_("[client] frame type=0x%02x sid=%u found=%d", f->type, f->sid, s ? 1 : 0);
     if (s == NULL) return;
@@ -606,6 +610,7 @@ void ClientApp::onFrame(rtnp::Frame* f) {
 }
 
 void ClientApp::onLinkDown() {
+    resetDeviceCache();
     tty_stream = nullptr;
     while (streams) {
         ClientStream* s = streams;
@@ -656,6 +661,16 @@ const char* streamStateText(int st) {
     case CS_OPEN:      return "open";
     default:           return "closed";
     }
+}
+
+std::string wallText(long long ts) {
+    if (ts <= 0) return std::string();
+    struct tm tmv;
+    time_t t = (time_t)ts;
+    if (localtime_r(&t, &tmv) == nullptr) return std::string();
+    char buf[32];
+    strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tmv);
+    return std::string(buf);
 }
 
 struct WebPost {
@@ -806,6 +821,288 @@ bool ClientApp::saveForwardsDb(std::string& err) {
         list.push_back(std::move(f));
     }
     return store_->saveForwards(list, err);
+}
+
+// ---------------------------------------------------------------- 设备目录
+
+void ClientApp::resetDeviceCache() {
+    relay_devices_.clear();
+    relay_devices_next_.clear();
+    relay_devices_total_ = 0;
+    relay_devices_ms_ = 0;
+    relay_devices_loading_ = false;
+    relay_devices_error_.clear();
+    dev_list_sid_ = 0;
+    dev_list_next_offset_ = 0;
+    dev_info_.clear();
+    dev_info_ms_.clear();
+    dev_info_req_ms_.clear();
+    dev_info_pending_.clear();
+}
+
+void ClientApp::requestDeviceList(int offset) {
+    if (!ready()) return;
+    // relay 不认识的新帧会回 ERROR，而 ERROR 在 TunnelLink 里会断链。先按握手版本挡掉：
+    // 旧 relay（或没上报版本的老版本）直接给页面一个明确提示，而不是把连接打掉。
+    if (relay_proto < 2) {
+        relay_devices_loading_ = false;
+        relay_devices_error_ = relay_proto == 0
+            ? "relay 未上报协议版本，无法获取设备列表（请升级 relay）"
+            : "relay 协议 v" + std::to_string(relay_proto) + " 不支持设备列表（请升级 relay）";
+        relay_devices_ms_ = loop ? hloop_now_ms(loop) : 0;
+        return;
+    }
+    using nlohmann::json;
+    json q;
+    q["offset"] = offset > 0 ? offset : 0;
+    q["limit"] = 40;
+    if (offset <= 0) relay_devices_next_.clear();
+    dev_list_sid_ = next_ctl_sid_++;
+    dev_list_next_offset_ = offset > 0 ? offset : 0;
+    relay_devices_loading_ = true;
+    relay_devices_error_.clear();
+    rtnp::Writer w;
+    w.str(q.dump().c_str());
+    if (w.err) {
+        relay_devices_loading_ = false;
+        return;
+    }
+    rtnp::send(io, rtnp::DEVICE_LIST_REQ, dev_list_sid_, w.data, (uint16_t)w.len);
+}
+
+void ClientApp::requestDeviceInfo(const std::string& devid) {
+    if (!ready() || devid.empty()) return;
+    uint64_t now = hloop_now_ms(loop);
+    uint32_t sid = next_ctl_sid_++;
+    dev_info_pending_[sid] = devid;
+    dev_info_req_ms_[devid] = now;
+    // 页面反复刷新时最多同时挂 8 个，旧的直接丢掉（迟到的回复按 sid 找不到就忽略）
+    while (dev_info_pending_.size() > 8) dev_info_pending_.erase(dev_info_pending_.begin());
+    rtnp::Writer w;
+    w.str(devid.c_str());
+    rtnp::send(io, rtnp::DEVICE_INFO_REQ, sid, w.data, (uint16_t)w.len);
+}
+
+void ClientApp::onDeviceList(rtnp::Frame* f) {
+    using nlohmann::json;
+    if (!relay_devices_loading_ || f->sid != dev_list_sid_) return;
+    rtnp::Reader r(f->payload, f->len);
+    std::string body = r.strBytes();
+    auto j = json::parse(body, nullptr, false);
+    if (r.err || j.is_discarded() || !j.is_object()) {
+        relay_devices_loading_ = false;
+        relay_devices_error_ = "设备列表解析失败";
+        relay_devices_ms_ = hloop_now_ms(loop);
+        return;
+    }
+    if (!(j.contains("ok") && j["ok"].is_boolean() && j["ok"].get<bool>())) {
+        relay_devices_loading_ = false;
+        relay_devices_error_ = j.contains("error") && j["error"].is_string() ? j["error"].get<std::string>()
+                                                                            : "relay 拒绝设备列表请求";
+        relay_devices_ms_ = hloop_now_ms(loop);
+        return;
+    }
+    json items = j.contains("items") && j["items"].is_array() ? j["items"] : json::array();
+    int total = j.contains("total") && j["total"].is_number_integer() ? j["total"].get<int>() : (int)items.size();
+    int next = j.contains("next_offset") && j["next_offset"].is_number_integer()
+                   ? j["next_offset"].get<int>()
+                   : dev_list_next_offset_ + (int)items.size();
+    if (!items.empty()) {
+        std::string arr = items.dump();
+        if (relay_devices_next_.empty()) relay_devices_next_ = arr;
+        else if (arr.size() > 2)
+            relay_devices_next_.insert(relay_devices_next_.size() - 1, "," + arr.substr(1, arr.size() - 2));
+    }
+    // 单帧装不下时 relay 会少给几台，next_offset 是它实际给到的位置；必须前进才继续，
+    // 否则空页会变成死循环。
+    if (next > dev_list_next_offset_ && next < total && relay_devices_next_.size() < 4 * 1024 * 1024) {
+        requestDeviceList(next);
+        return;
+    }
+    // 整轮拉完再替换：中途刷新失败或还在加载时，页面继续显示上一轮列表。
+    relay_devices_ = relay_devices_next_.empty() ? std::string("[]") : relay_devices_next_;
+    relay_devices_next_.clear();
+    relay_devices_total_ = total;
+    relay_devices_loading_ = false;
+    relay_devices_ms_ = hloop_now_ms(loop);
+    logf_("[client] device list: %d/%d", (int)json::parse(relay_devices_, nullptr, false).size(), total);
+}
+
+void ClientApp::onDeviceInfo(rtnp::Frame* f) {
+    using nlohmann::json;
+    auto it = dev_info_pending_.find(f->sid);
+    if (it == dev_info_pending_.end()) return;
+    std::string devid = it->second;
+    dev_info_pending_.erase(it);
+    rtnp::Reader r(f->payload, f->len);
+    std::string body = r.strBytes();
+    auto j = json::parse(body, nullptr, false);
+    if (r.err || j.is_discarded() || !j.is_object()) j = json::object();
+    dev_info_[devid] = j.dump();
+    dev_info_ms_[devid] = hloop_now_ms(loop);
+}
+
+void ClientApp::maybeRefreshDevices() {
+    if (!ready() || relay_devices_loading_) return;
+    uint64_t now = hloop_now_ms(loop);
+    if (relay_devices_ms_ != 0 && now - relay_devices_ms_ < 10000) return;
+    requestDeviceList(0);
+}
+
+std::string ClientApp::localDeviceJson(const std::string& devid) {
+    using nlohmann::json;
+    json out = json::object();
+    if (!store_ || devid.empty()) return out.dump();
+    std::vector<ClientStoredDevice> list;
+    std::string err;
+    if (!store_->loadDevices(list, err)) return out.dump();
+    for (auto& d : list) {
+        if (d.devid != devid) continue;
+        out["devid"] = d.devid;
+        out["name"] = d.name;
+        out["note"] = d.note;
+        out["last_seen"] = d.last_seen;
+        out["last_ip"] = d.last_ip;
+        out["saved_at"] = d.saved_at;
+        auto p = json::parse(d.prefs, nullptr, false);
+        out["prefs"] = p.is_discarded() || !p.is_object() ? json::object() : p;
+        return out.dump();
+    }
+    return out.dump();
+}
+
+std::string ClientApp::webDevicesJson() {
+    using nlohmann::json;
+    maybeRefreshDevices();
+
+    json relay = json::parse(relay_devices_.empty() ? "[]" : relay_devices_, nullptr, false);
+    if (relay.is_discarded() || !relay.is_array()) relay = json::array();
+
+    std::vector<ClientStoredDevice> saved;
+    std::string db_err;
+    if (store_) store_->loadDevices(saved, db_err);
+    std::map<std::string, const ClientStoredDevice*> saved_of;
+    for (auto& d : saved) saved_of[d.devid] = &d;
+
+    json items = json::array();
+    std::set<std::string> seen;
+    for (auto& raw : relay) {
+        if (!raw.is_object()) continue;
+        std::string devid = raw.contains("devid") && raw["devid"].is_string() ? raw["devid"].get<std::string>()
+                                                                             : std::string();
+        if (devid.empty()) continue;
+        seen.insert(devid);
+        json o = raw;
+        auto si = saved_of.find(devid);
+        o["saved"] = si != saved_of.end();
+        if (si != saved_of.end()) {
+            o["name"] = si->second->name;
+            o["note"] = si->second->note;
+            auto p = json::parse(si->second->prefs, nullptr, false);
+            o["prefs"] = p.is_discarded() || !p.is_object() ? json::object() : p;
+            o["last_seen"] = si->second->last_seen;
+        } else {
+            o["name"] = std::string();
+            o["note"] = std::string();
+            o["prefs"] = json::object();
+        }
+        items.push_back(std::move(o));
+    }
+    // 收藏但当前不在 relay 列表里的设备也要能进页面（离线设备仍然可以预填操作参数）
+    for (auto& d : saved) {
+        if (seen.count(d.devid)) continue;
+        json o;
+        o["devid"] = d.devid;
+        o["online"] = false;
+        o["saved"] = true;
+        o["name"] = d.name;
+        o["note"] = d.note;
+        o["last_seen"] = d.last_seen;
+        o["last_ip"] = d.last_ip;
+        o["version"] = std::string();
+        o["caps"] = json::object();
+        o["acl"] = json::object();
+        auto p = json::parse(d.prefs, nullptr, false);
+        o["prefs"] = p.is_discarded() || !p.is_object() ? json::object() : p;
+        items.push_back(std::move(o));
+    }
+    for (auto& o : items) {
+        std::string devid = o.value("devid", std::string());
+        int n = 0;
+        for (int i = 0; i < nfwd; ++i)
+            if (devid == fwd[i].devid) ++n;
+        o["forward_count"] = n;
+        o["tty_open"] = tty_stream != nullptr && devid == tty_devid;
+    }
+
+    uint64_t now = loop ? hloop_now_ms(loop) : 0;
+    json out;
+    out["ok"] = true;
+    out["online"] = ready();
+    out["loading"] = relay_devices_loading_;
+    out["error"] = relay_devices_error_;
+    out["total"] = relay_devices_total_;
+    out["age_ms"] = relay_devices_ms_ != 0 && now > relay_devices_ms_ ? now - relay_devices_ms_ : 0;
+    out["items"] = std::move(items);
+    return out.dump();
+}
+
+std::string ClientApp::webDeviceJson(const std::string& devid) {
+    using nlohmann::json;
+    json out;
+    out["ok"] = false;
+    if (devid.empty() || devid.size() > 127) {
+        out["error"] = "设备 ID 无效";
+        return out.dump();
+    }
+    maybeRefreshDevices();
+    out["ok"] = true;
+    out["devid"] = devid;
+    out["online"] = ready();
+    out["item"] = nullptr;
+    out["saved_device"] = json::parse(localDeviceJson(devid), nullptr, false);
+    out["detail"] = nullptr;
+    out["error"] = std::string();
+    out["loading"] = false;
+
+    json relay = json::parse(relay_devices_.empty() ? "[]" : relay_devices_, nullptr, false);
+    if (relay.is_array()) {
+        for (auto& it : relay) {
+            if (!it.is_object()) continue;
+            if (it.value("devid", std::string()) == devid) {
+                out["item"] = it;
+                break;
+            }
+        }
+    }
+
+    uint64_t now = loop ? hloop_now_ms(loop) : 0;
+    auto di = dev_info_.find(devid);
+    if (di != dev_info_.end()) {
+        auto d = json::parse(di->second, nullptr, false);
+        if (!d.is_discarded() && d.is_object()) {
+            if (d.contains("ok") && d["ok"].is_boolean() && d["ok"].get<bool>()) {
+                out["detail"] = d;
+            } else if (d.contains("error") && d["error"].is_string()) {
+                out["error"] = d["error"];
+            }
+        }
+    }
+    if (ready()) {
+        uint64_t last = 0;
+        auto lm = dev_info_ms_.find(devid);
+        if (lm != dev_info_ms_.end()) last = lm->second;
+        bool stale = last == 0 || (now > last && now - last > 30000);
+        uint64_t req_at = 0;
+        auto rm = dev_info_req_ms_.find(devid);
+        if (rm != dev_info_req_ms_.end()) req_at = rm->second;
+        bool inflight = req_at != 0 && now >= req_at && now - req_at < 5000;
+        if (stale && !inflight) {
+            requestDeviceInfo(devid);
+            out["loading"] = true;
+        }
+    }
+    return out.dump();
 }
 
 std::string ClientApp::webStatusJson() {
@@ -1065,6 +1362,98 @@ std::string ClientApp::webCommand(const std::string& op, const std::string& body
             return out.dump();
         }
         out["error"] = "没有该按需 agent";
+        return out.dump();
+    }
+
+    if (op == "devices") {
+        std::string action = b.value("action", std::string("save"));
+        std::string devid = b.value("devid", std::string());
+        if (action == "refresh") {
+            if (!ready()) {
+                out["error"] = "尚未连接 relay，无法刷新设备列表";
+                return out.dump();
+            }
+            requestDeviceList(0);
+            out["ok"] = true;
+            return out.dump();
+        }
+        if (devid.empty()) {
+            out["error"] = "请指定设备 ID";
+            return out.dump();
+        }
+        if (!validDevid(devid.c_str())) {
+            out["error"] = "设备 ID 无效（只能字母、数字、点、下划线、短横线，最长 64）";
+            return out.dump();
+        }
+        if (!store_) {
+            out["error"] = "配置库未打开";
+            return out.dump();
+        }
+        if (action == "delete") {
+            if (!store_->deleteDevice(devid, err)) {
+                out["error"] = "删除失败：" + err;
+                return out.dump();
+            }
+            out["ok"] = true;
+            return out.dump();
+        }
+        if (action == "save" || action == "prefs") {
+            ClientStoredDevice d;
+            d.devid = devid;
+            std::vector<ClientStoredDevice> list;
+            std::string le;
+            long long saved_at = 0;
+            if (store_->loadDevices(list, le)) {
+                for (auto& x : list) {
+                    if (x.devid != devid) continue;
+                    d = x;
+                    saved_at = x.saved_at;
+                    break;
+                }
+            }
+            d.devid = devid;
+            if (action == "save") {
+                if (b.contains("name") && b["name"].is_string()) {
+                    d.name = b["name"].get<std::string>();
+                    if (d.name.size() > 64) d.name.resize(64);
+                }
+                if (b.contains("note") && b["note"].is_string()) {
+                    d.note = b["note"].get<std::string>();
+                    if (d.note.size() > 512) d.note.resize(512);
+                }
+            }
+            if (b.contains("prefs") && b["prefs"].is_object()) {
+                auto merged = json::parse(d.prefs, nullptr, false);
+                if (merged.is_discarded() || !merged.is_object()) merged = json::object();
+                for (auto it = b["prefs"].begin(); it != b["prefs"].end(); ++it) merged[it.key()] = it.value();
+                d.prefs = merged.dump();
+                if (d.prefs.size() > 4096) {
+                    out["error"] = "设备参数过大";
+                    return out.dump();
+                }
+            }
+            d.saved_at = saved_at;
+            // 收藏时顺手记下最近一次在线信息，离线后页面还能看到上次的地址
+            auto relay = json::parse(relay_devices_.empty() ? "[]" : relay_devices_, nullptr, false);
+            if (relay.is_array()) {
+                for (auto& it : relay) {
+                    if (!it.is_object() || it.value("devid", std::string()) != devid) continue;
+                    if (it.contains("online") && it["online"].is_boolean() && it["online"].get<bool>()) {
+                        d.last_seen = wallText((long long)time(NULL));
+                        if (it.contains("ip") && it["ip"].is_string()) d.last_ip = it["ip"].get<std::string>();
+                    }
+                    break;
+                }
+            }
+            if (!store_->saveDevice(d, err)) {
+                out["error"] = "保存失败：" + err;
+                return out.dump();
+            }
+            out["ok"] = true;
+            out["device"] = json::parse(localDeviceJson(devid), nullptr, false);
+            return out.dump();
+        }
+        out["error"] = "未知的设备操作";
         return out.dump();
     }
 

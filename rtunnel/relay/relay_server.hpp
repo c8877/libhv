@@ -27,6 +27,17 @@ struct SysinfoEntry {
     uint64_t    ts = 0;
 };
 
+// 设备列表/搜索用的轻量索引：从 SYSINFO 里挑出来的几个短字段。
+// 列表请求不能对全表 sysinfo 做 JSON 解析（10 万台时一次请求就卡住 relay），
+// 所以在收帧时顺手存一份，列表只读这里。
+struct RelayDeviceMeta {
+    std::string ip;
+    std::string board;
+    std::string machine;
+    std::string kernel;
+    std::string version;
+};
+
 
 
 
@@ -265,6 +276,7 @@ private:
     // 设备下线时清掉只对在线连接有意义的缓存（sysinfo 实时值、采样节流、订阅）
     void forgetLiveState(const char* devid);
     std::unordered_map<std::string, SysinfoEntry> sysinfo_cache;
+    std::unordered_map<std::string, RelayDeviceMeta>   device_meta;
     struct SysinfoLast { std::string json; bool full = true; uint64_t ts = 0; };
     std::unordered_map<std::string, SysinfoLast> sysinfo_last;
     std::unordered_map<std::string, ConfigAck> config_acks;
@@ -500,6 +512,10 @@ private:
     void         onFileAck(RelayConn* c, const rtnp::Frame* f);
     void         onOtaAck(RelayConn* c, const rtnp::Frame* f);    void         onHsTimeout(RelayConn* c);
     void         handleFrame(RelayConn* c, rtnp::Frame* f);
+    // 控制面：接入客户端能看到的设备（只含在线 agent，按权限组过滤）
+    std::vector<std::string> visibleDevids(RelayConn* c);
+    std::string  deviceListJson(RelayConn* c, const std::string& query, int offset, int limit);
+    std::string  deviceInfoJson(RelayConn* c, const std::string& devid);
     void         handleAuthFrame(RelayConn* c, rtnp::Frame* f);
     void         handleClientOpen(RelayConn* c, rtnp::Frame* f);
     void         handleClientStream(RelayConn* c, rtnp::Frame* f);

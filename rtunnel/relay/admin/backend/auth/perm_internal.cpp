@@ -284,6 +284,7 @@ bool AdminDb::permClientRules(std::vector<DbGroupAclRule>& out, std::set<std::st
             base.user = acc.user;
             base.token_id = token_id;
             base.tenant_id = acc.tenant;
+            base.view = caps.view;
             base.ports = caps.ports;
             base.tty = caps.tty;
             base.tty_write = caps.tty_write;

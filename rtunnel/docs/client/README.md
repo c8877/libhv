@@ -120,8 +120,10 @@ build/bin/rtunnel-client --web 127.0.0.1:8081
 不会被写回配置库；界面里保存/增删的配置才落库。SOCKS5、端口映射、串口转发也会随界面操作
 自动保存，重启后恢复。
 
-配置库只有两张表：`settings(key,value)` 和 `forwards(...)`。令牌是明文存储，依赖
-目录/文件权限保护；多人共用的机器上不要把配置库放到共享目录。`--db PATH` 可以换位置。
+配置库有三张表：`settings(key,value)`、`forwards(...)` 和 `devices(devid,name,note,last_seen,last_ip,prefs,saved_at)`。
+`devices` 存收藏设备和每台设备上次用的参数（目标端口、本机端口、串口/波特率/本地链接等），
+重新进入设备页会直接回填。令牌是明文存储，依赖目录/文件权限保护；多人共用的机器上不要把
+配置库放到共享目录。`--db PATH` 可以换位置。
 
 控制台前端与管理台、设备本地页共用 Vue 3 + Element Plus，源码在
 `rtunnel/relay/admin/web/src/client`；构建成单文件后内嵌进客户端二进制：
@@ -133,16 +135,25 @@ npm run build:client   # → rtunnel/client/web/index.html（构建产物，不�
 
 改完控制台跑 `npm run check:ui`，再跑 `rtunnel/tests/ui/run-ui.sh client/web`。
 
-页面由 client 内置，无需额外文件，可查看连接状态、活动会话、上下行字节和按需 agent，
-并在运行时增删端口映射、开关 SOCKS5、打开/关闭串口转发。改动只作用于当前进程，不写回
-命令行参数；重启 client 后恢复到启动时的配置。
+页面由 client 内置，左侧导航分「设备 / 端口映射 / 串口 / 会话 / 设置」：
+
+- **设备**：从 relay 拉取当前接入账号权限组可见的在线设备（搜索、按在线/已收藏过滤），
+  点进设备详情。收藏的设备会写入 `client.db`，离线后仍能在列表里看到并按上次参数预填。
+- **设备详情**：展示 agent 上报的 sysinfo、能力位和这台设备上的权限；端口转发、串口、
+  SOCKS5、设备本地页都绑定当前设备，目标端口/串口路径直接来自 relay 返回的能力与 ACL，
+  不用手抄。添加映射或打开串口后会把参数记到 `client.db`，下次进入自动带出。
+- **设置**：relay 地址/令牌、连接状态、SOCKS5 开关。
+
+设备列表依赖 relay 的协议 v2（`DEVICE_LIST_REQ`）；旧 relay 会在页面提示升级 relay，
+不会把连接打掉。改动只作用于当前进程，不写回命令行参数；重启 client 后恢复到启动时的配置。
 
 - **监听范围**：默认只监听回环地址。显式监听 `0.0.0.0` 等非回环地址时必须设置
   `--web-token`，否则拒绝启动。设置令牌后访问 `http://HOST:8081/?token=TOKEN`，
   页面会把令牌存进 sessionStorage 并放进 `X-Rtunnel-Token` 请求头。
-- **接口**：`GET /api/v1/status`、`POST /api/v1/connection`、`POST /api/v1/socks`、
-  `POST /api/v1/forward`、`POST /api/v1/tty?action=open|close`、`POST /api/v1/child`、
-  `GET /api/v1/health`。
+- **接口**：`GET /api/v1/status`、`GET /api/v1/devices`、`GET /api/v1/device?devid=...`、
+  `POST /api/v1/devices`（`action=refresh|save|prefs|delete`）、`POST /api/v1/connection`、
+  `POST /api/v1/socks`、`POST /api/v1/forward`、`POST /api/v1/tty?action=open|close`、
+  `POST /api/v1/child`、`GET /api/v1/health`。
   写请求要求 `Content-Type: application/json`，浏览器跨站请求还会校验 `Origin` 与 `Host` 一致。
 - **串口不是真 UART**：波特率等参数只在打开时传给 agent；本地工具修改 termios 不会同步到
   设备，调制解调器控制线、break、RS485 和硬件流控均不可用。断线重连后 PTY 会重建并更新软链，

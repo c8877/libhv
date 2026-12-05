@@ -169,6 +169,7 @@ echo "临时目录 $T  relay=$AP admin=$AP local=$LP client=$CP"
 cat > "$T/agent.json" <<JSON
 {
   "allow": [22],
+  "allow_tty": ["/dev/ttyS0"],
   "shell": true,
   "ota": false,
   "reboot": true,
@@ -312,6 +313,16 @@ CTOK=$(curl -fsS -b "$T/cookie" -X POST -H 'Content-Type: application/json' \
   "http://127.0.0.1:$AP/api/v1/client-accounts/$CACC/tokens" \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
 [ -n "$CACC" ] && [ -n "$CTOK" ] || { echo "创建接入令牌失败" >&2; exit 3; }
+# 接入账号默认零权限：建一个只含测试设备的组，客户端才能从 relay 看到设备。
+CGID=$(curl -fsS -b "$T/cookie" -X POST -H 'Content-Type: application/json' \
+  -d '{"name":"ui-client-console","description":"UI 测试用","resources":["device.view","device.port","device.tty.read","device.tty.write"],"devices":["uitest","uitest2"],"ports":"*"}' \
+  "http://127.0.0.1:$AP/api/v1/permission/groups" \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+[ -n "$CGID" ] || { echo "创建客户端权限组失败" >&2; exit 3; }
+curl -fsS -b "$T/cookie" -X PUT -H 'Content-Type: application/json' \
+  -d "{\"ids\":[$CGID]}" \
+  "http://127.0.0.1:$AP/api/v1/client-accounts/$CACC/perm-groups" >/dev/null
+sleep 0.5
 "$BIN/rtunnel-client" --web "127.0.0.1:$CP" --web-token uitok --db "$T/client.db" \
   >"$T/client.log" 2>&1 &
 CLIENT_PID=$!

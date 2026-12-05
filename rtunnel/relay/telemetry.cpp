@@ -242,6 +242,7 @@ void RelayServer::forgetLiveState(const char* devid) {
         }
     }
     sysinfo_cache.erase(devid);
+    device_meta.erase(devid);
     config_acks.erase(devid);        // 配置 ack 只在一次下发后等几秒，断线即废
     metric_sampled_ms.erase(devid);
     metric_subscribed_until.erase(devid);

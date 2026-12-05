@@ -295,6 +295,10 @@ target_include_directories(rtunnel-api-input-test PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR}
                            ${CMAKE_CURRENT_SOURCE_DIR}/relay/admin/backend
                            ${CMAKE_CURRENT_SOURCE_DIR}/..)
+# 权限组求值：设备可见性、显式拒绝、令牌级规则、租户隔离
+add_executable(rtunnel-acl-test tests/acl_test.cpp relay/relay_acl.cpp)
+target_include_directories(rtunnel-acl-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(rtunnel-acl-test rtunnel_common)
 # 分发任务行级规划：离线跳过 / OTA 冲突 / force / 目标路径
 add_executable(rtunnel-dist-plan-test tests/dist_plan_test.cpp
                relay/admin/backend/deploy/dist_plan.cpp)

@@ -66,6 +66,7 @@ void TunnelLink::handleFrame(rtnp::Frame* f) {
             if (!hr.err && hr.remaining() >= 2) {
                 int rv = hr.u8();   // relay 自身版本
                 int rm = hr.u8();   // relay 要求的最低版本
+                relay_proto = rv;
                 if (rm > rtnp::PROTO_VERSION) {
                     logf_e_("[%s] relay(v%d) requires protocol >= %d, local %d", logTag(), rv, rm,
                             rtnp::PROTO_VERSION);
@@ -171,6 +172,7 @@ void TunnelLink::onTunnelClose() {
     if (hs_timer_) { htimer_del(hs_timer_); hs_timer_ = NULL; }
     io = NULL;
     state = 0;
+    relay_proto = 0;
     ping_unacked_ = 0;
     in_.reset();
 

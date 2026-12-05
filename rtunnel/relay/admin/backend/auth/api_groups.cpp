@@ -19,6 +19,7 @@ void refreshGroupAclIn(const AdminDeps& d) {
         GroupAclRule g;
         g.user = r.user;
         g.devid = r.devid;
+        g.view = r.view;
         g.ports = r.ports;
         g.tty = r.tty;
         g.tty_write = r.tty_write;

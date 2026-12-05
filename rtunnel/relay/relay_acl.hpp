@@ -10,6 +10,7 @@
 struct GroupAclRule {
     std::string user;
     std::string devid;
+    bool        view = false;   // device.view：能看见设备（只有这个位也算有效授权）
     std::string ports;
     std::string tty;         // 可读的串口（* = 全部）
     bool        tty_write = false; // 是否允许写串口 / 强制接管
@@ -20,6 +21,19 @@ struct GroupAclRule {
     long long   tenant_id = 1; // 只对本租户的设备生效
 };
 
+// 一个用户（或令牌）对单台设备实际拿到的授权。
+// 同一 (user, token) 下多条命中规则取并集：端口/串口拼接，布尔位或，文件权限取最大。
+struct GroupAclGrant {
+    bool        device = false;
+    bool        view = false;
+    std::string ports;
+    std::string tty;
+    bool        tty_write = false;
+    bool        shell = false;
+    int         file = 0;
+    bool        svc = false;
+};
+
 class GroupAcl {
 public:
     // rules 为空 = 谁都不许（未分组等于无权限）
@@ -28,6 +42,13 @@ public:
 
     // 设备级：A 能不能给这台设备开流
     bool device(const char* user, long long token_id, const char* devid) const;
+
+    // 设备列表/详情用：这台设备上该用户能做什么（为空表示不可见）
+    GroupAclGrant grantOf(const char* user, long long token_id, const char* devid) const;
+
+    // 当前生效的规则（按 user/token 过滤，且剔除「全空」的显式拒绝规则）。
+    // 设备列表先拿它按设备模式批量匹配，避免对每台设备都重新扫全表。
+    std::vector<const GroupAclRule*> rulesFor(const char* user, long long token_id) const;
 
     // 能力级：端口 / shell / 串口（可写要 tty_write）/ 文件（fs_rw 要 file>=2）/ 服务
     bool check(const char* user, long long token_id, const char* devid, uint16_t port, int is_shell,

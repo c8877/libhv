@@ -15,7 +15,368 @@
 #include <string.h>
 #include <signal.h>
 
-// ---------------------------------------------------------------- 读循环
+#include <algorithm>
+#include <vector>
+
+namespace {
+
+// nlohmann 的 value<bool> 遇到数字会抛 type_error；sysinfo 里的布尔位新老 agent
+// 既有 true/false 也有 1/0，统一走这里。
+bool asBool(const nlohmann::json& j) {
+    if (j.is_boolean()) return j.get<bool>();
+    if (j.is_number()) return j.get<double>() != 0;
+    return false;
+}
+
+// 全量 sysinfo 里第一个有地址的网卡（跳过回环）
+std::string firstNicIp(const nlohmann::json& si) {
+    if (!si.contains("nics") || !si["nics"].is_array()) return std::string();
+    for (auto& n : si["nics"]) {
+        if (!n.is_object()) continue;
+        std::string ip = n.contains("ip") && n["ip"].is_string() ? n["ip"].get<std::string>() : std::string();
+        if (ip.empty() || ip == "0.0.0.0" || ip.rfind("127.", 0) == 0) continue;
+        return ip;
+    }
+    return std::string();
+}
+
+void fillRelayDeviceMeta(RelayDeviceMeta& dm, const nlohmann::json& si) {
+    auto pick = [&si, &dm](const char* key, std::string& dst) {
+        if (si.contains(key) && si[key].is_string()) dst = si[key].get<std::string>();
+    };
+    pick("board", dm.board);
+    pick("machine", dm.machine);
+    pick("kernel", dm.kernel);
+    pick("version", dm.version);
+    std::string ip = firstNicIp(si);
+    if (!ip.empty()) dm.ip = ip;
+}
+
+nlohmann::json aclJson(const GroupAclGrant& g) {
+    nlohmann::json a;
+    a["ports"] = g.ports;
+    a["tty"] = g.tty;
+    a["tty_write"] = g.tty_write;
+    a["shell"] = g.shell;
+    a["file"] = g.file;
+    a["svc"] = g.svc;
+    return a;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------- 控制面：设备列表
+
+// 该连接能看见的设备（在线 agent）。管理台内部代理看全部，接入客户端按权限组。
+// 先按规则里的设备模式批量命中，避免「每台设备 × 每条规则」的两层遍历。
+std::vector<std::string> RelayServer::visibleDevids(RelayConn* c) {
+    std::vector<std::string> out;
+    auto add = [&out](const char* d) {
+        for (auto& x : out)
+            if (x == d) return;
+        out.push_back(d);
+    };
+
+    if (c->admin_proxy) {
+        for (RelayConn* a = agents; a; a = a->reg_next) add(a->devid);
+        std::sort(out.begin(), out.end());
+        return out;
+    }
+
+    std::vector<const GroupAclRule*> rules = acl_.rulesFor(c->user, c->token_id);
+    std::set<long long> tenants;
+    for (auto* r : rules) tenants.insert(r->tenant_id);
+    auto tenantOk = [&](const char* devid) { return tenants.count(acl_.tenantOf(devid)) > 0; };
+
+    for (auto* r : rules) {
+        if (r->devid.empty()) continue;
+        if (r->devid == "*") {
+            for (RelayConn* a = agents; a; a = a->reg_next)
+                if (tenantOk(a->devid)) add(a->devid);
+        } else if (r->devid.back() == '*') {
+            std::string prefix = r->devid.substr(0, r->devid.size() - 1);
+            for (RelayConn* a = agents; a; a = a->reg_next)
+                if (strncmp(a->devid, prefix.c_str(), prefix.size()) == 0 && tenantOk(a->devid)) add(a->devid);
+        } else {
+            RelayConn* a = findAgent(r->devid.c_str());
+            if (a && tenantOk(a->devid)) add(a->devid);
+        }
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+namespace {
+
+// sysinfo 里的数字字段类型在不同 agent 版本间不统一（long/int），统一按 double 取再转。
+long long numOf(const nlohmann::json& j, const char* key) {
+    if (!j.contains(key)) return 0;
+    const auto& v = j[key];
+    if (v.is_number()) return (long long)v.get<double>();
+    return 0;
+}
+
+std::string strOf(const nlohmann::json& j, const char* key) {
+    if (!j.contains(key) || !j[key].is_string()) return std::string();
+    return j[key].get<std::string>();
+}
+
+bool flagOf(const std::unordered_map<std::string, int>& m, const std::string& devid) {
+    auto it = m.find(devid);
+    return it != m.end() && it->second != 0;
+}
+
+} // namespace
+
+std::string RelayServer::deviceListJson(RelayConn* c, const std::string& query, int offset, int limit) {
+    using nlohmann::json;
+    if (limit <= 0) limit = 40;
+    // 单帧上限 32KB：每台设备带 caps/acl 约 400-600 字节，一页 40 台留足余量。
+    if (limit > 40) limit = 40;
+    if (offset < 0) offset = 0;
+
+    std::string q = query;
+    std::transform(q.begin(), q.end(), q.begin(), [](unsigned char ch) { return (char)tolower(ch); });
+    auto contains = [&q](const std::string& s) {
+        if (q.empty()) return true;
+        std::string low = s;
+        std::transform(low.begin(), low.end(), low.begin(), [](unsigned char ch) { return (char)tolower(ch); });
+        return low.find(q) != std::string::npos;
+    };
+
+    std::vector<std::string> all = visibleDevids(c);
+    json items = json::array();
+    int matched = 0;
+    for (const auto& d : all) {
+        bool hit = contains(d);
+        if (!hit) {
+            auto mi = device_meta.find(d);
+            if (mi != device_meta.end()) {
+                const RelayDeviceMeta& m = mi->second;
+                hit = contains(m.ip) || contains(m.board) || contains(m.machine) || contains(m.kernel) ||
+                      contains(m.version);
+            }
+        }
+        if (!hit) continue;
+        if (matched++ < offset) continue;
+        if ((int)items.size() >= limit) continue;
+
+        RelayConn* a = findAgent(d.c_str());
+        auto mi = device_meta.find(d);
+        json it;
+        it["devid"] = d;
+        it["online"] = a != NULL;
+        it["ip"] = mi != device_meta.end() && !mi->second.ip.empty()
+                       ? mi->second.ip
+                       : (a && a->remote_addr[0] ? std::string(a->remote_addr) : std::string());
+        if (mi != device_meta.end()) {
+            it["board"] = mi->second.board;
+            it["machine"] = mi->second.machine;
+            it["kernel"] = mi->second.kernel;
+            it["version"] = mi->second.version;
+        }
+        auto ai = caps_arch.find(d);
+        if (ai != caps_arch.end()) it["arch"] = ai->second;
+        if (a) {
+            uint64_t now = hloop_now_ms(loop);
+            it["connected_sec"] = a->connected_at_ms && now > a->connected_at_ms
+                                      ? (now - a->connected_at_ms) / 1000
+                                      : 0;
+        }
+
+        json si;
+        auto sit = sysinfo_cache.find(d);
+        if (sit != sysinfo_cache.end()) si = json::parse(sit->second.json, nullptr, false);
+        if (!si.is_discarded()) {
+            it["uptime_sec"] = numOf(si, "uptime_sec");
+            it["agent_uptime_sec"] = numOf(si, "agent_uptime_sec");
+            it["cpu_cores"] = numOf(si, "cpu_cores");
+            it["mem_total_kb"] = numOf(si, "mem_total_kb");
+        }
+
+        json caps;
+        caps["shell"] = flagOf(caps_shell, d);
+        caps["file"] = false;
+        caps["ota"] = flagOf(caps_ota, d);
+        caps["net"] = flagOf(caps_net, d);
+        caps["proc"] = flagOf(caps_proc, d);
+        caps["sysop"] = flagOf(caps_sysop, d);
+        caps["exec"] = flagOf(caps_exec, d);
+        caps["scan"] = flagOf(caps_scan, d);
+        caps["storage_snap"] = flagOf(caps_storage_snap, d);
+        caps["nmap"] = flagOf(caps_nmap, d);
+        caps["ports"] = json::array();
+        auto pi = caps_ports.find(d);
+        if (pi != caps_ports.end())
+            for (int p : pi->second) caps["ports"].push_back(p);
+        auto li = caps_local_web.find(d);
+        caps["local_web"] = li != caps_local_web.end() ? li->second : std::string();
+        caps["tty"] = json::array();
+        if (!si.is_discarded() && si.contains("caps") && si["caps"].is_object()) {
+            const json& sc = si["caps"];
+            caps["shell"] = sc.contains("shell") ? asBool(sc["shell"]) : caps["shell"].get<bool>();
+            caps["file"] = sc.contains("fs") ? asBool(sc["fs"]) : false;
+            caps["svc"] = sc.contains("svc") ? asBool(sc["svc"]) : false;
+            caps["variant"] = strOf(sc, "variant");
+            if (sc.contains("allow_tty") && sc["allow_tty"].is_array()) {
+                for (auto& t : sc["allow_tty"])
+                    if (t.is_string()) caps["tty"].push_back(t.get<std::string>());
+            }
+        }
+
+        GroupAclGrant g;
+        if (c->admin_proxy) {
+            g.device = true;
+            g.ports = "*";
+            g.tty = "*";
+            g.tty_write = true;
+            g.shell = true;
+            g.file = 2;
+            g.svc = true;
+        } else {
+            g = acl_.grantOf(c->user, c->token_id, d.c_str());
+        }
+        it["caps"] = std::move(caps);
+        it["acl"] = aclJson(g);
+        items.push_back(std::move(it));
+    }
+
+    json out;
+    out["ok"] = true;
+    out["total"] = matched;
+    out["offset"] = offset;
+    out["limit"] = limit;
+    out["items"] = std::move(items);
+    out["next_offset"] = offset + (int)out["items"].size();
+    std::string s = out.dump();
+    // 设备名很长、caps 很多时可能顶到单帧上限：宁可少返几台，也不能让对端解帧失败。
+    while (s.size() > 30000 && !out["items"].empty()) {
+        out["items"].erase(out["items"].end() - 1);
+        out["next_offset"] = offset + (int)out["items"].size();
+        s = out.dump();
+    }
+    return s;
+}
+
+std::string RelayServer::deviceInfoJson(RelayConn* c, const std::string& devid) {
+    using nlohmann::json;
+    json out;
+    out["ok"] = false;
+    if (devid.empty() || devid.size() > 127) {
+        out["error"] = "设备 ID 无效";
+        return out.dump();
+    }
+    GroupAclGrant g;
+    if (c->admin_proxy) {
+        g.device = true;
+        g.ports = "*";
+        g.tty = "*";
+        g.tty_write = true;
+        g.shell = true;
+        g.file = 2;
+        g.svc = true;
+    } else {
+        g = acl_.grantOf(c->user, c->token_id, devid.c_str());
+    }
+    if (!g.device) {
+        out["error"] = "没有该设备的权限";
+        return out.dump();
+    }
+    RelayConn* a = findAgent(devid.c_str());
+    out["ok"] = true;
+    out["online"] = a != NULL;
+    if (a) {
+        uint64_t now = hloop_now_ms(loop);
+        out["connected_sec"] = a->connected_at_ms && now > a->connected_at_ms ? (now - a->connected_at_ms) / 1000 : 0;
+        out["remote_addr"] = a->remote_addr;
+    }
+    auto mi = device_meta.find(devid);
+    if (mi != device_meta.end()) {
+        out["ip"] = mi->second.ip;
+        out["board"] = mi->second.board;
+        out["machine"] = mi->second.machine;
+        out["kernel"] = mi->second.kernel;
+        out["version"] = mi->second.version;
+    }
+    auto ai = caps_arch.find(devid);
+    if (ai != caps_arch.end()) out["arch"] = ai->second;
+
+    json caps;
+    caps["shell"] = flagOf(caps_shell, devid);
+    caps["ota"] = flagOf(caps_ota, devid);
+    caps["net"] = flagOf(caps_net, devid);
+    caps["proc"] = flagOf(caps_proc, devid);
+    caps["sysop"] = flagOf(caps_sysop, devid);
+    caps["exec"] = flagOf(caps_exec, devid);
+    caps["scan"] = flagOf(caps_scan, devid);
+    caps["storage_snap"] = flagOf(caps_storage_snap, devid);
+    caps["nmap"] = flagOf(caps_nmap, devid);
+    auto pi = caps_ports.find(devid);
+    caps["ports"] = json::array();
+    if (pi != caps_ports.end())
+        for (int p : pi->second) caps["ports"].push_back(p);
+    auto li = caps_local_web.find(devid);
+    caps["local_web"] = li != caps_local_web.end() ? li->second : std::string();
+    caps["tty"] = json::array();
+
+    json si;
+    auto sit = sysinfo_cache.find(devid);
+    if (sit != sysinfo_cache.end()) si = json::parse(sit->second.json, nullptr, false);
+    if (!si.is_discarded()) {
+        out["uptime_sec"] = numOf(si, "uptime_sec");
+        out["agent_uptime_sec"] = numOf(si, "agent_uptime_sec");
+        out["cpu_cores"] = numOf(si, "cpu_cores");
+        out["mem_total_kb"] = numOf(si, "mem_total_kb");
+        out["cpu_model"] = strOf(si, "cpu_model");
+        if (!out.contains("version")) out["version"] = strOf(si, "version");
+        if (!out.contains("kernel")) out["kernel"] = strOf(si, "kernel");
+        if (!out.contains("machine")) out["machine"] = strOf(si, "machine");
+        if (!out.contains("board")) out["board"] = strOf(si, "board");
+        caps["file"] = false;
+        caps["fs_rw"] = false;
+        caps["svc"] = false;
+        caps["svc_rw"] = false;
+        caps["reboot"] = false;
+        caps["poweroff"] = false;
+        caps["variant"] = std::string();
+        if (si.contains("caps") && si["caps"].is_object()) {
+            const json& sc = si["caps"];
+            if (sc.contains("shell")) caps["shell"] = asBool(sc["shell"]);
+            if (sc.contains("fs")) caps["file"] = asBool(sc["fs"]);
+            if (sc.contains("fs_rw")) caps["fs_rw"] = asBool(sc["fs_rw"]);
+            if (sc.contains("fs_root")) caps["fs_root"] = strOf(sc, "fs_root");
+            if (sc.contains("fs_max_mb")) caps["fs_max_mb"] = numOf(sc, "fs_max_mb");
+            if (sc.contains("svc")) caps["svc"] = asBool(sc["svc"]);
+            if (sc.contains("svc_rw")) caps["svc_rw"] = asBool(sc["svc_rw"]);
+            if (sc.contains("reboot")) caps["reboot"] = asBool(sc["reboot"]);
+            if (sc.contains("poweroff")) caps["poweroff"] = asBool(sc["poweroff"]);
+            if (sc.contains("variant")) caps["variant"] = strOf(sc, "variant");
+            if (sc.contains("exec_allow") && sc["exec_allow"].is_array()) {
+                json arr = json::array();
+                for (auto& x : sc["exec_allow"])
+                    if (x.is_string()) arr.push_back(x.get<std::string>());
+                caps["exec_allow"] = std::move(arr);
+            }
+            if (sc.contains("allow_tty") && sc["allow_tty"].is_array()) {
+                for (auto& t : sc["allow_tty"])
+                    if (t.is_string()) caps["tty"].push_back(t.get<std::string>());
+            }
+            if (sc.contains("ports") && sc["ports"].is_array()) {
+                caps["ports"] = json::array();
+                for (auto& p : sc["ports"])
+                    if (p.is_number()) caps["ports"].push_back((int)p.get<double>());
+            }
+            if (sc.contains("local_web") && sc["local_web"].is_string()) {
+                caps["local_web"] = sc["local_web"].get<std::string>();
+            }
+        }
+    }
+    out["caps"] = std::move(caps);
+    out["acl"] = aclJson(g);
+    return out.dump();
+}
+
+
 
 void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
     logf_d_("[relay] frame role=%d type=0x%02x sid=%u len=%u", c->role, f->type, f->sid, f->len);
@@ -384,6 +745,7 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             sl.ts = e.ts;
             sysinfo_last[c->devid] = sl;
             auto sj = nlohmann::json::parse(e.json, nullptr, false);
+            if (!sj.is_discarded()) fillRelayDeviceMeta(device_meta[c->devid], sj);
             if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("shell")) {
                 caps_shell[c->devid] = sj["caps"]["shell"].get<bool>() ? 1 : 0;
             }
@@ -482,6 +844,57 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
         w.u8((uint8_t)online);
         w.u32(active);
         rtnp::send(c->io, rtnp::DEVICE_STATUS, 0, w.data, (uint16_t)w.len);
+        return;
+    }
+    case rtnp::DEVICE_LIST_REQ:
+    case rtnp::DEVICE_INFO_REQ: {
+        uint8_t reply_type = f->type == rtnp::DEVICE_LIST_REQ ? rtnp::DEVICE_LIST : rtnp::DEVICE_INFO;
+        if (!c->authed || c->role != rtnp::ROLE_CLIENT) {
+            sendErr(c->io, rtnp::ERROR, f->sid, rtnp::UNAUTHORIZED, "not authed");
+            return;
+        }
+        // 与 OPEN 共用令牌限速；超限回业务错误而不是 ERROR，客户端会把它显示成页面提示。
+        uint32_t retry = 0;
+        if (!tokenRateAllow(c, &retry)) {
+            nlohmann::json err;
+            err["ok"] = false;
+            err["error"] = "请求过于频繁，请稍后再试";
+            err["retry_after_ms"] = retry;
+            rtnp::Writer w;
+            w.str(err.dump().c_str());
+            rtnp::send(c->io, reply_type, f->sid, w.data, (uint16_t)w.len);
+            return;
+        }
+        rtnp::Reader rr(f->payload, f->len);
+        std::string body = rr.strBytes();
+        std::string out;
+        if (f->type == rtnp::DEVICE_LIST_REQ) {
+            std::string query;
+            int offset = 0, limit = 40;
+            auto q = nlohmann::json::parse(body, nullptr, false);
+            if (!q.is_discarded() && q.is_object()) {
+                if (q.contains("q") && q["q"].is_string()) query = q["q"].get<std::string>();
+                if (q.contains("offset") && q["offset"].is_number_integer()) offset = q["offset"].get<int>();
+                if (q.contains("limit") && q["limit"].is_number_integer()) limit = q["limit"].get<int>();
+            }
+            if (query.size() > 128) query.resize(128);
+            out = deviceListJson(c, query, offset, limit);
+        } else {
+            if (body.size() > 127) body.resize(127);
+            out = deviceInfoJson(c, body);
+        }
+        rtnp::Writer w;
+        w.str(out.c_str());
+        if (w.err || w.len > rtnp::MAX_PAYLOAD) {
+            nlohmann::json err;
+            err["ok"] = false;
+            err["error"] = "结果过大";
+            rtnp::Writer ew;
+            ew.str(err.dump().c_str());
+            rtnp::send(c->io, reply_type, f->sid, ew.data, (uint16_t)ew.len);
+            return;
+        }
+        rtnp::send(c->io, reply_type, f->sid, w.data, (uint16_t)w.len);
         return;
     }
     default:

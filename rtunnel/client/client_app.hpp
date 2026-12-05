@@ -7,7 +7,9 @@
 
 #include "common/tunnel_link.hpp"
 #include <functional>
+#include <map>
 #include <string>
+#include <unordered_map>
 
 enum ClientStreamState {
     CS_HANDSHAKE = 0,
@@ -80,6 +82,21 @@ public:
     ClientStream* streams = nullptr;
     uint32_t    next_sid = 0;
 
+    // relay 设备目录缓存（只在 loop 线程读写）。控制面帧用独立 sid 段，避免和流 sid 撞。
+    std::string relay_devices_;              // JSON 数组文本，逐页追加
+    std::string relay_devices_next_;         // 新一轮拉取的半成品，完成后整体替换，避免列表闪烁
+    int         relay_devices_total_ = 0;
+    uint64_t    relay_devices_ms_ = 0;       // 最近一次完整拉取的时刻（单调）
+    bool        relay_devices_loading_ = false;
+    std::string relay_devices_error_;
+    uint32_t    dev_list_sid_ = 0;
+    int         dev_list_next_offset_ = 0;
+    std::unordered_map<std::string, std::string> dev_info_;     // devid -> DEVICE_INFO 的 device 对象
+    std::unordered_map<std::string, uint64_t>    dev_info_ms_;  // 成功时刻（单调）
+    std::unordered_map<std::string, uint64_t>    dev_info_req_ms_;
+    std::map<uint32_t, std::string>              dev_info_pending_;  // sid -> devid
+    uint32_t    next_ctl_sid_ = 0x40000000;
+
     // 本地 Web 控制台（--web）。只监听回环地址；非回环必须配 --web-token。
     char        web_spec[256] = {0};
     char        web_token[128] = {0};
@@ -89,6 +106,8 @@ public:
 
     // 以下接口都必须在 loop 线程调用；client_web.cpp 负责从 HTTP 线程投递并等待。
     std::string webStatusJson();
+    std::string webDevicesJson();
+    std::string webDeviceJson(const std::string& devid);
     std::string webCommand(const std::string& op, const std::string& body);
     // HTTP 线程调用：把 fn 投递到 loop 线程执行，超时返回空串。
     std::string webCall(const std::function<std::string()>& fn, int timeout_ms = 3000);
@@ -133,6 +152,15 @@ private:
     void          onFwdAccept(hio_t* io);
     void          onSpawnAgent(const rtnp::Frame* f);
     void          spawnAgent(const char* devid);
+
+    // 设备目录（relay 控制面）：异步请求 + 缓存，页面轮询读缓存，不在 HTTP 线程等帧。
+    void          requestDeviceList(int offset);
+    void          requestDeviceInfo(const std::string& devid);
+    void          onDeviceList(rtnp::Frame* f);
+    void          onDeviceInfo(rtnp::Frame* f);
+    void          maybeRefreshDevices();
+    void          resetDeviceCache();
+    std::string   localDeviceJson(const std::string& devid);   // client.db 里的收藏记录
 
     // libhv C 回调的薄封装（对象经 hio_context / hevent_userdata 取回）
     static void localReadCb(hio_t* io, void* buf, int n);
