@@ -549,9 +549,7 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
                  "systemctl is-active rtunnel-agent-root 2>/dev/null | sed 's/^/ROOT_SVC=/'; "
                  "echo MAIN_USER=$(systemctl show -p User --value rtunnel-agent); "
                  "echo ROOT_USER=$(systemctl show -p User --value rtunnel-agent-root); "
-                 "echo ROOT_PID=$(systemctl show -p MainPID --value rtunnel-agent-root); " +
-                 "su -s /bin/sh rtunnel -c " + dQuote(prefix + "/bin/rtunnel-agent --check-helper") +
-                 " >/dev/null 2>&1 && echo ROOT_PING=ok || echo ROOT_PING=failed; fi";
+                 "echo ROOT_PID=$(systemctl show -p MainPID --value rtunnel-agent-root); fi";
     } else {
         verify = "echo \"VER=$(" + prefix + "/bin/rtunnel-client --version 2>/dev/null | tr -d '\\r')\"; "
                  "if [ -d /run/systemd/system ]; then systemctl is-active rtunnel-client-socks 2>/dev/null | "
@@ -574,7 +572,6 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
                 vtxt.find("ROOT_SVC=active") == std::string::npos ||
                 vtxt.find("MAIN_USER=rtunnel") == std::string::npos ||
                 vtxt.find("ROOT_USER=root") == std::string::npos ||
-                vtxt.find("ROOT_PING=ok") == std::string::npos ||
                 vtxt.find("ROOT_PID=0") != std::string::npos) svc_ok = false;
         }
         if (component == "relay" && vtxt.find("HTTP=000") != std::string::npos) svc_ok = false;
@@ -624,7 +621,33 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
             fail("验证", hint);
             return;
         }
-        dLog(*d.db, job_id, "验证", "设备已上线");
+        // 服务 active 只证明进程在跑；真正的验收是 agent（rtunnel 身份）能连上
+        // root helper 并通过兼容握手。用设备自己上报的 SYSINFO，避免在目标机
+        // 依赖 su/sudo 的可用性。
+        bool helper_ok = false;
+        std::string target_ver = job.value("version", std::string());
+        for (int i = 0; i < 40; ++i) {
+            std::string si = callRelayVia(d, [d, &agent_devid]() {
+                return d.relay->sysinfoOf(agent_devid.c_str(), nullptr);
+            });
+            auto sj = json::parse(si, nullptr, false);
+            if (!sj.is_discarded() && sj.is_object() && sj.value("helper_ok", false) &&
+                sj.value("version", std::string()) == target_ver) {
+                helper_ok = true;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        }
+        if (!helper_ok) {
+            std::string hint =
+                "设备已上线，但 root 辅助服务不可用或与主程序不兼容：请检查 "
+                "systemctl status rtunnel-agent-root、/opt/rtunnel/agent-root 的执行路径，"
+                "并以 root 重装 agent。";
+            dRemote(conn, "rm -rf " + dQuote(remote_dir), 30, job_id);
+            fail("验证", hint);
+            return;
+        }
+        dLog(*d.db, job_id, "验证", "设备已上线，root 辅助服务可用（priv=helper）");
     }
 
     // 7. 清理临时目录（失败不算部署失败）
