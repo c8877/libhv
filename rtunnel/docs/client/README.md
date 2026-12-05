@@ -82,6 +82,21 @@ client 只做“拉起/回收”，shell 逻辑完全复用 agent；relay 只多
 
 ## 本地控制台
 
+安装包里带了一键启动脚本 `bin/rtunnel-client-web`（装完在 `/usr/local/bin/rtunnel-client-web`），
+默认监听 `0.0.0.0:15111`，首次运行生成 32 位随机 `--web-token` 并写到 `<prefix>/etc/web-token`（0600），
+重启复用同一个令牌：
+
+```bash
+rtunnel-client-web              # http://<本机IP>:15111/?token=<令牌>
+rtunnel-client-web --log-level debug   # 其余参数原样传给 rtunnel-client
+```
+
+可覆盖的默认值：`RTUNNEL_WEB_ADDR`（监听地址）、`RTUNNEL_WEB_TOKEN`（指定令牌，不落盘）、
+`RTUNNEL_WEB_TOKEN_FILE`（令牌文件路径）；自己传 `--web` / `--web-token` 时以传入的为准。
+监听非回环地址时 client 强制要求令牌，脚本默认就补齐，不需要记参数。
+
+也可以直接手起控制台：
+
 ```bash
 # 首次没有令牌也可以先起控制台
 build/bin/rtunnel-client --web 127.0.0.1:8081

@@ -1,0 +1,84 @@
+#!/bin/sh
+# 一键启动 rtunnel-client 的本地 Web 控制台。
+#
+#   rtunnel-client-web [额外参数...]
+#
+# 默认监听 0.0.0.0:15111，并自动带一个随机 --web-token（首次生成后落盘复用）。
+# 监听非回环地址时 client 强制要求令牌，这里默认就补齐，不用记参数。
+#
+# 环境变量:
+#   RTUNNEL_WEB_ADDR        监听地址，默认 0.0.0.0:15111
+#   RTUNNEL_WEB_TOKEN       指定令牌（不读也不写令牌文件）
+#   RTUNNEL_WEB_TOKEN_FILE  令牌文件，默认 <prefix>/etc/web-token
+#
+# 额外参数原样传给 rtunnel-client；自己带 --web / --web-token 时以传入的为准。
+set -eu
+
+SELF=$0
+while [ -L "$SELF" ]; do
+    link=$(readlink "$SELF")
+    case "$link" in
+        /*) SELF=$link ;;
+        *) SELF=$(dirname "$SELF")/$link ;;
+    esac
+done
+BIN_DIR=$(cd "$(dirname "$SELF")" && pwd)
+CLIENT=$BIN_DIR/rtunnel-client
+[ -x "$CLIENT" ] || { echo "找不到 $CLIENT（先安装 rtunnel-client）" >&2; exit 1; }
+
+PREFIX=$(dirname "$BIN_DIR")
+ADDR=${RTUNNEL_WEB_ADDR:-0.0.0.0:15111}
+TOKEN=${RTUNNEL_WEB_TOKEN:-}
+TOKEN_FILE=${RTUNNEL_WEB_TOKEN_FILE:-$PREFIX/etc/web-token}
+
+for a in "$@"; do
+    case "$a" in
+        -h|--help) exec "$CLIENT" "$@" ;;
+    esac
+done
+
+has_web=0
+has_token=0
+for a in "$@"; do
+    case "$a" in
+        --web|--web=*) has_web=1 ;;
+        --web-token|--web-token=*) has_token=1 ;;
+    esac
+done
+
+if [ "$has_token" = 0 ] && [ -z "$TOKEN" ]; then
+    if [ -s "$TOKEN_FILE" ]; then
+        TOKEN=$(tr -d '\r\n' < "$TOKEN_FILE")
+    fi
+    if [ -z "$TOKEN" ]; then
+        TOKEN=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+        [ ${#TOKEN} -ge 16 ] || { echo "生成随机令牌失败" >&2; exit 1; }
+        if (umask 077 && mkdir -p "$(dirname "$TOKEN_FILE")" && printf '%s\n' "$TOKEN" > "$TOKEN_FILE") 2>/dev/null; then
+            chmod 600 "$TOKEN_FILE" 2>/dev/null || true
+            echo "已生成 Web 令牌: $TOKEN_FILE（0600）"
+        else
+            echo "令牌文件写不了: $TOKEN_FILE，本次使用临时令牌（重启会变）" >&2
+        fi
+    fi
+fi
+
+if [ "$has_web" = 0 ]; then
+    set -- --web "$ADDR" "$@"
+    [ "$has_token" = 0 ] && [ -n "$TOKEN" ] && set -- "$@" --web-token "$TOKEN"
+elif [ "$has_token" = 0 ] && [ -n "$TOKEN" ]; then
+    set -- "$@" --web-token "$TOKEN"
+fi
+
+if [ "$has_web" = 0 ]; then
+    host=${ADDR%:*}
+    port=${ADDR##*:}
+    show=$host
+    if [ "$host" = "0.0.0.0" ] || [ "$host" = "::" ] || [ -z "$host" ]; then
+        show=$(hostname -I 2>/dev/null | awk '{print $1}')
+        [ -n "$show" ] || show=127.0.0.1
+    fi
+    echo "Web 控制台: http://$show:$port/"
+    [ -n "$TOKEN" ] && echo "带令牌打开: http://$show:$port/?token=$TOKEN"
+fi
+
+exec "$CLIENT" "$@"

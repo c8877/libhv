@@ -120,6 +120,10 @@ def main():
                   "service/rtunnel-agent-root.service" in contents, contents[-200:])
 
         # 目录结构符合约定
+        rc, out = run(["tar", "-tzf", os.path.join(OUT, "rtunnel-client-%s-x86_64.tar.gz" % VER)], env)
+        e2e.check("pkg: client 包带一键启动脚本",
+                  ("rtunnel-client-%s-x86_64/bin/rtunnel-client-web" % VER) in out, out[-200:])
+
         rc, out = run(["tar", "-tzf", os.path.join(OUT, "rtunnel-relay-%s-x86_64.tar.gz" % VER)], env)
         e2e.check("pkg: relay 包为顶层目录",
                   out.splitlines()[0].startswith("rtunnel-relay-%s-x86_64/" % VER), out[:120])
@@ -147,6 +151,9 @@ def main():
         e2e.check("bootstrap: client 安装成功", rc == 0, out[-400:])
         rc, out = run([os.path.join(p_client, "bin/rtunnel-client"), "--version"], env)
         e2e.check("bootstrap: client 版本正确", out.strip() == VER, out.strip())
+        web = os.path.join(p_client, "bin/rtunnel-client-web")
+        e2e.check("bootstrap: client 装上 Web 启动脚本",
+                  os.path.isfile(web) and os.access(web, os.X_OK), web)
 
         # 自举：relay
         p_relay = os.path.join(LOG, "prefix-relay")

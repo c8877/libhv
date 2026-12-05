@@ -215,6 +215,9 @@ build_client() {
     strip_pkg_bin "$d/bin/rtunnel-client"
     cp "$ROOT/rtunnel/deploy/client/install.sh" "$d/install.sh"
     chmod 0755 "$d/install.sh"
+    # 一键起本地 Web 控制台：默认 0.0.0.0:15111 + 随机 --web-token
+    cp "$ROOT/rtunnel/deploy/client/rtunnel-client-web" "$d/bin/rtunnel-client-web"
+    chmod 0755 "$d/bin/rtunnel-client-web"
     cp "$ROOT/rtunnel/deploy/rt-bootstrap.sh" "$d/bin/rt-bootstrap.sh"
     chmod 0755 "$d/bin/rt-bootstrap.sh"
     cp "$ROOT/rtunnel/deploy/client/client.args.example" "$d/etc/client.args.example"

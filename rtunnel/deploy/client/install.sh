@@ -154,6 +154,11 @@ mv -f "$tmp" "$BIN/$NEW_TARGET"
 
 cp "$PKG_DIR/install.sh" "$PREFIX/install.sh"
 chmod 0755 "$PREFIX/install.sh"
+# 一键 Web 控制台启动脚本：不属于版本化二进制，随包更新覆盖
+if [ -f "$PKG_DIR/bin/rtunnel-client-web" ]; then
+    cp "$PKG_DIR/bin/rtunnel-client-web" "$BIN/rtunnel-client-web"
+    chmod 0755 "$BIN/rtunnel-client-web"
+fi
 # 自举脚本副本：设备上可继续用同一个脚本升级其它组件
 if [ -f "$PKG_DIR/bin/rt-bootstrap.sh" ]; then
     cp "$PKG_DIR/bin/rt-bootstrap.sh" "$PREFIX/rt-bootstrap.sh"
@@ -201,6 +206,12 @@ if [ -n "$BIN_DIR" ] && [ -d "$BIN_DIR" ] && [ -w "$BIN_DIR" ]; then
     tmp=$BIN_DIR/.rtunnel-client.$$
     rm -f "$tmp"
     ln -s "$BIN/rtunnel-client" "$tmp" 2>/dev/null && mv -f "$tmp" "$BIN_DIR/rtunnel-client" || rm -f "$tmp"
+    if [ -x "$BIN/rtunnel-client-web" ]; then
+        tmp=$BIN_DIR/.rtunnel-client-web.$$
+        rm -f "$tmp"
+        ln -s "$BIN/rtunnel-client-web" "$tmp" 2>/dev/null &&
+            mv -f "$tmp" "$BIN_DIR/rtunnel-client-web" || rm -f "$tmp"
+    fi
 fi
 
 keep1=$NEW_TARGET
@@ -210,6 +221,8 @@ for f in "$BIN"/rtunnel-client-*; do
     b=${f##*/}
     [ "$b" = "$keep1" ] && continue
     [ -n "$keep2" ] && [ "$b" = "$keep2" ] && continue
+    # 启动脚本不是版本化二进制，不能跟着旧版本一起清掉
+    [ "$b" = "rtunnel-client-web" ] && continue
     case "$b" in .*) continue ;; esac
     rm -f "$f"
 done
