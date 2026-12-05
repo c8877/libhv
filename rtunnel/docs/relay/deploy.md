@@ -39,12 +39,14 @@ curl -fsSLk 'https://relay:9443/install/atk-…?server=10.0.0.10:18443&allow=22'
 
 ### 一次性下载链接
 
-不想在目标机上执行安装脚本、只想先拿到 agent 安装包时，用「部署 → 一键安装 → 直接下载 agent」：
+不想在目标机上执行安装脚本、只想先拿到安装包时，用「部署 → 一键安装 → 直接下载安装包」：
 
-1. 选架构（x86_64 / aarch64 / armv7l），点「生成下载链接」；
-2. 页面调用 `POST /api/v1/deploy/agent-download {variant,arch}`，返回
-   `https://relay:9443/download/dl-…?e=<expires_ms>`，并给出一条可直接粘贴的命令
+1. 选组件（agent / client）、版本（默认最新，也可以选仓库里的旧版本）、架构；
+   版本和架构来自 `GET /api/v1/deploy/download-options?component=agent|client`；
+2. 点「生成下载链接」，页面调用 `POST /api/v1/deploy/download {component,version,arch,variant}`，
+   返回 `https://relay:9443/download/dl-…?e=<expires_ms>`，并给出一条可直接粘贴的命令
    `curl -k '<url>' -o '<filename>'`（自动复制，"只复制链接"可单独取 URL）；
+   agent 的 `variant` 跟随上方「安装包」的 web/lite，client 没有变体；
 3. URL 600 秒内有效，且只能成功下载一次；再次点按钮会生成新 URL，并立即作废上一条未使用的链接。
 
 令牌只存在 `deploy_download_tokens` 表里（SHA-256，不存明文），绑定具体安装包路径；

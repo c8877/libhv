@@ -20,9 +20,11 @@ void AdminServer::registerDeployRoutes() {
     // 一键安装：签发临时 atk（只能下载安装包），返回可直接粘贴的 curl 命令
     onRoute(d, "deploy.write", "POST", "/api/v1/deploy/install-token", ::handleDeployInstallToken);
     // 一次性下载：600 秒有效、只能取一次；每次调用都会作废该管理员上一条未用链接
-    onRoute(d, "deploy.write", "POST", "/api/v1/deploy/agent-download",
-            ::handleDeployAgentDownload);
-    onPublicRoute(d, "GET", "/download/:token", ::handleAgentDownload);
+    // 可选版本与架构来自文件仓库里已发布的包（agent / client）
+    onRoute(d, "deploy.read", "GET", "/api/v1/deploy/download-options",
+            ::handleDeployDownloadOptions);
+    onRoute(d, "deploy.write", "POST", "/api/v1/deploy/download", ::handleDeployPkgDownload);
+    onPublicRoute(d, "GET", "/download/:token", ::handlePkgDownload);
     // 目标机直连：令牌在路径里，不走管理台鉴权；handler 自己校验 purpose=install
     onPublicRoute(d, "GET", "/install/:token", ::handleInstallScript);
     onPublicRoute(d, "GET", "/install/:token/pkg", ::handleInstallPkg);

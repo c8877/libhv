@@ -30,20 +30,38 @@ const h = require('../lib/harness')
   let dlPosted = null
   let dlSeq = 0
   const dlExpires = Date.now() + 10 * 60000
-  await p.route(/\/api\/v1\/deploy\/agent-download$/, (route) => {
+  await p.route(/\/api\/v1\/deploy\/download-options\?component=(agent|client)$/, (route) => {
+    const comp = route.request().url().includes('component=client') ? 'client' : 'agent'
+    const items = comp === 'client'
+      ? [
+        { version: '1.4.366', arch: 'x86_64', filename: 'rtunnel-client-1.4.366-x86_64.tar.gz', size: 1258291 },
+        { version: '1.4.360', arch: 'x86_64', filename: 'rtunnel-client-1.4.360-x86_64.tar.gz', size: 1200000 },
+        { version: '1.4.360', arch: 'aarch64', filename: 'rtunnel-client-1.4.360-aarch64.tar.gz', size: 1180000 },
+      ]
+      : [
+        { version: '1.4.363', arch: 'x86_64', variant: 'web', filename: 'rtunnel-agent-web-1.4.363-x86_64.tar.gz', size: 2411724 },
+        { version: '1.4.363', arch: 'x86_64', variant: 'lite', filename: 'rtunnel-agent-lite-1.4.363-x86_64.tar.gz', size: 1500000 },
+      ]
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ component: comp, items }) })
+  })
+  await p.route(/\/api\/v1\/deploy\/download$/, (route) => {
     dlPosted = JSON.parse(route.request().postData() || '{}')
     dlSeq++
+    const name = dlPosted.component === 'client'
+      ? `rtunnel-client-${dlPosted.version || '1.4.366'}-${dlPosted.arch}.tar.gz`
+      : `rtunnel-agent-${dlPosted.variant || 'web'}-${dlPosted.version || '1.4.363'}-${dlPosted.arch}.tar.gz`
     route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
         ok: true,
         url: `https://relay:9443/download/dl-test${dlSeq}?e=${dlExpires}`,
-        filename: 'rtunnel-agent-web-1.4.363-x86_64.tar.gz',
+        component: dlPosted.component,
+        filename: name,
         size: 2411724,
         arch: dlPosted.arch,
         variant: dlPosted.variant,
-        version: '1.4.363',
+        version: dlPosted.version || (dlPosted.component === 'client' ? '1.4.366' : '1.4.363'),
         expires_at_ms: dlExpires,
         ttl_seconds: 600,
       }),
@@ -106,15 +124,16 @@ const h = require('../lib/harness')
   await p.waitForTimeout(700)
   h.check('可以重新生成', posted !== null)
 
-  // 一次性下载：点按钮 → 生成 URL 并复制；再点会生成新链接
-  h.check('下载区可见', (await pane.innerText()).includes('直接下载 agent'))
+  // 一次性下载：agent 默认取最新，命令可直接执行
+  h.check('下载区可见', (await pane.innerText()).includes('直接下载安装包'))
   await pane.locator('button', { hasText: '生成下载链接' }).click()
-  await p.waitForTimeout(600)
-  h.check('下载请求带上变体与架构',
-    dlPosted && dlPosted.variant === 'lite' && dlPosted.arch === 'x86_64', dlPosted)
+  await p.waitForTimeout(700)
+  h.check('agent 下载请求带组件/架构/变体/最新版本',
+    dlPosted && dlPosted.component === 'agent' && dlPosted.arch === 'x86_64' &&
+    dlPosted.variant === 'lite' && dlPosted.version === '', dlPosted)
   const dlCmd = (await p.locator('pre.cmd').last().innerText()).trim()
   h.check('下载区给出可执行 curl 命令',
-    /^curl -k 'https:\/\/relay:9443\/download\/dl-test1\?e=\d+' -o 'rtunnel-agent-web-1\.4\.363-x86_64\.tar\.gz'$/
+    /^curl -k 'https:\/\/relay:9443\/download\/dl-test1\?e=\d+' -o 'rtunnel-agent-lite-1\.4\.363-x86_64\.tar\.gz'$/
       .test(dlCmd), dlCmd)
   const dlClip = await p.evaluate(() => navigator.clipboard.readText().catch(() => ''))
   h.check('复制得到完整下载命令', dlClip === dlCmd, dlClip)
@@ -124,11 +143,33 @@ const h = require('../lib/harness')
   h.check('只复制链接得到 URL', /^https:\/\/relay:9443\/download\/dl-test1\?e=\d+$/.test(dlUrlClip), dlUrlClip)
   const dlMeta = await p.locator('.cmdmeta').last().innerText()
   h.check('下载区显示剩余有效期', /剩余|已过期/.test(dlMeta), dlMeta)
-  h.check('下载区显示文件名与次数限制', dlMeta.includes('rtunnel-agent-web') && dlMeta.includes('下载一次后失效'), dlMeta)
+  h.check('下载区显示版本架构与文件名',
+    dlMeta.includes('1.4.363') && dlMeta.includes('x86_64') &&
+    dlMeta.includes('rtunnel-agent-lite') && dlMeta.includes('下载一次后失效'), dlMeta)
+
+  // client：版本、架构都能选，选中旧版本后按该版本生成
+  await pane.locator('.el-radio-button', { hasText: 'client' }).click()
+  await p.waitForTimeout(700)
+  const clientNote = await pane.locator('.dq-dl-note').innerText()
+  h.check('client 提示最新版本', clientNote.includes('1.4.366'), clientNote)
+  h.check('切到 client 会重新取可下载版本', clientNote.includes('client 装在本机'), clientNote)
+
+  await pane.locator('.dq-dl .el-select').first().click()
+  await p.waitForSelector('.el-select-dropdown__item:visible', { timeout: 5000 })
+  await p.locator('.el-select-dropdown__item:visible', { hasText: '1.4.360' }).first().click()
+  await p.waitForTimeout(400)
+  await pane.locator('button', { hasText: '生成下载链接' }).click()
+  await p.waitForTimeout(700)
+  h.check('client 下载请求带版本与架构',
+    dlPosted && dlPosted.component === 'client' && dlPosted.version === '1.4.360' &&
+    dlPosted.arch === 'x86_64' && dlPosted.variant === '', dlPosted)
+  const clientCmd = (await p.locator('pre.cmd').last().innerText()).trim()
+  h.check('client 命令用所选版本的文件名',
+    /-o 'rtunnel-client-1\.4\.360-x86_64\.tar\.gz'$/.test(clientCmd), clientCmd)
 
   await pane.locator('button', { hasText: '生成下载链接' }).click()
   await p.waitForTimeout(600)
-  h.check('再次点击生成新链接', dlSeq === 2, dlSeq)
+  h.check('再次点击生成新链接', dlSeq === 3, dlSeq)
 
   await h.shot(p, 'deploy-quick')
   h.check('没有 JS 错误', errs.length === 0, errs)

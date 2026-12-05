@@ -23,12 +23,14 @@ using nlohmann::json;
 
 namespace {
 
-struct AgentPkg {
-    std::string file;     // 文件名
-    std::string path;     // 文件仓库里的绝对路径
+// 文件仓库里的一层安装包（agent / client），由文件名解析出组件、版本、架构
+struct RepoPkg {
+    std::string component;   // agent / client
+    std::string file;        // 文件名
+    std::string path;        // 文件仓库里的绝对路径
     std::string version;
     std::string arch;
-    std::string variant;
+    std::string variant;     // 仅 agent：lite / web
     long long   size = 0;
 };
 
@@ -82,7 +84,7 @@ int versionCmp(const std::string& a, const std::string& b) {
 }
 
 // rtunnel-agent-<variant>-<version>-<arch>.tar.gz
-bool parseAgentPkg(const std::string& name, AgentPkg& p) {
+bool parseAgentPkg(const std::string& name, RepoPkg& p) {
     const std::string prefix = "rtunnel-agent-";
     const std::string suffix = ".tar.gz";
     if (name.size() <= prefix.size() + suffix.size()) return false;
@@ -103,10 +105,33 @@ bool parseAgentPkg(const std::string& name, AgentPkg& p) {
     p.arch = parts.back();
     p.version = parts[parts.size() - 2];
     p.file = name;
+    p.component = "agent";
     return true;
 }
 
-void walkAgentPkgs(const std::string& dir, int depth, std::vector<AgentPkg>& out) {
+// rtunnel-client-<version>-<arch>.tar.gz
+bool parseClientPkg(const std::string& name, RepoPkg& p) {
+    const std::string prefix = "rtunnel-client-";
+    const std::string suffix = ".tar.gz";
+    if (name.size() <= prefix.size() + suffix.size()) return false;
+    if (name.compare(0, prefix.size(), prefix) != 0) return false;
+    if (name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) return false;
+    std::string stem = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
+    size_t dash = stem.rfind('-');
+    if (dash == std::string::npos || dash == 0 || dash + 1 >= stem.size()) return false;
+    p.version = stem.substr(0, dash);
+    p.arch = stem.substr(dash + 1);
+    p.file = name;
+    p.component = "client";
+    return true;
+}
+
+// 目录里的包只按文件名识别，agent / client 都收；relay 等其它包忽略
+bool parseRepoPkg(const std::string& name, RepoPkg& p) {
+    return parseAgentPkg(name, p) || parseClientPkg(name, p);
+}
+
+void walkRepoPkgs(const std::string& dir, int depth, std::vector<RepoPkg>& out) {
     if (depth > 3) return;
     DIR* d = opendir(dir.c_str());
     if (!d) return;
@@ -118,12 +143,12 @@ void walkAgentPkgs(const std::string& dir, int depth, std::vector<AgentPkg>& out
         struct stat st{};
         if (lstat(full.c_str(), &st) != 0) continue;
         if (S_ISDIR(st.st_mode)) {
-            walkAgentPkgs(full, depth + 1, out);
+            walkRepoPkgs(full, depth + 1, out);
             continue;
         }
         if (!S_ISREG(st.st_mode)) continue;
-        AgentPkg p;
-        if (!parseAgentPkg(name, p)) continue;
+        RepoPkg p;
+        if (!parseRepoPkg(name, p)) continue;
         p.path = full;
         p.size = (long long)st.st_size;
         out.push_back(p);
@@ -131,9 +156,8 @@ void walkAgentPkgs(const std::string& dir, int depth, std::vector<AgentPkg>& out
     closedir(d);
 }
 
-// 找到该架构该变体的最新包；返回 false 表示仓库里没有
-bool findAgentPkg(const std::string& file_dir, const std::string& req_arch,
-                  const std::string& variant, AgentPkg& out, std::string& err) {
+// 扫 packages/ 下所有 agent / client 包（深度最多 3：<组件>/<版本>/<架构>/<文件>）
+bool scanRepoPkgs(const std::string& file_dir, std::vector<RepoPkg>& out, std::string& err) {
     if (file_dir.empty()) { err = "文件仓库没配置"; return false; }
     std::string root = file_dir + "/packages";
     struct stat st{};
@@ -141,14 +165,23 @@ bool findAgentPkg(const std::string& file_dir, const std::string& req_arch,
         err = "文件仓库里没有 packages/ 目录";
         return false;
     }
-    std::vector<AgentPkg> all;
-    walkAgentPkgs(root, 0, all);
+    walkRepoPkgs(root, 0, out);
+    return true;
+}
+
+// 找到指定组件/架构的包：version 为空取最新；variant 只对 agent 有意义，空表示不限
+bool findPkg(const std::string& file_dir, const std::string& component, const std::string& version,
+             const std::string& req_arch, const std::string& variant, RepoPkg& out, std::string& err) {
+    std::vector<RepoPkg> all;
+    if (!scanRepoPkgs(file_dir, all, err)) return false;
 
     std::vector<std::string> cands = archCandidates(req_arch);
     for (const auto& arch : cands) {
-        const AgentPkg* best = nullptr;
+        const RepoPkg* best = nullptr;
         for (const auto& p : all) {
-            if (p.variant != variant || p.arch != arch) continue;
+            if (p.component != component || p.arch != arch) continue;
+            if (!variant.empty() && p.variant != variant) continue;
+            if (!version.empty() && p.version != version) continue;
             if (best == nullptr || versionCmp(p.version, best->version) > 0) best = &p;
         }
         if (best != nullptr) {
@@ -156,7 +189,9 @@ bool findAgentPkg(const std::string& file_dir, const std::string& req_arch,
             return true;
         }
     }
-    err = "没有 " + variant + " 变体、" + req_arch + " 架构的 agent 安装包";
+    if (!version.empty()) err = "没有 " + version + " 版本、" + req_arch + " 架构的 " + component + " 安装包";
+    else if (!variant.empty()) err = "没有 " + variant + " 变体、" + req_arch + " 架构的 " + component + " 安装包";
+    else err = "没有 " + req_arch + " 架构的 " + component + " 安装包";
     return false;
 }
 
@@ -483,8 +518,8 @@ void handleInstallPkg(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     std::string arch = ctx->param("arch");
     if (arch.empty()) arch = "x86_64";
-    AgentPkg p;
-    if (!findAgentPkg(d.cfg->file_dir, arch, variant, p, err)) {
+    RepoPkg p;
+    if (!findPkg(d.cfg->file_dir, "agent", "", arch, variant, p, err)) {
         apiError(ctx, HTTP_STATUS_NOT_FOUND, err);
         return;
     }
@@ -523,15 +558,71 @@ void handleInstallPkg(const AdminDeps& d, const HttpContextPtr& ctx) {
     w->End();
 }
 
-// POST /api/v1/deploy/agent-download —— 生成 600 秒有效的一次性 agent 下载 URL
-void handleDeployAgentDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
+// GET /api/v1/deploy/download-options?component=agent|client
+// 仓库里该组件已发布的版本与架构，供「直接下载」下拉选择
+void handleDeployDownloadOptions(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string component = ctx->param("component");
+    if (component.empty()) component = "agent";
+    if (component != "agent" && component != "client") {
+        apiBad(ctx, "component 只能是 agent/client");
+        return;
+    }
+    std::vector<RepoPkg> all;
+    std::string err;
+    if (!scanRepoPkgs(d.cfg->file_dir, all, err)) {
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, err);
+        return;
+    }
+    std::vector<const RepoPkg*> list;
+    for (const auto& p : all) {
+        if (p.component == component) list.push_back(&p);
+    }
+    std::sort(list.begin(), list.end(), [](const RepoPkg* a, const RepoPkg* b) {
+        int c = versionCmp(a->version, b->version);
+        if (c != 0) return c > 0;                 // 版本新的在前
+        if (a->arch != b->arch) return a->arch < b->arch;
+        if (a->variant != b->variant) return a->variant < b->variant;
+        return a->file < b->file;
+    });
+    json items = json::array();
+    for (const RepoPkg* p : list) {
+        json o;
+        o["version"] = p->version;
+        o["arch"] = p->arch;
+        if (!p->variant.empty()) o["variant"] = p->variant;
+        o["filename"] = p->file;
+        o["size"] = p->size;
+        items.push_back(std::move(o));
+    }
+    json j;
+    j["component"] = component;
+    j["items"] = std::move(items);
+    ctx->send(j.dump());
+}
+
+// POST /api/v1/deploy/download —— 生成 600 秒有效的一次性安装包下载 URL
+// body: {component: agent|client, version?: 空=最新, arch, variant?: 仅 agent}
+void handleDeployPkgDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
     AdminActor actor = currentActorSnapshot();
     json req;
     if (!reqObj(ctx, req)) return;
 
-    std::string variant = req.value("variant", std::string("web"));
-    if (variant != "lite" && variant != "web") {
-        apiBad(ctx, "variant 只能是 lite/web");
+    std::string component = req.value("component", std::string("agent"));
+    if (component != "agent" && component != "client") {
+        apiBad(ctx, "component 只能是 agent/client");
+        return;
+    }
+    std::string variant;
+    if (component == "agent") {
+        variant = req.value("variant", std::string("web"));
+        if (variant != "lite" && variant != "web") {
+            apiBad(ctx, "variant 只能是 lite/web");
+            return;
+        }
+    }
+    std::string version = req.value("version", std::string());
+    if (version.size() > 32) {
+        apiBad(ctx, "版本号过长");
         return;
     }
     std::string arch = req.value("arch", std::string());
@@ -539,9 +630,9 @@ void handleDeployAgentDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiBad(ctx, "需要目标架构（如 x86_64 / aarch64 / armv7l）");
         return;
     }
-    AgentPkg p;
+    RepoPkg p;
     std::string err;
-    if (!findAgentPkg(d.cfg->file_dir, arch, variant, p, err)) {
+    if (!findPkg(d.cfg->file_dir, component, version, arch, variant, p, err)) {
         apiError(ctx, HTTP_STATUS_NOT_FOUND, err);
         return;
     }
@@ -569,10 +660,11 @@ void handleDeployAgentDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
     json j;
     j["ok"] = true;
     j["url"] = url;
+    j["component"] = p.component;
     j["filename"] = p.file;
     j["size"] = p.size;
     j["arch"] = p.arch;
-    j["variant"] = p.variant;
+    if (!p.variant.empty()) j["variant"] = p.variant;
     j["version"] = p.version;
     j["expires_at_ms"] = expires;
     j["ttl_seconds"] = 600;
@@ -581,8 +673,8 @@ void handleDeployAgentDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
     ctx->send(j.dump());
 }
 
-// GET /download/:token?e=<expires> —— 一次性 agent 安装包
-void handleAgentDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
+// GET /download/:token?e=<expires> —— 一次性安装包（agent / client 同一个下载口）
+void handlePkgDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string token = ctx->param("token");
     if (!installTokenShape(token)) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;

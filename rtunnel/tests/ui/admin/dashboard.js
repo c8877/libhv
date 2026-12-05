@@ -33,7 +33,7 @@ const h = require('../lib/harness')
       server: card.querySelector('.el-input__inner') ? card.querySelector('.el-input__inner').value : '',
       hasBtn: !!btn,
       btnDisabled: btn ? btn.disabled : true,
-      radios: card.querySelectorAll('.el-radio-button').length,
+      radios: card.querySelectorAll('.dq-form .el-radio-button').length,
     }
   })
   h.check('部署卡有四个输入项', ['安装包', 'relay 地址', '允许端口', '令牌有效期']

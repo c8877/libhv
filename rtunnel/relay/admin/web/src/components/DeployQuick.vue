@@ -65,17 +65,28 @@
 
     <div class="dq-dl">
       <div class="dq-dl-head">
-        <span class="dq-dl-t">直接下载 agent</span>
+        <span class="dq-dl-t">直接下载安装包</span>
         <span class="muted">600 秒内有效，只能下载一次；重新生成会作废上一条</span>
       </div>
       <div class="row">
-        <el-select v-model="arch" :class="compact ? 'w140' : 'w160'">
-          <el-option value="x86_64" label="x86_64" />
-          <el-option value="aarch64" label="aarch64 / arm64" />
-          <el-option value="armv7l" label="armv7l" />
+        <el-radio-group v-model="dlComponent" size="small">
+          <el-radio-button value="agent">agent</el-radio-button>
+          <el-radio-button value="client">client</el-radio-button>
+        </el-radio-group>
+        <el-select v-model="dlVersion" :loading="dlLoading" :class="compact ? 'w150' : 'w170'"
+                   placeholder="最新版本">
+          <el-option value="" label="最新版本" />
+          <el-option v-for="v in dlVersionOptions" :key="v" :value="v" :label="v" />
+        </el-select>
+        <el-select v-model="dlArch" :class="compact ? 'w120' : 'w140'">
+          <el-option v-for="a in dlArches" :key="a" :value="a" :label="a" />
         </el-select>
         <el-button :loading="dbusy" @click="genDownload">生成下载链接</el-button>
-        <span class="muted">变体 {{ form.variant }}</span>
+      </div>
+      <div class="muted dq-dl-note">
+        <template v-if="!dlLoading && !dlOptions.length">文件仓库里还没有已发布的 {{ dlComponent }} 包</template>
+        <template v-else-if="dlComponent === 'agent'">最新 {{ dlLatest }} · 变体跟随上方「安装包」：{{ form.variant }}</template>
+        <template v-else>最新 {{ dlLatest }} · client 装在本机，用于端口转发、SOCKS5 和串口</template>
       </div>
       <template v-if="dresult">
         <div class="cmdbox">
@@ -89,6 +100,7 @@
           <el-tag :type="dexpired ? 'danger' : 'success'" size="small">
             {{ dexpired ? '已过期' : '剩余 ' + dleft }}
           </el-tag>
+          <span class="muted">{{ dresult.version }} · {{ dresult.arch }}</span>
           <span class="muted">{{ dresult.filename }} · {{ fmtSize(dresult.size) }}</span>
           <span class="muted">下载一次后失效</span>
         </div>
@@ -100,7 +112,7 @@
 <script setup>
 // 一键安装 + 一次性下载：部署页和仪表盘共用这一份。
 // compact 只隐藏说明文字与分节标题，字段、校验、生成逻辑完全相同。
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { time } from '@/shared/utils.js'
@@ -125,16 +137,64 @@ const result = ref(null)
 const qleft = ref('')
 const qexpired = computed(() => !!result.value && Date.now() >= result.value.expires_at_ms)
 
-const arch = ref('x86_64')
+const dlComponent = ref('agent')
+const dlVersion = ref('')
+const dlArch = ref('x86_64')
+const dlOptions = ref([])
+const dlLoading = ref(false)
 const dbusy = ref(false)
 const dresult = ref(null)
 const dleft = ref('')
 const dexpired = computed(() => !!dresult.value && Date.now() >= dresult.value.expires_at_ms)
+
+// 仓库里可选的版本 / 架构：版本新的在前（后端已排好序），架构随版本收窄
+const dlVersions = computed(() => {
+  const out = []
+  for (const it of dlOptions.value) {
+    if (it.version && !out.includes(it.version)) out.push(it.version)
+  }
+  return out
+})
+const dlLatest = computed(() => dlVersions.value[0] || '')
+// 「最新」已经由第一项覆盖，下拉里只列其余版本
+const dlVersionOptions = computed(() => dlVersions.value.slice(1))
+const dlArches = computed(() => {
+  const v = dlVersion.value || dlLatest.value
+  const out = []
+  for (const it of dlOptions.value) {
+    if (v && it.version !== v) continue
+    if (it.arch && !out.includes(it.arch)) out.push(it.arch)
+  }
+  return out.length ? out : ['x86_64', 'aarch64', 'armv7l']
+})
+
 // 直接给可执行命令：URL 带 ?e=&s= 查询串，必须带引号，否则 shell 会把 & 当后台符
 const dlCommand = computed(() => {
   const d = dresult.value
   if (!d) return ''
   return "curl -k '" + d.url + "' -o '" + d.filename + "'"
+})
+
+async function loadDownloadOptions() {
+  dlLoading.value = true
+  try {
+    const r = await Api.get('/api/v1/deploy/download-options?component=' + dlComponent.value)
+    dlOptions.value = r.items || []
+  } catch (e) {
+    dlOptions.value = []
+  } finally {
+    dlLoading.value = false
+    if (!dlArches.value.includes(dlArch.value)) dlArch.value = dlArches.value[0]
+  }
+}
+
+watch(dlComponent, () => {
+  dlVersion.value = ''
+  dlOptions.value = []
+  loadDownloadOptions()
+})
+watch(dlVersion, () => {
+  if (!dlArches.value.includes(dlArch.value)) dlArch.value = dlArches.value[0]
 })
 
 function defaultInstallServer() {
@@ -203,9 +263,11 @@ async function copyCmd() {
 async function genDownload() {
   dbusy.value = true
   try {
-    dresult.value = await Api.post('/api/v1/deploy/agent-download', {
-      variant: form.variant,
-      arch: arch.value,
+    dresult.value = await Api.post('/api/v1/deploy/download', {
+      component: dlComponent.value,
+      version: dlVersion.value,
+      arch: dlArch.value,
+      variant: dlComponent.value === 'agent' ? form.variant : '',
     })
     tick()
     try {
@@ -245,6 +307,7 @@ async function copyDownloadUrl() {
 let timer = null
 onMounted(() => {
   form.server = defaultInstallServer()
+  loadDownloadOptions()
   timer = setInterval(tick, 1000)
 })
 onBeforeUnmount(() => {
@@ -255,12 +318,16 @@ onBeforeUnmount(() => {
 <style scoped>
 .dq-form { max-width: 940px; }
 .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.w120 { width: 120px; }
 .w140 { width: 140px; }
+.w150 { width: 150px; }
 .w160 { width: 160px; }
+.w170 { width: 170px; }
 .w260 { width: 260px; }
 .w340 { width: 340px; }
 .unit { margin-left: 10px; }
 .ml0 { margin-left: 0; }
+.dq-dl-note { margin-top: 8px; font-size: 12px; }
 .dq-actions {
   display: flex;
   align-items: center;
