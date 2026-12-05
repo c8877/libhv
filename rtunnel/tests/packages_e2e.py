@@ -28,8 +28,9 @@ import dev_cred  # noqa: E402
 import e2e  # noqa: E402
 
 BIN, LIB = e2e.BIN, e2e.LIB
+RELAY_BIN = os.environ.get("RTUNNEL_RELAY_BIN", os.path.join(BIN, "rtunnel-relay"))
 LOG = "/tmp/rtunnel-packages"
-VER = subprocess.check_output([os.path.join(BIN, "rtunnel-relay"), "--version"],
+VER = subprocess.check_output([RELAY_BIN, "--version"],
                               env=dict(os.environ, LD_LIBRARY_PATH=LIB)).decode().strip()
 DEPLOY = os.path.join(LOG, "deploy")
 OUT = os.path.join(DEPLOY, "packages")
@@ -51,11 +52,13 @@ def prepare_deploy():
     for sub in ("relay/bin", "agent/bin"):
         os.makedirs(os.path.join(DEPLOY, sub), exist_ok=True)
     for src, dst in (
-        ("rtunnel-relay", "relay/bin/rtunnel-relay"),
-        ("rtunnel-client", "agent/bin/rtunnel-client"),
-        ("rtunnel-agent", "agent/bin/rtunnel-agent"),
+        (RELAY_BIN, "relay/bin/rtunnel-relay"),
+        (os.path.join(BIN, "rtunnel-client"), "agent/bin/rtunnel-client"),
+        (os.path.join(BIN, "rtunnel-agent-noweb") if os.path.exists(os.path.join(BIN, "rtunnel-agent-noweb"))
+         else os.path.join(BIN, "rtunnel-agent"), "agent/bin/rtunnel-agent"),
+        (os.path.join(BIN, "rtunnel-agent-root"), "agent/bin/rtunnel-agent-root"),
     ):
-        shutil.copy2(os.path.join(BIN, src), os.path.join(DEPLOY, dst))
+        shutil.copy2(src, os.path.join(DEPLOY, dst))
 
 
 def create_atk(base):
@@ -81,7 +84,7 @@ def main():
     env = env_with(BIN)
     log = open(os.path.join(LOG, "relay.log"), "w")
     relay = subprocess.Popen(
-        [os.path.join(BIN, "rtunnel-relay"), "--host", "127.0.0.1", "--port", str(relay_port),
+        [RELAY_BIN, "--host", "127.0.0.1", "--port", str(relay_port),
          "--admin", "127.0.0.1:%d" % admin_port, "--admin-token", "admintok",
          "--admin-db", os.path.join(LOG, "admin.db"),
          "--admin-file-dir", os.path.join(LOG, "files")],
@@ -109,8 +112,12 @@ def main():
 
         rc, out = run(["bash", os.path.join(ROOT, "rtunnel/deploy/package_agent.sh")], env)
         e2e.check("pkg: agent 打包成功", rc == 0, out[-300:])
-        e2e.check("pkg: 生成 agent lite 包",
-                  os.path.isfile(os.path.join(OUT, "rtunnel-agent-lite-%s-x86_64.tar.gz" % VER)), "")
+        agent_pkg = os.path.join(OUT, "rtunnel-agent-lite-%s-x86_64.tar.gz" % VER)
+        e2e.check("pkg: 生成 agent lite 包", os.path.isfile(agent_pkg), "")
+        rc, contents = run(["tar", "-tzf", agent_pkg], env)
+        e2e.check("pkg: agent 包含独立 root helper 与 unit",
+                  rc == 0 and "bin/rtunnel-agent-root" in contents and
+                  "service/rtunnel-agent-root.service" in contents, contents[-200:])
 
         # 目录结构符合约定
         rc, out = run(["tar", "-tzf", os.path.join(OUT, "rtunnel-relay-%s-x86_64.tar.gz" % VER)], env)
@@ -186,6 +193,8 @@ def main():
         e2e.check("bootstrap: agent 安装成功", rc == 0, out[-400:])
         rc, out = run([os.path.join(p_agent, "bin/rtunnel-agent"), "--version"], env)
         e2e.check("bootstrap: agent 版本正确", out.strip() == VER, out.strip())
+        e2e.check("bootstrap: 无 unit 安装不创建 root helper 执行目录",
+                  not os.path.exists(os.path.join(p_agent, "bin/rtunnel-agent-root")), "")
         e2e.check("bootstrap: agent 带自举 client",
                   os.path.isfile(os.path.join(p_agent, "bin/rtunnel-client")), "")
 

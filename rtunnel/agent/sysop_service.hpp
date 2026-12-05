@@ -22,6 +22,8 @@ nlohmann::json run(const std::string& op, const nlohmann::json& params);
 std::string defaultRootSocket();
 int  runRootHelper(const std::string& socket_path);
 bool rootHelperReady(std::string& err);
+bool rootHelperProbe(std::string& err);
+const char* rootHelperId();
 bool inRootHelper();
 
 } // namespace rtsysop

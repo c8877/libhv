@@ -42,22 +42,33 @@ static std::string fpFilePath() {
 }
 
 int AgentApp::run(int argc, char** argv) {
+    // 安装器与 OTA 使用同一份编译期兼容指纹；不会把版本号相同误当成协议兼容。
+    if (argc == 2 && strcmp(argv[1], "--helper-id") == 0) {
+        puts(rtsysop::rootHelperId());
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--check-helper") == 0) {
+        std::string err;
+        if (!rtsysop::rootHelperProbe(err)) {
+            fprintf(stderr, "%s\n", err.c_str());
+            return 1;
+        }
+        auto info = rtsysop::run("info", nlohmann::json::object());
+        if (info.is_object() && info.value("ok", false) && info.contains("data") &&
+            info["data"].is_object() && info["data"].value("priv", std::string()) == "helper") return 0;
+        fputs("系统运维未通过 root 辅助服务授权\n", stderr);
+        return 1;
+    }
     started_ms_ = agentMonotonicMs();
     for (int i = 0; i < argc; ++i) {
         if (i) args_line += " ";
         args_line += argv[i];
     }
     saved_argv.assign(argv, argv + argc);
-    // root 辅助进程：由 rtunnel-agent-root.service 以 root 启动，只服务 sysop op。
-    // 必须在正常参数解析之前处理，避免被当成未知参数。
-    for (int i = 1; i < argc; ++i) {
-        if (strcmp(argv[i], "--sysop-root") != 0) continue;
-        std::string sock = rtsysop::defaultRootSocket();
-        for (int k = i + 1; k + 1 < argc; ++k) {
-            if (strcmp(argv[k], "--socket") == 0) sock = argv[k + 1];
-        }
-        return rtsysop::runRootHelper(sock);
-    }
+    // root 辅助模式只存在于独立且 root 拥有的 rtunnel-agent-root，不能从
+    // rtunnel 用户可写的主程序路径启动特权 socket 服务。
+    for (int i = 1; i < argc; ++i)
+        if (strcmp(argv[i], "--sysop-root") == 0) return 2;
     std::string log_file;
     unsigned    log_max_mb = 32;
     bool        log_json = false;

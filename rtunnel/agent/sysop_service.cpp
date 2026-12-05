@@ -7,8 +7,6 @@
 
 #include "exec_service.hpp"
 
-#include "hversion.h"
-
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -46,9 +44,11 @@ namespace {
 
 const size_t kTextCap = 14000;   // 单个文本块上限，帧上限 32KB，留出 JSON 转义余量
 bool g_rootHelper = false;       // 当前进程是 root 辅助进程
-// 同一个版本号下可能换过二进制（OTA / 直接推），版本字符串比不出来，
-// 用编译时间戳握手：辅助进程和新主进程不是同一次编译就让 systemd 重拉。
-const char* const kBuildStamp = __DATE__ " " __TIME__;
+// CMake 对 helper 源码及其公共依赖生成内容指纹；版本号与 web-only 资源变更不影响它。
+#ifndef RTUNNEL_HELPER_ID
+#error "RTUNNEL_HELPER_ID must be provided by the build"
+#endif
+const char* const kHelperId = RTUNNEL_HELPER_ID;
 const long long kMaxPid = 4194304;
 
 std::vector<std::string> splitWs(const std::string& s);   // 定义在防火墙段
@@ -3058,6 +3058,7 @@ std::string defaultRootSocket() {
 }
 
 bool inRootHelper() { return g_rootHelper; }
+const char* rootHelperId() { return kHelperId; }
 
 // ---------------------------------------------------------------- socket 工具
 
@@ -3167,44 +3168,35 @@ static json helperRequest(const std::string& path, const json& req, int timeout_
     return r;
 }
 
-bool rootHelperReady(std::string& err) {
+static bool rootHelperCheck(std::string& err, bool fresh) {
     static std::mutex mu;
     static int64_t ok_ms = 0;
     // 只缓存成功：辅助服务刚装好/刚重启时，下一次调用就应该能连上，
     // 不能被失败缓存挡住（否则界面要等半分钟才从「非 root」变回 root）。
     std::lock_guard<std::mutex> lk(mu);
-    if (ok_ms != 0 && monoMs() - ok_ms < 30000) return true;
+    if (!fresh && ok_ms != 0 && monoMs() - ok_ms < 30000) return true;
     err.clear();
     json r = helperRequest(defaultRootSocket(), json{{"op", "__ping"}}, 800, err);
     if (!r.is_object() || r.value("ok", false) != true) {
         ok_ms = 0;
         return false;
     }
-    std::string v, b;
-    if (r.contains("data") && r["data"].is_object()) {
-        v = r["data"].value("version", std::string());
-        b = r["data"].value("build", std::string());
-    }
-    if (v != hv_version() || b != kBuildStamp) {
-        // OTA/直推换过二进制但辅助服务还是旧进程：让它退出，systemd 会用新二进制重启
-        helperRequest(defaultRootSocket(), json{{"op", "__quit"}}, 800, err);
-        usleep(300000);
-        r = helperRequest(defaultRootSocket(), json{{"op", "__ping"}}, 3000, err);
-        v = std::string();
-        b = std::string();
-        if (r.is_object() && r.value("ok", false) == true && r.contains("data")) {
-            v = r["data"].value("version", std::string());
-            b = r["data"].value("build", std::string());
-        }
-    }
-    if (v != hv_version() || b != kBuildStamp) {
-        err = "root 辅助服务还是旧二进制，重启 rtunnel-agent-root 后生效";
+    std::string helper_id;
+    if (r.contains("data") && r["data"].is_object())
+        helper_id = r["data"].value("helper_id", std::string());
+    if (helper_id != kHelperId || !r.contains("data") || !r["data"].is_object() ||
+        r["data"].value("uid", -1LL) != 0) {
+        // 不能让低权限进程通过 __quit 触发 root 服务加载任何可写路径。
+        err = "root 辅助程序不兼容，请通过部署页以 root 重装";
         ok_ms = 0;
         return false;
     }
     ok_ms = monoMs();
     return true;
 }
+
+bool rootHelperReady(std::string& err) { return rootHelperCheck(err, false); }
+bool rootHelperProbe(std::string& err) { return rootHelperCheck(err, true); }
 
 static json callRootHelper(const std::string& op, const json& params, std::string& err) {
     if (!rootHelperReady(err)) return json();
@@ -3276,20 +3268,14 @@ int runRootHelper(const std::string& socket_path) {
             if (op == "__ping") {
                 json d;
                 d["pid"] = (long long)getpid();
-                d["version"] = std::string(hv_version());
-                d["build"] = std::string(kBuildStamp);
+                d["uid"] = (long long)geteuid();
+                d["helper_id"] = std::string(kHelperId);
                 json r;
                 r["ok"] = true;
                 r["op"] = "__ping";
                 r["data"] = d;
                 fdWriteAll(c, r.dump() + "\n");
                 continue;
-            }
-            if (op == "__quit") {
-                close(c);
-                close(s);
-                unlink(socket_path.c_str());
-                return 0;
             }
             json params = (req.contains("params") && req["params"].is_object()) ? req["params"] : json::object();
             fdWriteAll(c, run(op, params).dump() + "\n");

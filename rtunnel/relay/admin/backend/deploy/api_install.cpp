@@ -285,8 +285,13 @@ sh "$TMP/pkg/install.sh" --pkg-dir "$TMP/pkg" --variant "$VARIANT" \
 
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
     # 参数变了，已在跑的服务要重启才会用新的 devid
-    systemctl restart rtunnel-agent >/dev/null 2>&1 || true
-    say "服务状态: $(systemctl is-active rtunnel-agent 2>/dev/null || echo unknown)"
+    systemctl restart rtunnel-agent || die "主 agent 重启失败"
+    systemctl is-active --quiet rtunnel-agent || die "主 agent 未运行"
+    systemctl is-active --quiet rtunnel-agent-root || die "root 辅助服务未运行"
+    [ "$(systemctl show -p User --value rtunnel-agent)" = rtunnel ] || die "主 agent 运行用户不是 rtunnel"
+    [ "$(systemctl show -p User --value rtunnel-agent-root)" = root ] || die "root 辅助服务运行用户不是 root"
+    su -s /bin/sh rtunnel -c '/opt/rtunnel/agent/bin/rtunnel-agent --check-helper' || die "root 辅助服务握手失败"
+    say "主 agent 与 root 辅助服务均已运行，priv=helper"
 else
     say "非 systemd 环境：请手动启动 /opt/rtunnel/agent/bin/rtunnel-agent"
 fi

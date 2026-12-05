@@ -13,7 +13,8 @@ User=root
 Group=rtunnel
 RuntimeDirectory=rtunnel-agent
 RuntimeDirectoryMode=0750
-ExecStart=/opt/rtunnel/agent/bin/rtunnel-agent --sysop-root --socket /run/rtunnel-agent/sysop.sock
+# 绝不从 rtunnel 可写的 /opt/rtunnel/agent/bin 执行 root 代码。
+ExecStart=/opt/rtunnel/agent-root/bin/rtunnel-agent-root --sysop-root --socket /run/rtunnel-agent/sysop.sock
 Restart=always
 RestartSec=3
 # 只堵住 setuid 提权，不影响它写 /proc/sys、/etc/shadow 或调用 iptables

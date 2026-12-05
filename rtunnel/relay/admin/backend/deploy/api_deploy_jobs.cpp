@@ -544,7 +544,14 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
         verify = "echo \"VER=$(" + prefix + "/bin/rtunnel-agent --version 2>/dev/null | tr -d '\\r')\"; "
                  "if [ -d /run/systemd/system ]; then systemctl is-active rtunnel-agent 2>/dev/null | "
                  "sed 's/^/SVC=/'; else echo SVC=unknown; fi; "
-                 "pgrep -f '" + prefix + "/bin/rtunnel-agent' >/dev/null 2>&1 && echo PROC=1 || echo PROC=0";
+                 "pgrep -f '" + prefix + "/bin/rtunnel-agent' >/dev/null 2>&1 && echo PROC=1 || echo PROC=0; "
+                 "if [ -d /run/systemd/system ]; then "
+                 "systemctl is-active rtunnel-agent-root 2>/dev/null | sed 's/^/ROOT_SVC=/'; "
+                 "echo MAIN_USER=$(systemctl show -p User --value rtunnel-agent); "
+                 "echo ROOT_USER=$(systemctl show -p User --value rtunnel-agent-root); "
+                 "echo ROOT_PID=$(systemctl show -p MainPID --value rtunnel-agent-root); " +
+                 "su -s /bin/sh rtunnel -c " + dQuote(prefix + "/bin/rtunnel-agent --check-helper") +
+                 " >/dev/null 2>&1 && echo ROOT_PING=ok || echo ROOT_PING=failed; fi";
     } else {
         verify = "echo \"VER=$(" + prefix + "/bin/rtunnel-client --version 2>/dev/null | tr -d '\\r')\"; "
                  "if [ -d /run/systemd/system ]; then systemctl is-active rtunnel-client-socks 2>/dev/null | "
@@ -562,8 +569,14 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
         if (vtxt.find("SVC=inactive") != std::string::npos ||
             vtxt.find("SVC=failed") != std::string::npos)
             svc_ok = false;
-        if (component == "agent" && vtxt.find("PROC=0") != std::string::npos && systemd)
-            svc_ok = false;
+        if (component == "agent" && systemd) {
+            if (vtxt.find("PROC=0") != std::string::npos ||
+                vtxt.find("ROOT_SVC=active") == std::string::npos ||
+                vtxt.find("MAIN_USER=rtunnel") == std::string::npos ||
+                vtxt.find("ROOT_USER=root") == std::string::npos ||
+                vtxt.find("ROOT_PING=ok") == std::string::npos ||
+                vtxt.find("ROOT_PID=0") != std::string::npos) svc_ok = false;
+        }
         if (component == "relay" && vtxt.find("HTTP=000") != std::string::npos) svc_ok = false;
     }
     if (!vf.ok || !svc_ok) {

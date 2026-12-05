@@ -10,9 +10,9 @@ StartLimitIntervalSec=120
 
 [Service]
 Type=simple
-# 不以 root 运行：远程命令/终端就是这个用户的权限。需要的特权只两条（重启自己、
-# 带密码的重启/关机），由 install.sh 写进 /etc/sudoers.d/rtunnel-agent，
-# 白名单之外一律拒绝。nmap 的 raw socket 是给 nmap 可执行文件加 cap，不经 sudo。
+# 不以 root 运行：远程命令/终端就是这个用户的权限。OTA 退出后由 Restart=always
+# 自动重启，无须 sudo。带密码的重启/关机仅在有 sudo 的系统安装相应授权。
+# nmap 的 raw socket 是给 nmap 可执行文件加 cap，不经 sudo。
 User=rtunnel
 Group=rtunnel
 WorkingDirectory=/opt/rtunnel/agent

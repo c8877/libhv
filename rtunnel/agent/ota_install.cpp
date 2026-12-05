@@ -1,6 +1,7 @@
 // OTA 安装（见 agent_app.hpp 的 AgentApp::handleOtaApply）。
 #include "agent_app.hpp"
 #include "ota_internal.hpp"
+#include "sysop_service.hpp"
 
 #include "common/gzip_util.hpp"
 #include "common/logging.hpp"
@@ -223,9 +224,18 @@ void AgentApp::clearOtaPending() {
 }
 
 void AgentApp::onReady() {
+    // 只有主程序和 root 辅助进程都健康、兼容时才清除升级待确认标记。
+    // 失败就保留 pending 并退出，让 boot-check 的启动计数执行主进程回滚。
+    if (hasOtaPending() && otaUnderSystemd()) {
+        std::string err;
+        if (!rtsysop::rootHelperProbe(err)) {
+            logf_e_("[agent] ota: helper confirmation failed: %s", err.c_str());
+            _exit(1);
+        }
+    }
     ota_connected_ = true;
-    clearOtaPending();
     sendSysinfo();
+    clearOtaPending();
 }
 
 void AgentApp::scheduleAgentRestart(uint32_t sid, const std::string& installed) {
@@ -249,14 +259,9 @@ void AgentApp::restartAgentNow() {
     // 新进程要重新建立 relay 连接，不能继承旧 socket
     for (int fd = 3; fd < 1024; ++fd) fcntl(fd, F_SETFD, FD_CLOEXEC);
     if (otaUnderSystemd()) {
-        logf_("[agent] ota restart via systemd");
-        // 降权运行：unit 不归自己，restart 走 sudoers 白名单（免密）。
-        // root 安装的老设备直接调 systemctl，两条都保留。
-        const char* cmd = (geteuid() == 0)
-                              ? "systemctl --no-block restart rtunnel-agent.service"
-                              : "sudo -n systemctl --no-block restart rtunnel-agent.service";
-        int rc = system(cmd);
-        if (rc != 0) logf_w_("[agent] systemctl restart rc=%d", rc);
+        // unit 配置 Restart=always：直接退出，让 systemd 重新执行软链与 ExecStartPre
+        // 的启动计数。目标设备不一定安装 sudo；不向低权限账号授予重启服务权限。
+        logf_("[agent] ota restart via systemd Restart=always");
         _exit(0);
     }
     std::vector<char*> av;

@@ -30,6 +30,7 @@ SRC_DIR="$ROOT/rtunnel/deploy/agent"
 # build_static/bin/rtunnel-agent（必须是静态构建：build/bin 依赖 libhv.so，设备上加载不到）。
 LITE="${RTUNNEL_PKG_AGENT:-$DEPLOY/agent/bin/rtunnel-agent}"
 WEB="${RTUNNEL_PKG_AGENT_WEB:-$DEPLOY/agent-web/bin/rtunnel-agent}"
+HELPER="${RTUNNEL_PKG_HELPER:-$DEPLOY/agent/bin/rtunnel-agent-root}"
 # 设备包里的 client 必须与目标架构一致：它只是“自举/排障”用的附赠品，
 # 塞错架构既不能执行又白白撑大包（x86_64 静态 client 压缩后约 300 KiB）。
 #   RTUNNEL_PKG_CLIENT=<path>  指定要带进去的 client
@@ -172,6 +173,11 @@ VER="${1:-$(run_bin "$LITE" --version 2>/dev/null | tr -d '\r\n')}"
 [ -n "$VER" ] || { echo "无法获取版本，请显式传入：$0 1.4.9" >&2; exit 1; }
 case "$VER" in */*|*' '*) echo "版本号不合法: $VER" >&2; exit 1 ;; esac
 
+[ -x "$HELPER" ] || { echo "缺少 root 辅助可执行文件: $HELPER" >&2; exit 1; }
+check_arch "$WANT_ARCH" "$HELPER"
+check_portable "$HELPER"
+HELPER_ID=$(run_bin "$HELPER" --helper-id 2>/dev/null | tr -d '\r\n')
+[ "${#HELPER_ID}" = 64 ] || { echo "root 辅助兼容标识无效" >&2; exit 1; }
 HAVE_WEB=0
 if [ -x "$WEB" ]; then
     webver=$(run_bin "$WEB" --version 2>/dev/null | tr -d '\r\n' || true)
@@ -206,6 +212,15 @@ make_one() {
     # 工具把文件改坏」这种情况（架构自检只看 ELF 头，改坏的头还是对的）。
     local got; got=$(run_bin "$d/bin/rtunnel-agent" --version 2>/dev/null | tr -d '\r\n')
     [ "$got" = "$VER" ] || { echo "agent 版本自检失败（strip 后）: $VER vs ${got:-?}" >&2; exit 1; }
+    local agent_helper_id
+    agent_helper_id=$(run_bin "$d/bin/rtunnel-agent" --helper-id 2>/dev/null | tr -d '\r\n')
+    [ "$agent_helper_id" = "$HELPER_ID" ] || { echo "agent 与 root helper 兼容标识不同" >&2; exit 1; }
+    cp "$HELPER" "$d/bin/rtunnel-agent-root"
+    chmod 0755 "$d/bin/rtunnel-agent-root"
+    strip_pkg_bin "$d/bin/rtunnel-agent-root"
+    [ "$(run_bin "$d/bin/rtunnel-agent-root" --helper-id 2>/dev/null | tr -d '\r\n')" = "$HELPER_ID" ] || {
+        echo "root helper strip 后兼容标识不匹配" >&2; exit 1;
+    }
     cp "$SRC_DIR/agent-boot-check.sh" "$d/bin/agent-boot-check.sh"
     chmod 0755 "$d/bin/agent-boot-check.sh"
     if [ "${RTUNNEL_PKG_CLIENT:-}" = 0 ]; then
@@ -227,13 +242,11 @@ make_one() {
     chmod 0755 "$d/bin/rt-bootstrap.sh"
     cp "$SRC_DIR/rtunnel-agent.json" "$d/etc/rtunnel-agent.json"
     cp "$SRC_DIR/rtunnel-agent.service" "$d/service/rtunnel-agent.service"
-    if [ -f "$SRC_DIR/rtunnel-agent-root.service" ]; then
-        cp "$SRC_DIR/rtunnel-agent-root.service" "$d/service/rtunnel-agent-root.service"
-    fi
+    cp "$SRC_DIR/rtunnel-agent-root.service" "$d/service/rtunnel-agent-root.service"
 
     # 解压目录与包内入口统一为 bin/rtunnel-agent；variant 只体现在 tar 文件名
-    printf '{"name":"rtunnel-agent","variant":"%s","version":"%s","arch":"%s","binary":"bin/rtunnel-agent"}\n' \
-        "$variant" "$VER" "$ARCH" > "$d/manifest.json"
+    printf '{"name":"rtunnel-agent","variant":"%s","version":"%s","arch":"%s","binary":"bin/rtunnel-agent","helper_id":"%s"}\n' \
+        "$variant" "$VER" "$ARCH" "$HELPER_ID" > "$d/manifest.json"
 
     # 包内校验清单（install.sh 会执行 sha256sum -c）
     ( cd "$d" && find . -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs -r sha256sum > SHA256SUMS )

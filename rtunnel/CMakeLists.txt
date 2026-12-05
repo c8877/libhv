@@ -250,12 +250,28 @@ rtunnel_embed_asset("${RTUNNEL_AI_PROMPT}" kAiPromptBlob
                     "${CMAKE_CURRENT_BINARY_DIR}/generated/ai_prompt_library_blob.hpp"
                     "relay/admin/backend/ai/prompt_library.md")
 
+# 独立 root helper 只编译运维实现；主 agent 的其它功能升级不改变兼容指纹。
+# helper 源码及所链接的 rtunnel_common 实现变更都需要 root 重装，不靠版本号/编译时间。
+set(RTUNNEL_HELPER_SOURCES agent/main.cpp agent/sysop_service.cpp agent/exec_service.cpp)
+set(RTUNNEL_HELPER_INPUT "")
+foreach(src agent/main.cpp agent/sysop_service.cpp agent/sysop_service.hpp agent/exec_service.cpp agent/exec_service.hpp
+            common/tunnel_link.cpp common/sha256.cpp common/token_util.cpp common/gzip_util.cpp rtnp/codec.cpp)
+    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${src}" input_sha)
+    string(APPEND RTUNNEL_HELPER_INPUT "${input_sha}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${src}")
+endforeach()
+string(SHA256 RTUNNEL_HELPER_ID "${RTUNNEL_HELPER_INPUT}")
+add_executable(rtunnel-agent-root ${RTUNNEL_HELPER_SOURCES})
+target_compile_definitions(rtunnel-agent-root PRIVATE RTUNNEL_ROOT_HELPER=1 RTUNNEL_HELPER_ID="${RTUNNEL_HELPER_ID}")
+target_link_libraries(rtunnel-agent-root rtunnel_common crypt)
 add_executable(rtunnel-agent ${RTUNNEL_AGENT_SOURCES})
+target_compile_definitions(rtunnel-agent PRIVATE RTUNNEL_HELPER_ID="${RTUNNEL_HELPER_ID}")
 if (RTUNNEL_AGENT_WEB)
     target_sources(rtunnel-agent PRIVATE agent/agent_web.cpp)
     target_compile_definitions(rtunnel-agent PRIVATE RTUNNEL_AGENT_WEB=1)
     target_include_directories(rtunnel-agent PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     add_executable(rtunnel-agent-noweb ${RTUNNEL_AGENT_SOURCES})
+    target_compile_definitions(rtunnel-agent-noweb PRIVATE RTUNNEL_HELPER_ID="${RTUNNEL_HELPER_ID}")
     target_link_libraries(rtunnel-agent-noweb rtunnel_common crypt)
 endif()
 
@@ -325,6 +341,7 @@ if (RTUNNEL_STATIC_LIBGCC)
     if (TARGET rtunnel-relay-embedded)
         target_link_options(rtunnel-relay-embedded PRIVATE -static-libstdc++ -static-libgcc)
     endif()
+    target_link_options(rtunnel-agent-root PRIVATE -static-libstdc++ -static-libgcc)
     target_link_options(rtunnel-agent  PRIVATE -static-libstdc++ -static-libgcc)
     if (TARGET rtunnel-agent-noweb)
         target_link_options(rtunnel-agent-noweb PRIVATE -static-libstdc++ -static-libgcc)
@@ -403,6 +420,9 @@ add_custom_target(rtunnel-deploy
             "${CMAKE_CURRENT_SOURCE_DIR}/deploy/agent/rtunnel-agent.service"
             "${RTUNNEL_DEPLOY_DIR}/agent/service/rtunnel-agent.service"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/deploy/agent/rtunnel-agent-root.service"
+            "${RTUNNEL_DEPLOY_DIR}/agent/service/rtunnel-agent-root.service"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/deploy/agent/install.sh"
             "${RTUNNEL_DEPLOY_DIR}/agent/install.sh"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -425,6 +445,9 @@ if (RTUNNEL_AGENT_WEB)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_CURRENT_SOURCE_DIR}/deploy/agent/rtunnel-agent.service"
                 "${RTUNNEL_DEPLOY_DIR}/agent-web/service/rtunnel-agent.service"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/deploy/agent/rtunnel-agent-root.service"
+                "${RTUNNEL_DEPLOY_DIR}/agent-web/service/rtunnel-agent-root.service"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_CURRENT_SOURCE_DIR}/deploy/agent/install.sh"
                 "${RTUNNEL_DEPLOY_DIR}/agent-web/install.sh"

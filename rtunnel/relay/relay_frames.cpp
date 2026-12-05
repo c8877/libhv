@@ -345,6 +345,7 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
                 } else {
                     auto base = nlohmann::json::parse(it->second.json, nullptr, false);
                     if (base.is_discarded()) base = nlohmann::json::object();
+                    if (part.contains("helper_ok")) base["helper_ok"] = part["helper_ok"];
                     if (part.contains("swap_free_kb")) base["swap_free_kb"] = part["swap_free_kb"];
                     if (part.contains("mounts") && base.contains("mounts")) {
                         std::map<std::string, std::pair<uint64_t, uint64_t>> usage;

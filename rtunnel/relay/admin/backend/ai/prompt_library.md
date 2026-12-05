@@ -125,11 +125,11 @@
 ## deploy | 部署,安装,装,接入,上线,新主机,新机器,内网,install,install.sh,自举,安装包,agent,ota,升级,deploy,new host,一键安装,curl,临时令牌,临时atk
 把 rtunnel 部署到一台内网主机的正确路径：
 1. 前置条件：主机能访问 relay 的数据面端口（部署参数 --port，测试环境常用 18443）；CPU 架构在支持范围内（x86_64/aarch64/armv7l）；有一个可用的接入账号和 rtk- 令牌；主机有写权限的安装目录。
-2. 拿到 agent 部署包：仓库里 packages/agent/<版本>/<架构>/rtunnel-agent-web-<版本>-<架构>.tar.gz（带本地页）或 lite 包；也可以用 deploy/package_agent.sh 现场打包。包内有 bin/rtunnel-agent、install.sh、service/rtunnel-agent.service、manifest.json、SHA256SUMS。
-3. 传到主机并安装：scp 到 /tmp → 解压 → 执行包内 install.sh（会装版本化目录、更新 unit、配置不存在时写默认配置、原子切换软链）→ systemctl restart rtunnel-agent。安装目录默认 /opt/rtunnel/agent，配置默认 /opt/data/etc/rtunnel-agent.json。
+2. 拿到 agent 部署包：仓库里 packages/agent/<版本>/<架构>/rtunnel-agent-web-<版本>-<架构>.tar.gz（带本地页）或 lite 包；也可以用 deploy/package_agent.sh 现场打包。包内有 bin/rtunnel-agent、bin/rtunnel-agent-root、install.sh、两条 service unit、manifest.json、SHA256SUMS。
+3. 传到主机并以 root 安装：scp 到 /tmp → 解压 → 执行包内 install.sh --start → 更新两个 unit 并确认健康；主程序默认装在 /opt/rtunnel/agent（rtunnel 用户），root 辅助进程独立装在 /opt/rtunnel/agent-root（root 拥有），配置默认 /opt/data/etc/rtunnel-agent.json。
 4. 首次配置：在配置里填 relay 地址/端口与 rtk- 令牌（或安装时传参）；令牌来自「接入账号 → 令牌」，停用/过期都会上不了线。
 5. 验证：设备出现在「设备」列表且在线；看版本/架构/能力；管理台能打开终端、文件、服务、指标。
-6. 后续升级：优先用「任务 → OTA」：把包发布到文件仓库 packages/agent/<版本>/<架构>/，按架构选设备，平台会做大小/哈希校验、版本自检、安装、重启确认；失败可自动回滚或 install.sh --rollback。
+6. 后续升级：仅 root 辅助部分兼容时用「任务 → OTA」更新主程序；需要改 root helper/unit 时必须走有 root 权限的「部署」重装。OTA 安装前比对 helper 兼容指纹与健康，重连后再确认特权能力，不兼容会在切换前拒绝；失败可自动回滚主程序或 install.sh --rollback。
 自助部署入口：管理台「接入与自动化 → 部署」可以替你在**内网主机**上装 agent/relay/client——你先登记
 主机的 SSH 地址、账号和密码/私钥，安装包直接用**文件仓库** `packages/<组件>/<版本>/<架构>/`
 下的（和 OTA 同一份，页面也能上传，按包名自动落到这个目录），平台用内置 SSH 客户端（libssh2）连过去，把安装包传到 /tmp、
@@ -261,7 +261,7 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
 
 ## tasks | 任务,分发,ota,升级,包,失败,重试,超时,冲突,版本
 - 任务分文件分发、OTA、中继列表下发、部署作业四类，统一落 tasks 表（kind=file/ota/relay/deploy），批次在 task_batches，日志与阶段历史在 task_events；统一读接口是 `GET /api/v1/tasks`、`/api/v1/tasks/:id`、`/api/v1/tasks/:id/events`。文件/OTA 状态：scheduled→queued→running→success，失败为 failed/timeout/conflict/unsupported/canceled。
-- OTA 流程：包上传仓库 → 按架构选设备 → 传输 → agent 校验大小/哈希/版本/架构 → 安装 → 重启确认；新版本连续起不来会回滚。
+- OTA 只更新 rtunnel 用户运行的主程序：包上传仓库 → 按架构选设备 → 校验大小/哈希/版本/架构和 root helper 兼容指纹 → 安装 → systemd Restart=always 拉起 → 主程序与 root 辅助健康确认。辅助程序需更新或不健康时 OTA 在切换前拒绝、提示 root 部署重装；新主程序起不来或握手失败由 boot-check 回滚，OTA 不会修改 root 可执行文件。
 - 失败处理：retry（截止前）、extend（timeout 可延一次 ≤24h）、verify（比对设备文件哈希）、force。
 - 常见失败：包不存在/哈希不符、架构不匹配、磁盘空间不足、设备离线、截止时间到、同设备同文件已成功（conflict）。
 - 查看：list_tasks（active/done/failed_group/all），回答时给任务 id、设备、版本、失败原因。

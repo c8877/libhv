@@ -3,6 +3,7 @@
 #include "agent_util.hpp"
 #include "exec_service.hpp"
 #include "ota_internal.hpp"
+#include "sysop_service.hpp"
 
 #include "common/logging.hpp"
 #include "../common/nmap_run.hpp"
@@ -450,6 +451,10 @@ nlohmann::json AgentApp::buildSysinfo() {
     fillSysinfoStatic();
     json j;
     j["version"] = hv_version();
+    j["helper_id"] = rtsysop::rootHelperId();
+    // 只声明本进程观测到的健康状态；relay 的成功条件不能只看版本号。
+    std::string helper_err;
+    j["helper_ok"] = rtsysop::rootHelperProbe(helper_err);
     j["args"] = args_line;
     j["kernel"] = sys_static_.kernel;
     j["machine"] = sys_static_.machine;

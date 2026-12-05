@@ -8,8 +8,9 @@ relay 下发安装指令，统一记录在 `tasks`（`kind: "ota"`）。任务�
 
 1. **打包**：`deploy/package_agent.sh` 生成 `rtunnel-agent-lite-<ver>-<arch>.tar.gz` 与
    `rtunnel-agent-web-<ver>-<arch>.tar.gz`。解压目录 `rtunnel-agent-<ver>-<arch>/`，
-   包里固定 `bin/rtunnel-agent`、`bin/agent-boot-check.sh`、`etc/rtunnel-agent.json`、
-   `service/rtunnel-agent.service`、`manifest.json`、`SHA256SUMS`；`bin/rtunnel-client`
+   包里固定 `bin/rtunnel-agent`、`bin/rtunnel-agent-root`、`bin/agent-boot-check.sh`、
+   `etc/rtunnel-agent.json`、两条 unit（`rtunnel-agent.service` / `rtunnel-agent-root.service`）、
+   含 `helper_id` 的 `manifest.json`、`SHA256SUMS`；`bin/rtunnel-client`
    是设备侧自举/排障用的附赠品，**只有架构与目标一致时才带**（`RTUNNEL_PKG_CLIENT` 可指定
    路径，设 `0` 则完全不带）。交叉编译时若忘了换 client，打包会告警并跳过，不会把宿主架构的
    client 塞进 ARM 包。variant 只体现在文件名与 manifest；版本取二进制 `--version`，
@@ -22,14 +23,14 @@ relay 下发安装指令，统一记录在 `tasks`（`kind: "ota"`）。任务�
 4. **校验**：relay 发 `OTA_APPLY`（0x30，JSON：path/version/size/sha256）；agent 校验大小与
    sha256 → 解压 → 解包到 `.ota/`（拒绝 `..`、绝对路径、符号链接）→ manifest（版本/架构）与
    `--version` 自检（`verifying`）→ ACK `verified`（`installing`）。
-5. **安装**：agent 执行包内 `install.sh`：装版本化二进制与 boot-check、更新 unit、配置不存在时
-   安装默认配置、写 `state/previous` 与 `state/pending`，最后原子切
-   `bin/rtunnel-agent -> rtunnel-agent-<variant>-<ver>`。
-6. **重启**：ACK `installed`，等 ACK 写出后排队
-   `systemctl --no-block restart rtunnel-agent.service` 并退出；unit 的 `Restart=always` 兜底
-   （`confirming`）。
-7. **确认**：新 agent 启动时 `ExecStartPre=agent-boot-check.sh` 计数；AUTH_OK 后清 pending、
-   上报 SYSINFO（含版本与 `caps.arch`），relay 在 `confirming` 阶段比对目标版本 → `success`。
+5. **安装**：非 root agent 先检查 root helper/unit 的可信路径、兼容指纹和健康状态；若需要更新
+   helper 或 unit，则不切换主程序、返回「请通过部署页以 root 重装」。兼容时仅安装主程序与
+   boot-check，写 `state/previous` 和 `state/pending`，最后原子切软链；不修改 root 程序或 unit。
+6. **重启**：ACK `installed` 写出后主进程退出，由主 unit 的 `Restart=always` 重启，
+   无须 sudo 或开放服务重启权限（`confirming`）。
+7. **确认**：新 agent 启动时 `ExecStartPre=agent-boot-check.sh` 计数；AUTH_OK 后校验 root helper
+   的兼容指纹与健康状态，通过后上报 SYSINFO（版本、helper_id、helper_ok、caps.arch）并清 pending。
+   relay 必须同时看到目标版本和本次上线的 helper_ok 才能标记 `success`。
 
 状态：`scheduled → queued → running → success`；OTA 的阶段记在 `progress.phase`：
 `verifying`（版本校验）→ `installing`（安装）→ `confirming`（等待重启确认），
@@ -42,7 +43,8 @@ relay 下发安装指令，统一记录在 `tasks`（`kind: "ota"`）。任务�
 |---|---|
 | 包校验/解包/`--version` 自检失败 | 不动现场，旧版继续跑 |
 | `install.sh` 失败 | 软链还没切换（切换是最后一步），旧版继续跑 |
-| 新版本连续 3 次没起来，或每次启动 45s 内没连上 relay | `agent-boot-check.sh` 把软链切回 `state/previous`，任务显示 `version not confirmed` |
+| root helper/unit 需要升级、路径不可信或服务不健康 | 安装前拒绝且不切主程序，必须从部署页以 root 重装 |
+| 新版本连续 3 次没起来、连不上 relay 或 root helper 确认失败 | `agent-boot-check.sh` 把主程序软链切回 `state/previous`，任务显示确认失败；不会改动 root helper |
 | 手动回滚 | `/opt/rtunnel/agent/install.sh --rollback`，然后重启服务 |
 
 设备只保留当前和上一个二进制（回滚只需要这两个），更早的版本安装时清理。
@@ -52,9 +54,13 @@ relay 下发安装指令，统一记录在 `tasks`（`kind: "ota"`）。任务�
 
 - 配置里 `"ota": true`（部署包自带 `/opt/data/etc/rtunnel-agent.json` 默认开启）。
 - 只对常驻 agent 生效；按需 agent（`a:<user>`）拒绝。
-- `/opt/rtunnel/agent/bin` 和 `/opt/data/etc` 必须可写。
+- `/opt/rtunnel/agent` 必须由运行用户 `rtunnel` 可写，`/opt/data/etc` 只给配置读取和能力 JSON 写回。
+  `/opt/rtunnel/agent-root` 及所有父目录必须由 root 拥有且不可由普通用户改写，root unit
+  固定从该独立目录启动。旧版 root unit 仍从可写主程序目录启动时，先走 root 部署重装迁移。
+- root helper/unit 有变化时不能通过非 root OTA 更新，需以 root 执行部署安装（`--start`）。
+  OTA 的自动回滚只针对主进程；root 重装失败需按设备的系统服务恢复流程处理。
 - 升级会重启 agent，隧道与 shell 会断。
-- 版本确认超时 `ota.apply_timeout_s`（默认 180s）。
+- 版本确认超时 `ota.apply_timeout_s`（默认 180s）；失败时查看 root unit 状态及主程序 `state/ota.log`。
 - 只接受部署包（`.tar.gz`）。开发阶段不提供旧二进制/旧目录布局的自动迁移：
   统一按下面的布局安装，旧开发机直接重装。
 

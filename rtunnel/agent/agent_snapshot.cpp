@@ -123,7 +123,7 @@ void AgentApp::sendSysinfo(int mode) {
     json j = buildSysinfo();
 
     nlohmann::json sig;
-    for (const char* k : {"version", "machine", "kernel", "cpu_model", "cpu_count", "board", "mem_total_kb", "swap_total_kb", "caps", "mtls", "cert_serial"}) {
+    for (const char* k : {"version", "helper_id", "helper_ok", "machine", "kernel", "cpu_model", "cpu_count", "board", "mem_total_kb", "swap_total_kb", "caps", "mtls", "cert_serial"}) {
         if (j.contains(k)) sig[k] = j[k];
     }
     sig["mounts"] = nlohmann::json::array();
@@ -135,6 +135,7 @@ void AgentApp::sendSysinfo(int mode) {
     nlohmann::json out;
     if (mode == 1 && !sysinfo_sig.empty() && sigs == sysinfo_sig) {
         out["full"] = false;
+        out["helper_ok"] = j["helper_ok"];
         out["swap_free_kb"] = j["swap_free_kb"];
         // 概览页要实时 CPU/负载/内存，不能只在全量帧里带
         out["cpu_usage"] = j["cpu_usage"];

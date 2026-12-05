@@ -27,13 +27,15 @@ cmake -S . -B build_mp135 \
 # 必须是目标架构。以前这一步只换 agent，build/deploy/agent/bin/rtunnel-client
 # 还留着上一次宿主构建的 x86_64 版本，打包时被塞进 ARM 包（压缩后约 300 KiB），
 # 既跑不起来又把 lite 包撑到 500 KiB。
-cmake --build build_mp135 -j"$(nproc)" --target rtunnel-agent rtunnel-agent-noweb rtunnel-client
+cmake --build build_mp135 -j"$(nproc)" --target rtunnel-agent rtunnel-agent-noweb rtunnel-agent-root rtunnel-client
 
 mkdir -p build/deploy/agent/bin build/deploy/agent/service \
          build/deploy/agent-web/bin build/deploy/agent-web/service
 install -m 0755 build_mp135/bin/rtunnel-agent-noweb build/deploy/agent/bin/rtunnel-agent
+install -m 0755 build_mp135/bin/rtunnel-agent-root  build/deploy/agent/bin/rtunnel-agent-root
 install -m 0755 build_mp135/bin/rtunnel-agent       build/deploy/agent-web/bin/rtunnel-agent
 "${STRIP}" --strip-all build/deploy/agent/bin/rtunnel-agent
+"${STRIP}" --strip-all build/deploy/agent/bin/rtunnel-agent-root
 "${STRIP}" --strip-all build/deploy/agent-web/bin/rtunnel-agent
 if [ -x build_mp135/bin/rtunnel-client ]; then
     install -m 0755 build_mp135/bin/rtunnel-client build/deploy/agent/bin/rtunnel-client

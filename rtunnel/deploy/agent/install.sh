@@ -1,7 +1,7 @@
 #!/bin/sh
 # rtunnel-agent 安装/升级脚本。
-# 只做文件操作和 unit 的 enable/disable，绝不 stop/start/restart 服务：
-# OTA 由 agent 在 ACK 之后自己排队重启，手工安装用 --start。
+# root 安装会停止旧 helper 并更新独立可执行文件；OTA 不修改 unit/helper，
+# ACK 后主进程退出并由 systemd Restart=always 拉起，手工安装用 --start。
 #
 #   install.sh --pkg-dir DIR --variant lite|web --version VER [--prefix DIR]
 #   install.sh --rollback [--prefix DIR]
@@ -20,6 +20,7 @@ CONF_DIR=${RTUNNEL_CONF_DIR:-/opt/data/etc}
 CONF=rtunnel-agent.json
 UNIT=rtunnel-agent.service
 ROOT_UNIT=rtunnel-agent-root.service
+ROOT_BIN=/opt/rtunnel/agent-root/bin/rtunnel-agent-root
 
 PKG_DIR=
 VARIANT=
@@ -115,18 +116,48 @@ SRC=$PKG_DIR/bin/rtunnel-agent
 [ -f "$SRC" ] || { echo "包内缺少 bin/rtunnel-agent" >&2; exit 4; }
 [ -f "$PKG_DIR/etc/$CONF" ] || { echo "包内缺少 etc/$CONF" >&2; exit 4; }
 [ -f "$PKG_DIR/service/$UNIT" ] || { echo "包内缺少 service/$UNIT" >&2; exit 4; }
+[ -f "$PKG_DIR/bin/rtunnel-agent-root" ] || { echo "包内缺少 bin/rtunnel-agent-root" >&2; exit 4; }
+[ -f "$PKG_DIR/service/$ROOT_UNIT" ] || { echo "包内缺少 service/$ROOT_UNIT" >&2; exit 4; }
 
 chmod 0755 "$SRC" 2>/dev/null || true
 got=$("$SRC" --version 2>/dev/null | tr -d '\r\n' || true)
 [ "$got" = "$VERSION" ] || { echo "版本自检失败: 期望 $VERSION，实际 ${got:-无法执行}" >&2; exit 4; }
-
-# 包内 sha256 清单（构建脚本生成）；老包没有清单时跳过
-if [ -f "$PKG_DIR/SHA256SUMS" ]; then
-    ( cd "$PKG_DIR" && sha256sum -c SHA256SUMS >/dev/null ) || {
-        echo "包内文件 sha256 校验失败" >&2
-        exit 4
+HELPER_ID=$("$SRC" --helper-id 2>/dev/null | tr -d '\r\n' || true)
+ROOT_ID=$("$PKG_DIR/bin/rtunnel-agent-root" --helper-id 2>/dev/null | tr -d '\r\n' || true)
+[ "${#HELPER_ID}" = 64 ] && [ "$ROOT_ID" = "$HELPER_ID" ] || {
+    echo "主进程与 root helper 兼容标识不一致" >&2; exit 4;
+}
+# 非 root OTA 不触碰 root 可执行文件；检查必须早于任何安装写入。
+if [ "$(id -u)" != 0 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] &&
+   [ "$PREFIX" = /opt/rtunnel/agent ]; then
+    [ "${RTUNNEL_INSTALL_NO_ROOT_HELPER:-0}" != 1 ] || {
+        echo "不能在 OTA 时关闭 root 辅助服务；请通过部署页以 root 重装" >&2; exit 5;
+    }
+    [ ! -L "/etc/systemd/system/$ROOT_UNIT" ] &&
+    cmp -s "$PKG_DIR/service/$ROOT_UNIT" "/etc/systemd/system/$ROOT_UNIT" &&
+    [ "$(stat -c %u "/etc/systemd/system/$ROOT_UNIT" 2>/dev/null)" = 0 ] || {
+        echo "root 辅助 unit 不匹配或路径不安全；请通过部署页以 root 重装 agent" >&2; exit 5;
+    }
+    for p in /opt /opt/rtunnel /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin "$ROOT_BIN"; do
+        [ ! -L "$p" ] && [ "$(stat -c %u "$p" 2>/dev/null)" = 0 ] &&
+        mode=$(stat -c %a "$p") && [ $((0$mode & 0022)) -eq 0 ] || {
+            echo "root 辅助程序执行路径不安全：$p；请通过部署页以 root 重装" >&2; exit 5;
+        }
+    done
+    [ "$("$ROOT_BIN" --helper-id 2>/dev/null)" = "$HELPER_ID" ] || {
+        echo "root 辅助程序需要升级；请通过部署页以 root 重装 agent，OTA 未切换" >&2; exit 5;
+    }
+    "$SRC" --check-helper || {
+        echo "root 辅助服务不可用或与目标主进程不兼容；请通过部署页以 root 重装 agent" >&2; exit 5;
     }
 fi
+
+# 校验包内所有文件后再安装；安装阶段不信任单独声明的版本或兼容指纹。
+[ -f "$PKG_DIR/SHA256SUMS" ] &&
+( cd "$PKG_DIR" && sha256sum -c SHA256SUMS >/dev/null ) || {
+    echo "包内文件 sha256 校验失败或缺少校验清单" >&2
+    exit 4
+}
 
 if [ "$START" = 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     # 设备准入只认 dtk + 指纹（见 docs/relay/deploy.md），args 必须由一键安装或
@@ -140,6 +171,33 @@ if [ "$START" = 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/
         echo "$ARGS_FILE 里没有设备令牌（--dtk-file）：请重新生成一键安装命令" >&2
         exit 5
     fi
+fi
+
+# root 安装更新 helper 时必须带 --start：不能停止旧服务后留在未启动状态。
+if [ "$(id -u)" = 0 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] &&
+   [ "$PREFIX" = /opt/rtunnel/agent ] && [ "$START" != 1 ]; then
+    echo "更新 root 辅助程序必须指定 --start（由部署页自动传入）" >&2
+    exit 5
+fi
+
+# 老版 root unit 从可写的主程序目录启动；安装器触碰主目录前先停止它。
+# root helper 新路径必须预先检查，避免停服务后才发现目录由普通用户控制。
+if [ "$(id -u)" = 0 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] &&
+   [ "$PREFIX" = /opt/rtunnel/agent ]; then
+    if [ "${RTUNNEL_INSTALL_NO_ROOT_HELPER:-0}" != 1 ]; then
+        for dir in /opt /opt/rtunnel /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin; do
+            [ ! -L "$dir" ] || { echo "root helper 路径含软链：$dir" >&2; exit 1; }
+            [ ! -e "$dir" ] || [ -d "$dir" ] || { echo "root helper 路径不是目录：$dir" >&2; exit 1; }
+            [ ! -e "$dir" ] || {
+                uid=$(stat -c %u "$dir"); mode=$(stat -c %a "$dir")
+                [ "$uid" = 0 ] && [ $((0$mode & 0022)) -eq 0 ] || {
+                    echo "root helper 父目录属主/权限不安全：$dir" >&2; exit 1;
+                }
+            }
+        done
+        [ ! -L "$ROOT_BIN" ] || { echo "root helper 可执行文件不能是软链" >&2; exit 1; }
+    fi
+    systemctl stop "$ROOT_UNIT" || { echo "无法停止旧 root helper" >&2; exit 1; }
 fi
 
 mkdir -p "$BIN" "$STATE" "$PREFIX/service"
@@ -207,12 +265,46 @@ elif [ ! -s "$FP_FILE" ]; then
 fi
 
 # 3.6 运行用户、目录归属与特权白名单。
-#     unit 里 `User=` 决定进程身份。专用系统用户能拿到的特权只剩下面几条：
-#       - 重启自己的服务（OTA 装完要生效，免密）
-#       - 重启/关机（要密码，由 sudo -S 校验，不是免密）
+#     unit 里 `User=` 决定进程身份。OTA 靠 Restart=always 生效，无须提权。
+#     重启/关机若安装了 sudo，仍须输入密码并由 sudo -S 校验。
 #     nmap 的 cap_net_raw 直接加在 nmap 可执行文件上，不经过 sudo。
 #     远程命令和终端会以这个用户身份执行 —— 这是降权的主要目的。
 RUN_USER=${RTUNNEL_AGENT_USER:-rtunnel}
+# 两个 unit 固定使用 rtunnel；不能只改安装期账号而保留旧 unit 的身份。
+[ "$RUN_USER" = rtunnel ] || { echo "unit 固定使用 rtunnel，不能设置 RTUNNEL_AGENT_USER=$RUN_USER" >&2; exit 2; }
+
+# root 侧独立二进制绝不从 rtunnel 可写路径运行；先停掉旧 unit，防止旧版通过
+# __quit 或 systemd 重启旧的 /opt/rtunnel/agent/bin/rtunnel-agent。
+if [ "$(id -u)" = 0 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] &&
+   [ "$PREFIX" = /opt/rtunnel/agent ]; then
+    if [ "${RTUNNEL_INSTALL_NO_ROOT_HELPER:-0}" != 1 ]; then
+        mkdir -p /opt/rtunnel/agent-root/bin
+        for dir in /opt /opt/rtunnel /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin; do
+            uid=$(stat -c %u "$dir")
+            mode=$(stat -c %a "$dir")
+            [ "$uid" = 0 ] && [ $((0$mode & 0022)) -eq 0 ] || {
+                echo "root helper 父目录属主/权限不安全：$dir（uid=$uid mode=$mode）" >&2; exit 1;
+            }
+        done
+        if [ -e "$ROOT_BIN" ]; then
+            uid=$(stat -c %u "$ROOT_BIN")
+            mode=$(stat -c %a "$ROOT_BIN")
+            [ "$uid" = 0 ] && [ $((0$mode & 0022)) -eq 0 ] || {
+                echo "旧 root helper 可执行文件属主/权限不安全" >&2; exit 1;
+            }
+        fi
+        tmp_root=$ROOT_BIN.tmp.$$
+        # 旧程序可能仍在其他服务引用，保留其 inode；仅通过原子 rename 切换新文件。
+        install -o root -g root -m 0755 "$PKG_DIR/bin/rtunnel-agent-root" "$tmp_root"
+        mv -f "$tmp_root" "$ROOT_BIN"
+        [ ! -L "$ROOT_BIN" ] && [ "$(stat -c %u "$ROOT_BIN")" = 0 ] || {
+            echo "root helper 二进制属主不安全" >&2; exit 1;
+        }
+        [ "$("$ROOT_BIN" --helper-id)" = "$HELPER_ID" ] || {
+            echo "root helper 安装后兼容标识不匹配" >&2; exit 1;
+        }
+    fi
+fi
 if [ "$(id -u)" = 0 ]; then
     if ! id -u "$RUN_USER" >/dev/null 2>&1; then
         # nologin 的位置各系统不同（Debian/Ubuntu 在 /usr/sbin，BusyBox 系常在 /sbin），
@@ -227,16 +319,15 @@ if [ "$(id -u)" = 0 ]; then
             # 把真正原因完全盖住。这里直接失败，让人先解决账号。
             if [ "$UNITS" = 1 ] && [ -d /run/systemd/system ]; then
                 echo "错误: 无法创建运行用户 $RUN_USER（useradd: ${USERADD:-未找到}）" >&2
-                echo "      unit 里的 User= 需要这个账号；请手工创建后重试，" >&2
-                echo "      或用 RTUNNEL_AGENT_USER 指定一个已有账号。" >&2
+                echo "      unit 里的 User= 固定为 rtunnel；请创建该账号后重试。" >&2
                 exit 1
             fi
         fi
     fi
     if id -u "$RUN_USER" >/dev/null 2>&1; then
-        # 程序目录归运行用户（OTA 要切软链、写 state），配置只给读：
-        # 配置可写等于运行用户能给自己开能力，等于提权。
-        chown -R "$RUN_USER:$RUN_USER" "$PREFIX" 2>/dev/null || true
+        # 主程序目录归运行用户（OTA 要切软链、写 state）；root helper 在独立 root 目录。
+        # 配置只给读取权限（能力 JSON 由运行中的 agent 写回）。
+        chown -R "$RUN_USER:$RUN_USER" "$PREFIX"
         chown root:"$RUN_USER" "$CONF_DIR" 2>/dev/null || true
         chmod 0750 "$CONF_DIR" 2>/dev/null || true
         # 设备数据分区默认 0700 root：运行用户连门都进不去。
@@ -264,14 +355,13 @@ if [ "$(id -u)" = 0 ]; then
         fi
         echo "运行用户: $RUN_USER"
 
-        SYSCTL=$(command -v systemctl || true)
+        SYSCTL=/bin/systemctl
         SETCAP=$(command -v setcap || true)
         SUDOERS=/etc/sudoers.d/rtunnel-agent
-        if [ -n "$SYSCTL" ] && [ -d /etc/sudoers.d ]; then
+        if [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] && [ -d /etc/sudoers.d ] &&
+           command -v visudo >/dev/null 2>&1; then
             {
-                echo "# 由 rtunnel-agent 的 install.sh 生成：服务以 $RUN_USER 运行，"
-                echo "# 这里只放它必须的特权；改完用 visudo -c 校验。"
-                echo "$RUN_USER ALL=(root) NOPASSWD: $SYSCTL restart $UNIT"
+                echo "# 由 rtunnel-agent 的 install.sh 生成；OTA 通过 Restart=always，不授予服务重启。"
                 # 不带 NOPASSWD：agent 用 sudo -S 校验密码后才执行
                 echo "$RUN_USER ALL=(root) $SYSCTL reboot, $SYSCTL poweroff"
             } > "$SUDOERS.tmp.$$"
@@ -280,8 +370,12 @@ if [ "$(id -u)" = 0 ]; then
                 mv -f "$SUDOERS.tmp.$$" "$SUDOERS"
             else
                 rm -f "$SUDOERS.tmp.$$"
-                echo "警告: sudoers 校验失败，OTA 重启与电源操作需要手工授权" >&2
+                echo "sudoers 校验失败，电源操作无法授权" >&2
+                exit 1
             fi
+        elif [ -f "$SUDOERS" ]; then
+            echo "不能校验旧 sudoers，无法移除历史免密服务重启权限" >&2
+            exit 1
         fi
         # nmap 的 SYN 扫描要 raw socket；装的时候就给它，免得非 root 后扫不了
         NMAP=$(command -v nmap || true)
@@ -292,28 +386,28 @@ if [ "$(id -u)" = 0 ]; then
     fi
 fi
 
-# 4. unit：只 enable/disable，不 stop/start/restart。
-#    非 root（OTA）时跳过：unit 在 /etc/systemd/system，改不了也不该改。
+# 4. unit：root 安装更新/启用两条 unit；非 root（OTA）不碰 unit。
+#    root 安装 helper 时会先停止旧进程，再启动并校验新进程。
 #    unit 结构变更（比如加 User=）只能走部署页面重装。
 if [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     if [ "$(id -u)" = 0 ]; then
         cp "$PKG_DIR/service/$UNIT" "$PREFIX/service/$UNIT"
         if ! cmp -s "$PREFIX/service/$UNIT" "/etc/systemd/system/$UNIT"; then
             cp "$PREFIX/service/$UNIT" "/etc/systemd/system/$UNIT"
-            systemctl daemon-reload >/dev/null 2>&1 || true
+            systemctl daemon-reload
         fi
-        systemctl enable "$UNIT" >/dev/null 2>&1 || true
+        systemctl enable "$UNIT"
 
         # root 辅助服务：只在 agent 以普通用户运行时需要。
         # 它让「系统运维」的控制操作有 root 权限，同时远程命令/终端仍是 $RUN_USER。
         if [ "$RUN_USER" != "root" ] && [ "${RTUNNEL_INSTALL_NO_ROOT_HELPER:-0}" != "1" ] &&
-           [ -f "$PKG_DIR/service/$ROOT_UNIT" ]; then
+           [ "$PREFIX" = /opt/rtunnel/agent ]; then
             cp "$PKG_DIR/service/$ROOT_UNIT" "$PREFIX/service/$ROOT_UNIT"
             if ! cmp -s "$PREFIX/service/$ROOT_UNIT" "/etc/systemd/system/$ROOT_UNIT"; then
                 cp "$PREFIX/service/$ROOT_UNIT" "/etc/systemd/system/$ROOT_UNIT"
-                systemctl daemon-reload >/dev/null 2>&1 || true
+                systemctl daemon-reload
             fi
-            systemctl enable "$ROOT_UNIT" >/dev/null 2>&1 || true
+            systemctl enable "$ROOT_UNIT"
             echo "已安装 root 辅助服务: $ROOT_UNIT"
         elif [ -f "/etc/systemd/system/$ROOT_UNIT" ] &&
              { [ "$RUN_USER" = "root" ] || [ "${RTUNNEL_INSTALL_NO_ROOT_HELPER:-0}" = "1" ]; }; then
@@ -356,11 +450,25 @@ echo "INSTALLED=$BIN/$NEW_TARGET"
 
 if [ "$START" = 1 ]; then
     if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-        systemctl enable --now "$UNIT"
         if [ "$(id -u)" = 0 ] && [ "$RUN_USER" != "root" ] &&
-           [ -f "/etc/systemd/system/$ROOT_UNIT" ]; then
-            systemctl enable --now "$ROOT_UNIT" || true
+           [ "${RTUNNEL_INSTALL_NO_ROOT_HELPER:-0}" != 1 ] &&
+           [ "$PREFIX" = /opt/rtunnel/agent ]; then
+            systemctl enable --now "$ROOT_UNIT"
+            [ "$(systemctl show -p User --value "$UNIT")" = "$RUN_USER" ] &&
+            [ "$(systemctl show -p User --value "$ROOT_UNIT")" = root ] &&
+            [ "$(systemctl show -p MainPID --value "$ROOT_UNIT")" != 0 ] || {
+                echo "主/辅助服务运行身份不正确" >&2; exit 1;
+            }
+            # 重装中停止过旧进程，enable --now 会重新启动 root 二进制。
+            systemctl is-active --quiet "$ROOT_UNIT" || {
+                echo "root 辅助服务未运行：$ROOT_UNIT" >&2; exit 1;
+            }
+            su -s /bin/sh "$RUN_USER" -c "$BIN/rtunnel-agent --check-helper" || {
+                echo "root 辅助服务未通过非 root 兼容握手；请检查 systemctl status $ROOT_UNIT" >&2; exit 1;
+            }
         fi
+        systemctl enable --now "$UNIT"
+        systemctl is-active --quiet "$UNIT" || { echo "主 agent 服务未运行" >&2; exit 1; }
     else
         echo "非 systemd 环境，请手动启动: $BIN/rtunnel-agent"
     fi

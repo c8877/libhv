@@ -122,7 +122,18 @@ void AdminServer::distTick(long long now) {
                     }
                 }
                 std::string cur = callRelay([this, &devid]() { return relay_->agentVersion(devid.c_str()); });
-                if (!cur.empty() && cur == version) {
+                uint64_t health_ts = 0;
+                std::string health = callRelay([this, &devid, &health_ts]() {
+                    return relay_->sysinfoOf(devid.c_str(), &health_ts);
+                });
+                auto sj = json::parse(health, nullptr, false);
+                bool helper_ok = !sj.is_discarded() && sj.is_object() &&
+                                 sj.value("helper_ok", false) &&
+                                 sj.value("version", std::string()) == version &&
+                                 sj.contains("helper_id") && sj["helper_id"].is_string() &&
+                                 sj["helper_id"].get<std::string>().size() == 64 &&
+                                 health_ts >= (uint64_t)started;
+                if (helper_ok && !cur.empty() && cur == version) {
                     dist_active.erase(id);
                     dist_busy_dev.erase(devid);
                     taskFinishOk(id, kind, devid, j.value("retry_count", 0), j.value("file_size", 0LL),
