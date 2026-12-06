@@ -13,10 +13,10 @@
       <div class="hero-main">
         <div class="hero-title">
           <span class="mono devid-lg">{{ devid }}</span>
-          <el-tag id="dev-online" :type="isOnline ? 'success' : 'info'" size="small" effect="light">
+          <el-tag disable-transitions id="dev-online" :type="isOnline ? 'success' : 'info'" size="small" effect="light">
             {{ isOnline ? '在线' : '离线' }}
           </el-tag>
-          <el-tag v-if="isSaved" size="small" effect="plain">已收藏</el-tag>
+          <el-tag disable-transitions v-if="isSaved" size="small" effect="plain">已收藏</el-tag>
           <span v-if="displayName" class="hero-name">{{ displayName }}</span>
         </div>
         <div class="hero-sub muted">
@@ -39,7 +39,7 @@
     <div class="dev-grid">
       <div class="panel">
         <div class="panel-head"><h2>设备信息</h2><span class="muted">来自 relay 的 agent sysinfo</span></div>
-        <el-descriptions :column="2" size="small" border>
+        <el-descriptions :column="narrow ? 1 : 2" size="small" border :label-width="narrow ? '76px' : '88px'">
           <el-descriptions-item label="型号">{{ text(dev.board) }}</el-descriptions-item>
           <el-descriptions-item label="架构"><span class="mono">{{ text(dev.machine || dev.arch) }}</span></el-descriptions-item>
           <el-descriptions-item label="内核"><span class="mono">{{ text(dev.kernel) }}</span></el-descriptions-item>
@@ -59,7 +59,7 @@
           <div class="caps-row">
             <span class="caps-label">端口</span>
             <div class="chips">
-              <el-tag v-for="p in allowedPorts" :key="p" size="small" effect="plain">{{ p }}</el-tag>
+              <el-tag disable-transitions v-for="p in allowedPorts" :key="p" size="small" effect="plain">{{ p }}</el-tag>
               <span v-if="!allowedPorts.length" class="muted small">agent 未开放端口</span>
               <span v-if="acl.ports === '*'" class="muted small">（权限不限）</span>
             </div>
@@ -67,21 +67,21 @@
           <div class="caps-row">
             <span class="caps-label">串口</span>
             <div class="chips">
-              <el-tag v-for="t in ttyOptions" :key="t" size="small" type="warning" effect="plain">{{ t }}</el-tag>
-              <span v-if="!ttyOptions.length" class="muted small">{{ acl.tty ? '权限允许，路径可手填' : '无串口能力' }}</span>
+              <el-tag disable-transitions v-for="t in ttyOptions" :key="t" size="small" type="warning" effect="plain">{{ t }}</el-tag>
+              <span v-if="!ttyOptions.length" class="muted small">{{ ttyHint }}</span>
             </div>
           </div>
           <div class="caps-row">
             <span class="caps-label">其它</span>
             <div class="chips">
-              <el-tag v-if="caps.shell && acl.shell" size="small" type="success" effect="plain">Shell</el-tag>
-              <el-tag v-if="caps.file && acl.file > 0" size="small" type="info" effect="plain">
+              <el-tag disable-transitions v-if="caps.shell && acl.shell" size="small" type="success" effect="plain">Shell</el-tag>
+              <el-tag disable-transitions v-if="caps.file && acl.file > 0" size="small" type="info" effect="plain">
                 文件 {{ acl.file >= 2 ? '读写' : '只读' }}
               </el-tag>
-              <el-tag v-if="caps.svc && acl.svc" size="small" type="info" effect="plain">服务管理</el-tag>
-              <el-tag v-if="caps.ota" size="small" effect="plain">OTA</el-tag>
-              <el-tag v-if="caps.exec" size="small" effect="plain">命令执行</el-tag>
-              <el-tag v-if="caps.local_web" size="small" type="primary" effect="plain">本地页</el-tag>
+              <el-tag disable-transitions v-if="caps.svc && acl.svc" size="small" type="info" effect="plain">服务管理</el-tag>
+              <el-tag disable-transitions v-if="caps.ota" size="small" effect="plain">OTA</el-tag>
+              <el-tag disable-transitions v-if="caps.exec" size="small" effect="plain">命令执行</el-tag>
+              <el-tag disable-transitions v-if="caps.local_web" size="small" type="primary" effect="plain">本地页</el-tag>
               <span v-if="!hasAnyCap" class="muted small">agent 尚未上报能力</span>
             </div>
           </div>
@@ -107,7 +107,7 @@
               <template #default="{ row }">{{ row.target }}</template>
             </el-table-column>
             <el-table-column label="状态" width="90">
-              <template #default><el-tag size="small" type="success" effect="plain">监听中</el-tag></template>
+              <template #default><el-tag disable-transitions size="small" type="success" effect="plain">监听中</el-tag></template>
             </el-table-column>
             <el-table-column label="" width="90" align="right">
               <template #default="{ row }">
@@ -159,10 +159,10 @@
         <el-tab-pane label="串口" name="tty">
           <div v-if="ttyOpenHere" class="panel-head">
             <h2>串口已转发到本机</h2>
-            <el-tag type="success" size="small">已打开</el-tag>
+            <el-tag disable-transitions type="success" size="small">已打开</el-tag>
           </div>
           <template v-if="ttyOpenHere">
-            <el-descriptions :column="2" size="small" border>
+            <el-descriptions :column="narrow ? 1 : 2" size="small" border :label-width="narrow ? '76px' : '88px'">
               <el-descriptions-item label="设备串口"><span class="mono">{{ ttyInfo.path }}</span></el-descriptions-item>
               <el-descriptions-item label="参数">{{ ttyParamText }}</el-descriptions-item>
               <el-descriptions-item label="本地链接"><span class="mono">{{ ttyInfo.link }}</span></el-descriptions-item>
@@ -233,7 +233,7 @@
         <el-tab-pane label="快捷入口" name="quick">
           <div class="quick-grid">
             <div class="quick-card">
-              <div class="quick-head"><h3>SOCKS5</h3><el-tag size="small" :type="socksOn ? 'success' : 'info'" effect="plain">
+              <div class="quick-head"><h3>SOCKS5</h3><el-tag disable-transitions size="small" :type="socksOn ? 'success' : 'info'" effect="plain">
                 {{ socksOn ? '已启用' : '未启用' }}
               </el-tag></div>
               <div class="quick-body">
@@ -248,8 +248,8 @@
 
             <div class="quick-card">
               <div class="quick-head"><h3>设备本地页</h3>
-                <el-tag v-if="localWebPort" size="small" type="success" effect="plain">:{{ localWebPort }}</el-tag>
-                <el-tag v-else size="small" type="info" effect="plain">不可用</el-tag>
+                <el-tag disable-transitions v-if="localWebPort" size="small" type="success" effect="plain">:{{ localWebPort }}</el-tag>
+                <el-tag disable-transitions v-else size="small" type="info" effect="plain">不可用</el-tag>
               </div>
               <div class="quick-body">
                 <div v-if="localWebPort" class="muted small">
@@ -308,6 +308,7 @@ const emit = defineEmits(['back', 'reload'])
 
 const info = ref(null)
 const loading = ref(false)
+const narrow = ref(false)
 const tab = ref('forward')
 const saveDialog = ref(false)
 const saveSaving = ref(false)
@@ -337,6 +338,13 @@ const acl = computed(() => (dev.value && dev.value.acl) || {})
 const caps = computed(() => (dev.value && dev.value.caps) || {})
 const displayName = computed(() => (savedDevice.value && savedDevice.value.name) || '')
 const savedLastSeen = computed(() => (savedDevice.value && savedDevice.value.last_seen) || '')
+
+// 空列表有四种原因，别都说成「无串口能力」：agent 没开 allow_tty 时手填路径也打不开。
+const ttyHint = computed(() => {
+  if (!acl.value.tty) return '当前账号没有串口权限'
+  if (!(caps.value.tty || []).length) return 'agent 未开放串口（配置 allow_tty）'
+  return '权限组未包含该设备上的串口'
+})
 
 const ttyOptions = computed(() => {
   const list = caps.value.tty || []
@@ -658,7 +666,12 @@ async function copySocks() {
 }
 
 let timer = null
+function onResize() {
+  narrow.value = window.innerWidth <= 760
+}
 onMounted(() => {
+  onResize()
+  window.addEventListener('resize', onResize)
   load()
   timer = setInterval(() => {
     if (!document.hidden) load()
@@ -666,6 +679,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
+  window.removeEventListener('resize', onResize)
 })
 watch(() => props.devid, () => {
   prefsApplied.value = false

@@ -199,6 +199,26 @@ const { C, CTOK, RP, FPORT, DEV, check, launch, openPage, shot, finish } = requi
     await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]))
   await shot(page, 'client-mobile')
 
+  // 手机上的设备详情：信息卡改成单列，hero 不能被 flex-basis 撑出大片空白
+  const row = page.locator('.dev-table .el-table__row').first()
+  if (await row.count()) {
+    await row.locator('button', { hasText: '进入' }).first().click()
+    await page.waitForSelector('.devid-lg', { timeout: 10000 })
+    await page.waitForTimeout(1200)
+    const heroH = await page.locator('.dev-hero').evaluate((el) => el.getBoundingClientRect().height)
+    check('手机：设备 hero 没有被撑高', heroH < 260, heroH)
+    const descCols = await page.locator('.el-descriptions__table').first().evaluate((el) => {
+      const firstRow = el.querySelector('tr')
+      return firstRow ? firstRow.children.length : 0
+    })
+    check('手机：设备信息是单列', descCols === 2, descCols)
+    const detailOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)
+    check('手机：设备详情无横向溢出', detailOverflow,
+      await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]))
+    check('手机：设备详情渲染出信息', (await page.locator('.devid-lg').innerText()).length > 0)
+    await shot(page, 'client-mobile-device')
+  }
+
   check('无脚本错误', errs.length === 0, errs)
 
   await shot(page, 'client-web')

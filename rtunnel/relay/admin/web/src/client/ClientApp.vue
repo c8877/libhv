@@ -55,7 +55,7 @@
           </el-menu-item>
         </el-menu>
         <div class="side-foot">
-          <el-tag id="state" :type="chipType" effect="light" size="small">{{ stateText }}</el-tag>
+          <el-tag disable-transitions id="state" :type="chipType" effect="light" size="small">{{ stateText }}</el-tag>
           <div class="mono side-endpoint" :title="endpointText">{{ endpointText || '未连接' }}</div>
           <div v-if="status" class="muted side-meta">
             账号 {{ text(status.user) }} · {{ fmtUptime(status.uptime) }}
@@ -70,8 +70,8 @@
           </el-button>
           <h1 class="page-title">{{ pageTitle }}</h1>
           <span v-if="page === 'device' && devid" class="mono crumb-devid">{{ devid }}</span>
-          <el-tag class="head-state" :type="chipType" effect="light" size="small">{{ stateText }}</el-tag>
-          <el-tag v-if="status && !status.online" type="warning" size="small" effect="plain">relay 未连接</el-tag>
+          <el-tag disable-transitions class="head-state" :type="chipType" effect="light" size="small">{{ stateText }}</el-tag>
+          <el-tag disable-transitions v-if="status && !status.online" type="warning" size="small" effect="plain">relay 未连接</el-tag>
           <span class="spacer" />
           <el-button v-if="hasToken" link type="primary" @click="forgetToken">更换访问令牌</el-button>
         </header>

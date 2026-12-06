@@ -3,7 +3,7 @@
     <div v-if="tty && tty.open" class="panel">
       <div class="panel-head">
         <h2>串口转发</h2>
-        <el-tag type="success" size="small">已打开</el-tag>
+        <el-tag disable-transitions type="success" size="small">已打开</el-tag>
       </div>
       <el-descriptions :column="2" size="small" border>
         <el-descriptions-item label="设备">

@@ -55,7 +55,7 @@
           <template #default="{ row }">
             <div class="dev-name">
               <span class="mono">{{ row.devid }}</span>
-              <el-tag v-if="row.saved" size="small" effect="plain" class="tag-saved">已收藏</el-tag>
+              <el-tag disable-transitions v-if="row.saved" size="small" effect="plain" class="tag-saved">已收藏</el-tag>
             </div>
             <div v-if="row.name" class="muted small">{{ row.name }}</div>
             <div v-if="narrow" class="muted small mono">
@@ -65,8 +65,8 @@
         </el-table-column>
         <el-table-column v-if="!narrow" label="型号 / 架构" min-width="170">
           <template #default="{ row }">
-            <div>{{ row.board || row.machine || '-' }}</div>
-            <div v-if="row.board && row.machine" class="muted small mono">{{ row.machine }}</div>
+            <div class="one-line" :title="row.board || row.machine || ''">{{ row.board || row.machine || '-' }}</div>
+            <div v-if="row.board && row.machine" class="muted small mono one-line" :title="row.machine">{{ row.machine }}</div>
           </template>
         </el-table-column>
         <el-table-column v-if="!narrow" label="地址" min-width="130">
@@ -82,13 +82,13 @@
         <el-table-column v-if="!narrow" label="能力" min-width="190">
           <template #default="{ row }">
             <div class="chips">
-              <el-tag v-if="capsOf(row).ports.length" size="small" effect="plain">
+              <el-tag disable-transitions v-if="capsOf(row).ports.length" size="small" effect="plain">
                 {{ capsOf(row).ports.length }} 端口
               </el-tag>
-              <el-tag v-if="capsOf(row).shell" size="small" type="success" effect="plain">Shell</el-tag>
-              <el-tag v-if="capsOf(row).tty.length" size="small" type="warning" effect="plain">串口</el-tag>
-              <el-tag v-if="capsOf(row).file" size="small" type="info" effect="plain">文件</el-tag>
-              <el-tag v-if="capsOf(row).local_web" size="small" type="primary" effect="plain">本地页</el-tag>
+              <el-tag disable-transitions v-if="capsOf(row).shell" size="small" type="success" effect="plain">Shell</el-tag>
+              <el-tag disable-transitions v-if="capsOf(row).tty.length" size="small" type="warning" effect="plain">串口</el-tag>
+              <el-tag disable-transitions v-if="capsOf(row).file" size="small" type="info" effect="plain">文件</el-tag>
+              <el-tag disable-transitions v-if="capsOf(row).local_web" size="small" type="primary" effect="plain">本地页</el-tag>
               <span v-if="!hasCaps(row)" class="muted small">-</span>
             </div>
           </template>

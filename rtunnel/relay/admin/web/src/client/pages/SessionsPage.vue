@@ -6,7 +6,7 @@
         <el-table-column prop="sid" label="SID" width="80" />
         <el-table-column label="类型" width="90">
           <template #default="{ row }">
-            <el-tag size="small" effect="plain">{{ streamKind(row.kind) }}</el-tag>
+            <el-tag disable-transitions size="small" effect="plain">{{ streamKind(row.kind) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="peer" label="对端" min-width="150" />

@@ -577,7 +577,25 @@
     flex-direction: column;
   }
 
+  /* 列方向下 flex-basis 420px 会变成高度，hero 被撑出一大块空白 */
+  .hero-main {
+    flex: 0 0 auto;
+  }
+
   .hero-acts {
     width: 100%;
   }
+}
+
+/* 设备型号可能是多行厂商/板卡名（board 里带 \n），表格里压成一行，悬停看全称 */
+.app-main .one-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 描述列表默认按内容分配列宽：型号一长就把右半边的值挤成两行。
+   固定表格布局，两列等宽，标签 88px 之外都留给值。 */
+.app-main .el-descriptions__table {
+  table-layout: fixed;
 }

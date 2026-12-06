@@ -12,7 +12,7 @@
         <el-table-column label="设备" min-width="180">
           <template #default="{ row }">
             <el-button link type="primary" @click="$emit('open', row.devid)">{{ row.devid }}</el-button>
-            <el-tag v-if="nameOf(row.devid)" size="small" effect="plain" class="tag-saved">{{ nameOf(row.devid) }}</el-tag>
+            <el-tag disable-transitions v-if="nameOf(row.devid)" size="small" effect="plain" class="tag-saved">{{ nameOf(row.devid) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="目标端口" width="100">
