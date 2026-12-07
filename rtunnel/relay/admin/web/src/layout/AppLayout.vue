@@ -23,6 +23,12 @@
           <span class="bname">{{ title }}</span>
         </router-link>
         <span class="crumb">{{ crumb }}</span>
+        <!-- 搜页面 / 设备 / 页签 / 动作；键盘 Ctrl(⌘)+K 同效 -->
+        <el-button class="search-btn" text aria-label="搜索（Ctrl+K）" @click="openCommand">
+          <el-icon :size="15"><Search /></el-icon>
+          <span class="sb-text">搜索</span>
+          <kbd class="sb-kbd">{{ hotkey }}</kbd>
+        </el-button>
         <span class="spacer" />
         <span v-if="ov" class="relay-info">v{{ ov.version }} · uptime {{ duration(ov.uptime_ms) }}</span>
 
@@ -80,6 +86,8 @@
         <router-view />
       </main>
 
+      <CommandPalette />
+
       <!-- 手机上高频四页放底部：汉堡菜单里点两下太绕 -->
       <nav class="tabbar">
         <router-link v-for="t in tabs" :key="t.path" :to="t.path" class="tab"
@@ -102,6 +110,7 @@ import {
 import { navFor } from '@/shared/nav.js'
 import { iconOf } from '@/shared/icons.js'
 import NavMenu from '@/components/NavMenu.vue'
+import CommandPalette from '@/components/CommandPalette.vue'
 import ConnBar from '@/components/ConnBar.vue'
 import { usePolling } from '@/shared/usePolling.js'
 import { duration } from '@/shared/utils.js'
@@ -109,6 +118,10 @@ import { duration } from '@/shared/utils.js'
 const route = useRoute()
 const router = useRouter()
 const navOpen = ref(false)
+const hotkey = /Mac|iPhone|iPad/i.test(navigator.platform || '') ? '⌘K' : 'Ctrl K'
+function openCommand() {
+  window.dispatchEvent(new Event('rt-command'))
+}
 const themePop = ref(null)
 const deskNav = ref(null)
 const drawerNav = ref(null)
@@ -284,6 +297,28 @@ html.dark .side {
   font-variant-numeric: tabular-nums;
 }
 .icon-btn { color: var(--el-text-color-regular); }
+.search-btn {
+  flex: none;
+  gap: 7px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-secondary);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+.search-btn:hover { border-color: var(--el-border-color); color: var(--el-text-color-regular); }
+.sb-kbd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--el-border-color-lighter);
+  background: var(--el-bg-color);
+  color: var(--el-text-color-secondary);
+}
 .skip {
   position: fixed; left: 12px; top: 8px; z-index: 4000;
   padding: 8px 14px; border-radius: 8px;
@@ -345,6 +380,9 @@ html.dark .side {
   .hamburger { display: inline-flex; }
   .brand-mini { display: inline-flex; }
   .page { --page-pad: 16px; padding: var(--page-pad); }
+  /* 平板宽度放不下完整搜索框，收成一个图标 */
+  .search-btn .sb-text, .search-btn .sb-kbd { display: none; }
+  .search-btn { width: 34px; padding: 0; justify-content: center; }
 }
 @media (max-width: 599px) {
   .topbar { padding: 0 14px; gap: 8px; height: 56px; }

@@ -84,11 +84,14 @@ const h = require('../lib/harness')
   await p.waitForTimeout(1500)
 
   const sys = p.locator('.sysop')
+  const inSysop = (name) => sys.getByRole('tab', { name })
   const txt = await sys.innerText()
   h.check('显示 agent 运行身份', /root|非 root/.test(txt), txt.slice(0, 120))
-  h.check('崩溃转储已展示', txt.includes('core_pattern'))
 
-  const inSysop = (name) => sys.getByRole('tab', { name })
+  // 默认落在「设备」分组；崩溃转储在「进程诊断」里
+  await inSysop('进程诊断').click()
+  await p.waitForTimeout(1200)
+  h.check('崩溃转储已展示', (await sys.innerText()).includes('core_pattern'))
 
   // 资源限制
   // 系统诊断：概览 + 执行一条固定命令
@@ -301,7 +304,9 @@ const h = require('../lib/harness')
   await p.waitForSelector('.dev-tabs', { timeout: 30000 })
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '系统运维' }).click()
   await p.waitForSelector('.sysop', { timeout: 30000 })
-  await p.waitForTimeout(1600)
+  await p.waitForTimeout(1000)
+  await sys.getByRole('tab', { name: '进程诊断' }).click()
+  await p.waitForTimeout(1200)
 
   h.check('root 设备显示 core_pattern 修改入口', await sys.getByRole('button', { name: '修改' }).count() === 1)
   await sys.getByRole('button', { name: '修改' }).click()

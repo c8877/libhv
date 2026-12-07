@@ -25,7 +25,7 @@ cmake --build build_static --target rtunnel-relay-embedded -j8
 ```bash
 cd rtunnel/relay/admin/web
 npm install
-npm run check:ui      # 组件规约检查（自建 Element 能力会失败）
+npm run check:ui      # 组件规约 + Markdown + AI 表单 + 概览阈值（check:health）
 npm run check:docs    # 接口文档与 admin_routes.cpp 对表
 npm run dev           # 本地开发，代理到 relay 管理端口
 npm run build         # → dist/，配合 --admin-docroot

@@ -644,7 +644,9 @@
             <span class="spacer" />
             <span class="muted small">{{ serialRows.length }} 个</span>
           </div>
-          <el-table v-if="serialRows.length" :data="serialRows" size="small" class="sysop-table">
+          <AsyncState compact :empty="!serialRows.length" empty-text="没有可用串口"
+                      empty-hint="agent 未配置 allow_tty 时，外设页只能看到已配置的串口">
+          <el-table :data="serialRows" size="small" class="sysop-table">
             <el-table-column label="设备" min-width="150">
               <template #default="{ row }"><span class="mono">{{ row.path }}</span></template>
             </el-table-column>
@@ -677,7 +679,7 @@
               </template>
             </el-table-column>
           </el-table>
-          <el-empty v-else class="sysop-empty" description="没有可用串口（agent 未配置 allow_tty）" :image-size="36" />
+          </AsyncState>
         </div>
           </el-tab-pane>
 
@@ -809,9 +811,8 @@
               </template>
             </el-table-column>
           </el-table>
-          <el-empty v-else-if="gpioOut" description="没有可用的 gpiochip" :image-size="50" />
           <div v-else-if="gpioLoading" class="sysop-hint">正在读取 GPIO 芯片…</div>
-          <div v-else-if="!gpioErr" class="sysop-hint">设备没有返回 GPIO 信息；确认内核导出 gpiochip。</div>
+          <div v-else-if="!gpioErr" class="sysop-hint">没有可用的 gpiochip；确认内核导出 gpiochip。</div>
         </div>
           </el-tab-pane>
 
@@ -825,7 +826,7 @@
           </div>
           <el-alert v-if="usbErr" type="error" :closable="false" show-icon :title="usbErr" />
           <div v-if="usbLoading && !usbOut" class="sysop-hint">正在读取 USB 设备…</div>
-          <div v-else-if="!usbErr && !usbOut" class="sysop-hint">设备没有返回 USB 信息。</div>
+          <div v-else-if="!usbErr && !usbOut" class="sysop-hint">没有检测到 USB 设备。</div>
           <el-table v-if="usbOut" :data="usbOut.rows || []" size="small" class="sysop-table">
             <el-table-column prop="node" label="节点" width="80" />
             <el-table-column label="名称 / 备注" min-width="140">
@@ -1094,8 +1095,12 @@
             <span class="spacer" />
             <el-button size="small" :loading="i2cLoading" @click="loadI2c">刷新</el-button>
           </div>
-          <el-alert v-if="i2cErr" type="warning" :closable="false" show-icon :title="i2cErr" />
-          <el-table v-if="(i2cOut && i2cOut.buses || []).length" :data="i2cOut.buses" size="small" class="sysop-table">
+          <AsyncState compact :loading="i2cLoading" :error="i2cErr"
+                      :empty="!i2cBuses.length"
+                      :empty-text="i2cOut ? '没有 I2C 总线' : '设备没有返回 I2C 信息'"
+                      empty-hint="确认内核已加载 i2c-dev"
+                      @retry="loadI2c">
+          <el-table :data="i2cBuses" size="small" class="sysop-table">
             <el-table-column label="总线" width="76">
               <template #default="{ row }"><span class="mono">i2c-{{ row.bus }}</span></template>
             </el-table-column>
@@ -1128,9 +1133,7 @@
               </template>
             </el-table-column>
           </el-table>
-          <el-empty v-else-if="i2cOut" class="sysop-empty" description="没有 I2C 总线" :image-size="36" />
-          <div v-else-if="i2cLoading" class="sysop-hint">正在读取总线…</div>
-          <div v-else-if="!i2cErr" class="sysop-hint">设备没有返回 I2C 信息；确认内核已加载 i2c-dev。</div>
+          </AsyncState>
           <div v-if="i2cOut && !i2cOut.tool" class="sysop-hint">
             设备没有 i2cdetect；安装 i2c-tools 后可以扫描地址。
           </div>
@@ -1146,9 +1149,12 @@
             <span class="muted small">{{ (spiOut && spiOut.masters || []).length }} 个控制器</span>
             <el-button size="small" :loading="spiLoading" @click="loadSpi">读取</el-button>
           </div>
-          <el-alert v-if="spiErr" type="warning" :closable="false" show-icon :title="spiErr" />
-          <el-table v-if="spiOut && (spiOut.devices || []).length" :data="spiOut.devices" size="small"
-                    class="sysop-table">
+          <AsyncState compact :loading="spiLoading" :error="spiErr"
+                      :empty="!((spiOut && spiOut.devices) || []).length"
+                      :empty-text="spiOut ? '没有 spidev 节点' : '设备没有返回 SPI 信息'"
+                      empty-hint="内核未导出 spidev 或没接外设"
+                      @retry="loadSpi">
+          <el-table :data="spiOut.devices" size="small" class="sysop-table">
             <el-table-column label="节点" min-width="130">
               <template #default="{ row }"><span class="mono">{{ row.node }}</span></template>
             </el-table-column>
@@ -1161,10 +1167,7 @@
               <template #default="{ row }"><span class="mono">{{ row.modalias || '—' }}</span></template>
             </el-table-column>
           </el-table>
-          <el-empty v-else-if="spiOut" class="sysop-empty" description="没有 spidev 节点（内核未导出或未接外设）"
-                    :image-size="36" />
-          <div v-else-if="spiLoading" class="sysop-hint">正在读取 SPI 节点…</div>
-          <div v-else-if="!spiErr" class="sysop-hint">设备没有返回 SPI 信息；确认内核已加载 spidev。</div>
+          </AsyncState>
         </div>
           </el-tab-pane>
         </el-tabs>
@@ -1433,6 +1436,7 @@ import { ArrowDown, EditPen, MoreFilled } from '@element-plus/icons-vue'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
 import { useRouter } from 'vue-router'
+import AsyncState from '@/components/AsyncState.vue'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { bytes, copyText, time } from '@/shared/utils.js'
 import AiAssist from '@/components/AiAssist.vue'
@@ -1447,6 +1451,8 @@ const props = defineProps({
   isLocal: { type: Boolean, default: false },
   // 从概览的「外设调试」直接落到外设页
   initialCat: { type: String, default: '' },
+  // 外设分组深链（串口 / i2c / wifi …），命令面板用
+  initialPeri: { type: String, default: '' },
   // 串口清单来自 sysinfo.serial，避免为了一个列表再打一次 sysop
   serial: { type: Array, default: () => [] },
   // agent 允许打开的串口（caps.allow_tty）：没配置过的也列出来，标成「可打开」
@@ -1454,12 +1460,14 @@ const props = defineProps({
   agentVersion: { type: String, default: '' },
   caps: { type: Object, default: () => ({}) },
 })
-const emit = defineEmits(['caps', 'refresh'])
+const emit = defineEmits(['caps', 'refresh', 'cat', 'peri'])
 
 const { isPhone } = useBreakpoint()
 const router = useRouter()
 const cat = ref(props.initialCat || 'host')
 watch(() => props.initialCat, (v) => { if (v) cat.value = v })
+// 分组切到哪，URL 就跟到哪：刷新、分享链接、命令面板深链都靠它
+watch(cat, (v) => emit('cat', v))
 const loaded = reactive({ diag: false, sysdiag: false, limits: false, fw: false, net: false, users: false, dev: false })
 
 const info = ref(null)
@@ -1510,6 +1518,7 @@ const i2cScanning = ref(-1)
 const spiOut = ref(null)
 const spiLoading = ref(false)
 const spiErr = ref('')
+const i2cBuses = computed(() => (i2cOut.value && i2cOut.value.buses) || [])
 
 const serialRows = computed(() => {
   const rows = (props.serial || []).map((s) => ({
@@ -1564,7 +1573,9 @@ const savingNum = ref(0)
 
 // 外设分组：串口 / GPIO / USB / 4G / Wi-Fi / 蓝牙 / I2C / SPI。
 // 4G、Wi-Fi、蓝牙没有实物时也保留完整配置界面，只是状态显示「未检测到」。
-const peri = ref('serial')
+const peri = ref(props.initialPeri || 'serial')
+watch(() => props.initialPeri, (v) => { if (v) peri.value = v })
+watch(peri, (v) => { if (cat.value === 'dev') emit('peri', v) })
 
 const wifiForm = reactive({ iface: '', ssid: '', psk: '' })
 const wifiOut = ref(null)

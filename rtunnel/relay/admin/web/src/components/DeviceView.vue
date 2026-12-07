@@ -95,7 +95,8 @@
           </el-button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item v-for="t in phoneMoreTabs" :key="t.name" :command="t.name">
+              <el-dropdown-item v-for="t in phoneMoreTabs" :key="t.name" :command="t.name"
+                                :divided="t.sep">
                 {{ t.label }}
               </el-dropdown-item>
             </el-dropdown-menu>
@@ -103,12 +104,32 @@
         </el-dropdown>
       </nav>
       <el-tabs v-else class="dev-tabs" :model-value="mainTab" @tab-change="switchMainTab">
-        <el-tab-pane v-for="t in mainTabs" :key="t.name" :label="t.label" :name="t.name" />
+        <el-tab-pane v-for="t in mainTabs" :key="t.name" :name="t.name">
+          <template #label>
+            <span class="dev-tab-lbl" :class="{ sep: t.sep }" :title="t.label">
+              <el-icon><component :is="t.icon" /></el-icon>
+              <span>{{ t.label }}</span>
+            </span>
+          </template>
+        </el-tab-pane>
       </el-tabs>
     </div>
 
     <!-- 概览 -->
     <div v-if="mainTab === 'overview'" class="ov-wrap">
+      <!-- 先给结论再给数据：有问题时最多三条，点一下直接去处理 -->
+      <div v-if="ovNotes.length" class="ov-notes">
+        <el-button v-for="n in ovNotes" :key="n.key" text class="ov-note" :class="n.tone"
+                   @click="n.go()">
+          <el-icon class="ov-note-ico"><WarningFilled /></el-icon>
+          <span class="ov-note-body">
+            <b>{{ n.title }}</b>
+            <span class="ov-note-d">{{ n.detail }}</span>
+          </span>
+          <span class="ov-note-act">{{ n.label }} →</span>
+        </el-button>
+      </div>
+
       <div class="ov-kpis">
         <div class="ov-card ov-kpi">
           <div class="ov-k-head"><span>CPU</span><span class="ov-sub">{{ sys && sys.cpu_count ? sys.cpu_count + ' 核' : '—' }}</span></div>
@@ -277,10 +298,11 @@
     <div v-if="loadedTabs.feat" v-show="isFeatTab(mainTab)" class="panel feat-panel">
       <el-tabs v-model="featTab" class="feat-tabs hide-nav" @tab-change="onFeatTab">
         <el-tab-pane label="存储" name="storage" lazy>
-          <StorageTreeCard v-if="sys && disks.length" :mounts="sys.mounts || []" :fetch-nodes="fetchStorageNodes" />
-          <el-empty v-else-if="sys" description="无挂载点" :image-size="60" />
-          <el-empty v-else-if="fatalErr" :description="fatalErr" :image-size="60" />
-          <el-skeleton v-else :rows="3" animated />
+          <AsyncState :loading="!sys && !fatalErr" :error="fatalErr" :empty="!!sys && !disks.length"
+                      empty-text="没有可展示的挂载点" empty-hint="设备没有上报 mounts；老版本 agent 只给根分区"
+                      @retry="loadAll()">
+            <StorageTreeCard :mounts="sys.mounts || []" :fetch-nodes="fetchStorageNodes" />
+          </AsyncState>
         </el-tab-pane>
         <el-tab-pane label="文件" name="file" lazy>
           <FileManagerCard embedded :devid="devid" :sys="sys" :sys-empty="fatalErr" :can-edit="canFileEdit"
@@ -409,7 +431,10 @@
                       :agent-version="agentVersion"
                       :caps="caps"
                       @caps="switchMainTab('caps')"
-                      @refresh="loadAll()" />
+                      @refresh="loadAll()"
+                      @cat="onSysopCat"
+                      @peri="onPeri"
+                      :initial-peri="periGroup" />
         </el-tab-pane>
         <el-tab-pane v-if="!isLocal && can('deploy.read')" label="局域网" name="lan" lazy>
           <LanScanPanel :devid="devid" :sys="sys" :can-write="can('deploy.write')" />
@@ -1442,10 +1467,12 @@
 <script setup>
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, MoreFilled, Refresh } from '@element-plus/icons-vue'
+import { ArrowLeft, MoreFilled, Refresh, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
+import { DEVICE_TABS, SYSOP_GROUPS, TAB_GROUPS, tabLabel } from '@/shared/device-nav.js'
+import { deviceNotes } from '@/shared/health.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
 import { ago, bytes, copyText, downloadJson, duration, kbPair, time } from '@/shared/utils.js'
@@ -1454,6 +1481,7 @@ const SvcManagerCard = defineAsyncComponent(() => import('@/components/SvcManage
 const StorageTreeCard = defineAsyncComponent(() => import('@/components/StorageTreeCard.vue'))
 const LanScanPanel = defineAsyncComponent(() => import('@/components/LanScanPanel.vue'))
 const SysopPanel = defineAsyncComponent(() => import('@/components/SysopPanel.vue'))
+const AsyncState = defineAsyncComponent(() => import('@/components/AsyncState.vue'))
 import DictChips from '@/components/DictChips.vue'
 
 const props = defineProps({
@@ -1577,19 +1605,15 @@ const MONITOR_VIEWS = [
   { label: '采样配置', value: 'metric' },
 ]
 
-const MAIN_TABS = [
-  { name: 'overview', label: '概览' },
-  { name: 'storage', label: '存储' },
-  { name: 'file', label: '文件' },
-  { name: 'service', label: '服务' },
-  { name: 'proc', label: '进程' },
-  { name: 'sysop', label: '系统运维' },
-  { name: 'net', label: '网络' },
-  { name: 'monitor', label: '监控' },
-  { name: 'tty', label: '串口' },
-  { name: 'caps', label: '能力' },
-  { name: 'lan', label: '局域网' },
-]
+// 页签表与命令面板共用 src/shared/device-nav.js，加页签只需改那一处。
+// 每个页签带上它所属分组的首项标记，用来在页签栏画分组分隔线。
+const GROUP_OF = {}
+TAB_GROUPS.forEach((g) => g.items.forEach((n, i) => { GROUP_OF[n] = { key: g.key, first: i === 0 } }))
+const MAIN_TABS = DEVICE_TABS.map((t) => ({
+  ...t,
+  group: (GROUP_OF[t.name] && GROUP_OF[t.name].key) || '',
+  sep: !!(GROUP_OF[t.name] && GROUP_OF[t.name].first && t.name !== 'overview'),
+}))
 // 本地页没有 relay 会话，扫不了也装不了：局域网页签只在管理台出现
 const mainTabs = computed(() => (isLocal.value ? MAIN_TABS.filter((t) => t.name !== 'lan') : MAIN_TABS))
 // 手机上只平铺这四个，其余收进「更多」；本地页没有局域网，自动跟着 mainTabs 走
@@ -2213,6 +2237,23 @@ const ovProcText = computed(() => {
   return s ? `${s.total} 进程 · ${s.threads} 线程` : ''
 })
 
+// 概览的「需要注意」：判定在 shared/health.js，这里只把 action 映射成页签跳转
+const ovNotes = computed(() => deviceNotes({
+  disks: disks.value,
+  memPct: ovMemPct.value,
+  memText: ovMemText.value,
+  cpuCount: Number(sys.value && sys.value.cpu_count) || 0,
+  load1: Number((sys.value && sys.value.loadavg && sys.value.loadavg[0]) || 0),
+  tempC: ovTempC.value,
+  tempText: ovTempText.value,
+  certValid: sys.value ? sys.value.cert_valid : null,
+  diskHealth: ((sys.value && sys.value.disk_health) || [])[0] || null,
+}).map((n) => ({
+  ...n,
+  label: tabLabel(n.action),
+  go: () => switchMainTab(n.action),
+})))
+
 const ovNics = computed(() => nics.value.slice(0, 3))
 const ovNicText = computed(() => `${nics.value.length} 个 · ${nicUpCount.value} 个已连接`)
 
@@ -2426,11 +2467,36 @@ function afterInitialLoad(name) {
   else if (name === 'tty') loadTtys()
 }
 
-// 概览上的「外设调试」直接落到系统运维的外设页，不用先切 tab 再找
-const sysopCat = ref('diag')
+// 概览上的「外设调试」直接落到系统运维的外设页，不用先切 tab 再找。
+// 分组同时写进 ?cat=，刷新和分享链接能落回同一组。
+function catFromRoute() {
+  const c = route.query.cat
+  return typeof c === 'string' && SYSOP_GROUPS.some((g) => g.name === c) ? c : 'host'
+}
+const sysopCat = ref(catFromRoute())
+function periFromRoute() {
+  const c = route.query.peri
+  return typeof c === 'string' ? c : ''
+}
+const periGroup = ref(periFromRoute())
+function onPeri(v) {
+  periGroup.value = v
+  if (mainTab.value !== 'sysop' || route.query.peri === v) return
+  router.replace({ path: route.path, query: { ...route.query, tab: 'sysop', cat: 'dev', peri: v } }).catch(() => {})
+}
 function jumpSysop(cat) {
   sysopCat.value = cat
+  if (mainTab.value === 'sysop') {
+    router.replace({ path: route.path, query: { ...route.query, tab: 'sysop', cat } }).catch(() => {})
+    return
+  }
   switchMainTab('sysop')
+}
+function onSysopCat(cat) {
+  sysopCat.value = cat
+  if (mainTab.value !== 'sysop') return
+  if ((route.query.cat || 'host') === cat) return
+  router.replace({ path: route.path, query: { ...route.query, tab: 'sysop', cat } }).catch(() => {})
 }
 
 function switchMainTab(name) {
@@ -2438,6 +2504,9 @@ function switchMainTab(name) {
   const query = { ...route.query }
   if (name === 'overview') delete query.tab
   else query.tab = name
+  // cat 只在系统运维有意义；离开时清掉，避免复制链接带到别的页签
+  if (name === 'sysop') query.cat = sysopCat.value
+  else delete query.cat
   // 正常情况下由路由 watcher 应用；URL 已经是目标值时直接应用
   if ((route.query.tab || 'overview') === name) {
     applyTab(name)
@@ -3804,6 +3873,11 @@ watch([() => route.params.devid, () => route.query.tab], ([dev], [oldDev]) => {
   }
   const name = tabFromRoute()
   if (name !== mainTab.value) applyTab(name)
+  if (name === 'sysop') {
+    const c = catFromRoute()
+    if (c !== sysopCat.value) sysopCat.value = c
+    if (c === 'dev') periGroup.value = periFromRoute()
+  }
 })
 
 function onProcKeydown(e) {
@@ -3973,6 +4047,25 @@ onBeforeUnmount(() => {
   background: var(--el-color-primary-light-9); color: var(--el-color-primary); font-weight: 600;
 }
 .dev-tabs :deep(.el-tabs__content) { display: none; }
+/* 页签带图标与语义分组：11 项平铺时先靠图标找到「系统 / 外设」那一块 */
+.dev-tab-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dev-tab-lbl .el-icon { font-size: 15px; opacity: 0.85; }
+.dev-tab-lbl.sep {
+  padding-left: 12px;
+}
+.dev-tab-lbl.sep::before {
+  content: '';
+  width: 1px;
+  height: 15px;
+  margin-right: 8px;
+  background: var(--el-border-color);
+  opacity: 0.8;
+}
+.dev-tabs :deep(.el-tabs__item.is-active) .dev-tab-lbl.sep::before { opacity: 0.35; }
 
 .feat-tabs.hide-nav > :deep(.el-tabs__header) { display: none; }
 .feat-tabs.hide-nav :deep(.el-tabs__content) { padding-top: 0; }
@@ -3997,6 +4090,46 @@ onBeforeUnmount(() => {
 .ov-sub { font-size: 12px; color: var(--el-text-color-secondary); }
 .ov-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 12px; }
 .ov-grid3.local { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ov-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.ov-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: auto;
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  background: var(--el-fill-color-lighter);
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+}
+.ov-note.warn {
+  border-color: var(--el-color-warning-light-7);
+  background: var(--el-color-warning-light-9);
+}
+.ov-note.danger {
+  border-color: var(--el-color-danger-light-7);
+  background: var(--el-color-danger-light-9);
+}
+.ov-note-ico { flex: none; color: var(--el-color-warning); font-size: 16px; }
+.ov-note.danger .ov-note-ico { color: var(--el-color-danger); }
+.ov-note-body { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.4; }
+.ov-note-body b { font-size: 13px; font-weight: 600; color: var(--el-text-color-primary); }
+.ov-note-d {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ov-note-act { flex: none; font-size: 12px; color: var(--el-color-primary); }
 .ov-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .ov-quick { grid-column: 1 / -1; }
 .ov-acts { display: flex; flex-wrap: wrap; gap: 8px; }
