@@ -240,14 +240,30 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
 - 防火墙查询返回 chains / rules / sections，界面据此渲染链下拉、规则表与原始输出；ufw 与 firewalld 只读。
 - 改地址（net_static/net_dhcp）默认带 120 秒回滚窗口：改错会自动恢复原配置，窗口内确认就保留；
   如果管理通道被切断，等窗口过去就会自己回来。路由是运行时配置，重启失效。
-- 仍然没有开放的：改用户密码、删账号、清理 core 文件。重启与关机在「设备管理」页，要 root 密码确认。
+- 仍然没有开放的：改用户密码、删账号、清理 core 文件。重启与关机在「系统运维 → 设备」页，要 root 密码确认。
 - info.priv 说明提权方式：`root`（agent 本身是 root）、`helper`（经 rtunnel-agent-root 辅助服务）、
   `none`（没有提权通路，控制操作会返回「需要 root 权限」）。有 helper 时不必让用户改 unit。
 - 回答排障问题时先看 info.root / info.priv 与 tools：缺少工具或没有提权通路要让用户装工具/重装，
   而不是反复重试。
 
+## peripherals | 外设,串口,GPIO,USB,4G,蜂窝,模块,APN,拨号,WiFi,无线,蓝牙,BLE,I2C,SPI
+- 入口：设备详情 →「系统运维」→「外设」。顶部「硬件概览」按类显示检测结果（串口/GPIO/USB/4G/Wi-Fi/
+  蓝牙/I2C/SPI），点 chip 切分组；4G/Wi-Fi/蓝牙没接硬件时显示「未检测到」，但配置界面仍然在。
+- 查询 op：usb、gpio{chip}、gpio_read{num}、wifi{iface?}、wifi{action:"scan"}、modem、ble、
+  ble{action:"scan",hci?}、i2c{bus?}、spi。wifi 返回 interfaces（name/state/wpa_state/ssid/signal/ip）
+  与 scan（ssid/bssid/freq/signal/security）；modem 返回 modems（index/manufacturer/model/state/运营商/
+  信号/SIM/注册）与 profile（apn/username）；ble 返回 adapters（hci/powered/address）与 scan 设备表。
+- 写 op（device.sysop.write，且要 root/helper）：
+  wifi_set{action:connect|disconnect|forget, iface, ssid, psk} 走 wpa_supplicant 配置，重启后保持，
+  psk 留空表示开放网络；modem_set{action:save|connect|disconnect, apn, username?, password?, modem?}
+  APN 存 /opt/data/etc/rtunnel-modem.json（0600），拨号走 ModemManager；ble_set{action:on|off, hci}。
+- 蓝牙只做适配器电源与周边扫描，不做配对/绑定，避免改坏系统蓝牙配置；扫描约 6 秒。
+- 回答「4G 连不上」先看 modem 的 state 与 SIM/注册状态，再确认 APN 是否与运营商一致；「Wi-Fi 连不上」
+  先看 interfaces 里 wpa_state 与 scan 是否扫到 SSID，再判断是密码、信号还是驱动问题。
+- 没装 i2c-tools / ModemManager / BlueZ 时结果里会明确说缺什么，先让用户装工具，不要反复重试。
+
 ## device-mgmt | 设备管理,主机名,hostname,时区,timezone,校时,时间,NTP,RTC,电源,供电
-- 入口：设备详情 →「设备管理」。读用 sysop 的 `host`（主机名、内核、架构、系统、时间、运行时长、
+- 入口：设备详情 →「系统运维」→「设备」。读用 sysop 的 `host`（主机名、内核、架构、系统、时间、运行时长、
   时区、NTP 状态、RTC），提权方式看 `info.priv`。
 - 写操作需要 device.sysop.write，且 agent 必须是 root 或有 rtunnel-agent-root 辅助：
   host_set{hostname} 同时写 /etc/hostname 与运行时主机名；time_set{timezone?,ntp?,epoch?} 可以只改其中一项，

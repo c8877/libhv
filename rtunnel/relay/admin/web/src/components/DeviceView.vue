@@ -262,7 +262,7 @@
         <span class="ov-sub">按当前权限可用</span>
       </div>
       <div class="ov-acts">
-        <el-button size="small" @click="switchMainTab('device')">设备管理</el-button>
+        <el-button size="small" @click="jumpSysop('host')">设备管理</el-button>
         <el-button size="small" @click="switchMainTab('sysop')">系统运维</el-button>
         <el-button size="small" @click="jumpSysop('dev')">外设调试</el-button>
         <el-button size="small" @click="switchMainTab('proc')">进程</el-button>
@@ -273,16 +273,6 @@
     </div>
   </div>
 
-    <div v-if="loadedTabs.dev" v-show="mainTab === 'device'" class="panel devcfg-panel">
-      <DevicePanel
-        :devid="devid"
-        :agent-version="agentVersion"
-        :caps="caps"
-        :is-local="isLocal"
-        @caps="switchMainTab('caps')"
-        @refresh="loadAll()"
-      />
-    </div>
 
     <div v-if="loadedTabs.feat" v-show="isFeatTab(mainTab)" class="panel feat-panel">
       <el-tabs v-model="featTab" class="feat-tabs hide-nav" @tab-change="onFeatTab">
@@ -415,7 +405,11 @@
         <el-tab-pane v-if="can('device.sysop.read')" label="系统运维" name="sysop" lazy>
           <SysopPanel :devid="devid" :is-local="isLocal" :initial-cat="sysopCat"
                       :serial="(sys && sys.serial) || []"
-                      :allow-tty="(caps && caps.allow_tty) || []" />
+                      :allow-tty="(caps && caps.allow_tty) || []"
+                      :agent-version="agentVersion"
+                      :caps="caps"
+                      @caps="switchMainTab('caps')"
+                      @refresh="loadAll()" />
         </el-tab-pane>
         <el-tab-pane v-if="!isLocal && can('deploy.read')" label="局域网" name="lan" lazy>
           <LanScanPanel :devid="devid" :sys="sys" :can-write="can('deploy.write')" />
@@ -1460,8 +1454,6 @@ const SvcManagerCard = defineAsyncComponent(() => import('@/components/SvcManage
 const StorageTreeCard = defineAsyncComponent(() => import('@/components/StorageTreeCard.vue'))
 const LanScanPanel = defineAsyncComponent(() => import('@/components/LanScanPanel.vue'))
 const SysopPanel = defineAsyncComponent(() => import('@/components/SysopPanel.vue'))
-// 设备管理页要读 sysop 的 host/info，异步加载，概览首屏不背这块
-const DevicePanel = defineAsyncComponent(() => import('@/components/DevicePanel.vue'))
 import DictChips from '@/components/DictChips.vue'
 
 const props = defineProps({
@@ -1587,7 +1579,6 @@ const MONITOR_VIEWS = [
 
 const MAIN_TABS = [
   { name: 'overview', label: '概览' },
-  { name: 'device', label: '设备管理' },
   { name: 'storage', label: '存储' },
   { name: 'file', label: '文件' },
   { name: 'service', label: '服务' },
@@ -1623,7 +1614,7 @@ const NET_TABS = [
   { name: 'ipc', label: 'IPC' },
 ]
 // 面板首次进入才挂载，之后用 v-show 保留状态
-const loadedTabs = reactive({ feat: false, dev: false, net: false, monitor: false, tty: false })
+const loadedTabs = reactive({ feat: false, net: false, monitor: false, tty: false })
 const featTab = ref('storage')
 const procSort = ref('cpu')
 const procDir = ref(-1)
@@ -2383,7 +2374,6 @@ function scrollPageTop() {
 
 function prepareTab(name) {
   if (isFeatTab(name)) loadedTabs.feat = true
-  else if (name === 'device') loadedTabs.dev = true
   else if (name === 'net') loadedTabs.net = true
   else if (name === 'monitor') loadedTabs.monitor = true
   else if (name === 'tty') loadedTabs.tty = true

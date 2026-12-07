@@ -133,17 +133,58 @@ const h = require('../lib/harness')
   const users = await sys.innerText()
   h.check('用户列表含 root 与类型', users.includes('root') && users.includes('UID'), users.slice(0, 160))
 
-  // 外设
+  // 外设：概览 + 分组（串口 / GPIO / USB / 4G / Wi-Fi / 蓝牙 / I2C / SPI）
   await inSysop('外设').click()
   await p.waitForTimeout(1800)
-  const hw = await sys.innerText()
-  h.check('USB 面板', hw.includes('VID:PID') || hw.includes('没有 USB'))
-  h.check('RTC 面板', hw.includes('RTC 日期') || hw.includes('RTC'))
-  h.check('GPIO 面板', hw.includes('GPIO'))
-  // 新增：串口清单、I2C 总线、SPI 节点
-  h.check('串口清单在外设页', hw.includes('串口清单') || hw.includes('允许打开'), hw.slice(0, 300))
-  h.check('I2C 面板', hw.includes('I2C') && (hw.includes('总线') || hw.includes('没有 I2C')), hw.slice(0, 300))
-  h.check('SPI 面板', hw.includes('SPI') && hw.includes('spidev'), hw.slice(0, 300))
+  const inPeri = (name) => sys.locator('.peri-tabs .el-tabs__item', { hasText: name }).first()
+  const ov = (await sys.locator('.peri-overview').innerText()).replace(/\n/g, ' | ')
+  h.check('外设有硬件概览', ov.includes('硬件概览') && ov.includes('已检测'), ov)
+  h.check('概览标出未检测的外设', ov.includes('未检测到'), ov)
+
+  await inPeri('串口').click()
+  await p.waitForTimeout(500)
+  const sp = await sys.innerText()
+  h.check('串口清单在外设页', sp.includes('/dev/pts') || sp.includes('允许打开'), sp.slice(0, 300))
+
+  await inPeri('I2C').click()
+  await p.waitForTimeout(700)
+  const i2cText = await sys.innerText()
+  h.check('I2C 面板', i2cText.includes('I2C') &&
+    (i2cText.includes('总线') || i2cText.includes('没有 I2C')), i2cText.slice(0, 300))
+
+  await inPeri('SPI').click()
+  await p.waitForTimeout(700)
+  const spiText = await sys.innerText()
+  h.check('SPI 面板', spiText.includes('SPI') &&
+    (spiText.includes('spidev') || spiText.includes('没有 spidev')), spiText.slice(0, 300))
+
+  await inPeri('USB').click()
+  await p.waitForTimeout(500)
+  const usbText = await sys.innerText()
+  h.check('USB 面板', usbText.includes('VID:PID') || usbText.includes('没有 USB'), usbText.slice(0, 300))
+
+  await inPeri('4G').click()
+  await p.waitForTimeout(500)
+  const m4 = await sys.innerText()
+  h.check('4G 面板有拨号配置', m4.includes('APN') && m4.includes('拨号'), m4.slice(0, 400))
+  h.check('4G 无模块时说明原因',
+    m4.includes('没有检测到 4G') || m4.includes('ModemManager'), m4.slice(0, 400))
+
+  await inPeri('Wi-Fi').click()
+  await p.waitForTimeout(500)
+  const wifiText = await sys.innerText()
+  h.check('Wi-Fi 面板有扫描与连接',
+    wifiText.includes('SSID') && wifiText.includes('连接'), wifiText.slice(0, 400))
+
+  await inPeri('蓝牙').click()
+  await p.waitForTimeout(500)
+  const bleText = await sys.innerText()
+  h.check('蓝牙面板有适配器与扫描',
+    bleText.includes('适配器') && bleText.includes('扫描'), bleText.slice(0, 400))
+
+  await inPeri('GPIO').click()
+  await p.waitForTimeout(500)
+  h.check('GPIO 面板', (await sys.innerText()).includes('GPIO'))
 
   // GPIO：固定数据验证「芯片 → 引脚」两级与行内表单（宿主机没有 gpiochip）
   await p.route('**/api/v1/agents/*/sysop', async (route) => {
