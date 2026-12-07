@@ -171,6 +171,18 @@ void AgentApp::streamFree(LocalStream* s) {
         htimer_del(s->close_timer);
         s->close_timer = NULL;
     }
+    // owner 没了，监听它的流不会再有数据：发 CLOSE 让对方收尾，并直接回收监听流
+    if (!s->is_monitor && !s->tty_path.empty() && io && !hio_is_closed(io)) {
+        LocalStream* m = streams;
+        while (m) {
+            LocalStream* nx = m->next;
+            if (m->is_monitor && m->monitor_of == s->sid) {
+                rtnp::send(io, rtnp::CLOSE, m->sid, NULL, 0);
+                streamFree(m);
+            }
+            m = nx;
+        }
+    }
     killShellChild(s);
     if (s->fs_session) {
         s->fs_session->onClose();
@@ -465,6 +477,16 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
                     streamFree(it);
                 }
                 it = nx;
+            }
+        }
+        // 同一串口只能有一个 owner：两个 fd 同时读会把字节拆散、写会交错，
+        // termios 又是设备级共享（后开的波特率会改掉前一条）。
+        // 想并行只读用 MONITOR，想抢回来用 TAKEOVER。
+        for (LocalStream* it = streams; it; it = it->next) {
+            if (!it->is_monitor && it->tty_path == path) {
+                sendOpenFail(f->sid, rtnp::TARGET_REFUSED,
+                             "tty busy: another session owns this port (use monitor or takeover)");
+                return;
             }
         }
         int fd = open(path, (want_readonly ? O_RDONLY : O_RDWR) | O_NOCTTY | O_NONBLOCK);

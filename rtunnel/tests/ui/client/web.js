@@ -7,7 +7,8 @@
 //   RP    relay 隧道端口
 //   FPORT 一个空闲的本地监听端口（端口映射用）
 //   DEV   第一台设备 devid（uitest）
-const { C, CTOK, RP, FPORT, DEV, check, launch, openPage, shot, finish } = require('../lib/harness')
+//   TTY1 / TTY2  两台 agent 上真实可打开的串口路径（run-ui.sh 现开 PTY）
+const { C, C2, CTOK, C2TOK, RP, FPORT, TTY1, TTY2, DEV, check, launch, openPage, shot, finish } = require('../lib/harness')
 
 ;(async () => {
   check('已注入 client 地址与令牌', !!C && !!CTOK && !!RP,
@@ -134,7 +135,7 @@ const { C, CTOK, RP, FPORT, DEV, check, launch, openPage, shot, finish } = requi
 
   const devText = await page.locator('.app-main').innerText()
   check('详情展示 agent 端口能力', devText.includes('22'), devText.slice(0, 400))
-  check('详情展示 agent 串口能力', devText.includes('/dev/ttyS0'), devText.slice(0, 600))
+  check('详情展示 agent 串口能力', devText.includes(TTY1), devText.slice(0, 600))
   check('详情展示权限来源', devText.includes('接入权限端口') || devText.includes('权限不限'),
     devText.slice(0, 800))
   await shot(page, 'client-device')
@@ -157,6 +158,123 @@ const { C, CTOK, RP, FPORT, DEV, check, launch, openPage, shot, finish } = requi
     check('端口映射页共享同一份数据',
       (await page.locator('.app-main .el-table').innerText()).includes(String(FPORT)),
       await page.locator('.app-main .el-table').innerText())
+  }
+
+  // ---- 串口：同设备多路、独占、只读监听、强制接管 ------------------------
+  if (TTY1 && TTY2) {
+    await page.locator('.side-menu .el-menu-item', { hasText: '设备' }).click()
+    await page.waitForTimeout(500)
+    await page.locator('.dev-table .el-table__row', { hasText: DEV }).first().click()
+    await page.waitForSelector('.devid-lg', { timeout: 10000 })
+    await page.waitForTimeout(800)
+    await page.locator('.el-tabs__item', { hasText: '串口' }).click()
+    await page.waitForTimeout(400)
+
+    const pane = page.locator('.panel', { hasText: '打开串口' })
+    const pathBox = pane.locator('.el-form-item').filter({ hasText: '设备串口' }).locator('input')
+    const linkBox = pane.locator('.el-form-item').filter({ hasText: '本地链接' }).locator('input')
+    const ttyRows = () => page.locator('.tty-table .el-table__row').count()
+
+    async function openTty(path, link, mode) {
+      await pathBox.fill(path)
+      await pathBox.press('Enter')
+      await linkBox.fill(link)
+      if (mode) await pane.locator('.el-radio-button', { hasText: mode }).click()
+      await pane.locator('button:has-text("打开")').click()
+      await page.waitForTimeout(1300)
+    }
+
+    await openTty(TTY1, '/tmp/ui-tty1')
+    await openTty(TTY2, '/tmp/ui-tty2')
+    let ttyText = await page.locator('.tty-table').innerText()
+    check('同一设备可同时打开两个串口', (await ttyRows()) === 2, ttyText.slice(0, 300))
+    check('串口会话带本地链接', ttyText.includes('/tmp/ui-tty1') && ttyText.includes('/tmp/ui-tty2'),
+      ttyText.slice(0, 300))
+
+    // 同一路径普通打开第二次：本地直接拒绝，不再多开一个抢字节的 fd
+    await openTty(TTY1, '/tmp/ui-tty1-dup')
+    check('同一串口普通打开第二次被拒',
+      (await page.locator('.el-message').last().innerText()).includes('已经打开'),
+      await page.locator('.el-message').last().innerText())
+    check('重复打开没有新增会话', (await ttyRows()) === 2, await ttyRows())
+
+    // 另一个 client 抢同一串口：agent 必须拒绝（本地预检查管不到对端）
+    if (C2 && C2TOK) {
+      async function c2(path, opt = {}) {
+        const r = await fetch(C2 + '/api/v1/' + path, {
+          method: opt.method || 'GET',
+          headers: { 'Content-Type': 'application/json', 'X-Rtunnel-Token': C2TOK },
+          body: opt.body === undefined ? undefined : JSON.stringify(opt.body),
+        })
+        return await r.json()
+      }
+      await c2('connection', { method: 'POST', body: { server: '127.0.0.1:' + RP, token: CTOK } })
+      let c2online = false
+      for (let i = 0; i < 30; i++) {
+        await new Promise((r) => setTimeout(r, 300))
+        if ((await c2('status')).state === 'ready') { c2online = true; break }
+      }
+      check('第二个 client 也连上 relay', c2online)
+      await c2('tty', { method: 'POST', body: { devid: DEV, path: TTY1, link: '/tmp/ui-tty1-c2' } })
+      let busy = ''
+      for (let i = 0; i < 12; i++) {
+        await new Promise((r) => setTimeout(r, 200))
+        const st = await c2('status')
+        if (st.tty_error && st.tty_error_ms) { busy = st.tty_error; break }
+      }
+      check('agent 拒绝第二个 owner 并说明原因', busy.includes('tty busy'), busy)
+      check('第二个 client 没有多出会话', ((await c2('status')).ttys || []).length === 0,
+        (await c2('status')).ttys)
+    }
+
+    // 只读监听：与读写会话并存
+    await page.locator('.tty-table .el-table__row', { hasText: TTY1 }).locator('button', { hasText: '只读监听' }).click()
+    await page.waitForTimeout(1500)
+    ttyText = await page.locator('.tty-table').innerText()
+    check('只读监听与读写会话并存', (await ttyRows()) === 3 && ttyText.includes('只读监听'),
+      ttyText.slice(0, 300))
+
+    // 强制接管：旧读写会话和它的监听一起结束
+    await openTty(TTY1, '/tmp/ui-tty1b', '强制接管')
+    ttyText = await page.locator('.tty-table').innerText()
+    check('强制接管替换旧会话', (await ttyRows()) === 2 && ttyText.includes('/tmp/ui-tty1b'),
+      ttyText.slice(0, 300))
+    check('接管后旧链接与监听都不在',
+      !/\/tmp\/ui-tty1(?!b)/.test(ttyText) &&
+        (await page.locator('.tty-table .el-tag', { hasText: '只读监听' }).count()) === 0,
+      ttyText.slice(0, 300))
+    await shot(page, 'client-tty')
+
+    // 串口页：跨设备同一路径互不影响
+    await page.locator('.side-menu .el-menu-item', { hasText: '串口' }).click()
+    await page.waitForTimeout(800)
+    check('串口页汇总所有设备会话', (await ttyRows()) === 2, await ttyRows())
+
+    const ttyPane = page.locator('.panel', { hasText: '打开串口' })
+    const pickDev = ttyPane.locator('.el-form-item').filter({ hasText: '设备' }).first().locator('input')
+    const pickPath = ttyPane.locator('.el-form-item').filter({ hasText: '设备串口' }).locator('input')
+    const pickLink = ttyPane.locator('.el-form-item').filter({ hasText: '本地链接' }).locator('input')
+    await pickDev.fill('uitest2')
+    await pickDev.press('Enter')
+    await page.waitForTimeout(400)
+    await pickPath.fill(TTY1)
+    await pickPath.press('Enter')
+    await pickLink.fill('/tmp/ui-tty1-d2')
+    await ttyPane.locator('button:has-text("打开")').click()
+    await page.waitForTimeout(1500)
+    ttyText = await page.locator('.tty-table').innerText()
+    check('另一台设备可用同一路径再开一条', (await ttyRows()) === 3 && ttyText.includes('uitest2'),
+      ttyText.slice(0, 400))
+    await shot(page, 'client-tty-all')
+
+    // 关掉 TTY2 那条
+    await page.locator('.tty-table .el-table__row', { hasText: '/tmp/ui-tty2' })
+      .locator('button', { hasText: '关闭' }).click()
+    await page.waitForSelector('.el-message-box', { timeout: 5000 })
+    await page.locator('.el-message-box button', { hasText: '关闭' }).click()
+    await page.waitForTimeout(1000)
+    check('关闭一条串口会话', (await ttyRows()) === 2 &&
+      !(await page.locator('.tty-table').innerText()).includes('/tmp/ui-tty2'), await ttyRows())
   }
 
   // ---- 收藏设备：写入 client.db，可按名称搜索 ----------------------------
@@ -218,6 +336,14 @@ const { C, CTOK, RP, FPORT, DEV, check, launch, openPage, shot, finish } = requi
     check('手机：设备详情渲染出信息', (await page.locator('.devid-lg').innerText()).length > 0)
     await shot(page, 'client-mobile-device')
   }
+
+  // 手机上的串口页：列多了表格自己横向滚动，页面本身不能溢出
+  await page.locator('.side-menu .el-menu-item', { hasText: '串口' }).click()
+  await page.waitForTimeout(700)
+  check('手机：串口页无横向溢出',
+    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
+    await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]))
+  await shot(page, 'client-mobile-tty')
 
   check('无脚本错误', errs.length === 0, errs)
 

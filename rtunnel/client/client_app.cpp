@@ -93,7 +93,8 @@ void ClientApp::streamFree(ClientStream* s) {
         hio_set_context(s->local, NULL);
         hio_close(s->local);
     }
-    if (s == tty_stream) tty_stream = nullptr;
+    // 串口流自己的链接：删掉悬空的 symlink，否则工具会打到一个已经回收的 pts
+    if (s->is_tty && s->tty_link[0]) unlink(s->tty_link);
     delete s;
 }
 
@@ -251,6 +252,8 @@ void ClientApp::onLocalRead(ClientStream* s, void* buf, int readbytes) {
         return;
     }
     if (s->state != CS_OPEN) return;
+    // 只读监听：本地工具往 pts 写的东西没有意义，不能反向灌进设备
+    if (s->is_tty && s->tty_monitor) return;
     s->up_bytes += (uint64_t)readbytes;
     // 注意：remote_closed 只表示 C→A 方向已 EOF，A→C 方向仍要转发客户端数据。
     if (s->pending.append(buf, (size_t)readbytes) != 0) {
@@ -310,7 +313,14 @@ ClientStream* ClientApp::streamNew(hio_t* io) {
 }
 
 void ClientApp::onReady() {
-    if (tty_spec[0] && tty_stream == nullptr) openTty();
+    // --tty / 旧版单串口配置：并进恢复列表，和页面打开的串口一起按顺序拉起
+    if (tty_spec[0]) {
+        bool tracked = false;
+        for (auto& r : tty_restore_)
+            if (r.first == tty_spec && r.second == 0) tracked = true;
+        if (!tracked) tty_restore_.push_back({tty_spec, 0});
+    }
+    restoreTtyStreams();
 }
 
 void ClientApp::onAuthInfo(const char* username) {
@@ -318,16 +328,41 @@ void ClientApp::onAuthInfo(const char* username) {
     if (username != NULL && username[0] != '\0') snprintf(user, sizeof(user), "%s", username);
 }
 
-int ClientApp::openTty() {
-    if (!tty_spec[0]) return -1;
-    std::string err;
-    int rc = openTtySpec(tty_spec, err);
-    if (rc != 0) fprintf(stderr, "%s\n", err.c_str());
-    return rc;
+std::string ClientApp::ttySpecOf(const char* devid, const char* path, int baud, int db, int par, int stop,
+                                 const char* link) {
+    char pc = par == 1 ? 'E' : par == 2 ? 'O' : 'N';
+    return std::string(devid) + ":" + path + "@" + std::to_string(baud) + "," +
+           std::to_string(db) + pc + std::to_string(stop) + ":" + (link ? link : "");
+}
+
+ClientStream* ClientApp::findTty(const char* devid, const char* path, int monitor) {
+    for (ClientStream* s = streams; s; s = s->next) {
+        if (!s->is_tty) continue;
+        if (s->tty_monitor != (monitor ? 1 : 0)) continue;
+        if (strcmp(s->tty_devid, devid) == 0 && strcmp(s->tty_path, path) == 0) return s;
+    }
+    return NULL;
+}
+
+// 手动关闭：通知 relay 取消流，删掉本地链接，并从自动恢复列表中移除
+void ClientApp::closeTtyStream(ClientStream* s) {
+    if (!s) return;
+    for (auto it = tty_restore_.begin(); it != tty_restore_.end(); ++it) {
+        if (it->first == s->tty_spec && it->second == s->tty_monitor) {
+            tty_restore_.erase(it);
+            break;
+        }
+    }
+    // 关掉的正好是 --tty / 旧配置里的那条：别让 onReady 再把 spec 加回来
+    if (s->tty_spec == tty_spec) tty_spec[0] = '\0';
+    if (state == 2 && io && !hio_is_closed(io)) rtnp::send(io, rtnp::RESET, s->sid, NULL, 0);
+    // 先摘掉本地回调，避免 hio_close 再回到这条 stream
+    if (s->local && !hio_is_closed(s->local)) hio_set_context(s->local, NULL);
+    streamFree(s);
 }
 
 // devid:/dev/ttyUSB0@115200,8N1:/tmp/board01-tty（最后的 link 可为空）
-int ClientApp::openTtySpec(const std::string& spec, std::string& err) {
+int ClientApp::openTtySpec(const std::string& spec, int monitor, int takeover, std::string& err) {
     size_t c1 = spec.find(':');
     size_t at = spec.find('@', c1 == std::string::npos ? 0 : c1);
     size_t c2 = spec.rfind(':');
@@ -357,6 +392,21 @@ int ClientApp::openTtySpec(const std::string& spec, std::string& err) {
         err = "串口路径必须是绝对路径";
         return -1;
     }
+    // 同一串口只能有一个 owner（agent 也会拦，但本地先挡掉能给出更准确的提示）。
+    // 想同时看同一串口用「只读监听」，想抢回来用「强制接管」。
+    ClientStream* same = findTty(devid.c_str(), path.c_str(), monitor);
+    if (!monitor) {
+        ClientStream* owner = findTty(devid.c_str(), path.c_str(), 0);
+        if (owner && !takeover) {
+            err = "该串口已经打开（" + std::string(owner->tty_link[0] ? owner->tty_link : "另一个会话") +
+                  "）；并行只读请用只读监听，需要独占请用强制接管";
+            return -1;
+        }
+        if (owner && takeover) closeTtyStream(owner);   // 抢占前先释放本机的旧 PTY
+    } else if (same) {
+        err = "该串口已经有只读监听会话";
+        return -1;
+    }
 
     int master = posix_openpt(O_RDWR | O_NOCTTY);
     if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0) {
@@ -377,30 +427,61 @@ int ClientApp::openTtySpec(const std::string& spec, std::string& err) {
     hio_t* pty = hio_get(loop, master);
     if (!pty) { close(master); err = "注册 PTY 到事件循环失败"; return -1; }
 
-    snprintf(tty_spec, sizeof(tty_spec), "%s", spec.c_str());
-    snprintf(tty_devid, sizeof(tty_devid), "%s", devid.c_str());
-    snprintf(tty_path, sizeof(tty_path), "%s", path.c_str());
-    snprintf(tty_link, sizeof(tty_link), "%s", link.c_str());
-    tty_baud = baud; tty_db = db; tty_par = par; tty_stop = stop;
-
     ClientStream* s = streamNew(pty);
     s->is_forward = 1;
     s->state = CS_OPEN;
     s->sid = ++next_sid;
-    tty_stream = s;
+    s->is_tty = 1;
+    s->tty_monitor = monitor ? 1 : 0;
+    s->tty_spec = spec;
+    snprintf(s->tty_devid, sizeof(s->tty_devid), "%s", devid.c_str());
+    snprintf(s->tty_path, sizeof(s->tty_path), "%s", path.c_str());
+    snprintf(s->tty_link, sizeof(s->tty_link), "%s", link.c_str());
+    s->tty_baud = baud; s->tty_db = db; s->tty_par = par; s->tty_stop = stop;
+
+    // 重连后自动恢复；用户手动关闭会从列表里移除
+    bool tracked = false;
+    for (auto& r : tty_restore_)
+        if (r.first == spec && r.second == (monitor ? 1 : 0)) tracked = true;
+    if (!tracked) tty_restore_.push_back({spec, monitor ? 1 : 0});
 
     rtnp::Writer w;
-    w.str(tty_devid);
-    w.str(tty_path);
-    w.u32((uint32_t)tty_baud);
-    w.u8((uint8_t)tty_db);
-    w.u8((uint8_t)tty_par);
-    w.u8((uint8_t)tty_stop);
-    rtnp::send(this->io, rtnp::OPEN, s->sid, w.data, (uint16_t)w.len, rtnp::OPEN_TTY);
-    logf_("[client] tty %s -> %s (%d,%d%c%d)", tty_path,
-        tty_link[0] ? tty_link : slave, tty_baud, tty_db,
-        par == 1 ? 'E' : par == 2 ? 'O' : 'N', tty_stop);
+    w.str(devid.c_str());
+    w.str(path.c_str());
+    w.u32((uint32_t)baud);
+    w.u8((uint8_t)db);
+    w.u8((uint8_t)par);
+    w.u8((uint8_t)stop);
+    int flags = rtnp::OPEN_TTY;
+    if (monitor) flags |= rtnp::OPEN_TTY_MONITOR;
+    if (takeover) flags |= rtnp::OPEN_TTY_TAKEOVER;
+    rtnp::send(this->io, rtnp::OPEN, s->sid, w.data, (uint16_t)w.len, flags);
+    logf_("[client] tty%s %s:%s -> %s (%d,%d%c%d)", monitor ? "(monitor)" : "", devid.c_str(), path,
+        s->tty_link[0] ? s->tty_link : slave, baud, db, par == 1 ? 'E' : par == 2 ? 'O' : 'N', stop);
     return 0;
+}
+
+// 断线重连后按记录恢复串口；先开 owner 再开 monitor，monitor 依赖 owner 存在
+void ClientApp::restoreTtyStreams() {
+    if (tty_restore_.empty()) return;
+    for (int pass = 0; pass < 2; ++pass) {
+        // openTtySpec 可能追加 tty_restore_，用下标遍历避免迭代器失效
+        for (size_t i = 0; i < tty_restore_.size(); ++i) {
+            const std::string spec = tty_restore_[i].first;
+            const int monitor = tty_restore_[i].second;
+            if ((monitor != 0) != (pass == 1)) continue;
+            size_t c1 = spec.find(':');
+            size_t at = spec.find('@', c1 == std::string::npos ? 0 : c1);
+            size_t c2 = spec.rfind(':');
+            if (c1 == std::string::npos || at == std::string::npos || c2 == std::string::npos) continue;
+            std::string dv = spec.substr(0, c1);
+            std::string pa = spec.substr(c1 + 1, at - c1 - 1);
+            if (findTty(dv.c_str(), pa.c_str(), monitor)) continue;
+            std::string err;
+            if (openTtySpec(spec, monitor, 0, err) != 0)
+                logf_w_("[client] 恢复串口失败 %s：%s", spec.c_str(), err.c_str());
+        }
+    }
 }
 
 void ClientApp::onSpawnAgent(const rtnp::Frame* f) {
@@ -557,6 +638,11 @@ void ClientApp::onFrame(rtnp::Frame* f) {
         rtnp::Reader r(f->payload, f->len);
         uint16_t code = r.u16();
         logf_w_("[client] OPEN_FAIL sid=%u code=%u", s->sid, code);
+        if (s->is_tty && f->len > 2) {
+            tty_error_.assign((const char*)f->payload + 2, (size_t)(f->len - 2));
+            tty_error_ms_ = loop ? hloop_now_ms(loop) : 1;
+            logf_w_("[client] tty open failed: %s", tty_error_.c_str());
+        }
         uint8_t rep = 0x01;
         if (code == rtnp::DEVICE_OFFLINE || code == rtnp::TIMEOUT) rep = 0x04;
         else if (code == rtnp::TARGET_REFUSED) rep = 0x05;
@@ -572,7 +658,7 @@ void ClientApp::onFrame(rtnp::Frame* f) {
         if (s->state != CS_OPEN || s->local == NULL) return;
         if (f->len > 0) {
             int wr = hio_write(s->local, f->payload, f->len);
-            if (s == tty_stream) logf_d_("[client] tty write %d -> %d", f->len, wr);
+            if (s->is_tty) logf_d_("[client] tty write %d -> %d", f->len, wr);
             s->unacked += f->len;
             s->down_bytes += (uint64_t)f->len;
         }
@@ -588,7 +674,21 @@ void ClientApp::onFrame(rtnp::Frame* f) {
         return;
     }
     case rtnp::CLOSE:
+        // owner 关闭时 agent 会连坐关闭监听流；监听不会自己恢复，从重连列表里摘掉
+        if (s->is_tty && s->tty_monitor) {
+            for (auto it = tty_restore_.begin(); it != tty_restore_.end(); ++it) {
+                if (it->first == s->tty_spec && it->second == 1) {
+                    tty_restore_.erase(it);
+                    break;
+                }
+            }
+        }
         s->remote_closed = 1;
+        if (s->is_tty) {
+            // 串口没有半关闭语义：对端关掉（owner 关闭或接管）后本地 PTY 直接回收
+            streamFree(s);
+            return;
+        }
         if (s->local == NULL) { streamFree(s); return; }
         if (hio_write_is_complete(s->local)) {
             shutdown(hio_fd(s->local), SHUT_WR);
@@ -610,15 +710,8 @@ void ClientApp::onFrame(rtnp::Frame* f) {
 
 void ClientApp::onLinkDown() {
     resetDeviceCache();
-    tty_stream = nullptr;
-    while (streams) {
-        ClientStream* s = streams;
-        streams = s->next;
-        if (s->close_timer) htimer_del(s->close_timer);
-        if (s->local && !hio_is_closed(s->local)) hio_close(s->local);
-        if (s->open_timer) htimer_del(s->open_timer);
-        delete s;
-    }
+    // tty_restore_ 保留：重连后 onReady() 会按原参数重新拉起
+    while (streams) streamFree(streams);
 }
 
 // 换了 relay：随需 agent 仍绑在旧 relay 上，杀掉让新 relay 重新触发拉起
@@ -820,6 +913,17 @@ bool ClientApp::saveForwardsDb(std::string& err) {
         list.push_back(std::move(f));
     }
     return store_->saveForwards(list, err);
+}
+
+// 串口恢复列表存到 settings.tty：JSON 数组，旧版本是单个 spec 字符串，读取时兼容
+bool ClientApp::saveTtyDb(std::string& err) {
+    if (!store_) {
+        err = "配置库未打开";
+        return false;
+    }
+    nlohmann::json arr = nlohmann::json::array();
+    for (auto& r : tty_restore_) arr.push_back({{"spec", r.first}, {"monitor", r.second}});
+    return store_->set("tty", arr.dump(), err);
 }
 
 // ---------------------------------------------------------------- 设备目录
@@ -1040,7 +1144,12 @@ std::string ClientApp::webDevicesJson() {
         for (int i = 0; i < nfwd; ++i)
             if (devid == fwd[i].devid) ++n;
         o["forward_count"] = n;
-        o["tty_open"] = tty_stream != nullptr && devid == tty_devid;
+        int tn = 0;
+        for (ClientStream* s = streams; s; s = s->next) {
+            if (s->is_tty && !s->tty_monitor && devid == s->tty_devid) ++tn;
+        }
+        o["tty_open"] = tn > 0;
+        o["tty_count"] = tn;
     }
 
     uint64_t now = loop ? hloop_now_ms(loop) : 0;
@@ -1154,27 +1263,54 @@ std::string ClientApp::webStatusJson() {
     }
     j["forwards"] = std::move(fwds);
 
+    // 串口可以同时开多条（不同设备/不同路径，或同一条的只读监听）。
+    // tty 保留为第一条，兼容旧页面；新页面用 ttys 数组。
+    json ttys = json::array();
     json tty;
-    tty["open"] = tty_stream != nullptr;
-    tty["devid"] = tty_devid;
-    tty["path"] = tty_path;
-    tty["link"] = tty_link;
-    tty["baud"] = tty_baud;
-    tty["data_bits"] = tty_db;
-    tty["parity"] = tty_par;
-    tty["stop_bits"] = tty_stop;
-    if (tty_link[0]) {
-        char buf[256] = {0};
-        ssize_t n = readlink(tty_link, buf, sizeof(buf) - 1);
-        if (n > 0) tty["pts"] = std::string(buf, (size_t)n);
+    bool tty_first = true;
+    for (ClientStream* s = this->streams; s; s = s->next) {
+        if (!s->is_tty) continue;
+        json t;
+        t["sid"] = s->sid;
+        t["devid"] = s->tty_devid;
+        t["path"] = s->tty_path;
+        t["link"] = s->tty_link;
+        t["baud"] = s->tty_baud;
+        t["data_bits"] = s->tty_db;
+        t["parity"] = s->tty_par;
+        t["stop_bits"] = s->tty_stop;
+        t["monitor"] = s->tty_monitor != 0;
+        t["state"] = streamStateText(s->state);
+        t["up"] = s->up_bytes;
+        t["down"] = s->down_bytes;
+        if (s->tty_link[0]) {
+            char buf[256] = {0};
+            ssize_t n = readlink(s->tty_link, buf, sizeof(buf) - 1);
+            if (n > 0) t["pts"] = std::string(buf, (size_t)n);
+        }
+        if (tty_first) {
+            t["open"] = true;
+            tty = t;
+            tty_first = false;
+        }
+        ttys.push_back(std::move(t));
+    }
+    if (tty_first) {
+        tty["open"] = false;
+        tty["devid"] = std::string();
+        tty["path"] = std::string();
+        tty["link"] = std::string();
     }
     j["tty"] = std::move(tty);
+    j["ttys"] = std::move(ttys);
+    j["tty_error"] = tty_error_;
+    j["tty_error_ms"] = tty_error_ms_;
 
     json sarr = json::array();
     for (ClientStream* s = this->streams; s; s = s->next) {
         json o;
         o["sid"] = s->sid;
-        o["kind"] = s == tty_stream ? "tty" : s->is_forward ? "forward" : "socks";
+        o["kind"] = s->is_tty ? "tty" : s->is_forward ? "forward" : "socks";
         o["state"] = streamStateText(s->state);
         if (s->local && !hio_is_closed(s->local))
             o["peer"] = addrText(hio_peeraddr(s->local));
@@ -1313,13 +1449,15 @@ std::string ClientApp::webCommand(const std::string& op, const std::string& body
     }
 
     if (op == "tty.open") {
-        if (tty_stream) { out["error"] = "串口已打开，请先关闭"; return out.dump(); }
         std::string devid = b.value("devid", std::string());
         std::string path = b.value("path", std::string());
         std::string link = b.value("link", std::string());
         int baud = b.value("baud", 115200);
         int db = b.value("data_bits", 8);
         int stop = b.value("stop_bits", 1);
+        bool monitor = b.value("monitor", false);
+        bool takeover = b.value("takeover", false);
+        if (takeover) monitor = false;
         int par = 0;
         if (b.contains("parity")) {
             if (b["parity"].is_number()) par = b["parity"].get<int>();
@@ -1329,33 +1467,30 @@ std::string ClientApp::webCommand(const std::string& op, const std::string& body
                 else if (!p.empty() && (p[0] == 'O' || p[0] == 'o')) par = 2;
             }
         }
-        char pc = par == 1 ? 'E' : par == 2 ? 'O' : 'N';
-        std::string spec = devid + ":" + path + "@" + std::to_string(baud) + "," +
-                           std::to_string(db) + pc + std::to_string(stop) + ":" + link;
-        if (openTtySpec(spec, err) != 0) { out["error"] = err; return out.dump(); }
-        if (store_) {
-            std::string se;
-            if (!store_->set("tty", tty_spec, se)) out["warning"] = "已打开，但保存失败：" + se;
-        }
+        std::string spec = ttySpecOf(devid.c_str(), path.c_str(), baud, db, par, stop, link.c_str());
+        if (openTtySpec(spec, monitor, takeover, err) != 0) { out["error"] = err; return out.dump(); }
+        std::string se;
+        if (!saveTtyDb(se)) out["warning"] = "已打开，但保存失败：" + se;
         out["ok"] = true;
         return out.dump();
     }
 
     if (op == "tty.close") {
-        if (tty_stream) {
-            hio_t* local = tty_stream->local;
-            tty_stream = nullptr;
-            if (local) hio_close(local);
+        ClientStream* target = NULL;
+        if (b.contains("sid") && b["sid"].is_number()) {
+            long long sid = b["sid"].get<long long>();
+            for (ClientStream* s = streams; s; s = s->next)
+                if (s->is_tty && (long long)s->sid == sid) { target = s; break; }
+        } else {
+            std::string devid = b.value("devid", std::string());
+            std::string path = b.value("path", std::string());
+            bool monitor = b.value("monitor", false);
+            target = findTty(devid.c_str(), path.c_str(), monitor ? 1 : 0);
         }
-        if (tty_link[0]) {
-            unlink(tty_link);
-            tty_link[0] = '\0';
-        }
-        tty_spec[0] = '\0';
-        if (store_) {
-            std::string se;
-            if (!store_->set("tty", "", se)) out["warning"] = "已关闭，但保存失败：" + se;
-        }
+        if (!target) { out["error"] = "没有这条串口会话"; return out.dump(); }
+        closeTtyStream(target);
+        std::string se;
+        if (!saveTtyDb(se)) out["warning"] = "已关闭，但保存失败：" + se;
         out["ok"] = true;
         return out.dump();
     }
@@ -1514,7 +1649,21 @@ int ClientApp::run(int argc, char** argv) {
             }
         }
     }
-    if (!saved.tty.empty()) snprintf(tty_spec, sizeof(tty_spec), "%s", saved.tty.c_str());
+    if (!saved.tty.empty()) {
+        if (saved.tty[0] == '[') {
+            // 多串口：{"spec","monitor"} 数组
+            auto arr = nlohmann::json::parse(saved.tty, nullptr, false);
+            if (arr.is_array()) {
+                for (auto& e : arr) {
+                    if (!e.is_object()) continue;
+                    std::string sp = e.value("spec", std::string());
+                    if (!sp.empty()) tty_restore_.push_back({sp, e.value("monitor", false) ? 1 : 0});
+                }
+            }
+        } else {
+            snprintf(tty_spec, sizeof(tty_spec), "%s", saved.tty.c_str());
+        }
+    }
     for (const auto& f : saved.forwards) {
         if (nfwd >= 8) break;
         if (!validDevid(f.devid.c_str())) continue;

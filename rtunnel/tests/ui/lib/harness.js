@@ -11,9 +11,13 @@ const { chromium } = require('playwright')
 const A = process.env.A || ''
 const L = process.env.L || ''
 const C = process.env.C || ''
+const C2 = process.env.C2 || ''
+const C2TOK = process.env.C2TOK || ''
 const CTOK = process.env.CTOK || ''
 const RP = process.env.RP || ''
 const FPORT = process.env.FPORT || ''
+const TTY1 = process.env.TTY1 || ''
+const TTY2 = process.env.TTY2 || ''
 const T = process.env.T || ''
 const DEV = process.env.DEV || 'uitest'
 const DEV2 = process.env.DEV2 || 'uitest2'
@@ -108,7 +112,7 @@ function finish() {
 }
 
 module.exports = {
-  A, L, C, CTOK, RP, FPORT, T, DEV, DEV2, USER, PASS, ART,
+  A, L, C, C2, CTOK, C2TOK, RP, FPORT, TTY1, TTY2, T, DEV, DEV2, USER, PASS, ART,
   check, skip, launch, openPage, login, openDevice, shot, sorted, finish,
   chromium,
 }

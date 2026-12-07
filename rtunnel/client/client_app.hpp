@@ -10,6 +10,7 @@
 #include <map>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 enum ClientStreamState {
     CS_HANDSHAKE = 0,
@@ -38,6 +39,14 @@ struct ClientStream {
     uint64_t      down_bytes = 0;   // 设备 -> 本地
     rtnp::Buffer  hs;               // SOCKS5 握手缓冲 / 未发送数据
     rtnp::Buffer  pending;          // 受 credit 限制的待发数据
+    // 串口流：一条流一个本地 PTY，彼此独立；devid+path 才是流身份
+    int           is_tty = 0;
+    int           tty_monitor = 0;
+    std::string   tty_spec;           // 打开时的 spec，用于关闭/重连恢复时精确匹配
+    char          tty_devid[128] = {0};
+    char          tty_path[256] = {0};
+    char          tty_link[256] = {0};
+    int           tty_baud = 115200, tty_db = 8, tty_par = 0, tty_stop = 1;
     htimer_t*     open_timer = nullptr;
     htimer_t*     close_timer = nullptr;  // 半关闭 60s 超时
     ClientStream* next = nullptr;
@@ -73,12 +82,9 @@ public:
         char  devid[128] = {0};
         pid_t pid = -1;
     } children[8];
-    ClientStream* tty_stream = nullptr;
-    char        tty_spec[512] = {0};
-    char        tty_path[256] = {0};   // agent 侧串口
-    char        tty_link[256] = {0};   // 本地 pts 链接
-    char        tty_devid[128] = {0};
-    int         tty_baud = 115200, tty_db = 8, tty_par = 0, tty_stop = 1;
+    char        tty_spec[512] = {0};   // --tty / 首条串口，重连后自动恢复
+    // 打开过的串口（spec, monitor）：断线重连后按顺序恢复；手动关闭会移除
+    std::vector<std::pair<std::string, int>> tty_restore_;
     ClientStream* streams = nullptr;
     uint32_t    next_sid = 0;
 
@@ -97,6 +103,11 @@ public:
     std::unordered_map<std::string, uint64_t>    dev_info_req_ms_;
     std::map<uint32_t, std::string>              dev_info_pending_;  // sid -> devid
     uint32_t    next_ctl_sid_ = 0x40000000;
+
+    // OPEN 是异步的：串口被别的会话占用时 agent 会立刻回 OPEN_FAIL，
+    // 页面已经拿到 ok，只能把失败原因放进状态里让下一次轮询提示出来。
+    std::string tty_error_;
+    uint64_t    tty_error_ms_ = 0;
 
     // 本地 Web 控制台（--web）。只监听回环地址；非回环必须配 --web-token。
     char        web_spec[256] = {0};
@@ -141,14 +152,19 @@ private:
     void          onLocalWrite(ClientStream* s);
     void          onLocalClose(ClientStream* s);
     ClientStream* streamNew(hio_t* io);
-    int           openTty();
-    int           openTtySpec(const std::string& spec, std::string& err);
+    int           openTtySpec(const std::string& spec, int monitor, int takeover, std::string& err);
+    ClientStream* findTty(const char* devid, const char* path, int monitor);
+    void          closeTtyStream(ClientStream* s);
+    void          restoreTtyStreams();
+    static std::string ttySpecOf(const char* devid, const char* path, int baud, int db, int par, int stop,
+                                 const char* link);
     int           startSocks(std::string& err);
     void          stopSocks();
     int           addForward(const char* host, int listen_port, const char* devid,
                              int target_port, std::string& err);
     int           delForward(int listen_port, std::string& err);
     bool          saveForwardsDb(std::string& err);
+    bool          saveTtyDb(std::string& err);
     void          onLocalAccept(hio_t* io);
     void          onFwdAccept(hio_t* io);
     void          onSpawnAgent(const rtnp::Frame* f);

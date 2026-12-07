@@ -125,6 +125,7 @@ RP=$(free_port)
 AP=$(free_port)
 LP=$(free_port)
 CP=$(free_port)
+CP2=$(free_port)
 FPORT=$(free_port)
 ART="$T/artifacts"
 mkdir -p "$T/files/dir1" "$T/files2" "$ART" "$T/certs"
@@ -141,10 +142,14 @@ printf 'hello' > "$T/files2/other.txt"
 AGENT_PID=""
 AGENT2_PID=""
 CLIENT_PID=""
+CLIENT2_PID=""
 RELAY_PID=""
+PTY_PIDS=()
 
 cleanup() {
   local rc=$?
+  for p in "${PTY_PIDS[@]}"; do kill "$p" 2>/dev/null; done
+  [ -n "$CLIENT2_PID" ] && kill "$CLIENT2_PID" 2>/dev/null
   [ -n "$CLIENT_PID" ] && kill "$CLIENT_PID" 2>/dev/null
   [ -n "$AGENT2_PID" ] && kill "$AGENT2_PID" 2>/dev/null
   [ -n "$AGENT_PID" ] && kill "$AGENT_PID" 2>/dev/null
@@ -155,6 +160,7 @@ cleanup() {
     echo "--- relay.log ---"; tail -15 "$T/relay.log" 2>/dev/null
     echo "--- agent.log ---"; tail -15 "$T/agent.log" 2>/dev/null
     echo "--- client.log ---"; tail -15 "$T/client.log" 2>/dev/null
+    echo "--- client2.log ---"; tail -10 "$T/client2.log" 2>/dev/null
   else
     rm -rf "$T"
   fi
@@ -164,12 +170,35 @@ trap cleanup EXIT
 trap 'exit 143' TERM INT
 
 # ---- 启动 relay + 两台 agent ---------------------------------------------
-echo "临时目录 $T  relay=$AP admin=$AP local=$LP client=$CP"
+echo "临时目录 $T  relay=$AP admin=$AP local=$LP client=$CP client2=$CP2"
+
+# 串口用例要真实的 tty：起两个守护进程各持有自己的 PTY，把 slave 路径给 agent
+mkpty() {
+  local out=$1
+  python3 - "$out" <<'PY' &
+import os, pty, sys, time
+out = sys.argv[1]
+m, s = pty.openpty()
+open(out, 'w').write(os.ttyname(s))
+try:
+    while True:
+        time.sleep(3600)
+except KeyboardInterrupt:
+    pass
+PY
+  PTY_PIDS+=($!)
+  for _ in $(seq 1 50); do [ -s "$out" ] && break; sleep 0.1; done
+}
+mkpty "$T/tty1.path"
+mkpty "$T/tty2.path"
+TTY1=$(cat "$T/tty1.path" 2>/dev/null)
+TTY2=$(cat "$T/tty2.path" 2>/dev/null)
+[ -n "$TTY1" ] && [ -n "$TTY2" ] || { echo "创建测试 PTY 失败" >&2; exit 3; }
 
 cat > "$T/agent.json" <<JSON
 {
   "allow": [22],
-  "allow_tty": ["/dev/ttyS0"],
+  "allow_tty": ["$TTY1", "$TTY2"],
   "shell": true,
   "ota": false,
   "reboot": true,
@@ -196,6 +225,7 @@ JSON
 cat > "$T/agent2.json" <<JSON
 {
   "allow": [22],
+  "allow_tty": ["$TTY1"],
   "shell": true,
   "ota": false,
   "file_dir": "$T/files2",
@@ -331,6 +361,15 @@ for _ in $(seq 1 50); do
   sleep 0.2
 done
 
+# 第二个 client：验证「另一个客户端占用同一串口」时 agent 会拒绝（本地预检查管不到对端）
+"$BIN/rtunnel-client" --web "127.0.0.1:$CP2" --web-token uitok2 --db "$T/client2.db" \
+  >"$T/client2.log" 2>&1 &
+CLIENT2_PID=$!
+for _ in $(seq 1 50); do
+  if curl -fsS -o /dev/null 2>/dev/null -H 'X-Rtunnel-Token: uitok2' "http://127.0.0.1:$CP2/api/v1/status"; then break; fi
+  sleep 0.2
+done
+
 # 任务样本：任务列表和 OTA 页需要多行才能验证排序。
 # 统一任务表里逐 kind 的差异都在 payload/progress，devid/file_name 是生成列。
 python3 - "$T/a.db" <<'PY'
@@ -359,7 +398,9 @@ PY
 export A="http://127.0.0.1:$AP"
 export L="http://127.0.0.1:$LP"
 export C="http://127.0.0.1:$CP"
-export CTOK RP FPORT
+export C2="http://127.0.0.1:$CP2"
+export C2TOK=uitok2
+export CTOK RP FPORT TTY1 TTY2
 export T ART DEV=uitest DEV2=uitest2
 export UI_ARTIFACTS="$ART"
 

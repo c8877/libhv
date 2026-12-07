@@ -121,6 +121,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { api } from '../api.js'
+import { capsOf, hasCaps } from '../perm.js'
 
 const props = defineProps({
   status: { type: Object, default: null },
@@ -170,57 +171,6 @@ const updatedText = computed(() => {
   if (s < 60) return s + ' 秒前'
   return Math.round(s / 60) + ' 分钟前'
 })
-
-// 列表只展示「agent 支持且当前账号有权限」的能力，避免点了才发现被 ACL 拒绝。
-function capsOf(row) {
-  const c = row.caps || {}
-  const a = row.acl || {}
-  return {
-    ports: (c.ports || []).filter((p) => portAllowed(a.ports, p)),
-    tty: (c.tty || []).filter((t) => ttyAllowed(a.tty, t)),
-    shell: !!(c.shell && a.shell),
-    file: !!(c.file && Number(a.file) > 0),
-    local_web: c.local_web,
-  }
-}
-
-function hasCaps(row) {
-  const c = capsOf(row)
-  return !!(c.shell || c.ports.length || c.tty.length || c.file || c.local_web)
-}
-
-// 权限组的端口/串口写法："22,8080,9000-9100,*" / "/dev/ttyS*,/dev/ttyUSB0"
-function portAllowed(spec, port) {
-  if (!spec) return false
-  for (const part of String(spec).split(',')) {
-    const one = part.trim()
-    if (!one) continue
-    if (one === '*') return true
-    const dash = one.indexOf('-')
-    if (dash < 0) {
-      if (Number(one) === Number(port)) return true
-    } else {
-      const lo = Number(one.slice(0, dash))
-      const hi = Number(one.slice(dash + 1))
-      if (lo <= port && port <= hi) return true
-    }
-  }
-  return false
-}
-
-function ttyAllowed(spec, path) {
-  if (!spec) return false
-  for (const part of String(spec).split(',')) {
-    const one = part.trim()
-    if (!one) continue
-    if (one.endsWith('*')) {
-      if (path.startsWith(one.slice(0, -1))) return true
-    } else if (one === path) {
-      return true
-    }
-  }
-  return false
-}
 
 function open(row) {
   emit('open', row.devid)

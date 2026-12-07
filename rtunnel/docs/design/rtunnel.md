@@ -594,6 +594,11 @@ StreamMeta { a_conn_id, a_sid, c_conn_id, c_sid, state, opened_at }
     `device.terminal` → shell，`device.tty.read` → 只读串口，`device.tty.write` → 写串口/接管，
     `file.read/write` → 文件只读/读写，`device.svc` → 服务管理。`device.view` 只控制可见性，
     不再隐含服务启停；串口只读用户打开的是 `O_RDONLY` 流，写方向在 agent 侧丢弃。
+  - 串口并发语义由 **agent 强制**，不只靠客户端预检查：同一个 `devid + tty_path` 只允许一个
+    读写 owner，不带 `TAKEOVER` 的第二个 OPEN 回 `OPEN_FAIL(TARGET_REFUSED, "tty busy…")`；
+    `OPEN_TTY_MONITOR` 可以挂到现有 owner 上做只读扇出（owner 关闭时 agent 连带 `CLOSE`
+    所有监听流并回收）；`OPEN_TTY_TAKEOVER` 先关掉该路径上的 owner（监听随之结束）再独占打开。
+    不同路径、不同设备互不影响；每条流仍有独立 sid 与 credit，多路串口不会互相阻塞。
 - **撤权即时性**：令牌吊销/轮换、账号停用/删除、权限组变更都会让 relay 关闭该主体的
   已建立连接（含其下所有流），客户端必须重新认证；新流在 `OPEN` 时按当前规则重新判定。
   管理台自己的 WebSocket（终端/串口/文件/服务/设备代理）同样登记了所属账号与 atk 令牌：

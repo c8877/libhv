@@ -125,6 +125,19 @@ build/bin/rtunnel-client --web 127.0.0.1:8081
 重新进入设备页会直接回填。令牌是明文存储，依赖目录/文件权限保护；多人共用的机器上不要把
 配置库放到共享目录。`--db PATH` 可以换位置。
 
+串口会话可以多路，每路一个本地 PTY：
+
+- `GET /api/v1/status` 的 `ttys` 数组返回全部会话（sid、设备、路径、模式、本地链接、PTY、
+  收发字节）；`tty` 字段保留第一条，兼容旧调用。
+- 打开：`POST /api/v1/tty`，body 为 `devid/path/baud/data_bits/parity/stop_bits/link`，
+  可选 `monitor`（只读监听）和 `takeover`（强制接管，需要 `device.tty.write`）。
+- 同一路径同时只能有一个读写 owner：本机会先拦下重复普通打开；别的客户端占用时 agent 回
+  `OPEN_FAIL(TARGET_REFUSED, "tty busy…")`，控制台把失败原因提示出来，不会出现「显示成功但没会话」。
+- 只读监听挂到现有 owner 上收同一份数据，写方向丢弃；owner 关闭时监听会话一并结束。
+  强制接管会先断开该路径上的读写会话（及其监听），再独占打开。
+- 关闭：`POST /api/v1/tty?action=close`，body 传 `sid`，或 `devid/path/monitor`。
+  关闭会删除本地链接；断线重连后按 `settings.tty` 里记录的会话列表自动恢复。
+
 控制台前端与管理台、设备本地页共用 Vue 3 + Element Plus，源码在
 `rtunnel/relay/admin/web/src/client`；构建成单文件后内嵌进客户端二进制：
 

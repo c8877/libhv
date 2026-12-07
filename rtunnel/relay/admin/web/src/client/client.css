@@ -599,3 +599,20 @@
 .app-main .el-descriptions__table {
   table-layout: fixed;
 }
+
+/* 串口会话表：路径和模式标签一行，路径过长时省略而不是把表格撑宽 */
+.app-main .tty-path {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.app-main .tty-path .one-line {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.app-main .tty-path .el-tag {
+  flex: 0 0 auto;
+}

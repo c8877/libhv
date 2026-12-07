@@ -157,77 +157,14 @@
         </el-tab-pane>
 
         <el-tab-pane label="串口" name="tty">
-          <div v-if="ttyOpenHere" class="panel-head">
-            <h2>串口已转发到本机</h2>
-            <el-tag disable-transitions type="success" size="small">已打开</el-tag>
-          </div>
-          <template v-if="ttyOpenHere">
-            <el-descriptions :column="narrow ? 1 : 2" size="small" border :label-width="narrow ? '76px' : '88px'">
-              <el-descriptions-item label="设备串口"><span class="mono">{{ ttyInfo.path }}</span></el-descriptions-item>
-              <el-descriptions-item label="参数">{{ ttyParamText }}</el-descriptions-item>
-              <el-descriptions-item label="本地链接"><span class="mono">{{ ttyInfo.link }}</span></el-descriptions-item>
-              <el-descriptions-item label="PTY"><span class="mono">{{ text(ttyInfo.pts) }}</span></el-descriptions-item>
-            </el-descriptions>
-            <div class="muted hint">任何串口工具打开上面的本地链接即可；关闭后链接会被删除。</div>
-            <el-button class="tty-close" type="danger" plain @click="closeTty">关闭串口转发</el-button>
-          </template>
-
-          <template v-else>
-            <el-form
-              ref="ttyRef"
-              :model="tty"
-              :rules="ttyRules"
-              label-position="top"
-              class="add-form"
-              @submit.prevent
-            >
-              <div class="form-row">
-                <el-form-item label="设备串口" prop="path">
-                  <el-select
-                    v-model="tty.path"
-                    class="mono w220"
-                    placeholder="/dev/ttyS0"
-                    filterable
-                    allow-create
-                    default-first-option
-                  >
-                    <el-option v-for="t in ttyOptions" :key="t" :value="t" :label="t" />
-                  </el-select>
-                </el-form-item>
-                <el-form-item label="波特率" prop="baud">
-                  <el-input-number v-model="tty.baud" class="w140" :min="300" :max="4000000" :step="100" />
-                </el-form-item>
-                <el-form-item label="数据位">
-                  <el-select v-model="tty.dataBits" class="w90">
-                    <el-option :value="8" label="8" />
-                    <el-option :value="7" label="7" />
-                    <el-option :value="6" label="6" />
-                    <el-option :value="5" label="5" />
-                  </el-select>
-                </el-form-item>
-                <el-form-item label="校验">
-                  <el-select v-model="tty.parity" class="w90">
-                    <el-option value="N" label="无" />
-                    <el-option value="E" label="偶" />
-                    <el-option value="O" label="奇" />
-                  </el-select>
-                </el-form-item>
-                <el-form-item label="停止位">
-                  <el-select v-model="tty.stopBits" class="w90">
-                    <el-option :value="1" label="1" />
-                    <el-option :value="2" label="2" />
-                  </el-select>
-                </el-form-item>
-                <el-form-item label="本地链接" prop="link">
-                  <el-input v-model="tty.link" class="mono w200" placeholder="/tmp/rtunnel-tty" />
-                </el-form-item>
-                <el-form-item class="form-act">
-                  <el-button type="primary" :loading="ttySaving" @click="openTty">打开串口</el-button>
-                </el-form-item>
-              </div>
-            </el-form>
-            <div class="muted hint">工具里设置的波特率不会传到设备，实际参数以这里为准。关闭后重新打开会生成新的 PTY。</div>
-          </template>
+          <TtyManager
+            :status="status"
+            :devid="devid"
+            :device="dev"
+            :prefill="ttyPrefill"
+            @reload="emit('reload')"
+            @opened="rememberTty"
+          />
         </el-tab-pane>
 
         <el-tab-pane label="快捷入口" name="quick">
@@ -299,6 +236,8 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Refresh, Star } from '@element-plus/icons-vue'
 import { api } from '../api.js'
+import { portAllowed, ttyAllowed } from '../perm.js'
+import TtyManager from '../components/TtyManager.vue'
 
 const props = defineProps({
   devid: { type: String, required: true },
@@ -316,12 +255,9 @@ const saveForm = reactive({ name: '', note: '' })
 const prefsApplied = ref(false)
 
 const fwdRef = ref(null)
-const ttyRef = ref(null)
 const fwdSaving = ref(false)
-const ttySaving = ref(false)
 
 const fwd = reactive({ host: '127.0.0.1', localPort: 16022, target: 22 })
-const tty = reactive({ path: '', baud: 115200, dataBits: 8, parity: 'N', stopBits: 1, link: '' })
 const webLocalPort = ref(18080)
 
 const detail = computed(() => (info.value && info.value.detail) || null)
@@ -350,7 +286,7 @@ const ttyOptions = computed(() => {
   const list = caps.value.tty || []
   if (!acl.value.tty) return []
   if (acl.value.tty === '*') return list
-  return list.filter((p) => ttyPathAllowed(acl.value.tty, p))
+  return list.filter((p) => ttyAllowed(acl.value.tty, p))
 })
 
 const allowedPorts = computed(() => {
@@ -367,14 +303,7 @@ const hasAnyCap = computed(() => {
 const forwardList = computed(() => (props.status && props.status.forwards) || [])
 const deviceForwards = computed(() => forwardList.value.filter((f) => f.devid === props.devid))
 
-const ttyInfo = computed(() => (props.status && props.status.tty) || null)
-const ttyOpenHere = computed(() => !!(ttyInfo.value && ttyInfo.value.open && ttyInfo.value.devid === props.devid))
-const ttyParamText = computed(() => {
-  const t = ttyInfo.value
-  if (!t) return '-'
-  const par = t.parity === 1 ? 'E' : t.parity === 2 ? 'O' : 'N'
-  return (t.baud || '-') + ' ' + (t.data_bits || 8) + par + (t.stop_bits || 1)
-})
+const ttyPrefill = computed(() => prefsOf())
 
 const socksOn = computed(() => !!(props.status && props.status.socks && props.status.socks.enabled))
 const socksPort = computed(() => (props.status && props.status.socks && props.status.socks.port) || 1080)
@@ -402,10 +331,6 @@ const fwdRules = {
     { type: 'number', min: 1, max: 65535, message: '端口范围 1-65535', trigger: 'change' },
   ],
 }
-const ttyRules = {
-  path: [{ required: true, message: '请选择或填写设备串口', trigger: 'blur' }],
-  link: [{ required: true, message: '请填写本地链接', trigger: 'blur' }],
-}
 
 function text(v) {
   return v === undefined || v === null || v === '' ? '-' : String(v)
@@ -428,38 +353,6 @@ function fmtMem(kb) {
   if (n < 1024) return n + ' KB'
   if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' MB'
   return (n / 1024 / 1024).toFixed(2) + ' GB'
-}
-
-// 权限组的端口写法："22,8080,9000-9100,*"
-function portAllowed(spec, port) {
-  if (!spec) return false
-  for (const part of String(spec).split(',')) {
-    const one = part.trim()
-    if (!one) continue
-    if (one === '*') return true
-    const dash = one.indexOf('-')
-    if (dash < 0) {
-      if (Number(one) === Number(port)) return true
-    } else {
-      const lo = Number(one.slice(0, dash))
-      const hi = Number(one.slice(dash + 1))
-      if (lo <= port && port <= hi) return true
-    }
-  }
-  return false
-}
-
-function ttyPathAllowed(spec, path) {
-  for (const part of String(spec || '').split(',')) {
-    const one = part.trim()
-    if (!one) continue
-    if (one.endsWith('*')) {
-      if (path.startsWith(one.slice(0, -1))) return true
-    } else if (one === path) {
-      return true
-    }
-  }
-  return false
 }
 
 async function valid(formRef) {
@@ -501,14 +394,6 @@ function applyPrefs() {
   const ports = allowedPorts.value
   fwd.localPort = Number(p.forward_local_port) || fwd.localPort
   fwd.target = Number(p.forward_target_port) || ports[0] || fwd.target
-  const list = ttyOptions.value
-  tty.path = (typeof p.tty_path === 'string' && p.tty_path) || list[0] || ''
-  tty.baud = Number(p.tty_baud) || tty.baud
-  tty.dataBits = Number(p.tty_data_bits) || tty.dataBits
-  tty.parity = p.tty_parity === 'E' || p.tty_parity === 'O' ? p.tty_parity : tty.parity
-  tty.stopBits = Number(p.tty_stop_bits) === 2 ? 2 : tty.stopBits
-  tty.link = (typeof p.tty_link === 'string' && p.tty_link) ||
-    ('/tmp/rtunnel-' + String(props.devid).replace(/[^A-Za-z0-9._-]/g, '_') + '-tty')
   webLocalPort.value = Number(p.web_local_port) || webLocalPort.value
   prefsApplied.value = true
 }
@@ -579,56 +464,15 @@ async function removeForward(row) {
   }
 }
 
-async function openTty() {
-  if (!(await valid(ttyRef))) return
-  ttySaving.value = true
-  try {
-    await api('tty', {
-      method: 'POST',
-      body: {
-        devid: props.devid,
-        path: tty.path.trim(),
-        baud: tty.baud,
-        data_bits: tty.dataBits,
-        parity: tty.parity,
-        stop_bits: tty.stopBits,
-        link: tty.link.trim(),
-      },
-    })
-    await remember({
-      tty_path: tty.path.trim(),
-      tty_baud: tty.baud,
-      tty_data_bits: tty.dataBits,
-      tty_parity: tty.parity,
-      tty_stop_bits: tty.stopBits,
-      tty_link: tty.link.trim(),
-    })
-    ElMessage.success('串口已转发到本机')
-    emit('reload')
-    await load()
-  } catch (e) {
-    ElMessage.error(e.message || '打开串口失败')
-  } finally {
-    ttySaving.value = false
-  }
-}
-
-async function closeTty() {
-  try {
-    await ElMessageBox.confirm('关闭后本地 PTY 链接会被删除，正在读写的工具会断开。', '关闭串口转发', {
-      type: 'warning', confirmButtonText: '关闭', cancelButtonText: '取消',
-    })
-  } catch (e) {
-    return
-  }
-  try {
-    await api('tty?action=close', { method: 'POST', body: {} })
-    ElMessage.success('串口已关闭')
-    emit('reload')
-    await load()
-  } catch (e) {
-    ElMessage.error(e.message || '关闭失败')
-  }
+async function rememberTty(p) {
+  await remember({
+    tty_path: p.path,
+    tty_baud: p.baud,
+    tty_data_bits: p.data_bits,
+    tty_parity: p.parity,
+    tty_stop_bits: p.stop_bits,
+    tty_link: p.link,
+  })
 }
 
 async function addWebForward() {
