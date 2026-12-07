@@ -41,14 +41,8 @@
           <el-menu-item index="devices">
             <el-icon><Monitor /></el-icon><span>设备</span>
           </el-menu-item>
-          <el-menu-item index="forwards">
-            <el-icon><Connection /></el-icon><span>端口映射</span>
-          </el-menu-item>
-          <el-menu-item index="tty">
-            <el-icon><Link /></el-icon><span>串口</span>
-          </el-menu-item>
-          <el-menu-item index="sessions">
-            <el-icon><DataLine /></el-icon><span>会话</span>
+          <el-menu-item index="channels">
+            <el-icon><Connection /></el-icon><span>通道</span>
           </el-menu-item>
           <el-menu-item index="settings">
             <el-icon><Setting /></el-icon><span>设置</span>
@@ -94,9 +88,13 @@
             @back="go('devices')"
             @reload="load"
           />
-          <ForwardsPage v-else-if="page === 'forwards'" :status="status" @reload="load" @open="openDevice" />
-          <TtyPage v-else-if="page === 'tty'" :status="status" @reload="load" @open="openDevice" />
-          <SessionsPage v-else-if="page === 'sessions'" :status="status" @reload="load" />
+          <ChannelsPage
+            v-else-if="page === 'channels'"
+            :status="status"
+            @reload="load"
+            @open="openDevice"
+            @settings="go('settings')"
+          />
           <SettingsPage v-else-if="page === 'settings'" :status="status" @reload="load" />
         </main>
       </section>
@@ -107,13 +105,11 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ArrowLeft, Connection, DataLine, Link, Monitor, Setting } from '@element-plus/icons-vue'
+import { ArrowLeft, Connection, Monitor, Setting } from '@element-plus/icons-vue'
 import { api, getToken, setToken } from './api.js'
 import DevicesPage from './pages/DevicesPage.vue'
 import DevicePage from './pages/DevicePage.vue'
-import ForwardsPage from './pages/ForwardsPage.vue'
-import TtyPage from './pages/TtyPage.vue'
-import SessionsPage from './pages/SessionsPage.vue'
+import ChannelsPage from './pages/ChannelsPage.vue'
 import SettingsPage from './pages/SettingsPage.vue'
 
 const page = ref('devices')
@@ -127,9 +123,7 @@ const tokenForm = reactive({ value: '' })
 const titles = {
   devices: '设备',
   device: '设备详情',
-  forwards: '端口映射',
-  tty: '串口转发',
-  sessions: '会话',
+  channels: '通道',
   settings: '设置',
 }
 const pageTitle = computed(() => titles[page.value] || '')

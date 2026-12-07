@@ -616,3 +616,76 @@
 .app-main .tty-path .el-tag {
   flex: 0 0 auto;
 }
+
+/* 通道页：资源与端点都是一行放得下就一行，放不下省略，别把表格撑宽 */
+.app-main .chan-res {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.app-main .chan-local {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.app-main .chan-local .one-line {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.app-main .chan-active {
+  margin-left: 6px;
+}
+
+.app-main .endpoint-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.app-main .form-tip {
+  margin-top: 4px;
+  line-height: 1.5;
+}
+
+.app-main .last-created {
+  margin-top: 12px;
+}
+
+.app-main .empty-box {
+  padding: 24px 8px;
+  text-align: center;
+}
+
+.app-main .empty-title {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.app-main .empty-act {
+  margin-top: 12px;
+}
+
+/* 表格的 #empty 在窄屏会按列宽折行；独立空状态块给一个正常阅读宽度 */
+.app-main .net-empty {
+  padding: 28px 12px;
+}
+
+.app-main .chan-endpoint {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  margin-top: 2px;
+}
+
+.app-main .chan-endpoint .one-line {
+  flex: 1 1 auto;
+  min-width: 0;
+}

@@ -300,6 +300,7 @@ ClientStream* ClientApp::streamNew(hio_t* io) {
     auto* s = new ClientStream{};
     s->app = this;
     s->local = io;
+    s->opened_ms = loop ? hloop_now_ms(loop) : 0;
     s->credit = rtnp::DEFAULT_CREDIT;
     s->next = streams;
     streams = s;
@@ -598,6 +599,7 @@ void ClientApp::onFwdAccept(hio_t* io) {
     }
     ClientStream* s = streamNew(io);
     s->is_forward = 1;
+    s->fwd_port = fwd[idx].listen_port;
     s->state = CS_OPENING;
     s->sid = ++next_sid;
     armOpenTimer(s);
@@ -848,6 +850,7 @@ int ClientApp::startSocks(std::string& err) {
         logf_("[client] socks5 listening on %s:%d", socks_host, socks_port);
     }
     socks_io = lio;
+    socks_since_ms_ = loop ? hloop_now_ms(loop) : 0;
     return 0;
 }
 
@@ -880,6 +883,7 @@ int ClientApp::addForward(const char* host, int listen_port, const char* devid,
     snprintf(f.devid, sizeof(f.devid), "%s", devid);
     f.target_port = target_port;
     f.listen_io = lio;
+    f.created_ms = loop ? hloop_now_ms(loop) : 0;
     logf_("[client] forward listening on %s:%d -> %s:%d", host, listen_port, devid, target_port);
     return 0;
 }
@@ -1306,6 +1310,88 @@ std::string ClientApp::webStatusJson() {
     j["tty_error"] = tty_error_;
     j["tty_error_ms"] = tty_error_ms_;
 
+    // 通道 = 本地端点 ↔ 设备资源。页面按这个列表展示，不再让用户自己拼
+    // 「监听端口 / 串口路径 / SOCKS」三套模型。
+    json chans = json::array();
+    for (int i = 0; i < nfwd; ++i) {
+        json c;
+        c["id"] = std::string("port:") + fwd[i].devid + ":" + std::to_string(fwd[i].target_port) +
+                  ":" + std::to_string(fwd[i].listen_port);
+        c["kind"] = "port";
+        c["devid"] = fwd[i].devid;
+        c["resource"] = std::to_string(fwd[i].target_port);
+        c["resource_label"] = "TCP " + std::to_string(fwd[i].target_port);
+        c["local"] = std::string(fwd[i].listen_host) + ":" + std::to_string(fwd[i].listen_port);
+        c["listen_port"] = fwd[i].listen_port;
+        c["state"] = fwd[i].listen_io ? "listening" : "closed";
+        c["since_ms"] = fwd[i].created_ms;
+        int active = 0;
+        uint64_t up = 0, down = 0;
+        for (ClientStream* st = streams; st; st = st->next) {
+            if (st->fwd_port != fwd[i].listen_port) continue;
+            active++;
+            up += st->up_bytes;
+            down += st->down_bytes;
+        }
+        c["active"] = active;
+        c["up"] = up;
+        c["down"] = down;
+        chans.push_back(std::move(c));
+    }
+    for (ClientStream* st = streams; st; st = st->next) {
+        if (!st->is_tty) continue;
+        json c;
+        c["id"] = std::string("serial:") + st->tty_devid + ":" + st->tty_path + ":" +
+                  (st->tty_monitor ? "monitor" : "rw");
+        c["kind"] = "serial";
+        c["devid"] = st->tty_devid;
+        c["resource"] = st->tty_path;
+        c["resource_label"] = st->tty_path;
+        c["local"] = st->tty_link[0] ? st->tty_link : st->tty_path;
+        c["state"] = streamStateText(st->state);
+        c["since_ms"] = st->opened_ms;
+        c["monitor"] = st->tty_monitor != 0;
+        c["sid"] = st->sid;
+        c["active"] = st->state == CS_OPEN ? 1 : 0;
+        c["up"] = st->up_bytes;
+        c["down"] = st->down_bytes;
+        c["baud"] = st->tty_baud;
+        c["data_bits"] = st->tty_db;
+        c["parity"] = st->tty_par;
+        c["stop_bits"] = st->tty_stop;
+        if (st->tty_link[0]) {
+            char buf[256] = {0};
+            ssize_t n = readlink(st->tty_link, buf, sizeof(buf) - 1);
+            if (n > 0) c["pts"] = std::string(buf, (size_t)n);
+        }
+        chans.push_back(std::move(c));
+    }
+    if (socks_io) {
+        json c;
+        c["id"] = "net:socks";
+        c["kind"] = "net";
+        c["devid"] = "*";
+        c["resource"] = "*";
+        c["resource_label"] = "任意设备的端口";
+        c["local"] = socks_uds[0] ? std::string("unix:") + socks_uds
+                                  : std::string(socks_host) + ":" + std::to_string(socks_port);
+        c["state"] = "listening";
+        c["since_ms"] = socks_since_ms_;
+        int active = 0;
+        uint64_t up = 0, down = 0;
+        for (ClientStream* st = streams; st; st = st->next) {
+            if (st->is_tty || st->is_forward) continue;
+            active++;
+            up += st->up_bytes;
+            down += st->down_bytes;
+        }
+        c["active"] = active;
+        c["up"] = up;
+        c["down"] = down;
+        chans.push_back(std::move(c));
+    }
+    j["channels"] = std::move(chans);
+
     json sarr = json::array();
     for (ClientStream* s = this->streams; s; s = s->next) {
         json o;
@@ -1492,6 +1578,49 @@ std::string ClientApp::webCommand(const std::string& op, const std::string& body
         std::string se;
         if (!saveTtyDb(se)) out["warning"] = "已关闭，但保存失败：" + se;
         out["ok"] = true;
+        return out.dump();
+    }
+
+    // 统一关闭入口：页面按「通道」展示，不需要知道底层是端口/串口/SOCKS
+    if (op == "channel.close") {
+        std::string kind = b.value("kind", std::string());
+        if (kind == "port") {
+            int lport = b.value("listen_port", 0);
+            if (delForward(lport, err) != 0) { out["error"] = err; return out.dump(); }
+            std::string se;
+            if (!saveForwardsDb(se)) out["warning"] = "已删除，但保存失败：" + se;
+            out["ok"] = true;
+            return out.dump();
+        }
+        if (kind == "serial") {
+            ClientStream* target = NULL;
+            if (b.contains("sid") && b["sid"].is_number()) {
+                long long sid = b["sid"].get<long long>();
+                for (ClientStream* st = streams; st; st = st->next)
+                    if (st->is_tty && (long long)st->sid == sid) { target = st; break; }
+            } else {
+                std::string devid = b.value("devid", std::string());
+                std::string path = b.value("path", std::string());
+                bool monitor = b.value("monitor", false);
+                target = findTty(devid.c_str(), path.c_str(), monitor ? 1 : 0);
+            }
+            if (!target) { out["error"] = "没有这条串口通道"; return out.dump(); }
+            closeTtyStream(target);
+            std::string se;
+            if (!saveTtyDb(se)) out["warning"] = "已关闭，但保存失败：" + se;
+            out["ok"] = true;
+            return out.dump();
+        }
+        if (kind == "net") {
+            stopSocks();
+            if (store_) {
+                std::string se;
+                if (!store_->set("socks", "", se)) out["warning"] = "已停止，但保存失败：" + se;
+            }
+            out["ok"] = true;
+            return out.dump();
+        }
+        out["error"] = "未知通道类型";
         return out.dump();
     }
 

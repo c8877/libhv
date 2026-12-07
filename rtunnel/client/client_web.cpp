@@ -237,6 +237,11 @@ int clientWebStart(ClientApp* app, const std::string& listen, const std::string&
     service->POST("/api/v1/forward", [ctx](HttpRequest* req, HttpResponse* resp) {
         return handleCommand(ctx.get(), req, resp, "forward");
     });
+    // 通道是统一视图：关闭时不再区分底层是端口/串口/SOCKS，由 action 决定
+    service->POST("/api/v1/channel", [ctx](HttpRequest* req, HttpResponse* resp) {
+        if (req->GetParam("action") != "close") return reject(resp, 400, "unsupported action");
+        return handleCommand(ctx.get(), req, resp, "channel.close");
+    });
     service->POST("/api/v1/tty", [ctx](HttpRequest* req, HttpResponse* resp) {
         std::string op = req->GetParam("action");
         return handleCommand(ctx.get(), req, resp, op == "close" ? "tty.close" : "tty.open");

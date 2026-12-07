@@ -36,7 +36,8 @@ const { C, C2, CTOK, C2TOK, RP, FPORT, TTY1, TTY2, DEV, check, launch, openPage,
   await page.waitForTimeout(600)
 
   // ---- 布局与设置页 --------------------------------------------------------
-  check('侧边导航有五项', (await page.locator('.side-menu .el-menu-item').count()) === 5,
+  // 通道是主入口：设备 / 通道 / 设置，不再按端口、串口、会话分三页
+  check('侧边导航是设备/通道/设置', (await page.locator('.side-menu .el-menu-item').count()) === 3,
     await page.locator('.side-menu .el-menu-item').allInnerTexts())
   check('默认进入设备页', (await page.locator('.page-title').innerText()).includes('设备'),
     await page.locator('.page-title').innerText())
@@ -152,12 +153,42 @@ const { C, C2, CTOK, C2TOK, RP, FPORT, TTY1, TTY2, DEV, check, launch, openPage,
     check('设备页映射出现在表格里', tableText.includes(String(FPORT)), tableText)
     check('映射记录带设备 ID', (await page.locator('.app-main').innerText()).includes(DEV))
 
-    // 侧栏端口映射页也能看到同一行
-    await page.locator('.side-menu .el-menu-item', { hasText: '端口映射' }).click()
-    await page.waitForTimeout(800)
-    check('端口映射页共享同一份数据',
-      (await page.locator('.app-main .el-table').innerText()).includes(String(FPORT)),
-      await page.locator('.app-main .el-table').innerText())
+    // 侧栏通道页也能看到同一行：通道是「本机端点 ↔ 设备资源」的统一视图
+    await page.locator('.side-menu .el-menu-item', { hasText: '通道' }).click()
+    await page.waitForSelector('.chan-table', { timeout: 8000 })
+    await page.waitForTimeout(500)
+    check('通道页共享同一份数据',
+      (await page.locator('.chan-table').innerText()).includes(String(FPORT)),
+      await page.locator('.chan-table').innerText())
+
+    // 从通道页建立一条新通道，再关掉
+    const rowsBefore = await page.locator('.chan-table .el-table__row').count()
+    await page.locator('.panel-head button', { hasText: '建立通道' }).click()
+    await page.waitForSelector('.el-dialog', { timeout: 5000 })
+    await shot(page, 'client-channel-create')
+    const devItem = page.locator('.el-dialog .el-form-item').filter({
+      has: page.locator('.el-form-item__label', { hasText: /^设备$/ }),
+    })
+    const pickedDev = await devItem.locator('.el-select').innerText()
+    check('建立通道默认选中在线设备', pickedDev.trim().length > 0, pickedDev)
+    // 资源来自 relay 回的 caps，等它落到下拉里再提交
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.el-dialog .el-form-item:nth-of-type(2) input')
+      return el && String(el.value || '').length > 0
+    }, { timeout: 5000 }).catch(() => {})
+    await page.locator('.el-dialog button:has-text("建立")').click()
+    await page.waitForTimeout(1500)
+    const rowsAfter = await page.locator('.chan-table .el-table__row').count()
+    check('通道页新建立一条通道', rowsAfter === rowsBefore + 1, rowsBefore + '->' + rowsAfter)
+    const lastText = await page.locator('.last-created').innerText().catch(() => '')
+    check('建立后给出本机端点', lastText.includes('127.0.0.1:'), lastText)
+    await page.locator('.chan-table .el-table__row').last().locator('button', { hasText: '关闭' }).click()
+    await page.waitForSelector('.el-message-box', { timeout: 5000 })
+    await page.locator('.el-message-box button', { hasText: '关闭' }).click()
+    await page.waitForTimeout(900)
+    check('关闭后通道从列表消失',
+      (await page.locator('.chan-table .el-table__row').count()) === rowsBefore,
+      await page.locator('.chan-table .el-table__row').count())
   }
 
   // ---- 串口：同设备多路、独占、只读监听、强制接管 ------------------------
@@ -245,8 +276,8 @@ const { C, C2, CTOK, C2TOK, RP, FPORT, TTY1, TTY2, DEV, check, launch, openPage,
       ttyText.slice(0, 300))
     await shot(page, 'client-tty')
 
-    // 串口页：跨设备同一路径互不影响
-    await page.locator('.side-menu .el-menu-item', { hasText: '串口' }).click()
+    // 通道页：跨设备同一路径互不影响（串口表与端口通道在同一页）
+    await page.locator('.side-menu .el-menu-item', { hasText: '通道' }).click()
     await page.waitForTimeout(800)
     check('串口页汇总所有设备会话', (await ttyRows()) === 2, await ttyRows())
 
@@ -302,11 +333,16 @@ const { C, C2, CTOK, C2TOK, RP, FPORT, TTY1, TTY2, DEV, check, launch, openPage,
     await page.locator('.dev-table .el-table__row').count())
   await page.locator('.dev-search input').fill('')
 
-  // ---- 会话页保留 ----------------------------------------------------------
-  await page.locator('.side-menu .el-menu-item', { hasText: '会话' }).click()
-  await page.waitForTimeout(300)
-  check('会话页两张表都在', (await page.locator('.el-table').count()) === 2,
-    await page.locator('.el-table').count())
+  // ---- 通道页：端口 / 串口 / 整机网络三类资源在同一页 -------------------
+  await page.locator('.side-menu .el-menu-item', { hasText: '通道' }).click()
+  await page.waitForSelector('.chan-table', { timeout: 8000 })
+  await page.waitForTimeout(500)
+  const chanMain = await page.locator('.app-main').innerText()
+  check('通道页同时给出端口、串口与整机网络', chanMain.includes('端口') && chanMain.includes('串口') &&
+    chanMain.includes('整机网络'), chanMain.slice(0, 400))
+  check('通道页说明 SOCKS5 用法', chanMain.includes('socks5-hostname') || chanMain.includes('SOCKS5'),
+    chanMain.slice(0, 400))
+  await shot(page, 'client-channels')
 
   // 手机宽度：侧栏折成顶部横向菜单，不能出现横向滚动
   await page.locator('.side-menu .el-menu-item', { hasText: '设备' }).click()
@@ -337,10 +373,11 @@ const { C, C2, CTOK, C2TOK, RP, FPORT, TTY1, TTY2, DEV, check, launch, openPage,
     await shot(page, 'client-mobile-device')
   }
 
-  // 手机上的串口页：列多了表格自己横向滚动，页面本身不能溢出
-  await page.locator('.side-menu .el-menu-item', { hasText: '串口' }).click()
+  // 手机上的通道页（含串口表）：列多了表格自己横向滚动，页面本身不能溢出
+  await page.locator('.side-menu .el-menu-item', { hasText: '通道' }).click()
+  await page.waitForSelector('.tty-table', { timeout: 8000 })
   await page.waitForTimeout(700)
-  check('手机：串口页无横向溢出',
+  check('手机：通道页无横向溢出',
     await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
     await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]))
   await shot(page, 'client-mobile-tty')

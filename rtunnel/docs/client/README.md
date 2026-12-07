@@ -148,13 +148,18 @@ npm run build:client   # → rtunnel/client/web/index.html（构建产物，不�
 
 改完控制台跑 `npm run check:ui`，再跑 `rtunnel/tests/ui/run-ui.sh client/web`。
 
-页面由 client 内置，左侧导航分「设备 / 端口映射 / 串口 / 会话 / 设置」：
+页面由 client 内置，左侧导航是「设备 / 通道 / 设置」。核心模型是**通道**：
+一条通道 = 本机端点 ↔ 设备资源，一个通道对应一条 RTNP 流。
 
 - **设备**：从 relay 拉取当前接入账号权限组可见的在线设备（搜索、按在线/已收藏过滤），
   点进设备详情。收藏的设备会写入 `client.db`，离线后仍能在列表里看到并按上次参数预填。
-- **设备详情**：展示 agent 上报的 sysinfo、能力位和这台设备上的权限；端口转发、串口、
+- **设备详情**：展示 agent 上报的 sysinfo、能力位和这台设备上的权限；端口、串口、
   SOCKS5、设备本地页都绑定当前设备，目标端口/串口路径直接来自 relay 返回的能力与 ACL，
   不用手抄。添加映射或打开串口后会把参数记到 `client.db`，下次进入自动带出。
+- **通道**：端口通道（本机 `127.0.0.1:PORT` → 设备某个 TCP 端口，设备本地页也是这种）、
+  串口通道（本地 PTY ↔ 设备 `/dev/tty*`）、整机网络（SOCKS5，目标写成 `<devid>:<port>`）。
+  端口通道表格显示资源、本机端点、活动连接数、收发与存活时间，可复制端点、直接开浏览器、关闭；
+  「建立通道」按设备能力列出可用端口，自动挑一个没被占用的本地端口。
 - **设置**：relay 地址/令牌、连接状态、SOCKS5 开关。
 
 设备列表依赖 relay 的协议 v2（`DEVICE_LIST_REQ`）；旧 relay 会在页面提示升级 relay，
@@ -166,7 +171,9 @@ npm run build:client   # → rtunnel/client/web/index.html（构建产物，不�
 - **接口**：`GET /api/v1/status`、`GET /api/v1/devices`、`GET /api/v1/device?devid=...`、
   `POST /api/v1/devices`（`action=refresh|save|prefs|delete`）、`POST /api/v1/connection`、
   `POST /api/v1/socks`、`POST /api/v1/forward`、`POST /api/v1/tty?action=open|close`、
+  `POST /api/v1/channel?action=close`（统一关闭：body 带 `kind` 与 `listen_port` / `sid`）、
   `POST /api/v1/child`、`GET /api/v1/health`。
+  `GET /api/v1/status` 里的 `channels` 是页面用的统一通道列表（`kind=port|serial|net`）。
   写请求要求 `Content-Type: application/json`，浏览器跨站请求还会校验 `Origin` 与 `Host` 一致。
 - **串口不是真 UART**：波特率等参数只在打开时传给 agent；本地工具修改 termios 不会同步到
   设备，调制解调器控制线、break、RS485 和硬件流控均不可用。断线重连后 PTY 会重建并更新软链，

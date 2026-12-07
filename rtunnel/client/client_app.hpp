@@ -29,12 +29,14 @@ struct ClientStream {
     hio_t*        local = nullptr;
     int           state = CS_HANDSHAKE;
     int           is_forward = 0;   // 端口映射会话（跳过 SOCKS5 应答）
+    int           fwd_port = 0;     // 该会话来自哪条本地监听（0 = SOCKS5 动态端口）
     int           local_eof = 0;
     int           remote_closed = 0;
     int           paused = 0;
     int           want_shutdown = 0;
     uint32_t      credit = 0;
     uint32_t      unacked = 0;      // 已写入 local 但尚未回 WINDOW 的字节数
+    uint64_t      opened_ms = 0;    // 会话建立时刻
     uint64_t      up_bytes = 0;     // 本地 -> 设备
     uint64_t      down_bytes = 0;   // 设备 -> 本地
     rtnp::Buffer  hs;               // SOCKS5 握手缓冲 / 未发送数据
@@ -70,6 +72,7 @@ public:
         char    devid[128] = {0};
         int     target_port = 0;
         hio_t*  listen_io = nullptr;
+        uint64_t created_ms = 0;    // 通道建立时刻，页面显示存活时间
     } fwd[8];
     int         nfwd = 0;
     int         socks_port = 1080;
@@ -113,6 +116,7 @@ public:
     char        web_spec[256] = {0};
     char        web_token[128] = {0};
     hio_t*      socks_io = nullptr;    // socks5 监听句柄（运行时可开关）
+    uint64_t    socks_since_ms_ = 0;
     long long   start_time = 0;
     ClientStore* store_ = nullptr;     // ~/.rtunnel/client.db（run() 栈上对象）
 
