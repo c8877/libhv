@@ -3052,8 +3052,6 @@ onMounted(() => {
     margin-bottom: 10px;
   }
 }
-</style>
-
 /* ---- 外设：硬件概览 + 分组 ---- */
 .peri-overview {
   background: var(--el-fill-color-lighter);
@@ -3127,3 +3125,4 @@ onMounted(() => {
     display: none;
   }
 }
+</style>
