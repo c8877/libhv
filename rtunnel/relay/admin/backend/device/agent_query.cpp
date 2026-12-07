@@ -767,12 +767,14 @@ int handleAgentSysop(const AdminDeps& d, const HttpContextPtr& ctx) {
         "route_add", "route_del",
         "gpio_read", "gpio_apply", "gpio_release", "rtc_sync",
         "rlimit_set", "core_set", "user_lock", "fw_add", "fw_del",
+        "host", "host_set", "time_set", "i2c", "spi",
     };
     static const std::set<std::string> kWriteOps = {
         "net_link", "net_rename", "net_addr_add", "net_addr_del",
         "net_static", "net_dhcp", "net_confirm", "net_rollback", "route_add", "route_del",
         "gpio_apply", "gpio_release", "rtc_sync",
         "rlimit_set", "core_set", "user_lock", "fw_add", "fw_del",
+        "host_set", "time_set",
     };
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {

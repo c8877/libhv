@@ -42,7 +42,8 @@ const h = require('../lib/harness')
   }
 
   const tabs = await p.locator('.dev-tabs .el-tabs__item').allInnerTexts()
-  h.check('本地页十个 tab', tabs.length === 10 && tabs[0] === '概览' && tabs[9] === '能力', tabs)
+  h.check('本地页十一个 tab', tabs.length === 11 && tabs[0] === '概览' && tabs[1] === '设备管理' &&
+    tabs[10] === '能力', tabs)
   h.check('本地页四个 KPI', (await p.locator('.ov-kpi').count()) === 4)
   const ovText = await p.locator('.ov-wrap').innerText()
   h.check('本地页不显示 relay 会话卡', !ovText.includes('会话'), ovText.slice(0, 200))

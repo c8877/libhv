@@ -26,6 +26,7 @@ SUITES=(
   admin/tables
   admin/tasks
   admin/devices
+  admin/device-mgmt
   admin/batch
   admin/a11y
   admin/mobile

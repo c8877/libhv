@@ -1892,6 +1892,280 @@ static json opDiagSysInfo() {
     return okData("diag", d);
 }
 
+// ------------------------------------------------------------------ 主机与时间
+//
+// 设备管理页要的是一份「设备是谁、现在几点、时区对不对」的快照。
+// 读用 timedatectl + sysfs，写（主机名/时区/校时）需要 root。
+
+static std::string tzFromLocaltime() {
+    char buf[PATH_MAX] = {0};
+    ssize_t n = readlink("/etc/localtime", buf, sizeof(buf) - 1);
+    if (n > 0) {
+        std::string p(buf, (size_t)n);
+        size_t pos = p.find("/zoneinfo/");
+        if (pos != std::string::npos) return p.substr(pos + strlen("/zoneinfo/"));
+    }
+    return trim(readFile("/etc/timezone", 128));
+}
+
+static bool tzValid(const std::string& tz) {
+    if (tz.empty() || tz.size() > 63) return false;
+    if (tz[0] == '/' || tz.find("..") != std::string::npos) return false;
+    for (size_t i = 0; i < tz.size(); ++i) {
+        char c = tz[i];
+        if (!isalnum((unsigned char)c) && c != '/' && c != '_' && c != '-' && c != '+') return false;
+    }
+    return isDir("/usr/share/zoneinfo/" + tz);
+}
+
+static std::string timedateValue(const char* prop) {
+    if (!toolExists("timedatectl")) return std::string();
+    CmdOut r = runCmd(std::vector<std::string>{"timedatectl", "show", "-p", prop, "--value"}, 3000, 512);
+    if (!r.ran || r.exit_code != 0) return std::string();
+    return trim(r.out);
+}
+
+json opHost() {
+    json d;
+    char host[256] = {0};
+    gethostname(host, sizeof host - 1);
+    d["hostname"] = std::string(host);
+    struct utsname u;
+    memset(&u, 0, sizeof u);
+    if (uname(&u) == 0) {
+        d["kernel"] = std::string(u.release);
+        d["arch"] = std::string(u.machine);
+    }
+    else {
+        d["kernel"] = trim(readFile("/proc/sys/kernel/osrelease", 128));
+    }
+    d["os"] = osPrettyName();
+    d["now"] = (long long)time(NULL);
+    double upsec = atof(trim(readFile("/proc/uptime", 128)).c_str());
+    d["uptime_sec"] = (long long)upsec;
+    d["boot_epoch"] = (long long)time(NULL) - (long long)upsec;
+    d["timezone"] = timedateValue("Timezone");
+    if (d["timezone"].get<std::string>().empty()) d["timezone"] = tzFromLocaltime();
+    // NTP 状态：yes/no 之外还有一种「没有 systemd 时间服务」，用 -1 表示未知
+    std::string ntp = timedateValue("NTPSynchronized");
+    d["ntp_synced"] = ntp == "yes" ? 1 : (ntp == "no" ? 0 : -1);
+    d["ntp"] = timedateValue("NTP");
+    d["timedatectl"] = toolExists("timedatectl");
+    d["hwclock"] = toolExists("hwclock");
+    // RTC 走 sysfs：只读，不需要 root，也不依赖 hwclock
+    std::vector<std::string> rtc = listDir("/sys/class/rtc");
+    for (size_t i = 0; i < rtc.size(); ++i) {
+        if (rtc[i].rfind("rtc", 0) != 0) continue;
+        std::string base = "/sys/class/rtc/" + rtc[i];
+        json r;
+        r["name"] = rtc[i];
+        r["date"] = trim(readFile(base + "/date", 32));
+        r["time"] = trim(readFile(base + "/time", 32));
+        r["since_epoch"] = trim(readFile(base + "/since_epoch", 32));
+        d["rtc"] = r;
+        break;
+    }
+    return okData("host", d);
+}
+
+static bool validHostname(const std::string& s) {
+    if (s.empty() || s.size() > 63) return false;
+    if (s[0] == '-' || s[s.size() - 1] == '-') return false;
+    if (s.find("..") != std::string::npos) return false;
+    for (size_t i = 0; i < s.size(); ++i) {
+        char c = s[i];
+        if (!isalnum((unsigned char)c) && c != '-' && c != '.') return false;
+    }
+    return true;
+}
+
+json opHostSet(const json& p) {
+    json out;
+    if (!rootOnly("host_set", out)) return out;
+    std::string name = getStr(p, "hostname", 63);
+    if (!validHostname(name)) return fail("host_set", "主机名只能是字母、数字、点与连字符，长度 1–63");
+    // 先落 /etc/hostname（重启后仍生效），再改运行时名字；两步分开报，避免「看起来成功了」。
+    int fd = open("/etc/hostname", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return fail("host_set", std::string("/etc/hostname：") + strerror(errno));
+    std::string line = name + "\n";
+    ssize_t n = write(fd, line.data(), line.size());
+    int e = errno;
+    close(fd);
+    if (n != (ssize_t)line.size()) return fail("host_set", std::string("写入 /etc/hostname 失败：") + strerror(e));
+    CmdOut r = runCmd(std::vector<std::string>{"hostname", name}, 3000, 4096);
+    json d;
+    d["hostname"] = name;
+    d["persisted"] = true;
+    d["runtime_changed"] = r.ran && r.exit_code == 0;
+    if (!d["runtime_changed"].get<bool>()) {
+        d["warning"] = "已写入 /etc/hostname，但运行中主机名未改成功：" + trim(r.err.empty() ? r.out : r.err);
+    }
+    return okData("host_set", d);
+}
+
+json opTimeSet(const json& p) {
+    json out;
+    if (!rootOnly("time_set", out)) return out;
+    bool has_tz = p.contains("timezone") && p["timezone"].is_string();
+    bool has_epoch = p.contains("epoch");
+    bool has_ntp = p.contains("ntp") && p["ntp"].is_boolean();
+    if (!has_tz && !has_epoch && !has_ntp) return fail("time_set", "没有要修改的时间项");
+    json d;
+    d["changed"] = json::array();
+
+    if (has_tz) {
+        std::string tz = getStr(p, "timezone", 63);
+        if (!tzValid(tz)) return fail("time_set", "时区不存在：" + tz);
+        bool ok = false;
+        if (toolExists("timedatectl")) {
+            CmdOut r = runCmd(std::vector<std::string>{"timedatectl", "set-timezone", tz}, 8000, 8192);
+            ok = r.ran && r.exit_code == 0;
+        }
+        if (!ok) {
+            // 没有 systemd 时直接换 /etc/localtime 软链
+            unlink("/etc/localtime");
+            ok = symlink(("/usr/share/zoneinfo/" + tz).c_str(), "/etc/localtime") == 0;
+        }
+        if (!ok) return fail("time_set", "设置时区失败（需要 root 与 /usr/share/zoneinfo）");
+        d["changed"].push_back("timezone");
+        d["timezone"] = tz;
+    }
+
+    if (has_ntp) {
+        bool on = p["ntp"].get<bool>();
+        if (!toolExists("timedatectl")) return fail("time_set", "设备没有 timedatectl，无法切换 NTP");
+        CmdOut r = runCmd(std::vector<std::string>{"timedatectl", "set-ntp", on ? "true" : "false"}, 10000, 8192);
+        if (!r.ran || r.exit_code != 0) return cmdFail("time_set", r);
+        d["changed"].push_back("ntp");
+        d["ntp"] = on;
+    }
+
+    if (has_epoch) {
+        long long epoch = 0;
+        if (!getInt(p, "epoch", epoch)) return fail("time_set", "epoch 需要是数字");
+        if (epoch < 946684800LL || epoch > 4102444800LL)
+            return fail("time_set", "时间超出范围（2000-01-01 至 2100-01-01）");
+        // NTP 开着时 date -s 会被立刻同步回去，所以先临时关掉再恢复。
+        bool ntpOn = timedateValue("NTP") == "yes";
+        if (ntpOn) runCmd(std::vector<std::string>{"timedatectl", "set-ntp", "false"}, 8000, 8192);
+        CmdOut r = runCmd(std::vector<std::string>{"date", "-s", "@" + std::to_string(epoch)}, 5000, 8192);
+        if (ntpOn) runCmd(std::vector<std::string>{"timedatectl", "set-ntp", "true"}, 8000, 8192);
+        if (!r.ran || r.exit_code != 0) return cmdFail("time_set", r);
+        d["changed"].push_back("time");
+    }
+
+    d["now"] = (long long)time(NULL);
+    return okData("time_set", d);
+}
+
+// ------------------------------------------------------------------ 外设总线
+//
+// I2C/SPI 只做「列出与探测」，不做读写寄存器：那需要按芯片语义拼时序，
+// 放在通用运维接口里容易被误用。探测结果给外设调试页定位地址是否在线。
+
+json opI2c(const json& p) {
+    json d;
+    json buses = json::array();
+    std::set<std::string> seen;
+    std::vector<std::string> devs = listDir("/dev");
+    for (size_t i = 0; i < devs.size(); ++i) {
+        if (devs[i].rfind("i2c-", 0) != 0) continue;
+        std::string num = devs[i].substr(4);
+        if (num.empty() || !isdigit((unsigned char)num[0])) continue;
+        json b;
+        b["bus"] = atoi(num.c_str());
+        b["dev"] = "/dev/" + devs[i];
+        b["name"] = trim(readFile("/sys/class/i2c-dev/" + devs[i] + "/name", 128));
+        if (b["name"].get<std::string>().empty())
+            b["name"] = trim(readFile("/sys/bus/i2c/devices/" + devs[i] + "/name", 128));
+        buses.push_back(b);
+        seen.insert(num);
+    }
+    // 没建 i2c-dev 节点的适配器也列出来，至少能看出硬件有几条总线
+    std::vector<std::string> adapters = listDir("/sys/class/i2c-dev");
+    for (size_t i = 0; i < adapters.size(); ++i) {
+        if (adapters[i].rfind("i2c-", 0) != 0) continue;
+        std::string num = adapters[i].substr(4);
+        if (seen.count(num)) continue;
+        json b;
+        b["bus"] = atoi(num.c_str());
+        b["dev"] = std::string();
+        b["name"] = trim(readFile("/sys/class/i2c-dev/" + adapters[i] + "/name", 128));
+        if (b["name"].get<std::string>().empty()) b["name"] = "i2c-" + num;
+        buses.push_back(b);
+    }
+    d["buses"] = buses;
+    d["tool"] = toolExists("i2cdetect");
+
+    long long bus = -1;
+    if (p.contains("bus") && !p["bus"].is_null()) {
+        if (!getInt(p, "bus", bus) || bus < 0 || bus > 4096)
+            return fail("i2c", "bus 需要是 0–4096 的数字");
+    }
+    if (bus >= 0) {
+        if (!toolExists("i2cdetect")) return fail("i2c", "设备没有 i2cdetect（安装 i2c-tools 后可用）");
+        CmdOut r = runCmd(std::vector<std::string>{"i2cdetect", "-y", "-r", std::to_string(bus)}, 8000, 16384);
+        if (!r.ran) return fail("i2c", r.error.empty() ? "i2cdetect 启动失败" : r.error);
+        if (r.exit_code != 0 && trim(r.out).empty()) return cmdFail("i2c", r);
+        // 表格行形如 "30: -- -- UU 1e -- ..."：行首是基址，后面 16 格按列递增
+        json addrs = json::array();
+        std::vector<std::string> lines = splitLines(r.out);
+        for (size_t i = 0; i < lines.size(); ++i) {
+            std::string ln = lines[i];
+            size_t colon = ln.find(':');
+            if (colon == std::string::npos || colon < 2) continue;
+            std::string head = trim(ln.substr(0, colon));
+            if (head.size() != 2 || !isxdigit((unsigned char)head[0]) || !isxdigit((unsigned char)head[1]))
+                continue;
+            int base = (int)strtol(head.c_str(), NULL, 16);
+            std::vector<std::string> cells = splitWs(ln.substr(colon + 1));
+            for (size_t c = 0; c < cells.size() && c < 16; ++c) {
+                if (cells[c] == "--") continue;
+                int addr = base + (int)c;
+                char hex[8];
+                snprintf(hex, sizeof hex, "%02x", addr);
+                json a;
+                a["addr"] = addr;
+                a["hex"] = std::string(hex);
+                a["busy"] = cells[c] == "UU";
+                addrs.push_back(a);
+            }
+        }
+        d["scanned_bus"] = bus;
+        d["addresses"] = addrs;
+        if (r.truncated) d["truncated"] = true;
+    }
+    return okData("i2c", d);
+}
+
+json opSpi() {
+    json d;
+    json devs = json::array();
+    std::vector<std::string> names = listDir("/sys/class/spidev");
+    for (size_t i = 0; i < names.size(); ++i) {
+        if (names[i].rfind("spidev", 0) != 0) continue;
+        std::string rest = names[i].substr(6);
+        size_t dot = rest.find('.');
+        json s;
+        s["node"] = "/dev/" + names[i];
+        s["bus"] = atoi(rest.c_str());
+        s["cs"] = dot == std::string::npos ? -1 : atoi(rest.c_str() + dot + 1);
+        s["modalias"] = trim(readFile("/sys/class/spidev/" + names[i] + "/modalias", 128));
+        devs.push_back(s);
+    }
+    d["devices"] = devs;
+    json masters = json::array();
+    names = listDir("/sys/class/spi_master");
+    for (size_t i = 0; i < names.size(); ++i) {
+        json m;
+        m["name"] = names[i];
+        m["modalias"] = trim(readFile("/sys/class/spi_master/" + names[i] + "/modalias", 128));
+        masters.push_back(m);
+    }
+    d["masters"] = masters;
+    return okData("spi", d);
+}
+
 json opDiag(const json& p) {
     std::string cmd = getStr(p, "cmd", 32);
     if (cmd.empty()) return fail("diag", "请选择要执行的诊断项");
@@ -3293,6 +3567,7 @@ static bool isRootWriteOp(const std::string& op) {
         "net_static", "net_dhcp", "net_confirm", "net_rollback", "route_add", "route_del",
         "gpio_apply", "gpio_release", "rtc_sync",
         "rlimit_set", "core_set", "user_lock", "fw_add", "fw_del",
+        "host_set", "time_set",
     };
     return s.count(op) > 0;
 }
@@ -3302,6 +3577,7 @@ static bool isRootWriteOp(const std::string& op) {
 static bool isRootReadOp(const std::string& op) {
     static const std::set<std::string> s = {
         "firewall", "fw", "gpio", "gpio_read", "users", "limits", "coredump", "rtc", "wpa", "diag",
+        "i2c",
     };
     return s.count(op) > 0;
 }
@@ -3317,6 +3593,11 @@ json run(const std::string& op, const json& params) {
     }
     try {
         if (op == "info") return opInfo();
+        if (op == "host") return opHost();
+        if (op == "host_set") return opHostSet(params);
+        if (op == "time_set") return opTimeSet(params);
+        if (op == "i2c") return opI2c(params);
+        if (op == "spi") return opSpi();
         if (op == "limits") return opLimits(params);
         if (op == "coredump") return opCoredump(params);
         if (op == "strace") return opStrace(params);

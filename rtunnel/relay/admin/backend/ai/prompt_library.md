@@ -215,7 +215,10 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
   条目名称/备注 device.sysop.meta；op 白名单在 relay 与 agent 两侧各校验一次。
 - 支持 op：info（agent 是否 root、内核、可用工具）、limits{pid}（带 key，可配合 rlimit_set）、coredump、strace{pid,seconds≤20,lines,filter}、
   firewall、ip{scope=addr|link|route|neigh}、ping{host,count≤10}、users、usb、gpio{chip}、gpio_read{num}、
-  wpa{iface}、rtc、diag{cmd,...}、net_config。
+  wpa{iface}、rtc、diag{cmd,...}、net_config、i2c{bus?}、spi。
+- i2c 无 bus 时列总线（bus、适配器名、/dev/i2c-N）；带 bus 时跑 i2cdetect -y -r，返回 addresses[{addr,hex,busy}]，
+  busy=true 表示地址已被内核驱动占用（界面显示为 UU）。没有 i2c-tools 时 tool=false，只能看总线。
+- spi 列 /sys/class/spidev 下的节点（node、bus、cs、modalias）与 spi_master 控制器。两者都只读，不读写寄存器。
 - diag 是诊断命令白名单，cmd 可取：sysinfo（负载/内存/根分区/温度概览）、uname、uptime、timedate、
   units_failed、units_running、modules、cmdline、kernel_taint、dmesg{lines,pattern}、journal{lines,pattern}、
   interrupts、softirqs、thermal、sensors、ps、top、vmstat、df、df_inode、lsblk、mounts、iostat、
@@ -229,7 +232,7 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
   route_add/route_del{dst,via,dev,metric}、
   gpio_apply{num,direction,value,active_low,drive}、gpio_release{num}、rtc_sync{to=hw|system}、
   rlimit_set{pid,key,soft,hard}、core_set{pattern,uses_pid}、user_lock{name,action=lock|unlock}、
-  fw_add{chain,spec}、fw_del{id}。lo 不能停用/改名/删地址；网口启用状态下改名会失败，要先停用；
+  fw_add{chain,spec}、fw_del{id}、host_set{hostname}、time_set{timezone?,ntp?,epoch?}。lo 不能停用/改名/删地址；网口启用状态下改名会失败，要先停用；
   GPIO 走 /dev/gpiochipN 的 linehandle，gpio_apply 即申请或重配；提高 rlimit 硬限制需要 CAP_SYS_RESOURCE；
   不允许锁定 root；防火墙只支持 nftables 与 iptables 的结构化增删，chain 与 id 必须来自一次 firewall 读取。
 - GPIO 查询：gpio{chip:"gpiochipN"} 列出该芯片所有引脚的名称、消费者、方向与占用状态；
@@ -237,11 +240,22 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
 - 防火墙查询返回 chains / rules / sections，界面据此渲染链下拉、规则表与原始输出；ufw 与 firewalld 只读。
 - 改地址（net_static/net_dhcp）默认带 120 秒回滚窗口：改错会自动恢复原配置，窗口内确认就保留；
   如果管理通道被切断，等窗口过去就会自己回来。路由是运行时配置，重启失效。
-- 仍然没有开放的：改用户密码、删账号、重启/关机、清理 core 文件。问到就说不在当前范围。
+- 仍然没有开放的：改用户密码、删账号、清理 core 文件。重启与关机在「设备管理」页，要 root 密码确认。
 - info.priv 说明提权方式：`root`（agent 本身是 root）、`helper`（经 rtunnel-agent-root 辅助服务）、
   `none`（没有提权通路，控制操作会返回「需要 root 权限」）。有 helper 时不必让用户改 unit。
 - 回答排障问题时先看 info.root / info.priv 与 tools：缺少工具或没有提权通路要让用户装工具/重装，
   而不是反复重试。
+
+## device-mgmt | 设备管理,主机名,hostname,时区,timezone,校时,时间,NTP,RTC,电源,供电
+- 入口：设备详情 →「设备管理」。读用 sysop 的 `host`（主机名、内核、架构、系统、时间、运行时长、
+  时区、NTP 状态、RTC），提权方式看 `info.priv`。
+- 写操作需要 device.sysop.write，且 agent 必须是 root 或有 rtunnel-agent-root 辅助：
+  host_set{hostname} 同时写 /etc/hostname 与运行时主机名；time_set{timezone?,ntp?,epoch?} 可以只改其中一项，
+  带 epoch 时会临时关掉 NTP 再设时间再恢复；rtc_sync{to=hw|system} 是系统写到 RTC 或 RTC 读回系统。
+- 电源：POST /api/v1/agents/<devid>/power，body {action, password, delay_ms}。要设备 root 密码现场校验，
+  连续 5 次失败冷却 5 分钟；agent 侧 allow_reboot / allow_poweroff 未开启时直接拒绝。
+- 回答「时间不对」类问题时先看 host.now 与浏览器时间的偏差、host.ntp_synced、host.rtc，
+  再决定是校时、开 NTP 还是把系统时间写回 RTC，不要建议改硬件。
 
 ## terminal-files | 终端,shell,文件,上传,下载,编辑,日志,服务,systemd,journalctl
 - Web 终端：管理台 /ws/shell?devid=...，需要 device.terminal；agent 侧还要允许 shell。

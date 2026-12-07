@@ -255,6 +255,33 @@
           <div v-else class="ov-empty">读取中…</div>
         </div>
       </div>
+    <div class="ov-card ov-quick">
+      <div class="ov-head">
+        <span class="ov-title">常用操作</span>
+        <span class="spacer" />
+        <span class="ov-sub">按当前权限可用</span>
+      </div>
+      <div class="ov-acts">
+        <el-button size="small" @click="switchMainTab('device')">设备管理</el-button>
+        <el-button size="small" @click="switchMainTab('sysop')">系统运维</el-button>
+        <el-button size="small" @click="jumpSysop('dev')">外设调试</el-button>
+        <el-button size="small" @click="switchMainTab('proc')">进程</el-button>
+        <el-button v-if="can('device.svc')" size="small" @click="switchMainTab('service')">服务</el-button>
+        <el-button size="small" :disabled="!can('device.diag')" @click="downloadDiag">诊断包</el-button>
+        <el-button size="small" :disabled="!canPower('reboot')" @click="powerAction('reboot')">重启设备</el-button>
+      </div>
+    </div>
+  </div>
+
+    <div v-if="loadedTabs.dev" v-show="mainTab === 'device'" class="panel devcfg-panel">
+      <DevicePanel
+        :devid="devid"
+        :agent-version="agentVersion"
+        :caps="caps"
+        :is-local="isLocal"
+        @caps="switchMainTab('caps')"
+        @refresh="loadAll()"
+      />
     </div>
 
     <div v-if="loadedTabs.feat" v-show="isFeatTab(mainTab)" class="panel feat-panel">
@@ -342,6 +369,23 @@
                              sortable="custom" :sort-orders="NUM_ORDERS">
               <template #default="{ row }"><span class="muted">{{ time(row.start_ms) }}</span></template>
             </el-table-column>
+            <el-table-column label="操作" :width="can('device.proc.signal') ? 116 : 72" align="right">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click.stop="showProcDetail(row)">详情</el-button>
+                <el-dropdown v-if="can('device.proc.signal')" trigger="click" class="proc-row-more"
+                             @command="(c) => procRowCmd(c, row)">
+                  <el-button link size="small" aria-label="更多进程操作">
+                    <el-icon><MoreFilled /></el-icon>
+                  </el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="signal">发送信号</el-dropdown-item>
+                      <el-dropdown-item command="term" divided>结束（SIGTERM）</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </template>
+            </el-table-column>
             <template #empty><div class="muted">没有匹配的进程</div></template>
           </el-table>
 
@@ -369,7 +413,9 @@
           </div>
         </el-tab-pane>
         <el-tab-pane v-if="can('device.sysop.read')" label="系统运维" name="sysop" lazy>
-          <SysopPanel :devid="devid" :is-local="isLocal" />
+          <SysopPanel :devid="devid" :is-local="isLocal" :initial-cat="sysopCat"
+                      :serial="(sys && sys.serial) || []"
+                      :allow-tty="(caps && caps.allow_tty) || []" />
         </el-tab-pane>
         <el-tab-pane v-if="!isLocal && can('deploy.read')" label="局域网" name="lan" lazy>
           <LanScanPanel :devid="devid" :sys="sys" :can-write="can('deploy.write')" />
@@ -1414,6 +1460,8 @@ const SvcManagerCard = defineAsyncComponent(() => import('@/components/SvcManage
 const StorageTreeCard = defineAsyncComponent(() => import('@/components/StorageTreeCard.vue'))
 const LanScanPanel = defineAsyncComponent(() => import('@/components/LanScanPanel.vue'))
 const SysopPanel = defineAsyncComponent(() => import('@/components/SysopPanel.vue'))
+// 设备管理页要读 sysop 的 host/info，异步加载，概览首屏不背这块
+const DevicePanel = defineAsyncComponent(() => import('@/components/DevicePanel.vue'))
 import DictChips from '@/components/DictChips.vue'
 
 const props = defineProps({
@@ -1539,6 +1587,7 @@ const MONITOR_VIEWS = [
 
 const MAIN_TABS = [
   { name: 'overview', label: '概览' },
+  { name: 'device', label: '设备管理' },
   { name: 'storage', label: '存储' },
   { name: 'file', label: '文件' },
   { name: 'service', label: '服务' },
@@ -1574,7 +1623,7 @@ const NET_TABS = [
   { name: 'ipc', label: 'IPC' },
 ]
 // 面板首次进入才挂载，之后用 v-show 保留状态
-const loadedTabs = reactive({ feat: false, net: false, monitor: false, tty: false })
+const loadedTabs = reactive({ feat: false, dev: false, net: false, monitor: false, tty: false })
 const featTab = ref('storage')
 const procSort = ref('cpu')
 const procDir = ref(-1)
@@ -2334,6 +2383,7 @@ function scrollPageTop() {
 
 function prepareTab(name) {
   if (isFeatTab(name)) loadedTabs.feat = true
+  else if (name === 'device') loadedTabs.dev = true
   else if (name === 'net') loadedTabs.net = true
   else if (name === 'monitor') loadedTabs.monitor = true
   else if (name === 'tty') loadedTabs.tty = true
@@ -2384,6 +2434,13 @@ function afterInitialLoad(name) {
   if (name === 'net') loadNetCounts()
   else if (name === 'monitor') refreshSeriesView()
   else if (name === 'tty') loadTtys()
+}
+
+// 概览上的「外设调试」直接落到系统运维的外设页，不用先切 tab 再找
+const sysopCat = ref('diag')
+function jumpSysop(cat) {
+  sysopCat.value = cat
+  switchMainTab('sysop')
 }
 
 function switchMainTab(name) {
@@ -3082,6 +3139,11 @@ function openProcMenuAt(event, row) {
 }
 
 function closeProcMenu() { procCtx.open = false }
+
+function procRowCmd(op, row) {
+  if (op === 'signal') openProcSignal(row)
+  else if (op === 'term') killProc(row)
+}
 
 function procCtxAction(op) {
   const row = procCtx.row
@@ -3823,6 +3885,7 @@ onBeforeUnmount(() => {
 .dev-tab-more { margin-left: auto; }
 
 /* ---- 进程 tab ---- */
+.proc-row-more { margin-left: 6px; }
 .proc-search { width: 240px; }
 .proc-sort { width: 108px; }
 .proc-auto { width: 136px; }
@@ -3945,6 +4008,9 @@ onBeforeUnmount(() => {
 .ov-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 12px; }
 .ov-grid3.local { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ov-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.ov-quick { grid-column: 1 / -1; }
+.ov-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.ov-acts .el-button { margin: 0; }
 .ov-head { display: flex; align-items: center; gap: 10px; min-height: 24px; margin-bottom: 8px; }
 .ov-title { font-size: 14px; font-weight: 650; }
 .ov-legend {

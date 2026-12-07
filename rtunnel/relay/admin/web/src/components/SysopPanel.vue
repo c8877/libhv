@@ -24,9 +24,9 @@
             <span class="sysop-card-t">strace 附加</span>
             <span class="muted">跟踪指定进程一段时间的系统调用，结果只保留最后 N 行</span>
           </div>
-          <el-form class="sysop-form" inline @submit.prevent="runStrace">
+          <el-form class="sysop-form strace-form" label-width="58px" @submit.prevent="runStrace">
             <el-form-item label="PID">
-              <el-input v-model="straceForm.pid" class="w-pid" placeholder="进程号" clearable>
+              <el-input v-model="straceForm.pid" placeholder="进程号" clearable>
                 <template v-if="aiReady" #suffix>
                   <AiAssist mode="field" form-key="sysop.diag.strace" :devid="devid"
                             :values="straceAiValues" :context="straceAiContext" focus="pid"
@@ -35,24 +35,24 @@
               </el-input>
             </el-form-item>
             <el-form-item label="持续">
-              <div class="ai-fld">
+              <div class="strace-num">
                 <el-input-number v-model="straceForm.seconds" :min="1" :max="20" controls-position="right" />
+                <span class="unit">秒</span>
                 <AiAssist v-if="aiReady" mode="field" form-key="sysop.diag.strace" :devid="devid"
                           :values="straceAiValues" :context="straceAiContext" focus="seconds"
                           @apply="applyStraceAssist" />
               </div>
-              <span class="unit">秒</span>
             </el-form-item>
             <el-form-item label="行数">
-              <div class="ai-fld">
+              <div class="strace-num">
                 <el-input-number v-model="straceForm.lines" :min="20" :max="800" :step="20" controls-position="right" />
                 <AiAssist v-if="aiReady" mode="field" form-key="sysop.diag.strace" :devid="devid"
                           :values="straceAiValues" :context="straceAiContext" focus="lines"
                           @apply="applyStraceAssist" />
               </div>
             </el-form-item>
-            <el-form-item label="syscall">
-              <el-input v-model="straceForm.filter" class="w-filter" placeholder="如 openat,read,write（留空=全部）" clearable>
+            <el-form-item label="syscall" class="strace-filter">
+              <el-input v-model="straceForm.filter" placeholder="如 openat,read,write（留空=全部）" clearable>
                 <template v-if="aiReady" #suffix>
                   <AiAssist mode="field" form-key="sysop.diag.strace" :devid="devid"
                             :values="straceAiValues" :context="straceAiContext" focus="filter"
@@ -60,7 +60,7 @@
                 </template>
               </el-input>
             </el-form-item>
-            <el-form-item>
+            <el-form-item class="strace-acts" label=" ">
               <AiAssist v-if="aiReady" mode="form" form-key="sysop.diag.strace" :devid="devid"
                         :values="straceAiValues" :context="straceAiContext" @apply="applyStraceAssist" />
               <el-button type="primary" :loading="straceLoading" @click="runStrace">开始跟踪</el-button>
@@ -602,7 +602,124 @@
       </el-tab-pane>
 
       <!-- 硬件 -->
-      <el-tab-pane label="硬件设备" name="dev" lazy>
+      <el-tab-pane label="外设" name="dev" lazy>
+        <div class="sysop-card">
+          <div class="sysop-card-h">
+            <span class="sysop-card-t">串口</span>
+            <span class="muted">agent 允许打开与已配置的串口；需要交互时进串口调试台</span>
+            <span class="spacer" />
+            <span class="muted small">{{ serialRows.length }} 个</span>
+          </div>
+          <el-table v-if="serialRows.length" :data="serialRows" size="small" class="sysop-table">
+            <el-table-column label="设备" min-width="150">
+              <template #default="{ row }"><span class="mono">{{ row.path }}</span></template>
+            </el-table-column>
+            <el-table-column label="名称" min-width="120">
+              <template #default="{ row }">
+                <span :class="{ muted: !row.alias }">{{ row.alias || '未命名' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="参数" :width="isPhone ? 92 : 120">
+              <template #default="{ row }">
+                <span class="mono">{{ row.baud }},{{ row.data_bits }}{{ row.parity }}{{ row.stop_bits }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="!isPhone" label="状态" width="96">
+              <template #default="{ row }">
+                <el-tag size="small" effect="plain" :type="serialTone(row.state)">
+                  {{ serialStateText(row.state) }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="!isPhone" label="收发" width="128">
+              <template #default="{ row }">
+                <span class="muted small">↓ {{ bytes(row.rx) }} · ↑ {{ bytes(row.tx) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="!isLocal" label="操作" width="96" align="right">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small"
+                           @click="openSerial(row)">调试</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-empty v-else class="sysop-empty" description="没有可用串口（agent 未配置 allow_tty）" :image-size="36" />
+        </div>
+
+        <div class="sysop-card">
+          <div class="sysop-card-h">
+            <span class="sysop-card-t">I2C</span>
+            <span class="muted">总线列表与地址扫描，用于确认外设是否在线</span>
+            <span class="spacer" />
+            <el-button size="small" :loading="i2cLoading" @click="loadI2c">刷新</el-button>
+          </div>
+          <el-alert v-if="i2cErr" type="warning" :closable="false" show-icon :title="i2cErr" />
+          <el-table v-if="(i2cOut && i2cOut.buses || []).length" :data="i2cOut.buses" size="small" class="sysop-table">
+            <el-table-column label="总线" width="76">
+              <template #default="{ row }"><span class="mono">i2c-{{ row.bus }}</span></template>
+            </el-table-column>
+            <el-table-column label="适配器" min-width="150" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.name || '—' }}</template>
+            </el-table-column>
+            <el-table-column v-if="!isPhone" label="节点" min-width="120">
+              <template #default="{ row }">
+                <span v-if="row.dev" class="mono">{{ row.dev }}</span>
+                <span v-else class="muted">未创建 /dev 节点</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="地址" min-width="200">
+              <template #default="{ row }">
+                <div v-if="i2cScan[row.bus] && i2cScan[row.bus].length" class="i2c-addrs">
+                  <el-tag v-for="a in i2cScan[row.bus]" :key="a.hex" size="small"
+                          :type="a.busy ? 'info' : 'success'" effect="plain"
+                          :title="a.busy ? '地址已被驱动占用' : '扫描到设备'">
+                    0x{{ a.hex }}
+                  </el-tag>
+                </div>
+                <span v-else-if="i2cScan[row.bus]" class="muted small">无设备应答</span>
+                <span v-else class="muted small">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" :width="isPhone ? 80 : 92" align="right">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" :loading="i2cScanning === row.bus"
+                           :disabled="!i2cOut.tool" @click="scanI2c(row.bus)">扫描</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-empty v-else-if="i2cOut" class="sysop-empty" description="没有 I2C 总线" :image-size="36" />
+          <div v-if="i2cOut && !i2cOut.tool" class="sysop-hint">
+            设备没有 i2cdetect；安装 i2c-tools 后可以扫描地址。
+          </div>
+        </div>
+
+        <div class="sysop-card">
+          <div class="sysop-card-h">
+            <span class="sysop-card-t">SPI</span>
+            <span class="muted">/sys/class/spidev 下的设备节点</span>
+            <span class="spacer" />
+            <span class="muted small">{{ (spiOut && spiOut.masters || []).length }} 个控制器</span>
+            <el-button size="small" :loading="spiLoading" @click="loadSpi">读取</el-button>
+          </div>
+          <el-alert v-if="spiErr" type="warning" :closable="false" show-icon :title="spiErr" />
+          <el-table v-if="spiOut && (spiOut.devices || []).length" :data="spiOut.devices" size="small"
+                    class="sysop-table">
+            <el-table-column label="节点" min-width="130">
+              <template #default="{ row }"><span class="mono">{{ row.node }}</span></template>
+            </el-table-column>
+            <el-table-column label="总线 / 片选" width="120">
+              <template #default="{ row }">
+                <span class="mono">bus {{ row.bus }} · cs {{ row.cs < 0 ? '—' : row.cs }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="!isPhone" label="modalias" min-width="160" show-overflow-tooltip>
+              <template #default="{ row }"><span class="mono">{{ row.modalias || '—' }}</span></template>
+            </el-table-column>
+          </el-table>
+          <el-empty v-else-if="spiOut" class="sysop-empty" description="没有 spidev 节点（内核未导出或未接外设）"
+                    :image-size="36" />
+        </div>
+
         <div class="sysop-card">
           <div class="sysop-card-h">
             <span class="sysop-card-t">USB</span>
@@ -1071,11 +1188,12 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, EditPen, MoreFilled } from '@element-plus/icons-vue'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
+import { useRouter } from 'vue-router'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { bytes, copyText, time } from '@/shared/utils.js'
 import AiAssist from '@/components/AiAssist.vue'
@@ -1085,10 +1203,18 @@ const props = defineProps({
   devid: { type: String, required: true },
   // 本地页没有 relay 的元数据库，名称/备注只在管理台开放
   isLocal: { type: Boolean, default: false },
+  // 从概览的「外设调试」直接落到外设页
+  initialCat: { type: String, default: '' },
+  // 串口清单来自 sysinfo.serial，避免为了一个列表再打一次 sysop
+  serial: { type: Array, default: () => [] },
+  // agent 允许打开的串口（caps.allow_tty）：没配置过的也列出来，标成「可打开」
+  allowTty: { type: Array, default: () => [] },
 })
 
 const { isPhone } = useBreakpoint()
-const cat = ref('diag')
+const router = useRouter()
+const cat = ref(props.initialCat || 'diag')
+watch(() => props.initialCat, (v) => { if (v) cat.value = v })
 const loaded = reactive({ diag: false, sysdiag: false, limits: false, fw: false, net: false, users: false, dev: false })
 
 const info = ref(null)
@@ -1129,6 +1255,57 @@ const usersErr = ref('')
 
 const usbOut = ref(null)
 const usbLoading = ref(false)
+
+// 外设：I2C 总线与地址扫描、SPI 节点。扫描结果按 bus 缓存，翻来翻去不用重扫。
+const i2cOut = ref(null)
+const i2cLoading = ref(false)
+const i2cErr = ref('')
+const i2cScan = reactive({})
+const i2cScanning = ref(-1)
+const spiOut = ref(null)
+const spiLoading = ref(false)
+const spiErr = ref('')
+
+const serialRows = computed(() => {
+  const rows = (props.serial || []).map((s) => ({
+    path: s.path,
+    alias: s.alias || '',
+    baud: Number(s.baud) || 115200,
+    data_bits: Number(s.data_bits) || 8,
+    parity: s.parity || 'N',
+    stop_bits: Number(s.stop_bits) || 1,
+    state: s.enabled ? 'on' : 'off',
+    rx: Number(s.rx) || 0,
+    tx: Number(s.tx) || 0,
+  }))
+  const seen = new Set(rows.map((r) => r.path))
+  for (const path of props.allowTty || []) {
+    if (!path || seen.has(path)) continue
+    seen.add(path)
+    rows.push({
+      path, alias: '', baud: 115200, data_bits: 8, parity: 'N', stop_bits: 1,
+      state: 'allowed', rx: 0, tx: 0,
+    })
+  }
+  return rows
+})
+
+function serialStateText(state) {
+  if (state === 'on') return '已启用'
+  if (state === 'off') return '已停用'
+  return '可打开'
+}
+function serialTone(state) {
+  if (state === 'on') return 'success'
+  if (state === 'off') return 'info'
+  return ''
+}
+
+function openSerial(row) {
+  if (props.isLocal) return
+  const alias = row.alias || String(row.path).split('/').pop()
+  router.push('/tty/' + encodeURIComponent(props.devid) + '/' + encodeURIComponent(alias))
+}
 const usbErr = ref('')
 
 const gpioOut = ref(null)
@@ -1974,6 +2151,28 @@ async function loadUsb() {
   usbLoading.value = false
 }
 
+async function loadI2c() {
+  i2cLoading.value = true
+  i2cErr.value = ''
+  i2cOut.value = await call('i2c', {}, i2cErr)
+  i2cLoading.value = false
+}
+
+async function scanI2c(bus) {
+  i2cScanning.value = bus
+  i2cErr.value = ''
+  const d = await call('i2c', { bus }, i2cErr)
+  i2cScanning.value = -1
+  if (d) i2cScan[bus] = d.addresses || []
+}
+
+async function loadSpi() {
+  spiLoading.value = true
+  spiErr.value = ''
+  spiOut.value = await call('spi', {}, spiErr)
+  spiLoading.value = false
+}
+
 async function loadGpio() {
   gpioLoading.value = true
   gpioErr.value = ''
@@ -2140,6 +2339,8 @@ function ensureCat(name) {
     loadGpio()
     loadWpa()
     loadRtc()
+    loadI2c()
+    loadSpi()
   }
 }
 
@@ -2192,6 +2393,45 @@ onMounted(() => {
   gap: 10px;
   margin-bottom: 8px;
 }
+/* 进程诊断的四个字段 + 动作：定宽栅格，避免 inline 表单在窄容器里标签与控件错行 */
+.strace-form {
+  display: grid;
+  grid-template-columns: 150px 170px 150px minmax(220px, 1fr) auto;
+  align-items: end;
+  gap: 10px 12px;
+}
+.strace-form :deep(.el-form-item) {
+  margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.strace-form :deep(.el-form-item__label) {
+  width: auto !important;
+  padding: 0 0 4px;
+  line-height: 18px;
+  font-size: 12px;
+}
+.strace-form :deep(.el-form-item__content) {
+  margin-left: 0 !important;
+  width: 100%;
+}
+.strace-num {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.strace-num :deep(.el-input-number) {
+  width: 100%;
+}
+.strace-filter :deep(.el-input) {
+  width: 100%;
+}
+.strace-acts :deep(.el-form-item__content) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 .sysop-form :deep(.el-form-item) {
   margin-bottom: 0;
 }
@@ -2205,6 +2445,19 @@ onMounted(() => {
 }
 .sysop-table {
   margin-top: 8px;
+}
+.i2c-addrs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+:deep(.el-empty.sysop-empty) {
+  padding: 10px 0;
+}
+.sysop-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .sysop-alias {
   display: flex;

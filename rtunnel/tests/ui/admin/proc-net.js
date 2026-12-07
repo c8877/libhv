@@ -22,6 +22,16 @@ const h = require('../lib/harness')
   }
   const arrow = (label) => p.locator('.el-table__header th', { hasText: label }).getAttribute('class')
 
+  // 行内操作列：详情/信号不必先右键才知道
+  const procHeads = (await p.locator('.el-table__header th').allInnerTexts()).map((x) => x.trim())
+  h.check('进程表有操作列', procHeads.includes('操作'), procHeads)
+  const firstProc = p.locator('.el-table__body tbody tr').first()
+  await firstProc.locator('button', { hasText: '详情' }).first().click()
+  await p.waitForSelector('.el-dialog:visible', { timeout: 8000 })
+  h.check('行内详情打开进程弹窗', (await p.locator('.el-dialog:visible').innerText()).length > 10)
+  await p.locator('.el-dialog:visible button', { hasText: '关闭' }).first().click().catch(() => {})
+  await p.waitForTimeout(400)
+
   const base = await (await p.request.get(h.A + '/api/v1/agents/' + h.DEV + '/procs?sort=cpu&dir=0')).json()
   h.check('默认 CPU 降序', h.sorted(base.entries.map((x) => x.cpu_pct), -1),
     base.entries.slice(0, 4).map((x) => x.cpu_pct))

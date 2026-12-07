@@ -133,13 +133,17 @@ const h = require('../lib/harness')
   const users = await sys.innerText()
   h.check('用户列表含 root 与类型', users.includes('root') && users.includes('UID'), users.slice(0, 160))
 
-  // 硬件
-  await inSysop('硬件设备').click()
+  // 外设
+  await inSysop('外设').click()
   await p.waitForTimeout(1800)
   const hw = await sys.innerText()
   h.check('USB 面板', hw.includes('VID:PID') || hw.includes('没有 USB'))
   h.check('RTC 面板', hw.includes('RTC 日期') || hw.includes('RTC'))
   h.check('GPIO 面板', hw.includes('GPIO'))
+  // 新增：串口清单、I2C 总线、SPI 节点
+  h.check('串口清单在外设页', hw.includes('串口清单') || hw.includes('允许打开'), hw.slice(0, 300))
+  h.check('I2C 面板', hw.includes('I2C') && (hw.includes('总线') || hw.includes('没有 I2C')), hw.slice(0, 300))
+  h.check('SPI 面板', hw.includes('SPI') && hw.includes('spidev'), hw.slice(0, 300))
 
   // GPIO：固定数据验证「芯片 → 引脚」两级与行内表单（宿主机没有 gpiochip）
   await p.route('**/api/v1/agents/*/sysop', async (route) => {
