@@ -93,6 +93,9 @@ const h = require('../lib/harness')
 
   await p.locator('.net-tabs .el-tabs__item', { hasText: 'TCP' }).click()
   await p.waitForSelector('.net-table .el-table__body tbody tr', { timeout: 30000 })
+  await h.shot(p, 'net-tcp')
+  h.check('网络页有汇总与搜索', (await p.locator('.net-bar').innerText()).includes('监听'),
+    await p.locator('.net-bar').innerText())
   let j2 = await sortNet('本地端口', -1)
   let v = (j2.tcp.entries || []).map((x) => x.local_port)
   h.check('TCP 本地端口默认降序', v.length > 1 && h.sorted(v, -1), v.slice(0, 6))

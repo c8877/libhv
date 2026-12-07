@@ -77,6 +77,13 @@ export function kbText(kb) {
   return n + 'K'
 }
 
+// 网卡有 IFF_UP（管理态）和 operstate（链路态）两层状态，展示以链路态为准
+export function nicLinkUp(nic) {
+  if (!nic) return false
+  if (nic.operstate) return nic.operstate === 'up'
+  return !!nic.up
+}
+
 // 磁盘用量：按总量选择 K/M/G，返回 {used,total,unit}
 export function kbPair(usedKb, totalKb) {
   const k = Number(totalKb) || 0

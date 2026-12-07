@@ -504,276 +504,9 @@
       </el-tabs>
     </div>
 
-    <div v-if="loadedTabs.net" v-show="mainTab === 'net'" class="panel net-panel">
-      <div class="tab-bar">
-        <span class="muted">{{ netAgeText || '网络连接与监听' }}</span>
-        <span class="spacer" />
-        <el-button link type="primary" :loading="netLoading" @click="onNetRefresh">刷新</el-button>
-      </div>
-
-      <el-alert v-if="netErr" :title="netErr" type="warning" :closable="false" show-icon class="net-alert" />
-      <div v-else-if="netCached && netScope !== 'nic'" class="net-cached">
-        缓存快照<template v-if="netOffline"> · 设备离线</template><template v-if="netStale"> · 采集超时</template>
-        · {{ time(netTs) }}
-      </div>
-
-      <el-tabs v-model="netScope" class="net-tabs" @tab-change="onNetTab">
-        <el-tab-pane v-for="t in NET_TABS" :key="t.name" :name="t.name">
-          <template #label>{{ t.label }} <span v-if="tabCount(t.name)" class="tab-n">{{ tabCount(t.name) }}</span></template>
-        </el-tab-pane>
-      </el-tabs>
-
-      <div class="net-bar">
-        <span class="net-sum">{{ netSummaryText }}</span>
-        <span class="spacer" />
-        <el-input v-if="netSearchable" v-model="netQ" size="small" clearable class="net-search"
-                  :placeholder="netScope === 'nic' ? '名称 / IP / MAC' : netScope === 'unix' ? '路径 / 进程' : netScope === 'ipc' ? '键 / 属主 / 进程' : '地址 / 端口 / 进程'" />
-        <el-checkbox v-if="netScope === 'tcp' || netScope === 'udp'" v-model="netOnlyListen" size="small">
-          仅{{ netScope === 'tcp' ? '监听' : '未连接' }}
-        </el-checkbox>
-        <el-radio-group v-if="netScope === 'unix'" v-model="netUnixType" size="small">
-          <el-radio-button value="all">全部</el-radio-button>
-          <el-radio-button value="STREAM">STREAM</el-radio-button>
-          <el-radio-button value="DGRAM">DGRAM</el-radio-button>
-        </el-radio-group>
-        <el-checkbox v-if="netScope !== 'nic'" v-model="netProc" size="small" @change="loadNet(false, true)">进程</el-checkbox>
-      </div>
-
-      <!-- 网卡 -->
-      <template v-if="netScope === 'nic'">
-        <el-table v-if="!isPhone" :data="nicRows" size="small" class="net-table">
-          <el-table-column label="网卡" min-width="110" prop="name" sortable :sort-orders="TEXT_ORDERS">
-            <template #default="{ row }"><span class="mono strong">{{ row.name }}</span></template>
-          </el-table-column>
-          <el-table-column label="状态" width="118" prop="link"
-                           sortable :sort-by="(n) => (nicLinkUp(n) ? 'up' : 'down')"
-                           :sort-orders="TEXT_ORDERS">
-            <template #default="{ row }">
-              <el-tag size="small" :type="nicLinkUp(row) ? 'success' : 'info'">
-                {{ row.operstate || (row.up ? 'up' : 'down') }}
-              </el-tag>
-              <span v-if="row.up === false" class="muted nic-sub">已禁用</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="IP / 掩码" min-width="180" prop="ip" sortable
-                           :sort-orders="TEXT_ORDERS">
-            <template #default="{ row }">
-              <span class="mono">{{ row.ip || '—' }}</span>
-              <span v-if="row.netmask" class="muted"> / {{ row.netmask }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="MAC" width="152" prop="mac" sortable :sort-orders="TEXT_ORDERS">
-            <template #default="{ row }"><span class="mono">{{ row.mac || '—' }}</span></template>
-          </el-table-column>
-          <el-table-column label="MTU" width="78" align="right" prop="mtu" sortable
-                           :sort-orders="NUM_ORDERS">
-            <template #default="{ row }">{{ row.mtu || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="速率" width="90" align="right" prop="speed_mbps" sortable
-                           :sort-orders="NUM_ORDERS">
-            <template #default="{ row }">{{ row.speed_mbps ? row.speed_mbps + ' M' : '—' }}</template>
-          </el-table-column>
-          <el-table-column label="收 / 发" min-width="170" prop="rx_bytes"
-                           sortable :sort-by="(n) => (n.rx_bytes || 0) + (n.tx_bytes || 0)"
-                           :sort-orders="NUM_ORDERS">
-            <template #default="{ row }">
-              <span class="mono">↓ {{ bytes(row.rx_bytes) }} · ↑ {{ bytes(row.tx_bytes) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="错误" width="88" align="right" prop="errors"
-                           sortable :sort-by="(n) => (n.rx_errors || 0) + (n.tx_errors || 0)"
-                           :sort-orders="NUM_ORDERS">
-            <template #default="{ row }">
-              <span class="mono" :class="{ 'nic-err': (row.rx_errors || 0) + (row.tx_errors || 0) > 0 }">
-                {{ (row.rx_errors || 0) + (row.tx_errors || 0) }}
-              </span>
-            </template>
-          </el-table-column>
-          <template #empty><div class="muted">没有网卡信息</div></template>
-        </el-table>
-        <div v-else class="net-cards">
-          <div v-for="n in nicRows" :key="n.name" class="net-card">
-            <div class="nc-top">
-              <span class="mono strong">{{ n.name }}</span>
-              <el-tag size="small" :type="nicLinkUp(n) ? 'success' : 'info'">{{ n.operstate || (n.up ? 'up' : 'down') }}</el-tag>
-              <span class="spacer" />
-              <span class="muted">{{ n.speed_mbps ? n.speed_mbps + ' M' : '' }}</span>
-            </div>
-            <div class="nc-line mono">{{ n.ip || '—' }}<template v-if="n.netmask"> / {{ n.netmask }}</template></div>
-            <div class="nc-line mono muted">{{ n.mac || '—' }} · MTU {{ n.mtu || '—' }}</div>
-            <div class="nc-line">↓ {{ bytes(n.rx_bytes) }} · ↑ {{ bytes(n.tx_bytes) }}</div>
-          </div>
-          <div v-if="!nicRows.length" class="muted pad">没有网卡信息</div>
-        </div>
-      </template>
-
-      <!-- TCP / UDP -->
-      <template v-else-if="netScope === 'tcp' || netScope === 'udp'">
-        <el-table :key="netScope + '|tcp'" v-if="!isPhone" :data="netPageRows" v-loading="netLoading"
-                  size="small" class="net-table" @sort-change="onNetSortChange">
-          <el-table-column label="本地地址" min-width="150" prop="local_addr" sortable="custom"
-                           :sort-orders="TEXT_ORDERS">
-            <template #default="{ row }"><span class="mono">{{ row.local_addr }}</span></template>
-          </el-table-column>
-          <el-table-column label="本地端口" width="96" align="right" prop="local_port" sortable="custom"
-                           :sort-orders="NUM_ORDERS">
-            <template #default="{ row }"><span class="mono">{{ row.local_port }}</span></template>
-          </el-table-column>
-          <el-table-column label="对端地址" min-width="150" prop="remote_addr" sortable="custom"
-                           :sort-orders="TEXT_ORDERS">
-            <template #default="{ row }"><span class="mono">{{ row.remote_addr }}</span></template>
-          </el-table-column>
-          <el-table-column label="对端端口" width="96" align="right" prop="remote_port" sortable="custom"
-                           :sort-orders="NUM_ORDERS">
-            <template #default="{ row }"><span class="mono">{{ row.remote_port || '—' }}</span></template>
-          </el-table-column>
-          <el-table-column label="状态" width="132" prop="state" sortable="custom" :sort-orders="TEXT_ORDERS">
-            <template #default="{ row }">
-              <el-tag size="small" :type="stateTone(row.state)">{{ row.state }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="进程" min-width="150" prop="pid" sortable="custom" :sort-orders="NUM_ORDERS">
-            <template #default="{ row }">{{ procText(row) }}</template>
-          </el-table-column>
-          <template #empty><div class="muted">没有匹配的连接</div></template>
-        </el-table>
-        <div v-else class="net-cards" v-loading="netLoading">
-          <div v-for="(r, i) in netPageRows" :key="i" class="net-card">
-            <div class="nc-top">
-              <el-tag size="small" :type="stateTone(r.state)">{{ r.state }}</el-tag>
-              <span class="spacer" />
-              <span class="mono strong">:{{ r.local_port }}</span>
-            </div>
-            <div class="nc-line mono">{{ r.local_addr }}</div>
-            <div class="nc-line mono">→ {{ r.remote_addr }}<template v-if="r.remote_port">:{{ r.remote_port }}</template></div>
-            <div class="nc-line muted">{{ procText(r) }}</div>
-          </div>
-          <div v-if="!netPageRows.length" class="muted pad">没有匹配的连接</div>
-        </div>
-      </template>
-
-      <!-- UNIX -->
-      <template v-else-if="netScope === 'unix'">
-        <el-table :key="netScope + '|unix'" v-if="!isPhone" :data="netPageRows" v-loading="netLoading"
-                  size="small" class="net-table" @sort-change="onNetSortChange">
-          <el-table-column label="路径" min-width="240" prop="path" sortable="custom" :sort-orders="TEXT_ORDERS">
-            <template #default="{ row }">
-              <span class="mono">{{ row.path || '— 匿名' }}</span>
-              <el-tag v-if="row.abstract" size="small" type="info" class="inline-tag">抽象</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="类型" width="110" prop="type" sortable="custom" :sort-orders="TEXT_ORDERS">
-            <template #default="{ row }">{{ row.type }}</template>
-          </el-table-column>
-          <el-table-column label="状态" width="132" prop="state" sortable="custom" :sort-orders="TEXT_ORDERS">
-            <template #default="{ row }">
-              <el-tag size="small" :type="stateTone(row.state)">{{ row.state }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="inode" width="110" prop="inode" sortable="custom" :sort-orders="NUM_ORDERS">
-            <template #default="{ row }"><span class="mono">{{ row.inode }}</span></template>
-          </el-table-column>
-          <el-table-column label="进程" min-width="150" prop="pid" sortable="custom" :sort-orders="NUM_ORDERS">
-            <template #default="{ row }">{{ procText(row) }}</template>
-          </el-table-column>
-          <template #empty><div class="muted">没有匹配的 UNIX socket</div></template>
-        </el-table>
-        <div v-else class="net-cards" v-loading="netLoading">
-          <div v-for="(r, i) in netPageRows" :key="i" class="net-card">
-            <div class="nc-top">
-              <el-tag size="small" :type="stateTone(r.state)">{{ r.state }}</el-tag>
-              <span class="muted">{{ r.type }}</span>
-              <span class="spacer" />
-              <span v-if="r.abstract" class="muted">抽象</span>
-            </div>
-            <div class="nc-line mono">{{ r.path || '— 匿名' }}</div>
-            <div class="nc-line muted">{{ procText(r) }}</div>
-          </div>
-          <div v-if="!netPageRows.length" class="muted pad">没有匹配的 UNIX socket</div>
-        </div>
-      </template>
-
-      <!-- IPC -->
-      <template v-else>
-        <div class="ipc-tabs">
-          <el-radio-group v-model="netIpcTab" size="small">
-            <el-radio-button value="shm">共享内存 {{ ipcCount('shm') }}</el-radio-button>
-            <el-radio-button value="msg">消息队列 {{ ipcCount('msg') }}</el-radio-button>
-            <el-radio-button value="sem">信号量 {{ ipcCount('sem') }}</el-radio-button>
-            <el-radio-button value="posix">POSIX {{ ipcCount('posix') }}</el-radio-button>
-          </el-radio-group>
-          <span v-if="netIpcTab !== 'posix'" class="muted">{{ ipcLimitText }}</span>
-        </div>
-        <div v-if="sysvIpcEmpty && netIpcTab !== 'posix'" class="muted ipc-hint">
-          设备没有 SysV 共享内存/消息队列/信号量（lsipc 为空）；使用 /dev/shm 的 POSIX 对象请在「POSIX」中查看。
-        </div>
-
-        <el-table :key="netScope + '|' + netIpcTab" v-if="!isPhone" :data="netPageRows" v-loading="netLoading"
-                  size="small" class="net-table" @sort-change="onNetSortChange">
-          <template v-if="netIpcTab === 'shm'">
-            <el-table-column label="键" width="130" prop="key" sortable="custom" :sort-orders="TEXT_ORDERS"><template #default="{ row }"><span class="mono">{{ row.key }}</span></template></el-table-column>
-            <el-table-column label="ID" width="80" prop="id" sortable="custom" :sort-orders="NUM_ORDERS"><template #default="{ row }"><span class="mono">{{ row.id }}</span></template></el-table-column>
-            <el-table-column label="权限" width="110" prop="perms" sortable="custom" :sort-orders="TEXT_ORDERS"><template #default="{ row }"><span class="mono">{{ row.perms }}</span></template></el-table-column>
-            <el-table-column label="大小" width="90" prop="size" sortable="custom" :sort-orders="NUM_ORDERS"><template #default="{ row }">{{ row.size }}</template></el-table-column>
-            <el-table-column label="附加" width="80" prop="nattch" sortable="custom" :sort-orders="NUM_ORDERS"><template #default="{ row }">{{ row.nattch }}</template></el-table-column>
-            <el-table-column label="属主" min-width="110" prop="owner" sortable="custom" :sort-orders="TEXT_ORDERS"><template #default="{ row }">{{ row.owner }}</template></el-table-column>
-            <el-table-column label="创建时间" width="100"><template #default="{ row }">{{ row.ctime || '—' }}</template></el-table-column>
-            <el-table-column label="创建进程" min-width="140" prop="pid" sortable="custom" :sort-orders="NUM_ORDERS"><template #default="{ row }">{{ procText(row) }}</template></el-table-column>
-          </template>
-          <template v-else-if="netIpcTab === 'msg'">
-            <el-table-column label="键" width="130" prop="key" sortable="custom" :sort-orders="TEXT_ORDERS"><template #default="{ row }"><span class="mono">{{ row.key }}</span></template></el-table-column>
-            <el-table-column label="ID" width="80" prop="id" sortable="custom" :sort-orders="NUM_ORDERS"><template #default="{ row }"><span class="mono">{{ row.id }}</span></template></el-table-column>
-            <el-table-column label="权限" width="110" prop="perms" sortable="custom" :sort-orders="TEXT_ORDERS"><template #default="{ row }"><span class="mono">{{ row.perms }}</span></template></el-table-column>
-            <el-table-column label="已用" width="90" prop="used" sortable="custom" :sort-orders="NUM_ORDERS"><template #default="{ row }">{{ row.used }}</template></el-table-column>
-            <el-table-column label="消息数" width="90" prop="msgs" sortable="custom" :sort-orders="NUM_ORDERS"><template #default="{ row }">{{ row.msgs }}</template></el-table-column>
-            <el-table-column label="最后发送" width="100" prop="lspid" sortable="custom" :sort-orders="NUM_ORDERS"><template #default="{ row }">{{ row.lspid || '—' }}</template></el-table-column>
-            <el-table-column label="最后接收" width="100" prop="lrpid" sortable="custom" :sort-orders="NUM_ORDERS"><template #default="{ row }">{{ row.lrpid || '—' }}</template></el-table-column>
-            <el-table-column label="属主" min-width="110" prop="owner" sortable="custom" :sort-orders="TEXT_ORDERS"><template #default="{ row }">{{ row.owner }}</template></el-table-column>
-          </template>
-          <template v-else-if="netIpcTab === 'sem'">
-            <el-table-column label="键" width="130" prop="key" sortable="custom" :sort-orders="TEXT_ORDERS"><template #default="{ row }"><span class="mono">{{ row.key }}</span></template></el-table-column>
-            <el-table-column label="ID" width="80" prop="id" sortable="custom" :sort-orders="NUM_ORDERS"><template #default="{ row }"><span class="mono">{{ row.id }}</span></template></el-table-column>
-            <el-table-column label="权限" width="110" prop="perms" sortable="custom" :sort-orders="TEXT_ORDERS"><template #default="{ row }"><span class="mono">{{ row.perms }}</span></template></el-table-column>
-            <el-table-column label="信号量" width="100" prop="nsems" sortable="custom" :sort-orders="NUM_ORDERS"><template #default="{ row }">{{ row.nsems }}</template></el-table-column>
-            <el-table-column label="属主" min-width="110" prop="owner" sortable="custom" :sort-orders="TEXT_ORDERS"><template #default="{ row }">{{ row.owner }}</template></el-table-column>
-          </template>
-          <template v-else>
-            <el-table-column label="名称" min-width="240" prop="name" sortable="custom" :sort-orders="TEXT_ORDERS"><template #default="{ row }"><span class="mono">{{ row.name }}</span></template></el-table-column>
-            <el-table-column label="大小" width="100" prop="size" sortable="custom" :sort-orders="NUM_ORDERS"><template #default="{ row }">{{ row.size }}</template></el-table-column>
-            <el-table-column label="权限" width="100" prop="perms" sortable="custom" :sort-orders="TEXT_ORDERS"><template #default="{ row }"><span class="mono">{{ row.perms }}</span></template></el-table-column>
-            <el-table-column label="属主" width="120" prop="owner" sortable="custom" :sort-orders="TEXT_ORDERS"><template #default="{ row }">{{ row.owner }}</template></el-table-column>
-            <el-table-column label="修改时间" min-width="160" prop="mtime_ms" sortable="custom" :sort-orders="NUM_ORDERS"><template #default="{ row }">{{ time(row.mtime_ms) }}</template></el-table-column>
-          </template>
-          <template #empty>
-            <div class="muted">没有 {{ netIpcTab === 'shm' ? '共享内存段' : netIpcTab === 'msg' ? '消息队列' : netIpcTab === 'sem' ? '信号量' : '/dev/shm 对象' }}</div>
-          </template>
-        </el-table>
-        <div v-else class="net-cards" v-loading="netLoading">
-          <div v-for="(r, i) in netPageRows" :key="i" class="net-card">
-            <div class="nc-top">
-              <span class="mono strong">{{ netIpcTab === 'posix' ? r.name : r.key }}</span>
-              <span v-if="netIpcTab !== 'posix'" class="muted">#{{ r.id }}</span>
-              <span class="spacer" />
-              <span class="mono">{{ r.perms }}</span>
-            </div>
-            <div class="nc-line" v-if="netIpcTab === 'shm'">大小 {{ r.size }} · 附加 {{ r.nattch }} · {{ r.owner }}</div>
-            <div class="nc-line" v-else-if="netIpcTab === 'msg'">已用 {{ r.used }} · {{ r.msgs }} 条 · {{ r.owner }}</div>
-            <div class="nc-line" v-else-if="netIpcTab === 'sem'">信号量 {{ r.nsems }} · {{ r.owner }}</div>
-            <div class="nc-line" v-else>大小 {{ r.size }} · {{ r.owner }} · {{ time(r.mtime_ms) }}</div>
-            <div v-if="netIpcTab === 'shm'" class="nc-line muted">{{ procText(r) }}</div>
-          </div>
-          <div v-if="!netPageRows.length" class="muted pad">没有数据</div>
-        </div>
-      </template>
-
-      <div v-if="netMatched > 5" class="net-pager">
-        <el-pagination small background layout="total, sizes, prev, pager, next"
-                       :total="netMatched" :page-sizes="PAGE_SIZES"
-                       :page-size="netPer" v-model:current-page="netPage"
-                       @size-change="onNetSize" @current-change="onNetPage" />
-      </div>
-      <div v-if="netTruncated" class="muted net-foot">结果已截断，可搜索缩小范围</div>
-    </div>
+    <NetTab v-if="loadedTabs.net" v-show="mainTab === 'net'" ref="netTabRef"
+            :devid="devid" :is-phone="isPhone" :nics="nics" :sys-ts="sysTs"
+            :active="mainTab === 'net'" @refresh-sys="onNetRefreshSys" />
 
     <div v-if="loadedTabs.monitor || loadedTabs.tty" v-show="mainTab === 'monitor' || mainTab === 'tty'" class="panel feat-panel obs-panel">
       <el-segmented v-if="mainTab === 'monitor'" v-model="monitorView" class="monitor-switch" size="small"
@@ -1313,7 +1046,7 @@ import { DEVICE_TABS, SYSOP_GROUPS, TAB_GROUPS, tabLabel } from '@/shared/device
 import { deviceNotes } from '@/shared/health.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
-import { ago, bytes, copyText, downloadJson, duration, kbPair, kbText, time } from '@/shared/utils.js'
+import { ago, bytes, copyText, downloadJson, duration, kbPair, kbText, nicLinkUp, time } from '@/shared/utils.js'
 const FileManagerCard = defineAsyncComponent(() => import('@/components/FileManagerCard.vue'))
 const SvcManagerCard = defineAsyncComponent(() => import('@/components/SvcManagerCard.vue'))
 const StorageTreeCard = defineAsyncComponent(() => import('@/components/StorageTreeCard.vue'))
@@ -1322,6 +1055,8 @@ const SysopPanel = defineAsyncComponent(() => import('@/components/SysopPanel.vu
 const AsyncState = defineAsyncComponent(() => import('@/components/AsyncState.vue'))
 // 进程页逻辑与弹窗都在 ProcTab 里；父组件只留概览要用的 summary
 const ProcTab = defineAsyncComponent(() => import('@/components/tabs/ProcTab.vue'))
+// 网络页（网卡/TCP/UDP/UNIX/IPC）自己管采集、筛选与分页
+const NetTab = defineAsyncComponent(() => import('@/components/tabs/NetTab.vue'))
 import DictChips from '@/components/DictChips.vue'
 
 const props = defineProps({
@@ -1483,6 +1218,14 @@ const featTab = ref('storage')
 const PAGE_SIZES = [5, 10, 20, 50]
 // 进程页在 ProcTab 里自己加载；概览的负载/进程数只需要这份摘要
 const procSummary = ref(null)
+const netTabRef = ref(null)
+
+// 网卡数据随 sysinfo 下发，页签里的「刷新」要回到父组件重拉一次全量
+function onNetRefreshSys() {
+  sysFull = false
+  sysCached.value = false
+  loadSysinfo(false)
+}
 
 function onProcSummary(summary) {
   procSummary.value = summary || null
@@ -1586,280 +1329,6 @@ function fetchStorageNodes(mount, path, depth, force) {
 }
 
 const nics = computed(() => (sys.value && sys.value.nics) || [])
-
-// ---- 网络与 IPC 快照 ----
-const net = ref(null)
-const netLoading = ref(false)
-const netErr = ref('')
-const netScope = ref('nic')
-const netQ = ref('')
-const netOnlyListen = ref(false)
-const netUnixType = ref('all')
-const netIpcTab = ref('shm')
-const netProc = ref(true)
-const netTs = ref(0)
-const netCached = ref(false)
-const netOffline = ref(false)
-const netStale = ref(false)
-const netPage = ref(1)
-const netPer = ref(10)
-const netSort = reactive({ key: '', dir: 0 })
-// tab 上的计数保留最近一次已知值：切到 TCP 后 agent 不再返回 ipc 计数，
-// 不能让 IPC 标签变成「—」。首次进入网络 tab 时单独拉一次汇总。
-const netCounts = reactive({ tcp: null, udp: null, unix: null, ipc: null })
-const ipcCounts = ref({})
-let netCountsLoaded = false
-let netCountsPromise = null
-
-function applyNetMeta(r) {
-  const s = r && r.summary
-  if (s) {
-    for (const k of ['tcp', 'udp', 'unix', 'ipc']) {
-      const n = Number(s[k])
-      if (s[k] != null && n >= 0) netCounts[k] = n
-    }
-  }
-  if (r && r.ipc && r.ipc.counts) ipcCounts.value = r.ipc.counts
-}
-
-// scope=ipc 的响应同时带 tcp/udp/unix/ipc 四类总数，一次请求即可把 tab 计数填满
-function loadNetCounts() {
-  if (netCountsLoaded) return Promise.resolve()
-  if (netCountsPromise) return netCountsPromise
-  netCountsPromise = Api.get(agentBase.value + '/net?scope=ipc&ipc_kind=posix&page=1&page_size=1&proc=0')
-    .then((r) => {
-      applyNetMeta(r)
-      netCountsLoaded = true
-    })
-    .catch(() => {})
-    .finally(() => { netCountsPromise = null })
-  return netCountsPromise
-}
-
-function procText(r) {
-  if (!r) return '—'
-  if (r.comm && r.pid) return r.comm + ' ' + r.pid
-  if (r.comm) return r.comm
-  if (r.pid) return '#' + r.pid
-  return '—'
-}
-
-function stateTone(st) {
-  if (st === 'LISTEN' || st === 'UNCONN') return 'success'
-  if (st === 'ESTABLISHED' || st === 'ESTAB' || st === 'CONNECTED') return 'primary'
-  if (st === 'TIME_WAIT' || st === 'CLOSE_WAIT' || st === 'CLOSING') return 'warning'
-  return 'info'
-}
-
-const nicRows = computed(() => {
-  const k = netQ.value.trim().toLowerCase()
-  const list = nics.value
-  if (!k) return list
-  return list.filter((n) =>
-    ((n.name || '') + ' ' + (n.ip || '') + ' ' + (n.mac || '') + ' ' + (n.netmask || ''))
-      .toLowerCase().includes(k))
-})
-
-// 网卡有 IFF_UP（管理态）和 operstate（链路态）两层状态，展示以链路态为准
-function nicLinkUp(n) {
-  if (!n) return false
-  if (n.operstate) return n.operstate === 'up'
-  return !!n.up
-}
-const nicUpCount = computed(() => nics.value.filter((n) => nicLinkUp(n)).length)
-
-const netRows = computed(() => {
-  const n = net.value
-  if (netScope.value === 'nic') return nicRows.value
-  if (!n) return []
-  if (netScope.value === 'ipc') return (n.ipc && n.ipc[netIpcTab.value]) || []
-  return ((n[netScope.value] || {}).entries) || []
-})
-// 网卡数据在本地，自己分页；其余由 agent 按 page 返回，这里不再切
-const netPageRows = computed(() => {
-  if (netScope.value !== 'nic') return netRows.value
-  const begin = (netPage.value - 1) * netPer.value
-  return netRows.value.slice(begin, begin + netPer.value)
-})
-const netMatched = computed(() => {
-  if (netScope.value === 'nic') return nicRows.value.length
-  const n = net.value
-  if (!n) return 0
-  if (netScope.value === 'ipc') {
-    if (!n.ipc || n.ipc.matched == null) return netRows.value.length
-    return Number(n.ipc.matched) || 0
-  }
-  const sec = n[netScope.value] || {}
-  return sec.matched == null ? netRows.value.length : (Number(sec.matched) || 0)
-})
-// 搜索框按未过滤的条目数决定是否出现，避免输入后结果变少导致搜索框消失
-const netSearchable = computed(() => {
-  if (netScope.value === 'nic') return nics.value.length > 0
-  const n = net.value
-  if (!n) return false
-  if (netScope.value === 'ipc') return (Number(n.ipc && n.ipc.total) || 0) > 8
-  return (Number((n[netScope.value] || {}).total) || 0) > 8
-})
-const netTruncated = computed(() => !!(net.value && net.value[netScope.value] && net.value[netScope.value].truncated))
-const sysvIpcEmpty = computed(() =>
-  (Number(ipcCounts.value.shm) || 0) === 0 &&
-  (Number(ipcCounts.value.msg) || 0) === 0 &&
-  (Number(ipcCounts.value.sem) || 0) === 0)
-
-const netSummaryText = computed(() => {
-  if (netScope.value === 'nic') {
-    // 手机上时间戳会把单行说明挤成两行，省掉采集时间
-    const ts = !isPhone.value && sysTs.value ? ` · 随系统信息刷新（${time(sysTs.value)}）` : ''
-    return `${nics.value.length} 个网卡 · ${nicUpCount.value} 个已连接` + ts
-  }
-  const n = net.value
-  if (!n) return ''
-  if (netScope.value === 'ipc') {
-    const ipc = n.ipc || {}
-    const c = ipc.counts || {
-      shm: (ipc.shm || []).length,
-      msg: (ipc.msg || []).length,
-      sem: (ipc.sem || []).length,
-      posix: (ipc.posix || []).length,
-    }
-    let text = `SysV 共享内存 ${c.shm || 0} · 消息队列 ${c.msg || 0} · 信号量 ${c.sem || 0}` +
-      ` · POSIX ${c.posix || 0}` + (ipc.source ? ` · 来源 ${ipc.source}` : '')
-    if (netMatched.value !== (Number(ipc.total) || 0)) text = `匹配 ${netMatched.value} · ` + text
-    return text
-  }
-  const sec = n[netScope.value] || {}
-  const total = Number(sec.total) || 0
-  const listen = Number(sec.listening) || 0
-  const conn = Number(sec.connected) || 0
-  const head = netMatched.value !== total ? `匹配 ${netMatched.value} / 共 ${total}` : `共 ${total}`
-  if (netScope.value === 'unix') {
-    return `${head} · 监听 ${listen} · 已连接 ${conn} · STREAM ${sec.stream || 0} / DGRAM ${sec.dgram || 0}`
-  }
-  return `${head} · ${netScope.value === 'udp' ? '未连接' : '监听'} ${listen} · 已连接 ${conn}`
-})
-
-function tabCount(kind) {
-  if (kind === 'nic') return String(nics.value.length)
-  const n = netCounts[kind]
-  return n == null ? '' : String(n)
-}
-
-function ipcCount(kind) {
-  const c = ipcCounts.value || {}
-  if (c[kind] != null) return Number(c[kind]) || 0
-  const ipc = net.value && net.value.ipc
-  return ipc ? (ipc[kind] || []).length : 0
-}
-
-const ipcLimitText = computed(() => {
-  const ipc = net.value && net.value.ipc
-  if (!ipc || !Array.isArray(ipc.limits)) return ''
-  if (netIpcTab.value === 'posix') return 'POSIX 对象位于 /dev/shm'
-  const map = { shm: 'SHMMNI', msg: 'MSGMNI', sem: 'SEMMNI' }
-  const it = ipc.limits.find((l) => l.resource === map[netIpcTab.value])
-  if (!it) return ''
-  return `${it.resource} 上限 ${it.limit}` + (it.used && it.used !== '-' ? ` · 已用 ${it.used}` : '')
-})
-
-async function loadNet(silent, refresh) {
-  // 网卡数据随 sysinfo 一起拉取，不需要单独的采集请求
-  if (netScope.value === 'nic') {
-    netErr.value = ''
-    return
-  }
-  if (netBusy && silent) return
-  netBusy = true
-  netLoading.value = true
-  if (!silent) netErr.value = ''
-  try {
-    const q = encodeURIComponent(netQ.value.trim())
-    const r = await Api.get(agentBase.value + '/net?scope=' + netScope.value +
-      '&proc=' + (netProc.value ? '1' : '0') +
-      '&page=' + netPage.value + '&page_size=' + netPer.value +
-      '&q=' + q + '&listen=' + (netOnlyListen.value ? '1' : '0') +
-      '&utype=' + encodeURIComponent(netUnixType.value) +
-      '&ipc_kind=' + encodeURIComponent(netIpcTab.value) +
-      '&sort=' + encodeURIComponent(netSort.key) + '&dir=' + netSort.dir +
-      (refresh ? '&refresh=1' : ''))
-    net.value = r || null
-    applyNetMeta(r)
-    netTs.value = Number((r && r.ts) || 0)
-    netCached.value = !!(r && r.cached)
-    netOffline.value = !!(r && r.offline)
-    netStale.value = !!(r && r.stale)
-    netErr.value = r && r.error ? (r.error === 'busy' ? '设备正在采集，请稍后重试' : String(r.error)) : ''
-    if (netPage.value > 1 && !netPageRows.value.length) netPage.value = 1
-  } catch (e) {
-    if (e.status === 404) netErr.value = '设备离线，暂无网络快照'
-    else if (e.status === 504) netErr.value = '采集超时，请稍后重试'
-    else netErr.value = '网络信息加载失败：' + e.message
-  } finally {
-    netBusy = false
-    netLoading.value = false
-  }
-}
-
-function onNetPage() { loadNet(false, false) }
-
-function onNetSize(size) {
-  netPer.value = Number(size) || 10
-  netPage.value = 1
-  loadNet(false, false)
-}
-
-function onNetRefresh() {
-  // 网卡数据来自 sysinfo，单独拉一次全量
-  if (netScope.value === 'nic') {
-    sysFull = false
-    sysCached.value = false
-    loadSysinfo(false)
-    return
-  }
-  loadNet(false, true)
-}
-
-const netAgeText = computed(() => {
-  if (!netTs.value) return ''
-  const d = Date.now() - netTs.value
-  return d < 60000 ? '刚刚采集' : ago(netTs.value) + ' 前采集'
-})
-
-function onNetSortChange({ prop, order }) {
-  netSort.key = order ? prop : ''
-  netSort.dir = order === 'descending' ? -1 : (order === 'ascending' ? 1 : 0)
-  netPage.value = 1
-  loadNet(false, false)
-}
-
-async function onNetTab() {
-  netPage.value = 1
-  netSort.key = ''
-  netSort.dir = 0
-  if (netScope.value === 'nic') {
-    netErr.value = ''
-    return
-  }
-  // 设备只有 POSIX 共享内存时，直接落到 POSIX 子页，避免先看到空的 SysV 页
-  if (netScope.value === 'ipc') {
-    await loadNetCounts()
-    if (sysvIpcEmpty.value && ipcCount('posix') > 0) netIpcTab.value = 'posix'
-  }
-  loadNet()
-}
-
-let netQueryTimer = null
-let netBusy = false
-watch(netQ, () => {
-  netPage.value = 1
-  if (netQueryTimer) clearTimeout(netQueryTimer)
-  netQueryTimer = setTimeout(() => loadNet(false, false), 300)
-})
-watch([netOnlyListen, netUnixType, netIpcTab], () => {
-  netPage.value = 1
-  netSort.key = ''
-  netSort.dir = 0
-  loadNet(false, false)
-})
 
 watch(ttyQuery, () => {
   ttyPage.value = 1
@@ -2079,7 +1548,10 @@ const ovNotes = computed(() => deviceNotes({
 })))
 
 const ovNics = computed(() => nics.value.slice(0, 3))
-const ovNicText = computed(() => `${nics.value.length} 个 · ${nicUpCount.value} 个已连接`)
+const ovNicText = computed(() => {
+  const up = nics.value.filter((n) => nicLinkUp(n)).length
+  return `${nics.value.length} 个 · ${up} 个已连接`
+})
 
 const ovTempC = computed(() => {
   const list = (sys.value && sys.value.temps) || []
@@ -2262,12 +1734,6 @@ function applyTab(name) {
     onFeatTab(name)
     return
   }
-  if (name === 'net') {
-    netErr.value = ''
-    loadNetCounts()
-    if (!net.value) onNetTab()
-    return
-  }
   if (name === 'monitor') {
     if (obsTab.value === 'series') refreshSeriesView()
     return
@@ -2284,8 +1750,7 @@ function afterInitialLoad(name) {
     }
     return
   }
-  if (name === 'net') loadNetCounts()
-  else if (name === 'monitor') refreshSeriesView()
+  if (name === 'monitor') refreshSeriesView()
   else if (name === 'tty') loadTtys()
 }
 
@@ -2547,7 +2012,7 @@ async function loadAll(opts = {}) {
     if (!silent) ElMessage.error(fatalErr.value)
   }
   await loadSysinfo(silent)
-  if (mainTab.value === 'net') await loadNet(true)
+  if (mainTab.value === 'net') await netTabRef.value?.refresh(true)
   else if (mainTab.value === 'overview') loadProcSummary()
   nowTick.value = Date.now()
   if (mainTab.value === 'overview' || mainTab.value === 'monitor') await pullSeries(!silent)
@@ -3427,27 +2892,6 @@ async function init() {
   obsTab.value = 'series'
   prepareTab(startTab)
   procSummary.value = null
-  net.value = null
-  netErr.value = ''
-  netTs.value = 0
-  netCached.value = false
-  netOffline.value = false
-  netStale.value = false
-  netScope.value = 'nic'
-  netQ.value = ''
-  netOnlyListen.value = false
-  netUnixType.value = 'all'
-  netIpcTab.value = 'shm'
-  netProc.value = true
-  netPage.value = 1
-  netPer.value = 10
-  netCounts.tcp = null
-  netCounts.udp = null
-  netCounts.unix = null
-  netCounts.ipc = null
-  ipcCounts.value = {}
-  netCountsLoaded = false
-  netCountsPromise = null
   Object.keys(cache).forEach((k) => delete cache[k])
   Object.keys(lastTs).forEach((k) => delete lastTs[k])
   Object.keys(pullAt).forEach((k) => delete pullAt[k])
@@ -3488,7 +2932,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('rt-theme', onThemeChange)
   if (procPullTimer) { clearTimeout(procPullTimer); procPullTimer = null }
-  if (netQueryTimer) { clearTimeout(netQueryTimer); netQueryTimer = null }
   stopTimer()
   stopSample()
   Object.values(charts).forEach((c) => { try { c.destroy() } catch (e) { /* 已销毁 */ } })
@@ -3890,55 +3333,4 @@ onBeforeUnmount(() => {
   .row-edit-table :deep(.el-table__expand-icon) { margin-top: 0; }
 }
 
-/* ---- 网络卡片 ---- */
-.nic-sub { margin-left: 6px; font-size: 12px; }
-.nic-err { color: var(--el-color-danger); }
-.ipc-hint { margin: -2px 0 10px; font-size: 12px; }
-.net-tabs { margin-bottom: -6px; }
-.net-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin: 6px 0 10px;
-}
-.net-sum { font-size: 12px; color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tab-n {
-  display: inline-block;
-  min-width: 18px;
-  margin-left: 4px;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--el-fill-color);
-  color: var(--el-text-color-secondary);
-  font-size: 11px;
-  line-height: 17px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-.net-tabs :deep(.el-tabs__item.is-active) .tab-n {
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary);
-}
-.net-search { width: 220px; }
-.net-table { width: 100%; }
-.net-table .strong, .net-card .strong { font-weight: 600; }
-.inline-tag { margin-left: 6px; }
-.ipc-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 4px 0 10px; }
-.ipc-tabs .muted { font-size: 12px; }
-.net-foot { margin-top: 6px; font-size: 12px; }
-@media (max-width: 599px) {
-  .net-search { width: 100%; }
-  .net-bar { gap: 8px; }
-  /* 五个 tab 加计数在 390px 下会溢出，收紧内边距和计数徽标 */
-  .net-tabs :deep(.el-tabs__item) { padding: 0 7px; }
-  .net-tabs .tab-n {
-    min-width: 15px;
-    margin-left: 2px;
-    padding: 0 4px;
-    font-size: 10px;
-    line-height: 15px;
-  }
-  .net-tabs :deep(.el-tabs__item:not(.is-active)) .tab-n { display: none; }
-}
 </style>
