@@ -306,6 +306,18 @@ const { C, C2, CTOK, C2TOK, RP, FPORT, TTY1, TTY2, DEV, check, launch, openPage,
     await page.waitForTimeout(1000)
     check('关闭一条串口会话', (await ttyRows()) === 2 &&
       !(await page.locator('.tty-table').innerText()).includes('/tmp/ui-tty2'), await ttyRows())
+
+    // 会话表键盘：聚焦后 ↑↓ 选行、Enter 复制本地链接（行内按钮不抢）
+    const ttyWrap = page.locator('.table-wrap').filter({ has: page.locator('.tty-table') }).first()
+    await ttyWrap.focus()
+    await page.keyboard.press('ArrowDown')
+    await page.waitForTimeout(200)
+    check('串口表方向键选中一行', (await page.locator('.tty-table tr.current-row').count()) === 1)
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(700)
+    // 上一步「已关闭」的提示可能还在，取所有提示里是否出现复制结果
+    const msgs = await page.locator('.el-message').allInnerTexts()
+    check('串口表 Enter 复制本地链接', msgs.some((m) => m.includes('复制')), msgs)
   }
 
   // ---- 收藏设备：写入 client.db，可按名称搜索 ----------------------------

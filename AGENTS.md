@@ -190,6 +190,7 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - AI 的平台知识写在 `rtunnel/relay/admin/backend/ai/prompt_library.md`（构建期嵌入）：**新增/修改平台能力时必须同步这份手册**，并保持 `## id | 关键词` 结构；内容指纹会自动让预热备忘失效。回答规则不要写回 `ai/ai_chat.cpp` 的大段字符串。
 - 设备详情的页签、系统运维分组、外设分组在 `src/shared/device-nav.js` 里只有一份：页面渲染与命令面板（`components/CommandPalette.vue`）都读它，加页签/分组时改这一处，别再在模板里手写列表。深链约定 `?tab=sysop&cat=dev&peri=i2c`。
 - 卡片内的加载/空/失败三态用 `components/AsyncState.vue`，不要各写 `el-skeleton` + `el-empty` + 灰字三套。
+- 设备详情的页签内容按目录拆：`components/tabs/ProcTab.vue` 自己管进程数据、自动刷新与弹窗，父组件只收 `summary`。新增页签照这个边界写，别再把逻辑塞回 `DeviceView.vue`。行操作类表格按 `table-wrap` + `tabindex=0` 的键盘约定实现（↑↓ 选行、Enter 主操作、Shift+F10 菜单）。
 - 概览「需要注意」的阈值在 `src/shared/health.js`，有 `npm run check:health` 单测；改阈值要同时改用例。
 
 - 表单里的 ✦ 只写 `form-key`：字段、提示词、示例句子都在 `ai_form_prompts`（页面 `/#/ai-forms` 可改），写回用 `shared/ai-assist.js` 的 `applyAssist`。**改提示词或加表单后跑 `npm run check:ui`（内含 check:ai-forms）**，再按 `rtunnel/tests/ai/README.md` 跑一次评测；高风险表单的值由 `backend/ai/ai_form_rules.cpp` 兜底校验，别只靠提示词。

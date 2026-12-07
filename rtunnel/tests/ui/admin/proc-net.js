@@ -32,6 +32,22 @@ const h = require('../lib/harness')
   await p.locator('.el-dialog:visible button', { hasText: '关闭' }).first().click().catch(() => {})
   await p.waitForTimeout(400)
 
+  // 表格键盘：聚焦后 ↑↓ 选行、Enter 看详情，行内按钮的 Enter 不能抢
+  const procWrap = p.locator('.proc-tab .table-wrap')
+  await procWrap.focus()
+  await p.keyboard.press('ArrowDown')
+  await p.waitForTimeout(200)
+  h.check('进程表方向键选中一行', (await p.locator('.proc-tab tr.current-row').count()) === 1)
+  await h.shot(p, 'proc-keyboard')
+  await p.keyboard.press('Enter')
+  await p.waitForSelector('.el-dialog:visible', { timeout: 5000 })
+  await p.waitForSelector('.el-dialog:visible .proc-detail', { timeout: 5000 })
+  const kbDlg = await p.locator('.el-dialog:visible').innerText()
+  h.check('进程表 Enter 打开详情', kbDlg.includes('PID') && kbDlg.includes('命令行'), kbDlg.slice(0, 200))
+  await p.keyboard.press('Escape')
+  await p.locator('.el-dialog:visible button', { hasText: '关闭' }).first().click().catch(() => {})
+  await p.waitForTimeout(300)
+
   const base = await (await p.request.get(h.A + '/api/v1/agents/' + h.DEV + '/procs?sort=cpu&dir=0')).json()
   h.check('默认 CPU 降序', h.sorted(base.entries.map((x) => x.cpu_pct), -1),
     base.entries.slice(0, 4).map((x) => x.cpu_pct))

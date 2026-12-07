@@ -69,6 +69,14 @@ export function time(ms) {
     ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds())
 }
 
+// 进程/内存的 KB 值：小于 1M 用 K，避免进程列表里出现 "0.0M"
+export function kbText(kb) {
+  const n = Number(kb) || 0
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + 'G'
+  if (n >= 1024) return (n / 1024).toFixed(1) + 'M'
+  return n + 'K'
+}
+
 // 磁盘用量：按总量选择 K/M/G，返回 {used,total,unit}
 export function kbPair(usedKb, totalKb) {
   const k = Number(totalKb) || 0

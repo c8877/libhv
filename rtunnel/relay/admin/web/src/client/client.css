@@ -689,3 +689,15 @@
   flex: 1 1 auto;
   min-width: 0;
 }
+
+/* 会话表键盘导航：需要可见的焦点环与可点的行 */
+.app-main .table-wrap {
+  border-radius: 8px;
+}
+.app-main .table-wrap:focus-visible {
+  outline: 2px solid var(--el-color-primary-light-5);
+  outline-offset: 2px;
+}
+.app-main .table-wrap :deep(.row-click) {
+  cursor: pointer;
+}

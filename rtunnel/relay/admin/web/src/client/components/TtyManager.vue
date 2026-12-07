@@ -5,7 +5,12 @@
         <h2>串口会话</h2>
         <span class="muted">{{ scopeHint }}</span>
       </div>
-      <el-table :data="rows" class="tty-table" empty-text="还没有打开的串口">
+      <!-- 键盘与设备表一致：↑↓ 选行，回车复制本地链接 -->
+      <div ref="ttyWrap" class="table-wrap" tabindex="0" role="region"
+           aria-label="串口会话：上下方向键选择，回车复制本地链接"
+           @keydown="onTtyTableKey">
+      <el-table ref="ttyTable" :data="rows" class="tty-table" empty-text="还没有打开的串口"
+                highlight-current-row row-class-name="row-click" @row-click="rememberRow">
         <el-table-column v-if="!devid" label="设备" :min-width="narrow ? 96 : 130">
           <template #default="{ row }">
             <el-button link type="primary" @click="$emit('open', row.devid)">{{ row.devid }}</el-button>
@@ -44,6 +49,7 @@
           </template>
         </el-table-column>
       </el-table>
+      </div>
       <div class="muted hint">
         同一串口只能有一个读写会话；需要多人同时看时用「只读监听」，它只收数据、不能写。
         关闭会话会删除本地 PTY 链接。
@@ -320,6 +326,35 @@ async function close(row) {
     emit('reload')
   } catch (e) {
     ElMessage.error(e.message || '关闭失败')
+  }
+}
+
+const ttyWrap = ref(null)
+const ttyTable = ref(null)
+let ttyCurIdx = 0
+
+function rememberRow(row) {
+  ttyCurIdx = rows.value.indexOf(row)
+}
+
+// 串口行没有“打开”动作，回车做最常用且无副作用的事：复制本地链接
+function onTtyTableKey(e) {
+  const list = rows.value
+  if (!list.length) return
+  const t = e.target
+  if (t && t !== ttyWrap.value && t.closest && t.closest('button, a, input, textarea')) return
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    const step = e.key === 'ArrowDown' ? 1 : -1
+    ttyCurIdx = Math.max(0, Math.min(list.length - 1, ttyCurIdx + step))
+    if (ttyTable.value) ttyTable.value.setCurrentRow(list[ttyCurIdx])
+    return
+  }
+  if (e.key === 'Enter') {
+    const row = list[ttyCurIdx]
+    if (!row) return
+    e.preventDefault()
+    if (row.link) copy(row.link, '链接')
   }
 }
 
