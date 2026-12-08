@@ -63,6 +63,19 @@ const h = require('../lib/harness')
   h.check('蓝牙有适配器与扫描开关',
     ble.includes('适配器') && ble.includes('扫描'), ble.slice(0, 300))
 
+  // 名称/备注：元数据在父组件，外设分组只负责展示与触发编辑
+  await inPeri('USB').click()
+  await p.waitForTimeout(800)
+  const usbEdit = p.locator('.el-table__row .sysop-edit').first()
+  if (await usbEdit.count()) {
+    await usbEdit.click()
+    await p.waitForSelector('.el-dialog:visible', { timeout: 5000 })
+    h.check('外设名称编辑弹窗由父组件打开',
+      (await p.locator('.el-dialog:visible').innerText()).includes('名称与备注'))
+    await p.locator('.el-dialog:visible button', { hasText: '取消' }).click()
+    await p.waitForTimeout(300)
+  }
+
   // 设备分组：身份 / 时间 / 电源 / Agent 能力
   await p.locator('.sysop-cats > .el-tabs__header .el-tabs__item', { hasText: '设备' }).first().click()
   await p.waitForSelector('.devpanel', { timeout: 15000 })
