@@ -48,6 +48,21 @@ const h = require('../lib/harness')
   await p.locator('.el-dialog:visible button', { hasText: '关闭' }).first().click().catch(() => {})
   await p.waitForTimeout(300)
 
+  // 进程信号与电源口令都要 root：非 root 的 agent 必须转给 rtunnel-agent-root，
+  // 不能再退回本地（本地 kill 别人的进程是 EPERM、读 /etc/shadow 也是 EPERM）。
+  // 测试环境没起 helper，所以这里应该是明确的「辅助进程不可用」，而不是「密码错误」。
+  const sigRes = await p.request.post(h.A + '/api/v1/agents/' + h.DEV + '/procs/signal',
+    { data: { pid: 4242, signal: 18 } })
+  const sigJson = await sigRes.json()
+  h.check('进程信号由 helper 执行（不是本地 kill）',
+    sigJson.ok === false && /辅助(进程|服务)|helper/i.test(sigJson.error || ''), sigJson)
+
+  const powRes = await p.request.post(h.A + '/api/v1/agents/' + h.DEV + '/power',
+    { data: { action: 'reboot', password: 'x', delay_ms: 0 } })
+  const powJson = await powRes.json()
+  h.check('电源口令由 helper 校验（不依赖 sudo）',
+    powJson.ok === false && /辅助(进程|服务)|helper/i.test(powJson.error || ''), powJson)
+
   const base = await (await p.request.get(h.A + '/api/v1/agents/' + h.DEV + '/procs?sort=cpu&dir=0')).json()
   h.check('默认 CPU 降序', h.sorted(base.entries.map((x) => x.cpu_pct), -1),
     base.entries.slice(0, 4).map((x) => x.cpu_pct))

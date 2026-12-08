@@ -270,6 +270,8 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
   带 epoch 时会临时关掉 NTP 再设时间再恢复；rtc_sync{to=hw|system} 是系统写到 RTC 或 RTC 读回系统。
 - 电源：POST /api/v1/agents/<devid>/power，body {action, password, delay_ms}。要设备 root 密码现场校验，
   连续 5 次失败冷却 5 分钟；agent 侧 allow_reboot / allow_poweroff 未开启时直接拒绝。
+  agent 以 rtunnel 运行时，口令用 rtunnel-agent-root 读 /etc/shadow 校验、重启/关机也由它执行，
+  不依赖设备上有没有 sudo；helper 不在时会明确报「root 辅助进程不可用」，不是密码错。
 - 回答「时间不对」类问题时先看 host.now 与浏览器时间的偏差、host.ntp_synced、host.rtc，
   再决定是校时、开 NTP 还是把系统时间写回 RTC，不要建议改硬件。
 

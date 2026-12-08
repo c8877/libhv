@@ -2,7 +2,9 @@
 // 以及需要 root 的控制操作（网口、地址、GPIO、RTC、rlimit、core_pattern、账号锁定、防火墙规则）。
 //
 // 所有 argv 都由本文件拼装，参数只接受数字、枚举和受限字符集，不经过 shell。
-// 需要 root 的操作在没有权限时返回可读错误（界面按 sysop/info 的 root 字段提示）。
+// agent 以非 root 运行时，需要特权的 op（网口、GPIO、RTC、账号、防火墙、strace、
+// 服务启停/日志、进程信号、电源、口令校验）通过 unix socket 转给 rtunnel-agent-root，
+// 由它以 root 执行；helper 侧对每个 op 再做一遍参数校验。
 #include "sysop_service.hpp"
 
 #include "exec_service.hpp"

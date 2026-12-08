@@ -287,6 +287,12 @@ agent 连 relay 的门槛在「设置 → 接入安全」配置，0–3 四级�
   - 防火墙：读取时把 `nft -a list ruleset` 或 `iptables -S` 拆成 `chains`/`rules`；添加只接受
     列表里的链 id 和受限字符集的表达式，删除用上一次读到的规则 id（nft 用 handle，iptables 用
     原始规则文本）。ufw / firewalld 只读展示，不做结构化编辑。
+- 服务与进程控制、电源：同样需要 root。agent 以 `rtunnel` 运行时，`systemctl start/stop/restart/
+  enable/disable/mask/unmask`、`journalctl -u`、对他人的进程发信号、重启/关机、root 口令校验
+  全部转给 `rtunnel-agent-root`；helper 侧会再校验一次 unit 名、verb 枚举、`pid>1`、信号范围，
+  且不允许对 agent / helper 自己发信号。不再依赖设备上是否装了 sudo（裁剪镜像通常没有）。
+  helper 不可用时这些按钮直接报「root 辅助服务未运行」，不会静默退回本地执行（本地必然失败，
+  而且 journal 空结果容易被当成「设备没日志」）。
 - GPIO 面板：芯片表一行一个 gpiochip（双击展开，或用行首箭头），展开后列出该芯片所有引脚，
   每行是一份小表单：方向（输入/输出）、电平开关、低有效开关，配 `申请 / 应用 / 读取状态 / 释放`。
   被其他程序占用的引脚置灰并显示消费者名；未申请的引脚状态显示 `—`，点「读取状态」临时按
