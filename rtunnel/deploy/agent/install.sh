@@ -615,7 +615,13 @@ if [ "$START" = 1 ]; then
                 echo "root 辅助服务未通过非 root 兼容握手；请检查 systemctl status $ROOT_UNIT" >&2; exit 1;
             }
         fi
-        systemctl enable --now "$UNIT"
+        # enable --now 对已在跑的服务不会换二进制：升级后必须 restart 才生效。
+        systemctl enable "$UNIT"
+        if systemctl is-active --quiet "$UNIT"; then
+            systemctl restart "$UNIT"
+        else
+            systemctl start "$UNIT"
+        fi
         systemctl is-active --quiet "$UNIT" || { echo "主 agent 服务未运行" >&2; exit 1; }
     else
         echo "非 systemd 环境，请手动启动: $BIN/rtunnel-agent"
