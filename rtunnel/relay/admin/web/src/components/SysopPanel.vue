@@ -1809,22 +1809,6 @@ onMounted(() => {
   gap: 8px;
   font-weight: 600;
 }
-.sysop-card {
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 6px;
-  padding: 12px;
-  margin-bottom: 14px;
-}
-.sysop-card-h {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-.sysop-card-t {
-  font-weight: 600;
-}
 .sysop-form {
   display: flex;
   align-items: center;
@@ -1882,40 +1866,8 @@ onMounted(() => {
   margin: 8px 0;
   font-size: 12px;
 }
-.sysop-table {
-  margin-top: 8px;
-}
-.i2c-addrs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
 :deep(.el-empty.sysop-empty) {
   padding: 10px 0;
-}
-.sysop-hint {
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-.sysop-alias {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.sysop-edit {
-  opacity: .55;
-}
-.sysop-alias:hover .sysop-edit {
-  opacity: 1;
-}
-.sysop-note {
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .dlg-form {
   margin-top: 12px;

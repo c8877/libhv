@@ -1210,12 +1210,6 @@ onMounted(() => { loadPeripherals() })
   margin-left: 4px;
   font-size: 12px;
 }
-.i2c-addrs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
 @media (max-width: 760px) {
   .peri-form {
     max-width: 100%;

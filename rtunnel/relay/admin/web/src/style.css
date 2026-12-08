@@ -279,3 +279,53 @@ body {
 .nc-top { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
 .nc-line { font-size: 12px; line-height: 20px; word-break: break-all; }
 .net-cards .pad { padding: 12px 4px; }
+
+/* ---- 系统运维卡片：SysopPanel 与外设分组（components/sysop/）共用 ---- */
+.sysop-card {
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  padding: 12px;
+  margin-bottom: 14px;
+}
+.sysop-card-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.sysop-card-t {
+  font-weight: 600;
+}
+.sysop-table {
+  margin-top: 8px;
+}
+.sysop-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.sysop-alias {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sysop-edit {
+  opacity: .55;
+}
+.sysop-alias:hover .sysop-edit {
+  opacity: 1;
+}
+.sysop-note {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.i2c-addrs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
