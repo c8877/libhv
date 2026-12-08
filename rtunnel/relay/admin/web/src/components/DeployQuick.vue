@@ -89,6 +89,10 @@
         <template v-else-if="dlComponent === 'agent'">变体跟随上方「安装包」选择：{{ form.variant }}</template>
         <template v-else>client 装在本机，用于端口转发、SOCKS5 和串口</template>
       </div>
+      <div v-if="dlComponent === 'agent' && dresult" class="muted dq-dl-note">
+        已接入的设备解压后 <span class="mono">sudo sh install.sh</span> 即可升级并重启；
+        新设备建议用上方「生成安装命令」，一条命令完成下载、登记和启动。
+      </div>
       <template v-if="dresult">
         <div class="cmdbox">
           <pre class="cmd mono">{{ dlCommand }}</pre>
@@ -167,11 +171,16 @@ const dlArches = computed(() => {
   return out.length ? out : ['x86_64', 'aarch64', 'armv7l']
 })
 
-// 直接给可执行命令：URL 带 ?e=&s= 查询串，必须带引号，否则 shell 会把 & 当后台符
+// 直接给可执行命令：URL 带 ?e=&s= 查询串，必须带引号，否则 shell 会把 & 当后台符。
+// 解压后直接执行包内 install.sh —— 包目录/variant/version 都由脚本自己识别，
+// 不用再拼 --pkg-dir/--variant/--version；已接入的设备会顺带升级并重启。
 const dlCommand = computed(() => {
   const d = dresult.value
   if (!d) return ''
-  return "curl -k '" + d.url + "' -o '" + d.filename + "'"
+  const cmd = "curl -k '" + d.url + "' -o '" + d.filename + "'"
+  if (d.component !== 'agent') return cmd
+  const dir = String(d.filename).replace(/\.tar\.gz$/, '')
+  return cmd + "\ntar -xzf '" + d.filename + "'\nsudo sh '" + dir + "/install.sh'"
 })
 
 async function loadDownloadOptions() {

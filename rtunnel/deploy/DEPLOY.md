@@ -133,12 +133,13 @@ cmake --build build_static --target rtunnel-agent rtunnel-agent-noweb rtunnel-cl
 
 1. sftp 上传 tar.gz 到设备 `/tmp`，比对 sha256
 2. 解到 `/tmp/rtunnel-pkg-<版本>`
-3. `sh <pkg>/install.sh --pkg-dir <pkg> --variant web`
-4. `systemctl restart rtunnel-agent`
+3. 进解压目录执行 `sudo sh install.sh`（包目录/variant/version 自动识别；已接入设备会自己重启）
+4. 需要确认时再 `systemctl restart rtunnel-agent`，一般第 3 步已经重启过
 
 `install.sh` 只在配置不存在时写 `/opt/data/etc/rtunnel-agent.json`，升级不会覆盖现有能力配置；
-旧版本目录保留，软链切到新版本，`--rollback` 可退回。启动前它会检查 args 里有
-`--devid` 与 `--dtk`，缺了直接报错（不然会装成功但连不上）。
+旧版本目录保留，软链切到新版本，`--rollback` 可退回。启动前它会检查 args 里有没有
+`--server` 与 `--dtk-file`，缺了直接报错（不然会装成功但连不上）；全新设备可以用
+`sudo sh install.sh --relay HOST:PORT --dtk-file FILE` 就地写入 args 并启动。
 
 设备上已有 `rtunnel-client` 时也可以用它换包（同样是升级，不写身份）：
 

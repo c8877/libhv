@@ -33,18 +33,36 @@ VARIANT=
 VERSION=
 ACTION=install
 START=0
+START_SET=0
 UNITS=1
+# 首次接入参数：不给就只装文件，等设备被管理台接入后再启动
+RELAY_ARG=
+DTK_ARG=
+DTK_FILE_ARG=
+ALLOW_ARG=
+DEVID_ARG=
 # 容器/临时前缀安装时可用环境变量彻底跳过 unit 操作
 [ "${RTUNNEL_INSTALL_NO_UNITS:-0}" = "1" ] && UNITS=0
 
 usage() {
     cat <<'EOF'
-用法:
-  install.sh --pkg-dir DIR --variant lite|web --version VER [--prefix DIR] [--start] [--no-units]
-  install.sh --rollback [--prefix DIR]
-  install.sh --status   [--prefix DIR]
+用法（在解压出来的安装包目录里直接执行即可，不需要任何参数）:
+  sudo sh install.sh
+  sudo sh install.sh --relay HOST:PORT --dtk-file FILE [--allow 22,80]   # 首次接入
+  sudo sh install.sh --no-units [--prefix DIR]                          # 只装文件（测试用）
+  sudo sh install.sh --rollback | --status [--prefix DIR]
 
---start     首次安装时 enable --now 服务；OTA 不要传
+默认行为:
+  包目录  取 install.sh 所在目录（有 manifest.json 即可），不用 --pkg-dir
+  变体    取 manifest.json 的 variant，不用 --variant
+  版本    取 manifest.json 的 version，不用 --version
+  启动    设备已接入（有 rtunnel-agent.args）时自动安装并启动/重启
+
+首次接入需要 relay 地址与设备令牌（dtk），二选一:
+  1) 管理台「部署 → 一键安装」生成命令，一条命令完成下载+登记+安装；
+  2) 已经拿到安装包时，用 install.sh --relay ... --dtk ... 就地接入。
+
+--start     强制安装后启动服务（OTA 不要传）
 --no-units  只装二进制/配置，不碰 systemd（测试用）
 EOF
 }
@@ -55,7 +73,12 @@ while [ $# -gt 0 ]; do
         --variant) VARIANT=$2; shift 2 ;;
         --version) VERSION=$2; shift 2 ;;
         --prefix) PREFIX=$2; shift 2 ;;
-        --start) START=1; shift ;;
+        --relay|--server) RELAY_ARG=$2; shift 2 ;;
+        --dtk) DTK_ARG=$2; shift 2 ;;
+        --dtk-file) DTK_FILE_ARG=$2; shift 2 ;;
+        --allow) ALLOW_ARG=$2; shift 2 ;;
+        --devid) DEVID_ARG=$2; shift 2 ;;
+        --start) START=1; START_SET=1; shift ;;
         --no-units) UNITS=0; shift ;;
         --rollback) ACTION=rollback; shift ;;
         --status) ACTION=status; shift ;;
@@ -148,12 +171,36 @@ if [ "$ACTION" = rollback ]; then
     exit 0
 fi
 
-[ -n "$PKG_DIR" ] && [ -n "$VARIANT" ] || { usage >&2; exit 2; }
+# ---------------------------------------------------------------- 包自定位
+# `sudo sh install.sh`（在解压目录里）不再要求任何参数：包目录取脚本所在目录，
+# 变体/版本取 manifest.json。参数仍然可用，部署作业（传 --pkg-dir 等）行为不变。
+if [ -z "$PKG_DIR" ]; then
+    script_dir=$(cd "$(dirname "$0")" 2>/dev/null && pwd) || script_dir=
+    if [ -n "$script_dir" ] && [ -f "$script_dir/manifest.json" ] && [ -f "$script_dir/bin/rtunnel-agent" ]; then
+        PKG_DIR=$script_dir
+    elif [ -f "$PWD/manifest.json" ] && [ -f "$PWD/bin/rtunnel-agent" ]; then
+        PKG_DIR=$PWD
+    fi
+fi
+[ -n "$PKG_DIR" ] || {
+    echo "找不到安装包：请在解压出来的包目录里执行 install.sh，或用 --pkg-dir 指定" >&2
+    exit 2
+}
+
+manifest_field() {
+    [ -f "$PKG_DIR/manifest.json" ] || return 0
+    sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PKG_DIR/manifest.json" | head -1
+}
+
+if [ -z "$VARIANT" ]; then
+    VARIANT=$(manifest_field variant)
+fi
+[ -n "$VARIANT" ] || { echo "包内 manifest.json 没有 variant，请用 --variant 指定 lite|web" >&2; exit 2; }
 case "$VARIANT" in lite|web) ;; *) echo "variant 必须是 lite 或 web" >&2; exit 2 ;; esac
 
-# 版本可以从 manifest.json 取；OTA 会显式传 --version，手工安装可省略
-if [ -z "$VERSION" ] && [ -f "$PKG_DIR/manifest.json" ]; then
-    VERSION=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PKG_DIR/manifest.json" | head -1)
+# 版本可以从 manifest.json 取；OTA 会显式传 --version
+if [ -z "$VERSION" ]; then
+    VERSION=$(manifest_field version)
 fi
 [ -n "$VERSION" ] || { echo "缺少 --version，且 manifest.json 里没有版本" >&2; exit 2; }
 
@@ -209,24 +256,66 @@ fi
     exit 4
 }
 
-if [ "$START" = 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-    # 设备准入只认 dtk + 指纹（见 docs/relay/deploy.md），args 必须由一键安装或
-    # 部署作业写入；这里只做前置检查，装完启动不起来比装失败更难查。
-    ARGS_FILE=${RTUNNEL_ARGS_FILE:-/opt/data/etc/rtunnel-agent.args}
-    if ! grep -q -- '--devid' "$ARGS_FILE" 2>/dev/null; then
-        echo "缺少 $ARGS_FILE：首次接入请用管理台「部署 → 一键安装」生成的命令" >&2
-        exit 5
+# ---------------------------------------------------------------- 接入参数
+# 设备准入只认 dtk + 指纹（见 docs/relay/deploy.md）。args 由三处之一写入：
+# 管理台一键安装、部署作业、或本脚本的 --relay/--dtk（给已经拿到安装包的人用）。
+ARGS_FILE=${RTUNNEL_ARGS_FILE:-$CONF_DIR/rtunnel-agent.args}
+TOKEN_FILE=${RTUNNEL_TOKEN_FILE:-$CONF_DIR/rtunnel-agent.token}
+
+enrolled() {
+    [ -s "$ARGS_FILE" ] || return 1
+    grep -q -- '--server' "$ARGS_FILE" 2>/dev/null || return 1
+    grep -q -- '--dtk-file' "$ARGS_FILE" 2>/dev/null
+}
+
+# 首次接入：就地写 args + 0600 的 dtk 文件，之后 START 自动打开。
+# devid 不是必填：agent 省略 --devid 时用网卡 MAC，与一键安装取的值一致。
+if [ -n "$RELAY_ARG$DTK_ARG$DTK_FILE_ARG" ]; then
+    [ "$(id -u)" = 0 ] || { echo "写入接入配置需要 root" >&2; exit 3; }
+    [ -n "$RELAY_ARG" ] || { echo "缺少 --relay HOST:PORT" >&2; exit 5; }
+    case "$RELAY_ARG" in -*) echo "relay 地址不合法: $RELAY_ARG" >&2; exit 5 ;; esac
+    [ -n "$DTK_ARG$DTK_FILE_ARG" ] || { echo "缺少设备令牌：用 --dtk 或 --dtk-file" >&2; exit 5; }
+
+    if [ -n "$DTK_FILE_ARG" ]; then
+        [ -s "$DTK_FILE_ARG" ] || { echo "dtk 文件不存在或为空: $DTK_FILE_ARG" >&2; exit 5; }
+        dtk_value=$(tr -d '\r\n' < "$DTK_FILE_ARG")
+    else
+        dtk_value=$(printf '%s' "$DTK_ARG" | tr -d '\r\n')
     fi
-    if ! grep -q -- '--dtk' "$ARGS_FILE" 2>/dev/null; then
-        echo "$ARGS_FILE 里没有设备令牌（--dtk-file）：请重新生成一键安装命令" >&2
+    case "$dtk_value" in dtk-*) ;; *) echo "设备令牌格式不对（应以 dtk- 开头）" >&2; exit 5 ;; esac
+
+    mkdir -p "$CONF_DIR"
+    umask 077
+    printf '%s\n' "$dtk_value" > "$TOKEN_FILE.tmp.$$"
+    mv -f "$TOKEN_FILE.tmp.$$" "$TOKEN_FILE"
+    ag="--server $RELAY_ARG --dtk-file $TOKEN_FILE"
+    [ -n "$DEVID_ARG" ] && ag="--devid $DEVID_ARG $ag"
+    [ -n "$ALLOW_ARG" ] && ag="$ag --allow $ALLOW_ARG"
+    printf 'AGENT_ARGS="%s"\n' "$ag" > "$ARGS_FILE.tmp.$$"
+    mv -f "$ARGS_FILE.tmp.$$" "$ARGS_FILE"
+    umask 022
+    echo "接入参数已写入: $ARGS_FILE"
+fi
+
+# 没显式给 --start：已接入的设备默认装上就启动/重启（重装后不启动等于装了个旧的）
+if [ "$START_SET" = 0 ] && [ "$UNITS" = 1 ] && [ "$(id -u)" = 0 ] && [ -d /run/systemd/system ] && enrolled; then
+    START=1
+fi
+
+if [ "$START" = 1 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    enrolled || {
+        echo "设备还没有接入参数（$ARGS_FILE），无法启动服务。" >&2
+        echo "  · 管理台「部署 → 一键安装」生成一条命令直接跑；或" >&2
+        echo "  · 已拿到安装包时：sudo sh install.sh --relay HOST:PORT --dtk-file <dtk 文件>" >&2
         exit 5
-    fi
+    }
 fi
 
 # root 安装更新 helper 时必须带 --start：不能停止旧服务后留在未启动状态。
+# 首次安装没有旧服务可停，允许不带（只装文件，等接入后由一条命令启动）。
 if [ "$(id -u)" = 0 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] &&
-   [ "$PREFIX" = /opt/rtunnel/agent ] && [ "$START" != 1 ]; then
-    echo "更新 root 辅助程序必须指定 --start（由部署页自动传入）" >&2
+   [ "$PREFIX" = /opt/rtunnel/agent ] && [ "$START" != 1 ] && [ -e "$BIN/rtunnel-agent" ]; then
+    echo "更新已有安装必须启动服务：加 --start（部署页会自动传入）" >&2
     exit 5
 fi
 
@@ -530,5 +619,13 @@ if [ "$START" = 1 ]; then
         systemctl is-active --quiet "$UNIT" || { echo "主 agent 服务未运行" >&2; exit 1; }
     else
         echo "非 systemd 环境，请手动启动: $BIN/rtunnel-agent"
+    fi
+else
+    # 只装了文件、还没有接入参数：把下一步说清楚，别让人停在「装完了然后呢」
+    if ! enrolled; then
+        echo ""
+        echo "文件已安装，设备还没有接入 relay。任选一种继续："
+        echo "  1) 管理台「部署 → 一键安装」生成命令，在设备上执行（下载+登记+启动一次完成）"
+        echo "  2) 已有 dtk 时：sudo sh $PREFIX/install.sh --relay HOST:PORT --dtk-file <文件>"
     fi
 fi

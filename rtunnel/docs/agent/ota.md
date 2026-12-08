@@ -67,19 +67,21 @@ relay 下发安装指令，统一记录在 `tasks`（`kind: "ota"`）。任务�
 
 ## 首次安装
 
-```bash
-# 先写身份与 relay 地址
-mkdir -p /opt/data/etc
-cat > /opt/data/etc/rtunnel-agent.args <<'EOF'
-AGENT_ARGS=--devid board01 --server 10.0.0.10:18443 --allow 22
-EOF
+推荐直接用管理台「部署 → 一键安装」生成的一条命令，下载、登记、安装、启动一次完成。
+已经拿到安装包时，解包后在包目录里执行即可，不需要任何打包参数：
 
-# 解包并安装（--start 首次安装会 enable --now）
+```bash
 tar -xzf rtunnel-agent-lite-<ver>-<arch>.tar.gz
-sh rtunnel-agent-<ver>-<arch>/install.sh \
-  --pkg-dir rtunnel-agent-<ver>-<arch> \
-  --variant lite --start
+cd rtunnel-agent-<ver>-<arch>
+
+# 已接入过的设备：升级 + 重启（args 已存在，自动识别包目录/variant/version）
+sudo sh install.sh
+
+# 全新设备：就地接入（devid 省略时用网卡 MAC），装完自动启动
+sudo sh install.sh --relay 10.0.0.10:18443 --dtk-file ./dtk
 ```
+
+`--pkg-dir/--variant/--version/--start` 仍可用，但只在包目录不在手边或要强制行为时才有必要。
 
 设备布局固定为 `/opt/rtunnel/agent`，unit 不解析额外参数：
 `/opt/data/etc/rtunnel-agent.args` 只提供 `AGENT_ARGS`，能力开关在
