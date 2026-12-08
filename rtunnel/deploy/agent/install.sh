@@ -15,6 +15,12 @@ set -eu
 PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
 export PATH
 
+# 设备上的 umask 不一定是 022：部分厂商镜像 / 登录 shell 是 002，mkdir 会建出 0775，
+# 后面的 root 目录检查（组可写就拒绝）就会把脚本自己刚建的目录判成不安全，
+# 而且目录留在机器上，之后每次重试都在预检阶段失败（2026-12-08 enplus 新板就是）。
+# 这里统一收窄，创建出来的文件/目录默认 0644/0755。
+umask 022
+
 PREFIX=/opt/rtunnel/agent
 CONF_DIR=${RTUNNEL_CONF_DIR:-/opt/data/etc}
 CONF=rtunnel-agent.json
@@ -88,6 +94,17 @@ root_owned_dir() {
     [ ! -L "$1" ] || return 1
     uid=$(stat -c %u "$1" 2>/dev/null) && mode=$(stat -c %a "$1" 2>/dev/null) || return 1
     [ "$uid" = 0 ] && [ $((0$mode & 0022)) -eq 0 ]
+}
+
+# 已存在的 root 目录：属主是 root 就收掉多出来的组/其他写权限再判；
+# 属主不是 root（或软链）仍算不安全——那意味着别人能替换 helper。
+# 旧版本脚本在 umask 002 的机器上会留下 0775 的 agent-root，必须能自愈，
+# 否则每次重装都卡在同一条检查上。
+ensure_root_dir() {
+    [ ! -L "$1" ] && [ -d "$1" ] || return 1
+    [ "$(stat -c %u "$1" 2>/dev/null)" = 0 ] || return 1
+    chmod 0755 "$1" 2>/dev/null || true
+    root_owned_dir "$1"
 }
 
 # 临时前缀（测试/容器）默认把配置放在 prefix 下，正常安装仍用设备数据分区
@@ -228,8 +245,10 @@ if [ "$(id -u)" = 0 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] &&
             }
         done
         for dir in /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin; do
-            [ ! -e "$dir" ] || root_owned_dir "$dir" || {
-                echo "root helper 目录属主/权限不安全：$dir" >&2; exit 1;
+            [ ! -e "$dir" ] || ensure_root_dir "$dir" || {
+                echo "root helper 目录属主/权限不安全：$dir（需要 root 拥有，且组/其他不可写）" >&2
+                echo "  若属主不是 root，请先 chown -R root:root /opt/rtunnel/agent-root 后重试" >&2
+                exit 1
             }
         done
         [ ! -L "$ROOT_BIN" ] || { echo "root helper 可执行文件不能是软链" >&2; exit 1; }
@@ -315,9 +334,12 @@ if [ "$(id -u)" = 0 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] &&
    [ "$PREFIX" = /opt/rtunnel/agent ]; then
     if [ "${RTUNNEL_INSTALL_NO_ROOT_HELPER:-0}" != 1 ]; then
         mkdir -p /opt/rtunnel/agent-root/bin
+        # mkdir 的权限受 umask 影响；这里显式收紧，避免刚建完就被下面的检查判成不安全
+        chmod 0755 /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin 2>/dev/null || true
         for dir in /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin; do
-            root_owned_dir "$dir" || {
-                echo "root helper 目录属主/权限不安全：$dir" >&2; exit 1;
+            ensure_root_dir "$dir" || {
+                echo "root helper 目录属主/权限不安全：$dir（需要 root 拥有，且组/其他不可写）" >&2
+                exit 1
             }
         done
         [ ! -e /opt/rtunnel ] || ! path_writable_by_agent /opt/rtunnel || {
