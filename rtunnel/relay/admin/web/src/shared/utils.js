@@ -77,6 +77,12 @@ export function kbText(kb) {
   return n + 'K'
 }
 
+// 颜色从 CSS 变量取：深色/主题切换时和页面一起变（变量由 style.css 定义）
+export function cssColor(name, fallback) {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return v || fallback
+}
+
 // 网卡有 IFF_UP（管理态）和 operstate（链路态）两层状态，展示以链路态为准
 export function nicLinkUp(nic) {
   if (!nic) return false
