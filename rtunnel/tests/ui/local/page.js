@@ -135,6 +135,14 @@ const h = require('../lib/harness')
   await p.waitForTimeout(3000)
   const svcText = await deepText('.svc-host')
   h.check('服务页已挂载', svcText !== 'missing', svcText.slice(0, 120))
+  h.check('本地页能看到服务清单', /service|已启用|运行中|已停止/.test(svcText), svcText.slice(0, 160))
+
+  // 进程信号在本地页也走辅助服务：harness 的 agent 是普通用户、没有 helper，
+  // 必须明确报「需要 root 权限」，不能退回本地 kill（那样只会静默失败或误伤）
+  const sigRes = await p.request.post(h.L + '/api/v1/procs/signal', { data: { pid: 1, signal: 18 } })
+  const sigJson = await sigRes.json()
+  h.check('本地页进程信号不退回本地执行',
+    sigJson.ok === false && /辅助|root/i.test(sigJson.error || ''), sigJson)
 
   h.check('本地页无 JS 错误', errs.length === 0, errs.slice(0, 4))
   await h.shot(p, 'local-page')

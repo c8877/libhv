@@ -337,6 +337,25 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
         if (body.empty()) body = "{\"op\":\"list\",\"error\":\"busy\"}";
         sendJson(req.get(), writer, body);
     });
+    // 进程信号：本地页与管理台走同一条路（helper 校验 pid/信号），
+    // 不是本地直接 kill —— agent 是 rtunnel 身份，杀不了别人的进程。
+    service->POST("/api/v1/procs/signal", [app](const HttpRequestPtr& req, const HttpResponseWriterPtr& writer) {
+        if (!sameOrigin(req.get())) {
+            sendJson(req.get(), writer, "{\"ok\":false,\"error\":\"origin not allowed\"}");
+            return;
+        }
+        nlohmann::json j = nlohmann::json::parse(req->body, nullptr, false);
+        if (j.is_discarded() || !j.is_object()) {
+            sendJson(req.get(), writer, "{\"ok\":false,\"error\":\"参数格式错误\"}");
+            return;
+        }
+        nlohmann::json p;
+        p["pid"] = j.value("pid", 0);
+        p["signal"] = j.value("signal", 15);
+        std::string body = app->querySync([p]() { return rtsysop::run("proc_signal", p).dump(); });
+        if (body.empty()) body = "{\"ok\":false,\"error\":\"busy\"}";
+        sendJson(req.get(), writer, body);
+    });
     service->GET("/api/v1/net", [app](const HttpRequestPtr& req, const HttpResponseWriterPtr& writer) {
         nlohmann::json q;
         q["scope"] = req->GetParam("scope", "all");

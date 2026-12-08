@@ -9,11 +9,10 @@ function apiUrl(path) {
   return base + String(path).replace(/^\/+/, '')
 }
 
-async function jget(path) {
-  const r = await fetch(apiUrl(path), {
-    cache: 'no-store',
-    headers: { 'X-Requested-With': 'fetch' },
-  })
+async function jreq(path, opt) {
+  const r = await fetch(apiUrl(path), Object.assign({ cache: 'no-store' }, opt, {
+    headers: { 'X-Requested-With': 'fetch', 'Content-Type': 'application/json' },
+  }))
   if (!r.ok) {
     let msg = 'HTTP ' + r.status
     try {
@@ -30,6 +29,9 @@ async function jget(path) {
     return null
   }
 }
+
+const jget = (path) => jreq(path, { method: 'GET' })
+const jpost = (path, body) => jreq(path, { method: 'POST', body: body || '{}' })
 
 // sysinfo 是一次几百 KB 的采集，短时间内多处读取共用一份
 let sysCache = { at: 0, data: null }
@@ -85,7 +87,7 @@ export function installLocalApi() {
     const suffix = m[1] || ''
     const query = m[2] || ''
 
-    if (method !== 'GET' && !(method === 'POST' && suffix === '/sysop'))
+    if (method !== 'GET' && !(method === 'POST' && (suffix === '/sysop' || suffix === '/procs/signal')))
       throw new Error('本地页面不支持修改该配置')
 
     // 管理台的 detail 是 relay 会话信息；本地页没有 relay，头部改用 sysinfo 展示
@@ -103,6 +105,7 @@ export function installLocalApi() {
       return { ts: Date.now(), mode: 'full', cached: false, sysinfo: d }
     }
     if (suffix === '/procs') return jget('api/v1/procs' + query)
+    if (suffix === '/procs/signal') return jpost('api/v1/procs/signal', opt.body)
     if (suffix.startsWith('/procs/')) {
       const pid = decodeURIComponent(suffix.slice('/procs/'.length))
       const r = await jget('api/v1/procs?page=1&page_size=50&q=' + encodeURIComponent(pid))
