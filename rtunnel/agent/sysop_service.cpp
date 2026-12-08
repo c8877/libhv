@@ -27,7 +27,11 @@
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
+#include <sys/reboot.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
+#include <crypt.h>
+#include <shadow.h>
 #include <sys/statvfs.h>
 #include <sys/un.h>
 #include <sys/stat.h>
@@ -4150,6 +4154,180 @@ int runRootHelper(const std::string& socket_path) {
     return 0;
 }
 
+// ---------------------------------------------------------------- 特权动作
+// 服务管理、进程信号、电源、口令校验原来都在 agent 里以 rtunnel 身份直接执行，
+// 在真机上必然失败：systemctl 需要 polkit 授权、journalctl 读不到 /var/log/journal、
+// kill 别人的进程 EPERM、读 /etc/shadow 也 EPERM。这里把动作收进 helper：
+// 参数、执行、超时、错误全部在 root 侧完成，agent 只整形参数、判 ACL、回传结果。
+//
+// 校验在这里再做一遍，不信任调用方：helper 的 socket 只有 rtunnel 组可连，
+// 但它仍然是「root 执行」的最后一道闸。
+
+static bool validSvcUnit(const std::string& unit) {
+    if (unit.size() < 9 || unit.size() > 255) return false;
+    if (unit.compare(unit.size() - 8, 8, ".service") != 0) return false;
+    if (unit[0] == '-' || unit[0] == '.') return false;
+    for (char c : unit) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) continue;
+        if (c == '_' || c == '.' || c == '-' || c == ':' || c == '@' || c == '\\') continue;
+        return false;
+    }
+    return true;
+}
+
+static bool validSvcVerbName(const std::string& v) {
+    static const std::set<std::string> ok = {
+        "start", "stop", "restart", "enable", "disable", "mask", "unmask",
+    };
+    return ok.count(v) > 0;
+}
+
+static std::string firstLine(const std::string& s) {
+    std::string t = trim(s);
+    size_t nl = t.find('\n');
+    if (nl != std::string::npos) t = trim(t.substr(0, nl));
+    return t;
+}
+
+json opSvcAction(const json& p) {
+    std::string unit = getStr(p, "unit", 255);
+    std::string verb = getStr(p, "verb", 16);
+    if (!validSvcUnit(unit)) return fail("svc_action", "服务名不合法");
+    if (!validSvcVerbName(verb)) return fail("svc_action", "动作不合法");
+
+    std::vector<std::string> argv = {"systemctl", "--no-pager", "--no-ask-password"};
+    // 启停/重启只排队作业，等 systemd 完成会让请求挂住十几秒；界面靠刷新看结果
+    if (verb == "start" || verb == "stop" || verb == "restart") argv.push_back("--no-block");
+    argv.push_back(verb);
+    argv.push_back(unit);
+    CmdOut r = runCmd(argv, 15000, 16 * 1024);
+    if (!r.ran) return fail("svc_action", r.error.empty() ? "systemctl 无法启动" : r.error);
+    if (r.timed_out) return fail("svc_action", "systemctl 执行超时");
+    if (r.exit_code != 0) {
+        std::string why = firstLine(r.err);
+        if (why.empty()) why = firstLine(r.out);
+        return fail("svc_action", why.empty() ? ("systemctl " + verb + " 失败") : why);
+    }
+    json d;
+    d["unit"] = unit;
+    d["verb"] = verb;
+    return okData("svc_action", d);
+}
+
+json opSvcLogs(const json& p) {
+    std::string unit = getStr(p, "unit", 255);
+    if (!validSvcUnit(unit)) return fail("svc_logs", "服务名不合法");
+    long long lines = 200;
+    if (p.is_object() && p.contains("lines") && !getInt(p, "lines", lines))
+        return fail("svc_logs", "行数需要是数字");
+    if (lines < 20) lines = 20;
+    if (lines > 500) lines = 500;
+
+    CmdOut r = runCmd({"journalctl", "-u", unit, "-n", std::to_string(lines), "--no-pager",
+                       "--no-hostname", "-o", "short-iso"},
+                      15000, 256 * 1024);
+    if (!r.ran) return fail("svc_logs", r.error.empty() ? "journalctl 无法启动" : r.error);
+    if (r.timed_out) return fail("svc_logs", "读取日志超时");
+    if (r.exit_code != 0) {
+        std::string why = firstLine(r.err);
+        if (why.empty()) why = firstLine(r.out);
+        return fail("svc_logs", why.empty() ? "读取日志失败" : why);
+    }
+    json d;
+    d["unit"] = unit;
+    if (r.out.find("No journal files were found.") != std::string::npos ||
+        r.out.find("-- No entries --") != std::string::npos) {
+        d["text"] = "";
+        d["note"] = "该设备未保留 journal 日志";
+    }
+    else {
+        d["text"] = r.out;
+    }
+    return okData("svc_logs", d);
+}
+
+json opProcSignal(const json& p) {
+    long long pid = 0;
+    long long sig = 15;
+    if (!getInt(p, "pid", pid)) return fail("proc_signal", "缺少 pid");
+    if (p.is_object() && p.contains("signal") && !getInt(p, "signal", sig))
+        return fail("proc_signal", "信号需要是数字");
+    if (pid <= 1) return fail("proc_signal", "不能对 pid<=1 发信号");
+    if (pid == (long long)getpid()) return fail("proc_signal", "不能对辅助进程自己发信号");
+    // helper 是 agent 的提权通道：把 agent 杀掉会让 tunnel 断掉，等于自己断自己
+    if (trim(readFile("/proc/" + std::to_string(pid) + "/comm", 64)) == "rtunnel-agent")
+        return fail("proc_signal", "不能对 rtunnel-agent 自己发信号");
+    if (sig < 1 || sig > 64) return fail("proc_signal", "信号值不合法");
+    if (kill((pid_t)pid, (int)sig) != 0) return fail("proc_signal", strerror(errno));
+    json d;
+    d["pid"] = pid;
+    d["signal"] = sig;
+    return okData("proc_signal", d);
+}
+
+// 延迟执行 reboot/poweroff：先 fork 一个子进程等 delay_ms 再动作，helper 立刻回 ACK，
+// 调用方不会看到「请求超时」而误以为失败。action 是枚举，固定字符串不含用户输入。
+json opPower(const json& p) {
+    std::string action = getStr(p, "action", 16);
+    long long delay = 1000;
+    if (action != "reboot" && action != "poweroff")
+        return fail("power", "action 只能是 reboot 或 poweroff");
+    if (p.is_object() && p.contains("delay_ms") && !getInt(p, "delay_ms", delay))
+        return fail("power", "delay_ms 需要是数字");
+    if (delay < 0) delay = 0;
+    if (delay > 600000) delay = 600000;
+
+    pid_t child = fork();
+    if (child < 0) return fail("power", std::string("fork 失败：") + strerror(errno));
+    if (child == 0) {
+        setsid();
+        for (int fd = 3; fd < 256; ++fd) close(fd);
+        long long left = delay;
+        while (left > 0) {
+            long long step = left > 1000 ? 1000 : left;
+            usleep((useconds_t)(step * 1000));
+            left -= step;
+        }
+        const char* cmd = action == "poweroff" ? "systemctl --no-block poweroff"
+                                               : "systemctl --no-block reboot";
+        if (system(cmd) != 0) {
+            sync();
+            reboot(action == "poweroff" ? RB_POWER_OFF : RB_AUTOBOOT);
+        }
+        _exit(0);
+    }
+    json d;
+    d["action"] = action;
+    d["delay_ms"] = delay;
+    return okData("power", d);
+}
+
+// 校验 root 口令：helper 是 root，直接读 /etc/shadow 用 crypt 比对，
+// 不依赖设备上有 sudo（很多裁剪镜像没有）。密码只在内存里，不写日志、不回显。
+json opCheckPassword(const json& p) {
+    std::string pw;
+    if (p.is_object() && p.contains("password") && p["password"].is_string())
+        pw = p["password"].get<std::string>();
+    if (pw.empty()) return fail("check_password", "需要 root 口令");
+    if (pw.size() > 256) return fail("check_password", "口令过长");
+
+    struct spwd spbuf;
+    struct spwd* sp = nullptr;
+    char buf[4096];
+    if (getspnam_r("root", &spbuf, buf, sizeof buf, &sp) != 0 || !sp)
+        return fail("check_password", "无法读取 root 账户");
+    std::string hash = sp->sp_pwdp ? sp->sp_pwdp : "";
+    if (hash.empty()) return fail("check_password", "设备未设置 root 密码，无法远程重启/关机");
+    if (hash[0] == '!' || hash[0] == '*') return fail("check_password", "root 账户已锁定");
+
+    struct crypt_data data;
+    memset(&data, 0, sizeof data);
+    char* enc = crypt_r(pw.c_str(), hash.c_str(), &data);
+    if (!enc) return fail("check_password", "密码校验失败");
+    if (hash != std::string(enc)) return fail("check_password", "root 密码错误");
+    return okData("check_password", json::object());
+}
+
 static bool isRootWriteOp(const std::string& op) {
     static const std::set<std::string> s = {
         "net_link", "net_rename", "net_addr_add", "net_addr_del",
@@ -4157,6 +4335,8 @@ static bool isRootWriteOp(const std::string& op) {
         "gpio_apply", "gpio_release", "rtc_sync",
         "rlimit_set", "core_set", "user_lock", "fw_add", "fw_del",
         "host_set", "time_set", "wifi_set", "modem_set", "ble_set",
+        // 服务启停 / 进程信号 / 电源：原先在 agent 里以 rtunnel 身份直跑，必失败
+        "svc_action", "proc_signal", "power",
     };
     return s.count(op) > 0;
 }
@@ -4167,8 +4347,18 @@ static bool isRootReadOp(const std::string& op) {
     static const std::set<std::string> s = {
         "firewall", "fw", "gpio", "gpio_read", "users", "limits", "coredump", "rtc", "wpa", "diag",
         "i2c", "wifi", "modem", "ble",
+        // 服务日志读 /var/log/journal、strace 需要 ptrace 他人进程、
+        // check_password 读 /etc/shadow —— 按 uid 都会被裁掉
+        "svc_logs", "strace", "check_password",
     };
     return s.count(op) > 0;
+}
+
+// helper 不可用时不能「本地降级」的 op：降级后会得到看起来像业务结果的东西
+// （journal 空文本、密码校验失败），比直接报错更难排查。
+static bool needsHelperStrictly(const std::string& op) {
+    return isRootWriteOp(op) || op == "firewall" || op == "fw" || op == "gpio" ||
+           op == "gpio_read" || op == "svc_logs" || op == "check_password";
 }
 
 json run(const std::string& op, const json& params) {
@@ -4177,10 +4367,14 @@ json run(const std::string& op, const json& params) {
         json r = callRootHelper(op, params, err);
         if (!r.is_null()) return r;
         // 写操作与只有 root 才读得到的接口直接返回原因；其余只读 op 本地降级
-        if (isRootWriteOp(op) || op == "firewall" || op == "fw" || op == "gpio" || op == "gpio_read")
-            return fail(op, "需要 root 权限：" + err);
+        if (needsHelperStrictly(op)) return fail(op, "需要 root 权限：" + err);
     }
     try {
+        if (op == "svc_action") return opSvcAction(params);
+        if (op == "svc_logs") return opSvcLogs(params);
+        if (op == "proc_signal") return opProcSignal(params);
+        if (op == "power") return opPower(params);
+        if (op == "check_password") return opCheckPassword(params);
         if (op == "info") return opInfo();
         if (op == "host") return opHost();
         if (op == "host_set") return opHostSet(params);

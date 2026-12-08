@@ -1,4 +1,5 @@
 #include "svc_service.hpp"
+#include "sysop_service.hpp"
 #include "cpputil/hstring.h"
 
 #include <algorithm>
@@ -29,6 +30,20 @@ struct CmdResult {
 long long nowMs() {
     using namespace std::chrono;
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+// 非 root 运行时把服务动作/日志交给 rtunnel-agent-root：systemctl 要 polkit 授权，
+// journalctl 要读 /var/log/journal（rtunnel 账号读不到）。
+// helper 不可用时返回具体原因，不要退回本地静默失败。
+bool helperSvc(const std::string& op, const nlohmann::json& params, nlohmann::json& data,
+               std::string& err) {
+    nlohmann::json r = rtsysop::run(op, params);
+    if (!r.is_object() || r.value("ok", false) != true) {
+        err = r.is_object() ? r.value("error", std::string("操作失败")) : std::string("root 辅助进程不可用");
+        return false;
+    }
+    data = r.value("data", nlohmann::json::object());
+    return true;
 }
 
 // 后台线程里同步执行命令；stdout/stderr 合并读取，超时 kill 整个进程组。
@@ -522,6 +537,25 @@ void Service::logsAsync(const std::string& unit, int lines, Callback cb) {
             return;
         }
         int n = lines < 20 ? 20 : (lines > 500 ? 500 : lines);
+        if (geteuid() != 0) {
+            nlohmann::json params;
+            params["unit"] = unit;
+            params["lines"] = n;
+            nlohmann::json data;
+            std::string herr;
+            if (!helperSvc("svc_logs", params, data, herr)) {
+                r["ok"] = false;
+                r["error"] = herr;
+                cb(r);
+                return;
+            }
+            r["ok"] = true;
+            r["text"] = data.value("text", std::string());
+            std::string note = data.value("note", std::string());
+            if (!note.empty()) r["note"] = note;
+            cb(r);
+            return;
+        }
         CmdResult c = runCmd({"journalctl", "-u", unit, "-n", std::to_string(n), "--no-pager",
                               "--no-hostname", "-o", "short-iso"},
                              15000, 256 * 1024);
@@ -563,6 +597,24 @@ void Service::actionAsync(const std::string& unit, const std::string& verb, Call
         if (!writable_) {
             r["ok"] = false;
             r["error"] = "服务控制为只读，需在 agent 启用 --svc-rw";
+            cb(r);
+            return;
+        }
+        if (geteuid() != 0) {
+            nlohmann::json params;
+            params["unit"] = unit;
+            params["verb"] = verb;
+            nlohmann::json data;
+            std::string herr;
+            if (!helperSvc("svc_action", params, data, herr)) {
+                r["ok"] = false;
+                r["error"] = herr;
+                cb(r);
+                return;
+            }
+            r["ok"] = true;
+            list_cache_ms_ = 0;
+            if (verb == "enable" || verb == "disable" || verb == "mask" || verb == "unmask") invalidateUnitFiles();
             cb(r);
             return;
         }

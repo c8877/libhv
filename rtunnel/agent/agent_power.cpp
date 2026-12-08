@@ -13,6 +13,8 @@
 #include "proc_service.hpp"
 #include "storage_service.hpp"
 #include "exec_service.hpp"
+// 非 root 时电源、口令校验、dmesg/journal 都转给 rtunnel-agent-root
+#include "sysop_service.hpp"
 #include "../common/net_scan.hpp"
 #include "../common/nmap_run.hpp"
 #include "../common/device_fp.hpp"
@@ -69,51 +71,6 @@ struct PowerAction {
     AgentApp* app = nullptr;
     std::string action;
 };
-
-// 跑一个命令并把 data 写进它的 stdin，返回退出码（超时/启动失败返回 -1）。
-// 用于非 root 时把密码喂给 sudo -S：不用临时文件，也不进命令行参数。
-int runWithStdin(const char* const argv[], const std::string& data, int timeout_ms) {
-    int in[2];
-    if (pipe(in) != 0) return -1;
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(in[0]);
-        close(in[1]);
-        return -1;
-    }
-    if (pid == 0) {
-        dup2(in[0], STDIN_FILENO);
-        int devnull = open("/dev/null", O_WRONLY);
-        if (devnull >= 0) dup2(devnull, STDERR_FILENO);
-        close(in[0]);
-        close(in[1]);
-        execvp(argv[0], const_cast<char* const*>(argv));
-        _exit(127);
-    }
-    close(in[0]);
-    ssize_t w = write(in[1], data.data(), data.size());
-    (void)w;
-    close(in[1]);
-
-    int waited = 0;
-    int status = 0;
-    while (waited < timeout_ms) {
-        pid_t r = waitpid(pid, &status, WNOHANG);
-        if (r == pid) return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-        if (r < 0) return -1;
-        usleep(20 * 1000);
-        waited += 20;
-    }
-    kill(pid, SIGKILL);
-    waitpid(pid, &status, 0);
-    return -1;
-}
-
-// 不带 stdin 的版本（走 sudo 时间戳，不需要再喂密码）
-int runWait(const char* const argv[], int timeout_ms) {
-    return runWithStdin(argv, std::string(), timeout_ms);
-}
-
 } // namespace
 
 // 电源动作延迟执行：先把 ACK 发出去，再重启/关机，避免调用方只看到断连。
@@ -134,14 +91,13 @@ void AgentApp::powerTimerCb(htimer_t* t) {
             reboot(action == "poweroff" ? RB_POWER_OFF : RB_AUTOBOOT);
         }
     } else {
-        // 降权运行：密码已在 ACK 前用 `sudo -v` 校验过，这里借用 sudo 时间戳。
-        // sudoers 里 reboot/poweroff 不带 NOPASSWD，所以没有时间戳就会被拒。
-        const char* argv[] = {"sudo",          "-n",   "systemctl", "--no-block",
-                              action == "poweroff" ? "poweroff" : "reboot", nullptr};
-        rc = runWait(argv, 10000);
-        if (rc != 0) {
-            logf_("[agent] power %s failed: sudo 白名单缺失或时间戳过期 (rc=%d)",
-                  action.c_str(), rc);
+        // 降权运行：交给 helper（root）延迟执行。helper 先 fork 再动作并立刻回 ACK，
+        // 不会因为 systemd 慢而把请求挂住；这里已按 delay 等过，传 0 即可。
+        nlohmann::json r = rtsysop::run("power", {{"action", action}, {"delay_ms", 0}});
+        if (!r.is_object() || r.value("ok", false) != true) {
+            std::string why = r.is_object() ? r.value("error", std::string("root 辅助进程不可用"))
+                                            : std::string("root 辅助进程不可用");
+            logf_("[agent] power %s failed: %s", action.c_str(), why.c_str());
         }
     }
 }
@@ -149,14 +105,13 @@ void AgentApp::powerTimerCb(htimer_t* t) {
 // 校验本机 root 密码。用 /etc/shadow 的哈希 + crypt_r，不依赖 PAM，
 // 这样静态/裁剪镜像也能用；密码只在内存里存在，不写日志。
 bool AgentApp::verifyRootPassword(const std::string& password, std::string& err) {
-    // 降权运行：读不到 /etc/shadow，改用 sudo 校验同一个密码。
-    // sudoers 里 reboot/poweroff 故意不带 NOPASSWD，所以 -v 会真的验证密码；
-    // -k 先清掉时间戳，避免上一次成功让这次空过（否则输错密码也能重启）。
+    // 降权运行：读不到 /etc/shadow。交给 helper 用同一份 shadow 校验，
+    // 不依赖设备上有没有 sudo（STM32 这类裁剪镜像根本不装）。
     if (geteuid() != 0) {
-        const char* argv[] = {"sudo", "-S", "-k", "-v", nullptr};
-        int rc = runWithStdin(argv, password + "\n", 8000);
-        if (rc == 0) return true;
-        err = rc == -1 ? "sudo 校验超时" : "密码错误（或该账号没有重启/关机权限）";
+        nlohmann::json r = rtsysop::run("check_password", {{"password", password}});
+        if (r.is_object() && r.value("ok", false) == true) return true;
+        err = r.is_object() ? r.value("error", std::string("密码校验失败"))
+                            : std::string("root 辅助进程不可用，无法校验口令");
         return false;
     }
     struct spwd spbuf;
@@ -253,6 +208,26 @@ void AgentApp::handlePowerReq(const rtnp::Frame* f) {
     sendJsonFrame(io, rtnp::POWER_ACK, f->sid, ack);
 }
 
+// 诊断包里的 dmesg / journal：非 root 时按 uid 读不到（dmesg_restrict、journal 目录权限），
+// 转给 helper 的 diag —— 与「系统运维 → 系统诊断」走同一个白名单与裁剪逻辑。
+static std::string diagPriv(const char* cmd, int lines, const std::string& local_cmd,
+                            size_t cap) {
+    if (geteuid() != 0) {
+        nlohmann::json q;
+        q["cmd"] = cmd;
+        q["lines"] = lines;
+        nlohmann::json r = rtsysop::run("diag", q);
+        if (r.is_object() && r.value("ok", false) == true) {
+            nlohmann::json d = r.value("data", nlohmann::json::object());
+            return d.value("text", std::string());
+        }
+        std::string why = r.is_object() ? r.value("error", std::string("root 辅助进程不可用"))
+                                        : std::string("root 辅助进程不可用");
+        return std::string("（") + cmd + " 需要 root：" + why + "）\n";
+    }
+    return diagRun(local_cmd, cap);
+}
+
 // 诊断包：系统信息 + 内核日志 + journal + 网络 + 服务 + 进程 + 配置。
 // 输出 tar.gz，大小上限 8MB；整个过程在工作线程执行，不阻塞 loop。
 std::string AgentApp::buildDiagBundle(const nlohmann::json& req, std::string& name, std::string& sha,
@@ -277,9 +252,11 @@ std::string AgentApp::buildDiagBundle(const nlohmann::json& req, std::string& na
     diagWrite(d + "/version.txt",
               std::string("version: ") + hv_version() + "\nargs: " + args_line + "\ndevid: " + devid + "\n");
     diagWrite(d + "/sysinfo.json", webSnapshot());
-    diagWrite(d + "/dmesg.txt", diagRun("timeout 5 dmesg 2>/dev/null | tail -n 300", 1 << 20));
+    diagWrite(d + "/dmesg.txt",
+              diagPriv("dmesg", 300, "timeout 5 dmesg 2>/dev/null | tail -n 300", 1 << 20));
     diagWrite(d + "/journal.txt",
-              diagRun("timeout 10 journalctl -n 500 --no-pager 2>/dev/null", 3 << 20));
+              diagPriv("journal", 500, "timeout 10 journalctl -n 500 --no-pager 2>/dev/null",
+                       3 << 20));
     diagWrite(d + "/network.txt",
               diagRun("timeout 5 sh -c 'ip addr 2>&1; echo; ip route 2>&1; echo; ss -s 2>&1'", 1 << 20));
     diagWrite(d + "/services.txt",

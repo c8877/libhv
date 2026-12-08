@@ -383,6 +383,14 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
     });
     service->GET("/api/v1/sysop", [app](const HttpRequestPtr& req, const HttpResponseWriterPtr& writer) {
         std::string op = req->GetParam("op");
+        // 本地页没有账号体系：服务控制、进程信号、电源、口令校验只走管理台
+        // （那里有 device.svc / device.proc.signal / device.power 的权限判定），
+        // 不在这个无鉴权的本机接口上暴露。
+        if (op == "svc_action" || op == "svc_logs" || op == "proc_signal" ||
+            op == "power" || op == "check_password") {
+            sendJson(req.get(), writer, "{\"ok\":false,\"error\":\"该操作只能在管理台执行\"}");
+            return;
+        }
         nlohmann::json p = nlohmann::json::parse(req->GetParam("params"), nullptr, false);
         if (p.is_discarded() || !p.is_object()) p = nlohmann::json::object();
         std::string body = app->querySync([op, p]() {

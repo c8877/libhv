@@ -248,14 +248,27 @@ void AgentApp::handleProcReq(const rtnp::Frame* f) {
     if (op == "signal") {
         int pid = rj.value("pid", 0);
         int sig = rj.value("signal", SIGTERM);
-        std::string err;
-        bool ok = rtproc::sendSignal(pid, sig, err);
         json out;
         out["op"] = "signal";
-        out["ok"] = ok;
         out["pid"] = pid;
         out["signal"] = sig;
-        if (!ok) out["error"] = err;
+        if (geteuid() != 0) {
+            // 非 root 只能杀自己的进程：别人的进程交给 helper（root）发信号。
+            json params;
+            params["pid"] = pid;
+            params["signal"] = sig;
+            json r = rtsysop::run("proc_signal", params);
+            bool ok = r.is_object() && r.value("ok", false);
+            out["ok"] = ok;
+            if (!ok) out["error"] = r.is_object() ? r.value("error", std::string("发送信号失败"))
+                                                  : std::string("root 辅助进程不可用");
+        }
+        else {
+            std::string err;
+            bool ok = rtproc::sendSignal(pid, sig, err);
+            out["ok"] = ok;
+            if (!ok) out["error"] = err;
+        }
         sendJsonFrame(io, rtnp::PROC_INFO, sid, out);
         return;
     }
