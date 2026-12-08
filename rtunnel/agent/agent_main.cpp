@@ -236,8 +236,9 @@ int AgentApp::run(int argc, char** argv) {
         }
         else {
             fprintf(stderr,
-                    "Usage: %s --devid ID [--server H[:P] ...] [--port P] [--allow 22,80] [--allow-all]\n"
+                    "Usage: %s [--devid ID] [--server H[:P] ...] [--port P] [--allow 22,80] [--allow-all]\n"
                     "          [--config-file FILE] [--allow-shell [--max-idle SEC]] [--allow-ota]\n"
+                    "          [--devid ID] 设备 ID；省略时用本机网卡 MAC（去掉冒号）\n"
                     "          [--dtk TOKEN | --dtk-file FILE] 设备连接令牌（一键安装写入，配合设备指纹）\n"
                     "          [--print-fingerprint] 打印本机设备指纹与分量后退出\n"
                     "          [--allow-tty /dev/ttyS0,/dev/ttyS1] [--log-level LEVEL] [--verbose]\n"
@@ -262,8 +263,19 @@ int AgentApp::run(int argc, char** argv) {
         return 0;
     }
     if (devid[0] == '\0') {
-        fprintf(stderr, "--devid is required\n");
-        return 1;
+        // 不显式给设备 ID 时用第一块物理网卡的 MAC（去掉分隔符）：
+        // 同一块板子重装、OTA 之后还是同一个 ID，部署作业也按这个规则算。
+        std::string mac = rtfp::firstMac();
+        std::string got;
+        for (unsigned char c : mac) {
+            if (isxdigit(c)) got += (char)tolower(c);
+        }
+        if (got.empty() || got.size() > 63) {
+            fprintf(stderr, "--devid 未指定，且读不到可用的网卡 MAC\n");
+            return 1;
+        }
+        snprintf(devid, sizeof(devid), "%s", got.c_str());
+        logf_("[agent] --devid 未指定，使用网卡 MAC %s", devid);
     }
 
     // dtk 可以放文件（一键安装用 0600），也可以直接 --dtk；进程参数里不留明文

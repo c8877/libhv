@@ -547,8 +547,9 @@ std::string checkNmap(const json& out, const json& ctx) {
 // 部署选项：设备 ID 的写法、端口列表、安装目录不能落在系统目录
 std::string checkDeploy(const json& out, const json& values, const json& ctx) {
     std::string devid = out.value("devid", values.value("devid", std::string()));
-    if (out.contains("devid")) {
-        if (devid.empty() || devid.size() > 64 ||
+    if (out.contains("devid") && !devid.empty()) {
+        // 留空表示安装时用设备 MAC，只有显式命名时才校验
+        if (devid.size() > 64 ||
             !charsOk(devid, "abcdefghijklmnopqrstuvwxyz0123456789._-"))
             return "devid 只能用小写字母/数字/._-，长度 1-64";
         if (devid[0] == '.' || devid[0] == '-') return "devid 不能以 . 或 - 开头";

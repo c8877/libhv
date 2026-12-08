@@ -103,14 +103,16 @@ const JOBS = [
 
   // 组件默认 agent，显示设备 ID 与 relay 地址
   h.check('默认装 agent', (await p.locator('.el-radio-button.is-active').first().innerText()).includes('agent'))
-  h.check('agent 需要设备 ID', (await p.locator('.el-tab-pane:visible .dep-form').innerText()).includes('设备 ID'))
+  const agentForm = await p.locator('.el-tab-pane:visible .dep-form').innerText()
+  h.check('agent 有设备 ID 输入（可选）',
+    agentForm.includes('设备 ID') && agentForm.includes('网卡'), agentForm.slice(0, 400))
 
   // 选择主机后自动探测，并把探测结果展示出来
   await p.locator('.el-tab-pane:visible .dep-form .el-select').first().click()
   await p.locator('.el-select-dropdown__item').first().click()
   await p.waitForTimeout(800)
   const devidVal = await p.locator('.el-form-item', { hasText: '设备 ID' }).locator('input').first().inputValue()
-  h.check('选中主机后自动填设备 ID', (devidVal || '').length > 0, devidVal)
+  h.check('设备 ID 默认留空（由作业取 MAC）', devidVal === '', devidVal)
   h.check('探测到目标架构', (await p.locator('.probe').innerText()).includes('x86_64'))
   h.check('探测到 systemd', (await p.locator('.probe').innerText()).includes('systemd'))
   h.check('提交前有目标摘要', (await p.locator('.el-tab-pane:visible .dep-actions .summary').innerText()).includes('→'))
@@ -170,7 +172,7 @@ const JOBS = [
   h.check('提交了部署作业', posted && posted.component === 'agent' &&
     posted.package === PKGS[0].path && posted.host_id === 1, posted)
   h.check('作业参数带上 devid/server',
-    posted && posted.options && posted.options.devid && posted.options.server, posted && posted.options)
+    posted && posted.options && posted.options.devid === '' && posted.options.server, posted && posted.options)
   h.check('打开作业日志抽屉', (await p.locator('.el-drawer:visible').count()) >= 1 &&
     (await p.locator('.el-drawer:visible').first().innerText()).includes('部署 #8'))
   await p.waitForTimeout(1200)

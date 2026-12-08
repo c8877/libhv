@@ -101,12 +101,12 @@
 
           <template v-if="form.component === 'agent'">
             <el-form-item label="设备 ID" prop="devid">
-              <el-input v-model="form.devid" placeholder="唯一标识，如 board01" class="w340" maxlength="64">
+              <el-input v-model="form.devid" placeholder="留空则用设备 MAC" class="w340" maxlength="64">
                 <template v-if="aiReady" #suffix>
                   <AiAssist v-if="aiReady" mode="field" form-key="deploy.agent.options" :values="aiValues" :context="aiContext" focus="devid" @apply="applyAi" />
                 </template>
               </el-input>
-              <span class="muted unit">接入后设备列表里的名字，不能和已有设备重复</span>
+              <span class="muted unit">可选。留空时作业读目标机第一块网卡的 MAC（去掉冒号）当 ID，不填也不会和已有设备重名</span>
             </el-form-item>
             <el-form-item label="relay 地址" prop="server">
               <el-input v-model="form.server" placeholder="host:port，如 10.0.0.10:18443" class="w340" />
@@ -502,8 +502,8 @@ const form = reactive({
 const rules = {
   host_id: [{ required: true, message: '先选一台目标主机', trigger: 'change' }],
   package: [{ required: true, message: '选择安装包', trigger: 'change' }],
-  devid: [{ required: true, message: '设备 ID 不能为空', trigger: 'blur' },
-    { pattern: /^[A-Za-z0-9._-]{1,64}$/, message: '只能用字母数字和 . _ -', trigger: 'blur' }],
+  // 留空表示用设备 MAC，所以只校验填了值的情况
+  devid: [{ pattern: /^[A-Za-z0-9._-]{1,64}$/, message: '只能用字母数字和 . _ -', trigger: 'blur' }],
   server: [{ required: true, message: '填 relay 的 host:port', trigger: 'blur' }],
 }
 
@@ -569,13 +569,6 @@ const summary = computed(() => {
       ? '目标机没有 systemd，仅装文件' : '安装并接管服务')
   return `${what} → ${h.username}@${h.host}:${h.port} → ${where} · ${mode}`
 })
-
-function defaultDevid(h) {
-  const fromName = (h.name || '').replace(/[^A-Za-z0-9._-]/g, '').replace(/^[-._]+|[-._]+$/g, '')
-  if (fromName.length >= 3) return fromName.slice(0, 40)
-  return (h.host || 'device').replace(/[^A-Za-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '').slice(0, 40) || 'device'
-}
 
 function hostLabel(h) {
   return `${h.name || h.host}（${h.username}@${h.host}）`
@@ -656,10 +649,6 @@ function onComponent() {
 function onHostChange() {
   probeResult.value = null
   const h = hosts.value.find((x) => x.id === form.host_id)
-  if (h && !form.devid) {
-    // 默认拿主机名当设备 ID，名字全是中文就退回主机地址，用户可改
-    form.devid = defaultDevid(h)
-  }
   // 选中就顺带探一下：早发现连不上、架构不符、没有 sudo，不用等到点「开始部署」
   if (h && h.secret_set) probe()
 }
