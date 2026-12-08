@@ -4197,9 +4197,12 @@ json opSvcAction(const json& p) {
     if (!validSvcUnit(unit)) return fail("svc_action", "服务名不合法");
     if (!validSvcVerbName(verb)) return fail("svc_action", "动作不合法");
 
-    std::vector<std::string> argv = {"systemctl", "--no-pager", "--no-ask-password"};
-    // 启停/重启只排队作业，等 systemd 完成会让请求挂住十几秒；界面靠刷新看结果
-    if (verb == "start" || verb == "stop" || verb == "restart") argv.push_back("--no-block");
+    // 与 agent 侧一致：所有动作都只排队，不等 systemd 跑完。
+    // enable/disable/mask/unmask 的耗时主要在 daemon-reload，用 --no-reload
+    // 先返回 ACK，reload 交给一个 detached 子进程补，避免把 helper 的单线程堵住。
+    bool file_verb = verb == "enable" || verb == "disable" || verb == "mask" || verb == "unmask";
+    std::vector<std::string> argv = {"systemctl", "--no-pager", "--no-ask-password", "--no-block"};
+    if (file_verb) argv.push_back("--no-reload");
     argv.push_back(verb);
     argv.push_back(unit);
     CmdOut r = runCmd(argv, 15000, 16 * 1024);
@@ -4209,6 +4212,15 @@ json opSvcAction(const json& p) {
         std::string why = firstLine(r.err);
         if (why.empty()) why = firstLine(r.out);
         return fail("svc_action", why.empty() ? ("systemctl " + verb + " 失败") : why);
+    }
+    if (file_verb) {
+        pid_t child = fork();
+        if (child == 0) {
+            setsid();
+            for (int fd = 3; fd < 256; ++fd) close(fd);
+            execlp("systemctl", "systemctl", "daemon-reload", (char*)NULL);
+            _exit(127);
+        }
     }
     json d;
     d["unit"] = unit;

@@ -224,9 +224,14 @@ private:
     // 按需启动，空闲时睡在条件变量，不是周期轮询。
     void workerStart();
     void workerStop();
-    void workerLoop();
+    void workerLoop(bool high);
     bool workerSubmit(std::function<void()> fn, bool high);
-    std::thread worker_thread_;
+    // 高优先级（服务列表/启停/日志）两条线程：一次 systemctl show 在单核设备上要 1–3s，
+    // 只有一条时后面排队的请求全部要等，界面上就是「翻页/排序很慢」。
+    // 低优先级（unit-file 清单、目录扫描）单独一条，避免把服务请求堵在后面。
+    static const int kWorkerHiThreads = 2;
+    std::thread worker_hi_threads_[kWorkerHiThreads];
+    std::thread worker_lo_thread_;
     std::mutex worker_start_mu_;
     std::mutex worker_mu_;
     std::condition_variable worker_cv_;

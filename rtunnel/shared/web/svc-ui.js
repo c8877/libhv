@@ -105,7 +105,7 @@
         '.bar input{height:30px;min-width:160px;flex:1;max-width:300px;border:1px solid var(--line);border-radius:8px;',
         'background:var(--panel);color:var(--fg);padding:0 10px;font:inherit;outline:none}',
         '.bar input:focus{border-color:var(--brand)}',
-        '.tabs{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--panel)}',
+        '.tabs{display:flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--panel);max-width:100%}',
         '.tabs button{border:0;background:transparent;color:var(--muted);padding:6px 10px;font:inherit;cursor:pointer}',
         '.tabs button+button{border-left:1px solid var(--line)}',
         '.tabs button.on{background:rgba(59,110,245,.1);color:var(--brand);font-weight:600}',
@@ -223,6 +223,8 @@
         this.running = 0;
         this.failed = 0;
         this.stopped = 0;
+        this.disabled = 0;
+        this.masked = 0;
         this.matched = 0;
         this.pages = 1;
         this.filter = '';
@@ -298,14 +300,29 @@
 
         var tabs = h('div', 'tabs');
         this.q.tabs = {};
-        [['all', '全部'], ['running', '运行中'], ['failed', '失败'], ['stopped', '已停止']].forEach(function (t) {
+        // 前四个按运行状态筛，后四个按 unit-file 状态（自启/屏蔽）筛，两组互不干扰
+        [['all', '全部'], ['running', '运行中'], ['failed', '失败'], ['stopped', '已停止']]
+            .forEach(function (t) {
+                var b = h('button', '', t[1]);
+                b.dataset.tab = t[0];
+                b.dataset.group = 'active';
+                b.addEventListener('click', function () { self.tab = t[0]; self.page = 1; self.load(); });
+                tabs.appendChild(b);
+                self.q.tabs[t[0]] = b;
+            });
+        var tabs2 = h('div', 'tabs');
+        this.q.tabs2 = {};
+        [['disabled', '已禁用'], ['not-disabled', '非禁用'],
+         ['masked', '已屏蔽'], ['not-masked', '非屏蔽']].forEach(function (t) {
             var b = h('button', '', t[1]);
             b.dataset.tab = t[0];
+            b.dataset.group = 'file';
             b.addEventListener('click', function () { self.tab = t[0]; self.page = 1; self.load(); });
-            tabs.appendChild(b);
+            tabs2.appendChild(b);
             self.q.tabs[t[0]] = b;
         });
         bar.appendChild(tabs);
+        bar.appendChild(tabs2);
         bar.appendChild(h('div', 'sp'));
         this.q.mode = h('span', 'tag', '');
         if (this.inline) this.q.mode.hidden = true;
@@ -533,6 +550,8 @@
             this.running = msg.running || 0;
             this.failed = msg.failed || 0;
             this.stopped = msg.stopped || 0;
+            this.disabled = msg.disabled || 0;
+            this.masked = msg.masked || 0;
             this.matched = msg.matched == null ? this.services.length : msg.matched;
             this.pages = msg.pages || 1;
             this.page = msg.page || 1;
@@ -606,6 +625,10 @@
         this.q.tabs.running.textContent = '运行中 ' + this.running;
         this.q.tabs.failed.textContent = '失败 ' + this.failed;
         this.q.tabs.stopped.textContent = '已停止 ' + this.stopped;
+        this.q.tabs.disabled.textContent = '已禁用 ' + this.disabled;
+        this.q.tabs['not-disabled'].textContent = '非禁用 ' + Math.max(0, this.total - this.disabled);
+        this.q.tabs.masked.textContent = '已屏蔽 ' + this.masked;
+        this.q.tabs['not-masked'].textContent = '非屏蔽 ' + Math.max(0, this.total - this.masked);
         for (var k in this.q.tabs) this.q.tabs[k].classList.toggle('on', k === this.tab);
         this.q.sum.textContent = 'systemd · ' + this.total + ' 个服务';
         this.q.mode.textContent = this.writable ? '可控制' : '只读';

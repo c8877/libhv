@@ -69,7 +69,10 @@ private:
     std::string token_;
     Executor executor_;
 
-    // 列表缓存：systemctl show 在单核设备上约 1s，60s 内不重复扫
+    // 列表缓存：systemctl show 在单核设备上约 1s，60s 内不重复扫。
+    // 两个高优先级线程可能同时收到 list 请求，缓存与 patch 都必须串行，
+    // 否则 nlohmann::json 会被并发改写（表现为请求再也不返回）。
+    std::mutex list_mu_;
     nlohmann::json list_cache_;
     long long list_cache_ms_ = 0;
     uint64_t list_files_ver_ = 0;   // 建缓存时用的 unit-file 版本
@@ -86,6 +89,9 @@ private:
     };
     std::shared_ptr<UnitFiles> unit_files_ = std::make_shared<UnitFiles>();
     void invalidateUnitFiles();
+    // 动作成功后就地改缓存里的这一条：systemctl --no-block 立刻返回，
+    // 重新 show 一次又要 1–3s，不如先把状态改成预期值，60s 后自然刷新。
+    void patchListCache(const std::string& unit, const std::string& verb);
     static void unitFilesRefresh(std::shared_ptr<UnitFiles> uf, uint64_t gen);
 };
 

@@ -185,27 +185,48 @@ int cmpMissing(long long a, long long b, int dir) {
     return d < 0 ? -dir : d > 0 ? dir : 0;
 }
 
+// file_state 有两种「屏蔽」：masked 与 masked-runtime，界面都归到「屏蔽」。
+bool isMaskedState(const std::string& st) {
+    return st == "masked" || st == "masked-runtime";
+}
+
 nlohmann::json applyListPage(const nlohmann::json& full, const ListOptions& opt) {
     using nlohmann::json;
     json out = full;
     json base = full.contains("services") && full["services"].is_array() ? full["services"] : json::array();
-    int stopped = 0;
+    // 计数一律从当前列表重算：动作成功后缓存里的单元状态是就地改的，
+    // 用缓存里的 total/running 会和行状态对不上。
+    int running = 0, failed = 0, stopped = 0, disabled = 0, masked = 0;
     for (auto& s : base) {
-        if (s.value("active", "") == "inactive") ++stopped;
+        std::string active = s.value("active", "");
+        std::string fs = s.value("file_state", "");
+        if (active == "active") ++running;
+        else if (active == "failed") ++failed;
+        else if (active == "inactive") ++stopped;
+        if (fs == "disabled") ++disabled;
+        if (isMaskedState(fs)) ++masked;
     }
-    out["total"] = full.value("total", (int)base.size());
-    out["running"] = full.value("running", 0);
-    out["failed"] = full.value("failed", 0);
+    out["total"] = (int)base.size();
+    out["running"] = running;
+    out["failed"] = failed;
     out["stopped"] = stopped;
+    out["disabled"] = disabled;
+    out["masked"] = masked;
 
     std::string tab = opt.tab.empty() ? "all" : opt.tab;
     std::string q = lowerStr(opt.q);
     std::vector<json> rows;
     for (auto& s : base) {
         std::string active = s.value("active", "");
+        std::string fs = s.value("file_state", "");
         if (tab == "running" && active != "active") continue;
         if (tab == "failed" && active != "failed") continue;
         if (tab == "stopped" && active != "inactive") continue;
+        // 自启状态与运行状态正交：禁用/屏蔽只按 unit-file 状态筛
+        if (tab == "disabled" && fs != "disabled") continue;
+        if (tab == "not-disabled" && fs == "disabled") continue;
+        if (tab == "masked" && !isMaskedState(fs)) continue;
+        if (tab == "not-masked" && isMaskedState(fs)) continue;
         if (!q.empty()) {
             std::string hay = lowerStr(s.value("name", "") + " " + s.value("description", ""));
             if (hay.find(q) == std::string::npos) continue;
@@ -414,8 +435,37 @@ void Service::invalidateUnitFiles() {
     unit_files_->ms = 0;
 }
 
+void Service::patchListCache(const std::string& unit, const std::string& verb) {
+    std::lock_guard<std::mutex> lk(list_mu_);
+    if (list_cache_.is_null() || !list_cache_.contains("services") ||
+        !list_cache_["services"].is_array())
+        return;
+    for (auto& s : list_cache_["services"]) {
+        if (s.value("name", "") != unit) continue;
+        if (verb == "start" || verb == "restart") {
+            s["active"] = "active";
+            s["sub"] = "running";
+            s["result"] = "success";
+        }
+        else if (verb == "stop") {
+            s["active"] = "inactive";
+            s["sub"] = "dead";
+            s["pid"] = 0;
+            s["mem"] = -1;
+            s["active_ms"] = -1;
+        }
+        else if (verb == "enable") s["file_state"] = "enabled";
+        else if (verb == "disable") s["file_state"] = "disabled";
+        else if (verb == "mask") s["file_state"] = "masked";
+        else if (verb == "unmask") s["file_state"] = "disabled";
+        break;
+    }
+}
+
 void Service::listAsync(const ListOptions& opt, Callback cb) {
     post([this, opt, cb]() {
+        // 列表只有一个缓存：并发请求串行执行，第二个直接命中刚建好的缓存。
+        std::lock_guard<std::mutex> lk(list_mu_);
         nlohmann::json r;
         if (!enabled_) {
             r["ok"] = false;
@@ -613,14 +663,17 @@ void Service::actionAsync(const std::string& unit, const std::string& verb, Call
                 return;
             }
             r["ok"] = true;
-            list_cache_ms_ = 0;
+            patchListCache(unit, verb);
             if (verb == "enable" || verb == "disable" || verb == "mask" || verb == "unmask") invalidateUnitFiles();
             cb(r);
             return;
         }
-        std::vector<std::string> cmd = {"systemctl", "--no-pager", "--no-ask-password"};
-        // 启停/重启只排队作业，等 systemd 完成会让请求挂住十几秒；界面靠刷新看结果
-        if (verb == "start" || verb == "stop" || verb == "restart") cmd.push_back("--no-block");
+        // 所有动作都只排队作业：等 systemd 真正完成会让请求挂住十几秒。
+        // enable/disable/mask/unmask 的耗时主要在写链表后的 daemon-reload，
+        // 加 --no-reload 先返回，reload 交给低优先级线程补。
+        bool file_verb = verb == "enable" || verb == "disable" || verb == "mask" || verb == "unmask";
+        std::vector<std::string> cmd = {"systemctl", "--no-pager", "--no-ask-password", "--no-block"};
+        if (file_verb) cmd.push_back("--no-reload");
         cmd.push_back(verb);
         cmd.push_back(unit);
         CmdResult c = runCmd(cmd, 15000, 16 * 1024);
@@ -630,8 +683,11 @@ void Service::actionAsync(const std::string& unit, const std::string& verb, Call
         }
         else {
             r["ok"] = true;
-            list_cache_ms_ = 0;
-            if (verb == "enable" || verb == "disable" || verb == "mask" || verb == "unmask") invalidateUnitFiles();
+            patchListCache(unit, verb);
+            if (file_verb) {
+                invalidateUnitFiles();
+                postBg([]() { runCmd({"systemctl", "daemon-reload"}, 30000, 8 * 1024); });
+            }
         }
         cb(r);
     });

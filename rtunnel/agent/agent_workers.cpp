@@ -181,16 +181,25 @@ std::string AgentApp::querySync(const std::function<std::string()>& fn) {
 #endif
 
 // ---------------------------------------------------------------- 阻塞任务 worker
-// 服务管理（systemctl/journalctl）和目录扫描（整盘遍历）都会阻塞数秒，
-// 放事件循环会卡住隧道心跳，各开一个线程又浪费。这里统一成一个线程：
-// 服务请求走 high 队列优先执行，存储扫描走 low 队列，单核上串行跑即可。
+// 服务管理（systemctl show / journalctl）和目录扫描（整盘遍历）都会阻塞数秒。
+// 高优先级与低优先级分成两组线程，各取各的队列：
+//   hi × 2：服务列表 / 启停 / 日志。一次 show 在单核设备上 1–3s，
+//           单线程时排序、翻页、下一个动作全排在它后面，体感就是「很慢」。
+//   lo × 1：unit-file 清单（约 2.8s）与目录扫描。它们本来就不着急，
+//           也不能把服务请求堵在后面。
 // 按需启动：没人用这些功能时线程不存在；用过后保留，空闲时睡在条件变量。
 void AgentApp::workerStart() {
     std::lock_guard<std::mutex> lk(worker_start_mu_);
-    if (worker_stop_.load() || worker_thread_.joinable()) return;
-    worker_thread_ = std::thread([this]() {
-        agentThreadName("rtagent-work");
-        workerLoop();
+    if (worker_stop_.load() || worker_hi_threads_[0].joinable()) return;
+    for (int i = 0; i < kWorkerHiThreads; ++i) {
+        worker_hi_threads_[i] = std::thread([this]() {
+            agentThreadName("rtagent-work-hi");
+            workerLoop(true);
+        });
+    }
+    worker_lo_thread_ = std::thread([this]() {
+        agentThreadName("rtagent-work-lo");
+        workerLoop(false);
     });
 }
 
@@ -203,26 +212,25 @@ void AgentApp::workerStop() {
         worker_lo_.clear();
     }
     worker_cv_.notify_all();
-    if (worker_thread_.joinable()) worker_thread_.join();
+    for (int i = 0; i < kWorkerHiThreads; ++i) {
+        if (worker_hi_threads_[i].joinable()) worker_hi_threads_[i].join();
+    }
+    if (worker_lo_thread_.joinable()) worker_lo_thread_.join();
 }
 
-void AgentApp::workerLoop() {
+void AgentApp::workerLoop(bool high) {
     for (;;) {
         std::function<void()> fn;
         {
             std::unique_lock<std::mutex> lk(worker_mu_);
-            worker_cv_.wait(lk, [this]() {
-                return worker_stop_.load() || !worker_hi_.empty() || !worker_lo_.empty();
+            worker_cv_.wait(lk, [this, high]() {
+                return worker_stop_.load() || (high ? !worker_hi_.empty() : !worker_lo_.empty());
             });
             if (worker_stop_.load()) return;
-            if (!worker_hi_.empty()) {
-                fn = std::move(worker_hi_.front());
-                worker_hi_.pop_front();
-            }
-            else {
-                fn = std::move(worker_lo_.front());
-                worker_lo_.pop_front();
-            }
+            auto& q = high ? worker_hi_ : worker_lo_;
+            if (q.empty()) continue;
+            fn = std::move(q.front());
+            q.pop_front();
         }
         fn();
     }
@@ -237,6 +245,8 @@ bool AgentApp::workerSubmit(std::function<void()> fn, bool high) {
         if (q.size() >= kWorkerMaxQueue) return false;
         q.push_back(std::move(fn));
     }
-    worker_cv_.notify_one();
+    // hi/lo 是两个不同的等待条件：notify_one 可能唤醒 lo 线程而 hi 任务留在队列里，
+    // 表现为「界面点了没反应」。notify_all 只多几次唤醒，代价可以忽略。
+    worker_cv_.notify_all();
     return true;
 }
