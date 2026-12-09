@@ -296,7 +296,7 @@
 
 
     <div v-if="loadedTabs.feat" v-show="isFeatTab(mainTab)" class="panel feat-panel">
-      <el-tabs v-model="featTab" class="feat-tabs hide-nav" @tab-change="onFeatTab">
+      <el-tabs :model-value="mainTab" class="feat-tabs hide-nav">
         <el-tab-pane label="存储" name="storage" lazy>
           <AsyncState :loading="!sys && !fatalErr" :error="fatalErr" :empty="!!sys && !disks.length"
                       empty-text="没有可展示的挂载点" empty-hint="设备没有上报 mounts；老版本 agent 只给根分区"
@@ -306,8 +306,10 @@
         </el-tab-pane>
         <el-tab-pane label="文件" name="file" lazy>
           <FileManagerCard embedded :devid="devid" :sys="sys" :sys-empty="fatalErr" :can-edit="canFileEdit"
+                           :path="filePath"
                            :editor-url="isLocal ? 'assets/cm-editor.js' : ''"
-                           :ws-url="isLocal ? localWs('fs') : ''" />
+                           :ws-url="isLocal ? localWs('fs') : ''"
+                           @path="onFilePath" />
         </el-tab-pane>
         <el-tab-pane v-if="can('device.svc')" label="服务" name="service" lazy>
           <SvcManagerCard embedded :devid="devid" :sys="sys" :sys-empty="fatalErr" :can-edit="canSvcEdit"
@@ -319,7 +321,7 @@
                    @summary="onProcSummary" />
         </el-tab-pane>
         <el-tab-pane v-if="can('device.sysop.read')" label="系统运维" name="sysop" lazy>
-          <SysopPanel :devid="devid" :is-local="isLocal" :initial-cat="sysopCat"
+          <SysopPanel :devid="devid" :is-local="isLocal" :cat="sysopCat" :peri="periGroup"
                       :serial="(sys && sys.serial) || []"
                       :allow-tty="(caps && caps.allow_tty) || []"
                       :agent-version="agentVersion"
@@ -327,11 +329,11 @@
                       @caps="switchMainTab('caps')"
                       @refresh="loadAll()"
                       @cat="onSysopCat"
-                      @peri="onPeri"
-                      :initial-peri="periGroup" />
+                      @peri="onPeri" />
         </el-tab-pane>
         <el-tab-pane v-if="!isLocal && can('deploy.read')" label="局域网" name="lan" lazy>
-          <LanScanPanel :devid="devid" :sys="sys" :can-write="can('deploy.write')" />
+          <LanScanPanel :devid="devid" :sys="sys" :can-write="can('deploy.write')"
+                        :sub="mainTab === 'lan' ? subView : ''" @sub="onSub" />
         </el-tab-pane>
         <el-tab-pane label="能力" name="caps" lazy>
           <div v-if="sys" class="kv-rows">
@@ -506,11 +508,13 @@
 
     <NetTab v-if="loadedTabs.net" v-show="mainTab === 'net'" ref="netTabRef"
             :devid="devid" :is-phone="isPhone" :nics="nics" :sys-ts="sysTs"
-            :active="mainTab === 'net'" @refresh-sys="onNetRefreshSys" />
+            :active="mainTab === 'net'" :scope="mainTab === 'net' ? subView : ''"
+            @scope="onSub" @refresh-sys="onNetRefreshSys" />
 
     <MonitorTab v-if="loadedTabs.monitor || loadedTabs.tty" ref="monitorTabRef"
                 v-show="mainTab === 'monitor' || mainTab === 'tty'"
                 :devid="devid" :view="mainTab === 'tty' ? 'tty' : 'monitor'"
+                :sub="mainTab === 'monitor' ? subView : ''" @sub="onSub"
                 :active="mainTab === 'monitor' || mainTab === 'tty'"
                 :is-local="isLocal" :is-phone="isPhone" :sysinfo="sys || {}"
                 @state="onObsState" />
@@ -525,7 +529,7 @@ import { ArrowLeft, MoreFilled, Refresh, WarningFilled } from '@element-plus/ico
 import { ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
-import { DEVICE_TABS, SYSOP_GROUPS, TAB_GROUPS, tabLabel } from '@/shared/device-nav.js'
+import { DEVICE_TABS, TAB_GROUPS, deviceNavQuery, readDeviceNav, sameNavQuery, tabLabel } from '@/shared/device-nav.js'
 import { deviceNotes } from '@/shared/health.js'
 import { lastValue, pullOverviewSeries, sparkPath } from '@/shared/metrics.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
@@ -618,7 +622,11 @@ function agoText(ms) {
 
 function goBack() {
   if (isLocal.value) return
-  router.push('/agents')
+  // 上一页就是设备列表时退回，保留列表的滚动/筛选；否则（例如从搜索/分享链接进来，
+  // 或刚才在页内切过 tab）直接去列表，避免「返回」只在页签之间来回跳
+  const back = String((router.options.history.state || {}).back || '')
+  if (/\/agents(\?|$)/.test(back)) router.back()
+  else router.push('/agents')
 }
 const loading = ref(false)
 const auto = ref(false)
@@ -644,22 +652,9 @@ const phoneTabs = computed(() => PHONE_QUICK_TABS
   .filter(Boolean))
 const phoneMoreTabs = computed(() => mainTabs.value.filter((t) => !PHONE_QUICK_TABS.includes(t.name)))
 const moreTab = computed(() => phoneMoreTabs.value.find((t) => t.name === mainTab.value) || null)
-const TAB_NAMES = new Set(MAIN_TABS.map((t) => t.name))
-function tabFromRoute() {
-  const t = route.query.tab
-  return typeof t === 'string' && TAB_NAMES.has(t) ? t : 'overview'
-}
-const mainTab = ref(tabFromRoute())
-const NET_TABS = [
-  { name: 'nic', label: '网卡' },
-  { name: 'tcp', label: 'TCP' },
-  { name: 'udp', label: 'UDP' },
-  { name: 'unix', label: 'UNIX' },
-  { name: 'ipc', label: 'IPC' },
-]
-// 面板首次进入才挂载，之后用 v-show 保留状态
+const nav0 = readDeviceNav(route.query, { isLocal: isLocal.value })
+const mainTab = ref(nav0.tab)
 const loadedTabs = reactive({ feat: false, net: false, monitor: false, tty: false })
-const featTab = ref('storage')
 // 进程页在 ProcTab 里自己加载；概览的负载/进程数只需要这份摘要
 const procSummary = ref(null)
 const netTabRef = ref(null)
@@ -988,7 +983,6 @@ function prepareTab(name) {
   else if (name === 'net') loadedTabs.net = true
   else if (name === 'monitor') loadedTabs.monitor = true
   else if (name === 'tty') loadedTabs.tty = true
-  if (isFeatTab(name)) featTab.value = name
 }
 
 function applyTab(name) {
@@ -1013,51 +1007,78 @@ function afterInitialLoad(name) {
 }
 
 // 概览上的「外设调试」直接落到系统运维的外设页，不用先切 tab 再找。
-// 分组同时写进 ?cat=，刷新和分享链接能落回同一组。
-function catFromRoute() {
-  const c = route.query.cat
-  return typeof c === 'string' && SYSOP_GROUPS.some((g) => g.name === c) ? c : 'host'
+// 页签、运维分组、外设分组、子页和文件目录都写进 URL；前进/后退按层回退。
+const sysopCat = ref(nav0.cat)
+const periGroup = ref(nav0.peri)
+const subView = ref(nav0.sub)
+const filePath = ref(nav0.path)
+
+// 所有导航状态只在 URL 里存一份：ref 只是它的镜像，写入后由路由 watcher 兜底同步。
+function navTo(patch = {}, { replace = false } = {}) {
+  const q = deviceNavQuery(route.query, {
+    tab: mainTab.value,
+    cat: sysopCat.value,
+    peri: periGroup.value,
+    sub: subView.value,
+    path: filePath.value,
+    ...patch,
+  }, { isLocal: isLocal.value })
+  if (sameNavQuery(q, route.query)) return
+  const go = replace ? router.replace : router.push
+  go({ path: route.path, query: q }).catch(() => {})
 }
-const sysopCat = ref(catFromRoute())
-function periFromRoute() {
-  const c = route.query.peri
-  return typeof c === 'string' ? c : ''
-}
-const periGroup = ref(periFromRoute())
-function onPeri(v) {
-  periGroup.value = v
-  if (mainTab.value !== 'sysop' || route.query.peri === v) return
-  router.replace({ path: route.path, query: { ...route.query, tab: 'sysop', cat: 'dev', peri: v } }).catch(() => {})
-}
-function jumpSysop(cat) {
-  sysopCat.value = cat
-  if (mainTab.value === 'sysop') {
-    router.replace({ path: route.path, query: { ...route.query, tab: 'sysop', cat } }).catch(() => {})
+
+function syncNav() {
+  // 页内跳到非法/不可用的层级（本地页的 lan、拼错的 cat）也要纠正，
+  // 否则地址栏显示的界面和实际看到的不是同一个
+  const canonical = deviceNavQuery(route.query, {}, { isLocal: isLocal.value })
+  if (!sameNavQuery(canonical, route.query)) {
+    router.replace({ path: route.path, query: canonical }).catch(() => {})
     return
   }
-  switchMainTab('sysop')
+  const n = readDeviceNav(route.query, { isLocal: isLocal.value })
+  if (n.tab !== mainTab.value) applyTab(n.tab)
+  sysopCat.value = n.cat
+  periGroup.value = n.peri
+  subView.value = n.sub
+  // 离开文件页签时 URL 不再带 path，但管理器里的当前目录要保留，回来时还能落回原处
+  if (n.tab === 'file') filePath.value = n.path
 }
-function onSysopCat(cat) {
+
+function onPeri(v) {
+  if (v === periGroup.value) return
+  periGroup.value = v
+  navTo({ tab: 'sysop', cat: 'dev', peri: v, sub: '' })
+}
+
+function jumpSysop(cat) {
   sysopCat.value = cat
-  if (mainTab.value !== 'sysop') return
-  if ((route.query.cat || 'host') === cat) return
-  router.replace({ path: route.path, query: { ...route.query, tab: 'sysop', cat } }).catch(() => {})
+  navTo({ tab: 'sysop', cat, sub: '' })
+}
+
+function onSysopCat(cat) {
+  if (cat === sysopCat.value) return
+  sysopCat.value = cat
+  navTo({ tab: 'sysop', cat, peri: '', sub: '' })
+}
+
+// 网络 scope / 监控视图 / 局域网场景：只在当前页签内切换子页
+function onSub(v) {
+  if (v === subView.value) return
+  subView.value = v
+  navTo({ sub: v })
+}
+
+function onFilePath(p) {
+  const v = p || ''
+  if (v === filePath.value) return
+  filePath.value = v
+  navTo({ path: v })
 }
 
 function switchMainTab(name) {
   if (mainTab.value === name) return
-  const query = { ...route.query }
-  if (name === 'overview') delete query.tab
-  else query.tab = name
-  // cat 只在系统运维有意义；离开时清掉，避免复制链接带到别的页签
-  if (name === 'sysop') query.cat = sysopCat.value
-  else delete query.cat
-  // 正常情况下由路由 watcher 应用；URL 已经是目标值时直接应用
-  if ((route.query.tab || 'overview') === name) {
-    applyTab(name)
-    return
-  }
-  router.push({ path: route.path, query }).catch(() => {})
+  navTo({ tab: name, sub: '' })
 }
 
 function onHeadCmd(cmd) {
@@ -1400,7 +1421,12 @@ function stopTimer() {
 
 async function init() {
   stopTimer()
-  const startTab = tabFromRoute()
+  // 本地页没有局域网等能力：把 URL 里不可用的页签/分组纠正掉，避免地址与实际界面不一致
+  const canonical = deviceNavQuery(route.query, {}, { isLocal: isLocal.value })
+  if (!sameNavQuery(canonical, route.query)) {
+    router.replace({ path: route.path, query: canonical }).catch(() => {})
+  }
+  const start = readDeviceNav(route.query, { isLocal: isLocal.value })
   auto.value = false
   detail.value = null
   sys.value = null
@@ -1410,33 +1436,36 @@ async function init() {
   obsState.series = []
   obsState.ttys = []
   obsState.discovered = []
-  mainTab.value = startTab
+  mainTab.value = start.tab
+  sysopCat.value = start.cat
+  periGroup.value = start.peri
+  subView.value = start.sub
+  filePath.value = start.path
   loadedTabs.feat = false
   loadedTabs.net = false
   loadedTabs.monitor = false
   loadedTabs.tty = false
-  featTab.value = 'storage'
-  prepareTab(startTab)
+  prepareTab(start.tab)
   procSummary.value = null
   await loadAll()
   // 加载期间 URL 可能被前进/后退改到别的 tab，以最新 URL 为准
-  const currentTab = tabFromRoute()
-  if (currentTab !== startTab) applyTab(currentTab)
-  else afterInitialLoad(startTab)
+  const current = readDeviceNav(route.query, { isLocal: isLocal.value })
+  if (current.tab !== start.tab) applyTab(current.tab)
+  else afterInitialLoad(start.tab)
+  sysopCat.value = current.cat
+  periGroup.value = current.peri
+  subView.value = current.sub
+  filePath.value = current.path
 }
 
-watch([() => route.params.devid, () => route.query.tab], ([dev], [oldDev]) => {
+watch([() => route.params.devid, () => route.query.tab, () => route.query.cat,
+  () => route.query.peri, () => route.query.sub, () => route.query.path],
+([dev], [oldDev]) => {
   if (dev !== oldDev) {
     if (dev) init()
     return
   }
-  const name = tabFromRoute()
-  if (name !== mainTab.value) applyTab(name)
-  if (name === 'sysop') {
-    const c = catFromRoute()
-    if (c !== sysopCat.value) sysopCat.value = c
-    if (c === 'dev') periGroup.value = periFromRoute()
-  }
+  syncNav()
 })
 
 

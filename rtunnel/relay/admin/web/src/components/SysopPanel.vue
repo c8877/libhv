@@ -16,7 +16,7 @@
               title="没有 root 提权通路：strace 附加、防火墙规则、GPIO 与部分进程的 limits 可能读取失败，失败原因会显示在对应面板。" />
     <el-alert v-if="infoErr" type="error" :closable="false" show-icon :title="infoErr" />
 
-    <el-tabs v-model="cat" class="sysop-cats" @tab-change="ensureCat">
+    <el-tabs v-model="cat" class="sysop-cats">
       <!-- 设备：身份 / 时间与时钟 / 电源 / Agent 能力 -->
       <el-tab-pane label="设备" name="host" lazy>
         <DevicePanel
@@ -621,7 +621,7 @@
           :is-phone="isPhone"
           :serial="serial"
           :allow-tty="allowTty"
-          :initial-peri="initialPeri"
+          :peri="peri"
           :can-meta="canMeta"
           :meta-of="metaOf"
           @peri="(v) => emit('peri', v)"
@@ -906,10 +906,9 @@ const props = defineProps({
   devid: { type: String, required: true },
   // 本地页没有 relay 的元数据库，名称/备注只在管理台开放
   isLocal: { type: Boolean, default: false },
-  // 从概览的「外设调试」直接落到外设页
-  initialCat: { type: String, default: '' },
-  // 外设分组深链（串口 / i2c / wifi …），命令面板用
-  initialPeri: { type: String, default: '' },
+  // 当前分组与外设分组都由 URL 决定（DeviceView 传入），本组件只做受控切换
+  cat: { type: String, default: 'host' },
+  peri: { type: String, default: '' },
   // 串口清单来自 sysinfo.serial，避免为了一个列表再打一次 sysop
   serial: { type: Array, default: () => [] },
   // agent 允许打开的串口（caps.allow_tty）：没配置过的也列出来，标成「可打开」
@@ -921,11 +920,14 @@ const emit = defineEmits(['caps', 'refresh', 'cat', 'peri'])
 
 const { isPhone } = useBreakpoint()
 const router = useRouter()
-const cat = ref(props.initialCat || 'host')
-watch(() => props.initialCat, (v) => { if (v) cat.value = v })
-// 分组切到哪，URL 就跟到哪：刷新、分享链接、命令面板深链都靠它
-watch(cat, (v) => emit('cat', v))
+// 受控：点分组只上报，URL 变了再由 props 驱动界面；不要在组件里留第二份导航状态
+const cat = computed({
+  get: () => props.cat || 'host',
+  set: (v) => { if (v && v !== props.cat) emit('cat', v) },
+})
 const loaded = reactive({ diag: false, sysdiag: false, limits: false, fw: false, net: false, users: false })
+// 分组可能由浏览器前进/后退或深链改（不是点页签），首次进入仍要拉数据
+watch(cat, (v) => ensureCat(v))
 
 const info = ref(null)
 const infoLoading = ref(false)
@@ -1792,6 +1794,8 @@ onMounted(() => {
   loadMeta()
   loaded.diag = true
   loadCore()
+  // 深链直接落在 fw/users/net 等分组时，@tab-change 不会触发，这里补一次
+  ensureCat(cat.value)
 })
 </script>
 

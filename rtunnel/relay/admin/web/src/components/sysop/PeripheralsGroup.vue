@@ -577,7 +577,8 @@ const props = defineProps({
   // 串口清单来自 sysinfo.serial / caps.allow_tty，父组件已经拿到，不再单独查
   serial: { type: Array, default: () => [] },
   allowTty: { type: Array, default: () => [] },
-  initialPeri: { type: String, default: '' },
+  // 受控分组：由 SysopPanel 从 URL 传入，点击只上报
+  peri: { type: String, default: '' },
   // 名称/备注是管理台的元数据能力，数据与编辑弹窗都留在父组件，这里只管展示与触发
   canMeta: { type: Boolean, default: false },
   metaOf: { type: Function, default: () => () => null },
@@ -703,9 +704,10 @@ const savingNum = ref(0)
 
 // 外设分组：串口 / GPIO / USB / 4G / Wi-Fi / 蓝牙 / I2C / SPI。
 // 4G、Wi-Fi、蓝牙没有实物时也保留完整配置界面，只是状态显示「未检测到」。
-const peri = ref(props.initialPeri || 'serial')
-watch(() => props.initialPeri, (v) => { if (v) peri.value = v })
-watch(peri, (v) => emit('peri', v))
+const peri = computed({
+  get: () => props.peri || 'serial',
+  set: (v) => { if (v && v !== props.peri) emit('peri', v) },
+})
 
 const wifiForm = reactive({ iface: '', ssid: '', psk: '' })
 const wifiOut = ref(null)

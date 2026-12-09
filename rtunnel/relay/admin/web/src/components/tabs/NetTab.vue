@@ -13,7 +13,7 @@
     </div>
 
     <el-tabs v-model="scope" class="net-tabs" @tab-change="onTabChange">
-      <el-tab-pane v-for="t in NET_TABS" :key="t.name" :name="t.name">
+      <el-tab-pane v-for="t in NET_SCOPES" :key="t.name" :name="t.name">
         <template #label>{{ t.label }} <span v-if="tabCount(t.name)" class="tab-n">{{ tabCount(t.name) }}</span></template>
       </el-tab-pane>
     </el-tabs>
@@ -274,6 +274,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { Api } from '@/shared/api.js'
+import { NET_SCOPES } from '@/shared/device-nav.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
 import { ago, bytes, nicLinkUp, time } from '@/shared/utils.js'
 
@@ -285,24 +286,19 @@ const props = defineProps({
   sysTs: { type: Number, default: 0 },
   // 只有成为当前页签才拉快照；后台页签保持已有数据，不打请求
   active: { type: Boolean, default: false },
+  // 当前子页由 URL 决定；默认网卡不写进 URL
+  scope: { type: String, default: '' },
 })
-const emit = defineEmits(['refresh-sys'])
+const emit = defineEmits(['refresh-sys', 'scope'])
 
 const agentBase = computed(() => '/api/v1/agents/' + encodeURIComponent(props.devid))
 
-const NET_TABS = [
-  { name: 'nic', label: '网卡' },
-  { name: 'tcp', label: 'TCP' },
-  { name: 'udp', label: 'UDP' },
-  { name: 'unix', label: 'UNIX' },
-  { name: 'ipc', label: 'IPC' },
-]
 const PAGE_SIZES = [5, 10, 20, 50]
 
 const net = ref(null)
 const loading = ref(false)
 const err = ref('')
-const scope = ref('nic')
+const scope = ref(NET_SCOPES.some((t) => t.name === props.scope) ? props.scope : 'nic')
 const q = ref('')
 const onlyListen = ref(false)
 const unixType = ref('all')
@@ -570,6 +566,20 @@ function activate() {
   loadCounts()
   if (!net.value) onTabChange()
 }
+
+// URL 是子页的唯一来源：前进/后退改 ?sub= 时同步内部页签并重新拉数
+watch(() => props.scope, (v) => {
+  const next = NET_SCOPES.some((t) => t.name === v) ? v : 'nic'
+  if (next === scope.value) return
+  scope.value = next
+  if (props.active) onTabChange()
+})
+
+// 点击子页先上报给父组件，由父组件写入 URL；默认的网卡不写
+watch(scope, (v) => {
+  const want = v === 'nic' ? '' : v
+  if (want !== (props.scope || '')) emit('scope', want)
+})
 
 watch(() => props.active, (on) => { if (on) activate() })
 onMounted(() => { if (props.active) activate() })

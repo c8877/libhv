@@ -526,7 +526,7 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
         this.binWaiters = [];
         this.binBuf = {};
         this.seq = 1;
-        this.cwd = '/';
+        this.cwd = opts.initialPath || '/';
         this.entries = [];
         this.sel = new Set();          // 选中项的绝对路径
         this.selAll = new Set();       // 整棵子树都选中的目录（含尚未加载的子项）

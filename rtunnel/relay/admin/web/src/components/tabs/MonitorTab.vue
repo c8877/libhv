@@ -529,6 +529,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
+import { MONITOR_VIEWS } from '@/shared/device-nav.js'
 import { can } from '@/shared/store.js'
 import { bytes, copyText, cssColor, kbText } from '@/shared/utils.js'
 import {
@@ -546,8 +547,10 @@ const props = defineProps({
   isPhone: { type: Boolean, default: false },
   // 串口候选与指标候选都从 sysinfo 来；父组件已经拿到，不再单独查
   sysinfo: { type: Object, default: () => ({}) },
+  // 监控子页（曲线 / 采样配置）由 URL 决定；默认曲线不写进 URL
+  sub: { type: String, default: '' },
 })
-const emit = defineEmits(['state'])
+const emit = defineEmits(['state', 'sub'])
 
 const router = useRouter()
 const devid = computed(() => props.devid)
@@ -644,20 +647,30 @@ async function pullHistory(force = false) {
   }
 }
 
-const MONITOR_VIEWS = [
-  { label: '曲线', value: 'series' },
-  { label: '采样配置', value: 'metric' },
-]
-
-const monitorView = ref('series')
+const monitorView = ref(props.sub === 'metric' ? 'metric' : 'series')
 // 当前子页：series 曲线 / metric 采样配置 / tty 串口配置（从「串口」页签进来）
 const tab = ref(props.view === 'tty' ? 'tty' : 'series')
 
 function setMonitorView(v) {
-  monitorView.value = v
-  tab.value = v === 'metric' ? 'metric' : 'series'
-  if (v === 'series') refreshSeriesView()
+  monitorView.value = v === 'metric' ? 'metric' : 'series'
+  tab.value = monitorView.value
+  if (monitorView.value === 'series') refreshSeriesView()
 }
+
+// URL 是子页的唯一来源：前进/后退改 ?sub= 时同步分段控件
+watch(() => props.sub, (v) => {
+  if (props.view !== 'monitor') return
+  const next = v === 'metric' ? 'metric' : 'series'
+  if (next === monitorView.value) return
+  monitorView.value = next
+  tab.value = next
+  if (next === 'series') refreshSeriesView()
+})
+
+watch(monitorView, (v) => {
+  const want = v === 'metric' ? 'metric' : ''
+  if (want !== (props.sub || '')) emit('sub', want)
+})
 
 const obsTab = ref('series')
 

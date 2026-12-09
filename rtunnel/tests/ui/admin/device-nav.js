@@ -1,0 +1,148 @@
+// 设备页 hash 导航：主页签 / 运维分组 / 外设分组 / 网络与监控子页 / 文件目录 / 局域网场景。
+// 每一层都进入 URL，前进后退能按层回退；深链刷新能落回原状态。
+const h = require('../lib/harness')
+
+;(async () => {
+  const b = await h.launch()
+  const { page: p, errs } = await h.openPage(b)
+  await h.login(p)
+
+  const base = h.A + '/#/agents/' + encodeURIComponent(h.DEV)
+  const hash = () => p.evaluate(() => decodeURIComponent(location.hash))
+  const active = (sel) => p.locator(sel).first().innerText().catch(() => '')
+  const go = async (qs) => {
+    await p.goto(base + qs, { waitUntil: 'domcontentloaded' })
+    await p.waitForSelector('.dev-tabs', { timeout: 30000 })
+    await p.waitForTimeout(1600)
+  }
+  const back = async (ms = 1200) => { await p.goBack(); await p.waitForTimeout(ms) }
+  const forward = async (ms = 1200) => { await p.goForward(); await p.waitForTimeout(ms) }
+
+  // ---- 深链：主 tab + 运维分组 ------------------------------------------
+  await go('?tab=sysop&cat=fw')
+  h.check('深链落到系统运维/防火墙',
+    (await active('.dev-tabs .el-tabs__item.is-active')).includes('系统运维') &&
+    (await active('.sysop-cats .el-tabs__item.is-active')).includes('防火墙'), await hash())
+  h.check('深链分组已加载内容',
+    (await p.locator('.sysop-card-t', { hasText: '防火墙规则' }).count()) > 0)
+
+  // ---- 主 tab 与网络子页：每层一次 push ---------------------------------
+  await p.locator('.dev-tabs .el-tabs__item', { hasText: '网络' }).first().click()
+  await p.waitForTimeout(900)
+  h.check('切主 tab 写入 URL', (await hash()).includes('tab=net') &&
+    (await active('.dev-tabs .el-tabs__item.is-active')).includes('网络'), await hash())
+
+  await p.locator('.net-tabs .el-tabs__item', { hasText: 'TCP' }).first().click()
+  await p.waitForTimeout(900)
+  h.check('网络子页写入 URL', (await hash()).includes('sub=tcp') &&
+    (await active('.net-tabs .el-tabs__item.is-active')).includes('TCP'), await hash())
+
+  await back()
+  h.check('后退回到网络-网卡', !(await hash()).includes('sub=') &&
+    (await active('.net-tabs .el-tabs__item.is-active')).includes('网卡'), await hash())
+
+  await back()
+  h.check('再后退回到系统运维/防火墙',
+    (await hash()).includes('cat=fw') &&
+    (await active('.dev-tabs .el-tabs__item.is-active')).includes('系统运维') &&
+    (await active('.sysop-cats .el-tabs__item.is-active')).includes('防火墙'), await hash())
+
+  // ---- 运维分组：push 而不是 replace ------------------------------------
+  await p.locator('.sysop-cats .el-tabs__item', { hasText: '用户' }).first().click()
+  await p.waitForTimeout(900)
+  h.check('切运维分组写入 URL', (await hash()).includes('cat=users'), await hash())
+
+  await back()
+  h.check('后退恢复上一分组', (await hash()).includes('cat=fw') &&
+    (await active('.sysop-cats .el-tabs__item.is-active')).includes('防火墙'), await hash())
+
+  await forward()
+  h.check('前进恢复下一分组', (await hash()).includes('cat=users') &&
+    (await active('.sysop-cats .el-tabs__item.is-active')).includes('用户'), await hash())
+  h.check('前进后分组内容已加载',
+    (await p.locator('.sysop-card-t', { hasText: '账号与会话' }).count()) > 0)
+
+  // ---- 外设分组 ---------------------------------------------------------
+  await go('?tab=sysop&cat=dev&peri=i2c')
+  h.check('外设深链恢复 I2C', (await active('.peri-tabs .el-tabs__item.is-active')).includes('I2C'), await hash())
+
+  await p.locator('.peri-tabs .el-tabs__item', { hasText: 'GPIO' }).first().click()
+  await p.waitForTimeout(900)
+  h.check('外设分组写入 URL', (await hash()).includes('peri=gpio'), await hash())
+
+  await back()
+  h.check('后退恢复 I2C', (await hash()).includes('peri=i2c') &&
+    (await active('.peri-tabs .el-tabs__item.is-active')).includes('I2C'), await hash())
+
+  // ---- 监控子页 ---------------------------------------------------------
+  await go('?tab=monitor')
+  await p.locator('.monitor-switch .el-segmented__item', { hasText: '采样配置' }).first().click()
+  await p.waitForTimeout(900)
+  h.check('监控子页写入 URL', (await hash()).includes('sub=metric'), await hash())
+
+  await back(1500)
+  h.check('后退回到监控曲线', !(await hash()).includes('sub=') &&
+    (await p.locator('.monitor-switch .el-segmented__item.is-selected').innerText()).includes('曲线'), await hash())
+
+  // ---- 文件目录 ---------------------------------------------------------
+  await go('?tab=file')
+  await p.evaluate((id) => {
+    location.hash = '#/agents/' + encodeURIComponent(id) + '?tab=file&path=%2Fdir1'
+  }, h.DEV)
+  const crumbOf = () => p.evaluate(() => {
+    const root = document.querySelector('.fs-host > div')
+    const sr = root && root.shadowRoot
+    const c = sr && sr.querySelector('.crumb')
+    return c ? c.textContent.replace(/\s+/g, ' ').trim() : ''
+  })
+  await p.waitForFunction(() => {
+    const root = document.querySelector('.fs-host > div')
+    const sr = root && root.shadowRoot
+    const c = sr && sr.querySelector('.crumb')
+    return !!c && c.textContent.includes('dir1')
+  }, null, { timeout: 30000 }).catch(() => {})
+  h.check('文件目录写进 URL', (await hash()).includes('path=') && (await crumbOf()).includes('dir1'),
+    await hash() + ' | ' + (await crumbOf()))
+  await back(1500)
+  h.check('后退回到文件根目录', !(await hash()).includes('path=') && (await crumbOf()) === '根目录',
+    await hash() + ' | ' + (await crumbOf()))
+
+  // 从界面进目录：切到列表视图（树形单击是展开），点目录名，URL 也要跟上
+  if ((await p.locator('#viewToggle').getAttribute('aria-label')) === '切换为列表视图') {
+    await p.locator('#viewToggle').click()
+    await p.waitForTimeout(700)
+  }
+  await p.locator('tbody tr[data-path="/dir1"] .nm').click()
+  await p.waitForFunction(() => decodeURIComponent(location.hash).includes('path='), null, { timeout: 15000 }).catch(() => {})
+  await p.waitForTimeout(600)
+  h.check('进入目录写进 URL', (await hash()).includes('path=') && (await crumbOf()).includes('dir1'),
+    await hash() + ' | ' + (await crumbOf()))
+  await back(1500)
+  h.check('再后退回到根目录', (await crumbOf()) === '根目录', await crumbOf())
+
+  // ---- 局域网场景 -------------------------------------------------------
+  await go('?tab=lan')
+  await p.waitForSelector('.lan-tabs', { timeout: 20000 })
+  await p.evaluate((id) => {
+    location.hash = '#/agents/' + encodeURIComponent(id) + '?tab=lan&sub=ports'
+  }, h.DEV)
+  await p.waitForSelector('.lan-tabs .el-tabs__item.is-active', { timeout: 20000 })
+  await p.waitForTimeout(800)
+  h.check('局域网场景写进 URL', (await hash()).includes('sub=ports') &&
+    (await active('.lan-tabs .el-tabs__item.is-active')).includes('端口扫描'), await hash())
+  await back(1500)
+  h.check('后退回到接入新主机', !(await hash()).includes('sub=') &&
+    (await active('.lan-tabs .el-tabs__item.is-active')).includes('接入新主机'), await hash())
+
+  // ---- 非法层级要纠正，不能停在空白页 ----------------------------------
+  await p.goto(base + '?tab=nope&cat=nope&peri=nope', { waitUntil: 'domcontentloaded' })
+  await p.reload({ waitUntil: 'domcontentloaded' })
+  await p.waitForSelector('.dev-tabs', { timeout: 30000 })
+  await p.waitForTimeout(1600)
+  h.check('非法页签被纠正', !(await hash()).includes('tab=') &&
+    (await active('.dev-tabs .el-tabs__item.is-active')).includes('概览'), await hash())
+
+  h.check('无 JS 错误', errs.length === 0, errs.slice(0, 3))
+  await b.close()
+  h.finish()
+})()

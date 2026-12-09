@@ -159,9 +159,21 @@ const props = defineProps({
   devid: { type: String, default: '' },
   sys: { type: Object, default: null },
   canWrite: { type: Boolean, default: false },
+  // 当前场景由 URL 决定；默认「接入新主机」不写进 URL
+  sub: { type: String, default: '' },
 })
+const emit = defineEmits(['sub'])
 
-const tab = ref('access')
+const validTab = (v) => v === 'access' || SCENARIOS.some((s) => s.id === v)
+const tab = ref(validTab(props.sub) ? props.sub : 'access')
+watch(() => props.sub, (v) => {
+  const next = validTab(v) ? v : 'access'
+  if (next !== tab.value) tab.value = next
+})
+watch(tab, (v) => {
+  const want = v === 'access' ? '' : v
+  if (want !== (props.sub || '')) emit('sub', want)
+})
 const target = ref('')
 
 const nmapCap = computed(() => {

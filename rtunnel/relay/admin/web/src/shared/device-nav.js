@@ -1,6 +1,7 @@
 // 设备详情的页签与系统运维分组：页面与命令面板共用一份，
 // 避免「加了页签但搜不到」这种两处维护的问题。
 // keywords 只用于搜索匹配，界面上不显示。
+import { SCENARIOS } from './nmap-scenarios.js'
 
 export const DEVICE_TABS = [
   { name: 'overview', label: '概览', icon: 'Odometer', kw: 'overview 状态 总览 cpu 内存 负载' },
@@ -49,6 +50,21 @@ export const PERIPHERAL_GROUPS = [
   { name: 'spi', label: 'SPI', kw: 'spi spidev 片选' },
 ]
 
+// 网络页的子页，NetTab 渲染与 URL 校验共用一份
+export const NET_SCOPES = [
+  { name: 'nic', label: '网卡' },
+  { name: 'tcp', label: 'TCP' },
+  { name: 'udp', label: 'UDP' },
+  { name: 'unix', label: 'UNIX' },
+  { name: 'ipc', label: 'IPC' },
+]
+
+// 监控页的分段视图（串口页签走 tab=tty，不在这里）
+export const MONITOR_VIEWS = [
+  { label: '曲线', value: 'series' },
+  { label: '采样配置', value: 'metric' },
+]
+
 export function tabLabel(name) {
   const t = DEVICE_TABS.find((x) => x.name === name)
   return t ? t.label : name
@@ -57,4 +73,88 @@ export function tabLabel(name) {
 export function sysopLabel(name) {
   const g = SYSOP_GROUPS.find((x) => x.name === name)
   return g ? g.label : name
+}
+
+// ---------------------------------------------------------------- 设备页 URL
+// 设备页的所有层级都在 hash 的 query 里，前进/后退才能一层层退回去：
+//   tab  主页签（概览省略）        cat  系统运维分组（仅 tab=sysop）
+//   peri 外设分组（仅 cat=dev）    sub  子页（网络 scope / 监控视图 / 局域网场景）
+//   path 文件管理器当前目录（仅 tab=file）
+// 默认值不写进 URL；无关层级自动清掉，避免复制链接带上一堆状态。
+const TAB_NAMES = new Set(DEVICE_TABS.map((t) => t.name))
+const SYSOP_NAMES = new Set(SYSOP_GROUPS.map((g) => g.name))
+const PERI_NAMES = new Set(PERIPHERAL_GROUPS.map((g) => g.name))
+const NET_NAMES = new Set(NET_SCOPES.map((s) => s.name))
+const MONITOR_NAMES = new Set(MONITOR_VIEWS.map((v) => v.value))
+const SUB_DEFAULTS = new Set(['nic', 'series', 'access'])
+export const LAN_TABS = [
+  { name: 'access', label: '接入新主机' },
+  ...SCENARIOS.map((s) => ({ name: s.id, label: s.label })),
+]
+
+function str(v) {
+  return typeof v === 'string' ? v : ''
+}
+
+function subValid(tab, sub) {
+  if (!sub) return false
+  if (tab === 'net') return NET_NAMES.has(sub)
+  if (tab === 'monitor') return MONITOR_NAMES.has(sub)
+  if (tab === 'lan') return sub === 'access' || LAN_TABS.some((t) => t.name === sub)
+  return false
+}
+
+export function readDeviceNav(query = {}, opts = {}) {
+  const isLocal = !!opts.isLocal
+  let tab = str(query.tab)
+  if (!TAB_NAMES.has(tab) || (isLocal && tab === 'lan')) tab = 'overview'
+
+  const catRaw = str(query.cat)
+  const cat = SYSOP_NAMES.has(catRaw) ? catRaw : 'host'
+  const periRaw = str(query.peri)
+  const peri = cat === 'dev' && PERI_NAMES.has(periRaw) ? periRaw : ''
+
+  let sub = str(query.sub)
+  if (!subValid(tab, sub) || SUB_DEFAULTS.has(sub)) sub = ''
+
+  const p = str(query.path)
+  const path = tab === 'file' && p.startsWith('/') && p !== '/' ? p : ''
+
+  return { tab, cat, peri, sub, path }
+}
+
+// 由当前 query 与 patch 生成规范化 query；无关层级会被删除，默认值不写入。
+export function deviceNavQuery(baseQuery = {}, patch = {}, opts = {}) {
+  const isLocal = !!opts.isLocal
+  const q = { ...baseQuery }
+  for (const k of ['tab', 'cat', 'peri', 'sub', 'path']) delete q[k]
+
+  let tab = patch.tab !== undefined ? patch.tab : str(baseQuery.tab)
+  if (!TAB_NAMES.has(tab) || (isLocal && tab === 'lan')) tab = 'overview'
+  if (tab !== 'overview') q.tab = tab
+
+  if (tab === 'sysop') {
+    let cat = patch.cat !== undefined ? patch.cat : str(baseQuery.cat)
+    if (!SYSOP_NAMES.has(cat)) cat = 'host'
+    q.cat = cat
+    if (cat === 'dev') {
+      const peri = patch.peri !== undefined ? patch.peri : str(baseQuery.peri)
+      if (PERI_NAMES.has(peri)) q.peri = peri
+    }
+  }
+
+  const sub = patch.sub !== undefined ? patch.sub : str(baseQuery.sub)
+  if (subValid(tab, sub) && !SUB_DEFAULTS.has(sub)) q.sub = sub
+
+  if (tab === 'file') {
+    const p = patch.path !== undefined ? patch.path : str(baseQuery.path)
+    if (typeof p === 'string' && p.startsWith('/') && p !== '/') q.path = p
+  }
+  return q
+}
+
+// query 只用来比较导航层级，键顺序与类型不同也算不同
+export function sameNavQuery(a = {}, b = {}) {
+  const keys = ['tab', 'cat', 'peri', 'sub', 'path']
+  return keys.every((k) => str(a[k]) === str(b[k]))
 }

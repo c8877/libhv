@@ -71,7 +71,7 @@ import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
 import { navFor } from '@/shared/nav.js'
 import { iconOf } from '@/shared/icons.js'
-import { DEVICE_TABS, SYSOP_GROUPS, PERIPHERAL_GROUPS } from '@/shared/device-nav.js'
+import { DEVICE_TABS, SYSOP_GROUPS, PERIPHERAL_GROUPS, deviceNavQuery } from '@/shared/device-nav.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -194,7 +194,7 @@ const localItems = computed(() => {
       sub: '当前设备',
       icon: iconOf(t.icon),
       kw: t.label + ' ' + t.kw,
-      run: () => router.push({ path: base.path, query: t.name === 'overview' ? {} : { tab: t.name } }),
+      run: () => router.push({ path: base.path, query: deviceNavQuery({}, { tab: t.name }) }),
     })
   }
   for (const g of SYSOP_GROUPS) {
@@ -203,7 +203,7 @@ const localItems = computed(() => {
       title: '系统运维 · ' + g.label,
       icon: 'Tools',
       kw: 'sysop 系统运维 ' + g.label + ' ' + g.kw,
-      run: () => router.push({ path: base.path, query: { tab: 'sysop', cat: g.name } }),
+      run: () => router.push({ path: base.path, query: deviceNavQuery({}, { tab: 'sysop', cat: g.name }) }),
     })
   }
   for (const p of PERIPHERAL_GROUPS) {
@@ -212,7 +212,7 @@ const localItems = computed(() => {
       title: '外设 · ' + p.label,
       icon: 'Cpu',
       kw: 'peripheral 外设 ' + p.label + ' ' + p.kw,
-      run: () => router.push({ path: base.path, query: { tab: 'sysop', cat: 'dev', peri: p.name } }),
+      run: () => router.push({ path: base.path, query: deviceNavQuery({}, { tab: 'sysop', cat: 'dev', peri: p.name }) }),
     })
   }
   return out

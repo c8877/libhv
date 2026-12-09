@@ -162,6 +162,25 @@ const h = require('../lib/harness')
   h.check('本地页进程信号不退回本地执行',
     sigJson.ok === false && /辅助|root/i.test(sigJson.error || ''), sigJson)
 
+  // ---- hash 深链与后退：本地页启动不能再把 ?tab= / ?sub= 冲掉 ----
+  await p.goto(h.L + '/#/device/' + encodeURIComponent(h.DEV) + '?tab=net&sub=tcp')
+  await p.waitForSelector('.dev-tabs', { timeout: 30000 })
+  await p.waitForTimeout(1800)
+  const deepHash = await p.evaluate(() => decodeURIComponent(location.hash))
+  h.check('本地页保留深链 query', deepHash.includes('tab=net') && deepHash.includes('sub=tcp'), deepHash)
+  h.check('本地页按深链落到网络 TCP',
+    (await p.locator('.dev-tabs .el-tabs__item.is-active').innerText()).includes('网络') &&
+    (await p.locator('.net-tabs .el-tabs__item.is-active').innerText()).includes('TCP'),
+    await p.locator('.net-tabs .el-tabs__item.is-active').innerText().catch(() => ''))
+  await p.locator('.dev-tabs .el-tabs__item', { hasText: '概览' }).first().click()
+  await p.waitForTimeout(900)
+  await p.goBack()
+  await p.waitForTimeout(1500)
+  h.check('本地页后退恢复网络 TCP',
+    (await p.locator('.dev-tabs .el-tabs__item.is-active').innerText()).includes('网络') &&
+    (await p.locator('.net-tabs .el-tabs__item.is-active').innerText()).includes('TCP'),
+    await p.evaluate(() => decodeURIComponent(location.hash)))
+
   h.check('本地页无 JS 错误', errs.length === 0, errs.slice(0, 4))
   await h.shot(p, 'local-page')
   await b.close()

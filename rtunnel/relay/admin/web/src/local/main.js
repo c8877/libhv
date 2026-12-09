@@ -74,7 +74,12 @@ async function main() {
   const App = { render: () => h('div', { class: 'local-shell' }, [h(RouterView)]) }
   const app = createApp(App)
   app.use(router)
-  await router.replace('/device/' + encodeURIComponent(devid || 'device'))
+  await router.isReady()
+  // 首屏 hash 已经是本设备的详情页时保留 query（深链、刷新、前进后退都在 URL 里）；
+  // 只有落在 / 或别的设备上才纠正，避免把 ?tab=/&cat= 一起冲掉
+  const target = '/device/' + encodeURIComponent(devid || 'device')
+  const cur = router.currentRoute.value
+  if (cur.path !== target) await router.replace({ path: target, query: cur.query })
   app.mount('#app')
 }
 

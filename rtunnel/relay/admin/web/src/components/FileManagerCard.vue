@@ -40,9 +40,12 @@ const props = defineProps({
   wsUrl: { type: String, default: '' },
   // 本地页的编辑器脚本由 agent 内置资源提供
   editorUrl: { type: String, default: '' },
+  // 当前目录：由 URL 的 ?path= 决定，前进/后退能回到之前的目录
+  path: { type: String, default: '' },
   // sys 为空时的提示：没有设备权限/设备不存在时由外层传入，避免一直显示「正在读取」
   sysEmpty: { type: String, default: '' }
 })
+const emit = defineEmits(['path'])
 
 const caps = computed(() => (props.sys && props.sys.caps) || {})
 const fsOn = computed(() => !!caps.value.fs)
@@ -82,7 +85,13 @@ const expanded = ref(false)
 const fsHost = ref(null)
 
 function ensureManager() {
-  if (fm) return fm
+  // watch(fsOn, immediate) 可能在容器挂载前触发，此时先不建实例；
+  // onMounted / 后续 autoOpen 会再调一次，避免创建一个没有宿主的 shadow 根。
+  if (!fsHost.value) return null
+  if (fm) {
+    if (fm.host && fm.host.parentNode !== fsHost.value) fsHost.value.appendChild(fm.host)
+    return fm
+  }
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://'
   fm = RtunnelFs.createManager({
     inline: true,
@@ -90,10 +99,17 @@ function ensureManager() {
     wsUrl: props.wsUrl || withRequestId(proto + location.host + '/ws/fs/' + encodeURIComponent(props.devid)),
     title: '文件管理 - ' + props.devid,
     editorUrl: props.editorUrl || editorUrl,
+    initialPath: props.path || '/',
     note: noteText.value,
     noteWarn: !writable.value,
     onClose: () => { expanded.value = false },
-    onSpace: (s) => { space.value = s }
+    onSpace: (s) => { space.value = s },
+    // 目录变了就写回 URL；默认根目录不写，避免链接里挂一个无意义的 path=/
+    onList: (r) => {
+      const p = (r && r.path) || '/'
+      const v = p === '/' ? '' : p
+      if (v !== (props.path || '')) emit('path', v)
+    },
   })
   return fm
 }
@@ -101,26 +117,37 @@ function ensureManager() {
 // 根目录、上限、已用空间或只读状态变化时同步工具栏说明
 watch(noteText, (t) => { if (fm) fm.setNote(t, !writable.value) })
 
+// 前进/后退改 ?path= 时跟着进目录；未连接时先记下目标，连上后由 open() 拉取
+watch(() => props.path, (v) => {
+  if (!fm) return
+  const want = v || '/'
+  if (want === fm.cwd) return
+  if (fm.connected) fm.load(want)
+  else fm.cwd = want
+})
+
 function toggle() {
   if (!props.devid || !fsOn.value) return
-  ensureManager()
+  const m = ensureManager()
+  if (!m) return
   if (expanded.value) {
-    fm.close()
+    m.close()
     expanded.value = false
     return
   }
   expanded.value = true
-  fm.open()
+  m.open()
   nextTick(() => { if (fsHost.value) fsHost.value.scrollIntoView({ block: 'nearest' }) })
 }
 
 // 嵌在 tab 里时，切换到该 tab 就等于打开文件管理
 function autoOpen() {
   if (!props.embedded || !props.devid || !fsOn.value) return
-  ensureManager()
+  const m = ensureManager()
+  if (!m) return
   if (!expanded.value) {
     expanded.value = true
-    fm.open()
+    m.open()
   }
 }
 

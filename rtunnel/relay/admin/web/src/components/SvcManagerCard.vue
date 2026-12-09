@@ -54,7 +54,12 @@ const expanded = ref(false)
 const svcHost = ref(null)
 
 function ensureManager() {
-  if (sm) return sm
+  // 容器还没挂载时不要建实例，否则 shadow 根永远挂不上去
+  if (!svcHost.value) return null
+  if (sm) {
+    if (sm.host && sm.host.parentNode !== svcHost.value) svcHost.value.appendChild(sm.host)
+    return sm
+  }
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://'
   sm = RtunnelSvc.createManager({
     inline: true,
@@ -68,24 +73,26 @@ function ensureManager() {
 
 function toggle() {
   if (!props.devid || !svcOn.value) return
-  ensureManager()
+  const m = ensureManager()
+  if (!m) return
   if (expanded.value) {
-    sm.close()
+    m.close()
     expanded.value = false
     return
   }
   expanded.value = true
-  sm.open()
+  m.open()
   nextTick(() => { if (svcHost.value) svcHost.value.scrollIntoView({ block: 'nearest' }) })
 }
 
 // 嵌在 tab 里时，切换到该 tab 就等于打开服务管理
 function autoOpen() {
   if (!props.embedded || !props.devid || !svcOn.value) return
-  ensureManager()
+  const m = ensureManager()
+  if (!m) return
   if (!expanded.value) {
     expanded.value = true
-    sm.open()
+    m.open()
   }
 }
 
