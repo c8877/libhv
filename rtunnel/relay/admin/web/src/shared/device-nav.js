@@ -15,13 +15,14 @@ export const DEVICE_TABS = [
   { name: 'tty', label: '串口', icon: 'Link', kw: 'tty serial 串口 波特率' },
   { name: 'caps', label: '能力', icon: 'Cpu', kw: 'caps 能力 权限 字典' },
   { name: 'lan', label: '局域网', icon: 'Aim', kw: 'lan 局域网 扫描 nmap' },
+  { name: 'plugins', label: '插件', icon: 'Box', kw: 'plugin 插件 扩展 安装 卸载 重载' },
 ]
 
 // 页签的语义分组：11 个平铺很难扫，用分隔线切成「状态 / 数据 / 系统 / 外设 / 信息」
 export const TAB_GROUPS = [
   { key: 'state', label: '状态', items: ['overview', 'monitor'] },
   { key: 'data', label: '数据', items: ['storage', 'file', 'service'] },
-  { key: 'system', label: '系统', items: ['proc', 'sysop', 'net'] },
+  { key: 'system', label: '系统', items: ['proc', 'sysop', 'net', 'plugins'] },
   { key: 'periph', label: '外设', items: ['tty', 'lan'] },
   { key: 'meta', label: '信息', items: ['caps'] },
 ]

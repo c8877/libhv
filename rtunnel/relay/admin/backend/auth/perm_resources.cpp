@@ -43,6 +43,8 @@ const PermResDef kPermRes[] = {
     {"device.sysop.write", "设备", "系统控制",
      "网口启停/改名/地址、静态地址与 DHCP、路由、GPIO 方向与电平、RTC 校时、账号锁定"},
     {"device.exec", "设备", "执行命令", "在设备上执行白名单内的命令（argv，不经过 shell）"},
+    {"device.plugin.read", "设备", "查看插件", "设备插件列表、界面 schema 与只读调用"},
+    {"device.plugin.write", "设备", "管理插件", "安装、加载、卸载、重载、删除插件及插件写操作"},
 
     {"file.read", "文件", "查看文件", "仓库列表、下载、Hex 与尾部"},
     {"file.write", "文件", "写入文件", "上传、新建、编辑、移动"},
@@ -127,14 +129,14 @@ std::vector<std::string> presetResources(const std::string& builtin) {
                     k == "device.svc" || k == "device.tty.read" || k == "device.tty.write" ||
                     k == "device.proc.read" || k == "device.proc.signal" ||
                     k == "device.sysop.read" || k == "device.sysop.meta" ||
-                    k == "device.exec" || k == "device.rename" ||
+                    k == "device.exec" || k == "device.rename" || k == "device.plugin.read" ||
                     k == "file.read" || k == "file.write" || k == "dist.read" ||
                     k == "repo.read" || k == "repo.write" ||
                     k == "dict.read" || k == "account.read" || k == "settings.read" ||
                     k == "usage.read" || k == "alert.read";
         } else if (builtin == "viewer") {
             allow = k == "device.view" || k == "device.tty.read" || k == "device.proc.read" ||
-                    k == "settings.read" || k == "alert.read";
+                    k == "device.plugin.read" || k == "settings.read" || k == "alert.read";
         }
         if (allow) out.push_back(k);
     }

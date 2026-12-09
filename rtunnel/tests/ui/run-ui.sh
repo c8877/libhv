@@ -34,6 +34,7 @@ SUITES=(
   admin/mobile
   admin/proc-net
   admin/sysop
+  admin/plugins
   admin/ai-assist
   admin/files
   admin/services

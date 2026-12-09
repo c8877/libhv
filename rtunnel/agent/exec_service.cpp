@@ -1,5 +1,4 @@
 #include "exec_service.hpp"
-#include "cpputil/hstring.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -12,6 +11,15 @@
 #include <unistd.h>
 
 #include <algorithm>
+
+namespace {
+std::string trimWs(const std::string& s) {
+    size_t b = s.find_first_not_of(" \t\r\n");
+    if (b == std::string::npos) return std::string();
+    size_t e = s.find_last_not_of(" \t\r\n");
+    return s.substr(b, e - b + 1);
+}
+} // namespace
 
 namespace rtexec {
 
@@ -120,7 +128,7 @@ std::vector<std::string> parseAllow(const std::string& spec) {
     size_t pos = 0;
     while (pos <= spec.size()) {
         size_t semi = spec.find(';', pos);
-        std::string one = hv::trim(spec.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos));
+        std::string one = trimWs(spec.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos));
         if (!one.empty()) out.push_back(one);
         if (semi == std::string::npos) break;
         pos = semi + 1;

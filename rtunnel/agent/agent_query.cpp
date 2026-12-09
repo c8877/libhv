@@ -1,6 +1,7 @@
 // 指标、网络、进程、预热：relay 的查询帧与本地页轮询共用同一套采集。
 #include "agent_app.hpp"
 #include "agent_util.hpp"
+#include "agent_plugin_api.hpp"
 #include "common/gzip_util.hpp"
 #include "common/stream_util.hpp"
 #include "common/sha256.hpp"
@@ -308,8 +309,12 @@ void AgentApp::handleSysopReq(const rtnp::Frame* f) {
     if (rj.contains("params") && rj["params"].is_object()) params = rj["params"];
 
     // strace/ping 会阻塞到超时，必须放查询线程；结果裁到帧上限以内
-    if (!querySubmit([this, sid, op, params]() {
-            json out = rtsysop::run(op, params);
+    std::vector<std::string> roots;
+    roots.push_back(file_dir);
+    roots.push_back("/tmp");
+    if (!querySubmit([this, sid, op, params, roots]() {
+            json out = rtplugapi::isPluginOp(op) ? rtplugapi::handle(op, params, roots, false)
+                                                 : rtsysop::run(op, params);
             std::string body = out.dump();
             if (body.size() > 30000) {
                 json e;

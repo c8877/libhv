@@ -129,6 +129,21 @@ export const DOCS = [
     resp: `{ "ok": true, "op": "ip", "data": { "scope": "addr", "parsed": true, "rows": [{ "ifname": "eth0", "family": "inet", "address": "192.168.1.135", "prefixlen": 24, "scope": "global" }] } }`,
   },
   {
+    group: 'device', method: 'POST', path: '/api/v1/agents/:devid/plugin', minRole: 'operator',
+    summary: '设备插件：列表 / 界面 schema / 调用 / 安装与生命周期',
+    params: [
+      { name: 'devid', in: 'path', desc: '设备 ID' },
+      { name: 'op', in: 'body', desc: 'plugin_list / plugin_schema / plugin_call（只读）/ '
+        + 'plugin_call_write / plugin_install / plugin_load / plugin_unload / plugin_reload / plugin_delete' },
+      { name: 'params', in: 'body', desc: 'plugin_schema{id}；plugin_call{id,op,params}；'
+        + 'plugin_install{path}；生命周期{id}' },
+    ],
+    note: '读操作需要 device.plugin.read，写操作需要 device.plugin.write；安装只接受设备 file_dir 或 /tmp 下的 '
+      + 'lib<id>.so；插件调用复用 SYSOP 通道，结果同样受 30KB 限制；写操作写入审计',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n     -d '{"op":"plugin_call","params":{"id":"sysop","op":"info"}}' "$RT/api/v1/agents/mp135/plugin"`,
+    resp: `{ "ok": true, "data": { "agent_pid": 812, "kernel": "5.15.0", "priv": "helper" } }`,
+  },
+  {
     group: 'device', method: 'GET', path: '/api/v1/agents/:devid/sysop/meta', minRole: 'operator',
     summary: '系统运维条目的自定义名称与备注',
     params: [

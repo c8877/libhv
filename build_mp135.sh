@@ -27,7 +27,7 @@ cmake -S . -B build_mp135 \
 # 必须是目标架构。以前这一步只换 agent，build/deploy/agent/bin/rtunnel-client
 # 还留着上一次宿主构建的 x86_64 版本，打包时被塞进 ARM 包（压缩后约 300 KiB），
 # 既跑不起来又把 lite 包撑到 500 KiB。
-cmake --build build_mp135 -j"$(nproc)" --target rtunnel-agent rtunnel-agent-noweb rtunnel-agent-root rtunnel-client
+cmake --build build_mp135 -j"$(nproc)" --target rtunnel-agent rtunnel-agent-noweb rtunnel-agent-root rtunnel-client rtunnel_sysop_plugin
 
 mkdir -p build/deploy/agent/bin build/deploy/agent/service \
          build/deploy/agent-web/bin build/deploy/agent-web/service
@@ -44,6 +44,11 @@ else
     echo "warning: 没有 build_mp135/bin/rtunnel-client，包里不带 client" >&2
     rm -f build/deploy/agent/bin/rtunnel-client
 fi
+mkdir -p build/deploy/agent/plugins/sysop build/deploy/agent-web/plugins/sysop
+install -m 0755 build_mp135/plugins/sysop/libsysop.so build/deploy/agent/plugins/sysop/libsysop.so
+install -m 0755 build_mp135/plugins/sysop/libsysop.so build/deploy/agent-web/plugins/sysop/libsysop.so
+"${STRIP}" --strip-all build/deploy/agent/plugins/sysop/libsysop.so
+"${STRIP}" --strip-all build/deploy/agent-web/plugins/sysop/libsysop.so
 install -m 0644 rtunnel/deploy/agent/rtunnel-agent.service     build/deploy/agent/service/rtunnel-agent.service
 install -m 0644 rtunnel/deploy/agent/rtunnel-agent.service     build/deploy/agent-web/service/rtunnel-agent.service
 file build/deploy/agent/bin/rtunnel-agent build/deploy/agent-web/bin/rtunnel-agent \

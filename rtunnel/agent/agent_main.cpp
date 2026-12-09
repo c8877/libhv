@@ -1,5 +1,6 @@
 // agent 入口：构造、命令行解析、信号处理与启动顺序。
 #include "agent_app.hpp"
+#include "plugin/plugin_manager.hpp"
 #include "agent_util.hpp"
 #include "ota_internal.hpp"
 #include "sysop_service.hpp"
@@ -53,11 +54,8 @@ int AgentApp::run(int argc, char** argv) {
             fprintf(stderr, "%s\n", err.c_str());
             return 1;
         }
-        auto info = rtsysop::run("info", nlohmann::json::object());
-        if (info.is_object() && info.value("ok", false) && info.contains("data") &&
-            info["data"].is_object() && info["data"].value("priv", std::string()) == "helper") return 0;
-        fputs("系统运维未通过 root 辅助服务授权\n", stderr);
-        return 1;
+        // 只验证 helper 本身，不依赖 sysop 插件（插件此时还没加载）
+        return 0;
     }
     started_ms_ = agentMonotonicMs();
     for (int i = 0; i < argc; ++i) {
@@ -398,6 +396,27 @@ int AgentApp::run(int argc, char** argv) {
         500, INFINITE);
     hevent_set_userdata(storage_timer, this);
     loadConfig();
+    {
+        // 插件目录放在设备数据区；测试/临时前缀用环境变量覆盖。
+        // 随包插件跟 agent 二进制走（bin/../plugins），现场安装的放 primary。
+        std::string etc = config_file;
+        size_t sl = etc.find_last_of('/');
+        if (sl == std::string::npos) etc = ".";
+        else if (sl > 0) etc.resize(sl);
+        std::string data_root = etc;
+        size_t sl2 = data_root.find_last_of('/');
+        if (sl2 != std::string::npos && sl2 > 0) data_root.resize(sl2);
+        rtplug::Config pc;
+        const char* pd = getenv("RTUNNEL_PLUGIN_DIR");
+        const char* ps = getenv("RTUNNEL_PLUGIN_STATE");
+        pc.primary_dir = (pd && pd[0]) ? pd : data_root + "/plugins";
+        pc.state_file = (ps && ps[0]) ? ps : etc + "/plugins.json";
+        std::string bin = self_path.substr(0, self_path.find_last_of('/'));
+        pc.bundled_dirs.push_back(bin + "/../plugins");
+        pc.bundled_dirs.push_back(bin + "/plugins");
+        pc.agent_version = hv_version();
+        rtplug::init(pc);
+    }
     if (otaUnderSystemd() && hasOtaPending()) {
         logf_("[agent] ota pending: waiting for relay before commit");
         htimer_t* ota_wd = htimer_add(

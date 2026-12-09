@@ -759,6 +759,68 @@ int handleAgentProcDetail(const AdminDeps& d, const HttpContextPtr& ctx) {
 }
 
 // 系统运维只读查询：op 白名单在这里再挡一层，参数校验与 argv 拼装全在设备侧。
+// 把 SYSOP 请求发到设备并等待结果。系统运维与插件两个入口共用这一段，
+// 差异只在权限与审计，避免超时表/在线判断写两份。
+static int forwardSysop(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& op,
+                        const nlohmann::json& params) {
+    std::string devid = ctx->param("devid");
+    bool online = callRelayVia(d, [d, &devid]() {
+                      return d.relay->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
+                  }) == "1";
+    if (!online) {
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, "device offline");
+        return HTTP_STATUS_NOT_FOUND;
+    }
+    int cap = -1;
+    callRelayVia(d, [d, &devid, &cap]() {
+        cap = d.relay->agentSysopCap(devid.c_str());
+        return std::string("1");
+    });
+    if (cap != 1) {
+        apiError(ctx, HTTP_STATUS_NOT_IMPLEMENTED, "agent 不支持系统运维查询（版本过旧）");
+        return HTTP_STATUS_NOT_IMPLEMENTED;
+    }
+
+    nlohmann::json payload;
+    payload["op"] = op;
+    payload["params"] = params;
+    std::string js = payload.dump();
+    uint32_t rid = 0;
+    std::string err;
+    bool sent = callRelayVia(d, [d, &devid, &js, &rid, &err]() {
+                    return d.relay->startSysopQuery(devid.c_str(), js, rid, err) ? std::string("1")
+                                                                                : std::string("0");
+                }) == "1";
+    if (!sent) {
+        apiError(ctx, HTTP_STATUS_NOT_FOUND, (err.empty() ? std::string("device offline") : err));
+        return HTTP_STATUS_NOT_FOUND;
+    }
+
+    // strace 最多 20 秒、ping 最多 10 次，其他都在几秒内；超时给足余量
+    int wait_ms = 9000;
+    if (op == "strace") wait_ms = 24000;
+    else if (op == "ping") wait_ms = 33000;
+    else if (op == "firewall") wait_ms = 12000;
+    else if (op == "diag") wait_ms = 20000;
+    else if (op == "net_config" || op == "route_add" || op == "route_del") wait_ms = 12000;
+    else if (op == "net_rollback") wait_ms = 30000;
+    else if (op == "net_static" || op == "net_dhcp") wait_ms = 55000;
+    else if (op == "plugin_call" || op == "plugin_call_write") wait_ms = 33000;
+    d.spawn([d, ctx, rid, wait_ms]() {
+        std::string out;
+        device_poll::pollUntil(device_poll::kFastMs, wait_ms, [d, &out, rid]() {
+            out = callRelayVia(d, [d, rid]() { return d.relay->takeSysopResult(rid); });
+            return !out.empty();
+        });
+        if (out.empty()) {
+            apiError(ctx, HTTP_STATUS_GATEWAY_TIMEOUT, "timeout");
+            return;
+        }
+        sendIfRunning(d, ctx, out);
+    });
+    return HTTP_STATUS_NEXT;
+}
+
 int handleAgentSysop(const AdminDeps& d, const HttpContextPtr& ctx) {
     static const std::set<std::string> kOps = {
         "info", "limits", "coredump", "strace", "firewall", "ip", "ping", "users", "usb", "gpio", "wpa", "rtc",
@@ -769,6 +831,9 @@ int handleAgentSysop(const AdminDeps& d, const HttpContextPtr& ctx) {
         "rlimit_set", "core_set", "user_lock", "fw_add", "fw_del",
         "host", "host_set", "time_set", "i2c", "spi",
         "wifi", "wifi_set", "modem", "modem_set", "ble", "ble_set",
+        // 插件框架：插件列表/schema/调用与生命周期
+        "plugin_list", "plugin_schema", "plugin_call", "plugin_call_write", "plugin_install",
+        "plugin_load", "plugin_unload", "plugin_reload", "plugin_delete",
     };
     static const std::set<std::string> kWriteOps = {
         "net_link", "net_rename", "net_addr_add", "net_addr_del",
@@ -776,6 +841,9 @@ int handleAgentSysop(const AdminDeps& d, const HttpContextPtr& ctx) {
         "gpio_apply", "gpio_release", "rtc_sync",
         "rlimit_set", "core_set", "user_lock", "fw_add", "fw_del",
         "host_set", "time_set", "wifi_set", "modem_set", "ble_set",
+        // 写 op 走 plugin_call_write（relay 校验写权限）；plugin_call 只放行只读 op
+        "plugin_call_write", "plugin_install", "plugin_load", "plugin_unload",
+        "plugin_reload", "plugin_delete",
     };
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
@@ -791,8 +859,16 @@ int handleAgentSysop(const AdminDeps& d, const HttpContextPtr& ctx) {
     json params = json::object();
     if (req.contains("params") && req["params"].is_object()) params = req["params"];
 
+    const bool plugin_op = op.compare(0, 7, "plugin_") == 0;
+    if (plugin_op) {
+        const char* res = kWriteOps.count(op) ? "device.plugin.write" : "device.plugin.read";
+        if (!hasPermIn(d, res)) {
+            apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
+            return HTTP_STATUS_FORBIDDEN;
+        }
+    }
     if (kWriteOps.count(op)) {
-        if (!hasPermIn(d, "device.sysop.write")) {
+        if (!plugin_op && !hasPermIn(d, "device.sysop.write")) {
             apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
             return HTTP_STATUS_FORBIDDEN;
         }
@@ -827,62 +903,58 @@ int handleAgentSysop(const AdminDeps& d, const HttpContextPtr& ctx) {
             else if (params[k].is_string())
                 detail += std::string(" ") + k + "=" + params[k].get<std::string>();
         }
-        if (detail.size() > 300) detail.resize(300);
-        writeAudit(d, currentActorSnapshot().username, "device.sysop.write", detail);
-    }
-
-    bool online = callRelayVia(d, [d, &devid]() {
-                      return d.relay->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
-                  }) == "1";
-    if (!online) {
-        apiError(ctx, HTTP_STATUS_NOT_FOUND, "device offline");
-        return HTTP_STATUS_NOT_FOUND;
-    }
-    int cap = -1;
-    callRelayVia(d, [d, &devid, &cap]() {
-        cap = d.relay->agentSysopCap(devid.c_str());
-        return std::string("1");
-    });
-    if (cap != 1) {
-        apiError(ctx, HTTP_STATUS_NOT_IMPLEMENTED, "agent 不支持系统运维查询（版本过旧）");
-        return HTTP_STATUS_NOT_IMPLEMENTED;
-    }
-
-    json payload;
-    payload["op"] = op;
-    payload["params"] = params;
-    std::string js = payload.dump();
-    uint32_t rid = 0;
-    std::string err;
-    bool sent = callRelayVia(d, [d, &devid, &js, &rid, &err]() {
-                    return d.relay->startSysopQuery(devid.c_str(), js, rid, err) ? std::string("1")
-                                                                                : std::string("0");
-                }) == "1";
-    if (!sent) {
-        apiError(ctx, HTTP_STATUS_NOT_FOUND, (err.empty() ? std::string("device offline") : err));
-        return HTTP_STATUS_NOT_FOUND;
-    }
-
-    // strace 最多 20 秒、ping 最多 10 次，其他都在几秒内；超时给足余量
-    int wait_ms = 9000;
-    if (op == "strace") wait_ms = 24000;
-    else if (op == "ping") wait_ms = 33000;
-    else if (op == "firewall") wait_ms = 12000;
-    else if (op == "diag") wait_ms = 20000;
-    else if (op == "net_config" || op == "route_add" || op == "route_del") wait_ms = 12000;
-    else if (op == "net_rollback") wait_ms = 30000;
-    else if (op == "net_static" || op == "net_dhcp") wait_ms = 55000;
-    d.spawn([d, ctx, rid, wait_ms]() {
-        std::string out;
-        device_poll::pollUntil(device_poll::kFastMs, wait_ms, [d, &out, rid]() {
-            out = callRelayVia(d, [d, rid]() { return d.relay->takeSysopResult(rid); });
-            return !out.empty();
-        });
-        if (out.empty()) {
-            apiError(ctx, HTTP_STATUS_GATEWAY_TIMEOUT, "timeout");
-            return;
+        if (plugin_op) {
+            if (params.contains("id") && params["id"].is_string())
+                detail += " plugin=" + params["id"].get<std::string>();
+            if (params.contains("op") && params["op"].is_string())
+                detail += " plugin_op=" + params["op"].get<std::string>();
+            if (params.contains("path") && params["path"].is_string())
+                detail += " path=" + params["path"].get<std::string>();
         }
-        sendIfRunning(d, ctx, out);
-    });
-    return HTTP_STATUS_NEXT;
+        if (detail.size() > 300) detail.resize(300);
+        writeAudit(d, currentActorSnapshot().username, plugin_op ? "device.plugin.write" : "device.sysop.write", detail);
+    }
+
+    return forwardSysop(d, ctx, op, params);
+}
+
+static bool pluginOpWrite(const std::string& op) {
+    return op == "plugin_call_write" || op == "plugin_install" || op == "plugin_load" ||
+           op == "plugin_unload" || op == "plugin_reload" || op == "plugin_delete";
+}
+
+int handleAgentPlugin(const AdminDeps& d, const HttpContextPtr& ctx) {
+    static const std::set<std::string> kOps = {
+        "plugin_list", "plugin_schema", "plugin_call", "plugin_call_write", "plugin_install",
+        "plugin_load", "plugin_unload", "plugin_reload", "plugin_delete",
+    };
+    std::string devid = ctx->param("devid");
+    if (!ownsDevidIn(d, devid)) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
+        return HTTP_STATUS_FORBIDDEN;
+    }
+    json req = reqBodyObj(ctx);
+    std::string op = req.value("op", std::string());
+    if (!kOps.count(op)) {
+        apiBad(ctx, "unsupported op");
+        return HTTP_STATUS_BAD_REQUEST;
+    }
+    json params = json::object();
+    if (req.contains("params") && req["params"].is_object()) params = req["params"];
+    if (pluginOpWrite(op) && !hasPermIn(d, "device.plugin.write")) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
+        return HTTP_STATUS_FORBIDDEN;
+    }
+    if (pluginOpWrite(op)) {
+        std::string detail = devid + " " + op;
+        if (params.contains("id") && params["id"].is_string())
+            detail += " plugin=" + params["id"].get<std::string>();
+        if (params.contains("op") && params["op"].is_string())
+            detail += " plugin_op=" + params["op"].get<std::string>();
+        if (params.contains("path") && params["path"].is_string())
+            detail += " path=" + params["path"].get<std::string>();
+        if (detail.size() > 300) detail.resize(300);
+        writeAudit(d, currentActorSnapshot().username, "device.plugin.write", detail);
+    }
+    return forwardSysop(d, ctx, op, params);
 }

@@ -233,6 +233,21 @@ journal。本地页与管理台共用 `rtunnel/shared/web/svc-ui.js`：
   非 systemd 设备（无 `/run/systemd/system`）自动隐藏入口并上报 `caps.svc = false`。
 - 管理台权限：`device.svc`；实际能否写仍由 agent 的 `--svc-rw` 决定。
 
+## 插件
+
+系统运维已经迁到插件 `libsysop.so`，agent 启动时从 `<二进制目录>/../plugins` 与
+`/opt/data/plugins` 加载；核心不再链接 `sysop_service.cpp`，`rtsysop::run` 只是到
+插件的桥。ABI、生命周期、目录与界面 schema 见
+[`../design/agent-plugins.md`](../design/agent-plugins.md)。
+
+- 安装：先把 `.so` 上传到设备 `file_dir`，再在管理台设备页「插件」里填绝对路径安装；
+  文件也会落到 `/opt/data/plugins/<id>/lib<id>.so`。
+- 插件列表、schema 与调用走 `plugin_*` 系列 sysop op；只读调用是 `plugin_call`，写调用是
+  `plugin_call_write`（管理台需要 `device.plugin.write`），本地页只允许只读调用。
+- 插件内部符号用 hidden 可见性，只导出 `rt_plugin_entry/invoke/free`；C++ 运行时静态链接，
+  设备不需要 libstdc++。
+- 卸载/删除时若有调用未返回会等 5 秒后报 `busy`，不会把正在执行的插件代码从地址空间抽走。
+
 ## 共享前端
 
 文件、服务、存储三块交互在 `rtunnel/shared/web/`，由两边各自挂载：

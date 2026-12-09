@@ -183,7 +183,8 @@ set(RTUNNEL_AGENT_SOURCES agent/main.cpp agent/agent_app.cpp agent/agent_streams
                            agent/fs_service.cpp agent/fs_session.cpp agent/fs_archive.cpp
                            agent/svc_service.cpp agent/svc_session.cpp agent/net_service.cpp
                            agent/proc_service.cpp agent/storage_service.cpp
-                           agent/sysop_service.cpp
+                           agent/sysop_bridge.cpp agent/root_helper.cpp agent/agent_plugin_api.cpp
+                           agent/plugin/plugin_manager.cpp
                            agent/storage_jobs.cpp agent/exec_service.cpp
                            common/net_scan.cpp common/nmap_run.cpp common/device_fp.cpp)
 # 共享前端：同一份 fs-ui.js / svc-ui.js / file-view.js 同时给本地 Web 和 relay-admin 使用。
@@ -257,9 +258,9 @@ rtunnel_embed_asset("${RTUNNEL_AI_PROMPT}" kAiPromptBlob
 
 # 独立 root helper 只编译运维实现；主 agent 的其它功能升级不改变兼容指纹。
 # helper 源码及所链接的 rtunnel_common 实现变更都需要 root 重装，不靠版本号/编译时间。
-set(RTUNNEL_HELPER_SOURCES agent/main.cpp agent/sysop_service.cpp agent/exec_service.cpp)
+set(RTUNNEL_HELPER_SOURCES agent/main.cpp agent/sysop_service.cpp agent/root_helper.cpp agent/exec_service.cpp)
 set(RTUNNEL_HELPER_INPUT "")
-foreach(src agent/main.cpp agent/sysop_service.cpp agent/sysop_service.hpp agent/exec_service.cpp agent/exec_service.hpp
+foreach(src agent/main.cpp agent/sysop_service.cpp agent/sysop_service.hpp agent/root_helper.cpp agent/root_helper.hpp agent/exec_service.cpp agent/exec_service.hpp
             common/tunnel_link.cpp common/sha256.cpp common/token_util.cpp common/gzip_util.cpp rtnp/codec.cpp)
     file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${src}" input_sha)
     string(APPEND RTUNNEL_HELPER_INPUT "${input_sha}")
@@ -269,15 +270,40 @@ string(SHA256 RTUNNEL_HELPER_ID "${RTUNNEL_HELPER_INPUT}")
 add_executable(rtunnel-agent-root ${RTUNNEL_HELPER_SOURCES})
 target_compile_definitions(rtunnel-agent-root PRIVATE RTUNNEL_ROOT_HELPER=1 RTUNNEL_HELPER_ID="${RTUNNEL_HELPER_ID}")
 target_link_libraries(rtunnel-agent-root rtunnel_common crypt)
+# 系统运维插件：把现有实现编成 libsysop.so，agent 通过 dlopen 加载。
+# 隐藏内部符号，避免插件的 rtsysop::run 被可执行文件里的同名桥接符号抢占。
+add_library(rtunnel_sysop_plugin MODULE
+            agent/plugins/sysop/sysop_plugin.cpp
+            agent/sysop_service.cpp
+            agent/root_helper.cpp
+            agent/exec_service.cpp)
+target_include_directories(rtunnel_sysop_plugin PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR}
+                           ${CMAKE_CURRENT_SOURCE_DIR}/agent
+                           ${CMAKE_CURRENT_SOURCE_DIR}/agent/plugin)
+target_compile_definitions(rtunnel_sysop_plugin PRIVATE RTUNNEL_HELPER_ID="${RTUNNEL_HELPER_ID}")
+set_target_properties(rtunnel_sysop_plugin PROPERTIES
+                      OUTPUT_NAME sysop
+                      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/sysop"
+                      CXX_VISIBILITY_PRESET hidden
+                      VISIBILITY_INLINES_HIDDEN ON)
+target_link_libraries(rtunnel_sysop_plugin crypt dl)
+# 本机构建把 C++ 运行时打进去，方便在没装 libstdc++ 的容器/裁剪镜像里跑；
+# 交叉工具链的 sysroot 只有 libstdc++.so.6（没有 .a），目标板子上也带了这个库。
+if (NOT CMAKE_CROSSCOMPILING)
+    target_link_options(rtunnel_sysop_plugin PRIVATE -static-libstdc++ -static-libgcc)
+endif()
+
 add_executable(rtunnel-agent ${RTUNNEL_AGENT_SOURCES})
 target_compile_definitions(rtunnel-agent PRIVATE RTUNNEL_HELPER_ID="${RTUNNEL_HELPER_ID}")
+target_link_libraries(rtunnel-agent dl)
 if (RTUNNEL_AGENT_WEB)
     target_sources(rtunnel-agent PRIVATE agent/agent_web.cpp)
     target_compile_definitions(rtunnel-agent PRIVATE RTUNNEL_AGENT_WEB=1)
     target_include_directories(rtunnel-agent PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     add_executable(rtunnel-agent-noweb ${RTUNNEL_AGENT_SOURCES})
     target_compile_definitions(rtunnel-agent-noweb PRIVATE RTUNNEL_HELPER_ID="${RTUNNEL_HELPER_ID}")
-    target_link_libraries(rtunnel-agent-noweb rtunnel_common crypt)
+    target_link_libraries(rtunnel-agent-noweb rtunnel_common crypt dl)
 endif()
 
 add_executable(rtunnel-client client/main.cpp client/client_app.cpp client/shell_client.cpp
@@ -285,6 +311,14 @@ add_executable(rtunnel-client client/main.cpp client/client_app.cpp client/shell
 target_include_directories(rtunnel-client PRIVATE
                            "${CMAKE_CURRENT_BINARY_DIR}/generated"
                            "${CMAKE_CURRENT_SOURCE_DIR}/3rd/sqlite3")
+# 插件运行时：生命周期、白名单、安装校验（用构建出的 libsysop.so 当样本）
+add_executable(rtunnel-plugin-test tests/plugin_host_test.cpp agent/plugin/plugin_manager.cpp)
+target_include_directories(rtunnel-plugin-test PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR}
+                           ${CMAKE_CURRENT_SOURCE_DIR}/agent
+                           ${CMAKE_CURRENT_SOURCE_DIR}/agent/plugin)
+target_link_libraries(rtunnel-plugin-test dl hv_static rtunnel_common)
+
 add_executable(rtnp-codec-test tests/codec_test.cpp)
 add_executable(rtunnel-endpoint-test tests/endpoint_test.cpp)
 add_executable(rtunnel-ota-test tests/ota_tracker_test.cpp relay/relay_ota.cpp)

@@ -331,6 +331,9 @@
                       @cat="onSysopCat"
                       @peri="onPeri" />
         </el-tab-pane>
+        <el-tab-pane v-if="isLocal || can('device.plugin.read')" label="插件" name="plugins" lazy>
+          <PluginView :devid="devid" :is-local="isLocal" :plugin="pluginId" @plugin="onPlugin" />
+        </el-tab-pane>
         <el-tab-pane v-if="!isLocal && can('deploy.read')" label="局域网" name="lan" lazy>
           <LanScanPanel :devid="devid" :sys="sys" :can-write="can('deploy.write')"
                         :sub="mainTab === 'lan' ? subView : ''" @sub="onSub" />
@@ -540,6 +543,7 @@ const SvcManagerCard = defineAsyncComponent(() => import('@/components/SvcManage
 const StorageTreeCard = defineAsyncComponent(() => import('@/components/StorageTreeCard.vue'))
 const LanScanPanel = defineAsyncComponent(() => import('@/components/LanScanPanel.vue'))
 const SysopPanel = defineAsyncComponent(() => import('@/components/SysopPanel.vue'))
+const PluginView = defineAsyncComponent(() => import('@/components/PluginView.vue'))
 const AsyncState = defineAsyncComponent(() => import('@/components/AsyncState.vue'))
 // 进程页逻辑与弹窗都在 ProcTab 里；父组件只留概览要用的 summary
 const ProcTab = defineAsyncComponent(() => import('@/components/tabs/ProcTab.vue'))
@@ -654,6 +658,8 @@ const phoneMoreTabs = computed(() => mainTabs.value.filter((t) => !PHONE_QUICK_T
 const moreTab = computed(() => phoneMoreTabs.value.find((t) => t.name === mainTab.value) || null)
 const nav0 = readDeviceNav(route.query, { isLocal: isLocal.value })
 const mainTab = ref(nav0.tab)
+const pluginId = ref('')
+function onPlugin(id) { pluginId.value = id || '' }
 const loadedTabs = reactive({ feat: false, net: false, monitor: false, tty: false })
 // 进程页在 ProcTab 里自己加载；概览的负载/进程数只需要这份摘要
 const procSummary = ref(null)
@@ -970,7 +976,7 @@ const ovMemPath = computed(() => sparkPath(devid.value, 'mem'))
 // ---------------------------------------------------------------- 主 tab
 function isFeatTab(name) {
   return name === 'storage' || name === 'file' || name === 'service' || name === 'proc' ||
-    name === 'sysop' || name === 'caps' || name === 'lan'
+    name === 'sysop' || name === 'caps' || name === 'lan' || name === 'plugins'
 }
 
 function scrollPageTop() {

@@ -31,6 +31,7 @@ SRC_DIR="$ROOT/rtunnel/deploy/agent"
 LITE="${RTUNNEL_PKG_AGENT:-$DEPLOY/agent/bin/rtunnel-agent}"
 WEB="${RTUNNEL_PKG_AGENT_WEB:-$DEPLOY/agent-web/bin/rtunnel-agent}"
 HELPER="${RTUNNEL_PKG_HELPER:-$DEPLOY/agent/bin/rtunnel-agent-root}"
+PLUGINS="${RTUNNEL_PKG_PLUGINS:-$DEPLOY/agent/plugins}"
 # 设备包里的 client 必须与目标架构一致：它只是“自举/排障”用的附赠品，
 # 塞错架构既不能执行又白白撑大包（x86_64 静态 client 压缩后约 300 KiB）。
 #   RTUNNEL_PKG_CLIENT=<path>  指定要带进去的 client
@@ -243,6 +244,15 @@ make_one() {
     cp "$SRC_DIR/rtunnel-agent.json" "$d/etc/rtunnel-agent.json"
     cp "$SRC_DIR/rtunnel-agent.service" "$d/service/rtunnel-agent.service"
     cp "$SRC_DIR/rtunnel-agent-root.service" "$d/service/rtunnel-agent-root.service"
+
+    # 随包插件：目录结构与 /opt/rtunnel/agent/plugins 一致，agent 从 bin/../plugins 找。
+    if [ -d "$PLUGINS" ] && [ -n "$(find "$PLUGINS" -name 'lib*.so' -type f -print -quit 2>/dev/null)" ]; then
+        mkdir -p "$d/plugins"
+        cp -a "$PLUGINS/." "$d/plugins/"
+        while IFS= read -r so; do
+            strip_pkg_bin "$so"
+        done < <(find "$d/plugins" -type f -name 'lib*.so')
+    fi
 
     # 解压目录与包内入口统一为 bin/rtunnel-agent；variant 只体现在 tar 文件名
     printf '{"name":"rtunnel-agent","variant":"%s","version":"%s","arch":"%s","binary":"bin/rtunnel-agent","helper_id":"%s"}\n' \

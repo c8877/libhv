@@ -27,5 +27,6 @@ int handleAgentProcs(const AdminDeps& d, const HttpContextPtr& ctx);
 int handleAgentProcDetail(const AdminDeps& d, const HttpContextPtr& ctx);
 int handleAgentProcSignal(const AdminDeps& d, const HttpContextPtr& ctx);
 int handleAgentSysop(const AdminDeps& d, const HttpContextPtr& ctx);
+int handleAgentPlugin(const AdminDeps& d, const HttpContextPtr& ctx);
 int handleSysopMetaGet(const AdminDeps& d, const HttpContextPtr& ctx);
 int handleSysopMetaPut(const AdminDeps& d, const HttpContextPtr& ctx);

@@ -12,6 +12,7 @@
 #include "storage_ui_js.hpp"
 #include "svc_ui_js.hpp"
 #include "sysop_service.hpp"
+#include "agent_plugin_api.hpp"
 #include "table_ui_js.hpp"
 
 #include "HttpServer.h"
@@ -412,8 +413,13 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
         }
         nlohmann::json p = nlohmann::json::parse(req->GetParam("params"), nullptr, false);
         if (p.is_discarded() || !p.is_object()) p = nlohmann::json::object();
-        std::string body = app->querySync([op, p]() {
-            std::string s = rtsysop::run(op, p).dump();
+        std::vector<std::string> roots;
+        roots.push_back(app->file_dir);
+        roots.push_back("/tmp");
+        std::string body = app->querySync([op, p, roots]() {
+            std::string s = rtplugapi::isPluginOp(op)
+                                ? rtplugapi::handle(op, p, roots, true).dump()
+                                : rtsysop::run(op, p).dump();
             if (s.size() > 30000) s = "{\"ok\":false,\"error\":\"结果过大，请缩小查询范围\"}";
             return s;
         });

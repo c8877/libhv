@@ -1,0 +1,270 @@
+// root 辅助进程的客户端与服务端。
+//
+// 这里只做 socket 连接、协议帧与探测；具体 op 由 sysop 实现（helper 静态链接，
+// agent 侧经插件提供）。抽出来是为了让核心、helper、sysop 插件共用一份。
+#include "root_helper.hpp"
+
+#include "sysop_service.hpp"
+
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <mutex>
+#include <string>
+
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+using nlohmann::json;
+
+namespace rtsysop {
+
+#ifndef RTUNNEL_HELPER_ID
+#error "RTUNNEL_HELPER_ID must be provided by the build"
+#endif
+static const char* const kHelperId = RTUNNEL_HELPER_ID;
+static bool g_rootHelper = false;   // 当前进程是 root 辅助进程
+
+
+std::string defaultRootSocket() {
+    const char* p = getenv("RTUNNEL_SYSOP_SOCKET");
+    if (p != NULL && p[0] != 0) return std::string(p);
+    return std::string("/run/rtunnel-agent/sysop.sock");
+}
+
+bool inRootHelper() { return g_rootHelper; }
+const char* rootHelperId() { return kHelperId; }
+
+// ---------------------------------------------------------------- socket 工具
+
+static int64_t monoMs() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int unixConnect(const std::string& path, int timeout_ms) {
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;
+    if (path.size() >= sizeof(a.sun_path)) {
+        close(fd);
+        return -1;
+    }
+    strncpy(a.sun_path, path.c_str(), sizeof(a.sun_path) - 1);
+    int fl = fcntl(fd, F_GETFL, 0);
+    fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+    int rc = connect(fd, (struct sockaddr*)&a, sizeof a);
+    if (rc == 0) {
+        rc = 1;
+    } else if (errno == EINPROGRESS) {
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLOUT;
+        pfd.revents = 0;
+        rc = poll(&pfd, 1, timeout_ms);
+        if (rc > 0) {
+            int e = 0;
+            socklen_t l = sizeof e;
+            if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &e, &l) != 0 || e != 0) rc = -1;
+        }
+    } else {
+        rc = -1;
+    }
+    fcntl(fd, F_SETFL, fl);
+    if (rc <= 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static bool fdWriteAll(int fd, const std::string& s) {
+    size_t off = 0;
+    while (off < s.size()) {
+        ssize_t n = send(fd, s.data() + off, s.size() - off, MSG_NOSIGNAL);
+        if (n > 0) {
+            off += (size_t)n;
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        return false;
+    }
+    return true;
+}
+
+static bool fdReadLine(int fd, std::string& out, int timeout_ms) {
+    out.clear();
+    char buf[4096];
+    while (out.size() < 65536) {
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        int rc = poll(&pfd, 1, timeout_ms);
+        if (rc <= 0) return false;
+        ssize_t n = recv(fd, buf, sizeof buf, 0);
+        if (n <= 0) return false;
+        out.append(buf, (size_t)n);
+        size_t nl = out.find('\n');
+        if (nl != std::string::npos) {
+            out.resize(nl);
+            return true;
+        }
+    }
+    return false;
+}
+
+static json helperRequest(const std::string& path, const json& req, int timeout_ms, std::string& err) {
+    int fd = unixConnect(path, 800);
+    if (fd < 0) {
+        err = "root 辅助服务未运行（rtunnel-agent-root）";
+        return json();
+    }
+    if (!fdWriteAll(fd, req.dump() + "\n")) {
+        close(fd);
+        err = "写入 root 辅助服务失败";
+        return json();
+    }
+    std::string line;
+    if (!fdReadLine(fd, line, timeout_ms)) {
+        close(fd);
+        err = "root 辅助服务无响应";
+        return json();
+    }
+    close(fd);
+    json r = json::parse(line, nullptr, false);
+    if (r.is_discarded()) {
+        err = "root 辅助服务返回了非法 JSON";
+        return json();
+    }
+    return r;
+}
+
+static bool rootHelperCheck(std::string& err, bool fresh) {
+    static std::mutex mu;
+    static int64_t ok_ms = 0;
+    // 只缓存成功：辅助服务刚装好/刚重启时，下一次调用就应该能连上，
+    // 不能被失败缓存挡住（否则界面要等半分钟才从「非 root」变回 root）。
+    std::lock_guard<std::mutex> lk(mu);
+    if (!fresh && ok_ms != 0 && monoMs() - ok_ms < 30000) return true;
+    err.clear();
+    json r = helperRequest(defaultRootSocket(), json{{"op", "__ping"}}, 800, err);
+    if (!r.is_object() || r.value("ok", false) != true) {
+        ok_ms = 0;
+        return false;
+    }
+    std::string helper_id;
+    if (r.contains("data") && r["data"].is_object())
+        helper_id = r["data"].value("helper_id", std::string());
+    if (helper_id != kHelperId || !r.contains("data") || !r["data"].is_object() ||
+        r["data"].value("uid", -1LL) != 0) {
+        // 不能让低权限进程通过 __quit 触发 root 服务加载任何可写路径。
+        err = "root 辅助程序不兼容，请通过部署页以 root 重装";
+        ok_ms = 0;
+        return false;
+    }
+    ok_ms = monoMs();
+    return true;
+}
+
+bool rootHelperReady(std::string& err) { return rootHelperCheck(err, false); }
+bool rootHelperProbe(std::string& err) { return rootHelperCheck(err, true); }
+
+json callRootHelper(const std::string& op, const json& params, std::string& err) {
+    if (!rootHelperReady(err)) return json();
+    json req;
+    req["op"] = op;
+    req["params"] = params;
+    int timeout_ms = 20000;
+    // nmcli con up / networkctl reconfigure 可能等 DHCP 超时，给足 60 秒
+    if (op == "net_static" || op == "net_dhcp" || op == "net_rollback") timeout_ms = 60000;
+    else if (op == "diag") timeout_ms = 30000;
+    json r = helperRequest(defaultRootSocket(), req, timeout_ms, err);
+    if (!r.is_object()) return json();
+    return r;
+}
+
+int runRootHelper(const std::string& socket_path) {
+    if (geteuid() != 0) {
+        fprintf(stderr, "[sysop-root] 必须以 root 运行（当前 uid=%d）\n", (int)geteuid());
+        return 2;
+    }
+    g_rootHelper = true;
+    size_t slash = socket_path.find_last_of('/');
+    if (slash != std::string::npos && slash > 0)
+        mkdir(socket_path.substr(0, slash).c_str(), 0750);
+
+    int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (s < 0) {
+        perror("[sysop-root] socket");
+        return 1;
+    }
+    struct sockaddr_un a;
+    memset(&a, 0, sizeof a);
+    a.sun_family = AF_UNIX;
+    if (socket_path.size() >= sizeof(a.sun_path)) {
+        fprintf(stderr, "[sysop-root] socket 路径过长\n");
+        close(s);
+        return 1;
+    }
+    strncpy(a.sun_path, socket_path.c_str(), sizeof(a.sun_path) - 1);
+    unlink(socket_path.c_str());
+    if (bind(s, (struct sockaddr*)&a, sizeof a) != 0) {
+        fprintf(stderr, "[sysop-root] bind %s: %s\n", socket_path.c_str(), strerror(errno));
+        close(s);
+        return 1;
+    }
+    chmod(socket_path.c_str(), 0660);
+    if (listen(s, 8) != 0) {
+        fprintf(stderr, "[sysop-root] listen: %s\n", strerror(errno));
+        close(s);
+        return 1;
+    }
+    fprintf(stderr, "[sysop-root] listening on %s (uid=%d)\n", socket_path.c_str(), (int)geteuid());
+
+    for (;;) {
+        int c = accept(s, NULL, NULL);
+        if (c < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        fcntl(c, F_SETFD, FD_CLOEXEC);
+        std::string line;
+        while (fdReadLine(c, line, 120000)) {
+            json req = json::parse(line, nullptr, false);
+            if (req.is_discarded() || !req.is_object()) {
+                fdWriteAll(c, "{\"ok\":false,\"error\":\"bad request\"}\n");
+                continue;
+            }
+            std::string op = req.value("op", std::string());
+            if (op == "__ping") {
+                json d;
+                d["pid"] = (long long)getpid();
+                d["uid"] = (long long)geteuid();
+                d["helper_id"] = std::string(kHelperId);
+                json r;
+                r["ok"] = true;
+                r["op"] = "__ping";
+                r["data"] = d;
+                fdWriteAll(c, r.dump() + "\n");
+                continue;
+            }
+            json params = (req.contains("params") && req["params"].is_object()) ? req["params"] : json::object();
+            fdWriteAll(c, run(op, params).dump() + "\n");
+        }
+        close(c);
+    }
+    close(s);
+    unlink(socket_path.c_str());
+    return 0;
+}
+} // namespace rtsysop

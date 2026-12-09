@@ -376,6 +376,19 @@ if [ -f "$PKG_DIR/bin/rtunnel-client" ]; then
     mv -f "$BIN/.rtunnel-client.tmp.$$" "$BIN/rtunnel-client"
 fi
 
+# 随包插件：整体替换 plugins 目录，避免升级后残留上一版已删除的插件。
+# 现场安装的插件在 /opt/data/plugins（优先于这里），不受影响。
+if [ -d "$PKG_DIR/plugins" ]; then
+    if [ -d "$PREFIX/plugins" ]; then
+        mv "$PREFIX/plugins" "$PREFIX/plugins.old.$$" 2>/dev/null || true
+    fi
+    cp -a "$PKG_DIR/plugins" "$PREFIX/plugins"
+    chmod -R a+rX "$PREFIX/plugins"
+    if [ -d "$PREFIX/plugins.old.$$" ]; then
+        find "$PREFIX/plugins.old.$$" -depth -delete 2>/dev/null || true
+    fi
+fi
+
 # 3. 配置：不存在才装，已有配置不覆盖。
 #    配置目录归 root:运行用户（只读），OTA 以运行用户跑时不能写，这里跳过 ——
 #    新增的配置键由程序内的默认值兜住，不需要升级时改文件。

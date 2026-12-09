@@ -136,6 +136,23 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - 上传文件仓库用 `deploy/publish.sh`（rtunnel-client + atk）；令牌放 `ATK_FILE`（0600），不要写进脚本或仓库，需要新的就直接开口要。
 - 汇报只说结果：版本、服务状态、隧道是否 ESTAB、线程/RSS。不要复述步骤清单。
 
+## 设备插件（rtunnel/agent/plugin）
+
+- ABI 在 `agent/plugin/rt_plugin.h`：插件只依赖 libc，导出 `rt_plugin_entry/invoke/free`；
+  不链接 libhv、不共享 C++ 类型，跨边界只传 JSON 字符串。改 ABI 只增字段，按 `size` 兼容。
+- 插件用 `-fvisibility=hidden` + `-static-libstdc++` 构建，只导出三个 C 符号；否则插件里的
+  `rtsysop::run` 会被 agent 的同名桥接符号抢占（表现为无限递归）。
+- 核心不直接实现系统运维：`agent/sysop_bridge.cpp` 把 `rtsysop::run` 转给 `sysop` 插件，
+  helper 仍静态链接 `sysop_service.cpp`。新增依赖特权的 op 时先加 helper 白名单。
+- 生命周期在 `agent/plugin/plugin_manager.cpp`：启动扫描 `/opt/data/plugins` 与
+  `<bin>/../plugins`，`invoke` 用引用计数保护卸载；`unload` 等 5 秒后报 busy，不强行卸。
+- 插件界面用 JSON schema（`table/form/kv/text/actions`），前端由
+  `components/PluginView.vue` + `components/plugin/PluginCards.vue` 渲染；不要为单个插件
+  写页面，也不要在页面里手拼表格/表单。规则详见 `rtunnel/docs/design/agent-plugins.md`。
+- 插件管理走 `plugin_list/plugin_schema/plugin_call/plugin_install/plugin_load/unload/reload/delete`
+  这些 sysop op；安装只接受 `file_dir` 或 `/tmp` 下的本地文件，先上传再安装。管理台权限
+  `device.plugin.read/write`，写动作必须审计。
+
 ## 管理面后端约定（rtunnel/relay/admin/backend）
 
 - **只依赖 `relay/relay_facade.hpp`**：`d.relay` 是 `RelayFacade*`，快照类型在
