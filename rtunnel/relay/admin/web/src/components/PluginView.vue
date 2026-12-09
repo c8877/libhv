@@ -66,7 +66,8 @@
       </el-tabs>
       <PluginCards v-if="cards.length" :cards="cards" :devid="devid" :is-local="isLocal"
                    :plugin-id="current" :write-ops="writeOps" :can-write="canWrite" />
-      <el-empty v-else description="该插件没有提供界面（只有接口）" :image-size="54" />
+      <el-empty v-else :description="'「' + (groupLabel || '该分组') + '」暂未提供 schema 界面，完整功能在设备详情的系统运维页'"
+                :image-size="54" />
     </template>
     <el-empty v-else-if="!selected" description="设备上没有安装插件" :image-size="54" />
   </div>
@@ -100,6 +101,10 @@ const selected = computed(() => plugins.value.find((p) => p.id === current.value
 const nav = computed(() => (schema.value && Array.isArray(schema.value.nav)) ? schema.value.nav : [])
 const writeOps = computed(() => ((selected.value && selected.value.ops) || [])
   .filter((o) => o.write).map((o) => o.name))
+const groupLabel = computed(() => {
+  const g = nav.value.find((x) => x.id === cat.value)
+  return g ? g.label : ''
+})
 const cards = computed(() => {
   const g = nav.value.find((x) => x.id === cat.value) || nav.value[0]
   return (g && Array.isArray(g.cards)) ? g.cards : []
