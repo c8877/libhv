@@ -1,0 +1,263 @@
+// 网络管理插件（sysop-net）：包装 sysop_net.cpp 的实现。
+//
+// 一个插件只负责一组 op，安装/卸载/重载互不影响；ABI 与调用约定见
+// agent/plugin/rt_plugin.h，界面由 ui_json 描述。
+#include "rt_plugin.h"
+#include "sysop_groups.hpp"
+
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+using nlohmann::json;
+
+namespace {
+
+const char* kOps = R"JSON([
+ {
+  "name": "ip",
+  "title": "地址与路由",
+  "write": false
+ },
+ {
+  "name": "ping",
+  "title": "连通性测试",
+  "write": false,
+  "timeout_ms": 33000
+ },
+ {
+  "name": "net_link",
+  "title": "网口启停",
+  "write": true
+ },
+ {
+  "name": "net_rename",
+  "title": "网口改名",
+  "write": true
+ },
+ {
+  "name": "net_addr_add",
+  "title": "添加地址",
+  "write": true
+ },
+ {
+  "name": "net_addr_del",
+  "title": "删除地址",
+  "write": true
+ },
+ {
+  "name": "net_config",
+  "title": "网络配置",
+  "write": true,
+  "timeout_ms": 12000
+ },
+ {
+  "name": "net_static",
+  "title": "应用静态地址",
+  "write": true,
+  "timeout_ms": 55000
+ },
+ {
+  "name": "net_dhcp",
+  "title": "切换 DHCP",
+  "write": true,
+  "timeout_ms": 55000
+ },
+ {
+  "name": "net_confirm",
+  "title": "保留网络配置",
+  "write": true
+ },
+ {
+  "name": "net_rollback",
+  "title": "回滚网络配置",
+  "write": true,
+  "timeout_ms": 30000
+ },
+ {
+  "name": "route_add",
+  "title": "添加路由",
+  "write": true,
+  "timeout_ms": 12000
+ },
+ {
+  "name": "route_del",
+  "title": "删除路由",
+  "write": true,
+  "timeout_ms": 12000
+ }
+])JSON";
+
+const char* kUi = R"JSON({
+ "title": "网络管理",
+ "nav": [
+  {
+   "id": "addr",
+   "label": "地址",
+   "cards": [
+    {
+     "id": "ip-table",
+     "type": "table",
+     "title": "地址",
+     "load": "ip",
+     "load_params": {
+      "scope": "addr"
+     },
+     "data_path": "rows",
+     "page_size": 12,
+     "columns": [
+      {
+       "key": "ifname",
+       "label": "接口",
+       "width": 120,
+       "format": "mono"
+      },
+      {
+       "key": "family",
+       "label": "族",
+       "width": 80
+      },
+      {
+       "key": "address",
+       "label": "地址",
+       "min_width": 180,
+       "format": "mono"
+      },
+      {
+       "key": "prefixlen",
+       "label": "前缀",
+       "width": 80
+      },
+      {
+       "key": "scope",
+       "label": "范围",
+       "width": 100
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ping",
+   "label": "连通性",
+   "cards": [
+    {
+     "id": "ping-form",
+     "type": "form",
+     "title": "Ping",
+     "fields": [
+      {
+       "key": "host",
+       "label": "目标",
+       "required": true,
+       "placeholder": "192.168.1.1"
+      },
+      {
+       "key": "count",
+       "label": "次数",
+       "type": "number",
+       "min": 1,
+       "max": 10
+      }
+     ],
+     "submit": "ping",
+     "submit_text": "开始"
+    }
+   ]
+  },
+  {
+   "id": "cfg",
+   "label": "配置",
+   "cards": [
+    {
+     "id": "net-form",
+     "type": "form",
+     "title": "静态地址",
+     "sub": "应用后需要确认，否则超时回滚",
+     "fields": [
+      {
+       "key": "ifname",
+       "label": "接口",
+       "required": true,
+       "placeholder": "eth0"
+      },
+      {
+       "key": "cidr",
+       "label": "地址/前缀",
+       "required": true,
+       "placeholder": "192.168.1.50/24"
+      },
+      {
+       "key": "gateway",
+       "label": "网关",
+       "placeholder": "192.168.1.1"
+      }
+     ],
+     "submit": "net_static",
+     "submit_text": "应用",
+     "confirm": "会短暂断开网络，随后需要确认，继续？"
+    },
+    {
+     "id": "net-act",
+     "type": "actions",
+     "title": "保留/回滚",
+     "items": [
+      {
+       "label": "保留配置",
+       "op": "net_confirm",
+       "success": "已保留"
+      },
+      {
+       "label": "回滚",
+       "op": "net_rollback",
+       "danger": true,
+       "confirm": "立即回滚到上一个可用配置？"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+})JSON";
+
+const rt_plugin_desc kDesc = {
+    RT_PLUGIN_ABI,
+    "sysop-net",
+    "网络管理",
+    "1.0.0",
+    "地址与路由、连通性测试、静态/DHCP 切换与回滚",
+    kUi,
+    kOps,
+    "all",
+    nullptr,
+    1,
+    __DATE__,
+};
+
+} // namespace
+
+extern "C" {
+
+__attribute__((visibility("default"))) const rt_plugin_desc* rt_plugin_entry(void) {
+    return &kDesc;
+}
+
+__attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, const char* params_json) {
+    json p = params_json ? json::parse(params_json, nullptr, false) : json::object();
+    if (p.is_discarded() || !p.is_object()) p = json::object();
+    std::string name = op ? op : "";
+    json out = rtsysop::runGroupNet(name, p);
+    if (!out.is_object()) out = json{{"ok", false}, {"error", "网络管理返回异常"}};
+    std::string body = out.dump();
+    char* s = (char*)malloc(body.size() + 1);
+    if (!s) return nullptr;
+    memcpy(s, body.data(), body.size());
+    s[body.size()] = '\0';
+    return s;
+}
+
+__attribute__((visibility("default"))) void rt_plugin_free(char* s) {
+    free(s);
+}
+
+} // extern "C"

@@ -1148,6 +1148,95 @@ export const DOCS = [
   "items": [{ "host": "192.168.1.20", "port": 22, "service": "ssh", "known": false }] }`,
   },
   {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins', minRole: 'operator',
+    summary: '插件包仓库（按 id 聚合版本）',
+    note: '布局 plugins/<id>/<version>/<arch>/，含 lib<id>.so、plugin.json、README.md',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/:id', minRole: 'operator',
+    summary: '单个插件的版本列表',
+    params: [{ name: 'id', in: 'path', desc: '插件 ID，如 sysop-host' }],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/sysop-host"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/:id/doc', minRole: 'operator',
+    summary: '插件说明（Markdown 原文）',
+    params: [
+      { name: 'id', in: 'path', desc: '插件 ID' },
+      { name: 'version', in: 'query', desc: '版本，空取最新' },
+      { name: 'arch', in: 'query', desc: '架构，空取任意' },
+    ],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/sysop-host/doc?version=1.0.0&arch=x86_64"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/:id/download', minRole: 'operator',
+    summary: '下载插件 .so',
+    params: [
+      { name: 'id', in: 'path', desc: '插件 ID' },
+      { name: 'version', in: 'query', desc: '版本，空取最新' },
+      { name: 'arch', in: 'query', desc: '架构' },
+    ],
+    curl: `curl -sS -OJ -H "Authorization: Bearer $ATK" \\
+  "$RT/api/v1/plugins/sysop-host/download?version=1.0.0&arch=x86_64"`,
+  },
+  {
+    group: 'plugin', method: 'DELETE', path: '/api/v1/plugins/:id', minRole: 'manager',
+    summary: '删除仓库里的插件版本',
+    params: [
+      { name: 'id', in: 'path', desc: '插件 ID' },
+      { name: 'version', in: 'query', desc: '版本（必填）' },
+      { name: 'arch', in: 'query', desc: '架构（必填）' },
+    ],
+    curl: `curl -sS -X DELETE -H "Authorization: Bearer $ATK" \\
+  "$RT/api/v1/plugins/sysop-host?version=1.0.0&arch=x86_64"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugins/upload/:name', minRole: 'manager',
+    summary: '上传插件包到 plugins/_incoming/<dir>',
+    note: '与 /api/v1/files 相同的分片协议；只允许写 plugins/_incoming/ 前缀',
+    params: [
+      { name: 'name', in: 'path', desc: '文件名，如 libsysop-host.so' },
+      { name: 'dir', in: 'query', desc: 'plugins/_incoming/<随机串>' },
+      { name: 'upload', in: 'query', desc: '分片上传 ID' },
+      { name: 'append', in: 'query', desc: '1=追加分片' },
+      { name: 'offset', in: 'query', desc: '分片偏移' },
+      { name: 'finalize', in: 'query', desc: '1=落盘' },
+    ],
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" --data-binary @libsysop-host.so \\
+  "$RT/api/v1/plugins/upload/libsysop-host.so?dir=plugins/_incoming/u1"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugins/commit', minRole: 'manager',
+    summary: '把上传文件收进仓库版本目录',
+    note: '会校验 ELF、id/版本/架构，写 plugin.json 与 README.md',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"id":"sysop-host","version":"1.0.0","arch":"x86_64","dir":"plugins/_incoming/u1",\\
+       "name":"libsysop-host.so","label":"主机与系统","description":"设备信息与时钟","doc":"# 说明"}' \\
+  "$RT/api/v1/plugins/commit"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugins/deploy', minRole: 'manager',
+    summary: '批量部署插件（安装/加载/卸载/回滚/删除）',
+    note: 'devids 1..64；install 会先推送 .so 再调用设备 plugin_install，其余动作直接下发',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"action":"install","id":"sysop-host","version":"1.0.0","arch":"x86_64",\\
+       "devids":["mp135","mp136"]}' \\
+  "$RT/api/v1/plugins/deploy"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/jobs', minRole: 'operator',
+    summary: '批量部署任务（按批次）',
+    params: [{ name: 'batch', in: 'query', desc: '批次 ID，空取最近 200 条' }],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/jobs?batch=a1b2c3d4"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugins/jobs/:id/cancel', minRole: 'manager',
+    summary: '取消排队或执行中的部署任务',
+    params: [{ name: 'id', in: 'path', desc: '任务 ID' }],
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/jobs/12/cancel"`,
+  },
+  {
     group: 'ops', method: 'GET', path: '/api/v1/deploy/packages', minRole: 'manager',
     summary: '文件仓库里的安装包（packages/，与 OTA 同一份）',
     note: '递归扫 `packages/` 下的 `rtunnel-<component>[-<variant>]-<version>-<arch>.tar.gz`，' +

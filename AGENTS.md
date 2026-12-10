@@ -142,16 +142,25 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   不链接 libhv、不共享 C++ 类型，跨边界只传 JSON 字符串。改 ABI 只增字段，按 `size` 兼容。
 - 插件用 `-fvisibility=hidden` + `-static-libstdc++` 构建，只导出三个 C 符号；否则插件里的
   `rtsysop::run` 会被 agent 的同名桥接符号抢占（表现为无限递归）。
-- 核心不直接实现系统运维：`agent/sysop_bridge.cpp` 把 `rtsysop::run` 转给 `sysop` 插件，
-  helper 仍静态链接 `sysop_service.cpp`。新增依赖特权的 op 时先加 helper 白名单。
-- 生命周期在 `agent/plugin/plugin_manager.cpp`：启动扫描 `/opt/data/plugins` 与
-  `<bin>/../plugins`，`invoke` 用引用计数保护卸载；`unload` 等 5 秒后报 busy，不强行卸。
+- 系统运维拆成 6 个功能插件（sysop-host/proc/svc/sec/net/dev），op→分组的唯一映射在
+  `agent/sysop_route.cpp`；核心桥接 `agent/sysop_bridge.cpp` 按归属转给
+  `sysop-<group>`，helper 仍静态链接合并后的 `sysop_service.cpp`。新增 op 先改映射表。
+- 生命周期在 `agent/plugin/plugin_manager.cpp`：版本目录
+  `<primary>/<id>/versions/<ver>/`、`current` 软链、状态文件记 enabled/active/previous；
+  支持 install(tar.gz/so)、enable/unload/reload/activate/rollback/delete_version/delete。
+  `invoke` 用引用计数保护卸载，**必须先 freefn 再减 inflight**，否则 free 会落到已卸载的代码上。
 - 插件界面用 JSON schema（`table/form/kv/text/actions`），前端由
   `components/PluginView.vue` + `components/plugin/PluginCards.vue` 渲染；不要为单个插件
   写页面，也不要在页面里手拼表格/表单。规则详见 `rtunnel/docs/design/agent-plugins.md`。
-- 插件管理走 `plugin_list/plugin_schema/plugin_call/plugin_install/plugin_load/unload/reload/delete`
-  这些 sysop op；安装只接受 `file_dir` 或 `/tmp` 下的本地文件，先上传再安装。管理台权限
-  `device.plugin.read/write`，写动作必须审计。
+- 插件管理走 `plugin_list/schema/doc/versions/call/call_write/install/load/enable/unload/
+  uninstall/reload/rollback/activate/delete_version/delete/batch`；安装只接受 `file_dir`
+  或 `/tmp` 下的本地文件，先上传再安装。管理台权限 `device.plugin.read/write`，写动作必须审计。
+- relay 插件平台在 `relay/admin/backend/plugins/`：仓库 `plugins/<id>/<ver>/<arch>/`，
+  入库时生成 `plugin.json`/`README.md`/tar.gz；批量部署写 `tasks(kind='plugin')`，
+  调度器推 tar.gz 到设备 `plugins/stage/` 再调 `plugin_install`。权限 `plugin.read/write`。
+  上传只能用 `plugins/_incoming/`（`.` 开头的目录会被仓库路径校验拒绝）。
+- 插件包与随包插件都带 `plugin.json`/`README.md`：CMake 构建后复制到
+  `<build>/plugins/<id>/`，打包用 `deploy/stage_plugins.sh` 收集，缺文档时设备端没有说明。
 
 ## 管理面后端约定（rtunnel/relay/admin/backend）
 

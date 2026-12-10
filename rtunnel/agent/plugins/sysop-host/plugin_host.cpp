@@ -1,0 +1,329 @@
+// 主机与系统插件（sysop-host）：包装 sysop_host.cpp 的实现。
+//
+// 一个插件只负责一组 op，安装/卸载/重载互不影响；ABI 与调用约定见
+// agent/plugin/rt_plugin.h，界面由 ui_json 描述。
+#include "rt_plugin.h"
+#include "sysop_groups.hpp"
+
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+using nlohmann::json;
+
+namespace {
+
+const char* kOps = R"JSON([
+ {
+  "name": "info",
+  "title": "能力信息",
+  "write": false
+ },
+ {
+  "name": "host",
+  "title": "主机信息",
+  "write": false
+ },
+ {
+  "name": "host_set",
+  "title": "修改主机名",
+  "write": true
+ },
+ {
+  "name": "time_set",
+  "title": "设置时间",
+  "write": true
+ },
+ {
+  "name": "limits",
+  "title": "资源限制",
+  "write": false
+ },
+ {
+  "name": "rlimit_set",
+  "title": "调整 rlimit",
+  "write": true
+ },
+ {
+  "name": "coredump",
+  "title": "崩溃转储",
+  "write": false
+ },
+ {
+  "name": "core_set",
+  "title": "修改 core 配置",
+  "write": true
+ },
+ {
+  "name": "rtc",
+  "title": "RTC 时钟",
+  "write": false
+ },
+ {
+  "name": "rtc_sync",
+  "title": "同步 RTC",
+  "write": true
+ }
+])JSON";
+
+const char* kUi = R"JSON({
+ "title": "主机与系统",
+ "nav": [
+  {
+   "id": "host",
+   "label": "设备",
+   "cards": [
+    {
+     "id": "host-kv",
+     "type": "kv",
+     "title": "设备信息",
+     "load": "host",
+     "columns": 2,
+     "items": [
+      {
+       "label": "主机名",
+       "key": "hostname",
+       "format": "mono"
+      },
+      {
+       "label": "系统",
+       "key": "os"
+      },
+      {
+       "label": "内核",
+       "key": "kernel",
+       "format": "mono"
+      },
+      {
+       "label": "架构",
+       "key": "arch"
+      },
+      {
+       "label": "运行时长",
+       "key": "uptime_sec",
+       "format": "duration"
+      },
+      {
+       "label": "时区",
+       "key": "timezone"
+      },
+      {
+       "label": "NTP 同步",
+       "key": "ntp_synced",
+       "format": "bool"
+      },
+      {
+       "label": "RTC",
+       "key": "rtc.date",
+       "format": "mono"
+      }
+     ]
+    },
+    {
+     "id": "host-set",
+     "type": "form",
+     "title": "修改主机名",
+     "sub": "写入 /etc/hostname 并立即生效",
+     "fields": [
+      {
+       "key": "hostname",
+       "label": "主机名",
+       "required": true,
+       "placeholder": "board-01"
+      }
+     ],
+     "submit": "host_set",
+     "submit_text": "保存",
+     "confirm": "修改主机名可能影响依赖主机名的服务，继续？"
+    },
+    {
+     "id": "time-set",
+     "type": "form",
+     "title": "设置时间",
+     "sub": "写入系统时间；NTP 开启时会被纠正",
+     "fields": [
+      {
+       "key": "epoch",
+       "label": "Unix 时间戳",
+       "type": "number",
+       "required": true
+      }
+     ],
+     "submit": "time_set",
+     "submit_text": "设置",
+     "confirm": "直接改系统时间可能影响日志与证书校验，继续？"
+    }
+   ]
+  },
+  {
+   "id": "limits",
+   "label": "资源限制",
+   "cards": [
+    {
+     "id": "limits-table",
+     "type": "table",
+     "title": "rlimit",
+     "sub": "PID 留空读 agent 自身",
+     "load": "limits",
+     "data_path": "rows",
+     "page_size": 12,
+     "columns": [
+      {
+       "key": "item",
+       "label": "项目",
+       "min_width": 180
+      },
+      {
+       "key": "soft",
+       "label": "软限制",
+       "width": 140
+      },
+      {
+       "key": "hard",
+       "label": "硬限制",
+       "width": 140
+      },
+      {
+       "key": "unit",
+       "label": "单位",
+       "width": 90
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "coredump",
+   "label": "崩溃转储",
+   "cards": [
+    {
+     "id": "core-kv",
+     "type": "kv",
+     "title": "core 配置",
+     "load": "coredump",
+     "columns": 2,
+     "items": [
+      {
+       "label": "core_pattern",
+       "key": "pattern",
+       "format": "mono"
+      },
+      {
+       "label": "core_uses_pid",
+       "key": "uses_pid"
+      },
+      {
+       "label": "suid_dumpable",
+       "key": "suid_dumpable"
+      },
+      {
+       "label": "systemd-coredump",
+       "key": "systemd",
+       "format": "bool"
+      }
+     ]
+    },
+    {
+     "id": "core-files",
+     "type": "table",
+     "title": "转储文件",
+     "load": "coredump",
+     "data_path": "files",
+     "page_size": 10,
+     "columns": [
+      {
+       "key": "name",
+       "label": "文件",
+       "min_width": 260,
+       "format": "mono"
+      },
+      {
+       "key": "size",
+       "label": "大小",
+       "width": 110,
+       "format": "bytes"
+      },
+      {
+       "key": "mtime_ms",
+       "label": "时间",
+       "width": 170,
+       "format": "time"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "rtc",
+   "label": "RTC",
+   "cards": [
+    {
+     "id": "rtc-actions",
+     "type": "actions",
+     "title": "时钟同步",
+     "items": [
+      {
+       "label": "系统 → RTC",
+       "op": "rtc_sync",
+       "params": {
+        "to": "hw"
+       },
+       "success": "已写入 RTC"
+      },
+      {
+       "label": "RTC → 系统",
+       "op": "rtc_sync",
+       "params": {
+        "to": "system"
+       },
+       "confirm": "会覆盖当前系统时间，继续？",
+       "success": "已从 RTC 恢复"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+})JSON";
+
+const rt_plugin_desc kDesc = {
+    RT_PLUGIN_ABI,
+    "sysop-host",
+    "主机与系统",
+    "1.0.0",
+    "设备信息、主机名与时间、资源限制、崩溃转储、RTC",
+    kUi,
+    kOps,
+    "all",
+    nullptr,
+    1,
+    __DATE__,
+};
+
+} // namespace
+
+extern "C" {
+
+__attribute__((visibility("default"))) const rt_plugin_desc* rt_plugin_entry(void) {
+    return &kDesc;
+}
+
+__attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, const char* params_json) {
+    json p = params_json ? json::parse(params_json, nullptr, false) : json::object();
+    if (p.is_discarded() || !p.is_object()) p = json::object();
+    std::string name = op ? op : "";
+    json out = rtsysop::runGroupHost(name, p);
+    if (!out.is_object()) out = json{{"ok", false}, {"error", "主机与系统返回异常"}};
+    std::string body = out.dump();
+    char* s = (char*)malloc(body.size() + 1);
+    if (!s) return nullptr;
+    memcpy(s, body.data(), body.size());
+    s[body.size()] = '\0';
+    return s;
+}
+
+__attribute__((visibility("default"))) void rt_plugin_free(char* s) {
+    free(s);
+}
+
+} // extern "C"

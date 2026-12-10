@@ -248,6 +248,7 @@ int AdminServer::start(const AdminConfig& cfg) {
     task_engine_.add({"relay-batches", true, [this](long long now) { relayBatchTick(now); }});
     task_engine_.add({"relay-rows", false, [this](long long now) { relaySyncTick(now); }});
     task_engine_.add({"file-ota", false, [this](long long now) { distTick(now); }});
+    task_engine_.add({"plugin-deploy", false, [this](long long now) { pluginTick(now); }});
     spawnWorker([this]() { taskLoop(); });
     // Token 用量：relay 只保留内存计数，这里按周期拉快照落库；
     // 同时取走用量事件（流量增量/会话/在线时长）写入流水与日聚合。

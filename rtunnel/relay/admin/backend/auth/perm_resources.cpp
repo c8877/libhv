@@ -46,6 +46,9 @@ const PermResDef kPermRes[] = {
     {"device.plugin.read", "设备", "查看插件", "设备插件列表、界面 schema 与只读调用"},
     {"device.plugin.write", "设备", "管理插件", "安装、加载、卸载、重载、删除插件及插件写操作"},
 
+    {"plugin.read", "插件", "查看插件仓库", "插件包列表、版本、Markdown 说明与下载（全局）"},
+    {"plugin.write", "插件", "管理插件仓库", "上传/删除插件包、批量安装与回滚（全局）"},
+
     {"file.read", "文件", "查看文件", "仓库列表、下载、Hex 与尾部"},
     {"file.write", "文件", "写入文件", "上传、新建、编辑、移动"},
     {"file.delete", "文件", "删除文件", "删除文件或目录、打包下载"},
@@ -130,6 +133,7 @@ std::vector<std::string> presetResources(const std::string& builtin) {
                     k == "device.proc.read" || k == "device.proc.signal" ||
                     k == "device.sysop.read" || k == "device.sysop.meta" ||
                     k == "device.exec" || k == "device.rename" || k == "device.plugin.read" ||
+                    k == "plugin.read" ||
                     k == "file.read" || k == "file.write" || k == "dist.read" ||
                     k == "repo.read" || k == "repo.write" ||
                     k == "dict.read" || k == "account.read" || k == "settings.read" ||

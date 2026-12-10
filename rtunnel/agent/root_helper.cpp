@@ -193,6 +193,7 @@ json callRootHelper(const std::string& op, const json& params, std::string& err)
     return r;
 }
 
+#ifndef RTUNNEL_PLUGIN_ONLY
 int runRootHelper(const std::string& socket_path) {
     if (geteuid() != 0) {
         fprintf(stderr, "[sysop-root] 必须以 root 运行（当前 uid=%d）\n", (int)geteuid());
@@ -267,4 +268,5 @@ int runRootHelper(const std::string& socket_path) {
     unlink(socket_path.c_str());
     return 0;
 }
+#endif  // RTUNNEL_PLUGIN_ONLY
 } // namespace rtsysop

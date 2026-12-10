@@ -15,12 +15,17 @@
 // 线程模型：invoke 可能被多个线程并发调用，插件自己保证线程安全；宿主只保证
 // unload 等待所有进行中的 invoke 返回后才 dlclose。shutdown 返回后插件不得再
 // 使用宿主传入的指针，也不得留下线程或 fd。
+//
+// ABI 版本：
+//   1 - id/name/version/description/ui_json/ops_json
+//   2 - 追加 arch/doc_md/default_enabled/build_time；前缀字段布局不变，
+//       宿主按 abi 决定能读到哪里，旧插件仍可加载。
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define RT_PLUGIN_ABI 1
+#define RT_PLUGIN_ABI 2
 
 typedef struct rt_host_api {
     // 结构体大小：后续版本追加字段时，插件按 size 判断字段是否存在。
@@ -40,12 +45,22 @@ typedef struct rt_plugin_desc {
     const char* id;
     const char* name;
     const char* version;
-    const char* description;
+    const char* description;   // 一句话说明，表格/列表里用
     // 界面 schema，见 docs/design/agent-plugins.md；可为空。
     const char* ui_json;
     // [{"name":"users","title":"用户","write":false,"timeout_ms":9000}]；
     // 未在这里声明的 op 会被宿主直接拒绝。
     const char* ops_json;
+
+    // ---- ABI 2 ----
+    // 目标架构：x86_64 / armv7l / aarch64 / all。宿主安装前校验。
+    const char* arch;
+    // Markdown 功能说明（支持表格、围栏代码里的 ASCII 图）。安装包里通常还会
+    // 带一份 README.md，那份优先。
+    const char* doc_md;
+    // 首次安装时是否默认加载；之后以设备上的配置为准。
+    int default_enabled;
+    const char* build_time;
 } rt_plugin_desc;
 
 typedef const rt_plugin_desc* (*rt_plugin_entry_fn)(void);

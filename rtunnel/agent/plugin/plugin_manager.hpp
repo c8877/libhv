@@ -1,10 +1,21 @@
 #pragma once
-// agent 插件运行时：安装、加载、卸载、重载、删除。
+// agent 插件运行时：安装、加载、卸载、重载、删除、版本管理。
 //
 // 一个插件是一个 lib<id>.so，导出 rt_plugin.h 里的 C 接口。运行时只依赖
 // dlopen/dlsym/dlclose，不把插件链接进 agent；插件之间互相隔离（RTLD_LOCAL）。
+//
+// 目录布局（primary 可写，bundled 随包只读）：
+//   <primary>/<id>/versions/<ver>/lib<id>.so
+//   <primary>/<id>/versions/<ver>/plugin.json
+//   <primary>/<id>/versions/<ver>/README.md
+//   <primary>/<id>/current -> versions/<ver>
+//   <bundled>/<id>/lib<id>.so                      （旧布局，只有一个版本）
+//
+// 状态文件记录 enabled（默认是否加载）、active/previous 版本；版本目录里的
+// manifest 记录版本、架构、说明。回滚只是把 current 指回上一个可用版本。
 #include "cpputil/json.hpp"
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -17,20 +28,36 @@ struct OpInfo {
     int timeout_ms = 9000;
 };
 
+struct PluginVersion {
+    std::string version;
+    std::string dir;      // 版本目录；随包老布局为空
+    std::string path;     // .so 路径
+    std::string sha256;
+    std::string changelog;
+    long long installed_at = 0;
+    bool builtin = false;
+};
+
 struct PluginInfo {
     std::string id;
     std::string name;
-    std::string version;
+    std::string version;        // 当前激活版本
     std::string description;
     std::string path;
     std::string sha256;
-    std::string error;      // 最近一次加载/安装失败原因
-    bool enabled = false;
+    std::string error;          // 最近一次加载/安装失败原因
+    std::string active_version;
+    std::string previous_version;
+    std::string arch;
+    bool enabled = false;       // 默认加载（落盘，重启后仍然生效）
     bool loaded = false;
-    bool builtin = false;   // 随 agent 包分发（只读目录）
+    bool builtin = false;       // 当前版本随 agent 包分发（只读）
+    bool has_doc = false;
     long long installed_at = 0;
     std::vector<OpInfo> ops;
+    std::vector<PluginVersion> versions;
     std::string ui_json;
+    std::string doc_md;         // 描述符里内嵌的 Markdown（安装包 README.md 优先）
 };
 
 struct Config {
@@ -38,6 +65,7 @@ struct Config {
     std::vector<std::string> bundled_dirs; // 随包目录，只读
     std::string state_file;               // /opt/data/etc/plugins.json
     std::string agent_version;
+    std::string arch;                     // x86_64 / armv7l / ...
 };
 
 // 幂等；进程启动时调用一次。目录不存在会创建。
@@ -50,6 +78,8 @@ std::vector<PluginInfo> list();
 bool get(const std::string& id, PluginInfo& out);
 bool opInfo(const std::string& id, const std::string& op, OpInfo& out);
 std::string schema(const std::string& id);
+// 当前版本的 Markdown 说明（README.md），没有返回空串。
+std::string doc(const std::string& id);
 
 // op 必须在插件的 ops_json 里声明。返回的 body 一定是 JSON 对象。
 struct CallResult {
@@ -58,16 +88,23 @@ struct CallResult {
 };
 CallResult call(const std::string& id, const std::string& op, const std::string& params_json);
 
-// 安装：filename 必须是 lib<id>.so，data 是 .so 原始字节。
+// 安装/更新：data 可以是 ELF（单个 .so）或 tar.gz（含 plugin.json + lib<id>.so
+// + README.md）。同版本重复安装会覆盖并重载。
 bool install(const std::string& filename, const std::string& data, std::string& err);
+
 bool load(const std::string& id, std::string& err);
-bool unload(const std::string& id, std::string& err);
+bool unload(const std::string& id, std::string& err);     // 停止加载，保留文件与默认加载关
 bool reload(const std::string& id, std::string& err);
-bool remove(const std::string& id, std::string& err);
+bool enable(const std::string& id, std::string& err);     // 设为默认加载并立即加载
+bool remove(const std::string& id, std::string& err);     // 删除全部版本（随包版本回落）
+bool removeVersion(const std::string& id, const std::string& version, std::string& err);
+bool rollback(const std::string& id, const std::string& version, std::string& err);
+bool activate(const std::string& id, const std::string& version, std::string& err);
 
 // 给插件用的宿主回调（内部使用）
 std::string hostRootCall(const std::string& op, const std::string& params_json, int timeout_ms);
 
 bool validId(const std::string& id);
+bool validVersion(const std::string& v);
 
 } // namespace rtplug

@@ -161,6 +161,22 @@ public:
     bool distOtaSucceeded(const std::string& devid, const std::string& version);
     bool distRecover();   // relay 重启后把中断的传输/安装阶段重新入队
 
+    // ---- 插件批量部署（kind='plugin'，逐设备一行）----
+    // payload: {plugin,version,arch,action,file,size,sha,sub,dir}
+    bool pluginInsert(const std::string& batch, const std::string& devid, const std::string& plugin,
+                      const std::string& version, const std::string& arch, const std::string& action,
+                      const std::string& file, long long size, const std::string& sha,
+                      const std::string& sub, const std::string& dir, long long deadline_ms,
+                      long long* id);
+    bool pluginDue(std::string& json_out);
+    bool pluginSetPhase(long long id, const std::string& status, const std::string& phase,
+                        long long relay_tid, const std::string& error, long long started_ms);
+    bool pluginFinish(long long id, const std::string& status, const std::string& error,
+                      long long finished_ms);
+    // 批次视图：batch 为空时返回最近 200 条；summary 按状态计数。
+    bool pluginJobs(const std::string& batch, const std::vector<std::string>& devids,
+                    std::string& json_out);
+
     // 统一任务视图（ops/task_store.cpp）：跨 kind 的列表/详情/事件，给 /api/v1/tasks 用。
     // 逐 kind 的读写仍走各自的适配函数，这里只做「一张表里怎么读」。
     // kinds 为空表示「没有任何可读的 kind」；dev_scoped 时只对设备类任务套设备范围，

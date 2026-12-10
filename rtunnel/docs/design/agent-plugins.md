@@ -4,7 +4,12 @@
 由 agent 用 `dlopen/dlsym/dlclose` 加载、卸载和重载；插件的界面用 JSON 描述，前端按 schema
 动态生成表格、表单和动作按钮，不再为每个功能写一套 Vue 页面。
 
-系统运维（`sysop`）是第一个迁移到该框架的功能，用来验证 ABI、权限和界面 schema 是否够用。
+系统运维已按功能拆成 6 个插件（`sysop-host`、`sysop-proc`、`sysop-svc`、`sysop-sec`、
+`sysop-net`、`sysop-dev`），每个插件只含自己那组 op，单独安装/升级/回滚；agent 核心按
+op 归属把调用路由到对应插件。
+
+同一套运行时也支撑 relay 侧的插件平台：包仓库、版本与说明文档、批量安装/卸载/回滚，
+见第 8 节。
 
 ## 1. 边界与取舍
 
@@ -26,24 +31,32 @@
 ## 2. 目录与安装布局
 
 ```
-/opt/rtunnel/agent/versions/<ver>/plugins/libsysop.so   # 随包分发（只读）
-/opt/data/plugins/<id>/lib<id>.so                      # 现场安装（可写）
-/opt/data/etc/plugins.json                             # 启用状态与安装记录
+<primary>/<id>/versions/<ver>/lib<id>.so      # 现场安装的版本（可写）
+<primary>/<id>/versions/<ver>/plugin.json     # 版本、架构、说明、changelog
+<primary>/<id>/versions/<ver>/README.md       # Markdown 说明（表格/ASCII）
+<primary>/<id>/current -> versions/<ver>      # 当前激活版本
+<primary>/<id>/versions/<ver>/<id>-<ver>-<arch>.tar.gz  # 仓库生成的安装包
+<state_file>                                  # enabled / active_version / previous_version
+
+<bundled>/<id>/lib<id>.so                     # 随包分发（只读，单版本）
+<bundled>/<id>/plugin.json
+<bundled>/<id>/README.md
 ```
 
-查找顺序：`/opt/data/plugins` → `<agent 二进制目录>/../plugins` → `<agent 二进制目录>/plugins`。
-同名 id 以先找到的为准；随包插件被现场安装的同 id 插件覆盖，便于灰度替换。
-
-`plugins.json` 只存元数据（id、文件、版本、启用状态、安装时间、sha256），
-不存插件自己的配置。插件配置放 `/opt/data/etc/plugins/<id>.json`，由插件自己读写
-（宿主提供 `config_path`）。
+- `primary` 默认 `/opt/data/plugins`，`state_file` 默认 `/opt/data/etc/plugins.json`；
+  `RTUNNEL_PLUGIN_DIR` / `RTUNNEL_PLUGIN_STATE` 可覆盖（测试用，避免多个实例共用目录）。
+- `bundled` 依次尝试 `<agent 二进制目录>/../plugins` 与 `<agent 目录>/plugins`。
+- **版本选择**：`current` 软链 > 状态文件 `active_version` > 版本号最高者；随包版本
+  不建软链，删除现场版本后自动回落。
+- 状态文件只存元数据（id、enabled、active/previous、安装时间、sha256），
+  插件自己的配置放 `/opt/data/etc/plugins/<id>/`（宿主通过 `data_dir()` 提供）。
 
 ## 3. ABI
 
 `rtunnel/agent/plugin/rt_plugin.h`：
 
 ```c
-#define RT_PLUGIN_ABI 1
+#define RT_PLUGIN_ABI 2
 
 typedef struct rt_host_api {
     int size;                                   // 结构体大小，向后兼容用
@@ -61,6 +74,12 @@ typedef struct rt_plugin_desc {
     const char* description;
     const char* ui_json;     // 界面 schema，可为空
     const char* ops_json;    // [{"name","title","write","timeout_ms"}]，调用白名单
+
+    // ---- ABI 2 ----
+    const char* arch;        // x86_64 / armv7l / aarch64 / all
+    const char* doc_md;      // 内嵌 Markdown（安装包里的 README.md 优先）
+    int default_enabled;     // 首次安装是否默认加载
+    const char* build_time;
 } rt_plugin_desc;
 
 // 必须导出：
@@ -81,39 +100,56 @@ void rt_plugin_free(char* s);
 
 | 动作 | 过程 | 失败处理 |
 |---|---|---|
-| install | 上传到临时文件 → 校验 ELF/ABI/id → 原子 rename 到 `plugins/<id>/` → 尝试加载 | 加载失败保留文件并标记 `broken`，可删除或重装 |
-| load | `dlopen(RTLD_NOW|RTLD_LOCAL)` → 校验 `rt_plugin_entry`/ABI/id → `rt_plugin_init` | 失败 `dlclose`，返回可读原因 |
-| unload | 等待引用计数归零（超时 5s）→ `rt_plugin_shutdown` → `dlclose` | 有调用未返回时返回 `busy`，不强行卸载 |
-| reload | unload → load，保留 enabled 状态 | 失败时保持 unloaded，状态里带错误 |
-| delete | unload → 删除目录与状态记录 | 文件被占用时返回原因，不删状态 |
+| install | 接受 `.so` 或 tar.gz（`plugin.json` + `.so` + `README.md`）→ 校验 ELF/ABI/id/架构 → 写入 `versions/<ver>/` → 切换 `current` → 按 enabled 加载 | 加载失败保留文件并记录 error，可回滚或删除 |
+| load / enable | `dlopen(RTLD_NOW\|RTLD_LOCAL)` → 校验 ABI/id → `rt_plugin_init`；enable 同时把 enabled 落盘 | 失败 `dlclose`，返回可读原因 |
+| unload | 等待引用计数归零（5s）→ `rt_plugin_shutdown` → `dlclose`；**enabled 置 false**，文件保留 | 有调用未返回时返回 busy，不强行卸载 |
+| reload | unload → load，保留 enabled | 失败保持 unloaded，状态里带错误 |
+| activate / rollback | 切换到指定版本（或 `previous_version`）并重新加载 | 版本不存在直接拒绝 |
+| delete_version | 删除指定版本的目录；若它是当前版本，先卸载并回落到可用版本 | 当前版本仍被调用时等待后报 busy |
+| delete | 删除全部现场版本并卸载；随包版本仍在时回落 | 随包版本不能删 |
 
-启动时按 `plugins.json` 的 enabled 列表加载；没有记录时加载 `plugins/` 下所有
-`lib<id>.so` 并记为 enabled。加载失败的插件不影响 agent 启动，只在插件列表里显示
-`broken` 与原因。
+启动时按状态文件加载 enabled 的插件；首次见到随包插件时按 `default_enabled`
+（ABI 2）决定。加载失败只影响该插件，不会拖住 agent。
 
 ## 5. HTTP 接口
 
-agent（本地页与管理台共用，管理台经 relay 代理）：
+设备侧（本地页与管理台共用，管理台经 relay 代理）：
 
-| 方法 | 路径 | 说明 |
+| op | 权限 | 说明 |
 |---|---|---|
-| GET | `/api/v1/plugins` | 列表：id/name/version/state/enabled/error/ui 摘要 |
-| GET | `/api/v1/plugins/<id>/schema` | 该插件的 UI schema |
-| POST | `/api/v1/plugins/<id>/call` | 只读 op；写 op 走 `plugin_call_write`（管理台需 `device.plugin.write`） |
-| POST | `/api/v1/plugins/install` | 原始 `.so` 字节，`X-Plugin-File: lib<id>.so` |
-| POST | `/api/v1/plugins/<id>/load` | 加载 |
-| POST | `/api/v1/plugins/<id>/unload` | 卸载 |
-| POST | `/api/v1/plugins/<id>/reload` | 重载 |
-| DELETE | `/api/v1/plugins/<id>` | 删除 |
+| `plugin_list` | 读 | id/name/version/loaded/enabled/builtin/versions/ops/doc 摘要 |
+| `plugin_schema` | 读 | UI schema |
+| `plugin_doc` | 读 | 当前版本 README.md（Markdown 原文） |
+| `plugin_versions` | 读 | 版本列表、active/previous |
+| `plugin_call` | 读 | 只读 op |
+| `plugin_call_write` | 写 | 写 op（relay 先校验 `device.plugin.write`） |
+| `plugin_install` | 写 | 安装设备上已存在的 `.so`/tar.gz 路径 |
+| `plugin_load` / `plugin_enable` | 写 | 加载 / 设为默认加载 |
+| `plugin_unload` / `plugin_uninstall` | 写 | 停止加载（文件保留） |
+| `plugin_reload` | 写 | 重载 |
+| `plugin_rollback` / `plugin_activate` | 写 | 回滚 / 切到指定版本 |
+| `plugin_delete_version` | 写 | 删除指定版本 |
+| `plugin_delete` | 写 | 删除插件全部现场版本 |
+| `plugin_batch` | 写 | 单设备内的批量动作（最多 64 个 id） |
 
-`install` 的请求体上限 16 MiB，只接受 `\x7fELF`，并校验 `rt_plugin_entry` 与
-声明 id 和文件名一致。管理台接口在 relay 侧用 `device.plugin.read`（列表/schema/call 只读 op）
-与 `device.plugin.write`（安装/生命周期/写 op）控制；所有写动作落审计。
+协议复用 SYSOP 请求通道，不新增帧类型。管理台入口是
+`POST /api/v1/agents/:devid/plugin`，路由只要求 `device.plugin.read`，
+写 op 在 handler 内再校验 `device.plugin.write` 并写审计。
 
-协议上复用现有的 SYSOP 请求通道：插件调用编码成 `plugin_call`（只读）或
-`plugin_call_write`（写），参数 `{"id":...,"op":...,"params":...}`。这样不需要新增帧类型；
-只读权限的账号也能看插件界面，写 op 由 relay 校验 `device.plugin.write`、agent 再按
-`ops_json` 的 `write` 标记拒绝走只读入口的写调用。
+relay 侧插件平台接口：
+
+| 方法 | 路径 | 权限 | 说明 |
+|---|---|---|---|
+| GET | `/api/v1/plugins` | `plugin.read` | 仓库列表（按 id 聚合版本） |
+| GET | `/api/v1/plugins/:id` | `plugin.read` | 版本、大小、sha、文档链接 |
+| GET | `/api/v1/plugins/:id/doc` | `plugin.read` | Markdown 原文 |
+| GET | `/api/v1/plugins/:id/download` | `plugin.read` | 下载 `.so` |
+| POST | `/api/v1/plugins/upload/:name` | `plugin.write` | 分片上传到 `plugins/_incoming/<dir>` |
+| POST | `/api/v1/plugins/commit` | `plugin.write` | 收进 `plugins/<id>/<ver>/<arch>/` 并生成 tar.gz |
+| DELETE | `/api/v1/plugins/:id?version=&arch=` | `plugin.write` | 删除仓库版本 |
+| POST | `/api/v1/plugins/deploy` | `plugin.write` | 批量部署（action + devids） |
+| GET | `/api/v1/plugins/jobs?batch=` | `plugin.read` | 批次任务与状态汇总 |
+| POST | `/api/v1/plugins/jobs/:id/cancel` | `plugin.write` | 取消任务 |
 
 ## 6. UI schema
 
@@ -151,35 +187,63 @@ agent（本地页与管理台共用，管理台经 relay 代理）：
 `components/plugin/PluginForm.vue`。复杂面板通过 `widget` 注册表复用现有组件，
 不为插件再写页面级表格和弹层。
 
-## 7. sysop 迁移
+## 7. sysop 拆分
 
-`libsysop.so` 直接编译现有的 `sysop_service.cpp`（不重写业务逻辑），导出
-`rt_plugin_invoke` 转发到 `rtsysop::run`。这样做的好处：
+业务代码没有重写，只是按 op 归属拆到多个 `.inc`，每个插件编译其中一份：
 
-- 行为、参数校验、root helper 协议完全不变，迁移风险集中在加载路径；
-- agent 核心的 `rtsysop::run` 变成到插件的桥（`sysop_bridge.cpp`），
-  服务启停、电源、进程信号这些内部调用也走同一条路径，插件缺失时报
-  「系统运维插件未加载」，不会静默降级；
-- `rtunnel-agent-root` 仍静态编译 `sysop_service.cpp`，helper 不依赖插件。
+| 插件 | 分组 | op |
+|---|---|---|
+| `sysop-host` | 设备 | info/host/host_set/time_set/limits/rlimit_set/coredump/core_set/rtc/rtc_sync |
+| `sysop-proc` | 诊断 | diag/strace/proc_signal |
+| `sysop-svc` | 服务 | svc_action/svc_logs |
+| `sysop-sec` | 安全 | firewall/fw/fw_add/fw_del/users/user_lock/check_password |
+| `sysop-net` | 网络 | ip/ping/net_link/net_rename/net_addr_*/net_config/net_static/net_dhcp/net_confirm/net_rollback/route_* |
+| `sysop-dev` | 外设 | usb/gpio*/wpa/wifi*/modem*/ble*/i2c/spi |
 
-UI 迁移分阶段进行，保证任何时刻不出现第二份实现：
+- `agent/sysop_route.cpp` 维护唯一一份 op→分组表；核心桥接（`sysop_bridge.cpp`）、
+  helper 合并入口（`sysop_service.cpp`）和各插件入口都用它，不会出现「插件里有、helper 不认」。
+- 核心不再链接系统运维实现：`rtsysop::run` 按 op 找到 `sysop-<group>` 插件再调用，
+  插件缺失时报「系统运维插件（sysop-xxx）未加载」。
+- `rtunnel-agent-root` 静态编译全部 6 组（`sysop_service.cpp` 合并入口），helper 不依赖插件。
+- 每个插件隐藏内部符号（`-fvisibility=hidden`）并只导出 `rt_plugin_*`；本机构建静态链接
+  C++ 运行时，交叉构建用设备自带 `libstdc++.so.6`。
+- 插件元数据（`plugin.json`/`README.md`）在构建期复制到输出目录，开发树与设备布局一致。
 
-1. 第一版插件页只渲染已经转成 schema 的分组（设备信息、资源限制、用户），
-   系统运维页签仍保留原有完整面板；两边共用同一个插件后端，不存在第二份业务逻辑。
-2. 后续每个分组先在插件 schema 里补齐 `table/form/kv/text`（必要时用 `widget`
-   复用现有组件），再从 SysopPanel 删除对应面板；删完一个分组再迁下一个。
-3. 网络配置、外设这类交互密集的面板最终通过 `widget` 注册表复用，不复制页面。
+UI 仍是两套入口、一个后端：设备页「系统运维」保留交互密集的面板，
+「插件」页按 schema 渲染已迁移的分组（设备信息、资源限制、用户、版本管理、文档）。
+每迁完一个分组就从 SysopPanel 删除对应面板，避免两份实现。
 
-## 8. 版本与兼容
+## 8. relay 插件平台
+
+- **包仓库**：`plugins/<id>/<version>/<arch>/`，入库时校验 ELF、id/版本/架构并生成
+  `plugin.json`、`README.md` 与 `<id>-<ver>-<arch>.tar.gz`。上传只允许写
+  `plugins/_incoming/`，入库后清空暂存目录。
+- **批量部署**：`POST /plugins/deploy` 按设备拆成 `tasks(kind='plugin')`，调度器逐台
+  推送 tar.gz 到设备 `plugins/stage/`，再调用 `plugin_install`；加载/卸载/回滚/删除
+  直接下发 op，不传文件。批次、阶段（pushing/installing）、错误都能在任务里看到。
+- **安装需要设备文件通道**：推送走 agent 的文件接收（`--file-rw`）。没有开启的设备
+  会在任务里报「设备未开启文件写入」，此时只能通过 agent 安装包随包升级插件，
+  或在设备上打开文件写入后再部署。
+- **权限**：仓库与批量部署用全局 `plugin.read` / `plugin.write`；设备上的插件调用
+  仍用 `device.plugin.read` / `device.plugin.write`，两者不互相替代。
+- **文档**：插件说明是 Markdown，支持表格与围栏代码里的 ASCII 图；管理台用
+  `MarkdownView` 渲染，不在页面里拼 HTML。
+- 设备安装的版本号以包内 `plugin.json` 为准：仓库里的版本与设备上装出来的版本一致，
+  同一个 `.so` 可以打多个版本用于回滚演练。
+
+## 9. 版本与兼容
 
 - `rt_plugin_abi` 只增不改：结构体尾部追加字段时调用方按 `size` 判断。
 - 插件版本与 agent 版本解耦；agent 只校验 ABI，不校验插件版本。
 - `ops_json` 在加载时解析，格式错误视为加载失败。
 - 升级 agent 不自动删除插件；插件在 `init` 里自行判断宿主能力（`host->size`）。
 
-## 9. 测试
+## 10. 测试
 
-- `make unittest` 增加 `plugin_host_test`：安装/加载/卸载/重载/删除、非法 ELF、
-  错误 ABI、未声明 op、卸载时有并发调用、重复 id。
-- `rtunnel/tests/ui/admin/plugins.js`：插件列表、加载/卸载、schema 渲染的表单提交。
-- sysop 用例保持现有断言，验证迁移后行为不变。
+- `rtunnel-plugin-test`：随包加载、版本信息、安装/覆盖/删除/回落、非法文件名、非 ELF、
+  未声明 op、rescan 不卸载；覆盖 `.so` 与 tar.gz 两种安装包。
+- `rtunnel/tests/ui/admin/plugins.js`：6 个功能插件都在、schema/文档/版本列表、
+  只读入口拒绝写 op、卸载后 sysop 入口报明确原因、重载恢复、页面渲染。
+- `rtunnel/tests/ui/admin/plugin-platform.js`：上传→入库→文档→批量安装→切换版本→
+  删除版本，全部经 relay 调度器与真实设备完成。
+- `rtunnel/tests/ui/admin/sysop.js` 保持原断言，验证拆分后行为不变。

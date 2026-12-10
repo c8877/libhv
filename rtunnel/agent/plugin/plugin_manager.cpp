@@ -1,6 +1,13 @@
 // agent 插件运行时。实现说明见 docs/design/agent-plugins.md。
+//
+// 版本化布局：
+//   <primary>/<id>/versions/<ver>/{lib<id>.so,plugin.json,README.md}
+//   <primary>/<id>/current -> versions/<ver>
+// 随包插件是旧布局 <bundled>/<id>/lib<id>.so，只有一个版本，可被现场版本覆盖。
+// 回滚 = 把 current 指回上一个可用版本并重载，文件都保留。
 #include "plugin_manager.hpp"
 
+#include "common/gzip_util.hpp"
 #include "common/logging.hpp"
 #include "common/sha256.hpp"
 #include "../root_helper.hpp"
@@ -13,6 +20,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <map>
@@ -32,12 +40,16 @@ using nlohmann::json;
 namespace rtplug {
 namespace {
 
-const size_t kMaxPluginBytes = 16u * 1024u * 1024u;
+const size_t kMaxPluginBytes = 32u * 1024u * 1024u;
 const size_t kMaxResultBytes = 8u * 1024u * 1024u;
+const size_t kMaxDocBytes = 512u * 1024u;
+const size_t kMaxPackageBytes = 64u * 1024u * 1024u;
 const int kUnloadWaitMs = 5000;
 
 struct Entry {
     PluginInfo info;
+    std::map<std::string, PluginVersion> versions;  // version -> 元数据
+    std::string doc_md;                             // 当前版本 README
     void* handle = nullptr;
     rt_plugin_invoke_fn invoke = nullptr;
     rt_plugin_free_fn freefn = nullptr;
@@ -161,6 +173,39 @@ std::string readFileText(const std::string& path, size_t max) {
     return out;
 }
 
+// 版本比较：按 . 与 - 分段，数字段按数值比，其余按字典序；无法比较时按字符串。
+int cmpVersion(const std::string& a, const std::string& b) {
+    auto split = [](const std::string& s) {
+        std::vector<std::string> out;
+        std::string cur;
+        for (char c : s) {
+            if (c == '.' || c == '-' || c == '+') {
+                out.push_back(cur);
+                cur.clear();
+            } else {
+                cur += c;
+            }
+        }
+        out.push_back(cur);
+        return out;
+    };
+    std::vector<std::string> va = split(a), vb = split(b);
+    size_t n = std::max(va.size(), vb.size());
+    for (size_t i = 0; i < n; ++i) {
+        std::string x = i < va.size() ? va[i] : "0";
+        std::string y = i < vb.size() ? vb[i] : "0";
+        bool xn = !x.empty() && std::all_of(x.begin(), x.end(), [](char c) { return c >= '0' && c <= '9'; });
+        bool yn = !y.empty() && std::all_of(y.begin(), y.end(), [](char c) { return c >= '0' && c <= '9'; });
+        if (xn && yn) {
+            long long nx = atoll(x.c_str()), ny = atoll(y.c_str());
+            if (nx != ny) return nx < ny ? -1 : 1;
+        } else if (x != y) {
+            return x < y ? -1 : 1;
+        }
+    }
+    return 0;
+}
+
 bool parseOps(const std::string& text, std::vector<OpInfo>& out, std::string& err) {
     out.clear();
     if (text.empty()) return true;
@@ -197,8 +242,8 @@ bool parseOps(const std::string& text, std::vector<OpInfo>& out, std::string& er
     return true;
 }
 
-// 只读取描述符，不调用 init；用于安装校验与未加载插件的展示。
-bool probe(const std::string& path, PluginInfo& info, std::string& err) {
+// 读取描述符（不调用 init）。ABI 1 只读前缀字段。
+bool probeFile(const std::string& path, PluginInfo& info, std::string& err, bool& is_abi1) {
     void* h = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!h) {
         err = std::string("dlopen 失败: ") + dlerror();
@@ -211,16 +256,27 @@ bool probe(const std::string& path, PluginInfo& info, std::string& err) {
         return false;
     }
     const rt_plugin_desc* d = entry();
-    if (!d || d->abi != RT_PLUGIN_ABI) {
-        err = "插件 ABI 不兼容";
+    if (!d || d->abi < 1 || d->abi > RT_PLUGIN_ABI) {
+        err = "插件 ABI 不兼容（需要 1.." + std::to_string(RT_PLUGIN_ABI) + "）";
         dlclose(h);
         return false;
     }
+    is_abi1 = d->abi == 1;
     info.id = d->id ? d->id : "";
     info.name = d->name ? d->name : info.id;
     info.version = d->version ? d->version : "";
     info.description = d->description ? d->description : "";
     info.ui_json = d->ui_json ? d->ui_json : "";
+    info.arch.clear();
+    info.doc_md.clear();
+    if (!is_abi1) {
+        info.arch = d->arch ? d->arch : "";
+        if (d->doc_md && d->doc_md[0]) {
+            info.has_doc = true;
+            info.doc_md = d->doc_md;
+            if (info.doc_md.size() > kMaxDocBytes) info.doc_md.resize(kMaxDocBytes);
+        }
+    }
     err.clear();
     if (!parseOps(d->ops_json ? d->ops_json : "", info.ops, err)) {
         dlclose(h);
@@ -237,10 +293,20 @@ bool probe(const std::string& path, PluginInfo& info, std::string& err) {
 
 json loadState() {
     if (g_cfg.state_file.empty()) return json::object();
-    std::string text = readFileText(g_cfg.state_file, 1 << 20);
+    std::string text = readFileText(g_cfg.state_file, 2 << 20);
     json j = json::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object()) return json::object();
     return j;
+}
+
+json versionJson(const PluginVersion& v) {
+    json x;
+    x["version"] = v.version;
+    x["sha256"] = v.sha256;
+    x["installed_at"] = v.installed_at;
+    x["builtin"] = v.builtin;
+    if (!v.changelog.empty()) x["changelog"] = v.changelog;
+    return x;
 }
 
 void saveStateLocked() {
@@ -249,14 +315,15 @@ void saveStateLocked() {
     for (auto& kv : g_entries) {
         const PluginInfo& i = kv.second->info;
         json e;
-        e["builtin"] = i.builtin;
         e["enabled"] = i.enabled;
         e["name"] = i.name;
-        e["version"] = i.version;
-        e["path"] = i.path;
-        e["sha256"] = i.sha256;
+        e["active_version"] = i.active_version;
+        e["previous_version"] = i.previous_version;
         e["installed_at"] = i.installed_at;
         if (!i.error.empty()) e["error"] = i.error;
+        json vs = json::array();
+        for (auto& v : kv.second->versions) vs.push_back(versionJson(v.second));
+        e["versions"] = vs;
         out[i.id] = e;
     }
     mkdirs(dirOf(g_cfg.state_file));
@@ -314,9 +381,58 @@ rt_host_api makeHostApi() {
 }
 
 std::string pluginDataDir(const std::string& id) {
-    std::string etc = dirOf(g_cfg.state_file);
-    return etc + "/plugins/" + id;
+    return dirOf(g_cfg.state_file) + "/plugins/" + id;
 }
+
+std::string primaryPluginDir(const std::string& id) {
+    return g_cfg.primary_dir + "/" + id;
+}
+
+std::string versionsDir(const std::string& id) {
+    return primaryPluginDir(id) + "/versions";
+}
+
+std::string versionDir(const std::string& id, const std::string& ver) {
+    return versionsDir(id) + "/" + ver;
+}
+
+std::string soNameOf(const std::string& id) {
+    return std::string("lib") + id + ".so";
+}
+
+// current 是相对软链，避免依赖安装前缀。
+std::string currentLink(const std::string& id) {
+    return primaryPluginDir(id) + "/current";
+}
+
+std::string readLink(const std::string& path) {
+    char buf[512];
+    ssize_t n = readlink(path.c_str(), buf, sizeof buf - 1);
+    if (n <= 0) return std::string();
+    buf[n] = '\0';
+    std::string s = buf;
+    if (endsWith(s, "/")) s.pop_back();
+    size_t p = s.find_last_of('/');
+    return p == std::string::npos ? s : s.substr(p + 1);
+}
+
+bool setCurrent(const std::string& id, const std::string& ver, std::string& err) {
+    std::string link = currentLink(id);
+    std::string tmp = link + ".tmp";
+    unlink(tmp.c_str());
+    std::string target = "versions/" + ver;
+    if (symlink(target.c_str(), tmp.c_str()) != 0) {
+        err = std::string("创建版本链接失败: ") + strerror(errno);
+        return false;
+    }
+    if (rename(tmp.c_str(), link.c_str()) != 0) {
+        unlink(tmp.c_str());
+        err = std::string("切换版本失败: ") + strerror(errno);
+        return false;
+    }
+    return true;
+}
+
 
 bool doLoad(const std::string& id, std::shared_ptr<Entry> e, std::string& err) {
     std::lock_guard<std::mutex> lk(e->mu);
@@ -344,7 +460,7 @@ bool doLoad(const std::string& id, std::shared_ptr<Entry> e, std::string& err) {
         return false;
     }
     const rt_plugin_desc* d = entry();
-    if (!d || d->abi != RT_PLUGIN_ABI) {
+    if (!d || d->abi < 1 || d->abi > RT_PLUGIN_ABI) {
         err = "插件 ABI 不兼容";
         dlclose(h);
         e->info.error = err;
@@ -357,15 +473,22 @@ bool doLoad(const std::string& id, std::shared_ptr<Entry> e, std::string& err) {
         return false;
     }
     PluginInfo ni = e->info;
-    ni.name = d->name ? d->name : ni.id;
-    ni.version = d->version ? d->version : "";
-    ni.description = d->description ? d->description : "";
-    ni.ui_json = d->ui_json ? d->ui_json : "";
-    if (!parseOps(d->ops_json ? d->ops_json : "", ni.ops, err)) {
+    std::string perr;
+    PluginInfo probed = ni;
+    bool abi1 = false;
+    if (!probeFile(e->info.path, probed, perr, abi1)) {
+        err = perr;
         dlclose(h);
         e->info.error = err;
         return false;
     }
+    ni.name = probed.name;
+    ni.description = probed.description;
+    ni.ui_json = probed.ui_json;
+    ni.ops = probed.ops;
+    ni.arch = probed.arch;
+    // 版本以目录/manifest 为准，描述符里的 version 只是兜底
+    if (ni.version.empty()) ni.version = probed.version;
     if (initfn) {
         rt_host_api api = makeHostApi();
         tlsDataDir = pluginDataDir(id);
@@ -416,47 +539,94 @@ std::shared_ptr<Entry> findEntry(const std::string& id) {
     return it == g_entries.end() ? nullptr : it->second;
 }
 
-// 扫描一个插件目录，返回 id -> 文件路径。
-std::map<std::string, std::string> scanDir(const std::string& dir) {
-    std::map<std::string, std::string> out;
-    DIR* d = opendir(dir.c_str());
-    if (!d) return out;
-    struct dirent* de;
-    while ((de = readdir(d)) != nullptr) {
-        std::string id = de->d_name;
-        if (id == "." || id == ".." || !validId(id)) continue;
-        std::string path = dir + "/" + id + "/lib" + id + ".so";
-        if (isFile(path)) out[id] = path;
+// 目录里的一个版本（尚未 probe）
+struct DiskVersion {
+    std::string version;
+    std::string dir;
+    std::string so;
+    bool builtin;
+};
+
+std::vector<DiskVersion> scanVersions(const std::string& id, const std::string& plugin_dir, bool builtin) {
+    std::vector<DiskVersion> out;
+    std::string vdir = plugin_dir + "/versions";
+    if (isDir(vdir)) {
+        DIR* d = opendir(vdir.c_str());
+        if (d) {
+            struct dirent* de;
+            while ((de = readdir(d)) != nullptr) {
+                std::string v = de->d_name;
+                if (v == "." || v == ".." || !validVersion(v)) continue;
+                std::string so = vdir + "/" + v + "/" + soNameOf(id);
+                if (isFile(so)) out.push_back(DiskVersion{v, vdir + "/" + v, so, builtin});
+            }
+            closedir(d);
+        }
     }
-    closedir(d);
+    std::string legacy = plugin_dir + "/" + soNameOf(id);
+    if (isFile(legacy)) {
+        // 旧布局：版本号从 manifest 或描述符取，scan 时再补
+        out.push_back(DiskVersion{"", "", legacy, builtin});
+    }
     return out;
+}
+
+// 读版本目录里的 manifest；没有则空对象。
+json readManifest(const std::string& dir) {
+    if (dir.empty()) return json::object();
+    std::string text = readFileText(dir + "/plugin.json", 256 * 1024);
+    if (text.empty()) return json::object();
+    json j = json::parse(text, nullptr, false);
+    return (j.is_discarded() || !j.is_object()) ? json::object() : j;
 }
 
 void scanLocked() {
     json state = loadState();
-    std::map<std::string, std::string> files;
-    std::map<std::string, bool> builtin;
-    for (auto& kv : scanDir(g_cfg.primary_dir)) {
-        files[kv.first] = kv.second;
-        builtin[kv.first] = false;
-    }
-    for (auto& dir : g_cfg.bundled_dirs) {
-        for (auto& kv : scanDir(dir)) {
-            if (files.count(kv.first)) continue;
-            files[kv.first] = kv.second;
-            builtin[kv.first] = true;
+    std::map<std::string, std::vector<DiskVersion>> by_id;
+    std::map<std::string, bool> primary_id;
+
+    // primary：现场安装（可写）
+    DIR* d = opendir(g_cfg.primary_dir.c_str());
+    if (d) {
+        struct dirent* de;
+        while ((de = readdir(d)) != nullptr) {
+            std::string id = de->d_name;
+            if (id == "." || id == ".." || !validId(id)) continue;
+            std::string pdir = primaryPluginDir(id);
+            if (!isDir(pdir)) continue;
+            auto vs = scanVersions(id, pdir, false);
+            if (vs.empty()) continue;
+            by_id[id] = vs;
+            primary_id[id] = true;
         }
+        closedir(d);
     }
-    // 状态文件里有、但目录里已经删掉的条目：保留为错误条目，方便界面看到并删除。
-    for (auto it = state.begin(); it != state.end(); ++it) {
-        if (!files.count(it.key())) {
-            std::string p = it.value().value("path", std::string());
-            if (!p.empty()) files[it.key()] = p;
+    // bundled：随包（只读）
+    for (auto& bdir : g_cfg.bundled_dirs) {
+        DIR* bd = opendir(bdir.c_str());
+        if (!bd) continue;
+        struct dirent* de;
+        while ((de = readdir(bd)) != nullptr) {
+            std::string id = de->d_name;
+            if (id == "." || id == ".." || !validId(id)) continue;
+            std::string pdir = bdir + "/" + id;
+            if (!isDir(pdir)) continue;
+            auto vs = scanVersions(id, pdir, true);
+            for (auto& v : vs) {
+                if (primary_id[id]) {
+                    // primary 有版本时，随包版本仍作为回滚目标保留
+                    by_id[id].push_back(v);
+                } else {
+                    by_id[id].push_back(v);
+                }
+            }
+            if (!primary_id.count(id)) primary_id[id] = false;
         }
+        closedir(bd);
     }
 
     std::vector<std::string> load_now;
-    for (auto& kv : files) {
+    for (auto& kv : by_id) {
         const std::string& id = kv.first;
         auto e = g_entries.count(id) ? g_entries[id] : nullptr;
         if (!e) {
@@ -464,44 +634,130 @@ void scanLocked() {
             e->info.id = id;
             g_entries[id] = e;
         }
-        if (e->info.loaded) continue;
         std::unique_lock<std::mutex> elk(e->mu);
-        e->info.path = kv.second;
-        e->info.builtin = builtin[id];
-        e->info.sha256 = isFile(kv.second) ? rtutil::sha256File(kv.second) : "";
-        bool has_state = state.contains(id) && state[id].is_object();
+        if (e->info.loaded) continue;
+
+        json& s = state[id];
+        bool has_state = s.is_object();
+        e->versions.clear();
+
+        for (auto& dv : kv.second) {
+            json m = readManifest(dv.dir);
+            std::string ver = dv.version;
+            std::string name = m.value("name", std::string());
+            std::string changelog = m.value("changelog", std::string());
+            std::string arch = m.value("arch", std::string());
+            if (ver.empty()) ver = m.value("version", std::string());
+            PluginInfo probed;
+            std::string perr;
+            bool abi1 = false;
+            if (ver.empty() || name.empty()) {
+                if (!probeFile(dv.so, probed, perr, abi1)) {
+                    e->info.error = perr;
+                    continue;
+                }
+                if (ver.empty()) ver = probed.version.empty() ? "0" : probed.version;
+                if (name.empty()) name = probed.name;
+                if (arch.empty()) arch = probed.arch;
+            }
+            if (!validVersion(ver)) continue;
+            PluginVersion v;
+            v.version = ver;
+            v.dir = dv.dir;
+            v.path = dv.so;
+            v.sha256 = rtutil::sha256File(dv.so);
+            v.changelog = changelog;
+            v.builtin = dv.builtin;
+            if (m.contains("installed_at") && m["installed_at"].is_number())
+                v.installed_at = m["installed_at"].get<long long>();
+            else if (isFile(dv.so)) {
+                struct stat st;
+                v.installed_at = stat(dv.so.c_str(), &st) == 0 ? (long long)st.st_mtime * 1000 : 0;
+            }
+            bool exists = e->versions.count(ver) > 0;
+            if (!exists || !dv.builtin) e->versions[ver] = v;
+            if (e->info.name.empty() && !name.empty()) e->info.name = name;
+            if (e->info.arch.empty() && !arch.empty()) e->info.arch = arch;
+        }
+        if (e->versions.empty()) {
+            elk.unlock();
+            continue;
+        }
+
+        // 当前版本：current 软链 > 状态文件 > 版本号最高的
+        std::string active;
+        std::string linkTarget = readLink(currentLink(id));
+        if (!linkTarget.empty() && e->versions.count(linkTarget)) active = linkTarget;
+        if (active.empty() && has_state) {
+            std::string av = s.value("active_version", std::string());
+            if (e->versions.count(av)) active = av;
+        }
+        if (active.empty()) {
+            for (auto& vk : e->versions)
+                if (active.empty() || cmpVersion(vk.first, active) > 0) active = vk.first;
+        }
+
+        PluginVersion& av = e->versions[active];
+        e->info.version = active;
+        e->info.active_version = active;
+        e->info.path = av.path;
+        e->info.sha256 = av.sha256;
+        e->info.builtin = av.builtin;
+        e->info.installed_at = av.installed_at;
+        e->info.previous_version.clear();
         if (has_state) {
-            json& s = state[id];
             e->info.enabled = s.value("enabled", true);
-            e->info.name = s.value("name", e->info.name);
-            e->info.version = s.value("version", e->info.version);
-            e->info.installed_at = s.value("installed_at", 0LL);
-            e->info.error = s.value("error", std::string());
+            std::string pv = s.value("previous_version", std::string());
+            if (e->versions.count(pv) && pv != active) e->info.previous_version = pv;
         } else {
+            // 第一次见到：随包插件按描述符的 default_enabled，现场安装默认加载
             e->info.enabled = true;
-            e->info.installed_at = nowMs();
+            if (av.builtin) {
+                PluginInfo probed;
+                std::string perr;
+                bool abi1 = false;
+                if (probeFile(av.path, probed, perr, abi1)) {
+                    // ABI2 才有 default_enabled；旧插件默认加载
+                    void* h = dlopen(av.path.c_str(), RTLD_NOW | RTLD_LOCAL);
+                    if (h) {
+                        auto entry = (rt_plugin_entry_fn)dlsym(h, "rt_plugin_entry");
+                        const rt_plugin_desc* dd = entry ? entry() : nullptr;
+                        if (dd && dd->abi >= 2) e->info.enabled = dd->default_enabled != 0;
+                        dlclose(h);
+                    }
+                }
+            }
         }
         if (e->info.name.empty()) e->info.name = id;
-        // 描述符用于界面展示与 op 白名单；即使 disabled 也读一次（不调用 init）。
+
+        // 描述符用于把界面上该显示的版本信息补齐（即使 disabled 也读）
+        PluginInfo probed;
         std::string perr;
-        PluginInfo probed = e->info;
-        if (isFile(e->info.path) && probe(e->info.path, probed, perr)) {
-            probed.enabled = e->info.enabled;
-            probed.builtin = e->info.builtin;
-            probed.path = e->info.path;
-            probed.sha256 = e->info.sha256;
-            probed.installed_at = e->info.installed_at;
-            e->info = probed;
+        bool abi1 = false;
+        if (probeFile(e->info.path, probed, perr, abi1)) {
+            e->info.name = probed.name.empty() ? e->info.name : probed.name;
+            e->info.description = probed.description;
+            e->info.ui_json = probed.ui_json;
+            e->info.ops = probed.ops;
+            if (!probed.arch.empty()) e->info.arch = probed.arch;
+            e->info.has_doc = probed.has_doc;
         } else if (!perr.empty()) {
             e->info.error = perr;
         }
+        // README.md 优先于描述符里的 doc_md
+        std::string doc;
+        if (!av.dir.empty()) doc = readFileText(av.dir + "/README.md", kMaxDocBytes);
+        else doc = readFileText(dirOf(av.path) + "/README.md", kMaxDocBytes);
+        if (doc.empty()) doc = probed.doc_md;
+        e->doc_md = doc;
+        e->info.has_doc = !doc.empty();
         if (e->info.enabled) load_now.push_back(id);
         elk.unlock();
     }
 
-    // 不在目录里也不在状态里的历史条目清掉
+    // 目录里已经没有的 id 直接移除（旧状态不保留幽灵条目）
     for (auto it = g_entries.begin(); it != g_entries.end();) {
-        if (!files.count(it->first) && !it->second->info.loaded) it = g_entries.erase(it);
+        if (!by_id.count(it->first) && !it->second->info.loaded) it = g_entries.erase(it);
         else ++it;
     }
     saveStateLocked();
@@ -516,17 +772,153 @@ void scanLocked() {
 bool copyInfo(const std::shared_ptr<Entry>& e, PluginInfo& out) {
     std::lock_guard<std::mutex> lk(e->mu);
     out = e->info;
+    out.doc_md.clear();
+    out.versions.clear();
+    for (auto& kv : e->versions) out.versions.push_back(kv.second);
+    std::sort(out.versions.begin(), out.versions.end(),
+              [](const PluginVersion& a, const PluginVersion& b) { return cmpVersion(a.version, b.version) > 0; });
     return true;
+}
+
+// ---- 安装包解析 -----------------------------------------------------------
+
+struct Package {
+    json manifest = json::object();
+    std::string so;        // lib<id>.so
+    std::string so_name;   // 文件名
+    std::string doc;       // README.md
+};
+
+// ustar：只认普通文件，忽略目录；所有路径都取 basename，防止 ../../ 逃逸。
+bool parseTar(const std::string& tar, Package& pkg, std::string& err) {
+    size_t off = 0;
+    bool got_so = false;
+    while (off + 512 <= tar.size()) {
+        const char* h = tar.data() + off;
+        if (h[0] == '\0') break;
+        auto field = [&](size_t at, size_t len) {
+            std::string s(h + at, strnlen(h + at, len));
+            return s;
+        };
+        std::string name = field(0, 100);
+        std::string prefix = field(345, 155);
+        std::string size_s = field(124, 12);
+        char type = h[156];
+        long long size = size_s.empty() ? 0 : strtoll(size_s.c_str(), nullptr, 8);
+        if (size < 0 || size > (long long)kMaxPackageBytes) {
+            err = "包内文件大小不合法";
+            return false;
+        }
+        if (!prefix.empty()) name = prefix + "/" + name;
+        size_t slash = name.find_last_of('/');
+        std::string base = slash == std::string::npos ? name : name.substr(slash + 1);
+        size_t content = off + 512;
+        if (content + (size_t)size > tar.size()) {
+            err = "包被截断";
+            return false;
+        }
+        if (type == '0' || type == '\0') {
+            std::string data = tar.substr(content, (size_t)size);
+            if (base == "plugin.json") {
+                json j = json::parse(data, nullptr, false);
+                if (j.is_discarded() || !j.is_object()) {
+                    err = "plugin.json 不是合法 JSON";
+                    return false;
+                }
+                pkg.manifest = j;
+            } else if (base == "README.md" || base == "readme.md") {
+                pkg.doc = data;
+            } else if (endsWith(base, ".so")) {
+                if (got_so) {
+                    err = "包内只能有一个 .so";
+                    return false;
+                }
+                pkg.so = data;
+                pkg.so_name = base;
+                got_so = true;
+            }
+        }
+        off = content + ((size + 511) / 512) * 512;
+    }
+    if (pkg.so.empty()) {
+        err = "包内缺少 lib<id>.so";
+        return false;
+    }
+    return true;
+}
+
+bool preparePackage(const std::string& filename, const std::string& data, Package& pkg, std::string& err) {
+    if (data.size() >= 2 && (unsigned char)data[0] == 0x1f && (unsigned char)data[1] == 0x8b) {
+        std::string tar;
+        if (!gzipDecompress(data.data(), data.size(), tar, kMaxPackageBytes)) {
+            err = "gzip 解压失败或超过 64MB";
+            return false;
+        }
+        return parseTar(tar, pkg, err);
+    }
+    if (data.size() >= 4 && data.compare(0, 4, "\x7f" "ELF") == 0) {
+        std::string base = baseOf(filename);
+        // 只按扩展名判断：批量部署时 staging 名是 <id>-<ver>-<arch>.so，
+        // 真正确认身份的是插件描述符里的 id（下面会校验）。
+        if (base.size() < 4 || !endsWith(base, ".so")) {
+            err = "只接受 .so 文件";
+            return false;
+        }
+        pkg.so = data;
+        pkg.so_name = base;
+        return true;
+    }
+    err = "只接受 .so 或 .tar.gz 插件包";
+    return false;
+}
+
+// 用临时文件 probe（dlopen 需要真实路径）
+bool probeBytes(const std::string& data, const std::string& tmpdir, PluginInfo& info, std::string& err) {
+    std::string path = tmpdir + "/probe.so";
+    if (!writeAll(path, data)) {
+        err = "写入临时文件失败";
+        return false;
+    }
+    chmod(path.c_str(), 0755);
+    bool abi1 = false;
+    bool ok = probeFile(path, info, err, abi1);
+    unlink(path.c_str());
+    return ok;
+}
+
+bool archAllowed(const std::string& arch) {
+    if (arch.empty() || arch == "all" || arch == "any") return true;
+    if (g_cfg.arch.empty()) return true;
+    return arch == g_cfg.arch;
+}
+
+std::string pickOtherVersion(const std::map<std::string, PluginVersion>& versions, const std::string& active) {
+    std::string best;
+    for (auto& kv : versions) {
+        if (kv.first == active) continue;
+        if (best.empty() || cmpVersion(kv.first, best) > 0) best = kv.first;
+    }
+    return best;
 }
 
 } // namespace
 
 bool validId(const std::string& id) {
-    if (id.size() < 2 || id.size() > 32) return false;
+    if (id.size() < 2 || id.size() > 40) return false;
     if (!((id[0] >= 'a' && id[0] <= 'z'))) return false;
     for (char c : id) {
         if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') continue;
         return false;
+    }
+    return true;
+}
+
+bool validVersion(const std::string& v) {
+    if (v.empty() || v.size() > 40) return false;
+    for (char c : v) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '_' ||
+              c == '-' || c == '+'))
+            return false;
     }
     return true;
 }
@@ -587,6 +979,13 @@ std::string schema(const std::string& id) {
     return e->info.ui_json;
 }
 
+std::string doc(const std::string& id) {
+    auto e = findEntry(id);
+    if (!e) return "";
+    std::lock_guard<std::mutex> lk(e->mu);
+    return e->doc_md;
+}
+
 CallResult call(const std::string& id, const std::string& op, const std::string& params_json) {
     CallResult r;
     auto e = findEntry(id);
@@ -627,6 +1026,13 @@ CallResult call(const std::string& id, const std::string& op, const std::string&
     }
     tlsDataDir = pluginDataDir(id);
     char* out = invoke(op.c_str(), params_json.c_str());
+    // 先取走结果并释放插件分配的内存，再减 inflight：否则 unload 可能在
+    // freefn 执行前就 dlclose，函数指针指向已解除映射的代码（SIGBUS）。
+    std::string body;
+    if (out) {
+        body.assign(out);
+        freefn(out);
+    }
     {
         std::lock_guard<std::mutex> lk(e->mu);
         --e->inflight;
@@ -636,8 +1042,6 @@ CallResult call(const std::string& id, const std::string& op, const std::string&
         r.body = json{{"ok", false}, {"error", "插件没有返回结果"}}.dump();
         return r;
     }
-    std::string body(out);
-    freefn(out);
     if (body.size() > kMaxResultBytes) {
         r.body = json{{"ok", false}, {"error", "插件返回结果过大"}}.dump();
         return r;
@@ -653,81 +1057,163 @@ CallResult call(const std::string& id, const std::string& op, const std::string&
 }
 
 bool install(const std::string& filename, const std::string& data, std::string& err) {
-    if (data.size() < 4 || data.compare(0, 4, "\x7f" "ELF") != 0) {
-        err = "不是 ELF 文件";
-        return false;
-    }
     if (data.size() > kMaxPluginBytes) {
-        err = "插件超过 16MB";
+        err = "插件超过 32MB";
         return false;
     }
-    std::string base = baseOf(filename);
-    if (base.size() < 8 || base.compare(0, 3, "lib") != 0 || !endsWith(base, ".so")) {
-        err = "文件名必须是 lib<id>.so";
+    Package pkg;
+    if (!preparePackage(filename, data, pkg, err)) return false;
+
+    std::string staging = g_cfg.primary_dir + "/.staging." + std::to_string(getpid());
+    rmrf(staging);
+    if (!mkdirs(staging)) {
+        err = "无法创建插件暂存目录 " + staging + "（检查 " + g_cfg.primary_dir + " 的权限/属主）";
         return false;
     }
-    std::string id = base.substr(3, base.size() - 3 - 3);
-    if (!validId(id)) {
-        err = "插件 id 不合法（小写字母开头，2-32 位，允许 a-z0-9_-）";
-        return false;
-    }
-    std::string dir = g_cfg.primary_dir + "/" + id;
-    if (!mkdirs(dir)) {
-        err = "创建插件目录失败: " + dir;
-        return false;
-    }
-    std::string tmp = dir + "/.tmp." + std::to_string(getpid()) + ".so";
-    std::string final_path = dir + "/lib" + id + ".so";
-    if (!writeAll(tmp, data)) {
-        unlink(tmp.c_str());
-        err = "写入插件文件失败";
-        return false;
-    }
-    chmod(tmp.c_str(), 0755);
+
     PluginInfo probed;
     std::string perr;
-    if (!probe(tmp, probed, perr) || probed.id != id) {
-        unlink(tmp.c_str());
-        err = perr.empty() ? "插件声明 id 与文件名不一致" : perr;
+    if (!probeBytes(pkg.so, staging, probed, perr)) {
+        rmrf(staging);
+        err = perr;
         return false;
     }
-    // 已加载的旧版本先卸载，避免 rename 后旧映射继续指向被替换的 inode。
-    auto old = findEntry(id);
-    if (old && old->info.loaded) {
-        doUnload(old);
-        std::lock_guard<std::mutex> lk(old->mu);
-        if (old->info.loaded) {
-            unlink(tmp.c_str());
-            err = "旧版本仍在使用，稍后重试";
+    std::string id = probed.id;
+    if (!validId(id)) {
+        rmrf(staging);
+        err = "插件 id 不合法";
+        return false;
+    }
+    json& m = pkg.manifest;
+    std::string mf_id = m.value("id", id);
+    if (!mf_id.empty() && mf_id != id) {
+        rmrf(staging);
+        err = "plugin.json 的 id 与 .so 不一致";
+        return false;
+    }
+    std::string version = m.value("version", probed.version);
+    if (!validVersion(version)) {
+        rmrf(staging);
+        err = "版本号缺失或不合法（1-40 位 [0-9A-Za-z._+-]）";
+        return false;
+    }
+    std::string arch = m.value("arch", probed.arch);
+    if (!archAllowed(arch)) {
+        rmrf(staging);
+        err = "插件架构不匹配：包内 " + arch + "，本机 " + g_cfg.arch;
+        return false;
+    }
+    int abi = m.value("abi", RT_PLUGIN_ABI);
+    if (abi < 1 || abi > RT_PLUGIN_ABI) {
+        rmrf(staging);
+        err = "plugin.json 的 abi 不受支持";
+        return false;
+    }
+
+    auto e = findEntry(id);
+    // 先卸旧版本，失败就不动文件（避免「文件已换、旧映射还在」）
+    if (e && e->info.loaded) {
+        doUnload(e);
+        std::lock_guard<std::mutex> lk(e->mu);
+        if (e->info.loaded) {
+            rmrf(staging);
+            err = "旧版本仍有调用未返回，稍后重试";
             return false;
         }
     }
-    if (rename(tmp.c_str(), final_path.c_str()) != 0) {
-        unlink(tmp.c_str());
-        err = std::string("替换插件失败: ") + strerror(errno);
+
+    std::string vdir = versionDir(id, version);
+    rmrf(vdir);
+    if (!mkdirs(vdir)) {
+        rmrf(staging);
+        err = "创建版本目录失败";
         return false;
     }
+    std::string so_path = vdir + "/" + soNameOf(id);
+    if (!writeAll(so_path, pkg.so)) {
+        rmrf(staging);
+        rmrf(vdir);
+        err = "写入插件文件失败";
+        return false;
+    }
+    chmod(so_path.c_str(), 0755);
+    std::string doc = pkg.doc;
+    if (doc.empty() && probed.has_doc) doc = "";  // 描述符里的 doc 由插件在运行时提供
+    if (!doc.empty()) writeAll(vdir + "/README.md", doc);
+
+    PluginInfo meta = probed;
+    meta.arch = arch;
+    meta.version = version;
+    json mf;
+    mf["id"] = id;
+    mf["name"] = meta.name;
+    mf["version"] = version;
+    mf["arch"] = arch.empty() ? "all" : arch;
+    mf["abi"] = abi;
+    mf["description"] = meta.description;
+    mf["changelog"] = m.value("changelog", std::string());
+    mf["default_enabled"] = m.value("default_enabled", 1);
+    mf["built"] = m.value("built", std::string());
+    mf["installed_at"] = nowMs();
+    writeAll(vdir + "/plugin.json", mf.dump(2));
+
+    if (!setCurrent(id, version, err)) {
+        rmrf(vdir);
+        rmrf(staging);
+        return false;
+    }
+    rmrf(staging);
+
     std::lock_guard<std::mutex> lk(g_mu);
-    auto e = g_entries.count(id) ? g_entries[id] : nullptr;
     if (!e) {
         e = std::make_shared<Entry>();
         e->info.id = id;
         g_entries[id] = e;
     }
-    e->info.path = final_path;
-    e->info.name = probed.name;
-    e->info.version = probed.version;
-    e->info.description = probed.description;
-    e->info.ui_json = probed.ui_json;
-    e->info.ops = probed.ops;
-    e->info.sha256 = rtutil::sha256File(final_path);
-    e->info.installed_at = nowMs();
-    e->info.enabled = true;
-    e->info.builtin = false;
-    e->info.error.clear();
+    {
+        std::lock_guard<std::mutex> elk(e->mu);
+        std::string old_active = e->info.active_version;
+        PluginVersion v;
+        v.version = version;
+        v.dir = vdir;
+        v.path = so_path;
+        v.sha256 = rtutil::sha256File(so_path);
+        v.changelog = mf.value("changelog", std::string());
+        v.installed_at = nowMs();
+        v.builtin = false;
+        // 重新扫描保证 versions 完整（保留 bundled 版本作为回滚目标）
+        e->versions[version] = v;
+        if (!old_active.empty() && old_active != version) e->info.previous_version = old_active;
+        if (e->info.active_version.empty()) e->info.enabled = m.value("default_enabled", 1) != 0;
+        e->info.active_version = version;
+        e->info.version = version;
+        e->info.path = so_path;
+        e->info.sha256 = v.sha256;
+        e->info.builtin = false;
+        e->info.installed_at = v.installed_at;
+        e->info.name = meta.name;
+        e->info.description = meta.description;
+        e->info.ui_json = meta.ui_json;
+        e->info.ops = meta.ops;
+        if (!arch.empty()) e->info.arch = arch;
+        e->info.has_doc = !doc.empty() || meta.has_doc;
+        e->doc_md = doc;
+        e->info.error.clear();
+    }
     saveStateLocked();
+    bool want_load = false;
+    {
+        std::lock_guard<std::mutex> elk(e->mu);
+        want_load = e->info.enabled;
+    }
+    if (!want_load) return true;
     std::string lerr;
-    if (!doLoad(id, e, lerr)) logf_w_("[plugin] 安装后加载 %s 失败: %s", id.c_str(), lerr.c_str());
+    if (!doLoad(id, e, lerr)) {
+        std::lock_guard<std::mutex> elk(e->mu);
+        e->info.error = lerr;
+        err = "已安装 " + version + "，但加载失败：" + lerr;
+        return false;
+    }
     return true;
 }
 
@@ -787,13 +1273,35 @@ bool reload(const std::string& id, std::string& err) {
     return ok;
 }
 
+bool enable(const std::string& id, std::string& err) {
+    auto e = findEntry(id);
+    if (!e) {
+        err = "插件不存在";
+        return false;
+    }
+    bool ok = doLoad(id, e, err);
+    {
+        std::lock_guard<std::mutex> lk(e->mu);
+        e->info.enabled = ok;
+    }
+    std::lock_guard<std::mutex> lk(g_mu);
+    saveStateLocked();
+    return ok;
+}
+
 bool remove(const std::string& id, std::string& err) {
     auto e = findEntry(id);
     if (!e) {
         err = "插件不存在";
         return false;
     }
-    if (e->info.builtin) {
+    bool only_builtin = true;
+    {
+        std::lock_guard<std::mutex> lk(e->mu);
+        for (auto& kv : e->versions)
+            if (!kv.second.builtin) only_builtin = false;
+    }
+    if (only_builtin) {
         err = "随包插件不能删除，可先卸载";
         return false;
     }
@@ -806,11 +1314,150 @@ bool remove(const std::string& id, std::string& err) {
         }
     }
     std::lock_guard<std::mutex> lk(g_mu);
-    rmrf(g_cfg.primary_dir + "/" + id);
+    rmrf(primaryPluginDir(id));
     g_entries.erase(id);
-    // 删掉现场安装的版本后，随包版本可能还在同一 id 下，立刻重新扫描回落，
-    // 否则界面会显示「插件不存在」直到下次重启。
+    // 删掉现场版本后回落到随包版本（如果有）
     scanLocked();
+    return true;
+}
+
+bool activate(const std::string& id, const std::string& version, std::string& err) {
+    auto e = findEntry(id);
+    if (!e) {
+        err = "插件不存在";
+        return false;
+    }
+    std::string target = version;
+    std::string old_active;
+    {
+        std::lock_guard<std::mutex> lk(e->mu);
+        if (target.empty()) target = e->info.previous_version;
+        if (target.empty() || !e->versions.count(target)) {
+            err = "版本不存在";
+            return false;
+        }
+        old_active = e->info.active_version;
+        // 版本相同但已经 unload 时必须继续往下走，否则「切换」变成什么都不做
+        if (target == old_active && e->info.loaded) return true;
+    }
+    doUnload(e);
+    {
+        std::lock_guard<std::mutex> lk(e->mu);
+        if (e->info.loaded) {
+            err = "仍有调用未返回，稍后重试";
+            return false;
+        }
+    }
+    bool builtin = false;
+    {
+        std::lock_guard<std::mutex> lk(e->mu);
+        builtin = e->versions[target].builtin;
+    }
+    if (builtin) {
+        // 随包版本不在 primary 下，不能建指向它的软链；删掉链接让扫描按状态文件走
+        unlink(currentLink(id).c_str());
+    } else if (!setCurrent(id, target, err)) {
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> lk(e->mu);
+        PluginVersion& v = e->versions[target];
+        e->info.active_version = target;
+        e->info.version = target;
+        e->info.path = v.path;
+        e->info.sha256 = v.sha256;
+        e->info.builtin = v.builtin;
+        e->info.installed_at = v.installed_at;
+        e->info.previous_version = old_active;
+        std::string doc;
+        if (!v.dir.empty()) doc = readFileText(v.dir + "/README.md", kMaxDocBytes);
+        else doc = readFileText(dirOf(v.path) + "/README.md", kMaxDocBytes);
+        e->doc_md = doc;
+        e->info.has_doc = !doc.empty();
+        e->info.error.clear();
+    }
+    // 显式切换/回滚 = 现在就用这个版本，并让它成为重启后的默认版本；
+    // 不能因为之前 unload 过（enabled=false）就静默什么都不做。
+    {
+        std::lock_guard<std::mutex> lk(e->mu);
+        e->info.enabled = true;
+    }
+    bool ok = true;
+    {
+        std::string lerr;
+        ok = doLoad(id, e, lerr);
+        if (!ok) {
+            std::lock_guard<std::mutex> lk(e->mu);
+            e->info.error = lerr;
+            err = lerr.empty() ? std::string("加载失败") : lerr;
+        }
+    }
+    std::lock_guard<std::mutex> lk(g_mu);
+    saveStateLocked();
+    return ok;
+}
+
+bool rollback(const std::string& id, const std::string& version, std::string& err) {
+    return activate(id, version, err);
+}
+
+bool removeVersion(const std::string& id, const std::string& version, std::string& err) {
+    auto e = findEntry(id);
+    if (!e) {
+        err = "插件不存在";
+        return false;
+    }
+    if (!validVersion(version)) {
+        err = "版本号不合法";
+        return false;
+    }
+    std::string dir;
+    bool builtin = false;
+    {
+        std::lock_guard<std::mutex> lk(e->mu);
+        auto it = e->versions.find(version);
+        if (it == e->versions.end()) {
+            err = "版本不存在";
+            return false;
+        }
+        dir = it->second.dir;
+        builtin = it->second.builtin;
+    }
+    if (builtin) {
+        err = "随包版本不能删除";
+        return false;
+    }
+    if (dir.empty()) {
+        err = "旧布局插件没有独立版本目录，请删除整个插件";
+        return false;
+    }
+    // 删的是当前版本：先切到另一个版本，找不到就拒绝
+    bool active = false;
+    {
+        std::lock_guard<std::mutex> lk(e->mu);
+        active = e->info.active_version == version;
+    }
+    if (active) {
+        std::string other;
+        {
+            std::lock_guard<std::mutex> lk(e->mu);
+            other = pickOtherVersion(e->versions, version);
+        }
+        if (other.empty()) {
+            err = "这是唯一版本，请直接删除插件";
+            return false;
+        }
+        if (!activate(id, other, err)) return false;
+    }
+    rmrf(dir);
+    std::lock_guard<std::mutex> lk(g_mu);
+    auto it = g_entries.find(id);
+    if (it != g_entries.end()) {
+        std::lock_guard<std::mutex> elk(it->second->mu);
+        it->second->versions.erase(version);
+        if (it->second->info.previous_version == version) it->second->info.previous_version.clear();
+    }
+    saveStateLocked();
     return true;
 }
 

@@ -1,0 +1,9 @@
+{
+  "id": "sysop-sec",
+  "name": "安全与账号",
+  "version": "1.0.0",
+  "arch": "all",
+  "description": "防火墙规则、账号列表与锁定、口令校验",
+  "agent_min": "1.5.0",
+  "default_enabled": true
+}

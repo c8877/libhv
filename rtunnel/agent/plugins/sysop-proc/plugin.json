@@ -1,0 +1,9 @@
+{
+  "id": "sysop-proc",
+  "name": "进程与诊断",
+  "version": "1.0.0",
+  "arch": "all",
+  "description": "诊断命令、进程 strace、进程信号",
+  "agent_min": "1.5.0",
+  "default_enabled": true
+}

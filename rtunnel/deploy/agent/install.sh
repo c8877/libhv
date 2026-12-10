@@ -259,6 +259,15 @@ fi
 # ---------------------------------------------------------------- 接入参数
 # 设备准入只认 dtk + 指纹（见 docs/relay/deploy.md）。args 由三处之一写入：
 # 管理台一键安装、部署作业、或本脚本的 --relay/--dtk（给已经拿到安装包的人用）。
+# 插件目录：随包插件在 $PREFIX/plugins（只读），现场安装的版本在数据区。
+# /opt/data 是 root:rtunnel 0750，必须在这里把可写目录建好并交给 rtunnel，
+# 否则 agent 无法安装/切换插件（状态文件也放在这个目录里）。
+DATA_ROOT=$(dirname "$CONF_DIR")
+if [ -d "$DATA_ROOT" ]; then
+    install -d -m 0755 -o "$RUN_USER" -g "$RUN_USER" "$DATA_ROOT/plugins" 2>/dev/null || true
+    install -d -m 0755 -o "$RUN_USER" -g "$RUN_USER" "$CONF_DIR/plugins" 2>/dev/null || true
+fi
+
 ARGS_FILE=${RTUNNEL_ARGS_FILE:-$CONF_DIR/rtunnel-agent.args}
 TOKEN_FILE=${RTUNNEL_TOKEN_FILE:-$CONF_DIR/rtunnel-agent.token}
 

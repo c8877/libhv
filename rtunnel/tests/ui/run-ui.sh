@@ -35,6 +35,7 @@ SUITES=(
   admin/proc-net
   admin/sysop
   admin/plugins
+  admin/plugin-platform
   admin/ai-assist
   admin/files
   admin/services
@@ -293,6 +294,11 @@ for devid, dtk in (('uitest', dtk1), ('uitest2', dtk2)):
         (devid, cur.lastrowid, fp, now, now))
 db.commit()
 PY
+
+# 插件运行时目录必须按测试实例隔离：默认会按 config-file 推导到 /tmp/plugins，
+# 多个测试进程/多次运行会共用同一份版本目录，安装时互相踩文件。
+export RTUNNEL_PLUGIN_DIR="$T/plugins"
+export RTUNNEL_PLUGIN_STATE="$T/plugins.json"
 
 "$BIN/rtunnel-agent" --server 127.0.0.1 --port "$RP" --devid uitest --dtk "$DTK1" \
   --config-file "$T/agent.json" >"$T/agent.log" 2>&1 &

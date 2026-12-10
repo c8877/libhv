@@ -80,6 +80,7 @@ private:
     void        registerBillingRoutes();      // api_billing.cpp
     void        registerCertRoutes();         // api_certs.cpp
     void        registerDeployRoutes();       // deploy/api_deploy_routes.cpp
+    void        registerPluginRoutes();       // plugins/api_plugins.cpp
     void        registerDeviceRoutes();       // api_agents.cpp
     void        registerDistRoutes();         // api_dist.cpp
     void        registerTaskRoutes();       // ops/api_tasks.cpp
@@ -103,6 +104,7 @@ private:
     void taskLoop();
     // 各阶段的 tick 由 start() 注册进 task_engine_，这里只保留实现
     void distTick(long long now);        // file/ota 行级状态机（deploy/dist_scheduler.cpp）
+    void pluginTick(long long now);      // 插件批量部署（plugins/plugin_scheduler.cpp）
     void relayBatchTick(long long now);  // 中继下发：批次推进（relay/relay_sync.cpp）
     void relaySyncTick(long long now);   // 中继下发：逐设备行
     // 任务收尾的统一出口：失败按策略重试或终止并记事件；成功写库并发事件。

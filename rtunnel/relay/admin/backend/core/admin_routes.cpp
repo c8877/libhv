@@ -75,6 +75,7 @@ void AdminServer::registerRoutes() {
     registerCertRoutes();
     registerDeployRoutes();
     registerDeviceRoutes();
+    registerPluginRoutes();
     registerDistRoutes();
     registerTaskRoutes();
     registerOpsRoutes();

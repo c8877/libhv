@@ -1,0 +1,182 @@
+// 插件批量部署调度：逐设备把包推到设备，再走 sysop 的 plugin_* 动作。
+//
+// 传输复用 relay 的文件推送（断点续传、sha 校验都在 relay 侧），安装/加载/回滚
+// 复用设备上的插件运行时；relay 不解析 .so，只记录每台设备的结果。
+#include "core/admin_server.hpp"
+#include "core/hash_util.hpp"
+#include "common/logging.hpp"
+#include "plugins/plugin_repo.hpp"
+
+#include "cpputil/json.hpp"
+
+#include <string>
+
+using nlohmann::json;
+
+namespace {
+
+// 动作 → 设备侧 op。install 走文件推送，其余直接下发。
+const char* opOfAction(const std::string& action) {
+    if (action == "install") return "plugin_install";
+    if (action == "load") return "plugin_load";
+    if (action == "enable") return "plugin_enable";
+    if (action == "unload") return "plugin_unload";
+    if (action == "uninstall") return "plugin_uninstall";
+    if (action == "reload") return "plugin_reload";
+    if (action == "delete") return "plugin_delete";
+    if (action == "delete_version") return "plugin_delete_version";
+    if (action == "rollback") return "plugin_rollback";
+    if (action == "activate") return "plugin_activate";
+    return nullptr;
+}
+
+bool needsFilePush(const std::string& action) { return action == "install"; }
+
+std::string baseName(const std::string& p) {
+    size_t i = p.find_last_of('/');
+    return i == std::string::npos ? p : p.substr(i + 1);
+}
+
+} // namespace
+
+void AdminServer::pluginTick(long long now) {
+    std::string js;
+    if (!core_->db.pluginDue(js)) return;
+    json arr = json::parse(js, nullptr, false);
+    if (arr.is_discarded() || !arr.is_array()) return;
+
+    for (auto& j : arr) {
+        long long id = j.value("id", 0LL);
+        std::string devid = j.value("devid", std::string());
+        std::string plugin = j.value("plugin", std::string());
+        std::string version = j.value("version", std::string());
+        std::string arch = j.value("arch", std::string());
+        std::string action = j.value("action", std::string());
+        std::string phase = j.value("phase", std::string());
+        std::string status = j.value("status", std::string());
+        long long deadline = j.value("deadline_ms", 0LL);
+        long long tid = j.value("relay_tid", 0LL);
+
+        if (deadline > 0 && now > deadline) {
+            core_->db.pluginFinish(id, "timeout", "部署超时", now);
+            logf_w_("[plugin] job %lld timeout dev=%s plugin=%s", id, devid.c_str(), plugin.c_str());
+            continue;
+        }
+
+        if (status == "queued") {
+            bool online = callRelay([this, &devid]() {
+                              return relay_->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
+                          }) == "1";
+            if (!online) {
+                core_->db.pluginFinish(id, "failed", "设备离线", now);
+                continue;
+            }
+            if (needsFilePush(action)) {
+                // relay 仓库里的包路径 + 设备侧落点
+                std::string local;
+                std::string rel = j.value("file", std::string());
+                if (rel.empty() || !adminRepoPath(core_->cfg.file_dir, rel, local)) {
+                    core_->db.pluginFinish(id, "failed", "仓库里找不到插件包", now);
+                    continue;
+                }
+                std::string dev_root = callRelay([this, &devid]() { return relay_->fileDirOf(devid.c_str()); });
+                if (dev_root.empty()) {
+                    core_->db.pluginFinish(id, "failed", "设备没有上报文件目录", now);
+                    continue;
+                }
+                std::string sub = j.value("sub", std::string("plugins/stage"));
+                if (sub.empty()) sub = "plugins/stage";
+                std::string name = baseName(j.value("file", std::string()));
+                if (name.empty()) name = plugin + "-" + version + "-" + arch + ".so";
+                uint32_t ptid = 0;
+                std::string err;
+                std::string ok = callRelay([this, &devid, &local, &sub, &name, &j, &err, &ptid]() {
+                    return relay_->startFilePush(devid.c_str(), local.c_str(), sub.c_str(), name.c_str(),
+                                                 (uint64_t)j.value("size", 0LL),
+                                                 j.value("sha", std::string()), err, ptid)
+                               ? "1"
+                               : "0";
+                });
+                if (ok != "1") {
+                    core_->db.pluginFinish(id, "failed", err.empty() ? "开始推送失败" : err, now);
+                    continue;
+                }
+                core_->db.pluginSetPhase(id, "running", "pushing", ptid, "", now);
+                continue;
+            }
+
+            // 非安装动作：直接下发 sysop
+            json params;
+            params["id"] = plugin;
+            if (!version.empty()) params["version"] = version;
+            json payload;
+            payload["op"] = opOfAction(action);
+            payload["params"] = params;
+            uint32_t rid = 0;
+            std::string err;
+            std::string ok = callRelay([this, &devid, &payload, &err, &rid]() {
+                return relay_->startSysopQuery(devid.c_str(), payload.dump(), rid, err) ? "1" : "0";
+            });
+            if (ok != "1") {
+                core_->db.pluginFinish(id, "failed", err.empty() ? "设备离线" : err, now);
+                continue;
+            }
+            core_->db.pluginSetPhase(id, "running", "installing", rid, "", now);
+            continue;
+        }
+
+        if (status != "running") continue;
+
+        if (phase == "pushing") {
+            std::string p = callRelay([this, tid]() { return relay_->pushProgress((uint32_t)tid); });
+            json pg = json::parse(p, nullptr, false);
+            if (pg.is_discarded()) continue;
+            if (!pg.value("done", false)) continue;
+            if (!pg.value("ok", false)) {
+                std::string perr = pg.value("error", std::string("推送失败"));
+                if (perr == "mkdir failed" || perr == "bad begin" || perr == "open failed")
+                    perr = "设备未开启文件写入（agent 需要 --file-rw），无法接收插件包";
+                core_->db.pluginFinish(id, "failed", perr, now);
+                continue;
+            }
+            std::string dev_root = callRelay([this, &devid]() { return relay_->fileDirOf(devid.c_str()); });
+            std::string sub = j.value("sub", std::string("plugins/stage"));
+            std::string name = baseName(j.value("file", std::string()));
+            if (name.empty()) name = plugin + "-" + version + "-" + arch + ".so";
+            std::string path = dev_root + "/" + sub + "/" + name;
+            json params;
+            params["id"] = plugin;
+            params["path"] = path;
+            json payload;
+            payload["op"] = "plugin_install";
+            payload["params"] = params;
+            uint32_t rid = 0;
+            std::string err;
+            std::string ok = callRelay([this, &devid, &payload, &err, &rid]() {
+                return relay_->startSysopQuery(devid.c_str(), payload.dump(), rid, err) ? "1" : "0";
+            });
+            if (ok != "1") {
+                core_->db.pluginFinish(id, "failed", err.empty() ? "安装请求下发失败" : err, now);
+                continue;
+            }
+            core_->db.pluginSetPhase(id, "running", "installing", rid, "", now);
+            logf_("[plugin] install %s %s -> %s rid=%u", plugin.c_str(), version.c_str(), devid.c_str(), rid);
+            continue;
+        }
+
+        if (phase == "installing") {
+            std::string out = callRelay([this, tid]() { return relay_->takeSysopResult((uint32_t)tid); });
+            if (out.empty()) continue;
+            json r = json::parse(out, nullptr, false);
+            bool ok = r.is_object() && r.value("ok", false);
+            if (!ok) {
+                std::string err = r.is_object() ? r.value("error", std::string("执行失败")) : std::string("设备返回异常");
+                core_->db.pluginFinish(id, "failed", err, now);
+            } else {
+                core_->db.pluginFinish(id, "success", "", now);
+            }
+            logf_("[plugin] %s %s %s -> %s", action.c_str(), plugin.c_str(), version.c_str(), devid.c_str());
+            continue;
+        }
+    }
+}

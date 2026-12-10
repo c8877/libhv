@@ -832,8 +832,11 @@ int handleAgentSysop(const AdminDeps& d, const HttpContextPtr& ctx) {
         "host", "host_set", "time_set", "i2c", "spi",
         "wifi", "wifi_set", "modem", "modem_set", "ble", "ble_set",
         // 插件框架：插件列表/schema/调用与生命周期
-        "plugin_list", "plugin_schema", "plugin_call", "plugin_call_write", "plugin_install",
-        "plugin_load", "plugin_unload", "plugin_reload", "plugin_delete",
+        "plugin_list", "plugin_schema", "plugin_doc", "plugin_versions",
+        "plugin_call", "plugin_call_write", "plugin_install", "plugin_load",
+        "plugin_unload", "plugin_reload", "plugin_delete", "plugin_enable",
+        "plugin_uninstall", "plugin_delete_version", "plugin_rollback", "plugin_activate",
+        "plugin_batch",
     };
     static const std::set<std::string> kWriteOps = {
         "net_link", "net_rename", "net_addr_add", "net_addr_del",
@@ -843,7 +846,8 @@ int handleAgentSysop(const AdminDeps& d, const HttpContextPtr& ctx) {
         "host_set", "time_set", "wifi_set", "modem_set", "ble_set",
         // 写 op 走 plugin_call_write（relay 校验写权限）；plugin_call 只放行只读 op
         "plugin_call_write", "plugin_install", "plugin_load", "plugin_unload",
-        "plugin_reload", "plugin_delete",
+        "plugin_reload", "plugin_delete", "plugin_enable", "plugin_uninstall",
+        "plugin_delete_version", "plugin_rollback", "plugin_activate", "plugin_batch",
     };
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
@@ -925,8 +929,11 @@ static bool pluginOpWrite(const std::string& op) {
 
 int handleAgentPlugin(const AdminDeps& d, const HttpContextPtr& ctx) {
     static const std::set<std::string> kOps = {
-        "plugin_list", "plugin_schema", "plugin_call", "plugin_call_write", "plugin_install",
-        "plugin_load", "plugin_unload", "plugin_reload", "plugin_delete",
+        "plugin_list", "plugin_schema", "plugin_doc", "plugin_versions",
+        "plugin_call", "plugin_call_write", "plugin_install", "plugin_load",
+        "plugin_unload", "plugin_reload", "plugin_delete", "plugin_enable",
+        "plugin_uninstall", "plugin_delete_version", "plugin_rollback", "plugin_activate",
+        "plugin_batch",
     };
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {

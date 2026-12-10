@@ -235,18 +235,27 @@ journal。本地页与管理台共用 `rtunnel/shared/web/svc-ui.js`：
 
 ## 插件
 
-系统运维已经迁到插件 `libsysop.so`，agent 启动时从 `<二进制目录>/../plugins` 与
-`/opt/data/plugins` 加载；核心不再链接 `sysop_service.cpp`，`rtsysop::run` 只是到
-插件的桥。ABI、生命周期、目录与界面 schema 见
+系统运维已按功能拆成 6 个插件：`sysop-host`、`sysop-proc`、`sysop-svc`、`sysop-sec`、
+`sysop-net`、`sysop-dev`。agent 启动时从 `<二进制目录>/../plugins` 与
+`/opt/data/plugins` 加载；核心不再链接 `sysop_service.cpp`，`rtsysop::run` 按 op 归属
+转发到对应插件。ABI、版本目录、生命周期与界面 schema 见
 [`../design/agent-plugins.md`](../design/agent-plugins.md)。
 
-- 安装：先把 `.so` 上传到设备 `file_dir`，再在管理台设备页「插件」里填绝对路径安装；
-  文件也会落到 `/opt/data/plugins/<id>/lib<id>.so`。
-- 插件列表、schema 与调用走 `plugin_*` 系列 sysop op；只读调用是 `plugin_call`，写调用是
-  `plugin_call_write`（管理台需要 `device.plugin.write`），本地页只允许只读调用。
-- 插件内部符号用 hidden 可见性，只导出 `rt_plugin_entry/invoke/free`；C++ 运行时静态链接，
-  设备不需要 libstdc++。
+- 版本目录：`/opt/data/plugins/<id>/versions/<ver>/`，`current` 指向激活版本；
+  随包版本在 `<bin>/../plugins/<id>/`，删除现场版本后自动回落。
+- 安装包支持 `.so` 与 tar.gz（`plugin.json` + `.so` + `README.md`）；tar.gz 里的
+  `plugin.json` 决定版本与架构，设备上装出来的版本与仓库一致。
+- 插件列表/schema/文档/版本与调用走 `plugin_*` 系列 sysop op；管理台需要
+  `device.plugin.read`，写动作用 `device.plugin.write`，本地页只允许只读调用。
+- 插件内部符号用 hidden 可见性，只导出 `rt_plugin_entry/invoke/free`；本机构建静态
+  链接 C++ 运行时，交叉构建用设备自带 `libstdc++.so.6`。
 - 卸载/删除时若有调用未返回会等 5 秒后报 `busy`，不会把正在执行的插件代码从地址空间抽走。
+- 批量安装/回滚由 relay 插件平台完成（`POST /api/v1/plugins/deploy`）：先推送
+  tar.gz 到设备 `plugins/stage/`，再调用 `plugin_install`，逐设备记录结果。
+  推送依赖设备的文件写入能力（`--file-rw`）；没有开启时任务会明确报错，
+  这类设备仍可通过 agent 安装包随包更新插件。
+- 可写目录 `/opt/data/plugins` 由安装脚本创建并交给 rtunnel；插件状态文件
+  `plugins.json` 就放在这个目录里（`/opt/data/etc` 通常对 rtunnel 不可写）。
 
 ## 共享前端
 

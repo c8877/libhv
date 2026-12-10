@@ -1,0 +1,9 @@
+{
+  "id": "sysop-svc",
+  "name": "服务管理",
+  "version": "1.0.0",
+  "arch": "all",
+  "description": "systemd 服务启停与 journal 日志",
+  "agent_min": "1.5.0",
+  "default_enabled": true
+}

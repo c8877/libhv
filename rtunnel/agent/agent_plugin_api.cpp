@@ -18,26 +18,45 @@ bool startsWith(const std::string& s, const std::string& p) {
     return s.size() >= p.size() && s.compare(0, p.size(), p) == 0;
 }
 
+json versionJson(const rtplug::PluginVersion& v, const std::string& active) {
+    json o;
+    o["version"] = v.version;
+    o["sha256"] = v.sha256;
+    o["installed_at"] = v.installed_at;
+    o["builtin"] = v.builtin;
+    o["active"] = v.version == active;
+    if (!v.changelog.empty()) o["changelog"] = v.changelog;
+    return o;
+}
+
 json itemJson(const rtplug::PluginInfo& i) {
     json o;
     o["id"] = i.id;
     o["name"] = i.name;
     o["version"] = i.version;
+    o["active_version"] = i.active_version;
+    o["previous_version"] = i.previous_version;
+    o["arch"] = i.arch;
     o["description"] = i.description;
     o["enabled"] = i.enabled;
     o["loaded"] = i.loaded;
     o["builtin"] = i.builtin;
     o["error"] = i.error;
     o["has_ui"] = !i.ui_json.empty();
+    o["has_doc"] = i.has_doc;
     json ops = json::array();
     for (auto& op : i.ops) {
         json x;
         x["name"] = op.name;
         x["title"] = op.title;
         x["write"] = op.write;
+        x["timeout_ms"] = op.timeout_ms;
         ops.push_back(x);
     }
     o["ops"] = ops;
+    json vs = json::array();
+    for (auto& v : i.versions) vs.push_back(versionJson(v, i.active_version));
+    o["versions"] = vs;
     return o;
 }
 
@@ -59,6 +78,32 @@ bool underRoot(const std::string& path, const std::string& root) {
     return startsWith(path, r);
 }
 
+// 一次生命周期动作，安装与批量共用。
+bool runLifecycle(const std::string& action, const std::string& id, const std::string& version,
+                  std::string& err) {
+    if (action == "load" || action == "enable") return rtplug::enable(id, err);
+    if (action == "unload" || action == "uninstall") return rtplug::unload(id, err);
+    if (action == "reload") return rtplug::reload(id, err);
+    if (action == "delete") return rtplug::remove(id, err);
+    if (action == "delete_version") return rtplug::removeVersion(id, version, err);
+    if (action == "rollback") return rtplug::rollback(id, version, err);
+    if (action == "activate") return rtplug::activate(id, version, err);
+    err = "不支持的动作: " + action;
+    return false;
+}
+
+bool validAction(const std::string& a) {
+    static const char* k[] = {"load", "unload", "reload", "enable", "uninstall",
+                              "delete", "delete_version", "rollback", "activate"};
+    for (auto* x : k)
+        if (a == x) return true;
+    return false;
+}
+
+std::string stripPrefix(const std::string& op) {
+    return startsWith(op, "plugin_") ? op.substr(7) : op;
+}
+
 } // namespace
 
 bool isPluginOp(const std::string& op) {
@@ -67,8 +112,9 @@ bool isPluginOp(const std::string& op) {
 
 json handle(const std::string& op, const json& params, const std::vector<std::string>& staging_roots,
             bool local) {
-    if (local && op != "plugin_list" && op != "plugin_schema" && op != "plugin_call")
-        return fail("该操作只能在管理台执行");
+    const bool read_only = op == "plugin_list" || op == "plugin_schema" || op == "plugin_doc" ||
+                           op == "plugin_versions" || op == "plugin_call";
+    if (local && !read_only) return fail("该操作只能在管理台执行");
 
     if (op == "plugin_list") {
         json items = json::array();
@@ -77,9 +123,12 @@ json handle(const std::string& op, const json& params, const std::vector<std::st
     }
 
     std::string id = params.value("id", std::string());
-    if (op == "plugin_schema" || op == "plugin_call" || op == "plugin_call_write" || op == "plugin_load" ||
-        op == "plugin_unload" || op == "plugin_reload" || op == "plugin_delete") {
-        if (!rtplug::validId(id)) return fail("插件 id 不合法");
+    if (op == "plugin_schema" || op == "plugin_doc" || op == "plugin_versions" || op == "plugin_call" ||
+        op == "plugin_call_write" || op == "plugin_install" || op == "plugin_load" ||
+        op == "plugin_unload" || op == "plugin_reload" || op == "plugin_enable" ||
+        op == "plugin_uninstall" || op == "plugin_delete" || op == "plugin_delete_version" ||
+        op == "plugin_rollback" || op == "plugin_activate") {
+        if (op != "plugin_install" && !rtplug::validId(id)) return fail("插件 id 不合法");
     }
 
     if (op == "plugin_schema") {
@@ -90,6 +139,25 @@ json handle(const std::string& op, const json& params, const std::vector<std::st
         return json{{"ok", true}, {"data", json{{"id", id}, {"schema", ui}}}};
     }
 
+    if (op == "plugin_doc") {
+        rtplug::PluginInfo info;
+        if (!rtplug::get(id, info)) return fail("插件不存在");
+        return json{{"ok", true},
+                    {"data", json{{"id", id},
+                                  {"version", info.active_version},
+                                  {"doc", rtplug::doc(id)}}}};
+    }
+
+    if (op == "plugin_versions") {
+        rtplug::PluginInfo info;
+        if (!rtplug::get(id, info)) return fail("插件不存在");
+        return json{{"ok", true},
+                    {"data", json{{"id", id},
+                                  {"active_version", info.active_version},
+                                  {"previous_version", info.previous_version},
+                                  {"items", itemJson(info)["versions"]}}}};
+    }
+
     if (op == "plugin_call" || op == "plugin_call_write") {
         std::string pop = params.value("op", std::string());
         if (pop.empty()) return fail("缺少 op");
@@ -98,8 +166,7 @@ json handle(const std::string& op, const json& params, const std::vector<std::st
         rtplug::OpInfo oi;
         if (!rtplug::opInfo(id, pop, oi)) return fail("插件未声明该操作: " + pop);
         // 读入口不能调写 op；写入口由 relay 先校验 device.plugin.write。
-        if (oi.write && !want_write)
-            return fail("该操作需要 device.plugin.write 权限");
+        if (oi.write && !want_write) return fail("该操作需要 device.plugin.write 权限");
         json p = params.contains("params") && params["params"].is_object() ? params["params"] : json::object();
         rtplug::CallResult r = rtplug::call(id, pop, p.dump());
         json out = json::parse(r.body, nullptr, false);
@@ -118,9 +185,9 @@ json handle(const std::string& op, const json& params, const std::vector<std::st
         fseek(fp, 0, SEEK_END);
         long sz = ftell(fp);
         fseek(fp, 0, SEEK_SET);
-        if (sz <= 0 || sz > 16 * 1024 * 1024) {
+        if (sz <= 0 || sz > 32 * 1024 * 1024) {
             fclose(fp);
-            return fail("文件大小不合法");
+            return fail("文件大小不合法（最大 32MB）");
         }
         std::string data((size_t)sz, '\0');
         size_t got = fread(&data[0], 1, (size_t)sz, fp);
@@ -128,19 +195,62 @@ json handle(const std::string& op, const json& params, const std::vector<std::st
         if (got != (size_t)sz) return fail("读取文件失败");
         std::string base = rp.substr(rp.find_last_of('/') + 1);
         std::string err;
-        if (!rtplug::install(base, data, err)) return fail(err);
-        return json{{"ok", true}, {"data", json{{"id", base.substr(3, base.size() - 6)}}}};
+        bool ok = rtplug::install(base, data, err);
+        // 安装成功但加载失败时也会返回 false；此时把已安装的版本信息带回去
+        if (!ok && err.empty()) return fail("安装失败");
+        rtplug::PluginInfo info;
+        if (!rtplug::get(base.substr(3, base.size() > 6 ? base.size() - 6 : 0), info)) {
+            return ok ? json{{"ok", true}, {"data", json::object()}} : fail(err);
+        }
+        json d = json{{"id", info.id}, {"version", info.version}, {"active_version", info.active_version}};
+        if (ok) return json{{"ok", true}, {"data", d}};
+        d["error"] = err;
+        return json{{"ok", false}, {"error", err}, {"data", d}};
     }
 
-    if (op == "plugin_load" || op == "plugin_unload" || op == "plugin_reload" || op == "plugin_delete") {
+    if (op == "plugin_batch") {
+        std::string action = stripPrefix(params.value("op", std::string()));
+        if (!validAction(action)) return fail("不支持的批量动作");
+        if (!params.contains("ids") || !params["ids"].is_array() || params["ids"].empty())
+            return fail("ids 不能为空");
+        if (params["ids"].size() > 64) return fail("一次最多 64 个插件");
+        std::string version = params.value("version", std::string());
+        json results = json::array();
+        int okn = 0;
+        for (auto& it : params["ids"]) {
+            if (!it.is_string()) continue;
+            std::string pid = it.get<std::string>();
+            json r;
+            r["id"] = pid;
+            if (!rtplug::validId(pid)) {
+                r["ok"] = false;
+                r["error"] = "插件 id 不合法";
+                results.push_back(r);
+                continue;
+            }
+            std::string err;
+            bool ok = runLifecycle(action, pid, version, err);
+            r["ok"] = ok;
+            if (!ok) r["error"] = err;
+            else ++okn;
+            results.push_back(r);
+        }
+        return json{{"ok", true},
+                    {"data", json{{"action", action}, {"total", (int)results.size()}, {"ok_count", okn},
+                                  {"items", results}}}};
+    }
+
+    if (op == "plugin_load" || op == "plugin_unload" || op == "plugin_reload" || op == "plugin_enable" ||
+        op == "plugin_uninstall" || op == "plugin_delete" || op == "plugin_delete_version" ||
+        op == "plugin_rollback" || op == "plugin_activate") {
         std::string err;
-        bool ok = false;
-        if (op == "plugin_load") ok = rtplug::load(id, err);
-        else if (op == "plugin_unload") ok = rtplug::unload(id, err);
-        else if (op == "plugin_reload") ok = rtplug::reload(id, err);
-        else ok = rtplug::remove(id, err);
+        std::string version = params.value("version", std::string());
+        bool ok = runLifecycle(stripPrefix(op), id, version, err);
         if (!ok) return fail(err);
-        return json{{"ok", true}, {"data", json{{"id", id}}}};
+        rtplug::PluginInfo info;
+        rtplug::get(id, info);
+        return json{{"ok", true},
+                    {"data", json{{"id", id}, {"version", info.active_version}, {"loaded", info.loaded}}}};
     }
 
     return fail("不支持的插件操作");

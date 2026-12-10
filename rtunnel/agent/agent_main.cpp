@@ -410,11 +410,14 @@ int AgentApp::run(int argc, char** argv) {
         const char* pd = getenv("RTUNNEL_PLUGIN_DIR");
         const char* ps = getenv("RTUNNEL_PLUGIN_STATE");
         pc.primary_dir = (pd && pd[0]) ? pd : data_root + "/plugins";
-        pc.state_file = (ps && ps[0]) ? ps : etc + "/plugins.json";
+        // 状态文件放在可写的插件目录里：/opt/data/etc 通常是 root:rtunnel 0750，
+        // agent 以 rtunnel 运行时无法原子替换（rename 需要目录写权限）。
+        pc.state_file = (ps && ps[0]) ? ps : pc.primary_dir + "/plugins.json";
         std::string bin = self_path.substr(0, self_path.find_last_of('/'));
         pc.bundled_dirs.push_back(bin + "/../plugins");
         pc.bundled_dirs.push_back(bin + "/plugins");
         pc.agent_version = hv_version();
+        pc.arch = otaHostArch();
         rtplug::init(pc);
     }
     if (otaUnderSystemd() && hasOtaPending()) {

@@ -1,0 +1,9 @@
+{
+  "id": "sysop-dev",
+  "name": "外设",
+  "version": "1.0.0",
+  "arch": "all",
+  "description": "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI",
+  "agent_min": "1.5.0",
+  "default_enabled": true
+}

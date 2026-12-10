@@ -13,36 +13,48 @@ const h = require('../lib/harness')
 
   const list = await (await sysop('plugin_list')).json()
   const items = (list.data && list.data.items) || []
-  const sp = items.find((x) => x.id === 'sysop')
-  h.check('插件列表包含 sysop', !!sp, items.map((x) => x.id))
-  h.check('sysop 已加载且随包', sp && sp.loaded === true && sp.builtin === true, sp && sp.error)
-  h.check('声明 op 白名单', sp && sp.ops.some((x) => x.name === 'info') &&
-    sp.ops.some((x) => x.name === 'user_lock' && x.write === true), sp && sp.ops.length)
+  const ids = items.map((x) => x.id)
+  h.check('插件按功能拆分', ['sysop-host', 'sysop-proc', 'sysop-svc', 'sysop-sec', 'sysop-net', 'sysop-dev']
+    .every((id) => ids.includes(id)), ids)
+  const host = items.find((x) => x.id === 'sysop-host')
+  h.check('sysop-host 已加载且随包', host && host.loaded === true && host.builtin === true, host && host.error)
+  h.check('声明 op 白名单', host && host.ops.some((x) => x.name === 'info') &&
+    host.ops.some((x) => x.name === 'host_set' && x.write === true), host && host.ops.length)
+  h.check('带版本信息', host && (host.versions || []).length > 0 &&
+    (host.versions[0].version || '').length > 0, host && host.versions)
+  h.check('随包插件带说明', host && host.has_doc === true, host && host.has_doc)
 
-  const schema = await (await sysop('plugin_schema', { id: 'sysop' })).json()
+  const schema = await (await sysop('plugin_schema', { id: 'sysop-host' })).json()
   const nav = (schema.data && schema.data.schema && schema.data.schema.nav) || []
-  h.check('schema 带分组', nav.length >= 8 && nav.some((g) => g.id === 'users'), nav.map((g) => g.id))
+  h.check('schema 带分组', nav.length >= 2 && nav.some((g) => g.id === 'host'), nav.map((g) => g.id))
   h.check('设备分组是数据卡片', nav.some((g) => g.id === 'host' && (g.cards || []).some((c) => c.type === 'kv')), '')
 
-  const call = await (await sysop('plugin_call', { id: 'sysop', op: 'info' })).json()
-  h.check('plugin_call 转发到 sysop', call.ok === true && call.data.agent_pid > 0, call.error || '')
+  const doc = await (await sysop('plugin_doc', { id: 'sysop-host' })).json()
+  h.check('返回 Markdown 说明', doc.ok === true && /操作/.test((doc.data || {}).doc || ''), doc.error || '')
 
-  const readWrite = await (await sysop('plugin_call', { id: 'sysop', op: 'user_lock', params: { name: 'root', action: 'lock' } })).json()
+  const call = await (await sysop('plugin_call', { id: 'sysop-host', op: 'info' })).json()
+  h.check('plugin_call 转发到宿主插件', call.ok === true && call.data.agent_pid > 0, call.error || '')
+
+  const versions = await (await sysop('plugin_versions', { id: 'sysop-host' })).json()
+  h.check('版本列表带当前版本', versions.ok === true &&
+    (versions.data.items || []).some((v) => v.active === true), versions.error || '')
+
+  const readWrite = await (await sysop('plugin_call', { id: 'sysop-sec', op: 'user_lock', params: { name: 'root', action: 'lock' } })).json()
   h.check('只读入口不能调写 op', readWrite.ok === false && /device\.plugin\.write/.test(readWrite.error || ''), readWrite)
 
-  const undeclared = await (await sysop('plugin_call', { id: 'sysop', op: 'nope' })).json()
+  const undeclared = await (await sysop('plugin_call', { id: 'sysop-host', op: 'nope' })).json()
   h.check('未声明的 op 被拒', undeclared.ok === false && /未声明/.test(undeclared.error || ''), undeclared)
 
   // 卸载后 sysop 的旧入口也必须一起不可用，不能出现「插件卸了但功能还在」
-  const un = await (await sysop('plugin_unload', { id: 'sysop' })).json()
-  h.check('卸载 sysop', un.ok === true, un.error || '')
-  const afterUnload = await (await sysop('info', {})).json()
-  h.check('卸载后 sysop 调用给出明确原因', afterUnload.ok === false && /未加载/.test(afterUnload.error || ''),
+  const un = await (await sysop('plugin_unload', { id: 'sysop-host' })).json()
+  h.check('卸载 sysop-host', un.ok === true, un.error || '')
+  const afterUnload = await (await sysop('host', {})).json()
+  h.check('卸载后 sysop 调用给出明确原因', afterUnload.ok === false && /sysop-host/.test(afterUnload.error || ''),
     afterUnload)
 
-  const back = await (await sysop('plugin_reload', { id: 'sysop' })).json()
-  h.check('重载 sysop', back.ok === true, back.error || '')
-  const afterReload = await (await sysop('info', {})).json()
+  const back = await (await sysop('plugin_reload', { id: 'sysop-host' })).json()
+  h.check('重载 sysop-host', back.ok === true, back.error || '')
+  const afterReload = await (await sysop('host', {})).json()
   h.check('重载后 sysop 恢复', afterReload.ok === true, afterReload.error || '')
 
   const badInstall = await (await sysop('plugin_install', { path: '/tmp/not-exist.so' })).json()
@@ -56,10 +68,10 @@ const h = require('../lib/harness')
   h.check('设备分组渲染 kv 卡片', cards.includes('设备信息'), cards)
   h.check('kv 有主机名', (await p.locator('.plg-kv').first().innerText()).includes('主机名'), '')
 
-  await p.locator('.plg-tabs .el-tabs__item', { hasText: '用户' }).click()
+  await p.locator('.plg-tabs .el-tabs__item', { hasText: '资源限制' }).click()
   await p.waitForTimeout(1200)
   const rows = await p.locator('.plg-table tbody tr').count()
-  h.check('用户分组渲染表格', rows > 0, rows)
+  h.check('资源限制渲染表格', rows > 0, rows)
 
   const errText = await p.locator('.plg-view').innerText()
   h.check('插件页无错误提示', !/加载失败|插件不存在|未加载插件/.test(errText), errText.slice(0, 120))

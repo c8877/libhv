@@ -44,7 +44,13 @@
         <el-table-column label="来源" width="80">
           <template #default="{ row }">{{ row.builtin ? '随包' : '安装' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="230" fixed="right">
+        <el-table-column label="默认加载" width="96">
+          <template #default="{ row }">
+            <el-switch :model-value="row.enabled" size="small" :disabled="!canWrite"
+                       @change="(v) => setEnabled(row, v)" />
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="270" fixed="right">
           <template #default="{ row }">
             <el-button link size="small" type="primary" :disabled="!canWrite || row.loaded"
                        @click="action(row, 'plugin_load', '加载')">加载</el-button>
@@ -52,11 +58,47 @@
                        @click="action(row, 'plugin_unload', '卸载')">卸载</el-button>
             <el-button link size="small" :disabled="!canWrite || !row.loaded"
                        @click="action(row, 'plugin_reload', '重载')">重载</el-button>
+            <el-button link size="small" :disabled="!row.has_doc" @click="openDoc(row)">文档</el-button>
             <el-button link size="small" type="danger" :disabled="!canWrite || row.builtin"
                        @click="remove(row)">删除</el-button>
           </template>
         </el-table-column>
         <template #empty><el-empty description="还没有插件" :image-size="46" /></template>
+      </el-table>
+    </section>
+
+    <section v-if="selected" class="plg-card">
+      <div class="plg-card-h">
+        <span class="plg-card-t">版本</span>
+        <span class="plg-sub">当前 {{ selected.active_version || selected.version || '—' }}
+          <template v-if="selected.previous_version"> · 上一版 {{ selected.previous_version }}</template>
+        </span>
+        <span class="spacer" />
+        <el-button link type="primary" size="small" :loading="verLoading" @click="loadVersions">刷新</el-button>
+      </div>
+      <el-table :data="selected.versions || []" size="small" class="plg-table">
+        <el-table-column prop="version" label="版本" width="150" />
+        <el-table-column label="来源" width="90">
+          <template #default="{ row }">{{ row.builtin ? '随包' : '安装' }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag v-if="row.active" type="success" size="small">当前</el-tag>
+            <el-tag v-else-if="row.version === selected.previous_version" type="warning" size="small">上一版</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="installed_at" label="安装时间" min-width="160">
+          <template #default="{ row }">{{ fmtTime(row.installed_at) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="150" fixed="right">
+          <template #default="{ row }">
+            <el-button link size="small" type="primary" :disabled="!canWrite || row.active"
+                       @click="switchVersion(row)">切换</el-button>
+            <el-button link size="small" type="danger" :disabled="!canWrite || row.active || row.builtin"
+                       @click="removeVersion(row)">删除</el-button>
+          </template>
+        </el-table-column>
+        <template #empty><el-empty description="没有版本信息（旧布局插件）" :image-size="42" /></template>
       </el-table>
     </section>
 
@@ -70,6 +112,11 @@
                 :image-size="54" />
     </template>
     <el-empty v-else-if="!selected" description="设备上没有安装插件" :image-size="54" />
+
+    <el-drawer v-model="docOpen" :title="'插件文档 · ' + (docTitle || '')" size="640px">
+      <MarkdownView v-if="docText" :source="docText" />
+      <el-empty v-else description="该插件没有提供说明文档" :image-size="54" />
+    </el-drawer>
   </div>
 </template>
 
@@ -95,7 +142,12 @@ const loading = ref(false)
 const err = ref('')
 const installPath = ref('')
 const installing = ref(false)
-const canWrite = computed(() => props.isLocal || can('device.plugin.write'))
+const verLoading = ref(false)
+const docOpen = ref(false)
+const docText = ref('')
+const docTitle = ref('')
+// 本地页没有账号体系，插件只读：安装/开关/删除都由管理台做
+const canWrite = computed(() => !props.isLocal && can('device.plugin.write'))
 
 const selected = computed(() => plugins.value.find((p) => p.id === current.value) || null)
 const nav = computed(() => (schema.value && Array.isArray(schema.value.nav)) ? schema.value.nav : [])
@@ -125,8 +177,10 @@ async function loadList() {
     }
     plugins.value = (r.data && r.data.items) || []
     const ids = plugins.value.map((p) => p.id)
-    if (!ids.includes(current.value)) current.value = ids[0] || ''
+    if (!ids.includes(current.value))
+      current.value = ids.includes('sysop-host') ? 'sysop-host' : (ids[0] || '')
     await loadSchema()
+    if (selected.value) await loadVersions()
   } catch (e) {
     err.value = e.message || String(e)
   } finally {
@@ -171,6 +225,79 @@ async function remove(row) {
     return
   }
   await action(row, 'plugin_delete', '删除')
+}
+
+function fmtTime(ms) {
+  if (!ms) return '—'
+  const d = new Date(Number(ms))
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+async function setEnabled(row, v) {
+  const r = await call(v ? 'plugin_enable' : 'plugin_unload', { id: row.id })
+  if (!r || r.ok !== true) {
+    ElMessage.error((r && r.error) || '操作失败')
+    return
+  }
+  ElMessage.success(v ? '已设为默认加载' : '已停止加载（文件保留）')
+  await loadList()
+}
+
+async function loadVersions() {
+  if (!selected.value) return
+  verLoading.value = true
+  try {
+    const r = await call('plugin_versions', { id: selected.value.id })
+    if (r && r.ok && r.data) {
+      const idx = plugins.value.findIndex((p) => p.id === selected.value.id)
+      if (idx >= 0) {
+        plugins.value[idx].versions = r.data.items || []
+        plugins.value[idx].active_version = r.data.active_version || ''
+        plugins.value[idx].previous_version = r.data.previous_version || ''
+      }
+    }
+  } finally {
+    verLoading.value = false
+  }
+}
+
+async function switchVersion(row) {
+  try {
+    await ElMessageBox.confirm('切换到版本 ' + row.version + ' 并重新加载插件？', '切换版本', { type: 'warning' })
+  } catch (e) {
+    return
+  }
+  const r = await call('plugin_activate', { id: selected.value.id, version: row.version })
+  if (!r || r.ok !== true) {
+    ElMessage.error((r && r.error) || '切换失败')
+    return
+  }
+  ElMessage.success('已切换到 ' + row.version)
+  await loadList()
+}
+
+async function removeVersion(row) {
+  try {
+    await ElMessageBox.confirm('删除版本 ' + row.version + '？该版本的 .so 会被移除。', '删除版本', { type: 'warning' })
+  } catch (e) {
+    return
+  }
+  const r = await call('plugin_delete_version', { id: selected.value.id, version: row.version })
+  if (!r || r.ok !== true) {
+    ElMessage.error((r && r.error) || '删除失败')
+    return
+  }
+  ElMessage.success('已删除')
+  await loadList()
+}
+
+async function openDoc(row) {
+  docTitle.value = row.name || row.id
+  docText.value = ''
+  docOpen.value = true
+  const r = await call('plugin_doc', { id: row.id })
+  if (r && r.ok && r.data) docText.value = r.data.doc || ''
 }
 
 async function install() {

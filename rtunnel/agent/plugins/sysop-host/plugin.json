@@ -1,0 +1,9 @@
+{
+  "id": "sysop-host",
+  "name": "主机与系统",
+  "version": "1.0.0",
+  "arch": "all",
+  "description": "设备信息、主机名与时间、资源限制、崩溃转储、RTC",
+  "agent_min": "1.5.0",
+  "default_enabled": true
+}

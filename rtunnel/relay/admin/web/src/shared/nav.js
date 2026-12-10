@@ -33,6 +33,7 @@ export const NAV_GROUPS = [
       { path: '/distribute', icon: 'Upload', perm: 'dist.write' },
       { path: '/tasks', icon: 'List', perm: 'dist.read' },
       { path: '/ota', icon: 'Refresh', perm: ['dist.write', 'device.view', 'repo.read'] },
+      { path: '/plugins', icon: 'Box', perm: 'plugin.read' },
     ],
   },
   {
