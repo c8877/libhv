@@ -104,18 +104,30 @@ const char* kOps = R"JSON([
 // 界面只给说明与用法：真正有数据的场景是设备详情「存储」页，那里会按挂载点
 // 选目录；插件页自动扫整盘会把单核设备占满，不做。
 const char* kUi = R"JSON({
- "title":"分区目录统计",
- "nav":[
-  {"id":"storage","label":"统计","cards":[
-    {"id":"storage-text","type":"text","title":"说明","load":"about","key":"text"}
-  ]}
- ]})JSON";
+ "title": "分区目录统计",
+ "nav": [
+  {
+   "id": "storage",
+   "label": "统计",
+   "cards": [
+    {
+     "id": "storage-text",
+     "type": "text",
+     "title": "使用说明",
+     "load": "about",
+     "key": "text",
+     "plain": true
+    }
+   ]
+  }
+ ]
+})JSON";
 
 const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-storage",
     "分区目录统计",
-    "1.1.0",
+    "1.2.0",
     "目录占用扫描、进度快照与结果缓存",
     kUi,
     kOps,

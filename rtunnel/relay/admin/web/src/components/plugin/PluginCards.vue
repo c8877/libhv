@@ -1,6 +1,6 @@
 <template>
   <div class="plg-cards">
-    <section v-for="c in cards" :key="cardKey(c)" class="plg-card">
+    <section v-for="c in cards" v-show="showCard(c)" :key="cardKey(c)" class="plg-card">
       <div class="plg-card-h">
         <span class="plg-card-t">{{ c.title || '' }}</span>
         <span v-if="c.sub" class="plg-sub">{{ c.sub }}</span>
@@ -9,106 +9,146 @@
         <el-button v-if="c.load" size="small" :loading="st(c).loading" @click="loadCard(c)">刷新</el-button>
       </div>
 
-      <el-alert v-if="st(c).err" type="error" :closable="false" show-icon :title="st(c).err" />
+      <!-- 同一 op/参数的卡片会共享一次请求：错误只在第一张卡片上报一次，别刷屏 -->
+      <el-alert v-if="showErr(c)" type="error" :closable="false" show-icon :title="st(c).err" />
 
-      <template v-if="c.type === 'kv'">
-        <el-descriptions :column="c.columns || 2" border size="small" class="plg-kv">
-          <el-descriptions-item v-for="it in c.items || []" :key="it.key" :label="it.label">
-            <span :class="{ mono: it.format === 'mono' }">{{ fmt(vget(st(c).data, it.key), it.format) }}</span>
-          </el-descriptions-item>
-        </el-descriptions>
-      </template>
+      <div v-loading="st(c).loading" class="plg-card-body">
+        <template v-if="c.type === 'kv'">
+          <el-descriptions :column="kvColumns(c)" border size="small" class="plg-kv">
+            <el-descriptions-item v-for="it in c.items || []" :key="it.key" :label="it.label">
+              <span :class="{ mono: it.format === 'mono' }">{{ fmt(vget(st(c).data, it.key), it.format) }}</span>
+            </el-descriptions-item>
+          </el-descriptions>
+        </template>
 
-      <template v-else-if="c.type === 'table'">
-        <el-table :data="pageRows(c)" size="small" class="plg-table" :max-height="c.max_height || 460"
-                  @sort-change="(e) => onSort(c, e)">
-          <el-table-column v-for="col in c.columns || []" :key="col.key" :prop="col.key" :label="col.label"
-                           :width="col.width" :min-width="col.min_width || 120"
-                           :sortable="col.sortable === false ? false : 'custom'"
-                           :align="col.align || 'left'" show-overflow-tooltip>
-            <template #default="{ row }">
-              <el-tag v-if="col.format === 'tag'" size="small" effect="plain"
-                      :type="tagType(row[col.key])">{{ fmt(row[col.key], col.format, col) }}</el-tag>
-              <span v-else :class="{ mono: col.format === 'mono' }">{{ fmt(row[col.key], col.format, col) }}</span>
+        <template v-else-if="c.type === 'table'">
+          <el-table :data="pageRows(c)" size="small" stripe class="plg-table"
+                    :max-height="c.max_height || 460"
+                    :default-sort="c.default_sort || undefined"
+                    @sort-change="(e) => onSort(c, e)">
+            <template v-for="col in columnsOf(c)" :key="col.key">
+              <!-- 列少时用一条空白列吃掉剩余宽度，数据列保持紧凑，不会全挤到最右边 -->
+              <el-table-column v-if="col.filler" label="" min-width="10" />
+              <el-table-column v-else :prop="col.key" :label="col.label"
+                               :width="col.width" :min-width="col.min_width || 120"
+                               :sortable="col.sortable === false ? false : 'custom'"
+                               :align="col.align || (col.format === 'percent' || col.format === 'bytes' || col.format === 'kbytes' ? 'right' : 'left')"
+                               show-overflow-tooltip>
+                <template #default="{ row }">
+                  <el-tag v-if="col.format === 'tag'" size="small" effect="plain"
+                          :type="tagType(row[col.key])">{{ fmt(row[col.key], col.format, col) }}</el-tag>
+                  <span v-else :class="{ mono: col.format === 'mono' }">{{ fmt(row[col.key], col.format, col) }}</span>
+                </template>
+              </el-table-column>
             </template>
-          </el-table-column>
-          <el-table-column v-if="(c.actions || []).length" label="操作" :width="c.action_width || 150" fixed="right">
-            <template #default="{ row }">
-              <el-button v-for="a in visibleActions(c, row)" :key="a.label" link size="small"
-                         :type="a.danger ? 'danger' : 'primary'"
-                         :disabled="!canWrite && writeOps.includes(a.op)"
-                         @click="runAction(c, a, row)">
-                {{ a.label }}
-              </el-button>
+            <el-table-column v-if="(c.actions || []).length && hasAnyAction(c)" label="操作"
+                             :width="actionWidth(c)" fixed="right">
+              <template #default="{ row }">
+                <el-button v-for="a in visibleActions(c, row)" :key="a.label" link size="small"
+                           :type="a.danger ? 'danger' : 'primary'"
+                           :disabled="!canWrite && writeOps.includes(a.op)"
+                           @click="runAction(c, a, row)">
+                  {{ a.label }}
+                </el-button>
+              </template>
+            </el-table-column>
+            <template #empty>
+              <el-empty :description="st(c).err ? '未能读取' : (c.empty || '暂无数据')" :image-size="46" />
             </template>
-          </el-table-column>
-          <template #empty>
-            <el-empty :description="c.empty || '暂无数据'" :image-size="46" />
-          </template>
-        </el-table>
-        <div v-if="(rows(c).length || 0) > pageSize(c)" class="plg-pager">
-          <el-pagination layout="prev, pager, next" :total="rows(c).length"
-                         :page-size="pageSize(c)" :current-page="st(c).page"
-                         @current-change="(p) => (st(c).page = p)" />
-        </div>
-      </template>
-
-      <template v-else-if="c.type === 'form'">
-        <el-form :model="st(c).form" label-width="96px" class="plg-form" @submit.prevent>
-          <el-form-item v-for="f in visibleFields(c)" :key="f.key" :label="f.label"
-                        :required="!!f.required">
-            <el-select v-if="f.type === 'select'" v-model="st(c).form[f.key]" :placeholder="f.placeholder || ''"
-                       filterable clearable class="plg-field">
-              <el-option v-for="o in optionsOf(c, f)" :key="o.value" :label="o.label" :value="o.value" />
-            </el-select>
-            <el-switch v-else-if="f.type === 'switch'" v-model="st(c).form[f.key]" />
-            <el-input-number v-else-if="f.type === 'number'" v-model="st(c).form[f.key]" :min="f.min" :max="f.max"
-                             controls-position="right" class="plg-field" />
-            <el-input v-else-if="f.type === 'textarea'" v-model="st(c).form[f.key]" type="textarea"
-                      :rows="f.rows || 3" :placeholder="f.placeholder || ''" class="plg-field" />
-            <el-input v-else v-model="st(c).form[f.key]" :placeholder="f.placeholder || '请输入'"
-                      :type="f.type === 'password' ? 'password' : 'text'" clearable class="plg-field" />
-            <div v-if="f.hint" class="plg-hint">{{ f.hint }}</div>
-          </el-form-item>
-          <div class="plg-form-acts">
-            <el-button type="primary" :loading="st(c).saving"
-                       :disabled="formInvalid(c) || (!canWrite && writeOps.includes(c.submit))"
-                       @click="submitForm(c)">{{ c.submit_text || '提交' }}</el-button>
+          </el-table>
+          <div v-if="!canWrite && hasAnyAction(c)" class="plg-hint plg-table-hint">
+            {{ isLocal ? '本地页只读，行内操作请在管理台执行' : '需要「管理插件」权限才能执行行内操作' }}
           </div>
-        </el-form>
-      </template>
+          <div v-if="totalOf(c) > pageSize(c)" class="plg-pager">
+            <el-pagination layout="total, prev, pager, next" :total="totalOf(c)"
+                           :page-size="pageSize(c)" :current-page="st(c).page"
+                           @current-change="(p) => onPage(c, p)" />
+          </div>
+        </template>
 
-      <template v-else-if="c.type === 'text'">
-        <div v-if="c.meta && c.meta.length" class="plg-meta">
-          <el-tag v-for="m in c.meta" :key="m.key" size="small" effect="plain">
-            {{ m.label }}{{ fmt(vget(st(c).data, m.key), m.format) }}
-          </el-tag>
-          <span class="spacer" />
-          <el-button link type="primary" size="small" @click="copyText(textOf(c))">复制</el-button>
-        </div>
-        <pre class="plg-pre">{{ textOf(c) }}</pre>
-      </template>
+        <template v-else-if="c.type === 'form'">
+          <el-form :ref="(el) => setFormRef(c, el)" :model="st(c).form" :rules="rulesOf(c)"
+                   label-width="96px" class="plg-form" @submit.prevent>
+            <el-form-item v-for="f in visibleFields(c)" :key="f.key" :label="f.label" :prop="f.key">
+              <el-select v-if="f.type === 'select'" v-model="st(c).form[f.key]"
+                         :placeholder="f.placeholder || '请选择'" filterable clearable class="plg-field">
+                <el-option v-for="o in optionsOf(c, f)" :key="o.value" :label="o.label" :value="o.value" />
+              </el-select>
+              <el-switch v-else-if="f.type === 'switch'" v-model="st(c).form[f.key]" />
+              <el-input-number v-else-if="f.type === 'number'" v-model="st(c).form[f.key]"
+                               :min="f.min" :max="f.max" controls-position="right" class="plg-num" />
+              <el-input v-else-if="f.type === 'textarea'" v-model="st(c).form[f.key]" type="textarea"
+                        :rows="f.rows || 3" :placeholder="f.placeholder || ''" class="plg-field" />
+              <el-input v-else v-model="st(c).form[f.key]" :placeholder="f.placeholder || '请输入'"
+                        :type="f.type === 'password' ? 'password' : 'text'" clearable class="plg-field" />
+              <div v-if="f.hint" class="plg-hint">{{ f.hint }}</div>
+            </el-form-item>
+            <div class="plg-form-acts">
+              <el-button type="primary" :loading="st(c).saving"
+                         :disabled="(!canWrite && writeOps.includes(c.submit)) || !available"
+                         @click="submitForm(c)">{{ c.submit_text || '提交' }}</el-button>
+              <span v-if="c.submit_hint" class="plg-hint">{{ c.submit_hint }}</span>
+              <span v-if="!canWrite && writeOps.includes(c.submit)" class="plg-hint">
+                {{ isLocal ? '本地页只读，写操作请在管理台执行' : '需要「管理插件」权限' }}
+              </span>
+            </div>
+          </el-form>
+          <!-- 提交类表单直接把结果放在卡片里（诊断、ping、日志），不用再单独放一张文本卡片 -->
+          <div v-if="c.show_result && st(c).result" class="plg-result">
+            <div class="plg-result-h">
+              <span class="plg-sub">{{ c.result_title || '输出' }}</span>
+              <el-tag v-for="m in c.result_meta || []" :key="m.key" size="small" effect="plain">
+                {{ m.label }}{{ fmt(vget(st(c).result, m.key), m.format) }}
+              </el-tag>
+              <span class="spacer" />
+              <el-button link type="primary" size="small" @click="copyText(resultText(c))">复制</el-button>
+            </div>
+            <pre v-if="resultText(c)" class="plg-pre">{{ resultText(c) }}</pre>
+            <el-empty v-else description="没有输出" :image-size="40" />
+          </div>
+        </template>
 
-      <template v-else-if="c.type === 'actions'">
-        <div class="plg-actions">
-          <el-button v-for="a in c.items || []" :key="a.label" :type="a.danger ? 'danger' : 'primary'"
-                     :loading="st(c).saving" :disabled="!canWrite && writeOps.includes(a.op)"
-                     @click="runAction(c, a, null)">
-            {{ a.label }}
-          </el-button>
-        </div>
-      </template>
+        <template v-else-if="c.type === 'text'">
+          <div v-if="c.meta && c.meta.length" class="plg-meta">
+            <el-tag v-for="m in c.meta" :key="m.key" size="small" effect="plain">
+              {{ m.label }}{{ fmt(vget(st(c).data, m.key), m.format) }}
+            </el-tag>
+            <span class="spacer" />
+            <el-button link type="primary" size="small" @click="copyText(textOf(c))">复制</el-button>
+          </div>
+          <pre v-if="textOf(c) && !c.plain" class="plg-pre">{{ textOf(c) }}</pre>
+          <div v-else-if="textOf(c) && c.plain" class="plg-text">{{ textOf(c) }}</div>
+          <el-empty v-else-if="!st(c).loading"
+                    :description="st(c).err ? '未能读取' : (c.empty || '没有输出')" :image-size="42" />
+        </template>
 
-      <div v-else-if="c.type !== 'html'" class="plg-hint">未知卡片类型：{{ c.type }}</div>
+        <template v-else-if="c.type === 'actions'">
+          <div class="plg-actions">
+            <el-button v-for="a in c.items || []" :key="a.label" :type="a.danger ? 'danger' : 'primary'"
+                       :loading="st(c).saving" :disabled="(!canWrite && writeOps.includes(a.op)) || !available"
+                       @click="runAction(c, a, null)">
+              {{ a.label }}
+            </el-button>
+          </div>
+          <div v-if="c.hint" class="plg-hint plg-actions-hint">{{ c.hint }}</div>
+          <div v-if="!canWrite && (c.items || []).some((a) => writeOps.includes(a.op))"
+               class="plg-hint plg-actions-hint">
+            {{ isLocal ? '本地页只读，写操作请在管理台执行' : '需要「管理插件」权限' }}
+          </div>
+        </template>
+
+        <div v-else-if="c.type !== 'html'" class="plg-hint">未知卡片类型：{{ c.type }}</div>
+      </div>
     </section>
   </div>
 </template>
 
 <script setup>
-import { onMounted, reactive, watch } from 'vue'
+import { computed, onMounted, reactive, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { copyText } from '@/shared/utils.js'
+import { useBreakpoint } from '@/shared/useBreakpoint.js'
 
 const props = defineProps({
   cards: { type: Array, default: () => [] },
@@ -121,21 +161,48 @@ const props = defineProps({
   // 插件未加载时不去调用 op（只会得到一串「未加载」错误），只渲染静态结构
   available: { type: Boolean, default: true },
 })
-const emit = defineEmits(['refresh'])
-
+const { isPhone } = useBreakpoint()
 const state = reactive({})
+const formRefs = {}
+const inflight = new Map()
 
 function st(c) {
   const key = cardKey(c)
-  if (!state[key]) state[key] = { data: null, err: '', loading: false, saving: false, form: {}, page: 1, sort: null }
+  if (!state[key]) {
+    state[key] = { data: null, err: '', loading: false, saving: false, form: {}, page: 1, sort: null, result: null, cols: null }
+  }
   return state[key]
 }
 function cardKey(c) { return c.id || c.title || c.type || 'card' }
+function showErr(c) {
+  const e = st(c).err
+  if (!e) return false
+  const i = props.cards.indexOf(c)
+  return !props.cards.slice(0, i).some((x) => st(x).err === e)
+}
 
 function call(op, params) {
   const sysop = props.writeOps.includes(op) ? 'plugin_call_write' : 'plugin_call'
+  // 插件调用的参数必须放在 params 里：agent 对 plugin_call 只取
+  // params.params 传给插件，平铺在顶层会被静默丢弃（表现为表单/排序/分页全无效）。
   return Api.post('/api/v1/agents/' + encodeURIComponent(props.devid) + '/plugin',
-    { op: sysop, params: Object.assign({ id: props.pluginId, op }, params || {}) })
+    { op: sysop, params: { id: props.pluginId, op, params: params || {} } })
+}
+
+// 卡片参数：params / load_params 都支持（插件 schema 用的是 load_params）。
+// 分页表格额外带 page/page_size/sort/dir，由插件按全量排序后再切片。
+function cardParams(c, extra) {
+  const s = st(c)
+  const out = Object.assign({}, c.params || {}, c.load_params || {}, extra || {})
+  if (c.server_page) {
+    out.page = s.page
+    out.page_size = pageSize(c)
+    if (s.sort && c.sort_map && c.sort_map[s.sort.prop]) {
+      out.sort = c.sort_map[s.sort.prop]
+      out.dir = s.sort.order === 'ascending' ? 1 : -1
+    }
+  }
+  return out
 }
 
 function resolveVal(v, row) {
@@ -155,10 +222,12 @@ function resolve(obj, row, form) {
   return out
 }
 
+// 支持 a.b、sections[0].text 两种写法：插件的 data_path 两种都在用
 function vget(obj, path) {
   if (!obj || !path) return ''
   let cur = obj
-  for (const part of String(path).split('.')) {
+  const parts = String(path).replace(/\[(\d+)\]/g, '.$1').split('.')
+  for (const part of parts) {
     if (cur == null) return ''
     cur = cur[part]
   }
@@ -173,6 +242,8 @@ function bytes(n) {
   return (v / 1024 / 1024 / 1024).toFixed(2) + ' GB'
 }
 function fmt(v, format, col) {
+  // 布尔列拿不到值（如非 root 时读不到 /etc/shadow）要说「未知」，不要显示成 —
+  if ((v === null || v === undefined) && format === 'bool') return '未知'
   if (v === null || v === undefined || v === '') return '—'
   if (format === 'bytes') return bytes(v)
   if (format === 'time_ms') return new Date(Number(v)).toLocaleString()
@@ -199,14 +270,33 @@ function fmt(v, format, col) {
   return String(v)
 }
 function tagType(v) {
+  if (v === null || v === undefined) return 'warning'
   if (v === true || v === 1 || v === 'yes') return 'success'
   if (v === false || v === 0 || v === 'no') return 'info'
   return ''
 }
+// 可选卡片：没有内容就整张不渲染（例如「提示」只在 shadow 读不到时出现）
+function showCard(c) {
+  if (!c.hide_when_empty) return true
+  const s = st(c)
+  if (s.err) return true
+  if (!s.data) return false
+  return !!textOf(c)
+}
+function resultText(c) {
+  const d = st(c).result
+  if (!d) return ''
+  const v = vget(d, c.result_key || 'text')
+  if (Array.isArray(v)) return v.join('\n')
+  if (v !== '' && v !== null && v !== undefined) return String(v)
+  return JSON.stringify(d, null, 2)
+}
 function textOf(c) {
   const d = st(c).data
   if (!d) return ''
-  if (c.key) return String(vget(d, c.key) || '')
+  const v = vget(d, c.key || c.data_path)
+  if (Array.isArray(v)) return v.join('\n')
+  if (v !== '' && v !== null && v !== undefined) return String(v)
   return typeof d === 'string' ? d : JSON.stringify(d, null, 2)
 }
 function rows(c) {
@@ -215,10 +305,39 @@ function rows(c) {
   return Array.isArray(arr) ? arr : []
 }
 function pageSize(c) { return Number(c.page_size) || 20 }
+// 服务端分页时 total 由插件给出（不同接口字段不同：matched / total / …）
+// 某些列在非 root 下整列为空（网络快照的进程/PID）：整列隐藏，比一列—好看
+function columnsOf(c) {
+  const cols = c.columns || []
+  if (!c.hide_empty_columns) return cols
+  const s = st(c)
+  // 列集合按第一次加载的数据定下来，翻页时不要忽隐忽现
+  if (s.cols) return s.cols
+  if (!s.data) return cols.filter((col) => col.filler)
+  const list = rows(c)
+  // 只有零星几行有值（非 root 时只能看到自己的 socket）：整列隐藏，
+  // 否则一列全是「—」比没有这一列更难看。
+  const min = Math.max(2, Math.ceil(list.length * 0.2))
+  s.cols = cols.filter((col) => {
+    if (col.filler) return true
+    let filled = 0
+    for (const r of list) {
+      const v = r[col.key]
+      if (v !== null && v !== undefined && v !== '') filled++
+    }
+    return filled >= min
+  })
+  return s.cols
+}
+function totalOf(c) {
+  if (!c.server_page) return rows(c).length
+  const n = Number(vget(st(c).data, c.total_path || 'total')) || 0
+  return n || rows(c).length
+}
 function pageRows(c) {
   const s = st(c)
   let arr = rows(c).slice()
-  if (s.sort) {
+  if (!c.server_page && s.sort) {
     const { prop, order } = s.sort
     arr.sort((a, b) => {
       const x = a[prop], y = b[prop]
@@ -228,12 +347,29 @@ function pageRows(c) {
         : String(y).localeCompare(String(x))
     })
   }
-  if (!c.page_size) return arr
+  if (c.server_page || !c.page_size) return arr
   const start = (s.page - 1) * pageSize(c)
   return arr.slice(start, start + pageSize(c))
 }
 function onSort(c, e) {
-  st(c).sort = e && e.order ? { prop: e.prop, order: e.order } : null
+  const s = st(c)
+  s.sort = e && e.order ? { prop: e.prop, order: e.order } : null
+  if (!c.server_page) return
+  s.page = 1
+  loadCard(c)
+}
+function onPage(c, p) {
+  st(c).page = p
+  if (c.server_page) loadCard(c)
+}
+function kvColumns(c) {
+  const n = Number(c.columns) || 2
+  return isPhone.value ? 1 : n
+}
+function actionWidth(c) {
+  if (c.action_width) return c.action_width
+  const n = (c.actions || []).length
+  return Math.min(90 + n * 56, 320)
 }
 function visibleFields(c) {
   const f = st(c).form || {}
@@ -246,17 +382,60 @@ function optionsOf(c, f) {
   if (f.options) return f.options
   if (f.options_from) {
     const arr = vget(st(c).data, f.options_from) || []
-    return arr.map((x) => ({ label: x.label || x.name || x, value: x.value !== undefined ? x.value : (x.id !== undefined ? x.id : x) }))
+    return arr.map((x) => ({
+      label: String(x[f.option_label] !== undefined ? x[f.option_label] : (x.label || x.name || x)),
+      value: f.option_value ? x[f.option_value]
+        : (x.value !== undefined ? x.value : (x.id !== undefined ? x.id : x)),
+    }))
   }
   return []
+}
+// 当前页没有任何行可执行操作时（如状态未知）不显示空的「操作」列
+function hasAnyAction(c) {
+  return pageRows(c).some((row) => visibleActions(c, row).length > 0)
 }
 function visibleActions(c, row) {
   return (c.actions || []).filter((a) => !a.when || String(row[a.when.field]) === String(a.when.equals))
 }
-function formInvalid(c) {
-  const f = st(c).form
-  return (c.fields || []).some((x) => x.required && visibleFields(c).includes(x) &&
-    (f[x.key] === undefined || f[x.key] === null || String(f[x.key]).trim() === ''))
+// Element 的校验：必填 + 数字范围，交给 el-form 显示，不再自己拼「提交按钮变灰」。
+// 结果必须缓存：每次渲染返回新对象会被 el-form 当成「规则变化」重新校验，
+// 表现为一进页面所有必填项都标红。
+const rulesCache = {}
+function rulesOf(c) {
+  const key = cardKey(c)
+  if (rulesCache[key]) return rulesCache[key]
+  const out = {}
+  for (const f of c.fields || []) {
+    const rs = []
+    if (f.required) {
+      rs.push({ required: true, message: (f.label || '该项') + '不能为空',
+        trigger: f.type === 'select' || f.type === 'switch' ? 'change' : 'blur' })
+    }
+    if (f.type === 'number') {
+      if (f.min !== undefined) rs.push({ type: 'number', min: Number(f.min), message: '不能小于 ' + f.min, trigger: 'blur' })
+      if (f.max !== undefined) rs.push({ type: 'number', max: Number(f.max), message: '不能大于 ' + f.max, trigger: 'blur' })
+    }
+    if (rs.length) out[f.key] = rs
+  }
+  rulesCache[key] = out
+  return out
+}
+function setFormRef(c, el) {
+  if (el) formRefs[cardKey(c)] = el
+}
+
+function initForm(c) {
+  const s = st(c)
+  for (const f of c.fields || []) {
+    if (s.form[f.key] === undefined) s.form[f.key] = f.default !== undefined ? f.default : undefined
+  }
+  // default_from：表单先 load 一份数据，再把当前值填进来（如主机名、当前时间戳）
+  if (c.default_from && s.data) {
+    for (const k of Object.keys(c.default_from)) {
+      const v = vget(s.data, c.default_from[k])
+      if (v !== '' && v !== null && v !== undefined) s.form[k] = v
+    }
+  }
 }
 
 async function loadCard(c) {
@@ -264,16 +443,30 @@ async function loadCard(c) {
   const s = st(c)
   s.loading = true
   s.err = ''
+  const params = cardParams(c)
+  const sig = props.pluginId + '|' + c.load + '|' + JSON.stringify(params)
   try {
-    const r = await call(c.load, resolve(c.params))
+    // 同一轮里两张卡片用同一个 op/参数（如 core 配置 + 转储文件）只发一次请求
+    let prom = inflight.get(sig)
+    if (!prom) {
+      prom = call(c.load, params)
+      inflight.set(sig, prom)
+      prom.then(() => inflight.delete(sig), () => inflight.delete(sig))
+    }
+    const r = await prom
     if (!r || r.ok !== true) {
       s.err = (r && r.error) || '加载失败'
       s.data = null
       return
     }
     s.data = r.data || {}
+    initForm(c)
+    // 首屏表单没有默认值时，把常用的第一个选项填上（避免「必填但空着」的死路）
     for (const f of c.fields || []) {
-      if (s.form[f.key] === undefined) s.form[f.key] = f.default !== undefined ? f.default : ''
+      if (f.required && f.type === 'select' && !s.form[f.key] && f.default === undefined) {
+        const opts = optionsOf(c, f)
+        if (opts.length === 1) s.form[f.key] = opts[0].value
+      }
     }
   } catch (e) {
     s.err = e.message || String(e)
@@ -301,8 +494,7 @@ async function runAction(c, a, row) {
       return
     }
     ElMessage.success(a.success || '已完成')
-    await loadCard(c)
-    emit('refresh')
+    if (c.load) await loadCard(c)
   } catch (e) {
     s.err = e.message || String(e)
     ElMessage.error(s.err)
@@ -313,6 +505,11 @@ async function runAction(c, a, row) {
 
 async function submitForm(c) {
   const s = st(c)
+  const ref = formRefs[cardKey(c)]
+  if (ref) {
+    const ok = await ref.validate().then(() => true).catch(() => false)
+    if (!ok) return
+  }
   const params = {}
   for (const f of visibleFields(c)) {
     if (s.form[f.key] !== undefined && s.form[f.key] !== '') params[f.key] = s.form[f.key]
@@ -335,7 +532,7 @@ async function submitForm(c) {
       return
     }
     ElMessage.success(c.success || '已保存')
-    emit('refresh')
+    if (c.show_result) st(c).result = r.data || {}
     for (const card of props.cards) {
       if (card !== c) loadCard(card)
     }
@@ -347,8 +544,8 @@ async function submitForm(c) {
   }
 }
 
-onMounted(() => props.cards.forEach(loadCard))
-watch(() => props.cards, (v) => (v || []).forEach(loadCard))
+onMounted(() => props.cards.forEach((c) => { initForm(c); loadCard(c) }))
+watch(() => props.cards, (v) => (v || []).forEach((c) => { initForm(c); loadCard(c) }))
 watch(() => props.available, (on) => { if (on) props.cards.forEach(loadCard) })
 </script>
 
@@ -356,6 +553,7 @@ watch(() => props.available, (on) => { if (on) props.cards.forEach(loadCard) })
 .plg-cards { display: flex; flex-direction: column; gap: 12px; }
 .plg-card { border: 1px solid var(--el-border-color-light); border-radius: 8px; padding: 12px 14px; background: var(--el-bg-color); }
 .plg-card-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.plg-card-body { min-height: 32px; }
 .plg-card-t { font-weight: 600; }
 .plg-sub { color: var(--el-text-color-secondary); font-size: 12px; }
 .spacer { flex: 1; }
@@ -363,10 +561,24 @@ watch(() => props.available, (on) => { if (on) props.cards.forEach(loadCard) })
 .plg-pager { display: flex; justify-content: flex-end; margin-top: 8px; }
 .plg-form { max-width: 620px; }
 .plg-field { width: 100%; }
-.plg-form-acts { padding-left: 96px; }
+.plg-num { width: 220px; }
+.plg-form-acts { display: flex; align-items: center; gap: 10px; padding-left: 96px; }
 .plg-hint { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
 .plg-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
-.plg-pre { margin: 0; padding: 10px; background: var(--el-fill-color-light); border-radius: 6px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; max-height: 460px; overflow: auto; }
+.plg-text { white-space: pre-wrap; line-height: 1.7; font-size: 13px; }
+.plg-pre { margin: 0; padding: 10px; background: var(--el-fill-color-light); border-radius: 6px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; max-height: 460px; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .plg-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.plg-actions-hint { margin-top: 6px; }
+.plg-table-hint { margin-top: 6px; }
+.plg-result { margin-top: 10px; }
+.plg-result-h { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+@media (max-width: 600px) {
+  .plg-card { padding: 10px; }
+  .plg-form-acts { padding-left: 0; }
+  .plg-form :deep(.el-form-item__label) { width: 78px !important; }
+  .plg-num { width: 100%; }
+  .plg-pager { justify-content: center; }
+}
 </style>

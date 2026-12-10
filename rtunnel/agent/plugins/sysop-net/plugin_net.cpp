@@ -161,7 +161,26 @@ const char* kUi = R"JSON({
       }
      ],
      "submit": "ping",
-     "submit_text": "开始"
+     "submit_text": "开始",
+     "sub": "最多 10 个包，结果直接显示在下方",
+     "show_result": true,
+     "result_key": "text",
+     "result_title": "输出",
+     "result_meta": [
+      {
+       "label": "目标",
+       "key": "host"
+      },
+      {
+       "label": "可达",
+       "key": "reachable",
+       "format": "bool"
+      },
+      {
+       "label": "丢包",
+       "key": "summary"
+      }
+     ]
     }
    ]
   },
@@ -213,7 +232,8 @@ const char* kUi = R"JSON({
        "danger": true,
        "confirm": "立即回滚到上一个可用配置？"
       }
-     ]
+     ],
+     "hint": "应用静态地址后需要在超时前「保留配置」，否则会自动回滚；也可以立即手动回滚。"
     }
    ]
   }
@@ -224,7 +244,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-net",
     "网络管理",
-    "1.1.0",
+    "1.2.0",
     "地址与路由、连通性测试、静态/DHCP 切换与回滚",
     kUi,
     kOps,

@@ -1,6 +1,8 @@
 // 设备本地页入口：同一份 DeviceView 源码，直连 agent 的 /api/v1，不需要登录。
 // 构建产物会被内联成单个 HTML，由 agent 内置提供，离线也能打开。
 import { createApp, h } from 'vue'
+import { ElConfigProvider } from 'element-plus'
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import { RouterView, createRouter, createWebHashHistory } from 'vue-router'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 // ElMessage / ElMessageBox 是脚本调用，模板里没有对应组件，必须手动引入样式
@@ -71,7 +73,11 @@ async function main() {
     ],
   })
 
-  const App = { render: () => h('div', { class: 'local-shell' }, [h(RouterView)]) }
+  // 本地页也要中文 locale：分页的 Total、空态等否则是英文（管理台在 App.vue 里有 provider）
+  const App = {
+    render: () => h(ElConfigProvider, { locale: zhCn },
+      () => h('div', { class: 'local-shell' }, [h(RouterView)])),
+  }
   const app = createApp(App)
   app.use(router)
   await router.isReady()

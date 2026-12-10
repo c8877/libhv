@@ -164,4 +164,5 @@ const h = require('../lib/harness')
   h.check('插件页无 JS 错误', errs.length === 0, errs.slice(0, 3))
 
   await b.close()
+  h.finish()
 })()

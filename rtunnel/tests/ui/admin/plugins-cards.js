@@ -1,0 +1,177 @@
+// 插件界面巡检：9 个插件、18 个分组逐个点开，确认每张卡片都真的有内容、
+// 参数确实传到了插件（分页/排序/诊断/Ping/校验），避免「界面在但点不动」。
+// 需要 root 辅助服务的分组（防火墙、GPIO）在测试环境只能看到权限提示，
+// 这里只要求结构渲染出来，不把 root 缺失算成界面失败。
+const h = require('../lib/harness')
+
+// plugin → [分组, ...]；顺序按页面上的页签顺序
+const GROUPS = [
+  ['sysop-host', '主机与系统', ['设备', '资源限制', '崩溃转储', 'RTC']],
+  ['sysop-proc', '进程与诊断', ['系统诊断', 'strace']],
+  ['sysop-svc', '服务管理', ['服务']],
+  ['sysop-sec', '安全与账号', ['防火墙', '用户']],
+  ['sysop-net', '网络管理', ['地址', '连通性', '配置']],
+  ['sysop-dev', '外设', ['USB', 'GPIO', 'I2C']],
+  ['sysinfo-proc', '进程快照', ['进程']],
+  ['sysinfo-net', '网络快照', ['连接']],
+  ['sysinfo-storage', '分区目录统计', ['统计']],
+]
+const ROOT_ONLY = new Set(['sysop-sec/防火墙', 'sysop-dev/GPIO'])
+
+function cardInfo(p) {
+  return p.locator('.plg-card').evaluateAll((els) => els.map((el) => {
+    const title = (el.querySelector('.plg-card-t') || {}).textContent || ''
+    return {
+      title: title.trim(),
+      rows: el.querySelectorAll('.plg-table tbody tr').length,
+      inputs: el.querySelectorAll('input, textarea, .plg-actions button').length,
+      alert: (el.querySelector('.el-alert__title') || {}).textContent || '',
+      text: (el.innerText || '').replace(/\s+/g, ' ').trim(),
+    }
+  }))
+}
+
+;(async () => {
+  const b = await h.launch()
+  const { page: p, errs } = await h.openPage(b)
+  await h.login(p)
+
+  await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins', { waitUntil: 'domcontentloaded' })
+  await p.waitForSelector('.plg-plugins', { timeout: 30000 })
+  await p.waitForTimeout(1200)
+
+  for (const [id, name, groups] of GROUPS) {
+    const tab = p.locator('.plg-plugins .el-tabs__item', { hasText: name }).first()
+    const exists = await tab.count()
+    h.check(id + ' 页签存在', exists > 0, name)
+    if (!exists) continue
+    await tab.click()
+    await p.waitForSelector('.plg-card', { timeout: 20000 }).catch(() => {})
+    await p.waitForTimeout(900)
+
+    for (const g of groups) {
+      const gt = p.locator('.plg-tabs .el-tabs__item', { hasText: g }).first()
+      if (await gt.count()) { await gt.click(); await p.waitForTimeout(700) }
+      await p.waitForTimeout(900)
+
+      const cards = await cardInfo(p)
+      const rootOnly = ROOT_ONLY.has(id + '/' + g)
+      h.check(`${id}/${g} 至少一张卡片`, cards.length > 0, cards.map((c) => c.title))
+
+      const empty = cards.filter((c) => {
+        if (c.alert) return rootOnly ? false : true
+        return c.rows === 0 && c.inputs === 0 && c.text.length <= c.title.length + 8
+      })
+      h.check(`${id}/${g} 卡片都有内容`, empty.length === 0, empty.map((c) => c.title))
+
+      const badAlert = cards.filter((c) => c.alert && !(rootOnly && /root 权限|root 辅助/.test(c.alert)))
+      h.check(`${id}/${g} 没有意外报错`, badAlert.length === 0, badAlert.map((c) => c.title + ': ' + c.alert))
+    }
+  }
+
+  // ---- 进程快照：分页与排序要把参数传给插件（此前平铺参数会被静默丢弃）
+  await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysinfo-proc',
+    { waitUntil: 'domcontentloaded' })
+  await p.waitForSelector('.plg-table tbody tr', { timeout: 30000 })
+  await p.waitForTimeout(1200)
+  const pager = (await p.locator('.plg-pager').innerText()).replace(/\s+/g, ' ')
+  const total = Number((pager.match(/共\s*(\d+)\s*条/) || [])[1] || 0)
+  h.check('进程表显示全量总数', total > 20, pager)
+  const firstRow = async () => (await p.locator('.plg-card .plg-table tbody tr').first().innerText()).replace(/\s+/g, '|')
+  const r1 = await firstRow()
+  await p.locator('.plg-pager .el-pager li', { hasText: '2' }).first().click()
+  await p.waitForTimeout(1200)
+  const r2 = await firstRow()
+  h.check('进程表翻页生效', r1 !== r2, r1 + ' -> ' + r2)
+  await p.locator('.plg-card .plg-table th', { hasText: '内存' }).first().click()
+  await p.waitForTimeout(1000)
+  await p.locator('.plg-card .plg-table th', { hasText: '内存' }).first().click()
+  await p.waitForTimeout(1200)
+  h.check('进程表按内存排序生效', (await firstRow()) !== r2, await firstRow())
+
+  // ---- 网络快照：只列监听端口（load_params 里的 listen 必须到插件）
+  await p.locator('.plg-plugins .el-tabs__item', { hasText: '网络快照' }).click()
+  await p.waitForSelector('.plg-table tbody tr', { timeout: 20000 })
+  await p.waitForTimeout(1000)
+  const states = (await p.locator('.plg-card .plg-table tbody tr td:nth-child(3)').allInnerTexts()).map((x) => x.trim())
+  h.check('网络表只看 LISTEN', states.length > 0 && states.every((x) => x === 'LISTEN'), states.slice(0, 3))
+  const hooked = (await p.locator('.plg-card .plg-table th').allInnerTexts())
+  h.check('网络表隐藏整列为空的进程/PID', !hooked.includes('进程') && !hooked.includes('PID'), hooked)
+
+  // ---- 诊断：默认系统概览，执行后结果内嵌在表单下
+  await p.locator('.plg-plugins .el-tabs__item', { hasText: '进程与诊断' }).click()
+  await p.waitForSelector('.plg-form', { timeout: 20000 })
+  await p.waitForTimeout(1000)
+  h.check('诊断项默认系统概览',
+    /系统概览/.test(await p.locator('.plg-form .el-select__wrapper').first().innerText()), '')
+  await p.locator('.plg-form button', { hasText: '执行' }).first().click()
+  await p.waitForTimeout(2500)
+  const diag = (await p.locator('.plg-result .plg-pre').innerText().catch(() => '')).replace(/\s+/g, ' ')
+  h.check('诊断结果内嵌显示', diag.length > 30, diag.slice(0, 60))
+
+  // ---- Ping：结果内嵌 + 必填校验在表单项上
+  await p.locator('.plg-plugins .el-tabs__item', { hasText: '网络管理' }).click()
+  await p.locator('.plg-tabs .el-tabs__item', { hasText: '连通性' }).click()
+  await p.waitForSelector('.plg-form', { timeout: 20000 })
+  await p.waitForTimeout(700)
+  await p.locator('.plg-form input').first().fill('127.0.0.1')
+  await p.locator('.plg-form button', { hasText: '开始' }).click()
+  await p.waitForTimeout(4000)
+  const ping = (await p.locator('.plg-result .plg-pre').innerText().catch(() => '')).replace(/\s+/g, ' ')
+  h.check('Ping 结果内嵌显示', /packet loss|bytes from/.test(ping), ping.slice(0, 60))
+  await p.locator('.plg-form input').first().fill('')
+  await p.locator('.plg-form button', { hasText: '开始' }).click()
+  await p.waitForTimeout(600)
+  const verr = (await p.locator('.plg-form .el-form-item__error').allInnerTexts()).join(' ')
+  h.check('必填为空有行内校验', /不能为空/.test(verr), verr)
+
+  // ---- 主机名表单预填当前值
+  await p.locator('.plg-plugins .el-tabs__item', { hasText: '主机与系统' }).click()
+  await p.waitForTimeout(1200)
+  const kv = (await p.locator('.plg-kv').first().innerText()).replace(/\s+/g, ' ')
+  const host = (kv.match(/主机名\s+(\S+)/) || [])[1]
+  const pre = await p.locator('.plg-form').first().locator('input').first().inputValue()
+  h.check('修改主机名预填当前值', host && pre === host, pre + ' vs ' + host)
+
+  // ---- 账号表：状态未知时不显示空的操作列，并给出原因
+  await p.locator('.plg-plugins .el-tabs__item', { hasText: '安全与账号' }).click()
+  await p.locator('.plg-tabs .el-tabs__item', { hasText: '用户' }).click()
+  await p.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 20000 })
+  await p.waitForTimeout(900)
+  const userText = await p.locator('.plg-view').innerText()
+  h.check('账号页说明锁定状态来源', /shadow|root 辅助服务/.test(userText), userText.slice(0, 100))
+  const unknown = await p.locator('.plg-card .plg-table tbody tr td:nth-child(4)').first().innerText()
+  if (unknown.trim() === '未知') {
+    h.check('状态未知时隐藏空操作列',
+      !(await p.locator('.plg-card .plg-table th').allInnerTexts()).includes('操作'), '')
+  } else {
+    h.skip('状态未知时隐藏空操作列', '当前环境能读到 shadow')
+  }
+
+  // ---- 插件说明抽屉、插件管理表、管理台写按钮
+  await p.locator('.plg-plugins .el-tabs__item', { hasText: '主机与系统' }).click()
+  await p.waitForTimeout(900)
+  await p.locator('.plg-meta button', { hasText: '说明' }).click()
+  const docDrawer = p.locator('.el-drawer', { hasText: '插件文档' })
+  await docDrawer.waitFor({ state: 'visible', timeout: 10000 })
+  await p.waitForTimeout(600)
+  const drawerText = await docDrawer.innerText()
+  h.check('插件说明抽屉可打开', /插件文档/.test(drawerText) && drawerText.length > 100, drawerText.slice(0, 60))
+  await p.keyboard.press('Escape')
+  await p.waitForTimeout(500)
+
+  h.check('管理台写表单按钮可用',
+    await p.locator('.plg-form button', { hasText: '保存' }).first().isEnabled(), '')
+
+  await p.locator('.plg-manage .el-collapse-item__header').click()
+  await p.waitForTimeout(600)
+  const manageRows = await p.locator('.plg-manage .el-table tbody tr').count()
+  h.check('插件管理表列出全部插件', manageRows >= 9, manageRows)
+  h.check('每个插件有默认加载开关',
+    (await p.locator('.plg-manage .el-table tbody .el-switch').count()) >= 9, '')
+
+  h.check('插件界面无 JS 错误', errs.length === 0, errs.slice(0, 2))
+
+  await b.close()
+  h.finish()
+})()

@@ -63,9 +63,75 @@ const char* kUi = R"JSON({
    "label": "防火墙",
    "cards": [
     {
+     "id": "fw-kv",
+     "type": "kv",
+     "title": "防火墙",
+     "load": "firewall",
+     "load_params": {},
+     "columns": 2,
+     "items": [
+      {
+       "label": "后端",
+       "key": "backend"
+      },
+      {
+       "label": "可编辑",
+       "key": "editable",
+       "format": "bool"
+      },
+      {
+       "label": "链数量",
+       "key": "chain_count"
+      },
+      {
+       "label": "规则数量",
+       "key": "rule_count"
+      }
+     ]
+    },
+    {
+     "id": "fw-rules",
+     "type": "table",
+     "title": "规则",
+     "load": "firewall",
+     "load_params": {},
+     "data_path": "rules",
+     "page_size": 12,
+     "sub": "删除会立即生效；链标识来自当前后端",
+     "empty": "没有可解析的规则（ufw/firewalld 请看下方原始输出）",
+     "columns": [
+      {
+       "key": "chain",
+       "label": "链",
+       "min_width": 180,
+       "format": "mono"
+      },
+      {
+       "key": "spec",
+       "label": "规则",
+       "min_width": 320,
+       "format": "mono"
+      }
+     ],
+     "actions": [
+      {
+       "label": "删除",
+       "op": "fw_del",
+       "danger": true,
+       "confirm": "删除这条规则？会立即修改防火墙。",
+       "params": {
+        "id": "$row.id"
+       },
+       "success": "已删除"
+      }
+     ],
+     "action_width": 90
+    },
+    {
      "id": "fw-text",
      "type": "text",
-     "title": "规则",
+     "title": "原始输出",
+     "sub": "后端自带的规则视图，便于和规则表对照",
      "load": "firewall",
      "data_path": "sections[0].text"
     },
@@ -73,13 +139,26 @@ const char* kUi = R"JSON({
      "id": "fw-form",
      "type": "form",
      "title": "添加规则",
-     "sub": "token 形式，例如 allow tcp 22",
+     "load": "firewall",
+     "load_params": {},
+     "sub": "先选链，再填该后端的规则写法",
      "fields": [
       {
-       "key": "rule",
+       "key": "chain",
+       "label": "链",
+       "type": "select",
+       "required": true,
+       "options_from": "chains",
+       "option_label": "id",
+       "option_value": "id",
+       "placeholder": "选择链"
+      },
+      {
+       "key": "spec",
        "label": "规则",
        "required": true,
-       "placeholder": "allow tcp 22"
+       "placeholder": "-p tcp --dport 22 -j ACCEPT",
+       "hint": "nftables 写 tcp dport 22 accept；iptables 写 -p tcp --dport 22 -j ACCEPT"
       }
      ],
      "submit": "fw_add",
@@ -92,6 +171,16 @@ const char* kUi = R"JSON({
    "id": "users",
    "label": "用户",
    "cards": [
+    {
+     "id": "users-note",
+     "type": "text",
+     "title": "提示",
+     "load": "users",
+     "key": "note",
+     "hide_when_empty": true,
+     "load_params": {},
+     "plain": true
+    },
     {
      "id": "users-table",
      "type": "table",
@@ -109,7 +198,8 @@ const char* kUi = R"JSON({
       {
        "key": "uid",
        "label": "UID",
-       "width": 90
+       "width": 80,
+       "align": "right"
       },
       {
        "key": "system",
@@ -144,7 +234,11 @@ const char* kUi = R"JSON({
         "action": "lock"
        },
        "confirm": "锁定后该账号无法用密码登录，继续？",
-       "success": "已锁定"
+       "success": "已锁定",
+       "when": {
+        "field": "locked",
+        "equals": false
+       }
       },
       {
        "label": "解锁",
@@ -154,9 +248,23 @@ const char* kUi = R"JSON({
         "action": "unlock"
        },
        "confirm": "解锁后该账号可以重新用密码登录，继续？",
-       "success": "已解锁"
+       "success": "已解锁",
+       "when": {
+        "field": "locked",
+        "equals": true
+       }
       }
-     ]
+     ],
+     "sub": "锁定/解锁只对已知状态的账号显示"
+    },
+    {
+     "id": "users-sessions",
+     "type": "text",
+     "title": "登录会话",
+     "load": "users",
+     "key": "sessions_text",
+     "hide_when_empty": true,
+     "load_params": {}
     }
    ]
   }
@@ -167,7 +275,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-sec",
     "安全与账号",
-    "1.1.0",
+    "1.2.0",
     "防火墙规则、账号列表与锁定、口令校验",
     kUi,
     kOps,

@@ -1,10 +1,10 @@
 {
   "id": "sysop-proc",
   "name": "进程与诊断",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "arch": "all",
   "description": "诊断命令、进程 strace、进程信号",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "独立版本化：从 1.0.0 起按插件内容递增，可与随包版本共存/回滚"
+  "changelog": "界面与交互完善：服务端分页/排序、表单校验与结果内嵌、文本渲染修复"
 }

@@ -233,6 +233,8 @@ json opFirewall(const json&) {
 
     json d;
     d["backend"] = backend;
+    d["chain_count"] = (long long)chains.size();
+    d["rule_count"] = (long long)rules.size();
     d["root"] = geteuid() == 0;
     d["editable"] = (backend == "nftables" || backend == "iptables");
     d["chains"] = chainArr;
@@ -407,6 +409,10 @@ json opUsers(const json&) {
     json d;
     d["users"] = users;
     d["count"] = (long long)users.size();
+    d["shadow_known"] = shadowKnown;
+    if (!shadowKnown)
+        d["note"] = "无法读取 /etc/shadow（需要 root 辅助服务），账号锁定状态显示为「未知」，"
+                    "锁定/解锁按钮暂不显示。";
     if (toolExists("w")) {
         CmdOut r = runCmd(std::vector<std::string>{"w", "-h"}, 3000, 16384);
         d["sessions_text"] = clip(r.out.empty() ? r.err : r.out, 6000);

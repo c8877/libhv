@@ -41,30 +41,10 @@ const char* kUi = R"JSON({
    "label": "系统诊断",
    "cards": [
     {
-     "id": "diag-text",
-     "type": "text",
-     "title": "诊断输出",
-     "load": "diag",
-     "load_params": {
-      "cmd": "sysinfo"
-     },
-     "data_path": "text",
-     "meta": [
-      {
-       "label": "命令",
-       "key": "cmd"
-      },
-      {
-       "label": "退出码",
-       "key": "exit_code"
-      }
-     ]
-    },
-    {
      "id": "diag-form",
      "type": "form",
      "title": "执行诊断",
-     "sub": "选项是白名单命令，不经过 shell",
+     "sub": "白名单命令，不经过 shell；结果直接显示在下方",
      "fields": [
       {
        "key": "cmd",
@@ -116,7 +96,8 @@ const char* kUi = R"JSON({
          "label": "journal",
          "value": "journal"
         }
-       ]
+       ],
+       "default": "sysinfo"
       },
       {
        "key": "lines",
@@ -132,7 +113,20 @@ const char* kUi = R"JSON({
       }
      ],
      "submit": "diag",
-     "submit_text": "执行"
+     "submit_text": "执行",
+     "show_result": true,
+     "result_key": "text",
+     "result_title": "诊断输出",
+     "result_meta": [
+      {
+       "label": "命令",
+       "key": "cmd"
+      },
+      {
+       "label": "退出码",
+       "key": "exit_code"
+      }
+     ]
     }
    ]
   },
@@ -144,7 +138,7 @@ const char* kUi = R"JSON({
      "id": "strace-form",
      "type": "form",
      "title": "跟踪进程",
-     "sub": "附加到已有进程需要 root（走 root helper）",
+     "sub": "附加到已有进程；结果直接显示在下方",
      "fields": [
       {
        "key": "pid",
@@ -162,7 +156,20 @@ const char* kUi = R"JSON({
      ],
      "submit": "strace",
      "submit_text": "开始跟踪",
-     "confirm": "strace 会显著拖慢目标进程，确认继续？"
+     "confirm": "strace 会显著拖慢目标进程，确认继续？",
+     "show_result": true,
+     "result_key": "lines",
+     "result_title": "系统调用",
+     "result_meta": [
+      {
+       "label": "PID",
+       "key": "pid"
+      },
+      {
+       "label": "行数",
+       "key": "total_lines"
+      }
+     ]
     }
    ]
   }
@@ -173,7 +180,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-proc",
     "进程与诊断",
-    "1.1.0",
+    "1.2.0",
     "诊断命令、进程 strace、进程信号",
     kUi,
     kOps,

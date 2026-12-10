@@ -36,16 +36,31 @@ const char* kUi = R"JSON({
    "cards": [
     {
      "id": "svc-log",
-     "type": "text",
-     "title": "服务日志",
-     "sub": "读取 journal（最后 N 行）",
-     "load": "svc_logs",
-     "load_params": {
-      "unit": "",
-      "lines": 200
-     },
-     "data_path": "text",
-     "meta": [
+     "type": "form",
+     "title": "查看日志",
+     "sub": "读取 journal（最后 N 行），结果直接显示在下方",
+     "fields": [
+      {
+       "key": "unit",
+       "label": "服务名",
+       "required": true,
+       "placeholder": "sshd.service"
+      },
+      {
+       "key": "lines",
+       "label": "行数",
+       "type": "number",
+       "min": 20,
+       "max": 500,
+       "default": 200
+      }
+     ],
+     "submit": "svc_logs",
+     "submit_text": "查看",
+     "show_result": true,
+     "result_key": "text",
+     "result_title": "日志",
+     "result_meta": [
       {
        "label": "服务",
        "key": "unit"
@@ -98,7 +113,8 @@ const char* kUi = R"JSON({
      ],
      "submit": "svc_action",
      "submit_text": "执行",
-     "confirm": "会立即影响该服务，继续？"
+     "confirm": "会立即影响该服务，继续？",
+     "sub": "启停、使能、屏蔽；动作立即下发，不等 journal"
     }
    ]
   }
@@ -109,7 +125,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-svc",
     "服务管理",
-    "1.1.0",
+    "1.2.0",
     "systemd 服务启停与 journal 日志",
     kUi,
     kOps,

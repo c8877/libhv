@@ -129,12 +129,17 @@ const char* kUi = R"JSON({
        "key": "hostname",
        "label": "主机名",
        "required": true,
-       "placeholder": "board-01"
+       "placeholder": "board-01",
+       "hint": "当前主机名会预填，修改后立即生效"
       }
      ],
      "submit": "host_set",
      "submit_text": "保存",
-     "confirm": "修改主机名可能影响依赖主机名的服务，继续？"
+     "confirm": "修改主机名可能影响依赖主机名的服务，继续？",
+     "load": "host",
+     "default_from": {
+      "hostname": "hostname"
+     }
     },
     {
      "id": "time-set",
@@ -146,12 +151,17 @@ const char* kUi = R"JSON({
        "key": "epoch",
        "label": "Unix 时间戳",
        "type": "number",
-       "required": true
+       "required": true,
+       "hint": "已预填设备当前时间戳，可直接微调"
       }
      ],
      "submit": "time_set",
      "submit_text": "设置",
-     "confirm": "直接改系统时间可能影响日志与证书校验，继续？"
+     "confirm": "直接改系统时间可能影响日志与证书校验，继续？",
+     "load": "host",
+     "default_from": {
+      "epoch": "now"
+     }
     }
    ]
   },
@@ -204,16 +214,16 @@ const char* kUi = R"JSON({
      "columns": 2,
      "items": [
       {
-       "label": "core_pattern",
+       "label": "生成规则（core_pattern）",
        "key": "pattern",
        "format": "mono"
       },
       {
-       "label": "core_uses_pid",
+       "label": "文件名带 PID",
        "key": "uses_pid"
       },
       {
-       "label": "suid_dumpable",
+       "label": "suid 转储级别",
        "key": "suid_dumpable"
       },
       {
@@ -247,7 +257,7 @@ const char* kUi = R"JSON({
        "key": "mtime_ms",
        "label": "时间",
        "width": 170,
-       "format": "time"
+       "format": "time_ms"
       }
      ]
     }
@@ -257,6 +267,39 @@ const char* kUi = R"JSON({
    "id": "rtc",
    "label": "RTC",
    "cards": [
+    {
+     "id": "rtc-kv",
+     "type": "kv",
+     "title": "RTC 状态",
+     "load": "rtc",
+     "load_params": {},
+     "columns": 3,
+     "items": [
+      {
+       "label": "设备",
+       "key": "name",
+       "format": "mono"
+      },
+      {
+       "label": "日期",
+       "key": "date"
+      },
+      {
+       "label": "时间",
+       "key": "time",
+       "format": "mono"
+      },
+      {
+       "label": "时间戳",
+       "key": "since_epoch",
+       "format": "mono"
+      },
+      {
+       "label": "唤醒闹钟",
+       "key": "wakealarm"
+      }
+     ]
+    },
     {
      "id": "rtc-actions",
      "type": "actions",
@@ -279,7 +322,9 @@ const char* kUi = R"JSON({
        "confirm": "会覆盖当前系统时间，继续？",
        "success": "已从 RTC 恢复"
       }
-     ]
+     ],
+     "hint": "「系统 → RTC」把当前系统时间写入硬件时钟；「RTC → 系统」反之。两者都需要 root 辅助服务。",
+     "sub": "写入硬件时钟或从硬件时钟回读"
     }
    ]
   }
@@ -290,7 +335,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-host",
     "主机与系统",
-    "1.1.0",
+    "1.2.0",
     "设备信息、主机名与时间、资源限制、崩溃转储、RTC",
     kUi,
     kOps,

@@ -28,9 +28,12 @@
     <el-alert v-if="selected && selected.error" type="warning" :closable="false" show-icon
               :title="'插件状态：' + selected.error" />
 
+    <!-- schema 在切插件时异步加载：先给骨架，避免中间闪一下空页 -->
+    <el-skeleton v-if="selected && selected.has_ui && schemaLoading" :rows="6" animated class="plg-schema" />
+
     <!-- 插件界面来自插件的 ui_json，是静态元数据：即使还没加载也展示，
          否则「装上插件却看不到任何界面」，用户会以为安装没生效。 -->
-    <template v-if="selected && selected.has_ui">
+    <template v-else-if="selected && selected.has_ui">
       <el-alert v-if="!selected.loaded" type="warning" :closable="false" show-icon
                 :title="'插件未加载，界面暂时只读' + (selected.error ? '：' + selected.error : '')" />
       <el-tabs v-if="nav.length > 1" v-model="cat" class="plg-tabs">
@@ -184,6 +187,7 @@ const openManage = ref([])
 // 仓库里每个插件的最新版本：{ id: { version, arch, changelog } }
 const repoLatest = ref({})
 const repoLoaded = ref(false)
+const schemaLoading = ref(false)
 // 本地页没有账号体系，插件只读：安装/开关/删除都由管理台做
 const canWrite = computed(() => !props.isLocal && can('device.plugin.write'))
 
@@ -315,14 +319,19 @@ async function loadSchema() {
   if (!current.value) return
   const p = plugins.value.find((x) => x.id === current.value)
   if (!p || !p.has_ui) return
-  const r = await call('plugin_schema', { id: current.value })
-  if (!r || r.ok !== true) {
-    err.value = (r && r.error) || '读取插件界面失败'
-    return
+  schemaLoading.value = true
+  try {
+    const r = await call('plugin_schema', { id: current.value })
+    if (!r || r.ok !== true) {
+      err.value = (r && r.error) || '读取插件界面失败'
+      return
+    }
+    schema.value = (r.data && r.data.schema) || {}
+    const first = nav.value[0]
+    cat.value = first ? first.id : ''
+  } finally {
+    schemaLoading.value = false
   }
-  schema.value = (r.data && r.data.schema) || {}
-  const first = nav.value[0]
-  cat.value = first ? first.id : ''
 }
 
 async function action(row, op, label) {
@@ -490,6 +499,7 @@ defineExpose({ reload: loadList })
 .plg-hint { color: var(--el-text-color-secondary); font-size: 12px; }
 .plg-table { width: 100%; }
 .plg-update-tip { margin-bottom: 10px; }
+.plg-schema { padding: 8px 2px; }
 /* 有新版本的行整行淡红底，配合「可更新」标签，扫一眼就能找到 */
 :deep(.plg-row-update) td { background: var(--el-color-danger-light-9) !important; }
 :deep(.plg-row-update:hover) td { background: var(--el-color-danger-light-8) !important; }

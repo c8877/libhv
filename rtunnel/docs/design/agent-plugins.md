@@ -182,13 +182,24 @@ relay 侧插件平台接口：
   外设这样有强交互的），前端按名字找注册组件，`props` 只传 `$devid`/`$isLocal`
   这类宿主变量。新插件应优先用 cards。
 - 卡片类型：
-  - `table`：`load`（op）、`columns[{key,label,type,width,align,format}]`、
-    `actions[{label,op,params,confirm,danger,when}]`、`empty`、`refresh_ms`。
-  - `form`：`fields[{key,label,type,required,options,min,max,placeholder,show_if}]`、
-    `submit`（op）、`submit_text`、`confirm`、`danger`、`ai_form`。
-  - `kv`：`load`、`items[{label,key,format}]`。
-  - `text`：`load`、`key`、`meta`、`copy`。
-  - `actions`：一组 `{label,op,params,confirm,danger}` 按钮。
+  - `table`：`load`（op）、`load_params`、`columns[{key,label,width,min_width,align,format,map,sortable}]`、
+    `actions[{label,op,params,confirm,danger,when}]`、`empty`、`page_size`。
+    数据由接口整体返回时前端分页；接口自己分页时加 `server_page: true`，用
+    `total_path`（如 `matched`、`tcp.matched`）取总数，翻页/排序会把
+    `page/page_size/sort/dir` 传回 `load`，`sort_map` 把列 key 映射成接口的排序键。
+    `default_sort: {prop, order}` 让表头显示默认排序。整列为空（非 root 时看不到
+    进程归属）用 `hide_empty_columns: true` 自动隐藏；列数太少时加一条
+    `{key:"__fill", filler:true}` 空白列吃掉剩余宽度。
+  - `form`：`fields[{key,label,type,required,options,min,max,placeholder,default,hint,show_if}]`、
+    `submit`（op）、`submit_text`、`submit_hint`、`confirm`、`danger`、`ai_form`。
+    `show_result: true` 把提交结果直接渲染在表单下方（`result_key` 取文本字段，
+    默认 `text`，数组按行拼接），诊断/Ping/日志这类“输入+输出”用一张卡片即可。
+    `default_from: {formKey: dataPath}` 先 load 一份数据，把当前值预填进表单。
+    `load` 与 `form` 同时出现时，刷新卡片只重新取预填值，不会覆盖用户输入。
+  - `kv`：`load`、`load_params`、`items[{label,key,format}]`、`columns`（手机自动降为 1 列）。
+  - `text`：`load`、`key` 或 `data_path`（支持 `sections[0].text`）、`meta`、`plain`
+    （纯文本而不是代码块）、`hide_when_empty`（没有内容时整张卡片不占位）。
+  - `actions`：一组 `{label,op,params,confirm,danger}` 按钮，`hint` 显示在按钮下方。
 - 表达式只支持 `$devid`、`$isLocal`、`$row.<key>`、`$form.<key>`，由前端解析；
   不支持任意脚本。
 - 值格式：`bytes` / `time_ms` / `mono` / `tag` / `bool` / `percent`。
@@ -196,11 +207,14 @@ relay 侧插件平台接口：
   已加载数据里取 `data.<path>`，用于“链”“接口”这类动态下拉。
 - action 的 `params` 里 `$row.x` 取当前行，`$form.x` 取同卡片表单值；
   未声明的字段不传给后端，避免前端拼任意参数。
+- 调用协议：`plugin_call` 的插件参数必须放在 `params` 里，即
+  `{op:"plugin_call", params:{id, op, params:{...}}}`。平铺在顶层会被 agent
+  静默丢弃，表现为表单提交、排序、分页都不生效。
 
 前端组件：`components/PluginView.vue`（渲染 nav + cards）、
-`components/plugin/PluginCard.vue`（table/form/kv/text/actions）、
-`components/plugin/PluginForm.vue`。复杂面板通过 `widget` 注册表复用现有组件，
-不为插件再写页面级表格和弹层。
+`components/plugin/PluginCards.vue`（table/form/kv/text/actions，含分页、排序、
+校验与结果内嵌）。复杂面板通过 `widget` 注册表复用现有组件，不为插件再写页面级
+表格和弹层。
 
 ## 7. sysop 拆分
 

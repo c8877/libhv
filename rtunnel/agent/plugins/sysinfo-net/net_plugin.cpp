@@ -80,35 +80,116 @@ const char* kOps = R"JSON([
 ])JSON";
 
 const char* kUi = R"JSON({
- "title":"网络快照",
- "nav":[
-  {"id":"net","label":"连接","cards":[
-    {"id":"net-sum","type":"kv","title":"连接统计","load":"snapshot",
-     "load_params":{"scope":"all","proc":false},"columns":3,"items":[
-       {"label":"TCP","key":"summary.tcp"},
-       {"label":"UDP","key":"summary.udp"},
-       {"label":"UNIX","key":"summary.unix"},
-       {"label":"IPC","key":"summary.ipc"},
-       {"label":"采集时间","key":"ts","format":"time_ms"}
-     ]},
-    {"id":"net-listen","type":"table","title":"监听中的 TCP","load":"snapshot",
-     "load_params":{"scope":"tcp","listen":true,"page_size":20},
-     "data_path":"tcp.entries","page_size":20,
-     "columns":[
-       {"key":"local_addr","label":"本地地址","min_width":150,"format":"mono"},
-       {"key":"local_port","label":"端口","width":90},
-       {"key":"state","label":"状态","width":100},
-       {"key":"comm","label":"进程","min_width":140},
-       {"key":"pid","label":"PID","width":90}
-     ]}
-  ]}
- ]})JSON";
+ "title": "网络快照",
+ "nav": [
+  {
+   "id": "net",
+   "label": "连接",
+   "cards": [
+    {
+     "id": "net-sum",
+     "type": "kv",
+     "title": "连接统计",
+     "load": "snapshot",
+     "load_params": {
+      "scope": "all",
+      "proc": false
+     },
+     "columns": 3,
+     "items": [
+      {
+       "label": "TCP",
+       "key": "summary.tcp"
+      },
+      {
+       "label": "UDP",
+       "key": "summary.udp"
+      },
+      {
+       "label": "UNIX",
+       "key": "summary.unix"
+      },
+      {
+       "label": "IPC",
+       "key": "summary.ipc"
+      },
+      {
+       "label": "采集时间",
+       "key": "ts",
+       "format": "time_ms"
+      }
+     ]
+    },
+    {
+     "id": "net-listen",
+     "type": "table",
+     "title": "监听中的 TCP",
+     "load": "snapshot",
+     "load_params": {
+      "scope": "tcp",
+      "listen": true,
+      "page_size": 20
+     },
+     "data_path": "tcp.entries",
+     "page_size": 20,
+     "columns": [
+      {
+       "key": "local_addr",
+       "label": "本地地址",
+       "format": "mono",
+       "width": 300
+      },
+      {
+       "key": "local_port",
+       "label": "端口",
+       "width": 100,
+       "align": "right"
+      },
+      {
+       "key": "state",
+       "label": "状态",
+       "width": 120
+      },
+      {
+       "key": "comm",
+       "label": "进程",
+       "min_width": 140
+      },
+      {
+       "key": "pid",
+       "label": "PID",
+       "width": 90,
+       "align": "right"
+      },
+      {
+       "key": "__fill",
+       "label": "",
+       "filler": true,
+       "sortable": false
+      }
+     ],
+     "sub": "可点表头按地址/端口/进程排序",
+     "server_page": true,
+     "total_path": "tcp.matched",
+     "sort_map": {
+      "local_addr": "local_addr",
+      "local_port": "local_port",
+      "state": "state",
+      "comm": "comm",
+      "pid": "pid"
+     },
+     "hide_empty_columns": true
+    }
+   ]
+  }
+ ]
+})JSON";
 
 const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-net",
     "网络快照",
-    "1.1.0",
+    "1.2.0",
     "TCP/UDP/UNIX/IPC 连接快照",
     kUi,
     kOps,

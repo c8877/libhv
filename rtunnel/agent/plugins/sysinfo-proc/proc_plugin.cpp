@@ -126,38 +126,132 @@ const char* kOps = R"JSON([
 ])JSON";
 
 const char* kUi = R"JSON({
- "title":"进程快照",
- "nav":[
-  {"id":"proc","label":"进程","cards":[
-    {"id":"proc-sum","type":"kv","title":"系统负载","load":"list","load_params":{"page":1,"page_size":1},
-     "columns":2,"items":[
-       {"label":"进程总数","key":"summary.total"},
-       {"label":"运行中","key":"summary.running"},
-       {"label":"线程","key":"summary.threads"},
-       {"label":"僵尸","key":"summary.zombie"},
-       {"label":"负载 1 分钟","key":"summary.load1"},
-       {"label":"负载 5 分钟","key":"summary.load5"},
-       {"label":"负载 15 分钟","key":"summary.load15"},
-       {"label":"采样窗口(ms)","key":"sample_ms"}
-     ]},
-    {"id":"proc-rows","type":"table","title":"按 CPU 排序","load":"list",
-     "load_params":{"sort":"cpu","page_size":10},"data_path":"entries","page_size":10,
-     "columns":[
-       {"key":"pid","label":"PID","width":90},
-       {"key":"user","label":"用户","width":110},
-       {"key":"comm","label":"名称","min_width":150,"format":"mono"},
-       {"key":"cpu_pct","label":"CPU","width":90,"format":"percent"},
-       {"key":"rss_kb","label":"内存","width":110,"format":"kbytes"},
-       {"key":"threads","label":"线程","width":80}
-     ]}
-  ]}
- ]})JSON";
+ "title": "进程快照",
+ "nav": [
+  {
+   "id": "proc",
+   "label": "进程",
+   "cards": [
+    {
+     "id": "proc-sum",
+     "type": "kv",
+     "title": "系统负载",
+     "load": "list",
+     "load_params": {
+      "page": 1,
+      "page_size": 1
+     },
+     "columns": 2,
+     "items": [
+      {
+       "label": "进程总数",
+       "key": "summary.total"
+      },
+      {
+       "label": "运行中",
+       "key": "summary.running"
+      },
+      {
+       "label": "线程",
+       "key": "summary.threads"
+      },
+      {
+       "label": "僵尸",
+       "key": "summary.zombie"
+      },
+      {
+       "label": "负载 1 分钟",
+       "key": "summary.load1"
+      },
+      {
+       "label": "负载 5 分钟",
+       "key": "summary.load5"
+      },
+      {
+       "label": "负载 15 分钟",
+       "key": "summary.load15"
+      },
+      {
+       "label": "采样窗口(ms)",
+       "key": "sample_ms"
+      }
+     ]
+    },
+    {
+     "id": "proc-rows",
+     "type": "table",
+     "title": "进程列表",
+     "load": "list",
+     "load_params": {
+      "sort": "cpu",
+      "dir": -1,
+      "page_size": 15
+     },
+     "data_path": "entries",
+     "page_size": 15,
+     "columns": [
+      {
+       "key": "pid",
+       "label": "PID",
+       "width": 90,
+       "align": "right"
+      },
+      {
+       "key": "user",
+       "label": "用户",
+       "width": 110
+      },
+      {
+       "key": "comm",
+       "label": "名称",
+       "min_width": 150,
+       "format": "mono"
+      },
+      {
+       "key": "cpu_pct",
+       "label": "CPU",
+       "width": 90,
+       "format": "percent"
+      },
+      {
+       "key": "rss_kb",
+       "label": "内存",
+       "width": 110,
+       "format": "kbytes"
+      },
+      {
+       "key": "threads",
+       "label": "线程",
+       "width": 80,
+       "align": "right"
+      }
+     ],
+     "sub": "按 CPU 默认排序，点表头切换排序，支持翻页",
+     "server_page": true,
+     "total_path": "matched",
+     "default_sort": {
+      "prop": "cpu_pct",
+      "order": "descending"
+     },
+     "sort_map": {
+      "pid": "pid",
+      "user": "user",
+      "comm": "comm",
+      "cpu_pct": "cpu",
+      "rss_kb": "mem",
+      "threads": "threads"
+     }
+    }
+   ]
+  }
+ ]
+})JSON";
 
 const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-proc",
     "进程快照",
-    "1.1.0",
+    "1.2.0",
     "进程列表、详情与 CPU 采样缓存",
     kUi,
     kOps,
