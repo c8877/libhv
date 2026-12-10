@@ -14,8 +14,8 @@ const h = require('../lib/harness')
   const list = await (await sysop('plugin_list')).json()
   const items = (list.data && list.data.items) || []
   const ids = items.map((x) => x.id)
-  h.check('插件按功能拆分', ['sysop-host', 'sysop-proc', 'sysop-svc', 'sysop-sec', 'sysop-net', 'sysop-dev']
-    .every((id) => ids.includes(id)), ids)
+  h.check('插件按功能拆分', ['sysop-host', 'sysop-proc', 'sysop-svc', 'sysop-sec', 'sysop-net', 'sysop-dev',
+    'sysinfo-proc', 'sysinfo-net'].every((id) => ids.includes(id)), ids)
   const host = items.find((x) => x.id === 'sysop-host')
   h.check('sysop-host 已加载且随包', host && host.loaded === true && host.builtin === true, host && host.error)
   h.check('声明 op 白名单', host && host.ops.some((x) => x.name === 'info') &&
@@ -28,6 +28,18 @@ const h = require('../lib/harness')
   const nav = (schema.data && schema.data.schema && schema.data.schema.nav) || []
   h.check('schema 带分组', nav.length >= 2 && nav.some((g) => g.id === 'host'), nav.map((g) => g.id))
   h.check('设备分组是数据卡片', nav.some((g) => g.id === 'host' && (g.cards || []).some((c) => c.type === 'kv')), '')
+
+  // 进程/网络已经从核心搬到插件：接口输出仍是原来的形状
+  const procs = await (await sysop('plugin_call', { id: 'sysinfo-proc', op: 'list',
+    params: { page_size: 3, sort: 'cpu' } })).json()
+  h.check('进程快照由插件提供', procs.ok === true && Array.isArray(procs.data.entries) &&
+    procs.data.entries.length > 0 && procs.data.summary.total > 0, procs.error || '')
+  const net = await (await sysop('plugin_call', { id: 'sysinfo-net', op: 'snapshot',
+    params: { scope: 'tcp', page_size: 3 } })).json()
+  h.check('网络快照由插件提供', net.ok === true && Array.isArray(net.data.tcp.entries) &&
+    net.data.summary.tcp >= 0, net.error || '')
+  const procDoc = await (await sysop('plugin_doc', { id: 'sysinfo-proc' })).json()
+  h.check('采集插件带 Markdown 说明', procDoc.ok === true && /操作/.test((procDoc.data || {}).doc || ''), '')
 
   const doc = await (await sysop('plugin_doc', { id: 'sysop-host' })).json()
   h.check('返回 Markdown 说明', doc.ok === true && /操作/.test((doc.data || {}).doc || ''), doc.error || '')
@@ -71,7 +83,7 @@ const h = require('../lib/harness')
   // 一级页签平铺所有已安装插件，切换后各自都要有界面（不能只显示第一个）
   const plugTabs = p.locator('.plg-plugins .el-tabs__item')
   const plugNames = await plugTabs.allInnerTexts()
-  const wantPlugins = ['主机与系统', '进程与诊断', '服务管理', '安全与账号', '网络管理', '外设']
+  const wantPlugins = ['主机与系统', '进程与诊断', '服务管理', '安全与账号', '网络管理', '外设', '进程快照', '网络快照']
   h.check('插件页平铺全部已安装插件', wantPlugins.every((n) => plugNames.some((x) => x.includes(n))), plugNames)
   const noUi = []
   for (const name of wantPlugins) {

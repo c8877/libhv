@@ -1,0 +1,9 @@
+{
+  "id": "sysinfo-proc",
+  "name": "进程快照",
+  "version": "1.0.0",
+  "arch": "all",
+  "description": "进程列表、详情与 CPU 采样缓存",
+  "agent_min": "1.6.0",
+  "default_enabled": true
+}

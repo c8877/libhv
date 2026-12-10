@@ -139,12 +139,16 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 ## 设备插件（rtunnel/agent/plugin）
 
 - ABI 在 `agent/plugin/rt_plugin.h`：插件只依赖 libc，导出 `rt_plugin_entry/invoke/free`；
-  不链接 libhv、不共享 C++ 类型，跨边界只传 JSON 字符串。改 ABI 只增字段，按 `size` 兼容。
+  不链接 libhv、不共享 C++ 类型，跨边界只传 JSON 字符串；op 一律返回 `{ok, data}` 信封
+  （schema 卡片按 `r.data` 取数）。改 ABI 只增字段，按 `size` 兼容。
 - 插件用 `-fvisibility=hidden` + `-static-libstdc++` 构建，只导出三个 C 符号；否则插件里的
   `rtsysop::run` 会被 agent 的同名桥接符号抢占（表现为无限递归）。
 - 系统运维拆成 6 个功能插件（sysop-host/proc/svc/sec/net/dev），op→分组的唯一映射在
   `agent/sysop_route.cpp`；核心桥接 `agent/sysop_bridge.cpp` 按归属转给
   `sysop-<group>`，helper 仍静态链接合并后的 `sysop_service.cpp`。新增 op 先改映射表。
+- 只读采集是 `sysinfo-proc` / `sysinfo-net`：进程/网络快照的采样与缓存都在插件里，
+  核心 `agent/sysinfo_bridge.cpp` 只做透传；`/api/v1/procs`、`/api/v1/net` 与
+  PROC_REQ/NET_REQ 共用这条桥。进程信号仍走 `sysop-proc` 的 `proc_signal`。
 - 生命周期在 `agent/plugin/plugin_manager.cpp`：版本目录
   `<primary>/<id>/versions/<ver>/`、`current` 软链、状态文件记 enabled/active/previous；
   支持 install(tar.gz/so)、enable/unload/reload/activate/rollback/delete_version/delete。

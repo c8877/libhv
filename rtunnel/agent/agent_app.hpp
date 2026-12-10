@@ -7,7 +7,6 @@
 #include "common/tunnel_link.hpp"
 #include "fs_service.hpp"
 #include "svc_session.hpp"
-#include "proc_service.hpp"
 #include "storage_jobs.hpp"
 #include "cpputil/json.hpp"
 
@@ -258,12 +257,8 @@ private:
     std::vector<std::string> tty_dev_paths_;
     uint64_t tty_dev_ms_ = 0;
 
-    std::mutex net_mu_;
-    nlohmann::json net_ipc_cache_;   // 最近一次 IPC 采集结果
-    uint64_t net_ipc_ts_ = 0;
-    // 设备详情页打开期间（WARM_REQ 续期）每 30s 预采样进程与服务，供后续请求直接命中
-    std::mutex proc_cache_mu_;
-    rtproc::Snapshot proc_cache_;
+    // 设备详情页打开期间（WARM_REQ 续期）每 30s 预热一次进程快照；
+    // 采样与缓存都在 sysinfo-proc 插件里，这里只负责调度。
     std::atomic<uint64_t> warm_until_ms_{0};
     std::atomic<uint64_t> warm_next_ms_{0};
     std::atomic<int> warm_inflight_{0};

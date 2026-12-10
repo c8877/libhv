@@ -1,0 +1,9 @@
+{
+  "id": "sysinfo-net",
+  "name": "网络快照",
+  "version": "1.0.0",
+  "arch": "all",
+  "description": "TCP/UDP/UNIX/IPC 连接快照",
+  "agent_min": "1.6.0",
+  "default_enabled": true
+}

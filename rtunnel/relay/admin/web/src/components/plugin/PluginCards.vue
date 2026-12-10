@@ -178,6 +178,8 @@ function fmt(v, format, col) {
   if (format === 'time_ms') return new Date(Number(v)).toLocaleString()
   if (format === 'bool') return v ? '是' : '否'
   if (format === 'percent') return (Number(v) || 0).toFixed(1) + '%'
+  // 采集接口里的内存/容量字段多是 KB，直接按字节显示会差三个数量级
+  if (format === 'kbytes') return bytes((Number(v) || 0) * 1024)
   if (format === 'duration') {
     let sec = Math.max(0, Number(v) || 0)
     const d = Math.floor(sec / 86400); sec %= 86400

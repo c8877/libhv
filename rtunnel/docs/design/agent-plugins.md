@@ -4,9 +4,13 @@
 由 agent 用 `dlopen/dlsym/dlclose` 加载、卸载和重载；插件的界面用 JSON 描述，前端按 schema
 动态生成表格、表单和动作按钮，不再为每个功能写一套 Vue 页面。
 
-系统运维已按功能拆成 6 个插件（`sysop-host`、`sysop-proc`、`sysop-svc`、`sysop-sec`、
-`sysop-net`、`sysop-dev`），每个插件只含自己那组 op，单独安装/升级/回滚；agent 核心按
-op 归属把调用路由到对应插件。
+agent 的功能按「有特权的操作」和「只读采集」两类拆成插件：
+
+- 系统运维 6 个：`sysop-host`、`sysop-proc`、`sysop-svc`、`sysop-sec`、`sysop-net`、`sysop-dev`
+- 只读采集 2 个：`sysinfo-proc`（进程快照）、`sysinfo-net`（网络快照）
+
+每个插件只含自己那组 op，单独安装/升级/回滚；agent 核心按 op 归属把调用路由到对应插件，
+不再链接这些实现。
 
 同一套运行时也支撑 relay 侧的插件平台：包仓库、版本与说明文档、批量安装/卸载/回滚，
 见第 8 节。
@@ -209,6 +213,23 @@ relay 侧插件平台接口：
   C++ 运行时，交叉构建用设备自带 `libstdc++.so.6`。
 - 插件元数据（`plugin.json`/`README.md`）在构建期复制到输出目录，开发树与设备布局一致。
 
+### 7.1 只读采集拆分
+
+进程与网络快照原来直接编在 agent 里，现在各自是一个插件：
+
+| 插件 | op | 原来的核心入口 |
+|---|---|---|
+| `sysinfo-proc` | list / detail / warm | `/api/v1/procs`、PROC_REQ、进程详情、30s 预热 |
+| `sysinfo-net` | snapshot | `/api/v1/net`、NET_REQ |
+
+- 采样缓存（进程 35s、IPC 30s）跟着实现进插件，核心只保留调度：`sysinfo_bridge.cpp`
+  把请求转成 `rtplug::call`，插件返回 `{ok, data}` 信封，桥再还原成原来的字段形状。
+- 进程信号没有搬：它需要 root 提权，继续走 `sysop-proc` 的 `proc_signal`，
+  核心统一调用 `rtsysop::run("proc_signal")`，不再自己判断身份。
+- 插件未加载时接口返回「进程快照插件（sysinfo-proc）未加载」，前端按原有 error 字段展示。
+- 这两个插件也提供自己的 schema 界面（负载+进程表、连接统计+监听表），
+  插件页直接可看，不必跳回专用页签。
+
 UI 仍是两套入口、一个后端：设备页「系统运维」保留交互密集的面板，
 「插件」页把已安装插件平铺成一级页签（`?plugin=` 记录当前插件），按插件 schema 渲染各自界面；
 管理（安装/加载/卸载/版本/文档）收在底部折叠区。
@@ -243,7 +264,7 @@ UI 仍是两套入口、一个后端：设备页「系统运维」保留交互�
 
 - `rtunnel-plugin-test`：随包加载、版本信息、安装/覆盖/删除/回落、非法文件名、非 ELF、
   未声明 op、rescan 不卸载；覆盖 `.so` 与 tar.gz 两种安装包。
-- `rtunnel/tests/ui/admin/plugins.js`：6 个功能插件都在、schema/文档/版本列表、
+- `rtunnel/tests/ui/admin/plugins.js`：8 个功能插件都在、schema/文档/版本列表、
   只读入口拒绝写 op、卸载后 sysop 入口报明确原因、重载恢复、页面渲染。
 - `rtunnel/tests/ui/admin/plugin-platform.js`：上传→入库→文档→批量安装→切换版本→
   删除版本，全部经 relay 调度器与真实设备完成。

@@ -186,9 +186,10 @@ set(RTUNNEL_AGENT_SOURCES agent/main.cpp agent/agent_app.cpp agent/agent_streams
                            agent/agent_monitor.cpp agent/agent_util.cpp
                            agent/ota_install.cpp agent/ota_pkg.cpp
                            agent/fs_service.cpp agent/fs_session.cpp agent/fs_archive.cpp
-                           agent/svc_service.cpp agent/svc_session.cpp agent/net_service.cpp
-                           agent/proc_service.cpp agent/storage_service.cpp
-                           agent/sysop_bridge.cpp agent/sysop_route.cpp agent/root_helper.cpp agent/agent_plugin_api.cpp
+                           agent/svc_service.cpp agent/svc_session.cpp
+                           agent/storage_service.cpp
+                           agent/sysop_bridge.cpp agent/sysinfo_bridge.cpp
+                           agent/sysop_route.cpp agent/root_helper.cpp agent/agent_plugin_api.cpp
                            agent/plugin/plugin_manager.cpp
                            agent/storage_jobs.cpp agent/exec_service.cpp
                            common/net_scan.cpp common/nmap_run.cpp common/device_fp.cpp)
@@ -317,6 +318,43 @@ foreach(g ${RTUNNEL_SYSOP_GROUPS})
         target_link_options(rtunnel_sysop_${g}_plugin PRIVATE
                             -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
     endif()
+endforeach()
+
+# 只读采集插件：进程快照与网络快照。核心不再链接这两个采集实现，
+# PROC_REQ / NET_REQ 与本地页 /api/v1/{procs,net} 都经 sysinfo_bridge 转到插件。
+add_library(rtunnel_sysinfo_proc_plugin MODULE
+            agent/plugins/sysinfo-proc/proc_plugin.cpp
+            agent/proc_service.cpp)
+add_library(rtunnel_sysinfo_net_plugin MODULE
+            agent/plugins/sysinfo-net/net_plugin.cpp
+            agent/net_service.cpp)
+foreach(t rtunnel_sysinfo_proc_plugin rtunnel_sysinfo_net_plugin)
+    target_include_directories(${t} PRIVATE
+                               ${CMAKE_CURRENT_SOURCE_DIR}
+                               ${CMAKE_CURRENT_SOURCE_DIR}/agent
+                               ${CMAKE_CURRENT_SOURCE_DIR}/agent/plugin)
+    set_target_properties(${t} PROPERTIES
+                          CXX_VISIBILITY_PRESET hidden
+                          VISIBILITY_INLINES_HIDDEN ON)
+    target_link_libraries(${t} dl)
+    if (NOT CMAKE_CROSSCOMPILING)
+        target_link_options(${t} PRIVATE -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
+    endif()
+endforeach()
+set_target_properties(rtunnel_sysinfo_proc_plugin PROPERTIES
+                      OUTPUT_NAME sysinfo-proc
+                      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/sysinfo-proc")
+set_target_properties(rtunnel_sysinfo_net_plugin PROPERTIES
+                      OUTPUT_NAME sysinfo-net
+                      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/sysinfo-net")
+foreach(g proc net)
+    add_custom_command(TARGET rtunnel_sysinfo_${g}_plugin POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/sysinfo-${g}/plugin.json"
+                "${CMAKE_BINARY_DIR}/plugins/sysinfo-${g}/plugin.json"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/sysinfo-${g}/README.md"
+                "${CMAKE_BINARY_DIR}/plugins/sysinfo-${g}/README.md")
 endforeach()
 
 add_executable(rtunnel-agent ${RTUNNEL_AGENT_SOURCES})

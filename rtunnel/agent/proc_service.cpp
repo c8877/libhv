@@ -1,6 +1,6 @@
 #include "proc_service.hpp"
-#include "cpputil/hstring.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -201,7 +201,7 @@ double loadOne(const char* path, int idx) {
 
 std::string lower(const std::string& s) {
     std::string o = s;
-    hv::tolower(o);
+    for (auto& c : o) c = (char)tolower((unsigned char)c);
     return o;
 }
 

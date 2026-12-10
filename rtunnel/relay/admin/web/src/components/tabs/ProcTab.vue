@@ -52,7 +52,7 @@
         </el-table-column>
         <el-table-column label="CPU" width="82" align="right" prop="cpu"
                          sortable="custom" :sort-orders="NUM_ORDERS">
-          <template #default="{ row }"><span class="num">{{ row.cpu_pct.toFixed(1) }}%</span></template>
+          <template #default="{ row }"><span class="num">{{ (Number(row.cpu_pct) || 0).toFixed(1) }}%</span></template>
         </el-table-column>
         <el-table-column label="内存" width="88" align="right" prop="mem"
                          sortable="custom" :sort-orders="NUM_ORDERS">
@@ -104,7 +104,7 @@
           <el-button size="small" link type="primary" @click.stop="openMenuAt($event, r)">操作</el-button>
         </div>
         <div class="nc-line muted mono">{{ r.cmd }}</div>
-        <div class="nc-line">CPU {{ r.cpu_pct.toFixed(1) }}% · 内存 {{ kbText(r.rss_kb) }} · {{ r.threads }} 线程</div>
+        <div class="nc-line">CPU {{ (Number(r.cpu_pct) || 0).toFixed(1) }}% · 内存 {{ kbText(r.rss_kb) }} · {{ r.threads }} 线程</div>
         <div class="nc-line muted">{{ r.user }} · {{ time(r.start_ms) }}</div>
       </div>
       <div v-if="!entries.length" class="muted pad">没有匹配的进程</div>
@@ -132,13 +132,15 @@
 
     <el-dialog v-model="detailOpen" title="进程详情" width="560px">
       <div v-if="detail" class="proc-detail">
+        <el-alert v-if="detail.error" type="warning" :closable="false" show-icon
+                  :title="'读取进程失败：' + detail.error" />
         <div class="pd-row"><span class="k">PID</span><span class="v mono">{{ detail.pid }}</span></div>
         <div class="pd-row"><span class="k">父进程</span><span class="v mono">{{ detail.ppid }}</span></div>
         <div class="pd-row"><span class="k">用户</span><span class="v">{{ detail.user || '—' }} <span class="muted">uid {{ detail.uid }}</span></span></div>
         <div class="pd-row"><span class="k">状态</span><span class="v">{{ detail.state_text }} <span class="muted">{{ detail.state }}</span></span></div>
         <div class="pd-row"><span class="k">内存</span><span class="v">RSS {{ kbText(detail.rss_kb) }} · 虚拟 {{ kbText(detail.vsz_kb) }} · 峰值 {{ kbText(detail.vmpeak_kb) }}<template v-if="detail.vmswap_kb"> · Swap {{ kbText(detail.vmswap_kb) }}</template></span></div>
         <div class="pd-row"><span class="k">线程</span><span class="v">{{ detail.threads }}</span></div>
-        <div class="pd-row"><span class="k">CPU 时间</span><span class="v">{{ detail.cpu_sec.toFixed(2) }} 秒</span></div>
+        <div class="pd-row"><span class="k">CPU 时间</span><span class="v">{{ (Number(detail.cpu_sec) || 0).toFixed(2) }} 秒</span></div>
         <div class="pd-row"><span class="k">启动时间</span><span class="v">{{ time(detail.start_ms) }}</span></div>
         <div class="pd-row"><span class="k">可执行文件</span><span class="v mono break">{{ detail.exe || '—' }}</span></div>
         <div class="pd-row"><span class="k">工作目录</span><span class="v mono break">{{ detail.cwd || '—' }}</span></div>
@@ -421,7 +423,13 @@ async function showDetail(row) {
   detailOpen.value = true
   detail.value = null
   try {
-    detail.value = await Api.get(agentBase.value + '/procs/' + row.pid)
+    const d = await Api.get(agentBase.value + '/procs/' + row.pid)
+    // 进程可能在列表与详情之间退出：用列表里的基础信息兜底，并显示失败原因，
+    // 不要弹一个只有标题的空窗
+    detail.value = d && d.error
+      ? { pid: row.pid, comm: row.comm, user: row.user, state: row.state,
+          state_text: row.state_text, threads: row.threads, error: d.error }
+      : d
   } catch (e) {
     ElMessage.error('详情加载失败：' + e.message)
     detailOpen.value = false
