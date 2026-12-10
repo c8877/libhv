@@ -15,7 +15,7 @@ const h = require('../lib/harness')
   const items = (list.data && list.data.items) || []
   const ids = items.map((x) => x.id)
   h.check('插件按功能拆分', ['sysop-host', 'sysop-proc', 'sysop-svc', 'sysop-sec', 'sysop-net', 'sysop-dev',
-    'sysinfo-proc', 'sysinfo-net'].every((id) => ids.includes(id)), ids)
+    'sysinfo-proc', 'sysinfo-net', 'sysinfo-storage'].every((id) => ids.includes(id)), ids)
   const host = items.find((x) => x.id === 'sysop-host')
   h.check('sysop-host 已加载且随包', host && host.loaded === true && host.builtin === true, host && host.error)
   h.check('声明 op 白名单', host && host.ops.some((x) => x.name === 'info') &&
@@ -38,6 +38,11 @@ const h = require('../lib/harness')
     params: { scope: 'tcp', page_size: 3 } })).json()
   h.check('网络快照由插件提供', net.ok === true && Array.isArray(net.data.tcp.entries) &&
     net.data.summary.tcp >= 0, net.error || '')
+  const st = await (await sysop('plugin_call', { id: 'sysinfo-storage', op: 'tree',
+    params: { mount: '/', path: '/tmp', depth: 0 } })).json()
+  h.check('目录统计由插件提供', st.ok === true && ['starting', 'queued', 'running', 'done'].includes(st.data.state) &&
+    Number(st.data.total_kb) > 0, st.error || JSON.stringify(st.data || {}).slice(0, 120))
+
   const procDoc = await (await sysop('plugin_doc', { id: 'sysinfo-proc' })).json()
   h.check('采集插件带 Markdown 说明', procDoc.ok === true && /操作/.test((procDoc.data || {}).doc || ''), '')
 
@@ -83,12 +88,18 @@ const h = require('../lib/harness')
   // 一级页签平铺所有已安装插件，切换后各自都要有界面（不能只显示第一个）
   const plugTabs = p.locator('.plg-plugins .el-tabs__item')
   const plugNames = await plugTabs.allInnerTexts()
-  const wantPlugins = ['主机与系统', '进程与诊断', '服务管理', '安全与账号', '网络管理', '外设', '进程快照', '网络快照']
+  const wantPlugins = ['主机与系统', '进程与诊断', '服务管理', '安全与账号', '网络管理', '外设', '进程快照', '网络快照', '分区目录统计']
   h.check('插件页平铺全部已安装插件', wantPlugins.every((n) => plugNames.some((x) => x.includes(n))), plugNames)
   const noUi = []
   for (const name of wantPlugins) {
     await plugTabs.filter({ hasText: name }).first().click()
-    await p.waitForTimeout(1000)
+    // 慢机器上 schema 请求可能超过 1s：等到卡片真的出来（或超时）再判断
+    await p.waitForFunction((n) => {
+      const act = document.querySelector('.plg-plugins .el-tabs__item.is-active')
+      if (!act || !act.textContent.includes(n)) return false
+      return [...document.querySelectorAll('.plg-card-t')]
+        .some((x) => x.textContent !== '插件管理' && x.textContent !== '版本')
+    }, name, { timeout: 15000 }).catch(() => {})
     const titles = (await p.locator('.plg-card-t').allInnerTexts()).filter((x) => x !== '插件管理' && x !== '版本')
     if (!titles.length) noUi.push(name)
   }
@@ -112,9 +123,15 @@ const h = require('../lib/harness')
   await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysop-net',
     { waitUntil: 'domcontentloaded' })
   await p.waitForSelector('.plg-view', { timeout: 20000 })
-  await p.waitForTimeout(1500)
-  h.check('插件深链恢复', (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('网络管理') &&
-    (await p.locator('.plg-card-t').allInnerTexts()).includes('地址'), '')
+  // 深链要等 schema 与卡片都到齐：慢机器上 1.5s 不够，而且卡片是异步拉的
+  await p.waitForFunction(() => {
+    const act = document.querySelector('.plg-plugins .el-tabs__item.is-active')
+    if (!act || !act.textContent.includes('网络管理')) return false
+    return [...document.querySelectorAll('.plg-card-t')].some((x) => x.textContent === '地址')
+  }, null, { timeout: 30000 }).catch(() => {})
+  const deepOk = (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('网络管理') &&
+    (await p.locator('.plg-card-t').allInnerTexts()).includes('地址')
+  h.check('插件深链恢复', deepOk, await p.evaluate(() => decodeURIComponent(location.hash)))
 
   // 后面按默认插件（主机与系统）验证卡片，先把页面停在默认状态
   await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins',

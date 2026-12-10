@@ -1,8 +1,6 @@
 // 大分区目录统计的后台任务实现：单扫描线程 + 快照缓存 + 落盘。
 #include "storage_jobs.hpp"
 
-#include "common/gzip_util.hpp"
-#include "common/logging.hpp"
 #include "storage_service.hpp"
 
 #include <dirent.h>
@@ -11,16 +9,31 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <stdarg.h>
+#include <stdio.h>
 #include <cstdio>
 #include <vector>
 #include <algorithm>
 
 namespace rtstorage {
 
+// 插件宿主注入的日志出口：插件不链接 libhv，不能用 common/logging.hpp。
+static void (*g_log_sink)(int, const char*) = nullptr;
+void setLogSink(void (*fn)(int level, const char* msg)) { g_log_sink = fn; }
+
 namespace {
 
 // 单次扫描上限：10 分钟，整盘 du 也够用
 const int kScanMaxSeconds = 600;
+
+void logLine(int level, const char* fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    if (rtstorage::g_log_sink) rtstorage::g_log_sink(level, buf);
+}
 
 long long monoNow() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -172,7 +185,7 @@ void Jobs::saveDisk(const std::shared_ptr<Entry>& e) {
     if (body.empty()) return;
     writeFileAtomic(diskPath(e, ".key"), e->key);
     if (!writeFileAtomic(diskPath(e, ".json"), body)) {
-        logf_w_("[storage] cache write failed: %s", diskPath(e, ".json").c_str());
+        logLine(1, "[storage] cache write failed: %s", diskPath(e, ".json").c_str());
         return;
     }
     // 只保留最近 kDiskKeep 份：设备上空间有限，扫过的分区会越来越多
@@ -240,7 +253,7 @@ bool Jobs::acquire(const std::string& mount, const std::string& path, int depth,
             e = it->second;
         }
         else {
-            if (loaded) logf_("[storage] cache hit: %s%s", mount.c_str(), path.c_str());
+            if (loaded) logLine(2, "[storage] cache hit: %s%s", mount.c_str(), path.c_str());
             entries_[key] = e;
             pruneLocked();
         }
@@ -290,7 +303,7 @@ bool Jobs::acquire(const std::string& mount, const std::string& path, int depth,
     return true;
 }
 
-bool Jobs::takePush(std::string& key, uint32_t& gen, bool& done, std::string& gz_body) {
+bool Jobs::takePush(std::string& key, uint32_t& gen, bool& done, std::string& body) {
     if (!push_on_.load(std::memory_order_relaxed)) return false;
     std::lock_guard<std::mutex> lk(mu_);
     const long long now = monoNow();
@@ -307,18 +320,7 @@ bool Jobs::takePush(std::string& key, uint32_t& gen, bool& done, std::string& gz
         gen = e.gen;
         // 出错也是终态：relay 要把它当「已完成」缓存住，否则页面永远等一份新快照
         done = (e.state == "done" || e.state == "error");
-        gz_body.clear();
-        std::string gz;
-        if (gzipCompress(e.body, gz, 6)) {
-            gz_body.reserve(gz.size() + 1);
-            gz_body.push_back('\1');
-            gz_body += gz;
-        }
-        else {
-            gz_body.reserve(e.body.size() + 1);
-            gz_body.push_back('\0');
-            gz_body += e.body;
-        }
+        body = e.body;
         return true;
     }
     return false;
@@ -402,12 +404,12 @@ void Jobs::runJob(const std::shared_ptr<Entry>& e) {
         }
     }
     if (ok) {
-        logf_("[storage] scan done: %s%s (%llu ms, %llu entries)", e->mount.c_str(),
+        logLine(2, "[storage] scan done: %s%s (%llu ms, %llu entries)", e->mount.c_str(),
               e->path.c_str(), (unsigned long long)r.scan_ms, (unsigned long long)r.entries);
         saveDisk(e);
     }
     else if (r.error != "cancelled") {
-        logf_w_("[storage] scan failed: %s%s: %s", e->mount.c_str(), e->path.c_str(),
+        logLine(1, "[storage] scan failed: %s%s: %s", e->mount.c_str(), e->path.c_str(),
                 r.error.c_str());
     }
 }

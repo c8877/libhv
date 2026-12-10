@@ -7,7 +7,8 @@
 agent 的功能按「有特权的操作」和「只读采集」两类拆成插件：
 
 - 系统运维 6 个：`sysop-host`、`sysop-proc`、`sysop-svc`、`sysop-sec`、`sysop-net`、`sysop-dev`
-- 只读采集 2 个：`sysinfo-proc`（进程快照）、`sysinfo-net`（网络快照）
+- 只读采集 3 个：`sysinfo-proc`（进程快照）、`sysinfo-net`（网络快照）、
+  `sysinfo-storage`（分区目录统计）
 
 每个插件只含自己那组 op，单独安装/升级/回滚；agent 核心按 op 归属把调用路由到对应插件，
 不再链接这些实现。
@@ -221,12 +222,16 @@ relay 侧插件平台接口：
 |---|---|---|
 | `sysinfo-proc` | list / detail / warm | `/api/v1/procs`、PROC_REQ、进程详情、30s 预热 |
 | `sysinfo-net` | snapshot | `/api/v1/net`、NET_REQ |
+| `sysinfo-storage` | tree / push | `/api/v1/storage/tree`、STORAGE_REQ、STORAGE_SNAP |
 
 - 采样缓存（进程 35s、IPC 30s）跟着实现进插件，核心只保留调度：`sysinfo_bridge.cpp`
   把请求转成 `rtplug::call`，插件返回 `{ok, data}` 信封，桥再还原成原来的字段形状。
 - 进程信号没有搬：它需要 root 提权，继续走 `sysop-proc` 的 `proc_signal`，
   核心统一调用 `rtsysop::run("proc_signal")`，不再自己判断身份。
 - 插件未加载时接口返回「进程快照插件（sysinfo-proc）未加载」，前端按原有 error 字段展示。
+- 目录统计的扫描线程、快照缓存与落盘跟着 `storage_jobs.cpp` 一起进插件；插件自己起线程，
+  核心每 1s 调一次 `push` 取明文快照，**压缩与分片留在核心**——插件 ABI 只传文本，
+  二进制会破坏 JSON 编码。缓存目录用 `data_dir()/state`，升级换 `.so` 不用重扫。
 - 这两个插件也提供自己的 schema 界面（负载+进程表、连接统计+监听表），
   插件页直接可看，不必跳回专用页签。
 
@@ -264,7 +269,7 @@ UI 仍是两套入口、一个后端：设备页「系统运维」保留交互�
 
 - `rtunnel-plugin-test`：随包加载、版本信息、安装/覆盖/删除/回落、非法文件名、非 ELF、
   未声明 op、rescan 不卸载；覆盖 `.so` 与 tar.gz 两种安装包。
-- `rtunnel/tests/ui/admin/plugins.js`：8 个功能插件都在、schema/文档/版本列表、
+- `rtunnel/tests/ui/admin/plugins.js`：9 个功能插件都在、schema/文档/版本列表、
   只读入口拒绝写 op、卸载后 sysop 入口报明确原因、重载恢复、页面渲染。
 - `rtunnel/tests/ui/admin/plugin-platform.js`：上传→入库→文档→批量安装→切换版本→
   删除版本，全部经 relay 调度器与真实设备完成。

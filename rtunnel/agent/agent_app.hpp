@@ -7,7 +7,6 @@
 #include "common/tunnel_link.hpp"
 #include "fs_service.hpp"
 #include "svc_session.hpp"
-#include "storage_jobs.hpp"
 #include "cpputil/json.hpp"
 
 #include <atomic>
@@ -239,9 +238,8 @@ private:
     std::atomic<bool> worker_stop_{false};
     static const size_t kWorkerMaxQueue = 16;
 
-    // 大分区目录统计：后台扫描线程 + 快照缓存 + 落盘（见 storage_jobs.hpp）。
-    // 同一 (mount,path,depth) 只跑一个任务，扫完的结果写 <prefix>/state/storage。
-    rtstorage::Jobs storage_jobs_;
+    // 大分区目录统计已经搬进 sysinfo-storage 插件：扫描线程、快照缓存与落盘
+    // 都在插件里，核心只通过 sysinfo_bridge 取快照、取推送。
 
     // sysinfo 里不随运行变化的字段只取一次：uname/device-tree/cpuinfo/证书
     struct SysinfoStatic {

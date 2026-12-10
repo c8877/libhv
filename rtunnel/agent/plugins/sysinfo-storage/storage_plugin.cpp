@@ -1,0 +1,195 @@
+// 分区目录统计插件（sysinfo-storage）。
+//
+// 原来 storage_jobs 的扫描线程、快照缓存、落盘都在 agent 里，现在整体搬进插件：
+// 插件自己起后台线程，核心通过两个 op 驱动——
+//   tree  取当前快照（没扫完立即回 state=running，扫描继续）
+//   push  取一份「有新内容」的快照，核心压缩后经 STORAGE_SNAP 推给 relay
+//
+// op 只传文本：快照是明文 JSON，gzip 与分片由核心做，避免二进制进 ABI。
+#include "rt_plugin.h"
+#include "storage_jobs.hpp"
+
+#include "cpputil/json.hpp"
+
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+#include <sys/statvfs.h>
+
+using nlohmann::json;
+
+namespace {
+
+const rt_host_api* g_host = nullptr;
+rtstorage::Jobs* g_jobs = nullptr;
+
+// 插件自己的日志出口：storage_jobs 不链接 libhv，只能通过这个 sink 打日志。
+void hostLog(int level, const char* msg) {
+    if (g_host && g_host->log) g_host->log(level, msg);
+}
+
+std::string capacityOnly(const std::string& mount, const std::string& path, const std::string& state) {
+    json j;
+    j["ok"] = true;
+    j["state"] = state;
+    j["mount"] = mount;
+    j["path"] = path;
+    struct statvfs vfs;
+    if (::statvfs(mount.c_str(), &vfs) == 0) {
+        uint64_t frsize = vfs.f_frsize ? vfs.f_frsize : vfs.f_bsize;
+        j["total_kb"] = (uint64_t)vfs.f_blocks * frsize / 1024;
+        j["used_kb"] = (uint64_t)(vfs.f_blocks - vfs.f_bfree) * frsize / 1024;
+        j["free_kb"] = (uint64_t)vfs.f_bavail * frsize / 1024;
+        uint64_t reserved = vfs.f_bfree > vfs.f_bavail ? vfs.f_bfree - vfs.f_bavail : 0;
+        j["reserved_kb"] = reserved * frsize / 1024;
+    }
+    j["bytes"] = 0;
+    j["files"] = 0;
+    j["dirs"] = 0;
+    j["entries"] = 0;
+    j["scan_ms"] = 0;
+    j["ts_ms"] = 0;
+    j["truncated"] = false;
+    j["nodes"] = json::array();
+    return j.dump();
+}
+
+// 取当前快照。参数与 relay/本地页原来的请求完全一致，语义不变：
+// ensure=true 只让后台任务跑起来（老 relay 等结果，新 relay 靠推送）。
+json tree(const json& p) {
+    std::string mount = p.value("mount", std::string("/"));
+    std::string path = p.value("path", std::string());
+    int depth = p.value("depth", 1);
+    if (depth < 0) depth = 0;
+    if (depth > 64) depth = 64;
+    bool force = p.value("force", false);
+    bool push_now = p.value("ensure", false);
+
+    rtstorage::Jobs::Snapshot snap;
+    std::string err;
+    if (!g_jobs->acquire(mount, path, depth, force, push_now, snap, err)) {
+        json j;
+        j["ok"] = false;
+        j["error"] = err;
+        j["mount"] = mount;
+        j["path"] = path;
+        j["nodes"] = json::array();
+        return j;
+    }
+    if (snap.has) {
+        json body = json::parse(snap.body, nullptr, false);
+        if (body.is_object()) return body;
+        return json::parse(capacityOnly(mount, path, "error"), nullptr, false);
+    }
+    // 还没扫出第一份快照：先给分区容量，前端据此显示「扫描中」而不是空白
+    return json::parse(capacityOnly(mount, path, snap.state), nullptr, false);
+}
+
+char* dupJson(const json& j) {
+    std::string body = j.dump();
+    char* s = (char*)malloc(body.size() + 1);
+    if (!s) return nullptr;
+    memcpy(s, body.data(), body.size());
+    s[body.size()] = '\0';
+    return s;
+}
+
+const char* kOps = R"JSON([
+ {"name":"about","title":"插件说明","write":false},
+ {"name":"tree","title":"目录统计","write":false,"timeout_ms":33000},
+ {"name":"push","title":"取待推送快照","write":false}
+])JSON";
+
+// 界面只给说明与用法：真正有数据的场景是设备详情「存储」页，那里会按挂载点
+// 选目录；插件页自动扫整盘会把单核设备占满，不做。
+const char* kUi = R"JSON({
+ "title":"分区目录统计",
+ "nav":[
+  {"id":"storage","label":"统计","cards":[
+    {"id":"storage-text","type":"text","title":"说明","load":"about","key":"text"}
+  ]}
+ ]})JSON";
+
+const rt_plugin_desc kDesc = {
+    RT_PLUGIN_ABI,
+    "sysinfo-storage",
+    "分区目录统计",
+    "1.0.0",
+    "目录占用扫描、进度快照与结果缓存",
+    kUi,
+    kOps,
+    "all",
+    nullptr,
+    1,
+    __DATE__,
+};
+
+} // namespace
+
+extern "C" {
+
+__attribute__((visibility("default"))) const rt_plugin_desc* rt_plugin_entry(void) {
+    return &kDesc;
+}
+
+__attribute__((visibility("default"))) int rt_plugin_init(const rt_host_api* host) {
+    g_host = host;
+    rtstorage::setLogSink(hostLog);
+    static rtstorage::Jobs jobs;
+    g_jobs = &jobs;
+    // 落盘缓存放在插件自己的数据目录：升级/回滚换的是 .so，缓存不必重扫。
+    std::string dir = (host && host->data_dir) ? host->data_dir() : "";
+    if (!dir.empty()) g_jobs->configure(dir + "/state");
+    return 0;
+}
+
+__attribute__((visibility("default"))) void rt_plugin_shutdown(void) {
+    if (g_jobs) g_jobs->stop();
+}
+
+__attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, const char* params_json) {
+    json p = params_json ? json::parse(params_json, nullptr, false) : json::object();
+    if (p.is_discarded() || !p.is_object()) p = json::object();
+    std::string name = op ? op : "";
+    json out;
+    if (!g_jobs) {
+        out = json{{"ok", false}, {"error", "插件未初始化"}};
+    }
+    else if (name == "about") {
+        out = json{{"ok", true}, {"data", json{{"text",
+            "按 du 口径统计分区内目录占用：块计、不跨分区、硬链接只算一次。\n\n"
+            "完整交互在设备详情的「存储」页：选挂载点、按目录展开、看大文件。\n"
+            "这里不自动扫描——整盘遍历在单核设备上会持续占 CPU 和磁盘。\n\n"
+            "op：tree 取当前快照（扫描中返回 state=running），push 取待推送快照。"}}}};
+    }
+    else if (name == "tree") {
+        out = json{{"ok", true}, {"data", tree(p)}};
+    }
+    else if (name == "push") {
+        std::string key, body;
+        uint32_t gen = 0;
+        bool done = false;
+        if (g_jobs->takePush(key, gen, done, body)) {
+            json d;
+            d["key"] = key;
+            d["gen"] = gen;
+            d["done"] = done;
+            d["body"] = body;
+            out = json{{"ok", true}, {"data", d}};
+        }
+        else {
+            out = json{{"ok", true}, {"data", json::object()}};
+        }
+    }
+    else {
+        out = json{{"ok", false}, {"error", "不支持的操作: " + name}};
+    }
+    return dupJson(out);
+}
+
+__attribute__((visibility("default"))) void rt_plugin_free(char* s) {
+    free(s);
+}
+
+} // extern "C"

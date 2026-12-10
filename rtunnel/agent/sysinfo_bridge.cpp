@@ -1,4 +1,4 @@
-// 只读采集插件（进程 / 网络）的桥接。
+// 只读采集插件（进程 / 网络 / 存储）的桥接。
 //
 // 这两个能力原来直接编在 agent 里，现在各自是一个 .so：核心只做参数透传和
 // 错误整形，不再链接 proc_service.cpp / net_service.cpp。插件统一返回
@@ -15,6 +15,7 @@ namespace rtinfo {
 
 const char* const kProcPlugin = "sysinfo-proc";
 const char* const kNetPlugin = "sysinfo-net";
+const char* const kStoragePlugin = "sysinfo-storage";
 
 namespace {
 
@@ -78,6 +79,32 @@ std::string netSnapshotJson(const json& req) {
                    {"summary", json{{"tcp", -1}, {"udp", -1}, {"unix", -1}, {"ipc", -1}}}};
     }
     return out.dump();
+}
+
+std::string storageTreeJson(const json& req) {
+    json data;
+    std::string err;
+    if (callData(kStoragePlugin, "tree", req, data, err)) return data.dump();
+
+    json j;
+    j["ok"] = false;
+    j["error"] = err;
+    j["mount"] = req.value("mount", std::string("/"));
+    j["path"] = req.value("path", std::string());
+    j["nodes"] = json::array();
+    return j.dump();
+}
+
+bool storageTakePush(std::string& key, uint32_t& gen, bool& done, std::string& body) {
+    json data;
+    std::string err;
+    if (!callData(kStoragePlugin, "push", json::object(), data, err)) return false;
+    key = data.value("key", std::string());
+    if (key.empty()) return false;
+    gen = (uint32_t)data.value("gen", 0u);
+    done = data.value("done", false);
+    body = data.value("body", std::string());
+    return !body.empty();
 }
 
 void warmProcs() {

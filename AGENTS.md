@@ -146,13 +146,19 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - 系统运维拆成 6 个功能插件（sysop-host/proc/svc/sec/net/dev），op→分组的唯一映射在
   `agent/sysop_route.cpp`；核心桥接 `agent/sysop_bridge.cpp` 按归属转给
   `sysop-<group>`，helper 仍静态链接合并后的 `sysop_service.cpp`。新增 op 先改映射表。
-- 只读采集是 `sysinfo-proc` / `sysinfo-net`：进程/网络快照的采样与缓存都在插件里，
-  核心 `agent/sysinfo_bridge.cpp` 只做透传；`/api/v1/procs`、`/api/v1/net` 与
-  PROC_REQ/NET_REQ 共用这条桥。进程信号仍走 `sysop-proc` 的 `proc_signal`。
+- 只读采集是 `sysinfo-proc` / `sysinfo-net` / `sysinfo-storage`：进程/网络/目录统计的
+  采样、后台线程与缓存都在插件里，核心 `agent/sysinfo_bridge.cpp` 只做透传；
+  `/api/v1/{procs,net,storage}` 与 PROC_REQ/NET_REQ/STORAGE_REQ 共用这条桥。
+  推送快照由插件返回**明文**，gzip 与分片在核心做（ABI 不传二进制）。
+  进程信号仍走 `sysop-proc` 的 `proc_signal`。
 - 生命周期在 `agent/plugin/plugin_manager.cpp`：版本目录
   `<primary>/<id>/versions/<ver>/`、`current` 软链、状态文件记 enabled/active/previous；
   支持 install(tar.gz/so)、enable/unload/reload/activate/rollback/delete_version/delete。
   `invoke` 用引用计数保护卸载，**必须先 freefn 再减 inflight**，否则 free 会落到已卸载的代码上。
+- 宿主 API（`rt_host_api`）必须是进程级静态对象：插件会在 init 里存下指针，
+  之后在后台线程/定时器里继续用 `log` / `data_dir`。返回栈上的局部变量会让插件
+  跳到栈上（ASan: PC in stack），`plugin_manager.cpp` 的 `hostApi()` 就是为此。
+  插件状态保存也要逐条持锁读 `info`/`versions`，否则 reload 与页面取信息并发时是数据竞争。
 - 插件界面用 JSON schema（`table/form/kv/text/actions`），前端由
   `components/PluginView.vue` + `components/plugin/PluginCards.vue` 渲染；不要为单个插件
   写页面，也不要在页面里手拼表格/表单。规则详见 `rtunnel/docs/design/agent-plugins.md`。

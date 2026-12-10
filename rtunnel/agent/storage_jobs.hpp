@@ -24,6 +24,10 @@
 
 namespace rtstorage {
 
+// 插件宿主注入的日志出口：插件不链接 libhv，拿不到 common/logging.hpp 的实现。
+// level 与 RTLOG_* 一致（0=error 1=warn 2=info 3=debug）。
+void setLogSink(void (*fn)(int level, const char* msg));
+
 class Jobs {
 public:
     struct Snapshot {
@@ -51,7 +55,9 @@ public:
 
     // 取一份待推送的快照（只在 loop 线程调用）。key 是 mount\npath\ndepth，
     // gen 每次重扫递增（relay 据此丢弃上一轮的半截分片），done 表示这是完整结果。
-    bool takePush(std::string& key, uint32_t& gen, bool& done, std::string& gz_body);
+    // body 是明文 JSON：压缩与分片由核心负责，插件只提供数据
+    // （插件 ABI 只传文本，二进制会破坏 JSON 编码）。
+    bool takePush(std::string& key, uint32_t& gen, bool& done, std::string& body);
 
     void stop();
 

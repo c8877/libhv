@@ -9,9 +9,6 @@
 #include "common/logging.hpp"
 #include "common/shell_spawn.hpp"
 #include "fs_session.hpp"
-#include "net_service.hpp"
-#include "proc_service.hpp"
-#include "storage_service.hpp"
 #include "exec_service.hpp"
 // 非 root 时电源、口令校验、dmesg/journal 都转给 rtunnel-agent-root
 #include "sysop_service.hpp"

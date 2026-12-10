@@ -313,6 +313,9 @@ void saveStateLocked() {
     if (g_cfg.state_file.empty()) return;
     json out = json::object();
     for (auto& kv : g_entries) {
+        // 逐条持锁读：加载线程会改 info/versions，直接读 std::string 是数据竞争
+        // （表现为偶发段错误，尤其在 reload 与页面同时取插件信息时）。
+        std::lock_guard<std::mutex> elk(kv.second->mu);
         const PluginInfo& i = kv.second->info;
         json e;
         e["enabled"] = i.enabled;
@@ -369,15 +372,21 @@ const char* hostAgentVersion() {
     return g_cfg.agent_version.c_str();
 }
 
-rt_host_api makeHostApi() {
-    rt_host_api api;
-    memset(&api, 0, sizeof api);
-    api.size = (int)sizeof(api);
-    api.root_call = hostRootCallCb;
-    api.log = hostLog;
-    api.data_dir = hostDataDir;
-    api.agent_version = hostAgentVersion;
-    return api;
+// 宿主 API 必须是**进程级**对象：插件在 init 里存下这个指针，之后在后台线程、
+// 定时器里继续用（storage 的扫描线程就会用 log/data_dir）。曾经返回栈上的局部
+// 变量，doLoad 返回后指针悬空，插件一打日志就跳到栈上（ASan 报 PC in stack）。
+const rt_host_api* hostApi() {
+    static rt_host_api api = [] {
+        rt_host_api a;
+        memset(&a, 0, sizeof a);
+        a.size = (int)sizeof(a);
+        a.root_call = hostRootCallCb;
+        a.log = hostLog;
+        a.data_dir = hostDataDir;
+        a.agent_version = hostAgentVersion;
+        return a;
+    }();
+    return &api;
 }
 
 std::string pluginDataDir(const std::string& id) {
@@ -490,10 +499,9 @@ bool doLoad(const std::string& id, std::shared_ptr<Entry> e, std::string& err) {
     // 版本以目录/manifest 为准，描述符里的 version 只是兜底
     if (ni.version.empty()) ni.version = probed.version;
     if (initfn) {
-        rt_host_api api = makeHostApi();
         tlsDataDir = pluginDataDir(id);
         mkdirs(tlsDataDir);
-        int rc = initfn(&api);
+        int rc = initfn(hostApi());
         if (rc != 0) {
             err = "rt_plugin_init 返回 " + std::to_string(rc);
             dlclose(h);

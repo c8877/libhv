@@ -1,0 +1,9 @@
+{
+  "id": "sysinfo-storage",
+  "name": "分区目录统计",
+  "version": "1.0.0",
+  "arch": "all",
+  "description": "目录占用扫描、进度快照与结果缓存",
+  "agent_min": "1.6.0",
+  "default_enabled": true
+}

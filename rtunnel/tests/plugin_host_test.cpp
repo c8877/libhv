@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <atomic>
+#include <chrono>
 #include <thread>
 
 static int failures = 0;
@@ -174,6 +175,32 @@ int main(int argc, char** argv) {
             for (auto& t : th) t.join();
             printf("并发安装完成，失败的调用 %d 次\n", bad.load());
         }
+    }
+
+    // 并发重载：调用线程不停打，主线程重载/卸载，模拟插件页一边刷卡片一边换版本
+    if (argc > 3 && std::string(argv[3]) == "stress") {
+        std::atomic<bool> stop{false};
+        std::atomic<long> calls{0}, bad{0};
+        std::vector<std::thread> th;
+        for (int i = 0; i < 4; ++i) {
+            th.emplace_back([&]() {
+                while (!stop.load()) {
+                    auto rr = rtplug::call("sysop-host", i % 2 ? "host" : "info", "{}");
+                    ++calls;
+                    if (!rr.ok) ++bad;
+                }
+            });
+        }
+        std::string lerr;
+        for (int i = 0; i < 60; ++i) {
+            if (!rtplug::reload("sysop-host", lerr)) printf("reload %d: %s\n", i, lerr.c_str());
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            if (!rtplug::unload("sysop-host", lerr)) printf("unload %d: %s\n", i, lerr.c_str());
+            rtplug::load("sysop-host", lerr);
+        }
+        stop = true;
+        for (auto& t : th) t.join();
+        printf("并发重载完成，调用 %ld 次，失败 %ld 次\n", calls.load(), bad.load());
     }
 
     // 清理

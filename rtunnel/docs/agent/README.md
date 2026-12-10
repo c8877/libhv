@@ -236,10 +236,10 @@ journal。本地页与管理台共用 `rtunnel/shared/web/svc-ui.js`：
 ## 插件
 
 系统运维按功能拆成 6 个插件：`sysop-host`、`sysop-proc`、`sysop-svc`、`sysop-sec`、
-`sysop-net`、`sysop-dev`；只读采集拆成 `sysinfo-proc`（进程快照）与 `sysinfo-net`
-（网络快照）。agent 启动时从 `<二进制目录>/../plugins` 与 `/opt/data/plugins` 加载；
-核心不再链接这些实现，`rtsysop::run` 按 op 归属转发，`/api/v1/procs`、`/api/v1/net`
-与 PROC_REQ/NET_REQ 经 `sysinfo_bridge.cpp` 走插件。ABI、版本目录、生命周期与界面 schema 见
+`sysop-net`、`sysop-dev`；只读采集拆成 `sysinfo-proc`（进程快照）、`sysinfo-net`
+（网络快照）与 `sysinfo-storage`（分区目录统计）。agent 启动时从 `<二进制目录>/../plugins` 与 `/opt/data/plugins` 加载；
+核心不再链接这些实现，`rtsysop::run` 按 op 归属转发，`/api/v1/procs`、`/api/v1/net`、
+`/api/v1/storage/tree` 与 PROC_REQ/NET_REQ/STORAGE_REQ 经 `sysinfo_bridge.cpp` 走插件。ABI、版本目录、生命周期与界面 schema 见
 [`../design/agent-plugins.md`](../design/agent-plugins.md)。
 
 - 版本目录：`/opt/data/plugins/<id>/versions/<ver>/`，`current` 指向激活版本；

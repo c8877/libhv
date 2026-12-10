@@ -9,9 +9,7 @@
 #include "common/logging.hpp"
 #include "common/shell_spawn.hpp"
 #include "fs_session.hpp"
-#include "net_service.hpp"
-#include "proc_service.hpp"
-#include "storage_service.hpp"
+#include "sysinfo_bridge.hpp"
 #include "exec_service.hpp"
 #include "../common/net_scan.hpp"
 #include "../common/nmap_run.hpp"
@@ -239,56 +237,10 @@ std::string AgentApp::storageSync(const std::function<std::string()>& fn) {
 #endif
 
 // 扫描一个挂载点，返回 rtstorage 的 JSON。relay 的 STORAGE_REQ 与本地页共用。
-// 目录统计：只返回「当前快照」，没扫完也立即回（state=running），
-// 真正的遍历在 storage_jobs 的后台线程里继续；本地页与 relay 的 STORAGE_REQ 共用。
+// 扫描线程、快照缓存与落盘都在 sysinfo-storage 插件里；这里只做透传，
+// 插件没加载时返回 ok=false + 明确原因，前端按原有 error 字段展示。
 std::string AgentApp::storageTreeJson(const nlohmann::json& req) {
-    using nlohmann::json;
-    std::string mount = req.value("mount", std::string("/"));
-    std::string path = req.value("path", std::string());
-    // depth 是相对 path 的回传层级：1 = 只回直接子项
-    int depth = req.value("depth", 1);
-    if (depth < 0) depth = 0;
-    if (depth > 64) depth = 64;
-    bool force = req.value("force", false);
-    bool push_now = req.value("ensure", false);
-
-    rtstorage::Jobs::Snapshot snap;
-    std::string err;
-    if (!storage_jobs_.acquire(mount, path, depth, force, push_now, snap, err)) {
-        json j;
-        j["ok"] = false;
-        j["error"] = err;
-        j["mount"] = mount;
-        j["path"] = path;
-        j["nodes"] = json::array();
-        return j.dump();
-    }
-    if (snap.has) return snap.body;
-
-    // 还没扫出第一份快照：先给分区容量，前端据此显示「扫描中」而不是空白
-    json j;
-    j["ok"] = true;
-    j["state"] = snap.state;
-    j["mount"] = mount;
-    j["path"] = path;
-    struct statvfs vfs;
-    if (::statvfs(mount.c_str(), &vfs) == 0) {
-        uint64_t frsize = vfs.f_frsize ? vfs.f_frsize : vfs.f_bsize;
-        j["total_kb"] = (uint64_t)vfs.f_blocks * frsize / 1024;
-        j["used_kb"] = (uint64_t)(vfs.f_blocks - vfs.f_bfree) * frsize / 1024;
-        j["free_kb"] = (uint64_t)vfs.f_bavail * frsize / 1024;
-        uint64_t reserved = vfs.f_bfree > vfs.f_bavail ? vfs.f_bfree - vfs.f_bavail : 0;
-        j["reserved_kb"] = reserved * frsize / 1024;
-    }
-    j["bytes"] = 0;
-    j["files"] = 0;
-    j["dirs"] = 0;
-    j["entries"] = 0;
-    j["scan_ms"] = 0;
-    j["ts_ms"] = 0;
-    j["truncated"] = false;
-    j["nodes"] = json::array();
-    return j.dump();
+    return rtinfo::storageTreeJson(req);
 }
 
 void AgentApp::handleStorageReq(const rtnp::Frame* f) {
@@ -388,10 +340,24 @@ void AgentApp::handleStorageReq(const rtnp::Frame* f) {
 // 这样页面读的是 relay 缓存，设备再慢也不占着请求；关掉页面后 relay 仍留着结果。
 void AgentApp::storagePushTick() {
     if (!io) return;
-    std::string key, body;
+    std::string key, plain;
     uint32_t gen = 0;
     bool done = false;
-    if (!storage_jobs_.takePush(key, gen, done, body)) return;
+    if (!rtinfo::storageTakePush(key, gen, done, plain)) return;
+    // 插件只给明文 JSON：压缩放在核心做，ABI 不用传二进制。
+    // 首字节标记：'\1' 压缩、'\0' 明文，和 metrics 帧保持一致。
+    std::string body;
+    std::string gz;
+    if (gzipCompress(plain, gz, 6)) {
+        body.reserve(gz.size() + 1);
+        body.push_back('\1');
+        body += gz;
+    }
+    else {
+        body.reserve(plain.size() + 1);
+        body.push_back('\0');
+        body += plain;
+    }
     // payload: u32 gen + u16 part + u16 total + u8 flags + str key + bytes chunk
     const size_t kChunk = 24 * 1024;
     size_t total = (body.size() + kChunk - 1) / kChunk;
