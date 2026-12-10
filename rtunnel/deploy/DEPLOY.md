@@ -382,6 +382,24 @@ RT=https://192.168.1.133:9443 ATK_FILE=/etc/rtunnel/atk \
 
 上传单文件受 `file.max_upload_mb`（默认 32 MiB）限制；包更大时先在「系统设置」调大。
 
+### 插件仓库（插件包发布）
+
+插件和 agent/relay 一样走 ATK 一键发布，不需要管理台账号密码：
+
+```bash
+RT=https://192.168.1.133:9443 ATK_FILE=/etc/rtunnel/atk \
+  ./rtunnel/deploy/publish_plugins.sh --arch x86_64
+
+# 只发几个 / 覆盖版本 / 发完直接推到设备
+RT=... ATK_FILE=... ./rtunnel/deploy/publish_plugins.sh --arch armv7l \
+  --ids sysop-host,sysinfo-net --version 1.2.0 --deploy board01,board02
+```
+
+脚本按架构选构建目录（`x86_64` → `build_static`，`armv7l` → `build_mp135`），
+先上传 `.so` 到 `plugins/_incoming/`，再调 `commit` 入库；`plugin.json`、`README.md`
+和 `<id>-<ver>-<arch>.tar.gz` 由 relay 生成，不要手工拼目录。ATK 需要
+`plugin.write`（上传/入库/部署）和 `repo.write`。
+
 ## 部署成功了但设备一直离线
 
 管理台的「一键安装」在作业日志里已经确认过设备上线（`[验证] 设备已上线`），所以出现
