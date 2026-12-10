@@ -264,7 +264,13 @@ fi
 # 否则 agent 无法安装/切换插件（状态文件也放在这个目录里）。
 DATA_ROOT=$(dirname "$CONF_DIR")
 if [ -d "$DATA_ROOT" ]; then
+    # $DATA_ROOT 本身是 root:rtunnel 0750，运行用户不能在里面新建目录；
+    # 文件服务根与插件目录必须在这里建好并交给它，否则 relay 推包会 mkdir 失败
+    # （插件批量安装报「设备未开启文件写入」，实际是文件根目录不存在）。
     install -d -m 0755 -o "$RUN_USER" -g "$RUN_USER" "$DATA_ROOT/plugins" 2>/dev/null || true
+    install -d -m 0755 -o "$RUN_USER" -g "$RUN_USER" "$DATA_ROOT/files" 2>/dev/null || true
+    install -d -m 0755 -o "$RUN_USER" -g "$RUN_USER" "$DATA_ROOT/files/plugins" 2>/dev/null || true
+    install -d -m 0755 -o "$RUN_USER" -g "$RUN_USER" "$DATA_ROOT/files/plugins/stage" 2>/dev/null || true
     install -d -m 0755 -o "$RUN_USER" -g "$RUN_USER" "$CONF_DIR/plugins" 2>/dev/null || true
 fi
 

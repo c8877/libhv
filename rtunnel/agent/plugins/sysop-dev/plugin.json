@@ -1,9 +1,10 @@
 {
   "id": "sysop-dev",
   "name": "外设",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "arch": "all",
   "description": "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI",
   "agent_min": "1.5.0",
-  "default_enabled": true
+  "default_enabled": true,
+  "changelog": "独立版本化：从 1.0.0 起按插件内容递增，可与随包版本共存/回滚"
 }

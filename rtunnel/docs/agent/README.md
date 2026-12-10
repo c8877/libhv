@@ -237,7 +237,8 @@ journal。本地页与管理台共用 `rtunnel/shared/web/svc-ui.js`：
 
 系统运维按功能拆成 6 个插件：`sysop-host`、`sysop-proc`、`sysop-svc`、`sysop-sec`、
 `sysop-net`、`sysop-dev`；只读采集拆成 `sysinfo-proc`（进程快照）、`sysinfo-net`
-（网络快照）与 `sysinfo-storage`（分区目录统计）。agent 启动时从 `<二进制目录>/../plugins` 与 `/opt/data/plugins` 加载；
+（网络快照）与 `sysinfo-storage`（分区目录统计）。插件版本独立于 agent，随内容变化递增，
+当前为 `1.1.0`；仓库可保留旧版本做回滚。agent 启动时从 `<二进制目录>/../plugins` 与 `/opt/data/plugins` 加载；
 核心不再链接这些实现，`rtsysop::run` 按 op 归属转发，`/api/v1/procs`、`/api/v1/net`、
 `/api/v1/storage/tree` 与 PROC_REQ/NET_REQ/STORAGE_REQ 经 `sysinfo_bridge.cpp` 走插件。ABI、版本目录、生命周期与界面 schema 见
 [`../design/agent-plugins.md`](../design/agent-plugins.md)。
@@ -255,7 +256,8 @@ journal。本地页与管理台共用 `rtunnel/shared/web/svc-ui.js`：
   tar.gz 到设备 `plugins/stage/`，再调用 `plugin_install`，逐设备记录结果。
   推送依赖设备的文件写入能力（`--file-rw`）；没有开启时任务会明确报错，
   这类设备仍可通过 agent 安装包随包更新插件。
-- 可写目录 `/opt/data/plugins` 由安装脚本创建并交给 rtunnel；插件状态文件
+- 可写目录 `/opt/data/plugins`、`/opt/data/files`（含 `files/plugins/stage`）由安装脚本
+  创建并交给 rtunnel；relay 推插件包就是先落到 `files/plugins/stage`。插件状态文件
   `plugins.json` 就放在这个目录里（`/opt/data/etc` 通常对 rtunnel 不可写）。
 
 ## 共享前端

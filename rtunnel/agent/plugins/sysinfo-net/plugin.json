@@ -1,9 +1,10 @@
 {
   "id": "sysinfo-net",
   "name": "网络快照",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "arch": "all",
   "description": "TCP/UDP/UNIX/IPC 连接快照",
   "agent_min": "1.6.0",
-  "default_enabled": true
+  "default_enabled": true,
+  "changelog": "独立版本化：从 1.0.0 起按插件内容递增，可与随包版本共存/回滚"
 }

@@ -50,9 +50,16 @@ agent 的功能按「有特权的操作」和「只读采集」两类拆成插�
 
 - `primary` 默认 `/opt/data/plugins`，`state_file` 默认 `/opt/data/etc/plugins.json`；
   `RTUNNEL_PLUGIN_DIR` / `RTUNNEL_PLUGIN_STATE` 可覆盖（测试用，避免多个实例共用目录）。
+- `install.sh` 必须创建并交给运行用户：`/opt/data/plugins`（插件版本目录）、
+  `/opt/data/files` 与 `/opt/data/files/plugins/stage`（relay 推包落脚点）。
+  这些目录的父目录 `/opt/data` 是 `root:rtunnel 0750`，agent 自己建不了；
+  缺 `files` 时批量部署会报「无法创建暂存目录」。
 - `bundled` 依次尝试 `<agent 二进制目录>/../plugins` 与 `<agent 目录>/plugins`。
 - **版本选择**：`current` 软链 > 状态文件 `active_version` > 版本号最高者；随包版本
   不建软链，删除现场版本后自动回落。
+- **插件版本独立于 agent 版本**：内容变化就递增（当前 9 个插件都是 `1.1.0`）。仓库可以同时保留
+  旧版本（如 `1.0.0`）作为回滚目标；安装版本与随包版本同号时，以**安装的那份**为准
+  （`versions` 表里同一版本号只会有一行，来源显示「安装」）。
 - 状态文件只存元数据（id、enabled、active/previous、安装时间、sha256），
   插件自己的配置放 `/opt/data/etc/plugins/<id>/`（宿主通过 `data_dir()` 提供）。
 

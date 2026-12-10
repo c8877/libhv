@@ -64,8 +64,14 @@ const VER = '9.9.9'
   h.check('设备上出现新版本', vers.ok === true && (vers.data.items || []).some((v) => v.version === VER), vers)
 
   // ---- 切回随包版本，再删掉测试版本 ---------------------------------------
+  // 随包版本号随发布会变，不能写死 1.0.0：从设备列表里取 builtin 的那一版
+  const listed = await (await p.request.post(h.A + '/api/v1/agents/' + h.DEV + '/plugin', {
+    data: { op: 'plugin_list', params: {} },
+  })).json()
+  const host = ((listed.data && listed.data.items) || []).find((x) => x.id === 'sysop-host')
+  const bundledVer = ((host && host.versions) || []).find((v) => v.builtin)?.version || '1.1.0'
   const back = await (await api('post', '/api/v1/plugins/deploy', {
-    action: 'activate', id: 'sysop-host', version: '1.0.0', arch: 'x86_64', devids: [h.DEV],
+    action: 'activate', id: 'sysop-host', version: bundledVer, arch: 'x86_64', devids: [h.DEV],
   })).json()
   jobs = await poll(back.data.batch_id)
   h.check('切换回随包版本', jobs.length === 1 && jobs[0].status === 'success', jobs)

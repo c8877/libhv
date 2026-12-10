@@ -169,6 +169,11 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   入库时生成 `plugin.json`/`README.md`/tar.gz；批量部署写 `tasks(kind='plugin')`，
   调度器推 tar.gz 到设备 `plugins/stage/` 再调 `plugin_install`。权限 `plugin.read/write`。
   上传只能用 `plugins/_incoming/`（`.` 开头的目录会被仓库路径校验拒绝）。
+- 安装脚本要建好两个可写目录并交给运行用户：`/opt/data/plugins`（插件版本目录）与
+  `/opt/data/files`（含 `files/plugins/stage`，relay 推包落脚点）。`/opt/data` 是
+  `root:rtunnel 0750`，agent 自己建不了；缺 `files` 时批量部署只会报一句「无法创建暂存目录」。
+- 插件版本独立于 agent 版本、随内容递增（当前 `1.1.0`）：改插件实现就同步改
+  `plugins/<id>/plugin.json` 与描述符里的版本，否则仓库里永远只有 1.0.0，设备也永远显示「随包」。
 - 插件包与随包插件都带 `plugin.json`/`README.md`：CMake 构建后复制到
   `<build>/plugins/<id>/`，打包用 `deploy/stage_plugins.sh` 收集，缺文档时设备端没有说明。
 

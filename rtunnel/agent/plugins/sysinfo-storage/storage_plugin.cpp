@@ -115,7 +115,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-storage",
     "分区目录统计",
-    "1.0.0",
+    "1.1.0",
     "目录占用扫描、进度快照与结果缓存",
     kUi,
     kOps,

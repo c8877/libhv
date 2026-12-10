@@ -212,7 +212,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-dev",
     "外设",
-    "1.0.0",
+    "1.1.0",
     "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI",
     kUi,
     kOps,

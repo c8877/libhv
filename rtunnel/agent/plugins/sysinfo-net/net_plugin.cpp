@@ -108,7 +108,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-net",
     "网络快照",
-    "1.0.0",
+    "1.1.0",
     "TCP/UDP/UNIX/IPC 连接快照",
     kUi,
     kOps,

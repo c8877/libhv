@@ -157,7 +157,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-proc",
     "进程快照",
-    "1.0.0",
+    "1.1.0",
     "进程列表、详情与 CPU 采样缓存",
     kUi,
     kOps,

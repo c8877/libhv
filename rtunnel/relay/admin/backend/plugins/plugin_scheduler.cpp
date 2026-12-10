@@ -134,8 +134,12 @@ void AdminServer::pluginTick(long long now) {
             if (!pg.value("done", false)) continue;
             if (!pg.value("ok", false)) {
                 std::string perr = pg.value("error", std::string("推送失败"));
-                if (perr == "mkdir failed" || perr == "bad begin" || perr == "open failed")
-                    perr = "设备未开启文件写入（agent 需要 --file-rw），无法接收插件包";
+                // 保留原始原因：mkdir failed 多半是 /opt/data/files 不存在或属主不是
+                // rtunnel，和 --file-rw 无关，笼统报「没开文件写入」会误导排查。
+                if (perr == "mkdir failed")
+                    perr = "设备无法创建暂存目录：检查 /opt/data/files 是否存在且属主为 rtunnel（重装 agent 包可自动创建）";
+                else if (perr == "open failed")
+                    perr = "设备无法写入暂存文件：/opt/data/files 不可写（属主应为 rtunnel）";
                 core_->db.pluginFinish(id, "failed", perr, now);
                 continue;
             }

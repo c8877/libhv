@@ -173,7 +173,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-proc",
     "进程与诊断",
-    "1.0.0",
+    "1.1.0",
     "诊断命令、进程 strace、进程信号",
     kUi,
     kOps,
