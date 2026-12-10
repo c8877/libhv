@@ -1,106 +1,32 @@
 <template>
   <div class="plg-view">
-    <div class="plg-head">
-      <span class="plg-title">插件</span>
-      <el-select v-model="current" size="small" class="plg-pick" placeholder="选择插件">
-        <el-option v-for="p in plugins" :key="p.id" :value="p.id"
-                   :label="p.name + (p.version ? ' · ' + p.version : '')" />
-      </el-select>
-      <el-tag v-if="selected" size="small" effect="plain" :type="selected.loaded ? 'success' : 'info'">
+    <el-alert v-if="err" type="error" :closable="false" show-icon :title="err" />
+
+    <!-- 所有已安装插件平铺成一级页签：不藏在下拉框里，一眼能看到装了哪些 -->
+    <el-tabs v-if="plugins.length" v-model="current" class="plg-plugins" @tab-change="onPick">
+      <el-tab-pane v-for="p in plugins" :key="p.id" :name="p.id">
+        <template #label>
+          <span class="plg-tab">
+            <span>{{ p.name }}</span>
+            <el-tag v-if="!p.loaded" size="small" type="info" effect="plain">未加载</el-tag>
+          </span>
+        </template>
+      </el-tab-pane>
+    </el-tabs>
+
+    <div v-if="selected" class="plg-meta">
+      <span class="plg-id">{{ selected.id }}</span>
+      <span class="plg-sub">{{ selected.active_version || selected.version || '—' }}</span>
+      <el-tag size="small" effect="plain" :type="selected.loaded ? 'success' : 'info'">
         {{ selected.loaded ? '已加载' : '未加载' }}
       </el-tag>
-      <el-tag v-if="selected && selected.builtin" size="small" effect="plain">随包</el-tag>
+      <el-tag v-if="selected.builtin" size="small" effect="plain">随包</el-tag>
       <span class="spacer" />
+      <el-button link size="small" :disabled="!selected.has_doc" @click="openDoc(selected)">说明</el-button>
       <el-button size="small" :loading="loading" @click="loadList">刷新</el-button>
     </div>
-
-    <el-alert v-if="err" type="error" :closable="false" show-icon :title="err" />
     <el-alert v-if="selected && selected.error" type="warning" :closable="false" show-icon
               :title="'插件状态：' + selected.error" />
-
-    <!-- 插件管理：本地页没有账号体系，不允许安装/卸载 -->
-    <section v-if="!isLocal" class="plg-card">
-      <div class="plg-card-h">
-        <span class="plg-card-t">插件管理</span>
-        <span class="plg-sub">安装包需先上传到设备文件目录（文件页签），再填绝对路径</span>
-      </div>
-      <div class="plg-install">
-        <el-input v-model="installPath" size="small" placeholder="/opt/data/files/libxxx.so" clearable />
-        <el-button size="small" type="primary" :loading="installing" :disabled="!canWrite"
-                   @click="install">安装</el-button>
-        <span v-if="!canWrite" class="plg-hint">需要「管理插件」权限</span>
-      </div>
-      <el-table :data="plugins" size="small" class="plg-table">
-        <el-table-column prop="id" label="ID" width="120" />
-        <el-table-column prop="name" label="名称" min-width="140" show-overflow-tooltip />
-        <el-table-column prop="version" label="版本" width="110" />
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag size="small" effect="plain" :type="row.loaded ? 'success' : (row.enabled ? 'warning' : 'info')">
-              {{ row.loaded ? '已加载' : (row.enabled ? '加载失败' : '未加载') }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="来源" width="80">
-          <template #default="{ row }">{{ row.builtin ? '随包' : '安装' }}</template>
-        </el-table-column>
-        <el-table-column label="默认加载" width="96">
-          <template #default="{ row }">
-            <el-switch :model-value="row.enabled" size="small" :disabled="!canWrite"
-                       @change="(v) => setEnabled(row, v)" />
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="270" fixed="right">
-          <template #default="{ row }">
-            <el-button link size="small" type="primary" :disabled="!canWrite || row.loaded"
-                       @click="action(row, 'plugin_load', '加载')">加载</el-button>
-            <el-button link size="small" :disabled="!canWrite || !row.loaded"
-                       @click="action(row, 'plugin_unload', '卸载')">卸载</el-button>
-            <el-button link size="small" :disabled="!canWrite || !row.loaded"
-                       @click="action(row, 'plugin_reload', '重载')">重载</el-button>
-            <el-button link size="small" :disabled="!row.has_doc" @click="openDoc(row)">文档</el-button>
-            <el-button link size="small" type="danger" :disabled="!canWrite || row.builtin"
-                       @click="remove(row)">删除</el-button>
-          </template>
-        </el-table-column>
-        <template #empty><el-empty description="还没有插件" :image-size="46" /></template>
-      </el-table>
-    </section>
-
-    <section v-if="selected" class="plg-card">
-      <div class="plg-card-h">
-        <span class="plg-card-t">版本</span>
-        <span class="plg-sub">当前 {{ selected.active_version || selected.version || '—' }}
-          <template v-if="selected.previous_version"> · 上一版 {{ selected.previous_version }}</template>
-        </span>
-        <span class="spacer" />
-        <el-button link type="primary" size="small" :loading="verLoading" @click="loadVersions">刷新</el-button>
-      </div>
-      <el-table :data="selected.versions || []" size="small" class="plg-table">
-        <el-table-column prop="version" label="版本" width="150" />
-        <el-table-column label="来源" width="90">
-          <template #default="{ row }">{{ row.builtin ? '随包' : '安装' }}</template>
-        </el-table-column>
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag v-if="row.active" type="success" size="small">当前</el-tag>
-            <el-tag v-else-if="row.version === selected.previous_version" type="warning" size="small">上一版</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="installed_at" label="安装时间" min-width="160">
-          <template #default="{ row }">{{ fmtTime(row.installed_at) }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="150" fixed="right">
-          <template #default="{ row }">
-            <el-button link size="small" type="primary" :disabled="!canWrite || row.active"
-                       @click="switchVersion(row)">切换</el-button>
-            <el-button link size="small" type="danger" :disabled="!canWrite || row.active || row.builtin"
-                       @click="removeVersion(row)">删除</el-button>
-          </template>
-        </el-table-column>
-        <template #empty><el-empty description="没有版本信息（旧布局插件）" :image-size="42" /></template>
-      </el-table>
-    </section>
 
     <!-- 插件界面来自插件的 ui_json，是静态元数据：即使还没加载也展示，
          否则「装上插件却看不到任何界面」，用户会以为安装没生效。 -->
@@ -117,7 +43,93 @@
                 :image-size="54" />
       <el-empty v-else description="该插件没有提供界面（只有接口）" :image-size="54" />
     </template>
-    <el-empty v-else-if="!selected" description="设备上没有安装插件" :image-size="54" />
+    <el-empty v-else-if="selected" description="该插件没有提供界面（只有接口）" :image-size="54" />
+    <el-empty v-else-if="!plugins.length && !loading" description="设备上没有安装插件" :image-size="54" />
+
+    <!-- 管理区默认收起：先看界面，需要装/卸/回滚时再展开 -->
+    <el-collapse v-if="selected || plugins.length" v-model="openManage" class="plg-manage">
+      <el-collapse-item name="manage">
+        <template #title>
+          <span class="plg-card-t">插件管理</span>
+          <span class="plg-sub">安装、加载/卸载、删除与版本切换</span>
+        </template>
+        <div v-if="!isLocal" class="plg-install">
+          <el-input v-model="installPath" size="small" placeholder="/opt/data/files/libxxx.so 或 xxx.tar.gz" clearable />
+          <el-button size="small" type="primary" :loading="installing" :disabled="!canWrite"
+                     @click="install">安装</el-button>
+          <span v-if="!canWrite" class="plg-hint">需要「管理插件」权限</span>
+          <span v-else class="plg-hint">安装包需先上传到设备文件目录</span>
+        </div>
+        <el-table :data="plugins" size="small" class="plg-table">
+          <el-table-column prop="id" label="ID" width="120" />
+          <el-table-column prop="name" label="名称" min-width="140" show-overflow-tooltip />
+          <el-table-column prop="version" label="版本" width="110" />
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <el-tag size="small" effect="plain" :type="row.loaded ? 'success' : (row.enabled ? 'warning' : 'info')">
+                {{ row.loaded ? '已加载' : (row.enabled ? '加载失败' : '未加载') }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="来源" width="80">
+            <template #default="{ row }">{{ row.builtin ? '随包' : '安装' }}</template>
+          </el-table-column>
+          <el-table-column label="默认加载" width="96">
+            <template #default="{ row }">
+              <el-switch :model-value="row.enabled" size="small" :disabled="!canWrite"
+                         @change="(v) => setEnabled(row, v)" />
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="270" fixed="right">
+            <template #default="{ row }">
+              <el-button link size="small" type="primary" :disabled="!canWrite || row.loaded"
+                         @click="action(row, 'plugin_load', '加载')">加载</el-button>
+              <el-button link size="small" :disabled="!canWrite || !row.loaded"
+                         @click="action(row, 'plugin_unload', '卸载')">卸载</el-button>
+              <el-button link size="small" :disabled="!canWrite || !row.loaded"
+                         @click="action(row, 'plugin_reload', '重载')">重载</el-button>
+              <el-button link size="small" :disabled="!row.has_doc" @click="openDoc(row)">文档</el-button>
+              <el-button link size="small" type="danger" :disabled="!canWrite || row.builtin"
+                         @click="remove(row)">删除</el-button>
+            </template>
+          </el-table-column>
+          <template #empty><el-empty description="还没有插件" :image-size="46" /></template>
+        </el-table>
+
+        <div v-if="selected" class="plg-ver-h">
+          <span class="plg-card-t">版本</span>
+          <span class="plg-sub">当前 {{ selected.active_version || selected.version || '—' }}
+            <template v-if="selected.previous_version"> · 上一版 {{ selected.previous_version }}</template>
+          </span>
+          <span class="spacer" />
+          <el-button link type="primary" size="small" :loading="verLoading" @click="loadVersions">刷新</el-button>
+        </div>
+        <el-table v-if="selected" :data="selected.versions || []" size="small" class="plg-table">
+          <el-table-column prop="version" label="版本" width="150" />
+          <el-table-column label="来源" width="90">
+            <template #default="{ row }">{{ row.builtin ? '随包' : '安装' }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <el-tag v-if="row.active" type="success" size="small">当前</el-tag>
+              <el-tag v-else-if="row.version === selected.previous_version" type="warning" size="small">上一版</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="installed_at" label="安装时间" min-width="160">
+            <template #default="{ row }">{{ fmtTime(row.installed_at) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="150" fixed="right">
+            <template #default="{ row }">
+              <el-button link size="small" type="primary" :disabled="!canWrite || row.active"
+                         @click="switchVersion(row)">切换</el-button>
+              <el-button link size="small" type="danger" :disabled="!canWrite || row.active || row.builtin"
+                         @click="removeVersion(row)">删除</el-button>
+            </template>
+          </el-table-column>
+          <template #empty><el-empty description="没有版本信息（旧布局插件）" :image-size="42" /></template>
+        </el-table>
+      </el-collapse-item>
+    </el-collapse>
 
     <el-drawer v-model="docOpen" :title="'插件文档 · ' + (docTitle || '')" size="640px">
       <MarkdownView v-if="docText" :source="docText" />
@@ -154,6 +166,7 @@ const verLoading = ref(false)
 const docOpen = ref(false)
 const docText = ref('')
 const docTitle = ref('')
+const openManage = ref([])
 // 本地页没有账号体系，插件只读：安装/开关/删除都由管理台做
 const canWrite = computed(() => !props.isLocal && can('device.plugin.write'))
 
@@ -177,6 +190,17 @@ const cards = computed(() => {
   return (g && Array.isArray(g.cards)) ? g.cards : []
 })
 
+// 插件按功能顺序排：设备 → 诊断 → 服务 → 安全 → 网络 → 外设，其余按名字跟在后面。
+// 后端按 id 排序（sysop-dev 会跑到最前面），页签顺序要按使用习惯来。
+const PLUGIN_ORDER = ['sysop-host', 'sysop-proc', 'sysop-svc', 'sysop-sec', 'sysop-net', 'sysop-dev']
+function sortPlugins(items) {
+  const rank = (id) => {
+    const i = PLUGIN_ORDER.indexOf(id)
+    return i < 0 ? PLUGIN_ORDER.length : i
+  }
+  return items.slice().sort((a, b) => rank(a.id) - rank(b.id) || String(a.id).localeCompare(String(b.id)))
+}
+
 function call(op, params) {
   return Api.post('/api/v1/agents/' + encodeURIComponent(props.devid) + '/plugin', { op, params: params || {} })
 }
@@ -190,11 +214,16 @@ async function loadList() {
       err.value = (r && r.error) || '读取插件列表失败'
       return
     }
-    plugins.value = (r.data && r.data.items) || []
+    plugins.value = sortPlugins((r.data && r.data.items) || [])
     const ids = plugins.value.map((p) => p.id)
-    if (!ids.includes(current.value))
-      current.value = ids.includes('sysop-host') ? 'sysop-host' : (ids[0] || '')
-    await loadSchema()
+    const before = current.value
+    if (!ids.includes(current.value)) {
+      const want = props.plugin && ids.includes(props.plugin) ? props.plugin
+        : (ids.includes('sysop-host') ? 'sysop-host' : (ids[0] || ''))
+      current.value = want
+    }
+    // 切了插件时交给 watch(current) 拉 schema，避免一次列表刷两次请求
+    if (before === current.value) await loadSchema()
     if (selected.value) await loadVersions()
   } catch (e) {
     err.value = e.message || String(e)
@@ -344,12 +373,20 @@ async function install() {
   }
 }
 
+// 只有用户点页签才写 URL；程序化选默认插件（含深链纠正）不产生历史记录
+function onPick(id) {
+  emit('plugin', id || '')
+}
+
 watch(current, () => {
-  emit('plugin', current.value)
   loadSchema()
 })
 watch(() => props.active, (on) => { if (on) loadList() })
-watch(() => props.plugin, (v) => { if (v && v !== current.value) current.value = v })
+watch(() => props.plugin, (v) => {
+  const ids = plugins.value.map((x) => x.id)
+  const next = v && ids.includes(v) ? v : (ids.includes('sysop-host') ? 'sysop-host' : (ids[0] || ''))
+  if (next && next !== current.value) current.value = next
+})
 
 onMounted(loadList)
 defineExpose({ reload: loadList })
@@ -357,10 +394,13 @@ defineExpose({ reload: loadList })
 
 <style scoped>
 .plg-view { display: flex; flex-direction: column; gap: 12px; }
-.plg-head { display: flex; align-items: center; gap: 8px; }
-.plg-title { font-weight: 600; }
-.plg-pick { width: 230px; }
+.plg-plugins { margin-bottom: -6px; }
+.plg-tab { display: inline-flex; align-items: center; gap: 6px; }
+.plg-meta { display: flex; align-items: center; gap: 8px; }
+.plg-id { font-family: var(--el-font-family-mono, monospace); font-size: 12px; color: var(--el-text-color-secondary); }
 .spacer { flex: 1; }
+.plg-manage { margin-top: 4px; }
+.plg-ver-h { display: flex; align-items: baseline; gap: 8px; margin: 12px 0 8px; }
 .plg-card { border: 1px solid var(--el-border-color-light); border-radius: 8px; padding: 12px 14px; }
 .plg-card-h { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
 .plg-card-t { font-weight: 600; }

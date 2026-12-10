@@ -68,6 +68,48 @@ const h = require('../lib/harness')
   h.check('设备分组渲染 kv 卡片', cards.includes('设备信息'), cards)
   h.check('kv 有主机名', (await p.locator('.plg-kv').first().innerText()).includes('主机名'), '')
 
+  // 一级页签平铺所有已安装插件，切换后各自都要有界面（不能只显示第一个）
+  const plugTabs = p.locator('.plg-plugins .el-tabs__item')
+  const plugNames = await plugTabs.allInnerTexts()
+  const wantPlugins = ['主机与系统', '进程与诊断', '服务管理', '安全与账号', '网络管理', '外设']
+  h.check('插件页平铺全部已安装插件', wantPlugins.every((n) => plugNames.some((x) => x.includes(n))), plugNames)
+  const noUi = []
+  for (const name of wantPlugins) {
+    await plugTabs.filter({ hasText: name }).first().click()
+    await p.waitForTimeout(1000)
+    const titles = (await p.locator('.plg-card-t').allInnerTexts()).filter((x) => x !== '插件管理' && x !== '版本')
+    if (!titles.length) noUi.push(name)
+  }
+  h.check('每个插件切换后都有界面', noUi.length === 0, noUi)
+  h.check('切换插件写入 URL', (await p.evaluate(() => decodeURIComponent(location.hash))).includes('plugin='),
+    await p.evaluate(() => decodeURIComponent(location.hash)))
+
+  // 新开一次，点一下再后退，确认历史能回到默认插件
+  await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins',
+    { waitUntil: 'domcontentloaded' })
+  await p.waitForSelector('.plg-plugins', { timeout: 20000 })
+  await p.waitForTimeout(1200)
+  await p.locator('.plg-plugins .el-tabs__item', { hasText: '网络管理' }).click()
+  await p.waitForTimeout(1200)
+  await p.goBack()
+  await p.waitForTimeout(1200)
+  h.check('后退回到默认插件', !(await p.evaluate(() => decodeURIComponent(location.hash))).includes('plugin=') &&
+    (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('主机与系统'),
+    await p.evaluate(() => decodeURIComponent(location.hash)))
+
+  await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysop-net',
+    { waitUntil: 'domcontentloaded' })
+  await p.waitForSelector('.plg-view', { timeout: 20000 })
+  await p.waitForTimeout(1500)
+  h.check('插件深链恢复', (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('网络管理') &&
+    (await p.locator('.plg-card-t').allInnerTexts()).includes('地址'), '')
+
+  // 后面按默认插件（主机与系统）验证卡片，先把页面停在默认状态
+  await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins',
+    { waitUntil: 'domcontentloaded' })
+  await p.waitForSelector('.plg-plugins', { timeout: 20000 })
+  await p.waitForTimeout(1200)
+
   await p.locator('.plg-tabs .el-tabs__item', { hasText: '资源限制' }).click()
   await p.waitForTimeout(1200)
   const rows = await p.locator('.plg-table tbody tr').count()

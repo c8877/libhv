@@ -659,8 +659,13 @@ const phoneMoreTabs = computed(() => mainTabs.value.filter((t) => !PHONE_QUICK_T
 const moreTab = computed(() => phoneMoreTabs.value.find((t) => t.name === mainTab.value) || null)
 const nav0 = readDeviceNav(route.query, { isLocal: isLocal.value })
 const mainTab = ref(nav0.tab)
-const pluginId = ref('')
-function onPlugin(id) { pluginId.value = id || '' }
+const pluginId = ref(nav0.plugin)
+function onPlugin(id) {
+  const v = id || ''
+  if (v === pluginId.value) return
+  pluginId.value = v
+  navTo({ plugin: v })
+}
 const loadedTabs = reactive({ feat: false, net: false, monitor: false, tty: false })
 // 进程页在 ProcTab 里自己加载；概览的负载/进程数只需要这份摘要
 const procSummary = ref(null)
@@ -1048,6 +1053,7 @@ function syncNav() {
   sysopCat.value = n.cat
   periGroup.value = n.peri
   subView.value = n.sub
+  pluginId.value = n.plugin
   // 离开文件页签时 URL 不再带 path，但管理器里的当前目录要保留，回来时还能落回原处
   if (n.tab === 'file') filePath.value = n.path
 }
@@ -1466,7 +1472,8 @@ async function init() {
 }
 
 watch([() => route.params.devid, () => route.query.tab, () => route.query.cat,
-  () => route.query.peri, () => route.query.sub, () => route.query.path],
+  () => route.query.peri, () => route.query.sub, () => route.query.path,
+  () => route.query.plugin],
 ([dev], [oldDev]) => {
   if (dev !== oldDev) {
     if (dev) init()

@@ -110,8 +110,9 @@
   上下文提问。
 - 系统运维按功能拆成 6 个插件：sysop-host（设备信息/资源限制/RTC）、sysop-proc（诊断/strace/信号）、
   sysop-svc（服务启停/日志）、sysop-sec（防火墙/账号）、sysop-net（地址/路由/静态与 DHCP）、
-  sysop-dev（USB/GPIO/Wi-Fi/4G/蓝牙/I2C/SPI）。设备详情「插件」页按插件 schema 渲染表格与表单，
-  并提供版本切换（回滚）、默认加载开关和 Markdown 文档；本地页只读。权限 device.plugin.read /
+  sysop-dev（USB/GPIO/Wi-Fi/4G/蓝牙/I2C/SPI）。设备详情「插件」页把所有已安装插件平铺成一级页签，
+  每个插件按自己的 schema 渲染表格与表单；管理区折叠在底部，提供安装、版本切换（回滚）、
+  默认加载开关和 Markdown 文档；本地页只读。权限 device.plugin.read /
   device.plugin.write。
 - 管理台「文件与升级 → 插件」是插件中心：仓库按插件聚合版本，可上传 .so（填 id/版本/架构/说明/
   Markdown）、查看文档、下载、删除版本；「部署任务」按批次显示每台设备的推送/执行阶段与错误，

@@ -81,6 +81,7 @@ export function sysopLabel(name) {
 //   tab  主页签（概览省略）        cat  系统运维分组（仅 tab=sysop）
 //   peri 外设分组（仅 cat=dev）    sub  子页（网络 scope / 监控视图 / 局域网场景）
 //   path 文件管理器当前目录（仅 tab=file）
+//   plugin 插件页当前插件（仅 tab=plugins；默认插件不写）
 // 默认值不写进 URL；无关层级自动清掉，避免复制链接带上一堆状态。
 const TAB_NAMES = new Set(DEVICE_TABS.map((t) => t.name))
 const SYSOP_NAMES = new Set(SYSOP_GROUPS.map((g) => g.name))
@@ -88,6 +89,9 @@ const PERI_NAMES = new Set(PERIPHERAL_GROUPS.map((g) => g.name))
 const NET_NAMES = new Set(NET_SCOPES.map((s) => s.name))
 const MONITOR_NAMES = new Set(MONITOR_VIEWS.map((v) => v.value))
 const SUB_DEFAULTS = new Set(['nic', 'series', 'access'])
+// 插件 id 由插件自己声明，这里只做字符集校验，不校验是否存在
+const PLUGIN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
+const pluginValid = (v) => typeof v === 'string' && PLUGIN_ID_RE.test(v)
 export const LAN_TABS = [
   { name: 'access', label: '接入新主机' },
   ...SCENARIOS.map((s) => ({ name: s.id, label: s.label })),
@@ -121,14 +125,16 @@ export function readDeviceNav(query = {}, opts = {}) {
   const p = str(query.path)
   const path = tab === 'file' && p.startsWith('/') && p !== '/' ? p : ''
 
-  return { tab, cat, peri, sub, path }
+  const plugin = tab === 'plugins' && pluginValid(str(query.plugin)) ? str(query.plugin) : ''
+
+  return { tab, cat, peri, sub, path, plugin }
 }
 
 // 由当前 query 与 patch 生成规范化 query；无关层级会被删除，默认值不写入。
 export function deviceNavQuery(baseQuery = {}, patch = {}, opts = {}) {
   const isLocal = !!opts.isLocal
   const q = { ...baseQuery }
-  for (const k of ['tab', 'cat', 'peri', 'sub', 'path']) delete q[k]
+  for (const k of ['tab', 'cat', 'peri', 'sub', 'path', 'plugin']) delete q[k]
 
   let tab = patch.tab !== undefined ? patch.tab : str(baseQuery.tab)
   if (!TAB_NAMES.has(tab) || (isLocal && tab === 'lan')) tab = 'overview'
@@ -151,11 +157,15 @@ export function deviceNavQuery(baseQuery = {}, patch = {}, opts = {}) {
     const p = patch.path !== undefined ? patch.path : str(baseQuery.path)
     if (typeof p === 'string' && p.startsWith('/') && p !== '/') q.path = p
   }
+  if (tab === 'plugins') {
+    const pl = patch.plugin !== undefined ? patch.plugin : str(baseQuery.plugin)
+    if (pluginValid(pl)) q.plugin = pl
+  }
   return q
 }
 
 // query 只用来比较导航层级，键顺序与类型不同也算不同
 export function sameNavQuery(a = {}, b = {}) {
-  const keys = ['tab', 'cat', 'peri', 'sub', 'path']
+  const keys = ['tab', 'cat', 'peri', 'sub', 'path', 'plugin']
   return keys.every((k) => str(a[k]) === str(b[k]))
 }
