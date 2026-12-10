@@ -43,6 +43,25 @@ const VER = '9.9.9'
   const item = ((repo && repo.items) || []).find((x) => x.id === 'sysop-host')
   h.check('仓库列出插件与版本', !!item && item.versions.some((v) => v.version === VER && v.arch === 'x86_64'), item)
 
+  // 仓库有新版本、设备还没装：设备页插件管理表要红标提示（整行淡红）
+  const openManage = async () => {
+    await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins', { waitUntil: 'domcontentloaded' })
+    // 插件列表异步回来后才渲染管理区，先等折叠头，避免在插件还没加载时点空
+    await p.waitForSelector('.plg-manage .el-collapse-item__header', { timeout: 20000 })
+    if (!(await p.locator('.plg-manage .el-collapse-item.is-active').count())) {
+      await p.locator('.plg-manage .el-collapse-item__header').first().click()
+    }
+    await p.waitForSelector('.plg-manage .plg-table tbody tr', { timeout: 20000 })
+    await p.waitForTimeout(500)
+    return p.locator('.plg-manage .plg-table tbody tr', { hasText: 'sysop-host' }).first()
+  }
+  let hostRow = await openManage()
+  await p.waitForSelector('.plg-manage .plg-update', { timeout: 15000 }).catch(() => {})
+  const badge = (await hostRow.locator('.plg-update').innerText().catch(() => '')).replace(/\s+/g, ' ')
+  h.check('仓库有新版本时行内红标', /可更新/.test(badge) && badge.includes(VER), badge)
+  h.check('有新版本的行整行高亮', ((await hostRow.getAttribute('class')) || '').includes('plg-row-update'),
+    await hostRow.getAttribute('class'))
+
   const docTxt = await (await api('get', '/api/v1/plugins/sysop-host/doc?version=' + VER + '&arch=x86_64')).text()
   h.check('返回 Markdown 说明', /主机与系统/.test(docTxt) && /\| op \|/.test(docTxt), docTxt.slice(0, 60))
 
@@ -62,6 +81,7 @@ const VER = '9.9.9'
     data: { op: 'plugin_versions', params: { id: 'sysop-host' } },
   })).json()
   h.check('设备上出现新版本', vers.ok === true && (vers.data.items || []).some((v) => v.version === VER), vers)
+
 
   // ---- 切回随包版本，再删掉测试版本 ---------------------------------------
   // 随包版本号随发布会变，不能写死 1.0.0：从设备列表里取 builtin 的那一版
@@ -100,8 +120,13 @@ const VER = '9.9.9'
 
   h.check('插件平台无 JS 错误', errs.length === 0, errs.slice(0, 3))
 
-  // 清理仓库里的测试版本
+  // 清理仓库里的测试版本，红标也应随之消失（提示只跟仓库里实际存在的版本走）
   await api('delete', '/api/v1/plugins/sysop-host?version=' + VER + '&arch=x86_64')
+  hostRow = await openManage()
+  await p.waitForFunction((ver) => ![...document.querySelectorAll('.plg-manage .plg-update')]
+    .some((x) => x.textContent.includes(ver)), VER, { timeout: 20000 }).catch(() => {})
+  h.check('仓库删除后红标消失', (await hostRow.locator('.plg-update').count()) === 0,
+    (await hostRow.innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 90))
   await b.close()
   h.finish()
 })()

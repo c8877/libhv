@@ -53,6 +53,8 @@
           <span class="plg-card-t">插件管理</span>
           <span class="plg-sub">安装、加载/卸载、删除与版本切换</span>
         </template>
+        <el-alert v-if="updateCount" class="plg-update-tip" type="warning" :closable="false" show-icon
+                  :title="'仓库里有 ' + updateCount + ' 个插件的新版本，可在这里选中版本切换，或到「文件与升级 → 插件」批量部署'" />
         <div v-if="!isLocal" class="plg-install">
           <el-input v-model="installPath" size="small" placeholder="/opt/data/files/libxxx.so 或 xxx.tar.gz" clearable />
           <el-button size="small" type="primary" :loading="installing" :disabled="!canWrite"
@@ -60,7 +62,7 @@
           <span v-if="!canWrite" class="plg-hint">需要「管理插件」权限</span>
           <span v-else class="plg-hint">安装包需先上传到设备文件目录</span>
         </div>
-        <el-table :data="plugins" size="small" class="plg-table">
+        <el-table :data="plugins" size="small" class="plg-table" :row-class-name="rowClassName">
           <el-table-column prop="id" label="ID" width="120" />
           <el-table-column prop="name" label="名称" min-width="140" show-overflow-tooltip />
           <el-table-column prop="version" label="版本" width="110" />
@@ -73,6 +75,16 @@
           </el-table-column>
           <el-table-column label="来源" width="80">
             <template #default="{ row }">{{ row.builtin ? '随包' : '安装' }}</template>
+          </el-table-column>
+          <!-- 红标：仓库里有比设备上更新的版本。只做提示，更新动作在插件中心部署 -->
+          <el-table-column label="仓库" width="150">
+            <template #default="{ row }">
+              <el-tag v-if="updateOf(row.id)" class="plg-update" type="danger" size="small" effect="dark">
+                可更新 {{ updateOf(row.id) }}
+              </el-tag>
+              <span v-else-if="repoLoaded" class="plg-hint">已是最新</span>
+              <span v-else class="plg-hint">—</span>
+            </template>
           </el-table-column>
           <el-table-column label="默认加载" width="96">
             <template #default="{ row }">
@@ -151,6 +163,8 @@ const props = defineProps({
   plugin: { type: String, default: '' },
   // 页签被激活时重新拉一次：插件可能是在插件中心/别的会话里装的
   active: { type: Boolean, default: true },
+  // 设备架构（relay 的 caps_arch），用来挑仓库里同架构的版本；空则取任意架构
+  arch: { type: String, default: '' },
 })
 const emit = defineEmits(['plugin'])
 
@@ -167,6 +181,9 @@ const docOpen = ref(false)
 const docText = ref('')
 const docTitle = ref('')
 const openManage = ref([])
+// 仓库里每个插件的最新版本：{ id: { version, arch, changelog } }
+const repoLatest = ref({})
+const repoLoaded = ref(false)
 // 本地页没有账号体系，插件只读：安装/开关/删除都由管理台做
 const canWrite = computed(() => !props.isLocal && can('device.plugin.write'))
 
@@ -190,6 +207,39 @@ const cards = computed(() => {
   return (g && Array.isArray(g.cards)) ? g.cards : []
 })
 
+// 版本比较：按数字段依次比，忽略 -rc/.post 之类后缀。仓库与设备上的版本号
+// 都是 <major>.<minor>.<patch>，缺段按 0 处理。
+function cmpVer(a, b) {
+  const pa = String(a || '').split(/[^0-9]+/).filter(Boolean).map(Number)
+  const pb = String(b || '').split(/[^0-9]+/).filter(Boolean).map(Number)
+  const n = Math.max(pa.length, pb.length)
+  for (let i = 0; i < n; i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0)
+    if (d) return d
+  }
+  return 0
+}
+
+// 设备上这个插件当前生效的版本（安装版本优先，随包版本也要参与比较）
+function activeVer(row) {
+  return row.active_version || row.version || ''
+}
+
+// 仓库里同架构的最新版本；设备架构未知时不按架构过滤，避免漏报
+function updateOf(id) {
+  const row = plugins.value.find((p) => p.id === id)
+  const latest = repoLatest.value[id]
+  if (!row || !latest || !latest.version) return ''
+  if (cmpVer(latest.version, activeVer(row)) <= 0) return ''
+  return latest.version
+}
+
+const updateCount = computed(() => plugins.value.filter((p) => updateOf(p.id)).length)
+
+function rowClassName({ row }) {
+  return updateOf(row.id) ? 'plg-row-update' : ''
+}
+
 // 插件按功能顺序排：设备 → 诊断 → 服务 → 安全 → 网络 → 外设，其余按名字跟在后面。
 // 后端按 id 排序（sysop-dev 会跑到最前面），页签顺序要按使用习惯来。
 const PLUGIN_ORDER = ['sysop-host', 'sysop-proc', 'sysop-svc', 'sysop-sec', 'sysop-net', 'sysop-dev',
@@ -204,6 +254,32 @@ function sortPlugins(items) {
 
 function call(op, params) {
   return Api.post('/api/v1/agents/' + encodeURIComponent(props.devid) + '/plugin', { op, params: params || {} })
+}
+
+// 仓库版本只用于「可更新」提示：本地页没有 relay 仓库，直接跳过；
+// 没有 plugin.read 权限的账号也看不到，避免把 403 当成错误弹出来。
+async function loadRepo() {
+  if (props.isLocal || !can('plugin.read')) return
+  try {
+    const r = await Api.get('/api/v1/plugins')
+    const items = (r && r.items) || []
+    const map = {}
+    const arch = props.arch || ''
+    for (const it of items) {
+      let best = null
+      for (const v of it.versions || []) {
+        if (arch && v.arch !== arch && v.arch !== 'all') continue
+        if (!best || cmpVer(v.version, best.version) > 0) best = v
+      }
+      if (best) map[it.id] = { version: best.version, arch: best.arch, changelog: best.changelog || '' }
+    }
+    repoLatest.value = map
+    repoLoaded.value = true
+  } catch (e) {
+    // 仓库读不到不影响设备侧操作，静默降级成「—」
+    repoLatest.value = {}
+    repoLoaded.value = false
+  }
 }
 
 async function loadList() {
@@ -382,14 +458,17 @@ function onPick(id) {
 watch(current, () => {
   loadSchema()
 })
-watch(() => props.active, (on) => { if (on) loadList() })
+watch(() => props.active, (on) => { if (on) { loadList(); loadRepo() } })
+// 设备详情页在同一个组件里切设备时 arch 会变；仓库最新版是按架构挑的，
+// 不跟着重算就会出现「armv7l 设备看不到 x86 那份新版本」的漏报。
+watch([() => props.devid, () => props.arch], () => { if (props.active) loadRepo() })
 watch(() => props.plugin, (v) => {
   const ids = plugins.value.map((x) => x.id)
   const next = v && ids.includes(v) ? v : (ids.includes('sysop-host') ? 'sysop-host' : (ids[0] || ''))
   if (next && next !== current.value) current.value = next
 })
 
-onMounted(loadList)
+onMounted(() => { loadList(); loadRepo() })
 defineExpose({ reload: loadList })
 </script>
 
@@ -410,4 +489,8 @@ defineExpose({ reload: loadList })
 .plg-install .el-input { max-width: 420px; }
 .plg-hint { color: var(--el-text-color-secondary); font-size: 12px; }
 .plg-table { width: 100%; }
+.plg-update-tip { margin-bottom: 10px; }
+/* 有新版本的行整行淡红底，配合「可更新」标签，扫一眼就能找到 */
+:deep(.plg-row-update) td { background: var(--el-color-danger-light-9) !important; }
+:deep(.plg-row-update:hover) td { background: var(--el-color-danger-light-8) !important; }
 </style>
