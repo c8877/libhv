@@ -1056,7 +1056,8 @@ CallResult call(const std::string& id, const std::string& op, const std::string&
     return r;
 }
 
-bool install(const std::string& filename, const std::string& data, std::string& err) {
+bool install(const std::string& filename, const std::string& data, std::string& err,
+             std::string* out_id, std::string* out_version) {
     if (data.size() > kMaxPluginBytes) {
         err = "插件超过 32MB";
         return false;
@@ -1163,6 +1164,8 @@ bool install(const std::string& filename, const std::string& data, std::string& 
         return false;
     }
     rmrf(staging);
+    if (out_id) *out_id = id;
+    if (out_version) *out_version = version;
 
     std::lock_guard<std::mutex> lk(g_mu);
     if (!e) {

@@ -123,6 +123,10 @@ int main(int argc, char** argv) {
         std::string pkg = slurp(argv[2]);
         if (!pkg.empty()) {
             CHECK(rtplug::install("libsysop-host.so", pkg, err), "安装 tar.gz 版本");
+            // 包名不一定是 lib<id>.so，安装结果要能带出真实 id/版本
+            std::string oid, over;
+            CHECK(rtplug::install("renamed-pkg.tar.gz", pkg, err, &oid, &over) && oid == "sysop-host" && !over.empty(),
+                  "安装返回 id 与版本");
             rtplug::get("sysop-host", info);
             std::string installed = info.active_version;
             std::string aerr;

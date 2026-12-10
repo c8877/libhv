@@ -195,14 +195,13 @@ json handle(const std::string& op, const json& params, const std::vector<std::st
         if (got != (size_t)sz) return fail("读取文件失败");
         std::string base = rp.substr(rp.find_last_of('/') + 1);
         std::string err;
-        bool ok = rtplug::install(base, data, err);
-        // 安装成功但加载失败时也会返回 false；此时把已安装的版本信息带回去
-        if (!ok && err.empty()) return fail("安装失败");
-        rtplug::PluginInfo info;
-        if (!rtplug::get(base.substr(3, base.size() > 6 ? base.size() - 6 : 0), info)) {
-            return ok ? json{{"ok", true}, {"data", json::object()}} : fail(err);
-        }
-        json d = json{{"id", info.id}, {"version", info.version}, {"active_version", info.active_version}};
+        std::string new_id;
+        std::string new_ver;
+        bool ok = rtplug::install(base, data, err, &new_id, &new_ver);
+        // 安装成功但加载失败时也会返回 false；此时把已安装的版本信息带回去，
+        // 界面上仍能选中这个插件、看到它的 schema 与错误原因。
+        if (!ok && new_id.empty()) return fail(err.empty() ? "安装失败" : err);
+        json d = json{{"id", new_id}, {"version", new_ver}, {"active_version", new_ver}};
         if (ok) return json{{"ok", true}, {"data", d}};
         d["error"] = err;
         return json{{"ok", false}, {"error", err}, {"data", d}};

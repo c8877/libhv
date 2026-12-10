@@ -90,7 +90,10 @@ CallResult call(const std::string& id, const std::string& op, const std::string&
 
 // 安装/更新：data 可以是 ELF（单个 .so）或 tar.gz（含 plugin.json + lib<id>.so
 // + README.md）。同版本重复安装会覆盖并重载。
-bool install(const std::string& filename, const std::string& data, std::string& err);
+// out_id/out_version 可选：调用方（设备页安装、批量部署）需要知道到底装的是哪个
+// 插件/版本，包名不一定是 lib<id>.so（tar.gz 的包名可以是任意名字）。
+bool install(const std::string& filename, const std::string& data, std::string& err,
+             std::string* out_id = nullptr, std::string* out_version = nullptr);
 
 bool load(const std::string& id, std::string& err);
 bool unload(const std::string& id, std::string& err);     // 停止加载，保留文件与默认加载关

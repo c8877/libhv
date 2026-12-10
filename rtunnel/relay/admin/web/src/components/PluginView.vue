@@ -102,14 +102,20 @@
       </el-table>
     </section>
 
-    <template v-if="selected && selected.loaded">
+    <!-- 插件界面来自插件的 ui_json，是静态元数据：即使还没加载也展示，
+         否则「装上插件却看不到任何界面」，用户会以为安装没生效。 -->
+    <template v-if="selected && selected.has_ui">
+      <el-alert v-if="!selected.loaded" type="warning" :closable="false" show-icon
+                :title="'插件未加载，界面暂时只读' + (selected.error ? '：' + selected.error : '')" />
       <el-tabs v-if="nav.length > 1" v-model="cat" class="plg-tabs">
         <el-tab-pane v-for="g in nav" :key="g.id" :label="g.label" :name="g.id" />
       </el-tabs>
       <PluginCards v-if="cards.length" :cards="cards" :devid="devid" :is-local="isLocal"
-                   :plugin-id="current" :write-ops="writeOps" :can-write="canWrite" />
-      <el-empty v-else :description="'「' + (groupLabel || '该分组') + '」暂未提供 schema 界面，完整功能在设备详情的系统运维页'"
+                   :plugin-id="current" :write-ops="writeOps"
+                   :can-write="canWrite && selected.loaded" :available="selected.loaded" />
+      <el-empty v-else-if="nav.length" :description="'「' + (groupLabel || '该分组') + '」没有界面'"
                 :image-size="54" />
+      <el-empty v-else description="该插件没有提供界面（只有接口）" :image-size="54" />
     </template>
     <el-empty v-else-if="!selected" description="设备上没有安装插件" :image-size="54" />
 
@@ -131,6 +137,8 @@ const props = defineProps({
   devid: { type: String, required: true },
   isLocal: { type: Boolean, default: false },
   plugin: { type: String, default: '' },
+  // 页签被激活时重新拉一次：插件可能是在插件中心/别的会话里装的
+  active: { type: Boolean, default: true },
 })
 const emit = defineEmits(['plugin'])
 
@@ -150,7 +158,14 @@ const docTitle = ref('')
 const canWrite = computed(() => !props.isLocal && can('device.plugin.write'))
 
 const selected = computed(() => plugins.value.find((p) => p.id === current.value) || null)
-const nav = computed(() => (schema.value && Array.isArray(schema.value.nav)) ? schema.value.nav : [])
+// schema 两种写法都支持：多分组用 nav，单页插件可以直接给顶层 cards。
+const nav = computed(() => {
+  const sc = schema.value
+  if (!sc) return []
+  if (Array.isArray(sc.nav)) return sc.nav
+  if (Array.isArray(sc.cards)) return [{ id: 'main', label: sc.title || '界面', cards: sc.cards }]
+  return []
+})
 const writeOps = computed(() => ((selected.value && selected.value.ops) || [])
   .filter((o) => o.write).map((o) => o.name))
 const groupLabel = computed(() => {
@@ -193,7 +208,7 @@ async function loadSchema() {
   cat.value = ''
   if (!current.value) return
   const p = plugins.value.find((x) => x.id === current.value)
-  if (!p || !p.loaded || !p.has_ui) return
+  if (!p || !p.has_ui) return
   const r = await call('plugin_schema', { id: current.value })
   if (!r || r.ok !== true) {
     err.value = (r && r.error) || '读取插件界面失败'
@@ -305,12 +320,22 @@ async function install() {
   installing.value = true
   try {
     const r = await call('plugin_install', { path: installPath.value.trim() })
+    const newId = (r && r.data && r.data.id) || ''
+    // 装上了但加载失败时也要选中它：这样能看到它的界面与具体错误，
+    // 而不是停在原来那个插件上、以为安装没成功。
     if (!r || r.ok !== true) {
       ElMessage.error((r && r.error) || '安装失败')
+      if (newId) {
+        installPath.value = ''
+        current.value = newId
+        await loadList()
+      }
       return
     }
-    ElMessage.success('已安装')
+    const newVer = (r.data && r.data.version) || ''
+    ElMessage.success('已安装' + (newVer ? ' ' + newVer : ''))
     installPath.value = ''
+    if (newId) current.value = newId
     await loadList()
   } catch (e) {
     ElMessage.error(e.message || String(e))
@@ -323,6 +348,7 @@ watch(current, () => {
   emit('plugin', current.value)
   loadSchema()
 })
+watch(() => props.active, (on) => { if (on) loadList() })
 watch(() => props.plugin, (v) => { if (v && v !== current.value) current.value = v })
 
 onMounted(loadList)

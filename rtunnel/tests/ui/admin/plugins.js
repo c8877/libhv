@@ -73,6 +73,21 @@ const h = require('../lib/harness')
   const rows = await p.locator('.plg-table tbody tr').count()
   h.check('资源限制渲染表格', rows > 0, rows)
 
+  // 卸载后界面仍然要能看到（静态 schema 与加载状态无关），只是不可操作
+  await sysop('plugin_unload', { id: 'sysop-host' })
+  await p.reload({ waitUntil: 'domcontentloaded' })
+  await p.waitForSelector('.plg-view', { timeout: 20000 })
+  await p.waitForTimeout(1500)
+  h.check('未加载时仍展示插件界面',
+    (await p.locator('.plg-tabs .el-tabs__item').allInnerTexts()).includes('设备') &&
+    (await p.locator('.plg-card-t').allInnerTexts()).includes('设备信息'), '')
+  h.check('未加载时给出只读提示',
+    /插件未加载/.test(await p.locator('.plg-view').innerText()), '')
+  await sysop('plugin_enable', { id: 'sysop-host' })
+  await p.reload({ waitUntil: 'domcontentloaded' })
+  await p.waitForSelector('.plg-view', { timeout: 20000 })
+  await p.waitForTimeout(1500)
+
   const errText = await p.locator('.plg-view').innerText()
   h.check('插件页无错误提示', !/加载失败|插件不存在|未加载插件/.test(errText), errText.slice(0, 120))
   h.check('插件页无 JS 错误', errs.length === 0, errs.slice(0, 3))

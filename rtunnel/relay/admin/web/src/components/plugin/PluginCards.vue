@@ -118,6 +118,8 @@ const props = defineProps({
   // 插件声明的写 op：这些调用走 plugin_call_write，由 relay 校验 device.plugin.write
   writeOps: { type: Array, default: () => [] },
   canWrite: { type: Boolean, default: true },
+  // 插件未加载时不去调用 op（只会得到一串「未加载」错误），只渲染静态结构
+  available: { type: Boolean, default: true },
 })
 const emit = defineEmits(['refresh'])
 
@@ -256,7 +258,7 @@ function formInvalid(c) {
 }
 
 async function loadCard(c) {
-  if (!c.load) return
+  if (!c.load || !props.available) return
   const s = st(c)
   s.loading = true
   s.err = ''
@@ -345,6 +347,7 @@ async function submitForm(c) {
 
 onMounted(() => props.cards.forEach(loadCard))
 watch(() => props.cards, (v) => (v || []).forEach(loadCard))
+watch(() => props.available, (on) => { if (on) props.cards.forEach(loadCard) })
 </script>
 
 <style scoped>
