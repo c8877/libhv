@@ -77,8 +77,11 @@
           <el-table-column label="时间" width="160">
             <template #default="{ row }">{{ fmtTime(row.finished_ms || row.started_ms || row.created_ms) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="90">
+          <el-table-column label="操作" width="150">
             <template #default="{ row }">
+              <!-- 装完直接能跳到设备上的插件界面，不用自己去设备页找 -->
+              <el-button v-if="row.status === 'success'" link type="primary" size="small"
+                         @click="openDevicePlugin(row)">查看界面</el-button>
               <el-button link type="danger" size="small" :disabled="!canWrite || isDone(row.status)"
                          @click="cancelJob(row)">取消</el-button>
             </template>
@@ -182,6 +185,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
@@ -200,6 +204,7 @@ const ACTIONS = [
   { value: 'rollback', label: '回滚' },
   { value: 'activate', label: '切换到指定版本' },
 ]
+const router = useRouter()
 const canWrite = computed(() => can('plugin.write'))
 
 const tab = ref('repo')
@@ -480,6 +485,12 @@ async function submitDeploy() {
   } finally {
     dp.saving = false
   }
+}
+
+function openDevicePlugin(row) {
+  if (!row || !row.devid || !row.plugin) return
+  router.push({ path: '/agents/' + encodeURIComponent(row.devid),
+    query: { tab: 'plugins', plugin: row.plugin } })
 }
 
 async function cancelJob(row) {

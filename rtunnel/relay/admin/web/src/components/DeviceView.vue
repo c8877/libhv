@@ -115,6 +115,10 @@
       </el-tabs>
     </div>
 
+    <!-- 深链指到没有权限的页签：说明缺哪个权限，而不是留一个空白页 -->
+    <el-alert v-if="deniedTab" class="nav-denied" type="warning" :closable="false" show-icon
+              :title="'当前账号没有「' + (TAB_PERM_LABEL[deniedTab] || deniedTab) + '」权限，请联系管理员在权限组里勾选'" />
+
     <!-- 概览 -->
     <div v-if="mainTab === 'overview'" class="ov-wrap">
       <!-- 先给结论再给数据：有问题时最多三条，点一下直接去处理 -->
@@ -648,8 +652,39 @@ const MAIN_TABS = DEVICE_TABS.map((t) => ({
   group: (GROUP_OF[t.name] && GROUP_OF[t.name].key) || '',
   sep: !!(GROUP_OF[t.name] && GROUP_OF[t.name].first && t.name !== 'overview'),
 }))
+// 页签的可见性必须和面板的 v-if 完全一致。曾经只有面板带权限判断、页签栏不判断，
+// 结果没权限的账号能看到「服务 / 进程 / 系统运维 / 插件 / 局域网」页签，点进去一片空白，
+// 看起来就像「功能没做出来」。
+const TAB_PERM = {
+  service: () => can('device.svc'),
+  proc: () => can('device.proc.read'),
+  sysop: () => can('device.sysop.read'),
+  plugins: () => isLocal.value || can('device.plugin.read'),
+  lan: () => !isLocal.value && can('deploy.read'),
+}
+const TAB_PERM_LABEL = {
+  service: '服务管理（device.svc）',
+  proc: '查看进程（device.proc.read）',
+  sysop: '查看系统运维（device.sysop.read）',
+  plugins: '查看插件（device.plugin.read）',
+  lan: '局域网扫描（deploy.read）',
+}
+function tabAllowed(name) {
+  const f = TAB_PERM[name]
+  return f ? f() : true
+}
+// 深链指到没有权限的页签时，落到概览并说明缺哪个权限，不要停在空白页
+const deniedTab = ref('')
+function clampTab(query) {
+  const t = (typeof query.tab === 'string' && query.tab) || 'overview'
+  // 纠正 URL 会再触发一次 syncNav，这里不能把提示清掉，否则用户什么也看不到
+  if (tabAllowed(t)) return query
+  deniedTab.value = t
+  return deviceNavQuery({}, { tab: 'overview' }, { isLocal: isLocal.value })
+}
 // 本地页没有 relay 会话，扫不了也装不了：局域网页签只在管理台出现
-const mainTabs = computed(() => (isLocal.value ? MAIN_TABS.filter((t) => t.name !== 'lan') : MAIN_TABS))
+const mainTabs = computed(() => MAIN_TABS.filter((t) => tabAllowed(t.name) &&
+  !(isLocal.value && t.name === 'lan')))
 // 手机上只平铺这四个，其余收进「更多」；本地页没有局域网，自动跟着 mainTabs 走
 const PHONE_QUICK_TABS = ['overview', 'monitor', 'file', 'proc']
 const phoneTabs = computed(() => PHONE_QUICK_TABS
@@ -998,6 +1033,7 @@ function prepareTab(name) {
 }
 
 function applyTab(name) {
+  if (!tabAllowed(name)) name = 'overview'
   if (mainTab.value === name) return
   prepareTab(name)
   mainTab.value = name
@@ -1043,7 +1079,7 @@ function navTo(patch = {}, { replace = false } = {}) {
 function syncNav() {
   // 页内跳到非法/不可用的层级（本地页的 lan、拼错的 cat）也要纠正，
   // 否则地址栏显示的界面和实际看到的不是同一个
-  const canonical = deviceNavQuery(route.query, {}, { isLocal: isLocal.value })
+  const canonical = clampTab(deviceNavQuery(route.query, {}, { isLocal: isLocal.value }))
   if (!sameNavQuery(canonical, route.query)) {
     router.replace({ path: route.path, query: canonical }).catch(() => {})
     return
@@ -1091,6 +1127,11 @@ function onFilePath(p) {
 
 function switchMainTab(name) {
   if (mainTab.value === name) return
+  if (!tabAllowed(name)) {
+    deniedTab.value = name
+    return
+  }
+  deniedTab.value = ''
   navTo({ tab: name, sub: '' })
 }
 
@@ -1435,7 +1476,7 @@ function stopTimer() {
 async function init() {
   stopTimer()
   // 本地页没有局域网等能力：把 URL 里不可用的页签/分组纠正掉，避免地址与实际界面不一致
-  const canonical = deviceNavQuery(route.query, {}, { isLocal: isLocal.value })
+  const canonical = clampTab(deviceNavQuery(route.query, {}, { isLocal: isLocal.value }))
   if (!sameNavQuery(canonical, route.query)) {
     router.replace({ path: route.path, query: canonical }).catch(() => {})
   }
@@ -1549,6 +1590,7 @@ onBeforeUnmount(() => { stopTimer() })
 .dh-meta > span { white-space: nowrap; }
 .dh-ts { margin-left: auto; }
 .dev-tabs { margin-bottom: 12px; }
+.nav-denied { margin-bottom: 12px; }
 .dev-tabs :deep(.el-tabs__header) {
   margin: 0; padding: 5px 6px; background: var(--el-bg-color);
   border: 1px solid var(--el-border-color-lighter); border-radius: 10px;

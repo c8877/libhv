@@ -228,6 +228,11 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - 卡片内的加载/空/失败三态用 `components/AsyncState.vue`，不要各写 `el-skeleton` + `el-empty` + 灰字三套。
 - agent 的阻塞任务分两组线程（`agent_workers.cpp`）：hi×2 跑服务列表/启停/日志，lo×1 跑 unit-file 清单与目录扫描；两个队列用同一个 cv，提交时必须 `notify_all`（`notify_one` 可能唤醒空队列的那个线程，表现为界面点了没反应）。服务动作一律 `--no-block`，enable/disable/mask 加 `--no-reload` 后后台补 daemon-reload，动作成功后就地 patch 列表缓存。
 
+- 设备页的页签栏与面板必须是同一套权限判断（`DeviceView` 的 `TAB_PERM` / `tabAllowed`）：
+  只给面板加 `v-if` 会出现「页签在、点进去空白」，用户会当成功能缺失。深链到没权限的页签
+  要落到概览并说明缺哪个资源。插件中心部署任务的成功行提供「查看界面」直达
+  `?tab=plugins&plugin=<id>`。
+
 - 设备详情的页签内容按目录拆：`components/tabs/ProcTab.vue` 自己管进程数据、自动刷新与弹窗，父组件只收 `summary`；`components/tabs/NetTab.vue` 自己管网络快照（网卡/TCP/UDP/UNIX/IPC 的采集、筛选、排序、分页），父组件只提供 `nics`/`sysTs` 和 `refresh-sys` 回调；系统运维的外设分组在 `components/sysop/PeripheralsGroup.vue`，自己采集串口/GPIO/USB/4G/Wi-Fi/蓝牙/I2C/SPI，名称备注通过 `meta-of` 属性与 `edit-meta` 事件交给父组件（元数据表在管理台，不复制一份）。监控与串口配置在 `components/tabs/MonitorTab.vue`（曲线 / 采样配置 / 串口配置共用一块面板，`view` 决定显示哪个）；采样点缓存放在 `shared/metrics.js`，概览的迷你曲线与最近值读同一份，不要再各拉一次。新增页签照这个边界写，别再把逻辑塞回 `DeviceView.vue`。行操作类表格按 `table-wrap` + `tabindex=0` 的键盘约定实现（↑↓ 选行、Enter 主操作、Shift+F10 菜单）。
 - 概览「需要注意」的阈值在 `src/shared/health.js`，有 `npm run check:health` 单测；改阈值要同时改用例。
 
