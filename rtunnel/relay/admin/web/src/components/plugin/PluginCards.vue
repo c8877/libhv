@@ -294,9 +294,12 @@ function resultText(c) {
 function textOf(c) {
   const d = st(c).data
   if (!d) return ''
-  const v = vget(d, c.key || c.data_path)
+  const path = c.key || c.data_path
+  const v = vget(d, path)
   if (Array.isArray(v)) return v.join('\n')
   if (v !== '' && v !== null && v !== undefined) return String(v)
+  // 明确指定了字段就以字段为准：字段为空时不要把整个对象打印出来
+  if (path) return ''
   return typeof d === 'string' ? d : JSON.stringify(d, null, 2)
 }
 function rows(c) {
