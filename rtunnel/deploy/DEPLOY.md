@@ -393,6 +393,9 @@ RT=https://192.168.1.133:9443 ATK_FILE=/etc/rtunnel/atk \
 # 只发几个 / 覆盖版本 / 发完直接推到设备
 RT=... ATK_FILE=... ./rtunnel/deploy/publish_plugins.sh --arch armv7l \
   --ids sysop-host,sysinfo-net --version 1.2.0 --deploy board01,board02
+
+# 令牌也可以直接写进命令（和 rtunnel-client 一样）：
+RT=... ./rtunnel/deploy/publish_plugins.sh --atk atk-xxxx --arch x86_64
 ```
 
 脚本按架构选构建目录（`x86_64` → `build_static`，`armv7l` → `build_mp135`），

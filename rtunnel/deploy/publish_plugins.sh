@@ -9,7 +9,7 @@
 #
 # 用法：
 #   ./deploy/publish_plugins.sh [--arch ARCH] [--build-dir DIR] [--ids a,b]
-#                               [--version V] [--rt URL] [--atk-file F]
+#                               [--version V] [--rt URL] [--atk T | --atk-file F]
 #                               [--deploy dev1,dev2] [--insecure] [--dry]
 #
 # 默认架构按 uname -m；x86_64 取 build_static/plugins，armv7l 取 build_mp135/plugins。
@@ -23,6 +23,7 @@ IDS="sysop-host,sysop-proc,sysop-svc,sysop-sec,sysop-net,sysop-dev,sysinfo-proc,
 VER=""
 RT="${RT:-}"
 ATK_FILE="${ATK_FILE:-}"
+ATK="${ATK:-}"
 DEPLOY=""
 INSECURE=0
 DRY=0
@@ -34,6 +35,7 @@ while [ $# -gt 0 ]; do
         --ids) IDS=$2; shift 2 ;;
         --version) VER=$2; shift 2 ;;
         --rt) RT=$2; shift 2 ;;
+        --atk) ATK=$2; shift 2 ;;
         --atk-file) ATK_FILE=$2; shift 2 ;;
         --deploy) DEPLOY=$2; shift 2 ;;
         --insecure) INSECURE=1; shift ;;
@@ -45,8 +47,10 @@ done
 
 if [ "$DRY" != 1 ]; then
     [ -n "$RT" ] || { echo "缺少 --rt（或环境变量 RT）" >&2; exit 2; }
-    [ -n "$ATK_FILE" ] || { echo "缺少 --atk-file（或环境变量 ATK_FILE）" >&2; exit 2; }
-    [ -r "$ATK_FILE" ] || { echo "读不到令牌文件: $ATK_FILE" >&2; exit 2; }
+    if [ -z "$ATK" ]; then
+        [ -n "$ATK_FILE" ] || { echo "缺少 --atk / --atk-file（或环境变量 ATK / ATK_FILE）" >&2; exit 2; }
+        [ -r "$ATK_FILE" ] || { echo "读不到令牌文件: $ATK_FILE" >&2; exit 2; }
+    fi
 fi
 
 case "$ARCH" in
@@ -57,8 +61,7 @@ esac
 BUILD="${BUILD%/}"
 [ -d "$BUILD/plugins" ] || { echo "找不到构建产物目录: $BUILD/plugins" >&2; exit 3; }
 
-ATK=""
-if [ "$DRY" != 1 ]; then
+if [ "$DRY" != 1 ] && [ -z "$ATK" ]; then
     ATK="$(head -n 1 "$ATK_FILE" | tr -d '\r\n')"
     [ -n "$ATK" ] || { echo "令牌文件为空: $ATK_FILE" >&2; exit 2; }
 fi
