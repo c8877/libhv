@@ -17,6 +17,7 @@
 #include "storage_service.hpp"
 #include "exec_service.hpp"
 #include "plugin/plugin_manager.hpp"
+#include "root_helper.hpp"
 #include "../common/net_scan.hpp"
 #include "../common/nmap_run.hpp"
 #include "../common/device_fp.hpp"
@@ -219,18 +220,11 @@ void AgentApp::armCloseTimer(LocalStream* s) {
     hevent_set_userdata(s->close_timer, s);
 }
 
-// 打开串口 fd 并配置 termios。旧串口页签与插件流共用同一份参数处理，
-// 避免两套实现对 7/8 位、校验、停止位的行为不一致。
-static int openSerialFd(const std::string& path, uint32_t baud, int db, int par, int stop,
-                        bool readonly, std::string& err) {
-    int fd = open(path.c_str(), (readonly ? O_RDONLY : O_RDWR) | O_NOCTTY | O_NONBLOCK);
-    if (fd < 0) {
-        err = "open tty failed: " + std::string(strerror(errno));
-        return -1;
-    }
+// 配置串口 termios。旧串口页签与插件流共用同一份参数处理，
+// 避免两套实现对 7/8 位、校验、停止位的行为不一致；fd 由调用方负责关闭。
+static int configureSerialFd(int fd, uint32_t baud, int db, int par, int stop, std::string& err) {
     struct termios tio {};
     if (tcgetattr(fd, &tio) != 0) {
-        close(fd);
         err = "termios failed";
         return -1;
     }
@@ -269,8 +263,22 @@ static int openSerialFd(const std::string& path, uint32_t baud, int db, int par,
     tio.c_cc[VMIN] = 0;
     tio.c_cc[VTIME] = 0;
     if (tcsetattr(fd, TCSANOW, &tio) != 0) {
-        close(fd);
         err = "termios set failed";
+        return -1;
+    }
+    return 0;
+}
+
+// 直接打开串口（同一进程有权限时）。
+static int openSerialFd(const std::string& path, uint32_t baud, int db, int par, int stop,
+                        bool readonly, std::string& err) {
+    int fd = open(path.c_str(), (readonly ? O_RDONLY : O_RDWR) | O_NOCTTY | O_NONBLOCK);
+    if (fd < 0) {
+        err = "open tty failed: " + std::string(strerror(errno));
+        return -1;
+    }
+    if (configureSerialFd(fd, baud, db, par, stop, err) != 0) {
+        close(fd);
         return -1;
     }
     return fd;
@@ -543,7 +551,17 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
                 }
             }
             std::string terr;
-            int fd = openSerialFd(path, (uint32_t)baud, 8, 0, 1, readonly, terr);
+            int fd = -1;
+            // 设备上 /dev/tty* 通常是 root:dialout 660，agent 以 rtunnel 跑时打不开。
+            // 先让 root 辅助服务把 fd 递过来（SCM_RIGHTS），拿不到再退回本进程打开。
+            if (geteuid() != 0) fd = rtsysop::rootSerialOpen(path, 3000, terr);
+            if (fd < 0) {
+                terr.clear();
+                fd = openSerialFd(path, (uint32_t)baud, 8, 0, 1, readonly, terr);
+            } else if (configureSerialFd(fd, (uint32_t)baud, 8, 0, 1, terr) != 0) {
+                close(fd);
+                fd = -1;
+            }
             if (fd < 0) {
                 sendOpenFail(f->sid, rtnp::TARGET_REFUSED, terr.c_str());
                 return;

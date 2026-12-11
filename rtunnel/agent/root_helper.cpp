@@ -149,6 +149,76 @@ static json helperRequest(const std::string& path, const json& req, int timeout_
     return r;
 }
 
+// 串口句柄请求：helper 以 root 打开 tty，用 SCM_RIGHTS 把 fd 交给 agent。
+// agent 侧仍是普通用户，但之后的 termios/读写都在自己进程里，流控不变。
+int rootSerialOpen(const std::string& path, int timeout_ms, std::string& err) {
+    if (!rootHelperReady(err)) return -1;
+    int fd = unixConnect(defaultRootSocket(), 800);
+    if (fd < 0) {
+        err = "root 辅助服务未运行（rtunnel-agent-root）";
+        return -1;
+    }
+    json req;
+    req["op"] = "serial_open";
+    req["params"] = json{{"path", path}};
+    if (!fdWriteAll(fd, req.dump() + "\n")) {
+        close(fd);
+        err = "写入 root 辅助服务失败";
+        return -1;
+    }
+
+    int out = -1;
+    std::string line;
+    char buf[2048];
+    while (line.find('\n') == std::string::npos) {
+        struct pollfd pfd;
+        pfd.fd = fd;
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        if (poll(&pfd, 1, timeout_ms) <= 0) break;
+
+        struct iovec iov;
+        iov.iov_base = buf;
+        iov.iov_len = sizeof(buf);
+        char cbuf[CMSG_SPACE(sizeof(int))];
+        struct msghdr msg;
+        memset(&msg, 0, sizeof msg);
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = cbuf;
+        msg.msg_controllen = sizeof(cbuf);
+        ssize_t n = recvmsg(fd, &msg, MSG_CMSG_CLOEXEC);
+        if (n <= 0) break;
+        for (struct cmsghdr* cm = CMSG_FIRSTHDR(&msg); cm != NULL; cm = CMSG_NXTHDR(&msg, cm)) {
+            if (cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_RIGHTS) {
+                int got = -1;
+                memcpy(&got, CMSG_DATA(cm), sizeof(int));
+                if (got >= 0) {
+                    if (out >= 0) close(out);
+                    out = got;
+                }
+            }
+        }
+        line.append(buf, (size_t)n);
+    }
+    close(fd);
+
+    size_t nl = line.find('\n');
+    if (nl != std::string::npos) line.resize(nl);
+    json r = json::parse(line, nullptr, false);
+    if (r.is_discarded() || !r.is_object() || !r.value("ok", false)) {
+        if (out >= 0) close(out);
+        err = r.is_object() ? r.value("error", std::string("root 辅助服务拒绝打开串口"))
+                            : std::string("root 辅助服务返回异常");
+        return -1;
+    }
+    if (out < 0) {
+        err = "root 辅助服务没有返回串口句柄";
+        return -1;
+    }
+    return out;
+}
+
 static bool rootHelperCheck(std::string& err, bool fresh) {
     static std::mutex mu;
     static int64_t ok_ms = 0;
@@ -260,6 +330,44 @@ int runRootHelper(const std::string& socket_path) {
                 continue;
             }
             json params = (req.contains("params") && req["params"].is_object()) ? req["params"] : json::object();
+            if (op == "serial_open") {
+                // 只开设备节点并把 fd 交给 agent；termios 与流由 agent 管理。
+                std::string path = params.value("path", std::string());
+                bool okPath = path.rfind("/dev/tty", 0) == 0 || path.rfind("/dev/serial/", 0) == 0 ||
+                              path.rfind("/dev/rfcomm", 0) == 0;
+                if (!okPath || path.size() > 128 || path.find("..") != std::string::npos) {
+                    fdWriteAll(c, json{{"ok", false}, {"error", "tty path not allowed"}}.dump() + "\n");
+                    continue;
+                }
+                int tfd = open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+                if (tfd < 0) {
+                    json e;
+                    e["ok"] = false;
+                    e["error"] = std::string("open tty failed: ") + strerror(errno);
+                    fdWriteAll(c, e.dump() + "\n");
+                    continue;
+                }
+                std::string body = json{{"ok", true}}.dump() + "\n";
+                struct iovec iov;
+                iov.iov_base = (void*)body.data();
+                iov.iov_len = body.size();
+                char cbuf[CMSG_SPACE(sizeof(int))];
+                memset(cbuf, 0, sizeof cbuf);
+                struct msghdr msg;
+                memset(&msg, 0, sizeof msg);
+                msg.msg_iov = &iov;
+                msg.msg_iovlen = 1;
+                msg.msg_control = cbuf;
+                msg.msg_controllen = sizeof(cbuf);
+                struct cmsghdr* cm = CMSG_FIRSTHDR(&msg);
+                cm->cmsg_level = SOL_SOCKET;
+                cm->cmsg_type = SCM_RIGHTS;
+                cm->cmsg_len = CMSG_LEN(sizeof(int));
+                memcpy(CMSG_DATA(cm), &tfd, sizeof(int));
+                sendmsg(c, &msg, MSG_NOSIGNAL);
+                close(tfd);
+                continue;
+            }
             fdWriteAll(c, run(op, params).dump() + "\n");
         }
         close(c);
