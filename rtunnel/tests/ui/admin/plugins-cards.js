@@ -7,11 +7,11 @@ const h = require('../lib/harness')
 // plugin → [分组, ...]；顺序按页面上的页签顺序
 const GROUPS = [
   ['sysop-host', '主机与系统', ['设备', '资源限制', '崩溃转储', 'RTC']],
-  ['sysop-proc', '进程与诊断', ['系统诊断', 'strace']],
+  ['sysop-proc', '进程与诊断', ['进程', '系统诊断', 'strace']],
   ['sysop-svc', '服务管理', ['服务']],
   ['sysop-sec', '安全与账号', ['防火墙', '用户']],
   ['sysop-net', '网络管理', ['地址', '连通性', '配置']],
-  ['sysop-dev', '外设', ['USB', 'GPIO', 'I2C']],
+  ['sysop-dev', '外设', ['USB', 'GPIO', 'Wi-Fi', '4G', '蓝牙', 'I2C', 'SPI']],
   ['sysinfo-proc', '进程快照', ['进程']],
   ['sysinfo-net', '网络快照', ['连接']],
   ['sysinfo-storage', '分区目录统计', ['统计']],
@@ -100,6 +100,8 @@ function cardInfo(p) {
 
   // ---- 诊断：默认系统概览，执行后结果内嵌在表单下
   await p.locator('.plg-plugins .el-tabs__item', { hasText: '进程与诊断' }).click()
+  // 插件里第一个分组现在是「进程」；诊断的断言要先切到「系统诊断」
+  await p.locator('.plg-tabs .el-tabs__item', { hasText: '系统诊断' }).first().click()
   await p.waitForSelector('.plg-form', { timeout: 20000 })
   await p.waitForTimeout(1000)
   h.check('诊断项默认系统概览',

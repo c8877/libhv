@@ -224,7 +224,14 @@ void gpioChardevRelease(long long num) {
 
 json opGpio(const json& p) {
     std::vector<GpioChip> chips = gpioChips();
-    if (chips.empty()) return fail("gpio", "没有可用的 gpiochip（需要 /dev/gpiochipN）");
+    if (chips.empty()) {
+        // 没有 gpiochip 是硬件事实，不是故障：界面显示空态即可
+        json d;
+        d["chips"] = json::array();
+        d["lines"] = json::array();
+        d["text"] = "没有可用的 gpiochip（需要 /dev/gpiochipN）";
+        return okData("gpio", d);
+    }
     std::map<long long, GpioHeld> held;
     {
         std::lock_guard<std::mutex> lk(g_gpioMu);
@@ -580,7 +587,12 @@ json opWifi(const json& p) {
     d["interfaces"] = rows;
 
     if (action != "scan") return okData("wifi", d);
-    if (iface.empty()) return fail("wifi", "没有无线接口（/sys/class/net 下没有 wireless）");
+    d["scan"] = json::array();
+    if (iface.empty()) {
+        // 没有硬件不是错误：界面显示「未检测到」，用户不用为别人的机器背一个红条
+        d["text"] = "没有无线接口（/sys/class/net 下没有 wireless）";
+        return okData("wifi", d);
+    }
     if (!validPeripheralName(iface)) return fail("wifi", "接口名不合法");
 
     json found = json::array();
@@ -984,7 +996,11 @@ json opBle(const json& p) {
 
     std::string hci = getStr(p, "hci", 32);
     if (hci.empty() && !names.empty()) hci = names[0];
-    if (hci.empty()) return fail("ble", "没有蓝牙适配器（/sys/class/bluetooth 为空）");
+    if (hci.empty()) {
+        d["devices"] = json::array();
+        d["text"] = "没有蓝牙适配器（/sys/class/bluetooth 为空）";
+        return okData("ble", d);
+    }
     if (!validPeripheralName(hci)) return fail("ble", "适配器名不合法");
     if (!toolExists("bluetoothctl")) {
         d["devices"] = json::array();

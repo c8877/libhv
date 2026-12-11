@@ -39,6 +39,8 @@ SUITES=(
   admin/plugin-platform
   admin/plugin-upgrade
   admin/plugin-svc
+  admin/plugin-proc
+  admin/plugin-dev
   admin/ai-assist
   admin/files
   admin/services

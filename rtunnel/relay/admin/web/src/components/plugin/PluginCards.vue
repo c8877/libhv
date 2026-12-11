@@ -6,6 +6,12 @@
         <span v-if="c.sub" class="plg-sub">{{ c.sub }}</span>
         <span class="spacer" />
         <el-tag v-if="c.tag" size="small" effect="plain">{{ c.tag }}</el-tag>
+        <!-- 筛选：把选择值并进 load 参数，切换即重新取数（GPIO 按芯片、I2C 按总线） -->
+        <el-select v-if="c.filter" v-model="st(c).filter" size="small" class="plg-filter"
+                   :placeholder="c.filter.placeholder || '请选择'" :disabled="!available"
+                   @change="() => onFilter(c)">
+          <el-option v-for="o in filterOptions(c)" :key="o.value" :label="o.label" :value="o.value" />
+        </el-select>
         <el-button v-if="c.load" size="small" :loading="st(c).loading" @click="loadCard(c)">刷新</el-button>
       </div>
 
@@ -172,7 +178,7 @@ const resultTimers = new Map()
 function st(c) {
   const key = cardKey(c)
   if (!state[key]) {
-    state[key] = { data: null, err: '', loading: false, saving: false, form: {}, page: 1, sort: null, result: null, cols: null }
+    state[key] = { data: null, err: '', loading: false, saving: false, form: {}, page: 1, sort: null, result: null, cols: null, filter: '' }
   }
   return state[key]
 }
@@ -197,6 +203,7 @@ function call(op, params) {
 function cardParams(c, extra) {
   const s = st(c)
   const out = Object.assign({}, c.params || {}, c.load_params || {}, extra || {})
+  if (c.filter && s.filter !== '' && s.filter !== undefined && s.filter !== null) out[c.filter.key] = s.filter
   if (c.server_page) {
     out.page = s.page
     out.page_size = pageSize(c)
@@ -310,6 +317,37 @@ function textOf(c) {
   if (path) return ''
   return typeof d === 'string' ? d : JSON.stringify(d, null, 2)
 }
+// 筛选选项来自同一张卡片的返回（gpio 的 chips、i2c 的 buses、wifi 的 interfaces），
+// 不需要插件再单独提供一个「选项」op。
+function filterOptions(c) {
+  const f = c.filter || {}
+  if (f.options) return f.options
+  const arr = vget(st(c).data, f.options_from) || []
+  return arr.map((x) => ({
+    label: String(x[f.option_label] !== undefined ? x[f.option_label] : (x.label || x.name || x)),
+    value: f.option_value ? x[f.option_value] : (x.value !== undefined ? x.value : (x.id !== undefined ? x.id : x)),
+  }))
+}
+function onFilter(c) {
+  const s = st(c)
+  s.page = 1
+  loadCard(c)
+}
+function initFilter(c) {
+  const f = c.filter
+  const s = st(c)
+  if (!f || s.filter !== '') return false
+  const opts = filterOptions(c)
+  if (!opts.length) return false
+  // 只有声明了 auto_first 才自动选第一个：扫描类操作（总线探测、射频扫描）
+  // 不该因为选项只有一个就被自动触发。
+  if (f.auto_first) {
+    s.filter = opts[0].value
+    return true
+  }
+  return false
+}
+
 function rows(c) {
   const d = st(c).data
   const arr = c.data_path ? vget(d, c.data_path) : d
@@ -472,6 +510,12 @@ async function loadCard(c) {
     }
     s.data = r.data || {}
     initForm(c)
+    // 首次拿到选项后自动选中默认项，再按该项取一次数据（第二次不会再次触发）
+    if (initFilter(c)) {
+      s.loading = false
+      await loadCard(c)
+      return
+    }
     // 首屏表单没有默认值时，把常用的第一个选项填上（避免「必填但空着」的死路）
     for (const f of c.fields || []) {
       if (f.required && f.type === 'select' && !s.form[f.key] && f.default === undefined) {
@@ -630,6 +674,7 @@ onBeforeUnmount(() => {
 .plg-pager { display: flex; justify-content: flex-end; margin-top: 8px; }
 .plg-form { max-width: 620px; }
 .plg-field { width: 100%; }
+.plg-filter { width: 170px; }
 .plg-num { width: 220px; }
 .plg-form-acts { display: flex; align-items: center; gap: 10px; padding-left: 96px; }
 .plg-hint { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
