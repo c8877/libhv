@@ -105,8 +105,20 @@ void rt_plugin_shutdown(void);
 // 必须导出：成功/失败都返回 JSON 对象（{"ok":true,"data":...} / {"ok":false,"error":...}）。
 // 返回值由插件 malloc，宿主调用 rt_plugin_free 释放。
 char* rt_plugin_invoke(const char* op, const char* params_json);
+// 可选（流式 op）：返回执行描述，由宿主建流并管理生命周期：
+//   {"ok":true,"kind":"cmd","argv":["journalctl","-f",...]}
+//   {"ok":true,"kind":"tty","path":"/dev/ttyS0","baud":115200,"readonly":false}
+//   {"ok":false,"error":"..."}
+// 插件只能描述要打开什么，不能自己开 fd、起线程或持有连接。
+char* rt_plugin_stream(const char* op, const char* params_json);
 void rt_plugin_free(char* s);
 ```
+
+`rt_plugin_stream` 与 `rt_plugin_invoke` 共用 `ops_json` 白名单，也共用同一个
+`rt_plugin_free`。宿主负责：校验路径（只允许 `/dev/tty*`、`/dev/serial/*`、
+`/dev/rfcomm*` 等串口节点）、打开 fd、termios、读回调与窗口流控。需要 root 才能
+打开的节点（设备上 `root:dialout 660`）由 `rtunnel-agent-root` 以 SCM_RIGHTS 把 fd
+递过来，插件不用关心权限；helper 不可用时才退回本进程打开。
 
 `rt_host_api` 的字符串只在本次调用期间有效。`root_call` 返回的字符串由宿主释放前
 拷贝；插件不要保存指针。宿主对 `ops_json` 做白名单校验，未声明的 op 直接拒绝。
@@ -205,6 +217,14 @@ relay 侧插件平台接口：
     `default_from: {formKey: dataPath}` 先 load 一份数据，把当前值预填进表单。
     `load` 与 `form` 同时出现时，刷新卡片只重新取预填值，不会覆盖用户输入。
   - `kv`：`load`、`load_params`、`items[{label,key,format}]`、`columns`（手机自动降为 1 列）。
+  - `stream`：长连接卡片（串口控制台、日志跟随）。
+    `stream: {op, write, send_cr}` 指向插件声明的流 op；`write: true` 表示允许写方向，
+    前端会在 URL 上带 `write=1`，后端额外检查 `device.plugin.write` 权限。
+    `fields` 是连接前可改的参数（波特率、只读开关），`filter` 选目标端口；
+    两者并进流参数后建立 `/ws/plugin/<devid>/<id>/<op>`。输出按二进制帧推送，
+    `send_cr`（默认 true）决定回车是否自动补 `\r`；`allow_input: false` 可隐藏输入框。
+    只读流在 relay 与 agent 两侧都丢弃写方向数据（但仍回窗口，避免窗口耗尽）。
+
   - `text`：`load`、`key` 或 `data_path`（支持 `sections[0].text`）、`meta`、`plain`
     （纯文本而不是代码块）、`hide_when_empty`（没有内容时整张卡片不占位）。
   - `actions`：一组 `{label,op,params,confirm,danger}` 按钮，`hint` 显示在按钮下方。
@@ -220,7 +240,7 @@ relay 侧插件平台接口：
   静默丢弃，表现为表单提交、排序、分页都不生效。
 
 前端组件：`components/PluginView.vue`（渲染 nav + cards）、
-`components/plugin/PluginCards.vue`（table/form/kv/text/actions，含分页、排序、
+`components/plugin/PluginCards.vue`（table/form/kv/text/actions/stream，含分页、排序、
 校验与结果内嵌）。复杂面板通过 `widget` 注册表复用现有组件，不为插件再写页面级
 表格和弹层。
 
