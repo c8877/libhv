@@ -390,7 +390,9 @@ private:
     void fetchSub(const SubPtr& s) {
         AdminDeps d = depsCopy();
         std::string body, err;
-        int wait_ms = waitMsFor(s->op);
+        // 订阅是后台刷新：设备卡住时不能像用户手动查询那样等 33 秒，
+        // 否则一个坏设备会把两个 worker 都占住，其它订阅跟着排队。
+        int wait_ms = std::min(waitMsFor(s->op), 15000);
         bool ok = fetch(d, s->devid, s->plugin, s->op, s->params, false, wait_ms, body, err);
 
         json r = ok ? json::parse(body, nullptr, false) : json();

@@ -44,6 +44,11 @@
         </template>
 
         <template v-else-if="c.type === 'table'">
+          <!-- 首屏骨架：只在还没有任何数据时出现。行数与页大小对齐，
+               表格出现时高度基本不跳；后续刷新一律静默，不再显示骨架。 -->
+          <el-skeleton v-if="st(c).loading && !st(c).data" :rows="tableSkeletonRows(c)"
+                       animated class="plg-skeleton" />
+          <template v-else>
           <el-table :data="pageRows(c)" size="small" stripe class="plg-table"
                     :max-height="c.max_height || 460"
                     :default-sort="c.default_sort || undefined"
@@ -86,6 +91,7 @@
                            :page-size="pageSize(c)" :current-page="st(c).page"
                            @current-change="(p) => onPage(c, p)" />
           </div>
+          </template>
         </template>
 
         <template v-else-if="c.type === 'tree'">
@@ -590,6 +596,7 @@ function rows(c) {
   })
 }
 function pageSize(c) { return Number(c.page_size) || 20 }
+function tableSkeletonRows(c) { return Math.min(pageSize(c), 8) }
 // 服务端分页时 total 由插件给出（不同接口字段不同：matched / total / …）
 // 某些列在非 root 下整列为空（网络快照的进程/PID）：整列隐藏，比一列—好看
 function columnsOf(c) {
@@ -1200,6 +1207,7 @@ onBeforeUnmount(() => {
 .plg-sub { color: var(--el-text-color-secondary); font-size: 12px; }
 .spacer { flex: 1; }
 .plg-table { width: 100%; }
+.plg-skeleton { padding: 8px 4px; }
 .plg-pager { display: flex; justify-content: flex-end; margin-top: 8px; }
 .plg-form { max-width: 620px; }
 .plg-field { width: 100%; }
