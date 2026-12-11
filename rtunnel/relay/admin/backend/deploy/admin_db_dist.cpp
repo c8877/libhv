@@ -79,9 +79,16 @@ bool AdminDb::distUpdate(long long id, const std::string& status, const std::str
                          long long next_retry_ms, int retry_count) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    const char* sql = "UPDATE tasks SET status=?, error=?,"
-        " progress=json_set(progress,'$.sent',?,'$.relay_tid',?),"
-        " finished_ms=?, next_run_ms=?, attempt=? WHERE id=?";
+    // 回到排队/传输状态时必须清掉上一轮的 phase：重试会重新走传输，
+    // 留着 installing 会让调度器拿传输 tid 去查 apply，误判成「relay lost ota apply」。
+    bool fresh = (status == "queued" || status == "running" || status == "scheduled");
+    const char* sql = fresh
+        ? "UPDATE tasks SET status=?, error=?,"
+          " progress=json_set(json_remove(progress,'$.phase'),'$.sent',?,'$.relay_tid',?),"
+          " finished_ms=?, next_run_ms=?, attempt=? WHERE id=?"
+        : "UPDATE tasks SET status=?, error=?,"
+          " progress=json_set(progress,'$.sent',?,'$.relay_tid',?),"
+          " finished_ms=?, next_run_ms=?, attempt=? WHERE id=?";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_text(st, 1, status.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 2, error.c_str(), -1, SQLITE_TRANSIENT);
