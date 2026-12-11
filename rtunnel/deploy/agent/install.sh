@@ -596,13 +596,24 @@ if [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/
 fi
 
 # 5. 状态：pending 先落盘，symlink 是事务提交点
+#    root 安装会用 root 身份创建这些文件；OTA 以运行用户执行时如果直接写会
+#    Permission denied（目录属于 rtunnel，但文件属于 root）。写前先删旧文件，
+#    写完统一交给运行用户，保证下一次 OTA 能覆盖。
+state_write() {
+    # $1 文件名，$2 内容（printf 格式已展开）
+    rm -f "$1" 2>/dev/null || true
+    printf '%s' "$2" > "$1" 2>/dev/null || echo "警告: 无法写 $1" >&2
+}
 if [ -n "$OLD_TARGET" ] && [ "$OLD_TARGET" != "$NEW_TARGET" ]; then
-    printf '%s\t%s\n' "$OLD_TARGET" "$UNIT" > "$STATE/previous"
-    printf '%s\t%s\t0\t0\n' "$OLD_TARGET" "$NEW_TARGET" > "$STATE/pending"
+    state_write "$STATE/previous" "$(printf '%s\t%s\n' "$OLD_TARGET" "$UNIT")"
+    state_write "$STATE/pending" "$(printf '%s\t%s\t0\t0\n' "$OLD_TARGET" "$NEW_TARGET")"
 else
     rm -f "$STATE/previous" "$STATE/pending"
 fi
-printf '%s\n' "$UNIT" > "$STATE/unit"
+state_write "$STATE/unit" "$(printf '%s\n' "$UNIT")"
+if [ "$(id -u)" = 0 ] && [ "$RUN_USER" != root ] && id -u "$RUN_USER" >/dev/null 2>&1; then
+    chown -R "$RUN_USER:$RUN_USER" "$STATE" 2>/dev/null || true
+fi
 
 # 6. 原子切换软链（mv 覆盖 symlink 走 rename，不存在空窗期）
 tmp=$BIN/.rtunnel-agent.$$
