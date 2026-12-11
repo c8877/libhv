@@ -548,13 +548,12 @@ bool handlePluginRpcWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& chan
     size_t q = rest.find('?');
     if (q != std::string::npos) rest = rest.substr(0, q);
     std::string devid = urlDecode(rest);
-    if (devid.empty() || !ownsDevidIn(d, devid)) {
-        channel->close();
-        return true;
-    }
+    // 先鉴权：ownsDevidIn/hasPermIn 读的是握手线程的身份快照（thread_local），
+    // 顺序反了会拿到上一个请求的身份，表现是连接直接被关掉。
     AdminActor actor;
     std::string role;
-    if (!wsAuthorizeIn(d, req, actor, role) || !hasPermIn(d, "device.plugin.read")) {
+    if (devid.empty() || !wsAuthorizeIn(d, req, actor, role) ||
+        !ownsDevidIn(d, devid) || !hasPermIn(d, "device.plugin.read")) {
         channel->close();
         return true;
     }
