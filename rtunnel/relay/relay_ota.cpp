@@ -9,11 +9,17 @@ bool OtaTracker::begin(const char* devid, const std::string& version, uint32_t& 
         err = "device offline";
         return false;
     }
+    uint64_t nowms = (uint64_t)time(NULL) * 1000;
     for (auto& kv : applies_) {
-        if (kv.second.devid == devid && !kv.second.done) {
+        if (kv.second.devid != devid || kv.second.done) continue;
+        // 5 分钟没有任何进展说明这次 apply 已无对应连接（重连/丢帧），
+        // 不能让一次残留把后续重试永久卡在「ota already running」。
+        if (nowms - kv.second.ts < 300000) {
             err = "ota already running";
             return false;
         }
+        kv.second.done = 1;
+        kv.second.error = "superseded";
     }
     if (applies_.size() > 512) {
         for (auto i = applies_.begin(); i != applies_.end(); ) {
@@ -65,6 +71,21 @@ void OtaTracker::failDevice(const char* devid, const std::string& err) {
             s.error = err;
         }
     }
+}
+
+bool OtaTracker::resolveInstalled(const char* devid, const std::string& version) {
+    if (devid == nullptr || version.empty()) return false;
+    bool hit = false;
+    for (auto& kv : applies_) {
+        OtaApply& s = kv.second;
+        if (s.devid != devid || s.done || s.version != version) continue;
+        s.done = 1;
+        s.ok = 1;
+        s.phase = "installed";
+        s.error.clear();
+        hit = true;
+    }
+    return hit;
 }
 
 std::string OtaTracker::cancel(uint32_t tid) {

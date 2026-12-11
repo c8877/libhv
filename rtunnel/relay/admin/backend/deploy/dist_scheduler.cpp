@@ -92,10 +92,13 @@ void AdminServer::distTick(long long now) {
                 }
                 if (pg.value("done", false)) {
                     dist_active.erase(id);
-                    if (pg.value("ok", false)) {
+                    std::string aerr = pg.value("error", std::string());
+                    // 设备装完就直接退出重启，「installed」ACK 可能在退出时丢掉；
+                    // 掉线不等于安装失败，交给下一阶段按设备上报的版本确认。
+                    if (pg.value("ok", false) || aerr == "device disconnected") {
                         core_->db.distSetPhase(id, "confirming", "", sent, tid, now);
                     } else {
-                        failRow(j, pg.value("error", std::string("install failed")), sent, "failed");
+                        failRow(j, aerr.empty() ? std::string("install failed") : aerr, sent, "failed");
                     }
                     continue;
                 }
@@ -109,18 +112,9 @@ void AdminServer::distTick(long long now) {
 
             if (phase == "confirming") {
                 long long started = j.value("started_ms", 0LL);
-                uint32_t tid = (uint32_t)j.value("relay_tid", 0);
-                if (tid) {
-                    // exec 失败时 agent 会补发失败 ACK，立即收敛不必等满超时
-                    std::string ap = callRelay([this, tid]() { return relay_->otaApplyProgress(tid); });
-                    auto ag = json::parse(ap, nullptr, false);
-                    if (!ag.is_discarded() && ag.value("done", false) && !ag.value("ok", false)) {
-                        dist_active.erase(id);
-                        dist_busy_dev.erase(devid);
-                        failRow(j, ag.value("error", std::string("restart failed")), sent, "failed");
-                        continue;
-                    }
-                }
+                // 确认只看设备当前版本：安装失败的设备会一直报旧版本，
+                // 超时错误里带实际版本，比「restart failed」更好定位。
+                // （安装中途掉线会先被标成 done+failed，不能据此判失败。）
                 std::string cur = callRelay([this, &devid]() { return relay_->agentVersion(devid.c_str()); });
                 uint64_t health_ts = 0;
                 std::string health = callRelay([this, &devid, &health_ts]() {

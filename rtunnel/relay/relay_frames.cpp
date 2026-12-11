@@ -678,6 +678,10 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             }
             if (!aj.is_discarded() && aj.contains("version")) {
                 agent_versions[c->devid] = aj["version"].get<std::string>();
+                // 重启后第一帧就带版本：用它收敛可能丢 ACK 的安装状态
+                if (ota_.resolveInstalled(c->devid, agent_versions[c->devid])) {
+                    logf_("[relay] ota resolved by version %s: %s", c->devid, agent_versions[c->devid].c_str());
+                }
             }
             if (!aj.is_discarded() && aj.contains("arch") && aj["arch"].is_string()) {
                 caps_arch[c->devid] = aj["arch"].get<std::string>();
