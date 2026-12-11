@@ -347,16 +347,20 @@ bool AdminDb::distSetPhase(long long id, const std::string& phase, const std::st
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
     // OTA 的阶段不再占用 status：status 始终 running，阶段进 progress.phase，
-    // 列表页按 phase 显示「版本校验 / 安装中 / 等待重启」
+    // 列表页按 phase 显示「版本校验 / 安装中 / 等待重启」。
+    // relay_tid 同时写列：调度器每轮都按列取 tid，只写进 progress 的话，
+    // 下一轮会拿传输阶段的旧 tid 去查 apply，误判成 relay lost ota apply。
     const char* sql = "UPDATE tasks SET status='running', error=?,"
-        " progress=json_set(progress,'$.phase',?,'$.sent',?,'$.relay_tid',?), started_ms=? WHERE id=?";
+        " progress=json_set(progress,'$.phase',?,'$.sent',?,'$.relay_tid',?),"
+        " started_ms=?, relay_tid=? WHERE id=?";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_text(st, 1, error.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 2, phase.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int64(st, 3, sent);
     sqlite3_bind_int64(st, 4, relay_tid);
     sqlite3_bind_int64(st, 5, started_ms);
-    sqlite3_bind_int64(st, 6, id);
+    sqlite3_bind_int64(st, 6, relay_tid);
+    sqlite3_bind_int64(st, 7, id);
     int rc = sqlite3_step(st);
     sqlite3_finalize(st);
     return rc == SQLITE_DONE;
