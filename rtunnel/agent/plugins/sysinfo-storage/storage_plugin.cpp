@@ -11,9 +11,13 @@
 
 #include "cpputil/json.hpp"
 
+#include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 #include <string>
+#include <vector>
 
 #include <sys/statvfs.h>
 
@@ -86,6 +90,86 @@ json tree(const json& p) {
     return json::parse(capacityOnly(mount, path, snap.state), nullptr, false);
 }
 
+// 挂载点容量：只读 /proc/mounts + statvfs，不触发任何扫描。
+// 插件页用它替代「只有一段说明」的空白，深度扫描仍留给存储页（避免单核设备被占满）。
+static std::string unescapeMount(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] != '\\' || i + 3 >= s.size()) {
+            out.push_back(s[i]);
+            continue;
+        }
+        std::string code = s.substr(i + 1, 3);
+        if (code == "040") out.push_back(' ');
+        else if (code == "011") out.push_back('\t');
+        else if (code == "012") out.push_back('\n');
+        else if (code == "134") out.push_back('\\');
+        else {
+            out.append(s, i, 4);
+        }
+        i += 3;
+    }
+    return out;
+}
+
+static bool realFsType(const std::string& t) {
+    static const char* kOk[] = {"ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "vfat",
+                                "exfat", "ntfs", "ntfs3", "squashfs", "overlay", "ubifs",
+                                "jffs2", "nfs", "nfs4", "cifs", "iso9660"};
+    for (size_t i = 0; i < sizeof(kOk) / sizeof(kOk[0]); ++i)
+        if (t == kOk[i]) return true;
+    return false;
+}
+
+json mountsJson() {
+    FILE* f = fopen("/proc/mounts", "r");
+    if (f == nullptr) return json{{"ok", false}, {"error", "读不到 /proc/mounts"}};
+    json rows = json::array();
+    std::set<std::string> seen;
+    char line[1024];
+    while (fgets(line, sizeof(line), f) != nullptr) {
+        std::string l(line);
+        while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+        size_t a = l.find(' ');
+        if (a == std::string::npos) continue;
+        size_t b = l.find(' ', a + 1);
+        if (b == std::string::npos) continue;
+        std::string dev = unescapeMount(l.substr(0, a));
+        std::string mnt = unescapeMount(l.substr(a + 1, b - a - 1));
+        std::string fstype = l.substr(b + 1, l.find(' ', b + 1) - b - 1);
+        if (mnt.empty() || seen.count(mnt)) continue;
+        bool byDev = dev.rfind("/dev/", 0) == 0;
+        if (!byDev && !realFsType(fstype)) continue;
+        if (fstype == "tmpfs" || fstype == "devtmpfs" || fstype == "proc" || fstype == "sysfs") continue;
+        seen.insert(mnt);
+        struct statvfs vfs;
+        if (::statvfs(mnt.c_str(), &vfs) != 0) continue;
+        uint64_t frsize = vfs.f_frsize ? vfs.f_frsize : vfs.f_bsize;
+        uint64_t total = (uint64_t)vfs.f_blocks * frsize / 1024;
+        uint64_t freek = (uint64_t)vfs.f_bavail * frsize / 1024;
+        uint64_t used = total > freek ? total - freek : 0;
+        json r;
+        r["mount"] = mnt;
+        r["fstype"] = fstype;
+        r["dev"] = dev;
+        r["total_kb"] = total;
+        r["used_kb"] = used;
+        r["free_kb"] = freek;
+        r["use_pct"] = total ? (long long)(used * 100 / total) : 0;
+        r["readonly"] = (vfs.f_flag & ST_RDONLY) != 0;
+        rows.push_back(r);
+    }
+    fclose(f);
+    std::sort(rows.begin(), rows.end(), [](const json& x, const json& y) {
+        return x.value("mount", std::string()) < y.value("mount", std::string());
+    });
+    json d;
+    d["rows"] = rows;
+    d["count"] = (long long)rows.size();
+    return d;
+}
+
 char* dupJson(const json& j) {
     std::string body = j.dump();
     char* s = (char*)malloc(body.size() + 1);
@@ -97,6 +181,7 @@ char* dupJson(const json& j) {
 
 const char* kOps = R"JSON([
  {"name":"about","title":"插件说明","write":false},
+ {"name":"mounts","title":"挂载点容量","write":false,"timeout_ms":8000},
  {"name":"tree","title":"目录统计","write":false,"timeout_ms":33000},
  {"name":"push","title":"取待推送快照","write":false}
 ])JSON";
@@ -117,6 +202,26 @@ const char* kUi = R"JSON({
      "load": "about",
      "key": "text",
      "plain": true
+    },
+    {
+     "id": "storage-mounts",
+     "type": "table",
+     "title": "挂载点",
+     "sub": "容量每 15 秒刷新；目录明细在设备详情的「存储」页",
+     "load": "mounts",
+     "data_path": "rows",
+     "page_size": 12,
+     "refresh_ms": 15000,
+     "columns": [
+      {"key": "mount", "label": "挂载点", "min_width": 160, "format": "mono"},
+      {"key": "fstype", "label": "类型", "width": 100},
+      {"key": "dev", "label": "设备", "min_width": 160, "format": "mono"},
+      {"key": "total_kb", "label": "总量", "width": 110, "format": "kbytes"},
+      {"key": "used_kb", "label": "已用", "width": 110, "format": "kbytes"},
+      {"key": "free_kb", "label": "可用", "width": 110, "format": "kbytes"},
+      {"key": "use_pct", "label": "使用率", "width": 90}
+     ],
+     "empty": "没有可显示的挂载点"
     }
    ]
   }
@@ -127,8 +232,8 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-storage",
     "分区目录统计",
-    "1.2.0",
-    "目录占用扫描、进度快照与结果缓存",
+    "1.2.1",
+    "挂载点容量、目录占用扫描与结果缓存",
     kUi,
     kOps,
     "all",
@@ -174,6 +279,9 @@ __attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, co
             "完整交互在设备详情的「存储」页：选挂载点、按目录展开、看大文件。\n"
             "这里不自动扫描——整盘遍历在单核设备上会持续占 CPU 和磁盘。\n\n"
             "op：tree 取当前快照（扫描中返回 state=running），push 取待推送快照。"}}}};
+    }
+    else if (name == "mounts") {
+        out = json{{"ok", true}, {"data", mountsJson()}};
     }
     else if (name == "tree") {
         out = json{{"ok", true}, {"data", tree(p)}};
