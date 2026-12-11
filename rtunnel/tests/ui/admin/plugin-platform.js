@@ -56,11 +56,16 @@ const VER = '9.9.9'
     return p.locator('.plg-manage .plg-table tbody tr', { hasText: 'sysop-host' }).first()
   }
   let hostRow = await openManage()
-  await p.waitForSelector('.plg-manage .plg-update', { timeout: 15000 }).catch(() => {})
-  const badge = (await hostRow.locator('.plg-update').innerText().catch(() => '')).replace(/\s+/g, ' ')
-  h.check('仓库有新版本时行内红标', /可更新/.test(badge) && badge.includes(VER), badge)
+  await p.waitForSelector('.plg-manage .plg-table tbody tr', { timeout: 15000 }).catch(() => {})
+  const upBtn = (await hostRow.locator('button', { hasText: '可更新' }).first().innerText().catch(() => ''))
+    .replace(/\s+/g, ' ')
+  h.check('仓库有新版本时行内给升级入口', /可更新/.test(upBtn) && upBtn.includes(VER), upBtn)
   h.check('有新版本的行整行高亮', ((await hostRow.getAttribute('class')) || '').includes('plg-row-update'),
     await hostRow.getAttribute('class'))
+  // 管理区默认收起，可更新提示必须同时出现在收起区外面
+  h.check('收起状态也能看到可更新入口',
+    (await p.locator('.plg-update-bar').innerText().catch(() => '')).includes('可更新'),
+    await p.locator('.plg-update-bar').innerText().catch(() => ''))
 
   const docTxt = await (await api('get', '/api/v1/plugins/sysop-host/doc?version=' + VER + '&arch=x86_64')).text()
   h.check('返回 Markdown 说明', /主机与系统/.test(docTxt) && /\| op \|/.test(docTxt), docTxt.slice(0, 60))
@@ -123,9 +128,10 @@ const VER = '9.9.9'
   // 清理仓库里的测试版本，红标也应随之消失（提示只跟仓库里实际存在的版本走）
   await api('delete', '/api/v1/plugins/sysop-host?version=' + VER + '&arch=x86_64')
   hostRow = await openManage()
-  await p.waitForFunction((ver) => ![...document.querySelectorAll('.plg-manage .plg-update')]
+  await p.waitForFunction((ver) => ![...document.querySelectorAll('.plg-manage .plg-table button')]
     .some((x) => x.textContent.includes(ver)), VER, { timeout: 20000 }).catch(() => {})
-  h.check('仓库删除后红标消失', (await hostRow.locator('.plg-update').count()) === 0,
+  h.check('仓库删除后升级入口消失',
+    (await hostRow.locator('button', { hasText: '可更新' }).count()) === 0,
     (await hostRow.innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 90))
   await b.close()
   h.finish()

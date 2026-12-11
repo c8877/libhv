@@ -337,7 +337,7 @@
         </el-tab-pane>
         <el-tab-pane v-if="isLocal || can('device.plugin.read')" label="插件" name="plugins" lazy>
           <PluginView :devid="devid" :is-local="isLocal" :plugin="pluginId"
-                       :arch="(detail && detail.caps_arch) || ''"
+                       :arch="(detail && detail.caps_arch) || ''" :online="isOnline"
                        :active="mainTab === 'plugins'" @plugin="onPlugin" />
         </el-tab-pane>
         <el-tab-pane v-if="!isLocal && can('deploy.read')" label="局域网" name="lan" lazy>

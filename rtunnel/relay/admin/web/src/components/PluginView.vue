@@ -2,6 +2,22 @@
   <div class="plg-view">
     <el-alert v-if="err" type="error" :closable="false" show-icon :title="err" />
 
+    <!-- 有新版本时先给一条可操作的入口，放在页签上方：管理区在页面底部且默认收起，
+         升级动作不能等用户滚到底、再展开才看得到。 -->
+    <div v-if="updateCount" class="plg-update-bar">
+      <el-icon class="plg-update-ico"><UploadFilled /></el-icon>
+      <span class="plg-update-txt">
+        仓库里有 <b>{{ updateCount }}</b> 个插件可更新
+        <span class="plg-sub">{{ updateNames }}</span>
+      </span>
+      <span class="spacer" />
+      <span v-if="!online" class="plg-hint">设备离线，暂不能升级</span>
+      <el-button v-else-if="canDeploy" type="primary" size="small" :loading="bulkBusy"
+                 @click="upgradeAll">全部升级</el-button>
+      <span v-else class="plg-hint">需要「插件仓库」写权限</span>
+      <el-button link size="small" @click="openManage = ['manage']">逐项处理</el-button>
+    </div>
+
     <!-- 所有已安装插件平铺成一级页签：不藏在下拉框里，一眼能看到装了哪些 -->
     <el-tabs v-if="plugins.length" v-model="current" class="plg-plugins" @tab-change="onPick">
       <el-tab-pane v-for="p in plugins" :key="p.id" :name="p.id">
@@ -56,8 +72,6 @@
           <span class="plg-card-t">插件管理</span>
           <span class="plg-sub">安装、加载/卸载、删除与版本切换</span>
         </template>
-        <el-alert v-if="updateCount" class="plg-update-tip" type="warning" :closable="false" show-icon
-                  :title="'仓库里有 ' + updateCount + ' 个插件的新版本，可在这里选中版本切换，或到「文件与升级 → 插件」批量部署'" />
         <div v-if="!isLocal" class="plg-install">
           <el-input v-model="installPath" size="small" placeholder="/opt/data/files/libxxx.so 或 xxx.tar.gz" clearable />
           <el-button size="small" type="primary" :loading="installing" :disabled="!canWrite"
@@ -79,12 +93,24 @@
           <el-table-column label="来源" width="80">
             <template #default="{ row }">{{ row.builtin ? '随包' : '安装' }}</template>
           </el-table-column>
-          <!-- 红标：仓库里有比设备上更新的版本。只做提示，更新动作在插件中心部署 -->
-          <el-table-column label="仓库" width="150">
+          <!-- 仓库列：先给可点的「可更新」，确认后整格变成半透明进度条，
+               文字压在填充上；只有这一行变化，不影响同一批的其它插件 -->
+          <el-table-column label="仓库" width="160">
             <template #default="{ row }">
-              <el-tag v-if="updateOf(row.id)" class="plg-update" type="danger" size="small" effect="dark">
+              <div v-if="jobOf(row.id)" class="plg-bar" :class="{ 'is-indet': barPct(jobOf(row.id)) < 0 }">
+                <div class="plg-bar-fill"
+                     :style="{ width: (barPct(jobOf(row.id)) < 0 ? 100 : barPct(jobOf(row.id))) + '%' }" />
+                <span class="plg-bar-txt">{{ phaseText(jobOf(row.id)) }}</span>
+              </div>
+              <template v-else-if="errOf(row.id)">
+                <span class="plg-fail" :title="errOf(row.id)">升级失败</span>
+                <el-button link size="small" type="primary" :disabled="!canDeploy || !online"
+                           @click="openUpgrade(row)">重试</el-button>
+              </template>
+              <el-button v-else-if="updateOf(row.id)" size="small" type="danger" plain
+                         :disabled="!canDeploy || !online" @click="openUpgrade(row)">
                 可更新 {{ updateOf(row.id) }}
-              </el-tag>
+              </el-button>
               <span v-else-if="repoLoaded" class="plg-hint">已是最新</span>
               <span v-else class="plg-hint">—</span>
             </template>
@@ -146,6 +172,38 @@
       </el-collapse-item>
     </el-collapse>
 
+    <!-- 升级确认：把「装什么、装到哪、会发生什么」写清楚再动手 -->
+    <el-dialog v-model="upg.open" title="升级插件" width="560px" :close-on-click-modal="false">
+      <div class="upg-head">
+        <span class="upg-name">{{ upg.name }}</span>
+        <span class="plg-id">{{ upg.id }}</span>
+      </div>
+      <el-descriptions :column="1" border size="small" class="upg-desc">
+        <el-descriptions-item label="版本">
+          <span class="upg-from">{{ upg.from || '未知' }}</span>
+          <span class="upg-arrow">→</span>
+          <el-tag size="small" type="primary" effect="dark">{{ upg.to }}</el-tag>
+          <span v-if="upg.arch" class="plg-sub upg-arch">{{ upg.arch }}</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="目标设备">
+          <span class="mono">{{ devid }}</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="过程">
+          从仓库下载 → 推送到设备并校验 SHA256 → 安装为新版本后重载
+        </el-descriptions-item>
+      </el-descriptions>
+      <div class="upg-log">
+        <div class="plg-card-t">更新说明</div>
+        <div class="upg-log-body">{{ upg.changelog || '该版本没有填写更新说明' }}</div>
+      </div>
+      <el-alert type="warning" :closable="false" show-icon
+                title="升级期间该插件界面会短暂不可用；失败时保留当前版本，不会把插件弄丢。" />
+      <template #footer>
+        <el-button @click="upg.open = false">取消</el-button>
+        <el-button type="primary" :loading="upg.busy" :disabled="!online" @click="doUpgrade">立即升级</el-button>
+      </template>
+    </el-dialog>
+
     <el-drawer v-model="docOpen" :title="'插件文档 · ' + (docTitle || '')" size="640px">
       <MarkdownView v-if="docText" :source="docText" />
       <el-empty v-else description="该插件没有提供说明文档" :image-size="54" />
@@ -154,8 +212,9 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { UploadFilled } from '@element-plus/icons-vue'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
 import PluginCards from '@/components/plugin/PluginCards.vue'
@@ -168,6 +227,8 @@ const props = defineProps({
   active: { type: Boolean, default: true },
   // 设备架构（relay 的 caps_arch），用来挑仓库里同架构的版本；空则取任意架构
   arch: { type: String, default: '' },
+  // 设备在线状态：离线时任务会直接失败，升级入口提前禁用
+  online: { type: Boolean, default: true },
 })
 const emit = defineEmits(['plugin'])
 
@@ -190,6 +251,17 @@ const repoLoaded = ref(false)
 const schemaLoading = ref(false)
 // 本地页没有账号体系，插件只读：安装/开关/删除都由管理台做
 const canWrite = computed(() => !props.isLocal && can('device.plugin.write'))
+// 从仓库升级走 relay 的插件部署接口，要的是仓库写权限，不是设备侧权限
+const canDeploy = computed(() => !props.isLocal && can('plugin.write'))
+// 正在升级的插件：id -> { batch, status, phase }。有值就在「仓库」列显示阶段，
+// 不弹全局进度条——设备页可能同时升级多个插件，各自显示更清楚。
+const upgrading = ref({})
+// 失败原因按插件留存：行内显示「升级失败 + 重试」，悬停看 relay 给的原始原因
+const upgradeErr = ref({})
+const bulkBusy = ref(false)
+const upg = ref({ open: false, id: '', name: '', from: '', to: '', arch: '', changelog: '', busy: false })
+let alive = true
+onBeforeUnmount(() => { alive = false })
 
 const selected = computed(() => plugins.value.find((p) => p.id === current.value) || null)
 // schema 两种写法都支持：多分组用 nav，单页插件可以直接给顶层 cards。
@@ -239,8 +311,39 @@ function updateOf(id) {
 }
 
 const updateCount = computed(() => plugins.value.filter((p) => updateOf(p.id)).length)
+// 升到哪一个版本：仓库最新版 + 对应架构，确认框和部署请求都用这一份
+const updateNames = computed(() => plugins.value.filter((p) => updateOf(p.id))
+  .map((p) => (p.name || p.id) + ' ' + updateOf(p.id)).join('、'))
+
+function jobOf(id) {
+  return upgrading.value[id] || null
+}
+
+function errOf(id) {
+  return upgradeErr.value[id] || ''
+}
+
+// 只有推送阶段有真实百分比；排队/安装是不确定进度，用满格条纹动画
+function barPct(j) {
+  if (!j || j.status !== 'running' || j.phase !== 'pushing') return -1
+  const n = Number(j.pct)
+  return Number.isFinite(n) && n > 0 ? Math.min(100, n) : -1
+}
+
+function phaseText(j) {
+  if (!j) return ''
+  if (j.status === 'queued') return '排队中'
+  if (j.phase === 'pushing') {
+    const p = barPct(j)
+    return p < 0 ? '推送中' : '推送中 ' + p + '%'
+  }
+  if (j.phase === 'installing') return '安装中'
+  return '升级中'
+}
 
 function rowClassName({ row }) {
+  // 升级中不要留淡红底，半透明主色条压在行底上才干净
+  if (upgrading.value[row.id]) return 'plg-row-busy'
   return updateOf(row.id) ? 'plg-row-update' : ''
 }
 
@@ -459,6 +562,141 @@ async function install() {
   }
 }
 
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms))
+}
+
+function setJob(id, v) {
+  upgrading.value = { ...upgrading.value, [id]: v }
+}
+
+function dropJob(id) {
+  const m = { ...upgrading.value }
+  delete m[id]
+  upgrading.value = m
+}
+
+// 建一条 install 任务：relay 会把仓库里的包推到设备 plugins/stage，
+// 再由设备上的插件运行时安装并切到新版本。返回 batch_id 用于轮询。
+async function startInstall(id, version, arch) {
+  const r = await Api.post('/api/v1/plugins/deploy', {
+    action: 'install', id, version, arch, devids: [props.devid],
+  })
+  if (!r || r.ok !== true) throw new Error((r && r.error) || '创建升级任务失败')
+  const data = r.data || {}
+  if (!data.created) {
+    const sk = (data.skipped || [])[0]
+    throw new Error((sk && sk.error) || '没有创建任务（检查设备与权限）')
+  }
+  return data.batch_id || ''
+}
+
+// 轮询到终态，过程中把阶段写回行内。quiet 给批量升级用，避免逐个弹成功提示。
+async function watchJob(id, batch, quiet) {
+  setJob(id, { batch, status: 'queued', phase: '', pct: -1 })
+  const deadline = Date.now() + 200000
+  while (alive && Date.now() < deadline) {
+    await sleep(800)
+    let j = null
+    try {
+      const r = await Api.get('/api/v1/plugins/jobs?batch=' + encodeURIComponent(batch))
+      j = ((r && r.items) || []).find((x) => x.plugin === id) || null
+    } catch (e) {
+      continue
+    }
+    if (!j) continue
+    if (['success', 'failed', 'timeout', 'canceled'].includes(j.status)) {
+      dropJob(id)
+      if (j.status === 'success') {
+        clearErr(id)
+        if (!quiet) ElMessage.success((j.plugin || id) + ' 已升级到 ' + (j.version || ''))
+        await loadList()
+      } else {
+        setErr(id, j.error || ('任务状态 ' + j.status))
+        ElMessage.error((j.plugin || id) + ' 升级失败：' + (j.error || j.status))
+      }
+      return j
+    }
+    setJob(id, { batch, status: j.status, phase: j.phase, pct: j.pct })
+  }
+  dropJob(id)
+  setErr(id, '升级超时，请到「文件与升级 → 插件」查看任务')
+  ElMessage.error(id + ' 升级超时，请到「文件与升级 → 插件」查看任务')
+  return null
+}
+
+function setErr(id, msg) {
+  upgradeErr.value = { ...upgradeErr.value, [id]: msg }
+}
+
+function clearErr(id) {
+  if (!upgradeErr.value[id]) return
+  const m = { ...upgradeErr.value }
+  delete m[id]
+  upgradeErr.value = m
+}
+
+function openUpgrade(row) {
+  const latest = repoLatest.value[row.id] || {}
+  clearErr(row.id)
+  upg.value = {
+    open: true, id: row.id, name: row.name || row.id, from: activeVer(row),
+    to: latest.version || '', arch: latest.arch || props.arch || '',
+    changelog: latest.changelog || '', busy: false,
+  }
+}
+
+async function doUpgrade() {
+  if (!upg.value.to) return
+  upg.value.busy = true
+  try {
+    const batch = await startInstall(upg.value.id, upg.value.to, upg.value.arch)
+    const { id } = upg.value
+    upg.value.open = false
+    watchJob(id, batch)
+  } catch (e) {
+    ElMessage.error(e.message || String(e))
+  } finally {
+    upg.value.busy = false
+  }
+}
+
+async function upgradeAll() {
+  const rows = plugins.value.filter((p) => updateOf(p.id))
+  if (!rows.length || bulkBusy.value) return
+  if (!props.online) {
+    ElMessage.warning('设备离线，升级需要设备在线')
+    return
+  }
+  const names = rows.map((p) => p.name || p.id).join('、')
+  try {
+    await ElMessageBox.confirm(
+      '将把 ' + rows.length + ' 个插件升级到仓库最新版：' + names +
+        '。升级期间相关界面会短暂不可用，失败时保留当前版本。',
+      '升级插件', { type: 'warning', confirmButtonText: '开始升级' })
+  } catch (e) {
+    return
+  }
+  bulkBusy.value = true
+  const tasks = []
+  for (const p of rows) {
+    const latest = repoLatest.value[p.id] || {}
+    clearErr(p.id)
+    try {
+      const batch = await startInstall(p.id, latest.version, latest.arch || props.arch || '')
+      tasks.push(watchJob(p.id, batch, true))
+    } catch (e) {
+      setErr(p.id, e.message || String(e))
+      ElMessage.error((p.name || p.id) + '：' + (e.message || e))
+    }
+  }
+  const done = await Promise.all(tasks)
+  const ok = done.filter((x) => x && x.status === 'success').length
+  if (ok === rows.length) ElMessage.success('已升级 ' + ok + ' 个插件')
+  else if (ok) ElMessage.warning('升级完成 ' + ok + '/' + rows.length + '，其余失败见提示')
+  bulkBusy.value = false
+}
+
 // 只有用户点页签才写 URL；程序化选默认插件（含深链纠正）不产生历史记录
 function onPick(id) {
   emit('plugin', id || '')
@@ -498,9 +736,45 @@ defineExpose({ reload: loadList })
 .plg-install .el-input { max-width: 420px; }
 .plg-hint { color: var(--el-text-color-secondary); font-size: 12px; }
 .plg-table { width: 100%; }
-.plg-update-tip { margin-bottom: 10px; }
 .plg-schema { padding: 8px 2px; }
-/* 有新版本的行整行淡红底，配合「可更新」标签，扫一眼就能找到 */
+/* 可更新的入口放在管理区外面：管理区默认收起，升级动作不能被藏住 */
+.plg-update-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+  border: 1px solid var(--el-color-primary-light-7); background: var(--el-color-primary-light-9);
+  border-radius: 8px; }
+.plg-update-ico { color: var(--el-color-primary); }
+.plg-update-txt { font-size: 13px; }
+.plg-update-txt b { font-weight: 650; }
+/* 行内进度：单元格本身就是条，半透明主色从左侧铺开，文字居中压在填充上，
+   百分比变化时文字不移动。颜色全部走主题变量，深色模式自动适配。 */
+.plg-bar { position: relative; height: 24px; border-radius: 6px; overflow: hidden;
+  background: var(--el-fill-color-light); }
+.plg-bar-fill { position: absolute; inset: 0 auto 0 0;
+  background: color-mix(in srgb, var(--el-color-primary) 18%, transparent);
+  transition: width .3s linear; }
+.plg-bar.is-indet .plg-bar-fill { width: 100%; transition: none;
+  background: repeating-linear-gradient(135deg,
+    color-mix(in srgb, var(--el-color-primary) 22%, transparent) 0 6px,
+    color-mix(in srgb, var(--el-color-primary) 8%, transparent) 6px 12px);
+  background-size: 32px 100%; animation: plg-bar-slide 1s linear infinite; }
+.plg-bar-txt { position: relative; display: flex; align-items: center; justify-content: center;
+  height: 100%; font-size: 12px; color: var(--el-text-color-primary); }
+.plg-fail { color: var(--el-color-danger); font-size: 12px; margin-right: 4px; }
+@keyframes plg-bar-slide { from { background-position: 0 0; } to { background-position: 32px 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .plg-bar.is-indet .plg-bar-fill { animation: none; }
+}
+:deep(.plg-row-busy) td { background: transparent !important; }
+/* 有新版本的行整行淡红底，配合「可更新」按钮，扫一眼就能找到 */
 :deep(.plg-row-update) td { background: var(--el-color-danger-light-9) !important; }
 :deep(.plg-row-update:hover) td { background: var(--el-color-danger-light-8) !important; }
+.upg-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+.upg-name { font-size: 15px; font-weight: 600; }
+.upg-desc { margin-bottom: 12px; }
+.upg-from { font-family: var(--el-font-family-mono, monospace); }
+.upg-arrow { margin: 0 6px; color: var(--el-text-color-secondary); }
+.upg-arch { margin-left: 6px; }
+.upg-log { margin-bottom: 12px; }
+.upg-log-body { margin-top: 6px; padding: 10px 12px; border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px; background: var(--el-fill-color-lighter); white-space: pre-line;
+  font-size: 13px; max-height: 140px; overflow: auto; }
 </style>

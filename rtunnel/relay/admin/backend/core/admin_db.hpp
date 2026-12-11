@@ -171,6 +171,8 @@ public:
     bool pluginDue(std::string& json_out);
     bool pluginSetPhase(long long id, const std::string& status, const std::string& phase,
                         long long relay_tid, const std::string& error, long long started_ms);
+    // 推送阶段的百分比（0-100），只落在 progress.pct；前端按行显示进度条
+    bool pluginSetPct(long long id, int pct);
     bool pluginFinish(long long id, const std::string& status, const std::string& error,
                       long long finished_ms);
     // 批次视图：batch 为空时返回最近 200 条；summary 按状态计数。

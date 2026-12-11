@@ -54,6 +54,7 @@ void AdminServer::pluginTick(long long now) {
         std::string action = j.value("action", std::string());
         std::string phase = j.value("phase", std::string());
         std::string status = j.value("status", std::string());
+        int last_pct = j.value("pct", -1);
         long long deadline = j.value("deadline_ms", 0LL);
         long long tid = j.value("relay_tid", 0LL);
 
@@ -131,7 +132,16 @@ void AdminServer::pluginTick(long long now) {
             std::string p = callRelay([this, tid]() { return relay_->pushProgress((uint32_t)tid); });
             json pg = json::parse(p, nullptr, false);
             if (pg.is_discarded()) continue;
-            if (!pg.value("done", false)) continue;
+            // 传输中的百分比给设备页的行内进度条用；done 之后 size 会改成 received，
+            // 所以只在未完成时写，避免出现 100% 抖动。
+            if (!pg.value("done", false)) {
+                auto sent = pg.value("sent", (uint64_t)0);
+                auto size = pg.value("size", (uint64_t)0);
+                int pct = size > 0 ? (int)(sent * 100 / size) : -1;
+                // 每 1s 一次 tick，百分比没变就不写库，批量部署时避免整表更新
+                if (pct >= 0 && pct != last_pct) core_->db.pluginSetPct(id, pct);
+                continue;
+            }
             if (!pg.value("ok", false)) {
                 std::string perr = pg.value("error", std::string("推送失败"));
                 // 保留原始原因：mkdir failed 多半是 /opt/data/files 不存在或属主不是

@@ -75,6 +75,7 @@ bool AdminDb::pluginDue(std::string& json_out) {
         json prog = json::parse(dbColText(st, 6), nullptr, false);
         j["phase"] = prog.is_object() ? prog.value("phase", std::string()) : std::string();
         j["relay_tid"] = prog.is_object() ? prog.value("relay_tid", 0LL) : 0LL;
+        j["pct"] = prog.is_object() ? prog.value("pct", -1) : -1;
         j["attempt"] = sqlite3_column_int(st, 7);
         j["max_attempts"] = sqlite3_column_int(st, 8);
         j["deadline_ms"] = sqlite3_column_int64(st, 9);
@@ -103,6 +104,20 @@ bool AdminDb::pluginSetPhase(long long id, const std::string& status, const std:
     sqlite3_bind_int64(st, 5, started_ms);
     sqlite3_bind_int64(st, 6, started_ms);
     sqlite3_bind_int64(st, 7, id);
+    int rc = sqlite3_step(st);
+    sqlite3_finalize(st);
+    return rc == SQLITE_DONE;
+}
+
+bool AdminDb::pluginSetPct(long long id, int pct) {
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    std::lock_guard<std::mutex> lk(mu_);
+    const char* sql = "UPDATE tasks SET progress=json_set(progress,'$.pct',?) WHERE id=?";
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int(st, 1, pct);
+    sqlite3_bind_int64(st, 2, id);
     int rc = sqlite3_step(st);
     sqlite3_finalize(st);
     return rc == SQLITE_DONE;
@@ -170,6 +185,8 @@ bool AdminDb::pluginJobs(const std::string& batch, const std::vector<std::string
         j["error"] = dbColText(st, 5);
         json prog = json::parse(dbColText(st, 6), nullptr, false);
         j["phase"] = prog.is_object() ? prog.value("phase", std::string()) : std::string();
+        // 只有推送阶段有百分比；没有时给 -1，前端按不确定进度显示
+        j["pct"] = prog.is_object() ? prog.value("pct", -1) : -1;
         j["started_ms"] = sqlite3_column_int64(st, 7);
         j["created_ms"] = sqlite3_column_int64(st, 8);
         j["finished_ms"] = sqlite3_column_int64(st, 9);
