@@ -190,10 +190,18 @@ relay 侧插件平台接口：
     `default_sort: {prop, order}` 让表头显示默认排序。整列为空（非 root 时看不到
     进程归属）用 `hide_empty_columns: true` 自动隐藏；列数太少时加一条
     `{key:"__fill", filler:true}` 空白列吃掉剩余宽度。
+    `refresh_ms` 让表格自动重取（服务状态这类实时数据）；`filter:{key,options_from,
+    option_label,option_value,auto_first,placeholder}` 在卡片头显示筛选下拉，选中值
+    并进 `load` 参数并立即重载——GPIO 按芯片、I2C 按总线、Wi-Fi 按接口都用它。
+    `auto_first` 只给“选错也无害”的列表用，扫描/探测类不要自动触发。
+  
   - `form`：`fields[{key,label,type,required,options,min,max,placeholder,default,hint,show_if}]`、
     `submit`（op）、`submit_text`、`submit_hint`、`confirm`、`danger`、`ai_form`。
     `show_result: true` 把提交结果直接渲染在表单下方（`result_key` 取文本字段，
-    默认 `text`，数组按行拼接），诊断/Ping/日志这类“输入+输出”用一张卡片即可。
+    默认 `text`，数组按行拼接），诊断/Ping/日志这类“输入+输出”用一张卡片即可；
+    `result_refresh_ms` 让结果自动跟随（journal 日志）。
+    `options_from` 的下拉加 `auto_first: true` 时默认选中第一项，避免必填项空着
+    导致用户点了没反应。
     `default_from: {formKey: dataPath}` 先 load 一份数据，把当前值预填进表单。
     `load` 与 `form` 同时出现时，刷新卡片只重新取预填值，不会覆盖用户输入。
   - `kv`：`load`、`load_params`、`items[{label,key,format}]`、`columns`（手机自动降为 1 列）。
