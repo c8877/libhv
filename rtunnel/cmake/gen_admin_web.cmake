@@ -13,7 +13,11 @@ file(GLOB_RECURSE files RELATIVE "${ADMIN_DIST}" "${ADMIN_DIST}/*")
 list(SORT files)
 
 function(asset_ctype name out)
-    get_filename_component(ext "${name}" EXT)
+    # 取最后一段扩展名。不能用 get_filename_component EXT：它返回最长扩展名，
+    # `runtime-dom.esm-bundler-xxx.js` 会得到 `.esm-bundler-xxx.js`，匹配不到 .js，
+    # 浏览器按 octet-stream 拒绝执行 module script，表现为首页全白。
+    # 旧版 CMake 也没有 LASTEXT，用正则统一取最后一段。
+    string(REGEX MATCH "\\.[A-Za-z0-9]+$" ext "${name}")
     string(TOLOWER "${ext}" ext)
     if(ext STREQUAL ".html" OR ext STREQUAL ".htm")
         set(ct "text/html; charset=utf-8")
@@ -60,6 +64,13 @@ foreach(f ${files})
     string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," hex "${hex}")
     file(SIZE "${src}" sz)
     asset_ctype("${f}" ct)
+    # 已知前端类型绝不允许落到 octet-stream：浏览器会拒绝执行 module script，
+    # 页面直接全白，而且只有浏览器控制台能看出来。在打包阶段拦下。
+    string(TOLOWER "${f}" flower)
+    if(ct STREQUAL "application/octet-stream" AND
+       flower MATCHES "\\.(js|mjs|css|html?|json|map|svg|png|ico|woff2?|ttf|txt)$")
+        message(FATAL_ERROR "gen_admin_web.cmake: ${f} 的 Content-Type 被判成 octet-stream")
+    endif()
     string(APPEND body "static const unsigned char kAW${idx}[] = {${hex}};\n")
     string(APPEND rows "    {\"${f}\", kAW${idx}, ${sz}, ${is_gzip}, \"${ct}\"},\n")
     math(EXPR idx "${idx}+1")
