@@ -179,6 +179,334 @@ const char* kUi = R"JSON({
       "pid": "pid"
      },
      "hide_empty_columns": true
+    },
+    {
+     "id": "net-udp",
+     "type": "table",
+     "title": "UDP",
+     "sub": "无连接协议，状态多为 UNCONN",
+     "load": "snapshot",
+     "load_params": {
+      "scope": "udp",
+      "page_size": 20
+     },
+     "data_path": "udp.entries",
+     "page_size": 20,
+     "refresh_ms": 8000,
+     "server_page": true,
+     "total_path": "udp.matched",
+     "columns": [
+      {
+       "key": "local_addr",
+       "label": "本地地址",
+       "width": 260,
+       "format": "mono"
+      },
+      {
+       "key": "local_port",
+       "label": "端口",
+       "width": 90
+      },
+      {
+       "key": "remote_addr",
+       "label": "远端地址",
+       "width": 220,
+       "format": "mono"
+      },
+      {
+       "key": "remote_port",
+       "label": "远端端口",
+       "width": 100
+      },
+      {
+       "key": "state",
+       "label": "状态",
+       "width": 110
+      },
+      {
+       "key": "pid",
+       "label": "PID",
+       "width": 80
+      },
+      {
+       "key": "comm",
+       "label": "进程",
+       "min_width": 140
+      }
+     ],
+     "sort_map": {
+      "local_addr": "local_addr",
+      "local_port": "local_port",
+      "state": "state",
+      "pid": "pid",
+      "comm": "comm"
+     },
+     "hide_empty_columns": true,
+     "empty": "没有连接"
+    },
+    {
+     "id": "net-unix",
+     "type": "table",
+     "title": "UNIX 套接字",
+     "sub": "按路径/状态/进程排序",
+     "load": "snapshot",
+     "load_params": {
+      "scope": "unix",
+      "page_size": 20
+     },
+     "data_path": "unix.entries",
+     "page_size": 20,
+     "refresh_ms": 8000,
+     "server_page": true,
+     "total_path": "unix.matched",
+     "columns": [
+      {
+       "key": "path",
+       "label": "路径",
+       "min_width": 260,
+       "format": "mono"
+      },
+      {
+       "key": "type",
+       "label": "类型",
+       "width": 90
+      },
+      {
+       "key": "state",
+       "label": "状态",
+       "width": 100
+      },
+      {
+       "key": "inode",
+       "label": "inode",
+       "width": 110
+      },
+      {
+       "key": "pid",
+       "label": "PID",
+       "width": 80
+      },
+      {
+       "key": "comm",
+       "label": "进程",
+       "min_width": 140
+      }
+     ],
+     "sort_map": {
+      "path": "path",
+      "type": "type",
+      "state": "state",
+      "inode": "inode",
+      "pid": "pid",
+      "comm": "comm"
+     },
+     "hide_empty_columns": true,
+     "empty": "没有 UNIX 套接字"
+    },
+    {
+     "id": "net-ipc-shm",
+     "type": "table",
+     "title": "共享内存 SHM",
+     "sub": "System V 共享内存段",
+     "load": "snapshot",
+     "load_params": {
+      "scope": "ipc",
+      "ipc_kind": "shm",
+      "page_size": 15
+     },
+     "data_path": "ipc.shm",
+     "page_size": 15,
+     "refresh_ms": 15000,
+     "server_page": true,
+     "total_path": "ipc.matched",
+     "columns": [
+      {
+       "key": "id",
+       "label": "ID",
+       "width": 80,
+       "format": "mono"
+      },
+      {
+       "key": "key",
+       "label": "key",
+       "width": 110,
+       "format": "mono"
+      },
+      {
+       "key": "owner",
+       "label": "属主",
+       "width": 100
+      },
+      {
+       "key": "perms",
+       "label": "权限",
+       "width": 90,
+       "format": "mono"
+      },
+      {
+       "key": "size",
+       "label": "大小",
+       "width": 100
+      },
+      {
+       "key": "nattch",
+       "label": "附加",
+       "width": 80
+      }
+     ],
+     "hide_empty_columns": true,
+     "empty": "没有 共享内存 SHM"
+    },
+    {
+     "id": "net-ipc-msg",
+     "type": "table",
+     "title": "消息队列 MSG",
+     "sub": "System V 消息队列",
+     "load": "snapshot",
+     "load_params": {
+      "scope": "ipc",
+      "ipc_kind": "msg",
+      "page_size": 15
+     },
+     "data_path": "ipc.msg",
+     "page_size": 15,
+     "refresh_ms": 15000,
+     "server_page": true,
+     "total_path": "ipc.matched",
+     "columns": [
+      {
+       "key": "id",
+       "label": "ID",
+       "width": 80,
+       "format": "mono"
+      },
+      {
+       "key": "key",
+       "label": "key",
+       "width": 110,
+       "format": "mono"
+      },
+      {
+       "key": "owner",
+       "label": "属主",
+       "width": 100
+      },
+      {
+       "key": "perms",
+       "label": "权限",
+       "width": 90,
+       "format": "mono"
+      },
+      {
+       "key": "used",
+       "label": "已用",
+       "width": 90
+      },
+      {
+       "key": "msgs",
+       "label": "消息数",
+       "width": 90
+      }
+     ],
+     "hide_empty_columns": true,
+     "empty": "没有 消息队列 MSG"
+    },
+    {
+     "id": "net-ipc-sem",
+     "type": "table",
+     "title": "信号量 SEM",
+     "sub": "System V 信号量集合",
+     "load": "snapshot",
+     "load_params": {
+      "scope": "ipc",
+      "ipc_kind": "sem",
+      "page_size": 15
+     },
+     "data_path": "ipc.sem",
+     "page_size": 15,
+     "refresh_ms": 15000,
+     "server_page": true,
+     "total_path": "ipc.matched",
+     "columns": [
+      {
+       "key": "id",
+       "label": "ID",
+       "width": 80,
+       "format": "mono"
+      },
+      {
+       "key": "key",
+       "label": "key",
+       "width": 110,
+       "format": "mono"
+      },
+      {
+       "key": "owner",
+       "label": "属主",
+       "width": 100
+      },
+      {
+       "key": "perms",
+       "label": "权限",
+       "width": 90,
+       "format": "mono"
+      },
+      {
+       "key": "nsems",
+       "label": "信号量数",
+       "width": 100
+      }
+     ],
+     "hide_empty_columns": true,
+     "empty": "没有 信号量 SEM"
+    },
+    {
+     "id": "net-ipc-posix",
+     "type": "table",
+     "title": "POSIX",
+     "sub": "POSIX 共享内存与消息队列",
+     "load": "snapshot",
+     "load_params": {
+      "scope": "ipc",
+      "ipc_kind": "posix",
+      "page_size": 15
+     },
+     "data_path": "ipc.posix",
+     "page_size": 15,
+     "refresh_ms": 15000,
+     "server_page": true,
+     "total_path": "ipc.matched",
+     "columns": [
+      {
+       "key": "name",
+       "label": "名称",
+       "min_width": 240,
+       "format": "mono"
+      },
+      {
+       "key": "owner",
+       "label": "属主",
+       "width": 100
+      },
+      {
+       "key": "perms",
+       "label": "权限",
+       "width": 90,
+       "format": "mono"
+      },
+      {
+       "key": "size",
+       "label": "大小",
+       "width": 100
+      },
+      {
+       "key": "mtime_ms",
+       "label": "修改时间",
+       "width": 150
+      }
+     ],
+     "hide_empty_columns": true,
+     "empty": "没有 POSIX"
     }
    ]
   }

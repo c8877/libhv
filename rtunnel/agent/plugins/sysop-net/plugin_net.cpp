@@ -93,7 +93,7 @@ const char* kUi = R"JSON({
  "nav": [
   {
    "id": "addr",
-   "label": "地址",
+   "label": "地址与路由",
    "cards": [
     {
      "id": "ip-table",
@@ -133,7 +133,131 @@ const char* kUi = R"JSON({
        "label": "范围",
        "width": 100
       }
-     ]
+     ],
+     "refresh_ms": 5000
+    },
+    {
+     "id": "link-table",
+     "type": "table",
+     "title": "网卡",
+     "sub": "链路状态、MTU 与 MAC，5 秒刷新",
+     "load": "ip",
+     "load_params": {
+      "scope": "link"
+     },
+     "data_path": "rows",
+     "page_size": 12,
+     "refresh_ms": 5000,
+     "columns": [
+      {
+       "key": "ifname",
+       "label": "接口",
+       "width": 120,
+       "format": "mono"
+      },
+      {
+       "key": "state",
+       "label": "状态",
+       "width": 90,
+       "format": "tag"
+      },
+      {
+       "key": "mtu",
+       "label": "MTU",
+       "width": 80
+      },
+      {
+       "key": "mac",
+       "label": "MAC",
+       "width": 180,
+       "format": "mono"
+      }
+     ],
+     "empty": "没有可显示的条目"
+    },
+    {
+     "id": "route-table",
+     "type": "table",
+     "title": "路由",
+     "sub": "按 metric 排序；default 为默认路由",
+     "load": "ip",
+     "load_params": {
+      "scope": "route"
+     },
+     "data_path": "rows",
+     "page_size": 12,
+     "refresh_ms": 5000,
+     "columns": [
+      {
+       "key": "dst",
+       "label": "目标",
+       "width": 180,
+       "format": "mono"
+      },
+      {
+       "key": "gateway",
+       "label": "网关",
+       "width": 150,
+       "format": "mono"
+      },
+      {
+       "key": "dev",
+       "label": "设备",
+       "width": 110,
+       "format": "mono"
+      },
+      {
+       "key": "protocol",
+       "label": "协议",
+       "width": 100
+      },
+      {
+       "key": "metric",
+       "label": "metric",
+       "width": 80
+      }
+     ],
+     "empty": "没有可显示的条目"
+    },
+    {
+     "id": "neigh-table",
+     "type": "table",
+     "title": "邻居",
+     "sub": "ARP/NDP 缓存",
+     "load": "ip",
+     "load_params": {
+      "scope": "neigh"
+     },
+     "data_path": "rows",
+     "page_size": 12,
+     "refresh_ms": 5000,
+     "columns": [
+      {
+       "key": "ip",
+       "label": "地址",
+       "width": 150,
+       "format": "mono"
+      },
+      {
+       "key": "dev",
+       "label": "设备",
+       "width": 110,
+       "format": "mono"
+      },
+      {
+       "key": "lladdr",
+       "label": "链路地址",
+       "width": 170,
+       "format": "mono"
+      },
+      {
+       "key": "state",
+       "label": "状态",
+       "width": 90,
+       "format": "tag"
+      }
+     ],
+     "empty": "没有可显示的条目"
     }
    ]
   },
@@ -244,8 +368,8 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-net",
     "网络管理",
-    "1.2.1",
-    "地址与路由、连通性测试、静态/DHCP 切换与回滚",
+    "1.2.2",
+    "地址/路由/网卡/邻居、连通性测试、静态/DHCP 切换与回滚",
     kUi,
     kOps,
     "all",

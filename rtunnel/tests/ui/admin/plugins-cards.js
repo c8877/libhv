@@ -93,9 +93,11 @@ function cardInfo(p) {
   await p.locator('.plg-plugins .el-tabs__item', { hasText: '网络快照' }).click()
   await p.waitForSelector('.plg-table tbody tr', { timeout: 20000 })
   await p.waitForTimeout(1000)
-  const states = (await p.locator('.plg-card .plg-table tbody tr td:nth-child(3)').allInnerTexts()).map((x) => x.trim())
+  // 连接页现在有多张表（TCP/UDP/UNIX/IPC），断言必须限定到 TCP 那张
+  const tcpCard = p.locator('.plg-card').filter({ hasText: '监听中的 TCP' }).first()
+  const states = (await tcpCard.locator('.plg-table tbody tr td:nth-child(3)').allInnerTexts()).map((x) => x.trim())
   h.check('网络表只看 LISTEN', states.length > 0 && states.every((x) => x === 'LISTEN'), states.slice(0, 3))
-  const hooked = (await p.locator('.plg-card .plg-table th').allInnerTexts())
+  const hooked = (await tcpCard.locator('.plg-table th').allInnerTexts())
   h.check('网络表隐藏整列为空的进程/PID', !hooked.includes('进程') && !hooked.includes('PID'), hooked)
 
   // ---- 诊断：默认系统概览，执行后结果内嵌在表单下
