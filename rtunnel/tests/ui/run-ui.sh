@@ -314,6 +314,8 @@ PY
 # 插件运行时目录必须按测试实例隔离：默认会按 config-file 推导到 /tmp/plugins，
 # 多个测试进程/多次运行会共用同一份版本目录，安装时互相踩文件。
 export RTUNNEL_PLUGIN_DIR="$T/plugins"
+# 串口用例用 PTY 模拟串口，真机上不列 /dev/pts
+export RTUNNEL_SERIAL_ALLOW_PTS=1
 export RTUNNEL_PLUGIN_STATE="$T/plugins.json"
 
 "$BIN/rtunnel-agent" --server 127.0.0.1 --port "$RP" --devid uitest --dtk "$DTK1" \

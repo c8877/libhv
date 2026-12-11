@@ -1209,10 +1209,14 @@ json opSerial(const json&) {
             }
         }
     }
-    std::vector<std::string> ptss = listDir("/dev/pts");
-    for (size_t i = 0; i < ptss.size(); ++i) {
-        if (ptss[i].empty() || !isdigit((unsigned char)ptss[i][0])) continue;
-        addPort("/dev/pts/" + ptss[i], "pts/" + ptss[i]);
+    // 伪终端只在测试环境暴露（run-ui.sh 用 PTY 模拟串口）。
+    // 真机上列出一堆 /dev/pts/N 只会干扰用户选端口。
+    if (getenv("RTUNNEL_SERIAL_ALLOW_PTS") != nullptr) {
+        std::vector<std::string> ptss = listDir("/dev/pts");
+        for (size_t i = 0; i < ptss.size(); ++i) {
+            if (ptss[i].empty() || !isdigit((unsigned char)ptss[i][0])) continue;
+            addPort("/dev/pts/" + ptss[i], "pts/" + ptss[i]);
+        }
     }
 
     std::sort(ports.begin(), ports.end(), [](const json& a, const json& b) {
