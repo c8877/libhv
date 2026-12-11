@@ -1,10 +1,10 @@
 {
   "id": "sysop-dev",
   "name": "外设",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "arch": "all",
   "description": "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "界面与交互完善：服务端分页/排序、表单校验与结果内嵌、文本渲染修复"
+  "changelog": "修正外设表格取数字段：USB 设备、GPIO 芯片、I2C 总线恢复显示"
 }

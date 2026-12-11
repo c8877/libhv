@@ -101,7 +101,7 @@ const char* kUi = R"JSON({
      "type": "table",
      "title": "USB 设备",
      "load": "usb",
-     "data_path": "devices",
+     "data_path": "rows",
      "page_size": 12,
      "columns": [
       {
@@ -115,13 +115,13 @@ const char* kUi = R"JSON({
        "width": 80
       },
       {
-       "key": "vid",
+       "key": "vendor_id",
        "label": "VID",
        "width": 90,
        "format": "mono"
       },
       {
-       "key": "pid",
+       "key": "product_id",
        "label": "PID",
        "width": 90,
        "format": "mono"
@@ -144,33 +144,33 @@ const char* kUi = R"JSON({
      "type": "table",
      "title": "GPIO",
      "load": "gpio",
-     "data_path": "rows",
+     "data_path": "chips",
      "page_size": 15,
      "columns": [
       {
-       "key": "chip",
+       "key": "name",
        "label": "芯片",
        "width": 110,
        "format": "mono"
       },
       {
-       "key": "line",
-       "label": "线号",
+       "key": "label",
+       "label": "标签",
+       "min_width": 140
+      },
+      {
+       "key": "base",
+       "label": "起始",
        "width": 80
       },
       {
-       "key": "name",
-       "label": "名称",
-       "min_width": 160
+       "key": "ngpio",
+       "label": "线数",
+       "width": 80
       },
       {
-       "key": "dir",
-       "label": "方向",
-       "width": 90
-      },
-      {
-       "key": "value",
-       "label": "电平",
+       "key": "held",
+       "label": "占用",
        "width": 80
       }
      ]
@@ -186,20 +186,25 @@ const char* kUi = R"JSON({
      "type": "table",
      "title": "I2C 总线",
      "load": "i2c",
-     "data_path": "rows",
+     "data_path": "buses",
      "page_size": 12,
      "columns": [
       {
        "key": "bus",
        "label": "总线",
-       "width": 110,
+       "width": 80,
        "format": "mono"
       },
       {
-       "key": "address",
-       "label": "地址",
-       "width": 100,
+       "key": "dev",
+       "label": "设备",
+       "width": 150,
        "format": "mono"
+      },
+      {
+       "key": "name",
+       "label": "控制器",
+       "min_width": 200
       }
      ]
     }
@@ -212,7 +217,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-dev",
     "外设",
-    "1.2.0",
+    "1.2.1",
     "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI",
     kUi,
     kOps,
