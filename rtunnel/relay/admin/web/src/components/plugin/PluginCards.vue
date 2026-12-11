@@ -343,6 +343,8 @@ function resultText(c) {
   const v = vget(d, c.result_key || 'text')
   if (Array.isArray(v)) return v.join('\n')
   if (v !== '' && v !== null && v !== undefined) return String(v)
+  // 输出为空但接口给了说明（例如设备没保留 journal）：显示说明，不要甩一坨 JSON
+  if (d.note) return String(d.note)
   return JSON.stringify(d, null, 2)
 }
 function textOf(c) {
