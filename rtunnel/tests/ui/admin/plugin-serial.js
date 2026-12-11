@@ -23,8 +23,9 @@ const h = require('../lib/harness')
   if (tty) {
     await sel.click()
     await p.waitForTimeout(300)
-    const opt = p.locator('.el-select-dropdown__item:visible').filter({ hasText: tty }).first()
-    h.check('串口下拉包含测试端口', (await opt.count()) > 0, tty)
+    // 必须带 pts/ 前缀：只按 "3" 匹配会选中 pts/13 这类别的终端
+    const opt = p.locator('.el-select-dropdown__item:visible').filter({ hasText: 'pts/' + tty }).first()
+    h.check('串口下拉包含测试端口', (await opt.count()) > 0, 'pts/' + tty)
     if (await opt.count()) {
       await opt.click()
       await p.waitForTimeout(600)
