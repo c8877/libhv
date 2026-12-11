@@ -103,6 +103,32 @@ struct Job {
 };
 using SubPtr = std::shared_ptr<Subscription>;
 
+inline bool objBool(const json& j, const char* k, bool def = false) {
+    if (!j.is_object()) return def;
+    auto it = j.find(k);
+    return (it != j.end() && it->is_boolean()) ? it->get<bool>() : def;
+}
+inline long long objInt(const json& j, const char* k, long long def = 0) {
+    if (!j.is_object()) return def;
+    auto it = j.find(k);
+    if (it == j.end()) return def;
+    if (it->is_number_integer()) return it->get<long long>();
+    if (it->is_number_unsigned()) return (long long)it->get<unsigned long long>();
+    return def;
+}
+inline std::string objStr(const json& j, const char* k, const std::string& def = std::string()) {
+    if (!j.is_object()) return def;
+    auto it = j.find(k);
+    return (it != j.end() && it->is_string()) ? it->get<std::string>() : def;
+}
+inline std::string objErr(const json& j, const std::string& def) {
+    if (!j.is_object()) return def;
+    auto it = j.find("error");
+    if (it == j.end()) return def;
+    if (it->is_string()) return it->get<std::string>();
+    return def;
+}
+
 long long nowMs() {
     return (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
                std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -284,7 +310,15 @@ public:
         }
         {
             std::lock_guard<std::mutex> lk(sess->mu);
-            sess->keys[card] = key;
+            auto old = sess->keys.find(card);
+            if (old != sess->keys.end() && old->second != key) {
+                std::string stale = old->second;
+                sess->keys[card] = key;
+                dropSubscriber(stale, card, sess);
+            }
+            else {
+                sess->keys[card] = key;
+            }
         }
         startWorkers();
         cv_.notify_all();
@@ -378,9 +412,9 @@ private:
             sendMsg(sess, out.dump());
             return;
         }
-        out["ok"] = r.value("ok", false);
+        out["ok"] = objBool(r, "ok");
         if (r.contains("data")) out["data"] = r["data"];
-        if (r.contains("error")) out["error"] = r["error"];
+        if (r.contains("error")) out["error"] = objErr(r, "调用失败");
         sendMsg(sess, out.dump());
         if (j.write && d.audit) {
             writeAuditAs(d, sess->role, "plugin.call", sess->devid + " " + j.plugin + "/" + j.op);
@@ -396,7 +430,7 @@ private:
         bool ok = fetch(d, s->devid, s->plugin, s->op, s->params, false, wait_ms, body, err);
 
         json r = ok ? json::parse(body, nullptr, false) : json();
-        bool good = ok && !r.is_discarded() && r.value("ok", false) == true;
+        bool good = ok && !r.is_discarded() && objBool(r, "ok");
 
         std::vector<Subscriber> targets;
         std::string payload;
@@ -428,7 +462,8 @@ private:
             targets = s->subs;
             seq = ++s->seq;
             if (!good) {
-                pErr = ok ? (r.is_discarded() ? std::string("设备返回格式错误") : r.value("error", std::string("调用失败")))
+                pErr = ok ? (r.is_discarded() ? std::string("设备返回格式错误")
+                                              : objErr(r, std::string("调用失败")))
                           : (err.empty() ? std::string("设备未响应") : err);
                 if (pErr.empty()) pErr = "调用失败";
                 s->last_err = pErr;
@@ -586,20 +621,20 @@ bool handlePluginRpcWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& c
     json j = json::parse(msg, nullptr, false);
     if (j.is_discarded() || !j.is_object()) return true;
 
-    std::string t = j.value("t", std::string());
+    std::string t = objStr(j, "t");
     if (t == "ping") {
         channel->send("{\"t\":\"pong\"}");
         return true;
     }
-    std::string card = j.value("id", std::string());
-    std::string plugin = j.value("plugin", std::string());
-    std::string op = j.value("op", std::string());
+    std::string card = objStr(j, "id");
+    std::string plugin = objStr(j, "plugin");
+    std::string op = objStr(j, "op");
     std::string params = "{}";
     if (j.contains("params") && j["params"].is_object()) params = j["params"].dump();
 
     if (t == "sub") {
         if (card.empty() || plugin.empty() || op.empty()) return true;
-        int every = j.value("every", 0);
+        int every = (int)objInt(j, "every", 0);
         PluginRpcHub::get().subscribe(s, card, plugin, op, params, every);
         return true;
     }
@@ -615,18 +650,18 @@ bool handlePluginRpcWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& c
     }
     if (t == "call") {
         if (plugin.empty() || op.empty()) return true;
-        bool write = j.value("write", false);
+        bool write = objBool(j, "write");
         if (write && !s->can_write) {
             json e;
             e["t"] = "result";
-            e["rid"] = j.value("rid", std::string());
+            e["rid"] = objStr(j, "rid");
             e["ok"] = false;
             e["error"] = "没有插件写权限";
             channel->send(e.dump());
             return true;
         }
         Job job;
-        job.rid = j.value("rid", std::string());
+        job.rid = objStr(j, "rid");
         job.plugin = plugin;
         job.op = op;
         job.params = params;
