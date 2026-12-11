@@ -15,8 +15,8 @@ const h = require('../lib/harness')
   await p.waitForTimeout(8000)
 
   const tabs = await p.locator('.dev-tabs .el-tabs__item').allInnerTexts()
-  h.check('十个主 tab', tabs.length === 10 && tabs[0] === '概览' &&
-    tabs[3] === '系统运维' && tabs[7] === '能力' && tabs[8] === '局域网' && tabs[9] === '插件', tabs)
+  h.check('九个主 tab', tabs.length === 9 && tabs[0] === '概览' &&
+    tabs[2] === '系统运维' && tabs[6] === '能力' && tabs[7] === '局域网' && tabs[8] === '插件', tabs)
 
   const kpis = await p.locator('.ov-kpi').count()
   h.check('四个 KPI', kpis === 4, kpis)
@@ -49,8 +49,8 @@ const h = require('../lib/harness')
     (sysClip.match(/设备指纹：([0-9a-f]{32,})/) || [])[1] !== undefined,
     sysClip.slice(0, 140))
 
-  // 粘性头：概览可能不足一屏，切到进程再滚动
-  await p.locator('.dev-tabs .el-tabs__item', { hasText: '进程' }).click()
+  // 粘性头：概览可能不足一屏，切到文件页再滚动
+  await p.locator('.dev-tabs .el-tabs__item', { hasText: '文件' }).click()
   await p.waitForTimeout(1200)
   await p.setViewportSize({ width: 1440, height: 700 })
   await p.evaluate(() => { const el = document.querySelector('.page'); if (el) el.scrollTop = 700 })
@@ -80,10 +80,6 @@ const h = require('../lib/harness')
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '文件' }).click()
   await p.waitForTimeout(2000)
   h.check('文件管理器', (await p.locator('.crumb').count()) > 0)
-
-  await p.locator('.dev-tabs .el-tabs__item', { hasText: '进程' }).click()
-  await p.waitForTimeout(1500)
-  h.check('进程摘要', /进程/.test(await p.locator('.tab-bar').first().innerText()))
 
   // 能力：默认折叠，展开后可见电源开关
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '能力' }).click()

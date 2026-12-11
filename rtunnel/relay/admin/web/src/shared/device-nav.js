@@ -6,7 +6,6 @@ import { SCENARIOS } from './nmap-scenarios.js'
 export const DEVICE_TABS = [
   { name: 'overview', label: '概览', icon: 'Odometer', kw: 'overview 状态 总览 cpu 内存 负载' },
   { name: 'file', label: '文件', icon: 'FolderOpened', kw: 'file 文件 目录 上传 下载' },
-  { name: 'proc', label: '进程', icon: 'List', kw: 'proc 进程 线程 信号' },
   { name: 'sysop', label: '系统运维', icon: 'Tools', kw: 'sysop 运维 诊断 权限 防火墙 用户 外设' },
   { name: 'net', label: '网络', icon: 'Share', kw: 'net 网络 网卡 tcp udp 路由' },
   { name: 'monitor', label: '监控', icon: 'TrendCharts', kw: 'monitor 监控 指标 曲线' },
@@ -20,7 +19,7 @@ export const DEVICE_TABS = [
 export const TAB_GROUPS = [
   { key: 'state', label: '状态', items: ['overview', 'monitor'] },
   { key: 'data', label: '数据', items: ['file'] },
-  { key: 'system', label: '系统', items: ['proc', 'sysop', 'net', 'plugins'] },
+  { key: 'system', label: '系统', items: ['sysop', 'net', 'plugins'] },
   { key: 'periph', label: '外设', items: ['tty', 'lan'] },
   { key: 'meta', label: '信息', items: ['caps'] },
 ]

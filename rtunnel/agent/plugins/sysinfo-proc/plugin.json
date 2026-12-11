@@ -1,10 +1,10 @@
 {
   "id": "sysinfo-proc",
   "name": "进程快照",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "arch": "all",
   "description": "进程列表、详情与 CPU 采样缓存",
   "agent_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "界面与交互完善：服务端分页/排序、表单校验与结果内嵌、文本渲染修复"
+  "changelog": "进程表补状态/启动时间列，行内信号由 sysop-proc 执行"
 }

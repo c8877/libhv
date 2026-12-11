@@ -65,7 +65,7 @@
               <template #default="{ row }">
                 <el-button v-for="a in visibleActions(c, row)" :key="a.label" link size="small"
                            :type="a.danger ? 'danger' : 'primary'"
-                           :disabled="!canWrite && writeOps.includes(a.op)"
+                           :disabled="!canWrite && (a.write === true || writeOps.includes(a.op))"
                            @click="runAction(c, a, row)">
                   {{ a.label }}
                 </el-button>
@@ -216,13 +216,13 @@
         <template v-else-if="c.type === 'actions'">
           <div class="plg-actions">
             <el-button v-for="a in c.items || []" :key="a.label" :type="a.danger ? 'danger' : 'primary'"
-                       :loading="st(c).saving" :disabled="(!canWrite && writeOps.includes(a.op)) || !available"
+                       :loading="st(c).saving" :disabled="(!canWrite && (a.write === true || writeOps.includes(a.op))) || !available"
                        @click="runAction(c, a, null)">
               {{ a.label }}
             </el-button>
           </div>
           <div v-if="c.hint" class="plg-hint plg-actions-hint">{{ c.hint }}</div>
-          <div v-if="!canWrite && (c.items || []).some((a) => writeOps.includes(a.op))"
+          <div v-if="!canWrite && (c.items || []).some((a) => a.write === true || writeOps.includes(a.op))"
                class="plg-hint plg-actions-hint">
             {{ isLocal ? '本地页只读，写操作请在管理台执行' : '需要「管理插件」权限' }}
           </div>
@@ -282,12 +282,16 @@ function showErr(c) {
   return !props.cards.slice(0, i).some((x) => st(x).err === e)
 }
 
-function call(op, params) {
-  const sysop = props.writeOps.includes(op) ? 'plugin_call_write' : 'plugin_call'
+// 行内操作可以声明由另一个插件执行（a.plugin）：进程表的采样归 sysinfo-proc，
+// 发信号的特权归 sysop-proc，跨插件调用避免两份实现。
+function call(op, params, target, forceWrite) {
+  const pid = target || props.pluginId
+  const write = forceWrite === true || (pid === props.pluginId && props.writeOps.includes(op))
+  const sysop = write ? 'plugin_call_write' : 'plugin_call'
   // 插件调用的参数必须放在 params 里：agent 对 plugin_call 只取
   // params.params 传给插件，平铺在顶层会被静默丢弃（表现为表单/排序/分页全无效）。
   return Api.post('/api/v1/agents/' + encodeURIComponent(props.devid) + '/plugin',
-    { op: sysop, params: { id: props.pluginId, op, params: params || {} } })
+    { op: sysop, params: { id: pid, op, params: params || {} } })
 }
 
 // 卡片参数：params / load_params 都支持（插件 schema 用的是 load_params）。
@@ -770,7 +774,7 @@ async function runAction(c, a, row) {
   s.saving = true
   s.err = ''
   try {
-    const r = await call(a.op, resolve(a.params, row, s.form))
+    const r = await call(a.op, resolve(a.params, row, s.form), a.plugin, a.write)
     if (!r || r.ok !== true) {
       s.err = (r && r.error) || '操作失败'
       ElMessage.error(s.err)

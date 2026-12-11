@@ -102,7 +102,7 @@ const h = require('../lib/harness')
       oldTabs: document.querySelectorAll('.dev-tabs').length,
     }
   })
-  h.check('手机页签是 4+更多', tabbar.labels.slice(0, 4).join(',') === '概览,监控,文件,进程' &&
+  h.check('手机页签是 4+更多', tabbar.labels.slice(0, 4).join(',') === '概览,监控,文件,插件' &&
     tabbar.labels[4] === '更多', tabbar.labels)
   h.check('手机页签不用横向滑', tabbar.hScroll <= 2, tabbar.hScroll)
   h.check('手机不再渲染 el-tabs 页签条', tabbar.oldTabs === 0, tabbar.oldTabs)

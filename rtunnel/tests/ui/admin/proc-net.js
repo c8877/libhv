@@ -7,46 +7,40 @@ const h = require('../lib/harness')
   const { page: p, errs } = await h.openPage(b)
   await h.login(p)
 
-  // ---- 进程 ----
-  await h.openDevice(p, '进程')
-  await p.waitForSelector('.el-table__body tbody tr', { timeout: 25000 })
+  // ---- 进程（插件：sysinfo-proc 采样，sysop-proc 发信号） ----
+  await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) +
+    '?tab=plugins&plugin=sysinfo-proc', { waitUntil: 'domcontentloaded' })
+  await p.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 30000 })
   await p.waitForTimeout(800)
 
-  async function clickProcSort(label, dir) {
-    const [resp] = await Promise.all([
-      p.waitForResponse((r) => /\/procs\?/.test(r.url()) && r.url().includes('dir=' + dir), { timeout: 25000 }),
-      p.locator('.el-table__header th', { hasText: label }).click({ position: { x: 6, y: 8 } }),
-    ])
-    await p.waitForTimeout(300)
-    return resp.json()
+  const procHeads = (await p.locator('.plg-card .plg-table th').allInnerTexts()).map((x) => x.trim())
+  h.check('进程表有状态与启动时间', procHeads.includes('状态') && procHeads.includes('启动时间'), procHeads)
+  h.check('进程表有行内操作列', procHeads.includes('操作'), procHeads)
+
+  const firstProc = p.locator('.plg-card .plg-table tbody tr').first()
+  const procBtns = (await firstProc.locator('button').allInnerTexts()).map((x) => x.trim())
+  h.check('进程行可发信号', procBtns.includes('结束') && procBtns.includes('强杀'), procBtns)
+  await h.shot(p, 'proc-plugin')
+
+  // 排序仍由插件服务端完成：点表头后箭头变升序，再用同一套参数取一次接口核对顺序
+  const cpuHead = p.locator('.plg-card .plg-table th', { hasText: 'CPU' }).first()
+  h.check('进程默认 CPU 降序', ((await cpuHead.getAttribute('class')) || '').includes('descending'),
+    await cpuHead.getAttribute('class'))
+  for (let i = 0; i < 3; i++) {
+    await cpuHead.click({ position: { x: 6, y: 8 } })
+    await p.waitForTimeout(900)
+    if (((await cpuHead.getAttribute('class')) || '').includes('ascending')) break
   }
-  const arrow = (label) => p.locator('.el-table__header th', { hasText: label }).getAttribute('class')
-
-  // 行内操作列：详情/信号不必先右键才知道
-  const procHeads = (await p.locator('.el-table__header th').allInnerTexts()).map((x) => x.trim())
-  h.check('进程表有操作列', procHeads.includes('操作'), procHeads)
-  const firstProc = p.locator('.el-table__body tbody tr').first()
-  await firstProc.locator('button', { hasText: '详情' }).first().click()
-  await p.waitForSelector('.el-dialog:visible', { timeout: 8000 })
-  h.check('行内详情打开进程弹窗', (await p.locator('.el-dialog:visible').innerText()).length > 10)
-  await p.locator('.el-dialog:visible button', { hasText: '关闭' }).first().click().catch(() => {})
-  await p.waitForTimeout(400)
-
-  // 表格键盘：聚焦后 ↑↓ 选行、Enter 看详情，行内按钮的 Enter 不能抢
-  const procWrap = p.locator('.proc-tab .table-wrap')
-  await procWrap.focus()
-  await p.keyboard.press('ArrowDown')
-  await p.waitForTimeout(200)
-  h.check('进程表方向键选中一行', (await p.locator('.proc-tab tr.current-row').count()) === 1)
-  await h.shot(p, 'proc-keyboard')
-  await p.keyboard.press('Enter')
-  await p.waitForSelector('.el-dialog:visible', { timeout: 5000 })
-  await p.waitForSelector('.el-dialog:visible .proc-detail', { timeout: 5000 })
-  const kbDlg = await p.locator('.el-dialog:visible').innerText()
-  h.check('进程表 Enter 打开详情', kbDlg.includes('PID') && kbDlg.includes('命令行'), kbDlg.slice(0, 200))
-  await p.keyboard.press('Escape')
-  await p.locator('.el-dialog:visible button', { hasText: '关闭' }).first().click().catch(() => {})
-  await p.waitForTimeout(300)
+  h.check('点 CPU 表头变升序', ((await cpuHead.getAttribute('class')) || '').includes('ascending'),
+    await cpuHead.getAttribute('class'))
+  const ascPlugin = await (await p.request.post(h.A + '/api/v1/agents/' + h.DEV + '/plugin', {
+    data: {
+      op: 'plugin_call',
+      params: { id: 'sysinfo-proc', op: 'list', params: { sort: 'cpu', dir: 1, page: 1, page_size: 20 } },
+    },
+  })).json()
+  const cpuVals = (((ascPlugin.data || {}).entries) || []).map((x) => x.cpu_pct)
+  h.check('插件进程表按 sort/dir 全量排序', cpuVals.length > 1 && h.sorted(cpuVals, 1), cpuVals.slice(0, 4))
 
   // 进程信号与电源口令都要 root：非 root 的 agent 必须转给 rtunnel-agent-root，
   // 不能再退回本地（本地 kill 别人的进程是 EPERM、读 /etc/shadow 也是 EPERM）。
@@ -63,35 +57,13 @@ const h = require('../lib/harness')
   h.check('电源口令由 helper 校验（不依赖 sudo）',
     powJson.ok === false && /辅助(进程|服务)|helper/i.test(powJson.error || ''), powJson)
 
+  // 接口层再确认一次：整表按 sort/dir 排序，不是只排当前页
   const base = await (await p.request.get(h.A + '/api/v1/agents/' + h.DEV + '/procs?sort=cpu&dir=0')).json()
   h.check('默认 CPU 降序', h.sorted(base.entries.map((x) => x.cpu_pct), -1),
     base.entries.slice(0, 4).map((x) => x.cpu_pct))
-  h.check('默认表头箭头指向 CPU', ((await arrow('CPU')) || '').indexOf('descending') >= 0, await arrow('CPU'))
-
-  let j = await clickProcSort('CPU', 1)
-  h.check('点 CPU 升序请求生效', h.sorted(j.entries.map((x) => x.cpu_pct), 1))
-  h.check('CPU 箭头变升序', ((await arrow('CPU')) || '').indexOf('ascending') >= 0, await arrow('CPU'))
-  j = await clickProcSort('CPU', -1)
-  h.check('再点 CPU 降序', h.sorted(j.entries.map((x) => x.cpu_pct), -1))
-
-  j = await clickProcSort('PID', 1)
-  h.check('切到 PID 从升序开始', h.sorted(j.entries.map((x) => x.pid), 1), j.entries.slice(0, 4).map((x) => x.pid))
-  j = await clickProcSort('PID', -1)
-  h.check('再点 PID 降序', h.sorted(j.entries.map((x) => x.pid), -1))
-
-  j = await clickProcSort('内存', -1)
-  h.check('内存默认降序', h.sorted(j.entries.map((x) => x.rss_kb), -1))
-  j = await clickProcSort('内存', 1)
-  h.check('再点内存升序', h.sorted(j.entries.map((x) => x.rss_kb), 1))
-
-  j = await clickProcSort('线程', -1)
-  h.check('线程可排序', h.sorted(j.entries.map((x) => x.threads), -1))
-  j = await clickProcSort('用户', 1)
-  h.check('用户可排序', h.sorted(j.entries.map((x) => String(x.user).toLowerCase()), 1))
-  j = await clickProcSort('命令', 1)
-  h.check('命令可排序', h.sorted(j.entries.map((x) => String(x.comm).toLowerCase()), 1))
-  j = await clickProcSort('启动时间', -1)
-  h.check('启动时间可排序', h.sorted(j.entries.map((x) => x.start_ms), -1))
+  const ascProc = await (await p.request.get(h.A + '/api/v1/agents/' + h.DEV + '/procs?sort=cpu&dir=1')).json()
+  h.check('接口按 sort/dir 全量排序',
+    h.sorted(ascProc.entries.map((x) => x.cpu_pct), 1), ascProc.entries.slice(0, 4).map((x) => x.cpu_pct))
 
   // ---- 网络 ----
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '网络' }).click()

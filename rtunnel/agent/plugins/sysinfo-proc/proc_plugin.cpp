@@ -202,6 +202,22 @@ const char* kUi = R"JSON({
        "width": 110
       },
       {
+       "key": "state",
+       "label": "状态",
+       "width": 80,
+       "format": "tag",
+       "map": {
+        "R": "运行",
+        "S": "睡眠",
+        "D": "等待",
+        "Z": "僵尸",
+        "T": "停止",
+        "I": "空闲",
+        "X": "结束",
+        "t": "跟踪"
+       }
+      },
+      {
        "key": "comm",
        "label": "名称",
        "min_width": 150,
@@ -224,9 +240,15 @@ const char* kUi = R"JSON({
        "label": "线程",
        "width": 80,
        "align": "right"
+      },
+      {
+       "key": "start_ms",
+       "label": "启动时间",
+       "width": 160,
+       "format": "time_ms"
       }
      ],
-     "sub": "按 CPU 默认排序，点表头切换排序，支持翻页",
+     "sub": "按 CPU 默认排序；行内可控信号（由 sysop-proc 执行）",
      "server_page": true,
      "total_path": "matched",
      "default_sort": {
@@ -239,8 +261,78 @@ const char* kUi = R"JSON({
       "comm": "comm",
       "cpu_pct": "cpu",
       "rss_kb": "mem",
-      "threads": "threads"
-     }
+      "threads": "threads",
+      "state": "state",
+      "start_ms": "start"
+     },
+     "actions": [
+      {
+       "label": "结束",
+       "op": "proc_signal",
+       "plugin": "sysop-proc",
+       "write": true,
+       "params": {
+        "pid": "$row.pid",
+        "signal": 15
+       },
+       "danger": true,
+       "confirm": "向该进程发送 SIGTERM？"
+      },
+      {
+       "label": "强杀",
+       "op": "proc_signal",
+       "plugin": "sysop-proc",
+       "write": true,
+       "params": {
+        "pid": "$row.pid",
+        "signal": 9
+       },
+       "danger": true,
+       "confirm": "SIGKILL 无法被捕获，确认强杀？"
+      },
+      {
+       "label": "暂停",
+       "op": "proc_signal",
+       "plugin": "sysop-proc",
+       "write": true,
+       "params": {
+        "pid": "$row.pid",
+        "signal": 19
+       },
+       "confirm": "发送 SIGSTOP 暂停该进程？"
+      },
+      {
+       "label": "继续",
+       "op": "proc_signal",
+       "plugin": "sysop-proc",
+       "write": true,
+       "params": {
+        "pid": "$row.pid",
+        "signal": 18
+       }
+      }
+     ],
+     "action_width": 250
+    },
+    {
+     "id": "proc-detail",
+     "type": "form",
+     "title": "进程详情",
+     "sub": "输 PID 查看命令行、工作目录、线程与内存占用",
+     "fields": [
+      {
+       "key": "pid",
+       "label": "PID",
+       "type": "number",
+       "required": true,
+       "min": 1,
+       "placeholder": "1234"
+      }
+     ],
+     "submit": "detail",
+     "submit_text": "查看",
+     "show_result": true,
+     "result_title": "详情"
     }
    ]
   }
@@ -251,8 +343,8 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-proc",
     "进程快照",
-    "1.2.0",
-    "进程列表、详情与 CPU 采样缓存",
+    "1.2.1",
+    "进程列表、详情与 CPU 采样缓存；表内可控信号",
     kUi,
     kOps,
     "all",

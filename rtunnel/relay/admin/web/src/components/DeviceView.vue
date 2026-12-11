@@ -290,7 +290,7 @@
         <el-button size="small" @click="jumpSysop('host')">设备管理</el-button>
         <el-button size="small" @click="switchMainTab('sysop')">系统运维</el-button>
         <el-button size="small" @click="jumpSysop('dev')">外设调试</el-button>
-        <el-button size="small" @click="switchMainTab('proc')">进程</el-button>
+        <el-button size="small" @click="openPluginView('sysinfo-proc')">进程</el-button>
         <el-button v-if="can('device.svc')" size="small" @click="openPluginView('sysop-svc')">服务</el-button>
         <el-button size="small" :disabled="!can('device.diag')" @click="downloadDiag">诊断包</el-button>
         <el-button size="small" :disabled="!canPower('reboot')" @click="powerAction('reboot')">重启设备</el-button>
@@ -307,11 +307,6 @@
                            :editor-url="isLocal ? 'assets/cm-editor.js' : ''"
                            :ws-url="isLocal ? localWs('fs') : ''"
                            @path="onFilePath" />
-        </el-tab-pane>
-        <el-tab-pane v-if="can('device.proc.read')" label="进程" name="proc" lazy>
-          <!-- 进程页自己管数据与自动刷新；概览只需要 summary，走事件回传 -->
-          <ProcTab :devid="devid" :is-phone="isPhone" :active="mainTab === 'proc'"
-                   @summary="onProcSummary" />
         </el-tab-pane>
         <el-tab-pane v-if="can('device.sysop.read')" label="系统运维" name="sysop" lazy>
           <SysopPanel :devid="devid" :is-local="isLocal" :cat="sysopCat" :peri="periGroup"
@@ -538,8 +533,6 @@ const LanScanPanel = defineAsyncComponent(() => import('@/components/LanScanPane
 const SysopPanel = defineAsyncComponent(() => import('@/components/SysopPanel.vue'))
 const PluginView = defineAsyncComponent(() => import('@/components/PluginView.vue'))
 const AsyncState = defineAsyncComponent(() => import('@/components/AsyncState.vue'))
-// 进程页逻辑与弹窗都在 ProcTab 里；父组件只留概览要用的 summary
-const ProcTab = defineAsyncComponent(() => import('@/components/tabs/ProcTab.vue'))
 // 网络页（网卡/TCP/UDP/UNIX/IPC）自己管采集、筛选与分页
 const NetTab = defineAsyncComponent(() => import('@/components/tabs/NetTab.vue'))
 // 监控（曲线/采样配置）与串口配置共用一个面板组件
@@ -643,13 +636,11 @@ const MAIN_TABS = DEVICE_TABS.map((t) => ({
 // 结果没权限的账号能看到「服务 / 进程 / 系统运维 / 插件 / 局域网」页签，点进去一片空白，
 // 看起来就像「功能没做出来」。
 const TAB_PERM = {
-  proc: () => can('device.proc.read'),
   sysop: () => can('device.sysop.read'),
   plugins: () => isLocal.value || can('device.plugin.read'),
   lan: () => !isLocal.value && can('deploy.read'),
 }
 const TAB_PERM_LABEL = {
-  proc: '查看进程（device.proc.read）',
   sysop: '查看系统运维（device.sysop.read）',
   plugins: '查看插件（device.plugin.read）',
   lan: '局域网扫描（deploy.read）',
@@ -671,7 +662,7 @@ function clampTab(query) {
 const mainTabs = computed(() => MAIN_TABS.filter((t) => tabAllowed(t.name) &&
   !(isLocal.value && t.name === 'lan')))
 // 手机上只平铺这四个，其余收进「更多」；本地页没有局域网，自动跟着 mainTabs 走
-const PHONE_QUICK_TABS = ['overview', 'monitor', 'file', 'proc']
+const PHONE_QUICK_TABS = ['overview', 'monitor', 'file', 'plugins']
 const phoneTabs = computed(() => PHONE_QUICK_TABS
   .map((name) => mainTabs.value.find((t) => t.name === name))
   .filter(Boolean))
@@ -693,7 +684,7 @@ function onPlugin(id) {
   navTo({ plugin: v })
 }
 const loadedTabs = reactive({ feat: false, net: false, monitor: false, tty: false })
-// 进程页在 ProcTab 里自己加载；概览的负载/进程数只需要这份摘要
+// 进程列表已并入 sysinfo-proc 插件；概览的负载/进程数只需要这份摘要
 const procSummary = ref(null)
 const netTabRef = ref(null)
 const monitorTabRef = ref(null)
@@ -711,10 +702,6 @@ function onNetRefreshSys() {
   sysFull = false
   sysCached.value = false
   loadSysinfo(false)
-}
-
-function onProcSummary(summary) {
-  procSummary.value = summary || null
 }
 
 // 概览需要进程总数与负载；只取一页一条，不用把整张进程表拉下来
@@ -999,7 +986,7 @@ const ovMemPath = computed(() => sparkPath(devid.value, 'mem'))
 
 // ---------------------------------------------------------------- 主 tab
 function isFeatTab(name) {
-  return name === 'file' || name === 'proc' ||
+  return name === 'file' ||
     name === 'sysop' || name === 'caps' || name === 'lan' || name === 'plugins'
 }
 

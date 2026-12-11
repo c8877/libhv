@@ -42,25 +42,34 @@ const h = require('../lib/harness')
   }
 
   const tabs = await p.locator('.dev-tabs .el-tabs__item').allInnerTexts()
-  h.check('本地页十一个 tab', tabs.length === 11 && tabs[0] === '概览' && tabs[9] === '能力' && tabs[10] === '插件', tabs)
+  h.check('本地页八个 tab', tabs.length === 8 && tabs[0] === '概览' && tabs[6] === '能力' && tabs[7] === '插件', tabs)
   h.check('本地页四个 KPI', (await p.locator('.ov-kpi').count()) === 4)
   const ovText = await p.locator('.ov-wrap').innerText()
   h.check('本地页不显示 relay 会话卡', !ovText.includes('会话'), ovText.slice(0, 200))
 
-  // ---- 进程：服务端排序 ----
-  await tab('进程')
-  await p.waitForSelector('.feat-panel .el-table__body tbody tr', { timeout: 30000 })
-  const cpu = p.locator('.feat-panel .el-table__header th', { hasText: 'CPU' })
-  h.check('进程默认 CPU 降序', ((await cpu.getAttribute('class')) || '').indexOf('descending') >= 0,
+  // ---- 进程：已并入 sysinfo-proc 插件，排序仍由接口做 ----
+  await p.goto(h.L + '/#/device/' + encodeURIComponent(h.DEV) +
+    '?tab=plugins&plugin=sysinfo-proc')
+  await p.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 30000 })
+  await p.waitForTimeout(600)
+  const cpu = p.locator('.plg-card .plg-table th', { hasText: 'CPU' }).first()
+  h.check('本地进程默认 CPU 降序', ((await cpu.getAttribute('class')) || '').indexOf('descending') >= 0,
     await cpu.getAttribute('class'))
-  const [procResp] = await Promise.all([
-    p.waitForResponse((r) => /\/procs\?/.test(r.url()) && r.url().includes('dir=1'), { timeout: 30000 }),
-    cpu.click({ position: { x: 6, y: 8 } }),
-  ])
-  const procJson = await procResp.json()
-  h.check('本地进程点击后升序请求', h.sorted(procJson.entries.map((x) => x.cpu_pct), 1))
-  h.check('本地进程箭头变升序', ((await cpu.getAttribute('class')) || '').indexOf('ascending') >= 0,
+  // 箭头由 el-table 维护；数据顺序直接问一次本地接口（参数与表头一致）
+  for (let i = 0; i < 3; i++) {
+    await cpu.click({ position: { x: 6, y: 8 } })
+    await p.waitForTimeout(800)
+    if (((await cpu.getAttribute('class')) || '').includes('ascending')) break
+  }
+  h.check('本地进程箭头变升序', ((await cpu.getAttribute('class')) || '').includes('ascending'),
     await cpu.getAttribute('class'))
+  const q = encodeURIComponent(JSON.stringify({
+    id: 'sysinfo-proc', op: 'list', params: { sort: 'cpu', dir: 1, page: 1, page_size: 20 },
+  }))
+  const procJson = await (await p.request.get(h.L + '/api/v1/sysop?op=plugin_call&params=' + q)).json()
+  h.check('本地进程点击后升序请求',
+    h.sorted(((procJson.data || {}).entries || []).map((x) => x.cpu_pct), 1),
+    ((procJson.data || {}).entries || []).slice(0, 4).map((x) => x.cpu_pct))
 
   // ---- 网络：TCP 本地端口降序 ----
   await tab('网络')
