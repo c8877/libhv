@@ -17,6 +17,8 @@ bool OtaTracker::begin(const char* devid, const std::string& version, uint32_t& 
         // 不能让一次残留把后续重试永久卡在「ota already running」。
         if (nowms - kv.second.ts < 300000) {
             err = "ota already running";
+            logf_("[ota] begin rejected devid=%s: pending tid version=%s age=%llums",
+                  devid, kv.second.version.c_str(), (unsigned long long)(nowms - kv.second.ts));
             return false;
         }
         kv.second.done = 1;

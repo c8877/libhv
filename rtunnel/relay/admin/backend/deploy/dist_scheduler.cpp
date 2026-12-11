@@ -41,6 +41,9 @@ void AdminServer::distTick(long long now) {
 
     // 失败统一走 taskFail：超时判定、退避、终态事件只有一处实现
     auto failRow = [&](const json& j, const std::string& err, long long sent, const char* statusNow) {
+        logf_("[dist] fail id=%lld devid=%s phase=%s err=%s retry=%d",
+              j["id"].get<long long>(), j.value("devid", std::string()).c_str(),
+              j.value("phase", std::string()).c_str(), err.c_str(), j.value("retry_count", 0));
         taskFail(j["id"].get<long long>(), j.value("kind", std::string("file")),
                  j.value("devid", std::string()), j.value("retry_count", 0),
                  j.value("max_retries", 3), j.value("deadline_at_ms", 0LL), err, sent, kDistRetry,
