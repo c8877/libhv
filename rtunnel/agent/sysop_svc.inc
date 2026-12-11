@@ -1,3 +1,9 @@
+// 设备页每几秒拉一次列表；ARM 上两次 systemctl 不便宜，进程内缓存 3 秒。
+// 服务动作成功后把缓存打掉，行内状态立刻能刷新出来。
+static std::mutex g_svcListMu;
+static std::chrono::steady_clock::time_point g_svcListAt;
+static json g_svcListCache;
+
 static bool validSvcUnit(const std::string& unit) {
     if (unit.size() < 9 || unit.size() > 255) return false;
     if (unit.compare(unit.size() - 8, 8, ".service") != 0) return false;
@@ -55,6 +61,10 @@ json opSvcAction(const json& p) {
             _exit(127);
         }
     }
+    {
+        std::lock_guard<std::mutex> lk(g_svcListMu);
+        g_svcListAt = std::chrono::steady_clock::time_point();   // 让下一次列表重新读 systemd
+    }
     json d;
     d["unit"] = unit;
     d["verb"] = verb;
@@ -91,4 +101,79 @@ json opSvcLogs(const json& p) {
         d["text"] = r.out;
     }
     return okData("svc_logs", d);
+}
+
+// 服务列表：给插件界面做「列表 + 行内启停」，不再让用户手填服务名。
+// 只有 list-units 是必须的；list-unit-files 用来补「开机自启」状态，
+// 老系统上没有这个子命令时降级成 "-"，不影响启停。
+json opSvcList(const json&) {
+    {
+        std::lock_guard<std::mutex> lk(g_svcListMu);
+        if (!g_svcListCache.is_null() &&
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - g_svcListAt).count() < 3000) {
+            return okData("svc_list", g_svcListCache);
+        }
+    }
+    CmdOut r = runCmd({"systemctl", "--no-pager", "list-units", "--type=service", "--all",
+                       "--no-legend", "--plain", "--no-block"},
+                      20000, 512 * 1024);
+    if (!r.ran) return fail("svc_list", r.error.empty() ? "systemctl 无法启动" : r.error);
+    if (r.timed_out) return fail("svc_list", "读取服务列表超时");
+    if (r.exit_code != 0) {
+        std::string why = firstLine(r.err);
+        if (why.empty()) why = firstLine(r.out);
+        return fail("svc_list", why.empty() ? "systemctl 读取失败" : why);
+    }
+
+    std::map<std::string, std::string> enabled;
+    CmdOut f = runCmd({"systemctl", "--no-pager", "list-unit-files", "--type=service",
+                       "--no-legend", "--plain"},
+                      20000, 512 * 1024);
+    if (f.ran && f.exit_code == 0) {
+        for (const auto& line : splitLines(f.out)) {
+            if (line.empty() || line[0] == ' ') continue;
+            std::istringstream ls(line);
+            std::string unit, state;
+            if (!(ls >> unit >> state)) continue;
+            if (unit.size() <= 8 || unit.compare(unit.size() - 8, 8, ".service") != 0) continue;
+            enabled[unit] = state;
+        }
+    }
+
+    json rows = json::array();
+    long long total = 0;
+    const size_t kMaxRows = 400;   // 桌面发行版动辄两三百个 unit，页面不做服务端分页
+    for (const auto& line : splitLines(r.out)) {
+        if (line.empty() || line[0] == ' ') continue;
+        std::istringstream ls(line);
+        std::string unit, load, active, sub;
+        if (!(ls >> unit >> load >> active >> sub)) continue;
+        if (unit.size() <= 8 || unit.compare(unit.size() - 8, 8, ".service") != 0) continue;
+        std::string desc;
+        std::getline(ls, desc);
+        ++total;
+        if (rows.size() >= kMaxRows) continue;
+        json x;
+        x["unit"] = unit;
+        x["load"] = load;
+        x["active"] = active;
+        x["sub"] = sub;
+        x["description"] = trim(desc);
+        auto it = enabled.find(unit);
+        x["enabled"] = it == enabled.end() ? "-" : it->second;
+        rows.push_back(x);
+    }
+
+    json d;
+    d["rows"] = rows;
+    d["count"] = (long long)rows.size();
+    d["total"] = total;
+    if (total > (long long)rows.size()) d["truncated"] = true;
+    {
+        std::lock_guard<std::mutex> lk(g_svcListMu);
+        g_svcListCache = d;
+        g_svcListAt = std::chrono::steady_clock::now();
+    }
+    return okData("svc_list", d);
 }

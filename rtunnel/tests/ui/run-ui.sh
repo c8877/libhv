@@ -38,6 +38,7 @@ SUITES=(
   admin/plugins-cards
   admin/plugin-platform
   admin/plugin-upgrade
+  admin/plugin-svc
   admin/ai-assist
   admin/files
   admin/services

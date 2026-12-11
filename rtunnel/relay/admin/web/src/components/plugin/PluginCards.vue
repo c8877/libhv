@@ -144,7 +144,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { copyText } from '@/shared/utils.js'
@@ -165,6 +165,9 @@ const { isPhone } = useBreakpoint()
 const state = reactive({})
 const formRefs = {}
 const inflight = new Map()
+// 卡片的自动刷新与日志跟随：定时器按卡片 id 存，卸载/切插件时统一清掉
+const refreshTimers = new Map()
+const resultTimers = new Map()
 
 function st(c) {
   const key = cardKey(c)
@@ -273,6 +276,11 @@ function tagType(v) {
   if (v === null || v === undefined) return 'warning'
   if (v === true || v === 1 || v === 'yes') return 'success'
   if (v === false || v === 0 || v === 'no') return 'info'
+  // 常见状态词也上色：服务表靠颜色一眼区分运行/停止/失败
+  const s = String(v).toLowerCase()
+  if (s === 'active' || s === 'enabled' || s === 'running' || s === 'ok') return 'success'
+  if (s === 'failed' || s === 'error' || s === 'masked') return 'danger'
+  if (s === 'inactive' || s === 'disabled' || s === 'dead' || s === 'static' || s === '-') return 'info'
   return ''
 }
 // 可选卡片：没有内容就整张不渲染（例如「提示」只在 shadow 读不到时出现）
@@ -468,7 +476,9 @@ async function loadCard(c) {
     for (const f of c.fields || []) {
       if (f.required && f.type === 'select' && !s.form[f.key] && f.default === undefined) {
         const opts = optionsOf(c, f)
-        if (opts.length === 1) s.form[f.key] = opts[0].value
+        // 只有一个可选项时自动带上；列表很长时由插件声明 auto_first 才取第一项，
+        // 避免用户没看就提交到错误的目标（如服务/网卡）。
+        if (opts.length === 1 || (f.auto_first && opts.length)) s.form[f.key] = opts[0].value
       }
     }
   } catch (e) {
@@ -535,7 +545,10 @@ async function submitForm(c) {
       return
     }
     ElMessage.success(c.success || '已保存')
-    if (c.show_result) st(c).result = r.data || {}
+    if (c.show_result) {
+      st(c).result = r.data || {}
+      armResult(c, params)
+    }
     for (const card of props.cards) {
       if (card !== c) loadCard(card)
     }
@@ -547,9 +560,62 @@ async function submitForm(c) {
   }
 }
 
-onMounted(() => props.cards.forEach((c) => { initForm(c); loadCard(c) }))
-watch(() => props.cards, (v) => (v || []).forEach((c) => { initForm(c); loadCard(c) }))
+// 表格/文本卡片的轮询：服务状态这类数据要“活着”，靠卡片自己声明间隔，
+// 页面不用为每个插件写一套定时器。
+function armRefresh(c) {
+  const key = cardKey(c)
+  if (!c.refresh_ms || !c.load || refreshTimers.has(key)) return
+  const t = setInterval(() => {
+    if (document.hidden || st(c).loading) return
+    loadCard(c)
+  }, Math.max(1000, Number(c.refresh_ms) || 3000))
+  refreshTimers.set(key, t)
+}
+
+function stopTimer(map, key) {
+  const t = map.get(key)
+  if (t) {
+    clearInterval(t)
+    map.delete(key)
+  }
+}
+
+function stopResult(c) {
+  stopTimer(resultTimers, cardKey(c))
+}
+
+// 表单结果跟随：日志/诊断这类输出可以边看边更新，重跑时只更新结果、不弹提示
+function armResult(c, params) {
+  stopResult(c)
+  if (!c.result_refresh_ms || !c.show_result) return
+  const key = cardKey(c)
+  const t = setInterval(async () => {
+    if (document.hidden || st(c).saving) return
+    try {
+      const r = await call(c.submit, params)
+      if (r && r.ok === true) st(c).result = r.data || {}
+    } catch (e) {
+      // 跟随失败不打断：保留上一次输出，用户可手动点「查看」
+    }
+  }, Math.max(1000, Number(c.result_refresh_ms) || 2000))
+  resultTimers.set(key, t)
+}
+
+onMounted(() => props.cards.forEach((c) => { initForm(c); loadCard(c); armRefresh(c) }))
+watch(() => props.cards, (v) => {
+  refreshTimers.forEach((t) => clearInterval(t))
+  refreshTimers.clear()
+  resultTimers.forEach((t) => clearInterval(t))
+  resultTimers.clear()
+  ;(v || []).forEach((c) => { initForm(c); loadCard(c); armRefresh(c) })
+})
 watch(() => props.available, (on) => { if (on) props.cards.forEach(loadCard) })
+onBeforeUnmount(() => {
+  refreshTimers.forEach((t) => clearInterval(t))
+  refreshTimers.clear()
+  resultTimers.forEach((t) => clearInterval(t))
+  resultTimers.clear()
+})
 </script>
 
 <style scoped>

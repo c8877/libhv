@@ -15,6 +15,12 @@ namespace {
 
 const char* kOps = R"JSON([
  {
+  "name": "svc_list",
+  "title": "服务列表",
+  "write": false,
+  "timeout_ms": 25000
+ },
+ {
   "name": "svc_action",
   "title": "服务启停",
   "write": true
@@ -35,16 +41,134 @@ const char* kUi = R"JSON({
    "label": "服务",
    "cards": [
     {
+     "id": "svc-list",
+     "type": "table",
+     "title": "服务",
+     "sub": "行内启停；状态每 5 秒刷新",
+     "load": "svc_list",
+     "data_path": "rows",
+     "page_size": 15,
+     "refresh_ms": 5000,
+     "action_width": 210,
+     "columns": [
+      {
+       "key": "unit",
+       "label": "服务",
+       "width": 230,
+       "format": "mono"
+      },
+      {
+       "key": "active",
+       "label": "状态",
+       "width": 90,
+       "format": "tag"
+      },
+      {
+       "key": "enabled",
+       "label": "开机",
+       "width": 100,
+       "format": "tag"
+      },
+      {
+       "key": "description",
+       "label": "说明",
+       "min_width": 180
+      }
+     ],
+     "actions": [
+      {
+       "label": "启动",
+       "op": "svc_action",
+       "params": {
+        "unit": "$row.unit",
+        "verb": "start"
+       },
+       "when": {
+        "field": "active",
+        "equals": "inactive"
+       },
+       "confirm": "启动该服务？"
+      },
+      {
+       "label": "停止",
+       "op": "svc_action",
+       "params": {
+        "unit": "$row.unit",
+        "verb": "stop"
+       },
+       "when": {
+        "field": "active",
+        "equals": "active"
+       },
+       "confirm": "停止该服务？"
+      },
+      {
+       "label": "重启",
+       "op": "svc_action",
+       "params": {
+        "unit": "$row.unit",
+        "verb": "restart"
+       },
+       "confirm": "重启该服务？"
+      },
+      {
+       "label": "启用",
+       "op": "svc_action",
+       "params": {
+        "unit": "$row.unit",
+        "verb": "enable"
+       },
+       "when": {
+        "field": "enabled",
+        "equals": "disabled"
+       },
+       "confirm": "设为开机自启？"
+      },
+      {
+       "label": "禁用",
+       "op": "svc_action",
+       "params": {
+        "unit": "$row.unit",
+        "verb": "disable"
+       },
+       "when": {
+        "field": "enabled",
+        "equals": "enabled"
+       },
+       "confirm": "取消开机自启？"
+      },
+      {
+       "label": "取消屏蔽",
+       "op": "svc_action",
+       "params": {
+        "unit": "$row.unit",
+        "verb": "unmask"
+       },
+       "when": {
+        "field": "enabled",
+        "equals": "masked"
+       },
+       "confirm": "取消屏蔽该服务？"
+      }
+     ],
+     "empty": "没有可管理的服务"
+    },
+    {
      "id": "svc-log",
      "type": "form",
-     "title": "查看日志",
-     "sub": "读取 journal（最后 N 行），结果直接显示在下方",
+     "title": "日志",
+     "sub": "选中服务后跟随 journal（2 秒刷新）",
+     "load": "svc_list",
      "fields": [
       {
        "key": "unit",
-       "label": "服务名",
+       "label": "服务",
+       "type": "select",
        "required": true,
-       "placeholder": "sshd.service"
+       "options_from": "rows",
+       "option_label": "unit",
+       "option_value": "unit",
+       "auto_first": true
       },
       {
        "key": "lines",
@@ -52,7 +176,7 @@ const char* kUi = R"JSON({
        "type": "number",
        "min": 20,
        "max": 500,
-       "default": 200
+       "default": 100
       }
      ],
      "submit": "svc_logs",
@@ -60,61 +184,13 @@ const char* kUi = R"JSON({
      "show_result": true,
      "result_key": "text",
      "result_title": "日志",
+     "result_refresh_ms": 2000,
      "result_meta": [
       {
        "label": "服务",
        "key": "unit"
       }
      ]
-    },
-    {
-     "id": "svc-form",
-     "type": "form",
-     "title": "服务动作",
-     "fields": [
-      {
-       "key": "unit",
-       "label": "服务名",
-       "required": true,
-       "placeholder": "sshd.service"
-      },
-      {
-       "key": "action",
-       "label": "动作",
-       "type": "select",
-       "required": true,
-       "options": [
-        {
-         "label": "启动",
-         "value": "start"
-        },
-        {
-         "label": "停止",
-         "value": "stop"
-        },
-        {
-         "label": "重启",
-         "value": "restart"
-        },
-        {
-         "label": "启用",
-         "value": "enable"
-        },
-        {
-         "label": "禁用",
-         "value": "disable"
-        },
-        {
-         "label": "屏蔽",
-         "value": "mask"
-        }
-       ]
-      }
-     ],
-     "submit": "svc_action",
-     "submit_text": "执行",
-     "confirm": "会立即影响该服务，继续？",
-     "sub": "启停、使能、屏蔽；动作立即下发，不等 journal"
     }
    ]
   }
@@ -125,8 +201,8 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-svc",
     "服务管理",
-    "1.2.0",
-    "systemd 服务启停与 journal 日志",
+    "1.2.1",
+    "systemd 服务列表、启停与 journal 日志",
     kUi,
     kOps,
     "all",

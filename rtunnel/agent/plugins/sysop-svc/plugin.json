@@ -1,10 +1,10 @@
 {
   "id": "sysop-svc",
   "name": "服务管理",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "arch": "all",
-  "description": "systemd 服务启停与 journal 日志",
+  "description": "systemd 服务列表、启停与 journal 日志",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "界面与交互完善：服务端分页/排序、表单校验与结果内嵌、文本渲染修复"
+  "changelog": "新增服务列表与行内启停，日志支持自动跟随"
 }
