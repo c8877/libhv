@@ -1,10 +1,10 @@
 {
   "id": "sysop-sec",
   "name": "安全与账号",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "arch": "all",
   "description": "防火墙规则、账号列表与锁定、口令校验",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "界面与交互完善：服务端分页/排序、表单校验与结果内嵌、文本渲染修复"
+  "changelog": "同步 root 辅助服务指纹，插件与 agent 版本不一致时不再误报「不兼容」"
 }

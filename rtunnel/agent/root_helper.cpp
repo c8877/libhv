@@ -29,6 +29,8 @@ namespace rtsysop {
 #error "RTUNNEL_HELPER_ID must be provided by the build"
 #endif
 static const char* const kHelperId = RTUNNEL_HELPER_ID;
+// 宿主注入的期望指纹；插件与 agent 分开构建时以宿主为准
+static std::string g_hostHelperId;
 static bool g_rootHelper = false;   // 当前进程是 root 辅助进程
 
 
@@ -40,6 +42,10 @@ std::string defaultRootSocket() {
 
 bool inRootHelper() { return g_rootHelper; }
 const char* rootHelperId() { return kHelperId; }
+
+void setHostHelperId(const char* id) {
+    g_hostHelperId = (id == nullptr) ? std::string() : std::string(id);
+}
 
 // ---------------------------------------------------------------- socket 工具
 
@@ -235,7 +241,8 @@ static bool rootHelperCheck(std::string& err, bool fresh) {
     std::string helper_id;
     if (r.contains("data") && r["data"].is_object())
         helper_id = r["data"].value("helper_id", std::string());
-    if (helper_id != kHelperId || !r.contains("data") || !r["data"].is_object() ||
+    const std::string& expect = g_hostHelperId.empty() ? std::string(kHelperId) : g_hostHelperId;
+    if (helper_id != expect || !r.contains("data") || !r["data"].is_object() ||
         r["data"].value("uid", -1LL) != 0) {
         // 不能让低权限进程通过 __quit 触发 root 服务加载任何可写路径。
         err = "root 辅助程序不兼容，请通过部署页以 root 重装";

@@ -244,7 +244,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-net",
     "网络管理",
-    "1.2.0",
+    "1.2.1",
     "地址与路由、连通性测试、静态/DHCP 切换与回滚",
     kUi,
     kOps,

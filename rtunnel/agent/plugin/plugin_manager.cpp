@@ -378,6 +378,9 @@ const char* hostAgentVersion() {
 // 变量，doLoad 返回后指针悬空，插件一打日志就跳到栈上（ASan 报 PC in stack）。
 const rt_host_api* hostApi() {
     static rt_host_api api = [] {
+        // 插件与 agent 分别构建，编译期 helper 指纹可能不同；统一用宿主这份，
+        // 否则升级 agent 后旧插件调用 helper 会一律报“不兼容”。
+        rtsysop::setHostHelperId(rtsysop::rootHelperId());
         rt_host_api a;
         memset(&a, 0, sizeof a);
         a.size = (int)sizeof(a);

@@ -275,7 +275,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-sec",
     "安全与账号",
-    "1.2.0",
+    "1.2.1",
     "防火墙规则、账号列表与锁定、口令校验",
     kUi,
     kOps,

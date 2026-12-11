@@ -19,6 +19,9 @@ int runRootHelper(const std::string& socket_path);
 bool rootHelperReady(std::string& err);   // 30 秒内成功过就直接返回 true
 bool rootHelperProbe(std::string& err);   // 强制重新探测
 const char* rootHelperId();
+// 插件与 agent 可能不是同一次构建，编译期指纹会不一致。由宿主注入当前 agent
+// 期望的指纹，插件据此校验 helper，避免升级 agent 后旧插件全部报「不兼容」。
+void setHostHelperId(const char* id);
 bool inRootHelper();
 
 // 把 op 转给 helper。失败返回 null，err 给可读原因。
