@@ -1,6 +1,7 @@
 #include "relay_ota.hpp"
 
 #include "cpputil/json.hpp"
+#include "common/logging.hpp"
 
 #include <ctime>
 
@@ -28,6 +29,7 @@ bool OtaTracker::begin(const char* devid, const std::string& version, uint32_t& 
         }
     }
     tid = ++seq_;
+    logf_("[ota] begin devid=%s version=%s tid=%u", devid, version.c_str(), tid);
     OtaApply st;
     st.devid = devid;
     st.version = version;
@@ -40,6 +42,7 @@ void OtaTracker::ack(uint32_t tid, const std::string& json) {
     auto it = applies_.find(tid);
     if (it == applies_.end()) return;
     OtaApply& s = it->second;
+    logf_("[ota] ack tid=%u devid=%s json=%s", tid, s.devid.c_str(), json.c_str());
     auto j = nlohmann::json::parse(json, nullptr, false);
     if (j.is_discarded()) {
         s.done = 1;
@@ -66,6 +69,7 @@ void OtaTracker::failDevice(const char* devid, const std::string& err) {
     for (auto& kv : applies_) {
         OtaApply& s = kv.second;
         if (s.devid == devid && !s.done) {
+            logf_("[ota] failDevice devid=%s tid-open version=%s err=%s", devid, s.version.c_str(), err.c_str());
             s.done = 1;
             s.ok = 0;
             s.error = err;
