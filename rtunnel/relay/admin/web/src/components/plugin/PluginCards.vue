@@ -76,7 +76,7 @@
           <!-- 目录统计：快照是扁平节点（d=相对层级），一次只展示直接子目录，点目录重新以该目录为根取数 -->
           <div class="plg-tree-bar">
             <el-button v-if="!st(c).started" type="primary" size="small" :loading="st(c).loading"
-                       @click="treeStart(c)">开始扫描</el-button>
+                       :disabled="c.filter && !st(c).filter" @click="treeStart(c)">开始扫描</el-button>
             <el-select v-if="c.filter" v-model="st(c).filter" size="small" class="plg-filter"
                        :placeholder="c.filter.placeholder || '选择挂载点'"
                        @change="() => onFilter(c)">
@@ -436,11 +436,20 @@ function treeRoot(c) {
   const d = st(c).data || {}
   return d.path || (c.load_params && c.load_params.mount) || ''
 }
+// 快照里的 d 字段固定为 0（服务端只给扁平路径），层级要靠路径判断：
+// 只保留当前根的「直接子目录」，否则点进一层会把整棵子树平铺出来。
+function directChild(base, p) {
+  if (!base || !p) return false
+  const root = base === '/' ? '' : base.replace(/\/$/, '')
+  if (!p.startsWith(root + '/')) return false
+  const rel = p.slice(root.length + 1)
+  return rel !== '' && rel.indexOf('/') < 0
+}
 function treeRows(c) {
   const d = st(c).data || {}
-  const base = (st(c).treePath || treeRoot(c) || '').replace(/\/$/, '')
+  const base = (st(c).treePath || treeRoot(c) || '').replace(/\/$/, '') || '/'
   return (d.nodes || [])
-    .filter((n) => Number(n.d) === 1)
+    .filter((n) => n.t === 'd' && directChild(base, n.p))
     .map((n) => {
       let name = String(n.p || '')
       if (base && name.startsWith(base + '/')) name = name.slice(base.length + 1)
@@ -486,7 +495,13 @@ function treeUp(c) {
   loadCard(c)
 }
 function treeStart(c) {
-  st(c).started = true
+  const s = st(c)
+  // 没选挂载点就点扫描会按默认值扫整块盘，单核设备会被拖住，必须显式选
+  if (c.filter && !s.filter) {
+    ElMessage.warning('请先选择挂载点')
+    return
+  }
+  s.started = true
   loadCard(c)
 }
 function treeRescan(c) {

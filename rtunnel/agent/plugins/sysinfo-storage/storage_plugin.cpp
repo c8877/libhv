@@ -281,7 +281,6 @@ const char* kUi = R"JSON({
       "options_from": "rows",
       "option_label": "mount",
       "option_value": "mount",
-      "auto_first": true,
       "placeholder": "选择挂载点"
      },
      "refresh_ms": 3000,
