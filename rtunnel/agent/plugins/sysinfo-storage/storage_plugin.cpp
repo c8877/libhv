@@ -269,8 +269,8 @@ const char* kUi = R"JSON({
     {
      "id": "storage-tree",
      "type": "tree",
-     "title": "目录占用",
-     "sub": "选挂载点后点「开始扫描」；点目录进入，扫描在后台进行",
+     "title": "目录与大文件",
+     "sub": "选挂载点后点「开始扫描」；点目录进入，文件按大小排序",
      "load": "tree",
      "load_params": {
       "mount": "/",
@@ -287,9 +287,9 @@ const char* kUi = R"JSON({
      "columns": [
       {
        "key": "p",
-       "label": "目录",
+       "label": "名称",
        "min_width": 240,
-       "mono": true
+       "format": "mono"
       },
       {
        "key": "b",
@@ -305,10 +305,10 @@ const char* kUi = R"JSON({
       {
        "key": "t",
        "label": "类型",
-       "width": 80
+       "width": 90
       }
      ],
-     "empty": "扫描中或没有子目录",
+     "empty": "扫描中，或这一层没有子项",
      "lazy": true,
      "options_load": "mounts"
     }

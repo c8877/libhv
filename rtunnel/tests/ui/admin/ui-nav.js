@@ -37,8 +37,10 @@ const h = require('../lib/harness')
   if (noteCount) {
     await p.locator('.ov-note').first().click()
     await p.waitForTimeout(800)
-    h.check('点结论跳到对应页签',
-      (await p.locator('.dev-tabs .el-tabs__item.is-active').innerText()).includes('存储'))
+    // 存储结论现在落到插件的存储页（旧存储页签已并入插件）
+    h.check('点结论跳到存储插件',
+      (await p.locator('.dev-tabs .el-tabs__item.is-active').innerText()).includes('插件') &&
+      new URL(p.url()).hash.includes('plugin=sysinfo-storage'), p.url())
   }
   await p.unroute('**/api/v1/agents/*/sysinfo*')
 

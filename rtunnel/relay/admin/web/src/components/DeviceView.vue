@@ -183,7 +183,7 @@
             <span class="ov-title">存储</span>
             <span class="spacer" />
             <span class="ov-sub">{{ disks.length }} 个挂载点</span>
-            <el-button link type="primary" size="small" @click="switchMainTab('storage')">全部 →</el-button>
+            <el-button link type="primary" size="small" @click="openPluginView('sysinfo-storage')">全部 →</el-button>
           </div>
           <div v-for="d in ovDisks" :key="d.mount" class="ov-disk">
             <div class="ov-disk-top">
@@ -291,7 +291,7 @@
         <el-button size="small" @click="switchMainTab('sysop')">系统运维</el-button>
         <el-button size="small" @click="jumpSysop('dev')">外设调试</el-button>
         <el-button size="small" @click="switchMainTab('proc')">进程</el-button>
-        <el-button v-if="can('device.svc')" size="small" @click="switchMainTab('service')">服务</el-button>
+        <el-button v-if="can('device.svc')" size="small" @click="openPluginView('sysop-svc')">服务</el-button>
         <el-button size="small" :disabled="!can('device.diag')" @click="downloadDiag">诊断包</el-button>
         <el-button size="small" :disabled="!canPower('reboot')" @click="powerAction('reboot')">重启设备</el-button>
       </div>
@@ -301,23 +301,12 @@
 
     <div v-if="loadedTabs.feat" v-show="isFeatTab(mainTab)" class="panel feat-panel">
       <el-tabs :model-value="mainTab" class="feat-tabs hide-nav">
-        <el-tab-pane label="存储" name="storage" lazy>
-          <AsyncState :loading="!sys && !fatalErr" :error="fatalErr" :empty="!!sys && !disks.length"
-                      empty-text="没有可展示的挂载点" empty-hint="设备没有上报 mounts；老版本 agent 只给根分区"
-                      @retry="loadAll()">
-            <StorageTreeCard :mounts="sys.mounts || []" :fetch-nodes="fetchStorageNodes" />
-          </AsyncState>
-        </el-tab-pane>
         <el-tab-pane label="文件" name="file" lazy>
           <FileManagerCard embedded :devid="devid" :sys="sys" :sys-empty="fatalErr" :can-edit="canFileEdit"
                            :path="filePath"
                            :editor-url="isLocal ? 'assets/cm-editor.js' : ''"
                            :ws-url="isLocal ? localWs('fs') : ''"
                            @path="onFilePath" />
-        </el-tab-pane>
-        <el-tab-pane v-if="can('device.svc')" label="服务" name="service" lazy>
-          <SvcManagerCard embedded :devid="devid" :sys="sys" :sys-empty="fatalErr" :can-edit="canSvcEdit"
-                           :ws-url="isLocal ? localWs('svc') : ''" />
         </el-tab-pane>
         <el-tab-pane v-if="can('device.proc.read')" label="进程" name="proc" lazy>
           <!-- 进程页自己管数据与自动刷新；概览只需要 summary，走事件回传 -->
@@ -545,8 +534,6 @@ import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
 import { ago, bytes, copyText, cssColor, downloadJson, duration, kbPair, kbText, nicLinkUp, time } from '@/shared/utils.js'
 const FileManagerCard = defineAsyncComponent(() => import('@/components/FileManagerCard.vue'))
-const SvcManagerCard = defineAsyncComponent(() => import('@/components/SvcManagerCard.vue'))
-const StorageTreeCard = defineAsyncComponent(() => import('@/components/StorageTreeCard.vue'))
 const LanScanPanel = defineAsyncComponent(() => import('@/components/LanScanPanel.vue'))
 const SysopPanel = defineAsyncComponent(() => import('@/components/SysopPanel.vue'))
 const PluginView = defineAsyncComponent(() => import('@/components/PluginView.vue'))
@@ -579,7 +566,6 @@ function localWs(kind) {
   return proto + location.host + base + 'ws/' + kind
 }
 const canFileEdit = computed(() => can('file.write'))
-const canSvcEdit = computed(() => can('device.svc'))
 const canCaps = computed(() => can('device.caps.write'))
 const canOta = computed(() => can('device.ota.write'))
 const canTty = computed(() => can('device.tty.write'))
@@ -657,14 +643,12 @@ const MAIN_TABS = DEVICE_TABS.map((t) => ({
 // 结果没权限的账号能看到「服务 / 进程 / 系统运维 / 插件 / 局域网」页签，点进去一片空白，
 // 看起来就像「功能没做出来」。
 const TAB_PERM = {
-  service: () => can('device.svc'),
   proc: () => can('device.proc.read'),
   sysop: () => can('device.sysop.read'),
   plugins: () => isLocal.value || can('device.plugin.read'),
   lan: () => !isLocal.value && can('deploy.read'),
 }
 const TAB_PERM_LABEL = {
-  service: '服务管理（device.svc）',
   proc: '查看进程（device.proc.read）',
   sysop: '查看系统运维（device.sysop.read）',
   plugins: '查看插件（device.plugin.read）',
@@ -696,6 +680,12 @@ const moreTab = computed(() => phoneMoreTabs.value.find((t) => t.name === mainTa
 const nav0 = readDeviceNav(route.query, { isLocal: isLocal.value })
 const mainTab = ref(nav0.tab)
 const pluginId = ref(nav0.plugin)
+// 概览的存储入口直接落到存储插件：存储页已并入插件，旧页签不再存在
+function openPluginView(id) {
+  pluginId.value = id
+  navTo({ tab: 'plugins', plugin: id, sub: '' })
+}
+
 function onPlugin(id) {
   const v = id || ''
   if (v === pluginId.value) return
@@ -770,15 +760,6 @@ const disks = computed(() => {
     }
   })
 })
-// 存储目录树按层级按需取；组件在 shared/web/storage-ui.js，与本地页共用
-function fetchStorageNodes(mount, path, depth, force) {
-  let u = agentBase.value + '/storage?mount=' + encodeURIComponent(mount)
-  if (path) u += '&path=' + encodeURIComponent(path)
-  u += '&depth=' + depth
-  if (force) u += '&force=1'
-  return Api.get(u)
-}
-
 const nics = computed(() => (sys.value && sys.value.nics) || [])
 
 const streams = computed(() => (detail.value && detail.value.streams) || [])
@@ -933,8 +914,9 @@ const ovNotes = computed(() => deviceNotes({
   diskHealth: ((sys.value && sys.value.disk_health) || [])[0] || null,
 }).map((n) => ({
   ...n,
-  label: tabLabel(n.action),
-  go: () => switchMainTab(n.action),
+  label: n.action === 'storage' ? tabLabel('plugins') : tabLabel(n.action),
+  // 存储页已并入插件；其余结论仍然跳到各自页签
+  go: () => (n.action === 'storage' ? openPluginView('sysinfo-storage') : switchMainTab(n.action)),
 })))
 
 const ovNics = computed(() => nics.value.slice(0, 3))
@@ -1017,7 +999,7 @@ const ovMemPath = computed(() => sparkPath(devid.value, 'mem'))
 
 // ---------------------------------------------------------------- 主 tab
 function isFeatTab(name) {
-  return name === 'storage' || name === 'file' || name === 'service' || name === 'proc' ||
+  return name === 'file' || name === 'proc' ||
     name === 'sysop' || name === 'caps' || name === 'lan' || name === 'plugins'
 }
 

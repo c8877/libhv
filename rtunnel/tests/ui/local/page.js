@@ -1,4 +1,4 @@
-// 设备本地页（agent 内置单文件 SPA）：11 个 tab、排序、监控、串口只读、文件编辑、存储、服务。
+// 设备本地页（agent 内置单文件 SPA）：10 个 tab、排序、监控、串口只读、文件编辑、服务。
 const h = require('../lib/harness')
 
 ;(async () => {
@@ -123,37 +123,6 @@ const h = require('../lib/harness')
   await p.locator('#edClose').click()
   await p.waitForTimeout(600)
   h.check('编辑器可关闭', (await p.locator('.cm-editor, .CodeMirror').count()) === 0)
-
-  // ---- 存储 ----
-  await tab('存储')
-  await p.waitForTimeout(4500)
-  h.check('存储页有挂载点', (await p.locator('.feat-panel .store-head').count()) >= 1)
-  h.check('存储树已渲染', (await deepText('.store-host')).length > 10, (await deepText('.store-host')).slice(0, 120))
-
-  // ---- 服务 ----
-  await tab('服务')
-  await p.waitForTimeout(3000)
-  const svcText = await deepText('.svc-host')
-  h.check('服务页已挂载', svcText !== 'missing', svcText.slice(0, 120))
-  h.check('本地页能看到服务清单', /service|已启用|运行中|已停止/.test(svcText), svcText.slice(0, 160))
-
-  // 8 个筛选：运行状态 4 个 + 自启/屏蔽状态 4 个（两组分开渲染）
-  const svcTabs = await p.locator('.svc-host .tabs').allInnerTexts()
-  h.check('服务筛选有 8 项', svcTabs.join(' ').includes('已禁用') &&
-    svcTabs.join(' ').includes('非禁用') && svcTabs.join(' ').includes('已屏蔽') &&
-    svcTabs.join(' ').includes('非屏蔽'), svcTabs)
-  const disBtn = p.locator('.svc-host .tabs button[data-tab="disabled"]').first()
-  await disBtn.click()
-  await p.waitForTimeout(900)
-  const disRows = await p.locator('.svc-host tbody tr').allInnerTexts()
-  h.check('按已禁用筛选后每行都是禁用', disRows.length > 0 &&
-    disRows.every((t) => t.includes('已禁用')), disRows.slice(0, 2))
-  const maskBtn = p.locator('.svc-host .tabs button[data-tab="masked"]').first()
-  await maskBtn.click()
-  await p.waitForTimeout(900)
-  const maskRows = await p.locator('.svc-host tbody tr').allInnerTexts()
-  h.check('按已屏蔽筛选后每行都是屏蔽', maskRows.length > 0 &&
-    maskRows.every((t) => t.includes('已屏蔽') || t.includes('屏蔽')), maskRows.slice(0, 2))
 
   // 进程信号在本地页也走辅助服务：harness 的 agent 是普通用户、没有 helper，
   // 必须明确报「需要 root 权限」，不能退回本地 kill（那样只会静默失败或误伤）

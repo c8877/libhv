@@ -12,7 +12,20 @@
                    @change="() => onFilter(c)">
           <el-option v-for="o in filterOptions(c)" :key="o.value" :label="o.label" :value="o.value" />
         </el-select>
+        <!-- 关键字筛本地已加载的行：服务/进程这种几十上百行，用不着服务端搜索 -->
+        <el-input v-if="c.search" v-model="st(c).q" size="small" clearable class="plg-search"
+                  :placeholder="c.search.placeholder || '筛选'" />
         <el-button v-if="c.load" size="small" :loading="st(c).loading" @click="loadCard(c)">刷新</el-button>
+      </div>
+
+      <!-- 状态筛选条：服务按运行/自启状态分组，比在下拉里选更直接 -->
+      <div v-if="c.facets && c.facets.length" class="plg-facets">
+        <div v-for="f in c.facets" :key="f.key" class="plg-facet">
+          <span class="plg-facet-label">{{ f.label }}</span>
+          <el-radio-group v-model="st(c).facets[f.key]" size="small" @change="() => onFacet(c)">
+            <el-radio-button v-for="o in f.options" :key="o.value" :label="o.value">{{ o.label }}</el-radio-button>
+          </el-radio-group>
+        </div>
       </div>
 
       <!-- 同一 op/参数的卡片会共享一次请求：错误只在第一张卡片上报一次，别刷屏 -->
@@ -88,7 +101,7 @@
             <span class="plg-hint plg-tree-path">{{ st(c).treePath || treeRoot(c) || '/' }}</span>
           </div>
           <el-table :data="treeRows(c)" size="small" class="plg-table" :max-height="c.max_height || 420"
-                    :row-class-name="({ row }) => (row.t === 'd' ? 'plg-tree-dir' : '')"
+                    :row-class-name="({ row }) => (row.t === 'd' ? 'plg-tree-dir' : 'plg-tree-file')"
                     @row-click="(row) => treeEnter(c, row)">
             <el-table-column v-for="col in c.columns" :key="col.key" :prop="col.key" :label="col.label"
                              :width="col.width" :min-width="col.min_width || 120"
@@ -96,6 +109,8 @@
                              show-overflow-tooltip>
               <template #default="{ row }">
                 <span v-if="col.key === 'p'" :class="{ mono: true }">{{ row.__name }}</span>
+                <el-tag v-else-if="col.key === 't'" size="small" effect="plain"
+                        :type="row.t === 'd' ? 'primary' : 'info'">{{ row.t === 'd' ? '目录' : '文件' }}</el-tag>
                 <span v-else :class="{ mono: col.format === 'mono' }">{{ fmt(row[col.key], col.format, col) }}</span>
               </template>
             </el-table-column>
@@ -253,7 +268,7 @@ function st(c) {
   if (!state[key]) {
     state[key] = {
       data: null, err: '', loading: false, saving: false, form: {}, page: 1, sort: null,
-      result: null, cols: null, filter: '',
+      result: null, cols: null, filter: '', q: '', facets: {},
       stream: { on: false, connecting: false, ro: false, err: '', buf: '', input: '' },
     }
   }
@@ -409,6 +424,9 @@ function filterOptions(c) {
     value: f.option_value ? x[f.option_value] : (x.value !== undefined ? x.value : (x.id !== undefined ? x.id : x)),
   }))
 }
+function onFacet(c) {
+  st(c).page = 1
+}
 function onFilter(c) {
   const s = st(c)
   s.page = 1
@@ -448,13 +466,22 @@ function directChild(base, p) {
 function treeRows(c) {
   const d = st(c).data || {}
   const base = (st(c).treePath || treeRoot(c) || '').replace(/\/$/, '') || '/'
-  return (d.nodes || [])
-    .filter((n) => n.t === 'd' && directChild(base, n.p))
+  const rows = (d.nodes || [])
+    .filter((n) => (n.t === 'd' || n.t === 'f' || n.t === 'o') && directChild(base, n.p))
     .map((n) => {
+      const agg = n.t === 'o'
+      const isFile = n.t !== 'd'
       let name = String(n.p || '')
       if (base && name.startsWith(base + '/')) name = name.slice(base.length + 1)
-      return Object.assign({}, n, { __name: name })
+      // 聚合节点用 \x01files 表示「其余小文件」，把控制字符换成可读说明
+      if (agg || name.indexOf('\u0001') >= 0) {
+        name = n.n ? `其余文件 ${n.n} 项` : '其余文件'
+      }
+      return Object.assign({}, n, { __name: name, __file: isFile })
     })
+  // 目录在前、文件在后，各自按大小降序；du 口径下这一层最大的子树/文件一眼可见
+  rows.sort((a, b) => (a.__file ? 1 : 0) - (b.__file ? 1 : 0) || (Number(b.b) || 0) - (Number(a.b) || 0))
+  return rows
 }
 function treeInfo(c) {
   const d = st(c).data || {}
@@ -509,10 +536,34 @@ function treeRescan(c) {
   loadCard(c, { force: 1 })
 }
 
-function rows(c) {
+function rawRows(c) {
   const d = st(c).data
   const arr = c.data_path ? vget(d, c.data_path) : d
   return Array.isArray(arr) ? arr : []
+}
+function rows(c) {
+  let list = rawRows(c)
+  if (c.facets && c.facets.length) {
+    const picked = st(c).facets
+    list = list.filter((r) => c.facets.every((f) => {
+      const v = picked[f.key]
+      if (v === '' || v === undefined || v === null) return true
+      return String(r && r[f.key]) === String(v)
+    }))
+  }
+  const q = String(st(c).q || '').trim().toLowerCase()
+  if (!q || !c.search) return list
+  const keys = (c.search.keys && c.search.keys.length) ? c.search.keys : null
+  return list.filter((r) => {
+    if (!r || typeof r !== 'object') return false
+    const ks = keys || Object.keys(r)
+    for (const k of ks) {
+      const v = r[k]
+      if (v === null || v === undefined || typeof v === 'object') continue
+      if (String(v).toLowerCase().includes(q)) return true
+    }
+    return false
+  })
 }
 function pageSize(c) { return Number(c.page_size) || 20 }
 // 服务端分页时 total 由插件给出（不同接口字段不同：matched / total / …）
@@ -524,7 +575,7 @@ function columnsOf(c) {
   // 列集合按第一次加载的数据定下来，翻页时不要忽隐忽现
   if (s.cols) return s.cols
   if (!s.data) return cols.filter((col) => col.filler)
-  const list = rows(c)
+  const list = rawRows(c)
   // 只有零星几行有值（非 root 时只能看到自己的 socket）：整列隐藏，
   // 否则一列全是「—」比没有这一列更难看。
   const min = Math.max(2, Math.ceil(list.length * 0.2))
@@ -987,9 +1038,14 @@ onBeforeUnmount(() => {
 .plg-form { max-width: 620px; }
 .plg-field { width: 100%; }
 .plg-filter { width: 170px; }
+.plg-search { width: 180px; }
+.plg-facets { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.plg-facet { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.plg-facet-label { font-size: 12px; color: var(--el-text-color-secondary); }
 .plg-tree-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .plg-tree-path { margin-left: auto; word-break: break-all; }
 .plg-table .plg-tree-dir { cursor: pointer; }
+.plg-table .plg-tree-file { color: var(--el-text-color-regular); }
 .plg-num { width: 220px; }
 .plg-form-acts { display: flex; align-items: center; gap: 10px; padding-left: 96px; }
 .plg-hint { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }

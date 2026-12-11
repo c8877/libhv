@@ -151,7 +151,64 @@ const char* kUi = R"JSON({
        "confirm": "取消屏蔽该服务？"
       }
      ],
-     "empty": "没有可管理的服务"
+     "empty": "没有可管理的服务",
+     "search": {
+      "placeholder": "服务名 / 说明",
+      "keys": [
+       "unit",
+       "description"
+      ]
+     },
+     "facets": [
+      {
+       "key": "active",
+       "label": "运行",
+       "options": [
+        {
+         "label": "全部",
+         "value": ""
+        },
+        {
+         "label": "运行中",
+         "value": "active"
+        },
+        {
+         "label": "已停止",
+         "value": "inactive"
+        },
+        {
+         "label": "失败",
+         "value": "failed"
+        }
+       ]
+      },
+      {
+       "key": "enabled",
+       "label": "开机",
+       "options": [
+        {
+         "label": "全部",
+         "value": ""
+        },
+        {
+         "label": "已启用",
+         "value": "enabled"
+        },
+        {
+         "label": "已禁用",
+         "value": "disabled"
+        },
+        {
+         "label": "已屏蔽",
+         "value": "masked"
+        },
+        {
+         "label": "静态",
+         "value": "static"
+        }
+       ]
+      }
+     ]
     },
     {
      "id": "svc-log",
@@ -201,7 +258,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-svc",
     "服务管理",
-    "1.2.2",
+    "1.2.3",
     "systemd 服务列表、启停与 journal 日志",
     kUi,
     kOps,

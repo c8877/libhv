@@ -15,8 +15,8 @@ const h = require('../lib/harness')
   await p.waitForTimeout(8000)
 
   const tabs = await p.locator('.dev-tabs .el-tabs__item').allInnerTexts()
-  h.check('十二个主 tab', tabs.length === 12 && tabs[0] === '概览' &&
-    tabs[5] === '系统运维' && tabs[9] === '能力' && tabs[10] === '局域网' && tabs[11] === '插件', tabs)
+  h.check('十个主 tab', tabs.length === 10 && tabs[0] === '概览' &&
+    tabs[3] === '系统运维' && tabs[7] === '能力' && tabs[8] === '局域网' && tabs[9] === '插件', tabs)
 
   const kpis = await p.locator('.ov-kpi').count()
   h.check('四个 KPI', kpis === 4, kpis)
@@ -77,18 +77,9 @@ const h = require('../lib/harness')
   h.check('网络五个子 tab', netTabs.length === 5 && netTabs[0].includes('网卡'), netTabs)
   h.check('网卡有数据', (await p.locator('.net-table .el-table__body tbody tr').count()) >= 1)
 
-  await p.locator('.dev-tabs .el-tabs__item', { hasText: '存储' }).click()
-  await p.waitForTimeout(1200)
-  h.check('存储 tab 有挂载点', (await p.locator('.feat-panel .store-head').count()) >= 1)
-  h.check('概览已隐藏', (await p.locator('.ov-wrap').count()) === 0)
-
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '文件' }).click()
   await p.waitForTimeout(2000)
   h.check('文件管理器', (await p.locator('.crumb').count()) > 0)
-
-  await p.locator('.dev-tabs .el-tabs__item', { hasText: '服务' }).click()
-  await p.waitForTimeout(3000)
-  h.check('服务管理器', (await p.locator('.feat-panel table').count()) > 0)
 
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '进程' }).click()
   await p.waitForTimeout(1500)

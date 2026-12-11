@@ -45,7 +45,6 @@ SUITES=(
   admin/plugin-storage
   admin/ai-assist
   admin/files
-  admin/services
   admin/forms
   admin/metrics
   admin/relay-list
