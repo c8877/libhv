@@ -59,6 +59,16 @@ std::string capacityOnly(const std::string& mount, const std::string& path, cons
     return j.dump();
 }
 
+json mountsJson();
+
+// 界面需要挂载点下拉：快照本身不带全部分区，在这里补一份（statvfs 很快）。
+json withMounts(json body) {
+    if (!body.is_object()) body = json::object();
+    json m = mountsJson();
+    if (m.contains("rows")) body["mounts"] = m["rows"];
+    return body;
+}
+
 // 取当前快照。参数与 relay/本地页原来的请求完全一致，语义不变：
 // ensure=true 只让后台任务跑起来（老 relay 等结果，新 relay 靠推送）。
 json tree(const json& p) {
@@ -79,15 +89,15 @@ json tree(const json& p) {
         j["mount"] = mount;
         j["path"] = path;
         j["nodes"] = json::array();
-        return j;
+        return withMounts(j);
     }
     if (snap.has) {
         json body = json::parse(snap.body, nullptr, false);
-        if (body.is_object()) return body;
-        return json::parse(capacityOnly(mount, path, "error"), nullptr, false);
+        if (body.is_object()) return withMounts(body);
+        return withMounts(json::parse(capacityOnly(mount, path, "error"), nullptr, false));
     }
     // 还没扫出第一份快照：先给分区容量，前端据此显示「扫描中」而不是空白
-    return json::parse(capacityOnly(mount, path, snap.state), nullptr, false);
+    return withMounts(json::parse(capacityOnly(mount, path, snap.state), nullptr, false));
 }
 
 // 挂载点容量：只读 /proc/mounts + statvfs，不触发任何扫描。
@@ -213,15 +223,95 @@ const char* kUi = R"JSON({
      "page_size": 12,
      "refresh_ms": 15000,
      "columns": [
-      {"key": "mount", "label": "挂载点", "min_width": 160, "format": "mono"},
-      {"key": "fstype", "label": "类型", "width": 100},
-      {"key": "dev", "label": "设备", "min_width": 160, "format": "mono"},
-      {"key": "total_kb", "label": "总量", "width": 110, "format": "kbytes"},
-      {"key": "used_kb", "label": "已用", "width": 110, "format": "kbytes"},
-      {"key": "free_kb", "label": "可用", "width": 110, "format": "kbytes"},
-      {"key": "use_pct", "label": "使用率", "width": 90}
+      {
+       "key": "mount",
+       "label": "挂载点",
+       "min_width": 160,
+       "format": "mono"
+      },
+      {
+       "key": "fstype",
+       "label": "类型",
+       "width": 100
+      },
+      {
+       "key": "dev",
+       "label": "设备",
+       "min_width": 160,
+       "format": "mono"
+      },
+      {
+       "key": "total_kb",
+       "label": "总量",
+       "width": 110,
+       "format": "kbytes"
+      },
+      {
+       "key": "used_kb",
+       "label": "已用",
+       "width": 110,
+       "format": "kbytes"
+      },
+      {
+       "key": "free_kb",
+       "label": "可用",
+       "width": 110,
+       "format": "kbytes"
+      },
+      {
+       "key": "use_pct",
+       "label": "使用率",
+       "width": 90
+      }
      ],
      "empty": "没有可显示的挂载点"
+    },
+    {
+     "id": "storage-tree",
+     "type": "tree",
+     "title": "目录占用",
+     "sub": "选挂载点后点「开始扫描」；点目录进入，扫描在后台进行",
+     "load": "tree",
+     "load_params": {
+      "mount": "/",
+      "depth": 1
+     },
+     "filter": {
+      "key": "mount",
+      "options_from": "rows",
+      "option_label": "mount",
+      "option_value": "mount",
+      "auto_first": true,
+      "placeholder": "选择挂载点"
+     },
+     "refresh_ms": 3000,
+     "columns": [
+      {
+       "key": "p",
+       "label": "目录",
+       "min_width": 240,
+       "mono": true
+      },
+      {
+       "key": "b",
+       "label": "大小",
+       "width": 110,
+       "format": "bytes"
+      },
+      {
+       "key": "n",
+       "label": "文件数",
+       "width": 100
+      },
+      {
+       "key": "t",
+       "label": "类型",
+       "width": 80
+      }
+     ],
+     "empty": "扫描中或没有子目录",
+     "lazy": true,
+     "options_load": "mounts"
     }
    ]
   }
@@ -232,8 +322,8 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-storage",
     "分区目录统计",
-    "1.2.1",
-    "挂载点容量、目录占用扫描与结果缓存",
+    "1.2.2",
+    "挂载点容量、目录占用浏览与结果缓存",
     kUi,
     kOps,
     "all",

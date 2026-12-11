@@ -1,10 +1,10 @@
 {
   "id": "sysinfo-storage",
   "name": "分区目录统计",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "arch": "all",
   "description": "目录占用扫描、进度快照与结果缓存",
   "agent_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "插件页新增挂载点容量表（不触发扫描），目录明细仍在存储页"
+  "changelog": "插件页支持挂载点选择与目录逐层浏览（点目录进入、返回上级、重新扫描）"
 }

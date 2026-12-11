@@ -72,6 +72,44 @@
           </div>
         </template>
 
+        <template v-else-if="c.type === 'tree'">
+          <!-- 目录统计：快照是扁平节点（d=相对层级），一次只展示直接子目录，点目录重新以该目录为根取数 -->
+          <div class="plg-tree-bar">
+            <el-button v-if="!st(c).started" type="primary" size="small" :loading="st(c).loading"
+                       @click="treeStart(c)">开始扫描</el-button>
+            <el-select v-if="c.filter" v-model="st(c).filter" size="small" class="plg-filter"
+                       :placeholder="c.filter.placeholder || '选择挂载点'"
+                       @change="() => onFilter(c)">
+              <el-option v-for="o in filterOptions(c)" :key="o.value" :label="o.label" :value="o.value" />
+            </el-select>
+            <el-button size="small" :disabled="!st(c).treePath" @click="treeUp(c)">上一级</el-button>
+            <el-button size="small" :loading="st(c).loading" @click="treeRescan(c)">重新扫描</el-button>
+            <el-tag size="small" :type="treeStateType(c)">{{ treeStateText(c) }}</el-tag>
+            <span class="plg-hint plg-tree-path">{{ st(c).treePath || treeRoot(c) || '/' }}</span>
+          </div>
+          <el-table :data="treeRows(c)" size="small" class="plg-table" :max-height="c.max_height || 420"
+                    :row-class-name="({ row }) => (row.t === 'd' ? 'plg-tree-dir' : '')"
+                    @row-click="(row) => treeEnter(c, row)">
+            <el-table-column v-for="col in c.columns" :key="col.key" :prop="col.key" :label="col.label"
+                             :width="col.width" :min-width="col.min_width || 120"
+                             :align="col.format === 'bytes' || col.format === 'kbytes' ? 'right' : 'left'"
+                             show-overflow-tooltip>
+              <template #default="{ row }">
+                <span v-if="col.key === 'p'" :class="{ mono: true }">{{ row.__name }}</span>
+                <span v-else :class="{ mono: col.format === 'mono' }">{{ fmt(row[col.key], col.format, col) }}</span>
+              </template>
+            </el-table-column>
+            <template #empty>
+              <el-empty :description="st(c).err ? '未能读取' : (c.empty || '暂无数据')" :image-size="46" />
+            </template>
+          </el-table>
+          <div class="plg-hint plg-table-hint">
+            共 {{ treeInfo(c).entries }} 项 · {{ fmt(treeInfo(c).bytes, 'bytes') }}
+            <template v-if="treeInfo(c).state === 'running'">· 扫描中，列表会继续刷新</template>
+            <template v-else-if="treeInfo(c).truncated">· 结果已截断</template>
+          </div>
+        </template>
+
         <template v-else-if="c.type === 'form'">
           <el-form :ref="(el) => setFormRef(c, el)" :model="st(c).form" :rules="rulesOf(c)"
                    label-width="96px" class="plg-form" @submit.prevent>
@@ -243,6 +281,7 @@ function cardParams(c, extra) {
   const s = st(c)
   const out = Object.assign({}, c.params || {}, c.load_params || {}, extra || {})
   if (c.filter && s.filter !== '' && s.filter !== undefined && s.filter !== null) out[c.filter.key] = s.filter
+  if (c.type === 'tree' && s.treePath) out.path = s.treePath
   if (c.server_page) {
     out.page = s.page
     out.page_size = pageSize(c)
@@ -363,7 +402,8 @@ function textOf(c) {
 function filterOptions(c) {
   const f = c.filter || {}
   if (f.options) return f.options
-  const arr = vget(st(c).data, f.options_from) || []
+  // options_load 的返回是整份数据（如 {rows:[...]}），按 options_from 取数组
+  const arr = (vget(st(c).options, f.options_from) || vget(st(c).data, f.options_from) || [])
   return arr.map((x) => ({
     label: String(x[f.option_label] !== undefined ? x[f.option_label] : (x.label || x.name || x)),
     value: f.option_value ? x[f.option_value] : (x.value !== undefined ? x.value : (x.id !== undefined ? x.id : x)),
@@ -372,6 +412,8 @@ function filterOptions(c) {
 function onFilter(c) {
   const s = st(c)
   s.page = 1
+  if (c.type === 'tree') s.treePath = ''
+  if (c.lazy && !s.started) return
   loadCard(c)
 }
 function initFilter(c) {
@@ -387,6 +429,69 @@ function initFilter(c) {
     return true
   }
   return false
+}
+
+// ---- 目录统计卡片 ----
+function treeRoot(c) {
+  const d = st(c).data || {}
+  return d.path || (c.load_params && c.load_params.mount) || ''
+}
+function treeRows(c) {
+  const d = st(c).data || {}
+  const base = (st(c).treePath || treeRoot(c) || '').replace(/\/$/, '')
+  return (d.nodes || [])
+    .filter((n) => Number(n.d) === 1)
+    .map((n) => {
+      let name = String(n.p || '')
+      if (base && name.startsWith(base + '/')) name = name.slice(base.length + 1)
+      return Object.assign({}, n, { __name: name })
+    })
+}
+function treeInfo(c) {
+  const d = st(c).data || {}
+  return { entries: d.entries || 0, bytes: d.bytes || 0, state: d.state || '', truncated: !!d.truncated }
+}
+function treeStateText(c) {
+  const stt = treeInfo(c).state
+  if (stt === 'done') return '已完成'
+  if (stt === 'running') return '扫描中'
+  if (stt === 'queued' || stt === 'starting') return '排队中'
+  return st(c).loading ? '读取中' : '就绪'
+}
+function treeStateType(c) {
+  const stt = treeInfo(c).state
+  if (stt === 'done') return 'success'
+  if (stt === 'running' || stt === 'queued' || stt === 'starting') return 'warning'
+  return 'info'
+}
+function treeEnter(c, row) {
+  if (!row || row.t !== 'd') return
+  st(c).treePath = row.p
+  st(c).page = 1
+  loadCard(c)
+}
+function treeUp(c) {
+  const s = st(c)
+  // 以用户选中的挂载点为根：筛选项会覆盖 load_params.mount，返回上级到根即停止
+  const sel = s.filter || (c.load_params && c.load_params.mount) || '/'
+  const mount = String(sel).replace(/\/$/, '') || '/'
+  const cur = (s.treePath || '').replace(/\/$/, '')
+  if (!cur || cur === mount) {
+    s.treePath = ''
+    return loadCard(c)
+  }
+  const cut = cur.lastIndexOf('/')
+  const parent = cut > 0 ? cur.slice(0, cut) : ''
+  s.treePath = parent.length > mount.length ? parent : ''
+  loadCard(c)
+}
+function treeStart(c) {
+  st(c).started = true
+  loadCard(c)
+}
+function treeRescan(c) {
+  st(c).started = true
+  loadCard(c, { force: 1 })
 }
 
 function rows(c) {
@@ -528,12 +633,24 @@ function initForm(c) {
   }
 }
 
-async function loadCard(c) {
+// 昂贵卡片（目录扫描）只先取筛选项，等用户点「开始扫描」再真正执行
+async function loadOptions(c) {
+  if (!c.options_load) return
+  const s = st(c)
+  try {
+    const r = await call(c.options_load, {})
+    if (r && r.ok === true) s.options = r.data || {}
+  } catch (e) {
+    // 选项拉不到就让用户手填/稍后重试，不阻塞卡片
+  }
+}
+
+async function loadCard(c, extra) {
   if (!c.load || !props.available) return
   const s = st(c)
   s.loading = true
   s.err = ''
-  const params = cardParams(c)
+  const params = cardParams(c, extra)
   const sig = props.pluginId + '|' + c.load + '|' + JSON.stringify(params)
   try {
     // 同一轮里两张卡片用同一个 op/参数（如 core 配置 + 转储文件）只发一次请求
@@ -550,6 +667,8 @@ async function loadCard(c) {
       return
     }
     s.data = r.data || {}
+    s.started = true
+    armRefresh(c)
     initForm(c)
     // 首次拿到选项后自动选中默认项，再按该项取一次数据（第二次不会再次触发）
     if (initFilter(c)) {
@@ -650,6 +769,7 @@ async function submitForm(c) {
 function armRefresh(c) {
   const key = cardKey(c)
   if (!c.refresh_ms || !c.load || refreshTimers.has(key)) return
+  if (c.lazy && !st(c).started) return
   const t = setInterval(() => {
     if (document.hidden || st(c).loading) return
     loadCard(c)
@@ -804,7 +924,12 @@ function sendStream(c) {
   ws.send(JSON.stringify({ op: 'write', data: b64Of(data + (c.send_cr === false ? '' : '\r')) }))
 }
 
-onMounted(() => props.cards.forEach((c) => { initForm(c); loadCard(c); armRefresh(c) }))
+onMounted(() => props.cards.forEach((c) => {
+  initForm(c)
+  if (c.options_load) loadOptions(c)
+  if (!c.lazy) loadCard(c)
+  armRefresh(c)
+}))
 function closeAllStreams() {
   streamSockets.forEach((ws) => {
     try { ws.close() } catch (e) { /* 已经断开 */ }
@@ -817,7 +942,12 @@ watch(() => props.cards, (v) => {
   resultTimers.forEach((t) => clearInterval(t))
   resultTimers.clear()
   closeAllStreams()
-  ;(v || []).forEach((c) => { initForm(c); loadCard(c); armRefresh(c) })
+  ;(v || []).forEach((c) => {
+    initForm(c)
+    if (c.options_load) loadOptions(c)
+    if (!c.lazy) loadCard(c)
+    armRefresh(c)
+  })
 })
 watch(() => props.available, (on) => { if (on) props.cards.forEach(loadCard) })
 onBeforeUnmount(() => {
@@ -842,6 +972,9 @@ onBeforeUnmount(() => {
 .plg-form { max-width: 620px; }
 .plg-field { width: 100%; }
 .plg-filter { width: 170px; }
+.plg-tree-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.plg-tree-path { margin-left: auto; word-break: break-all; }
+.plg-table .plg-tree-dir { cursor: pointer; }
 .plg-num { width: 220px; }
 .plg-form-acts { display: flex; align-items: center; gap: 10px; padding-left: 96px; }
 .plg-hint { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
