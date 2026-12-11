@@ -1172,3 +1172,55 @@ json opSpi() {
     d["masters"] = masters;
     return okData("spi", d);
 }
+
+// 串口列表：插件控制台按发现的端口直接打开，不再依赖 relay 里预先配好的别名。
+// 真实串口 + /dev/pts（联调/测试用的伪终端）。虚拟控制台 tty0..63 不算。
+json opSerial(const json&) {
+    json ports = json::array();
+    std::set<std::string> seen;
+
+    auto addPort = [&](const std::string& path, const std::string& name) {
+        if (seen.count(path)) return;
+        seen.insert(path);
+        json p;
+        p["path"] = path;
+        p["name"] = name;
+        std::string driver;
+        char buf[512] = {0};
+        std::string link = "/sys/class/tty/" + name + "/device/driver";
+        ssize_t n = readlink(link.c_str(), buf, sizeof(buf) - 1);
+        if (n > 0) {
+            std::string t(buf, (size_t)n);
+            size_t slash = t.find_last_of('/');
+            driver = slash == std::string::npos ? t : t.substr(slash + 1);
+        }
+        p["driver"] = driver;
+        ports.push_back(p);
+    };
+
+    static const char* kPrefixes[] = {"/dev/ttyS", "/dev/ttyUSB", "/dev/ttyACM", "/dev/ttyAMA", "/dev/ttyXRUSB", "/dev/rfcomm"};
+    std::vector<std::string> devs = listDir("/dev");
+    for (size_t i = 0; i < devs.size(); ++i) {
+        std::string full = std::string("/dev/") + devs[i];
+        for (size_t k = 0; k < sizeof(kPrefixes) / sizeof(kPrefixes[0]); ++k) {
+            if (full.rfind(kPrefixes[k], 0) == 0) {
+                addPort(full, devs[i]);
+                break;
+            }
+        }
+    }
+    std::vector<std::string> ptss = listDir("/dev/pts");
+    for (size_t i = 0; i < ptss.size(); ++i) {
+        if (ptss[i].empty() || !isdigit((unsigned char)ptss[i][0])) continue;
+        addPort("/dev/pts/" + ptss[i], "pts/" + ptss[i]);
+    }
+
+    std::sort(ports.begin(), ports.end(), [](const json& a, const json& b) {
+        return a.value("path", std::string()) < b.value("path", std::string());
+    });
+    json d;
+    d["ports"] = ports;
+    d["count"] = (long long)ports.size();
+    return okData("serial", d);
+}
+

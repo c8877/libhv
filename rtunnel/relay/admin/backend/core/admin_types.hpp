@@ -370,6 +370,9 @@ bool handleAgentWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel
 bool handleTtyWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
 bool handleTtyWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg);
 bool handleTtyWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel);
+bool handlePluginWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
+bool handlePluginWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg);
+bool handlePluginWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel);
 // 串口日志下载（api_tty_ws.cpp，api_agents 注册）与每小时清理
 void adminTtyLogDownload(const AdminDeps& d, const HttpContextPtr& ctx);
 void cleanupTtyLogsIn(const AdminDeps& d);

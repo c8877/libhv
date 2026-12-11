@@ -11,7 +11,7 @@ const GROUPS = [
   ['sysop-svc', '服务管理', ['服务']],
   ['sysop-sec', '安全与账号', ['防火墙', '用户']],
   ['sysop-net', '网络管理', ['地址', '连通性', '配置']],
-  ['sysop-dev', '外设', ['USB', 'GPIO', 'Wi-Fi', '4G', '蓝牙', 'I2C', 'SPI']],
+  ['sysop-dev', '外设', ['USB', 'GPIO', 'Wi-Fi', '4G', '蓝牙', 'I2C', 'SPI', '串口']],
   ['sysinfo-proc', '进程快照', ['进程']],
   ['sysinfo-net', '网络快照', ['连接']],
   ['sysinfo-storage', '分区目录统计', ['统计']],

@@ -52,6 +52,7 @@ struct Entry {
     std::string doc_md;                             // 当前版本 README
     void* handle = nullptr;
     rt_plugin_invoke_fn invoke = nullptr;
+    rt_plugin_stream_fn streamfn = nullptr;
     rt_plugin_free_fn freefn = nullptr;
     rt_plugin_shutdown_fn shutdown = nullptr;
     std::mutex mu;
@@ -459,6 +460,7 @@ bool doLoad(const std::string& id, std::shared_ptr<Entry> e, std::string& err) {
     }
     auto entry = (rt_plugin_entry_fn)dlsym(h, "rt_plugin_entry");
     auto invoke = (rt_plugin_invoke_fn)dlsym(h, "rt_plugin_invoke");
+    auto streamfn = (rt_plugin_stream_fn)dlsym(h, "rt_plugin_stream");
     auto freefn = (rt_plugin_free_fn)dlsym(h, "rt_plugin_free");
     auto initfn = (rt_plugin_init_fn)dlsym(h, "rt_plugin_init");
     auto shutdown = (rt_plugin_shutdown_fn)dlsym(h, "rt_plugin_shutdown");
@@ -511,6 +513,7 @@ bool doLoad(const std::string& id, std::shared_ptr<Entry> e, std::string& err) {
     }
     e->handle = h;
     e->invoke = invoke;
+    e->streamfn = streamfn;
     e->freefn = freefn;
     e->shutdown = shutdown;
     e->info = ni;
@@ -1062,6 +1065,67 @@ CallResult call(const std::string& id, const std::string& op, const std::string&
     r.ok = j.value("ok", false);
     r.body = std::move(body);
     return r;
+}
+
+bool streamSpec(const std::string& id, const std::string& op, const std::string& params_json,
+                std::string& spec, std::string& err) {
+    auto e = findEntry(id);
+    if (!e) {
+        err = "插件不存在";
+        return false;
+    }
+    rt_plugin_stream_fn streamfn = nullptr;
+    rt_plugin_free_fn freefn = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(e->mu);
+        if (!e->info.loaded || e->dropping) {
+            err = e->info.error.empty() ? "插件未加载" : e->info.error;
+            return false;
+        }
+        if (!e->streamfn) {
+            err = "插件不支持流式操作";
+            return false;
+        }
+        for (auto& o : e->info.ops) {
+            if (o.name == op) {
+                streamfn = e->streamfn;
+                freefn = e->freefn;
+                ++e->inflight;
+                break;
+            }
+        }
+    }
+    if (!streamfn) {
+        err = "插件未声明该操作: " + op;
+        return false;
+    }
+    tlsDataDir = pluginDataDir(id);
+    char* out = streamfn(op.c_str(), params_json.c_str());
+    std::string body;
+    if (out) {
+        body.assign(out);
+        freefn(out);
+    }
+    {
+        std::lock_guard<std::mutex> lk(e->mu);
+        --e->inflight;
+        e->cv.notify_all();
+    }
+    if (!out || body.size() > 16384) {
+        err = "插件没有返回有效的流描述";
+        return false;
+    }
+    json j = json::parse(body, nullptr, false);
+    if (j.is_discarded() || !j.is_object()) {
+        err = "插件返回了非法 JSON";
+        return false;
+    }
+    if (!j.value("ok", false)) {
+        err = j.value("error", std::string("插件拒绝打开流"));
+        return false;
+    }
+    spec = std::move(body);
+    return true;
 }
 
 bool install(const std::string& filename, const std::string& data, std::string& err,

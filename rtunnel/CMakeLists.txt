@@ -97,6 +97,7 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/device/api_proxy_ws.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/api_tty.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/api_tty_ws.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/device/api_plugin_ws.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/proxy_util.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/terminal.cpp
     # deploy：部署主机与作业、一键安装、分发包

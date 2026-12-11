@@ -456,3 +456,8 @@ int openSvcStream(const ProxyDeps& deps, const std::string& devid, std::string& 
     op.push_back((char)1);   // trusted：relay 已完成用户认证
     return openBuiltinStream(deps, devid, rtnp::OPEN_SVC, op, "admin-svc", err);
 }
+
+int openPluginStream(const ProxyDeps& deps, const std::string& devid, const std::string& payload,
+                     std::string& err) {
+    return openBuiltinStream(deps, devid, rtnp::OPEN_PLUGIN, payload, "admin-plugin", err);
+}

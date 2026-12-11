@@ -5,5 +5,13 @@
 
 #include "rtnp/codec.hpp"
 
+#include <string>
+#include <vector>
+
 hio_t* shellSpawnPty(hloop_t* loop, void* ctx, hread_cb read_cb, hclose_cb close_cb,
                      pid_t* out_pid);
+
+// 起一条只读命令流（stdout+stderr 合并到同一管道，stdin 接 /dev/null）。
+// 用于插件声明的 cmd 流（日志跟随、持续采样），不适合需要交互的命令。
+hio_t* cmdSpawnPipe(hloop_t* loop, void* ctx, const std::vector<std::string>& argv,
+                    hread_cb read_cb, hclose_cb close_cb, pid_t* out_pid);

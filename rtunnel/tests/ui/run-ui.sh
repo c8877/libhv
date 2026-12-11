@@ -41,6 +41,7 @@ SUITES=(
   admin/plugin-svc
   admin/plugin-proc
   admin/plugin-dev
+  admin/plugin-serial
   admin/ai-assist
   admin/files
   admin/services
@@ -182,14 +183,24 @@ trap 'exit 143' TERM INT
 # ---- 启动 relay + 两台 agent ---------------------------------------------
 echo "临时目录 $T  relay=$AP admin=$AP local=$LP client=$CP client2=$CP2"
 
-# 串口用例要真实的 tty：起两个守护进程各持有自己的 PTY，把 slave 路径给 agent
+# 串口用例要真实的 tty：起两个守护进程各持有自己的 PTY，把 slave 路径给 agent。
+# master 侧做回环（读到什么写回什么），让串口控制台能验证双向收发。
 mkpty() {
   local out=$1
   python3 - "$out" <<'PY' &
-import os, pty, sys, time
+import os, pty, sys, threading, time
 out = sys.argv[1]
 m, s = pty.openpty()
 open(out, 'w').write(os.ttyname(s))
+def echo():
+    while True:
+        try:
+            d = os.read(m, 1024)
+            if d:
+                os.write(m, d)
+        except OSError:
+            break
+threading.Thread(target=echo, daemon=True).start()
 try:
     while True:
         time.sleep(3600)

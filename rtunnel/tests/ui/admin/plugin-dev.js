@@ -16,7 +16,7 @@ const h = require('../lib/harness')
 
   // 分组必须与旧界面能力对齐，缺一组就是功能丢失
   const tabs = (await p.locator('.plg-tabs .el-tabs__item').allInnerTexts()).map((x) => x.trim())
-  for (const g of ['USB', 'GPIO', 'Wi-Fi', '4G', '蓝牙', 'I2C', 'SPI']) {
+  for (const g of ['USB', 'GPIO', 'Wi-Fi', '4G', '蓝牙', 'I2C', 'SPI', '串口']) {
     h.check('外设有 ' + g + ' 分组', tabs.includes(g), tabs.join(','))
   }
 
@@ -52,6 +52,17 @@ const h = require('../lib/harness')
   h.check('Wi-Fi 无硬件不报错', wifiAlerts === 0, wifiAlerts)
   const connect = p.locator('.plg-card').filter({ hasText: '连接 Wi-Fi' }).first()
   h.check('Wi-Fi 有连接表单', (await connect.locator('.el-form').count()) > 0, '')
+
+  // 串口：控制台卡片要有端口筛选、波特率与连接按钮（真机才有端口）
+  await p.locator('.plg-tabs .el-tabs__item', { hasText: '串口' }).first().click()
+  await p.waitForTimeout(900)
+  const serial = p.locator('.plg-card').filter({ hasText: '串口控制台' }).first()
+  h.check('串口控制台有端口筛选', (await serial.locator('.plg-filter').count()) > 0, '')
+  h.check('串口控制台有连接按钮', (await serial.locator('button', { hasText: '连接' }).count()) > 0, '')
+  const baud = (await serial.innerText()).replace(/\s+/g, ' ')
+  h.check('串口控制台显示波特率', /115200/.test(baud), baud.slice(0, 60))
+  await serial.scrollIntoViewIfNeeded()
+  await h.shot(p, 'serial-console')
 
   h.check('外设插件无 JS 错误', errs.length === 0, errs.slice(0, 3))
   await b.close()

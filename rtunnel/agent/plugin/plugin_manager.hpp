@@ -88,6 +88,11 @@ struct CallResult {
 };
 CallResult call(const std::string& id, const std::string& op, const std::string& params_json);
 
+// 流式 op：插件需导出可选的 rt_plugin_stream，返回执行描述（cmd/tty），
+// 由 agent 建立并持有流的生命周期。spec 是描述 JSON（已校验为对象）。
+bool streamSpec(const std::string& id, const std::string& op, const std::string& params_json,
+                std::string& spec, std::string& err);
+
 // 安装/更新：data 可以是 ELF（单个 .so）或 tar.gz（含 plugin.json + lib<id>.so
 // + README.md）。同版本重复安装会覆盖并重载。
 // out_id/out_version 可选：调用方（设备页安装、批量部署）需要知道到底装的是哪个

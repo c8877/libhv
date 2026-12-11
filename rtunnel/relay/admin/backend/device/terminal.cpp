@@ -177,6 +177,11 @@ void adminWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, const H
         handleSvcWsOpenIn(d, channel, req);
         return;
     }
+    if (req->path.compare(0, 11, "/ws/plugin/") == 0) {
+        // 缺少 /<plugin>/<op> 时鉴权不会执行，必须显式断开，避免留下空连接
+        if (!handlePluginWsOpenIn(d, channel, req)) channel->close();
+        return;
+    }
     // WebSocket 用会话 Cookie 鉴权；devid 由 query 指定，身份固定为管理台内部代理
     std::string devid;
     for (const auto& kv : req->query_params) {
@@ -228,6 +233,7 @@ void adminWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, const H
 }
 
 void adminWsMessage(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg) {
+    if (handlePluginWsMessageIn(d, channel, msg)) return;
     if (handleTtyWsMessageIn(d, channel, msg)) return;
     if (handleAgentWsMessageIn(d, channel, msg)) return;
     if (handleDeviceWsMessageIn(d, channel, msg)) return;
@@ -265,6 +271,7 @@ void adminWsMessage(const AdminDeps& d, const WebSocketChannelPtr& channel, cons
 
 void adminWsClose(const AdminDeps& d, const WebSocketChannelPtr& channel) {
     unregisterConsoleWsOf(d, channel.get());
+    if (handlePluginWsCloseIn(d, channel)) return;
     if (handleTtyWsCloseIn(d, channel)) return;
     if (handleAgentWsCloseIn(d, channel)) return;
     if (handleDeviceWsCloseIn(d, channel)) return;

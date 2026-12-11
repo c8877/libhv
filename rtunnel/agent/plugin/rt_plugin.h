@@ -11,6 +11,14 @@
 // 可选：
 //   int   rt_plugin_init(const rt_host_api* host);   // 0 成功
 //   void  rt_plugin_shutdown(void);
+//   char* rt_plugin_stream(const char* op, const char* params_json);
+//        // 流式 op：返回一次性执行描述（JSON），由宿主建立并管理流，
+//        // 内存用 rt_plugin_free 释放。描述格式：
+//        //   {"ok":true,"kind":"cmd","argv":["journalctl","-f",...]}
+//        //   {"ok":true,"kind":"tty","path":"/dev/ttyS0","baud":115200,
+//        //    "readonly":true}
+//        //   {"ok":false,"error":"..."}
+//        // 宿主只执行描述里的动作，不接受插件自己开 fd/起线程。
 //
 // 线程模型：invoke 可能被多个线程并发调用，插件自己保证线程安全；宿主只保证
 // unload 等待所有进行中的 invoke 返回后才 dlclose。shutdown 返回后插件不得再
@@ -67,6 +75,7 @@ typedef const rt_plugin_desc* (*rt_plugin_entry_fn)(void);
 typedef int (*rt_plugin_init_fn)(const rt_host_api* host);
 typedef void (*rt_plugin_shutdown_fn)(void);
 typedef char* (*rt_plugin_invoke_fn)(const char* op, const char* params_json);
+typedef char* (*rt_plugin_stream_fn)(const char* op, const char* params_json);
 typedef void (*rt_plugin_free_fn)(char* s);
 
 #ifdef __cplusplus

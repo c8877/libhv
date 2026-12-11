@@ -24,6 +24,7 @@ void RelayServer::handleClientOpen(RelayConn* c, rtnp::Frame* f) {
             bool is_fs = (f->flags & rtnp::OPEN_FS) != 0;
             bool is_svc = (f->flags & rtnp::OPEN_SVC) != 0;
             bool is_lan = (f->flags & rtnp::OPEN_LAN) != 0;
+            bool is_plugin = (f->flags & rtnp::OPEN_PLUGIN) != 0;
             uint16_t port = 0;
             uint8_t fs_rw = 0;
             std::string lan_host;
@@ -34,7 +35,7 @@ void RelayServer::handleClientOpen(RelayConn* c, rtnp::Frame* f) {
                 // OPEN_LAN：devid + 子网目标 host + port
                 lan_host = r.strBytes();
                 port = r.u16();
-            } else if (!is_tty) {
+            } else if (!is_tty && !is_plugin) {
                 // OPEN_TTY 的 payload 是 devid + tty_path + termios，没有端口
                 port = r.u16();
             }
@@ -44,7 +45,7 @@ void RelayServer::handleClientOpen(RelayConn* c, rtnp::Frame* f) {
                 r.str(tty_path, sizeof(tty_path));
             }
             if (r.err || devid[0] == '\0' || (is_lan && lan_host.empty()) ||
-                (!is_shell && !is_tty && !is_fs && !is_svc && !is_lan && port == 0)) {
+                (!is_shell && !is_tty && !is_fs && !is_svc && !is_lan && !is_plugin && port == 0)) {
                 sendErr(c->io, rtnp::OPEN_FAIL, f->sid, rtnp::PROTOCOL_ERROR, "bad open");
                 return;
             }
@@ -123,7 +124,7 @@ void RelayServer::handleClientOpen(RelayConn* c, rtnp::Frame* f) {
             s->a = c; s->a_sid = f->sid;
             s->c = agent; s->c_sid = ++agent->next_c_sid;
             s->port = port;
-            s->kind = is_tty ? "tty" : (is_fs ? "fs" : (is_svc ? "svc" : (is_shell ? "shell" : "port")));
+            s->kind = is_tty ? "tty" : (is_fs ? "fs" : (is_svc ? "svc" : (is_plugin ? "plugin" : (is_shell ? "shell" : "port"))));
             s->opened_at_ms = s->last_active_ms = hloop_now_ms(loop);
             // 只读串口在 relay 侧也拦写方向：老 agent 不认识只读标志，不能只依赖它
             s->a_readonly = is_tty &&
@@ -149,6 +150,11 @@ void RelayServer::handleClientOpen(RelayConn* c, rtnp::Frame* f) {
                 w.str(lan_host.c_str());
                 w.u16(port);
                 rtnp::send(agent->io, rtnp::OPEN, s->c_sid, w.data, (uint16_t)w.len, f->flags);
+            } else if (is_plugin) {
+                // 插件流：去掉 devid 前缀，余下是 {"id","op","params"} JSON
+                size_t off = f->len - r.remaining();
+                rtnp::send(agent->io, rtnp::OPEN, s->c_sid, f->payload + off,
+                           (uint16_t)r.remaining(), f->flags);
             } else {
                 rtnp::Writer w;
                 w.u16(port);

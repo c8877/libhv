@@ -43,8 +43,9 @@ struct LocalStream {
     uint32_t unacked = 0;
     rtnp::Buffer pending;
     htimer_t* close_timer = nullptr; // 半关闭 60s 超时
-    pid_t child_pid = -1;            // shell 子进程（is_shell 时）
+    pid_t child_pid = -1;            // shell / 插件命令子进程
     int is_shell = 0;                // OPEN_SHELL：pty 而非 TCP socket
+    int is_plugin_cmd = 0;           // OPEN_PLUGIN(cmd)：管道命令流，关闭时按进程组发信号
     int is_fs = 0;                   // OPEN_FS：文件管理协议流
     rtfs::Session* fs_session = nullptr;
     int is_svc = 0;                  // OPEN_SVC：服务管理协议流

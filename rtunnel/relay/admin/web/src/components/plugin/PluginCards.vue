@@ -114,6 +114,38 @@
           </div>
         </template>
 
+        <template v-else-if="c.type === 'stream'">
+          <!-- 流式通道：串口控制台这类需要持续收发的场景，不再靠轮询或单次取 N 行 -->
+          <div class="plg-stream-bar">
+            <template v-for="f in c.fields || []" :key="f.key">
+              <span class="plg-hint">{{ f.label }}</span>
+              <el-select v-if="f.type === 'select'" v-model="st(c).form[f.key]" size="small" class="plg-stream-sel">
+                <el-option v-for="o in optionsOf(c, f)" :key="o.value" :label="o.label" :value="o.value" />
+              </el-select>
+              <el-input-number v-else-if="f.type === 'number'" v-model="st(c).form[f.key]" size="small"
+                               :min="f.min" :max="f.max" controls-position="right" class="plg-stream-num" />
+              <el-switch v-else-if="f.type === 'switch'" v-model="st(c).form[f.key]" />
+            </template>
+            <el-button size="small" :type="st(c).stream.on ? 'danger' : 'primary'"
+                       :loading="st(c).stream.connecting" @click="toggleStream(c)">
+              {{ st(c).stream.on ? '断开' : '连接' }}
+            </el-button>
+            <el-tag size="small" effect="plain" :type="st(c).stream.on ? 'success' : 'info'">
+              {{ st(c).stream.on ? '已连接' : '未连接' }}
+            </el-tag>
+            <span class="spacer" />
+            <el-button link size="small" @click="clearStream(c)">清空</el-button>
+            <el-button link size="small" @click="copyText(st(c).stream.buf)">复制</el-button>
+          </div>
+          <el-alert v-if="st(c).stream.err" type="error" :closable="false" show-icon :title="st(c).stream.err" />
+          <pre :ref="(el) => setStreamRef(c, el)" class="plg-pre plg-stream-out">{{ st(c).stream.buf || c.empty || '未连接' }}</pre>
+          <div v-if="c.allow_input !== false" class="plg-stream-in">
+            <el-input v-model="st(c).stream.input" size="small" :placeholder="st(c).stream.ro ? '只读模式' : '输入内容，回车发送'"
+                      :disabled="!st(c).stream.on || st(c).stream.ro" @keyup.enter="sendStream(c)" />
+            <el-button size="small" :disabled="!st(c).stream.on || st(c).stream.ro" @click="sendStream(c)">发送</el-button>
+          </div>
+        </template>
+
         <template v-else-if="c.type === 'text'">
           <div v-if="c.meta && c.meta.length" class="plg-meta">
             <el-tag v-for="m in c.meta" :key="m.key" size="small" effect="plain">
@@ -174,11 +206,18 @@ const inflight = new Map()
 // 卡片的自动刷新与日志跟随：定时器按卡片 id 存，卸载/切插件时统一清掉
 const refreshTimers = new Map()
 const resultTimers = new Map()
+// 流的 WebSocket 不放进 reactive：代理过的实例调 send/close 容易丢 this
+const streamSockets = new Map()
+const streamRefs = {}
 
 function st(c) {
   const key = cardKey(c)
   if (!state[key]) {
-    state[key] = { data: null, err: '', loading: false, saving: false, form: {}, page: 1, sort: null, result: null, cols: null, filter: '' }
+    state[key] = {
+      data: null, err: '', loading: false, saving: false, form: {}, page: 1, sort: null,
+      result: null, cols: null, filter: '',
+      stream: { on: false, connecting: false, ro: false, err: '', buf: '', input: '' },
+    }
   }
   return state[key]
 }
@@ -645,12 +684,137 @@ function armResult(c, params) {
   resultTimers.set(key, t)
 }
 
+// ------------------------------------------------------------ 流式通道
+// 卡片声明 stream.op 后由 relay 的 /ws/plugin/<devid>/<plugin>/<op> 打开；
+// 参数 = params + 筛选值 + 表单字段，和普通卡片取值规则一致。
+function streamParams(c) {
+  const out = Object.assign({}, c.params || {})
+  if (c.filter && st(c).filter !== '' && st(c).filter !== undefined) out[c.filter.key] = st(c).filter
+  for (const f of c.fields || []) {
+    const v = st(c).form[f.key]
+    if (v !== undefined && v !== null && v !== '') out[f.key] = v
+  }
+  return out
+}
+function streamUrl(c, params) {
+  const proto = location.protocol === 'https:' ? 'wss://' : 'ws://'
+  const q = new URLSearchParams({ params: JSON.stringify(params) })
+  // 只读模式不申请写权限：没有 plugin.write 的账号也能看串口输出
+  const roField = (c.fields || []).find((f) => f.key === 'readonly')
+  const readonly = !!(roField && st(c).form[roField.key])
+  if (c.stream.write && !readonly) q.set('write', '1')
+  return proto + location.host + '/ws/plugin/' + encodeURIComponent(props.devid) + '/' +
+    encodeURIComponent(props.pluginId) + '/' + encodeURIComponent(c.stream.op) + '?' + q.toString()
+}
+function setStreamRef(c, el) {
+  if (el) streamRefs[cardKey(c)] = el
+}
+function scrollStream(c) {
+  const el = streamRefs[cardKey(c)]
+  if (el) el.scrollTop = el.scrollHeight
+}
+function clearStream(c) {
+  st(c).stream.buf = ''
+}
+function b64Of(text) {
+  const bytes = new TextEncoder().encode(text)
+  let s = ''
+  for (const b of bytes) s += String.fromCharCode(b)
+  return btoa(s)
+}
+function closeStream(c) {
+  const key = cardKey(c)
+  const ws = streamSockets.get(key)
+  if (ws) {
+    try { ws.close() } catch (e) { /* 已经断开 */ }
+    streamSockets.delete(key)
+  }
+  const s = st(c).stream
+  s.on = false
+  s.connecting = false
+}
+function openStream(c) {
+  const s = st(c).stream
+  s.err = ''
+  s.buf = ''
+  if (props.isLocal) {
+    // 设备本地页没有插件流通道（agent 内嵌页只暴露 HTTP/插件调用）
+    s.err = '本地页不支持流式通道，请在管理台打开'
+    return
+  }
+  if (c.filter && (st(c).filter === '' || st(c).filter === undefined || st(c).filter === null)) {
+    s.err = '请先选择' + (c.filter.placeholder || '目标')
+    return
+  }
+  closeStream(c)
+  s.connecting = true
+  let ws
+  try {
+    ws = new WebSocket(streamUrl(c, streamParams(c)))
+    ws.binaryType = 'arraybuffer'
+  } catch (e) {
+    s.connecting = false
+    s.err = '无法建立连接：' + (e.message || e)
+    return
+  }
+  streamSockets.set(cardKey(c), ws)
+  ws.onopen = () => {
+    s.connecting = false
+    s.on = true
+  }
+  ws.onmessage = (ev) => {
+    let text
+    if (typeof ev.data === 'string') text = ev.data
+    else text = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(ev.data))
+    // 控制帧：open_ok / error；其余都按设备输出处理
+    if (text[0] === '{' && text.indexOf('"op"') > 0 && text.length < 4096) {
+      try {
+        const j = JSON.parse(text)
+        if (j.op === 'open_ok') { s.ro = !!j.readonly; return }
+        if (j.op === 'error') { s.err = j.msg || '打开失败'; return }
+      } catch (e) { /* 不是 JSON，按普通输出显示 */ }
+    }
+    s.buf += text
+    if (s.buf.length > 200000) s.buf = s.buf.slice(-150000)
+    scrollStream(c)
+  }
+  ws.onerror = () => {
+    s.err = s.err || '连接失败'
+    s.connecting = false
+  }
+  ws.onclose = () => {
+    s.on = false
+    s.connecting = false
+    streamSockets.delete(cardKey(c))
+  }
+}
+function toggleStream(c) {
+  if (st(c).stream.on || st(c).stream.connecting) closeStream(c)
+  else openStream(c)
+}
+function sendStream(c) {
+  const s = st(c).stream
+  const ws = streamSockets.get(cardKey(c))
+  if (!ws || !s.on || s.ro) return
+  const data = s.input
+  if (!data) return
+  s.input = ''
+  ws.send(JSON.stringify({ op: 'write', data: b64Of(data + (c.send_cr === false ? '' : '\r')) }))
+}
+
 onMounted(() => props.cards.forEach((c) => { initForm(c); loadCard(c); armRefresh(c) }))
+function closeAllStreams() {
+  streamSockets.forEach((ws) => {
+    try { ws.close() } catch (e) { /* 已经断开 */ }
+  })
+  streamSockets.clear()
+}
 watch(() => props.cards, (v) => {
   refreshTimers.forEach((t) => clearInterval(t))
   refreshTimers.clear()
   resultTimers.forEach((t) => clearInterval(t))
   resultTimers.clear()
+  closeAllStreams()
   ;(v || []).forEach((c) => { initForm(c); loadCard(c); armRefresh(c) })
 })
 watch(() => props.available, (on) => { if (on) props.cards.forEach(loadCard) })
@@ -659,6 +823,7 @@ onBeforeUnmount(() => {
   refreshTimers.clear()
   resultTimers.forEach((t) => clearInterval(t))
   resultTimers.clear()
+  closeAllStreams()
 })
 </script>
 
@@ -685,6 +850,11 @@ onBeforeUnmount(() => {
 .plg-actions-hint { margin-top: 6px; }
 .plg-table-hint { margin-top: 6px; }
 .plg-result { margin-top: 10px; }
+.plg-stream-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.plg-stream-sel { width: 180px; }
+.plg-stream-num { width: 130px; }
+.plg-stream-out { min-height: 220px; max-height: 420px; margin-bottom: 8px; }
+.plg-stream-in { display: flex; gap: 8px; align-items: center; }
 .plg-result-h { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 

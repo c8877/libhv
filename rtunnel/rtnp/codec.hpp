@@ -99,5 +99,8 @@ constexpr uint16_t OPEN_SVC           = 0x0020;
 // 经设备跳到它所在子网的主机（部署 agent 用）：payload = str host + u16 port。
 // agent 只接受私有 IPv4，端口限 22 或 allow_ports。
 constexpr uint16_t OPEN_LAN           = 0x0080;
+// 插件流：payload = JSON {"id","op","params"}。agent 调插件的 rt_plugin_stream
+// 拿到执行描述，再按 kind 建流（cmd=只读命令输出，tty=串口双向）。
+constexpr uint16_t OPEN_PLUGIN        = 0x0100;
 
 } // namespace rtnp

@@ -86,6 +86,17 @@ const char* kOps = R"JSON([
   "name": "spi",
   "title": "SPI 设备",
   "write": false
+ },
+ {
+  "name": "serial",
+  "title": "串口列表",
+  "write": false
+ },
+ {
+  "name": "serial_open",
+  "title": "串口控制台",
+  "write": true,
+  "stream": true
  }
 ])JSON";
 
@@ -857,6 +868,80 @@ const char* kUi = R"JSON({
      "empty": "没有 SPI 控制器"
     }
    ]
+  },
+  {
+   "id": "serial",
+   "label": "串口",
+   "cards": [
+    {
+     "id": "serial-console",
+     "type": "stream",
+     "title": "串口控制台",
+     "sub": "选端口后连接；回车发送，只读模式不发送写数据",
+     "load": "serial",
+     "data_path": "ports",
+     "filter": {
+      "key": "path",
+      "options_from": "ports",
+      "option_label": "name",
+      "option_value": "path",
+      "auto_first": true,
+      "placeholder": "选择串口"
+     },
+     "fields": [
+      {
+       "key": "baud",
+       "label": "波特率",
+       "type": "select",
+       "default": 115200,
+       "options": [
+        {
+         "label": "9600",
+         "value": 9600
+        },
+        {
+         "label": "19200",
+         "value": 19200
+        },
+        {
+         "label": "38400",
+         "value": 38400
+        },
+        {
+         "label": "57600",
+         "value": 57600
+        },
+        {
+         "label": "115200",
+         "value": 115200
+        },
+        {
+         "label": "230400",
+         "value": 230400
+        },
+        {
+         "label": "460800",
+         "value": 460800
+        },
+        {
+         "label": "921600",
+         "value": 921600
+        }
+       ]
+      },
+      {
+       "key": "readonly",
+       "label": "只读",
+       "type": "switch"
+      }
+     ],
+     "stream": {
+      "op": "serial_open",
+      "write": true
+     },
+     "empty": "选择串口后点「连接」"
+    }
+   ]
   }
  ]
 })JSON";
@@ -865,8 +950,8 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-dev",
     "外设",
-    "1.3.0",
-    "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI",
+    "1.4.0",
+    "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI、串口控制台",
     kUi,
     kOps,
     "all",
@@ -899,6 +984,58 @@ __attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, co
 
 __attribute__((visibility("default"))) void rt_plugin_free(char* s) {
     free(s);
+}
+
+// 流式 op：只返回“打开什么”，真正的 fd 由 agent 建，插件不持有进程/fd。
+static char* jsonToMalloc(const json& j) {
+    std::string body = j.dump();
+    char* s = (char*)malloc(body.size() + 1);
+    if (!s) return nullptr;
+    memcpy(s, body.data(), body.size());
+    s[body.size()] = '\0';
+    return s;
+}
+
+__attribute__((visibility("default"))) char* rt_plugin_stream(const char* op, const char* params_json) {
+    json p = params_json ? json::parse(params_json, nullptr, false) : json::object();
+    if (p.is_discarded() || !p.is_object()) p = json::object();
+    std::string name = op ? op : "";
+    if (name != "serial_open")
+        return jsonToMalloc(json{{"ok", false}, {"error", "不支持的流操作"}});
+
+    std::string path = p.value("path", std::string());
+    long long baud = p.value("baud", 115200LL);
+    bool readonly = p.value("readonly", false);
+    // 端口必须在当前枚举结果里：防插件参数被改写成 /dev/mem 之类
+    json ports = rtsysop::runGroupDev("serial", json::object());
+    bool found = false;
+    if (ports.value("ok", false) && ports.contains("data") && ports["data"].contains("ports")) {
+        for (const auto& one : ports["data"]["ports"]) {
+            if (one.value("path", std::string()) == path) {
+                found = true;
+                break;
+            }
+        }
+    }
+    if (!found) return jsonToMalloc(json{{"ok", false}, {"error", "串口不存在或已移除"}});
+    switch (baud) {
+    case 9600:
+    case 19200:
+    case 38400:
+    case 57600:
+    case 115200:
+    case 230400:
+    case 460800:
+    case 921600: break;
+    default: return jsonToMalloc(json{{"ok", false}, {"error", "不支持的波特率"}});
+    }
+    json out;
+    out["ok"] = true;
+    out["kind"] = "tty";
+    out["path"] = path;
+    out["baud"] = baud;
+    out["readonly"] = readonly;
+    return jsonToMalloc(out);
 }
 
 } // extern "C"

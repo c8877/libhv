@@ -52,3 +52,6 @@ int openTtyStream(const ProxyDeps& deps, const std::string& devid, const std::st
 int openFsStream(const ProxyDeps& deps, const std::string& devid, bool rw, std::string& err);
 // 打开设备服务管理流（OPEN_SVC）
 int openSvcStream(const ProxyDeps& deps, const std::string& devid, std::string& err);
+// 打开插件流（OPEN_PLUGIN），payload 是 {"id","op","params"} 的 JSON 文本
+int openPluginStream(const ProxyDeps& deps, const std::string& devid, const std::string& payload,
+                     std::string& err);

@@ -16,6 +16,7 @@
 #include "proc_service.hpp"
 #include "storage_service.hpp"
 #include "exec_service.hpp"
+#include "plugin/plugin_manager.hpp"
 #include "../common/net_scan.hpp"
 #include "../common/nmap_run.hpp"
 #include "../common/device_fp.hpp"
@@ -218,6 +219,63 @@ void AgentApp::armCloseTimer(LocalStream* s) {
     hevent_set_userdata(s->close_timer, s);
 }
 
+// 打开串口 fd 并配置 termios。旧串口页签与插件流共用同一份参数处理，
+// 避免两套实现对 7/8 位、校验、停止位的行为不一致。
+static int openSerialFd(const std::string& path, uint32_t baud, int db, int par, int stop,
+                        bool readonly, std::string& err) {
+    int fd = open(path.c_str(), (readonly ? O_RDONLY : O_RDWR) | O_NOCTTY | O_NONBLOCK);
+    if (fd < 0) {
+        err = "open tty failed: " + std::string(strerror(errno));
+        return -1;
+    }
+    struct termios tio {};
+    if (tcgetattr(fd, &tio) != 0) {
+        close(fd);
+        err = "termios failed";
+        return -1;
+    }
+    cfmakeraw(&tio);
+    speed_t sp = B115200;
+    switch (baud) {
+    case 9600: sp = B9600; break;
+    case 19200: sp = B19200; break;
+    case 38400: sp = B38400; break;
+    case 57600: sp = B57600; break;
+    case 115200: sp = B115200; break;
+    case 230400: sp = B230400; break;
+    case 460800: sp = B460800; break;
+    case 921600: sp = B921600; break;
+    default: sp = B115200; break;
+    }
+    cfsetispeed(&tio, sp);
+    cfsetospeed(&tio, sp);
+    tio.c_cflag &= ~CSIZE;
+    tio.c_cflag |= (db == 5 ? CS5 : db == 6 ? CS6 : db == 7 ? CS7 : CS8);
+    if (par == 1) {
+        tio.c_cflag |= PARENB;
+        tio.c_cflag &= ~PARODD;
+    }
+    else if (par == 2) {
+        tio.c_cflag |= PARENB | PARODD;
+    }
+    else {
+        tio.c_cflag &= ~PARENB;
+    }
+    if (stop == 2)
+        tio.c_cflag |= CSTOPB;
+    else
+        tio.c_cflag &= ~CSTOPB;
+    tio.c_cflag |= CLOCAL | CREAD;
+    tio.c_cc[VMIN] = 0;
+    tio.c_cc[VTIME] = 0;
+    if (tcsetattr(fd, TCSANOW, &tio) != 0) {
+        close(fd);
+        err = "termios set failed";
+        return -1;
+    }
+    return fd;
+}
+
 void AgentApp::sendOpenFail(uint32_t sid, uint16_t code, const char* msg) {
     rtnp::Writer w;
     w.u16(code);
@@ -395,6 +453,136 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
         logf_d_("[agent] svc stream %u trusted=%d", f->sid, (int)trusted);
         return;
     }
+    // OPEN_PLUGIN：插件流。payload = JSON {"id","op","params"}，
+    // 插件返回执行描述（cmd/tty），由 agent 建流并管理生命周期。
+    if (f->flags & rtnp::OPEN_PLUGIN) {
+        nlohmann::json req = nlohmann::json::parse(
+            std::string((const char*)f->payload, f->len), nullptr, false);
+        if (req.is_discarded() || !req.is_object()) {
+            sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "bad plugin stream payload");
+            return;
+        }
+        std::string id = req.value("id", std::string());
+        std::string op = req.value("op", std::string());
+        nlohmann::json params = req.contains("params") ? req["params"] : nlohmann::json::object();
+        if (id.empty() || op.empty() || !params.is_object()) {
+            sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "bad plugin stream payload");
+            return;
+        }
+        if (streamFind(f->sid) != NULL) {
+            sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "sid in use");
+            return;
+        }
+        std::string spec, serr;
+        if (!rtplug::streamSpec(id, op, params.dump(), spec, serr)) {
+            sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, serr.c_str());
+            return;
+        }
+        nlohmann::json sj = nlohmann::json::parse(spec, nullptr, false);
+        std::string kind = sj.is_object() ? sj.value("kind", std::string()) : std::string();
+
+        if (kind == "cmd") {
+            std::vector<std::string> argv;
+            if (sj.contains("argv") && sj["argv"].is_array()) {
+                for (auto& a : sj["argv"]) {
+                    if (!a.is_string()) { argv.clear(); break; }
+                    std::string one = a.get<std::string>();
+                    if (one.empty() || one.size() > 512 || one.find('\0') != std::string::npos) {
+                        argv.clear();
+                        break;
+                    }
+                    argv.push_back(one);
+                }
+            }
+            if (argv.empty() || argv.size() > 16) {
+                sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "bad stream argv");
+                return;
+            }
+            auto* s = new LocalStream{};
+            s->app = this;
+            s->sid = f->sid;
+            s->credit = rtnp::DEFAULT_CREDIT;
+            s->is_plugin_cmd = 1;
+            had_stream = 1;
+            s->opened_ms = wallMs();
+            s->next = streams;
+            streams = s;
+            pid_t pid = -1;
+            hio_t* pio = cmdSpawnPipe(loop, s, argv, localReadCb, localCloseCb, &pid);
+            if (pio == NULL) {
+                sendOpenFail(f->sid, rtnp::TARGET_REFUSED, "command spawn failed");
+                streamFree(s);
+                return;
+            }
+            s->child_pid = pid;
+            s->local = pio;
+            s->connected = 1;
+            rtnp::Writer w;
+            w.str("plugin");
+            w.u16(0);
+            rtnp::send(io, rtnp::OPEN_OK, f->sid, w.data, (uint16_t)w.len);
+            logf_d_("[agent] plugin cmd stream %u %s pid=%d", f->sid, argv[0].c_str(), (int)pid);
+            return;
+        }
+
+        if (kind == "tty") {
+            std::string path = sj.value("path", std::string());
+            long long baud = sj.value("baud", 115200LL);
+            bool readonly = sj.value("readonly", false);
+            // 只允许真实串口设备，避免插件把 /dev/mem 之类当“串口”打开
+            bool okPath = path.rfind("/dev/tty", 0) == 0 || path.rfind("/dev/serial/", 0) == 0 ||
+                          path.rfind("/dev/rfcomm", 0) == 0 || path.rfind("/dev/pts/", 0) == 0;
+            if (!okPath || path.size() > 128 || path.find("..") != std::string::npos) {
+                sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, "tty path not allowed");
+                return;
+            }
+            for (LocalStream* it = streams; it; it = it->next) {
+                if (!it->is_monitor && it->tty_path == path) {
+                    sendOpenFail(f->sid, rtnp::TARGET_REFUSED, "tty busy: already open");
+                    return;
+                }
+            }
+            std::string terr;
+            int fd = openSerialFd(path, (uint32_t)baud, 8, 0, 1, readonly, terr);
+            if (fd < 0) {
+                sendOpenFail(f->sid, rtnp::TARGET_REFUSED, terr.c_str());
+                return;
+            }
+            auto* s = new LocalStream{};
+            s->app = this;
+            s->sid = f->sid;
+            s->credit = rtnp::DEFAULT_CREDIT;
+            had_stream = 1;
+            s->opened_ms = wallMs();
+            s->next = streams;
+            streams = s;
+            hio_t* tio = hio_get(loop, fd);
+            if (tio == NULL) {
+                close(fd);
+                streamFree(s);
+                sendOpenFail(f->sid, rtnp::TARGET_REFUSED, "hio failed");
+                return;
+            }
+            s->local = tio;
+            s->connected = 1;
+            s->tty_path = path;
+            s->tty_readonly = readonly ? 1 : 0;
+            hio_set_context(tio, s);
+            hio_setcb_read(tio, localReadCb);
+            hio_setcb_close(tio, localCloseCb);
+            hio_set_max_write_bufsize(tio, rtnp::CONN_INFLIGHT + rtnp::MAX_PAYLOAD);
+            rtnp::Writer w;
+            w.str("tty");
+            w.u16(0);
+            rtnp::send(io, rtnp::OPEN_OK, f->sid, w.data, (uint16_t)w.len);
+            hio_read(tio);
+            logf_d_("[agent] plugin tty stream %u %s fd=%d", f->sid, path.c_str(), fd);
+            return;
+        }
+
+        sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "unknown stream kind");
+        return;
+    }
     // OPEN_SHELL：设备侧直接起 shell（forkpty），独立于端口白名单，须 --allow-shell 显式开启
     if (f->flags & rtnp::OPEN_TTY) {
         rtnp::Reader tr(f->payload, f->len);
@@ -489,53 +677,10 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
                 return;
             }
         }
-        int fd = open(path, (want_readonly ? O_RDONLY : O_RDWR) | O_NOCTTY | O_NONBLOCK);
+        std::string terr;
+        int fd = openSerialFd(path, baud, db, par, stop, want_readonly, terr);
         if (fd < 0) {
-            sendOpenFail(f->sid, rtnp::TARGET_REFUSED, "open tty failed");
-            return;
-        }
-        struct termios tio {};
-        if (tcgetattr(fd, &tio) != 0) {
-            close(fd);
-            sendOpenFail(f->sid, rtnp::TARGET_REFUSED, "termios failed");
-            return;
-        }
-        cfmakeraw(&tio);
-        speed_t sp = B115200;
-        switch (baud) {
-        case 9600: sp = B9600; break;
-        case 19200: sp = B19200; break;
-        case 38400: sp = B38400; break;
-        case 57600: sp = B57600; break;
-        case 115200: sp = B115200; break;
-        case 230400: sp = B230400; break;
-        case 460800: sp = B460800; break;
-        case 921600: sp = B921600; break;
-        default: sp = B115200; break;
-        }
-        cfsetispeed(&tio, sp);
-        cfsetospeed(&tio, sp);
-        tio.c_cflag &= ~CSIZE;
-        tio.c_cflag |= (db == 5 ? CS5 : db == 6 ? CS6 : db == 7 ? CS7 : CS8);
-        if (par == 1) {
-            tio.c_cflag |= PARENB;
-            tio.c_cflag &= ~PARODD;
-        }
-        else if (par == 2) {
-            tio.c_cflag |= PARENB | PARODD;
-        }
-        else
-            tio.c_cflag &= ~PARENB;
-        if (stop == 2)
-            tio.c_cflag |= CSTOPB;
-        else
-            tio.c_cflag &= ~CSTOPB;
-        tio.c_cflag |= CLOCAL | CREAD;
-        tio.c_cc[VMIN] = 0;
-        tio.c_cc[VTIME] = 0;
-        if (tcsetattr(fd, TCSANOW, &tio) != 0) {
-            close(fd);
-            sendOpenFail(f->sid, rtnp::TARGET_REFUSED, "termios set failed");
+            sendOpenFail(f->sid, rtnp::TARGET_REFUSED, terr.c_str());
             return;
         }
 
@@ -675,7 +820,11 @@ int AgentApp::openShellStream(LocalStream* s) {
 
 void AgentApp::killShellChild(LocalStream* s) {
     if (s->child_pid > 0) {
-        kill(s->child_pid, SIGHUP);
+        // 插件命令流是 setsid 起的独立进程组，按组发信号才能带走它 fork 出来的子进程
+        if (s->is_plugin_cmd)
+            kill(-s->child_pid, SIGTERM);
+        else
+            kill(s->child_pid, SIGHUP);
         waitpid(s->child_pid, NULL, WNOHANG);
         s->child_pid = -1;
     }
