@@ -28,6 +28,7 @@
 #include <string>
 #include <arpa/inet.h>
 #include <poll.h>
+#include <pwd.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/reboot.h>

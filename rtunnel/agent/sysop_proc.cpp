@@ -15,6 +15,7 @@ json runGroupProc(const std::string& op, const json& params) {
         if (op == "diag") return opDiag(params);
         if (op == "strace") return opStrace(params);
         if (op == "proc_signal") return opProcSignal(params);
+        if (op == "proc_list") return opProcList(params);
         return fail(op.empty() ? "unknown" : op, "不支持的操作");
     });
 }

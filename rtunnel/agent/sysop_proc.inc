@@ -497,3 +497,79 @@ json opProcSignal(const json& p) {
 
 // 延迟执行 reboot/poweroff：先 fork 一个子进程等 delay_ms 再动作，helper 立刻回 ACK，
 // 调用方不会看到「请求超时」而误以为失败。action 是枚举，固定字符串不含用户输入。
+
+// 进程列表：信号要通过 pid 定位目标，不能只给一个空表单。
+// 只读 /proc，不依赖 ps 的参数差异（busybox 与 procps 的 -eo 不一样）。
+// 这里不承担监控职责（cpu/采样曲线在 sysinfo-proc），只提供控制所需的身份信息。
+static std::string procUserName(long long uid) {
+    static std::mutex mu;
+    static std::map<long long, std::string> cache;
+    std::lock_guard<std::mutex> lk(mu);
+    auto it = cache.find(uid);
+    if (it != cache.end()) return it->second;
+    std::string name = std::to_string(uid);
+    struct passwd* pw = getpwuid((uid_t)uid);
+    if (pw && pw->pw_name) name = pw->pw_name;
+    cache[uid] = name;
+    return name;
+}
+
+json opProcList(const json&) {
+    DIR* d = opendir("/proc");
+    if (!d) return fail("proc_list", std::string("打开 /proc 失败：") + strerror(errno));
+    json rows = json::array();
+    long long total = 0;
+    const size_t kMaxRows = 300;   // sysop 帧上限 30KB，列表只留控制需要的字段
+    struct dirent* e = nullptr;
+    while ((e = readdir(d)) != nullptr) {
+        const char* n = e->d_name;
+        if (!n || !isdigit((unsigned char)n[0])) continue;
+        bool numeric = true;
+        for (const char* p = n; *p; ++p)
+            if (!isdigit((unsigned char)*p)) { numeric = false; break; }
+        if (!numeric) continue;
+
+        std::string base = std::string("/proc/") + n;
+        std::string stat = readFile(base + "/stat", 2048);
+        if (stat.empty()) continue;   // 进程已经退出
+        size_t lp = stat.find('(');
+        size_t rp = stat.rfind(')');
+        if (lp == std::string::npos || rp == std::string::npos || rp <= lp) continue;
+        std::string comm = stat.substr(lp + 1, rp - lp - 1);
+        char state = '?';
+        size_t sp = stat.find(' ', rp + 2);
+        if (rp + 2 < stat.size()) state = stat[rp + 2];
+
+        long long uid = -1, rss_kb = 0;
+        std::string status = readFile(base + "/status", 8192);
+        for (const auto& line : splitLines(status)) {
+            if (line.compare(0, 5, "Uid:\t") == 0) {
+                uid = atoll(line.c_str() + 5);
+            }
+            else if (line.compare(0, 6, "VmRSS:") == 0) {
+                rss_kb = atoll(line.c_str() + 6);
+            }
+        }
+        (void)sp;
+
+        ++total;
+        if (rows.size() >= kMaxRows) continue;
+        json x;
+        x["pid"] = atoll(n);
+        x["comm"] = comm;
+        x["user"] = uid >= 0 ? procUserName(uid) : std::string("-");
+        x["state"] = std::string(1, state);
+        x["rss_kb"] = rss_kb;
+        rows.push_back(x);
+    }
+    closedir(d);
+    std::sort(rows.begin(), rows.end(), [](const json& a, const json& b) {
+        return a.value("pid", 0LL) < b.value("pid", 0LL);
+    });
+    json out;
+    out["rows"] = rows;
+    out["count"] = (long long)rows.size();
+    out["total"] = total;
+    if (total > (long long)rows.size()) out["truncated"] = true;
+    return okData("proc_list", out);
+}
