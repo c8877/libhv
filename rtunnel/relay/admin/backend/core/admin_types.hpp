@@ -370,6 +370,11 @@ bool handleAgentWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel
 bool handleTtyWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
 bool handleTtyWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg);
 bool handleTtyWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel);
+// 插件数据通道（一条 WS 承载所有卡片的订阅与调用）
+bool handlePluginRpcWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
+bool handlePluginRpcWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg);
+bool handlePluginRpcWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel);
+
 bool handlePluginWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
 bool handlePluginWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg);
 bool handlePluginWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel);

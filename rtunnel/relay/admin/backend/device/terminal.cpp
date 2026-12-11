@@ -177,6 +177,10 @@ void adminWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, const H
         handleSvcWsOpenIn(d, channel, req);
         return;
     }
+    if (req->path.compare(0, 15, "/ws/plugin-rpc/") == 0) {
+        if (!handlePluginRpcWsOpenIn(d, channel, req)) channel->close();
+        return;
+    }
     if (req->path.compare(0, 11, "/ws/plugin/") == 0) {
         // 缺少 /<plugin>/<op> 时鉴权不会执行，必须显式断开，避免留下空连接
         if (!handlePluginWsOpenIn(d, channel, req)) channel->close();
@@ -233,6 +237,7 @@ void adminWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, const H
 }
 
 void adminWsMessage(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg) {
+    if (handlePluginRpcWsMessageIn(d, channel, msg)) return;
     if (handlePluginWsMessageIn(d, channel, msg)) return;
     if (handleTtyWsMessageIn(d, channel, msg)) return;
     if (handleAgentWsMessageIn(d, channel, msg)) return;
@@ -271,6 +276,7 @@ void adminWsMessage(const AdminDeps& d, const WebSocketChannelPtr& channel, cons
 
 void adminWsClose(const AdminDeps& d, const WebSocketChannelPtr& channel) {
     unregisterConsoleWsOf(d, channel.get());
+    if (handlePluginRpcWsCloseIn(d, channel)) return;
     if (handlePluginWsCloseIn(d, channel)) return;
     if (handleTtyWsCloseIn(d, channel)) return;
     if (handleAgentWsCloseIn(d, channel)) return;

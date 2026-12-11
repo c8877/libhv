@@ -15,7 +15,10 @@
         <!-- 关键字筛本地已加载的行：服务/进程这种几十上百行，用不着服务端搜索 -->
         <el-input v-if="c.search" v-model="st(c).q" size="small" clearable class="plg-search"
                   :placeholder="c.search.placeholder || '筛选'" />
-        <el-button v-if="c.load" size="small" :loading="st(c).loading" @click="loadCard(c)">刷新</el-button>
+        <!-- 刷新走 trigger：复用已有订阅，只让服务端立刻重取一次，不新建连接 -->
+        <span v-if="c.refresh_ms && st(c).ts" class="plg-hint plg-ts">更新于 {{ clock(st(c).ts) }}</span>
+        <el-tag v-if="st(c).link === 'down'" size="small" type="warning" effect="plain">通道重连中</el-tag>
+        <el-button v-if="c.load" size="small" :loading="st(c).loading" @click="reloadCard(c)">刷新</el-button>
       </div>
 
       <!-- 状态筛选条：服务按运行/自启状态分组，比在下拉里选更直接 -->
@@ -238,6 +241,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
+import { pluginBus, closePluginBus } from '@/shared/plugin-bus.js'
 import { copyText } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 
@@ -268,7 +272,8 @@ function st(c) {
   if (!state[key]) {
     state[key] = {
       data: null, err: '', loading: false, saving: false, form: {}, page: 1, sort: null,
-      result: null, cols: null, filter: '', q: '', facets: {},
+      result: null, cols: null, filter: '', q: '', facets: {}, link: 'up', ts: 0,
+      defaultsApplied: false, lastSpec: '', wd: null,
       stream: { on: false, connecting: false, ro: false, err: '', buf: '', input: '' },
     }
   }
@@ -287,11 +292,26 @@ function showErr(c) {
 function call(op, params, target, forceWrite) {
   const pid = target || props.pluginId
   const write = forceWrite === true || (pid === props.pluginId && props.writeOps.includes(op))
+  // 管理台走插件数据通道：一条 WS 复用，不再为每次动作单独建 HTTP 连接。
+  // 通道没连上（反向代理拦截 WS 等）时自动退回 HTTP，功能不因传输层缺失而消失。
+  const b = busOf()
+  if (b && b.isReady()) return b.call(pid, op, params, write)
   const sysop = write ? 'plugin_call_write' : 'plugin_call'
   // 插件调用的参数必须放在 params 里：agent 对 plugin_call 只取
   // params.params 传给插件，平铺在顶层会被静默丢弃（表现为表单/排序/分页全无效）。
   return Api.post('/api/v1/agents/' + encodeURIComponent(props.devid) + '/plugin',
     { op: sysop, params: { id: pid, op, params: params || {} } })
+}
+
+// 设备本地页没有插件数据通道（agent 内嵌页只暴露 HTTP），仍走原来的拉取方式
+function busOf() {
+  return props.isLocal ? null : pluginBus(props.devid)
+}
+function useBus() {
+  return !props.isLocal && !!busOf()
+}
+function subKey(c) {
+  return props.pluginId + '#' + cardKey(c)
 }
 
 // 卡片参数：params / load_params 都支持（插件 schema 用的是 load_params）。
@@ -694,13 +714,46 @@ function initForm(c) {
   for (const f of c.fields || []) {
     if (s.form[f.key] === undefined) s.form[f.key] = f.default !== undefined ? f.default : undefined
   }
-  // default_from：表单先 load 一份数据，再把当前值填进来（如主机名、当前时间戳）
-  if (c.default_from && s.data) {
+  // default_from：表单先 load 一份数据，再把当前值填进来（如主机名、当前时间戳）。
+  // 只应用一次——刷新推送每次都覆盖会把用户正在改的输入框打回去。
+  if (c.default_from && s.data && !s.defaultsApplied) {
+    s.defaultsApplied = true
     for (const k of Object.keys(c.default_from)) {
       const v = vget(s.data, c.default_from[k])
       if (v !== '' && v !== null && v !== undefined) s.form[k] = v
     }
   }
+}
+
+// 本组件已经建立的订阅：切插件/卸载时按这份清单退订
+const subscribedKeys = new Set()
+function syncSubs(cards) {
+  if (!useBus()) return
+  const keep = new Set()
+  for (const c of cards || []) {
+    if (c.load) keep.add(subKey(c))
+    if (c.result_refresh_ms) keep.add(subKey(c) + '#result')
+  }
+  const b = busOf()
+  for (const k of [...subscribedKeys]) {
+    if (keep.has(k)) continue
+    b.unsubscribe(k)
+    subscribedKeys.delete(k)
+  }
+}
+function reloadCard(c) {
+  loadCard(c, null, true)
+}
+function clock(ts) {
+  const n = Number(ts) || 0
+  if (!n) return ''
+  return new Date(n).toLocaleTimeString()
+}
+// 页面切到后台就停掉服务端采集，回来再按最新参数订阅一次
+function onVisibility() {
+  if (!useBus()) return
+  if (document.hidden) busOf().pauseAll()
+  else busOf().resumeAll()
 }
 
 // 昂贵卡片（目录扫描）只先取筛选项，等用户点「开始扫描」再真正执行
@@ -715,8 +768,87 @@ async function loadOptions(c) {
   }
 }
 
-async function loadCard(c, extra) {
+// 管理台：把「取数」变成订阅。服务端按 (plugin, op, params) 合并采集并推回来，
+// 页面不再为每张卡片各挂一个定时器；首次进入仍显示骨架，后续推送静默更新。
+function subscribeCard(c, extra, force) {
+  const s = st(c)
+  const params = cardParams(c, extra)
+  const every = Number(c.refresh_ms) || 0
+  const spec = JSON.stringify([props.pluginId, c.load, params, every])
+  // 翻页/排序/筛选换了参数也要给个加载态，否则点了表头像没反应；
+  // 但不清空现有数据，表格保持可见
+  if (!s.data || s.lastSpec !== spec) s.loading = true
+  s.lastSpec = spec
+  s.err = ''
+  const b = busOf()
+  const key = subKey(c)
+  b.subscribe(key, { plugin: props.pluginId, op: c.load, params, every }, (m) => applyPush(c, m))
+  subscribedKeys.add(key)
+  if (force) b.trigger(key)
+  // WS 被反向代理挡住时不能让卡片一直空着：几秒还没连上就退回 HTTP 取一次
+  clearTimeout(s.wd)
+  s.wd = setTimeout(() => {
+    if (s.loading && !s.data && !b.isReady()) httpLoad(c, extra)
+  }, 4000)
+}
+
+// 推送合并：内容没变（same）只更新时间戳，不重建表格；失败保留上一份数据，
+// 避免设备抖一下就整块清空——这是旧轮询最影响操作的地方。
+function applyPush(c, m) {
+  if (!m) return
+  const s = st(c)
+  if (m.t === 'conn') {
+    s.link = m.up ? 'up' : 'down'
+    return
+  }
+  s.ts = m.ts || 0
+  clearTimeout(s.wd)
+  if (m.same) {
+    s.loading = false
+    return
+  }
+  if (m.ok !== true) {
+    s.err = m.error || '加载失败'
+    s.loading = false
+    return
+  }
+  s.err = ''
+  s.data = m.data || {}
+  s.started = true
+  s.loading = false
+  initForm(c)
+  // 首次拿到选项后自动选中默认项，再按该项取一次数据（第二次不会再次触发）
+  if (initFilter(c)) {
+    subscribeCard(c)
+    return
+  }
+  fillDefaults(c)
+}
+
+// 首屏表单没有默认值时，把常用的第一个选项填上（避免「必填但空着」的死路）
+function fillDefaults(c) {
+  const s = st(c)
+  for (const f of c.fields || []) {
+    if (f.required && f.type === 'select' && !s.form[f.key] && f.default === undefined) {
+      const opts = optionsOf(c, f)
+      // 只有一个可选项时自动带上；列表很长时由插件声明 auto_first 才取第一项，
+      // 避免用户没看就提交到错误的目标（如服务/网卡）。
+      if (opts.length === 1 || (f.auto_first && opts.length)) s.form[f.key] = opts[0].value
+    }
+  }
+}
+
+async function loadCard(c, extra, force) {
   if (!c.load || !props.available) return
+  if (useBus()) {
+    subscribeCard(c, extra, force)
+    return
+  }
+  await httpLoad(c, extra)
+}
+
+// 没有数据通道时的老路径（设备本地页）：HTTP 拉取 + 页面定时刷新
+async function httpLoad(c, extra) {
   const s = st(c)
   s.loading = true
   s.err = ''
@@ -746,15 +878,7 @@ async function loadCard(c, extra) {
       await loadCard(c)
       return
     }
-    // 首屏表单没有默认值时，把常用的第一个选项填上（避免「必填但空着」的死路）
-    for (const f of c.fields || []) {
-      if (f.required && f.type === 'select' && !s.form[f.key] && f.default === undefined) {
-        const opts = optionsOf(c, f)
-        // 只有一个可选项时自动带上；列表很长时由插件声明 auto_first 才取第一项，
-        // 避免用户没看就提交到错误的目标（如服务/网卡）。
-        if (opts.length === 1 || (f.auto_first && opts.length)) s.form[f.key] = opts[0].value
-      }
-    }
+    fillDefaults(c)
   } catch (e) {
     s.err = e.message || String(e)
   } finally {
@@ -781,7 +905,7 @@ async function runAction(c, a, row) {
       return
     }
     ElMessage.success(a.success || '已完成')
-    if (c.load) await loadCard(c)
+    if (c.load) await loadCard(c, null, true)
   } catch (e) {
     s.err = e.message || String(e)
     ElMessage.error(s.err)
@@ -824,7 +948,7 @@ async function submitForm(c) {
       armResult(c, params)
     }
     for (const card of props.cards) {
-      if (card !== c) loadCard(card)
+      if (card !== c) loadCard(card, null, true)
     }
   } catch (e) {
     s.err = e.message || String(e)
@@ -837,6 +961,8 @@ async function submitForm(c) {
 // 表格/文本卡片的轮询：服务状态这类数据要“活着”，靠卡片自己声明间隔，
 // 页面不用为每个插件写一套定时器。
 function armRefresh(c) {
+  // 管理台的节奏由数据通道控制（订阅自带间隔，服务端合并），这里只服务本地页
+  if (useBus()) return
   const key = cardKey(c)
   if (!c.refresh_ms || !c.load || refreshTimers.has(key)) return
   if (c.lazy && !st(c).started) return
@@ -857,12 +983,27 @@ function stopTimer(map, key) {
 
 function stopResult(c) {
   stopTimer(resultTimers, cardKey(c))
+  const rk = subKey(c) + '#result'
+  if (useBus() && subscribedKeys.has(rk)) {
+    busOf().unsubscribe(rk)
+    subscribedKeys.delete(rk)
+  }
 }
 
 // 表单结果跟随：日志/诊断这类输出可以边看边更新，重跑时只更新结果、不弹提示
 function armResult(c, params) {
   stopResult(c)
   if (!c.result_refresh_ms || !c.show_result) return
+  if (useBus()) {
+    const key = subKey(c) + '#result'
+    busOf().subscribe(key, {
+      plugin: props.pluginId, op: c.submit, params, every: Number(c.result_refresh_ms) || 0,
+    }, (m) => {
+      if (m && m.t !== 'conn' && m.ok === true && !m.same) st(c).result = m.data || {}
+    })
+    subscribedKeys.add(key)
+    return
+  }
   const key = cardKey(c)
   const t = setInterval(async () => {
     if (document.hidden || st(c).saving) return
@@ -994,12 +1135,15 @@ function sendStream(c) {
   ws.send(JSON.stringify({ op: 'write', data: b64Of(data + (c.send_cr === false ? '' : '\r')) }))
 }
 
-onMounted(() => props.cards.forEach((c) => {
-  initForm(c)
-  if (c.options_load) loadOptions(c)
-  if (!c.lazy) loadCard(c)
-  armRefresh(c)
-}))
+onMounted(() => {
+  props.cards.forEach((c) => {
+    initForm(c)
+    if (c.options_load) loadOptions(c)
+    if (!c.lazy) loadCard(c)
+    armRefresh(c)
+  })
+  document.addEventListener('visibilitychange', onVisibility)
+})
 function closeAllStreams() {
   streamSockets.forEach((ws) => {
     try { ws.close() } catch (e) { /* 已经断开 */ }
@@ -1012,6 +1156,7 @@ watch(() => props.cards, (v) => {
   resultTimers.forEach((t) => clearInterval(t))
   resultTimers.clear()
   closeAllStreams()
+  syncSubs(v)
   ;(v || []).forEach((c) => {
     initForm(c)
     if (c.options_load) loadOptions(c)
@@ -1019,13 +1164,30 @@ watch(() => props.cards, (v) => {
     armRefresh(c)
   })
 })
-watch(() => props.available, (on) => { if (on) props.cards.forEach(loadCard) })
+watch(() => props.pluginId, () => {
+  // 同一个卡片 id 在另一个插件里含义不同（如 info），不能沿用旧数据/校验规则
+  for (const k of Object.keys(state)) delete state[k]
+  for (const k of Object.keys(rulesCache)) delete rulesCache[k]
+  syncSubs([])
+})
+watch(() => props.available, (on) => {
+  if (on) props.cards.forEach((c) => loadCard(c))
+  else if (useBus()) syncSubs([])
+})
 onBeforeUnmount(() => {
   refreshTimers.forEach((t) => clearInterval(t))
   refreshTimers.clear()
   resultTimers.forEach((t) => clearInterval(t))
   resultTimers.clear()
   closeAllStreams()
+  document.removeEventListener('visibilitychange', onVisibility)
+  if (useBus()) {
+    const b = busOf()
+    for (const k of subscribedKeys) b.unsubscribe(k)
+    subscribedKeys.clear()
+    // 还有别的卡片/页面在用这条连接就留着，否则断开省掉空连接
+    if (!b.hasSubs()) closePluginBus(props.devid)
+  }
 })
 </script>
 
@@ -1043,6 +1205,7 @@ onBeforeUnmount(() => {
 .plg-field { width: 100%; }
 .plg-filter { width: 170px; }
 .plg-search { width: 180px; }
+.plg-ts { font-variant-numeric: tabular-nums; }
 .plg-facets { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
 .plg-facet { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .plg-facet-label { font-size: 12px; color: var(--el-text-color-secondary); }

@@ -39,6 +39,7 @@ SUITES=(
   admin/plugin-platform
   admin/plugin-upgrade
   admin/plugin-svc
+  admin/plugin-bus
   admin/plugin-proc
   admin/plugin-dev
   admin/plugin-serial

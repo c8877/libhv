@@ -159,9 +159,13 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   之后在后台线程/定时器里继续用 `log` / `data_dir`。返回栈上的局部变量会让插件
   跳到栈上（ASan: PC in stack），`plugin_manager.cpp` 的 `hostApi()` 就是为此。
   插件状态保存也要逐条持锁读 `info`/`versions`，否则 reload 与页面取信息并发时是数据竞争。
-- 插件界面用 JSON schema（`table/form/kv/text/actions`），前端由
+- 插件界面用 JSON schema（`table/form/kv/text/actions/stream/tree`），前端由
   `components/PluginView.vue` + `components/plugin/PluginCards.vue` 渲染；不要为单个插件
   写页面，也不要在页面里手拼表格/表单。规则详见 `rtunnel/docs/design/agent-plugins.md`。
+- 卡片数据走 `/ws/plugin-rpc/<devid>` 一条 WS：前端 `sub/trigger/call`，服务端按
+  `(plugin, op, params)` 合并采集后推送，内容没变只发 `same:true`。**不要给卡片加
+  `setInterval` + HTTP 轮询**——刷新节奏由 `refresh_ms` 声明，推送合并与退避在
+  `device/api_plugin_rpc_ws.cpp`；界面规范与协议见 `rtunnel/docs/design/plugin-ui.md`。
 - 插件管理走 `plugin_list/schema/doc/versions/call/call_write/install/load/enable/unload/
   uninstall/reload/rollback/activate/delete_version/delete/batch`；安装只接受 `file_dir`
   或 `/tmp` 下的本地文件，先上传再安装。管理台权限 `device.plugin.read/write`，写动作必须审计。

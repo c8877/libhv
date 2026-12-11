@@ -239,6 +239,9 @@ relay 侧插件平台接口：
   `{op:"plugin_call", params:{id, op, params:{...}}}`。平铺在顶层会被 agent
   静默丢弃，表现为表单提交、排序、分页都不生效。
 
+界面规范与数据通道（订阅、增量推送、权限快照）见
+[`plugin-ui.md`](plugin-ui.md)；下面是 schema 本身的字段。
+
 前端组件：`components/PluginView.vue`（渲染 nav + cards）、
 `components/plugin/PluginCards.vue`（table/form/kv/text/actions/stream，含分页、排序、
 校验与结果内嵌）。复杂面板通过 `widget` 注册表复用现有组件，不为插件再写页面级
