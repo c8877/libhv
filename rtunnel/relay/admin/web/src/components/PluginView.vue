@@ -36,18 +36,34 @@
                  :label="p.name + (p.loaded ? '' : '（未加载）')" />
     </el-select>
 
+    <!-- 手机：插件信息压成一行（版本 + 状态 + 分组下拉 + 更多），
+         分组不再单独占一行胶囊——首屏要留给卡片。 -->
     <div v-if="selected" class="plg-meta">
-      <span class="plg-id">{{ selected.id }}</span>
+      <span v-if="!isPhone" class="plg-id">{{ selected.id }}</span>
       <span class="plg-sub">{{ selected.active_version || selected.version || '—' }}</span>
       <el-tag size="small" effect="plain" :type="selected.loaded ? 'success' : 'info'">
         {{ selected.loaded ? '已加载' : '未加载' }}
       </el-tag>
-      <el-tag v-if="selected.builtin" size="small" effect="plain">随包</el-tag>
+      <el-tag v-if="selected.builtin && !isPhone" size="small" effect="plain">随包</el-tag>
+      <el-select v-if="isPhone && nav.length > 1" v-model="cat" size="small" class="plg-group-sel">
+        <el-option v-for="g in nav" :key="g.id" :label="g.label" :value="g.id" />
+      </el-select>
       <span class="spacer" />
-      <el-button link size="small" :disabled="!selected.has_doc" @click="openDoc(selected)">说明</el-button>
-      <el-tooltip content="重新读取插件列表、版本与状态（卡片数据请用卡片上的刷新）" placement="top">
-        <el-button size="small" :loading="loading" @click="loadList">重载</el-button>
-      </el-tooltip>
+      <template v-if="!isPhone">
+        <el-button link size="small" :disabled="!selected.has_doc" @click="openDoc(selected)">说明</el-button>
+        <el-tooltip content="重新读取插件列表、版本与状态（卡片数据请用卡片上的刷新）" placement="top">
+          <el-button size="small" :loading="loading" @click="loadList">重载</el-button>
+        </el-tooltip>
+      </template>
+      <el-dropdown v-else trigger="click" @command="onMetaCmd">
+        <el-button size="small">更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="doc" :disabled="!selected.has_doc">插件说明</el-dropdown-item>
+            <el-dropdown-item command="reload" divided>重读状态</el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
     </div>
     <el-alert v-if="selected && selected.error" type="warning" :closable="false" show-icon
               :title="'插件状态：' + selected.error" />
@@ -62,7 +78,7 @@
                 :title="'插件未加载，界面暂时只读' + (selected.error ? '：' + selected.error : '')" />
       <!-- 分组是插件内部的一层筛选，不是第三层页面导航：用小胶囊平铺，
            不占一整条页签栏，手机上也只占一行（放不下会换行）。 -->
-      <div v-if="nav.length > 1" class="plg-cats">
+      <div v-if="nav.length > 1 && !isPhone" class="plg-cats">
         <el-check-tag v-for="g in nav" :key="g.id" :checked="cat === g.id"
                       @change="() => (cat = g.id)">{{ g.label }}</el-check-tag>
       </div>
@@ -719,6 +735,12 @@ async function upgradeAll() {
 }
 
 // 只有用户点页签才写 URL；程序化选默认插件（含深链纠正）不产生历史记录
+// 手机端 meta 行的「更多」：说明/重读状态
+function onMetaCmd(cmd) {
+  if (cmd === 'doc') return openDoc(selected.value)
+  if (cmd === 'reload') return loadList()
+}
+
 function onPick(id) {
   emit('plugin', id || '')
 }
@@ -749,7 +771,8 @@ defineExpose({ reload: loadList })
 .plg-cats { display: flex; flex-wrap: wrap; gap: 6px; }
 .plg-cats :deep(.el-check-tag) { font-size: 12px; padding: 5px 12px; font-weight: 400; }
 .plg-tab { display: inline-flex; align-items: center; gap: 6px; }
-.plg-meta { display: flex; align-items: center; gap: 8px; }
+.plg-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.plg-group-sel { width: 120px; }
 .plg-id { font-family: var(--el-font-family-mono, monospace); font-size: 12px; color: var(--el-text-color-secondary); }
 .spacer { flex: 1; }
 .plg-manage { margin-top: 4px; }

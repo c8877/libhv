@@ -35,6 +35,7 @@ SUITES=(
   admin/proc-net
   admin/sysop
   admin/plugins
+  admin/plugin-center-ui
   admin/plugins-cards
   admin/plugin-platform
   admin/plugin-upgrade

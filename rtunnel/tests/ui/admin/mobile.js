@@ -138,9 +138,10 @@ const h = require('../lib/harness')
   await page.waitForSelector('.el-select-dropdown__item:visible', { timeout: 5000 })
   await page.locator('.el-select-dropdown__item:visible', { hasText: '服务管理' }).first().click()
   await page.waitForTimeout(1500)
+  // 手机上 meta 行不显示插件 id（省一行高度），改看下拉的当前值
   h.check('下拉选服务管理后切到该插件',
     new URL(page.url()).hash.includes('plugin=sysop-svc') &&
-    (await page.locator('.plg-meta .plg-id').innerText()).trim() === 'sysop-svc', page.url())
+    /服务管理/.test(await page.locator('.plg-plugins-sel').innerText()), page.url())
   await h.shot(page, 'mobile-plugin-select')
 
   // ---------------------------------------------------------------- 文件工具栏

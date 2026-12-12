@@ -10,14 +10,29 @@
 
     <el-tabs v-model="tab" class="plg-tabs">
       <el-tab-pane label="插件仓库" name="repo">
+        <!-- 桌面按列铺开；手机把版本/大小/时间折进「插件」单元格，避免横向滚动后
+             操作列看不见（与账号、中继地址等页保持同一套手机端规则）。 -->
         <el-table :data="repo" v-loading="loading" row-key="id" class="plg-table">
-          <el-table-column label="插件" min-width="220">
+          <el-table-column label="插件" :min-width="isPhone ? 0 : 220">
             <template #default="{ row }">
               <div class="plg-name">{{ row.name }}</div>
               <div class="plg-id mono">{{ row.id }}</div>
+              <div v-if="isPhone" class="plg-cell-sub">
+                <div class="plg-cell-line">
+                  <el-tag size="small" effect="plain">{{ curVer(row)?.version || '—' }}</el-tag>
+                  <span class="mono">{{ curVer(row)?.arch }}</span>
+                  <span>{{ bytes(curVer(row)?.size) }}</span>
+                  <span class="muted">{{ fmtTime(curVer(row)?.mtime_ms) }}</span>
+                </div>
+                <el-select v-model="pick[row.id]" size="small" @change="onPick(row)">
+                  <el-option v-for="v in row.versions" :key="v.version + v.arch"
+                             :label="v.version + ' · ' + v.arch" :value="v.version + '|' + v.arch" />
+                </el-select>
+                <div v-if="row.description" class="plg-cell-desc">{{ row.description }}</div>
+              </div>
             </template>
           </el-table-column>
-          <el-table-column label="版本" width="200">
+          <el-table-column v-if="!isPhone" label="版本" width="200">
             <template #default="{ row }">
               <el-select v-model="pick[row.id]" size="small" class="w200" @change="onPick(row)">
                 <el-option v-for="v in row.versions" :key="v.version + v.arch"
@@ -25,22 +40,36 @@
               </el-select>
             </template>
           </el-table-column>
-          <el-table-column label="大小" width="92">
+          <el-table-column v-if="!isPhone" label="大小" width="92">
             <template #default="{ row }">{{ bytes(curVer(row)?.size) }}</template>
           </el-table-column>
-          <el-table-column label="更新时间" width="150">
+          <el-table-column v-if="!isPhone" label="更新时间" width="150">
             <template #default="{ row }">{{ fmtTime(curVer(row)?.mtime_ms) }}</template>
           </el-table-column>
-          <el-table-column prop="description" label="说明" min-width="180" show-overflow-tooltip />
-          <el-table-column label="操作" width="220">
+          <el-table-column v-if="!isPhone" prop="description" label="说明" min-width="180"
+                           show-overflow-tooltip />
+          <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 70 : 220">
             <template #default="{ row }">
-              <el-button link type="primary" size="small" :disabled="!curVer(row)?.doc"
-                         @click="openDoc(row)">文档</el-button>
-              <el-button link type="primary" size="small" @click="download(row)">下载</el-button>
-              <el-button link type="primary" size="small" :disabled="!canWrite"
-                         @click="openDeploy(row)">部署</el-button>
-              <el-button link type="danger" size="small" :disabled="!canWrite"
-                         @click="removeVer(row)">删除</el-button>
+              <el-dropdown v-if="isPhone" trigger="click" @command="(c) => onRepoAction(c, row)">
+                <el-button size="small">更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="doc" :disabled="!curVer(row)?.doc">文档</el-dropdown-item>
+                    <el-dropdown-item command="download">下载</el-dropdown-item>
+                    <el-dropdown-item command="deploy" :disabled="!canWrite">部署</el-dropdown-item>
+                    <el-dropdown-item command="remove" :disabled="!canWrite" divided>删除</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <template v-else>
+                <el-button link type="primary" size="small" :disabled="!curVer(row)?.doc"
+                           @click="openDoc(row)">文档</el-button>
+                <el-button link type="primary" size="small" @click="download(row)">下载</el-button>
+                <el-button link type="primary" size="small" :disabled="!canWrite"
+                           @click="openDeploy(row)">部署</el-button>
+                <el-button link type="danger" size="small" :disabled="!canWrite"
+                           @click="removeVer(row)">删除</el-button>
+              </template>
             </template>
           </el-table-column>
           <template #empty>
@@ -61,29 +90,56 @@
           <span class="muted">{{ jobs.length }} 条 · 进行中 {{ activeJobs }}</span>
         </div>
         <el-table :data="jobs" v-loading="jobLoading" size="small" class="plg-table">
-          <el-table-column prop="devid" label="设备" min-width="150" />
-          <el-table-column label="动作" width="120">
-            <template #default="{ row }">{{ actionLabel(row.action) }}</template>
-          </el-table-column>
-          <el-table-column label="插件" min-width="180">
-            <template #default="{ row }">{{ row.plugin }}<span class="muted" v-if="row.version"> · {{ row.version }}</span></template>
-          </el-table-column>
-          <el-table-column label="状态" width="130">
+          <el-table-column :label="isPhone ? '设备 / 插件' : '设备'" :min-width="isPhone ? 190 : 150">
             <template #default="{ row }">
-              <el-tag size="small" :type="statusType(row.status)">{{ statusLabel(row.status, row.phase) }}</el-tag>
+              <div class="mono">{{ row.devid }}</div>
+              <template v-if="isPhone">
+                <div class="plg-cell-sub">
+                  <div class="plg-cell-line">
+                    <span>{{ row.plugin }}</span>
+                    <span class="muted">{{ row.version }}</span>
+                    <span class="muted">{{ actionLabel(row.action) }}</span>
+                  </div>
+                  <div class="muted">{{ fmtTime(row.finished_ms || row.started_ms || row.created_ms) }}</div>
+                </div>
+              </template>
             </template>
           </el-table-column>
-          <el-table-column prop="error" label="错误" min-width="200" show-overflow-tooltip />
-          <el-table-column label="时间" width="160">
+          <el-table-column v-if="!isPhone" label="动作" width="120">
+            <template #default="{ row }">{{ actionLabel(row.action) }}</template>
+          </el-table-column>
+          <el-table-column v-if="!isPhone" label="插件" min-width="180">
+            <template #default="{ row }">{{ row.plugin }}<span class="muted" v-if="row.version"> · {{ row.version }}</span></template>
+          </el-table-column>
+          <el-table-column :label="isPhone ? '状态' : '状态'" :width="isPhone ? 96 : 130">
+            <template #default="{ row }">
+              <el-tag size="small" :type="statusType(row.status)">{{ statusLabel(row.status, row.phase) }}</el-tag>
+              <!-- 手机上错误信息没有悬停提示可看，直接折在状态下面 -->
+              <div v-if="isPhone && row.error" class="plg-cell-err">{{ row.error }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="!isPhone" prop="error" label="错误" min-width="200" show-overflow-tooltip />
+          <el-table-column v-if="!isPhone" label="时间" width="160">
             <template #default="{ row }">{{ fmtTime(row.finished_ms || row.started_ms || row.created_ms) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="150">
+          <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 70 : 150">
             <template #default="{ row }">
-              <!-- 装完直接能跳到设备上的插件界面，不用自己去设备页找 -->
-              <el-button v-if="row.status === 'success'" link type="primary" size="small"
-                         @click="openDevicePlugin(row)">查看界面</el-button>
-              <el-button link type="danger" size="small" :disabled="!canWrite || isDone(row.status)"
-                         @click="cancelJob(row)">取消</el-button>
+              <el-dropdown v-if="isPhone" trigger="click" @command="(c) => onJobAction(c, row)">
+                <el-button size="small">更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item v-if="row.status === 'success'" command="open">查看界面</el-dropdown-item>
+                    <el-dropdown-item command="cancel" :disabled="!canWrite || isDone(row.status)">取消</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <template v-else>
+                <!-- 装完直接能跳到设备上的插件界面，不用自己去设备页找 -->
+                <el-button v-if="row.status === 'success'" link type="primary" size="small"
+                           @click="openDevicePlugin(row)">查看界面</el-button>
+                <el-button link type="danger" size="small" :disabled="!canWrite || isDone(row.status)"
+                           @click="cancelJob(row)">取消</el-button>
+              </template>
             </template>
           </el-table-column>
           <template #empty><el-empty description="还没有部署任务" :image-size="54" /></template>
@@ -92,7 +148,8 @@
     </el-tabs>
 
     <!-- 上传：先传 .so 到 plugins/_incoming，再入库 -->
-    <el-dialog v-model="up.open" title="上传插件" width="640px" :close-on-click-modal="false">
+    <el-dialog v-model="up.open" title="上传插件" :width="isPhone ? '94%' : '640px'"
+               :close-on-click-modal="false">
       <el-form :model="up.form" label-width="96px" class="plg-form">
         <el-form-item label="插件 ID" required>
           <el-input v-model="up.form.id" placeholder="sysop-host（小写字母开头，可含 - _）" />
@@ -101,10 +158,12 @@
           <el-input v-model="up.form.label" placeholder="显示名，留空用 ID" />
         </el-form-item>
         <el-form-item label="版本" required>
-          <el-input v-model="up.form.version" placeholder="1.0.0" class="w160" />
-          <el-select v-model="up.form.arch" class="w140" style="margin-left:8px">
-            <el-option v-for="a in ARCHS" :key="a" :label="a" :value="a" />
-          </el-select>
+          <div class="plg-inline">
+            <el-input v-model="up.form.version" placeholder="1.0.0" class="w160" />
+            <el-select v-model="up.form.arch" class="w140">
+              <el-option v-for="a in ARCHS" :key="a" :label="a" :value="a" />
+            </el-select>
+          </div>
         </el-form-item>
         <el-form-item label="说明">
           <el-input v-model="up.form.description" placeholder="一句话说明，列表里显示" />
@@ -134,7 +193,8 @@
     </el-dialog>
 
     <!-- 批量部署 -->
-    <el-dialog v-model="dp.open" title="批量部署" width="720px" :close-on-click-modal="false">
+    <el-dialog v-model="dp.open" title="批量部署" :width="isPhone ? '94%' : '720px'"
+               :close-on-click-modal="false">
       <el-form :model="dp.form" label-width="96px" class="plg-form">
         <el-form-item label="插件">
           <el-select v-model="dp.form.id" filterable class="w260" @change="onDeployPlugin">
@@ -176,7 +236,8 @@
       </template>
     </el-dialog>
 
-    <el-drawer v-model="doc.open" :title="'插件文档 · ' + (doc.title || '')" size="700px">
+    <el-drawer v-model="doc.open" :title="'插件文档 · ' + (doc.title || '')"
+               :size="isPhone ? '100%' : '700px'">
       <MarkdownView v-if="doc.text" :source="doc.text" />
       <el-empty v-else description="该版本没有说明文档" :image-size="54" />
     </el-drawer>
@@ -189,6 +250,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
+import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import MarkdownView from '@/components/MarkdownView.vue'
 
 const ARCHS = ['x86_64', 'armv7l', 'aarch64', 'all']
@@ -205,6 +267,7 @@ const ACTIONS = [
   { value: 'activate', label: '切换到指定版本' },
 ]
 const router = useRouter()
+const { isPhone } = useBreakpoint()
 const canWrite = computed(() => can('plugin.write'))
 
 const tab = ref('repo')
@@ -416,6 +479,19 @@ function openDoc(row) {
     .catch(() => { doc.text = '' })
 }
 
+// 手机端操作列是下拉菜单：命令名集中映射，避免在模板里写一串三元表达式
+function onRepoAction(cmd, row) {
+  if (cmd === 'doc') return openDoc(row)
+  if (cmd === 'download') return download(row)
+  if (cmd === 'deploy') return openDeploy(row)
+  if (cmd === 'remove') return removeVer(row)
+}
+
+function onJobAction(cmd, row) {
+  if (cmd === 'open') return openDevicePlugin(row)
+  if (cmd === 'cancel') return cancelJob(row)
+}
+
 function download(row) {
   const v = curVer(row)
   if (!v) return
@@ -546,4 +622,19 @@ defineExpose({ reload })
 .plg-file { margin-top: 4px; }
 .plg-dev-tag { float: right; }
 .plg-badge { margin-left: 6px; }
+.plg-inline { display: flex; gap: 8px; width: 100%; }
+.plg-cell-sub { margin-top: 4px; display: flex; flex-direction: column; gap: 4px; }
+.plg-cell-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.plg-cell-desc { font-size: 12px; color: var(--el-text-color-secondary); }
+.plg-cell-err { margin-top: 4px; font-size: 12px; color: var(--el-color-danger); line-height: 1.4; word-break: break-all; }
+@media (max-width: 599px) {
+  /* 标题 + 说明 + 两个按钮在 390px 下一行放不下：说明隐藏，按钮换到第二行 */
+  .panel-head { flex-wrap: wrap; row-gap: 8px; }
+  .panel-head > .muted { display: none; }
+  .plg-jobs-bar { flex-wrap: wrap; row-gap: 8px; }
+  .plg-jobs-bar .spacer { display: none; }
+  .w160, .w140 { width: 100%; }
+  .plg-form :deep(.el-form-item__label) { width: 78px !important; }
+  .plg-form :deep(.el-form-item__content) { min-width: 0; }
+}
 </style>
