@@ -1484,7 +1484,8 @@ onBeforeUnmount(() => {
   .plg-filter { width: 120px; }
   .plg-search { width: 110px; }
   .plg-ts { font-size: 11px; }
-  .plg-table-wrap .plg-table { min-width: 560px; }
+  /* 表格宽度由 phoneTableStyle 按列宽之和给出：这里再设 min-width 会让
+     只有三列的表也撑到 560px，白白多出一截横向滚动 */
   .plg-table .el-button + .el-button { margin-left: 8px; }
 }
 </style>
