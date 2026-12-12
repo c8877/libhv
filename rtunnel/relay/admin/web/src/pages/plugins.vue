@@ -32,7 +32,7 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column v-if="!isPhone" label="版本" width="200">
+          <el-table-column v-if="!isPhone" label="版本" width="240">
             <template #default="{ row }">
               <el-tag size="small" effect="plain">{{ latestVer(row)?.version || '—' }}</el-tag>
               <span class="mono ver-arch">{{ latestVer(row)?.arch }}</span>
@@ -46,7 +46,7 @@
           <el-table-column v-if="!isPhone" label="更新时间" width="150">
             <template #default="{ row }">{{ fmtTime(latestVer(row)?.mtime_ms) }}</template>
           </el-table-column>
-          <el-table-column v-if="!isPhone" prop="description" label="说明" min-width="180"
+          <el-table-column v-if="!isPhone" prop="description" label="说明" min-width="160"
                            show-overflow-tooltip />
           <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 70 : 200">
             <template #default="{ row }">
@@ -236,7 +236,7 @@
 
     <!-- 版本抽屉：一个插件的全部版本与逐版本动作，删除只在抽屉里（目标明确） -->
     <el-drawer v-model="ver.open" :title="'版本 · ' + (ver.name || '')"
-               :size="isPhone ? '100%' : '760px'">
+               :size="isPhone ? '100%' : '880px'">
       <div class="ver-head">
         <span class="mono muted">{{ ver.id }}</span>
         <span class="spacer" />
@@ -268,7 +268,7 @@
         <el-table-column v-if="!isPhone" label="更新时间" width="150">
           <template #default="{ row }">{{ fmtTime(row.mtime_ms) }}</template>
         </el-table-column>
-        <el-table-column v-if="!isPhone" prop="changelog" label="变更记录" min-width="150"
+        <el-table-column v-if="!isPhone" prop="changelog" label="变更记录" min-width="120"
                          show-overflow-tooltip />
         <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 70 : 210">
           <template #default="{ row }">
