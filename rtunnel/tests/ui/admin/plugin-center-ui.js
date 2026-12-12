@@ -16,24 +16,35 @@ const VER = '9.9.8'
   const api = (m, pth, data) => p.request[m](h.A + pth, data === undefined ? {} : { data })
   const repoOf = async () => ((await (await api('get', '/api/v1/plugins')).json()) || {}).items || []
 
-  // 本地测试 relay 的仓库默认是空的：先入库一个测试版本，行级断言才有对象。
+  // 本地测试 relay 的仓库默认是空的：先入库两个版本，行级与抽屉断言才有对象。
   // 没有构建产物就跳过（与 plugin-platform 同一口径）。
-  let seeded = false
-  if (!(await repoOf()).length) {
-    if (!fs.existsSync(SO)) {
-      h.skip('插件中心布局用例', '仓库为空且没有构建产物 ' + SO)
-      await b.close()
-      return h.finish()
-    }
-    const dir = 'plugins/_incoming/uicenter' + Date.now()
+  const created = []
+  const ensureVersion = async (v) => {
+    if (!fs.existsSync(SO)) return false
+    const dir = 'plugins/_incoming/uicenter' + v.replace(/\./g, '')
     await api('post', '/api/v1/plugins/upload/libsysop-host.so?dir=' + encodeURIComponent(dir),
       fs.readFileSync(SO))
     const c = await (await api('post', '/api/v1/plugins/commit', {
-      id: 'sysop-host', version: VER, arch: 'x86_64', dir, name: 'libsysop-host.so',
-      label: '主机与系统（测试）', description: '插件中心布局用例', changelog: 'ui',
+      id: 'sysop-host', version: v, arch: 'x86_64', dir, name: 'libsysop-host.so',
+      label: '主机与系统（测试）', description: '插件中心布局用例', changelog: 'ui ' + v,
       doc: '# 主机与系统\n\n| op | 权限 |\n|---|---|\n| `host` | 读 |\n',
     })).json()
-    seeded = c.ok === true
+    if (c.ok === true) created.push(v)
+    return c.ok === true
+  }
+
+  const repo0 = await repoOf()
+  const host0 = repo0.find((x) => x.id === 'sysop-host')
+  if (!host0) {
+    if (!fs.existsSync(SO)) {
+      h.skip('插件中心布局用例', '仓库里没有 sysop-host 且没有构建产物 ' + SO)
+      await b.close()
+      return h.finish()
+    }
+    await ensureVersion('9.9.8')
+    await ensureVersion('9.9.7')
+  } else if (host0.versions.length < 2) {
+    await ensureVersion('9.9.7')
   }
 
   const openCenter = async (which) => {
@@ -57,9 +68,13 @@ const VER = '9.9.8'
   const repoRows = await p.locator('.plg-table:visible tbody tr').count()
   h.check('仓库列出插件', repoRows > 0, repoRows)
   const firstRow = p.locator('.plg-table:visible tbody tr').first()
-  h.check('桌面行内有版本下拉', (await firstRow.locator('.el-select').count()) === 1, '')
+  // 版本不再是行内下拉（改下拉会静默改变整行的大小/时间/操作目标）
+  h.check('桌面行内没有版本下拉', (await firstRow.locator('.el-select').count()) === 0, '')
+  const verCell = (await firstRow.locator('td').nth(1).innerText()).replace(/\s+/g, ' ')
+  h.check('版本列显示最新版与版本数', /\d+\.\d+\.\d+/.test(verCell) && /共 \d+ 个版本/.test(verCell), verCell)
   const deskBtns = (await firstRow.locator('button').allInnerTexts()).map((x) => x.trim())
-  h.check('桌面行内是四个文字按钮', deskBtns.includes('文档') && deskBtns.includes('删除'), deskBtns)
+  h.check('桌面行内是说明/下载/部署…',
+    deskBtns.includes('说明') && deskBtns.includes('下载') && deskBtns.some((x) => x.includes('部署')), deskBtns)
   const deskBox = await p.$eval('.plg-table', (e) => ({ sw: e.scrollWidth, cw: e.clientWidth }))
   h.check('桌面表格不横向溢出', deskBox.sw <= deskBox.cw + 2, deskBox)
   await h.shot(p, 'center-desktop')
@@ -77,14 +92,36 @@ const VER = '9.9.8'
   const mRow = p.locator('.plg-table:visible tbody tr').first()
   const cellTxt = (await mRow.locator('td').first().innerText()).replace(/\s+/g, ' ')
   h.check('手机端插件格含版本与大小', /\d+\.\d+\.\d+/.test(cellTxt) && /(KiB|MiB| B)/.test(cellTxt), cellTxt.slice(0, 80))
-  h.check('手机端保留版本下拉', (await mRow.locator('.el-select').count()) === 1, '')
+  h.check('手机端不再用版本下拉', (await mRow.locator('.el-select').count()) === 0, '')
   h.check('手机端操作收进「更多」', (await mRow.locator('button', { hasText: '更多' }).count()) === 1, '')
 
+  h.check('手机端有版本数入口',
+    (await mRow.locator('button', { hasText: '个版本' }).count()) === 1, '')
+
+  // 先截图再开菜单：Esc 关菜单有动画，截在动画里会拍到半开的浮层
+  await h.shot(p, 'center-repo-mobile')
   await mRow.locator('button', { hasText: '更多' }).click()
   await p.waitForSelector('.el-dropdown-menu:visible', { timeout: 5000 })
   const menu = (await p.locator('.el-dropdown-menu:visible').innerText()).replace(/\s+/g, ' ')
-  h.check('手机端下拉含文档与部署', /文档/.test(menu) && /部署/.test(menu) && /删除/.test(menu), menu)
-  await h.shot(p, 'center-repo-mobile')
+  h.check('手机端下拉含说明/部署/版本', /说明/.test(menu) && /部署/.test(menu) && /个版本/.test(menu), menu)
+  await p.keyboard.press('Escape')
+  await p.waitForTimeout(400)
+
+  // 版本抽屉：行内「共 N 个版本」打开，逐版本给说明/下载/部署…/删除
+  await mRow.locator('button', { hasText: '个版本' }).click()
+  await p.waitForSelector('.el-drawer:visible .ver-table', { timeout: 8000 })
+  await p.waitForTimeout(500)
+  const verRows = await p.locator('.el-drawer:visible .ver-table tbody tr').count()
+  h.check('版本抽屉列出全部版本', verRows >= 1, verRows)
+  const verText = await p.locator('.el-drawer:visible .ver-table').innerText()
+  h.check('版本抽屉标出最新版', /最新/.test(verText), verText.replace(/\s+/g, ' ').slice(0, 80))
+  await h.shot(p, 'center-vers-mobile')
+  await p.locator('.el-drawer:visible .ver-table tbody tr').first().locator('button', { hasText: '操作' }).click()
+  await p.waitForSelector('.el-dropdown-menu:visible', { timeout: 5000 })
+  const verMenu = (await p.locator('.el-dropdown-menu:visible').innerText()).replace(/\s+/g, ' ')
+  h.check('版本抽屉有删除入口', /删除版本/.test(verMenu), verMenu)
+  await p.keyboard.press('Escape')
+  await p.waitForTimeout(300)
   await p.keyboard.press('Escape')
   await p.waitForTimeout(400)
 
@@ -125,8 +162,8 @@ const VER = '9.9.8'
   h.check('插件中心无 JS 错误', errs.length === 0, errs.slice(0, 3))
 
   // 清理：只删本用例入库的测试版本
-  if (seeded) {
-    await api('delete', '/api/v1/plugins/sysop-host?version=' + VER + '&arch=x86_64')
+  for (const v of created) {
+    await api('delete', '/api/v1/plugins/sysop-host?version=' + v + '&arch=x86_64')
   }
   await b.close()
   h.finish()

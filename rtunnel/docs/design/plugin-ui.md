@@ -11,6 +11,9 @@
 `relay/admin/backend/device/api_plugin_rpc_ws.cpp`（通道服务端）。
 插件作者只写 `kUi` / `kOps`，不需要关心这些。
 
+信息架构、术语、页面规格与交互模式的约定见 **`plugin-design-system.md`**：
+这份文档讲"怎么渲染"，那份讲"为什么这样组织、每个界面长什么样"。
+
 ## 1. 原则
 
 - **一套控件**：表格、表单、分页、排序、筛选、弹层全部用 Element Plus；

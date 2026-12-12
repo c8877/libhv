@@ -10,8 +10,8 @@
 
     <el-tabs v-model="tab" class="plg-tabs">
       <el-tab-pane label="插件仓库" name="repo">
-        <!-- 桌面按列铺开；手机把版本/大小/时间折进「插件」单元格，避免横向滚动后
-             操作列看不见（与账号、中继地址等页保持同一套手机端规则）。 -->
+        <!-- 版本不再是"行内下拉改整行"：行里显示最新版，多版本点「共 N 个版本」
+             开抽屉，逐个版本看说明/下载/部署/删除——改下拉静默改变整行目标太隐蔽。 -->
         <el-table :data="repo" v-loading="loading" row-key="id" class="plg-table">
           <el-table-column label="插件" :min-width="isPhone ? 0 : 220">
             <template #default="{ row }">
@@ -19,56 +19,54 @@
               <div class="plg-id mono">{{ row.id }}</div>
               <div v-if="isPhone" class="plg-cell-sub">
                 <div class="plg-cell-line">
-                  <el-tag size="small" effect="plain">{{ curVer(row)?.version || '—' }}</el-tag>
-                  <span class="mono">{{ curVer(row)?.arch }}</span>
-                  <span>{{ bytes(curVer(row)?.size) }}</span>
-                  <span class="muted">{{ fmtTime(curVer(row)?.mtime_ms) }}</span>
+                  <el-tag size="small" effect="plain">{{ latestVer(row)?.version || '—' }}</el-tag>
+                  <span class="mono">{{ latestVer(row)?.arch }}</span>
+                  <span>{{ bytes(latestVer(row)?.size) }}</span>
+                  <span class="muted">{{ fmtTime(latestVer(row)?.mtime_ms) }}</span>
                 </div>
-                <el-select v-model="pick[row.id]" size="small" @change="onPick(row)">
-                  <el-option v-for="v in row.versions" :key="v.version + v.arch"
-                             :label="v.version + ' · ' + v.arch" :value="v.version + '|' + v.arch" />
-                </el-select>
+                <el-button v-if="row.versions.length > 1" link type="primary" size="small"
+                           class="ver-more" @click="openVers(row)">
+                  共 {{ row.versions.length }} 个版本
+                </el-button>
                 <div v-if="row.description" class="plg-cell-desc">{{ row.description }}</div>
               </div>
             </template>
           </el-table-column>
           <el-table-column v-if="!isPhone" label="版本" width="200">
             <template #default="{ row }">
-              <el-select v-model="pick[row.id]" size="small" class="w200" @change="onPick(row)">
-                <el-option v-for="v in row.versions" :key="v.version + v.arch"
-                           :label="v.version + ' · ' + v.arch" :value="v.version + '|' + v.arch" />
-              </el-select>
+              <el-tag size="small" effect="plain">{{ latestVer(row)?.version || '—' }}</el-tag>
+              <span class="mono ver-arch">{{ latestVer(row)?.arch }}</span>
+              <el-button v-if="row.versions.length > 1" link type="primary" size="small"
+                         class="ver-more" @click="openVers(row)">共 {{ row.versions.length }} 个版本</el-button>
             </template>
           </el-table-column>
           <el-table-column v-if="!isPhone" label="大小" width="92">
-            <template #default="{ row }">{{ bytes(curVer(row)?.size) }}</template>
+            <template #default="{ row }">{{ bytes(latestVer(row)?.size) }}</template>
           </el-table-column>
           <el-table-column v-if="!isPhone" label="更新时间" width="150">
-            <template #default="{ row }">{{ fmtTime(curVer(row)?.mtime_ms) }}</template>
+            <template #default="{ row }">{{ fmtTime(latestVer(row)?.mtime_ms) }}</template>
           </el-table-column>
           <el-table-column v-if="!isPhone" prop="description" label="说明" min-width="180"
                            show-overflow-tooltip />
-          <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 70 : 220">
+          <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 70 : 200">
             <template #default="{ row }">
               <el-dropdown v-if="isPhone" trigger="click" @command="(c) => onRepoAction(c, row)">
                 <el-button size="small">更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item command="doc" :disabled="!curVer(row)?.doc">文档</el-dropdown-item>
+                    <el-dropdown-item command="doc" :disabled="!latestVer(row)?.doc">说明</el-dropdown-item>
                     <el-dropdown-item command="download">下载</el-dropdown-item>
-                    <el-dropdown-item command="deploy" :disabled="!canWrite">部署</el-dropdown-item>
-                    <el-dropdown-item command="remove" :disabled="!canWrite" divided>删除</el-dropdown-item>
+                    <el-dropdown-item command="deploy" :disabled="!canWrite">部署…</el-dropdown-item>
+                    <el-dropdown-item command="versions" divided>共 {{ row.versions.length }} 个版本</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
               <template v-else>
-                <el-button link type="primary" size="small" :disabled="!curVer(row)?.doc"
-                           @click="openDoc(row)">文档</el-button>
-                <el-button link type="primary" size="small" @click="download(row)">下载</el-button>
+                <el-button link type="primary" size="small" :disabled="!latestVer(row)?.doc"
+                           @click="openDoc(row, latestVer(row))">说明</el-button>
+                <el-button link type="primary" size="small" @click="download(row, latestVer(row))">下载</el-button>
                 <el-button link type="primary" size="small" :disabled="!canWrite"
-                           @click="openDeploy(row)">部署</el-button>
-                <el-button link type="danger" size="small" :disabled="!canWrite"
-                           @click="removeVer(row)">删除</el-button>
+                           @click="openDeploy(row, latestVer(row))">部署…</el-button>
               </template>
             </template>
           </el-table-column>
@@ -171,7 +169,7 @@
         <el-form-item label="变更记录">
           <el-input v-model="up.form.changelog" placeholder="可选" />
         </el-form-item>
-        <el-form-item label="Markdown">
+        <el-form-item label="说明（Markdown）">
           <el-input v-model="up.form.doc" type="textarea" :rows="8"
                     placeholder="功能说明，支持表格与围栏代码里的 ASCII 图" />
         </el-form-item>
@@ -193,7 +191,7 @@
     </el-dialog>
 
     <!-- 批量部署 -->
-    <el-dialog v-model="dp.open" title="批量部署" :width="isPhone ? '94%' : '720px'"
+    <el-dialog v-model="dp.open" title="部署到设备" :width="isPhone ? '94%' : '720px'"
                :close-on-click-modal="false">
       <el-form :model="dp.form" label-width="96px" class="plg-form">
         <el-form-item label="插件">
@@ -231,12 +229,76 @@
       <template #footer>
         <el-button @click="dp.open = false">取消</el-button>
         <el-button type="primary" :loading="dp.saving" :disabled="!dp.form.devids.length" @click="submitDeploy">
-          提交（{{ dp.form.devids.length }} 台）
+          创建作业（{{ dp.form.devids.length }} 台）
         </el-button>
       </template>
     </el-dialog>
 
-    <el-drawer v-model="doc.open" :title="'插件文档 · ' + (doc.title || '')"
+    <!-- 版本抽屉：一个插件的全部版本与逐版本动作，删除只在抽屉里（目标明确） -->
+    <el-drawer v-model="ver.open" :title="'版本 · ' + (ver.name || '')"
+               :size="isPhone ? '100%' : '760px'">
+      <div class="ver-head">
+        <span class="mono muted">{{ ver.id }}</span>
+        <span class="spacer" />
+        <span class="muted">共 {{ ver.list.length }} 个版本</span>
+      </div>
+      <!-- 抽屉里的表也按手机规则收列：架构/大小/时间/变更记录折进版本格 -->
+      <el-table :data="ver.list" size="small" class="ver-table">
+        <el-table-column label="版本" :width="isPhone ? 0 : 150">
+          <template #default="{ row }">
+            <span class="mono">{{ row.version }}</span>
+            <el-tag v-if="row.version === ver.list[0]?.version" size="small" type="success"
+                    effect="plain" class="ver-latest">最新</el-tag>
+            <div v-if="isPhone" class="plg-cell-sub">
+              <div class="plg-cell-line">
+                <span class="mono">{{ row.arch }}</span>
+                <span>{{ bytes(row.size) }}</span>
+                <span class="muted">{{ fmtTime(row.mtime_ms) }}</span>
+              </div>
+              <div v-if="row.changelog" class="plg-cell-desc">{{ row.changelog }}</div>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="!isPhone" label="架构" width="90">
+          <template #default="{ row }"><span class="mono">{{ row.arch }}</span></template>
+        </el-table-column>
+        <el-table-column v-if="!isPhone" label="大小" width="92">
+          <template #default="{ row }">{{ bytes(row.size) }}</template>
+        </el-table-column>
+        <el-table-column v-if="!isPhone" label="更新时间" width="150">
+          <template #default="{ row }">{{ fmtTime(row.mtime_ms) }}</template>
+        </el-table-column>
+        <el-table-column v-if="!isPhone" prop="changelog" label="变更记录" min-width="150"
+                         show-overflow-tooltip />
+        <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 70 : 210">
+          <template #default="{ row }">
+            <el-dropdown v-if="isPhone" trigger="click" @command="(c) => onVerAction(c, row)">
+              <el-button size="small">操作<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="doc" :disabled="!row.doc">说明</el-dropdown-item>
+                  <el-dropdown-item command="download">下载</el-dropdown-item>
+                  <el-dropdown-item command="deploy" :disabled="!canWrite">部署…</el-dropdown-item>
+                  <el-dropdown-item command="remove" :disabled="!canWrite" divided>删除版本</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+            <template v-else>
+              <el-button link type="primary" size="small" :disabled="!row.doc"
+                         @click="openDoc(ver.row, row)">说明</el-button>
+              <el-button link type="primary" size="small" @click="download(ver.row, row)">下载</el-button>
+              <el-button link type="primary" size="small" :disabled="!canWrite"
+                         @click="openDeploy(ver.row, row)">部署…</el-button>
+              <el-button link type="danger" size="small" :disabled="!canWrite"
+                         @click="removeVer(ver.row, row)">删除</el-button>
+            </template>
+          </template>
+        </el-table-column>
+        <template #empty><el-empty description="没有版本" :image-size="54" /></template>
+      </el-table>
+    </el-drawer>
+
+    <el-drawer v-model="doc.open" :title="'说明 · ' + (doc.title || '')"
                :size="isPhone ? '100%' : '700px'">
       <MarkdownView v-if="doc.text" :source="doc.text" />
       <el-empty v-else description="该版本没有说明文档" :image-size="54" />
@@ -254,17 +316,18 @@ import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import MarkdownView from '@/components/MarkdownView.vue'
 
 const ARCHS = ['x86_64', 'armv7l', 'aarch64', 'all']
+// 与 plugin-design-system.md §3.4 的动词表逐字一致：卸载=unload，移除=uninstall
 const ACTIONS = [
-  { value: 'install', label: '安装/更新' },
+  { value: 'install', label: '安装 / 升级' },
   { value: 'load', label: '加载' },
-  { value: 'enable', label: '设为默认加载' },
-  { value: 'unload', label: '停止加载' },
-  { value: 'uninstall', label: '卸载（停止加载）' },
-  { value: 'reload', label: '重载' },
-  { value: 'delete', label: '删除（全部版本）' },
-  { value: 'delete_version', label: '删除指定版本' },
-  { value: 'rollback', label: '回滚' },
-  { value: 'activate', label: '切换到指定版本' },
+  { value: 'enable', label: '开机自启' },
+  { value: 'unload', label: '卸载' },
+  { value: 'uninstall', label: '移除' },
+  { value: 'reload', label: '重新加载' },
+  { value: 'delete', label: '删除插件' },
+  { value: 'delete_version', label: '删除版本' },
+  { value: 'rollback', label: '回滚到上一版' },
+  { value: 'activate', label: '切换版本' },
 ]
 const router = useRouter()
 const { isPhone } = useBreakpoint()
@@ -273,7 +336,7 @@ const canWrite = computed(() => can('plugin.write'))
 const tab = ref('repo')
 const loading = ref(false)
 const repo = ref([])
-const pick = reactive({})
+const ver = reactive({ open: false, id: '', name: '', row: null, list: [] })
 
 const jobs = ref([])
 const jobLoading = ref(false)
@@ -337,24 +400,32 @@ function actionLabel(a) {
   return m[a] || a
 }
 
-function curVer(row) {
-  const key = pick[row.id] || (row.versions[0] && row.versions[0].version + '|' + row.versions[0].arch)
-  return row.versions.find((v) => v.version + '|' + v.arch === key)
+// 列表只显示最新版（后端按版本号倒序返回），其余版本在抽屉里
+function latestVer(row) {
+  return (row && row.versions && row.versions[0]) || null
 }
-function onPick(row) {
-  // 选择变化只影响当前行，不需要额外请求
-  return curVer(row)
+
+function openVers(row) {
+  ver.row = row
+  ver.id = row.id
+  ver.name = row.name
+  ver.list = row.versions || []
+  ver.open = true
+}
+
+function onVerAction(cmd, v) {
+  const row = ver.row
+  if (cmd === 'doc') return openDoc(row, v)
+  if (cmd === 'download') return download(row, v)
+  if (cmd === 'deploy') return openDeploy(row, v)
+  if (cmd === 'remove') return removeVer(row, v)
 }
 
 async function loadRepo() {
   loading.value = true
   try {
     const r = await Api.get('/api/v1/plugins')
-    const items = (r && r.items) || []
-    repo.value = items
-    for (const p of items) {
-      if (!pick[p.id] && p.versions.length) pick[p.id] = p.versions[0].version + '|' + p.versions[0].arch
-    }
+    repo.value = (r && r.items) || []
   } catch (e) {
     ElMessage.error('读取仓库失败：' + (e.message || e))
   } finally {
@@ -465,8 +536,7 @@ async function submitUpload() {
   }
 }
 
-function openDoc(row) {
-  const v = curVer(row)
+function openDoc(row, v) {
   if (!v) return
   doc.title = row.name + ' ' + v.version
   doc.text = ''
@@ -481,10 +551,10 @@ function openDoc(row) {
 
 // 手机端操作列是下拉菜单：命令名集中映射，避免在模板里写一串三元表达式
 function onRepoAction(cmd, row) {
-  if (cmd === 'doc') return openDoc(row)
-  if (cmd === 'download') return download(row)
-  if (cmd === 'deploy') return openDeploy(row)
-  if (cmd === 'remove') return removeVer(row)
+  if (cmd === 'doc') return openDoc(row, latestVer(row))
+  if (cmd === 'download') return download(row, latestVer(row))
+  if (cmd === 'deploy') return openDeploy(row, latestVer(row))
+  if (cmd === 'versions') return openVers(row)
 }
 
 function onJobAction(cmd, row) {
@@ -492,14 +562,12 @@ function onJobAction(cmd, row) {
   if (cmd === 'cancel') return cancelJob(row)
 }
 
-function download(row) {
-  const v = curVer(row)
+function download(row, v) {
   if (!v) return
   window.open(v.download, '_blank')
 }
 
-async function removeVer(row) {
-  const v = curVer(row)
+async function removeVer(row, v) {
   if (!v) return
   try {
     await ElMessageBox.confirm(`删除 ${row.id} ${v.version} (${v.arch})？仓库里的 .so 会被移除。`, '删除版本',
@@ -511,19 +579,22 @@ async function removeVer(row) {
     await Api.del('/api/v1/plugins/' + encodeURIComponent(row.id) +
       '?version=' + encodeURIComponent(v.version) + '&arch=' + encodeURIComponent(v.arch))
     ElMessage.success('已删除')
-    delete pick[row.id]
     await loadRepo()
+    if (ver.row && ver.row.id === row.id) {
+      const fresh = repo.value.find((x) => x.id === row.id)
+      ver.list = fresh ? fresh.versions : []
+      if (!ver.list.length) ver.open = false
+    }
   } catch (e) {
     ElMessage.error('删除失败：' + (e.message || e))
   }
 }
 
-function openDeploy(row) {
+function openDeploy(row, v) {
   dp.form = { id: row.id, ver: '', action: 'install', devids: [] }
-  if (row) {
-    const v = curVer(row)
-    if (v) dp.form.ver = v.version + '|' + v.arch
-  } else if (repo.value.length) {
+  const target = v || latestVer(row)
+  if (target) dp.form.ver = target.version + '|' + target.arch
+  else if (repo.value.length) {
     dp.form.id = repo.value[0].id
   }
   if (!dp.form.ver && deployVersions.value.length) {
@@ -627,6 +698,14 @@ defineExpose({ reload })
 .plg-cell-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
 .plg-cell-desc { font-size: 12px; color: var(--el-text-color-secondary); }
 .plg-cell-err { margin-top: 4px; font-size: 12px; color: var(--el-color-danger); line-height: 1.4; word-break: break-all; }
+.ver-arch { margin-left: 6px; font-size: 12px; color: var(--el-text-color-secondary); }
+.ver-more { margin-left: 6px; padding: 0; }
+.ver-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+.ver-latest { margin-left: 6px; }
+.ver-table { width: 100%; }
+@media (max-width: 599px) {
+  .ver-more { display: block; margin: 2px 0 0; }
+}
 @media (max-width: 599px) {
   /* 标题 + 说明 + 两个按钮在 390px 下一行放不下：说明隐藏，按钮换到第二行 */
   .panel-head { flex-wrap: wrap; row-gap: 8px; }

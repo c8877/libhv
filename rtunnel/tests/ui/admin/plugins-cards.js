@@ -166,11 +166,14 @@ function cardInfo(p) {
   await p.locator('.plg-plugins .el-tabs__item', { hasText: '主机与系统' }).click()
   await p.waitForTimeout(900)
   await p.locator('.plg-meta button', { hasText: '说明' }).click()
-  const docDrawer = p.locator('.el-drawer', { hasText: '插件文档' })
+  const docDrawer = p.locator('.el-drawer', { hasText: '说明 ·' })
   await docDrawer.waitFor({ state: 'visible', timeout: 10000 })
   await p.waitForTimeout(600)
   const drawerText = await docDrawer.innerText()
-  h.check('插件说明抽屉可打开', /插件文档/.test(drawerText) && drawerText.length > 100, drawerText.slice(0, 60))
+  h.check('插件说明抽屉可打开', /说明 ·/.test(drawerText) && drawerText.length > 100, drawerText.slice(0, 60))
+  // 开机自启是持久状态，meta 行必须能看到
+  h.check('meta 行展示开机自启状态',
+    (await p.locator('.plg-meta .el-tag', { hasText: '自启' }).count()) === 1, '')
   await p.keyboard.press('Escape')
   await p.waitForTimeout(500)
 
@@ -181,7 +184,7 @@ function cardInfo(p) {
   await p.waitForTimeout(600)
   const manageRows = await p.locator('.plg-manage .el-table tbody tr').count()
   h.check('插件管理表列出全部插件', manageRows >= 9, manageRows)
-  h.check('每个插件有默认加载开关',
+  h.check('每个插件有开机自启开关',
     (await p.locator('.plg-manage .el-table tbody .el-switch').count()) >= 9, '')
 
   h.check('插件界面无 JS 错误', errs.length === 0, errs.slice(0, 2))

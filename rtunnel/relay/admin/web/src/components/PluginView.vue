@@ -45,6 +45,10 @@
         {{ selected.loaded ? '已加载' : '未加载' }}
       </el-tag>
       <el-tag v-if="selected.builtin && !isPhone" size="small" effect="plain">随包</el-tag>
+      <!-- 开机自启是持久状态：不显示的话，用户没法判断重启后插件还在不在 -->
+      <el-tooltip v-if="selected.enabled" content="设备重启后自动加载" placement="top">
+        <el-tag size="small" effect="plain" type="success">自启</el-tag>
+      </el-tooltip>
       <el-select v-if="isPhone && nav.length > 1" v-model="cat" size="small" class="plg-group-sel">
         <el-option v-for="g in nav" :key="g.id" :label="g.label" :value="g.id" />
       </el-select>
@@ -52,15 +56,15 @@
       <template v-if="!isPhone">
         <el-button link size="small" :disabled="!selected.has_doc" @click="openDoc(selected)">说明</el-button>
         <el-tooltip content="重新读取插件列表、版本与状态（卡片数据请用卡片上的刷新）" placement="top">
-          <el-button size="small" :loading="loading" @click="loadList">重载</el-button>
+          <el-button size="small" :loading="loading" @click="loadList">重新读取</el-button>
         </el-tooltip>
       </template>
       <el-dropdown v-else trigger="click" @command="onMetaCmd">
         <el-button size="small">更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
         <template #dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item command="doc" :disabled="!selected.has_doc">插件说明</el-dropdown-item>
-            <el-dropdown-item command="reload" divided>重读状态</el-dropdown-item>
+            <el-dropdown-item command="doc" :disabled="!selected.has_doc">说明</el-dropdown-item>
+            <el-dropdown-item command="reload" divided>重新读取</el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
@@ -142,7 +146,7 @@
               <span v-else class="plg-hint">—</span>
             </template>
           </el-table-column>
-          <el-table-column label="默认加载" width="96">
+          <el-table-column label="开机自启" width="96">
             <template #default="{ row }">
               <el-switch :model-value="row.enabled" size="small" :disabled="!canManage"
                          @change="(v) => setEnabled(row, v)" />
@@ -155,10 +159,10 @@
               <el-button link size="small" :disabled="!canManage || !row.loaded"
                          @click="action(row, 'plugin_unload', '卸载')">卸载</el-button>
               <el-button link size="small" :disabled="!canManage || !row.loaded"
-                         @click="action(row, 'plugin_reload', '重载')">重载</el-button>
-              <el-button link size="small" :disabled="!row.has_doc" @click="openDoc(row)">文档</el-button>
+                         @click="action(row, 'plugin_reload', '重新加载')">重新加载</el-button>
+              <el-button link size="small" :disabled="!row.has_doc" @click="openDoc(row)">说明</el-button>
               <el-button link size="small" type="danger" :disabled="!canManage || row.builtin"
-                         @click="remove(row)">删除</el-button>
+                         @click="remove(row)">移除</el-button>
             </template>
           </el-table-column>
           <template #empty><el-empty description="还没有插件" :image-size="46" /></template>
@@ -235,7 +239,7 @@
       </template>
     </el-dialog>
 
-    <el-drawer v-model="docOpen" :title="'插件文档 · ' + (docTitle || '')" size="640px">
+    <el-drawer v-model="docOpen" :title="'说明 · ' + (docTitle || '')" :size="isPhone ? '100%' : '640px'">
       <MarkdownView v-if="docText" :source="docText" />
       <el-empty v-else description="该插件没有提供说明文档" :image-size="54" />
     </el-drawer>
@@ -490,11 +494,11 @@ async function action(row, op, label) {
 
 async function remove(row) {
   try {
-    await ElMessageBox.confirm('删除插件 ' + row.id + '？文件会从设备上移除。', '删除插件', { type: 'warning' })
+    await ElMessageBox.confirm('移除插件 ' + row.id + '？版本文件会从设备上删除。', '移除插件', { type: 'warning' })
   } catch (e) {
     return
   }
-  await action(row, 'plugin_delete', '删除')
+  await action(row, 'plugin_delete', '移除')
 }
 
 function fmtTime(ms) {
