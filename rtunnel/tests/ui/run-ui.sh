@@ -41,6 +41,7 @@ SUITES=(
   admin/plugin-svc
   admin/plugin-bus
   admin/plugin-interact
+  admin/plugin-net-variant
   admin/plugin-grid-check
   admin/plugin-proc
   admin/plugin-dev

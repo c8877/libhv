@@ -1,10 +1,10 @@
 {
   "id": "sysinfo-net",
   "name": "网络快照",
-  "version": "1.2.1",
+  "version": "1.2.5",
   "arch": "all",
   "description": "TCP/UDP/UNIX/IPC 连接快照",
   "agent_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "连接页补齐 UDP、UNIX 与四类 IPC 视图，支持服务端排序分页"
+  "changelog": "IPC 表的 ID/key/属主等短列恢复固定宽度，空白由末尾填充列吸收"
 }

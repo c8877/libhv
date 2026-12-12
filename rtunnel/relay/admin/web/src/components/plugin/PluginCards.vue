@@ -4,9 +4,13 @@
              class="plg-card" :class="{ 'plg-span-2': cardSpan(c) === 2 }">
       <div class="plg-card-h">
         <span class="plg-card-t">{{ c.title || '' }}</span>
-        <span v-if="c.sub" class="plg-sub">{{ c.sub }}</span>
+        <span v-if="subOf(c)" class="plg-sub">{{ subOf(c) }}</span>
         <span class="spacer" />
         <el-tag v-if="c.tag" size="small" effect="plain">{{ c.tag }}</el-tag>
+        <!-- 变体：同一张表的几种数据源（TCP/UDP/UNIX），切换只换 scope 与列，不新增卡片 -->
+        <el-segmented v-if="(c.variants || []).length" v-model="st(c).variant" size="small"
+                      :options="variantOptions(c)" :disabled="!available"
+                      @change="() => onVariant(c)" />
         <!-- 筛选：把选择值并进 load 参数，切换即重新取数（GPIO 按芯片、I2C 按总线） -->
         <el-select v-if="c.filter && c.type !== 'tree'" v-model="st(c).filter" size="small" class="plg-filter"
                    :placeholder="c.filter.placeholder || '请选择'" :disabled="!available"
@@ -88,7 +92,7 @@
               </template>
             </el-table-column>
             <template #empty>
-              <el-empty :description="st(c).err ? '未能读取' : (c.empty || '暂无数据')" :image-size="46" />
+              <el-empty :description="st(c).err ? '未能读取' : emptyOf(c)" :image-size="46" />
             </template>
           </el-table>
           </div>
@@ -127,7 +131,7 @@
           <el-table :data="treeRows(c)" size="small" class="plg-table" :max-height="c.max_height || 420"
                     :row-class-name="({ row }) => (row.t === 'd' ? 'plg-tree-dir' : 'plg-tree-file')"
                     @row-click="(row) => treeEnter(c, row)">
-            <el-table-column v-for="col in c.columns" :key="col.key" :prop="col.key" :label="col.label"
+            <el-table-column v-for="col in columnsOf(c)" :key="col.key" :prop="col.key" :label="col.label"
                              :width="col.width" :min-width="col.min_width || 120"
                              :align="col.format === 'bytes' || col.format === 'kbytes' ? 'right' : 'left'"
                              show-overflow-tooltip>
@@ -296,6 +300,10 @@ function st(c) {
     state[key] = {
       data: null, err: '', loading: false, saving: false, form: {}, page: 1, sort: null,
       result: null, cols: null, filter: '', q: '', facets: {}, link: 'up', ts: 0,
+      // 变体默认选中第一个（或插件声明的 default_variant），分段控件才会有高亮
+      variant: (c.variants && c.variants.length)
+        ? (c.default_variant || c.variants[0].key || '')
+        : '',
       defaultsApplied: false, lastSpec: '', wd: null,
       stream: { on: false, connecting: false, ro: false, err: '', buf: '', input: '' },
     }
@@ -339,16 +347,46 @@ function subKey(c) {
 
 // 卡片参数：params / load_params 都支持（插件 schema 用的是 load_params）。
 // 分页表格额外带 page/page_size/sort/dir，由插件按全量排序后再切片。
+// 变体：一张表可以声明多组数据源（TCP/UDP/UNIX 共用列结构），
+// 用分段控件切换，只换 load_params/data_path/columns，不新增卡片。
+function variantOf(c) {
+  const list = c.variants || []
+  if (!list.length) return null
+  const key = st(c).variant || c.default_variant || list[0].key
+  return list.find((x) => x.key === key) || list[0]
+}
+function variantOptions(c) {
+  return (c.variants || []).map((v) => ({ label: v.label || v.key, value: v.key }))
+}
+function subOf(c) {
+  const v = variantOf(c)
+  return (v && v.sub) || c.sub || ''
+}
+function emptyOf(c) {
+  const v = variantOf(c)
+  return (v && v.empty) || c.empty || '暂无数据'
+}
+function onVariant(c) {
+  const s = st(c)
+  // 列集合是按数据算的（hide_empty_columns），换数据源必须重算；排序键也不再适用
+  s.cols = null
+  s.sort = null
+  s.page = 1
+  loadCard(c, null, true)
+}
+
 function cardParams(c, extra) {
   const s = st(c)
-  const out = Object.assign({}, c.params || {}, c.load_params || {}, extra || {})
+  const v = variantOf(c)
+  const out = Object.assign({}, c.params || {}, c.load_params || {}, (v && v.load_params) || {}, extra || {})
   if (c.filter && s.filter !== '' && s.filter !== undefined && s.filter !== null) out[c.filter.key] = s.filter
   if (c.type === 'tree' && s.treePath) out.path = s.treePath
   if (c.server_page) {
     out.page = s.page
     out.page_size = pageSize(c)
-    if (s.sort && c.sort_map && c.sort_map[s.sort.prop]) {
-      out.sort = c.sort_map[s.sort.prop]
+    const sm = (v && v.sort_map) || c.sort_map
+    if (s.sort && sm && sm[s.sort.prop]) {
+      out.sort = sm[s.sort.prop]
       out.dir = s.sort.order === 'ascending' ? 1 : -1
     }
   }
@@ -609,7 +647,11 @@ function treeRescan(c) {
 
 function rawRows(c) {
   const d = st(c).data
-  const arr = c.data_path ? vget(d, c.data_path) : d
+  const v = variantOf(c)
+  // 变体表的数据路径在变体里（tcp.entries / udp.entries …），
+  // 卡片本身没有 data_path，漏掉这里表格会永远是空的
+  const path = (v && v.data_path) || c.data_path
+  const arr = path ? vget(d, path) : d
   return Array.isArray(arr) ? arr : []
 }
 function rows(c) {
@@ -641,13 +683,17 @@ function tableSkeletonRows(c) { return Math.min(pageSize(c), 8) }
 // 服务端分页时 total 由插件给出（不同接口字段不同：matched / total / …）
 // 某些列在非 root 下整列为空（网络快照的进程/PID）：整列隐藏，比一列—好看
 function columnsOf(c) {
-  const cols = c.columns || []
+  const v = variantOf(c)
+  const cols = (v && v.columns) || c.columns || []
   if (!c.hide_empty_columns) return cols
   const s = st(c)
   // 列集合按第一次加载的数据定下来，翻页时不要忽隐忽现
   if (s.cols) return s.cols
   if (!s.data) return cols.filter((col) => col.filler)
   const list = rawRows(c)
+  // 没有行就无法判断「整列为空」：全显示。切变体时新数据还没回来，
+  // 这里如果按空列表过滤会把表头整片抹掉。
+  if (!list.length) return cols
   // 只有零星几行有值（非 root 时只能看到自己的 socket）：整列隐藏，
   // 否则一列全是「—」比没有这一列更难看。
   const min = Math.max(2, Math.ceil(list.length * 0.2))
@@ -666,7 +712,8 @@ function columnsOf(c) {
 // 规则：把「最宽的名字/地址列」（声明了 min_width 且最大的那个）设为弹性列，
 // 让它吃掉剩余宽度；没有这种列时退化为最后一列。操作列仍固定在右侧。
 function flexKey(c) {
-  const cols = columnsOf(c).filter((x) => !x.filler)
+  const all = columnsOf(c)
+  const cols = all.filter((x) => !x.filler)
   if (!cols.length) return ''
   let best = null
   let bestW = -1
@@ -674,13 +721,17 @@ function flexKey(c) {
     const w = Number(x.min_width || 0)
     if (w > bestW) { bestW = w; best = x }
   }
-  if (!best || bestW <= 0) best = cols[cols.length - 1]
-  return best.key
+  if (best && bestW > 0) return best.key
+  // 没有声明弹性列：插件放了 filler 就交给它吃空白（短列保持紧凑），
+  // 否则让最后一列伸展，至少不留半张空表。
+  if (all.some((x) => x.filler)) return ''
+  return cols[cols.length - 1].key
 }
 
 function totalOf(c) {
   if (!c.server_page) return rows(c).length
-  const n = Number(vget(st(c).data, c.total_path || 'total')) || 0
+  const v = variantOf(c)
+  const n = Number(vget(st(c).data, (v && v.total_path) || c.total_path || 'total')) || 0
   return n || rows(c).length
 }
 function pageRows(c) {

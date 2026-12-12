@@ -125,6 +125,24 @@ const h = require('../lib/harness')
     new URL(page.url()).hash.includes('tab=net'), page.url())
   await h.shot(page, 'mobile-tabbar')
 
+  // ---------------------------------------------------------------- 手机端插件选择
+  await goto('agents/' + h.DEV + '?tab=plugins')
+  await page.waitForSelector('.plg-view', { timeout: 25000 })
+  await page.waitForTimeout(1200)
+  h.check('手机端插件用下拉不用页签条',
+    (await page.locator('.plg-plugins').count()) === 0 && (await page.locator('.plg-plugins-sel').count()) === 1, '')
+  const selW = await page.locator('.plg-plugins-sel').evaluate((e) => Math.round(e.getBoundingClientRect().width))
+  h.check('插件下拉不超出屏幕', selW <= 370, selW)
+  // 下拉里能换插件，且换完页面跟着变
+  await page.locator('.plg-plugins-sel').click()
+  await page.waitForSelector('.el-select-dropdown__item:visible', { timeout: 5000 })
+  await page.locator('.el-select-dropdown__item:visible', { hasText: '服务管理' }).first().click()
+  await page.waitForTimeout(1500)
+  h.check('下拉选服务管理后切到该插件',
+    new URL(page.url()).hash.includes('plugin=sysop-svc') &&
+    (await page.locator('.plg-meta .plg-id').innerText()).trim() === 'sysop-svc', page.url())
+  await h.shot(page, 'mobile-plugin-select')
+
   // ---------------------------------------------------------------- 文件工具栏
   await goto('agents/' + h.DEV + '?tab=file')
   await page.waitForSelector('.fs-host .ibtn', { timeout: 25000 })

@@ -91,14 +91,24 @@ function cardInfo(p) {
 
   // ---- 网络快照：只列监听端口（load_params 里的 listen 必须到插件）
   await p.locator('.plg-plugins .el-tabs__item', { hasText: '网络快照' }).click()
-  await p.waitForSelector('.plg-table tbody tr', { timeout: 20000 })
-  await p.waitForTimeout(1000)
-  // 连接页现在有多张表（TCP/UDP/UNIX/IPC），断言必须限定到 TCP 那张
-  const tcpCard = p.locator('.plg-card').filter({ hasText: '监听中的 TCP' }).first()
+  // 连接表默认是 TCP 变体（listen=true），切到 UDP/UNIX 才会换 scope。
+  // 必须等这张卡自己出行：上一个插件的表格还在 DOM 里（只是隐藏），
+  // 全局等 .plg-table 会命中隐藏行然后一直超时。
+  // 「连接统计」也含“连接”两个字，用分段控件定位那张表卡
+  const tcpCard = p.locator('.plg-card').filter({ has: p.locator('.el-segmented') }).first()
+  await tcpCard.locator('.plg-table tbody tr').first().waitFor({ timeout: 25000 })
+  await p.waitForTimeout(800)
   const states = (await tcpCard.locator('.plg-table tbody tr td:nth-child(3)').allInnerTexts()).map((x) => x.trim())
   h.check('网络表只看 LISTEN', states.length > 0 && states.every((x) => x === 'LISTEN'), states.slice(0, 3))
   const hooked = (await tcpCard.locator('.plg-table th').allInnerTexts())
   h.check('网络表隐藏整列为空的进程/PID', !hooked.includes('进程') && !hooked.includes('PID'), hooked)
+  // 切到 UDP：标题不变，列换成 UDP 那套（有远端地址、没有 inode）
+  await tcpCard.locator('.el-segmented__item', { hasText: 'UDP' }).first().click()
+  await p.waitForTimeout(1500)
+  const udpHeads = (await tcpCard.locator('.plg-table th').allInnerTexts()).map((x) => x.trim())
+  h.check('切到 UDP 换成 UDP 列', udpHeads.includes('远端地址') && !udpHeads.includes('inode'), udpHeads)
+  await tcpCard.locator('.el-segmented__item', { hasText: 'TCP' }).first().click()
+  await p.waitForTimeout(1200)
 
   // ---- 诊断：默认系统概览，执行后结果内嵌在表单下
   await p.locator('.plg-plugins .el-tabs__item', { hasText: '诊断与跟踪' }).click()

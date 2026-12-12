@@ -121,23 +121,22 @@ const char* kUi = R"JSON({
      ]
     },
     {
-     "id": "net-listen",
+     "id": "net-conn",
      "type": "table",
-     "title": "监听中的 TCP",
+     "title": "连接",
+     "sub": "TCP 默认只看监听；切换查看 UDP 与 UNIX 套接字",
      "load": "snapshot",
-     "load_params": {
-      "scope": "tcp",
-      "listen": true,
-      "page_size": 20
-     },
-     "data_path": "tcp.entries",
      "page_size": 20,
+     "refresh_ms": 8000,
+     "server_page": true,
+     "default_variant": "tcp",
+     "hide_empty_columns": true,
      "columns": [
       {
        "key": "local_addr",
        "label": "本地地址",
        "format": "mono",
-       "width": 300
+       "min_width": 260
       },
       {
        "key": "local_port",
@@ -168,157 +167,186 @@ const char* kUi = R"JSON({
        "sortable": false
       }
      ],
-     "sub": "可点表头按地址/端口/进程排序",
-     "server_page": true,
-     "total_path": "tcp.matched",
-     "sort_map": {
-      "local_addr": "local_addr",
-      "local_port": "local_port",
-      "state": "state",
-      "comm": "comm",
-      "pid": "pid"
-     },
-     "hide_empty_columns": true
-    },
-    {
-     "id": "net-udp",
-     "type": "table",
-     "title": "UDP",
-     "sub": "无连接协议，状态多为 UNCONN",
-     "load": "snapshot",
-     "load_params": {
-      "scope": "udp",
-      "page_size": 20
-     },
-     "data_path": "udp.entries",
-     "page_size": 20,
-     "refresh_ms": 8000,
-     "server_page": true,
-     "total_path": "udp.matched",
-     "columns": [
+     "variants": [
       {
-       "key": "local_addr",
-       "label": "本地地址",
-       "width": 260,
-       "format": "mono"
+       "key": "tcp",
+       "label": "TCP",
+       "load_params": {
+        "scope": "tcp",
+        "listen": true,
+        "page_size": 20
+       },
+       "data_path": "tcp.entries",
+       "columns": [
+        {
+         "key": "local_addr",
+         "label": "本地地址",
+         "format": "mono",
+         "min_width": 260
+        },
+        {
+         "key": "local_port",
+         "label": "端口",
+         "width": 100,
+         "align": "right"
+        },
+        {
+         "key": "state",
+         "label": "状态",
+         "width": 120
+        },
+        {
+         "key": "comm",
+         "label": "进程",
+         "min_width": 140
+        },
+        {
+         "key": "pid",
+         "label": "PID",
+         "width": 90,
+         "align": "right"
+        },
+        {
+         "key": "__fill",
+         "label": "",
+         "filler": true,
+         "sortable": false
+        }
+       ],
+       "total_path": "tcp.matched",
+       "sort_map": {
+        "local_addr": "local_addr",
+        "local_port": "local_port",
+        "state": "state",
+        "comm": "comm",
+        "pid": "pid"
+       },
+       "sub": "默认只看监听中的端口；可点表头排序"
       },
       {
-       "key": "local_port",
-       "label": "端口",
-       "width": 90
+       "key": "udp",
+       "label": "UDP",
+       "load_params": {
+        "scope": "udp",
+        "page_size": 20
+       },
+       "data_path": "udp.entries",
+       "columns": [
+        {
+         "key": "local_addr",
+         "label": "本地地址",
+         "format": "mono",
+         "min_width": 230
+        },
+        {
+         "key": "local_port",
+         "label": "端口",
+         "width": 90
+        },
+        {
+         "key": "remote_addr",
+         "label": "远端地址",
+         "width": 200,
+         "format": "mono"
+        },
+        {
+         "key": "remote_port",
+         "label": "远端端口",
+         "width": 100
+        },
+        {
+         "key": "state",
+         "label": "状态",
+         "width": 110
+        },
+        {
+         "key": "pid",
+         "label": "PID",
+         "width": 80
+        },
+        {
+         "key": "comm",
+         "label": "进程",
+         "min_width": 140
+        }
+       ],
+       "total_path": "udp.matched",
+       "sort_map": {
+        "local_addr": "local_addr",
+        "local_port": "local_port",
+        "state": "state",
+        "pid": "pid",
+        "comm": "comm"
+       },
+       "empty": "没有连接",
+       "sub": "无连接协议，状态多为 UNCONN"
       },
       {
-       "key": "remote_addr",
-       "label": "远端地址",
-       "width": 220,
-       "format": "mono"
-      },
-      {
-       "key": "remote_port",
-       "label": "远端端口",
-       "width": 100
-      },
-      {
-       "key": "state",
-       "label": "状态",
-       "width": 110
-      },
-      {
-       "key": "pid",
-       "label": "PID",
-       "width": 80
-      },
-      {
-       "key": "comm",
-       "label": "进程",
-       "min_width": 140
+       "key": "unix",
+       "label": "UNIX",
+       "load_params": {
+        "scope": "unix",
+        "page_size": 20
+       },
+       "data_path": "unix.entries",
+       "columns": [
+        {
+         "key": "path",
+         "label": "路径",
+         "min_width": 260,
+         "format": "mono"
+        },
+        {
+         "key": "type",
+         "label": "类型",
+         "width": 90
+        },
+        {
+         "key": "state",
+         "label": "状态",
+         "width": 100
+        },
+        {
+         "key": "inode",
+         "label": "inode",
+         "width": 110
+        },
+        {
+         "key": "pid",
+         "label": "PID",
+         "width": 80
+        },
+        {
+         "key": "comm",
+         "label": "进程",
+         "min_width": 140
+        }
+       ],
+       "total_path": "unix.matched",
+       "sort_map": {
+        "path": "path",
+        "type": "type",
+        "state": "state",
+        "inode": "inode",
+        "pid": "pid",
+        "comm": "comm"
+       },
+       "empty": "没有 UNIX 套接字",
+       "sub": "按路径/状态/进程排序"
       }
-     ],
-     "sort_map": {
-      "local_addr": "local_addr",
-      "local_port": "local_port",
-      "state": "state",
-      "pid": "pid",
-      "comm": "comm"
-     },
-     "hide_empty_columns": true,
-     "empty": "没有连接"
+     ]
     },
     {
-     "id": "net-unix",
+     "id": "net-ipc",
      "type": "table",
-     "title": "UNIX 套接字",
-     "sub": "按路径/状态/进程排序",
+     "title": "IPC",
+     "sub": "System V 与 POSIX 的共享内存、消息队列、信号量",
      "load": "snapshot",
-     "load_params": {
-      "scope": "unix",
-      "page_size": 20
-     },
-     "data_path": "unix.entries",
-     "page_size": 20,
-     "refresh_ms": 8000,
-     "server_page": true,
-     "total_path": "unix.matched",
-     "columns": [
-      {
-       "key": "path",
-       "label": "路径",
-       "min_width": 260,
-       "format": "mono"
-      },
-      {
-       "key": "type",
-       "label": "类型",
-       "width": 90
-      },
-      {
-       "key": "state",
-       "label": "状态",
-       "width": 100
-      },
-      {
-       "key": "inode",
-       "label": "inode",
-       "width": 110
-      },
-      {
-       "key": "pid",
-       "label": "PID",
-       "width": 80
-      },
-      {
-       "key": "comm",
-       "label": "进程",
-       "min_width": 140
-      }
-     ],
-     "sort_map": {
-      "path": "path",
-      "type": "type",
-      "state": "state",
-      "inode": "inode",
-      "pid": "pid",
-      "comm": "comm"
-     },
-     "hide_empty_columns": true,
-     "empty": "没有 UNIX 套接字"
-    },
-    {
-     "id": "net-ipc-shm",
-     "type": "table",
-     "title": "共享内存 SHM",
-     "sub": "System V 共享内存段",
-     "load": "snapshot",
-     "load_params": {
-      "scope": "ipc",
-      "ipc_kind": "shm",
-      "page_size": 15
-     },
-     "data_path": "ipc.shm",
      "page_size": 15,
      "refresh_ms": 15000,
      "server_page": true,
-     "total_path": "ipc.matched",
+     "default_variant": "shm",
+     "hide_empty_columns": true,
      "columns": [
       {
        "key": "id",
@@ -329,8 +357,8 @@ const char* kUi = R"JSON({
       {
        "key": "key",
        "label": "key",
-       "width": 110,
-       "format": "mono"
+       "format": "mono",
+       "width": 110
       },
       {
        "key": "owner",
@@ -352,161 +380,221 @@ const char* kUi = R"JSON({
        "key": "nattch",
        "label": "附加",
        "width": 80
+      },
+      {
+       "key": "__fill",
+       "label": "",
+       "filler": true,
+       "sortable": false
       }
      ],
-     "hide_empty_columns": true,
-     "empty": "没有 共享内存 SHM"
-    },
-    {
-     "id": "net-ipc-msg",
-     "type": "table",
-     "title": "消息队列 MSG",
-     "sub": "System V 消息队列",
-     "load": "snapshot",
-     "load_params": {
-      "scope": "ipc",
-      "ipc_kind": "msg",
-      "page_size": 15
-     },
-     "data_path": "ipc.msg",
-     "page_size": 15,
-     "refresh_ms": 15000,
-     "server_page": true,
-     "total_path": "ipc.matched",
-     "columns": [
+     "variants": [
       {
-       "key": "id",
-       "label": "ID",
-       "width": 80,
-       "format": "mono"
+       "key": "shm",
+       "label": "SHM",
+       "load_params": {
+        "scope": "ipc",
+        "ipc_kind": "shm",
+        "page_size": 15
+       },
+       "data_path": "ipc.shm",
+       "columns": [
+        {
+         "key": "id",
+         "label": "ID",
+         "width": 80,
+         "format": "mono"
+        },
+        {
+         "key": "key",
+         "label": "key",
+         "format": "mono",
+         "width": 110
+        },
+        {
+         "key": "owner",
+         "label": "属主",
+         "width": 100
+        },
+        {
+         "key": "perms",
+         "label": "权限",
+         "width": 90,
+         "format": "mono"
+        },
+        {
+         "key": "size",
+         "label": "大小",
+         "width": 100
+        },
+        {
+         "key": "nattch",
+         "label": "附加",
+         "width": 80
+        },
+        {
+         "key": "__fill",
+         "label": "",
+         "filler": true,
+         "sortable": false
+        }
+       ],
+       "total_path": "ipc.matched",
+       "empty": "没有 共享内存 SHM",
+       "sub": "System V 共享内存段"
       },
       {
-       "key": "key",
-       "label": "key",
-       "width": 110,
-       "format": "mono"
+       "key": "msg",
+       "label": "MSG",
+       "load_params": {
+        "scope": "ipc",
+        "ipc_kind": "msg",
+        "page_size": 15
+       },
+       "data_path": "ipc.msg",
+       "columns": [
+        {
+         "key": "id",
+         "label": "ID",
+         "width": 80,
+         "format": "mono"
+        },
+        {
+         "key": "key",
+         "label": "key",
+         "format": "mono",
+         "width": 110
+        },
+        {
+         "key": "owner",
+         "label": "属主",
+         "width": 100
+        },
+        {
+         "key": "perms",
+         "label": "权限",
+         "width": 90,
+         "format": "mono"
+        },
+        {
+         "key": "used",
+         "label": "已用",
+         "width": 90
+        },
+        {
+         "key": "msgs",
+         "label": "消息数",
+         "width": 90
+        },
+        {
+         "key": "__fill",
+         "label": "",
+         "filler": true,
+         "sortable": false
+        }
+       ],
+       "total_path": "ipc.matched",
+       "empty": "没有 消息队列 MSG",
+       "sub": "System V 消息队列"
       },
       {
-       "key": "owner",
-       "label": "属主",
-       "width": 100
+       "key": "sem",
+       "label": "SEM",
+       "load_params": {
+        "scope": "ipc",
+        "ipc_kind": "sem",
+        "page_size": 15
+       },
+       "data_path": "ipc.sem",
+       "columns": [
+        {
+         "key": "id",
+         "label": "ID",
+         "width": 80,
+         "format": "mono"
+        },
+        {
+         "key": "key",
+         "label": "key",
+         "format": "mono",
+         "width": 110
+        },
+        {
+         "key": "owner",
+         "label": "属主",
+         "width": 100
+        },
+        {
+         "key": "perms",
+         "label": "权限",
+         "width": 90,
+         "format": "mono"
+        },
+        {
+         "key": "nsems",
+         "label": "信号量数",
+         "width": 100
+        },
+        {
+         "key": "__fill",
+         "label": "",
+         "filler": true,
+         "sortable": false
+        }
+       ],
+       "total_path": "ipc.matched",
+       "empty": "没有 信号量 SEM",
+       "sub": "System V 信号量集合"
       },
       {
-       "key": "perms",
-       "label": "权限",
-       "width": 90,
-       "format": "mono"
-      },
-      {
-       "key": "used",
-       "label": "已用",
-       "width": 90
-      },
-      {
-       "key": "msgs",
-       "label": "消息数",
-       "width": 90
+       "key": "posix",
+       "label": "POSIX",
+       "load_params": {
+        "scope": "ipc",
+        "ipc_kind": "posix",
+        "page_size": 15
+       },
+       "data_path": "ipc.posix",
+       "columns": [
+        {
+         "key": "name",
+         "label": "名称",
+         "format": "mono",
+         "width": 260
+        },
+        {
+         "key": "owner",
+         "label": "属主",
+         "width": 100
+        },
+        {
+         "key": "perms",
+         "label": "权限",
+         "width": 90,
+         "format": "mono"
+        },
+        {
+         "key": "size",
+         "label": "大小",
+         "width": 100
+        },
+        {
+         "key": "mtime_ms",
+         "label": "修改时间",
+         "width": 150
+        },
+        {
+         "key": "__fill",
+         "label": "",
+         "filler": true,
+         "sortable": false
+        }
+       ],
+       "total_path": "ipc.matched",
+       "empty": "没有 POSIX",
+       "sub": "POSIX 共享内存与消息队列"
       }
-     ],
-     "hide_empty_columns": true,
-     "empty": "没有 消息队列 MSG"
-    },
-    {
-     "id": "net-ipc-sem",
-     "type": "table",
-     "title": "信号量 SEM",
-     "sub": "System V 信号量集合",
-     "load": "snapshot",
-     "load_params": {
-      "scope": "ipc",
-      "ipc_kind": "sem",
-      "page_size": 15
-     },
-     "data_path": "ipc.sem",
-     "page_size": 15,
-     "refresh_ms": 15000,
-     "server_page": true,
-     "total_path": "ipc.matched",
-     "columns": [
-      {
-       "key": "id",
-       "label": "ID",
-       "width": 80,
-       "format": "mono"
-      },
-      {
-       "key": "key",
-       "label": "key",
-       "width": 110,
-       "format": "mono"
-      },
-      {
-       "key": "owner",
-       "label": "属主",
-       "width": 100
-      },
-      {
-       "key": "perms",
-       "label": "权限",
-       "width": 90,
-       "format": "mono"
-      },
-      {
-       "key": "nsems",
-       "label": "信号量数",
-       "width": 100
-      }
-     ],
-     "hide_empty_columns": true,
-     "empty": "没有 信号量 SEM"
-    },
-    {
-     "id": "net-ipc-posix",
-     "type": "table",
-     "title": "POSIX",
-     "sub": "POSIX 共享内存与消息队列",
-     "load": "snapshot",
-     "load_params": {
-      "scope": "ipc",
-      "ipc_kind": "posix",
-      "page_size": 15
-     },
-     "data_path": "ipc.posix",
-     "page_size": 15,
-     "refresh_ms": 15000,
-     "server_page": true,
-     "total_path": "ipc.matched",
-     "columns": [
-      {
-       "key": "name",
-       "label": "名称",
-       "min_width": 240,
-       "format": "mono"
-      },
-      {
-       "key": "owner",
-       "label": "属主",
-       "width": 100
-      },
-      {
-       "key": "perms",
-       "label": "权限",
-       "width": 90,
-       "format": "mono"
-      },
-      {
-       "key": "size",
-       "label": "大小",
-       "width": 100
-      },
-      {
-       "key": "mtime_ms",
-       "label": "修改时间",
-       "width": 150
-      }
-     ],
-     "hide_empty_columns": true,
-     "empty": "没有 POSIX"
+     ]
     }
    ]
   }
@@ -517,7 +605,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-net",
     "网络快照",
-    "1.2.0",
+    "1.2.5",
     "TCP/UDP/UNIX/IPC 连接快照",
     kUi,
     kOps,

@@ -18,8 +18,9 @@
       <el-button link size="small" @click="openManage = ['manage']">逐项处理</el-button>
     </div>
 
-    <!-- 所有已安装插件平铺成一级页签：不藏在下拉框里，一眼能看到装了哪些 -->
-    <el-tabs v-if="plugins.length" v-model="current" class="plg-plugins" @tab-change="onPick">
+    <!-- 桌面：所有已安装插件平铺成一级页签，一眼能看到装了哪些。
+         手机：页签会挤成两三行、把首屏占掉一半，改成下拉。 -->
+    <el-tabs v-if="plugins.length && !isPhone" v-model="current" class="plg-plugins" @tab-change="onPick">
       <el-tab-pane v-for="p in plugins" :key="p.id" :name="p.id">
         <template #label>
           <span class="plg-tab">
@@ -29,6 +30,11 @@
         </template>
       </el-tab-pane>
     </el-tabs>
+    <el-select v-else-if="plugins.length" v-model="current" class="plg-plugins-sel"
+               :teleported="false" @change="onPick">
+      <el-option v-for="p in plugins" :key="p.id" :value="p.id"
+                 :label="p.name + (p.loaded ? '' : '（未加载）')" />
+    </el-select>
 
     <div v-if="selected" class="plg-meta">
       <span class="plg-id">{{ selected.id }}</span>
@@ -222,7 +228,10 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
+import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import PluginCards from '@/components/plugin/PluginCards.vue'
+
+const { isPhone } = useBreakpoint()
 
 const props = defineProps({
   devid: { type: String, required: true },
@@ -727,6 +736,7 @@ defineExpose({ reload: loadList })
 <style scoped>
 .plg-view { display: flex; flex-direction: column; gap: 12px; }
 .plg-plugins { margin-bottom: -6px; }
+.plg-plugins-sel { width: 100%; max-width: 360px; }
 /* 分组胶囊：比页签轻一档，提示这里是「筛选当前插件的分组」而不是换页面 */
 .plg-cats { display: flex; flex-wrap: wrap; gap: 6px; }
 .plg-cats :deep(.el-check-tag) { font-size: 12px; padding: 5px 12px; font-weight: 400; }
