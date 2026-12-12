@@ -438,6 +438,11 @@ function tagType(v) {
   if (s === 'd' || s === 'z' || s === 'x') return 'danger'
   if (s === 's' || s === 'i') return 'info'
   if (s === 't') return 'warning'
+  // 服务状态用中文展示，颜色也要跟上（map 后的值到这里）
+  if (s === '运行中' || s === '已启用') return 'success'
+  if (s === '已停止' || s === '已禁用' || s === '静态' || s === '—') return 'info'
+  if (s === '失败' || s === '已屏蔽') return 'danger'
+  if (s === '启动中' || s === '停止中' || s === '重载中' || s === '间接') return 'warning'
   return ''
 }
 // 可选卡片：没有内容就整张不渲染（例如「提示」只在 shadow 读不到时出现）

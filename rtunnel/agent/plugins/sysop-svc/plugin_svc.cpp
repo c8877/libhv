@@ -61,13 +61,30 @@ const char* kUi = R"JSON({
        "key": "active",
        "label": "状态",
        "width": 90,
-       "format": "tag"
+       "format": "tag",
+       "map": {
+        "active": "运行中",
+        "inactive": "已停止",
+        "failed": "失败",
+        "activating": "启动中",
+        "deactivating": "停止中",
+        "reloading": "重载中",
+        "unknown": "未知"
+       }
       },
       {
        "key": "enabled",
        "label": "开机",
        "width": 100,
-       "format": "tag"
+       "format": "tag",
+       "map": {
+        "enabled": "已启用",
+        "disabled": "已禁用",
+        "masked": "已屏蔽",
+        "static": "静态",
+        "indirect": "间接",
+        "-": "—"
+       }
       },
       {
        "key": "description",
@@ -258,7 +275,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-svc",
     "服务管理",
-    "1.2.5",
+    "1.2.6",
     "systemd 服务列表、启停与 journal 日志",
     kUi,
     kOps,

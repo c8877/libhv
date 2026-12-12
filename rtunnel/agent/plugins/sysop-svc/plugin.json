@@ -1,10 +1,10 @@
 {
   "id": "sysop-svc",
   "name": "服务管理",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "arch": "all",
   "description": "systemd 服务列表、启停与 journal 日志",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "开机状态额外识别 systemctl enable --runtime（/run 下的 wants 链接）"
+  "changelog": "状态与开机列显示中文（运行中/已停止/已启用/已禁用…）；过滤 not-found 单元"
 }

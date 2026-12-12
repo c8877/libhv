@@ -201,6 +201,8 @@ json opSvcList(const json&) {
         std::string unit, load, active, sub;
         if (!(ls >> unit >> load >> active >> sub)) continue;
         if (unit.size() <= 8 || unit.compare(unit.size() - 8, 8, ".service") != 0) continue;
+        // not-found 是别的单元引用到但本机没装的服务，点了只会失败，不列出来
+        if (load == "not-found") continue;
         std::string desc;
         std::getline(ls, desc);
         ++total;
