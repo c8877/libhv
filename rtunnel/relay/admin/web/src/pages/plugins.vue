@@ -10,9 +10,22 @@
 
     <el-tabs v-model="tab" class="plg-tabs">
       <el-tab-pane label="插件仓库" name="repo">
+        <div class="plg-repo-bar">
+          <el-input v-model="q" size="small" placeholder="搜索名称或 ID" clearable class="repo-q">
+            <template #prefix><el-icon><Search /></el-icon></template>
+          </el-input>
+          <span class="spacer" />
+          <template v-if="sel.length">
+            <span class="muted">已选 {{ sel.length }} 个</span>
+            <el-button size="small" type="primary" :disabled="!canWrite" @click="openBatch">批量部署…</el-button>
+          </template>
+          <span v-else class="muted">共 {{ repoRows.length }} 个插件</span>
+        </div>
         <!-- 版本不再是"行内下拉改整行"：行里显示最新版，多版本点「共 N 个版本」
              开抽屉，逐个版本看说明/下载/部署/删除——改下拉静默改变整行目标太隐蔽。 -->
-        <el-table :data="repo" v-loading="loading" row-key="id" class="plg-table">
+        <el-table ref="repoTable" :data="repoRows" v-loading="loading" row-key="id" class="plg-table"
+                  @selection-change="(rows) => (sel = rows)">
+          <el-table-column v-if="!isPhone" type="selection" width="44" />
           <el-table-column label="插件" :min-width="isPhone ? 0 : 220">
             <template #default="{ row }">
               <div class="plg-name">{{ row.name }}</div>
@@ -71,7 +84,8 @@
             </template>
           </el-table-column>
           <template #empty>
-            <el-empty description="仓库里还没有插件包。上传 .so 后填版本与说明即可。" :image-size="54" />
+            <el-empty :description="q ? '没有匹配的插件' : '仓库里还没有插件包。上传 .so 后填版本与说明即可。'"
+                      :image-size="54" />
           </template>
         </el-table>
       </el-tab-pane>
@@ -81,13 +95,25 @@
           <span>部署任务<el-badge v-if="activeJobs" :value="activeJobs" type="warning" class="plg-badge" /></span>
         </template>
         <div class="plg-jobs-bar">
+          <el-segmented v-model="jobState" size="small" :options="JOB_STATES" />
           <el-input v-model="jobBatch" size="small" placeholder="批次 ID（可选）" clearable class="w220"
                     @keyup.enter="loadJobs" />
           <el-button size="small" @click="loadJobs">查询</el-button>
           <span class="spacer" />
-          <span class="muted">{{ jobs.length }} 条 · 进行中 {{ activeJobs }}</span>
+          <el-button v-if="failedHere.length" size="small" type="danger" plain :disabled="!canWrite"
+                     @click="retryFailed">重试失败项（{{ failedHere.length }}）</el-button>
+          <span class="muted">{{ jobRows.length }} 条 · 进行中 {{ activeJobs }}</span>
         </div>
-        <el-table :data="jobs" v-loading="jobLoading" size="small" class="plg-table">
+        <el-table :data="jobRows" v-loading="jobLoading" size="small" class="plg-table"
+                  :span-method="spanBatch">
+          <el-table-column v-if="!isPhone" label="批次" width="96">
+            <template #default="{ row }">
+              <el-tooltip :content="row.batch_id || '—'" placement="top">
+                <span class="mono muted">{{ (row.batch_id || '').slice(0, 6) }}</span>
+              </el-tooltip>
+              <div v-if="batchCount(row) > 1" class="batch-n">{{ batchCount(row) }} 台</div>
+            </template>
+          </el-table-column>
           <el-table-column :label="isPhone ? '设备 / 插件' : '设备'" :min-width="isPhone ? 190 : 150">
             <template #default="{ row }">
               <div class="mono">{{ row.devid }}</div>
@@ -120,13 +146,14 @@
           <el-table-column v-if="!isPhone" label="时间" width="160">
             <template #default="{ row }">{{ fmtTime(row.finished_ms || row.started_ms || row.created_ms) }}</template>
           </el-table-column>
-          <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 70 : 150">
+          <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 70 : 200">
             <template #default="{ row }">
               <el-dropdown v-if="isPhone" trigger="click" @command="(c) => onJobAction(c, row)">
                 <el-button size="small">更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item v-if="row.status === 'success'" command="open">查看界面</el-dropdown-item>
+                    <el-dropdown-item v-if="canRetry(row)" command="retry">重试</el-dropdown-item>
                     <el-dropdown-item command="cancel" :disabled="!canWrite || isDone(row.status)">取消</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
@@ -135,6 +162,8 @@
                 <!-- 装完直接能跳到设备上的插件界面，不用自己去设备页找 -->
                 <el-button v-if="row.status === 'success'" link type="primary" size="small"
                            @click="openDevicePlugin(row)">查看界面</el-button>
+                <el-button v-if="canRetry(row)" link type="primary" size="small"
+                           :disabled="!canWrite" @click="retryJob(row)">重试</el-button>
                 <el-button link type="danger" size="small" :disabled="!canWrite || isDone(row.status)"
                            @click="cancelJob(row)">取消</el-button>
               </template>
@@ -235,6 +264,49 @@
     </el-dialog>
 
     <!-- 版本抽屉：一个插件的全部版本与逐版本动作，删除只在抽屉里（目标明确） -->
+    <!-- 批量部署：一次把多个插件推到同一批设备。每个插件各建一个批次，
+         作业仍按插件聚合，失败能逐条重试。 -->
+    <el-dialog v-model="bd.open" title="批量部署" :width="isPhone ? '94%' : '720px'"
+               :close-on-click-modal="false">
+      <el-form label-width="96px" class="plg-form">
+        <el-form-item label="插件">
+          <div class="bd-plugins">
+            <el-tag v-for="p in sel" :key="p.id" size="small" effect="plain">{{ p.name }}</el-tag>
+          </div>
+        </el-form-item>
+        <el-form-item label="动作">
+          <el-select v-model="bd.action" class="w200">
+            <el-option v-for="a in BATCH_ACTIONS" :key="a.value" :label="a.label" :value="a.value" />
+          </el-select>
+          <span class="muted plg-hint">
+            {{ bd.action === 'install' ? '使用各插件的最新版本' : '直接下发指令，不传文件' }}
+          </span>
+        </el-form-item>
+        <el-form-item label="设备" required>
+          <el-select v-model="bd.devids" multiple filterable collapse-tags collapse-tags-tooltip
+                     class="w-full" placeholder="选择目标设备">
+            <el-option v-for="d in devices" :key="d.devid"
+                       :label="d.devid + (d.online ? '' : '（离线）')" :value="d.devid">
+              <span>{{ d.devid }}</span>
+              <el-tag size="small" :type="d.online ? 'success' : 'info'" class="plg-dev-tag">
+                {{ d.online ? '在线' : '离线' }}
+              </el-tag>
+            </el-option>
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <el-alert type="info" :closable="false" show-icon
+                :title="'将把 ' + sel.length + ' 个插件' + (bd.action === 'install' ? '的最新版本' : '') +
+                        '部署到 ' + bd.devids.length + ' 台设备' + (bd.action === 'install' ? '，每个插件各建一个批次' : '')" />
+      <template #footer>
+        <el-button @click="bd.open = false">取消</el-button>
+        <el-button type="primary" :loading="bd.saving" :disabled="!bd.devids.length || !sel.length"
+                   @click="submitBatch">
+          创建作业（{{ sel.length }} 个插件 × {{ bd.devids.length }} 台）
+        </el-button>
+      </template>
+    </el-dialog>
+
     <el-drawer v-model="ver.open" :title="'版本 · ' + (ver.name || '')"
                :size="isPhone ? '100%' : '880px'">
       <div class="ver-head">
@@ -341,7 +413,13 @@ const ver = reactive({ open: false, id: '', name: '', row: null, list: [], versi
 const jobs = ref([])
 const jobLoading = ref(false)
 const jobBatch = ref('')
+const jobState = ref('all')
 const timer = ref(null)
+const JOB_STATES = [
+  { label: '全部', value: 'all' },
+  { label: '进行中', value: 'active' },
+  { label: '失败', value: 'failed' },
+]
 
 const devices = ref([])
 
@@ -353,9 +431,31 @@ const dp = reactive({
   open: false, saving: false,
   form: { id: '', ver: '', action: 'install', devids: [] },
 })
+// 批量部署：选中的插件 × 设备；每个插件一个批次，不安全动作（删除/移除）不给批量入口
+const BATCH_ACTIONS = ACTIONS.filter((a) => ['install', 'enable', 'load', 'unload', 'reload'].includes(a.value))
+const bd = reactive({ open: false, saving: false, action: 'install', devids: [] })
+const q = ref('')
+const sel = ref([])
+const repoTable = ref(null)
 const doc = reactive({ open: false, title: '', text: '' })
 
+// 搜索只筛本地已加载的列表：仓库是几十条的量级，不值得再走一次接口
+const repoRows = computed(() => {
+  const kw = q.value.trim().toLowerCase()
+  if (!kw) return repo.value
+  return repo.value.filter((p) =>
+    (p.id || '').toLowerCase().includes(kw) ||
+    (p.name || '').toLowerCase().includes(kw) ||
+    (p.description || '').toLowerCase().includes(kw))
+})
 const activeJobs = computed(() => jobs.value.filter((j) => !isDone(j.status)).length)
+// 状态分段只筛当前已取回的行（最多 200 条），够用且不用再请求
+const jobRows = computed(() => {
+  if (jobState.value === 'active') return jobs.value.filter((j) => !isDone(j.status))
+  if (jobState.value === 'failed') return jobs.value.filter((j) => isFailed(j.status))
+  return jobs.value
+})
+const failedHere = computed(() => jobRows.value.filter((j) => isFailed(j.status)))
 const deployVersions = computed(() => {
   const p = repo.value.find((x) => x.id === dp.form.id)
   return (p && p.versions) || []
@@ -384,6 +484,7 @@ function fmtTime(ms) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 function isDone(st) { return ['success', 'failed', 'timeout', 'canceled'].includes(st) }
+function isFailed(st) { return st === 'failed' || st === 'timeout' }
 function statusType(st) {
   if (st === 'success') return 'success'
   if (st === 'failed' || st === 'timeout') return 'danger'
@@ -565,6 +666,7 @@ function onRepoAction(cmd, row) {
 
 function onJobAction(cmd, row) {
   if (cmd === 'open') return openDevicePlugin(row)
+  if (cmd === 'retry') return retryJob(row)
   if (cmd === 'cancel') return cancelJob(row)
 }
 
@@ -612,6 +714,58 @@ function openDeploy(row, v) {
   if (!devices.value.length) loadDevices()
 }
 
+function openBatch() {
+  if (!sel.value.length) return
+  bd.action = 'install'
+  bd.devids = []
+  bd.open = true
+  if (!devices.value.length) loadDevices()
+}
+
+async function submitBatch() {
+  if (!sel.value.length || !bd.devids.length) return
+  bd.saving = true
+  let batches = 0
+  let created = 0
+  const failed = []
+  try {
+    for (const p of sel.value) {
+      const v = latestVer(p)
+      const r = await Api.post('/api/v1/plugins/deploy', {
+        action: bd.action,
+        id: p.id,
+        version: bd.action === 'install' ? (v ? v.version : '') : '',
+        arch: bd.action === 'install' ? (v ? v.arch : '') : '',
+        devids: bd.devids,
+      })
+      if (r && r.ok === true) {
+        batches++
+        created += (r.data && r.data.created) || 0
+      } else {
+        failed.push(p.id)
+      }
+    }
+    if (batches) {
+      ElMessage.success(`已创建 ${batches} 个批次 · ${created} 个作业` +
+        (failed.length ? ` · ${failed.length} 个插件提交失败` : ''))
+      bd.open = false
+      tab.value = 'jobs'
+      jobBatch.value = ''
+      await loadJobs()
+      startPoll()
+    } else {
+      ElMessage.error('提交失败：' + (failed.length ? failed.join('、') : '没有可部署的插件'))
+    }
+    // 成功与否都清空选择：失败的插件已提示，留在勾选态反而容易重复提交
+    sel.value = []
+    repoTable.value && repoTable.value.clearSelection()
+  } catch (e) {
+    ElMessage.error('提交失败：' + (e.message || e))
+  } finally {
+    bd.saving = false
+  }
+}
+
 function onDeployPlugin() {
   const vs = deployVersions.value
   dp.form.ver = vs.length ? vs[0].version + '|' + vs[0].arch : ''
@@ -646,6 +800,49 @@ function openDevicePlugin(row) {
   router.push({ path: '/agents/' + encodeURIComponent(row.devid),
     query: { tab: 'plugins', plugin: row.plugin } })
 }
+
+// 同一批次的行相邻（按 id 倒序），用合并单元格做出"批次分组"的视觉
+function batchCount(row) {
+  return jobRows.value.filter((j) => j.batch_id === row.batch_id).length
+}
+
+function spanBatch({ row, columnIndex, rowIndex }) {
+  if (isPhone.value || columnIndex !== 0) return
+  const rows = jobRows.value
+  if (rowIndex > 0 && rows[rowIndex - 1].batch_id === row.batch_id) {
+    return { rowspan: 0, colspan: 0 }
+  }
+  return { rowspan: batchCount(row), colspan: 1 }
+}
+
+function canRetry(row) {
+  return isFailed(row.status) && !!row.plugin
+}
+
+// 重试就是拿同一组参数再建一个作业：动作、版本、架构、设备都从原行取
+async function retryJobs(rows) {
+  if (!rows.length) return
+  const failed = []
+  let created = 0
+  for (const j of rows) {
+    const r = await Api.post('/api/v1/plugins/deploy', {
+      action: j.action, id: j.plugin, version: j.version || '', arch: j.arch || '',
+      devids: [j.devid],
+    })
+    if (r && r.ok === true) created += (r.data && r.data.created) || 0
+    else failed.push(j.devid)
+  }
+  if (created) {
+    ElMessage.success(`已重试 ${created} 台` + (failed.length ? ` · ${failed.length} 台提交失败` : ''))
+    await loadJobs()
+    startPoll()
+  } else {
+    ElMessage.error('重试失败：' + (failed.join('、') || '没有可重试的行'))
+  }
+}
+
+function retryJob(row) { return retryJobs([row]) }
+function retryFailed() { return retryJobs(failedHere.value) }
 
 async function cancelJob(row) {
   try {
@@ -695,7 +892,8 @@ defineExpose({ reload })
 .w160 { width: 160px; }
 .w260 { width: 260px; }
 .w-full { width: 100%; }
-.plg-jobs-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.plg-jobs-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.batch-n { margin-top: 2px; font-size: 12px; color: var(--el-text-color-secondary); }
 .plg-hint { margin-left: 8px; font-size: 12px; color: var(--el-text-color-secondary); }
 .plg-file { margin-top: 4px; }
 .plg-dev-tag { float: right; }
@@ -710,6 +908,9 @@ defineExpose({ reload })
 .ver-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
 .ver-latest { margin-left: 6px; }
 .ver-table { width: 100%; }
+.plg-repo-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.repo-q { width: 240px; }
+.bd-plugins { display: flex; flex-wrap: wrap; gap: 6px; }
 @media (max-width: 599px) {
   .ver-more { display: block; margin: 2px 0 0; }
 }
@@ -720,6 +921,9 @@ defineExpose({ reload })
   .plg-jobs-bar { flex-wrap: wrap; row-gap: 8px; }
   .plg-jobs-bar .spacer { display: none; }
   .w160, .w140 { width: 100%; }
+  .plg-repo-bar { flex-wrap: wrap; row-gap: 8px; }
+  .plg-repo-bar .spacer { display: none; }
+  .repo-q { width: 100%; }
   .plg-form :deep(.el-form-item__label) { width: 78px !important; }
   .plg-form :deep(.el-form-item__content) { min-width: 0; }
 }

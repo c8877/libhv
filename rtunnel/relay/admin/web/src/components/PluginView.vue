@@ -69,8 +69,12 @@
         </template>
       </el-dropdown>
     </div>
+    <!-- 错误按类归档：原样打印 "插件 ABI 不兼容" 用户不知道下一步做什么 -->
     <el-alert v-if="selected && selected.error" type="warning" :closable="false" show-icon
-              :title="'插件状态：' + selected.error" />
+              :title="'插件状态：' + health(selected.error).label">
+      <div class="plg-health-hint">可尝试：{{ health(selected.error).hint }}</div>
+      <div class="plg-health-raw mono">{{ selected.error }}</div>
+    </el-alert>
 
     <!-- schema 在切插件时异步加载：先给骨架，避免中间闪一下空页 -->
     <el-skeleton v-if="selected && selected.has_ui && schemaLoading" :rows="6" animated class="plg-schema" />
@@ -116,8 +120,11 @@
           <el-table-column prop="version" label="版本" width="110" />
           <el-table-column label="状态" width="100">
             <template #default="{ row }">
-              <el-tag size="small" effect="plain" :type="row.loaded ? 'success' : (row.enabled ? 'warning' : 'info')">
-                {{ row.loaded ? '已加载' : (row.enabled ? '加载失败' : '未加载') }}
+              <el-tooltip v-if="row.error" :content="row.error" placement="top">
+                <el-tag size="small" effect="plain" type="warning">{{ health(row.error).label }}</el-tag>
+              </el-tooltip>
+              <el-tag v-else size="small" effect="plain" :type="row.loaded ? 'success' : 'info'">
+                {{ row.loaded ? '已加载' : '未加载' }}
               </el-tag>
             </template>
           </el-table-column>
@@ -740,6 +747,25 @@ async function upgradeAll() {
 
 // 只有用户点页签才写 URL；程序化选默认插件（含深链纠正）不产生历史记录
 // 手机端 meta 行的「更多」：说明/重读状态
+// 插件加载失败的错误归成几类，每类给一句能执行的建议。
+// 原始字符串来自 agent/plugin/plugin_manager.cpp，新增错误串要同步补这里。
+const HEALTH_RULES = [
+  [/文件不存在/, '文件缺失', '重新部署该版本（仓库 → 部署…）'],
+  [/ABI 不兼容/, 'ABI 不匹配', '安装与设备架构匹配的新版本'],
+  [/缺少 rt_plugin_entry/, '不是有效的插件包', '重新打包上传（缺少入口符号）'],
+  [/rt_plugin_init 返回/, '初始化失败', '查看设备日志后「重新加载」，仍失败则回滚上一版'],
+  [/id 与安装目录不一致/, '版本目录损坏', '删除该版本后重新部署'],
+  [/ui_json 超过/, '界面定义过大', '精简插件 schema（上限 256KB）'],
+  [/包被截断|解压失败/, '包损坏', '重新上传插件包'],
+]
+function health(err) {
+  const e = String(err || '')
+  for (const [re, label, hint] of HEALTH_RULES) {
+    if (re.test(e)) return { label, hint }
+  }
+  return { label: '加载失败', hint: '先「重新加载」，仍失败则回滚到上一版并查设备日志' }
+}
+
 function onMetaCmd(cmd) {
   if (cmd === 'doc') return openDoc(selected.value)
   if (cmd === 'reload') return loadList()
@@ -777,6 +803,8 @@ defineExpose({ reload: loadList })
 .plg-tab { display: inline-flex; align-items: center; gap: 6px; }
 .plg-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .plg-group-sel { width: 120px; }
+.plg-health-hint { margin-top: 2px; font-size: 12px; }
+.plg-health-raw { margin-top: 4px; font-size: 12px; opacity: 0.75; word-break: break-all; }
 .plg-id { font-family: var(--el-font-family-mono, monospace); font-size: 12px; color: var(--el-text-color-secondary); }
 .spacer { flex: 1; }
 .plg-manage { margin-top: 4px; }

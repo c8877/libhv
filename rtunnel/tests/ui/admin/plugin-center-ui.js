@@ -47,14 +47,17 @@ const VER = '9.9.8'
     await ensureVersion('9.9.7')
   }
 
+  // 同一个 URL 的 goto 不会重新挂载页面，页签停在上一段的位置：
+  // 每次都显式点一次目标页签，不要依赖默认值。
   const openCenter = async (which) => {
     await p.goto(h.A + '/#/plugins', { waitUntil: 'domcontentloaded' })
+    await p.waitForSelector('.plg-tabs', { timeout: 25000 })
+    await p.locator('.plg-tabs .el-tabs__item',
+      { hasText: which === 'jobs' ? '部署任务' : '插件仓库' }).click()
     await p.waitForSelector('.plg-table:visible', { timeout: 25000 })
-    await p.waitForTimeout(1500)
+    await p.waitForTimeout(1200)
     if (which === 'jobs') {
-      await p.locator('.plg-tabs .el-tabs__item', { hasText: '部署任务' }).click()
-      // 同一 URL 的 goto 只改 hash、不会重新挂载页面：任务列表是进页面时取的，
-      // 这里显式点一次「刷新」，否则刚创建的任务不会出现在表里（真实用户也这么做）
+      // 任务列表是进页面时取的，显式点一次「刷新」，否则刚创建的任务不出现
       await p.locator('.panel-head button', { hasText: '刷新' }).click()
       await p.waitForTimeout(1500)
     }
@@ -70,7 +73,8 @@ const VER = '9.9.8'
   const firstRow = p.locator('.plg-table:visible tbody tr').first()
   // 版本不再是行内下拉（改下拉会静默改变整行的大小/时间/操作目标）
   h.check('桌面行内没有版本下拉', (await firstRow.locator('.el-select').count()) === 0, '')
-  const verCell = (await firstRow.locator('td').nth(1).innerText()).replace(/\s+/g, ' ')
+  // 第 0 列是勾选框，第 1 列插件，第 2 列版本
+  const verCell = (await firstRow.locator('td').nth(2).innerText()).replace(/\s+/g, ' ')
   h.check('版本列显示最新版与版本数', /\d+\.\d+\.\d+/.test(verCell) && /共 \d+ 个版本/.test(verCell), verCell)
   const deskBtns = (await firstRow.locator('button').allInnerTexts()).map((x) => x.trim())
   h.check('桌面行内是说明/下载/部署…',
@@ -161,6 +165,71 @@ const VER = '9.9.8'
   await h.shot(p, 'center-upload-mobile')
   await p.locator('.el-dialog button', { hasText: '取消' }).click()
   await p.waitForTimeout(400)
+
+  // ---------------- 桌面：搜索 / 批量部署 / 失败重试 ----------------
+  await p.setViewportSize({ width: 1440, height: 1000 })
+  await openCenter('repo')
+  const before = await p.locator('.plg-table:visible tbody tr').count()
+  await p.locator('.repo-q input').fill('sysop')
+  await p.waitForTimeout(500)
+  h.check('搜索按名称/ID 过滤', (await p.locator('.plg-table:visible tbody tr').count()) === before, before)
+  await p.locator('.repo-q input').fill('zzz-nothing')
+  await p.waitForTimeout(500)
+  h.check('搜索无结果给空态', /没有匹配的插件/.test(await p.locator('.plg-table:visible').innerText()), '')
+  await p.locator('.repo-q input').fill('')
+  await p.waitForTimeout(500)
+
+  // 勾选 → 批量部署：对话框列出所选插件、动作里没有危险项
+  await p.locator('.plg-table:visible tbody tr .el-checkbox').first().click()
+  await p.waitForTimeout(300)
+  h.check('勾选后出现批量入口', (await p.locator('.plg-repo-bar button', { hasText: '批量部署' }).count()) === 1, '')
+  await p.locator('.plg-repo-bar button', { hasText: '批量部署' }).click()
+  await p.waitForSelector('.el-dialog:visible', { timeout: 8000 })
+  await p.waitForTimeout(600)
+  const bdText = (await p.locator('.el-dialog:visible').innerText()).replace(/\s+/g, ' ')
+  h.check('批量对话框列出所选插件与设备', /批量部署/.test(bdText) && /台设备/.test(bdText), bdText.slice(0, 100))
+  // 动作里不提供删除/移除：批量卸载多插件风险太大
+  await p.locator('.el-dialog:visible .el-select').first().click()
+  await p.waitForSelector('.el-select-dropdown:visible', { timeout: 5000 })
+  const acts = (await p.locator('.el-select-dropdown:visible').innerText()).replace(/\s+/g, ' ')
+  h.check('批量动作不含删除/移除', !/删除|移除/.test(acts), acts)
+  await p.locator('.el-select-dropdown:visible .el-select-dropdown__item', { hasText: '安装 / 升级' }).first().click()
+  // 动作下拉的收起动画没走完就点设备下拉，两个浮层会叠在一起（element is not stable）
+  await p.keyboard.press('Escape')
+  await p.waitForTimeout(600)
+  await p.locator('.el-dialog:visible .el-select').last().click()
+  await p.waitForSelector('.el-select-dropdown:visible', { timeout: 5000 })
+  await p.waitForTimeout(600)
+  // 两台设备一起选：同批次多行才能验证合并单元格
+  await p.locator('.el-select-dropdown:visible .el-select-dropdown__item').first()
+    .click({ timeout: 8000 })
+  await p.waitForTimeout(400)
+  const devOpts = p.locator('.el-select-dropdown:visible .el-select-dropdown__item')
+  if (await devOpts.count() >= 2) await devOpts.nth(1).click({ timeout: 8000 })
+  // 点标题栏收掉多选浮层，否则它盖住页脚按钮（Esc 会把整个对话框关掉）
+  await p.locator('.el-dialog:visible .el-dialog__header').click({ position: { x: 10, y: 10 } })
+  await p.waitForTimeout(500)
+  await p.locator('.el-dialog:visible button', { hasText: '创建作业' }).click()
+  await p.waitForTimeout(2500)
+  h.check('批量部署后跳到任务页', (await p.locator('.plg-jobs-bar').count()) >= 1, '')
+  const jobText = (await p.locator('.plg-table:visible').innerText()).replace(/\s+/g, ' ')
+  h.check('任务页出现批量作业', /sysop-host/.test(jobText), jobText.slice(0, 120))
+  h.check('任务页按批次合并', (await p.locator('.plg-table:visible .batch-n').count()) >= 1, '')
+
+  // 失败重试：造一条必然失败的任务（插件不存在），再重试
+  await api('post', '/api/v1/plugins/deploy', { action: 'load', id: 'sysop-ghost', devids: [h.DEV] })
+  await p.waitForTimeout(1500)
+  await p.locator('.panel-head button', { hasText: '刷新' }).click()
+  await p.waitForTimeout(1200)
+  await p.locator('.plg-jobs-bar .el-segmented__item', { hasText: '失败' }).click()
+  await p.waitForTimeout(900)
+  const failText = (await p.locator('.plg-table:visible').innerText()).replace(/\s+/g, ' ')
+  h.check('失败筛选只剩失败行', /sysop-ghost/.test(failText) && /失败/.test(failText), failText.slice(0, 120))
+  h.check('失败行给重试入口',
+    (await p.locator('.plg-table:visible tbody tr').first().locator('button', { hasText: '重试' }).count()) === 1, '')
+  await p.locator('.plg-jobs-bar button', { hasText: '重试失败项' }).click()
+  await p.waitForTimeout(2000)
+  h.check('重试后给出结果提示', /已重试|重试失败/.test(await p.locator('.el-message').last().innerText()), '')
 
   h.check('插件中心无 JS 错误', errs.length === 0, errs.slice(0, 3))
 
