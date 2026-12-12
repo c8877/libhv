@@ -101,7 +101,7 @@ json tree(const json& p) {
 }
 
 // 挂载点容量：只读 /proc/mounts + statvfs，不触发任何扫描。
-// 插件页用它替代「只有一段说明」的空白，深度扫描仍留给存储页（避免单核设备被占满）。
+// 插件页用它替代「只有一段说明」的空白；目录扫描由用户显式触发（避免单核设备被占满）。
 static std::string unescapeMount(const std::string& s) {
     std::string out;
     out.reserve(s.size());
@@ -152,6 +152,8 @@ json mountsJson() {
         bool byDev = dev.rfind("/dev/", 0) == 0;
         if (!byDev && !realFsType(fstype)) continue;
         if (fstype == "tmpfs" || fstype == "devtmpfs" || fstype == "proc" || fstype == "sysfs") continue;
+        // snap 的 squashfs 只读环回镜像按 du 口径永远是 100%，混在容量表里是纯噪声
+        if (fstype == "squashfs" || dev.rfind("/dev/loop", 0) == 0) continue;
         seen.insert(mnt);
         struct statvfs vfs;
         if (::statvfs(mnt.c_str(), &vfs) != 0) continue;
@@ -196,8 +198,7 @@ const char* kOps = R"JSON([
  {"name":"push","title":"取待推送快照","write":false}
 ])JSON";
 
-// 界面只给说明与用法：真正有数据的场景是设备详情「存储」页，那里会按挂载点
-// 选目录；插件页自动扫整盘会把单核设备占满，不做。
+// 界面包含挂载点容量与按需触发的目录浏览：不自动扫整盘，单核设备扫一次就会卡。
 const char* kUi = R"JSON({
  "title": "分区目录统计",
  "nav": [
@@ -217,7 +218,7 @@ const char* kUi = R"JSON({
      "id": "storage-mounts",
      "type": "table",
      "title": "挂载点",
-     "sub": "容量每 15 秒刷新；目录明细在设备详情的「存储」页",
+     "sub": "容量每 15 秒刷新；目录明细见下方「目录与大文件」",
      "load": "mounts",
      "data_path": "rows",
      "page_size": 12,
@@ -321,7 +322,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-storage",
     "分区目录统计",
-    "1.2.3",
+    "1.2.4",
     "挂载点容量、目录占用浏览与结果缓存",
     kUi,
     kOps,
@@ -365,8 +366,9 @@ __attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, co
     else if (name == "about") {
         out = json{{"ok", true}, {"data", json{{"text",
             "按 du 口径统计分区内目录占用：块计、不跨分区、硬链接只算一次。\n\n"
-            "完整交互在设备详情的「存储」页：选挂载点、按目录展开、看大文件。\n"
-            "这里不自动扫描——整盘遍历在单核设备上会持续占 CPU 和磁盘。\n\n"
+            "用法：在「目录与大文件」里选挂载点，点「开始扫描」；点目录进入下一层，\n"
+            "同一层按大小列出子目录与大文件，可返回上级或重新扫描。\n"
+            "默认不扫描——整盘遍历在单核设备上会持续占 CPU 和磁盘。\n\n"
             "op：tree 取当前快照（扫描中返回 state=running），push 取待推送快照。"}}}};
     }
     else if (name == "mounts") {

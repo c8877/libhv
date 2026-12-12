@@ -39,7 +39,9 @@
       <el-tag v-if="selected.builtin" size="small" effect="plain">随包</el-tag>
       <span class="spacer" />
       <el-button link size="small" :disabled="!selected.has_doc" @click="openDoc(selected)">说明</el-button>
-      <el-button size="small" :loading="loading" @click="loadList">刷新</el-button>
+      <el-tooltip content="重新读取插件列表、版本与状态（卡片数据请用卡片上的刷新）" placement="top">
+        <el-button size="small" :loading="loading" @click="loadList">重载</el-button>
+      </el-tooltip>
     </div>
     <el-alert v-if="selected && selected.error" type="warning" :closable="false" show-icon
               :title="'插件状态：' + selected.error" />

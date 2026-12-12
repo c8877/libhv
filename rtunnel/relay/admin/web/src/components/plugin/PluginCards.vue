@@ -7,7 +7,7 @@
         <span class="spacer" />
         <el-tag v-if="c.tag" size="small" effect="plain">{{ c.tag }}</el-tag>
         <!-- 筛选：把选择值并进 load 参数，切换即重新取数（GPIO 按芯片、I2C 按总线） -->
-        <el-select v-if="c.filter" v-model="st(c).filter" size="small" class="plg-filter"
+        <el-select v-if="c.filter && c.type !== 'tree'" v-model="st(c).filter" size="small" class="plg-filter"
                    :placeholder="c.filter.placeholder || '请选择'" :disabled="!available"
                    @change="() => onFilter(c)">
           <el-option v-for="o in filterOptions(c)" :key="o.value" :label="o.label" :value="o.value" />
@@ -18,7 +18,8 @@
         <!-- 刷新走 trigger：复用已有订阅，只让服务端立刻重取一次，不新建连接 -->
         <span v-if="c.refresh_ms && st(c).ts" class="plg-hint plg-ts">更新于 {{ clock(st(c).ts) }}</span>
         <el-tag v-if="st(c).link === 'down'" size="small" type="warning" effect="plain">通道重连中</el-tag>
-        <el-button v-if="c.load" size="small" :loading="st(c).loading" @click="reloadCard(c)">刷新</el-button>
+        <el-button v-if="c.load && !(c.type === 'tree' && !st(c).started)" size="small"
+                   :loading="st(c).loading" @click="onRefresh(c)">刷新</el-button>
       </div>
 
       <!-- 状态筛选条：服务按运行/自启状态分组，比在下拉里选更直接 -->
@@ -49,6 +50,7 @@
           <el-skeleton v-if="st(c).loading && !st(c).data" :rows="tableSkeletonRows(c)"
                        animated class="plg-skeleton" />
           <template v-else>
+          <div class="plg-table-wrap">
           <el-table :data="pageRows(c)" size="small" stripe class="plg-table"
                     :max-height="c.max_height || 460"
                     :default-sort="c.default_sort || undefined"
@@ -69,7 +71,7 @@
               </el-table-column>
             </template>
             <el-table-column v-if="(c.actions || []).length && hasAnyAction(c)" label="操作"
-                             :width="actionWidth(c)" fixed="right">
+                             :width="actionWidth(c)" :fixed="isPhone ? false : 'right'">
               <template #default="{ row }">
                 <el-button v-for="a in visibleActions(c, row)" :key="a.label" link size="small"
                            :type="a.danger ? 'danger' : 'primary'"
@@ -83,12 +85,15 @@
               <el-empty :description="st(c).err ? '未能读取' : (c.empty || '暂无数据')" :image-size="46" />
             </template>
           </el-table>
+          </div>
           <div v-if="!canWrite && hasAnyAction(c)" class="plg-hint plg-table-hint">
             {{ isLocal ? '本地页只读，行内操作请在管理台执行' : '需要「管理插件」权限才能执行行内操作' }}
           </div>
           <div v-if="totalOf(c) > pageSize(c)" class="plg-pager">
-            <el-pagination layout="total, prev, pager, next" :total="totalOf(c)"
-                           :page-size="pageSize(c)" :current-page="st(c).page"
+            <!-- 手机上省略总数、只留前后页与 3 个页码，否则 400px 宽会顶出卡片 -->
+            <el-pagination :layout="isPhone ? 'prev, pager, next' : 'total, prev, pager, next'"
+                           :pager-count="isPhone ? 3 : 7" :small="isPhone"
+                           :total="totalOf(c)" :page-size="pageSize(c)" :current-page="st(c).page"
                            @current-change="(p) => onPage(c, p)" />
           </div>
           </template>
@@ -97,18 +102,22 @@
         <template v-else-if="c.type === 'tree'">
           <!-- 目录统计：快照是扁平节点（d=相对层级），一次只展示直接子目录，点目录重新以该目录为根取数 -->
           <div class="plg-tree-bar">
-            <el-button v-if="!st(c).started" type="primary" size="small" :loading="st(c).loading"
-                       :disabled="c.filter && !st(c).filter" @click="treeStart(c)">开始扫描</el-button>
             <el-select v-if="c.filter" v-model="st(c).filter" size="small" class="plg-filter"
                        :placeholder="c.filter.placeholder || '选择挂载点'"
                        @change="() => onFilter(c)">
               <el-option v-for="o in filterOptions(c)" :key="o.value" :label="o.label" :value="o.value" />
             </el-select>
-            <el-button size="small" :disabled="!st(c).treePath" @click="treeUp(c)">上一级</el-button>
-            <el-button size="small" :loading="st(c).loading" @click="treeRescan(c)">重新扫描</el-button>
+            <el-button v-if="!st(c).started" type="primary" size="small" :loading="st(c).loading"
+                       :disabled="c.filter && !st(c).filter" @click="treeStart(c)">开始扫描</el-button>
+            <template v-else>
+              <el-button size="small" :disabled="!st(c).treePath" @click="treeUp(c)">上一级</el-button>
+              <el-button size="small" :loading="st(c).loading"
+                         :disabled="treeInfo(c).state === 'running'" @click="treeRescan(c)">重新扫描</el-button>
+            </template>
             <el-tag size="small" :type="treeStateType(c)">{{ treeStateText(c) }}</el-tag>
-            <span class="plg-hint plg-tree-path">{{ st(c).treePath || treeRoot(c) || '/' }}</span>
+            <span v-if="st(c).started" class="plg-hint plg-tree-path">{{ st(c).treePath || treeRoot(c) || '/' }}</span>
           </div>
+          <div class="plg-table-wrap">
           <el-table :data="treeRows(c)" size="small" class="plg-table" :max-height="c.max_height || 420"
                     :row-class-name="({ row }) => (row.t === 'd' ? 'plg-tree-dir' : 'plg-tree-file')"
                     @row-click="(row) => treeEnter(c, row)">
@@ -124,10 +133,11 @@
               </template>
             </el-table-column>
             <template #empty>
-              <el-empty :description="st(c).err ? '未能读取' : (c.empty || '暂无数据')" :image-size="46" />
+              <el-empty :description="treeEmptyText(c)" :image-size="46" />
             </template>
           </el-table>
-          <div class="plg-hint plg-table-hint">
+          </div>
+          <div v-if="st(c).started" class="plg-hint plg-table-hint">
             共 {{ treeInfo(c).entries }} 项 · {{ fmt(treeInfo(c).bytes, 'bytes') }}
             <template v-if="treeInfo(c).state === 'running'">· 扫描中，列表会继续刷新</template>
             <template v-else-if="treeInfo(c).truncated">· 结果已截断</template>
@@ -136,7 +146,8 @@
 
         <template v-else-if="c.type === 'form'">
           <el-form :ref="(el) => setFormRef(c, el)" :model="st(c).form" :rules="rulesOf(c)"
-                   label-width="96px" class="plg-form" @submit.prevent>
+                   label-width="96px" class="plg-form"
+                   :class="{ 'plg-form-2col': visibleFields(c).length >= 3 }" @submit.prevent>
             <el-form-item v-for="f in visibleFields(c)" :key="f.key" :label="f.label" :prop="f.key">
               <el-select v-if="f.type === 'select'" v-model="st(c).form[f.key]"
                          :placeholder="f.placeholder || '请选择'" filterable clearable class="plg-field">
@@ -393,13 +404,15 @@ function fmt(v, format, col) {
     if (h) return h + ' 小时 ' + m + ' 分'
     return m + ' 分'
   }
+  // 状态码映射必须排在 tag 之前，否则 {"format":"tag","map":{"S":"睡眠"}}
+  // 只会渲染出字母 S
+  if (col && col.map && col.map[v] !== undefined) return col.map[v]
   if (format === 'tag') {
     if (typeof v === 'boolean') return v ? '是' : '否'
     if (v === 'yes' || v === 1) return '是'
     if (v === 'no' || v === 0) return '否'
     return String(v)
   }
-  if (col && col.map && col.map[v] !== undefined) return col.map[v]
   return String(v)
 }
 function tagType(v) {
@@ -411,6 +424,11 @@ function tagType(v) {
   if (s === 'active' || s === 'enabled' || s === 'running' || s === 'ok') return 'success'
   if (s === 'failed' || s === 'error' || s === 'masked') return 'danger'
   if (s === 'inactive' || s === 'disabled' || s === 'dead' || s === 'static' || s === '-') return 'info'
+  // 进程状态码（ps 风格）
+  if (s === 'r') return 'success'
+  if (s === 'd' || s === 'z' || s === 'x') return 'danger'
+  if (s === 's' || s === 'i') return 'info'
+  if (s === 't') return 'warning'
   return ''
 }
 // 可选卡片：没有内容就整张不渲染（例如「提示」只在 shadow 读不到时出现）
@@ -502,7 +520,8 @@ function treeRows(c) {
       const agg = n.t === 'o'
       const isFile = n.t !== 'd'
       let name = String(n.p || '')
-      if (base && name.startsWith(base + '/')) name = name.slice(base.length + 1)
+      const prefix = base === '/' ? '/' : base + '/'
+      if (base && name.startsWith(prefix)) name = name.slice(prefix.length)
       // 聚合节点用 \x01files 表示「其余小文件」，把控制字符换成可读说明
       if (agg || name.indexOf('\u0001') >= 0) {
         name = n.n ? `其余文件 ${n.n} 项` : '其余文件'
@@ -517,7 +536,14 @@ function treeInfo(c) {
   const d = st(c).data || {}
   return { entries: d.entries || 0, bytes: d.bytes || 0, state: d.state || '', truncated: !!d.truncated }
 }
+function treeEmptyText(c) {
+  const s = st(c)
+  if (s.err) return '未能读取'
+  if (!s.started) return '选择挂载点后点「开始扫描」'
+  return c.empty || '这一层没有子项'
+}
 function treeStateText(c) {
+  if (!st(c).started) return '未扫描'
   const stt = treeInfo(c).state
   if (stt === 'done') return '已完成'
   if (stt === 'running') return '扫描中'
@@ -525,6 +551,7 @@ function treeStateText(c) {
   return st(c).loading ? '读取中' : '就绪'
 }
 function treeStateType(c) {
+  if (!st(c).started) return 'info'
   const stt = treeInfo(c).state
   if (stt === 'done') return 'success'
   if (stt === 'running' || stt === 'queued' || stt === 'starting') return 'warning'
@@ -750,6 +777,12 @@ function syncSubs(cards) {
 }
 function reloadCard(c) {
   loadCard(c, null, true)
+}
+// 头部「刷新」：目录扫描必须带 force，否则拿到的还是上一份快照
+function onRefresh(c) {
+  if (c.type === 'tree' && !st(c).started) return
+  if (c.type === 'tree') treeRescan(c)
+  else reloadCard(c)
 }
 function clock(ts) {
   const n = Number(ts) || 0
@@ -1201,19 +1234,21 @@ onBeforeUnmount(() => {
 <style scoped>
 .plg-cards { display: flex; flex-direction: column; gap: 12px; }
 .plg-card { border: 1px solid var(--el-border-color-light); border-radius: 8px; padding: 12px 14px; background: var(--el-bg-color); }
-.plg-card-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.plg-card-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .plg-card-body { min-height: 32px; }
-.plg-card-t { font-weight: 600; }
-.plg-sub { color: var(--el-text-color-secondary); font-size: 12px; }
+.plg-card-t { font-weight: 600; white-space: nowrap; }
+.plg-sub { color: var(--el-text-color-secondary); font-size: 12px; min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spacer { flex: 1; }
 .plg-table { width: 100%; }
+/* 窄屏时列宽不够会顶出卡片：允许在卡片内横向滚动，而不是被裁掉 */
+.plg-table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .plg-skeleton { padding: 8px 4px; }
 .plg-pager { display: flex; justify-content: flex-end; margin-top: 8px; }
 .plg-form { max-width: 620px; }
 .plg-field { width: 100%; }
 .plg-filter { width: 170px; }
 .plg-search { width: 180px; }
-.plg-ts { font-variant-numeric: tabular-nums; }
+.plg-ts { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .plg-facets { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
 .plg-facet { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .plg-facet-label { font-size: 12px; color: var(--el-text-color-secondary); }
@@ -1221,8 +1256,16 @@ onBeforeUnmount(() => {
 .plg-tree-path { margin-left: auto; word-break: break-all; }
 .plg-table .plg-tree-dir { cursor: pointer; }
 .plg-table .plg-tree-file { color: var(--el-text-color-regular); }
-.plg-num { width: 220px; }
+.plg-num { width: 100%; }
 .plg-form-acts { display: flex; align-items: center; gap: 10px; padding-left: 96px; }
+/* 宽屏下表单排两列：插件页卡片普遍 1100px 宽，单列会让右侧大半空白、
+   每张表单还多出一倍纵向滚动 */
+@media (min-width: 1200px) {
+  /* 只有 3 个以上字段才排两列：单字段表单拉成半宽会显得更空 */
+  .plg-form-2col { display: grid; grid-template-columns: 1fr 1fr; column-gap: 24px; max-width: 900px; }
+  .plg-form-2col > .el-form-item { min-width: 0; }
+  .plg-form-2col > .plg-form-acts { grid-column: 1 / -1; }
+}
 .plg-hint { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
 .plg-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
 .plg-text { white-space: pre-wrap; line-height: 1.7; font-size: 13px; }
@@ -1245,5 +1288,15 @@ onBeforeUnmount(() => {
   .plg-form :deep(.el-form-item__label) { width: 78px !important; }
   .plg-num { width: 100%; }
   .plg-pager { justify-content: center; }
+  /* 卡片头：标题与控件一行，说明独占第二行，避免标题被挤成竖排 */
+  .plg-sub { flex: 1 1 100%; order: 9; white-space: normal; }
+  .plg-card-h { gap: 6px; }
+  /* spacer 在窄屏会把下一行的按钮顶走，直接不占位 */
+  .plg-card-h .spacer { display: none; }
+  .plg-filter { width: 120px; }
+  .plg-search { width: 110px; }
+  .plg-ts { font-size: 11px; }
+  .plg-table-wrap .plg-table { min-width: 560px; }
+  .plg-table .el-button + .el-button { margin-left: 8px; }
 }
 </style>

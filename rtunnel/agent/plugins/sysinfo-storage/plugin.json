@@ -1,10 +1,10 @@
 {
   "id": "sysinfo-storage",
   "name": "分区目录统计",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "arch": "all",
   "description": "目录占用扫描、进度快照与结果缓存",
   "agent_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "目录树按路径取直接子目录；未选挂载点不允许开始扫描"
+  "changelog": "挂载点只列真实分区（隐藏 snap 环回）；说明文案改为插件页内的操作路径"
 }

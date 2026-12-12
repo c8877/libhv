@@ -25,7 +25,7 @@ const h = require('../lib/harness')
 
   // 目录树：懒加载，未点「开始扫描」前不应发起 tree 请求
   // 「使用说明」卡片的正文里也有“目录占用”，必须按工具栏特征定位树卡片
-  const treeCard = p.locator('.plg-card').filter({ hasText: '开始扫描' }).first()
+  const treeCard = p.locator('.plg-card').filter({ has: p.locator('.plg-tree-bar') }).first()
   h.check('目录树未开始时显示开始扫描', (await treeCard.locator('button', { hasText: '开始扫描' }).count()) > 0, '')
   h.check('目录树有挂载点下拉', (await treeCard.locator('.plg-filter').count()) > 0, '')
   const select = treeCard.locator('.plg-filter').first()
@@ -37,7 +37,8 @@ const h = require('../lib/harness')
   await p.waitForTimeout(300)
 
   const bar = (await treeCard.innerText()).replace(/\s+/g, ' ')
-  h.check('未开始时显示就绪状态', /就绪/.test(bar), bar.slice(0, 80))
+  h.check('未开始时显示未扫描状态', /未扫描/.test(bar), bar.slice(0, 80))
+  h.check('未开始时只有一个挂载点下拉', (await treeCard.locator('.plg-filter').count()) === 1, '')
   h.check('目录树未开始时没有行', (await treeCard.locator('.plg-table tbody tr').count()) === 0, '')
   await h.shot(p, 'storage-tree-idle')
 

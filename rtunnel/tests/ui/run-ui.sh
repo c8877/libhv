@@ -40,6 +40,11 @@ SUITES=(
   admin/plugin-upgrade
   admin/plugin-svc
   admin/plugin-bus
+  admin/plugin-audit-ui
+  admin/plugin-audit-ui2
+  admin/plugin-audit-ui3
+  admin/plugin-interact
+  admin/plugin-audit-manager
   admin/plugin-proc
   admin/plugin-dev
   admin/plugin-serial
