@@ -183,7 +183,8 @@ const char* kUi = R"JSON({
       {
        "key": "consumer",
        "label": "占用者",
-       "min_width": 120
+       "min_width": 120,
+       "phone_hide": true
       },
       {
        "key": "direction",
@@ -200,7 +201,8 @@ const char* kUi = R"JSON({
        "key": "busy",
        "label": "占用",
        "width": 70,
-       "format": "tag"
+       "format": "tag",
+       "phone_hide": true
       }
      ],
      "actions": [
@@ -803,7 +805,8 @@ const char* kUi = R"JSON({
        "key": "busy",
        "label": "被驱动占用",
        "width": 120,
-       "format": "tag"
+       "format": "tag",
+       "phone_hide": true
       }
      ],
      "empty": "总线上没有从机（需要 i2cdetect）"
@@ -950,7 +953,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-dev",
     "外设",
-    "1.4.2",
+    "1.4.3",
     "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI、串口控制台",
     kUi,
     kOps,

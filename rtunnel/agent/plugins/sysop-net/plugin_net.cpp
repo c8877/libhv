@@ -211,12 +211,14 @@ const char* kUi = R"JSON({
       {
        "key": "protocol",
        "label": "协议",
-       "width": 100
+       "width": 100,
+       "phone_hide": true
       },
       {
        "key": "metric",
        "label": "metric",
-       "width": 80
+       "width": 80,
+       "phone_hide": true
       }
      ],
      "empty": "没有可显示的条目"
@@ -372,7 +374,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-net",
     "网络管理",
-    "1.2.3",
+    "1.2.4",
     "地址/路由/网卡/邻居、连通性测试、静态/DHCP 切换与回滚",
     kUi,
     kOps,

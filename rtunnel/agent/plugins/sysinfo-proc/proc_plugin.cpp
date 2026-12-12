@@ -200,7 +200,8 @@ const char* kUi = R"JSON({
        "key": "user",
        "label": "用户",
        "width": 110,
-       "phone_width": 90
+       "phone_width": 90,
+       "phone_hide": true
       },
       {
        "key": "state",
@@ -247,7 +248,8 @@ const char* kUi = R"JSON({
        "key": "start_ms",
        "label": "启动时间",
        "width": 160,
-       "format": "time_ms"
+       "format": "time_ms",
+       "phone_hide": true
       }
      ],
      "sub": "按 CPU 默认排序；行内可控信号（由 sysop-proc 执行）",
@@ -406,7 +408,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-proc",
     "进程快照",
-    "1.2.3",
+    "1.2.4",
     "进程列表、详情、信号与 CPU 采样缓存",
     kUi,
     kOps,

@@ -56,7 +56,7 @@ const char* kUi = R"JSON({
        "label": "服务",
        "width": 230,
        "format": "mono",
-       "phone_width": 190
+       "phone_width": 160
       },
       {
        "key": "active",
@@ -85,13 +85,15 @@ const char* kUi = R"JSON({
         "static": "静态",
         "indirect": "间接",
         "-": "—"
-       }
+       },
+       "phone_hide": true
       },
       {
        "key": "description",
        "label": "说明",
        "min_width": 180,
-       "phone_width": 160
+       "phone_width": 140,
+       "phone_hide": true
       }
      ],
      "actions": [
@@ -277,7 +279,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-svc",
     "服务管理",
-    "1.2.7",
+    "1.2.9",
     "systemd 服务列表、启停与 journal 日志",
     kUi,
     kOps,

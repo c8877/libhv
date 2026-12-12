@@ -84,12 +84,28 @@
             <el-table-column v-if="(c.actions || []).length && hasAnyAction(c)" label="操作"
                              :width="actionWidth(c)" :fixed="isPhone ? false : 'right'">
               <template #default="{ row }">
-                <el-button v-for="a in visibleActions(c, row)" :key="a.label" link size="small"
-                           :type="a.danger ? 'danger' : 'primary'"
-                           :disabled="!canWrite && (a.write === true || writeOps.includes(a.op))"
-                           @click="runAction(c, a, row)">
-                  {{ a.label }}
-                </el-button>
+                <!-- 手机上 3-5 个文字按钮会横向铺开 200px、把数据列挤出屏幕；
+                     收进一个「操作」下拉，行高也不被撑大 -->
+                <el-dropdown v-if="isPhone" trigger="click"
+                             @command="(i) => runAction(c, visibleActions(c, row)[i], row)">
+                  <el-button size="small">操作<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item v-for="(a, i) in visibleActions(c, row)" :key="a.label" :command="i"
+                                        :disabled="!canWrite && (a.write === true || writeOps.includes(a.op))">
+                        {{ a.label }}
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+                <template v-else>
+                  <el-button v-for="a in visibleActions(c, row)" :key="a.label" link size="small"
+                             :type="a.danger ? 'danger' : 'primary'"
+                             :disabled="!canWrite && (a.write === true || writeOps.includes(a.op))"
+                             @click="runAction(c, a, row)">
+                    {{ a.label }}
+                  </el-button>
+                </template>
               </template>
             </el-table-column>
             <template #empty>
@@ -688,16 +704,20 @@ function tableSkeletonRows(c) { return Math.min(pageSize(c), 8) }
 // 某些列在非 root 下整列为空（网络快照的进程/PID）：整列隐藏，比一列—好看
 function columnsOf(c) {
   const v = variantOf(c)
-  const cols = (v && v.columns) || c.columns || []
-  if (!c.hide_empty_columns) return cols
+  let cols = (v && v.columns) || c.columns || []
+  // phone_hide：手机上放不下的次要列（如「开机」「启动时间」）先不显示。
+  // 注意要在缓存之外过滤：缓存是「哪些列整列为空」，与屏幕宽度无关，
+  // 先按手机过滤再缓存会让桌面端也跟着丢列。
+  const phoneCols = (list) => (isPhone.value ? list.filter((x) => !x.phone_hide) : list)
+  if (!c.hide_empty_columns) return phoneCols(cols)
   const s = st(c)
   // 列集合按第一次加载的数据定下来，翻页时不要忽隐忽现
-  if (s.cols) return s.cols
-  if (!s.data) return cols.filter((col) => col.filler)
+  if (s.cols) return phoneCols(s.cols)
+  if (!s.data) return phoneCols(cols.filter((col) => col.filler))
   const list = rawRows(c)
   // 没有行就无法判断「整列为空」：全显示。切变体时新数据还没回来，
   // 这里如果按空列表过滤会把表头整片抹掉。
-  if (!list.length) return cols
+  if (!list.length) return phoneCols(cols)
   // 只有零星几行有值（非 root 时只能看到自己的 socket）：整列隐藏，
   // 否则一列全是「—」比没有这一列更难看。
   const min = Math.max(2, Math.ceil(list.length * 0.2))
@@ -710,7 +730,7 @@ function columnsOf(c) {
     }
     return filled >= min
   })
-  return s.cols
+  return phoneCols(s.cols)
 }
 // 表格列宽都是固定值时，Element 会保留剩余空白，表格右半边空着很难看。
 // 规则：把「最宽的名字/地址列」（声明了 min_width 且最大的那个）设为弹性列，
@@ -835,6 +855,8 @@ function kvColumns(c) {
   return cardSpan(c) === 1 ? Math.min(n, 2) : n
 }
 function actionWidth(c) {
+  // 手机端操作列是下拉按钮，固定窄宽
+  if (isPhone.value) return 72
   if (c.action_width) return c.action_width
   const n = (c.actions || []).length
   return Math.min(90 + n * 56, 320)
