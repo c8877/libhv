@@ -40,153 +40,8 @@ const char* kOps = R"JSON([
 ])JSON";
 
 const char* kUi = R"JSON({
- "title": "进程与诊断",
+ "title": "诊断与跟踪",
  "nav": [
-  {
-   "id": "proc",
-   "label": "进程",
-   "cards": [
-    {
-     "id": "proc-list",
-     "type": "table",
-     "title": "进程",
-     "sub": "行内发信号；列表每 5 秒刷新",
-     "load": "proc_list",
-     "data_path": "rows",
-     "page_size": 15,
-     "refresh_ms": 5000,
-     "action_width": 260,
-     "columns": [
-      {
-       "key": "pid",
-       "label": "PID",
-       "width": 80,
-       "format": "mono"
-      },
-      {
-       "key": "comm",
-       "label": "进程",
-       "width": 150
-      },
-      {
-       "key": "user",
-       "label": "用户",
-       "width": 110
-      },
-      {
-       "key": "state",
-       "label": "状态",
-       "width": 70
-      },
-      {
-       "key": "rss_kb",
-       "label": "内存",
-       "width": 100,
-       "format": "kbytes"
-      }
-     ],
-     "actions": [
-      {
-       "label": "结束",
-       "op": "proc_signal",
-       "params": {
-        "pid": "$row.pid",
-        "signal": 15
-       },
-       "danger": true,
-       "confirm": "向该进程发送 SIGTERM？"
-      },
-      {
-       "label": "强杀",
-       "op": "proc_signal",
-       "params": {
-        "pid": "$row.pid",
-        "signal": 9
-       },
-       "danger": true,
-       "confirm": "SIGKILL 无法被捕获，确认强杀？"
-      },
-      {
-       "label": "暂停",
-       "op": "proc_signal",
-       "params": {
-        "pid": "$row.pid",
-        "signal": 19
-       },
-       "confirm": "发送 SIGSTOP 暂停该进程？"
-      },
-      {
-       "label": "继续",
-       "op": "proc_signal",
-       "params": {
-        "pid": "$row.pid",
-        "signal": 18
-       }
-      }
-     ],
-     "empty": "没有可见进程"
-    },
-    {
-     "id": "proc-signal",
-     "type": "form",
-     "title": "自定义信号",
-     "sub": "列表里没有的动作在这里发",
-     "fields": [
-      {
-       "key": "pid",
-       "label": "PID",
-       "type": "number",
-       "required": true,
-       "placeholder": "1234"
-      },
-      {
-       "key": "signal",
-       "label": "信号",
-       "type": "select",
-       "required": true,
-       "default": 15,
-       "options": [
-        {
-         "label": "HUP (1)",
-         "value": 1
-        },
-        {
-         "label": "INT (2)",
-         "value": 2
-        },
-        {
-         "label": "KILL (9)",
-         "value": 9
-        },
-        {
-         "label": "USR1 (10)",
-         "value": 10
-        },
-        {
-         "label": "USR2 (12)",
-         "value": 12
-        },
-        {
-         "label": "TERM (15)",
-         "value": 15
-        },
-        {
-         "label": "CONT (18)",
-         "value": 18
-        },
-        {
-         "label": "STOP (19)",
-         "value": 19
-        }
-       ]
-      }
-     ],
-     "submit": "proc_signal",
-     "submit_text": "发送",
-     "confirm": "信号会立即作用于目标进程，继续？"
-    }
-   ]
-  },
   {
    "id": "diag",
    "label": "系统诊断",
@@ -330,9 +185,9 @@ const char* kUi = R"JSON({
 const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-proc",
-    "进程与诊断",
-    "1.2.2",
-    "进程列表与信号、诊断命令、strace",
+    "诊断与跟踪",
+    "1.3.0",
+    "诊断命令与 strace；进程表已并入「进程快照」",
     kUi,
     kOps,
     "all",

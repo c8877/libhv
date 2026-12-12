@@ -60,7 +60,7 @@ const h = require('../lib/harness')
   }
 
   // ---- 5. 表单提交 + 结果区（诊断 uptime）----
-  await p.locator('.plg-plugins .el-tabs__item', { hasText: '进程与诊断' }).first().click()
+  await p.locator('.plg-plugins .el-tabs__item', { hasText: '诊断与跟踪' }).first().click()
   await p.waitForTimeout(1500)
   await p.locator('.plg-cats .el-check-tag', { hasText: '系统诊断' }).first().click()
   await p.waitForTimeout(1200)

@@ -38,7 +38,10 @@
 
       <div v-loading="st(c).loading" class="plg-card-body">
         <template v-if="c.type === 'kv'">
-          <el-descriptions :column="kvColumns(c)" :label-width="c.label_width || 108"
+          <!-- 加载中显示骨架而不是一排「—」：一行横杠看起来像设备返回了空值 -->
+          <el-skeleton v-if="st(c).loading && !st(c).data" :rows="Math.max(2, Math.ceil((c.items || []).length / kvColumns(c)))"
+                       animated class="plg-skeleton" />
+          <el-descriptions v-else :column="kvColumns(c)" :label-width="c.label_width || 108"
                            border size="small" class="plg-kv">
             <el-descriptions-item v-for="it in c.items || []" :key="it.key" :label="it.label">
               <span :class="{ mono: it.format === 'mono' }">{{ fmt(vget(st(c).data, it.key), it.format) }}</span>
@@ -61,7 +64,8 @@
               <!-- 列少时用一条空白列吃掉剩余宽度，数据列保持紧凑，不会全挤到最右边 -->
               <el-table-column v-if="col.filler" label="" min-width="10" />
               <el-table-column v-else :prop="col.key" :label="col.label"
-                               :width="col.width" :min-width="col.min_width || 120"
+                               :width="col.key === flexKey(c) ? undefined : col.width"
+                               :min-width="col.key === flexKey(c) ? (col.min_width || col.width || 160) : (col.min_width || 120)"
                                :sortable="col.sortable === false ? false : 'custom'"
                                :align="col.align || (col.format === 'percent' || col.format === 'bytes' || col.format === 'kbytes' ? 'right' : 'left')"
                                show-overflow-tooltip>
@@ -653,6 +657,22 @@ function columnsOf(c) {
   })
   return s.cols
 }
+// 表格列宽都是固定值时，Element 会保留剩余空白，表格右半边空着很难看。
+// 规则：把「最宽的名字/地址列」（声明了 min_width 且最大的那个）设为弹性列，
+// 让它吃掉剩余宽度；没有这种列时退化为最后一列。操作列仍固定在右侧。
+function flexKey(c) {
+  const cols = columnsOf(c).filter((x) => !x.filler)
+  if (!cols.length) return ''
+  let best = null
+  let bestW = -1
+  for (const x of cols) {
+    const w = Number(x.min_width || 0)
+    if (w > bestW) { bestW = w; best = x }
+  }
+  if (!best || bestW <= 0) best = cols[cols.length - 1]
+  return best.key
+}
+
 function totalOf(c) {
   if (!c.server_page) return rows(c).length
   const n = Number(vget(st(c).data, c.total_path || 'total')) || 0
@@ -1018,7 +1038,7 @@ async function submitForm(c) {
   s.saving = true
   s.err = ''
   try {
-    const r = await call(c.submit, params)
+    const r = await call(c.submit, params, c.submit_plugin, c.write === true)
     if (!r || r.ok !== true) {
       s.err = (r && r.error) || '提交失败'
       ElMessage.error(s.err)

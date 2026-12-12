@@ -88,7 +88,7 @@ const h = require('../lib/harness')
   // 一级页签平铺所有已安装插件，切换后各自都要有界面（不能只显示第一个）
   const plugTabs = p.locator('.plg-plugins .el-tabs__item')
   const plugNames = await plugTabs.allInnerTexts()
-  const wantPlugins = ['主机与系统', '进程与诊断', '服务管理', '安全与账号', '网络管理', '外设', '进程快照', '网络快照', '分区目录统计']
+  const wantPlugins = ['主机与系统', '诊断与跟踪', '服务管理', '安全与账号', '网络管理', '外设', '进程快照', '网络快照', '分区目录统计']
   h.check('插件页平铺全部已安装插件', wantPlugins.every((n) => plugNames.some((x) => x.includes(n))), plugNames)
   const noUi = []
   for (const name of wantPlugins) {

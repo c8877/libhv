@@ -6,17 +6,18 @@ const h = require('../lib/harness')
   const { page: p, errs } = await h.openPage(b)
   await h.login(p)
 
-  await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysop-proc',
+  // 进程表现在只有一份，在「进程快照」里；「诊断与跟踪」只剩诊断与 strace
+  await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysinfo-proc',
     { waitUntil: 'domcontentloaded' })
   await p.waitForSelector('.plg-plugins', { timeout: 30000 })
-  await p.locator('.plg-plugins .el-tabs__item', { hasText: '进程与诊断' }).first().click()
+  await p.locator('.plg-plugins .el-tabs__item', { hasText: '进程快照' }).first().click()
   await p.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 20000 })
   await p.waitForTimeout(800)
 
   const rows = await p.locator('.plg-card .plg-table tbody tr').count()
   h.check('进程表有行', rows > 10, rows)
   const head = await p.locator('.plg-card .plg-table thead').first().innerText()
-  h.check('进程表列有 pid/用户/状态', /PID/.test(head) && /用户/.test(head) && /状态/.test(head), head)
+  h.check('进程表列有 pid/用户/状态/启动时间', /PID/.test(head) && /用户/.test(head) && /状态/.test(head) && /启动时间/.test(head), head)
 
   const row = p.locator('.plg-card .plg-table tbody tr').filter({ has: p.locator('button', { hasText: '结束' }) }).first()
   h.check('行内提供信号入口', (await row.count()) > 0, '')

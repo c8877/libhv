@@ -1,10 +1,10 @@
 {
   "id": "sysop-proc",
-  "name": "进程与诊断",
-  "version": "1.2.2",
+  "name": "诊断与跟踪",
+  "version": "1.3.0",
   "arch": "all",
-  "description": "进程列表与信号、诊断命令、strace",
+  "description": "诊断命令与 strace；进程表已并入「进程快照」",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "同步 root 辅助服务指纹，插件与 agent 版本不一致时不再误报「不兼容」"
+  "changelog": "进程表与自定义信号并入「进程快照」，这里只保留诊断与 strace，避免两个页面看同一份进程数据"
 }

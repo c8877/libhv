@@ -36,6 +36,23 @@ const h = require('../lib/harness')
   h.check('RTC 键值与动作并排', rtcW.length === 2 && rtcW.every((w) => w < 700), rtcW)
   await h.shot(p, 'grid-rtc')
 
+  // 表格必须铺满卡片：列宽固定 + 无弹性列时 Element 会留一大块空白（USB 只有 5 列）
+  await open('sysop-dev', 1800)
+  await p.locator('.plg-cats .el-check-tag', { hasText: 'USB' }).first().click()
+  await p.waitForTimeout(1600)
+  const usbW = await p.$$eval('.plg-card', (els) => els.map(e => ({
+    card: Math.round(e.getBoundingClientRect().width),
+    table: Math.round((e.querySelector('.plg-table') || e).getBoundingClientRect().width),
+  })))
+  h.check('USB 表格铺满卡片', usbW.length > 0 && usbW.every((x) => x.table >= x.card - 30), usbW)
+  await h.shot(p, 'flex-usb')
+
+  await open('sysop-net', 2200)
+  const netW = await p.$$eval('.plg-card .plg-table', els => els.map(e => Math.round(e.getBoundingClientRect().width)))
+  const netC = await p.$$eval('.plg-cards > .plg-card', els => els.map(e => Math.round(e.getBoundingClientRect().width)))
+  h.check('网络表铺满卡片', netW.length > 0 && netW.every((w, i) => !netC[i] || w >= netC[i] - 30), { netW, netC })
+  await h.shot(p, 'flex-net')
+
   // 外设 GPIO：表格整行 + 两张表单并排
   await open('sysop-dev', 2000)
   await p.locator('.plg-cats .el-check-tag', { hasText: 'GPIO' }).first().click()
@@ -55,7 +72,9 @@ const h = require('../lib/harness')
   // 进程快照：汇总 kv 整行 + 进程表整行 + 详情表单整行
   await open('sysinfo-proc', 3000)
   const procW = await p.$$eval('.plg-cards > .plg-card', (els) => els.map((e) => Math.round(e.getBoundingClientRect().width)))
-  h.check('进程页全部整行', procW.every((w) => w > 700), procW)
+  // 负载 kv 与进程表整行，信号/详情两张单字段表单并排
+  h.check('进程页表格整行、表单并排', procW.length >= 2 && procW[0] > 700 && procW[1] > 700 &&
+    procW.slice(2).every((w) => w < 700), procW)
   await h.shot(p, 'grid-proc')
 
   // 手机宽度：单列、表格可横向滚动

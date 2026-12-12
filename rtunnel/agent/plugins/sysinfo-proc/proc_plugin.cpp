@@ -333,6 +333,67 @@ const char* kUi = R"JSON({
      "submit_text": "查看",
      "show_result": true,
      "result_title": "详情"
+    },
+    {
+     "id": "proc-signal",
+     "type": "form",
+     "title": "自定义信号",
+     "sub": "列表里没有的动作在这里发；由 sysop-proc 执行",
+     "fields": [
+      {
+       "key": "pid",
+       "label": "PID",
+       "type": "number",
+       "required": true,
+       "placeholder": "1234"
+      },
+      {
+       "key": "signal",
+       "label": "信号",
+       "type": "select",
+       "required": true,
+       "default": 15,
+       "options": [
+        {
+         "label": "HUP (1)",
+         "value": 1
+        },
+        {
+         "label": "INT (2)",
+         "value": 2
+        },
+        {
+         "label": "KILL (9)",
+         "value": 9
+        },
+        {
+         "label": "USR1 (10)",
+         "value": 10
+        },
+        {
+         "label": "USR2 (12)",
+         "value": 12
+        },
+        {
+         "label": "TERM (15)",
+         "value": 15
+        },
+        {
+         "label": "CONT (18)",
+         "value": 18
+        },
+        {
+         "label": "STOP (19)",
+         "value": 19
+        }
+       ]
+      }
+     ],
+     "submit": "proc_signal",
+     "submit_plugin": "sysop-proc",
+     "write": true,
+     "submit_text": "发送",
+     "confirm": "信号会立即作用于目标进程，继续？"
     }
    ]
   }
@@ -343,8 +404,8 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-proc",
     "进程快照",
-    "1.2.1",
-    "进程列表、详情与 CPU 采样缓存；表内可控信号",
+    "1.2.2",
+    "进程列表、详情、信号与 CPU 采样缓存",
     kUi,
     kOps,
     "all",

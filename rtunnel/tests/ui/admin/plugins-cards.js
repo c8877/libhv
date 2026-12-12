@@ -7,7 +7,7 @@ const h = require('../lib/harness')
 // plugin → [分组, ...]；顺序按页面上的页签顺序
 const GROUPS = [
   ['sysop-host', '主机与系统', ['设备', '资源限制', '崩溃转储', 'RTC']],
-  ['sysop-proc', '进程与诊断', ['进程', '系统诊断', 'strace']],
+  ['sysop-proc', '诊断与跟踪', ['系统诊断', 'strace']],
   ['sysop-svc', '服务管理', ['服务']],
   ['sysop-sec', '安全与账号', ['防火墙', '用户']],
   ['sysop-net', '网络管理', ['地址', '连通性', '配置']],
@@ -101,7 +101,7 @@ function cardInfo(p) {
   h.check('网络表隐藏整列为空的进程/PID', !hooked.includes('进程') && !hooked.includes('PID'), hooked)
 
   // ---- 诊断：默认系统概览，执行后结果内嵌在表单下
-  await p.locator('.plg-plugins .el-tabs__item', { hasText: '进程与诊断' }).click()
+  await p.locator('.plg-plugins .el-tabs__item', { hasText: '诊断与跟踪' }).click()
   // 插件里第一个分组现在是「进程」；诊断的断言要先切到「系统诊断」
   await p.locator('.plg-cats .el-check-tag', { hasText: '系统诊断' }).first().click()
   await p.waitForSelector('.plg-form', { timeout: 20000 })
