@@ -12,6 +12,29 @@ endif()
 file(GLOB_RECURSE files RELATIVE "${ADMIN_DIST}" "${ADMIN_DIST}/*")
 list(SORT files)
 
+# 内容指纹：这个脚本会被每次构建调用一次（见 CMakeLists 里的 rtunnel-admin-web-embed）。
+# 指纹没变就直接退出，不重写头文件——否则每次 make 都会让 admin_web_embedded.cpp
+# 重编一遍。反过来，只要 dist 里任何文件内容变了（包括新增/删除/改名），指纹就会变，
+# 不会再出现「换了前端但内嵌表还是旧的」这种静默问题。
+set(sig_src "")
+foreach(f ${files})
+    if(f MATCHES "\\.(br|gz)$")
+        continue()
+    endif()
+    file(SHA256 "${ADMIN_DIST}/${f}" h)
+    string(APPEND sig_src "${f}:${h};")
+endforeach()
+string(SHA256 sig "${sig_src}")
+
+if(EXISTS "${OUT}")
+    file(READ "${OUT}" probe LIMIT 512)
+    string(FIND "${probe}" "sig:${sig}" at)
+    if(NOT at EQUAL -1)
+        message(STATUS "rtunnel-admin-web: dist 未变化，跳过内嵌表重建")
+        return()
+    endif()
+endif()
+
 function(asset_ctype name out)
     # 取最后一段扩展名。不能用 get_filename_component EXT：它返回最长扩展名，
     # `runtime-dom.esm-bundler-xxx.js` 会得到 `.esm-bundler-xxx.js`，匹配不到 .js，
@@ -47,7 +70,7 @@ function(asset_ctype name out)
     set(${out} "${ct}" PARENT_SCOPE)
 endfunction()
 
-set(body "// 由 rtunnel/cmake/gen_admin_web.cmake 从 web/dist 生成，勿手改。\n")
+set(body "// 由 rtunnel/cmake/gen_admin_web.cmake 从 web/dist 生成，勿手改。 sig:${sig}\n")
 set(rows "")
 set(idx 0)
 foreach(f ${files})

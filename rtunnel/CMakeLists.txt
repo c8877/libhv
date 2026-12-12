@@ -424,22 +424,21 @@ if (RTUNNEL_ADMIN_WEB)
         message(WARNING "RTUNNEL_ADMIN_WEB=ON 但 ${RTUNNEL_ADMIN_DIST} 未构建；"
                         "先执行 (cd rtunnel/relay/admin/web && npm run build)，跳过 rtunnel-relay-embedded")
     else()
-        # 构建期生成，dist 里任何文件改动都会重跑（配置期生成会漏掉内容改动）
-        file(GLOB_RECURSE RTUNNEL_ADMIN_DIST_FILES CONFIGURE_DEPENDS
-             "${RTUNNEL_ADMIN_DIST}/*")
+        # 每次构建都跑一次生成脚本，由脚本自己比对 dist 的内容指纹决定要不要重写头文件。
+        # 用 add_custom_command(OUTPUT) + DEPENDS 会漏掉「dist 新增/改名文件」的情况：
+        # 依赖列表是配置期展开的，旧头文件比新文件还新时就静默用了旧前端。
         set(RTUNNEL_ADMIN_DATA "${CMAKE_CURRENT_BINARY_DIR}/generated/admin_web_assets_data.hpp")
-        add_custom_command(
-            OUTPUT "${RTUNNEL_ADMIN_DATA}"
+        add_custom_target(rtunnel-admin-web-embed
             COMMAND ${CMAKE_COMMAND} "-DADMIN_DIST=${RTUNNEL_ADMIN_DIST}"
                     "-DOUT=${RTUNNEL_ADMIN_DATA}"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_admin_web.cmake"
-            DEPENDS ${RTUNNEL_ADMIN_DIST_FILES}
-                    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/gen_admin_web.cmake"
             COMMENT "rtunnel-admin-web: embedding web/dist"
             VERBATIM)
+        set_source_files_properties("${RTUNNEL_ADMIN_DATA}" PROPERTIES GENERATED TRUE)
         add_executable(rtunnel-relay-embedded ${RTUNNEL_RELAY_SOURCES} ${RTUNNEL_ADMIN_SOURCES}
                        ${RTUNNEL_ADMIN_BACKEND}/web/admin_web_embedded.cpp
                        "${RTUNNEL_ADMIN_DATA}")
+        add_dependencies(rtunnel-relay-embedded rtunnel-admin-web-embed)
         target_compile_definitions(rtunnel-relay-embedded PRIVATE RTUNNEL_WITH_ADMIN=1)
         target_include_directories(rtunnel-relay-embedded PRIVATE
                                    ${CMAKE_CURRENT_SOURCE_DIR}/3rd/sqlite3
