@@ -114,7 +114,10 @@ json handle(const std::string& op, const json& params, const std::vector<std::st
             bool local) {
     const bool read_only = op == "plugin_list" || op == "plugin_schema" || op == "plugin_doc" ||
                            op == "plugin_versions" || op == "plugin_call";
-    if (local && !read_only) return fail("该操作只能在管理台执行");
+    // 本地页是「人就在设备旁边」的控制台：设备能力（服务启停、GPIO、Wi-Fi…）必须能用，
+    // 否则插件化就是砍功能。插件包本身的管理（安装/卸载/回滚）仍只在管理台做，
+    // 那需要 relay 的仓库与部署作业。
+    if (local && !read_only && op != "plugin_call_write") return fail("该操作只能在管理台执行");
 
     if (op == "plugin_list") {
         json items = json::array();
@@ -162,7 +165,6 @@ json handle(const std::string& op, const json& params, const std::vector<std::st
         std::string pop = params.value("op", std::string());
         if (pop.empty()) return fail("缺少 op");
         const bool want_write = op == "plugin_call_write";
-        if (local && want_write) return fail("该操作只能在管理台执行");
         rtplug::OpInfo oi;
         if (!rtplug::opInfo(id, pop, oi)) return fail("插件未声明该操作: " + pop);
         // 读入口不能调写 op；写入口由 relay 先校验 device.plugin.write。

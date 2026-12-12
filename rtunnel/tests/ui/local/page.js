@@ -140,6 +140,36 @@ const h = require('../lib/harness')
   h.check('本地页进程信号不退回本地执行',
     sigJson.ok === false && /辅助|root/i.test(sigJson.error || ''), sigJson)
 
+  // ---- 插件：本地页也是「人就在设备旁」的控制台，设备控制不能被削成只读 ----
+  await tab('插件')
+  await p.waitForSelector('.plg-card', { timeout: 30000 })
+  await p.waitForTimeout(1800)
+  const svcTab = p.locator('.plg-plugins .el-tabs__item', { hasText: '服务管理' }).first()
+  h.check('本地页插件页签存在', (await svcTab.count()) > 0,
+    await p.locator('.plg-plugins .el-tabs__item').allInnerTexts())
+  await svcTab.click()
+  await p.waitForTimeout(2600)
+  const svcCard = p.locator('.plg-card').filter({ has: p.locator('.plg-facet') }).first()
+  await svcCard.locator('.plg-table tbody tr').first().waitFor({ timeout: 30000 }).catch(() => {})
+  h.check('本地页服务表有数据', (await svcCard.locator('.plg-table tbody tr').count()) > 0, '')
+  const firstBtn = svcCard.locator('.plg-table tbody tr').first().locator('button').first()
+  h.check('本地页服务操作按钮可点', (await firstBtn.count()) > 0 && !(await firstBtn.isDisabled()), '')
+  const cardsText = await p.locator('.plg-cards').innerText()
+  h.check('本地页不提示缺少插件权限', !/需要「管理插件」权限|该操作只能在管理台执行/.test(cardsText),
+    cardsText.slice(0, 120))
+  // 写入口本身要放行：参数非法时应该是参数错误，而不是「只能在管理台执行」
+  const writeQ = encodeURIComponent(JSON.stringify({ id: 'sysop-dev', op: 'gpio_apply', params: { num: -1 } }))
+  const writeUrl = h.L + '/api/v1/sysop?op=plugin_call_write&params=' + writeQ
+  const wOk = await (await p.request.get(writeUrl, { headers: { 'X-Requested-With': 'fetch' } })).json()
+  h.check('本地页插件写入口已放行', wOk.ok === false && !/管理台/.test(wOk.error || ''), wOk)
+  // 但必须挡住没有自定义头的跨站/顶层导航请求（CSRF）
+  const wNo = await (await p.request.get(writeUrl)).json()
+  h.check('本地页写入口拒绝无自定义头请求', /设备本地页/.test(wNo.error || ''), wNo)
+  // 装包/拆包仍只读：本地页没有仓库
+  const verBtn = p.locator('.plg-manage table').nth(0).locator('tbody tr').first().locator('button', { hasText: '卸载' }).first()
+  h.check('本地页插件包管理仍只读', (await verBtn.count()) === 0 || (await verBtn.isDisabled()), '')
+  await h.shot(p, 'local-plugins')
+
   // ---- hash 深链与后退：本地页启动不能再把 ?tab= / ?sub= 冲掉 ----
   await p.goto(h.L + '/#/device/' + encodeURIComponent(h.DEV) + '?tab=net&sub=tcp')
   await p.waitForSelector('.dev-tabs', { timeout: 30000 })

@@ -128,25 +128,29 @@
           </el-table-column>
           <el-table-column label="默认加载" width="96">
             <template #default="{ row }">
-              <el-switch :model-value="row.enabled" size="small" :disabled="!canWrite"
+              <el-switch :model-value="row.enabled" size="small" :disabled="!canManage"
                          @change="(v) => setEnabled(row, v)" />
             </template>
           </el-table-column>
           <el-table-column label="操作" width="270" fixed="right">
             <template #default="{ row }">
-              <el-button link size="small" type="primary" :disabled="!canWrite || row.loaded"
+              <el-button link size="small" type="primary" :disabled="!canManage || row.loaded"
                          @click="action(row, 'plugin_load', '加载')">加载</el-button>
-              <el-button link size="small" :disabled="!canWrite || !row.loaded"
+              <el-button link size="small" :disabled="!canManage || !row.loaded"
                          @click="action(row, 'plugin_unload', '卸载')">卸载</el-button>
-              <el-button link size="small" :disabled="!canWrite || !row.loaded"
+              <el-button link size="small" :disabled="!canManage || !row.loaded"
                          @click="action(row, 'plugin_reload', '重载')">重载</el-button>
               <el-button link size="small" :disabled="!row.has_doc" @click="openDoc(row)">文档</el-button>
-              <el-button link size="small" type="danger" :disabled="!canWrite || row.builtin"
+              <el-button link size="small" type="danger" :disabled="!canManage || row.builtin"
                          @click="remove(row)">删除</el-button>
             </template>
           </el-table-column>
           <template #empty><el-empty description="还没有插件" :image-size="46" /></template>
         </el-table>
+
+        <div v-if="isLocal" class="plg-hint plg-local-hint">
+          本地页只做设备控制；插件的安装、卸载与版本切换请在管理台的「文件与升级 → 插件」里做。
+        </div>
 
         <div v-if="selected" class="plg-ver-h">
           <span class="plg-card-t">版本</span>
@@ -172,9 +176,9 @@
           </el-table-column>
           <el-table-column label="操作" width="150" fixed="right">
             <template #default="{ row }">
-              <el-button link size="small" type="primary" :disabled="!canWrite || row.active"
+              <el-button link size="small" type="primary" :disabled="!canManage || row.active"
                          @click="switchVersion(row)">切换</el-button>
-              <el-button link size="small" type="danger" :disabled="!canWrite || row.active || row.builtin"
+              <el-button link size="small" type="danger" :disabled="!canManage || row.active || row.builtin"
                          @click="removeVersion(row)">删除</el-button>
             </template>
           </el-table-column>
@@ -263,10 +267,13 @@ const openManage = ref([])
 const repoLatest = ref({})
 const repoLoaded = ref(false)
 const schemaLoading = ref(false)
-// 本地页没有账号体系，插件只读：安装/开关/删除都由管理台做
-const canWrite = computed(() => !props.isLocal && can('device.plugin.write'))
+// 本地页没有账号体系，但「人就在设备旁边」时的设备控制（服务启停、GPIO、Wi-Fi…）
+// 必须可用；插件包管理（安装/卸载/回滚）仍走管理台。
+const canWrite = computed(() => (props.isLocal ? true : can('device.plugin.write')))
 // 从仓库升级走 relay 的插件部署接口，要的是仓库写权限，不是设备侧权限
 const canDeploy = computed(() => !props.isLocal && can('plugin.write'))
+// 装包/拆包/切版本要 relay 的仓库与部署作业，本地页只读
+const canManage = computed(() => !props.isLocal && canWrite.value)
 // 正在升级的插件：id -> { batch, status, phase }。有值就在「仓库」列显示阶段，
 // 不弹全局进度条——设备页可能同时升级多个插件，各自显示更清楚。
 const upgrading = ref({})
@@ -737,6 +744,7 @@ defineExpose({ reload: loadList })
 .plg-view { display: flex; flex-direction: column; gap: 12px; }
 .plg-plugins { margin-bottom: -6px; }
 .plg-plugins-sel { width: 100%; max-width: 360px; }
+.plg-local-hint { display: block; padding: 6px 0; }
 /* 分组胶囊：比页签轻一档，提示这里是「筛选当前插件的分组」而不是换页面 */
 .plg-cats { display: flex; flex-wrap: wrap; gap: 6px; }
 .plg-cats :deep(.el-check-tag) { font-size: 12px; padding: 5px 12px; font-weight: 400; }

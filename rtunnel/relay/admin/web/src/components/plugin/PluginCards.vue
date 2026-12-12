@@ -304,7 +304,7 @@ function st(c) {
       variant: (c.variants && c.variants.length)
         ? (c.default_variant || c.variants[0].key || '')
         : '',
-      defaultsApplied: false, lastSpec: '', wd: null,
+      defaultsApplied: false, lastSpec: '', wd: null, sig: '',
       stream: { on: false, connecting: false, ro: false, err: '', buf: '', input: '' },
     }
   }
@@ -1026,7 +1026,18 @@ async function httpLoad(c, extra) {
       s.data = null
       return
     }
-    s.data = r.data || {}
+    const data = r.data || {}
+    // 本地页没有服务端去重（管理台走 WS 时由服务端发 same）：这里比一次内容，
+    // 没变化就只更新时间，不重设 s.data —— 否则每 5 秒整张表重建，滚动位置和
+    // 鼠标悬停都会被打断，看起来就是「刷新时卡一下」。
+    const sig2 = JSON.stringify(data)
+    s.ts = Date.now()
+    if (s.sig === sig2) {
+      s.loading = false
+      return
+    }
+    s.sig = sig2
+    s.data = data
     s.started = true
     armRefresh(c)
     initForm(c)

@@ -411,6 +411,13 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
             sendJson(req.get(), writer, "{\"ok\":false,\"error\":\"该操作只能在管理台执行\"}");
             return;
         }
+        // 写操作必须来自本站页面：跨站 fetch 带不了自定义头（会先触发 preflight 被拒），
+        // 这样也挡住用顶层导航（<img>/<a>）触发 GET 的 CSRF。
+        if (op == "plugin_call_write" &&
+            (!sameOrigin(req.get()) || req->GetHeader("X-Requested-With").empty())) {
+            sendJson(req.get(), writer, "{\"ok\":false,\"error\":\"该操作只能从设备本地页发起\"}");
+            return;
+        }
         nlohmann::json p = nlohmann::json::parse(req->GetParam("params"), nullptr, false);
         if (p.is_discarded() || !p.is_object()) p = nlohmann::json::object();
         std::vector<std::string> roots;
