@@ -139,7 +139,7 @@ const h = require('../lib/harness')
   await p.waitForSelector('.plg-plugins', { timeout: 20000 })
   await p.waitForTimeout(1200)
 
-  await p.locator('.plg-tabs .el-tabs__item', { hasText: '资源限制' }).click()
+  await p.locator('.plg-cats .el-check-tag', { hasText: '资源限制' }).click()
   await p.waitForTimeout(1200)
   const rows = await p.locator('.plg-table tbody tr').count()
   h.check('资源限制渲染表格', rows > 0, rows)
@@ -150,7 +150,7 @@ const h = require('../lib/harness')
   await p.waitForSelector('.plg-view', { timeout: 20000 })
   await p.waitForTimeout(1500)
   h.check('未加载时仍展示插件界面',
-    (await p.locator('.plg-tabs .el-tabs__item').allInnerTexts()).includes('设备') &&
+    (await p.locator('.plg-cats .el-check-tag').allInnerTexts()).includes('设备') &&
     (await p.locator('.plg-card-t').allInnerTexts()).includes('设备信息'), '')
   h.check('未加载时给出只读提示',
     /插件未加载/.test(await p.locator('.plg-view').innerText()), '')

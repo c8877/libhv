@@ -54,9 +54,12 @@
     <template v-else-if="selected && selected.has_ui">
       <el-alert v-if="!selected.loaded" type="warning" :closable="false" show-icon
                 :title="'插件未加载，界面暂时只读' + (selected.error ? '：' + selected.error : '')" />
-      <el-tabs v-if="nav.length > 1" v-model="cat" class="plg-tabs">
-        <el-tab-pane v-for="g in nav" :key="g.id" :label="g.label" :name="g.id" />
-      </el-tabs>
+      <!-- 分组是插件内部的一层筛选，不是第三层页面导航：用小胶囊平铺，
+           不占一整条页签栏，手机上也只占一行（放不下会换行）。 -->
+      <div v-if="nav.length > 1" class="plg-cats">
+        <el-check-tag v-for="g in nav" :key="g.id" :checked="cat === g.id"
+                      @change="() => (cat = g.id)">{{ g.label }}</el-check-tag>
+      </div>
       <PluginCards v-if="cards.length" :cards="cards" :devid="devid" :is-local="isLocal"
                    :plugin-id="current" :write-ops="writeOps"
                    :can-write="canWrite && selected.loaded" :available="selected.loaded" />
@@ -724,6 +727,9 @@ defineExpose({ reload: loadList })
 <style scoped>
 .plg-view { display: flex; flex-direction: column; gap: 12px; }
 .plg-plugins { margin-bottom: -6px; }
+/* 分组胶囊：比页签轻一档，提示这里是「筛选当前插件的分组」而不是换页面 */
+.plg-cats { display: flex; flex-wrap: wrap; gap: 6px; }
+.plg-cats :deep(.el-check-tag) { font-size: 12px; padding: 5px 12px; font-weight: 400; }
 .plg-tab { display: inline-flex; align-items: center; gap: 6px; }
 .plg-meta { display: flex; align-items: center; gap: 8px; }
 .plg-id { font-family: var(--el-font-family-mono, monospace); font-size: 12px; color: var(--el-text-color-secondary); }

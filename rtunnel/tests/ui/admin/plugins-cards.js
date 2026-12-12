@@ -50,7 +50,7 @@ function cardInfo(p) {
     await p.waitForTimeout(900)
 
     for (const g of groups) {
-      const gt = p.locator('.plg-tabs .el-tabs__item', { hasText: g }).first()
+      const gt = p.locator('.plg-cats .el-check-tag', { hasText: g }).first()
       if (await gt.count()) { await gt.click(); await p.waitForTimeout(700) }
       await p.waitForTimeout(900)
 
@@ -103,7 +103,7 @@ function cardInfo(p) {
   // ---- 诊断：默认系统概览，执行后结果内嵌在表单下
   await p.locator('.plg-plugins .el-tabs__item', { hasText: '进程与诊断' }).click()
   // 插件里第一个分组现在是「进程」；诊断的断言要先切到「系统诊断」
-  await p.locator('.plg-tabs .el-tabs__item', { hasText: '系统诊断' }).first().click()
+  await p.locator('.plg-cats .el-check-tag', { hasText: '系统诊断' }).first().click()
   await p.waitForSelector('.plg-form', { timeout: 20000 })
   await p.waitForTimeout(1000)
   h.check('诊断项默认系统概览',
@@ -115,7 +115,7 @@ function cardInfo(p) {
 
   // ---- Ping：结果内嵌 + 必填校验在表单项上
   await p.locator('.plg-plugins .el-tabs__item', { hasText: '网络管理' }).click()
-  await p.locator('.plg-tabs .el-tabs__item', { hasText: '连通性' }).click()
+  await p.locator('.plg-cats .el-check-tag', { hasText: '连通性' }).click()
   await p.waitForSelector('.plg-form', { timeout: 20000 })
   await p.waitForTimeout(700)
   await p.locator('.plg-form input').first().fill('127.0.0.1')
@@ -139,7 +139,7 @@ function cardInfo(p) {
 
   // ---- 账号表：状态未知时不显示空的操作列，并给出原因
   await p.locator('.plg-plugins .el-tabs__item', { hasText: '安全与账号' }).click()
-  await p.locator('.plg-tabs .el-tabs__item', { hasText: '用户' }).click()
+  await p.locator('.plg-cats .el-check-tag', { hasText: '用户' }).click()
   await p.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 20000 })
   await p.waitForTimeout(900)
   const userText = await p.locator('.plg-view').innerText()

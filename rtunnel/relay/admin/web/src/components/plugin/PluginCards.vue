@@ -1,6 +1,7 @@
 <template>
   <div class="plg-cards">
-    <section v-for="c in cards" v-show="showCard(c)" :key="cardKey(c)" class="plg-card">
+    <section v-for="c in cards" v-show="showCard(c)" :key="cardKey(c)"
+             class="plg-card" :class="{ 'plg-span-2': cardSpan(c) === 2 }">
       <div class="plg-card-h">
         <span class="plg-card-t">{{ c.title || '' }}</span>
         <span v-if="c.sub" class="plg-sub">{{ c.sub }}</span>
@@ -147,7 +148,7 @@
         <template v-else-if="c.type === 'form'">
           <el-form :ref="(el) => setFormRef(c, el)" :model="st(c).form" :rules="rulesOf(c)"
                    label-width="96px" class="plg-form"
-                   :class="{ 'plg-form-2col': visibleFields(c).length >= 3 }" @submit.prevent>
+                   :class="{ 'plg-form-2col': cardSpan(c) === 2 && visibleFields(c).length >= 3 }" @submit.prevent>
             <el-form-item v-for="f in visibleFields(c)" :key="f.key" :label="f.label" :prop="f.key">
               <el-select v-if="f.type === 'select'" v-model="st(c).form[f.key]"
                          :placeholder="f.placeholder || '请选择'" filterable clearable class="plg-field">
@@ -681,6 +682,41 @@ function onPage(c, p) {
   st(c).page = p
   if (c.server_page) loadCard(c)
 }
+// 卡片在宽屏上的占列数：表格/目录树/流/说明文字需要整行，键值与表单可以并排。
+// 插件可以用 span:1|2 显式覆盖；只有「紧邻的下一张也是半宽」才留在半宽，
+// 否则单独占半行会在右侧留一大块空白（如网络快照的汇总 kv 后面跟着整行表格）。
+const spanOf = computed(() => {
+  const list = props.cards || []
+  const m = new Map()
+  const base = (c) => {
+    if (c.span === 1 || c.span === 2) return Number(c.span)
+    const t = c.type || ''
+    if (t === 'table' || t === 'tree' || t === 'stream' || t === 'text') return 2
+    if (t === 'kv') return (c.items || []).length > 6 ? 2 : 1
+    if (t === 'form') return (c.fields || []).length >= 6 ? 2 : 1
+    return 1
+  }
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i]
+    let w = list.length === 1 ? 2 : base(c)
+    if (w === 1) {
+      const next = list[i + 1]
+      if (next && base(next) === 1) {
+        m.set(cardKey(next), 1)
+        i++
+      }
+      else {
+        w = 2
+      }
+    }
+    m.set(cardKey(c), w)
+  }
+  return m
+})
+function cardSpan(c) {
+  return spanOf.value.get(cardKey(c)) || 1
+}
+
 function kvColumns(c) {
   const n = Number(c.columns) || 2
   return isPhone.value ? 1 : n
@@ -1233,6 +1269,11 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .plg-cards { display: flex; flex-direction: column; gap: 12px; }
+/* 宽屏两列：表格类占整行，键值/表单并排，网络快照那种一屏 8 张表的页面短一半多 */
+@media (min-width: 1200px) {
+  .plg-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+  .plg-cards > .plg-span-2 { grid-column: span 2; }
+}
 .plg-card { border: 1px solid var(--el-border-color-light); border-radius: 8px; padding: 12px 14px; background: var(--el-bg-color); }
 .plg-card-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .plg-card-body { min-height: 32px; }

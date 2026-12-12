@@ -62,7 +62,7 @@ const h = require('../lib/harness')
   // ---- 5. 表单提交 + 结果区（诊断 uptime）----
   await p.locator('.plg-plugins .el-tabs__item', { hasText: '进程与诊断' }).first().click()
   await p.waitForTimeout(1500)
-  await p.locator('.plg-tabs .el-tabs__item', { hasText: '系统诊断' }).first().click()
+  await p.locator('.plg-cats .el-check-tag', { hasText: '系统诊断' }).first().click()
   await p.waitForTimeout(1200)
   const diag = p.locator('.plg-card').filter({ hasText: '执行诊断' }).first()
   await diag.locator('.el-select').click()
@@ -115,7 +115,7 @@ const h = require('../lib/harness')
 
   // ---- 7. 串口：连接 / 断开按钮状态 ----
   await open('sysop-dev')
-  await p.locator('.plg-tabs .el-tabs__item', { hasText: '串口' }).first().click()
+  await p.locator('.plg-cats .el-check-tag', { hasText: '串口' }).first().click()
   await p.waitForTimeout(1500)
   const ser = p.locator('.plg-card').filter({ hasText: '串口控制台' }).first()
   const sendBtn = ser.locator('button', { hasText: '发送' }).first()

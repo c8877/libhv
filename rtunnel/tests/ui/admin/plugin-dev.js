@@ -15,13 +15,13 @@ const h = require('../lib/harness')
   await p.waitForTimeout(900)
 
   // 分组必须与旧界面能力对齐，缺一组就是功能丢失
-  const tabs = (await p.locator('.plg-tabs .el-tabs__item').allInnerTexts()).map((x) => x.trim())
+  const tabs = (await p.locator('.plg-cats .el-check-tag').allInnerTexts()).map((x) => x.trim())
   for (const g of ['USB', 'GPIO', 'Wi-Fi', '4G', '蓝牙', 'I2C', 'SPI', '串口']) {
     h.check('外设有 ' + g + ' 分组', tabs.includes(g), tabs.join(','))
   }
 
   // GPIO：引脚表带芯片筛选，写表单要有编号/方向/电平/驱动
-  await p.locator('.plg-tabs .el-tabs__item', { hasText: 'GPIO' }).first().click()
+  await p.locator('.plg-cats .el-check-tag', { hasText: 'GPIO' }).first().click()
   await p.waitForTimeout(700)
   const gpioTable = p.locator('.plg-card').filter({ hasText: 'GPIO 引脚' }).first()
   h.check('GPIO 引脚表有芯片筛选', (await gpioTable.locator('.plg-filter').count()) > 0, '')
@@ -38,7 +38,7 @@ const h = require('../lib/harness')
   await h.shot(p, 'gpio-form')
 
   // I2C：地址扫描要能选总线（有总线时下拉非空），不自动触发扫描
-  await p.locator('.plg-tabs .el-tabs__item', { hasText: 'I2C' }).first().click()
+  await p.locator('.plg-cats .el-check-tag', { hasText: 'I2C' }).first().click()
   await p.waitForTimeout(900)
   const scan = p.locator('.plg-card').filter({ hasText: '地址扫描' }).first()
   h.check('I2C 扫描有总线筛选', (await scan.locator('.plg-filter').count()) > 0, '')
@@ -46,7 +46,7 @@ const h = require('../lib/harness')
   h.check('I2C 总线表或空态已渲染', buses >= 0, '')
 
   // Wi-Fi：没有硬件时是空态而不是红条报错（同 4G/蓝牙）
-  await p.locator('.plg-tabs .el-tabs__item', { hasText: 'Wi-Fi' }).first().click()
+  await p.locator('.plg-cats .el-check-tag', { hasText: 'Wi-Fi' }).first().click()
   await p.waitForTimeout(1200)
   const wifiAlerts = await p.locator('.plg-card .el-alert__title').count()
   h.check('Wi-Fi 无硬件不报错', wifiAlerts === 0, wifiAlerts)
@@ -54,7 +54,7 @@ const h = require('../lib/harness')
   h.check('Wi-Fi 有连接表单', (await connect.locator('.el-form').count()) > 0, '')
 
   // 串口：控制台卡片要有端口筛选、波特率与连接按钮（真机才有端口）
-  await p.locator('.plg-tabs .el-tabs__item', { hasText: '串口' }).first().click()
+  await p.locator('.plg-cats .el-check-tag', { hasText: '串口' }).first().click()
   await p.waitForTimeout(900)
   const serial = p.locator('.plg-card').filter({ hasText: '串口控制台' }).first()
   h.check('串口控制台有端口筛选', (await serial.locator('.plg-filter').count()) > 0, '')

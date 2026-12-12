@@ -1,0 +1,63 @@
+// 卡片网格与分组胶囊的视觉检查（截图为主，断言只挡住明显回归）
+const h = require('../lib/harness')
+
+;(async () => {
+  const b = await h.launch()
+  const { page: p, errs } = await h.openPage(b)
+  await h.login(p)
+
+  const open = async (id, waitText) => {
+    await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=' + id,
+      { waitUntil: 'domcontentloaded' })
+    await p.waitForSelector('.plg-cards .plg-card', { timeout: 30000 })
+    if (waitText) await p.waitForTimeout(waitText)
+  }
+
+  // 主机与系统：kv + 单字段表单应并排
+  await open('sysop-host', 2500)
+  const hostCols = await p.$$eval('.plg-cards > .plg-card', (els) => els.map((e) => ({
+    id: e.querySelector('.plg-card-t')?.innerText || '',
+    w: Math.round(e.getBoundingClientRect().width),
+  })))
+  h.check('宽屏卡片分两列', hostCols.filter((x) => x.w < 700).length >= 2, hostCols)
+  await h.shot(p, 'grid-host')
+
+  // 网络快照：8 张表都是整行
+  await open('sysinfo-net', 3000)
+  const netCols = await p.$$eval('.plg-cards > .plg-card', (els) => els.map((e) => Math.round(e.getBoundingClientRect().width)))
+  h.check('表格卡片整行', netCols.every((w) => w > 700), netCols)
+  await h.shot(p, 'grid-net')
+
+  // 外设 GPIO：表格整行 + 两张表单并排
+  await open('sysop-dev', 2000)
+  await p.locator('.plg-cats .el-check-tag', { hasText: 'GPIO' }).first().click()
+  await p.waitForTimeout(2200)
+  const gpioW = await p.$$eval('.plg-cards > .plg-card', (els) => els.map((e) => Math.round(e.getBoundingClientRect().width)))
+  h.check('GPIO 表单并排', gpioW.length >= 3 && gpioW[1] < 700 && gpioW[2] < 700, gpioW)
+  await h.shot(p, 'grid-gpio')
+
+  // 安全与账号：kv 与表格混排不产生半行空洞
+  await open('sysop-sec', 2500)
+  await h.shot(p, 'grid-sec')
+
+  // 手机宽度：单列、表格可横向滚动
+  await p.setViewportSize({ width: 390, height: 844 })
+  await open('sysop-dev', 2500)
+  const mcols = await p.$$eval('.plg-cards > .plg-card', (els) => els.map((e) => Math.round(e.getBoundingClientRect().width)))
+  h.check('手机单列', mcols.every((w) => w < 380), mcols)
+  // 分组胶囊：多分组插件用胶囊平铺，且能换组
+  const cats = await p.locator('.plg-cats .el-check-tag').allInnerTexts()
+  h.check('分组用胶囊', cats.length >= 2, cats)
+  h.check('分组不再是页签', (await p.locator('.plg-tabs').count()) === 0, '', )
+  await p.locator('.plg-cats .el-check-tag', { hasText: 'GPIO' }).first().click()
+  await p.waitForTimeout(900)
+  const active = (await p.locator('.plg-cards .plg-card-t').allInnerTexts()).map((x) => x.trim())
+  h.check('点胶囊切换分组', active.some((x) => x.includes('GPIO')), active)
+  const scrollable = await p.$$eval('.plg-table-wrap', (els) => els.some((e) => e.scrollWidth > e.clientWidth))
+  h.check('窄屏表格可横向滚动', scrollable, '')
+  await h.shot(p, 'grid-mobile')
+
+  h.check('无 JS 错误', errs.length === 0, errs.slice(0, 3))
+  await b.close()
+  h.finish()
+})().catch((e) => { console.error('THROW', e); process.exit(1) })
