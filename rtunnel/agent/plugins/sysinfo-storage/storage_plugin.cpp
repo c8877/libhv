@@ -212,7 +212,8 @@ const char* kUi = R"JSON({
      "title": "使用说明",
      "load": "about",
      "key": "text",
-     "plain": true
+     "plain": true,
+     "no_refresh": true
     },
     {
      "id": "storage-mounts",
@@ -262,7 +263,8 @@ const char* kUi = R"JSON({
       {
        "key": "use_pct",
        "label": "使用率",
-       "width": 90
+       "width": 100,
+       "format": "percent"
       }
      ],
      "empty": "没有可显示的挂载点"
@@ -322,7 +324,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-storage",
     "分区目录统计",
-    "1.2.4",
+    "1.2.5",
     "挂载点容量、目录占用浏览与结果缓存",
     kUi,
     kOps,
@@ -369,7 +371,7 @@ __attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, co
             "用法：在「目录与大文件」里选挂载点，点「开始扫描」；点目录进入下一层，\n"
             "同一层按大小列出子目录与大文件，可返回上级或重新扫描。\n"
             "默认不扫描——整盘遍历在单核设备上会持续占 CPU 和磁盘。\n\n"
-            "op：tree 取当前快照（扫描中返回 state=running），push 取待推送快照。"}}}};
+            "扫描结果只落在本地缓存，重启 agent 后需要重新扫描。"}}}};
     }
     else if (name == "mounts") {
         out = json{{"ok", true}, {"data", mountsJson()}};

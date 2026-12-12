@@ -320,7 +320,8 @@ const char* kUi = R"JSON({
         "to": "system"
        },
        "confirm": "会覆盖当前系统时间，继续？",
-       "success": "已从 RTC 恢复"
+       "success": "已从 RTC 恢复",
+       "danger": true
       }
      ],
      "hint": "「系统 → RTC」把当前系统时间写入硬件时钟；「RTC → 系统」反之。两者都需要 root 辅助服务。",
@@ -335,7 +336,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-host",
     "主机与系统",
-    "1.2.1",
+    "1.2.2",
     "设备信息、主机名与时间、资源限制、崩溃转储、RTC",
     kUi,
     kOps,

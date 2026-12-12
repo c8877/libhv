@@ -28,6 +28,14 @@ const h = require('../lib/harness')
   h.check('表格卡片整行', netCols.every((w) => w > 700), netCols)
   await h.shot(p, 'grid-net')
 
+  // RTC：kv 与动作按钮并排
+  await open('sysop-host', 1500)
+  await p.locator('.plg-cats .el-check-tag', { hasText: 'RTC' }).first().click()
+  await p.waitForTimeout(1500)
+  const rtcW = await p.$$eval('.plg-cards > .plg-card', (els) => els.map((e) => Math.round(e.getBoundingClientRect().width)))
+  h.check('RTC 键值与动作并排', rtcW.length === 2 && rtcW.every((w) => w < 700), rtcW)
+  await h.shot(p, 'grid-rtc')
+
   // 外设 GPIO：表格整行 + 两张表单并排
   await open('sysop-dev', 2000)
   await p.locator('.plg-cats .el-check-tag', { hasText: 'GPIO' }).first().click()
@@ -39,6 +47,16 @@ const h = require('../lib/harness')
   // 安全与账号：kv 与表格混排不产生半行空洞
   await open('sysop-sec', 2500)
   await h.shot(p, 'grid-sec')
+
+  // 存储：挂载点表整行 + 目录树整行
+  await open('sysinfo-storage', 2500)
+  await h.shot(p, 'grid-storage')
+
+  // 进程快照：汇总 kv 整行 + 进程表整行 + 详情表单整行
+  await open('sysinfo-proc', 3000)
+  const procW = await p.$$eval('.plg-cards > .plg-card', (els) => els.map((e) => Math.round(e.getBoundingClientRect().width)))
+  h.check('进程页全部整行', procW.every((w) => w > 700), procW)
+  await h.shot(p, 'grid-proc')
 
   // 手机宽度：单列、表格可横向滚动
   await p.setViewportSize({ width: 390, height: 844 })

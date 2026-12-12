@@ -19,7 +19,7 @@
         <!-- 刷新走 trigger：复用已有订阅，只让服务端立刻重取一次，不新建连接 -->
         <span v-if="c.refresh_ms && st(c).ts" class="plg-hint plg-ts">更新于 {{ clock(st(c).ts) }}</span>
         <el-tag v-if="st(c).link === 'down'" size="small" type="warning" effect="plain">通道重连中</el-tag>
-        <el-button v-if="c.load && !(c.type === 'tree' && !st(c).started)" size="small"
+        <el-button v-if="c.load && !c.no_refresh && !(c.type === 'tree' && !st(c).started)" size="small"
                    :loading="st(c).loading" @click="onRefresh(c)">刷新</el-button>
       </div>
 
@@ -38,7 +38,8 @@
 
       <div v-loading="st(c).loading" class="plg-card-body">
         <template v-if="c.type === 'kv'">
-          <el-descriptions :column="kvColumns(c)" border size="small" class="plg-kv">
+          <el-descriptions :column="kvColumns(c)" :label-width="c.label_width || 108"
+                           border size="small" class="plg-kv">
             <el-descriptions-item v-for="it in c.items || []" :key="it.key" :label="it.label">
               <span :class="{ mono: it.format === 'mono' }">{{ fmt(vget(st(c).data, it.key), it.format) }}</span>
             </el-descriptions-item>
@@ -393,7 +394,10 @@ function fmt(v, format, col) {
   if (format === 'bytes') return bytes(v)
   if (format === 'time_ms') return new Date(Number(v)).toLocaleString()
   if (format === 'bool') return v ? '是' : '否'
-  if (format === 'percent') return (Number(v) || 0).toFixed(1) + '%'
+  if (format === 'percent') {
+    const n = Number(v) || 0
+    return (Number.isInteger(n) ? String(n) : n.toFixed(1)) + '%'
+  }
   // 采集接口里的内存/容量字段多是 KB，直接按字节显示会差三个数量级
   if (format === 'kbytes') return bytes((Number(v) || 0) * 1024)
   if (format === 'duration') {
@@ -719,7 +723,9 @@ function cardSpan(c) {
 
 function kvColumns(c) {
   const n = Number(c.columns) || 2
-  return isPhone.value ? 1 : n
+  if (isPhone.value) return 1
+  // 半宽卡片放 3 列表述会把标签压成一行两个字，降成 2 列
+  return cardSpan(c) === 1 ? Math.min(n, 2) : n
 }
 function actionWidth(c) {
   if (c.action_width) return c.action_width
@@ -1270,7 +1276,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .plg-cards { display: flex; flex-direction: column; gap: 12px; }
 /* 宽屏两列：表格类占整行，键值/表单并排，网络快照那种一屏 8 张表的页面短一半多 */
-@media (min-width: 1200px) {
+@media (min-width: 1280px) {
   .plg-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
   .plg-cards > .plg-span-2 { grid-column: span 2; }
 }
