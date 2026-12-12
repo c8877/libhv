@@ -36,13 +36,19 @@ static std::chrono::steady_clock::time_point g_wantsAt;
 
 static void loadWantsLocked() {
     g_wantsUnits.clear();
-    std::vector<std::string> dirs = listDir("/etc/systemd/system");
-    for (const auto& d : dirs) {
-        bool wants = d.size() > 6 && d.compare(d.size() - 6, 6, ".wants") == 0;
-        bool req = d.size() > 9 && d.compare(d.size() - 9, 9, ".requires") == 0;
-        if (!wants && !req) continue;
-        std::vector<std::string> names = listDir("/etc/systemd/system/" + d);
-        for (const auto& n : names) g_wantsUnits.insert(n);
+    // /run/systemd/system 下的是「本次开机临时 enable」（systemctl enable --runtime），
+    // 界面统一显示成已启用，不为此多造一个状态。
+    static const char* kRoots[] = {"/etc/systemd/system", "/run/systemd/system"};
+    for (size_t r = 0; r < sizeof(kRoots) / sizeof(kRoots[0]); ++r) {
+        std::string root = kRoots[r];
+        std::vector<std::string> dirs = listDir(root);
+        for (const auto& d : dirs) {
+            bool wants = d.size() > 6 && d.compare(d.size() - 6, 6, ".wants") == 0;
+            bool req = d.size() > 9 && d.compare(d.size() - 9, 9, ".requires") == 0;
+            if (!wants && !req) continue;
+            std::vector<std::string> names = listDir(root + "/" + d);
+            for (const auto& n : names) g_wantsUnits.insert(n);
+        }
     }
     g_wantsAt = std::chrono::steady_clock::now();
 }
