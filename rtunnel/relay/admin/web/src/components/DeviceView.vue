@@ -6,7 +6,7 @@
           <el-button v-if="!isLocal" class="back" text @click="goBack">
             <el-icon><ArrowLeft /></el-icon>返回
           </el-button>
-          <h2>{{ devid }}</h2>
+          <h2 :title="devid">{{ devid }}</h2>
           <el-tag :type="isOnline ? 'success' : 'info'" size="small" effect="plain">
             {{ isOnline ? '在线' : '离线' }}
           </el-tag>
@@ -1730,7 +1730,11 @@ onBeforeUnmount(() => { stopTimer() })
 }
 @media (max-width: 760px) {
   .dev-head { padding: 10px 12px; }
-  .dh-top h2 { font-size: 16px; }
+  /* 一行放不下时按钮会掉到第二行、孤零零挂在左边；
+     手机上改成不换行，设备 ID 让位（截断 + title 看全名） */
+  .dh-top { gap: 6px; flex-wrap: nowrap; }
+  .dh-top h2 { font-size: 16px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dh-top .spacer { flex: 1 1 4px; min-width: 0; }
   .dh-meta { gap: 2px 10px; margin-top: 6px; }
   .dev-tabs {
     padding: 4px;

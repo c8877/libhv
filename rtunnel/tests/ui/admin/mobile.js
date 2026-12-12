@@ -144,6 +144,18 @@ const h = require('../lib/harness')
     /服务管理/.test(await page.locator('.plg-plugins-sel').innerText()), page.url())
   await h.shot(page, 'mobile-plugin-select')
 
+  // 设备页头：12 位 devid 加两个标签后，刷新/更多曾被挤到第二行孤零零站着
+  const dh = await page.locator('.dh-top').evaluate((e) => {
+    // 各子元素高度不同（圆形按钮 32、标签 24），按垂直中心判断是否同一行
+    const centers = [...e.children]
+      .map((c) => c.getBoundingClientRect())
+      .filter((b) => b.height > 10)
+      .map((b) => b.top + b.height / 2)
+    const spread = centers.length ? Math.max(...centers) - Math.min(...centers) : 0
+    return { spread: Math.round(spread), h: Math.round(e.getBoundingClientRect().height) }
+  })
+  h.check('设备页头保持一行', dh.spread <= 4 && dh.h < 46, dh)
+
   // ---------------------------------------------------------------- 文件工具栏
   await goto('agents/' + h.DEV + '?tab=file')
   await page.waitForSelector('.fs-host .ibtn', { timeout: 25000 })
