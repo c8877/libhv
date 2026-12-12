@@ -192,13 +192,15 @@ const char* kUi = R"JSON({
        "key": "dst",
        "label": "目标",
        "width": 180,
-       "format": "mono"
+       "format": "mono",
+       "phone_width": 150
       },
       {
        "key": "gateway",
        "label": "网关",
        "width": 150,
-       "format": "mono"
+       "format": "mono",
+       "phone_width": 130
       },
       {
        "key": "dev",
@@ -236,7 +238,8 @@ const char* kUi = R"JSON({
        "key": "ip",
        "label": "地址",
        "width": 150,
-       "format": "mono"
+       "format": "mono",
+       "phone_width": 130
       },
       {
        "key": "dev",
@@ -248,7 +251,8 @@ const char* kUi = R"JSON({
        "key": "lladdr",
        "label": "链路地址",
        "width": 170,
-       "format": "mono"
+       "format": "mono",
+       "phone_width": 140
       },
       {
        "key": "state",
@@ -368,7 +372,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-net",
     "网络管理",
-    "1.2.2",
+    "1.2.3",
     "地址/路由/网卡/邻居、连通性测试、静态/DHCP 切换与回滚",
     kUi,
     kOps,

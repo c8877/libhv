@@ -61,6 +61,7 @@
           <template v-else>
           <div class="plg-table-wrap">
           <el-table :data="pageRows(c)" size="small" stripe class="plg-table"
+                    :style="phoneTableStyle(c)"
                     :max-height="c.max_height || 460"
                     :default-sort="c.default_sort || undefined"
                     @sort-change="(e) => onSort(c, e)">
@@ -68,8 +69,8 @@
               <!-- 列少时用一条空白列吃掉剩余宽度，数据列保持紧凑，不会全挤到最右边 -->
               <el-table-column v-if="col.filler" label="" min-width="10" />
               <el-table-column v-else :prop="col.key" :label="col.label"
-                               :width="col.key === flexKey(c) ? undefined : col.width"
-                               :min-width="col.key === flexKey(c) ? (col.min_width || col.width || 160) : (col.min_width || 120)"
+                               :width="col.key === flexKey(c) ? undefined : colW(col)"
+                               :min-width="col.key === flexKey(c) ? (colMW(col) || colW(col) || 160) : (colMW(col) || 120)"
                                :sortable="col.sortable === false ? false : 'custom'"
                                :align="col.align || (col.format === 'percent' || col.format === 'bytes' || col.format === 'kbytes' ? 'right' : 'left')"
                                show-overflow-tooltip>
@@ -95,6 +96,9 @@
               <el-empty :description="st(c).err ? '未能读取' : emptyOf(c)" :image-size="46" />
             </template>
           </el-table>
+          </div>
+          <div v-if="isPhone && columnsWidth(c) > 330" class="plg-hint plg-swipe">
+            左右滑动查看全部列
           </div>
           <div v-if="!canWrite && hasAnyAction(c)" class="plg-hint plg-table-hint">
             {{ isLocal ? '本地页只读，行内操作请在管理台执行' : '需要「管理插件」权限才能执行行内操作' }}
@@ -712,6 +716,10 @@ function columnsOf(c) {
 // 规则：把「最宽的名字/地址列」（声明了 min_width 且最大的那个）设为弹性列，
 // 让它吃掉剩余宽度；没有这种列时退化为最后一列。操作列仍固定在右侧。
 function flexKey(c) {
+  // 手机上不让某一列吃掉剩余宽度：卡片只有 314px 宽时，弹性列会把后面的
+  // 端口/状态整列推到屏幕外，用户只看到半张表。这里保持各列声明宽度，
+  // 由 .plg-table-wrap 横向滚动（并给出「左右滑动」提示）。
+  if (isPhone.value) return ''
   const all = columnsOf(c)
   const cols = all.filter((x) => !x.filler)
   if (!cols.length) return ''
@@ -726,6 +734,29 @@ function flexKey(c) {
   // 否则让最后一列伸展，至少不留半张空表。
   if (all.some((x) => x.filler)) return ''
   return cols[cols.length - 1].key
+}
+
+// 列可以声明 phone_width：同一列在手机上用更窄的宽度。
+// 地址、路径这类桌面需要宽的列，在 314px 的卡片里给 260 会把端口/状态整列挤出去。
+function colW(col) { return isPhone.value && col.phone_width ? col.phone_width : col.width }
+function colMW(col) {
+  if (isPhone.value && col.phone_width) return col.phone_width
+  return col.min_width
+}
+
+// 列宽合计：手机上超过可视宽度就要提示可以横向滑动，否则看起来像被裁掉了
+function columnsWidth(c) {
+  return columnsOf(c).filter((x) => !x.filler)
+    .reduce((n, x) => n + Number(colW(x) || colMW(x) || 120), 0)
+}
+
+// 手机上把表格宽度锁成「列宽之和」：只给 min-width 时 Element 会把富余宽度
+// 摊给唯一没有 width 的列（如本地地址），把端口/状态整列推出可视区。
+// 列很少（<320px）时交回 100%，别留下半张空表。
+function phoneTableStyle(c) {
+  if (!isPhone.value) return null
+  const w = columnsWidth(c)
+  return w >= 320 ? { width: w + 'px', minWidth: w + 'px' } : null
 }
 
 function totalOf(c) {
@@ -1376,6 +1407,7 @@ onBeforeUnmount(() => {
 .plg-table { width: 100%; }
 /* 窄屏时列宽不够会顶出卡片：允许在卡片内横向滚动，而不是被裁掉 */
 .plg-table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.plg-swipe { display: block; margin-top: 6px; text-align: right; }
 .plg-skeleton { padding: 8px 4px; }
 .plg-pager { display: flex; justify-content: flex-end; margin-top: 8px; }
 .plg-form { max-width: 620px; }

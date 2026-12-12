@@ -1,10 +1,10 @@
 {
   "id": "sysop-svc",
   "name": "服务管理",
-  "version": "1.2.6",
+  "version": "1.2.7",
   "arch": "all",
   "description": "systemd 服务列表、启停与 journal 日志",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "状态与开机列显示中文（运行中/已停止/已启用/已禁用…）；过滤 not-found 单元"
+  "changelog": "服务名与说明列在手机上收窄，行内操作可见"
 }

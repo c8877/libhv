@@ -136,7 +136,8 @@ const char* kUi = R"JSON({
        "key": "local_addr",
        "label": "本地地址",
        "format": "mono",
-       "min_width": 260
+       "min_width": 260,
+       "phone_width": 160
       },
       {
        "key": "local_port",
@@ -182,7 +183,8 @@ const char* kUi = R"JSON({
          "key": "local_addr",
          "label": "本地地址",
          "format": "mono",
-         "min_width": 260
+         "min_width": 260,
+         "phone_width": 160
         },
         {
          "key": "local_port",
@@ -236,7 +238,8 @@ const char* kUi = R"JSON({
          "key": "local_addr",
          "label": "本地地址",
          "format": "mono",
-         "min_width": 230
+         "min_width": 230,
+         "phone_width": 160
         },
         {
          "key": "local_port",
@@ -247,7 +250,8 @@ const char* kUi = R"JSON({
          "key": "remote_addr",
          "label": "远端地址",
          "width": 200,
-         "format": "mono"
+         "format": "mono",
+         "phone_width": 150
         },
         {
          "key": "remote_port",
@@ -294,7 +298,8 @@ const char* kUi = R"JSON({
          "key": "path",
          "label": "路径",
          "min_width": 260,
-         "format": "mono"
+         "format": "mono",
+         "phone_width": 200
         },
         {
          "key": "type",
@@ -605,7 +610,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-net",
     "网络快照",
-    "1.2.5",
+    "1.2.6",
     "TCP/UDP/UNIX/IPC 连接快照",
     kUi,
     kOps,

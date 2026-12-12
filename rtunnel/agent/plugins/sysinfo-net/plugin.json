@@ -1,10 +1,10 @@
 {
   "id": "sysinfo-net",
   "name": "网络快照",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "arch": "all",
   "description": "TCP/UDP/UNIX/IPC 连接快照",
   "agent_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "IPC 表的 ID/key/属主等短列恢复固定宽度，空白由末尾填充列吸收"
+  "changelog": "连接表/UNIX 路径列在手机上用更窄的宽度，端口与状态不再被挤出屏幕"
 }

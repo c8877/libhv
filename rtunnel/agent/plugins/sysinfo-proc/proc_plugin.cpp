@@ -199,7 +199,8 @@ const char* kUi = R"JSON({
       {
        "key": "user",
        "label": "用户",
-       "width": 110
+       "width": 110,
+       "phone_width": 90
       },
       {
        "key": "state",
@@ -221,7 +222,8 @@ const char* kUi = R"JSON({
        "key": "comm",
        "label": "名称",
        "min_width": 150,
-       "format": "mono"
+       "format": "mono",
+       "phone_width": 120
       },
       {
        "key": "cpu_pct",
@@ -404,7 +406,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-proc",
     "进程快照",
-    "1.2.2",
+    "1.2.3",
     "进程列表、详情、信号与 CPU 采样缓存",
     kUi,
     kOps,

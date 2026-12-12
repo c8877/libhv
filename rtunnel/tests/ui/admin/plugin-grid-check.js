@@ -95,6 +95,17 @@ const h = require('../lib/harness')
   h.check('下拉切换分组', active.some((x) => x.includes('GPIO')), active)
   const scrollable = await p.$$eval('.plg-table-wrap', (els) => els.some((e) => e.scrollWidth > e.clientWidth))
   h.check('窄屏表格可横向滚动', scrollable, '')
+  // 可滚动时必须给出提示，否则表格右边缘看起来像被裁断
+  h.check('窄屏可滚动表格有滑动提示', (await p.locator('.plg-swipe').count()) >= 1, '')
+
+  // 网络连接的端口列要落在可视区：弹性列在手机上会把整列推出屏幕
+  await open('sysinfo-net', 2600)
+  const conn = p.locator('.plg-card').filter({ has: p.locator('.el-segmented') }).first()
+  const cardBox = await conn.boundingBox()
+  const portTh = await conn.locator('.plg-table th', { hasText: '端口' }).first().boundingBox()
+  h.check('手机端端口列在可视区', portTh && cardBox && portTh.x < cardBox.x + cardBox.width - 6,
+    { portX: portTh && Math.round(portTh.x), cardRight: cardBox && Math.round(cardBox.x + cardBox.width) })
+  await h.shot(p, 'grid-mobile-net')
   await h.shot(p, 'grid-mobile')
 
   h.check('无 JS 错误', errs.length === 0, errs.slice(0, 3))
