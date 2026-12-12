@@ -127,6 +127,11 @@
   不自动抢焦点。
 - **流**：串口控制台是唯一允许「连接/断开」显式会话的卡片；断开后保留最后输出，
   并在输入框上标明只读。
+- **采集成本要按设备算，不能按开发机算**：`refresh_ms` 的任务每次都会真跑一遍。
+  `systemctl list-unit-files`、`systemctl show "*.service"` 这类「遍历所有单元」的命令
+  在单核 ARM 板上要 3–4 秒（逐个 stat 单元文件），不能放进刷新路径；开机状态改为读
+  `/etc/systemd/system` 与 `/run/systemd/system` 的 `*.wants`/`*.requires` 与 mask 链接
+  （毫秒级），并随启停动作失效缓存。同理，整盘扫描必须 `lazy`，用户点了才跑。
 
 ## 7. 数据通道
 
