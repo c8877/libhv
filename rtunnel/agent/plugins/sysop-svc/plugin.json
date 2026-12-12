@@ -1,10 +1,10 @@
 {
   "id": "sysop-svc",
   "name": "服务管理",
-  "version": "1.2.3",
+  "version": "    \"1.2.4\",\n    \"systemd 服务列表、启停与 journal 日志\",",
   "arch": "all",
   "description": "systemd 服务列表、启停与 journal 日志",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "服务表支持按服务名/说明筛选（替代旧服务页签的搜索框）"
+  "changelog": "开机状态改从 /etc/systemd/system 的 wants/requires 与 mask 链接计算，列表不再调用耗时的 systemctl list-unit-files（该板子上要 3–4 秒）"
 }

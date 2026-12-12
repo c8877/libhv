@@ -23,6 +23,67 @@ static bool validSvcVerbName(const std::string& v) {
     return ok.count(v) > 0;
 }
 
+// 开机自启状态：文件系统比 systemctl 快两个数量级。
+// 这块板子上 `systemctl list-unit-files` 要 3–4 秒（要逐个 stat 所有 unit 文件），
+// 而读 /etc/systemd/system/*.wants 是毫秒级。语义对齐 systemctl is-enabled：
+//   masked  = /etc/systemd/system/<unit> 软链到 /dev/null
+//   enabled = 某个 *.wants / *.requires 目录里有该 unit 的链接
+//   static  = 单元文件没有 [Install] 段（只能被依赖拉起，不能 enable）
+//   disabled= 有 [Install] 但没有链接
+static std::mutex g_wantsMu;
+static std::set<std::string> g_wantsUnits;
+static std::chrono::steady_clock::time_point g_wantsAt;
+
+static void loadWantsLocked() {
+    g_wantsUnits.clear();
+    std::vector<std::string> dirs = listDir("/etc/systemd/system");
+    for (const auto& d : dirs) {
+        bool wants = d.size() > 6 && d.compare(d.size() - 6, 6, ".wants") == 0;
+        bool req = d.size() > 9 && d.compare(d.size() - 9, 9, ".requires") == 0;
+        if (!wants && !req) continue;
+        std::vector<std::string> names = listDir("/etc/systemd/system/" + d);
+        for (const auto& n : names) g_wantsUnits.insert(n);
+    }
+    g_wantsAt = std::chrono::steady_clock::now();
+}
+
+static void invalidateSvcCaches() {
+    {
+        std::lock_guard<std::mutex> lk(g_svcListMu);
+        g_svcListAt = std::chrono::steady_clock::time_point();
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_wantsMu);
+        g_wantsAt = std::chrono::steady_clock::time_point();
+    }
+}
+
+static std::string unitEnabledState(const std::string& unit) {
+    char buf[512] = {0};
+    std::string etc = "/etc/systemd/system/" + unit;
+    ssize_t n = readlink(etc.c_str(), buf, sizeof(buf) - 1);
+    if (n > 0) {
+        std::string target(buf, (size_t)n);
+        if (target == "/dev/null") return "masked";
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_wantsMu);
+        bool stale = std::chrono::duration_cast<std::chrono::seconds>(
+                         std::chrono::steady_clock::now() - g_wantsAt).count() > 30;
+        if (g_wantsAt == std::chrono::steady_clock::time_point() || stale) loadWantsLocked();
+        if (g_wantsUnits.count(unit)) return "enabled";
+    }
+    static const char* kDirs[] = {"/etc/systemd/system/", "/lib/systemd/system/", "/usr/lib/systemd/system/"};
+    for (size_t i = 0; i < sizeof(kDirs) / sizeof(kDirs[0]); ++i) {
+        std::string p = std::string(kDirs[i]) + unit;
+        if (access(p.c_str(), F_OK) != 0) continue;
+        std::string body = readFile(p, 32768);
+        return body.find("[Install]") == std::string::npos ? "static" : "disabled";
+    }
+    return "-";
+}
+
+
 static std::string firstLine(const std::string& s) {
     std::string t = trim(s);
     size_t nl = t.find('\n');
@@ -61,10 +122,8 @@ json opSvcAction(const json& p) {
             _exit(127);
         }
     }
-    {
-        std::lock_guard<std::mutex> lk(g_svcListMu);
-        g_svcListAt = std::chrono::steady_clock::time_point();   // 让下一次列表重新读 systemd
-    }
+    // 动作改了 enable/disable/mask，列表和 wants 缓存都要失效
+    invalidateSvcCaches();
     json d;
     d["unit"] = unit;
     d["verb"] = verb;
@@ -126,20 +185,6 @@ json opSvcList(const json&) {
         return fail("svc_list", why.empty() ? "systemctl 读取失败" : why);
     }
 
-    std::map<std::string, std::string> enabled;
-    CmdOut f = runCmd({"systemctl", "--no-pager", "list-unit-files", "--type=service",
-                       "--no-legend", "--plain"},
-                      20000, 512 * 1024);
-    if (f.ran && f.exit_code == 0) {
-        for (const auto& line : splitLines(f.out)) {
-            if (line.empty() || line[0] == ' ') continue;
-            std::istringstream ls(line);
-            std::string unit, state;
-            if (!(ls >> unit >> state)) continue;
-            if (unit.size() <= 8 || unit.compare(unit.size() - 8, 8, ".service") != 0) continue;
-            enabled[unit] = state;
-        }
-    }
 
     json rows = json::array();
     long long total = 0;
@@ -160,8 +205,8 @@ json opSvcList(const json&) {
         x["active"] = active;
         x["sub"] = sub;
         x["description"] = trim(desc);
-        auto it = enabled.find(unit);
-        x["enabled"] = it == enabled.end() ? "-" : it->second;
+        // 开机状态直接从文件系统算，不再为它多跑一次 3–4 秒的 systemctl
+        x["enabled"] = unitEnabledState(unit);
         rows.push_back(x);
     }
 

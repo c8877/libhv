@@ -98,7 +98,7 @@ const char* kUi = R"JSON({
      "data_path": "rules",
      "page_size": 12,
      "sub": "删除会立即生效；链标识来自当前后端",
-     "empty": "没有可解析的规则（ufw/firewalld 请看下方原始输出）",
+     "empty": "没有可管理的规则（策略链只有默认动作；ufw/firewalld 的规则见下方原始输出）",
      "columns": [
       {
        "key": "chain",
@@ -275,7 +275,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-sec",
     "安全与账号",
-    "1.2.1",
+    "1.2.2",
     "防火墙规则、账号列表与锁定、口令校验",
     kUi,
     kOps,

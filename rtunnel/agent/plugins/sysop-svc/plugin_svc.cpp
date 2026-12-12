@@ -258,7 +258,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-svc",
     "服务管理",
-    "1.2.3",
+    "1.2.4",
     "systemd 服务列表、启停与 journal 日志",
     kUi,
     kOps,
