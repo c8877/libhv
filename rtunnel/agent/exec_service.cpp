@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <spawn.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -11,6 +12,8 @@
 #include <unistd.h>
 
 #include <algorithm>
+
+extern char** environ;
 
 namespace {
 std::string trimWs(const std::string& s) {
@@ -171,27 +174,35 @@ void run(const Options& opt, const std::vector<std::string>& argv, const std::st
     cargv.push_back(nullptr);
 
     long long t0 = monoMs();
-    pid_t pid = fork();
-    if (pid < 0) {
-        r.error = std::string("fork: ") + strerror(errno);
+    // 用 posix_spawn 而不是 fork：agent 是多线程大进程，fork 要复制整份页表，
+    // 单核板上一次 fork 就要 1–2 秒（服务列表两条 systemctl 曾因此要 3.3 秒）。
+    // posix_spawn 在 glibc 上用 CLONE_VM|CLONE_VFORK，只有几十毫秒。
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_adddup2(&fa, out_pipe[1], STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&fa, err_pipe[1], STDERR_FILENO);
+    posix_spawn_file_actions_addclose(&fa, out_pipe[0]);
+    posix_spawn_file_actions_addclose(&fa, err_pipe[0]);
+    posix_spawn_file_actions_addclose(&fa, out_pipe[1]);
+    posix_spawn_file_actions_addclose(&fa, err_pipe[1]);
+    if (!cwd.empty()) posix_spawn_file_actions_addchdir_np(&fa, cwd.c_str());
+
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    // 子进程单独成组：超时后用 kill(-pid) 连它派生的进程一起收掉
+    short flags = POSIX_SPAWN_SETSID;
+    posix_spawnattr_setflags(&attr, flags);
+
+    pid_t pid = -1;
+    int spawn_err = posix_spawn(&pid, exe.c_str(), &fa, &attr, cargv.data(), environ);
+    posix_spawn_file_actions_destroy(&fa);
+    posix_spawnattr_destroy(&attr);
+    if (spawn_err != 0) {
+        r.error = std::string("spawn: ") + strerror(spawn_err);
         close(out_pipe[0]); close(out_pipe[1]);
         close(err_pipe[0]); close(err_pipe[1]);
         return;
-    }
-    if (pid == 0) {
-        setsid();
-        int devnull = open("/dev/null", O_RDONLY);
-        if (devnull >= 0) {
-            dup2(devnull, STDIN_FILENO);
-            close(devnull);
-        }
-        dup2(out_pipe[1], STDOUT_FILENO);
-        dup2(err_pipe[1], STDERR_FILENO);
-        close(out_pipe[0]); close(out_pipe[1]);
-        close(err_pipe[0]); close(err_pipe[1]);
-        if (!cwd.empty() && chdir(cwd.c_str()) != 0) _exit(126);
-        execv(exe.c_str(), cargv.data());
-        _exit(127);
     }
 
     close(out_pipe[1]);
