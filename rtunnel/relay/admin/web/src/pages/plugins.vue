@@ -24,9 +24,9 @@
                   <span>{{ bytes(latestVer(row)?.size) }}</span>
                   <span class="muted">{{ fmtTime(latestVer(row)?.mtime_ms) }}</span>
                 </div>
-                <el-button v-if="row.versions.length > 1" link type="primary" size="small"
+                <el-button v-if="versionCount(row) > 1" link type="primary" size="small"
                            class="ver-more" @click="openVers(row)">
-                  共 {{ row.versions.length }} 个版本
+                  共 {{ versionCount(row) }} 个版本
                 </el-button>
                 <div v-if="row.description" class="plg-cell-desc">{{ row.description }}</div>
               </div>
@@ -36,8 +36,8 @@
             <template #default="{ row }">
               <el-tag size="small" effect="plain">{{ latestVer(row)?.version || '—' }}</el-tag>
               <span class="mono ver-arch">{{ latestVer(row)?.arch }}</span>
-              <el-button v-if="row.versions.length > 1" link type="primary" size="small"
-                         class="ver-more" @click="openVers(row)">共 {{ row.versions.length }} 个版本</el-button>
+              <el-button v-if="versionCount(row) > 1" link type="primary" size="small"
+                         class="ver-more" @click="openVers(row)">共 {{ versionCount(row) }} 个版本</el-button>
             </template>
           </el-table-column>
           <el-table-column v-if="!isPhone" label="大小" width="92">
@@ -57,7 +57,7 @@
                     <el-dropdown-item command="doc" :disabled="!latestVer(row)?.doc">说明</el-dropdown-item>
                     <el-dropdown-item command="download">下载</el-dropdown-item>
                     <el-dropdown-item command="deploy" :disabled="!canWrite">部署…</el-dropdown-item>
-                    <el-dropdown-item command="versions" divided>共 {{ row.versions.length }} 个版本</el-dropdown-item>
+                    <el-dropdown-item command="versions" divided>共 {{ versionCount(row) }} 个版本</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
@@ -240,7 +240,7 @@
       <div class="ver-head">
         <span class="mono muted">{{ ver.id }}</span>
         <span class="spacer" />
-        <span class="muted">共 {{ ver.list.length }} 个版本</span>
+        <span class="muted">{{ ver.versions }} 个版本 · {{ ver.list.length }} 个构建</span>
       </div>
       <!-- 抽屉里的表也按手机规则收列：架构/大小/时间/变更记录折进版本格 -->
       <el-table :data="ver.list" size="small" class="ver-table">
@@ -336,7 +336,7 @@ const canWrite = computed(() => can('plugin.write'))
 const tab = ref('repo')
 const loading = ref(false)
 const repo = ref([])
-const ver = reactive({ open: false, id: '', name: '', row: null, list: [] })
+const ver = reactive({ open: false, id: '', name: '', row: null, list: [], versions: 0 })
 
 const jobs = ref([])
 const jobLoading = ref(false)
@@ -405,11 +405,17 @@ function latestVer(row) {
   return (row && row.versions && row.versions[0]) || null
 }
 
+// 一个 version 可能有多架构产物：对外说"版本数"，抽屉里再拆"构建数"
+function versionCount(row) {
+  return new Set((row.versions || []).map((v) => v.version)).size
+}
+
 function openVers(row) {
   ver.row = row
   ver.id = row.id
   ver.name = row.name
   ver.list = row.versions || []
+  ver.versions = versionCount(row)
   ver.open = true
 }
 
@@ -583,6 +589,7 @@ async function removeVer(row, v) {
     if (ver.row && ver.row.id === row.id) {
       const fresh = repo.value.find((x) => x.id === row.id)
       ver.list = fresh ? fresh.versions : []
+      ver.versions = fresh ? versionCount(fresh) : 0
       if (!ver.list.length) ver.open = false
     }
   } catch (e) {

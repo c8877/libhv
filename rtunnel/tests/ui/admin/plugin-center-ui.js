@@ -113,6 +113,9 @@ const VER = '9.9.8'
   await p.waitForTimeout(500)
   const verRows = await p.locator('.el-drawer:visible .ver-table tbody tr').count()
   h.check('版本抽屉列出全部版本', verRows >= 1, verRows)
+  const verHead = await p.locator('.el-drawer:visible .ver-head').innerText()
+  h.check('抽屉头写清版本数与构建数', /个版本/.test(verHead) && /个构建/.test(verHead),
+    verHead.replace(/\s+/g, ' '))
   const verText = await p.locator('.el-drawer:visible .ver-table').innerText()
   h.check('版本抽屉标出最新版', /最新/.test(verText), verText.replace(/\s+/g, ' ').slice(0, 80))
   await h.shot(p, 'center-vers-mobile')
