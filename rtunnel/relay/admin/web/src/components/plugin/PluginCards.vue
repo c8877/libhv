@@ -38,7 +38,8 @@
       </div>
 
       <!-- 同一 op/参数的卡片会共享一次请求：错误只在第一张卡片上报一次，别刷屏 -->
-      <el-alert v-if="showErr(c)" type="error" :closable="false" show-icon :title="st(c).err" />
+      <el-alert v-if="showErr(c)" type="error" :closable="false" show-icon
+                :title="st(c).err" :description="errHint(st(c).err)" />
 
       <div v-loading="st(c).loading" class="plg-card-body">
         <template v-if="c.type === 'kv'">
@@ -497,6 +498,14 @@ function showErr(c) {
   if (!e) return false
   const i = props.cards.indexOf(c)
   return !props.cards.slice(0, i).some((x) => st(x).err === e)
+}
+// 插件编译时带的兼容标识要和设备上的 root 辅助程序一致。agent 换了 helper 之后，
+// 设备上安装的旧插件会一直报这句，重装 agent 救不了它 —— 出路是把插件重新部署一次。
+function errHint(e) {
+  const s = String(e || '')
+  if (!/辅助程序不兼容|与 root 辅助程序/.test(s)) return ''
+  return '这个插件与设备上的 root 辅助程序不是同一次构建：到插件中心把该插件重新部署一次，' +
+    '或删掉设备上安装的版本，改用随包版本。'
 }
 
 // 行内操作可以声明由另一个插件执行（a.plugin）：进程表的采样归 sysinfo-proc，

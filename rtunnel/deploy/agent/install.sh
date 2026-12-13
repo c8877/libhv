@@ -462,12 +462,14 @@ if [ "$(id -u)" = 0 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] &&
         [ ! -e /opt/rtunnel ] || ! path_writable_by_agent /opt/rtunnel || {
             echo "运行用户可改写 root helper 路径：/opt/rtunnel" >&2; exit 1;
         }
+        # 旧 helper 属主/权限不对（早期版本按运行用户装过）不能卡住升级：
+        # 下面用 install -o root -g root -m 0755 写临时文件再原子 rename，装完还要再校验一次。
         if [ -e "$ROOT_BIN" ]; then
             uid=$(stat -c %u "$ROOT_BIN")
             mode=$(stat -c %a "$ROOT_BIN")
-            [ "$uid" = 0 ] && [ $((0$mode & 0022)) -eq 0 ] || {
-                echo "旧 root helper 可执行文件属主/权限不安全" >&2; exit 1;
-            }
+            if [ "$uid" != 0 ] || [ $((0$mode & 0022)) -ne 0 ]; then
+                echo "旧 root helper 属主/权限不安全（uid=$uid mode=$mode），按新包覆盖" >&2
+            fi
         fi
         tmp_root=$ROOT_BIN.tmp.$$
         # 旧程序可能仍在其他服务引用，保留其 inode；仅通过原子 rename 切换新文件。
