@@ -35,6 +35,10 @@ npm run build:client  # → rtunnel/client/web/index.html（client 控制台，�
 
 改页面必跑 `check:ui` + `build`；`build:local` / `build:client` 已内置 `check:ui`，不用手抄步骤。
 
+`agent/web/index.html` 与 `client/web/index.html` 虽然也是构建产物，但**要提交**：CMake 直接把
+它们嵌进二进制，提交后新克隆的机器不装 Node 也能构建 agent/client（只有改前端的人需要 npm）。
+改动前先跑对应的 `build:local` / `build:client` 重新生成，不要手改这两个文件。
+
 ## 测试
 
 ### 数据面与端到端

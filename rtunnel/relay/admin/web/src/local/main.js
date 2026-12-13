@@ -27,7 +27,6 @@ const LOCAL_PERMS = [
   'device.tty.read',
   'file.read',
   'file.write',
-  'device.svc',
 ]
 
 function applySystemTheme() {

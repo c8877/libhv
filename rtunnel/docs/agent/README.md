@@ -147,13 +147,14 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报�
   TTL 120s，关掉页面约 2 分钟后停止预热，服务列表不用等 `systemctl` 首次全量扫描
   （单核设备约 4s）。
 - HTTP：`GET /`、`/api/v1/sysinfo`、`/api/v1/procs`、`/api/v1/net`、`/api/v1/metrics`、
-  `/api/v1/storage/tree`、`/api/v1/plugin`（插件 op）、`/api/v1/health`；文件与服务走
-  `GET /ws/fs`、`GET /ws/svc`。旧的 `/api/v1/sysop` 已删除，设备运维只有插件一条路。
+  `/api/v1/storage/tree`、`/api/v1/plugin`（插件 op）、`/api/v1/health`；文件走
+  `GET /ws/fs`。旧的 `/api/v1/sysop` 已删除，服务、网络、账号、外设等运维能力只有插件一条路
+  （`/api/v1/plugin?op=plugin_call[_write]`）。
 - 可能阻塞的接口（进程/网络/存储/诊断）用异步 handler 交给 `hv::async`，采集在共享 worker
   串行执行，不占 HTTP IO 线程。
-- 页面与 `fs-ui.js`/`svc-ui.js`/`storage-ui.js`/`file-view.js`/`cm-editor.js` 构建时压成 gzip
+- 页面与 `fs-ui.js`/`table-ui.js`/`file-view.js`/`cm-editor.bundle.js` 构建时压成 gzip
   以字节数组嵌入，运行时直接发压缩体；响应支持 `Accept-Encoding` 协商并带
-  `Vary: Accept-Encoding`。
+  `Vary: Accept-Encoding`。存储、进程、网络、服务等界面由插件 schema 描述，不再单独打包页面脚本。
 - sysinfo 快照在 loop 线程生成：页面打开（15s 内有请求）时 2s 一次，无人访问降到 10s 一次；
   页面请求时会立即补一次，首屏不等定时器。
 - 两个构建变体：`rtunnel-agent`（带 Web）与 `rtunnel-agent-noweb`（纯隧道，体积更小）。
@@ -211,30 +212,26 @@ RSS 里约 5–6 MB 是可回收文件页（二进制、libc/libstdc++/libcrypto
 
 ## 服务管理
 
-插件 `sysop-svc` 的「服务」分组读 systemd 服务列表，支持启动/停止/重启/启用/禁用/屏蔽，
-并查看最近 200 行 journal。本地页与管理台共用 `rtunnel/shared/web/svc-ui.js`：
+插件 `sysop-svc` 的「服务」分组：读 systemd 服务列表，支持启动/停止/重启/启用/禁用/屏蔽，
+并查看最近 200 行 journal。管理台与设备本地页渲染同一份插件卡片，op 是
+`svc_list` / `svc_action` / `svc_logs`（写操作走 `plugin_call_write`，需要
+`device.plugin.write`，agent 侧再经 root 辅助服务执行 systemctl）。
 
-```
-本地页面  ws://device:8080/ws/svc
-管理台    wss://relay/ws/svc/<devid>
-              → RTNP OPEN_SVC + DATA(u8 kind=0 + JSON) → agent Service → systemctl/journalctl
-```
-
-- 列表先 `systemctl show '*.service'` 拿已加载单元，再合并 `list-unit-files`，
-  保证停止且未启用的单元也能列出（否则无法从界面重新启用）。
+- 开机状态不跑 `systemctl list-unit-files`（单核设备要 3–4 秒）：读
+  `/etc/systemd/system/*.wants|*.requires` 与 mask 链接判定，语义对齐 `systemctl is-enabled`，
+  毫秒级完成；动作后本地失效重算。
+- 列表同时包含已加载单元与磁盘上的单元文件，停止且未启用的服务也能列出并重新启用。
   排序：失败 → 启动/停止中 → 运行中 → 已停止。
-- 状态行显示 PID 与运行时长（`ActiveEnterTimestampMonotonic` + `/proc/uptime`，不受时钟跳变影响）；
-  单核设备 `systemctl show` 约 1 秒，列表缓存 10 秒，动作后立即失效。
-- 分页与排序在 agent 完成，只回当前页（默认 10，可选 5/10/20/50）；搜索按名称/描述，
-  「全部/运行中/失败/已停止」带计数；列表 5s 刷新，展开日志 2s，页面不可见时暂停。
-- 停/重启/禁用/屏蔽在行内展开确认条，不弹对话框；用 `systemctl --no-block` 排队。
-- 所有 `systemctl`/`journalctl` 在独立工作线程执行，不阻塞隧道与本地 Web 循环；
-  journal 输出限 256 KiB。
-- 默认只读：`--svc-rw`（或配置 `svc_rw: true`）才允许控制；`--no-svc` 完全关闭（不建线程）。
-  非 systemd 设备（无 `/run/systemd/system`）自动隐藏入口并上报 `caps.svc = false`。
-- 管理台权限：`device.svc`；实际能否写仍由 agent 的 `--svc-rw` 决定。
+- 分页与排序在设备侧完成，只回当前页（默认 15，可选 5/10/15/20/50）；搜索按名称/描述，
+  「全部/运行中/失败/已停止」带计数；列表 `refresh_ms` 5 秒，日志 `result_refresh_ms` 2 秒，
+  页面不可见时前端暂停订阅。
+- 停/重启/禁用/屏蔽在行内确认（确认文案点名 unit），`systemctl --no-block` 排队；
+  enable/disable/mask 先 `--no-reload` 返回，再由后台补 `daemon-reload`。
+- 所有 `systemctl`/`journalctl` 在插件的工作线程执行，不阻塞隧道与本地 Web 循环；
+  journal 输出限 256 KiB，前台可暂停跟随（暂停即退订采集，画面保留）。
+- 非 systemd 设备（无 `/run/systemd/system`）的服务表为空并说明原因，不给出会失败的按钮。
 
-## 插件
+## 插件## 插件
 
 设备运维按功能拆成 6 个插件：`sysop-host`、`sysop-proc`、`sysop-svc`、`sysop-sec`、
 `sysop-net`、`sysop-dev`；只读采集拆成 `sysinfo-proc`（进程快照）、`sysinfo-net`
@@ -264,17 +261,18 @@ RSS 里约 5–6 MB 是可回收文件页（二进制、libc/libstdc++/libcrypto
 
 ## 共享前端
 
-文件、服务、存储三块交互在 `rtunnel/shared/web/`，由两边各自挂载：
+文件与表格的内核在 `rtunnel/shared/web/`，由管理台与设备本地页共用：
 
-| 组件 | 作用 | 设备本地页 | 管理台 |
-|---|---|---|---|
-| `fs-ui.js` | 文件管理（WS 会话、上传下载、编辑器） | 打包进本地页 | `FileManagerCard.vue` 异步引入 |
-| `svc-ui.js` | 服务管理（systemd 列表/日志/启停） | 打包进本地页 | `SvcManagerCard.vue` 异步引入 |
-| `storage-ui.js` | 存储分区折叠、目录瀑布、按窗口分页渲染、右键递归展开 | 打包进本地页 | `StorageTreeCard.vue` 异步引入 |
-| `file-view.js` | Hex / 文本 / 图片查看器 | 打包进本地页 | 与 `fs-ui` 共用 |
+| 文件 | 作用 | 使用方 |
+|---|---|---|
+| `fs-ui.js` | 文件管理（WS 会话、上传下载、编辑器、右键菜单） | `FileManagerCard.vue`，本地页打包内嵌 |
+| `table-ui.js` | 表格/卡片渲染内核（排序、分页、状态标签） | 插件卡片与本地页共用 |
+| `file-view.js` | Hex / 文本 / 图片查看器 | 与 `fs-ui` 共用 |
+| `cm-editor.bundle.js` | CodeMirror 6 打包（`npm run build:editor` 生成） | 文件编辑器 |
 
-都用 `createXxx(opts)` 挂到传入容器，样式自带作用域（`fs-ui` 用 Shadow DOM，
-`storage-ui` 规则挂在 `.rtstore` 下），不依赖页面框架，也不污染宿主页面。
+服务、存储、进程、网络等界面不再有独立脚本：形态由插件 schema 的卡片类型决定，页面只做渲染
+（`components/plugin/PluginCards.vue`）。要给某类数据加新交互，优先加卡片能力而不是再写一套
+页面脚本。
 
 ## 升级
 

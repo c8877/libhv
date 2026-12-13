@@ -287,11 +287,12 @@
         <span class="ov-sub">按当前权限可用</span>
       </div>
       <div class="ov-acts">
-        <el-button size="small" @click="openPluginView('sysop-host')">设备管理</el-button>
-        <el-button size="small" @click="openPluginView('sysop-proc')">诊断</el-button>
-        <el-button size="small" @click="openPluginView('sysop-dev', 'serial')">外设调试</el-button>
-        <el-button size="small" @click="openPluginView('sysinfo-proc')">进程</el-button>
-        <el-button v-if="can('device.svc')" size="small" @click="openPluginView('sysop-svc')">服务</el-button>
+        <!-- 这些入口都落到插件页，权限跟插件页签一致；没权限就不给按钮，别点进去一片空白 -->
+        <el-button v-if="canPlugins" size="small" @click="openPluginView('sysop-host')">设备管理</el-button>
+        <el-button v-if="canPlugins" size="small" @click="openPluginView('sysop-proc')">诊断</el-button>
+        <el-button v-if="canPlugins" size="small" @click="openPluginView('sysop-dev', 'serial')">外设调试</el-button>
+        <el-button v-if="canPlugins" size="small" @click="openPluginView('sysinfo-proc')">进程</el-button>
+        <el-button v-if="canPlugins" size="small" @click="openPluginView('sysop-svc')">服务</el-button>
         <el-button size="small" :disabled="!can('device.diag')" @click="downloadDiag">诊断包</el-button>
         <el-button size="small" :disabled="!canPower('reboot')" @click="powerAction('reboot')">重启设备</el-button>
       </div>
@@ -538,6 +539,7 @@ const route = useRoute()
 const router = useRouter()
 const { isPhone } = useBreakpoint()
 const isLocal = computed(() => props.mode === 'local')
+// 概览快捷入口与服务、诊断同属插件能力：本地页全开，管理台看 device.plugin.read
 const devid = computed(() => props.devid || decodeURIComponent(route.params.devid || ''))
 const agentBase = computed(() => '/api/v1/agents/' + encodeURIComponent(devid.value))
 
@@ -624,6 +626,8 @@ const MAIN_TABS = DEVICE_TABS.map((t) => ({
 // 页签的可见性必须和面板的 v-if 完全一致。曾经只有面板带权限判断、页签栏不判断，
 // 结果没权限的账号能看到「服务 / 进程 / 系统运维 / 插件 / 局域网」页签，点进去一片空白，
 // 看起来就像「功能没做出来」。
+const canPlugins = computed(() => isLocal.value || can('device.plugin.read'))
+
 const TAB_PERM = {
   plugins: () => isLocal.value || can('device.plugin.read'),
   lan: () => !isLocal.value && can('deploy.read'),

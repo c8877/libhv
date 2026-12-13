@@ -735,8 +735,9 @@ HTTP/WS 路由以构建期生成的 `openapi.json` 为准（管理台「接口�
 | 文件管理 | `OPEN_FS(0x10)`，payload `u8 want_rw + u8 trusted` | `agent/fs_session.*` + `fs_service.*`，根目录 `--file-root` | `/ws/fs/{devid}` | `/ws/fs` |
 | 服务管理 | `OPEN_SVC(0x20)`，payload `u8 trusted` | `agent/svc_session.*` + `svc_service.*`（systemctl/journalctl） | `/ws/svc/{devid}` | `/ws/svc` |
 
-- 前端是 `shared/web/fs-ui.js` / `svc-ui.js`，本地页由 CMake 嵌进二进制，
-  管理台直接 import 同一份文件；`shared/web/file-view.js` 提供 Hex/尾部只读查看器
+- 前端文件管理是 `shared/web/fs-ui.js`，本地页由 CMake 嵌进二进制，
+  管理台直接 import 同一份文件；`shared/web/file-view.js` 提供 Hex/尾部只读查看器。
+  服务、存储、进程、网络等界面由插件 schema 渲染（`PluginCards.vue`），不再维护独立页面脚本
 - 文件协议：文本帧 JSON 控制消息 + 16 字节头二进制数据帧，下载/上传按 30 KiB 分块，
   上传写 `.rtunnel-upload/<id>.part` 后 `fsync + rename`；路径限制在 `--file-root` 内
 - 服务协议：JSON `hello/list/logs/action`；所有 systemctl/journalctl 在 agent 工作线程执行，
@@ -768,7 +769,7 @@ HTTP/WS 路由以构建期生成的 `openapi.json` 为准（管理台「接口�
 ```
 relay/admin/web/src
 ├── pages/           每个路由一个页面（概览/设备/权限组/文件/分发/Token/文档/设置…）
-├── components/      FileManagerCard、SvcManagerCard、ApiDocPanel 等
+├── components/      FileManagerCard、PluginView/PluginCards、ApiDocPanel 等
 ├── layout/          AppLayout：侧栏分组 + 顶栏
 └── shared/          api/store/nav/utils/api-docs
 ```

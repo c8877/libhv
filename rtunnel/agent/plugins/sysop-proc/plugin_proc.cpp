@@ -186,6 +186,10 @@ const char* kUi = R"JSON({
         {
          "label": "内存信息",
          "value": "meminfo"
+        },
+        {
+         "label": "内存与交换（free）",
+         "value": "free"
         }
        ],
        "default": "sysinfo"
@@ -302,7 +306,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-proc",
     "诊断与跟踪",
-    "1.3.3",
+    "1.3.4",
     "诊断命令与 strace；进程表已并入「进程快照」",
     kUi,
     kOps,

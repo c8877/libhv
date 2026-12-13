@@ -294,7 +294,7 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
 ## terminal-files | 终端,shell,文件,上传,下载,编辑,日志,服务,systemd,journalctl
 - Web 终端：管理台 /ws/shell?devid=...，需要 device.terminal；agent 侧还要允许 shell。
 - 文件管理：/ws/fs/{devid}，根目录受 agent --file-root 限制；文本编辑、上传（原子写 .part→rename）、下载、删除；默认上传上限 32 MiB，文件名白名单。
-- 服务管理：/ws/svc/{devid}，systemctl/journalctl；默认只读，agent 加 --svc-rw 才允许 start/stop/restart；列表缓存 10 秒。
+- 服务管理在插件 `sysop-svc`：`svc_list` / `svc_action` / `svc_logs`，读写都经 plugin 通道；列表按 wants 链接判定开机状态，动作用 `systemctl --no-block`，写操作要 `device.plugin.write` 且 agent 有 root 辅助服务。
 - 文件仓库：管理台自己的文件区（不是设备），用于放安装包/证书；list_files 可查目录。
 - 终端/文件/服务操作都会写审计；文件写与服务控制在管理台侧按权限校验。
 
