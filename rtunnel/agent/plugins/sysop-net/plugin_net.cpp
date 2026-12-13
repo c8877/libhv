@@ -243,9 +243,9 @@ const char* kUi = R"JSON({
          {
           "field": "state",
           "in": [
-           "down",
-           "lowerlayerdown",
-           "notpresent"
+           "DOWN",
+           "LOWERLAYERDOWN",
+           "NOTPRESENT"
           ]
          }
         ]
@@ -268,8 +268,8 @@ const char* kUi = R"JSON({
          {
           "field": "state",
           "in": [
-           "up",
-           "unknown"
+           "UP",
+           "UNKNOWN"
           ]
          }
         ]
