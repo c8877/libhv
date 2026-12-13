@@ -235,11 +235,19 @@ const char* kUi = R"JSON({
         "action": "up"
        },
        "when": {
-        "field": "state",
-        "in": [
-         "down",
-         "lowerlayerdown",
-         "notpresent"
+        "all": [
+         {
+          "field": "ifname",
+          "not_equals": "lo"
+         },
+         {
+          "field": "state",
+          "in": [
+           "down",
+           "lowerlayerdown",
+           "notpresent"
+          ]
+         }
         ]
        },
        "confirm": "$row.ifname 将变为启用状态，可能立即开始收发流量。"
@@ -252,10 +260,18 @@ const char* kUi = R"JSON({
         "action": "down"
        },
        "when": {
-        "field": "state",
-        "in": [
-         "up",
-         "unknown"
+        "all": [
+         {
+          "field": "ifname",
+          "not_equals": "lo"
+         },
+         {
+          "field": "state",
+          "in": [
+           "up",
+           "unknown"
+          ]
+         }
         ]
        },
        "danger": true,

@@ -1393,16 +1393,24 @@ async function saveMeta() {
     metaDlg.saving = false
   }
 }
+function matchWhen(w, row) {
+  if (!w || !w.field) return true
+  const v = String(row[w.field])
+  if (Array.isArray(w.in)) return w.in.map(String).includes(v)
+  if (Array.isArray(w.not_in)) return !w.not_in.map(String).includes(v)
+  if (w.not_equals !== undefined) return v !== String(w.not_equals)
+  return v === String(w.equals)
+}
+
 function visibleActions(c, row) {
   return (c.actions || []).filter((a) => {
     // perm：动作本身要另一个权限（如「接入」要 deploy.write），没权限就不出现
     if (a.perm && !props.isLocal && !can(a.perm)) return false
     const w = a.when
     if (!w) return true
-    const v = String(row[w.field])
-    if (Array.isArray(w.in)) return w.in.map(String).includes(v)
-    if (w.not_equals !== undefined) return v !== String(w.not_equals)
-    return v === String(w.equals)
+    // all：多个条件同时成立（如「非 lo 且状态为 up」），单个 when 只能表达一条
+    if (Array.isArray(w.all)) return w.all.every((one) => matchWhen(one, row))
+    return matchWhen(w, row)
   })
 }
 // Element 的校验：必填 + 数字范围，交给 el-form 显示，不再自己拼「提交按钮变灰」。
@@ -1501,6 +1509,9 @@ async function loadOptions(c) {
 // 页面不再为每张卡片各挂一个定时器；首次进入仍显示骨架，后续推送静默更新。
 function subscribeCard(c, extra, force) {
   const s = st(c)
+  // 静态 options 的筛选（连接范围：仅监听/全部）在订阅前就要定下来，
+  // 否则第一次订阅不带 listen，界面显示的是「全部」而标签写「仅监听」
+  initFilter(c)
   const params = cardParams(c, extra)
   const every = Number(c.refresh_ms) || 0
   const spec = JSON.stringify([props.pluginId, c.load, params, every])
