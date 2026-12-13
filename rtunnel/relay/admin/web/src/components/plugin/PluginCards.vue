@@ -880,11 +880,12 @@ function optionsOf(c, f) {
   if (f.options) return f.options
   if (f.options_from) {
     const arr = vget(st(c).data, f.options_from) || []
+    const skip = f.options_exclude || []
     return arr.map((x) => ({
       label: String(x[f.option_label] !== undefined ? x[f.option_label] : (x.label || x.name || x)),
       value: f.option_value ? x[f.option_value]
         : (x.value !== undefined ? x.value : (x.id !== undefined ? x.id : x)),
-    }))
+    })).filter((o) => !skip.includes(o.value) && !skip.includes(o.label))
   }
   return []
 }
