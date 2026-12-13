@@ -1641,7 +1641,7 @@ async function runAction(c, a, row, opts) {
     const r = await call(a.op, resolve(a.params, row, s.form), a.plugin, a.write)
     if (!r || r.ok !== true) {
       const msg = (r && r.error) || '操作失败'
-      s.err = msg
+      // 回执里已经有「动作 + 原因 + 重试」，卡片顶部不再重复一条 alert
       setReceipt(c, false, (a.label || '操作') + '失败：' + msg, { kind: 'action', a, row })
       ElMessage.error(msg)
       return
@@ -1651,7 +1651,6 @@ async function runAction(c, a, row, opts) {
     if (c.load) await loadCard(c, null, true)
   } catch (e) {
     const msg = e.message || String(e)
-    s.err = msg
     setReceipt(c, false, (a.label || '操作') + '失败：' + msg, { kind: 'action', a, row })
     ElMessage.error(msg)
   } finally {
@@ -1692,7 +1691,6 @@ async function submitParams(c, params, confirm) {
     const r = await call(c.submit, params, c.submit_plugin, c.write === true)
     if (!r || r.ok !== true) {
       const msg = (r && r.error) || '提交失败'
-      s.err = msg
       setReceipt(c, false, (c.submit_text || '提交') + '失败：' + msg, { kind: 'submit', params, confirm })
       ElMessage.error(msg)
       return
@@ -1710,7 +1708,6 @@ async function submitParams(c, params, confirm) {
     }
   } catch (e) {
     const msg = e.message || String(e)
-    s.err = msg
     setReceipt(c, false, (c.submit_text || '提交') + '失败：' + msg, { kind: 'submit', params, confirm })
     ElMessage.error(msg)
   } finally {
