@@ -225,6 +225,7 @@ const VER = '9.9.8'
   await p.waitForTimeout(900)
   const failText = (await p.locator('.plg-table:visible').innerText()).replace(/\s+/g, ' ')
   h.check('失败筛选只剩失败行', /sysop-ghost/.test(failText) && /失败/.test(failText), failText.slice(0, 120))
+  h.check('错误列给人话而不是原始串', !/sha256 mismatch|ENOSPC/.test(failText), failText.slice(0, 120))
   h.check('失败行给重试入口',
     (await p.locator('.plg-table:visible tbody tr').first().locator('button', { hasText: '重试' }).count()) === 1, '')
   await p.locator('.plg-jobs-bar button', { hasText: '重试失败项' }).click()

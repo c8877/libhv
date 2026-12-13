@@ -114,7 +114,7 @@
               <div v-if="batchCount(row) > 1" class="batch-n">{{ batchCount(row) }} 台</div>
             </template>
           </el-table-column>
-          <el-table-column :label="isPhone ? '设备 / 插件' : '设备'" :min-width="isPhone ? 190 : 150">
+          <el-table-column :label="isPhone ? '设备 / 插件' : '设备'" :min-width="isPhone ? 190 : 140">
             <template #default="{ row }">
               <div class="mono">{{ row.devid }}</div>
               <template v-if="isPhone">
@@ -129,21 +129,26 @@
               </template>
             </template>
           </el-table-column>
-          <el-table-column v-if="!isPhone" label="动作" width="120">
+          <el-table-column v-if="!isPhone" label="动作" width="110">
             <template #default="{ row }">{{ actionLabel(row.action) }}</template>
           </el-table-column>
-          <el-table-column v-if="!isPhone" label="插件" min-width="180">
+          <el-table-column v-if="!isPhone" label="插件" min-width="160">
             <template #default="{ row }">{{ row.plugin }}<span class="muted" v-if="row.version"> · {{ row.version }}</span></template>
           </el-table-column>
-          <el-table-column :label="isPhone ? '状态' : '状态'" :width="isPhone ? 96 : 130">
+          <el-table-column label="状态" :width="isPhone ? 96 : 120">
             <template #default="{ row }">
               <el-tag size="small" :type="statusType(row.status)">{{ statusLabel(row.status, row.phase) }}</el-tag>
               <!-- 手机上错误信息没有悬停提示可看，直接折在状态下面 -->
-              <div v-if="isPhone && row.error" class="plg-cell-err">{{ row.error }}</div>
+              <div v-if="isPhone && row.error" class="plg-cell-err">{{ jobError(row.error) }}</div>
             </template>
           </el-table-column>
-          <el-table-column v-if="!isPhone" prop="error" label="错误" min-width="200" show-overflow-tooltip />
-          <el-table-column v-if="!isPhone" label="时间" width="160">
+          <el-table-column v-if="!isPhone" label="错误" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span v-if="row.error">{{ jobError(row.error) }}</span>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="!isPhone" label="时间" width="150">
             <template #default="{ row }">{{ fmtTime(row.finished_ms || row.started_ms || row.created_ms) }}</template>
           </el-table-column>
           <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 70 : 200">
@@ -496,6 +501,18 @@ function statusLabel(st, phase) {
   const m = { queued: '排队', success: '成功', failed: '失败', timeout: '超时', canceled: '取消' }
   return m[st] || st
 }
+// 作业失败原因先给人话，原始串在 tooltip 里（与插件加载失败的归类同一思路）
+function jobError(err) {
+  const e = String(err || '')
+  if (/sha256 mismatch/i.test(e)) return '包校验失败（传输损坏）'
+  if (/no space|ENOSPC/i.test(e)) return '设备空间不足'
+  if (/forbidden|无权限|permission/i.test(e)) return '无权限'
+  if (/offline|离线|不在线/i.test(e)) return '设备离线'
+  if (/timeout|超时/i.test(e)) return '执行超时'
+  if (/not found|不存在/i.test(e)) return '设备上没有该插件'
+  return e
+}
+
 function actionLabel(a) {
   const m = Object.fromEntries(ACTIONS.map((x) => [x.value, x.label]))
   return m[a] || a
