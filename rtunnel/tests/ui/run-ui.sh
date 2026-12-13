@@ -36,6 +36,7 @@ SUITES=(
   admin/sysop
   admin/plugins
   admin/plugin-center-ui
+  admin/plugin-detail
   admin/plugins-cards
   admin/plugin-platform
   admin/plugin-upgrade

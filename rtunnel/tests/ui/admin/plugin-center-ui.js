@@ -77,8 +77,8 @@ const VER = '9.9.8'
   const verCell = (await firstRow.locator('td').nth(2).innerText()).replace(/\s+/g, ' ')
   h.check('版本列显示最新版与版本数', /\d+\.\d+\.\d+/.test(verCell) && /共 \d+ 个版本/.test(verCell), verCell)
   const deskBtns = (await firstRow.locator('button').allInnerTexts()).map((x) => x.trim())
-  h.check('桌面行内是说明/下载/部署…',
-    deskBtns.includes('说明') && deskBtns.includes('下载') && deskBtns.some((x) => x.includes('部署')), deskBtns)
+  h.check('桌面行内是详情/部署…',
+    deskBtns.includes('详情') && deskBtns.some((x) => x.includes('部署')), deskBtns)
   const deskBox = await p.$eval('.plg-table', (e) => ({ sw: e.scrollWidth, cw: e.clientWidth }))
   h.check('桌面表格不横向溢出', deskBox.sw <= deskBox.cw + 2, deskBox)
   await h.shot(p, 'center-desktop')
@@ -107,30 +107,23 @@ const VER = '9.9.8'
   await mRow.locator('button', { hasText: '更多' }).click()
   await p.waitForSelector('.el-dropdown-menu:visible', { timeout: 5000 })
   const menu = (await p.locator('.el-dropdown-menu:visible').innerText()).replace(/\s+/g, ' ')
-  h.check('手机端下拉含说明/部署/版本', /说明/.test(menu) && /部署/.test(menu) && /个版本/.test(menu), menu)
+  h.check('手机端下拉含详情/部署/下载', /详情/.test(menu) && /部署/.test(menu) && /下载/.test(menu), menu)
   await p.keyboard.press('Escape')
   await p.waitForTimeout(400)
 
-  // 版本抽屉：行内「共 N 个版本」打开，逐版本给说明/下载/部署…/删除
+  // 版本管理已迁到详情页：行内「共 N 个版本」变成入口，不再就地开抽屉
   await mRow.locator('button', { hasText: '个版本' }).click()
-  await p.waitForSelector('.el-drawer:visible .ver-table', { timeout: 8000 })
-  await p.waitForTimeout(500)
-  const verRows = await p.locator('.el-drawer:visible .ver-table tbody tr').count()
-  h.check('版本抽屉列出全部版本', verRows >= 1, verRows)
-  const verHead = await p.locator('.el-drawer:visible .ver-head').innerText()
-  h.check('抽屉头写清版本数与构建数', /个版本/.test(verHead) && /个构建/.test(verHead),
-    verHead.replace(/\s+/g, ' '))
-  const verText = await p.locator('.el-drawer:visible .ver-table').innerText()
-  h.check('版本抽屉标出最新版', /最新/.test(verText), verText.replace(/\s+/g, ' ').slice(0, 80))
-  await h.shot(p, 'center-vers-mobile')
-  await p.locator('.el-drawer:visible .ver-table tbody tr').first().locator('button', { hasText: '操作' }).click()
-  await p.waitForSelector('.el-dropdown-menu:visible', { timeout: 5000 })
-  const verMenu = (await p.locator('.el-dropdown-menu:visible').innerText()).replace(/\s+/g, ' ')
-  h.check('版本抽屉有删除入口', /删除版本/.test(verMenu), verMenu)
-  await p.keyboard.press('Escape')
-  await p.waitForTimeout(300)
-  await p.keyboard.press('Escape')
-  await p.waitForTimeout(400)
+  await p.waitForTimeout(1200)
+  h.check('版本入口跳到详情页',
+    new URL(p.url()).hash.includes('/plugins/sysop-host'), p.url())
+  await p.waitForSelector('.pd-tabs', { timeout: 20000 })
+  const pdRows = await p.locator('.pd-table:visible tbody tr').count()
+  h.check('详情页列出全部版本', pdRows >= 1, pdRows)
+  const pdText = (await p.locator('.pd-table:visible').innerText()).replace(/\s+/g, ' ')
+  h.check('详情页标出最新版', /最新/.test(pdText), pdText.slice(0, 80))
+  h.check('详情页有三个页签',
+    (await p.locator('.pd-tabs .el-tabs__item').allInnerTexts()).join('|').includes('部署记录'), '')
+  await h.shot(p, 'center-detail-mobile')
 
   // ---------------- 手机：部署任务 ----------------
   // 没有任务就先造一条（reload 不需要版本，成功失败都只用于验证行内容）

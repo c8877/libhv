@@ -1,0 +1,123 @@
+// 插件详情页：版本 / 说明 / 部署记录三个页签，深链可分享，手机端合并列
+const fs = require('fs')
+const h = require('../lib/harness')
+
+const SO = process.env.PLUGIN_SO ||
+  '/home/zhangshichong/.openclaw/workspace/work/libhv/build/plugins/sysop-host/libsysop-host.so'
+const ID = 'sysop-host'
+
+;(async () => {
+  const b = await h.launch()
+  const { page: p, errs } = await h.openPage(b)
+  await h.login(p)
+
+  const api = (m, u, d) => p.request[m](h.A + u, d ? { data: d } : {})
+  const created = []
+
+  // 仓库里要有至少两个版本，才能验证「最新」与版本表
+  const repo = await (await api('get', '/api/v1/plugins')).json()
+  const host = ((repo && repo.items) || []).find((x) => x.id === ID)
+  const ensure = async (v) => {
+    if (!fs.existsSync(SO)) return false
+    const dir = 'plugins/_incoming/pd' + v.replace(/\./g, '')
+    await api('post', '/api/v1/plugins/upload/libsysop-host.so?dir=' + encodeURIComponent(dir),
+      fs.readFileSync(SO))
+    const c = await (await api('post', '/api/v1/plugins/commit', {
+      id: ID, version: v, arch: 'x86_64', dir, name: 'libsysop-host.so',
+      label: '主机与系统（测试）', description: '插件详情页用例', changelog: 'pd ' + v,
+      doc: '# 主机与系统\n\n| op | 权限 |\n|---|---|\n| `host` | 读 |\n\n```text\n┌────┐\n│ ok │\n└────┘\n```\n',
+    })).json()
+    if (c.ok === true) created.push(v)
+    return c.ok === true
+  }
+  if (!host) {
+    if (!fs.existsSync(SO)) {
+      h.skip('插件详情页', '仓库里没有 sysop-host 且没有构建产物')
+      await b.close()
+      return h.finish()
+    }
+    await ensure('8.8.8')
+    await ensure('8.8.7')
+  } else if (host.versions.length < 2) {
+    await ensure('8.8.7')
+  }
+
+  const openDetail = async (query = '') => {
+    await p.goto(h.A + '/#/plugins/' + ID + query, { waitUntil: 'domcontentloaded' })
+    await p.waitForSelector('.pd-tabs', { timeout: 30000 })
+    await p.waitForTimeout(1200)
+  }
+
+  // ---------------- 桌面 ----------------
+  await openDetail()
+  h.check('详情页标题是插件名', (await p.locator('.panel-head h2').innerText()).trim().length > 0,
+    await p.locator('.panel-head h2').innerText())
+  h.check('详情页显示插件 ID', (await p.locator('.pd-id').innerText()).trim() === ID, '')
+  const meta = (await p.locator('.pd-meta').innerText()).replace(/\s+/g, ' ')
+  h.check('meta 显示最新版与版本/构建数', /最新 \d+\.\d+\.\d+/.test(meta) && /个版本/.test(meta) && /个构建/.test(meta), meta)
+
+  const verHeads = (await p.locator('.pd-table:visible th').allInnerTexts()).map((x) => x.trim())
+  h.check('版本表列齐全', ['版本', '架构', '大小', '更新时间', '变更记录', '操作'].every((x) => verHeads.includes(x)), verHeads)
+  const verFirst = (await p.locator('.pd-table:visible tbody tr').first().innerText()).replace(/\s+/g, ' ')
+  h.check('首行是最新版并带最新标记', /最新/.test(verFirst), verFirst.slice(0, 80))
+  await h.shot(p, 'pd-desktop')
+
+  // 说明页签：Markdown（含表格与 ASCII 图）
+  await p.locator('.pd-tabs .el-tabs__item', { hasText: '说明' }).click()
+  await p.waitForTimeout(900)
+  const docText = (await p.locator('.pd-doc-bar').innerText()).replace(/\s+/g, ' ')
+  h.check('说明页签有版本选择', /仅列出入库时带/.test(docText), docText)
+  await p.waitForTimeout(400)
+  h.check('说明正文渲染 Markdown', (await p.locator('.md-body, .markdown-body').count()) >= 1,
+    await p.locator('.pd-tabs .el-tab-pane:visible').innerText().then((t) => t.slice(0, 80)).catch(() => ''))
+
+  // 部署记录页签
+  await p.locator('.pd-tabs .el-tabs__item', { hasText: '部署记录' }).click()
+  await p.waitForTimeout(1000)
+  const jobHeads = (await p.locator('.pd-table:visible th').allInnerTexts()).map((x) => x.trim())
+  h.check('部署记录列齐全', jobHeads.includes('设备') && jobHeads.includes('状态'), jobHeads)
+
+  // 部署对话框：版本可切、设备可选、创建作业
+  await p.locator('.panel-head button', { hasText: '部署…' }).click()
+  await p.waitForSelector('.el-dialog:visible', { timeout: 8000 })
+  await p.waitForTimeout(500)
+  const dlg = (await p.locator('.el-dialog:visible').innerText()).replace(/\s+/g, ' ')
+  h.check('部署对话框带插件与版本', /部署到设备/.test(dlg) && /\d+\.\d+\.\d+/.test(dlg), dlg.slice(0, 100))
+  h.check('部署对话框动作是中文', /安装 \/ 升级/.test(dlg), dlg.slice(0, 120))
+  await p.locator('.el-dialog:visible .el-select').last().click()
+  await p.waitForSelector('.el-select-dropdown:visible', { timeout: 5000 })
+  await p.waitForTimeout(400)
+  await p.locator('.el-select-dropdown:visible .el-select-dropdown__item').first().click()
+  await p.locator('.el-dialog:visible .el-dialog__header').click({ position: { x: 10, y: 10 } })
+  await p.waitForTimeout(400)
+  h.check('选设备后可创建作业',
+    !(await p.locator('.el-dialog:visible button', { hasText: '创建作业' }).isDisabled()), '')
+  await h.shot(p, 'pd-deploy')
+  await p.locator('.el-dialog:visible button', { hasText: '取消' }).click()
+  await p.waitForTimeout(500)
+
+  // 返回按钮回到仓库，且是同一浏览上下文
+  await p.locator('.panel-head button', { hasText: '返回' }).click()
+  await p.waitForTimeout(900)
+  h.check('返回回到插件仓库', new URL(p.url()).hash.endsWith('/plugins'), p.url())
+
+  // ---------------- 手机 ----------------
+  await p.setViewportSize({ width: 390, height: 844 })
+  await openDetail()
+  const mHeads = (await p.locator('.pd-table:visible th').allInnerTexts()).map((x) => x.trim())
+  h.check('手机端版本表只留版本与操作', !mHeads.includes('架构') && !mHeads.includes('变更记录'), mHeads)
+  const mCell = (await p.locator('.pd-table:visible tbody tr').first().innerText()).replace(/\s+/g, ' ')
+  h.check('手机端版本格含架构/大小/时间', /x86_64/.test(mCell) && /(KiB|MiB| B)/.test(mCell), mCell.slice(0, 80))
+  const over = await p.evaluate(() => ({ d: document.documentElement.scrollWidth, w: window.innerWidth }))
+  h.check('手机端页面不横向滚动', over.d <= over.w + 2, over)
+  await h.shot(p, 'pd-mobile')
+
+  h.check('详情页无 JS 错误', errs.length === 0, errs.slice(0, 3))
+
+  // 清理本用例入库的版本
+  for (const v of created) {
+    await api('delete', '/api/v1/plugins/' + ID + '?version=' + v + '&arch=x86_64')
+  }
+  await b.close()
+  h.finish()
+})().catch((e) => { console.error(e); process.exit(1) })

@@ -28,7 +28,9 @@
           <el-table-column v-if="!isPhone" type="selection" width="44" />
           <el-table-column label="插件" :min-width="isPhone ? 0 : 220">
             <template #default="{ row }">
-              <div class="plg-name">{{ row.name }}</div>
+              <div class="plg-name">
+                <el-link type="primary" :underline="false" @click="goDetail(row)">{{ row.name }}</el-link>
+              </div>
               <div class="plg-id mono">{{ row.id }}</div>
               <div v-if="isPhone" class="plg-cell-sub">
                 <div class="plg-cell-line">
@@ -38,7 +40,7 @@
                   <span class="muted">{{ fmtTime(latestVer(row)?.mtime_ms) }}</span>
                 </div>
                 <el-button v-if="versionCount(row) > 1" link type="primary" size="small"
-                           class="ver-more" @click="openVers(row)">
+                           class="ver-more" @click="goDetail(row)">
                   共 {{ versionCount(row) }} 个版本
                 </el-button>
                 <div v-if="row.description" class="plg-cell-desc">{{ row.description }}</div>
@@ -50,7 +52,7 @@
               <el-tag size="small" effect="plain">{{ latestVer(row)?.version || '—' }}</el-tag>
               <span class="mono ver-arch">{{ latestVer(row)?.arch }}</span>
               <el-button v-if="versionCount(row) > 1" link type="primary" size="small"
-                         class="ver-more" @click="openVers(row)">共 {{ versionCount(row) }} 个版本</el-button>
+                         class="ver-more" @click="goDetail(row)">共 {{ versionCount(row) }} 个版本</el-button>
             </template>
           </el-table-column>
           <el-table-column v-if="!isPhone" label="大小" width="92">
@@ -67,17 +69,14 @@
                 <el-button size="small">更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item command="doc" :disabled="!latestVer(row)?.doc">说明</el-dropdown-item>
-                    <el-dropdown-item command="download">下载</el-dropdown-item>
+                    <el-dropdown-item command="detail">详情</el-dropdown-item>
                     <el-dropdown-item command="deploy" :disabled="!canWrite">部署…</el-dropdown-item>
-                    <el-dropdown-item command="versions" divided>共 {{ versionCount(row) }} 个版本</el-dropdown-item>
+                    <el-dropdown-item command="download">下载最新版</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
               <template v-else>
-                <el-button link type="primary" size="small" :disabled="!latestVer(row)?.doc"
-                           @click="openDoc(row, latestVer(row))">说明</el-button>
-                <el-button link type="primary" size="small" @click="download(row, latestVer(row))">下载</el-button>
+                <el-button link type="primary" size="small" @click="goDetail(row)">详情</el-button>
                 <el-button link type="primary" size="small" :disabled="!canWrite"
                            @click="openDeploy(row, latestVer(row))">部署…</el-button>
               </template>
@@ -225,51 +224,9 @@
       </template>
     </el-dialog>
 
-    <!-- 批量部署 -->
-    <el-dialog v-model="dp.open" title="部署到设备" :width="isPhone ? '94%' : '720px'"
-               :close-on-click-modal="false">
-      <el-form :model="dp.form" label-width="96px" class="plg-form">
-        <el-form-item label="插件">
-          <el-select v-model="dp.form.id" filterable class="w260" @change="onDeployPlugin">
-            <el-option v-for="p in repo" :key="p.id" :label="p.name + ' · ' + p.id" :value="p.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="版本">
-          <el-select v-model="dp.form.ver" class="w220">
-            <el-option v-for="v in deployVersions" :key="v.version + v.arch"
-                       :label="v.version + ' · ' + v.arch" :value="v.version + '|' + v.arch" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="动作">
-          <el-select v-model="dp.form.action" class="w200">
-            <el-option v-for="a in ACTIONS" :key="a.value" :label="a.label" :value="a.value" />
-          </el-select>
-          <span class="muted plg-hint">{{ actionHint }}</span>
-        </el-form-item>
-        <el-form-item label="设备" required>
-          <el-select v-model="dp.form.devids" multiple filterable collapse-tags collapse-tags-tooltip
-                     class="w-full" placeholder="选择目标设备">
-            <el-option v-for="d in devices" :key="d.devid"
-                       :label="d.devid + (d.online ? '' : '（离线）')" :value="d.devid">
-              <span>{{ d.devid }}</span>
-              <el-tag size="small" :type="d.online ? 'success' : 'info'" class="plg-dev-tag">
-                {{ d.online ? '在线' : '离线' }}
-              </el-tag>
-            </el-option>
-          </el-select>
-        </el-form-item>
-      </el-form>
-      <el-alert type="info" :closable="false" show-icon
-                title="安装会先把 .so 推到设备的 plugins/stage，再调用设备插件接口；加载/卸载/回滚直接下发。" />
-      <template #footer>
-        <el-button @click="dp.open = false">取消</el-button>
-        <el-button type="primary" :loading="dp.saving" :disabled="!dp.form.devids.length" @click="submitDeploy">
-          创建作业（{{ dp.form.devids.length }} 台）
-        </el-button>
-      </template>
-    </el-dialog>
+    <!-- 单插件部署：与详情页共用 DeployDialog，避免两套表单 -->
+    <DeployDialog ref="deployDlg" @created="onDeployed" />
 
-    <!-- 版本抽屉：一个插件的全部版本与逐版本动作，删除只在抽屉里（目标明确） -->
     <!-- 批量部署：一次把多个插件推到同一批设备。每个插件各建一个批次，
          作业仍按插件聚合，失败能逐条重试。 -->
     <el-dialog v-model="bd.open" title="批量部署" :width="isPhone ? '94%' : '720px'"
@@ -313,100 +270,22 @@
       </template>
     </el-dialog>
 
-    <el-drawer v-model="ver.open" :title="'版本 · ' + (ver.name || '')"
-               :size="isPhone ? '100%' : '880px'">
-      <div class="ver-head">
-        <span class="mono muted">{{ ver.id }}</span>
-        <span class="spacer" />
-        <span class="muted">{{ ver.versions }} 个版本 · {{ ver.list.length }} 个构建</span>
-      </div>
-      <!-- 抽屉里的表也按手机规则收列：架构/大小/时间/变更记录折进版本格 -->
-      <el-table :data="ver.list" size="small" class="ver-table">
-        <el-table-column label="版本" :width="isPhone ? 0 : 150">
-          <template #default="{ row }">
-            <span class="mono">{{ row.version }}</span>
-            <el-tag v-if="row.version === ver.list[0]?.version" size="small" type="success"
-                    effect="plain" class="ver-latest">最新</el-tag>
-            <div v-if="isPhone" class="plg-cell-sub">
-              <div class="plg-cell-line">
-                <span class="mono">{{ row.arch }}</span>
-                <span>{{ bytes(row.size) }}</span>
-                <span class="muted">{{ fmtTime(row.mtime_ms) }}</span>
-              </div>
-              <div v-if="row.changelog" class="plg-cell-desc">{{ row.changelog }}</div>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column v-if="!isPhone" label="架构" width="90">
-          <template #default="{ row }"><span class="mono">{{ row.arch }}</span></template>
-        </el-table-column>
-        <el-table-column v-if="!isPhone" label="大小" width="92">
-          <template #default="{ row }">{{ bytes(row.size) }}</template>
-        </el-table-column>
-        <el-table-column v-if="!isPhone" label="更新时间" width="150">
-          <template #default="{ row }">{{ fmtTime(row.mtime_ms) }}</template>
-        </el-table-column>
-        <el-table-column v-if="!isPhone" prop="changelog" label="变更记录" min-width="120"
-                         show-overflow-tooltip />
-        <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 70 : 210">
-          <template #default="{ row }">
-            <el-dropdown v-if="isPhone" trigger="click" @command="(c) => onVerAction(c, row)">
-              <el-button size="small">操作<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="doc" :disabled="!row.doc">说明</el-dropdown-item>
-                  <el-dropdown-item command="download">下载</el-dropdown-item>
-                  <el-dropdown-item command="deploy" :disabled="!canWrite">部署…</el-dropdown-item>
-                  <el-dropdown-item command="remove" :disabled="!canWrite" divided>删除版本</el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
-            <template v-else>
-              <el-button link type="primary" size="small" :disabled="!row.doc"
-                         @click="openDoc(ver.row, row)">说明</el-button>
-              <el-button link type="primary" size="small" @click="download(ver.row, row)">下载</el-button>
-              <el-button link type="primary" size="small" :disabled="!canWrite"
-                         @click="openDeploy(ver.row, row)">部署…</el-button>
-              <el-button link type="danger" size="small" :disabled="!canWrite"
-                         @click="removeVer(ver.row, row)">删除</el-button>
-            </template>
-          </template>
-        </el-table-column>
-        <template #empty><el-empty description="没有版本" :image-size="54" /></template>
-      </el-table>
-    </el-drawer>
-
-    <el-drawer v-model="doc.open" :title="'说明 · ' + (doc.title || '')"
-               :size="isPhone ? '100%' : '700px'">
-      <MarkdownView v-if="doc.text" :source="doc.text" />
-      <el-empty v-else description="该版本没有说明文档" :image-size="54" />
-    </el-drawer>
   </div>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
-import MarkdownView from '@/components/MarkdownView.vue'
+import DeployDialog from '@/components/plugin/DeployDialog.vue'
+import {
+  ACTIONS, BATCH_ACTIONS, actionLabel, isDone, isFailed, jobError, statusLabel, statusType,
+} from '@/shared/plugin-actions.js'
 
 const ARCHS = ['x86_64', 'armv7l', 'aarch64', 'all']
-// 与 plugin-design-system.md §3.4 的动词表逐字一致：卸载=unload，移除=uninstall
-const ACTIONS = [
-  { value: 'install', label: '安装 / 升级' },
-  { value: 'load', label: '加载' },
-  { value: 'enable', label: '开机自启' },
-  { value: 'unload', label: '卸载' },
-  { value: 'uninstall', label: '移除' },
-  { value: 'reload', label: '重新加载' },
-  { value: 'delete', label: '删除插件' },
-  { value: 'delete_version', label: '删除版本' },
-  { value: 'rollback', label: '回滚到上一版' },
-  { value: 'activate', label: '切换版本' },
-]
 const router = useRouter()
 const { isPhone } = useBreakpoint()
 const canWrite = computed(() => can('plugin.write'))
@@ -414,7 +293,6 @@ const canWrite = computed(() => can('plugin.write'))
 const tab = ref('repo')
 const loading = ref(false)
 const repo = ref([])
-const ver = reactive({ open: false, id: '', name: '', row: null, list: [], versions: 0 })
 
 const jobs = ref([])
 const jobLoading = ref(false)
@@ -433,17 +311,12 @@ const up = reactive({
   open: false, saving: false, pct: 0, file: null,
   form: { id: '', label: '', version: '', arch: 'x86_64', description: '', changelog: '', doc: '' },
 })
-const dp = reactive({
-  open: false, saving: false,
-  form: { id: '', ver: '', action: 'install', devids: [] },
-})
 // 批量部署：选中的插件 × 设备；每个插件一个批次，不安全动作（删除/移除）不给批量入口
-const BATCH_ACTIONS = ACTIONS.filter((a) => ['install', 'enable', 'load', 'unload', 'reload'].includes(a.value))
 const bd = reactive({ open: false, saving: false, action: 'install', devids: [] })
 const q = ref('')
 const sel = ref([])
 const repoTable = ref(null)
-const doc = reactive({ open: false, title: '', text: '' })
+const deployDlg = ref(null)
 
 // 搜索只筛本地已加载的列表：仓库是几十条的量级，不值得再走一次接口
 const repoRows = computed(() => {
@@ -462,19 +335,6 @@ const jobRows = computed(() => {
   return jobs.value
 })
 const failedHere = computed(() => jobRows.value.filter((j) => isFailed(j.status)))
-const deployVersions = computed(() => {
-  const p = repo.value.find((x) => x.id === dp.form.id)
-  return (p && p.versions) || []
-})
-const actionHint = computed(() => {
-  const a = ACTIONS.find((x) => x.value === dp.form.action)
-  if (!a) return ''
-  if (a.value === 'install') return '会推送包并安装到设备'
-  if (a.value === 'delete_version' || a.value === 'activate') return '使用上方选择的版本'
-  if (a.value === 'rollback') return '回滚到上一版或上方选择的版本'
-  return '直接下发指令，不传文件'
-})
-
 function bytes(n) {
   if (!n) return '—'
   const u = ['B', 'KiB', 'MiB', 'GiB']
@@ -489,37 +349,7 @@ function fmtTime(ms) {
   const p = (n) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
-function isDone(st) { return ['success', 'failed', 'timeout', 'canceled'].includes(st) }
-function isFailed(st) { return st === 'failed' || st === 'timeout' }
-function statusType(st) {
-  if (st === 'success') return 'success'
-  if (st === 'failed' || st === 'timeout') return 'danger'
-  if (st === 'canceled') return 'info'
-  return 'warning'
-}
-function statusLabel(st, phase) {
-  if (st === 'running') return phase === 'pushing' ? '推送中' : '执行中'
-  const m = { queued: '排队', success: '成功', failed: '失败', timeout: '超时', canceled: '取消' }
-  return m[st] || st
-}
-// 作业失败原因先给人话，原始串在 tooltip 里（与插件加载失败的归类同一思路）
-function jobError(err) {
-  const e = String(err || '')
-  if (/sha256 mismatch/i.test(e)) return '包校验失败（传输损坏）'
-  if (/no space|ENOSPC/i.test(e)) return '设备空间不足'
-  if (/forbidden|无权限|permission/i.test(e)) return '无权限'
-  if (/offline|离线|不在线/i.test(e)) return '设备离线'
-  if (/timeout|超时/i.test(e)) return '执行超时'
-  if (/not found|不存在/i.test(e)) return '设备上没有该插件'
-  return e
-}
-
-function actionLabel(a) {
-  const m = Object.fromEntries(ACTIONS.map((x) => [x.value, x.label]))
-  return m[a] || a
-}
-
-// 列表只显示最新版（后端按版本号倒序返回），其余版本在抽屉里
+// 列表只显示最新版（后端按版本号倒序返回），其余版本在详情页
 function latestVer(row) {
   return (row && row.versions && row.versions[0]) || null
 }
@@ -529,21 +359,9 @@ function versionCount(row) {
   return new Set((row.versions || []).map((v) => v.version)).size
 }
 
-function openVers(row) {
-  ver.row = row
-  ver.id = row.id
-  ver.name = row.name
-  ver.list = row.versions || []
-  ver.versions = versionCount(row)
-  ver.open = true
-}
-
-function onVerAction(cmd, v) {
-  const row = ver.row
-  if (cmd === 'doc') return openDoc(row, v)
-  if (cmd === 'download') return download(row, v)
-  if (cmd === 'deploy') return openDeploy(row, v)
-  if (cmd === 'remove') return removeVer(row, v)
+function goDetail(row) {
+  if (!row) return
+  router.push({ path: '/plugins/' + encodeURIComponent(row.id) })
 }
 
 async function loadRepo() {
@@ -661,25 +479,11 @@ async function submitUpload() {
   }
 }
 
-function openDoc(row, v) {
-  if (!v) return
-  doc.title = row.name + ' ' + v.version
-  doc.text = ''
-  doc.open = true
-  fetch('/api/v1/plugins/' + encodeURIComponent(row.id) + '/doc?version=' +
-    encodeURIComponent(v.version) + '&arch=' + encodeURIComponent(v.arch),
-    { headers: { 'X-Requested-With': 'fetch' } })
-    .then((r) => (r.ok ? r.text() : ''))
-    .then((t) => { doc.text = t || '' })
-    .catch(() => { doc.text = '' })
-}
-
 // 手机端操作列是下拉菜单：命令名集中映射，避免在模板里写一串三元表达式
 function onRepoAction(cmd, row) {
-  if (cmd === 'doc') return openDoc(row, latestVer(row))
-  if (cmd === 'download') return download(row, latestVer(row))
+  if (cmd === 'detail') return goDetail(row)
   if (cmd === 'deploy') return openDeploy(row, latestVer(row))
-  if (cmd === 'versions') return openVers(row)
+  if (cmd === 'download') return download(row, latestVer(row))
 }
 
 function onJobAction(cmd, row) {
@@ -693,43 +497,18 @@ function download(row, v) {
   window.open(v.download, '_blank')
 }
 
-async function removeVer(row, v) {
-  if (!v) return
-  try {
-    await ElMessageBox.confirm(`删除 ${row.id} ${v.version} (${v.arch})？仓库里的 .so 会被移除。`, '删除版本',
-      { type: 'warning' })
-  } catch (e) {
-    return
-  }
-  try {
-    await Api.del('/api/v1/plugins/' + encodeURIComponent(row.id) +
-      '?version=' + encodeURIComponent(v.version) + '&arch=' + encodeURIComponent(v.arch))
-    ElMessage.success('已删除')
-    await loadRepo()
-    if (ver.row && ver.row.id === row.id) {
-      const fresh = repo.value.find((x) => x.id === row.id)
-      ver.list = fresh ? fresh.versions : []
-      ver.versions = fresh ? versionCount(fresh) : 0
-      if (!ver.list.length) ver.open = false
-    }
-  } catch (e) {
-    ElMessage.error('删除失败：' + (e.message || e))
-  }
+function openDeploy(row, v) {
+  if (!row || !deployDlg.value) return
+  deployDlg.value.openWith({ id: row.id, name: row.name, versions: row.versions || [] },
+    v || latestVer(row))
 }
 
-function openDeploy(row, v) {
-  dp.form = { id: row.id, ver: '', action: 'install', devids: [] }
-  const target = v || latestVer(row)
-  if (target) dp.form.ver = target.version + '|' + target.arch
-  else if (repo.value.length) {
-    dp.form.id = repo.value[0].id
-  }
-  if (!dp.form.ver && deployVersions.value.length) {
-    const v = deployVersions.value[0]
-    dp.form.ver = v.version + '|' + v.arch
-  }
-  dp.open = true
-  if (!devices.value.length) loadDevices()
+// DeployDialog 建完作业：切到任务页并按批次过滤，用户能直接看到这次推送
+function onDeployed(ev) {
+  tab.value = 'jobs'
+  jobBatch.value = (ev && ev.batchId) || ''
+  loadJobs()
+  startPoll()
 }
 
 function openBatch() {
@@ -781,35 +560,6 @@ async function submitBatch() {
     ElMessage.error('提交失败：' + (e.message || e))
   } finally {
     bd.saving = false
-  }
-}
-
-function onDeployPlugin() {
-  const vs = deployVersions.value
-  dp.form.ver = vs.length ? vs[0].version + '|' + vs[0].arch : ''
-}
-
-async function submitDeploy() {
-  const f = dp.form
-  if (!f.id || !f.devids.length) return
-  const [version, arch] = String(f.ver || '').split('|')
-  dp.saving = true
-  try {
-    const r = await Api.post('/api/v1/plugins/deploy', {
-      action: f.action, id: f.id, version: version || '', arch: arch || '', devids: f.devids,
-    })
-    if (!r || r.ok !== true) throw new Error((r && r.error) || '提交失败')
-    const d = r.data || {}
-    ElMessage.success(`已创建任务：${d.created || 0} 台${(d.skipped || []).length ? '，跳过 ' + d.skipped.length : ''}`)
-    dp.open = false
-    jobBatch.value = d.batch_id || ''
-    tab.value = 'jobs'
-    await loadJobs()
-    startPoll()
-  } catch (e) {
-    ElMessage.error('提交失败：' + (e.message || e))
-  } finally {
-    dp.saving = false
   }
 }
 
@@ -923,9 +673,6 @@ defineExpose({ reload })
 .plg-cell-err { margin-top: 4px; font-size: 12px; color: var(--el-color-danger); line-height: 1.4; word-break: break-all; }
 .ver-arch { margin-left: 6px; font-size: 12px; color: var(--el-text-color-secondary); }
 .ver-more { margin-left: 6px; padding: 0; }
-.ver-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
-.ver-latest { margin-left: 6px; }
-.ver-table { width: 100%; }
 .plg-repo-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .repo-q { width: 240px; }
 .bd-plugins { display: flex; flex-wrap: wrap; gap: 6px; }
