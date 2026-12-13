@@ -106,13 +106,14 @@ const h = require('../lib/harness')
   const after = await d2.locator('.hist-item').count()
   h.check('删除后少一条', after === before - 1, before + ' -> ' + after)
 
-  // 8) 首页仪表盘也有历史入口
+  // 8) 侧栏能回到助手，助手头部始终有历史入口
+  // （首页 `/` 是仪表盘，助手页是 `/assistant`；历史只属于助手那一页）
   await p.keyboard.press('Escape')
-  await p.goto(h.A + '/#/')
+  await p.goto(h.A + '/#/assistant')
   await p.waitForSelector('.ai-chat', { timeout: 20000 })
   await p.waitForTimeout(800)
-  const homeHist = await p.locator('.ai-chat .panel-head button').filter({ hasText: '历史' }).count()
-  h.check('首页也有历史入口', homeHist >= 1, 'n=' + homeHist)
+  const histCount = await p.locator('.ai-chat .panel-head button').filter({ hasText: '历史' }).count()
+  h.check('助手页头部有历史入口', histCount >= 1, 'n=' + histCount)
 
   h.check('无 JS 错误', errs.length === 0, errs)
   await b.close()

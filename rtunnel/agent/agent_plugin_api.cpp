@@ -58,6 +58,8 @@ json itemJson(const rtplug::PluginInfo& i, bool with_versions = true) {
     }
     o["ops"] = ops;
     o["version_count"] = (int)i.versions.size();
+    o["order"] = i.ui_order;
+    if (!i.ui_category.empty()) o["category"] = i.ui_category;
     if (with_versions) {
         json vs = json::array();
         for (auto& v : i.versions) vs.push_back(versionJson(v, i.active_version));

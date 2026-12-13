@@ -42,7 +42,7 @@ const h = require('../lib/harness')
   }
 
   const tabs = await p.locator('.dev-tabs .el-tabs__item').allInnerTexts()
-  h.check('本地页七个 tab', tabs.length === 7 && tabs[0] === '概览' && tabs[5] === '能力' && tabs[6] === '插件', tabs)
+  h.check('本地页六个 tab', tabs.length === 6 && tabs[0] === '概览' && tabs[4] === '能力' && tabs[5] === '插件', tabs)
   h.check('本地页四个 KPI', (await p.locator('.ov-kpi').count()) === 4)
   const ovText = await p.locator('.ov-wrap').innerText()
   h.check('本地页不显示 relay 会话卡', !ovText.includes('会话'), ovText.slice(0, 200))
@@ -71,25 +71,34 @@ const h = require('../lib/harness')
     h.sorted(((procJson.data || {}).entries || []).map((x) => x.cpu_pct), 1),
     ((procJson.data || {}).entries || []).slice(0, 4).map((x) => x.cpu_pct))
 
-  // ---- 网络：TCP 本地端口降序 ----
-  await tab('网络')
-  await p.locator('.net-tabs .el-tabs__item', { hasText: 'TCP' }).click()
-  await p.waitForSelector('.net-table .el-table__body tbody tr', { timeout: 40000 })
-  await p.waitForTimeout(600)
-  const portTh = p.locator('.net-table .el-table__header th', { hasText: '本地端口' })
-  const [netResp] = await Promise.all([
-    p.waitForResponse((r) => /\/net\?/.test(r.url()) && r.url().includes('dir=-1'), { timeout: 40000 }),
-    portTh.click({ position: { x: 6, y: 8 } }),
-  ])
-  const netJson = await netResp.json()
-  const ports = (netJson.tcp.entries || []).map((x) => x.local_port)
-  h.check('本地 TCP 本地端口降序', ports.length > 1 && h.sorted(ports, -1), ports.slice(0, 6))
-  const domPorts = (await p.locator('.net-table .el-table__body tbody tr td:nth-child(2)').allInnerTexts())
-    .map((x) => Number(x.trim()))
-  h.check('本地 TCP 表格顺序一致', h.sorted(domPorts, -1), domPorts.slice(0, 6))
-  await p.locator('.net-tabs .el-tabs__item', { hasText: 'UNIX' }).click()
-  await p.waitForSelector('.net-table .el-table__body tbody tr', { timeout: 40000 })
-  h.check('本地 UNIX 表有数据', (await p.locator('.net-table .el-table__body tbody tr').count()) > 0)
+  // ---- 网络：连接表在插件里，排序由插件按 sort/dir 做 ----
+  await p.goto(h.L + '/#/device/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysinfo-net',
+    { waitUntil: 'domcontentloaded' })
+  await p.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 40000 })
+  await p.waitForTimeout(800)
+  const connCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: /^连接$/ }) }).first()
+  const portTh = connCard.locator('.plg-table thead th', { hasText: '端口' })
+  const domPorts = async () => (await connCard.locator('.plg-table tbody tr td:nth-child(2)').allInnerTexts())
+    .map((x) => Number(x.trim())).filter((x) => !Number.isNaN(x))
+  await portTh.click({ position: { x: 6, y: 8 } })
+  await p.waitForTimeout(1200)
+  const up = await domPorts()
+  h.check('本地点表头一次升序', up.length > 1 && h.sorted(up, 1), up.slice(0, 6))
+  await portTh.click({ position: { x: 6, y: 8 } })
+  await p.waitForTimeout(1200)
+  const down = await domPorts()
+  h.check('本地点表头再点降序', down.length > 1 && h.sorted(down, -1), down.slice(0, 6))
+
+  const q2 = encodeURIComponent(JSON.stringify({
+    id: 'sysinfo-net', op: 'snapshot', params: { scope: 'tcp', listen: true, sort: 'local_port', dir: -1, page: 1, page_size: 20 },
+  }))
+  const netJson = await (await p.request.get(h.L + '/api/v1/plugin?op=plugin_call&params=' + q2)).json()
+  const nd = (netJson && (netJson.data || {})) || {}
+  const ports = ((nd.data || nd).tcp || {}).entries || []
+  h.check('本地 TCP 本地端口降序（接口层）',
+    ports.length > 1 && h.sorted(ports.map((x) => x.local_port), -1),
+    ports.slice(0, 4).map((x) => x.local_port))
+  h.check('本地连接表有行', (await connCard.locator('.plg-table tbody tr').count()) > 0)
 
   // ---- 监控 ----
   await tab('监控')
@@ -170,23 +179,24 @@ const h = require('../lib/harness')
   h.check('本地页插件包管理仍只读', (await verBtn.count()) === 0 || (await verBtn.isDisabled()), '')
   await h.shot(p, 'local-plugins')
 
-  // ---- hash 深链与后退：本地页启动不能再把 ?tab= / ?sub= 冲掉 ----
-  await p.goto(h.L + '/#/device/' + encodeURIComponent(h.DEV) + '?tab=net&sub=tcp')
+  // ---- hash 深链与后退：本地页启动不能再把 ?tab= / ?plugin= 冲掉 ----
+  await p.goto(h.L + '/#/device/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysinfo-net')
   await p.waitForSelector('.dev-tabs', { timeout: 30000 })
   await p.waitForTimeout(1800)
   const deepHash = await p.evaluate(() => decodeURIComponent(location.hash))
-  h.check('本地页保留深链 query', deepHash.includes('tab=net') && deepHash.includes('sub=tcp'), deepHash)
-  h.check('本地页按深链落到网络 TCP',
-    (await p.locator('.dev-tabs .el-tabs__item.is-active').innerText()).includes('网络') &&
-    (await p.locator('.net-tabs .el-tabs__item.is-active').innerText()).includes('TCP'),
-    await p.locator('.net-tabs .el-tabs__item.is-active').innerText().catch(() => ''))
+  h.check('本地页保留深链 query',
+    deepHash.includes('tab=plugins') && deepHash.includes('plugin=sysinfo-net'), deepHash)
+  h.check('本地页按深链落到网络快照',
+    (await p.locator('.dev-tabs .el-tabs__item.is-active').innerText()).includes('插件') &&
+    (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('网络快照'),
+    await p.locator('.plg-plugins .el-tabs__item.is-active').innerText().catch(() => ''))
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '概览' }).first().click()
   await p.waitForTimeout(900)
   await p.goBack()
   await p.waitForTimeout(1500)
-  h.check('本地页后退恢复网络 TCP',
-    (await p.locator('.dev-tabs .el-tabs__item.is-active').innerText()).includes('网络') &&
-    (await p.locator('.net-tabs .el-tabs__item.is-active').innerText()).includes('TCP'),
+  h.check('本地页后退恢复网络快照',
+    (await p.locator('.dev-tabs .el-tabs__item.is-active').innerText()).includes('插件') &&
+    (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('网络快照'),
     await p.evaluate(() => decodeURIComponent(location.hash)))
 
   h.check('本地页无 JS 错误', errs.length === 0, errs.slice(0, 4))

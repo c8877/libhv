@@ -404,16 +404,11 @@ function rowClassName({ row }) {
   return updateOf(row.id) ? 'plg-row-update' : ''
 }
 
-// 插件按功能顺序排：设备 → 诊断 → 服务 → 安全 → 网络 → 外设，其余按名字跟在后面。
-// 后端按 id 排序（sysop-dev 会跑到最前面），页签顺序要按使用习惯来。
-const PLUGIN_ORDER = ['sysop-host', 'sysop-proc', 'sysop-svc', 'sysop-sec', 'sysop-net', 'sysop-dev',
-  'sysinfo-proc', 'sysinfo-net', 'sysinfo-storage']
+// 页签顺序由插件自己声明（ui_json.order，缺省 100）：加插件只改它自己的 schema，
+// 不用再回来维护一张排列表。
 function sortPlugins(items) {
-  const rank = (id) => {
-    const i = PLUGIN_ORDER.indexOf(id)
-    return i < 0 ? PLUGIN_ORDER.length : i
-  }
-  return items.slice().sort((a, b) => rank(a.id) - rank(b.id) || String(a.id).localeCompare(String(b.id)))
+  const rank = (x) => (Number.isFinite(Number(x.order)) ? Number(x.order) : 100)
+  return items.slice().sort((a, b) => rank(a) - rank(b) || String(a.id).localeCompare(String(b.id)))
 }
 
 function call(op, params) {

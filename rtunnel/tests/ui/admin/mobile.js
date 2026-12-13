@@ -116,13 +116,13 @@ const h = require('../lib/harness')
   await page.locator('.dev-tabbar .dev-tab-more .dev-tab').click()
   await page.waitForSelector('.el-dropdown-menu__item:visible', { timeout: 5000 })
   const moreItems = await page.locator('.el-dropdown-menu:visible .el-dropdown-menu__item').allInnerTexts()
-  h.check('更多里有其余页签', ['网络', '串口', '能力']
+  h.check('更多里有其余页签', ['串口', '能力']
     .every((x) => moreItems.some((t) => t.trim() === x)), moreItems)
-  await page.locator('.el-dropdown-menu:visible .el-dropdown-menu__item', { hasText: '网络' }).click()
+  await page.locator('.el-dropdown-menu:visible .el-dropdown-menu__item', { hasText: '能力' }).click()
   await page.waitForTimeout(700)
   h.check('从更多切换后触发按钮显示当前页',
-    (await page.locator('.dev-tabbar .dev-tab-more .dev-tab').innerText()).includes('网络') &&
-    new URL(page.url()).hash.includes('tab=net'), page.url())
+    (await page.locator('.dev-tabbar .dev-tab-more .dev-tab').innerText()).includes('能力') &&
+    new URL(page.url()).hash.includes('tab=caps'), page.url())
   await h.shot(page, 'mobile-tabbar')
 
   // ---------------------------------------------------------------- 手机端插件选择

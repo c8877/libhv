@@ -1446,9 +1446,12 @@ async function takeoverTty(row) {
   })
 }
 
+// 普通收发走插件里的串口控制台（HEX/CRLF 都在那里），/tty 只留给「强制接管」
 function openTtyConsole(row) {
-  const name = row.alias || row.path
-  router.push('/tty/' + encodeURIComponent(devid.value) + '/' + encodeURIComponent(name))
+  router.push({
+    path: '/agents/' + encodeURIComponent(devid.value),
+    query: { tab: 'plugins', plugin: 'sysop-dev', group: 'serial' },
+  })
 }
 
 // ---------------------------------------------------------------- 生命周期

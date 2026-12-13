@@ -1,3 +1,10 @@
+// /sys 里的计数器是小整数，读不到按 0 处理
+static unsigned long long sysUll(const std::string& path) {
+    std::string v = readFile(path, 64);
+    if (v.empty()) return 0;
+    return strtoull(v.c_str(), nullptr, 10);
+}
+
 json opIp(const json& p) {
     std::string scope = getStr(p, "scope", 16);
     if (scope.empty()) scope = "addr";
@@ -41,6 +48,17 @@ json opIp(const json& p) {
                     row["state"] = e.value("operstate", std::string());
                     row["mtu"] = e.value("mtu", 0);
                     row["mac"] = e.value("address", std::string());
+                    // 计数器与速率只在 /sys 里，ip -j 不带。现场排查掉包/限速时要用到。
+                    const std::string base = "/sys/class/net/" + row["ifname"].get<std::string>();
+                    row["rx_bytes"] = sysUll(base + "/statistics/rx_bytes");
+                    row["tx_bytes"] = sysUll(base + "/statistics/tx_bytes");
+                    row["rx_errors"] = sysUll(base + "/statistics/rx_errors");
+                    row["tx_errors"] = sysUll(base + "/statistics/tx_errors");
+                    long speed = (long)sysUll(base + "/speed");
+                    row["speed_mbps"] = speed > 0 ? speed : 0;
+                    // 表格只放一列「错误」：收/发错误之和，点开详情才知道是哪边
+                    row["errors"] = row["rx_errors"].get<unsigned long long>() +
+                                    row["tx_errors"].get<unsigned long long>();
                     rows.push_back(row);
                 } else if (scope == "route") {
                     json row;

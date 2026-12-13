@@ -83,6 +83,9 @@ const inputRef = ref(null)
 const listRef = ref(null)
 
 const devices = ref([])
+// 插件条目从设备上的实际清单生成：装了新插件就能搜到，不用再往 SYSOP_ENTRIES 里加一行
+const plugins = ref([])
+let plugFetchedAt = 0
 const devLoading = ref(false)
 let devFetchedAt = 0
 
@@ -199,15 +202,19 @@ const localItems = computed(() => {
       run: () => router.push({ path: base.path, query: deviceNavQuery({}, { tab: t.name }) }),
     })
   }
-  // 系统运维已并入插件页：条目直接落到对应插件（外设落到 sysop-dev 的某个分组）。
-  for (const g of SYSOP_ENTRIES) {
+  // 插件：按设备上实际加载的清单出条目；SYSOP_ENTRIES 只当同义词表用，
+  // 让「防火墙」「诊断」这类习惯叫法也能命中对应插件。
+  const alias = new Map(SYSOP_ENTRIES.map((g) => [g.plugin, g]))
+  for (const p of plugins.value) {
     if (!canSysopEntries.value) continue
+    const a = alias.get(p.id)
     out.push({
-      id: 'sysop:' + g.plugin + ':' + g.label,
-      title: '系统运维 · ' + g.label,
-      icon: 'Tools',
-      kw: 'sysop 系统运维 ' + g.label + ' ' + g.kw,
-      run: () => router.push({ path: base.path, query: deviceNavQuery({}, { tab: 'plugins', plugin: g.plugin }) }),
+      id: 'plugin:' + p.id,
+      title: '插件 · ' + (p.name || p.id),
+      sub: p.description || p.id,
+      icon: 'Box',
+      kw: [p.id, p.name, p.description, a && a.kw].filter(Boolean).join(' '),
+      run: () => router.push({ path: base.path, query: deviceNavQuery({}, { tab: 'plugins', plugin: p.id }) }),
     })
   }
   for (const p of PERIPHERAL_GROUPS) {
@@ -310,12 +317,27 @@ async function loadDevices(force) {
   }
 }
 
+async function loadPlugins() {
+  if (!devid.value || !canSysopEntries.value) { plugins.value = []; return }
+  if (plugins.value.length && Date.now() - plugFetchedAt < 30000) return
+  try {
+    const r = await Api.post('/api/v1/agents/' + encodeURIComponent(devid.value) + '/plugin', {
+      data: { op: 'plugin_list' },
+    })
+    plugins.value = ((r && r.data && r.data.items) || []).filter((x) => x && x.id && x.loaded !== false)
+    plugFetchedAt = Date.now()
+  } catch (e) {
+    plugins.value = []
+  }
+}
+
 async function show() {
   open.value = true
   reset()
   await nextTick()
   if (inputRef.value) inputRef.value.focus()
   loadDevices(false)
+  loadPlugins()
 }
 
 function onKey(e) {

@@ -132,9 +132,11 @@ const h = require('../lib/harness')
     dlPosted && dlPosted.component === 'agent' && dlPosted.arch === 'x86_64' &&
     dlPosted.variant === 'lite' && dlPosted.version === '1.4.363', dlPosted)
   const dlCmd = (await p.locator('pre.cmd').last().innerText()).trim()
+  // 现在是「下载 + 解压 + 安装」三行：第一行必须是可直接执行的 curl，后面两步也要在
+  const dlLines = dlCmd.split('\n').map((x) => x.trim())
   h.check('下载区给出可执行 curl 命令',
     /^curl -k 'https:\/\/relay:9443\/download\/dl-test1\?e=\d+' -o 'rtunnel-agent-lite-1\.4\.363-x86_64\.tar\.gz'$/
-      .test(dlCmd), dlCmd)
+      .test(dlLines[0] || '') && dlLines.some((x) => x.includes('install.sh')), dlCmd)
   const dlClip = await p.evaluate(() => navigator.clipboard.readText().catch(() => ''))
   h.check('复制得到完整下载命令', dlClip === dlCmd, dlClip)
   await pane.locator('button', { hasText: '只复制链接' }).click()

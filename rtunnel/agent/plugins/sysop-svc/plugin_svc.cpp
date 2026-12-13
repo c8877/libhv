@@ -35,6 +35,8 @@ const char* kOps = R"JSON([
 
 const char* kUi = R"JSON({
  "schema_version": 1,
+ "order": 30,
+ "category": "运维",
  "title": "服务管理",
  "nav": [
   {

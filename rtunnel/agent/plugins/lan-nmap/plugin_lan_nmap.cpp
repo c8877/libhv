@@ -307,6 +307,7 @@ json resultTable() {
                 {"columns", cols},
                 {"actions", json::array({json{{"label", "接入"}, {"client", "deploy_host"},
                                                {"perm", "deploy.write"},
+                                               {"when", json{{"field", "ssh_open"}, {"equals", true}}},
                                                {"params", json{{"host", "$row.host"}, {"port", 22}}}}})}};
 }
 
@@ -328,6 +329,8 @@ json uiJson() {
         card["result_op"] = "poll";
         card["result_job_key"] = "job";
         card["result_refresh_ms"] = 1500;
+        // 停止要带作业号：渲染器用 resultParams() 把 job 填进 cancel 的参数
+        card["cancel_op"] = "cancel";
         card["params"] = json{{"profile", s["id"]}, {"timeout_s", s["timeout"]}};
         card["result_meta"] = json::array({
             json{{"label", "在线 "}, {"key", "hosts_up"}},
@@ -337,7 +340,8 @@ json uiJson() {
         card["result_table"] = resultTable();
         nav.push_back(json{{"id", s["id"]}, {"label", s["label"]}, {"cards", json::array({card})}});
     }
-    return json{{"schema_version", 1}, {"title", "局域网 nmap"}, {"nav", nav}};
+    return json{{"schema_version", 1}, {"order", 110}, {"category", "运维"},
+                {"title", "局域网 nmap"}, {"nav", nav}};
 }
 
 // ---------------------------------------------------------------- 作业
@@ -404,6 +408,12 @@ json buildResult(const NmapRunResult& r, const NmapOptions& opt, long long elaps
         one["ports"] = ps;
         one["open_ports"] = open;
         one["port_text"] = portText;
+        // 接入走 SSH：只有 22/tcp 真的开着才给这个按钮，别让用户点进去才发现探不通
+        bool ssh = false;
+        for (auto& p : h.ports) {
+            if (p.port == 22 && (p.proto == "tcp" || p.proto.empty()) && p.state == "open") ssh = true;
+        }
+        one["ssh_open"] = ssh;
         hs.push_back(one);
     }
     o["hosts"] = hs;
@@ -631,7 +641,7 @@ extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugi
         RT_PLUGIN_ABI,
         "lan-nmap",
         "局域网 nmap",
-        "1.0.1",
+        "1.0.2",
         "经设备做 nmap 场景扫描：端口、服务版本、系统识别、NSE 脚本",
         nullptr,   // ui_json 在 entry 里填，见下
         kOps,

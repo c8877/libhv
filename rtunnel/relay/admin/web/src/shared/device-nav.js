@@ -4,7 +4,6 @@
 export const DEVICE_TABS = [
   { name: 'overview', label: '概览', icon: 'Odometer', kw: 'overview 状态 总览 cpu 内存 负载' },
   { name: 'file', label: '文件', icon: 'FolderOpened', kw: 'file 文件 目录 上传 下载' },
-  { name: 'net', label: '网络', icon: 'Share', kw: 'net 网络 网卡 tcp udp 路由' },
   { name: 'monitor', label: '监控', icon: 'TrendCharts', kw: 'monitor 监控 指标 曲线' },
   { name: 'tty', label: '串口', icon: 'Link', kw: 'tty serial 串口 波特率' },
   { name: 'caps', label: '能力', icon: 'Cpu', kw: 'caps 能力 权限 字典' },
@@ -15,7 +14,7 @@ export const DEVICE_TABS = [
 export const TAB_GROUPS = [
   { key: 'state', label: '状态', items: ['overview', 'monitor'] },
   { key: 'data', label: '数据', items: ['file'] },
-  { key: 'system', label: '系统', items: ['net', 'plugins'] },
+  { key: 'system', label: '系统', items: ['plugins'] },
   { key: 'periph', label: '外设', items: ['tty'] },
   { key: 'meta', label: '信息', items: ['caps'] },
 ]
@@ -32,6 +31,7 @@ export const SYSOP_ENTRIES = [
   { label: '外设', plugin: 'sysop-dev', kw: 'peripheral 外设 串口 gpio usb 4g wifi 蓝牙 i2c spi' },
   { label: '局域网发现', plugin: 'lan-scan', kw: 'lan 局域网 扫描 发现 网段 接入 ssh 主机' },
   { label: 'nmap 扫描', plugin: 'lan-nmap', kw: 'nmap 端口 服务 版本 系统 脚本 漏洞 扫描' },
+  { label: '网络连接', plugin: 'sysinfo-net', kw: 'net tcp udp unix ipc 连接 监听 套接字' },
 ]
 
 // 旧 URL 的 cat → 插件：?tab=sysop&cat=host 这类链接不能再落到一个不存在的页签。
@@ -58,15 +58,6 @@ export const PERIPHERAL_GROUPS = [
   { name: 'spi', label: 'SPI', kw: 'spi spidev 片选' },
 ]
 
-// 网络页的子页，NetTab 渲染与 URL 校验共用一份
-export const NET_SCOPES = [
-  { name: 'nic', label: '网卡' },
-  { name: 'tcp', label: 'TCP' },
-  { name: 'udp', label: 'UDP' },
-  { name: 'unix', label: 'UNIX' },
-  { name: 'ipc', label: 'IPC' },
-]
-
 // 监控页的分段视图（串口页签走 tab=tty，不在这里）
 export const MONITOR_VIEWS = [
   { label: '曲线', value: 'series' },
@@ -87,9 +78,8 @@ export function tabLabel(name) {
 // 旧的 tab=sysop&cat=..&peri=.. 链接在读入时改写成插件页，不保留第二套层级。
 const TAB_NAMES = new Set(DEVICE_TABS.map((t) => t.name))
 const PERI_NAMES = new Set(PERIPHERAL_GROUPS.map((g) => g.name))
-const NET_NAMES = new Set(NET_SCOPES.map((s) => s.name))
 const MONITOR_NAMES = new Set(MONITOR_VIEWS.map((v) => v.value))
-const SUB_DEFAULTS = new Set(['nic', 'series'])
+const SUB_DEFAULTS = new Set(['series'])
 // 插件 id 由插件自己声明，这里只做字符集校验，不校验是否存在
 const PLUGIN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
 const pluginValid = (v) => typeof v === 'string' && PLUGIN_ID_RE.test(v)
@@ -100,7 +90,6 @@ function str(v) {
 
 function subValid(tab, sub) {
   if (!sub) return false
-  if (tab === 'net') return NET_NAMES.has(sub)
   if (tab === 'monitor') return MONITOR_NAMES.has(sub)
   return false
 }
@@ -126,6 +115,7 @@ export function readDeviceNav(query = {}, opts = {}) {
   let tab = str(query.tab)
   if (tab === 'sysop') tab = 'plugins'
   if (tab === 'lan') tab = 'plugins'
+  if (tab === 'net') tab = 'plugins'
   if (!TAB_NAMES.has(tab)) tab = 'overview'
 
   let sub = str(query.sub)
@@ -146,6 +136,8 @@ export function readDeviceNav(query = {}, opts = {}) {
     plugin = legacy.plugin
     group = legacy.group
   }
+  // 旧「网络」页签（网卡/TCP/UDP/UNIX/IPC）→ 快照插件的连接表
+  if (tab === 'plugins' && str(query.tab) === 'net' && !plugin) plugin = 'sysinfo-net'
   // 插件 id 还没解析出来时，分组没有归属，丢掉
   if (!plugin) group = ''
 
@@ -161,6 +153,7 @@ export function deviceNavQuery(baseQuery = {}, patch = {}, opts = {}) {
   let tab = patch.tab !== undefined ? patch.tab : str(baseQuery.tab)
   if (tab === 'sysop') tab = 'plugins'
   if (tab === 'lan') tab = 'plugins'
+  if (tab === 'net') tab = 'plugins'
   if (!TAB_NAMES.has(tab)) tab = 'overview'
   if (tab !== 'overview') q.tab = tab
 
@@ -184,6 +177,8 @@ export function deviceNavQuery(baseQuery = {}, patch = {}, opts = {}) {
       pl = legacy.plugin
       g = legacy.group
     }
+    // 旧「网络」页签（?tab=net&sub=tcp）→ 快照插件的连接表
+    if ((str(patch.tab) === 'net' || str(baseQuery.tab) === 'net') && !pl) pl = 'sysinfo-net'
     if (pluginValid(pl)) q.plugin = pl
     if (pl && g) q.group = g
   }

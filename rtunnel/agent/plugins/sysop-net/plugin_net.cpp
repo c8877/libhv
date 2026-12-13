@@ -90,6 +90,8 @@ const char* kOps = R"JSON([
 
 const char* kUi = R"JSON({
  "schema_version": 1,
+ "order": 50,
+ "category": "运维",
  "title": "网络管理",
  "nav": [
   {
@@ -161,7 +163,7 @@ const char* kUi = R"JSON({
      "id": "link-table",
      "type": "table",
      "title": "网卡",
-     "sub": "链路状态、MTU 与 MAC，5 秒刷新",
+     "sub": "链路状态、MTU、速率与收/发计数，5 秒刷新；启用/停用会影响管理连接",
      "load": "ip",
      "load_params": {
       "scope": "link"
@@ -190,11 +192,76 @@ const char* kUi = R"JSON({
       {
        "key": "mac",
        "label": "MAC",
-       "width": 180,
+       "width": 170,
        "format": "mono"
+      },
+      {
+       "key": "speed_mbps",
+       "label": "速率 Mb/s",
+       "width": 80,
+       "align": "right",
+       "phone_hide": true
+      },
+      {
+       "key": "rx_bytes",
+       "label": "收",
+       "width": 100,
+       "align": "right",
+       "format": "bytes"
+      },
+      {
+       "key": "tx_bytes",
+       "label": "发",
+       "width": 100,
+       "align": "right",
+       "format": "bytes",
+       "phone_hide": true
+      },
+      {
+       "key": "errors",
+       "label": "错误",
+       "width": 80,
+       "align": "right",
+       "phone_hide": true
       }
      ],
-     "empty": "没有网卡"
+     "empty": "没有网卡",
+     "actions": [
+      {
+       "label": "启用",
+       "op": "net_link",
+       "params": {
+        "ifname": "$row.ifname",
+        "action": "up"
+       },
+       "when": {
+        "field": "state",
+        "in": [
+         "down",
+         "lowerlayerdown",
+         "notpresent"
+        ]
+       },
+       "confirm": "$row.ifname 将变为启用状态，可能立即开始收发流量。"
+      },
+      {
+       "label": "停用",
+       "op": "net_link",
+       "params": {
+        "ifname": "$row.ifname",
+        "action": "down"
+       },
+       "when": {
+        "field": "state",
+        "in": [
+         "up",
+         "unknown"
+        ]
+       },
+       "danger": true,
+       "confirm": "$row.ifname 将断开，管理连接可能立即中断。"
+      }
+     ]
     },
     {
      "id": "route-table",
@@ -608,7 +675,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-net",
     "网络管理",
-    "1.2.8",
+    "1.2.10",
     "地址/路由/网卡/邻居、连通性测试、静态/DHCP 切换与回滚",
     kUi,
     kOps,

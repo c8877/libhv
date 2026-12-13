@@ -291,7 +291,7 @@ bool probeFile(const std::string& path, PluginInfo& info, std::string& err, bool
     // 界面 schema 版本：缺省按 1（引入版本号之前发布的插件）。写错或比宿主新都是
     // 插件侧的问题，直接在加载时报出来，别让页面渲染出一半再猜。
     info.ui_schema = 0;
-    if (!parseUiSchema(info.ui_json, info.ui_schema, err)) {
+    if (!parseUiSchema(info.ui_json, info.ui_schema, err, &info.ui_order, &info.ui_category)) {
         dlclose(h);
         return false;
     }
@@ -946,13 +946,31 @@ bool validVersion(const std::string& v) {
     return true;
 }
 
-bool parseUiSchema(const std::string& ui_json, int& schema_version, std::string& err) {
+bool parseUiSchema(const std::string& ui_json, int& schema_version, std::string& err,
+                   int* order, std::string* category) {
     schema_version = 1;
+    if (order) *order = 100;
+    if (category) category->clear();
     if (ui_json.empty()) return true;
     json ui = json::parse(ui_json, nullptr, false);
     if (ui.is_discarded() || !ui.is_object()) {
         err = "ui_json 不是合法的 JSON 对象";
         return false;
+    }
+    // 页签顺序与分类也来自 schema：新增插件不用再改前端那张排列表
+    if (order) {
+        auto oi = ui.find("order");
+        if (oi != ui.end() && oi->is_number_integer()) {
+            long long n = oi->get<long long>();
+            if (n >= 0 && n <= 9999) *order = (int)n;
+        }
+    }
+    if (category) {
+        auto ci = ui.find("category");
+        if (ci != ui.end() && ci->is_string()) {
+            std::string c = ci->get<std::string>();
+            if (c.size() <= 24) *category = c;
+        }
     }
     auto it = ui.find("schema_version");
     if (it == ui.end()) return true;

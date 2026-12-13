@@ -202,6 +202,8 @@ const char* kOps = R"JSON([
 // 界面包含挂载点容量与按需触发的目录浏览：不自动扫整盘，单核设备扫一次就会卡。
 const char* kUi = R"JSON({
  "schema_version": 1,
+ "order": 90,
+ "category": "快照",
  "title": "分区目录统计",
  "nav": [
   {

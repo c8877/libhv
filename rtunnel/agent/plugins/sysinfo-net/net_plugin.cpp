@@ -81,6 +81,8 @@ const char* kOps = R"JSON([
 
 const char* kUi = R"JSON({
  "schema_version": 1,
+ "order": 80,
+ "category": "快照",
  "title": "网络快照",
  "nav": [
   {
@@ -126,13 +128,33 @@ const char* kUi = R"JSON({
      "id": "net-conn",
      "type": "table",
      "title": "连接",
-     "sub": "TCP 默认只看监听；切换查看 UDP 与 UNIX 套接字",
+     "sub": "默认只看监听中的连接；需要看已建立/关闭的连点「连接范围 → 全部」",
      "load": "snapshot",
      "page_size": 20,
      "refresh_ms": 8000,
      "server_page": true,
      "default_variant": "tcp",
      "hide_empty_columns": true,
+     "filter": {
+      "key": "listen",
+      "placeholder": "连接范围",
+      "default": true,
+      "options": [
+       {
+        "label": "仅监听",
+        "value": true
+       },
+       {
+        "label": "全部",
+        "value": false
+       }
+      ]
+     },
+     "search": {
+      "server": true,
+      "placeholder": "地址 / 端口 / 进程",
+      "key": "q"
+     },
      "columns": [
       {
        "key": "local_addr",
@@ -176,7 +198,6 @@ const char* kUi = R"JSON({
        "label": "TCP",
        "load_params": {
         "scope": "tcp",
-        "listen": true,
         "page_size": 20
        },
        "data_path": "tcp.entries",
@@ -613,7 +634,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-net",
     "网络快照",
-    "1.2.8",
+    "1.2.9",
     "TCP/UDP/UNIX/IPC 连接快照",
     kUi,
     kOps,

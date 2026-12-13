@@ -102,6 +102,8 @@ const char* kOps = R"JSON([
 
 const char* kUi = R"JSON({
  "schema_version": 1,
+ "order": 60,
+ "category": "运维",
  "title": "外设",
  "nav": [
   {
@@ -902,7 +904,7 @@ const char* kUi = R"JSON({
      "id": "serial-console",
      "type": "stream",
      "title": "串口控制台",
-     "sub": "选端口后连接；回车发送，只读模式不发送写数据",
+     "sub": "选端口后连接；回车发送（默认单回车，可切 CRLF）；HEX 只影响显示，收发仍是原字节",
      "load": "serial",
      "data_path": "ports",
      "filter": {
@@ -958,6 +960,11 @@ const char* kUi = R"JSON({
        "key": "readonly",
        "label": "只读",
        "type": "switch"
+      },
+      {
+       "key": "crlf",
+       "label": "行尾 CRLF",
+       "type": "switch"
       }
      ],
      "stream": {
@@ -975,7 +982,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-dev",
     "外设",
-    "1.4.7",
+    "1.4.8",
     "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI、串口控制台",
     kUi,
     kOps,

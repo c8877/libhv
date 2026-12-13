@@ -1,10 +1,10 @@
 {
   "id": "sysinfo-net",
   "name": "网络快照",
-  "version": "1.2.8",
+  "version": "1.2.9",
   "arch": "all",
   "description": "TCP/UDP/UNIX/IPC 连接快照",
   "agent_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "TCP 视图补空态；IPC 各视图空态文案统一"
+  "changelog": "连接表补「仅监听 / 全部」切换与服务端搜索，承接原「网络」页签"
 }

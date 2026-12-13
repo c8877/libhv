@@ -26,23 +26,14 @@ const h = require('../lib/harness')
   h.check('深链分组已加载内容',
     (await p.locator('.plg-card-t', { hasText: '防火墙' }).count()) > 0)
 
-  // ---- 主 tab 与网络子页：每层一次 push ---------------------------------
-  await p.locator('.dev-tabs .el-tabs__item', { hasText: '网络' }).first().click()
+  // ---- 主 tab：每层一次 push -------------------------------------------
+  await p.locator('.dev-tabs .el-tabs__item', { hasText: '监控' }).first().click()
   await p.waitForTimeout(900)
-  h.check('切主 tab 写入 URL', (await hash()).includes('tab=net') &&
-    (await active('.dev-tabs .el-tabs__item.is-active')).includes('网络'), await hash())
-
-  await p.locator('.net-tabs .el-tabs__item', { hasText: 'TCP' }).first().click()
-  await p.waitForTimeout(900)
-  h.check('网络子页写入 URL', (await hash()).includes('sub=tcp') &&
-    (await active('.net-tabs .el-tabs__item.is-active')).includes('TCP'), await hash())
+  h.check('切主 tab 写入 URL', (await hash()).includes('tab=monitor') &&
+    (await active('.dev-tabs .el-tabs__item.is-active')).includes('监控'), await hash())
 
   await back()
-  h.check('后退回到网络-网卡', !(await hash()).includes('sub=') &&
-    (await active('.net-tabs .el-tabs__item.is-active')).includes('网卡'), await hash())
-
-  await back()
-  h.check('再后退回到插件/安全',
+  h.check('后退回到插件/安全',
     (await hash()).includes('plugin=sysop-sec') &&
     (await active('.dev-tabs .el-tabs__item.is-active')).includes('插件') &&
     (await active('.plg-plugins .el-tabs__item.is-active')).includes('安全与账号'), await hash())
@@ -75,6 +66,14 @@ const h = require('../lib/harness')
   await back()
   h.check('后退恢复 I2C', (await hash()).includes('group=i2c') &&
     (await active('.plg-cats .el-check-tag.is-checked')).includes('I2C'), await hash())
+
+  // ---- 旧「网络」页签：改写到快照插件 -----------------------------------
+  await go('?tab=net&sub=tcp')
+  h.check('旧网络深链落到网络快照插件',
+    (await hash()).includes('plugin=sysinfo-net') &&
+    (await active('.plg-plugins .el-tabs__item.is-active')).includes('网络快照'), await hash())
+  h.check('网络快照已加载连接表',
+    (await p.locator('.plg-card-t', { hasText: '连接' }).count()) > 0)
 
   // ---- 监控子页 ---------------------------------------------------------
   await go('?tab=monitor')

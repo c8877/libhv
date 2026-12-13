@@ -89,12 +89,9 @@ const VER = '9.9.9'
 
 
   // ---- 切回随包版本，再删掉测试版本 ---------------------------------------
-  // 随包版本号随发布会变，不能写死 1.0.0：从设备列表里取 builtin 的那一版
-  const listed = await (await p.request.post(h.A + '/api/v1/agents/' + h.DEV + '/plugin', {
-    data: { op: 'plugin_list', params: {} },
-  })).json()
-  const host = ((listed.data && listed.data.items) || []).find((x) => x.id === 'sysop-host')
-  const bundledVer = ((host && host.versions) || []).find((v) => v.builtin)?.version || '1.1.0'
+  // 随包版本号随发布会变，不能写死：列表只带版本数，完整版本表在 plugin_versions 里
+  const bundledVer = ((vers.data && vers.data.items) || []).find((v) => v.builtin)?.version || ''
+  h.check('能取到随包版本号', !!bundledVer, bundledVer)
   const back = await (await api('post', '/api/v1/plugins/deploy', {
     action: 'activate', id: 'sysop-host', version: bundledVer, arch: 'x86_64', devids: [h.DEV],
   })).json()

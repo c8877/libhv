@@ -202,7 +202,7 @@
           <div class="ov-head">
             <span class="ov-title">网卡</span>
             <span class="spacer" />
-            <el-button link type="primary" size="small" @click="switchMainTab('net')">全部 →</el-button>
+            <el-button link type="primary" size="small" @click="openPluginView('sysinfo-net')">全部 →</el-button>
           </div>
           <div v-for="n in ovNics" :key="n.name" class="ov-nic">
             <span class="mono strong ov-nic-name" :title="n.name">{{ n.name }}</span>
@@ -486,11 +486,6 @@
       </el-tabs>
     </div>
 
-    <NetTab v-if="loadedTabs.net" v-show="mainTab === 'net'" ref="netTabRef"
-            :devid="devid" :is-phone="isPhone" :nics="nics" :sys-ts="sysTs"
-            :active="mainTab === 'net'" :scope="mainTab === 'net' ? subView : ''"
-            @scope="onSub" @refresh-sys="onNetRefreshSys" />
-
     <MonitorTab v-if="loadedTabs.monitor || loadedTabs.tty" ref="monitorTabRef"
                 v-show="mainTab === 'monitor' || mainTab === 'tty'"
                 :devid="devid" :view="mainTab === 'tty' ? 'tty' : 'monitor'"
@@ -523,7 +518,6 @@ const DeployHostDialog = defineAsyncComponent(() => import('@/components/DeployH
 const PluginView = defineAsyncComponent(() => import('@/components/PluginView.vue'))
 const AsyncState = defineAsyncComponent(() => import('@/components/AsyncState.vue'))
 // 网络页（网卡/TCP/UDP/UNIX/IPC）自己管采集、筛选与分页
-const NetTab = defineAsyncComponent(() => import('@/components/tabs/NetTab.vue'))
 // 监控（曲线/采样配置）与串口配置共用一个面板组件
 const MonitorTab = defineAsyncComponent(() => import('@/components/tabs/MonitorTab.vue'))
 import DictChips from '@/components/DictChips.vue'
@@ -674,7 +668,6 @@ function onPlugin(id) {
 const loadedTabs = reactive({ feat: false, net: false, monitor: false, tty: false })
 // 进程列表已并入 sysinfo-proc 插件；概览的负载/进程数只需要这份摘要
 const procSummary = ref(null)
-const netTabRef = ref(null)
 const monitorTabRef = ref(null)
 // 监控组件回传的采样配置与串口列表，只用于「导出 JSON」和串口候选，不在父组件再拉一遍
 const obsState = reactive({ series: [], ttys: [], discovered: [] })
@@ -683,13 +676,6 @@ function onObsState(st) {
   obsState.series = st.series || []
   obsState.ttys = st.ttys || []
   obsState.discovered = st.discovered || []
-}
-
-// 网卡数据随 sysinfo 下发，页签里的「刷新」要回到父组件重拉一次全量
-function onNetRefreshSys() {
-  sysFull = false
-  sysCached.value = false
-  loadSysinfo(false)
 }
 
 // 概览需要进程总数与负载；只取一页一条，不用把整张进程表拉下来
@@ -984,7 +970,6 @@ function scrollPageTop() {
 
 function prepareTab(name) {
   if (isFeatTab(name)) loadedTabs.feat = true
-  else if (name === 'net') loadedTabs.net = true
   else if (name === 'monitor') loadedTabs.monitor = true
   else if (name === 'tty') loadedTabs.tty = true
 }
@@ -1248,8 +1233,7 @@ async function loadAll(opts = {}) {
     if (!silent) ElMessage.error(fatalErr.value)
   }
   await loadSysinfo(silent)
-  if (mainTab.value === 'net') await netTabRef.value?.refresh(true)
-  else if (mainTab.value === 'overview') loadProcSummary()
+  if (mainTab.value === 'overview') loadProcSummary()
   nowTick.value = Date.now()
   if (mainTab.value === 'overview') await pullOverviewSeries(agentBase.value, devid.value, !silent)
   else if (mainTab.value === 'monitor') await monitorTabRef.value?.refresh(silent)
@@ -1452,7 +1436,6 @@ async function init() {
   subView.value = start.sub
   filePath.value = start.path
   loadedTabs.feat = false
-  loadedTabs.net = false
   loadedTabs.monitor = false
   loadedTabs.tty = false
   prepareTab(start.tab)

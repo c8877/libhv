@@ -155,6 +155,11 @@
   8 张降到 3 张就是这个规则。切换变体要重置列缓存与排序（前端已做）。
 - **筛选**：卡片头下拉（`filter`）是「换数据源」；`search` 是本地筛选当前已加载的行；
   `facets` 是状态分段（运行/停止/失败），比下拉更直观。
+  - `filter.default` 让下拉一进来就有值（连接范围「仅监听 / 全部」），不用用户先选一次；
+    `filter.options` 可以是布尔值，值会原样进 `load_params`（插件侧要按类型宽松解析）。
+  - `search.server: true` 时搜索交给插件（参数键 `search.key`，默认 `q`），输入防抖
+    `search.debounce`（默认 350ms）后重取第一页；**服务端分页的表必须用这个**，否则本地
+    只过滤当前页、总数还是错的。本地搜索只适用于一次性取全量的表。
   树/列表类卡片如果工具栏里已经有选择器，头部不要再渲染同一个 `filter`（会出现两个下拉）。
 - **昂贵操作**：`lazy` 卡片（目录扫描）首次进入只取筛选项，用户点「开始扫描」才真正执行；
   未选目标时按钮禁用，头部的「刷新」在开始前不显示（避免绕过确认直接扫整盘）。
@@ -167,6 +172,9 @@
   可用动作、`Shift+F10` 打开动作菜单、`Esc` 退出；动作结束焦点回到原行。只读表不进 Tab 序。
 - **跟随输出**：`result_refresh_ms` 的卡片默认跟随，用户可暂停/继续；暂停时退订采集而不是
   只隐藏更新。
+- **停止长任务**：声明了 `cancel_op` 的表单卡，结果区在作业未结束时显示「停止」，参数里
+  自动带上作业号（`result_job_key`）；停止后主动拉一次 `result_op`，等终态再退订。
+  `plugin-ixd.md` 要求「能开始就得能停」，不要只给「等超时」。
 - **表单**：`el-form` + `rules` 校验；必填且只有一个选项时自动带上；
   提交成功后把结果留在卡片下方（`show_result`），列表型结果不要弹窗。
 - **结构化结果**：`result_table` 让表单的结果按表格渲染（`path` 取数组，
@@ -177,6 +185,26 @@
   比对的键默认 `host` + `port`（`host_key` / `port_key` 可改，行里没有端口时用 `port` 常量，
   如 nmap 的接入固定走 22）。设备插件读不到 relay 数据，这条标注只能在管理台做；
   没有 `deploy.read` 时整列不出现。
+- **卡片级可选键**（不在上面的主表里，但渲染器都实现了，写新插件时可以直接用）：
+
+  | 键 | 作用 |
+  |---|---|
+  | `default_from` | 表单先 `load` 一份数据，再把 `{表单字段: 数据路径}` 里的当前值填进来（主机名、当前时间） |
+  | `result_title` / `result_meta` | 结果区标题与右上角标签（`{label, key, format}`） |
+  | `action_width` | 操作列宽度；默认按动作个数算 |
+  | `no_refresh` | 不给「刷新」按钮（`about` 这类静态说明） |
+  | `hide_when_empty` | 可选卡片：没有内容就整张不渲染 |
+  | `options_unique` | 表单下拉的候选去重（同一接口多条地址） |
+  | `options_exclude` | 候选里排除的值（接口下拉排除 `lo`） |
+  | `ai_map` | `{提示词字段: 表单字段}` 的改名映射（`rollback → rollback_sec`） |
+  | `ai_focus` | 字段级 ✦ 回填时读提示词里的哪个键 |
+  | `ai_skip` | 这个字段不参与 AI（接口、目标网段、过滤词） |
+  | `meta_scope` / `meta_key` | 表格可标注名称/备注：scope 名 + 行里的标识字段 |
+  | `span` | 宽屏占两列（场景表单、宽表） |
+  | `phone_width` / `phone_hide` | 手机上列宽与隐藏 |
+  | `filler` | 空白列吃掉剩余宽度，数据列保持紧凑 |
+  | `hide_empty_columns` | 整列为空的列（非 root 时的进程/PID）自动隐藏 |
+
 - **长任务**：`result_op` + `result_job_key` 把「提交一次」与「查询结果」分开。
   `submit` 返回作业号后，渲染器用 `result_op`（默认 `submit`）按 `result_refresh_ms`
   轮询，并把 `params[result_job_key]` 换成作业号；`done` / `state=done|error|cancelled`
@@ -306,7 +334,7 @@ HTTP 路径会在前端比一次内容，没变化只更新时间、不重设 `d
 ```bash
 cd rtunnel/relay/admin/web && npm run check:ui && npm run build
 ./rtunnel/tests/ui/run-ui.sh admin/plugin-bus        # 通道：订阅、推送、增量、trigger
-./rtunnel/tests/ui/run-ui.sh admin/plugins-cards     # 九插件卡片渲染
+./rtunnel/tests/ui/run-ui.sh admin/plugins-cards     # 十一插件卡片渲染
 ./rtunnel/tests/ui/run-ui.sh admin/plugin-svc admin/plugin-proc admin/plugin-dev admin/plugin-storage
 ./rtunnel/tests/ui/run-ui.sh local/page              # 本地页仍走 HTTP 且行为一致
 ```

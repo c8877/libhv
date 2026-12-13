@@ -65,42 +65,68 @@ const h = require('../lib/harness')
   h.check('接口按 sort/dir 全量排序',
     h.sorted(ascProc.entries.map((x) => x.cpu_pct), 1), ascProc.entries.slice(0, 4).map((x) => x.cpu_pct))
 
-  // ---- 网络 ----
-  await p.locator('.dev-tabs .el-tabs__item', { hasText: '网络' }).click()
-  await p.waitForSelector('.net-tabs', { timeout: 25000 })
+  // ---- 网络（插件 sysinfo-net：筛选、搜索与排序都在服务端） ----
+  await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) +
+    '?tab=plugins&plugin=sysinfo-net', { waitUntil: 'domcontentloaded' })
+  await p.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 30000 })
+  await p.waitForTimeout(800)
 
-  async function sortNet(label, dir) {
-    const [resp] = await Promise.all([
-      p.waitForResponse((r) => /\/net\?/.test(r.url()) && r.url().includes('dir=' + dir), { timeout: 30000 }),
-      p.locator('.net-table .el-table__header th', { hasText: label }).click({ position: { x: 6, y: 8 } }),
-    ])
-    await p.waitForTimeout(300)
-    return resp.json()
+  const callNet = async (params) => {
+    const r = await p.request.post(h.A + '/api/v1/agents/' + h.DEV + '/plugin', {
+      data: { op: 'plugin_call', params: { id: 'sysinfo-net', op: 'snapshot', params } },
+    })
+    const j = await r.json()
+    // relay 把 plugin_call 的 data 直接透传：j.data 就是插件返回的数据本身
+    const d = j && j.data
+    return (d && d.data) || d || {}
   }
 
-  await p.locator('.net-tabs .el-tabs__item', { hasText: 'TCP' }).click()
-  await p.waitForSelector('.net-table .el-table__body tbody tr', { timeout: 30000 })
-  await h.shot(p, 'net-tcp')
-  h.check('网络页有汇总与搜索', (await p.locator('.net-bar').innerText()).includes('监听'),
-    await p.locator('.net-bar').innerText())
-  let j2 = await sortNet('本地端口', -1)
-  let v = (j2.tcp.entries || []).map((x) => x.local_port)
-  h.check('TCP 本地端口默认降序', v.length > 1 && h.sorted(v, -1), v.slice(0, 6))
-  j2 = await sortNet('本地端口', 1)
-  v = (j2.tcp.entries || []).map((x) => x.local_port)
-  h.check('再点本地端口升序', h.sorted(v, 1), v.slice(0, 6))
+  // 连接范围：仅监听 / 全部
+  const connCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: /^连接$/ }) }).first()
+  h.check('连接表有范围筛选', (await connCard.locator('.plg-filter').count()) === 1)
+  h.check('筛选默认仅监听', (await connCard.locator('.plg-filter').innerText()).includes('仅监听'),
+    await connCard.locator('.plg-filter').innerText())
+  h.check('连接表有搜索框', (await connCard.locator('.plg-search').count()) === 1)
 
-  await p.locator('.net-tabs .el-tabs__item', { hasText: 'UNIX' }).click()
-  await p.waitForSelector('.net-table .el-table__body tbody tr', { timeout: 30000 })
-  j2 = await sortNet('路径', 1)
-  v = (j2.unix.entries || []).map((x) => x.path || '')
-  h.check('UNIX 路径升序', v.length > 1 && h.sorted(v, 1), v.slice(0, 4))
+  const listenOnly = await callNet({ scope: 'tcp', listen: true, page: 1, page_size: 40 })
+  const listenRows = (listenOnly.tcp && listenOnly.tcp.entries) || []
+  h.check('仅监听只返回 LISTEN', listenRows.length > 0 && listenRows.every((x) => x.state === 'LISTEN'),
+    [...new Set(listenRows.map((x) => x.state))])
 
-  await p.locator('.net-tabs .el-tabs__item', { hasText: 'IPC' }).click()
-  await p.waitForSelector('.net-table .el-table__body tbody tr', { timeout: 45000 })
-  j2 = await sortNet('ID', -1)
-  v = (j2.ipc.shm || []).map((x) => Number(x.id))
-  h.check('IPC ID 默认降序', v.length > 1 && h.sorted(v, -1), v.slice(0, 6))
+  const allTcp = await callNet({ scope: 'tcp', listen: false, page: 1, page_size: 40 })
+  h.check('全部模式总数不少于仅监听',
+    (allTcp.tcp && allTcp.tcp.matched || 0) >= (listenOnly.tcp && listenOnly.tcp.matched || 0),
+    [allTcp.tcp && allTcp.tcp.matched, listenOnly.tcp && listenOnly.tcp.matched])
+
+  // 服务端排序：sort/dir 由插件做，不是只排当前页
+  const desc = await callNet({ scope: 'tcp', listen: true, page: 1, page_size: 20, sort: 'local_port', dir: -1 })
+  const vd = ((desc.tcp && desc.tcp.entries) || []).map((x) => x.local_port)
+  h.check('TCP 本地端口降序', vd.length > 1 && h.sorted(vd, -1), vd.slice(0, 6))
+  const asc = await callNet({ scope: 'tcp', listen: true, page: 1, page_size: 20, sort: 'local_port', dir: 1 })
+  const va = ((asc.tcp && asc.tcp.entries) || []).map((x) => x.local_port)
+  h.check('TCP 本地端口升序', va.length > 1 && h.sorted(va, 1), va.slice(0, 6))
+
+  // 服务端搜索：q 交给插件，翻页后仍然是被过滤过的集合
+  const searched = await callNet({ scope: 'unix', page: 1, page_size: 20, q: 'socket' })
+  const unixRows = (searched.unix && searched.unix.entries) || []
+  h.check('UNIX 搜索命中都在路径里', unixRows.length > 0 &&
+    unixRows.every((x) => String(x.path || '').includes('socket')),
+    unixRows.slice(0, 3).map((x) => x.path))
+
+  // UI：点表头排序（数据走 WS 通道，只能看结果不能抓 HTTP 请求）：
+  // 第一次升序，第二次降序，说明 sort/dir 真的传下去并被插件执行了
+  const portTh = connCard.locator('.plg-table thead th', { hasText: '端口' })
+  const domPorts = async () => (await connCard.locator('.plg-table tbody tr td:nth-child(2)').allInnerTexts())
+    .map((x) => Number(x.trim())).filter((x) => !Number.isNaN(x))
+  await portTh.click({ position: { x: 6, y: 8 } })
+  await p.waitForTimeout(1200)
+  const up = await domPorts()
+  h.check('点表头一次按端口升序', up.length > 1 && h.sorted(up, 1), up.slice(0, 6))
+  await portTh.click({ position: { x: 6, y: 8 } })
+  await p.waitForTimeout(1200)
+  const down = await domPorts()
+  h.check('再点一次按端口降序', down.length > 1 && h.sorted(down, -1), down.slice(0, 6))
+  await h.shot(p, 'net-plugin')
 
   // ---- 任务列表 ----
   await p.goto(h.A + '/#/tasks')

@@ -553,7 +553,7 @@ schema 字段（设计视角，完整定义见 `plugin-ui.md` §3）：
 ```bash
 cd rtunnel/relay/admin/web && npm run check:ui && npm run build && npm run build:local
 ./rtunnel/tests/ui/run-ui.sh admin/plugin-center-ui   # 仓库/作业/上传/说明
-./rtunnel/tests/ui/run-ui.sh admin/plugins-cards      # 九插件卡片
+./rtunnel/tests/ui/run-ui.sh admin/plugins-cards      # 十一插件卡片
 ./rtunnel/tests/ui/run-ui.sh admin/plugin-grid-check  # 网格/手机表格/分组
 ./rtunnel/tests/ui/run-ui.sh admin/mobile             # 390px 导航与页头
 ./rtunnel/tests/ui/run-ui.sh local/page               # 本地页对齐

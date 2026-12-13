@@ -15,8 +15,8 @@ const h = require('../lib/harness')
   await p.waitForTimeout(8000)
 
   const tabs = await p.locator('.dev-tabs .el-tabs__item').allInnerTexts()
-  h.check('七个主 tab', tabs.length === 7 && tabs[0] === '概览' &&
-    tabs[5] === '能力' && tabs[6] === '插件', tabs)
+  h.check('六个主 tab', tabs.length === 6 && tabs[0] === '概览' &&
+    tabs[4] === '能力' && tabs[5] === '插件', tabs)
 
   const kpis = await p.locator('.ov-kpi').count()
   h.check('四个 KPI', kpis === 4, kpis)
@@ -70,12 +70,14 @@ const h = require('../lib/harness')
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '概览' }).click()
   await p.waitForTimeout(500)
 
-  await p.locator('.dev-tabs .el-tabs__item', { hasText: '网络' }).click()
-  await p.waitForTimeout(1500)
-  h.check('网络面板可见', await p.locator('.net-panel').isVisible())
-  const netTabs = await p.locator('.net-tabs .el-tabs__item').allInnerTexts()
-  h.check('网络五个子 tab', netTabs.length === 5 && netTabs[0].includes('网卡'), netTabs)
-  h.check('网卡有数据', (await p.locator('.net-table .el-table__body tbody tr').count()) >= 1)
+  // 网络已并入插件：从概览的「全部 →」直接落到网络快照
+  await p.locator('.ov-card', { hasText: '网卡' }).first()
+    .locator('button', { hasText: '全部' }).click()
+  await p.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 30000 })
+  h.check('网络快照页可见', (await p.locator('.plg-view').count()) === 1 &&
+    (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('网络快照'),
+    await p.locator('.plg-plugins .el-tabs__item.is-active').innerText().catch(() => ''))
+  h.check('连接表有数据', (await p.locator('.plg-card .plg-table tbody tr').count()) >= 1)
 
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '文件' }).click()
   await p.waitForTimeout(2000)
@@ -150,12 +152,12 @@ const h = require('../lib/harness')
   h.check('手机系统信息标签不换行', mSysLabels.every((x) => x.h <= 20), mSysLabels)
   const mHeadTop = await mp.evaluate(() => Math.round(document.querySelector('.dev-head').getBoundingClientRect().top))
   h.check('手机摘要可见', mHeadTop >= 0, mHeadTop)
-  // 手机上「网络」在「更多」下拉里
+  // 手机上「插件」在「更多」下拉里
   await mp.locator('.dev-tabbar .dev-tab-more .dev-tab').click()
   await mp.waitForSelector('.el-dropdown-menu__item:visible', { timeout: 5000 })
-  await mp.locator('.el-dropdown-menu:visible .el-dropdown-menu__item', { hasText: '网络' }).click()
+  await mp.locator('.el-dropdown-menu:visible .el-dropdown-menu__item', { hasText: '插件' }).click()
   await mp.waitForTimeout(1500)
-  h.check('手机网络面板', (await mp.locator('.net-panel').count()) === 1)
+  h.check('手机插件页', (await mp.locator('.plg-view').count()) === 1)
   h.check('手机无 JS 错误', merrs.length === 0, merrs.slice(0, 3))
   await h.shot(mp, 'smoke-mobile')
   await mctx.close()

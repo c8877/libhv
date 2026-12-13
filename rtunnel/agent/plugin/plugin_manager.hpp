@@ -58,6 +58,8 @@ struct PluginInfo {
     std::vector<PluginVersion> versions;
     std::string ui_json;
     int ui_schema = 0;           // ui_json.schema_version，缺省按 1 记
+    int ui_order = 100;          // ui_json.order：页签排序，越小越靠前
+    std::string ui_category;     // ui_json.category：功能分类（命令面板分组用）
     std::string doc_md;         // 描述符里内嵌的 Markdown（安装包 README.md 优先）
 };
 
@@ -118,6 +120,7 @@ bool validVersion(const std::string& v);
 
 // 校验 ui_json 并取出界面 schema 版本（缺省 1）。宿主与单测共用同一份判断：
 // 不是对象、版本非整数、或高于 RT_UI_SCHEMA_VERSION 都返回 false 并给出原因。
-bool parseUiSchema(const std::string& ui_json, int& schema_version, std::string& err);
+bool parseUiSchema(const std::string& ui_json, int& schema_version, std::string& err,
+                   int* order = nullptr, std::string* category = nullptr);
 
 } // namespace rtplug

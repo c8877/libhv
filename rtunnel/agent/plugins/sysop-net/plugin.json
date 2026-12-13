@@ -1,10 +1,10 @@
 {
   "id": "sysop-net",
   "name": "网络管理",
-  "version": "1.2.8",
+  "version": "1.2.10",
   "arch": "all",
   "description": "地址与路由、连通性测试、静态/DHCP 切换与回滚",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "补添加地址/路由/接口改名与地址、路由删除；静态地址支持 DNS 与回滚窗口；表单接入 AI"
+  "changelog": "网卡表补速率与收/发/错误计数（承接原「网络 → 网卡」页），并可直接启用/停用"
 }

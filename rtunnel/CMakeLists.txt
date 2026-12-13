@@ -269,12 +269,23 @@ set(RTUNNEL_HELPER_SOURCES agent/main.cpp agent/sysop_service.cpp
                             agent/sysop_host.cpp agent/sysop_proc.cpp agent/sysop_svc.cpp
                             agent/sysop_sec.cpp agent/sysop_net.cpp agent/sysop_dev.cpp
                             agent/sysop_route.cpp agent/root_helper.cpp agent/exec_service.cpp)
+# 指纹输入 = helper 的全部实现源码 + 它们 include 的 .inc / 公共库。
+# 以前只列了 main/sysop_service/root_helper：插件单独升级时改了 sysop_*.inc 或
+# sysop_route.cpp，指纹不变，设备上仍是旧 helper，运行期报「不支持的操作」。
+file(GLOB RTUNNEL_HELPER_INCS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/agent/sysop_*.inc")
 set(RTUNNEL_HELPER_INPUT "")
-foreach(src agent/main.cpp agent/sysop_service.cpp agent/sysop_service.hpp agent/root_helper.cpp agent/root_helper.hpp agent/exec_service.cpp agent/exec_service.hpp
+foreach(src ${RTUNNEL_HELPER_SOURCES}
+            agent/sysop_service.hpp agent/sysop_common.hpp agent/sysop_groups.hpp
+            ${RTUNNEL_HELPER_INCS}
+            agent/root_helper.cpp agent/root_helper.hpp agent/exec_service.cpp agent/exec_service.hpp
             common/tunnel_link.cpp common/sha256.cpp common/token_util.cpp common/gzip_util.cpp rtnp/codec.cpp)
-    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${src}" input_sha)
+    # RTUNNEL_HELPER_SOURCES 里是相对路径，.inc 是绝对路径：统一补成绝对再取哈希
+    if (NOT IS_ABSOLUTE "${src}")
+        set(src "${CMAKE_CURRENT_SOURCE_DIR}/${src}")
+    endif()
+    file(SHA256 "${src}" input_sha)
     string(APPEND RTUNNEL_HELPER_INPUT "${input_sha}")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${src}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${src}")
 endforeach()
 string(SHA256 RTUNNEL_HELPER_ID "${RTUNNEL_HELPER_INPUT}")
 add_executable(rtunnel-agent-root ${RTUNNEL_HELPER_SOURCES})

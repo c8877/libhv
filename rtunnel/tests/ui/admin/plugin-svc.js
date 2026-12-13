@@ -37,10 +37,12 @@ const h = require('../lib/harness')
   await logCard.locator('button', { hasText: '查看' }).first().click()
   await p.waitForTimeout(2500)
   const alert = (await logCard.locator('.el-alert__title').innerText().catch(() => '')).replace(/\s+/g, ' ')
+  const receipt = (await logCard.locator('.plg-receipt').innerText().catch(() => '')).replace(/\s+/g, ' ')
   const out = (await logCard.locator('.plg-result').innerText().catch(() => '')).replace(/\s+/g, ' ')
-  if (/root 辅助|root 权限/.test(alert)) {
-    // 测试环境没起 rtunnel-agent-root；真机上日志由 helper 读取
-    h.skip('日志结果有内容或说明', '测试环境没有 root 辅助服务')
+  if (/root 辅助|root 权限/.test(alert + receipt)) {
+    // 测试环境没起 rtunnel-agent-root；真机上日志由 helper 读取。
+    // 失败原因只在回执里留一条（不再同时弹顶部 alert），这里要能看到它。
+    h.check('日志读不到时回执说明原因', /root/.test(receipt) && /失败/.test(receipt), receipt.slice(0, 90))
   } else {
     h.check('日志结果有内容或说明', out.length > 20, out.slice(0, 80))
   }

@@ -40,6 +40,8 @@ const char* kOps = R"JSON([
 
 const char* kUi = R"JSON({
  "schema_version": 1,
+ "order": 100,
+ "category": "运维",
  "title": "局域网发现",
  "nav": [
   {
@@ -129,6 +131,7 @@ const char* kUi = R"JSON({
      "result_table": {
       "path": "items",
       "empty": "这个网段没扫到开着该端口的主机",
+      "note": "「接入」只在扫 22 端口时出现：装 agent 要走 SSH，别的端口探不通。",
       "known": {},
       "columns": [
        {
@@ -160,9 +163,13 @@ const char* kUi = R"JSON({
         "label": "接入",
         "client": "deploy_host",
         "perm": "deploy.write",
+        "when": {
+         "field": "ssh_open",
+         "equals": true
+        },
         "params": {
          "host": "$row.host",
-         "port": "$row.port"
+         "port": 22
         }
        }
       ]
@@ -247,6 +254,8 @@ json doScan(const json& p) {
         it["port"] = h.port;
         it["service"] = h.service;
         it["rtt_ms"] = h.rtt_ms;
+        // 这一轮只探了一个端口：只有它就是 22 时才能确定 SSH 开着
+        it["ssh_open"] = (h.port == 22);
         items.push_back(it);
     }
     json o;
@@ -269,7 +278,7 @@ extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugi
         2,
         "lan-scan",
         "局域网发现",
-        "1.0.1",
+        "1.0.2",
         "经设备扫描其所在网段，找出开着指定端口的主机",
         kUi,
         kOps,

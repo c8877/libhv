@@ -125,6 +125,33 @@ const h = require('../lib/harness')
   h.check('清除后审计记录回来', (await page.locator('.el-table__body tbody tr').count()) > 0,
     await page.locator('.el-table__body tbody tr').count())
 
+  // ---------------------------------------------------------------- 插件表格键盘
+  // 插件卡片是数据面最常用的界面：表格要能聚焦、能用方向键选行、能读出快捷键。
+  await page.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysop-svc',
+    { waitUntil: 'domcontentloaded' })
+  await page.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 30000 })
+  await page.waitForTimeout(1200)
+  const grid = page.locator('.plg-table-wrap.plg-kb').first()
+  h.check('插件表格可聚焦', (await grid.getAttribute('tabindex')) === '0', await grid.getAttribute('tabindex'))
+  h.check('插件表格声明 grid 与快捷键',
+    (await grid.getAttribute('role')) === 'grid' &&
+    (await grid.getAttribute('aria-keyshortcuts') || '').includes('Shift+F10') &&
+    (await grid.getAttribute('aria-label') || '').includes('选行'),
+    { role: await grid.getAttribute('role'), label: await grid.getAttribute('aria-label') })
+  await grid.focus()
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(200)
+  h.check('方向键在插件表格里选行', (await page.locator('.plg-kb-on').count()) === 1)
+  await page.keyboard.press('Shift+F10')
+  await page.waitForSelector('.plg-kb-menu button', { timeout: 5000 })
+  h.check('Shift+F10 打开动作菜单',
+    (await page.locator('.plg-kb-menu button').count()) >= 1)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+  h.check('Esc 关闭菜单并留在表格', (await page.locator('.plg-kb-menu button:visible').count()) === 0 &&
+    await grid.evaluate((el) => el === document.activeElement))
+  await h.shot(page, 'a11y-plugin-grid')
+
   h.check('无 JS 错误', errs.length === 0, errs)
   await ctx.close()
 

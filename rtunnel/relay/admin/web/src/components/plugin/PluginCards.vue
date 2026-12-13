@@ -19,7 +19,7 @@
         </el-select>
         <!-- 关键字筛本地已加载的行：服务/进程这种几十上百行，用不着服务端搜索 -->
         <el-input v-if="c.search" v-model="st(c).q" size="small" clearable class="plg-search"
-                  :placeholder="c.search.placeholder || '筛选'" />
+                  :placeholder="c.search.placeholder || '筛选'" @input="onSearch(c)" />
         <!-- 刷新走 trigger：复用已有订阅，只让服务端立刻重取一次，不新建连接 -->
         <span v-if="c.refresh_ms && st(c).ts" class="plg-hint plg-ts">更新于 {{ clock(st(c).ts) }}</span>
         <el-tag v-if="st(c).link === 'down'" size="small" type="warning" effect="plain">通道重连中</el-tag>
@@ -61,6 +61,11 @@
           <template v-else>
           <div class="plg-table-wrap" :class="{ 'plg-kb': (c.actions || []).length && hasAnyAction(c) }"
                :tabindex="(c.actions || []).length && hasAnyAction(c) ? 0 : undefined"
+               :role="(c.actions || []).length && hasAnyAction(c) ? 'grid' : undefined"
+               :aria-label="(c.actions || []).length && hasAnyAction(c)
+                 ? (c.title || '表格') + '：↑↓ 选行，Enter 执行，Shift+F10 打开操作菜单'
+                 : undefined"
+               :aria-keyshortcuts="(c.actions || []).length && hasAnyAction(c) ? 'ArrowUp ArrowDown Enter Shift+F10' : undefined"
                :ref="(el) => setTableWrap(c, el)"
                @keydown="(e) => onTableKey(c, e)"
                @focus="onTableFocus(c)"
@@ -257,6 +262,9 @@
                 {{ m.label }}{{ fmt(vget(st(c).result, m.key), m.format) }}
               </el-tag>
               <span class="spacer" />
+              <!-- 作业式长任务（nmap 扫描）：能开始就得能停，等超时不是停止 -->
+              <el-button v-if="c.cancel_op && resultBusy(c)" size="small" :loading="st(c).cancelling"
+                         @click="cancelResult(c)">停止</el-button>
               <el-tag v-if="c.result_refresh_ms && st(c).resultPaused" size="small" type="info" effect="plain">已暂停</el-tag>
               <el-button v-if="c.result_refresh_ms" link size="small" @click="toggleResultPause(c)">
                 {{ st(c).resultPaused ? '继续跟随' : '暂停跟随' }}
@@ -344,11 +352,15 @@
               {{ st(c).stream.on ? '已连接' : '未连接' }}
             </el-tag>
             <span class="spacer" />
+            <!-- 收到的原始字节不丢：文本模式按 UTF-8 显示，HEX 模式按字节显示 -->
+            <el-button link size="small" @click="st(c).stream.hex = !st(c).stream.hex">
+              {{ st(c).stream.hex ? '文本' : 'HEX' }}
+            </el-button>
             <el-button link size="small" @click="clearStream(c)">清空</el-button>
-            <el-button link size="small" @click="copyText(st(c).stream.buf)">复制</el-button>
+            <el-button link size="small" @click="copyText(streamText(c))">复制</el-button>
           </div>
           <el-alert v-if="st(c).stream.err" type="error" :closable="false" show-icon :title="st(c).stream.err" />
-          <pre :ref="(el) => setStreamRef(c, el)" class="plg-pre plg-stream-out">{{ st(c).stream.buf || c.empty || '未连接' }}</pre>
+          <pre :ref="(el) => setStreamRef(c, el)" class="plg-pre plg-stream-out">{{ streamText(c) || c.empty || '未连接' }}</pre>
           <div v-if="c.allow_input !== false" class="plg-stream-in">
             <el-input v-model="st(c).stream.input" size="small" :placeholder="st(c).stream.ro ? '只读模式' : '输入内容，回车发送'"
                       :disabled="!st(c).stream.on || st(c).stream.ro" @keyup.enter="sendStream(c)" />
@@ -474,7 +486,7 @@ function st(c) {
       receipt: null,
       // 日志跟随暂停：暂停时保留内容，恢复后立刻补一次
       resultPaused: false,
-      stream: { on: false, connecting: false, ro: false, err: '', buf: '', input: '' },
+      stream: { on: false, connecting: false, ro: false, err: '', buf: '', hex: false, raw: [], rawLen: 0, input: '' },
     }
   }
   return state[key]
@@ -549,6 +561,11 @@ function cardParams(c, extra) {
   const v = variantOf(c)
   const out = Object.assign({}, c.params || {}, c.load_params || {}, (v && v.load_params) || {}, extra || {})
   if (c.filter && s.filter !== '' && s.filter !== undefined && s.filter !== null) out[c.filter.key] = s.filter
+  // 服务端搜索：本地只过滤当前页会给出错误的总数，交给插件按 q 过滤
+  if (c.search && c.search.server) {
+    const q = String(s.q || '').trim()
+    if (q) out[c.search.key || 'q'] = q
+  }
   if (c.type === 'tree' && s.treePath) out.path = s.treePath
   if (c.server_page) {
     out.page = s.page
@@ -722,6 +739,42 @@ function resultFinished(c) {
   if (c.result_done_field ? d[c.result_done_field] : d.done) return true
   return d.state === 'done' || d.state === 'error' || d.state === 'cancelled'
 }
+// 作业还在跑：running / cancelling / 没有终态时才算忙；
+// idle 是「还没有作业」，不算忙，也不给停止按钮。
+function resultBusy(c) {
+  const d = st(c).result
+  if (!d) return false
+  if (resultFinished(c)) return false
+  return d.state !== 'idle'
+}
+// 停止作业：先让设备杀进程组，再拉一次终态把结果区收敛到 cancelled
+async function cancelResult(c) {
+  const s = st(c)
+  if (s.cancelling) return
+  s.cancelling = true
+  try {
+    const r = await call(c.cancel_op, resultParams(c, s.resultParams))
+    if (!r || r.ok !== true) {
+      setReceipt(c, false, '停止失败：' + ((r && r.error) || '设备没有响应'),
+        { kind: 'action', a: { label: '停止', op: c.cancel_op, params: s.resultParams }, row: null })
+      ElMessage.error((r && r.error) || '停止失败')
+      return
+    }
+    setReceipt(c, true, '已请求停止，等待设备收尾')
+    // 终态由 result_op 轮询带回来；这里主动拉一次，避免用户以为没反应
+    const q = c.result_op || c.submit
+    const t = await call(q, resultParams(c, s.resultParams))
+    if (t && t.ok === true) {
+      s.result = t.data || {}
+      if (resultFinished(c)) stopResult(c)
+    }
+  } catch (e) {
+    ElMessage.error(e.message || String(e))
+  } finally {
+    s.cancelling = false
+  }
+}
+
 function resultText(c) {
   const d = st(c).result
   if (!d) return ''
@@ -755,6 +808,21 @@ function filterOptions(c) {
     value: f.option_value ? x[f.option_value] : (x.value !== undefined ? x.value : (x.id !== undefined ? x.id : x)),
   }))
 }
+// 搜索输入：本地搜索只影响当前页，翻页即可，不用请求；
+// 服务端搜索要防抖 350ms 再取，避免每敲一个字符就打一次设备。
+const searchTimers = new Map()
+function onSearch(c) {
+  const s = st(c)
+  s.page = 1
+  if (!c.search || !c.search.server) return
+  const key = cardKey(c)
+  clearTimeout(searchTimers.get(key))
+  searchTimers.set(key, setTimeout(() => {
+    searchTimers.delete(key)
+    loadCard(c)
+  }, Number(c.search.debounce) || 350))
+}
+
 function onFacet(c) {
   st(c).page = 1
 }
@@ -771,6 +839,11 @@ function initFilter(c) {
   if (!f || s.filter !== '') return false
   const opts = filterOptions(c)
   if (!opts.length) return false
+  // 有默认值就直接用：连接范围（仅监听/全部）这类不需要用户先选一次
+  if (f.default !== undefined) {
+    s.filter = f.default
+    return false
+  }
   // 只有声明了 auto_first 才自动选第一个：扫描类操作（总线探测、射频扫描）
   // 不该因为选项只有一个就被自动触发。
   if (f.auto_first) {
@@ -927,7 +1000,7 @@ function rows(c) {
     }))
   }
   const q = String(st(c).q || '').trim().toLowerCase()
-  if (!q || !c.search) return list
+  if (!q || !c.search || c.search.server) return list
   const keys = (c.search.keys && c.search.keys.length) ? c.search.keys : null
   return list.filter((r) => {
     if (!r || typeof r !== 'object') return false
@@ -1866,8 +1939,33 @@ function scrollStream(c) {
   const el = streamRefs[cardKey(c)]
   if (el) el.scrollTop = el.scrollHeight
 }
+// HEX 视图：每行 16 字节，右侧跟可打印字符，和串口调试工具的常见排布一致
+function hexDump(bytes) {
+  const lines = []
+  for (let i = 0; i < bytes.length; i += 16) {
+    const chunk = bytes.subarray(i, i + 16)
+    const hex = Array.from(chunk).map((b) => b.toString(16).padStart(2, '0')).join(' ')
+    let asc = ''
+    for (const b of chunk) asc += b >= 32 && b < 127 ? String.fromCharCode(b) : '.'
+    lines.push(i.toString(16).padStart(8, '0') + '  ' + hex.padEnd(47, ' ') + '  ' + asc)
+  }
+  return lines.join('\n')
+}
+function streamText(c) {
+  const s = st(c).stream
+  if (!s.hex) return s.buf
+  if (!s.raw.length) return ''
+  const total = s.raw.reduce((n, x) => n + x.length, 0)
+  const all = new Uint8Array(total)
+  let off = 0
+  for (const x of s.raw) { all.set(x, off); off += x.length }
+  return hexDump(all)
+}
 function clearStream(c) {
-  st(c).stream.buf = ''
+  const s = st(c).stream
+  s.buf = ''
+  s.raw = []
+  s.rawLen = 0
 }
 function b64Of(text) {
   const bytes = new TextEncoder().encode(text)
@@ -1917,8 +2015,14 @@ function openStream(c) {
   }
   ws.onmessage = (ev) => {
     let text
-    if (typeof ev.data === 'string') text = ev.data
-    else text = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(ev.data))
+    let bytes = null
+    if (typeof ev.data === 'string') {
+      text = ev.data
+      bytes = new TextEncoder().encode(ev.data)
+    } else {
+      bytes = new Uint8Array(ev.data)
+      text = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
+    }
     // 控制帧：open_ok / error；其余都按设备输出处理
     if (text[0] === '{' && text.indexOf('"op"') > 0 && text.length < 4096) {
       try {
@@ -1928,6 +2032,13 @@ function openStream(c) {
       } catch (e) { /* 不是 JSON，按普通输出显示 */ }
     }
     s.buf += text
+    s.raw.push(bytes)
+    s.rawLen += bytes.length
+    // 只留最近 150KB：串口刷屏时页面不能跟着涨内存
+    while (s.rawLen > 160000 && s.raw.length > 1) {
+      s.rawLen -= s.raw[0].length
+      s.raw.shift()
+    }
     if (s.buf.length > 200000) s.buf = s.buf.slice(-150000)
     scrollStream(c)
   }
@@ -1952,7 +2063,8 @@ function sendStream(c) {
   const data = s.input
   if (!data) return
   s.input = ''
-  ws.send(JSON.stringify({ op: 'write', data: b64Of(data + (c.send_cr === false ? '' : '\r')) }))
+  const eol = st(c).form.crlf ? '\r\n' : (c.send_cr === false ? '' : '\r')
+  ws.send(JSON.stringify({ op: 'write', data: b64Of(data + eol) }))
 }
 
 onMounted(() => {

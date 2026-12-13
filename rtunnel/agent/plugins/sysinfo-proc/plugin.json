@@ -1,10 +1,10 @@
 {
   "id": "sysinfo-proc",
   "name": "进程快照",
-  "version": "1.2.6",
+  "version": "1.2.7",
   "arch": "all",
   "description": "进程列表、详情与 CPU 采样缓存",
   "agent_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "概览补开机时长，去掉开发向的采样窗口；说明内存与负载口径"
+  "changelog": "进程表补服务端搜索；结束/强杀的确认点名进程与 PID"
 }

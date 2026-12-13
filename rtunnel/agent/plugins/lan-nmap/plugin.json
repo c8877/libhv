@@ -1,10 +1,10 @@
 {
   "id": "lan-nmap",
   "name": "局域网 nmap",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "arch": "all",
   "description": "经设备做 nmap 场景扫描：主机发现、端口、服务版本、系统识别与 NSE 脚本",
   "agent_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "扫描结果按部署库标注「已登记 / 新主机」（按 host:22 比对）"
+  "changelog": "「接入」只在 22/tcp 开放时出现，端口固定 22"
 }

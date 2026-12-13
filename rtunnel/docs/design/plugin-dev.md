@@ -204,7 +204,12 @@ endif()
 
 - 新的 `plugin.json` / `README.md` 会自动随 `stage_plugins.sh` 进包；不要手写复制步骤。
 - 新插件还要登记到两处：`RTUNNEL_PLUGIN_DESCS`（版本一致性校验）与
-  `relay/admin/backend/device/sysop_route.cpp`（如果它属于系统运维）。
+  `agent/sysop_route.cpp`（如果它要走系统运维的 op 分发）。页签顺序与分类**不用登记**：
+  在 `kUi` 里写 `"order": 120, "category": "运维"` 即可，前端按 `order` 排、命令面板按分类分组。
+- **改动特权 op 的插件不能只发插件**：helper 的兼容指纹覆盖 `agent/sysop_*.cpp`、
+  `agent/sysop_*.inc` 与 `agent/sysop_route.cpp`。这些文件变了，指纹就变，设备上必须
+  重装 agent（换 helper），否则运行期会报「不支持的操作」或跑旧逻辑。只改 `kUi`、
+  只读 op、或纯前端行为不受这条约束。
 
 ## 8. 构建与本地验证
 

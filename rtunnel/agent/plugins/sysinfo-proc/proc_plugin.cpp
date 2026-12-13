@@ -127,6 +127,8 @@ const char* kOps = R"JSON([
 
 const char* kUi = R"JSON({
  "schema_version": 1,
+ "order": 70,
+ "category": "快照",
  "title": "进程快照",
  "nav": [
   {
@@ -270,6 +272,11 @@ const char* kUi = R"JSON({
      ],
      "sub": "按 CPU 默认排序；行内可控信号（由 sysop-proc 执行）",
      "empty": "没有匹配的进程",
+     "search": {
+      "server": true,
+      "placeholder": "进程名 / 用户 / 命令行",
+      "key": "q"
+     },
      "server_page": true,
      "total_path": "matched",
      "default_sort": {
@@ -297,7 +304,7 @@ const char* kUi = R"JSON({
         "signal": 15
        },
        "danger": true,
-       "confirm": "向该进程发送 SIGTERM？"
+       "confirm": "$row.comm（PID $row.pid）将收到 SIGTERM。"
       },
       {
        "label": "强杀",
@@ -309,7 +316,7 @@ const char* kUi = R"JSON({
         "signal": 9
        },
        "danger": true,
-       "confirm": "SIGKILL 无法被捕获，确认强杀？"
+       "confirm": "$row.comm（PID $row.pid）将被立即强杀，SIGKILL 无法被捕获。"
       },
       {
        "label": "暂停",
@@ -320,7 +327,7 @@ const char* kUi = R"JSON({
         "pid": "$row.pid",
         "signal": 19
        },
-       "confirm": "发送 SIGSTOP 暂停该进程？"
+       "confirm": "$row.comm（PID $row.pid）将被暂停。"
       },
       {
        "label": "继续",
@@ -414,7 +421,7 @@ const char* kUi = R"JSON({
      "submit_plugin": "sysop-proc",
      "write": true,
      "submit_text": "发送",
-     "confirm": "信号会立即作用于目标进程，继续？"
+     "confirm": "信号会立即作用于 PID $form.pid。"
     }
    ]
   }
@@ -425,7 +432,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-proc",
     "进程快照",
-    "1.2.6",
+    "1.2.7",
     "进程列表、详情、信号与 CPU 采样缓存",
     kUi,
     kOps,

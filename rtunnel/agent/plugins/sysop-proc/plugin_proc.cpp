@@ -41,6 +41,8 @@ const char* kOps = R"JSON([
 
 const char* kUi = R"JSON({
  "schema_version": 1,
+ "order": 20,
+ "category": "运维",
  "title": "诊断与跟踪",
  "nav": [
   {
