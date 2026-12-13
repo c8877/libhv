@@ -129,6 +129,7 @@ const char* kUi = R"JSON({
      "result_table": {
       "path": "items",
       "empty": "这个网段没扫到开着该端口的主机",
+      "known": {},
       "columns": [
        {
         "key": "host",
@@ -268,7 +269,7 @@ extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugi
         2,
         "lan-scan",
         "局域网发现",
-        "1.0.0",
+        "1.0.1",
         "经设备扫描其所在网段，找出开着指定端口的主机",
         kUi,
         kOps,

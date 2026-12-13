@@ -332,7 +332,7 @@ relay 侧插件平台接口：
 
 - `rtunnel-plugin-test`：随包加载、版本信息、安装/覆盖/删除/回落、非法文件名、非 ELF、
   未声明 op、rescan 不卸载；覆盖 `.so` 与 tar.gz 两种安装包。
-- `rtunnel/tests/ui/admin/plugins.js`：9 个功能插件都在、schema/文档/版本列表、
+- `rtunnel/tests/ui/admin/plugins.js`：11 个功能插件都在、schema/文档/版本列表、
   只读入口拒绝写 op、卸载后 sysop 入口报明确原因、重载恢复、页面渲染。
 - `rtunnel/tests/ui/admin/plugin-platform.js`：上传→入库→文档→批量安装→切换版本→
   删除版本，全部经 relay 调度器与真实设备完成。

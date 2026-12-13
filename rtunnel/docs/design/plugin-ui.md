@@ -173,6 +173,10 @@
   `columns` 与 table 卡同构，`expand` 给展开行、`actions` 给行级 `client` 动作，
   `more_key` 说明被裁掉多少条）。扫描、探测这类「提交一次、返回一批行」的表单用它，
   不要把 JSON 塞进 `pre`。
+- `result_table.known` 让结果与 relay 的部署主机库比对，加一列「已登记 / 新主机」：
+  比对的键默认 `host` + `port`（`host_key` / `port_key` 可改，行里没有端口时用 `port` 常量，
+  如 nmap 的接入固定走 22）。设备插件读不到 relay 数据，这条标注只能在管理台做；
+  没有 `deploy.read` 时整列不出现。
 - **长任务**：`result_op` + `result_job_key` 把「提交一次」与「查询结果」分开。
   `submit` 返回作业号后，渲染器用 `result_op`（默认 `submit`）按 `result_refresh_ms`
   轮询，并把 `params[result_job_key]` 换成作业号；`done` / `state=done|error|cancelled`

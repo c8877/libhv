@@ -301,6 +301,8 @@ json resultTable() {
     return json{{"path", "hosts"},
                 {"empty", "没有扫到主机。先确认网段与 nmap 是否可用"},
                 {"more_key", "hosts_dropped"},
+                // 接入走 22 端口：按 host:22 与部署库比对
+                {"known", json{{"port", 22}}},
                 {"expand", json{{"path", "ports"}, {"columns", pc}, {"empty", "这个主机没有端口信息"}}},
                 {"columns", cols},
                 {"actions", json::array({json{{"label", "接入"}, {"client", "deploy_host"},
@@ -629,7 +631,7 @@ extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugi
         RT_PLUGIN_ABI,
         "lan-nmap",
         "局域网 nmap",
-        "1.0.0",
+        "1.0.1",
         "经设备做 nmap 场景扫描：端口、服务版本、系统识别、NSE 脚本",
         nullptr,   // ui_json 在 entry 里填，见下
         kOps,

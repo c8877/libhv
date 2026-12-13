@@ -150,6 +150,10 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   采样、后台线程与缓存都在插件里，核心 `agent/sysinfo_bridge.cpp` 只做透传；
   `/api/v1/{procs,net,storage}` 与 PROC_REQ/NET_REQ/STORAGE_REQ 共用这条桥。
   推送快照由插件返回**明文**，gzip 与分片在核心做（ABI 不传二进制）。
+- 局域网是两个独立插件：`lan-scan`（内置 TCP / nmap 快扫，零依赖）与 `lan-nmap`
+  （七个 nmap 场景，作业式长任务）。扫描在设备上执行、走 `plugin_call`，没有独立的
+  `SCAN_REQ`/`NMAP_REQ` 帧；「接入」是管理台的 client 动作（打开部署对话框），
+  已登记状态由结果表 `result_table.known` 在管理台标注。
   进程信号仍走 `sysop-proc` 的 `proc_signal`。
 - 生命周期在 `agent/plugin/plugin_manager.cpp`：版本目录
   `<primary>/<id>/versions/<ver>/`、`current` 软链、状态文件记 enabled/active/previous；
@@ -176,7 +180,7 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - 安装脚本要建好两个可写目录并交给运行用户：`/opt/data/plugins`（插件版本目录）与
   `/opt/data/files`（含 `files/plugins/stage`，relay 推包落脚点）。`/opt/data` 是
   `root:rtunnel 0750`，agent 自己建不了；缺 `files` 时批量部署只会报一句「无法创建暂存目录」。
-- 插件版本独立于 agent 版本、随内容递增（当前 `1.1.0`）：改插件实现就同步改
+- 插件版本独立于 agent 版本、随内容递增（各插件版本见 `plugin.json`）：改插件实现就同步改
   `plugins/<id>/plugin.json` 与描述符里的版本，否则仓库里永远只有 1.0.0，设备也永远显示「随包」。
 - 插件包与随包插件都带 `plugin.json`/`README.md`：CMake 构建后复制到
   `<build>/plugins/<id>/`，打包用 `deploy/stage_plugins.sh` 收集，缺文档时设备端没有说明。

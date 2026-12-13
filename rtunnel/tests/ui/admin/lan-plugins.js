@@ -46,6 +46,27 @@ const h = require('../lib/harness')
   h.check('结果行带端口', (await tbl.innerText()).includes(agentPort), await tbl.innerText())
   h.check('结果行有接入', (await tbl.locator('button', { hasText: '接入' }).count()) >= 1)
 
+  // 已登记标注：设备插件读不到 relay 的部署库，这一列由管理台比对
+  const head = (await tbl.locator('thead th').allInnerTexts()).map((x) => x.trim())
+  h.check('结果表有登记状态列', head.includes('状态'), head.join(','))
+  h.check('没登记过的主机标为新主机', (await tbl.innerText()).includes('新主机'),
+    (await tbl.innerText()).slice(0, 120))
+
+  const created = await p.request.post(h.A + '/api/v1/deploy/hosts', {
+    data: { name: 'ui-scan', host: '127.0.0.1', port: Number(agentPort),
+            username: 'root', auth: 'password', secret: 'ui-test' },
+  })
+  const cj = await created.json()
+  h.check('能登记一台主机用于比对', !!(cj && cj.id), cj)
+  await scanCard.locator('button', { hasText: /^扫描$/ }).click()
+  await p.waitForFunction(() => {
+    const el = document.querySelector('.plg-result-table')
+    return !!el && el.innerText.includes('已登记')
+  }, null, { timeout: 20000 }).catch(() => {})
+  h.check('登记过的主机标为已登记', (await tbl.innerText()).includes('已登记'),
+    (await tbl.innerText()).slice(0, 120))
+  if (cj && cj.id) await p.request.delete(h.A + '/api/v1/deploy/hosts/' + cj.id)
+
   // 接入：打开部署对话框，目标与经哪台设备都写清
   // Element 的表头排序与单元格里各有一批隐藏按钮，按可见性取行内「接入」
   await tbl.locator('button:visible', { hasText: '接入' }).first().click()

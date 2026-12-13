@@ -300,6 +300,14 @@
                     <span v-else :class="{ mono: col.format === 'mono' }">{{ fmt(row[col.key], col.format, col) }}</span>
                   </template>
                 </el-table-column>
+                <!-- 与 relay 的部署库比对：扫到的主机是「已登记」还是「新主机」。
+                     设备插件读不到 relay 数据，这条标注只能在管理台做。 -->
+                <el-table-column v-if="c.result_table.known && knownHosts" label="状态" width="86" align="center">
+                  <template #default="{ row }">
+                    <el-tag v-if="isKnown(c, row)" size="small" type="info" effect="plain">已登记</el-tag>
+                    <el-tag v-else size="small" type="success" effect="plain">新主机</el-tag>
+                  </template>
+                </el-table-column>
                 <el-table-column v-if="resultActions(c).length" label="操作" width="90" align="right">
                   <template #default="{ row }">
                     <el-button v-for="a in resultActions(c)" :key="a.label" link size="small" type="primary"
@@ -412,7 +420,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { pluginBus, closePluginBus } from '@/shared/plugin-bus.js'
@@ -673,6 +681,35 @@ function resultActions(c) {
   if (!t) return []
   return (t.actions || []).filter((a) => !a.perm || props.isLocal || can(a.perm))
 }
+// ------------------------------------------------------------ 已登记标注
+// 结果表声明 known 后，按 relay 的部署库标注每一行（设备插件看不到这份数据）。
+// 只读，不写设备；没有 deploy.read 时整列不出现，而不是显示一排「新主机」。
+const knownHosts = ref(null)
+let knownLoading = false
+async function refreshKnownHosts() {
+  if (props.isLocal || !can('deploy.read')) { knownHosts.value = new Set(); return }
+  if (knownLoading) return
+  knownLoading = true
+  try {
+    const r = await Api.get('/api/v1/deploy/hosts')
+    const set = new Set()
+    for (const h of (r && r.items) || []) set.add(h.host + ':' + Number(h.port || 22))
+    knownHosts.value = set
+  } catch (e) {
+    knownHosts.value = new Set()
+  } finally {
+    knownLoading = false
+  }
+}
+function isKnown(c, row) {
+  const k = c && c.result_table && c.result_table.known
+  if (!k || !knownHosts.value) return false
+  const host = row[k.host_key || 'host']
+  if (!host) return false
+  const port = k.port !== undefined ? k.port : (row[k.port_key || 'port'] || 22)
+  return knownHosts.value.has(String(host) + ':' + Number(port))
+}
+
 // 结果里的「接入」这类动作不在设备上执行：交给管理台打开部署对话框。
 // 插件只声明 client + params，渲染器负责把行数据代进去。
 function runClientAction(c, a, row) {
@@ -1766,6 +1803,7 @@ function resultParams(c, params) {
 }
 function armResult(c, params) {
   stopResult(c)
+  if (c.result_table && c.result_table.known) refreshKnownHosts()
   if (!c.result_refresh_ms || !c.show_result) return
   const op = c.result_op || c.submit
   const q = resultParams(c, params)
@@ -1921,6 +1959,7 @@ onMounted(() => {
   props.cards.forEach((c) => {
     initForm(c)
     initMeta(c)
+    if (c.result_table && c.result_table.known) refreshKnownHosts()
     if (c.options_load) loadOptions(c)
     if (!c.lazy) loadCard(c)
     armRefresh(c)

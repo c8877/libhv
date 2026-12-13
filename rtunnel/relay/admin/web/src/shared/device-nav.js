@@ -81,7 +81,7 @@ export function tabLabel(name) {
 // ---------------------------------------------------------------- 设备页 URL
 // 设备页的所有层级都在 hash 的 query 里，前进/后退才能一层层退回去：
 //   tab   主页签（概览省略）       plugin 插件页当前插件（仅 tab=plugins；默认插件不写）
-//   group 插件内分组（仅 tab=plugins）  sub 子页（网络 scope / 监控视图 / 局域网场景）
+//   group 插件内分组（仅 tab=plugins）  sub 子页（网络 scope / 监控视图）
 //   path  文件管理器当前目录（仅 tab=file）
 // 默认值不写进 URL；无关层级自动清掉，避免复制链接带上一堆状态。
 // 旧的 tab=sysop&cat=..&peri=.. 链接在读入时改写成插件页，不保留第二套层级。

@@ -623,7 +623,7 @@ const MAIN_TABS = DEVICE_TABS.map((t) => ({
   sep: !!(GROUP_OF[t.name] && GROUP_OF[t.name].first && t.name !== 'overview'),
 }))
 // 页签的可见性必须和面板的 v-if 完全一致。曾经只有面板带权限判断、页签栏不判断，
-// 结果没权限的账号能看到「服务 / 进程 / 系统运维 / 插件 / 局域网」页签，点进去一片空白，
+// 结果没权限的账号能看到「网络 / 插件」页签，点进去一片空白，
 // 看起来就像「功能没做出来」。
 const canPlugins = computed(() => isLocal.value || can('device.plugin.read'))
 
@@ -1067,7 +1067,7 @@ function onPluginGroup(g) {
   navTo({ group: v })
 }
 
-// 网络 scope / 监控视图 / 局域网场景：只在当前页签内切换子页
+// 网络 scope / 监控视图：只在当前页签内切换子页
 function onSub(v) {
   if (v === subView.value) return
   subView.value = v
@@ -1431,7 +1431,7 @@ function stopTimer() {
 
 async function init() {
   stopTimer()
-  // 本地页没有局域网等能力：把 URL 里不可用的页签/分组纠正掉，避免地址与实际界面不一致
+  // 本地页没有管理台能力：把 URL 里不可用的页签/分组纠正掉，避免地址与实际界面不一致
   const canonical = clampTab(deviceNavQuery(route.query, {}, { isLocal: isLocal.value }))
   if (!sameNavQuery(canonical, route.query)) {
     router.replace({ path: route.path, query: canonical }).catch(() => {})
