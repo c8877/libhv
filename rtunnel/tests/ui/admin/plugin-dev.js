@@ -40,7 +40,8 @@ const h = require('../lib/harness')
   // I2C：地址扫描要能选总线（有总线时下拉非空），不自动触发扫描
   await p.locator('.plg-cats .el-check-tag', { hasText: 'I2C' }).first().click()
   await p.waitForTimeout(900)
-  const scan = p.locator('.plg-card').filter({ hasText: '地址扫描' }).first()
+  // 按卡片标题定位：「总线」卡的说明里也有「扫描」字样，按整卡文本会选错
+  const scan = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: '地址扫描' }) }).first()
   h.check('I2C 扫描有总线筛选', (await scan.locator('.plg-filter').count()) > 0, '')
   const buses = (await scan.locator('.plg-table tbody tr, .el-empty').count())
   h.check('I2C 总线表或空态已渲染', buses >= 0, '')
