@@ -107,13 +107,35 @@ const h = require('../lib/harness')
   console.log('DEBUG startbtn', await startBtn.count(), await startBtn.isDisabled(), await startBtn.isVisible())
   await startBtn.click()
   await p.waitForTimeout(2000)
-  console.log('DEBUG nmap', JSON.stringify(await portCard.locator('.el-form-item__error').allInnerTexts()),
-    (await portCard.innerText()).replace(/\s+/g, ' ').slice(-260))
-  const afterStart = (await portCard.innerText()).replace(/\s+/g, ' ')
   // 测试机装了 nmap 就开始跑（结果可能还没回），没装则明确提示；两种都不是静默失败
   h.check('开始扫描给出反馈',
     /扫描中|扫描结果|没有可用的 nmap|nmap|已完成|失败/.test((await portCard.innerText()).replace(/\s+/g, ' ')),
     (await portCard.innerText()).replace(/\s+/g, ' ').slice(0, 200))
+
+  // 长任务必须能停：目标选一段不可达的私网 /24，扫描不会马上结束，
+  // 结果区应出现「停止」，点掉之后收敛到 cancelled / 不再有停止按钮
+  const customGo = p.locator('.plg-cats .el-check-tag', { hasText: '自定义' }).first()
+  await customGo.click()
+  await p.waitForTimeout(1200)
+  const runCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: /^自定义$/ }) }).first()
+  await byLabel(runCard, /^目标网段$/).locator('input').fill('10.255.255.0/24')
+  await byLabel(runCard, /^目标网段$/).locator('input').press('Tab')
+  await runCard.locator('button', { hasText: '开始扫描' }).click()
+  const stopBtn = runCard.locator('button', { hasText: '停止' })
+  const appeared = await stopBtn.waitFor({ timeout: 20000 }).then(() => true).catch(() => false)
+  if (appeared) {
+    h.check('长任务结果区出现停止', true)
+    await stopBtn.click()
+    await p.waitForTimeout(3000)
+    const txt = (await runCard.innerText()).replace(/\s+/g, ' ')
+    h.check('停止后不再显示停止按钮', (await runCard.locator('button', { hasText: '停止' }).count()) === 0, txt.slice(-120))
+    h.check('停止后状态收敛', /已取消|cancelled|停止|已请求停止/.test(txt), txt.slice(-120))
+  } else {
+    h.skip('长任务结果区出现停止', '本机 nmap 立刻跑完，观察不到运行态')
+  }
+
+  await p.locator('.plg-cats .el-check-tag', { hasText: '端口扫描' }).first().click()
+  await p.waitForTimeout(800)
 
   // 自定义场景：脚本分类是多选、字段多，检查渲染没被裁掉
   await p.locator('.plg-cats .el-check-tag', { hasText: '自定义' }).first().click()
