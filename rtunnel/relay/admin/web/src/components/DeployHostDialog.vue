@@ -172,7 +172,9 @@ async function submit() {
   deploying.value = true
   jobError.value = ''
   try {
-    const h = await Api.post('/api/v1/deploy/hosts', {
+    // 同一 host:port 已经登记过就更新凭据，不要再插一条：扫描结果里反复点「接入」
+    // 很容易把「部署 → 主机」堆成一串重复记录。
+    const body = {
       name: form.host,
       host: form.host,
       port: form.port,
@@ -181,8 +183,18 @@ async function submit() {
       sudo: form.sudo,
       note: `经 ${props.devid} 接入`,
       secret: form.secret,
-    })
-    const hostId = h && h.id
+    }
+    let hostId = 0
+    const list = await Api.get('/api/v1/deploy/hosts').catch(() => null)
+    const hit = ((list && list.items) || []).find(
+      (x) => x.host === form.host && Number(x.port) === Number(form.port))
+    if (hit) {
+      await Api.put('/api/v1/deploy/hosts/' + hit.id, body)
+      hostId = hit.id
+    } else {
+      const h = await Api.post('/api/v1/deploy/hosts', body)
+      hostId = (h && h.id) || 0
+    }
     if (!hostId) throw new Error('登记主机失败')
 
     const p = await Api.post(`/api/v1/deploy/hosts/${hostId}/probe`, { via_devid: props.devid })
