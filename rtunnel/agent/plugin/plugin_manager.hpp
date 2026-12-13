@@ -57,6 +57,7 @@ struct PluginInfo {
     std::vector<OpInfo> ops;
     std::vector<PluginVersion> versions;
     std::string ui_json;
+    int ui_schema = 0;           // ui_json.schema_version，缺省按 1 记
     std::string doc_md;         // 描述符里内嵌的 Markdown（安装包 README.md 优先）
 };
 
@@ -114,5 +115,9 @@ std::string hostRootCall(const std::string& op, const std::string& params_json, 
 
 bool validId(const std::string& id);
 bool validVersion(const std::string& v);
+
+// 校验 ui_json 并取出界面 schema 版本（缺省 1）。宿主与单测共用同一份判断：
+// 不是对象、版本非整数、或高于 RT_UI_SCHEMA_VERSION 都返回 false 并给出原因。
+bool parseUiSchema(const std::string& ui_json, int& schema_version, std::string& err);
 
 } // namespace rtplug

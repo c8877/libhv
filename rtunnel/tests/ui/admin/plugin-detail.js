@@ -78,16 +78,38 @@ const ID = 'sysop-host'
   h.check('部署记录列齐全', jobHeads.includes('设备') && jobHeads.includes('状态'), jobHeads)
 
   // 部署对话框：版本可切、设备可选、创建作业
+  // 先建一个只含这台设备的权限组，用「按分组」一键填入
+  let gid = 0
+  const devs = await (await api('get', '/api/v1/agents')).json()
+  const devid = (Array.isArray(devs) && devs[0] && devs[0].devid) || ''
+  if (devid) {
+    const g = await (await api('post', '/api/v1/permission/groups', {
+      name: 'UI 部署组', resources: [], devices: [devid], ports: '*',
+    })).json()
+    if (g && g.ok !== false && g.id) gid = g.id
+    else if (g && g.data && g.data.id) gid = g.data.id
+  }
   await p.locator('.panel-head button', { hasText: '部署…' }).click()
   await p.waitForSelector('.el-dialog:visible', { timeout: 8000 })
   await p.waitForTimeout(500)
   const dlg = (await p.locator('.el-dialog:visible').innerText()).replace(/\s+/g, ' ')
   h.check('部署对话框带插件与版本', /部署到设备/.test(dlg) && /\d+\.\d+\.\d+/.test(dlg), dlg.slice(0, 100))
   h.check('部署对话框动作是中文', /安装 \/ 升级/.test(dlg), dlg.slice(0, 120))
-  await p.locator('.el-dialog:visible .el-select').last().click()
-  await p.waitForSelector('.el-select-dropdown:visible', { timeout: 5000 })
-  await p.waitForTimeout(400)
-  await p.locator('.el-select-dropdown:visible .el-select-dropdown__item').first().click()
+  if (gid) {
+    const groupItem = p.locator('.el-dialog:visible .el-form-item').filter({ hasText: '按分组' })
+    h.check('部署对话框有按分组入口', (await groupItem.count()) === 1, await groupItem.count())
+    await groupItem.locator('.el-select').click()
+    await p.waitForSelector('.el-select-dropdown:visible', { timeout: 5000 })
+    await p.waitForTimeout(300)
+    await p.locator('.el-select-dropdown:visible .el-select-dropdown__item', { hasText: 'UI 部署组' }).first().click()
+    await p.waitForTimeout(800)
+    const devItem = p.locator('.el-dialog:visible .el-form-item')
+      .filter({ has: p.locator('.el-form-item__label', { hasText: /^设备$/ }) })
+    const picked = (await devItem.innerText()).replace(/\s+/g, ' ')
+    h.check('按分组填入组内设备', picked.includes(devid), picked.slice(0, 80))
+  } else {
+    h.skip('部署对话框按分组填设备', '当前环境没有设备或建组失败')
+  }
   await p.locator('.el-dialog:visible .el-dialog__header').click({ position: { x: 10, y: 10 } })
   await p.waitForTimeout(400)
   h.check('选设备后可创建作业',
@@ -115,6 +137,7 @@ const ID = 'sysop-host'
   h.check('详情页无 JS 错误', errs.length === 0, errs.slice(0, 3))
 
   // 清理本用例入库的版本
+  if (gid) await api('delete', '/api/v1/permission/groups/' + gid)
   for (const v of created) {
     await api('delete', '/api/v1/plugins/' + ID + '?version=' + v + '&arch=x86_64')
   }

@@ -30,6 +30,8 @@ nlohmann::json callRootHelper(const std::string&, const nlohmann::json&, std::st
     err = "test 环境没有 root helper";
     return nlohmann::json();
 }
+const char* rootHelperId() { return "test-helper"; }
+void setHostHelperId(const char*) {}
 } // namespace rtsysop
 
 static void rmrf(const std::string& path) {
@@ -201,6 +203,25 @@ int main(int argc, char** argv) {
         stop = true;
         for (auto& t : th) t.join();
         printf("并发重载完成，调用 %ld 次，失败 %ld 次\n", calls.load(), bad.load());
+    }
+
+    // 界面 schema 版本：合法声明被接受，缺省按 1，超版本/写错在加载前就报错
+    {
+        int sv = 0;
+        std::string serr;
+        CHECK(rtplug::parseUiSchema("{\"title\":\"x\"}", sv, serr) && sv == 1, "schema_version 缺省按 1");
+        serr.clear();
+        CHECK(rtplug::parseUiSchema("{\"schema_version\":1}", sv, serr) && sv == 1, "schema_version 1 合法");
+        serr.clear();
+        CHECK(!rtplug::parseUiSchema("{\"schema_version\":2}", sv, serr), "schema_version 高于宿主被拒绝");
+        serr.clear();
+        CHECK(!rtplug::parseUiSchema("{\"schema_version\":\"1\"}", sv, serr), "schema_version 非整数被拒绝");
+        serr.clear();
+        CHECK(!rtplug::parseUiSchema("[]", sv, serr), "ui_json 不是对象被拒绝");
+        serr.clear();
+        CHECK(!rtplug::parseUiSchema("{bad json", sv, serr), "ui_json 语法错误被拒绝");
+        rtplug::get("sysop-host", info);
+        CHECK(info.ui_schema == 1, "样本插件报告的 schema 版本是 1");
     }
 
     // 清理

@@ -67,6 +67,7 @@ const char* kOps = R"JSON([
 ])JSON";
 
 const char* kUi = R"JSON({
+ "schema_version": 1,
  "title": "主机与系统",
  "nav": [
   {
@@ -336,7 +337,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-host",
     "主机与系统",
-    "1.2.2",
+    "1.2.3",
     "设备信息、主机名与时间、资源限制、崩溃转储、RTC",
     kUi,
     kOps,

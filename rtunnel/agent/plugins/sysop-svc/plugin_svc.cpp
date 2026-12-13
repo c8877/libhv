@@ -34,6 +34,7 @@ const char* kOps = R"JSON([
 ])JSON";
 
 const char* kUi = R"JSON({
+ "schema_version": 1,
  "title": "服务管理",
  "nav": [
   {
@@ -279,7 +280,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-svc",
     "服务管理",
-    "1.2.9",
+    "1.2.10",
     "systemd 服务列表、启停与 journal 日志",
     kUi,
     kOps,

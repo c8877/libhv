@@ -64,6 +64,19 @@
   并且必须带 `confirm`；同名操作不要既做成红色又做成蓝色。
 - 跨插件动作用 `action.plugin`：例如进程表由 `sysinfo-proc` 采样，信号交给 `sysop-proc` 执行。
 
+### 3.1 版本协商
+
+`kUi` 顶层写 `"schema_version": 1`（缺省按 1 处理）。三层各管一段：
+
+| 层 | 行为 |
+|---|---|
+| 插件安装/加载（agent） | `RT_UI_SCHEMA_VERSION` 校验；非整数、<1、超版本直接拒绝加载并给出原因 |
+| 管理台前端 | `UI_SCHEMA_VERSION` 校验；超版本仍渲染已知卡片，顶部提示「界面比管理台新」 |
+| 渲染器 | 未识别的卡片 `type` 显示占位行（`未知卡片类型`），不整页白屏 |
+
+只加可选字段不必递增；新增卡片类型、改变字段语义（比如 `columns.key` 变成嵌套路径）
+必须递增，并在插件的 changelog 里写清楚。
+
 ## 4. 视觉与布局
 
 - 卡片：1px 浅边框 + 8px 圆角 + 12/14px 内边距，卡片间距 12px；不要阴影和彩色底色。
@@ -243,7 +256,7 @@ HTTP 路径会在前端比一次内容，没变化只更新时间、不重设 `d
 
 | 要加的东西 | 改哪里 |
 |---|---|
-| 新卡片类型 | `PluginCards.vue` 模板 + `plugin-ui.md` 第 3 节；先确认 Element 没有现成控件 |
+| 新卡片类型 | `PluginCards.vue` 模板 + `plugin-ui.md` 第 3 节；递增 `schema_version`；先确认 Element 没有现成控件 |
 | 新交互字段（如 `search.keys`） | 前端读取处 + schema 文档 + 一条 UI 用例 |
 | 跨插件动作 | `actions[].plugin` / `write`，不需要新协议 |
 | 推送节奏/合并策略 | `api_plugin_rpc_ws.cpp`，不要在各插件里自己定时 |

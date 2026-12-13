@@ -288,6 +288,13 @@ bool probeFile(const std::string& path, PluginInfo& info, std::string& err, bool
         dlclose(h);
         return false;
     }
+    // 界面 schema 版本：缺省按 1（引入版本号之前发布的插件）。写错或比宿主新都是
+    // 插件侧的问题，直接在加载时报出来，别让页面渲染出一半再猜。
+    info.ui_schema = 0;
+    if (!parseUiSchema(info.ui_json, info.ui_schema, err)) {
+        dlclose(h);
+        return false;
+    }
     dlclose(h);
     return true;
 }
@@ -499,6 +506,7 @@ bool doLoad(const std::string& id, std::shared_ptr<Entry> e, std::string& err) {
     ni.name = probed.name;
     ni.description = probed.description;
     ni.ui_json = probed.ui_json;
+    ni.ui_schema = probed.ui_schema;
     ni.ops = probed.ops;
     ni.arch = probed.arch;
     // 版本以目录/manifest 为准，描述符里的 version 只是兜底
@@ -752,6 +760,7 @@ void scanLocked() {
             e->info.name = probed.name.empty() ? e->info.name : probed.name;
             e->info.description = probed.description;
             e->info.ui_json = probed.ui_json;
+            e->info.ui_schema = probed.ui_schema;
             e->info.ops = probed.ops;
             if (!probed.arch.empty()) e->info.arch = probed.arch;
             e->info.has_doc = probed.has_doc;
@@ -934,6 +943,29 @@ bool validVersion(const std::string& v) {
               c == '-' || c == '+'))
             return false;
     }
+    return true;
+}
+
+bool parseUiSchema(const std::string& ui_json, int& schema_version, std::string& err) {
+    schema_version = 1;
+    if (ui_json.empty()) return true;
+    json ui = json::parse(ui_json, nullptr, false);
+    if (ui.is_discarded() || !ui.is_object()) {
+        err = "ui_json 不是合法的 JSON 对象";
+        return false;
+    }
+    auto it = ui.find("schema_version");
+    if (it == ui.end()) return true;
+    if (!it->is_number_integer() || it->get<long long>() < 1) {
+        err = "ui_json.schema_version 必须是 >= 1 的整数";
+        return false;
+    }
+    if (it->get<long long>() > RT_UI_SCHEMA_VERSION) {
+        err = "界面 schema 版本 " + std::to_string(it->get<long long>()) + " 高于本 agent 支持的 " +
+              std::to_string(RT_UI_SCHEMA_VERSION) + "，请升级 agent 或回滚插件";
+        return false;
+    }
+    schema_version = (int)it->get<long long>();
     return true;
 }
 
@@ -1272,6 +1304,7 @@ bool install(const std::string& filename, const std::string& data, std::string& 
         e->info.name = meta.name;
         e->info.description = meta.description;
         e->info.ui_json = meta.ui_json;
+        e->info.ui_schema = meta.ui_schema;
         e->info.ops = meta.ops;
         if (!arch.empty()) e->info.arch = arch;
         e->info.has_doc = !doc.empty() || meta.has_doc;

@@ -56,6 +56,7 @@ const char* kOps = R"JSON([
 ])JSON";
 
 const char* kUi = R"JSON({
+ "schema_version": 1,
  "title": "安全与账号",
  "nav": [
   {
@@ -275,7 +276,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-sec",
     "安全与账号",
-    "1.2.2",
+    "1.2.3",
     "防火墙规则、账号列表与锁定、口令校验",
     kUi,
     kOps,

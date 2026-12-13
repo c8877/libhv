@@ -84,6 +84,7 @@
     <template v-else-if="selected && selected.has_ui">
       <el-alert v-if="!selected.loaded" type="warning" :closable="false" show-icon
                 :title="'插件未加载，界面暂时只读' + (selected.error ? '：' + selected.error : '')" />
+      <el-alert v-else-if="schemaWarn" type="warning" :closable="false" show-icon :title="schemaWarn" />
       <!-- 分组是插件内部的一层筛选，不是第三层页面导航：用小胶囊平铺，
            不占一整条页签栏，手机上也只占一行（放不下会换行）。 -->
       <div v-if="nav.length > 1 && !isPhone" class="plg-cats">
@@ -261,6 +262,7 @@ import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import PluginCards from '@/components/plugin/PluginCards.vue'
+import { schemaNote } from '@/shared/plugin-schema.js'
 
 const { isPhone } = useBreakpoint()
 
@@ -281,6 +283,7 @@ const plugins = ref([])
 const current = ref(props.plugin)
 const cat = ref('')
 const schema = ref(null)
+const schemaVer = ref(0)
 const loading = ref(false)
 const err = ref('')
 const installPath = ref('')
@@ -330,6 +333,8 @@ const cards = computed(() => {
   const g = nav.value.find((x) => x.id === cat.value) || nav.value[0]
   return (g && Array.isArray(g.cards)) ? g.cards : []
 })
+// 界面 schema 比本管理台新时提示一次；仍在能识别范围内尽量渲染
+const schemaWarn = computed(() => schemaNote(schemaVer.value))
 
 // 版本比较：按数字段依次比，忽略 -rc/.post 之类后缀。仓库与设备上的版本号
 // 都是 <major>.<minor>.<patch>，缺段按 0 处理。
@@ -466,6 +471,7 @@ async function loadList() {
 
 async function loadSchema() {
   schema.value = null
+  schemaVer.value = 0
   cat.value = ''
   if (!current.value) return
   const p = plugins.value.find((x) => x.id === current.value)
@@ -478,6 +484,7 @@ async function loadSchema() {
       return
     }
     schema.value = (r.data && r.data.schema) || {}
+    schemaVer.value = (r.data && r.data.schema_version) || (schema.value && schema.value.schema_version) || 0
     const first = nav.value[0]
     cat.value = first ? first.id : ''
   } finally {

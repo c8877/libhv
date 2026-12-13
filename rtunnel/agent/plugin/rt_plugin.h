@@ -35,6 +35,11 @@ extern "C" {
 
 #define RT_PLUGIN_ABI 2
 
+// 界面 schema 的版本。ui_json 顶层写 "schema_version": N；缺省按 1 处理
+// （引入版本号之前发布的插件）。高于本值的插件会被宿主拒绝加载——宁可报
+// 「界面版本不兼容」，也不要让新 schema 在旧渲染器里静默变形。
+#define RT_UI_SCHEMA_VERSION 1
+
 typedef struct rt_host_api {
     // 结构体大小：后续版本追加字段时，插件按 size 判断字段是否存在。
     int size;

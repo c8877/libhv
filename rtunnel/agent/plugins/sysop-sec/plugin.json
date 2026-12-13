@@ -1,10 +1,10 @@
 {
   "id": "sysop-sec",
   "name": "安全与账号",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "arch": "all",
   "description": "防火墙规则、账号列表与锁定、口令校验",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "防火墙规则为空时说明「策略链只有默认动作」，不再提示去看用户用不到的原始输出"
+  "changelog": "界面声明 schema 版本；管理台版本不匹配时明确提示，不再悄悄少显示卡片"
 }

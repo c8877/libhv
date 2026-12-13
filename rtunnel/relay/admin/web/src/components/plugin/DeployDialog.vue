@@ -19,6 +19,19 @@
         </el-select>
         <span class="muted dd-hint">{{ actionHint }}</span>
       </el-form-item>
+      <el-form-item v-if="groups.length" label="按分组">
+        <el-select v-model="groupPick" clearable filterable class="w260" :loading="groupBusy"
+                   placeholder="选一个权限组，一次填入组内设备"
+                   @change="pickGroup">
+          <el-option v-for="g in groups" :key="g.id" :label="g.name" :value="g.id">
+            <span>{{ g.name }}</span>
+            <span class="muted dd-hint">
+              {{ g.super || g.all_devices ? '全部设备' : (g.device_count || 0) + ' 台' }}
+            </span>
+          </el-option>
+        </el-select>
+        <span class="muted dd-hint">只填入当前账号能看到、并且组内的设备</span>
+      </el-form-item>
       <el-form-item label="设备" required>
         <el-select v-model="form.devids" multiple filterable collapse-tags collapse-tags-tooltip
                    class="w-full" placeholder="选择目标设备">
@@ -58,6 +71,9 @@ const saving = ref(false)
 const plugin = ref(null)
 const versions = ref([])
 const devices = ref([])
+const groups = ref([])
+const groupPick = ref(null)
+const groupBusy = ref(false)
 const form = reactive({ ver: '', action: 'install', devids: [] })
 
 const actionHint = computed(() => {
@@ -82,16 +98,52 @@ async function loadDevices() {
   }
 }
 
+// 权限组就是"一组设备"。没有 group.read 的账号拉不到列表，这里直接不显示这一行，
+// 逐台勾选照旧可用。
+async function loadGroups() {
+  try {
+    const r = await Api.get('/api/v1/permission/groups')
+    groups.value = Array.isArray(r) ? r : (r && r.items) || []
+  } catch (e) {
+    groups.value = []
+  }
+}
+
+async function pickGroup(id) {
+  if (!id) return
+  groupBusy.value = true
+  try {
+    const g = await Api.get('/api/v1/permission/groups/' + id)
+    const known = new Set(devices.value.map((d) => d.devid))
+    // 超级组与「全部设备」组不落具体名单：直接取当前账号能看到的所有设备
+    const hit = (g && (g.super || g.all_devices))
+      ? Array.from(known)
+      : ((g && g.devices) || []).filter((x) => known.has(x))
+    if (!hit.length) {
+      ElMessage.warning('该分组里没有当前账号可见的设备')
+      return
+    }
+    form.devids = hit
+    ElMessage.success(`已填入 ${hit.length} 台设备，可继续增删`)
+  } catch (e) {
+    ElMessage.error('读取分组失败：' + (e.message || e))
+  } finally {
+    groupBusy.value = false
+  }
+}
+
 // 列表页与详情页共用：传插件对象进来，可选指定默认版本
 function openWith(p, ver) {
   plugin.value = p
   versions.value = (p && p.versions) || []
   form.action = 'install'
   form.devids = []
+  groupPick.value = null
   const target = ver || versions.value[0]
   form.ver = target ? target.version + '|' + target.arch : ''
   open.value = true
   if (!devices.value.length) loadDevices()
+  if (!groups.value.length) loadGroups()
 }
 
 async function submit() {

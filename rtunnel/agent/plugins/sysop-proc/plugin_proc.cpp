@@ -40,6 +40,7 @@ const char* kOps = R"JSON([
 ])JSON";
 
 const char* kUi = R"JSON({
+ "schema_version": 1,
  "title": "诊断与跟踪",
  "nav": [
   {
@@ -186,7 +187,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-proc",
     "诊断与跟踪",
-    "1.3.0",
+    "1.3.1",
     "诊断命令与 strace；进程表已并入「进程快照」",
     kUi,
     kOps,

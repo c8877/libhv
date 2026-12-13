@@ -43,6 +43,7 @@ json itemJson(const rtplug::PluginInfo& i) {
     o["builtin"] = i.builtin;
     o["error"] = i.error;
     o["has_ui"] = !i.ui_json.empty();
+    o["schema_version"] = i.ui_schema;
     o["has_doc"] = i.has_doc;
     json ops = json::array();
     for (auto& op : i.ops) {
@@ -139,7 +140,8 @@ json handle(const std::string& op, const json& params, const std::vector<std::st
         if (!rtplug::get(id, info)) return fail("插件不存在");
         json ui = json::parse(info.ui_json, nullptr, false);
         if (ui.is_discarded()) ui = json::object();
-        return json{{"ok", true}, {"data", json{{"id", id}, {"schema", ui}}}};
+        return json{{"ok", true},
+                    {"data", json{{"id", id}, {"schema_version", info.ui_schema}, {"schema", ui}}}};
     }
 
     if (op == "plugin_doc") {

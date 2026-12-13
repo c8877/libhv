@@ -80,6 +80,7 @@ const char* kOps = R"JSON([
 ])JSON";
 
 const char* kUi = R"JSON({
+ "schema_version": 1,
  "title": "网络快照",
  "nav": [
   {
@@ -610,7 +611,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-net",
     "网络快照",
-    "1.2.6",
+    "1.2.7",
     "TCP/UDP/UNIX/IPC 连接快照",
     kUi,
     kOps,
