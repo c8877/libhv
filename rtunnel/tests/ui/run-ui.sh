@@ -45,6 +45,7 @@ SUITES=(
   admin/plugin-interact
   admin/plugin-net-variant
   admin/plugin-grid-check
+  admin/plugin-ixd
   admin/plugin-proc
   admin/plugin-dev
   admin/plugin-serial

@@ -53,6 +53,10 @@ public:
     bool acquire(const std::string& mount, const std::string& path, int depth, bool force,
                  bool push_now, Snapshot& out, std::string& err);
 
+    // 取消正在跑或排队的扫描，回到「没扫过」：页面点「取消」时用。
+    // 返回 false 表示没有这个任务或它已经结束（error 带原因）。
+    bool cancel(const std::string& mount, const std::string& path, int depth, std::string& err);
+
     // 取一份待推送的快照（只在 loop 线程调用）。key 是 mount\npath\ndepth，
     // gen 每次重扫递增（relay 据此丢弃上一轮的半截分片），done 表示这是完整结果。
     // body 是明文 JSON：压缩与分片由核心负责，插件只提供数据

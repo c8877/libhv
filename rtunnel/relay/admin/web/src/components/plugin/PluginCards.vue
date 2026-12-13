@@ -59,11 +59,29 @@
           <el-skeleton v-if="st(c).loading && !st(c).data" :rows="tableSkeletonRows(c)"
                        animated class="plg-skeleton" />
           <template v-else>
-          <div class="plg-table-wrap">
+          <div class="plg-table-wrap" :class="{ 'plg-kb': (c.actions || []).length && hasAnyAction(c) }"
+               :tabindex="(c.actions || []).length && hasAnyAction(c) ? 0 : undefined"
+               :ref="(el) => setTableWrap(c, el)"
+               @keydown="(e) => onTableKey(c, e)"
+               @focus="onTableFocus(c)"
+               @blur="(e) => onTableBlur(c, e)">
+            <!-- Shift+F10 的动作菜单：锚在表格左上角，键盘用户不必去够行内按钮 -->
+            <el-popover v-if="(c.actions || []).length && hasAnyAction(c)"
+                        :visible="st(c).kbMenu" placement="bottom-start" :width="170" :show-arrow="false">
+              <template #reference><span class="plg-kb-anchor" /></template>
+              <div :ref="(el) => setKbMenu(c, el)" class="plg-kb-menu"
+                   @keydown.escape.stop.prevent="closeKbMenu(c)">
+                <el-button v-for="a in kbActions(c)" :key="a.label" text
+                           class="plg-kb-item" :type="a.danger ? 'danger' : undefined"
+                           @mousedown.prevent @click="runKbAction(c, a)">{{ a.label }}</el-button>
+                <div v-if="!kbActions(c).length" class="plg-hint">这一行没有可执行的动作</div>
+              </div>
+            </el-popover>
           <el-table :data="pageRows(c)" size="small" stripe class="plg-table"
                     :style="phoneTableStyle(c)"
                     :max-height="c.max_height || 460"
                     :default-sort="c.default_sort || undefined"
+                    :row-class-name="({ rowIndex }) => rowClass(c, rowIndex)"
                     @sort-change="(e) => onSort(c, e)">
             <template v-for="col in columnsOf(c)" :key="col.key">
               <!-- 列少时用一条空白列吃掉剩余宽度，数据列保持紧凑，不会全挤到最右边 -->
@@ -143,6 +161,8 @@
               <el-button size="small" :disabled="!st(c).treePath" @click="treeUp(c)">上一级</el-button>
               <el-button size="small" :loading="st(c).loading"
                          :disabled="treeInfo(c).state === 'running'" @click="treeRescan(c)">重新扫描</el-button>
+              <el-button v-if="c.cancel_op && isTreeBusy(c)" size="small" :loading="st(c).cancelling"
+                         @click="cancelTree(c)">取消</el-button>
             </template>
             <el-tag size="small" :type="treeStateType(c)">{{ treeStateText(c) }}</el-tag>
             <span v-if="st(c).started" class="plg-hint plg-tree-path">{{ st(c).treePath || treeRoot(c) || '/' }}</span>
@@ -210,6 +230,10 @@
                 {{ m.label }}{{ fmt(vget(st(c).result, m.key), m.format) }}
               </el-tag>
               <span class="spacer" />
+              <el-tag v-if="c.result_refresh_ms && st(c).resultPaused" size="small" type="info" effect="plain">已暂停</el-tag>
+              <el-button v-if="c.result_refresh_ms" link size="small" @click="toggleResultPause(c)">
+                {{ st(c).resultPaused ? '继续跟随' : '暂停跟随' }}
+              </el-button>
               <el-button link type="primary" size="small" @click="copyText(resultText(c))">复制</el-button>
             </div>
             <pre v-if="resultText(c)" class="plg-pre">{{ resultText(c) }}</pre>
@@ -279,13 +303,23 @@
         </template>
 
         <div v-else-if="c.type !== 'html'" class="plg-hint">未知卡片类型：{{ c.type }}</div>
+
+        <!-- 动作回执：toast 只负责瞬时提示，这里留下「做了什么、成没成、能不能重试」 -->
+        <div v-if="st(c).receipt" class="plg-receipt" :class="st(c).receipt.ok ? 'is-ok' : 'is-err'">
+          <span class="plg-receipt-dot" />
+          <span class="plg-receipt-t">{{ st(c).receipt.text }}</span>
+          <span class="plg-hint">{{ clock(st(c).receipt.at) }}</span>
+          <span class="spacer" />
+          <el-button v-if="st(c).receipt.retry" link type="primary" size="small" @click="retryReceipt(c)">重试</el-button>
+          <el-button link size="small" @click="st(c).receipt = null">关闭</el-button>
+        </div>
       </div>
     </section>
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { pluginBus, closePluginBus } from '@/shared/plugin-bus.js'
@@ -306,6 +340,8 @@ const props = defineProps({
 const { isPhone } = useBreakpoint()
 const state = reactive({})
 const formRefs = {}
+const tableWraps = {}
+const kbMenus = {}
 const inflight = new Map()
 // 卡片的自动刷新与日志跟随：定时器按卡片 id 存，卸载/切插件时统一清掉
 const refreshTimers = new Map()
@@ -325,6 +361,13 @@ function st(c) {
         ? (c.default_variant || c.variants[0].key || '')
         : '',
       defaultsApplied: false, lastSpec: '', wd: null, sig: '',
+      // 键盘：选中的行、表格是否有焦点、Shift+F10 的动作菜单
+      kbIndex: 0, kbFocus: false, kbMenu: false,
+      cancelling: false,
+      // 动作回执：成功/失败都留在卡片里，失败可以原样重试
+      receipt: null,
+      // 日志跟随暂停：暂停时保留内容，恢复后立刻补一次
+      resultPaused: false,
       stream: { on: false, connecting: false, ro: false, err: '', buf: '', input: '' },
     }
   }
@@ -671,6 +714,37 @@ function treeStart(c) {
 function treeRescan(c) {
   st(c).started = true
   loadCard(c, { force: 1 })
+}
+// 扫描中：排队/启动/运行都算忙，才给「取消」
+function isTreeBusy(c) {
+  const v = treeInfo(c).state
+  return v === 'running' || v === 'queued' || v === 'starting'
+}
+// 取消后必须退订并回到未扫描：再发一次 load 会让 acquire 重新起任务
+async function cancelTree(c) {
+  const s = st(c)
+  s.cancelling = true
+  try {
+    const r = await call(c.cancel_op, cardParams(c))
+    if (!r || r.ok !== true) {
+      s.err = (r && r.error) || '取消失败'
+      return
+    }
+    if (useBus() && subscribedKeys.has(subKey(c))) {
+      busOf().unsubscribe(subKey(c))
+      subscribedKeys.delete(subKey(c))
+    }
+    stopTimer(refreshTimers, cardKey(c))
+    s.started = false
+    s.treePath = ''
+    s.data = null
+    s.loading = false
+    setReceipt(c, true, '已取消扫描')
+  } catch (e) {
+    s.err = e.message || String(e)
+  } finally {
+    s.cancelling = false
+  }
 }
 
 function rawRows(c) {
@@ -1117,31 +1191,147 @@ async function httpLoad(c, extra) {
   }
 }
 
-async function runAction(c, a, row) {
+// ------------------------------------------------------------ 表格键盘
+// 行操作类表格的键盘路径：↑↓ 选行、Enter 跑第一个可用动作、Shift+F10 打开动作菜单、
+// Esc 退出。鼠标操作保持不变，键盘只是等价入口，不是另一套逻辑。
+function setTableWrap(c, el) {
+  if (el) tableWraps[cardKey(c)] = el
+}
+function setKbMenu(c, el) {
+  if (el) kbMenus[cardKey(c)] = el
+}
+function rowClass(c, i) {
   const s = st(c)
+  return s.kbFocus && s.kbIndex === i ? 'plg-kb-on' : ''
+}
+function onTableFocus(c) {
+  st(c).kbFocus = true
+}
+function onTableBlur(c, e) {
+  const s = st(c)
+  // 焦点进入动作菜单（弹层被 teleport 到 body）不算离开表格，否则菜单刚打开就关
+  const menu = kbMenus[cardKey(c)]
+  if (e && e.relatedTarget && menu && menu.contains(e.relatedTarget)) return
+  s.kbFocus = false
+  s.kbMenu = false
+}
+function closeKbMenu(c) {
+  st(c).kbMenu = false
+  focusTable(c)
+}
+// 焦点在输入框/按钮/下拉里时，方向键与回车归控件自己，表格不再抢键
+function isFormish(el) {
+  return !!(el && el.closest && el.closest('input,textarea,select,button,a,label,.el-select,.el-dropdown,.el-pagination,.el-radio-group,.el-checkbox'))
+}
+function kbActions(c) {
+  const row = pageRows(c)[st(c).kbIndex]
+  if (!row) return []
+  return visibleActions(c, row).filter((a) => props.canWrite || !(a.write === true || props.writeOps.includes(a.op)))
+}
+function scrollRow(c, i) {
+  const wrap = tableWraps[cardKey(c)]
+  if (!wrap) return
+  const tr = wrap.querySelectorAll('.el-table__body tbody tr')[i]
+  if (tr && tr.scrollIntoView) tr.scrollIntoView({ block: 'nearest' })
+}
+function onTableKey(c, e) {
+  if (isFormish(e.target)) return
+  const s = st(c)
+  const rows = pageRows(c)
+  if (!rows.length) return
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    const step = e.key === 'ArrowDown' ? 1 : -1
+    s.kbIndex = Math.max(0, Math.min(rows.length - 1, (s.kbIndex || 0) + step))
+    s.kbMenu = false
+    scrollRow(c, s.kbIndex)
+  }
+  else if (e.key === 'Enter') {
+    const a = kbActions(c)[0]
+    if (!a) return
+    e.preventDefault()
+    runAction(c, a, rows[s.kbIndex], { keyboard: true })
+  }
+  else if (e.key === 'F10' && e.shiftKey) {
+    e.preventDefault()
+    s.kbMenu = true
+    nextTick(() => {
+      const menu = kbMenus[cardKey(c)]
+      const btn = menu && menu.querySelector('.plg-kb-item')
+      if (btn) btn.focus()
+    })
+  }
+  else if (e.key === 'Escape') {
+    if (s.kbMenu) {
+      s.kbMenu = false
+      e.stopPropagation()
+    }
+    else s.kbFocus = false
+  }
+}
+function runKbAction(c, a) {
+  st(c).kbMenu = false
+  runAction(c, a, pageRows(c)[st(c).kbIndex], { keyboard: true })
+}
+function focusTable(c) {
+  const wrap = tableWraps[cardKey(c)]
+  if (wrap) wrap.focus()
+}
+
+// ------------------------------------------------------------ 动作回执
+// 成功也留一条：用户切走再回来能确认「刚才那下生效了」；失败带原参数，可直接重试。
+function actionTarget(c, a, row) {
+  if (a.target) return fillText(a.target, row, st(c).form)
+  if (!row) return ''
+  const col = (c.columns || []).find((x) => x && x.key && x.key !== '__fill')
+  if (!col) return ''
+  const v = row[col.key]
+  return v === undefined || v === null ? '' : String(v)
+}
+function setReceipt(c, ok, text, retry) {
+  st(c).receipt = { ok, text, retry: retry || null, at: Date.now() }
+}
+function retryReceipt(c) {
+  const r = st(c).receipt && st(c).receipt.retry
+  if (!r) return
+  if (r.kind === 'action') runAction(c, r.a, r.row)
+  else submitParams(c, r.params, r.confirm)
+}
+
+async function runAction(c, a, row, opts) {
+  const s = st(c)
+  const kb = !!(opts && opts.keyboard)
   if (a.confirm) {
     try {
       await ElMessageBox.confirm(fillText(a.confirm, row, s.form), a.label || '确认操作', { type: 'warning' })
     } catch (e) {
+      if (kb) focusTable(c)
       return
     }
   }
   s.saving = true
   s.err = ''
+  const target = actionTarget(c, a, row)
   try {
     const r = await call(a.op, resolve(a.params, row, s.form), a.plugin, a.write)
     if (!r || r.ok !== true) {
-      s.err = (r && r.error) || '操作失败'
-      ElMessage.error(s.err)
+      const msg = (r && r.error) || '操作失败'
+      s.err = msg
+      setReceipt(c, false, (a.label || '操作') + '失败：' + msg, { kind: 'action', a, row })
+      ElMessage.error(msg)
       return
     }
     ElMessage.success(a.success || '已完成')
+    setReceipt(c, true, [a.success || (a.label + '完成'), target].filter(Boolean).join(' · '))
     if (c.load) await loadCard(c, null, true)
   } catch (e) {
-    s.err = e.message || String(e)
-    ElMessage.error(s.err)
+    const msg = e.message || String(e)
+    s.err = msg
+    setReceipt(c, false, (a.label || '操作') + '失败：' + msg, { kind: 'action', a, row })
+    ElMessage.error(msg)
   } finally {
     s.saving = false
+    if (kb) focusTable(c)
   }
 }
 
@@ -1157,9 +1347,14 @@ async function submitForm(c) {
     if (s.form[f.key] !== undefined && s.form[f.key] !== '') params[f.key] = s.form[f.key]
   }
   Object.assign(params, resolve(c.params, null, s.form))
-  if (c.confirm) {
+  await submitParams(c, params, c.confirm)
+}
+
+async function submitParams(c, params, confirm) {
+  const s = st(c)
+  if (confirm) {
     try {
-      await ElMessageBox.confirm(fillText(c.confirm, null, s.form), c.submit_text || '确认提交', { type: 'warning' })
+      await ElMessageBox.confirm(fillText(confirm, null, s.form), c.submit_text || '确认提交', { type: 'warning' })
     } catch (e) {
       return
     }
@@ -1169,21 +1364,28 @@ async function submitForm(c) {
   try {
     const r = await call(c.submit, params, c.submit_plugin, c.write === true)
     if (!r || r.ok !== true) {
-      s.err = (r && r.error) || '提交失败'
-      ElMessage.error(s.err)
+      const msg = (r && r.error) || '提交失败'
+      s.err = msg
+      setReceipt(c, false, (c.submit_text || '提交') + '失败：' + msg, { kind: 'submit', params, confirm })
+      ElMessage.error(msg)
       return
     }
     ElMessage.success(c.success || '已保存')
+    setReceipt(c, true, c.success || (c.submit_text || '提交') + '完成')
     if (c.show_result) {
       st(c).result = r.data || {}
+      s.resultParams = params
+      s.resultPaused = false
       armResult(c, params)
     }
     for (const card of props.cards) {
       if (card !== c) loadCard(card, null, true)
     }
   } catch (e) {
-    s.err = e.message || String(e)
-    ElMessage.error(s.err)
+    const msg = e.message || String(e)
+    s.err = msg
+    setReceipt(c, false, (c.submit_text || '提交') + '失败：' + msg, { kind: 'submit', params, confirm })
+    ElMessage.error(msg)
   } finally {
     s.saving = false
   }
@@ -1220,6 +1422,13 @@ function stopResult(c) {
     subscribedKeys.delete(rk)
   }
 }
+// 暂停 = 退订：设备端不再为这张卡采集，输出留在当前画面；继续时重新订阅补一份最新的
+function toggleResultPause(c) {
+  const s = st(c)
+  s.resultPaused = !s.resultPaused
+  if (s.resultPaused) stopResult(c)
+  else if (s.resultParams) armResult(c, s.resultParams)
+}
 
 // 表单结果跟随：日志/诊断这类输出可以边看边更新，重跑时只更新结果、不弹提示
 function armResult(c, params) {
@@ -1230,14 +1439,14 @@ function armResult(c, params) {
     busOf().subscribe(key, {
       plugin: props.pluginId, op: c.submit, params, every: Number(c.result_refresh_ms) || 0,
     }, (m) => {
-      if (m && m.t !== 'conn' && m.ok === true && !m.same) st(c).result = m.data || {}
+      if (m && m.t !== 'conn' && m.ok === true && !m.same && !st(c).resultPaused) st(c).result = m.data || {}
     })
     subscribedKeys.add(key)
     return
   }
   const key = cardKey(c)
   const t = setInterval(async () => {
-    if (document.hidden || st(c).saving) return
+    if (document.hidden || st(c).saving || st(c).resultPaused) return
     try {
       const r = await call(c.submit, params)
       if (r && r.ok === true) st(c).result = r.data || {}
@@ -1437,7 +1646,19 @@ onBeforeUnmount(() => {
 .spacer { flex: 1; }
 .plg-table { width: 100%; }
 /* 窄屏时列宽不够会顶出卡片：允许在卡片内横向滚动，而不是被裁掉 */
-.plg-table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.plg-table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; position: relative; }
+/* 键盘焦点：整块表格可聚焦，选中行高亮，避免「按了键但看不出选的是哪行」 */
+.plg-table-wrap.plg-kb:focus-visible { outline: 2px solid var(--el-color-primary-light-5); outline-offset: 2px; border-radius: 4px; }
+.plg-kb-anchor { position: absolute; left: 0; top: 0; width: 1px; height: 1px; pointer-events: none; }
+.plg-table :deep(tr.plg-kb-on > td) { background: var(--el-color-primary-light-9) !important; }
+.plg-kb-menu { display: flex; flex-direction: column; padding: 2px; }
+.plg-kb-menu :deep(.plg-kb-item) { justify-content: flex-start; width: 100%; margin: 0; padding: 6px 10px; height: auto; font-size: 13px; }
+/* 动作回执：成功/失败都在卡片里留一条，失败带重试 */
+.plg-receipt { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 6px 8px; border-radius: 6px; font-size: 12px; }
+.plg-receipt.is-ok { background: var(--el-color-success-light-9); color: var(--el-color-success); }
+.plg-receipt.is-err { background: var(--el-color-danger-light-9); color: var(--el-color-danger); }
+.plg-receipt-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.plg-receipt-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .plg-swipe { display: block; margin-top: 6px; text-align: right; }
 .plg-skeleton { padding: 8px 4px; }
 .plg-pager { display: flex; justify-content: flex-end; margin-top: 8px; }

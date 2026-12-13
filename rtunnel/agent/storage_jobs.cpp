@@ -303,6 +303,39 @@ bool Jobs::acquire(const std::string& mount, const std::string& path, int depth,
     return true;
 }
 
+bool Jobs::cancel(const std::string& mount, const std::string& path, int depth, std::string& err) {
+    const std::string key = makeKey(mount, path, depth);
+    std::lock_guard<std::mutex> lk(mu_);
+    auto it = entries_.find(key);
+    if (it == entries_.end()) {
+        err = "没有正在进行的扫描";
+        return false;
+    }
+    Entry& e = *it->second;
+    // 只有排队中/扫描中的任务可以取消；已完成的任务再点取消会让人以为白扫了
+    if (e.state != "queued" && e.state != "running" && e.state != "starting") {
+        err = "扫描已结束，无需取消";
+        return false;
+    }
+    e.cancel = true;
+    e.dirty = false;
+    // 还在队列里没开跑：直接摘掉并回到未扫描，别等 worker 起来再空扫一遍
+    if (e.state == "queued" || e.state == "starting") {
+        for (auto q = queue_.begin(); q != queue_.end(); ++q) {
+            if (*q == it->second) {
+                queue_.erase(q);
+                break;
+            }
+        }
+        e.body.clear();
+        e.ts_ms = 0;
+        e.state = "starting";
+        e.cancel = false;
+    }
+    cv_.notify_all();
+    return true;
+}
+
 bool Jobs::takePush(std::string& key, uint32_t& gen, bool& done, std::string& body) {
     if (!push_on_.load(std::memory_order_relaxed)) return false;
     std::lock_guard<std::mutex> lk(mu_);

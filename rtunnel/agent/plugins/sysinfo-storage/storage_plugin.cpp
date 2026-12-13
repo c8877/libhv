@@ -195,6 +195,7 @@ const char* kOps = R"JSON([
  {"name":"about","title":"插件说明","write":false},
  {"name":"mounts","title":"挂载点容量","write":false,"timeout_ms":8000},
  {"name":"tree","title":"目录统计","write":false,"timeout_ms":33000},
+ {"name":"cancel","title":"取消目录扫描","write":false},
  {"name":"push","title":"取待推送快照","write":false}
 ])JSON";
 
@@ -305,7 +306,8 @@ const char* kUi = R"JSON({
      ],
      "empty": "扫描中，或这一层没有子项",
      "lazy": true,
-     "options_load": "mounts"
+     "options_load": "mounts",
+     "cancel_op": "cancel"
     },
     {
      "id": "storage-text",
@@ -326,7 +328,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-storage",
     "分区目录统计",
-    "1.2.7",
+    "1.2.8",
     "挂载点容量、目录占用浏览与结果缓存",
     kUi,
     kOps,
@@ -382,6 +384,16 @@ __attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, co
     }
     else if (name == "tree") {
         out = json{{"ok", true}, {"data", tree(p)}};
+    }
+    else if (name == "cancel") {
+        std::string mount = p.value("mount", std::string("/"));
+        std::string path = p.value("path", std::string());
+        int depth = p.value("depth", 1);
+        if (depth < 0) depth = 0;
+        if (depth > 64) depth = 64;
+        std::string err;
+        if (!g_jobs->cancel(mount, path, depth, err)) out = json{{"ok", false}, {"error", err}};
+        else out = json{{"ok", true}, {"data", json{{"state", "cancelled"}}}};
     }
     else if (name == "push") {
         std::string key, body;
