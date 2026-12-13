@@ -415,7 +415,7 @@ const char* kUi = R"JSON({
         "field": "wpa_state",
         "equals": "COMPLETED"
        },
-       "confirm": "断开 $row.name 上的 Wi-Fi？管理连接可能中断"
+       "confirm": "$row.name 上的 Wi-Fi 将断开，管理连接可能中断"
       }
      ],
      "empty": "没有无线接口"
@@ -572,7 +572,7 @@ const char* kUi = R"JSON({
         "field": "state",
         "equals": "connected"
        },
-       "confirm": "断开 $row.model 的蜂窝连接？管理连接可能中断"
+       "confirm": "$row.model 的蜂窝连接将断开，管理连接可能中断"
       }
      ],
      "empty": "没有检测到 4G 模块（需要 ModemManager）"
@@ -971,7 +971,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-dev",
     "外设",
-    "1.4.5",
+    "1.4.6",
     "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI、串口控制台",
     kUi,
     kOps,

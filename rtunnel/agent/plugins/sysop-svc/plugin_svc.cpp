@@ -109,7 +109,7 @@ const char* kUi = R"JSON({
         "field": "active",
         "equals": "inactive"
        },
-       "confirm": "启动 $row.unit？"
+       "confirm": "$row.unit？"
       },
       {
        "label": "停止",
@@ -122,7 +122,7 @@ const char* kUi = R"JSON({
         "field": "active",
         "equals": "active"
        },
-       "confirm": "停止 $row.unit？"
+       "confirm": "$row.unit？"
       },
       {
        "label": "重启",
@@ -135,7 +135,7 @@ const char* kUi = R"JSON({
         "field": "active",
         "equals": "active"
        },
-       "confirm": "重启 $row.unit？"
+       "confirm": "$row.unit？"
       },
       {
        "label": "启用",
@@ -148,7 +148,7 @@ const char* kUi = R"JSON({
         "field": "enabled",
         "equals": "disabled"
        },
-       "confirm": "把 $row.unit 设为开机自启？"
+       "confirm": "$row.unit 将随开机启动。"
       },
       {
        "label": "禁用",
@@ -161,7 +161,7 @@ const char* kUi = R"JSON({
         "field": "enabled",
         "equals": "enabled"
        },
-       "confirm": "取消 $row.unit 的开机自启？"
+       "confirm": "$row.unit 将不再随开机启动。"
       },
       {
        "label": "取消屏蔽",
@@ -174,7 +174,7 @@ const char* kUi = R"JSON({
         "field": "enabled",
         "equals": "masked"
        },
-       "confirm": "取消屏蔽 $row.unit？"
+       "confirm": "$row.unit 将恢复可启动。"
       },
       {
        "label": "屏蔽",
@@ -188,7 +188,7 @@ const char* kUi = R"JSON({
         "equals": "enabled"
        },
        "danger": true,
-       "confirm": "屏蔽 $row.unit 后必须先取消屏蔽才能启动，继续？"
+       "confirm": "$row.unit 将被禁止启动，需要先取消屏蔽。"
       }
      ],
      "empty": "没有可管理的服务",
@@ -298,7 +298,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-svc",
     "服务管理",
-    "1.2.11",
+    "1.2.12",
     "systemd 服务列表、启停与 journal 日志",
     kUi,
     kOps,

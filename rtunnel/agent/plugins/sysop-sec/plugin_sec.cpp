@@ -120,7 +120,7 @@ const char* kUi = R"JSON({
        "label": "删除",
        "op": "fw_del",
        "danger": true,
-       "confirm": "删除规则 $row.id？会立即修改防火墙，可能断开管理连接。",
+       "confirm": "$row.id 这条规则将立即删除，可能断开管理连接。",
        "params": {
         "id": "$row.id"
        },
@@ -282,7 +282,7 @@ const char* kUi = R"JSON({
         "name": "$row.name",
         "action": "lock"
        },
-       "confirm": "锁定 $row.name？锁定后无法用密码登录。",
+       "confirm": "$row.name 将无法再用密码登录。",
        "success": "已锁定",
        "when": {
         "field": "locked",
@@ -296,7 +296,7 @@ const char* kUi = R"JSON({
         "name": "$row.name",
         "action": "unlock"
        },
-       "confirm": "解锁 $row.name？解锁后可以重新用密码登录。",
+       "confirm": "$row.name 将恢复密码登录。",
        "success": "已解锁",
        "when": {
         "field": "locked",
@@ -324,7 +324,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-sec",
     "安全与账号",
-    "1.2.4",
+    "1.2.5",
     "防火墙规则、账号列表与锁定、口令校验",
     kUi,
     kOps,

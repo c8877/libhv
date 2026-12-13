@@ -78,7 +78,7 @@ const char* kUi = R"JSON({
      "id": "host-kv",
      "type": "kv",
      "title": "设备信息",
-     "sub": "主机名/系统/内核/时区/RTC；不随页面刷新",
+     "sub": "主机名/系统/内核/时区/RTC；手动刷新，不自动轮询",
      "load": "host",
      "columns": 2,
      "items": [
@@ -137,7 +137,7 @@ const char* kUi = R"JSON({
      ],
      "submit": "host_set",
      "submit_text": "保存",
-     "confirm": "修改主机名可能影响依赖主机名的服务，继续？",
+     "confirm": "可能影响依赖主机名的服务。",
      "load": "host",
      "default_from": {
       "hostname": "hostname"
@@ -159,7 +159,7 @@ const char* kUi = R"JSON({
      ],
      "submit": "time_set",
      "submit_text": "设置",
-     "confirm": "直接改系统时间可能影响日志与证书校验，继续？",
+     "confirm": "会立即改变系统时间，影响日志顺序与证书校验。",
      "danger": true,
      "load": "host",
      "default_from": {
@@ -260,7 +260,7 @@ const char* kUi = R"JSON({
      ],
      "submit": "rlimit_set",
      "submit_text": "修改",
-     "confirm": "修改进程的资源上限可能影响它后续分配（文件/进程/内存），继续？",
+     "confirm": "会改变该进程后续可分配的文件/进程/内存上限。",
      "danger": true,
      "show_result": true,
      "result_title": "修改结果"
@@ -393,7 +393,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-host",
     "主机与系统",
-    "1.2.4",
+    "1.2.5",
     "设备信息、主机名与时间、资源限制、崩溃转储、RTC",
     kUi,
     kOps,

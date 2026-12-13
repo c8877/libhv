@@ -1,10 +1,10 @@
 {
   "id": "sysop-sec",
   "name": "安全与账号",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "arch": "all",
   "description": "防火墙规则、账号列表与锁定、口令校验",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "去掉重复的提示卡；分组改「账号」；删除规则/锁定账号的确认点名对象"
+  "changelog": "删除规则/锁定账号的确认文案去掉重复动词"
 }
