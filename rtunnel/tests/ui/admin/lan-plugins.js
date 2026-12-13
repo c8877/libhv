@@ -44,7 +44,15 @@ const h = require('../lib/harness')
   const tbl = scanCard.locator('.plg-result-table')
   h.check('结果表列出扫到的主机', (await tbl.innerText()).includes('127.0.0.1'), await tbl.innerText())
   h.check('结果行带端口', (await tbl.innerText()).includes(agentPort), await tbl.innerText())
-  h.check('结果行有接入', (await tbl.locator('button', { hasText: '接入' }).count()) >= 1)
+  // 接入走 SSH：只有扫 22 端口才给按钮。测试环境的 agent 端口不是 22（不用 root），
+  // 所以这里能验证的正是「非 22 不给接入」这一条。
+  if (Number(agentPort) === 22) {
+    h.check('扫 22 时结果行有接入', (await tbl.locator('button:visible', { hasText: '接入' }).count()) >= 1)
+  } else {
+    h.check('非 22 端口不给接入', (await tbl.locator('button:visible', { hasText: '接入' }).count()) === 0,
+      (await scanCard.innerText()).replace(/\s+/g, ' ').slice(-100))
+    h.skip('扫 22 时结果行有接入', '测试环境 agent 端口不是 22')
+  }
 
   // 已登记标注：设备插件读不到 relay 的部署库，这一列由管理台比对
   const head = (await tbl.locator('thead th').allInnerTexts()).map((x) => x.trim())
@@ -67,17 +75,23 @@ const h = require('../lib/harness')
     (await tbl.innerText()).slice(0, 120))
   if (cj && cj.id) await p.request.delete(h.A + '/api/v1/deploy/hosts/' + cj.id)
 
-  // 接入：打开部署对话框，目标与经哪台设备都写清
-  // Element 的表头排序与单元格里各有一批隐藏按钮，按可见性取行内「接入」
-  await tbl.locator('button:visible', { hasText: '接入' }).first().click()
-  await p.waitForTimeout(600)
-  await p.waitForSelector('.el-dialog:visible', { timeout: 8000 })
-  const dlg = p.locator('.el-dialog:visible')
-  h.check('接入弹窗显示目标主机', /127\.0\.0\.1:\d+/.test(await dlg.innerText()), await dlg.innerText())
-  h.check('接入弹窗说明经哪台设备', (await dlg.innerText()).includes(h.DEV))
-  h.check('设备 ID 默认 auto', (await dlg.locator('input').last().inputValue()) === 'auto')
-  await dlg.locator('button', { hasText: '关闭' }).click()
-  await p.waitForTimeout(400)
+  // 接入：打开部署对话框，目标与经哪台设备都写清。
+  // 只有扫 22 的那一轮有「接入」，测试环境没有 22 可扫，这一步跳过。
+  if (Number(agentPort) === 22) {
+    await tbl.locator('button:visible', { hasText: '接入' }).first().click()
+    await p.waitForTimeout(600)
+    await p.waitForSelector('.el-dialog:visible', { timeout: 8000 })
+    const dlg = p.locator('.el-dialog:visible')
+    h.check('接入弹窗显示目标主机', /127\.0\.0\.1:\d+/.test(await dlg.innerText()), await dlg.innerText())
+    h.check('接入弹窗说明经哪台设备', (await dlg.innerText()).includes(h.DEV))
+    h.check('设备 ID 默认 auto', (await dlg.locator('input').last().inputValue()) === 'auto')
+    await dlg.locator('button', { hasText: '关闭' }).click()
+    await p.waitForTimeout(400)
+  } else {
+    h.skip('接入弹窗显示目标主机', '测试环境 agent 端口不是 22')
+    h.skip('接入弹窗说明经哪台设备', '测试环境 agent 端口不是 22')
+    h.skip('设备 ID 默认 auto', '测试环境 agent 端口不是 22')
+  }
 
   // 非法网段：错误留在卡片里，不是只弹一个 toast
   await cidrItem.locator('input').fill('8.8.8.0/24')

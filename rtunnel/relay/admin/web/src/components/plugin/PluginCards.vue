@@ -318,7 +318,7 @@
                 </el-table-column>
                 <el-table-column v-if="resultActions(c).length" label="操作" width="90" align="right">
                   <template #default="{ row }">
-                    <el-button v-for="a in resultActions(c)" :key="a.label" link size="small" type="primary"
+                    <el-button v-for="a in resultActions(c, row)" :key="a.label" link size="small" type="primary"
                                @click="runClientAction(c, a, row)">{{ a.label }}</el-button>
                   </template>
                 </el-table-column>
@@ -693,10 +693,16 @@ function resultRows(c) {
   const v = vget(st(c).result, t.path || 'items')
   return Array.isArray(v) ? v : []
 }
-function resultActions(c) {
+// 结果行里的动作要按行判断：没有 when 表示每行都有；
+// 有 when（如 ssh_open=true）只在该行成立时出现，不能整列都挂上。
+function resultActions(c, row) {
   const t = c.result_table
   if (!t) return []
-  return (t.actions || []).filter((a) => !a.perm || props.isLocal || can(a.perm))
+  return (t.actions || []).filter((a) => {
+    if (a.perm && !props.isLocal && !can(a.perm)) return false
+    if (row && a.when && !matchWhen(a.when, row)) return false
+    return true
+  })
 }
 // ------------------------------------------------------------ 已登记标注
 // 结果表声明 known 后，按 relay 的部署库标注每一行（设备插件看不到这份数据）。
