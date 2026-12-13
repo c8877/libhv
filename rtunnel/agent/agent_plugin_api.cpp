@@ -29,7 +29,9 @@ json versionJson(const rtplug::PluginVersion& v, const std::string& active) {
     return o;
 }
 
-json itemJson(const rtplug::PluginInfo& i) {
+// 列表只带「当前版本 + 有几个版本」；完整版本表（含每版 sha256）由
+// plugin_versions 按插件取。11 个插件 × 每版 64 字节哈希很容易顶到 30KB 帧上限。
+json itemJson(const rtplug::PluginInfo& i, bool with_versions = true) {
     json o;
     o["id"] = i.id;
     o["name"] = i.name;
@@ -55,9 +57,12 @@ json itemJson(const rtplug::PluginInfo& i) {
         ops.push_back(x);
     }
     o["ops"] = ops;
-    json vs = json::array();
-    for (auto& v : i.versions) vs.push_back(versionJson(v, i.active_version));
-    o["versions"] = vs;
+    o["version_count"] = (int)i.versions.size();
+    if (with_versions) {
+        json vs = json::array();
+        for (auto& v : i.versions) vs.push_back(versionJson(v, i.active_version));
+        o["versions"] = vs;
+    }
     return o;
 }
 
@@ -122,7 +127,7 @@ json handle(const std::string& op, const json& params, const std::vector<std::st
 
     if (op == "plugin_list") {
         json items = json::array();
-        for (auto& i : rtplug::list()) items.push_back(itemJson(i));
+        for (auto& i : rtplug::list()) items.push_back(itemJson(i, false));
         return json{{"ok", true}, {"data", json{{"items", items}}}};
     }
 

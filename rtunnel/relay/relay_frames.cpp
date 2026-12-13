@@ -6,6 +6,7 @@
 #include "common/endpoint.hpp"
 #include "common/logging.hpp"
 #include "common/sha256.hpp"
+#include "common/gzip_util.hpp"
 #include "common/token_util.hpp"
 #include "relay_options.hpp"
 #include "hsocket.h"
@@ -455,9 +456,17 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
     }
     case rtnp::SYSOP_INFO: {
         rtnp::Reader rr(f->payload, f->len);
-        static char so[64 * 1024];
-        rr.str(so, sizeof so);
-        if (!rr.err) sysop_results[f->sid] = std::string(so);
+        std::string s = rr.strBytes();
+        if (rr.err) return;
+        // 首字节 0x01：设备把 JSON 压过（插件 schema 这类会超过 32KB 帧上限）
+        if (s.size() > 1 && (unsigned char)s[0] == 0x01) {
+            std::string out;
+            if (!gzipDecompress(s.data() + 1, s.size() - 1, out, 4 * 1024 * 1024)) {
+                out = "{\"ok\":false,\"error\":\"结果解压失败\"}";
+            }
+            s = std::move(out);
+        }
+        sysop_results[f->sid] = std::move(s);
         return;
     }
     case rtnp::POWER_ACK: {

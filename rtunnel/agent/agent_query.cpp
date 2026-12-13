@@ -206,7 +206,17 @@ void AgentApp::handleSysopReq(const rtnp::Frame* f) {
             json out = rtplugapi::isPluginOp(op) ? rtplugapi::handle(op, params, roots, false)
                                                  : rtsysop::run(op, params);
             std::string body = out.dump();
-            if (body.size() > 30000) {
+            // 单帧 payload 32KB。插件界面（lan-nmap 有七个场景）和诊断输出会超过它，
+            // 先 gzip 一次：首字节 0x01 表示「后面是 gzip」，relay 收到后解开。
+            // JSON 一定以 '{' 开头，不会和这个标记撞上。
+            if (body.size() > 24000) {
+                std::string gz;
+                if (gzipCompress(body, gz) && gz.size() + 1 < body.size()) {
+                    body.assign(1, '\x01');
+                    body += gz;
+                }
+            }
+            if (body.size() > 32000) {
                 json e;
                 e["ok"] = false;
                 e["op"] = op;

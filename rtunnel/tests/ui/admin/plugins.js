@@ -19,13 +19,17 @@ const h = require('../lib/harness')
   const items = (list.data && list.data.items) || []
   const ids = items.map((x) => x.id)
   h.check('插件按功能拆分', ['sysop-host', 'sysop-proc', 'sysop-svc', 'sysop-sec', 'sysop-net', 'sysop-dev',
-    'sysinfo-proc', 'sysinfo-net', 'sysinfo-storage'].every((id) => ids.includes(id)), ids)
+    'sysinfo-proc', 'sysinfo-net', 'sysinfo-storage', 'lan-scan', 'lan-nmap'].every((id) => ids.includes(id)), ids)
   const host = items.find((x) => x.id === 'sysop-host')
   h.check('sysop-host 已加载且随包', host && host.loaded === true && host.builtin === true, host && host.error)
   h.check('声明 op 白名单', host && host.ops.some((x) => x.name === 'info') &&
     host.ops.some((x) => x.name === 'host_set' && x.write === true), host && host.ops.length)
-  h.check('带版本信息', host && (host.versions || []).length > 0 &&
-    (host.versions[0].version || '').length > 0, host && host.versions)
+  // 列表只带版本数（完整版本表按插件取，避免 11 个插件把 30KB 帧撑爆）
+  h.check('列表带版本信息', host && host.version_count > 0 && (host.active_version || '').length > 0,
+    host && [host.version_count, host.active_version])
+  const vers = (await (await sysop('plugin_versions', { id: 'sysop-host' })).json())
+  h.check('版本表按插件取', vers && vers.ok === true && (vers.data.items || []).length > 0,
+    vers && (vers.data.items || []).length)
   h.check('随包插件带说明', host && host.has_doc === true, host && host.has_doc)
 
   const schema = await (await sysop('plugin_schema', { id: 'sysop-host' })).json()

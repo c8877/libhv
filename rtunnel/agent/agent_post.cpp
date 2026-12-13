@@ -42,7 +42,8 @@ void asyncPostCb(hevent_t* ev) {
         }
         else {
             rtnp::Writer w;
-            w.str(p->body.c_str());
+            // strn 而不是 str(c_str())：压缩过的结果里可能有 NUL，c_str() 会截断
+            w.strn(p->body.data(), p->body.size());
             rtnp::send(p->app->io, p->type, p->sid, w.data, (uint16_t)w.len);
         }
     }
