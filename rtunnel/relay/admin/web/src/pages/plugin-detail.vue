@@ -383,8 +383,9 @@ async function compareDevices() {
       Api.get('/api/v1/devices').catch(() => []),
     ])
     const by = new Map()
-    for (const d of dv || []) by.set(d.devid, { devid: d.devid, online: false })
-    for (const a of ag || []) by.set(a.devid, { devid: a.devid, online: true })
+    for (const d of dv || []) by.set(d.devid, { devid: d.devid, online: d.online === true })
+    // /api/v1/agents 同时列出断线不久的设备（online:false），不能一律当在线
+    for (const a of ag || []) by.set(a.devid, { devid: a.devid, online: a.online !== false })
     const rows = Array.from(by.values()).sort((a, b) => (a.devid < b.devid ? -1 : 1))
       .map((d) => ({ ...d, cur: '', state: d.online ? '读取失败' : '离线' }))
     // 只问在线设备；离线/不支持插件的设备不需要发请求

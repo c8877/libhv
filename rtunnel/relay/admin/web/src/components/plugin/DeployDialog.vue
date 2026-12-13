@@ -90,8 +90,9 @@ async function loadDevices() {
       Api.get('/api/v1/devices').catch(() => []),
     ])
     const by = new Map()
-    for (const d of dv || []) by.set(d.devid, { devid: d.devid, online: false })
-    for (const a of ag || []) by.set(a.devid, { devid: a.devid, online: true })
+    for (const d of dv || []) by.set(d.devid, { devid: d.devid, online: d.online === true })
+    // /api/v1/agents 里 online:false 的是断线设备的残留记录，别标成「在线」
+    for (const a of ag || []) by.set(a.devid, { devid: a.devid, online: a.online !== false })
     devices.value = Array.from(by.values()).sort((a, b) => (a.devid < b.devid ? -1 : 1))
   } catch (e) {
     devices.value = []
