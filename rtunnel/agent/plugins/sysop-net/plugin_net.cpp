@@ -100,6 +100,8 @@ const char* kUi = R"JSON({
      "id": "ip-table",
      "type": "table",
      "title": "地址",
+     "sub": "逐接口的 IPv4/IPv6 地址，5 秒刷新",
+     "empty": "没有地址记录",
      "load": "ip",
      "load_params": {
       "scope": "addr"
@@ -174,7 +176,7 @@ const char* kUi = R"JSON({
        "format": "mono"
       }
      ],
-     "empty": "没有可显示的条目"
+     "empty": "没有网卡"
     },
     {
      "id": "route-table",
@@ -222,7 +224,7 @@ const char* kUi = R"JSON({
        "phone_hide": true
       }
      ],
-     "empty": "没有可显示的条目"
+     "empty": "没有路由"
     },
     {
      "id": "neigh-table",
@@ -264,7 +266,7 @@ const char* kUi = R"JSON({
        "format": "tag"
       }
      ],
-     "empty": "没有可显示的条目"
+     "empty": "邻居缓存为空。"
     }
    ]
   },
@@ -317,19 +319,27 @@ const char* kUi = R"JSON({
   },
   {
    "id": "cfg",
-   "label": "配置",
+   "label": "配置与回滚",
    "cards": [
     {
      "id": "net-form",
      "type": "form",
      "title": "静态地址",
      "sub": "应用后需要确认，否则超时回滚",
+     "load": "ip",
+     "load_params": {
+      "scope": "link"
+     },
      "fields": [
       {
        "key": "ifname",
        "label": "接口",
+       "type": "select",
        "required": true,
-       "placeholder": "eth0"
+       "options_from": "rows",
+       "option_label": "ifname",
+       "option_value": "ifname",
+       "placeholder": "选择接口"
       },
       {
        "key": "cidr",
@@ -348,9 +358,44 @@ const char* kUi = R"JSON({
      "confirm": "会短暂断开网络，随后需要确认，继续？"
     },
     {
+     "id": "dhcp-form",
+     "type": "form",
+     "title": "切换到 DHCP",
+     "sub": "由 DHCP 重新分配地址，同样需要确认保留",
+     "load": "ip",
+     "load_params": {
+      "scope": "link"
+     },
+     "fields": [
+      {
+       "key": "ifname",
+       "label": "接口",
+       "type": "select",
+       "required": true,
+       "options_from": "rows",
+       "option_label": "ifname",
+       "option_value": "ifname",
+       "placeholder": "选择接口"
+      },
+      {
+       "key": "rollback_sec",
+       "label": "回滚窗口",
+       "type": "number",
+       "min": 0,
+       "max": 900,
+       "placeholder": "120",
+       "hint": "秒，0–900；留空按 120 秒"
+      }
+     ],
+     "submit": "net_dhcp",
+     "submit_text": "切换",
+     "confirm": "会释放当前地址并重新获取，可能断开管理连接，继续？"
+    },
+    {
      "id": "net-act",
      "type": "actions",
      "title": "保留/回滚",
+     "sub": "应用后在窗口内点「保留配置」，否则自动回滚",
      "items": [
       {
        "label": "保留配置",
@@ -375,7 +420,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-net",
     "网络管理",
-    "1.2.5",
+    "1.2.6",
     "地址/路由/网卡/邻居、连通性测试、静态/DHCP 切换与回滚",
     kUi,
     kOps,

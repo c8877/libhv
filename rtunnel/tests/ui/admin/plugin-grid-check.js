@@ -28,11 +28,13 @@ const h = require('../lib/harness')
   h.check('表格卡片整行', netCols.every((w) => w > 700), netCols)
   await h.shot(p, 'grid-net')
 
-  // RTC：kv 与动作按钮并排
+  // RTC：kv 与动作按钮并排（RTC 已并进「系统」分组，按标题取这两张卡）
   await open('sysop-host', 1500)
-  await p.locator('.plg-cats .el-check-tag', { hasText: 'RTC' }).first().click()
+  await p.locator('.plg-cats .el-check-tag', { hasText: '系统' }).first().click()
   await p.waitForTimeout(1500)
-  const rtcW = await p.$$eval('.plg-cards > .plg-card', (els) => els.map((e) => Math.round(e.getBoundingClientRect().width)))
+  const rtcW = await p.$$eval('.plg-cards > .plg-card', (els) => els
+    .filter((e) => /RTC 状态|时钟同步/.test((e.querySelector('.plg-card-t') || {}).innerText || ''))
+    .map((e) => Math.round(e.getBoundingClientRect().width)))
   h.check('RTC 键值与动作并排', rtcW.length === 2 && rtcW.every((w) => w < 700), rtcW)
   await h.shot(p, 'grid-rtc')
 

@@ -6,11 +6,11 @@ const h = require('../lib/harness')
 
 // plugin → [分组, ...]；顺序按页面上的页签顺序
 const GROUPS = [
-  ['sysop-host', '主机与系统', ['设备', '资源限制', '崩溃转储', 'RTC']],
-  ['sysop-proc', '诊断与跟踪', ['系统诊断', 'strace']],
+  ['sysop-host', '主机与系统', ['设备', '系统']],
+  ['sysop-proc', '诊断与跟踪', ['诊断']],
   ['sysop-svc', '服务管理', ['服务']],
-  ['sysop-sec', '安全与账号', ['防火墙', '用户']],
-  ['sysop-net', '网络管理', ['地址', '连通性', '配置']],
+  ['sysop-sec', '安全与账号', ['防火墙', '账号']],
+  ['sysop-net', '网络管理', ['地址与路由', '连通性', '配置与回滚']],
   ['sysop-dev', '外设', ['USB', 'GPIO', 'Wi-Fi', '4G', '蓝牙', 'I2C', 'SPI', '串口']],
   ['sysinfo-proc', '进程快照', ['进程']],
   ['sysinfo-net', '网络快照', ['连接']],
@@ -112,8 +112,10 @@ function cardInfo(p) {
 
   // ---- 诊断：默认系统概览，执行后结果内嵌在表单下
   await p.locator('.plg-plugins .el-tabs__item', { hasText: '诊断与跟踪' }).click()
-  // 插件里第一个分组现在是「进程」；诊断的断言要先切到「系统诊断」
-  await p.locator('.plg-cats .el-check-tag', { hasText: '系统诊断' }).first().click()
+  await p.waitForTimeout(1200)
+  // 只剩一个分组时页面不显示分组胶囊，直接就是诊断表单
+  const diagCat = p.locator('.plg-cats .el-check-tag', { hasText: '诊断' }).first()
+  if (await diagCat.count()) await diagCat.click()
   await p.waitForSelector('.plg-form', { timeout: 20000 })
   await p.waitForTimeout(1000)
   h.check('诊断项默认系统概览',
@@ -149,7 +151,7 @@ function cardInfo(p) {
 
   // ---- 账号表：状态未知时不显示空的操作列，并给出原因
   await p.locator('.plg-plugins .el-tabs__item', { hasText: '安全与账号' }).click()
-  await p.locator('.plg-cats .el-check-tag', { hasText: '用户' }).click()
+  await p.locator('.plg-cats .el-check-tag', { hasText: '账号' }).click()
   await p.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 20000 })
   await p.waitForTimeout(900)
   const userText = await p.locator('.plg-view').innerText()

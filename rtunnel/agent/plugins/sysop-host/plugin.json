@@ -1,10 +1,10 @@
 {
   "id": "sysop-host",
   "name": "主机与系统",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "arch": "all",
   "description": "设备信息、主机名与时间、资源限制、崩溃转储、RTC",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "界面声明 schema 版本；管理台版本不匹配时明确提示，不再悄悄少显示卡片"
+  "changelog": "资源限制与 RTC 并入「系统」分组；校时确认写明影响"
 }

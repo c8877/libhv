@@ -153,12 +153,26 @@ const char* kUi = R"JSON({
        "key": "summary.running"
       },
       {
+       "label": "睡眠",
+       "key": "summary.sleeping"
+      },
+      {
        "label": "线程",
        "key": "summary.threads"
       },
       {
        "label": "僵尸",
        "key": "summary.zombie"
+      },
+      {
+       "label": "内存已用",
+       "key": "summary.mem_used_kb",
+       "format": "kbytes"
+      },
+      {
+       "label": "内存总量",
+       "key": "summary.mem_total_kb",
+       "format": "kbytes"
       },
       {
        "label": "负载 1 分钟",
@@ -173,8 +187,9 @@ const char* kUi = R"JSON({
        "key": "summary.load15"
       },
       {
-       "label": "采样窗口(ms)",
-       "key": "sample_ms"
+       "label": "开机时长",
+       "key": "summary.uptime_sec",
+       "format": "duration"
       }
      ]
     },
@@ -254,6 +269,7 @@ const char* kUi = R"JSON({
       }
      ],
      "sub": "按 CPU 默认排序；行内可控信号（由 sysop-proc 执行）",
+     "empty": "没有匹配的进程",
      "server_page": true,
      "total_path": "matched",
      "default_sort": {
@@ -409,7 +425,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-proc",
     "进程快照",
-    "1.2.5",
+    "1.2.6",
     "进程列表、详情、信号与 CPU 采样缓存",
     kUi,
     kOps,

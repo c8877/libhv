@@ -1,10 +1,10 @@
 {
   "id": "sysop-svc",
   "name": "服务管理",
-  "version": "1.2.10",
+  "version": "1.2.11",
   "arch": "all",
   "description": "systemd 服务列表、启停与 journal 日志",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "界面声明 schema 版本；管理台版本不匹配时明确提示，不再悄悄少显示卡片"
+  "changelog": "行内动作具名确认；重启只对运行中的服务显示；补「屏蔽」动作"
 }

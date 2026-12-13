@@ -139,10 +139,11 @@ const h = require('../lib/harness')
   await p.waitForSelector('.plg-plugins', { timeout: 20000 })
   await p.waitForTimeout(1200)
 
-  await p.locator('.plg-cats .el-check-tag', { hasText: '资源限制' }).click()
+  // 资源限制并进了「系统」分组，表还在，只是不再单独占一个分组
+  await p.locator('.plg-cats .el-check-tag', { hasText: '系统' }).click()
   await p.waitForTimeout(1200)
   const rows = await p.locator('.plg-table tbody tr').count()
-  h.check('资源限制渲染表格', rows > 0, rows)
+  h.check('系统分组里的资源限制表有数据', rows > 0, rows)
 
   // 卸载后界面仍然要能看到（静态 schema 与加载状态无关），只是不可操作
   await sysop('plugin_unload', { id: 'sysop-host' })

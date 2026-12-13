@@ -67,6 +67,7 @@ const char* kUi = R"JSON({
      "id": "fw-kv",
      "type": "kv",
      "title": "防火墙",
+     "sub": "当前后端、能否编辑、链与规则数量",
      "load": "firewall",
      "load_params": {},
      "columns": 2,
@@ -119,7 +120,7 @@ const char* kUi = R"JSON({
        "label": "删除",
        "op": "fw_del",
        "danger": true,
-       "confirm": "删除这条规则？会立即修改防火墙。",
+       "confirm": "删除规则 $row.id？会立即修改防火墙，可能断开管理连接。",
        "params": {
         "id": "$row.id"
        },
@@ -127,14 +128,6 @@ const char* kUi = R"JSON({
       }
      ],
      "action_width": 90
-    },
-    {
-     "id": "fw-text",
-     "type": "text",
-     "title": "原始输出",
-     "sub": "后端自带的规则视图，便于和规则表对照",
-     "load": "firewall",
-     "data_path": "sections[0].text"
     },
     {
      "id": "fw-form",
@@ -165,22 +158,31 @@ const char* kUi = R"JSON({
      "submit": "fw_add",
      "submit_text": "添加",
      "confirm": "会立即修改防火墙，继续？"
+    },
+    {
+     "id": "fw-text",
+     "type": "text",
+     "title": "原始规则（只读）",
+     "sub": "后端自带的规则视图，便于和规则表对照",
+     "load": "firewall",
+     "data_path": "sections[0].text"
     }
    ]
   },
   {
    "id": "users",
-   "label": "用户",
+   "label": "账号",
    "cards": [
     {
      "id": "users-note",
      "type": "text",
-     "title": "提示",
+     "title": "锁定与密码",
      "load": "users",
      "key": "note",
      "hide_when_empty": true,
      "load_params": {},
-     "plain": true
+     "plain": true,
+     "sub": "账号锁定状态与「有密码」标记的来源"
     },
     {
      "id": "users-table",
@@ -189,6 +191,52 @@ const char* kUi = R"JSON({
      "load": "users",
      "data_path": "users",
      "page_size": 12,
+     "sub": "锁定/解锁只对能读到 shadow 的账号显示",
+     "empty": "没有可显示的账号",
+     "search": {
+      "keys": [
+       "name"
+      ],
+      "placeholder": "用户名"
+     },
+     "facets": [
+      {
+       "key": "system",
+       "label": "类型",
+       "options": [
+        {
+         "label": "全部",
+         "value": ""
+        },
+        {
+         "label": "系统账号",
+         "value": "true"
+        },
+        {
+         "label": "普通账号",
+         "value": "false"
+        }
+       ]
+      },
+      {
+       "key": "locked",
+       "label": "锁定",
+       "options": [
+        {
+         "label": "全部",
+         "value": ""
+        },
+        {
+         "label": "已锁定",
+         "value": "true"
+        },
+        {
+         "label": "未锁定",
+         "value": "false"
+        }
+       ]
+      }
+     ],
      "columns": [
       {
        "key": "name",
@@ -234,7 +282,7 @@ const char* kUi = R"JSON({
         "name": "$row.name",
         "action": "lock"
        },
-       "confirm": "锁定后该账号无法用密码登录，继续？",
+       "confirm": "锁定 $row.name？锁定后无法用密码登录。",
        "success": "已锁定",
        "when": {
         "field": "locked",
@@ -248,20 +296,20 @@ const char* kUi = R"JSON({
         "name": "$row.name",
         "action": "unlock"
        },
-       "confirm": "解锁后该账号可以重新用密码登录，继续？",
+       "confirm": "解锁 $row.name？解锁后可以重新用密码登录。",
        "success": "已解锁",
        "when": {
         "field": "locked",
         "equals": true
        }
       }
-     ],
-     "sub": "锁定/解锁只对已知状态的账号显示"
+     ]
     },
     {
      "id": "users-sessions",
      "type": "text",
      "title": "登录会话",
+     "sub": "当前登录用户；没有会话时这张卡不显示",
      "load": "users",
      "key": "sessions_text",
      "hide_when_empty": true,
@@ -276,7 +324,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-sec",
     "安全与账号",
-    "1.2.3",
+    "1.2.4",
     "防火墙规则、账号列表与锁定、口令校验",
     kUi,
     kOps,

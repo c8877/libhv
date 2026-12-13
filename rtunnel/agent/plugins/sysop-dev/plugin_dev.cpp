@@ -112,6 +112,7 @@ const char* kUi = R"JSON({
      "id": "usb-table",
      "type": "table",
      "title": "USB 设备",
+     "sub": "热插拔后点刷新；10 秒自动更新",
      "load": "usb",
      "data_path": "rows",
      "page_size": 12,
@@ -215,7 +216,11 @@ const char* kUi = R"JSON({
         "direction": "out",
         "value": 1
        },
-       "confirm": "把该引脚设为输出高电平？"
+       "when": {
+        "field": "busy",
+        "equals": false
+       },
+       "confirm": "把 $row.name 设为输出高电平？"
       },
       {
        "label": "设低",
@@ -225,7 +230,11 @@ const char* kUi = R"JSON({
         "direction": "out",
         "value": 0
        },
-       "confirm": "把该引脚设为输出低电平？"
+       "when": {
+        "field": "busy",
+        "equals": false
+       },
+       "confirm": "把 $row.name 设为输出低电平？"
       },
       {
        "label": "释放",
@@ -238,7 +247,7 @@ const char* kUi = R"JSON({
         "field": "ours",
         "equals": true
        },
-       "confirm": "释放该引脚？"
+       "confirm": "释放 $row.name？驱动可能需要重新申请该引脚"
       }
      ],
      "empty": "没有可用的 GPIO 线"
@@ -353,6 +362,7 @@ const char* kUi = R"JSON({
      "id": "wifi-ifaces",
      "type": "table",
      "title": "无线接口",
+     "sub": "状态每 5 秒刷新；断开会让管理连接中断",
      "load": "wifi",
      "data_path": "interfaces",
      "page_size": 8,
@@ -405,7 +415,7 @@ const char* kUi = R"JSON({
         "field": "wpa_state",
         "equals": "COMPLETED"
        },
-       "confirm": "断开当前 Wi-Fi？"
+       "confirm": "断开 $row.name 上的 Wi-Fi？管理连接可能中断"
       }
      ],
      "empty": "没有无线接口"
@@ -455,6 +465,7 @@ const char* kUi = R"JSON({
      "id": "wifi-connect",
      "type": "form",
      "title": "连接 Wi-Fi",
+     "sub": "凭据保存在本机 wpa_supplicant，不落管理端",
      "load": "wifi",
      "fields": [
       {
@@ -499,6 +510,7 @@ const char* kUi = R"JSON({
      "id": "modem-list",
      "type": "table",
      "title": "模块",
+     "sub": "ModemManager 报告的模块状态，5 秒刷新",
      "load": "modem",
      "data_path": "modems",
      "page_size": 6,
@@ -560,7 +572,7 @@ const char* kUi = R"JSON({
         "field": "state",
         "equals": "connected"
        },
-       "confirm": "断开蜂窝连接？"
+       "confirm": "断开 $row.model 的蜂窝连接？管理连接可能中断"
       }
      ],
      "empty": "没有检测到 4G 模块（需要 ModemManager）"
@@ -569,6 +581,7 @@ const char* kUi = R"JSON({
      "id": "modem-ifaces",
      "type": "table",
      "title": "蜂窝网口",
+     "sub": "蜂窝模块建出的网络接口，5 秒刷新",
      "load": "modem",
      "data_path": "interfaces",
      "page_size": 8,
@@ -645,6 +658,7 @@ const char* kUi = R"JSON({
      "id": "ble-adapters",
      "type": "table",
      "title": "适配器",
+     "sub": "状态每 5 秒刷新；上电/断电立即生效",
      "load": "ble",
      "data_path": "adapters",
      "page_size": 6,
@@ -693,7 +707,7 @@ const char* kUi = R"JSON({
         "field": "powered",
         "equals": false
        },
-       "confirm": "打开蓝牙适配器？"
+       "confirm": "打开 $row.name？"
       },
       {
        "label": "断电",
@@ -706,7 +720,7 @@ const char* kUi = R"JSON({
         "field": "powered",
         "equals": true
        },
-       "confirm": "关闭蓝牙适配器？"
+       "confirm": "关闭 $row.name？"
       }
      ],
      "empty": "没有蓝牙适配器"
@@ -752,6 +766,7 @@ const char* kUi = R"JSON({
      "id": "i2c-buses",
      "type": "table",
      "title": "总线",
+     "sub": "来自 /dev/i2c-*，选一条总线做地址扫描",
      "load": "i2c",
      "data_path": "buses",
      "page_size": 8,
@@ -822,6 +837,7 @@ const char* kUi = R"JSON({
      "id": "spi-devices",
      "type": "table",
      "title": "设备节点",
+     "sub": "/dev/spidev*，按总线和片选编号",
      "load": "spi",
      "data_path": "devices",
      "page_size": 12,
@@ -854,6 +870,7 @@ const char* kUi = R"JSON({
      "id": "spi-masters",
      "type": "table",
      "title": "控制器",
+     "sub": "/sys/class/spi_master 下的控制器与驱动",
      "load": "spi",
      "data_path": "masters",
      "page_size": 8,
@@ -954,7 +971,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-dev",
     "外设",
-    "1.4.4",
+    "1.4.5",
     "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI、串口控制台",
     kUi,
     kOps,

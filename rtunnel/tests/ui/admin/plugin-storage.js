@@ -14,6 +14,10 @@ const h = require('../lib/harness')
   await p.waitForSelector('.plg-card', { timeout: 20000 })
   await p.waitForTimeout(1200)
 
+  // 首屏必须是数据：容量表在前，统计口径的说明放最后
+  const firstTitle = (await p.locator('.plg-cards > .plg-card .plg-card-t').first().innerText()).trim()
+  h.check('首屏第一张卡是挂载点', firstTitle === '挂载点', firstTitle)
+
   // 挂载点容量：来自 /proc/mounts + statvfs，应该有行且带使用率列
   const mountCard = p.locator('.plg-card').filter({ hasText: '总量' }).first()
   await mountCard.locator('.plg-table tbody tr').first().waitFor({ timeout: 15000 })
@@ -41,6 +45,8 @@ const h = require('../lib/harness')
   h.check('未开始时只有一个挂载点下拉', (await treeCard.locator('.plg-filter').count()) === 1, '')
   h.check('目录树未开始时没有行', (await treeCard.locator('.plg-table tbody tr').count()) === 0, '')
   await h.shot(p, 'storage-tree-idle')
+  const titles = (await p.locator('.plg-cards > .plg-card .plg-card-t').allInnerTexts()).map((x) => x.trim())
+  h.check('统计口径说明在最后', titles[titles.length - 1] === '统计口径', titles.join(','))
 
   h.check('分区统计插件无 JS 错误', errs.length === 0, errs.slice(0, 3))
   await b.close()

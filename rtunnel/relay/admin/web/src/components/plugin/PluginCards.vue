@@ -429,6 +429,14 @@ function resolve(obj, row, form) {
   }
   return out
 }
+// 确认文案里点名对象：$row.unit → 实际服务名，$form.ifname → 表单里选的接口
+function fillText(t, row, form) {
+  if (typeof t !== 'string') return t
+  return t.replace(/\$(row|form)\.([A-Za-z0-9_]+)/g, (m, src, k) => {
+    const v = src === 'row' ? (row ? row[k] : undefined) : (form ? form[k] : undefined)
+    return v === undefined || v === null ? '' : String(v)
+  })
+}
 
 // 支持 a.b、sections[0].text 两种写法：插件的 data_path 两种都在用
 function vget(obj, path) {
@@ -1112,7 +1120,7 @@ async function runAction(c, a, row) {
   const s = st(c)
   if (a.confirm) {
     try {
-      await ElMessageBox.confirm(a.confirm, a.label || '确认操作', { type: 'warning' })
+      await ElMessageBox.confirm(fillText(a.confirm, row, s.form), a.label || '确认操作', { type: 'warning' })
     } catch (e) {
       return
     }
@@ -1150,7 +1158,7 @@ async function submitForm(c) {
   Object.assign(params, resolve(c.params, null, s.form))
   if (c.confirm) {
     try {
-      await ElMessageBox.confirm(c.confirm, c.submit_text || '确认提交', { type: 'warning' })
+      await ElMessageBox.confirm(fillText(c.confirm, null, s.form), c.submit_text || '确认提交', { type: 'warning' })
     } catch (e) {
       return
     }

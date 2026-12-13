@@ -45,7 +45,7 @@ const char* kUi = R"JSON({
  "nav": [
   {
    "id": "diag",
-   "label": "系统诊断",
+   "label": "诊断",
    "cards": [
     {
      "id": "diag-form",
@@ -134,13 +134,7 @@ const char* kUi = R"JSON({
        "key": "exit_code"
       }
      ]
-    }
-   ]
-  },
-  {
-   "id": "strace",
-   "label": "strace",
-   "cards": [
+    },
     {
      "id": "strace-form",
      "type": "form",
@@ -187,7 +181,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-proc",
     "诊断与跟踪",
-    "1.3.1",
+    "1.3.2",
     "诊断命令与 strace；进程表已并入「进程快照」",
     kUi,
     kOps,

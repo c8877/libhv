@@ -91,6 +91,7 @@ const char* kUi = R"JSON({
      "id": "net-sum",
      "type": "kv",
      "title": "连接统计",
+     "sub": "按协议计数，随下方连接表刷新",
      "load": "snapshot",
      "load_params": {
       "scope": "all",
@@ -217,6 +218,7 @@ const char* kUi = R"JSON({
         }
        ],
        "total_path": "tcp.matched",
+  "empty": "没有 TCP 连接",
        "sort_map": {
         "local_addr": "local_addr",
         "local_port": "local_port",
@@ -283,7 +285,7 @@ const char* kUi = R"JSON({
         "pid": "pid",
         "comm": "comm"
        },
-       "empty": "没有连接",
+       "empty": "没有 UDP 套接字",
        "sub": "无连接协议，状态多为 UNCONN"
       },
       {
@@ -446,7 +448,7 @@ const char* kUi = R"JSON({
         }
        ],
        "total_path": "ipc.matched",
-       "empty": "没有 共享内存 SHM",
+       "empty": "没有共享内存段",
        "sub": "System V 共享内存段"
       },
       {
@@ -500,7 +502,7 @@ const char* kUi = R"JSON({
         }
        ],
        "total_path": "ipc.matched",
-       "empty": "没有 消息队列 MSG",
+       "empty": "没有消息队列",
        "sub": "System V 消息队列"
       },
       {
@@ -549,7 +551,7 @@ const char* kUi = R"JSON({
         }
        ],
        "total_path": "ipc.matched",
-       "empty": "没有 信号量 SEM",
+       "empty": "没有信号量",
        "sub": "System V 信号量集合"
       },
       {
@@ -597,7 +599,7 @@ const char* kUi = R"JSON({
         }
        ],
        "total_path": "ipc.matched",
-       "empty": "没有 POSIX",
+       "empty": "没有 POSIX 对象",
        "sub": "POSIX 共享内存与消息队列"
       }
      ]
@@ -611,7 +613,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-net",
     "网络快照",
-    "1.2.7",
+    "1.2.8",
     "TCP/UDP/UNIX/IPC 连接快照",
     kUi,
     kOps,

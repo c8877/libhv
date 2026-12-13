@@ -1,10 +1,10 @@
 {
   "id": "sysinfo-proc",
   "name": "进程快照",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "arch": "all",
   "description": "进程列表、详情与 CPU 采样缓存",
   "agent_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "界面声明 schema 版本；管理台版本不匹配时明确提示，不再悄悄少显示卡片"
+  "changelog": "概览补开机时长，去掉开发向的采样窗口；说明内存与负载口径"
 }

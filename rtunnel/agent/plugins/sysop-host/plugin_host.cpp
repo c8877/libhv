@@ -78,6 +78,7 @@ const char* kUi = R"JSON({
      "id": "host-kv",
      "type": "kv",
      "title": "设备信息",
+     "sub": "主机名/系统/内核/时区/RTC；不随页面刷新",
      "load": "host",
      "columns": 2,
      "items": [
@@ -159,6 +160,7 @@ const char* kUi = R"JSON({
      "submit": "time_set",
      "submit_text": "设置",
      "confirm": "直接改系统时间可能影响日志与证书校验，继续？",
+     "danger": true,
      "load": "host",
      "default_from": {
       "epoch": "now"
@@ -167,14 +169,15 @@ const char* kUi = R"JSON({
    ]
   },
   {
-   "id": "limits",
-   "label": "资源限制",
+   "id": "system",
+   "label": "系统",
    "cards": [
     {
      "id": "limits-table",
      "type": "table",
-     "title": "rlimit",
-     "sub": "PID 留空读 agent 自身",
+     "title": "资源限制",
+     "sub": "agent 进程的软/硬上限；读其它进程用下面的「修改限制」",
+     "empty": "读不到限制项（进程权限不足或已退出）",
      "load": "limits",
      "data_path": "rows",
      "page_size": 12,
@@ -200,17 +203,73 @@ const char* kUi = R"JSON({
        "width": 90
       }
      ]
-    }
-   ]
-  },
-  {
-   "id": "coredump",
-   "label": "崩溃转储",
-   "cards": [
+    },
+    {
+     "id": "rlimit-set",
+     "type": "form",
+     "title": "修改限制",
+     "sub": "prlimit 到指定进程；提高硬限制需要 root 辅助服务",
+     "fields": [
+      {
+       "key": "pid",
+       "label": "PID",
+       "type": "number",
+       "required": true,
+       "min": 1,
+       "hint": "要修改的进程；先在上面查到目标 PID"
+      },
+      {
+       "key": "key",
+       "label": "限制项",
+       "type": "select",
+       "required": true,
+       "auto_first": true,
+       "options": [
+        {
+         "label": "打开文件数",
+         "value": "nofile"
+        },
+        {
+         "label": "进程数",
+         "value": "nproc"
+        },
+        {
+         "label": "核心转储大小",
+         "value": "core"
+        },
+        {
+         "label": "栈大小",
+         "value": "stack"
+        },
+        {
+         "label": "内存锁定",
+         "value": "memlock"
+        }
+       ]
+      },
+      {
+       "key": "soft",
+       "label": "软限制",
+       "hint": "数字或 unlimited；留空不改"
+      },
+      {
+       "key": "hard",
+       "label": "硬限制",
+       "hint": "数字或 unlimited；留空不改"
+      }
+     ],
+     "submit": "rlimit_set",
+     "submit_text": "修改",
+     "confirm": "修改进程的资源上限可能影响它后续分配（文件/进程/内存），继续？",
+     "danger": true,
+     "show_result": true,
+     "result_title": "修改结果"
+    },
     {
      "id": "core-kv",
      "type": "kv",
      "title": "core 配置",
+     "sub": "core_pattern 与 systemd-coredump 的当前取值",
      "load": "coredump",
      "columns": 2,
      "items": [
@@ -238,6 +297,8 @@ const char* kUi = R"JSON({
      "id": "core-files",
      "type": "table",
      "title": "转储文件",
+     "sub": "core_pattern 指向目录与 systemd-coredump 的文件；点刷新重新读取",
+     "empty": "还没有转储文件",
      "load": "coredump",
      "data_path": "files",
      "page_size": 10,
@@ -261,17 +322,12 @@ const char* kUi = R"JSON({
        "format": "time_ms"
       }
      ]
-    }
-   ]
-  },
-  {
-   "id": "rtc",
-   "label": "RTC",
-   "cards": [
+    },
     {
      "id": "rtc-kv",
      "type": "kv",
      "title": "RTC 状态",
+     "sub": "硬件时钟设备、时间与闹钟；手动刷新",
      "load": "rtc",
      "load_params": {},
      "columns": 3,
@@ -337,7 +393,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-host",
     "主机与系统",
-    "1.2.3",
+    "1.2.4",
     "设备信息、主机名与时间、资源限制、崩溃转储、RTC",
     kUi,
     kOps,

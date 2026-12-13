@@ -208,15 +208,6 @@ const char* kUi = R"JSON({
    "label": "统计",
    "cards": [
     {
-     "id": "storage-text",
-     "type": "text",
-     "title": "使用说明",
-     "load": "about",
-     "key": "text",
-     "plain": true,
-     "no_refresh": true
-    },
-    {
      "id": "storage-mounts",
      "type": "table",
      "title": "挂载点",
@@ -315,6 +306,16 @@ const char* kUi = R"JSON({
      "empty": "扫描中，或这一层没有子项",
      "lazy": true,
      "options_load": "mounts"
+    },
+    {
+     "id": "storage-text",
+     "type": "text",
+     "title": "统计口径",
+     "sub": "只读；与 df 的差额来自目录自身占用的块",
+     "load": "about",
+     "key": "text",
+     "plain": true,
+     "no_refresh": true
     }
    ]
   }
@@ -325,7 +326,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-storage",
     "分区目录统计",
-    "1.2.6",
+    "1.2.7",
     "挂载点容量、目录占用浏览与结果缓存",
     kUi,
     kOps,
@@ -372,7 +373,9 @@ __attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, co
             "用法：在「目录与大文件」里选挂载点，点「开始扫描」；点目录进入下一层，\n"
             "同一层按大小列出子目录与大文件，可返回上级或重新扫描。\n"
             "默认不扫描——整盘遍历在单核设备上会持续占 CPU 和磁盘。\n\n"
-            "扫描结果只落在本地缓存，重启 agent 后需要重新扫描。"}}}};
+            "扫描结果只落在本地缓存，重启 agent 后需要重新扫描。\n\n"
+            "与「已用」的差额：du 只统计目录里的文件块，各级目录自身的块也计入父项，\n"
+            "所以子项之和会略小于父项，也不等于 df 的已用（df 还含保留块与元数据）。"}}}};
     }
     else if (name == "mounts") {
         out = json{{"ok", true}, {"data", mountsJson()}};

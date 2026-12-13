@@ -1,10 +1,10 @@
 {
   "id": "sysop-sec",
   "name": "安全与账号",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "arch": "all",
   "description": "防火墙规则、账号列表与锁定、口令校验",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "界面声明 schema 版本；管理台版本不匹配时明确提示，不再悄悄少显示卡片"
+  "changelog": "去掉重复的提示卡；分组改「账号」；删除规则/锁定账号的确认点名对象"
 }
