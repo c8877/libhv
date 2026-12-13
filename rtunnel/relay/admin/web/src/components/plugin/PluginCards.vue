@@ -208,7 +208,17 @@
                    :class="{ 'plg-form-2col': cardSpan(c) === 2 && visibleFields(c).length >= 3 }" @submit.prevent>
             <el-form-item v-for="f in visibleFields(c)" :key="f.key" :label="f.label" :prop="f.key">
               <div class="plg-field-row">
-                <el-select v-if="f.type === 'select'" v-model="st(c).form[f.key]"
+                <el-radio-group v-if="f.type === 'radio'" v-model="st(c).form[f.key]">
+                  <el-radio-button v-for="o in optionsOf(c, f)" :key="o.value" :value="o.value">
+                    {{ o.label }}
+                  </el-radio-button>
+                </el-radio-group>
+                <el-select v-else-if="f.type === 'multi_select'" v-model="st(c).form[f.key]"
+                           multiple collapse-tags collapse-tags-tooltip class="plg-field"
+                           :placeholder="f.placeholder || '可多选'">
+                  <el-option v-for="o in optionsOf(c, f)" :key="o.value" :label="o.label" :value="o.value" />
+                </el-select>
+                <el-select v-else-if="f.type === 'select'" v-model="st(c).form[f.key]"
                            :placeholder="f.placeholder || '请选择'" filterable clearable class="plg-field">
                   <el-option v-for="o in optionsOf(c, f)" :key="o.value" :label="o.label" :value="o.value" />
                 </el-select>
@@ -221,14 +231,15 @@
                           :type="f.type === 'password' ? 'password' : 'text'" clearable class="plg-field" />
                 <!-- ✦ 贴在字段右侧：字段级建议只回填这一个字段，其余输入保持原样 -->
                 <AiAssist v-if="aiFormOf(c, f)" mode="field" :form-key="aiFormOf(c, f)" :devid="devid"
-                          :values="st(c).form" :context="aiContext(c)" :focus="aiFocusOf(f)"
-                          @apply="applyAi(c, $event)" />
+                          :fields="aiFieldsOf(c)" :values="st(c).form" :context="aiContext(c)"
+                          :focus="aiFocusOf(f)" @apply="applyAi(c, $event)" />
               </div>
               <div v-if="f.hint" class="plg-hint">{{ f.hint }}</div>
             </el-form-item>
             <div class="plg-form-acts">
               <AiAssist v-if="c.ai_form" mode="form" :form-key="c.ai_form" :devid="devid"
-                        :values="st(c).form" :context="aiContext(c)" @apply="applyAi(c, $event)" />
+                        :fields="aiFieldsOf(c)" :values="st(c).form" :context="aiContext(c)"
+                        @apply="applyAi(c, $event)" />
               <el-button type="primary" :loading="st(c).saving"
                          :disabled="(!canWrite && writeOps.includes(c.submit)) || !available"
                          @click="submitForm(c)">{{ c.submit_text || '提交' }}</el-button>
@@ -252,7 +263,55 @@
               </el-button>
               <el-button link type="primary" size="small" @click="copyText(resultText(c))">复制</el-button>
             </div>
-            <pre v-if="resultText(c)" class="plg-pre">{{ resultText(c) }}</pre>
+            <!-- 结构化结果（扫描到的主机、端口）：能排序、能展开、能直接接入，
+                 比把 JSON 塞进 pre 有用；非结构化输出仍走下面的 pre -->
+            <template v-if="c.result_table">
+              <div v-if="c.result_table.note" class="plg-hint">{{ c.result_table.note }}</div>
+              <el-table :data="resultRows(c)" size="small" class="plg-table plg-result-table"
+                        row-key="host" :empty-text="c.result_table.empty || '没有结果'">
+                <el-table-column v-if="c.result_table.expand" type="expand">
+                  <template #default="{ row }">
+                    <div class="plg-sub-table">
+                      <el-table v-if="(row[c.result_table.expand.path] || []).length"
+                                :data="row[c.result_table.expand.path]" size="small">
+                        <el-table-column v-for="col in c.result_table.expand.columns" :key="col.key"
+                                         :prop="col.key" :label="col.label" :width="col.width"
+                                         :min-width="col.min_width || 100"
+                                         show-overflow-tooltip>
+                          <template #default="{ row: sr }">
+                            <span :class="{ mono: col.format === 'mono' }">{{ fmt(sr[col.key], col.format, col) }}</span>
+                          </template>
+                        </el-table-column>
+                      </el-table>
+                      <div v-else class="plg-hint">{{ c.result_table.expand.empty || '没有详情' }}</div>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column v-for="col in c.result_table.columns" :key="col.key"
+                                 :prop="col.key" :label="col.label" :width="col.width"
+                                 :min-width="col.min_width || 120"
+                                 :sortable="col.sortable === false ? false : 'custom'"
+                                 :sort-method="col.sortable === false || !col.numeric
+                                   ? undefined : (a, b) => (Number(a[col.key]) || 0) - (Number(b[col.key]) || 0)"
+                                 show-overflow-tooltip>
+                  <template #default="{ row }">
+                    <el-tag v-if="col.format === 'tag'" size="small" effect="plain"
+                            :type="tagType(row[col.key])">{{ fmt(row[col.key], col.format, col) }}</el-tag>
+                    <span v-else :class="{ mono: col.format === 'mono' }">{{ fmt(row[col.key], col.format, col) }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column v-if="resultActions(c).length" label="操作" width="90" align="right">
+                  <template #default="{ row }">
+                    <el-button v-for="a in resultActions(c)" :key="a.label" link size="small" type="primary"
+                               @click="runClientAction(c, a, row)">{{ a.label }}</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <div v-if="c.result_table.more_key && st(c).result[c.result_table.more_key]" class="plg-hint">
+                还有 {{ st(c).result[c.result_table.more_key] }} 条未显示，缩小范围再扫
+              </div>
+            </template>
+            <pre v-else-if="resultText(c)" class="plg-pre">{{ resultText(c) }}</pre>
             <el-empty v-else description="没有输出" :image-size="40" />
           </div>
         </template>
@@ -362,6 +421,8 @@ import { noteAssistSubmit, rememberAssist } from '@/shared/ai-assist.js'
 import { can } from '@/shared/store.js'
 import { copyText } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
+
+const emit = defineEmits(['client-action'])
 
 const props = defineProps({
   cards: { type: Array, default: () => [] },
@@ -543,6 +604,7 @@ function fmt(v, format, col) {
   if (v === null || v === undefined || v === '') return '—'
   if (format === 'bytes') return bytes(v)
   if (format === 'time_ms') return new Date(Number(v)).toLocaleString()
+  if (format === 'ms') return (Number(v) || 0) + ' ms'
   if (format === 'bool') return v ? '是' : '否'
   if (format === 'percent') {
     const n = Number(v) || 0
@@ -598,6 +660,30 @@ function showCard(c) {
   if (s.err) return true
   if (!s.data) return false
   return !!textOf(c)
+}
+// 结构化结果的取数：默认 items，插件可改 result_table.path
+function resultRows(c) {
+  const t = c.result_table
+  if (!t || !st(c).result) return []
+  const v = vget(st(c).result, t.path || 'items')
+  return Array.isArray(v) ? v : []
+}
+function resultActions(c) {
+  const t = c.result_table
+  if (!t) return []
+  return (t.actions || []).filter((a) => !a.perm || props.isLocal || can(a.perm))
+}
+// 结果里的「接入」这类动作不在设备上执行：交给管理台打开部署对话框。
+// 插件只声明 client + params，渲染器负责把行数据代进去。
+function runClientAction(c, a, row) {
+  emit('client-action', { name: a.client, params: resolve(a.params, row, st(c).form) })
+}
+// 长任务（nmap）：poll 到 done 就停，继续轮询只会让设备白跑
+function resultFinished(c) {
+  const d = st(c).result
+  if (!d) return false
+  if (c.result_done_field ? d[c.result_done_field] : d.done) return true
+  return d.state === 'done' || d.state === 'error' || d.state === 'cancelled'
 }
 function resultText(c) {
   const d = st(c).result
@@ -992,6 +1078,35 @@ function visibleFields(c) {
 // ------------------------------------------------------------ 表单 AI 辅助
 // 表单在 schema 里声明 ai_form（提示词库里已有的 form-key），字段右侧就有 ✦；
 // 老页面里的 sysop.* 提示词原样复用，不再为插件另写一份提示词。
+// 表单里的字段定义本来就是给模型看的（key/label/type/范围/候选）。
+// 提示词库里只有填表规则，具体有哪些字段由当前卡片决定，所以这里带上；
+// ai_skip 的字段（接口、目标网段）不进模型，免得它猜。
+function aiFieldsOf(c) {
+  const out = []
+  for (const f of visibleFields(c)) {
+    if (f.ai_skip) continue
+    const o = { key: f.key, label: f.label, required: !!f.required, hint: f.hint || '' }
+    const t = f.type || 'text'
+    if (t === 'number') {
+      o.type = 'int'
+      if (f.min != null) o.min = f.min
+      if (f.max != null) o.max = f.max
+    } else if (t === 'switch') {
+      o.type = 'bool'
+    } else if (t === 'multi_select' || t === 'checkbox_group') {
+      o.type = 'list'
+      o.options = optionsOf(c, f).map((x) => String(x.value))
+    } else if (t === 'select' || t === 'radio') {
+      o.type = 'enum'
+      o.options = optionsOf(c, f).map((x) => String(x.value))
+    } else {
+      o.type = 'text'
+    }
+    out.push(o)
+  }
+  return out
+}
+
 function aiFormOf(c, f) {
   if (f.ai_skip) return ''
   return f.ai_form || c.ai_form || ''
@@ -1170,6 +1285,8 @@ async function saveMeta() {
 }
 function visibleActions(c, row) {
   return (c.actions || []).filter((a) => {
+    // perm：动作本身要另一个权限（如「接入」要 deploy.write），没权限就不出现
+    if (a.perm && !props.isLocal && !can(a.perm)) return false
     const w = a.when
     if (!w) return true
     const v = String(row[w.field])
@@ -1641,15 +1758,30 @@ function toggleResultPause(c) {
 }
 
 // 表单结果跟随：日志/诊断这类输出可以边看边更新，重跑时只更新结果、不弹提示
+// 结果轮询：默认 re-call submit（日志、诊断这类幂等读取）；
+// 长任务用 result_op + result_job_key 换成「提交一次、之后只查作业」。
+function resultParams(c, params) {
+  const out = Object.assign({}, params || {})
+  const jk = c.result_job_key
+  const job = jk && st(c).result ? st(c).result[jk] : undefined
+  if (jk && job !== undefined && job !== null && job !== '') out[jk] = job
+  return out
+}
 function armResult(c, params) {
   stopResult(c)
   if (!c.result_refresh_ms || !c.show_result) return
+  const op = c.result_op || c.submit
+  const q = resultParams(c, params)
   if (useBus()) {
     const key = subKey(c) + '#result'
     busOf().subscribe(key, {
-      plugin: props.pluginId, op: c.submit, params, every: Number(c.result_refresh_ms) || 0,
+      plugin: props.pluginId, op, params: q, every: Number(c.result_refresh_ms) || 0,
     }, (m) => {
-      if (m && m.t !== 'conn' && m.ok === true && !m.same && !st(c).resultPaused) st(c).result = m.data || {}
+      if (!m || m.t === 'conn' || m.ok !== true || m.same) return
+      if (st(c).resultPaused) return
+      st(c).result = m.data || {}
+      // 作业结束就退订，别让设备继续被轮询
+      if (resultFinished(c)) stopResult(c)
     })
     subscribedKeys.add(key)
     return
@@ -1658,8 +1790,11 @@ function armResult(c, params) {
   const t = setInterval(async () => {
     if (document.hidden || st(c).saving || st(c).resultPaused) return
     try {
-      const r = await call(c.submit, params)
-      if (r && r.ok === true) st(c).result = r.data || {}
+      const r = await call(op, q)
+      if (r && r.ok === true) {
+        st(c).result = r.data || {}
+        if (resultFinished(c)) stopResult(c)
+      }
     } catch (e) {
       // 跟随失败不打断：保留上一次输出，用户可手动点「查看」
     }

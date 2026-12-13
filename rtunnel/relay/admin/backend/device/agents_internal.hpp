@@ -17,8 +17,6 @@ void handleAgentDetail(const AdminDeps& d, const HttpContextPtr& ctx);
 int handleAgentCaps(const AdminDeps& d, const HttpContextPtr& ctx, const AdminActor& actor);
 int handleAgentSysinfo(const AdminDeps& d, const HttpContextPtr& ctx);
 int handleAgentNet(const AdminDeps& d, const HttpContextPtr& ctx);
-int handleAgentScan(const AdminDeps& d, const HttpContextPtr& ctx);
-int handleAgentNmap(const AdminDeps& d, const HttpContextPtr& ctx);
 int handleAgentExec(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role);
 int handleAgentPower(const AdminDeps& d, const HttpContextPtr& ctx);
 int handleAgentDiag(const AdminDeps& d, const HttpContextPtr& ctx);

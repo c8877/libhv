@@ -87,11 +87,6 @@ enum Type : uint8_t {
     EXEC_DATA      = 0x45,   // C→B：原始字节，首字节 0=stdout 1=stderr，顺序拼接；sid 回显
     EXEC_END       = 0x46,   // C→B：str json {ok,exit_code,signal,duration_ms,stdout_bytes,
                              //                     stderr_bytes,truncated,timed_out,error}；sid 回显
-    SCAN_REQ       = 0x47,   // B→C：str json {cidr,port,timeout_ms,engine}；sid=请求号
-    SCAN_INFO      = 0x48,   // C→B：str json {ok,error,engine,cidr,scanned,duration_ms,items}；sid 回显
-    NMAP_REQ       = 0x49,   // B→C：str json 场景化 nmap 参数；sid=请求号
-    // C→B：u16 part + u16 total + str chunk；结果可能几百 KB，按 24KB 分块顺序回传
-    NMAP_INFO      = 0x4A,
     // C→B：大分区后台扫描主动上报。分块是 u32 gen + u16 part + u16 total +
     //       u8 flags(bit0=gzip,bit1=done) + str key + bytes chunk，按 key 组装，gen 变了就重来。
     // 只在扫描中/完成时推，relay 按设备缓存，页面直接读 relay 不用等设备。

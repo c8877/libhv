@@ -111,13 +111,13 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报�
   `fingerprint` / `fingerprint_source` / `fingerprint_bound`；AUTH 尾部把分量一起发给 relay。
   普通设备必须带 `--dtk/--dtk-file`，relay 会强制核对 dtk 与指纹；只有 devid 为
   `a:<user>` 的按需 agent（relay 拉起、复用客户端证书）可以不带。
-- 子网扫描：`SCAN_REQ(0x47)` / `SCAN_INFO(0x48)`，管理台
-  `POST /api/v1/agents/{devid}/scan` 转发。只允许私有 IPv4、单端口、最多 1024 个地址；
-  有 nmap 用 nmap，没有就用内置非阻塞 TCP 扫描（128 并发）。
-- 场景化 nmap：`NMAP_REQ(0x49)` / `NMAP_INFO(0x4A)`，参数在 `common/nmap_run.cpp` 校验后
-  直接 `execv`（不经 shell），支持主机发现/端口/服务/系统/脚本/综合/自定义；结果按 24KB
-  分块回传。能力位 `caps.nmap` 与 `caps.nmap_version` 随 HELLO/SYSINFO 上报，没有 nmap 时
-  面板会被禁用。
+- 子网扫描（`lan-scan` 插件）：`scan` / `local` / `about` 三个 op，经 `plugin_call` 调用。
+  只允许私有 IPv4、单端口、最多 1024 个地址；有 nmap 用 nmap，没有就用内置非阻塞 TCP
+  扫描（128 并发）。
+- 场景化 nmap（`lan-nmap` 插件）：`start` / `poll` / `cancel` / `info`。参数在
+  `common/nmap_run.cpp` 校验后直接 `execv`（不经 shell），支持主机发现/端口/服务/系统/
+  脚本/综合/自定义；扫描在插件自己的线程里跑，`start` 立刻返回作业号，结果走 `plugin_call`
+  （单次 ≤30KB，插件先裁剪）。
 - 子网跳板：`OPEN_LAN(0x0080)` 让设备连它子网里的主机（B→C payload `str host + u16 port`），
   只接受私有 IPv4，端口限 22 或 `--allow`，供「部署」经设备跳板装 agent 用。
 - 受控执行：`POST /api/v1/agents/{devid}/exec` 执行 `--allow-exec` 白名单里的 argv
@@ -140,7 +140,7 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报�
 - 页面与管理台设备详情是同一份 Vue 源码（`components/DeviceView.vue`），本地入口在
   `src/local`，通过 API 适配直连 agent；`npm run build:local` 打成单个 HTML 写入
   `agent/web/index.html`，由 CMake 内嵌，不加载外部资源。
-- 单层 tab（概览/文件/网络/监控/串口/能力/插件；本地页没有「局域网」）；本地页没有 relay 会话，
+- 单层 tab（概览/文件/网络/监控/串口/能力/插件）；本地页没有 relay 会话，
   概览不显示「会话」卡，能力/采样/串口配置只读。非活动 tab 不请求，首次进入才加载。
 - 本地页与 relay 详情共用预热：agent 启动和页面打开时刷新进程/服务缓存，页面打开期间由
   详情页轮询（默认 10s，可调到 5s）时续期；relay 对同一设备最多 15s 发一次 `WARM_REQ`，

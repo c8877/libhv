@@ -58,8 +58,6 @@ public:
     virtual int agentProcCap(const char* devid) = 0;
     virtual int agentSysopCap(const char* devid) = 0;
     virtual int agentExecCap(const char* devid) = 0;
-    virtual int agentScanCap(const char* devid) = 0;
-    virtual int agentNmapCap(const char* devid) = 0;
     virtual std::string fileDirOf(const char* devid) = 0;   // 设备文件仓库根目录
     virtual std::string certDir() const = 0;
     virtual void setCertDir(const std::string& dir) = 0;
@@ -144,12 +142,6 @@ public:
     virtual bool startNetQuery(const char* devid, const std::string& json, uint32_t& rid,
                                std::string& err) = 0;
     virtual std::string takeNetResult(uint32_t rid) = 0;
-    virtual bool startScanQuery(const char* devid, const std::string& json, uint32_t& rid,
-                                std::string& err) = 0;
-    virtual std::string takeScanResult(uint32_t rid) = 0;
-    virtual bool startNmapQuery(const char* devid, const std::string& json, uint32_t& rid,
-                                std::string& err) = 0;
-    virtual std::string takeNmapResult(uint32_t rid) = 0;
     virtual bool startProcQuery(const char* devid, const std::string& json, uint32_t& rid,
                                 std::string& err) = 0;
     virtual std::string takeProcResult(uint32_t rid) = 0;

@@ -81,8 +81,6 @@ void AgentApp::onFrame(rtnp::Frame* f) {
     case rtnp::DIAG_REQ: handleDiagReq(f); return;
     case rtnp::STORAGE_REQ: handleStorageReq(f); return;
     case rtnp::EXEC_REQ: handleExecReq(f); return;
-    case rtnp::SCAN_REQ: handleScanReq(f); return;
-    case rtnp::NMAP_REQ: handleNmapReq(f); return;
     case rtnp::TTY_LIST_REQ: {
         nlohmann::json arr = nlohmann::json::array();
         DIR* d = opendir("/dev");

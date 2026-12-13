@@ -19,7 +19,6 @@ struct DeviceState {
     std::string version;
     std::string arch;
     std::string local_web;
-    std::string nmap_version;
     std::string remote_addr;
     std::vector<int> ports;
     int         caps_shell = -1;   // -1 未知 0 不支持 1 支持
@@ -27,7 +26,6 @@ struct DeviceState {
     int         caps_net = -1;
     int         caps_proc = -1;
     int         caps_sysop = -1;
-    int         caps_nmap = -1;
     uint64_t    boot_ms = 0;
     uint64_t    connected_at_ms = 0;
     uint64_t    last_seen_ms = 0;

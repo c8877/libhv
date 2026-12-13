@@ -87,6 +87,11 @@ function pluginFiles(dir, out = []) {
 }
 for (const file of pluginFiles(pluginDir)) {
   const src = readFileSync(file, 'utf8')
+  // 有的插件在代码里拼 schema（场景多、字段重复），静态 JSON 扫不到；
+  // 只要源码里出现 card["ai_form"] = "..." 就算这张表接上了 AI。
+  for (const m of src.matchAll(/\["ai_form"\]\s*=\s*"([^"]+)"/g)) {
+    pages.set(file + '#ai:' + m[1], { keys: new Set([m[1]]), models: new Set() })
+  }
   for (const m of src.matchAll(/R"JSON\(([\s\S]*?)\)JSON"/g)) {
     let ui = null
     try { ui = JSON.parse(m[1]) } catch (e) { continue }

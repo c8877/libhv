@@ -94,7 +94,8 @@
       </div>
       <PluginCards v-if="cards.length" :cards="cards" :devid="devid" :is-local="isLocal"
                    :plugin-id="current" :write-ops="writeOps"
-                   :can-write="canWrite && selected.loaded" :available="selected.loaded" />
+                   :can-write="canWrite && selected.loaded" :available="selected.loaded"
+                   @client-action="onClientAction" />
       <el-empty v-else-if="nav.length" :description="'「' + (groupLabel || '该分组') + '」没有界面'"
                 :image-size="54" />
       <el-empty v-else description="该插件没有提供界面（只有接口）" :image-size="54" />
@@ -280,7 +281,7 @@ const props = defineProps({
   // 设备在线状态：离线时任务会直接失败，升级入口提前禁用
   online: { type: Boolean, default: true },
 })
-const emit = defineEmits(['plugin', 'group'])
+const emit = defineEmits(['plugin', 'group', 'action'])
 
 const plugins = ref([])
 const current = ref(props.plugin)
@@ -783,6 +784,10 @@ function onMetaCmd(cmd) {
 
 function onPick(id) {
   emit('plugin', id || '')
+}
+// 插件结果里的「接入」这类动作由管理台执行（设备上没有部署能力）
+function onClientAction(e) {
+  emit('action', e)
 }
 function setCat(id) {
   const v = id || ''

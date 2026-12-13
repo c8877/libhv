@@ -29,9 +29,7 @@ void AdminServer::registerDeviceRoutes() {
     onRouteAsync(d, "device.view", "GET", "/api/v1/agents/:devid/sysinfo", ::handleAgentSysinfo);
     onRouteAsync(d, "device.view", "GET", "/api/v1/agents/:devid/net", ::handleAgentNet);
     // 经设备扫它所在子网：扫描在设备上跑，结果异步回来，不能同步返回
-    onRouteAsync(d, "deploy.read", "POST", "/api/v1/agents/:devid/scan", ::handleAgentScan);
     // 场景化 nmap：扫描可能跑几分钟
-    onRouteAsync(d, "deploy.read", "POST", "/api/v1/agents/:devid/nmap", ::handleAgentNmap);
     onRouteAsync(d, "device.proc.read", "GET", "/api/v1/agents/:devid/procs", ::handleAgentProcs);
     onRouteAsync(d, "device.proc.read", "GET", "/api/v1/agents/:devid/procs/:pid",
                  ::handleAgentProcDetail);

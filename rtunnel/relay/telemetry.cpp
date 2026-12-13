@@ -258,10 +258,7 @@ void RelayServer::forgetLiveState(const char* devid) {
     caps_net.erase(devid);
     caps_proc.erase(devid);
     caps_exec.erase(devid);
-    caps_scan.erase(devid);
     caps_storage_snap.erase(devid);
-    caps_nmap.erase(devid);
-    caps_nmap_ver.erase(devid);
     // 断在分块中间的快照：半截 body 最多 4MB，留着也拼不完，下次上线 gen 会重来
     if (!storage_snap_acc.empty()) {
         std::string prefix = std::string(devid) + '\n';

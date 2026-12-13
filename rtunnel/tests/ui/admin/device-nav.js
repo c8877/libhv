@@ -122,19 +122,20 @@ const h = require('../lib/harness')
   await back(1500)
   h.check('再后退回到根目录', (await crumbOf()) === '根目录', await crumbOf())
 
-  // ---- 局域网场景 -------------------------------------------------------
+  // ---- 旧局域网深链：改写到两个局域网插件 ------------------------------
   await go('?tab=lan')
-  await p.waitForSelector('.lan-tabs', { timeout: 20000 })
+  await p.waitForSelector('.plg-card', { timeout: 20000 })
+  h.check('旧局域网链接落到发现插件', (await hash()).includes('plugin=lan-scan') &&
+    (await active('.plg-plugins .el-tabs__item.is-active')).includes('局域网发现'), await hash())
+
   await p.evaluate((id) => {
     location.hash = '#/agents/' + encodeURIComponent(id) + '?tab=lan&sub=ports'
   }, h.DEV)
-  await p.waitForSelector('.lan-tabs .el-tabs__item.is-active', { timeout: 20000 })
-  await p.waitForTimeout(800)
-  h.check('局域网场景写进 URL', (await hash()).includes('sub=ports') &&
-    (await active('.lan-tabs .el-tabs__item.is-active')).includes('端口扫描'), await hash())
-  await back(1500)
-  h.check('后退回到接入新主机', !(await hash()).includes('sub=') &&
-    (await active('.lan-tabs .el-tabs__item.is-active')).includes('接入新主机'), await hash())
+  await p.waitForTimeout(1500)
+  h.check('局域网扫描场景落到 nmap 插件对应分组',
+    (await hash()).includes('plugin=lan-nmap') &&
+    (await active('.plg-plugins .el-tabs__item.is-active')).includes('局域网 nmap') &&
+    (await active('.plg-cats .el-check-tag.is-checked')).includes('端口扫描'), await hash())
 
   // ---- 非法层级要纠正，不能停在空白页 ----------------------------------
   await p.goto(base + '?tab=nope&cat=nope&peri=nope', { waitUntil: 'domcontentloaded' })

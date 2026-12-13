@@ -1,8 +1,6 @@
 // 设备详情的页签与系统运维分组：页面与命令面板共用一份，
 // 避免「加了页签但搜不到」这种两处维护的问题。
 // keywords 只用于搜索匹配，界面上不显示。
-import { SCENARIOS } from './nmap-scenarios.js'
-
 export const DEVICE_TABS = [
   { name: 'overview', label: '概览', icon: 'Odometer', kw: 'overview 状态 总览 cpu 内存 负载' },
   { name: 'file', label: '文件', icon: 'FolderOpened', kw: 'file 文件 目录 上传 下载' },
@@ -10,7 +8,6 @@ export const DEVICE_TABS = [
   { name: 'monitor', label: '监控', icon: 'TrendCharts', kw: 'monitor 监控 指标 曲线' },
   { name: 'tty', label: '串口', icon: 'Link', kw: 'tty serial 串口 波特率' },
   { name: 'caps', label: '能力', icon: 'Cpu', kw: 'caps 能力 权限 字典' },
-  { name: 'lan', label: '局域网', icon: 'Aim', kw: 'lan 局域网 扫描 nmap' },
   { name: 'plugins', label: '插件', icon: 'Box', kw: 'plugin 插件 扩展 安装 卸载 重载' },
 ]
 
@@ -19,7 +16,7 @@ export const TAB_GROUPS = [
   { key: 'state', label: '状态', items: ['overview', 'monitor'] },
   { key: 'data', label: '数据', items: ['file'] },
   { key: 'system', label: '系统', items: ['net', 'plugins'] },
-  { key: 'periph', label: '外设', items: ['tty', 'lan'] },
+  { key: 'periph', label: '外设', items: ['tty'] },
   { key: 'meta', label: '信息', items: ['caps'] },
 ]
 
@@ -33,6 +30,8 @@ export const SYSOP_ENTRIES = [
   { label: '网络配置', plugin: 'sysop-net', kw: 'net 网络 地址 路由 配置 ping dhcp' },
   { label: '账号', plugin: 'sysop-sec', kw: 'users 用户 账号 会话 锁定' },
   { label: '外设', plugin: 'sysop-dev', kw: 'peripheral 外设 串口 gpio usb 4g wifi 蓝牙 i2c spi' },
+  { label: '局域网发现', plugin: 'lan-scan', kw: 'lan 局域网 扫描 发现 网段 接入 ssh 主机' },
+  { label: 'nmap 扫描', plugin: 'lan-nmap', kw: 'nmap 端口 服务 版本 系统 脚本 漏洞 扫描' },
 ]
 
 // 旧 URL 的 cat → 插件：?tab=sysop&cat=host 这类链接不能再落到一个不存在的页签。
@@ -90,14 +89,10 @@ const TAB_NAMES = new Set(DEVICE_TABS.map((t) => t.name))
 const PERI_NAMES = new Set(PERIPHERAL_GROUPS.map((g) => g.name))
 const NET_NAMES = new Set(NET_SCOPES.map((s) => s.name))
 const MONITOR_NAMES = new Set(MONITOR_VIEWS.map((v) => v.value))
-const SUB_DEFAULTS = new Set(['nic', 'series', 'access'])
+const SUB_DEFAULTS = new Set(['nic', 'series'])
 // 插件 id 由插件自己声明，这里只做字符集校验，不校验是否存在
 const PLUGIN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
 const pluginValid = (v) => typeof v === 'string' && PLUGIN_ID_RE.test(v)
-export const LAN_TABS = [
-  { name: 'access', label: '接入新主机' },
-  ...SCENARIOS.map((s) => ({ name: s.id, label: s.label })),
-]
 
 function str(v) {
   return typeof v === 'string' ? v : ''
@@ -107,7 +102,6 @@ function subValid(tab, sub) {
   if (!sub) return false
   if (tab === 'net') return NET_NAMES.has(sub)
   if (tab === 'monitor') return MONITOR_NAMES.has(sub)
-  if (tab === 'lan') return sub === 'access' || LAN_TABS.some((t) => t.name === sub)
   return false
 }
 
@@ -121,11 +115,18 @@ function legacySysop(query) {
   }
 }
 
+// 旧局域网深链 → 两个插件：接入/快扫是 lan-scan，七个 nmap 场景是 lan-nmap 的对应分组
+function legacyLan(sub) {
+  if (!sub || sub === 'access') return { plugin: 'lan-scan', group: '' }
+  return { plugin: 'lan-nmap', group: sub }
+}
+
 export function readDeviceNav(query = {}, opts = {}) {
   const isLocal = !!opts.isLocal
   let tab = str(query.tab)
   if (tab === 'sysop') tab = 'plugins'
-  if (!TAB_NAMES.has(tab) || (isLocal && tab === 'lan')) tab = 'overview'
+  if (tab === 'lan') tab = 'plugins'
+  if (!TAB_NAMES.has(tab)) tab = 'overview'
 
   let sub = str(query.sub)
   if (!subValid(tab, sub) || SUB_DEFAULTS.has(sub)) sub = ''
@@ -137,6 +138,11 @@ export function readDeviceNav(query = {}, opts = {}) {
   let group = tab === 'plugins' && str(query.group) ? str(query.group) : ''
   if (tab === 'plugins' && str(query.tab) === 'sysop') {
     const legacy = legacySysop(query)
+    plugin = legacy.plugin
+    group = legacy.group
+  }
+  if (tab === 'plugins' && str(query.tab) === 'lan') {
+    const legacy = legacyLan(str(query.sub))
     plugin = legacy.plugin
     group = legacy.group
   }
@@ -154,7 +160,8 @@ export function deviceNavQuery(baseQuery = {}, patch = {}, opts = {}) {
 
   let tab = patch.tab !== undefined ? patch.tab : str(baseQuery.tab)
   if (tab === 'sysop') tab = 'plugins'
-  if (!TAB_NAMES.has(tab) || (isLocal && tab === 'lan')) tab = 'overview'
+  if (tab === 'lan') tab = 'plugins'
+  if (!TAB_NAMES.has(tab)) tab = 'overview'
   if (tab !== 'overview') q.tab = tab
 
   const sub = patch.sub !== undefined ? patch.sub : str(baseQuery.sub)
@@ -169,6 +176,11 @@ export function deviceNavQuery(baseQuery = {}, patch = {}, opts = {}) {
     let g = patch.group !== undefined ? patch.group : str(baseQuery.group)
     if (str(patch.tab) === 'sysop' || str(baseQuery.tab) === 'sysop') {
       const legacy = legacySysop({ cat: patch.cat !== undefined ? patch.cat : baseQuery.cat, peri: patch.peri !== undefined ? patch.peri : baseQuery.peri })
+      pl = legacy.plugin
+      g = legacy.group
+    }
+    if (str(patch.tab) === 'lan' || str(baseQuery.tab) === 'lan') {
+      const legacy = legacyLan(patch.sub !== undefined ? str(patch.sub) : str(baseQuery.sub))
       pl = legacy.plugin
       g = legacy.group
     }

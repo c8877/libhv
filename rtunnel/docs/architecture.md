@@ -152,8 +152,7 @@ rtunnel/
 | 打洞 | `OPEN`（15s 超时）→ `OPEN_OK` / `OPEN_FAIL`（带原因码） |
 | 关闭 | 半关闭后 60s 未对关发 `RESET(CLOSE_TIMEOUT)` |
 | 空闲 | relay 每 5s 扫描，`--stream-idle` 秒内无帧则 `RESET(stream idle timeout)` |
-| 局域网扫描 | `SCAN_REQ(0x47)` / `SCAN_INFO(0x48)`；`cidr` 空时设备取自己第一个私有 /24，单次≤1024 地址 |
-| nmap | `NMAP_REQ(0x49)` / `NMAP_INFO(0x4A)`，结果按 24KB 分块；单次结果≤2MB |
+| 局域网 | 不再有独立帧：扫描与 nmap 是 `lan-scan` / `lan-nmap` 两个插件，走 `SYSOP_REQ` 的 `plugin_call` |
 | 目录统计 | `STORAGE_REQ(0x3E)`：`ensure=1` 只让后台任务跑起来；`STORAGE_SNAP(0x42)`：agent 每 1.2s 推一份进度（`gen + part/total + key`，24KB 分块，≤4MB），relay 按 `(devid,key)` 拼好给管理面缓存 |
 | 子网跳板 | `OPEN_LAN(0x0080)`：B→C payload 为 `str host + u16 port`，只连私有 IPv4、端口限 22 或 `--allow` |
 | 版本 | `HELLO` 带版本区间；低版本拒绝，高版本向前兼容（`compat_e2e.py`） |
@@ -161,10 +160,11 @@ rtunnel/
 流控：发送方受 credit 限制；接收方在本地写队列降到 `RTNP_LOW_WATER` 后才回 `WINDOW`，
 避免慢端把快端的内存吃满。
 
-设备局域网是数据面之上的管理能力：扫描与 nmap 都在 agent 侧执行（nmap 走独立的
-`rtagent-nmap` 线程，队列深度 2，不占进程/网络/存储查询线程，也不和 exec 排队）；跳板连接
-由 relay 用 `socketpair` + 收发线程把 `OPEN_LAN` 的 DATA 流伪装成普通 fd 交给 libssh2，
-接收方向写完本地才回 `WINDOW`，形成端到端背压。relay 只转发字节，不解析子网流量。
+设备局域网是数据面之上的管理能力，拆成两个插件：`lan-scan`（内置 TCP 快扫，零依赖）与
+`lan-nmap`（场景化 nmap）。两者都在 agent 的插件线程里执行，nmap 用插件自己的作业线程
+（`start` 返回作业号，`poll` 取结果，`cancel` 杀进程组），不占进程/网络/存储查询线程。
+跳板连接由 relay 用 `socketpair` + 收发线程把 `OPEN_LAN` 的 DATA 流伪装成普通 fd 交给
+libssh2，接收方向写完本地才回 `WINDOW`，形成端到端背压。relay 只转发字节，不解析子网流量。
 
 ## 认证与授权
 
@@ -215,7 +215,7 @@ A/C 支持最多 8 个 relay 地址，顺序即优先级，按序尝试并保持
 - 设备 Web 代理不支持设备侧 HTTPS；路径式改写对部分 SPA 仍可能缺资源。
 - 局域网能力只做「经设备跳到子网主机的 22 端口」：不转发子网流量，目标机装完 agent 后仍需
   能直连主 relay 数据面。扫描/跳板只接受私有 IPv4，单次≤1024 个地址。
-- nmap 面板依赖设备上装有 nmap；没有时只能用内置 TCP 扫描找 SSH。同一设备同时只跑一个
-  nmap，单次结果上限 2MB，超时上限 300 秒。
+- `lan-nmap` 依赖设备上装有 nmap；没有时只能用 `lan-scan` 的内置 TCP 扫描。同一设备同时只跑
+  一个 nmap；结果走 `plugin_call`，单次 ≤30KB，插件会先裁剪文本与主机数。
 - SQLite 单机，不支持共享库/主从；多 relay 不做管理高可用。
 - 一个设备同一时刻只连一个 relay，切换期间会话会断。

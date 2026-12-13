@@ -600,24 +600,499 @@ export const DOCS = [
     resp: `{ "ts": 1763349000123, "scope": "tcp", "cached": false, "summary": { "tcp": 12, "udp": 6, "unix": 41, "ipc": 3 }, "tcp": { "total": 12, "listening": 5, "connected": 6, "entries": [{ "local_addr": "0.0.0.0", "local_port": 22, "remote_addr": "0.0.0.0", "remote_port": 0, "state": "LISTEN", "pid": 812, "comm": "sshd" }] } }`,
   },
   {
-    group: 'device', method: 'POST', path: '/api/v1/agents/:devid/scan', minRole: 'manager',
-    summary: '经设备扫描它所在的子网（找开着 SSH 的主机）',
-    params: [{ name: 'devid', in: 'path', desc: '设备 ID（跳板）' }],
-    note: '`cidr` 留空时设备用自己第一个私有 IPv4 所在网段（最多 /24）；只允许私有网段、' +
-      '最多 1024 个地址。有 nmap 用 nmap，没有就用内置 TCP connect。结果里的 `known` 表示已在' +
-      '「部署 → 主机」登记过；`via_devid` 回显是哪台设备扫的',
-    body: `{ "cidr": "192.168.1.0/24", "port": 22, "engine": "auto" }`,
-    resp: `{ "ok": true, "cidr": "192.168.1.0/24", "port": 22, "engine": "tcp", "scanned": 254, "duration_ms": 821, "via_devid": "mp135", "items": [{ "host": "192.168.1.50", "port": 22, "service": "ssh", "rtt_ms": 4, "known": false }] }`,
+    group: 'device', method: 'POST', path: '/api/v1/agents/:devid/plugin', minRole: 'operator',
+    summary: '设备插件：列表 / 界面 schema / 调用 / 安装与生命周期（系统运维的唯一入口）',
+    params: [
+      { name: 'devid', in: 'path', desc: '设备 ID' },
+      { name: 'op', in: 'body', desc: 'plugin_list / plugin_schema / plugin_call（只读）/ '
+        + 'plugin_call_write / plugin_install / plugin_load / plugin_unload / plugin_reload / plugin_delete' },
+      { name: 'params', in: 'body', desc: 'plugin_schema{id}；plugin_call{id,op,params}；'
+        + 'plugin_install{path}；生命周期{id}' },
+    ],
+    note: '读操作需要 device.plugin.read，写操作需要 device.plugin.write；安装只接受设备 file_dir 或 /tmp 下的 '
+      + 'lib<id>.so；插件调用走设备插件桥，结果同样受 30KB 限制；写操作写入审计。'
+      + '服务、网络、账号、外设等所有设备运维能力都通过 plugin_call / plugin_call_write 进入，'
+      + '没有独立的 sysop 接口',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n     -d '{"op":"plugin_call","params":{"id":"sysop-host","op":"host"}}' "$RT/api/v1/agents/mp135/plugin"`,
+    resp: `{ "ok": true, "data": { "hostname": "mp135", "kernel": "5.15.0", "timezone": "CST-8" } }`,
   },
   {
-    group: 'device', method: 'POST', path: '/api/v1/agents/:devid/nmap', minRole: 'manager',
-    summary: '场景化 nmap：主机发现 / 端口 / 服务 / 系统 / 脚本 / 综合 / 自定义',
-    params: [{ name: 'devid', in: 'path', desc: '设备 ID（nmap 在它上面执行）' }],
-    note: '`profile` 决定参数组合；其余字段按场景生效。目标只允许私有 IPv4 网段、最多 1024 个地址，' +
-      '参数由 agent 校验并拼成 argv（不经过 shell）。脚本结果多、耗时长，`timeout_s` 上限 300 秒；' +
-      '需要设备上装有 nmap（`caps_nmap`）。返回的 `command` 是实际执行的命令行',
-    body: `{ "target": "192.168.1.0/24", "profile": "service", "port_mode": "top", "top_ports": 1000, "version_intensity": 7, "timing": 4 }`,
-    resp: `{ "ok": true, "target": "192.168.1.0/24", "profile": "service", "hosts_up": 13, "duration_ms": 41230, "version": "Nmap version 7.94", "command": "/usr/bin/nmap -T4 -n -Pn ...", "hosts": [{ "host": "192.168.1.10", "state": "up", "os": "", "ports": [{ "port": 22, "proto": "tcp", "state": "open", "service": "ssh", "version": "OpenSSH 8.9" }] }], "text": "..." }`,
+    group: 'device', method: 'GET', path: '/api/v1/agents/:devid/plugin-meta', minRole: 'operator',
+    summary: '插件条目的自定义名称与备注',
+    params: [
+      { name: 'devid', in: 'path', desc: '设备 ID' },
+    ],
+    note: '需要 device.plugin.read；元数据存管理端数据库，不写设备。scope 见 PUT 说明，key 为条目原始标识',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/agents/mp135/plugin-meta"`,
+    resp: `{ "ok": true, "items": [{ "scope": "ip", "key": "eth0", "name": "上联口", "note": "接核心交换机", "updated_ms": 1764750000000 }] }`,
+  },
+  {
+    group: 'device', method: 'PUT', path: '/api/v1/agents/:devid/plugin-meta', minRole: 'operator',
+    summary: '设置插件条目的名称与备注',
+    params: [
+      { name: 'devid', in: 'path', desc: '设备 ID' },
+      { name: 'scope', in: 'body', desc: 'ip / users / usb / gpio / rtc / fw' },
+      { name: 'key', in: 'body', desc: '条目原始标识，例如 eth0、root、1-1.2、gpio12、rtc0、iptables' },
+      { name: 'name', in: 'body', desc: '显示名称，最长 40 字，留空则显示原始标识' },
+      { name: 'note', in: 'body', desc: '备注，最长 400 字' },
+    ],
+    note: '需要 device.plugin.write 并写审计；name 与 note 都为空时删除该条元数据。'
+      + '本地设备页没有元数据库，该接口只在管理台可用',
+    curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n     -d '{"scope":"ip","key":"eth0","name":"上联口","note":"接核心交换机"}' "$RT/api/v1/agents/mp135/plugin-meta"`,
+    resp: `{ "ok": true, "item": { "scope": "ip", "key": "eth0", "name": "上联口", "note": "接核心交换机", "updated_ms": 1764750000000 } }`,
+  },
+  {
+    group: 'device', method: 'POST', path: '/api/v1/agents/:devid/exec', minRole: 'manager',
+    summary: '在设备上执行白名单内的命令（argv，不经过 shell）',
+    params: [
+      { name: 'devid', in: 'path', desc: '设备 ID' },
+      { name: 'argv', in: 'body', desc: '字符串数组，逐段匹配 agent 的 --allow-exec 模板' },
+      { name: 'cwd', in: 'body', desc: '工作目录，可选' },
+      { name: 'timeout_ms', in: 'body', desc: '1000–30000，默认 30000' },
+      { name: 'max_bytes', in: 'body', desc: 'stdout+stderr 合计上限，默认 65536，最大 1 MiB' },
+    ],
+    note: '需要 device.exec；agent 必须用 --allow-exec 配了白名单，否则 501。'
+      + '不经过 shell，超时/超字节会强杀子进程并在结果里标 timed_out/truncated；写审计 device.exec',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n     -d '{"argv":["df","-h"],"timeout_ms":5000}' "$RT/api/v1/agents/mp135/exec"`,
+    resp: `{ "ok": true, "exit_code": 0, "stdout": "Filesystem Size Used Avail Use%\n...", "stderr": "", "duration_ms": 12, "truncated": false, "timed_out": false }`,
+  },
+  {
+    group: 'device', method: 'POST', path: '/api/v1/operations/plan', minRole: 'manager',
+    summary: '为一个写操作生成计划（不做任何设备动作）',
+    params: [
+      { name: 'kind', in: 'body', desc: '目前只支持 exec' },
+      { name: 'devid', in: 'body', desc: '目标设备' },
+      { name: 'argv', in: 'body', desc: '要执行的 argv' },
+      { name: 'Idempotency-Key', in: 'header', desc: '可选；同键返回同一作业' },
+    ],
+    note: '需要 device.exec。返回 id 与 plan_hash；apply 必须回传同一个 hash。risk 1=只读 2=改状态 3=破坏性',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n     -d '{"kind":"exec","devid":"mp135","argv":["systemctl","restart","nginx"]}' "$RT/api/v1/operations/plan"`,
+    resp: `{ "id": 7, "status": "planned", "risk": 2, "plan_hash": "9f2c…", "plan": { "kind": "exec", "devid": "mp135", "argv": ["systemctl","restart","nginx"] } }`,
+  },
+  {
+    group: 'device', method: 'POST', path: '/api/v1/operations/:id/apply', minRole: 'manager',
+    summary: '执行计划（plan_hash 必须匹配）',
+    params: [
+      { name: 'id', in: 'path', desc: '作业 id' },
+      { name: 'plan_hash', in: 'body', desc: 'plan 返回的 hash' },
+      { name: 'Idempotency-Key', in: 'header', desc: '可选；同 actor+key 只执行一次' },
+    ],
+    note: '需要 device.exec。状态 applied/failed 后重复 apply 直接返回原结果，不会重跑命令',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n     -d '{"plan_hash":"9f2c…"}' "$RT/api/v1/operations/7/apply"`,
+    resp: `{ "id": 7, "status": "applied", "result": { "ok": true, "exit_code": 0, "stdout": "" } }`,
+  },
+  {
+    group: 'device', method: 'POST', path: '/api/v1/operations/:id/verify', minRole: 'manager',
+    summary: '复核作业结果（可带探针命令）',
+    params: [
+      { name: 'id', in: 'path', desc: '作业 id' },
+      { name: 'argv', in: 'body', desc: '可选探针命令；不传则以 apply 结果判定' },
+    ],
+    note: '需要 device.exec。带 argv 时探针 exit_code=0 才算通过；结果写审计 operation.verify',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n     -d '{"argv":["systemctl","is-active","nginx"]}' "$RT/api/v1/operations/7/verify"`,
+    resp: `{ "id": 7, "verified": true, "probe": { "ok": true, "exit_code": 0, "stdout": "active\n" } }`,
+  },
+  {
+    group: 'device', method: 'POST', path: '/api/v1/operations/:id/approve', minRole: 'manager',
+    summary: '批准或拒绝待审批的作业',
+    params: [
+      { name: 'id', in: 'path', desc: '作业 id' },
+      { name: 'decision', in: 'body', desc: 'approve 或 reject' },
+      { name: 'note', in: 'body', desc: '备注 / 拒绝原因，可选（≤300 字）' },
+    ],
+    note: '需要 op.approve（接入令牌不生效）。risk ≥ ops.require_approval_risk 的作业落库即待审批，'
+      + '必须由另一个账号批准：自己批自己返回 403。批准后 status=approved，可继续 apply',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\\
+     -d '{"decision":"approve","note":"已确认"}' "$RT/api/v1/operations/7/approve"`,
+    resp: `{ "id": 7, "status": "approved", "approver": "ops#2/manager/10.0.0.9", "approved_ms": 1764192000000 }`,
+  },
+  {
+    group: 'device', method: 'GET', path: '/api/v1/operations', minRole: 'viewer',
+    summary: '操作作业列表',
+    params: [
+      { name: 'devid', in: 'query', desc: '只看某台设备' },
+      { name: 'limit', in: 'query', desc: '默认 50，最大 500' },
+    ],
+    note: '需要 device.view；受限账号只能看到授权范围内设备的作业',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/operations?devid=mp135&limit=20"`,
+    resp: `{ "items": [{ "id": 7, "kind": "exec", "target_id": "mp135", "status": "applied", "risk": 2 }] }`,
+  },
+  {
+    group: 'device', method: 'GET', path: '/api/v1/playbooks', minRole: 'manager',
+    summary: '自愈规则列表',
+    note: '需要 playbook.read（接入令牌不生效）。规则只做一件事：告警匹配后生成一个 operation，'
+      + '是否自动执行由规则开关 + playbook.auto_apply_max_risk 共同决定。',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/playbooks"`,
+    resp: `{ "items": [{ "id": 1, "name": "上线自检", "event": "device.online", "devid_glob": "dev*", "argv": ["uptime"], "verify_argv": ["uptime"], "risk": 1, "auto_apply": true, "cooldown_s": 300, "max_per_hour": 6, "enabled": true }] }`,
+  },
+  {
+    group: 'device', method: 'GET', path: '/api/v1/playbooks/:id', minRole: 'manager',
+    summary: '自愈规则详情',
+    params: [{ name: 'id', in: 'path', desc: '规则 ID' }],
+    note: '需要 playbook.read',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/playbooks/1"`,
+    resp: `{ "id": 1, "name": "上线自检", "event": "device.online", "argv": ["uptime"], "risk": 1 }`,
+  },
+  {
+    group: 'device', method: 'POST', path: '/api/v1/playbooks', minRole: 'manager',
+    summary: '新建自愈规则',
+    params: [
+      { name: 'name', in: 'body', desc: '唯一名称，1-64 字节' },
+      { name: 'event', in: 'body', desc: 'device.online | device.offline | task.failed | cert.expiring | *' },
+      { name: 'devid_glob', in: 'body', desc: '设备 glob（* ?），默认 *' },
+      { name: 'argv', in: 'body', desc: '命令 argv 数组（不经过 shell，需在 agent 白名单内）' },
+      { name: 'verify_argv', in: 'body', desc: '可选复核 argv，exit_code=0 才算自愈成功' },
+      { name: 'auto_apply', in: 'body', desc: '是否自动执行（仍受全局风险上限约束）' },
+      { name: 'cooldown_s', in: 'body', desc: '同规则冷却秒数，默认 300' },
+      { name: 'max_per_hour', in: 'body', desc: '每规则每小时上限，默认 6' },
+    ],
+    note: '需要 playbook.write。risk 由服务端按 argv 计算，客户端传 risk 会被忽略——'
+      + '否则可以把「重启服务」标成只读来绕过审批',
+    body: `{ "name": "上线自检", "event": "device.online", "devid_glob": "dev*", "argv": ["uptime"], "auto_apply": true }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n     -d '{"name":"上线自检","event":"device.online","argv":["uptime"],"auto_apply":true}' "$RT/api/v1/playbooks"`,
+    resp: `{ "id": 1, "name": "上线自检", "risk": 1, "auto_apply": true, "enabled": true }`,
+  },
+  {
+    group: 'device', method: 'PUT', path: '/api/v1/playbooks/:id', minRole: 'manager',
+    summary: '修改自愈规则',
+    params: [
+      { name: 'id', in: 'path', desc: '规则 ID' },
+      { name: 'argv', in: 'body', desc: '新的 argv（risk 重新计算）' },
+    ],
+    note: '需要 playbook.write。字段与新建相同，未传的用默认值（不是部分更新）',
+    body: `{ "name": "上线自检", "event": "device.online", "argv": ["uptime"], "auto_apply": false }`,
+    curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n     -d '{"name":"上线自检","event":"device.online","argv":["uptime"],"auto_apply":false}' "$RT/api/v1/playbooks/1"`,
+    resp: `{ "id": 1, "auto_apply": false }`,
+  },
+  {
+    group: 'device', method: 'DELETE', path: '/api/v1/playbooks/:id', minRole: 'manager',
+    summary: '删除自愈规则',
+    params: [{ name: 'id', in: 'path', desc: '规则 ID' }],
+    note: '需要 playbook.write。只删规则，历史触发记录（operations）保留',
+    curl: `curl -sS -X DELETE -H "Authorization: Bearer $ATK" "$RT/api/v1/playbooks/1"`,
+    resp: `{ "ok": true }`,
+  },
+  {
+    group: 'device', method: 'POST', path: '/api/v1/playbooks/:id/enable', minRole: 'manager',
+    summary: '启用 / 停用自愈规则',
+    params: [
+      { name: 'id', in: 'path', desc: '规则 ID' },
+      { name: 'enabled', in: 'body', desc: 'true 启用，false 停用' },
+    ],
+    note: '需要 playbook.write',
+    body: `{ "enabled": false }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n     -d '{"enabled":false}' "$RT/api/v1/playbooks/1/enable"`,
+    resp: `{ "id": 1, "enabled": false }`,
+  },
+  {
+    group: 'device', method: 'POST', path: '/api/v1/playbooks/:id/run', minRole: 'manager',
+    summary: '按规则给指定设备生成作业',
+    params: [
+      { name: 'id', in: 'path', desc: '规则 ID' },
+      { name: 'devid', in: 'body', desc: '目标设备（必须在授权范围内）' },
+    ],
+    note: '需要 playbook.write。与自动触发走同一路径：auto_apply 且风险不超上限才直接执行，'
+      + '否则生成待审批作业',
+    body: `{ "devid": "mp135" }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n     -d '{"devid":"mp135"}' "$RT/api/v1/playbooks/1/run"`,
+    resp: `{ "id": 12, "actor": "playbook:1:上线自检", "status": "verified", "risk": 1 }`,
+  },
+  {
+    group: 'device', method: 'GET', path: '/api/v1/playbooks/fires', minRole: 'manager',
+    summary: '自愈触发记录',
+    params: [{ name: 'limit', in: 'query', desc: '默认 50，最大 500' }],
+    note: '需要 playbook.read。受限账号只看得到授权设备上的记录；记录来自 operations 里 '
+      + 'actor_type=playbook 的作业',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/playbooks/fires?limit=20"`,
+    resp: `{ "items": [{ "op_id": 12, "playbook_id": 1, "playbook": "上线自检", "devid": "mp135", "status": "verified", "created_ms": 1764136800000 }] }`,
+  },
+  {
+    group: 'sys', method: 'GET', path: '/api/v1/ai/config', minRole: 'operator',
+    summary: '本账号的模型配置（不含密钥内容）',
+    note: '需要 ai.chat。配置按账号隔离：每个账号一份，别人的配置和密钥你看不到也用不到。'
+      + '返回 provider/model/endpoint/key_set/ready，以及 providers 预置清单（前端下拉用）',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/ai/config"`,
+    resp: `{ "subject": "u-3", "provider": "deepseek", "endpoint": "https://api.deepseek.com/v1", "model": "deepseek-chat", "key_set": true, "key_hint": "sk-…abcd", "ready": true, "insecure": false, "tools": 9, "providers": [{ "key": "deepseek", "label": "DeepSeek", "endpoint": "https://api.deepseek.com/v1", "model": "deepseek-chat" }] }`,
+  },
+  {
+    group: 'sys', method: 'PUT', path: '/api/v1/ai/config', minRole: 'operator',
+    summary: '保存本账号的模型配置',
+    params: [
+      { name: 'provider', in: 'body', desc: 'deepseek / moonshot / openai / qwen / zhipu / ollama / custom' },
+      { name: 'model', in: 'body', desc: '模型名；不传时用该服务商的默认值' },
+      { name: 'endpoint', in: 'body', desc: '可选：覆盖服务商默认地址（自定义网关时必填）' },
+      { name: 'insecure', in: 'body', desc: '可选：跳过 TLS 证书校验（内网自签）' },
+    ],
+    note: '需要 ai.chat。只影响调用者自己的账号；采样参数（max_tokens/temperature/超时/轮次）'
+      + '固定在服务端，不作为配置项暴露',
+    body: `{ "provider": "deepseek", "model": "deepseek-chat" }`,
+    curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \
+     -d '{"provider":"deepseek","model":"deepseek-chat"}' "$RT/api/v1/ai/config"`,
+    resp: `{ "subject": "u-3", "provider": "deepseek", "model": "deepseek-chat", "key_set": true, "ready": true }`,
+  },
+  {
+    group: 'sys', method: 'PUT', path: '/api/v1/ai/key', minRole: 'operator',
+    summary: '保存（或替换）本账号的模型 API Key',
+    params: [{ name: 'key', in: 'body', desc: '密钥明文，1-512 字节，不能含空白' }],
+    note: '需要 ai.chat。写到 relay 本机 <admin.db 同目录>/ai/<subject>.key（0600），'
+      + '不进数据库、不回显；审计只记前后各几位',
+    body: `{ "key": "sk-..." }`,
+    curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \
+     -d '{"key":"sk-..."}' "$RT/api/v1/ai/key"`,
+    resp: `{ "key_set": true, "key_hint": "sk-…abcd", "ready": true }`,
+  },
+  {
+    group: 'sys', method: 'DELETE', path: '/api/v1/ai/key', minRole: 'operator',
+    summary: '清除本账号的模型密钥',
+    note: '需要 ai.chat。清除后 /ai/chat 返回 503 并提示去配置，模型名与服务商保留',
+    curl: `curl -sS -X DELETE -H "Authorization: Bearer $ATK" "$RT/api/v1/ai/key"`,
+    resp: `{ "key_set": false, "ready": false }`,
+  },
+  {
+    group: 'sys', method: 'POST', path: '/api/v1/ai/chat', minRole: 'operator',
+    summary: '与模型对话（只读工具 + 提议作业，OpenAI 兼容 function calling）',
+    params: [
+      { name: 'messages', in: 'body', desc: '[{role: user|assistant, content}]，只接受这两种角色' },
+      { name: 'devid', in: 'body', desc: '可选：当前设备上下文，必须在授权范围内' },
+      { name: 'session_id', in: 'body', desc: '可选：续在已有会话上；0/缺省则自动新建并返回 id' },
+    ],
+    note: '需要 ai.chat，且本账号已配好 provider/model/key。每轮问答都会写入会话记录（永久保留）。模型只能调用只读工具'
+      + '（设备/指标/审计/作业/用量/自愈），工具内部按调用者的资源权限与设备范围收窄。'
+      + '客户端传的 system 消息会被丢弃；写操作不会被执行：模型用 propose_exec 生成待确认作业、'
+      + 'draft_playbook 生成规则草稿，在 actions 里返回，由页面渲染成确认卡片',
+    body: `{ "messages": [{ "role": "user", "content": "现在有哪些设备在线？" }] }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \
+     -d '{"messages":[{"role":"user","content":"现在有哪些设备在线？"}]}' "$RT/api/v1/ai/chat"`,
+    resp: `{ "reply": "共 3 台设备，在线 2 台……", "actions": [], "tools": [{ "name": "list_devices", "args": {}, "ok": true }], "rounds": 2 }`,
+  },
+  {
+    group: 'sys', method: 'POST', path: '/api/v1/ai/test', minRole: 'operator',
+    summary: '测试本账号的模型连通性（发一次最小请求）',
+    note: '需要 ai.chat 且本账号配置完整。返回耗时与实际模型名；上游错误原文一并返回，'
+      + '便于排查 /v1 前缀、模型名、令牌权限',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" "$RT/api/v1/ai/test"`,
+    resp: `{ "ok": true, "provider": "deepseek", "endpoint": "https://api.deepseek.com/v1", "model": "deepseek-chat", "latency_ms": 860, "reply": "正常", "served_model": "deepseek-chat" }`,
+  },
+  {
+    group: 'sys', method: 'POST', path: '/api/v1/ai/assist', minRole: 'operator',
+    summary: '表单字段辅助：按页面上下文给出逐字段建议（只生成草稿，不落库、不执行）',
+    params: [
+      { name: 'page', in: 'body', desc: '页面标识，如 sysop.network' },
+      { name: 'action', in: 'body', desc: '目标操作，如 net_static' },
+      { name: 'devid', in: 'body', desc: '可选：设备 id' },
+      { name: 'intent', in: 'body', desc: '可选：用户那句人话，留空则由 focus 推断' },
+      { name: 'focus', in: 'body', desc: '可选：只给这一个字段建议（字段级 ✦）' },
+      { name: 'fields', in: 'body', desc: '[{key,label,type,hint,required}]，key 只允许小写字母/数字/下划线' },
+      { name: 'values', in: 'body', desc: '当前表单值，用于对比和避让' },
+      { name: 'context', in: 'body', desc: '页面已经取到的数据（接口/路由/DNS 等），超过 20KB 会被忽略' },
+    ],
+    note: '需要 ai.chat 且本账号配置完整。只返回建议值、依据和风险，不修改任何配置；'
+      + '前端把值填进表单后仍走原有校验与提交接口。只接受 fields 里声明过的 key，'
+      + 'focus 非空时只返回该字段',
+    body: `{ "page": "sysop.network", "action": "net_static", "focus": "cidr",
+  "fields": [{ "key": "cidr", "label": "地址/前缀", "type": "cidr", "required": true }],
+  "values": { "cidr": "192.168.123.123/24" },
+  "context": { "ifname": "eth0", "interfaces": [{ "ifname": "eth0", "addresses": ["192.168.123.123/24"] }] } }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \
+     -d '{"page":"sysop.network","action":"net_static","focus":"cidr","fields":[{"key":"cidr","label":"地址/前缀","type":"cidr"}],"values":{"cidr":"192.168.123.123/24"}}' \
+     "$RT/api/v1/ai/assist"`,
+    resp: `{ "ok": true, "data": { "summary": "同网段 .200 未被占用", "fields": { "cidr": "192.168.123.200/24" },
+  "reasons": { "cidr": ".200 在 DHCP 池之外" }, "warnings": [], "risk": "normal" } }`,
+  },
+  {
+    group: 'sys', method: 'GET', path: '/api/v1/ai/forms', minRole: 'operator',
+    summary: '填表提示词库：所有表单的提示词、字段定义与开关',
+    note: '需要 ai.chat。页面上的 ✦ 用 form_key（页面标识 + 表单 id）查这一份，'
+      + '改一处所有入口同步生效；builtin=1 表示内容与内置默认值一致，has_builtin 表示能恢复回默认',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/ai/forms"`,
+    resp: `{ "ok": true, "rows": [{ "form_key": "sysop.network.net_static", "page": "sysop.network",
+  "action": "net_static", "route": "#/agents/:devid", "title": "网络 · 静态地址",
+  "prompt": "改的是设备正在使用的接口…", "fields": [{ "key": "cidr", "label": "地址/前缀", "type": "cidr" }],
+  "chips": ["同网段找个没被占用的地址"], "enabled": true, "builtin": true, "has_builtin": true,
+  "updated_by": "builtin", "updated_ms": 0 }] }`,
+  },
+  {
+    group: 'sys', method: 'GET', path: '/api/v1/ai/forms/:key', minRole: 'operator',
+    summary: '按 form-key 取一张表的提示词与字段定义',
+    params: [{ name: 'key', in: 'path', desc: '如 sysop.network.net_static' }],
+    note: '需要 ai.chat。表单组件挂载时取一次；没有登记会返回 404，页面可以退回通用提示词',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/ai/forms/sysop.network.net_static"`,
+    resp: `{ "ok": true, "data": { "form_key": "sysop.network.net_static", "title": "网络 · 静态地址",
+  "enabled": true, "fields": [{ "key": "cidr", "label": "地址/前缀", "type": "cidr" }] } }`,
+  },
+  {
+    group: 'sys', method: 'PUT', path: '/api/v1/ai/forms/:key', minRole: 'admin',
+    summary: '新建或修改一张表的提示词',
+    params: [
+      { name: 'key', in: 'path', desc: 'form-key，只能用小写字母/数字/点/下划线/连字符' },
+      { name: 'title', in: 'body', desc: '显示名' },
+      { name: 'page', in: 'body', desc: '页面标识，如 sysop.network' },
+      { name: 'action', in: 'body', desc: '动作名，如 net_static' },
+      { name: 'route', in: 'body', desc: '可选：URL 形态，便于检索' },
+      { name: 'prompt', in: 'body', desc: '这张表独有的约束，≤ 4000 字节' },
+      { name: 'fields', in: 'body', desc: '[{key,label,type,hint,required}]，最多 16 个' },
+      { name: 'chips', in: 'body', desc: '气泡里的示例句子，最多 6 条' },
+      { name: 'enabled', in: 'body', desc: 'false 时页面上不再出现 AI 入口' },
+    ],
+    note: '需要 settings.write。只影响提示词，不改变任何设备配置；保存后立即对新请求生效',
+    body: `{ "page": "sysop.network", "action": "net_static", "title": "网络 · 静态地址",
+  "prompt": "改的是设备正在使用的接口…", "enabled": true,
+  "fields": [{ "key": "cidr", "label": "地址/前缀", "type": "cidr", "required": true }],
+  "chips": ["同网段找个没被占用的地址"] }`,
+    curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \
+     -d '{"page":"sysop.network","action":"net_static","title":"网络 · 静态地址","prompt":"…","enabled":true}' \
+     "$RT/api/v1/ai/forms/sysop.network.net_static"`,
+    resp: `{ "ok": true }`,
+  },
+  {
+    group: 'sys', method: 'DELETE', path: '/api/v1/ai/forms/:key', minRole: 'admin',
+    summary: '恢复内置提示词（自定义 key 则删除该条）',
+    params: [{ name: 'key', in: 'path', desc: 'form-key' }],
+    note: '需要 settings.write。内置条目会写回默认值，自定义条目直接删掉；不可恢复自己改的内容',
+    curl: `curl -sS -X DELETE -H "Authorization: Bearer $ATK" "$RT/api/v1/ai/forms/sysop.network.net_static"`,
+    resp: `{ "ok": true }`,
+  },
+  {
+    group: 'sys', method: 'GET', path: '/api/v1/ai/forms/:key/versions', minRole: 'operator',
+    summary: '一张表的提示词改动历史（最近 10 版）',
+    params: [{ name: 'key', in: 'path', desc: 'form-key' }],
+    note: '需要 ai.chat。每次保存前会把上一版记下来，含提示词、字段、示例句子与保存人；'
+      + '只留最近 10 版，30 天内的生成/采纳数在列表接口里返回',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/ai/forms/sysop.network.net_static/versions"`,
+    resp: `{ "ok": true, "rows": [{ "id": 8, "form_key": "sysop.network.net_static", "prompt": "…",
+  "fields": [], "enabled": true, "saved_by": "admin#1", "saved_ms": 1796356537000 }] }`,
+  },
+  {
+    group: 'sys', method: 'PUT', path: '/api/v1/ai/forms/:key/versions/:id', minRole: 'admin',
+    summary: '回滚到某一版提示词',
+    params: [
+      { name: 'key', in: 'path', desc: 'form-key' },
+      { name: 'id', in: 'path', desc: '版本 id' },
+    ],
+    note: '需要 settings.write。当前内容会先存进历史，所以回滚本身也能再回滚；只改提示词，不动设备',
+    curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" "$RT/api/v1/ai/forms/sysop.network.net_static/versions/8"`,
+    resp: `{ "ok": true }`,
+  },
+  {
+    group: 'sys', method: 'POST', path: '/api/v1/ai/assist/edited', minRole: 'operator',
+    summary: '提交回执：记录提交时与建议不同的字段',
+    params: [
+      { name: 'id', in: 'body', desc: '建议 id' },
+      { name: 'changed', in: 'body', desc: '被改过的字段名数组' },
+    ],
+    note: '需要 ai.chat。只记字段名，不记值；每份建议只回执一次。'
+      + '「填表提示词」页的「改后编辑率」= 改过的提交数 / 有回执的提交数，越低说明提示词给的值越准',
+    body: `{ "id": 128, "changed": ["gateway"] }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\\
+     -d '{"id":128,"changed":["gateway"]}' "$RT/api/v1/ai/assist/edited"`,
+    resp: `{ "ok": true }`,
+  },
+  {
+    group: 'sys', method: 'POST', path: '/api/v1/ai/assist/adopt', minRole: 'operator',
+    summary: '采纳回执：记录某条建议被真正填入表单',
+    params: [{ name: 'id', in: 'body', desc: '「生成建议」返回的 id' }],
+    note: '需要 ai.chat。「填表提示词」页按 30 天窗口算采纳率（采纳/生成），'
+      + '用来发现哪张表的提示词或上下文该补；重复上报只记第一次',
+    body: `{ "id": 128 }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+     -d '{"id":128}' "$RT/api/v1/ai/assist/adopt"`,
+    resp: `{ "ok": true }`,
+  },
+  {
+    group: 'sys', method: 'GET', path: '/api/v1/ai/sessions', minRole: 'operator',
+    summary: '本账号的历史会话（最近 10 个，可翻页）',
+    params: [
+      { name: 'limit', in: 'query', desc: '默认 10，最大 100' },
+      { name: 'before', in: 'query', desc: '翻页游标：上一页的 next_before_ms' },
+      { name: 'before_id', in: 'query', desc: '翻页游标：上一页的 next_before_id' },
+    ],
+    note: '需要 ai.chat。会话按账号隔离、**永久保留**（没有过期清理，只能主动删除）。'
+      + '列表按最后活动时间倒序；has_more 为真时用 next_before_ms/next_before_id 继续翻',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/ai/sessions?limit=10"`,
+    resp: `{ "items": [{ "id": 12, "title": "mp135 掉线的排查", "msg_count": 6, "created_ms": 1764136800000, "updated_ms": 1764137400000 }], "has_more": true, "next_before_ms": 1764137400000, "next_before_id": 12 }`,
+  },
+  {
+    group: 'sys', method: 'POST', path: '/api/v1/ai/sessions', minRole: 'operator',
+    summary: '显式新建一个空会话',
+    params: [{ name: 'title', in: 'body', desc: '可选；不给时第一句话会自动成为标题' }],
+    note: '需要 ai.chat。一般不用手动建：带 session_id=0 提问会自动建一个并返回 id',
+    body: `{ "title": "新会话" }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \
+     -d '{"title":"新会话"}' "$RT/api/v1/ai/sessions"`,
+    resp: `{ "id": 13, "title": "新会话", "msg_count": 0 }`,
+  },
+  {
+    group: 'sys', method: 'GET', path: '/api/v1/ai/sessions/:id', minRole: 'operator',
+    summary: '读取一个会话的全部消息',
+    params: [{ name: 'id', in: 'path', desc: '会话 id' }],
+    note: '需要 ai.chat。只能读自己的会话，别人的 id 返回 404。'
+      + 'assistant 消息里还原了 actions / tools / meta / error，可以直接渲染成原来的样子',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/ai/sessions/12"`,
+    resp: `{ "id": 12, "title": "mp135 掉线的排查", "msg_count": 2, "messages": [{ "role": "user", "content": "mp135 为什么老掉线" }, { "role": "assistant", "content": "…", "tools": [{ "name": "device_detail", "ok": true }], "meta": "2 轮 · 96 tokens" }] }`,
+  },
+  {
+    group: 'sys', method: 'PUT', path: '/api/v1/ai/sessions/:id', minRole: 'operator',
+    summary: '给会话改名',
+    params: [
+      { name: 'id', in: 'path', desc: '会话 id' },
+      { name: 'title', in: 'body', desc: '新标题，1-80 字节' },
+    ],
+    note: '需要 ai.chat。只能改自己的会话',
+    body: `{ "title": "mp135 掉线排查" }`,
+    curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \
+     -d '{"title":"mp135 掉线排查"}' "$RT/api/v1/ai/sessions/12"`,
+    resp: `{ "id": 12, "title": "mp135 掉线排查" }`,
+  },
+  {
+    group: 'sys', method: 'DELETE', path: '/api/v1/ai/sessions/:id', minRole: 'operator',
+    summary: '删除会话（含全部消息）',
+    params: [{ name: 'id', in: 'path', desc: '会话 id' }],
+    note: '需要 ai.chat。只能删自己的会话；删除不可恢复，其它会话不受影响',
+    curl: `curl -sS -X DELETE -H "Authorization: Bearer $ATK" "$RT/api/v1/ai/sessions/12"`,
+    resp: `{ "ok": true }`,
+  },
+  {
+    group: 'device', method: 'GET', path: '/api/v1/agents/:devid/metrics/history', minRole: 'viewer',
+    summary: '分钟级指标历史（relay 采样）',
+    params: [
+      { name: 'devid', in: 'path', desc: '设备 ID' },
+      { name: 'from', in: 'query', desc: '起始时间（毫秒或秒）；默认 to-6h' },
+      { name: 'to', in: 'query', desc: '结束时间；默认现在' },
+      { name: 'step', in: 'query', desc: '聚合步长（秒，按 60 对齐），默认 60；区间最大 31 天' },
+    ],
+    note: '需要 device.view 且设备在授权范围内。查一次即向 relay 订阅该设备：之后按 '
+      + 'metrics.sample_interval_s（默认 60s）拉增量 sysinfo 落一条，metrics.subscribe_min '
+      + '（默认 10 分钟）不续订就停——没人看图表就不会采。设备上线本身也会落一个首点。'
+      + '保留 metrics.retention_days（默认 7 天）。step>60 按桶取平均，rx/tx 取桶内最大值',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" \\\\
+  "$RT/api/v1/agents/mp135/metrics/history?from=1764115200000&to=1764136800000&step=300"`,
+    resp: `{ "devid": "mp135", "from": 1764115200000, "to": 1764136800000, "step": 300, "points": [{ "ts": 1764115500000, "cpu": 12.4, "mem": 412000, "mem_total": 1048576, "load1": 0.31, "rx": 918273645, "tx": 12345678, "samples": 5 }] }`,
+  },
+  {
+    group: 'sys', method: 'GET', path: '/api/v1/events', minRole: 'viewer',
+    summary: '事件流（SSE）：设备上下线、会话、审计、告警、任务',
+    params: [
+      { name: 'last', in: 'query', desc: '从该 seq 之后开始（也可用 Last-Event-ID 头）' },
+    ],
+    note: '需要 device.view。响应是 text/event-stream：先一条 hello（带 cursor），之后每条事件带 id/event/data，'
+      + '15s 一次心跳注释。受限账号只收自己设备的事件；游标过期会收到 bus.lost 并跳到最旧一条。'
+      + '断线重连带 Last-Event-ID 即可续传',
+    curl: `curl -N -H "Authorization: Bearer $ATK" "$RT/api/v1/events"`,
+    resp: `event: hello\\ndata: {"cursor":42,"restricted":false}\\n\\nevent: device.online\\nid: 43\\ndata: {"devid":"mp135","version":"1.4.137","ts":1764136800000}\\n\\n`,
+  },
+  {
+    group: 'device', method: 'GET', path: '/api/v1/agents/:devid/net', minRole: 'viewer',
+    summary: '网络与 IPC 快照（TCP/UDP/UNIX/IPC）',
+    params: [
+      { name: 'devid', in: 'path', desc: '设备 ID' },
+      { name: 'scope', in: 'query', desc: 'tcp / udp / unix / ipc / all，默认 tcp' },
+      { name: 'proc', in: 'query', desc: '1=反查占用进程（默认），0=关闭' },
+      { name: 'refresh', in: 'query', desc: '1=绕过 relay 3s 缓存' },
+      { name: 'limit', in: 'query', desc: '每类条目上限，默认 200，最大 500' },
+    ],
+    note: '设备离线时返回最后一次快照（cached=true）；agent < 1.4.28 返回 501',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" \\\n     "$RT/api/v1/agents/mp135/net?scope=tcp&proc=1"`,
+    resp: `{ "ts": 1763349000123, "scope": "tcp", "cached": false, "summary": { "tcp": 12, "udp": 6, "unix": 41, "ipc": 3 }, "tcp": { "total": 12, "listening": 5, "connected": 6, "entries": [{ "local_addr": "0.0.0.0", "local_port": 22, "remote_addr": "0.0.0.0", "remote_port": 0, "state": "LISTEN", "pid": 812, "comm": "sshd" }] } }`,
   },
   {
     group: 'device', method: 'GET', path: '/api/v1/agents/:devid/storage', minRole: 'viewer',

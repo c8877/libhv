@@ -1,0 +1,10 @@
+{
+  "id": "lan-scan",
+  "name": "局域网发现",
+  "version": "1.0.0",
+  "arch": "all",
+  "description": "经设备扫描其所在网段，找出开着指定端口的主机，可直接接入部署",
+  "agent_min": "1.6.0",
+  "default_enabled": true,
+  "changelog": "从「局域网」页签拆出来：内置 TCP 扫描与 nmap 快扫合到一个插件，结果表可直接接入"
+}

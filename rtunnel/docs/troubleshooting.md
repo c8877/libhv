@@ -78,9 +78,10 @@ Dropbear 这类服务端连上后要等几百毫秒才发 banner，超时判断�
 
 | 现象 | 处理 |
 |---|---|
-| 设备详情没有「局域网」页签 | 设备本地页本来就没有（没有 relay 会话）；管理台里需要 `deploy.read`，且 agent 要上报 `caps.scan`（旧版升级即可） |
-| 扫描返回 501 / `agent 版本不支持局域网扫描` | agent 没上报 `caps.scan`，升级 agent 后刷新设备详情 |
-| 「未安装 nmap」、执行按钮禁用 | 设备上没有 `/usr/bin/nmap` 等；用 apt/opkg/apk 装好后直接重试，**不用重启 agent**（每次请求重新探测路径）。没 nmap 时仍可用「接入新主机」的内置 TCP 扫描 |
+| 设备详情没有「局域网」页签 | 已经退役：局域网拆成 `lan-scan` / `lan-nmap` 两个插件，在「插件」页签里；需要 `device.plugin.read` |
+| 「插件未加载（lan-scan）」 | 设备上还没装这两个插件（随包插件随 agent 升级带来，或从插件仓库部署）；装好后自动加载 |
+| 扫描没有结果 | 先确认网段是私有 IPv4、端口确实开着；`lan-scan` 只探一个端口，要扫端口/服务用 `lan-nmap` |
+| 「设备上没有可用的 nmap」 | 用 apt/opkg/apk 装 nmap 后直接重试，**不用重启 agent**。没 nmap 时 `lan-scan` 的内置 TCP 扫描仍可用 |
 | nmap 系统识别失败 | `-O` 需要 root；非 root 会返回权限错误。换「端口/服务」场景，或用 root 跑 agent |
 | nmap 超时 | 缩小网段/端口范围、降低 `version_intensity`、提高总超时（上限 300s）；脚本扫描最容易超时 |
 | nmap 结果被截断 | 单次结果上限 2MB，改小端口范围或只看 open |

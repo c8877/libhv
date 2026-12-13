@@ -54,7 +54,8 @@ curl -fsSLk 'https://relay:9443/install/atk-…?server=10.0.0.10:18443&allow=22'
 
 ## 设备局域网（经 agent 扫描与接入）
 
-设备详情 →「局域网」页签，让设备去扫它自己所在的子网，再把新主机装成主 relay 的设备：
+设备详情 →「插件」→ `lan-scan`（局域网发现），让设备去扫它自己所在的子网，再把新主机装成
+主 relay 的设备：
 
 ```
 [*] 设备 A（agent）-- ICMP/TCP --> 同子网的 B/C/D
@@ -63,10 +64,10 @@ curl -fsSLk 'https://relay:9443/install/atk-…?server=10.0.0.10:18443&allow=22'
  +--------------------------------------+
 ```
 
-- 扫描由 agent 完成（`SCAN_REQ` / `SCAN_INFO`），relay 只转发与标注：
-  `POST /api/v1/agents/:devid/scan {cidr,port,engine}`，`cidr` 留空时设备用自己第一个私有
-  IPv4 所在网段（最多 /24）。只允许私有网段、最多 1024 个地址；有 nmap 用 nmap，没有就用
-  内置 TCP connect（128 并发）。结果里的 `known` 表示已在「部署 → 主机」登记。
+- 扫描由 agent 的 `lan-scan` 插件完成，relay 只转发：
+  `plugin_call {id:"lan-scan", op:"scan", params:{cidr,port,engine}}`，`cidr` 留空时设备用自己
+  第一个私有 IPv4 所在网段（最多 /24）。只允许私有网段、最多 1024 个地址；有 nmap 用 nmap，
+  没有就用内置 TCP connect（128 并发）。结果表里的「接入」会打开部署对话框。
 - 接入时凭据只保存在 relay：先 `POST /api/v1/deploy/hosts` 登记，再
   `POST /api/v1/deploy/hosts/:id/probe {via_devid}` 验证并取目标架构，然后选该架构的
   agent 包起作业，`options.via_devid` 指向跳板设备。
@@ -76,11 +77,11 @@ curl -fsSLk 'https://relay:9443/install/atk-…?server=10.0.0.10:18443&allow=22'
 - `options.devid` 可以留空或写 `auto`：作业用目标机第一块有 MAC 的网卡现算 `<mac>`（去掉冒号），
   与「一键安装」一致。
 
-### nmap 控制面板
+### nmap 扫描（lan-nmap 插件）
 
-「设备详情 → 局域网」左侧是场景页签，除「接入新主机」外都由设备上的 nmap 执行：
+设备详情 →「插件」→ `lan-nmap`，左侧七个场景各自一张表单，全部由设备上的 nmap 执行：
 
-| 页签 | 组合 | 用途 |
+| 分组 | 组合 | 用途 |
 |---|---|---|
 | 主机发现 | `-sn`，可选 `-PE/-PS/-PR` | 先摸清网段里有哪些主机 |
 | 端口扫描 | `-sT/-sS` + `--top-ports` 或 `-p` | 找开放端口 |
@@ -94,12 +95,10 @@ curl -fsSLk 'https://relay:9443/install/atk-…?server=10.0.0.10:18443&allow=22'
   `--exclude`、`--min-rate/--max-rate`、总超时（上限 300 秒）。
 - 校验和 argv 拼装都在 `common/nmap_run.cpp`，不经过 shell；目标只允许私有 IPv4 网段、
   最多 1024 个地址，排除项允许 `/8~/32` 私有网段。
-- 结果按主机聚合，展开是端口/服务/版本；22 端口开放的主机可以直接「接入」，复用上面的
-  经设备跳板部署。原始输出和实际命令行放在折叠区，可复制。
-- 设备没装 nmap 时 `caps_nmap=0`，面板给出安装提示并禁用执行；「接入新主机」的内置 TCP
-  扫描不受影响。装好 nmap 后不用重启 agent，下一次请求会重新探测路径。
-- 协议：`NMAP_REQ(0x49)` / `NMAP_INFO(0x4A)`，结果按 24KB 分块回传，relay 拼好后交给
-  管理端；单次结果上限 2MB。
+- 扫描是**作业**：`start` 起插件线程并马上返回作业号，前端每 1.5s `poll` 取进度，`cancel`
+  杀掉 nmap 进程组。结果按主机聚合，展开是端口/服务/版本；22 端口开放的主机可以直接
+  「接入」，复用上面的经设备跳板部署。原始输出在折叠区（8KB 截断），主机数按 28KB 上限裁剪。
+- 设备没装 nmap 时 `start` 直接报「设备上没有可用的 nmap」，表单仍可编辑。
 
 ## 扫描网段
 

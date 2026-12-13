@@ -99,51 +99,6 @@ bool AgentApp::execSubmit(std::function<void()> fn) {
     return true;
 }
 
-void AgentApp::nmapStart() {
-    std::lock_guard<std::mutex> lk(nmap_start_mu_);
-    if (nmap_stop_.load() || nmap_thread_.joinable()) return;
-    nmap_thread_ = std::thread([this]() {
-        agentThreadName("rtagent-nmap");
-        nmapLoop();
-    });
-}
-
-void AgentApp::nmapStop() {
-    std::lock_guard<std::mutex> lk(nmap_start_mu_);
-    nmap_stop_.store(true);
-    {
-        std::lock_guard<std::mutex> qlk(nmap_mu_);
-        nmap_q_.clear();
-    }
-    nmap_cv_.notify_all();
-    if (nmap_thread_.joinable()) nmap_thread_.join();
-}
-
-void AgentApp::nmapLoop() {
-    for (;;) {
-        std::function<void()> fn;
-        {
-            std::unique_lock<std::mutex> lk(nmap_mu_);
-            nmap_cv_.wait(lk, [this]() { return nmap_stop_.load() || !nmap_q_.empty(); });
-            if (nmap_stop_.load()) return;
-            fn = std::move(nmap_q_.front());
-            nmap_q_.pop_front();
-        }
-        fn();
-    }
-}
-
-bool AgentApp::nmapSubmit(std::function<void()> fn) {
-    nmapStart();
-    {
-        std::lock_guard<std::mutex> lk(nmap_mu_);
-        if (nmap_stop_.load() || nmap_q_.size() >= kNmapMaxQueue) return false;
-        nmap_q_.push_back(std::move(fn));
-    }
-    nmap_cv_.notify_one();
-    return true;
-}
-
 bool AgentApp::querySubmit(std::function<void()> fn) {
     queryStart();
     {

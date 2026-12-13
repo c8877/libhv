@@ -495,7 +495,6 @@ int AgentApp::run(int argc, char** argv) {
     workerStop();
     queryStop();
     execStop();
-    nmapStop();
 #ifdef RTUNNEL_AGENT_WEB
     if (web_enabled) agentWebStop();
 #endif

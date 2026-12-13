@@ -313,11 +313,7 @@
           <PluginView :devid="devid" :is-local="isLocal" :plugin="pluginId" :group="pluginGroup"
                        :arch="(detail && detail.caps_arch) || ''" :online="isOnline"
                        :active="mainTab === 'plugins'"
-                       @plugin="onPlugin" @group="onPluginGroup" />
-        </el-tab-pane>
-        <el-tab-pane v-if="!isLocal && can('deploy.read')" label="局域网" name="lan" lazy>
-          <LanScanPanel :devid="devid" :sys="sys" :can-write="can('deploy.write')"
-                        :sub="mainTab === 'lan' ? subView : ''" @sub="onSub" />
+                       @plugin="onPlugin" @group="onPluginGroup" @action="onPluginAction" />
         </el-tab-pane>
         <el-tab-pane label="能力" name="caps" lazy>
           <div v-if="sys" class="kv-rows">
@@ -503,6 +499,8 @@
                 :is-local="isLocal" :is-phone="isPhone" :sysinfo="sys || {}"
                 @state="onObsState" />
 
+    <!-- 经设备接入新主机：由插件结果里的「接入」动作打开 -->
+    <DeployHostDialog ref="deployDlg" :devid="devid" />
  </div>
 </template>
 
@@ -520,7 +518,8 @@ import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
 import { ago, bytes, copyText, cssColor, downloadJson, duration, kbPair, kbText, nicLinkUp, time } from '@/shared/utils.js'
 const FileManagerCard = defineAsyncComponent(() => import('@/components/FileManagerCard.vue'))
-const LanScanPanel = defineAsyncComponent(() => import('@/components/LanScanPanel.vue'))
+
+const DeployHostDialog = defineAsyncComponent(() => import('@/components/DeployHostDialog.vue'))
 const PluginView = defineAsyncComponent(() => import('@/components/PluginView.vue'))
 const AsyncState = defineAsyncComponent(() => import('@/components/AsyncState.vue'))
 // 网络页（网卡/TCP/UDP/UNIX/IPC）自己管采集、筛选与分页
@@ -630,11 +629,9 @@ const canPlugins = computed(() => isLocal.value || can('device.plugin.read'))
 
 const TAB_PERM = {
   plugins: () => isLocal.value || can('device.plugin.read'),
-  lan: () => !isLocal.value && can('deploy.read'),
 }
 const TAB_PERM_LABEL = {
   plugins: '查看插件（device.plugin.read）',
-  lan: '局域网扫描（deploy.read）',
 }
 function tabAllowed(name) {
   const f = TAB_PERM[name]
@@ -649,10 +646,8 @@ function clampTab(query) {
   deniedTab.value = t
   return deviceNavQuery({}, { tab: 'overview' }, { isLocal: isLocal.value })
 }
-// 本地页没有 relay 会话，扫不了也装不了：局域网页签只在管理台出现
-const mainTabs = computed(() => MAIN_TABS.filter((t) => tabAllowed(t.name) &&
-  !(isLocal.value && t.name === 'lan')))
-// 手机上只平铺这四个，其余收进「更多」；本地页没有局域网，自动跟着 mainTabs 走
+const mainTabs = computed(() => MAIN_TABS.filter((t) => tabAllowed(t.name)))
+// 手机上只平铺这四个，其余收进「更多」
 const PHONE_QUICK_TABS = ['overview', 'monitor', 'file', 'plugins']
 const phoneTabs = computed(() => PHONE_QUICK_TABS
   .map((name) => mainTabs.value.find((t) => t.name === name))
@@ -979,7 +974,7 @@ const ovMemPath = computed(() => sparkPath(devid.value, 'mem'))
 
 // ---------------------------------------------------------------- 主 tab
 function isFeatTab(name) {
-  return name === 'file' || name === 'caps' || name === 'lan' || name === 'plugins'
+  return name === 'file' || name === 'caps' || name === 'plugins'
 }
 
 function scrollPageTop() {
@@ -1055,6 +1050,16 @@ function syncNav() {
 }
 
 // 插件内分组的切换：只改 group，保留当前插件
+// 插件结果里的「接入」：扫描插件只负责发现主机，登记与安装是 relay 的事
+function onPluginAction(e) {
+  if (!e) return
+  if (e.name === 'deploy_host') {
+    const p = e.params || {}
+    deployDlg.value && deployDlg.value.show(String(p.host || ''), Number(p.port) || 22)
+  }
+}
+const deployDlg = ref(null)
+
 function onPluginGroup(g) {
   const v = g || ''
   if (v === pluginGroup.value) return

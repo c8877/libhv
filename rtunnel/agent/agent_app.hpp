@@ -204,19 +204,6 @@ private:
     std::atomic<bool> exec_stop_{false};
     static const size_t kExecMaxQueue = 4;
 
-    // nmap worker：一次扫描可能跑几分钟，单独一条线程，
-    // 不占用进程/网络/存储的查询线程，也不和 exec 互相排队。
-    void nmapStart();
-    void nmapStop();
-    void nmapLoop();
-    bool nmapSubmit(std::function<void()> fn);
-    std::thread nmap_thread_;
-    std::mutex nmap_start_mu_;
-    std::mutex nmap_mu_;
-    std::condition_variable nmap_cv_;
-    std::deque<std::function<void()>> nmap_q_;
-    std::atomic<bool> nmap_stop_{false};
-    static const size_t kNmapMaxQueue = 2;
 
     // 阻塞 worker：服务操作（高优先级）与目录扫描（低优先级）共用一个线程。
     // 单核设备上 systemctl 与整盘遍历串行执行即可，没必要各占一个线程。
@@ -302,8 +289,6 @@ private:
     void handleDiagReq(const rtnp::Frame* f);
     void handleStorageReq(const rtnp::Frame* f);
     void handleExecReq(const rtnp::Frame* f);
-    void handleScanReq(const rtnp::Frame* f);
-    void handleNmapReq(const rtnp::Frame* f);
     static void powerTimerCb(htimer_t* t);
     // 校验本机 root 密码（/etc/shadow + crypt）。失败 err 给可展示的原因。
     bool verifyRootPassword(const std::string& password, std::string& err);

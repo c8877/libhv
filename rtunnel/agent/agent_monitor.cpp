@@ -6,7 +6,6 @@
 #include "sysop_service.hpp"
 
 #include "common/logging.hpp"
-#include "../common/nmap_run.hpp"
 #include "hversion.h"
 #include "cpputil/json.hpp"
 
@@ -660,12 +659,6 @@ nlohmann::json AgentApp::buildSysinfo() {
         caps["net"] = true;         // 支持 NET_REQ 网络/IPC 快照
         caps["proc"] = true;        // 支持 PROC_REQ 进程列表与信号
         caps["sysop"] = true;       // 支持 SYSOP_REQ 系统运维只读查询
-        caps["scan"] = true;        // 支持 SCAN_REQ 子网扫描（局域网接入）
-        {
-            std::string nver;
-            caps["nmap"] = nmapAvailable(nver);
-            if (!nver.empty()) caps["nmap_version"] = nver;
-        }
         caps["exec"] = !allow_exec.empty();   // 支持 EXEC_REQ 受控命令执行
         caps["exec_allow"] = nlohmann::json::array();
         {

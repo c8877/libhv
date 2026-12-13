@@ -190,7 +190,6 @@ const localItems = computed(() => {
   const base = { path: '/agents/' + encodeURIComponent(devid.value) }
   const out = []
   for (const t of DEVICE_TABS) {
-    if (t.name === 'lan' && route.path.startsWith('/local')) continue
     out.push({
       id: 'tab:' + t.name,
       title: '页签 · ' + t.label,

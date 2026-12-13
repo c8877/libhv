@@ -202,9 +202,7 @@ std::string RelayServer::deviceListJson(RelayConn* c, const std::string& query, 
         caps["proc"] = flagOf(caps_proc, d);
         caps["sysop"] = flagOf(caps_sysop, d);
         caps["exec"] = flagOf(caps_exec, d);
-        caps["scan"] = flagOf(caps_scan, d);
         caps["storage_snap"] = flagOf(caps_storage_snap, d);
-        caps["nmap"] = flagOf(caps_nmap, d);
         caps["ports"] = json::array();
         auto pi = caps_ports.find(d);
         if (pi != caps_ports.end())
@@ -308,9 +306,7 @@ std::string RelayServer::deviceInfoJson(RelayConn* c, const std::string& devid) 
     caps["proc"] = flagOf(caps_proc, devid);
     caps["sysop"] = flagOf(caps_sysop, devid);
     caps["exec"] = flagOf(caps_exec, devid);
-    caps["scan"] = flagOf(caps_scan, devid);
     caps["storage_snap"] = flagOf(caps_storage_snap, devid);
-    caps["nmap"] = flagOf(caps_nmap, devid);
     auto pi = caps_ports.find(devid);
     caps["ports"] = json::array();
     if (pi != caps_ports.end())
@@ -448,44 +444,6 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
         static char nb[64 * 1024];
         rr.str(nb, sizeof nb);
         if (!rr.err) net_results[f->sid] = std::string(nb);
-        return;
-    }
-    case rtnp::NMAP_INFO: {
-        rtnp::Reader rr(f->payload, f->len);
-        uint16_t part = rr.u16();
-        uint16_t total = rr.u16();
-        std::string chunk = rr.strBytes();
-        if (rr.err || total == 0 || part >= total) return;
-        auto& as = nmap_parts[f->sid];
-        if (as.total != total) {
-            as.total = total;
-            as.got = 0;
-            as.data.clear();
-        }
-        // TCP 是有序的：只有当前该到的分片才收，否则整组丢弃
-        if (part != as.got) {
-            nmap_parts.erase(f->sid);
-            return;
-        }
-        if (as.data.size() + chunk.size() > 2 * 1024 * 1024) {
-            nmap_parts.erase(f->sid);
-            nmap_results[f->sid] =
-                "{\"ok\":false,\"error\":\"nmap 结果超过 2MB，缩小范围或减少端口再试\",\"hosts\":[]}";
-            return;
-        }
-        as.data += chunk;
-        ++as.got;
-        if (as.got >= as.total) {
-            nmap_results[f->sid] = std::move(as.data);
-            nmap_parts.erase(f->sid);
-        }
-        return;
-    }
-    case rtnp::SCAN_INFO: {
-        rtnp::Reader rr(f->payload, f->len);
-        static char sb[256 * 1024];
-        rr.str(sb, sizeof sb);
-        if (!rr.err) scan_results[f->sid] = std::string(sb);
         return;
     }
     case rtnp::PROC_INFO: {
@@ -790,19 +748,10 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("exec")) {
                 caps_exec[c->devid] = sj["caps"]["exec"].get<bool>() ? 1 : 0;
             }
-            if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("scan")) {
-                caps_scan[c->devid] = sj["caps"]["scan"].get<bool>() ? 1 : 0;
-            }
             // 大分区目录统计：支持后台扫描 + STORAGE_SNAP 推送。没有这一位的旧 agent
             // 走「一次请求一棵树」的旧路径，管理面按这个位切换。
             if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("storage_snap")) {
                 caps_storage_snap[c->devid] = sj["caps"]["storage_snap"].get<bool>() ? 1 : 0;
-            }
-            if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("nmap")) {
-                caps_nmap[c->devid] = sj["caps"]["nmap"].get<bool>() ? 1 : 0;
-            }
-            if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("nmap_version")) {
-                caps_nmap_ver[c->devid] = sj["caps"]["nmap_version"].get<std::string>();
             }
             // 分钟级时序：任何一次 sysinfo 到达都可能触发（增量帧也带 CPU/内存/网卡），
             // 由 sampleMetrics 内部按 60s 节流，所以管理台频繁看页面也不会多写。

@@ -46,7 +46,7 @@
 | 类型 | 用途 | 关键字段 |
 |---|---|---|
 | `table` | 列表与行内操作 | `columns`、`actions`、`server_page`、`sort_map`、`search`、`facets`、`filter`、`refresh_ms` |
-| `form` | 读取或写入一组参数 | `fields`、`submit`、`confirm`、`show_result`、`result_refresh_ms` |
+| `form` | 读取或写入一组参数 | `fields`、`submit`、`confirm`、`show_result`、`result_table`、`result_refresh_ms` |
 | `kv` | 只读键值（主机信息、限制） | `items`、`columns` |
 | `text` | 一段说明/日志/诊断输出 | `key`、`plain`、`meta` |
 | `actions` | 少量全局动作（重启服务、清缓存） | `items[]` + 每项 `confirm` |
@@ -69,6 +69,9 @@
 - `card.cancel_op` 给可取消的长任务（目录扫描）声明取消 op，参数与 `load` 一致；
   取消后渲染器会退订并回到未开始状态，不会自动重扫。
 - 跨插件动作用 `action.plugin`：例如进程表由 `sysinfo-proc` 采样，信号交给 `sysop-proc` 执行。
+- **管理台动作**：结果行里需要管理台自己完成的事（「接入」打开部署对话框）用
+  `client: "deploy_host"`，参数同样支持 `$row.*`。`perm` 声明它需要的权限，没权限就不渲染。
+  设备侧插件不应该知道 relay 的部署接口，这条边界由渲染器转成页面事件。
 
 ### 3.1 版本协商
 
@@ -166,6 +169,18 @@
   只隐藏更新。
 - **表单**：`el-form` + `rules` 校验；必填且只有一个选项时自动带上；
   提交成功后把结果留在卡片下方（`show_result`），列表型结果不要弹窗。
+- **结构化结果**：`result_table` 让表单的结果按表格渲染（`path` 取数组，
+  `columns` 与 table 卡同构，`expand` 给展开行、`actions` 给行级 `client` 动作，
+  `more_key` 说明被裁掉多少条）。扫描、探测这类「提交一次、返回一批行」的表单用它，
+  不要把 JSON 塞进 `pre`。
+- **长任务**：`result_op` + `result_job_key` 把「提交一次」与「查询结果」分开。
+  `submit` 返回作业号后，渲染器用 `result_op`（默认 `submit`）按 `result_refresh_ms`
+  轮询，并把 `params[result_job_key]` 换成作业号；`done` / `state=done|error|cancelled`
+  时自动停。典型是 `lan-nmap` 的 `start` → `poll`。
+- **表单字段类型**：`text`（默认）、`textarea`、`number`、`switch`、`select`、`radio`、
+  `multi_select`。`multi_select` 用 Element 的多选（折叠标签）；数字范围写在 `min`/`max`。
+    数字字段到达插件时可能是字符串（select 的 value、AI 回填），插件侧必须按宽松方式解析，
+    不能让 `json.value<int>()` 抛异常——异常穿过插件 ABI 会带走整个 agent。
 - **表单下拉**：`options_from` 指向卡片数据里的数组（如 `rows`），用 `option_label` /
   `option_value` 取字段；`options_exclude` 排除不可选的值（网络接口要排除 `lo`，
   `net_static`/`net_dhcp` 会直接拒绝修改回环）。排除项按 value 与 label 同时匹配。

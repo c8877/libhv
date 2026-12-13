@@ -89,11 +89,6 @@ int RelayServer::agentNetCap(const char* devid) {
     return it == caps_net.end() ? -1 : it->second;
 }
 
-int RelayServer::agentNmapCap(const char* devid) {
-    auto it = caps_nmap.find(devid);
-    return it == caps_nmap.end() ? -1 : it->second;
-}
-
 int RelayServer::agentStorageSnap(const char* devid) {
     auto it = caps_storage_snap.find(devid);
     return it == caps_storage_snap.end() ? -1 : it->second;
@@ -116,16 +111,6 @@ bool RelayServer::ensureStorageJob(const char* devid, const std::string& json, s
 
 void RelayServer::takeStorageSnapshots(std::vector<StorageSnap>& out) {
     out.swap(storage_snap_pending);
-}
-
-std::string RelayServer::agentNmapVersion(const char* devid) {
-    auto it = caps_nmap_ver.find(devid);
-    return it == caps_nmap_ver.end() ? std::string() : it->second;
-}
-
-int RelayServer::agentScanCap(const char* devid) {
-    auto it = caps_scan.find(devid);
-    return it == caps_scan.end() ? -1 : it->second;
 }
 
 int RelayServer::agentProcCap(const char* devid) {
@@ -301,52 +286,6 @@ bool RelayServer::startNetQuery(const char* devid, const std::string& json, uint
     return true;
 }
 
-bool RelayServer::startScanQuery(const char* devid, const std::string& json, uint32_t& rid,
-                                 std::string& err) {
-    RelayConn* a = findAgent(devid);
-    if (!a || !a->io) {
-        err = "device offline";
-        return false;
-    }
-    rid = ++scan_seq;
-    rtnp::Writer w;
-    w.str(json.c_str());
-    rtnp::send(a->io, rtnp::SCAN_REQ, rid, w.data, (uint16_t)w.len);
-    return true;
-}
-
-bool RelayServer::startNmapQuery(const char* devid, const std::string& json, uint32_t& rid,
-                                 std::string& err) {
-    RelayConn* a = findAgent(devid);
-    if (!a || !a->io) {
-        err = "device offline";
-        return false;
-    }
-    // 结果没人取（请求超时/页面关掉）时会留下大对象：简单限个量
-    if (nmap_results.size() > 16) nmap_results.clear();
-    if (nmap_parts.size() > 16) nmap_parts.clear();
-    rid = ++nmap_seq;
-    rtnp::Writer w;
-    w.str(json.c_str());
-    rtnp::send(a->io, rtnp::NMAP_REQ, rid, w.data, (uint16_t)w.len);
-    return true;
-}
-
-std::string RelayServer::takeNmapResult(uint32_t rid) {
-    auto it = nmap_results.find(rid);
-    if (it == nmap_results.end()) return std::string();
-    std::string s = std::move(it->second);
-    nmap_results.erase(it);
-    return s;
-}
-
-std::string RelayServer::takeScanResult(uint32_t rid) {
-    auto it = scan_results.find(rid);
-    if (it == scan_results.end()) return std::string();
-    std::string s = it->second;
-    scan_results.erase(it);
-    return s;
-}
 
 std::string RelayServer::takeNetResult(uint32_t rid) {
     auto it = net_results.find(rid);

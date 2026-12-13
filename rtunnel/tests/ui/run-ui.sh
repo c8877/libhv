@@ -22,7 +22,7 @@ SUITES=(
   admin/dashboard
   admin/deploy
   admin/deploy-quick
-  admin/lan-scan
+  admin/lan-plugins
   admin/tables
   admin/tasks
   admin/devices

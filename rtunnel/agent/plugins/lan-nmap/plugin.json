@@ -1,0 +1,10 @@
+{
+  "id": "lan-nmap",
+  "name": "局域网 nmap",
+  "version": "1.0.0",
+  "arch": "all",
+  "description": "经设备做 nmap 场景扫描：主机发现、端口、服务版本、系统识别与 NSE 脚本",
+  "agent_min": "1.6.0",
+  "default_enabled": true,
+  "changelog": "从「局域网」页签拆出来：七个场景各自一张表单，扫描在作业线程里跑，可停止"
+}

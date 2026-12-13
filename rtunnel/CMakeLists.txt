@@ -40,7 +40,7 @@ set(RTUNNEL_RELAY_SOURCES
                relay/audit_log.cpp relay/usage_meter.cpp
                relay/telemetry.cpp common/endpoint.cpp
                common/sha256.cpp common/token_util.cpp
-               common/net_scan.cpp common/nmap_run.cpp
+               common/net_scan.cpp
                common/device_fp.cpp
 )
 
@@ -193,7 +193,7 @@ set(RTUNNEL_AGENT_SOURCES agent/main.cpp agent/agent_app.cpp agent/agent_streams
                            agent/sysop_route.cpp agent/root_helper.cpp agent/agent_plugin_api.cpp
                            agent/plugin/plugin_manager.cpp
                            agent/exec_service.cpp
-                           common/net_scan.cpp common/nmap_run.cpp common/device_fp.cpp)
+                           common/net_scan.cpp common/device_fp.cpp)
 # 共享前端：同一份 fs-ui.js / svc-ui.js / file-view.js 同时给本地 Web 和 relay-admin 使用。
 # 本地 Web 在配置阶段把资源和设备页 HTML 压成 gzip，以字节数组嵌进二进制：
 # 运行时直接发压缩体，不再额外占堆保存副本。没有 gzip 命令的平台退回原文嵌入。
@@ -366,6 +366,43 @@ foreach(g proc net storage)
                 "${CMAKE_BINARY_DIR}/plugins/sysinfo-${g}/README.md")
 endforeach()
 
+# 局域网：发现（内置 TCP/nmap 快扫）与 nmap 场景扫描拆成两个插件。
+# 两个都由设备发起，管理台只转发结果；nmap 的长任务在插件自己线程里跑，
+# 插件调用只返回作业号，避免占住查询线程与 30KB 单帧上限。
+add_library(rtunnel_lan_scan_plugin MODULE
+            agent/plugins/lan-scan/plugin_lan_scan.cpp
+            common/net_scan.cpp
+            common/nmap_run.cpp)
+add_library(rtunnel_lan_nmap_plugin MODULE
+            agent/plugins/lan-nmap/plugin_lan_nmap.cpp
+            common/nmap_run.cpp
+            common/net_scan.cpp)
+foreach(t rtunnel_lan_scan_plugin rtunnel_lan_nmap_plugin)
+    target_include_directories(${t} PRIVATE
+                               ${CMAKE_CURRENT_SOURCE_DIR}
+                               ${CMAKE_CURRENT_SOURCE_DIR}/agent
+                               ${CMAKE_CURRENT_SOURCE_DIR}/agent/plugin)
+    set_target_properties(${t} PROPERTIES
+                          CXX_VISIBILITY_PRESET hidden
+                          VISIBILITY_INLINES_HIDDEN ON)
+    target_link_libraries(${t} dl)
+    if (NOT CMAKE_CROSSCOMPILING)
+        target_link_options(${t} PRIVATE -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
+    endif()
+endforeach()
+foreach(g scan nmap)
+    set_target_properties(rtunnel_lan_${g}_plugin PROPERTIES
+                          OUTPUT_NAME lan-${g}
+                          LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/lan-${g}")
+    add_custom_command(TARGET rtunnel_lan_${g}_plugin POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/lan-${g}/plugin.json"
+                "${CMAKE_BINARY_DIR}/plugins/lan-${g}/plugin.json"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/lan-${g}/README.md"
+                "${CMAKE_BINARY_DIR}/plugins/lan-${g}/README.md")
+endforeach()
+
 # 版本只有一个来源：plugin.json。kDesc 里的字符串是编译进 .so 的副本，两边不一致时
 # 仓库里显示 1.2.3、设备上却是 1.2.2，排查会绕远路，所以配置期就拦住。
 set(RTUNNEL_PLUGIN_DESCS
@@ -377,7 +414,9 @@ set(RTUNNEL_PLUGIN_DESCS
     "sysop-dev|agent/plugins/sysop-dev/plugin_dev.cpp"
     "sysinfo-proc|agent/plugins/sysinfo-proc/proc_plugin.cpp"
     "sysinfo-net|agent/plugins/sysinfo-net/net_plugin.cpp"
-    "sysinfo-storage|agent/plugins/sysinfo-storage/storage_plugin.cpp")
+    "sysinfo-storage|agent/plugins/sysinfo-storage/storage_plugin.cpp"
+    "lan-scan|agent/plugins/lan-scan/plugin_lan_scan.cpp"
+    "lan-nmap|agent/plugins/lan-nmap/plugin_lan_nmap.cpp")
 foreach(entry ${RTUNNEL_PLUGIN_DESCS})
     string(REPLACE "|" ";" parts "${entry}")
     list(GET parts 0 pid)

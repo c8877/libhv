@@ -29,7 +29,7 @@
 - 不做通用 VPN、不做 UDP 转发。
 - 数据面不中继设备内网：`OPEN` 默认只连 `127.0.0.1`；`OPEN_LAN` 只用于管理台经设备跳到
   同子网主机的 22 端口做部署，不是通用的内网转发。
-- 设备发现由 agent 侧完成（`SCAN_REQ` / `NMAP_REQ`），只允许私有 IPv4 网段；relay 不提供
+- 设备发现由 agent 侧完成（`lan-scan` / `lan-nmap` 插件），只允许私有 IPv4 网段；relay 不提供
   公网扫描能力，也不做扫描结果的长期存储。
 - 不承担设备业务协议（OCPP 等）；本隧道是运维旁路。
 
@@ -381,10 +381,7 @@ sequenceDiagram
 | `0x44` | `EXEC_REQ` | B→C | `str json {argv,cwd,timeout_ms,max_bytes}`，sid 为请求号；argv 逐段匹配 `--allow-exec`，不经过 shell |
 | `0x45` | `EXEC_DATA` | C→B | 每块 `u8 tag + u32 大端长度 + 数据`：tag `0`=stdout、`1`=stderr；按序拼接，sid 回显 |
 | `0x46` | `EXEC_END` | C→B | `str json {ok,exit_code,signal,duration_ms,stdout_bytes,stderr_bytes,truncated,timed_out,error}` |
-| `0x47` | `SCAN_REQ` | B→C | `str json {cidr,port,timeout_ms,engine}`，sid 为请求号；`cidr` 空表示用设备第一个私有 IPv4 的网段（最多 /24） |
-| `0x48` | `SCAN_INFO` | C→B | `str json {ok,error,engine,cidr,scanned,duration_ms,items}`，sid 回显；`items` 每项 `{host,port,service,rtt_ms}` |
-| `0x49` | `NMAP_REQ` | B→C | `str json` 场景化 nmap 参数（`target/profile/timing/port_mode/…`），sid 为请求号；目标只允许私有 IPv4 网段 |
-| `0x4A` | `NMAP_INFO` | C→B | `u16 part + u16 total + str chunk`，按 24KB 顺序分块回传；拼好后是 `{ok,error,version,command,hosts,text,…}`，sid 回显 |
+| ~~`0x47`–`0x4A`~~ | ~~`SCAN_*` / `NMAP_*`~~ | — | 已删除：局域网扫描改由 `lan-scan` / `lan-nmap` 插件承载，走 `SYSOP_REQ` 的 `plugin_call` |
 | `0x4B` | `STORAGE_SNAP` | C→B | 主动推：`u32 gen + u16 part + u16 total + u8 flags(bit0=gzip, bit1=done) + str key + 分块字节`，按 `key` 拼装、`gen` 变化即丢弃重来；扫描期间每 1.2s 一份，`ok=false` 是终态 |
 
 **会话级（stream_id > 0）**
@@ -904,16 +901,15 @@ SSH 地址与凭据，平台直接连过去装 agent/relay/client。
 目标：设备所在子网够不到主 relay 时，不用去现场——让设备自己扫子网、经它把 agent 装到新主机；
 新主机装完仍然直连主 relay 数据面，设备只当 SSH 跳板。
 
-- **扫描在设备上做**：`SCAN_REQ(0x47)` → `SCAN_INFO(0x48)`，管理台
-  `POST /api/v1/agents/:devid/scan` 转发。`cidr` 留空时 agent 取自己第一个私有 IPv4 的网段
-  （最多 /24）；只允许私有网段、单次最多 1024 个地址；有 nmap 用 nmap，没有就退回内置
-  TCP connect（128 并发、读 `SSH-` 横幅）。relay 只做转发与 `known` 标注，不参与探测。
-- **nmap 场景面板**：`NMAP_REQ(0x49)` / `NMAP_INFO(0x4A)`，参数在 `common/nmap_run.cpp`
-  校验后直接 `execv`（不经过 shell），覆盖主机发现/端口/服务/系统/脚本/综合/自定义；
-  结果按 24KB 分块，relay 按 `part/total` 顺序拼装，单次上限 2MB。扫描跑在独立的
-  `rtagent-nmap` 线程（队列深度 2），不占进程/网络/存储查询线程，也不和 exec 排队。
-  能力位 `caps.nmap` / `caps.nmap_version` 随 SYSINFO 上报；没有 nmap 时面板禁用，
-  「接入新主机」的内置扫描不受影响，装好 nmap 后下一次请求重新探测路径。
+- **扫描在设备上做**：`lan-scan` 插件（`scan` / `local` / `about`），`cidr` 留空时取设备
+  自己第一个私有 IPv4 的网段（最多 /24）；只允许私有网段、单次最多 1024 个地址；有 nmap
+  用 nmap，没有就退回内置 TCP connect（128 并发、读 `SSH-` 横幅）。relay 只把 `plugin_call`
+  转给设备并把结果带回来，不参与探测。
+- **nmap 场景面板**：`lan-nmap` 插件，参数在 `common/nmap_run.cpp` 校验后直接 `execv`
+  （不经过 shell），覆盖主机发现/端口/服务/系统/脚本/综合/自定义。扫描在插件自己的作业
+  线程里跑：`start` 返回作业号，前端用 `poll`（1.5s）取进度与结果，`cancel` 杀掉 nmap
+  进程组。结果走 SYSOP 帧，单次 ≤30KB，插件先裁文本（8KB）与主机数并给出 `truncated` /
+  `hosts_dropped`。没有 nmap 时 `start` 直接报可读原因。
 - **跳板连接**：`OPEN_LAN(0x0080)`，B→C payload 是 `str host + u16 port`。agent 只接受
   私有 IPv4，端口限 22 或 `--allow` 里的端口，避免设备被当成任意 TCP 出口。relay 侧
   `openStreamSocket()` 用 socketpair + 收发线程把 RTNP DATA 流伪装成普通 fd，直接交给

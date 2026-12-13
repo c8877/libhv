@@ -87,7 +87,6 @@ DeviceState RelayServer::snapshotOf(RelayConn* c) {
     d.version = agentVersion(c->devid);
     d.arch = agentArch(c->devid);
     d.local_web = agentLocalWeb(c->devid);
-    d.nmap_version = agentNmapVersion(c->devid);
     d.ports = agentPorts(c->devid);
     d.boot_ms = agentBootMs(c->devid);
 
@@ -97,7 +96,6 @@ DeviceState RelayServer::snapshotOf(RelayConn* c) {
     d.caps_net = agentNetCap(c->devid);
     d.caps_proc = agentProcCap(c->devid);
     d.caps_sysop = agentSysopCap(c->devid);
-    d.caps_nmap = agentNmapCap(c->devid);
     return d;
 }
 
