@@ -86,9 +86,19 @@ const ID = 'sysop-host'
   const cmpTxt = (await p.locator('.el-dialog:visible').innerText()).replace(/\s+/g, ' ')
   const cmpRows = await p.locator('.el-dialog:visible tbody tr').count()
   h.check('对比表列出设备与状态', cmpRows > 0 && /(已是最新|可升级|未安装|离线|读取失败)/.test(cmpTxt), cmpTxt.slice(0, 120))
-  await p.locator('.el-dialog:visible .el-dialog__header').click({ position: { x: 10, y: 10 } })
-  await p.waitForTimeout(300)
-  await p.locator('.el-dialog:visible .el-dialog__headerbtn').click()
+  const cmpDeploy = p.locator('.el-dialog:visible tbody tr').first().locator('button', { hasText: '部署…' })
+  if (await cmpDeploy.isEnabled().catch(() => false)) {
+    await cmpDeploy.click()
+    await p.waitForTimeout(900)
+    const dlg2 = p.locator('.el-dialog:visible').last()
+    const btn = dlg2.locator('button', { hasText: '创建作业' })
+    h.check('从对比表部署预选该设备', /（1 台）/.test(await btn.innerText()), await btn.innerText())
+    await dlg2.locator('button', { hasText: '取消' }).click()
+    await p.waitForTimeout(400)
+  } else {
+    h.skip('从对比表部署预选该设备', '设备离线')
+  }
+  await p.locator('.el-dialog:visible .el-dialog__headerbtn').first().click()
   await p.waitForTimeout(500)
   await h.shot(p, 'pd-desktop')
 

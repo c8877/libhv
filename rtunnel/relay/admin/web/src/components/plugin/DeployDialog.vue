@@ -144,7 +144,8 @@ function openWith(p, ver, devids) {
   form.ver = target ? target.version + '|' + target.arch : ''
   open.value = true
   if (!devices.value.length) loadDevices()
-  if (!groups.value.length) loadGroups()
+  // 分组每次打开都重取：刚建的组要能马上用来选设备，不能停留在上一轮的列表
+  loadGroups()
 }
 
 async function submit() {
