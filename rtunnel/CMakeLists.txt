@@ -87,8 +87,8 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_caps.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/device_poll.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_query.cpp
-    ${RTUNNEL_ADMIN_BACKEND}/device/admin_db_sysop.cpp
-    ${RTUNNEL_ADMIN_BACKEND}/device/sysop_meta.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/device/admin_db_plugin_meta.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/device/plugin_meta.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/storage_cache.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_exec.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_routes.cpp
@@ -364,6 +364,41 @@ foreach(g proc net storage)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/sysinfo-${g}/README.md"
                 "${CMAKE_BINARY_DIR}/plugins/sysinfo-${g}/README.md")
+endforeach()
+
+# 版本只有一个来源：plugin.json。kDesc 里的字符串是编译进 .so 的副本，两边不一致时
+# 仓库里显示 1.2.3、设备上却是 1.2.2，排查会绕远路，所以配置期就拦住。
+set(RTUNNEL_PLUGIN_DESCS
+    "sysop-host|agent/plugins/sysop-host/plugin_host.cpp"
+    "sysop-proc|agent/plugins/sysop-proc/plugin_proc.cpp"
+    "sysop-svc|agent/plugins/sysop-svc/plugin_svc.cpp"
+    "sysop-sec|agent/plugins/sysop-sec/plugin_sec.cpp"
+    "sysop-net|agent/plugins/sysop-net/plugin_net.cpp"
+    "sysop-dev|agent/plugins/sysop-dev/plugin_dev.cpp"
+    "sysinfo-proc|agent/plugins/sysinfo-proc/proc_plugin.cpp"
+    "sysinfo-net|agent/plugins/sysinfo-net/net_plugin.cpp"
+    "sysinfo-storage|agent/plugins/sysinfo-storage/storage_plugin.cpp")
+foreach(entry ${RTUNNEL_PLUGIN_DESCS})
+    string(REPLACE "|" ";" parts "${entry}")
+    list(GET parts 0 pid)
+    list(GET parts 1 psrc)
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/${pid}/plugin.json" pjson)
+    string(REGEX MATCH "\"version\"[ \t\r\n]*:[ \t\r\n]*\"([^\"]+)\"" _match "${pjson}")
+    set(pver "${CMAKE_MATCH_1}")
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/${psrc}" psrc_txt)
+    string(REGEX MATCH "const rt_plugin_desc kDesc = \\{([^}]*)\\}" _desc "${psrc_txt}")
+    string(REGEX MATCHALL "\"([^\"]*)\"" _strs "${CMAKE_MATCH_1}")
+    list(LENGTH _strs _n)
+    if (_n LESS 3)
+        message(FATAL_ERROR "${pid}: ${psrc} 里找不到 kDesc 的 id/name/version 三个字符串")
+    endif()
+    list(GET _strs 2 _verline)
+    string(REPLACE "\"" "" pcode_ver "${_verline}")
+    if (NOT pcode_ver STREQUAL pver)
+        message(FATAL_ERROR
+                "${pid}: plugin.json 版本 ${pver} 与 kDesc 里的 ${pcode_ver} 不一致；"
+                "改版本时两处一起改，界面和仓库才对得上")
+    endif()
 endforeach()
 
 add_executable(rtunnel-agent ${RTUNNEL_AGENT_SOURCES})

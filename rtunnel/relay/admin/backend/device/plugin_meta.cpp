@@ -1,4 +1,4 @@
-// 系统运维元数据接口：条目显示名称与备注（存 relay，不写设备）。
+// 插件条目元数据：显示名称与备注（存 relay，不写设备）。
 #include "core/admin_server.hpp"
 #include "core/api_reply.hpp"
 #include "device/agents_internal.hpp"
@@ -13,7 +13,7 @@ using nlohmann::json;
 
 namespace {
 
-// 与前端 sysop 面板的 scope 一致；新增分类时两边一起改
+// 与插件表的 meta_scope 一致；新增分类时两边一起改
 const char* const kScopes[] = {"ip", "gpio", "usb", "users", "fw", "rtc"};
 
 std::string trimStr(const std::string& s) {
@@ -46,14 +46,14 @@ long long nowMs() {
 
 } // namespace
 
-int handleSysopMetaGet(const AdminDeps& d, const HttpContextPtr& ctx) {
+int handlePluginMetaGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return HTTP_STATUS_FORBIDDEN;
     }
     std::string raw;
-    if (!d.db->sysopMetaList(devid, raw)) {
+    if (!d.db->pluginMetaList(devid, raw)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "read failed");
         return HTTP_STATUS_INTERNAL_SERVER_ERROR;
     }
@@ -65,7 +65,7 @@ int handleSysopMetaGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     return HTTP_STATUS_OK;
 }
 
-int handleSysopMetaPut(const AdminDeps& d, const HttpContextPtr& ctx) {
+int handlePluginMetaPut(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ctx->param("devid");
     if (!ownsDevidIn(d, devid)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
@@ -96,11 +96,11 @@ int handleSysopMetaPut(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string who = currentActorSnapshot().username;
     if (who.empty()) who = "anonymous";
     std::string err;
-    if (!d.db->sysopMetaSet(devid, scope, key, name, note, who, nowMs(), err)) {
+    if (!d.db->pluginMetaSet(devid, scope, key, name, note, who, nowMs(), err)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err.empty() ? "write failed" : err);
         return HTTP_STATUS_INTERNAL_SERVER_ERROR;
     }
-    writeAudit(d, who, "device.sysop.meta",
+    writeAudit(d, who, "device.plugin.write",
                devid + " " + scope + "/" + key + (name.empty() && note.empty() ? " cleared" : " set"));
 
     json out;

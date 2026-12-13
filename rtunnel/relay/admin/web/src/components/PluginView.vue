@@ -49,7 +49,8 @@
       <el-tooltip v-if="selected.enabled" content="设备重启后自动加载" placement="top">
         <el-tag size="small" effect="plain" type="success">自启</el-tag>
       </el-tooltip>
-      <el-select v-if="isPhone && nav.length > 1" v-model="cat" size="small" class="plg-group-sel">
+      <el-select v-if="isPhone && nav.length > 1" :model-value="cat" size="small" class="plg-group-sel"
+                 @change="setCat">
         <el-option v-for="g in nav" :key="g.id" :label="g.label" :value="g.id" />
       </el-select>
       <span class="spacer" />
@@ -89,7 +90,7 @@
            不占一整条页签栏，手机上也只占一行（放不下会换行）。 -->
       <div v-if="nav.length > 1 && !isPhone" class="plg-cats">
         <el-check-tag v-for="g in nav" :key="g.id" :checked="cat === g.id"
-                      @change="() => (cat = g.id)">{{ g.label }}</el-check-tag>
+                      @change="() => setCat(g.id)">{{ g.label }}</el-check-tag>
       </div>
       <PluginCards v-if="cards.length" :cards="cards" :devid="devid" :is-local="isLocal"
                    :plugin-id="current" :write-ops="writeOps"
@@ -270,6 +271,8 @@ const props = defineProps({
   devid: { type: String, required: true },
   isLocal: { type: Boolean, default: false },
   plugin: { type: String, default: '' },
+  // 插件内分组：深链（外设/网关面板跳进来）指定，日常由用户点选
+  group: { type: String, default: '' },
   // 页签被激活时重新拉一次：插件可能是在插件中心/别的会话里装的
   active: { type: Boolean, default: true },
   // 设备架构（relay 的 caps_arch），用来挑仓库里同架构的版本；空则取任意架构
@@ -277,7 +280,7 @@ const props = defineProps({
   // 设备在线状态：离线时任务会直接失败，升级入口提前禁用
   online: { type: Boolean, default: true },
 })
-const emit = defineEmits(['plugin'])
+const emit = defineEmits(['plugin', 'group'])
 
 const plugins = ref([])
 const current = ref(props.plugin)
@@ -485,8 +488,8 @@ async function loadSchema() {
     }
     schema.value = (r.data && r.data.schema) || {}
     schemaVer.value = (r.data && r.data.schema_version) || (schema.value && schema.value.schema_version) || 0
-    const first = nav.value[0]
-    cat.value = first ? first.id : ''
+    const want = props.group && nav.value.some((g) => g.id === props.group) ? props.group : ''
+    cat.value = want || (nav.value[0] ? nav.value[0].id : '')
   } finally {
     schemaLoading.value = false
   }
@@ -781,6 +784,12 @@ function onMetaCmd(cmd) {
 function onPick(id) {
   emit('plugin', id || '')
 }
+function setCat(id) {
+  const v = id || ''
+  if (v === cat.value) return
+  cat.value = v
+  emit('group', v)
+}
 
 watch(current, () => {
   loadSchema()
@@ -789,6 +798,13 @@ watch(() => props.active, (on) => { if (on) { loadList(); loadRepo() } })
 // 设备详情页在同一个组件里切设备时 arch 会变；仓库最新版是按架构挑的，
 // 不跟着重算就会出现「armv7l 设备看不到 x86 那份新版本」的漏报。
 watch([() => props.devid, () => props.arch], () => { if (props.active) loadRepo() })
+// 分组深链：同一个插件下换分组（外设的不同类别）不走 loadSchema
+// 分组深链：URL 不带 group 时回到该插件的第一个分组，别让界面停在上一层的选择上
+watch(() => props.group, (v) => {
+  if (!nav.value.length) return
+  const want = v && nav.value.some((g) => g.id === v) ? v : nav.value[0].id
+  if (want !== cat.value) cat.value = want
+})
 watch(() => props.plugin, (v) => {
   const ids = plugins.value.map((x) => x.id)
   const next = v && ids.includes(v) ? v : (ids.includes('sysop-host') ? 'sysop-host' : (ids[0] || ''))

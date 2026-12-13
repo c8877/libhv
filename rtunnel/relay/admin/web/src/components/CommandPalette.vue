@@ -71,7 +71,7 @@ import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
 import { navFor } from '@/shared/nav.js'
 import { iconOf } from '@/shared/icons.js'
-import { DEVICE_TABS, SYSOP_GROUPS, PERIPHERAL_GROUPS, deviceNavQuery } from '@/shared/device-nav.js'
+import { DEVICE_TABS, SYSOP_ENTRIES, PERIPHERAL_GROUPS, deviceNavQuery } from '@/shared/device-nav.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -182,6 +182,9 @@ const deviceItems = computed(() => devices.value.map((d) => ({
   run: () => router.push('/agents/' + encodeURIComponent(d.devid)),
 })))
 
+// 本地页没有账号体系，设备就在手边；管理台按插件权限过滤
+const canSysopEntries = computed(() => route.path.startsWith('/local') || can('device.plugin.read'))
+
 const localItems = computed(() => {
   if (!devid.value) return []
   const base = { path: '/agents/' + encodeURIComponent(devid.value) }
@@ -197,22 +200,28 @@ const localItems = computed(() => {
       run: () => router.push({ path: base.path, query: deviceNavQuery({}, { tab: t.name }) }),
     })
   }
-  for (const g of SYSOP_GROUPS) {
+  // 系统运维已并入插件页：条目直接落到对应插件（外设落到 sysop-dev 的某个分组）。
+  for (const g of SYSOP_ENTRIES) {
+    if (!canSysopEntries.value) continue
     out.push({
-      id: 'sysop:' + g.name,
+      id: 'sysop:' + g.plugin + ':' + g.label,
       title: '系统运维 · ' + g.label,
       icon: 'Tools',
       kw: 'sysop 系统运维 ' + g.label + ' ' + g.kw,
-      run: () => router.push({ path: base.path, query: deviceNavQuery({}, { tab: 'sysop', cat: g.name }) }),
+      run: () => router.push({ path: base.path, query: deviceNavQuery({}, { tab: 'plugins', plugin: g.plugin }) }),
     })
   }
   for (const p of PERIPHERAL_GROUPS) {
+    if (!canSysopEntries.value) continue
     out.push({
       id: 'peri:' + p.name,
       title: '外设 · ' + p.label,
       icon: 'Cpu',
       kw: 'peripheral 外设 ' + p.label + ' ' + p.kw,
-      run: () => router.push({ path: base.path, query: deviceNavQuery({}, { tab: 'sysop', cat: 'dev', peri: p.name }) }),
+      run: () => router.push({
+        path: base.path,
+        query: deviceNavQuery({}, { tab: 'plugins', plugin: 'sysop-dev', group: p.name }),
+      }),
     })
   }
   return out

@@ -83,7 +83,7 @@
                     :default-sort="c.default_sort || undefined"
                     :row-class-name="({ rowIndex }) => rowClass(c, rowIndex)"
                     @sort-change="(e) => onSort(c, e)">
-            <template v-for="col in columnsOf(c)" :key="col.key">
+            <template v-for="col in tableCols(c)" :key="col.key">
               <!-- 列少时用一条空白列吃掉剩余宽度，数据列保持紧凑，不会全挤到最右边 -->
               <el-table-column v-if="col.filler" label="" min-width="10" />
               <el-table-column v-else :prop="col.key" :label="col.label"
@@ -95,17 +95,23 @@
                 <template #default="{ row }">
                   <el-tag v-if="col.format === 'tag'" size="small" effect="plain"
                           :type="tagType(row[col.key])">{{ fmt(row[col.key], col.format, col) }}</el-tag>
+                  <!-- 管理台给设备条目起的名字：原名保留在括号里，避免改完认不出是哪一项 -->
+                  <div v-else-if="col.key === '__meta' || (col.key === c.meta_key && metaOf(c, row))" class="plg-meta-cell">
+                    <span>{{ metaLabel(c, row, col.key === '__meta' ? metaKeyOf(c, row) : row[col.key]) }}</span>
+                    <span v-if="metaOf(c, row) && col.key !== '__meta'" class="plg-meta-raw mono">{{ fmt(row[col.key], col.format, col) }}</span>
+                    <div v-if="metaNote(c, row)" class="plg-meta-note">{{ metaNote(c, row) }}</div>
+                  </div>
                   <span v-else :class="{ mono: col.format === 'mono' }">{{ fmt(row[col.key], col.format, col) }}</span>
                 </template>
               </el-table-column>
             </template>
-            <el-table-column v-if="(c.actions || []).length && hasAnyAction(c)" label="操作"
+            <el-table-column v-if="hasRowOps(c)" label="操作"
                              :width="actionWidth(c)" :fixed="isPhone ? false : 'right'">
               <template #default="{ row }">
                 <!-- 手机上 3-5 个文字按钮会横向铺开 200px、把数据列挤出屏幕；
                      收进一个「操作」下拉，行高也不被撑大 -->
                 <el-dropdown v-if="isPhone" trigger="click"
-                             @command="(i) => runAction(c, visibleActions(c, row)[i], row)">
+                             @command="(i) => i === META_CMD ? openMeta(c, row) : runAction(c, visibleActions(c, row)[i], row)">
                   <el-button size="small">操作<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
                   <template #dropdown>
                     <el-dropdown-menu>
@@ -113,6 +119,7 @@
                                         :disabled="!canWrite && (a.write === true || writeOps.includes(a.op))">
                         {{ a.label }}
                       </el-dropdown-item>
+                      <el-dropdown-item v-if="canMetaRow(c, row)" :command="META_CMD" divided>标注</el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
@@ -123,6 +130,7 @@
                              @click="runAction(c, a, row)">
                     {{ a.label }}
                   </el-button>
+                  <el-button v-if="canMetaRow(c, row)" link size="small" @click="openMeta(c, row)">标注</el-button>
                 </template>
               </template>
             </el-table-column>
@@ -199,20 +207,28 @@
                    label-width="96px" class="plg-form"
                    :class="{ 'plg-form-2col': cardSpan(c) === 2 && visibleFields(c).length >= 3 }" @submit.prevent>
             <el-form-item v-for="f in visibleFields(c)" :key="f.key" :label="f.label" :prop="f.key">
-              <el-select v-if="f.type === 'select'" v-model="st(c).form[f.key]"
-                         :placeholder="f.placeholder || '请选择'" filterable clearable class="plg-field">
-                <el-option v-for="o in optionsOf(c, f)" :key="o.value" :label="o.label" :value="o.value" />
-              </el-select>
-              <el-switch v-else-if="f.type === 'switch'" v-model="st(c).form[f.key]" />
-              <el-input-number v-else-if="f.type === 'number'" v-model="st(c).form[f.key]"
-                               :min="f.min" :max="f.max" controls-position="right" class="plg-num" />
-              <el-input v-else-if="f.type === 'textarea'" v-model="st(c).form[f.key]" type="textarea"
-                        :rows="f.rows || 3" :placeholder="f.placeholder || ''" class="plg-field" />
-              <el-input v-else v-model="st(c).form[f.key]" :placeholder="f.placeholder || '请输入'"
-                        :type="f.type === 'password' ? 'password' : 'text'" clearable class="plg-field" />
+              <div class="plg-field-row">
+                <el-select v-if="f.type === 'select'" v-model="st(c).form[f.key]"
+                           :placeholder="f.placeholder || '请选择'" filterable clearable class="plg-field">
+                  <el-option v-for="o in optionsOf(c, f)" :key="o.value" :label="o.label" :value="o.value" />
+                </el-select>
+                <el-switch v-else-if="f.type === 'switch'" v-model="st(c).form[f.key]" />
+                <el-input-number v-else-if="f.type === 'number'" v-model="st(c).form[f.key]"
+                                 :min="f.min" :max="f.max" controls-position="right" class="plg-num" />
+                <el-input v-else-if="f.type === 'textarea'" v-model="st(c).form[f.key]" type="textarea"
+                          :rows="f.rows || 3" :placeholder="f.placeholder || ''" class="plg-field" />
+                <el-input v-else v-model="st(c).form[f.key]" :placeholder="f.placeholder || '请输入'"
+                          :type="f.type === 'password' ? 'password' : 'text'" clearable class="plg-field" />
+                <!-- ✦ 贴在字段右侧：字段级建议只回填这一个字段，其余输入保持原样 -->
+                <AiAssist v-if="aiFormOf(c, f)" mode="field" :form-key="aiFormOf(c, f)" :devid="devid"
+                          :values="st(c).form" :context="aiContext(c)" :focus="aiFocusOf(f)"
+                          @apply="applyAi(c, $event)" />
+              </div>
               <div v-if="f.hint" class="plg-hint">{{ f.hint }}</div>
             </el-form-item>
             <div class="plg-form-acts">
+              <AiAssist v-if="c.ai_form" mode="form" :form-key="c.ai_form" :devid="devid"
+                        :values="st(c).form" :context="aiContext(c)" @apply="applyAi(c, $event)" />
               <el-button type="primary" :loading="st(c).saving"
                          :disabled="(!canWrite && writeOps.includes(c.submit)) || !available"
                          @click="submitForm(c)">{{ c.submit_text || '提交' }}</el-button>
@@ -315,6 +331,24 @@
         </div>
       </div>
     </section>
+
+    <!-- 设备条目的名称/备注：存管理端，不写设备；只在管理台、且有 meta 权限时出现 -->
+    <el-dialog v-model="metaDlg.open" title="名称与备注" width="420px" append-to-body class="plg-meta-dlg">
+      <el-form label-width="56px" @submit.prevent>
+        <el-form-item label="对象"><span class="mono">{{ metaDlg.scope }} / {{ metaDlg.key }}</span></el-form-item>
+        <el-form-item label="名称">
+          <el-input v-model="metaDlg.name" maxlength="40" show-word-limit placeholder="例如 主串口、车间网关" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="metaDlg.note" type="textarea" :rows="2" maxlength="400" show-word-limit
+                    placeholder="给现场同事看的说明，可留空" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="metaDlg.open = false">取消</el-button>
+        <el-button type="primary" :loading="metaDlg.saving" @click="saveMeta">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -323,6 +357,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, watch } from 
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { pluginBus, closePluginBus } from '@/shared/plugin-bus.js'
+import AiAssist from '@/components/AiAssist.vue'
+import { noteAssistSubmit, rememberAssist } from '@/shared/ai-assist.js'
+import { can } from '@/shared/store.js'
 import { copyText } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 
@@ -947,19 +984,92 @@ function visibleFields(c) {
   const f = st(c).form || {}
   return (c.fields || []).filter((x) => {
     if (!x.show_if) return true
-    return String(f[x.show_if.field]) === String(x.show_if.equals)
+    const v = String(f[x.show_if.field])
+    if (Array.isArray(x.show_if.in)) return x.show_if.in.map(String).includes(v)
+    return v === String(x.show_if.equals)
   })
 }
+// ------------------------------------------------------------ 表单 AI 辅助
+// 表单在 schema 里声明 ai_form（提示词库里已有的 form-key），字段右侧就有 ✦；
+// 老页面里的 sysop.* 提示词原样复用，不再为插件另写一份提示词。
+function aiFormOf(c, f) {
+  if (f.ai_skip) return ''
+  return f.ai_form || c.ai_form || ''
+}
+// 字段名与提示词不一致时用 ai_focus 指向提示词里的键（如 rollback_sec → rollback）
+function aiFocusOf(f) {
+  return f.ai_focus || f.key
+}
+// 提示词里引用的是 context.interfaces / chains / processes，插件采集的字段名不同，
+// 这里按用途给一份别名，模型拿到的上下文与老页面一致。
+function aiContext(c) {
+  const d = st(c).data
+  if (!d || typeof d !== 'object') return { devid: props.devid }
+  const out = { ...d, devid: props.devid }
+  const rows = Array.isArray(d.rows) ? d.rows : []
+  if (!out.interfaces) {
+    const ifs = rows.map((r) => r.ifname).filter(Boolean)
+    if (ifs.length) out.interfaces = ifs
+  }
+  if (!out.processes) {
+    const pids = rows.map((r) => r.pid).filter((x) => x !== undefined)
+    if (pids.length) out.processes = pids
+  }
+  if (!out.chains) {
+    const ids = rows.map((r) => r.id).filter(Boolean)
+    if (ids.length) out.chains = ids
+  }
+  return out
+}
+function applyAi(c, payload) {
+  const s = st(c)
+  const got = (payload && payload.fields) || {}
+  // 记下建议原值：提交时对比用户改了什么，用于提示词质量统计
+  rememberAssist(c.ai_form, payload && payload.id, got)
+  const map = c.ai_map || {}
+  let n = 0
+  for (const f of visibleFields(c)) {
+    const src = Object.keys(map).find((k) => map[k] === f.key)
+    const focus = f.ai_focus || ''
+    const raw = got[f.key] !== undefined ? got[f.key]
+      : (focus && got[focus] !== undefined ? got[focus] : (src ? got[src] : undefined))
+    if (raw === undefined) continue
+    let v = raw
+    // 模型可能把布尔写成 "true"/"false"，开关需要真布尔
+    if (f.type === 'switch' && typeof v === 'string') {
+      if (v === 'true') v = true
+      else if (v === 'false') v = false
+    }
+    // 数字输入框的校验是 type:number，字符串会判成不合规（"不能小于 0"）
+    if (f.type === 'number' && typeof v === 'string' && v.trim() !== '' && !Number.isNaN(Number(v))) {
+      v = Number(v)
+    }
+    s.form[f.key] = v
+    n++
+  }
+  if (!n) {
+    ElMessage.warning('建议里没有可填入的字段')
+    return
+  }
+  ElMessage.success((payload && payload.summary) || ('已填入 ' + n + ' 个字段'))
+}
+
 function optionsOf(c, f) {
   if (f.options) return f.options
   if (f.options_from) {
     const arr = vget(st(c).data, f.options_from) || []
     const skip = f.options_exclude || []
-    return arr.map((x) => ({
+    let list = arr.map((x) => ({
       label: String(x[f.option_label] !== undefined ? x[f.option_label] : (x.label || x.name || x)),
       value: f.option_value ? x[f.option_value]
         : (x.value !== undefined ? x.value : (x.id !== undefined ? x.id : x)),
     })).filter((o) => !skip.includes(o.value) && !skip.includes(o.label))
+    // 同一接口可能有多条地址：下拉里只留一个，避免选项重复
+    if (f.options_unique) {
+      const seen = new Set()
+      list = list.filter((o) => (seen.has(o.value) ? false : (seen.add(o.value), true)))
+    }
+    return list
   }
   return []
 }
@@ -967,8 +1077,106 @@ function optionsOf(c, f) {
 function hasAnyAction(c) {
   return pageRows(c).some((row) => visibleActions(c, row).length > 0)
 }
+
+// ------------------------------------------------------------ 名称与备注
+// 设备条目的显示名存 relay（sysop_meta），不写设备；插件表只声明 scope 与 key 字段。
+// 本地页没有账号体系，也读不到管理端元数据，整块能力在这里关闭。
+const META_CMD = -1
+const metaDlg = reactive({ open: false, scope: '', key: '', name: '', note: '', saving: false })
+
+function canMeta() {
+  return !props.isLocal && can('device.plugin.write')
+}
+function metaKeyOf(c, row) {
+  const v = c.meta_key ? row[c.meta_key] : ''
+  return v === undefined || v === null ? '' : String(v)
+}
+function metaOf(c, row) {
+  const k = metaKeyOf(c, row)
+  if (!k || !c.meta_scope) return null
+  const m = st(c).meta
+  return (m && m.get(c.meta_scope + '|' + k)) || null
+}
+function metaLabel(c, row, raw) {
+  const m = metaOf(c, row)
+  return (m && m.name) || (raw === undefined || raw === null || raw === '' ? metaKeyOf(c, row) : String(raw))
+}
+function metaNote(c, row) {
+  const m = metaOf(c, row)
+  return (m && m.note) || ''
+}
+function canMetaRow(c, row) {
+  return !!c.meta_scope && canMeta() && !!metaKeyOf(c, row)
+}
+function hasRowOps(c) {
+  return ((c.actions || []).length > 0 && hasAnyAction(c)) || pageRows(c).some((row) => canMetaRow(c, row))
+}
+// 声明了 meta_scope 但表里没有该字段时，补一列「名称」，把管理台的叫法显示出来
+function tableCols(c) {
+  const cols = columnsOf(c)
+  if (!c.meta_scope || !c.meta_key) return cols
+  if (cols.some((x) => x && x.key === c.meta_key)) return cols
+  return cols.concat([{ key: '__meta', label: '名称', width: 150 }])
+}
+async function initMeta(c) {
+  if (!c.meta_scope || !canMeta()) return
+  const s = st(c)
+  if (s.meta) return
+  s.meta = new Map()
+  try {
+    const r = await Api.get('/api/v1/agents/' + encodeURIComponent(props.devid) + '/plugin-meta')
+    const m = new Map()
+    for (const it of (r && r.items) || []) m.set(it.scope + '|' + it.key, it)
+    s.meta = m
+  } catch (e) {
+    // 读不到只影响显示名，不影响表格本身
+  }
+}
+function openMeta(c, row) {
+  const k = metaKeyOf(c, row)
+  if (!c.meta_scope || !k) return
+  const m = metaOf(c, row)
+  metaDlg.scope = c.meta_scope
+  metaDlg.key = k
+  metaDlg.name = (m && m.name) || ''
+  metaDlg.note = (m && m.note) || ''
+  metaDlg.open = true
+}
+async function saveMeta() {
+  if (!canMeta() || metaDlg.saving) return
+  metaDlg.saving = true
+  try {
+    await Api.put('/api/v1/agents/' + encodeURIComponent(props.devid) + '/plugin-meta', {
+      scope: metaDlg.scope, key: metaDlg.key, name: metaDlg.name, note: metaDlg.note,
+    })
+    const mkey = metaDlg.scope + '|' + metaDlg.key
+    const c = props.cards.find((x) => x.meta_scope === metaDlg.scope)
+    if (c) {
+      const m = st(c).meta || new Map()
+      if (metaDlg.name || metaDlg.note) {
+        m.set(mkey, { scope: metaDlg.scope, key: metaDlg.key, name: metaDlg.name, note: metaDlg.note })
+      } else {
+        m.delete(mkey)
+      }
+      st(c).meta = new Map(m)
+    }
+    ElMessage.success(metaDlg.name || metaDlg.note ? '已保存' : '已清除名称与备注')
+    metaDlg.open = false
+  } catch (e) {
+    ElMessage.error(e.message || '保存失败')
+  } finally {
+    metaDlg.saving = false
+  }
+}
 function visibleActions(c, row) {
-  return (c.actions || []).filter((a) => !a.when || String(row[a.when.field]) === String(a.when.equals))
+  return (c.actions || []).filter((a) => {
+    const w = a.when
+    if (!w) return true
+    const v = String(row[w.field])
+    if (Array.isArray(w.in)) return w.in.map(String).includes(v)
+    if (w.not_equals !== undefined) return v !== String(w.not_equals)
+    return v === String(w.equals)
+  })
 }
 // Element 的校验：必填 + 数字范围，交给 el-form 显示，不再自己拼「提交按钮变灰」。
 // 结果必须缓存：每次渲染返回新对象会被 el-form 当成「规则变化」重新校验，
@@ -1361,6 +1569,8 @@ async function submitParams(c, params, confirm) {
   }
   s.saving = true
   s.err = ''
+  // 提交前回报「AI 填的值被改成了什么」，只在填过建议的表单上生效
+  noteAssistSubmit(c.ai_form, s.form)
   try {
     const r = await call(c.submit, params, c.submit_plugin, c.write === true)
     if (!r || r.ok !== true) {
@@ -1578,6 +1788,7 @@ function sendStream(c) {
 onMounted(() => {
   props.cards.forEach((c) => {
     initForm(c)
+    initMeta(c)
     if (c.options_load) loadOptions(c)
     if (!c.lazy) loadCard(c)
     armRefresh(c)
@@ -1599,6 +1810,7 @@ watch(() => props.cards, (v) => {
   syncSubs(v)
   ;(v || []).forEach((c) => {
     initForm(c)
+    initMeta(c)
     if (c.options_load) loadOptions(c)
     if (!c.lazy) loadCard(c)
     armRefresh(c)
@@ -1647,6 +1859,14 @@ onBeforeUnmount(() => {
 .plg-table { width: 100%; }
 /* 窄屏时列宽不够会顶出卡片：允许在卡片内横向滚动，而不是被裁掉 */
 .plg-table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; position: relative; }
+/* 字段 + ✦ 同一行：输入框占满剩余宽度，按钮不换行 */
+.plg-field-row { display: flex; align-items: center; gap: 6px; width: 100%; }
+.plg-field-row > .plg-field, .plg-field-row > .plg-num { flex: 1 1 auto; min-width: 0; }
+.plg-field-row :deep(.ai-dot) { flex: 0 0 auto; }
+/* 标注名在主列，原名缩小放后面；备注另起一行灰字 */
+.plg-meta-cell { display: flex; flex-direction: column; gap: 1px; line-height: 1.35; }
+.plg-meta-raw { color: var(--el-text-color-placeholder); font-size: 11px; }
+.plg-meta-note { color: var(--el-text-color-secondary); font-size: 11px; }
 /* 键盘焦点：整块表格可聚焦，选中行高亮，避免「按了键但看不出选的是哪行」 */
 .plg-table-wrap.plg-kb:focus-visible { outline: 2px solid var(--el-color-primary-light-5); outline-offset: 2px; border-radius: 4px; }
 .plg-kb-anchor { position: absolute; left: 0; top: 0; width: 1px; height: 1px; pointer-events: none; }

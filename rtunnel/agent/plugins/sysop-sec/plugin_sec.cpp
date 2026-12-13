@@ -157,6 +157,7 @@ const char* kUi = R"JSON({
      ],
      "submit": "fw_add",
      "submit_text": "添加",
+     "ai_form": "sysop.fw.fw_add",
      "confirm": "会立即修改防火墙，继续？"
     },
     {
@@ -188,6 +189,8 @@ const char* kUi = R"JSON({
      "id": "users-table",
      "type": "table",
      "title": "账号",
+     "meta_scope": "users",
+     "meta_key": "name",
      "load": "users",
      "data_path": "users",
      "page_size": 12,
@@ -324,7 +327,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-sec",
     "安全与账号",
-    "1.2.5",
+    "1.2.6",
     "防火墙规则、账号列表与锁定、口令校验",
     kUi,
     kOps,

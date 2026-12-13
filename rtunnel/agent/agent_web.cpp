@@ -401,8 +401,13 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
         q["since_ts"] = atoll(req->GetParam("since_ts", "0").c_str());
         sendJson(req.get(), writer, app->metricPointsJson(q));
     });
-    service->GET("/api/v1/sysop", [app](const HttpRequestPtr& req, const HttpResponseWriterPtr& writer) {
+    // 设备运维只有插件一条路：旧的 sysop op 不再从这个无鉴权接口暴露
+    service->GET("/api/v1/plugin", [app](const HttpRequestPtr& req, const HttpResponseWriterPtr& writer) {
         std::string op = req->GetParam("op");
+        if (!rtplugapi::isPluginOp(op)) {
+            sendJson(req.get(), writer, "{\"ok\":false,\"error\":\"unsupported op\"}");
+            return;
+        }
         // 本地页没有账号体系：服务控制、进程信号、电源、口令校验只走管理台
         // （那里有 device.svc / device.proc.signal / device.power 的权限判定），
         // 不在这个无鉴权的本机接口上暴露。
@@ -424,9 +429,7 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
         roots.push_back(app->file_dir);
         roots.push_back("/tmp");
         std::string body = app->querySync([op, p, roots]() {
-            std::string s = rtplugapi::isPluginOp(op)
-                                ? rtplugapi::handle(op, p, roots, true).dump()
-                                : rtsysop::run(op, p).dump();
+            std::string s = rtplugapi::handle(op, p, roots, true).dump();
             if (s.size() > 30000) s = "{\"ok\":false,\"error\":\"结果过大，请缩小查询范围\"}";
             return s;
         });

@@ -28,7 +28,7 @@ bool callData(const char* id, const char* op, const json& params, json& data, st
     }
     if (out.value("ok", false) != true) {
         err = out.value("error", std::string("插件调用失败"));
-        if (err == "插件不存在" || err == "插件未加载") {
+        if (err.rfind("插件不存在", 0) == 0 || err.rfind("插件未加载", 0) == 0) {
             err = std::string("采集插件（") + id + "）未加载";
         }
         return false;

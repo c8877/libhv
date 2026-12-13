@@ -1,4 +1,4 @@
-// 系统运维条目的显示名称与备注：relay 侧元数据，不写设备。
+// 插件条目的显示名称与备注：relay 侧元数据，不写设备。
 #include "core/admin_db.hpp"
 #include "cpputil/json.hpp"
 
@@ -6,11 +6,11 @@
 
 using nlohmann::json;
 
-bool AdminDb::sysopMetaList(const std::string& devid, std::string& json_out) {
+bool AdminDb::pluginMetaList(const std::string& devid, std::string& json_out) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = NULL;
     if (sqlite3_prepare_v2(db_,
-        "SELECT scope,item_key,name,note,updated_by,updated_ms FROM sysop_meta"
+        "SELECT scope,item_key,name,note,updated_by,updated_ms FROM plugin_meta"
         " WHERE devid=? ORDER BY scope,item_key", -1, &st, NULL) != SQLITE_OK) return false;
     sqlite3_bind_text(st, 1, devid.c_str(), -1, SQLITE_TRANSIENT);
     json arr = json::array();
@@ -29,14 +29,14 @@ bool AdminDb::sysopMetaList(const std::string& devid, std::string& json_out) {
     return true;
 }
 
-bool AdminDb::sysopMetaSet(const std::string& devid, const std::string& scope, const std::string& item_key,
+bool AdminDb::pluginMetaSet(const std::string& devid, const std::string& scope, const std::string& item_key,
                            const std::string& name, const std::string& note,
                            const std::string& by, long long now_ms, std::string& err) {
     std::lock_guard<std::mutex> lk(mu_);
     err.clear();
     if (name.empty() && note.empty()) {
         sqlite3_stmt* st = NULL;
-        if (sqlite3_prepare_v2(db_, "DELETE FROM sysop_meta WHERE devid=? AND scope=? AND item_key=?",
+        if (sqlite3_prepare_v2(db_, "DELETE FROM plugin_meta WHERE devid=? AND scope=? AND item_key=?",
                                -1, &st, NULL) != SQLITE_OK) {
             err = "delete failed";
             return false;
@@ -53,7 +53,7 @@ bool AdminDb::sysopMetaSet(const std::string& devid, const std::string& scope, c
         return true;
     }
     sqlite3_stmt* st = NULL;
-    const char* sql = "INSERT INTO sysop_meta(devid,scope,item_key,name,note,updated_by,updated_ms)"
+    const char* sql = "INSERT INTO plugin_meta(devid,scope,item_key,name,note,updated_by,updated_ms)"
                       " VALUES(?,?,?,?,?,?,?)"
                       " ON CONFLICT(devid,scope,item_key) DO UPDATE SET"
                       " name=excluded.name,note=excluded.note,"

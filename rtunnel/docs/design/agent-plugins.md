@@ -297,10 +297,11 @@ relay 侧插件平台接口：
 - 这两个插件也提供自己的 schema 界面（负载+进程表、连接统计+监听表），
   插件页直接可看，不必跳回专用页签。
 
-UI 仍是两套入口、一个后端：设备页「系统运维」保留交互密集的面板，
-「插件」页把已安装插件平铺成一级页签（`?plugin=` 记录当前插件），按插件 schema 渲染各自界面；
-管理（安装/加载/卸载/版本/文档）收在底部折叠区。
-每迁完一个分组就从 SysopPanel 删除对应面板，避免两份实现。
+设备页只有「插件」一个运维入口：已安装插件平铺成一级页签（`?plugin=` 记录当前插件），
+按插件 schema 渲染界面；管理（安装/加载/卸载/版本/文档）收在底部折叠区。
+旧的 `SysopPanel` / `PeripheralsGroup` / `DevicePanel` 与 `POST /agents/:devid/sysop`
+已删除，深链 `?tab=sysop&cat=…` 由 `device-nav.js` 改写成
+`?tab=plugins&plugin=…&group=…`，不保留第二套页面或第二套权限。
 
 ## 8. relay 插件平台
 

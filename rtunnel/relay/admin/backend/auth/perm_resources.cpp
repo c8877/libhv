@@ -38,13 +38,10 @@ const PermResDef kPermRes[] = {
     {"device.diag", "设备", "下载诊断包", "生成并下载设备诊断信息"},
     {"device.proc.read", "设备", "查看进程", "进程列表、资源占用与进程详情"},
     {"device.proc.signal", "设备", "管理进程", "结束进程或发送信号"},
-    {"device.sysop.read", "设备", "系统运维", "strace、资源限制、防火墙、网络、用户与设备信息查询"},
-    {"device.sysop.meta", "设备", "维护系统备注", "系统运维条目的自定义名称与备注（存管理端）"},
-    {"device.sysop.write", "设备", "系统控制",
-     "网口启停/改名/地址、静态地址与 DHCP、路由、GPIO 方向与电平、RTC 校时、账号锁定"},
     {"device.exec", "设备", "执行命令", "在设备上执行白名单内的命令（argv，不经过 shell）"},
-    {"device.plugin.read", "设备", "查看插件", "设备插件列表、界面 schema 与只读调用"},
-    {"device.plugin.write", "设备", "管理插件", "安装、加载、卸载、重载、删除插件及插件写操作"},
+    {"device.plugin.read", "设备", "查看插件", "插件列表、界面 schema、只读调用与条目名称备注"},
+    {"device.plugin.write", "设备", "管理插件",
+     "安装/加载/卸载/重载/删除插件、插件写操作（服务、网络、账号、外设等）与备注维护"},
 
     {"plugin.read", "插件", "查看插件仓库", "插件包列表、版本、Markdown 说明与下载（全局）"},
     {"plugin.write", "插件", "管理插件仓库", "上传/删除插件包、批量安装与回滚（全局）"},
@@ -131,7 +128,6 @@ std::vector<std::string> presetResources(const std::string& builtin) {
             allow = k == "device.view" || k == "device.terminal" || k == "device.port" ||
                     k == "device.svc" || k == "device.tty.read" || k == "device.tty.write" ||
                     k == "device.proc.read" || k == "device.proc.signal" ||
-                    k == "device.sysop.read" || k == "device.sysop.meta" ||
                     k == "device.exec" || k == "device.rename" || k == "device.plugin.read" ||
                     k == "plugin.read" ||
                     k == "file.read" || k == "file.write" || k == "dist.read" ||

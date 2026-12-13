@@ -15,8 +15,8 @@ const h = require('../lib/harness')
   await p.waitForTimeout(8000)
 
   const tabs = await p.locator('.dev-tabs .el-tabs__item').allInnerTexts()
-  h.check('九个主 tab', tabs.length === 9 && tabs[0] === '概览' &&
-    tabs[2] === '系统运维' && tabs[6] === '能力' && tabs[7] === '局域网' && tabs[8] === '插件', tabs)
+  h.check('八个主 tab', tabs.length === 8 && tabs[0] === '概览' &&
+    tabs[5] === '能力' && tabs[6] === '局域网' && tabs[7] === '插件', tabs)
 
   const kpis = await p.locator('.ov-kpi').count()
   h.check('四个 KPI', kpis === 4, kpis)

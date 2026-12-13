@@ -18,7 +18,11 @@ rtunnel 用 A（开发者机）→ B（有公网的 relay）→ C（设备）三
 | [`client/README.md`](client/README.md) | A 端：SOCKS5、端口映射、按需 shell、repo 子命令 | 开发者 |
 | [`agent/README.md`](agent/README.md) | C 端：能力开关、系统信息、本地页、文件/服务管理、子网扫描/nmap | 设备侧 |
 | [`design/agent-plugins.md`](design/agent-plugins.md) | 设备侧插件 ABI、安装/加载/卸载、JSON 界面 schema、sysop 迁移 | 开发/发版 |
+| [`design/plugin-dev.md`](design/plugin-dev.md) | 从源码到设备：目录、ABI、schema、CMake、打包发布、验收清单 | 写插件的人 |
+| [`design/plugin-design-system.md`](design/plugin-design-system.md) | 插件中心的信息架构、页面规格、术语、状态矩阵与路线图 | 改管理面的人 |
+| [`design/plugin-ia.md`](design/plugin-ia.md) | 单插件页面的组织方式与九个插件的逐页规格 | 改插件界面的人 |
 | [`design/plugin-ui.md`](design/plugin-ui.md) | 插件界面规范（卡片/状态/交互）与 WS 数据通道协议 | 改插件界面或通道的人 |
+| [`design/plugin-ixd.md`](design/plugin-ixd.md) | 任务流、反馈时序、键盘与焦点、可恢复性、微交互 | 改交互或验收的人 |
 | [`agent/ota.md`](agent/ota.md) | OTA 流程、状态机、失败回滚 | 发版/现场 |
 | [`design/rtunnel.md`](design/rtunnel.md) | 反向通道的取舍、协议表、状态机、管理面设计推演 | 要追根因的人 |
 | [`design/tasks.md`](design/tasks.md) | 任务模型：分发 / OTA / 中继下发 / 部署作业 | 改任务或调度的人 |

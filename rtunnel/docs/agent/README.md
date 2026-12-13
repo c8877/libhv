@@ -140,14 +140,15 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报�
 - 页面与管理台设备详情是同一份 Vue 源码（`components/DeviceView.vue`），本地入口在
   `src/local`，通过 API 适配直连 agent；`npm run build:local` 打成单个 HTML 写入
   `agent/web/index.html`，由 CMake 内嵌，不加载外部资源。
-- 单层 tab（概览/存储/文件/服务/进程/网络/监控/串口/能力）；本地页没有 relay 会话，
+- 单层 tab（概览/文件/网络/监控/串口/能力/插件；本地页没有「局域网」）；本地页没有 relay 会话，
   概览不显示「会话」卡，能力/采样/串口配置只读。非活动 tab 不请求，首次进入才加载。
 - 本地页与 relay 详情共用预热：agent 启动和页面打开时刷新进程/服务缓存，页面打开期间由
   详情页轮询（默认 10s，可调到 5s）时续期；relay 对同一设备最多 15s 发一次 `WARM_REQ`，
   TTL 120s，关掉页面约 2 分钟后停止预热，服务列表不用等 `systemctl` 首次全量扫描
   （单核设备约 4s）。
 - HTTP：`GET /`、`/api/v1/sysinfo`、`/api/v1/procs`、`/api/v1/net`、`/api/v1/metrics`、
-  `/api/v1/storage/tree`、`/api/v1/health`；文件与服务走 `GET /ws/fs`、`GET /ws/svc`。
+  `/api/v1/storage/tree`、`/api/v1/plugin`（插件 op）、`/api/v1/health`；文件与服务走
+  `GET /ws/fs`、`GET /ws/svc`。旧的 `/api/v1/sysop` 已删除，设备运维只有插件一条路。
 - 可能阻塞的接口（进程/网络/存储/诊断）用异步 handler 交给 `hv::async`，采集在共享 worker
   串行执行，不占 HTTP IO 线程。
 - 页面与 `fs-ui.js`/`svc-ui.js`/`storage-ui.js`/`file-view.js`/`cm-editor.js` 构建时压成 gzip
@@ -210,8 +211,8 @@ RSS 里约 5–6 MB 是可回收文件页（二进制、libc/libstdc++/libcrypto
 
 ## 服务管理
 
-「服务」tab 读 systemd 服务列表，支持启动/停止/重启/启用/禁用/屏蔽，并查看最近 200 行
-journal。本地页与管理台共用 `rtunnel/shared/web/svc-ui.js`：
+插件 `sysop-svc` 的「服务」分组读 systemd 服务列表，支持启动/停止/重启/启用/禁用/屏蔽，
+并查看最近 200 行 journal。本地页与管理台共用 `rtunnel/shared/web/svc-ui.js`：
 
 ```
 本地页面  ws://device:8080/ws/svc
@@ -235,10 +236,11 @@ journal。本地页与管理台共用 `rtunnel/shared/web/svc-ui.js`：
 
 ## 插件
 
-系统运维按功能拆成 6 个插件：`sysop-host`、`sysop-proc`、`sysop-svc`、`sysop-sec`、
+设备运维按功能拆成 6 个插件：`sysop-host`、`sysop-proc`、`sysop-svc`、`sysop-sec`、
 `sysop-net`、`sysop-dev`；只读采集拆成 `sysinfo-proc`（进程快照）、`sysinfo-net`
-（网络快照）与 `sysinfo-storage`（分区目录统计）。插件版本独立于 agent，随内容变化递增，
-当前为 `1.1.0`；仓库可保留旧版本做回滚。agent 启动时从 `<二进制目录>/../plugins` 与 `/opt/data/plugins` 加载；
+（网络快照）与 `sysinfo-storage`（分区目录统计）。插件版本独立于 agent，随内容变化递增
+（当前 1.2.x），仓库可保留旧版本做回滚；写插件的完整流程见
+[`../design/plugin-dev.md`](../design/plugin-dev.md)。agent 启动时从 `<二进制目录>/../plugins` 与 `/opt/data/plugins` 加载；
 核心不再链接这些实现，`rtsysop::run` 按 op 归属转发，`/api/v1/procs`、`/api/v1/net`、
 `/api/v1/storage/tree` 与 PROC_REQ/NET_REQ/STORAGE_REQ 经 `sysinfo_bridge.cpp` 走插件。ABI、版本目录、生命周期与界面 schema 见
 [`../design/agent-plugins.md`](../design/agent-plugins.md)。

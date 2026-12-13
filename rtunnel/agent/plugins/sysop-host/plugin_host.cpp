@@ -213,6 +213,7 @@ const char* kUi = R"JSON({
       {
        "key": "pid",
        "label": "PID",
+       "ai_skip": true,
        "type": "number",
        "required": true,
        "min": 1,
@@ -221,6 +222,7 @@ const char* kUi = R"JSON({
       {
        "key": "key",
        "label": "限制项",
+       "ai_skip": true,
        "type": "select",
        "required": true,
        "auto_first": true,
@@ -259,6 +261,7 @@ const char* kUi = R"JSON({
       }
      ],
      "submit": "rlimit_set",
+     "ai_form": "sysop.rlimit.rlimit_set",
      "submit_text": "修改",
      "confirm": "会改变该进程后续可分配的文件/进程/内存上限。",
      "danger": true,
@@ -292,6 +295,34 @@ const char* kUi = R"JSON({
        "format": "bool"
       }
      ]
+    },
+    {
+     "id": "core-form",
+     "type": "form",
+     "title": "修改 core 配置",
+     "sub": "只改写入位置与命名，不清理已有转储文件",
+     "fields": [
+      {
+       "key": "pattern",
+       "label": "core_pattern",
+       "required": true,
+       "placeholder": "core.%e.%p",
+       "hint": "保留 %e（进程名）和 %p（pid）；以 | 开头表示交给管道程序"
+      },
+      {
+       "key": "uses_pid",
+       "label": "文件名带 PID",
+       "type": "switch",
+       "hint": "内核开启 core_uses_pid 时文件名额外带一次 pid"
+      }
+     ],
+     "submit": "core_set",
+     "submit_text": "应用",
+     "ai_form": "sysop.core.core_pattern",
+     "ai_map": {
+      "usesPid": "uses_pid"
+     },
+     "confirm": "会改变后续崩溃转储的落盘位置，已有转储文件不受影响。"
     },
     {
      "id": "core-files",
@@ -393,7 +424,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-host",
     "主机与系统",
-    "1.2.5",
+    "1.2.6",
     "设备信息、主机名与时间、资源限制、崩溃转储、RTC",
     kUi,
     kOps,

@@ -1,4 +1,4 @@
-// 设备本地页（agent 内置单文件 SPA）：10 个 tab、排序、监控、串口只读、文件编辑、服务。
+// 设备本地页（agent 内置单文件 SPA）：7 个 tab、排序、监控、串口只读、文件编辑、服务。
 const h = require('../lib/harness')
 
 ;(async () => {
@@ -42,7 +42,7 @@ const h = require('../lib/harness')
   }
 
   const tabs = await p.locator('.dev-tabs .el-tabs__item').allInnerTexts()
-  h.check('本地页八个 tab', tabs.length === 8 && tabs[0] === '概览' && tabs[6] === '能力' && tabs[7] === '插件', tabs)
+  h.check('本地页七个 tab', tabs.length === 7 && tabs[0] === '概览' && tabs[5] === '能力' && tabs[6] === '插件', tabs)
   h.check('本地页四个 KPI', (await p.locator('.ov-kpi').count()) === 4)
   const ovText = await p.locator('.ov-wrap').innerText()
   h.check('本地页不显示 relay 会话卡', !ovText.includes('会话'), ovText.slice(0, 200))
@@ -66,7 +66,7 @@ const h = require('../lib/harness')
   const q = encodeURIComponent(JSON.stringify({
     id: 'sysinfo-proc', op: 'list', params: { sort: 'cpu', dir: 1, page: 1, page_size: 20 },
   }))
-  const procJson = await (await p.request.get(h.L + '/api/v1/sysop?op=plugin_call&params=' + q)).json()
+  const procJson = await (await p.request.get(h.L + '/api/v1/plugin?op=plugin_call&params=' + q)).json()
   h.check('本地进程点击后升序请求',
     h.sorted(((procJson.data || {}).entries || []).map((x) => x.cpu_pct), 1),
     ((procJson.data || {}).entries || []).slice(0, 4).map((x) => x.cpu_pct))
@@ -159,7 +159,7 @@ const h = require('../lib/harness')
     cardsText.slice(0, 120))
   // 写入口本身要放行：参数非法时应该是参数错误，而不是「只能在管理台执行」
   const writeQ = encodeURIComponent(JSON.stringify({ id: 'sysop-dev', op: 'gpio_apply', params: { num: -1 } }))
-  const writeUrl = h.L + '/api/v1/sysop?op=plugin_call_write&params=' + writeQ
+  const writeUrl = h.L + '/api/v1/plugin?op=plugin_call_write&params=' + writeQ
   const wOk = await (await p.request.get(writeUrl, { headers: { 'X-Requested-With': 'fetch' } })).json()
   h.check('本地页插件写入口已放行', wOk.ok === false && !/管理台/.test(wOk.error || ''), wOk)
   // 但必须挡住没有自定义头的跨站/顶层导航请求（CSRF）

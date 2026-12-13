@@ -120,45 +120,38 @@ const CSR_SUGGEST = {
     adopted = true
     return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' })
   })
-  await p.route('**/api/v1/agents/**/sysop', async (route) => {
+  // 系统运维已并入插件：表单提交走 /plugin 的 plugin_call_write
+  await p.route('**/api/v1/agents/**/plugin', async (route) => {
     const body = route.request().postDataJSON() || {}
-    if (body.op === 'info') {
+    const inner = (body.params && body.params.op) || ''
+    if (inner === 'net_static' || inner === 'net_dhcp') {
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ ok: true, data: { root: true, priv: 'root', kernel: 'ui-test', tools: {} } }),
+        body: JSON.stringify({ ok: true, data: { ifname: body.params.params && body.params.params.ifname, rollback_sec: 0 } }),
       })
     }
-    if (body.op === 'net_static' || body.op === 'net_dhcp') {
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ ok: true, data: { ifname: body.params && body.params.ifname, rollback_sec: 0 } }),
-      })
-    }
-    if (body.op === 'net_config') {
+    if (inner === 'net_config') {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(NET) })
     }
     return route.continue()
   })
 
   await h.login(p)
-  await p.goto(h.A + '/#/agents/' + h.DEV)
-  await p.waitForSelector('.dev-tabs', { timeout: 30000 })
-  await p.locator('.dev-tabs .el-tabs__item', { hasText: '系统运维' }).click()
-  await p.waitForSelector('.sysop', { timeout: 30000 })
-  await p.locator('.sysop-cats .el-tabs__item', { hasText: '网络' }).click()
-  await p.waitForTimeout(1200)
+  const openNet = async (group) => {
+    await p.goto(h.A + '/#/agents/' + h.DEV + '?tab=plugins&plugin=sysop-net&group=' + group,
+      { waitUntil: 'domcontentloaded' })
+    await p.waitForSelector('.plg-card', { timeout: 30000 })
+    await p.waitForTimeout(1800)
+  }
+  const cardOf = (title) => p.locator('.plg-card')
+    .filter({ has: p.locator('.plg-card-t', { hasText: title }) }).first()
 
-  const cfgCard = p.locator('.sysop-card').filter({ hasText: '地址配置' }).first()
-  await cfgCard.locator('tbody tr').filter({ hasText: 'eth0' }).first().getByRole('button', { name: '配置' }).click()
-  await p.waitForSelector('.el-dialog:visible', { timeout: 10000 })
-  await p.waitForTimeout(400)
-  const dlg = p.locator('.el-dialog:visible')
-
-  // ---- 入口
-  h.check('弹窗标题有 AI 标记', (await dlg.innerText()).includes('AI 可填'))
-  h.check('三个输入框各有 ✦', (await dlg.locator('.ai-dot').count()) === 4, await dlg.locator('.ai-dot').count())
+  // ---- 入口：插件卡片里的静态地址表单 --------------------------------
+  await openNet('cfg')
+  const dlg = cardOf('静态地址')
+  h.check('静态地址卡片有 4 个字段级 ✦', (await dlg.locator('.ai-dot').count()) === 4,
+    await dlg.locator('.ai-dot').count())
   h.check('有整表入口', (await dlg.locator('.ai-form-btn').count()) === 1)
 
   // ---- 字段级：点 ✦ → 生成 → 只改这一个字段
@@ -208,43 +201,36 @@ const CSR_SUGGEST = {
   const rb = dlg.locator('.el-form-item').filter({ hasText: '回滚窗口' }).locator('input')
   h.check('回滚窗口是数字', (await rb.inputValue()) === '60', await rb.inputValue())
 
-  // ---- DHCP：只剩回滚窗口可建议
-  await dlg.locator('.el-radio-button', { hasText: 'DHCP' }).click()
-  await p.waitForTimeout(400)
-  h.check('DHCP 模式只留回滚窗口的 ✦', (await dlg.locator('.ai-dot').count()) === 1)
+  // ---- DHCP：另一张卡，只剩回滚窗口可建议
+  const dhcp = cardOf('切换到 DHCP')
+  h.check('DHCP 卡只留回滚窗口的 ✦', (await dhcp.locator('.ai-dot').count()) === 1,
+    await dhcp.locator('.ai-dot').count())
 
-  // ---- 未配置模型：给可读提示，不是空白
+  // ---- 未配置模型：给可读提示，不是空白（重进一次，拿到全新的字段组件，
+  // 否则同一个 ✦ 会直接显示上一次的建议，没有「生成」按钮）
+  await p.reload({ waitUntil: 'domcontentloaded' })
+  await p.waitForSelector('.plg-card', { timeout: 30000 })
+  await p.waitForTimeout(1500)
+  const dlgErr = cardOf('静态地址')
   failAssist = true
-  await dlg.locator('.el-radio-button', { hasText: '静态' }).click()
-  await p.waitForTimeout(300)
-  await dlg.locator('.ai-dot').first().click()
+  await dlgErr.locator('.ai-dot').first().click()
   await p.waitForSelector('.ai-assist-popper:visible', { timeout: 8000 })
   const pop2 = p.locator('.ai-assist-popper:visible')
   await pop2.getByRole('button', { name: '生成建议' }).click()
   await p.waitForTimeout(700)
   h.check('未配置时提示去设置模型', (await pop2.innerText()).includes('配置模型'), (await pop2.innerText()).slice(0, 80))
   failAssist = false
-
-  // ---- 别的表单也接上了：添加地址、诊断、防火墙都从库里的 key 取
   await p.keyboard.press('Escape')
-  await p.waitForTimeout(300)
-  await p.locator('.el-dialog:visible').getByRole('button', { name: '取消' }).click().catch(() => {})
-  await p.waitForTimeout(500)
-  await p.goto(h.A + '/#/agents/' + h.DEV)
-  await p.waitForSelector('.dev-tabs', { timeout: 30000 })
-  await p.locator('.dev-tabs .el-tabs__item', { hasText: '系统运维' }).click()
-  await p.waitForSelector('.sysop', { timeout: 30000 })
-  await p.locator('.sysop-cats .el-tabs__item', { hasText: '网络' }).click()
-  await p.waitForTimeout(1200)
-  await p.locator('.sysop').getByRole('button', { name: '添加地址' }).first().click()
-  await p.waitForSelector('.el-dialog:visible', { timeout: 8000 })
-  await p.waitForTimeout(400)
-  h.check('添加地址也有 ✦', (await p.locator('.el-dialog:visible .ai-dot').count()) === 1)
-  await p.locator('.el-dialog:visible').getByRole('button', { name: '取消' }).click()
-  await p.waitForTimeout(300)
-  await p.locator('.sysop-cats .el-tabs__item', { hasText: '系统诊断' }).click()
-  await p.waitForTimeout(1200)
-  h.check('诊断表单有整表入口', (await p.locator('.sysop .ai-form-btn').count()) >= 1)
+
+  // ---- 别的表单也接上了：添加地址、诊断都从库里的 key 取
+  await openNet('addr')
+  const addCard = cardOf('添加地址')
+  h.check('添加地址也有 ✦', (await addCard.locator('.ai-dot').count()) === 1,
+    await addCard.locator('.ai-dot').count())
+  await p.goto(h.A + '/#/agents/' + h.DEV + '?tab=plugins&plugin=sysop-proc', { waitUntil: 'domcontentloaded' })
+  await p.waitForSelector('.plg-card', { timeout: 30000 })
+  await p.waitForTimeout(1500)
+  h.check('诊断表单有整表入口', (await p.locator('.plg-view .ai-form-btn').count()) >= 1)
 
   // ---- 提示词库页：按 key 检索、能改、能恢复
   await p.goto(h.A + '/#/ai-forms')
@@ -292,16 +278,13 @@ const CSR_SUGGEST = {
   h.check('回滚后抽屉关闭', !(await hd.isVisible()))
 
   // ---- 提交回执：AI 填入后又改了一个字段，提交时要把改过的字段报上来
-  await p.goto(h.A + '/#/agents/' + h.DEV)
-  await p.waitForSelector('.dev-tabs', { timeout: 30000 })
-  await p.locator('.dev-tabs .el-tabs__item', { hasText: '系统运维' }).click()
-  await p.waitForSelector('.sysop', { timeout: 30000 })
-  await p.locator('.sysop-cats .el-tabs__item', { hasText: '网络' }).click()
-  await p.waitForTimeout(1200)
-  await p.locator('.sysop-card').filter({ hasText: '地址配置' }).first()
-    .locator('tbody tr').filter({ hasText: 'eth0' }).first().getByRole('button', { name: '配置' }).click()
-  await p.waitForSelector('.el-dialog:visible', { timeout: 10000 })
-  const dlg2 = p.locator('.el-dialog:visible')
+  await openNet('cfg')
+  const dlg2 = cardOf('静态地址')
+  // 接口是必填项：先选一个，否则表单校验会拦住提交
+  await dlg2.locator('.el-select').first().click()
+  await p.waitForSelector('.el-select-dropdown:visible', { timeout: 8000 })
+  await p.locator('.el-select-dropdown:visible .el-select-dropdown__item').first().click()
+  await p.waitForTimeout(300)
   await dlg2.locator('.ai-form-btn').click()
   const dr2 = p.locator('.ai-assist-drawer:visible')
   await dr2.waitFor({ state: 'visible', timeout: 8000 })
@@ -311,8 +294,11 @@ const CSR_SUGGEST = {
   await p.waitForTimeout(400)
   const gw2 = dlg2.locator('.el-form-item').filter({ hasText: '网关' }).locator('input')
   await gw2.fill('')
-  await dlg2.getByRole('button', { name: '应用' }).click()
-  await p.waitForTimeout(800)
+  await dlg2.getByRole('button', { name: '应用', exact: true }).click()
+  // 静态地址是危险动作：确认框点确定后才真正提交
+  await p.waitForSelector('.el-message-box', { timeout: 8000 })
+  await p.locator('.el-message-box__btns button', { hasText: '确定' }).click()
+  await p.waitForTimeout(900)
   h.check('提交时回报被改过的字段',
     !!editedPost && Array.isArray(editedPost.changed) && editedPost.changed.includes('gateway'),
     JSON.stringify(editedPost))

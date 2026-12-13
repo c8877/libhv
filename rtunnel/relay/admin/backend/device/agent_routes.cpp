@@ -38,13 +38,11 @@ void AdminServer::registerDeviceRoutes() {
     onRouteAsync(d, "device.proc.signal", "POST", "/api/v1/agents/:devid/procs/signal",
                  ::handleAgentProcSignal);
     onRoleRouteAsync(d, "device.exec", "POST", "/api/v1/agents/:devid/exec", ::handleAgentExec);
-    // 系统运维查询与控制：读操作走 device.sysop.read，写操作在 handler 内再校验 write
-    onRouteAsync(d, "device.sysop.read", "POST", "/api/v1/agents/:devid/sysop", ::handleAgentSysop);
-    // 插件：路由层只要求读权限，写 op 在 handler 内再校验 device.plugin.write
+    // 设备上的所有运维能力都走插件：读用 device.plugin.read，写 op 在 handler 内校验 write
     onRouteAsync(d, "device.plugin.read", "POST", "/api/v1/agents/:devid/plugin", ::handleAgentPlugin);
     // 条目的显示名称与备注：存 relay，不写设备
-    onRouteAsync(d, "device.sysop.read", "GET", "/api/v1/agents/:devid/sysop/meta", ::handleSysopMetaGet);
-    onRouteAsync(d, "device.sysop.meta", "PUT", "/api/v1/agents/:devid/sysop/meta", ::handleSysopMetaPut);
+    onRouteAsync(d, "device.plugin.read", "GET", "/api/v1/agents/:devid/plugin-meta", ::handlePluginMetaGet);
+    onRouteAsync(d, "device.plugin.write", "PUT", "/api/v1/agents/:devid/plugin-meta", ::handlePluginMetaPut);
     onRouteAsync(d, "device.view", "GET", "/api/v1/agents/:devid/storage", ::handleAgentStorage);
     onRouteAsync(d, "device.power", "POST", "/api/v1/agents/:devid/power", ::handleAgentPower);
     onRouteAsync(d, "device.diag", "GET", "/api/v1/agents/:devid/diag", ::handleAgentDiag);

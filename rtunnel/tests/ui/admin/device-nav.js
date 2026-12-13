@@ -18,13 +18,13 @@ const h = require('../lib/harness')
   const back = async (ms = 1200) => { await p.goBack(); await p.waitForTimeout(ms) }
   const forward = async (ms = 1200) => { await p.goForward(); await p.waitForTimeout(ms) }
 
-  // ---- 深链：主 tab + 运维分组 ------------------------------------------
+  // ---- 深链：旧的 sysop 链接改写到插件页 --------------------------------
   await go('?tab=sysop&cat=fw')
-  h.check('深链落到系统运维/防火墙',
-    (await active('.dev-tabs .el-tabs__item.is-active')).includes('系统运维') &&
-    (await active('.sysop-cats .el-tabs__item.is-active')).includes('防火墙'), await hash())
+  h.check('旧深链落到插件的安全插件',
+    (await active('.dev-tabs .el-tabs__item.is-active')).includes('插件') &&
+    (await active('.plg-plugins .el-tabs__item.is-active')).includes('安全与账号'), await hash())
   h.check('深链分组已加载内容',
-    (await p.locator('.sysop-card-t', { hasText: '防火墙规则' }).count()) > 0)
+    (await p.locator('.plg-card-t', { hasText: '防火墙' }).count()) > 0)
 
   // ---- 主 tab 与网络子页：每层一次 push ---------------------------------
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '网络' }).first().click()
@@ -42,37 +42,39 @@ const h = require('../lib/harness')
     (await active('.net-tabs .el-tabs__item.is-active')).includes('网卡'), await hash())
 
   await back()
-  h.check('再后退回到系统运维/防火墙',
-    (await hash()).includes('cat=fw') &&
-    (await active('.dev-tabs .el-tabs__item.is-active')).includes('系统运维') &&
-    (await active('.sysop-cats .el-tabs__item.is-active')).includes('防火墙'), await hash())
+  h.check('再后退回到插件/安全',
+    (await hash()).includes('plugin=sysop-sec') &&
+    (await active('.dev-tabs .el-tabs__item.is-active')).includes('插件') &&
+    (await active('.plg-plugins .el-tabs__item.is-active')).includes('安全与账号'), await hash())
 
-  // ---- 运维分组：push 而不是 replace ------------------------------------
-  await p.locator('.sysop-cats .el-tabs__item', { hasText: '用户' }).first().click()
+  // ---- 插件内分组：push 而不是 replace ----------------------------------
+  await p.locator('.plg-cats .el-check-tag', { hasText: '账号' }).first().click()
   await p.waitForTimeout(900)
-  h.check('切运维分组写入 URL', (await hash()).includes('cat=users'), await hash())
+  h.check('切插件分组写入 URL', (await hash()).includes('group=users'), await hash())
 
   await back()
-  h.check('后退恢复上一分组', (await hash()).includes('cat=fw') &&
-    (await active('.sysop-cats .el-tabs__item.is-active')).includes('防火墙'), await hash())
+  h.check('后退恢复上一分组', !(await hash()).includes('group=') &&
+    (await active('.plg-cats .el-check-tag.is-checked')).includes('防火墙'), await hash())
 
   await forward()
-  h.check('前进恢复下一分组', (await hash()).includes('cat=users') &&
-    (await active('.sysop-cats .el-tabs__item.is-active')).includes('用户'), await hash())
+  h.check('前进恢复下一分组', (await hash()).includes('group=users') &&
+    (await active('.plg-cats .el-check-tag.is-checked')).includes('账号'), await hash())
   h.check('前进后分组内容已加载',
-    (await p.locator('.sysop-card-t', { hasText: '账号与会话' }).count()) > 0)
+    (await p.locator('.plg-card-t', { hasText: '账号' }).count()) > 0)
 
-  // ---- 外设分组 ---------------------------------------------------------
+  // ---- 外设插件分组 -----------------------------------------------------
   await go('?tab=sysop&cat=dev&peri=i2c')
-  h.check('外设深链恢复 I2C', (await active('.peri-tabs .el-tabs__item.is-active')).includes('I2C'), await hash())
+  h.check('外设深链恢复 I2C 插件分组',
+    (await active('.plg-plugins .el-tabs__item.is-active')).includes('外设') &&
+    (await active('.plg-cats .el-check-tag.is-checked')).includes('I2C'), await hash())
 
-  await p.locator('.peri-tabs .el-tabs__item', { hasText: 'GPIO' }).first().click()
+  await p.locator('.plg-cats .el-check-tag', { hasText: 'GPIO' }).first().click()
   await p.waitForTimeout(900)
-  h.check('外设分组写入 URL', (await hash()).includes('peri=gpio'), await hash())
+  h.check('外设分组写入 URL', (await hash()).includes('group=gpio'), await hash())
 
   await back()
-  h.check('后退恢复 I2C', (await hash()).includes('peri=i2c') &&
-    (await active('.peri-tabs .el-tabs__item.is-active')).includes('I2C'), await hash())
+  h.check('后退恢复 I2C', (await hash()).includes('group=i2c') &&
+    (await active('.plg-cats .el-check-tag.is-checked')).includes('I2C'), await hash())
 
   // ---- 监控子页 ---------------------------------------------------------
   await go('?tab=monitor')

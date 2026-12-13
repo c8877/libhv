@@ -33,7 +33,6 @@ SUITES=(
   admin/a11y
   admin/mobile
   admin/proc-net
-  admin/sysop
   admin/plugins
   admin/plugin-center-ui
   admin/plugin-detail

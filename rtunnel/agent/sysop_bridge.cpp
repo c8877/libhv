@@ -25,7 +25,7 @@ json run(const std::string& op, const json& params) {
         return json{{"ok", false}, {"op", op}, {"error", "系统运维插件返回异常"}};
     if (!r.ok) {
         std::string err = out.value("error", std::string("系统运维插件执行失败"));
-        if (err == "插件不存在" || err == "插件未加载")
+        if (err.rfind("插件不存在", 0) == 0 || err.rfind("插件未加载", 0) == 0)
             err = "系统运维插件（" + id + "）未加载，请在设备插件页安装或加载";
         out["error"] = err;
     }

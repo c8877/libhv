@@ -158,10 +158,13 @@ function cardInfo(p) {
   h.check('账号页说明锁定状态来源', /shadow|root 辅助服务/.test(userText), userText.slice(0, 100))
   const unknown = await p.locator('.plg-card .plg-table tbody tr td:nth-child(4)').first().innerText()
   if (unknown.trim() === '未知') {
-    h.check('状态未知时隐藏空操作列',
-      !(await p.locator('.plg-card .plg-table th').allInnerTexts()).includes('操作'), '')
+    // 状态未知时锁定/解锁不该出现；「操作」列可以留，但只能有标注入口
+    const rowBtns = (await p.locator('.plg-card .plg-table tbody tr').first().locator('button').allInnerTexts())
+      .map((x) => x.trim()).filter(Boolean)
+    h.check('状态未知时只留标注入口', rowBtns.every((x) => x.includes('标注')),
+      rowBtns.join(',') || '无按钮')
   } else {
-    h.skip('状态未知时隐藏空操作列', '当前环境能读到 shadow')
+    h.skip('状态未知时只留标注入口', '当前环境能读到 shadow')
   }
 
   // ---- 插件说明抽屉、插件管理表、管理台写按钮

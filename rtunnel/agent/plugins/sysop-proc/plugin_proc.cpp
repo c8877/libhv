@@ -72,39 +72,144 @@ const char* kUi = R"JSON({
          "value": "uptime"
         },
         {
-         "label": "free",
-         "value": "free"
+         "label": "timedatectl",
+         "value": "timedate"
         },
         {
-         "label": "df -h",
-         "value": "df"
+         "label": "systemctl --failed",
+         "value": "units_failed"
         },
         {
-         "label": "df -i",
-         "value": "df_inode"
+         "label": "运行中的 service",
+         "value": "units_running"
         },
         {
-         "label": "/proc/meminfo",
-         "value": "meminfo"
+         "label": "内核模块（lsmod）",
+         "value": "modules"
         },
         {
-         "label": "/proc/cpuinfo",
-         "value": "cpuinfo"
+         "label": "内核启动参数",
+         "value": "cmdline"
         },
         {
-         "label": "/proc/mounts",
-         "value": "mounts"
+         "label": "内核 taint 标记",
+         "value": "kernel_taint"
         },
         {
-         "label": "dmesg",
+         "label": "dmesg（可按关键字过滤）",
          "value": "dmesg"
         },
         {
-         "label": "journal",
+         "label": "journalctl 最近日志",
          "value": "journal"
+        },
+        {
+         "label": "中断统计",
+         "value": "interrupts"
+        },
+        {
+         "label": "软中断",
+         "value": "softirqs"
+        },
+        {
+         "label": "温区与风扇",
+         "value": "thermal"
+        },
+        {
+         "label": "lm-sensors",
+         "value": "sensors"
+        },
+        {
+         "label": "进程列表（ps）",
+         "value": "ps"
+        },
+        {
+         "label": "top 快照",
+         "value": "top"
+        },
+        {
+         "label": "vmstat",
+         "value": "vmstat"
+        },
+        {
+         "label": "磁盘占用（df -h）",
+         "value": "df"
+        },
+        {
+         "label": "inode 占用（df -i）",
+         "value": "df_inode"
+        },
+        {
+         "label": "块设备（lsblk）",
+         "value": "lsblk"
+        },
+        {
+         "label": "挂载表",
+         "value": "mounts"
+        },
+        {
+         "label": "磁盘 IO（iostat）",
+         "value": "iostat"
+        },
+        {
+         "label": "监听端口",
+         "value": "sockets"
+        },
+        {
+         "label": "域名解析测试",
+         "value": "dns"
+        },
+        {
+         "label": "路由追踪",
+         "value": "traceroute"
+        },
+        {
+         "label": "网卡驱动与统计（ethtool）",
+         "value": "ethtool"
+        },
+        {
+         "label": "无线接口（iw dev）",
+         "value": "iw"
+        },
+        {
+         "label": "PCI 设备",
+         "value": "lspci"
+        },
+        {
+         "label": "USB 设备",
+         "value": "lsusb"
+        },
+        {
+         "label": "CPU 信息",
+         "value": "cpuinfo"
+        },
+        {
+         "label": "内存信息",
+         "value": "meminfo"
         }
        ],
        "default": "sysinfo"
+      },
+      {
+       "key": "host",
+       "label": "目标",
+       "placeholder": "IP 或域名",
+       "show_if": {
+        "field": "cmd",
+        "in": [
+         "dns",
+         "traceroute"
+        ]
+       }
+      },
+      {
+       "key": "ifname",
+       "label": "接口",
+       "placeholder": "eth0",
+       "show_if": {
+        "field": "cmd",
+        "equals": "ethtool"
+       }
       },
       {
        "key": "lines",
@@ -116,11 +221,13 @@ const char* kUi = R"JSON({
       {
        "key": "pattern",
        "label": "过滤",
-       "placeholder": "可选关键字"
+       "placeholder": "可选关键字",
+       "ai_skip": true
       }
      ],
      "submit": "diag",
      "submit_text": "执行",
+     "ai_form": "sysop.diag.diag_cmd",
      "show_result": true,
      "result_key": "text",
      "result_title": "诊断输出",
@@ -148,15 +255,29 @@ const char* kUi = R"JSON({
        "required": true
       },
       {
-       "key": "secs",
+       "key": "seconds",
        "label": "时长（秒）",
        "type": "number",
        "min": 1,
-       "max": 15
+       "max": 20
+      },
+      {
+       "key": "lines",
+       "label": "行数",
+       "type": "number",
+       "min": 20,
+       "max": 800,
+       "placeholder": "200"
+      },
+      {
+       "key": "filter",
+       "label": "syscall",
+       "placeholder": "如 openat,read，留空=全部"
       }
      ],
      "submit": "strace",
      "submit_text": "开始跟踪",
+     "ai_form": "sysop.diag.strace",
      "confirm": "strace 会显著拖慢目标进程，确认继续？",
      "show_result": true,
      "result_key": "lines",
@@ -181,7 +302,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-proc",
     "诊断与跟踪",
-    "1.3.2",
+    "1.3.3",
     "诊断命令与 strace；进程表已并入「进程快照」",
     kUi,
     kOps,

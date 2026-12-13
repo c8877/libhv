@@ -169,6 +169,11 @@
 - **表单下拉**：`options_from` 指向卡片数据里的数组（如 `rows`），用 `option_label` /
   `option_value` 取字段；`options_exclude` 排除不可选的值（网络接口要排除 `lo`，
   `net_static`/`net_dhcp` 会直接拒绝修改回环）。排除项按 value 与 label 同时匹配。
+- **AI 辅助**：表单声明 `ai_form`（提示词键）后，每个字段右侧出现 ✦，卡片底部有「帮我填
+  完整张表」。`ai_skip: true` 跳过接口、路径这类必须从现场选的字段；字段名与提示词不一致时
+  用 `ai_focus` 指向提示词里的键（如 `rollback_sec → rollback`）。只生成草稿，仍由原按钮提交。
+- **名称 / 备注**：表格声明 `meta_scope` + `meta_key` 后，管理台出现「标注」；名称显示在主列，
+  原名与备注用灰字跟在下面，接口是 `/api/v1/agents/:devid/plugin-meta`（存 relay，不写设备）。
 - **结果跟随**：日志/诊断用 `result_refresh_ms` 订阅同一份输出，滚动位置由用户控制，
   不自动抢焦点。
 - **流**：串口控制台是唯一允许「连接/断开」显式会话的卡片；断开后保留最后输出，

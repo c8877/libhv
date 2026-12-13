@@ -71,9 +71,10 @@ const h = require('../lib/harness')
     await p.locator('.cmd-item').allInnerTexts())
   await p.keyboard.press('Enter')
   await p.waitForTimeout(2000)
-  h.check('深链带到系统运维外设分组',
-    p.url().includes('tab=sysop') && p.url().includes('cat=dev') && p.url().includes('peri=i2c'), p.url())
-  const activePeri = await p.locator('.peri-tabs .el-tabs__item.is-active').innerText()
+  h.check('深链带到外设插件的 I2C 分组',
+    p.url().includes('tab=plugins') && p.url().includes('plugin=sysop-dev') && p.url().includes('group=i2c'), p.url())
+  await p.waitForSelector('.plg-cats .el-check-tag', { timeout: 15000 })
+  const activePeri = (await p.locator('.plg-cats .el-check-tag.is-checked').innerText()).trim()
   h.check('I2C 分组已激活', activePeri.includes('I2C'), activePeri)
   await h.shot(p, 'ui-nav-peri')
 

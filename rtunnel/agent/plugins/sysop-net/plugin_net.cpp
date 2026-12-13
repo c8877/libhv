@@ -137,7 +137,25 @@ const char* kUi = R"JSON({
        "width": 100
       }
      ],
-     "refresh_ms": 5000
+     "refresh_ms": 5000,
+     "meta_scope": "ip",
+     "meta_key": "ifname",
+     "actions": [
+      {
+       "label": "删除",
+       "op": "net_addr_del",
+       "params": {
+        "ifname": "$row.ifname",
+        "cidr": "$row.cidr"
+       },
+       "when": {
+        "field": "ifname",
+        "not_equals": "lo"
+       },
+       "danger": true,
+       "confirm": "$row.ifname 上的 $row.cidr 将被删除，管理连接可能中断。"
+      }
+     ]
     },
     {
      "id": "link-table",
@@ -224,7 +242,21 @@ const char* kUi = R"JSON({
        "phone_hide": true
       }
      ],
-     "empty": "没有路由"
+     "empty": "没有路由",
+     "actions": [
+      {
+       "label": "删除",
+       "op": "route_del",
+       "params": {
+        "dst": "$row.dst",
+        "via": "$row.gateway",
+        "dev": "$row.dev",
+        "metric": "$row.metric"
+       },
+       "danger": true,
+       "confirm": "$row.dst 的路由将被删除，管理连接可能中断。"
+      }
+     ]
     },
     {
      "id": "neigh-table",
@@ -267,6 +299,135 @@ const char* kUi = R"JSON({
       }
      ],
      "empty": "邻居缓存为空。"
+    },
+    {
+     "id": "addr-add",
+     "type": "form",
+     "title": "添加地址",
+     "sub": "临时生效（重启后丢失）；接口从现有网卡里选",
+     "load": "ip",
+     "load_params": {
+      "scope": "link"
+     },
+     "fields": [
+      {
+       "key": "ifname",
+       "label": "接口",
+       "type": "select",
+       "required": true,
+       "options_from": "rows",
+       "option_label": "ifname",
+       "option_value": "ifname",
+       "options_exclude": [
+        "lo"
+       ],
+       "options_unique": true,
+       "placeholder": "选择接口",
+       "ai_skip": true
+      },
+      {
+       "key": "cidr",
+       "label": "地址/前缀",
+       "required": true,
+       "placeholder": "192.168.1.20/24",
+       "hint": "IPv4/IPv6 都要带前缀长度",
+       "ai_form": "sysop.addr.add_addr"
+      }
+     ],
+     "submit": "net_addr_add",
+     "submit_text": "添加",
+     "ai_form": "sysop.addr.add_addr",
+     "confirm": "立即在 $form.ifname 上添加 $form.cidr，管理连接可能中断。"
+    },
+    {
+     "id": "route-add",
+     "type": "form",
+     "title": "添加路由",
+     "sub": "临时路由，重启后失效；目标写 default 或 CIDR",
+     "load": "ip",
+     "load_params": {
+      "scope": "link"
+     },
+     "fields": [
+      {
+       "key": "dst",
+       "label": "目标",
+       "required": true,
+       "placeholder": "default 或 10.0.0.0/8",
+       "ai_form": "sysop.network.route_add"
+      },
+      {
+       "key": "via",
+       "label": "网关",
+       "placeholder": "直连路由可留空",
+       "ai_form": "sysop.network.route_add"
+      },
+      {
+       "key": "dev",
+       "label": "出口接口",
+       "type": "select",
+       "options_from": "rows",
+       "option_label": "ifname",
+       "option_value": "ifname",
+       "options_exclude": [
+        "lo"
+       ],
+       "options_unique": true,
+       "placeholder": "选择接口",
+       "ai_skip": true
+      },
+      {
+       "key": "metric",
+       "label": "metric",
+       "type": "number",
+       "min": 0,
+       "placeholder": "可留空",
+       "ai_form": "sysop.network.route_add"
+      }
+     ],
+     "submit": "route_add",
+     "submit_text": "添加",
+     "ai_form": "sysop.network.route_add",
+     "confirm": "立即添加路由 $form.dst，管理连接可能中断。"
+    },
+    {
+     "id": "iface-rename",
+     "type": "form",
+     "title": "接口改名",
+     "sub": "依赖旧名字的防火墙、DHCP 与脚本需要同步改",
+     "load": "ip",
+     "load_params": {
+      "scope": "link"
+     },
+     "fields": [
+      {
+       "key": "ifname",
+       "label": "原接口",
+       "type": "select",
+       "required": true,
+       "options_from": "rows",
+       "option_label": "ifname",
+       "option_value": "ifname",
+       "options_exclude": [
+        "lo"
+       ],
+       "options_unique": true,
+       "placeholder": "选择接口",
+       "ai_skip": true
+      },
+      {
+       "key": "name",
+       "label": "新名称",
+       "required": true,
+       "placeholder": "lan0",
+       "hint": "最长 15 个字符，只能字母、数字、. _ -",
+       "ai_form": "sysop.network.iface_rename"
+      }
+     ],
+     "submit": "net_rename",
+     "submit_text": "改名",
+     "ai_form": "sysop.network.iface_rename",
+     "confirm": "把 $form.ifname 改名为 $form.name，管理连接可能中断。"
     }
    ]
   },
@@ -342,7 +503,8 @@ const char* kUi = R"JSON({
        "options_exclude": [
         "lo"
        ],
-       "placeholder": "选择接口"
+       "placeholder": "选择接口",
+       "ai_skip": true
       },
       {
        "key": "cidr",
@@ -354,10 +516,27 @@ const char* kUi = R"JSON({
        "key": "gateway",
        "label": "网关",
        "placeholder": "192.168.1.1"
+      },
+      {
+       "key": "dns",
+       "label": "DNS",
+       "placeholder": "223.5.5.5 8.8.8.8",
+       "hint": "多个用空格分隔，留空表示不改"
+      },
+      {
+       "key": "rollback_sec",
+       "label": "回滚窗口",
+       "type": "number",
+       "min": 0,
+       "max": 900,
+       "placeholder": "120",
+       "hint": "秒，0–900；留空按 120 秒",
+       "ai_focus": "rollback"
       }
      ],
      "submit": "net_static",
      "submit_text": "应用",
+     "ai_form": "sysop.network.net_static",
      "confirm": "会短暂断开网络，随后需要确认，继续？"
     },
     {
@@ -381,7 +560,8 @@ const char* kUi = R"JSON({
        "options_exclude": [
         "lo"
        ],
-       "placeholder": "选择接口"
+       "placeholder": "选择接口",
+       "ai_skip": true
       },
       {
        "key": "rollback_sec",
@@ -390,11 +570,13 @@ const char* kUi = R"JSON({
        "min": 0,
        "max": 900,
        "placeholder": "120",
-       "hint": "秒，0–900；留空按 120 秒"
+       "hint": "秒，0–900；留空按 120 秒",
+       "ai_focus": "rollback"
       }
      ],
      "submit": "net_dhcp",
      "submit_text": "切换",
+     "ai_form": "sysop.network.net_dhcp",
      "confirm": "会释放当前地址并重新获取，可能断开管理连接，继续？"
     },
     {
@@ -426,7 +608,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-net",
     "网络管理",
-    "1.2.7",
+    "1.2.8",
     "地址/路由/网卡/邻居、连通性测试、静态/DHCP 切换与回滚",
     kUi,
     kOps,

@@ -87,18 +87,18 @@ export function installLocalApi() {
     const suffix = m[1] || ''
     const query = m[2] || ''
 
-    if (method !== 'GET' && !(method === 'POST' && (suffix === '/sysop' || suffix === '/plugin' || suffix === '/procs/signal')))
+    if (method !== 'GET' && !(method === 'POST' && (suffix === '/plugin' || suffix === '/procs/signal')))
       throw new Error('本地页面不支持修改该配置')
 
     // 管理台的 detail 是 relay 会话信息；本地页没有 relay，头部改用 sysinfo 展示
     if (!suffix || suffix === '/') return null
-    // 系统运维只读查询：agent 本地接口用 query 传 op 与参数
-    if (suffix === '/sysop' || suffix === '/plugin') {
+    // 插件调用：agent 本地接口用 query 传 op 与参数
+    if (suffix === '/plugin') {
       let body = {}
       try { body = JSON.parse(opt.body || '{}') } catch (e) { body = {} }
       const qs = new URLSearchParams({ op: String((body && body.op) || '') })
       if (body && body.params) qs.set('params', JSON.stringify(body.params))
-      return jget('api/v1/sysop?' + qs.toString())
+      return jget('api/v1/plugin?' + qs.toString())
     }
     if (suffix === '/sysinfo') {
       const d = await sysinfo(true)

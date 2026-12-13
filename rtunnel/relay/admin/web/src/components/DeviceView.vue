@@ -287,9 +287,9 @@
         <span class="ov-sub">按当前权限可用</span>
       </div>
       <div class="ov-acts">
-        <el-button size="small" @click="jumpSysop('host')">设备管理</el-button>
-        <el-button size="small" @click="switchMainTab('sysop')">系统运维</el-button>
-        <el-button size="small" @click="jumpSysop('dev')">外设调试</el-button>
+        <el-button size="small" @click="openPluginView('sysop-host')">设备管理</el-button>
+        <el-button size="small" @click="openPluginView('sysop-proc')">诊断</el-button>
+        <el-button size="small" @click="openPluginView('sysop-dev', 'serial')">外设调试</el-button>
         <el-button size="small" @click="openPluginView('sysinfo-proc')">进程</el-button>
         <el-button v-if="can('device.svc')" size="small" @click="openPluginView('sysop-svc')">服务</el-button>
         <el-button size="small" :disabled="!can('device.diag')" @click="downloadDiag">诊断包</el-button>
@@ -308,21 +308,11 @@
                            :ws-url="isLocal ? localWs('fs') : ''"
                            @path="onFilePath" />
         </el-tab-pane>
-        <el-tab-pane v-if="can('device.sysop.read')" label="系统运维" name="sysop" lazy>
-          <SysopPanel :devid="devid" :is-local="isLocal" :cat="sysopCat" :peri="periGroup"
-                      :serial="(sys && sys.serial) || []"
-                      :allow-tty="(caps && caps.allow_tty) || []"
-                      :agent-version="agentVersion"
-                      :caps="caps"
-                      @caps="switchMainTab('caps')"
-                      @refresh="loadAll()"
-                      @cat="onSysopCat"
-                      @peri="onPeri" />
-        </el-tab-pane>
         <el-tab-pane v-if="isLocal || can('device.plugin.read')" label="插件" name="plugins" lazy>
-          <PluginView :devid="devid" :is-local="isLocal" :plugin="pluginId"
+          <PluginView :devid="devid" :is-local="isLocal" :plugin="pluginId" :group="pluginGroup"
                        :arch="(detail && detail.caps_arch) || ''" :online="isOnline"
-                       :active="mainTab === 'plugins'" @plugin="onPlugin" />
+                       :active="mainTab === 'plugins'"
+                       @plugin="onPlugin" @group="onPluginGroup" />
         </el-tab-pane>
         <el-tab-pane v-if="!isLocal && can('deploy.read')" label="局域网" name="lan" lazy>
           <LanScanPanel :devid="devid" :sys="sys" :can-write="can('deploy.write')"
@@ -530,7 +520,6 @@ import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
 import { ago, bytes, copyText, cssColor, downloadJson, duration, kbPair, kbText, nicLinkUp, time } from '@/shared/utils.js'
 const FileManagerCard = defineAsyncComponent(() => import('@/components/FileManagerCard.vue'))
 const LanScanPanel = defineAsyncComponent(() => import('@/components/LanScanPanel.vue'))
-const SysopPanel = defineAsyncComponent(() => import('@/components/SysopPanel.vue'))
 const PluginView = defineAsyncComponent(() => import('@/components/PluginView.vue'))
 const AsyncState = defineAsyncComponent(() => import('@/components/AsyncState.vue'))
 // 网络页（网卡/TCP/UDP/UNIX/IPC）自己管采集、筛选与分页
@@ -636,12 +625,10 @@ const MAIN_TABS = DEVICE_TABS.map((t) => ({
 // 结果没权限的账号能看到「服务 / 进程 / 系统运维 / 插件 / 局域网」页签，点进去一片空白，
 // 看起来就像「功能没做出来」。
 const TAB_PERM = {
-  sysop: () => can('device.sysop.read'),
   plugins: () => isLocal.value || can('device.plugin.read'),
   lan: () => !isLocal.value && can('deploy.read'),
 }
 const TAB_PERM_LABEL = {
-  sysop: '查看系统运维（device.sysop.read）',
   plugins: '查看插件（device.plugin.read）',
   lan: '局域网扫描（deploy.read）',
 }
@@ -671,17 +658,19 @@ const moreTab = computed(() => phoneMoreTabs.value.find((t) => t.name === mainTa
 const nav0 = readDeviceNav(route.query, { isLocal: isLocal.value })
 const mainTab = ref(nav0.tab)
 const pluginId = ref(nav0.plugin)
-// 概览的存储入口直接落到存储插件：存储页已并入插件，旧页签不再存在
-function openPluginView(id) {
+// 概览入口直接落到对应插件；存储、进程、系统运维都不再有自己的页签
+function openPluginView(id, group) {
   pluginId.value = id
-  navTo({ tab: 'plugins', plugin: id, sub: '' })
+  pluginGroup.value = group || ''
+  navTo({ tab: 'plugins', plugin: id, group: group || '', sub: '' })
 }
 
 function onPlugin(id) {
   const v = id || ''
   if (v === pluginId.value) return
   pluginId.value = v
-  navTo({ plugin: v })
+  pluginGroup.value = ''
+  navTo({ plugin: v, group: '' })
 }
 const loadedTabs = reactive({ feat: false, net: false, monitor: false, tty: false })
 // 进程列表已并入 sysinfo-proc 插件；概览的负载/进程数只需要这份摘要
@@ -986,8 +975,7 @@ const ovMemPath = computed(() => sparkPath(devid.value, 'mem'))
 
 // ---------------------------------------------------------------- 主 tab
 function isFeatTab(name) {
-  return name === 'file' ||
-    name === 'sysop' || name === 'caps' || name === 'lan' || name === 'plugins'
+  return name === 'file' || name === 'caps' || name === 'lan' || name === 'plugins'
 }
 
 function scrollPageTop() {
@@ -1024,10 +1012,9 @@ function afterInitialLoad(name) {
   }
 }
 
-// 概览上的「外设调试」直接落到系统运维的外设页，不用先切 tab 再找。
-// 页签、运维分组、外设分组、子页和文件目录都写进 URL；前进/后退按层回退。
-const sysopCat = ref(nav0.cat)
-const periGroup = ref(nav0.peri)
+// 概览上的「设备管理 / 外设调试」直接落到对应插件。
+// 页签、插件、插件内分组、子页和文件目录都写进 URL；前进/后退按层回退。
+const pluginGroup = ref(nav0.group)
 const subView = ref(nav0.sub)
 const filePath = ref(nav0.path)
 
@@ -1035,8 +1022,8 @@ const filePath = ref(nav0.path)
 function navTo(patch = {}, { replace = false } = {}) {
   const q = deviceNavQuery(route.query, {
     tab: mainTab.value,
-    cat: sysopCat.value,
-    peri: periGroup.value,
+    plugin: pluginId.value,
+    group: pluginGroup.value,
     sub: subView.value,
     path: filePath.value,
     ...patch,
@@ -1056,29 +1043,19 @@ function syncNav() {
   }
   const n = readDeviceNav(route.query, { isLocal: isLocal.value })
   if (n.tab !== mainTab.value) applyTab(n.tab)
-  sysopCat.value = n.cat
-  periGroup.value = n.peri
   subView.value = n.sub
   pluginId.value = n.plugin
+  pluginGroup.value = n.group
   // 离开文件页签时 URL 不再带 path，但管理器里的当前目录要保留，回来时还能落回原处
   if (n.tab === 'file') filePath.value = n.path
 }
 
-function onPeri(v) {
-  if (v === periGroup.value) return
-  periGroup.value = v
-  navTo({ tab: 'sysop', cat: 'dev', peri: v, sub: '' })
-}
-
-function jumpSysop(cat) {
-  sysopCat.value = cat
-  navTo({ tab: 'sysop', cat, sub: '' })
-}
-
-function onSysopCat(cat) {
-  if (cat === sysopCat.value) return
-  sysopCat.value = cat
-  navTo({ tab: 'sysop', cat, peri: '', sub: '' })
+// 插件内分组的切换：只改 group，保留当前插件
+function onPluginGroup(g) {
+  const v = g || ''
+  if (v === pluginGroup.value) return
+  pluginGroup.value = v
+  navTo({ group: v })
 }
 
 // 网络 scope / 监控视图 / 局域网场景：只在当前页签内切换子页
@@ -1461,8 +1438,8 @@ async function init() {
   obsState.ttys = []
   obsState.discovered = []
   mainTab.value = start.tab
-  sysopCat.value = start.cat
-  periGroup.value = start.peri
+  pluginId.value = start.plugin
+  pluginGroup.value = start.group
   subView.value = start.sub
   filePath.value = start.path
   loadedTabs.feat = false
@@ -1476,15 +1453,15 @@ async function init() {
   const current = readDeviceNav(route.query, { isLocal: isLocal.value })
   if (current.tab !== start.tab) applyTab(current.tab)
   else afterInitialLoad(start.tab)
-  sysopCat.value = current.cat
-  periGroup.value = current.peri
+  pluginId.value = current.plugin
+  pluginGroup.value = current.group
   subView.value = current.sub
   filePath.value = current.path
 }
 
 watch([() => route.params.devid, () => route.query.tab, () => route.query.cat,
   () => route.query.peri, () => route.query.sub, () => route.query.path,
-  () => route.query.plugin],
+  () => route.query.plugin, () => route.query.group],
 ([dev], [oldDev]) => {
   if (dev !== oldDev) {
     if (dev) init()

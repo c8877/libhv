@@ -56,7 +56,7 @@
 平台能做的事（都有对应页面/API/工具）：
 - 平台总览：版本、运行时长、mTLS/ACL、在线设备/客户端/会话、累计流量、告警状态。
 - 设备：列表/详情/在线状态/版本/架构/租户/负载/内存/磁盘/网卡/进程/串口/能力开关/踢下线。
-- 系统运维（只读）：strace 附加、rlimit、coredump、防火墙规则、ip 地址/路由/邻居、ping、用户与登录、
+- 设备运维（插件，读用 device.plugin.read，写用 device.plugin.write）：strace 附加、rlimit、coredump、防火墙规则、ip 地址/路由/邻居、ping、用户与登录、
   USB/GPIO/WPA/RTC、诊断命令（dmesg/journal/ps/top/df/lsblk/thermal/interrupts/sockets/dns/traceroute 等）、
   网络配置读取（地址/网关/DNS/获取方式）。写操作含静态地址与 DHCP 切换（带回滚窗口）、路由增删。
 - 会话与接入：活跃会话、客户端连接、按设备过滤、踢会话、端口转发与 SOCKS5。
@@ -104,11 +104,10 @@
   - 用量与费用：用量、费用
   - 开放接口：API Token、接口文档、使用指南
   - 系统：告警、证书、审计、设置
-- 设备详情：概览、存储、文件、服务、进程、系统运维（设备 / 进程诊断 / 系统诊断 / 资源限制 / 防火墙 /
-  网络 / 用户 / 外设）、网络、监控、串口、能力、局域网、插件；页签、运维分组、外设分组、网络子页和
-  文件目录都会写进地址栏，刷新、分享链接、前进后退能落回同一处。设备列表的“AI 诊断”会带着当前设备
-  上下文提问。
-- 系统运维按功能拆成 6 个插件：sysop-host（设备信息/资源限制/RTC）、sysop-proc（诊断/strace/信号）、
+- 设备详情：概览、文件、网络、监控、串口、能力、局域网、插件；运维能力全部在「插件」页签里。
+  页签、当前插件、插件内分组、网络子页和文件目录都会写进地址栏，刷新、分享链接、前进后退能落回
+  同一处。设备列表的“AI 诊断”会带着当前设备上下文提问。
+- 设备运维按功能拆成 6 个插件：sysop-host（设备信息/资源限制/RTC）、sysop-proc（诊断/strace/信号）、
   sysop-svc（服务启停/日志）、sysop-sec（防火墙/账号）、sysop-net（地址/路由/静态与 DHCP）、
   sysop-dev（USB/GPIO/Wi-Fi/4G/蓝牙/I2C/SPI）；只读采集另有三个插件：sysinfo-proc（进程快照，
   支持排序/分页/详情）、sysinfo-net（TCP/UDP/UNIX/IPC 连接快照）、sysinfo-storage
@@ -129,8 +128,8 @@
   另有 CSR 签名（私钥不出设备）。签发结果可下载 crt/key/CA 并复制 agent 的 TLS 参数。
 - 表单里带 ✦ 的输入框和弹窗底下「帮我填完整张表」是**字段级辅助**：点开后能用一句话让模型
   给建议值、依据和风险，填入后仍要按原来的按钮提交。它只生成草稿，不执行操作、不改设备。
-  覆盖系统运维里的网络（静态地址 / DHCP / 添加地址 / 添加路由 / 接口改名）、防火墙、
-  系统诊断、进程诊断、崩溃转储、资源限制，以及证书 › 手动签发。
+  覆盖插件里的网络（静态地址 / DHCP / 添加地址 / 添加路由 / 接口改名）、防火墙、
+  诊断、strace、崩溃转储、资源限制，以及证书 › 手动签发。
   用户问“那个星星/魔法按钮是什么”，就按这条解释。
 - 这些表单的提示词、字段和示例句子都在「填表提示词」页面（`#/ai-forms`）维护，
   按 `form_key`（如 `sysop.network.net_static`）检索；用户问“某张表的 AI 建议不准 /
@@ -226,8 +225,10 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
 - agent 侧 2/3 仍要自己带 --tls-ca（3 还要 --tls-cert/--tls-key）；一键安装只签发 dtk。
 
 ## sysop | 系统运维,strace,ptrace,rlimit,ulimit,limits,coredump,core,防火墙,firewall,nft,iptables,ufw,firewalld,ip,路由,邻居,ping,用户,passwd,usb,gpio,wpa,rtc,硬件
-- 入口：设备详情 →「系统运维」；查询权限 device.sysop.read，控制权限 device.sysop.write，
-  条目名称/备注 device.sysop.meta；op 白名单在 relay 与 agent 两侧各校验一次。
+- 入口：设备详情 →「插件」，按任务分成 6 个插件：sysop-host（系统与时钟）、sysop-proc（诊断与跟踪）、
+  sysop-svc（服务）、sysop-sec（防火墙与账号）、sysop-net（网络地址/路由/连通性）、sysop-dev（外设）。
+  查询权限 device.plugin.read，控制权限 device.plugin.write，条目名称/备注也用 device.plugin.write；
+  op 白名单在 relay 与 agent 两侧各校验一次。
 - 支持 op：info（agent 是否 root、内核、可用工具）、limits{pid}（带 key，可配合 rlimit_set）、coredump、strace{pid,seconds≤20,lines,filter}、
   firewall、ip{scope=addr|link|route|neigh}、ping{host,count≤10}、users、usb、gpio{chip}、gpio_read{num}、
   wpa{iface}、rtc、diag{cmd,...}、net_config、i2c{bus?}、spi。
@@ -242,7 +243,7 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
 - net_config 返回网络栈（networkd / NetworkManager / netplan / ifupdown / ConnMan / none）、每个接口的
   地址、获取方式（static/dhcp/none）、网关、DNS 与配置文件。只有 networkd 与 NetworkManager 能代写配置。
 - 结果由设备侧命令产生，agent 非 root 时 strace/防火墙/他人进程 limits 会失败并给可读原因，不是平台故障。
-- 控制操作（需 device.sysop.write，agent 必须 root）：net_link{ifname,action}、net_rename、net_addr_add/del、
+- 控制操作（需 device.plugin.write，agent 必须 root）：net_link{ifname,action}、net_rename、net_addr_add/del、
   net_static{ifname,cidr,gateway,dns[],rollback_sec}、net_dhcp{ifname,rollback_sec}、net_confirm、net_rollback、
   route_add/route_del{dst,via,dev,metric}、
   gpio_apply{num,direction,value,active_low,drive}、gpio_release{num}、rtc_sync{to=hw|system}、
@@ -251,24 +252,24 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
   GPIO 走 /dev/gpiochipN 的 linehandle，gpio_apply 即申请或重配；提高 rlimit 硬限制需要 CAP_SYS_RESOURCE；
   不允许锁定 root；防火墙只支持 nftables 与 iptables 的结构化增删，chain 与 id 必须来自一次 firewall 读取。
 - GPIO 查询：gpio{chip:"gpiochipN"} 列出该芯片所有引脚的名称、消费者、方向与占用状态；
-  gpio_read{num} 读电平（被别的程序占用时会失败）。界面上双击芯片展开引脚，每行是一份小表单。
-- 防火墙查询返回 chains / rules / sections，界面据此渲染链下拉、规则表与原始输出；ufw 与 firewalld 只读。
+  gpio_read{num} 读电平（被别的程序占用时会失败）。界面在「外设 → GPIO」列出引脚，空闲引脚可直接设方向与电平。
+- 防火墙查询返回 chains / rules，界面据此渲染链下拉与规则表；ufw 与 firewalld 只读。
 - 改地址（net_static/net_dhcp）默认带 120 秒回滚窗口：改错会自动恢复原配置，窗口内确认就保留；
   如果管理通道被切断，等窗口过去就会自己回来。路由是运行时配置，重启失效。
-- 仍然没有开放的：改用户密码、删账号、清理 core 文件。重启与关机在「系统运维 → 设备」页，要 root 密码确认。
+- 仍然没有开放的：改用户密码、删账号、清理 core 文件。重启与关机的入口在设备概览，要 root 密码确认。
 - info.priv 说明提权方式：`root`（agent 本身是 root）、`helper`（经 rtunnel-agent-root 辅助服务）、
   `none`（没有提权通路，控制操作会返回「需要 root 权限」）。有 helper 时不必让用户改 unit。
 - 回答排障问题时先看 info.root / info.priv 与 tools：缺少工具或没有提权通路要让用户装工具/重装，
   而不是反复重试。
 
 ## peripherals | 外设,串口,GPIO,USB,4G,蜂窝,模块,APN,拨号,WiFi,无线,蓝牙,BLE,I2C,SPI
-- 入口：设备详情 →「系统运维」→「外设」。顶部「硬件概览」按类显示检测结果（串口/GPIO/USB/4G/Wi-Fi/
-  蓝牙/I2C/SPI），点 chip 切分组；4G/Wi-Fi/蓝牙没接硬件时显示「未检测到」，但配置界面仍然在。
+- 入口：设备详情 →「插件」→ sysop-dev（外设）。顶部分组按类别切换（串口/GPIO/USB/4G/Wi-Fi/蓝牙/I2C/SPI）；
+  4G/Wi-Fi/蓝牙没接硬件时对应的表是空的，但配置表单仍然在。
 - 查询 op：usb、gpio{chip}、gpio_read{num}、wifi{iface?}、wifi{action:"scan"}、modem、ble、
   ble{action:"scan",hci?}、i2c{bus?}、spi。wifi 返回 interfaces（name/state/wpa_state/ssid/signal/ip）
   与 scan（ssid/bssid/freq/signal/security）；modem 返回 modems（index/manufacturer/model/state/运营商/
   信号/SIM/注册）与 profile（apn/username）；ble 返回 adapters（hci/powered/address）与 scan 设备表。
-- 写 op（device.sysop.write，且要 root/helper）：
+- 写 op（device.plugin.write，且要 root/helper）：
   wifi_set{action:connect|disconnect|forget, iface, ssid, psk} 走 wpa_supplicant 配置，重启后保持，
   psk 留空表示开放网络；modem_set{action:save|connect|disconnect, apn, username?, password?, modem?}
   APN 存 /opt/data/etc/rtunnel-modem.json（0600），拨号走 ModemManager；ble_set{action:on|off, hci}。
@@ -278,9 +279,9 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
 - 没装 i2c-tools / ModemManager / BlueZ 时结果里会明确说缺什么，先让用户装工具，不要反复重试。
 
 ## device-mgmt | 设备管理,主机名,hostname,时区,timezone,校时,时间,NTP,RTC,电源,供电
-- 入口：设备详情 →「系统运维」→「设备」。读用 sysop 的 `host`（主机名、内核、架构、系统、时间、运行时长、
-  时区、NTP 状态、RTC），提权方式看 `info.priv`。
-- 写操作需要 device.sysop.write，且 agent 必须是 root 或有 rtunnel-agent-root 辅助：
+- 入口：设备详情 →「插件」→ sysop-host 的「系统」分组。读用 `host`（主机名、内核、架构、系统、时间、
+  运行时长、时区、NTP 状态、RTC），提权方式看 `info.priv`；资源限制、core 配置与 RTC 在同一分组。
+- 写操作需要 device.plugin.write，且 agent 必须是 root 或有 rtunnel-agent-root 辅助：
   host_set{hostname} 同时写 /etc/hostname 与运行时主机名；time_set{timezone?,ntp?,epoch?} 可以只改其中一项，
   带 epoch 时会临时关掉 NTP 再设时间再恢复；rtc_sync{to=hw|system} 是系统写到 RTC 或 RTC 读回系统。
 - 电源：POST /api/v1/agents/<devid>/power，body {action, password, delay_ms}。要设备 root 密码现场校验，

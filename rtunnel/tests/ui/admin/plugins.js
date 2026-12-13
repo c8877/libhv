@@ -1,4 +1,4 @@
-// 插件页：列表/schema/调用、卸载后 sysop 不可用、重载恢复、页面动态渲染。
+// 插件页：列表/schema/调用、卸载后对应能力不可用、重载恢复、页面动态渲染。
 const h = require('../lib/harness')
 
 ;(async () => {
@@ -6,10 +6,14 @@ const h = require('../lib/harness')
   const { page: p, errs } = await h.openPage(b)
   await h.login(p)
 
-  // 插件走独立入口（路由权限是 device.plugin.read），sysop 仍走 /sysop
-  const sysop = (op, params) => p.request.post(
-    h.A + '/api/v1/agents/' + h.DEV + (String(op).startsWith('plugin_') ? '/plugin' : '/sysop'),
-    { data: { op, params: params || {} } })
+  // 系统运维已并入插件：所有 op 都走 /plugin，插件外的 op 用 plugin_call 包一层
+  const at = h.A + '/api/v1/agents/' + h.DEV + '/plugin'
+  const post = (body) => p.request.post(at, { data: body })
+  const sysop = (op, params) => {
+    const name = String(op)
+    if (name.startsWith('plugin_')) return post({ op: name, params: params || {} })
+    return post({ op: 'plugin_call', params: { id: 'sysop-host', op: name, params: params || {} } })
+  }
 
   const list = await (await sysop('plugin_list')).json()
   const items = (list.data && list.data.items) || []
@@ -62,7 +66,7 @@ const h = require('../lib/harness')
   const undeclared = await (await sysop('plugin_call', { id: 'sysop-host', op: 'nope' })).json()
   h.check('未声明的 op 被拒', undeclared.ok === false && /未声明/.test(undeclared.error || ''), undeclared)
 
-  // 卸载后 sysop 的旧入口也必须一起不可用，不能出现「插件卸了但功能还在」
+  // 卸载后该插件承载的运维能力必须一起不可用，不能出现「插件卸了但功能还在」
   const un = await (await sysop('plugin_unload', { id: 'sysop-host' })).json()
   h.check('卸载 sysop-host', un.ok === true, un.error || '')
   const afterUnload = await (await sysop('host', {})).json()
@@ -72,7 +76,7 @@ const h = require('../lib/harness')
   const back = await (await sysop('plugin_reload', { id: 'sysop-host' })).json()
   h.check('重载 sysop-host', back.ok === true, back.error || '')
   const afterReload = await (await sysop('host', {})).json()
-  h.check('重载后 sysop 恢复', afterReload.ok === true, afterReload.error || '')
+  h.check('重载后能力恢复', afterReload.ok === true, afterReload.error || '')
 
   const badInstall = await (await sysop('plugin_install', { path: '/tmp/not-exist.so' })).json()
   h.check('安装不存在的文件被拒', badInstall.ok === false && /不存在/.test(badInstall.error || ''), badInstall)

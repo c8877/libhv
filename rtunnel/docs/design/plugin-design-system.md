@@ -516,6 +516,22 @@ schema 字段（设计视角，完整定义见 `plugin-ui.md` §3）：
 
 ---
 
+## 11.1 运维入口收敛（已完成）
+
+设备页只保留「插件」一个运维入口，旧的 `SysopPanel` / `PeripheralsGroup` /
+`DevicePanel` 与 `POST /api/v1/agents/:devid/sysop` 已删除：
+
+- 旧深链 `?tab=sysop&cat=…&peri=…` 由 `device-nav.js` 改写成
+  `?tab=plugins&plugin=…&group=…`，命令面板与页面共用同一份映射。
+- 权限收为 `device.plugin.read` / `device.plugin.write`；`device.sysop.*` 从资源字典
+  移除，旧组授权在种子阶段自动清理，超级组不受影响。
+- 条目名称/备注迁到 `GET/PUT /api/v1/agents/:devid/plugin-meta`，表由 `plugin-meta`
+  承载；表格用 `meta_scope` + `meta_key` 声明可标注的列。
+- 表单 AI 辅助迁到插件卡片：`ai_form`（整表）+ 字段级 ✦，`ai_focus` 处理字段名与
+  提示词键不一致（如 `rollback_sec → rollback`），`ai_skip` 跳过接口选择等不可推断项。
+- 新增 [`plugin-dev.md`](plugin-dev.md) 描述从源码到设备的完整流程，构建期校验
+  `plugin.json` 与 `kDesc` 版本一致。
+
 ## 12. 准入清单（新增界面元素前先过一遍）
 
 - [ ] 用的词在 §3.4 表里吗？没有就补表，不要临时造词。

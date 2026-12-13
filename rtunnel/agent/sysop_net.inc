@@ -28,7 +28,10 @@ json opIp(const json& p) {
                         row["ifname"] = ifname;
                         row["family"] = ai[k].value("family", std::string());
                         row["address"] = ai[k].value("local", std::string());
-                        row["prefixlen"] = ai[k].value("prefixlen", 0);
+                        int plen = ai[k].value("prefixlen", 0);
+                        row["prefixlen"] = plen;
+                        // 删除地址时直接用这一份，不必让前端再拼一次
+                        row["cidr"] = row["address"].get<std::string>() + "/" + std::to_string(plen);
                         row["scope"] = ai[k].value("scope", std::string());
                         rows.push_back(row);
                     }

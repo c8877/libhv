@@ -589,8 +589,8 @@ public:
     bool metricSeriesAck(const std::string& devid, long long revision);
     bool ttyList(const std::string& devid, std::string& json_out);
     // 系统运维条目的显示名称与备注（relay 侧元数据）；name/note 都为空时删除该行
-    bool sysopMetaList(const std::string& devid, std::string& json_out);
-    bool sysopMetaSet(const std::string& devid, const std::string& scope, const std::string& item_key,
+    bool pluginMetaList(const std::string& devid, std::string& json_out);
+    bool pluginMetaSet(const std::string& devid, const std::string& scope, const std::string& item_key,
                       const std::string& name, const std::string& note,
                       const std::string& by, long long now_ms, std::string& err);
     bool ttyDevids(std::vector<std::string>& out);

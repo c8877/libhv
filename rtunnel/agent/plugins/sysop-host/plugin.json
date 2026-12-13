@@ -1,10 +1,10 @@
 {
   "id": "sysop-host",
   "name": "主机与系统",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "arch": "all",
   "description": "设备信息、主机名与时间、资源限制、崩溃转储、RTC",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "确认文案去掉重复动词，主机信息标注手动刷新"
+  "changelog": "core 配置可直接修改；资源限制接入 AI 辅助"
 }

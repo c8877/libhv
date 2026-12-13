@@ -6,7 +6,6 @@ import { SCENARIOS } from './nmap-scenarios.js'
 export const DEVICE_TABS = [
   { name: 'overview', label: '概览', icon: 'Odometer', kw: 'overview 状态 总览 cpu 内存 负载' },
   { name: 'file', label: '文件', icon: 'FolderOpened', kw: 'file 文件 目录 上传 下载' },
-  { name: 'sysop', label: '系统运维', icon: 'Tools', kw: 'sysop 运维 诊断 权限 防火墙 用户 外设' },
   { name: 'net', label: '网络', icon: 'Share', kw: 'net 网络 网卡 tcp udp 路由' },
   { name: 'monitor', label: '监控', icon: 'TrendCharts', kw: 'monitor 监控 指标 曲线' },
   { name: 'tty', label: '串口', icon: 'Link', kw: 'tty serial 串口 波特率' },
@@ -19,22 +18,34 @@ export const DEVICE_TABS = [
 export const TAB_GROUPS = [
   { key: 'state', label: '状态', items: ['overview', 'monitor'] },
   { key: 'data', label: '数据', items: ['file'] },
-  { key: 'system', label: '系统', items: ['sysop', 'net', 'plugins'] },
+  { key: 'system', label: '系统', items: ['net', 'plugins'] },
   { key: 'periph', label: '外设', items: ['tty', 'lan'] },
   { key: 'meta', label: '信息', items: ['caps'] },
 ]
 
-// 系统运维内的分组，name 与 SysopPanel 的 el-tab-pane 一致
-export const SYSOP_GROUPS = [
-  { name: 'host', label: '设备', kw: 'device host 主机名 时间 时区 ntp rtc 电源 重启 关机' },
-  { name: 'diag', label: '进程诊断', kw: 'diag strace 诊断 跟踪 进程' },
-  { name: 'sysdiag', label: '系统诊断', kw: 'sysdiag 系统诊断 dmesg 日志' },
-  { name: 'limits', label: '资源限制', kw: 'limits ulimit 资源 限制 coredump' },
-  { name: 'fw', label: '防火墙', kw: 'fw firewall iptables 防火墙' },
-  { name: 'net', label: '网络配置', kw: 'net 网络 地址 路由 配置 ping' },
-  { name: 'users', label: '用户', kw: 'users 用户 账号 会话' },
-  { name: 'dev', label: '外设', kw: 'peripheral 外设 串口 gpio usb 4g wifi 蓝牙 i2c spi' },
+// 系统运维已并入插件页：这里只剩「搜索词 → 插件」的索引，命令面板和旧深链共用。
+// 老链接的 cat/peri 通过 LEGACY_CAT 映射到 plugin/group，不再有独立的运维页签。
+export const SYSOP_ENTRIES = [
+  { label: '设备与时钟', plugin: 'sysop-host', kw: 'device host 主机名 时间 时区 ntp rtc 电源 重启 关机' },
+  { label: '诊断', plugin: 'sysop-proc', kw: 'diag sysdiag strace dmesg 日志 诊断 跟踪 进程' },
+  { label: '资源限制', plugin: 'sysop-host', kw: 'limits ulimit rlimit 资源 限制 coredump' },
+  { label: '防火墙', plugin: 'sysop-sec', kw: 'fw firewall iptables 防火墙' },
+  { label: '网络配置', plugin: 'sysop-net', kw: 'net 网络 地址 路由 配置 ping dhcp' },
+  { label: '账号', plugin: 'sysop-sec', kw: 'users 用户 账号 会话 锁定' },
+  { label: '外设', plugin: 'sysop-dev', kw: 'peripheral 外设 串口 gpio usb 4g wifi 蓝牙 i2c spi' },
 ]
+
+// 旧 URL 的 cat → 插件：?tab=sysop&cat=host 这类链接不能再落到一个不存在的页签。
+const LEGACY_CAT = {
+  host: { plugin: 'sysop-host' },
+  diag: { plugin: 'sysop-proc' },
+  sysdiag: { plugin: 'sysop-proc' },
+  limits: { plugin: 'sysop-host' },
+  fw: { plugin: 'sysop-sec' },
+  net: { plugin: 'sysop-net' },
+  users: { plugin: 'sysop-sec' },
+  dev: { plugin: 'sysop-dev', groupFromPeri: true },
+}
 
 // 外设分组（在 sysop 的 dev 组内）
 export const PERIPHERAL_GROUPS = [
@@ -68,20 +79,14 @@ export function tabLabel(name) {
   return t ? t.label : name
 }
 
-export function sysopLabel(name) {
-  const g = SYSOP_GROUPS.find((x) => x.name === name)
-  return g ? g.label : name
-}
-
 // ---------------------------------------------------------------- 设备页 URL
 // 设备页的所有层级都在 hash 的 query 里，前进/后退才能一层层退回去：
-//   tab  主页签（概览省略）        cat  系统运维分组（仅 tab=sysop）
-//   peri 外设分组（仅 cat=dev）    sub  子页（网络 scope / 监控视图 / 局域网场景）
-//   path 文件管理器当前目录（仅 tab=file）
-//   plugin 插件页当前插件（仅 tab=plugins；默认插件不写）
+//   tab   主页签（概览省略）       plugin 插件页当前插件（仅 tab=plugins；默认插件不写）
+//   group 插件内分组（仅 tab=plugins）  sub 子页（网络 scope / 监控视图 / 局域网场景）
+//   path  文件管理器当前目录（仅 tab=file）
 // 默认值不写进 URL；无关层级自动清掉，避免复制链接带上一堆状态。
+// 旧的 tab=sysop&cat=..&peri=.. 链接在读入时改写成插件页，不保留第二套层级。
 const TAB_NAMES = new Set(DEVICE_TABS.map((t) => t.name))
-const SYSOP_NAMES = new Set(SYSOP_GROUPS.map((g) => g.name))
 const PERI_NAMES = new Set(PERIPHERAL_GROUPS.map((g) => g.name))
 const NET_NAMES = new Set(NET_SCOPES.map((s) => s.name))
 const MONITOR_NAMES = new Set(MONITOR_VIEWS.map((v) => v.value))
@@ -106,15 +111,21 @@ function subValid(tab, sub) {
   return false
 }
 
+// 旧系统运维深链 → 插件页：cat 决定插件，外设的 peri 决定插件内的分组。
+function legacySysop(query) {
+  const m = LEGACY_CAT[str(query.cat)] || LEGACY_CAT.host
+  const peri = str(query.peri)
+  return {
+    plugin: m.plugin,
+    group: m.groupFromPeri && PERI_NAMES.has(peri) ? peri : '',
+  }
+}
+
 export function readDeviceNav(query = {}, opts = {}) {
   const isLocal = !!opts.isLocal
   let tab = str(query.tab)
+  if (tab === 'sysop') tab = 'plugins'
   if (!TAB_NAMES.has(tab) || (isLocal && tab === 'lan')) tab = 'overview'
-
-  const catRaw = str(query.cat)
-  const cat = SYSOP_NAMES.has(catRaw) ? catRaw : 'host'
-  const periRaw = str(query.peri)
-  const peri = cat === 'dev' && PERI_NAMES.has(periRaw) ? periRaw : ''
 
   let sub = str(query.sub)
   if (!subValid(tab, sub) || SUB_DEFAULTS.has(sub)) sub = ''
@@ -122,9 +133,17 @@ export function readDeviceNav(query = {}, opts = {}) {
   const p = str(query.path)
   const path = tab === 'file' && p.startsWith('/') && p !== '/' ? p : ''
 
-  const plugin = tab === 'plugins' && pluginValid(str(query.plugin)) ? str(query.plugin) : ''
+  let plugin = tab === 'plugins' && pluginValid(str(query.plugin)) ? str(query.plugin) : ''
+  let group = tab === 'plugins' && str(query.group) ? str(query.group) : ''
+  if (tab === 'plugins' && str(query.tab) === 'sysop') {
+    const legacy = legacySysop(query)
+    plugin = legacy.plugin
+    group = legacy.group
+  }
+  // 插件 id 还没解析出来时，分组没有归属，丢掉
+  if (!plugin) group = ''
 
-  return { tab, cat, peri, sub, path, plugin }
+  return { tab, group, sub, path, plugin }
 }
 
 // 由当前 query 与 patch 生成规范化 query；无关层级会被删除，默认值不写入。
@@ -134,18 +153,9 @@ export function deviceNavQuery(baseQuery = {}, patch = {}, opts = {}) {
   for (const k of ['tab', 'cat', 'peri', 'sub', 'path', 'plugin']) delete q[k]
 
   let tab = patch.tab !== undefined ? patch.tab : str(baseQuery.tab)
+  if (tab === 'sysop') tab = 'plugins'
   if (!TAB_NAMES.has(tab) || (isLocal && tab === 'lan')) tab = 'overview'
   if (tab !== 'overview') q.tab = tab
-
-  if (tab === 'sysop') {
-    let cat = patch.cat !== undefined ? patch.cat : str(baseQuery.cat)
-    if (!SYSOP_NAMES.has(cat)) cat = 'host'
-    q.cat = cat
-    if (cat === 'dev') {
-      const peri = patch.peri !== undefined ? patch.peri : str(baseQuery.peri)
-      if (PERI_NAMES.has(peri)) q.peri = peri
-    }
-  }
 
   const sub = patch.sub !== undefined ? patch.sub : str(baseQuery.sub)
   if (subValid(tab, sub) && !SUB_DEFAULTS.has(sub)) q.sub = sub
@@ -155,14 +165,21 @@ export function deviceNavQuery(baseQuery = {}, patch = {}, opts = {}) {
     if (typeof p === 'string' && p.startsWith('/') && p !== '/') q.path = p
   }
   if (tab === 'plugins') {
-    const pl = patch.plugin !== undefined ? patch.plugin : str(baseQuery.plugin)
+    let pl = patch.plugin !== undefined ? patch.plugin : str(baseQuery.plugin)
+    let g = patch.group !== undefined ? patch.group : str(baseQuery.group)
+    if (str(patch.tab) === 'sysop' || str(baseQuery.tab) === 'sysop') {
+      const legacy = legacySysop({ cat: patch.cat !== undefined ? patch.cat : baseQuery.cat, peri: patch.peri !== undefined ? patch.peri : baseQuery.peri })
+      pl = legacy.plugin
+      g = legacy.group
+    }
     if (pluginValid(pl)) q.plugin = pl
+    if (pl && g) q.group = g
   }
   return q
 }
 
 // query 只用来比较导航层级，键顺序与类型不同也算不同
 export function sameNavQuery(a = {}, b = {}) {
-  const keys = ['tab', 'cat', 'peri', 'sub', 'path', 'plugin']
+  const keys = ['tab', 'group', 'sub', 'path', 'plugin']
   return keys.every((k) => str(a[k]) === str(b[k]))
 }

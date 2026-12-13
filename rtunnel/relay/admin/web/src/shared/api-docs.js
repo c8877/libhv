@@ -105,32 +105,8 @@ export const DOCS = [
     resp: `{ "op": "signal", "ok": true, "pid": 812, "signal": 15 }`,
   },
   {
-    group: 'device', method: 'POST', path: '/api/v1/agents/:devid/sysop', minRole: 'operator',
-    summary: '系统运维查询与控制（strace / limits / 防火墙 / 网络 / 用户 / 硬件）',
-    params: [
-      { name: 'devid', in: 'path', desc: '设备 ID' },
-      { name: 'op', in: 'body', desc: '只读：info / limits / coredump / strace / firewall / ip / ping / users / usb / gpio / gpio_read / wpa / rtc；'
-        + '控制：net_link / net_rename / net_addr_add / net_addr_del / gpio_apply / gpio_release / rtc_sync / '
-        + 'rlimit_set / core_set / user_lock / fw_add / fw_del' },
-      { name: 'params', in: 'body', desc: '只读：limits{pid} / strace{pid,seconds,lines,filter} / ip{scope} / ping{host,count} / '
-        + 'gpio{chip}（列出该芯片所有引脚）/ gpio_read{num} / wpa{iface}；'
-        + '控制：net_link{ifname,action=up|down} / net_rename{ifname,name} / net_addr_add|del{ifname,cidr} / '
-        + 'gpio_apply{num,direction=in|out,value=0|1,active_low=0|1,drive=push-pull|open-drain|open-source} / '
-        + 'gpio_release{num} / rtc_sync{to=hw|system} / '
-        + 'rlimit_set{pid,key,soft,hard}（数字或 unlimited）/ core_set{pattern,uses_pid} / '
-        + 'user_lock{name,action=lock|unlock} / fw_add{chain,spec} / fw_del{id}' },
-    ],
-    note: '只读需要 device.sysop.read，控制操作另需 device.sysop.write 并写审计；agent 非 root 时控制操作返回「需要 root 权限」。'
-      + 'GPIO 走 /dev/gpiochipN 的 linehandle，句柄由 agent 持有：gpio_apply 即申请或重配，gpio_release 释放，'
-      + 'gpio_read 在被其他程序占用时会失败。firewall 返回结构化 chains/rules，只有 nftables 与 iptables 可增删；'
-      + 'chain 与 id 都来自上一次读取的结果，参数不接受任意表名。argv 由设备侧按白名单拼装，参数做类型、枚举与范围校验；'
-      + '结果约 30KB 上限，超出返回「结果过大」；agent 过旧返回 501',
-    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n     -d '{"op":"ip","params":{"scope":"addr"}}' "$RT/api/v1/agents/mp135/sysop"`,
-    resp: `{ "ok": true, "op": "ip", "data": { "scope": "addr", "parsed": true, "rows": [{ "ifname": "eth0", "family": "inet", "address": "192.168.1.135", "prefixlen": 24, "scope": "global" }] } }`,
-  },
-  {
     group: 'device', method: 'POST', path: '/api/v1/agents/:devid/plugin', minRole: 'operator',
-    summary: '设备插件：列表 / 界面 schema / 调用 / 安装与生命周期',
+    summary: '设备插件：列表 / 界面 schema / 调用 / 安装与生命周期（系统运维的唯一入口）',
     params: [
       { name: 'devid', in: 'path', desc: '设备 ID' },
       { name: 'op', in: 'body', desc: 'plugin_list / plugin_schema / plugin_call（只读）/ '
@@ -139,23 +115,25 @@ export const DOCS = [
         + 'plugin_install{path}；生命周期{id}' },
     ],
     note: '读操作需要 device.plugin.read，写操作需要 device.plugin.write；安装只接受设备 file_dir 或 /tmp 下的 '
-      + 'lib<id>.so；插件调用复用 SYSOP 通道，结果同样受 30KB 限制；写操作写入审计',
-    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n     -d '{"op":"plugin_call","params":{"id":"sysop","op":"info"}}' "$RT/api/v1/agents/mp135/plugin"`,
-    resp: `{ "ok": true, "data": { "agent_pid": 812, "kernel": "5.15.0", "priv": "helper" } }`,
+      + 'lib<id>.so；插件调用走设备插件桥，结果同样受 30KB 限制；写操作写入审计。'
+      + '服务、网络、账号、外设等所有设备运维能力都通过 plugin_call / plugin_call_write 进入，'
+      + '没有独立的 sysop 接口',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n     -d '{"op":"plugin_call","params":{"id":"sysop-host","op":"host"}}' "$RT/api/v1/agents/mp135/plugin"`,
+    resp: `{ "ok": true, "data": { "hostname": "mp135", "kernel": "5.15.0", "timezone": "CST-8" } }`,
   },
   {
-    group: 'device', method: 'GET', path: '/api/v1/agents/:devid/sysop/meta', minRole: 'operator',
-    summary: '系统运维条目的自定义名称与备注',
+    group: 'device', method: 'GET', path: '/api/v1/agents/:devid/plugin-meta', minRole: 'operator',
+    summary: '插件条目的自定义名称与备注',
     params: [
       { name: 'devid', in: 'path', desc: '设备 ID' },
     ],
-    note: '需要 device.sysop.read；元数据存管理端数据库，不写设备。scope 见 PUT 说明，key 为条目原始标识',
-    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/agents/mp135/sysop/meta"`,
+    note: '需要 device.plugin.read；元数据存管理端数据库，不写设备。scope 见 PUT 说明，key 为条目原始标识',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/agents/mp135/plugin-meta"`,
     resp: `{ "ok": true, "items": [{ "scope": "ip", "key": "eth0", "name": "上联口", "note": "接核心交换机", "updated_ms": 1764750000000 }] }`,
   },
   {
-    group: 'device', method: 'PUT', path: '/api/v1/agents/:devid/sysop/meta', minRole: 'operator',
-    summary: '设置系统运维条目的名称与备注',
+    group: 'device', method: 'PUT', path: '/api/v1/agents/:devid/plugin-meta', minRole: 'operator',
+    summary: '设置插件条目的名称与备注',
     params: [
       { name: 'devid', in: 'path', desc: '设备 ID' },
       { name: 'scope', in: 'body', desc: 'ip / users / usb / gpio / rtc / fw' },
@@ -163,9 +141,9 @@ export const DOCS = [
       { name: 'name', in: 'body', desc: '显示名称，最长 40 字，留空则显示原始标识' },
       { name: 'note', in: 'body', desc: '备注，最长 400 字' },
     ],
-    note: '需要 device.sysop.meta 并写审计；name 与 note 都为空时删除该条元数据。'
+    note: '需要 device.plugin.write 并写审计；name 与 note 都为空时删除该条元数据。'
       + '本地设备页没有元数据库，该接口只在管理台可用',
-    curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n     -d '{"scope":"ip","key":"eth0","name":"上联口","note":"接核心交换机"}' "$RT/api/v1/agents/mp135/sysop/meta"`,
+    curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n     -d '{"scope":"ip","key":"eth0","name":"上联口","note":"接核心交换机"}' "$RT/api/v1/agents/mp135/plugin-meta"`,
     resp: `{ "ok": true, "item": { "scope": "ip", "key": "eth0", "name": "上联口", "note": "接核心交换机", "updated_ms": 1764750000000 } }`,
   },
   {

@@ -74,6 +74,37 @@ for (const file of walk(webSrc)) {
   pages.set(file, { keys, models })
 }
 
+// 插件表单不在 .vue 里：schema 是插件 .cpp 里内嵌的 JSON。这里按「一个表单卡」
+// 单独校验，避免同一文件里另一张表的字段把缺失项掩盖掉。
+const pluginDir = join(root, 'agent/plugins')
+function pluginFiles(dir, out = []) {
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name)
+    if (statSync(p).isDirectory()) pluginFiles(p, out)
+    else if (name.endsWith('.cpp')) out.push(p)
+  }
+  return out
+}
+for (const file of pluginFiles(pluginDir)) {
+  const src = readFileSync(file, 'utf8')
+  for (const m of src.matchAll(/R"JSON\(([\s\S]*?)\)JSON"/g)) {
+    let ui = null
+    try { ui = JSON.parse(m[1]) } catch (e) { continue }
+    if (!ui || !Array.isArray(ui.nav)) continue
+    for (const nav of ui.nav) {
+      for (const card of nav.cards || []) {
+        if (!card || card.type !== 'form' || !card.ai_form) continue
+        const keys = new Set([card.ai_form])
+        // ai_map / ai_focus 声明了「提示词字段 ↔ 表单字段」的改名，两边都算这张表能接住的字段
+        const models = new Set((card.fields || []).map((f) => f && f.key).filter(Boolean))
+        for (const k of Object.keys(card.ai_map || {})) models.add(k)
+        for (const f of card.fields || []) if (f && f.ai_focus) models.add(f.ai_focus)
+        pages.set(file + '#' + (card.id || nav.id || 'form'), { keys, models })
+      }
+    }
+  }
+}
+
 let errors = 0
 let warns = 0
 const err = (msg) => { errors++; console.error('FAIL ' + msg) }

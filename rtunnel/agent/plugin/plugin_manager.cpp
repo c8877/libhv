@@ -1036,14 +1036,14 @@ CallResult call(const std::string& id, const std::string& op, const std::string&
     CallResult r;
     auto e = findEntry(id);
     if (!e) {
-        r.body = json{{"ok", false}, {"error", "插件不存在"}}.dump();
+        r.body = json{{"ok", false}, {"error", "插件不存在（" + id + "）"}}.dump();
         return r;
     }
     bool declared = false;
     {
         std::lock_guard<std::mutex> lk(e->mu);
         if (!e->info.loaded || e->dropping) {
-            r.body = json{{"ok", false}, {"error", e->info.error.empty() ? "插件未加载" : e->info.error}}.dump();
+            r.body = json{{"ok", false}, {"error", e->info.error.empty() ? "插件未加载（" + id + "）" : e->info.error}}.dump();
             return r;
         }
         for (auto& o : e->info.ops) {
@@ -1063,7 +1063,7 @@ CallResult call(const std::string& id, const std::string& op, const std::string&
     {
         std::unique_lock<std::mutex> lk(e->mu);
         if (!e->info.loaded || e->dropping) {
-            r.body = json{{"ok", false}, {"error", "插件未加载"}}.dump();
+            r.body = json{{"ok", false}, {"error", "插件未加载（" + id + "）"}}.dump();
             return r;
         }
         invoke = e->invoke;
@@ -1106,7 +1106,7 @@ bool streamSpec(const std::string& id, const std::string& op, const std::string&
                 std::string& spec, std::string& err) {
     auto e = findEntry(id);
     if (!e) {
-        err = "插件不存在";
+        err = "插件不存在（" + id + "）";
         return false;
     }
     rt_plugin_stream_fn streamfn = nullptr;
@@ -1114,7 +1114,7 @@ bool streamSpec(const std::string& id, const std::string& op, const std::string&
     {
         std::lock_guard<std::mutex> lk(e->mu);
         if (!e->info.loaded || e->dropping) {
-            err = e->info.error.empty() ? "插件未加载" : e->info.error;
+            err = e->info.error.empty() ? "插件未加载（" + id + "）" : e->info.error;
             return false;
         }
         if (!e->streamfn) {
@@ -1331,7 +1331,7 @@ bool install(const std::string& filename, const std::string& data, std::string& 
 bool load(const std::string& id, std::string& err) {
     auto e = findEntry(id);
     if (!e) {
-        err = "插件不存在";
+        err = "插件不存在（" + id + "）";
         return false;
     }
     bool ok = doLoad(id, e, err);
@@ -1347,7 +1347,7 @@ bool load(const std::string& id, std::string& err) {
 bool unload(const std::string& id, std::string& err) {
     auto e = findEntry(id);
     if (!e) {
-        err = "插件不存在";
+        err = "插件不存在（" + id + "）";
         return false;
     }
     doUnload(e);
@@ -1367,7 +1367,7 @@ bool unload(const std::string& id, std::string& err) {
 bool reload(const std::string& id, std::string& err) {
     auto e = findEntry(id);
     if (!e) {
-        err = "插件不存在";
+        err = "插件不存在（" + id + "）";
         return false;
     }
     doUnload(e);
@@ -1387,7 +1387,7 @@ bool reload(const std::string& id, std::string& err) {
 bool enable(const std::string& id, std::string& err) {
     auto e = findEntry(id);
     if (!e) {
-        err = "插件不存在";
+        err = "插件不存在（" + id + "）";
         return false;
     }
     bool ok = doLoad(id, e, err);
@@ -1403,7 +1403,7 @@ bool enable(const std::string& id, std::string& err) {
 bool remove(const std::string& id, std::string& err) {
     auto e = findEntry(id);
     if (!e) {
-        err = "插件不存在";
+        err = "插件不存在（" + id + "）";
         return false;
     }
     bool only_builtin = true;
@@ -1435,7 +1435,7 @@ bool remove(const std::string& id, std::string& err) {
 bool activate(const std::string& id, const std::string& version, std::string& err) {
     auto e = findEntry(id);
     if (!e) {
-        err = "插件不存在";
+        err = "插件不存在（" + id + "）";
         return false;
     }
     std::string target = version;
@@ -1515,7 +1515,7 @@ bool rollback(const std::string& id, const std::string& version, std::string& er
 bool removeVersion(const std::string& id, const std::string& version, std::string& err) {
     auto e = findEntry(id);
     if (!e) {
-        err = "插件不存在";
+        err = "插件不存在（" + id + "）";
         return false;
     }
     if (!validVersion(version)) {

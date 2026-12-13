@@ -121,7 +121,7 @@ bool AdminDb::migrate(std::string& err) {
         " mtime_ms INTEGER NOT NULL DEFAULT 0,"
         " sha256 TEXT NOT NULL DEFAULT '');"
         // 系统运维条目的显示名称与备注：只存在 relay，不写设备；条目按 scope+item_key 定位
-        "CREATE TABLE IF NOT EXISTS sysop_meta("
+        "CREATE TABLE IF NOT EXISTS plugin_meta("
         " devid TEXT NOT NULL,"
         " scope TEXT NOT NULL,"
         " item_key TEXT NOT NULL,"
@@ -130,7 +130,7 @@ bool AdminDb::migrate(std::string& err) {
         " updated_by TEXT NOT NULL DEFAULT '',"
         " updated_ms INTEGER NOT NULL DEFAULT 0,"
         " PRIMARY KEY(devid,scope,item_key));"
-        "CREATE INDEX IF NOT EXISTS idx_sysop_meta_devid ON sysop_meta(devid);"
+        "CREATE INDEX IF NOT EXISTS idx_plugin_meta_devid ON plugin_meta(devid);"
         "CREATE TABLE IF NOT EXISTS metric_series_config("
         " devid TEXT NOT NULL,"
         " series TEXT NOT NULL,"

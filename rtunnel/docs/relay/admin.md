@@ -71,7 +71,7 @@ JSON 序列化转义）、`apiBad` / `apiNotFound` / `apiOk`；body 用 `reqObj(
 |---|---|---|
 | 工作台 | AI 助手（`/`） | 自然语言问平台、设备、告警；可提议作业与自愈规则 |
 | 工作台 | 概览 | 待处理磁贴（告警/待审批/失败任务/证书到期）、KPI、事件流、AI 诊断 |
-| 设备与链路 | 设备 | 在线设备列表、详情（概览/存储/文件/服务/进程/系统运维/网络/监控/串口/局域网/能力） |
+| 设备与链路 | 设备 | 在线设备列表、详情（概览/文件/网络/监控/串口/局域网/能力/插件） |
 | 设备与链路 | 客户端 | `a:<user>` 列表，Shell 按钮按需拉起 agent |
 | 设备与链路 | 会话 | 实时会话、流量、踢会话 |
 | 设备与链路 | 中继列表 | 地址字典 + 下发列表 + 同步任务（见 [`README.md`](README.md)） |
@@ -122,7 +122,7 @@ JSON 序列化转义）、`apiBad` / `apiNotFound` / `apiOk`；body 用 `reqObj(
 |---|---|---|
 | admin | 超级管理员（super） | 全部资源 + 全部设备 |
 | manager | 管理员 | 除系统设置写、关机、证书写、删账号、计费写外的全部资源（全局权限默认开） |
-| operator | 操作员 | 设备查看/终端/端口转发/服务/串口读写/进程查看与信号/系统运维查询与控制/远程执行/改名、文件读写、分发读、仓库读写、字典读、账号读、设置读、用量读、告警读 |
+| operator | 操作员 | 设备查看/终端/端口转发/服务/串口读写/进程查看与信号/插件查看/远程执行/改名、文件读写、分发读、仓库读写、字典读、账号读、设置读、用量读、告警读 |
 | viewer | 观察者 | 设备查看、串口读、进程查看、设置读、告警读 |
 
 资源分「设备级」与「全局」两类：仓库 `repo.*`、中继 `relay.*`、字典/权限组/账号/令牌/
@@ -234,74 +234,39 @@ agent 连 relay 的门槛在「设置 → 接入安全」配置，0–3 四级�
 
 ## 设备详情页
 
-- 单层 tab：概览 / 存储 / 文件 / 服务 / 进程 / 系统运维 / 网络 / 监控 / 串口 / 局域网 / 能力。
-  非活动 tab 不挂载、不请求，首次进入才加载，之后保留状态。
+- 单层 tab：概览 / 文件 / 网络 / 监控 / 串口 / 局域网 / 能力 / 插件。
+  非活动 tab 不挂载、不请求，首次进入才加载，之后保留状态；设备运维全部在「插件」里。
 - 一级 tab 同步到 URL 的 `?tab=`，刷新后保持，前进/后退可切。
 - 摘要条（设备名、agent 版本、连接信息、流量、采集时间）与 tab 一起吸顶。
 - 概览：CPU/内存/负载/网络四个 KPI、CPU/内存趋势、存储用量、网卡、会话、系统信息与
   mTLS 证书状态。
 - 表格默认 10 行/页，可选 5/10/20/50；进程、服务、网络、分发/OTA 任务在服务端排序后分页，
   只回当前页；网卡/串口/文件列表在浏览器端排序。数值列默认降序、文本列默认升序。
-- 「系统运维」的第一组是「设备」：身份（主机名，写 `/etc/hostname` + 运行时）、时间与时钟（设备时间与
-  偏差、时区、NTP 状态与开关、按时间点校时、RTC 读写）、电源（重启/关机，需 root 密码）、Agent 能力摘要。
-  数据来自 sysop 的 `host`/`info`，写操作走 `host_set`/`time_set`/`rtc_sync`，权限 `device.sysop.write`。
-- 「系统运维」tab：分「设备 / 进程诊断 / 系统诊断 / 资源限制 / 防火墙 / 网络 / 用户 / 外设」八组。
-  查询：strace 附加（pid、持续 1–20s、syscall 过滤、保留行数）、coredump（core_pattern 与已有 core）、
-  rlimit 表、防火墙（nft/iptables/ufw/firewalld 自动探测）、ip 地址/链路/路由/邻居、ping、
-  passwd 与在线会话。外设组先给硬件概览（串口/GPIO/USB/4G/Wi-Fi/蓝牙/I2C/SPI 的检测状态），
-  再按分组给串口清单、GPIO 芯片与引脚、USB 设备、4G 模块与 APN 拨号（`modem`/`modem_set`）、
-  Wi-Fi 网卡与扫描连接（`wifi`/`wifi_set`）、蓝牙适配器与 BLE 扫描（`ble`/`ble_set`）、
-  I2C 总线与地址扫描（`i2c`）、SPI 节点（`spi`）。4G/Wi-Fi/蓝牙没接硬件时状态显示「未检测到」，
-  配置界面仍然可用，接上硬件后刷新即生效。
-  argv 全部由 agent 按 op 白名单拼装，不经过 shell；
-  参数做类型、枚举与范围校验；agent 非 root 时失败原因会显示在对应面板。
-  控制：网口启用/停用与改名、地址增删、静态地址与 DHCP 切换、路由增删、GPIO 申请/重配/释放、
-  RTC 与系统时间互校、rlimit 调整、core_pattern 修改、账号锁定/解锁、防火墙规则增删。
-- 「系统诊断」（`diag` op）：一个 op 带 `cmd` 选固定白名单命令，argv 由 agent 拼装，用户只提供
-  目标地址 / 接口名 / 行数 / 日志关键字。系统类 `uname/uptime/timedate/units_failed/units_running/
-  modules/cmdline/kernel_taint`；内核与日志 `dmesg/journal/interrupts/softirqs/thermal/sensors`；
-  进程 `ps/top/vmstat`；存储 `df/df_inode/lsblk/mounts/iostat`；网络 `sockets/dns/traceroute/
-  ethtool/iw`；硬件 `lspci/lsusb/cpuinfo/meminfo`；`sysinfo` 返回结构化概览（负载、内存、根分区、
-  SoC 温度）。输出按 14KB 截断，busybox 缺参数的命令（如 `netstat -p`）会自动退回可移植写法。
-- 静态地址配置（`net_config` / `net_static` / `net_dhcp` / `net_confirm` / `net_rollback`）：
-  只持久化 systemd-networkd 与 NetworkManager，其它栈（netplan / ifupdown / ConnMan）明确提示
-  不代写，避免和已有配置互相覆盖。networkd 写 `/etc/systemd/network/10-rtunnel-<if>.network`
-  （DHCP 与静态共用一个文件，切换时覆盖），应用走 `networkctl reload` + `reconfigure <if>`；
-  NM 用 `nmcli con mod` + `con up`。**每次应用默认带 120 秒回滚窗口**：窗口内没点「保留此配置」
-  就恢复原文件并重新应用，防止把管理通道自己切断后回不去；`rollback_sec=0` 可关闭。
-  地址只接受 CIDR，网关/DNS 做协议族与 IP 校验，`lo` 不允许改。
-- 路由：`route_add` / `route_del` 走 `ip route replace|del`，参数是 `dst`（`default` 或 CIDR）、
-  `via`、`dev`、`metric`；属于运行时配置，重启后恢复（持久默认网关写进静态地址配置的 `Gateway`）。
-  控制项只在 `info.root` 为真时出现，执行前二次确认，每次写操作落一条审计；`lo` 不允许
-  停用、改名或删地址。agent 以 `rtunnel` 运行时，这些 op 会转发给 root 辅助服务
-  `rtunnel-agent-root`（`info.priv=helper`）；辅助服务不可用时控制项直接给出原因，
-  只读项在本地降级。GPIO 统一走 `/dev/gpiochipN` 的 linehandle（sysfs export 在 STM32
-  这类板子上会先 claim pinctrl 再因 EXTI 冲突失败，并把引脚漏在已申请状态）。
-  - rlimit：按 `/proc/<pid>/limits` 的条目改软/硬限制，走 `prlimit64`，值可填数字或
-    `unlimited`；提高硬限制需要 CAP_SYS_RESOURCE（root），只影响目标进程，重启即恢复。
-  - core_pattern：直接写 `/proc/sys/kernel/core_pattern` 与 `core_uses_pid`，界面提供本地
-    文件、/var/crash、systemd-coredump 管道三种模板；以 `|` 开头的值交给管道程序处理。
-  - 账号：密码字段以 `!`/`*` 开头视为锁定；`has_password` 表示去掉 `!` 后是否还有真实密码。
-    用 `passwd -l/-u`（缺失时退回 `usermod -L/-U`）；空密码与 `*` 账号只能锁定不能解锁
-    （界面标「无密码」且不给解锁按钮），不允许操作 uid 0，`/etc/shadow` 读不到时不给按钮。
-  - 防火墙：读取时把 `nft -a list ruleset` 或 `iptables -S` 拆成 `chains`/`rules`；添加只接受
-    列表里的链 id 和受限字符集的表达式，删除用上一次读到的规则 id（nft 用 handle，iptables 用
-    原始规则文本）。ufw / firewalld 只读展示，不做结构化编辑。
-- 服务与进程控制、电源：同样需要 root。agent 以 `rtunnel` 运行时，`systemctl start/stop/restart/
-  enable/disable/mask/unmask`、`journalctl -u`、对他人的进程发信号、重启/关机、root 口令校验
-  全部转给 `rtunnel-agent-root`；helper 侧会再校验一次 unit 名、verb 枚举、`pid>1`、信号范围，
-  且不允许对 agent / helper 自己发信号。不再依赖设备上是否装了 sudo（裁剪镜像通常没有）。
-  helper 不可用时这些按钮直接报「root 辅助服务未运行」，不会静默退回本地执行（本地必然失败，
-  而且 journal 空结果容易被当成「设备没日志」）。
-- GPIO 面板：芯片表一行一个 gpiochip（双击展开，或用行首箭头），展开后列出该芯片所有引脚，
-  每行是一份小表单：方向（输入/输出）、电平开关、低有效开关，配 `申请 / 应用 / 读取状态 / 释放`。
-  被其他程序占用的引脚置灰并显示消费者名；未申请的引脚状态显示 `—`，点「读取状态」临时按
-  输入申请读一次后立即释放。只改电平时不重新申请句柄，切换方向才释放重开。
-  权限点：查询 `device.sysop.read`，控制 `device.sysop.write`，名称备注 `device.sysop.meta`。
-  维护面 `POST /api/v1/agents/:devid/sysop`，op 与参数见接口文档。
-- 系统运维的条目可设「名称 / 备注」（网口、GPIO 引脚、USB 节点、用户、防火墙后端、RTC），
-  元数据存 relay 的 `sysop_meta` 表，不写设备；改的是展示名，原始标识仍参与查询。
-  设备本地页没有元数据库，这列只显示原始标识；本地页的系统控制按 agent 自身 root 能力开放。
+- 设备运维在「插件」页签，按任务分成 `sysop-host`（系统与时钟/资源限制/core/RTC）、
+  `sysop-proc`（诊断命令与 strace）、`sysop-svc`（服务）、`sysop-sec`（防火墙与账号）、
+  `sysop-net`（地址/路由/连通性/配置回滚）、`sysop-dev`（串口/GPIO/USB/4G/Wi-Fi/蓝牙/I2C/SPI），
+  另有 `sysinfo-proc` / `sysinfo-net` / `sysinfo-storage` 提供只读快照。分组、卡片与文案以
+  `design/plugin-ia.md` 为准，页面只按 schema 渲染，不再有手写面板。
+- 主机名、时间与时钟走 `sysop-host` 的 `host_set`/`time_set`/`rtc_sync`；服务、网络、账号、
+  外设的写操作全部经 `plugin_call_write`，relay 校验 `device.plugin.write` 并写审计。
+  控制项只在 `info.root` 为真（或 `info.priv=helper`）时可用，helper 不可用时直接给出原因。
+- 诊断是 `sysop-proc` 的一个 `diag` op，`cmd` 只接受固定白名单：系统类 `uname/uptime/timedate/
+  units_failed/units_running/modules/cmdline/kernel_taint`；日志 `dmesg/journal/interrupts/
+  softirqs/thermal/sensors`；进程 `ps/top/vmstat`；存储 `df/df_inode/lsblk/mounts/iostat`；
+  网络 `sockets/dns/traceroute/ethtool/iw`；硬件 `lspci/lsusb/cpuinfo/meminfo`；`sysinfo` 返回
+  结构化概览。argv 由 agent 拼装，用户只给目标/接口/行数/关键字，输出按 14KB 截断。
+- 网络写操作：`net_static` / `net_dhcp` 只持久化 systemd-networkd 与 NetworkManager，其它栈
+  （netplan / ifupdown / ConnMan）明确提示不代写；**每次应用默认带 120 秒回滚窗口**，
+  窗口内没点「保留此配置」就恢复原文件，防止把管理通道切断后回不去。地址只接受 CIDR，
+  `lo` 不能停用、改名或删地址。`route_add/route_del` 是运行时配置，重启失效。
+- 外设按 `sysop-dev` 的分组切换（串口/GPIO/USB/4G/Wi-Fi/蓝牙/I2C/SPI）；4G/Wi-Fi/蓝牙没接硬件时
+  对应的表为空、配置表单仍在。GPIO 只对空闲引脚显示电平动作，被占用的引脚显示消费者名。
+- 账号、防火墙、资源限制、core 配置的规则与旧面板一致：锁定只对已知状态账号显示，防火墙只
+  结构化增删 nftables/iptables（ufw/firewalld 只读），rlimit 走 `prlimit64`，core_pattern 支持
+  本地文件、/var/crash 与 systemd-coredump 三种模板。
+- 插件条目的名称/备注（网口、GPIO、USB、账号等）存 relay 的 `plugin_meta` 表，不写设备；
+  接口是 `GET/PUT /api/v1/agents/:devid/plugin-meta`，读需要 `device.plugin.read`，
+  写需要 `device.plugin.write`。设备本地页没有元数据库，只显示原始标识。
 - 「能力」tab 展示运行时能力（端口/Shell/SYSINFO/mTLS/OTA/重启关机/文件/服务/串口白名单），
   `device.caps.write` 可在线编辑并落盘；设备本地页只读。
 - 监控 tab 内切「曲线 / 采样配置」；指标下拉可「添加进程…」，进程曲线单独成图。
@@ -477,8 +442,8 @@ http://B:9443/device/<devid>/<port>/<path>
 - 库里 `enabled=false` 时接口直接返回 403、页面上的 ✦ 不渲染；没有登记的 key
   仍可用（走通用提示词，字段由页面自带），所以自定义表单不必先登记。
 
-已接入 25 张表：系统运维（网络 › 静态地址 / DHCP / 添加地址 / 添加路由 / 接口改名，
-防火墙 › 添加规则，系统诊断 › 选命令，进程诊断 › strace，崩溃转储，资源限制）、
+已接入 25 张表：插件里的网络（静态地址 / DHCP / 添加地址 / 添加路由 / 接口改名）、
+防火墙 › 添加规则、诊断 › 选命令、strace、崩溃转储、资源限制、
 证书 › 手动签发 / CSR 签名（只定有效期，CSR 本身由设备生成）、
 告警规则 › 新建编辑、局域网 › nmap 参数（字段按场景动态给）、部署 › 安装选项、
 中继地址 › 新增、局域网 › 接入新主机、字典 › 端口 / 串口、账号 › 新建、租户 › 新建、
