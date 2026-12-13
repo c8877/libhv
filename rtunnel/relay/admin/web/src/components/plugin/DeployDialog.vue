@@ -132,12 +132,12 @@ async function pickGroup(id) {
   }
 }
 
-// 列表页与详情页共用：传插件对象进来，可选指定默认版本
-function openWith(p, ver) {
+// 列表页、详情页与「设备版本对比」共用：传插件对象进来，可选指定版本与已选设备
+function openWith(p, ver, devids) {
   plugin.value = p
   versions.value = (p && p.versions) || []
   form.action = 'install'
-  form.devids = []
+  form.devids = Array.isArray(devids) ? devids.slice() : []
   groupPick.value = null
   const target = ver || versions.value[0]
   form.ver = target ? target.version + '|' + target.arch : ''

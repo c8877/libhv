@@ -26,7 +26,16 @@
 
     <el-tabs v-model="tab" class="pd-tabs">
       <el-tab-pane label="版本" name="ver">
-        <el-table :data="versions" v-loading="loading" size="small" class="pd-table">
+        <div class="pd-ver-bar">
+          <span class="muted">{{ shownVersions.length }} 个构建</span>
+          <el-select v-if="archs.length > 1" v-model="archFilter" size="small" class="pd-arch">
+            <el-option label="全部架构" value="__all" />
+            <el-option v-for="a in archs" :key="a" :label="a" :value="a" />
+          </el-select>
+          <span class="spacer" />
+          <el-button size="small" :loading="cmp.busy" @click="compareDevices">对比设备版本</el-button>
+        </div>
+        <el-table :data="shownVersions" v-loading="loading" size="small" class="pd-table">
           <el-table-column label="版本" :width="isPhone ? 0 : 150">
             <template #default="{ row }">
               <span class="mono">{{ row.version }}</span>
@@ -163,6 +172,44 @@
       </el-tab-pane>
     </el-tabs>
 
+    <el-dialog v-model="cmp.open" :title="'设备上的 ' + (item.name || id)" :width="isPhone ? '94%' : '680px'">
+      <div class="pd-cmp-bar">
+        <span class="muted">{{ cmp.summary }}</span>
+        <span class="spacer" />
+        <el-button size="small" :loading="cmp.busy" @click="compareDevices">重新对比</el-button>
+      </div>
+      <el-table :data="cmp.rows" v-loading="cmp.busy" size="small" class="pd-table">
+        <el-table-column label="设备" min-width="150">
+          <template #default="{ row }">
+            <div class="mono">{{ row.devid }}</div>
+            <div v-if="isPhone" class="pd-cell-sub">
+              <div class="pd-cell-line">
+                <span class="mono">{{ row.cur || '未安装' }}</span>
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="!isPhone" label="当前版本" width="140">
+          <template #default="{ row }">
+            <span class="mono">{{ row.cur || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="110">
+          <template #default="{ row }">
+            <el-tag size="small" :type="cmpTagType(row.state)">{{ row.state }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 74 : 110">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small"
+                       :disabled="!canWrite || !row.online || !latest"
+                       @click="deployTo(row)">部署…</el-button>
+          </template>
+        </el-table-column>
+        <template #empty><el-empty description="没有可对比的设备" :image-size="54" /></template>
+      </el-table>
+    </el-dialog>
+
     <DeployDialog ref="deployDlg" @created="onDeployed" />
   </div>
 </template>
@@ -202,6 +249,43 @@ const deployDlg = ref(null)
 const latest = computed(() => versions.value[0] || null)
 const versionCount = computed(() => new Set(versions.value.map((v) => v.version)).size)
 const activeJobs = computed(() => jobs.value.filter((j) => !isDone(j.status)).length)
+
+// 版本表按架构筛选：同一个插件常有 armv7l/x86_64 两份，混在一起很难找
+const archFilter = ref('__all')
+const archs = computed(() => Array.from(new Set(versions.value.map((v) => v.arch))).sort())
+const shownVersions = computed(() => (archFilter.value === '__all'
+  ? versions.value
+  : versions.value.filter((v) => v.arch === archFilter.value)))
+
+// 设备版本对比：仓库里是「有什么」，这里回答「谁在用哪一版」
+const cmp = reactive({ open: false, busy: false, rows: [], summary: '' })
+
+function cmpVer(a, b) {
+  const pa = String(a || '').split(/[^0-9]+/).filter(Boolean).map(Number)
+  const pb = String(b || '').split(/[^0-9]+/).filter(Boolean).map(Number)
+  const n = Math.max(pa.length, pb.length)
+  for (let i = 0; i < n; i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0)
+    if (d) return d
+  }
+  return 0
+}
+
+function stateOf(cur) {
+  if (!cur) return '未安装'
+  if (!latest.value) return '仓库无版本'
+  const d = cmpVer(cur, latest.value.version)
+  if (d === 0) return '已是最新'
+  return d < 0 ? '可升级' : '高于仓库'
+}
+
+function cmpTagType(state) {
+  if (state === '已是最新') return 'success'
+  if (state === '可升级') return 'warning'
+  if (state === '未安装') return 'info'
+  if (state === '读取失败') return 'danger'
+  return 'info'
+}
 
 function bytes(n) {
   if (!n) return '—'
@@ -282,6 +366,50 @@ function download(v) {
 
 function deploy(v) {
   deployDlg.value && deployDlg.value.openWith({ id: id.value, name: item.value.name, versions: versions.value }, v)
+}
+
+// 从对比表直接部署到这一台：版本默认最新，用户仍可在对话框里改
+function deployTo(row) {
+  if (!row || !row.devid) return
+  deployDlg.value && deployDlg.value.openWith(
+    { id: id.value, name: item.value.name, versions: versions.value }, null, [row.devid])
+}
+
+async function compareDevices() {
+  cmp.busy = true
+  try {
+    const [ag, dv] = await Promise.all([
+      Api.get('/api/v1/agents').catch(() => []),
+      Api.get('/api/v1/devices').catch(() => []),
+    ])
+    const by = new Map()
+    for (const d of dv || []) by.set(d.devid, { devid: d.devid, online: false })
+    for (const a of ag || []) by.set(a.devid, { devid: a.devid, online: true })
+    const rows = Array.from(by.values()).sort((a, b) => (a.devid < b.devid ? -1 : 1))
+      .map((d) => ({ ...d, cur: '', state: d.online ? '读取失败' : '离线' }))
+    // 只问在线设备；离线/不支持插件的设备不需要发请求
+    await Promise.all(rows.filter((r) => r.online).map(async (row) => {
+      try {
+        const r = await Api.post('/api/v1/agents/' + encodeURIComponent(row.devid) + '/plugin',
+          { op: 'plugin_list' })
+        const hit = ((r && r.data && r.data.items) || []).find((x) => x.id === id.value)
+        if (!hit) { row.state = '未安装'; return }
+        row.cur = hit.active_version || hit.version || ''
+        row.cur && hit.arch && (row.arch = hit.arch)
+        row.state = stateOf(row.cur)
+      } catch (e) {
+        row.state = '读取失败'
+      }
+    }))
+    cmp.rows = rows
+    const n = (s) => rows.filter((r) => r.state === s).length
+    cmp.summary = `共 ${rows.length} 台 · 已是最新 ${n('已是最新')} · 可升级 ${n('可升级')}` +
+      ` · 未安装 ${n('未安装')} · 离线 ${n('离线')}` +
+      (n('读取失败') ? ` · 读取失败 ${n('读取失败')}` : '')
+    cmp.open = true
+  } finally {
+    cmp.busy = false
+  }
 }
 
 function onDeployed(ev) {
@@ -375,6 +503,9 @@ onMounted(async () => {
 .pd-doc-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .w200 { width: 200px; }
 .pd-jobs-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.pd-ver-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.pd-arch { width: 132px; }
+.pd-cmp-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; }
 .pd-badge { margin-left: 6px; }
 .pd-cell-sub { margin-top: 4px; display: flex; flex-direction: column; gap: 2px; }
 .pd-cell-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }

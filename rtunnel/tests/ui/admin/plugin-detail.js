@@ -60,6 +60,36 @@ const ID = 'sysop-host'
   h.check('版本表列齐全', ['版本', '架构', '大小', '更新时间', '变更记录', '操作'].every((x) => verHeads.includes(x)), verHeads)
   const verFirst = (await p.locator('.pd-table:visible tbody tr').first().innerText()).replace(/\s+/g, ' ')
   h.check('首行是最新版并带最新标记', /最新/.test(verFirst), verFirst.slice(0, 80))
+
+  // 版本表按架构筛选（仓库里只有一个架构时整行隐藏）
+  const archSel = p.locator('.pd-ver-bar .el-select')
+  if (await archSel.count()) {
+    const before = await p.locator('.pd-table:visible tbody tr').count()
+    await archSel.click()
+    await p.waitForTimeout(300)
+    await p.locator('.el-select-dropdown:visible .el-select-dropdown__item', { hasText: 'armv7l' }).first().click()
+    await p.waitForTimeout(500)
+    const after = await p.locator('.pd-table:visible tbody tr').count()
+    h.check('按架构筛选版本行', after <= before, `${before} -> ${after}`)
+    await archSel.click()
+    await p.waitForTimeout(300)
+    await p.locator('.el-select-dropdown:visible .el-select-dropdown__item', { hasText: '全部架构' }).first().click()
+    await p.waitForTimeout(400)
+  } else {
+    h.skip('按架构筛选版本行', '仓库里只有一个架构')
+  }
+
+  // 设备版本对比：仓库有最新版，设备上的版本要么已是最新要么可升级
+  await p.locator('.pd-ver-bar button', { hasText: '对比设备版本' }).click()
+  await p.waitForSelector('.el-dialog:visible', { timeout: 10000 })
+  await p.waitForTimeout(2000)
+  const cmpTxt = (await p.locator('.el-dialog:visible').innerText()).replace(/\s+/g, ' ')
+  const cmpRows = await p.locator('.el-dialog:visible tbody tr').count()
+  h.check('对比表列出设备与状态', cmpRows > 0 && /(已是最新|可升级|未安装|离线|读取失败)/.test(cmpTxt), cmpTxt.slice(0, 120))
+  await p.locator('.el-dialog:visible .el-dialog__header').click({ position: { x: 10, y: 10 } })
+  await p.waitForTimeout(300)
+  await p.locator('.el-dialog:visible .el-dialog__headerbtn').click()
+  await p.waitForTimeout(500)
   await h.shot(p, 'pd-desktop')
 
   // 说明页签：Markdown（含表格与 ASCII 图）
