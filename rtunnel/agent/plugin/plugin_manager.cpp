@@ -507,6 +507,8 @@ bool doLoad(const std::string& id, std::shared_ptr<Entry> e, std::string& err) {
     ni.description = probed.description;
     ni.ui_json = probed.ui_json;
     ni.ui_schema = probed.ui_schema;
+    ni.ui_order = probed.ui_order;
+    ni.ui_category = probed.ui_category;
     ni.ops = probed.ops;
     ni.arch = probed.arch;
     // 版本以目录/manifest 为准，描述符里的 version 只是兜底
@@ -761,6 +763,8 @@ void scanLocked() {
             e->info.description = probed.description;
             e->info.ui_json = probed.ui_json;
             e->info.ui_schema = probed.ui_schema;
+            e->info.ui_order = probed.ui_order;
+            e->info.ui_category = probed.ui_category;
             e->info.ops = probed.ops;
             if (!probed.arch.empty()) e->info.arch = probed.arch;
             e->info.has_doc = probed.has_doc;
@@ -1323,6 +1327,8 @@ bool install(const std::string& filename, const std::string& data, std::string& 
         e->info.description = meta.description;
         e->info.ui_json = meta.ui_json;
         e->info.ui_schema = meta.ui_schema;
+        e->info.ui_order = meta.ui_order;
+        e->info.ui_category = meta.ui_category;
         e->info.ops = meta.ops;
         if (!arch.empty()) e->info.arch = arch;
         e->info.has_doc = !doc.empty() || meta.has_doc;
