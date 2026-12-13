@@ -159,7 +159,8 @@
                   <el-dropdown-menu>
                     <el-dropdown-item v-if="row.status === 'success'" command="open">查看界面</el-dropdown-item>
                     <el-dropdown-item v-if="canRetry(row)" command="retry">重试</el-dropdown-item>
-                    <el-dropdown-item command="cancel" :disabled="!canWrite || isDone(row.status)">取消</el-dropdown-item>
+                    <el-dropdown-item v-if="!isDone(row.status)" command="cancel"
+                                      :disabled="!canWrite">取消</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
@@ -169,8 +170,8 @@
                            @click="openDevicePlugin(row)">查看界面</el-button>
                 <el-button v-if="canRetry(row)" link type="primary" size="small"
                            :disabled="!canWrite" @click="retryJob(row)">重试</el-button>
-                <el-button link type="danger" size="small" :disabled="!canWrite || isDone(row.status)"
-                           @click="cancelJob(row)">取消</el-button>
+                <el-button v-if="!isDone(row.status)" link type="danger" size="small"
+                           :disabled="!canWrite" @click="cancelJob(row)">取消</el-button>
               </template>
             </template>
           </el-table-column>
