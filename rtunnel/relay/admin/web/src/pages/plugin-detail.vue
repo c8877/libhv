@@ -30,7 +30,7 @@
           <el-table-column label="版本" :width="isPhone ? 0 : 150">
             <template #default="{ row }">
               <span class="mono">{{ row.version }}</span>
-              <el-tag v-if="row.version === versions[0]?.version" size="small" type="success"
+              <el-tag v-if="row === versions[0]" size="small" type="success"
                       effect="plain" class="pd-latest">最新</el-tag>
               <div v-if="isPhone" class="pd-cell-sub">
                 <div class="pd-cell-line">
