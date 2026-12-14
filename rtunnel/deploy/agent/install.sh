@@ -62,6 +62,7 @@ usage() {
   sudo sh install.sh --relay HOST:PORT --dtk-file FILE [--allow 22,80]   # 首次接入
   sudo sh install.sh --no-units [--prefix DIR]                          # 只装文件（测试用）
   sudo sh install.sh --rollback | --status [--prefix DIR]
+  sudo sh install.sh --check [--prefix DIR] [--version VER]             # 安装验收（部署侧也调它）
 
 默认行为:
   包目录  取 install.sh 所在目录（有 manifest.json 即可），不用 --pkg-dir
@@ -93,6 +94,7 @@ while [ $# -gt 0 ]; do
         --no-units) UNITS=0; shift ;;
         --rollback) ACTION=rollback; shift ;;
         --status) ACTION=status; shift ;;
+        --check) ACTION=check; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "未知参数: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -141,6 +143,47 @@ ensure_root_dir() {
     root_owned_dir "$1"
 }
 
+# 安装验收：二进制可执行、版本对得上、两条 unit 在跑且运行身份正确、helper 握手通过。
+# 安装后的自检、部署作业、内嵌安装脚本都走这一份（`install.sh --check`），
+# 别再在各处各写一套判据 —— 判据分叉时「装成功了没有」会有四个答案。
+accept_check() {
+    _av=$("$BIN/rtunnel-agent" --version 2>/dev/null | tr -d '\r\n' || true)
+    if [ -z "$_av" ]; then
+        echo "验收失败：$BIN/rtunnel-agent 无法执行或没有版本号" >&2
+        return 7
+    fi
+    if [ -n "$VERSION" ] && [ "$_av" != "$VERSION" ]; then
+        echo "验收失败：设备在跑 $_av，期望 $VERSION" >&2
+        return 7
+    fi
+    if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+        systemctl is-active --quiet "$UNIT" || { echo "验收失败：$UNIT 未运行" >&2; return 7; }
+        systemctl is-active --quiet "$ROOT_UNIT" || { echo "验收失败：$ROOT_UNIT 未运行" >&2; return 7; }
+        [ "$(systemctl show -p User --value "$UNIT")" = "$RUN_USER" ] || {
+            echo "验收失败：$UNIT 的运行用户不是 $RUN_USER" >&2
+            return 7
+        }
+        [ "$(systemctl show -p User --value "$ROOT_UNIT")" = root ] || {
+            echo "验收失败：$ROOT_UNIT 的运行用户不是 root" >&2
+            return 7
+        }
+        if [ "$(id -u)" = 0 ] && id -u "$RUN_USER" >/dev/null 2>&1; then
+            su -s /bin/sh "$RUN_USER" -c "$BIN/rtunnel-agent --check-helper" >/dev/null 2>&1 || {
+                echo "验收失败：以 $RUN_USER 身份调 $BIN/rtunnel-agent --check-helper 不通过" \
+                     "（root 辅助服务不可用，或与主程序不兼容）" >&2
+                return 7
+            }
+        else
+            "$BIN/rtunnel-agent" --check-helper || {
+                echo "验收失败：$BIN/rtunnel-agent --check-helper 不通过" >&2
+                return 7
+            }
+        fi
+    fi
+    echo "ACCEPT=ok version=$_av"
+    return 0
+}
+
 # 临时前缀（测试/容器）默认把配置放在 prefix 下，正常安装仍用设备数据分区
 if [ "$PREFIX" != "/opt/rtunnel/agent" ] && [ -z "${RTUNNEL_CONF_DIR:-}" ]; then
     CONF_DIR=$PREFIX/etc
@@ -166,6 +209,15 @@ if [ "$ACTION" = status ]; then
     if [ -f "$STATE/pending" ]; then
         echo "pending:  $(cat "$STATE/pending")"
     fi
+    exit 0
+fi
+
+if [ "$ACTION" = check ]; then
+    # 没显式给版本时用包里的 manifest：验收的语义是「设备现在跑的 == 刚装的这包」
+    if [ -z "$VERSION" ] && [ -n "$PKG_DIR" ] && [ -f "$PKG_DIR/manifest.json" ]; then
+        VERSION=$(inst_manifest_field "$PKG_DIR" version)
+    fi
+    accept_check || exit 7
     exit 0
 fi
 
@@ -633,19 +685,8 @@ if [ "$START" = 1 ]; then
         if [ "$(id -u)" = 0 ] && [ "$RUN_USER" != "root" ] &&
            [ "${RTUNNEL_INSTALL_NO_ROOT_HELPER:-0}" != 1 ] &&
            [ "$PREFIX" = /opt/rtunnel/agent ]; then
-            systemctl enable --now "$ROOT_UNIT"
-            [ "$(systemctl show -p User --value "$UNIT")" = "$RUN_USER" ] &&
-            [ "$(systemctl show -p User --value "$ROOT_UNIT")" = root ] &&
-            [ "$(systemctl show -p MainPID --value "$ROOT_UNIT")" != 0 ] || {
-                echo "主/辅助服务运行身份不正确" >&2; exit 1;
-            }
             # 重装中停止过旧进程，enable --now 会重新启动 root 二进制。
-            systemctl is-active --quiet "$ROOT_UNIT" || {
-                echo "root 辅助服务未运行：$ROOT_UNIT" >&2; exit 1;
-            }
-            su -s /bin/sh "$RUN_USER" -c "$BIN/rtunnel-agent --check-helper" || {
-                echo "root 辅助服务未通过非 root 兼容握手；请检查 systemctl status $ROOT_UNIT" >&2; exit 1;
-            }
+            systemctl enable --now "$ROOT_UNIT"
         fi
         # enable --now 对已在跑的服务不会换二进制：升级后必须 restart 才生效。
         systemctl enable "$UNIT"
@@ -654,7 +695,8 @@ if [ "$START" = 1 ]; then
         else
             systemctl start "$UNIT"
         fi
-        systemctl is-active --quiet "$UNIT" || { echo "主 agent 服务未运行" >&2; exit 1; }
+        # 版本/运行身份/helper 握手统一由 accept_check 判（与 --check 同一份判据）。
+        accept_check || exit 1
     else
         echo "非 systemd 环境，请手动启动: $BIN/rtunnel-agent"
     fi

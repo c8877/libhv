@@ -6,6 +6,7 @@
 #include "core/api_reply.hpp"
 #include "core/hash_util.hpp"
 #include "deploy/deploy_internal.hpp"
+#include "deploy/install_acceptance.hpp"
 #include "device/proxy_util.hpp"
 #include "../../../common/net_scan.hpp"
 #include "cpputil/hstring.h"
@@ -623,26 +624,22 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
         }
         // 服务 active 只证明进程在跑；真正的验收是 agent（rtunnel 身份）能连上
         // root helper 并通过兼容握手。用设备自己上报的 SYSINFO，避免在目标机
-        // 依赖 su/sudo 的可用性。
-        bool helper_ok = false;
+        // 依赖 su/sudo 的可用性。判据与分发/OTA 共用 checkInstalled。
+        Acceptance acc;
         std::string target_ver = job.value("version", std::string());
         for (int i = 0; i < 40; ++i) {
-            std::string si = callRelayVia(d, [d, &agent_devid]() {
-                return d.relay->sysinfoOf(agent_devid.c_str(), nullptr);
+            uint64_t ts = 0;
+            std::string si = callRelayVia(d, [d, &agent_devid, &ts]() {
+                return d.relay->sysinfoOf(agent_devid.c_str(), &ts);
             });
             auto sj = json::parse(si, nullptr, false);
-            if (!sj.is_discarded() && sj.is_object() && sj.value("helper_ok", false) &&
-                sj.value("version", std::string()) == target_ver) {
-                helper_ok = true;
-                break;
-            }
+            if (!sj.is_discarded()) acc = checkInstalled(sj, target_ver, 0, ts);
+            if (acc.ok()) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
         }
-        if (!helper_ok) {
-            std::string hint =
-                "设备已上线，但 root 辅助服务不可用或与主程序不兼容：请检查 "
-                "systemctl status rtunnel-agent-root、/opt/rtunnel/agent-root 的执行路径，"
-                "并以 root 重装 agent。";
+        if (!acc.ok()) {
+            std::string hint = acceptanceHint(acc.issue);
+            if (!acc.detail.empty()) hint += "（" + acc.detail + "）";
             dRemote(conn, "rm -rf " + dQuote(remote_dir), 30, job_id);
             fail("验证", hint);
             return;

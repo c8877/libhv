@@ -113,6 +113,7 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/deploy/api_install.cpp
     ${RTUNNEL_ADMIN_BACKEND}/deploy/deploy_ssh.cpp
     ${RTUNNEL_ADMIN_BACKEND}/deploy/dist_scheduler.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/deploy/install_acceptance.cpp
     # plugins：插件包仓库、批量部署与调度
     ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_repo.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/admin_db_plugin.cpp

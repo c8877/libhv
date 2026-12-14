@@ -2,6 +2,7 @@
 #include "core/admin_server.hpp"
 #include "core/hash_util.hpp"
 #include "common/logging.hpp"
+#include "deploy/install_acceptance.hpp"
 #include "ops/task_core.hpp"
 #include "cpputil/json.hpp"
 
@@ -124,13 +125,11 @@ void AdminServer::distTick(long long now) {
                     return relay_->sysinfoOf(devid.c_str(), &health_ts);
                 });
                 auto sj = json::parse(health, nullptr, false);
-                bool helper_ok = !sj.is_discarded() && sj.is_object() &&
-                                 sj.value("helper_ok", false) &&
-                                 sj.value("version", std::string()) == version &&
-                                 sj.contains("helper_id") && sj["helper_id"].is_string() &&
-                                 sj["helper_id"].get<std::string>().size() == 64 &&
-                                 health_ts >= (uint64_t)started;
-                if (helper_ok && !cur.empty() && cur == version) {
+                Acceptance acc;
+                if (!sj.is_discarded()) {
+                    acc = checkInstalled(sj, version, (uint64_t)started, health_ts);
+                }
+                if (acc.ok() && !cur.empty() && cur == version) {
                     dist_active.erase(id);
                     dist_busy_dev.erase(devid);
                     taskFinishOk(id, kind, devid, j.value("retry_count", 0), j.value("file_size", 0LL),
@@ -138,8 +137,13 @@ void AdminServer::distTick(long long now) {
                     continue;
                 }
                 if (started > 0 && now - started > apply_timeout_ms) {
-                    std::string err = "version not confirmed";
-                    if (!cur.empty()) err += " (agent reports " + cur + ")";
+                    std::string err = acceptanceHint(acc.issue);
+                    if (!acc.detail.empty()) err += "（" + acc.detail + "）";
+                    if (cur.empty()) {
+                        err += "；relay 也还没看到该设备在线";
+                    } else if (cur != version && acc.issue == AcceptIssue::Ok) {
+                        err += "；relay 连接上的版本仍是 " + cur;
+                    }
                     dist_active.erase(id);
                     dist_busy_dev.erase(devid);
                     failRow(j, err, sent, "failed");
