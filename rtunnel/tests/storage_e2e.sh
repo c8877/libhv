@@ -3,30 +3,9 @@
 # 越界校验与 gzip 透传。需要 build/bin/rtunnel-relay 与 build/bin/rtunnel-agent。
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN="${RTUNNEL_BIN:-$ROOT/build/bin}"
-RELAY="$BIN/rtunnel-relay"
-AGENT="$BIN/rtunnel-agent"
-[ -x "$RELAY" ] || { echo "缺少 $RELAY" >&2; exit 1; }
-[ -x "$AGENT" ] || { echo "缺少 $AGENT" >&2; exit 1; }
+. "$(dirname "$0")/lib/e2e.sh"
 
-T=$(mktemp -d /tmp/rtunnel-storage-e2e.XXXXXX)
-RELAY_PID=
-AGENT_PID=
-cleanup() {
-    [ -n "$AGENT_PID" ] && kill "$AGENT_PID" 2>/dev/null || true
-    [ -n "$RELAY_PID" ] && kill "$RELAY_PID" 2>/dev/null || true
-    wait 2>/dev/null || true
-    rm -rf "$T"
-}
-trap cleanup EXIT
-
-free_port() {
-    python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'
-}
-RP=$(free_port)
-AP=$(free_port)
-mkdir -p "$T/files"
+e2e_init storage
 
 # 已知大小的目录树：3M + 2M 大文件、512K 中文件、20 个 1K 小文件、隐藏目录
 # 必须写真实数据：稀疏文件的块数是 0，而统计口径就是 du（按块计）。
@@ -47,22 +26,9 @@ for i in range(20):
 make(".hidden/h.dat", 500)
 PY
 
-"$RELAY" --host 127.0.0.1 --port "$RP" --admin "127.0.0.1:$AP" --admin-token t0k \
-    --admin-db "$T/a.db" --admin-file-dir "$T/files" >"$T/relay.log" 2>&1 &
-RELAY_PID=$!
-sleep 0.6
-
-DTK=$(python3 "$ROOT/rtunnel/tests/dev_cred.py" $T/a.db tstore)
-"$AGENT" --server 127.0.0.1 --port "$RP" --devid tstore --dtk "$DTK" \
-    --file-root "$T/f" --file-dir "$T/f" --config-file "$T/agent.json" >"$T/agent.log" 2>&1 &
-AGENT_PID=$!
-sleep 1.0
-
-A="http://127.0.0.1:$AP"
-curl -fsS -X POST -H 'Content-Type: application/json' \
-    -d '{"token":"t0k","username":"admin","password":"pass12345"}' "$A/api/v1/setup" >/dev/null
-curl -fsS -c "$T/c" -X POST -H 'Content-Type: application/json' \
-    -d '{"username":"admin","password":"pass12345"}' "$A/api/v1/login" >/dev/null
+e2e_start_relay
+e2e_start_agent tstore --config-file "$T/agent.json"
+e2e_login
 
 M="$T/tree"
 # 独立的 du 口径参考实现：目录自身占的块 + 递归子项，和 du -sk 等价

@@ -8,14 +8,11 @@
 # 环境：RTUNNEL_BIN 默认 build/bin；RTUNNEL_ARCH 默认 uname -m
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN="${RTUNNEL_BIN:-$ROOT/build/bin}"
+. "$(dirname "$0")/lib/e2e.sh"
+
 PKGDIR="${1:-$ROOT/build/deploy/packages}"
 ARCH="${RTUNNEL_ARCH:-$(uname -m)}"
 VER="${2:-}"
-RELAY="$BIN/rtunnel-relay"
-
-[ -x "$RELAY" ] || { echo "缺少 $RELAY，先构建 rtunnel-relay" >&2; exit 1; }
 
 if [ -z "$VER" ]; then
     pkg=$(ls -1t "$PKGDIR"/rtunnel-agent-lite-*-"${ARCH}".tar.gz 2>/dev/null | head -1 || true)
@@ -33,51 +30,28 @@ if [ "$(id -u)" != 0 ] || [ ! -d /run/systemd/system ]; then
     exit 0
 fi
 
-T=$(mktemp -d /tmp/rtunnel-ota-e2e.XXXXXX)
-RELAY_PID=
-AGENT_PID=
-cleanup() {
-    [ -n "$AGENT_PID" ] && kill "$AGENT_PID" 2>/dev/null || true
-    [ -n "$RELAY_PID" ] && kill "$RELAY_PID" 2>/dev/null || true
-    wait 2>/dev/null || true
-    rm -rf "$T"
-}
-trap cleanup EXIT
-
-free_port() {
-    python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'
-}
-RP=$(free_port)
-AP=$(free_port)
-mkdir -p "$T/agent" "$T/etc" "$T/files" "$T/repo"
-
-echo "== install $VER ($ARCH) into $T/agent"
+e2e_init ota
+E2E_DB="$T/admin.db"
+E2E_COOKIE="$T/cookie"
+E2E_FILES="$T/repo"
+mkdir -p "$T/agent" "$T/etc" "$T/repo"
 tar -C "$T" -xzf "$PKG"
 PKGROOT="$T/rtunnel-agent-$VER-$ARCH"
 RTUNNEL_CONF_DIR="$T/etc" sh "$PKGROOT/install.sh" \
     --pkg-dir "$PKGROOT" --variant lite --version "$VER" --prefix "$T/agent" --no-units >/dev/null
 
 echo "== relay $RP / admin $AP"
-"$RELAY" --host 127.0.0.1 --port "$RP" --admin 127.0.0.1:"$AP" \
-    --admin-token admintok --admin-db "$T/admin.db" --admin-file-dir "$T/repo" >"$T/relay.log" 2>&1 &
-RELAY_PID=$!
-sleep 0.6
+e2e_start_relay admintok
 
 echo "== agent"
-DTK=$(python3 "$ROOT/rtunnel/tests/dev_cred.py" $T/admin.db otae2e)
+DTK=$(python3 "$ROOT/rtunnel/tests/dev_cred.py" "$E2E_DB" otae2e)
 RTUNNEL_AGENT_PREFIX="$T/agent" "$T/agent/bin/rtunnel-agent" \
     --server 127.0.0.1 --port "$RP" --devid otae2e --dtk "$DTK" \
-    --file-dir "$T/files" --allow-ota --config-file "$T/etc/rtunnel-agent.json" \
+    --file-dir "$E2E_FILES" --allow-ota --config-file "$T/etc/rtunnel-agent.json" \
     >"$T/agent.log" 2>&1 &
 AGENT_PID=$!
 sleep 0.8
-
-curl -fsS -X POST -H 'Content-Type: application/json' \
-    -d '{"token":"admintok","username":"admin","password":"pass12345"}' \
-    "http://127.0.0.1:$AP/api/v1/setup" >/dev/null
-curl -fsS -c "$T/cookie" -X POST -H 'Content-Type: application/json' \
-    -d '{"username":"admin","password":"pass12345"}' \
-    "http://127.0.0.1:$AP/api/v1/login" >/dev/null
+e2e_login admintok
 curl -fsS -b "$T/cookie" -X POST "http://127.0.0.1:$AP/api/v1/files/agent?action=mkdir" >/dev/null
 curl -fsS -b "$T/cookie" -X POST --data-binary @"$PKG" \
     "http://127.0.0.1:$AP/api/v1/files/$(basename "$PKG")?dir=agent" >/dev/null

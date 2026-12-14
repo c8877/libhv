@@ -3,12 +3,10 @@
 # 需要 build/bin/rtunnel-relay 和一个部署包。
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN="${RTUNNEL_BIN:-$ROOT/build/bin}"
+. "$(dirname "$0")/lib/e2e.sh"
+
 PKGDIR="${1:-$ROOT/build/deploy/packages}"
 ARCH="${RTUNNEL_ARCH:-$(uname -m)}"
-RELAY="$BIN/rtunnel-relay"
-[ -x "$RELAY" ] || { echo "缺少 $RELAY" >&2; exit 1; }
 VER="${2:-}"
 if [ -z "$VER" ]; then
     pkg=$(ls -1t "$PKGDIR"/rtunnel-agent-lite-*-"${ARCH}".tar.gz 2>/dev/null | head -1 || true)
@@ -18,60 +16,38 @@ fi
 PKG="$PKGDIR/rtunnel-agent-lite-$VER-$ARCH.tar.gz"
 [ -f "$PKG" ] || { echo "缺少 $PKG" >&2; exit 1; }
 
-T=$(mktemp -d /tmp/rtunnel-scope-e2e.XXXXXX)
-RELAY_PID=
-AGENT_PID=
-cleanup() {
-    [ -n "$AGENT_PID" ] && kill "$AGENT_PID" 2>/dev/null || true
-    [ -n "$RELAY_PID" ] && kill "$RELAY_PID" 2>/dev/null || true
-    wait 2>/dev/null || true
-    rm -rf "$T"
-}
-trap cleanup EXIT
-
-free_port() {
-    python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'
-}
-RP=$(free_port)
-AP=$(free_port)
-mkdir -p "$T/agent" "$T/etc" "$T/files" "$T/repo"
+e2e_init scope
+E2E_DB="$T/admin.db"
+E2E_COOKIE="$T/admin.cookie"
+E2E_FILES="$T/repo"
+mkdir -p "$T/agent" "$T/etc" "$T/repo"
 tar -C "$T" -xzf "$PKG"
 # 包内解压目录不带 variant（见 deploy/package_agent.sh），从 tar 里取实际目录名
 PKGROOT="$T/$(tar -tzf "$PKG" | awk -F/ 'NR==1{print $1}')"
 RTUNNEL_CONF_DIR="$T/etc" sh "$PKGROOT/install.sh" \
     --pkg-dir "$PKGROOT" --variant lite --version "$VER" --prefix "$T/agent" --no-units >/dev/null
 
-"$RELAY" --host 127.0.0.1 --port "$RP" --admin 127.0.0.1:"$AP" \
-    --admin-token admintok --admin-db "$T/admin.db" --admin-file-dir "$T/repo" >"$T/relay.log" 2>&1 &
-RELAY_PID=$!
-sleep 0.6
-DTK=$(python3 "$ROOT/rtunnel/tests/dev_cred.py" $T/admin.db owndev)
+e2e_start_relay admintok
+DTK=$(python3 "$ROOT/rtunnel/tests/dev_cred.py" "$E2E_DB" owndev)
 RTUNNEL_AGENT_PREFIX="$T/agent" "$T/agent/bin/rtunnel-agent" \
     --server 127.0.0.1 --port "$RP" --devid owndev --dtk "$DTK" \
-    --file-dir "$T/files" --config-file "$T/etc/rtunnel-agent.json" >"$T/agent.log" 2>&1 &
+    --file-dir "$E2E_FILES" --config-file "$T/etc/rtunnel-agent.json" >"$T/agent.log" 2>&1 &
 AGENT_PID=$!
 sleep 0.8
-
-# admin 初始化
-curl -fsS -X POST -H 'Content-Type: application/json' \
-    -d '{"token":"admintok","username":"admin","password":"pass12345"}' \
-    "http://127.0.0.1:$AP/api/v1/setup" >/dev/null
-curl -fsS -c "$T/admin.cookie" -X POST -H 'Content-Type: application/json' \
-    -d '{"username":"admin","password":"pass12345"}' \
-    "http://127.0.0.1:$AP/api/v1/login" >/dev/null
+e2e_login admintok
 # 让在线设备进入 res_devices
-curl -fsS -b "$T/admin.cookie" "http://127.0.0.1:$AP/api/v1/agents" >/dev/null
-curl -fsS -b "$T/admin.cookie" -X POST "http://127.0.0.1:$AP/api/v1/files/agent?action=mkdir" >/dev/null
-curl -fsS -b "$T/admin.cookie" -X POST --data-binary @"$PKG" \
+curl -fsS -b "$E2E_COOKIE" "http://127.0.0.1:$AP/api/v1/agents" >/dev/null
+curl -fsS -b "$E2E_COOKIE" -X POST "http://127.0.0.1:$AP/api/v1/files/agent?action=mkdir" >/dev/null
+curl -fsS -b "$E2E_COOKIE" -X POST --data-binary @"$PKG" \
     "http://127.0.0.1:$AP/api/v1/files/$(basename "$PKG")?dir=agent" >/dev/null
 
 # 创建受限账号与权限组
-curl -fsS -b "$T/admin.cookie" -X POST -H 'Content-Type: application/json' \
+curl -fsS -b "$E2E_COOKIE" -X POST -H 'Content-Type: application/json' \
     -d '{"username":"limited","password":"pass12345","role":"viewer"}' \
     "http://127.0.0.1:$AP/api/v1/users" >/dev/null
-LUID=$(curl -fsS -b "$T/admin.cookie" "http://127.0.0.1:$AP/api/v1/users" |
+LUID=$(curl -fsS -b "$E2E_COOKIE" "http://127.0.0.1:$AP/api/v1/users" |
     python3 -c 'import json,sys;a=json.load(sys.stdin);print(next(u["id"] for u in a if u["username"]=="limited"))')
-curl -fsS -b "$T/admin.cookie" -X POST -H 'Content-Type: application/json' \
+curl -fsS -b "$E2E_COOKIE" -X POST -H 'Content-Type: application/json' \
     -d "{\"name\":\"scope\",\"resources\":[\"device.view\",\"dist.read\",\"dist.write\"],\"devices\":[\"owndev\"],\"members\":[{\"type\":\"user\",\"id\":\"$LUID\"}]}" \
     "http://127.0.0.1:$AP/api/v1/permission/groups" >/dev/null
 
@@ -80,7 +56,7 @@ curl -fsS -c "$T/limited.cookie" -X POST -H 'Content-Type: application/json' \
     "http://127.0.0.1:$AP/api/v1/login" >/dev/null
 
 # admin 为第三方设备建一条 OTA 任务（离线入队）
-ADMIN_TASK=$(curl -fsS -b "$T/admin.cookie" -X POST -H 'Content-Type: application/json' \
+ADMIN_TASK=$(curl -fsS -b "$E2E_COOKIE" -X POST -H 'Content-Type: application/json' \
     -d "{\"file\":\"agent/$(basename "$PKG")\",\"kind\":\"ota\",\"version\":\"$VER\",\"devids\":[\"thirddev\"],\"max_retries\":0}" \
     "http://127.0.0.1:$AP/api/v1/distributions")
 TID=$(python3 -c 'import json,sys;print(json.loads(sys.argv[1])["tasks"][0])' "$ADMIN_TASK")

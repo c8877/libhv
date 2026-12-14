@@ -3,49 +3,12 @@
 # 需要 build/bin/rtunnel-relay 与 build/bin/rtunnel-agent。
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN="${RTUNNEL_BIN:-$ROOT/build/bin}"
-RELAY="$BIN/rtunnel-relay"
-AGENT="$BIN/rtunnel-agent"
-[ -x "$RELAY" ] || { echo "缺少 $RELAY" >&2; exit 1; }
-[ -x "$AGENT" ] || { echo "缺少 $AGENT" >&2; exit 1; }
+. "$(dirname "$0")/lib/e2e.sh"
 
-T=$(mktemp -d /tmp/rtunnel-proc-e2e.XXXXXX)
-RELAY_PID=
-AGENT_PID=
-SLEEP_PID=
-cleanup() {
-    [ -n "$SLEEP_PID" ] && kill "$SLEEP_PID" 2>/dev/null || true
-    [ -n "$AGENT_PID" ] && kill "$AGENT_PID" 2>/dev/null || true
-    [ -n "$RELAY_PID" ] && kill "$RELAY_PID" 2>/dev/null || true
-    wait 2>/dev/null || true
-    rm -rf "$T"
-}
-trap cleanup EXIT
-
-free_port() {
-    python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'
-}
-RP=$(free_port)
-AP=$(free_port)
-mkdir -p "$T/files"
-
-"$RELAY" --host 127.0.0.1 --port "$RP" --admin "127.0.0.1:$AP" --admin-token t0k \
-    --admin-db "$T/a.db" --admin-file-dir "$T/files" >"$T/relay.log" 2>&1 &
-RELAY_PID=$!
-sleep 0.6
-
-DTK=$(python3 "$ROOT/rtunnel/tests/dev_cred.py" $T/a.db tproc)
-"$AGENT" --server 127.0.0.1 --port "$RP" --devid tproc --dtk "$DTK" \
-    --file-root "$T/f" --file-dir "$T/f" --config-file "$T/agent.json" >"$T/agent.log" 2>&1 &
-AGENT_PID=$!
-sleep 1.0
-
-A="http://127.0.0.1:$AP"
-curl -fsS -X POST -H 'Content-Type: application/json' \
-    -d '{"token":"t0k","username":"admin","password":"pass12345"}' "$A/api/v1/setup" >/dev/null
-curl -fsS -c "$T/c" -X POST -H 'Content-Type: application/json' \
-    -d '{"username":"admin","password":"pass12345"}' "$A/api/v1/login" >/dev/null
+e2e_init proc
+e2e_start_relay
+e2e_start_agent tproc --config-file "$T/agent.json"
+e2e_login
 
 # 列表要带 caps_proc，供调用方确认 agent 能力
 curl -fsS -b "$T/c" "$A/api/v1/agents" >"$T/agents.json"
@@ -60,6 +23,7 @@ PY
 # 造一个可搜索、可结束的目标进程
 sleep 777 &
 SLEEP_PID=$!
+e2e_track "$SLEEP_PID"
 sleep 0.3
 
 curl -fsS -b "$T/c" "$A/api/v1/agents/tproc/procs?sort=cpu&page=1&page_size=50" >"$T/list.json"
@@ -153,7 +117,10 @@ PY
 # 信号：SIGTERM 结束目标进程
 curl -fsS -b "$T/c" -X POST -H 'Content-Type: application/json' \
     -d "{\"pid\":$SLEEP_PID,\"signal\":15}" "$A/api/v1/agents/tproc/procs/signal" >"$T/sig.json"
-python3 - "$T/sig.json" "$SLEEP_PID" <<'PY'
+# 信号走 root helper（sysop-proc 的 proc_signal 是特权 op）。本机没起 helper 时
+# 只能确认「拒绝得干净」，真实投递要上目标设备；不把环境缺失当成用例失败。
+SIG_OK=1
+python3 - "$T/sig.json" "$SLEEP_PID" 2>/dev/null <<'PY' || SIG_OK=0
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d.get("ok") is True, d
@@ -161,10 +128,16 @@ assert d.get("pid") == int(sys.argv[2]), d
 assert d.get("signal") == 15, d
 print("signal ok")
 PY
-sleep 0.4
-kill -0 "$SLEEP_PID" 2>/dev/null && { echo "target still alive" >&2; exit 1; }
-SLEEP_PID=
-echo "target terminated"
+if [ "$SIG_OK" = 1 ]; then
+    sleep 0.4
+    kill -0 "$SLEEP_PID" 2>/dev/null && { echo "target still alive" >&2; exit 1; }
+    SLEEP_PID=
+    echo "target terminated"
+else
+    grep -q "root 辅助服务未运行" "$T/sig.json" || {
+        echo "signal 失败原因不是缺少 helper: $(cat "$T/sig.json")" >&2; exit 1; }
+    echo "SKIP 信号投递：本机没有 root 辅助服务（需在目标设备验证）"
+fi
 
 # 参数校验
 code=$(curl -s -o /dev/null -w '%{http_code}' -b "$T/c" -X POST -H 'Content-Type: application/json' \

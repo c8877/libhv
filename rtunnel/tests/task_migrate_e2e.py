@@ -6,17 +6,13 @@
 再起一次 relay，确认幂等（行数不变、不重复灌）。
 """
 
-import json
 import os
-import signal
-import socket
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
+
+from e2e import check, finish, start_relay, stop, wait_http
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BIN = os.environ.get("RTUNNEL_BIN", os.path.join(ROOT, "build", "bin"))
@@ -71,56 +67,6 @@ VALUES(3,'10.0.0.9','root','agent','1.4.250','agent.tgz','{"no_units":true}','su
  'line1' || char(10) || 'line2' || char(10),'u',113,114,115);
 """
 
-results = []
-
-
-def check(name, ok, detail=""):
-    results.append((name, bool(ok), detail))
-    print(("  ok   " if ok else "  FAIL ") + name + (("  " + str(detail)) if detail and not ok else ""))
-
-
-def free_port():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    p = s.getsockname()[1]
-    s.close()
-    return p
-
-
-def wait_http(base, timeout=20.0):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            urllib.request.urlopen(base + "/", timeout=1.0).close()
-            return True
-        except urllib.error.HTTPError:
-            return True
-        except Exception:
-            time.sleep(0.05)
-    return False
-
-
-def start_relay(db_path, log_path):
-    port, admin = free_port(), free_port()
-    env = dict(os.environ)
-    f = open(log_path, "w")
-    p = subprocess.Popen(
-        [os.path.join(BIN, "rtunnel-relay"), "--host", "127.0.0.1", "--port", str(port),
-         "--admin", "127.0.0.1:%d" % admin, "--admin-token", "t",
-         "--admin-db", db_path, "--log-level", "warn"],
-        stdout=f, stderr=subprocess.STDOUT, env=env)
-    return p, f, "http://127.0.0.1:%d" % admin
-
-
-def stop(p, f):
-    try:
-        p.send_signal(signal.SIGTERM)
-        p.wait(timeout=8)
-    except (OSError, subprocess.TimeoutExpired):
-        p.kill()
-    f.close()
-
-
 def main():
     d = tempfile.mkdtemp(prefix="rtunnel-task-migrate-")
     db_path = os.path.join(d, "old.db")
@@ -129,10 +75,11 @@ def main():
     db.commit()
     db.close()
 
-    p, f, base = start_relay(db_path, os.path.join(d, "r1.log"))
-    check("relay 启动并完成迁移", wait_http(base))
+    relay = start_relay(db_path, os.path.join(d, "r1.log"), admin_token="t",
+                        extra=["--log-level", "warn"])
+    check("relay 启动并完成迁移", wait_http(relay.base))
     time.sleep(0.5)
-    stop(p, f)
+    relay.stop()
 
     db = sqlite3.connect(db_path)
     rows = db.execute("SELECT kind,target,status FROM tasks ORDER BY id").fetchall()
@@ -158,10 +105,11 @@ def main():
     db.close()
 
     # 第二次启动：标记位已存在，不应重复灌
-    p, f, base = start_relay(db_path, os.path.join(d, "r2.log"))
-    wait_http(base)
+    relay = start_relay(db_path, os.path.join(d, "r2.log"), admin_token="t",
+                        extra=["--log-level", "warn"])
+    wait_http(relay.base)
     time.sleep(0.5)
-    stop(p, f)
+    relay.stop()
     db = sqlite3.connect(db_path)
     after = db.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
     events = db.execute("SELECT COUNT(*) FROM task_events").fetchone()[0]
@@ -169,12 +117,10 @@ def main():
     check("二次启动幂等", before == after == 3, (before, after))
     check("事件不重复写入", events == 1, events)
 
-    failed = [r for r in results if not r[1]]
-    print("\n%d/%d 通过" % (len(results) - len(failed), len(results)))
-    if failed:
+    rc = finish()
+    if rc:
         print("日志目录：" + d)
-        return 1
-    return 0
+    return rc
 
 
 if __name__ == "__main__":

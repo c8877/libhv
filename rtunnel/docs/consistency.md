@@ -192,6 +192,14 @@
 - 建议：先抽 `tests/lib/e2e.sh` 与 `e2e.py` 对齐；再把剩下的 Python 用例并入 `e2e.py`。
   最终目标是“搭环境只有一份”，不是“只有一种语言”。
 
+- **已处理**：新增 `tests/lib/e2e.sh`（`e2e_init`/`e2e_start_relay`/`e2e_start_agent`/`e2e_login`/
+  `e2e_track`/`e2e_cleanup_hook`），6 个 shell 用例改用它；`e2e.py` 补齐
+  `Relay`/`start_relay`/`start_agent`/`stop`/`Admin`，6 个 Python 用例改为 import。
+  顺带修好两处真问题：`e2e.wait_log` 不认 `--log-file` 的日期切片（`<name>.YYYYMMDD.log`），
+  以及 `start_relay` 没有默认 `--admin-file-dir`（权限用例往 `<db 目录>/files` 丢文件却读不到）。
+- 回归：6 个 shell + 6 个 Python 用例逐个跑过（8/11/20/11/16/18 与各 shell PASS）。
+  `proc_e2e` 的信号投递依赖 root helper，非 root 机器改为显式 SKIP 而不是失败。
+
 ### A10. 前端格式化函数四份起
 
 | 函数 | 位置 | 差异 |
@@ -217,6 +225,14 @@
 - 风险：新增管理接口时 OpenAPI/MCP 自动有了，AI 不会；两个工具的描述各写一遍。
 - 建议：短期加一个检查脚本（类似 `check:ui`）比对 `ai_tools.cpp` 的 operationId 集合与
   `openapi.json` 的差集，缺了就报错；长期让 AI 工具也由 OpenAPI 生成，模型侧描述放 `prompt_library.md`。
+
+- **已处理（短期的可判定部分）**：`web/scripts/check-ai-tools.mjs` 已接入 `npm run check:ui`。
+  它不比对 OpenAPI——两边是语义映射（`list_devices` ↔ `GET /api/v1/agents`），按名字求差集
+  只能制造噪音；改为钉住 `ai_tools.cpp` 内部的「声明 ↔ 分派」一致性：
+  每个 `fn("x", "说明", ...)` 必须非空说明、必须出现 `name == "x"` 分派，反过来也不许有孤儿分派；
+  工具总数（21）写死，新增工具时强制改一次这个数字。
+- 实测能抓到漂移：把 `list_relays` 的分派改名后立即 `FAIL 有分派但没有声明: list_relays_x`。
+- 剩余：让 AI 工具由 OpenAPI 生成仍是长期项，需要先决定两者字段怎么映射。
 
 ### A12. 成功响应没有统一 helper
 
@@ -368,7 +384,7 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 |---|---|---|---|
 | P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | 全部已处理 | 直接决定“装没装上”和“包里是不是新页面” |
 | P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | 全部已处理 | 协议与通道分叉，改动时容易只改一半 |
-| P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | A8/A10/A12 已处理，A9/A11 未开始 | 纯可维护性，改动面大但风险低 |
+| P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | 全部已处理 | 纯可维护性，改动面大但风险低 |
 | P3 | 第 2、3 节其余条目 | 未开始 | 文档与流程，随手可做 |
 
 验收方式（建议固化成脚本或 CI 步骤）：

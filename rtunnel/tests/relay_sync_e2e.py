@@ -12,93 +12,14 @@
 import json
 import os
 import shutil
-import signal
-import socket
-import subprocess
 import sys
 import tempfile
 import time
-import http.cookiejar
-import urllib.error
 import urllib.request
 
-import dev_cred
+from e2e import Admin, check, finish, start_agent, start_relay, stop, wait_http, wait_log
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-BIN = os.environ.get("RTUNNEL_BIN", os.path.join(ROOT, "build", "bin"))
-
-results = []
-
-
-def check(name, ok, detail=""):
-    results.append((name, bool(ok), detail))
-    print(("  ok   " if ok else "  FAIL ") + name + (("  " + str(detail)) if detail and not ok else ""))
-
-
-def free_port():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    p = s.getsockname()[1]
-    s.close()
-    return p
-
-
-def wait_http(base, timeout=20.0):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            urllib.request.urlopen(base + "/", timeout=1.0).close()
-            return True
-        except urllib.error.HTTPError:
-            return True
-        except Exception:
-            time.sleep(0.05)
-    return False
-
-
-def wait_log(path, needle, timeout=15.0):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            with open(path, "r", errors="replace") as f:
-                if needle in f.read():
-                    return True
-        except OSError:
-            pass
-        time.sleep(0.05)
-    return False
-
-
-class Admin:
-    def __init__(self, base):
-        self.base = base
-        jar = http.cookiejar.CookieJar()
-        self.op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-
-    def raw(self, method, path, body=None):
-        data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(self.base + path, data=data, method=method)
-        if data:
-            req.add_header("Content-Type", "application/json")
-        try:
-            with self.op.open(req, timeout=10) as r:
-                return r.status, json.loads(r.read().decode() or "{}")
-        except urllib.error.HTTPError as e:
-            text = e.read().decode(errors="replace")
-            try:
-                return e.code, json.loads(text or "{}")
-            except ValueError:
-                return e.code, text
-
-    def ok(self, method, path, body=None):
-        code, out = self.raw(method, path, body)
-        return out
-
-    def login(self, token="admintok"):
-        for path, body in (
-                ("/api/v1/setup", {"token": token, "username": "root", "password": "rootpass1"}),
-                ("/api/v1/login", {"username": "root", "password": "rootpass1"})):
-            self.raw("POST", path, body)
 
 
 def wait_batch(admin, batch, pred, timeout=25.0, what=""):
@@ -115,35 +36,19 @@ def wait_batch(admin, batch, pred, timeout=25.0, what=""):
 
 def main():
     logdir = tempfile.mkdtemp(prefix="rtunnel-relay-sync-")
-    logs = {}
-    for name in ("relay", "agent"):
-        logs[name] = open(os.path.join(logdir, name + ".log"), "w")
+    db_path = os.path.join(logdir, "admin.db")
+    relay = start_relay(db_path, os.path.join(logdir, "relay.log"), docroot=True, verbose=True)
+    admin_base = relay.base
+    relay_port = relay.port
     procs = []
-    relay_port = free_port()
-    admin_port = free_port()
-    admin_base = "http://127.0.0.1:%d" % admin_port
-    env = dict(os.environ)
-    webdist = os.path.join(ROOT, "rtunnel", "relay", "admin", "web", "dist")
-    docroot = ["--admin-docroot", webdist] if os.path.isdir(webdist) else []
     try:
-        relay = subprocess.Popen(
-            [os.path.join(BIN, "rtunnel-relay"), "--host", "127.0.0.1", "--port", str(relay_port),
-             "--admin", "127.0.0.1:%d" % admin_port, "--admin-token", "admintok",
-             "--admin-db", os.path.join(logdir, "admin.db"),
-             "--admin-file-dir", os.path.join(logdir, "files")] + docroot + ["--verbose"],
-            stdout=logs["relay"], stderr=subprocess.STDOUT, env=env)
-        procs.append(relay)
-        check("relay 管理台就绪", wait_http(admin_base))
-        admin = Admin(admin_base)
-        admin.login()
+        check("relay 管理台就绪", wait_http(relay.base))
+        admin = Admin(admin_base).login()
 
-        agent = subprocess.Popen(
-            [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_port),
-             "--devid", "dev1", "--dtk", dev_cred.ensure(os.path.join(logdir, "admin.db"), "dev1"),
-             "--config-file", os.path.join(logdir, "agent.json"), "--verbose"],
-            stdout=logs["agent"], stderr=subprocess.STDOUT, env=env)
+        agent = start_agent(relay, "dev1", os.path.join(logdir, "agent.log"),
+                            extra=["--config-file", os.path.join(logdir, "agent.json")], verbose=True)
         procs.append(agent)
-        check("agent dev1 上线", wait_log(os.path.join(logdir, "agent.log"), "authenticated", 20))
+        check("agent dev1 上线", wait_log(os.path.join(logdir, "agent.log"), "authenticated", 5))
 
         # 地址字典 + 有序列表：下发内容就是这份列表
         d1 = admin.ok("POST", "/api/v1/relay-dict",
@@ -220,26 +125,15 @@ def main():
         check("没有旧状态拼写残留", not legacy, [x.get("status") for x in legacy][:5])
     finally:
         for p in reversed(procs):
-            try:
-                p.send_signal(signal.SIGTERM)
-            except OSError:
-                pass
-        for p in reversed(procs):
-            try:
-                p.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                p.kill()
-        for f in logs.values():
-            f.close()
+            stop(p)
+        relay.stop()
 
-    failed = [r for r in results if not r[1]]
-    print("\n%d/%d 通过" % (len(results) - len(failed), len(results)))
-    if failed:
-        print("失败用例：" + "、".join(r[0] for r in failed))
+    rc = finish()
+    if rc:
         print("日志目录：" + logdir)
-        return 1
-    shutil.rmtree(logdir, ignore_errors=True)
-    return 0
+    else:
+        shutil.rmtree(logdir, ignore_errors=True)
+    return rc
 
 
 if __name__ == "__main__":

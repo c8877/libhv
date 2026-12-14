@@ -15,33 +15,17 @@ import os
 import shutil
 import socket
 import struct
-import subprocess
 import sys
 import tempfile
 import time
 
-import dev_cred  # noqa: E402
 import urllib.error
 import urllib.request
 
+from e2e import check, finish, free_port, start_relay, start_agent, stop
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BIN = os.environ.get("RTUNNEL_BIN", os.path.join(ROOT, "build", "bin"))
-
-results = []
-
-
-def check(name, cond, detail=""):
-    results.append((name, bool(cond), detail))
-    print(("PASS  " if cond else "FAIL  ") + name + (("  [" + str(detail) + "]") if detail and not cond else ""))
-
-
-def free_port():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    p = s.getsockname()[1]
-    s.close()
-    return p
-
 
 def http_session(base):
     jar = http.cookiejar.CookieJar()
@@ -139,25 +123,18 @@ def items(v):
 
 
 def main():
-    relay_p, admin_p, echo_p = free_port(), free_port(), free_port()
+    echo_p = free_port()
     tmp = tempfile.mkdtemp(prefix="rt-perm-")
     os.makedirs(os.path.join(tmp, "files"), exist_ok=True)
-    base = "http://127.0.0.1:%d" % admin_p
-    logs = [open(os.path.join(tmp, "relay.log"), "wb"), open(os.path.join(tmp, "agent.log"), "wb")]
     procs = []
+    relay = start_relay(os.path.join(tmp, "admin.db"), os.path.join(tmp, "relay.log"),
+                        admin_token="t0k", extra=["--admin-threads", "1"])
+    relay_p = relay.port
+    base = relay.base
     try:
-        procs.append(subprocess.Popen(
-            [os.path.join(BIN, "rtunnel-relay"), "--host", "127.0.0.1", "--port", str(relay_p),
-             "--admin", "127.0.0.1:%d" % admin_p, "--admin-token", "t0k",
-             "--admin-db", os.path.join(tmp, "admin.db"),
-             "--admin-file-dir", os.path.join(tmp, "files"),
-             "--admin-threads", "1"],
-            stdout=logs[0], stderr=subprocess.STDOUT))
-        procs.append(subprocess.Popen(
-            [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_p),
-             "--devid", "dev1", "--dtk", dev_cred.ensure(os.path.join(tmp, "admin.db"), "dev1"), "--allow", str(echo_p),
-             "--config-file", os.path.join(tmp, "agent.json")],
-            stdout=logs[1], stderr=subprocess.STDOUT))
+        procs.append(start_agent(relay, "dev1", os.path.join(tmp, "agent.log"),
+                                 extra=["--allow", str(echo_p),
+                                        "--config-file", os.path.join(tmp, "agent.json")]))
 
         for _ in range(100):
             try:
@@ -227,7 +204,7 @@ def main():
         ops_sid = next((c.value for c in ops_jar if c.name == "rt_sid"), None)
         check("login low/ops", bool(low_sid and ops_sid))
 
-        low_ws, low_st = ws_open("127.0.0.1", admin_p, "/ws/fs/dev1", low_sid)
+        low_ws, low_st = ws_open("127.0.0.1", relay.admin_port, "/ws/fs/dev1", low_sid)
         check("low opens fs ws", b"101" in low_st, low_st)
         msg = push_open(low_ws, "low none")
         check("low 无部署权限", msg == "没有部署权限", msg)
@@ -235,7 +212,7 @@ def main():
         msg = push_open(low_ws, "low after admin")
         check("low 权限不被其它请求放大", msg == "没有部署权限", msg)
 
-        ops_ws, ops_st = ws_open("127.0.0.1", admin_p, "/ws/fs/dev1", ops_sid)
+        ops_ws, ops_st = ws_open("127.0.0.1", relay.admin_port, "/ws/fs/dev1", ops_sid)
         check("ops opens fs ws", b"101" in ops_st, ops_st)
         low_call("GET", "/api/v1/me")     # 同线程上换掉 tl_actor
         msg = push_open(ops_ws, "ops after low")
@@ -272,19 +249,11 @@ def main():
         ops_ws.close()
     finally:
         for p in reversed(procs):
-            p.terminate()
-        for p in reversed(procs):
-            try:
-                p.wait(timeout=3)
-            except Exception:
-                p.kill()
-        for f in logs:
-            f.close()
+            stop(p)
+        relay.stop()
         shutil.rmtree(tmp, ignore_errors=True)
 
-    failed = [r for r in results if not r[1]]
-    print("\n%d/%d passed" % (len(results) - len(failed), len(results)))
-    return 1 if failed else 0
+    return finish()
 
 
 if __name__ == "__main__":

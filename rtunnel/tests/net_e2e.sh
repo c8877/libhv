@@ -3,49 +3,17 @@
 # 需要 build/bin/rtunnel-relay 与 build/bin/rtunnel-agent。
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN="${RTUNNEL_BIN:-$ROOT/build/bin}"
-RELAY="$BIN/rtunnel-relay"
-AGENT="$BIN/rtunnel-agent"
-[ -x "$RELAY" ] || { echo "缺少 $RELAY" >&2; exit 1; }
-[ -x "$AGENT" ] || { echo "缺少 $AGENT" >&2; exit 1; }
+. "$(dirname "$0")/lib/e2e.sh"
 
-T=$(mktemp -d /tmp/rtunnel-net-e2e.XXXXXX)
-RELAY_PID=
-AGENT_PID=
+e2e_init net
+# IPC 对象在清理时释放；e2e_cleanup_hook 比 trap 里内联更不容易漏
 IPC_IDS=()
-cleanup() {
-    [ -n "$AGENT_PID" ] && kill "$AGENT_PID" 2>/dev/null || true
-    [ -n "$RELAY_PID" ] && kill "$RELAY_PID" 2>/dev/null || true
-    wait 2>/dev/null || true
+e2e_cleanup_hook() {
     for id in ${IPC_IDS[@]+"${IPC_IDS[@]}"}; do ipcrm -m "$id" 2>/dev/null || true; done
-    rm -rf "$T"
 }
-trap cleanup EXIT
-
-free_port() {
-    python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()'
-}
-RP=$(free_port)
-AP=$(free_port)
-mkdir -p "$T/files"
-
-"$RELAY" --host 127.0.0.1 --port "$RP" --admin "127.0.0.1:$AP" --admin-token t0k \
-    --admin-db "$T/a.db" --admin-file-dir "$T/files" >"$T/relay.log" 2>&1 &
-RELAY_PID=$!
-sleep 0.6
-
-DTK=$(python3 "$ROOT/rtunnel/tests/dev_cred.py" $T/a.db tnet)
-"$AGENT" --server 127.0.0.1 --port "$RP" --devid tnet --dtk "$DTK" \
-    --file-root "$T/f" --file-dir "$T/f" --config-file "$T/agent.json" >"$T/agent.log" 2>&1 &
-AGENT_PID=$!
-sleep 1.0
-
-A="http://127.0.0.1:$AP"
-curl -fsS -X POST -H 'Content-Type: application/json' \
-    -d '{"token":"t0k","username":"admin","password":"pass12345"}' "$A/api/v1/setup" >/dev/null
-curl -fsS -c "$T/c" -X POST -H 'Content-Type: application/json' \
-    -d '{"username":"admin","password":"pass12345"}' "$A/api/v1/login" >/dev/null
+e2e_start_relay
+e2e_start_agent tnet --config-file "$T/agent.json"
+e2e_login
 
 # 列表要带上 caps_net，供调用方确认 agent 能力
 curl -fsS -b "$T/c" "$A/api/v1/agents" >"$T/agents.json"

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """rtunnel 端到端验收：echo 服务 + B/C/A 三进程 + SOCKS5 客户端。"""
 
+import glob
 import os
 import json
 import signal
@@ -74,9 +75,9 @@ def wait_http(base, path="/", timeout=15.0):
     while time.time() < deadline:
         try:
             urllib.request.urlopen(base + path, timeout=1.0).close()
-            return
+            return True
         except urllib.error.HTTPError:
-            return          # 401/404 都说明已经在监听
+            return True     # 401/404 都说明已经在监听
         except Exception:
             time.sleep(0.05)
     raise RuntimeError("admin 未就绪: " + base)
@@ -295,19 +296,138 @@ def make_client_cert(certdir, name, san):
 
 
 def wait_log(path, needle, timeout=10):
+    """等日志里出现某句话。
+
+    libhv 的 --log-file 会按日期切片成 <name>.YYYYMMDD.log，所以按前缀 glob，
+    不能只 open(path)——否则传了 --log-file 的用例永远等不到。
+    """
+    prefix = path[:-4] if path.endswith(".log") else path
     end = time.time() + timeout
     while time.time() < end:
-        try:
-            with open(path, "r", errors="ignore") as f:
-                if needle in f.read():
-                    return True
-        except FileNotFoundError:
-            pass
+        for f in glob.glob(prefix + "*"):
+            try:
+                with open(f, "r", errors="ignore") as fh:
+                    if needle in fh.read():
+                        return True
+            except OSError:
+                pass
         time.sleep(0.05)
     return False
 
 
+def stop(p):
+    """先 TERM 再 KILL：别让用例结束时留下 relay/agent。"""
+    if p is None or p.poll() is not None:
+        return
+    p.terminate()
+    try:
+        p.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait(timeout=3)
+
+
+class Relay(object):
+    """一次 relay 进程 + 它的两个端口。stop() 负责收尾与关闭日志。"""
+
+    def __init__(self, proc, log, port, admin_port, db_path):
+        self.proc = proc
+        self.log = log
+        self.port = port
+        self.admin_port = admin_port
+        self.db_path = db_path
+        self.base = "http://127.0.0.1:%d" % admin_port
+
+    def stop(self):
+        stop(self.proc)
+        try:
+            self.log.close()
+        except Exception:
+            pass
+
+
+def start_relay(db_path, log_path, admin_token="admintok", extra=None, verbose=False,
+                docroot=False, env=None, files_dir=None):
+    """起 relay，返回 Relay。端口自动分配，调用方不需要自己 free_port。
+
+    docroot=True 时把管理台静态目录加到参数里（页面上有的接口在 tests 里也会用到）。
+    """
+    port = free_port()
+    admin_port = free_port()
+    # 文件仓库默认放在库文件旁边：用例往 <db 目录>/files 里丢文件即可
+    if files_dir is None:
+        files_dir = os.path.join(os.path.dirname(db_path), "files")
+    os.makedirs(files_dir, exist_ok=True)
+    args = [os.path.join(BIN, "rtunnel-relay"), "--host", "127.0.0.1", "--port", str(port),
+            "--admin", "127.0.0.1:%d" % admin_port, "--admin-token", admin_token,
+            "--admin-db", db_path, "--admin-file-dir", files_dir]
+    if docroot:
+        webdist = os.path.join(ROOT, "rtunnel", "relay", "admin", "web", "dist")
+        if os.path.isdir(webdist):
+            args += ["--admin-docroot", webdist]
+    if verbose:
+        args.append("--verbose")
+    args += list(extra or [])
+    log = open(log_path, "w")
+    proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, env=env or dict(os.environ))
+    return Relay(proc, log, port, admin_port, db_path)
+
+
+def start_agent(relay, devid, log_path, extra=None, verbose=False, env=None):
+    """起 agent 并等它认证；dtk 用 dev_cred 写进 relay 的库。"""
+    args = [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay.port),
+            "--devid", devid, "--dtk", dev_cred.ensure(relay.db_path, devid)]
+    if verbose:
+        args.append("--verbose")
+    args += list(extra or [])
+    log = open(log_path, "w")
+    proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, env=env or dict(os.environ))
+    if not wait_log(log_path, "authenticated", 20):
+        stop(proc)
+        log.close()
+        raise RuntimeError("agent %s 没有认证成功，见 %s" % (devid, log_path))
+    return proc
+
+
+class Admin(object):
+    """管理台会话：setup/login 后带 cookie 调用，4xx 不抛异常（便于断言被拒）。"""
+
+    def __init__(self, base, token="admintok"):
+        self.base = base
+        self.token = token
+        jar = http.cookiejar.CookieJar()
+        self.op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+
+    def raw(self, method, path, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.base + path, data=data, method=method)
+        if data:
+            req.add_header("Content-Type", "application/json")
+        try:
+            with self.op.open(req, timeout=10) as r:
+                return r.status, json.loads(r.read().decode() or "{}")
+        except urllib.error.HTTPError as e:
+            text = e.read().decode(errors="replace")
+            try:
+                return e.code, json.loads(text or "{}")
+            except ValueError:
+                return e.code, text
+
+    def ok(self, method, path, body=None):
+        return self.raw(method, path, body)[1]
+
+    def login(self, token=None):
+        token = token or self.token
+        for path, body in (
+                ("/api/v1/setup", {"token": token, "username": "root", "password": "rootpass1"}),
+                ("/api/v1/login", {"username": "root", "password": "rootpass1"})):
+            self.raw("POST", path, body)
+        return self
+
+
 def check(name, cond, detail=""):
+    # detail 允许传任意对象（各用例习惯直接把响应 dict 丢进来），只失败时打印。
+    detail = "" if detail is None else str(detail)
     results.append((name, bool(cond), detail))
     print(("PASS " if cond else "FAIL ") + name + (("  " + detail) if detail and not cond else ""))
 

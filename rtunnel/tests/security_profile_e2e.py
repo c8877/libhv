@@ -13,7 +13,6 @@ import http.cookiejar
 import json
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import time
@@ -21,89 +20,28 @@ import urllib.error
 import urllib.request
 
 import dev_cred
+from e2e import Admin as E2EAdmin
+from e2e import check, finish, free_port, stop, wait_http, wait_log
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BIN = os.environ.get("RTUNNEL_BIN", os.path.join(ROOT, "build", "bin"))
 RELAY = os.path.join(BIN, "rtunnel-relay")
 AGENT = os.path.join(BIN, "rtunnel-agent")
 
-results = []
 procs = []
 
 
-def check(name, ok, detail=""):
-    results.append((name, ok))
-    print(("PASS " if ok else "FAIL ") + name + (("  [" + detail + "]") if detail and not ok else ""))
-    return ok
+class Admin(E2EAdmin):
+    """构造即 setup+login（本用例到处直接 new）。
 
+    set_profile 要断言 4xx 的原始 body，所以单独实现，不走 raw()。
+    """
 
-def free_port():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    p = s.getsockname()[1]
-    s.close()
-    return p
-
-
-def stop(p):
-    if p is None or p.poll() is not None:
-        return
-    p.terminate()
-    try:
-        p.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        p.kill()
-
-
-def wait_http(base, timeout=15.0):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        try:
-            urllib.request.urlopen(base + "/", timeout=1.0).close()
-            return True
-        except urllib.error.HTTPError:
-            return True
-        except Exception:
-            time.sleep(0.1)
-    return False
-
-
-def wait_log(path, needle, timeout=12.0):
-    """日志文件由 libhv 按日期切片成 <name>.YYYYMMDD.log，按前缀找。"""
-    prefix = path[:-4] if path.endswith(".log") else path
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        for f in glob.glob(prefix + "*"):
-            try:
-                with open(f, "r", errors="ignore") as fh:
-                    if needle in fh.read():
-                        return True
-            except OSError:
-                pass
-        time.sleep(0.1)
-    return False
-
-
-class Admin:
     def __init__(self, base, token="admintok"):
-        self.base = base
-        jar = http.cookiejar.CookieJar()
-        self.op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-        for path, body in (
-                ("/api/v1/setup", {"token": token, "username": "root", "password": "rootpass1"}),
-                ("/api/v1/login", {"username": "root", "password": "rootpass1"})):
-            data = json.dumps(body).encode()
-            req = urllib.request.Request(base + path, data=data, method="POST")
-            req.add_header("Content-Type", "application/json")
-            try:
-                self.op.open(req, timeout=5).read()
-            except urllib.error.HTTPError as e:
-                if path.endswith("/setup") and e.code in (400, 403):
-                    continue
-                raise
+        E2EAdmin.__init__(self, base, token)
+        self.login(token)
 
     def set_profile(self, n):
-        """返回 (http_code, body)；4xx 不抛异常，便于断言被拒。"""
         data = json.dumps({"security.profile": str(n)}).encode()
         req = urllib.request.Request(self.base + "/api/v1/settings", data=data, method="PUT")
         req.add_header("Content-Type", "application/json")
@@ -194,12 +132,7 @@ def main():
         else:
             print("logs kept in", logdir)
 
-    failed = [n for n, ok in results if not ok]
-    print("\n%d/%d passed" % (len(results) - len(failed), len(results)))
-    if failed:
-        print("failed:", ", ".join(failed))
-        return 1
-    return 0
+    return finish()
 
 
 def run(logdir):

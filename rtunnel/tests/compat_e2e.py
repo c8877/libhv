@@ -12,13 +12,13 @@
 import os
 import socket
 import struct
-import subprocess
 import sys
 import tempfile
 import time
 
+from e2e import check, finish, free_port, start_relay
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-RELAY = os.path.join(ROOT, "build", "bin", "rtunnel-relay")
 FRAME_HPP = os.path.join(ROOT, "rtunnel", "rtnp", "frame.hpp")
 
 HDR = struct.Struct(">4sBBHIHH")
@@ -37,14 +37,6 @@ def proto_versions():
                     except (IndexError, ValueError):
                         pass
     return vals
-
-
-def free_port():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
 
 
 def enc_str(text):
@@ -106,9 +98,6 @@ def expect_closed(sock, deadline=1.5):
 
 
 def main():
-    if not os.path.isfile(RELAY):
-        print("缺少 %s，先构建" % RELAY, file=sys.stderr)
-        return 2
     vers = proto_versions()
     proto = vers.get("PROTO_VERSION")
     proto_min = vers.get("PROTO_MIN_VERSION")
@@ -117,33 +106,16 @@ def main():
         return 2
 
     tmp = tempfile.mkdtemp(prefix="rtunnel-compat.")
-    port = free_port()
-    relay = subprocess.Popen(
-        [RELAY, "--host", "127.0.0.1", "--port", str(port),
-         "--admin", "127.0.0.1:%d" % free_port(),
-         "--admin-token", "t0k", "--admin-db", os.path.join(tmp, "a.db"),
-         "--admin-file-dir", tmp],
-        stdout=subprocess.DEVNULL, stderr=open(os.path.join(tmp, "relay.log"), "wb"))
+    relay = start_relay(os.path.join(tmp, "a.db"), os.path.join(tmp, "relay.log"), admin_token="t0k")
+    port = relay.port
     time.sleep(0.6)
-
-    failed = 0
-    passed = 0
-
-    def check(name, ok, extra=None):
-        nonlocal failed, passed
-        if ok:
-            passed += 1
-            print("ok   " + name)
-        else:
-            failed += 1
-            print("FAIL " + name + ("" if extra is None else "  " + repr(extra)))
 
     try:
         # 1. 当前版本：HELLO_ACK 带回版本范围
         s = connect(port)
         s.sendall(hello(proto))
         f = recv_frame(s)
-        check("当前版本收到 HELLO_ACK", f is not None and f["type"] == HELLO_ACK, f and f["type"])
+        check("当前版本收到 HELLO_ACK", f is not None and f["type"] == HELLO_ACK, str(f and f["type"]))
         tail = None
         if f and f["type"] == HELLO_ACK and len(f["payload"]) >= 9 + 2:
             tail = (f["payload"][-2], f["payload"][-1])
@@ -180,14 +152,9 @@ def main():
         check("主路径握手正常", f is not None and f["type"] == HELLO_ACK, f and f["type"])
         s.close()
     finally:
-        relay.terminate()
-        try:
-            relay.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            relay.kill()
+        relay.stop()
 
-    print("passed=%d failed=%d" % (passed, failed))
-    return 1 if failed else 0
+    return finish()
 
 
 if __name__ == "__main__":

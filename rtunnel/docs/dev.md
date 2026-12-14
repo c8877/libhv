@@ -50,6 +50,11 @@ RTUNNEL_MTLS=1 make rtunnel_test         # mTLS（证书 SAN 必须等于 devid�
 RTUNNEL_UDS=1 make rtunnel_test          # 本地入口走 UDS（需 -DENABLE_UDS=ON）
 ```
 
+**搭环境用 `tests/lib/e2e.sh` 与 `tests/e2e.py`**：起 relay/agent、分配端口、初始化管理员、
+等日志就绪都在这两份里（`e2e_init/e2e_start_relay/e2e_start_agent` 与
+`start_relay/start_agent/Admin/wait_log`）。新增用例不要自己再写一份 `free_port`/`cleanup`；
+与用例特有的步骤（装包、造目录树、TLS 证书）留在脚本里。
+
 ```bash
 python3 rtunnel/tests/e2e_failover.py      # 双 relay 故障切换
 python3 rtunnel/tests/e2e_alerts.py        # 告警（本地 webhook sink）
