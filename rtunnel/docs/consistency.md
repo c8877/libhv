@@ -42,7 +42,7 @@
 - 建议：抽 `common/local_web.{hpp,cpp}`：`acceptsEncoding()`、`parseListen()`、`sameOrigin()`、
   `serveAsset(etag/gzip)`。admin 的版本作为基准，client 直接复用，`client_web` 能少 40 行。
 
-### A3. “安装成功”的判据有四处，且失败归因不一致
+### A3. “安装成功”的判据有四处，且失败归因不一致（已处理）
 
 同一个验收标准（版本对上 + `priv=helper`）出现在：
 
@@ -59,6 +59,17 @@
 - 建议：把“安装成功”定义成一条协议：agent 的 `--check-helper` 输出 JSON
   `{ok,version,helper_id,priv}`，脚本、部署作业、OTA 调度都只解析这一份；relay 侧抽一个
   `installAcceptance()`，四处共用同一段判定与同一段修法提示。
+
+- **已处理**：判据收成两层，每层只有一份。
+  - **设备侧**：`install.sh --check`（`deploy/agent/install.sh` 的 `accept_check`）检查
+    二进制可执行 + 版本 + 两条 unit 在跑 + 运行身份 + 以 rtunnel 身份 `--check-helper`；
+    `--start` 装完调同一函数，内嵌安装脚本（`api_install.cpp`）也是 `install.sh --check`，
+    不再自己拼 systemctl 判断。
+  - **遥测侧**：`deploy/install_acceptance.{hpp,cpp}` 的 `checkInstalled()` 判
+    版本 / 快照时间 / `helper_ok` / `helper_id` 长度，`api_deploy_jobs.cpp` 与
+    `dist_scheduler.cpp` 共用；失败文案来自 `acceptanceHint()`，区分“版本没换”“helper 没起”
+    “helper 标识不一致”“快照过期”，不再一律让人重装 agent。
+  版本号比较仍用字符串相等（OTA 只推精确版本）；`versionCmp` 只用于“选最新包”，语义不同、各自保留。
 
 ### A4. 两个打包脚本的公共部分逐字重复（已处理）
 
@@ -298,7 +309,7 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 
 | 优先级 | 条目 | 状态 | 原因 |
 |---|---|---|---|
-| P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | A4/A5/B1 已处理、A3 未开始 | 直接决定“装没装上”和“包里是不是新页面” |
+| P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | 全部已处理 | 直接决定“装没装上”和“包里是不是新页面” |
 | P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | 未开始 | 协议与通道分叉，改动时容易只改一半 |
 | P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | 未开始 | 纯可维护性，改动面大但风险低 |
 | P3 | 第 2、3 节其余条目 | 未开始 | 文档与流程，随手可做 |

@@ -132,6 +132,7 @@ rt-bootstrap.sh --component relay --version latest
 install.sh --pkg-dir DIR [--prefix P] [--start|--restart] [--no-units] [--boot] [--force]
 install.sh --rollback [--prefix P] [--restart]
 install.sh --status   [--prefix P]
+install.sh --check    [--prefix P] [--version VER]     # agent：安装验收
 ```
 
 | 退出码 | 含义 |
@@ -142,7 +143,7 @@ install.sh --status   [--prefix P]
 | 4 | 缺文件 / 无可回滚版本 |
 | 5 | 包校验失败（架构 / 版本 / SHA256SUMS） |
 | 6 | 降级且未加 `--force` |
-| 7 | 重启后健康检查失败（已尝试回滚） |
+| 7 | 健康检查失败 / 安装验收不通过（agent 的 `--check` 也用这个码） |
 
 硬规则：
 
@@ -150,6 +151,10 @@ install.sh --status   [--prefix P]
 2. **先校验后落盘**：架构、`--version` 自检、`SHA256SUMS` 全过才切换软链
 3. **原子切换**：先建 `.tmp` 软链再 `mv -f` 覆盖，失败保留旧链接
 4. 只保留当前与上一版，回滚永远有目标
+5. **验收只有一份判据**：agent 的 `install.sh --check` 检查「二进制可执行 + 版本 +
+   两条 unit 在跑 + 运行身份 + helper 握手」，`--start` 装完也调它；部署作业与内嵌
+   安装脚本调同一条命令，relay 侧的遥测验收共用 `deploy/install_acceptance.cpp`
+   （`checkInstalled` / `acceptanceHint`）。新增验收项改这两处，别在页面或 handler 里另写。
 
 ## 6. 安全边界
 
