@@ -1736,19 +1736,20 @@ export const DOCS = [
 
   {
     group: 'ops', method: 'POST', path: '/api/v1/deploy/install-token', minRole: 'manager',
-    summary: '一键安装：签发临时 atk 并返回 curl 命令',
+    summary: '一键安装：签发临时 atk 并返回 curl 命令（agent / relay）',
     note: '令牌 `purpose=install`，只能取安装脚本与安装包，不能调管理 API；`ttl_minutes` 1~1440（默认 30）。' +
-      '命令里的设备 ID 就是目标机的 MAC（去掉冒号），同一条命令可在多台机器执行',
-    body: `{ "variant": "web", "server": "10.0.0.10:18443", "allow": "22", "ttl_minutes": 30 }`,
+      'agent：设备 ID 就是目标机的 MAC（去掉冒号），同一条命令可在多台机器执行；' +
+      'relay：命令用 `sudo sh`，在目标机生成管理台初始化令牌并只打印一次，不通过 URL 传递',
+    body: `{ "component": "agent", "variant": "web", "server": "10.0.0.10:18443", "allow": "22", "ttl_minutes": 30 }\n// relay：{ "component": "relay", "data_port": 18443, "admin_addr": "0.0.0.0:9443", "tls": true }`,
     curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"variant":"web","server":"10.0.0.10:18443","allow":"22","ttl_minutes":30}' \\\n  "$RT/api/v1/deploy/install-token"`,
-    resp: `{ "token": "atk-...", "command": "curl -fsSLk 'https://relay:9443/install/atk-...' | sh", "url": "https://relay:9443/install/atk-...", "expires_at_ms": 1790000000000, "variant": "web" }`,
+    resp: `{ "token": "atk-...", "command": "curl -fsSLk 'https://relay:9443/install/atk-...' | sh", "url": "https://relay:9443/install/atk-...", "expires_at_ms": 1790000000000, "component": "agent", "variant": "web" }`,
   },
   {
     group: 'ops', method: 'GET', path: '/api/v1/deploy/download-options', minRole: 'manager',
     summary: '文件仓库里可下载的版本与架构',
-    note: '只列 agent / client；版本新的在前。下载面板用它填「版本」「架构」下拉',
+    note: '列 agent / client / relay；版本新的在前。下载面板用它填「版本」「架构」下拉',
     params: [
-      { name: 'component', in: 'query', desc: 'agent（默认）或 client' },
+      { name: 'component', in: 'query', desc: 'agent（默认）、client 或 relay' },
     ],
     resp: `{ "component": "client", "items": [ { "version": "1.4.366", "arch": "x86_64", "filename": "rtunnel-client-1.4.366-x86_64.tar.gz", "size": 1258291 } ] }`,
   },
@@ -1762,7 +1763,7 @@ export const DOCS = [
   },
   {
     group: 'ops', method: 'GET', path: '/download/:token', minRole: 'public',
-    summary: '一次性下载安装包（agent / client，令牌在路径里）',
+    summary: '一次性下载安装包（agent / client / relay，令牌在路径里）',
     note: '不需要 Authorization；令牌只能用一次，过期或重复访问返回 403',
     params: [
       { name: 'token', in: 'path', desc: '一次性下载令牌（dl-…）' },
@@ -1772,11 +1773,16 @@ export const DOCS = [
   {
     group: 'ops', method: 'GET', path: '/install/:token', minRole: 'public',
     summary: '一键安装脚本（目标机直连，令牌在路径里）',
-    note: '不需要 Authorization；脚本只依赖 sh + curl + tar。`server` / `allow` 由生成的命令带在查询串里',
+    note: '不需要 Authorization；脚本只依赖 sh + curl + tar。`component` 决定装 agent 还是 relay；' +
+      'agent 的 `server` / `allow`、relay 的 `admin` / `data_port` / `tls` 由生成的命令带在查询串里',
     params: [
       { name: 'token', in: 'path', desc: '临时安装 atk' },
-      { name: 'server', in: 'query', desc: '写进设备的 --server' },
-      { name: 'allow', in: 'query', desc: '允许转发的端口' },
+      { name: 'component', in: 'query', desc: 'agent（默认）或 relay' },
+      { name: 'server', in: 'query', desc: 'agent：写进设备的 --server' },
+      { name: 'allow', in: 'query', desc: 'agent：允许转发的端口' },
+      { name: 'admin', in: 'query', desc: 'relay：管理台监听 host:port' },
+      { name: 'data_port', in: 'query', desc: 'relay：数据面端口' },
+      { name: 'tls', in: 'query', desc: 'relay：1=自签 HTTPS，0=明文' },
     ],
     curl: `curl -fsSLk "$RT/install/atk-xxx?server=10.0.0.10:18443&allow=22"`,
   },
@@ -1791,8 +1797,8 @@ export const DOCS = [
   },
   {
     group: 'ops', method: 'GET', path: '/install/:token/pkg', minRole: 'public',
-    summary: '下载 agent 安装包（目标机直连，令牌在路径里）',
-    note: '按 `arch` 在 `packages/agent/` 里找该变体的最新包；armv6l/armv7l/armv8l/arm 都会回落到 armv7l',
+    summary: '下载安装包（agent / relay，目标机直连，令牌在路径里）',
+    note: '按安装令牌的 variant 选组件：agent 取该变体最新包，relay 取 relay 包；armv6l/armv7l/armv8l/arm 都会回落到 armv7l',
     params: [
       { name: 'token', in: 'path', desc: '临时安装 atk' },
       { name: 'arch', in: 'query', desc: '目标机 uname -m' },

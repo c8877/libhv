@@ -11,18 +11,24 @@ const h = require('../lib/harness')
   const expires = Date.now() + 30 * 60000
   await p.route(/\/api\/v1\/deploy\/install-token$/, (route) => {
     posted = JSON.parse(route.request().postData() || '{}')
-    const q = '?server=' + encodeURIComponent(posted.server) +
-      (posted.allow ? '&allow=' + encodeURIComponent(posted.allow) : '')
+    const relay = posted.component === 'relay'
+    const q = relay
+      ? '?component=relay&admin=' + encodeURIComponent(posted.admin_addr) +
+        '&data_port=' + posted.data_port + '&tls=' + (posted.tls ? '1' : '0')
+      : '?server=' + encodeURIComponent(posted.server) +
+        (posted.allow ? '&allow=' + encodeURIComponent(posted.allow) : '')
     route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
         token: 'atk-testtoken',
-        variant: posted.variant,
+        component: relay ? 'relay' : 'agent',
+        variant: relay ? 'relay' : posted.variant,
         expires_at_ms: expires,
         url: 'https://relay:9443/install/atk-testtoken' + q,
-        command: "curl -fsSLk 'https://relay:9443/install/atk-testtoken" + q + "' | sh",
-        device_token: 'dtk-testtoken…',
+        command: "curl -fsSLk 'https://relay:9443/install/atk-testtoken" + q + "' | " +
+          (relay ? 'sudo sh' : 'sh'),
+        device_token: relay ? undefined : 'dtk-testtoken…',
       }),
     })
   })
@@ -30,13 +36,20 @@ const h = require('../lib/harness')
   let dlPosted = null
   let dlSeq = 0
   const dlExpires = Date.now() + 10 * 60000
-  await p.route(/\/api\/v1\/deploy\/download-options\?component=(agent|client)$/, (route) => {
-    const comp = route.request().url().includes('component=client') ? 'client' : 'agent'
+  await p.route(/\/api\/v1\/deploy\/download-options\?component=(agent|client|relay)$/, (route) => {
+    const url = route.request().url()
+    const comp = url.includes('component=client') ? 'client'
+      : url.includes('component=relay') ? 'relay' : 'agent'
     const items = comp === 'client'
       ? [
         { version: '1.4.366', arch: 'x86_64', filename: 'rtunnel-client-1.4.366-x86_64.tar.gz', size: 1258291 },
         { version: '1.4.360', arch: 'x86_64', filename: 'rtunnel-client-1.4.360-x86_64.tar.gz', size: 1200000 },
         { version: '1.4.360', arch: 'aarch64', filename: 'rtunnel-client-1.4.360-aarch64.tar.gz', size: 1180000 },
+      ]
+      : comp === 'relay'
+      ? [
+        { version: '1.4.363', arch: 'x86_64', filename: 'rtunnel-relay-1.4.363-x86_64.tar.gz', size: 8111724 },
+        { version: '1.4.363', arch: 'aarch64', filename: 'rtunnel-relay-1.4.363-aarch64.tar.gz', size: 7900000 },
       ]
       : [
         { version: '1.4.363', arch: 'x86_64', variant: 'web', filename: 'rtunnel-agent-web-1.4.363-x86_64.tar.gz', size: 2411724 },
@@ -49,6 +62,8 @@ const h = require('../lib/harness')
     dlSeq++
     const name = dlPosted.component === 'client'
       ? `rtunnel-client-${dlPosted.version || '1.4.366'}-${dlPosted.arch}.tar.gz`
+      : dlPosted.component === 'relay'
+      ? `rtunnel-relay-${dlPosted.version || '1.4.363'}-${dlPosted.arch}.tar.gz`
       : `rtunnel-agent-${dlPosted.variant || 'web'}-${dlPosted.version || '1.4.363'}-${dlPosted.arch}.tar.gz`
     route.fulfill({
       status: 200,
@@ -61,7 +76,7 @@ const h = require('../lib/harness')
         size: 2411724,
         arch: dlPosted.arch,
         variant: dlPosted.variant,
-        version: dlPosted.version || (dlPosted.component === 'client' ? '1.4.366' : '1.4.363'),
+        version: dlPosted.version || (dlPosted.component === 'agent' ? '1.4.363' : '1.4.366'),
         expires_at_ms: dlExpires,
         ttl_seconds: 600,
       }),
@@ -124,6 +139,29 @@ const h = require('../lib/harness')
   await p.waitForTimeout(700)
   h.check('可以重新生成', posted !== null)
 
+  // relay：同一个页面也能给「另一台 relay」生成安装命令
+  await pane.locator('.el-radio-button', { hasText: 'relay（另一台服务端）' }).click()
+  await p.waitForTimeout(400)
+  const relayText = await pane.innerText()
+  h.check('relay 显示数据端口与管理台监听',
+    relayText.includes('数据端口') && relayText.includes('管理台监听'), relayText.slice(0, 80))
+  h.check('relay 隐藏设备侧字段',
+    (await pane.locator('.el-form-item', { hasText: '允许端口' }).count()) === 0)
+  await pane.locator('button', { hasText: '生成安装命令' }).click()
+  await p.waitForTimeout(700)
+  h.check('relay 请求带组件/端口/监听/TLS',
+    posted && posted.component === 'relay' && posted.data_port === 18443 &&
+    posted.admin_addr === '0.0.0.0:9443' && posted.tls === true && posted.variant === undefined,
+    posted)
+  const relayCmd = await p.locator('pre.cmd').first().innerText()
+  h.check('relay 命令用 sudo 且带 component=relay',
+    relayCmd.includes('component=relay') && /\| sudo sh$/.test(relayCmd.trim()), relayCmd)
+  h.check('relay 不显示设备令牌',
+    !(await p.locator('.cmdmeta').first().innerText()).includes('设备令牌'))
+  // 切回 agent，下面的下载区仍按 agent 的变体断言
+  await pane.locator('.el-radio-button', { hasText: 'agent（接入设备）' }).click()
+  await p.waitForTimeout(300)
+
   // 一次性下载：agent 默认取最新，命令可直接执行
   h.check('下载区可见', (await pane.innerText()).includes('直接下载安装包'))
   await pane.locator('button', { hasText: '生成下载链接' }).click()
@@ -181,6 +219,19 @@ const h = require('../lib/harness')
   await pane.locator('button', { hasText: '生成下载链接' }).click()
   await p.waitForTimeout(600)
   h.check('再次点击生成新链接', dlSeq === 3, dlSeq)
+
+  // relay 也能直接下载安装包，命令带解压 + install.sh
+  await pane.locator('.dq-dl .el-radio-button', { hasText: 'relay' }).click()
+  await p.waitForTimeout(700)
+  await pane.locator('button', { hasText: '生成下载链接' }).click()
+  await p.waitForTimeout(700)
+  h.check('relay 下载请求带组件与最新版本',
+    dlPosted && dlPosted.component === 'relay' && dlPosted.version === '1.4.363' &&
+    dlPosted.arch === 'x86_64' && dlPosted.variant === '', dlPosted)
+  const relayDlCmd = (await p.locator('pre.cmd').last().innerText()).trim()
+  h.check('relay 下载命令含解压与 install.sh',
+    /rtunnel-relay-1\.4\.363-x86_64\.tar\.gz/.test(relayDlCmd) &&
+    relayDlCmd.includes('install.sh'), relayDlCmd)
 
   await h.shot(p, 'deploy-quick')
   h.check('没有 JS 错误', errs.length === 0, errs)

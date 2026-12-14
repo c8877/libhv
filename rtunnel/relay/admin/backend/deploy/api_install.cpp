@@ -126,9 +126,26 @@ bool parseClientPkg(const std::string& name, RepoPkg& p) {
     return true;
 }
 
-// 目录里的包只按文件名识别，agent / client 都收；relay 等其它包忽略
+// rtunnel-relay-<version>-<arch>.tar.gz
+bool parseRelayPkg(const std::string& name, RepoPkg& p) {
+    const std::string prefix = "rtunnel-relay-";
+    const std::string suffix = ".tar.gz";
+    if (name.size() <= prefix.size() + suffix.size()) return false;
+    if (name.compare(0, prefix.size(), prefix) != 0) return false;
+    if (name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) return false;
+    std::string stem = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
+    size_t dash = stem.rfind('-');
+    if (dash == std::string::npos || dash == 0 || dash + 1 >= stem.size()) return false;
+    p.version = stem.substr(0, dash);
+    p.arch = stem.substr(dash + 1);
+    p.file = name;
+    p.component = "relay";
+    return true;
+}
+
+// 目录里的包只按文件名识别，agent / client / relay 都收；其它包忽略
 bool parseRepoPkg(const std::string& name, RepoPkg& p) {
-    return parseAgentPkg(name, p) || parseClientPkg(name, p);
+    return parseAgentPkg(name, p) || parseClientPkg(name, p) || parseRelayPkg(name, p);
 }
 
 void walkRepoPkgs(const std::string& dir, int depth, std::vector<RepoPkg>& out) {
@@ -334,6 +351,116 @@ say ""
 say "完成：$DEVID 已安装并绑定设备指纹，回管理台设备列表看是否上线。"
 )SH";
 
+// relay 的一键安装：目标机是「另一台 relay」，不需要设备 ID / 指纹 / dtk。
+// 管理台初始化令牌在目标机上生成并打印，不通过 URL 传递。
+const char* kRelayInstallScript = R"SH(#!/bin/sh
+# rtunnel-relay 一键安装（管理台部署页生成，令牌到期后失效）
+#   curl -fsSLk 'https://<relay>/install/<atk>?component=relay' | sudo sh
+set -eu
+
+BASE=@BASE@
+TOKEN=@TOKEN@
+ADMIN=@ADMIN@
+DATA_PORT=@DATA_PORT@
+TLS=@TLS@
+
+say() { printf '%s\n' "$*"; }
+die() { printf '安装失败: %s\n' "$*" >&2; exit 1; }
+
+[ "$(id -u)" = "0" ] || die "需要 root 权限，请用 sudo sh 重跑"
+[ -n "$DATA_PORT" ] || die "缺少数据端口，请回管理台重新生成命令"
+case "$DATA_PORT" in *[!0-9]*) die "数据端口不是数字: $DATA_PORT" ;; esac
+[ -n "$ADMIN" ] || die "缺少管理台监听地址，请回管理台重新生成命令"
+
+# 架构归一：与仓库里的包名一致（要在下载前决定取哪个包）
+ARCH=$(uname -m)
+case "$ARCH" in
+    armv6l|armv7l|armv8l|arm|armhf) ARCH=armv7l ;;
+    arm64) ARCH=aarch64 ;;
+    amd64) ARCH=x86_64 ;;
+esac
+
+ADMIN_PORT=${ADMIN##*:}
+case "$TLS" in 1) SCHEME=https ;; *) SCHEME=http ;; esac
+
+say "架构    : $ARCH"
+say "数据端口: $DATA_PORT"
+say "管理台  : $ADMIN（$SCHEME）"
+
+# relay 的 unit 以 rtunnel 用户运行；新机器没有这个用户时服务起不来
+if ! id rtunnel >/dev/null 2>&1; then
+    command -v useradd >/dev/null 2>&1 || die "缺少 useradd，请先建 rtunnel 系统用户"
+    useradd -r -s /usr/sbin/nologin rtunnel || die "创建 rtunnel 用户失败"
+    say "已创建系统用户 rtunnel"
+fi
+
+TMP=$(mktemp -d /tmp/rtunnel-relay-install.XXXXXX) || die "mktemp 失败"
+trap 'rm -rf "$TMP"' EXIT INT TERM
+
+say "下载安装包…"
+curl -fsSLk --retry 2 --connect-timeout 10 \
+    "$BASE/install/$TOKEN/pkg?arch=$ARCH" -o "$TMP/pkg.tar.gz" \
+    || die "下载失败（令牌可能已过期，回管理台重新生成）"
+tar -tzf "$TMP/pkg.tar.gz" >/dev/null 2>&1 || die "安装包不完整"
+mkdir -p "$TMP/pkg"
+tar -xzf "$TMP/pkg.tar.gz" --strip-components=1 -C "$TMP/pkg" || die "解压失败"
+
+# 管理台初始化令牌：在目标机生成，只打印一次；不回传到发起安装的那台 relay
+if command -v openssl >/dev/null 2>&1; then
+    ADMIN_TOKEN=$(openssl rand -hex 24)
+else
+    ADMIN_TOKEN=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+fi
+[ ${#ADMIN_TOKEN} -ge 32 ] || die "生成管理台令牌失败"
+
+CONF_DIR=/etc/rtunnel
+CONF=$CONF_DIR/relay.env
+mkdir -p "$CONF_DIR"
+# systemd 的 StateDirectory 会建这个目录；非 systemd 的 restart.sh 不会，
+# 这里统一建好并交给 rtunnel，两种启动方式都能用同一份配置。
+STATE_DIR=/var/lib/rtunnel/relay
+mkdir -p "$STATE_DIR/files"
+chown -R rtunnel:rtunnel "$STATE_DIR" 2>/dev/null || true
+FRESH_CONF=0
+if [ -f "$CONF" ]; then
+    say "保留已有配置 $CONF（本次不写新令牌）"
+    ADMIN_TOKEN=
+else
+    # 只写能覆盖 unit 默认值的项：端口、管理台监听、TLS、状态目录。
+    ARGS="--admin-token $ADMIN_TOKEN --admin $ADMIN --port $DATA_PORT --admin-db $STATE_DIR/admin.db --admin-file-dir $STATE_DIR/files"
+    if [ "$TLS" = "1" ]; then
+        # 自签证书必须落在 rtunnel 可写的目录，默认相对路径在 prefix 下会失败
+        ARGS="$ARGS --admin-tls-selfsigned --admin-tls-dir $STATE_DIR/tls"
+    fi
+    umask 077
+    printf 'RELAY_ARGS="%s"\n' "$ARGS" > "$CONF.new"
+    mv -f "$CONF.new" "$CONF"
+    umask 022
+    FRESH_CONF=1
+    say "已写配置 $CONF"
+fi
+
+say "安装…"
+# 非 systemd 时 install.sh 会调 restart.sh，它从 RTUNNEL_RELAY_ARGS 读参数文件
+RTUNNEL_RELAY_ARGS=$CONF sh "$TMP/pkg/install.sh" --start || die "install.sh 失败"
+
+# 端口真的在监听才算成功：只 is-active 可能进程活着但配置错（端口被占/证书读不到）
+CODE=$(curl -sk -o /dev/null -w '%{http_code}' --connect-timeout 3 \
+    "$SCHEME://127.0.0.1:$ADMIN_PORT/" 2>/dev/null || true)
+[ "$CODE" != "000" ] || die "管理台没有响应（$SCHEME://127.0.0.1:$ADMIN_PORT/${CODE:+，HTTP $CODE}）"
+
+say ""
+say "完成：relay 已安装并启动。"
+say "  数据面   : 0.0.0.0:$DATA_PORT"
+say "  管理台   : $SCHEME://<本机IP>:$ADMIN_PORT"
+if [ -n "$ADMIN_TOKEN" ]; then
+    say "  初始化令牌: $ADMIN_TOKEN"
+    say "（令牌只显示这一次；首次打开管理台时用它初始化管理员账号）"
+elif [ "$FRESH_CONF" = 0 ]; then
+    say "  配置已存在，初始化令牌沿用 $CONF 里的 --admin-token"
+fi
+)SH";
+
 // 请求来源：host 只允许主机名/IP 与端口，避免把 Host 头拼进 shell 脚本
 bool installHost(const HttpContextPtr& ctx, std::string& host) {
     host = ctx->header("Host");
@@ -409,6 +536,42 @@ void handleInstallScript(const AdminDeps& d, const HttpContextPtr& ctx) {
         ctx->send("bad host\n");
         return;
     }
+    std::string base = (adminReqIsHttps(ctx) ? "https://" : "http://") + host;
+
+    // relay：目标机装的是另一个 relay，没有设备身份，走单独的脚本。
+    if (variant == "relay") {
+        std::string admin = ctx->param("admin");
+        std::string data_port = ctx->param("data_port");
+        std::string tls = ctx->param("tls");
+        bool port_ok = !data_port.empty() && data_port.size() <= 5 &&
+                       std::all_of(data_port.begin(), data_port.end(),
+                                   [](char c) { return isdigit((unsigned char)c); });
+        int pn = port_ok ? atoi(data_port.c_str()) : 0;
+        if (!installSafeServer(admin) || !port_ok || pn < 1 || pn > 65535) {
+            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
+            ctx->response->content_type = TEXT_PLAIN;
+            ctx->send("缺少或不合法的数据端口 / 管理台监听地址（用管理台重新生成命令）\n");
+            return;
+        }
+        if (tls != "0" && tls != "1") {
+            ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
+            ctx->response->content_type = TEXT_PLAIN;
+            ctx->send("tls 只能是 0 或 1\n");
+            return;
+        }
+        std::string script = kRelayInstallScript;
+        script = replaceAll(script, "@BASE@", shellQuote(base));
+        script = replaceAll(script, "@TOKEN@", shellQuote(ctx->param("token")));
+        script = replaceAll(script, "@ADMIN@", shellQuote(admin));
+        script = replaceAll(script, "@DATA_PORT@", shellQuote(data_port));
+        script = replaceAll(script, "@TLS@", shellQuote(tls));
+        ctx->response->content_type = TEXT_PLAIN;
+        ctx->response->headers["Content-Type"] = "text/x-shellscript; charset=utf-8";
+        ctx->response->headers["Cache-Control"] = "no-store";
+        ctx->send(script);
+        return;
+    }
+
     std::string server = ctx->param("server");
     std::string allow = ctx->param("allow");
     if (!installSafeServer(server)) {
@@ -423,7 +586,6 @@ void handleInstallScript(const AdminDeps& d, const HttpContextPtr& ctx) {
         ctx->send("允许端口不合法\n");
         return;
     }
-    std::string base = (adminReqIsHttps(ctx) ? "https://" : "http://") + host;
 
     // dtk 由命令带过来，服务端只存哈希；这里核对该 dtk 确实是这条安装令牌签发的，
     // 避免别人拿自己的安装令牌来借别的设备令牌。
@@ -461,6 +623,10 @@ void handleInstallRegister(const AdminDeps& d, const HttpContextPtr& ctx) {
     long long token_id = 0, device_token_id = 0;
     if (!installAuth(*d.db, ctx, variant, token_id, device_token_id, err)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "安装令牌无效或已过期");
+        return;
+    }
+    if (variant == "relay") {
+        apiBad(ctx, "relay 安装不需要登记设备指纹");
         return;
     }
     json req;
@@ -518,7 +684,9 @@ void handleInstallPkg(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string arch = ctx->param("arch");
     if (arch.empty()) arch = "x86_64";
     RepoPkg p;
-    if (!findPkg(d.cfg->file_dir, "agent", "", arch, variant, p, err)) {
+    const char* component = (variant == "relay") ? "relay" : "agent";
+    const char* want_variant = (variant == "relay") ? "" : variant.c_str();
+    if (!findPkg(d.cfg->file_dir, component, "", arch, want_variant, p, err)) {
         apiError(ctx, HTTP_STATUS_NOT_FOUND, err);
         return;
     }
@@ -562,8 +730,8 @@ void handleInstallPkg(const AdminDeps& d, const HttpContextPtr& ctx) {
 void handleDeployDownloadOptions(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string component = ctx->param("component");
     if (component.empty()) component = "agent";
-    if (component != "agent" && component != "client") {
-        apiBad(ctx, "component 只能是 agent/client");
+    if (component != "agent" && component != "client" && component != "relay") {
+        apiBad(ctx, "component 只能是 agent/client/relay");
         return;
     }
     std::vector<RepoPkg> all;
@@ -607,8 +775,8 @@ void handleDeployPkgDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (!reqObj(ctx, req)) return;
 
     std::string component = req.value("component", std::string("agent"));
-    if (component != "agent" && component != "client") {
-        apiBad(ctx, "component 只能是 agent/client");
+    if (component != "agent" && component != "client" && component != "relay") {
+        apiBad(ctx, "component 只能是 agent/client/relay");
         return;
     }
     std::string variant;
@@ -736,24 +904,50 @@ void handleDeployInstallToken(const AdminDeps& d, const HttpContextPtr& ctx) {
     json req;
     if (!reqObj(ctx, req)) return;
 
-    std::string variant = req.value("variant", std::string("web"));
-    if (variant != "lite" && variant != "web") { apiBad(ctx, "variant 只能是 lite/web"); return; }
-    std::string server = req.value("server", std::string());
-    std::string allow = req.value("allow", std::string());
-    if (server.empty() || server.size() > 128 || server[0] == '-') {
-        apiBad(ctx, "relay 地址必填（host:port）");
+    std::string component = req.value("component", std::string("agent"));
+    if (component != "agent" && component != "relay") {
+        apiBad(ctx, "component 只能是 agent/relay");
         return;
     }
-    for (char c : server) {
-        if (!isalnum((unsigned char)c) && c != '.' && c != ':' && c != '-' && c != '_' &&
-            c != '[' && c != ']') {
-            apiBad(ctx, "relay 地址不合法");
+    const bool relay = (component == "relay");
+
+    std::string variant;
+    std::string server, allow;
+    std::string admin_addr, data_port, tls;
+    if (relay) {
+        variant = "relay";
+        admin_addr = req.value("admin_addr", std::string("0.0.0.0:9443"));
+        if (!installSafeServer(admin_addr)) {
+            apiBad(ctx, "管理台监听地址不合法（host:port）");
             return;
         }
-    }
-    if (allow.size() > 200) { apiBad(ctx, "允许端口过长"); return; }
-    for (char c : allow) {
-        if (!isdigit((unsigned char)c) && c != ',' && c != '-') { apiBad(ctx, "允许端口不合法"); return; }
+        long long port_n = req.value("data_port", 18443LL);
+        if (port_n < 1 || port_n > 65535) {
+            apiBad(ctx, "数据端口必须在 1~65535");
+            return;
+        }
+        data_port = std::to_string(port_n);
+        tls = req.value("tls", true) ? "1" : "0";
+    } else {
+        variant = req.value("variant", std::string("web"));
+        if (variant != "lite" && variant != "web") { apiBad(ctx, "variant 只能是 lite/web"); return; }
+        server = req.value("server", std::string());
+        allow = req.value("allow", std::string());
+        if (server.empty() || server.size() > 128 || server[0] == '-') {
+            apiBad(ctx, "relay 地址必填（host:port）");
+            return;
+        }
+        for (char c : server) {
+            if (!isalnum((unsigned char)c) && c != '.' && c != ':' && c != '-' && c != '_' &&
+                c != '[' && c != ']') {
+                apiBad(ctx, "relay 地址不合法");
+                return;
+            }
+        }
+        if (allow.size() > 200) { apiBad(ctx, "允许端口过长"); return; }
+        for (char c : allow) {
+            if (!isdigit((unsigned char)c) && c != ',' && c != '-') { apiBad(ctx, "允许端口不合法"); return; }
+        }
     }
 
     long long ttl_min = req.value("ttl_minutes", 30LL);
@@ -772,21 +966,31 @@ void handleDeployInstallToken(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string host;
     if (!installHost(ctx, host)) { apiBad(ctx, "bad host"); return; }
     std::string base = (adminReqIsHttps(ctx) ? "https://" : "http://") + host;
-    // dtk 放在命令里：目标机取脚本时带回来，服务端核对哈希后写进设备。
-    // 命令本身就是安装凭据，和 atk 一样不要贴到公开地方。
-    std::string url = base + "/install/" + plain + "?server=" + queryEncode(server) +
-                      "&dtk=" + queryEncode(dtk);
-    if (!allow.empty()) url += "&allow=" + queryEncode(allow);
+    std::string url, command;
+    if (relay) {
+        // relay 命令里不带设备令牌：目标机装的是另一台 relay，自己生成管理台初始化令牌。
+        url = base + "/install/" + plain + "?component=relay&admin=" + queryEncode(admin_addr) +
+              "&data_port=" + queryEncode(data_port) + "&tls=" + queryEncode(tls);
+        command = "curl -fsSLk " + shellQuote(url) + " | sudo sh";
+    } else {
+        // dtk 放在命令里：目标机取脚本时带回来，服务端核对哈希后写进设备。
+        // 命令本身就是安装凭据，和 atk 一样不要贴到公开地方。
+        url = base + "/install/" + plain + "?server=" + queryEncode(server) +
+              "&dtk=" + queryEncode(dtk);
+        if (!allow.empty()) url += "&allow=" + queryEncode(allow);
+        command = "curl -fsSLk " + shellQuote(url) + " | sh";
+    }
 
     json j = json::parse(out, nullptr, false);
     if (j.is_discarded()) j = json::object();
     j["token"] = plain;
     j["url"] = url;
-    j["command"] = "curl -fsSLk " + shellQuote(url) + " | sh";
+    j["command"] = command;
     j["expires_at_ms"] = expires;
+    j["component"] = component;
     j["variant"] = variant;
-    j["device_token"] = rtutil::tokenPrefix(dtk);
+    if (!relay) j["device_token"] = rtutil::tokenPrefix(dtk);
     writeAudit(d, actor.username, "deploy.install_token",
-          "variant=" + variant + " ttl=" + std::to_string(ttl_min) + "m");
+          "component=" + component + " variant=" + variant + " ttl=" + std::to_string(ttl_min) + "m");
     apiJson(ctx, j);
 }

@@ -2,6 +2,17 @@
   <div class="dq">
     <el-form ref="formRef" :model="form" :rules="rules" :label-width="compact ? '88px' : '104px'"
              class="dq-form" @submit.prevent>
+      <el-form-item label="安装目标">
+        <el-radio-group v-model="form.component" :size="compact ? 'small' : 'default'">
+          <el-radio-button value="agent">agent（接入设备）</el-radio-button>
+          <el-radio-button value="relay">relay（另一台服务端）</el-radio-button>
+        </el-radio-group>
+        <span v-if="!compact" class="muted unit">
+          {{ form.component === 'relay' ? '在目标机上装一台新的 relay，命令用 sudo 执行' : '设备侧安装包，完成后自动登记并启动' }}
+        </span>
+      </el-form-item>
+
+      <template v-if="form.component === 'agent'">
       <el-form-item label="安装包">
         <el-radio-group v-model="form.variant" :size="compact ? 'small' : 'default'">
           <el-radio-button value="web">web</el-radio-button>
@@ -21,6 +32,27 @@
                   :class="compact ? 'w260' : 'w340'" />
         <span v-if="!compact" class="muted unit">设备侧可被转发的端口，留空表示不开放</span>
       </el-form-item>
+      </template>
+
+      <template v-else>
+        <el-form-item label="数据端口" prop="data_port">
+          <el-input v-model.number="form.data_port" :class="compact ? 'w160' : 'w160'" />
+          <span v-if="!compact" class="muted unit">relay 数据面监听端口，设备连这个端口</span>
+        </el-form-item>
+
+        <el-form-item label="管理台监听" prop="admin_addr">
+          <el-input v-model="form.admin_addr" placeholder="0.0.0.0:9443"
+                    :class="compact ? 'w260' : 'w340'" />
+          <span v-if="!compact" class="muted unit">填 0.0.0.0:9443 才能从其它机器访问</span>
+        </el-form-item>
+
+        <el-form-item label="管理台 HTTPS">
+          <el-switch v-model="form.tls" />
+          <span v-if="!compact" class="muted unit">
+            自签证书；关闭则管理台走明文 HTTP，只建议本机访问时用
+          </span>
+        </el-form-item>
+      </template>
 
       <el-form-item label="令牌有效期">
         <el-select v-model="form.ttl_minutes" class="w160">
@@ -33,7 +65,11 @@
       </el-form-item>
 
       <div class="dq-actions">
-        <span v-if="!compact" class="muted">设备 ID 就是目标机的 MAC，同一条命令可以在多台机器上执行</span>
+        <span v-if="!compact" class="muted">
+          {{ form.component === 'relay'
+            ? '命令只装 relay；管理台初始化令牌在目标机上生成并打印'
+            : '设备 ID 就是目标机的 MAC，同一条命令可以在多台机器上执行' }}
+        </span>
         <span class="spacer" />
         <el-button type="primary" :loading="busy" @click="genInstall">生成安装命令</el-button>
       </div>
@@ -54,12 +90,14 @@
         <el-tag :type="qexpired ? 'danger' : 'success'" size="small">
           {{ qexpired ? '已过期' : '剩余 ' + qleft }}
         </el-tag>
-        <span class="muted">变体 {{ result.variant }}</span>
+        <span class="muted">{{ result.variant === 'relay' ? 'relay' : '变体 ' + result.variant }}</span>
         <span v-if="result.device_token" class="muted">设备令牌 {{ result.device_token }}</span>
         <span class="muted">到期 {{ time(result.expires_at_ms) }}</span>
       </div>
       <el-alert v-if="!compact" type="warning" :closable="false" show-icon class="ml0"
-                title="临时令牌只能下载安装包，不能登录管理台；命令里带安装令牌和设备令牌（dtk），别贴到公开地方。" />
+                :title="result.variant === 'relay'
+                  ? '临时令牌只能下载安装包，不能登录管理台。命令用 sudo 执行，会在目标机生成管理台初始化令牌并只打印一次。'
+                  : '临时令牌只能下载安装包，不能登录管理台；命令里带安装令牌和设备令牌（dtk），别贴到公开地方。'" />
       <div v-else class="muted dq-tip">命令含临时令牌，别贴到公开地方。</div>
     </template>
 
@@ -71,6 +109,7 @@
       <div class="row">
         <el-radio-group v-model="dlComponent" size="small">
           <el-radio-button value="agent">agent</el-radio-button>
+          <el-radio-button value="relay">relay</el-radio-button>
           <el-radio-button value="client">client</el-radio-button>
         </el-radio-group>
         <el-select v-model="dlVersion" :loading="dlLoading" :class="compact ? 'w170' : 'w190'"
@@ -87,6 +126,10 @@
         <template v-if="!dlLoading && !dlOptions.length">文件仓库里还没有已发布的 {{ dlComponent }} 包</template>
         <template v-else-if="dlVersion && dlVersion !== dlLatest">旧版本 {{ dlVersion }}，最新是 {{ dlLatest }}</template>
         <template v-else-if="dlComponent === 'agent'">变体跟随上方「安装包」选择：{{ form.variant }}</template>
+        <template v-else-if="dlComponent === 'relay'">
+          解压后 <span class="mono">sudo sh install.sh</span>：首次安装只落文件，改
+          <span class="mono">/etc/rtunnel/relay.env</span> 后再 <span class="mono">--start</span>
+        </template>
         <template v-else>client 装在本机，用于端口转发、SOCKS5 和串口</template>
       </div>
       <div v-if="dlComponent === 'agent' && dresult" class="muted dq-dl-note">
@@ -125,16 +168,28 @@ import { time } from '@/shared/utils.js'
 defineProps({ compact: { type: Boolean, default: false } })
 
 const form = reactive({
+  component: 'agent',
   variant: 'web',
   server: '',
   allow: '22',
+  data_port: 18443,
+  admin_addr: '0.0.0.0:9443',
+  tls: true,
   ttl_minutes: 30,
 })
 
-const rules = {
-  server: [{ required: true, message: '填 relay 的 host:port', trigger: 'blur' }],
-  allow: [{ pattern: /^[0-9,-]*$/, message: '只能填端口、逗号和 -', trigger: 'blur' }],
-}
+const rules = computed(() => {
+  if (form.component === 'relay') {
+    return {
+      data_port: [{ required: true, message: '填数据端口', trigger: 'blur' }],
+      admin_addr: [{ required: true, message: '填管理台监听地址 host:port', trigger: 'blur' }],
+    }
+  }
+  return {
+    server: [{ required: true, message: '填 relay 的 host:port', trigger: 'blur' }],
+    allow: [{ pattern: /^[0-9,-]*$/, message: '只能填端口、逗号和 -', trigger: 'blur' }],
+  }
+})
 
 const formRef = ref(null)
 const busy = ref(false)
@@ -178,7 +233,8 @@ const dlCommand = computed(() => {
   const d = dresult.value
   if (!d) return ''
   const cmd = "curl -k '" + d.url + "' -o '" + d.filename + "'"
-  if (d.component !== 'agent') return cmd
+  // agent / relay 的包都能零参数安装；client 只给下载（装不装由人决定）
+  if (d.component === 'client') return cmd
   const dir = String(d.filename).replace(/\.tar\.gz$/, '')
   return cmd + "\ntar -xzf '" + d.filename + "'\nsudo sh '" + dir + "/install.sh'"
 })
@@ -202,7 +258,12 @@ async function loadDownloadOptions() {
 watch(dlComponent, () => {
   dlVersion.value = ''
   dlOptions.value = []
+  dresult.value = null
   loadDownloadOptions()
+})
+watch(() => form.component, () => {
+  result.value = null
+  formRef.value && formRef.value.clearValidate()
 })
 watch(dlVersion, () => {
   if (!dlArches.value.includes(dlArch.value)) dlArch.value = dlArches.value[0]
@@ -245,12 +306,17 @@ async function genInstall() {
   if (!ok) return
   busy.value = true
   try {
-    result.value = await Api.post('/api/v1/deploy/install-token', {
-      variant: form.variant,
-      server: form.server.trim(),
-      allow: form.allow.trim(),
-      ttl_minutes: form.ttl_minutes,
-    })
+    const body = { component: form.component, ttl_minutes: form.ttl_minutes }
+    if (form.component === 'relay') {
+      body.data_port = Number(form.data_port) || 18443
+      body.admin_addr = form.admin_addr.trim()
+      body.tls = !!form.tls
+    } else {
+      body.variant = form.variant
+      body.server = form.server.trim()
+      body.allow = form.allow.trim()
+    }
+    result.value = await Api.post('/api/v1/deploy/install-token', body)
     tick()
     ElMessage.success('已生成，令牌 ' + fmtLeft(form.ttl_minutes * 60000) + '后失效')
   } catch (e) {

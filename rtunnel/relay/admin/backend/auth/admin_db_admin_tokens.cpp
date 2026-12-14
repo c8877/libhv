@@ -203,7 +203,11 @@ bool AdminDb::adminTokenCreateInstall(long long user_id, const std::string& user
                                      long long expires_at_ms, const std::string& by,
                                      std::string& plain_out, std::string& dtk_out,
                                      std::string& json_out, std::string& err) {
-    if (variant != "lite" && variant != "web") { err = "variant 只能是 lite/web"; return false; }
+    if (variant != "lite" && variant != "web" && variant != "relay") {
+        err = "variant 只能是 lite/web/relay";
+        return false;
+    }
+    const bool relay = (variant == "relay");
     std::string uname, ustatus;
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
@@ -221,10 +225,13 @@ bool AdminDb::adminTokenCreateInstall(long long user_id, const std::string& user
 
     // 先建设备令牌（dtk）：它长期有效，让设备每次签到都能证明身份；
     // 安装 atk 到期只影响“再装一台”，不影响已装设备的连接。
+    // relay 不是设备：没有 dtk，device_token_id 保持 0。
     plain_out = rtutil::newAdminToken();
-    dtk_out = rtutil::newDeviceToken();
-    if (plain_out.empty() || dtk_out.empty()) { err = "随机数不可用"; return false; }
-    {
+    if (plain_out.empty()) { err = "随机数不可用"; return false; }
+    long long dtk_id = 0;
+    if (!relay) {
+        dtk_out = rtutil::newDeviceToken();
+        if (dtk_out.empty()) { err = "随机数不可用"; return false; }
         std::string dhash = rtutil::sha256Hex(dtk_out);
         std::string dprefix = rtutil::tokenPrefix(dtk_out);
         const char* dsql =
@@ -245,8 +252,8 @@ bool AdminDb::adminTokenCreateInstall(long long user_id, const std::string& user
         if (!dok) err = sqlite3_errmsg(db_);
         sqlite3_finalize(st);
         if (!dok) return false;
+        dtk_id = sqlite3_last_insert_rowid(db_);
     }
-    long long dtk_id = sqlite3_last_insert_rowid(db_);
 
     std::string hash = rtutil::sha256Hex(plain_out);
     std::string prefix = rtutil::tokenPrefix(plain_out);

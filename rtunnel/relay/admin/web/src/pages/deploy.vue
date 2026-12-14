@@ -196,10 +196,12 @@
         <DeployQuick />
 
         <div class="hint muted">
-          脚本用 root 执行，会在目标机上做：识别架构与 MAC → 采集设备指纹并登记 →
+          agent：脚本用 root 执行，会在目标机上做：识别架构与 MAC → 采集设备指纹并登记 →
           下载安装包 → 写 /opt/data/etc/rtunnel-agent.args 和 0600 的 dtk 文件 →
           执行包内 install.sh → 启动服务。设备连接时用 dtk + 指纹签到，指纹对不上会被拒绝。
-          安装完成后回「主机」页或设备列表看是否上线。
+          安装完成后回「主机」页或设备列表看是否上线。<br />
+          relay：在同一台新机器上装另一台 relay，脚本会建 rtunnel 用户、生成管理台初始化令牌、
+          写 /etc/rtunnel/relay.env 并启动；令牌只在目标机安装结束时打印一次。
         </div>
       </el-tab-pane>
 
