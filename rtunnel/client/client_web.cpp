@@ -6,6 +6,7 @@
 #include "client_app.hpp"
 #include "client_web_html.hpp"
 #include "common/gzip_util.hpp"
+#include "common/http_encoding.hpp"
 
 #include "HttpServer.h"
 #include "HttpService.h"
@@ -87,22 +88,17 @@ bool parseListen(const std::string& spec, std::string& host, int& port, std::str
     return true;
 }
 
-bool acceptsGzip(HttpRequest* req) {
-    std::string ae = req->GetHeader("Accept-Encoding");
-    for (auto& c : ae) c = (char)tolower((unsigned char)c);
-    return ae.find("gzip") != std::string::npos;
-}
-
 int servePage(HttpRequest* req, HttpResponse* resp) {
     resp->content_type = TEXT_HTML;
-    resp->SetHeader("Cache-Control", "no-cache");
+    resp->SetHeader("Cache-Control", "no-store");
     resp->SetHeader("X-Content-Type-Options", "nosniff");
+    resp->SetHeader("Vary", "Accept-Encoding");
     if (g_page.len == 0) {
         resp->status_code = HTTP_STATUS_NOT_FOUND;
         resp->body = "client web asset missing";
         return HTTP_STATUS_NOT_FOUND;
     }
-    if (!g_page.gzip || acceptsGzip(req)) {
+    if (!g_page.gzip || hvAcceptsEncoding(req->GetHeader("Accept-Encoding"), "gzip")) {
         if (g_page.gzip) resp->SetHeader("Content-Encoding", "gzip");
         resp->body.assign((const char*)g_page.data, g_page.len);
         return 200;

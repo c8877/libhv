@@ -29,7 +29,7 @@
 - 建议：`proxy_util` 改用 `rtnp::Writer` / `rtnp::Decoder`；最低限度也把 `"RTNP"`、`1`、`16`
   换成 `rtnp` 的常量。这一组改动面小，收益是“协议只有一处定义”。
 
-### A2. “单个 HTML + gzip + ETag”的静态站点托管有三份
+### A2. “单个 HTML + gzip + ETag”的静态站点托管有三份（协商已合并）
 
 | 位置 | gzip 协商 | 其他 |
 |---|---|---|
@@ -41,6 +41,14 @@
   三处各有一份 `parseListen`、`sameOrigin`，同源检查的边界条件也各写一遍。
 - 建议：抽 `common/local_web.{hpp,cpp}`：`acceptsEncoding()`、`parseListen()`、`sameOrigin()`、
   `serveAsset(etag/gzip)`。admin 的版本作为基准，client 直接复用，`client_web` 能少 40 行。
+
+- **已处理（协商部分）**：`common/http_encoding.hpp` 的 `hvAcceptsEncoding(ae, want)` 是唯一实现
+  （显式项优先于 `*`、尊重 `q=0`），三处都调它，client 的 `q=0` 行为随之修正；client 补
+  `Vary: Accept-Encoding`，三处 `Cache-Control` 统一 `no-store`。
+- **保留差异**：三处的存储形态不同（磁盘 + 预压缩 / 内嵌 blob / 单文件），抽一个“静态站点类”
+  会把磁盘、内嵌、ETag 策略全塞进去，反而更难读。会分叉的是协议协商，已经合并。
+  `parseListen`/`sameOrigin` 仍各一份：前者绑定各端 CLI 语义（agent 有 `--allow` 端口表，
+  client 只有 SOCKS 端口），后者 admin 与 agent 是不同来源校验（host 头 vs Origin 头）。
 
 ### A3. “安装成功”的判据有四处，且失败归因不一致（已处理）
 

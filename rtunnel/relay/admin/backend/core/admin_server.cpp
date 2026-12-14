@@ -1,4 +1,5 @@
 #include "core/admin_server.hpp"
+#include "common/http_encoding.hpp"
 #include "web/admin_tls.hpp"
 #include "core/admin_util.hpp"
 #include "device/storage_cache.hpp"
@@ -46,40 +47,6 @@ void AdminServer::emitEvent(const std::string& type, const std::string& data_jso
 
 // ---------------------------------------------------------------- 前端
 
-namespace {
-
-// Accept-Encoding: gzip / gzip;q=0.5 / br, gzip;q=0 / *
-bool adminAcceptsEncoding(const std::string& ae, const char* want) {
-    size_t pos = 0;
-    while (pos < ae.size()) {
-        size_t comma = ae.find(',', pos);
-        std::string item = ae.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
-        size_t b = item.find_first_not_of(" \t");
-        size_t e = item.find_last_not_of(" \t");
-        if (b == std::string::npos) {
-            if (comma == std::string::npos) break;
-            pos = comma + 1;
-            continue;
-        }
-        item = item.substr(b, e - b + 1);
-        size_t semi = item.find(';');
-        std::string token = item.substr(0, semi);
-        for (auto& ch : token) ch = (char)tolower((unsigned char)ch);
-        if (token == want || token == "*") {
-            if (semi != std::string::npos) {
-                size_t q = item.find("q=", semi);
-                if (q != std::string::npos && atof(item.c_str() + q + 2) <= 0) return false;
-            }
-            return true;
-        }
-        if (comma == std::string::npos) break;
-        pos = comma + 1;
-    }
-    return false;
-}
-
-}  // namespace
-
 int AdminServer::serveFrontend(const HttpContextPtr& ctx, const char* name, const char* ctype,
                                int source) {
     ctx->response->headers["Cache-Control"] = "no-store";
@@ -103,8 +70,8 @@ int AdminServer::serveFrontend(const HttpContextPtr& ctx, const char* name, cons
         return ok;
     };
     std::string ae = ctx->header("Accept-Encoding");
-    const bool br_ok = adminAcceptsEncoding(ae, "br");
-    const bool gzip_ok = adminAcceptsEncoding(ae, "gzip");
+    const bool br_ok = hvAcceptsEncoding(ae, "br");
+    const bool gzip_ok = hvAcceptsEncoding(ae, "gzip");
 
     const bool try_disk = (source != kAdminWebEmbeddedOnly) && !core_->cfg.docroot.empty();
     const bool try_embedded = (source != kAdminWebDiskOnly);

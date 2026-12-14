@@ -5,6 +5,7 @@
 #include "agent_web_html.hpp"
 #include "cm_editor_js.hpp"
 #include "common/gzip_util.hpp"
+#include "common/http_encoding.hpp"
 #include "fs_session.hpp"
 #include "fs_ui_js.hpp"
 #include "file_view_js.hpp"
@@ -135,37 +136,6 @@ bool parseListen(const std::string& spec, std::string& host, int& port, std::str
     return true;
 }
 
-// Accept-Encoding: gzip / gzip;q=0.5 / br, gzip;q=0 / *
-bool acceptsGzip(HttpRequest* req) {
-    std::string ae = req->GetHeader("Accept-Encoding");
-    size_t pos = 0;
-    while (pos < ae.size()) {
-        size_t comma = ae.find(',', pos);
-        std::string item = ae.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
-        size_t b = item.find_first_not_of(" \t");
-        size_t e = item.find_last_not_of(" \t");
-        if (b == std::string::npos) {
-            if (comma == std::string::npos) break;
-            pos = comma + 1;
-            continue;
-        }
-        item = item.substr(b, e - b + 1);
-        size_t semi = item.find(';');
-        std::string token = item.substr(0, semi);
-        hv::tolower(token);
-        if (token == "gzip" || token == "*") {
-            if (semi != std::string::npos) {
-                size_t q = item.find("q=", semi);
-                if (q != std::string::npos && atof(item.c_str() + q + 2) <= 0) return false;
-            }
-            return true;
-        }
-        if (comma == std::string::npos) break;
-        pos = comma + 1;
-    }
-    return false;
-}
-
 void setNoCacheHeaders(HttpResponse* resp) {
     resp->SetHeader("Cache-Control", "no-store");
     resp->SetHeader("X-Content-Type-Options", "nosniff");
@@ -181,7 +151,7 @@ void sendJson(HttpRequest* req, const HttpResponseWriterPtr& writer, const std::
     writer->WriteHeader("X-Content-Type-Options", "nosniff");
     writer->WriteHeader("Vary", "Accept-Encoding");
     writer->WriteHeader("Content-Type", "application/json");
-    if (body.size() > 2048 && acceptsGzip(req)) {
+    if (body.size() > 2048 && hvAcceptsEncoding(req->GetHeader("Accept-Encoding"), "gzip")) {
         std::string gz;
         if (gzipCompress(body, gz, 6)) {
             writer->WriteHeader("Content-Encoding", "gzip");
@@ -244,7 +214,7 @@ std::string assetEtag(WebAsset& a, bool compressed) {
 }
 
 int serveAsset(HttpRequest* req, HttpResponse* resp, WebAsset& a, http_content_type type) {
-    bool compressed = a.gzip && acceptsGzip(req);
+    bool compressed = a.gzip && hvAcceptsEncoding(req->GetHeader("Accept-Encoding"), "gzip");
     std::string etag = assetEtag(a, compressed);
     resp->content_type = type;
     resp->SetHeader("ETag", etag);
@@ -314,7 +284,7 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
         setNoCacheHeaders(resp);
         resp->content_type = APPLICATION_JSON;
         std::string body = app->webSnapshot();
-        if (acceptsGzip(req)) {
+        if (hvAcceptsEncoding(req->GetHeader("Accept-Encoding"), "gzip")) {
             std::string gz;
             if (gzipCompress(body, gz, 6)) {
                 resp->SetHeader("Content-Encoding", "gzip");
