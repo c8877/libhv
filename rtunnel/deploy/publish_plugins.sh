@@ -10,8 +10,8 @@
 # 用法：
 #   ./deploy/publish_plugins.sh [--arch ARCH] [--build-dir DIR] [--ids a,b]
 #                               [--version V] [--rt URL] [--atk T | --atk-file F]
-#                               [--deploy dev1,dev2] [--insecure] [--dry]
-#                               [--allow-unstripped]
+#                               [--client BIN] [--deploy dev1,dev2]
+#                               [--insecure] [--dry] [--allow-unstripped]
 #
 # 默认架构按 uname -m；x86_64 取 build_static/plugins，armv7l 取 build_mp135/plugins。
 # --ids 不填时发 rtunnel/agent/plugins 下的全部插件（不再维护一份手写清单）。
@@ -43,6 +43,7 @@ while [ $# -gt 0 ]; do
         --rt) RT=$2; shift 2 ;;
         --atk) ATK=$2; shift 2 ;;
         --atk-file) ATK_FILE=$2; shift 2 ;;
+        --client) CLIENT=$2; shift 2 ;;
         --deploy) DEPLOY=$2; shift 2 ;;
         --insecure) INSECURE=1; shift ;;
         --dry) DRY=1; shift ;;
@@ -87,6 +88,24 @@ CURL=(curl -sS --max-time 120)
 [ "$INSECURE" = 1 ] && CURL+=(-k)
 AUTH=(-H "Authorization: Bearer $ATK")
 
+# 二进制上传统一走 rtunnel-client repo put（分片、断点、sha256 跳过、TLS 处理一套实现），
+# 脚本里不再手拼 curl；只有 commit 这类 JSON 调用用 curl。
+CLIENT="${CLIENT:-${RTUNNEL_CLIENT:-}}"
+if [ -z "$CLIENT" ]; then
+    if [ -x "$ROOT/build_static/bin/rtunnel-client" ]; then
+        CLIENT="$ROOT/build_static/bin/rtunnel-client"
+    else
+        CLIENT=rtunnel-client
+    fi
+fi
+if [ "$DRY" != 1 ]; then
+    command -v "$CLIENT" >/dev/null 2>&1 || [ -x "$CLIENT" ] || {
+        echo "找不到 rtunnel-client（用 --client 或 RTUNNEL_CLIENT 指定）" >&2; exit 2;
+    }
+fi
+CLIENT_TLS=()
+[ "$INSECURE" = 1 ] && CLIENT_TLS+=(--insecure)
+
 commit_body() {  # id ver arch dir name label desc changelog docfile
     python3 - "$@" <<'PY'
 import json, sys
@@ -111,6 +130,12 @@ PY
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+# client 只接受 --atk 或 --atk-file；内联 --atk 时落一份 0600 临时文件，避免令牌
+# 出现在进程列表里。
+if [ -z "${ATK_FILE:-}" ] || [ ! -r "${ATK_FILE:-/nonexistent}" ]; then
+    (umask 077; printf '%s\n' "$ATK" > "$tmp/atk")
+    ATK_FILE="$tmp/atk"
+fi
 
 n_ok=0
 n_fail=0
@@ -145,11 +170,11 @@ for id in ${IDS//,/ }; do
 
     inc="plugins/_incoming/pub-$id-$ARCH-$(date +%s)"
     echo -n "上传 $id $ver ($ARCH) ... "
-    code=$("${CURL[@]}" -o "$tmp/up.json" -w '%{http_code}' -X POST "${AUTH[@]}" \
-        -H 'Content-Type: application/octet-stream' --data-binary @"$so" \
-        "$RT/api/v1/plugins/upload/$(basename "$so")?dir=$inc")
-    if [ "$code" != "200" ]; then
-        echo "失败 HTTP $code: $(head -c 160 "$tmp/up.json")"
+    # 二进制上传统一走 rtunnel-client repo put：分片、断点续传、同 sha256 跳过、
+    # TLS CA 校验全在 client 里，脚本不再手拼 multipart/octet-stream 请求。
+    if ! "$CLIENT" repo put --rt "$RT" --atk-file "$ATK_FILE" --dir "$inc" \
+            --file "$so" "${CLIENT_TLS[@]}" --quiet >"$tmp/up.out" 2>"$tmp/up.err"; then
+        echo "失败: $(head -c 200 "$tmp/up.err" | tr '\n' ' ')"
         n_fail=$((n_fail + 1))
         continue
     fi

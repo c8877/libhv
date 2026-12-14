@@ -239,6 +239,11 @@ ARM 按 MinSizeRel 出 `-Os`，同一个插件两种体积口径）。
 - **依赖**：不许出现 `NEEDED libhv.so`，设备上没有这个库。
 - **架构**：ELF 头必须与 `--arch` 一致；x86_64 用 `build_static`，armv7l 用
   `build_mp135`，交叉 strip 用 `arm-linux-gnueabi-strip`（先 source 工具链 env）。
+- **上传通道**：`.so` 一律经 `rtunnel-client repo put` 上传（与 `publish.sh` 同一套：
+  分片、断点续传、同 sha256 跳过、`--tls-ca/--insecure`），脚本里只对 `commit`/`deploy`
+  这类 JSON 请求用 curl。client 默认取 `build_static/bin/rtunnel-client`，可用
+  `--client` 或 `RTUNNEL_CLIENT` 覆盖；这是仓库写入的唯一入口，不要再往脚本里加
+  `POST /api/v1/plugins/upload/...` 的裸 curl。
 - **版本**：`plugin.json.version` = `kDesc` 版本（CMake 配置期校验），改实现就递增，
   不要只改代码不改版本——仓库和设备都会显示旧版本。
 

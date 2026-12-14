@@ -147,6 +147,8 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   target 固定 `-Os`（非 Debug）+ `-Wl,--gc-sections`，脚本再 strip + 校验（只许三个导出符号、
   不许依赖 libhv、架构要对），产物在 `build/deploy/plugins-<arch>/`。发布把
   `publish_plugins.sh --build-dir` 指过去；它拒绝带 `.symtab` 的 .so，别再手发构建树里的文件。
+  `.so` 上传统一走 `rtunnel-client repo put`（与 `publish.sh` 同一套分片/续传/sha 跳过），
+  别在脚本里另写 `POST /api/v1/plugins/upload/...` 的裸 curl。
 - 系统运维拆成 6 个功能插件（sysop-host/proc/svc/sec/net/dev），op→分组的唯一映射在
   `agent/sysop_route.cpp`；核心桥接 `agent/sysop_bridge.cpp` 按归属转给
   `sysop-<group>`，helper 仍静态链接合并后的 `sysop_service.cpp`。新增 op 先改映射表。
