@@ -7,6 +7,7 @@
 #include "core/hash_util.hpp"
 #include "deploy/deploy_internal.hpp"
 #include "deploy/install_acceptance.hpp"
+#include "deploy/install_layout.hpp"
 #include "device/proxy_util.hpp"
 #include "../../../common/net_scan.hpp"
 #include "cpputil/hstring.h"
@@ -75,9 +76,8 @@ void handleDeployJobCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     std::string prefix = hv::trim(req.value("prefix", std::string()));
     if (prefix.empty()) {
-        prefix = component == "agent" ? "/opt/rtunnel/agent"
-                 : component == "relay" ? "/opt/rtunnel/relay"
-                                        : "/opt/rtunnel/client";
+        const char* def_prefix = rtlayout::prefixOf(component.c_str());
+        prefix = def_prefix ? def_prefix : rtlayout::kAgentPrefix;
     }
     if (!dSafeAbsPath(prefix)) {
         apiError(ctx, HTTP_STATUS_BAD_REQUEST, "安装目录必须是绝对路径且不含 ..");
@@ -279,8 +279,7 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
                                       "，uid=" + std::to_string(uid));
 
     // 只有装到系统默认目录才强制 root/sudo；自定义前缀按目标目录权限自然失败
-    bool system_prefix = prefix == "/opt/rtunnel/agent" || prefix == "/opt/rtunnel/relay" ||
-                         prefix == "/opt/rtunnel/client";
+    bool system_prefix = rtlayout::isSystemPrefix(prefix);
     if (uid != 0 && !h.sudo && system_prefix && !no_units) {
         fail("预检", "登录用户不是 root 且没有启用 sudo，无法写入 " + prefix + " 与 systemd");
         return;
@@ -408,8 +407,8 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
 
         std::string server = options.value("server", std::string());
         std::string allow = options.value("allow", std::string());
-        std::string conf_dir = (prefix == "/opt/rtunnel/agent") ? std::string("/opt/data/etc")
-                                                                : (prefix + "/etc");
+        std::string conf_dir = (prefix == rtlayout::kAgentPrefix) ? std::string(rtlayout::kAgentConfDir)
+                                                                   : (prefix + "/etc");
         std::string tok_path = conf_dir + "/rtunnel-agent.token";
         std::string args_path = conf_dir + "/rtunnel-agent.args";
         std::string args = "--devid " + devid + " --server " + server +
@@ -442,7 +441,7 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
         if (token_generated) token = "rt-" + AdminDb::randomHex(12);
         std::string relay_args = "--admin 0.0.0.0:" + std::to_string(admin_port) +
                                  " --admin-tls-selfsigned --admin-token " + token;
-        std::string conf_dir = (prefix == "/opt/rtunnel/relay") ? std::string("/etc/rtunnel")
+        std::string conf_dir = (prefix == rtlayout::kRelayPrefix) ? std::string(rtlayout::kEtcConfDir)
                                                                 : (prefix + "/etc");
         std::string conf = conf_dir + "/relay.env";
         std::string body = "RELAY_ARGS=" + dQuote(relay_args) + "\n";
@@ -463,7 +462,7 @@ void deployRunJob(const AdminDeps& d, long long job_id) {
         std::string server = options.value("server", std::string());
         if (!server.empty()) {
             // 与 install.sh 一致：默认前缀用 /etc/rtunnel，自定义前缀用 <prefix>/etc
-            std::string conf_dir = (prefix == "/opt/rtunnel/client") ? std::string("/etc/rtunnel")
+            std::string conf_dir = (prefix == rtlayout::kClientPrefix) ? std::string(rtlayout::kEtcConfDir)
                                                                      : (prefix + "/etc");
             std::string conf = conf_dir + "/client.env";
             std::string body = "RT=\"https://127.0.0.1:9443\"\nATK_FILE=\"" + conf_dir +

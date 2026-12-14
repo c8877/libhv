@@ -39,7 +39,8 @@ json taskRow(sqlite3_stmt* st) {
     j["kind"] = dbColText(st, 1);
     j["batch_id"] = dbColText(st, 2);
     j["target"] = dbColText(st, 3);
-    j["devid"] = j["target"];   // 兼容旧页面字段名
+    // 兼容：旧页面/脚本读 devid，统一任务表里字段叫 target。
+    // 删除条件：前端与脚本全部改用 target（grep 'taskRow' 的消费方）之后删。
     j["status"] = dbColText(st, 4);
     j["attempt"] = (int)sqlite3_column_int(st, 5);
     j["max_attempts"] = (int)sqlite3_column_int(st, 6);

@@ -266,7 +266,7 @@ SRC=$PKG_DIR/bin/rtunnel-agent
 
 chmod 0755 "$SRC" 2>/dev/null || true
 got=$("$SRC" --version 2>/dev/null | tr -d '\r\n' || true)
-[ "$got" = "$VERSION" ] || { echo "版本自检失败: 期望 $VERSION，实际 ${got:-无法执行}" >&2; exit 4; }
+[ "$got" = "$VERSION" ] || { echo "版本自检失败: 期望 $VERSION，实际 ${got:-无法执行}" >&2; exit 5; }
 HELPER_ID=$("$SRC" --helper-id 2>/dev/null | tr -d '\r\n' || true)
 ROOT_ID=$("$PKG_DIR/bin/rtunnel-agent-root" --helper-id 2>/dev/null | tr -d '\r\n' || true)
 [ "${#HELPER_ID}" = 64 ] && [ "$ROOT_ID" = "$HELPER_ID" ] || {

@@ -1,5 +1,9 @@
 # UI / UE 设计
 
+> 本文负责：通用页面骨架、组件规约、移动端与文案口径。插件专属的卡片、任务流、
+> 逐页规格分别在 `design/plugin-ui.md`、`design/plugin-ixd.md`、`design/plugin-ia.md`，
+> 这里只链接不复述（见 `docs/README.md` 的职责表）。
+
 管理台（`relay/admin/web`）和设备本地页（同一份 `DeviceView.vue` 的 `src/local` 入口）
 共用这套设计。本文写“为什么这样排”，具体实现约束在根目录 `AGENTS.md` 的
 「前端组件规则」里，改页面前两份都要看。

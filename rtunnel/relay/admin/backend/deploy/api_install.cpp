@@ -301,6 +301,7 @@ curl -fsSLk --retry 2 --connect-timeout 10 -X POST \
 
 # 身份参数必须在 install.sh --start 之前落盘（agent 启动时会检查 --devid）。
 # dtk 单独放 0600 文件，args 里只保存路径，避免明文出现在进程参数里。
+PREFIX=/opt/rtunnel/agent
 CONF_DIR=/opt/data/etc
 mkdir -p "$CONF_DIR"
 umask 077
@@ -316,17 +317,17 @@ umask 022
 
 say "安装…"
 sh "$TMP/pkg/install.sh" --pkg-dir "$TMP/pkg" --variant "$VARIANT" \
-    --prefix /opt/rtunnel/agent --start || die "install.sh 失败"
+    --prefix "$PREFIX" --start || die "install.sh 失败"
 
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
     # 参数变了，已在跑的服务要重启才会用新的 devid
     systemctl restart rtunnel-agent || die "主 agent 重启失败"
     # 验收走 install.sh --check：版本/运行身份/helper 握手只有这一份判据
-    sh "$TMP/pkg/install.sh" --pkg-dir "$TMP/pkg" --prefix /opt/rtunnel/agent \
+    sh "$TMP/pkg/install.sh" --pkg-dir "$TMP/pkg" --prefix "$PREFIX" \
         --check || die "安装验收失败（见上一条输出）"
     say "主 agent 与 root 辅助服务均已运行，priv=helper"
 else
-    say "非 systemd 环境：请手动启动 /opt/rtunnel/agent/bin/rtunnel-agent"
+    say "非 systemd 环境：请手动启动 $PREFIX/bin/rtunnel-agent"
 fi
 
 say ""

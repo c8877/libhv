@@ -281,7 +281,9 @@ void handlePluginDeploy(const AdminDeps& d, const HttpContextPtr& ctx) {
         long long fsize = with_file ? pkg.pkg_size : 0;
         std::string fsha = with_file ? pkg.pkg_sha256 : std::string();
         if (with_file && file.empty()) {
-            // 兼容早期只有 .so 的仓库目录：版本会取自 .so 描述符，可能和仓库不一致
+            // 兼容早期只有 .so 的仓库目录：版本会取自 .so 描述符，可能和仓库不一致。
+            // 删除条件：仓库里不再有 1.6.x 之前只放 .so 的目录（`plugins/<id>/<ver>/<arch>/*.tar.gz`
+            // 全量存在）之后，这段可以连同 so_rel/so_sha 一起删。
             file = pkg.so_rel;
             fsize = pkg.size;
             fsha = pkg.sha256;

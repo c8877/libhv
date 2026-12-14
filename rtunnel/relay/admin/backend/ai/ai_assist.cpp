@@ -93,7 +93,9 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
 
     // 提示词库：form_key = 页面路由 + 表单 id。字段定义优先取这里，
-    // 页面只要报 key 就能用；请求里带的 fields 只是覆盖/补充（老页面兼容）。
+    // 页面只要报 key 就能用；请求里带的 fields 只是覆盖/补充。
+    // 兼容：老页面只传 fields 不传 form_key。删除条件：全部表单都带 form_key
+    // （`ai-forms` 页面能列出 25 张表的字段来源）之后，把 fields 分支删掉。
     json form;
     if (!form_key.empty()) form = aiFormResolve(*d.db, form_key);
     if (!form.empty() && !form.value("enabled", true)) {

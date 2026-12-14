@@ -3,6 +3,7 @@
 #include "core/api_reply.hpp"
 #include "core/hash_util.hpp"
 #include "deploy/deploy_internal.hpp"
+#include "deploy/install_layout.hpp"
 #include "device/proxy_util.hpp"
 #include "../../../common/net_scan.hpp"
 #include "cpputil/hstring.h"
@@ -170,10 +171,10 @@ void handleDeployProbe(const AdminDeps& d, const HttpContextPtr& ctx) {
         "if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then "
         "echo SYSTEMD=1; else echo SYSTEMD=0; fi; "
         "echo \"FREE_KB=$(df -Pk /tmp 2>/dev/null | awk 'NR==2{print $4}')\"; "
-        "if [ -x /opt/rtunnel/agent/install.sh ]; then "
-        "/opt/rtunnel/agent/install.sh --status 2>/dev/null | sed 's/^/AGENT_/'; "
-        "elif [ -x /opt/rtunnel/relay/install.sh ]; then "
-        "/opt/rtunnel/relay/install.sh --status 2>/dev/null | sed 's/^/RELAY_/'; "
+        "if [ -x " + std::string(rtlayout::kAgentPrefix) + "/install.sh ]; then "
+        "" + std::string(rtlayout::kAgentPrefix) + "/install.sh --status 2>/dev/null | sed 's/^/AGENT_/'; "
+        "elif [ -x " + std::string(rtlayout::kRelayPrefix) + "/install.sh ]; then "
+        "" + std::string(rtlayout::kRelayPrefix) + "/install.sh --status 2>/dev/null | sed 's/^/RELAY_/'; "
         "else echo INSTALLED=none; fi";
     DeployConn pc;
     pc.h = h;

@@ -175,11 +175,12 @@ function cardInfo(p) {
   await p.locator('.plg-meta button', { hasText: '说明' }).click()
   const docDrawer = p.locator('.el-drawer', { hasText: '说明 ·' })
   await docDrawer.waitFor({ state: 'visible', timeout: 10000 })
-  // 说明正文是打开抽屉后才去设备取的 markdown，固定 sleep 在慢机器上会读到空壳
+  // 说明正文是打开抽屉后才去设备取的 markdown（relay → agent 一次往返），
+  // 全量跑时前面几十套用例刚结束、设备侧还在回收连接，10s 不够。
   await p.waitForFunction(() => {
     const d = Array.from(document.querySelectorAll('.el-drawer')).find((x) => x.innerText.includes('说明 ·'))
     return !!d && d.innerText.length > 100
-  }, null, { timeout: 10000 }).catch(() => {})
+  }, null, { timeout: 30000 }).catch(() => {})
   const drawerText = await docDrawer.innerText()
   h.check('插件说明抽屉可打开', /说明 ·/.test(drawerText) && drawerText.length > 100, drawerText.slice(0, 60))
   // 开机自启是持久状态，meta 行必须能看到

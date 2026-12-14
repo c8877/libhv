@@ -104,6 +104,13 @@ pkg_check_version() {
     esac
 }
 
+# 构建来源：版本号是提交序号，同一版本可能对应不同代码（中间夹了别的提交），
+# 发布记录与现场排障靠 commit 区分是哪一次构建。
+pkg_commit() {
+    git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown
+}
+pkg_built_at() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
 # 包收尾：SHA256SUMS（install.sh 会核对）→ ustar tar.gz → 外层 .sha256
 # 解压目录名与 tar 基名不一定相同（agent 的 lite/web 共用目录名、文件名带变体）。
 pkg_finish() {  # stage dirname filename outdir

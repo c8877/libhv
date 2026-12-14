@@ -36,6 +36,24 @@ rtunnel 用 A（开发者机）→ B（有公网的 relay）→ C（设备）三
 发现两处不一致时先改代码再回填文档。测试环境直推在
 [`../deploy/DEPLOY.md`](../deploy/DEPLOY.md)。
 
+### 同类内容只在一处维护
+
+这几篇以前互相覆盖（信息架构、空态、反馈、验收各写 2–3 遍），改一处就漂。现在按下面分工，
+**其它文章遇到同一话题只链接，不复述**：
+
+| 话题 | 唯一维护位置 |
+|---|---|
+| 构建 / 测试命令 | [`dev.md`](dev.md) |
+| 发布、打包顺序、安装与验证步骤 | [`../deploy/DEPLOY.md`](../deploy/DEPLOY.md) |
+| 包格式、仓库布局、`install.sh` 契约 | [`design/deploy-packages.md`](design/deploy-packages.md)（只讲结构与契约，不列命令） |
+| 通用页面骨架、组件规约、移动端、文案口径 | [`uiue.md`](uiue.md) |
+| 插件卡片类型、状态与反馈、WS 数据通道 | [`design/plugin-ui.md`](design/plugin-ui.md) |
+| 十一个插件各自的页面分组与字段 | [`design/plugin-ia.md`](design/plugin-ia.md) |
+| 任务流、键盘焦点、微交互、可恢复性 | [`design/plugin-ixd.md`](design/plugin-ixd.md) |
+| 术语、视觉 token、决策记录 | [`design/plugin-design-system.md`](design/plugin-design-system.md) |
+
+新增规范前先在这张表里找归属；找不到再开新文档，并补一行到这里。
+
 ## 5 分钟跑通（明文）
 
 ```bash

@@ -175,24 +175,17 @@ client 并传 `RTUNNEL_ARCH=armv7l`。
 
 ## 发布与自举
 
-```bash
-# 发布到文件仓库（幂等：同 sha256 跳过）
-RT=https://relay:9443 ATK_FILE=/etc/rtunnel/atk \
-  ./rtunnel/deploy/publish.sh --component all --version <ver> --arch x86_64
+**操作步骤以 [`deploy/DEPLOY.md`](../deploy/DEPLOY.md)「发布规范」为准**，这里不重复命令：
+一份手册里写顺序（构建 → 打包 → 发布 → 安装 → 验证），改流程只改那一处。
+本节只说明仓库布局与两个约束：
 
-# 目标机自举：取 latest → 下载 → 校验 → 解包 → install.sh
-RT=https://relay:9443 ATK_FILE=/etc/rtunnel/atk \
-  ./rtunnel/deploy/rt-bootstrap.sh --component relay --version latest \
-    --arch x86_64 --start
+- 发布顺序固定「先仓库、后安装」：`publish.sh` 幂等（同 sha256 跳过），失败重跑安全；
+- `manifest.json` 里带 `commit` 与 `built_at`：版本号是提交序号，同一版本可能对应两次构建，
+  对不上时用这两个字段确认设备上到底是哪次产物。
 
-# 日常
-/opt/rtunnel/relay/install.sh --status
-/opt/rtunnel/relay/install.sh --rollback --restart
-
-# 无 systemd（容器 / /tmp）
-/tmp/rtunnel/relay/restart.sh --prefix /tmp/rtunnel/relay --log /tmp/rtunnel/relay.log
-/tmp/rtunnel/relay/install-boot.sh --prefix /tmp/rtunnel/relay --log /tmp/rtunnel/relay.log
-```
+`rt-bootstrap.sh` 是目标机自举入口（取 latest → 下载 → 校验 → 解包 → `install.sh`），
+日常运维用 `/opt/rtunnel/<component>/install.sh --status|--rollback`；
+无 systemd 环境用包里的 `restart.sh`/`install-boot.sh`（容器与 `/tmp` 部署就是这种）。
 
 仓库布局：
 

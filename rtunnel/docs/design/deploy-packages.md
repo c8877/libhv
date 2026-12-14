@@ -86,8 +86,8 @@ rtunnel-agent-<ver>-<arch>/        （文件名 rtunnel-agent-<lite|web>-<ver>-<
 
 ## 3. 命令链路
 
-构建 → 打包 → 发布 → 自举的具体命令只在 [`../dev.md`](../dev.md) 的「打包」「发布与自举」
-维护，这里不重复。链路本身是：构建（静态、内嵌前端）→ 打包（三组件同构，agent 分 lite/web）
+构建 → 打包 → 发布 → 自举的具体命令只在 [`../../deploy/DEPLOY.md`](../../deploy/DEPLOY.md)
+的「发布规范」维护，这里不重复。链路本身是：构建（静态、内嵌前端）→ 打包（三组件同构，agent 分 lite/web）
 → 发布到 `<admin-file-dir>/packages/`（同 sha256 幂等跳过）→ 目标机用 `rt-bootstrap.sh`
 取 `latest` 指针、校验 sha256、解包、执行包内 `install.sh`。
 
@@ -140,14 +140,16 @@ install.sh --check    [--prefix P] [--version VER]     # agent：安装验收
 | 0 | 成功 |
 | 2 | 参数错误 |
 | 3 | 权限不足（标准路径需要 root） |
-| 4 | 缺文件 / 无可回滚版本 |
+| 4 | 缺文件 / 无可回滚版本 / 包内缺少必需文件（如 helper）或与设备不兼容 |
 | 5 | 包校验失败（架构 / 版本 / SHA256SUMS） |
 | 6 | 降级且未加 `--force` |
 | 7 | 健康检查失败 / 安装验收不通过（agent 的 `--check` 也用这个码） |
 
 硬规则：
 
-1. **只做文件操作**：装完不隐式 stop/start；`--start` 只用于首次 `enable --now`
+1. **只做文件操作，唯一的例外是旧 root helper**：主 agent unit 不主动 stop（`--start` 才
+   `enable`/`restart`）；root helper 是 root 拥有且在跑的可执行文件，不先 `stop` 就无法替换，
+   所以已安装时会先停它、装完由 `--start` 一起拉起（见 `deploy/agent/install.sh:410`）。
 2. **先校验后落盘**：架构、`--version` 自检、`SHA256SUMS` 全过才切换软链
 3. **原子切换**：先建 `.tmp` 软链再 `mv -f` 覆盖，失败保留旧链接
 4. 只保留当前与上一版，回滚永远有目标

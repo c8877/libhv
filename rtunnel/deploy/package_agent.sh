@@ -155,8 +155,8 @@ make_one() {
     fi
 
     # 解压目录与包内入口统一为 bin/rtunnel-agent；variant 只体现在 tar 文件名
-    printf '{"name":"rtunnel-agent","variant":"%s","version":"%s","arch":"%s","binary":"bin/rtunnel-agent","helper_id":"%s"}\n' \
-        "$variant" "$VER" "$ARCH" "$HELPER_ID" > "$d/manifest.json"
+    printf '{"name":"rtunnel-agent","variant":"%s","version":"%s","arch":"%s","binary":"bin/rtunnel-agent","helper_id":"%s","commit":"%s","built_at":"%s"}\n' \
+        "$variant" "$VER" "$ARCH" "$HELPER_ID" "$(pkg_commit)" "$(pkg_built_at)" > "$d/manifest.json"
 
     pkg_finish "$STAGE" "$name" "$file" "$DEPLOY/packages"
 }

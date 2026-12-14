@@ -1,4 +1,5 @@
 #include "deploy/install_acceptance.hpp"
+#include "deploy/install_layout.hpp"
 
 using nlohmann::json;
 
@@ -47,7 +48,8 @@ std::string acceptanceHint(AcceptIssue issue) {
         case AcceptIssue::StaleReport:
             return "收到的是安装前的状态快照，还不能判成功：等待下一次上报";
         case AcceptIssue::VersionMismatch:
-            return "设备还在跑旧版本：确认包里的二进制换上了（ls -l /opt/rtunnel/agent/bin/rtunnel-agent），"
+            return std::string("设备还在跑旧版本：确认包里的二进制换上了（ls -l ") +
+                   rtlayout::kAgentPrefix + "/bin/rtunnel-agent），"
                    "必要时重新安装；只重启不换文件不会变版本";
         case AcceptIssue::HelperDown:
             return "root 辅助服务不可用：systemctl status rtunnel-agent-root；"

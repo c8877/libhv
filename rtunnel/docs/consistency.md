@@ -270,7 +270,7 @@
   两个产物的构建是确定性的（连跑两次 sha256 不变），所以不会误报。加检查时正好抓到一个真实的
   过期产物：`client/web/index.html` 缺 `sysop-card` 样式，说明上次改完页面没重新生成。
 
-### B2. 版本号是“提交序号”，三端共号
+### B2. 版本号是“提交序号”，三端共号（已补构建来源）
 
 `.githooks/pre-commit` 每次提交把 `base/hversion.c` 的 PATCH +1，relay/agent/client 的
 `--version` 都取这个值。文档提交也会让设备版本号变化。
@@ -281,7 +281,12 @@
   已在同一次调用里做，但 agent 走 `build_mp135.sh`，需要串在同一个脚本步骤里）；
   发布记录里写明 commit。
 
-### B3. 安装路径散落在 3 个后端文件与多个脚本
+- **已处理（可追溯部分）**：三个组件的 `manifest.json` 都写入 `commit` 与 `built_at`
+  （`deploy/lib/package_common.sh` 的 `pkg_commit`/`pkg_built_at`），`DEPLOY.md` 的发布规范
+  据此可以核对“同版本号是不是同一次构建”。真正的“一次构建三端”仍需按 DEPLOY.md 第 2–5 步
+  在同一轮做完，脚本没有强制。
+
+### B3. 安装路径散落在 3 个后端文件与多个脚本（后端已收）
 
 `/opt/rtunnel/agent`、`/opt/rtunnel/agent-root`、`/opt/data/etc` 在
 `api_deploy_jobs.cpp:77,281,410`、`api_install.cpp:304,319`、`api_deploy_hosts.cpp:173` 各写一遍，
@@ -292,7 +297,13 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 - 建议：relay 侧收一个 `deploy/install_layout.hpp`（prefix、conf、unit 名），shell 侧用
   `install.sh --print-layout` 输出同一张表给部署作业解析；至少让 C++ 不再手写字符串。
 
-### B4. 发布/部署步骤有三份“都能用”的说明
+- **已处理（后端侧）**：新增 `deploy/install_layout.hpp`（四个 prefix、两个 conf 目录、
+  `prefixOf`/`isSystemPrefix`），`api_deploy_jobs`、`api_deploy_hosts`、`install_acceptance`
+  全部改用它；`api_install.cpp` 的内嵌脚本在开头定义 `PREFIX`，内部只引用变量。
+- 未做：`install.sh --print-layout`。部署作业已经用 `--prefix` 显式传目录，加这个接口属于
+  “为假设的未来需求设计”，等真有第二个消费者再说。
+
+### B4. 发布/部署步骤有三份“都能用”的说明（已收敛）
 
 `deploy/DEPLOY.md`（直推 + 部署页 + 发布）、`docs/dev.md:137-203`（打包/发布）、
 `docs/design/deploy-packages.md`（包格式 + 自举时序）都各写了一遍命令与顺序。
@@ -300,7 +311,10 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 - 建议：`DEPLOY.md` 作为唯一操作手册；`dev.md` 只留“构建与测试”，发布段改成链接；
   `deploy-packages.md` 只讲包结构与契约，不重复命令。
 
-### B5. 开发期兼容分支还在跑
+- **已处理**：`dev.md` 的「发布与自举」只留仓库布局与两条约束，命令全部指向 `DEPLOY.md`；
+  `deploy-packages.md` §3 原来指向 `dev.md`（现在也指 `DEPLOY.md`），不再有第三条链路。
+
+### B5. 开发期兼容分支还在跑（已写明移除条件）
 
 约定是“开发阶段不写兼容层”，实际仍有：
 
@@ -311,11 +325,15 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 - 建议：给每条写明“删除条件”（例如“仓库里没有 1.2.0 以前的目录后删”），
   或提供一次性迁移/清理脚本，不要让兼容分支无限期存在。
 
+- **已处理（标注）**：三条都在代码原位写了「兼容什么、满足什么条件可以删」。
+  保留而不是立即删除，因为它们的移除条件都依赖存量数据/旧页面，现在删会打断已部署版本。
+
+
 ---
 
 ## 3. 文档与实现不一致、规范互相覆盖
 
-### C1. 五篇 UI 规范都在定规则
+### C1. 五篇 UI 规范都在定规则（已定职责）
 
 `uiue.md`、`design/plugin-design-system.md`、`design/plugin-ia.md`、`design/plugin-ui.md`、
 `design/plugin-ixd.md` 都包含信息架构、交互、状态、验收中的两项以上：
@@ -333,7 +351,11 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
   `plugin-ia.md` 只放逐插件分组；`plugin-ixd.md` 只放任务流/键盘；`plugin-design-system.md`
   收敛为“术语 + 视觉 token + 决策记录”，页面规格章节改为链接，不再复述。
 
-### C2. `deploy-packages.md` §5 的 install.sh 契约已过期
+- **已处理（职责层面）**：`docs/README.md` 新增「同类内容只在一处维护」职责表，五篇文档开头
+  各加一行“本文负责 / 其它见哪里”。正文里重复的段落没有一次性删完——那些是内容级合并，
+  逐节做比一次性重写安全；先让“改哪一篇”有唯一答案。
+
+### C2. `deploy-packages.md` §5 的 install.sh 契约已过期（已更正）
 
 - §5（`:118`）写 `install.sh --pkg-dir DIR [--prefix P] [--start|--restart] …`，
   实际必需 `--variant` 与 `--version`（`deploy/agent/install.sh:198,205`）；
@@ -343,7 +365,13 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
   helper/unit 不安全返回 5（`:227,232`）。
 - 建议：按“零参数安装”改造后的实际行为重写 §5，并把退出码做成脚本里的常量表 + 文档引用同一张。
 
-### C3. `plugin-design-system.md` §11 是已完成事项的路线图
+- **已处理**：§5 已按零参数安装的实际行为重写——参数表补 `--check`，硬规则第 1 条改写为
+  “只做文件操作，唯一例外是旧 root helper（root 拥有且在跑，不先 stop 无法替换）”，
+  退出码表与脚本对齐（版本自检从 4 改成 5，4 补充“缺必需文件/与设备不兼容”）。
+  退出码仍是**脚本里的字面量**，没有做成常量表：shell 里加常量不会自动被文档引用，
+  真正防漂要靠部署作业按码分类（`api_install.cpp` 只看非零），所以没做形式化改造。
+
+### C3. `plugin-design-system.md` §11 是已完成事项的路线图（已改为历史记录）
 
 §11 以 P0–P4 的“待办”形式存在，但所有条目都已 ✅；P3 没有划掉却在正文写“整理完毕”。
 新读者会误以为还有活没干。
@@ -385,7 +413,7 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 | P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | 全部已处理 | 直接决定“装没装上”和“包里是不是新页面” |
 | P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | 全部已处理 | 协议与通道分叉，改动时容易只改一半 |
 | P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | 全部已处理 | 纯可维护性，改动面大但风险低 |
-| P3 | 第 2、3 节其余条目 | 未开始 | 文档与流程，随手可做 |
+| P3 | 第 2、3 节其余条目 | B2/B3/B4/B5/C1/C2/C3 已处理 | 文档与流程，随手可做 |
 
 验收方式（建议固化成脚本或 CI 步骤）：
 

@@ -120,8 +120,8 @@ build_relay() {
     local got; got=$(pkg_version_of "$d/bin/rtunnel-relay")
     [ "$got" = "$VER" ] || { echo "relay 版本自检失败: $VER vs ${got:-?}" >&2; exit 1; }
 
-    printf '{"name":"rtunnel-relay","version":"%s","arch":"%s","binary":"bin/rtunnel-relay"}\n' \
-        "$VER" "$ARCH" > "$d/manifest.json"
+    printf '{"name":"rtunnel-relay","version":"%s","arch":"%s","binary":"bin/rtunnel-relay","commit":"%s","built_at":"%s"}\n' \
+        "$VER" "$ARCH" "$(pkg_commit)" "$(pkg_built_at)" > "$d/manifest.json"
     pkg_finish "$STAGE" "$name" "$name" "$OUT"
 }
 
@@ -147,8 +147,8 @@ build_client() {
     local got; got=$(pkg_version_of "$d/bin/rtunnel-client")
     [ "$got" = "$VER" ] || { echo "client 版本自检失败: $VER vs ${got:-?}" >&2; exit 1; }
 
-    printf '{"name":"rtunnel-client","version":"%s","arch":"%s","binary":"bin/rtunnel-client"}\n' \
-        "$VER" "$ARCH" > "$d/manifest.json"
+    printf '{"name":"rtunnel-client","version":"%s","arch":"%s","binary":"bin/rtunnel-client","commit":"%s","built_at":"%s"}\n' \
+        "$VER" "$ARCH" "$(pkg_commit)" "$(pkg_built_at)" > "$d/manifest.json"
     pkg_finish "$STAGE" "$name" "$name" "$OUT"
 }
 
