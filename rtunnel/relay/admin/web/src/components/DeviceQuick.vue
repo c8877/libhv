@@ -29,7 +29,7 @@
         <span class="dot" :class="{ on: r.online }" />
         <span class="nm">{{ r.name || r.devid }}</span>
         <span class="id mono">{{ r.devid }}</span>
-        <span class="meta">{{ r.online ? (r.version || '在线') : ago(r.last_seen_ms) }}</span>
+        <span class="meta">{{ r.online ? (r.version || '在线') : agoText(r.last_seen_ms, '从未上线') }}</span>
       </router-link>
     </div>
 
@@ -46,6 +46,7 @@
 import { onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
+import { agoText } from '@/shared/utils.js'
 import { usePolling } from '@/shared/usePolling.js'
 
 const router = useRouter()
@@ -80,14 +81,6 @@ function openAll() {
   router.push('/agents' + (qs.toString() ? '?' + qs.toString() : ''))
 }
 
-function ago(ms) {
-  if (!ms) return '从未上线'
-  const s = Math.max(0, (Date.now() - ms) / 1000)
-  if (s < 60) return '刚刚'
-  if (s < 3600) return Math.floor(s / 60) + ' 分钟前'
-  if (s < 86400) return Math.floor(s / 3600) + ' 小时前'
-  return Math.floor(s / 86400) + ' 天前'
-}
 </script>
 
 <style scoped>

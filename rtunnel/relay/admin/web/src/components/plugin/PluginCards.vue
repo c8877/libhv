@@ -440,7 +440,7 @@ import { pluginBus, closePluginBus } from '@/shared/plugin-bus.js'
 import AiAssist from '@/components/AiAssist.vue'
 import { noteAssistSubmit, rememberAssist } from '@/shared/ai-assist.js'
 import { can } from '@/shared/store.js'
-import { copyText } from '@/shared/utils.js'
+import { bytes as fmtBytes, copyText } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 
 const emit = defineEmits(['client-action'])
@@ -625,13 +625,7 @@ function vget(obj, path) {
   return cur
 }
 
-function bytes(n) {
-  const v = Number(n) || 0
-  if (v < 1024) return v + ' B'
-  if (v < 1024 * 1024) return (v / 1024).toFixed(1) + ' KB'
-  if (v < 1024 * 1024 * 1024) return (v / 1024 / 1024).toFixed(1) + ' MB'
-  return (v / 1024 / 1024 / 1024).toFixed(2) + ' GB'
-}
+const bytes = fmtBytes
 function fmt(v, format, col) {
   // 布尔列拿不到值（如非 root 时读不到 /etc/shadow）要说「未知」，不要显示成 —
   if ((v === null || v === undefined) && format === 'bool') return '未知'

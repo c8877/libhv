@@ -495,7 +495,7 @@ import { deviceNotes } from '@/shared/health.js'
 import { lastValue, pullOverviewSeries, sparkPath } from '@/shared/metrics.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
-import { ago, bytes, copyText, cssColor, downloadJson, duration, kbPair, kbText, nicLinkUp, time } from '@/shared/utils.js'
+import { ago, agoText, bytes, copyText, cssColor, downloadJson, duration, kbPair, kbText, nicLinkUp, time } from '@/shared/utils.js'
 const FileManagerCard = defineAsyncComponent(() => import('@/components/FileManagerCard.vue'))
 
 const DeployHostDialog = defineAsyncComponent(() => import('@/components/DeployHostDialog.vue'))
@@ -571,11 +571,6 @@ const upFor = computed(() => {
 })
 
 const agentVersion = computed(() => (sys.value && sys.value.caps && sys.value.caps.version) || '')
-
-function agoText(ms) {
-  const s = ago(ms)
-  return s === '刚刚' || s === '—' ? s : s + '前'
-}
 
 function goBack() {
   if (isLocal.value) return

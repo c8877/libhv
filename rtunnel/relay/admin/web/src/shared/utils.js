@@ -60,6 +60,14 @@ export function ago(ms) {
   return Math.floor(diff / 86400000) + ' 天'
 }
 
+// 「多久以前」的人类可读文案：设备列表/详情与 client 控制台共用。
+// never 是「从未发生」时的占位（设备从没上线过用「从未上线」，其它地方用 —）。
+export function agoText(ms, never = '—') {
+  const s = ago(ms)
+  if (s === '—') return never
+  return s === '刚刚' ? s : s + '前'
+}
+
 export function time(ms) {
   const t = Number(ms) || 0
   if (!t) return '—'
@@ -67,6 +75,15 @@ export function time(ms) {
   const p = (n) => String(n).padStart(2, '0')
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
     ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds())
+}
+
+// 到分钟的时间（列表/版本行用，不显示秒）
+export function timeShort(ms) {
+  const t = Number(ms) || 0
+  if (!t) return '—'
+  const d = new Date(t)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 // 进程/内存的 KB 值：小于 1M 用 K，避免进程列表里出现 "0.0M"

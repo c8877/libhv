@@ -278,6 +278,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Api } from '@/shared/api.js'
+import { bytesIec as bytes, timeShort as fmtTime } from '@/shared/utils.js'
 import { can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import DeployDialog from '@/components/plugin/DeployDialog.vue'
@@ -335,20 +336,6 @@ const jobRows = computed(() => {
   return jobs.value
 })
 const failedHere = computed(() => jobRows.value.filter((j) => isFailed(j.status)))
-function bytes(n) {
-  if (!n) return '—'
-  const u = ['B', 'KiB', 'MiB', 'GiB']
-  let v = Number(n)
-  let i = 0
-  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++ }
-  return v.toFixed(i ? 1 : 0) + ' ' + u[i]
-}
-function fmtTime(ms) {
-  if (!ms) return '—'
-  const d = new Date(Number(ms))
-  const p = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
-}
 // 列表只显示最新版（后端按版本号倒序返回），其余版本在详情页
 function latestVer(row) {
   return (row && row.versions && row.versions[0]) || null

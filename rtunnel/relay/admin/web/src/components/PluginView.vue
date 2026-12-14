@@ -262,6 +262,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
+import { timeShort as fmtTime } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import PluginCards from '@/components/plugin/PluginCards.vue'
 import { schemaNote } from '@/shared/plugin-schema.js'
@@ -512,13 +513,6 @@ async function remove(row) {
     return
   }
   await action(row, 'plugin_delete', '移除')
-}
-
-function fmtTime(ms) {
-  if (!ms) return '—'
-  const d = new Date(Number(ms))
-  const p = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 async function setEnabled(row, v) {

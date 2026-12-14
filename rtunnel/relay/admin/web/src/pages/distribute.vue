@@ -31,7 +31,7 @@
       </el-table-column>
       <el-table-column label="大小" width="110">
         <template #default="{ row }">
-          <span class="muted">{{ row.type === 'dir' ? '—' : bytes(row.size) }}</span>
+          <span class="muted">{{ row.type === 'dir' ? '—' : bytes(row.size, true) }}</span>
         </template>
       </el-table-column>
       <el-table-column label="修改时间" width="170">
@@ -119,6 +119,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
 import { NUM_ORDERS, TEXT_ORDERS, sortByOrder } from '@/shared/tableSort.js'
+import { bytes } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 
 const route = useRoute()
@@ -172,13 +173,6 @@ function pick(row) {
   const query = { file: row.path }
   if (route.query.devids) query.devids = route.query.devids
   router.push({ path: '/distribute', query })
-}
-
-function bytes(n) {
-  if (!n && n !== 0) return '—'
-  if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MiB'
-  if (n >= 1024) return (n / 1024).toFixed(0) + ' KiB'
-  return n + ' B'
 }
 
 function when(ms) {

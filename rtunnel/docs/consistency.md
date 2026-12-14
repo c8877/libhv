@@ -204,6 +204,12 @@
   “入口不同”不构成复制理由。
 - 建议：统一到 `shared/utils.js`；`bytes` 增加 `iec` 参数（已有），卡片里按需调用。
 
+- **已处理**：`shared/utils.js` 新增 `timeShort()`（到分钟）与 `agoText(ms, never)`（补「前」，
+  「从未发生」按调用方给的占位）；七处本地 `bytes`、三处 `fmtTime`、两处 `ago` 全部改成 import
+  （插件页用 `bytesIec as bytes` 保住 KiB/MiB 口径，分发页传 `iec=true`）。
+- 回归：`admin/{plugins,plugin-detail,plugin-center-ui,devices,device-mgmt}`、`local/page`、
+  `client/web`、`npm run check:ui` 全过。
+
 ### A11. 管理 API 的工具契约有两套来源
 
 - AI 助手：`ai_tools.cpp:15` 手写 21 个工具的 name/description/properties；
@@ -353,7 +359,7 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 |---|---|---|---|
 | P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | 全部已处理 | 直接决定“装没装上”和“包里是不是新页面” |
 | P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | 全部已处理 | 协议与通道分叉，改动时容易只改一半 |
-| P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | A8 已处理，其余未开始 | 纯可维护性，改动面大但风险低 |
+| P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | A8/A10 已处理，其余未开始 | 纯可维护性，改动面大但风险低 |
 | P3 | 第 2、3 节其余条目 | 未开始 | 文档与流程，随手可做 |
 
 验收方式（建议固化成脚本或 CI 步骤）：

@@ -219,6 +219,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
+import { bytesIec as bytes, timeShort as fmtTime } from '@/shared/utils.js'
 import { can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import MarkdownView from '@/components/MarkdownView.vue'
@@ -285,22 +286,6 @@ function cmpTagType(state) {
   if (state === '未安装') return 'info'
   if (state === '读取失败') return 'danger'
   return 'info'
-}
-
-function bytes(n) {
-  if (!n) return '—'
-  const u = ['B', 'KiB', 'MiB', 'GiB']
-  let v = Number(n)
-  let i = 0
-  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++ }
-  return v.toFixed(i ? 1 : 0) + ' ' + u[i]
-}
-
-function fmtTime(ms) {
-  if (!ms) return '—'
-  const d = new Date(Number(ms))
-  const p = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 function back() {

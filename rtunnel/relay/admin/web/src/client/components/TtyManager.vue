@@ -135,6 +135,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument } from '@element-plus/icons-vue'
+import { bytes } from '@/shared/utils.js'
 import { api } from '../api.js'
 import { capsOf } from '../perm.js'
 
@@ -183,13 +184,6 @@ const modeHint = computed(() => {
 
 function text(v) {
   return v === undefined || v === null || v === '' ? '-' : String(v)
-}
-
-function bytes(n) {
-  const v = Number(n) || 0
-  if (v < 1024) return v + ' B'
-  if (v < 1024 * 1024) return (v / 1024).toFixed(1) + ' KB'
-  return (v / 1024 / 1024).toFixed(1) + ' MB'
 }
 
 function paramText(t) {

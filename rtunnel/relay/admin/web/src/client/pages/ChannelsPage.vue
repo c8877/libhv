@@ -205,6 +205,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Plus, TopRight } from '@element-plus/icons-vue'
+import { agoText as ago, bytes } from '@/shared/utils.js'
 import { api } from '../api.js'
 import { capsOf } from '../perm.js'
 import TtyManager from '../components/TtyManager.vue'
@@ -265,24 +266,6 @@ function nameOf(devid) {
 
 function text(v) {
   return v === undefined || v === null || v === '' ? '-' : String(v)
-}
-
-function bytes(n) {
-  const v = Number(n) || 0
-  if (v < 1024) return v + ' B'
-  if (v < 1024 * 1024) return (v / 1024).toFixed(1) + ' KB'
-  if (v < 1073741824) return (v / 1048576).toFixed(1) + ' MB'
-  return (v / 1073741824).toFixed(2) + ' GB'
-}
-
-function ago(ms) {
-  const t = Number(ms) || 0
-  if (!t) return '-'
-  const s = Math.max(0, Math.floor((Date.now() - t) / 1000))
-  if (s < 60) return s + ' 秒'
-  if (s < 3600) return Math.floor(s / 60) + ' 分钟'
-  if (s < 86400) return Math.floor(s / 3600) + ' 小时'
-  return Math.floor(s / 86400) + ' 天'
 }
 
 function usedPorts() {
