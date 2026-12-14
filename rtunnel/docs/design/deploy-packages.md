@@ -103,7 +103,7 @@ rt-bootstrap.sh --component relay --version latest
   ├─ client repo get packages/relay/<ver>/<arch>/<pkg>.tar.gz --resume
   ├─ sha256 与 latest 指针比对（失败退出 5）
   ├─ tar -xzf → rtunnel-relay-<ver>-<arch>/
-  └─ install.sh --pkg-dir <dir> --prefix /opt/rtunnel/relay --start
+  └─ install.sh（零参数：包目录=解压目录）
        ├─ manifest 架构/版本自检 + SHA256SUMS 核对
        ├─ 版本化二进制 → bin/rtunnel-relay-<ver>，原子切换软链
        ├─ 自举副本 bin/rtunnel-client、install.sh 副本
@@ -128,12 +128,24 @@ rt-bootstrap.sh --component relay --version latest
 
 ## 5. install.sh 契约
 
+三个组件的 `install.sh` 都是**零参数可用**：在解压出来的包目录里 `sudo sh install.sh` 即可。
+包目录取脚本自身位置（有 `manifest.json` 就认），版本/架构读 `manifest.json`。参数只用于
+覆盖默认行为（非默认路径、只装文件、强制降级）：
+
 ```
+sudo sh install.sh                                     # 在包目录里：零参数
 install.sh --pkg-dir DIR [--prefix P] [--start|--restart] [--no-units] [--boot] [--force]
 install.sh --rollback [--prefix P] [--restart]
 install.sh --status   [--prefix P]
 install.sh --check    [--prefix P] [--version VER]     # agent：安装验收
 ```
+
+启动策略（relay/agent 一致）：不给 `--start`/`--restart` 时，**已有配置/已接入的机器**
+装完自动重启（否则装的是新二进制、跑的还是旧进程）；**首次安装**只落文件并提示下一步
+（relay 先改 `--admin-token`，agent 等管理台接入）。
+
+在已安装的机器上（prefix 里的副本，旁边没有包）直接跑 `install.sh` 不带参数：
+打印当前 version/previous/服务状态 + 升级方式，退出码 2，不会误装。
 
 | 退出码 | 含义 |
 |---|---|

@@ -127,6 +127,9 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   重构/收敛代码前先看 `consistency.md`：重复实现与临时方案清单，附优先级和验收方式。
 
 - 测试环境用直推：板子跑 `install.sh`，relay 换静态二进制 + `admin/web` 目录。**直推不需要 `RT` / `ATK`**；只有「上传文件仓库 → OTA 分发」才需要令牌，别把直推当成缺凭据。
+- **三个 `install.sh` 都必须零参数可用**：在解压目录里 `sudo sh install.sh` 就装完，包目录取脚本位置、
+  版本/架构读 `manifest.json`；`--pkg-dir` 等参数只留给部署作业覆盖默认行为。新增组件时保持同一条，
+  这是终端用户拿到的唯一入口（在已安装副本上跑则打印状态 + 升级方式，不要退回 usage）。
 - **部署包只发静态单文件**（`BUILD_SHARED=OFF`）：relay 用 `rtunnel-relay-embedded`（前端内嵌），agent 用 `build_static/bin/rtunnel-agent{,-noweb}`，client 用 `build_static/bin/rtunnel-client`。共享构建的产物 `NEEDED libhv.so`，装到目标机上起不来；`rtunnel-deploy` 在共享构建里会失败，两个打包脚本会拦 `libhv.so` 依赖。
 - **包内二进制都 strip**（`--strip-all`）：两个打包脚本默认 strip，`RTUNNEL_PKG_STRIP=0` 才保留符号；
   交叉编译已 strip 过会自动跳过。回溯用同版本 `build_static/bin/` 里的产物，不是设备上那份。

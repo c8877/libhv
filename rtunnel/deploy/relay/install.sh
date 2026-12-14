@@ -1,13 +1,14 @@
 #!/bin/sh
 # rtunnel-relay 安装/升级脚本（部署包内唯一入口）。
 #
-# 只做文件操作与 unit 的 enable/disable，绝不隐式 stop/start/restart：
-#   --start    首次安装时 enable --now
-#   --restart  显式重启（升级后用），并在启动失败时自动回滚一次
-#
+#   sudo sh install.sh                      # 在解压目录里，零参数
 #   install.sh --pkg-dir DIR [--prefix P] [--start|--restart] [--no-units] [--force]
 #   install.sh --rollback [--prefix P] [--restart]
 #   install.sh --status   [--prefix P]
+#
+# 启动策略（都不给 --start/--restart 时）：
+#   已有配置的机器装完自动重启——否则装的是新二进制、跑的还是旧进程；
+#   首次安装只落文件并提示先改 --admin-token，不自动起（默认令牌是占位值）。
 #
 # 退出码: 0 成功, 2 参数错误, 3 权限不足, 4 无可回滚版本/缺文件,
 #         5 包校验失败, 6 版本降级且未加 --force, 7 重启后健康检查失败已回滚
@@ -33,6 +34,7 @@ UNIT=rtunnel-relay.service
 PKG_DIR=
 ACTION=install
 START=0
+START_SET=0
 RESTART=0
 UNITS=1
 FORCE=0
@@ -42,10 +44,16 @@ BOOT=0
 
 usage() {
     cat <<'EOF'
-用法:
-  install.sh --pkg-dir DIR [--prefix P] [--start|--restart] [--no-units] [--boot] [--force]
-  install.sh --rollback [--prefix P] [--restart]
-  install.sh --status   [--prefix P]
+用法（在解压出来的安装包目录里直接执行即可，不需要任何参数）:
+  sudo sh install.sh
+  sudo sh install.sh --prefix DIR [--no-units] [--force]   # 非默认路径 / 只装文件
+  sudo sh install.sh --rollback [--prefix P] [--restart]
+  sudo sh install.sh --status   [--prefix P]
+
+默认行为:
+  包目录  取 install.sh 所在目录（有 manifest.json 即可），不用 --pkg-dir
+  版本    取 manifest.json 的 version；架构校验也用它
+  启动    已有 $CONF_DIR/relay.env 的机器装完自动重启；首次安装只落文件
 
 --start     首次安装时 enable --now 服务
 --restart   显式重启服务；重启后健康检查失败会自动回滚
@@ -59,8 +67,8 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --pkg-dir) PKG_DIR=$2; shift 2 ;;
         --prefix) PREFIX=$2; shift 2 ;;
-        --start) START=1; shift ;;
-        --restart) RESTART=1; shift ;;
+        --start) START=1; START_SET=1; shift ;;
+        --restart) RESTART=1; START_SET=1; shift ;;
         --no-units) UNITS=0; shift ;;
         --boot) BOOT=1; shift ;;
         --force) FORCE=1; shift ;;
@@ -83,24 +91,35 @@ else
     [ -n "$STATE_DIR" ] || STATE_DIR=$PREFIX/var
 fi
 
+# 配置已存在 = 这台机器以前装过（升级），装完要重启才会用新二进制。
+CONF_EXISTED=0
+[ -f "$CONF_DIR/$CONF" ] && CONF_EXISTED=1
+
 if [ "$(id -u)" != 0 ] && [ "$PREFIX" = "/opt/rtunnel/relay" ]; then
     echo "需要 root 安装到 $PREFIX" >&2
     exit 3
 fi
 
-if [ "$ACTION" = status ]; then
+# 状态既给 --status，也给「在已安装的机器上直接跑 install.sh」——后者最常见。
+show_status() {
     cur=$(inst_current_target "$BIN/rtunnel-relay")
     echo "prefix:   $PREFIX"
     echo "current:  ${cur:-未安装}"
     if [ -f "$STATE/previous" ]; then
         echo "previous: $(cut -f1 "$STATE/previous")"
     fi
-    if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    if [ -f "/etc/systemd/system/$UNIT" ] && command -v systemctl >/dev/null 2>&1; then
         echo "service:  $(systemctl is-active "$UNIT" 2>/dev/null || true)"
+    elif [ -f "$PREFIX/service/$UNIT" ] && [ -d /run/systemd/system ]; then
+        echo "service:  已装未启用（unit 在 $PREFIX/service，未装到 /etc/systemd/system）"
     else
         p=$(pidof rtunnel-relay 2>/dev/null || pgrep -x rtunnel-relay 2>/dev/null || true)
         echo "process:  ${p:-未运行}"
     fi
+}
+
+if [ "$ACTION" = status ]; then
+    show_status
     exit 0
 fi
 
@@ -137,7 +156,29 @@ if [ "$ACTION" = rollback ]; then
     exit 0
 fi
 
-[ -n "$PKG_DIR" ] || { usage >&2; exit 2; }
+# ---------------------------------------------------------------- 包自定位
+# `sudo sh install.sh`（在解压目录里）不要求任何参数：包目录取脚本所在目录，
+# 版本/架构取 manifest.json。部署作业与 rt-bootstrap 仍显式传 --pkg-dir，行为不变。
+if [ -z "$PKG_DIR" ]; then
+    script_dir=$(cd "$(dirname "$0")" 2>/dev/null && pwd) || script_dir=
+    if [ -n "$script_dir" ] && [ -f "$script_dir/manifest.json" ] && [ -f "$script_dir/bin/rtunnel-relay" ]; then
+        PKG_DIR=$script_dir
+    elif [ -f "$PWD/manifest.json" ] && [ -f "$PWD/bin/rtunnel-relay" ]; then
+        PKG_DIR=$PWD
+    fi
+fi
+[ -n "$PKG_DIR" ] || {
+    echo "这里没有安装包（缺少 manifest.json 与 bin/rtunnel-relay）。" >&2
+    if [ -f "$BIN/rtunnel-relay" ]; then
+        echo "当前安装状态:" >&2
+        show_status >&2
+    fi
+    echo "  · 首次安装：把发布包解压后，进包目录执行 sudo sh install.sh" >&2
+    echo "  · 已安装的机器升级：$PREFIX/rt-bootstrap.sh --component relay --version latest --start" >&2
+    echo "  · 只看当前版本：sudo sh install.sh --status" >&2
+    exit 2
+}
+
 [ -f "$PKG_DIR/manifest.json" ] || { echo "包内缺少 manifest.json" >&2; exit 4; }
 [ -f "$PKG_DIR/bin/rtunnel-relay" ] || { echo "包内缺少 bin/rtunnel-relay" >&2; exit 4; }
 [ -f "$PKG_DIR/install.sh" ] || { echo "包内缺少 install.sh" >&2; exit 4; }
@@ -261,6 +302,17 @@ keep2=$(cut -f1 "$STATE/previous" 2>/dev/null || true)
 inst_prune "$BIN" "rtunnel-relay-*" "$NEW_TARGET" "$keep2"
 
 echo "INSTALLED=$BIN/$NEW_TARGET"
+
+# 没显式给 --start/--restart 时：升级（配置已存在）自动重启，否则装完还是旧进程在跑。
+# 首次安装不自动起——配置里还是占位令牌，先让人改掉再开服务。
+if [ "$START_SET" = 0 ] && [ "$START" = 0 ] && [ "$RESTART" = 0 ] && [ "$UNITS" = 1 ] &&
+   [ "$(id -u)" = 0 ] && [ "$CONF_EXISTED" = 1 ] &&
+   { [ -d /run/systemd/system ] || [ -x "$PREFIX/restart.sh" ]; }; then
+    RESTART=1
+fi
+if [ "$START_SET" = 0 ] && [ "$CONF_EXISTED" = 0 ]; then
+    echo "首次安装：先改 $CONF_DIR/$CONF 里的 --admin-token，再执行 sudo sh install.sh --start"
+fi
 
 if [ "$START" = 1 ]; then
     if restart_unit; then

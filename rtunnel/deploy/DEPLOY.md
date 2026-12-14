@@ -295,6 +295,10 @@ RT=https://192.168.1.133:9443 ATK_FILE=/etc/rtunnel/atk \
 `/etc/rtunnel/atk` 是发布/下载共用的 atk- 令牌文件（0600，第一行）。发布机需要 `repo.write`，
 目标机只需要 `repo.read`。
 
+拿到 tar.gz 也能直接装：拷到目标机解压，进目录 `sudo sh install.sh`（零参数，包目录/版本/架构
+自己识别）。已有 `/etc/rtunnel/relay.env` 的机器装完会自动重启；首次安装只落文件，改完
+`--admin-token` 后再 `sudo sh install.sh --start`。`client` 同理（没有常驻服务，装完就结束）。
+
 仓库位置：
 
 ```

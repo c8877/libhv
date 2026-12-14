@@ -135,6 +135,39 @@ def make_package(repo, ver):
     return name + ".tar.gz"
 
 
+def test_zero_arg_install(tar_path, ver):
+    """包内 install.sh 必须零参数可用：解压后 `sh install.sh` 就该装好。
+
+    前缀用环境变量指到临时目录，不写 /opt；这里验的是「脚本自定位包目录」，
+    也就是终端用户拿到发布包后的实际路径。
+    """
+    root = os.path.join(WORK, "zeroarg")
+    shutil.rmtree(root, ignore_errors=True)
+    os.makedirs(root)
+    sh("tar -xzf %s -C %s" % (tar_path, root))
+    stage = os.path.join(root, "rtunnel-client-%s-x86_64" % ver)
+    pre = os.path.join(root, "pre")
+    envs = "RTUNNEL_CLIENT_PREFIX=%s RTUNNEL_CLIENT_BIN_DIR=%s RTUNNEL_INSTALL_NO_UNITS=1" % (
+        pre, os.path.join(root, "bin"))
+    p = subprocess.run("cd %s && %s sh install.sh" % (stage, envs), shell=True,
+                       capture_output=True, text=True)
+    e2e.check("install: 零参数安装成功", p.returncode == 0, (p.stdout + p.stderr)[-300:])
+    link = os.path.join(pre, "bin", "rtunnel-client")
+    e2e.check("install: 版本化二进制与软链就位",
+              os.path.islink(link) and ver in os.readlink(link), p.stdout[-200:])
+
+    # 已安装的机器上，prefix 里的副本旁边没有包：应给状态与升级提示，而不是假装重装
+    q = subprocess.run("cd /tmp && RTUNNEL_CLIENT_PREFIX=%s sh %s/install.sh" % (pre, pre),
+                       shell=True, capture_output=True, text=True)
+    e2e.check("install: 已安装副本无参数给状态",
+              q.returncode == 2 and "这里没有安装包" in q.stderr and ver in q.stderr,
+              (q.stdout + q.stderr)[-300:])
+    r = subprocess.run("cd /tmp && RTUNNEL_CLIENT_PREFIX=%s sh %s/install.sh --status" % (pre, pre),
+                       shell=True, capture_output=True, text=True)
+    e2e.check("install: 副本 --status 可用", r.returncode == 0 and ver in r.stdout,
+              (r.stdout + r.stderr)[-200:])
+
+
 def start_slow_proxy(target_port, delay=0.45):
     """模拟 Dropbear 这类服务端：TCP 连上后要过几百毫秒才发 banner。
 
@@ -233,6 +266,8 @@ def main():
     if pkg:
         pkg_ver = pkg[len("rtunnel-client-"):-len("-x86_64.tar.gz")]
     e2e.check("deploy: 打包出 client 安装包", pkg is not None, "找不到可执行的 rtunnel-client")
+    if pkg:
+        test_zero_arg_install(os.path.join(repo, "packages", "client", pkg_ver, "x86_64", pkg), pkg_ver)
 
     info = {}
     relay_port, admin_port = e2e.free_port(), e2e.free_port()

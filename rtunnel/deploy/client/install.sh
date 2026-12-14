@@ -4,6 +4,7 @@
 # 客户端没有必须常驻的服务：装完只是把二进制放到 /opt/rtunnel/client，
 # 并在 /usr/local/bin 下建软链。需要常驻 SOCKS 时再装可选的 unit。
 #
+#   sudo sh install.sh                      # 在解压目录里，零参数
 #   install.sh --pkg-dir DIR [--prefix P] [--bin-dir D] [--start|--restart] [--no-units]
 #   install.sh --rollback [--prefix P]
 #   install.sh --status   [--prefix P]
@@ -39,10 +40,15 @@ FORCE=0
 
 usage() {
     cat <<'EOF'
-用法:
-  install.sh --pkg-dir DIR [--prefix P] [--bin-dir D] [--start|--restart] [--no-units] [--force]
-  install.sh --rollback [--prefix P]
-  install.sh --status   [--prefix P]
+用法（在解压出来的安装包目录里直接执行即可，不需要任何参数）:
+  sudo sh install.sh
+  sudo sh install.sh --prefix DIR [--bin-dir D] [--no-units] [--force]
+  sudo sh install.sh --rollback [--prefix P]
+  sudo sh install.sh --status   [--prefix P]
+
+默认行为:
+  包目录  取 install.sh 所在目录（有 manifest.json 即可），不用 --pkg-dir
+  版本    取 manifest.json 的 version；架构校验也用它
 
 --start/--restart  安装后启用并启动可选 SOCKS 服务（未装 unit 时忽略）
 --no-units         只装二进制/配置，不碰 systemd（测试/容器用）
@@ -81,7 +87,7 @@ if [ "$(id -u)" != 0 ] && [ "$PREFIX" = "/opt/rtunnel/client" ]; then
     exit 3
 fi
 
-if [ "$ACTION" = status ]; then
+show_status() {
     cur=$(inst_current_target "$BIN/rtunnel-client")
     echo "prefix:   $PREFIX"
     echo "current:  ${cur:-未安装}"
@@ -91,6 +97,10 @@ if [ "$ACTION" = status ]; then
     if [ -L "$BIN_DIR/rtunnel-client" ]; then
         echo "link:     $BIN_DIR/rtunnel-client -> $(readlink "$BIN_DIR/rtunnel-client")"
     fi
+}
+
+if [ "$ACTION" = status ]; then
+    show_status
     exit 0
 fi
 
@@ -99,7 +109,29 @@ if [ "$ACTION" = rollback ]; then
     exit 0
 fi
 
-[ -n "$PKG_DIR" ] || { usage >&2; exit 2; }
+# ---------------------------------------------------------------- 包自定位
+# `sudo sh install.sh`（在解压目录里）不要求任何参数：包目录取脚本所在目录，
+# 版本/架构取 manifest.json。部署作业与 rt-bootstrap 仍显式传 --pkg-dir，行为不变。
+if [ -z "$PKG_DIR" ]; then
+    script_dir=$(cd "$(dirname "$0")" 2>/dev/null && pwd) || script_dir=
+    if [ -n "$script_dir" ] && [ -f "$script_dir/manifest.json" ] && [ -f "$script_dir/bin/rtunnel-client" ]; then
+        PKG_DIR=$script_dir
+    elif [ -f "$PWD/manifest.json" ] && [ -f "$PWD/bin/rtunnel-client" ]; then
+        PKG_DIR=$PWD
+    fi
+fi
+[ -n "$PKG_DIR" ] || {
+    echo "这里没有安装包（缺少 manifest.json 与 bin/rtunnel-client）。" >&2
+    if [ -f "$BIN/rtunnel-client" ]; then
+        echo "当前安装状态:" >&2
+        show_status >&2
+    fi
+    echo "  · 首次安装：把发布包解压后，进包目录执行 sudo sh install.sh" >&2
+    echo "  · 已安装的机器升级：$PREFIX/rt-bootstrap.sh --component client --version latest" >&2
+    echo "  · 只看当前版本：sudo sh install.sh --status" >&2
+    exit 2
+}
+
 [ -f "$PKG_DIR/manifest.json" ] || { echo "包内缺少 manifest.json" >&2; exit 4; }
 [ -f "$PKG_DIR/bin/rtunnel-client" ] || { echo "包内缺少 bin/rtunnel-client" >&2; exit 4; }
 [ -f "$PKG_DIR/install.sh" ] || { echo "包内缺少 install.sh" >&2; exit 4; }
