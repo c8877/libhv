@@ -181,9 +181,16 @@ function cardInfo(p) {
     const d = Array.from(document.querySelectorAll('.el-drawer')).find((x) => x.innerText.includes('说明 ·'))
     return !!d && d.innerText.length > 100
   }, null, { timeout: 30000 }).catch(() => {})
+  // 说明正文来自设备上的 README：如果前面某套用例把仓库里的测试版本装到了
+  // 这台设备，正文就是那个版本的短说明（用例之间共用同一台 agent）。
+  // 这里只钉「抽屉不是空的」：渲染出 markdown，或者明确说没有文档。
+  const mdBody = p.locator('.el-drawer:visible .md-body')
   const drawerText = await docDrawer.innerText()
-  h.check('插件说明抽屉可打开', /说明 ·/.test(drawerText) && drawerText.length > 100, drawerText.slice(0, 60))
-  // 开机自启是持久状态，meta 行必须能看到
+  const hasMd = (await mdBody.count()) === 1
+  h.check('插件说明抽屉可打开',
+    /说明 ·/.test(drawerText) &&
+      (hasMd ? drawerText.length > 20 : /没有提供说明文档/.test(drawerText)),
+    drawerText.slice(0, 60))
   h.check('meta 行展示开机自启状态',
     (await p.locator('.plg-meta .el-tag', { hasText: '自启' }).count()) === 1, '')
   await p.keyboard.press('Escape')

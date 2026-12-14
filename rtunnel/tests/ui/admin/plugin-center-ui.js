@@ -227,8 +227,20 @@ const VER = '9.9.8'
 
   h.check('插件中心无 JS 错误', errs.length === 0, errs.slice(0, 3))
 
-  // 清理：只删本用例入库的测试版本
+  // 清理：仓库里的测试版本要删，设备上被装上去的也要切回随包版本再删。
+  // 用例之间共用同一台 agent（同一个 relay 实例），留着会让后面的插件页
+  // 读到测试版本的短说明。
+  const listed = await (await api('post', '/api/v1/agents/' + h.DEV + '/plugin',
+    { op: 'plugin_list', params: {} })).json()
+  const host = ((listed.data && listed.data.items) || []).find((x) => x.id === 'sysop-host')
+  const bundled = ((host && host.versions) || []).find((v) => v.builtin)?.version || ''
   for (const v of created) {
+    if (bundled) {
+      await api('post', '/api/v1/plugins/deploy',
+        { action: 'activate', id: 'sysop-host', version: bundled, devids: [h.DEV] })
+    }
+    await api('post', '/api/v1/plugins/deploy',
+      { action: 'delete_version', id: 'sysop-host', version: v, devids: [h.DEV] })
     await api('delete', '/api/v1/plugins/sysop-host?version=' + v + '&arch=x86_64')
   }
   await b.close()
