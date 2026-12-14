@@ -77,7 +77,7 @@ static void handleAdminTokenCreate(const AdminDeps& d, const HttpContextPtr& ctx
     writeAudit(d, actor.username, "admin_token.create",
           "user=" + u.username + " name=" + spec.name + " prefix=" + j.value("token_prefix", ""));
     j["token"] = plain;   // 仅此一次返回明文
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 
@@ -105,7 +105,7 @@ static void handleAdminTokenUpdate(const AdminDeps& d, const HttpContextPtr& ctx
     if (status != "active") kickDevicesOfDtkIn(d, id);
     writeAudit(d, actor.username, "admin_token.update", "user=" + uname + " id=" + std::to_string(id) +
           " status=" + status);
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -127,7 +127,7 @@ static void handleAdminTokenRotate(const AdminDeps& d, const HttpContextPtr& ctx
     writeAudit(d, actor.username, "admin_token.rotate",
           "user=" + uname + " id=" + std::to_string(id) + " prefix=" + j.value("token_prefix", ""));
     j["token"] = plain;
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 
@@ -142,7 +142,7 @@ static void handleAdminTokenDelete(const AdminDeps& d, const HttpContextPtr& ctx
     if (!d.db->adminTokenDelete(id, err)) { apiNotFound(ctx, err); return; }
     d.console_ws->kickToken(id, "token revoked");
     writeAudit(d, actor.username, "admin_token.revoke", "user=" + uname + " id=" + std::to_string(id));
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 

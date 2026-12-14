@@ -281,7 +281,7 @@ void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
         auto full = fetchStates(view);
         json arr = json::array();
         for (auto* r : view) arr.push_back(rowJson(*r, full));
-        ctx->send(arr.dump());
+        apiJson(ctx, arr);
         return;
     }
 
@@ -306,7 +306,7 @@ void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
     out["offline"] = all_total - online_total;
     out["page"] = page;
     out["per_page"] = per_page;
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 // 设备命名：只改显示名（默认展示 MAC），ID 不变
@@ -340,7 +340,7 @@ void handleAgentRename(const AdminDeps& d, const HttpContextPtr& ctx) {
     out["ok"] = true;
     out["devid"] = devid;
     out["name"] = name;
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 void handleAgentDetail(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -400,7 +400,7 @@ void handleAgentDetail(const AdminDeps& d, const HttpContextPtr& ctx) {
                 for (auto& kv : cj.items()) j[kv.key()] = kv.value();
             }
         }
-        ctx->send(j.dump());
+        apiJson(ctx, j);
         return;
     }
     json out = json::parse(body, nullptr, false);
@@ -413,7 +413,7 @@ void handleAgentDetail(const AdminDeps& d, const HttpContextPtr& ctx) {
             for (auto& kv : cj.items()) out[kv.key()] = kv.value();
         }
     }
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 void handleClients(const AdminDeps& d, const HttpContextPtr& ctx) {

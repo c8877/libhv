@@ -114,7 +114,7 @@ void handlePluginRepoList(const AdminDeps& d, const HttpContextPtr& ctx) {
         cur["versions"].push_back(versionJson(p));
     }
     flush();
-    ctx->send(json{{"items", items}}.dump());
+    apiJson(ctx, json{{"items", items}});
 }
 
 void handlePluginRepoGet(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -125,7 +125,7 @@ void handlePluginRepoGet(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiNotFound(ctx, err);
         return;
     }
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 void handlePluginRepoDoc(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -179,7 +179,7 @@ void handlePluginRepoDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     writeAudit(d, currentActorSnapshot().username, "plugin.write",
                "delete repo " + id + " " + version + " " + arch);
-    ctx->send(json{{"ok", true}}.dump());
+    apiJson(ctx, json{{"ok", true}});
 }
 
 // 上传落到 plugins/_incoming/<dir>，这里再收进仓库布局。
@@ -211,7 +211,7 @@ void handlePluginCommit(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     writeAudit(d, currentActorSnapshot().username, "plugin.write",
                "upload " + id + " " + version + " " + arch + " " + std::to_string(p.size));
-    ctx->send(json{{"ok", true}, {"data", versionJson(p)}}.dump());
+    apiJson(ctx, json{{"ok", true}, {"data", versionJson(p)}});
 }
 
 void handlePluginDeploy(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -339,7 +339,7 @@ void handlePluginJobCancel(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     writeAudit(d, currentActorSnapshot().username, "plugin.write",
                "cancel job " + std::to_string(id));
-    ctx->send(json{{"ok", true}}.dump());
+    apiJson(ctx, json{{"ok", true}});
 }
 
 // ---- 路由注册（与 handler 同一文件）----

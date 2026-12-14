@@ -71,7 +71,7 @@ void handleDeployHostCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
             host + ":" + std::to_string(port) + " " + user);
     json out;
     out["id"] = id;
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 void handleDeployHostUpdate(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -124,7 +124,7 @@ void handleDeployHostUpdate(const AdminDeps& d, const HttpContextPtr& ctx) {
         d.db->deployHostSetSecret(id, true);
     }
     writeAuditEx(d, "deploy.host.update", "deploy_host", std::to_string(id), "ok", host + ":" + std::to_string(port));
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 void handleDeployHostDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -142,7 +142,7 @@ void handleDeployHostDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
     unlink((base + "/" + std::to_string(id) + ".key").c_str());
     d.db->deployHostDelete(id);
     writeAuditEx(d, "deploy.host.delete", "deploy_host", std::to_string(id), "ok", "");
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 // 连接测试 + 环境探测：返回架构、是否 root、是否 systemd、/tmp 剩余、已装版本
@@ -190,7 +190,7 @@ void handleDeployProbe(const AdminDeps& d, const HttpContextPtr& ctx) {
         out["ok"] = false;
         out["error"] = r.err + (r.out.empty() ? std::string() : ("：" + hv::trim(r.out)));
         ctx->response->status_code = HTTP_STATUS_BAD_GATEWAY;
-        ctx->send(out.dump());
+        apiJson(ctx, out);
         return;
     }
     json out;
@@ -217,7 +217,7 @@ void handleDeployProbe(const AdminDeps& d, const HttpContextPtr& ctx) {
     d.db->deployHostMark(id, "ok");
     writeAuditEx(d, "deploy.probe", "deploy_host", std::to_string(id), "ok",
             "arch=" + out.value("arch", std::string()));
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 // 扫描网段里开着 SSH 的主机：nmap 优先，没有 nmap 的镜像退回内置 TCP 扫描
@@ -235,7 +235,7 @@ void handleDeployScan(const AdminDeps& d, const HttpContextPtr& ctx) {
         json out;
         out["error"] = r.error;
         ctx->response->status_code = HTTP_STATUS_BAD_REQUEST;
-        ctx->send(out.dump());
+        apiJson(ctx, out);
         return;
     }
     // 已经登记过的主机标出来，页面上就不用重复添加
@@ -270,7 +270,7 @@ void handleDeployScan(const AdminDeps& d, const HttpContextPtr& ctx) {
     out["items"] = items;
     writeAuditEx(d, "deploy.scan", "deploy_host", cidr, "ok",
             "engine=" + r.engine + " found=" + std::to_string(items.size()));
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 void handleDeployPackages(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -280,7 +280,7 @@ void handleDeployPackages(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (d.cfg->file_dir.empty() || !dListPackages(d.cfg->file_dir, pkgs)) {
         out["items"] = items;
         out["hint"] = "文件仓库没配置，或 packages/ 下还没有安装包";
-        ctx->send(out.dump());
+        apiJson(ctx, out);
         return;
     }
     for (auto& p : pkgs) {
@@ -296,7 +296,7 @@ void handleDeployPackages(const AdminDeps& d, const HttpContextPtr& ctx) {
         items.push_back(j);
     }
     out["items"] = items;
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 

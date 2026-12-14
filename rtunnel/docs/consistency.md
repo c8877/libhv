@@ -227,6 +227,15 @@
 - 建议：加 `apiJson(ctx, j)`（或 `apiData(ctx, data)`），新代码只允许用它；存量按文件顺手替换，
   不做一次性大改。这条不涉及行为，只是让“怎么回包”只有一个答案。
 
+- **已处理**：`api_reply.hpp` 加 `apiJson(ctx, j)` 与 `apiOkJson(ctx, extra)`；27 个文件里
+  单行的 `ctx->send(x.dump())` 与裸 `{"ok":true}` 全部换成这两个（共 84 处）。
+  三处 `ctx->send(cond ? cached_text : j.dump())` 保留原样——它返回的是预序列化字符串，
+  转成 json 再序列化是净损失。
+- 回归：`permission_e2e` 18/18、`deploy_e2e` 46/46；`admin/{smoke,tenants,audit,billing,certs,
+  files,deploy,tasks,operations,playbooks,alerts,settings,relay-list,usage,events,forms}` 全过。
+- 顺带修了 `admin/smoke` 的一处过期断言：手机上「插件」已是平铺页签（不再在「更多」里），
+  用例还在下拉里找它，从重新生成 `dist` 起必失败。现在改成断言平铺顺序与「更多」内容。
+
 ---
 
 ## 2. 临时方案与未固化的手工步骤
@@ -359,7 +368,7 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 |---|---|---|---|
 | P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | 全部已处理 | 直接决定“装没装上”和“包里是不是新页面” |
 | P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | 全部已处理 | 协议与通道分叉，改动时容易只改一半 |
-| P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | A8/A10 已处理，其余未开始 | 纯可维护性，改动面大但风险低 |
+| P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | A8/A10/A12 已处理，A9/A11 未开始 | 纯可维护性，改动面大但风险低 |
 | P3 | 第 2、3 节其余条目 | 未开始 | 文档与流程，随手可做 |
 
 验收方式（建议固化成脚本或 CI 步骤）：

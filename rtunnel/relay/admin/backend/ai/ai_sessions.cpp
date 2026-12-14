@@ -49,7 +49,7 @@ void handleAiSessionCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
     resp["title"] = title;
     resp["msg_count"] = 0;
     resp["created_ms"] = AdminDb::nowMs();
-    ctx->send(resp.dump());
+    apiJson(ctx, resp);
 }
 
 void handleAiSessionGet(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -95,7 +95,7 @@ void handleAiSessionRename(const AdminDeps& d, const HttpContextPtr& ctx) {
     json resp;
     resp["id"] = id;
     resp["title"] = title.size() > 80 ? title.substr(0, 80) : title;
-    ctx->send(resp.dump());
+    apiJson(ctx, resp);
 }
 
 void handleAiSessionDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -118,5 +118,5 @@ void handleAiSessionDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
         return;
     }
     writeAuditEx(d, "ai.session.delete", "ai", subject, "ok", "删除会话 " + std::to_string(id));
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }

@@ -474,7 +474,7 @@ static void handleAlertAckAll(const AdminDeps& d, const HttpContextPtr& ctx, con
     writeAudit(d, role, "alerts.ack_all", std::to_string(n));
     json out;
     out["acked"] = n;
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 static void handleAlertStatus(const AdminDeps& d, const HttpContextPtr& ctx) {

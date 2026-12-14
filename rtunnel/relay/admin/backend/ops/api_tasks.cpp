@@ -81,7 +81,7 @@ void handleTaskList(const AdminDeps& d, const HttpContextPtr& ctx) {
     resp["total"] = total;
     resp["page"] = page > 0 ? page : 1;
     resp["page_size"] = per_page > 0 ? per_page : 20;
-    ctx->send(resp.dump());
+    apiJson(ctx, resp);
 }
 
 // 单条任务：先判 kind 的读权限，再判设备范围；越权按不存在处理，不泄露存在性
@@ -131,7 +131,7 @@ void handleTaskGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     } else {
         task["events"] = json::array();
     }
-    ctx->send(task.dump());
+    apiJson(ctx, task);
 }
 
 void handleTaskEvents(const AdminDeps& d, const HttpContextPtr& ctx) {

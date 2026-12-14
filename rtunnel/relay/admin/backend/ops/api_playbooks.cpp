@@ -369,7 +369,7 @@ static void handlePlaybookFires(const AdminDeps& d, const HttpContextPtr& ctx) {
         }
         json resp;
         resp["items"] = keep;
-        ctx->send(resp.dump());
+        apiJson(ctx, resp);
         return;
     }
     ctx->send(out);
@@ -431,7 +431,7 @@ static void handlePlaybookDelete(const AdminDeps& d, const HttpContextPtr& ctx, 
     // 只删规则，不改历史作业：已经触发的流水要能回查
     writeAuditEx(d, "playbook.delete", "playbook", std::to_string(id), "ok",
             json::parse(cur, nullptr, false).value("name", std::string()));
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 static void handlePlaybookEnable(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {

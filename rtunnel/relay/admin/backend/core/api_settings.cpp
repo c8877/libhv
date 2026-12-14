@@ -180,7 +180,7 @@ static void handleSettingsGet(const AdminDeps& d, const HttpContextPtr& ctx) {
                           {"secret", isSecretKey(def.key)}});
     }
     j["_schema"] = schema;
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 static int handleSettingsSet(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -250,7 +250,7 @@ static void handleProfileGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     j["term_font"] = p.count("term_font") ? p["term_font"] : "14";
     j["theme"] = p.count("theme") ? p["theme"] : "light";
     j["theme_color"] = p.count("theme_color") ? p["theme_color"] : "";
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 static int handleProfileSet(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -347,7 +347,7 @@ static int handleLogoutAll(const AdminDeps& d, const HttpContextPtr& ctx) {
     writeAudit(d, actor.username, "account.logout_all", "");
     ctx->response->headers["Set-Cookie"] =
         "rt_sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict";
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
     return (int)ctx->response->status_code;
 }
 

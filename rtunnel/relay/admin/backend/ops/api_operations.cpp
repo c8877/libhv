@@ -403,7 +403,7 @@ static int handleOpsVerify(const AdminDeps& d, const HttpContextPtr& ctx, const 
         out["detail"] = ok ? "apply 已成功" : "apply 失败";
         d.db->opsSetStatus(id, ok ? "verified" : "failed", r.is_object() ? r.dump() : std::string(),
                          ok ? std::string() : std::string("apply failed"));
-        ctx->send(out.dump());
+        apiJson(ctx, out);
         return (int)ctx->response->status_code;
     }
 
@@ -471,7 +471,7 @@ static void handleOpsList(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     json resp;
     resp["items"] = keep;
-    ctx->send(resp.dump());
+    apiJson(ctx, resp);
 }
 
 

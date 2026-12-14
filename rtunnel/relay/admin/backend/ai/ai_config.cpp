@@ -27,7 +27,7 @@ void handleAiConfigGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     // 当前账号实际可用的工具数（toolDefsFor 会按权限裁剪）
     j["tools"] = (int)toolDefsFor(aiSnapshotIn(d)).size();
     j["tools_total"] = (int)toolDefs().size();
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 // 只接受三件事：provider、model、可选的 endpoint 覆盖（自定义/网关时需要）。

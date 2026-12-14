@@ -142,7 +142,7 @@ static int handleFileUploadImpl(const AdminDeps& d, const HttpContextPtr& ctx,
     json j;
     j["name"] = name;
     j["size"] = body.size();
-    ctx->send(j.dump());
+    apiJson(ctx, j);
     return (int)ctx->response->status_code;
 }
 

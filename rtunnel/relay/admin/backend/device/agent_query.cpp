@@ -157,7 +157,7 @@ int handleAgentNet(const AdminDeps& d, const HttpContextPtr& ctx) {
             if (!j.is_discarded()) {
                 j["cached"] = true;
                 j["cache_age_ms"] = (uint64_t)time(NULL) * 1000 - cts;
-                ctx->send(j.dump());
+                apiJson(ctx, j);
             } else {
                 ctx->send(cj);
             }
@@ -471,7 +471,7 @@ int handleAgentStorage(const AdminDeps& d, const HttpContextPtr& ctx) {
             j["truncated"] = false;
             j["nodes"] = json::array();
             ctx->response->content_type = APPLICATION_JSON;
-            ctx->send(j.dump());
+            apiJson(ctx, j);
         });
         return HTTP_STATUS_NEXT;
     }

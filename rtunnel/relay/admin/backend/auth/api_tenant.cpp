@@ -22,7 +22,7 @@ static void handleTenants(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     json resp;
     resp["items"] = arr;
-    ctx->send(resp.dump());
+    apiJson(ctx, resp);
 }
 
 
@@ -40,7 +40,7 @@ static void handleTenantCreate(const AdminDeps& d, const HttpContextPtr& ctx, co
     json out;
     out["ok"] = true;
     out["id"] = id;
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 
@@ -73,7 +73,7 @@ static void handleTenantUpdate(const AdminDeps& d, const HttpContextPtr& ctx, co
     // 停用/启用租户会改变其下全部账号的有效状态，重新下发令牌策略（停用会断开在线连接）
     refreshTokenCacheIn(d);
     refreshGroupAclIn(d);
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 

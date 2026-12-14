@@ -152,7 +152,7 @@ static void handleDistCreate(const AdminDeps& d, const HttpContextPtr& ctx, cons
     }
     out["conflicts"] = conflicts;
     ctx->response->status_code = HTTP_STATUS_ACCEPTED;
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 
@@ -292,7 +292,7 @@ static void handleDistCancel(const AdminDeps& d, const HttpContextPtr& ctx, cons
         ctx->send("{\"ok\":true,\"note\":\"安装已开始，设备可能仍会完成本次升级\"}");
         return;
     }
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 

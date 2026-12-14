@@ -56,7 +56,7 @@ static void handleClientAccounts(const AdminDeps& d, const HttpContextPtr& ctx) 
             json keep = json::array();
             for (auto& a : arr)
                 if (a.value("tenant_id", (long long)1) == tl_actor.tenant_id) keep.push_back(a);
-            ctx->send(keep.dump());
+            apiJson(ctx, keep);
             return;
         }
     }
@@ -93,7 +93,7 @@ static void handleClientAccountCreate(const AdminDeps& d, const HttpContextPtr& 
     refreshTokenCacheIn(d);
     refreshGroupAclIn(d);
     json out; out["id"] = id; out["username"] = username;
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 
@@ -134,7 +134,7 @@ static void handleClientAccountUpdate(const AdminDeps& d, const HttpContextPtr& 
     refreshGroupAclIn(d);
     if (status != "active" && !username.empty())
         kickClientsIn(d, {username}, -1, "account disabled");
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -157,7 +157,7 @@ static void handleClientAccountDelete(const AdminDeps& d, const HttpContextPtr& 
     refreshTokenCacheIn(d);
     refreshGroupAclIn(d);
     if (!username.empty()) kickClientsIn(d, {username}, -1, "account deleted");
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -176,7 +176,7 @@ static void handleClientAccountKick(const AdminDeps& d, const HttpContextPtr& ct
     json out;
     out["ok"] = true;
     out["closed"] = n;
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 
@@ -212,7 +212,7 @@ static void handleClientTokenCreate(const AdminDeps& d, const HttpContextPtr& ct
     json j = json::parse(out, nullptr, false);
     if (j.is_discarded()) j = json::object();
     j["token"] = plain;   // 仅此一次返回明文
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 
@@ -237,7 +237,7 @@ static void handleClientTokenUpdate(const AdminDeps& d, const HttpContextPtr& ct
     refreshGroupAclIn(d);
     // 令牌状态或权限组可能已变：已有会话必须重新认证
     kickClientsIn(d, {}, id, "token updated");
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -260,7 +260,7 @@ static void handleClientTokenRotate(const AdminDeps& d, const HttpContextPtr& ct
     json j = json::parse(out, nullptr, false);
     if (j.is_discarded()) j = json::object();
     j["token"] = plain;
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 
@@ -278,7 +278,7 @@ static void handleClientTokenDelete(const AdminDeps& d, const HttpContextPtr& ct
     refreshTokenCacheIn(d);
     refreshGroupAclIn(d);
     kickClientsIn(d, {}, id, "token revoked");
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 

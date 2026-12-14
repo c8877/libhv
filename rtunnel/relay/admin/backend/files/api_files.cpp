@@ -148,7 +148,7 @@ static void handleFiles(const AdminDeps& d, const HttpContextPtr& ctx) {
         bool truncated = false;
         json dirs = json::object();
         uint64_t bytes = dirBytes(abs, rel, budget, truncated, dirs);
-        ctx->send(json{{"bytes", bytes}, {"truncated", truncated}, {"subdirs", dirs}}.dump());
+        apiJson(ctx, json{{"bytes", bytes}, {"truncated", truncated}, {"subdirs", dirs}});
         return;
     }
     std::string sort = ctx->param("sort", "name");
@@ -176,7 +176,7 @@ static void handleFiles(const AdminDeps& d, const HttpContextPtr& ctx) {
             j["sha256"] = "";
             arr.push_back(j);
         }
-        ctx->send(arr.dump());
+        apiJson(ctx, arr);
         return;
     }
     if (!listDir(abs, rel, files)) {
@@ -212,7 +212,7 @@ static void handleFiles(const AdminDeps& d, const HttpContextPtr& ctx) {
         j["sha256"] = sha;
         arr.push_back(j);
     }
-    ctx->send(arr.dump());
+    apiJson(ctx, arr);
 }
 
 
@@ -376,7 +376,7 @@ static void handleFilePut(const AdminDeps& d, const HttpContextPtr& ctx, const s
     j["size"] = sz;
     j["mtime_ms"] = mtime_ms;
     j["sha256"] = sha;
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 
@@ -434,7 +434,7 @@ static void handleFileDelete(const AdminDeps& d, const HttpContextPtr& ctx, cons
     j["name"] = name;
     j["type"] = isDir ? "dir" : "file";
     j["deleted"] = true;
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 
@@ -463,7 +463,7 @@ static void handleFileMkdir(const AdminDeps& d, const HttpContextPtr& ctx, const
     j["name"] = name;
     j["type"] = "dir";
     j["path"] = "/" + relNew;
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 
@@ -515,7 +515,7 @@ static void handleFileMove(const AdminDeps& d, const HttpContextPtr& ctx, const 
     json j;
     j["name"] = slash == std::string::npos ? relTo : relTo.substr(slash + 1);
     j["path"] = "/" + relTo;
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 

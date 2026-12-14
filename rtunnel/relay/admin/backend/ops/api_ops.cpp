@@ -38,7 +38,7 @@ void handleKickStream(const AdminDeps& d, const HttpContextPtr& ctx, const std::
     json j;
     j["a_sid"] = a_sid;
     j["kicked"] = true;
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 // 批量下线：一次请求处理完，逐台回结果。前端据此显示「成功 N 台 / 失败 M 台」。
@@ -104,7 +104,7 @@ void handleBatchKickAgents(const AdminDeps& d, const HttpContextPtr& ctx, const 
     writeAuditEx(d, "agents.batch-kick", "device", std::to_string(devids.size()) + " 台",
                  ok > 0 ? "ok" : "error",
                  "ok=" + std::to_string(ok) + " failed=" + std::to_string(failed));
-    ctx->send(resp.dump());
+    apiJson(ctx, resp);
 }
 
 // 路由在 api_agents.cpp 登记（/api/v1/agents/:devid/kick）
@@ -127,7 +127,7 @@ void handleKickAgent(const AdminDeps& d, const HttpContextPtr& ctx, const std::s
     json j;
     j["devid"] = devid;
     j["kicked"] = true;
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 static void handleAudit(const AdminDeps& d, const HttpContextPtr& ctx) {

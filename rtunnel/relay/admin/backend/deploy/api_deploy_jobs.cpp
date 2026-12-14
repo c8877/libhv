@@ -144,7 +144,7 @@ void handleDeployJobCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
     d.spawn([d, job_id]() { deployRunJob(d, job_id); });
     json out;
     out["id"] = job_id;
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 void handleDeployJobs(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -183,7 +183,7 @@ void handleDeployJobCancel(const AdminDeps& d, const HttpContextPtr& ctx) {
     // 只置标志：执行线程在每个读循环里检查，随后断开通道
     dCancelAdd(id);
     writeAuditEx(d, "deploy.job.cancel", "deploy_job", std::to_string(id), "ok", "");
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 

@@ -34,7 +34,7 @@ static void handleBillingPriceSet(const AdminDeps& d, const HttpContextPtr& ctx,
     }
     writeAudit(d, role, "billing.price.update",
           metric + " unit=" + std::to_string(unit_size) + " price_micro=" + std::to_string(price_micro));
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 

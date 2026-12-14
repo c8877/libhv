@@ -72,7 +72,7 @@ static void handleDictUpdate(const AdminDeps& d, const HttpContextPtr& ctx, cons
                         req.value("enabled", true) ? 1 : 0, err)) { apiBad(ctx, err); return; }
     writeAudit(d, role, "permission.dict." + kind + ".update", std::to_string(id));
     refreshGroupAclIn(d);
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -85,7 +85,7 @@ static void handleDictDelete(const AdminDeps& d, const HttpContextPtr& ctx, cons
         return;
     }
     writeAudit(d, role, "permission.dict." + kind + ".delete", std::to_string(id));
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -139,7 +139,7 @@ static void handlePermResourceUpdate(const AdminDeps& d, const HttpContextPtr& c
     if (!d.db->permResourceUpdate(key, name, desc, enabled, err)) { apiBad(ctx, err); return; }
     writeAudit(d, role, "permission.resource.update", key);
     refreshGroupAclIn(d);
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -271,7 +271,7 @@ static void handlePermGroupSave(const AdminDeps& d, const HttpContextPtr& ctx, c
     json out;
     out["ok"] = true;
     out["id"] = out_id;
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 
@@ -319,7 +319,7 @@ static void handlePermGroupDelete(const AdminDeps& d, const HttpContextPtr& ctx,
     // 删组等于所有成员失去该组权限：按主体逐个断开（扩容不涉及的场景）
     for (auto& m : members) kickSubjectShrunkIn(d, m.first.first, m.first.second, m.second, "group deleted");
     kickConsoleWsShrunkIn(d, scope_before, "group deleted");
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -399,7 +399,7 @@ static void handlePermGroupMembersSave(const AdminDeps& d, const HttpContextPtr&
             kickSubjectShrunkIn(d, os.first.first, os.first.second, os.second, "group members changed");
     }
     kickConsoleWsShrunkIn(d, scope_before, "group members changed");
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -414,7 +414,7 @@ static void handleUserPermGroups(const AdminDeps& d, const HttpContextPtr& ctx) 
     json out;
     out["ids"] = ids;
     out["groups"] = json::parse(all, nullptr, false);
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 
@@ -453,7 +453,7 @@ static void handleUserPermGroupsSave(const AdminDeps& d, const HttpContextPtr& c
     writeAudit(d, role, "permission.user.groups", u.username + " n=" + std::to_string(ids.size()));
     refreshGroupAclIn(d);
     kickConsoleWsShrunkIn(d, scope_before, "user groups narrowed");
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -481,7 +481,7 @@ static void handlePermSubjects(const AdminDeps& d, const HttpContextPtr& ctx) {
                 long long t = 0;
                 if (d.db->tenantOfClient(acc, t) && t == tl_actor.tenant_id) keep.push_back(s);
             }
-            ctx->send(keep.dump());
+            apiJson(ctx, keep);
             return;
         }
     }
@@ -528,7 +528,7 @@ static void handleResDeviceUpdate(const AdminDeps& d, const HttpContextPtr& ctx,
     }
     writeAudit(d, role, "permission.device.update", devid);
     refreshGroupAclIn(d);
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -545,7 +545,7 @@ static void handleClientPermGroups(const AdminDeps& d, const HttpContextPtr& ctx
     json out;
     out["ids"] = ids;
     out["groups"] = json::parse(all, nullptr, false);
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 
@@ -579,7 +579,7 @@ static void handleClientPermGroupsSave(const AdminDeps& d, const HttpContextPtr&
     DbPermScope after;
     d.db->permScopeOfClient(id, after);
     if (!dbPermCovers(after, before)) kickClientsByIdIn(d, id, "account groups narrowed");
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -595,7 +595,7 @@ static void handleSubjectGroups(const AdminDeps& d, const HttpContextPtr& ctx) {
     json out;
     out["ids"] = ids;
     out["groups"] = json::parse(all, nullptr, false);
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 
@@ -644,7 +644,7 @@ static void handleSubjectGroupsSave(const AdminDeps& d, const HttpContextPtr& ct
     refreshGroupAclIn(d);
     if (type == "user") kickConsoleWsShrunkIn(d, scope_before, "subject groups narrowed");
     else kickSubjectShrunkIn(d, type, id, before, "subject groups narrowed");
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 

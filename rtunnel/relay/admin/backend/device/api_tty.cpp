@@ -97,7 +97,7 @@ void adminTtyDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string out;
     d.db->ttyList(devid, out);
     d.relay->pushTtyCfg(devid.c_str(), out);
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 void adminTtyDiscovered(const AdminDeps& d, const HttpContextPtr& ctx) {

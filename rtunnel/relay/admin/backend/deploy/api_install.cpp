@@ -503,7 +503,7 @@ void handleInstallRegister(const AdminDeps& d, const HttpContextPtr& ctx) {
     out["variant"] = variant;
     writeAuditEx(d, "device.register", "install", devid, "ok",
             "variant=" + variant + " fp=" + fp_out.substr(0, 16));
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 // GET /install/:token/pkg —— 安装包
@@ -595,7 +595,7 @@ void handleDeployDownloadOptions(const AdminDeps& d, const HttpContextPtr& ctx) 
     json j;
     j["component"] = component;
     j["items"] = std::move(items);
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 // POST /api/v1/deploy/download —— 生成 600 秒有效的一次性安装包下载 URL
@@ -668,7 +668,7 @@ void handleDeployPkgDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
     j["ttl_seconds"] = 600;
     writeAudit(d, actor.username, "deploy.download_url",
                "package=" + p.file + " ttl=600s");
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 // GET /download/:token?e=<expires> —— 一次性安装包（agent / client 同一个下载口）
@@ -787,5 +787,5 @@ void handleDeployInstallToken(const AdminDeps& d, const HttpContextPtr& ctx) {
     j["device_token"] = rtutil::tokenPrefix(dtk);
     writeAudit(d, actor.username, "deploy.install_token",
           "variant=" + variant + " ttl=" + std::to_string(ttl_min) + "m");
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }

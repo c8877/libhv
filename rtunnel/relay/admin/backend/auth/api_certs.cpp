@@ -483,7 +483,7 @@ static void handleCertIssue(const AdminDeps& d, const HttpContextPtr& ctx, const
     j["cert"] = certPem;
     j["key"] = keyPem;
     j["ca"] = readFileText(cfg.ca_cert);
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 #else
     apiError(ctx, HTTP_STATUS_NOT_IMPLEMENTED, "built without OpenSSL");
 #endif
@@ -498,7 +498,7 @@ static void handleCertCa(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     json j;
     j["cert"] = pem;
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 static void handleCertRevoke(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
@@ -516,7 +516,7 @@ static void handleCertRevoke(const AdminDeps& d, const HttpContextPtr& ctx, cons
     json j;
     j["san"] = san;
     j["revoked"] = true;
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 static void handleCertSign(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
@@ -564,7 +564,7 @@ static void handleCertSign(const AdminDeps& d, const HttpContextPtr& ctx, const 
     j["serial"] = serial;
     j["expire_ms"] = expireMs;
     j["cert"] = certPem;
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 #else
     apiError(ctx, HTTP_STATUS_NOT_IMPLEMENTED, "built without OpenSSL");
 #endif

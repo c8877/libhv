@@ -45,7 +45,7 @@ static void handleSetupStatus(const AdminDeps& d, const HttpContextPtr& ctx) {
     json j;
     j["initialized"] = d.db->ok() && d.db->initialized();
     j["db"] = d.db->ok();
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 
@@ -72,7 +72,7 @@ static void handleSetup(const AdminDeps& d, const HttpContextPtr& ctx) {
         return;
     }
     writeAudit(d, "setup", "account.create", "admin " + user);
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -152,7 +152,7 @@ static void handleLogin(const AdminDeps& d, const HttpContextPtr& ctx) {
     j["username"] = u.username;
     j["role"] = u.role;
     writeAudit(d, u.username, "account.login", u.username);
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 
@@ -161,7 +161,7 @@ static void handleLogout(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (!sid.empty() && d.db->ok()) d.db->dropSession(AdminDb::sha256Hex(sid));
     ctx->response->headers["Set-Cookie"] = "rt_sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" +
         std::string(adminReqIsHttps(ctx) ? "; Secure" : "");
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -189,7 +189,7 @@ static void handleMe(const AdminDeps& d, const HttpContextPtr& ctx, const std::s
         j["display_name"] = dn.empty() ? tl_actor.username : dn;
         j["avatar_color"] = p.count("avatar_color") ? p["avatar_color"] : "";
     }
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 
@@ -212,7 +212,7 @@ static void handleUsers(const AdminDeps& d, const HttpContextPtr& ctx) {
         }
         arr.push_back(j);
     }
-    ctx->send(arr.dump());
+    apiJson(ctx, arr);
 }
 
 
@@ -241,7 +241,7 @@ static void handleUserCreate(const AdminDeps& d, const HttpContextPtr& ctx, cons
         return;
     }
     writeAudit(d, actor.username, "account.create", role + " " + user);
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -283,7 +283,7 @@ static void handleUserPassword(const AdminDeps& d, const HttpContextPtr& ctx, co
     d.db->dropUserSessions(id);
     d.console_ws->kickUser(id, "password changed");
     writeAudit(d, actor.username, "account.password", target.username);
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -313,7 +313,7 @@ static void handleUserStatus(const AdminDeps& d, const HttpContextPtr& ctx, cons
         d.console_ws->kickUser(id, "account disabled");
     }
     writeAudit(d, actor.username, "account.status", target.username + " " + status);
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -334,7 +334,7 @@ static void handleUserDelete(const AdminDeps& d, const HttpContextPtr& ctx, cons
     d.db->removeUser(id);
     d.console_ws->kickUser(id, "account deleted");
     writeAudit(d, actor.username, "account.delete", target.username);
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -368,7 +368,7 @@ static void handleUserRole(const AdminDeps& d, const HttpContextPtr& ctx, const 
     writeAudit(d, actor.username, "account.role", target.username + " -> " + role);
     // 角色决定未分组时的回落权限，改完让该账号的 WS 重新握手
     d.console_ws->kickUser(id, "role changed");
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -382,7 +382,7 @@ static void handleDeviceList(const AdminDeps& d, const HttpContextPtr& ctx) {
         j["devid"] = dev;
         arr.push_back(j);
     }
-    ctx->send(arr.dump());
+    apiJson(ctx, arr);
 }
 
 

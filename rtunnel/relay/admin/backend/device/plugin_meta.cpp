@@ -61,7 +61,7 @@ int handlePluginMetaGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (items.is_discarded()) items = json::array();
     json out;
     out["items"] = items;
-    ctx->send(out.dump());
+    apiJson(ctx, out);
     return HTTP_STATUS_OK;
 }
 
@@ -117,6 +117,6 @@ int handlePluginMetaPut(const AdminDeps& d, const HttpContextPtr& ctx) {
         item["updated_ms"] = nowMs();
         out["item"] = item;
     }
-    ctx->send(out.dump());
+    apiJson(ctx, out);
     return HTTP_STATUS_OK;
 }

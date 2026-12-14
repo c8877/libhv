@@ -61,7 +61,7 @@ static void handleRelayDictList(const AdminDeps& d, const HttpContextPtr& ctx) {
         j["total"] = total;
         j["page"] = page;
         j["page_size"] = page_size;
-        ctx->send(j.dump());
+        apiJson(ctx, j);
     } else {
         ctx->send(out);
     }
@@ -89,7 +89,7 @@ static void handleRelayDictAdd(const AdminDeps& d, const HttpContextPtr& ctx) {
     writeAudit(d, currentActorSnapshot().username, "relay.dict.add", host + ":" + std::to_string(port));
     json j;
     j["id"] = id;
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 
@@ -161,7 +161,7 @@ static void handleRelayDictBatchAdd(const AdminDeps& d, const HttpContextPtr& ct
     j["added"] = added;
     j["duplicated"] = dup;
     j["invalid"] = bad;
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 
@@ -212,7 +212,7 @@ static void handleRelayDictUpdate(const AdminDeps& d, const HttpContextPtr& ctx)
         }
     }
     writeAudit(d, currentActorSnapshot().username, "relay.dict.update", std::to_string(id) + " " + host + ":" + std::to_string(port));
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -230,7 +230,7 @@ static void handleRelayDictDelete(const AdminDeps& d, const HttpContextPtr& ctx)
         return;
     }
     writeAudit(d, currentActorSnapshot().username, "relay.dict.delete", std::to_string(id));
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
@@ -270,7 +270,7 @@ static void handleRelayListGet(const AdminDeps& d, const HttpContextPtr& ctx) {
         out["configured"] = false;
         out["agents"] = json::array();
     }
-    ctx->send(out.dump());
+    apiJson(ctx, out);
 }
 
 
@@ -438,7 +438,7 @@ void createRelaySyncTaskIn(const AdminDeps& d, const HttpContextPtr& ctx, const 
     j["total"] = (int)devids.size();
     j["total_waves"] = (mode == "wave") ? (int)((devids.size() + wave_size - 1) / wave_size) : 1;
     if (!spec.empty()) j["servers"] = spec;
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 void AdminServer::createRelaySyncTask(const HttpContextPtr& ctx, const json& req) {
@@ -473,7 +473,7 @@ static void handleRelaySyncList(const AdminDeps& d, const HttpContextPtr& ctx) {
         j["total"] = total;
         j["page"] = page;
         j["page_size"] = page_size;
-        ctx->send(j.dump());
+        apiJson(ctx, j);
     } else {
         ctx->send(out);
     }
@@ -535,7 +535,7 @@ static void handleRelaySyncGet(const AdminDeps& d, const HttpContextPtr& ctx) {
         j["items"] = kept;
         j["scoped"] = true;
     }
-    ctx->send(j.dump());
+    apiJson(ctx, j);
 }
 
 
@@ -616,7 +616,7 @@ static void handleRelaySyncAction(const AdminDeps& d, const HttpContextPtr& ctx,
         json j;
         j["ok"] = true;
         j["cancelled"] = n;
-        ctx->send(j.dump());
+        apiJson(ctx, j);
         return;
     } else if (action == "retry") {
         int n = 0, rw = 0;
@@ -630,14 +630,14 @@ static void handleRelaySyncAction(const AdminDeps& d, const HttpContextPtr& ctx,
         json j;
         j["ok"] = true;
         j["retried"] = n;
-        ctx->send(j.dump());
+        apiJson(ctx, j);
         return;
     } else {
         apiError(ctx, HTTP_STATUS_BAD_REQUEST, "unknown action");
         return;
     }
     writeAudit(d, currentActorSnapshot().username, "relay.sync." + action, batch);
-    ctx->send("{\"ok\":true}");
+    apiOk(ctx);
 }
 
 
