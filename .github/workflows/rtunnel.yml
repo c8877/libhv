@@ -99,3 +99,12 @@ jobs:
       # check:ui（组件规约）、check:docs（路由↔文档 + 权限约定）、vite build、openapi、precompress
       - name: build
         run: npm run build
+
+      # 设备本地页与 client 控制台是单文件产物，入库供 CMake 内嵌。改了页面却忘了
+      # build:local/build:client 时，包里带的是旧界面，这里直接失败。
+      - name: 单文件页面与源码一致
+        run: |
+          npm run build:local
+          npm run build:client
+          git -C "$GITHUB_WORKSPACE" diff --exit-code -- \
+            rtunnel/agent/web/index.html rtunnel/client/web/index.html

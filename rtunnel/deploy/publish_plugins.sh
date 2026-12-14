@@ -23,6 +23,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+. "$ROOT/rtunnel/deploy/lib/package_common.sh"
 ARCH="${RTUNNEL_ARCH:-$(uname -m)}"
 BUILD=""
 IDS=""
@@ -61,9 +62,11 @@ if [ "$DRY" != 1 ]; then
     fi
 fi
 
+# 架构名与打包脚本同一份映射（package_common.sh）；这里只决定默认构建目录。
+ARCH=$(pkg_norm_arch "$ARCH")
 case "$ARCH" in
-    x86_64|amd64) BUILD="${BUILD:-$ROOT/build_static}"; ARCH=x86_64 ;;
-    armv7l|armhf) BUILD="${BUILD:-$ROOT/build_mp135}"; ARCH=armv7l ;;
+    x86_64) BUILD="${BUILD:-$ROOT/build_static}" ;;
+    armv7l) BUILD="${BUILD:-$ROOT/build_mp135}" ;;
     *) BUILD="${BUILD:-$ROOT/build}" ;;
 esac
 BUILD="${BUILD%/}"

@@ -60,7 +60,7 @@
   `{ok,version,helper_id,priv}`，脚本、部署作业、OTA 调度都只解析这一份；relay 侧抽一个
   `installAcceptance()`，四处共用同一段判定与同一段修法提示。
 
-### A4. 两个打包脚本的公共部分逐字重复
+### A4. 两个打包脚本的公共部分逐字重复（已处理）
 
 `deploy/build_packages.sh` 与 `deploy/package_agent.sh`：
 
@@ -74,6 +74,14 @@
 - 建议：抽 `deploy/lib/package.sh`（`arch_of_elf` / `norm_arch` / `strip_pkg_bin` / `check_portable` /
   `finish_pkg`），两个脚本 `source`。架构表与 `api_install.cpp:52` 的 `archCandidates` 保持同一张，
   必要时由同一份数据生成，避免“relay 认 armv8l、打包脚本不认”这类问题。
+
+- **已处理**：公共段抽到 `deploy/lib/package_common.sh`（`pkg_norm_arch` / `pkg_elf_arch` /
+  `pkg_check_arch` / `pkg_check_portable` / `pkg_strip_bin` / `pkg_run_bin` / `pkg_version_of` /
+  `pkg_check_version` / `pkg_finish`），`build_packages.sh`、`package_agent.sh`、`build_plugins.sh`、
+  `publish_plugins.sh` 全部 source 它；`package_agent.sh` 原来的四套架构判断收成一套
+  （`pkg_norm_arch` 认 `arm/armv6l/armv7l/armv8l/armhf`，`pkg_elf_arch` 直接读 `e_machine`，
+  不再用 `file -b` 的本地化输出）。`api_install.cpp` 的 `archCandidates` 仍在 relay 侧（要按
+  设备实际上是哪个名字挑包），暂未合并，避免为了统一而把包目录约定绑死在 C++ 里。
 
 ### A5. relay / client 的 `install.sh` 是近亲复制，原子软链切换有 11 份
 
@@ -158,7 +166,7 @@
 
 ## 2. 临时方案与未固化的手工步骤
 
-### B1. 内嵌前端产物入库，但 CI 不校验是否过期
+### B1. 内嵌前端产物入库，但 CI 不校验是否过期（已处理）
 
 - `rtunnel/agent/web/index.html`（1.3 MB）与 `rtunnel/client/web/index.html`（676 KB）是
   `npm run build:local` / `build:client` 的产物，被 git 跟踪；
@@ -167,6 +175,10 @@
 - 后果：改了 `DeviceView` 或 client 页面但忘记重新生成，包里带的是旧页面，CI 全绿。
 - 建议：CI 增加一步 `npm run build:local && npm run build:client && git diff --exit-code`；
   或者改成构建期生成、不再入库（需要调整 CMake 的 blob 依赖）。
+
+- **已处理**：CI 增加“单文件页面与源码一致”一步，重跑两个构建后 `git diff --exit-code`。
+  两个产物的构建是确定性的（连跑两次 sha256 不变），所以不会误报。加检查时正好抓到一个真实的
+  过期产物：`client/web/index.html` 缺 `sysop-card` 样式，说明上次改完页面没重新生成。
 
 ### B2. 版本号是“提交序号”，三端共号
 
@@ -276,12 +288,12 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 
 排序依据：会不会导致设备装错、升级失败、排障判错；纯可维护性排在后面。
 
-| 优先级 | 条目 | 原因 |
-|---|---|---|
-| P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | 直接决定“装没装上”和“包里是不是新页面” |
-| P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | 协议与通道分叉，改动时容易只改一半 |
-| P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | 纯可维护性，改动面大但风险低 |
-| P3 | 第 2、3 节其余条目 | 文档与流程，随手可做 |
+| 优先级 | 条目 | 状态 | 原因 |
+|---|---|---|---|
+| P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | A4 已处理、B1 已处理 | 直接决定“装没装上”和“包里是不是新页面” |
+| P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | 未开始 | 协议与通道分叉，改动时容易只改一半 |
+| P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | 未开始 | 纯可维护性，改动面大但风险低 |
+| P3 | 第 2、3 节其余条目 | 未开始 | 文档与流程，随手可做 |
 
 验收方式（建议固化成脚本或 CI 步骤）：
 

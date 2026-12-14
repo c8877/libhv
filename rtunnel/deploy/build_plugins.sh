@@ -21,6 +21,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+. "$ROOT/rtunnel/deploy/lib/package_common.sh"
 SRC="$ROOT/rtunnel/agent/plugins"
 ARCH="${RTUNNEL_ARCH:-$(uname -m)}"
 BUILD=""
@@ -41,11 +42,13 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# 架构名走 pkg_norm_arch（与打包脚本同一份映射），只在这里决定构建目录与 strip 工具。
+ARCH=$(pkg_norm_arch "$ARCH")
 case "$ARCH" in
-    x86_64|amd64) ARCH=x86_64; BUILD="${BUILD:-$ROOT/build_static}"
-                  [ -n "$STRIP_BIN" ] || STRIP_BIN=strip ;;
-    armv7l|armhf|arm) ARCH=armv7l; BUILD="${BUILD:-$ROOT/build_mp135}"
-                  [ -n "$STRIP_BIN" ] || STRIP_BIN=arm-linux-gnueabi-strip ;;
+    x86_64) BUILD="${BUILD:-$ROOT/build_static}"
+            [ -n "$STRIP_BIN" ] || STRIP_BIN=strip ;;
+    armv7l) BUILD="${BUILD:-$ROOT/build_mp135}"
+            [ -n "$STRIP_BIN" ] || STRIP_BIN=arm-linux-gnueabi-strip ;;
     *) echo "架构只支持 x86_64 / armv7l（当前 $ARCH）" >&2; exit 2 ;;
 esac
 BUILD="${BUILD%/}"
@@ -80,17 +83,10 @@ mkdir -p "$OUT/plugins"
 find "$OUT/plugins" -mindepth 1 -depth -delete 2>/dev/null || true
 
 verify_one() {  # $1=id $2=so
-    local id=$1 so=$2 machine expect
-    LC_ALL=C readelf -h "$so" >/dev/null 2>&1 || { echo "$id: 不是 ELF 文件" >&2; return 1; }
-    machine=$(LC_ALL=C readelf -h "$so" | sed -n 's/^ *Machine: *//p')
-    case "$ARCH" in
-        x86_64) expect="X86-64" ;;
-        armv7l) expect="ARM" ;;
-    esac
-    case "$machine" in
-        *"$expect"*) ;;
-        *) echo "$id: 架构是 $machine，与 --arch $ARCH 不符" >&2; return 1 ;;
-    esac
+    local id=$1 so=$2 got
+    got=$(pkg_elf_arch "$so")
+    [ "$got" = "unknown" ] && { echo "$id: 不是 ELF 文件（或读不出 e_machine）" >&2; return 1; }
+    [ "$got" = "$ARCH" ] || { echo "$id: 架构是 $got，与 --arch $ARCH 不符" >&2; return 1; }
 
     if [ "$DO_STRIP" = 1 ] && LC_ALL=C readelf -S "$so" 2>/dev/null | grep -q '\.symtab'; then
         echo "$id: 仍有 .symtab，strip 失败" >&2
