@@ -150,11 +150,13 @@ def main():
 
         # unit 里的 RELAY_ARGS 必须是 $VAR 形式：systemd 只对 $VAR 按空格拆分，
         # ${VAR} 会把整串参数当成一个 argv，relay 解析失败就打 Usage 退出 1。
+        # 注释里会提到 ${RELAY_ARGS}（说明为什么不能用），所以先去掉注释行再判断。
         rc, unit = run(["tar", "-xzOf", os.path.join(OUT, "rtunnel-relay-%s-x86_64.tar.gz" % VER),
                         "rtunnel-relay-%s-x86_64/service/rtunnel-relay.service" % VER], env)
+        effective = "\n".join(l for l in unit.splitlines() if not l.lstrip().startswith("#"))
         e2e.check("pkg: relay unit 用 $RELAY_ARGS 展开（不是 ${RELAY_ARGS}）",
-                  rc == 0 and "$RELAY_ARGS" in unit and "${RELAY_ARGS}" not in unit,
-                  unit[-300:])
+                  rc == 0 and "$RELAY_ARGS" in effective and "${RELAY_ARGS}" not in effective,
+                  effective[-300:])
 
         # 发布
         rc, out = run(["bash", os.path.join(ROOT, "rtunnel/deploy/publish.sh"),

@@ -137,6 +137,9 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   落盘（`/opt/data/etc/rtunnel-agent.fp`），因为 DMI 是 0400 root。OTA 只换二进制，**改 unit 必须
   走部署页面重装**。新增需要特权的设备能力时，先想清楚是走 sudoers 白名单还是干脆不做。
 - 部署前先找本机已有的脚本和通道（`/tmp/*.py`、免密 SSH、`relay.opts`），找不到再问；不要用"需要你提供……"收尾。
+- systemd unit 里的 `ExecStart` 要用 `$VAR` 展开参数表，**不能写 `${VAR}`**：systemd 只对 `$VAR`
+  按空格拆分，`${VAR}` 会把整串参数当成一个 argv，进程解析失败只打 Usage 就退出 1。
+  改 unit 后用 `systemd-analyze`/实际重启验证，别只看 `systemctl is-active`（崩溃重启循环里有 active 的瞬间）。
 - 上传文件仓库用 `deploy/publish.sh`（rtunnel-client + atk）；令牌放 `ATK_FILE`（0600），不要写进脚本或仓库，需要新的就直接开口要。
 - 汇报只说结果：版本、服务状态、隧道是否 ESTAB、线程/RSS。不要复述步骤清单。
 
