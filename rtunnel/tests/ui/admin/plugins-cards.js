@@ -176,11 +176,10 @@ function cardInfo(p) {
   const docDrawer = p.locator('.el-drawer', { hasText: '说明 ·' })
   await docDrawer.waitFor({ state: 'visible', timeout: 10000 })
   // 说明正文是打开抽屉后才去设备取的 markdown（relay → agent 一次往返），
-  // 全量跑时前面几十套用例刚结束、设备侧还在回收连接，10s 不够。
-  await p.waitForFunction(() => {
-    const d = Array.from(document.querySelectorAll('.el-drawer')).find((x) => x.innerText.includes('说明 ·'))
-    return !!d && d.innerText.length > 100
-  }, null, { timeout: 30000 }).catch(() => {})
+  // 等「渲染出正文」或「明确说没有文档」，不要用固定长度当信号——
+  // 仓库里的测试版本只有几行说明，长度阈值会把正常情况判成失败。
+  await p.waitForSelector('.el-drawer:visible .md-body, .el-drawer:visible .el-empty',
+    { timeout: 30000 }).catch(() => {})
   // 说明正文来自设备上的 README：如果前面某套用例把仓库里的测试版本装到了
   // 这台设备，正文就是那个版本的短说明（用例之间共用同一台 agent）。
   // 这里只钉「抽屉不是空的」：渲染出 markdown，或者明确说没有文档。
