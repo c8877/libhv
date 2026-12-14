@@ -414,6 +414,25 @@ foreach(g scan nmap)
                 "${CMAKE_BINARY_DIR}/plugins/lan-${g}/README.md")
 endforeach()
 
+# ---- 插件统一发布规范（与宿主构建类型解耦）------------------------------------
+# 插件是独立分发的产物，不该跟着宿主工程的优化级别走：以前 x86_64 插件按 Release
+# 出 -O3、ARM 插件按 MinSizeRel 出 -Os，同一个插件两种体积口径。这里固定成
+# 「非 Debug 一律 -Os + 分节 + gc-sections」，Debug 保留 -O0 方便排查。
+# strip 不在这里做：构建树要留着符号跑 UI 用例和回溯，发布/进包时由
+# deploy/build_plugins.sh 统一 strip 并校验。
+set(RTUNNEL_PLUGIN_TARGETS
+    rtunnel_sysop_host_plugin rtunnel_sysop_proc_plugin rtunnel_sysop_svc_plugin
+    rtunnel_sysop_sec_plugin rtunnel_sysop_net_plugin rtunnel_sysop_dev_plugin
+    rtunnel_sysinfo_proc_plugin rtunnel_sysinfo_net_plugin rtunnel_sysinfo_storage_plugin
+    rtunnel_lan_scan_plugin rtunnel_lan_nmap_plugin)
+foreach(t ${RTUNNEL_PLUGIN_TARGETS})
+    target_compile_options(${t} PRIVATE
+        $<$<NOT:$<CONFIG:Debug>>:-Os>
+        $<$<NOT:$<CONFIG:Debug>>:-ffunction-sections>
+        $<$<NOT:$<CONFIG:Debug>>:-fdata-sections>)
+    target_link_options(${t} PRIVATE $<$<NOT:$<CONFIG:Debug>>:-Wl,--gc-sections>)
+endforeach()
+
 # 版本只有一个来源：plugin.json。kDesc 里的字符串是编译进 .so 的副本，两边不一致时
 # 仓库里显示 1.2.3、设备上却是 1.2.2，排查会绕远路，所以配置期就拦住。
 set(RTUNNEL_PLUGIN_DESCS

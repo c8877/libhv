@@ -143,6 +143,10 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   （schema 卡片按 `r.data` 取数）。改 ABI 只增字段，按 `size` 兼容。
 - 插件用 `-fvisibility=hidden` + `-static-libstdc++` 构建，只导出三个 C 符号；否则插件里的
   `rtsysop::run` 会被 agent 的同名桥接符号抢占（表现为无限递归）。
+- 插件产物统一走 `rtunnel/deploy/build_plugins.sh --arch <x86_64|armv7l>`：CMake 对所有插件
+  target 固定 `-Os`（非 Debug）+ `-Wl,--gc-sections`，脚本再 strip + 校验（只许三个导出符号、
+  不许依赖 libhv、架构要对），产物在 `build/deploy/plugins-<arch>/`。发布把
+  `publish_plugins.sh --build-dir` 指过去；它拒绝带 `.symtab` 的 .so，别再手发构建树里的文件。
 - 系统运维拆成 6 个功能插件（sysop-host/proc/svc/sec/net/dev），op→分组的唯一映射在
   `agent/sysop_route.cpp`；核心桥接 `agent/sysop_bridge.cpp` 按归属转给
   `sysop-<group>`，helper 仍静态链接合并后的 `sysop_service.cpp`。新增 op 先改映射表。

@@ -11,15 +11,21 @@
 #   ./deploy/publish_plugins.sh [--arch ARCH] [--build-dir DIR] [--ids a,b]
 #                               [--version V] [--rt URL] [--atk T | --atk-file F]
 #                               [--deploy dev1,dev2] [--insecure] [--dry]
+#                               [--allow-unstripped]
 #
 # 默认架构按 uname -m；x86_64 取 build_static/plugins，armv7l 取 build_mp135/plugins。
+# --ids 不填时发 rtunnel/agent/plugins 下的全部插件（不再维护一份手写清单）。
 # --version 不填时用各插件 plugin.json 里的版本。
+#
+# 发布链路的唯一规范入口是 deploy/build_plugins.sh：它统一 -Os、strip 并校验导出符号，
+# 产物在 build/deploy/plugins-<arch>/，把 --build-dir 指过去即可。本脚本拒绝带 .symtab
+# 的 .so（--allow-unstripped 才放行），避免把调试构建发到设备上。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 ARCH="${RTUNNEL_ARCH:-$(uname -m)}"
 BUILD=""
-IDS="sysop-host,sysop-proc,sysop-svc,sysop-sec,sysop-net,sysop-dev,sysinfo-proc,sysinfo-net,sysinfo-storage"
+IDS=""
 VER=""
 RT="${RT:-}"
 ATK_FILE="${ATK_FILE:-}"
@@ -40,7 +46,8 @@ while [ $# -gt 0 ]; do
         --deploy) DEPLOY=$2; shift 2 ;;
         --insecure) INSECURE=1; shift ;;
         --dry) DRY=1; shift ;;
-        -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --allow-unstripped) ALLOW_UNSTRIPPED=1; shift ;;
+        -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "未知参数: $1" >&2; exit 2 ;;
     esac
 done
@@ -60,6 +67,16 @@ case "$ARCH" in
 esac
 BUILD="${BUILD%/}"
 [ -d "$BUILD/plugins" ] || { echo "找不到构建产物目录: $BUILD/plugins" >&2; exit 3; }
+
+# 插件清单以源码目录为准：新增插件不用再回来改这里的默认值。
+if [ -z "$IDS" ]; then
+    _ids=()
+    for d in "$ROOT/rtunnel/agent/plugins"/*/; do
+        [ -f "$d/plugin.json" ] && _ids+=("$(basename "$d")")
+    done
+    [ ${#_ids[@]} -gt 0 ] || { echo "找不到插件源码目录" >&2; exit 3; }
+    IDS=$(IFS=,; echo "${_ids[*]}")
+fi
 
 if [ "$DRY" != 1 ] && [ -z "$ATK" ]; then
     ATK="$(head -n 1 "$ATK_FILE" | tr -d '\r\n')"
@@ -105,6 +122,12 @@ for id in ${IDS//,/ }; do
     meta="$dir/plugin.json"
     if [ ! -f "$so" ] || [ ! -f "$meta" ]; then
         echo "skip $id: 缺少 $so 或 plugin.json" >&2
+        continue
+    fi
+    # 发布出去的 .so 必须是 strip 过的：带 .symtab 的包体积大 3~6 倍，符号还会
+    # 进设备上的崩溃回溯，两个构建之间没法比对。用 deploy/build_plugins.sh 出包。
+    if [ "${ALLOW_UNSTRIPPED:-0}" != 1 ] && LC_ALL=C readelf -S "$so" 2>/dev/null | grep -q '\.symtab'; then
+        echo "skip $id: 未 strip，先跑 deploy/build_plugins.sh --arch $ARCH" >&2
         continue
     fi
     ver="${VER:-$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version",""))' "$meta")}"

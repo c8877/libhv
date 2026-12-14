@@ -215,51 +215,58 @@ endif()
   「root 辅助程序不兼容」，重装 agent 救不回来。发布 helper 变更的批次里，用插件中心
   把受影响的插件按同版本重发一次，或删掉已安装版本回落到随包版本。
 
-## 8. 构建与本地验证
+## 8. 构建、打包与发布（唯一流程）
+
+插件是独立分发的产物，优化级别、strip、导出符号这三件事在 `deploy/build_plugins.sh`
+一处定死，不跟宿主工程的 `CMAKE_BUILD_TYPE` 走（以前 x86_64 按 Release 出 `-O3`、
+ARM 按 MinSizeRel 出 `-Os`，同一个插件两种体积口径）。
+
+| 阶段 | 命令 | 产物/落点 |
+|---|---|---|
+| 编译 + 裁剪 + 校验 | `./rtunnel/deploy/build_plugins.sh --arch armv7l` | `build/deploy/plugins-armv7l/plugins/<id>/`（含 `manifest.json`） |
+| 随包进 agent | `./build_mp135.sh` → `package_agent.sh` | 包内 `plugins/<id>/`，装机落到 `/opt/data/plugins` |
+| 入库 | `publish_plugins.sh --build-dir build/deploy/plugins-armv7l --arch armv7l [--ids a,b]` | 仓库 `plugins/<id>/<ver>/<arch>/` |
+| 批量部署 | 上一条再加 `--deploy devid,...` | 任务队列 → 设备 `plugins/stage/` → `plugin_install` |
+
+规范（脚本会拦住不合规的产物）：
+
+- **优化级别**：非 Debug 一律 `-Os -ffunction-sections -fdata-sections`，链接加
+  `-Wl,--gc-sections`；Debug 保留 `-O0`。这组参数在 `rtunnel/CMakeLists.txt` 的
+  `RTUNNEL_PLUGIN_TARGETS` 循环里对 11 个插件 target 统一施加，新增插件加进列表即可。
+- **strip**：发布/进包的一律 `strip --strip-all`；构建树不 strip，留给 UI 用例和回溯。
+  `publish_plugins.sh` 见到 `.symtab` 直接拒绝（`--allow-unstripped` 只给排障用）。
+- **导出符号**：只允许 `rt_plugin_entry/invoke/free` 三个；多一个就按符号抢占处理。
+- **依赖**：不许出现 `NEEDED libhv.so`，设备上没有这个库。
+- **架构**：ELF 头必须与 `--arch` 一致；x86_64 用 `build_static`，armv7l 用
+  `build_mp135`，交叉 strip 用 `arm-linux-gnueabi-strip`（先 source 工具链 env）。
+- **版本**：`plugin.json.version` = `kDesc` 版本（CMake 配置期校验），改实现就递增，
+  不要只改代码不改版本——仓库和设备都会显示旧版本。
+
+体积参考（1.2.x，strip 后）：armv7l 80–170 KB，x86_64 240–840 KB。
+
+本地验证：
 
 ```bash
-# 共享构建：跑 UI 用例用这套
-cmake --build build --target rtunnel_sysop_svc_plugin -j
-
-# 静态构建：打包用这套（不能依赖 libhv.so）
-cmake --build build_static --target rtunnel_sysop_svc_plugin -j
-
-# 运行时生命周期与接口约定（加载/卸载/安装/删除/schema 校验）
+# 生命周期/ABI/schema 约定（样本插件固定用 sysop-host，其它 id 不要喂给它）
 ./build/bin/rtunnel-plugin-test build/plugins/sysop-host/libsysop-host.so
 
-# 只跑 shell 检查
-bash -n deploy/stage_plugins.sh
+# 改前端或 schema 后
+cd rtunnel/relay/admin/web && npm run check:ui
+./rtunnel/tests/ui/run-ui.sh admin/plugin-svc    # 用例在 tests/ui/admin/plugin-*.js
 ```
 
-- 改前端或 schema 后先跑 `cd rtunnel/relay/admin/web && npm run check:ui`，它会校验
-  Element 使用、AI 表单字段、健康阈值与插件 schema 里的 `ai_form` 对应关系。
-- 插件 UI 用例在 `rtunnel/tests/ui/admin/plugin-*.js`，跑法
-  `./rtunnel/tests/ui/run-ui.sh admin/plugin-svc`；新增用例要登记到 `run-ui.sh` 的 `SUITES`。
-- 交叉编译 ARM 用 `./build_mp135.sh`，产物在 `build/deploy/packages/rtunnel-agent-web-<ver>-armv7l.tar.gz`
-  与 `build_mp135/plugins/<id>/`。
+`-Os` + `gc-sections` 之后要按 id 抽验：至少跑一次 `plugin_list` 的 `loaded=true`
+和该插件的主要读 op，避免裁掉只在特定路径用到的符号。
 
-## 9. 打包与发布
+## 9. 设备侧安装与回滚
 
-```bash
-# 1) 收集进 agent 包（install.sh 会把它装到 /opt/data/plugins）
-./deploy/stage_plugins.sh build_static build/deploy/agent/plugins
-
-# 2) 上传到 relay 插件仓库（按架构分目录，生成 plugin.json / README.md / tar.gz）
-RT=https://192.168.1.133:9443 ATK_FILE=/tmp/.atk_pub \
-  ./deploy/publish_plugins.sh --arch armv7l --ids sysop-svc --insecure
-
-# 3) 直接批量部署到在线设备（不加 --deploy 只入库）
-RT=... ATK_FILE=... ./deploy/publish_plugins.sh --arch armv7l --ids sysop-svc \
-  --deploy 3ebb6bc04e14,5a8e2223b9ef --insecure
-```
-
-- `--version` 不填时取各插件 `plugin.json` 的版本；`--ids` 不填时发全部。
-- 仓库布局 `plugins/<id>/<version>/<arch>/`，入库时校验 ELF、架构与描述符。
-- 设备侧安装顺序：推 tar.gz 到 `plugins/stage/` → `plugin_install` → 写版本目录 →
-  `current` 软链 → 卸载旧版本 → 加载新版本。失败会保留 `previous` 供
-  `plugin_rollback`。
-- 升级后检查 `/proc/<pid>/maps` 或 `plugin_list` 里的 `active_version`，确认新 `.so`
-  真的加载了；只换文件不重载是线上最常见的问题。
+- 设备侧安装顺序：推 tar.gz 到 `plugins/stage/` → `plugin_install` → 写版本目录
+  `<primary>/<id>/versions/<ver>/` → `current` 软链 → 卸载旧版本 → 加载新版本。
+- 失败会保留 `previous` 供 `plugin_rollback`；回滚后 `active_version` 必须跟着变。
+- 升级后检查 `plugin_list` 里的 `active_version` 与 `loaded`，确认新 `.so` 真的加载了；
+  只换文件不重载是现场最常见的问题。
+- `/opt/data/plugins` 里的已安装版本会盖住随包插件；换过 helper 的批次要把插件一起
+  重新部署，否则特权 op 报「root 辅助程序不兼容」（见 §7 最后两条）。
 
 ## 10. 上线前检查清单
 
