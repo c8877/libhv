@@ -319,6 +319,29 @@ def main():
                   bool(up_hit) and up_hit[0]["path"] ==
                   "packages/relay/%s/x86_64/%s" % (pkg_ver, up_name), str(up_hit)[:200])
 
+        # 1.9) 一键安装 relay：同一个接口换 component，命令用 sudo 且不带 dtk
+        code, tok = call(op, base, "/api/v1/deploy/install-token",
+                         {"component": "relay", "data_port": 18443,
+                          "admin_addr": "0.0.0.0:9443", "tls": True})
+        e2e.check("deploy: relay 安装令牌不带设备令牌",
+                  code == 200 and tok.get("component") == "relay" and
+                  tok.get("variant") == "relay" and not tok.get("device_token") and
+                  "| sudo sh" in tok.get("command", ""), "code=%d r=%s" % (code, tok))
+        script, pkg_code = "", 0
+        try:
+            script = urllib.request.urlopen(tok.get("url", ""), timeout=10).read().decode()
+            pkg_code = urllib.request.urlopen(
+                base + "/install/" + tok.get("token", "") + "/pkg?arch=x86_64", timeout=20).status
+        except Exception as e:
+            script = "ERR " + str(e)
+        e2e.check("deploy: relay 脚本带管理台监听与数据端口",
+                  "ADMIN='0.0.0.0:9443'" in script and "DATA_PORT='18443'" in script,
+                  script[:120])
+        e2e.check("deploy: relay 安装包可取", pkg_code == 200, pkg_code)
+        code, _ = call(op, base, "/install/" + tok.get("token", "") + "/register",
+                       {"devid": "aabbccddeeff"})
+        e2e.check("deploy: relay 令牌不能登记设备", code == 400, "code=%d" % code)
+
         # 2) 参数校验
         code, r = call(op, base, "/api/v1/deploy/hosts",
                        {"host": "-oProxyCommand=x", "username": "u", "secret": "s"})

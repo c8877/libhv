@@ -36,10 +36,10 @@ const h = require('../lib/harness')
       radios: card.querySelectorAll('.dq-form .el-radio-button').length,
     }
   })
-  h.check('部署卡有四个输入项', ['安装包', 'relay 地址', '允许端口', '令牌有效期']
+  h.check('部署卡有安装目标与设备侧字段', ['安装目标', '安装包', 'relay 地址', '允许端口', '令牌有效期']
     .every((x) => dep.labels.includes(x)), dep.labels)
   h.check('部署卡预填 relay 地址', /:\d+$/.test(dep.server), dep.server)
-  h.check('部署卡有变体与生成按钮', dep.radios === 2 && dep.hasBtn && !dep.btnDisabled, dep)
+  h.check('部署卡有目标/变体两组单选与生成按钮', dep.radios === 4 && dep.hasBtn && !dep.btnDisabled, dep)
 
   // 设备卡：输入即查，点一行进详情
   const devq = p.locator('.devq .el-input__inner').first()
