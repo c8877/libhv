@@ -1,6 +1,6 @@
 // 管理台设备内建服务 WebSocket 桥（文件管理 / 服务管理）
 //
-// 浏览器 <-> relay-admin <-> RTNP(OPEN_FS / OPEN_SVC) <-> agent
+// 浏览器 <-> relay-admin <-> RTNP(OPEN_FS) <-> agent
 // relay-admin 只搬运 WebSocket 消息，不解析业务协议；权限由 relay 校验、数据由 agent 校验。
 #include "core/admin_server.hpp"
 #include "core/ws_hub.hpp"
@@ -36,7 +36,7 @@ struct DevWsSession {
     std::string devid;
     std::string role;
     std::string actor_label;   // 打开时抓取，部署线程写审计用
-    std::string tag;    // fs / svc，用于审计
+    std::string tag;    // 通道名，用于审计
     bool        can_deploy = false;   // 打开时判定的部署权限，消息路径不能读 tl_actor
     std::thread th;
     std::atomic<bool> closed{false};
@@ -229,17 +229,13 @@ static void runRepoPush(const AdminConfig& cfg, const ProxyDeps& deps,
 
 } // namespace
 
-// 三个入口（fs/svc）共用：打开 /ws/{fs,svc}/<devid>
+// 打开 /ws/fs/<devid>：鉴权、建流、把浏览器帧转成 RTNP
 bool handleAgentWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel,
                        const HttpRequestPtr& req, uint16_t flags, const std::string& prefix,
                        const char* tag);
 
 bool handleFsWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req) {
     return handleAgentWsOpen(d, channel, req, rtnp::OPEN_FS, "/ws/fs/", "fs");
-}
-
-bool handleSvcWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req) {
-    return handleAgentWsOpen(d, channel, req, rtnp::OPEN_SVC, "/ws/svc/", "svc");
 }
 
 bool handleAgentWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req,
@@ -254,20 +250,17 @@ bool handleAgentWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, c
     }
     std::string role;
     AdminActor actor;
-    bool svc_stream = (flags & rtnp::OPEN_SVC) != 0;
     if (!wsAuthorizeIn(d, req, actor, role) || !ownsDevidIn(d, devid) ||
-        (svc_stream ? !hasPermIn(d, "device.svc")
-                    : !(hasPermIn(d, "file.read") || hasPermIn(d, "file.write")))) {
+        !(hasPermIn(d, "file.read") || hasPermIn(d, "file.write"))) {
         channel->close();
         return true;
     }
     bool want_rw = hasPermIn(d, "file.write");
     // 部署权限在打开时判定并落到会话上：WS 消息回调与 HTTP 请求共用 worker 线程，
     // tl_actor 会被同线程上其它请求覆盖，消息路径不能再读它。
-    bool can_deploy = !svc_stream && hasPermIn(d, "repo.read") && want_rw;
+    bool can_deploy = hasPermIn(d, "repo.read") && want_rw;
     std::string err;
-    int fd = (flags & rtnp::OPEN_SVC) ? openSvcStream(proxyDepsOf(d), devid, err)
-                                      : openFsStream(proxyDepsOf(d), devid, want_rw, err);
+    int fd = openFsStream(proxyDepsOf(d), devid, want_rw, err);
     if (fd < 0) {
         nlohmann::json e;
         e["op"] = "error";
@@ -278,8 +271,7 @@ bool handleAgentWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, c
         channel->close();
         return true;
     }
-    bool is_svc = (flags & rtnp::OPEN_SVC) != 0;
-    writeAudit(d, role, std::string(tag) + ".open", devid + (is_svc ? "" : (want_rw ? " rw" : " ro")));
+    writeAudit(d, role, std::string(tag) + ".open", devid + (want_rw ? " rw" : " ro"));
 
     auto s = std::make_shared<DevWsSession>();
     s->ws = channel;

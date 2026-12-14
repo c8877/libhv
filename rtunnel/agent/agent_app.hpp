@@ -6,7 +6,6 @@
 
 #include "common/tunnel_link.hpp"
 #include "fs_service.hpp"
-#include "svc_session.hpp"
 #include "cpputil/json.hpp"
 
 #include <atomic>
@@ -48,8 +47,6 @@ struct LocalStream {
     int is_plugin_cmd = 0;           // OPEN_PLUGIN(cmd)：管道命令流，关闭时按进程组发信号
     int is_fs = 0;                   // OPEN_FS：文件管理协议流
     rtfs::Session* fs_session = nullptr;
-    int is_svc = 0;                  // OPEN_SVC：服务管理协议流
-    rtvs::Session* svc_session = nullptr;
     std::string tty_path;    // TTY 流对应设备路径
     int tty_readonly = 0;    // 只读串口流：丢弃写方向
     int is_monitor = 0;      // 只读监听流
@@ -103,9 +100,6 @@ public:
     int file_max_mb = 512;  // --file-max-mb
     int file_enabled = 1;   // 文件服务开关（可由 relay 配置关闭）
     std::string file_token; // --file-token
-    int svc_rw = 0;         // --svc-rw：允许启停/屏蔽服务
-    int svc_enabled = 1;    // --no-svc 关闭
-    std::string svc_token;  // --svc-token
     // 设备指纹与设备连接令牌（dtk）：一键安装时由脚本落到
     // /opt/data/etc/rtunnel-agent.token，args 里只放 --dtk-file。
     std::string fingerprint_hash;    // 64 位十六进制，空=采集失败
@@ -116,8 +110,6 @@ public:
 
     rtfs::Service& fsService() { return fs_; }
     bool fsReady() const { return fs_.ready(); }
-    rtvs::Service& svcService() { return svc_; }
-    bool svcReady() const { return svc_.ready(); }
 
     // 设备详情快照：只在 loop 线程采集，HTTP 线程读缓存字符串
     nlohmann::json buildSysinfo();
@@ -251,7 +243,6 @@ private:
     bool warm_timer_started_ = false;
     uint64_t started_ms_ = 0; // loop 启动时刻（单调时钟，算 agent 运行时长）
     rtfs::Service fs_;
-    rtvs::Service svc_;
 
     int portAllowed(int port);
     int webPort() const;   // 本地页监听端口（0 = 未开）

@@ -26,13 +26,7 @@
 
 // ---------------------------------------------------------------- 入口
 
-AgentApp::AgentApp() {
-    // 服务操作与目录扫描共用 AgentApp 的阻塞 worker：
-    // 高优先级给列表/启停，低优先级给 unit-file 清单这类后台补充。
-    svc_.setExecutor([this](std::function<void()> fn, bool high) {
-        return workerSubmit(std::move(fn), high);
-    });
-}
+AgentApp::AgentApp() = default;
 
 // 指纹文件：安装期以 root 采集（能读 0400 的 DMI），运行时只读它。
 // agent 降权到普通用户后读不到 DMI，若运行时重新采集，摘要会和安装时算的不一致。
@@ -170,18 +164,6 @@ int AgentApp::run(int argc, char** argv) {
         else if (strcmp(argv[i], "--file-token") == 0 && i + 1 < argc) {
             file_token = argv[++i];
         }
-        else if (strcmp(argv[i], "--svc-rw") == 0) {
-            svc_rw = 1;
-        }
-        else if (strcmp(argv[i], "--svc-ro") == 0) {
-            svc_rw = 0;
-        }
-        else if (strcmp(argv[i], "--no-svc") == 0) {
-            svc_enabled = 0;
-        }
-        else if (strcmp(argv[i], "--svc-token") == 0 && i + 1 < argc) {
-            svc_token = argv[++i];
-        }
         else if (strcmp(argv[i], "--print-fingerprint") == 0) {
             print_fp = 1;
         }
@@ -245,7 +227,7 @@ int AgentApp::run(int argc, char** argv) {
                     "          [--local-web [ADDR:]PORT]\n"
 #endif
                     "          [--file-dir DIR] [--file-root DIR] [--file-rw|--file-ro] [--file-max-mb N] [--file-token T]\n"
-                    "          [--svc-rw|--svc-ro] [--no-svc] [--svc-token T]\n"
+                    ""
                     "       --server 可重复或逗号分隔，故障时按顺序自动切换（最多 8 个）\n",
                     argv[0]);
             return 1;
@@ -442,15 +424,6 @@ int AgentApp::run(int argc, char** argv) {
         else
             logf_("[agent] file root %s (%s)", fs_.root().c_str(), fs_.writable() ? "rw" : "ro");
     }
-    svc_.setEnabled(svc_enabled != 0);
-    svc_.setWritable(svc_rw != 0);
-    svc_.setToken(svc_token);
-    if (!svc_enabled)
-        logf_("[agent] service manager disabled");
-    else if (!svc_.systemd())
-        logf_("[agent] service manager disabled: systemd not running");
-    else
-        logf_("[agent] service manager ready (%s)", svc_.writable() ? "rw" : "ro");
     init(lp);
 #ifdef RTUNNEL_AGENT_WEB
     if (web_enabled) {

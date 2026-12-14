@@ -43,7 +43,6 @@ export function capsOf(row) {
     tty: (c.tty || []).filter((t) => ttyAllowed(a.tty, t)),
     shell: !!(c.shell && a.shell),
     file: !!(c.file && Number(a.file) > 0),
-    svc: !!(c.svc && a.svc),
     ota: !!c.ota,
     exec: !!c.exec,
     local_web: c.local_web,
@@ -53,5 +52,5 @@ export function capsOf(row) {
 
 export function hasCaps(row) {
   const c = capsOf(row)
-  return !!(c.shell || c.ports.length || c.tty.length || c.file || c.svc || c.local_web)
+  return !!(c.shell || c.ports.length || c.tty.length || c.file || c.local_web)
 }

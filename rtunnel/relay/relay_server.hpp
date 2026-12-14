@@ -381,8 +381,7 @@ private:
 private:
     bool         groupAclDevice(const char* user, long long token_id, const char* devid);
     bool         groupAclCheck(const char* user, long long token_id, const char* devid, uint16_t port,
-                               int is_shell, const char* tty_path, int tty_write, int is_fs, int fs_rw,
-                               int is_svc);
+                               int is_shell, const char* tty_path, int tty_write, int is_fs, int fs_rw);
     RelayConn*   findClientByUser(const char* user);
     void         addPending(RelayConn* a, uint32_t a_sid, const char* devid, uint16_t port, uint16_t flags);
     void         completePending(const char* devid);

@@ -16,7 +16,6 @@ struct GroupAclRule {
     bool        tty_write = false; // 是否允许写串口 / 强制接管
     bool        shell = false;
     int         file = 0;    // 0 无 / 1 只读 / 2 读写
-    bool        svc = false;
     long long   token_id = 0; // 0 = 账号级规则；>0 = 仅该 rtk 令牌
     long long   tenant_id = 1; // 只对本租户的设备生效
 };
@@ -31,7 +30,6 @@ struct GroupAclGrant {
     bool        tty_write = false;
     bool        shell = false;
     int         file = 0;
-    bool        svc = false;
 };
 
 class GroupAcl {
@@ -52,7 +50,7 @@ public:
 
     // 能力级：端口 / shell / 串口（可写要 tty_write）/ 文件（fs_rw 要 file>=2）/ 服务
     bool check(const char* user, long long token_id, const char* devid, uint16_t port, int is_shell,
-               const char* tty_path, int tty_write, int is_fs, int fs_rw, int is_svc) const;
+               const char* tty_path, int tty_write, int is_fs, int fs_rw) const;
 
     // 设备所属租户（未登记按 1）
     long long tenantOf(const char* devid) const;

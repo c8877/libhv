@@ -149,8 +149,6 @@ void AgentApp::loadConfig() {
         if (!v.empty() && v[0] == '/' && v.find("..") == std::string::npos && v.size() <= 512) file_root = v;
     }
     if (j.contains("fs_rw") && j["fs_rw"].is_boolean()) file_rw = j["fs_rw"].get<bool>() ? 1 : 0;
-    if (j.contains("svc_enabled") && j["svc_enabled"].is_boolean()) svc_enabled = j["svc_enabled"].get<bool>() ? 1 : 0;
-    if (j.contains("svc_rw") && j["svc_rw"].is_boolean()) svc_rw = j["svc_rw"].get<bool>() ? 1 : 0;
     if (j.contains("fs_max_mb") && j["fs_max_mb"].is_number_integer()) {
         int v = j["fs_max_mb"].get<int>();
         if (v > 0 && v <= 10240) file_max_mb = v;
@@ -266,8 +264,6 @@ bool AgentApp::saveConfig() {
     j["fs_root"] = file_root.empty() ? file_dir : file_root;
     j["fs_rw"] = file_rw != 0;
     j["fs_max_mb"] = file_max_mb;
-    j["svc_enabled"] = svc_enabled != 0;
-    j["svc_rw"] = svc_rw != 0;
     j["ota"] = allow_ota != 0;
     j["reboot"] = allow_reboot != 0;
     j["poweroff"] = allow_poweroff != 0;
@@ -524,25 +520,6 @@ void AgentApp::handleConfigSet(const rtnp::Frame* f) {
         new_fs_max = v;
         fs_set = true;
     }
-    bool svc_set = false;
-    int new_svc_enabled = svc_enabled;
-    int new_svc_rw = svc_rw;
-    if (r.contains("svc")) {
-        if (!r["svc"].is_boolean()) {
-            ackConfigError(io, f->sid, "svc must be bool");
-            return;
-        }
-        new_svc_enabled = r["svc"].get<bool>() ? 1 : 0;
-        svc_set = true;
-    }
-    if (r.contains("svc_rw")) {
-        if (!r["svc_rw"].is_boolean()) {
-            ackConfigError(io, f->sid, "svc_rw must be bool");
-            return;
-        }
-        new_svc_rw = r["svc_rw"].get<bool>() ? 1 : 0;
-        svc_set = true;
-    }
     bool ota_set = false;
     int new_ota = allow_ota;
     if (r.contains("ota")) {
@@ -621,12 +598,6 @@ void AgentApp::handleConfigSet(const rtnp::Frame* f) {
     if (reboot_set) allow_reboot = new_reboot;
     if (poweroff_set) allow_poweroff = new_poweroff;
     if (tty_set) snprintf(allow_tty, sizeof(allow_tty), "%s", new_allow_tty.c_str());
-    if (svc_set) {
-        svc_enabled = new_svc_enabled;
-        svc_rw = new_svc_rw;
-        svc_.setEnabled(svc_enabled != 0);
-        svc_.setWritable(svc_rw != 0);
-    }
     file_dir = new_file_dir;
     bool persisted = saveConfig();
     nlohmann::json ack;
@@ -640,8 +611,6 @@ void AgentApp::handleConfigSet(const rtnp::Frame* f) {
     ack["fs_root"] = file_root.empty() ? file_dir : file_root;
     ack["fs_rw"] = file_rw != 0;
     ack["fs_max_mb"] = file_max_mb;
-    ack["svc"] = svc_.ready();
-    ack["svc_rw"] = svc_.ready() && svc_rw != 0;
     ack["ota"] = allow_ota != 0;
     ack["reboot"] = allow_reboot != 0;
     ack["poweroff"] = allow_poweroff != 0;
@@ -657,7 +626,7 @@ void AgentApp::handleConfigSet(const rtnp::Frame* f) {
             pos = comma + 1;
         }
     }
-    logf_("[agent] config set: ports=%d shell=%d fs=%d svc=%d reboot=%d poweroff=%d persisted=%d", allow_ports[0],
-          allow_shell, file_enabled && fs_.ready(), svc_.ready(), allow_reboot, allow_poweroff, (int)persisted);
+    logf_("[agent] config set: ports=%d shell=%d fs=%d reboot=%d poweroff=%d persisted=%d", allow_ports[0],
+          allow_shell, file_enabled && fs_.ready(), allow_reboot, allow_poweroff, (int)persisted);
     sendJsonFrame(io, rtnp::CONFIG_ACK, f->sid, ack);
 }

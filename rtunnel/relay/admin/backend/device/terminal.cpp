@@ -173,10 +173,6 @@ void adminWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, const H
         handleFsWsOpenIn(d, channel, req);
         return;
     }
-    if (req->path.compare(0, 8, "/ws/svc/") == 0) {
-        handleSvcWsOpenIn(d, channel, req);
-        return;
-    }
     if (req->path.compare(0, 15, "/ws/plugin-rpc/") == 0) {
         if (!handlePluginRpcWsOpenIn(d, channel, req)) channel->close();
         return;

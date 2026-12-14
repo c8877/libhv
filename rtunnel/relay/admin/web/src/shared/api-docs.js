@@ -1191,7 +1191,7 @@ export const DOCS = [
     summary: '下发设备能力配置（文件/服务/串口/OTA/Shell）',
     params: [{ name: 'devid', in: 'path', desc: '设备 ID' }],
     note: '能力字段需 device.caps.write，ota 需 device.ota.write，allow_tty 需 device.tty.write；设备需在线并在 2s 内应答',
-    curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"ports":[22,8080],"fs":true,"fs_root":"/","fs_rw":true,"fs_max_mb":512,\n       "svc":true,"svc_rw":true,"ota":true,"allow_tty":["/dev/ttyS0"]}' \\\n  "$RT/api/v1/agents/mp135/caps"`,
+    curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"ports":[22,8080],"fs":true,"fs_root":"/","fs_rw":true,"fs_max_mb":512,\n       "ota":true,"allow_tty":["/dev/ttyS0"]}' \\\n  "$RT/api/v1/agents/mp135/caps"`,
   },
   {
     group: 'device', method: 'POST', path: '/api/v1/agents/:devid/kick', minRole: 'manager',

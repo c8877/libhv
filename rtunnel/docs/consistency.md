@@ -130,7 +130,7 @@
   `agent-boot-check.sh:45` 的切链没并入：它在开机自检里用 `set -e` 直切，依赖 lib 会让
   自检脚本多一个必须先有文件的前提，收益不值。
 
-### A6. 服务管理有两条通道，一条已无页面使用
+### A6. 服务管理有两条通道，一条已无页面使用（已删除原生通道）
 
 - 插件通道：`sysop-svc` 的 `svc_list/svc_logs/svc_control…`，管理台与设备页都用这条。
 - 原生通道：RTNP `OPEN_SVC` + `/ws/svc/<devid>`（`api_fs_ws.cpp` 的 `tag=svc`、`agent/svc_session.*`）。
@@ -138,6 +138,14 @@
   仍把它写成服务管理通道。
 - 建议：二选一。保留则写明“内部/调试通道，管理台不再使用”，并从 API 文档页撤下；
   删除则同时清理 `OPEN_SVC`、`svc_session` 与文档。不要让它停在“能连但没人用”的状态。
+
+- **已处理（删除）**：原生服务通道整套移除——agent 的 `svc_session.*` / `svc_service.*`（约 1000 行）、
+  `/ws/svc` 入口（本地页与管理台）、`openSvcStream`、relay 的 OPEN_SVC 路由与 ACL `svc` 位、
+  `device.svc` 权限资源、`/caps` 的 `svc/svc_rw` 字段、设备页的能力开关、client 的权限位与标签。
+  `rtnp` 的 `0x0020` 标注为已退役且不复用（老客户端发来会得到 `OPEN_FAIL`）。
+  `shared/web/svc-ui.js` 更早就不存在了，CMake 一直在生成空资源——这条通道其实只剩后端在自说自话。
+- 回归：`admin/device-mgmt`、`admin/a11y`、`local/page`、`client/web`、`permission_e2e.py`、
+  `deploy_e2e.py` 全过；服务卡片仍由 `sysop-svc` 插件提供（`admin/plugin-svc` 通过）。
 
 ### A7. 插件卡片有两条 WebSocket 通道，规范只写了其中一条
 
@@ -296,9 +304,11 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 
 - 建议：把 §11 移到 CHANGELOG 或删掉，只保留“设计与现状的差距”这类仍成立的结论。
 
-### C4. `design/rtunnel.md` 仍把 `/ws/svc` 列为服务管理通道
+### C4. `design/rtunnel.md` 仍把 `/ws/svc` 列为服务管理通道（已处理）
 
-见 A6。文档应随通道收敛一起改。
+随 A6 一起改：flags 表把 `0x0020` 标为退役，WebSocket 清单换成 `/ws/plugin-rpc`，
+“设备文件与服务管理复用同一条通道”的表只剩文件管理，旧的“服务协议 JSON hello/list/logs/action”
+段落删除，`device.svc` 权限描述改成 `device.plugin.read/write`。
 
 ---
 
@@ -327,7 +337,7 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 | 优先级 | 条目 | 状态 | 原因 |
 |---|---|---|---|
 | P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | 全部已处理 | 直接决定“装没装上”和“包里是不是新页面” |
-| P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | A1/A2 已处理，A6/A7 未开始 | 协议与通道分叉，改动时容易只改一半 |
+| P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | A1/A2/A6 已处理，A7 未开始 | 协议与通道分叉，改动时容易只改一半 |
 | P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | 未开始 | 纯可维护性，改动面大但风险低 |
 | P3 | 第 2、3 节其余条目 | 未开始 | 文档与流程，随手可做 |
 

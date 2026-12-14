@@ -364,7 +364,6 @@ void handleDeviceWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel
 bool handleDeviceWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg);
 bool handleDeviceWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel);
 bool handleFsWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
-bool handleSvcWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
 bool handleAgentWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg);
 bool handleAgentWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel);
 bool handleTtyWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);

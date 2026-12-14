@@ -94,8 +94,8 @@ constexpr uint16_t OPEN_TTY_TAKEOVER = 0x0008;   // 强制接管，断开现有�
 constexpr uint16_t OPEN_TTY_RDONLY   = 0x0040;   // 只读打开串口：agent 用 O_RDONLY，丢弃写方向
 // 设备文件管理：payload = u8 want_rw + u8 trusted（trusted 由 relay 填写，本地 Web 为 0）
 constexpr uint16_t OPEN_FS            = 0x0010;
-// 设备服务管理：payload = u8 trusted（是否可写由 agent 的 --svc-rw 决定）
-constexpr uint16_t OPEN_SVC           = 0x0020;
+// 0x0020 曾用于「服务管理」原生流，已退役（服务操作走 sysop-svc 插件）。
+// 不复用这个位：老客户端可能还在发，留着只会得到 OPEN_FAIL。
 // 经设备跳到它所在子网的主机（部署 agent 用）：payload = str host + u16 port。
 // agent 只接受私有 IPv4，端口限 22 或 allow_ports。
 constexpr uint16_t OPEN_LAN           = 0x0080;

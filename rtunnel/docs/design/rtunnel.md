@@ -388,7 +388,7 @@ sequenceDiagram
 
 | type | 名称 | 方向 | payload |
 |---|---|---|---|
-| `0x10` | `OPEN` | A→B / B→C | A→B：`str devid + u16 port`；B→C：`u16 port`（C 固定连 `127.0.0.1`）；`flags & 0x0001 = OPEN_SHELL`，`0x0002 = OPEN_TTY`（payload `str devid + str tty_path + u32 baud + u8 db/par/stop`，`0x0004` 只读监听 / `0x0008` 接管 / `0x0040` 只读打开），`0x0010 = OPEN_FS`，`0x0020 = OPEN_SVC`，`0x0080 = OPEN_LAN`（B→C payload 改为 `str host + u16 port`，只允许私有 IPv4，端口限 22 或 `--allow`） |
+| `0x10` | `OPEN` | A→B / B→C | A→B：`str devid + u16 port`；B→C：`u16 port`（C 固定连 `127.0.0.1`）；`flags & 0x0001 = OPEN_SHELL`，`0x0002 = OPEN_TTY`（payload `str devid + str tty_path + u32 baud + u8 db/par/stop`，`0x0004` 只读监听 / `0x0008` 接管 / `0x0040` 只读打开），`0x0010 = OPEN_FS`，`0x0080 = OPEN_LAN`（`0x0020` 曾是 OPEN_SVC，已退役，不复用）（B→C payload 改为 `str host + u16 port`，只允许私有 IPv4，端口限 22 或 `--allow`） |
 | `0x11` | `OPEN_OK` | C→B→A | `str bound_host + u16 bound_port` |
 | `0x12` | `OPEN_FAIL` | C/B→A | `u16 code + str msg` |
 | `0x13` | `DATA` | 双向 | 原始字节 |
@@ -589,8 +589,9 @@ StreamMeta { a_conn_id, a_sid, c_conn_id, c_sid, state, opened_at }
   - 管理台 WebSocket 的 `Origin` 按 `scheme://authority` 与 `Host` 精确比对，不再做子串匹配。
   - 资源键到数据面能力只有一处映射（`capsForScope`）：`device.port` → TCP 端口范围，
     `device.terminal` → shell，`device.tty.read` → 只读串口，`device.tty.write` → 写串口/接管，
-    `file.read/write` → 文件只读/读写，`device.svc` → 服务管理。`device.view` 只控制可见性，
-    不再隐含服务启停；串口只读用户打开的是 `O_RDONLY` 流，写方向在 agent 侧丢弃。
+    `file.read/write` → 文件只读/读写。`device.view` 只控制可见性，不隐含任何操作能力；
+    串口只读用户打开的是 `O_RDONLY` 流，写方向在 agent 侧丢弃。服务操作属于插件能力，
+    由 `device.plugin.read/write` 控制（`device.svc` 已随原生服务通道一起退役）。
   - 串口并发语义由 **agent 强制**，不只靠客户端预检查：同一个 `devid + tty_path` 只允许一个
     读写 owner，不带 `TAKEOVER` 的第二个 OPEN 回 `OPEN_FAIL(TARGET_REFUSED, "tty busy…")`；
     `OPEN_TTY_MONITOR` 可以挂到现有 owner 上做只读扇出（owner 关闭时 agent 连带 `CLOSE`
@@ -670,7 +671,7 @@ HTTP/WS 路由以构建期生成的 `openapi.json` 为准（管理台「接口�
   `/install/:token`。
 - `/install/{token}`、`/{token}/pkg`、`/{token}/register` 用 `purpose=install` 的临时 atk，
   不走管理鉴权，只能取安装包、登记设备指纹，到期失效。
-- WebSocket：`/ws/shell`、`/ws/tty/{devid}/{alias}`、`/ws/fs/{devid}`、`/ws/svc/{devid}`；
+- WebSocket：`/ws/shell`、`/ws/tty/{devid}/{alias}`、`/ws/fs/{devid}`、`/ws/plugin-rpc/{devid}`；
   浏览器用会话 Cookie，脚本用 `Authorization: Bearer`。WS 没有 `HttpContext`，身份在 open 时
   解析一次并存进会话。
 - 列表的筛选/分页/排序规则见 [`../relay/admin.md`](../relay/admin.md)；权限点与页面入口也以
@@ -725,20 +726,20 @@ HTTP/WS 路由以构建期生成的 `openapi.json` 为准（管理台「接口�
 
 ### 13.7 文件与服务管理
 
-设备文件与服务管理复用同一条 RTNP 数据通道，relay 只转发，不解析应用层协议：
+设备文件管理走独立 RTNP 通道，relay 只转发，不解析应用层协议：
 
 | 能力 | 打开帧 | 设备侧 | 管理台路由 | 本地页路由 |
 |---|---|---|---|---|
 | 文件管理 | `OPEN_FS(0x10)`，payload `u8 want_rw + u8 trusted` | `agent/fs_session.*` + `fs_service.*`，根目录 `--file-root` | `/ws/fs/{devid}` | `/ws/fs` |
-| 服务管理 | `OPEN_SVC(0x20)`，payload `u8 trusted` | `agent/svc_session.*` + `svc_service.*`（systemctl/journalctl） | `/ws/svc/{devid}` | `/ws/svc` |
+
+服务管理不再有原生通道：systemctl/journalctl 由 `sysop-svc` 插件提供，页面用插件卡片
+（`/ws/plugin-rpc/{devid}`）取数与下发动作，权限是 `device.plugin.read/write`。
 
 - 前端文件管理是 `shared/web/fs-ui.js`，本地页由 CMake 嵌进二进制，
   管理台直接 import 同一份文件；`shared/web/file-view.js` 提供 Hex/尾部只读查看器。
   服务、存储、进程、网络等界面由插件 schema 渲染（`PluginCards.vue`），不再维护独立页面脚本
 - 文件协议：文本帧 JSON 控制消息 + 16 字节头二进制数据帧，下载/上传按 30 KiB 分块，
   上传写 `.rtunnel-upload/<id>.part` 后 `fsync + rename`；路径限制在 `--file-root` 内
-- 服务协议：JSON `hello/list/logs/action`；所有 systemctl/journalctl 在 agent 工作线程执行，
-  列表缓存 10 秒；默认只读，`--svc-rw` 才允许控制
 - 管理台走本机 relay 打开通道，使用进程内代理密钥认证（不落盘、不配置）；
   操作者权限（`file.read/write`、`device.terminal`）与设备范围在管理台侧校验
 
@@ -1144,7 +1145,7 @@ verify → 可带探针 argv；探针 exit_code=0 才算通过
 - `plan_hash` 是规范化 plan JSON 的 sha256，apply 时比对，拦住 TOCTOU
 - `Idempotency-Key`：`(actor,key)` 唯一，重复 apply 返回首次结果，不会重跑命令
 - `risk`：1 只读、2 改运行状态、3 破坏性，按 argv 分级
-- 只覆盖 `kind=exec`；svc/ota 走任务内核，不并进这张表
+- 只覆盖 `kind=exec`；ota/插件部署走任务内核，不并进这张表
 
 **审批闸门**
 

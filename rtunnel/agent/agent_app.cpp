@@ -258,12 +258,6 @@ void AgentApp::onFrame(rtnp::Frame* f) {
     case rtnp::DATA: {
         LocalStream* s = streamFind(f->sid);
         if (s == NULL) return;
-        if (s->is_svc) {
-            if (f->len > 0 && s->svc_session) {
-                s->svc_session->onText(std::string((const char*)f->payload + 1, (size_t)f->len - 1));
-            }
-            return;
-        }
         if (s->is_fs) {
             if (f->len > 0 && s->fs_session) {
                 bool binary = f->payload[0] != 0;
@@ -305,7 +299,6 @@ void AgentApp::onFrame(rtnp::Frame* f) {
         rtnp::Reader r(f->payload, f->len);
         uint32_t inc = r.u32();
         if (r.err) return;
-        if (s->is_svc) return;   // 服务管理只有小 JSON，不做流控
         if (s->is_fs) {
             if (s->fs_session) s->fs_session->addCredit(inc);
             return;

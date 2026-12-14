@@ -189,8 +189,7 @@ set(RTUNNEL_AGENT_SOURCES agent/main.cpp agent/agent_app.cpp agent/agent_streams
                            agent/agent_monitor.cpp agent/agent_util.cpp
                            agent/ota_install.cpp agent/ota_pkg.cpp
                            agent/fs_service.cpp agent/fs_session.cpp agent/fs_archive.cpp
-                           agent/svc_service.cpp agent/svc_session.cpp
-                           agent/sysop_bridge.cpp agent/sysinfo_bridge.cpp
+                                                      agent/sysop_bridge.cpp agent/sysinfo_bridge.cpp
                            agent/sysop_route.cpp agent/root_helper.cpp agent/agent_plugin_api.cpp
                            agent/plugin/plugin_manager.cpp
                            agent/exec_service.cpp
@@ -200,8 +199,6 @@ set(RTUNNEL_AGENT_SOURCES agent/main.cpp agent/agent_app.cpp agent/agent_streams
 # 运行时直接发压缩体，不再额外占堆保存副本。没有 gzip 命令的平台退回原文嵌入。
 set(RTUNNEL_FS_UI_JS "${CMAKE_CURRENT_SOURCE_DIR}/shared/web/fs-ui.js")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RTUNNEL_FS_UI_JS}")
-set(RTUNNEL_SVC_UI_JS "${CMAKE_CURRENT_SOURCE_DIR}/shared/web/svc-ui.js")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RTUNNEL_SVC_UI_JS}")
 set(RTUNNEL_TABLE_UI_JS "${CMAKE_CURRENT_SOURCE_DIR}/shared/web/table-ui.js")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RTUNNEL_TABLE_UI_JS}")
 set(RTUNNEL_FILE_VIEW_JS "${CMAKE_CURRENT_SOURCE_DIR}/shared/web/file-view.js")
@@ -243,7 +240,6 @@ function(rtunnel_embed_asset asset symbol header comment)
 endfunction()
 
 rtunnel_embed_asset("${RTUNNEL_FS_UI_JS}" kFsUiBlob "${CMAKE_CURRENT_BINARY_DIR}/generated/fs_ui_js.hpp" "shared/web/fs-ui.js")
-rtunnel_embed_asset("${RTUNNEL_SVC_UI_JS}" kSvcUiBlob "${CMAKE_CURRENT_BINARY_DIR}/generated/svc_ui_js.hpp" "shared/web/svc-ui.js")
 rtunnel_embed_asset("${RTUNNEL_TABLE_UI_JS}" kTableUiBlob "${CMAKE_CURRENT_BINARY_DIR}/generated/table_ui_js.hpp" "shared/web/table-ui.js")
 rtunnel_embed_asset("${RTUNNEL_FILE_VIEW_JS}" kFileViewBlob "${CMAKE_CURRENT_BINARY_DIR}/generated/file_view_js.hpp" "shared/web/file-view.js")
 rtunnel_embed_asset("${RTUNNEL_STORAGE_UI_JS}" kStorageUiBlob "${CMAKE_CURRENT_BINARY_DIR}/generated/storage_ui_js.hpp" "shared/web/storage-ui.js")

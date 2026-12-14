@@ -217,7 +217,7 @@ const wsSnippet = computed(() => {
     `# 脚本：握手带 Authorization 头（令牌不要放查询串）\n` +
     `websocket.create_connection("${proto}://${location.host}/ws/fs/<devid>",\n` +
     `    header=["Authorization: Bearer " + os.environ["ATK"]])\n` +
-    `# 另：/ws/svc/<devid>、/ws/tty/<devid>/<alias>、/ws/proxy/<devid>/<port>`
+    `# 另：/ws/tty/<devid>/<alias>、/ws/proxy/<devid>/<port>`
 })
 
 const recipes = [

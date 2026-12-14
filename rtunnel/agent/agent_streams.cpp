@@ -84,24 +84,6 @@ private:
     uint32_t sid_;
 };
 
-// 服务管理流：文本 JSON 帧，同样加 1 字节 kind=0 复用 DATA 载荷
-class SvcTunnelSink : public rtvs::Sink {
-public:
-    SvcTunnelSink(AgentApp* app, uint32_t sid) : app_(app), sid_(sid) {}
-    void send(const std::string& msg) override {
-        if (!app_->ready()) return;
-        std::string p;
-        p.reserve(msg.size() + 1);
-        p.push_back((char)0);
-        p.append(msg);
-        rtnp::send(app_->io, rtnp::DATA, sid_, p.data(), (uint16_t)p.size());
-    }
-
-private:
-    AgentApp* app_;
-    uint32_t sid_;
-};
-
 } // namespace
 
 
@@ -190,11 +172,6 @@ void AgentApp::streamFree(LocalStream* s) {
         s->fs_session->onClose();
         delete s->fs_session;
         s->fs_session = NULL;
-    }
-    if (s->svc_session) {
-        s->svc_session->onClose();
-        delete s->svc_session;
-        s->svc_session = NULL;
     }
     if (s->local && !hio_is_closed(s->local)) {
         hio_set_context(s->local, NULL);
@@ -430,35 +407,6 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
         w.u16(0);
         rtnp::send(io, rtnp::OPEN_OK, f->sid, w.data, (uint16_t)w.len);
         logf_d_("[agent] fs stream %u rw=%d trusted=%d", f->sid, (int)want_rw, (int)trusted);
-        return;
-    }
-    // OPEN_SVC：设备服务管理协议，payload = u8 trusted
-    if (f->flags & rtnp::OPEN_SVC) {
-        if (!svc_.ready()) {
-            sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, svc_enabled == 0 ? "service manager disabled" : "systemd not available");
-            return;
-        }
-        if (streamFind(f->sid) != NULL) {
-            sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "sid in use");
-            return;
-        }
-        bool trusted = f->len >= 1 && f->payload[0] != 0;
-        auto* s = new LocalStream{};
-        s->app = this;
-        s->sid = f->sid;
-        s->credit = rtnp::DEFAULT_CREDIT;
-        s->connected = 1;
-        s->is_svc = 1;
-        had_stream = 1;
-        s->opened_ms = wallMs();
-        s->next = streams;
-        streams = s;
-        s->svc_session = new rtvs::Session(&svc_, new SvcTunnelSink(this, f->sid), loop, devid, trusted, true);
-        rtnp::Writer w;
-        w.str("svc");
-        w.u16(0);
-        rtnp::send(io, rtnp::OPEN_OK, f->sid, w.data, (uint16_t)w.len);
-        logf_d_("[agent] svc stream %u trusted=%d", f->sid, (int)trusted);
         return;
     }
     // OPEN_PLUGIN：插件流。payload = JSON {"id","op","params"}，

@@ -25,7 +25,6 @@ struct PermResDef {
 const PermResDef kPermRes[] = {
     {"device.view", "设备", "查看设备", "设备列表、详情、概览、指标曲线与会话"},
     {"device.terminal", "设备", "打开终端", "建立 Shell 会话"},
-    {"device.svc", "设备", "服务管理", "查看与启停服务、修改 unit 文件"},
     {"device.port", "设备", "端口转发", "按权限组的端口范围建立 TCP 转发"},
     {"device.caps.write", "设备", "修改能力配置", "转发端口、Shell、文件与服务能力"},
     {"device.ota.write", "设备", "OTA 升级开关", "允许/禁止设备接收升级包"},
@@ -126,7 +125,7 @@ std::vector<std::string> presetResources(const std::string& builtin) {
                     k != "account.delete" && k != "billing.write";
         } else if (builtin == "operator") {
             allow = k == "device.view" || k == "device.terminal" || k == "device.port" ||
-                    k == "device.svc" || k == "device.tty.read" || k == "device.tty.write" ||
+                    k == "device.tty.read" || k == "device.tty.write" ||
                     k == "device.proc.read" || k == "device.proc.signal" ||
                     k == "device.exec" || k == "device.rename" || k == "device.plugin.read" ||
                     k == "plugin.read" ||

@@ -11,7 +11,7 @@ namespace {
 // 一条规则是否真的授予了什么。permClientRules 对「显式绑定空组」的令牌会下发
 // devid="*" 的全空规则用于拒绝；它和「只给 device.view」的规则形状不同，靠 view 位区分。
 bool ruleGrants(const GroupAclRule& r) {
-    return r.view || r.shell || r.file > 0 || r.svc || r.tty_write || !r.ports.empty() || !r.tty.empty();
+    return r.view || r.shell || r.file > 0 || r.tty_write || !r.ports.empty() || !r.tty.empty();
 }
 
 // "*" 只支持后缀通配（devid/串口路径用），大小写敏感
@@ -130,7 +130,6 @@ GroupAclGrant GroupAcl::grantOf(const char* user, long long token_id, const char
         if (r.tty_write) g.tty_write = true;
         if (r.shell) g.shell = true;
         if (r.file > g.file) g.file = r.file;
-        if (r.svc) g.svc = true;
     }
     return g;
 }
@@ -145,7 +144,7 @@ std::vector<const GroupAclRule*> GroupAcl::rulesFor(const char* user, long long 
 }
 
 bool GroupAcl::check(const char* user, long long token_id, const char* devid, uint16_t port, int is_shell,
-                     const char* tty_path, int tty_write, int is_fs, int fs_rw, int is_svc) const {
+                     const char* tty_path, int tty_write, int is_fs, int fs_rw) const {
     if (user == nullptr || devid == nullptr) return false;
     long long dev_tenant = tenantOf(devid);
     for (auto& r : rules_) {
@@ -159,8 +158,6 @@ bool GroupAcl::check(const char* user, long long token_id, const char* devid, ui
             if (ttyAllowed(r.tty, tty_path) && (tty_write == 0 || r.tty_write)) return true;
         } else if (is_fs) {
             if (r.file >= (fs_rw ? 2 : 1)) return true;
-        } else if (is_svc) {
-            if (r.svc) return true;
         } else if (portAllowed(r.ports, port)) {
             return true;
         }

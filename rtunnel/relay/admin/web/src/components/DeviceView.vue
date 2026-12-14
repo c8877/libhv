@@ -432,22 +432,6 @@
                       </div>
                     </div>
 
-                    <div class="vform-section span2">服务管理</div>
-                    <div class="vform-row">
-                      <span class="vlabel">服务管理</span>
-                      <div class="vcontrol">
-                        <el-switch v-model="capsForm.svc" :disabled="!canCaps" />
-                        <span class="muted">systemd 状态与日志</span>
-                      </div>
-                    </div>
-                    <div class="vform-row">
-                      <span class="vlabel">允许控制</span>
-                      <div class="vcontrol">
-                        <el-switch v-model="capsForm.svc_rw" :disabled="!canCaps || !capsForm.svc" />
-                        <span class="muted">关闭后只读</span>
-                      </div>
-                    </div>
-
                     <div class="vform-section span2">串口白名单</div>
                     <div class="vform-row span2">
                       <span class="vlabel">允许串口</span>
@@ -691,7 +675,6 @@ const capsOpen = ref(false)
 const capsForm = reactive({
   ports: [], file_dir: '', shell: false, ota: false, reboot: false, poweroff: false, allow_tty: [],
   fs: false, fs_root: '', fs_rw: false, fs_max_mb: 512,
-  svc: false, svc_rw: false,
 })
 // 没有字典读权限时退化成自由输入；portsRaw 只在该模式下使用
 const dictOk = ref(true)
@@ -736,7 +719,6 @@ const capsChips = computed(() => {
   if (c.poweroff) out.push('可关机')
   if ((c.allow_tty || []).length) out.push('串口 ' + c.allow_tty.join(' '))
   if (c.fs) out.push('文件管理 ' + (c.fs_root || '') + (c.fs_rw ? ' (读写)' : ' (只读)'))
-  if (c.svc) out.push('服务管理' + (c.svc_rw ? ' (可控制)' : ' (只读)'))
   out.push(c.mtls ? 'mTLS' : 'mTLS 未启用')
   return out
 })
@@ -1283,8 +1265,6 @@ function fillCapsFromSys() {
   capsForm.fs_root = c.fs_root || c.file_dir || ''
   capsForm.fs_rw = !!c.fs_rw
   capsForm.fs_max_mb = Number(c.fs_max_mb) || 512
-  capsForm.svc = !!c.svc
-  capsForm.svc_rw = !!c.svc_rw
 }
 
 // 能力配置以 agent 的 sysinfo 为准：强制拉全量后重新填充
@@ -1352,8 +1332,6 @@ async function saveCaps() {
     } else {
       body.fs = false
     }
-    body.svc = !!capsForm.svc
-    if (capsForm.svc) body.svc_rw = !!capsForm.svc_rw
   }
   if (!Object.keys(body).length) {
     ElMessage.warning('没有可提交的修改')
@@ -1365,8 +1343,6 @@ async function saveCaps() {
     const missed = []
     if (body.fs !== undefined &&
         !(r.fs === body.fs && (!body.fs || r.fs_root === body.fs_root))) missed.push('文件管理')
-    if (body.svc !== undefined &&
-        !(r.svc === body.svc && (!body.svc || r.svc_rw === body.svc_rw))) missed.push('服务管理')
     if (body.ota !== undefined && r.ota !== body.ota) missed.push('OTA 开关')
     if (body.reboot !== undefined && r.reboot !== body.reboot) missed.push('重启能力')
     if (body.poweroff !== undefined && r.poweroff !== body.poweroff) missed.push('关机能力')

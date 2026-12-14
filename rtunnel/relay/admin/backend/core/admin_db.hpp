@@ -32,7 +32,6 @@ struct DbGroupAclRule {
     bool tty_write = false; // 是否允许写串口 / 强制接管
     bool shell = false;
     int  file = 0;      // 0 无 / 1 只读 / 2 读写
-    bool svc = false;
     long long token_id = 0;  // 0 = 账号级；>0 = 仅该 rtk 令牌
     long long tenant_id = 1; // 只对同租户设备生效（数据面强制）
 };

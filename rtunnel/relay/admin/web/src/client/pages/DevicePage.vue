@@ -78,7 +78,6 @@
               <el-tag disable-transitions v-if="caps.file && acl.file > 0" size="small" type="info" effect="plain">
                 文件 {{ acl.file >= 2 ? '读写' : '只读' }}
               </el-tag>
-              <el-tag disable-transitions v-if="caps.svc && acl.svc" size="small" type="info" effect="plain">服务管理</el-tag>
               <el-tag disable-transitions v-if="caps.ota" size="small" effect="plain">OTA</el-tag>
               <el-tag disable-transitions v-if="caps.exec" size="small" effect="plain">命令执行</el-tag>
               <el-tag disable-transitions v-if="caps.local_web" size="small" type="primary" effect="plain">本地页</el-tag>
@@ -296,7 +295,7 @@ const allowedPorts = computed(() => {
 
 const hasAnyCap = computed(() => {
   const c = caps.value
-  return !!(c.shell || c.file || c.svc || c.ota || c.exec || c.local_web || c.nmap ||
+  return !!(c.shell || c.file || c.ota || c.exec || c.local_web || c.nmap ||
     (c.ports && c.ports.length) || (c.tty && c.tty.length))
 })
 

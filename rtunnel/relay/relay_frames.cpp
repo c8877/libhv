@@ -60,7 +60,6 @@ nlohmann::json aclJson(const GroupAclGrant& g) {
     a["tty_write"] = g.tty_write;
     a["shell"] = g.shell;
     a["file"] = g.file;
-    a["svc"] = g.svc;
     return a;
 }
 
@@ -215,7 +214,6 @@ std::string RelayServer::deviceListJson(RelayConn* c, const std::string& query, 
             const json& sc = si["caps"];
             caps["shell"] = sc.contains("shell") ? asBool(sc["shell"]) : caps["shell"].get<bool>();
             caps["file"] = sc.contains("fs") ? asBool(sc["fs"]) : false;
-            caps["svc"] = sc.contains("svc") ? asBool(sc["svc"]) : false;
             caps["variant"] = strOf(sc, "variant");
             if (sc.contains("allow_tty") && sc["allow_tty"].is_array()) {
                 for (auto& t : sc["allow_tty"])
@@ -231,7 +229,6 @@ std::string RelayServer::deviceListJson(RelayConn* c, const std::string& query, 
             g.tty_write = true;
             g.shell = true;
             g.file = 2;
-            g.svc = true;
         } else {
             g = acl_.grantOf(c->user, c->token_id, d.c_str());
         }
@@ -273,7 +270,6 @@ std::string RelayServer::deviceInfoJson(RelayConn* c, const std::string& devid) 
         g.tty_write = true;
         g.shell = true;
         g.file = 2;
-        g.svc = true;
     } else {
         g = acl_.grantOf(c->user, c->token_id, devid.c_str());
     }
@@ -331,8 +327,6 @@ std::string RelayServer::deviceInfoJson(RelayConn* c, const std::string& devid) 
         if (!out.contains("board")) out["board"] = strOf(si, "board");
         caps["file"] = false;
         caps["fs_rw"] = false;
-        caps["svc"] = false;
-        caps["svc_rw"] = false;
         caps["reboot"] = false;
         caps["poweroff"] = false;
         caps["variant"] = std::string();
@@ -343,8 +337,6 @@ std::string RelayServer::deviceInfoJson(RelayConn* c, const std::string& devid) 
             if (sc.contains("fs_rw")) caps["fs_rw"] = asBool(sc["fs_rw"]);
             if (sc.contains("fs_root")) caps["fs_root"] = strOf(sc, "fs_root");
             if (sc.contains("fs_max_mb")) caps["fs_max_mb"] = numOf(sc, "fs_max_mb");
-            if (sc.contains("svc")) caps["svc"] = asBool(sc["svc"]);
-            if (sc.contains("svc_rw")) caps["svc_rw"] = asBool(sc["svc_rw"]);
             if (sc.contains("reboot")) caps["reboot"] = asBool(sc["reboot"]);
             if (sc.contains("poweroff")) caps["poweroff"] = asBool(sc["poweroff"]);
             if (sc.contains("variant")) caps["variant"] = strOf(sc, "variant");

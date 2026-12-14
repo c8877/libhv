@@ -148,7 +148,7 @@
   权限，结果没权限的账号能看到「网络 / 插件」页签，点进去一片空白，
   看起来就是「功能没做出来」。现在 `DeviceView` 用 `tabAllowed()` 同时过滤页签与深链：
   没权限就不出页签；地址栏指到没权限的页签时落到概览，并用 `el-alert` 说明缺哪个权限
-  （`device.svc` / `device.proc.read` / `device.plugin.read` / `deploy.read`）。
+  （`device.proc.read` / `device.plugin.read` / `deploy.read`）。
   新增页签时，把权限判断写进 `TAB_PERM`，不要在模板里只给面板加 `v-if`。
 - 插件管理表有「仓库」列：仓库里存在比设备上更新的同架构版本时，整行淡红 + 红色
   `可更新 <版本>` 标签，管理区顶部还会提示「仓库里有 N 个插件的新版本」。只做提示，

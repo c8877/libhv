@@ -566,7 +566,6 @@ nlohmann::json AgentApp::buildSysinfo() {
             if (s->freed) continue;
             if (self_web_port && s->target_port == self_web_port) continue;
             const char* kind = s->is_fs ? "fs"
-                             : s->is_svc ? "svc"
                              : s->is_shell ? "shell"
                              : (!s->tty_path.empty() ? "tty" : "tcp");
             json o;
@@ -648,9 +647,6 @@ nlohmann::json AgentApp::buildSysinfo() {
         caps["fs_root"] = file_root.empty() ? file_dir : file_root;
         caps["fs_token"] = fs_.tokenRequired();
         caps["fs_max_mb"] = file_max_mb;
-        caps["svc"] = svc_.ready();
-        caps["svc_rw"] = svc_.ready() && svc_rw != 0;
-        caps["svc_token"] = svc_.tokenRequired();
         caps["ota"] = allow_ota != 0;
         caps["ota_pkg"] = "tar.gz"; // 支持 install.sh 部署包
         caps["reboot"] = allow_reboot != 0;

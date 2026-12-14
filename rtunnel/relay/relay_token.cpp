@@ -390,8 +390,7 @@ bool RelayServer::groupAclDevice(const char* user, long long token_id, const cha
 }
 
 bool RelayServer::groupAclCheck(const char* user, long long token_id, const char* devid, uint16_t port,
-                                int is_shell, const char* tty_path, int tty_write, int is_fs, int fs_rw,
-                                int is_svc) {
+                                int is_shell, const char* tty_path, int tty_write, int is_fs, int fs_rw) {
     if (allow_all) return true;
-    return acl_.check(user, token_id, devid, port, is_shell, tty_path, tty_write, is_fs, fs_rw, is_svc);
+    return acl_.check(user, token_id, devid, port, is_shell, tty_path, tty_write, is_fs, fs_rw);
 }

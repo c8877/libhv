@@ -39,20 +39,18 @@ static bool capsDispatch(const AdminDeps& d, const HttpContextPtr& ctx, const Ad
     bool has_fs_root = req.contains("fs_root");
     bool has_fs_rw = req.contains("fs_rw");
     bool has_fs_max = req.contains("fs_max_mb");
-    bool has_svc = req.contains("svc");
-    bool has_svc_rw = req.contains("svc_rw");
     bool has_ota = req.contains("ota");
     bool has_reboot = req.contains("reboot");
     bool has_poweroff = req.contains("poweroff");
     bool has_tty = req.contains("allow_tty");
     if (!has_ports && !has_shell && !has_dir && !has_fs && !has_fs_root && !has_fs_rw && !has_fs_max &&
-        !has_svc && !has_svc_rw && !has_ota && !has_reboot && !has_poweroff && !has_tty) {
+        !has_ota && !has_reboot && !has_poweroff && !has_tty) {
         apiError(ctx, HTTP_STATUS_BAD_REQUEST, "nothing to update");
         return false;
     }
     // 每个字段组独立资源：能力配置 / OTA 开关 / 串口白名单
     if ((has_ports || has_shell || has_dir || has_fs || has_fs_root || has_fs_rw || has_fs_max ||
-         has_svc || has_svc_rw || has_reboot || has_poweroff) &&
+         has_reboot || has_poweroff) &&
         !hasPermIn(d, "device.caps.write")) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\",\"need\":\"device.caps.write\"}");
@@ -138,20 +136,6 @@ static bool capsDispatch(const AdminDeps& d, const HttpContextPtr& ctx, const Ad
             return false;
         }
         out["fs_max_mb"] = v;
-    }
-    if (has_svc) {
-        if (!req["svc"].is_boolean()) {
-            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "svc must be bool");
-            return false;
-        }
-        out["svc"] = req["svc"].get<bool>();
-    }
-    if (has_svc_rw) {
-        if (!req["svc_rw"].is_boolean()) {
-            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "svc_rw must be bool");
-            return false;
-        }
-        out["svc_rw"] = req["svc_rw"].get<bool>();
     }
     if (has_ota) {
         if (!req["ota"].is_boolean()) {

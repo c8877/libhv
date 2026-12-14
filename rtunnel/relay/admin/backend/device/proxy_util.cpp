@@ -415,7 +415,7 @@ int openTtyStream(const ProxyDeps& deps, const std::string& devid, const std::st
     return fd;
 }
 
-// 打开设备内建服务流（OPEN_FS / OPEN_SVC）。payload 由调用方按各自协议拼好。
+// 打开设备内建流（OPEN_FS / OPEN_PLUGIN）。payload 由调用方按各自协议拼好。
 static int openBuiltinStream(const ProxyDeps& deps, const std::string& devid, uint16_t flags,
                              const std::string& payload, const char* tag, std::string& err) {
     int fd = proxyConnect(deps, tag, err);
@@ -443,12 +443,6 @@ int openFsStream(const ProxyDeps& deps, const std::string& devid, bool rw, std::
     op.push_back((char)(rw ? 1 : 0));
     op.push_back((char)1);   // trusted：relay 已完成用户认证
     return openBuiltinStream(deps, devid, rtnp::OPEN_FS, op, "admin-fs", err);
-}
-
-int openSvcStream(const ProxyDeps& deps, const std::string& devid, std::string& err) {
-    std::string op;
-    op.push_back((char)1);   // trusted：relay 已完成用户认证
-    return openBuiltinStream(deps, devid, rtnp::OPEN_SVC, op, "admin-svc", err);
 }
 
 int openPluginStream(const ProxyDeps& deps, const std::string& devid, const std::string& payload,

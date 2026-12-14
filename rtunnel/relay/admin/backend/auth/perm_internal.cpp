@@ -225,7 +225,7 @@ std::set<std::string> disabledTtyPatterns(sqlite3* db) {
 }
 
 // 资源键 -> 数据面能力的唯一映射。数据面规则与「有效权限」预览都走这里，
-// 避免两处各写一套导致 device.view 隐含 svc、串口只读可写之类的不一致。
+// 避免两处各写一套导致 device.view 隐含能力、串口只读却能写之类的不一致。
 struct ClientCaps {
     bool view = false;
     std::string ports;
@@ -233,7 +233,6 @@ struct ClientCaps {
     bool tty_write = false;
     bool shell = false;
     int  file = 0;
-    bool svc = false;
 };
 
 ClientCaps capsForScope(const DbPermScope& sc, const std::string& portsIn,
@@ -247,7 +246,6 @@ ClientCaps capsForScope(const DbPermScope& sc, const std::string& portsIn,
     c.tty_write = has("device.tty.write");
     c.shell = has("device.terminal");
     c.file = has("file.write") ? 2 : has("file.read") ? 1 : 0;
-    c.svc = has("device.svc");
     return c;
 }
 
@@ -290,7 +288,6 @@ bool AdminDb::permClientRules(std::vector<DbGroupAclRule>& out, std::set<std::st
             base.tty_write = caps.tty_write;
             base.shell = caps.shell;
             base.file = caps.file;
-            base.svc = caps.svc;
             auto emit = [&](const std::string& devid) {
                 DbGroupAclRule r = base;
                 r.devid = devid;
@@ -410,7 +407,6 @@ bool AdminDb::permEffectiveClient(const std::string& user, std::string& json_out
     caps["tty"] = cp.tty;
     caps["tty_write"] = cp.tty_write ? "1" : "0";
     caps["file"] = cp.file == 2 ? "rw" : cp.file == 1 ? "ro" : "none";
-    caps["svc"] = cp.svc ? "1" : "0";
     caps["sysinfo"] = cp.view ? "1" : "0";
     caps["metrics"] = cp.view ? "1" : "0";
     caps["config"] = has("device.caps.write") ? "1" : "0";

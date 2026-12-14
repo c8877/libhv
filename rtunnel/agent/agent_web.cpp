@@ -9,9 +9,7 @@
 #include "fs_session.hpp"
 #include "fs_ui_js.hpp"
 #include "file_view_js.hpp"
-#include "svc_session.hpp"
 #include "storage_ui_js.hpp"
-#include "svc_ui_js.hpp"
 #include "sysop_service.hpp"
 #include "agent_plugin_api.hpp"
 #include "table_ui_js.hpp"
@@ -56,32 +54,6 @@ struct LocalFsConn {
 
 std::mutex g_fs_mu;
 std::map<WebSocketChannel*, std::shared_ptr<LocalFsConn>> g_fs_conns;
-
-struct LocalSvcConn;
-
-class LocalSvcSink : public rtvs::Sink {
-public:
-    explicit LocalSvcSink(LocalSvcConn* c) : conn_(c) {}
-    void send(const std::string& msg) override;
-
-private:
-    LocalSvcConn* conn_;
-};
-
-struct LocalSvcConn {
-    WebSocketChannelPtr ws;
-    std::unique_ptr<LocalSvcSink> sink;
-    std::unique_ptr<rtvs::Session> session;
-};
-
-std::mutex g_svc_mu;
-std::map<WebSocketChannel*, std::shared_ptr<LocalSvcConn>> g_svc_conns;
-
-void LocalSvcSink::send(const std::string& msg) {
-    if (conn_ && conn_->ws && conn_->ws->isConnected()) {
-        conn_->ws->send(msg, WS_OPCODE_TEXT);
-    }
-}
 
 void LocalSink::send(bool binary, const std::string& msg) {
     if (conn_ && conn_->ws && conn_->ws->isConnected()) {
@@ -190,7 +162,6 @@ struct WebAsset {
 
 WebAsset g_html(kAgentWebBlob, kAgentWebBlobLen, kAgentWebBlobGzip);
 WebAsset g_fs(kFsUiBlob, kFsUiBlobLen, kFsUiBlobGzip);
-WebAsset g_svc(kSvcUiBlob, kSvcUiBlobLen, kSvcUiBlobGzip);
 WebAsset g_table(kTableUiBlob, kTableUiBlobLen, kTableUiBlobGzip);
 WebAsset g_fileView(kFileViewBlob, kFileViewBlobLen, kFileViewBlobGzip);
 WebAsset g_storage(kStorageUiBlob, kStorageUiBlobLen, kStorageUiBlobGzip);
@@ -247,8 +218,8 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
     int port = 0;
     if (!parseListen(listen, host, port, err)) return -1;
     if (host != "127.0.0.1" && host != "localhost" && host != "::1") {
-        logf_w_("[agent] local web on %s:%d; file/service WebSocket access control is "
-                "same-origin only unless --file-token/--svc-token is configured",
+        logf_w_("[agent] local web on %s:%d; file WebSocket access control is "
+                "same-origin only unless --file-token is configured",
                 host.c_str(), port);
     }
 
@@ -265,7 +236,6 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
     };
     service->GET("/assets/cm-editor.js", serveJsAsset(g_editor));
     service->GET("/assets/fs-ui.js", serveJsAsset(g_fs));
-    service->GET("/assets/svc-ui.js", serveJsAsset(g_svc));
     service->GET("/assets/table-ui.js", serveJsAsset(g_table));
     service->GET("/assets/file-view.js", serveJsAsset(g_fileView));
     service->GET("/assets/storage-ui.js", serveJsAsset(g_storage));
@@ -434,22 +404,6 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
             g_fs_conns[ch.get()] = conn;
             return;
         }
-        if (req->path == "/ws/svc" || req->path.compare(0, 8, "/ws/svc/") == 0) {
-            if (!app->svcReady()) {
-                ch->close();
-                return;
-            }
-            // 直连 WS（例如深链直接打开服务页）时也保证缓存已在刷新
-            app->requestWarm(90000);
-            auto conn = std::make_shared<LocalSvcConn>();
-            conn->ws = ch;
-            conn->sink.reset(new LocalSvcSink(conn.get()));
-            conn->session.reset(new rtvs::Session(&app->svcService(), conn->sink.get(), app->loop,
-                                                  app->devid, false));
-            std::lock_guard<std::mutex> lk(g_svc_mu);
-            g_svc_conns[ch.get()] = conn;
-            return;
-        }
         ch->close();
     };
     ws->onmessage = [](const WebSocketChannelPtr& ch, const std::string& msg) {
@@ -469,14 +423,6 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
                 return;
             }
         }
-        std::shared_ptr<LocalSvcConn> conn;
-        {
-            std::lock_guard<std::mutex> lk(g_svc_mu);
-            auto it = g_svc_conns.find(ch.get());
-            if (it == g_svc_conns.end()) return;
-            conn = it->second;
-        }
-        if (conn->session) conn->session->onText(msg);
     };
     ws->onclose = [](const WebSocketChannelPtr& ch) {
         {
@@ -494,15 +440,6 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
                 return;
             }
         }
-        std::shared_ptr<LocalSvcConn> conn;
-        {
-            std::lock_guard<std::mutex> lk(g_svc_mu);
-            auto it = g_svc_conns.find(ch.get());
-            if (it == g_svc_conns.end()) return;
-            conn = it->second;
-            g_svc_conns.erase(it);
-        }
-        if (conn->session) conn->session->onClose();
     };
 
     auto* server = new HttpServer(service);
@@ -532,13 +469,6 @@ void agentWebStop() {
             if (kv.second->session) kv.second->session->onClose();
         }
         g_fs_conns.clear();
-    }
-    {
-        std::lock_guard<std::mutex> lk(g_svc_mu);
-        for (auto& kv : g_svc_conns) {
-            if (kv.second->session) kv.second->session->onClose();
-        }
-        g_svc_conns.clear();
     }
     http_server_stop(g_server);
     delete g_server;

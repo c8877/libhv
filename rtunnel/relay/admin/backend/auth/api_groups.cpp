@@ -25,7 +25,6 @@ void refreshGroupAclIn(const AdminDeps& d) {
         g.tty_write = r.tty_write;
         g.shell = r.shell;
         g.file = r.file;
-        g.svc = r.svc;
         g.token_id = r.token_id;
         g.tenant_id = r.tenant_id;
         out.push_back(g);

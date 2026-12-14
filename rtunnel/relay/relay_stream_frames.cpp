@@ -22,14 +22,13 @@ void RelayServer::handleClientOpen(RelayConn* c, rtnp::Frame* f) {
             bool is_shell = (f->flags & rtnp::OPEN_SHELL) != 0;
             bool is_tty = (f->flags & rtnp::OPEN_TTY) != 0;
             bool is_fs = (f->flags & rtnp::OPEN_FS) != 0;
-            bool is_svc = (f->flags & rtnp::OPEN_SVC) != 0;
             bool is_lan = (f->flags & rtnp::OPEN_LAN) != 0;
             bool is_plugin = (f->flags & rtnp::OPEN_PLUGIN) != 0;
             uint16_t port = 0;
             uint8_t fs_rw = 0;
             std::string lan_host;
-            if (is_fs || is_svc) {
-                if (is_fs) fs_rw = r.u8();
+            if (is_fs) {
+                fs_rw = r.u8();
                 r.u8();   // trusted：客户端值忽略，relay 转发时重写
             } else if (is_lan) {
                 // OPEN_LAN：devid + 子网目标 host + port
@@ -45,7 +44,7 @@ void RelayServer::handleClientOpen(RelayConn* c, rtnp::Frame* f) {
                 r.str(tty_path, sizeof(tty_path));
             }
             if (r.err || devid[0] == '\0' || (is_lan && lan_host.empty()) ||
-                (!is_shell && !is_tty && !is_fs && !is_svc && !is_lan && !is_plugin && port == 0)) {
+                (!is_shell && !is_tty && !is_fs && !is_lan && !is_plugin && port == 0)) {
                 sendErr(c->io, rtnp::OPEN_FAIL, f->sid, rtnp::PROTOCOL_ERROR, "bad open");
                 return;
             }
@@ -98,7 +97,7 @@ void RelayServer::handleClientOpen(RelayConn* c, rtnp::Frame* f) {
             int tty_write = is_tty && (f->flags & (rtnp::OPEN_TTY_MONITOR | rtnp::OPEN_TTY_RDONLY)) == 0 ? 1 : 0;
             bool acl_ok = c->admin_proxy ||
                           groupAclCheck(c->user, c->token_id, devid, port, is_shell ? 1 : 0, tty_path,
-                                        tty_write, is_fs ? 1 : 0, (int)fs_rw, is_svc ? 1 : 0);
+                                        tty_write, is_fs ? 1 : 0, (int)fs_rw);
             if (!acl_ok) {
                 sendErr(c->io, rtnp::OPEN_FAIL, f->sid, rtnp::ACL_DENIED, "acl denied");
                 return;
@@ -124,7 +123,7 @@ void RelayServer::handleClientOpen(RelayConn* c, rtnp::Frame* f) {
             s->a = c; s->a_sid = f->sid;
             s->c = agent; s->c_sid = ++agent->next_c_sid;
             s->port = port;
-            s->kind = is_tty ? "tty" : (is_fs ? "fs" : (is_svc ? "svc" : (is_plugin ? "plugin" : (is_shell ? "shell" : "port"))));
+            s->kind = is_tty ? "tty" : (is_fs ? "fs" : (is_plugin ? "plugin" : (is_shell ? "shell" : "port")));
             s->opened_at_ms = s->last_active_ms = hloop_now_ms(loop);
             // 只读串口在 relay 侧也拦写方向：老 agent 不认识只读标志，不能只依赖它
             s->a_readonly = is_tty &&
@@ -139,10 +138,6 @@ void RelayServer::handleClientOpen(RelayConn* c, rtnp::Frame* f) {
                 // payload: u8 want_rw + u8 trusted。relay 已完成认证，trusted 由 relay 填写，
                 // agent 侧据此跳过本地 file-token 校验（本地 Web 入口仍会校验）。
                 char pl[2] = {(char)(fs_rw ? 1 : 0), 1};
-                rtnp::send(agent->io, rtnp::OPEN, s->c_sid, pl, sizeof(pl), f->flags);
-            } else if (is_svc) {
-                // payload: u8 trusted。是否可写由 agent 的 --svc-rw 决定
-                char pl[1] = {1};
                 rtnp::send(agent->io, rtnp::OPEN, s->c_sid, pl, sizeof(pl), f->flags);
             } else if (is_lan) {
                 // 子网跳板：payload = str host + u16 port（agent 只接受私有 IPv4）
