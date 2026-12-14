@@ -1,10 +1,10 @@
 {
   "id": "sysop-svc",
   "name": "服务管理",
-  "version": "1.2.12",
+  "version": "1.2.13",
   "arch": "all",
   "description": "systemd 服务列表、启停与 journal 日志",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "确认框标题与内容不再重复动词，直接显示服务名"
+  "changelog": "插件入口改用 RT_PLUGIN_INVOKE 统一应答分配，行为不变"
 }

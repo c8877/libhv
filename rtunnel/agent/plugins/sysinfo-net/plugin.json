@@ -1,10 +1,10 @@
 {
   "id": "sysinfo-net",
   "name": "网络快照",
-  "version": "1.2.9",
+  "version": "1.2.10",
   "arch": "all",
   "description": "TCP/UDP/UNIX/IPC 连接快照",
   "agent_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "连接表补「仅监听 / 全部」切换与服务端搜索，承接原「网络」页签"
+  "changelog": "插件入口改用 RT_PLUGIN_INVOKE 统一应答分配，行为不变"
 }

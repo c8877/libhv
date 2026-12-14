@@ -1,10 +1,10 @@
 {
   "id": "sysop-sec",
   "name": "安全与账号",
-  "version": "1.2.6",
+  "version": "1.2.7",
   "arch": "all",
   "description": "防火墙规则、账号列表与锁定、口令校验",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "添加防火墙规则接入 AI 辅助"
+  "changelog": "插件入口改用 RT_PLUGIN_INVOKE 统一应答分配，行为不变"
 }

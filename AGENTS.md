@@ -142,6 +142,9 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - ABI 在 `agent/plugin/rt_plugin.h`：插件只依赖 libc，导出 `rt_plugin_entry/invoke/free`；
   不链接 libhv、不共享 C++ 类型，跨边界只传 JSON 字符串；op 一律返回 `{ok, data}` 信封
   （schema 卡片按 `r.data` 取数）。改 ABI 只增字段，按 `size` 兼容。
+- 插件的 `rt_plugin_invoke` 一律用 `agent/plugin/rt_plugin_json.hpp` 的
+  `RT_PLUGIN_INVOKE(runFn, err_text)` 生成：参数解析、`malloc` 应答、异常兜底只有这一份，
+  插件里只写 `runPlugin(op, params)` 分派。不要再写 `dupStr`/`dupJson` 之类的应答函数。
 - 插件用 `-fvisibility=hidden` + `-static-libstdc++` 构建，只导出三个 C 符号；否则插件里的
   `rtsysop::run` 会被 agent 的同名桥接符号抢占（表现为无限递归）。
 - 插件产物统一走 `rtunnel/deploy/build_plugins.sh --arch <x86_64|armv7l>`：CMake 对所有插件

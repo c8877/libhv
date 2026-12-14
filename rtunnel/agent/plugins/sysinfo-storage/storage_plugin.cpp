@@ -7,6 +7,7 @@
 //
 // op 只传文本：快照是明文 JSON，gzip 与分片由核心做，避免二进制进 ABI。
 #include "rt_plugin.h"
+#include "rt_plugin_json.hpp"
 #include "storage_jobs.hpp"
 
 #include "cpputil/json.hpp"
@@ -182,15 +183,6 @@ json mountsJson() {
     return d;
 }
 
-char* dupJson(const json& j) {
-    std::string body = j.dump();
-    char* s = (char*)malloc(body.size() + 1);
-    if (!s) return nullptr;
-    memcpy(s, body.data(), body.size());
-    s[body.size()] = '\0';
-    return s;
-}
-
 const char* kOps = R"JSON([
  {"name":"about","title":"插件说明","write":false},
  {"name":"mounts","title":"挂载点容量","write":false,"timeout_ms":8000},
@@ -330,7 +322,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-storage",
     "分区目录统计",
-    "1.2.8",
+    "1.2.9",
     "挂载点容量、目录占用浏览与结果缓存",
     kUi,
     kOps,
@@ -363,10 +355,7 @@ __attribute__((visibility("default"))) void rt_plugin_shutdown(void) {
     if (g_jobs) g_jobs->stop();
 }
 
-__attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, const char* params_json) {
-    json p = params_json ? json::parse(params_json, nullptr, false) : json::object();
-    if (p.is_discarded() || !p.is_object()) p = json::object();
-    std::string name = op ? op : "";
+static json runPlugin(const std::string& name, const json& p) {
     json out;
     if (!g_jobs) {
         out = json{{"ok", false}, {"error", "插件未初始化"}};
@@ -416,8 +405,10 @@ __attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, co
     else {
         out = json{{"ok", false}, {"error", "不支持的操作: " + name}};
     }
-    return dupJson(out);
+    return out;
 }
+
+RT_PLUGIN_INVOKE(runPlugin, "目录统计返回异常")
 
 __attribute__((visibility("default"))) void rt_plugin_free(char* s) {
     free(s);

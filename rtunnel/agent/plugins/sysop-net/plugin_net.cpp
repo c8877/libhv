@@ -3,6 +3,7 @@
 // 一个插件只负责一组 op，安装/卸载/重载互不影响；ABI 与调用约定见
 // agent/plugin/rt_plugin.h，界面由 ui_json 描述。
 #include "rt_plugin.h"
+#include "rt_plugin_json.hpp"
 #include "sysop_groups.hpp"
 
 #include <cstdlib>
@@ -691,7 +692,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-net",
     "网络管理",
-    "1.2.11",
+    "1.2.12",
     "地址/路由/网卡/邻居、连通性测试、静态/DHCP 切换与回滚",
     kUi,
     kOps,
@@ -709,19 +710,7 @@ __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugin_entry(voi
     return &kDesc;
 }
 
-__attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, const char* params_json) {
-    json p = params_json ? json::parse(params_json, nullptr, false) : json::object();
-    if (p.is_discarded() || !p.is_object()) p = json::object();
-    std::string name = op ? op : "";
-    json out = rtsysop::runGroupNet(name, p);
-    if (!out.is_object()) out = json{{"ok", false}, {"error", "网络管理返回异常"}};
-    std::string body = out.dump();
-    char* s = (char*)malloc(body.size() + 1);
-    if (!s) return nullptr;
-    memcpy(s, body.data(), body.size());
-    s[body.size()] = '\0';
-    return s;
-}
+RT_PLUGIN_INVOKE(rtsysop::runGroupNet, "网络管理返回异常")
 
 __attribute__((visibility("default"))) void rt_plugin_free(char* s) {
     free(s);

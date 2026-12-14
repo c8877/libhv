@@ -3,6 +3,7 @@
 // 一个插件只负责一组 op，安装/卸载/重载互不影响；ABI 与调用约定见
 // agent/plugin/rt_plugin.h，界面由 ui_json 描述。
 #include "rt_plugin.h"
+#include "rt_plugin_json.hpp"
 #include "sysop_groups.hpp"
 
 #include <cstdlib>
@@ -308,7 +309,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-proc",
     "诊断与跟踪",
-    "1.3.4",
+    "1.3.5",
     "诊断命令与 strace；进程表已并入「进程快照」",
     kUi,
     kOps,
@@ -326,19 +327,7 @@ __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugin_entry(voi
     return &kDesc;
 }
 
-__attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, const char* params_json) {
-    json p = params_json ? json::parse(params_json, nullptr, false) : json::object();
-    if (p.is_discarded() || !p.is_object()) p = json::object();
-    std::string name = op ? op : "";
-    json out = rtsysop::runGroupProc(name, p);
-    if (!out.is_object()) out = json{{"ok", false}, {"error", "进程与诊断返回异常"}};
-    std::string body = out.dump();
-    char* s = (char*)malloc(body.size() + 1);
-    if (!s) return nullptr;
-    memcpy(s, body.data(), body.size());
-    s[body.size()] = '\0';
-    return s;
-}
+RT_PLUGIN_INVOKE(rtsysop::runGroupProc, "进程与诊断返回异常")
 
 __attribute__((visibility("default"))) void rt_plugin_free(char* s) {
     free(s);

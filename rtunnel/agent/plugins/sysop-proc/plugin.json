@@ -1,10 +1,10 @@
 {
   "id": "sysop-proc",
   "name": "诊断与跟踪",
-  "version": "1.3.4",
+  "version": "1.3.5",
   "arch": "all",
   "description": "诊断命令与 strace；进程表已并入「进程快照」",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "诊断项补齐 free（内存与交换），与 agent 白名单一一对应"
+  "changelog": "插件入口改用 RT_PLUGIN_INVOKE 统一应答分配，行为不变"
 }

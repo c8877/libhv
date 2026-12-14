@@ -1,10 +1,10 @@
 {
   "id": "sysop-host",
   "name": "主机与系统",
-  "version": "1.2.7",
+  "version": "1.2.8",
   "arch": "all",
   "description": "设备信息、主机名与时间、资源限制、崩溃转储、RTC",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "资源限制默认读 agent 进程（不再显示 helper 的限额）"
+  "changelog": "插件入口改用 RT_PLUGIN_INVOKE 统一应答分配，行为不变"
 }

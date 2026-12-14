@@ -3,6 +3,7 @@
 // 一个插件只负责一组 op，安装/卸载/重载互不影响；ABI 与调用约定见
 // agent/plugin/rt_plugin.h，界面由 ui_json 描述。
 #include "rt_plugin.h"
+#include "rt_plugin_json.hpp"
 #include "sysop_groups.hpp"
 
 #include <unistd.h>
@@ -428,7 +429,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-host",
     "主机与系统",
-    "1.2.7",
+    "1.2.8",
     "设备信息、主机名与时间、资源限制、崩溃转储、RTC",
     kUi,
     kOps,
@@ -446,23 +447,16 @@ __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugin_entry(voi
     return &kDesc;
 }
 
-__attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, const char* params_json) {
-    json p = params_json ? json::parse(params_json, nullptr, false) : json::object();
-    if (p.is_discarded() || !p.is_object()) p = json::object();
-    std::string name = op ? op : "";
-    // limits 不带 pid 时实现里取 getpid()；这个 op 要经 helper 执行，那里的
-    // getpid() 是辅助进程自己，卡片就会显示 helper 的限额（NOFILE 4096）。
-    // 插件跑在 agent 进程里，这里把默认 pid 填成当前进程，helper 才能读到 agent 的 /proc。
-    if (name == "limits" && !p.contains("pid")) p["pid"] = (long long)getpid();
-    json out = rtsysop::runGroupHost(name, p);
-    if (!out.is_object()) out = json{{"ok", false}, {"error", "主机与系统返回异常"}};
-    std::string body = out.dump();
-    char* s = (char*)malloc(body.size() + 1);
-    if (!s) return nullptr;
-    memcpy(s, body.data(), body.size());
-    s[body.size()] = '\0';
-    return s;
+// limits 不带 pid 时实现里取 getpid()；这个 op 要经 helper 执行，那里的
+// getpid() 是辅助进程自己，卡片就会显示 helper 的限额（NOFILE 4096）。
+// 插件跑在 agent 进程里，这里把默认 pid 填成当前进程，helper 才能读到 agent 的 /proc。
+static json runPlugin(const std::string& op, const json& p) {
+    json a = p;
+    if (op == "limits" && !a.contains("pid")) a["pid"] = (long long)getpid();
+    return rtsysop::runGroupHost(op, a);
 }
+
+RT_PLUGIN_INVOKE(runPlugin, "主机与系统返回异常")
 
 __attribute__((visibility("default"))) void rt_plugin_free(char* s) {
     free(s);

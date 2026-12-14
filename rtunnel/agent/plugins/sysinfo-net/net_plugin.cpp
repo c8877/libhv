@@ -4,6 +4,7 @@
 // 缓存放插件里，agent 核心只转发 op，不再链接 net_service.cpp。
 #include "net_service.hpp"
 #include "rt_plugin.h"
+#include "rt_plugin_json.hpp"
 
 #include "cpputil/json.hpp"
 
@@ -634,7 +635,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-net",
     "网络快照",
-    "1.2.9",
+    "1.2.10",
     "TCP/UDP/UNIX/IPC 连接快照",
     kUi,
     kOps,
@@ -652,28 +653,18 @@ __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugin_entry(voi
     return &kDesc;
 }
 
-__attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, const char* params_json) {
-    json p = params_json ? json::parse(params_json, nullptr, false) : json::object();
-    if (p.is_discarded() || !p.is_object()) p = json::object();
-    std::string name = op ? op : "";
-    json out;
+static json runPlugin(const std::string& name, const json& p) {
     if (name == "snapshot") {
         std::string body = snapshotJson(p);
         json data = json::parse(body, nullptr, false);
         if (!data.is_object()) data = json{{"error", "网络快照返回异常"}};
-        out = data.contains("error") ? json{{"ok", false}, {"error", data["error"]}}
-                                     : json{{"ok", true}, {"data", data}};
+        return data.contains("error") ? json{{"ok", false}, {"error", data["error"]}}
+                                      : json{{"ok", true}, {"data", data}};
     }
-    else {
-        out = json{{"ok", false}, {"error", "不支持的操作: " + name}};
-    }
-    std::string body = out.dump();
-    char* s = (char*)malloc(body.size() + 1);
-    if (!s) return nullptr;
-    memcpy(s, body.data(), body.size());
-    s[body.size()] = '\0';
-    return s;
+    return json{{"ok", false}, {"error", "不支持的操作: " + name}};
 }
+
+RT_PLUGIN_INVOKE(runPlugin, "网络快照返回异常")
 
 __attribute__((visibility("default"))) void rt_plugin_free(char* s) {
     free(s);

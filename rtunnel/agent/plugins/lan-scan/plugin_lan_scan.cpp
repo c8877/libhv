@@ -4,6 +4,7 @@
 // 深度的端口/服务/脚本扫描在 lan-nmap 插件里。两件事分开的理由：一个零依赖、
 // 几秒出结果；一个依赖 nmap、可能跑几分钟。
 #include "rt_plugin.h"
+#include "rt_plugin_json.hpp"
 
 #include "common/net_scan.hpp"
 #include "common/nmap_run.hpp"
@@ -189,16 +190,6 @@ const char* kUi = R"JSON({
  ]
 })JSON";
 
-std::string dump(const json& j) { return j.dump(); }
-
-char* dupStr(const std::string& s) {
-    char* p = (char*)malloc(s.size() + 1);
-    if (!p) return nullptr;
-    memcpy(p, s.data(), s.size());
-    p[s.size()] = 0;
-    return p;
-}
-
 json about() {
     std::string ver;
     bool nmap = nmapAvailable(ver);
@@ -278,7 +269,7 @@ extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugi
         2,
         "lan-scan",
         "局域网发现",
-        "1.0.2",
+        "1.0.3",
         "经设备扫描其所在网段，找出开着指定端口的主机",
         kUi,
         kOps,
@@ -290,29 +281,16 @@ extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugi
     return &kDesc;
 }
 
-extern "C" __attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op,
-                                                                         const char* params_json) {
-    std::string name = op ? op : "";
-    json p = json::object();
-    if (params_json && *params_json) {
-        json j = json::parse(params_json, nullptr, false);
-        if (j.is_object()) p = j;
-    }
-    try {
-    if (name == "scan") return dupStr(dump(doScan(p)));
+static json runPlugin(const std::string& name, const json& p) {
+    if (name == "scan") return doScan(p);
     if (name == "local") {
         std::string c = netScanLocalCidr();
-        return dupStr(dump(json{{"ok", true}, {"data", json{{"cidr", c}}}}));
+        return json{{"ok", true}, {"data", json{{"cidr", c}}}};
     }
-    if (name == "about") return dupStr(dump(about()));
-    return dupStr(dump(json{{"ok", false}, {"error", "unsupported op: " + name}}));
-    }
-    catch (const std::exception& e) {
-        return dupStr(dump(json{{"ok", false}, {"error", std::string("插件执行失败：") + e.what()}}));
-    }
-    catch (...) {
-        return dupStr(dump(json{{"ok", false}, {"error", "插件执行失败"}}));
-    }
+    if (name == "about") return about();
+    return json{{"ok", false}, {"error", "unsupported op: " + name}};
 }
+
+RT_PLUGIN_INVOKE(runPlugin, "插件执行失败")
 
 extern "C" __attribute__((visibility("default"))) void rt_plugin_free(char* s) { free(s); }

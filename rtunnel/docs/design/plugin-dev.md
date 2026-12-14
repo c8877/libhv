@@ -100,6 +100,26 @@ char* rt_plugin_stream(const char* op, const char* params_json); // 可选，流
 - 返回体上限 30KB（本地接口与 relay 都会截断），查询类 op 要支持分页/过滤，
   不要把整张表一次吐出来。
 
+### 入口样板用 `RT_PLUGIN_INVOKE`
+
+`agent/plugin/rt_plugin_json.hpp` 提供参数解析、应答分配与异常兜底，插件里只写分派：
+
+```cpp
+#include "rt_plugin.h"
+#include "rt_plugin_json.hpp"
+
+static json runPlugin(const std::string& op, const json& p) {
+    if (op == "list") return listJson(p);
+    return json{{"ok", false}, {"error", "不支持的操作: " + op}};
+}
+
+RT_PLUGIN_INVOKE(runPlugin, "服务管理返回异常")
+```
+
+展开结果与手写等价：参数不是对象时按空对象处理、返回非对象时用第二个参数兜底、
+异常转 `{"ok":false,"error":...}`。**不要**再各写一份 `malloc+memcpy` 的应答函数
+（`dupStr`/`dupJson` 那类），宿主只认 `rt_plugin_free` 释放，多一份实现就多一处内存约定。
+
 ### 特权操作
 
 agent 以 `rtunnel` 账号运行，需要 root 的动作用宿主 API：

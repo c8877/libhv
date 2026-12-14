@@ -173,6 +173,16 @@
   `rt_plugin_reply(const json&)` / `rt_plugin_args(const char*)` 两个内联函数。
   插件数量还会涨，这是收益最直接的一处。
 
+- **已处理**：新增 `agent/plugin/rt_plugin_json.hpp`，`RT_PLUGIN_INVOKE(runFn, err_text)`
+  展开出 `rt_plugin_invoke`（参数兜底、`malloc` 应答、异常转 `{ok:false}`）。11 个插件都改成
+  只写 `runPlugin(op, params)`；`dupStr`（lan-scan/lan-nmap）、`dupJson`（sysinfo-proc/storage）、
+  `jsonToMalloc`（sysop-dev）全部删除，`sysop-host` 的 `limits` 补 pid 逻辑进 `runPlugin`。
+- 验证：ctypes 直接 dlopen 11 个 `.so`，按 `ops_json` 逐个调用只读 op，全部返回带 `ok` 的对象；
+  未声明 op 一律 `{ok:false,error}`；`admin/plugin-{host,svc,proc,sec,net-variant,storage,lan-plugins}`
+  七套 UI 用例全过。
+- 版本：11 个插件各 +1 patch（内容变了但行为不变，只为让设备端能区分构建），
+  `plugin.json.version` 与 `kDesc` 同步。
+
 ### A9. shell e2e 六份 harness，Python 已统一
 
 - `tests/{proc,net,storage,sysinfo,dist_scope,ota}_e2e.sh` 各自有 `cleanup`、`free_port`、
@@ -343,7 +353,7 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 |---|---|---|---|
 | P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | 全部已处理 | 直接决定“装没装上”和“包里是不是新页面” |
 | P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | 全部已处理 | 协议与通道分叉，改动时容易只改一半 |
-| P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | 未开始 | 纯可维护性，改动面大但风险低 |
+| P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | A8 已处理，其余未开始 | 纯可维护性，改动面大但风险低 |
 | P3 | 第 2、3 节其余条目 | 未开始 | 文档与流程，随手可做 |
 
 验收方式（建议固化成脚本或 CI 步骤）：

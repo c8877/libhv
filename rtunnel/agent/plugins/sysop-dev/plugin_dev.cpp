@@ -3,6 +3,7 @@
 // 一个插件只负责一组 op，安装/卸载/重载互不影响；ABI 与调用约定见
 // agent/plugin/rt_plugin.h，界面由 ui_json 描述。
 #include "rt_plugin.h"
+#include "rt_plugin_json.hpp"
 #include "sysop_groups.hpp"
 
 #include <cstdlib>
@@ -982,7 +983,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-dev",
     "外设",
-    "1.4.8",
+    "1.4.9",
     "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI、串口控制台",
     kUi,
     kOps,
@@ -1000,40 +1001,19 @@ __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugin_entry(voi
     return &kDesc;
 }
 
-__attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, const char* params_json) {
-    json p = params_json ? json::parse(params_json, nullptr, false) : json::object();
-    if (p.is_discarded() || !p.is_object()) p = json::object();
-    std::string name = op ? op : "";
-    json out = rtsysop::runGroupDev(name, p);
-    if (!out.is_object()) out = json{{"ok", false}, {"error", "外设返回异常"}};
-    std::string body = out.dump();
-    char* s = (char*)malloc(body.size() + 1);
-    if (!s) return nullptr;
-    memcpy(s, body.data(), body.size());
-    s[body.size()] = '\0';
-    return s;
-}
+RT_PLUGIN_INVOKE(rtsysop::runGroupDev, "外设返回异常")
 
 __attribute__((visibility("default"))) void rt_plugin_free(char* s) {
     free(s);
 }
 
 // 流式 op：只返回“打开什么”，真正的 fd 由 agent 建，插件不持有进程/fd。
-static char* jsonToMalloc(const json& j) {
-    std::string body = j.dump();
-    char* s = (char*)malloc(body.size() + 1);
-    if (!s) return nullptr;
-    memcpy(s, body.data(), body.size());
-    s[body.size()] = '\0';
-    return s;
-}
-
 __attribute__((visibility("default"))) char* rt_plugin_stream(const char* op, const char* params_json) {
     json p = params_json ? json::parse(params_json, nullptr, false) : json::object();
     if (p.is_discarded() || !p.is_object()) p = json::object();
     std::string name = op ? op : "";
     if (name != "serial_open")
-        return jsonToMalloc(json{{"ok", false}, {"error", "不支持的流操作"}});
+        return rtplugin::reply(json{{"ok", false}, {"error", "不支持的流操作"}});
 
     std::string path = p.value("path", std::string());
     long long baud = p.value("baud", 115200LL);
@@ -1049,7 +1029,7 @@ __attribute__((visibility("default"))) char* rt_plugin_stream(const char* op, co
             }
         }
     }
-    if (!found) return jsonToMalloc(json{{"ok", false}, {"error", "串口不存在或已移除"}});
+    if (!found) return rtplugin::reply(json{{"ok", false}, {"error", "串口不存在或已移除"}});
     switch (baud) {
     case 9600:
     case 19200:
@@ -1059,7 +1039,7 @@ __attribute__((visibility("default"))) char* rt_plugin_stream(const char* op, co
     case 230400:
     case 460800:
     case 921600: break;
-    default: return jsonToMalloc(json{{"ok", false}, {"error", "不支持的波特率"}});
+    default: return rtplugin::reply(json{{"ok", false}, {"error", "不支持的波特率"}});
     }
     json out;
     out["ok"] = true;
@@ -1067,7 +1047,7 @@ __attribute__((visibility("default"))) char* rt_plugin_stream(const char* op, co
     out["path"] = path;
     out["baud"] = baud;
     out["readonly"] = readonly;
-    return jsonToMalloc(out);
+    return rtplugin::reply(out);
 }
 
 } // extern "C"

@@ -5,6 +5,7 @@
 // /api/v1/procs 和插件页的 schema 调用都落到这里。
 #include "proc_service.hpp"
 #include "rt_plugin.h"
+#include "rt_plugin_json.hpp"
 
 #include "cpputil/json.hpp"
 
@@ -432,7 +433,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysinfo-proc",
     "进程快照",
-    "1.2.7",
+    "1.2.8",
     "进程列表、详情、信号与 CPU 采样缓存",
     kUi,
     kOps,
@@ -441,15 +442,6 @@ const rt_plugin_desc kDesc = {
     1,
     __DATE__,
 };
-
-char* dupJson(const json& j) {
-    std::string body = j.dump();
-    char* s = (char*)malloc(body.size() + 1);
-    if (!s) return nullptr;
-    memcpy(s, body.data(), body.size());
-    s[body.size()] = '\0';
-    return s;
-}
 
 } // namespace
 
@@ -464,10 +456,7 @@ __attribute__((visibility("default"))) int rt_plugin_init(const rt_host_api* hos
     return 0;
 }
 
-__attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, const char* params_json) {
-    json p = params_json ? json::parse(params_json, nullptr, false) : json::object();
-    if (p.is_discarded() || !p.is_object()) p = json::object();
-    std::string name = op ? op : "";
+static json runPlugin(const std::string& name, const json& p) {
     std::string out;
     if (name == "list") out = listJson(p);
     else if (name == "detail") out = detailJson(p);
@@ -476,10 +465,11 @@ __attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, co
     json parsed = json::parse(out, nullptr, false);
     if (!parsed.is_object()) parsed = json{{"error", "进程快照返回异常"}};
     // 统一信封：宿主/前端都按 {ok, data} 取数，和系统运维插件保持一致。
-    json env = parsed.contains("error") ? json{{"ok", false}, {"error", parsed["error"]}}
-                                         : json{{"ok", true}, {"data", parsed}};
-    return dupJson(env);
+    return parsed.contains("error") ? json{{"ok", false}, {"error", parsed["error"]}}
+                                    : json{{"ok", true}, {"data", parsed}};
 }
+
+RT_PLUGIN_INVOKE(runPlugin, "进程快照返回异常")
 
 __attribute__((visibility("default"))) void rt_plugin_free(char* s) {
     free(s);

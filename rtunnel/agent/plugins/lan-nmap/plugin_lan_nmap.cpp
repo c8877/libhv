@@ -4,6 +4,7 @@
 // 之后前端用 poll 拿进度与结果，cancel 立刻结束。结果走 plugin_call 的
 // SYSOP 通道（单次 ≤30KB），所以文本与主机数在这里先收口。
 #include "rt_plugin.h"
+#include "rt_plugin_json.hpp"
 
 #include "common/nmap_run.hpp"
 
@@ -625,14 +626,6 @@ json info() {
                               {"elapsed_ms", g_job.running ? (long long)(nowMs() - g_job.started_ms) : 0}}}};
 }
 
-char* dupStr(const std::string& s) {
-    char* p = (char*)malloc(s.size() + 1);
-    if (!p) return nullptr;
-    memcpy(p, s.data(), s.size());
-    p[s.size()] = 0;
-    return p;
-}
-
 } // namespace
 
 extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugin_entry(void) {
@@ -641,7 +634,7 @@ extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugi
         RT_PLUGIN_ABI,
         "lan-nmap",
         "局域网 nmap",
-        "1.0.2",
+        "1.0.3",
         "经设备做 nmap 场景扫描：端口、服务版本、系统识别、NSE 脚本",
         nullptr,   // ui_json 在 entry 里填，见下
         kOps,
@@ -655,28 +648,15 @@ extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugi
     return &d;
 }
 
-extern "C" __attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op,
-                                                                         const char* params_json) {
-    std::string name = op ? op : "";
-    json p = json::object();
-    if (params_json && *params_json) {
-        json j = json::parse(params_json, nullptr, false);
-        if (j.is_object()) p = j;
-    }
-    try {
-    if (name == "start") return dupStr(start(p).dump());
-    if (name == "poll") return dupStr(poll(p).dump());
-    if (name == "cancel") return dupStr(cancel().dump());
-    if (name == "info") return dupStr(info().dump());
-    return dupStr(json{{"ok", false}, {"error", "unsupported op: " + name}}.dump());
-    }
-    catch (const std::exception& e) {
-        return dupStr(json{{"ok", false}, {"error", std::string("插件执行失败：") + e.what()}}.dump());
-    }
-    catch (...) {
-        return dupStr(json{{"ok", false}, {"error", "插件执行失败"}}.dump());
-    }
+static json runPlugin(const std::string& name, const json& p) {
+    if (name == "start") return start(p);
+    if (name == "poll") return poll(p);
+    if (name == "cancel") return cancel();
+    if (name == "info") return info();
+    return json{{"ok", false}, {"error", "unsupported op: " + name}};
 }
+
+RT_PLUGIN_INVOKE(runPlugin, "插件执行失败")
 
 extern "C" __attribute__((visibility("default"))) int rt_plugin_init(const rt_host_api* host) {
     (void)host;
