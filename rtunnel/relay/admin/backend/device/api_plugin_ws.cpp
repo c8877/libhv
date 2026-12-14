@@ -109,14 +109,14 @@ bool handlePluginWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel
         std::string p;
         while (!s->closed.load()) {
             if (!recvFrame(s->fd, t, sid, p)) break;
-            if (t == 0x13) {
+            if (t == rtnp::DATA) {
                 {
                     std::lock_guard<std::mutex> lk(s->io_mu);
                     if (s->fd >= 0) sendWindow(s->fd, 1, (uint32_t)p.size());
                 }
                 if (channel->isConnected()) channel->send(p, WS_OPCODE_BINARY);
             }
-            else if (t == 0x15 || t == 0x16) {
+            else if (t == rtnp::CLOSE || t == rtnp::RESET) {
                 break;
             }
         }
@@ -158,7 +158,7 @@ bool handlePluginWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channe
     {
         std::lock_guard<std::mutex> lk(s->io_mu);
         if (s->fd >= 0) {
-            sendFrame(s->fd, 0x15, 1, std::string());
+            sendFrame(s->fd, rtnp::CLOSE, 1, std::string());
             shutdown(s->fd, SHUT_RDWR);
         }
     }

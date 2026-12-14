@@ -147,7 +147,7 @@
 - 回归：`admin/device-mgmt`、`admin/a11y`、`local/page`、`client/web`、`permission_e2e.py`、
   `deploy_e2e.py` 全过；服务卡片仍由 `sysop-svc` 插件提供（`admin/plugin-svc` 通过）。
 
-### A7. 插件卡片有两条 WebSocket 通道，规范只写了其中一条
+### A7. 插件卡片有两条 WebSocket 通道，规范只写了其中一条（已补文档）
 
 - `/ws/plugin-rpc/<devid>`：`plugin-bus.js:32`，`plugin-ui.md` §7 定义为“每设备一条、所有卡片共用”；
 - `/ws/plugin/<devid>/<plugin>/<op>`：`PluginCards.vue:1958`，串口/日志这类 `stream` 卡片使用。
@@ -155,6 +155,11 @@
   `PluginCards.vue:1940` 的注释里（单向高频、HEX 视图）。
 - 建议：在 `plugin-ui.md` §7 增加“流式通道”小节：适用卡片类型、与 rpc 的权限/审计同规则、
   为什么不能共用一条（背压与二进制载荷），以及断开后的重连策略。
+
+- **已处理**：`plugin-ui.md` §7.6 加“流式通道”对照表（用途/载荷/连接数/背压/生命周期），
+  写明鉴权与 rpc 同规则、写帧是 base64、以及**故意不自动重连**的理由（串口断开后静默重连
+  会让连续输出其实来自不同会话）。`§7.7 设备本地页` 顺延。
+- 顺带：`api_plugin_ws.cpp` 里的 `0x13/0x15/0x16` 也换成 `rtnp::DATA/CLOSE/RESET`（A1 的漏项）。
 
 ### A8. 11 个插件的入口样板逐份复制
 
@@ -337,7 +342,7 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 | 优先级 | 条目 | 状态 | 原因 |
 |---|---|---|---|
 | P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | 全部已处理 | 直接决定“装没装上”和“包里是不是新页面” |
-| P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | A1/A2/A6 已处理，A7 未开始 | 协议与通道分叉，改动时容易只改一半 |
+| P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | 全部已处理 | 协议与通道分叉，改动时容易只改一半 |
 | P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | 未开始 | 纯可维护性，改动面大但风险低 |
 | P3 | 第 2、3 节其余条目 | 未开始 | 文档与流程，随手可做 |
 
