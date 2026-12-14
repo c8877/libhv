@@ -367,6 +367,56 @@ curl -sk -H "Authorization: Bearer $ATK" https://127.0.0.1:9443/api/v1/agents
 回滚：`/tmp/rtunnel/relay/install.sh --rollback --prefix /tmp/rtunnel/relay`，再跑一次
 `restart.sh`（`--rollback` 只切软链，不启动进程）。
 
+#### 机器重启后恢复
+
+B 机器把**二进制、`admin.db`、CA、文件仓库、日志**全放在 `/tmp`，重启即全丢（crontab 还在，
+但指向的文件没了，`*/5` 那行会一直失败）。设备侧不受影响：agent、令牌、插件都装在
+`/opt/...`，重连即恢复在线，**不需要重装 agent**。
+
+按上面 0–6 步重建 relay 后，`admin.db` 是新库，设备会报 `device not registered`。
+设备上的 dtk 仍在 `/opt/data/etc/rtunnel-agent.token`，把它连同 `.fp` 重新登记进新库即可
+（令牌不换，设备不用动）：
+
+```bash
+# 在设备上取（root）：dtk 与指纹分量
+cat /opt/data/etc/rtunnel-agent.token       # dtk-...
+cat /opt/data/etc/rtunnel-agent.fp          # {"machine_id":...,"mac":...,...}
+```
+
+指纹哈希就是 `sha256("fp1\nmachine_id=..\nproduct_uuid=..\nboard_serial=..\nproduct_serial=..\nmac=..\n")`，
+各分量按 `device_fp.cpp` 的 `normalize`（保留 `alnum . _ : / -`、转小写）后再去掉 MAC 里的 `:`/`-`。
+拿不到 `admin.db` 里的旧值时，用这段 Python 生成登记 SQL：
+
+```python
+import hashlib, json, time
+fp = json.load(open('/tmp/rtunnel-agent.fp'))            # 设备上取回来
+dtk = open('/tmp/rtunnel-agent.token').read().strip()
+def norm(v):
+    out = []
+    for c in v:
+        if c.isalnum() or c in '._:/-':
+            out.append(c.lower())
+            if len(out) >= 128: break
+    return ''.join(out)
+canon = "fp1\nmachine_id=%s\nproduct_uuid=%s\nboard_serial=%s\nproduct_serial=%s\nmac=%s\n" % (
+    norm(fp.get('machine_id','')), norm(fp.get('product_uuid','')),
+    norm(fp.get('board_serial','')), norm(fp.get('product_serial','')),
+    norm(fp.get('mac','')).replace(':','').replace('-',''))
+h, fph = hashlib.sha256(dtk.encode()).hexdigest(), hashlib.sha256(canon.encode()).hexdigest()
+now = int(time.time()*1000)
+print("INSERT INTO admin_tokens(user_id,username,name,token_hash,token_prefix,status,expires_at_ms,created_by,created_ms,purpose)"
+      f" VALUES(1,'device','{fp.get('hostname','')}','{h}','{dtk[:12]}…','active',0,'recover',{now},'device');")
+print("INSERT INTO device_creds(devid,dtk_id,fingerprint,arch,hostname,fp_source,registered_ms,bound_ms)"
+      f" SELECT '{devid}',id,'{fph}','{fp.get('arch','')}','{fp.get('hostname','')}','machine-id+mac',{now},{now}"
+      f" FROM admin_tokens WHERE token_hash='{h}';")
+```
+
+`devid` 取设备 `args` 里的 `--devid`；SQL 用 `sqlite3 /tmp/rtunnel/admin.db` 执行，然后
+`systemctl restart rtunnel-agent`（设备侧）让它立刻重连，不必等退避。
+
+一并丢失的还有**部署主机登记**（`deploy_hosts`）：需要重新登记后才能用 SSH 部署作业，
+否则只能直推。
+
 管理台前端不需要单独部署：内嵌版已经把 `web/dist` 编进二进制，误加 `--admin-docroot`
 会以磁盘为准，反而可能盖掉新前端。
 
