@@ -72,36 +72,30 @@ void put16(std::string& s, uint16_t v) { s.push_back((char)(v >> 8)); s.push_bac
 void put32(std::string& s, uint32_t v) { for (int i = 3; i >= 0; --i) s.push_back((char)(v >> (8 * i))); }
 
 void sendFrame(int fd, uint8_t type, uint32_t sid, const std::string& payload, uint16_t flags) {
-    // RTNP 单帧 payload 上限 32K，超过则拆成多个同类型帧，接收端按序拼接
+    // RTNP 单帧 payload 上限 32K，超过则拆成多个同类型帧，接收端按序拼接。
+    // 帧头由 rtnp::encodeHeader 写：布局与 magic/version 只在 frame.hpp 里定义。
     size_t off = 0;
     do {
         size_t n = payload.size() - off;
         if (n > rtnp::MAX_PAYLOAD) n = rtnp::MAX_PAYLOAD;
-        std::string h = "RTNP";
-        h.push_back(1); h.push_back((char)type);
-        put16(h, flags);
-        put32(h, sid);
-        put16(h, (uint16_t)n);
-        put16(h, 0);
-        writeAll(fd, h.data(), h.size());
+        uint8_t h[rtnp::HEADER_SIZE];
+        rtnp::encodeHeader(h, type, flags, sid, (uint16_t)n);
+        writeAll(fd, h, sizeof(h));
         if (n) writeAll(fd, payload.data() + off, n);
         off += n;
     } while (off < payload.size());
 }
 
-void sendData(int fd, uint32_t sid, const std::string& p) { sendFrame(fd, 0x13, sid, p); }
+void sendData(int fd, uint32_t sid, const std::string& p) { sendFrame(fd, rtnp::DATA, sid, p); }
 void sendWindow(int fd, uint32_t sid, uint32_t n) {
-    std::string w; put32(w, n); sendFrame(fd, 0x14, sid, w);
+    std::string w; put32(w, n); sendFrame(fd, rtnp::WINDOW, sid, w);
 }
 
 bool recvFrame(int fd, uint8_t& type, uint32_t& sid, std::string& payload) {
-    char h[16];
+    uint8_t h[rtnp::HEADER_SIZE];
     if (!readAll(fd, h, sizeof(h))) return false;
-    if (memcmp(h, "RTNP", 4) != 0) return false;
-    type = (uint8_t)h[5];
-    sid = ((uint32_t)(uint8_t)h[8] << 24) | ((uint32_t)(uint8_t)h[9] << 16) |
-          ((uint32_t)(uint8_t)h[10] << 8) | (uint8_t)h[11];
-    uint16_t len = (uint16_t)((uint8_t)h[12] << 8 | (uint8_t)h[13]);
+    uint16_t flags = 0, len = 0;
+    if (!rtnp::decodeHeader(h, type, flags, sid, len)) return false;
     payload.resize(len);
     if (len && !readAll(fd, &payload[0], len)) return false;
     return true;
@@ -214,14 +208,14 @@ int openStreamTo(const ProxyDeps& deps, const std::string& devid, const std::str
         std::string open = rtnpStr(devid);
         open += rtnpStr(host);
         put16(open, (uint16_t)port);
-        sendFrame(fd, 0x10, 1, open, rtnp::OPEN_LAN);
+        sendFrame(fd, rtnp::OPEN, 1, open, rtnp::OPEN_LAN);
     } else {
         std::string open = rtnpStr(devid);
         put16(open, (uint16_t)port);
-        sendFrame(fd, 0x10, 1, open);
+        sendFrame(fd, rtnp::OPEN, 1, open);
     }
-    if (!recvFrame(fd, t, sid, p) || t != 0x11) {
-        if (t == 0x12 && p.size() > 2) {
+    if (!recvFrame(fd, t, sid, p) || t != rtnp::OPEN_OK) {
+        if (t == rtnp::OPEN_FAIL && p.size() > 2) {
             // OPEN_FAIL: u16 code + str msg
             err = "open failed: " + p.substr(4);
         } else {
@@ -336,7 +330,7 @@ int openStreamSocket(const ProxyDeps& deps, const std::string& devid, const std:
             while (off < (size_t)n) {
                 size_t got = 0;
                 if (!br->takeCredit((size_t)n - off, got)) return;
-                br->send(0x13, 1, std::string(buf + off, got));
+                br->send(rtnp::DATA, 1, std::string(buf + off, got));
                 off += got;
             }
         }
@@ -349,20 +343,20 @@ int openStreamSocket(const ProxyDeps& deps, const std::string& devid, const std:
         uint32_t sid = 0;
         std::string p;
         while (recvFrame(br->relay_fd, t, sid, p)) {
-            if (t == 0x13) {
+            if (t == rtnp::DATA) {
                 // 窗口等本地真正写出去再回，形成端到端背压；
                 // 立刻 ack 会让 relay 的发送缓冲被撑爆（16MB 上限直接断链）。
                 if (!p.empty()) br->pushLocal(p.data(), p.size(), sid);
                 continue;
             }
-            if (t == 0x14 && p.size() >= 4) {
+            if (t == rtnp::WINDOW && p.size() >= 4) {
                 // relay/agent 给的发送额度
                 uint32_t n = ((uint32_t)(uint8_t)p[0] << 24) | ((uint32_t)(uint8_t)p[1] << 16) |
                              ((uint32_t)(uint8_t)p[2] << 8) | (uint8_t)p[3];
                 br->addCredit(n);
                 continue;
             }
-            if (t == 0x15 || t == 0x16) break;   // CLOSE / RST
+            if (t == rtnp::CLOSE || t == rtnp::RESET) break;   // CLOSE / RST
         }
         br->die();
     }).detach();
@@ -391,7 +385,7 @@ int openStreamSocket(const ProxyDeps& deps, const std::string& devid, const std:
             }
             std::string w;
             put32(w, (uint32_t)one.data.size());
-            br->send(0x14, one.sid, w);
+            br->send(rtnp::WINDOW, one.sid, w);
         }
     }).detach();
 
@@ -410,9 +404,9 @@ int openTtyStream(const ProxyDeps& deps, const std::string& devid, const std::st
     op.push_back((char)data_bits);
     op.push_back(parity);
     op.push_back((char)stop_bits);
-    sendFrame(fd, 0x10, 1, op, flags);
-    if (!recvFrame(fd, t, sid, p) || t != 0x11) {
-        err = (t == 0x12 && p.size() > 2) ? ("open failed: " + p.substr(4)) : "open failed";
+    sendFrame(fd, rtnp::OPEN, 1, op, flags);
+    if (!recvFrame(fd, t, sid, p) || t != rtnp::OPEN_OK) {
+        err = (t == rtnp::OPEN_FAIL && p.size() > 2) ? ("open failed: " + p.substr(4)) : "open failed";
         logf_w_("[proxy] open %s rejected: %s%s", devid.c_str(), err.c_str(),
                 ridSuffix(deps).c_str());
         close(fd);
@@ -430,9 +424,9 @@ static int openBuiltinStream(const ProxyDeps& deps, const std::string& devid, ui
     uint8_t t; uint32_t sid; std::string p;
     std::string op = rtnpStr(devid);
     op += payload;
-    sendFrame(fd, 0x10, 1, op, flags);
-    if (!recvFrame(fd, t, sid, p) || t != 0x11) {
-        err = (t == 0x12 && p.size() > 2) ? ("open failed: " + p.substr(4)) : "open failed";
+    sendFrame(fd, rtnp::OPEN, 1, op, flags);
+    if (!recvFrame(fd, t, sid, p) || t != rtnp::OPEN_OK) {
+        err = (t == rtnp::OPEN_FAIL && p.size() > 2) ? ("open failed: " + p.substr(4)) : "open failed";
         logf_w_("[proxy] open %s rejected: %s%s", devid.c_str(), err.c_str(),
                 ridSuffix(deps).c_str());
         close(fd);

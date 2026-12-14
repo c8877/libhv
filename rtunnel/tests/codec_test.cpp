@@ -74,6 +74,32 @@ int main(void) {
         CHECK(rtnp::OTA_APPLY == 0x30 && rtnp::OTA_APPLY_ACK == 0x31, "OTA 帧编号固定");
     }
 
+    // 6) 共享帧头编解码：管理面代理与 codec 用同一份布局
+    {
+        uint8_t h[rtnp::HEADER_SIZE];
+        rtnp::encodeHeader(h, rtnp::DATA, 0x1234, 0x01020304u, 300);
+        CHECK(memcmp(h, "RTNP", 4) == 0, "encodeHeader 写 magic");
+        CHECK(h[4] == rtnp::VERSION && h[5] == rtnp::DATA, "encodeHeader 写 version/type");
+        uint8_t type = 0;
+        uint16_t flags = 0, len = 0;
+        uint32_t sid = 0;
+        CHECK(rtnp::decodeHeader(h, type, flags, sid, len), "decodeHeader 接受自己写的帧头");
+        CHECK(type == rtnp::DATA && flags == 0x1234 && sid == 0x01020304u && len == 300,
+              "帧头字段往返一致");
+
+        uint8_t bad[rtnp::HEADER_SIZE];
+        memcpy(bad, h, sizeof(bad));
+        bad[0] = 'X';
+        CHECK(!rtnp::decodeHeader(bad, type, flags, sid, len), "magic 不对被拒");
+        memcpy(bad, h, sizeof(bad));
+        bad[4] = (uint8_t)(rtnp::VERSION + 1);
+        CHECK(!rtnp::decodeHeader(bad, type, flags, sid, len), "版本不对被拒");
+        memcpy(bad, h, sizeof(bad));
+        bad[12] = 0xFF;
+        bad[13] = 0xFF;
+        CHECK(!rtnp::decodeHeader(bad, type, flags, sid, len), "payload 超上限被拒");
+    }
+
     printf(failures ? "\n%d FAILED\n" : "\nall passed\n", failures);
     return failures ? 1 : 0;
 }

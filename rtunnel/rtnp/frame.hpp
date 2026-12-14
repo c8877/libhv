@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 
 namespace rtnp {
 
@@ -22,6 +23,51 @@ constexpr uint16_t MAX_PAYLOAD   = 32768;   // 单帧 payload 上限（HELLO_ACK
 constexpr uint32_t DEFAULT_CREDIT = 128 * 1024;
 constexpr uint32_t LOW_WATER      = 64 * 1024;
 constexpr uint32_t CONN_INFLIGHT  = 512 * 1024;
+constexpr char     MAGIC[4]      = {'R', 'T', 'N', 'P'};
+
+// ---------------------------------------------------------------- 帧头
+// 布局只在这里定义：codec 的解帧器和管理面代理（proxy_util）都调这两个函数。
+// 之前代理侧自己拼 "RTNP"+1，版本一改就会静默不兼容。
+
+inline void put16be(uint8_t* p, uint16_t v) {
+    p[0] = (uint8_t)(v >> 8);
+    p[1] = (uint8_t)v;
+}
+inline void put32be(uint8_t* p, uint32_t v) {
+    p[0] = (uint8_t)(v >> 24);
+    p[1] = (uint8_t)(v >> 16);
+    p[2] = (uint8_t)(v >> 8);
+    p[3] = (uint8_t)v;
+}
+inline uint16_t get16be(const uint8_t* p) { return (uint16_t)((p[0] << 8) | p[1]); }
+inline uint32_t get32be(const uint8_t* p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+}
+
+// 写帧头（out 至少 HEADER_SIZE 字节）；payload 由调用方紧跟其后写。
+inline void encodeHeader(uint8_t* out, uint8_t type, uint16_t flags, uint32_t sid, uint16_t len) {
+    memcpy(out, MAGIC, 4);
+    out[4] = (uint8_t)VERSION;
+    out[5] = type;
+    put16be(out + 6, flags);
+    put32be(out + 8, sid);
+    put16be(out + 12, len);
+    put16be(out + 14, 0);
+}
+
+// 校验并解析帧头；magic/version/reserved/长度上限任一不对返回 false。
+inline bool decodeHeader(const uint8_t* in, uint8_t& type, uint16_t& flags, uint32_t& sid,
+                         uint16_t& len) {
+    if (memcmp(in, MAGIC, 4) != 0) return false;
+    if (in[4] != (uint8_t)VERSION) return false;
+    flags = get16be(in + 6);
+    sid = get32be(in + 8);
+    len = get16be(in + 12);
+    if (get16be(in + 14) != 0) return false;
+    if (len > MAX_PAYLOAD) return false;
+    type = in[5];
+    return true;
+}
 
 // type
 enum Type : uint8_t {

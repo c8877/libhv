@@ -17,11 +17,6 @@ static int buf_reserve(void** pdata, size_t* cap, size_t need) {
     return 0;
 }
 
-static uint16_t rd16(const uint8_t* p) { return (uint16_t)((p[0] << 8) | p[1]); }
-static uint32_t rd32(const uint8_t* p) {
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
-}
-
 // ---------------------------------------------------------------- Buffer
 
 Buffer::~Buffer() { free(data); }
@@ -46,18 +41,11 @@ int Decoder::next(Frame& out) {
     if (in_.len < HEADER_SIZE) return 0;
 
     const uint8_t* p = in_.data;
-    if (memcmp(p, "RTNP", 4) != 0) return -1;
-    if (p[4] != VERSION) return -1;
-
-    uint16_t flags = rd16(p + 6);
-    uint32_t sid   = rd32(p + 8);
-    uint16_t len   = rd16(p + 12);
-    uint16_t rsv   = rd16(p + 14);
-    if (rsv != 0) return -1;
-    if (len > MAX_PAYLOAD) return -1;
+    uint16_t flags = 0, len = 0;
+    uint32_t sid = 0;
+    if (!decodeHeader(p, out.type, flags, sid, len)) return -1;
     if (in_.len < HEADER_SIZE + len) return 0;
 
-    out.type    = p[5];
     out.flags   = flags;
     out.sid     = sid;
     out.len     = len;
@@ -130,12 +118,12 @@ uint8_t Reader::u8() {
 
 uint16_t Reader::u16() {
     const uint8_t* p = take(2);
-    return p ? rd16(p) : 0;
+    return p ? get16be(p) : 0;
 }
 
 uint32_t Reader::u32() {
     const uint8_t* p = take(4);
-    return p ? rd32(p) : 0;
+    return p ? get32be(p) : 0;
 }
 
 uint64_t Reader::u64() {
@@ -167,19 +155,7 @@ std::string Reader::strBytes() {
 int send(hio_t* io, uint8_t type, uint32_t sid, const void* payload, uint16_t len, uint16_t flags) {
     if (len > MAX_PAYLOAD) return -1;
     uint8_t head[HEADER_SIZE];
-    memcpy(head, "RTNP", 4);
-    head[4] = VERSION;
-    head[5] = type;
-    head[6] = (uint8_t)(flags >> 8);
-    head[7] = (uint8_t)flags;
-    head[8]  = (uint8_t)(sid >> 24);
-    head[9]  = (uint8_t)(sid >> 16);
-    head[10] = (uint8_t)(sid >> 8);
-    head[11] = (uint8_t)sid;
-    head[12] = (uint8_t)(len >> 8);
-    head[13] = (uint8_t)len;
-    head[14] = 0;
-    head[15] = 0;
+    encodeHeader(head, type, flags, sid, len);
 
     // NOTE: hio_write 返回本次立刻写出的字节数，未写完的部分由 libhv 入队；
     // 只有返回负值才是真错误，不能把 nwrite < len 当失败（否则会重发导致重复数据）。

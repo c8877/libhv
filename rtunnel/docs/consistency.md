@@ -18,7 +18,7 @@
 
 ## 1. 同一能力多套实现
 
-### A1. RTNP 帧编解码有两套，其中一套把协议常量写死在代码里
+### A1. RTNP 帧编解码有两套，其中一套把协议常量写死在代码里（已处理）
 
 - 正式实现：`rtnp/codec.cpp`（`Buffer/Decoder/Writer/Reader`），agent、client、relay 的
   `terminal.cpp` 都用它，帧头常量在 `rtnp/frame.hpp`。
@@ -28,6 +28,15 @@
   但 `HEADER_SIZE`、`VERSION` 是字面量。协议升级时这里不会被编译器提醒。
 - 建议：`proxy_util` 改用 `rtnp::Writer` / `rtnp::Decoder`；最低限度也把 `"RTNP"`、`1`、`16`
   换成 `rtnp` 的常量。这一组改动面小，收益是“协议只有一处定义”。
+
+- **已处理**：帧头编解码收进 `rtnp/frame.hpp` 的 `encodeHeader` / `decodeHeader`
+  （magic/version/reserved/长度上限一处校验），`codec.cpp` 的 `send` 与 `Decoder::next`、
+  `proxy_util.cpp` 的 `sendFrame` / `recvFrame` 都改用它；代理里的 `0x10…0x16` 换成
+  `rtnp::OPEN/OPEN_OK/OPEN_FAIL/DATA/WINDOW/CLOSE/RESET`。
+- 顺带发现第三份解析：`relay/admin/backend/device/api_proxy_ws.cpp:47` 内联的
+  “读 16 字节 + 比较 RTNP” 也改成 `decodeHeader`（它还多了一层 payload 上限校验）。
+- 回归：`tests/codec_test.cpp` 增加帧头往返与 magic/版本/超长拒绝用例，`rtnp-codec-test` 全过；
+  `admin/terminal`、`permission_e2e.py`（含 `/device/<devid>/<port>/` 代理）通过。
 
 ### A2. “单个 HTML + gzip + ETag”的静态站点托管有三份（协商已合并）
 
@@ -318,7 +327,7 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 | 优先级 | 条目 | 状态 | 原因 |
 |---|---|---|---|
 | P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | 全部已处理 | 直接决定“装没装上”和“包里是不是新页面” |
-| P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | 未开始 | 协议与通道分叉，改动时容易只改一半 |
+| P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | A1/A2 已处理，A6/A7 未开始 | 协议与通道分叉，改动时容易只改一半 |
 | P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | 未开始 | 纯可维护性，改动面大但风险低 |
 | P3 | 第 2、3 节其余条目 | 未开始 | 文档与流程，随手可做 |
 

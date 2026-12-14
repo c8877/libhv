@@ -2,6 +2,7 @@
 #include "core/admin_server.hpp"
 #include "core/ws_hub.hpp"
 #include "device/proxy_util.hpp"
+#include "rtnp/frame.hpp"
 #include "common/logging.hpp"
 #include "http/WebSocketParser.h"
 #include "http/wsdef.h"
@@ -43,16 +44,18 @@ void wsProxyReadCb(hio_t* io, void* buf, int n) {
     if (!s || n <= 0) return;
     s->rtnpbuf.append((char*)buf, (size_t)n);
     while (!s->closed) {
-        if (s->rtnpbuf.size() < 16) break;
-        if (s->rtnpbuf.compare(0, 4, "RTNP") != 0) { s->rtnpbuf.clear(); break; }
-        uint8_t type = (uint8_t)s->rtnpbuf[5];
-        uint32_t sid = ((uint32_t)(uint8_t)s->rtnpbuf[8] << 24) | ((uint32_t)(uint8_t)s->rtnpbuf[9] << 16) |
-                       ((uint32_t)(uint8_t)s->rtnpbuf[10] << 8) | (uint8_t)s->rtnpbuf[11];
-        uint16_t len = (uint16_t)((uint8_t)s->rtnpbuf[12] << 8 | (uint8_t)s->rtnpbuf[13]);
-        if (s->rtnpbuf.size() < (size_t)16 + len) break;
-        std::string payload = s->rtnpbuf.substr(16, len);
-        s->rtnpbuf.erase(0, 16 + len);
-        if (type == 0x13 && !payload.empty()) {
+        if (s->rtnpbuf.size() < rtnp::HEADER_SIZE) break;
+        uint8_t type = 0;
+        uint16_t flags = 0, len = 0;
+        uint32_t sid = 0;
+        if (!rtnp::decodeHeader((const uint8_t*)s->rtnpbuf.data(), type, flags, sid, len)) {
+            s->rtnpbuf.clear();
+            break;
+        }
+        if (s->rtnpbuf.size() < (size_t)rtnp::HEADER_SIZE + len) break;
+        std::string payload = s->rtnpbuf.substr(rtnp::HEADER_SIZE, len);
+        s->rtnpbuf.erase(0, rtnp::HEADER_SIZE + len);
+        if (type == rtnp::DATA && !payload.empty()) {
             if (s->parser && s->parser->FeedRecvData(payload.data(), payload.size()) < 0) {
                 if (s->ws && s->ws->isConnected()) s->ws->close();
                 s->closed = true;
