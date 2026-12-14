@@ -13,6 +13,17 @@
 #         5 包校验失败, 6 版本降级且未加 --force, 7 重启后健康检查失败已回滚
 set -eu
 
+# 公共安装原语（随包分发）：包目录里取，缺了再退到已安装的 prefix，供 --status/--rollback 用。
+_inst_dir=$(cd "$(dirname "$0")" 2>/dev/null && pwd) || _inst_dir=
+if [ -n "$_inst_dir" ] && [ -f "$_inst_dir/install_common.sh" ]; then
+    . "$_inst_dir/install_common.sh"
+elif [ -f /opt/rtunnel/relay/install_common.sh ]; then
+    . /opt/rtunnel/relay/install_common.sh
+else
+    echo "缺少 install_common.sh：请用包目录里的 install.sh（不要单独拷贝脚本）" >&2
+    exit 2
+fi
+
 PREFIX=${RTUNNEL_RELAY_PREFIX:-/opt/rtunnel/relay}
 STATE_DIR=${RTUNNEL_RELAY_STATE_DIR:-}
 CONF_DIR=${RTUNNEL_CONF_DIR:-}
@@ -78,7 +89,7 @@ if [ "$(id -u)" != 0 ] && [ "$PREFIX" = "/opt/rtunnel/relay" ]; then
 fi
 
 if [ "$ACTION" = status ]; then
-    cur=$(readlink "$BIN/rtunnel-relay" 2>/dev/null || true)
+    cur=$(inst_current_target "$BIN/rtunnel-relay")
     echo "prefix:   $PREFIX"
     echo "current:  ${cur:-未安装}"
     if [ -f "$STATE/previous" ]; then
@@ -118,22 +129,8 @@ restart_unit() {
     return 1
 }
 
-do_rollback() {
-    prev=$(cut -f1 "$STATE/previous" 2>/dev/null || true)
-    if [ -z "$prev" ] || [ ! -f "$BIN/$prev" ]; then
-        echo "回滚目标不存在: ${prev:-无}" >&2
-        return 4
-    fi
-    tmp=$BIN/.rtunnel-relay.$$
-    rm -f "$tmp"
-    ln -s "$prev" "$tmp"
-    mv -f "$tmp" "$BIN/rtunnel-relay"
-    echo "已切换到 $prev"
-    return 0
-}
-
 if [ "$ACTION" = rollback ]; then
-    do_rollback || exit 4
+    inst_rollback "$BIN" rtunnel-relay "$STATE/previous" || exit 4
     if [ "$RESTART" = 1 ]; then
         restart_unit || { echo "回滚后服务仍未起来，请检查 journalctl -u $UNIT" >&2; exit 7; }
     fi
@@ -145,13 +142,9 @@ fi
 [ -f "$PKG_DIR/bin/rtunnel-relay" ] || { echo "包内缺少 bin/rtunnel-relay" >&2; exit 4; }
 [ -f "$PKG_DIR/install.sh" ] || { echo "包内缺少 install.sh" >&2; exit 4; }
 
-# manifest 解析：只取需要的字段，不依赖 jq
-json_str() {
-    sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PKG_DIR/manifest.json" | head -1
-}
-M_NAME=$(json_str name)
-M_VERSION=$(json_str version)
-M_ARCH=$(json_str arch)
+M_NAME=$(inst_manifest_field "$PKG_DIR" name)
+M_VERSION=$(inst_manifest_field "$PKG_DIR" version)
+M_ARCH=$(inst_manifest_field "$PKG_DIR" arch)
 [ "$M_NAME" = "rtunnel-relay" ] || { echo "manifest name 不是 rtunnel-relay: $M_NAME" >&2; exit 5; }
 [ -n "$M_VERSION" ] && [ -n "$M_ARCH" ] || { echo "manifest 缺少 version/arch" >&2; exit 5; }
 
@@ -162,17 +155,8 @@ if [ "${RTUNNEL_IGNORE_ARCH:-0}" != 1 ] && [ "$M_ARCH" != "$HOST_ARCH" ]; then
     exit 5
 fi
 
-# 包内文件校验（manifest.files 里的 sha256）
-verify_files() {
-    [ -f "$PKG_DIR/manifest.json" ] || return 0
-    # 用 sed/grep 提取 "路径": {"sha256":"..."} 太脆，这里交给可选的 sha256sum 校验清单
-    [ -f "$PKG_DIR/SHA256SUMS" ] || return 0
-    ( cd "$PKG_DIR" && sha256sum -c SHA256SUMS >/dev/null ) || {
-        echo "包内文件 sha256 校验失败" >&2
-        return 5
-    }
-}
-verify_files || exit 5
+# 包内文件校验（SHA256SUMS 清单，缺清单视为通过）
+inst_verify_sums "$PKG_DIR" || { echo "包内文件 sha256 校验失败" >&2; exit 5; }
 
 chmod 0755 "$PKG_DIR/bin/rtunnel-relay"
 
@@ -180,16 +164,10 @@ got=$("$PKG_DIR/bin/rtunnel-relay" --version 2>/dev/null | tr -d '\r\n' || true)
 [ "$got" = "$M_VERSION" ] || { echo "版本自检失败: 期望 $M_VERSION，实际 ${got:-无法执行}" >&2; exit 5; }
 
 # 拒绝降级（除非 --force）：当前版本从软链名解析
-CUR_TARGET=$(readlink "$BIN/rtunnel-relay" 2>/dev/null || true)
+CUR_TARGET=$(inst_current_target "$BIN/rtunnel-relay")
 CUR_TARGET=${CUR_TARGET##*/}
-CUR_VER=${CUR_TARGET#rtunnel-relay-}
-if [ "$FORCE" != 1 ] && [ -n "$CUR_VER" ] && [ "$CUR_VER" != "$M_VERSION" ]; then
-    lower=$(printf '%s\n%s\n' "$CUR_VER" "$M_VERSION" | sort -V | head -1)
-    if [ "$lower" = "$M_VERSION" ]; then
-        echo "拒绝降级: 当前 $CUR_VER -> 目标 $M_VERSION（加 --force 可覆盖）" >&2
-        exit 6
-    fi
-fi
+CUR_VER=$(inst_version_of "$CUR_TARGET" rtunnel-relay)
+inst_refuse_downgrade "$CUR_VER" "$M_VERSION" "$FORCE" || exit 6
 
 mkdir -p "$BIN" "$STATE" "$PREFIX/service" "$CONF_DIR" "$STATE_DIR"
 
@@ -210,6 +188,8 @@ fi
 # 3. install.sh 复制到 prefix，设备上日常 --status/--rollback 无需保留包目录
 cp "$PKG_DIR/install.sh" "$PREFIX/install.sh"
 chmod 0755 "$PREFIX/install.sh"
+cp "$PKG_DIR/install_common.sh" "$PREFIX/install_common.sh"
+chmod 0644 "$PREFIX/install_common.sh"
 # 自举脚本副本：设备上可继续用同一个脚本升级其它组件
 if [ -f "$PKG_DIR/bin/rt-bootstrap.sh" ]; then
     cp "$PKG_DIR/bin/rt-bootstrap.sh" "$PREFIX/rt-bootstrap.sh"
@@ -274,22 +254,11 @@ fi
 printf '%s\n' "$UNIT" > "$STATE/unit"
 
 # 7. 原子切换软链
-tmp=$BIN/.rtunnel-relay.$$
-rm -f "$tmp"
-ln -s "$NEW_TARGET" "$tmp"
-mv -f "$tmp" "$BIN/rtunnel-relay"
+inst_switch_link "$BIN" rtunnel-relay "$NEW_TARGET"
 
 # 8. 只保留当前与上一个
-keep1=$NEW_TARGET
 keep2=$(cut -f1 "$STATE/previous" 2>/dev/null || true)
-for f in "$BIN"/rtunnel-relay-*; do
-    [ -f "$f" ] || continue
-    b=${f##*/}
-    [ "$b" = "$keep1" ] && continue
-    [ -n "$keep2" ] && [ "$b" = "$keep2" ] && continue
-    case "$b" in .*) continue ;; esac
-    rm -f "$f"
-done
+inst_prune "$BIN" "rtunnel-relay-*" "$NEW_TARGET" "$keep2"
 
 echo "INSTALLED=$BIN/$NEW_TARGET"
 
@@ -298,7 +267,7 @@ if [ "$START" = 1 ]; then
         echo "已启动 $UNIT"
     else
         echo "启动失败，尝试回滚" >&2
-        if do_rollback; then
+        if inst_rollback "$BIN" rtunnel-relay "$STATE/previous"; then
             restart_unit || true
             exit 7
         fi
@@ -309,7 +278,7 @@ elif [ "$RESTART" = 1 ]; then
         echo "已重启 $UNIT"
     else
         echo "重启后健康检查失败，回滚到上一版" >&2
-        if do_rollback; then
+        if inst_rollback "$BIN" rtunnel-relay "$STATE/previous"; then
             if restart_unit; then
                 echo "已回滚并恢复运行" >&2
             fi

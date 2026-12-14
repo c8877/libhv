@@ -24,6 +24,7 @@
 ```
 rtunnel-relay-<ver>-<arch>/
 ├── install.sh                     唯一入口，幂等，支持 --status/--rollback
+├── install_common.sh              三个 install.sh 共用的原语（manifest 解析/校验/切链/回滚/清理）
 ├── manifest.json                  name/version/arch/binary
 ├── SHA256SUMS                     包内文件校验清单（install.sh 会核对）
 ├── bin/
@@ -36,19 +37,29 @@ rtunnel-relay-<ver>-<arch>/
 └── service/rtunnel-relay.service  @PREFIX@/@STATE_DIR@/@FRONTEND_ARGS@ 由 install.sh 渲染
 
 rtunnel-client-<ver>-<arch>/
+├── install.sh
+├── install_common.sh
 ├── bin/rtunnel-client
 ├── bin/rt-bootstrap.sh
 ├── etc/client.args.example        RT / ATK_FILE / SERVER / TOKEN
 └── service/rtunnel-client-socks.service   可选常驻 SOCKS
 
 rtunnel-agent-<ver>-<arch>/        （文件名 rtunnel-agent-<lite|web>-<ver>-<arch>.tar.gz）
+├── install.sh
+├── install_common.sh
 ├── bin/rtunnel-agent             统一入口名；variant 只写在 manifest
 ├── bin/agent-boot-check.sh
-├── bin/rtunnel-client
 ├── bin/rt-bootstrap.sh
+├── bin/rtunnel-client
+├── bin/rtunnel-agent-root        root 辅助可执行文件（仅 root 安装时落到 /opt/rtunnel/agent-root）
 ├── etc/rtunnel-agent.json
-└── service/rtunnel-agent.service
+├── plugins/                      随包插件（<id>/lib<id>.so + plugin.json + README.md）
+└── service/rtunnel-agent{,-root}.service
 ```
+
+- 三个包都带 `install_common.sh`，`install.sh` 从脚本同目录引入它，安装后再复制到 prefix：
+  设备上单独执行 `$PREFIX/install.sh --status/--rollback` 不依赖包目录。**不要单独拷贝
+  `install.sh`**——缺了公共库会直接退出 2（这是有意的：宁可报错，也不要跑一份少了校验的旧脚本）。
 
 - 压缩：`tar --format=ustar | gzip -9 -n`，同时产出 `<pkg>.tar.gz.sha256`
 - agent 的文件名保留 `lite|web`，因为 OTA 页面按文件名选择变体；解压目录不带 variant（spec 要求的统一布局）

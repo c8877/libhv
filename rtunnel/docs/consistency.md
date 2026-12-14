@@ -83,7 +83,7 @@
   不再用 `file -b` 的本地化输出）。`api_install.cpp` 的 `archCandidates` 仍在 relay 侧（要按
   设备实际上是哪个名字挑包），暂未合并，避免为了统一而把包目录约定绑死在 C++ 里。
 
-### A5. relay / client 的 `install.sh` 是近亲复制，原子软链切换有 11 份
+### A5. relay / client 的 `install.sh` 是近亲复制，原子软链切换有 11 份（已处理）
 
 - `relay/install.sh:121` 与 `client/install.sh:86` 的 `do_rollback()` 除了链接名完全一致；
 - manifest 解析 `json_str()`、`M_NAME/M_VERSION/M_ARCH` 校验、版本自检、架构校验（`relay:166` / `client:119`）
@@ -93,6 +93,14 @@
   `agent/agent-boot-check.sh:45` 共 11 处。
 - 建议：`deploy/lib/install_common.sh`：`manifest_field()`、`verify_pkg()`、`switch_link()`、`rollback()`。
   三个 `install.sh` 保留各自的主体（unit、路径、权限确实不同），只共享这四件事。
+
+- **已处理**：公共段落到 `deploy/lib/install_common.sh`（`inst_manifest_field` / `inst_verify_sums` /
+  `inst_current_target` / `inst_version_of` / `inst_refuse_downgrade` / `inst_switch_link` /
+  `inst_rollback` / `inst_prune`），三个 `install.sh` 都从脚本同目录引入，打包时随包复制，
+  安装后复制到 prefix（`--status/--rollback` 用 prefix 那份）。install.sh 主体（unit、路径、
+  权限、插件、helper）保持各自一份——这三件事确实不同，合成一个脚本只会更难读。
+  `agent-boot-check.sh:45` 的切链没并入：它在开机自检里用 `set -e` 直切，依赖 lib 会让
+  自检脚本多一个必须先有文件的前提，收益不值。
 
 ### A6. 服务管理有两条通道，一条已无页面使用
 
@@ -290,7 +298,7 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 
 | 优先级 | 条目 | 状态 | 原因 |
 |---|---|---|---|
-| P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | A4 已处理、B1 已处理 | 直接决定“装没装上”和“包里是不是新页面” |
+| P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | A4/A5/B1 已处理、A3 未开始 | 直接决定“装没装上”和“包里是不是新页面” |
 | P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | 未开始 | 协议与通道分叉，改动时容易只改一半 |
 | P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | 未开始 | 纯可维护性，改动面大但风险低 |
 | P3 | 第 2、3 节其余条目 | 未开始 | 文档与流程，随手可做 |

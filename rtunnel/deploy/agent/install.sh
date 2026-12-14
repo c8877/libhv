@@ -8,6 +8,17 @@
 #   install.sh --status [--prefix DIR]
 set -eu
 
+# 公共安装原语（随包分发）：包目录里取，缺了再退到已安装的 prefix，供 --status/--rollback 用。
+_inst_dir=$(cd "$(dirname "$0")" 2>/dev/null && pwd) || _inst_dir=
+if [ -n "$_inst_dir" ] && [ -f "$_inst_dir/install_common.sh" ]; then
+    . "$_inst_dir/install_common.sh"
+elif [ -f /opt/rtunnel/agent/install_common.sh ]; then
+    . /opt/rtunnel/agent/install_common.sh
+else
+    echo "缺少 install_common.sh：请用包目录里的 install.sh（不要单独拷贝脚本）" >&2
+    exit 2
+fi
+
 # 精简系统的非登录 shell（ssh 执行命令、systemd 拉起）PATH 往往只有 /usr/bin:/bin，
 # 而 useradd/setcap 在 /usr/sbin 下。不补 PATH 时这些调用直接 127，被 `|| true` 吞掉，
 # 最后 unit 里的 User= 指向不存在的账号：systemd 报 217/USER，部署侧只看到「设备没上线」
@@ -146,7 +157,7 @@ if [ "$(id -u)" != 0 ] && [ "$PREFIX" = "/opt/rtunnel/agent" ]; then
 fi
 
 if [ "$ACTION" = status ]; then
-    cur=$(readlink "$BIN/rtunnel-agent" 2>/dev/null || true)
+    cur=$(inst_current_target "$BIN/rtunnel-agent")
     echo "prefix:   $PREFIX"
     echo "current:  ${cur:-未安装}"
     if [ -f "$STATE/previous" ]; then
@@ -159,15 +170,9 @@ if [ "$ACTION" = status ]; then
 fi
 
 if [ "$ACTION" = rollback ]; then
-    [ -f "$STATE/previous" ] || { echo "没有可回滚的版本" >&2; exit 4; }
-    prev=$(cut -f1 "$STATE/previous")
-    [ -n "$prev" ] && [ -f "$BIN/$prev" ] || { echo "回滚目标不存在: $prev" >&2; exit 4; }
-    tmp=$BIN/.rtunnel-agent.$$
-    rm -f "$tmp"
-    ln -s "$prev" "$tmp"
-    mv -f "$tmp" "$BIN/rtunnel-agent"
+    inst_rollback "$BIN" rtunnel-agent "$STATE/previous" || exit 4
     rm -f "$STATE/pending"
-    echo "已回滚到 $prev；执行 systemctl restart $UNIT 生效"
+    echo "已回滚到 $(inst_current_target "$BIN/rtunnel-agent")；执行 systemctl restart $UNIT 生效"
     exit 0
 fi
 
@@ -187,20 +192,15 @@ fi
     exit 2
 }
 
-manifest_field() {
-    [ -f "$PKG_DIR/manifest.json" ] || return 0
-    sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PKG_DIR/manifest.json" | head -1
-}
-
 if [ -z "$VARIANT" ]; then
-    VARIANT=$(manifest_field variant)
+    VARIANT=$(inst_manifest_field "$PKG_DIR" variant)
 fi
 [ -n "$VARIANT" ] || { echo "包内 manifest.json 没有 variant，请用 --variant 指定 lite|web" >&2; exit 2; }
 case "$VARIANT" in lite|web) ;; *) echo "variant 必须是 lite 或 web" >&2; exit 2 ;; esac
 
 # 版本可以从 manifest.json 取；OTA 会显式传 --version
 if [ -z "$VERSION" ]; then
-    VERSION=$(manifest_field version)
+    VERSION=$(inst_manifest_field "$PKG_DIR" version)
 fi
 [ -n "$VERSION" ] || { echo "缺少 --version，且 manifest.json 里没有版本" >&2; exit 2; }
 
@@ -250,8 +250,9 @@ if [ "$(id -u)" != 0 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] &&
 fi
 
 # 校验包内所有文件后再安装；安装阶段不信任单独声明的版本或兼容指纹。
-[ -f "$PKG_DIR/SHA256SUMS" ] &&
-( cd "$PKG_DIR" && sha256sum -c SHA256SUMS >/dev/null ) || {
+# agent 包必须带校验清单（INST_SUMS_REQUIRED=1），缺清单直接拒绝。
+INST_SUMS_REQUIRED=1
+inst_verify_sums "$PKG_DIR" || {
     echo "包内文件 sha256 校验失败或缺少校验清单" >&2
     exit 4
 }
@@ -379,6 +380,8 @@ cp "$PKG_DIR/bin/agent-boot-check.sh" "$BIN/agent-boot-check.sh"
 chmod 0755 "$BIN/agent-boot-check.sh"
 cp "$PKG_DIR/install.sh" "$PREFIX/install.sh"
 chmod 0755 "$PREFIX/install.sh"
+cp "$PKG_DIR/install_common.sh" "$PREFIX/install_common.sh"
+chmod 0644 "$PREFIX/install_common.sh"
 # 自举脚本副本：设备上可继续用同一个脚本升级其它组件
 if [ -f "$PKG_DIR/bin/rt-bootstrap.sh" ]; then
     cp "$PKG_DIR/bin/rt-bootstrap.sh" "$PREFIX/rt-bootstrap.sh"
@@ -618,22 +621,10 @@ if [ "$(id -u)" = 0 ] && [ "$RUN_USER" != root ] && id -u "$RUN_USER" >/dev/null
 fi
 
 # 6. 原子切换软链（mv 覆盖 symlink 走 rename，不存在空窗期）
-tmp=$BIN/.rtunnel-agent.$$
-rm -f "$tmp"
-ln -s "$NEW_TARGET" "$tmp"
-mv -f "$tmp" "$BIN/rtunnel-agent"
+inst_switch_link "$BIN" rtunnel-agent "$NEW_TARGET"
 
 # 7. 清理：只保留当前和上一个（回滚只需这两个）
-files=$(ls -1t "$BIN"/rtunnel-agent-*-* 2>/dev/null || true)
-i=0
-for f in $files; do
-    i=$((i + 1))
-    if [ "$i" -le 2 ]; then continue; fi
-    b=${f##*/}
-    if [ "$b" = "$NEW_TARGET" ]; then continue; fi
-    if [ -n "$OLD_TARGET" ] && [ "$b" = "$OLD_TARGET" ]; then continue; fi
-    rm -f "$f"
-done
+inst_prune "$BIN" "rtunnel-agent-*-*" "$NEW_TARGET" "$OLD_TARGET"
 
 echo "INSTALLED=$BIN/$NEW_TARGET"
 

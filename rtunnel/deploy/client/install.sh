@@ -12,6 +12,17 @@
 #         5 包校验失败, 6 版本降级且未加 --force
 set -eu
 
+# 公共安装原语（随包分发）：包目录里取，缺了再退到已安装的 prefix，供 --status/--rollback 用。
+_inst_dir=$(cd "$(dirname "$0")" 2>/dev/null && pwd) || _inst_dir=
+if [ -n "$_inst_dir" ] && [ -f "$_inst_dir/install_common.sh" ]; then
+    . "$_inst_dir/install_common.sh"
+elif [ -f /opt/rtunnel/client/install_common.sh ]; then
+    . /opt/rtunnel/client/install_common.sh
+else
+    echo "缺少 install_common.sh：请用包目录里的 install.sh（不要单独拷贝脚本）" >&2
+    exit 2
+fi
+
 PREFIX=${RTUNNEL_CLIENT_PREFIX:-/opt/rtunnel/client}
 BIN_DIR=${RTUNNEL_CLIENT_BIN_DIR:-/usr/local/bin}
 CONF_DIR=${RTUNNEL_CONF_DIR:-}
@@ -71,7 +82,7 @@ if [ "$(id -u)" != 0 ] && [ "$PREFIX" = "/opt/rtunnel/client" ]; then
 fi
 
 if [ "$ACTION" = status ]; then
-    cur=$(readlink "$BIN/rtunnel-client" 2>/dev/null || true)
+    cur=$(inst_current_target "$BIN/rtunnel-client")
     echo "prefix:   $PREFIX"
     echo "current:  ${cur:-未安装}"
     if [ -f "$STATE/previous" ]; then
@@ -83,22 +94,8 @@ if [ "$ACTION" = status ]; then
     exit 0
 fi
 
-do_rollback() {
-    prev=$(cut -f1 "$STATE/previous" 2>/dev/null || true)
-    if [ -z "$prev" ] || [ ! -f "$BIN/$prev" ]; then
-        echo "回滚目标不存在: ${prev:-无}" >&2
-        return 4
-    fi
-    tmp=$BIN/.rtunnel-client.$$
-    rm -f "$tmp"
-    ln -s "$prev" "$tmp"
-    mv -f "$tmp" "$BIN/rtunnel-client"
-    echo "已切换到 $prev"
-    return 0
-}
-
 if [ "$ACTION" = rollback ]; then
-    do_rollback || exit 4
+    inst_rollback "$BIN" rtunnel-client "$STATE/previous" || exit 4
     exit 0
 fi
 
@@ -107,12 +104,9 @@ fi
 [ -f "$PKG_DIR/bin/rtunnel-client" ] || { echo "包内缺少 bin/rtunnel-client" >&2; exit 4; }
 [ -f "$PKG_DIR/install.sh" ] || { echo "包内缺少 install.sh" >&2; exit 4; }
 
-json_str() {
-    sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PKG_DIR/manifest.json" | head -1
-}
-M_NAME=$(json_str name)
-M_VERSION=$(json_str version)
-M_ARCH=$(json_str arch)
+M_NAME=$(inst_manifest_field "$PKG_DIR" name)
+M_VERSION=$(inst_manifest_field "$PKG_DIR" version)
+M_ARCH=$(inst_manifest_field "$PKG_DIR" arch)
 [ "$M_NAME" = "rtunnel-client" ] || { echo "manifest name 不是 rtunnel-client: $M_NAME" >&2; exit 5; }
 [ -n "$M_VERSION" ] && [ -n "$M_ARCH" ] || { echo "manifest 缺少 version/arch" >&2; exit 5; }
 
@@ -122,27 +116,19 @@ if [ "${RTUNNEL_IGNORE_ARCH:-0}" != 1 ] && [ "$M_ARCH" != "$HOST_ARCH" ]; then
     exit 5
 fi
 
-if [ -f "$PKG_DIR/SHA256SUMS" ]; then
-    ( cd "$PKG_DIR" && sha256sum -c SHA256SUMS >/dev/null ) || {
-        echo "包内文件 sha256 校验失败" >&2
-        exit 5
-    }
-fi
+inst_verify_sums "$PKG_DIR" || {
+    echo "包内文件 sha256 校验失败" >&2
+    exit 5
+}
 
 chmod 0755 "$PKG_DIR/bin/rtunnel-client"
 got=$("$PKG_DIR/bin/rtunnel-client" --version 2>/dev/null | tr -d '\r\n' || true)
 [ "$got" = "$M_VERSION" ] || { echo "版本自检失败: 期望 $M_VERSION，实际 ${got:-无法执行}" >&2; exit 5; }
 
-CUR_TARGET=$(readlink "$BIN/rtunnel-client" 2>/dev/null || true)
+CUR_TARGET=$(inst_current_target "$BIN/rtunnel-client")
 CUR_TARGET=${CUR_TARGET##*/}
-CUR_VER=${CUR_TARGET#rtunnel-client-}
-if [ "$FORCE" != 1 ] && [ -n "$CUR_VER" ] && [ "$CUR_VER" != "$M_VERSION" ]; then
-    lower=$(printf '%s\n%s\n' "$CUR_VER" "$M_VERSION" | sort -V | head -1)
-    if [ "$lower" = "$M_VERSION" ]; then
-        echo "拒绝降级: 当前 $CUR_VER -> 目标 $M_VERSION（加 --force 可覆盖）" >&2
-        exit 6
-    fi
-fi
+CUR_VER=$(inst_version_of "$CUR_TARGET" rtunnel-client)
+inst_refuse_downgrade "$CUR_VER" "$M_VERSION" "$FORCE" || exit 6
 
 mkdir -p "$BIN" "$STATE" "$PREFIX/service" "$CONF_DIR"
 
@@ -154,6 +140,8 @@ mv -f "$tmp" "$BIN/$NEW_TARGET"
 
 cp "$PKG_DIR/install.sh" "$PREFIX/install.sh"
 chmod 0755 "$PREFIX/install.sh"
+cp "$PKG_DIR/install_common.sh" "$PREFIX/install_common.sh"
+chmod 0644 "$PREFIX/install_common.sh"
 # 一键 Web 控制台启动脚本：不属于版本化二进制，随包更新覆盖
 if [ -f "$PKG_DIR/bin/rtunnel-client-web" ]; then
     cp "$PKG_DIR/bin/rtunnel-client-web" "$BIN/rtunnel-client-web"
@@ -196,35 +184,17 @@ else
     rm -f "$STATE/previous"
 fi
 
-tmp=$BIN/.rtunnel-client.$$
-rm -f "$tmp"
-ln -s "$NEW_TARGET" "$tmp"
-mv -f "$tmp" "$BIN/rtunnel-client"
+inst_switch_link "$BIN" rtunnel-client "$NEW_TARGET"
 
 # /usr/local/bin 软链：目录不可写时只提示，不影响安装
 if [ -n "$BIN_DIR" ] && [ -d "$BIN_DIR" ] && [ -w "$BIN_DIR" ]; then
-    tmp=$BIN_DIR/.rtunnel-client.$$
-    rm -f "$tmp"
-    ln -s "$BIN/rtunnel-client" "$tmp" 2>/dev/null && mv -f "$tmp" "$BIN_DIR/rtunnel-client" || rm -f "$tmp"
+    inst_switch_link "$BIN_DIR" rtunnel-client "$BIN/rtunnel-client" || rm -f "$BIN_DIR/.rtunnel-client.$$"
     if [ -x "$BIN/rtunnel-client-web" ]; then
-        tmp=$BIN_DIR/.rtunnel-client-web.$$
-        rm -f "$tmp"
-        ln -s "$BIN/rtunnel-client-web" "$tmp" 2>/dev/null &&
-            mv -f "$tmp" "$BIN_DIR/rtunnel-client-web" || rm -f "$tmp"
+        inst_switch_link "$BIN_DIR" rtunnel-client-web "$BIN/rtunnel-client-web" || rm -f "$BIN_DIR/.rtunnel-client-web.$$"
     fi
 fi
 
-keep1=$NEW_TARGET
 keep2=$(cut -f1 "$STATE/previous" 2>/dev/null || true)
-for f in "$BIN"/rtunnel-client-*; do
-    [ -f "$f" ] || continue
-    b=${f##*/}
-    [ "$b" = "$keep1" ] && continue
-    [ -n "$keep2" ] && [ "$b" = "$keep2" ] && continue
-    # 启动脚本不是版本化二进制，不能跟着旧版本一起清掉
-    [ "$b" = "rtunnel-client-web" ] && continue
-    case "$b" in .*) continue ;; esac
-    rm -f "$f"
-done
+inst_prune "$BIN" "rtunnel-client-*" "$NEW_TARGET" "$keep2" rtunnel-client-web
 
 echo "INSTALLED=$BIN/$NEW_TARGET"

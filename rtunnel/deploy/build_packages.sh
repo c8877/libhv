@@ -98,6 +98,7 @@ build_relay() {
     fi
     cp "$ROOT/rtunnel/deploy/relay/install.sh" "$d/install.sh"
     chmod 0755 "$d/install.sh"
+    cp "$ROOT/rtunnel/deploy/lib/install_common.sh" "$d/install_common.sh"
     cp "$ROOT/rtunnel/deploy/rt-bootstrap.sh" "$d/bin/rt-bootstrap.sh"
     chmod 0755 "$d/bin/rt-bootstrap.sh"
     # 无 systemd 环境（容器、/tmp 手工部署）用它重启
@@ -134,6 +135,7 @@ build_client() {
     pkg_strip_bin "$d/bin/rtunnel-client"
     cp "$ROOT/rtunnel/deploy/client/install.sh" "$d/install.sh"
     chmod 0755 "$d/install.sh"
+    cp "$ROOT/rtunnel/deploy/lib/install_common.sh" "$d/install_common.sh"
     # 一键起本地 Web 控制台：默认 0.0.0.0:15111 + 随机 --web-token
     cp "$ROOT/rtunnel/deploy/client/rtunnel-client-web" "$d/bin/rtunnel-client-web"
     chmod 0755 "$d/bin/rtunnel-client-web"
