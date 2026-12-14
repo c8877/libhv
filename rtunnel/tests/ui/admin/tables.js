@@ -55,22 +55,9 @@ const h = require('../lib/harness')
     h.check(name + ' 无 JS 错误', errs.length === before, errs.slice(before))
   }
 
-  // 设备页网卡表：Element 本地排序
-  await h.openDevice(p, '网络')
-  await p.waitForSelector('.net-table', { timeout: 25000 })
-  await p.waitForTimeout(800)
-  const nicSortable = await p.locator('.net-table .el-table__header th.is-sortable').count()
-  h.check('网卡表头可排序', nicSortable > 0, nicSortable)
-  const names = () => p.locator('.net-table .el-table__body tbody tr td:nth-child(1)')
-    .allInnerTexts().then((a) => a.map((x) => x.trim()))
-  const n0 = await names()
-  await p.locator('.net-table .el-table__header th.is-sortable', { hasText: '网卡' }).click()
-  await p.waitForTimeout(600)
-  const n1 = await names()
-  h.check('网卡表排序生效',
-    n1.length === n0.length && n1.every((x, i) => i === 0 || n1[i - 1].localeCompare(x, 'zh-CN') <= 0), n1)
-  h.check('网卡表箭头出现',
-    (await p.locator('.net-table .el-table__header th.ascending, .net-table .el-table__header th.descending').count()) > 0)
+  // 设备页的网卡表已经并入 sysinfo-net 插件卡片，由 PluginCards 渲染；
+  // 该表的排序/筛选由 admin/plugin-net-variant 与 local/metrics 覆盖，
+  // 这里不再有独立的 "网络" 页签（2026-12 的运维入口收敛把 NetTab 删掉了）。
 
   h.check('无 JS 错误', errs.length === 0, errs.slice(0, 3))
   await b.close()
