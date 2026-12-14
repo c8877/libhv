@@ -123,21 +123,101 @@ if [ "$ACTION" = status ]; then
     exit 0
 fi
 
+# RELAY_ARGS 里实际生效的数据端口与管理台端口（只用于冲突提示与日志，不参与启动）
+conf_args() {
+    [ -r "$CONF_DIR/$CONF" ] || return 0
+    sed -n 's/^RELAY_ARGS="\(.*\)"$/\1/p' "$CONF_DIR/$CONF" | head -1
+}
+
+conf_ports() {
+    local a port admin
+    a=$(conf_args)
+    port=$(printf '%s\n' "$a" | tr ' ' '\n' | awk '/^--port$/{getline; print; exit}')
+    admin=$(printf '%s\n' "$a" | tr ' ' '\n' | awk '/^--admin$/{getline; print; exit}')
+    echo "${port:-18443}"
+    case "$admin" in
+        *:*) echo "${admin##*:}" ;;
+        *) echo 9443 ;;
+    esac
+}
+
+# 谁在监听这个端口（root 才能看到 pid；非 root 会退化成 "*"）
+port_owner() {
+    ss -ltnp 2>/dev/null | awk -v p=":$1 " '$0 ~ p && /users:\(\(/ {print $NF; exit}' |
+        sed 's/^users://'
+}
+
+# RELAY_ARGS 在 ExecStart 里排在 unit 默认值之后，会覆盖 --admin-db/--admin-file-dir。
+# 指向 /tmp 的配置在重启后必然丢库（设备要重新登记），所以在启动前点明。
+precheck_conf() {
+    local a
+    a=$(conf_args)
+    [ -n "$a" ] || return 0
+    case "$a" in
+        *" /tmp/"*)
+            echo "注意：$CONF_DIR/$CONF 的 RELAY_ARGS 指向 /tmp，重启后库与证书会丢。" >&2
+            echo "      改成 $STATE_DIR 下的路径，或删掉这些参数让 unit 默认值生效。" >&2
+            ;;
+    esac
+}
+
+# 启动前把「端口被别的进程占着」点明：这是 systemd 安装失败最常见的原因，
+# 让 systemctl 报出来的 "address already in use" 变成可执行的下一步。
+precheck_ports() {
+    [ "$UNITS" = 1 ] || return 0
+    command -v ss >/dev/null 2>&1 || return 0
+    local p own main
+    main=$(systemctl show -p MainPID --value "$UNIT" 2>/dev/null || true)
+    for p in $(conf_ports); do
+        own=$(port_owner "$p")
+        [ -n "$own" ] || continue
+        case "$own" in
+            *"pid=$main,"*) continue ;;    # 本服务自己在用
+        esac
+        echo "注意：端口 $p 已被其它进程占用 $own" >&2
+        echo "      $UNIT 抢不到端口会直接退出；先停掉占用者（sudo kill <pid>）再 --restart。" >&2
+    done
+}
+
+# 失败时给最近日志；journal 读不到（非 root）就跳过，不要用空输出冒充原因。
+unit_fail_hint() {
+    local p own
+    echo "--- $UNIT 最近日志" >&2
+    journalctl -u "$UNIT" -n 15 --no-pager 2>/dev/null | tail -15 >&2 || true
+    command -v ss >/dev/null 2>&1 || return 0
+    for p in $(conf_ports); do
+        own=$(port_owner "$p")
+        [ -n "$own" ] && echo "端口 $p 当前仍被占用：$own" >&2
+    done
+}
+
+# systemd 的 start/restart 在 Type=simple 下只要进程 fork 出来就返回 0，
+# 端口冲突这种「起来就死、on-failure 又重拉」的服务会被单次采样撞成 active
+# （本次 softsever 就误报了「已启动」）。这里要求：active 稳定 2 秒、MainPID 非 0、
+# 两次读到的 MainPID 相同——崩溃重启循环过不了第三关。
+unit_settled() {
+    local i=0 p1 p2
+    while [ "$i" -lt 15 ]; do
+        systemctl is-active --quiet "$UNIT" && break
+        sleep 1
+        i=$((i + 1))
+    done
+    systemctl is-active --quiet "$UNIT" || return 1
+    sleep 2
+    systemctl is-active --quiet "$UNIT" || return 1
+    p1=$(systemctl show -p MainPID --value "$UNIT" 2>/dev/null)
+    sleep 1
+    p2=$(systemctl show -p MainPID --value "$UNIT" 2>/dev/null)
+    [ -n "$p1" ] && [ "$p1" != 0 ] && [ "$p1" = "$p2" ]
+}
+
 # 健康检查：有 systemd 用单元状态；没有就交给同目录的 restart.sh（随包安装），
 # 两者都没有才报错——不能静默返回 0，否则 --start/--restart 会假装成功。
 restart_unit() {
     if [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-        if ! systemctl restart "$UNIT"; then
-            return 1
-        fi
-        i=0
-        while [ "$i" -lt 15 ]; do
-            if systemctl is-active --quiet "$UNIT"; then
-                return 0
-            fi
-            sleep 1
-            i=$((i + 1))
-        done
+        systemctl restart "$UNIT" || return 1
+        unit_settled && return 0
+        unit_fail_hint
         return 1
     fi
     if [ -x "$PREFIX/restart.sh" ]; then
@@ -315,6 +395,8 @@ if [ "$START_SET" = 0 ] && [ "$CONF_EXISTED" = 0 ]; then
 fi
 
 if [ "$START" = 1 ]; then
+    precheck_conf
+    precheck_ports
     if restart_unit; then
         echo "已启动 $UNIT"
     else
@@ -326,6 +408,8 @@ if [ "$START" = 1 ]; then
         exit 7
     fi
 elif [ "$RESTART" = 1 ]; then
+    precheck_conf
+    precheck_ports
     if restart_unit; then
         echo "已重启 $UNIT"
     else

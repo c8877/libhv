@@ -70,6 +70,7 @@ Dropbear 这类服务端连上后要等几百毫秒才发 banner，超时判断�
 | 写 `/opt` 权限不足 | 目标机 `/opt` 只读，或用了只读文件系统；换前缀或 `--no-units` |
 | `install.sh` 退出码 5 | 包校验失败（下载损坏/篡改），重新上传 |
 | `install.sh` 退出码 6 | 版本降级被拒；确实要降级加 `--force` |
+| 装完说「已启动」但 `systemctl status` 是 failed | 端口被别的进程占着（最常见是旧的 `/tmp` 部署还在跑）：`ss -ltnp \| grep -E ':18443\|:9443'` 看 pid，停掉占用者再 `sudo sh install.sh --restart`。`Type=simple` 下 `systemctl restart` 只要进程 fork 出来就返回 0，旧版安装器会误报成功，1.6.139 起改为「稳定 2s + MainPID 两次一致」 |
 | 部署/OTA 报「设备还在跑旧版本」 | 包里的二进制没换上去：`ls -l /opt/rtunnel/agent/bin/rtunnel-agent` 看软链指向；只重启不换文件不会变版本 |
 | 部署/OTA 报「root 辅助服务不可用」 | `systemctl status rtunnel-agent-root`；路径权限被改过就重装 agent。补插件不能修这条 |
 | 部署/OTA 报「兼容标识不一致」 | 主程序与 root helper 不是同一次安装来的：用同一个包重装 agent；只换其中一个是无效的 |
