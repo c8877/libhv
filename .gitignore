@@ -74,6 +74,7 @@ build
 build-*
 build_*
 !rtunnel/deploy/build_packages.sh
+!rtunnel/deploy/build_plugins.sh
 config.mk
 hconfig.h
 html/uploads
