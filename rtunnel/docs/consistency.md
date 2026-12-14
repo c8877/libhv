@@ -1,0 +1,331 @@
+# 一致性与标准化审计（relay / agent / client）
+
+审计范围：`rtunnel/` 下 267 个 C/C++ 源文件、20 个 shell 脚本、23 篇文档、99 个前端文件、
+11 个插件、28 个 Python e2e 与 6 个 shell e2e。日期 2026-12-14。
+
+结论先说：**代码里几乎没有 `TODO/FIXME`，问题不在“没做完”，而在“同一件事做了两遍，且第二遍只在注释里说明”**。
+共整理出 12 组重复实现、5 项未固化的手工约定、4 处文档与实现不一致。已按“会不会导致设备装错/排障判错”
+排了优先级，见 §5。
+
+判定口径：
+
+- **重复实现**：同一语义的能力在两处以上各自维护，改一处不会自动改另一处；
+- **临时方案**：能工作，但依赖人记住步骤、或依赖注释而不是检查；
+- **不算问题**：看起来像重复，但服务不同对象（例如 relay / agent / client 的三个 `install.sh` 主体，
+  共享的是库，不是脚本）。
+
+---
+
+## 1. 同一能力多套实现
+
+### A1. RTNP 帧编解码有两套，其中一套把协议常量写死在代码里
+
+- 正式实现：`rtnp/codec.cpp`（`Buffer/Decoder/Writer/Reader`），agent、client、relay 的
+  `terminal.cpp` 都用它，帧头常量在 `rtnp/frame.hpp`。
+- 第二套：`relay/admin/backend/device/proxy_util.cpp:74` 的 `sendFrame` / `recvFrame`，
+  手写大端字段，magic 和版本号直接写成 `"RTNP"`、`1`（`proxy_util.cpp:80-81`）。
+- 分叉点：`recvFrame` 只校验前 4 个字节，不校验版本；分帧上限用的是 `rtnp::MAX_PAYLOAD`，
+  但 `HEADER_SIZE`、`VERSION` 是字面量。协议升级时这里不会被编译器提醒。
+- 建议：`proxy_util` 改用 `rtnp::Writer` / `rtnp::Decoder`；最低限度也把 `"RTNP"`、`1`、`16`
+  换成 `rtnp` 的常量。这一组改动面小，收益是“协议只有一处定义”。
+
+### A2. “单个 HTML + gzip + ETag”的静态站点托管有三份
+
+| 位置 | gzip 协商 | 其他 |
+|---|---|---|
+| `relay/admin/.../admin_server.cpp:52` `adminAcceptsEncoding` | 完整解析 q 值，支持 `br` | 内嵌/磁盘两种来源、ETag、precompress |
+| `agent/agent_web.cpp:139` `acceptsGzip` | 与 admin 几乎逐行相同（改名 + `hv::tolower`） | 自带 `WebAsset`、`assetEtag`、`serveAsset` |
+| `client/client_web.cpp:90` `acceptsGzip` | 只做 `ae.find("gzip")` | 没有 q 值处理 |
+
+- 分叉点：`Accept-Encoding: gzip;q=0` 在 admin 与 agent 上不压缩，在 client 上仍返回 gzip。
+  三处各有一份 `parseListen`、`sameOrigin`，同源检查的边界条件也各写一遍。
+- 建议：抽 `common/local_web.{hpp,cpp}`：`acceptsEncoding()`、`parseListen()`、`sameOrigin()`、
+  `serveAsset(etag/gzip)`。admin 的版本作为基准，client 直接复用，`client_web` 能少 40 行。
+
+### A3. “安装成功”的判据有四处，且失败归因不一致
+
+同一个验收标准（版本对上 + `priv=helper`）出现在：
+
+| 位置 | 判据 | 失败提示 |
+|---|---|---|
+| `deploy/agent/install.sh:652` | `systemctl is-active` 两个 unit + `User=` + `--check-helper` | 具体服务名 |
+| `relay/admin/backend/deploy/api_install.cpp:324` | 同上的内嵌副本 | `install.sh 失败` |
+| `relay/admin/backend/deploy/api_deploy_jobs.cpp:627` | 轮询设备 `SYSINFO` 的 `helper_ok` + `version` | “以 root 重装 agent” |
+| `relay/admin/backend/deploy/dist_scheduler.cpp:127` | `helper_ok` + `helper_id` 长度 64 + 版本相等 | `version not confirmed` |
+
+- 分叉点：版本比较三处是字符串相等，`api_install.cpp:64` 的 `versionCmp` 又是另一套语义（用于选“最新包”）。
+  失败归因统一写着“重装 agent”，而现场更常见的是 helper 与插件兼容标识不一致（本次 1.6.110 之前
+  `.56` 就是这种情况），按提示重装解决不了。
+- 建议：把“安装成功”定义成一条协议：agent 的 `--check-helper` 输出 JSON
+  `{ok,version,helper_id,priv}`，脚本、部署作业、OTA 调度都只解析这一份；relay 侧抽一个
+  `installAcceptance()`，四处共用同一段判定与同一段修法提示。
+
+### A4. 两个打包脚本的公共部分逐字重复
+
+`deploy/build_packages.sh` 与 `deploy/package_agent.sh`：
+
+- `finish()`（`build_packages.sh:156`）与 `package_agent.sh:262-265` 的内联块：SHA256SUMS + ustar + `gzip -9 -n`；
+- `strip_pkg_bin()`（`build_packages.sh:115` / `package_agent.sh:140`）：交叉 strip 探测逐字相同；
+- `check_portable()`（`:98` / `:75`）：`libhv.so` 依赖检查，只差在报错文案；
+- `bin_arch()`（`:75` / `:46`）：ELF `e_machine` 映射完全相同。
+- 另外 `package_agent.sh` 内部自己就有四套架构判断：`bin_arch`（`:46`，ELF 头）、`case`（`:92`）、
+  `norm_arch`（`:103`）、`elf_arch`（`:116`，用 `file -b`），语义还不一致（有的返回 `armv7l`，有的返回 `arm`）。
+
+- 建议：抽 `deploy/lib/package.sh`（`arch_of_elf` / `norm_arch` / `strip_pkg_bin` / `check_portable` /
+  `finish_pkg`），两个脚本 `source`。架构表与 `api_install.cpp:52` 的 `archCandidates` 保持同一张，
+  必要时由同一份数据生成，避免“relay 认 armv8l、打包脚本不认”这类问题。
+
+### A5. relay / client 的 `install.sh` 是近亲复制，原子软链切换有 11 份
+
+- `relay/install.sh:121` 与 `client/install.sh:86` 的 `do_rollback()` 除了链接名完全一致；
+- manifest 解析 `json_str()`、`M_NAME/M_VERSION/M_ARCH` 校验、版本自检、架构校验（`relay:166` / `client:119`）
+  也是复制；
+- `tmp=$BIN/.rtunnel-*.$$; ln -s; mv -f` 这套原子切换在
+  `agent/install.sh:168,375,624`、`client/install.sh:95,153,202,208,213`、`relay/install.sh:130,201,280`、
+  `agent/agent-boot-check.sh:45` 共 11 处。
+- 建议：`deploy/lib/install_common.sh`：`manifest_field()`、`verify_pkg()`、`switch_link()`、`rollback()`。
+  三个 `install.sh` 保留各自的主体（unit、路径、权限确实不同），只共享这四件事。
+
+### A6. 服务管理有两条通道，一条已无页面使用
+
+- 插件通道：`sysop-svc` 的 `svc_list/svc_logs/svc_control…`，管理台与设备页都用这条。
+- 原生通道：RTNP `OPEN_SVC` + `/ws/svc/<devid>`（`api_fs_ws.cpp` 的 `tag=svc`、`agent/svc_session.*`）。
+- 证据：前端 grep `/ws/svc` 只剩 `ApiDocPanel.vue:220` 的说明文字；`docs/design/rtunnel.md:673,733`
+  仍把它写成服务管理通道。
+- 建议：二选一。保留则写明“内部/调试通道，管理台不再使用”，并从 API 文档页撤下；
+  删除则同时清理 `OPEN_SVC`、`svc_session` 与文档。不要让它停在“能连但没人用”的状态。
+
+### A7. 插件卡片有两条 WebSocket 通道，规范只写了其中一条
+
+- `/ws/plugin-rpc/<devid>`：`plugin-bus.js:32`，`plugin-ui.md` §7 定义为“每设备一条、所有卡片共用”；
+- `/ws/plugin/<devid>/<plugin>/<op>`：`PluginCards.vue:1958`，串口/日志这类 `stream` 卡片使用。
+- 现状：两条都在用，但规范只描述 rpc；stream 通道的存在理由只在
+  `PluginCards.vue:1940` 的注释里（单向高频、HEX 视图）。
+- 建议：在 `plugin-ui.md` §7 增加“流式通道”小节：适用卡片类型、与 rpc 的权限/审计同规则、
+  为什么不能共用一条（背压与二进制载荷），以及断开后的重连策略。
+
+### A8. 11 个插件的入口样板逐份复制
+
+`agent/plugins/*/plugin_*.cpp` 每个都有约 25 行完全相同的 `rt_plugin_invoke`：
+解析 JSON → 校验是对象 → `runGroupX` → 兜底错误 → `dump` → `malloc/memcpy`；
+只有 `runGroupX` 与错误文案不同。`lan-scan` / `lan-nmap` 还各自复制了 `dupStr`
+与“JSON 转 int”的小函数（`plugin_lan_scan.cpp:194,224` / `plugin_lan_nmap.cpp:477,628`）。
+
+- 建议：在 `agent/plugin/rt_plugin.h`（只依赖 libc + JSON 头）里加
+  `RT_PLUGIN_IMPL(run_expr, err_text)` 宏，或提供
+  `rt_plugin_reply(const json&)` / `rt_plugin_args(const char*)` 两个内联函数。
+  插件数量还会涨，这是收益最直接的一处。
+
+### A9. shell e2e 六份 harness，Python 已统一
+
+- `tests/{proc,net,storage,sysinfo,dist_scope,ota}_e2e.sh` 各自有 `cleanup`、`free_port`、
+  启 relay、启 agent、等上线、`api()` 封装，重复 40–60 行；
+- Python 侧 28 个脚本里只有 18 个 `import e2e`（共用 `free_port`/`Server`/`api`/`run`），
+  `permission_e2e.py`、`relay_sync_e2e.py`、`compat_e2e.py`、`metrics_sample_e2e.py` 等仍自己搭环境。
+- 建议：先抽 `tests/lib/e2e.sh` 与 `e2e.py` 对齐；再把剩下的 Python 用例并入 `e2e.py`。
+  最终目标是“搭环境只有一份”，不是“只有一种语言”。
+
+### A10. 前端格式化函数四份起
+
+| 函数 | 位置 | 差异 |
+|---|---|---|
+| `bytes` | `shared/utils.js:3`、`PluginCards.vue:628`、`TtyManager.vue:188`、`ChannelsPage.vue:270` | 精度与上限不同；TtyManager 只到 MB，PluginCards 到 GB |
+| `ago` | `shared/utils.js:52`、`DeviceQuick.vue:83`、`ChannelsPage.vue:278`、`DeviceView.vue:591`（`agoText`） | 文案不同 |
+| `fmtTime` | `PluginView.vue:517`、`pages/plugin-detail.vue:299`、`pages/plugins.vue:346` | 三份同义 |
+
+- 说明：`src/client` 与 `src` 是同一个 Vite 工程的两个入口，可以 `import '@/shared/utils.js'`，
+  “入口不同”不构成复制理由。
+- 建议：统一到 `shared/utils.js`；`bytes` 增加 `iec` 参数（已有），卡片里按需调用。
+
+### A11. 管理 API 的工具契约有两套来源
+
+- AI 助手：`ai_tools.cpp:15` 手写 21 个工具的 name/description/properties；
+- MCP：`deploy/rt-mcp.py` 从 `openapi.json` 生成，`openapi.json` 由 `api-docs.js` 在构建期产出。
+- 风险：新增管理接口时 OpenAPI/MCP 自动有了，AI 不会；两个工具的描述各写一遍。
+- 建议：短期加一个检查脚本（类似 `check:ui`）比对 `ai_tools.cpp` 的 operationId 集合与
+  `openapi.json` 的差集，缺了就报错；长期让 AI 工具也由 OpenAPI 生成，模型侧描述放 `prompt_library.md`。
+
+### A12. 成功响应没有统一 helper
+
+`api_reply.hpp` 提供 `apiError/apiBad/apiNotFound/apiOk`，但 `apiOk` 只覆盖 `{"ok":true}`。
+带数据的成功响应没有 helper：后台共有 254 处 `ctx->send(...)`（含流式与异步 writer），
+而 `apiOk` 只有 5 处调用。错误响应已统一（594 处），成功响应没有。
+
+- 建议：加 `apiJson(ctx, j)`（或 `apiData(ctx, data)`），新代码只允许用它；存量按文件顺手替换，
+  不做一次性大改。这条不涉及行为，只是让“怎么回包”只有一个答案。
+
+---
+
+## 2. 临时方案与未固化的手工步骤
+
+### B1. 内嵌前端产物入库，但 CI 不校验是否过期
+
+- `rtunnel/agent/web/index.html`（1.3 MB）与 `rtunnel/client/web/index.html`（676 KB）是
+  `npm run build:local` / `build:client` 的产物，被 git 跟踪；
+- CI（`.github/workflows/rtunnel.yml:101`）只跑 `npm run build`，而 `package.json` 里
+  `build` 不包含 `build:local` / `build:client`。
+- 后果：改了 `DeviceView` 或 client 页面但忘记重新生成，包里带的是旧页面，CI 全绿。
+- 建议：CI 增加一步 `npm run build:local && npm run build:client && git diff --exit-code`；
+  或者改成构建期生成、不再入库（需要调整 CMake 的 blob 依赖）。
+
+### B2. 版本号是“提交序号”，三端共号
+
+`.githooks/pre-commit` 每次提交把 `base/hversion.c` 的 PATCH +1，relay/agent/client 的
+`--version` 都取这个值。文档提交也会让设备版本号变化。
+
+- 风险：分两次构建（中间夹了别组件的提交）再用同一个 `--version` 发布，会出现
+  “同版本号、不同代码”的 relay 与 agent 包；事后只能靠构建时间猜。
+- 建议：发布流程固定为“同一 commit 一次构建三端”（`build_packages.sh --component all`
+  已在同一次调用里做，但 agent 走 `build_mp135.sh`，需要串在同一个脚本步骤里）；
+  发布记录里写明 commit。
+
+### B3. 安装路径散落在 3 个后端文件与多个脚本
+
+`/opt/rtunnel/agent`、`/opt/rtunnel/agent-root`、`/opt/data/etc` 在
+`api_deploy_jobs.cpp:77,281,410`、`api_install.cpp:304,319`、`api_deploy_hosts.cpp:173` 各写一遍，
+agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
+
+- 风险：改安装布局（例如 root helper 换目录）要同时改 C++、shell、文档，漏一处就是
+  “服务起不来但部署页显示成功”。
+- 建议：relay 侧收一个 `deploy/install_layout.hpp`（prefix、conf、unit 名），shell 侧用
+  `install.sh --print-layout` 输出同一张表给部署作业解析；至少让 C++ 不再手写字符串。
+
+### B4. 发布/部署步骤有三份“都能用”的说明
+
+`deploy/DEPLOY.md`（直推 + 部署页 + 发布）、`docs/dev.md:137-203`（打包/发布）、
+`docs/design/deploy-packages.md`（包格式 + 自举时序）都各写了一遍命令与顺序。
+
+- 建议：`DEPLOY.md` 作为唯一操作手册；`dev.md` 只留“构建与测试”，发布段改成链接；
+  `deploy-packages.md` 只讲包结构与契约，不重复命令。
+
+### B5. 开发期兼容分支还在跑
+
+约定是“开发阶段不写兼容层”，实际仍有：
+
+- `api_plugins.cpp:284`：仓库目录只有 `.so`、没有 tar.gz 时回退；
+- `tasks/task_store.cpp:42`：`devid` 与 `target` 双字段输出；
+- `ai/ai_assist.cpp:96`：老页面不带 `fields` 时的覆盖逻辑。
+
+- 建议：给每条写明“删除条件”（例如“仓库里没有 1.2.0 以前的目录后删”），
+  或提供一次性迁移/清理脚本，不要让兼容分支无限期存在。
+
+---
+
+## 3. 文档与实现不一致、规范互相覆盖
+
+### C1. 五篇 UI 规范都在定规则
+
+`uiue.md`、`design/plugin-design-system.md`、`design/plugin-ia.md`、`design/plugin-ui.md`、
+`design/plugin-ixd.md` 都包含信息架构、交互、状态、验收中的两项以上：
+
+| 文档 | 独有内容 | 与其他文档重叠 |
+|---|---|---|
+| `uiue.md` | 通用页面骨架、组件规约、移动端 | 信息架构、状态与反馈、文案 |
+| `plugin-design-system.md` | 术语表、视觉 token、历史决策 | 信息架构、页面规格、交互模式库、状态矩阵、验收 |
+| `plugin-ia.md` | 11 个插件逐页规格 | 页面模型、交互模式、文案与状态、验收 |
+| `plugin-ui.md` | 卡片类型、WS 数据通道 | 信息架构、交互规范、状态模型、验收 |
+| `plugin-ixd.md` | 任务流、键盘焦点、微交互 | 状态迁移、验收清单 |
+
+- 后果：同一个问题（例如“空态怎么写”“动作后怎么反馈”）有 2–3 个“权威”位置，改一处就漂。
+- 建议：明确分工并写进 `docs/README.md`：`uiue.md` 定通用骨架与组件；`plugin-ui.md` 定卡片与通道；
+  `plugin-ia.md` 只放逐插件分组；`plugin-ixd.md` 只放任务流/键盘；`plugin-design-system.md`
+  收敛为“术语 + 视觉 token + 决策记录”，页面规格章节改为链接，不再复述。
+
+### C2. `deploy-packages.md` §5 的 install.sh 契约已过期
+
+- §5（`:118`）写 `install.sh --pkg-dir DIR [--prefix P] [--start|--restart] …`，
+  实际必需 `--variant` 与 `--version`（`deploy/agent/install.sh:198,205`）；
+- 文档写“只做文件操作，装完不隐式 stop/start”，实际会停旧 root helper（`:362`），
+  `--start` 在已接入设备上会重启；
+- 退出码语义不一致：文档说包校验失败是 5，脚本里版本自检失败返回 4（`:217`），
+  helper/unit 不安全返回 5（`:227,232`）。
+- 建议：按“零参数安装”改造后的实际行为重写 §5，并把退出码做成脚本里的常量表 + 文档引用同一张。
+
+### C3. `plugin-design-system.md` §11 是已完成事项的路线图
+
+§11 以 P0–P4 的“待办”形式存在，但所有条目都已 ✅；P3 没有划掉却在正文写“整理完毕”。
+新读者会误以为还有活没干。
+
+- 建议：把 §11 移到 CHANGELOG 或删掉，只保留“设计与现状的差距”这类仍成立的结论。
+
+### C4. `design/rtunnel.md` 仍把 `/ws/svc` 列为服务管理通道
+
+见 A6。文档应随通道收敛一起改。
+
+---
+
+## 4. 已经统一、不要回退的部分
+
+这些是本次审计里的正例，改相关代码时保持现状：
+
+1. **设备指纹只有一份**：`common/device_fp.cpp`。部署作业与一键安装都调包内二进制的
+   `--print-fingerprint`，注释明确写了“避免在 relay 侧再抄一份取网卡/读 machine-id 的逻辑”。
+2. **任务模型已收成一张表**：`tasks/task_batches/task_events`，`TaskEngine` 一条调度循环，
+   分发与插件部署只注册 stage（`dist_scheduler` / `plugin_scheduler`），没有各自的重试循环。
+3. **上传写入只有一个入口**：仓库上传与插件上传共用 `adminFileUpload`
+   （`api_plugins.cpp:85` 校验目录后直接转过去）；发布侧 `publish.sh` 与
+   `publish_plugins.sh` 共用 `rtunnel-client repo put`。
+4. **长连接只有一份**：`common/tunnel_link.*`，agent 与 client 都继承 `TunnelLink`；
+   半关闭与补窗口在 `common/stream_util.hpp`。
+5. **只读采集已插件化**：`sysinfo-*` 三个插件，核心 `sysinfo_bridge.cpp` 只做参数透传与错误整形，
+   `PROC_REQ`/`NET_REQ`/`STORAGE_REQ` 与 HTTP 共用同一条桥。
+
+---
+
+## 5. 优先级与验收方式
+
+排序依据：会不会导致设备装错、升级失败、排障判错；纯可维护性排在后面。
+
+| 优先级 | 条目 | 原因 |
+|---|---|---|
+| P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | 直接决定“装没装上”和“包里是不是新页面” |
+| P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | 协议与通道分叉，改动时容易只改一半 |
+| P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | 纯可维护性，改动面大但风险低 |
+| P3 | 第 2、3 节其余条目 | 文档与流程，随手可做 |
+
+验收方式（建议固化成脚本或 CI 步骤）：
+
+- **重复块**：以 8 行窗口、去空白后跨文件比对，`agent_web.cpp` × `client_web.cpp` 这类
+  大于 5 块的组合应逐条消失或登记为“有意保留”；
+- **单一定义**：`grep -rn 'RTNP' relay/admin` 不应再出现字面量帧头；
+  `grep -rn 'acceptsGzip\|acceptsEncoding'` 应只在一个文件里命中；
+- **安装判据**：`grep -rn 'helper_ok' relay/` 只应出现在一处判定函数里；
+- **前端产物**：CI 的重建 + `git diff --exit-code`；
+- **文档**：`npm run check:docs` 继续覆盖路由↔文档，C 类条目逐条改完后在本文件勾掉。
+
+---
+
+## 6. 复查方法
+
+本次用的是“标记搜索 + 跨文件重复块检测 + 调用点核对”三步，可重复执行（在仓库根目录）：
+
+```bash
+# 1) 有没有显式标记的临时实现
+grep -rn 'TODO\|FIXME\|HACK' rtunnel --include='*.cpp' --include='*.sh' --include='*.md'
+
+# 2) 同一函数名在多处定义（工具函数重复的第一信号）
+for fn in urlEncode urlDecode shellQuote mkdirP readFile writeText; do
+  grep -rn "\b$fn(" rtunnel --include='*.cpp' --include='*.hpp'
+done
+
+# 3) 跨文件重复块：8 行窗口、去空白后跨文件比对
+python3 - <<'PY'
+import os, re, collections
+W, seen = 8, collections.defaultdict(set)
+for root, _, fs in os.walk("rtunnel"):
+    if any(x in root for x in ("node_modules", "/3rd", "/build", "dist")): continue
+    for f in fs:
+        if not f.endswith((".cpp", ".hpp", ".c", ".h", ".sh")): continue
+        p = os.path.join(root, f)
+        lines = [re.sub(r"\s+", " ", l).strip() for l in open(p, errors="ignore")]
+        for i in range(len(lines) - W):
+            win = lines[i:i + W]
+            if sum(1 for x in win if x and not x.startswith(("//", "#", "*"))) < 6: continue
+            seen["\n".join(win)].add(p)
+for k, files in seen.items():
+    if len(files) > 1: print(len(files), sorted(files))
+PY
+```
+
+第 3 步会命中两类“假阳性”，需要人眼过一遍：SQL 的 `prepare/bind/step` 样板、
+以及 C ABI 插件必须重复的导出函数签名。前者是正常样板，后者应通过 A8 的宏消除。

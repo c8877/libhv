@@ -124,6 +124,7 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 
 - 其它文档在 `rtunnel/docs/`：索引 `README.md`，架构 `architecture.md`，**页面改动先看 `uiue.md`**，
   组件细节看 `relay/`、`client/`、`agent/`。`rtunnel/README.md` 只是入口页，不要再往里堆细节。
+  重构/收敛代码前先看 `consistency.md`：重复实现与临时方案清单，附优先级和验收方式。
 
 - 测试环境用直推：板子跑 `install.sh`，relay 换静态二进制 + `admin/web` 目录。**直推不需要 `RT` / `ATK`**；只有「上传文件仓库 → OTA 分发」才需要令牌，别把直推当成缺凭据。
 - **部署包只发静态单文件**（`BUILD_SHARED=OFF`）：relay 用 `rtunnel-relay-embedded`（前端内嵌），agent 用 `build_static/bin/rtunnel-agent{,-noweb}`，client 用 `build_static/bin/rtunnel-client`。共享构建的产物 `NEEDED libhv.so`，装到目标机上起不来；`rtunnel-deploy` 在共享构建里会失败，两个打包脚本会拦 `libhv.so` 依赖。

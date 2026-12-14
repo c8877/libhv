@@ -12,6 +12,7 @@ rtunnel 用 A（开发者机）→ B（有公网的 relay）→ C（设备）三
 | [`uiue.md`](uiue.md) | 管理台与设备页的布局、页面范式、组件规约、移动端、文案 | 要改页面的人 |
 | [`dev.md`](dev.md) | 构建、测试、打包、发布、自举 | 开发/发版 |
 | [`troubleshooting.md`](troubleshooting.md) | 连不上、打不开、权限拒绝的排查表 | 现场 |
+| [`consistency.md`](consistency.md) | 重复实现、临时方案与文档漂移的审计清单（含优先级与验收方式） | 要重构/收敛代码的人 |
 | [`relay/README.md`](relay/README.md) | relay 运行、TLS/mTLS、多 relay、下发列表、运维 | 部署 B 的人 |
 | [`relay/admin.md`](relay/admin.md) | 管理台：权限、Token、设备页、文件/分发/OTA、局域网/nmap、AI、Web 终端 | 用管理台的人 |
 | [`relay/deploy.md`](relay/deploy.md) | SSH 到内网主机装组件、扫网段、一键安装、经设备接入子网主机 | 运维 |
