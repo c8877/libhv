@@ -25,6 +25,14 @@ fi
 PKG="$PKGDIR/rtunnel-agent-lite-$VER-$ARCH.tar.gz"
 [ -f "$PKG" ] || { echo "缺少 $PKG" >&2; exit 1; }
 
+# relay 判 OTA 成功的条件里带 helper_ok（见 deploy/dist_scheduler.cpp 的 confirming 阶段）：
+# 设备必须跑着 root 辅助服务。本用例在本机起 agent，非 root 时 helper 起不来，
+# 任务会一直停在 running —— 那不是安装失败，而是这台机器给不出确认凭据。
+if [ "$(id -u)" != 0 ] || [ ! -d /run/systemd/system ]; then
+    echo "SKIP ota_e2e：需要 root + systemd（relay 的 OTA 确认要求 helper_ok）"
+    exit 0
+fi
+
 T=$(mktemp -d /tmp/rtunnel-ota-e2e.XXXXXX)
 RELAY_PID=
 AGENT_PID=

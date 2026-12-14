@@ -117,6 +117,9 @@ def make_package(repo, ver):
     shutil.copy2(binp, os.path.join(stage, "bin", "rtunnel-client"))
     shutil.copy2(os.path.join(ROOT, "rtunnel", "deploy", "client", "install.sh"),
                  os.path.join(stage, "install.sh"))
+    # 安装脚本共用 deploy/lib/install_common.sh（打包脚本会把它放在包根目录）
+    shutil.copy2(os.path.join(ROOT, "rtunnel", "deploy", "lib", "install_common.sh"),
+                 os.path.join(stage, "install_common.sh"))
     shutil.copy2(os.path.join(ROOT, "rtunnel", "deploy", "client", "client.args.example"),
                  os.path.join(stage, "etc", "client.args.example"))
     shutil.copy2(os.path.join(ROOT, "rtunnel", "deploy", "client", "rtunnel-client-socks.service"),

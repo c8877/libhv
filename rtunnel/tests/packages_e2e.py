@@ -28,7 +28,22 @@ import dev_cred  # noqa: E402
 import e2e  # noqa: E402
 
 BIN, LIB = e2e.BIN, e2e.LIB
-RELAY_BIN = os.environ.get("RTUNNEL_RELAY_BIN", os.path.join(BIN, "rtunnel-relay"))
+
+
+def static_bin(*names):
+    """取静态构建的产物（打包只认静态单文件）。
+
+    build/ 是共享构建，产物依赖 libhv.so，打包脚本会直接拒绝；build_static/ 才是
+    发布用的。测试要跑打包流程，就得用后者，否则测的是「共享构建能不能打包」——它不能。
+    """
+    for n in names:
+        p = os.path.join(ROOT, "build_static", "bin", n)
+        if os.path.exists(p):
+            return p
+    return os.path.join(BIN, names[0])
+
+
+RELAY_BIN = os.environ.get("RTUNNEL_RELAY_BIN") or static_bin("rtunnel-relay-embedded", "rtunnel-relay")
 LOG = "/tmp/rtunnel-packages"
 VER = subprocess.check_output([RELAY_BIN, "--version"],
                               env=dict(os.environ, LD_LIBRARY_PATH=LIB)).decode().strip()
@@ -53,10 +68,9 @@ def prepare_deploy():
         os.makedirs(os.path.join(DEPLOY, sub), exist_ok=True)
     for src, dst in (
         (RELAY_BIN, "relay/bin/rtunnel-relay"),
-        (os.path.join(BIN, "rtunnel-client"), "agent/bin/rtunnel-client"),
-        (os.path.join(BIN, "rtunnel-agent-noweb") if os.path.exists(os.path.join(BIN, "rtunnel-agent-noweb"))
-         else os.path.join(BIN, "rtunnel-agent"), "agent/bin/rtunnel-agent"),
-        (os.path.join(BIN, "rtunnel-agent-root"), "agent/bin/rtunnel-agent-root"),
+        (static_bin("rtunnel-client"), "agent/bin/rtunnel-client"),
+        (static_bin("rtunnel-agent-noweb", "rtunnel-agent"), "agent/bin/rtunnel-agent"),
+        (static_bin("rtunnel-agent-root"), "agent/bin/rtunnel-agent-root"),
     ):
         shutil.copy2(src, os.path.join(DEPLOY, dst))
 
