@@ -181,9 +181,17 @@ precheck_ports() {
 
 # 失败时给最近日志；journal 读不到（非 root）就跳过，不要用空输出冒充原因。
 unit_fail_hint() {
-    local p own
+    local p own log
     echo "--- $UNIT 最近日志" >&2
-    journalctl -u "$UNIT" -n 15 --no-pager 2>/dev/null | tail -15 >&2 || true
+    log=$(journalctl -u "$UNIT" -n 15 --no-pager 2>/dev/null || true)
+    printf '%s\n' "$log" | tail -15 >&2
+    # 参数被当成一整个 argv 传给进程时，relay 只打 Usage 就退出——这条比翻 journal 好定位。
+    case "$log" in
+        *Usage:*)
+            echo "relay 拒绝了命令行参数（未知选项或缺值）。检查 $CONF_DIR/$CONF 的 RELAY_ARGS，" >&2
+            echo "以及 $(basename "$UNIT") 的 ExecStart 是否写成 \$RELAY_ARGS（\${RELAY_ARGS} 不会被拆开）" >&2
+            ;;
+    esac
     command -v ss >/dev/null 2>&1 || return 0
     for p in $(conf_ports); do
         own=$(port_owner "$p")
