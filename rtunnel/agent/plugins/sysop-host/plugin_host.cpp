@@ -5,6 +5,8 @@
 #include "rt_plugin.h"
 #include "sysop_groups.hpp"
 
+#include <unistd.h>
+
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -426,7 +428,7 @@ const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
     "sysop-host",
     "主机与系统",
-    "1.2.6",
+    "1.2.7",
     "设备信息、主机名与时间、资源限制、崩溃转储、RTC",
     kUi,
     kOps,
@@ -448,6 +450,10 @@ __attribute__((visibility("default"))) char* rt_plugin_invoke(const char* op, co
     json p = params_json ? json::parse(params_json, nullptr, false) : json::object();
     if (p.is_discarded() || !p.is_object()) p = json::object();
     std::string name = op ? op : "";
+    // limits 不带 pid 时实现里取 getpid()；这个 op 要经 helper 执行，那里的
+    // getpid() 是辅助进程自己，卡片就会显示 helper 的限额（NOFILE 4096）。
+    // 插件跑在 agent 进程里，这里把默认 pid 填成当前进程，helper 才能读到 agent 的 /proc。
+    if (name == "limits" && !p.contains("pid")) p["pid"] = (long long)getpid();
     json out = rtsysop::runGroupHost(name, p);
     if (!out.is_object()) out = json{{"ok", false}, {"error", "主机与系统返回异常"}};
     std::string body = out.dump();
