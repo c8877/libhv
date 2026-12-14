@@ -71,6 +71,7 @@ Dropbear 这类服务端连上后要等几百毫秒才发 banner，超时判断�
 | `install.sh` 退出码 5 | 包校验失败（下载损坏/篡改），重新上传 |
 | `install.sh` 退出码 6 | 版本降级被拒；确实要降级加 `--force` |
 | 装完说「已启动」但 `systemctl status` 是 failed | 端口被别的进程占着（最常见是旧的 `/tmp` 部署还在跑）：`ss -ltnp \| grep -E ':18443\|:9443'` 看 pid，停掉占用者再 `sudo sh install.sh --restart`。`Type=simple` 下 `systemctl restart` 只要进程 fork 出来就返回 0，旧版安装器会误报成功，1.6.139 起改为「稳定 2s + MainPID 两次一致」 |
+| 服务日志 `自签证书生成失败: mkdir admin-tls: Permission denied` | 服务以 `User=rtunnel` 运行，而 unit 的 `WorkingDirectory` 曾是 `@PREFIX@`（root 所有），默认的相对目录 `admin-tls` 建不出来。1.6.142 起：`WorkingDirectory` 改为 `@STATE_DIR@`，且未给 `--admin-tls-dir` 时证书落在库文件旁的 `admin-tls/`。重装即可；也可在 `RELAY_ARGS` 里显式写 `--admin-tls-dir /var/lib/rtunnel/relay/tls` |
 | 服务日志只有 `Usage: rtunnel-relay ...` 就退出 1 | unit 的 `ExecStart` 把参数写成 `${RELAY_ARGS}`：systemd 只对 `$VAR` 按空格拆分，`${VAR}` 会整串当成一个 argv。改成 `$RELAY_ARGS` 后 `systemctl daemon-reload && systemctl restart rtunnel-relay`；1.6.140 起模板已改，重装即修 |
 | 部署/OTA 报「设备还在跑旧版本」 | 包里的二进制没换上去：`ls -l /opt/rtunnel/agent/bin/rtunnel-agent` 看软链指向；只重启不换文件不会变版本 |
 | 部署/OTA 报「root 辅助服务不可用」 | `systemctl status rtunnel-agent-root`；路径权限被改过就重装 agent。补插件不能修这条 |

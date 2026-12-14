@@ -147,6 +147,40 @@ port_owner() {
         sed 's/^users://'
 }
 
+# 取 RELAY_ARGS 里某个开关后面跟的值（没写就空）。
+conf_value() {
+    conf_args | tr ' ' '\n' | awk -v k="$1" 'prev == k { print; exit } { prev = $0 }'
+}
+
+conf_has() {
+    conf_args | tr ' ' '\n' | grep -qx -- "$1"
+}
+
+# 服务以 User=rtunnel 运行，运行时目录必须归它所有；systemd 只保证 StateDirectory，
+# files / tls 这些子目录要安装器建。自签证书的目录规则与 relay 一致：
+# 显式 --admin-tls-dir 优先，否则落在库文件旁边（relay 1.6.142 起）。
+ensure_runtime_dirs() {
+    [ "$(id -u)" = 0 ] || return 0
+    local own=root:root d
+    id rtunnel >/dev/null 2>&1 && own=rtunnel:rtunnel
+    for d in "$STATE_DIR" "$(conf_value --admin-file-dir)"; do
+        [ -n "$d" ] || continue
+        [ -d "$d" ] || mkdir -p "$d" || continue
+        chown "$own" "$d" 2>/dev/null || true
+        chmod 0750 "$d" 2>/dev/null || true
+    done
+    [ -d "$STATE_DIR/files" ] || mkdir -p "$STATE_DIR/files" 2>/dev/null || true
+    chown "$own" "$STATE_DIR/files" 2>/dev/null || true
+    chmod 0750 "$STATE_DIR/files" 2>/dev/null || true
+    if conf_has --admin-tls-selfsigned; then
+        d=$(conf_value --admin-tls-dir)
+        [ -n "$d" ] || d=$STATE_DIR/admin-tls
+        [ -d "$d" ] || mkdir -p "$d" 2>/dev/null || true
+        chown "$own" "$d" 2>/dev/null || true
+        chmod 0700 "$d" 2>/dev/null || true
+    fi
+}
+
 # RELAY_ARGS 在 ExecStart 里排在 unit 默认值之后，会覆盖 --admin-db/--admin-file-dir。
 # 指向 /tmp 的配置在重启后必然丢库（设备要重新登记），所以在启动前点明。
 precheck_conf() {
@@ -159,6 +193,9 @@ precheck_conf() {
             echo "      改成 $STATE_DIR 下的路径，或删掉这些参数让 unit 默认值生效。" >&2
             ;;
     esac
+    if conf_has --admin-tls-selfsigned && ! conf_has --admin-tls-dir; then
+        echo "      自签证书将生成到 $STATE_DIR/admin-tls（库文件旁边）" >&2
+    fi
 }
 
 # 启动前把「端口被别的进程占着」点明：这是 systemd 安装失败最常见的原因，
@@ -174,9 +211,23 @@ precheck_ports() {
         case "$own" in
             *"pid=$main,"*) continue ;;    # 本服务自己在用
         esac
-        echo "注意：端口 $p 已被其它进程占用 $own" >&2
+        echo "注意：端口 $p 已被其它进程占用：$(port_owner_detail "$p")" >&2
         echo "      $UNIT 抢不到端口会直接退出；先停掉占用者（sudo kill <pid>）再 --restart。" >&2
     done
+}
+
+# 占用者的身份信息：只给 pid 不够，另一份 relay（/tmp 部署或 crontab 拉起的）
+# 看起来和本服务一模一样，要能区分「谁需要被停掉」。
+port_owner_detail() {
+    local own pid
+    own=$(port_owner "$1")
+    [ -n "$own" ] || return 0
+    pid=$(printf '%s\n' "$own" | sed -n 's/.*pid=\([0-9][0-9]*\).*/\1/p')
+    printf '%s' "$own"
+    if [ -n "$pid" ]; then
+        printf '  user=%s' "$(ps -o user= -p "$pid" 2>/dev/null | tr -d ' ')"
+        printf '  cmd=%s' "$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | cut -c1-120)"
+    fi
 }
 
 # 失败时给最近日志；journal 读不到（非 root）就跳过，不要用空输出冒充原因。
@@ -192,10 +243,18 @@ unit_fail_hint() {
             echo "以及 $(basename "$UNIT") 的 ExecStart 是否写成 \$RELAY_ARGS（\${RELAY_ARGS} 不会被拆开）" >&2
             ;;
     esac
+    case "$log" in
+        *"Permission denied"*)
+            echo "服务以 User=rtunnel 运行，但日志里的目录/文件它写不了。" >&2
+            echo "  · 自签证书：确认 --admin-tls-dir 指向 $STATE_DIR 下的目录（不写则默认落在库文件旁边）" >&2
+            echo "  · 库/文件仓库：确认 $STATE_DIR 及其子目录属主是 rtunnel:rtunnel" >&2
+            ;;
+    esac
     command -v ss >/dev/null 2>&1 || return 0
     for p in $(conf_ports); do
         own=$(port_owner "$p")
-        [ -n "$own" ] && echo "端口 $p 当前仍被占用：$own" >&2
+        [ -n "$own" ] || continue
+        echo "端口 $p 当前仍被占用：$(port_owner_detail "$p")" >&2
     done
 }
 
@@ -223,6 +282,9 @@ unit_settled() {
 # 两者都没有才报错——不能静默返回 0，否则 --start/--restart 会假装成功。
 restart_unit() {
     if [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+        # 上一轮失败后单元会进入 start-limit（"Start request repeated too quickly"），
+        # 不清掉这个状态时 restart 会直接失败，误导成「装坏了」。
+        systemctl reset-failed "$UNIT" >/dev/null 2>&1 || true
         systemctl restart "$UNIT" || return 1
         unit_settled && return 0
         unit_fail_hint
@@ -405,28 +467,38 @@ fi
 if [ "$START" = 1 ]; then
     precheck_conf
     precheck_ports
+    ensure_runtime_dirs
     if restart_unit; then
         echo "已启动 $UNIT"
     else
-        echo "启动失败，尝试回滚" >&2
-        if inst_rollback "$BIN" rtunnel-relay "$STATE/previous"; then
-            restart_unit || true
-            exit 7
+        if [ -f "$STATE/previous" ]; then
+            echo "启动失败，回滚到上一版" >&2
+            if inst_rollback "$BIN" rtunnel-relay "$STATE/previous"; then
+                restart_unit || true
+            fi
+        else
+            echo "启动失败；这是首次安装，没有可回滚的版本，已保留 $BIN/$NEW_TARGET" >&2
+            echo "修好上面的错误后执行: sudo sh $PREFIX/install.sh --restart" >&2
         fi
         exit 7
     fi
 elif [ "$RESTART" = 1 ]; then
     precheck_conf
     precheck_ports
+    ensure_runtime_dirs
     if restart_unit; then
         echo "已重启 $UNIT"
     else
-        echo "重启后健康检查失败，回滚到上一版" >&2
-        if inst_rollback "$BIN" rtunnel-relay "$STATE/previous"; then
-            if restart_unit; then
-                echo "已回滚并恢复运行" >&2
+        if [ -f "$STATE/previous" ]; then
+            echo "重启后健康检查失败，回滚到上一版" >&2
+            if inst_rollback "$BIN" rtunnel-relay "$STATE/previous"; then
+                if restart_unit; then
+                    echo "已回滚并恢复运行" >&2
+                fi
             fi
-            exit 7
+        else
+            echo "重启后健康检查失败；没有可回滚的版本，已保留 $BIN/$NEW_TARGET" >&2
+            echo "修好上面的错误后执行: sudo sh $PREFIX/install.sh --restart" >&2
         fi
         exit 7
     fi

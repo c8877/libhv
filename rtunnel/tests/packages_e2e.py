@@ -157,6 +157,30 @@ def main():
         e2e.check("pkg: relay unit 用 $RELAY_ARGS 展开（不是 ${RELAY_ARGS}）",
                   rc == 0 and "$RELAY_ARGS" in effective and "${RELAY_ARGS}" not in effective,
                   effective[-300:])
+        # 服务以 User=rtunnel 运行，WorkingDirectory 必须是 StateDirectory（可写）；
+        # 指到 prefix（root 所有）时，相对路径 admin-tls 会 EACCES 起不来。
+        e2e.check("pkg: relay unit 的 WorkingDirectory 落在状态目录",
+                  "WorkingDirectory=@STATE_DIR@" in effective, effective[:400])
+
+        # 自签证书的默认目录跟随库文件，不依赖 cwd：cwd=/ 时也应该落在 <db 目录>/admin-tls。
+        tmp = os.path.join(LOG, "tlsdefault")
+        shutil.rmtree(tmp, ignore_errors=True)
+        os.makedirs(os.path.join(tmp, "db"))
+        proc = subprocess.Popen(
+            [RELAY_BIN, "--host", "127.0.0.1", "--port", str(e2e.free_port()),
+             "--admin", "127.0.0.1:%d" % e2e.free_port(),
+             "--admin-db", os.path.join(tmp, "db", "admin.db"),
+             "--admin-token", "t", "--admin-tls-selfsigned"],
+            cwd="/", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env=dict(os.environ, LD_LIBRARY_PATH=LIB))
+        cert = os.path.join(tmp, "db", "admin-tls", "admin.crt")
+        for _ in range(40):
+            if os.path.exists(cert):
+                break
+            time.sleep(0.25)
+        e2e.stop(proc)
+        e2e.check("relay: 自签证书默认落在库文件旁（cwd 不可写也能起）",
+                  os.path.exists(cert), tmp)
 
         # 发布
         rc, out = run(["bash", os.path.join(ROOT, "rtunnel/deploy/publish.sh"),

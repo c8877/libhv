@@ -9,7 +9,10 @@ StartLimitIntervalSec=60
 Type=simple
 User=rtunnel
 Group=rtunnel
-WorkingDirectory=@PREFIX@
+# 工作目录必须是运行用户可写的：prefix 是 root 所有，相对路径（自签证书的
+# admin-tls、日志文件）落在那里会 EACCES。状态目录由 StateDirectory 建成
+# rtunnel:rtunnel，相对路径写到这儿是安全的。
+WorkingDirectory=@STATE_DIR@
 # 运行参数集中在 /etc/rtunnel/relay.env（安装时只写示例，不覆盖现网）：
 #   RELAY_ARGS=--admin-token <token> --admin-ca-cert ...
 # 管理台 HTTPS（二选一）：

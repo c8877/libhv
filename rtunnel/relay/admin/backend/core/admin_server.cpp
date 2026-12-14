@@ -20,6 +20,15 @@ using nlohmann::json;
 #include <sys/stat.h>
 #include <unistd.h>
 
+// 自签证书的默认目录：库文件所在目录。不能依赖 cwd——unit 的 WorkingDirectory
+// 通常是 prefix（root 所有），以 rtunnel 身份 mkdir 会直接 EACCES。
+static std::string dirOf(const std::string& path) {
+    size_t k = path.find_last_of('/');
+    if (k == std::string::npos) return ".";
+    if (k == 0) return "/";
+    return path.substr(0, k);
+}
+
 // ---------------------------------------------------------------- 跨线程调用
 
 // 在 relay 线程执行 fn 并同步等结果。relay 状态只在 relay 线程被访问。
@@ -430,7 +439,14 @@ int AdminServer::start(const AdminConfig& cfg) {
         if (core_->cfg.tls_selfsigned && core_->cfg.tls_cert.empty()) {
             std::string dir = core_->cfg.tls_dir;
             if (dir.empty()) {
-                dir = core_->cfg.cert_dir.empty() ? "admin-tls" : core_->cfg.cert_dir + "/admin-tls";
+                if (!core_->cfg.cert_dir.empty()) {
+                    dir = core_->cfg.cert_dir + "/admin-tls";
+                } else if (!core_->cfg.db_path.empty()) {
+                    // 跟着库文件走：状态目录一定可写，cwd 不一定。
+                    dir = dirOf(core_->cfg.db_path) + "/admin-tls";
+                } else {
+                    dir = "admin-tls";
+                }
             }
             std::string err;
             if (!admin_tls_ensure_selfsigned(dir, host, core_->cfg.tls_days, 30,
