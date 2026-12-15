@@ -294,7 +294,9 @@ agent 连 relay 的门槛在「设置 → 接入安全」配置，0–3 四级�
 
 「文件仓库」是 relay 本机的 `--admin-file-dir`；设备文件在设备详情的「文件」tab。
 两处挂**同一个** `rtunnel/shared/web/fs-ui.js`：设备侧走 WebSocket，仓库侧传一个 HTTP 后端
-（`shared/repo-backend.js`）；仓库是扁平目录，所以隐藏路径栏与新建/重命名/移动。
+（`shared/repo-backend.js`）；仓库是扁平目录，所以隐藏路径栏与新建/重命名/移动。编辑器、图片预览、
+JSON 树和 HEX/文本/尾部查看器是 Vue + Element 弹层（`FsDialogs.vue` / `FileViewer.vue`），
+fs-ui 只做树形/大目录表格与右键菜单渲染。
 
 - 表格与设备管理器一致：勾选列、名称/大小/修改时间（可排序）、搜索、底部汇总与批量操作。
 - 左键只导航：树形点目录名展开/收起，列表点目录名进入；选中只走行首复选框。选中目录会递归

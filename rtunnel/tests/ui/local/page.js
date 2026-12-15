@@ -137,9 +137,10 @@ const h = require('../lib/harness')
   await p.waitForTimeout(3500)
   h.check('打开文件后加载编辑器', (await p.locator('.cm-editor, .CodeMirror').count()) > 0)
   h.check('编辑器脚本按需加载', assets.length > 0, assets)
-  // 编辑器是模态面板，先关掉再切 tab
-  await p.locator('#edClose').click()
-  await p.waitForTimeout(600)
+  // 编辑器是 Element 弹层（Vue 组件），先关掉再切 tab
+  h.check('编辑器用 el-dialog', (await p.locator('.fs-editor-dialog').count()) === 1)
+  await p.locator('.fs-editor-dialog .el-dialog__headerbtn').click()
+  await p.waitForTimeout(800)
   h.check('编辑器可关闭', (await p.locator('.cm-editor, .CodeMirror').count()) === 0)
 
   // 进程信号在本地页也走辅助服务：harness 的 agent 是普通用户、没有 helper，

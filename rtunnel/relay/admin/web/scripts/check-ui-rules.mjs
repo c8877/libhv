@@ -6,12 +6,21 @@
 //   <!-- ui-allow: 原因 -->                     单行
 //   <!-- ui-allow-begin: 原因 --> ... <!-- ui-allow-end -->   成块
 // 脚本区放行用 // ui-allow: 原因（.vue 的模板规则和 .js 的 DOM 规则都会检查）
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, relative, resolve } from 'node:path'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const srcDir = resolve(here, '../src')
+const sharedWebDir = resolve(here, '../../../../shared/web')
+
+// shared/web 是本地页/管理台共用的渲染内核（Shadow DOM 树/表格/编辑器 bundle）。
+// 只允许下面这两份手写内核留在规则之外，新增文件仍会被检查；弹层/表单/按钮必须用 Element。
+const KERNEL_ALLOW = {
+  'shared/web/fs-ui.js': '文件管理器渲染内核：树形/大目录表格与右键菜单；编辑器/预览/JSON 查看弹层已由 Vue+Element 组件提供',
+  'shared/web/table-ui.js': '表格排序状态/比较/箭头工具；页面表格本身由 Element 渲染',
+}
+const generated = new Set(['shared/web/cm-editor.bundle.js'])
 
 const rules = [
   {
@@ -71,7 +80,14 @@ function walk(dir) {
 
 const violations = []
 
-for (const file of walk(srcDir)) {
+const files = [
+  ...walk(srcDir).map((f) => ({ file: f, rel: relative(srcDir, f) })),
+  ...walk(sharedWebDir)
+    .map((f) => ({ file: f, rel: 'shared/web/' + relative(sharedWebDir, f) }))
+    .filter((x) => !generated.has(x.rel) && !KERNEL_ALLOW[x.rel]),
+]
+
+for (const { file, rel } of files) {
   const text = readFileSync(file, 'utf8')
   const lines = text.split('\n')
   const tplStart = text.indexOf('<template>')
@@ -113,7 +129,7 @@ for (const file of walk(srcDir)) {
       const line = lineOf(m.index)
       if (allowedLine(line) || blockAllow[line]) continue
       violations.push({
-        file: relative(srcDir, file),
+        file: rel,
         line,
         rule: rule.id,
         what: rule.what,
@@ -135,4 +151,10 @@ if (violations.length) {
   process.exit(1)
 }
 
-console.log('[ui-rules] OK: 管理台未发现重复实现 Element 能力的代码')
+for (const rel of Object.keys(KERNEL_ALLOW)) {
+  if (!existsSync(resolve(here, '../../../../', rel))) {
+    console.error(`[ui-rules] 内核白名单里的 ${rel} 已不存在，请从 KERNEL_ALLOW 删掉`)
+    process.exit(1)
+  }
+}
+console.log('[ui-rules] OK: 管理台与共享内核未发现重复实现 Element 能力的代码')

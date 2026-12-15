@@ -77,6 +77,33 @@ const h = require('../lib/harness')
   await p.locator('.fv-dialog .el-dialog__headerbtn').click()
   await p.waitForTimeout(500)
 
+  // ---- 编辑器与 JSON 树查看（Vue + Element 弹层）----
+  await p.locator('tr[data-path="/c.json"]').click({ button: 'right' })
+  await p.waitForTimeout(400)
+  await p.getByText('打开', { exact: true }).first().hover()
+  await p.waitForTimeout(400)
+  await p.getByText('编辑', { exact: true }).click()
+  const edDlg = p.locator('.fs-editor-dialog')
+  await edDlg.waitFor({ state: 'visible', timeout: 15000 })
+  await p.waitForTimeout(1200)
+  h.check('编辑器用 el-dialog 且挂载 CodeMirror',
+    (await edDlg.count()) === 1 && (await p.locator('.fs-editor-dialog .cm-editor').count()) > 0)
+  h.check('编辑器按钮是 Element', (await edDlg.locator('.el-button').count()) >= 3)
+  await edDlg.locator('.el-button', { hasText: '树形' }).first().click()
+  const jv = p.locator('.fs-json-dialog')
+  await jv.waitFor({ state: 'visible', timeout: 10000 })
+  await p.waitForTimeout(600)
+  const jvText = await jv.innerText()
+  h.check('JSON 树用 el-dialog 且展开节点',
+    jvText.includes('"k"') && jvText.includes('2 项') && (await jv.locator('.el-button').count()) >= 4, jvText)
+  await jv.locator('.el-button', { hasText: '源码' }).click()
+  await edDlg.waitFor({ state: 'visible', timeout: 10000 })
+  await p.waitForTimeout(800)
+  h.check('JSON 查看可切回编辑器', (await edDlg.locator('.cm-editor').count()) > 0)
+  await edDlg.locator('.el-dialog__headerbtn').click()
+  await p.waitForTimeout(700)
+  h.check('编辑器关闭', (await p.locator('.fs-editor-dialog:visible').count()) === 0)
+
   // ---- 仓库页部署到设备 ----
   await p.goto(h.A + '/#/files')
   await p.waitForSelector('tr[data-path="/a.txt"]', { timeout: 25000 })
@@ -120,6 +147,25 @@ const h = require('../lib/harness')
   }
   h.check('设备文件列表出现 deployed.txt',
     (await p.locator('tr[data-path="/deployed.txt"]').count()) === 1)
+
+  // ---- 新建文件夹：prompt 走 ElMessageBox，确认后仍在当前目录创建 ----
+  await p.locator('.fs-host .tablewrap').click({ button: 'right', position: { x: 40, y: 300 } })
+  await p.waitForTimeout(400)
+  await p.locator('#rowmenu button', { hasText: '新建文件夹' }).click()
+  const mb = p.locator('.el-message-box')
+  await mb.waitFor({ state: 'visible', timeout: 8000 })
+  h.check('新建文件夹用 ElMessageBox', (await mb.locator('.el-button').count()) >= 2)
+  await mb.locator('input').fill('promptdir')
+  await mb.locator('.el-button--primary').click()
+  await p.waitForTimeout(1200)
+  h.check('ElMessageBox 输入后创建目录', (await p.locator('tr[data-path="/promptdir"]').count()) === 1)
+  await p.locator('tr[data-path="/promptdir"]').click({ button: 'right' })
+  await p.waitForTimeout(400)
+  await p.locator('#rowmenu button', { hasText: '删除' }).click()
+  await p.waitForTimeout(400)
+  await p.locator('.fs-host .iconf button', { hasText: '删除' }).click()
+  await p.waitForTimeout(1200)
+  h.check('行内确认删除已创建的目录', (await p.locator('tr[data-path="/promptdir"]').count()) === 0)
 
   // 取消路径
   await p.goto(h.A + '/#/files')

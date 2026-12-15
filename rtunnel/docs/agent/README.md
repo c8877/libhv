@@ -264,12 +264,16 @@ RSS 里约 5–6 MB 是可回收文件页（二进制、libc/libstdc++/libcrypto
 
 | 文件 | 作用 | 使用方 |
 |---|---|---|
-| `fs-ui.js` | 文件管理（WS 会话、上传下载、编辑器、右键菜单） | `FileManagerCard.vue`，本地页打包内嵌 |
+| `fs-ui.js` | 文件管理渲染内核（WS 会话、上传下载、树形/表格、右键菜单） | `FileManagerCard.vue`，本地页打包内嵌 |
 | `table-ui.js` | 表格/卡片渲染内核（排序、分页、状态标签） | 插件卡片与本地页共用 |
 | `cm-editor.bundle.js` | CodeMirror 6 打包（`npm run build:editor` 生成） | 文件编辑器 |
 
-Hex / 尾部 / 文本查看器不在 `shared/web/`：它是 Vue 组件 `components/FileViewer.vue`
-（入口 `src/shared/file-viewer.js`），以 `window.RtunnelFileView` 提供给 `fs-ui.js`。
+查看器与弹层不在 `shared/web/`：
+- `components/FileViewer.vue`（入口 `src/shared/file-viewer.js`）提供 Hex / 尾部 / 文本查看，
+  以 `window.RtunnelFileView` 提供给 `fs-ui.js`；
+- `components/FsDialogs.vue`（编辑器 / 图片预览 / JSON 树，入口 `src/shared/fs-ui-bridge.js`）
+  以 `window.RtunnelFsUi` 提供给 `fs-ui.js`，Toast/输入框/确认也走 Element
+  （ElMessage / ElMessageBox）。`fs-ui.js` 只保留树形/大目录/右键菜单渲染内核。
 
 服务、存储、进程、网络等界面不再有独立脚本：形态由插件 schema 的卡片类型决定，页面只做渲染
 （`components/plugin/PluginCards.vue`）。要给某类数据加新交互，优先加卡片能力而不是再写一套

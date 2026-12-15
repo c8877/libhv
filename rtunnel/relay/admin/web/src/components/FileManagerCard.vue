@@ -27,6 +27,7 @@ import editorUrl from '../../../../../shared/web/cm-editor.bundle.js?url'
 import '../../../../../shared/web/table-ui.js'
 import '../../../../../shared/web/fs-ui.js'
 import '@/shared/file-viewer.js'
+import '@/shared/fs-ui-bridge.js'
 
 const RtunnelFs = window.RtunnelFs
 const { isPhone } = useBreakpoint()

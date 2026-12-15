@@ -738,8 +738,10 @@ HTTP/WS 路由以构建期生成的 `openapi.json` 为准（管理台「接口�
 （`/ws/plugin-rpc/{devid}`）取数与下发动作，权限是 `device.plugin.read/write`。
 
 - 前端文件管理是 `shared/web/fs-ui.js`，本地页构建时打进单文件页，
-  管理台直接 import 同一份文件；Hex/尾部/文本查看器是 Vue + Element 的
-  `components/FileViewer.vue`（入口 `shared/file-viewer.js`，挂到 `window.RtunnelFileView`）。
+  管理台直接 import 同一份文件；Viewer/编辑器/图片预览/JSON 树都是 Vue + Element 弹层：
+  `components/FileViewer.vue`（入口 `shared/file-viewer.js`，挂到 `window.RtunnelFileView`）与
+  `components/FsDialogs.vue`（编辑器/预览/JSON，入口 `shared/fs-ui-bridge.js`，挂到 `window.RtunnelFsUi`）；
+  fs-ui 只保留树形/大目录/右键菜单等渲染内核，提示与确认改用 Element 的 Message/MessageBox。
   服务、存储、进程、网络等界面由插件 schema 渲染（`PluginCards.vue`），不再维护独立页面脚本
 - 文件协议：文本帧 JSON 控制消息 + 16 字节头二进制数据帧，下载/上传按 30 KiB 分块，
   上传写 `.rtunnel-upload/<id>.part` 后 `fsync + rename`；路径限制在 `--file-root` 内

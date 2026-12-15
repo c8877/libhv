@@ -51,106 +51,6 @@
         return typeof v;
     }
 
-    // 懒展开的 JSON 树：只在展开时创建子节点，大文件不会卡住
-    function buildJsonTree(data, opts) {
-        opts = opts || {};
-        var budget = opts.budget || 5000;
-        var expandDepth = opts.expandDepth === undefined ? 2 : opts.expandDepth;
-        var used = 0;
-
-        function summary(type, val) {
-            if (type === 'array') return '[' + val.length + ' 项]';
-            return '{' + Object.keys(val).length + ' 项}';
-        }
-
-        function makeNode(key, val, depth, isIndex) {
-            used++;
-            var node = document.createElement('div');
-            node.className = 'jnode';
-            var row = document.createElement('div');
-            row.className = 'jr';
-            var caret = document.createElement('span');
-            caret.className = 'jc';
-            var body = document.createElement('span');
-            body.className = 'jt';
-            row.appendChild(caret);
-            row.appendChild(body);
-            node.appendChild(row);
-
-            var type = jsonKind(val);
-            var container = type === 'object' || type === 'array';
-            var empty = container && (type === 'array' ? val.length === 0 : Object.keys(val).length === 0);
-
-            if (key !== null) {
-                var k = document.createElement('span');
-                k.className = isIndex ? 'ji' : 'jk';
-                k.textContent = isIndex ? key : JSON.stringify(key);
-                body.appendChild(k);
-                body.appendChild(document.createTextNode(': '));
-            }
-
-            if (container) {
-                var sum = document.createElement('span');
-                sum.className = 'jm';
-                sum.textContent = empty ? (type === 'array' ? '[]' : '{}') : summary(type, val);
-                body.appendChild(sum);
-            }
-            else {
-                var v = document.createElement('span');
-                if (type === 'string') { v.className = 'js'; v.textContent = JSON.stringify(val); }
-                else if (type === 'number') { v.className = 'jn'; v.textContent = String(val); }
-                else if (type === 'boolean') { v.className = 'jb'; v.textContent = String(val); }
-                else { v.className = 'jz'; v.textContent = 'null'; }
-                body.appendChild(v);
-            }
-
-            if (!container || empty) return node;
-
-            var wrap = document.createElement('div');
-            wrap.className = 'jchild';
-            wrap.hidden = true;
-            node.appendChild(wrap);
-
-            var built = false, open = false;
-            function build() {
-                if (built) return;
-                built = true;
-                var keys = type === 'array' ? null : Object.keys(val);
-                var n = type === 'array' ? val.length : keys.length;
-                for (var i = 0; i < n; i++) {
-                    if (used >= budget) {
-                        var more = document.createElement('div');
-                        more.className = 'jr';
-                        more.innerHTML = '<span class="jc"></span><span class="jt jm">… 已达显示上限，剩余 ' + (n - i) + ' 项未显示</span>';
-                        wrap.appendChild(more);
-                        break;
-                    }
-                    if (type === 'array') wrap.appendChild(makeNode(i, val[i], depth + 1, true));
-                    else wrap.appendChild(makeNode(keys[i], val[keys[i]], depth + 1, false));
-                }
-            }
-            function toggle(force) {
-                var want = force === undefined ? !open : !!force;
-                if (want === open) return;
-                open = want;
-                if (open) build();
-                wrap.hidden = !open;
-                caret.textContent = open ? '▼' : '▶';
-            }
-            caret.addEventListener('click', function (e) { e.stopPropagation(); toggle(); });
-            row.addEventListener('click', function (e) {
-                if (e.target.closest('.jc')) return;
-                toggle();
-            });
-            toggle(depth < expandDepth);
-            return node;
-        }
-
-        var root = document.createElement('div');
-        root.appendChild(makeNode(null, data, 0, false));
-        return root;
-    }
-
     var CSS = `
 :host{all:initial}
 *{box-sizing:border-box}
@@ -317,34 +217,6 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
 .up .nm{max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fg)}
 .upbar{width:160px;height:6px;border-radius:4px;background:var(--line);overflow:hidden}
 .upbar i{display:block;height:100%;width:0;background:var(--accent);transition:width .12s}
-.modal{position:fixed;inset:0;background:rgba(15,18,24,.62);display:flex;align-items:center;justify-content:center;z-index:2147483001;padding:18px;pointer-events:auto}
-.modal[hidden]{display:none}
-.mbox{width:min(820px,100%);height:min(620px,100%);background:var(--bg);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;overflow:hidden}
-.mhead{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
-.mhead .t{font-weight:600;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mfoot{display:flex;justify-content:flex-end;gap:8px;padding:9px 12px;border-top:1px solid var(--line);background:var(--panel)}
-.pv{flex:1;display:flex;align-items:center;justify-content:center;overflow:auto;background:var(--input);padding:12px}
-.pv img{max-width:100%;max-height:100%;object-fit:contain}
-.ed{flex:1;min-height:0;display:flex;overflow:hidden}
-.ed .cm-editor{flex:1;min-width:0;height:100%}
-.jv{flex:1;overflow:auto;background:var(--input);padding:10px 12px;
-  font:12.5px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace}
-.jv .jnode{min-width:0}
-.jv .jr{display:flex;align-items:flex-start;gap:4px}
-.jv .jc{width:14px;flex:none;text-align:center;color:var(--muted);cursor:pointer;user-select:none}
-.jv .jt{min-width:0;white-space:pre-wrap;word-break:break-word}
-.jv .jk{color:#e45649}
-.jv .ji{color:var(--muted)}
-.jv .js{color:#50a14f}
-.jv .jn,.jv .jb{color:#986801}
-.jv .jz{color:var(--muted)}
-.jv .jm{color:var(--muted)}
-.jv .jchild{padding-left:14px;margin-left:6px;border-left:1px solid var(--line-soft)}
-.jv .jerr{color:#ef4444;white-space:pre-wrap}
-.toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#111827;color:#fff;padding:8px 14px;border-radius:9px;
-  font-size:13px;z-index:2147483002;opacity:0;transition:opacity .15s;pointer-events:none;max-width:80vw}
-.toast.show{opacity:1}
-.toast.err{background:#b91c1c}
 @media (max-width:720px){
   .overlay{padding:0}
   .win{width:100%;height:100%;border-radius:0;border:0}
@@ -377,9 +249,6 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
 @media (prefers-color-scheme:dark){
   :host{--bg:#151922;--panel:#1b202b;--input:#12161e;--fg:#e5e7eb;--muted:#9ca3af;--line:#2b3240;--line-soft:#222836;
     --hover:#222a38;--sel:#1e2b45;--btn:#222937;--badge:#2a3140;--accent:#3b82f6}
-  .jv .jk{color:#e06c75}
-  .jv .js{color:#98c379}
-  .jv .jn,.jv .jb{color:#d19a66}
 }`;
 
 
@@ -471,30 +340,7 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
     </footer>
   </div>
 </div>
-<div class="modal" id="editor" hidden>
-  <div class="mbox">
-    <div class="mhead"><span class="t" id="edTitle">编辑</span>
-      <button id="edTree" hidden>树形</button><button id="edClose">关闭</button></div>
-    <div class="ed" id="edHost"></div>
-    <div class="mfoot"><button id="edCancel">取消</button><button class="primary" id="edSave">保存</button></div>
-  </div>
-</div>
-<div class="modal" id="preview" hidden>
-  <div class="mbox">
-    <div class="mhead"><span class="t" id="pvTitle">预览</span><button id="pvClose">关闭</button></div>
-    <div class="pv" id="pvBody"></div>
-  </div>
-</div>
-<div class="modal" id="jsonview" hidden>
-  <div class="mbox">
-    <div class="mhead"><span class="t" id="jvTitle">查看</span>
-      <button id="jvExpand">展开全部</button><button id="jvCollapse">收起</button>
-      <button id="jvSource">源码</button><button id="jvClose">关闭</button></div>
-    <div class="jv" id="jvBody"></div>
-  </div>
-</div>
 <div class="rowmenu" id="rowmenu" hidden></div>
-<div class="toast" id="toast"></div>
 <input type="file" id="file" multiple hidden>
 `;
 
@@ -552,10 +398,6 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
         this.visible = false;
         this.uploading = false;
         this.uploadCancel = false;
-        this.editing = null;
-        this.editorInst = null;
-        this.editorToken = 0;
-        this._editorLib = null;
         this.jvPath = '';
         this.jvText = '';
         this.previewUrl = null;
@@ -749,9 +591,7 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
             'expandAll', 'collapseAll', 'fullscreen', 'hiddenBtn',
             'selbar', 'seltxt', 'selPack', 'selDel', 'selClear',
             'emptyTitle', 'emptyHint', 'emptyActs', 'emptyMkdir', 'emptyUpload',
-            'upbox', 'upname', 'upbar', 'uppct', 'upcancel', 'editor', 'edTitle', 'edHost', 'edTree',
-            'edClose', 'edCancel', 'edSave', 'preview', 'pvTitle', 'pvBody', 'pvClose',
-            'jsonview', 'jvTitle', 'jvBody', 'jvClose', 'jvSource', 'jvExpand', 'jvCollapse', 'toast', 'file'];
+            'upbox', 'upname', 'upbar', 'uppct', 'upcancel', 'file'];
         for (var i = 0; i < ids.length; i++) q[ids[i]] = this.sh.getElementById(ids[i]);
         q.win = this.sh.querySelector('.win');
         q.title.textContent = this.title;
@@ -821,25 +661,6 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
         // 空目录直接给入口，不要求用户先知道右键
         on('emptyMkdir', 'click', function () { self.createEntry('mkdir', '新建文件夹名称：', 'newdir', self.cwd); });
         on('emptyUpload', 'click', function () { self.pickUpload(self.cwd); });
-        on('edClose', 'click', function () { self.closeEditor(); });
-        on('edCancel', 'click', function () { self.closeEditor(); });
-        on('edSave', 'click', function () { self.saveEditor(); });
-        on('edTree', 'click', function () {
-            var ed = self.editing;
-            if (!ed) return;
-            var text = self.editorInst ? self.editorInst.getValue() : ed.text;
-            self.closeEditor();
-            self.showJsonView(ed.path, text);
-        });
-        on('jvClose', 'click', function () { self.closeJsonView(); });
-        on('jvExpand', 'click', function () { self.renderJsonView(64, 20000); });
-        on('jvCollapse', 'click', function () { self.renderJsonView(1, 5000); });
-        on('jvSource', 'click', function () {
-            var path = self.jvPath, text = self.jvText;
-            self.closeJsonView();
-            if (path) self.openEditor(path, text);
-        });
-        on('pvClose', 'click', function () { self.closePreview(); });
         this.sh.querySelectorAll('th[data-sort]').forEach(function (th) {
             th.addEventListener('click', function () {
                 var k = th.getAttribute('data-sort');
@@ -1045,10 +866,8 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
             if (e.key === 'Escape') {
                 // Hex/尾部查看器盖在文件管理器上，Esc 只关查看器，不关管理器
                 if (global.RtunnelFileView && global.RtunnelFileView.isOpen()) return;
+                if (global.RtunnelFsUi && global.RtunnelFsUi.isModalOpen()) return;
                 if (!self.q.rowmenu.hidden) self.closeRowMenu();
-                else if (!self.q.jsonview.hidden) self.closeJsonView();
-                else if (!self.q.editor.hidden) self.closeEditor();
-                else if (!self.q.preview.hidden) self.closePreview();
                 else if (self._form && self._infoPath) self.closeInlineForm();
                 // 全屏时 Esc 交给浏览器退出全屏，不关整个文件管理器
                 else if (self.isFullscreen()) return;
@@ -1088,12 +907,7 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
     Manager.prototype.id = function () { return this.seq++; };
 
     Manager.prototype.toast = function (msg, isErr) {
-        var t = this.q.toast;
-        t.textContent = msg;
-        t.className = 'toast show' + (isErr ? ' err' : '');
-        clearTimeout(this._toastTimer);
-        var self = this;
-        this._toastTimer = setTimeout(function () { t.className = 'toast'; }, isErr ? 4200 : 2200);
+        if (global.RtunnelFsUi) global.RtunnelFsUi.toast(msg, isErr);
     };
 
     Manager.prototype.open = function () {
@@ -1125,6 +939,7 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
         this.uploadCancel = true;
         this.closeEditor();
         this.closePreview();
+        this.closeJsonView();
         if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
         this._closeWs();
         if (this.backend && this.backend.close) { try { this.backend.close(); } catch (e) {} }
@@ -1233,12 +1048,17 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
         if (this.token) send.token = this.token;
         return this.request(send, 'welcome').catch(function (e) {
             if (e.code === 2 && self.visible) {
-                var t = global.prompt('该设备已启用文件访问 Token，请输入：', self.token || '');
-                if (t) {
-                    self.token = t;
-                    sessionStorage.setItem('rtfs.token:' + self.wsUrl, t);
-                    return self._hello();
-                }
+                var ask = global.RtunnelFsUi
+                    ? global.RtunnelFsUi.prompt('该设备已启用文件访问 Token，请输入：', self.token || '')
+                    : Promise.resolve(global.prompt('该设备已启用文件访问 Token，请输入：', self.token || ''));
+                return ask.then(function (t) {
+                    if (t) {
+                        self.token = t;
+                        sessionStorage.setItem('rtfs.token:' + self.wsUrl, t);
+                        return self._hello();
+                    }
+                    throw e;
+                });
             }
             throw e;
         });
@@ -2456,20 +2276,24 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
 
     Manager.prototype.createEntry = function (op, label, defName, dirPath) {
         var self = this;
-        var name = global.prompt(label, defName);
-        if (!name) return;
-        if (name.indexOf('/') >= 0 || name === '.' || name === '..') {
-            this.toast('名称不能包含 /');
-            return;
-        }
-        // 菜单里点的是哪个目录就建到哪；没有指定时退回“选中目录，否则当前目录”
-        var dir = dirPath || this.targetDir();
-        var call = op === 'mkdir' ? this.mkPath(join(dir, name)) : this.touchPath(join(dir, name));
-        call.then(function () {
-            if (dir !== self.cwd) self.expanded.add(dir);
-            self.load(self.cwd);
-        })
-            .catch(function (e) { self.toast(e.message, true); });
+        var ask = global.RtunnelFsUi
+            ? global.RtunnelFsUi.prompt(label, defName)
+            : Promise.resolve(global.prompt(label, defName));
+        ask.then(function (name) {
+            if (!name) return;
+            if (name.indexOf('/') >= 0 || name === '.' || name === '..') {
+                self.toast('名称不能包含 /');
+                return;
+            }
+            // 菜单里点的是哪个目录就建到哪；没有指定时退回“选中目录，否则当前目录”
+            var dir = dirPath || self.targetDir();
+            var call = op === 'mkdir' ? self.mkPath(join(dir, name)) : self.touchPath(join(dir, name));
+            call.then(function () {
+                if (dir !== self.cwd) self.expanded.add(dir);
+                self.load(self.cwd);
+            })
+                .catch(function (e) { self.toast(e.message, true); });
+        });
     };
 
     // 记下这次上传的落点，再打开文件选择框（回调里读它）
@@ -3055,117 +2879,55 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
     };
 
     Manager.prototype.showEditor = function (path, name, text) {
-        this.editing = { path: path, name: name, text: text };
-        this.q.edTitle.textContent = '编辑 - ' + path;
-        this.q.edTree.hidden = ext(name) !== 'json';
-        this.q.editor.hidden = false;
-        this.mountEditor();
-    };
-
-    Manager.prototype.mountEditor = function () {
         var self = this;
-        var ed = this.editing;
-        if (!ed) return;
-        this.destroyEditorInst();
-        var tok = this.editorToken;
-        this.ensureEditorLib().then(function (factory) {
-            if (tok !== self.editorToken || !self.editing) return;
-            self.editorInst = factory(self.q.edHost, {
-                value: ed.text,
-                language: langOf(ed.name),
-                onSave: function () { self.saveEditor(); },
-                onEscape: function () { self.closeEditor(); }
-            });
-        }).catch(function (e) {
-            self.toast(e.message || '编辑器组件加载失败', true);
-            self.closeEditor();
+        if (!global.RtunnelFsUi) { this.toast('编辑器组件不可用', true); return; }
+        global.RtunnelFsUi.openEditor({
+            title: '编辑 - ' + path,
+            path: path,
+            name: name,
+            text: text,
+            language: langOf(name),
+            canTree: ext(name) === 'json',
+            editorUrl: this.opts.editorUrl || '',
+            onSave: function (nextText) {
+                if (self.readonly || !self.rw) return Promise.reject(new Error('只读模式'));
+                return self.putText(path, nextText).then(function () {
+                    self.toast('已保存 ' + name);
+                    self.load(self.cwd);
+                });
+            },
+            onTree: function (t) {
+                self.closeEditor();
+                self.showJsonView(path, t);
+            },
+            onClose: function () {},
         });
-    };
-
-    Manager.prototype.destroyEditorInst = function () {
-        this.editorToken++;
-        if (this.editorInst) {
-            try { this.editorInst.destroy(); } catch (e) {}
-            this.editorInst = null;
-        }
-    };
-
-    Manager.prototype.ensureEditorLib = function () {
-        var self = this;
-        if (global.hvCreateEditor) return Promise.resolve(global.hvCreateEditor);
-        if (this._editorLib) return this._editorLib;
-        this._editorLib = new Promise(function (resolve, reject) {
-            var s = document.createElement('script');
-            s.src = self.opts.editorUrl || '/assets/cm-editor.js';
-            s.async = true;
-            s.onload = function () {
-                if (global.hvCreateEditor) resolve(global.hvCreateEditor);
-                else { self._editorLib = null; reject(new Error('编辑器组件不可用')); }
-            };
-            s.onerror = function () { self._editorLib = null; reject(new Error('编辑器组件加载失败')); };
-            document.head.appendChild(s);
-        });
-        return this._editorLib;
     };
 
     Manager.prototype.closeEditor = function () {
-        this.editing = null;
-        this.destroyEditorInst();
-        this.q.editor.hidden = true;
-    };
-
-    Manager.prototype.saveEditor = function () {
-        var self = this;
-        if (!this.editing) return;
-        if (this.readonly || !this.rw) { this.toast('只读模式', true); return; }
-        var text = this.editorInst ? this.editorInst.getValue() : this.editing.text;
-        var name = this.editing.name;
-        var path = this.editing.path;
-        this.q.edSave.disabled = true;
-        this.putText(path, text).then(function () {
-            self.toast('已保存 ' + name);
-            self.closeEditor();
-            self.load(self.cwd);
-        }).catch(function (e) {
-            self.toast(e.message, true);
-        }).finally(function () { self.q.edSave.disabled = false; });
+        if (global.RtunnelFsUi) global.RtunnelFsUi.closeEditor();
     };
 
     Manager.prototype.showJsonView = function (path, text) {
+        var self = this;
+        if (!global.RtunnelFsUi) return;
         this.jvPath = path;
         this.jvText = text;
-        this.q.jvTitle.textContent = '查看 - ' + path;
-        this.renderJsonView(2, 5000);
-        this.q.jsonview.hidden = false;
-    };
-
-    Manager.prototype.renderJsonView = function (expandDepth, budget) {
-        var body = this.q.jvBody;
-        while (body.firstChild) body.removeChild(body.firstChild);
-        var data;
-        try {
-            data = JSON.parse(this.jvText);
-        }
-        catch (e) {
-            var err = document.createElement('div');
-            err.className = 'jerr';
-            err.textContent = 'JSON 解析失败：' + e.message;
-            body.appendChild(err);
-            var tip = document.createElement('div');
-            tip.className = 'jm';
-            tip.style.marginTop = '10px';
-            tip.textContent = '可点「源码」切换到文本模式查看。';
-            body.appendChild(tip);
-            return;
-        }
-        body.appendChild(buildJsonTree(data, { expandDepth: expandDepth, budget: budget }));
+        global.RtunnelFsUi.openJson({
+            title: '查看 - ' + path,
+            text: text,
+            onSource: function (t) {
+                self.closeJsonView();
+                if (path) self.openEditor(path, t || text);
+            },
+            onClose: function () {
+                if (self.jvPath === path) { self.jvPath = ''; self.jvText = ''; }
+            },
+        });
     };
 
     Manager.prototype.closeJsonView = function () {
-        this.q.jsonview.hidden = true;
-        while (this.q.jvBody.firstChild) this.q.jvBody.removeChild(this.q.jvBody.firstChild);
-        this.jvPath = '';
-        this.jvText = '';
+        if (global.RtunnelFsUi) global.RtunnelFsUi.closeJson();
     };
 
     Manager.prototype.uploadBlob = function (blob, name, dir) {
@@ -3180,22 +2942,31 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
                 var e = ext(r.meta.name);
                 type = 'image/' + (e === 'svg' ? 'svg+xml' : e === 'jpg' ? 'jpeg' : e);
             }
-            self.closePreview();
-            self.previewUrl = URL.createObjectURL(new Blob([r.blob], { type: type }));
-            self.q.pvTitle.textContent = '预览 - ' + path;
-            self.q.pvBody.innerHTML = '';
-            var img = document.createElement('img');
-            img.src = self.previewUrl;
-            img.alt = r.meta.name;
-            self.q.pvBody.appendChild(img);
-            self.q.preview.hidden = false;
+            if (self.previewUrl) { URL.revokeObjectURL(self.previewUrl); self.previewUrl = null; }
+            if (!global.RtunnelFsUi) { self.toast('预览组件不可用', true); return; }
+            global.RtunnelFsUi.closePreview();
+            var url = URL.createObjectURL(new Blob([r.blob], { type: type }));
+            self.previewUrl = url;
+            global.RtunnelFsUi.openPreview({
+                title: '预览 - ' + path,
+                url: url,
+                alt: r.meta.name,
+                onClose: function () {
+                    if (self.previewUrl === url) {
+                        URL.revokeObjectURL(url);
+                        self.previewUrl = null;
+                    }
+                },
+            });
         }).catch(function (e) { self.toast(e.message, true); });
     };
 
     Manager.prototype.closePreview = function () {
+        if (global.RtunnelFsUi) {
+            global.RtunnelFsUi.closePreview();
+            return;
+        }
         if (this.previewUrl) { URL.revokeObjectURL(this.previewUrl); this.previewUrl = null; }
-        this.q.preview.hidden = true;
-        this.q.pvBody.innerHTML = '';
     };
 
     global.RtunnelFs = {

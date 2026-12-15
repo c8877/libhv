@@ -156,7 +156,8 @@ openssl req -x509 -new -key "$T/ca.key" -sha256 -days 3650 \
   -subj "/CN=rtunnel-ui-ca" -out "$T/ca.crt" 2>/dev/null
 
 printf 'aaa' > "$T/files/a.txt"
-printf 'bbbbbb' > "$T/files/b.txt"
+printf 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' > "$T/files/b.txt"
+printf '{"k":[1,2],"s":"x"}' > "$T/files/c.json"
 printf 'hello' > "$T/files2/other.txt"
 
 AGENT_PID=""
