@@ -159,13 +159,38 @@ const h = require('../lib/harness')
   await mb.locator('.el-button--primary').click()
   await p.waitForTimeout(1200)
   h.check('ElMessageBox 输入后创建目录', (await p.locator('tr[data-path="/promptdir"]').count()) === 1)
+
+  // ---- 重命名：输入框走 ElMessageBox.prompt，含非法字符时不关闭 ----
   await p.locator('tr[data-path="/promptdir"]').click({ button: 'right' })
   await p.waitForTimeout(400)
-  await p.locator('#rowmenu button', { hasText: '删除' }).click()
+  await p.locator('#rowmenu button', { hasText: '重命名' }).click()
+  const rmb = p.locator('.el-message-box')
+  await rmb.waitFor({ state: 'visible', timeout: 8000 })
+  h.check('重命名用 ElMessageBox 且带原名称',
+    (await rmb.locator('input').inputValue()) === 'promptdir')
+  await rmb.locator('input').fill('bad/name')
+  await rmb.locator('.el-button--primary').click()
   await p.waitForTimeout(400)
-  await p.locator('.fs-host .iconf button', { hasText: '删除' }).click()
+  h.check('非法名称被 ElMessageBox 拦住',
+    (await rmb.count()) === 1 && (await rmb.innerText()).includes('不能包含'))
+  await rmb.locator('input').fill('renameddir')
+  await rmb.locator('.el-button--primary').click()
   await p.waitForTimeout(1200)
-  h.check('行内确认删除已创建的目录', (await p.locator('tr[data-path="/promptdir"]').count()) === 0)
+  h.check('重命名后列表更新',
+    (await p.locator('tr[data-path="/renameddir"]').count()) === 1 &&
+      (await p.locator('tr[data-path="/promptdir"]').count()) === 0)
+
+  // ---- 删除：确认框走 ElMessageBox.confirm ----
+  await p.locator('tr[data-path="/renameddir"]').click({ button: 'right' })
+  await p.waitForTimeout(400)
+  await p.locator('#rowmenu button', { hasText: '删除' }).click()
+  const cmb = p.locator('.el-message-box')
+  await cmb.waitFor({ state: 'visible', timeout: 8000 })
+  h.check('删除确认用 ElMessageBox 且含目录名',
+    (await cmb.innerText()).includes('renameddir') && (await cmb.innerText()).includes('删除'))
+  await cmb.locator('.el-button--primary').click()
+  await p.waitForTimeout(1200)
+  h.check('确认后删除已创建的目录', (await p.locator('tr[data-path="/renameddir"]').count()) === 0)
 
   // 取消路径
   await p.goto(h.A + '/#/files')

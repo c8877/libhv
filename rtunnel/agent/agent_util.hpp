@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 struct AgentApp;
 
@@ -18,3 +19,5 @@ void agentSampleCpu(AgentApp* app);
 std::string agentRunCmd(const std::string& cmd, size_t cap = 1 << 20);
 // 覆盖写文本文件；返回是否完整写入。
 bool agentWriteFile(const std::string& path, const std::string& data);
+// 按分隔符切分并丢弃空段（allow_tty 用逗号、allow_exec 用分号，JSON 上报与判断共用）。
+std::vector<std::string> agentSplitList(const std::string& s, char sep);

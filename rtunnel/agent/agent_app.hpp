@@ -138,6 +138,11 @@ public:
 #ifdef RTUNNEL_AGENT_WEB
     std::string querySync(const std::function<std::string()>& fn);
 #endif
+    // 提交到某个阻塞队列并同步等结果；stop 置位或队列满时返回空串。
+    // querySync / storageSync 共用，避免各写一份 mutex+cv。
+    std::string submitAndWait(const std::function<bool(std::function<void()>)>& submit,
+                              const std::atomic<bool>& stop,
+                              const std::function<std::string()>& fn);
 
     // 分区目录占用扫描独立成一个后台任务线程：整盘遍历要几十秒到几分钟，
     // 放查询队列会让同时打开的进程/网络页一起等。请求只取当前快照，扫不完不阻塞。
@@ -158,6 +163,8 @@ protected:
     std::string authExtra() const override { return fingerprint_json; }
     void onFrame(rtnp::Frame* f) override;
     void onLinkDown() override;
+    // 监控序列配置的 JSON 数组：配置文件与 caps 上报共用一份字段定义
+    nlohmann::json seriesCfgJson() const;
 
 private:
     std::mutex web_mu_;

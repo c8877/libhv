@@ -564,17 +564,8 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
         }
         logf_d_("[agent] tty req path=%s allow=%s baud=%u", path, allow_tty, baud);
         bool allowed = false;
-        std::string list = allow_tty;
-        size_t pos = 0;
-        while (pos <= list.size()) {
-            size_t comma = list.find(',', pos);
-            std::string one = list.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
-            if (!one.empty() && one == path) {
-                allowed = true;
-                break;
-            }
-            if (comma == std::string::npos) break;
-            pos = comma + 1;
+        for (const auto& one : agentSplitList(allow_tty, ',')) {
+            if (one == path) { allowed = true; break; }
         }
         logf_d_("[agent] tty check %s static=%d cfgs=%zu", path, (int)allowed, tty_cfgs_.size());
         auto ci = tty_cfgs_.find(path);

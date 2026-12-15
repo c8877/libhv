@@ -515,6 +515,9 @@ target_include_directories(rtunnel-fs-archive-test PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR}
                            ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(rtunnel-fs-archive-test rtunnel_gzip)
+# 子进程捕获公共头：输出上限、超时杀进程组、取消与启动失败
+add_executable(rtunnel-child-capture-test tests/child_capture_test.cpp)
+target_include_directories(rtunnel-child-capture-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # Cookie 请求头兜底解析：按名取值与空白/重复项规则
 add_executable(rtunnel-cookie-util-test tests/cookie_util_test.cpp)
 target_include_directories(rtunnel-cookie-util-test PRIVATE

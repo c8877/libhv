@@ -270,42 +270,11 @@ bool AgentApp::saveConfig() {
     // local_web 不在这里写：它来自部署配置或命令行，运行期端口占用导致的失败
     // 不能固化成 "local_web": false，否则下次启动本地页会被永久关掉。
     j["metrics"] = nlohmann::json::object();
-    {
-        nlohmann::json arr = nlohmann::json::array();
-        for (const auto& kv : series_cfgs) {
-            nlohmann::json r;
-            r["series"] = kv.first;
-            r["enabled"] = kv.second.enabled != 0;
-            r["interval_sec"] = kv.second.interval;
-            r["points"] = kv.second.points;
-            arr.push_back(r);
-        }
-        j["metrics"]["series"] = arr;
-    }
+    j["metrics"]["series"] = seriesCfgJson();
     j["allow_tty"] = nlohmann::json::array();
-    {
-        std::string list = allow_tty;
-        size_t pos = 0;
-        while (pos <= list.size()) {
-            size_t comma = list.find(',', pos);
-            std::string one = list.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
-            if (!one.empty()) j["allow_tty"].push_back(one);
-            if (comma == std::string::npos) break;
-            pos = comma + 1;
-        }
-    }
+    for (const auto& one : agentSplitList(allow_tty, ',')) j["allow_tty"].push_back(one);
     j["exec_allow"] = nlohmann::json::array();
-    {
-        std::string list = allow_exec;
-        size_t pos = 0;
-        while (pos <= list.size()) {
-            size_t semi = list.find(';', pos);
-            std::string one = list.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos);
-            if (!one.empty()) j["exec_allow"].push_back(one);
-            if (semi == std::string::npos) break;
-            pos = semi + 1;
-        }
-    }
+    for (const auto& one : agentSplitList(allow_exec, ';')) j["exec_allow"].push_back(one);
     j["exec_timeout_ms"] = exec_timeout_ms;
     j["exec_max_bytes"] = exec_max_bytes;
     // relay 下发的地址列表：saveRelayList 单独维护，这里只保证不被能力配置覆盖。
@@ -313,6 +282,19 @@ bool AgentApp::saveConfig() {
     if (!writeConfigFile(config_file, j.dump(2))) return false;
     config_loaded = true;
     return true;
+}
+
+nlohmann::json AgentApp::seriesCfgJson() const {
+    nlohmann::json arr = nlohmann::json::array();
+    for (const auto& kv : series_cfgs) {
+        nlohmann::json r;
+        r["series"] = kv.first;
+        r["enabled"] = kv.second.enabled != 0;
+        r["interval_sec"] = kv.second.interval;
+        r["points"] = kv.second.points;
+        arr.push_back(r);
+    }
+    return arr;
 }
 
 // 只写 relay 下发的地址列表。文件不存在时只创建这两个键，
@@ -615,17 +597,7 @@ void AgentApp::handleConfigSet(const rtnp::Frame* f) {
     ack["reboot"] = allow_reboot != 0;
     ack["poweroff"] = allow_poweroff != 0;
     ack["allow_tty"] = nlohmann::json::array();
-    {
-        std::string list = allow_tty;
-        size_t pos = 0;
-        while (pos <= list.size()) {
-            size_t comma = list.find(',', pos);
-            std::string one = list.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
-            if (!one.empty()) ack["allow_tty"].push_back(one);
-            if (comma == std::string::npos) break;
-            pos = comma + 1;
-        }
-    }
+    for (const auto& one : agentSplitList(allow_tty, ',')) ack["allow_tty"].push_back(one);
     logf_("[agent] config set: ports=%d shell=%d fs=%d reboot=%d poweroff=%d persisted=%d", allow_ports[0],
           allow_shell, file_enabled && fs_.ready(), allow_reboot, allow_poweroff, (int)persisted);
     sendJsonFrame(io, rtnp::CONFIG_ACK, f->sid, ack);

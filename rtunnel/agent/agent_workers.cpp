@@ -110,15 +110,14 @@ bool AgentApp::querySubmit(std::function<void()> fn) {
     return true;
 }
 
-#ifdef RTUNNEL_AGENT_WEB
-// 同步入口给本地 HTTP 用：任务仍在查询线程执行，调用线程只等结果，
-// 这样 /api/v1/procs 与 relay 的 PROC_REQ 共用同一个并发上限。
-std::string AgentApp::querySync(const std::function<std::string()>& fn) {
+std::string AgentApp::submitAndWait(const std::function<bool(std::function<void()>)>& submit,
+                                    const std::atomic<bool>& stop,
+                                    const std::function<std::string()>& fn) {
     std::mutex m;
     std::condition_variable cv;
     bool done = false;
     std::string out;
-    if (!querySubmit([&]() {
+    if (!submit([&]() {
             std::string r = fn();
             {
                 std::lock_guard<std::mutex> lk(m);
@@ -130,8 +129,16 @@ std::string AgentApp::querySync(const std::function<std::string()>& fn) {
         return std::string();
     }
     std::unique_lock<std::mutex> lk(m);
-    cv.wait(lk, [&]() { return done || query_stop_.load(); });
+    cv.wait(lk, [&]() { return done || stop.load(); });
     return out;
+}
+
+#ifdef RTUNNEL_AGENT_WEB
+// 同步入口给本地 HTTP 用：任务仍在查询线程执行，调用线程只等结果，
+// 这样 /api/v1/procs 与 relay 的 PROC_REQ 共用同一个并发上限。
+std::string AgentApp::querySync(const std::function<std::string()>& fn) {
+    return submitAndWait([this](std::function<void()> f) { return querySubmit(std::move(f)); },
+                         query_stop_, fn);
 }
 #endif
 

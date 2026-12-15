@@ -1,5 +1,5 @@
 // 设备网络与 IPC 快照采集（见 net_service.hpp）
-#include "agent_util.hpp"
+#include "common/child_capture.hpp"
 #include "net_service.hpp"
 
 #include <arpa/inet.h>
@@ -461,10 +461,14 @@ json posixShm(size_t& used, size_t budget, bool& truncated) {
 }
 
 json ipcFromLsipc(int limit, bool with_proc, size_t& used, size_t budget, bool& truncated) {
-    json shm = firstArray(agentRunCmd("lsipc -m -J 2>/dev/null", kMaxFile), "sharedmemory");
-    json msg = firstArray(agentRunCmd("lsipc -q -J 2>/dev/null", kMaxFile), "messages");
-    json sem = firstArray(agentRunCmd("lsipc -s -J 2>/dev/null", kMaxFile), "semaphores");
-    json limits = firstArray(agentRunCmd("lsipc -J 2>/dev/null", kMaxFile), "ipclimits");
+    // 插件不能链接 libhv/agent_util：进程捕获直接用公共头里的 runShell（10s 兜底）
+    auto runIpc = [](const char* cmd) {
+        return rtchild::runShell(cmd, 10, kMaxFile).out;
+    };
+    json shm = firstArray(runIpc("lsipc -m -J 2>/dev/null"), "sharedmemory");
+    json msg = firstArray(runIpc("lsipc -q -J 2>/dev/null"), "messages");
+    json sem = firstArray(runIpc("lsipc -s -J 2>/dev/null"), "semaphores");
+    json limits = firstArray(runIpc("lsipc -J 2>/dev/null"), "ipclimits");
 
     json o;
     o["source"] = "lsipc";

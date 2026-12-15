@@ -1,6 +1,7 @@
 #include "nmap_run.hpp"
 
 #include "net_scan.hpp"
+#include "child_capture.hpp"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -185,76 +186,6 @@ std::string joinCommand(const std::vector<std::string>& argv) {
     return out;
 }
 
-// 跑 argv（不经 shell），stdout+stderr 合并；超时或 cancel 杀进程组
-int runArgv(const std::vector<std::string>& argv, int timeout_s, std::atomic<bool>* cancel,
-            std::string& out, int& exit_code) {
-    out.clear();
-    exit_code = -1;
-    int p[2];
-    if (pipe(p) != 0) return -1;
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(p[0]);
-        close(p[1]);
-        return -1;
-    }
-    if (pid == 0) {
-        setpgid(0, 0);
-        int nul = open("/dev/null", O_RDONLY);
-        if (nul >= 0) {
-            dup2(nul, 0);
-            close(nul);
-        }
-        dup2(p[1], 1);
-        dup2(p[1], 2);
-        close(p[0]);
-        close(p[1]);
-        std::vector<char*> av;
-        av.reserve(argv.size() + 1);
-        for (auto& a : argv) av.push_back(const_cast<char*>(a.c_str()));
-        av.push_back(nullptr);
-        execv(av[0], av.data());
-        _exit(127);
-    }
-    close(p[1]);
-    fcntl(p[0], F_SETFL, O_NONBLOCK);
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeout_s);
-    bool killed = false;
-    int status = 0;
-    for (;;) {
-        pid_t w = waitpid(pid, &status, WNOHANG);
-        if (w == pid) break;
-        bool stop = std::chrono::steady_clock::now() > deadline ||
-                    (cancel && cancel->load());
-        if (stop) {
-            killed = true;
-            kill(-pid, SIGKILL);
-            waitpid(pid, &status, 0);
-            break;
-        }
-        struct pollfd pfd{};
-        pfd.fd = p[0];
-        pfd.events = POLLIN;
-        if (poll(&pfd, 1, 100) > 0) {
-            char buf[4096];
-            for (;;) {
-                ssize_t n = read(p[0], buf, sizeof(buf));
-                if (n <= 0) break;
-                if (out.size() < 64 * 1024) out.append(buf, (size_t)n);
-            }
-        }
-    }
-    char buf[4096];
-    for (;;) {
-        ssize_t n = read(p[0], buf, sizeof(buf));
-        if (n <= 0) break;
-        if (out.size() < 64 * 1024) out.append(buf, (size_t)n);
-    }
-    close(p[0]);
-    exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-    return killed ? 1 : 0;
-}
-
 bool readFileCapped(const std::string& path, size_t cap, std::string& out, bool& truncated) {
     out.clear();
     truncated = false;
@@ -385,10 +316,10 @@ bool nmapAvailable(std::string& version) {
     static int cached = -1;
     if (cached < 0) {
         std::vector<std::string> argv = {path, "--version"};
-        std::string out;
-        int rc = -1;
-        int killed = runArgv(argv, 3, nullptr, out, rc);
-        cached = (!killed && rc == 0 && out.find("Nmap version") != std::string::npos) ? 1 : 0;
+        rtchild::Result rv = rtchild::runArgv(argv, 3, 64 * 1024);
+        const std::string& out = rv.out;
+        cached = (!rv.spawn_failed && !rv.timed_out && rv.exit_code == 0 &&
+                  out.find("Nmap version") != std::string::npos) ? 1 : 0;
         if (cached == 1) {
             size_t nl = out.find('\n');
             cached_version = trimCopy(out.substr(0, nl == std::string::npos ? out.size() : nl));
@@ -640,9 +571,9 @@ NmapRunResult nmapRun(const NmapOptions& opt, std::atomic<bool>* cancel) {
 
     int timeout_s = opt.timeout_s > 0 ? opt.timeout_s : defaultTimeout(opt.profile);
     auto t0 = std::chrono::steady_clock::now();
-    std::string console;
-    int rc = -1;
-    int killed = runArgv(argv, timeout_s, cancel, console, rc);
+    rtchild::Result run = rtchild::runArgv(argv, timeout_s, 64 * 1024, cancel);
+    std::string console = run.out;
+    bool killed = !run.spawn_failed && (run.timed_out || run.cancelled);
     r.duration_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - t0).count();
 
@@ -673,10 +604,10 @@ NmapRunResult nmapRun(const NmapOptions& opt, std::atomic<bool>* cancel) {
     std::string e2;
     if (netScanParseCidr(opt.target, ips, e2, 1024)) r.scanned = (int)ips.size();
 
-    if (rc != 0) {
+    if (run.exit_code != 0) {
         std::string detail = trimCopy(console);
         if (detail.size() > 400) detail = detail.substr(0, 400) + "…";
-        r.error = detail.empty() ? ("nmap 退出码 " + std::to_string(rc)) : detail;
+        r.error = detail.empty() ? ("nmap 退出码 " + std::to_string(run.exit_code)) : detail;
         return r;
     }
     r.ok = true;

@@ -48,13 +48,14 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
 
       - name: build
-        run: cmake --build build --target rtunnel-relay rtunnel-agent rtunnel-client rtunnel-ota-test rtunnel-ota-pkg-test rtunnel-fs-archive-test rtunnel-cookie-util-test rtunnel-api-input-test rtunnel-dist-plan-test rtunnel-acl-test -j"$(nproc)"
+        run: cmake --build build --target rtunnel-relay rtunnel-agent rtunnel-client rtunnel-ota-test rtunnel-ota-pkg-test rtunnel-fs-archive-test rtunnel-child-capture-test rtunnel-cookie-util-test rtunnel-api-input-test rtunnel-dist-plan-test rtunnel-acl-test -j"$(nproc)"
 
       - name: unit
         run: |
           build/bin/rtunnel-ota-test
           build/bin/rtunnel-ota-pkg-test
           build/bin/rtunnel-fs-archive-test
+          build/bin/rtunnel-child-capture-test
           build/bin/rtunnel-cookie-util-test
           build/bin/rtunnel-api-input-test
           build/bin/rtunnel-dist-plan-test

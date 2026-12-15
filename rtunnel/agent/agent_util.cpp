@@ -80,6 +80,19 @@ std::string agentRunCmd(const std::string& cmd, size_t cap) {
     return out;
 }
 
+std::vector<std::string> agentSplitList(const std::string& s, char sep) {
+    std::vector<std::string> out;
+    size_t pos = 0;
+    while (pos <= s.size()) {
+        size_t hit = s.find(sep, pos);
+        std::string one = s.substr(pos, hit == std::string::npos ? std::string::npos : hit - pos);
+        if (!one.empty()) out.push_back(one);
+        if (hit == std::string::npos) break;
+        pos = hit + 1;
+    }
+    return out;
+}
+
 bool agentWriteFile(const std::string& path, const std::string& data) {
     FILE* fp = fopen(path.c_str(), "w");
     if (!fp) return false;

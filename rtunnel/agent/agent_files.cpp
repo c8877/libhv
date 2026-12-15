@@ -215,24 +215,8 @@ bool AgentApp::storageSubmit(std::function<void()> fn) {
 
 #ifdef RTUNNEL_AGENT_WEB
 std::string AgentApp::storageSync(const std::function<std::string()>& fn) {
-    std::mutex m;
-    std::condition_variable cv;
-    bool done = false;
-    std::string out;
-    if (!storageSubmit([&]() {
-            std::string r = fn();
-            {
-                std::lock_guard<std::mutex> lk(m);
-                out.swap(r);
-                done = true;
-            }
-            cv.notify_one();
-        })) {
-        return std::string();
-    }
-    std::unique_lock<std::mutex> lk(m);
-    cv.wait(lk, [&]() { return done || worker_stop_.load(); });
-    return out;
+    return submitAndWait([this](std::function<void()> f) { return storageSubmit(std::move(f)); },
+                         worker_stop_, fn);
 }
 #endif
 

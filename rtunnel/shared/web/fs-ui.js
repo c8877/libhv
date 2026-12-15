@@ -179,9 +179,6 @@ tr.tree-note .note{padding:2px 0}
 .ifile .cell .k{flex:none;min-width:56px;color:var(--muted)}
 .ifile .cell .v{min-width:0;color:var(--fg);word-break:break-all}
 .ifile .acts{display:flex;gap:8px;flex-wrap:wrap;width:100%}
-.iconf{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 12px 10px 34px}
-.iconf .tx{font-size:13px;color:var(--fg)}
-.iconf .tx b{font-weight:600}
 tr.editing td{background:var(--sel)}
 .rowmenu{position:fixed;pointer-events:auto;z-index:2147483200;min-width:132px;background:var(--panel);border:1px solid var(--line);border-radius:9px;
   box-shadow:0 10px 30px var(--shadow);padding:4px}
@@ -1156,49 +1153,15 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
         return this.uploadBlob(new Blob([text], { type: 'text/plain' }), path.split('/').pop(), parentOf(path));
     };
 
-    // 列表内展开的确认条（删除）
+    // 确认框：交给 Element 的 ElMessageBox，仍用原 opts 结构（text/name/tail/ok/danger）
     Manager.prototype.confirmRow = function (anchor, opts) {
         var self = this;
-        this.closeInlineForm();
-        var formTr = document.createElement('tr');
-        formTr.className = 'formrow';
-        var td = document.createElement('td');
-        td.colSpan = 5;
-        var box = document.createElement('div');
-        box.className = 'iconf';
-        var tx = document.createElement('span');
-        tx.className = 'tx';
-        tx.appendChild(document.createTextNode(opts.text || ''));
-        if (opts.name) {
-            var b = document.createElement('b');
-            b.textContent = opts.name;
-            tx.appendChild(b);
-        }
-        if (opts.tail) tx.appendChild(document.createTextNode(opts.tail));
-        var ok = document.createElement('button');
-        ok.className = opts.danger === false ? 'primary' : 'danger';
-        ok.textContent = opts.ok || '删除';
-        var no = document.createElement('button');
-        no.textContent = '取消';
-        box.appendChild(tx); box.appendChild(ok); box.appendChild(no);
-        td.appendChild(box);
-        formTr.appendChild(td);
-        var row = anchor && anchor.parentNode ? anchor : null;
-        if (row) {
-            row.parentNode.insertBefore(formTr, row.nextSibling);
-            row.classList.add('editing');
-        }
-        else {
-            this.q.rows.insertBefore(formTr, this.q.rows.firstChild);
-        }
-        this._form = { tr: row, row: formTr };
-        var close = function () { self.closeInlineForm(); };
-        no.addEventListener('click', close);
-        ok.addEventListener('click', function () {
-            ok.disabled = true; no.disabled = true;
-            opts.onOk(close);
+        var ask = global.RtunnelFsUi
+            ? global.RtunnelFsUi.confirm(opts)
+            : Promise.resolve(global.confirm((opts.text || '') + (opts.name || '') + (opts.tail || '')));
+        ask.then(function (ok) {
+            if (ok) opts.onOk(function () {});
         });
-        setTimeout(function () { ok.focus(); }, 0);
     };
 
     // ------------------------------------------------------------ WS 收发
@@ -2328,81 +2291,66 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
         return null;
     };
 
-    // 列表内展开的表单（重命名/移动），不用系统弹窗
-    Manager.prototype.inlineForm = function (tr, opts) {
+    // 文本输入框：交给 Element 的 ElMessageBox.prompt，validate 返回字符串表示错误原因
+    Manager.prototype.askText = function (title, def, opts) {
+        opts = opts || {};
+        if (global.RtunnelFsUi) return global.RtunnelFsUi.prompt(title, def, opts);
+        var v = global.prompt(title, def);
+        return Promise.resolve(v === null ? null : v);
+    };
+
+    Manager.prototype.rename = function (path) {
         var self = this;
-        this.closeInlineForm();
-        if (!tr || !tr.parentNode) return;
-
-        var formTr = document.createElement('tr');
-        formTr.className = 'formrow';
-        var td = document.createElement('td');
-        td.colSpan = 5;
-        var box = document.createElement('div');
-        box.className = 'iform';
-
-        var lb = document.createElement('span');
-        lb.className = 'lb';
-        lb.textContent = opts.label;
-
-        var inp = document.createElement('input');
-        inp.type = 'text';
-        inp.spellcheck = false;
-        inp.autocomplete = 'off';
-        inp.value = opts.value || '';
-        if (opts.placeholder) inp.placeholder = opts.placeholder;
-
-        var ok = document.createElement('button');
-        ok.className = 'primary';
-        ok.textContent = '确定';
-        var no = document.createElement('button');
-        no.textContent = '取消';
-
-        box.appendChild(lb);
-        box.appendChild(inp);
-        box.appendChild(ok);
-        box.appendChild(no);
-        td.appendChild(box);
-        formTr.appendChild(td);
-        tr.parentNode.insertBefore(formTr, tr.nextSibling);
-        tr.classList.add('editing');
-        this._form = { tr: tr, row: formTr };
-
-        var close = function () { self.closeInlineForm(); };
-        var busy = function (on) {
-            inp.disabled = on;
-            ok.disabled = on;
-            no.disabled = on;
-        };
-        var submit = function () {
-            var v = inp.value.trim();
-            if (!v) { inp.focus(); return; }
-            busy(true);
-            opts.onOk(v, function (err, msg) {
-                if (err) {
-                    busy(false);
-                    inp.focus();
-                    self.toast(msg || (err && err.message) || '操作失败', true);
-                    return;
-                }
-                self.closeInlineForm();
-                if (msg) self.toast(msg);
-            });
-        };
-
-        ok.addEventListener('click', submit);
-        no.addEventListener('click', close);
-        inp.addEventListener('keydown', function (e) {
-            if (e.key === 'Enter') { e.preventDefault(); submit(); }
-            else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+        var oldName = baseName(path);
+        this.askText('重命名为', oldName, {
+            validate: function (v) {
+                var s = (v || '').trim();
+                if (!s) return '名称不能为空';
+                if (s.indexOf('/') >= 0) return '名称不能包含 /';
+                return true;
+            }
+        }).then(function (raw) {
+            if (raw === null || raw === undefined) return;
+            var name = raw.trim();
+            if (!name) return;
+            if (name === oldName) return;
+            if (name.indexOf('/') >= 0) { self.toast('名称不能包含 /', true); return; }
+            return self.renamePath(path, name)
+                .then(function () {
+                    self.load(self.cwd);
+                    self.toast('已重命名 ' + oldName + ' → ' + name);
+                })
+                .catch(function (e) { self.toast(e.message, true); });
         });
+    };
 
-        setTimeout(function () {
-            inp.focus();
-            var dot = opts.selectBase ? inp.value.lastIndexOf('.') : -1;
-            if (dot > 0) inp.setSelectionRange(0, dot);
-            else inp.select();
-        }, 0);
+    Manager.prototype.move = function (path) {
+        var self = this;
+        var name = baseName(path);
+        var cur = parentOf(path);
+        this.askText('移动到', this.cwd, {
+            placeholder: '目标目录绝对路径',
+            validate: function (v) {
+                var s = (v || '').trim();
+                if (!s) return '目标目录不能为空';
+                if (s.charAt(0) !== '/') return '请输入绝对路径';
+                return true;
+            }
+        }).then(function (raw) {
+            if (raw === null || raw === undefined) return;
+            var dest = raw.trim();
+            if (!dest) return;
+            if (dest.length > 1 && dest.charAt(dest.length - 1) === '/') dest = dest.replace(/\/+$/, '');
+            if (dest === cur) return;
+            if (dest.charAt(0) !== '/') { self.toast('请输入绝对路径', true); return; }
+            return self.movePath(path, dest)
+                .then(function () {
+                    if (dest !== self.cwd) self.expanded.add(dest);
+                    self.load(self.cwd);
+                    self.toast('已移动 ' + name);
+                })
+                .catch(function (e) { self.toast(e.message, true); });
+        });
     };
 
     // 宿主编排的行内面板（如部署表单），沿用列表内展开的样式
@@ -2437,53 +2385,6 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
         if (this._form.row && this._form.row.parentNode) this._form.row.parentNode.removeChild(this._form.row);
         this._form = null;
         this._infoPath = '';
-    };
-
-    Manager.prototype.rename = function (path) {
-        var self = this;
-        var oldName = baseName(path);
-        var tr = this.rowByPath(path);
-        if (!tr) return;
-        this.inlineForm(tr, {
-            label: '重命名为',
-            value: oldName,
-            selectBase: true,
-            onOk: function (name, done) {
-                if (name === oldName) { done(null); return; }
-                if (name.indexOf('/') >= 0) { done(new Error('名称不能包含 /')); return; }
-                self.renamePath(path, name)
-                    .then(function () {
-                        self.load(self.cwd);
-                        done(null, '已重命名 ' + oldName + ' → ' + name);
-                    })
-                    .catch(function (e) { done(e); });
-            }
-        });
-    };
-
-    Manager.prototype.move = function (path) {
-        var self = this;
-        var name = baseName(path);
-        var tr = this.rowByPath(path);
-        if (!tr) return;
-        var cur = parentOf(path);
-        this.inlineForm(tr, {
-            label: '移动到',
-            value: this.cwd,
-            placeholder: '目标目录绝对路径',
-            onOk: function (dest, done) {
-                if (dest.length > 1 && dest.charAt(dest.length - 1) === '/') dest = dest.replace(/\/+$/, '');
-                if (dest === cur) { done(null); return; }
-                if (dest.charAt(0) !== '/') { done(new Error('请输入绝对路径')); return; }
-                self.movePath(path, dest)
-                    .then(function () {
-                        if (dest !== self.cwd) self.expanded.add(dest);
-                        self.load(self.cwd);
-                        done(null, '已移动 ' + name);
-                    })
-                    .catch(function (e) { done(e); });
-            }
-        });
     };
 
     Manager.prototype.remove = function (path, isDir) {

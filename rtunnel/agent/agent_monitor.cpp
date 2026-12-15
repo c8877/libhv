@@ -670,17 +670,7 @@ nlohmann::json AgentApp::buildSysinfo() {
         caps["fingerprint"] = !fingerprint_hash.empty();
         caps["device_token"] = !dtk.empty();
         caps["allow_tty"] = nlohmann::json::array();
-        {
-            std::string list = allow_tty;
-            size_t pos = 0;
-            while (pos <= list.size()) {
-                size_t comma = list.find(',', pos);
-                std::string one = list.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
-                if (!one.empty()) caps["allow_tty"].push_back(one);
-                if (comma == std::string::npos) break;
-                pos = comma + 1;
-            }
-        }
+        for (const auto& one : agentSplitList(allow_tty, ',')) caps["allow_tty"].push_back(one);
         caps["version"] = hv_version();
         caps["arch"] = otaHostArch();
 #ifdef RTUNNEL_AGENT_WEB
@@ -695,18 +685,7 @@ nlohmann::json AgentApp::buildSysinfo() {
         caps["relay_list"] = relay_servers_spec;
         caps["relay_list_rev"] = relay_servers_rev;
         caps["metrics"] = nlohmann::json::object();
-        {
-            nlohmann::json arr = nlohmann::json::array();
-            for (const auto& kv : series_cfgs) {
-                nlohmann::json r;
-                r["series"] = kv.first;
-                r["enabled"] = kv.second.enabled != 0;
-                r["interval_sec"] = kv.second.interval;
-                r["points"] = kv.second.points;
-                arr.push_back(r);
-            }
-            caps["metrics"]["series"] = arr;
-        }
+        caps["metrics"]["series"] = seriesCfgJson();
         j["caps"] = caps;
     }
 

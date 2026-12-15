@@ -1,4 +1,5 @@
 #include "net_scan.hpp"
+#include "child_capture.hpp"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -54,62 +55,6 @@ bool hasNmap() {
     return cached == 1;
 }
 
-// 跑一条命令并抓 stdout，带墙钟上限；超时杀进程组
-std::string runCapture(const std::string& cmd, int timeout_s, bool& timed_out) {
-    timed_out = false;
-    int p[2];
-    if (pipe(p) != 0) return std::string();
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(p[0]);
-        close(p[1]);
-        return std::string();
-    }
-    if (pid == 0) {
-        setpgid(0, 0);
-        dup2(p[1], 1);
-        dup2(p[1], 2);
-        close(p[0]);
-        close(p[1]);
-        execl("/bin/sh", "sh", "-c", cmd.c_str(), (char*)nullptr);
-        _exit(127);
-    }
-    close(p[1]);
-    fcntl(p[0], F_SETFL, O_NONBLOCK);
-    std::string out;
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeout_s);
-    int status = 0;
-    for (;;) {
-        pid_t w = waitpid(pid, &status, WNOHANG);
-        if (w == pid) break;
-        if (std::chrono::steady_clock::now() > deadline) {
-            timed_out = true;
-            kill(-pid, SIGKILL);
-            waitpid(pid, &status, 0);
-            break;
-        }
-        struct pollfd pfd{};
-        pfd.fd = p[0];
-        pfd.events = POLLIN;
-        if (poll(&pfd, 1, 100) > 0) {
-            char buf[4096];
-            for (;;) {
-                ssize_t n = read(p[0], buf, sizeof(buf));
-                if (n <= 0) break;
-                if (out.size() < 512 * 1024) out.append(buf, (size_t)n);
-            }
-        }
-    }
-    char buf[4096];
-    for (;;) {
-        ssize_t n = read(p[0], buf, sizeof(buf));
-        if (n <= 0) break;
-        out.append(buf, (size_t)n);
-    }
-    close(p[0]);
-    return out;
-}
-
 // nmap -oG 的可解析行：Host: 10.0.0.5 (name)\tPorts: 22/open/tcp//ssh///
 void parseNmap(const std::string& out, int port, std::vector<NetScanHost>& items) {
     size_t pos = 0;
@@ -151,12 +96,12 @@ NetScanResult scanWithNmap(const std::string& cidr, int port, int scanned) {
     r.scanned = scanned;
     std::string cmd = "nmap -Pn -n -p" + std::to_string(port) +
                       " --open -T4 --max-retries 1 --host-timeout 4s -oG - " + cidr + " 2>/dev/null";
-    bool timed_out = false;
     auto t0 = std::chrono::steady_clock::now();
-    std::string out = runCapture(cmd, 90, timed_out);
+    rtchild::Result cap = rtchild::runShell(cmd, 90, 512 * 1024);
     r.duration_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - t0).count();
-    if (timed_out) {
+    std::string out = cap.out;
+    if (cap.timed_out) {
         r.error = "nmap 扫描超时（网段太大或目标不响应），缩小网段再试";
         return r;
     }

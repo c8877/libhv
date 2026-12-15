@@ -100,18 +100,39 @@ function toast(msg, isErr) {
   })
 }
 
-function prompt(title, def) {
+function prompt(title, def, opts) {
+  opts = opts || {}
   return ElMessageBox.prompt(String(title || ''), '', {
     inputValue: def === undefined || def === null ? '' : String(def),
+    inputPlaceholder: opts.placeholder || '',
     confirmButtonText: '确定',
     cancelButtonText: '取消',
     closeOnClickModal: false,
+    inputValidator: typeof opts.validate === 'function' ? opts.validate : undefined,
   }).then((r) => (r && r.value !== undefined ? r.value : null)).catch(() => null)
+}
+
+// 确认框：opts 沿用 fs-ui.confirmRow 的字段（text / name / tail / ok / danger），
+// 拼成一段话交给 ElMessageBox。返回 Promise<boolean>。
+function confirm(opts) {
+  opts = opts || {}
+  let msg = opts.text || ''
+  if (opts.name) msg += opts.name
+  if (opts.tail) msg += opts.tail
+  const danger = opts.danger !== false
+  return ElMessageBox.confirm(msg, '', {
+    confirmButtonText: opts.ok || '确定',
+    cancelButtonText: '取消',
+    type: danger ? 'warning' : 'info',
+    confirmButtonClass: danger ? 'el-button--danger' : '',
+    closeOnClickModal: false,
+  }).then(() => true).catch(() => false)
 }
 
 export const RtunnelFsUi = {
   toast,
   prompt,
+  confirm,
   openEditor,
   closeEditor,
   openPreview,
