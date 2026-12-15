@@ -596,3 +596,55 @@ PY
 
 第 3 步会命中两类“假阳性”，需要人眼过一遍：SQL 的 `prepare/bind/step` 样板、
 以及 C ABI 插件必须重复的导出函数签名。前者是正常样板，后者应通过 A8 的宏消除。
+
+---
+
+## 7. 未使用现成框架的独立实现评估（2026-12-15）
+
+按“有没有现成库/框架可用、为什么自己写”逐项核对。结论分三类：**已用框架**（只是封装）、
+**自研合理**（平台/协议/安全约束导致现成库不合适）、**自研可收敛**（有框架可用但另写了一套）。
+
+### 7.1 已使用框架/库（不算独立实现）
+
+| 能力 | 用的什么 | 证据 |
+|---|---|---|
+| 事件循环 / HTTP 服务端与客户端 / WebSocket / TLS / 日志 | libhv | `common/logging.hpp:1-4`（hlog）、`ai/ai_chat.cpp:55` 与 `alerts/alert_notifier.cpp:349`（hv::HttpClient） |
+| JSON | nlohmann json（`cpputil/json.hpp`） | 各后端/插件统一引用 |
+| 哈希 / 随机数 / 口令 PBKDF2 / 证书签发 | OpenSSL（EVP / RAND / X509 / PKCS5_PBKDF2_HMAC） | `common/sha256.cpp:1-8`、`core/admin_db.cpp:131-155`、`web/admin_tls.cpp:197-242` |
+| gzip 压缩/解压 | zlib | `common/gzip_util.cpp:1-25` |
+| 数据库 | SQLite（`3rd/sqlite3`） | `CMakeLists.txt:27` |
+| 部署用 SSH/SFTP | libssh2（裁剪源码） | `CMakeLists.txt:31-33` |
+| 前端 UI / 终端 / 图表 / 编辑器 | Vue 3 + Element Plus、xterm.js、chart.js、CodeMirror 6 | `shared/term.js:1-3`、`editor/cm-editor.js:1`、`components/tabs/MonitorTab.vue:587-595` |
+| 接口文档 / OpenAPI | 单一数据源 `api-docs.js`，构建期生成 OpenAPI 3.1 | `scripts/gen-openapi.mjs:1-4` |
+
+### 7.2 自研合理（保留，不强行换框架）
+
+| 能力 | 自研内容 | 不换框架的原因 / 证据 |
+|---|---|---|
+| RTNP 隧道协议 | `rtnp/frame.hpp` + `codec.*`，16 B 帧头、多路复用、逐跳 credit | 需要多路复用、逐跳流控与半关闭；WebSocket 只有单字节流、无窗口；protobuf/gRPC 体积与依赖不可接受（`docs/design/rtunnel.md:99,103,105` 的 D3/D7/D9） |
+| `TunnelLink` 状态机 | HELLO/AUTH、心跳、指数退避、多地址优先级与失败冷却 | libhv 没有重连/多端点状态机；I/O 仍用 libhv `hio/htimer`（`common/tunnel_link.hpp:1-5`） |
+| PTY 终端 / 插件命令流 | `forkpty`/`pipe` 后把 fd 挂成 libhv `hio` | libhv 无 pty/进程抽象；只是 I/O 接入框架（`common/shell_spawn.cpp:13,23`） |
+| 受控命令执行 | `posix_spawn` + 双管道 `poll` + 超时杀进程组 + 逐段通配白名单 | 需在阻塞 worker 里同步执行并限制输出/超时；白名单只支持 `*`/`?`、逐段匹配，刻意不引 `fnmatch` 的 `[]`/转义扩展（`agent/exec_service.hpp:4-13`、`exec_service.cpp:77`） |
+| tar 读写（归档下载 / OTA 解包） | `agent/fs_archive.cpp` 写 ustar+gzip 流；`agent/ota_pkg.cpp` 读 ustar | 归档下载要边遍历边流出、不落临时文件；OTA 解包要拒绝绝对路径/`..`/符号链接并限制总量；设备侧静态单文件不引 libarchive，zlib 已链（`fs_archive.hpp:1-4`、`ota_pkg.hpp:1-4`、`ota_pkg.cpp:62,126,158`） |
+| 子网扫描 / nmap 场景封装 | `common/net_scan.cpp` 内置 TCP connect 扫描；`common/nmap_run.cpp` 参数校验+argv 拼装+grepable 解析 | 插件只允许链接 libc/dl、不能链 libhv（`CMakeLists.txt:380-400`），所以必须自带扫描与子进程；无 nmap 的精简镜像退回内置扫描（`net_scan.hpp:1-8`、`nmap_run.hpp:1-8`） |
+| 设备指纹 | `common/device_fp.cpp` 定义 `fp1` 规范化摘要 | 两端（设备/relay）按同一协议各自计算、只传分量不传哈希，属协议约定（`device_fp.hpp:1-10`） |
+| 多地址解析 | `common/endpoint.cpp` 支持逗号列表、IPv6、优先级与冷却挑选 | libhv 没有对应格式；是产品级地址语义（`endpoint.hpp:1-4`） |
+| 一键安装脚本 | `api_install.cpp` 内嵌 sh 脚本（`kInstallScript`） | 目标机是最小 rootfs，不保证有包管理器/客户端，只需 sh+curl+tar；脚本签名、登记、安装、验收一体（`api_install.cpp:250-251`） |
+| 管理台自签证书 | OpenSSL X509 API 直接生成、自动采集 SAN、到期续签 | 不依赖外部 `openssl` CLI/mkcert（静态单文件、设备可能无 CLI），框架本身是 OpenSSL（`web/admin_tls.cpp:1-2,197-242,282`） |
+| AI 对话流式解析 | `AiChat.vue` 用 `fetch` + `getReader` 解析 SSE | EventSource 不支持 POST body、自定义头和 AbortController；解析约 40 行（`components/AiChat.vue:711-760`） |
+| 插件 schema 渲染 | `PluginCards.vue` 按 JSON schema 渲染 table/form/kv/stream/tree | Element 无这类业务 schema 渲染器（含流式/树/动作卡片），通用 JSON Form 库覆盖不了 stream/tree；属产品界面协议 |
+| 阻塞 worker / 任务引擎 | `agent_workers.cpp` 用 `std::thread`+条件变量；`task_engine.hpp` 单线程分阶段推进 | 需要高/低优先级双队列、DB 持久化重试与阶段顺序；libhv `hthreadpool` 无优先级与持久化（`agent_workers.cpp:1-5`、`task_engine.hpp:1-10`） |
+
+### 7.3 自研但值得收敛 / 需要决策
+
+| 编号 | 发现 | 证据 | 评估与建议 |
+|---|---|---|---|
+| F1 | **文件管理 UI 整块未用 Element**：`fs-ui.js` 3215 行、`file-view.js` 409 行全部手写 DOM（`createElement` 80/13 处、自定义 `<table>`、弹层、输入框、下拉、按钮、皮肤），0 处 `el-*`；`table-ui.js` 自带排序 | `shared/web/fs-ui.js:1-10,434,446-458`、`file-view.js:38-44,155,253`；`FileManagerCard.vue:26-29` 与 `pages/files.vue:64-67` 引入；`check-ui-rules.mjs:14` 只扫 `src/`，`shared/web` 不在检查范围 | **历史原因可解释，但现在不成立**：它是 Vue 迁移前本地页与后端的共用独立 JS，如今两个入口都是 Vue+Element。与 AGENTS.md:227,253 的“Element 已有的必须直接用”冲突。建议分步改造：先把 `file-view`（Hex/尾行）的弹层/输入/按钮换成 `el-dialog`/`el-input`/`el-select`/`el-switch`；再把 `fs-ui` 的对话框、表单、按钮、空态换成 Element，保留树形/大目录的 DOM 渲染内核；同时让 `check-ui-rules.mjs` 覆盖 `shared/web`（至少排除“确认是渲染内核”的白名单）。 |
+| F2 | **自写 Markdown 渲染器**（265 行）而非 `marked`/`markdown-it` + DOMPurify | `shared/markdown.js:1-10`（显式“无第三方依赖”，先转义再白名单，只做常用子集）；`scripts/check-markdown.mjs` 有 XSS 回归 | 当前可保留：运维文档与对话回复所需子集固定，安全模型简单且有测试，省两个依赖与包体。若后续要完整 GFM（嵌套列表、表格内围栏、脚注等），再换 `marked`+DOMPurify，并保留自定义锚点/TOC 扩展；届时补一组合规用例。 |
+| F3 | **tar 解包缺少专门安全单测** | `agent/ota_pkg.cpp:62,126,158` 有路径/符号链接拒绝逻辑，但 `tests/` 没有 `rtopkg` 单测，只被 `ota_e2e` 间接覆盖 | 建议补 `ota_pkg` 单测：`../` 越界、绝对路径、符号链接、设备文件、超大文件/总数、gzip 炸弹（压缩后小但展开超限）、正常包解包回环；`fs_archive` 至少加一条“写入→再读回”的往返用例。 |
+| F4 | **`exec_service` 的 PATH 查找与通配** | `matchSegment` 只支持 `*`/`?`（libc 有 `fnmatch`）；`resolveExe` 手写 PATH 查找（libc `posix_spawnp`/`execvp` 已做） | 可保留：白名单刻意只支持最小通配，避免 `[]`/转义扩大语义；`resolveExe` 是为了返回“找不到可执行文件”的明确错误。若想减代码，可用 `posix_spawnp`+errno 映射替换 PATH 搜索，收益很小。 |
+| F5 | **libhv 已有能力被绕开的小处** | `admin_util.cpp:3-21` 先调 `GetCookie` 再手写 Cookie 解析兜底；`file-view.js` 的 hex 渲染与 `PluginCards.vue:1963` 的 `hexDump` 各一份 | Cookie 兜底保留（注释说明 `GetCookie` 漏解析畸形/无引号情况），但建议补一条用例钉住“哪种 Cookie 会走到兜底”；hex 格式化可抽一个共享函数（流式与文件分页的取数不同，仅格式层复用）。 |
+
+### 7.4 附带发现
+
+- `shared/web/storage-ui.js` 已不存在，但 `CMakeLists.txt:206,245` 与 `agent/agent_web.cpp:100,134` 仍在嵌入并暴露 `/assets/storage-ui.js`（`rtunnel_embed_asset` 缺失时生成空资源，运行返回空）。页面已无引用，建议下一轮清掉这两处引用或恢复文件。
