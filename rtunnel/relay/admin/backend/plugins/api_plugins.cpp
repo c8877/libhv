@@ -9,6 +9,7 @@
 #include "plugins/plugin_repo.hpp"
 
 #include "common/logging.hpp"
+#include "common/fs_util.hpp"
 #include "cpputil/json.hpp"
 
 #include <cstdio>
@@ -56,16 +57,6 @@ bool readFileAll(const std::string& path, std::string& out, std::string& err, si
     return true;
 }
 
-bool mkdirPRec(const std::string& path) {
-    if (path.empty()) return false;
-    std::string cur;
-    for (size_t i = 0; i < path.size(); ++i) {
-        cur.push_back(path[i]);
-        if (path[i] != '/') continue;
-        if (cur.size() > 1 && mkdir(cur.c_str(), 0700) != 0 && errno != EEXIST) return false;
-    }
-    return mkdir(path.c_str(), 0700) == 0 || errno == EEXIST;
-}
 
 // 插件包上传：先落到 plugins/_incoming/<id>/，再由 /plugins/commit 收进版本目录。
 // 复用文件仓库的分片协议（?append=1&upload=..&offset=..、?finalize=1），但只允许写
@@ -78,7 +69,7 @@ void handlePluginUpload(const AdminDeps& d, const HttpContextPtr& ctx, const std
         return;
     }
     std::string abs;
-    if (d.cfg->file_dir.empty() || !adminRepoPath(d.cfg->file_dir, dir, abs) || !mkdirPRec(abs)) {
+    if (d.cfg->file_dir.empty() || !adminRepoPath(d.cfg->file_dir, dir, abs) || !rtfs::mkdirs(abs, 0700)) {
         apiBad(ctx, "无法创建上传目录");
         return;
     }

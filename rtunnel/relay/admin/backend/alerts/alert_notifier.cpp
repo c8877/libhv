@@ -6,6 +6,7 @@
 
 #include "web/admin_tls.hpp"
 #include "common/logging.hpp"
+#include "common/url_encoding.hpp"
 #include "cpputil/json.hpp"
 
 #include "util/base64.h"
@@ -48,20 +49,6 @@ std::string hmacHex(const std::string& key, const std::string& msg) {
     return s;
 }
 
-std::string urlEncode(const std::string& s) {
-    static const char* hex = "0123456789ABCDEF";
-    std::string out;
-    for (unsigned char c : s) {
-        if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
-            out += (char)c;
-        } else {
-            out += '%';
-            out += hex[c >> 4];
-            out += hex[c & 0x0f];
-        }
-    }
-    return out;
-}
 
 std::string isoTime(long long ms) {
     time_t t = (time_t)(ms / 1000);
@@ -322,7 +309,7 @@ static bool alertSendIn(const AdminDeps& d, const AlertEvent& ev) {
             hmacSha256(secret, msg, mac);
             std::string sign = hv::Base64Encode(mac, sizeof(mac));
             url += (url.find('?') == std::string::npos ? "?" : "&");
-            url += "timestamp=" + ts + "&sign=" + urlEncode(sign);
+            url += "timestamp=" + ts + "&sign=" + rturl::encode(sign);
         }
     } else if (kind == "feishu") {
         json j;

@@ -2,6 +2,7 @@
 // 文件是 admin 自有资源（非 relay 状态），IO 直接在 admin worker 线程完成；
 // 审计照记。文件名白名单防目录穿越，写文件 tmp+rename 原子替换。
 #include "core/admin_server.hpp"
+#include "common/fs_util.hpp"
 #include "core/api_reply.hpp"
 #include "cpputil/hstring.h"
 #include "core/hash_util.hpp"
@@ -381,23 +382,6 @@ static void handleFilePut(const AdminDeps& d, const HttpContextPtr& ctx, const s
 
 
 // 递归删除；不跟随符号链接
-static bool removeTree(const std::string& path) {
-    struct stat st{};
-    if (lstat(path.c_str(), &st) != 0) return false;
-    if (!S_ISDIR(st.st_mode)) return unlink(path.c_str()) == 0;
-    DIR* d = opendir(path.c_str());
-    if (!d) return false;
-    struct dirent* de;
-    bool ok = true;
-    while ((de = readdir(d)) != NULL) {
-        std::string n = de->d_name;
-        if (n == "." || n == "..") continue;
-        if (!removeTree(path + "/" + n)) ok = false;
-    }
-    closedir(d);
-    if (!ok) return false;
-    return rmdir(path.c_str()) == 0;
-}
 
 static void handleFileDelete(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     std::string name = urlDecode(ctx->param("name"));
@@ -422,7 +406,7 @@ static void handleFileDelete(const AdminDeps& d, const HttpContextPtr& ctx, cons
         apiError(ctx, HTTP_STATUS_CONFLICT, "目录需要 recursive=1 才能删除");
         return;
     }
-    if (!removeTree(path)) {
+    if (!rtfs::removeTree(path)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "delete failed");
         return;
     }

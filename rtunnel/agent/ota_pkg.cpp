@@ -1,4 +1,5 @@
 #include "ota_pkg.hpp"
+#include "common/fs_util.hpp"
 
 #include "cpputil/json.hpp"
 
@@ -73,23 +74,6 @@ bool safeName(const std::string& name) {
     return true;
 }
 
-bool mkdirs(const std::string& path) {
-    if (path.empty()) return true;
-    std::string cur = (path[0] == '/') ? "/" : "";
-    size_t pos = 0;
-    while (pos <= path.size()) {
-        size_t slash = path.find('/', pos);
-        std::string one = path.substr(pos, slash == std::string::npos ? std::string::npos : slash - pos);
-        if (!one.empty()) {
-            if (!cur.empty() && cur != "/") cur += '/';
-            cur += one;
-            if (mkdir(cur.c_str(), 0755) != 0 && errno != EEXIST) return false;
-        }
-        if (slash == std::string::npos) break;
-        pos = slash + 1;
-    }
-    return true;
-}
 
 bool writeFile(const std::string& path, const char* data, size_t len, mode_t mode) {
     int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode);
@@ -124,7 +108,7 @@ bool isTar(const std::string& data) {
 }
 
 bool extract(const std::string& data, const std::string& dir, std::string& err) {
-    if (!mkdirs(dir)) {
+    if (!rtfs::mkdirs(dir)) {
         err = "create staging dir failed";
         return false;
     }
@@ -167,7 +151,7 @@ bool extract(const std::string& data, const std::string& dir, std::string& err) 
         }
         char type = h[156];
         if (type == '5') { // 目录
-            if (size != 0 || !mkdirs(dir + "/" + name)) {
+            if (size != 0 || !rtfs::mkdirs(dir + "/" + name)) {
                 err = "create dir failed";
                 return false;
             }
@@ -183,7 +167,7 @@ bool extract(const std::string& data, const std::string& dir, std::string& err) 
             }
             std::string path = dir + "/" + name;
             size_t slash = path.find_last_of('/');
-            if (slash != std::string::npos && !mkdirs(path.substr(0, slash))) {
+            if (slash != std::string::npos && !rtfs::mkdirs(path.substr(0, slash))) {
                 err = "create parent dir failed";
                 return false;
             }
@@ -305,22 +289,7 @@ bool readManifest(const std::string& dir, Manifest& m, std::string& err) {
 }
 
 void removeTree(const std::string& path) {
-    DIR* d = opendir(path.c_str());
-    if (!d) {
-        unlink(path.c_str());
-        return;
-    }
-    struct dirent* e;
-    while ((e = readdir(d)) != NULL) {
-        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
-        std::string p = path + "/" + e->d_name;
-        struct stat st {};
-        if (lstat(p.c_str(), &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) removeTree(p);
-        else unlink(p.c_str());
-    }
-    closedir(d);
-    rmdir(path.c_str());
+    rtfs::removeTree(path);
 }
 
 } // namespace rtopkg

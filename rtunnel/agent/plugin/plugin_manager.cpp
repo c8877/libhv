@@ -8,6 +8,7 @@
 #include "plugin_manager.hpp"
 
 #include "common/gzip_util.hpp"
+#include "common/fs_util.hpp"
 #include "common/logging.hpp"
 #include "common/sha256.hpp"
 #include "../root_helper.hpp"
@@ -76,27 +77,6 @@ bool endsWith(const std::string& s, const std::string& suffix) {
     return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
-bool mkdirs(const std::string& path) {
-    if (path.empty()) return false;
-    std::string cur;
-    size_t i = 0;
-    if (path[0] == '/') {
-        cur = "/";
-        i = 1;
-    }
-    while (i <= path.size()) {
-        size_t slash = path.find('/', i);
-        std::string part = path.substr(i, slash == std::string::npos ? std::string::npos : slash - i);
-        if (!part.empty()) {
-            if (cur.size() > 1 && cur.back() == '/') cur.pop_back();
-            cur += "/" + part;
-            if (mkdir(cur.c_str(), 0755) != 0 && errno != EEXIST) return false;
-        }
-        if (slash == std::string::npos) break;
-        i = slash + 1;
-    }
-    return true;
-}
 
 std::string dirOf(const std::string& path) {
     size_t p = path.find_last_of('/');
@@ -337,7 +317,7 @@ void saveStateLocked() {
         e["versions"] = vs;
         out[i.id] = e;
     }
-    mkdirs(dirOf(g_cfg.state_file));
+    rtfs::mkdirs(dirOf(g_cfg.state_file));
     std::string tmp = g_cfg.state_file + ".tmp";
     if (!writeAll(tmp, out.dump(2))) {
         logf_w_("[plugin] 写入状态文件失败: %s", g_cfg.state_file.c_str());
@@ -515,7 +495,7 @@ bool doLoad(const std::string& id, std::shared_ptr<Entry> e, std::string& err) {
     if (ni.version.empty()) ni.version = probed.version;
     if (initfn) {
         tlsDataDir = pluginDataDir(id);
-        mkdirs(tlsDataDir);
+        rtfs::mkdirs(tlsDataDir);
         int rc = initfn(hostApi());
         if (rc != 0) {
             err = "rt_plugin_init 返回 " + std::to_string(rc);
@@ -995,9 +975,9 @@ void init(const Config& cfg) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_cfg = cfg;
     if (g_cfg.primary_dir.empty()) g_cfg.primary_dir = "/opt/data/plugins";
-    mkdirs(g_cfg.primary_dir);
+    rtfs::mkdirs(g_cfg.primary_dir);
     if (g_cfg.state_file.empty()) g_cfg.state_file = "/opt/data/etc/plugins.json";
-    mkdirs(dirOf(g_cfg.state_file));
+    rtfs::mkdirs(dirOf(g_cfg.state_file));
     g_inited = true;
     scanLocked();
 }
@@ -1196,7 +1176,7 @@ bool install(const std::string& filename, const std::string& data, std::string& 
 
     std::string staging = g_cfg.primary_dir + "/.staging." + std::to_string(getpid());
     rmrf(staging);
-    if (!mkdirs(staging)) {
+    if (!rtfs::mkdirs(staging)) {
         err = "无法创建插件暂存目录 " + staging + "（检查 " + g_cfg.primary_dir + " 的权限/属主）";
         return false;
     }
@@ -1254,7 +1234,7 @@ bool install(const std::string& filename, const std::string& data, std::string& 
 
     std::string vdir = versionDir(id, version);
     rmrf(vdir);
-    if (!mkdirs(vdir)) {
+    if (!rtfs::mkdirs(vdir)) {
         rmrf(staging);
         err = "创建版本目录失败";
         return false;

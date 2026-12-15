@@ -3,6 +3,7 @@
 #include "core/hash_util.hpp"
 
 #include "common/gzip_util.hpp"
+#include "common/fs_util.hpp"
 #include "common/logging.hpp"
 
 #include <algorithm>
@@ -113,36 +114,7 @@ bool copyFile(const std::string& from, const std::string& to, std::string& err) 
     return true;
 }
 
-bool mkdirP(const std::string& path) {
-    if (path.empty()) return false;
-    std::string cur;
-    for (size_t i = 0; i < path.size(); ++i) {
-        cur.push_back(path[i]);
-        if (path[i] != '/') continue;
-        if (cur.size() > 1 && mkdir(cur.c_str(), 0700) != 0 && errno != EEXIST) return false;
-    }
-    return mkdir(path.c_str(), 0700) == 0 || errno == EEXIST;
-}
 
-void rmTree(const std::string& p) {
-    struct stat st {};
-    if (lstat(p.c_str(), &st) != 0) return;
-    if (S_ISDIR(st.st_mode)) {
-        DIR* d = opendir(p.c_str());
-        if (d) {
-            struct dirent* de;
-            while ((de = readdir(d)) != nullptr) {
-                std::string n = de->d_name;
-                if (n == "." || n == "..") continue;
-                rmTree(join(p, n));
-            }
-            closedir(d);
-        }
-        rmdir(p.c_str());
-        return;
-    }
-    unlink(p.c_str());
-}
 
 // 版本号比较：按 . _ - + 分段，数字段按数值，其它按字符串。
 int cmpPart(const std::string& a, const std::string& b) {
@@ -441,7 +413,7 @@ bool commit(const std::string& file_dir, const std::string& id, const std::strin
     }
 
     std::string dir = join(file_dir, "plugins/" + id + "/" + version + "/" + arch);
-    if (!mkdirP(dir)) {
+    if (!rtfs::mkdirs(dir, 0700)) {
         err = "创建仓库目录失败";
         return false;
     }
@@ -490,7 +462,7 @@ bool commit(const std::string& file_dir, const std::string& id, const std::strin
     out.pkg_size = (long long)ps.st_size;
     out.pkg_sha256 = adminSha256File(pkg);
     // 上传暂存目录用完就删，仓库里只留版本目录
-    rmTree(join(file_dir, incoming_dir));
+    rtfs::removeTree(join(file_dir, incoming_dir));
     return true;
 }
 
@@ -505,7 +477,7 @@ bool remove(const std::string& file_dir, const std::string& id, const std::strin
         err = "没有这个版本";
         return false;
     }
-    rmTree(dir);
+    rtfs::removeTree(dir);
     // 版本/插件目录空了就一起清掉，仓库列表不会留下空壳
     std::string vdir = dirName(dir);
     std::string idir = dirName(vdir);

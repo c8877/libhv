@@ -656,3 +656,11 @@ PY
 - **文件管理器输入/确认**：重命名、移动走 `ElMessageBox.prompt`（校验非空/绝对路径/不含 `/`），删除与批量删除走 `ElMessageBox.confirm`；移除 `inlineForm`/`confirmRow` 手写 DOM 与 `.iconf` 样式。
 - **插件符号边界**：`agent/net_service.cpp` 同时被 `sysinfo-net` 插件编译（插件不能链接 libhv/agent_util），其中的 `lsipc` 捕获改用 `rtchild::runShell`，`agent` 侧继续共用 `agentRunCmd`；避免 dlopen 时 `undefined symbol: agentRunCmd`（回归时 `local/page` 的 `sysinfo-net` 卡会直接报这个）。
 - **仍判定为有意保留的重复**：`admin_db_accounts.cpp` × `admin_db_admin_tokens.cpp` 的 SQL `prepare/bind/step` 样板与 `api_fs_ws.cpp` × `api_plugin_ws.cpp` 的会话骨架（字段与生命周期不同，抽象收益低）；各 e2e 文件顶部的 import/路径样板；C ABI 插件导出签名（A8 已说明）。
+
+### 7.6 第四轮：公共文件系统 / 引号 / URL 工具
+
+- **递归建目录与删除**：`api_plugins.cpp` 的 `mkdirPRec`、`plugin_repo.cpp` 的 `mkdirP`/`rmTree`、`admin_tls.cpp` 的 `mkdirP`、`ota_pkg.cpp`/`plugin_manager.cpp` 的 `mkdirs`、`agent_files.cpp` 的 `mkdirP`、`api_files.cpp` 的 `removeTree` 共 8 份各自实现 `fork` 之外的递归建目录/递归删除；抽成 header-only `common/fs_util.hpp`（`rtfs::mkdirs(path, mode, err*)`、`rtfs::removeTree(path)`，不跟随符号链接），各处按原权限位调用（relay 数据 0700、agent/ota 0755）。`ota_pkg::removeTree` 保留公开签名作转发，测试与 `ota_install` 无需改动。
+- **Shell 单引号转义**：`api_install.cpp` 的 `shellQuote` 与 `deploy_util.cpp` 的 `dQuote` 逐字相同，`common/nmap_run.cpp` 还有一份带“安全参数不加引号”的变体；抽成 header-only `common/shell_quote.hpp`（`rtshell::quote`、`rtshell::quoteIfNeeded`），`dQuote` 保留为一行转发，nmap 的 argv 拼装保持原输出。
+- **URL 百分号编码/解码**：`client/client_repo.cpp` 与 `alerts/alert_notifier.cpp` 的 `urlEncode` 相同，`api_install.cpp` 的 `queryEncode` 只多放行 `:`/`,`；`device/proxy_util.cpp` 的 `urlDecode` 是唯一解码实现。收进 header-only `common/url_encoding.hpp`（`rturl::encode(in, extra_safe)`、`rturl::decode`），`proxy_util.hpp` 的 `urlDecode` 改为内联转发保持调用点不变。
+- **单测**：新增 `tests/common_util_test.cpp`（`rtunnel-common-util-test`，接入 CMake/CI/`dev.md`）覆盖引号转义、安全参数判定、URL 编解码往返与非法 `%`、递归建目录（已存在/遇到普通文件失败/错误文案）、递归删除不跟随符号链接。
+- **保留项**：各文件的 `nowMs()` 语义不同（`api_plugin_rpc_ws` 用 `steady_clock` 单调时间、`plugin_meta` 秒精度、`event_bus`/`plugin_manager` 系统时钟），合并会改语义，保留；`deploy_util.cpp:dEnsureDir` 是“单层目录 + stat 校验”、`client_store.cpp:ensureDir` 带 chmod 0700 递归，语义与通用 `mkdirs` 不同，也保留。

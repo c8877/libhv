@@ -13,6 +13,7 @@
 #include "client_repo.hpp"
 
 #include "common/sha256.hpp"
+#include "common/url_encoding.hpp"
 #include "cpputil/hstring.h"
 #include "cpputil/json.hpp"
 
@@ -98,22 +99,6 @@ std::string baseName(const std::string& p) {
     return pos == std::string::npos ? p : p.substr(pos + 1);
 }
 
-std::string urlEncode(const std::string& in) {
-    static const char* hex = "0123456789ABCDEF";
-    std::string out;
-    out.reserve(in.size());
-    for (unsigned char c : in) {
-        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
-            c == '-' || c == '_' || c == '.' || c == '~') {
-            out.push_back((char)c);
-        } else {
-            out.push_back('%');
-            out.push_back(hex[c >> 4]);
-            out.push_back(hex[c & 0x0f]);
-        }
-    }
-    return out;
-}
 
 // 仓库目录：去掉多余的 /，并拒绝 .. 与绝对路径
 bool normDir(const std::string& in, std::string& out, std::string& err) {
@@ -213,7 +198,7 @@ bool ensureDir(Api& api, const std::string& dir, std::string& err) {
         std::string comp = d.substr(pos, slash == std::string::npos ? std::string::npos : slash - pos);
         if (!comp.empty()) {
             std::string parent = prefix;
-            std::string q = "/api/v1/files/" + urlEncode(comp) + "?action=mkdir&dir=" + urlEncode(parent);
+            std::string q = "/api/v1/files/" + rturl::encode(comp) + "?action=mkdir&dir=" + rturl::encode(parent);
             std::string body;
             int code = api.call("POST", q, std::string(), body, err);
             if (code != 200 && code != 201 && code != 409) {
@@ -239,7 +224,7 @@ struct RemoteFile {
 bool statRemote(Api& api, const std::string& dir, const std::string& name, RemoteFile& out,
                 std::string& err) {
     std::string body;
-    int code = api.call("GET", "/api/v1/files?dir=" + urlEncode(dir) + "&sort=name", std::string(), body, err);
+    int code = api.call("GET", "/api/v1/files?dir=" + rturl::encode(dir) + "&sort=name", std::string(), body, err);
     if (code != 200) {
         err = "列目录失败: HTTP " + std::to_string(code) + " " + errText(body);
         return false;
@@ -317,11 +302,11 @@ int repoPut(Api& api) {
     }
 
     std::string uid = sha.substr(0, 16);
-    const std::string base_q = "?dir=" + urlEncode(dir) + "&upload=" + uid;
+    const std::string base_q = "?dir=" + rturl::encode(dir) + "&upload=" + uid;
     long long off = 0;
     {
         std::string body;
-        int code = api.call("GET", "/api/v1/uploads/" + urlEncode(o.name) + base_q, std::string(), body, err);
+        int code = api.call("GET", "/api/v1/uploads/" + rturl::encode(o.name) + base_q, std::string(), body, err);
         if (code == 200) {
             json j = json::parse(body, nullptr, false);
             if (!j.is_discarded()) off = j.value("received", (long long)0);
@@ -337,7 +322,7 @@ int repoPut(Api& api) {
         if (!readAt(o.file, (size_t)off, n, chunk, err)) { fprintf(stderr, "%s\n", err.c_str()); return 4; }
         std::string body;
         int code = api.call("POST",
-                            "/api/v1/files/" + urlEncode(o.name) + base_q +
+                            "/api/v1/files/" + rturl::encode(o.name) + base_q +
                                 "&append=1&offset=" + std::to_string(off),
                             chunk, body, err);
         if (code != 200) {
@@ -355,7 +340,7 @@ int repoPut(Api& api) {
     }
 
     std::string body;
-    int code = api.call("POST", "/api/v1/files/" + urlEncode(o.name) + base_q + "&finalize=1",
+    int code = api.call("POST", "/api/v1/files/" + rturl::encode(o.name) + base_q + "&finalize=1",
                         std::string(), body, err);
     if (code != 200) {
         fprintf(stderr, "落盘失败: HTTP %d %s\n", code, errText(body).c_str());
@@ -397,7 +382,7 @@ int repoGet(Api& api) {
     }
     HttpRequest req;
     req.method = HTTP_GET;
-    req.url = o.rt + "/api/v1/files/" + urlEncode(o.name) + "?dir=" + urlEncode(dir);
+    req.url = o.rt + "/api/v1/files/" + rturl::encode(o.name) + "?dir=" + rturl::encode(dir);
     req.timeout = o.timeout;
     req.headers["Authorization"] = "Bearer " + o.atk;
     if (have > 0) req.headers["Range"] = "bytes=" + std::to_string(have) + "-";
@@ -454,7 +439,7 @@ int repoLs(Api& api) {
     std::string err, dir;
     if (!normDir(api.opt.dir, dir, err)) { fprintf(stderr, "%s\n", err.c_str()); return 2; }
     std::string body;
-    int code = api.call("GET", "/api/v1/files?dir=" + urlEncode(dir) + "&sort=name", std::string(), body, err);
+    int code = api.call("GET", "/api/v1/files?dir=" + rturl::encode(dir) + "&sort=name", std::string(), body, err);
     if (code != 200) { fprintf(stderr, "列目录失败: HTTP %d %s\n", code, errText(body).c_str()); return 4; }
     json arr = json::parse(body, nullptr, false);
     if (arr.is_discarded() || !arr.is_array()) { fprintf(stderr, "服务端返回不是 JSON 数组\n"); return 4; }
@@ -480,7 +465,7 @@ int repoRm(Api& api) {
     if (api.opt.name.empty()) { fprintf(stderr, "需要 --name\n"); return 2; }
     if (!normDir(api.opt.dir, dir, err)) { fprintf(stderr, "%s\n", err.c_str()); return 2; }
     std::string body;
-    int code = api.call("DELETE", "/api/v1/files/" + urlEncode(api.opt.name) + "?dir=" + urlEncode(dir),
+    int code = api.call("DELETE", "/api/v1/files/" + rturl::encode(api.opt.name) + "?dir=" + rturl::encode(dir),
                         std::string(), body, err);
     if (code != 200) { fprintf(stderr, "删除失败: HTTP %d %s\n", code, errText(body).c_str()); return 4; }
     printf("ok %s/%s\n", dir.c_str(), api.opt.name.c_str());

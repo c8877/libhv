@@ -6,6 +6,8 @@
 // 而把整个管理面配置传进来（也避免这个文件被管理面头文件反向绑架）。
 #include <atomic>
 #include <string>
+
+#include "common/url_encoding.hpp"
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -34,7 +36,8 @@ void sendData(int fd, uint32_t sid, const std::string& p);
 void sendWindow(int fd, uint32_t sid, uint32_t n);
 bool recvFrame(int fd, uint8_t& type, uint32_t& sid, std::string& payload);
 std::string rtnpStr(const std::string& s);
-std::string urlDecode(const std::string& in);
+// 兼容旧名字：实现统一在 common/url_encoding.hpp
+inline std::string urlDecode(const std::string& in) { return rturl::decode(in); }
 std::string lower(std::string s);
 std::string trim(const std::string& s);
 int openStream(const ProxyDeps& deps, const std::string& devid, int port, std::string& err);

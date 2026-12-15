@@ -5,6 +5,7 @@
 #include "deploy/deploy_internal.hpp"
 
 #include "common/logging.hpp"
+#include "common/shell_quote.hpp"
 #include "ops/task_core.hpp"
 #include "cpputil/hstring.h"
 
@@ -65,13 +66,7 @@ bool dSafePorts(const std::string& s) {
 }
 
 std::string dQuote(const std::string& s) {
-    std::string out = "'";
-    for (char c : s) {
-        if (c == '\'') out += "'\\''";
-        else out += c;
-    }
-    out += "'";
-    return out;
+    return rtshell::quote(s);
 }
 
 std::string dBaseDir(const std::string& db_path) {

@@ -8,7 +8,9 @@
 #include "core/admin_util.hpp"
 #include "core/api_reply.hpp"
 #include "cpputil/json.hpp"
+#include "common/shell_quote.hpp"
 #include "common/token_util.hpp"
+#include "common/url_encoding.hpp"
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -212,31 +214,8 @@ bool findPkg(const std::string& file_dir, const std::string& component, const st
     return false;
 }
 
-std::string shellQuote(const std::string& s) {
-    std::string out = "'";
-    for (char c : s) {
-        if (c == '\'') out += "'\\''";
-        else out += c;
-    }
-    out += "'";
-    return out;
-}
 
 // 查询串值编码：只保留 unreserved 与 : , -，其余按 %XX 转义
-std::string queryEncode(const std::string& s) {
-    static const char* hex = "0123456789ABCDEF";
-    std::string out;
-    for (unsigned char c : s) {
-        if (isalnum(c) || c == '-' || c == '.' || c == '_' || c == '~' || c == ':' || c == ',') {
-            out += (char)c;
-        } else {
-            out += '%';
-            out += hex[c >> 4];
-            out += hex[c & 0xF];
-        }
-    }
-    return out;
-}
 
 std::string replaceAll(std::string s, const std::string& from, const std::string& to) {
     size_t pos = 0;
@@ -560,11 +539,11 @@ void handleInstallScript(const AdminDeps& d, const HttpContextPtr& ctx) {
             return;
         }
         std::string script = kRelayInstallScript;
-        script = replaceAll(script, "@BASE@", shellQuote(base));
-        script = replaceAll(script, "@TOKEN@", shellQuote(ctx->param("token")));
-        script = replaceAll(script, "@ADMIN@", shellQuote(admin));
-        script = replaceAll(script, "@DATA_PORT@", shellQuote(data_port));
-        script = replaceAll(script, "@TLS@", shellQuote(tls));
+        script = replaceAll(script, "@BASE@", rtshell::quote(base));
+        script = replaceAll(script, "@TOKEN@", rtshell::quote(ctx->param("token")));
+        script = replaceAll(script, "@ADMIN@", rtshell::quote(admin));
+        script = replaceAll(script, "@DATA_PORT@", rtshell::quote(data_port));
+        script = replaceAll(script, "@TLS@", rtshell::quote(tls));
         ctx->response->content_type = TEXT_PLAIN;
         ctx->response->headers["Content-Type"] = "text/x-shellscript; charset=utf-8";
         ctx->response->headers["Cache-Control"] = "no-store";
@@ -604,12 +583,12 @@ void handleInstallScript(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
 
     std::string script = kInstallScript;
-    script = replaceAll(script, "@BASE@", shellQuote(base));
-    script = replaceAll(script, "@TOKEN@", shellQuote(ctx->param("token")));
-    script = replaceAll(script, "@VARIANT@", shellQuote(variant));
-    script = replaceAll(script, "@SERVER@", shellQuote(server));
-    script = replaceAll(script, "@ALLOW@", shellQuote(allow));
-    script = replaceAll(script, "@DTK@", shellQuote(dtk_plain));
+    script = replaceAll(script, "@BASE@", rtshell::quote(base));
+    script = replaceAll(script, "@TOKEN@", rtshell::quote(ctx->param("token")));
+    script = replaceAll(script, "@VARIANT@", rtshell::quote(variant));
+    script = replaceAll(script, "@SERVER@", rtshell::quote(server));
+    script = replaceAll(script, "@ALLOW@", rtshell::quote(allow));
+    script = replaceAll(script, "@DTK@", rtshell::quote(dtk_plain));
 
     ctx->response->content_type = TEXT_PLAIN;
     ctx->response->headers["Content-Type"] = "text/x-shellscript; charset=utf-8";
@@ -969,16 +948,16 @@ void handleDeployInstallToken(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string url, command;
     if (relay) {
         // relay 命令里不带设备令牌：目标机装的是另一台 relay，自己生成管理台初始化令牌。
-        url = base + "/install/" + plain + "?component=relay&admin=" + queryEncode(admin_addr) +
-              "&data_port=" + queryEncode(data_port) + "&tls=" + queryEncode(tls);
-        command = "curl -fsSLk " + shellQuote(url) + " | sudo sh";
+        url = base + "/install/" + plain + "?component=relay&admin=" + rturl::encode(admin_addr, ":,") +
+              "&data_port=" + rturl::encode(data_port, ":,") + "&tls=" + rturl::encode(tls, ":,");
+        command = "curl -fsSLk " + rtshell::quote(url) + " | sudo sh";
     } else {
         // dtk 放在命令里：目标机取脚本时带回来，服务端核对哈希后写进设备。
         // 命令本身就是安装凭据，和 atk 一样不要贴到公开地方。
-        url = base + "/install/" + plain + "?server=" + queryEncode(server) +
-              "&dtk=" + queryEncode(dtk);
-        if (!allow.empty()) url += "&allow=" + queryEncode(allow);
-        command = "curl -fsSLk " + shellQuote(url) + " | sh";
+        url = base + "/install/" + plain + "?server=" + rturl::encode(server, ":,") +
+              "&dtk=" + rturl::encode(dtk, ":,");
+        if (!allow.empty()) url += "&allow=" + rturl::encode(allow, ":,");
+        command = "curl -fsSLk " + rtshell::quote(url) + " | sh";
     }
 
     json j = json::parse(out, nullptr, false);

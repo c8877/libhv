@@ -2,6 +2,7 @@
 #include "web/admin_tls.hpp"
 
 #include "common/logging.hpp"
+#include "common/fs_util.hpp"
 #include "hssl.h"
 
 #include <errno.h>
@@ -34,22 +35,6 @@ static std::string sslErr() {
     return buf[0] ? buf : "unknown openssl error";
 }
 
-static bool mkdirP(const std::string& dir, std::string& err) {
-    if (dir.empty()) { err = "empty directory"; return false; }
-    std::string cur;
-    size_t pos = 0;
-    while (pos <= dir.size()) {
-        size_t slash = dir.find('/', pos);
-        cur = dir.substr(0, slash == std::string::npos ? dir.size() : slash);
-        if (!cur.empty() && mkdir(cur.c_str(), 0700) != 0 && errno != EEXIST) {
-            err = "mkdir " + cur + ": " + strerror(errno);
-            return false;
-        }
-        if (slash == std::string::npos) break;
-        pos = slash + 1;
-    }
-    return true;
-}
 
 static bool writeFile0600(const std::string& path, const std::string& data, std::string& err) {
     std::string tmp = path + ".tmp";
@@ -279,7 +264,7 @@ bool admin_tls_ensure_selfsigned(const std::string& dir, const std::string& extr
     key_path = dir + "/admin.key";
     if (days <= 0) days = 3650;
     if (renew_days <= 0) renew_days = 30;
-    if (!mkdirP(dir, err)) return false;
+    if (!rtfs::mkdirs(dir, 0700, &err)) return false;
     chmod(dir.c_str(), 0700);
 
     bool cert_ok = certStillGood(cert_path, renew_days);

@@ -2,6 +2,7 @@
 
 #include "net_scan.hpp"
 #include "child_capture.hpp"
+#include "shell_quote.hpp"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -157,31 +158,12 @@ int defaultTimeout(const std::string& profile) {
     return 300;   // intense / custom
 }
 
-std::string shellQuote(const std::string& s) {
-    if (s.empty()) return "''";
-    bool plain = true;
-    for (char c : s) {
-        if (!isalnum((unsigned char)c) && c != '-' && c != '_' && c != '.' && c != '/' &&
-            c != ':' && c != ',' && c != '@' && c != '=' && c != '*') {
-            plain = false;
-            break;
-        }
-    }
-    if (plain) return s;
-    std::string out = "'";
-    for (char c : s) {
-        if (c == '\'') out += "'\\''";
-        else out += c;
-    }
-    out += "'";
-    return out;
-}
 
 std::string joinCommand(const std::vector<std::string>& argv) {
     std::string out;
     for (size_t i = 0; i < argv.size(); ++i) {
         if (i) out += ' ';
-        out += shellQuote(argv[i]);
+        out += rtshell::quoteIfNeeded(argv[i]);
     }
     return out;
 }

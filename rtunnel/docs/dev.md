@@ -95,6 +95,7 @@ build/bin/rtunnel-ota-pkg-test             # OTA 包解包安全：越界/链接
 build/bin/rtunnel-fs-archive-test          # 目录归档流往返：写 → gzip 解压 → 解包，内容与权限一致
 build/bin/rtunnel-child-capture-test       # 子进程捕获：输出上限、超时杀组、取消、启动失败
 build/bin/rtunnel-cookie-util-test         # Cookie 请求头兜底解析规则
+build/bin/rtunnel-common-util-test         # shell 引号 / URL 编解码 / 递归建目录与删除
 build/bin/rtunnel-api-input-test           # 管理面请求参数：devids 上限/去重、时间窗、重试次数
 build/bin/rtunnel-dist-plan-test           # 分发行级规划：离线跳过、OTA 三种冲突、force、目标路径
 build/bin/rtunnel-acl-test                 # 权限组求值：可见性/显式拒绝/令牌级规则/租户隔离
@@ -104,9 +105,9 @@ build/bin/rtunnel-acl-test                 # 权限组求值：可见性/显式�
 
 `.github/workflows/rtunnel.yml` 在 `rtunnel/**` 等路径变更时跑两个 job：
 
-- **backend**：CMake（`-DWITH_OPENSSL=ON`）编 `rtunnel-relay/agent/client`，跑八个 C++ 单测
+- **backend**：CMake（`-DWITH_OPENSSL=ON`）编 `rtunnel-relay/agent/client`，跑九个 C++ 单测
   （`rtunnel-ota-test` / `rtunnel-ota-pkg-test` / `rtunnel-fs-archive-test` / `rtunnel-child-capture-test` /
-  `rtunnel-cookie-util-test` / `rtunnel-api-input-test` / `rtunnel-dist-plan-test` / `rtunnel-acl-test`），再跑
+  `rtunnel-cookie-util-test` / `rtunnel-common-util-test` / `rtunnel-api-input-test` / `rtunnel-dist-plan-test` / `rtunnel-acl-test`），再跑
   `protocol_doc_test.py`、`e2e.py`、`rid_e2e.py`、`permission_e2e.py`（合计约 1 分钟）。
   失败时打印 `/tmp/rtunnel-e2e/*.log`。
 - **frontend**：`npm ci && npm run build`，也就是 `check:ui`（组件规约）+ `check:docs`

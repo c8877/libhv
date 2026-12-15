@@ -1,6 +1,7 @@
 // 文件仓库与存储：上传分片收尾、过期分片清理、目录扫描（storage）。
 #include "agent_app.hpp"
 #include "agent_util.hpp"
+#include "common/fs_util.hpp"
 #include "common/gzip_util.hpp"
 #include "common/stream_util.hpp"
 #include "common/sha256.hpp"
@@ -70,16 +71,6 @@ struct FileRx {
 static std::map<uint32_t, FileRx> g_file_rx;
 
 // 递归建目录（等价 mkdir -p），不经过 shell
-static bool mkdirP(const std::string& path) {
-    std::string cur;
-    for (size_t i = 0; i <= path.size(); ++i) {
-        if (i != path.size() && path[i] != '/') continue;
-        if (i == 0) continue;
-        cur.assign(path, 0, i);
-        if (mkdir(cur.c_str(), 0755) != 0 && errno != EEXIST) return false;
-    }
-    return true;
-}
 
 std::string AgentApp::sha256File(const std::string& path) {
     return rtutil::sha256File(path);
@@ -119,7 +110,7 @@ void AgentApp::handleFileFrame(const rtnp::Frame* f) {
         }
         std::string target = file_dir;
         if (dir[0]) target += "/" + std::string(dir);
-        if (!target.empty() && !mkdirP(target)) {
+        if (!target.empty() && !rtfs::mkdirs(target)) {
             sendAck(false, 0, "mkdir failed");
             return;
         }

@@ -108,17 +108,6 @@ std::string rtnpStr(const std::string& s) {
     return o;
 }
 
-std::string urlDecode(const std::string& in) {
-    std::string out;
-    for (size_t i = 0; i < in.size(); ++i) {
-        if (in[i] == '%' && i + 2 < in.size() && isxdigit((unsigned char)in[i + 1]) && isxdigit((unsigned char)in[i + 2])) {
-            auto hx = [](char c) { return (c <= '9') ? c - '0' : (tolower((unsigned char)c) - 'a' + 10); };
-            out.push_back((char)((hx(in[i + 1]) << 4) | hx(in[i + 2])));
-            i += 2;
-        } else out.push_back(in[i]);
-    }
-    return out;
-}
 
 std::string lower(std::string s) {
     hv::tolower(s);
