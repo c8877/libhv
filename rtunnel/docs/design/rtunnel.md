@@ -383,6 +383,8 @@ sequenceDiagram
 | `0x46` | `EXEC_END` | C→B | `str json {ok,exit_code,signal,duration_ms,stdout_bytes,stderr_bytes,truncated,timed_out,error}` |
 | ~~`0x47`–`0x4A`~~ | ~~`SCAN_*` / `NMAP_*`~~ | — | 已删除：局域网扫描改由 `lan-scan` / `lan-nmap` 插件承载，走 `SYSOP_REQ` 的 `plugin_call` |
 | `0x4B` | `STORAGE_SNAP` | C→B | 主动推：`u32 gen + u16 part + u16 total + u8 flags(bit0=gzip, bit1=done) + str key + 分块字节`，按 `key` 拼装、`gen` 变化即丢弃重来；扫描期间每 1.2s 一份，`ok=false` 是终态 |
+| `0x4C` | `SYSOP_REQ` | B→C | `str json {op,params}`，sid 为请求号；`op` 走 `agent/sysop_route.cpp` 的归属表转给对应 `sysop-*` 插件，特权操作由 root 辅助服务执行 |
+| `0x4D` | `SYSOP_INFO` | C→B | `str json {ok,op,data\|error}`，sid 回显；插件统一返回 `{ok,data}` 信封，核心桥接补上 `op` |
 
 **会话级（stream_id > 0）**
 

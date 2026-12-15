@@ -194,7 +194,7 @@ set(RTUNNEL_AGENT_SOURCES agent/main.cpp agent/agent_app.cpp agent/agent_streams
                            agent/plugin/plugin_manager.cpp
                            agent/exec_service.cpp
                            common/net_scan.cpp common/device_fp.cpp)
-# 共享前端：同一份 fs-ui.js / svc-ui.js / file-view.js 同时给本地 Web 和 relay-admin 使用。
+# 共享前端：fs-ui.js / file-view.js / table-ui.js / storage-ui.js 同时给本地 Web 和 relay-admin 使用。
 # 本地 Web 在配置阶段把资源和设备页 HTML 压成 gzip，以字节数组嵌进二进制：
 # 运行时直接发压缩体，不再额外占堆保存副本。没有 gzip 命令的平台退回原文嵌入。
 set(RTUNNEL_FS_UI_JS "${CMAKE_CURRENT_SOURCE_DIR}/shared/web/fs-ui.js")
@@ -497,6 +497,8 @@ add_executable(rtnp-codec-test tests/codec_test.cpp)
 add_executable(rtunnel-endpoint-test tests/endpoint_test.cpp)
 add_executable(rtunnel-ota-test tests/ota_tracker_test.cpp relay/relay_ota.cpp)
 target_include_directories(rtunnel-ota-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# relay_ota.cpp 通过 common/logging.hpp 调 libhv 的 logger_*，需要静态 libhv
+target_link_libraries(rtunnel-ota-test hv_static)
 # 管理面请求参数校验：只依赖 json，脱离 relay/DB 也能跑
 add_executable(rtunnel-api-input-test tests/api_input_test.cpp)
 target_include_directories(rtunnel-api-input-test PRIVATE

@@ -129,29 +129,13 @@ std::string trim(const std::string& s) {
     return hv::trim(s);
 }
 
-std::string dechunk(const std::string& in) {
-    std::string out;
-    size_t p = 0;
-    while (p < in.size()) {
-        size_t eol = in.find("\r\n", p);
-        if (eol == std::string::npos) break;
-        long n = strtol(in.substr(p, eol - p).c_str(), nullptr, 16);
-        if (n <= 0) break;
-        size_t start = eol + 2;
-        if (start + (size_t)n > in.size()) { out += in.substr(start); break; }
-        out.append(in, start, (size_t)n);
-        p = start + (size_t)n + 2;
-    }
-    return out;
-}
-
 // 日志行尾的请求 id：没有请求上下文（后台作业）时留空，不占位
 static std::string ridSuffix(const ProxyDeps& deps) {
     return deps.rid.empty() ? std::string() : (" rid=" + deps.rid);
 }
 
 // 连本机 relay 并完成内部代理认证；成功返回 fd，失败返回 -1 并填 err。
-// 三条建流路径（端口/串口/FS-SVC）共用，避免握手和请求 id 各写一份。
+// 各建流路径（端口/串口/文件/插件）共用，避免握手和请求 id 各写一份。
 static int proxyConnect(const ProxyDeps& deps, const char* tag, std::string& err) {
     int fd = tcpConnect("127.0.0.1", deps.shell_relay_port, 5000);
     if (fd < 0) {

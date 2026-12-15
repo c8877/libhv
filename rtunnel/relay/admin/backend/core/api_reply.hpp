@@ -57,12 +57,6 @@ inline void apiJson(const HttpContextPtr& ctx, const nlohmann::json& j) {
     ctx->send(j.dump());
 }
 
-// 写接口的成功回执：{"ok":true,"id":...} 这类固定形状
-inline void apiOkJson(const HttpContextPtr& ctx, nlohmann::json extra) {
-    extra["ok"] = true;
-    ctx->send(extra.dump());
-}
-
 // 取请求字段。类型不对/缺失时返回默认值，调用方不必自己 contains + is_string。
 // 只在 body 是对象时有意义；非对象一律按「字段缺失」处理。
 inline long long reqInt(const nlohmann::json& req, const char* key, long long defv = 0) {

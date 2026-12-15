@@ -37,7 +37,6 @@ build/bin/rtunnel-agent --server 192.168.1.133 --port 18443 --devid board01 \
 | `--file-token T` | 本地页写操作令牌（relay 代理路径由 relay 认证，不需要） |
 | `--dtk TOKEN` / `--dtk-file FILE` | 设备连接令牌；一键安装写入 0600 文件，args 只放 `--dtk-file` |
 | `--print-fingerprint` | 打印本机指纹摘要、来源与分量后退出（排障/登记用） |
-| `--svc-rw` / `--svc-token` / `--no-svc` | 服务管理写权限 / 令牌 / 完全关闭 |
 | `--tls-ca/--tls-cert/--tls-key/--tls-sni` | TLS / mTLS |
 
 ## 配置落盘
@@ -58,7 +57,6 @@ build/bin/rtunnel-agent --server 192.168.1.133 --port 18443 --devid board01 \
   "file_root": "/opt/data/files",
   "file_rw": true,
   "local_web": "127.0.0.1:8080",
-  "svc_rw": false,
   "metrics": { "cpu": {"enabled": true}, "proc:1234:cpu": {"enabled": true} }
 }
 ```
@@ -136,7 +134,7 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报�
 
 - `--local-web`：`8080` / `127.0.0.1:8080` 只监听本机；`:8080` / `0.0.0.0:8080` 监听所有网卡。
   页面包含文件、服务等**可写**操作，同源检查只防浏览器跨站，**不能代替鉴权**：
-  对外监听时必须同时配 `--file-token` / `--svc-token`，否则同网段可直接读写文件、控制系统服务。
+  对外监听时必须同时配 `--file-token`，否则同网段可直接读写文件。
 - 页面与管理台设备详情是同一份 Vue 源码（`components/DeviceView.vue`），本地入口在
   `src/local`，通过 API 适配直连 agent；`npm run build:local` 打成单个 HTML 写入
   `agent/web/index.html`，由 CMake 内嵌，不加载外部资源。
@@ -232,7 +230,7 @@ RSS 里约 5–6 MB 是可回收文件页（二进制、libc/libstdc++/libcrypto
   journal 输出限 256 KiB，前台可暂停跟随（暂停即退订采集，画面保留）。
 - 非 systemd 设备（无 `/run/systemd/system`）的服务表为空并说明原因，不给出会失败的按钮。
 
-## 插件## 插件
+## 插件
 
 设备运维按功能拆成 6 个插件：`sysop-host`、`sysop-proc`、`sysop-svc`、`sysop-sec`、
 `sysop-net`、`sysop-dev`；只读采集拆成 `sysinfo-proc`（进程快照）、`sysinfo-net`

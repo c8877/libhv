@@ -18,8 +18,6 @@ void ackConfigError(hio_t* io, uint32_t sid, const char* msg);
 
 // 工作线程把结果投递回 loop 线程发送：重连后 io 已换，不能直接写
 void postFrame(AgentApp* app, hloop_t* lp, uint8_t type, uint32_t sid, std::string body);
-// 不套 str 包装：调用方自己拼好 payload（nmap 分块帧）
-void postRawFrame(AgentApp* app, hloop_t* lp, uint8_t type, uint32_t sid, std::string body);
 
 // 大块结果（诊断包、目录树）：INFO 带元信息，DATA 按 32KB 顺序分块，END 收尾
 struct ChunkPost {

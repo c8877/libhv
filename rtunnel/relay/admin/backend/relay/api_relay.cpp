@@ -441,10 +441,6 @@ void createRelaySyncTaskIn(const AdminDeps& d, const HttpContextPtr& ctx, const 
     apiJson(ctx, j);
 }
 
-void AdminServer::createRelaySyncTask(const HttpContextPtr& ctx, const json& req) {
-    createRelaySyncTaskIn(deps(), ctx, req);
-}
-
 static void handleRelaySyncCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
     json req;
     if (!reqObj(ctx, req)) return;

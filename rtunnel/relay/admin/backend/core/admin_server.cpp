@@ -41,10 +41,6 @@ std::string AdminServer::callRelay(std::function<std::string()> fn) {
 thread_local AdminActor tl_actor;
 
 
-long long AdminServer::actorUserId() const {
-    return currentActorSnapshot().id;
-}
-
 void AdminServer::emitEvent(const std::string& type, const std::string& data_json) {
     emitEventTo(deps(), type, data_json);
 }

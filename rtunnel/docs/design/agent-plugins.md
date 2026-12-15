@@ -336,4 +336,4 @@ relay 侧插件平台接口：
   只读入口拒绝写 op、卸载后 sysop 入口报明确原因、重载恢复、页面渲染。
 - `rtunnel/tests/ui/admin/plugin-platform.js`：上传→入库→文档→批量安装→切换版本→
   删除版本，全部经 relay 调度器与真实设备完成。
-- `rtunnel/tests/ui/admin/sysop.js` 保持原断言，验证拆分后行为不变。
+- `rtunnel/tests/ui/admin/plugin-*.js`（host/svc/proc/sec/net-variant/storage/serial 等）逐插件验证拆分后行为不变。

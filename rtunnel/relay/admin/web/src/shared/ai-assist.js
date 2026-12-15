@@ -65,14 +65,6 @@ export function applyAssist(target, result, opts = {}) {
   return { applied, skipped }
 }
 
-// 字段级只填一个字段时用：服务端已经收窄，这里再确认一次，避免顺手改整张表
-export function applyAssistOne(target, result, key, opts = {}) {
-  if (!target || !result || !result.fields) return { applied: 0, skipped: [] }
-  const one = result.fields[key]
-  if (one === undefined) return { applied: 0, skipped: [] }
-  return applyAssist(target, { ...result, fields: { [key]: one } }, opts)
-}
-
 // ---------------------------------------------------------------------------
 // 改后编辑率：填入只是第一步，用户提交时值被改成什么才是提示词质量的真实反馈。
 // apply 时把建议原样记下，提交时对比；只有「提交了、又和拿到的不一样」才有信息量。

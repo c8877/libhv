@@ -540,25 +540,4 @@ nlohmann::json detail(int pid, std::string& err) {
     return j;
 }
 
-bool sendSignal(int pid, int sig, std::string& err) {
-    err.clear();
-    if (pid <= 1) {
-        err = "refuse to signal pid " + std::to_string(pid);
-        return false;
-    }
-    if (pid == (int)getpid()) {
-        err = "refuse to signal agent itself";
-        return false;
-    }
-    if (sig < 1 || sig > 64) {
-        err = "invalid signal";
-        return false;
-    }
-    if (kill(pid, sig) != 0) {
-        err = strerror(errno);
-        return false;
-    }
-    return true;
-}
-
 } // namespace rtproc

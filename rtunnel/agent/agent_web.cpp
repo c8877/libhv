@@ -349,7 +349,7 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
             return;
         }
         // 本地页没有账号体系：服务控制、进程信号、电源、口令校验只走管理台
-        // （那里有 device.svc / device.proc.signal / device.power 的权限判定），
+        // （那里按设备权限校验，例如 device.plugin.write / device.power），
         // 不在这个无鉴权的本机接口上暴露。
         if (op == "svc_action" || op == "svc_logs" || op == "proc_signal" ||
             op == "power" || op == "check_password") {

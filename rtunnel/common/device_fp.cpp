@@ -155,23 +155,6 @@ std::string DeviceFp::json() const {
     return j.dump();
 }
 
-bool saveTo(const DeviceFp& fp, const std::string& path) {
-    if (fp.hash.empty()) return false;
-    std::string tmp = path + ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::trunc);
-        if (!out) return false;
-        out << fp.json() << "\n";
-        if (!out.good()) return false;
-    }
-    // 先写临时文件再 rename：OTA 中断不会留下半截指纹
-    if (std::rename(tmp.c_str(), path.c_str()) != 0) {
-        std::remove(tmp.c_str());
-        return false;
-    }
-    return true;
-}
-
 bool loadFrom(const std::string& path, DeviceFp& out) {
     std::ifstream in(path);
     if (!in) return false;

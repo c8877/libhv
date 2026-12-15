@@ -37,7 +37,6 @@ std::string rtnpStr(const std::string& s);
 std::string urlDecode(const std::string& in);
 std::string lower(std::string s);
 std::string trim(const std::string& s);
-std::string dechunk(const std::string& in);
 int openStream(const ProxyDeps& deps, const std::string& devid, int port, std::string& err);
 // 让设备连它所在子网里的另一台主机（OPEN_LAN）。host 必须是私有 IPv4。
 int openStreamTo(const ProxyDeps& deps, const std::string& devid, const std::string& host,

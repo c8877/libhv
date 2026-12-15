@@ -30,22 +30,15 @@ struct AsyncPost {
     uint16_t type = rtnp::NET_INFO;
     uint32_t sid = 0;
     std::string body;
-    bool raw = false;   // true：body 已经是完整 payload（分块帧用）
 };
 
 void asyncPostCb(hevent_t* ev) {
     AsyncPost* p = static_cast<AsyncPost*>(hevent_userdata(ev));
     if (p->app && p->app->io) {
-        if (p->raw) {
-            rtnp::send(p->app->io, p->type, p->sid, p->body.data(),
-                       (uint16_t)p->body.size());
-        }
-        else {
-            rtnp::Writer w;
-            // strn 而不是 str(c_str())：压缩过的结果里可能有 NUL，c_str() 会截断
-            w.strn(p->body.data(), p->body.size());
-            rtnp::send(p->app->io, p->type, p->sid, w.data, (uint16_t)w.len);
-        }
+        rtnp::Writer w;
+        // strn 而不是 str(c_str())：压缩过的结果里可能有 NUL，c_str() 会截断
+        w.strn(p->body.data(), p->body.size());
+        rtnp::send(p->app->io, p->type, p->sid, w.data, (uint16_t)w.len);
     }
     delete p;
 }
@@ -60,20 +53,6 @@ void postFrame(AgentApp* app, hloop_t* lp, uint8_t type, uint32_t sid, std::stri
     t->type = type;
     t->sid = sid;
     t->body = std::move(body);
-    hloop_post_event(lp, &t->ev);
-}
-
-// 不套 str 包装：调用方自己拼好 payload（nmap 分块帧）
-void postRawFrame(AgentApp* app, hloop_t* lp, uint8_t type, uint32_t sid, std::string body) {
-    AsyncPost* t = new AsyncPost;
-    memset(&t->ev, 0, sizeof t->ev);
-    t->ev.cb = asyncPostCb;
-    t->ev.userdata = t;
-    t->app = app;
-    t->type = type;
-    t->sid = sid;
-    t->body = std::move(body);
-    t->raw = true;
     hloop_post_event(lp, &t->ev);
 }
 

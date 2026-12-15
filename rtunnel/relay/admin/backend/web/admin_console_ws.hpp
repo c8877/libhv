@@ -36,9 +36,6 @@ public:
     // 关闭匹配的会话，返回关闭条数。reason 只进日志。
     int kickUser(long long user_id, const char* reason);
     int kickToken(long long token_id, const char* reason);
-    // 全部关闭（停机时用）
-    int kickAll(const char* reason);
-
     size_t size() const;
 
 private:

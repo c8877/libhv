@@ -8,10 +8,6 @@ let adapter = null
 // 最近一次管理接口响应的请求 id：错误提示和 WebSocket 建连都用它关联日志
 let lastRequestId = ''
 
-export function currentRequestId() {
-  return lastRequestId
-}
-
 // 给 WS 地址补 rid：relay 侧据此把「页面请求 → WS 建流 → 设备 OPEN」串成一条
 export function withRequestId(url) {
   if (!lastRequestId) return url

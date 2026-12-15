@@ -782,23 +782,6 @@ bool AdminDb::permSetSubjectGroups(const std::string& type, const std::string& i
     return true;
 }
 
-bool AdminDb::resDevicesMarkOffline(const std::vector<std::string>& online) {
-    std::lock_guard<std::mutex> lk(mu_);
-    std::string sql = "UPDATE res_devices SET online=0 WHERE devid NOT IN (";
-    if (online.empty()) sql += "''";
-    else {
-        for (size_t i = 0; i < online.size(); i++) sql += (i ? ",?" : "?");
-    }
-    sql += ")";
-    sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
-    for (size_t i = 0; i < online.size(); i++)
-        sqlite3_bind_text(st, (int)i + 1, online[i].c_str(), -1, SQLITE_TRANSIENT);
-    bool ok = sqlite3_step(st) == SQLITE_DONE;
-    sqlite3_finalize(st);
-    return ok;
-}
-
 bool AdminDb::permSubjectExists(const std::string& type, const std::string& id) {
     // 只接受数字串：组表里 user/atk/rtk/client 的 subject_id 都是主键，不接受用户名
     if (id.empty() || id.size() > 20) return false;

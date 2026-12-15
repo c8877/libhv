@@ -64,8 +64,6 @@ public:
 
 private:
     std::string callRelay(std::function<std::string()> fn);
-    // 当前请求的操作者账号 id（0 = bootstrap/未登录）
-    long long actorUserId() const;
     // 发布一条事件（线程安全）：写审计的地方顺手发，AI 与页面都从这里订阅
     void        emitEvent(const std::string& type, const std::string& data_json);
     void        refreshGroupAcl();
@@ -118,14 +116,10 @@ private:
                       const std::string& version = std::string());
     // 中继地址字典：DB 有序列表 → "h:p,..."（启动与保存后应用）
     bool relayListSpec(std::string& servers);
-    // 中继同步任务（api_relay.cpp）
-    void createRelaySyncTask(const HttpContextPtr& ctx, const nlohmann::json& req);
-
     // 设置缓存（api_settings.cpp）：运行期改设置都走 setSettingCached，否则读到旧值
     void loadSettings();
     bool setSettingCached(const std::string& key, const std::string& val, const std::string& by);
     int  settingInt(const std::string& key, int def);
-    std::string settingStr(const std::string& key, const std::string& def);
     // 每小时清理：审计 JSONL、上传分片
     void cleanupAudit(int days);
     void cleanupUploads();

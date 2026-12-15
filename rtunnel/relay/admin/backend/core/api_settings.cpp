@@ -155,10 +155,6 @@ int AdminServer::settingInt(const std::string& key, int def) {
     return core_->settings.intOf(key, def);
 }
 
-std::string AdminServer::settingStr(const std::string& key, const std::string& def) {
-    return core_->settings.strOf(key, def);
-}
-
 static void handleSettingsGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     bool admin = (currentActorSnapshot().role == "admin");
     auto all = d.settings->snapshot();

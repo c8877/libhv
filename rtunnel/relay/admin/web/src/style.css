@@ -126,7 +126,6 @@ body {
 .w130 { width: 130px; }
 .w140 { width: 140px; }
 .w160 { width: 160px; }
-.w180 { width: 180px; }
 .w200 { width: 200px; }
 .w220 { width: 220px; }
 .w240 { width: 240px; }
@@ -230,7 +229,7 @@ body {
     border-radius: 10px;
   }
   /* 手机上固定宽度会把一行挤爆，表单类控件统一铺满 */
-  .w140, .w160, .w180, .w200, .w220, .w240, .w260, .w300, .w320, .w340 {
+  .w140, .w160, .w200, .w220, .w240, .w260, .w300, .w320, .w340 {
     width: 100%;
   }
   /* 弹窗大多是 520–660px 的固定宽度，手机上会溢出屏幕：统一收成 92vw */
@@ -257,8 +256,7 @@ body {
 .ai-fld > :first-child { flex: 1 1 auto; min-width: 0; }
 .ai-fld > .ai-dot { flex: 0 0 auto; }
 
-/* ---- 列表页共用：操作条、提示条、小屏卡片、分页 ----
-   设备详情（网络/进程）与进程页签共用，别在各自 scoped 样式里再写一份 */
+/* ---- 列表页共用：操作条、分页 ---- */
 .tab-bar {
   display: flex;
   flex-wrap: wrap;
@@ -266,69 +264,7 @@ body {
   gap: 10px;
   margin-bottom: 12px;
 }
-.net-alert { margin: 8px 0; }
-.net-cached { margin: 6px 0 8px; font-size: 12px; color: var(--el-color-warning); }
 .net-pager { display: flex; justify-content: flex-end; margin-top: 8px; }
-.net-cards { display: flex; flex-direction: column; gap: 8px; }
-.net-card {
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  padding: 8px 10px;
-  background: var(--el-bg-color);
-}
-.nc-top { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-.nc-line { font-size: 12px; line-height: 20px; word-break: break-all; }
-.net-cards .pad { padding: 12px 4px; }
-
-/* ---- 系统运维卡片：SysopPanel 与外设分组（components/sysop/）共用 ---- */
-.sysop-card {
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 6px;
-  padding: 12px;
-  margin-bottom: 14px;
-}
-.sysop-card-h {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 10px;
-}
-.sysop-card-t {
-  font-weight: 600;
-}
-.sysop-table {
-  margin-top: 8px;
-}
-.sysop-hint {
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-.sysop-alias {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.sysop-edit {
-  opacity: .55;
-}
-.sysop-alias:hover .sysop-edit {
-  opacity: 1;
-}
-.sysop-note {
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.i2c-addrs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
 
 /* ---- 垂直表单：设备能力配置（caps）与监控/串口配置共用 ---- */
 .vform-row { display: flex; align-items: center; gap: 0; }

@@ -58,7 +58,4 @@ nlohmann::json collect(const Options& opt, std::string& err);
 // 单进程详情：命令行、exe、cwd、内存明细、CPU 时间、启动时间。
 nlohmann::json detail(int pid, std::string& err);
 
-// 发送信号；拒绝 pid<=1、agent 自身与非法信号号。
-bool sendSignal(int pid, int sig, std::string& err);
-
 } // namespace rtproc

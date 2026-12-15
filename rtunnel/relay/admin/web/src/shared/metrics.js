@@ -52,16 +52,6 @@ export function dropSeries(devid, name) {
   delete lastTs[k]
 }
 
-export function dropDevice(devid) {
-  const prefix = (devid || '') + '|'
-  for (const k of Object.keys(cache)) {
-    if (k.startsWith(prefix)) {
-      delete cache[k]
-      delete lastTs[k]
-    }
-  }
-}
-
 // 拉一条序列的增量点。同一条序列同时只会有一个请求，切页签/轮询重叠时复用。
 export async function pullSeriesPoint(agentBase, devid, name, full) {
   const k = key(devid, name)

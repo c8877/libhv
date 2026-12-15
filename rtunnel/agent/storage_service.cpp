@@ -89,14 +89,6 @@ std::string joinPath(const std::string& dir, const char* name) {
     return s;
 }
 
-// path 是否是 root 的直接子项（用于把 du 的累计值加进根合计）
-bool isDirectChild(const std::string& root, const std::string& path) {
-    std::string prefix = root == "/" ? std::string("/") : root + "/";
-    if (path.size() <= prefix.size()) return false;
-    if (path.compare(0, prefix.size(), prefix) != 0) return false;
-    return path.find('/', prefix.size()) == std::string::npos;
-}
-
 bool dirNonEmpty(const std::string& path) {
     DIR* d = ::opendir(path.c_str());
     if (d == nullptr) return false;

@@ -112,9 +112,6 @@ bool removeVersion(const std::string& id, const std::string& version, std::strin
 bool rollback(const std::string& id, const std::string& version, std::string& err);
 bool activate(const std::string& id, const std::string& version, std::string& err);
 
-// 给插件用的宿主回调（内部使用）
-std::string hostRootCall(const std::string& op, const std::string& params_json, int timeout_ms);
-
 bool validId(const std::string& id);
 bool validVersion(const std::string& v);
 

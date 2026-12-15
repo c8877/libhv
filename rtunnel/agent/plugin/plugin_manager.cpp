@@ -1596,9 +1596,4 @@ bool removeVersion(const std::string& id, const std::string& version, std::strin
     return true;
 }
 
-std::string hostRootCall(const std::string& op, const std::string& params_json, int timeout_ms) {
-    const char* r = hostRootCallCb(op.c_str(), params_json.c_str(), timeout_ms);
-    return r ? std::string(r) : std::string("{\"ok\":false,\"error\":\"root helper unavailable\"}");
-}
-
 } // namespace rtplug

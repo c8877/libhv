@@ -134,7 +134,7 @@ rt-bootstrap.sh --component relay --version latest
 
 ```
 sudo sh install.sh                                     # 在包目录里：零参数
-install.sh --pkg-dir DIR [--prefix P] [--start|--restart] [--no-units] [--boot] [--force]
+install.sh [--pkg-dir DIR] [--prefix P] [--start|--restart] [--no-units] [--boot] [--force]
 install.sh --rollback [--prefix P] [--restart]
 install.sh --status   [--prefix P]
 install.sh --check    [--prefix P] [--version VER]     # agent：安装验收

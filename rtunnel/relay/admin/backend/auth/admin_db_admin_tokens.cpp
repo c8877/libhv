@@ -44,28 +44,6 @@ const char* kTokenSelect =
     "COALESCE(u.role,''),t.purpose,t.variant "
     "FROM admin_tokens t LEFT JOIN users u ON u.id=t.user_id";
 
-// 读取 token 归属，用于权限判断
-bool tokenOwner(sqlite3* db, long long id, long long& user_id, std::string& username,
-                std::string& status, std::string& err) {
-    sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db, "SELECT user_id,username,status FROM admin_tokens WHERE id=?",
-                           -1, &st, nullptr) != SQLITE_OK) {
-        err = "db error";
-        return false;
-    }
-    sqlite3_bind_int64(st, 1, id);
-    if (sqlite3_step(st) != SQLITE_ROW) {
-        sqlite3_finalize(st);
-        err = "token not found";
-        return false;
-    }
-    user_id = dbColInt(st, 0);
-    username = dbColText(st, 1);
-    status = dbColText(st, 2);
-    sqlite3_finalize(st);
-    return true;
-}
-
 } // namespace
 
 bool AdminDb::adminTokenList(long long user_id, const std::string& q, std::string& json_out) {

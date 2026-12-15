@@ -237,8 +237,6 @@ cat > "$T/agent.json" <<JSON
   "fs_enabled": true,
   "fs_root": "$T/files",
   "fs_rw": true,
-  "svc_enabled": true,
-  "svc_rw": true,
   "local_web": "127.0.0.1:$LP",
   "metrics": {
     "series": [
@@ -262,8 +260,6 @@ cat > "$T/agent2.json" <<JSON
   "fs_enabled": true,
   "fs_root": "$T/files2",
   "fs_rw": true,
-  "svc_enabled": false,
-  "svc_rw": false,
   "local_web": false,
   "metrics": { "series": [ { "series": "cpu", "enabled": true, "interval_sec": 5, "points": 60 } ] }
 }

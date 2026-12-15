@@ -57,10 +57,6 @@ int ConsoleWsRegistry::kickToken(long long token_id, const char* reason) {
     return kickWhere([token_id](const ConsoleWsEntry& e) { return e.token_id == token_id; }, reason);
 }
 
-int ConsoleWsRegistry::kickAll(const char* reason) {
-    return kickWhere([](const ConsoleWsEntry&) { return true; }, reason);
-}
-
 size_t ConsoleWsRegistry::size() const {
     std::lock_guard<std::mutex> lk(mu_);
     return ws_.size();
