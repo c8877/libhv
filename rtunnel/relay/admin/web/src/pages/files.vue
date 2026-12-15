@@ -64,7 +64,7 @@ import { createRepoBackend } from '@/shared/repo-backend.js'
 import editorUrl from '../../../../../shared/web/cm-editor.bundle.js?url'
 import '../../../../../shared/web/table-ui.js'
 import '../../../../../shared/web/fs-ui.js'
-import '../../../../../shared/web/file-view.js'
+import '@/shared/file-viewer.js'
 
 const RtunnelFs = window.RtunnelFs
 const router = useRouter()

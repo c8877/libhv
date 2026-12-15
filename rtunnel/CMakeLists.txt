@@ -194,17 +194,13 @@ set(RTUNNEL_AGENT_SOURCES agent/main.cpp agent/agent_app.cpp agent/agent_streams
                            agent/plugin/plugin_manager.cpp
                            agent/exec_service.cpp
                            common/net_scan.cpp common/device_fp.cpp)
-# 共享前端：fs-ui.js / file-view.js / table-ui.js / storage-ui.js 同时给本地 Web 和 relay-admin 使用。
+# 共享前端：fs-ui.js / table-ui.js 同时给本地 Web 和 relay-admin 使用。
 # 本地 Web 在配置阶段把资源和设备页 HTML 压成 gzip，以字节数组嵌进二进制：
 # 运行时直接发压缩体，不再额外占堆保存副本。没有 gzip 命令的平台退回原文嵌入。
 set(RTUNNEL_FS_UI_JS "${CMAKE_CURRENT_SOURCE_DIR}/shared/web/fs-ui.js")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RTUNNEL_FS_UI_JS}")
 set(RTUNNEL_TABLE_UI_JS "${CMAKE_CURRENT_SOURCE_DIR}/shared/web/table-ui.js")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RTUNNEL_TABLE_UI_JS}")
-set(RTUNNEL_FILE_VIEW_JS "${CMAKE_CURRENT_SOURCE_DIR}/shared/web/file-view.js")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RTUNNEL_FILE_VIEW_JS}")
-set(RTUNNEL_STORAGE_UI_JS "${CMAKE_CURRENT_SOURCE_DIR}/shared/web/storage-ui.js")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RTUNNEL_STORAGE_UI_JS}")
 # 编辑器组件（CodeMirror IIFE）：由 npm run build:editor 生成，缺失时本地页编辑功能不可用。
 set(RTUNNEL_CM_EDITOR_JS "${CMAKE_CURRENT_SOURCE_DIR}/shared/web/cm-editor.bundle.js")
 if(NOT EXISTS "${RTUNNEL_CM_EDITOR_JS}")
@@ -241,8 +237,6 @@ endfunction()
 
 rtunnel_embed_asset("${RTUNNEL_FS_UI_JS}" kFsUiBlob "${CMAKE_CURRENT_BINARY_DIR}/generated/fs_ui_js.hpp" "shared/web/fs-ui.js")
 rtunnel_embed_asset("${RTUNNEL_TABLE_UI_JS}" kTableUiBlob "${CMAKE_CURRENT_BINARY_DIR}/generated/table_ui_js.hpp" "shared/web/table-ui.js")
-rtunnel_embed_asset("${RTUNNEL_FILE_VIEW_JS}" kFileViewBlob "${CMAKE_CURRENT_BINARY_DIR}/generated/file_view_js.hpp" "shared/web/file-view.js")
-rtunnel_embed_asset("${RTUNNEL_STORAGE_UI_JS}" kStorageUiBlob "${CMAKE_CURRENT_BINARY_DIR}/generated/storage_ui_js.hpp" "shared/web/storage-ui.js")
 rtunnel_embed_asset("${RTUNNEL_CM_EDITOR_JS}" kCmEditorBlob "${CMAKE_CURRENT_BINARY_DIR}/generated/cm_editor_js.hpp" "shared/web/cm-editor.bundle.js")
 set(RTUNNEL_AGENT_HTML "${CMAKE_CURRENT_SOURCE_DIR}/agent/web/index.html")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RTUNNEL_AGENT_HTML}")
@@ -499,6 +493,11 @@ add_executable(rtunnel-ota-test tests/ota_tracker_test.cpp relay/relay_ota.cpp)
 target_include_directories(rtunnel-ota-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # relay_ota.cpp 通过 common/logging.hpp 调 libhv 的 logger_*，需要静态 libhv
 target_link_libraries(rtunnel-ota-test hv_static)
+# OTA 包解包安全：路径越界、链接/设备条目、截断/超大、manifest 校验
+add_executable(rtunnel-ota-pkg-test tests/ota_pkg_test.cpp agent/ota_pkg.cpp)
+target_include_directories(rtunnel-ota-pkg-test PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR}
+                           ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # 管理面请求参数校验：只依赖 json，脱离 relay/DB 也能跑
 add_executable(rtunnel-api-input-test tests/api_input_test.cpp)
 target_include_directories(rtunnel-api-input-test PRIVATE
@@ -509,6 +508,11 @@ target_include_directories(rtunnel-api-input-test PRIVATE
 add_executable(rtunnel-acl-test tests/acl_test.cpp relay/relay_acl.cpp)
 target_include_directories(rtunnel-acl-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(rtunnel-acl-test rtunnel_common)
+# Cookie 请求头兜底解析：按名取值与空白/重复项规则
+add_executable(rtunnel-cookie-util-test tests/cookie_util_test.cpp)
+target_include_directories(rtunnel-cookie-util-test PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR}
+                           ${CMAKE_CURRENT_SOURCE_DIR}/relay/admin/backend)
 # 分发任务行级规划：离线跳过 / OTA 冲突 / force / 目标路径
 add_executable(rtunnel-dist-plan-test tests/dist_plan_test.cpp
                relay/admin/backend/deploy/dist_plan.cpp)

@@ -96,8 +96,6 @@ using rtweb::serveAsset;
 WebAsset g_html(kAgentWebBlob, kAgentWebBlobLen, kAgentWebBlobGzip);
 WebAsset g_fs(kFsUiBlob, kFsUiBlobLen, kFsUiBlobGzip);
 WebAsset g_table(kTableUiBlob, kTableUiBlobLen, kTableUiBlobGzip);
-WebAsset g_fileView(kFileViewBlob, kFileViewBlobLen, kFileViewBlobGzip);
-WebAsset g_storage(kStorageUiBlob, kStorageUiBlobLen, kStorageUiBlobGzip);
 WebAsset g_editor(kCmEditorBlob, kCmEditorBlobLen, kCmEditorBlobGzip);
 
 bool sameOrigin(HttpRequest* req) {
@@ -130,8 +128,6 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
     service->GET("/assets/cm-editor.js", serveJsAsset(g_editor));
     service->GET("/assets/fs-ui.js", serveJsAsset(g_fs));
     service->GET("/assets/table-ui.js", serveJsAsset(g_table));
-    service->GET("/assets/file-view.js", serveJsAsset(g_fileView));
-    service->GET("/assets/storage-ui.js", serveJsAsset(g_storage));
     service->GET("/", [app](HttpRequest* req, HttpResponse* resp) {
         // 页面一打开就预热进程/服务缓存，切到对应 tab 时不用等 systemctl
         app->requestWarm(90000);

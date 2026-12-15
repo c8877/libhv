@@ -440,7 +440,7 @@ import { pluginBus, closePluginBus } from '@/shared/plugin-bus.js'
 import AiAssist from '@/components/AiAssist.vue'
 import { noteAssistSubmit, rememberAssist } from '@/shared/ai-assist.js'
 import { can } from '@/shared/store.js'
-import { bytes as fmtBytes, copyText } from '@/shared/utils.js'
+import { bytes as fmtBytes, copyText, hexDump } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 
 const emit = defineEmits(['client-action'])
@@ -1958,18 +1958,6 @@ function setStreamRef(c, el) {
 function scrollStream(c) {
   const el = streamRefs[cardKey(c)]
   if (el) el.scrollTop = el.scrollHeight
-}
-// HEX 视图：每行 16 字节，右侧跟可打印字符，和串口调试工具的常见排布一致
-function hexDump(bytes) {
-  const lines = []
-  for (let i = 0; i < bytes.length; i += 16) {
-    const chunk = bytes.subarray(i, i + 16)
-    const hex = Array.from(chunk).map((b) => b.toString(16).padStart(2, '0')).join(' ')
-    let asc = ''
-    for (const b of chunk) asc += b >= 32 && b < 127 ? String.fromCharCode(b) : '.'
-    lines.push(i.toString(16).padStart(8, '0') + '  ' + hex.padEnd(47, ' ') + '  ' + asc)
-  }
-  return lines.join('\n')
 }
 function streamText(c) {
   const s = st(c).stream

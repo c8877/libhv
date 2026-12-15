@@ -737,8 +737,9 @@ HTTP/WS 路由以构建期生成的 `openapi.json` 为准（管理台「接口�
 服务管理不再有原生通道：systemctl/journalctl 由 `sysop-svc` 插件提供，页面用插件卡片
 （`/ws/plugin-rpc/{devid}`）取数与下发动作，权限是 `device.plugin.read/write`。
 
-- 前端文件管理是 `shared/web/fs-ui.js`，本地页由 CMake 嵌进二进制，
-  管理台直接 import 同一份文件；`shared/web/file-view.js` 提供 Hex/尾部只读查看器。
+- 前端文件管理是 `shared/web/fs-ui.js`，本地页构建时打进单文件页，
+  管理台直接 import 同一份文件；Hex/尾部/文本查看器是 Vue + Element 的
+  `components/FileViewer.vue`（入口 `shared/file-viewer.js`，挂到 `window.RtunnelFileView`）。
   服务、存储、进程、网络等界面由插件 schema 渲染（`PluginCards.vue`），不再维护独立页面脚本
 - 文件协议：文本帧 JSON 控制消息 + 16 字节头二进制数据帧，下载/上传按 30 KiB 分块，
   上传写 `.rtunnel-upload/<id>.part` 后 `fsync + rename`；路径限制在 `--file-root` 内

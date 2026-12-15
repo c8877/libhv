@@ -2985,21 +2985,10 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
     };
 
     Manager.prototype.ensureViewLib = function () {
-        var self = this;
+        // 查看器由宿主页面随 Vue 组件一起打包并挂到 global.RtunnelFileView，
+        // 这里不再动态加载独立脚本。
         if (global.RtunnelFileView) return Promise.resolve(global.RtunnelFileView);
-        if (this._viewLib) return this._viewLib;
-        this._viewLib = new Promise(function (resolve, reject) {
-            var s = document.createElement('script');
-            s.src = self.opts.viewUrl || '/assets/file-view.js';
-            s.async = true;
-            s.onload = function () {
-                if (global.RtunnelFileView) resolve(global.RtunnelFileView);
-                else { self._viewLib = null; reject(new Error('查看器组件不可用')); }
-            };
-            s.onerror = function () { self._viewLib = null; reject(new Error('查看器组件加载失败')); };
-            document.head.appendChild(s);
-        });
-        return this._viewLib;
+        return Promise.reject(new Error('查看器组件不可用'));
     };
 
     Manager.prototype.openHexView = function (name, path) {

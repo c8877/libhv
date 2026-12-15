@@ -44,6 +44,39 @@ const h = require('../lib/harness')
   const n3 = await names()
   h.check('名称首次升序', n3.indexOf('a.txt') >= 0 && n3.indexOf('a.txt') < n3.indexOf('b.txt'), n3)
 
+  // ---- 只读查看器：Hex / 文本（Vue + Element 弹层，不再是独立脚本）
+  await p.locator('tr[data-path="/a.txt"]').click({ button: 'right' })
+  await p.waitForTimeout(400)
+  await p.getByText('打开', { exact: true }).first().hover()
+  await p.waitForTimeout(400)
+  await p.getByText('HEX', { exact: true }).click()
+  const fv = p.locator('.fv-dialog')
+  await fv.waitFor({ state: 'visible', timeout: 10000 })
+  await p.waitForTimeout(700)
+  h.check('查看器用 el-dialog 且标题含文件名',
+    (await fv.locator('.fv-name').innerText()).includes('a.txt'), await fv.innerText())
+  const hexText = await fv.locator('.fv-hex').innerText()
+  h.check('Hex 视图显示偏移与字节', hexText.includes('00000000') && hexText.includes('61 61 61'), hexText)
+  h.check('Hex 工具栏是 Element 控件',
+    (await fv.locator('.el-input').count()) === 1 &&
+      (await fv.locator('.el-button').count()) >= 3)
+  await fv.locator('.el-dialog__headerbtn').click()
+  await p.waitForTimeout(500)
+  h.check('关闭后查看器隐藏', (await p.locator('.fv-dialog:visible').count()) === 0)
+
+  await p.locator('tr[data-path="/a.txt"]').click({ button: 'right' })
+  await p.waitForTimeout(400)
+  await p.getByText('打开', { exact: true }).first().hover()
+  await p.waitForTimeout(400)
+  await p.getByText('TXT', { exact: true }).click()
+  await p.locator('.fv-dialog').waitFor({ state: 'visible', timeout: 10000 })
+  await p.waitForTimeout(700)
+  h.check('文本视图显示内容与换行开关',
+    (await p.locator('.fv-txt').innerText()).includes('aaa') &&
+      (await p.locator('.fv-dialog .el-switch').count()) >= 1)
+  await p.locator('.fv-dialog .el-dialog__headerbtn').click()
+  await p.waitForTimeout(500)
+
   // ---- 仓库页部署到设备 ----
   await p.goto(h.A + '/#/files')
   await p.waitForSelector('tr[data-path="/a.txt"]', { timeout: 25000 })

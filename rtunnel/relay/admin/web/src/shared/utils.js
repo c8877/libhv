@@ -175,3 +175,27 @@ export function fmtUptime(s) {
   if (h) return h + ' 小时 ' + m + ' 分'
   return m + ' 分 ' + Math.floor(s % 60) + ' 秒'
 }
+
+// HEX 视图：每行 16 字节，8 字节后空一格，右侧跟可打印字符；
+// baseOffset 是这一段的文件偏移（分页查看用），行首显示 8 位十六进制地址。
+export function hexDump(bytes, baseOffset = 0) {
+  const a = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  const lines = []
+  for (let i = 0; i < a.length; i += 16) {
+    const n = Math.min(16, a.length - i)
+    let hex = ''
+    let asc = ''
+    for (let j = 0; j < 16; j++) {
+      if (j < n) {
+        const b = a[i + j]
+        hex += b.toString(16).padStart(2, '0').toUpperCase() + ' '
+        asc += b >= 32 && b < 127 ? String.fromCharCode(b) : '.'
+      } else {
+        hex += '   '
+      }
+      if (j === 7) hex += ' '
+    }
+    lines.push((baseOffset + i).toString(16).padStart(8, '0').toUpperCase() + '  ' + hex + ' |' + asc + '|')
+  }
+  return lines.join('\n')
+}
