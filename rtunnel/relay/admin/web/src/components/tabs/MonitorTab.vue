@@ -49,7 +49,7 @@
             <polyline v-if="histCpuPath" :points="histCpuPath" class="ov-line cpu" />
           </svg>
           <div v-if="!histPoints.length" class="muted chart-empty">
-            还没有分钟级采样（relay 每分钟采一次，保留 7 天）
+            还没有分钟级采样（打开此页后开始采样，约 1 分钟出第一个点；每分钟一次，保留 7 天）
           </div>
           <div v-else class="muted hist-sum">
             CPU 峰值 {{ histPeak.cpu }}% · 内存峰值 {{ histPeak.memPct }}%
@@ -603,6 +603,21 @@ function loadChart() {
 const histPoints = ref([])
 const histErr = ref('')
 let histAt = 0
+let histTimer = null
+
+// 首次打开监控页时 relay 才订阅这台设备开始采样，第一个点要等 30~60s；
+// 页面打开期间自动重试/续订，避免空面板一直停在那里（旧版只拉一次，看起来像功能没了）。
+function stopHistTimer() {
+  if (histTimer) { clearInterval(histTimer); histTimer = null }
+}
+function ensureHistTimer() {
+  if (histTimer) return
+  histTimer = setInterval(() => {
+    if (document.hidden || !props.active || props.view !== 'monitor' || tab.value !== 'series') return
+    // 还没有点：20s 后重试；已有点：沿用 pullHistory 的 60s 节流自动刷新
+    pullHistory(!histPoints.value.length)
+  }, 20000)
+}
 
 function histPath(key) {
   const pts = histPoints.value
@@ -1473,6 +1488,7 @@ async function activate() {
   }
   await pullSeries(true)
   pullHistory()
+  ensureHistTimer()
   if (sampleAuto.value) onSampleAuto()
 }
 
@@ -1486,6 +1502,7 @@ defineExpose({ refresh })
 watch(() => props.active, (on) => {
   if (!on) {
     stopSample()
+    stopHistTimer()
     return
   }
   activate()
@@ -1517,6 +1534,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('rt-theme', onThemeChange)
   stopSample()
+  stopHistTimer()
   if (procPullTimer) { clearTimeout(procPullTimer); procPullTimer = null }
   Object.values(charts).forEach((c) => { try { c.destroy() } catch (e) { /* 已销毁 */ } })
 })
