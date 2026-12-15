@@ -6,8 +6,6 @@
 """
 
 import os
-import socket
-import struct
 import subprocess
 import sys
 import time
@@ -18,49 +16,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import dev_cred  # noqa: E402
 import e2e  # noqa: E402
 
-HELLO, HELLO_ACK, AUTH, AUTH_OK = 0x01, 0x02, 0x03, 0x04
-OPEN, OPEN_OK, OPEN_FAIL = 0x10, 0x11, 0x12
-DATA, CLOSE, RESET = 0x13, 0x15, 0x16
+import rtnp_peer
+from rtnp_peer import DATA, OPEN, OPEN_OK, RESET, hdr, recv_frame
 
 failures = []
 
-
-def free_port():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    p = s.getsockname()[1]
-    s.close()
-    return p
-
-
-def recv_exact(s, n):
-    buf = b""
-    while len(buf) < n:
-        d = s.recv(n - len(buf))
-        if not d:
-            raise EOFError("eof")
-        buf += d
-    return buf
-
-
-def hdr(ftype, sid, payload=b"", flags=0):
-    return (b"RTNP" + bytes([1, ftype]) + struct.pack("!H", flags) +
-            struct.pack("!I", sid) + struct.pack("!HH", len(payload), 0) + payload)
-
-
-def rstr(s):
-    b = s.encode()
-    return struct.pack("!H", len(b)) + b
-
-
-def recv_frame(s):
-    h = recv_exact(s, 16)
-    if h[:4] != b"RTNP":
-        raise RuntimeError("bad magic")
-    ftype = h[5]
-    sid = struct.unpack("!I", h[8:12])[0]
-    ln = struct.unpack("!H", h[12:14])[0]
-    return ftype, sid, (recv_exact(s, ln) if ln else b"")
 
 
 def check(name, cond, detail=""):
@@ -69,71 +29,20 @@ def check(name, cond, detail=""):
         failures.append(name)
 
 
-class Peer:
-    def __init__(self, port, role, ident, token=None):
-        self.s = socket.create_connection(("127.0.0.1", port), 5)
-        self.s.settimeout(15)
-        self.s.sendall(hdr(HELLO, 0, bytes([role, 1]) + rstr("stream-kick-test")))
-        t, _, _ = recv_frame(self.s)
-        if t != HELLO_ACK:
-            raise RuntimeError("hello ack: 0x%02x" % t)
-        if role == 1:
-            # 开了管理台时必须带 dtk，否则 relay 回 AUTH_FAIL(0x05)
-            # 设备：devid + auth_type(2=AUTH_DTK) + dtk + 现场指纹分量 JSON
-            self.s.sendall(hdr(AUTH, 0, rstr(ident) + bytes([2]) + rstr(token) +
-                               rstr(dev_cred.components())))
-        else:
-            self.s.sendall(hdr(AUTH, 0, rstr(ident) + bytes([1]) + rstr(token or "")))
-        t, _, _ = recv_frame(self.s)
-        if t != AUTH_OK:
-            raise RuntimeError("auth: 0x%02x" % t)
-
-    def open(self, sid, devid, port):
-        self.s.sendall(hdr(OPEN, sid, rstr(devid) + struct.pack("!H", port)))
-
-    def wait(self, want, timeout):
-        end = time.time() + timeout
-        while time.time() < end:
-            self.s.settimeout(max(0.2, timeout))
-            try:
-                t, sid, _ = recv_frame(self.s)
-            except (socket.timeout, TimeoutError):
-                return None, None
-            if t == want:
-                return t, sid
-        return None, None
-
-    def close(self):
-        try:
-            self.s.close()
-        except OSError:
-            pass
-
-
 def main():
-    global base
-    relay_port = free_port()
-    admin_port = free_port()
     db = "/tmp/rtunnel-stream-kick-%d.db" % int(time.time())
-    try:
-        os.remove(db)
-    except OSError:
-        pass
     log_path = "/tmp/rtunnel-stream-kick.log"
-    log = open(log_path, "w")
-    relay = subprocess.Popen(
-        [os.path.join(BIN, "rtunnel-relay"), "--host", "127.0.0.1", "--port", str(relay_port),
-         "--allow-all", "--admin", "127.0.0.1:%d" % admin_port, "--admin-token", "admintok",
-         "--admin-db", db],
-        stdout=log, stderr=subprocess.STDOUT)
-    base = "http://127.0.0.1:%d" % admin_port
+    relay = e2e.start_relay(db, log_path, extra=["--allow-all"], verbose=True)
+    global base
+    base = relay.base
     try:
-        time.sleep(0.6)
+        relay_port, admin_port = relay.port, relay.admin_port
+        e2e.wait_http(base)
         opener, _ = e2e.admin_client(base, token="admintok")
         token = e2e.create_client_token(base, "kick-user")
         dtk = dev_cred.ensure(db, "kick-dev")
-        agent = Peer(relay_port, 1, "kick-dev", token=dtk)
-        client = Peer(relay_port, 2, "", token)
+        agent = rtnp_peer.Peer(relay_port, 1, "kick-dev", token=dtk, hello="stream-kick-test")
+        client = rtnp_peer.Peer(relay_port, 2, "", token, hello="stream-kick-test")
 
         # 1. 建一条流，拿到 agent 侧 sid（= 管理台的 a_sid）
         client.open(51, "kick-dev", 1234)
@@ -178,13 +87,7 @@ def main():
         client.close()
         agent.close()
     finally:
-        relay.terminate()
-        try:
-            relay.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            relay.kill()
-        log.close()
-
+        relay.stop()
     if failures:
         print("stream kick e2e FAILED: %s" % ", ".join(failures))
         print("--- relay log ---")

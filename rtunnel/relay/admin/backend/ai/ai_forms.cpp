@@ -492,25 +492,6 @@ bool keyOk(const std::string& k) {
     return true;
 }
 
-// 字段 key 跟着页面 v-model 走，允许驼峰（argvText / usesPid）
-bool fieldKeyOk(const std::string& k) {
-    if (k.empty() || k.size() > 40) return false;
-    for (char c : k) {
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')
-            continue;
-        return false;
-    }
-    return true;
-}
-
-std::string clampText(std::string s, size_t max_bytes) {
-    if (s.size() > max_bytes) {
-        size_t n = max_bytes;
-        while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) --n;
-        s = s.substr(0, n) + "…";
-    }
-    return s;
-}
 
 // fields/chips 收窄成合法 JSON 数组；非法就给空数组，不写坏数据进库
 json normArray(const json& in, size_t max_items) {

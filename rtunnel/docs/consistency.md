@@ -10,6 +10,9 @@
 > **2026-12-14 更新：21 条已全部处理**（P0–P3，见 §5 状态列）。每条的“已处理”都写了做法与回归方式；
 > 少数只做到“可追溯/有归属”而不是彻底消灭（B2 的三端同号、C1 的正文级合并），原因写在各条目下。
 > 后续再发现重复实现，按同样格式登记到这里，不要只留在提交说明里。
+>
+> **2026-12-15 第二轮复查**：用同一套 8 行窗口扫描（这次覆盖 .vue/.js/.py/.sh）又找出 12 组跨文件重复，
+> 收进 §1 的 A13–A24，全部做了复用封装并跑过受影响用例；其余命中判定为“有意样板”，列在 A25。
 
 判定口径：
 
@@ -256,6 +259,127 @@
 - 顺带修了 `admin/smoke` 的一处过期断言：手机上「插件」已是平铺页签（不再在「更多」里），
   用例还在下拉里找它，从重新生成 `dist` 起必失败。现在改成断言平铺顺序与「更多」内容。
 
+### A13. 本地 Web 工具与内嵌资源托管有多份（已处理）
+
+- `agent/agent_web.cpp` 与 `client/client_web.cpp` 各有一份 `parseListen`、`sameOrigin`、
+  `WebAsset`（gzip 协商/懒解压/ETag）；`relay/admin/backend/core/admin_deps.cpp` 的 WS 同源
+  检查又是第三份，大小写与路径处理还不一致。
+- **已处理**：新增 header-only `common/local_web.hpp`（`rtweb::loopbackHost` / `parseListen` /
+  `originMatchesHost` / `WebAsset` / `serveAsset`）。agent 默认端口 8080、client 8081 作为参数传入；
+  三端同源判断统一为“比较 scheme://authority 的 authority，大小写不敏感，空 Origin 放行”。
+  admin 的 `wsAuthorizeIn` 也改用 `originMatchesHost`。
+- 回归：`cmake --build` 三端通过；`client/web` 35/35、`local/page` 35/35；`stream_idle/kick` 通过。
+
+### A14. agent 抓命令输出/写文件有三份（已处理）
+
+- `agent_post.cpp` 的 `diagRun`/`diagWrite`、`agent_power.cpp` 里同名的 static 副本、
+  `net_service.cpp` 的 `runCmd` 都是 `popen` + `fread` 截断；参数是 cap 还是固定 `kMaxFile` 不同。
+- **已处理**：`agent/agent_util.{hpp,cpp}` 提供 `agentRunCmd(cmd, cap)` 与 `agentWriteFile(path,data)`；
+  三处改为调用（`net_service` 传 `kMaxFile`，仍会读完丢弃超出部分避免子进程写满管道阻塞）。
+- 回归：`agent`/`relay` 构建通过；`exec_e2e` 42/42、`playbook_e2e` 26/26。
+
+### A15. AI 文本截断与字段名校验各两份（已处理）
+
+- `ai_assist.cpp` 与 `ai_forms.cpp` 各有一份逐字相同的 `clampText`（UTF-8 边界截断）和 `fieldKeyOk`
+  （允许驼峰，长度 ≤40）。
+- **已处理**：声明收到 `ai/ai_internal.hpp`，实现放 `ai/ai_common.cpp`；两个文件只引用。
+- 回归：`npm run check:ui` 的 ai-forms/ai-tools 检查通过；`relay` 构建通过。
+
+### A16. 设备代理的 Cookie 命名空间过滤有两份（已处理）
+
+- `device/api_proxy.cpp` 与 `device/api_proxy_ws.cpp` 都内联同一段“只转发 `d_<devid>_<port>_` 前缀
+  Cookie，去掉前缀”。WS 文件里还留着一组无用变量。
+- **已处理**：`device/proxy_util.{hpp,cpp}` 新增 `scopedForwardCookie(cookie, devid, port_s)`，两处调用。
+- 回归：`permission_e2e` 18/18（含 Web 代理路径）；`relay` 构建通过。
+
+### A17. 前端文本/时长/版本比较散落多份（已处理）
+
+- `text()` 在 client 的 `ClientApp/SettingsPage/TtyManager/DevicePage/ChannelsPage` 共 5 份；
+  `fmtUptime()` 在 `ClientApp/SettingsPage` 2 份；`cmpVer()` 在 `PluginView.vue/plugin-detail.vue` 2 份。
+- **已处理**：收进 `shared/utils.js`：`text`、`fmtUptime`、`cmpVersion`；5+2+2 个文件改为 import 引用。
+- 回归：`npm run check:ui`、三入口构建、`client/web` 35/35、admin UI 套件全过。
+
+### A18. Token 状态/到期文案两份（已处理）
+
+- `pages/tokens.vue` 与 `pages/access/[id].vue` 各定义 `statusText/statusType/expiryText`。
+- **已处理**：新增 `shared/token-status.js` 导出 `tokenStatusText/tokenStatusType/tokenExpiryText`；
+  两个页面用别名 import（模板无需大改）。
+- 回归：`admin/access`/`admin/tokens` 相关 UI 套件（`admin/smoke`、`admin/dashboard` 等）通过；
+  `npm run check:ui` 通过。
+
+### A19. 安装包/插件包分片上传两份（已处理）
+
+- `pages/deploy.vue` 与 `pages/plugins.vue` 逐行复制 `putChunk` + 8 MiB 分片循环；唯一差别是
+  插件 URL 已经带 `?dir=`，追加参数用 `&`。
+- **已处理**：新增 `shared/upload.js`：`postChunk` + `uploadFileChunked({url, sep, file, onProgress})`；
+  deploy 用 `sep='?'`、plugins 用 `sep='&'`。`repo-backend.js` 的上传带断点续传/取消语义，保留不动。
+- 回归：`npm run build`、`build:local`、`build:client` 通过；`admin/deploy-quick` 与 UI 套件通过。
+
+### A20. 窄屏断点与可见轮询各有多份（已处理）
+
+- admin client 的 `TtyManager/DevicePage/DevicesPage/ChannelsPage` 各写一份 `narrow` +
+  `window.resize` 监听（阈值 760）；`DevicePage/DevicesPage` 再各写一份 3s `setInterval` +
+  `document.hidden`；admin `pages/clients.vue`/`streams.vue` 又各一份 5s 版本。
+- **已处理**：`shared/useBreakpoint.js` 增加 `isNarrow`（≤760）；新增 `shared/useVisiblePoll.js`
+  （挂载即拉一次、可见才定时调用、卸载清理），client 两页与 admin 两页都用它；
+  删除 4 处手写 resize 监听与 4 处 timer 样板。
+- 回归：`client/web` 35/35、`admin/smoke` 21/21、`admin/devices` 19/19、`admin/dashboard` 17/17；
+  三入口构建通过。
+
+### A21. 串口候选（ttyOptions）两份，且 MonitorTab 引用了未定义变量（已处理）
+
+- `components/DeviceView.vue` 与 `components/tabs/MonitorTab.vue` 各有一份 `ttyOptions` 计算：
+  字典串口 + 上报串口 + 自动发现 + `sysinfo.serial` 按路径去重。
+- 拆分后 `MonitorTab.vue` 里仍在读 `dictTtys.value`，但该文件没有 `dictTtys` 定义（原变量留在
+  `DeviceView`），是实际运行时会 `ReferenceError` 的 bug；另外 `DeviceView` 还留着已经迁到
+  `MonitorTab` 的 `.chart-box/.series-bar` 死样式。
+- **已处理**：新增 `shared/tty-options.js` 的 `buildTtyOptions(dictTtys, ttys, discovered, serial)`；
+  `MonitorTab` 增加 `ttyDict` prop，由 `DeviceView` 传 `:tty-dict="dictTtys"`；两处都调用共享函数；
+  删除 `DeviceView` 里已失效的 chart 样式。
+- 回归：`local/page` 35/35、`admin/devices` 19/19、`client/web` 35/35；三入口构建通过。
+
+### A22. 设备表格多选/预选打勾两份（已处理）
+
+- `pages/distribute.vue` 与 `pages/ota.vue` 各有一份跨页多选合并（本页取消删、本页选中加）与
+  `applyPreset`（路由带的 devids 只勾当前页可选行）。
+- **已处理**：新增 `shared/device-select.js`：`selectPageRows(selected, pageRows, pickedRows)` 与
+  `checkPresetRows(table, pageRows, preset, ok)`；ota 传 `selectable` 过滤架构不匹配，distribute
+  传 `row.online` 过滤离线。
+- 回归：`admin/deploy-quick` 35/35（含分发/OTA 相关）与三入口构建通过。
+
+### A23. 三个 Vite 入口配置重复（已处理）
+
+- `vite.config.js` / `vite.local.config.js` / `vite.client.config.js` 各自重复 Vue + Element Plus
+  的插件数组与 `@ -> ./src` 别名。
+- **已处理**：新增 `vite.shared.js` 导出 `vueElementPlugins()` 与 `srcAlias()`，三个配置只保留
+  各自的 base/outDir/rollup input 等差异。
+- 回归：`npm run build`、`npm run build:local`、`npm run build:client` 通过（产物大小一致）。
+
+### A24. e2e 测试启动/收尾与裸 RTNP Peer 多份（已处理）
+
+- `tests/` 下 5 个较新的 Python e2e（bandwidth/billing/usage/tenant/events）和 exec/playbook
+  各自重写清库、建 files 目录、free_port、LD_LIBRARY_PATH、relay/agent/client 的 `Popen` 与
+  收尾 kill；`events_e2e`/`exec_e2e`/`playbook_e2e` 还各自再起第二/重启 agent。
+- `stream_idle_e2e.py` 与 `stream_kick_e2e.py` 各自定义了几乎相同的 RTNP 帧收发与 `Peer` 类。
+- **已处理**：`tests/e2e.py` 增加 `prepare_dir`、`make_env`、`start_client`、`spawn_agent`
+  （`start_agent` 改为调用 `spawn_agent` 后再等认证，供预期被拒的用例用 `spawn_agent`）；
+  `stream_idle`/`stream_kick` 也改用 `e2e.start_relay`/`relay.stop`。新增 `tests/rtnp_peer.py`
+  统一 `hdr/rstr/recv_frame/Peer`，两个流测试只保留场景断言。
+- 回归：`bandwidth_e2e` 6/6、`billing_e2e` 27/27、`usage_e2e` 13/13、`tenant_e2e` 26/26、
+  `events_e2e` 24/24、`exec_e2e` 42/42、`playbook_e2e` 26/26、`stream_idle_e2e`、
+  `stream_kick_e2e` 全部通过。
+
+### A25. 复查中判定为“有意重复/结构相似”的部分（不再强行合并）
+
+- `admin_db_accounts.cpp` × `admin_db_admin_tokens.cpp`：`prepare/bind/step` 的 SQL 样板与
+  “按 id 查回整行 JSON”的片段相似，但表结构、列与 `tokenJson` 字段不同，合并要先抽象列绑定层，
+  收益低于风险；保留并在此登记。
+- `api_fs_ws.cpp` × `api_plugin_ws.cpp`：会话结构体与线程循环相似，但一条是文件通道（含部署直推），
+  一条是插件通道（只读写字节）；共享的只有 10 行关闭 fd，不抽公共基类。
+- 各 e2e 文件顶部的 import/ROOT 定位与 `main()` 开头三行端口/echo 准备仍重复；已共享的是
+  “启动与收尾”这类容易漏杀进程的部分，剩余属于可读性样板。
+- `agent/plugins/*` 的 C ABI 导出签名是 A8 已确认必须重复的部分，不算重复实现。
+
 ---
 
 ## 2. 临时方案与未固化的手工步骤
@@ -420,6 +544,13 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 | P3 | 第 2、3 节其余条目 | B2/B3/B4/B5/C1/C2/C3 已处理 | 文档与流程，随手可做 |
 
 验收方式（建议固化成脚本或 CI 步骤）：
+
+- **第二轮实际回归**：`cmake --build build --target rtunnel-relay rtunnel-agent rtunnel-client`；
+  `npm run check:ui`；`npm run build` / `build:local` / `build:client`；
+  Python e2e：`deploy_e2e` 54/54、`permission_e2e` 18/18、`stream_idle/stream_kick`、
+  `bandwidth` 6/6、`billing` 27/27、`usage` 13/13、`tenant` 26/26、`events` 24/24、`exec` 42/42、
+  `playbook` 26/26；UI 套件：`admin/deploy-quick`、`admin/smoke`、`admin/devices`、`admin/dashboard`、
+  `local/page`、`client/web` 全部通过。
 
 - **重复块**：以 8 行窗口、去空白后跨文件比对，`agent_web.cpp` × `client_web.cpp` 这类
   大于 5 块的组合应逐条消失或登记为“有意保留”；

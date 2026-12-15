@@ -136,24 +136,7 @@ void handleDeviceWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel
     }
 
     // 只转发本设备命名空间的 Cookie
-    std::string cookieOut;
-    {
-        const HttpCookie* ck = nullptr;
-        (void)ck;
-        std::string cookie = req->GetHeader("Cookie");
-        std::string cprefix = "d_" + devid + "_" + port_s + "_";
-        size_t pos = 0;
-        while (pos < cookie.size()) {
-            size_t semi = cookie.find(';', pos);
-            std::string item = trim(cookie.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos));
-            if (item.compare(0, cprefix.size(), cprefix) == 0) {
-                if (!cookieOut.empty()) cookieOut += "; ";
-                cookieOut += item.substr(cprefix.size());
-            }
-            if (semi == std::string::npos) break;
-            pos = semi + 1;
-        }
-    }
+    std::string cookieOut = scopedForwardCookie(req->GetHeader("Cookie"), devid, port_s);
     std::string proto = req->GetHeader("Sec-WebSocket-Protocol");
     if (!deviceWsHandshake(fd, devid, port, sub, cookieOut, proto)) {
         logf_("[admin] device ws handshake %s:%d%s failed", devid.c_str(), port, sub.c_str());

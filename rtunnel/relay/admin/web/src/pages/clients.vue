@@ -38,12 +38,13 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
 import { ago, bytes } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
+import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 
 const router = useRouter()
 const { isPhone } = useBreakpoint()
@@ -65,12 +66,7 @@ function openShell(row) {
   router.push('/terminal/' + encodeURIComponent('a:' + row.user))
 }
 
-let timer = null
-onMounted(() => {
-  load()
-  timer = setInterval(() => load(true), 5000)
-})
-onBeforeUnmount(() => { if (timer) clearInterval(timer) })
+useVisiblePoll(() => load(true), 5000)
 </script>
 
 <style scoped>

@@ -262,7 +262,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
-import { timeShort as fmtTime } from '@/shared/utils.js'
+import { timeShort as fmtTime, cmpVersion } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import PluginCards from '@/components/plugin/PluginCards.vue'
 import { schemaNote } from '@/shared/plugin-schema.js'
@@ -343,16 +343,6 @@ const schemaWarn = computed(() => schemaNote(schemaVer.value))
 
 // 版本比较：按数字段依次比，忽略 -rc/.post 之类后缀。仓库与设备上的版本号
 // 都是 <major>.<minor>.<patch>，缺段按 0 处理。
-function cmpVer(a, b) {
-  const pa = String(a || '').split(/[^0-9]+/).filter(Boolean).map(Number)
-  const pb = String(b || '').split(/[^0-9]+/).filter(Boolean).map(Number)
-  const n = Math.max(pa.length, pb.length)
-  for (let i = 0; i < n; i++) {
-    const d = (pa[i] || 0) - (pb[i] || 0)
-    if (d) return d
-  }
-  return 0
-}
 
 // 设备上这个插件当前生效的版本（安装版本优先，随包版本也要参与比较）
 function activeVer(row) {
@@ -364,7 +354,7 @@ function updateOf(id) {
   const row = plugins.value.find((p) => p.id === id)
   const latest = repoLatest.value[id]
   if (!row || !latest || !latest.version) return ''
-  if (cmpVer(latest.version, activeVer(row)) <= 0) return ''
+  if (cmpVersion(latest.version, activeVer(row)) <= 0) return ''
   return latest.version
 }
 
@@ -429,7 +419,7 @@ async function loadRepo() {
       let best = null
       for (const v of it.versions || []) {
         if (arch && v.arch !== arch && v.arch !== 'all') continue
-        if (!best || cmpVer(v.version, best.version) > 0) best = v
+        if (!best || cmpVersion(v.version, best.version) > 0) best = v
       }
       if (best) map[it.id] = { version: best.version, arch: best.arch, changelog: best.changelog || '' }
     }

@@ -47,11 +47,12 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { Api } from '@/shared/api.js'
 import { ago } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
+import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 
 const { isPhone } = useBreakpoint()
 const list = ref([])
@@ -95,12 +96,7 @@ async function kick(row) {
   }
 }
 
-let timer = null
-onMounted(() => {
-  load()
-  timer = setInterval(() => load(true), 5000)
-})
-onBeforeUnmount(() => { if (timer) clearInterval(timer) })
+useVisiblePoll(() => load(true), 5000)
 </script>
 
 <style scoped>

@@ -5,6 +5,7 @@
 #include "core/admin_server.hpp"
 #include "cpputil/json.hpp"
 
+#include <cstddef>
 #include <string>
 
 // 预置厂商：用户只需要选一家、填 key；模型名有默认值，想换随手改。
@@ -41,6 +42,11 @@ struct AiProfile {
 };
 
 std::string aiSubject(const AdminActor& a);
+
+// 截断文本到 max_bytes（按 UTF-8 边界，不切坏字符；截断时补省略号）
+std::string clampText(std::string s, size_t max_bytes);
+// 表单字段 key 校验：页面 v-model 里有 argvText/usesPid 这类驼峰，必须放行
+bool fieldKeyOk(const std::string& k);
 std::string aiKeyDir(const std::string& db_path);
 std::string aiKeyPath(const std::string& db_path, const std::string& subject);
 bool ensureKeyDir(const std::string& dir);

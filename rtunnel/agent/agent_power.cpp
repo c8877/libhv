@@ -58,10 +58,6 @@
 #include <sys/wait.h>
 #include <pty.h>
 
-// 诊断命令与落盘（定义在文件末尾，生成诊断包时用）
-static std::string diagRun(const std::string& cmd, size_t cap);
-static bool diagWrite(const std::string& path, const std::string& data);
-
 namespace {
 struct PowerAction {
     hevent_t ev;
@@ -222,7 +218,7 @@ static std::string diagPriv(const char* cmd, int lines, const std::string& local
                                         : std::string("root 辅助进程不可用");
         return std::string("（") + cmd + " 需要 root：" + why + "）\n";
     }
-    return diagRun(local_cmd, cap);
+    return agentRunCmd(local_cmd, cap);
 }
 
 // 诊断包：系统信息 + 内核日志 + journal + 网络 + 服务 + 进程 + 配置。
@@ -246,23 +242,23 @@ std::string AgentApp::buildDiagBundle(const nlohmann::json& req, std::string& na
              tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
     name = std::string("diag-") + devid + "-" + stamp + ".tar.gz";
 
-    diagWrite(d + "/version.txt",
+    agentWriteFile(d + "/version.txt",
               std::string("version: ") + hv_version() + "\nargs: " + args_line + "\ndevid: " + devid + "\n");
-    diagWrite(d + "/sysinfo.json", webSnapshot());
-    diagWrite(d + "/dmesg.txt",
+    agentWriteFile(d + "/sysinfo.json", webSnapshot());
+    agentWriteFile(d + "/dmesg.txt",
               diagPriv("dmesg", 300, "timeout 5 dmesg 2>/dev/null | tail -n 300", 1 << 20));
-    diagWrite(d + "/journal.txt",
+    agentWriteFile(d + "/journal.txt",
               diagPriv("journal", 500, "timeout 10 journalctl -n 500 --no-pager 2>/dev/null",
                        3 << 20));
-    diagWrite(d + "/network.txt",
-              diagRun("timeout 5 sh -c 'ip addr 2>&1; echo; ip route 2>&1; echo; ss -s 2>&1'", 1 << 20));
-    diagWrite(d + "/services.txt",
-              diagRun("timeout 10 systemctl list-units --type=service --all --no-pager 2>/dev/null", 1 << 20));
+    agentWriteFile(d + "/network.txt",
+              agentRunCmd("timeout 5 sh -c 'ip addr 2>&1; echo; ip route 2>&1; echo; ss -s 2>&1'", 1 << 20));
+    agentWriteFile(d + "/services.txt",
+              agentRunCmd("timeout 10 systemctl list-units --type=service --all --no-pager 2>/dev/null", 1 << 20));
     if (!config_file.empty()) {
         std::ifstream cf(config_file);
         if (cf) {
             std::string cfg((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
-            diagWrite(d + "/agent.json", cfg);
+            agentWriteFile(d + "/agent.json", cfg);
         }
     }
     {
@@ -272,7 +268,7 @@ std::string AgentApp::buildDiagBundle(const nlohmann::json& req, std::string& na
         q["page_size"] = 30;
         q["kernel"] = false;
         q["refresh"] = true;
-        diagWrite(d + "/procs.json", procsListJson(q));
+        agentWriteFile(d + "/procs.json", procsListJson(q));
     }
     {
         nlohmann::json q;
@@ -281,7 +277,7 @@ std::string AgentApp::buildDiagBundle(const nlohmann::json& req, std::string& na
         q["page"] = 1;
         q["page_size"] = 50;
         q["refresh"] = true;
-        diagWrite(d + "/net.json", netSnapshotJson(q));
+        agentWriteFile(d + "/net.json", netSnapshotJson(q));
     }
 
     std::string out = d + "/../" + name;
@@ -375,27 +371,3 @@ void AgentApp::handleDiagReq(const rtnp::Frame* f) {
         sendJsonFrame(io, rtnp::DIAG_END, sid, e);
     }
 }
-
-static std::string diagRun(const std::string& cmd, size_t cap) {
-    std::string out;
-    FILE* fp = popen(cmd.c_str(), "r");
-    if (!fp) return out;
-    char buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), fp)) > 0) {
-        if (out.size() >= cap) continue;
-        size_t left = cap - out.size();
-        out.append(buf, n < left ? n : left);
-    }
-    pclose(fp);
-    return out;
-}
-
-static bool diagWrite(const std::string& path, const std::string& data) {
-    FILE* fp = fopen(path.c_str(), "w");
-    if (!fp) return false;
-    size_t n = fwrite(data.data(), 1, data.size(), fp);
-    fclose(fp);
-    return n == data.size();
-}
-

@@ -96,28 +96,3 @@ void execPostCb(hevent_t* ev) {
     if (p->app) p->app->exec_active--;
     delete p;
 }
-
-// 执行命令并抓 stdout；截断到 cap，命令本身用 timeout 兜底。
-std::string diagRun(const std::string& cmd, size_t cap) {
-    std::string out;
-    FILE* fp = popen(cmd.c_str(), "r");
-    if (!fp) return out;
-    char buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), fp)) > 0) {
-        if (out.size() >= cap) continue;
-        size_t left = cap - out.size();
-        out.append(buf, n < left ? n : left);
-    }
-    pclose(fp);
-    return out;
-}
-
-bool diagWrite(const std::string& path, const std::string& data) {
-    FILE* fp = fopen(path.c_str(), "w");
-    if (!fp) return false;
-    size_t n = fwrite(data.data(), 1, data.size(), fp);
-    fclose(fp);
-    return n == data.size();
-}
-

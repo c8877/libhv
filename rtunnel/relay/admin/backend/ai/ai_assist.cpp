@@ -13,26 +13,6 @@ using nlohmann::json;
 
 namespace {
 
-// 字段 key 直接对应页面 v-model 上的名字，页面里有 argvText / usesPid 这种驼峰命名，
-// 这里必须放行；否则这些字段会被静默丢掉——模型看不到、校验也不管，表现就是「AI 漏填」。
-bool fieldKeyOk(const std::string& k) {
-    if (k.empty() || k.size() > 40) return false;
-    for (size_t i = 0; i < k.size(); ++i) {
-        char c = k[i];
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'))
-            return false;
-    }
-    return true;
-}
-
-std::string clampText(std::string s, size_t max_bytes) {
-    if (s.size() > max_bytes) {
-        size_t n = max_bytes;
-        while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) --n;
-        s = s.substr(0, n) + "…";
-    }
-    return s;
-}
 
 // 模型偶尔会包一层 ```json，或前后带一句话：取最外层的一对花括号再解析。
 json parseLooseJson(const std::string& text) {

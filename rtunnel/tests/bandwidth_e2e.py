@@ -8,7 +8,6 @@
 """
 
 import os
-import subprocess
 import sys
 import time
 
@@ -36,44 +35,23 @@ def roundtrip(socks_ep, echo_port, payload):
 
 
 def main():
-    os.makedirs(LOG, exist_ok=True)
-    for name in ("admin.db", "admin.db-wal", "admin.db-shm"):
-        try:
-            os.remove(os.path.join(LOG, name))
-        except OSError:
-            pass
-    filedir = os.path.join(LOG, "files")
-    os.makedirs(filedir, exist_ok=True)
-
-    relay_port, admin_port = e2e.free_port(), e2e.free_port()
+    filedir = e2e.prepare_dir(LOG)
     echo_port, socks_port = e2e.free_port(), e2e.free_port()
-    base = "http://127.0.0.1:%d" % admin_port
     socks_ep = ("tcp", "127.0.0.1", socks_port)
-
-    env = dict(os.environ)
-    env["LD_LIBRARY_PATH"] = LIB + ":" + env.get("LD_LIBRARY_PATH", "")
-    logs = {k: open(os.path.join(LOG, k + ".log"), "w") for k in ("relay", "agent", "client")}
+    env = e2e.make_env()
     echo = e2e.EchoServer(echo_port)
     echo.start()
-    procs = []
+    procs, relay = [], None
     try:
-        relay = subprocess.Popen(
-            [os.path.join(BIN, "rtunnel-relay"), "--host", "127.0.0.1", "--port", str(relay_port),
-             "--drain-timeout", "300",
-             "--admin", "127.0.0.1:%d" % admin_port, "--admin-token", "admintok",
-             "--admin-db", os.path.join(LOG, "admin.db"),
-             "--admin-file-dir", filedir, "--verbose"],
-            stdout=logs["relay"], stderr=subprocess.STDOUT, env=env)
-        procs.append(relay)
-        time.sleep(0.6)
-
-        agent = subprocess.Popen(
-            [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_port),
-             "--devid", "dev1", "--dtk", dev_cred.ensure(os.path.join(LOG, "admin.db"), "dev1"), "--allow", str(echo_port),
-             "--config-file", os.path.join(LOG, "agent.json"), "--verbose"],
-            stdout=logs["agent"], stderr=subprocess.STDOUT, env=env)
+        relay = e2e.start_relay(os.path.join(LOG, "admin.db"), os.path.join(LOG, "relay.log"),
+                                extra=["--drain-timeout", "300"], verbose=True, env=env,
+                                files_dir=filedir)
+        base = relay.base
+        agent = e2e.start_agent(relay, "dev1", os.path.join(LOG, "agent.log"),
+                                extra=["--allow", str(echo_port),
+                                       "--config-file", os.path.join(LOG, "agent.json")],
+                                verbose=True, env=env)
         procs.append(agent)
-
         _, call = e2e.admin_client(base)
 
         # 不限速
@@ -90,10 +68,7 @@ def main():
         e2e.check("bw: 令牌带宽已保存", tok_slow.get("rate_kbps") == 800, str(tok_slow.get("rate_kbps")))
 
         def run(tok, tag):
-            p = subprocess.Popen(
-                [os.path.join(BIN, "rtunnel-client"), "--server", "127.0.0.1", "--port", str(relay_port),
-                 "--token", tok, "--socks5", "127.0.0.1:%d" % socks_port, "--verbose"],
-                stdout=logs["client"], stderr=subprocess.STDOUT, env=env)
+            p = e2e.start_client(relay, tok, socks_port, os.path.join(LOG, "client.log"), env=env)
             procs.append(p)
             # 等客户端就绪
             for _ in range(50):
@@ -125,16 +100,10 @@ def main():
                   "elapsed=%.2fs" % (t_slow or -1))
     finally:
         for p in procs:
-            if p.poll() is None:
-                try:
-                    p.send_signal(15)
-                    p.wait(timeout=3)
-                except (subprocess.TimeoutExpired, OSError):
-                    p.kill()
+            e2e.stop(p)
+        if relay is not None:
+            relay.stop()
         echo.close()
-        for f in logs.values():
-            f.flush()
-            f.close()
     return e2e.finish()
 
 

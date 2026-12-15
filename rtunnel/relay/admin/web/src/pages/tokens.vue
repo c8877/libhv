@@ -192,6 +192,8 @@ import { Api } from '@/shared/api.js'
 import { auth, can, ROLE_NAMES } from '@/shared/store.js'
 import { copyText, time } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
+import { tokenStatusText as statusText, tokenStatusType as statusType, tokenExpiryText as expiryText } from '@/shared/token-status.js'
+
 import ApiDocPanel from '@/components/ApiDocPanel.vue'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
 import AiAssist from '@/components/AiAssist.vue'
@@ -235,17 +237,6 @@ const usageRow = ref(null)
 const usageTitle = computed(() =>
   '用法 · ' + ((usageRow.value && usageRow.value.name) || '未命名 Token'))
 
-function statusText(s) {
-  return { active: '启用', disabled: '停用', revoked: '已吊销' }[s] || s
-}
-function statusType(s) {
-  return { active: 'success', disabled: 'info', revoked: 'danger' }[s] || 'info'
-}
-function expiryText(ms) {
-  if (!ms) return '永久'
-  if (Date.now() >= ms) return '已过期'
-  return time(ms)
-}
 function splitGroups(s) {
   return (s || '').split(',').map((x) => x.trim()).filter(Boolean)
 }

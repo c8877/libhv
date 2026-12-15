@@ -124,6 +124,7 @@
 
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
+import { text, fmtUptime } from '@/shared/utils.js'
 import { ElMessage } from 'element-plus'
 import { api } from '../api.js'
 
@@ -184,19 +185,7 @@ const socksHint = computed(() => {
   return '非回环监听需要谨慎；SOCKS5 地址就是设备 devid，域名不解析。'
 })
 
-function text(v) {
-  return v === undefined || v === null || v === '' ? '-' : String(v)
-}
 
-function fmtUptime(s) {
-  s = Math.max(0, Number(s) || 0)
-  const d = Math.floor(s / 86400)
-  const h = Math.floor((s % 86400) / 3600)
-  const m = Math.floor((s % 3600) / 60)
-  if (d) return d + ' 天 ' + h + ' 小时'
-  if (h) return h + ' 小时 ' + m + ' 分'
-  return m + ' 分 ' + Math.floor(s % 60) + ' 秒'
-}
 
 watch(() => props.status, (d) => {
   if (!d) return

@@ -231,7 +231,10 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
+import { text } from '@/shared/utils.js'
+import { useBreakpoint } from '@/shared/useBreakpoint.js'
+import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Refresh, Star } from '@element-plus/icons-vue'
 import { api } from '../api.js'
@@ -246,7 +249,7 @@ const emit = defineEmits(['back', 'reload'])
 
 const info = ref(null)
 const loading = ref(false)
-const narrow = ref(false)
+const { isNarrow: narrow } = useBreakpoint()
 const tab = ref('forward')
 const saveDialog = ref(false)
 const saveSaving = ref(false)
@@ -331,9 +334,6 @@ const fwdRules = {
   ],
 }
 
-function text(v) {
-  return v === undefined || v === null || v === '' ? '-' : String(v)
-}
 
 function fmtDuration(sec) {
   const s = Math.max(0, Number(sec) || 0)
@@ -508,22 +508,7 @@ async function copySocks() {
   }
 }
 
-let timer = null
-function onResize() {
-  narrow.value = window.innerWidth <= 760
-}
-onMounted(() => {
-  onResize()
-  window.addEventListener('resize', onResize)
-  load()
-  timer = setInterval(() => {
-    if (!document.hidden) load()
-  }, 3000)
-})
-onBeforeUnmount(() => {
-  if (timer) clearInterval(timer)
-  window.removeEventListener('resize', onResize)
-})
+useVisiblePoll(load, 3000)
 watch(() => props.devid, () => {
   prefsApplied.value = false
   info.value = null

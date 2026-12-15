@@ -472,7 +472,7 @@
 
     <MonitorTab v-if="loadedTabs.monitor || loadedTabs.tty" ref="monitorTabRef"
                 v-show="mainTab === 'monitor' || mainTab === 'tty'"
-                :devid="devid" :view="mainTab === 'tty' ? 'tty' : 'monitor'"
+                :devid="devid" :view="mainTab === 'tty' ? 'tty' : 'monitor'" :tty-dict="dictTtys"
                 :sub="mainTab === 'monitor' ? subView : ''" @sub="onSub"
                 :active="mainTab === 'monitor' || mainTab === 'tty'"
                 :is-local="isLocal" :is-phone="isPhone" :sysinfo="sys || {}"
@@ -505,6 +505,7 @@ const AsyncState = defineAsyncComponent(() => import('@/components/AsyncState.vu
 // 监控（曲线/采样配置）与串口配置共用一个面板组件
 const MonitorTab = defineAsyncComponent(() => import('@/components/tabs/MonitorTab.vue'))
 import DictChips from '@/components/DictChips.vue'
+import { buildTtyOptions } from '@/shared/tty-options.js'
 
 const props = defineProps({
   devid: { type: String, default: '' },
@@ -752,20 +753,9 @@ const portOptions = computed(() => {
 
 // 串口候选：字典 ∪ 设备串口配置 ∪ 扫描结果 ∪ sysinfo 上报。
 // 已配置与扫描到的串口由监控组件回传，父组件不再自己拉一遍。
-const ttyOptions = computed(() => {
-  const out = []
-  const seen = new Set()
-  const push = (path, label, enabled) => {
-    if (!path || seen.has(path)) return
-    seen.add(path)
-    out.push({ key: 't' + path, label: label || path, sub: path, values: [path], enabled })
-  }
-  for (const it of dictTtys.value) push(String(it.value || ''), it.name, !!it.enabled)
-  for (const t of obsState.ttys) push(t.path, t.alias, t.enabled !== false)
-  for (const d of obsState.discovered) push(d.path, '', true)
-  for (const s of (sys.value && sys.value.serial) || []) push(s.path, s.alias, s.enabled !== false)
-  return out
-})
+const ttyOptions = computed(() => buildTtyOptions(
+  dictTtys.value, obsState.ttys, obsState.discovered, (sys.value && sys.value.serial) || [],
+))
 
 // 字典读不到（无权限/接口异常）时退回自由输入
 async function loadDicts() {
@@ -1696,15 +1686,6 @@ onBeforeUnmount(() => { stopTimer() })
 .back { margin-right: 2px; padding: 0 6px; }
 .back .el-icon { margin-right: 2px; }
 :deep(.el-table .cell) { white-space: nowrap; }
-.chart-box { margin-top: 12px; height: 200px; position: relative; display: flex; flex-direction: column; }
-.chart-title { flex: none; font-size: 12px; color: var(--el-text-color-secondary); margin-bottom: 4px; }
-.chart-box canvas { flex: 1 1 auto; min-height: 0; }
-.chart-empty {
-  position: absolute; left: 0; right: 0; top: 30px; bottom: 0;
-  display: flex; align-items: center; justify-content: center;
-  font-size: 12px; color: var(--el-text-color-secondary); pointer-events: none;
-}
-.series-bar { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 12px; }
 .series-label { flex: none; font-size: 12px; line-height: 30px; color: var(--el-text-color-secondary); }
 .series-select { flex: 1; min-width: 0; }
 .proc-pick-query { width: 240px; }

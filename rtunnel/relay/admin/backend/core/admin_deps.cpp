@@ -5,6 +5,7 @@
 // 一行转调，所以尚未迁移的 handler 行为完全不变，实现也只有一份。
 
 #include "core/admin_types.hpp"
+#include "common/local_web.hpp"
 
 #include "core/admin_util.hpp"
 #include "common/logging.hpp"
@@ -182,15 +183,7 @@ bool wsAuthorizeIn(const AdminDeps& d, const HttpRequestPtr& req, AdminActor& ac
         // 只比较 scheme://authority 的 authority 部分，必须与 Host 完全一致；
         // 子串匹配会把 evil-admin.example 当成 admin.example 的合法来源。
         std::string host = req->GetHeader("Host");
-        size_t sp = origin.find("://");
-        std::string authority = (sp == std::string::npos) ? std::string() : origin.substr(sp + 3);
-        size_t slash = authority.find('/');
-        if (slash != std::string::npos) authority = authority.substr(0, slash);
-        auto lower = [](std::string v) {
-            for (char& c : v) c = (char)tolower((unsigned char)c);
-            return v;
-        };
-        if (host.empty() || sp == std::string::npos || lower(authority) != lower(host)) {
+        if (!rtweb::originMatchesHost(origin, host)) {
             fprintf(stderr, "[admin] ws origin mismatch: %s host=%s\n", origin.c_str(), host.c_str());
             return false;
         }

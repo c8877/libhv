@@ -1,7 +1,9 @@
-// agent 进程内的小工具：单调时钟、线程命名、CPU 采样。跨文件使用，声明放这里。
+// agent 进程内的小工具：单调时钟、线程命名、CPU 采样、命令抓取与写文件。跨文件使用，声明放这里。
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <string>
 
 struct AgentApp;
 
@@ -10,3 +12,9 @@ uint64_t wallMs();
 uint64_t agentMonotonicMs();
 void agentThreadName(const char* name);
 void agentSampleCpu(AgentApp* app);
+
+// 跑一条 shell 命令抓 stdout，最多 cap 字节（多出的读完丢弃但不追加，避免子进程写满管道阻塞）。
+// 超时/权限控制由命令自身（timeout / 路径）负责，调用方只拿输出。
+std::string agentRunCmd(const std::string& cmd, size_t cap = 1 << 20);
+// 覆盖写文本文件；返回是否完整写入。
+bool agentWriteFile(const std::string& path, const std::string& data);

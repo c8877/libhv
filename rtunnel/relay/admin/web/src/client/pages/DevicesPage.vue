@@ -117,7 +117,9 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
+import { useBreakpoint } from '@/shared/useBreakpoint.js'
+import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { api } from '../api.js'
@@ -133,7 +135,7 @@ const q = ref('')
 const scope = ref('all')
 const loading = ref(false)
 const refreshing = ref(false)
-const narrow = ref(false)
+const { isNarrow: narrow } = useBreakpoint()
 const scopes = [
   { label: '全部', value: 'all' },
   { label: '在线', value: 'online' },
@@ -227,20 +229,5 @@ async function unsave(row) {
   }
 }
 
-let timer = null
-function onResize() {
-  narrow.value = window.innerWidth <= 760
-}
-onMounted(() => {
-  onResize()
-  window.addEventListener('resize', onResize)
-  load()
-  timer = setInterval(() => {
-    if (!document.hidden) load()
-  }, 3000)
-})
-onBeforeUnmount(() => {
-  if (timer) clearInterval(timer)
-  window.removeEventListener('resize', onResize)
-})
+useVisiblePoll(load, 3000)
 </script>

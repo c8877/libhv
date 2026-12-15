@@ -1,29 +1,14 @@
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vite'
-import vue from '@vitejs/plugin-vue'
-import AutoImport from 'unplugin-auto-import/vite'
-import Components from 'unplugin-vue-components/vite'
-import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
+import { srcAlias, vueElementPlugins } from './vite.shared.js'
 
 // client 本地控制台：与管理台、设备本地页共用 Vue 3 + Element Plus。
 // 产物是单入口，最后会被 inline-client-page.mjs 内联成单个 HTML，
 // 由 rtunnel-client 内置提供，不需要额外的静态资源目录。
 export default defineConfig({
-  plugins: [
-    vue(),
-    AutoImport({
-      resolvers: [ElementPlusResolver()],
-      dts: false,
-    }),
-    Components({
-      resolvers: [ElementPlusResolver()],
-      dts: false,
-    }),
-  ],
+  plugins: vueElementPlugins(),
   resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
-    },
+    alias: srcAlias(),
   },
   base: './',
   build: {

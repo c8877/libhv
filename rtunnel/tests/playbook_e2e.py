@@ -15,7 +15,6 @@
 
 import json
 import os
-import subprocess
 import sys
 import time
 import urllib.error
@@ -60,16 +59,6 @@ def bearer(op, base, path, token, method="GET", body=None):
             return e.code, json.loads(e.read().decode() or "{}")
         except Exception:
             return e.code, {}
-
-
-def start_agent(port, log):
-    env = dict(os.environ)
-    env["LD_LIBRARY_PATH"] = LIB + ":" + env.get("LD_LIBRARY_PATH", "")
-    return subprocess.Popen(
-        [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(port),
-         "--devid", "dev1", "--dtk", dev_cred.ensure(os.path.join(LOG, "admin.db"), "dev1"), "--allow-exec", ALLOW,
-         "--config-file", os.path.join(LOG, "agent.json"), "--verbose"],
-        stdout=log, stderr=subprocess.STDOUT, env=env)
 
 
 def wait_online(base, timeout=15):
@@ -127,38 +116,28 @@ def wait_fires(base, n, timeout=40, settled=False):
 
 
 def main():
-    os.makedirs(LOG, exist_ok=True)
-    for name in ("admin.db", "admin.db-wal", "admin.db-shm", "agent.json"):
-        try:
-            os.remove(os.path.join(LOG, name))
-        except OSError:
-            pass
-
-    relay_port, admin_port = e2e.free_port(), e2e.free_port()
-    base = "http://127.0.0.1:%d" % admin_port
-    env = dict(os.environ)
-    env["LD_LIBRARY_PATH"] = LIB + ":" + env.get("LD_LIBRARY_PATH", "")
-    rlog = open(os.path.join(LOG, "relay.log"), "w")
-    alog = open(os.path.join(LOG, "agent.log"), "w")
-    procs = []
-    relay = None
-    agent = None
+    filedir = e2e.prepare_dir(LOG, extra_remove=("agent.json",))
+    env = e2e.make_env()
+    procs, relay = [], None
     try:
-        relay = subprocess.Popen(
-            [os.path.join(BIN, "rtunnel-relay"), "--host", "127.0.0.1", "--port", str(relay_port),
-             "--drain-timeout", "300", "--admin", "127.0.0.1:%d" % admin_port,
-             "--admin-token", "admintok", "--admin-db", os.path.join(LOG, "admin.db"),
-             "--admin-file-dir", os.path.join(LOG, "files"), "--verbose"],
-            stdout=rlog, stderr=subprocess.STDOUT, env=env)
-        procs.append(relay)
-        time.sleep(0.6)
-
+        relay = e2e.start_relay(os.path.join(LOG, "admin.db"), os.path.join(LOG, "relay.log"),
+                                extra=["--drain-timeout", "300"], verbose=True, env=env,
+                                files_dir=filedir)
+        base = relay.base
+        e2e.wait_http(base)
         adm, call = e2e.admin_client(base)
         # 离线判定 1s，让测试不用等 2 分钟
         call("PUT", "/api/v1/settings", {"alert.device_offline": "1", "alert.offline_after_s": "5"})
 
-        agent = start_agent(relay_port, alog)
-        procs.append(agent)
+        def start_agent():
+            p = e2e.spawn_agent(relay, "dev1", os.path.join(LOG, "agent.log"),
+                                extra=["--allow-exec", ALLOW,
+                                       "--config-file", os.path.join(LOG, "agent.json")],
+                                verbose=True, env=env)
+            procs.append(p)
+            return p
+
+        agent = start_agent()
         e2e.check("pb: dev1 上线", wait_online(base), "dev1 offline")
         time.sleep(6)   # 让告警线程跑满一轮，建立“在线”基线
 
@@ -193,8 +172,7 @@ def main():
         e2e.check("pb: dev1 离线被检测到", wait_offline(base), "未检测到离线")
         time.sleep(6)   # 离线告警已经产生，基线更新
 
-        agent = start_agent(relay_port, alog)
-        procs.append(agent)
+        agent = start_agent()
         e2e.check("pb: dev1 重新上线", wait_online(base))
 
         fires = wait_fires(base, 2, settled=True)
@@ -224,8 +202,7 @@ def main():
         procs.remove(agent)
         wait_offline(base)
         time.sleep(6)
-        agent = start_agent(relay_port, alog)
-        procs.append(agent)
+        agent = start_agent()
         wait_online(base)
         time.sleep(8)   # 给告警 + 规则匹配留时间
         again = call_json(adm, base, "/api/v1/playbooks/fires?limit=50", method="GET")[1]
@@ -243,8 +220,7 @@ def main():
         procs.remove(agent)
         wait_offline(base)
         time.sleep(6)
-        agent = start_agent(relay_port, alog)
-        procs.append(agent)
+        agent = start_agent()
         wait_online(base)
         time.sleep(8)
         off = call_json(adm, base, "/api/v1/playbooks/fires?limit=50", method="GET")[1]
@@ -303,21 +279,9 @@ def main():
 
     finally:
         for p in procs:
-            try:
-                p.send_signal(15)
-            except Exception:
-                pass
-        for p in procs:
-            try:
-                p.wait(timeout=5)
-            except Exception:
-                try:
-                    p.kill()
-                except Exception:
-                    pass
-        rlog.close()
-        alog.close()
-
+            e2e.stop(p)
+        if relay is not None:
+            relay.stop()
 
 if __name__ == "__main__":
     main()

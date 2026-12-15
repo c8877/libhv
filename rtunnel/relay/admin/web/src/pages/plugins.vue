@@ -279,6 +279,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { bytesIec as bytes, timeShort as fmtTime } from '@/shared/utils.js'
+import { uploadFileChunked } from '@/shared/upload.js'
 import { can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import DeployDialog from '@/components/plugin/DeployDialog.vue'
@@ -407,22 +408,6 @@ function onFile(uploadFile) {
   if (m && !up.form.id) up.form.id = m[1]
 }
 
-async function putChunk(url, blob) {
-  const r = await fetch(url, {
-    method: 'POST',
-    body: blob,
-    headers: { 'X-Requested-With': 'fetch' },
-  })
-  if (!r.ok) {
-    let msg = 'HTTP ' + r.status
-    try {
-      const j = await r.json()
-      if (j && j.error) msg = j.error
-    } catch (e) { /* 非 JSON */ }
-    throw new Error(msg)
-  }
-}
-
 async function submitUpload() {
   const f = up.form
   if (!f.id || !f.version || !up.file) {
@@ -435,22 +420,7 @@ async function submitUpload() {
     const dir = 'plugins/_incoming/' + Math.random().toString(36).slice(2) + Date.now().toString(36)
     const name = 'lib' + f.id + '.so'
     const base = '/api/v1/plugins/upload/' + encodeURIComponent(name) + '?dir=' + encodeURIComponent(dir)
-    const CHUNK = 8 * 1024 * 1024
-    if (up.file.size <= CHUNK) {
-      await putChunk(base, up.file)
-      up.pct = 100
-    } else {
-      const uid = Math.random().toString(36).slice(2) + Date.now().toString(36)
-      let off = 0
-      while (off < up.file.size) {
-        const chunk = up.file.slice(off, off + CHUNK)
-        await putChunk(`${base}&append=1&upload=${uid}&offset=${off}`, chunk)
-        off += chunk.size
-        up.pct = Math.round((off / up.file.size) * 100)
-      }
-      await putChunk(`${base}&finalize=1&upload=${uid}`, new Blob([]))
-      up.pct = 100
-    }
+    await uploadFileChunked({ url: base, sep: '&', file: up.file, onProgress: (p) => { up.pct = p } })
     const r = await Api.post('/api/v1/plugins/commit', {
       id: f.id, version: f.version, arch: f.arch, dir, name,
       label: f.label, description: f.description, changelog: f.changelog, doc: f.doc,

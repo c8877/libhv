@@ -119,6 +119,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
 import { NUM_ORDERS, TEXT_ORDERS, sortByOrder } from '@/shared/tableSort.js'
+import { checkPresetRows, selectPageRows } from '@/shared/device-select.js'
 import { bytes } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 
@@ -250,25 +251,13 @@ async function load() {
   }
 }
 
-// 本页取消的从集合里删、本页选中的加进去；别的页保留（表格开了 reserve-selection）
 function onSelect(rows) {
-  const picked = new Set(rows.map((r) => r.devid))
-  const next = new Set(selected.value)
-  for (const id of pageRows.value.map((r) => r.devid)) {
-    if (!picked.has(id)) next.delete(id)
-  }
-  picked.forEach((id) => next.add(id))
-  selected.value = next
+  selected.value = selectPageRows(selected.value, pageRows.value, rows)
 }
 
 // 预选的设备可能不在当前页：只对渲染出来的行打勾，其余留在集合里后续翻页再打
 function applyPreset() {
-  if (!preset.size || !devTable.value) return
-  for (const row of pageRows.value) {
-    if (preset.has(row.devid) && row.online) {
-      devTable.value.toggleRowSelection(row, true)
-    }
-  }
+  checkPresetRows(devTable.value, pageRows.value, preset, (r) => r.online)
 }
 
 async function submit() {

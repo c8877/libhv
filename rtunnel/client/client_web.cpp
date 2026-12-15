@@ -7,6 +7,7 @@
 #include "client_web_html.hpp"
 #include "common/gzip_util.hpp"
 #include "common/http_encoding.hpp"
+#include "common/local_web.hpp"
 
 #include "HttpServer.h"
 #include "HttpService.h"
@@ -25,101 +26,22 @@ namespace {
 HttpServer*  g_server = nullptr;
 HttpService* g_service = nullptr;
 
-struct WebAsset {
-    WebAsset(const unsigned char* d, unsigned int n, bool g) : data(d), len(n), gzip(g) {}
-    const unsigned char* data;
-    unsigned int         len;
-    bool                 gzip;
-    std::mutex           mu;
-    bool                 plain_ready = false;
-    std::string          plain;
-};
-
-WebAsset g_page{kClientWebBlob, kClientWebBlobLen, kClientWebBlobGzip};
-
-bool loopbackHost(const std::string& host) {
-    return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "::ffff:127.0.0.1";
-}
-
-// "8081" / "127.0.0.1:8081" / ":8081" / "[::1]:8081" / "0.0.0.0:8081"
-bool parseListen(const std::string& spec, std::string& host, int& port, std::string& err) {
-    std::string s = spec.empty() ? "127.0.0.1:8081" : spec;
-    std::string pstr;
-    bool had_host = false;
-    if (s[0] == '[') {
-        size_t close = s.find(']');
-        if (close == std::string::npos) {
-            err = "监听地址缺少 ']': " + s;
-            return false;
-        }
-        host = s.substr(1, close - 1);
-        had_host = true;
-        if (close + 1 < s.size()) {
-            if (s[close + 1] != ':') {
-                err = "监听地址格式应为 [ADDR]:PORT: " + s;
-                return false;
-            }
-            pstr = s.substr(close + 2);
-        }
-    }
-    else {
-        size_t pos = s.rfind(':');
-        if (pos == std::string::npos) {
-            pstr = s;
-        }
-        else {
-            host = s.substr(0, pos);
-            had_host = true;
-            pstr = s.substr(pos + 1);
-        }
-    }
-    if (!had_host)
-        host = "127.0.0.1";
-    else if (host.empty())
-        host = "0.0.0.0";
-
-    char* end = nullptr;
-    long p = pstr.empty() ? 0 : strtol(pstr.c_str(), &end, 10);
-    if (pstr.empty() || end == nullptr || *end != '\0' || p <= 0 || p > 65535) {
-        err = "端口无效: " + pstr;
-        return false;
-    }
-    port = (int)p;
-    return true;
-}
+rtweb::WebAsset g_page{kClientWebBlob, kClientWebBlobLen, kClientWebBlobGzip};
 
 int servePage(HttpRequest* req, HttpResponse* resp) {
-    resp->content_type = TEXT_HTML;
-    resp->SetHeader("Cache-Control", "no-store");
-    resp->SetHeader("X-Content-Type-Options", "nosniff");
-    resp->SetHeader("Vary", "Accept-Encoding");
     if (g_page.len == 0) {
         resp->status_code = HTTP_STATUS_NOT_FOUND;
+        resp->content_type = TEXT_HTML;
         resp->body = "client web asset missing";
         return HTTP_STATUS_NOT_FOUND;
     }
-    if (!g_page.gzip || hvAcceptsEncoding(req->GetHeader("Accept-Encoding"), "gzip")) {
-        if (g_page.gzip) resp->SetHeader("Content-Encoding", "gzip");
-        resp->body.assign((const char*)g_page.data, g_page.len);
-        return 200;
-    }
-    std::lock_guard<std::mutex> lk(g_page.mu);
-    if (!g_page.plain_ready) {
-        gzipDecompress((const char*)g_page.data, g_page.len, g_page.plain);
-        g_page.plain_ready = true;
-    }
-    resp->body = g_page.plain;
-    return 200;
+    return rtweb::serveAsset(req, resp, g_page, TEXT_HTML, "no-store");
 }
 
 // 浏览器发起的跨站写请求：Origin 必须与 Host 完全一致。
 // 没有 Origin 的请求（curl、脚本）不做限制，只受回环/令牌约束。
 bool sameOrigin(HttpRequest* req) {
-    std::string origin = req->GetHeader("Origin");
-    if (origin.empty()) return true;
-    size_t p = origin.find("://");
-    std::string hostport = p == std::string::npos ? origin : origin.substr(p + 3);
-    return hostport == req->GetHeader("Host");
+    return rtweb::originMatchesHost(req->GetHeader("Origin"), req->GetHeader("Host"));
 }
 
 int sendJson(HttpResponse* resp, int code, const std::string& body) {
@@ -198,8 +120,8 @@ int clientWebStart(ClientApp* app, const std::string& listen, const std::string&
     if (g_server) return 0;
     std::string host;
     int port = 0;
-    if (!parseListen(listen, host, port, err)) return -1;
-    if (!loopbackHost(host) && token.empty()) {
+    if (!rtweb::parseListen(listen, 8081, host, port, err)) return -1;
+    if (!rtweb::loopbackHost(host) && token.empty()) {
         err = "非回环监听必须同时设置 --web-token";
         return -1;
     }

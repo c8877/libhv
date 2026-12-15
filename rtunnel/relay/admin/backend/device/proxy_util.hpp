@@ -38,6 +38,9 @@ std::string urlDecode(const std::string& in);
 std::string lower(std::string s);
 std::string trim(const std::string& s);
 int openStream(const ProxyDeps& deps, const std::string& devid, int port, std::string& err);
+// 只保留本设备命名空间 d_<devid>_<port>_ 下的 Cookie，去掉前缀后转发给设备。
+std::string scopedForwardCookie(const std::string& cookie, const std::string& devid,
+                                const std::string& port_s);
 // 让设备连它所在子网里的另一台主机（OPEN_LAN）。host 必须是私有 IPv4。
 int openStreamTo(const ProxyDeps& deps, const std::string& devid, const std::string& host,
                  int port, std::string& err);

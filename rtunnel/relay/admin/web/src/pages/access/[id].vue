@@ -265,6 +265,8 @@ import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
 import { bytes, copyText, time } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
+import { tokenStatusText as statusText, tokenStatusType as statusType, tokenExpiryText as expiryText } from '@/shared/token-status.js'
+
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
 import { useTenants } from '@/shared/tenants.js'
 import AiAssist from '@/components/AiAssist.vue'
@@ -330,17 +332,6 @@ const effectiveText = computed(() => {
     (caps.shell === '1' ? '允许' : '禁止')
 })
 
-function statusText(s) {
-  return { active: '启用', disabled: '停用', revoked: '已吊销' }[s] || s
-}
-function statusType(s) {
-  return { active: 'success', disabled: 'info', revoked: 'danger' }[s] || 'info'
-}
-function expiryText(ms) {
-  if (!ms) return '永久'
-  if (Date.now() >= ms) return '已过期'
-  return time(ms)
-}
 function quotaPct(t) {
   const q = Number(t.quota_bytes) || 0
   if (!q) return 0

@@ -13,7 +13,6 @@ import http.client
 import json
 import os
 import socket
-import subprocess
 import sys
 import time
 import urllib.error
@@ -142,46 +141,28 @@ def wait_agent(base, devid, timeout=15):
 
 
 def main():
-    os.makedirs(LOG, exist_ok=True)
-    for name in ("admin.db", "admin.db-wal", "admin.db-shm", "agent.json"):
-        try:
-            os.remove(os.path.join(LOG, name))
-        except OSError:
-            pass
-    filedir = os.path.join(LOG, "files")
-    os.makedirs(filedir, exist_ok=True)
-
-    relay_port, admin_port = e2e.free_port(), e2e.free_port()
+    filedir = e2e.prepare_dir(LOG, extra_remove=("agent.json",))
     echo_port, socks_port = e2e.free_port(), e2e.free_port()
-    base = "http://127.0.0.1:%d" % admin_port
     socks_ep = ("tcp", "127.0.0.1", socks_port)
-
-    env = dict(os.environ)
-    env["LD_LIBRARY_PATH"] = LIB + ":" + env.get("LD_LIBRARY_PATH", "")
-    logs = {k: open(os.path.join(LOG, k + ".log"), "w") for k in ("relay", "agent", "client")}
+    env = e2e.make_env()
     echo = e2e.EchoServer(echo_port)
     echo.start()
-    procs = []
+    procs, relay = [], None
     try:
-        relay = subprocess.Popen(
-            [os.path.join(BIN, "rtunnel-relay"), "--host", "127.0.0.1", "--port", str(relay_port),
-             "--drain-timeout", "300",
-             "--admin", "127.0.0.1:%d" % admin_port, "--admin-token", "admintok",
-             "--admin-db", os.path.join(LOG, "admin.db"),
-             "--admin-file-dir", filedir, "--verbose"],
-            stdout=logs["relay"], stderr=subprocess.STDOUT, env=env)
-        procs.append(relay)
-        time.sleep(0.6)
+        relay = e2e.start_relay(os.path.join(LOG, "admin.db"), os.path.join(LOG, "relay.log"),
+                                extra=["--drain-timeout", "300"], verbose=True, env=env,
+                                files_dir=filedir)
+        relay_port, admin_port, base = relay.port, relay.admin_port, relay.base
+        e2e.wait_http(base)
 
         adm_op, call = e2e.admin_client(base)
         atk = call("POST", "/api/v1/admin-tokens", {"name": "events-test"})["token"]
         e2e.check("events: 未授权被拒", sse_status(admin_port, "atk-bad") == 401, "")
 
-        agent = subprocess.Popen(
-            [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_port),
-             "--devid", "dev1", "--dtk", dev_cred.ensure(os.path.join(LOG, "admin.db"), "dev1"), "--allow", str(echo_port),
-             "--config-file", os.path.join(LOG, "agent.json"), "--verbose"],
-            stdout=logs["agent"], stderr=subprocess.STDOUT, env=env)
+        agent = e2e.start_agent(relay, "dev1", os.path.join(LOG, "agent.log"),
+                                extra=["--allow", str(echo_port),
+                                       "--config-file", os.path.join(LOG, "agent.json")],
+                                verbose=True, env=env)
         procs.append(agent)
         e2e.check("events: dev1 上线", wait_agent(base, "dev1"), "dev1 offline")
 
@@ -196,10 +177,7 @@ def main():
 
         # 2) 会话建立 / 结束（走 client 的 SOCKS）
         tok = e2e.create_client_token(base, "evtuser")
-        client = subprocess.Popen(
-            [os.path.join(BIN, "rtunnel-client"), "--server", "127.0.0.1", "--port", str(relay_port),
-             "--token", tok, "--socks5", "127.0.0.1:%d" % socks_port, "--verbose"],
-            stdout=logs["client"], stderr=subprocess.STDOUT, env=env)
+        client = e2e.start_client(relay, tok, socks_port, os.path.join(LOG, "client.log"), env=env)
         procs.append(client)
         for _ in range(50):
             try:
@@ -315,11 +293,10 @@ def main():
         code, evs = sse_collect(admin_port, atk, 5.0, stop_on=("device.offline",))
         e2e.check("events: 有设备离线事件", "device.offline" in ev_names(evs), str(ev_names(evs)))
 
-        agent2 = subprocess.Popen(
-            [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_port),
-             "--devid", "dev1", "--dtk", dev_cred.ensure(os.path.join(LOG, "admin.db"), "dev1"), "--allow", str(echo_port),
-             "--config-file", os.path.join(LOG, "agent.json"), "--verbose"],
-            stdout=logs["agent"], stderr=subprocess.STDOUT, env=env)
+        agent2 = e2e.spawn_agent(relay, "dev1", os.path.join(LOG, "agent2.log"),
+                                 extra=["--allow", str(echo_port),
+                                        "--config-file", os.path.join(LOG, "agent.json")],
+                                 verbose=True, env=env)
         procs.append(agent2)
         e2e.check("events: 设备重新上线", wait_agent(base, "dev1"), "dev1 offline")
         code, evs = sse_collect(admin_port, atk, 3.0, stop_on=("device.online",))
@@ -327,15 +304,10 @@ def main():
                   str(ev_names(evs)))
     finally:
         for p in procs:
-            if p.poll() is None:
-                try:
-                    p.send_signal(15)
-                    p.wait(timeout=3)
-                except Exception:
-                    p.kill()
-        for f in logs.values():
-            f.close()
-
+            e2e.stop(p)
+        if relay is not None:
+            relay.stop()
+        echo.close()
 
 if __name__ == "__main__":
     main()

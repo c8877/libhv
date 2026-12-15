@@ -526,6 +526,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { buildTtyOptions } from '@/shared/tty-options.js'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
@@ -549,6 +550,8 @@ const props = defineProps({
   sysinfo: { type: Object, default: () => ({}) },
   // 监控子页（曲线 / 采样配置）由 URL 决定；默认曲线不写进 URL
   sub: { type: String, default: '' },
+  // 串口候选字典由 DeviceView 统一加载（dictTtys），这里直接复用
+  ttyDict: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['state', 'sub'])
 
@@ -718,20 +721,9 @@ const ttyEditing = reactive({
 })
 const ttyAddForm = reactive(ttyDefaults())
 
-const ttyOptions = computed(() => {
-  const out = []
-  const seen = new Set()
-  const push = (path, label, enabled) => {
-    if (!path || seen.has(path)) return
-    seen.add(path)
-    out.push({ key: 't' + path, label: label || path, sub: path, values: [path], enabled })
-  }
-  for (const it of dictTtys.value) push(String(it.value || ''), it.name, !!it.enabled)
-  for (const t of ttys.value) push(t.path, t.alias, t.enabled !== false)
-  for (const d of ttyDisc.value) push(d.path, '', true)
-  for (const s of (sys.value && sys.value.serial) || []) push(s.path, s.alias, s.enabled !== false)
-  return out
-})
+const ttyOptions = computed(() => buildTtyOptions(
+  props.ttyDict, ttys.value, ttyDisc.value, (sys.value && sys.value.serial) || [],
+))
 
 const ttySerial = computed(() => {
   const map = {}

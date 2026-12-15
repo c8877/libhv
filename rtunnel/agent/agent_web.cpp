@@ -6,6 +6,7 @@
 #include "cm_editor_js.hpp"
 #include "common/gzip_util.hpp"
 #include "common/http_encoding.hpp"
+#include "common/local_web.hpp"
 #include "fs_session.hpp"
 #include "fs_ui_js.hpp"
 #include "file_view_js.hpp"
@@ -61,53 +62,6 @@ void LocalSink::send(bool binary, const std::string& msg) {
     }
 }
 
-// "8080" / "127.0.0.1:8080" / ":8080" / "0.0.0.0:8080" / "[::1]:8080"
-bool parseListen(const std::string& spec, std::string& host, int& port, std::string& err) {
-    std::string s = spec.empty() ? "127.0.0.1:8080" : spec;
-    std::string pstr;
-    bool had_host = false;
-    if (s[0] == '[') {
-        size_t close = s.find(']');
-        if (close == std::string::npos) {
-            err = "监听地址缺少 ']': " + s;
-            return false;
-        }
-        host = s.substr(1, close - 1);
-        had_host = true;
-        if (close + 1 < s.size()) {
-            if (s[close + 1] != ':') {
-                err = "监听地址格式应为 [ADDR]:PORT: " + s;
-                return false;
-            }
-            pstr = s.substr(close + 2);
-        }
-    }
-    else {
-        size_t pos = s.rfind(':');
-        if (pos == std::string::npos) {
-            pstr = s;
-        }
-        else {
-            host = s.substr(0, pos);
-            had_host = true;
-            pstr = s.substr(pos + 1);
-        }
-    }
-    if (!had_host)
-        host = "127.0.0.1";
-    else if (host.empty())
-        host = "0.0.0.0";
-
-    char* end = nullptr;
-    long p = pstr.empty() ? 0 : strtol(pstr.c_str(), &end, 10);
-    if (pstr.empty() || end == nullptr || *end != '\0' || p <= 0 || p > 65535) {
-        err = "端口无效: " + pstr;
-        return false;
-    }
-    port = (int)p;
-    return true;
-}
-
 void setNoCacheHeaders(HttpResponse* resp) {
     resp->SetHeader("Cache-Control", "no-store");
     resp->SetHeader("X-Content-Type-Options", "nosniff");
@@ -134,31 +88,10 @@ void sendJson(HttpRequest* req, const HttpResponseWriterPtr& writer, const std::
     writer->End(body);
 }
 
-bool sameOrigin(HttpRequest* req) {
-    std::string origin = req->GetHeader("Origin");
-    if (origin.empty()) return true;
-    std::string host = req->GetHeader("Host");
-    if (host.empty()) return false;
-    size_t p = origin.find("://");
-    std::string rest = p == std::string::npos ? origin : origin.substr(p + 3);
-    size_t slash = rest.find('/');
-    if (slash != std::string::npos) rest = rest.substr(0, slash);
-    return rest == host;
-}
-
 // 内嵌前端资源：构建时已 gzip，浏览器直接拿压缩体；
 // 非 gzip 客户端首次访问时解压一份缓存，之后复用。
-struct WebAsset {
-    WebAsset(const unsigned char* b, unsigned int n, bool g) : blob(b), len(n), gzip(g) {}
-    const unsigned char* blob;
-    unsigned int len;
-    bool gzip;
-    std::mutex mu;
-    std::string plain;
-    bool plain_ready = false;
-    std::string etag_gz;   // 压缩体/正文各一个 ETag：同一个 URL 有两种表示
-    std::string etag_raw;
-};
+using rtweb::WebAsset;
+using rtweb::serveAsset;
 
 WebAsset g_html(kAgentWebBlob, kAgentWebBlobLen, kAgentWebBlobGzip);
 WebAsset g_fs(kFsUiBlob, kFsUiBlobLen, kFsUiBlobGzip);
@@ -167,47 +100,8 @@ WebAsset g_fileView(kFileViewBlob, kFileViewBlobLen, kFileViewBlobGzip);
 WebAsset g_storage(kStorageUiBlob, kStorageUiBlobLen, kStorageUiBlobGzip);
 WebAsset g_editor(kCmEditorBlob, kCmEditorBlobLen, kCmEditorBlobGzip);
 
-// 资源 ETag：内容只随 agent 版本变，用 FNV-1a 算一次存下来。
-// 本地页是 1.2 MB 的单文件，之前发 no-store，每次打开都重新拉 380 KB gzip。
-std::string assetEtag(WebAsset& a, bool compressed) {
-    std::string& slot = compressed ? a.etag_gz : a.etag_raw;
-    if (!slot.empty()) return slot;
-    uint64_t h = 1469598103934665603ULL;
-    for (unsigned int i = 0; i < a.len; ++i) {
-        h ^= a.blob[i];
-        h *= 1099511628211ULL;
-    }
-    char buf[48];
-    snprintf(buf, sizeof buf, "\"%x-%08x%s\"", (unsigned)a.len, (unsigned)(h ^ (h >> 32)),
-             compressed ? "-g" : "-p");
-    slot = buf;
-    return slot;
-}
-
-int serveAsset(HttpRequest* req, HttpResponse* resp, WebAsset& a, http_content_type type) {
-    bool compressed = a.gzip && hvAcceptsEncoding(req->GetHeader("Accept-Encoding"), "gzip");
-    std::string etag = assetEtag(a, compressed);
-    resp->content_type = type;
-    resp->SetHeader("ETag", etag);
-    resp->SetHeader("Cache-Control", "no-cache");   // 每次复验；内容没变回 304 不带正文
-    resp->SetHeader("Vary", "Accept-Encoding");
-    if (req->GetHeader("If-None-Match") == etag) {
-        resp->status_code = HTTP_STATUS_NOT_MODIFIED;
-        return (int)HTTP_STATUS_NOT_MODIFIED;
-    }
-    if (compressed) {
-        resp->SetHeader("Content-Encoding", "gzip");
-        resp->body.assign((const char*)a.blob, a.len);
-        return 200;
-    }
-    if (!a.gzip) {
-        resp->body.assign((const char*)a.blob, a.len);
-        return 200;
-    }
-    std::lock_guard<std::mutex> lk(a.mu);
-    if (!a.plain_ready) a.plain_ready = gzipDecompress((const char*)a.blob, a.len, a.plain);
-    resp->body = a.plain;
-    return 200;
+bool sameOrigin(HttpRequest* req) {
+    return rtweb::originMatchesHost(req->GetHeader("Origin"), req->GetHeader("Host"));
 }
 
 } // namespace
@@ -216,7 +110,7 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
     if (g_server) return 0;
     std::string host;
     int port = 0;
-    if (!parseListen(listen, host, port, err)) return -1;
+    if (!rtweb::parseListen(listen, 8080, host, port, err)) return -1;
     if (host != "127.0.0.1" && host != "localhost" && host != "::1") {
         logf_w_("[agent] local web on %s:%d; file WebSocket access control is "
                 "same-origin only unless --file-token is configured",
@@ -230,7 +124,6 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
     auto* service = new HttpService;
     auto serveJsAsset = [](WebAsset& asset) {
         return [&asset](HttpRequest* req, HttpResponse* resp) {
-            resp->SetHeader("X-Content-Type-Options", "nosniff");
             return serveAsset(req, resp, asset, APPLICATION_JAVASCRIPT);
         };
     };

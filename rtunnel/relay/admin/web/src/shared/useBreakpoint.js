@@ -8,5 +8,7 @@ export function useBreakpoint() {
   onBeforeUnmount(() => window.removeEventListener('resize', onResize))
   const isPhone = computed(() => width.value < 600)
   const isTablet = computed(() => width.value < 960)
-  return { isPhone, isTablet }
+  // 侧栏/详情页做窄屏精简布局的阈值（<=760 隐藏次要列）
+  const isNarrow = computed(() => width.value <= 760)
+  return { isPhone, isTablet, isNarrow }
 }

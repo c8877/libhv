@@ -104,6 +104,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { text, fmtUptime } from '@/shared/utils.js'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, Connection, Monitor, Setting } from '@element-plus/icons-vue'
 import { api, getToken, setToken } from './api.js'
@@ -149,19 +150,7 @@ const endpointText = computed(() => {
   return d.endpoint || (d.endpoints && d.endpoints[0]) || ''
 })
 
-function text(v) {
-  return v === undefined || v === null || v === '' ? '-' : String(v)
-}
 
-function fmtUptime(s) {
-  s = Math.max(0, Number(s) || 0)
-  const d = Math.floor(s / 86400)
-  const h = Math.floor((s % 86400) / 3600)
-  const m = Math.floor((s % 3600) / 60)
-  if (d) return d + ' 天 ' + h + ' 小时'
-  if (h) return h + ' 小时 ' + m + ' 分'
-  return m + ' 分 ' + Math.floor(s % 60) + ' 秒'
-}
 
 function go(key) {
   if (key === 'device') return

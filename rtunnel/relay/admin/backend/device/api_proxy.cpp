@@ -298,22 +298,7 @@ int handleDeviceProxy(const AdminDeps& d, const HttpContextPtr& ctx) {
         if (!v.empty()) req += std::string(h) + ": " + v + "\r\n";
     }
     // Cookie：只转发本设备命名空间下的
-    std::string cookie = ctx->header("Cookie");
-    std::string cookieOut;
-    if (!cookie.empty()) {
-        std::string cprefix = "d_" + devid + "_" + port_s + "_";
-        size_t pos = 0;
-        while (pos < cookie.size()) {
-            size_t semi = cookie.find(';', pos);
-            std::string item = trim(cookie.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos));
-            if (item.compare(0, cprefix.size(), cprefix) == 0) {
-                if (!cookieOut.empty()) cookieOut += "; ";
-                cookieOut += item.substr(cprefix.size());
-            }
-            if (semi == std::string::npos) break;
-            pos = semi + 1;
-        }
-    }
+    std::string cookieOut = scopedForwardCookie(ctx->header("Cookie"), devid, port_s);
     if (!cookieOut.empty()) req += "Cookie: " + cookieOut + "\r\n";
     const std::string& body = ctx->body();
     if (!body.empty()) req += "Content-Length: " + std::to_string(body.size()) + "\r\n";

@@ -16,7 +16,6 @@
 import http.cookiejar
 import json
 import os
-import subprocess
 import sys
 import time
 import urllib.error
@@ -110,45 +109,23 @@ def wait_agent(base, devid, timeout=15):
 
 
 def main():
-    os.makedirs(LOG, exist_ok=True)
-    for name in ("admin.db", "admin.db-wal", "admin.db-shm"):
-        try:
-            os.remove(os.path.join(LOG, name))
-        except OSError:
-            pass
-    for name in ("agent1.json", "agent2.json"):
-        try:
-            os.remove(os.path.join(LOG, name))
-        except OSError:
-            pass
-
-    relay_port, admin_port = e2e.free_port(), e2e.free_port()
-    base = "http://127.0.0.1:%d" % admin_port
-
-    env = dict(os.environ)
-    env["LD_LIBRARY_PATH"] = LIB + ":" + env.get("LD_LIBRARY_PATH", "")
-    logs = {k: open(os.path.join(LOG, k + ".log"), "w") for k in ("relay", "agent1", "agent2")}
-    procs = []
+    filedir = e2e.prepare_dir(LOG, extra_remove=("agent1.json", "agent2.json"))
+    env = e2e.make_env()
+    procs, relay = [], None
     try:
-        relay = subprocess.Popen(
-            [os.path.join(BIN, "rtunnel-relay"), "--host", "127.0.0.1", "--port", str(relay_port),
-             "--drain-timeout", "300", "--admin", "127.0.0.1:%d" % admin_port,
-             "--admin-token", "admintok", "--admin-db", os.path.join(LOG, "admin.db"),
-             "--admin-file-dir", os.path.join(LOG, "files"), "--verbose"],
-            stdout=logs["relay"], stderr=subprocess.STDOUT, env=env)
-        procs.append(relay)
-        time.sleep(0.6)
-
-        agent1 = subprocess.Popen(
-            [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_port),
-             "--devid", "dev1", "--dtk", dev_cred.ensure(os.path.join(LOG, "admin.db"), "dev1"), "--allow-exec", ALLOW,
-             "--config-file", os.path.join(LOG, "agent1.json"), "--verbose"],
-            stdout=logs["agent1"], stderr=subprocess.STDOUT, env=env)
+        relay = e2e.start_relay(os.path.join(LOG, "admin.db"), os.path.join(LOG, "relay.log"),
+                                extra=["--drain-timeout", "300"], verbose=True, env=env,
+                                files_dir=filedir)
+        base = relay.base
+        e2e.wait_http(base)
+        agent1 = e2e.start_agent(relay, "dev1", os.path.join(LOG, "agent1.log"),
+                                 extra=["--allow-exec", ALLOW,
+                                        "--config-file", os.path.join(LOG, "agent1.json")],
+                                 verbose=True, env=env)
         procs.append(agent1)
-        agent2 = subprocess.Popen(
-            [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay_port),
-             "--devid", "dev2", "--dtk", dev_cred.ensure(os.path.join(LOG, "admin.db"), "dev2"), "--config-file", os.path.join(LOG, "agent2.json"), "--verbose"],
-            stdout=logs["agent2"], stderr=subprocess.STDOUT, env=env)
+        agent2 = e2e.start_agent(relay, "dev2", os.path.join(LOG, "agent2.log"),
+                                 extra=["--config-file", os.path.join(LOG, "agent2.json")],
+                                 verbose=True, env=env)
         procs.append(agent2)
 
         adm_op, _call = e2e.admin_client(base)
@@ -364,16 +341,9 @@ def main():
             e2e.check("exec: 审计主体不是 anonymous", hit[0].get("actor") != "anonymous", str(hit[0]))
     finally:
         for p in procs:
-            if p.poll() is None:
-                p.send_signal(15)
-        for p in procs:
-            try:
-                p.wait(timeout=5)
-            except Exception:
-                p.kill()
-        for f in logs.values():
-            f.close()
-
+            e2e.stop(p)
+        if relay is not None:
+            relay.stop()
 
 if __name__ == "__main__":
     main()

@@ -1,4 +1,5 @@
 // 设备网络与 IPC 快照采集（见 net_service.hpp）
+#include "agent_util.hpp"
 #include "net_service.hpp"
 
 #include <arpa/inet.h>
@@ -383,19 +384,6 @@ bool pushEntry(json& arr, const json& e, size_t& used, size_t budget, bool& trun
 
 // ---------------------------------------------------------------- IPC
 
-std::string runCmd(const char* cmd) {
-    FILE* fp = popen(cmd, "r");
-    if (!fp) return std::string();
-    std::string out;
-    char buf[8192];
-    while (out.size() < kMaxFile) {
-        size_t n = fread(buf, 1, sizeof buf, fp);
-        if (n == 0) break;
-        out.append(buf, n);
-    }
-    pclose(fp);
-    return out;
-}
 
 std::string jstr(const json& j, const char* key) {
     if (!j.is_object() || !j.contains(key)) return std::string();
@@ -473,10 +461,10 @@ json posixShm(size_t& used, size_t budget, bool& truncated) {
 }
 
 json ipcFromLsipc(int limit, bool with_proc, size_t& used, size_t budget, bool& truncated) {
-    json shm = firstArray(runCmd("lsipc -m -J 2>/dev/null"), "sharedmemory");
-    json msg = firstArray(runCmd("lsipc -q -J 2>/dev/null"), "messages");
-    json sem = firstArray(runCmd("lsipc -s -J 2>/dev/null"), "semaphores");
-    json limits = firstArray(runCmd("lsipc -J 2>/dev/null"), "ipclimits");
+    json shm = firstArray(agentRunCmd("lsipc -m -J 2>/dev/null", kMaxFile), "sharedmemory");
+    json msg = firstArray(agentRunCmd("lsipc -q -J 2>/dev/null", kMaxFile), "messages");
+    json sem = firstArray(agentRunCmd("lsipc -s -J 2>/dev/null", kMaxFile), "semaphores");
+    json limits = firstArray(agentRunCmd("lsipc -J 2>/dev/null", kMaxFile), "ipclimits");
 
     json o;
     o["source"] = "lsipc";

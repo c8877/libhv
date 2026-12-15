@@ -132,10 +132,11 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument } from '@element-plus/icons-vue'
-import { bytes } from '@/shared/utils.js'
+import { bytes, text } from '@/shared/utils.js'
 import { api } from '../api.js'
 import { capsOf } from '../perm.js'
 
@@ -151,7 +152,7 @@ const emit = defineEmits(['reload', 'open', 'opened'])
 
 const formRef = ref(null)
 const saving = ref(false)
-const narrow = ref(false)
+const { isNarrow: narrow } = useBreakpoint()
 const linkTouched = ref(false)
 const form = reactive({
   devid: props.devid || '',
@@ -182,9 +183,6 @@ const modeHint = computed(() => {
   return '工具里设置的波特率不会传到设备，实际参数以这里为准。关闭后重新打开会生成新的 PTY。'
 })
 
-function text(v) {
-  return v === undefined || v === null || v === '' ? '-' : String(v)
-}
 
 function paramText(t) {
   const par = t.parity === 1 ? 'E' : t.parity === 2 ? 'O' : 'N'
@@ -361,16 +359,10 @@ async function copy(v, what) {
   }
 }
 
-function onResize() {
-  narrow.value = window.innerWidth <= 760
-}
 
 onMounted(() => {
-  onResize()
-  window.addEventListener('resize', onResize)
   if (!props.devid && onlineDevices.value.length) form.devid = onlineDevices.value[0].devid
   syncLink()
 })
 
-onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 </script>

@@ -450,6 +450,7 @@ import DeployQuick from '@/components/DeployQuick.vue'
 import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 import { Api } from '@/shared/api.js'
 import { time } from '@/shared/utils.js'
+import { uploadFileChunked } from '@/shared/upload.js'
 
 const tab = ref('new')
 const hosts = ref([])
@@ -836,22 +837,6 @@ async function removeHost(row) {
 }
 
 // ---------------------------------------------------------------- 上传安装包
-async function putChunk(url, blob) {
-  const r = await fetch(url, {
-    method: 'POST',
-    body: blob,
-    headers: { 'X-Requested-With': 'fetch' },
-  })
-  if (!r.ok) {
-    let msg = 'HTTP ' + r.status
-    try {
-      const j = await r.json()
-      if (j && j.error) msg = j.error
-    } catch (e) { /* 非 JSON */ }
-    throw new Error(msg)
-  }
-}
-
 async function uploadPkg(opt) {
   const file = opt.file
   if (!/\.tar\.gz$/i.test(file.name)) {
@@ -862,22 +847,7 @@ async function uploadPkg(opt) {
   uploadPct.value = 0
   try {
     const base = '/api/v1/deploy/packages/' + encodeURIComponent(file.name)
-    const CHUNK = 8 * 1024 * 1024
-    if (file.size <= CHUNK) {
-      await putChunk(base, file)
-      uploadPct.value = 100
-    } else {
-      const uid = Math.random().toString(36).slice(2) + Date.now().toString(36)
-      let off = 0
-      while (off < file.size) {
-        const chunk = file.slice(off, off + CHUNK)
-        await putChunk(`${base}?append=1&upload=${uid}&offset=${off}`, chunk)
-        off += chunk.size
-        uploadPct.value = Math.round((off / file.size) * 100)
-      }
-      await putChunk(`${base}?finalize=1&upload=${uid}`, new Blob([]))
-      uploadPct.value = 100
-    }
+    await uploadFileChunked({ url: base, file, onProgress: (p) => { uploadPct.value = p } })
     await loadPkgs()
     const hit = pkgs.value.find((p) => p.name === file.name)
     form.package = hit ? hit.path : file.name

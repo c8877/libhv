@@ -373,8 +373,8 @@ def start_relay(db_path, log_path, admin_token="admintok", extra=None, verbose=F
     return Relay(proc, log, port, admin_port, db_path)
 
 
-def start_agent(relay, devid, log_path, extra=None, verbose=False, env=None):
-    """起 agent 并等它认证；dtk 用 dev_cred 写进 relay 的库。"""
+def spawn_agent(relay, devid, log_path, extra=None, verbose=False, env=None):
+    """起 agent（不等认证）；dtk 用 dev_cred 写进 relay 的库。需要断言被拒的用例用它。"""
     args = [os.path.join(BIN, "rtunnel-agent"), "--server", "127.0.0.1", "--port", str(relay.port),
             "--devid", devid, "--dtk", dev_cred.ensure(relay.db_path, devid)]
     if verbose:
@@ -382,10 +382,49 @@ def start_agent(relay, devid, log_path, extra=None, verbose=False, env=None):
     args += list(extra or [])
     log = open(log_path, "w")
     proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, env=env or dict(os.environ))
+    log.close()
+    return proc
+
+
+def start_agent(relay, devid, log_path, extra=None, verbose=False, env=None):
+    """起 agent 并等它认证成功。"""
+    proc = spawn_agent(relay, devid, log_path, extra=extra, verbose=verbose, env=env)
     if not wait_log(log_path, "authenticated", 20):
         stop(proc)
-        log.close()
         raise RuntimeError("agent %s 没有认证成功，见 %s" % (devid, log_path))
+    return proc
+
+
+def prepare_dir(logdir, extra_remove=()):
+    """清空上一次的库与配置并建文件仓库目录；返回 files 目录路径。"""
+    os.makedirs(logdir, exist_ok=True)
+    for name in ("admin.db", "admin.db-wal", "admin.db-shm") + tuple(extra_remove):
+        try:
+            os.remove(os.path.join(logdir, name))
+        except OSError:
+            pass
+    filedir = os.path.join(logdir, "files")
+    os.makedirs(filedir, exist_ok=True)
+    return filedir
+
+
+def make_env():
+    """带共享库路径的子进程环境（e2e.py 默认优先 build_static，也兼容 build）。"""
+    env = dict(os.environ)
+    if LIB:
+        env["LD_LIBRARY_PATH"] = LIB + ":" + env.get("LD_LIBRARY_PATH", "")
+    return env
+
+
+def start_client(relay, token, socks_port, log_path, extra=None, env=None):
+    """起 rtunnel-client（带 SOCKS），返回进程。调用方等端口就绪后使用。"""
+    port = relay.port if hasattr(relay, "port") else relay
+    args = [os.path.join(BIN, "rtunnel-client"), "--server", "127.0.0.1", "--port", str(port),
+            "--token", token, "--socks5", "127.0.0.1:%d" % socks_port, "--verbose"]
+    args += list(extra or [])
+    log = open(log_path, "w")
+    proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, env=env or make_env())
+    log.close()
     return proc
 
 

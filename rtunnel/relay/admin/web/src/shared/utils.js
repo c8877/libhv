@@ -147,3 +147,31 @@ export async function copyText(text, okMsg = '已复制') {
     ElMessage.warning('复制失败，请手动选择')
   }
 }
+
+// 插件版本比较：各段按数字比，缺失段当 0（1.2.10 > 1.2.9）
+export function cmpVersion(a, b) {
+  const pa = String(a || '').split(/[^0-9]+/).filter(Boolean).map(Number)
+  const pb = String(b || '').split(/[^0-9]+/).filter(Boolean).map(Number)
+  const n = Math.max(pa.length, pb.length)
+  for (let i = 0; i < n; i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0)
+    if (d) return d
+  }
+  return 0
+}
+
+// 表格/详情里空值统一显示为 '-'（undefined/null/空串）
+export function text(v) {
+  return v === undefined || v === null || v === '' ? '-' : String(v)
+}
+
+// 运行时长：天/小时/分/秒，按最大非零单位取两段
+export function fmtUptime(s) {
+  s = Math.max(0, Number(s) || 0)
+  const d = Math.floor(s / 86400)
+  const h = Math.floor((s % 86400) / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  if (d) return d + ' 天 ' + h + ' 小时'
+  if (h) return h + ' 小时 ' + m + ' 分'
+  return m + ' 分 ' + Math.floor(s % 60) + ' 秒'
+}

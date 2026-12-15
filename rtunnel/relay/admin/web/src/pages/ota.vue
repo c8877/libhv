@@ -159,6 +159,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute } from 'vue-router'
 import { Api } from '@/shared/api.js'
 import { NUM_ORDERS, TEXT_ORDERS, sortByOrder } from '@/shared/tableSort.js'
+import { checkPresetRows, selectPageRows } from '@/shared/device-select.js'
 import { bytes } from '@/shared/utils.js'
 import {
   taskCanCancel as canCancel, taskCanRetry as canRetry, taskPercent,
@@ -226,25 +227,13 @@ function ts(ms) {
   return new Date(Number(ms)).toLocaleString()
 }
 
-// 本页取消的删、本页选中的加，别的页保留（表格开了 reserve-selection）
 function onSelect(rows) {
-  const picked = new Set(rows.map((r) => r.devid))
-  const next = new Set(selected.value)
-  for (const id of pageRows.value.map((r) => r.devid)) {
-    if (!picked.has(id)) next.delete(id)
-  }
-  picked.forEach((id) => next.add(id))
-  selected.value = next
+  selected.value = selectPageRows(selected.value, pageRows.value, rows)
 }
 
 // 预选设备可能不在当前页：只给渲染出来的行打勾；架构不匹配的行由 selectable 拦住
 function applyPreset() {
-  if (!preset.size || !devTable.value) return
-  for (const row of pageRows.value) {
-    if (preset.has(row.devid) && selectable(row)) {
-      devTable.value.toggleRowSelection(row, true)
-    }
-  }
+  checkPresetRows(devTable.value, pageRows.value, preset, selectable)
 }
 
 async function loadFiles() {

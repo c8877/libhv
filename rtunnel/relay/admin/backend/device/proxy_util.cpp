@@ -125,6 +125,27 @@ std::string lower(std::string s) {
     return s;
 }
 
+std::string scopedForwardCookie(const std::string& cookie, const std::string& devid,
+                                const std::string& port_s) {
+    if (cookie.empty()) return std::string();
+    std::string cprefix = "d_" + devid + "_" + port_s + "_";
+    std::string out;
+    size_t pos = 0;
+    while (pos < cookie.size()) {
+        size_t semi = cookie.find(';', pos);
+        std::string item = trim(cookie.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos));
+        size_t b = item.find_first_not_of(" \t");
+        if (b != std::string::npos) item = item.substr(b);
+        if (item.compare(0, cprefix.size(), cprefix) == 0) {
+            if (!out.empty()) out += "; ";
+            out += item.substr(cprefix.size());
+        }
+        if (semi == std::string::npos) break;
+        pos = semi + 1;
+    }
+    return out;
+}
+
 std::string trim(const std::string& s) {
     return hv::trim(s);
 }

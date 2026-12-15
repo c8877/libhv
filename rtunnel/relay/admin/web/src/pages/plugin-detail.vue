@@ -219,7 +219,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
-import { bytesIec as bytes, timeShort as fmtTime } from '@/shared/utils.js'
+import { bytesIec as bytes, timeShort as fmtTime, cmpVersion } from '@/shared/utils.js'
 import { can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import MarkdownView from '@/components/MarkdownView.vue'
@@ -261,21 +261,11 @@ const shownVersions = computed(() => (archFilter.value === '__all'
 // 设备版本对比：仓库里是「有什么」，这里回答「谁在用哪一版」
 const cmp = reactive({ open: false, busy: false, rows: [], summary: '' })
 
-function cmpVer(a, b) {
-  const pa = String(a || '').split(/[^0-9]+/).filter(Boolean).map(Number)
-  const pb = String(b || '').split(/[^0-9]+/).filter(Boolean).map(Number)
-  const n = Math.max(pa.length, pb.length)
-  for (let i = 0; i < n; i++) {
-    const d = (pa[i] || 0) - (pb[i] || 0)
-    if (d) return d
-  }
-  return 0
-}
 
 function stateOf(cur) {
   if (!cur) return '未安装'
   if (!latest.value) return '仓库无版本'
-  const d = cmpVer(cur, latest.value.version)
+  const d = cmpVersion(cur, latest.value.version)
   if (d === 0) return '已是最新'
   return d < 0 ? '可升级' : '高于仓库'
 }

@@ -202,10 +202,11 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Plus, TopRight } from '@element-plus/icons-vue'
-import { agoText as ago, bytes } from '@/shared/utils.js'
+import { agoText as ago, bytes, text } from '@/shared/utils.js'
 import { api } from '../api.js'
 import { capsOf } from '../perm.js'
 import TtyManager from '../components/TtyManager.vue'
@@ -218,7 +219,7 @@ const emit = defineEmits(['reload', 'open', 'settings'])
 const formRef = ref(null)
 const dialog = ref(false)
 const saving = ref(false)
-const narrow = ref(false)
+const { isNarrow: narrow } = useBreakpoint()
 const devices = ref([])
 const last = ref(null)
 
@@ -264,9 +265,6 @@ function nameOf(devid) {
   return d ? d.name : ''
 }
 
-function text(v) {
-  return v === undefined || v === null || v === '' ? '-' : String(v)
-}
 
 function usedPorts() {
   const used = new Set()
@@ -394,15 +392,9 @@ function openUrl(row) {
   window.open('http://' + host + ':' + port + '/', '_blank', 'noopener')
 }
 
-function onResize() {
-  narrow.value = window.innerWidth <= 760
-}
 
 onMounted(() => {
-  onResize()
-  window.addEventListener('resize', onResize)
   loadDevices()
 })
 
-onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 </script>
