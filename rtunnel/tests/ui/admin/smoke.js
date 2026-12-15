@@ -49,21 +49,24 @@ const h = require('../lib/harness')
     (sysClip.match(/设备指纹：([0-9a-f]{32,})/) || [])[1] !== undefined,
     sysClip.slice(0, 140))
 
-  // 粘性头：概览可能不足一屏，切到文件页再滚动
+  // 摘要头与页签跟随页面滚动，不能吸顶固定
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '文件' }).click()
   await p.waitForTimeout(1200)
   await p.setViewportSize({ width: 1440, height: 700 })
   await p.evaluate(() => { const el = document.querySelector('.page'); if (el) el.scrollTop = 700 })
   await p.waitForTimeout(500)
-  const sticky = await p.evaluate(() => {
+  const headScroll = await p.evaluate(() => {
     const pg = document.querySelector('.page')
+    const el = document.querySelector('.dev-sticky')
     return {
       pageScroll: Math.round(pg.scrollTop),
-      pageTop: Math.round(pg.getBoundingClientRect().top),
-      stickyTop: Math.round(document.querySelector('.dev-sticky').getBoundingClientRect().top),
+      headTop: Math.round(el.getBoundingClientRect().top),
+      pos: getComputedStyle(el).position,
     }
   })
-  h.check('摘要吸顶', sticky.pageScroll > 0 && Math.abs(sticky.stickyTop - sticky.pageTop) <= 2, sticky)
+  h.check('摘要头随页面滚动',
+    headScroll.pageScroll > 0 && headScroll.pos !== 'sticky' && headScroll.pos !== 'fixed' &&
+      headScroll.headTop < 0, headScroll)
   await p.evaluate(() => { const el = document.querySelector('.page'); if (el) el.scrollTop = 0 })
   await p.waitForTimeout(300)
   await p.setViewportSize({ width: 1440, height: 1000 })

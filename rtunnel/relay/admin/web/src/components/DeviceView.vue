@@ -1470,14 +1470,8 @@ onBeforeUnmount(() => { stopTimer() })
 /* ---- 设备摘要 + 主 tab + 概览 ---- */
 .offline-tip { margin: 0 0 12px; }
 .fp { font-size: 12px; cursor: help; }
-.dev-sticky {
-  position: sticky;
-  top: calc(-1 * var(--page-pad, 24px));
-  z-index: 30;
-  background: var(--el-bg-color-page);
-  padding-top: var(--page-pad, 24px);
-  margin-top: calc(-1 * var(--page-pad, 24px));
-}
+/* 设备摘要与页签跟随页面滚动，不再吸顶固定（吸顶会一直占住视口） */
+.dev-sticky { position: static; }
 .dev-head { padding: 12px 18px; margin-bottom: 8px; }
 .dh-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .dh-top h2 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: 0.01em; }
