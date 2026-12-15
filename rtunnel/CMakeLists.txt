@@ -508,6 +508,13 @@ target_include_directories(rtunnel-api-input-test PRIVATE
 add_executable(rtunnel-acl-test tests/acl_test.cpp relay/relay_acl.cpp)
 target_include_directories(rtunnel-acl-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(rtunnel-acl-test rtunnel_common)
+# 目录归档流往返：fs_archive 写 → gzip 解压 → ota_pkg 解包，内容与权限一致
+add_executable(rtunnel-fs-archive-test tests/fs_archive_test.cpp
+               agent/fs_archive.cpp agent/ota_pkg.cpp)
+target_include_directories(rtunnel-fs-archive-test PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR}
+                           ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_link_libraries(rtunnel-fs-archive-test rtunnel_gzip)
 # Cookie 请求头兜底解析：按名取值与空白/重复项规则
 add_executable(rtunnel-cookie-util-test tests/cookie_util_test.cpp)
 target_include_directories(rtunnel-cookie-util-test PRIVATE

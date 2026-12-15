@@ -179,6 +179,18 @@ int main() {
         expect(stat((base + "/big/big").c_str(), &st) != 0, "oversized file not created");
     }
 
+    // 5b) 条目数上限：超过 MAX_ENTRIES 直接拒绝
+    {
+        std::string many;
+        for (int i = 0; i < 4097; ++i) many += entry("f" + std::to_string(i), "");
+        many += endBlocks();
+        std::string dir = base + "/many";
+        rtopkg::removeTree(dir);
+        err.clear();
+        expect(!extractOk(many, dir, err), "reject too many entries");
+        expect(err == "too many entries", "too many entries message");
+    }
+
     // 6) 缺少结束块：不能让半截包算成功
     {
         std::string tar = entry("a", "x");
