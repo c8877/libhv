@@ -222,7 +222,7 @@ if (NOT CMAKE_CROSSCOMPILING)
 endif()
 ```
 
-- 新的 `plugin.json` / `README.md` 会自动随 `stage_plugins.sh` 进包；不要手写复制步骤。
+- 新的 `plugin.json` / `README.md` 会自动随 `build_plugins.sh` 进包；不要手写复制步骤。
 - 新插件还要登记到两处：`RTUNNEL_PLUGIN_DESCS`（版本一致性校验）与
   `agent/sysop_route.cpp`（如果它要走系统运维的 op 分发）。页签顺序与分类**不用登记**：
   在 `kUi` 里写 `"order": 120, "category": "运维"` 即可，前端按 `order` 排、命令面板按分类分组。

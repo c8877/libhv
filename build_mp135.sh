@@ -47,12 +47,10 @@ else
     echo "warning: 没有 build_mp135/bin/rtunnel-client，包里不带 client" >&2
     rm -f build/deploy/agent/bin/rtunnel-client
 fi
-# 插件：源码树里的 plugin.json/README.md 与交叉产物一起收集，两份变体共用
-bash rtunnel/deploy/stage_plugins.sh build_mp135 build/deploy/agent/plugins
-bash rtunnel/deploy/stage_plugins.sh build_mp135 build/deploy/agent-web/plugins
-while IFS= read -r so; do
-    "${STRIP}" --strip-all "$so"
-done < <(find build/deploy/agent/plugins build/deploy/agent-web/plugins -type f -name 'lib*.so')
+# 插件：走统一入口 build_plugins.sh（-Os、strip、导出符号/架构/libhv 校验），
+# 产物直接落到两份 agent 暂存目录的 plugins/ 下（package_agent 从 <deploy>/<variant>/plugins 收集）。
+bash rtunnel/deploy/build_plugins.sh --arch armv7l --out build/deploy/agent
+bash rtunnel/deploy/build_plugins.sh --arch armv7l --out build/deploy/agent-web
 install -m 0644 rtunnel/deploy/agent/rtunnel-agent.service     build/deploy/agent/service/rtunnel-agent.service
 install -m 0644 rtunnel/deploy/agent/rtunnel-agent.service     build/deploy/agent-web/service/rtunnel-agent.service
 file build/deploy/agent/bin/rtunnel-agent build/deploy/agent-web/bin/rtunnel-agent \

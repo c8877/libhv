@@ -199,7 +199,7 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - 插件版本独立于 agent 版本、随内容递增（各插件版本见 `plugin.json`）：改插件实现就同步改
   `plugins/<id>/plugin.json` 与描述符里的版本，否则仓库里永远只有 1.0.0，设备也永远显示「随包」。
 - 插件包与随包插件都带 `plugin.json`/`README.md`：CMake 构建后复制到
-  `<build>/plugins/<id>/`，打包用 `deploy/stage_plugins.sh` 收集，缺文档时设备端没有说明。
+  `<build>/plugins/<id>/`，打包统一用 `deploy/build_plugins.sh --out <dir>` 收集（校验+strip），缺文档时设备端没有说明。
 
 ## 管理面后端约定（rtunnel/relay/admin/backend）
 
