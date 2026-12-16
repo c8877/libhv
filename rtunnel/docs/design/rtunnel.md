@@ -351,9 +351,6 @@ sequenceDiagram
 | `0x20` | `FILE_ACK` | C→B | `str json {ok,received,error}` |
 | `0x21` | `FILE_CHECK_REQ` | B→C | `str dir + str name` |
 | `0x22` | `FILE_CHECK_ACK` | C→B | `str json {exists,size,sha256,error}` |
-| `0x29` | `TTY_LIST_REQ` | B→C | 空：请求串口列表 |
-| `0x2A` | `TTY_LIST_ACK` | C→B | `str json [{path,by_id}]` |
-| `0x2B` | `TTY_CFG_SET` | B→C | `str json [{path,enabled,baud,data_bits,parity,stop_bits}]` |
 | `0x2C` | `METRICS_CFG` | B→C | `str json` 采样配置 |
 | `0x2D` | `METRICS_STATUS` | C→B | `str json {applied,error}` |
 | `0x2E` | `METRICS_QUERY` | B→C | `str json {series,since_ts}`，sid 为请求号 |
@@ -601,7 +598,7 @@ StreamMeta { a_conn_id, a_sid, c_conn_id, c_sid, state, opened_at }
     不同路径、不同设备互不影响；每条流仍有独立 sid 与 credit，多路串口不会互相阻塞。
 - **撤权即时性**：令牌吊销/轮换、账号停用/删除、权限组变更都会让 relay 关闭该主体的
   已建立连接（含其下所有流），客户端必须重新认证；新流在 `OPEN` 时按当前规则重新判定。
-  管理台自己的 WebSocket（终端/串口/文件/服务/设备代理）同样登记了所属账号与 atk 令牌：
+  管理台自己的 WebSocket（终端/插件流/文件/设备代理）同样登记了所属账号与 atk 令牌：
   账号停用/删除、改密、角色变更、令牌停用/轮换/吊销立即断开；权限组或授权对象变更时
   只断开**有效权限变小**的账号（扩容、改名不打断），页面需重新握手。
 - **审计**：管理动作记录真实操作者（用户名`#id`、atk/rtk 令牌 id、角色、来源 IP），
@@ -673,7 +670,7 @@ HTTP/WS 路由以构建期生成的 `openapi.json` 为准（管理台「接口�
   `/install/:token`。
 - `/install/{token}`、`/{token}/pkg`、`/{token}/register` 用 `purpose=install` 的临时 atk，
   不走管理鉴权，只能取安装包、登记设备指纹，到期失效。
-- WebSocket：`/ws/shell`、`/ws/tty/{devid}/{alias}`、`/ws/fs/{devid}`、`/ws/plugin-rpc/{devid}`；
+- WebSocket：`/ws/shell`、`/ws/fs/{devid}`、`/ws/plugin/{devid}/{plugin}/{op}`、`/ws/plugin-rpc/{devid}`；
   浏览器用会话 Cookie，脚本用 `Authorization: Bearer`。WS 没有 `HttpContext`，身份在 open 时
   解析一次并存进会话。
 - 列表的筛选/分页/排序规则见 [`../relay/admin.md`](../relay/admin.md)；权限点与页面入口也以
@@ -1200,7 +1197,7 @@ JSONL 字段：`at / actor_type / actor / action / target_type / target_id / res
 - 不给模型“万能 exec”：没有白名单就不可用，也不提供 shell 模式
 - 模型只能提议动作，授权仍由权限组判定；不因“是 AI”而放宽资源键
 
-### 13.14 事件流与分钟级指标（AI 的“感知面”）
+### 13.14 事件流（AI 的“感知面”）
 
 执行面解决“能动手”，这一层解决“不用轮询也知道发生了什么、过去怎么走的”。
 
@@ -1225,34 +1222,10 @@ client ──GET /api/v1/events (Cookie 或 Bearer)──▶ admin
   定时器里绝不读 `tl_actor`（会被同线程其它请求覆盖）。受限账号只收自己设备的事件，
   审计事件按 `target_type=device` 过滤，其余一律不下发
 
-#### 分钟级指标 `GET /api/v1/agents/:devid/metrics/history`
-
-```
-relay（30s tick）── SYSINFO_REQ(mode=1) ──▶ agent
-relay ◀── SYSINFO（增量：cpu/负载/内存/网卡）── agent
-relay: sampleMetrics() 按 60s 节流 → metric_pending
-admin worker（500ms）→ metrics_minute 表（按 devid+分钟去重）
-```
-
-| 列 | 含义 |
-|---|---|
-| `cpu` | CPU 使用率（%） |
-| `mem` / `mem_total` | 已用 / 总内存（KB，`mem = total - available`） |
-| `load1` | 1 分钟负载 |
-| `rx` / `tx` | 全部网卡累计收/发字节（单调计数，分桶取最大值） |
-
-- 采样来自 relay 已缓存的 sysinfo：管理台看页面时也会触发采样，但 60s 节流保证不会多写
-- 保留 `metrics.retention_days`（默认 7 天，1–90），管理 worker 每小时清理一次
-- 查询支持 `from/to/step`：`step` 按 60 对齐，`step>60` 时按桶平均（rx/tx 取最大值），
-  单次区间最大 31 天；`from` 默认 `to-6h`
-- 这是趋势、异常检测与容量预测的数据源；`usage_daily` 只覆盖计费口径，两者不重叠
-
 #### 前端
 
 - 「概览」新增「实时事件」面板：`EventSource('/api/v1/events')`，新事件在上、最多 100 条，
   断线由浏览器自动重连并带 `Last-Event-ID`
-- 「设备 → 采样曲线」新增「relay 分钟采样 · 近 6 小时」：读 `metrics/history`，
-  不依赖 agent 环形缓冲，关掉页面/重连后历史仍在
 
 ### 13.15 OpenAPI 与 MCP（AI 的工具契约）
 
@@ -1450,7 +1423,7 @@ N 项数据…模型没有给出总结”），保证 `reply` 不为空——前
 |---|---|---|
 | `list_devices` | `res_devices` + relay 在线表 + caps | 有哪些设备、哪台离线、版本/架构 |
 | `device_detail` | relay `findAgent` + `sysinfo_last` + caps | 单机负载/内存/流/端口/能力 |
-| `device_metrics` | `metrics_minute` | 过去几小时 CPU/内存/负载趋势 |
+| `device_metrics` | agent 采样环形缓冲（经 relay `METRICS_QUERY`） | 设备在线时的 CPU/内存/负载采样曲线 |
 | `recent_audit` | `audit.log` 环形缓冲 | 谁改了什么、谁连过设备 |
 | `recent_operations` | `operations` | 命令执行与审批结果（含自愈触发） |
 | `usage_summary` | `usage_daily` | 流量/会话/在线时长 |

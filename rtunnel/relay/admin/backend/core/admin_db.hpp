@@ -410,12 +410,6 @@ public:
     // 自愈触发的作业流水（actor_type=playbook），最近的在前
     bool playbookFires(int limit, std::string& json_out);
 
-    // 分钟级设备指标：relay 每分钟一条，按 (devid,ts_min) 去重
-    bool metricsAppend(const std::string& json_in, int& rows, std::string& err);
-    bool metricsQuery(const std::string& devid, long long from_ms, long long to_ms,
-                      int step_sec, std::string& json_out, std::string& err);
-    bool metricsPrune(long long before_ms, int& n);
-
     // 租户：计费与设备归属边界（默认租户 id=1）
     bool tenantList(std::string& json_out);
     bool tenantCreate(const std::string& name, const std::string& note, const std::string& by,
@@ -585,20 +579,11 @@ public:
                          const std::string& actor, long long& revision, std::string& err);
     bool metricSeriesDevids(std::vector<std::string>& out);
     bool metricSeriesAck(const std::string& devid, long long revision);
-    bool ttyList(const std::string& devid, std::string& json_out);
     // 系统运维条目的显示名称与备注（relay 侧元数据）；name/note 都为空时删除该行
     bool pluginMetaList(const std::string& devid, std::string& json_out);
     bool pluginMetaSet(const std::string& devid, const std::string& scope, const std::string& item_key,
                       const std::string& name, const std::string& note,
                       const std::string& by, long long now_ms, std::string& err);
-    bool ttyDevids(std::vector<std::string>& out);
-    bool ttyUpsert(const std::string& devid, const std::string& path, const std::string& alias,
-                   int enabled, int baud, int data_bits, const std::string& parity, int stop_bits,
-                   const std::string& roles, const std::string& actor, std::string& err);
-    bool ttyDelete(const std::string& devid, const std::string& path, std::string& err);
-    bool ttyResolve(const std::string& devid, const std::string& alias_or_path,
-                    std::string& path, int& baud, int& data_bits,
-                    std::string& parity, int& stop_bits, bool& enabled);
 
     bool deviceList(std::vector<std::string>& out);
 

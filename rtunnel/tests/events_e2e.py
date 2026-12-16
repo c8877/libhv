@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""事件流（SSE）与分钟级指标。
+"""事件流（SSE）。
 
 覆盖：
   - /api/v1/events 首帧 hello、设备上下线、会话建立/结束、审计事件
   - Last-Event-ID 续传（只返回 cursor 之后的事件）
   - 受限账号只看自己设备的事件
-  - /api/v1/agents/:devid/metrics/history 采样点、分桶与参数校验
   - agent 重启后 device.offline + device.online
 """
 
@@ -15,8 +14,6 @@ import os
 import socket
 import sys
 import time
-import urllib.error
-import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -109,18 +106,6 @@ def sse_status(port, atk):
     r.read()
     conn.close()
     return r.status
-
-
-def bearer_get(base, path, token):
-    req = urllib.request.Request(base + path, headers={"Authorization": "Bearer " + token})
-    try:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return r.status, json.loads(r.read().decode() or "{}")
-    except urllib.error.HTTPError as e:
-        try:
-            return e.code, json.loads(e.read().decode() or "{}")
-        except Exception:
-            return e.code, {}
 
 
 def wait_agent(base, devid, timeout=15):
@@ -226,44 +211,7 @@ def main():
         e2e.check("events: 续传只返回 cursor 之后的事件",
                   bool(ids) and all(i > cursor for i in ids), "ids=%s cursor=%s" % (ids, cursor))
 
-        # 5) 分钟级指标：订阅驱动。查一次 history 即订阅，之后按采样间隔出点。
-        #    把间隔调到 5s，省掉等一分钟。
-        call("PUT", "/api/v1/settings", {"metrics.sample_interval_s": "5"})
-        now_ms = int(time.time() * 1000)
-        deadline = time.time() + 30
-        hist, pts = {}, []
-        while time.time() < deadline:
-            code, hist = bearer_get(base, "/api/v1/agents/dev1/metrics/history?from=%d&to=%d&step=60"
-                                    % (now_ms - 900000, now_ms + 60000), atk)
-            pts = hist.get("points", []) if isinstance(hist, dict) else []
-            if code == 200 and pts:
-                break
-            time.sleep(2)
-        e2e.check("metrics: 历史查询成功", code == 200 and hist.get("devid") == "dev1",
-                  "code=%d body=%s" % (code, str(hist)[:160]))
-        e2e.check("metrics: 订阅后出采样点", len(pts) >= 1, "points=%d" % len(pts))
-        call("PUT", "/api/v1/settings", {"metrics.sample_interval_s": "60"})
-        if pts:
-            p = pts[-1]
-            e2e.check("metrics: 字段完整",
-                      all(k in p for k in ("ts", "cpu", "mem", "mem_total", "load1", "rx", "tx")),
-                      str(p)[:200])
-            e2e.check("metrics: cpu 在 0-100", 0 <= p.get("cpu", -1) <= 100, str(p.get("cpu")))
-        code, hist5 = bearer_get(base, "/api/v1/agents/dev1/metrics/history?from=%d&to=%d&step=300"
-                                 % (now_ms - 900000, now_ms + 60000), atk)
-        bpts = hist5.get("points", [])
-        e2e.check("metrics: 分桶生效",
-                  all(int(x["ts"]) % 300000 == 0 for x in bpts), str([x["ts"] for x in bpts])[:160])
-
-        # 6) 参数校验：起点晚于终点、区间超过 31 天都拒
-        code, r = bearer_get(base, "/api/v1/agents/dev1/metrics/history?from=%d&to=%d&step=60"
-                             % (now_ms + 3600000, now_ms), atk)
-        e2e.check("metrics: 起点晚于终点被拒", code == 400, "code=%d r=%s" % (code, str(r)[:100]))
-        code, r = bearer_get(base, "/api/v1/agents/dev1/metrics/history?from=%d&to=%d&step=60"
-                             % (now_ms - 40 * 86400000, now_ms), atk)
-        e2e.check("metrics: 区间过大被拒", code == 400, "code=%d r=%s" % (code, str(r)[:100]))
-
-        # 7) 受限账号：只能看到自己设备的事件
+        # 5) 受限账号：只能看到自己设备的事件
         t = call("POST", "/api/v1/tenants", {"name": "evt-tenant"})
         acc = call("POST", "/api/v1/client-accounts", {"username": "evtlow", "tenant_id": t["id"]})
         call("PUT", "/api/v1/permission/devices/nobody",
@@ -284,7 +232,7 @@ def main():
                                                       "stream.open", "stream.close", "audit")]
         e2e.check("events: 受限账号收不到别的设备事件", not leaked, str(leaked)[:200])
 
-        # 8) 设备重启 → 离线 + 上线
+        # 6) 设备重启 → 离线 + 上线
         agent.send_signal(15)
         try:
             agent.wait(timeout=5)

@@ -5,7 +5,6 @@ export const DEVICE_TABS = [
   { name: 'overview', label: '概览', icon: 'Odometer', kw: 'overview 状态 总览 cpu 内存 负载' },
   { name: 'file', label: '文件', icon: 'FolderOpened', kw: 'file 文件 目录 上传 下载' },
   { name: 'monitor', label: '监控', icon: 'TrendCharts', kw: 'monitor 监控 指标 曲线' },
-  { name: 'tty', label: '串口', icon: 'Link', kw: 'tty serial 串口 波特率' },
   { name: 'caps', label: '能力', icon: 'Cpu', kw: 'caps 能力 权限 字典' },
   { name: 'plugins', label: '插件', icon: 'Box', kw: 'plugin 插件 扩展 安装 卸载 重载' },
 ]
@@ -15,7 +14,6 @@ export const TAB_GROUPS = [
   { key: 'state', label: '状态', items: ['overview', 'monitor'] },
   { key: 'data', label: '数据', items: ['file'] },
   { key: 'system', label: '系统', items: ['plugins'] },
-  { key: 'periph', label: '外设', items: ['tty'] },
   { key: 'meta', label: '信息', items: ['caps'] },
 ]
 
@@ -58,7 +56,7 @@ export const PERIPHERAL_GROUPS = [
   { name: 'spi', label: 'SPI', kw: 'spi spidev 片选' },
 ]
 
-// 监控页的分段视图（串口页签走 tab=tty，不在这里）
+// 监控页的分段视图
 export const MONITOR_VIEWS = [
   { label: '曲线', value: 'series' },
   { label: '采样配置', value: 'metric' },

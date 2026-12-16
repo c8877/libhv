@@ -164,11 +164,6 @@ void adminWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, const H
         handleDeviceWsOpenIn(d, channel, req);
         return;
     }
-    if (req->path.compare(0, 8, "/ws/tty/") == 0) {
-        // 缺少 /<alias> 时鉴权不会执行，必须显式断开，避免留下空连接
-        if (!handleTtyWsOpenIn(d, channel, req)) channel->close();
-        return;
-    }
     if (req->path.compare(0, 7, "/ws/fs/") == 0) {
         handleFsWsOpenIn(d, channel, req);
         return;
@@ -235,7 +230,6 @@ void adminWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, const H
 void adminWsMessage(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg) {
     if (handlePluginRpcWsMessageIn(d, channel, msg)) return;
     if (handlePluginWsMessageIn(d, channel, msg)) return;
-    if (handleTtyWsMessageIn(d, channel, msg)) return;
     if (handleAgentWsMessageIn(d, channel, msg)) return;
     if (handleDeviceWsMessageIn(d, channel, msg)) return;
     std::shared_ptr<TerminalSession> s;
@@ -274,7 +268,6 @@ void adminWsClose(const AdminDeps& d, const WebSocketChannelPtr& channel) {
     unregisterConsoleWsOf(d, channel.get());
     if (handlePluginRpcWsCloseIn(d, channel)) return;
     if (handlePluginWsCloseIn(d, channel)) return;
-    if (handleTtyWsCloseIn(d, channel)) return;
     if (handleAgentWsCloseIn(d, channel)) return;
     if (handleDeviceWsCloseIn(d, channel)) return;
     std::shared_ptr<TerminalSession> s;

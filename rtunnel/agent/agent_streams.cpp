@@ -208,6 +208,9 @@ static int configureSerialFd(int fd, uint32_t baud, int db, int par, int stop, s
     cfmakeraw(&tio);
     speed_t sp = B115200;
     switch (baud) {
+    case 1200: sp = B1200; break;
+    case 2400: sp = B2400; break;
+    case 4800: sp = B4800; break;
     case 9600: sp = B9600; break;
     case 19200: sp = B19200; break;
     case 38400: sp = B38400; break;
@@ -482,9 +485,35 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
         }
 
         if (kind == "tty") {
-            std::string path = sj.value("path", std::string());
-            long long baud = sj.value("baud", 115200LL);
-            bool readonly = sj.value("readonly", false);
+            auto jint = [&](const char* k, long long def) -> long long {
+                auto it = sj.find(k);
+                if (it == sj.end()) return def;
+                if (it->is_number_integer()) return it->get<long long>();
+                if (it->is_number_unsigned()) return (long long)it->get<unsigned long long>();
+                return def;
+            };
+            auto jbool = [&](const char* k, bool def) -> bool {
+                auto it = sj.find(k);
+                return (it != sj.end() && it->is_boolean()) ? it->get<bool>() : def;
+            };
+            auto jstr = [&](const char* k, const char* def) -> std::string {
+                auto it = sj.find(k);
+                return (it != sj.end() && it->is_string()) ? it->get<std::string>() : std::string(def);
+            };
+            std::string path = jstr("path", "");
+            long long baud = jint("baud", 115200LL);
+            int db = (int)jint("data_bits", 8);
+            std::string ps = jstr("parity", "N");
+            int stop = (int)jint("stop_bits", 1);
+            bool monitor = jbool("monitor", false);
+            bool takeover = jbool("takeover", false);
+            bool readonly = jbool("readonly", false);
+            int par = (ps == "E" || ps == "e") ? 1 : (ps == "O" || ps == "o") ? 2 : 0;
+            if ((ps != "N" && ps != "E" && ps != "O") || db < 5 || db > 8 || (stop != 1 && stop != 2) ||
+                monitor && takeover) {
+                sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "bad tty parameters");
+                return;
+            }
             // 只允许真实串口设备，避免插件把 /dev/mem 之类当“串口”打开
             bool okPath = path.rfind("/dev/tty", 0) == 0 || path.rfind("/dev/serial/", 0) == 0 ||
                           path.rfind("/dev/rfcomm", 0) == 0 || path.rfind("/dev/pts/", 0) == 0;
@@ -492,9 +521,58 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
                 sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, "tty path not allowed");
                 return;
             }
+            if (streamFind(f->sid) != NULL) {
+                sendOpenFail(f->sid, rtnp::PROTOCOL_ERROR, "sid in use");
+                return;
+            }
+            if (monitor) {
+                LocalStream* target = nullptr;
+                for (LocalStream* it = streams; it; it = it->next) {
+                    if (!it->is_monitor && it->tty_path == path) {
+                        target = it;
+                        break;
+                    }
+                }
+                if (!target) {
+                    sendOpenFail(f->sid, rtnp::TARGET_REFUSED, "tty not open");
+                    return;
+                }
+                auto* m = new LocalStream{};
+                m->app = this;
+                m->sid = f->sid;
+                m->credit = rtnp::DEFAULT_CREDIT;
+                m->connected = 1;
+                m->is_monitor = 1;
+                m->monitor_of = target->sid;
+                m->tty_path = path;
+                m->tty_readonly = 1;
+                m->opened_ms = wallMs();
+                m->next = streams;
+                streams = m;
+                rtnp::Writer w;
+                w.str("tty");
+                w.u16(1);
+                rtnp::send(io, rtnp::OPEN_OK, f->sid, w.data, (uint16_t)w.len);
+                logf_d_("[agent] plugin tty monitor %u %s of sid=%u", f->sid, path.c_str(), target->sid);
+                return;
+            }
+            if (takeover) {
+                std::vector<LocalStream*> owners;
+                for (LocalStream* it = streams; it; it = it->next) {
+                    if (!it->is_monitor && it->tty_path == path) owners.push_back(it);
+                }
+                for (LocalStream* it : owners) {
+                    rtnp::send(io, rtnp::CLOSE, it->sid, NULL, 0);
+                    if (it->local) hio_close(it->local);
+                    streamFree(it);
+                }
+            }
+            // 同一串口只能有一个 owner：两个 fd 同时读会把字节拆散、写会交错，
+            // termios 又是设备级共享（后开的波特率会改掉前一条）。
             for (LocalStream* it = streams; it; it = it->next) {
                 if (!it->is_monitor && it->tty_path == path) {
-                    sendOpenFail(f->sid, rtnp::TARGET_REFUSED, "tty busy: already open");
+                    sendOpenFail(f->sid, rtnp::TARGET_REFUSED,
+                                 "tty busy: another session owns this port (use monitor or takeover)");
                     return;
                 }
             }
@@ -505,8 +583,8 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
             if (geteuid() != 0) fd = rtsysop::rootSerialOpen(path, 3000, terr);
             if (fd < 0) {
                 terr.clear();
-                fd = openSerialFd(path, (uint32_t)baud, 8, 0, 1, readonly, terr);
-            } else if (configureSerialFd(fd, (uint32_t)baud, 8, 0, 1, terr) != 0) {
+                fd = openSerialFd(path, (uint32_t)baud, db, par, stop, readonly, terr);
+            } else if (configureSerialFd(fd, (uint32_t)baud, db, par, stop, terr) != 0) {
                 close(fd);
                 fd = -1;
             }
@@ -539,7 +617,7 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
             hio_set_max_write_bufsize(tio, rtnp::CONN_INFLIGHT + rtnp::MAX_PAYLOAD);
             rtnp::Writer w;
             w.str("tty");
-            w.u16(0);
+            w.u16(readonly ? 1 : 0);
             rtnp::send(io, rtnp::OPEN_OK, f->sid, w.data, (uint16_t)w.len);
             hio_read(tio);
             logf_d_("[agent] plugin tty stream %u %s fd=%d", f->sid, path.c_str(), fd);
@@ -566,11 +644,6 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
         bool allowed = false;
         for (const auto& one : agentSplitList(allow_tty, ',')) {
             if (one == path) { allowed = true; break; }
-        }
-        logf_d_("[agent] tty check %s static=%d cfgs=%zu", path, (int)allowed, tty_cfgs_.size());
-        auto ci = tty_cfgs_.find(path);
-        if (!allowed) {
-            if (ci != tty_cfgs_.end() && ci->second.enabled) allowed = true;
         }
         if (!allowed) {
             sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, "tty not allowed");

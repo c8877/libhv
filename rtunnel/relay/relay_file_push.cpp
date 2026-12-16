@@ -66,22 +66,6 @@ std::string RelayServer::fileDirOf(const char* devid) {
     return it == caps_file_dir.end() ? std::string() : it->second;
 }
 
-bool RelayServer::startTtyList(const char* devid, uint32_t& rid, std::string& err) {
-    RelayConn* a = findAgent(devid);
-    if (!a || !a->io) { err = "device offline"; return false; }
-    rid = ++tty_list_seq;
-    rtnp::send(a->io, rtnp::TTY_LIST_REQ, rid, NULL, 0);
-    return true;
-}
-
-std::string RelayServer::takeTtyListResult(uint32_t rid) {
-    auto it = tty_list_results.find(rid);
-    if (it == tty_list_results.end()) return std::string();
-    std::string s = it->second;
-    tty_list_results.erase(it);
-    return s;
-}
-
 bool RelayServer::hasAgent(const char* devid) { return findAgent(devid) != NULL; }
 
 bool RelayServer::startMetricQuery(const char* devid, const std::string& json, uint32_t& rid, std::string& err) {
@@ -116,15 +100,6 @@ bool RelayServer::pushMetricCfg(const char* devid, const std::string& json) {
     rtnp::Writer w;
     w.str(json.c_str());
     rtnp::send(a->io, rtnp::METRICS_CFG, 0, w.data, (uint16_t)w.len);
-    return true;
-}
-
-bool RelayServer::pushTtyCfg(const char* devid, const std::string& json) {
-    RelayConn* a = findAgent(devid);
-    if (!a || !a->io) return false;
-    rtnp::Writer w;
-    w.str(json.c_str());
-    rtnp::send(a->io, rtnp::TTY_CFG_SET, 0, w.data, (uint16_t)w.len);
     return true;
 }
 

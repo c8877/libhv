@@ -180,6 +180,41 @@ SSH/SFTP 由内置 libssh2 完成（`3rd/libssh2`，OpenSSL 后端，裁剪源�
 接口：`/api/v1/deploy/hosts`（CRUD + `/probe`）、`/api/v1/deploy/packages`、
 `/api/v1/deploy/jobs`（创建/列表/详情/取消），权限 `deploy.read` / `deploy.write`。
 
+## relay 自更新
+
+管理台「系统 → relay 升级」可以从本机文件仓库 `packages/relay/<版本>/<架构>/` 选包，
+校验 sha256（有 `.sha256` 旁车时）、版本与架构，把新二进制写进空闲槽并原子切换软链，
+然后 relay drain 连接并自行退出：service 的 `Restart=always` 重新拉起软链上的新版本，
+不需要 SSH，也不需要重登。
+
+安装布局是两个槽位 + 当前软链：
+
+```
+/opt/rtunnel/relay/bin/rtunnel-relay-a    槽 A
+/opt/rtunnel/relay/bin/rtunnel-relay-b    槽 B
+/opt/rtunnel/relay/bin/rtunnel-relay -> rtunnel-relay-a | rtunnel-relay-b
+```
+
+更新时看当前软链指向哪个槽（a→写 b，b/旧版本化实体→写 a），写临时文件后 rename
+到空闲槽，再 rename 切换软链；`state/previous` 记录上一槽供 `install.sh --rollback`。
+
+接口：`GET /api/v1/relay/self-update`（当前版本、架构、安装目录与仓库里的 relay 包）、
+`POST /api/v1/relay/self-update {version, force?}`，权限都是 `system.update`（默认仅超级管理员）。
+
+新版本发现：管理台布局在有 `system.update` 权限时每 60s 拉一次状态接口（标签页隐藏时暂停），
+仓库里出现比当前版本新的同架构 relay 包后，顶栏显示「新版本 vX」、侧栏「relay 升级」带标记、
+概览「待处理」出现 1 项，点击直接进入升级页；无需重启 relay 或改数据库。
+
+前提与边界：
+
+- relay 进程以 `rtunnel` 运行，因此 `<prefix>/bin` 必须对该用户可写。新版 `install.sh`
+  以 root 安装时会自动 chown；旧安装若该目录不可写，状态接口会返回 `manageable=false`
+  并说明原因，先用 root 重装一次即可。
+- unit 为 `Restart=always` + `RestartPreventExitStatus=0`：自更新以退出码 75 退出，被
+  无条件拉起；`/api/v1/shutdown` 正常退出 0，不会被拉起。改 unit 仍需要 root 重新安装。
+- 非安装布局（直接从构建目录运行）没有 `install.sh`，无法自更新；旧版本的版本化实体
+  在下一次 `install.sh` 安装时会迁移到 A/B 槽布局。
+
 ## 失败处理
 
 见 [`../troubleshooting.md`](../troubleshooting.md#部署)。最常见的三类：架构不匹配、

@@ -28,8 +28,8 @@ const PermResDef kPermRes[] = {
     {"device.port", "设备", "端口转发", "按权限组的端口范围建立 TCP 转发"},
     {"device.caps.write", "设备", "修改能力配置", "转发端口、Shell、文件与服务能力"},
     {"device.ota.write", "设备", "OTA 升级开关", "允许/禁止设备接收升级包"},
-    {"device.tty.read", "设备", "查看串口", "串口配置、发现列表与日志"},
-    {"device.tty.write", "设备", "修改串口", "串口配置与 allow_tty 白名单"},
+    {"device.tty.read", "设备", "查看串口", "客户端串口访问（只读）"},
+    {"device.tty.write", "设备", "修改串口", "客户端串口访问（读写）与 allow_tty 白名单"},
     {"device.metrics.write", "设备", "修改采样", "采样指标、间隔与保留点数"},
     {"device.kick", "设备", "断开连接", "强制下线设备或结束会话"},
     {"device.rename", "设备", "设备命名", "修改设备列表里的显示名称"},
@@ -96,6 +96,7 @@ const PermResDef kPermRes[] = {
     {"settings.read", "系统", "查看设置", "系统设置与告警状态"},
     {"settings.write", "系统", "修改设置", "系统设置与告警测试"},
     {"system.shutdown", "系统", "关闭 relay", "停止 relay 进程"},
+    {"system.update", "系统", "更新 relay", "从仓库安装新版本 relay 并自动重启"},
 };
 
 struct PermGroupDef {
@@ -121,7 +122,7 @@ std::vector<std::string> presetResources(const std::string& builtin) {
         if (builtin == "admin") {
             allow = true;
         } else if (builtin == "manager") {
-            allow =                     k != "settings.write" && k != "system.shutdown" && k != "cert.write" &&
+            allow =                     k != "settings.write" && k != "system.shutdown" && k != "system.update" && k != "cert.write" &&
                     k != "account.delete" && k != "billing.write";
         } else if (builtin == "operator") {
             allow = k == "device.view" || k == "device.terminal" || k == "device.port" ||

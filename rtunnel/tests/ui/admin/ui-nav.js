@@ -12,7 +12,7 @@ const h = require('../lib/harness')
   const tabs = await p.locator('.dev-tabs .el-tabs__item').allInnerTexts()
   h.check('页签带图标', await p.locator('.dev-tab-lbl .el-icon').count() >= tabs.length, tabs.length)
   const seps = await p.locator('.dev-tab-lbl.sep').count()
-  h.check('页签按语义分组', seps >= 4, seps)
+  h.check('页签按语义分组', seps >= 3, seps)
 
   // ---- 概览「需要注意」：用假 sysinfo 造一个快满的根分区 -----------------
   const devid = h.DEV

@@ -15,16 +15,8 @@ void AdminServer::registerDeviceRoutes() {
             ::adminMetricSeriesCfgPut);
     onRoute(d, "device.view", "GET", "/api/v1/agents/:devid/metrics/series",
             ::adminMetricSeriesData);
-    onRoute(d, "device.view", "GET", "/api/v1/agents/:devid/metrics/history",
-            ::adminMetricHistory);
     // 事件流：按连接打开时的权限快照过滤（受限账号只收自己设备的事件）
     onRouteAsync(d, "device.view", "GET", "/api/v1/events", ::adminEventStream);
-    onRoute(d, "device.tty.read", "GET", "/api/v1/agents/:devid/ttys", ::adminTtyList);
-    onRoute(d, "device.tty.write", "PUT", "/api/v1/agents/:devid/ttys", ::adminTtyPut);
-    onRoute(d, "device.tty.write", "DELETE", "/api/v1/agents/:devid/ttys", ::adminTtyDelete);
-    onRoute(d, "device.tty.read", "GET", "/api/v1/agents/:devid/ttys/discovered",
-            ::adminTtyDiscovered);
-    onRoute(d, "device.tty.read", "GET", "/api/v1/ttylogs/:name", ::adminTtyLogDownload);
     // 下面这些要等设备回帧或在设备上跑命令，handler 内部异步等待，必须走 Async 版本
     onRouteAsync(d, "device.view", "GET", "/api/v1/agents/:devid/sysinfo", ::handleAgentSysinfo);
     onRouteAsync(d, "device.view", "GET", "/api/v1/agents/:devid/net", ::handleAgentNet);

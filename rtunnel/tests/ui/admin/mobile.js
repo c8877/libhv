@@ -116,8 +116,8 @@ const h = require('../lib/harness')
   await page.locator('.dev-tabbar .dev-tab-more .dev-tab').click()
   await page.waitForSelector('.el-dropdown-menu__item:visible', { timeout: 5000 })
   const moreItems = await page.locator('.el-dropdown-menu:visible .el-dropdown-menu__item').allInnerTexts()
-  h.check('更多里有其余页签', ['串口', '能力']
-    .every((x) => moreItems.some((t) => t.trim() === x)), moreItems)
+  h.check('更多里有其余页签且没有旧串口', ['能力']
+    .every((x) => moreItems.some((t) => t.trim() === x)) && !moreItems.some((t) => t.trim() === '串口'), moreItems)
   await page.locator('.el-dropdown-menu:visible .el-dropdown-menu__item', { hasText: '能力' }).click()
   await page.waitForTimeout(700)
   h.check('从更多切换后触发按钮显示当前页',

@@ -115,7 +115,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Api } from '@/shared/api.js'
-import { can, overview } from '@/shared/store.js'
+import { can, overview, relayUpdate } from '@/shared/store.js'
 import { useRouter } from 'vue-router'
 import { bytes, duration, time } from '@/shared/utils.js'
 import { usePolling } from '@/shared/usePolling.js'
@@ -147,6 +147,15 @@ const todoTiles = computed(() => {
   if (can('cert.read')) {
     out.push({ key: 'certs', value: t.certs, label: '证书将过期', to: '/certs',
       hint: '30 天内到期，建议续签', zero: '证书都在有效期内' })
+  }
+  if (can('system.update')) {
+    const u = relayUpdate.data || {}
+    const has = !!(u.update_available && u.latest)
+    out.push({
+      key: 'relayUpdate', value: has ? 1 : 0, label: 'relay 新版本', to: '/relay-update',
+      hint: u.latest ? `当前 v${u.version || ''} → 仓库最新 v${u.latest}` : '仓库里有新版本 relay 包',
+      zero: u.latest ? `当前 v${u.version || ''} 已是最新` : '仓库里没有新的 relay 包',
+    })
   }
   return out
 })

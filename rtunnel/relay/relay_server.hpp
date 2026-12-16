@@ -219,7 +219,7 @@ public:
     // 取走待落库的用量事件（relay 线程），JSON 数组；含 token 字节增量与设备在线时长
     std::string takeUsageEvents();
 
-    // 事件流与分钟级指标 sampling（都在 relay 线程）
+    // 事件流（都在 relay 线程）
     // 事件：一行一条 JSON {"type":..,"ts":..,...}，管理面取走后广播给 SSE 并与审计合并
     std::string takeEvents();
     // 取走 agent 推来的目录树快照（relay 线程），管理面写进自己的缓存后直接给页面用
@@ -228,16 +228,6 @@ public:
     int  agentStorageSnap(const char* devid);
     // 让 agent 确保后台任务在跑（不取整棵树，结果靠快照推送）
     bool ensureStorageJob(const char* devid, const std::string& json, std::string& err);
-    // 指标采样：{"ts","devid","cpu","mem","mem_total","load1","rx","tx"}
-    std::string takeMetricSamples();
-    // 指标订阅：只有「有人正在看图表」的设备才按 60s 主动拉 sysinfo。
-    // 没人订阅就不采样，10 万台在线时也不会每 30s 扫全表发帧。
-    // ttl_ms 由管理面按 metrics.subscribe_min 传入；重复订阅是续期。
-    void subscribeMetrics(const char* devid, long long ttl_ms);
-    // 兼容旧行为：true 时回到「所有在线设备都采」。管理面按 metrics.sample_all 推送。
-    void setMetricsSampleAll(bool on);
-    // 采样间隔（默认 60s）。设备多时可以调大，测试时可以调小。
-    void setMetricsSampleIntervalMs(long long ms);
     // agent 准入等级 0..3（见 relay_auth）：0 无认证、1 dtk、2 TLS+dtk、3 mTLS。
     // 由管理面按设置推送；数据面 TLS 能力在启动时固定，等级升到 2/3 时要求已配置。
     void setSecurityProfile(int profile);
@@ -266,14 +256,14 @@ private:
     std::string cert_dir;             // 证书台账目录（--admin-cert-dir）
     std::vector<std::string> revoked_sans;  // 已吊销身份（cert_dir/revoked.txt 持久化）
     RelayConn*  conns = nullptr;      // 全局连接表
-    RelayConn*  agents = nullptr;     // devid 注册表（遍历用：指标采样、设备列表、席位统计）
+    RelayConn*  agents = nullptr;     // devid 注册表（遍历用：设备列表、席位统计）
     // devid -> 连接，findAgent 的唯一实现。链表遍历是 O(N)：10 万设备时
     // 每次 AUTH/OPEN/设备操作扫一遍，重连风暴会把 loop 线程堵死几十秒。
     std::unordered_map<std::string, RelayConn*> agents_by_devid;
     // 租户在线设备数：AUTH 的席位判断不能遍历整张设备表（10 万重连时是 O(N²)）
     std::map<long long, int> tenant_online;
     void registryAdd(RelayConn* c);
-    // 设备下线时清掉只对在线连接有意义的缓存（sysinfo 实时值、采样节流、订阅）
+    // 设备下线时清掉只对在线连接有意义的缓存（sysinfo 实时值、配置 ack、能力表）
     void forgetLiveState(const char* devid);
     std::unordered_map<std::string, SysinfoEntry> sysinfo_cache;
     std::unordered_map<std::string, RelayDeviceMeta>   device_meta;
@@ -292,17 +282,9 @@ private:
     std::unordered_map<std::string, int> caps_exec;                // devid -> 支持 EXEC_REQ
     std::unordered_map<std::string, int> caps_storage_snap;        // devid -> 支持后台扫描+快照推送
     AgentAuthHook agent_auth_hook_;
-    // 事件与分钟级指标：relay 线程写，管理面 worker 通过 takeXxx 取走（同一线程执行）
+    // 事件：relay 线程写，管理面 worker 通过 takeEvents 取走（同一线程执行）
     std::vector<std::string> event_pending;
-    std::vector<std::string> metric_pending;
-    std::unordered_map<std::string, uint64_t> metric_sampled_ms;
-    // 订阅到期时刻（relay 时钟毫秒）。过期条目在 metricsTick 里顺手清掉。
-    std::unordered_map<std::string, uint64_t> metric_subscribed_until;
-    bool     metric_sample_all = false;
-    long long metric_interval_ms = 60000;   // 一台设备多久采一个点（metrics.sample_interval_s）
-    uint64_t  metric_tick_ms = 0;           // 上次 metricsTick 的时刻（调度用）
     uint64_t event_dropped = 0;
-    uint64_t metric_dropped = 0;
     std::string admin_proxy_secret;   // 进程内生成的随机密钥，仅供 AdminServer 代理连接 relay
     std::unordered_map<std::string, std::string> agent_versions;
     std::unordered_map<std::string, uint64_t> agent_boot_ms;   // devid -> 系统开机时间（epoch ms）
@@ -312,7 +294,6 @@ private:
     OtaTracker   ota_;   // agent OTA 安装跟踪（只在 relay 线程读写）
     std::unordered_map<uint32_t, std::string> check_results;
     uint32_t check_seq = 0;
-    std::unordered_map<uint32_t, std::string> tty_list_results;
     std::unordered_map<uint32_t, std::string> net_results;    uint32_t net_seq = 0;
     std::unordered_map<uint32_t, std::string> proc_results;
     uint32_t proc_seq = 0;
@@ -350,7 +331,6 @@ private:
     std::unordered_map<uint32_t, std::string> metric_data_results;
     std::unordered_map<std::string, std::string> metric_status;
     uint32_t metric_query_seq = 0;
-    uint32_t tty_list_seq = 0;
     int         allow_all = 0;   // --allow-all 测试开关：跳过分组鉴权
     int         require_mtls = 0;
     bool        data_plane_tls = false;  // 监听是否带服务端证书
@@ -458,8 +438,6 @@ public:
     bool         startFileCheck(const char* devid, const char* dir, const char* name,
                                 uint32_t& cid, std::string& err);
     std::string  takeCheckResult(uint32_t cid);
-    bool         startTtyList(const char* devid, uint32_t& rid, std::string& err);
-    std::string  takeTtyListResult(uint32_t rid);
     bool         startNetQuery(const char* devid, const std::string& json, uint32_t& rid, std::string& err);
     std::string  takeNetResult(uint32_t rid);
     bool         netCacheGet(const std::string& key, uint64_t max_age_ms, std::string& out, uint64_t& ts);
@@ -470,7 +448,6 @@ public:
     std::string  takeSysopResult(uint32_t rid);
     // 详情页打开期间让 agent 每 30s 预采样（同一设备 15s 内只下发一次）
     void         warmDevice(const char* devid, uint32_t ttl_ms = 120000);
-    bool         pushTtyCfg(const char* devid, const std::string& json);
     bool         pushMetricCfg(const char* devid, const std::string& json);
     bool         startMetricQuery(const char* devid, const std::string& json, uint32_t& rid, std::string& err);
     std::string  takeMetricData(uint32_t rid);
@@ -515,8 +492,7 @@ private:
     void         tokenDropConnections(long long token_id, uint16_t code, const char* msg);
     void         tokenApplyCuts();
     void         pushEvent(const char* type, const std::string& extra_json);
-    void         metricsTick();                  // 30s：给到点的在线设备要一次 sysinfo
-    void         sampleMetrics(const char* devid);   // sysinfo 更新后按 60s 节流落一条
+    void         pruneSysinfoLast();             // 30s：淘汰超过 24h / 超量的离线快照
     int          tenantSessions(long long tenant_id) const;
     void         tokenSessionAdd(RelayConn* c);
     void         tokenSessionRemove(RelayConn* c);

@@ -1,6 +1,6 @@
 # 外设
 
-USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI 的状态读取与配置。
+USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI 的状态读取与配置，以及串口配置与控制台。
 
 ## 操作
 
@@ -20,6 +20,14 @@ USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI 的状态读取与配置。
 | `ble_set` | 写 | 扫描/连接/断开 |
 | `i2c` | 读 | i2c-bus 列表与地址扫描 |
 | `spi` | 读 | spidev 设备 |
+| `serial` | 读 | 发现的串口、已保存配置与收发计数 |
+| `serial_config_save` | 写 | 保存串口别名、启停与 波特率/数据位/校验/停止位 |
+| `serial_config_delete` | 写 | 删除串口配置 |
+| `serial_open` | 写（流） | 串口控制台：普通读写、只读监听或强制接管，使用已保存的配置参数 |
+
+串口配置保存在插件数据目录的 `serial.json`，按路径唯一；同一路径再次保存会覆盖。
+控制台打开已配置端口时默认使用保存的串口参数（可关闭「使用配置参数」覆盖）；
+未配置的端口按请求参数打开。
 
 ## 调用路径
 
@@ -31,6 +39,7 @@ USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI 的状态读取与配置。
 rtunnel-relay ──► rtunnel-agent ──► dlopen(libsysop-dev.so)
                                         │
                                         ├─ 只读：直接执行
+                                        ├─ 配置：写入插件 data_dir
                                         └─ 需 root：unix socket ──► rtunnel-agent-root
                                                                      （再做一次参数校验）
 ```
@@ -40,6 +49,7 @@ rtunnel-relay ──► rtunnel-agent ──► dlopen(libsysop-dev.so)
 - GPIO 的读写在 helper 里用 libgpiod，占用后必须 `gpio_release`，否则下次 apply 会 busy。
 - Wi-Fi/4G/蓝牙的写操作通过 helper 或网络管理服务完成；没有硬件时返回「未检测到」而不是报错。
 - I2C 扫描会短暂占用总线，正在使用设备的场景请先停业务。
+- 串口控制台同一端口只允许一个读写会话；只读监听需要已有会话，强制接管会先断开现有会话。
 
 ## 示例
 

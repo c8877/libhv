@@ -11,7 +11,6 @@ const routes = [
   { path: '/agents', component: () => import('./pages/agents/index.vue'), meta: { title: '设备' } },
   { path: '/agents/:devid', component: () => import('./pages/agents/[devid].vue'), meta: { title: '设备详情' } },
   { path: '/terminal/:devid', component: () => import('./pages/terminal/[devid].vue'), meta: { title: '终端' } },
-  { path: '/tty/:devid/:alias', component: () => import('./pages/tty/console.vue'), meta: { title: '串口调试' } },
   { path: '/permission', redirect: '/groups' },
   { path: '/groups', component: () => import('./pages/perm-groups.vue'), meta: { title: '权限组' } },
   { path: '/subjects', component: () => import('./pages/subjects.vue'), meta: { title: '授权对象' } },
@@ -44,6 +43,7 @@ const routes = [
   { path: '/billing', component: () => import('./pages/billing.vue'), meta: { title: '费用' } },
   { path: '/audit', component: () => import('./pages/audit.vue'), meta: { title: '审计' } },
   { path: '/settings', component: () => import('./pages/settings.vue'), meta: { title: '设置' } },
+  { path: '/relay-update', component: () => import('./pages/relay-update.vue'), meta: { title: 'relay 升级' } },
   { path: '/profile', component: () => import('./pages/profile.vue'), meta: { title: '个人设置' } },
   { path: '/:pathMatch(.*)*', redirect: '/' },
 ]

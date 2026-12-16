@@ -29,7 +29,10 @@ ExecStart=@PREFIX@/bin/rtunnel-relay \
 # ^ 必须写 $RELAY_ARGS，不能写 ${RELAY_ARGS}：systemd 只对 $VAR 做按空格拆分，
 #   ${VAR} 会把整串参数当成「一个」argv 传给进程，relay 解析失败就打印 Usage 退出 1。
 #   参数顺序有意义：EnvironmentFile 里的 --admin/--port 出现在 unit 默认值之后，后者覆盖前者。
-Restart=on-failure
+# 自更新只写另一个槽并切换 rtunnel-relay 软链后退出（非 0 退出码），
+# systemd 无条件拉起软链即新版本；正常退出 0 是 /api/v1/shutdown 主动停机，不再拉起。
+Restart=always
+RestartPreventExitStatus=0
 RestartSec=2
 LimitNOFILE=65535
 StateDirectory=rtunnel/relay

@@ -4,8 +4,10 @@
 // 由这里负责它的创建与销毁。这样 RTUNNEL_ADMIN=OFF 时数据面可以单独构建运行。
 #include "relay_options.hpp"
 #include "relay_server.hpp"
+#include "relay_update.hpp"
 
 #include <cstdio>
+#include <string>
 
 #include "common/logging.hpp"
 
@@ -103,5 +105,12 @@ int main(int argc, char** argv) {
 #endif
     (void)admin_handle;
     server.releaseLoop();
+
+    // 自更新只负责写空闲槽并切软链，进程按更新退出码正常退出；
+    // service 的 Restart=always 会重新拉起软链，启动的就是新版本。
+    if (relayUpdateExitRequested()) {
+        logf_("[relay] self-update: exit %d for service restart", kRelayUpdateExitCode);
+        return kRelayUpdateExitCode;
+    }
     return 0;
 }

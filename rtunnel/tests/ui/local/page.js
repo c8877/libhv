@@ -1,4 +1,4 @@
-// 设备本地页（agent 内置单文件 SPA）：7 个 tab、排序、监控、串口只读、文件编辑、服务。
+// 设备本地页（agent 内置单文件 SPA）：5 个 tab、排序、监控、文件编辑、服务。
 const h = require('../lib/harness')
 
 ;(async () => {
@@ -42,7 +42,7 @@ const h = require('../lib/harness')
   }
 
   const tabs = await p.locator('.dev-tabs .el-tabs__item').allInnerTexts()
-  h.check('本地页六个 tab', tabs.length === 6 && tabs[0] === '概览' && tabs[4] === '能力' && tabs[5] === '插件', tabs)
+  h.check('本地页五个 tab', tabs.length === 5 && tabs[0] === '概览' && tabs[3] === '能力' && tabs[4] === '插件' && !tabs.includes('串口'), tabs)
   h.check('本地页四个 KPI', (await p.locator('.ov-kpi').count()) === 4)
   const ovText = await p.locator('.ov-wrap').innerText()
   h.check('本地页不显示 relay 会话卡', !ovText.includes('会话'), ovText.slice(0, 200))
@@ -106,14 +106,6 @@ const h = require('../lib/harness')
   h.check('本地监控有曲线', (await p.locator('.chart-box canvas').count()) > 0)
   const chips = await p.locator('.series-select .el-tag').allInnerTexts()
   h.check('本地进程 chip 默认选中', chips.some((t) => /(\[1\]|PID 1)/.test(t)), chips)
-
-  // ---- 串口：只读 ----
-  await tab('串口')
-  const ttyText = await p.locator('.obs-panel').innerText()
-  h.check('串口页可打开', ttyText.includes('已配置') || ttyText.includes('暂无') || ttyText.includes('串口'),
-    ttyText.slice(0, 100))
-  h.check('本地页隐藏串口编辑', (await p.locator('.el-button', { hasText: '手动添加' }).count()) === 0)
-  h.check('本地页隐藏串口调试', (await p.locator('.el-button', { hasText: '调试' }).count()) === 0)
 
   // ---- 能力：只读 ----
   await tab('能力')

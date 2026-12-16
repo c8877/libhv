@@ -84,6 +84,7 @@ export const NAV_GROUPS = [
       { path: '/certs', icon: 'Lock', perm: 'cert.read' },
       { path: '/audit', icon: 'Memo', perm: 'audit.read' },
       { path: '/settings', icon: 'Setting', perm: 'settings.read' },
+      { path: '/relay-update', icon: 'Refresh', perm: 'system.update' },
     ],
   },
 ]

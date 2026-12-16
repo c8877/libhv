@@ -411,11 +411,12 @@ int openTtyStream(const ProxyDeps& deps, const std::string& devid, const std::st
 
 // 打开设备内建流（OPEN_FS / OPEN_PLUGIN）。payload 由调用方按各自协议拼好。
 static int openBuiltinStream(const ProxyDeps& deps, const std::string& devid, uint16_t flags,
-                             const std::string& payload, const char* tag, std::string& err) {
+                             const std::string& payload, const char* tag, std::string& err,
+                             bool* readonly_out = nullptr) {
     int fd = proxyConnect(deps, tag, err);
     if (fd < 0) return -1;
 
-    uint8_t t; uint32_t sid; std::string p;
+    uint8_t t = 0; uint32_t sid = 0; std::string p;
     std::string op = rtnpStr(devid);
     op += payload;
     sendFrame(fd, rtnp::OPEN, 1, op, flags);
@@ -425,6 +426,11 @@ static int openBuiltinStream(const ProxyDeps& deps, const std::string& devid, ui
                 ridSuffix(deps).c_str());
         close(fd);
         return -1;
+    }
+    if (readonly_out) {
+        rtnp::Reader r((const uint8_t*)p.data(), p.size());
+        r.strBytes();
+        if (!r.err && r.remaining() >= 2) *readonly_out = (r.u16() & 1) != 0;
     }
     // 会话可能长时间空闲，去掉握手阶段的 5s 读超时
     struct timeval tv = {0, 0};
@@ -440,6 +446,6 @@ int openFsStream(const ProxyDeps& deps, const std::string& devid, bool rw, std::
 }
 
 int openPluginStream(const ProxyDeps& deps, const std::string& devid, const std::string& payload,
-                     std::string& err) {
-    return openBuiltinStream(deps, devid, rtnp::OPEN_PLUGIN, payload, "admin-plugin", err);
+                     std::string& err, bool* readonly_out) {
+    return openBuiltinStream(deps, devid, rtnp::OPEN_PLUGIN, payload, "admin-plugin", err, readonly_out);
 }

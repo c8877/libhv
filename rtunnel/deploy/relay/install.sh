@@ -26,6 +26,7 @@ else
 fi
 
 PREFIX=${RTUNNEL_RELAY_PREFIX:-/opt/rtunnel/relay}
+RUN_USER=rtunnel
 STATE_DIR=${RTUNNEL_RELAY_STATE_DIR:-}
 CONF_DIR=${RTUNNEL_CONF_DIR:-}
 CONF=relay.env
@@ -95,16 +96,30 @@ fi
 CONF_EXISTED=0
 [ -f "$CONF_DIR/$CONF" ] && CONF_EXISTED=1
 
+# 标准路径也允许运行用户自己升级（relay 自更新就是以 rtunnel 跑）。
+# 真正需要 root 的只有「装 unit / 建运行用户 / 改配置属主」；非 root 时跳过这些，
+# 只拦住目录写不了的情况，避免半途失败留下半套文件。
 if [ "$(id -u)" != 0 ] && [ "$PREFIX" = "/opt/rtunnel/relay" ]; then
-    echo "需要 root 安装到 $PREFIX" >&2
-    exit 3
+    if [ ! -d "$PREFIX" ] || [ ! -w "$PREFIX" ]; then
+        echo "需要 root 或对 $PREFIX 的写权限（先用 root 重装一次新版安装器，会把安装目录交给 rtunnel）" >&2
+        exit 3
+    fi
 fi
 
 # 状态既给 --status，也给「在已安装的机器上直接跑 install.sh」——后者最常见。
 show_status() {
     cur=$(inst_current_target "$BIN/rtunnel-relay")
+    cur_name=${cur##*/}
+    ver=
+    if [ -n "$cur_name" ] && [ -x "$BIN/rtunnel-relay" ]; then
+        ver=$("$BIN/rtunnel-relay" --version 2>/dev/null | tr -d '\r\n' || true)
+    fi
     echo "prefix:   $PREFIX"
-    echo "current:  ${cur:-未安装}"
+    if [ -n "$cur_name" ]; then
+        echo "current:  $cur_name${ver:+ ($ver)}"
+    else
+        echo "current:  未安装"
+    fi
     if [ -f "$STATE/previous" ]; then
         echo "previous: $(cut -f1 "$STATE/previous")"
     fi
@@ -354,16 +369,27 @@ chmod 0755 "$PKG_DIR/bin/rtunnel-relay"
 got=$("$PKG_DIR/bin/rtunnel-relay" --version 2>/dev/null | tr -d '\r\n' || true)
 [ "$got" = "$M_VERSION" ] || { echo "版本自检失败: 期望 $M_VERSION，实际 ${got:-无法执行}" >&2; exit 5; }
 
-# 拒绝降级（除非 --force）：当前版本从软链名解析
+# 拒绝降级（除非 --force）：槽位布局下版本从当前软链指向的二进制读取
 CUR_TARGET=$(inst_current_target "$BIN/rtunnel-relay")
 CUR_TARGET=${CUR_TARGET##*/}
-CUR_VER=$(inst_version_of "$CUR_TARGET" rtunnel-relay)
+CUR_VER=
+case "$CUR_TARGET" in
+    rtunnel-relay-a|rtunnel-relay-b)
+        if [ -x "$BIN/rtunnel-relay" ]; then
+            CUR_VER=$("$BIN/rtunnel-relay" --version 2>/dev/null | tr -d '\r\n' || true)
+        fi
+        ;;
+    rtunnel-relay-*) CUR_VER=$(inst_version_of "$CUR_TARGET" rtunnel-relay) ;;
+esac
 inst_refuse_downgrade "$CUR_VER" "$M_VERSION" "$FORCE" || exit 6
 
 mkdir -p "$BIN" "$STATE" "$PREFIX/service" "$CONF_DIR" "$STATE_DIR"
 
-# 1. 版本化二进制：先写临时名再 rename，绝不覆盖正在执行的 inode
-NEW_TARGET=rtunnel-relay-$M_VERSION
+# 1. A/B 槽位：写当前软链没指向的那一槽；先写临时名再 rename，绝不覆盖正在执行的 inode
+case "$CUR_TARGET" in
+    rtunnel-relay-a) NEW_TARGET=rtunnel-relay-b ;;
+    *) NEW_TARGET=rtunnel-relay-a ;;
+esac
 tmp=$BIN/.$NEW_TARGET.tmp.$$
 cp "$PKG_DIR/bin/rtunnel-relay" "$tmp"
 chmod 0755 "$tmp"
@@ -414,22 +440,26 @@ if [ ! -f "$CONF_DIR/$CONF" ]; then
     echo "配置已安装: $CONF_DIR/$CONF（记得改 --admin-token）"
 fi
 
-# 5. unit：渲染 prefix/state/前端参数后安装，只 enable 不 start
+# 5. unit：渲染 prefix/state/前端参数后安装，只 enable 不 start（非 root 跳过）
 if [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-    if [ -f "$PKG_DIR/service/$UNIT" ]; then
-        front_args=
-        if [ -d "$PREFIX/web/dist" ]; then
-            front_args="--admin-docroot $PREFIX/web/dist"
+    if [ "$(id -u)" = 0 ]; then
+        if [ -f "$PKG_DIR/service/$UNIT" ]; then
+            front_args=
+            if [ -d "$PREFIX/web/dist" ]; then
+                front_args="--admin-docroot $PREFIX/web/dist"
+            fi
+            sed -e "s|@PREFIX@|$PREFIX|g" \
+                -e "s|@STATE_DIR@|$STATE_DIR|g" \
+                -e "s|@FRONTEND_ARGS@|$front_args|g" \
+                "$PKG_DIR/service/$UNIT" > "$PREFIX/service/$UNIT"
+            if ! cmp -s "$PREFIX/service/$UNIT" "/etc/systemd/system/$UNIT"; then
+                cp "$PREFIX/service/$UNIT" "/etc/systemd/system/$UNIT"
+                systemctl daemon-reload >/dev/null 2>&1 || true
+            fi
+            systemctl enable "$UNIT" >/dev/null 2>&1 || true
         fi
-        sed -e "s|@PREFIX@|$PREFIX|g" \
-            -e "s|@STATE_DIR@|$STATE_DIR|g" \
-            -e "s|@FRONTEND_ARGS@|$front_args|g" \
-            "$PKG_DIR/service/$UNIT" > "$PREFIX/service/$UNIT"
-        if ! cmp -s "$PREFIX/service/$UNIT" "/etc/systemd/system/$UNIT"; then
-            cp "$PREFIX/service/$UNIT" "/etc/systemd/system/$UNIT"
-            systemctl daemon-reload >/dev/null 2>&1 || true
-        fi
-        systemctl enable "$UNIT" >/dev/null 2>&1 || true
+    else
+        echo "提示: 非 root，跳过 unit 安装与 daemon-reload" >&2
     fi
     if ! id rtunnel >/dev/null 2>&1; then
         echo "提示: 系统里没有 rtunnel 用户，unit 以该用户运行；可执行 useradd -r -s /usr/sbin/nologin rtunnel" >&2
@@ -437,19 +467,42 @@ if [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/
 fi
 
 # 6. 记录回滚点：软链切换才是事务提交点
+state_write() {
+    rm -f "$1" 2>/dev/null || true
+    printf '%s' "$2" > "$1" 2>/dev/null || echo "警告: 无法写 $1" >&2
+}
+rm -f "$STATE/pending" 2>/dev/null || true
 if [ -n "$CUR_TARGET" ] && [ "$CUR_TARGET" != "$NEW_TARGET" ]; then
-    printf '%s\t%s\n' "$CUR_TARGET" "$UNIT" > "$STATE/previous"
+    state_write "$STATE/previous" "$(printf '%s\t%s\n' "$CUR_TARGET" "$UNIT")"
 else
-    rm -f "$STATE/previous"
+    rm -f "$STATE/previous" 2>/dev/null || true
 fi
-printf '%s\n' "$UNIT" > "$STATE/unit"
+state_write "$STATE/unit" "$(printf '%s\n' "$UNIT")"
 
 # 7. 原子切换软链
 inst_switch_link "$BIN" rtunnel-relay "$NEW_TARGET"
 
-# 8. 只保留当前与上一个
+# 8. 清理迁移遗留的版本化实体，保留 A/B 两个槽位与回滚点
 keep2=$(cut -f1 "$STATE/previous" 2>/dev/null || true)
-inst_prune "$BIN" "rtunnel-relay-*" "$NEW_TARGET" "$keep2"
+for f in "$BIN"/rtunnel-relay-*; do
+    [ -f "$f" ] || continue
+    b=${f##*/}
+    case "$b" in rtunnel-relay-a|rtunnel-relay-b) continue ;; esac
+    [ "$b" = "$NEW_TARGET" ] && continue
+    [ -n "$keep2" ] && [ "$b" = "$keep2" ] && continue
+    rm -f "$f"
+done
+
+# 运行用户要能自行升级：bin/state/安装脚本交给 rtunnel（root 安装时做一次）
+if [ "$(id -u)" = 0 ] && id -u "$RUN_USER" >/dev/null 2>&1; then
+    chown "$RUN_USER:$RUN_USER" "$PREFIX" "$PREFIX/service" 2>/dev/null || true
+    chown -R "$RUN_USER:$RUN_USER" "$BIN" "$STATE" 2>/dev/null || true
+    [ -d "$PREFIX/deploy" ] && chown -R "$RUN_USER:$RUN_USER" "$PREFIX/deploy" 2>/dev/null || true
+    for f in "$PREFIX/install.sh" "$PREFIX/install_common.sh" "$PREFIX/rt-bootstrap.sh" \
+             "$PREFIX/restart.sh" "$PREFIX/install-boot.sh"; do
+        [ -f "$f" ] && chown "$RUN_USER:$RUN_USER" "$f" 2>/dev/null || true
+    done
+fi
 
 echo "INSTALLED=$BIN/$NEW_TARGET"
 

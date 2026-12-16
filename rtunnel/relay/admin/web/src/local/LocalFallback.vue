@@ -1,7 +1,7 @@
 <template>
   <div class="panel local-fallback">
     <h2>本地页面不提供这个入口</h2>
-    <p class="muted">串口调试和交互终端需要经 relay 管理台打开。</p>
+    <p class="muted">交互终端和插件流式通道需要经 relay 管理台打开。</p>
     <el-button type="primary" @click="back">返回设备页</el-button>
   </div>
 </template>

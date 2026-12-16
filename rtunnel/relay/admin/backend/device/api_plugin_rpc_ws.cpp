@@ -85,6 +85,7 @@ struct Subscription {
     long long seq = 0;
     uint64_t digest = 0;
     bool has_body = false;
+    std::string last_body;   // 最近一次成功的数据，新订阅者并入时立即补发
     bool fetching = false;
     int fails = 0;   // 连续失败次数：一次性订阅不无限重试
     std::string last_err;
@@ -199,6 +200,9 @@ public:
         if (every_ms > 0) every_ms = std::max(kMinEveryMs, std::min(kMaxEveryMs, every_ms));
 
         SubPtr sub;
+        bool replay = false;
+        std::string replay_body;
+        long long replay_seq = 0;
         {
             std::lock_guard<std::mutex> lk(mu_);
             auto it = subs_.find(key);
@@ -227,7 +231,26 @@ public:
             for (auto& s : sub->subs) {
                 if (s.card == card && s.session.lock() == sess) dup = true;
             }
-            if (!dup) sub->subs.push_back(Subscriber{card, sess});
+            if (!dup) {
+                sub->subs.push_back(Subscriber{card, sess});
+                // 同一个卡片在两个标签页打开时，第二个页面的订阅会并到已有订阅上；
+                // 已经取过的一次性数据要立刻补发，否则它要等下一次刷新才看到内容。
+                if (sub->has_body) {
+                    replay = true;
+                    replay_body = sub->last_body;
+                    replay_seq = sub->seq;
+                }
+            }
+        }
+        if (replay) {
+            json m;
+            m["t"] = "data";
+            m["id"] = card;
+            m["seq"] = replay_seq;
+            m["ts"] = (long long)time(nullptr) * 1000;
+            m["ok"] = true;
+            m["data"] = json::parse(replay_body, nullptr, false);
+            sendMsg(sess, m.dump());
         }
         {
             std::lock_guard<std::mutex> lk(sess->mu);
@@ -476,8 +499,9 @@ private:
                 if (!same) {
                     s->digest = digest;
                     s->has_body = true;
-                    payload = std::move(data);
+                    payload = data;
                 }
+                s->last_body = data;
                 s->last_err.clear();
             }
         }

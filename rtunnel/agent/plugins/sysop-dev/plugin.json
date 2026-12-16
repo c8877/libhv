@@ -1,10 +1,10 @@
 {
   "id": "sysop-dev",
   "name": "外设",
-  "version": "1.4.9",
+  "version": "1.5.0",
   "arch": "all",
-  "description": "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI、串口控制台",
+  "description": "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI、串口配置与控制台",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "插件入口改用 RT_PLUGIN_INVOKE 统一应答分配，行为不变"
+  "changelog": "串口配置、别名与完整通信参数迁入插件；控制台支持按配置打开、只读监听与强制接管"
 }

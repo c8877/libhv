@@ -1,11 +1,15 @@
 // AI 工具：工具清单、按权限裁剪、只读工具执行（设备/任务/账号/证书查询与提议）。
 #include "ai/ai_internal.hpp"
 
+#include "common/gzip_util.hpp"
 #include "common/logging.hpp"
 #include "cpputil/json.hpp"
 #include "hversion.h"
 
+#include <unistd.h>
+
 #include <algorithm>
+#include <cmath>
 #include <set>
 #include <string>
 #include <vector>
@@ -31,9 +35,10 @@ json toolDefs() {
                      "单台设备的运行详情：在线状态、版本、负载、内存、磁盘、网卡、已开放能力、当前会话数。",
                      {{"devid", {{"type", "string"}, {"description", "设备 ID"}}}}, json::array({"devid"})));
     arr.push_back(fn("device_metrics",
-                     "设备的分钟级历史指标（CPU/内存/负载），用于回答“过去几小时怎么样”。",
+                     "设备的采样曲线（CPU/内存/负载），数据来自 agent 本地环形缓冲，仅在线设备可查；"
+                     "用于回答“过去一段时间怎么样”。默认只保留最近约 1 小时，具体取决于采样配置。",
                      {{"devid", {{"type", "string"}}},
-                      {"hours", {{"type", "integer"}, {"description", "回看小时数，1-168，默认 6"}}}},
+                      {"hours", {{"type", "integer"}, {"description", "回看小时数，1-168，默认 6（实际受设备缓冲长度限制）"}}}},
                      json::array({"devid"})));
     arr.push_back(fn("recent_audit",
                      "最近的审计记录（谁在什么时候做了什么）。回答“谁改过配置/谁连过设备”用。",
@@ -232,23 +237,122 @@ bool aiRunToolIn(const AdminDeps& d, const AiActor& a, const std::string& name, 
             int hours = args.value("hours", 6);
             if (hours < 1) hours = 1;
             if (hours > 168) hours = 168;
-            // AI 查历史也算「有人在看」：续订采样，否则图表/回答里没有新点
-            if (d.relay) {
-                long long ttl = (long long)(d.settings ? d.settings->intOf("metrics.subscribe_min", 10) : 10) * 60000;
-                callRelayVia(d, [d, &devid, ttl]() {
-                    d.relay->subscribeMetrics(devid.c_str(), ttl);
-                    return std::string("1");
-                });
-            }
             long long to = AdminDb::nowMs();
             long long from = to - (long long)hours * 3600 * 1000;
-            std::string js;
-            std::string e;
-            if (!d.db->metricsQuery(devid, from, to, 300, js, e)) {
-                err = e.empty() ? "查询失败" : e;
+            if (!d.relay) {
+                err = "采样曲线不可用";
                 return false;
             }
-            out = js;
+            static const char* kSeries[] = {"cpu", "mem", "load"};
+            struct PendingQuery {
+                std::string name;
+                uint32_t rid;
+            };
+            std::vector<PendingQuery> pending;
+            for (const char* sn : kSeries) {
+                json q;
+                q["series"] = sn;
+                q["since_ts"] = from;
+                uint32_t rid = 0;
+                std::string e;
+                std::string ok = callRelayVia(d, [d, &devid, &q, &rid, &e]() {
+                    return d.relay->startMetricQuery(devid.c_str(), q.dump(), rid, e) ? "1" : "0";
+                });
+                if (ok != "1") {
+                    err = e.empty() ? "设备离线，无法查询采样曲线" : e;
+                    return false;
+                }
+                pending.push_back({sn, rid});
+            }
+            std::vector<std::string> results(pending.size());
+            size_t remaining = pending.size();
+            for (int i = 0; i < 30 && remaining > 0; ++i) {
+                usleep(100000);
+                for (size_t j = 0; j < pending.size(); ++j) {
+                    if (!results[j].empty()) continue;
+                    uint32_t rid = pending[j].rid;
+                    std::string data = callRelayVia(
+                        d, [d, rid]() { return d.relay->takeMetricData(rid); });
+                    if (!data.empty()) {
+                        results[j] = std::move(data);
+                        --remaining;
+                    }
+                }
+            }
+            auto round2 = [](double v) { return std::round(v * 100.0) / 100.0; };
+            json seriesOut = json::object();
+            for (size_t j = 0; j < pending.size(); ++j) {
+                const std::string& data = results[j];
+                if (data.empty()) continue;
+                std::string body;
+                if (data[0] == '\1' && data.size() > 1) {
+                    if (!gzipDecompress(data.data() + 1, data.size() - 1, body)) continue;
+                } else if (data[0] == '\0') {
+                    body = data.substr(1);
+                } else {
+                    body = data;
+                }
+                json sj = json::parse(body, nullptr, false);
+                if (sj.is_discarded() || !sj.is_object()) continue;
+
+                std::vector<std::pair<long long, double>> vals;
+                if (sj.contains("points") && sj["points"].is_array()) {
+                    for (auto& p : sj["points"]) {
+                        if (!p.is_object() || !p.contains("ts") || !p["ts"].is_number()) continue;
+                        long long ts = p["ts"].get<long long>();
+                        if (ts <= 0) continue;
+                        double v = p.contains("v") && p["v"].is_number() ? p["v"].get<double>() : 0.0;
+                        vals.emplace_back(ts, v);
+                    }
+                }
+                json so = json::object();
+                if (pending[j].name == "cpu") so["unit"] = "%";
+                else if (pending[j].name == "mem") so["unit"] = "%";
+                else if (pending[j].name == "load") so["unit"] = "load1";
+                so["count"] = (int)vals.size();
+                if (!vals.empty()) {
+                    double sum = 0, mn = vals[0].second, mx = vals[0].second;
+                    for (const auto& p : vals) {
+                        sum += p.second;
+                        if (p.second < mn) mn = p.second;
+                        if (p.second > mx) mx = p.second;
+                    }
+                    so["from_ts"] = vals.front().first;
+                    so["to_ts"] = vals.back().first;
+                    so["min"] = round2(mn);
+                    so["max"] = round2(mx);
+                    so["avg"] = round2(sum / (double)vals.size());
+                    // 最多 30 个桶，避免大结果被上下文截断；points 为 [ts_ms, 平均值]
+                    size_t nb = std::min<size_t>(30, vals.size());
+                    json buckets = json::array();
+                    for (size_t b = 0; b < nb; ++b) {
+                        size_t lo = b * vals.size() / nb;
+                        size_t hi = (b + 1) * vals.size() / nb;
+                        double bsum = 0;
+                        long long bts = 0;
+                        for (size_t i = lo; i < hi; ++i) {
+                            bsum += vals[i].second;
+                            bts += vals[i].first;
+                        }
+                        size_t n = hi > lo ? hi - lo : 1;
+                        json pair = json::array();
+                        pair.push_back(bts / (long long)n);
+                        pair.push_back(round2(bsum / (double)n));
+                        buckets.push_back(std::move(pair));
+                    }
+                    so["points"] = std::move(buckets);
+                } else {
+                    so["points"] = json::array();
+                }
+                seriesOut[pending[j].name] = std::move(so);
+            }
+            json r;
+            r["devid"] = devid;
+            r["hours"] = hours;
+            r["series"] = std::move(seriesOut);
+            r["note"] = "数据来自设备端采样环形缓冲（不是管理面历史库）；points 为 [ts_ms, 平均值]，"
+                         "最多 30 个等分桶；设备离线或超出缓冲窗口的点不可查";
+            out = r.dump();
             return true;
         }
         // 详情：只用 relay 的公开查询，不依赖 api_agents.cpp 里的 static 辅助

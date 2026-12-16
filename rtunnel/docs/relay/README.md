@@ -35,6 +35,9 @@ build/bin/rtunnel-relay --host 0.0.0.0 --port 8443 \
 | `--drain-timeout` | 优雅退出等待时长，默认 10000ms |
 | `--stream-idle SEC` | 流空闲回收：超过 SEC 秒无帧就 RESET 并释放配额，默认 1800，0 关闭 |
 
+升级：管理台「系统 → relay 升级」从文件仓库选 `packages/relay/<版本>/<架构>/` 的包，
+校验版本/架构后自更新并自动重启（见 [`deploy.md`](deploy.md#relay-自更新)）。
+
 relay 每 5s 巡检一次 agent 控制连接：连续 60s 没收到任何帧就断开并标记离线
 （agent 每 15s 发 PING）。设备断电但 TCP 还挂着的“假在线”会在一分钟内收敛。
 
@@ -133,17 +136,10 @@ build/bin/rtunnel-client --server r1.example.com --server r2.example.com --port 
   另有每分钟/每设备配额与 `HH:MM-HH:MM` 执行窗口。
 - **事件流**：`GET /api/v1/events`（SSE）推上下线、会话、审计、告警、任务状态，带 `id`（seq）
   支持 `Last-Event-ID` 续传；受限账号只收自己设备的事件。
-- **分钟级指标**：**按订阅采集**——只有人打开设备详情/图表
-  （查 `/metrics/history`）或 AI 查历史时才续订，relay 按 `metrics.sample_interval_s`（默认 60s）
-  拉增量 sysinfo 落 `metrics_minute`（cpu/内存/负载/网卡）。订阅 `metrics.subscribe_min`
-  分钟没续就自动过期，关掉页面即停。需要「全部设备都采」时把 `metrics.sample_all` 打开
-  （10 万台不要开）。默认留 7 天（`metrics.retention_days`）。
-  设备上线时虽然会报一次全量 sysinfo，但没人看就不落点——否则 relay 重启后的重连风暴
-  会变成「每台设备一行」的写入。`GET /api/v1/agents/:devid/metrics/history?from=&to=&step=` 查趋势。
-- **每设备缓存的生命周期**：在线实时 sysinfo（增量帧合并用）、采样节流、订阅、配置 ack
-  都在设备断开时清掉；只留一份「最后一次全量快照」给离线设备页看，且按 24 小时 / 4096 台封顶。
+- **每设备缓存的生命周期**：在线实时 sysinfo（增量帧合并用）、配置 ack 都在设备断开时清掉；
+  只留一份「最后一次全量快照」给离线设备页看，且按 24 小时 / 4096 台封顶。
   所以内存随**在线设备数**涨，不随**历史上线过的设备数**涨；用 `/metrics` 的
-  `rtunnel_relay_cache_entries{kind="sysinfo_live|sysinfo_last|metric_subs|caps_devices"}` 观测。
+  `rtunnel_relay_cache_entries{kind="sysinfo_live|sysinfo_last|caps_devices"}` 观测。
 - **自身指标**：`GET /metrics` 输出 Prometheus 文本（在线设备/会话/流、连接与认证失败、
   收发包与字节、打开/失败/空闲回收的流、HTTP 派发耗时、SQLite 语句耗时与慢查询、告警队列、
   分发任务数）。需要 `device.view`，用 `atk-` Token 最方便：

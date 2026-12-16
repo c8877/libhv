@@ -108,7 +108,6 @@ struct RelayTotals {
 struct RelayCacheStats {
     size_t sysinfo_live = 0;
     size_t sysinfo_last = 0;
-    size_t metric_subs = 0;
     size_t caps_devices = 0;
 };
 

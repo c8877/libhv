@@ -1,4 +1,4 @@
-// 事件流（SSE）与分钟级指标查询。
+// 事件流（SSE）。
 //
 // SSE 不跨线程写 hio：每个连接在自己的 loop 上起一个 1s 定时器，从进程内 EventBus
 // 拉增量再写回自己的 io。这样既不用锁 io，也天然支持 Last-Event-ID 续传（seq 即事件 id）。
@@ -243,54 +243,4 @@ int adminEventStream(const AdminDeps& d, const HttpContextPtr& ctx) {
     // 返回 NEXT：hv 不再接管这个连接，直到我们自己 End/close。ctx->writer 已写过 header，
     // HttpHandler 也会自动把状态改成 NEXT。
     return HTTP_STATUS_NEXT;
-}
-
-void adminMetricHistory(const AdminDeps& d, const HttpContextPtr& ctx) {
-    std::string devid = ctx->param("devid");
-    if (devid.empty()) {
-        apiBad(ctx, "devid required");
-        return;
-    }
-    if (!ownsDevidIn(d, devid)) {
-        apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
-        return;
-    }
-    // 有人在看这台设备的历史：向 relay 续订指标采样（默认 10 分钟）。
-    // 关掉页面后订阅自然过期，不会为没人看的设备继续拉 sysinfo。
-    if (d.relay) {
-        long long ttl = (long long)d.settings->intOf("metrics.subscribe_min", 10) * 60000;
-        callRelayVia(d, [d, &devid, ttl]() {
-            d.relay->subscribeMetrics(devid.c_str(), ttl);
-            return std::string("1");
-        });
-    }
-    long long now = AdminDb::nowMs();
-    long long from = 0, to = 0;
-    int step = 60;
-    for (const auto& kv : ctx->request->query_params) {
-        if (kv.first == "from") from = atoll(kv.second.c_str());
-        else if (kv.first == "to") to = atoll(kv.second.c_str());
-        else if (kv.first == "step") step = atoi(kv.second.c_str());
-    }
-    if (to <= 0) to = now;
-    if (from <= 0) from = to - 6LL * 3600 * 1000;   // 默认近 6 小时
-    if (from > to) {
-        apiBad(ctx, "from 必须早于 to");
-        return;
-    }
-    // 时间戳兼容秒：小于 1e12 当秒处理
-    if (from < 100000000000LL) from *= 1000;
-    if (to < 100000000000LL) to *= 1000;
-    if (step <= 0) step = 60;
-
-    std::string out, err;
-    if (!d.db->metricsQuery(devid, from, to, step, out, err)) {
-        if (err == "range too large (max 31 days)") {
-            apiBad(ctx, err);
-        } else {
-            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err);
-        }
-        return;
-    }
-    ctx->send(out);
 }

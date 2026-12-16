@@ -20,6 +20,8 @@
           <el-menu-item v-for="n in g.items" :key="n.path" :index="n.path">
             <el-icon><component :is="iconOf(n.icon)" /></el-icon>
             <span>{{ n.label || titleOf(n.path) }}</span>
+            <span v-if="n.path === '/relay-update' && hasUpdate" class="nav-new"
+                  :title="'发现新版本 v' + relayUpdate.data.latest">新版本</span>
           </el-menu-item>
         </el-sub-menu>
       </template>
@@ -41,6 +43,7 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { iconOf } from '@/shared/icons.js'
 import { conn } from '@/shared/conn.js'
+import { can, relayUpdate } from '@/shared/store.js'
 
 defineProps({
   items: { type: Array, default: () => [] },
@@ -54,6 +57,8 @@ const router = useRouter()
 const menuRef = ref(null)
 // 概览数据是缓存的，连接断了不能还写「relay 在线」
 const connDown = computed(() => conn.fails >= 2 && conn.failAt > conn.okAt)
+const hasUpdate = computed(() => !!(can('system.update') && relayUpdate.data &&
+  relayUpdate.data.update_available && relayUpdate.data.latest))
 const titleOf = (path) => router.resolve(path).meta.title || path
 
 defineExpose({
@@ -154,6 +159,18 @@ defineExpose({
 }
 .menu :deep(.el-menu-item:hover) {
   color: #fff;
+}
+.nav-new {
+  margin-left: auto;
+  padding: 0 6px;
+  height: 18px;
+  line-height: 18px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--el-color-warning);
+  flex: none;
 }
 .menu :deep(.el-menu-item.is-active) {
   background: color-mix(in srgb, var(--el-color-primary) 26%, transparent);

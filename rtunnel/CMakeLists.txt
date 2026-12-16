@@ -37,8 +37,9 @@ set(RTUNNEL_RELAY_SOURCES
                            relay/relay_registry.cpp relay/relay_file_push.cpp
                            relay/relay_frames.cpp relay/relay_conn.cpp relay/relay_auth.cpp
                            relay/relay_stream_frames.cpp relay/relay_device_ops.cpp relay/relay_list.cpp relay/relay_acl.cpp relay/relay_ota.cpp relay/relay_options.cpp
-               relay/audit_log.cpp relay/usage_meter.cpp
+               relay/audit_log.cpp relay/usage_meter.cpp relay/relay_update.cpp
                relay/telemetry.cpp common/endpoint.cpp
+               agent/ota_pkg.cpp
                common/sha256.cpp common/token_util.cpp
                common/net_scan.cpp
                common/device_fp.cpp
@@ -82,7 +83,6 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/auth/api_tenant.cpp
     ${RTUNNEL_ADMIN_BACKEND}/auth/api_users.cpp
     # device：设备列表与详情、设备代理、Web 终端
-    ${RTUNNEL_ADMIN_BACKEND}/device/admin_db_tty.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agents.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_caps.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/device_poll.cpp
@@ -95,8 +95,6 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/device/api_fs_ws.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/api_proxy.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/api_proxy_ws.cpp
-    ${RTUNNEL_ADMIN_BACKEND}/device/api_tty.cpp
-    ${RTUNNEL_ADMIN_BACKEND}/device/api_tty_ws.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/api_plugin_rpc_ws.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/api_plugin_ws.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/proxy_util.cpp
@@ -124,7 +122,6 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/files/api_upload.cpp
     # ops：会话 / 审计 / 作业 / 巡检 / 指标
     ${RTUNNEL_ADMIN_BACKEND}/ops/admin_db_metric_series.cpp
-    ${RTUNNEL_ADMIN_BACKEND}/ops/admin_db_metrics_minute.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/admin_db_ops.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/admin_db_playbook.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/api_events.cpp
@@ -136,6 +133,7 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/ops/api_metric_series.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/api_operations.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/api_ops.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ops/api_self_update.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/api_playbooks.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/api_streams.cpp
     # relay：中继列表与同步任务

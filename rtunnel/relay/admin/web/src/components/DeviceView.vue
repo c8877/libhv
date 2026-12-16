@@ -80,7 +80,7 @@
                 :closable="false" show-icon
                 :title="'最近一次设备签到指纹不匹配（' + detail.fp_mismatch_count + ' 次），设备已被拒绝；确认硬件变更后重新执行一键安装登记。'" />
 
-      <!-- 手机：4 个高频页签 + 「更多」下拉。el-tabs 没有溢出菜单，10 个横滑找串口太累 -->
+      <!-- 手机：4 个高频页签 + 「更多」下拉。el-tabs 没有溢出菜单，横滑找末尾页签太累 -->
       <nav v-if="isPhone" class="dev-tabbar" aria-label="设备页签">
         <el-button v-for="t in phoneTabs" :key="t.name" class="dev-tab"
                    :class="{ on: mainTab === t.name }"
@@ -449,7 +449,7 @@
                                     placeholder="/dev/ttyS2" @keyup.enter="addAllowTty" @blur="addAllowTty" />
                           <el-button v-else size="small" :disabled="!canTty" @click="allowTtyOpen = true">+ 添加</el-button>
                         </template>
-                        <div class="vform-note">留空时只允许串口配置里启用的设备</div>
+                        <div class="vform-note">客户端直接访问串口仅允许列出的设备路径</div>
                       </div>
                     </div>
                   </div>
@@ -470,11 +470,11 @@
       </el-tabs>
     </div>
 
-    <MonitorTab v-if="loadedTabs.monitor || loadedTabs.tty" ref="monitorTabRef"
-                v-show="mainTab === 'monitor' || mainTab === 'tty'"
-                :devid="devid" :view="mainTab === 'tty' ? 'tty' : 'monitor'" :tty-dict="dictTtys"
+    <MonitorTab v-if="loadedTabs.monitor" ref="monitorTabRef"
+                v-show="mainTab === 'monitor'"
+                :devid="devid"
                 :sub="mainTab === 'monitor' ? subView : ''" @sub="onSub"
-                :active="mainTab === 'monitor' || mainTab === 'tty'"
+                :active="mainTab === 'monitor'"
                 :is-local="isLocal" :is-phone="isPhone" :sysinfo="sys || {}"
                 @state="onObsState" />
 
@@ -502,7 +502,7 @@ const DeployHostDialog = defineAsyncComponent(() => import('@/components/DeployH
 const PluginView = defineAsyncComponent(() => import('@/components/PluginView.vue'))
 const AsyncState = defineAsyncComponent(() => import('@/components/AsyncState.vue'))
 // 网络页（网卡/TCP/UDP/UNIX/IPC）自己管采集、筛选与分页
-// 监控（曲线/采样配置）与串口配置共用一个面板组件
+// 监控（曲线/采样配置）面板
 const MonitorTab = defineAsyncComponent(() => import('@/components/tabs/MonitorTab.vue'))
 import DictChips from '@/components/DictChips.vue'
 import { buildTtyOptions } from '@/shared/tty-options.js'
@@ -531,9 +531,8 @@ const canFileEdit = computed(() => can('file.write'))
 const canCaps = computed(() => can('device.caps.write'))
 const canOta = computed(() => can('device.ota.write'))
 const canTty = computed(() => can('device.tty.write'))
-// 采样配置与串口配置各有独立资源权限；本地页没有写接口，直接按只读处理
+// 采样配置有独立资源权限；本地页没有写接口，直接按只读处理
 const canMetricEdit = computed(() => !isLocal.value && can('device.metrics.write'))
-const canTtyEdit = computed(() => !isLocal.value && can('device.tty.write'))
 
 const detail = ref(null)
 // 详情接口 403/404 时页面拿不到任何设备数据：不能停在「正在读取设备能力…」上，
@@ -645,17 +644,15 @@ function onPlugin(id) {
   pluginGroup.value = ''
   navTo({ plugin: v, group: '' })
 }
-const loadedTabs = reactive({ feat: false, net: false, monitor: false, tty: false })
+const loadedTabs = reactive({ feat: false, net: false, monitor: false })
 // 进程列表已并入 sysinfo-proc 插件；概览的负载/进程数只需要这份摘要
 const procSummary = ref(null)
 const monitorTabRef = ref(null)
-// 监控组件回传的采样配置与串口列表，只用于「导出 JSON」和串口候选，不在父组件再拉一遍
-const obsState = reactive({ series: [], ttys: [], discovered: [] })
+// 监控组件回传的采样配置，只用于「导出 JSON」，不在父组件再拉一遍
+const obsState = reactive({ series: [] })
 function onObsState(st) {
   if (!st) return
   obsState.series = st.series || []
-  obsState.ttys = st.ttys || []
-  obsState.discovered = st.discovered || []
 }
 
 // 概览需要进程总数与负载；只取一页一条，不用把整张进程表拉下来
@@ -751,10 +748,9 @@ const portOptions = computed(() => {
   return out
 })
 
-// 串口候选：字典 ∪ 设备串口配置 ∪ 扫描结果 ∪ sysinfo 上报。
-// 已配置与扫描到的串口由监控组件回传，父组件不再自己拉一遍。
+// 串口白名单候选：字典 ∪ sysinfo 上报的设备串口
 const ttyOptions = computed(() => buildTtyOptions(
-  dictTtys.value, obsState.ttys, obsState.discovered, (sys.value && sys.value.serial) || [],
+  dictTtys.value, [], [], (sys.value && sys.value.serial) || [],
 ))
 
 // 字典读不到（无权限/接口异常）时退回自由输入
@@ -938,7 +934,6 @@ function scrollPageTop() {
 function prepareTab(name) {
   if (isFeatTab(name)) loadedTabs.feat = true
   else if (name === 'monitor') loadedTabs.monitor = true
-  else if (name === 'tty') loadedTabs.tty = true
 }
 
 function applyTab(name) {
@@ -1355,7 +1350,6 @@ function exportJson() {
     sysinfo: sys.value,
     sysinfo_ts: sysTs.value,
     series: obsState.series,
-    ttys: obsState.ttys,
   })
 }
 
@@ -1389,8 +1383,6 @@ async function init() {
   sysCached.value = false
   sysFull = false
   obsState.series = []
-  obsState.ttys = []
-  obsState.discovered = []
   mainTab.value = start.tab
   pluginId.value = start.plugin
   pluginGroup.value = start.group
@@ -1398,7 +1390,6 @@ async function init() {
   filePath.value = start.path
   loadedTabs.feat = false
   loadedTabs.monitor = false
-  loadedTabs.tty = false
   prepareTab(start.tab)
   procSummary.value = null
   await loadAll()

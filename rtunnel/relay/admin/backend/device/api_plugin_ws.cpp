@@ -80,7 +80,8 @@ bool handlePluginWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel
     payload["params"] = params;
 
     std::string err;
-    int fd = openPluginStream(proxyDepsOf(d), devid, payload.dump(), err);
+    bool device_readonly = false;
+    int fd = openPluginStream(proxyDepsOf(d), devid, payload.dump(), err, &device_readonly);
     if (fd < 0) {
         json e;
         e["op"] = "error";
@@ -94,7 +95,7 @@ bool handlePluginWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel
     auto s = std::make_shared<PluginWsSession>();
     s->ws = channel;
     s->fd = fd;
-    s->readonly = !want_write;
+    s->readonly = !want_write || device_readonly;
     s->devid = devid;
     s->role = role;
     s->plugin = plugin;

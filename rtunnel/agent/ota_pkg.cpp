@@ -258,11 +258,11 @@ bool readManifest(const std::string& dir, Manifest& m, std::string& err) {
     m.version = j.value("version", std::string());
     m.arch = j.value("arch", std::string());
     m.binary = j.value("binary", std::string());
-    if (m.name != "rtunnel-agent") {
+    if (m.name != "rtunnel-agent" && m.name != "rtunnel-relay" && m.name != "rtunnel-client") {
         err = "manifest name mismatch";
         return false;
     }
-    if (m.variant != "lite" && m.variant != "web") {
+    if (m.name == "rtunnel-agent" && m.variant != "lite" && m.variant != "web") {
         err = "manifest variant invalid";
         return false;
     }
@@ -280,8 +280,8 @@ bool readManifest(const std::string& dir, Manifest& m, std::string& err) {
             return false;
         }
     }
-    // 统一包布局：包内固定为 bin/rtunnel-agent（变体只体现在 manifest 与文件名）
-    if (m.binary != "bin/rtunnel-agent") {
+    // 统一包布局：包内固定为 bin/<组件名>（agent 变体只体现在 manifest 与文件名）
+    if (m.binary != "bin/" + m.name) {
         err = "manifest binary mismatch";
         return false;
     }

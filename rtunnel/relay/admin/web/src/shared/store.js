@@ -11,6 +11,10 @@ export const auth = reactive({
 
 export const overview = reactive({ data: null })
 
+// relay 自更新状态：布局层统一轮询，侧栏/顶栏/概览共用这一份
+// 只有具备 system.update 权限时才会拉取；data 结构见 /api/v1/relay/self-update
+export const relayUpdate = reactive({ data: null })
+
 export const ROLE_NAMES = {
   admin: '超级管理员',
   manager: '管理员',

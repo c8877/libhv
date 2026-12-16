@@ -15,8 +15,8 @@ const h = require('../lib/harness')
   await p.waitForTimeout(8000)
 
   const tabs = await p.locator('.dev-tabs .el-tabs__item').allInnerTexts()
-  h.check('六个主 tab', tabs.length === 6 && tabs[0] === '概览' &&
-    tabs[4] === '能力' && tabs[5] === '插件', tabs)
+  h.check('五个主 tab', tabs.length === 5 && tabs[0] === '概览' &&
+    tabs[3] === '能力' && tabs[4] === '插件' && !tabs.includes('串口'), tabs)
 
   const kpis = await p.locator('.ov-kpi').count()
   h.check('四个 KPI', kpis === 4, kpis)
@@ -108,11 +108,6 @@ const h = require('../lib/harness')
   await p.waitForTimeout(700)
   h.check('采样配置表', (await p.locator('.feat-panel .el-table').count()) > 0)
 
-  await p.locator('.dev-tabs .el-tabs__item', { hasText: '串口' }).click()
-  await p.waitForTimeout(900)
-  const ttyText = await p.locator('.obs-panel').innerText()
-  h.check('串口页', ttyText.includes('已配置') || ttyText.includes('暂无'), ttyText.slice(0, 80))
-
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '概览' }).click()
   await p.waitForTimeout(600)
   h.check('回到概览', await p.locator('.ov-wrap').isVisible())
@@ -155,13 +150,14 @@ const h = require('../lib/harness')
   h.check('手机系统信息标签不换行', mSysLabels.every((x) => x.h <= 20), mSysLabels)
   const mHeadTop = await mp.evaluate(() => Math.round(document.querySelector('.dev-head').getBoundingClientRect().top))
   h.check('手机摘要可见', mHeadTop >= 0, mHeadTop)
-  // 手机平铺四个高频页签，其余（串口/能力）在「更多」下拉里
+  // 手机平铺四个高频页签，其余（能力）在「更多」下拉里
   const mQuick = await mp.locator('.dev-tabbar > .dev-tab').allInnerTexts()
   h.check('手机平铺四个高频页签', mQuick.map((x) => x.trim()).join(',') === '概览,监控,文件,插件', mQuick)
   await mp.locator('.dev-tabbar .dev-tab-more .dev-tab').click()
   await mp.waitForSelector('.el-dropdown-menu__item:visible', { timeout: 5000 })
   const moreItems = await mp.locator('.el-dropdown-menu:visible .el-dropdown-menu__item').allInnerTexts()
-  h.check('更多里有串口与能力', moreItems.join(',').includes('串口') && moreItems.join(',').includes('能力'), moreItems)
+  h.check('更多里有能力且没有旧串口页签',
+    moreItems.some((t) => t.trim() === '能力') && !moreItems.some((t) => t.trim() === '串口'), moreItems)
   await mp.keyboard.press('Escape')
   await mp.locator('.dev-tabbar > .dev-tab', { hasText: '插件' }).click()
   await mp.waitForTimeout(1500)

@@ -61,8 +61,10 @@
   网络配置读取（地址/网关/DNS/获取方式）。写操作含静态地址与 DHCP 切换（带回滚窗口）、路由增删。
 - 会话与接入：活跃会话、客户端连接、按设备过滤、踢会话、端口转发与 SOCKS5。
 - 终端与文件：浏览器 Web 终端、设备文件管理（读/写/删/上传/下载/编辑）、服务管理（systemctl/journalctl，经 `sysop-svc` 插件，写需 `device.plugin.write`）。
-- 监控：SSE 实时事件（设备上下线、会话、审计、告警、任务）、分钟级指标（CPU/内存/负载/网卡，默认留 7 天）、Prometheus /metrics。
+- 监控：SSE 实时事件（设备上下线、会话、审计、告警、任务）、设备端采样曲线（CPU/内存/负载，agent 环形缓冲）、Prometheus /metrics。
 - 任务：文件分发、Agent OTA 升级（校验/安装/确认/回滚）、重试/取消/延长/校验。
+- relay 自更新：管理台「系统 → relay 升级」从文件仓库安装 relay 包并自动重启（需要 `system.update`）；
+  仓库里出现更新的同架构包后，顶栏/侧栏/概览会主动提示，定时查询状态接口确认。
 - 自愈：playbook 规则（事件触发→执行→复核），触发记录。
 - 安全与接入：证书台账/签发/CSR 签名/吊销、relay 地址列表与同步。
 - 租户与计费：租户/套餐/设备归属、用量（流量/会话/在线时长）、价目、费用试算、账期结算单与 CSV。
@@ -73,7 +75,7 @@
 - 给“还没装 agent”的主机远程安装/部署；助手不能 SSH/远程登录任何主机。
 - 绕过 agent 的命令白名单执行任意命令；没有 caps.exec 的设备不能执行。
 - 由 AI 直接执行变更、直接重启服务、直接改配置；只能生成待确认作业。
-- 管理 relay 进程自身（重启/改参数/升级 relay）；那是宿主机运维的事。
+- 由助手直接重启/改参数/升级 relay；升级由用户在「系统 → relay 升级」页面确认执行，助手只说明入口和前置条件。
 - 查看模型 API Key 明文、跨租户读数据、越权访问未授权设备。
 
 ## non-goals | 不支持,非目标,vpn,udp,内网穿透,扫描,端口扫描,发现,ocpp,业务协议,k8s,kubernetes,容器,docker,编排,ci,cd
@@ -104,12 +106,12 @@
   - 用量与费用：用量、费用
   - 开放接口：API Token、接口文档、使用指南
   - 系统：告警、证书、审计、设置
-- 设备详情：概览、文件、监控、串口、能力、插件；运维能力全部在「插件」页签里。
+- 设备详情：概览、文件、监控、能力、插件；串口配置与控制台在「插件 → 外设 → 串口」，运维能力全部在「插件」页签里。
   页签、当前插件、插件内分组、网络子页和文件目录都会写进地址栏，刷新、分享链接、前进后退能落回
   同一处。设备列表的“AI 诊断”会带着当前设备上下文提问。
 - 设备运维按功能拆成 6 个插件：sysop-host（设备信息/资源限制/RTC）、sysop-proc（诊断/strace/信号）、
   sysop-svc（服务启停/日志）、sysop-sec（防火墙/账号）、sysop-net（地址/路由/静态与 DHCP）、
-  sysop-dev（USB/GPIO/Wi-Fi/4G/蓝牙/I2C/SPI）；只读采集另有三个插件：sysinfo-proc（进程快照，
+  sysop-dev（USB/GPIO/Wi-Fi/4G/蓝牙/I2C/SPI/串口配置与控制台）；只读采集另有三个插件：sysinfo-proc（进程快照，
   支持排序/分页/详情）、sysinfo-net（TCP/UDP/UNIX/IPC 连接快照）、sysinfo-storage
   （分区目录统计，后台扫描 + 进度快照）。进程、网络、存储页签的数据就来自这三个插件，
   插件没加载时页签会显示明确的未加载原因。设备详情「插件」页把所有已安装插件平铺成一级页签，
@@ -205,7 +207,7 @@ SSH 账号密码、relay 地址和端口白名单，平台经这台设备跳到�
 ## device | 设备,离线,在线,版本,架构,负载,内存,磁盘,网卡,进程,重启,踢下线,串口,device,offline
 - 设备列表：list_devices，可按 online_only 过滤；返回 devid、在线、版本、架构、租户。
 - 单机详情：device_detail，含在线状态、版本、负载、内存、磁盘、网卡、能力（exec/ota/串口/shell）、当前会话数。
-- 历史趋势：device_metrics，小时级回看（1–168 小时），数据来自分钟级采样。
+- 采样曲线：device_metrics，查询 agent 本地环形缓冲中的 CPU/内存/负载（默认约 1 小时，受采样配置影响）；仅在线设备可查。
 - 常见动作：踢下线（agent 会自动重连）、改端口/shell/串口/OTA 开关（按字段校验权限）、结束进程/发信号（需 device.proc）。
 - 离线判定以 relay 在线表为准；刚重启的 agent 可能需要几秒到几十秒重新上线。
 - 版本/架构来自 agent 上报的 SYSINFO；OTA 目标版本按 manifest 与 caps.arch 过滤。
@@ -273,6 +275,9 @@ SSH 账号密码、relay 地址和端口白名单，平台经这台设备跳到�
   wifi_set{action:connect|disconnect|forget, iface, ssid, psk} 走 wpa_supplicant 配置，重启后保持，
   psk 留空表示开放网络；modem_set{action:save|connect|disconnect, apn, username?, password?, modem?}
   APN 存 /opt/data/etc/rtunnel-modem.json（0600），拨号走 ModemManager；ble_set{action:on|off, hci}。
+- 串口：`serial` 返回发现的端口、已保存配置与收发计数；`serial_config_save` 按路径保存别名、
+  启停与波特率/数据位/校验/停止位（配置在插件数据目录 serial.json）；`serial_config_delete`
+  删除配置；`serial_open` 是流式控制台，mode=normal|monitor|takeover，已配置端口默认使用保存的参数。
 - 蓝牙只做适配器电源与周边扫描，不做配对/绑定，避免改坏系统蓝牙配置；扫描约 6 秒。
 - 回答「4G 连不上」先看 modem 的 state 与 SIM/注册状态，再确认 APN 是否与运营商一致；「Wi-Fi 连不上」
   先看 interfaces 里 wpa_state 与 scan 是否扫到 SSID，再判断是密码、信号还是驱动问题。
@@ -300,12 +305,11 @@ SSH 账号密码、relay 地址和端口白名单，平台经这台设备跳到�
 
 ## metrics-events | 指标,监控,曲线,告警,事件,cpu,内存,负载,网卡,采样
 - 实时事件 SSE /api/v1/events：device.online/offline、stream.open/close、audit、alert、task.success/failed、bus.dropped/lost；支持 Last-Event-ID 续传。
-- 分钟级指标：relay 每分钟向在线 agent 要增量 sysinfo，落 metrics_minute；默认保留 7 天；查询按 from/to/step。
-- 设备详情「采样曲线」可看近 6 小时；device_metrics 工具可回看更久（≤168h）。
+- 采样曲线：由 agent 本地环形缓冲保存（默认 cpu/mem/load，每 5 秒一点、720 点），经 `/api/v1/agents/:devid/metrics/series` 与 device_metrics 查询，不落管理面数据库；设备离线后无法查询。
 - 告警：alert 事件 + /api/v1/alerts/status 看发送结果；告警渠道配置在设置里。
 - 告警要处理去「系统 → 告警」：`/api/v1/alerts?state=open|acked|all` 列出事件（含级别、对象、确认人），
   `/api/v1/alerts/:id/ack` 或 `/api/v1/alerts/ack-all` 确认；确认只是标记“人看过了”，不改变设备状态。
-- 指标为空通常是没有采样（设备离线/刚接入）或超出保留期，不要当成故障。
+- 指标为空通常是因为设备离线、刚接入还没采到点，或查询区间超出设备环形缓冲窗口，不要当成故障。
 
 ## tasks | 任务,分发,ota,升级,包,失败,重试,超时,冲突,版本
 - 任务分文件分发、OTA、中继列表下发、部署作业四类，统一落 tasks 表（kind=file/ota/relay/deploy），批次在 task_batches，日志与阶段历史在 task_events；统一读接口是 `GET /api/v1/tasks`、`/api/v1/tasks/:id`、`/api/v1/tasks/:id/events`。文件/OTA 状态：scheduled→queued→running→success，失败为 failed/timeout/conflict/unsupported/canceled。

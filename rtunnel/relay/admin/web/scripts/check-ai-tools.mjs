@@ -16,7 +16,8 @@ const text = fs.readFileSync(src, 'utf8')
 // 声明：fn("name", "描述", ...)，允许 fn( 后换行（写类工具的排版）
 const declared = [...text.matchAll(/\bfn\(\s*"([a-z_]+)"\s*,\s*("(?:[^"\\]|\\.)*")/g)]
 // 分派：name == "x"（含 || 串联与 else if）
-const handled = new Set([...text.matchAll(/name == "([a-z_]+)"/g)].map((m) => m[1]))
+// 只认工具分派里的 name（避免 pending[j].name / item.name 这类字段比较被误判）
+const handled = new Set([...text.matchAll(/(?<![.\w])name\s*==\s*"([a-z_]+)"/g)].map((m) => m[1]))
 
 const bad = []
 const seen = new Set()

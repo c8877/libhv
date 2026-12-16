@@ -598,7 +598,6 @@ nlohmann::json AgentApp::buildSysinfo() {
             tty_dev_ms_ = now_ms;
         }
         std::set<std::string> paths(tty_dev_paths_.begin(), tty_dev_paths_.end());
-        for (auto& kv : tty_cfgs_) paths.insert(kv.first);
         nlohmann::json serial = nlohmann::json::array();
         for (auto& path : paths) {
             unsigned long long rx = 0, tx = 0;
@@ -614,21 +613,12 @@ nlohmann::json AgentApp::buildSysinfo() {
                 if (p != std::string::npos) base = base.substr(p + 1);
             }
             bool found = readTtyCounters(base, rx, tx);
-            auto cfg = tty_cfgs_.find(path);
-            bool configured = cfg != tty_cfgs_.end();
-            if (!found && !configured) continue;
+            if (!found) continue;
             nlohmann::json sj;
             sj["path"] = path;
             sj["rx"] = rx;
             sj["tx"] = tx;
-            sj["configured"] = configured;
-            if (configured) {
-                sj["enabled"] = cfg->second.enabled != 0;
-                sj["baud"] = cfg->second.baud;
-                sj["data_bits"] = cfg->second.data_bits;
-                sj["parity"] = std::string(1, cfg->second.parity);
-                sj["stop_bits"] = cfg->second.stop_bits;
-            }
+            sj["configured"] = false;
             serial.push_back(sj);
         }
         j["serial"] = serial;

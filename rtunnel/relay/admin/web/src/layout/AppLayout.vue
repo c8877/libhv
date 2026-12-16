@@ -30,6 +30,10 @@
           <kbd class="sb-kbd">{{ hotkey }}</kbd>
         </el-button>
         <span class="spacer" />
+        <router-link v-if="hasUpdate" class="update-chip" to="/relay-update"
+                     :title="'当前 v' + (relayUpdate.data.version || '') + '，仓库最新 v' + relayUpdate.data.latest + '，点击查看升级'">
+          <el-tag type="warning" size="small" effect="plain">新版本 v{{ relayUpdate.data.latest }}</el-tag>
+        </router-link>
         <span v-if="ov" class="relay-info">v{{ ov.version }} · uptime {{ duration(ov.uptime_ms) }}</span>
 
         <el-popover ref="themePop" placement="bottom-end" :width="248" trigger="click">
@@ -105,7 +109,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
 import {
-  auth, avatarColor, logout, roleOf, ROLE_NAMES, saveTheme, siteTitle, overview, can,
+  auth, avatarColor, logout, roleOf, ROLE_NAMES, saveTheme, siteTitle, overview, can, relayUpdate,
 } from '@/shared/store.js'
 import { navFor } from '@/shared/nav.js'
 import { iconOf } from '@/shared/icons.js'
@@ -128,6 +132,8 @@ const drawerNav = ref(null)
 const ov = ref(overview.data)
 
 const items = computed(() => navFor(can))
+const hasUpdate = computed(() => !!(can('system.update') && relayUpdate.data &&
+  relayUpdate.data.update_available && relayUpdate.data.latest))
 
 // 跳到主内容：hash 路由下改 location.hash 会跳页，这里直接聚焦 <main>
 function focusMain() {
@@ -222,6 +228,16 @@ async function pullOverview() {
 // 概览只用于页头版本/在线数，失败时保留旧值，由 ConnBar 提示连接异常
 usePolling(pullOverview, { interval: 15000, backoffMax: 60000 })
 
+// 有新版本时在侧栏/顶栏/概览提示；没有 system.update 权限完全不请求
+async function pullRelayUpdate() {
+  if (!can('system.update')) {
+    relayUpdate.data = null
+    return
+  }
+  relayUpdate.data = await Api.get('/api/v1/relay/self-update')
+}
+usePolling(pullRelayUpdate, { interval: 60000, backoffMax: 300000 })
+
 onMounted(() => {
   syncTheme()
 })
@@ -297,6 +313,8 @@ html.dark .side {
   font-variant-numeric: tabular-nums;
 }
 .icon-btn { color: var(--el-text-color-regular); }
+.update-chip { flex: none; text-decoration: none; display: inline-flex; align-items: center; }
+.update-chip .el-tag { cursor: pointer; }
 .search-btn {
   flex: none;
   gap: 7px;
@@ -386,7 +404,7 @@ html.dark .side {
 }
 @media (max-width: 599px) {
   .topbar { padding: 0 14px; gap: 8px; height: 56px; }
-  .relay-info, .uname, .brand-mini .bname { display: none; }
+  .relay-info, .uname, .brand-mini .bname, .update-chip { display: none; }
   /* 顶栏图标按钮按触摸目标放大，保持 56px 栏高内居中 */
   .hamburger, .icon-btn { min-width: 36px; min-height: 36px; }
   .user { padding: 4px 6px; }

@@ -312,14 +312,6 @@ private:
     uint32_t ota_restart_sid_ = 0;      // 重启失败时补发 OTA_APPLY_ACK 用
     int ota_flush_ticks_ = 0;           // ACK 写完后等 flush 的计时
     bool ota_connected_ = false;        // 本次进程是否已通过 relay 认证
-    struct TtyCfg {
-        int enabled = 1;
-        int baud = 115200;
-        int data_bits = 8;
-        char parity = 'N';
-        int stop_bits = 1;
-    };
-    std::map<std::string, TtyCfg> tty_cfgs_;
     struct SeriesCfg {
         int enabled = 1;
         int interval = 5;

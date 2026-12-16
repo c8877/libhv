@@ -425,13 +425,6 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
         if (!rr.err && c->devid) metric_status[c->devid] = std::string(ms);
         return;
     }
-    case rtnp::TTY_LIST_ACK: {
-        rtnp::Reader rr(f->payload, f->len);
-        static char tb[64 * 1024];
-        rr.str(tb, sizeof tb);
-        if (!rr.err) tty_list_results[f->sid] = std::string(tb);
-        return;
-    }
     case rtnp::NET_INFO: {
         rtnp::Reader rr(f->payload, f->len);
         static char nb[64 * 1024];
@@ -754,9 +747,6 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("storage_snap")) {
                 caps_storage_snap[c->devid] = sj["caps"]["storage_snap"].get<bool>() ? 1 : 0;
             }
-            // 分钟级时序：任何一次 sysinfo 到达都可能触发（增量帧也带 CPU/内存/网卡），
-            // 由 sampleMetrics 内部按 60s 节流，所以管理台频繁看页面也不会多写。
-            sampleMetrics(c->devid);
             // uptime 只出现在全量帧；用收帧时刻反推开机时间，列表可随时算当前时长
             if (full && !sj.is_discarded()) {
                 if (sj.contains("uptime_sec") && sj["uptime_sec"].is_number_integer()) {

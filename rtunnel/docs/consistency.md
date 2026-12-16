@@ -195,7 +195,7 @@
 - `tests/{proc,net,storage,sysinfo,dist_scope,ota}_e2e.sh` 各自有 `cleanup`、`free_port`、
   启 relay、启 agent、等上线、`api()` 封装，重复 40–60 行；
 - Python 侧 28 个脚本里只有 18 个 `import e2e`（共用 `free_port`/`Server`/`api`/`run`），
-  `permission_e2e.py`、`relay_sync_e2e.py`、`compat_e2e.py`、`metrics_sample_e2e.py` 等仍自己搭环境。
+  `permission_e2e.py`、`relay_sync_e2e.py`、`compat_e2e.py` 等仍自己搭环境。
 - 建议：先抽 `tests/lib/e2e.sh` 与 `e2e.py` 对齐；再把剩下的 Python 用例并入 `e2e.py`。
   最终目标是“搭环境只有一份”，不是“只有一种语言”。
 
@@ -380,6 +380,27 @@
   “启动与收尾”这类容易漏杀进程的部分，剩余属于可读性样板。
 - `agent/plugins/*` 的 C ABI 导出签名是 A8 已确认必须重复的部分，不算重复实现。
 
+### A26. 设备串口配置/控制台在旧页面与 `sysop-dev` 插件里两套并存（已处理）
+
+- **证据**：旧链路是 `relay/admin/backend/device/api_tty.cpp`、`api_tty_ws.cpp`、
+  `admin_db_tty.cpp`（`tty_config` 表）+ `agent/agent_streams.cpp` 的 `OPEN_TTY`/TTY 配置推送 +
+  `MonitorTab.vue` 的「串口配置」页签 + `pages/tty/console.vue`；插件侧已有
+  `agent/plugins/sysop-dev/plugin_dev.cpp` 的 `serial` / `serial_open`，但只支持波特率与 8N1。
+- **分叉点**：别名、启用状态、数据位/校验/停止位、只读监听、强制接管只在旧链路可用，
+  插件控制台不读配置；两个入口的权限和页面分散。
+- **建议与验收**：把配置与完整串口参数迁进插件，删除旧页签与旧接口/WS/表；配置落插件
+  `data_dir/serial.json`，`serial_open` 支持 `mode=normal|monitor|takeover` 与完整 termios。
+- **已处理**：
+  - `sysop-dev` 新增 `serial_config_save` / `serial_config_delete`，`serial` 返回端口+配置+RX/TX；
+    UI 增加串口配置表、配置表单，控制台支持模式/串口参数/只读与接管确认。
+  - `agent_streams.cpp` 插件 tty 流支持完整 termios、只读监听（挂到现有 owner）与强制接管；
+    `api_plugin_ws.cpp` 按设备返回的只读标记同步会话权限。
+  - 删除旧串口页签、`pages/tty/console.vue`、`/ws/tty`、`/ttys` API、`tty_config` 表同步、
+    `TTY_LIST_REQ/TTY_CFG_SET` 帧；客户端直连串口仍保留 `OPEN_TTY` + `allow_tty` 白名单。
+  - 回归：`tests/ui/admin/plugin-serial.js` 覆盖配置保存/删除、只读监听扇出、强制接管替换与
+    确认；`admin/smoke`、`admin/mobile`、`local/page`、`admin/device-mgmt`、`admin/plugin-*`、
+    `client/web` 全部通过。顺带修复插件 RPC 合并订阅对新页面不补发已有数据的问题。
+
 ---
 
 ## 2. 临时方案与未固化的手工步骤
@@ -541,7 +562,7 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 | P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | 全部已处理 | 直接决定“装没装上”和“包里是不是新页面” |
 | P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | 全部已处理 | 协议与通道分叉，改动时容易只改一半 |
 | P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | 全部已处理 | 纯可维护性，改动面大但风险低 |
-| P3 | 第 2、3 节其余条目 | B2/B3/B4/B5/C1/C2/C3 已处理 | 文档与流程，随手可做 |
+| P3 | 第 2、3 节其余条目；A26 串口旧实现合并 | B2/B3/B4/B5/C1/C2/C3/A26 已处理 | 文档与流程、功能入口收敛，随手可做 |
 
 验收方式（建议固化成脚本或 CI 步骤）：
 

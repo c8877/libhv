@@ -161,6 +161,9 @@ def main():
         # 指到 prefix（root 所有）时，相对路径 admin-tls 会 EACCES 起不来。
         e2e.check("pkg: relay unit 的 WorkingDirectory 落在状态目录",
                   "WorkingDirectory=@STATE_DIR@" in effective, effective[:400])
+        e2e.check("pkg: relay unit 自更新后无条件拉起（正常停机除外）",
+                  "Restart=always" in effective and "RestartPreventExitStatus=0" in effective and
+                  "ExecStartPre" not in effective, effective[:400])
 
         # 自签证书的默认目录跟随库文件，不依赖 cwd：cwd=/ 时也应该落在 <db 目录>/admin-tls。
         tmp = os.path.join(LOG, "tlsdefault")
@@ -211,6 +214,9 @@ def main():
         e2e.check("bootstrap: relay 安装成功", rc == 0, out[-400:])
         rc, out = run([os.path.join(p_relay, "bin/rtunnel-relay"), "--version"], env)
         e2e.check("bootstrap: relay 版本正确", out.strip() == VER, out.strip())
+        e2e.check("bootstrap: relay 安装为 a/b 槽位（首次指向 a 槽）",
+                  os.readlink(os.path.join(p_relay, "bin/rtunnel-relay")) == "rtunnel-relay-a" and
+                  os.path.isfile(os.path.join(p_relay, "bin/rtunnel-relay-a")), "")
         e2e.check("bootstrap: relay 带自举 client",
                   os.path.isfile(os.path.join(p_relay, "bin/rtunnel-client")), "")
         e2e.check("bootstrap: relay 带自举脚本",
@@ -255,14 +261,15 @@ def main():
 
         # status
         rc, out = run([os.path.join(p_relay, "install.sh"), "--status", "--prefix", p_relay], env)
-        e2e.check("install: --status 显示当前版本", rc == 0 and "rtunnel-relay-%s" % VER in out, out)
+        e2e.check("install: --status 显示当前槽与版本",
+                  rc == 0 and "rtunnel-relay-a" in out and VER in out, out)
 
         # bootstrap 的 --status 应委派给已安装的 install.sh
         rc, out = run(["bash", os.path.join(ROOT, "rtunnel/deploy/rt-bootstrap.sh"),
                        "--component", "relay", "--version", "latest", "--arch", "x86_64",
                        "--prefix", p_relay, "--no-units", "--status"], env)
         e2e.check("bootstrap: --status 委派给 install.sh",
-                  rc == 0 and "rtunnel-relay-%s" % VER in out, out[-200:])
+                  rc == 0 and "rtunnel-relay-a" in out and VER in out, out[-200:])
 
         # 篡改：把仓库里的 client 包写坏，bootstrap 必须拒绝
         bad = os.path.join(LOG, "files/packages/client/%s/x86_64" % VER,

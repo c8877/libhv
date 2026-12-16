@@ -1947,7 +1947,9 @@ function streamUrl(c, params) {
   const q = new URLSearchParams({ params: JSON.stringify(params) })
   // 只读模式不申请写权限：没有 plugin.write 的账号也能看串口输出
   const roField = (c.fields || []).find((f) => f.key === 'readonly')
-  const readonly = !!(roField && st(c).form[roField.key])
+  const roWhen = c.stream.readonly_when
+  const readonly = !!(roField && st(c).form[roField.key]) ||
+    !!(roWhen && String(st(c).form[roWhen.field]) === String(roWhen.equals))
   if (c.stream.write && !readonly) q.set('write', '1')
   return proto + location.host + '/ws/plugin/' + encodeURIComponent(props.devid) + '/' +
     encodeURIComponent(props.pluginId) + '/' + encodeURIComponent(c.stream.op) + '?' + q.toString()
@@ -2060,9 +2062,24 @@ function openStream(c) {
     streamSockets.delete(cardKey(c))
   }
 }
-function toggleStream(c) {
-  if (st(c).stream.on || st(c).stream.connecting) closeStream(c)
-  else openStream(c)
+async function toggleStream(c) {
+  if (st(c).stream.on || st(c).stream.connecting) {
+    closeStream(c)
+    return
+  }
+  // 破坏现场的操作（强制接管）连接前确认；按条件仅在该模式下弹框
+  const sq = c.stream || {}
+  const cw = sq.confirm_when
+  const needConfirm = sq.confirm || (cw && String(st(c).form[cw.field]) === String(cw.equals))
+  if (needConfirm) {
+    const text = sq.confirm || cw.text || '确定连接？'
+    try {
+      await ElMessageBox.confirm(fillText(text, null, st(c).form), c.title || '确认', { type: 'warning' })
+    } catch (e) {
+      return
+    }
+  }
+  openStream(c)
 }
 function sendStream(c) {
   const s = st(c).stream

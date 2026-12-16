@@ -107,7 +107,8 @@ void rt_plugin_shutdown(void);
 char* rt_plugin_invoke(const char* op, const char* params_json);
 // 可选（流式 op）：返回执行描述，由宿主建流并管理生命周期：
 //   {"ok":true,"kind":"cmd","argv":["journalctl","-f",...]}
-//   {"ok":true,"kind":"tty","path":"/dev/ttyS0","baud":115200,"readonly":false}
+//   {"ok":true,"kind":"tty","path":"/dev/ttyS0","baud":115200,"data_bits":8,
+//    "parity":"N","stop_bits":1,"readonly":false,"monitor":false,"takeover":false}
 //   {"ok":false,"error":"..."}
 // 插件只能描述要打开什么，不能自己开 fd、起线程或持有连接。
 char* rt_plugin_stream(const char* op, const char* params_json);

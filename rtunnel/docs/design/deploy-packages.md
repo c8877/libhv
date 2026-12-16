@@ -105,7 +105,7 @@ rt-bootstrap.sh --component relay --version latest
   ├─ tar -xzf → rtunnel-relay-<ver>-<arch>/
   └─ install.sh（零参数：包目录=解压目录）
        ├─ manifest 架构/版本自检 + SHA256SUMS 核对
-       ├─ 版本化二进制 → bin/rtunnel-relay-<ver>，原子切换软链
+       ├─ 写空闲 A/B 槽（bin/rtunnel-relay-a|b），原子切换 rtunnel-relay 软链
        ├─ 自举副本 bin/rtunnel-client、install.sh 副本
        ├─ unit 渲染并 enable，--start/--restart 才动服务
        └─ 重启后健康检查失败 → 自动回滚一次（退出 7）
@@ -115,7 +115,8 @@ rt-bootstrap.sh --component relay --version latest
 
 ```
 /opt/rtunnel/<component>/
-├── bin/<component>-<ver>      版本化实体
+├── bin/rtunnel-relay-a|b      relay 的两个槽位（relay 用）
+├── bin/<component>-<ver>      版本化实体（agent/client 用）
 ├── bin/<component> -> …       当前版本
 ├── bin/rtunnel-client         自举副本（relay/agent 包）
 ├── state/previous             上一版，供 --rollback

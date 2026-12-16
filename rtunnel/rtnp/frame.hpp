@@ -101,9 +101,6 @@ enum Type : uint8_t {
     FILE_ACK       = 0x20,   // C→B：str json {ok,received,error}；sid 回显
     FILE_CHECK_REQ = 0x21,   // B→C：str dir + str name；sid=检查号
     FILE_CHECK_ACK = 0x22,   // C→B：str json {exists,size,sha256,error}
-    TTY_LIST_REQ   = 0x29,   // B→C：无载荷
-    TTY_LIST_ACK   = 0x2A,   // C→B：str json [{path,by_id}]
-    TTY_CFG_SET    = 0x2B,   // B→C：str json [{path,enabled,baud,data_bits,parity,stop_bits}]
     METRICS_CFG    = 0x2C,   // B→C：str json 采样配置
     METRICS_STATUS = 0x2D,   // C→B：str json {applied,error}
     METRICS_QUERY  = 0x2E,   // B→C：str json {series,since_ts}

@@ -359,16 +359,13 @@ void adminWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, const H
 void adminWsMessage(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg);
 void adminWsClose(const AdminDeps& d, const WebSocketChannelPtr& channel);
 
-// WebSocket 各子通道（api_proxy_ws / api_fs_ws / api_tty_ws）
+// WebSocket 各子通道（api_proxy_ws / api_fs_ws）
 void handleDeviceWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
 bool handleDeviceWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg);
 bool handleDeviceWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel);
 bool handleFsWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
 bool handleAgentWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg);
 bool handleAgentWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel);
-bool handleTtyWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
-bool handleTtyWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg);
-bool handleTtyWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel);
 // 插件数据通道（一条 WS 承载所有卡片的订阅与调用）
 bool handlePluginRpcWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
 bool handlePluginRpcWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg);
@@ -377,14 +374,9 @@ bool handlePluginRpcWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& cha
 bool handlePluginWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const HttpRequestPtr& req);
 bool handlePluginWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& channel, const std::string& msg);
 bool handlePluginWsCloseIn(const AdminDeps& d, const WebSocketChannelPtr& channel);
-// 串口日志下载（api_tty_ws.cpp，api_agents 注册）与每小时清理
-void adminTtyLogDownload(const AdminDeps& d, const HttpContextPtr& ctx);
-void cleanupTtyLogsIn(const AdminDeps& d);
 
 // SSE 事件流（api_events）：返回 NEXT，连接由 writer + 定时器接管
 int  adminEventStream(const AdminDeps& d, const HttpContextPtr& ctx);
-// 分钟级指标历史（api_events，api_agents 注册到 /agents/:devid/metrics/history）
-void adminMetricHistory(const AdminDeps& d, const HttpContextPtr& ctx);
 // 上传进度查询（api_files 的 GET /uploads/:name）
 int  adminUploadStatus(const AdminDeps& d, const HttpContextPtr& ctx);
 // 文件仓库列表 JSON（api_ai 也用它）
@@ -425,11 +417,9 @@ void playbookOnAlertIn(const AdminDeps& d, const AlertEvent& ev);
 bool playbookEnqueueOpIn(const AdminDeps& d, long long op_id);
 void playbookWorkerIn(const AdminDeps& d);
 
-// 串口配置（api_tty.cpp）与指标采样配置（api_metric_series.cpp）：注册在 api_agents
-void adminTtyList(const AdminDeps& d, const HttpContextPtr& ctx);
-void adminTtyPut(const AdminDeps& d, const HttpContextPtr& ctx);
-void adminTtyDelete(const AdminDeps& d, const HttpContextPtr& ctx);
-void adminTtyDiscovered(const AdminDeps& d, const HttpContextPtr& ctx);
+// relay 自更新（api_self_update.cpp）
+void handleRelaySelfUpdateStatus(const AdminDeps& d, const HttpContextPtr& ctx);
+void handleRelaySelfUpdateApply(const AdminDeps& d, const HttpContextPtr& ctx);
 void adminMetricSeriesCfgGet(const AdminDeps& d, const HttpContextPtr& ctx);
 void adminMetricSeriesCfgPut(const AdminDeps& d, const HttpContextPtr& ctx);
 void adminMetricSeriesData(const AdminDeps& d, const HttpContextPtr& ctx);

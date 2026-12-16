@@ -104,8 +104,8 @@ rtunnel/
     `api_files`、`api_relay`、`api_dist`、`api_operations`、`api_permission`、`api_users`、
     `api_accounts`、`api_admin_tokens`、`api_alerts`/`alert_notifier`、`api_playbooks`、
     `api_streams`、`api_events`（SSE）、`api_ops`、`api_agents`、`api_deploy`、`api_ai`、
-    `api_install`、`api_tty`、`api_metric_series`、`terminal`、`api_proxy`、
-    `api_proxy_ws`、`api_fs_ws`、`api_tty_ws`。
+    `api_install`、`api_metric_series`、`terminal`、`api_proxy`、
+    `api_proxy_ws`、`api_fs_ws`。
   - 共享状态都抽成了对象，不再挂在 AdminServer 上（都经 `AdminDeps` 传入）：
     - `ConsoleWsRegistry`（`admin_console_ws.hpp`）：管理台 WS 会话登记。撤权后断开旧连接不必回到 AdminServer。
     - `TerminalHub`（`admin_ws.hpp`）：Web 终端/文件/端口 WS 会话表。
@@ -126,7 +126,7 @@ rtunnel/
     只认登录/初始化/安装脚本。装饰器之间的选择是编译期检查的——handler 签名不匹配就编不过，
     不存在「注册错变体悄悄丢 role」。
   - WebSocket 没有 `HttpContext`：`adminWsOpen/adminWsMessage/adminWsClose`（terminal.cpp）
-    按路径分发到 `handleFsWsOpenIn` / `handleTtyWsOpenIn` / `handleDeviceWsOpenIn` 等，
+    按路径分发到 `handleFsWsOpenIn` / `handlePluginWsOpenIn` / `handleDeviceWsOpenIn` 等，
     身份在 open 时用 `wsAuthorizeIn` 解析一次并存进会话。
   - 一次性后台作业（等设备回帧、等模型回包、推包、部署）统一用 `AdminDeps::spawn`
     提交到 `TaskGroup`：停机后提交被拒，`stop()` 里 join（上限 5s），超时的转 detach。
@@ -204,7 +204,7 @@ A/C 支持最多 8 个 relay 地址，顺序即优先级，按序尝试并保持
 「默认端口与文件位置」维护；包内布局与 `install.sh` 契约见
 [`design/deploy-packages.md`](design/deploy-packages.md) §1、§4、§5。
 
-三个组件都是「版本化二进制 + 当前软链」的布局，只有 relay 主动监听；自举只需要
+三个组件都是「实体二进制 + 当前软链」的布局（relay 为 a/b 双槽互切，agent/client 为版本化命名），只有 relay 主动监听；自举只需要
 `rtunnel-client`：`rt-bootstrap.sh` 取 `packages/<组件>/latest/<arch>.json` → 下载 →
 校验 sha256 → 解包 → `install.sh`。命令见 [`dev.md`](dev.md)。
 

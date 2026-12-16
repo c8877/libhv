@@ -16,7 +16,7 @@ import { auth } from '@/shared/store.js'
 import { installLocalApi } from './api.js'
 
 // 本地页没有管理台账号体系：读权限全开，文件/服务/系统控制按 agent 自身能力控制；
-// 名称备注依赖 relay 元数据库，能力配置、采样配置、串口配置、电源、诊断、终端只属于管理台。
+// 名称备注依赖 relay 元数据库，能力配置、采样配置、电源、诊断、终端只属于管理台。
 const LOCAL_PERMS = [
   'device.view',
   'device.proc.read',
@@ -66,7 +66,6 @@ async function main() {
         component: DeviceView,
         props: (route) => ({ devid: decodeURIComponent(route.params.devid || ''), mode: 'local' }),
       },
-      { path: '/tty/:devid/:name', component: LocalFallback },
       { path: '/:pathMatch(.*)*', component: LocalFallback },
     ],
   })

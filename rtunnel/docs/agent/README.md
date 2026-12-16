@@ -72,7 +72,7 @@ AGENT_ARGS=--devid board01 --server 10.0.0.10:18443 --allow 22
 
 ## 系统信息与受控能力
 
-relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报一次全量（只更新内存里的实时状态，不落指标），之后**只有在有人看**（打开设备详情/图表，或 AI 查历史）时 relay 才按 `metrics.sample_interval_s` 续拉并落 `metrics_minute`；没人看就不采。详情页的实时值是同一对帧的按需请求，不进库。
+relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报一次全量（只更新 relay 内存里的实时状态，不落库），之后打开设备详情等实时值按需请求同一对帧。管理面不再定时采样落库；「采样曲线」由 agent 本地环形缓冲保存（默认 cpu/mem/load，5s 一点、720 点），relay 通过 `METRICS_QUERY` / `METRICS_DATA` 转发查询。
 `CONFIG_SET(0x1B)` / `CONFIG_ACK(0x1C)` 在线改能力，agent 原子生效并写配置文件。
 
 - `GET /api/v1/agents/{devid}/sysinfo?mode=full|inc`：CPU/内存/负载/网卡/存储/温度/eMMC 寿命/
@@ -138,9 +138,9 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报�
 - 页面与管理台设备详情是同一份 Vue 源码（`components/DeviceView.vue`），本地入口在
   `src/local`，通过 API 适配直连 agent；`npm run build:local` 打成单个 HTML 写入
   `agent/web/index.html`，由 CMake 内嵌，不加载外部资源。
-- 单层 tab（概览/文件/监控/串口/能力/插件）；网络连接与网卡在 `sysinfo-net` /
-  `sysop-net` 插件里。本地页没有 relay 会话，
-  概览不显示「会话」卡，能力/采样/串口配置只读。非活动 tab 不请求，首次进入才加载。
+- 单层 tab（概览/文件/监控/能力/插件）；串口配置与控制台、网络连接与网卡都在插件里。
+  本地页没有 relay 会话，概览不显示「会话」卡，能力/采样配置只读；插件写操作按本地页规则可用。
+  非活动 tab 不请求，首次进入才加载。
 - 本地页与 relay 详情共用预热：agent 启动和页面打开时刷新进程/服务缓存，页面打开期间由
   详情页轮询（默认 10s，可调到 5s）时续期；relay 对同一设备最多 15s 发一次 `WARM_REQ`，
   TTL 120s，关掉页面约 2 分钟后停止预热，服务列表不用等 `systemctl` 首次全量扫描

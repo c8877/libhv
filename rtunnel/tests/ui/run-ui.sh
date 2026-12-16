@@ -71,6 +71,7 @@ SUITES=(
   admin/resilience
   admin/audit
   admin/settings
+  admin/relay-update
   admin/certs
   admin/billing
   admin/terminal

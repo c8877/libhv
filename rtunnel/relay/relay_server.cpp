@@ -432,16 +432,10 @@ int RelayServer::start(const RelayOptions& opts) {
     // 过期 / 配额的兜底扫描（限流与计量本身在收发路径上实时完成）
     htimer_t* tk = htimer_add(loop, tokenCb, 5000, INFINITE);
     hevent_set_userdata(tk, this);
-    // 分钟级指标：默认 30s 一轮，只给到点的设备要增量 sysinfo（对比全量帧省一半以上）。
-    // 采样间隔调到 30s 以下时（调优/测试），扫描周期跟着缩短，否则最短也只能 30s 一个点。
+    // 离线 sysinfo 快照清理：30s 一轮，淘汰过期与超量条目
     htimer_t* mt = htimer_add(loop, [](htimer_t* t2) {
-        RelayServer* r = (RelayServer*)hevent_userdata(t2);
-        uint64_t now = hloop_now_ms(r->loop);
-        uint64_t every = (uint64_t)r->metric_interval_ms < 30000ULL ? (uint64_t)r->metric_interval_ms : 30000ULL;
-        if (r->metric_tick_ms != 0 && now - r->metric_tick_ms < every) return;
-        r->metric_tick_ms = now;
-        r->metricsTick();
-    }, 1000, INFINITE);
+        ((RelayServer*)hevent_userdata(t2))->pruneSysinfoLast();
+    }, 30000, INFINITE);
     hevent_set_userdata(mt, this);
     // 带宽整形恢复：50ms 粒度，只有被暂停的连接才会被遍历到
     htimer_t* rt = htimer_add(loop,

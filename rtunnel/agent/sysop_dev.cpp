@@ -26,7 +26,6 @@ json runGroupDev(const std::string& op, const json& params) {
         if (op == "ble_set") return opBleSet(params);
         if (op == "i2c") return opI2c(params);
         if (op == "spi") return opSpi();
-        if (op == "serial") return opSerial(params);
         return fail(op.empty() ? "unknown" : op, "不支持的操作");
     });
 }

@@ -93,7 +93,6 @@ public:
     virtual void setAgentAuthHook(AgentAuthHook fn) = 0;
     virtual bool sendConfig(const char* devid, uint32_t sid, const std::string& json) = 0;
     virtual std::string configAck(const char* devid, uint32_t sid, uint64_t* ts) = 0;
-    virtual bool pushTtyCfg(const char* devid, const std::string& json) = 0;
     virtual bool pushMetricCfg(const char* devid, const std::string& json) = 0;
 
     // ---- 中继地址列表下发 ------------------------------------------------
@@ -137,8 +136,6 @@ public:
     virtual bool startFileCheck(const char* devid, const char* dir, const char* name, uint32_t& cid,
                                 std::string& err) = 0;
     virtual std::string takeCheckResult(uint32_t cid) = 0;
-    virtual bool startTtyList(const char* devid, uint32_t& rid, std::string& err) = 0;
-    virtual std::string takeTtyListResult(uint32_t rid) = 0;
     virtual bool startNetQuery(const char* devid, const std::string& json, uint32_t& rid,
                                std::string& err) = 0;
     virtual std::string takeNetResult(uint32_t rid) = 0;
@@ -153,12 +150,8 @@ public:
     virtual std::string takeMetricData(uint32_t rid) = 0;
     virtual std::string takeMetricStatus(const std::string& devid) = 0;
 
-    // ---- 事件、指标采样与用量 --------------------------------------------
+    // ---- 事件与用量 ------------------------------------------------------
     virtual std::string takeEvents() = 0;
-    virtual std::string takeMetricSamples() = 0;
-    virtual void subscribeMetrics(const char* devid, long long ttl_ms) = 0;
-    virtual void setMetricsSampleAll(bool on) = 0;
-    virtual void setMetricsSampleIntervalMs(long long ms) = 0;
     // agent 准入等级 0..3 与数据面 TLS 能力（给设置页做保存前校验）
     virtual void setSecurityProfile(int profile) = 0;
     virtual int  securityProfile() const = 0;

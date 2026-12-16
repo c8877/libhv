@@ -75,8 +75,9 @@ python3 rtunnel/tests/bandwidth_e2e.py     # 带宽整形：限速生效、不�
 python3 rtunnel/tests/billing_e2e.py       # 费用：价目、金额、结算单状态机
 python3 rtunnel/tests/admin_embedded_e2e.py # 内嵌前端：gzip、回退与优先级
 python3 rtunnel/tests/packages_e2e.py      # 部署包：打包→发布→自举→篡改拒绝→回滚
+python3 rtunnel/tests/self_update_e2e.py   # relay 自更新：A/B 槽切链→退出→service 拉起
 python3 rtunnel/tests/exec_e2e.py          # 受控执行：白名单、分流、超时、plan/apply/verify
-python3 rtunnel/tests/events_e2e.py        # 事件流 SSE 与分钟指标：续传、隔离
+python3 rtunnel/tests/events_e2e.py        # 事件流 SSE：续传、隔离
 python3 rtunnel/tests/playbook_e2e.py      # 自愈：自动执行/超限转审批/冷却/越权
 python3 rtunnel/tests/ai_e2e.py            # AI 助手：配置、问答、提议作业、越权、上游报错
 python3 rtunnel/tests/ai_session_e2e.py    # 会话落库、翻页、改名删除、重启后仍在
@@ -86,7 +87,6 @@ python3 rtunnel/tests/protocol_doc_test.py # 协议文档覆盖率（帧类型/�
 python3 rtunnel/tests/deploy_e2e.py        # 管理台部署：私有 sshd 上真实 SSH/SFTP/install.sh
 python3 rtunnel/tests/relay_sync_e2e.py    # 中继列表下发：once/波次、暂停继续取消、统一任务视图
 python3 rtunnel/tests/task_migrate_e2e.py   # 旧任务表迁移：三类行映射、旧表删除、二次启动幂等
-python3 rtunnel/tests/metrics_sample_e2e.py # 指标采样：订阅才采、未订阅不采、sample_all 兼容开关
 python3 rtunnel/tests/load_agent.py --devices 10000 --db <admin.db> --port <relay> --batch 1000  # 假 agent 建连压测
 build/bin/rtnp-codec-test                  # 帧编解码往返与边界
 build/bin/rtunnel-endpoint-test            # --server 地址解析单测

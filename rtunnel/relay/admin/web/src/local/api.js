@@ -44,23 +44,6 @@ async function sysinfo(force) {
   return d
 }
 
-function serialList(d) {
-  const arr = (d && d.serial) || []
-  return arr.map((s) => ({
-    path: s.path,
-    alias: s.alias || '',
-    configured: !!s.configured,
-    enabled: !!s.enabled,
-    baud: Number(s.baud) || 115200,
-    data_bits: Number(s.data_bits) || 8,
-    parity: s.parity || 'N',
-    stop_bits: Number(s.stop_bits) || 1,
-    roles: s.roles || 'operator,manager,admin',
-    rx: Number(s.rx) || 0,
-    tx: Number(s.tx) || 0,
-  }))
-}
-
 function metricConfig(d) {
   const cfg = (d && d.caps && d.caps.metrics && d.caps.metrics.series) || []
   const list = cfg.length ? cfg : ['cpu', 'mem', 'load'].map((s) => ({ series: s, interval_sec: 5, points: 720 }))
@@ -121,14 +104,6 @@ export function installLocalApi() {
     if (suffix === '/storage') return jget('api/v1/storage/tree' + query)
     if (suffix === '/metrics/series') return jget('api/v1/metrics' + query)
     if (suffix === '/metrics/series/config') return metricConfig(await sysinfo())
-    if (suffix === '/ttys') {
-      const d = await sysinfo()
-      return serialList(d).filter((s) => s.configured)
-    }
-    if (suffix === '/ttys/discovered') {
-      const d = await sysinfo()
-      return serialList(d).filter((s) => !s.configured)
-    }
     if (suffix === '/caps') {
       const d = await sysinfo()
       return (d && d.caps) || {}

@@ -227,36 +227,13 @@ int AdminServer::start(const AdminConfig& cfg) {
     // 自愈 worker：与告警线程解耦，串行执行规则生成的作业
     spawnWorker([this]() { playbookWorkerIn(deps()); });
 
-    // 事件流与分钟级指标：500ms 从 relay 取一次，事件进总线广播，指标写库。
-    // 采样本身是 60s 一条，这里只是把 relay 线程的队列搬进 SQLite/SSE。
+    // 事件流：500ms 从 relay 取一次，事件进总线广播。
     spawnWorker([this]() {
-        long long last_prune = 0;
-        std::string metric_backlog;   // 写库失败时留着下一轮补写
-        int sample_all_pushed = -1;   // -1 = 还没同步给 relay
-        int interval_pushed = -1;
         int profile_pushed = -1;
         while (!core_->stop.stopped()) {
             if (waitStop(500)) break;
             if (relay_ != nullptr) {
-                // 采样范围是 relay 的决定（它才知道谁在线），但开关在系统配置里：
-                // 变化时推一次，之后 relay 自己按订阅过滤。
-                int sample_all = settingInt("metrics.sample_all", 0) != 0 ? 1 : 0;
-                if (sample_all != sample_all_pushed) {
-                    sample_all_pushed = sample_all;
-                    callRelay([this, sample_all]() {
-                        relay_->setMetricsSampleAll(sample_all != 0);
-                        return std::string("1");
-                    });
-                }
-                int interval_s = settingInt("metrics.sample_interval_s", 60);
-                if (interval_s != interval_pushed) {
-                    interval_pushed = interval_s;
-                    callRelay([this, interval_s]() {
-                        relay_->setMetricsSampleIntervalMs((long long)interval_s * 1000);
-                        return std::string("1");
-                    });
-                }
-                // 准入等级同样只有 relay 知道怎么执行：设置一变就推过去
+                // 准入等级只有 relay 知道怎么执行：设置一变就推过去
                 int profile = settingInt("security.profile", 1);
                 if (profile != profile_pushed) {
                     profile_pushed = profile;
@@ -278,30 +255,10 @@ int AdminServer::start(const AdminConfig& cfg) {
                         }
                     }
                 }
-                std::string rows = callRelay([this]() { return relay_->takeMetricSamples(); });
-                if (rows.size() > 2 && rows[0] == '[') {
-                    if (!metric_backlog.empty()) {
-                        // 上一批没写进去：合并后一起写，避免丢点
-                        nlohmann::json a = nlohmann::json::parse(metric_backlog, nullptr, false);
-                        nlohmann::json b = nlohmann::json::parse(rows, nullptr, false);
-                        if (a.is_array() && b.is_array()) {
-                            for (auto& x : b) a.push_back(x);
-                            rows = a.dump();
-                        }
-                        metric_backlog.clear();
-                    }
-                    if (core_->db.ok()) {
-                        int n = 0;
-                        std::string err;
-                        if (!core_->db.metricsAppend(rows, n, err)) metric_backlog = rows;
-                    } else {
-                        metric_backlog = rows;
-                    }
-                }
             }
             long long now = AdminDb::nowMs();
             // 目录树快照：agent 扫描中每 1.2s 推一份，取回后进管理面缓存，页面轮询直接读内存。
-            // 和事件/指标同一个 500ms 节拍，不再为它单开线程。
+            // 和事件同一个 500ms 节拍，不再为它单开线程。
             if (relay_ != nullptr) {
                 std::vector<StorageSnap> snaps;
                 callRelay([this, &snaps]() {
@@ -312,15 +269,6 @@ int AdminServer::start(const AdminConfig& cfg) {
                     for (const auto& s : snaps) storage_cache::put(s, now);
                     storage_cache::prune(now);
                 }
-            }
-            if (last_prune == 0) last_prune = now;
-            if (now - last_prune > 3600LL * 1000) {
-                last_prune = now;
-                int days = settingInt("metrics.retention_days", 7);
-                if (days < 1) days = 1;
-                if (days > 90) days = 90;
-                int n = 0;
-                core_->db.metricsPrune(now - (long long)days * 86400LL * 1000, n);
             }
         }
     });
@@ -357,13 +305,6 @@ int AdminServer::start(const AdminConfig& cfg) {
     });
     spawnWorker([this]() {
         while (!waitStop(10000)) {
-            std::vector<std::string> devs;
-            core_->db.ttyDevids(devs);
-            for (auto& d : devs) {
-                if (!relay_->hasAgent(d.c_str())) continue;
-                std::string out;
-                if (core_->db.ttyList(d, out)) relay_->pushTtyCfg(d.c_str(), out);
-            }
             std::vector<std::string> mdevs;
             core_->db.metricSeriesDevids(mdevs);
             for (auto& d : mdevs) {
@@ -381,7 +322,6 @@ int AdminServer::start(const AdminConfig& cfg) {
         while (!waitStop(3600 * 1000)) {
             cleanupAudit(settingInt("audit.retention_days", 30));
             cleanupUploads();
-            cleanupTtyLogsIn(deps());
             core_->audit.rotate(100 * 1024 * 1024);
             // 流水按天保留（默认 180 天）；日聚合不清理，出账/报表依赖它
             int raw_days = settingInt("usage.raw_retention_days", 180);

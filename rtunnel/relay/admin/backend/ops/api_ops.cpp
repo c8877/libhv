@@ -153,5 +153,9 @@ static void handleShutdown(const AdminDeps& d, const HttpContextPtr& ctx, const 
 void AdminServer::registerOpsRoutes() {
     AdminDeps d = deps();
     onRoute(d, "audit.read", "GET", "/api/v1/audit", ::handleAudit);
+    onRoute(d, "system.update", "GET", "/api/v1/relay/self-update",
+            ::handleRelaySelfUpdateStatus);
+    onRoute(d, "system.update", "POST", "/api/v1/relay/self-update",
+            ::handleRelaySelfUpdateApply);
     onRoleRoute(d, "system.shutdown", "POST", "/api/v1/shutdown", ::handleShutdown);
 }

@@ -557,23 +557,6 @@ export const DOCS = [
     resp: `{ "ok": true }`,
   },
   {
-    group: 'device', method: 'GET', path: '/api/v1/agents/:devid/metrics/history', minRole: 'viewer',
-    summary: '分钟级指标历史（relay 采样）',
-    params: [
-      { name: 'devid', in: 'path', desc: '设备 ID' },
-      { name: 'from', in: 'query', desc: '起始时间（毫秒或秒）；默认 to-6h' },
-      { name: 'to', in: 'query', desc: '结束时间；默认现在' },
-      { name: 'step', in: 'query', desc: '聚合步长（秒，按 60 对齐），默认 60；区间最大 31 天' },
-    ],
-    note: '需要 device.view 且设备在授权范围内。查一次即向 relay 订阅该设备：之后按 '
-      + 'metrics.sample_interval_s（默认 60s）拉增量 sysinfo 落一条，metrics.subscribe_min '
-      + '（默认 10 分钟）不续订就停——没人看图表就不会采。设备上线本身也会落一个首点。'
-      + '保留 metrics.retention_days（默认 7 天）。step>60 按桶取平均，rx/tx 取桶内最大值',
-    curl: `curl -sS -H "Authorization: Bearer $ATK" \\\\
-  "$RT/api/v1/agents/mp135/metrics/history?from=1764115200000&to=1764136800000&step=300"`,
-    resp: `{ "devid": "mp135", "from": 1764115200000, "to": 1764136800000, "step": 300, "points": [{ "ts": 1764115500000, "cpu": 12.4, "mem": 412000, "mem_total": 1048576, "load1": 0.31, "rx": 918273645, "tx": 12345678, "samples": 5 }] }`,
-  },
-  {
     group: 'sys', method: 'GET', path: '/api/v1/events', minRole: 'viewer',
     summary: '事件流（SSE）：设备上下线、会话、审计、告警、任务',
     params: [
@@ -1052,23 +1035,6 @@ export const DOCS = [
     resp: `{ "ok": true }`,
   },
   {
-    group: 'device', method: 'GET', path: '/api/v1/agents/:devid/metrics/history', minRole: 'viewer',
-    summary: '分钟级指标历史（relay 采样）',
-    params: [
-      { name: 'devid', in: 'path', desc: '设备 ID' },
-      { name: 'from', in: 'query', desc: '起始时间（毫秒或秒）；默认 to-6h' },
-      { name: 'to', in: 'query', desc: '结束时间；默认现在' },
-      { name: 'step', in: 'query', desc: '聚合步长（秒，按 60 对齐），默认 60；区间最大 31 天' },
-    ],
-    note: '需要 device.view 且设备在授权范围内。查一次即向 relay 订阅该设备：之后按 '
-      + 'metrics.sample_interval_s（默认 60s）拉增量 sysinfo 落一条，metrics.subscribe_min '
-      + '（默认 10 分钟）不续订就停——没人看图表就不会采。设备上线本身也会落一个首点。'
-      + '保留 metrics.retention_days（默认 7 天）。step>60 按桶取平均，rx/tx 取桶内最大值',
-    curl: `curl -sS -H "Authorization: Bearer $ATK" \\\\
-  "$RT/api/v1/agents/mp135/metrics/history?from=1764115200000&to=1764136800000&step=300"`,
-    resp: `{ "devid": "mp135", "from": 1764115200000, "to": 1764136800000, "step": 300, "points": [{ "ts": 1764115500000, "cpu": 12.4, "mem": 412000, "mem_total": 1048576, "load1": 0.31, "rx": 918273645, "tx": 12345678, "samples": 5 }] }`,
-  },
-  {
     group: 'sys', method: 'GET', path: '/api/v1/events', minRole: 'viewer',
     summary: '事件流（SSE）：设备上下线、会话、审计、告警、任务',
     params: [
@@ -1151,40 +1117,6 @@ export const DOCS = [
     params: [{ name: 'devid', in: 'path', desc: '设备 ID' }],
     note: 'body 为数组；interval_sec 1..300，points 60..86400',
     curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '[{"series":"cpu","enabled":true,"interval_sec":5,"points":720}]' \\\n  "$RT/api/v1/agents/mp135/metrics/series/config"`,
-  },
-  {
-    group: 'device', method: 'GET', path: '/api/v1/agents/:devid/ttys', minRole: 'viewer',
-    summary: '串口配置列表',
-    params: [{ name: 'devid', in: 'path', desc: '设备 ID' }],
-    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/agents/mp135/ttys"`,
-  },
-  {
-    group: 'device', method: 'PUT', path: '/api/v1/agents/:devid/ttys', minRole: 'manager',
-    summary: '新增或修改串口',
-    params: [{ name: 'devid', in: 'path', desc: '设备 ID' }],
-    note: '按 path 唯一；roles 控制可访问角色',
-    curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"path":"/dev/ttyS1","alias":"rs485","baud":115200,"data_bits":8,\n       "parity":"N","stop_bits":1,"roles":"operator,manager,admin","enabled":true}' \\\n  "$RT/api/v1/agents/mp135/ttys"`,
-  },
-  {
-    group: 'device', method: 'DELETE', path: '/api/v1/agents/:devid/ttys', minRole: 'manager',
-    summary: '删除串口配置',
-    params: [
-      { name: 'devid', in: 'path', desc: '设备 ID' },
-      { name: 'path', in: 'query', desc: '串口路径，需 URL 编码' },
-    ],
-    curl: `curl -sS -X DELETE -H "Authorization: Bearer $ATK" \\\n  "$RT/api/v1/agents/mp135/ttys?path=%2Fdev%2FttyS1"`,
-  },
-  {
-    group: 'device', method: 'GET', path: '/api/v1/agents/:devid/ttys/discovered', minRole: 'manager',
-    summary: '探测设备上可用的串口',
-    params: [{ name: 'devid', in: 'path', desc: '设备 ID' }],
-    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/agents/mp135/ttys/discovered"`,
-  },
-  {
-    group: 'device', method: 'GET', path: '/api/v1/ttylogs/:name', minRole: 'manager',
-    summary: '下载串口日志文件',
-    params: [{ name: 'name', in: 'path', desc: '日志文件名' }],
-    curl: `curl -sS -OJ -H "Authorization: Bearer $ATK" "$RT/api/v1/ttylogs/ttyS1-20261117.log"`,
   },
   {
     group: 'device', method: 'PUT', path: '/api/v1/agents/:devid/caps', minRole: 'manager',
@@ -2167,6 +2099,26 @@ export const DOCS = [
     group: 'sys', method: 'POST', path: '/api/v1/certs/sign', minRole: 'admin',
     summary: '签发 CSR（私钥不出设备）',
     curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"csr":"-----BEGIN CERTIFICATE REQUEST-----\\n...","days":365}' \\\n  "$RT/api/v1/certs/sign"`,
+  },
+  {
+    group: 'sys', method: 'GET', path: '/api/v1/relay/self-update', minRole: 'admin',
+    summary: 'relay 自更新状态：当前版本、架构、安装目录与仓库里的 relay 安装包',
+    note: '需要 `system.update`；manageable=false 时 reason 说明为什么不能自更新（不在安装布局或运行用户无写权限）',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/relay/self-update"`,
+    resp: `{ "version": "1.6.153", "arch": "x86_64", "prefix": "/opt/rtunnel/relay", "manageable": true, "packages": [{ "version": "1.6.153", "arch": "x86_64", "name": "rtunnel-relay-1.6.153-x86_64.tar.gz", "latest": true, "current": true, "newer": false }], "latest": "1.6.153", "update_available": false }`,
+  },
+  {
+    group: 'sys', method: 'POST', path: '/api/v1/relay/self-update', minRole: 'admin',
+    summary: '从本机仓库安装指定版本 relay 并自动重启',
+    note: '需要 `system.update`；校验包 sha256（有 .sha256 旁车时）、版本与架构后写入空闲的 a/b 槽并切换 ' +
+      'rtunnel-relay 软链，relay 退出后由 service 重新拉起；不能降级除非 force=true',
+    params: [
+      { name: 'version', in: 'body', desc: '目标版本，必须在 packages/relay 下存在同架构安装包' },
+      { name: 'force', in: 'body', desc: '允许降级或重装同版本，默认 false' },
+    ],
+    body: `{ "version": "1.6.153", "force": false }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\n  -d '{"version":"1.6.153"}' "$RT/api/v1/relay/self-update"`,
+    resp: `{ "ok": true, "version": "1.6.153", "installed": "/opt/rtunnel/relay/bin/rtunnel-relay-b", "restarting": true, "message": "已安装 relay 1.6.153，正在重启" }`,
   },
   {
     group: 'sys', method: 'POST', path: '/api/v1/shutdown', minRole: 'admin',
