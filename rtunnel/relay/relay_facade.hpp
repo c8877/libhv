@@ -93,7 +93,6 @@ public:
     virtual void setAgentAuthHook(AgentAuthHook fn) = 0;
     virtual bool sendConfig(const char* devid, uint32_t sid, const std::string& json) = 0;
     virtual std::string configAck(const char* devid, uint32_t sid, uint64_t* ts) = 0;
-    virtual bool pushMetricCfg(const char* devid, const std::string& json) = 0;
 
     // ---- 中继地址列表下发 ------------------------------------------------
     virtual bool setRelayList(const std::string& servers, bool allow_leave, std::string& err) = 0;
@@ -145,10 +144,6 @@ public:
     virtual bool startSysopQuery(const char* devid, const std::string& json, uint32_t& rid,
                                  std::string& err) = 0;
     virtual std::string takeSysopResult(uint32_t rid) = 0;
-    virtual bool startMetricQuery(const char* devid, const std::string& json, uint32_t& rid,
-                                  std::string& err) = 0;
-    virtual std::string takeMetricData(uint32_t rid) = 0;
-    virtual std::string takeMetricStatus(const std::string& devid) = 0;
 
     // ---- 事件与用量 ------------------------------------------------------
     virtual std::string takeEvents() = 0;

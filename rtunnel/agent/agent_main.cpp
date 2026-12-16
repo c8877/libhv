@@ -11,6 +11,7 @@
 #include "common/token_util.hpp"
 #include "hversion.h"
 #include "cpputil/hstring.h"
+#include "cpputil/json.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -400,6 +401,36 @@ int AgentApp::run(int argc, char** argv) {
         pc.arch = otaHostArch();
         rtplug::init(pc);
     }
+    // 一次性迁移：旧版本的采样配置保存在 rtunnel-agent.json 的 metrics.series；
+    // 插件已有 series.json 时不覆盖，只有插件还是默认配置时把旧列表灌进去。
+    {
+        rtplug::CallResult cr = rtplug::call("sysinfo-metrics", "series_config", "{}");
+        auto res = nlohmann::json::parse(cr.body, nullptr, false);
+        if (!res.is_discarded() && res.value("ok", false) &&
+            res["data"].value("source", std::string()) == "default") {
+            std::ifstream cf(config_file);
+            if (cf) {
+                std::string js((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
+                auto cj = nlohmann::json::parse(js, nullptr, false);
+                if (!cj.is_discarded() && cj.is_object() && cj.contains("metrics") &&
+                    cj["metrics"].is_object() && cj["metrics"].contains("series") &&
+                    cj["metrics"]["series"].is_array() && !cj["metrics"]["series"].empty()) {
+                    nlohmann::json sp;
+                    sp["series"] = cj["metrics"]["series"];
+                    // revision 0 仅用于标记这是一次整体替换
+                    rtplug::CallResult mr = rtplug::call("sysinfo-metrics", "series_set", sp.dump());
+                    auto mj = nlohmann::json::parse(mr.body, nullptr, false);
+                    if (!mj.is_discarded() && mj.value("ok", false)) {
+                        logf_("[agent] migrated legacy metrics.series -> sysinfo-metrics");
+                    }
+                    else {
+                        logf_w_("[agent] legacy metrics.series migration failed: %s",
+                                mj.is_discarded() ? mr.body.c_str() : "plugin error");
+                    }
+                }
+            }
+        }
+    }
     if (otaUnderSystemd() && hasOtaPending()) {
         logf_("[agent] ota pending: waiting for relay before commit");
         htimer_t* ota_wd = htimer_add(
@@ -447,23 +478,6 @@ int AgentApp::run(int argc, char** argv) {
         }
     }
 #endif
-    if (series_cfgs.empty()) {
-        SeriesCfg def;
-        def.enabled = 1;
-        def.interval = 5;
-        def.points = 720;
-        series_cfgs["cpu"] = def;
-        series_cfgs["mem"] = def;
-        series_cfgs["load"] = def;
-    }
-    htimer_t* series_timer = htimer_add(
-        lp,
-        [](htimer_t* t) {
-            auto* app = (AgentApp*)hevent_userdata(t);
-            app->seriesTick();
-        },
-        1000, INFINITE);
-    hevent_set_userdata(series_timer, this);
     hloop_run(lp);
     workerStop();
     queryStop();

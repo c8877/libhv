@@ -32,6 +32,7 @@
 #include "core/admin_server.hpp"
 #include "core/ws_hub.hpp"
 #include "device/proxy_util.hpp"
+#include "device/plugin_perm.hpp"
 #include "cpputil/json.hpp"
 #include "common/logging.hpp"
 
@@ -63,6 +64,7 @@ struct RpcSession {
     std::string devid;
     std::string role;
     bool can_write = false;
+    bool can_metrics_write = false;
     std::mutex mu;
     std::map<std::string, std::string> keys;   // cardId -> 订阅键
     std::atomic<bool> closed{false};
@@ -620,12 +622,14 @@ bool handlePluginRpcWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& chan
     }
     // 权限只在握手线程可判（thread_local 身份）；WS 回调线程用这份快照
     bool can_write = hasPermIn(d, "device.plugin.write");
+    bool can_metrics_write = hasPermIn(d, "device.metrics.write");
 
     auto s = std::make_shared<RpcSession>();
     s->ws = channel;
     s->devid = devid;
     s->role = role;
     s->can_write = can_write;
+    s->can_metrics_write = can_metrics_write;
     g_rpc_sessions.add(channel.get(), s);
     PluginRpcHub::get().ensure(d);
     registerConsoleWsOf(d, channel, actor, "plugin-rpc");
@@ -675,14 +679,18 @@ bool handlePluginRpcWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& c
     if (t == "call") {
         if (plugin.empty() || op.empty()) return true;
         bool write = objBool(j, "write");
-        if (write && !s->can_write) {
-            json e;
-            e["t"] = "result";
-            e["rid"] = objStr(j, "rid");
-            e["ok"] = false;
-            e["error"] = "没有插件写权限";
-            channel->send(e.dump());
-            return true;
+        if (write) {
+            std::string need = pluginWritePerm(plugin, op);
+            bool ok = need == "device.metrics.write" ? s->can_metrics_write : s->can_write;
+            if (!ok) {
+                json e;
+                e["t"] = "result";
+                e["rid"] = objStr(j, "rid");
+                e["ok"] = false;
+                e["error"] = need == "device.metrics.write" ? "没有指标写权限" : "没有插件写权限";
+                channel->send(e.dump());
+                return true;
+            }
         }
         Job job;
         job.rid = objStr(j, "rid");

@@ -304,21 +304,6 @@ int AdminServer::start(const AdminConfig& cfg) {
         }
     });
     spawnWorker([this]() {
-        while (!waitStop(10000)) {
-            std::vector<std::string> mdevs;
-            core_->db.metricSeriesDevids(mdevs);
-            for (auto& d : mdevs) {
-                if (!relay_->hasAgent(d.c_str())) continue;
-                pushMetricSeriesConfigIn(deps(), d);
-                std::string st = relay_->takeMetricStatus(d);
-                auto sj = json::parse(st, nullptr, false);
-                if (!sj.is_discarded() && sj.value("applied", false)) {
-                    core_->db.metricSeriesAck(d, sj.value("revision", 0LL));
-                }
-            }
-        }
-    });
-    spawnWorker([this]() {
         while (!waitStop(3600 * 1000)) {
             cleanupAudit(settingInt("audit.retention_days", 30));
             cleanupUploads();

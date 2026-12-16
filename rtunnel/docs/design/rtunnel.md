@@ -351,10 +351,6 @@ sequenceDiagram
 | `0x20` | `FILE_ACK` | C→B | `str json {ok,received,error}` |
 | `0x21` | `FILE_CHECK_REQ` | B→C | `str dir + str name` |
 | `0x22` | `FILE_CHECK_ACK` | C→B | `str json {exists,size,sha256,error}` |
-| `0x2C` | `METRICS_CFG` | B→C | `str json` 采样配置 |
-| `0x2D` | `METRICS_STATUS` | C→B | `str json {applied,error}` |
-| `0x2E` | `METRICS_QUERY` | B→C | `str json {series,since_ts}`，sid 为请求号 |
-| `0x2F` | `METRICS_DATA` | C→B | `str json {series,points,...}`，sid 回显 |
 | `0x30` | `OTA_APPLY` | B→C | `str json {path,version,size,sha256}`，sid 为安装号 |
 | `0x31` | `OTA_APPLY_ACK` | C→B | `str json {ok,phase,error}`（phase=verified\|installed） |
 | `0x32` | `OTA_CANCEL` | B→C | 空：安装开始前取消 |
@@ -1423,7 +1419,7 @@ N 项数据…模型没有给出总结”），保证 `reply` 不为空——前
 |---|---|---|
 | `list_devices` | `res_devices` + relay 在线表 + caps | 有哪些设备、哪台离线、版本/架构 |
 | `device_detail` | relay `findAgent` + `sysinfo_last` + caps | 单机负载/内存/流/端口/能力 |
-| `device_metrics` | agent 采样环形缓冲（经 relay `METRICS_QUERY`） | 设备在线时的 CPU/内存/负载采样曲线 |
+| `device_metrics` | `sysinfo-metrics` 插件环形缓冲（经 `plugin_call` → `series_points`） | 设备在线时的 CPU/内存/负载采样曲线 |
 | `recent_audit` | `audit.log` 环形缓冲 | 谁改了什么、谁连过设备 |
 | `recent_operations` | `operations` | 命令执行与审批结果（含自愈触发） |
 | `usage_summary` | `usage_daily` | 流量/会话/在线时长 |

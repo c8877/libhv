@@ -104,7 +104,7 @@ rtunnel/
     `api_files`、`api_relay`、`api_dist`、`api_operations`、`api_permission`、`api_users`、
     `api_accounts`、`api_admin_tokens`、`api_alerts`/`alert_notifier`、`api_playbooks`、
     `api_streams`、`api_events`（SSE）、`api_ops`、`api_agents`、`api_deploy`、`api_ai`、
-    `api_install`、`api_metric_series`、`terminal`、`api_proxy`、
+    `api_install`、`terminal`、`api_proxy`、
     `api_proxy_ws`、`api_fs_ws`。
   - 共享状态都抽成了对象，不再挂在 AdminServer 上（都经 `AdminDeps` 传入）：
     - `ConsoleWsRegistry`（`admin_console_ws.hpp`）：管理台 WS 会话登记。撤权后断开旧连接不必回到 AdminServer。
@@ -192,7 +192,7 @@ A/C 支持最多 8 个 relay 地址，顺序即优先级，按序尝试并保持
 | 管理台账号、会话、权限组 | 不共享；换 relay 要重新登录，账号可能不存在 |
 | API Token、接入令牌 | 不共享；r1 签发的 token 在 r2 无效 |
 | 审计、证书台账、分发/OTA 任务 | 不共享 |
-| agent 本地采样配置 | 跟设备走；relay 侧的任务和权限记录不跟 |
+| 设备监控采样配置（sysinfo-metrics 插件） | 跟设备走；relay 不再保存同步表与任务/权限记录 |
 
 因此：设备切到 r2 后 r1 看不到它是预期行为；不要把两个 relay 指向同一个 SQLite 文件
 （锁不跨主机，会损坏库）；负载均衡不要把管理请求轮询到多个 relay。需要单一入口时，

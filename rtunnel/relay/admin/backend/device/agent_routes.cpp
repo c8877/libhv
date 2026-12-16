@@ -9,12 +9,6 @@ void AdminServer::registerDeviceRoutes() {
     onRoute(d, "device.view", "GET", "/api/v1/agents/:devid", ::handleAgentDetail);
     // 设备命名：只改显示名，不影响 devid 与授权
     onRoute(d, "device.rename", "PUT", "/api/v1/agents/:devid/name", ::handleAgentRename);
-    onRoute(d, "device.view", "GET", "/api/v1/agents/:devid/metrics/series/config",
-            ::adminMetricSeriesCfgGet);
-    onRoute(d, "device.metrics.write", "PUT", "/api/v1/agents/:devid/metrics/series/config",
-            ::adminMetricSeriesCfgPut);
-    onRoute(d, "device.view", "GET", "/api/v1/agents/:devid/metrics/series",
-            ::adminMetricSeriesData);
     // 事件流：按连接打开时的权限快照过滤（受限账号只收自己设备的事件）
     onRouteAsync(d, "device.view", "GET", "/api/v1/events", ::adminEventStream);
     // 下面这些要等设备回帧或在设备上跑命令，handler 内部异步等待，必须走 Async 版本

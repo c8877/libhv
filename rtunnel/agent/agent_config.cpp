@@ -124,21 +124,6 @@ void AgentApp::loadConfig() {
         if (exec_max_bytes < 1024) exec_max_bytes = 1024;
         if (exec_max_bytes > 4 * 1024 * 1024) exec_max_bytes = 4 * 1024 * 1024;
     }
-    if (j.contains("metrics") && j["metrics"].is_object()) {
-        auto& m = j["metrics"];
-        if (m.contains("series") && m["series"].is_array()) {
-            for (auto& r : m["series"]) {
-                if (!r.is_object()) continue;
-                std::string name = r.value("series", "");
-                if (name.empty()) continue;
-                SeriesCfg c;
-                c.enabled = r.value("enabled", true) ? 1 : 0;
-                c.interval = r.value("interval_sec", 5);
-                c.points = r.value("points", 720);
-                series_cfgs[name] = c;
-            }
-        }
-    }
     if (j.contains("file_dir") && j["file_dir"].is_string()) {
         std::string v = j["file_dir"].get<std::string>();
         if (!v.empty() && v[0] == '/' && v.find("..") == std::string::npos) file_dir = v;
@@ -269,8 +254,9 @@ bool AgentApp::saveConfig() {
     j["poweroff"] = allow_poweroff != 0;
     // local_web 不在这里写：它来自部署配置或命令行，运行期端口占用导致的失败
     // 不能固化成 "local_web": false，否则下次启动本地页会被永久关掉。
-    j["metrics"] = nlohmann::json::object();
-    j["metrics"]["series"] = seriesCfgJson();
+    // 监控采样配置已迁到 sysinfo-metrics 插件（插件数据目录 series.json），
+    // 不再写进 agent 能力配置；顺手清掉旧键。
+    j.erase("metrics");
     j["allow_tty"] = nlohmann::json::array();
     for (const auto& one : agentSplitList(allow_tty, ',')) j["allow_tty"].push_back(one);
     j["exec_allow"] = nlohmann::json::array();
@@ -282,19 +268,6 @@ bool AgentApp::saveConfig() {
     if (!writeConfigFile(config_file, j.dump(2))) return false;
     config_loaded = true;
     return true;
-}
-
-nlohmann::json AgentApp::seriesCfgJson() const {
-    nlohmann::json arr = nlohmann::json::array();
-    for (const auto& kv : series_cfgs) {
-        nlohmann::json r;
-        r["series"] = kv.first;
-        r["enabled"] = kv.second.enabled != 0;
-        r["interval_sec"] = kv.second.interval;
-        r["points"] = kv.second.points;
-        arr.push_back(r);
-    }
-    return arr;
 }
 
 // 只写 relay 下发的地址列表。文件不存在时只创建这两个键，

@@ -205,6 +205,11 @@ bool parseOps(const std::string& text, std::vector<OpInfo>& out, std::string& er
         o.title = it.value("title", o.name);
         o.write = it.value("write", false);
         o.timeout_ms = it.value("timeout_ms", 9000);
+        o.perm = it.value("perm", std::string());
+        if (o.perm.size() > 64) {
+            err = "ops_json 的 perm 过长";
+            return false;
+        }
         if (o.name.empty() || o.name.size() > 64) {
             err = "ops_json 里有空的 op 名";
             return false;

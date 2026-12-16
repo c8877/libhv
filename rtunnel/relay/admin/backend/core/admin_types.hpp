@@ -420,11 +420,6 @@ void playbookWorkerIn(const AdminDeps& d);
 // relay 自更新（api_self_update.cpp）
 void handleRelaySelfUpdateStatus(const AdminDeps& d, const HttpContextPtr& ctx);
 void handleRelaySelfUpdateApply(const AdminDeps& d, const HttpContextPtr& ctx);
-void adminMetricSeriesCfgGet(const AdminDeps& d, const HttpContextPtr& ctx);
-void adminMetricSeriesCfgPut(const AdminDeps& d, const HttpContextPtr& ctx);
-void adminMetricSeriesData(const AdminDeps& d, const HttpContextPtr& ctx);
-// 把设备的指标采样配置推给 agent（api_metric_series.cpp）
-bool pushMetricSeriesConfigIn(const AdminDeps& d, const std::string& devid);
 // AI 助手（api_ai.cpp）：配置按账号隔离，工具调用受当前身份的设备范围限制
 AiActor aiSnapshotIn(const AdminDeps& d);
 void handleAiConfigGet(const AdminDeps& d, const HttpContextPtr& ctx);

@@ -35,7 +35,7 @@ json toolDefs() {
                      "单台设备的运行详情：在线状态、版本、负载、内存、磁盘、网卡、已开放能力、当前会话数。",
                      {{"devid", {{"type", "string"}, {"description", "设备 ID"}}}}, json::array({"devid"})));
     arr.push_back(fn("device_metrics",
-                     "设备的采样曲线（CPU/内存/负载），数据来自 agent 本地环形缓冲，仅在线设备可查；"
+                     "设备的采样曲线（CPU/内存/负载），数据来自设备端 sysinfo-metrics 插件的环形缓冲，仅在线设备可查；"
                      "用于回答“过去一段时间怎么样”。默认只保留最近约 1 小时，具体取决于采样配置。",
                      {{"devid", {{"type", "string"}}},
                       {"hours", {{"type", "integer"}, {"description", "回看小时数，1-168，默认 6（实际受设备缓冲长度限制）"}}}},
@@ -244,57 +244,51 @@ bool aiRunToolIn(const AdminDeps& d, const AiActor& a, const std::string& name, 
                 return false;
             }
             static const char* kSeries[] = {"cpu", "mem", "load"};
-            struct PendingQuery {
-                std::string name;
-                uint32_t rid;
-            };
-            std::vector<PendingQuery> pending;
-            for (const char* sn : kSeries) {
-                json q;
-                q["series"] = sn;
-                q["since_ts"] = from;
-                uint32_t rid = 0;
-                std::string e;
-                std::string ok = callRelayVia(d, [d, &devid, &q, &rid, &e]() {
-                    return d.relay->startMetricQuery(devid.c_str(), q.dump(), rid, e) ? "1" : "0";
-                });
-                if (ok != "1") {
-                    err = e.empty() ? "设备离线，无法查询采样曲线" : e;
-                    return false;
-                }
-                pending.push_back({sn, rid});
+            // 监控采样已迁到设备插件 sysinfo-metrics：一次调用批量取三条曲线的历史点。
+            json payload;
+            payload["op"] = "plugin_call";
+            json pp;
+            pp["id"] = "sysinfo-metrics";
+            pp["op"] = "series_points";
+            pp["params"] = json{{"series", json::array({"cpu", "mem", "load"})},
+                                {"since_ts", from},
+                                {"max_points", 720}};
+            payload["params"] = pp;
+            std::string js = payload.dump();
+            uint32_t rid = 0;
+            std::string e;
+            std::string sent = callRelayVia(d, [d, &devid, &js, &rid, &e]() {
+                return d.relay->startSysopQuery(devid.c_str(), js, rid, e) ? "1" : "0";
+            });
+            if (sent != "1") {
+                err = e.empty() ? "设备离线，无法查询采样曲线" : e;
+                return false;
             }
-            std::vector<std::string> results(pending.size());
-            size_t remaining = pending.size();
-            for (int i = 0; i < 30 && remaining > 0; ++i) {
+            std::string data;
+            for (int i = 0; i < 200 && data.empty(); ++i) {
                 usleep(100000);
-                for (size_t j = 0; j < pending.size(); ++j) {
-                    if (!results[j].empty()) continue;
-                    uint32_t rid = pending[j].rid;
-                    std::string data = callRelayVia(
-                        d, [d, rid]() { return d.relay->takeMetricData(rid); });
-                    if (!data.empty()) {
-                        results[j] = std::move(data);
-                        --remaining;
-                    }
-                }
+                data = callRelayVia(d, [d, rid]() { return d.relay->takeSysopResult(rid); });
             }
+            if (data.empty()) {
+                err = "设备响应超时";
+                return false;
+            }
+            json rj = json::parse(data, nullptr, false);
+            if (rj.is_discarded() || !rj.is_object()) {
+                err = "采样曲线响应无效";
+                return false;
+            }
+            if (!rj.value("ok", false)) {
+                err = rj.value("error", std::string("查询采样曲线失败"));
+                return false;
+            }
+            const json& dj = rj["data"];
+            const json& items = dj.is_object() && dj.contains("items") ? dj["items"] : json::object();
             auto round2 = [](double v) { return std::round(v * 100.0) / 100.0; };
             json seriesOut = json::object();
-            for (size_t j = 0; j < pending.size(); ++j) {
-                const std::string& data = results[j];
-                if (data.empty()) continue;
-                std::string body;
-                if (data[0] == '\1' && data.size() > 1) {
-                    if (!gzipDecompress(data.data() + 1, data.size() - 1, body)) continue;
-                } else if (data[0] == '\0') {
-                    body = data.substr(1);
-                } else {
-                    body = data;
-                }
-                json sj = json::parse(body, nullptr, false);
-                if (sj.is_discarded() || !sj.is_object()) continue;
-
+            for (const char* sn : kSeries) {
+                if (!items.is_object() || !items.contains(sn) || !items[sn].is_object()) continue;
+                const json& sj = items[sn];
                 std::vector<std::pair<long long, double>> vals;
                 if (sj.contains("points") && sj["points"].is_array()) {
                     for (auto& p : sj["points"]) {
@@ -306,9 +300,9 @@ bool aiRunToolIn(const AdminDeps& d, const AiActor& a, const std::string& name, 
                     }
                 }
                 json so = json::object();
-                if (pending[j].name == "cpu") so["unit"] = "%";
-                else if (pending[j].name == "mem") so["unit"] = "%";
-                else if (pending[j].name == "load") so["unit"] = "load1";
+                if (std::string(sn) == "cpu") so["unit"] = "%";
+                else if (std::string(sn) == "mem") so["unit"] = "%";
+                else if (std::string(sn) == "load") so["unit"] = "load1";
                 so["count"] = (int)vals.size();
                 if (!vals.empty()) {
                     double sum = 0, mn = vals[0].second, mx = vals[0].second;
@@ -341,17 +335,18 @@ bool aiRunToolIn(const AdminDeps& d, const AiActor& a, const std::string& name, 
                         buckets.push_back(std::move(pair));
                     }
                     so["points"] = std::move(buckets);
-                } else {
+                }
+                else {
                     so["points"] = json::array();
                 }
-                seriesOut[pending[j].name] = std::move(so);
+                seriesOut[sn] = std::move(so);
             }
             json r;
             r["devid"] = devid;
             r["hours"] = hours;
             r["series"] = std::move(seriesOut);
-            r["note"] = "数据来自设备端采样环形缓冲（不是管理面历史库）；points 为 [ts_ms, 平均值]，"
-                         "最多 30 个等分桶；设备离线或超出缓冲窗口的点不可查";
+            r["note"] = "数据来自设备端采样环形缓冲（sysinfo-metrics 插件，不是管理面历史库）；"
+                         "points 为 [ts_ms, 平均值]，最多 30 个等分桶；设备离线或超出缓冲窗口的点不可查";
             out = r.dump();
             return true;
         }

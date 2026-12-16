@@ -23,7 +23,7 @@
         <!-- 刷新走 trigger：复用已有订阅，只让服务端立刻重取一次，不新建连接 -->
         <span v-if="c.refresh_ms && st(c).ts" class="plg-hint plg-ts">更新于 {{ clock(st(c).ts) }}</span>
         <el-tag v-if="st(c).link === 'down'" size="small" type="warning" effect="plain">通道重连中</el-tag>
-        <el-button v-if="c.load && !c.no_refresh && !(c.type === 'tree' && !st(c).started)" size="small"
+        <el-button v-if="(c.load || c.type === 'chart') && !c.no_refresh && !(c.type === 'tree' && !st(c).started)" size="small"
                    :loading="st(c).loading" @click="onRefresh(c)">刷新</el-button>
       </div>
 
@@ -117,25 +117,28 @@
                 <!-- 手机上 3-5 个文字按钮会横向铺开 200px、把数据列挤出屏幕；
                      收进一个「操作」下拉，行高也不被撑大 -->
                 <el-dropdown v-if="isPhone" trigger="click"
-                             @command="(i) => i === META_CMD ? openMeta(c, row) : runAction(c, visibleActions(c, row)[i], row)">
+                             @command="(i) => onRowCommand(c, row, i)">
                   <el-button size="small">操作<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
                   <template #dropdown>
                     <el-dropdown-menu>
                       <el-dropdown-item v-for="(a, i) in visibleActions(c, row)" :key="a.label" :command="i"
-                                        :disabled="!canWrite && (a.write === true || writeOps.includes(a.op))">
+                                        :disabled="!opAllowed(c, a)">
                         {{ a.label }}
                       </el-dropdown-item>
-                      <el-dropdown-item v-if="canMetaRow(c, row)" :command="META_CMD" divided>标注</el-dropdown-item>
+                      <el-dropdown-item v-if="canEditRow(c)" :command="EDIT_CMD" divided>编辑</el-dropdown-item>
+                      <el-dropdown-item v-if="canMetaRow(c, row)" :command="META_CMD" :divided="!canEditRow(c)">标注</el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
                 <template v-else>
                   <el-button v-for="a in visibleActions(c, row)" :key="a.label" link size="small"
                              :type="a.danger ? 'danger' : 'primary'"
-                             :disabled="!canWrite && (a.write === true || writeOps.includes(a.op))"
+                             :disabled="!opAllowed(c, a)"
                              @click="runAction(c, a, row)">
                     {{ a.label }}
                   </el-button>
+                  <el-button v-if="canEditRow(c)" link size="small" type="primary"
+                             @click="openRowEdit(c, row)">编辑</el-button>
                   <el-button v-if="canMetaRow(c, row)" link size="small" @click="openMeta(c, row)">标注</el-button>
                 </template>
               </template>
@@ -148,7 +151,7 @@
           <div v-if="isPhone && columnsWidth(c) > 330" class="plg-hint plg-swipe">
             左右滑动查看全部列
           </div>
-          <div v-if="!canWrite && hasAnyAction(c)" class="plg-hint plg-table-hint">
+          <div v-if="!canWriteCard(c) && hasAnyAction(c)" class="plg-hint plg-table-hint">
             {{ isLocal ? '本地页只读，行内操作请在管理台执行' : '需要「管理插件」权限才能执行行内操作' }}
           </div>
           <div v-if="totalOf(c) > pageSize(c)" class="plg-pager">
@@ -247,10 +250,10 @@
                         :fields="aiFieldsOf(c)" :values="st(c).form" :context="aiContext(c)"
                         @apply="applyAi(c, $event)" />
               <el-button type="primary" :loading="st(c).saving"
-                         :disabled="(!canWrite && writeOps.includes(c.submit)) || !available"
+                         :disabled="!opAllowed(c, { op: c.submit }) || !available"
                          @click="submitForm(c)">{{ c.submit_text || '提交' }}</el-button>
               <span v-if="c.submit_hint" class="plg-hint">{{ c.submit_hint }}</span>
-              <span v-if="!canWrite && writeOps.includes(c.submit)" class="plg-hint">
+              <span v-if="!opAllowed(c, { op: c.submit })" class="plg-hint">
                 {{ isLocal ? '本地页只读，写操作请在管理台执行' : '需要「管理插件」权限' }}
               </span>
             </div>
@@ -369,6 +372,40 @@
           </div>
         </template>
 
+        <template v-else-if="c.type === 'chart'">
+          <div class="plg-chart-bar">
+            <span class="plg-hint">指标</span>
+            <el-select v-model="chartSt(c).selected" multiple filterable
+                       placeholder="选择指标" class="series-select plg-chart-select"
+                       :disabled="!available" @change="() => onChartPick(c)">
+              <template #header>
+                <div class="plg-hint">已选 {{ chartSt(c).selected.length }} / {{ chartEnabled(c).length }}</div>
+              </template>
+              <el-option v-for="it in chartEnabled(c)" :key="it.series"
+                         :label="chartItemLabel(c, it.series)" :value="it.series" />
+            </el-select>
+            <el-button size="small" :disabled="!available" @click="onChartAll(c)">全选</el-button>
+            <el-button size="small" :disabled="!available" @click="onChartClear(c)">清空</el-button>
+            <el-button size="small" :loading="chartSt(c).loading" :disabled="!available"
+                       @click="loadChartData(c, true)">全量</el-button>
+          </div>
+          <div v-if="chartSt(c).err" class="plg-hint plg-chart-err">{{ chartSt(c).err }}</div>
+          <div v-if="!chartEnabled(c).length && !chartSt(c).loading" class="plg-hint">
+            该设备还没有启用的采样指标，可在「采样配置」中添加
+          </div>
+          <div v-else-if="c.readonly_local && isLocal" class="plg-hint series-tip">
+            本地页只读：取消选择只隐藏曲线，采样配置请在管理台修改
+          </div>
+          <div v-else-if="chartSt(c).selected.length" class="plg-hint series-tip">
+            采样启停请到「采样配置」操作；这里只选择要显示的曲线
+          </div>
+          <div v-for="g in chartActiveGroups(c)" :key="g.key" class="chart-box">
+            <div class="chart-title">{{ g.title || g.key }}</div>
+            <div v-if="!chartGroupHasPoints(c, g.key)" class="chart-empty">等待第一个采样点…</div>
+            <canvas :ref="(el) => setChartCanvas(c, g.key, el)" />
+          </div>
+        </template>
+
         <template v-else-if="c.type === 'text'">
           <div v-if="c.meta && c.meta.length" class="plg-meta">
             <el-tag v-for="m in c.meta" :key="m.key" size="small" effect="plain">
@@ -386,13 +423,13 @@
         <template v-else-if="c.type === 'actions'">
           <div class="plg-actions">
             <el-button v-for="a in c.items || []" :key="a.label" :type="a.danger ? 'danger' : 'primary'"
-                       :loading="st(c).saving" :disabled="(!canWrite && (a.write === true || writeOps.includes(a.op))) || !available"
+                       :loading="st(c).saving" :disabled="!opAllowed(c, a) || !available"
                        @click="runAction(c, a, null)">
               {{ a.label }}
             </el-button>
           </div>
           <div v-if="c.hint" class="plg-hint plg-actions-hint">{{ c.hint }}</div>
-          <div v-if="!canWrite && (c.items || []).some((a) => a.write === true || writeOps.includes(a.op))"
+          <div v-if="!canWriteCard(c) && (c.items || []).some((a) => a.write === true || writeOps.includes(a.op))"
                class="plg-hint plg-actions-hint">
             {{ isLocal ? '本地页只读，写操作请在管理台执行' : '需要「管理插件」权限' }}
           </div>
@@ -411,6 +448,24 @@
         </div>
       </div>
     </section>
+
+    <!-- 通用行编辑：schema 用 row_edit 声明字段与保存 op，弹窗由 el-form 按字段渲染 -->
+    <el-dialog v-model="rowEditDlg.open" :title="rowEditDlg.title" width="440px" append-to-body class="plg-row-edit-dlg">
+      <el-form ref="rowEditFormRef" :model="rowEditDlg.model" :rules="rowEditRules" label-width="104px"
+               @submit.prevent>
+        <el-form-item v-for="f in rowEditDlg.fields" :key="f.key" :label="f.label" :prop="f.key">
+          <el-input-number v-if="f.type === 'number'" v-model="rowEditDlg.model[f.key]"
+                           :min="f.min" :max="f.max" controls-position="right" class="plg-num" />
+          <el-switch v-else-if="f.type === 'switch'" v-model="rowEditDlg.model[f.key]" />
+          <el-input v-else v-model="rowEditDlg.model[f.key]" :placeholder="f.placeholder || ''" clearable />
+          <div v-if="f.hint" class="plg-hint">{{ f.hint }}</div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="rowEditDlg.open = false">取消</el-button>
+        <el-button type="primary" :loading="rowEditDlg.saving" @click="submitRowEdit">保存</el-button>
+      </template>
+    </el-dialog>
 
     <!-- 设备条目的名称/备注：存管理端，不写设备；只在管理台、且有 meta 权限时出现 -->
     <el-dialog v-model="metaDlg.open" title="名称与备注" width="420px" append-to-body class="plg-meta-dlg">
@@ -440,8 +495,9 @@ import { pluginBus, closePluginBus } from '@/shared/plugin-bus.js'
 import AiAssist from '@/components/AiAssist.vue'
 import { noteAssistSubmit, rememberAssist } from '@/shared/ai-assist.js'
 import { can } from '@/shared/store.js'
-import { bytes as fmtBytes, copyText, hexDump } from '@/shared/utils.js'
+import { bytes as fmtBytes, copyText, cssColor, hexDump } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
+import { pullSeriesPoints, pushSeriesPoint, seriesPoints } from '@/shared/metrics.js'
 
 const emit = defineEmits(['client-action'])
 
@@ -450,8 +506,10 @@ const props = defineProps({
   devid: { type: String, required: true },
   pluginId: { type: String, default: 'sysop' },
   isLocal: { type: Boolean, default: false },
-  // 插件声明的写 op：这些调用走 plugin_call_write，由 relay 校验 device.plugin.write
+  // 插件声明的写 op：这些调用走 plugin_call_write，由 relay 校验对应权限
   writeOps: { type: Array, default: () => [] },
+  // op -> 权限点（缺省 device.plugin.write）；组件按 op 逐项判断按钮是否可用
+  opPerms: { type: Object, default: () => ({}) },
   canWrite: { type: Boolean, default: true },
   // 插件未加载时不去调用 op（只会得到一串「未加载」错误），只渲染静态结构
   available: { type: Boolean, default: true },
@@ -468,6 +526,12 @@ const resultTimers = new Map()
 // 流的 WebSocket 不放进 reactive：代理过的实例调 send/close 容易丢 this
 const streamSockets = new Map()
 const streamRefs = {}
+// 监控图：canvas 引用、chart.js 实例与加载序号（按卡片 id 分组管理）
+const chartCanvas = {}
+const chartInstances = new Map()
+const chartSeqs = new Map()
+let ChartCtor = null
+let chartLoading = null
 
 function st(c) {
   const key = cardKey(c)
@@ -488,6 +552,8 @@ function st(c) {
       // 日志跟随暂停：暂停时保留内容，恢复后立刻补一次
       resultPaused: false,
       stream: { on: false, connecting: false, ro: false, err: '', buf: '', hex: false, raw: [], rawLen: 0, input: '' },
+      // 图表卡片：配置、选中指标与进程名缓存（点位统一放在 shared/metrics.js）
+      chart: { cfg: null, selected: [], loading: false, err: '', loaded: false, procNames: {}, subSpec: '' },
     }
   }
   return state[key]
@@ -522,6 +588,18 @@ function call(op, params, target, forceWrite) {
   // params.params 传给插件，平铺在顶层会被静默丢弃（表现为表单/排序/分页全无效）。
   return Api.post('/api/v1/agents/' + encodeURIComponent(props.devid) + '/plugin',
     { op: sysop, params: { id: pid, op, params: params || {} } })
+}
+// 卡片级只读：卡片可声明 readonly_local，在本地页连写入口也不显示
+function canWriteCard(c) {
+  return props.canWrite && !(props.isLocal && c.readonly_local)
+}
+// 单条动作是否可执行：写 op 的管理台权限由插件声明的 perm 决定
+function opAllowed(c, a) {
+  if (!a) return true
+  const isWrite = a.write === true || props.writeOps.includes(a.op)
+  if (!isWrite) return true
+  if (props.isLocal) return !c.readonly_local
+  return can(props.opPerms[a.op] || 'device.plugin.write')
 }
 
 // 设备本地页没有插件数据通道（agent 内嵌页只暴露 HTTP），仍走原来的拉取方式
@@ -1182,7 +1260,7 @@ function actionWidth(c) {
   // 手机端操作列是下拉按钮，固定窄宽
   if (isPhone.value) return 72
   if (c.action_width) return c.action_width
-  const n = (c.actions || []).length
+  const n = (c.actions || []).length + (c.row_edit ? 1 : 0)
   return Math.min(90 + n * 56, 320)
 }
 function visibleFields(c) {
@@ -1316,7 +1394,64 @@ function hasAnyAction(c) {
 // 设备条目的显示名存 relay（sysop_meta），不写设备；插件表只声明 scope 与 key 字段。
 // 本地页没有账号体系，也读不到管理端元数据，整块能力在这里关闭。
 const META_CMD = -1
+const EDIT_CMD = -2
 const metaDlg = reactive({ open: false, scope: '', key: '', name: '', note: '', saving: false })
+// 通用行编辑弹窗（schema 的 row_edit）：字段来自插件声明，校验交给 el-form
+const rowEditFormRef = ref(null)
+const rowEditDlg = reactive({ open: false, title: '', op: '', params: {}, fields: [], model: {}, saving: false, card: null, row: null })
+const rowEditRules = computed(() => {
+  const r = {}
+  for (const f of rowEditDlg.fields || []) {
+    if (f.required) r[f.key] = [{ required: true, message: '请填写' + (f.label || f.key), trigger: 'blur' }]
+  }
+  return r
+})
+function canEditRow(c) {
+  return !!c.row_edit && opAllowed(c, { op: c.row_edit.op })
+}
+function onRowCommand(c, row, i) {
+  if (i === EDIT_CMD) openRowEdit(c, row)
+  else if (i === META_CMD) openMeta(c, row)
+  else runAction(c, visibleActions(c, row)[i], row)
+}
+function openRowEdit(c, row) {
+  const re = c.row_edit || {}
+  const model = {}
+  for (const f of re.fields || []) {
+    let v = row ? row[f.key] : undefined
+    if (v === undefined || v === null) v = f.default
+    model[f.key] = v
+  }
+  Object.assign(rowEditDlg, {
+    open: true, title: re.title || '编辑', op: re.op || '', params: re.params || {},
+    fields: re.fields || [], model, saving: false, card: c, row,
+  })
+}
+async function submitRowEdit() {
+  const refEl = rowEditFormRef.value
+  if (refEl) {
+    const ok = await refEl.validate().then(() => true).catch(() => false)
+    if (!ok) return
+  }
+  const c = rowEditDlg.card
+  if (!c) return
+  rowEditDlg.saving = true
+  try {
+    const params = Object.assign({}, resolve(rowEditDlg.params, rowEditDlg.row, st(c).form), rowEditDlg.model)
+    const r = await call(rowEditDlg.op, params)
+    if (!r || r.ok !== true) {
+      ElMessage.error((r && r.error) || '保存失败')
+      return
+    }
+    rowEditDlg.open = false
+    ElMessage.success('已保存')
+    if (c.load) await loadCard(c, null, true)
+  } catch (e) {
+    ElMessage.error(e.message || String(e))
+  } finally {
+    rowEditDlg.saving = false
+  }
+}
 
 function canMeta() {
   return !props.isLocal && can('device.plugin.write')
@@ -1343,7 +1478,7 @@ function canMetaRow(c, row) {
   return !!c.meta_scope && canMeta() && !!metaKeyOf(c, row)
 }
 function hasRowOps(c) {
-  return ((c.actions || []).length > 0 && hasAnyAction(c)) || pageRows(c).some((row) => canMetaRow(c, row))
+  return ((c.actions || []).length > 0 && hasAnyAction(c)) || pageRows(c).some((row) => canMetaRow(c, row)) || canEditRow(c)
 }
 // 声明了 meta_scope 但表里没有该字段时，补一列「名称」，把管理台的叫法显示出来
 function tableCols(c) {
@@ -1473,6 +1608,7 @@ function syncSubs(cards) {
   for (const c of cards || []) {
     if (c.load) keep.add(subKey(c))
     if (c.result_refresh_ms) keep.add(subKey(c) + '#result')
+    if (c.type === 'chart') keep.add(subKey(c) + '#chart')
   }
   const b = busOf()
   for (const k of [...subscribedKeys]) {
@@ -1488,6 +1624,9 @@ function reloadCard(c) {
 function onRefresh(c) {
   if (c.type === 'tree' && !st(c).started) return
   if (c.type === 'tree') treeRescan(c)
+  else if (c.type === 'chart') {
+    loadChartData(c, true).then(() => subscribeChart(c, true))
+  }
   else reloadCard(c)
 }
 function clock(ts) {
@@ -1681,7 +1820,7 @@ function isFormish(el) {
 function kbActions(c) {
   const row = pageRows(c)[st(c).kbIndex]
   if (!row) return []
-  return visibleActions(c, row).filter((a) => props.canWrite || !(a.write === true || props.writeOps.includes(a.op)))
+  return visibleActions(c, row).filter((a) => opAllowed(c, a))
 }
 function scrollRow(c, i) {
   const wrap = tableWraps[cardKey(c)]
@@ -2092,16 +2231,356 @@ function sendStream(c) {
   ws.send(JSON.stringify({ op: 'write', data: b64Of(data + eol) }))
 }
 
+// ------------------------------------------------------------ 图表卡片
+// 曲线：配置与元数据走 config_op，历史/增量走 points_op + 共享点位缓存，
+// 实时更新用数据通道订阅 latest_op（本地页退回定时 HTTP）。
+function chartSt(c) { return st(c).chart }
+function chartEnabled(c) {
+  return ((chartSt(c).cfg && chartSt(c).cfg.items) || []).filter((x) => x.enabled !== false)
+}
+function chartGroups(c) {
+  return (chartSt(c).cfg && chartSt(c).cfg.groups) || []
+}
+function chartGroupOf(c, name) {
+  const all = (chartSt(c).cfg && chartSt(c).cfg.items) || []
+  const it = all.find((x) => x.series === name)
+  if (it && it.group) return it.group
+  if (name === 'cpu' || name === 'mem') return 'percent'
+  if (name === 'load') return 'load'
+  if (name === 'temp') return 'temp'
+  if (String(name).startsWith('proc:')) return String(name).endsWith(':mem') ? 'proc-mem' : 'proc-cpu'
+  return 'rate'
+}
+function chartActiveGroups(c) {
+  const cs = chartSt(c)
+  return chartGroups(c).filter((g) => cs.selected.some((name) => chartGroupOf(c, name) === g.key))
+}
+function chartGroupHasPoints(c, key) {
+  return chartSt(c).selected.some((name) => chartGroupOf(c, name) === key &&
+    seriesPoints(props.devid, name).length > 0)
+}
+function chartItemLabel(c, series) {
+  const cs = chartSt(c)
+  const it = chartEnabled(c).find((x) => x.series === series)
+  const m = /^proc:(\d+):(cpu|mem)$/.exec(String(series))
+  if (m && cs.procNames[m[1]]) {
+    return cs.procNames[m[1]] + '[' + m[1] + ']' + (m[2] === 'cpu' ? ' CPU' : ' 内存')
+  }
+  return (it && it.label) || series
+}
+function chartStorageKey(c) {
+  return (c.storage_key || 'rtunnel.metrics.selected') + '.' + (props.devid || 'local')
+}
+function saveChartSelection(c) {
+  try { localStorage.setItem(chartStorageKey(c), JSON.stringify(chartSt(c).selected || [])) } catch (e) { /* ignore */ }
+}
+function loadChartLib() {
+  if (ChartCtor) return Promise.resolve(ChartCtor)
+  if (!chartLoading) {
+    chartLoading = import('chart.js/auto')
+      .then((m) => (ChartCtor = m.default))
+      .catch(() => { chartLoading = null; return null })
+  }
+  return chartLoading
+}
+function chartPalette() {
+  return [
+    cssColor('--chart-cpu', '#4a9eff'),
+    cssColor('--chart-mem', '#f5a623'),
+    cssColor('--chart-ok', '#57ab5a'),
+    cssColor('--chart-alt', '#b083f0'),
+    cssColor('--chart-danger', '#e5534b'),
+  ]
+}
+function setChartCanvas(c, group, el) {
+  const k = cardKey(c) + ':' + group
+  if (el) chartCanvas[k] = el
+  else delete chartCanvas[k]
+}
+function destroyCardCharts(c) {
+  const prefix = cardKey(c) + ':'
+  for (const [k, inst] of [...chartInstances]) {
+    if (!k.startsWith(prefix)) continue
+    try { inst.destroy() } catch (e) { /* 已销毁 */ }
+    chartInstances.delete(k)
+  }
+  chartSeqs.delete(cardKey(c))
+}
+function destroyAllCharts() {
+  for (const [, inst] of chartInstances) {
+    try { inst.destroy() } catch (e) { /* 已销毁 */ }
+  }
+  chartInstances.clear()
+  chartSeqs.clear()
+  for (const k of Object.keys(chartCanvas)) delete chartCanvas[k]
+}
+function syncChartProcNames(c) {
+  const cs = chartSt(c)
+  for (const name of cs.selected) {
+    const m = /^proc:(\d+):(cpu|mem)$/.exec(String(name))
+    if (!m) continue
+    const pts = seriesPoints(props.devid, name)
+    for (let i = pts.length - 1; i >= 0; i--) {
+      if (pts[i] && pts[i].name) { cs.procNames[m[1]] = String(pts[i].name); break }
+    }
+  }
+}
+async function initChart(c) {
+  const cs = chartSt(c)
+  if (!props.available) return
+  cs.loading = true
+  cs.err = ''
+  try {
+    const r = await call(c.config_op || 'series_config', {})
+    if (!r || r.ok !== true) {
+      cs.err = (r && r.error) || '加载失败'
+      cs.loading = false
+      return
+    }
+    cs.cfg = r.data || {}
+    const enabled = chartEnabled(c).map((x) => x.series)
+    let saved = null
+    try { saved = JSON.parse(localStorage.getItem(chartStorageKey(c)) || 'null') } catch (e) { saved = null }
+    let sel = Array.isArray(saved) ? saved.filter((x) => enabled.includes(x)) : []
+    if (!sel.length) {
+      const prefer = enabled.filter((s) => s === 'cpu' || s === 'mem' || String(s).startsWith('proc:'))
+      sel = prefer.length ? prefer : enabled.slice(0, 1)
+    }
+    cs.selected = [...new Set(sel)]
+    cs.loaded = true
+    cs.loading = false
+    await loadChartData(c, false)
+    subscribeChart(c, true)
+  } catch (e) {
+    cs.err = e.message || String(e)
+    cs.loading = false
+  }
+}
+function subscribeChart(c, force) {
+  const cs = chartSt(c)
+  const key = subKey(c) + '#chart'
+  if (useBus()) {
+    const b = busOf()
+    const params = { series: (cs.selected || []).slice() }
+    const every = Number(c.refresh_ms) || 0
+    b.subscribe(key, { plugin: props.pluginId, op: c.latest_op || 'series_latest', params, every },
+      (m) => applyChartPush(c, m))
+    subscribedKeys.add(key)
+    if (force) b.trigger(key)
+  } else {
+    stopTimer(refreshTimers, key)
+    const every = Math.max(1000, Number(c.refresh_ms) || 2000)
+    const t = setInterval(() => {
+      if (document.hidden || !cs.selected.length) return
+      pollChartLatest(c)
+    }, every)
+    refreshTimers.set(key, t)
+  }
+}
+function stopChartSubscription(c) {
+  const key = subKey(c) + '#chart'
+  stopTimer(refreshTimers, key)
+  if (useBus() && subscribedKeys.has(key)) {
+    busOf().unsubscribe(key)
+    subscribedKeys.delete(key)
+  }
+}
+async function pollChartLatest(c) {
+  const cs = chartSt(c)
+  if (!cs.selected.length) return
+  try {
+    const r = await call(c.latest_op || 'series_latest', { series: cs.selected.slice() })
+    if (r && r.ok === true) applyChartData(c, r.data || {})
+  } catch (e) { /* 离线时保留当前曲线 */ }
+}
+function applyChartPush(c, m) {
+  if (!m || m.t === 'conn') return
+  if (m.same) return
+  if (m.ok !== true) {
+    chartSt(c).err = m.error || '加载失败'
+    return
+  }
+  chartSt(c).err = ''
+  applyChartData(c, m.data || {})
+}
+function applyChartData(c, data) {
+  const cs = chartSt(c)
+  let changed = false
+  for (const it of data.items || []) {
+    if (!it || !it.series || !it.point) continue
+    const m = /^proc:(\d+):(cpu|mem)$/.exec(String(it.series))
+    if (m && it.point.name) cs.procNames[m[1]] = String(it.point.name)
+    if (pushSeriesPoint(props.devid, it.series, it.point)) changed = true
+  }
+  if (changed) renderCharts(c)
+}
+async function loadChartData(c, full) {
+  const cs = chartSt(c)
+  const s = st(c)
+  if (!cs.selected.length) {
+    destroyCardCharts(c)
+    return
+  }
+  cs.loading = true
+  s.loading = true
+  try {
+    await pullSeriesPoints(props.devid, cs.selected.slice(), full)
+    syncChartProcNames(c)
+  } catch (e) {
+    cs.err = e.message || String(e)
+  } finally {
+    cs.loading = false
+    s.loading = false
+  }
+  await nextTick()
+  renderCharts(c)
+}
+async function onChartPick(c) {
+  saveChartSelection(c)
+  if (!chartSt(c).selected.length) {
+    stopChartSubscription(c)
+    destroyCardCharts(c)
+    return
+  }
+  await loadChartData(c, false)
+  subscribeChart(c, true)
+}
+async function onChartAll(c) {
+  const cs = chartSt(c)
+  cs.selected = chartEnabled(c).map((x) => x.series)
+  saveChartSelection(c)
+  await loadChartData(c, false)
+  subscribeChart(c, true)
+}
+function onChartClear(c) {
+  chartSt(c).selected = []
+  saveChartSelection(c)
+  stopChartSubscription(c)
+  destroyCardCharts(c)
+}
+function chartRateArrays(pts) {
+  let prx = 0
+  let ptx = 0
+  let prev = 0
+  const rx = []
+  const tx = []
+  for (const p of pts) {
+    const t = Number(p.ts) || 0
+    const dt = prev ? Math.max(1, t - prev) / 1000 : 1
+    rx.push([t, prev ? Math.max(0, (Number(p.rx) - prx) / dt) : 0])
+    tx.push([t, prev ? Math.max(0, (Number(p.tx) - ptx) / dt) : 0])
+    prx = Number(p.rx) || 0
+    ptx = Number(p.tx) || 0
+    prev = t
+  }
+  return { rx, tx }
+}
+async function renderCharts(c) {
+  const key = cardKey(c)
+  const cs = chartSt(c)
+  const active = chartActiveGroups(c)
+  const alive = new Set(active.map((g) => key + ':' + g.key))
+  for (const [k, inst] of [...chartInstances]) {
+    if (!k.startsWith(key + ':') || alive.has(k)) continue
+    try { inst.destroy() } catch (e) { /* 已销毁 */ }
+    chartInstances.delete(k)
+  }
+  if (!active.length) return
+  const seq = (chartSeqs.get(key) || 0) + 1
+  chartSeqs.set(key, seq)
+  const Chart = await loadChartLib()
+  if (!Chart || chartSeqs.get(key) !== seq) return
+  const colors = chartPalette()
+  for (const g of active) {
+    const pk = key + ':' + g.key
+    const el = chartCanvas[pk]
+    if (!el) continue
+    const old = chartInstances.get(pk)
+    if (old) {
+      try { old.destroy() } catch (e) { /* 已销毁 */ }
+      chartInstances.delete(pk)
+    }
+    const names = cs.selected.filter((name) => chartGroupOf(c, name) === g.key)
+    const tsSet = new Set()
+    const data = {}
+    for (const name of names) {
+      const pts = seriesPoints(props.devid, name)
+      if (g.key === 'rate') {
+        const v = chartRateArrays(pts)
+        data[name] = v
+        v.rx.forEach((x) => tsSet.add(x[0]))
+        v.tx.forEach((x) => tsSet.add(x[0]))
+      } else {
+        const arr = pts.map((p) => [Number(p.ts), Number(p.v) || 0])
+        data[name] = arr
+        arr.forEach((x) => tsSet.add(x[0]))
+      }
+    }
+    const labels = [...tsSet].sort((a, b) => a - b)
+    if (!labels.length) continue
+    const idx = new Map(labels.map((t, i) => [t, i]))
+    const put = (arr) => {
+      const out = new Array(labels.length).fill(null)
+      arr.forEach((x) => {
+        const i = idx.get(x[0])
+        if (i !== undefined) out[i] = x[1]
+      })
+      return out
+    }
+    const datasets = []
+    names.forEach((name, si) => {
+      const color = colors[si % colors.length]
+      const v = data[name]
+      if (g.key === 'rate') {
+        datasets.push({ label: chartItemLabel(c, name) + ' RX', data: put(v.rx), borderColor: color, borderWidth: 2, pointRadius: 0 })
+        datasets.push({
+          label: chartItemLabel(c, name) + ' TX', data: put(v.tx), borderColor: color, borderDash: [4, 3],
+          borderWidth: 2, pointRadius: 0,
+        })
+      } else {
+        datasets.push({
+          label: chartItemLabel(c, name), data: put(v), borderColor: color, backgroundColor: color + '1f',
+          borderWidth: 2, pointRadius: 0, fill: true, tension: 0.2,
+        })
+      }
+    })
+    {
+      chartInstances.set(pk, new Chart(el.getContext('2d'), {
+        type: 'line',
+        data: {
+          labels: labels.map((t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })),
+          datasets,
+        },
+        options: {
+          animation: false,
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          plugins: { legend: { display: true, labels: { boxWidth: 10 } } },
+          scales: { x: { display: false }, y: { beginAtZero: true, ticks: { maxTicksLimit: 4 } } },
+        },
+      }))
+    }
+  }
+}
+function onChartTheme() {
+  for (const c of props.cards || []) {
+    if (c.type === 'chart') renderCharts(c)
+  }
+}
+
 onMounted(() => {
   props.cards.forEach((c) => {
     initForm(c)
     initMeta(c)
     if (c.result_table && c.result_table.known) refreshKnownHosts()
     if (c.options_load) loadOptions(c)
-    if (!c.lazy) loadCard(c)
+    if (c.type === 'chart') initChart(c)
+    else if (!c.lazy) loadCard(c)
     armRefresh(c)
   })
   document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('rt-theme', onChartTheme)
 })
 function closeAllStreams() {
   streamSockets.forEach((ws) => {
@@ -2115,23 +2594,28 @@ watch(() => props.cards, (v) => {
   resultTimers.forEach((t) => clearInterval(t))
   resultTimers.clear()
   closeAllStreams()
+  destroyAllCharts()
   syncSubs(v)
   ;(v || []).forEach((c) => {
     initForm(c)
     initMeta(c)
     if (c.options_load) loadOptions(c)
-    if (!c.lazy) loadCard(c)
+    if (c.type === 'chart') initChart(c)
+    else if (!c.lazy) loadCard(c)
     armRefresh(c)
   })
 })
 watch(() => props.pluginId, () => {
   // 同一个卡片 id 在另一个插件里含义不同（如 info），不能沿用旧数据/校验规则
+  refreshTimers.forEach((t) => clearInterval(t))
+  refreshTimers.clear()
+  destroyAllCharts()
   for (const k of Object.keys(state)) delete state[k]
   for (const k of Object.keys(rulesCache)) delete rulesCache[k]
   syncSubs([])
 })
 watch(() => props.available, (on) => {
-  if (on) props.cards.forEach((c) => loadCard(c))
+  if (on) props.cards.forEach((c) => (c.type === 'chart' ? initChart(c) : loadCard(c)))
   else if (useBus()) syncSubs([])
 })
 onBeforeUnmount(() => {
@@ -2140,7 +2624,9 @@ onBeforeUnmount(() => {
   resultTimers.forEach((t) => clearInterval(t))
   resultTimers.clear()
   closeAllStreams()
+  destroyAllCharts()
   document.removeEventListener('visibilitychange', onVisibility)
+  window.removeEventListener('rt-theme', onChartTheme)
   if (useBus()) {
     const b = busOf()
     for (const k of subscribedKeys) b.unsubscribe(k)
@@ -2246,4 +2732,18 @@ onBeforeUnmount(() => {
      只有三列的表也撑到 560px，白白多出一截横向滚动 */
   .plg-table .el-button + .el-button { margin-left: 8px; }
 }
+/* 监控图表卡片：与平台其他曲线相同的布局与 200px 高度 */
+.plg-chart-bar { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.plg-chart-select { flex: 1; min-width: 200px; }
+.plg-chart-err { color: var(--el-color-danger); }
+.series-tip { margin: -4px 0 8px; font-size: 12px; color: var(--el-text-color-secondary); }
+.chart-box { margin-top: 12px; height: 200px; position: relative; display: flex; flex-direction: column; }
+.chart-title { flex: none; font-size: 12px; color: var(--el-text-color-secondary); margin-bottom: 4px; }
+.chart-box canvas { flex: 1 1 auto; min-height: 0; }
+.chart-empty {
+  position: absolute; left: 0; right: 0; top: 30px; bottom: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; color: var(--el-text-color-secondary); pointer-events: none;
+}
+
 </style>

@@ -61,7 +61,7 @@
   网络配置读取（地址/网关/DNS/获取方式）。写操作含静态地址与 DHCP 切换（带回滚窗口）、路由增删。
 - 会话与接入：活跃会话、客户端连接、按设备过滤、踢会话、端口转发与 SOCKS5。
 - 终端与文件：浏览器 Web 终端、设备文件管理（读/写/删/上传/下载/编辑）、服务管理（systemctl/journalctl，经 `sysop-svc` 插件，写需 `device.plugin.write`）。
-- 监控：SSE 实时事件（设备上下线、会话、审计、告警、任务）、设备端采样曲线（CPU/内存/负载，agent 环形缓冲）、Prometheus /metrics。
+- 监控：SSE 实时事件（设备上下线、会话、审计、告警、任务）、设备端采样曲线（CPU/内存/负载，sysinfo-metrics 插件环形缓冲）、Prometheus /metrics。
 - 任务：文件分发、Agent OTA 升级（校验/安装/确认/回滚）、重试/取消/延长/校验。
 - relay 自更新：管理台「系统 → relay 升级」从文件仓库安装 relay 包并自动重启（需要 `system.update`）；
   仓库里出现更新的同架构包后，顶栏/侧栏/概览会主动提示，定时查询状态接口确认。
@@ -106,7 +106,7 @@
   - 用量与费用：用量、费用
   - 开放接口：API Token、接口文档、使用指南
   - 系统：告警、证书、审计、设置
-- 设备详情：概览、文件、监控、能力、插件；串口配置与控制台在「插件 → 外设 → 串口」，运维能力全部在「插件」页签里。
+- 设备详情：概览、文件、能力、插件；监控曲线与采样配置在「插件 → 系统监控」，串口配置与控制台在「插件 → 外设 → 串口」，运维能力全部在「插件」页签里。
   页签、当前插件、插件内分组、网络子页和文件目录都会写进地址栏，刷新、分享链接、前进后退能落回
   同一处。设备列表的“AI 诊断”会带着当前设备上下文提问。
 - 设备运维按功能拆成 6 个插件：sysop-host（设备信息/资源限制/RTC）、sysop-proc（诊断/strace/信号）、
@@ -207,7 +207,7 @@ SSH 账号密码、relay 地址和端口白名单，平台经这台设备跳到�
 ## device | 设备,离线,在线,版本,架构,负载,内存,磁盘,网卡,进程,重启,踢下线,串口,device,offline
 - 设备列表：list_devices，可按 online_only 过滤；返回 devid、在线、版本、架构、租户。
 - 单机详情：device_detail，含在线状态、版本、负载、内存、磁盘、网卡、能力（exec/ota/串口/shell）、当前会话数。
-- 采样曲线：device_metrics，查询 agent 本地环形缓冲中的 CPU/内存/负载（默认约 1 小时，受采样配置影响）；仅在线设备可查。
+- 采样曲线：device_metrics，查询设备端 sysinfo-metrics 插件环形缓冲中的 CPU/内存/负载（默认约 1 小时，受采样配置影响）；仅在线设备可查。
 - 常见动作：踢下线（agent 会自动重连）、改端口/shell/串口/OTA 开关（按字段校验权限）、结束进程/发信号（需 device.proc）。
 - 离线判定以 relay 在线表为准；刚重启的 agent 可能需要几秒到几十秒重新上线。
 - 版本/架构来自 agent 上报的 SYSINFO；OTA 目标版本按 manifest 与 caps.arch 过滤。
@@ -305,7 +305,7 @@ SSH 账号密码、relay 地址和端口白名单，平台经这台设备跳到�
 
 ## metrics-events | 指标,监控,曲线,告警,事件,cpu,内存,负载,网卡,采样
 - 实时事件 SSE /api/v1/events：device.online/offline、stream.open/close、audit、alert、task.success/failed、bus.dropped/lost；支持 Last-Event-ID 续传。
-- 采样曲线：由 agent 本地环形缓冲保存（默认 cpu/mem/load，每 5 秒一点、720 点），经 `/api/v1/agents/:devid/metrics/series` 与 device_metrics 查询，不落管理面数据库；设备离线后无法查询。
+- 采样曲线：由 sysinfo-metrics 插件保存（默认 cpu/mem/load，每 5 秒一点、720 点），经插件调用 `plugin_call` → `sysinfo-metrics/series_points` 与 device_metrics 查询，不落管理面数据库；设备离线后无法查询。采样配置在「设备详情 → 插件 → 系统监控 → 采样配置」。
 - 告警：alert 事件 + /api/v1/alerts/status 看发送结果；告警渠道配置在设置里。
 - 告警要处理去「系统 → 告警」：`/api/v1/alerts?state=open|acked|all` 列出事件（含级别、对象、确认人），
   `/api/v1/alerts/:id/ack` 或 `/api/v1/alerts/ack-all` 确认；确认只是标记“人看过了”，不改变设备状态。

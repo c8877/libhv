@@ -412,19 +412,6 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
     case rtnp::OTA_APPLY_ACK:
         onOtaAck(c, f);
         return;
-    case rtnp::METRICS_DATA: {
-        rtnp::Reader rr(f->payload, f->len);
-        std::string md = rr.strBytes();
-        if (!rr.err) metric_data_results[f->sid] = md;
-        return;
-    }
-    case rtnp::METRICS_STATUS: {
-        rtnp::Reader rr(f->payload, f->len);
-        static char ms[4096];
-        rr.str(ms, sizeof ms);
-        if (!rr.err && c->devid) metric_status[c->devid] = std::string(ms);
-        return;
-    }
     case rtnp::NET_INFO: {
         rtnp::Reader rr(f->payload, f->len);
         static char nb[64 * 1024];

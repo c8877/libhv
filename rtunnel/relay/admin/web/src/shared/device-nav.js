@@ -4,14 +4,13 @@
 export const DEVICE_TABS = [
   { name: 'overview', label: '概览', icon: 'Odometer', kw: 'overview 状态 总览 cpu 内存 负载' },
   { name: 'file', label: '文件', icon: 'FolderOpened', kw: 'file 文件 目录 上传 下载' },
-  { name: 'monitor', label: '监控', icon: 'TrendCharts', kw: 'monitor 监控 指标 曲线' },
   { name: 'caps', label: '能力', icon: 'Cpu', kw: 'caps 能力 权限 字典' },
   { name: 'plugins', label: '插件', icon: 'Box', kw: 'plugin 插件 扩展 安装 卸载 重载' },
 ]
 
 // 页签的语义分组：11 个平铺很难扫，用分隔线切成「状态 / 数据 / 系统 / 外设 / 信息」
 export const TAB_GROUPS = [
-  { key: 'state', label: '状态', items: ['overview', 'monitor'] },
+  { key: 'state', label: '状态', items: ['overview'] },
   { key: 'data', label: '数据', items: ['file'] },
   { key: 'system', label: '系统', items: ['plugins'] },
   { key: 'meta', label: '信息', items: ['caps'] },
@@ -30,6 +29,7 @@ export const SYSOP_ENTRIES = [
   { label: '局域网发现', plugin: 'lan-scan', kw: 'lan 局域网 扫描 发现 网段 接入 ssh 主机' },
   { label: 'nmap 扫描', plugin: 'lan-nmap', kw: 'nmap 端口 服务 版本 系统 脚本 漏洞 扫描' },
   { label: '网络连接', plugin: 'sysinfo-net', kw: 'net tcp udp unix ipc 连接 监听 套接字' },
+  { label: '系统监控', plugin: 'sysinfo-metrics', kw: 'monitor metrics 监控 指标 曲线 采样 进程 cpu 内存 负载' },
 ]
 
 // 旧 URL 的 cat → 插件：?tab=sysop&cat=host 这类链接不能再落到一个不存在的页签。
@@ -56,12 +56,6 @@ export const PERIPHERAL_GROUPS = [
   { name: 'spi', label: 'SPI', kw: 'spi spidev 片选' },
 ]
 
-// 监控页的分段视图
-export const MONITOR_VIEWS = [
-  { label: '曲线', value: 'series' },
-  { label: '采样配置', value: 'metric' },
-]
-
 export function tabLabel(name) {
   const t = DEVICE_TABS.find((x) => x.name === name)
   return t ? t.label : name
@@ -76,8 +70,7 @@ export function tabLabel(name) {
 // 旧的 tab=sysop&cat=..&peri=.. 链接在读入时改写成插件页，不保留第二套层级。
 const TAB_NAMES = new Set(DEVICE_TABS.map((t) => t.name))
 const PERI_NAMES = new Set(PERIPHERAL_GROUPS.map((g) => g.name))
-const MONITOR_NAMES = new Set(MONITOR_VIEWS.map((v) => v.value))
-const SUB_DEFAULTS = new Set(['series'])
+const SUB_DEFAULTS = new Set([])
 // 插件 id 由插件自己声明，这里只做字符集校验，不校验是否存在
 const PLUGIN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
 const pluginValid = (v) => typeof v === 'string' && PLUGIN_ID_RE.test(v)
@@ -87,8 +80,6 @@ function str(v) {
 }
 
 function subValid(tab, sub) {
-  if (!sub) return false
-  if (tab === 'monitor') return MONITOR_NAMES.has(sub)
   return false
 }
 
@@ -110,10 +101,12 @@ function legacyLan(sub) {
 
 export function readDeviceNav(query = {}, opts = {}) {
   const isLocal = !!opts.isLocal
-  let tab = str(query.tab)
+  const rawTab = str(query.tab)
+  let tab = rawTab
   if (tab === 'sysop') tab = 'plugins'
   if (tab === 'lan') tab = 'plugins'
   if (tab === 'net') tab = 'plugins'
+  if (tab === 'monitor') tab = 'plugins'
   if (!TAB_NAMES.has(tab)) tab = 'overview'
 
   let sub = str(query.sub)
@@ -135,7 +128,12 @@ export function readDeviceNav(query = {}, opts = {}) {
     group = legacy.group
   }
   // 旧「网络」页签（网卡/TCP/UDP/UNIX/IPC）→ 快照插件的连接表
-  if (tab === 'plugins' && str(query.tab) === 'net' && !plugin) plugin = 'sysinfo-net'
+  if (tab === 'plugins' && rawTab === 'net' && !plugin) plugin = 'sysinfo-net'
+  // 旧「监控」页签 → 系统监控插件；旧 sub=metric 落到采样配置分组
+  if (tab === 'plugins' && rawTab === 'monitor') {
+    plugin = 'sysinfo-metrics'
+    group = str(query.sub) === 'metric' ? 'config' : ''
+  }
   // 插件 id 还没解析出来时，分组没有归属，丢掉
   if (!plugin) group = ''
 
@@ -152,6 +150,7 @@ export function deviceNavQuery(baseQuery = {}, patch = {}, opts = {}) {
   if (tab === 'sysop') tab = 'plugins'
   if (tab === 'lan') tab = 'plugins'
   if (tab === 'net') tab = 'plugins'
+  if (tab === 'monitor') tab = 'plugins'
   if (!TAB_NAMES.has(tab)) tab = 'overview'
   if (tab !== 'overview') q.tab = tab
 
@@ -177,6 +176,12 @@ export function deviceNavQuery(baseQuery = {}, patch = {}, opts = {}) {
     }
     // 旧「网络」页签（?tab=net&sub=tcp）→ 快照插件的连接表
     if ((str(patch.tab) === 'net' || str(baseQuery.tab) === 'net') && !pl) pl = 'sysinfo-net'
+    // 旧「监控」页签 → 系统监控插件；旧 sub=metric 落到采样配置分组
+    if ((str(patch.tab) === 'monitor' || str(baseQuery.tab) === 'monitor') && !pl) {
+      pl = 'sysinfo-metrics'
+      const legacySub = patch.sub !== undefined ? str(patch.sub) : str(baseQuery.sub)
+      if (!g && legacySub === 'metric') g = 'config'
+    }
     if (pluginValid(pl)) q.plugin = pl
     if (pl && g) q.group = g
   }

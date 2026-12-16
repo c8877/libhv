@@ -101,10 +101,6 @@ enum Type : uint8_t {
     FILE_ACK       = 0x20,   // C→B：str json {ok,received,error}；sid 回显
     FILE_CHECK_REQ = 0x21,   // B→C：str dir + str name；sid=检查号
     FILE_CHECK_ACK = 0x22,   // C→B：str json {exists,size,sha256,error}
-    METRICS_CFG    = 0x2C,   // B→C：str json 采样配置
-    METRICS_STATUS = 0x2D,   // C→B：str json {applied,error}
-    METRICS_QUERY  = 0x2E,   // B→C：str json {series,since_ts}
-    METRICS_DATA   = 0x2F,   // C→B：str json {series,points,...}
     OTA_APPLY      = 0x30,   // B→C：str json {path,version,size,sha256}；sid=安装号
     OTA_APPLY_ACK  = 0x31,   // C→B：str json {ok,phase,error}（phase=verified|installed）
     OTA_CANCEL     = 0x32,   // B→C：无载荷（安装开始前有效）

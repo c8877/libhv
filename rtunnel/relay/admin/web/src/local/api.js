@@ -44,18 +44,6 @@ async function sysinfo(force) {
   return d
 }
 
-function metricConfig(d) {
-  const cfg = (d && d.caps && d.caps.metrics && d.caps.metrics.series) || []
-  const list = cfg.length ? cfg : ['cpu', 'mem', 'load'].map((s) => ({ series: s, interval_sec: 5, points: 720 }))
-  return list.map((c) => ({
-    series: c.series,
-    enabled: c.enabled !== false,
-    interval_sec: Number(c.interval_sec) || 5,
-    points: Number(c.points) || 720,
-    synced: true,
-  }))
-}
-
 export function installLocalApi() {
   setApiAdapter(async (path, opt = {}) => {
     const method = String(opt.method || 'GET').toUpperCase()
@@ -102,8 +90,6 @@ export function installLocalApi() {
     }
     if (suffix === '/net') return jget('api/v1/net' + query)
     if (suffix === '/storage') return jget('api/v1/storage/tree' + query)
-    if (suffix === '/metrics/series') return jget('api/v1/metrics' + query)
-    if (suffix === '/metrics/series/config') return metricConfig(await sysinfo())
     if (suffix === '/caps') {
       const d = await sysinfo()
       return (d && d.caps) || {}

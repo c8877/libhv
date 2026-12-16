@@ -59,40 +59,6 @@
 #include <sys/wait.h>
 #include <pty.h>
 
-// 指标点查询：relay 的 METRICS_QUERY 与本地页 /api/v1/metrics 共用。
-// ring 在 loop 线程写、HTTP 线程读，用 series_mu_ 保护。
-std::string AgentApp::metricPointsJson(const nlohmann::json& q) {
-    using nlohmann::json;
-    std::string name = q.value("series", "");
-    long long since = q.value("since_ts", (long long)0);
-    long long oldest = 0, newest = 0;
-    json pts = json::array();
-    bool truncated = false;
-    {
-        std::lock_guard<std::mutex> lk(series_mu_);
-        auto it = series_rings.find(name);
-        if (it != series_rings.end()) {
-            for (auto& line : it->second) {
-                auto p = json::parse(line, nullptr, false);
-                if (p.is_discarded()) continue;
-                long long ts = p.value("ts", (long long)0);
-                if (!oldest) oldest = ts;
-                newest = ts;
-                if (since > 0 && ts <= since) continue;
-                if (since > 0 && oldest > since && ts == oldest) truncated = true;
-                pts.push_back(p);
-            }
-        }
-    }
-    json out;
-    out["series"] = name;
-    out["oldest_ts"] = oldest;
-    out["newest_ts"] = newest;
-    out["truncated"] = truncated;
-    out["points"] = std::move(pts);
-    return out.dump();
-}
-
 // 同步采集一帧网络快照。relay 的 NET_REQ 与本地页 /api/v1/net 共用；
 // 采集与 IPC 缓存都在 sysinfo-net 插件里，调用方必须放在工作线程。
 std::string AgentApp::netSnapshotJson(const nlohmann::json& rj) {

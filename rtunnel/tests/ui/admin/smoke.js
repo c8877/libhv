@@ -15,8 +15,8 @@ const h = require('../lib/harness')
   await p.waitForTimeout(8000)
 
   const tabs = await p.locator('.dev-tabs .el-tabs__item').allInnerTexts()
-  h.check('五个主 tab', tabs.length === 5 && tabs[0] === '概览' &&
-    tabs[3] === '能力' && tabs[4] === '插件' && !tabs.includes('串口'), tabs)
+  h.check('四个主 tab', tabs.length === 4 && tabs[0] === '概览' &&
+    tabs[2] === '能力' && tabs[3] === '插件' && !tabs.includes('串口'), tabs)
 
   const kpis = await p.locator('.ov-kpi').count()
   h.check('四个 KPI', kpis === 4, kpis)
@@ -99,13 +99,15 @@ const h = require('../lib/harness')
   h.check('重启/关机在能力配置里',
     capsText.includes('允许重启') && capsText.includes('允许关机'), capsText.replace(/\n/g, ' ').slice(0, 160))
 
-  await p.locator('.dev-tabs .el-tabs__item', { hasText: '监控' }).click()
-  await p.waitForTimeout(1500)
+  await p.locator('.dev-tabs .el-tabs__item', { hasText: '插件' }).click()
+  await p.waitForTimeout(1200)
+  await p.locator('.plg-plugins .el-tabs__item', { hasText: '系统监控' }).click()
+  await p.waitForTimeout(2000)
   h.check('监控曲线', (await p.locator('.chart-box canvas').count()) > 0)
-  const sub = await p.locator('.monitor-switch .el-segmented__item').allInnerTexts()
-  h.check('监控子切换', sub.length === 2 && sub[0] === '曲线', sub)
-  await p.locator('.monitor-switch .el-segmented__item', { hasText: '采样配置' }).click()
-  await p.waitForTimeout(700)
+  const sub = await p.locator('.plg-cats .el-check-tag').allInnerTexts()
+  h.check('监控分组', sub.length === 2 && sub[0].includes('采样曲线'), sub)
+  await p.locator('.plg-cats .el-check-tag', { hasText: '采样配置' }).click()
+  await p.waitForTimeout(1200)
   h.check('采样配置表', (await p.locator('.feat-panel .el-table').count()) > 0)
 
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '概览' }).click()
@@ -152,7 +154,7 @@ const h = require('../lib/harness')
   h.check('手机摘要可见', mHeadTop >= 0, mHeadTop)
   // 手机平铺四个高频页签，其余（能力）在「更多」下拉里
   const mQuick = await mp.locator('.dev-tabbar > .dev-tab').allInnerTexts()
-  h.check('手机平铺四个高频页签', mQuick.map((x) => x.trim()).join(',') === '概览,监控,文件,插件', mQuick)
+  h.check('手机平铺三个高频页签', mQuick.map((x) => x.trim()).join(',') === '概览,文件,插件', mQuick)
   await mp.locator('.dev-tabbar .dev-tab-more .dev-tab').click()
   await mp.waitForSelector('.el-dropdown-menu__item:visible', { timeout: 5000 })
   const moreItems = await mp.locator('.el-dropdown-menu:visible .el-dropdown-menu__item').allInnerTexts()

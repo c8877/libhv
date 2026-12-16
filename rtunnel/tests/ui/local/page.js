@@ -1,4 +1,4 @@
-// 设备本地页（agent 内置单文件 SPA）：5 个 tab、排序、监控、文件编辑、服务。
+// 设备本地页（agent 内置单文件 SPA）：4 个 tab、排序、插件监控、文件编辑、服务。
 const h = require('../lib/harness')
 
 ;(async () => {
@@ -7,7 +7,7 @@ const h = require('../lib/harness')
 
   const apiReqs = []
   p.on('request', (r) => {
-    if (/\/api\/v1\/(procs|net|metrics)/.test(r.url())) apiReqs.push(r.url())
+    if (/\/api\/v1\/(procs|net|plugin)/.test(r.url())) apiReqs.push(r.url())
   })
   const assets = []
   p.on('request', (r) => { if (/cm-editor/.test(r.url())) assets.push(r.url()) })
@@ -42,7 +42,7 @@ const h = require('../lib/harness')
   }
 
   const tabs = await p.locator('.dev-tabs .el-tabs__item').allInnerTexts()
-  h.check('本地页五个 tab', tabs.length === 5 && tabs[0] === '概览' && tabs[3] === '能力' && tabs[4] === '插件' && !tabs.includes('串口'), tabs)
+  h.check('本地页四个 tab', tabs.length === 4 && tabs[0] === '概览' && tabs[2] === '能力' && tabs[3] === '插件' && !tabs.includes('串口'), tabs)
   h.check('本地页四个 KPI', (await p.locator('.ov-kpi').count()) === 4)
   const ovText = await p.locator('.ov-wrap').innerText()
   h.check('本地页不显示 relay 会话卡', !ovText.includes('会话'), ovText.slice(0, 200))
@@ -100,8 +100,9 @@ const h = require('../lib/harness')
     ports.slice(0, 4).map((x) => x.local_port))
   h.check('本地连接表有行', (await connCard.locator('.plg-table tbody tr').count()) > 0)
 
-  // ---- 监控 ----
-  await tab('监控')
+  // ---- 监控（sysinfo-metrics 插件） ----
+  await p.goto(h.L + '/#/device/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysinfo-metrics')
+  await p.waitForSelector('.series-select', { timeout: 30000 })
   await p.waitForTimeout(2500)
   h.check('本地监控有曲线', (await p.locator('.chart-box canvas').count()) > 0)
   const chips = await p.locator('.series-select .el-tag').allInnerTexts()

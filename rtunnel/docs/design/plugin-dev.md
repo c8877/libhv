@@ -252,7 +252,7 @@ ARM 按 MinSizeRel 出 `-Os`，同一个插件两种体积口径）。
 
 - **优化级别**：非 Debug 一律 `-Os -ffunction-sections -fdata-sections`，链接加
   `-Wl,--gc-sections`；Debug 保留 `-O0`。这组参数在 `rtunnel/CMakeLists.txt` 的
-  `RTUNNEL_PLUGIN_TARGETS` 循环里对 11 个插件 target 统一施加，新增插件加进列表即可。
+  `RTUNNEL_PLUGIN_TARGETS` 循环里对 12 个插件 target 统一施加，新增插件加进列表即可。
 - **strip**：发布/进包的一律 `strip --strip-all`；构建树不 strip，留给 UI 用例和回溯。
   `publish_plugins.sh` 见到 `.symtab` 直接拒绝（`--allow-unstripped` 只给排障用）。
 - **导出符号**：只允许 `rt_plugin_entry/invoke/free` 三个；多一个就按符号抢占处理。

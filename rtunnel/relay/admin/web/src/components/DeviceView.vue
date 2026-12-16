@@ -163,7 +163,7 @@
             <span class="ov-title">资源趋势</span>
             <span class="ov-legend"><i class="ov-dot cpu" />CPU {{ ovCpuText }}%<i class="ov-dot mem" />内存 {{ ovMemPct }}%</span>
             <span class="spacer" />
-            <el-button link type="primary" size="small" @click="switchMainTab('monitor')">查看监控 →</el-button>
+            <el-button link type="primary" size="small" @click="openPluginView('sysinfo-metrics')">查看监控 →</el-button>
           </div>
           <div v-if="ovCpuPath || ovMemPath" class="ov-spark">
             <svg viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="CPU 与内存趋势">
@@ -470,14 +470,6 @@
       </el-tabs>
     </div>
 
-    <MonitorTab v-if="loadedTabs.monitor" ref="monitorTabRef"
-                v-show="mainTab === 'monitor'"
-                :devid="devid"
-                :sub="mainTab === 'monitor' ? subView : ''" @sub="onSub"
-                :active="mainTab === 'monitor'"
-                :is-local="isLocal" :is-phone="isPhone" :sysinfo="sys || {}"
-                @state="onObsState" />
-
     <!-- 经设备接入新主机：由插件结果里的「接入」动作打开 -->
     <DeployHostDialog ref="deployDlg" :devid="devid" />
  </div>
@@ -501,9 +493,6 @@ const FileManagerCard = defineAsyncComponent(() => import('@/components/FileMana
 const DeployHostDialog = defineAsyncComponent(() => import('@/components/DeployHostDialog.vue'))
 const PluginView = defineAsyncComponent(() => import('@/components/PluginView.vue'))
 const AsyncState = defineAsyncComponent(() => import('@/components/AsyncState.vue'))
-// 网络页（网卡/TCP/UDP/UNIX/IPC）自己管采集、筛选与分页
-// 监控（曲线/采样配置）面板
-const MonitorTab = defineAsyncComponent(() => import('@/components/tabs/MonitorTab.vue'))
 import DictChips from '@/components/DictChips.vue'
 import { buildTtyOptions } from '@/shared/tty-options.js'
 
@@ -531,8 +520,6 @@ const canFileEdit = computed(() => can('file.write'))
 const canCaps = computed(() => can('device.caps.write'))
 const canOta = computed(() => can('device.ota.write'))
 const canTty = computed(() => can('device.tty.write'))
-// 采样配置有独立资源权限；本地页没有写接口，直接按只读处理
-const canMetricEdit = computed(() => !isLocal.value && can('device.metrics.write'))
 
 const detail = ref(null)
 // 详情接口 403/404 时页面拿不到任何设备数据：不能停在「正在读取设备能力…」上，
@@ -621,7 +608,7 @@ function clampTab(query) {
 }
 const mainTabs = computed(() => MAIN_TABS.filter((t) => tabAllowed(t.name)))
 // 手机上只平铺这四个，其余收进「更多」
-const PHONE_QUICK_TABS = ['overview', 'monitor', 'file', 'plugins']
+const PHONE_QUICK_TABS = ['overview', 'file', 'plugins']
 const phoneTabs = computed(() => PHONE_QUICK_TABS
   .map((name) => mainTabs.value.find((t) => t.name === name))
   .filter(Boolean))
@@ -644,16 +631,9 @@ function onPlugin(id) {
   pluginGroup.value = ''
   navTo({ plugin: v, group: '' })
 }
-const loadedTabs = reactive({ feat: false, net: false, monitor: false })
+const loadedTabs = reactive({ feat: false, net: false })
 // 进程列表已并入 sysinfo-proc 插件；概览的负载/进程数只需要这份摘要
 const procSummary = ref(null)
-const monitorTabRef = ref(null)
-// 监控组件回传的采样配置，只用于「导出 JSON」，不在父组件再拉一遍
-const obsState = reactive({ series: [] })
-function onObsState(st) {
-  if (!st) return
-  obsState.series = st.series || []
-}
 
 // 概览需要进程总数与负载；只取一页一条，不用把整张进程表拉下来
 async function loadProcSummary() {
@@ -933,7 +913,6 @@ function scrollPageTop() {
 
 function prepareTab(name) {
   if (isFeatTab(name)) loadedTabs.feat = true
-  else if (name === 'monitor') loadedTabs.monitor = true
 }
 
 function applyTab(name) {
@@ -961,7 +940,6 @@ function afterInitialLoad(name) {
 // 概览上的「设备管理 / 外设调试」直接落到对应插件。
 // 页签、插件、插件内分组、子页和文件目录都写进 URL；前进/后退按层回退。
 const pluginGroup = ref(nav0.group)
-const subView = ref(nav0.sub)
 const filePath = ref(nav0.path)
 
 // 所有导航状态只在 URL 里存一份：ref 只是它的镜像，写入后由路由 watcher 兜底同步。
@@ -970,7 +948,6 @@ function navTo(patch = {}, { replace = false } = {}) {
     tab: mainTab.value,
     plugin: pluginId.value,
     group: pluginGroup.value,
-    sub: subView.value,
     path: filePath.value,
     ...patch,
   }, { isLocal: isLocal.value })
@@ -989,7 +966,6 @@ function syncNav() {
   }
   const n = readDeviceNav(route.query, { isLocal: isLocal.value })
   if (n.tab !== mainTab.value) applyTab(n.tab)
-  subView.value = n.sub
   pluginId.value = n.plugin
   pluginGroup.value = n.group
   // 离开文件页签时 URL 不再带 path，但管理器里的当前目录要保留，回来时还能落回原处
@@ -1012,13 +988,6 @@ function onPluginGroup(g) {
   if (v === pluginGroup.value) return
   pluginGroup.value = v
   navTo({ group: v })
-}
-
-// 网络 scope / 监控视图：只在当前页签内切换子页
-function onSub(v) {
-  if (v === subView.value) return
-  subView.value = v
-  navTo({ sub: v })
 }
 
 function onFilePath(p) {
@@ -1198,7 +1167,6 @@ async function loadAll(opts = {}) {
   if (mainTab.value === 'overview') loadProcSummary()
   nowTick.value = Date.now()
   if (mainTab.value === 'overview') await pullOverviewSeries(agentBase.value, devid.value, !silent)
-  else if (mainTab.value === 'monitor') await monitorTabRef.value?.refresh(silent)
   if (!silent) loading.value = false
   if (notify) ElMessage.success('已刷新')
 }
@@ -1349,7 +1317,6 @@ function exportJson() {
     detail: detail.value,
     sysinfo: sys.value,
     sysinfo_ts: sysTs.value,
-    series: obsState.series,
   })
 }
 
@@ -1382,14 +1349,11 @@ async function init() {
   sysErr.value = ''
   sysCached.value = false
   sysFull = false
-  obsState.series = []
   mainTab.value = start.tab
   pluginId.value = start.plugin
   pluginGroup.value = start.group
-  subView.value = start.sub
   filePath.value = start.path
   loadedTabs.feat = false
-  loadedTabs.monitor = false
   prepareTab(start.tab)
   procSummary.value = null
   await loadAll()
@@ -1399,7 +1363,6 @@ async function init() {
   else afterInitialLoad(start.tab)
   pluginId.value = current.plugin
   pluginGroup.value = current.group
-  subView.value = current.sub
   filePath.value = current.path
 }
 

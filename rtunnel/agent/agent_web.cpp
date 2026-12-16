@@ -219,18 +219,6 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
         if (body.empty()) body = "{\"ok\":false,\"error\":\"busy\"}";
         sendJson(req.get(), writer, body);
     });
-    service->GET("/api/v1/metrics", [app](const HttpRequestPtr& req, const HttpResponseWriterPtr& writer) {
-        std::string series = req->GetParam("series");
-        if (series.empty()) {
-            sendJson(req.get(), writer, "{\"error\":\"series required\"}");
-            return;
-        }
-        nlohmann::json q;
-        q["series"] = series;
-        q["since_ts"] = atoll(req->GetParam("since_ts", "0").c_str());
-        sendJson(req.get(), writer, app->metricPointsJson(q));
-    });
-    // 设备运维只有插件一条路：旧的 sysop op 不再从这个无鉴权接口暴露
     service->GET("/api/v1/plugin", [app](const HttpRequestPtr& req, const HttpResponseWriterPtr& writer) {
         std::string op = req->GetParam("op");
         if (!rtplugapi::isPluginOp(op)) {
@@ -254,6 +242,11 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
         }
         nlohmann::json p = nlohmann::json::parse(req->GetParam("params"), nullptr, false);
         if (p.is_discarded() || !p.is_object()) p = nlohmann::json::object();
+        // 采样配置在本地页只读：管理台按 device.metrics.write 校验，本地无账号体系
+        if (op == "plugin_call_write" && p.value("id", std::string()) == "sysinfo-metrics") {
+            sendJson(req.get(), writer, "{\"ok\":false,\"error\":\"本地页只读，采样配置请在管理台修改\"}");
+            return;
+        }
         std::vector<std::string> roots;
         roots.push_back(app->file_dir);
         roots.push_back("/tmp");

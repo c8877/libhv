@@ -574,11 +574,6 @@ public:
 
 
 
-    bool metricSeriesList(const std::string& devid, std::string& json_out);
-    bool metricSeriesPut(const std::string& devid, const std::string& rows_json,
-                         const std::string& actor, long long& revision, std::string& err);
-    bool metricSeriesDevids(std::vector<std::string>& out);
-    bool metricSeriesAck(const std::string& devid, long long revision);
     // 系统运维条目的显示名称与备注（relay 侧元数据）；name/note 都为空时删除该行
     bool pluginMetaList(const std::string& devid, std::string& json_out);
     bool pluginMetaSet(const std::string& devid, const std::string& scope, const std::string& item_key,

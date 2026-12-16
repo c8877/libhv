@@ -122,7 +122,6 @@ public:
     // 必须在工作线程调用，不能跑在 loop 上。
     std::string procsListJson(const nlohmann::json& req);
     std::string netSnapshotJson(const nlohmann::json& req);
-    std::string metricPointsJson(const nlohmann::json& q);
     std::string storageTreeJson(const nlohmann::json& req);
 
 #ifdef RTUNNEL_AGENT_WEB
@@ -163,8 +162,6 @@ protected:
     std::string authExtra() const override { return fingerprint_json; }
     void onFrame(rtnp::Frame* f) override;
     void onLinkDown() override;
-    // 监控序列配置的 JSON 数组：配置文件与 caps 上报共用一份字段定义
-    nlohmann::json seriesCfgJson() const;
 
 private:
     std::mutex web_mu_;
@@ -312,27 +309,6 @@ private:
     uint32_t ota_restart_sid_ = 0;      // 重启失败时补发 OTA_APPLY_ACK 用
     int ota_flush_ticks_ = 0;           // ACK 写完后等 flush 的计时
     bool ota_connected_ = false;        // 本次进程是否已通过 relay 认证
-    struct SeriesCfg {
-        int enabled = 1;
-        int interval = 5;
-        int points = 720;
-    };
-    std::map<std::string, SeriesCfg> series_cfgs;
-    std::mutex series_mu_; // loop 写 ring，本地页 HTTP 线程读
-    std::map<std::string, std::deque<std::string>> series_rings;
-    std::map<std::string, long long> series_last_ms;
-    // 进程级采样（proc:<pid>:cpu / proc:<pid>:mem）的 CPU 增量状态
-    struct ProcSampleState {
-        unsigned long long ticks = 0;      // 上次 utime+stime
-        long long ts_ms = 0;               // 上次采样时刻
-        unsigned long long starttime = 0;  // 进程启动时间，用于识别 PID 复用
-        std::string comm;
-        bool valid = false;
-    };
-    std::map<std::string, ProcSampleState> proc_sample_state_;
-    int series_revision = 0;
-    void seriesTick();
-    void sampleSeries(const std::string& name, const SeriesCfg& cfg);
     std::string sha256File(const std::string& path);
     void cleanupParts(const std::string& dir, time_t cutoff);
 

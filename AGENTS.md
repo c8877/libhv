@@ -263,7 +263,7 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   要落到概览并说明缺哪个资源。插件中心部署任务的成功行提供「查看界面」直达
   `?tab=plugins&plugin=<id>`。
 
-- 设备详情的页签内容按目录拆：监控与串口配置在 `components/tabs/MonitorTab.vue`（曲线 / 采样配置 / 串口配置共用一块面板，`view` 决定显示哪个）；采样点缓存放在 `shared/metrics.js`，概览的迷你曲线与最近值读同一份，不要再各拉一次。运维（服务/进程/网络/外设）已全部并入插件页签，由插件 schema 渲染，不再有 ProcTab/NetTab/PeripheralsGroup 这类专用面板；新增页签照这个边界写，别再把逻辑塞回 `DeviceView.vue`。行操作类表格按 `table-wrap` + `tabindex=0` 的键盘约定实现（↑↓ 选行、Enter 主操作、Shift+F10 菜单）。
+- 设备详情的页签内容按目录拆：监控已迁到 `sysinfo-metrics` 插件（曲线/采样配置/进程指标都在插件 schema 里，`PluginCards` 的 `chart` 卡片与表格 `row_edit`），旧的 `MonitorTab` 和监控专用 REST/帧已删除；`shared/metrics.js` 只做插件调用 `series_points` 的共享点位缓存，概览的迷你曲线与最近值读同一份，不要再各拉一次。运维（服务/进程/网络/外设/监控）全部并入插件页签，由插件 schema 渲染，不再有 ProcTab/NetTab/MonitorTab/PeripheralsGroup 这类专用面板；新增页签照这个边界写，别再把逻辑塞回 `DeviceView.vue`。行操作类表格按 `table-wrap` + `tabindex=0` 的键盘约定实现（↑↓ 选行、Enter 主操作、Shift+F10 菜单）。
 - 概览「需要注意」的阈值在 `src/shared/health.js`，有 `npm run check:health` 单测；改阈值要同时改用例。
 
 - 表单里的 ✦ 只写 `form-key`：字段、提示词、示例句子都在 `ai_form_prompts`（页面 `/#/ai-forms` 可改），写回用 `shared/ai-assist.js` 的 `applyAssist`。**改提示词或加表单后跑 `npm run check:ui`（内含 check:ai-forms）**，再按 `rtunnel/tests/ai/README.md` 跑一次评测；高风险表单的值由 `backend/ai/ai_form_rules.cpp` 兜底校验，别只靠提示词。

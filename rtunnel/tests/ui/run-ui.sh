@@ -354,18 +354,20 @@ if [ "$online" != 1 ]; then
   exit 3
 fi
 
-# 采样配置以 relay 的库为准（agent 配置文件只是首次/离线默认值），
-# 这里显式下发一套，保证本地页有系统指标 + 一个进程指标。
-curl -fsS -b "$T/cookie" -X PUT -H 'Content-Type: application/json' \
-  -d '[{"series":"cpu","enabled":true,"interval_sec":1,"points":120},
+# 采样配置已迁到设备插件 sysinfo-metrics：通过插件调用下发一套，
+# 保证本地页有系统指标 + 一个进程指标。
+curl -fsS -b "$T/cookie" -X POST -H 'Content-Type: application/json' \
+  -d '{"op":"plugin_call_write","params":{"id":"sysinfo-metrics","op":"series_set","params":{"series":[
+       {"series":"cpu","enabled":true,"interval_sec":1,"points":120},
        {"series":"mem","enabled":true,"interval_sec":1,"points":120},
        {"series":"load","enabled":true,"interval_sec":1,"points":120},
        {"series":"proc:1:cpu","enabled":true,"interval_sec":1,"points":120},
-       {"series":"proc:1:mem","enabled":true,"interval_sec":1,"points":120}]' \
-  "http://127.0.0.1:$AP/api/v1/agents/uitest/metrics/series/config" >/dev/null
-curl -fsS -b "$T/cookie" -X PUT -H 'Content-Type: application/json' \
-  -d '[{"series":"cpu","enabled":true,"interval_sec":5,"points":60}]' \
-  "http://127.0.0.1:$AP/api/v1/agents/uitest2/metrics/series/config" >/dev/null
+       {"series":"proc:1:mem","enabled":true,"interval_sec":1,"points":120}]}}}' \
+  "http://127.0.0.1:$AP/api/v1/agents/uitest/plugin" >/dev/null
+curl -fsS -b "$T/cookie" -X POST -H 'Content-Type: application/json' \
+  -d '{"op":"plugin_call_write","params":{"id":"sysinfo-metrics","op":"series_set","params":{"series":[
+       {"series":"cpu","enabled":true,"interval_sec":5,"points":60}]}}}' \
+  "http://127.0.0.1:$AP/api/v1/agents/uitest2/plugin" >/dev/null
 sleep 0.5
 
 # A 侧控制台：独立客户端进程 + 一个真实的 rtk- 令牌，用例从页面里填地址连接。

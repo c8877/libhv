@@ -55,6 +55,7 @@
 | `actions` | 少量全局动作（重启服务、清缓存） | `items[]` + 每项 `confirm` |
 | `tree` | 目录占用（扁平快照 + 逐层进入） | `filter`（挂载点）、`lazy`、`options_load` |
 | `stream` | 串口/实时输出这类持续字节流 | `stream.op`、`fields`（端口/波特率）、`allow_input` |
+| `chart` | 时间序列曲线（监控采样） | `config_op`、`points_op`、`latest_op`、`refresh_ms`、`storage_key`、`readonly_local` |
 | `html` | 预留，不鼓励 | — |
 
 约定：
@@ -71,6 +72,13 @@
   见 `plugin-ixd.md` §3.3。
 - `card.cancel_op` 给可取消的长任务（目录扫描）声明取消 op，参数与 `load` 一致；
   取消后渲染器会退订并回到未开始状态，不会自动重扫。
+- `table.row_edit` 声明行编辑弹窗：`{op, title, params, fields}`；渲染器在操作列加「编辑」，
+  弹窗按 `fields` 渲染 `el-form`（必填校验、数字范围），保存时把 `params` 与字段值合并调 `op`，
+  成功后刷新卡片；`readonly_local: true` 的卡片在本地页隐藏该入口与行内写操作。
+- `chart` 卡片：`config_op` 返回 `{items:[{series,label,group,enabled,...}], groups:[{key,title,unit}]}`，
+  `points_op` 取历史点（`{series:[...], since_ts}` 返回 `{items:{series:{points:[...]}}}`），
+  `latest_op` 订阅最新点（`{items:[{series,point,...}]}`）。选中的指标保存在 `storage_key + '.' + devid`
+  的 localStorage；点位缓存与概览迷你曲线共用 `shared/metrics.js`。刷新与订阅走插件数据通道，参数变了重订阅。
 - 跨插件动作用 `action.plugin`：例如进程表由 `sysinfo-proc` 采样，信号交给 `sysop-proc` 执行。
 - **管理台动作**：结果行里需要管理台自己完成的事（「接入」打开部署对话框）用
   `client: "deploy_host"`，参数同样支持 `$row.*`。`perm` 声明它需要的权限，没权限就不渲染。
@@ -78,7 +86,7 @@
 
 ### 3.1 版本协商
 
-`kUi` 顶层写 `"schema_version": 1`（缺省按 1 处理）。三层各管一段：
+`kUi` 顶层写 `"schema_version": 2`（缺省按 1 处理；`chart` 卡片与 `table.row_edit` 需要 2）。三层各管一段：
 
 | 层 | 行为 |
 |---|---|

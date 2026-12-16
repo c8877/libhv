@@ -26,6 +26,7 @@ struct OpInfo {
     std::string title;
     bool write = false;
     int timeout_ms = 9000;
+    std::string perm;   // 写 op 需要的权限（缺省 device.plugin.write）
 };
 
 struct PluginVersion {

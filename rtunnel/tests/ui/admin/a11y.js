@@ -45,10 +45,10 @@ const h = require('../lib/harness')
   h.check('深色类已挂到 html', await page.evaluate(() => document.documentElement.classList.contains('dark')))
 
   // 深色下看监控页的曲线是否还读得清
-  await page.goto(h.A + '/#/agents/uitest?tab=monitor')
-  await page.waitForSelector('.ov-spark svg, .panel canvas', { timeout: 30000 })
+  await page.goto(h.A + '/#/agents/uitest?tab=plugins&plugin=sysinfo-metrics')
+  await page.waitForSelector('.chart-box canvas', { timeout: 30000 })
   await page.waitForTimeout(2200)
-  h.check('深色下曲线仍在渲染', (await page.locator('.ov-spark svg, canvas').count()) > 0)
+  h.check('深色下曲线仍在渲染', (await page.locator('.chart-box canvas').count()) > 0)
   await h.shot(page, 'a11y-dark-charts')
 
   // 恢复浅色，后面的截图保持默认观感

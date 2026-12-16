@@ -673,7 +673,7 @@ PY
 ### 7.5 第三轮小收敛（重复块复查后）
 
 - **子进程捕获**：`common/net_scan.cpp` 的 `runCapture`（shell 命令）与 `common/nmap_run.cpp` 的 `runArgv`（argv）各有一份 `fork` + 管道 + `poll` + 超时/取消杀进程组；抽成 header-only `common/child_capture.hpp`（`rtchild::runShell`/`runArgv`，统一输出上限、超时与 cancel 语义），两个模块都改用；新增 `tests/child_capture_test.cpp`（`rtunnel-child-capture-test`，覆盖输出/上限/退出码/超时/取消/启动失败）并接入 CI 与 `dev.md`。插件只链接 libc，头文件保持零依赖。
-- **agent 重复小件**：`agentSplitList()` 收进 `agent_util`（替代 `agent_config`/`agent_monitor`/`agent_streams` 四处逗号/分号切分循环）；`AgentApp::seriesCfgJson()` 统一 `saveConfig` 与 `caps.metrics.series` 的序列化；`AgentApp::submitAndWait()` 统一 `querySync` / `storageSync` 的 `mutex+cv` 等待。
+- **agent 重复小件**：`agentSplitList()` 收进 `agent_util`（替代 `agent_config`/`agent_monitor`/`agent_streams` 四处逗号/分号切分循环）；`AgentApp::submitAndWait()` 统一 `querySync` / `storageSync` 的 `mutex+cv` 等待。（原 `seriesCfgJson()` 已随监控迁移到 `sysinfo-metrics` 插件后删除）
 - **文件管理器输入/确认**：重命名、移动走 `ElMessageBox.prompt`（校验非空/绝对路径/不含 `/`），删除与批量删除走 `ElMessageBox.confirm`；移除 `inlineForm`/`confirmRow` 手写 DOM 与 `.iconf` 样式。
 - **插件符号边界**：`agent/net_service.cpp` 同时被 `sysinfo-net` 插件编译（插件不能链接 libhv/agent_util），其中的 `lsipc` 捕获改用 `rtchild::runShell`，`agent` 侧继续共用 `agentRunCmd`；避免 dlopen 时 `undefined symbol: agentRunCmd`（回归时 `local/page` 的 `sysinfo-net` 卡会直接报这个）。
 - **仍判定为有意保留的重复**：`admin_db_accounts.cpp` × `admin_db_admin_tokens.cpp` 的 SQL `prepare/bind/step` 样板与 `api_fs_ws.cpp` × `api_plugin_ws.cpp` 的会话骨架（字段与生命周期不同，抽象收益低）；各 e2e 文件顶部的 import/路径样板；C ABI 插件导出签名（A8 已说明）。
@@ -710,3 +710,21 @@ PY
 - 已删除的 `storage-ui.js`、`svc-ui.js`、`file-view.js`、`OPEN_SVC`、`/ws/svc`、`stage_plugins.sh`、`upload_agent.sh` 在源码/脚本/文档中已无活引用（仅 `consistency.md` 记录历史）。
 - 任务模型迁移只在有旧表时执行并以 `settings.task_migrated` 防重复（`ops/task_migrate.cpp`），旧接口 `/api/v1/distributions`、`/api/v1/deploy/jobs` 是适配层保留的页面入口，不属于死接口。
 - `A2` 保留的静态站点存储差异（磁盘+预压缩 / 内嵌 blob / 单文件）与 `parseListen`/`sameOrigin` 分叉已注明理由；`git commit` 前可用 `npm run check:docs` 与 `npm run check:ui` 回归文档与前端约束。
+
+
+## 9. 2026-12-17 监控迁到 sysinfo-metrics 插件
+
+### 9.1 已处理的双实现/旧实现
+
+- **监控采样与配置**：原来分散在 agent 核心（`AgentApp::seriesTick/series_rings`、`METRICS_CFG/STATUS/QUERY/DATA` 四帧、`/api/v1/metrics`、`caps.metrics.series`）、relay 管理面（`metric_series_config` 表、同步任务、`/api/v1/agents/:devid/metrics/series*`、`pushMetricCfg`/`startMetricQuery`/`takeMetricData`）、前端手写页（`components/tabs/MonitorTab.vue`）。已整体收敛为采集插件 `agent/plugins/sysinfo-metrics`：采样线程、环形缓冲、`series.json`、全量读写 op 与进程候选都在插件；agent 核心仅保留一次性迁移旧 `metrics.series`；relay 侧专用帧/表/同步/路由与 `api_metric_series.cpp`/`admin_db_metric_series.cpp` 全部删除；AI 工具 `device_metrics` 改走通用 `plugin_call`。验收：`grep -rn 'METRICS_\|metric_series\|metrics/series\|MonitorTab' rtunnel/agent rtunnel/relay rtunnel/rtnp rtunnel/relay/admin/web/src` 无活引用（仅插件注释/文档/迁移说明保留）。
+- **监控界面**：`MonitorTab.vue` 删除，曲线与采样配置改为插件 schema 的 `chart` 卡片 + 表格 `row_edit`；`shared/metrics.js` 只保留插件 `series_points` 的共享点位缓存；设备页 `monitor` 顶级页签删除，旧 `?tab=monitor&sub=metric` 在 `device-nav.js` 重定向到 `?tab=plugins&plugin=sysinfo-metrics&group=config`；概览「查看监控」改为打开插件页。
+- **权限**：监控写 op 声明 `perm:"device.metrics.write"`（`plugin_metrics.cpp` 的 kOps），relay 在 `device/plugin_perm.hpp` 对 `plugin_call_write` 校验专用权限并审计，本地页对 `sysinfo-metrics` 写调用直接拒绝；`readonly_local` 卡片在本地页隐藏/禁用写动作。
+- **schema 版本**：新增 `chart` 卡片与 `table.row_edit` 属 schema 语义扩展，`RT_UI_SCHEMA_VERSION` 与前端 `UI_SCHEMA_VERSION` 同步升到 2，并更新 `docs/design/plugin-ui.md`。
+
+### 9.2 待决策 / 注意
+
+| 编号 | 发现 | 证据 | 建议与验收 |
+|---|---|---|---|
+| M1 | **relay 侧写权限映射需与插件声明保持一致** | `relay/admin/backend/device/plugin_perm.hpp` 直接列出 `sysinfo-metrics` 的 5 个写 op → `device.metrics.write`；插件 `ops_json` 也声明同一 `perm`，agent `agent_plugin_api.cpp` 输出 ops[].perm | 目前只有监控插件使用专用权限，两处需一起改；后续若更多插件声明专用写入权限，应在 relay 缓存 `plugin_list` 的 ops[].perm 或把路由表下发，避免按插件名硬编码 |
+| M2 | **监控写配置改为设备插件唯一来源**：relay 不再保留 `metric_series_config` 期望配置表与离线编辑/同步队列 | 迁移前该表负责离线编辑与 revision/ACK；现在插件在线 `series_set/update/add/remove` 立即生效并写 `series.json` | 设备离线时不能在管理台预先改采样配置（页面离线会报设备离线）；若以后需要离线排程，应重新引入「期望配置 + 下发任务」，不要再加回专用协议帧 |
+| M3 | **曲线选择不再联动启停进程采样**：`chart` 多选只保存到本地并控制显示，启停/删除只在「采样配置」操作 | `PluginCards.vue` 的 `onChartPick`/`saveChartSelection`；`plugin_metrics.cpp` 的 `applyConfigLocked` 在 disabled/remove 时清 ring | 这是本轮确认的行为（纯视图选择，避免误点隐藏曲线导致停采）；旧用户若想恢复旧行为需重新评估 |

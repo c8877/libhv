@@ -7,8 +7,8 @@
 agent 的功能按「有特权的操作」和「只读采集」两类拆成插件：
 
 - 系统运维 6 个：`sysop-host`、`sysop-proc`、`sysop-svc`、`sysop-sec`、`sysop-net`、`sysop-dev`
-- 只读采集 3 个：`sysinfo-proc`（进程快照）、`sysinfo-net`（网络快照）、
-  `sysinfo-storage`（分区目录统计）
+- 只读采集 4 个：`sysinfo-proc`（进程快照）、`sysinfo-net`（网络快照）、
+  `sysinfo-storage`（分区目录统计）、`sysinfo-metrics`（监控采样与配置）
 
 每个插件只含自己那组 op，单独安装/升级/回滚；agent 核心按 op 归属把调用路由到对应插件，
 不再链接这些实现。
@@ -57,14 +57,14 @@ agent 的功能按「有特权的操作」和「只读采集」两类拆成插�
 - `bundled` 依次尝试 `<agent 二进制目录>/../plugins` 与 `<agent 目录>/plugins`。
 - **版本选择**：`current` 软链 > 状态文件 `active_version` > 版本号最高者；随包版本
   不建软链，删除现场版本后自动回落。
-- **插件版本独立于 agent 版本**：内容变化就递增（当前 11 个插件，版本见各自 `plugin.json`）。仓库可以同时保留
+- **插件版本独立于 agent 版本**：内容变化就递增（当前 12 个插件，版本见各自 `plugin.json`）。仓库可以同时保留
   旧版本（如 `1.0.0`）作为回滚目标；安装版本与随包版本同号时，以**安装的那份**为准
   （`versions` 表里同一版本号只会有一行，来源显示「安装」）。
 - **可更新提示**：设备详情插件页读取 `/api/v1/plugins`（需要 `plugin.read`），按设备
   `caps_arch` 挑出同架构最高版本，比设备当前 `active_version` 新就在管理表整行淡红 +
   红色 `可更新 <版本>` 标签。该提示只读，更新仍通过批量部署推送 tar.gz。
 - 状态文件只存元数据（id、enabled、active/previous、安装时间、sha256），
-  插件自己的配置放 `/opt/data/etc/plugins/<id>/`（宿主通过 `data_dir()` 提供）。
+  插件自己的配置放 插件数据目录（宿主通过 `data_dir()` 提供，当前为状态文件旁的 `plugins/<id>/`，如 `series.json`）。
 
 ## 3. ABI
 
@@ -286,6 +286,7 @@ relay 侧插件平台接口：
 | `sysinfo-proc` | list / detail / warm | `/api/v1/procs`、PROC_REQ、进程详情、30s 预热 |
 | `sysinfo-net` | snapshot | `/api/v1/net`、NET_REQ |
 | `sysinfo-storage` | tree / push | `/api/v1/storage/tree`、STORAGE_REQ、STORAGE_SNAP |
+| `sysinfo-metrics` | series_config / series_points / series_latest / candidates / proc_candidates / series_set / series_update / series_add / series_add_proc / series_remove | 监控采样线程、环形缓冲与 `series.json`（写 op 需要 `device.metrics.write`） |
 
 - 采样缓存（进程 35s、IPC 30s）跟着实现进插件，核心只保留调度：`sysinfo_bridge.cpp`
   把请求转成 `rtplug::call`，插件返回 `{ok, data}` 信封，桥再还原成原来的字段形状。

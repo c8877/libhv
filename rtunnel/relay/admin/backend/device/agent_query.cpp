@@ -4,6 +4,7 @@
 #include "device/agents_internal.hpp"
 #include "device/device_poll.hpp"
 #include "device/storage_cache.hpp"
+#include "device/plugin_perm.hpp"
 
 #include "common/gzip_util.hpp"
 #include "cpputil/hasync.h"
@@ -654,7 +655,13 @@ int handleAgentPlugin(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     json params = json::object();
     if (req.contains("params") && req["params"].is_object()) params = req["params"];
-    if (pluginOpWrite(op) && !hasPermIn(d, "device.plugin.write")) {
+    std::string writePerm = "device.plugin.write";
+    if (op == "plugin_call_write") {
+        std::string pid = params.value("id", std::string());
+        std::string pop = params.value("op", std::string());
+        writePerm = pluginWritePerm(pid, pop);
+    }
+    if (pluginOpWrite(op) && !hasPermIn(d, writePerm)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
         return HTTP_STATUS_FORBIDDEN;
     }
@@ -667,7 +674,7 @@ int handleAgentPlugin(const AdminDeps& d, const HttpContextPtr& ctx) {
         if (params.contains("path") && params["path"].is_string())
             detail += " path=" + params["path"].get<std::string>();
         if (detail.size() > 300) detail.resize(300);
-        writeAudit(d, currentActorSnapshot().username, "device.plugin.write", detail);
+        writeAudit(d, currentActorSnapshot().username, writePerm, detail);
     }
     return forwardSysop(d, ctx, op, params);
 }

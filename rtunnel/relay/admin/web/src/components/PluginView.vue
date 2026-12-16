@@ -93,8 +93,8 @@
                       @change="() => setCat(g.id)">{{ g.label }}</el-check-tag>
       </div>
       <PluginCards v-if="cards.length" :cards="cards" :devid="devid" :is-local="isLocal"
-                   :plugin-id="current" :write-ops="writeOps"
-                   :can-write="canWrite && selected.loaded" :available="selected.loaded"
+                   :plugin-id="current" :write-ops="writeOps" :op-perms="opPerms"
+                   :can-write="(canWrite || canAnyOpWrite) && selected.loaded" :available="selected.loaded"
                    @client-action="onClientAction" />
       <el-empty v-else-if="nav.length" :description="'「' + (groupLabel || '该分组') + '」没有界面'"
                 :image-size="54" />
@@ -330,6 +330,19 @@ const nav = computed(() => {
 })
 const writeOps = computed(() => ((selected.value && selected.value.ops) || [])
   .filter((o) => o.write).map((o) => o.name))
+// 写 op 的权限点由插件声明（缺省 device.plugin.write），如监控采样用 device.metrics.write；
+// 只要当前账号能执行任一写 op，卡片就交给 PluginCards 再按 op 逐项判断按钮可用性。
+const opPerms = computed(() => {
+  const m = {}
+  for (const o of ((selected.value && selected.value.ops) || [])) {
+    if (o.write) m[o.name] = o.perm || 'device.plugin.write'
+  }
+  return m
+})
+const canAnyOpWrite = computed(() => {
+  if (props.isLocal) return true
+  return Object.values(opPerms.value).some((p) => can(p))
+})
 const groupLabel = computed(() => {
   const g = nav.value.find((x) => x.id === cat.value)
   return g ? g.label : ''

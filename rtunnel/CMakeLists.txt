@@ -121,7 +121,6 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/files/api_files.cpp
     ${RTUNNEL_ADMIN_BACKEND}/files/api_upload.cpp
     # ops：会话 / 审计 / 作业 / 巡检 / 指标
-    ${RTUNNEL_ADMIN_BACKEND}/ops/admin_db_metric_series.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/admin_db_ops.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/admin_db_playbook.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/api_events.cpp
@@ -130,7 +129,6 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/ops/task_migrate.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/task_store.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/api_tasks.cpp
-    ${RTUNNEL_ADMIN_BACKEND}/ops/api_metric_series.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/api_operations.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/api_ops.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ops/api_self_update.cpp
@@ -334,7 +332,9 @@ add_library(rtunnel_sysinfo_storage_plugin MODULE
             agent/plugins/sysinfo-storage/storage_plugin.cpp
             agent/storage_service.cpp
             agent/storage_jobs.cpp)
-foreach(t rtunnel_sysinfo_proc_plugin rtunnel_sysinfo_net_plugin rtunnel_sysinfo_storage_plugin)
+add_library(rtunnel_sysinfo_metrics_plugin MODULE
+            agent/plugins/sysinfo-metrics/plugin_metrics.cpp)
+foreach(t rtunnel_sysinfo_proc_plugin rtunnel_sysinfo_net_plugin rtunnel_sysinfo_storage_plugin rtunnel_sysinfo_metrics_plugin)
     target_include_directories(${t} PRIVATE
                                ${CMAKE_CURRENT_SOURCE_DIR}
                                ${CMAKE_CURRENT_SOURCE_DIR}/agent
@@ -356,7 +356,10 @@ set_target_properties(rtunnel_sysinfo_net_plugin PROPERTIES
 set_target_properties(rtunnel_sysinfo_storage_plugin PROPERTIES
                       OUTPUT_NAME sysinfo-storage
                       LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/sysinfo-storage")
-foreach(g proc net storage)
+set_target_properties(rtunnel_sysinfo_metrics_plugin PROPERTIES
+                      OUTPUT_NAME sysinfo-metrics
+                      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/sysinfo-metrics")
+foreach(g proc net storage metrics)
     add_custom_command(TARGET rtunnel_sysinfo_${g}_plugin POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/sysinfo-${g}/plugin.json"
@@ -413,7 +416,7 @@ set(RTUNNEL_PLUGIN_TARGETS
     rtunnel_sysop_host_plugin rtunnel_sysop_proc_plugin rtunnel_sysop_svc_plugin
     rtunnel_sysop_sec_plugin rtunnel_sysop_net_plugin rtunnel_sysop_dev_plugin
     rtunnel_sysinfo_proc_plugin rtunnel_sysinfo_net_plugin rtunnel_sysinfo_storage_plugin
-    rtunnel_lan_scan_plugin rtunnel_lan_nmap_plugin)
+    rtunnel_sysinfo_metrics_plugin rtunnel_lan_scan_plugin rtunnel_lan_nmap_plugin)
 foreach(t ${RTUNNEL_PLUGIN_TARGETS})
     target_compile_options(${t} PRIVATE
         $<$<NOT:$<CONFIG:Debug>>:-Os>
@@ -434,6 +437,7 @@ set(RTUNNEL_PLUGIN_DESCS
     "sysinfo-proc|agent/plugins/sysinfo-proc/proc_plugin.cpp"
     "sysinfo-net|agent/plugins/sysinfo-net/net_plugin.cpp"
     "sysinfo-storage|agent/plugins/sysinfo-storage/storage_plugin.cpp"
+    "sysinfo-metrics|agent/plugins/sysinfo-metrics/plugin_metrics.cpp"
     "lan-scan|agent/plugins/lan-scan/plugin_lan_scan.cpp"
     "lan-nmap|agent/plugins/lan-nmap/plugin_lan_nmap.cpp")
 foreach(entry ${RTUNNEL_PLUGIN_DESCS})

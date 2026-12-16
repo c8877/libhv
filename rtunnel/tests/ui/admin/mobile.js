@@ -102,16 +102,16 @@ const h = require('../lib/harness')
       oldTabs: document.querySelectorAll('.dev-tabs').length,
     }
   })
-  h.check('手机页签是 4+更多', tabbar.labels.slice(0, 4).join(',') === '概览,监控,文件,插件' &&
-    tabbar.labels[4] === '更多', tabbar.labels)
+  h.check('手机页签是 3+更多', tabbar.labels.slice(0, 3).join(',') === '概览,文件,插件' &&
+    tabbar.labels[3] === '更多', tabbar.labels)
   h.check('手机页签不用横向滑', tabbar.hScroll <= 2, tabbar.hScroll)
   h.check('手机不再渲染 el-tabs 页签条', tabbar.oldTabs === 0, tabbar.oldTabs)
 
-  await page.locator('.dev-tabbar .dev-tab', { hasText: '监控' }).click()
+  await page.locator('.dev-tabbar .dev-tab', { hasText: '文件' }).click()
   await page.waitForTimeout(600)
   h.check('点常用页签切换并高亮',
-    (await page.locator('.dev-tabbar .dev-tab.on').innerText()).trim() === '监控' &&
-    new URL(page.url()).hash.includes('tab=monitor'), page.url())
+    (await page.locator('.dev-tabbar .dev-tab.on').innerText()).trim() === '文件' &&
+    new URL(page.url()).hash.includes('tab=file'), page.url())
 
   await page.locator('.dev-tabbar .dev-tab-more .dev-tab').click()
   await page.waitForSelector('.el-dropdown-menu__item:visible', { timeout: 5000 })

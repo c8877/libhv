@@ -27,10 +27,10 @@ const h = require('../lib/harness')
     (await p.locator('.plg-card-t', { hasText: '防火墙' }).count()) > 0)
 
   // ---- 主 tab：每层一次 push -------------------------------------------
-  await p.locator('.dev-tabs .el-tabs__item', { hasText: '监控' }).first().click()
+  await p.locator('.dev-tabs .el-tabs__item', { hasText: '文件' }).first().click()
   await p.waitForTimeout(900)
-  h.check('切主 tab 写入 URL', (await hash()).includes('tab=monitor') &&
-    (await active('.dev-tabs .el-tabs__item.is-active')).includes('监控'), await hash())
+  h.check('切主 tab 写入 URL', (await hash()).includes('tab=file') &&
+    (await active('.dev-tabs .el-tabs__item.is-active')).includes('文件'), await hash())
 
   await back()
   h.check('后退回到插件/安全',
@@ -75,15 +75,18 @@ const h = require('../lib/harness')
   h.check('网络快照已加载连接表',
     (await p.locator('.plg-card-t', { hasText: '连接' }).count()) > 0)
 
-  // ---- 监控子页 ---------------------------------------------------------
+  // ---- 旧监控页签：改写到系统监控插件 -----------------------------------
   await go('?tab=monitor')
-  await p.locator('.monitor-switch .el-segmented__item', { hasText: '采样配置' }).first().click()
+  h.check('旧监控深链落到系统监控插件',
+    (await hash()).includes('plugin=sysinfo-metrics') &&
+    (await active('.plg-plugins .el-tabs__item.is-active')).includes('系统监控'), await hash())
+  await p.locator('.plg-cats .el-check-tag', { hasText: '采样配置' }).first().click()
   await p.waitForTimeout(900)
-  h.check('监控子页写入 URL', (await hash()).includes('sub=metric'), await hash())
+  h.check('插件内采样分组写入 URL', (await hash()).includes('group=config'), await hash())
 
   await back(1500)
-  h.check('后退回到监控曲线', !(await hash()).includes('sub=') &&
-    (await p.locator('.monitor-switch .el-segmented__item.is-selected').innerText()).includes('曲线'), await hash())
+  h.check('后退回到采样曲线分组', !(await hash()).includes('group=config') &&
+    (await active('.plg-cats .el-check-tag.is-checked')).includes('采样曲线'), await hash())
 
   // ---- 文件目录 ---------------------------------------------------------
   await go('?tab=file')

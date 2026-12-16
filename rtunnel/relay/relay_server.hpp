@@ -328,9 +328,6 @@ private:
     std::unordered_map<std::string, uint64_t> warm_sent_ms; // devid -> 上次下发预热的时间
     struct NetCache { std::string json; uint64_t ts = 0; };
     std::unordered_map<std::string, NetCache> net_cache;
-    std::unordered_map<uint32_t, std::string> metric_data_results;
-    std::unordered_map<std::string, std::string> metric_status;
-    uint32_t metric_query_seq = 0;
     int         allow_all = 0;   // --allow-all 测试开关：跳过分组鉴权
     int         require_mtls = 0;
     bool        data_plane_tls = false;  // 监听是否带服务端证书
@@ -448,10 +445,6 @@ public:
     std::string  takeSysopResult(uint32_t rid);
     // 详情页打开期间让 agent 每 30s 预采样（同一设备 15s 内只下发一次）
     void         warmDevice(const char* devid, uint32_t ttl_ms = 120000);
-    bool         pushMetricCfg(const char* devid, const std::string& json);
-    bool         startMetricQuery(const char* devid, const std::string& json, uint32_t& rid, std::string& err);
-    std::string  takeMetricData(uint32_t rid);
-    std::string  takeMetricStatus(const std::string& devid);
     bool         hasAgent(const char* devid);
     bool         agentOnline(const char* devid) { return findAgent(devid) != nullptr; }
     std::string  fileDirOf(const char* devid);   // 设备文件仓库的根目录（分发用）

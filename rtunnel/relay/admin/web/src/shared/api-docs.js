@@ -1095,30 +1095,6 @@ export const DOCS = [
     curl: `curl -sS -H "Authorization: Bearer $ATK" -o diag.tar.gz "$RT/api/v1/agents/mp135/diag"`,
   },
   {
-    group: 'device', method: 'GET', path: '/api/v1/agents/:devid/metrics/series', minRole: 'viewer',
-    summary: '读取指标时间序列',
-    params: [
-      { name: 'devid', in: 'path', desc: '设备 ID' },
-      { name: 'series', in: 'query', desc: '指标名，如 cpu / mem / net.rx' },
-      { name: 'since_ts', in: 'query', desc: '起始时间戳（秒），0=全部' },
-    ],
-    note: '响应为 gzip，curl 加 --compressed',
-    curl: `curl -sS --compressed -H "Authorization: Bearer $ATK" \\\n     "$RT/api/v1/agents/mp135/metrics/series?series=cpu&since_ts=0"`,
-  },
-  {
-    group: 'device', method: 'GET', path: '/api/v1/agents/:devid/metrics/series/config', minRole: 'viewer',
-    summary: '读取指标采集配置',
-    params: [{ name: 'devid', in: 'path', desc: '设备 ID' }],
-    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/agents/mp135/metrics/series/config"`,
-  },
-  {
-    group: 'device', method: 'PUT', path: '/api/v1/agents/:devid/metrics/series/config', minRole: 'manager',
-    summary: '写入指标采集配置（整表替换）',
-    params: [{ name: 'devid', in: 'path', desc: '设备 ID' }],
-    note: 'body 为数组；interval_sec 1..300，points 60..86400',
-    curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '[{"series":"cpu","enabled":true,"interval_sec":5,"points":720}]' \\\n  "$RT/api/v1/agents/mp135/metrics/series/config"`,
-  },
-  {
     group: 'device', method: 'PUT', path: '/api/v1/agents/:devid/caps', minRole: 'manager',
     summary: '下发设备能力配置（文件/服务/串口/OTA/Shell）',
     params: [{ name: 'devid', in: 'path', desc: '设备 ID' }],

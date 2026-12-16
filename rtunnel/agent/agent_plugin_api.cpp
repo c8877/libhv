@@ -54,6 +54,7 @@ json itemJson(const rtplug::PluginInfo& i, bool with_versions = true) {
         x["title"] = op.title;
         x["write"] = op.write;
         x["timeout_ms"] = op.timeout_ms;
+        if (!op.perm.empty()) x["perm"] = op.perm;
         ops.push_back(x);
     }
     o["ops"] = ops;
@@ -177,7 +178,10 @@ json handle(const std::string& op, const json& params, const std::vector<std::st
         rtplug::OpInfo oi;
         if (!rtplug::opInfo(id, pop, oi)) return fail("插件未声明该操作: " + pop);
         // 读入口不能调写 op；写入口由 relay 先校验 device.plugin.write。
-        if (oi.write && !want_write) return fail("该操作需要 device.plugin.write 权限");
+        if (oi.write && !want_write) {
+            std::string need = oi.perm.empty() ? "device.plugin.write" : oi.perm;
+            return fail("该操作需要 " + need + " 权限");
+        }
         json p = params.contains("params") && params["params"].is_object() ? params["params"] : json::object();
         rtplug::CallResult r = rtplug::call(id, pop, p.dump());
         json out = json::parse(r.body, nullptr, false);
