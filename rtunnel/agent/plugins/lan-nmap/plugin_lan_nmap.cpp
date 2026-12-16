@@ -4,6 +4,7 @@
 // 之后前端用 poll 拿进度与结果，cancel 立刻结束。结果走 plugin_call 的
 // SYSOP 通道（单次 ≤30KB），所以文本与主机数在这里先收口。
 #include "rt_plugin.h"
+#include "plugin_meta_generated.h"
 #include "rt_plugin_json.hpp"
 
 #include "common/nmap_run.hpp"
@@ -632,15 +633,15 @@ extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugi
     std::call_once(g_ui_once, [] { g_ui = uiJson().dump(); });
     static const rt_plugin_desc kDesc = {
         RT_PLUGIN_ABI,
-        "lan-nmap",
-        "局域网 nmap",
-        "1.0.3",
-        "经设备做 nmap 场景扫描：端口、服务版本、系统识别、NSE 脚本",
+        rt_plugin_meta_lan_nmap::id,
+        rt_plugin_meta_lan_nmap::name,
+        rt_plugin_meta_lan_nmap::version,
+        rt_plugin_meta_lan_nmap::description,
         nullptr,   // ui_json 在 entry 里填，见下
         kOps,
-        "all",
+        rt_plugin_meta_lan_nmap::arch,
         nullptr,
-        1,
+        rt_plugin_meta_lan_nmap::default_enabled,
         __DATE__,
     };
     static rt_plugin_desc d = kDesc;

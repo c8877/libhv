@@ -173,17 +173,21 @@ relay 侧插件平台接口：
 | GET | `/api/v1/plugins/:id/doc` | `plugin.read` | Markdown 原文 |
 | GET | `/api/v1/plugins/:id/download` | `plugin.read` | 下载 `.so` |
 | POST | `/api/v1/plugins/upload/:name` | `plugin.write` | 分片上传到 `plugins/_incoming/<dir>` |
+| GET | `/api/v1/plugins/upload-status/:name` | `plugin.write` | 查询已上传字节数（断点续传） |
 | POST | `/api/v1/plugins/commit` | `plugin.write` | 收进 `plugins/<id>/<ver>/<arch>/` 并生成 tar.gz |
 | DELETE | `/api/v1/plugins/:id?version=&arch=` | `plugin.write` | 删除仓库版本 |
 | POST | `/api/v1/plugins/deploy` | `plugin.write` | 批量部署（action + devids） |
 | GET | `/api/v1/plugins/jobs?batch=` | `plugin.read` | 批次任务与状态汇总 |
 | POST | `/api/v1/plugins/jobs/:id/cancel` | `plugin.write` | 取消任务 |
 
+发布/部署入口统一为 `rtunnel-client plugin <publish|list|get|doc|download|delete|deploy|jobs|cancel>`；
+`deploy/publish_plugins.sh` 只是它的参数薄壳。
+
 ## 6. UI schema
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "title": "系统运维",
   "nav": [
     { "id": "host", "label": "设备", "cards": [ ... ] },

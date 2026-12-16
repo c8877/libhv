@@ -5,6 +5,7 @@
 // /api/v1/procs 和插件页的 schema 调用都落到这里。
 #include "proc_service.hpp"
 #include "rt_plugin.h"
+#include "plugin_meta_generated.h"
 #include "rt_plugin_json.hpp"
 
 #include "cpputil/json.hpp"
@@ -431,15 +432,15 @@ const char* kUi = R"JSON({
 
 const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
-    "sysinfo-proc",
-    "进程快照",
-    "1.2.8",
-    "进程列表、详情、信号与 CPU 采样缓存",
+    rt_plugin_meta_sysinfo_proc::id,
+        rt_plugin_meta_sysinfo_proc::name,
+        rt_plugin_meta_sysinfo_proc::version,
+        rt_plugin_meta_sysinfo_proc::description,
     kUi,
     kOps,
-    "all",
+    rt_plugin_meta_sysinfo_proc::arch,
     nullptr,
-    1,
+    rt_plugin_meta_sysinfo_proc::default_enabled,
     __DATE__,
 };
 

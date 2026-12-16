@@ -11,6 +11,7 @@
 //   GET    /api/v1/uploads/:name?dir=P&upload=UID         （已收到字节数）
 //   DELETE /api/v1/files/:name?dir=P
 #include "client_repo.hpp"
+#include "client_http.hpp"
 
 #include "common/sha256.hpp"
 #include "common/url_encoding.hpp"
@@ -38,22 +39,16 @@ namespace {
 const size_t kChunkDefault = 8 * 1024 * 1024;   // 服务端单次 POST 上限就是 8 MiB
 const size_t kChunkMax = 8 * 1024 * 1024;
 
-struct RepoOpts {
-    std::string rt;          // https://host:9443
-    std::string atk;         // atk-...
-    std::string atk_file;
+struct RepoOpts : ClientHttpOpts {
     std::string dir;         // 仓库内目录，不带首尾 /
     std::string name;        // 文件名
     std::string file;        // put 的本地文件
     std::string out;         // get 的输出路径
-    std::string tls_ca;
     size_t      chunk = kChunkDefault;
-    bool        insecure = false;
     bool        force = false;
     bool        resume = false;
     bool        json_out = false;
     bool        quiet = false;
-    int         timeout = 60;
 };
 
 void usage() {
@@ -83,23 +78,6 @@ void usage() {
         "退出码: 0 成功, 2 参数错误, 3 缺少令牌, 4 请求/服务端失败, 5 校验失败\n");
 }
 
-bool isFile(const std::string& path) {
-    struct stat st{};
-    return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
-}
-
-long long fileSize(const std::string& path) {
-    struct stat st{};
-    if (stat(path.c_str(), &st) != 0) return -1;
-    return (long long)st.st_size;
-}
-
-std::string baseName(const std::string& p) {
-    size_t pos = p.find_last_of('/');
-    return pos == std::string::npos ? p : p.substr(pos + 1);
-}
-
-
 // 仓库目录：去掉多余的 /，并拒绝 .. 与绝对路径
 bool normDir(const std::string& in, std::string& out, std::string& err) {
     std::string s = hv::trim(in);
@@ -115,77 +93,16 @@ struct Api {
     bool     https = false;
 
     bool init(std::string& err) {
-        if (opt.rt.empty()) {
-            const char* rt = getenv("RT");
-            if (rt) opt.rt = rt;
-        }
-        if (opt.rt.empty()) { err = "缺少 --rt（或环境变量 RT）"; return false; }
-        while (!opt.rt.empty() && opt.rt.back() == '/') opt.rt.pop_back();
-        if (opt.rt.rfind("https://", 0) == 0) https = true;
-        else if (opt.rt.rfind("http://", 0) != 0) { err = "--rt 需要 http:// 或 https:// 开头"; return false; }
-
-        if (opt.atk.empty() && !opt.atk_file.empty()) {
-            std::ifstream f(opt.atk_file);
-            if (!f) { err = "读不到 --atk-file: " + opt.atk_file; return false; }
-            std::string line;
-            while (std::getline(f, line)) {
-                line = hv::trim(line);
-                if (!line.empty()) { opt.atk = line; break; }
-            }
-        }
-        if (opt.atk.empty()) {
-            const char* atk = getenv("ATK");
-            if (atk) opt.atk = atk;
-        }
-        if (opt.atk.empty()) { err = "缺少管理令牌：--atk-file / --atk / ATK"; return false; }
-        if (opt.atk.rfind("atk-", 0) != 0) { err = "管理令牌需要 atk- 前缀（rtk- 不能访问文件仓库）"; return false; }
+        if (!clientHttpInit(opt, err)) return false;
+        https = clientHttpIsHttps(opt.rt);
         return true;
     }
 
-    // 返回 HTTP 状态码；0 表示传输层失败（err 里带原因）
     int call(const char* method, const std::string& path_and_query, const std::string& body,
              std::string& resp_body, std::string& err) {
-        hv::HttpClient cli;
-        if (https && (opt.insecure || !opt.tls_ca.empty())) {
-            hssl_ctx_opt_t ssl_opt;
-            memset(&ssl_opt, 0, sizeof(ssl_opt));
-            ssl_opt.endpoint = HSSL_CLIENT;
-            ssl_opt.verify_peer = opt.insecure ? 0 : 1;
-            if (!opt.tls_ca.empty()) ssl_opt.ca_file = opt.tls_ca.c_str();
-            if (cli.newSslCtx(&ssl_opt) != 0) {
-                err = "初始化 TLS 失败";
-                return 0;
-            }
-        }
-
-        HttpRequest req;
-        req.method = http_method_enum(method);
-        req.url = opt.rt + path_and_query;
-        req.timeout = opt.timeout;
-        req.headers["Authorization"] = "Bearer " + opt.atk;
-        req.headers["Accept"] = "application/json";
-        if (!body.empty()) {
-            req.headers["Content-Type"] = "application/octet-stream";
-            req.body = body;
-        }
-
-        HttpResponse resp;
-        int ret = cli.send(&req, &resp);
-        if (ret != 0) {
-            err = "请求失败: " + std::string(strerror(errno ? errno : 0));
-            return 0;
-        }
-        resp_body = resp.body;
-        return resp.status_code;
+        return clientHttpCall(opt, https, method, path_and_query, body, resp_body, err);
     }
 };
-
-std::string errText(const std::string& body) {
-    json j = json::parse(body, nullptr, false);
-    if (!j.is_discarded() && j.is_object() && j.contains("error") && j["error"].is_string())
-        return j["error"].get<std::string>();
-    return body.size() > 200 ? body.substr(0, 200) : body;
-}
 
 bool ensureDir(Api& api, const std::string& dir, std::string& err) {
     std::string d;
@@ -203,7 +120,7 @@ bool ensureDir(Api& api, const std::string& dir, std::string& err) {
             int code = api.call("POST", q, std::string(), body, err);
             if (code != 200 && code != 201 && code != 409) {
                 err = "创建目录 " + (parent.empty() ? comp : parent + "/" + comp) + " 失败: HTTP " +
-                      std::to_string(code) + " " + errText(body);
+                      std::to_string(code) + " " + clientErrText(body);
                 return false;
             }
             prefix = parent.empty() ? comp : parent + "/" + comp;
@@ -226,7 +143,7 @@ bool statRemote(Api& api, const std::string& dir, const std::string& name, Remot
     std::string body;
     int code = api.call("GET", "/api/v1/files?dir=" + rturl::encode(dir) + "&sort=name", std::string(), body, err);
     if (code != 200) {
-        err = "列目录失败: HTTP " + std::to_string(code) + " " + errText(body);
+        err = "列目录失败: HTTP " + std::to_string(code) + " " + clientErrText(body);
         return false;
     }
     json arr = json::parse(body, nullptr, false);
@@ -244,27 +161,6 @@ bool statRemote(Api& api, const std::string& dir, const std::string& name, Remot
     return true;
 }
 
-bool readAt(const std::string& path, size_t off, size_t len, std::string& out, std::string& err) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) { err = "打不开 " + path; return false; }
-    f.seekg((std::streamoff)off);
-    out.resize(len);
-    f.read(&out[0], (std::streamsize)len);
-    if ((size_t)f.gcount() != len) { err = "读取 " + path + " 失败"; return false; }
-    return true;
-}
-
-void progress(const char* what, long long done, long long total, bool quiet) {
-    if (quiet) return;
-    if (total > 0) {
-        fprintf(stderr, "\r%s %lld/%lld (%.1f%%)", what, done, total, 100.0 * (double)done / (double)total);
-    } else {
-        fprintf(stderr, "\r%s %lld", what, done);
-    }
-    if (total > 0 && done >= total) fputc('\n', stderr);
-    fflush(stderr);
-}
-
 // ---------------------------------------------------------------- 子命令
 
 int repoMkdir(Api& api) {
@@ -280,16 +176,16 @@ int repoMkdir(Api& api) {
 int repoPut(Api& api) {
     RepoOpts& o = api.opt;
     std::string err;
-    if (o.file.empty() || !isFile(o.file)) {
+    if (o.file.empty() || !clientIsFile(o.file)) {
         fprintf(stderr, "--file 不存在或不是普通文件: %s\n", o.file.c_str());
         return 2;
     }
-    if (o.name.empty()) o.name = baseName(o.file);
+    if (o.name.empty()) o.name = clientBaseName(o.file);
     std::string dir;
     if (!normDir(o.dir, dir, err)) { fprintf(stderr, "%s\n", err.c_str()); return 2; }
     if (!ensureDir(api, dir, err)) { fprintf(stderr, "%s\n", err.c_str()); return 4; }
 
-    long long size = fileSize(o.file);
+    long long size = clientFileSize(o.file);
     if (size <= 0) { fprintf(stderr, "空文件不上传: %s\n", o.file.c_str()); return 2; }
     std::string sha = rtutil::sha256File(o.file);
     if (sha.empty()) { fprintf(stderr, "计算 sha256 失败: %s\n", o.file.c_str()); return 5; }
@@ -319,14 +215,14 @@ int repoPut(Api& api) {
     while (off < size) {
         size_t n = (size_t)((size - off < (long long)o.chunk) ? (size - off) : (long long)o.chunk);
         std::string chunk;
-        if (!readAt(o.file, (size_t)off, n, chunk, err)) { fprintf(stderr, "%s\n", err.c_str()); return 4; }
+        if (!clientReadAt(o.file, (size_t)off, n, chunk, err)) { fprintf(stderr, "%s\n", err.c_str()); return 4; }
         std::string body;
         int code = api.call("POST",
                             "/api/v1/files/" + rturl::encode(o.name) + base_q +
                                 "&append=1&offset=" + std::to_string(off),
                             chunk, body, err);
         if (code != 200) {
-            fprintf(stderr, "\n上传分片失败 (offset=%lld): HTTP %d %s\n", off, code, errText(body).c_str());
+            fprintf(stderr, "\n上传分片失败 (offset=%lld): HTTP %d %s\n", off, code, clientErrText(body).c_str());
             return 4;
         }
         json j = json::parse(body, nullptr, false);
@@ -336,14 +232,14 @@ int repoPut(Api& api) {
             return 4;
         }
         off = got;
-        progress("上传", off, size, o.quiet);
+        clientProgress("上传", off, size, o.quiet);
     }
 
     std::string body;
     int code = api.call("POST", "/api/v1/files/" + rturl::encode(o.name) + base_q + "&finalize=1",
                         std::string(), body, err);
     if (code != 200) {
-        fprintf(stderr, "落盘失败: HTTP %d %s\n", code, errText(body).c_str());
+        fprintf(stderr, "落盘失败: HTTP %d %s\n", code, clientErrText(body).c_str());
         return 4;
     }
     json j = json::parse(body, nullptr, false);
@@ -367,7 +263,7 @@ int repoGet(Api& api) {
     if (!statRemote(api, dir, o.name, rf, err)) { fprintf(stderr, "%s\n", err.c_str()); return 4; }
     if (!rf.exists) { fprintf(stderr, "仓库里没有 %s/%s\n", dir.c_str(), o.name.c_str()); return 4; }
 
-    long long have = o.resume ? fileSize(o.out) : -1;
+    long long have = o.resume ? clientFileSize(o.out) : -1;
     if (have > rf.size) have = -1;
 
     std::string body;
@@ -390,7 +286,7 @@ int repoGet(Api& api) {
     int ret = cli.send(&req, &resp);
     if (ret != 0) { fprintf(stderr, "下载失败: 请求未完成\n"); return 4; }
     if (resp.status_code != 200 && resp.status_code != 206) {
-        fprintf(stderr, "下载失败: HTTP %d %s\n", resp.status_code, errText(resp.body).c_str());
+        fprintf(stderr, "下载失败: HTTP %d %s\n", resp.status_code, clientErrText(resp.body).c_str());
         return 4;
     }
     if (have > 0 && resp.status_code != 206) have = -1;   // 服务端没按 Range 返回，重写整个文件
@@ -400,10 +296,10 @@ int repoGet(Api& api) {
     f.write(resp.body.data(), (std::streamsize)resp.body.size());
     f.close();
     if (!f) { fprintf(stderr, "写入 %s 失败\n", o.out.c_str()); return 4; }
-    progress("下载", (long long)resp.body.size() + (have > 0 ? have : 0), rf.size, o.quiet);
+    clientProgress("下载", (long long)resp.body.size() + (have > 0 ? have : 0), rf.size, o.quiet);
 
     std::string sha = rtutil::sha256File(o.out);
-    long long got = fileSize(o.out);
+    long long got = clientFileSize(o.out);
     if (got != rf.size || (!rf.sha256.empty() && sha != rf.sha256)) {
         fprintf(stderr, "校验失败：期望 %lld/%s，实际 %lld/%s（文件保留，可 --resume 重试）\n",
                 rf.size, rf.sha256.c_str(), got, sha.c_str());
@@ -440,7 +336,7 @@ int repoLs(Api& api) {
     if (!normDir(api.opt.dir, dir, err)) { fprintf(stderr, "%s\n", err.c_str()); return 2; }
     std::string body;
     int code = api.call("GET", "/api/v1/files?dir=" + rturl::encode(dir) + "&sort=name", std::string(), body, err);
-    if (code != 200) { fprintf(stderr, "列目录失败: HTTP %d %s\n", code, errText(body).c_str()); return 4; }
+    if (code != 200) { fprintf(stderr, "列目录失败: HTTP %d %s\n", code, clientErrText(body).c_str()); return 4; }
     json arr = json::parse(body, nullptr, false);
     if (arr.is_discarded() || !arr.is_array()) { fprintf(stderr, "服务端返回不是 JSON 数组\n"); return 4; }
     if (api.opt.json_out) {
@@ -467,7 +363,7 @@ int repoRm(Api& api) {
     std::string body;
     int code = api.call("DELETE", "/api/v1/files/" + rturl::encode(api.opt.name) + "?dir=" + rturl::encode(dir),
                         std::string(), body, err);
-    if (code != 200) { fprintf(stderr, "删除失败: HTTP %d %s\n", code, errText(body).c_str()); return 4; }
+    if (code != 200) { fprintf(stderr, "删除失败: HTTP %d %s\n", code, clientErrText(body).c_str()); return 4; }
     printf("ok %s/%s\n", dir.c_str(), api.opt.name.c_str());
     return 0;
 }

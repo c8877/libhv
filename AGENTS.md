@@ -153,12 +153,19 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   插件里只写 `runPlugin(op, params)` 分派。不要再写 `dupStr`/`dupJson` 之类的应答函数。
 - 插件用 `-fvisibility=hidden` + `-static-libstdc++` 构建，只导出三个 C 符号；否则插件里的
   `rtsysop::run` 会被 agent 的同名桥接符号抢占（表现为无限递归）。
-- 插件产物统一走 `rtunnel/deploy/build_plugins.sh --arch <x86_64|armv7l>`：CMake 对所有插件
-  target 固定 `-Os`（非 Debug）+ `-Wl,--gc-sections`，脚本再 strip + 校验（只许三个导出符号、
-  不许依赖 libhv、架构要对），产物在 `build/deploy/plugins-<arch>/`。发布把
-  `publish_plugins.sh --build-dir` 指过去；它拒绝带 `.symtab` 的 .so，别再手发构建树里的文件。
-  `.so` 上传统一走 `rtunnel-client repo put`（与 `publish.sh` 同一套分片/续传/sha 跳过），
-  别在脚本里另写 `POST /api/v1/plugins/upload/...` 的裸 curl。
+- 插件接入统一在 `rtunnel/CMakeLists.txt` 调一次 `rtunnel_add_plugin(<id> [额外源文件] [LIBS ...])`：
+  它收集 `agent/plugins/<id>/*.cpp`、固定 `-Os`（非 Debug）+ `-Wl,--gc-sections`、
+  `-fvisibility=hidden`、复制 `plugin.json/README.md` 并登记聚合目标 `rtunnel-plugins`；
+  漏调用会在配置期报错。`plugin.json` 是元数据唯一来源（id/name/version/description/arch），
+  配置期生成 `plugin_meta_generated.h`，插件 `kDesc` 引用 `rt_plugin_meta_<id>` 里的字段，
+  不要再手写第二份字符串；`build_mp135.sh` 也只构建 `rtunnel-plugins`。
+- 插件产物统一走 `rtunnel/deploy/build_plugins.sh --arch <x86_64|armv7l>`（strip + 校验
+  导出符号/架构/libhv 依赖），产物在 `build/deploy/plugins-<arch>/`；`package_agent.sh`
+  按架构自动选这个目录（`RTUNNEL_PKG_PLUGINS` 仅用于覆盖），并核对插件架构一致。
+  发布统一用 `rtunnel-client plugin <publish|list|get|doc|download|delete|deploy|jobs|cancel>`
+  （`deploy/publish_plugins.sh` 只是参数薄壳）：`plugin publish` 走 `/api/v1/plugins/upload/:name`
+  + `upload-status` 分片续传并 `commit`，只要求 `plugin.write`，不再需要 `repo.write`；
+  别在脚本/页面里另写裸 curl，也不要再走 `repo put` 上传插件。
 - 系统运维拆成 6 个功能插件（sysop-host/proc/svc/sec/net/dev），op→分组的唯一映射在
   `agent/sysop_route.cpp`；核心桥接 `agent/sysop_bridge.cpp` 按归属转给
   `sysop-<group>`，helper 仍静态链接合并后的 `sysop_service.cpp`。新增 op 先改映射表。
@@ -196,10 +203,10 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - 安装脚本要建好两个可写目录并交给运行用户：`/opt/data/plugins`（插件版本目录）与
   `/opt/data/files`（含 `files/plugins/stage`，relay 推包落脚点）。`/opt/data` 是
   `root:rtunnel 0750`，agent 自己建不了；缺 `files` 时批量部署只会报一句「无法创建暂存目录」。
-- 插件版本独立于 agent 版本、随内容递增（各插件版本见 `plugin.json`）：改插件实现就同步改
-  `plugins/<id>/plugin.json` 与描述符里的版本，否则仓库里永远只有 1.0.0，设备也永远显示「随包」。
+- 插件版本独立于 agent 版本、随内容递增（各插件版本见 `plugin.json`，描述符已引用生成头文件）：
+  改插件实现就改 `plugins/<id>/plugin.json` 的 version，否则仓库里永远只有 1.0.0，设备也永远显示「随包」。
 - 插件包与随包插件都带 `plugin.json`/`README.md`：CMake 构建后复制到
-  `<build>/plugins/<id>/`，打包统一用 `deploy/build_plugins.sh --out <dir>` 收集（校验+strip），缺文档时设备端没有说明。
+  `<build>/plugins/<id>/`，打包统一用 `deploy/build_plugins.sh` 收集（校验+strip），缺文档时设备端没有说明。
 
 ## 管理面后端约定（rtunnel/relay/admin/backend）
 

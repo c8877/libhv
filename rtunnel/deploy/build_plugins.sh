@@ -66,18 +66,18 @@ command -v "$STRIP_BIN" >/dev/null 2>&1 || {
     exit 3
 }
 
-TARGETS=()
 IDS=()
 for d in "$SRC"/*/; do
     id="$(basename "$d")"
     [ -f "$SRC/$id/plugin.json" ] || continue
     IDS+=("$id")
-    TARGETS+=("rtunnel_$(echo "$id" | tr '-' '_')_plugin")
 done
 [ ${#IDS[@]} -gt 0 ] || { echo "没有可构建的插件" >&2; exit 4; }
 
 [ "$QUIET" = 1 ] || echo "构建 ${#IDS[@]} 个插件：$BUILD ($ARCH)"
-cmake --build "$BUILD" -j"$(nproc 2>/dev/null || echo 4)" --target "${TARGETS[@]}" >/dev/null
+# 插件 target 由 CMake 的 rtunnel_add_plugin() 统一登记，聚合目标 rtunnel-plugins
+# 包含全部插件；不要再在这里拼 target 名清单（新增插件只需加一次函数调用）。
+cmake --build "$BUILD" -j"$(nproc 2>/dev/null || echo 4)" --target rtunnel-plugins >/dev/null
 
 mkdir -p "$OUT/plugins"
 find "$OUT/plugins" -mindepth 1 -depth -delete 2>/dev/null || true

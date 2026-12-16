@@ -7,6 +7,7 @@
 //
 // op 只传文本：快照是明文 JSON，gzip 与分片由核心做，避免二进制进 ABI。
 #include "rt_plugin.h"
+#include "plugin_meta_generated.h"
 #include "rt_plugin_json.hpp"
 #include "storage_jobs.hpp"
 
@@ -320,15 +321,15 @@ const char* kUi = R"JSON({
 
 const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
-    "sysinfo-storage",
-    "分区目录统计",
-    "1.2.9",
-    "挂载点容量、目录占用浏览与结果缓存",
+    rt_plugin_meta_sysinfo_storage::id,
+        rt_plugin_meta_sysinfo_storage::name,
+        rt_plugin_meta_sysinfo_storage::version,
+        rt_plugin_meta_sysinfo_storage::description,
     kUi,
     kOps,
-    "all",
+    rt_plugin_meta_sysinfo_storage::arch,
     nullptr,
-    1,
+    rt_plugin_meta_sysinfo_storage::default_enabled,
     __DATE__,
 };
 

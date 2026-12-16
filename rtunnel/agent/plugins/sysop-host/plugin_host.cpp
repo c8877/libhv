@@ -3,6 +3,7 @@
 // 一个插件只负责一组 op，安装/卸载/重载互不影响；ABI 与调用约定见
 // agent/plugin/rt_plugin.h，界面由 ui_json 描述。
 #include "rt_plugin.h"
+#include "plugin_meta_generated.h"
 #include "rt_plugin_json.hpp"
 #include "sysop_groups.hpp"
 
@@ -427,15 +428,15 @@ const char* kUi = R"JSON({
 
 const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
-    "sysop-host",
-    "主机与系统",
-    "1.2.8",
-    "设备信息、主机名与时间、资源限制、崩溃转储、RTC",
+    rt_plugin_meta_sysop_host::id,
+        rt_plugin_meta_sysop_host::name,
+        rt_plugin_meta_sysop_host::version,
+        rt_plugin_meta_sysop_host::description,
     kUi,
     kOps,
-    "all",
+    rt_plugin_meta_sysop_host::arch,
     nullptr,
-    1,
+    rt_plugin_meta_sysop_host::default_enabled,
     __DATE__,
 };
 

@@ -544,11 +544,12 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 2. **任务模型已收成一张表**：`tasks/task_batches/task_events`，`TaskEngine` 一条调度循环，
    分发与插件部署只注册 stage（`dist_scheduler` / `plugin_scheduler`），没有各自的重试循环。
 3. **上传写入只有一个入口**：仓库上传与插件上传共用 `adminFileUpload`
-   （`api_plugins.cpp:85` 校验目录后直接转过去）；发布侧 `publish.sh` 与
-   `publish_plugins.sh` 共用 `rtunnel-client repo put`。
+   （`api_plugins.cpp:85` 校验目录后直接转过去）。发布侧 `publish.sh` 走
+   `rtunnel-client repo put`；插件发布走 `rtunnel-client plugin publish`
+   （同一套分片协议，经 `/api/v1/plugins/upload` 只要求 `plugin.write`，见第 10 节）。
 4. **长连接只有一份**：`common/tunnel_link.*`，agent 与 client 都继承 `TunnelLink`；
    半关闭与补窗口在 `common/stream_util.hpp`。
-5. **只读采集已插件化**：`sysinfo-*` 三个插件，核心 `sysinfo_bridge.cpp` 只做参数透传与错误整形，
+5. **只读采集已插件化**：`sysinfo-proc/net/storage/metrics` 四个插件，核心 `sysinfo_bridge.cpp` 只做参数透传与错误整形，
    `PROC_REQ`/`NET_REQ`/`STORAGE_REQ` 与 HTTP 共用同一条桥。
 
 ---
@@ -684,7 +685,7 @@ PY
 - **Shell 单引号转义**：`api_install.cpp` 的 `shellQuote` 与 `deploy_util.cpp` 的 `dQuote` 逐字相同，`common/nmap_run.cpp` 还有一份带“安全参数不加引号”的变体；抽成 header-only `common/shell_quote.hpp`（`rtshell::quote`、`rtshell::quoteIfNeeded`），`dQuote` 保留为一行转发，nmap 的 argv 拼装保持原输出。
 - **URL 百分号编码/解码**：`client/client_repo.cpp` 与 `alerts/alert_notifier.cpp` 的 `urlEncode` 相同，`api_install.cpp` 的 `queryEncode` 只多放行 `:`/`,`；`device/proxy_util.cpp` 的 `urlDecode` 是唯一解码实现。收进 header-only `common/url_encoding.hpp`（`rturl::encode(in, extra_safe)`、`rturl::decode`），`proxy_util.hpp` 的 `urlDecode` 改为内联转发保持调用点不变。
 - **单测**：新增 `tests/common_util_test.cpp`（`rtunnel-common-util-test`，接入 CMake/CI/`dev.md`）覆盖引号转义、安全参数判定、URL 编解码往返与非法 `%`、递归建目录（已存在/遇到普通文件失败/错误文案）、递归删除不跟随符号链接。
-- **插件打包入口收成一份**：`build_mp135.sh` 原来直接调 `deploy/stage_plugins.sh` 收集插件（不校验导出符号/架构/libhv 依赖，且与 `build_plugins.sh` 的 `plugins/<id>` 布局不一致），改成两次调用 `deploy/build_plugins.sh --arch armv7l --out build/deploy/agent{,-web}`，删除 `stage_plugins.sh`；`AGENTS.md` 与 `plugin-dev.md` 同步。
+- **插件打包入口收成一份**：`build_mp135.sh` 原来直接调 `deploy/stage_plugins.sh` 收集插件（不校验导出符号/架构/libhv 依赖，且与 `build_plugins.sh` 的 `plugins/<id>` 布局不一致），改成调用 `deploy/build_plugins.sh --arch armv7l`，删除 `stage_plugins.sh`；`AGENTS.md` 与 `plugin-dev.md` 同步。（后续 2026-12-17 又把输出改为 `build/deploy/plugins-<arch>` 并由 `package_agent.sh` 自动选择，见第 10 节）
 - **保留项**：各文件的 `nowMs()` 语义不同（`api_plugin_rpc_ws` 用 `steady_clock` 单调时间、`plugin_meta` 秒精度、`event_bus`/`plugin_manager` 系统时钟），合并会改语义，保留；`deploy_util.cpp:dEnsureDir` 是“单层目录 + stat 校验”、`client_store.cpp:ensureDir` 带 chmod 0700 递归，语义与通用 `mkdirs` 不同，也保留。
 
 ## 8. 2026-12-16 全盘复查：文档漂移与旧兼容分支
@@ -728,3 +729,39 @@ PY
 | M1 | **relay 侧写权限映射需与插件声明保持一致** | `relay/admin/backend/device/plugin_perm.hpp` 直接列出 `sysinfo-metrics` 的 5 个写 op → `device.metrics.write`；插件 `ops_json` 也声明同一 `perm`，agent `agent_plugin_api.cpp` 输出 ops[].perm | 目前只有监控插件使用专用权限，两处需一起改；后续若更多插件声明专用写入权限，应在 relay 缓存 `plugin_list` 的 ops[].perm 或把路由表下发，避免按插件名硬编码 |
 | M2 | **监控写配置改为设备插件唯一来源**：relay 不再保留 `metric_series_config` 期望配置表与离线编辑/同步队列 | 迁移前该表负责离线编辑与 revision/ACK；现在插件在线 `series_set/update/add/remove` 立即生效并写 `series.json` | 设备离线时不能在管理台预先改采样配置（页面离线会报设备离线）；若以后需要离线排程，应重新引入「期望配置 + 下发任务」，不要再加回专用协议帧 |
 | M3 | **曲线选择不再联动启停进程采样**：`chart` 多选只保存到本地并控制显示，启停/删除只在「采样配置」操作 | `PluginCards.vue` 的 `onChartPick`/`saveChartSelection`；`plugin_metrics.cpp` 的 `applyConfigLocked` 在 disabled/remove 时清 ring | 这是本轮确认的行为（纯视图选择，避免误点隐藏曲线导致停采）；旧用户若想恢复旧行为需重新评估 |
+
+
+## 10. 2026-12-17 插件开发/构建/打包/发布规范化
+
+### 10.1 已收口的内容
+
+- **client 新增 `plugin` 子命令组**：`client/client_plugin.cpp` 承载
+  `publish/list/get/doc/download/delete/deploy/jobs/cancel`，复用新抽的
+  `client/client_http.hpp`（ATK/TLS/HttpClient；`client_repo.cpp` 也改为共用它）。
+  `publish` 使用插件专用上传通道 `POST /api/v1/plugins/upload/:name` +
+  `GET /api/v1/plugins/upload-status/:name`（断点续传）→ `commit` → 可选 `deploy`，
+  只要求 `plugin.write`；`deploy/publish_plugins.sh` 退化为参数薄壳，不再用 curl/python3，
+  不再走 `repo put`（也就去掉了 `repo.write` 依赖）。
+- **服务端补上传进度接口**：`plugins/api_plugins.cpp` 新增
+  `GET /api/v1/plugins/upload-status/:name`（校验 `plugins/_incoming/` 前缀后转
+  `adminUploadStatus`），`api-docs.js` 与 `agent-plugins.md` 已登记。
+- **CMake 插件接入统一**：`rtunnel/CMakeLists.txt` 用 `rtunnel_add_plugin(id ...)` 取代逐插件
+  `add_library`/属性/元数据复制；`plugin.json` 为唯一元数据来源，配置期生成
+  `generated/plugin_meta_generated.h`，各插件 `kDesc` 引用 `rt_plugin_meta_<id>::*`；
+  `rtunnel-plugins` 是聚合目标，`build_plugins.sh` 与 `build_mp135.sh` 都构建它，
+  不再维护 target 清单，有 `plugin.json` 却没接入的目录配置期直接报错。
+- **打包默认目录统一**：`package_agent.sh` 按架构自动选
+  `build/deploy/plugins-<arch>/plugins`，并校验插件 ELF 架构与目标一致；
+  `build_plugins.sh` 仍可用 `--out` 覆盖。
+- 文档同步更新：`docs/design/plugin-dev.md` §3/§5/§7/§8、`docs/design/agent-plugins.md`、
+  `deploy/DEPLOY.md` 插件仓库段、`AGENTS.md` 插件约定。
+
+### 10.2 验收与注意
+
+- 回归：本地起 relay，`rtunnel-client plugin publish --ids sysinfo-metrics` 上传/入库/list/get
+  成功，重复发布按 sha256 跳过，`plugin delete` 正常；`publish_plugins.sh --dry` 列出 12 个插件；
+  `rtunnel-client` 目标与 `rtunnel-plugins` 聚合目标编译通过；`packages_e2e.py` 全过。
+- 新增插件步骤只剩：建 `agent/plugins/<id>/{plugin.json,README.md,*.cpp}`，在
+  `CMakeLists.txt` 调一次 `rtunnel_add_plugin(<id>)`，按需改 `agent/sysop_route.cpp`。
+- 注意：仓库里旧的 `plugins/<id>/<ver>/<arch>/*.so` 兼容回退（G6）尚未删，等清理仓库旧版本后再收；
+  本节的发布通道变更不影响读取旧目录。

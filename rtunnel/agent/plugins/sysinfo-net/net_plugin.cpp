@@ -4,6 +4,7 @@
 // 缓存放插件里，agent 核心只转发 op，不再链接 net_service.cpp。
 #include "net_service.hpp"
 #include "rt_plugin.h"
+#include "plugin_meta_generated.h"
 #include "rt_plugin_json.hpp"
 
 #include "cpputil/json.hpp"
@@ -633,15 +634,15 @@ const char* kUi = R"JSON({
 
 const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
-    "sysinfo-net",
-    "网络快照",
-    "1.2.10",
-    "TCP/UDP/UNIX/IPC 连接快照",
+    rt_plugin_meta_sysinfo_net::id,
+        rt_plugin_meta_sysinfo_net::name,
+        rt_plugin_meta_sysinfo_net::version,
+        rt_plugin_meta_sysinfo_net::description,
     kUi,
     kOps,
-    "all",
+    rt_plugin_meta_sysinfo_net::arch,
     nullptr,
-    1,
+    rt_plugin_meta_sysinfo_net::default_enabled,
     __DATE__,
 };
 

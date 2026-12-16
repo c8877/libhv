@@ -49,28 +49,32 @@ rtunnel/agent/plugins/<id>/
 }
 ```
 
-`plugin_<name>.cpp` 里的 `kDesc` 是编译进 `.so` 的副本：
+`plugin_<name>.cpp` 里的 `kDesc` 元数据不再手写，而是引用 CMake 配置期生成的
+`plugin_meta_generated.h`（来源就是 `plugin.json`）：
 
 ```cpp
+#include "plugin_meta_generated.h"
+
 const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
-    "sysop-svc",
-    "服务管理",
-    "1.2.12",            // 必须与 plugin.json 完全一致
-    "systemd 服务列表、启停与 journal 日志",
+    rt_plugin_meta_sysop_svc::id,
+    rt_plugin_meta_sysop_svc::name,
+    rt_plugin_meta_sysop_svc::version,
+    rt_plugin_meta_sysop_svc::description,
     kUi,
     kOps,
-    "all",
+    rt_plugin_meta_sysop_svc::arch,
     nullptr,             // doc_md；包里的 README.md 优先
-    1,                   // default_enabled
+    rt_plugin_meta_sysop_svc::default_enabled,
     __DATE__,
 };
 ```
 
 规则：
 
-- **版本只有一个来源**：改功能就同时改 `plugin.json.version` 与 `kDesc` 的版本字符串。
-  `rtunnel/CMakeLists.txt` 在配置期比对两处，不一致直接 `FATAL_ERROR`。
+- **元数据唯一来源是 `plugin.json`**：`id`（必须等于目录名）、`name`、`version`、
+  `description`、`arch` 缺一不可，`default_enabled` 缺省为 false；改版本只改
+  `plugin.json`，`kDesc` 编译期自动跟随，不要再手写第二份字符串。
 - 插件版本独立于 agent 版本，按内容递增（`1.2.12 → 1.2.13`）；只有 ABI 变化才需要
   跟 `RT_PLUGIN_ABI` 一起讨论。
 - `agent_min` 是能用这个插件的最低 agent 版本；用到新宿主 API 时必须抬。
@@ -138,7 +142,7 @@ json r = json::parse(host->root_call("svc_logs", params.dump(), 9000), nullptr, 
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "title": "服务管理",
   "nav": [
     {
@@ -176,7 +180,7 @@ json r = json::parse(host->root_call("svc_logs", params.dump(), 9000), nullptr, 
 - 一个 `nav` 是一个分组。**按任务分**（地址/路由、账号、外设类别），不要把单张卡
   单独成一个分组，除非它是独立设备类别。
 - 每张卡必须有 `sub`（说明数据来源、刷新节奏或风险），表格必须有 `empty`。
-- `schema_version`：当前宿主支持 1。改掉卡片语义、删字段、改 `data_path` 时抬一档；
+- `schema_version`：当前宿主支持 2（`chart` 卡片与 `table.row_edit` 需要 2）。改掉卡片语义、删字段、改 `data_path` 时抬一档；
   高于 `RT_UI_SCHEMA_VERSION` 的插件会被拒绝加载。
 - `meta_scope` + `meta_key`：允许管理台给条目起名/写备注（存 relay，不写设备）。
   新增 scope 时同步 `relay/admin/backend/device/plugin_meta.cpp` 的 `kScopes`。
@@ -204,27 +208,24 @@ const char* kOps = R"JSON([
 
 ## 7. 接进构建
 
-- 系统运维组（host/proc/svc/sec/net/dev）：加进 `RTUNNEL_SYSOP_GROUPS` 的
-  `foreach` 即可，CMake 会自动产出 `rtunnel_sysop_<g>_plugin` → `libsysop-<g>.so`。
-- 只读采集：照 `rtunnel_sysinfo_*_plugin` 的写法新增 `MODULE` 目标，设置
-  `OUTPUT_NAME` 与 `LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/<id>"`。
-- 三种目标共同的属性：
+- 每个插件只需要一个目录 `agent/plugins/<id>/`，放 `plugin.json`、`README.md` 和若干 `.cpp`
+  （入口/op 实现，`rt_plugin_desc kDesc` 引用 `plugin_meta_generated.h` 里的
+  `rt_plugin_meta_<id>` 命名空间）。
+- 在 `rtunnel/CMakeLists.txt` 里调用一次统一入口：
 
 ```cmake
-set_target_properties(${t} PROPERTIES
-    OUTPUT_NAME <id>
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/<id>"
-    CXX_VISIBILITY_PRESET hidden
-    VISIBILITY_INLINES_HIDDEN ON)
-target_link_libraries(${t} dl)
-if (NOT CMAKE_CROSSCOMPILING)
-    target_link_options(${t} PRIVATE -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
-endif()
+rtunnel_add_plugin(sysinfo-metrics)                    # 自动收集目录下全部 .cpp
+rtunnel_add_plugin(sysinfo-storage agent/storage_service.cpp agent/storage_jobs.cpp LIBS crypt)
 ```
 
-- 新的 `plugin.json` / `README.md` 会自动随 `build_plugins.sh` 进包；不要手写复制步骤。
-- 新插件还要登记到两处：`RTUNNEL_PLUGIN_DESCS`（版本一致性校验）与
-  `agent/sysop_route.cpp`（如果它要走系统运维的 op 分发）。页签顺序与分类**不用登记**：
+  它会完成：`MODULE` 目标 `rtunnel_<id>_plugin`、`OUTPUT_NAME`/输出目录
+  `plugins/<id>`、`-fvisibility=hidden`、`-static-libstdc++`、非 Debug 的
+  `-Os -ffunction-sections -fdata-sections` + `--gc-sections`、`plugin.json`/`README.md`
+  复制，并把目标登记进聚合目标 `rtunnel-plugins`。`plugin.json` 有目录但没调用
+  `rtunnel_add_plugin()` 时 CMake 配置期直接报错。
+- 系统运维组（host/proc/svc/sec/net/dev）用 `RTUNNEL_SYSOP_GROUPS` 循环逐个调用
+  `rtunnel_add_plugin`；需要走系统运维 op 分发的插件仍要改 `agent/sysop_route.cpp`。
+  页签顺序与分类**不用登记**：
   在 `kUi` 里写 `"order": 120, "category": "运维"` 即可，前端按 `order` 排、命令面板按分类分组。
 - **改动特权 op 的插件不能只发插件**：helper 的兼容指纹覆盖 `agent/sysop_*.cpp`、
   `agent/sysop_*.inc` 与 `agent/sysop_route.cpp`。这些文件变了，指纹就变，设备上必须
@@ -237,34 +238,45 @@ endif()
 
 ## 8. 构建、打包与发布（唯一流程）
 
-插件是独立分发的产物，优化级别、strip、导出符号这三件事在 `deploy/build_plugins.sh`
-一处定死，不跟宿主工程的 `CMAKE_BUILD_TYPE` 走（以前 x86_64 按 Release 出 `-O3`、
-ARM 按 MinSizeRel 出 `-Os`，同一个插件两种体积口径）。
+插件是独立分发的产物，编译、优化级别、strip、导出符号与上传发布都在统一入口里，
+不跟宿主工程的 `CMAKE_BUILD_TYPE` 走（以前 x86_64 按 Release 出 `-O3`、ARM 按
+MinSizeRel 出 `-Os`，同一个插件两种体积口径）。
 
 | 阶段 | 命令 | 产物/落点 |
 |---|---|---|
-| 编译 + 裁剪 + 校验 | `./rtunnel/deploy/build_plugins.sh --arch armv7l` | `build/deploy/plugins-armv7l/plugins/<id>/`（含 `manifest.json`） |
-| 随包进 agent | `./build_mp135.sh` → `package_agent.sh` | 包内 `plugins/<id>/`，装机落到 `/opt/data/plugins` |
-| 入库 | `publish_plugins.sh --build-dir build/deploy/plugins-armv7l --arch armv7l [--ids a,b]` | 仓库 `plugins/<id>/<ver>/<arch>/` |
-| 批量部署 | 上一条再加 `--deploy devid,...` | 任务队列 → 设备 `plugins/stage/` → `plugin_install` |
+| 编译 + 裁剪 + 校验 | `./rtunnel/deploy/build_plugins.sh --arch armv7l`（内部构建聚合目标 `rtunnel-plugins`） | `build/deploy/plugins-armv7l/plugins/<id>/`（含 `manifest.json`） |
+| 随包进 agent | `./build_mp135.sh` → `package_agent.sh` | `package_agent.sh` 自动选 `build/deploy/plugins-<arch>/plugins`；包内 `plugins/<id>/`，装机落到 `/opt/data/plugins` |
+| 入库 | `publish_plugins.sh --build-dir build/deploy/plugins-armv7l --arch armv7l [--ids a,b]`（薄壳，转调 `rtunnel-client plugin publish`） | 仓库 `plugins/<id>/<ver>/<arch>/` |
+| 批量部署 | 上一条再加 `--deploy devid,...`；或 `rtunnel-client plugin deploy/jobs/cancel` | 任务队列 → 设备 `plugins/stage/` → `plugin_install` |
+
+`rtunnel-client plugin` 子命令组统一承载插件仓库操作（复用 `client_http.hpp` 的
+ATK/TLS/分片实现，不再依赖 curl + python3）：
+
+| 子命令 | 作用 |
+|---|---|
+| `publish --build-dir DIR [--arch A] [--ids a,b] [--version V] [--deploy devs] [--dry]` | 上传 + 入库 + 可选批量安装 |
+| `list` / `get --id ID` / `doc --id ID` | 仓库列表、版本详情、README |
+| `download --id ID [--version V --arch A] [--out F]` / `delete --id ID --version V --arch A` | 下载 / 删除版本 |
+| `deploy --id ID --devices devs [--action ...]` / `jobs [--batch B]` / `cancel --job ID` | 部署与任务查询/取消 |
 
 规范（脚本会拦住不合规的产物）：
 
 - **优化级别**：非 Debug 一律 `-Os -ffunction-sections -fdata-sections`，链接加
-  `-Wl,--gc-sections`；Debug 保留 `-O0`。这组参数在 `rtunnel/CMakeLists.txt` 的
-  `RTUNNEL_PLUGIN_TARGETS` 循环里对 12 个插件 target 统一施加，新增插件加进列表即可。
+  `-Wl,--gc-sections`；Debug 保留 `-O0`。这组参数在 `rtunnel_add_plugin()` 里统一施加，
+  新增插件只调用一次函数，不再维护 target 清单（`build_mp135.sh` 也只构建 `rtunnel-plugins`）。
 - **strip**：发布/进包的一律 `strip --strip-all`；构建树不 strip，留给 UI 用例和回溯。
-  `publish_plugins.sh` 见到 `.symtab` 直接拒绝（`--allow-unstripped` 只给排障用）。
+  client `plugin publish` 见到 `.symtab` 直接拒绝（`--allow-unstripped` 只给排障用）。
 - **导出符号**：只允许 `rt_plugin_entry/invoke/free` 三个；多一个就按符号抢占处理。
 - **依赖**：不许出现 `NEEDED libhv.so`，设备上没有这个库。
 - **架构**：ELF 头必须与 `--arch` 一致；x86_64 用 `build_static`，armv7l 用
   `build_mp135`，交叉 strip 用 `arm-linux-gnueabi-strip`（先 source 工具链 env）。
-- **上传通道**：`.so` 一律经 `rtunnel-client repo put` 上传（与 `publish.sh` 同一套：
-  分片、断点续传、同 sha256 跳过、`--tls-ca/--insecure`），脚本里只对 `commit`/`deploy`
-  这类 JSON 请求用 curl。client 默认取 `build_static/bin/rtunnel-client`，可用
-  `--client` 或 `RTUNNEL_CLIENT` 覆盖；这是仓库写入的唯一入口，不要再往脚本里加
-  `POST /api/v1/plugins/upload/...` 的裸 curl。
-- **版本**：`plugin.json.version` = `kDesc` 版本（CMake 配置期校验），改实现就递增，
+  `package_agent.sh` 打包时还会核对插件架构与目标一致，避免混入另一种架构的暂存产物。
+- **上传与权限**：`rtunnel-client plugin publish` 走插件专用上传通道
+  `POST /api/v1/plugins/upload/:name` + `GET /api/v1/plugins/upload-status/:name`
+  （分片续传、sha256 跳过、TLS 校验都在 client 内），入库 `commit`、部署 `deploy` 也由
+  client 发 JSON 请求。只需要 `plugin.write`，不再需要文件仓库的 `repo.write`。
+  `publish_plugins.sh` 只是参数薄壳，不要再往脚本或页面里另写分片上传/裸 curl。
+- **版本**：`plugin.json.version` 是唯一来源（`kDesc` 经生成头文件引用），改实现就递增，
   不要只改代码不改版本——仓库和设备都会显示旧版本。
 
 体积参考（1.2.x，strip 后）：armv7l 80–170 KB，x86_64 240–840 KB。
@@ -296,7 +308,7 @@ cd rtunnel/relay/admin/web && npm run check:ui
 ## 10. 上线前检查清单
 
 - [ ] `plugin.json.id` = 目录名 = `lib<id>.so`，`arch` 与目标机一致
-- [ ] `plugin.json.version` 与 `kDesc` 一致（CMake 已校验），changelog 写人话
+- [ ] `plugin.json.version` 已递增（`kDesc` 由生成头文件引用它，不用再对第二份），changelog 写人话
 - [ ] 每个 op 在 `kOps` 里声明，写操作标 `write: true`，超时合理
 - [ ] 返回 `{ok,data}` / `{ok,error}`，错误可直接展示
 - [ ] 界面：每张卡有 `sub`，表格有 `empty`，分组按任务，危险动作有具名 `confirm`

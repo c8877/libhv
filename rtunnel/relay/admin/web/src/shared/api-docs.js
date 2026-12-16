@@ -1568,6 +1568,18 @@ export const DOCS = [
   "$RT/api/v1/plugins/upload/libsysop-host.so?dir=plugins/_incoming/u1"`,
   },
   {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/upload-status/:name', minRole: 'manager',
+    summary: '查询插件上传进度（断点续传）',
+    note: '与 upload 相同的 dir/upload 参数；发布一律用 rtunnel-client plugin publish',
+    params: [
+      { name: 'name', in: 'path', desc: '文件名，如 libsysop-host.so' },
+      { name: 'dir', in: 'query', desc: 'plugins/_incoming/<目录>' },
+      { name: 'upload', in: 'query', desc: '分片上传 ID' },
+    ],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" \
+  "$RT/api/v1/plugins/upload-status/libsysop-host.so?dir=plugins/_incoming/u1&upload=abc"`,
+  },
+  {
     group: 'plugin', method: 'POST', path: '/api/v1/plugins/commit', minRole: 'manager',
     summary: '把上传文件收进仓库版本目录',
     note: '会校验 ELF、id/版本/架构，写 plugin.json 与 README.md',

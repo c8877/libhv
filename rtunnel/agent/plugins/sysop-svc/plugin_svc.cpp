@@ -3,6 +3,7 @@
 // 一个插件只负责一组 op，安装/卸载/重载互不影响；ABI 与调用约定见
 // agent/plugin/rt_plugin.h，界面由 ui_json 描述。
 #include "rt_plugin.h"
+#include "plugin_meta_generated.h"
 #include "rt_plugin_json.hpp"
 #include "sysop_groups.hpp"
 
@@ -299,15 +300,15 @@ const char* kUi = R"JSON({
 
 const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
-    "sysop-svc",
-    "服务管理",
-    "1.2.13",
-    "systemd 服务列表、启停与 journal 日志",
+    rt_plugin_meta_sysop_svc::id,
+        rt_plugin_meta_sysop_svc::name,
+        rt_plugin_meta_sysop_svc::version,
+        rt_plugin_meta_sysop_svc::description,
     kUi,
     kOps,
-    "all",
+    rt_plugin_meta_sysop_svc::arch,
     nullptr,
-    1,
+    rt_plugin_meta_sysop_svc::default_enabled,
     __DATE__,
 };
 

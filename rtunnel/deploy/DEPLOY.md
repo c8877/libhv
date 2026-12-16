@@ -453,10 +453,19 @@ RT=... ATK_FILE=... ./rtunnel/deploy/publish_plugins.sh --arch armv7l \
 RT=... ./rtunnel/deploy/publish_plugins.sh --atk atk-xxxx --arch x86_64
 ```
 
-脚本按架构选构建目录（`x86_64` → `build_static`，`armv7l` → `build_mp135`），
-先上传 `.so` 到 `plugins/_incoming/`，再调 `commit` 入库；`plugin.json`、`README.md`
-和 `<id>-<ver>-<arch>.tar.gz` 由 relay 生成，不要手工拼目录。ATK 需要
-`plugin.write`（上传/入库/部署）和 `repo.write`。
+脚本只是 `rtunnel-client plugin publish` 的薄壳：按架构默认取
+`build/deploy/plugins-<arch>/plugins`（`build_plugins.sh` 的统一产物），分片上传 `.so`
+到 `plugins/_incoming/`、再 `commit` 入库、可选 `deploy`；`plugin.json`、`README.md`
+和 `<id>-<ver>-<arch>.tar.gz` 由 relay 生成，不要手工拼目录。ATK 只需要
+`plugin.write`（上传/入库/部署统一走插件专用接口，不再需要 `repo.write`）。
+同一套能力也可以直接用 client：
+
+```bash
+rtunnel-client plugin list --rt "$RT" --atk-file "$ATK_FILE"
+rtunnel-client plugin publish --build-dir build/deploy/plugins-x86_64 --arch x86_64   --rt "$RT" --atk-file "$ATK_FILE" [--deploy devid1,devid2]
+rtunnel-client plugin deploy --id sysinfo-metrics --devices devid --rt "$RT" --atk-file "$ATK_FILE"
+rtunnel-client plugin jobs --rt "$RT" --atk-file "$ATK_FILE"
+```
 
 ## 部署成功了但设备一直离线
 

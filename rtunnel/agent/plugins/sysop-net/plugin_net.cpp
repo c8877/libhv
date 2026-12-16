@@ -3,6 +3,7 @@
 // 一个插件只负责一组 op，安装/卸载/重载互不影响；ABI 与调用约定见
 // agent/plugin/rt_plugin.h，界面由 ui_json 描述。
 #include "rt_plugin.h"
+#include "plugin_meta_generated.h"
 #include "rt_plugin_json.hpp"
 #include "sysop_groups.hpp"
 
@@ -690,15 +691,15 @@ const char* kUi = R"JSON({
 
 const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
-    "sysop-net",
-    "网络管理",
-    "1.2.12",
-    "地址/路由/网卡/邻居、连通性测试、静态/DHCP 切换与回滚",
+    rt_plugin_meta_sysop_net::id,
+        rt_plugin_meta_sysop_net::name,
+        rt_plugin_meta_sysop_net::version,
+        rt_plugin_meta_sysop_net::description,
     kUi,
     kOps,
-    "all",
+    rt_plugin_meta_sysop_net::arch,
     nullptr,
-    1,
+    rt_plugin_meta_sysop_net::default_enabled,
     __DATE__,
 };
 

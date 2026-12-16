@@ -278,190 +278,135 @@ string(SHA256 RTUNNEL_HELPER_ID "${RTUNNEL_HELPER_INPUT}")
 add_executable(rtunnel-agent-root ${RTUNNEL_HELPER_SOURCES})
 target_compile_definitions(rtunnel-agent-root PRIVATE RTUNNEL_ROOT_HELPER=1 RTUNNEL_HELPER_ID="${RTUNNEL_HELPER_ID}")
 target_link_libraries(rtunnel-agent-root rtunnel_common crypt)
-# 系统运维按功能拆成多个插件：每个插件只包含自己那组实现 + root helper 客户端。
-# 隐藏内部符号，避免插件的 rtsysop::runGroup* 与可执行文件里的同名符号互相抢占。
-set(RTUNNEL_SYSOP_GROUPS host proc svc sec net dev)
-foreach(g ${RTUNNEL_SYSOP_GROUPS})
-    add_library(rtunnel_sysop_${g}_plugin MODULE
-                agent/plugins/sysop-${g}/plugin_${g}.cpp
-                agent/sysop_${g}.cpp
-                agent/exec_service.cpp
-                agent/root_helper.cpp)
-    target_include_directories(rtunnel_sysop_${g}_plugin PRIVATE
-                               ${CMAKE_CURRENT_SOURCE_DIR}
-                               ${CMAKE_CURRENT_SOURCE_DIR}/agent
-                               ${CMAKE_CURRENT_SOURCE_DIR}/agent/plugin)
-    # 插件只用 helper 客户端；服务端引 rtsysop::run，链进来会缺符号
-    target_compile_definitions(rtunnel_sysop_${g}_plugin PRIVATE
-                               RTUNNEL_HELPER_ID="${RTUNNEL_HELPER_ID}" RTUNNEL_PLUGIN_ONLY=1)
-    set_target_properties(rtunnel_sysop_${g}_plugin PROPERTIES
-                          OUTPUT_NAME sysop-${g}
-                          LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/sysop-${g}"
-                          CXX_VISIBILITY_PRESET hidden
-                          VISIBILITY_INLINES_HIDDEN ON)
-    # 元数据跟二进制放在一起：设备上的插件目录和开发树布局一致，
-    # 说明文档（Markdown）也从这里读，不再依赖安装包的额外步骤。
-    add_custom_command(TARGET rtunnel_sysop_${g}_plugin POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/sysop-${g}/plugin.json"
-                "${CMAKE_BINARY_DIR}/plugins/sysop-${g}/plugin.json"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/sysop-${g}/README.md"
-                "${CMAKE_BINARY_DIR}/plugins/sysop-${g}/README.md")
-    target_link_libraries(rtunnel_sysop_${g}_plugin crypt dl)
-    # 本机构建把 C++ 运行时打进去；交叉工具链的 sysroot 只有 libstdc++.so.6，
-    # 目标板子自带该库，不能静态链接。
-    if (NOT CMAKE_CROSSCOMPILING)
-        # 静态链接的 libstdc++ 符号也进动态表，会和设备上其它 .so 抢符号；
-        # --exclude-libs 把它们收回本地，只留 rt_plugin_* 三个导出。
-        target_link_options(rtunnel_sysop_${g}_plugin PRIVATE
-                            -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
-    endif()
-endforeach()
+# ---- 插件统一接入 -----------------------------------------------------------
+# 规范只有一份：agent/plugins/<id>/plugin.json 是元数据唯一来源，CMake 配置期生成
+# plugin_meta_generated.h 供插件里的 kDesc 引用；每个插件调用一次 rtunnel_add_plugin()
+# 就自动完成输出目录/符号隐藏/-Os/gc-sections/元数据复制和聚合目标登记。
+# 构建和打包脚本只认聚合目标 rtunnel-plugins，不再手写插件 target 清单。
 
-# 只读采集插件：进程快照、网络快照、分区目录统计。核心不再链接这些实现，
-# PROC_REQ / NET_REQ / STORAGE_REQ 与本地页 /api/v1/{procs,net,storage}
-# 都经 sysinfo_bridge 转到插件。
-add_library(rtunnel_sysinfo_proc_plugin MODULE
-            agent/plugins/sysinfo-proc/proc_plugin.cpp
-            agent/proc_service.cpp)
-add_library(rtunnel_sysinfo_net_plugin MODULE
-            agent/plugins/sysinfo-net/net_plugin.cpp
-            agent/net_service.cpp)
-add_library(rtunnel_sysinfo_storage_plugin MODULE
-            agent/plugins/sysinfo-storage/storage_plugin.cpp
-            agent/storage_service.cpp
-            agent/storage_jobs.cpp)
-add_library(rtunnel_sysinfo_metrics_plugin MODULE
-            agent/plugins/sysinfo-metrics/plugin_metrics.cpp)
-foreach(t rtunnel_sysinfo_proc_plugin rtunnel_sysinfo_net_plugin rtunnel_sysinfo_storage_plugin rtunnel_sysinfo_metrics_plugin)
-    target_include_directories(${t} PRIVATE
-                               ${CMAKE_CURRENT_SOURCE_DIR}
-                               ${CMAKE_CURRENT_SOURCE_DIR}/agent
-                               ${CMAKE_CURRENT_SOURCE_DIR}/agent/plugin)
-    set_target_properties(${t} PROPERTIES
-                          CXX_VISIBILITY_PRESET hidden
-                          VISIBILITY_INLINES_HIDDEN ON)
-    target_link_libraries(${t} dl)
-    if (NOT CMAKE_CROSSCOMPILING)
-        target_link_options(${t} PRIVATE -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
+function(rtunnel_plugin_field pid txt key outvar)
+    string(REGEX MATCH "\"${key}\"[ \t\r\n]*:[ \t\r\n]*\"([^\"]+)\"" _m "${txt}")
+    if (NOT _m)
+        message(FATAL_ERROR "${pid}: plugin.json 缺少字段 ${key}")
     endif()
-endforeach()
-set_target_properties(rtunnel_sysinfo_proc_plugin PROPERTIES
-                      OUTPUT_NAME sysinfo-proc
-                      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/sysinfo-proc")
-set_target_properties(rtunnel_sysinfo_net_plugin PROPERTIES
-                      OUTPUT_NAME sysinfo-net
-                      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/sysinfo-net")
-set_target_properties(rtunnel_sysinfo_storage_plugin PROPERTIES
-                      OUTPUT_NAME sysinfo-storage
-                      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/sysinfo-storage")
-set_target_properties(rtunnel_sysinfo_metrics_plugin PROPERTIES
-                      OUTPUT_NAME sysinfo-metrics
-                      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/sysinfo-metrics")
-foreach(g proc net storage metrics)
-    add_custom_command(TARGET rtunnel_sysinfo_${g}_plugin POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/sysinfo-${g}/plugin.json"
-                "${CMAKE_BINARY_DIR}/plugins/sysinfo-${g}/plugin.json"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/sysinfo-${g}/README.md"
-                "${CMAKE_BINARY_DIR}/plugins/sysinfo-${g}/README.md")
-endforeach()
+    set(_v "${CMAKE_MATCH_1}")
+    # 生成 C 字符串字面量：转义反斜杠与双引号
+    string(REPLACE "\\" "\\\\" _v "${_v}")
+    string(REPLACE "\"" "\\\"" _v "${_v}")
+    set(${outvar} "${_v}" PARENT_SCOPE)
+endfunction()
 
-# 局域网：发现（内置 TCP/nmap 快扫）与 nmap 场景扫描拆成两个插件。
-# 两个都由设备发起，管理台只转发结果；nmap 的长任务在插件自己线程里跑，
-# 插件调用只返回作业号，避免占住查询线程与 30KB 单帧上限。
-add_library(rtunnel_lan_scan_plugin MODULE
-            agent/plugins/lan-scan/plugin_lan_scan.cpp
-            common/net_scan.cpp
-            common/nmap_run.cpp)
-add_library(rtunnel_lan_nmap_plugin MODULE
-            agent/plugins/lan-nmap/plugin_lan_nmap.cpp
-            common/nmap_run.cpp
-            common/net_scan.cpp)
-foreach(t rtunnel_lan_scan_plugin rtunnel_lan_nmap_plugin)
-    target_include_directories(${t} PRIVATE
-                               ${CMAKE_CURRENT_SOURCE_DIR}
-                               ${CMAKE_CURRENT_SOURCE_DIR}/agent
-                               ${CMAKE_CURRENT_SOURCE_DIR}/agent/plugin)
-    set_target_properties(${t} PROPERTIES
-                          CXX_VISIBILITY_PRESET hidden
-                          VISIBILITY_INLINES_HIDDEN ON)
-    target_link_libraries(${t} dl)
-    if (NOT CMAKE_CROSSCOMPILING)
-        target_link_options(${t} PRIVATE -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
+set(RTUNNEL_PLUGIN_META_HDR "${CMAKE_CURRENT_BINARY_DIR}/generated/plugin_meta_generated.h")
+file(WRITE "${RTUNNEL_PLUGIN_META_HDR}"
+     "// 由 CMake 根据 agent/plugins/*/plugin.json 生成，不要手改。\n#pragma once\n\n")
+file(GLOB RTUNNEL_PLUGIN_JSONS CONFIGURE_DEPENDS
+     "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/*/plugin.json")
+set(RTUNNEL_PLUGIN_META_IDS "")
+foreach(pjson ${RTUNNEL_PLUGIN_JSONS})
+    get_filename_component(_pdir "${pjson}" DIRECTORY)
+    get_filename_component(pid "${_pdir}" NAME)
+    file(READ "${pjson}" _txt)
+    rtunnel_plugin_field("${pid}" "${_txt}" id _v_id)
+    if (NOT _v_id STREQUAL pid)
+        message(FATAL_ERROR "${pid}: plugin.json 的 id 是 ${_v_id}，与目录名不一致")
     endif()
+    rtunnel_plugin_field("${pid}" "${_txt}" name _v_name)
+    rtunnel_plugin_field("${pid}" "${_txt}" version _v_version)
+    rtunnel_plugin_field("${pid}" "${_txt}" description _v_description)
+    rtunnel_plugin_field("${pid}" "${_txt}" arch _v_arch)
+    set(_v_default 0)
+    string(REGEX MATCH "\"default_enabled\"[ \t\r\n]*:[ \t\r\n]*(true|false)" _m "${_txt}")
+    if (_m AND CMAKE_MATCH_1 STREQUAL "true")
+        set(_v_default 1)
+    endif()
+    string(REPLACE "-" "_" _ns "${pid}")
+    file(APPEND "${RTUNNEL_PLUGIN_META_HDR}"
+        "namespace rt_plugin_meta_${_ns} {\n"
+        "static constexpr const char* id = \"${_v_id}\";\n"
+        "static constexpr const char* name = \"${_v_name}\";\n"
+        "static constexpr const char* version = \"${_v_version}\";\n"
+        "static constexpr const char* description = \"${_v_description}\";\n"
+        "static constexpr const char* arch = \"${_v_arch}\";\n"
+        "static constexpr int default_enabled = ${_v_default};\n"
+        "}  // namespace rt_plugin_meta_${_ns}\n\n")
+    list(APPEND RTUNNEL_PLUGIN_META_IDS "${pid}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${pjson}")
 endforeach()
-foreach(g scan nmap)
-    set_target_properties(rtunnel_lan_${g}_plugin PROPERTIES
-                          OUTPUT_NAME lan-${g}
-                          LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/lan-${g}")
-    add_custom_command(TARGET rtunnel_lan_${g}_plugin POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/lan-${g}/plugin.json"
-                "${CMAKE_BINARY_DIR}/plugins/lan-${g}/plugin.json"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/lan-${g}/README.md"
-                "${CMAKE_BINARY_DIR}/plugins/lan-${g}/README.md")
-endforeach()
+file(APPEND "${RTUNNEL_PLUGIN_META_HDR}" "// end of generated plugin metadata\n")
 
-# ---- 插件统一发布规范（与宿主构建类型解耦）------------------------------------
-# 插件是独立分发的产物，不该跟着宿主工程的优化级别走：以前 x86_64 插件按 Release
-# 出 -O3、ARM 插件按 MinSizeRel 出 -Os，同一个插件两种体积口径。这里固定成
-# 「非 Debug 一律 -Os + 分节 + gc-sections」，Debug 保留 -O0 方便排查。
-# strip 不在这里做：构建树要留着符号跑 UI 用例和回溯，发布/进包时由
-# deploy/build_plugins.sh 统一 strip 并校验。
-set(RTUNNEL_PLUGIN_TARGETS
-    rtunnel_sysop_host_plugin rtunnel_sysop_proc_plugin rtunnel_sysop_svc_plugin
-    rtunnel_sysop_sec_plugin rtunnel_sysop_net_plugin rtunnel_sysop_dev_plugin
-    rtunnel_sysinfo_proc_plugin rtunnel_sysinfo_net_plugin rtunnel_sysinfo_storage_plugin
-    rtunnel_sysinfo_metrics_plugin rtunnel_lan_scan_plugin rtunnel_lan_nmap_plugin)
-foreach(t ${RTUNNEL_PLUGIN_TARGETS})
-    target_compile_options(${t} PRIVATE
+function(rtunnel_add_plugin id)
+    cmake_parse_arguments(ARG "" "" "LIBS" ${ARGN})
+    string(REPLACE "-" "_" _tid "${id}")
+    set(_target "rtunnel_${_tid}_plugin")
+    file(GLOB _plugin_srcs CONFIGURE_DEPENDS
+         "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/${id}/*.cpp")
+    if (NOT _plugin_srcs)
+        message(FATAL_ERROR "${id}: 找不到 agent/plugins/${id}/*.cpp")
+    endif()
+    add_library(${_target} MODULE ${_plugin_srcs} ${ARG_UNPARSED_ARGUMENTS})
+    target_include_directories(${_target} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/agent
+        ${CMAKE_CURRENT_SOURCE_DIR}/agent/plugin
+        "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    set_target_properties(${_target} PROPERTIES
+        OUTPUT_NAME "${id}"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/${id}"
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON)
+    target_link_libraries(${_target} dl ${ARG_LIBS})
+    if (NOT CMAKE_CROSSCOMPILING)
+        target_link_options(${_target} PRIVATE
+            -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL)
+    endif()
+    target_compile_options(${_target} PRIVATE
         $<$<NOT:$<CONFIG:Debug>>:-Os>
         $<$<NOT:$<CONFIG:Debug>>:-ffunction-sections>
         $<$<NOT:$<CONFIG:Debug>>:-fdata-sections>)
-    target_link_options(${t} PRIVATE $<$<NOT:$<CONFIG:Debug>>:-Wl,--gc-sections>)
+    target_link_options(${_target} PRIVATE $<$<NOT:$<CONFIG:Debug>>:-Wl,--gc-sections>)
+    add_custom_command(TARGET ${_target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/${id}/plugin.json"
+                "${CMAKE_BINARY_DIR}/plugins/${id}/plugin.json"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/${id}/README.md"
+                "${CMAKE_BINARY_DIR}/plugins/${id}/README.md")
+    set_property(GLOBAL APPEND PROPERTY RTUNNEL_PLUGIN_TARGETS "${_target}")
+    set_property(GLOBAL APPEND PROPERTY RTUNNEL_PLUGIN_IDS "${id}")
+    set(RTUNNEL_PLUGIN_TARGET "${_target}" PARENT_SCOPE)
+endfunction()
+
+# 系统运维按功能拆成多个插件：每个插件只包含自己那组实现 + root helper 客户端。
+set(RTUNNEL_SYSOP_GROUPS host proc svc sec net dev)
+foreach(g ${RTUNNEL_SYSOP_GROUPS})
+    rtunnel_add_plugin(sysop-${g}
+        agent/sysop_${g}.cpp agent/exec_service.cpp agent/root_helper.cpp
+        LIBS crypt)
+    # 插件只用 helper 客户端；服务端引 rtsysop::run，链进来会缺符号
+    target_compile_definitions(${RTUNNEL_PLUGIN_TARGET} PRIVATE
+        RTUNNEL_HELPER_ID="${RTUNNEL_HELPER_ID}" RTUNNEL_PLUGIN_ONLY=1)
 endforeach()
 
-# 版本只有一个来源：plugin.json。kDesc 里的字符串是编译进 .so 的副本，两边不一致时
-# 仓库里显示 1.2.3、设备上却是 1.2.2，排查会绕远路，所以配置期就拦住。
-set(RTUNNEL_PLUGIN_DESCS
-    "sysop-host|agent/plugins/sysop-host/plugin_host.cpp"
-    "sysop-proc|agent/plugins/sysop-proc/plugin_proc.cpp"
-    "sysop-svc|agent/plugins/sysop-svc/plugin_svc.cpp"
-    "sysop-sec|agent/plugins/sysop-sec/plugin_sec.cpp"
-    "sysop-net|agent/plugins/sysop-net/plugin_net.cpp"
-    "sysop-dev|agent/plugins/sysop-dev/plugin_dev.cpp"
-    "sysinfo-proc|agent/plugins/sysinfo-proc/proc_plugin.cpp"
-    "sysinfo-net|agent/plugins/sysinfo-net/net_plugin.cpp"
-    "sysinfo-storage|agent/plugins/sysinfo-storage/storage_plugin.cpp"
-    "sysinfo-metrics|agent/plugins/sysinfo-metrics/plugin_metrics.cpp"
-    "lan-scan|agent/plugins/lan-scan/plugin_lan_scan.cpp"
-    "lan-nmap|agent/plugins/lan-nmap/plugin_lan_nmap.cpp")
-foreach(entry ${RTUNNEL_PLUGIN_DESCS})
-    string(REPLACE "|" ";" parts "${entry}")
-    list(GET parts 0 pid)
-    list(GET parts 1 psrc)
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/${pid}/plugin.json" pjson)
-    string(REGEX MATCH "\"version\"[ \t\r\n]*:[ \t\r\n]*\"([^\"]+)\"" _match "${pjson}")
-    set(pver "${CMAKE_MATCH_1}")
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/${psrc}" psrc_txt)
-    string(REGEX MATCH "const rt_plugin_desc kDesc = \\{([^}]*)\\}" _desc "${psrc_txt}")
-    string(REGEX MATCHALL "\"([^\"]*)\"" _strs "${CMAKE_MATCH_1}")
-    list(LENGTH _strs _n)
-    if (_n LESS 3)
-        message(FATAL_ERROR "${pid}: ${psrc} 里找不到 kDesc 的 id/name/version 三个字符串")
-    endif()
-    list(GET _strs 2 _verline)
-    string(REPLACE "\"" "" pcode_ver "${_verline}")
-    if (NOT pcode_ver STREQUAL pver)
-        message(FATAL_ERROR
-                "${pid}: plugin.json 版本 ${pver} 与 kDesc 里的 ${pcode_ver} 不一致；"
-                "改版本时两处一起改，界面和仓库才对得上")
+# 只读采集插件：进程/网络/分区/监控。核心不再链接这些实现，统一经桥接转插件。
+rtunnel_add_plugin(sysinfo-proc agent/proc_service.cpp)
+rtunnel_add_plugin(sysinfo-net agent/net_service.cpp)
+rtunnel_add_plugin(sysinfo-storage agent/storage_service.cpp agent/storage_jobs.cpp)
+rtunnel_add_plugin(sysinfo-metrics)
+
+# 局域网：发现（内置 TCP/nmap 快扫）与 nmap 场景扫描。
+rtunnel_add_plugin(lan-scan common/net_scan.cpp common/nmap_run.cpp)
+rtunnel_add_plugin(lan-nmap common/nmap_run.cpp common/net_scan.cpp)
+
+# 有 plugin.json 没接入的目录直接报错，避免构建脚本按目录发现却在 CMake 里漏了 target。
+get_property(_plugin_ids GLOBAL PROPERTY RTUNNEL_PLUGIN_IDS)
+foreach(pid ${RTUNNEL_PLUGIN_META_IDS})
+    list(FIND _plugin_ids "${pid}" _idx)
+    if (_idx EQUAL -1)
+        message(FATAL_ERROR "agent/plugins/${pid} 有 plugin.json 但没调用 rtunnel_add_plugin(${pid})")
     endif()
 endforeach()
+get_property(RTUNNEL_PLUGIN_TARGETS GLOBAL PROPERTY RTUNNEL_PLUGIN_TARGETS)
+add_custom_target(rtunnel-plugins DEPENDS ${RTUNNEL_PLUGIN_TARGETS})
 
 add_executable(rtunnel-agent ${RTUNNEL_AGENT_SOURCES})
 target_compile_definitions(rtunnel-agent PRIVATE RTUNNEL_HELPER_ID="${RTUNNEL_HELPER_ID}")
@@ -476,7 +421,7 @@ if (RTUNNEL_AGENT_WEB)
 endif()
 
 add_executable(rtunnel-client client/main.cpp client/client_app.cpp client/shell_client.cpp
-               client/client_repo.cpp client/client_web.cpp client/client_store.cpp)
+               client/client_repo.cpp client/client_plugin.cpp client/client_web.cpp client/client_store.cpp)
 target_include_directories(rtunnel-client PRIVATE
                            "${CMAKE_CURRENT_BINARY_DIR}/generated"
                            "${CMAKE_CURRENT_SOURCE_DIR}/3rd/sqlite3")

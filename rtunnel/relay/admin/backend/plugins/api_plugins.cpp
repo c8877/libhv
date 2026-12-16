@@ -76,6 +76,16 @@ void handlePluginUpload(const AdminDeps& d, const HttpContextPtr& ctx, const std
     adminFileUpload(d, ctx, role, dir);
 }
 
+int handlePluginUploadStatus(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string dir = urlDecode(ctx->param("dir"));
+    if (dir.rfind("plugins/_incoming/", 0) != 0 || dir.size() > 64 ||
+        dir.find("..") != std::string::npos || !adminValidRepoPath(dir)) {
+        apiBad(ctx, "上传目录不合法");
+        return (int)ctx->response->status_code;
+    }
+    return adminUploadStatus(d, ctx);
+}
+
 } // namespace
 
 void handlePluginRepoList(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -345,6 +355,8 @@ void AdminServer::registerPluginRoutes() {
     onRoute(d, "plugin.read", "GET", "/api/v1/plugins/:id/download", ::handlePluginRepoDownload);
     onRoute(d, "plugin.write", "POST", "/api/v1/plugins/commit", ::handlePluginCommit);
     onRoleRoute(d, "plugin.write", "POST", "/api/v1/plugins/upload/:name", ::handlePluginUpload);
+    onRouteAsync(d, "plugin.write", "GET", "/api/v1/plugins/upload-status/:name",
+                 ::handlePluginUploadStatus);
     onRoute(d, "plugin.write", "DELETE", "/api/v1/plugins/:id", ::handlePluginRepoDelete);
     onRoute(d, "plugin.write", "POST", "/api/v1/plugins/deploy", ::handlePluginDeploy);
     onRoute(d, "plugin.write", "POST", "/api/v1/plugins/jobs/:id/cancel", ::handlePluginJobCancel);

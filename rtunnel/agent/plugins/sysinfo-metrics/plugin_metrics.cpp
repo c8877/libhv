@@ -4,6 +4,7 @@
 // 迁移到插件后由插件自己起一个采样线程，配置落在插件数据目录 series.json，
 // 核心只通过 plugin_call 访问；relay 不再保留 METRICS_* 专用帧与配置同步表。
 #include "rt_plugin.h"
+#include "plugin_meta_generated.h"
 #include "rt_plugin_json.hpp"
 
 #include "cpputil/json.hpp"
@@ -1224,15 +1225,15 @@ const char* kUi = R"JSON({
 
 const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
-    "sysinfo-metrics",
-    "系统监控",
-    "1.0.0",
-    "采样曲线、采样配置与进程/网卡/串口指标采集",
+    rt_plugin_meta_sysinfo_metrics::id,
+        rt_plugin_meta_sysinfo_metrics::name,
+        rt_plugin_meta_sysinfo_metrics::version,
+        rt_plugin_meta_sysinfo_metrics::description,
     kUi,
     kOps,
-    "all",
+    rt_plugin_meta_sysinfo_metrics::arch,
     nullptr,
-    1,
+    rt_plugin_meta_sysinfo_metrics::default_enabled,
     __DATE__,
 };
 

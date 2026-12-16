@@ -33,7 +33,6 @@ SRC_DIR="$ROOT/rtunnel/deploy/agent"
 LITE="${RTUNNEL_PKG_AGENT:-$DEPLOY/agent/bin/rtunnel-agent}"
 WEB="${RTUNNEL_PKG_AGENT_WEB:-$DEPLOY/agent-web/bin/rtunnel-agent}"
 HELPER="${RTUNNEL_PKG_HELPER:-$DEPLOY/agent/bin/rtunnel-agent-root}"
-PLUGINS="${RTUNNEL_PKG_PLUGINS:-$DEPLOY/agent/plugins}"
 # 设备包里的 client 必须与目标架构一致：它只是“自举/排障”用的附赠品，
 # 塞错架构既不能执行又白白撑大包（x86_64 静态 client 压缩后约 300 KiB）。
 #   RTUNNEL_PKG_CLIENT=<path>  指定要带进去的 client
@@ -45,6 +44,18 @@ PLUGINS="${RTUNNEL_PKG_PLUGINS:-$DEPLOY/agent/plugins}"
 
 ARCH="${RTUNNEL_ARCH:-$(uname -m)}"
 WANT_ARCH=$(pkg_norm_arch "$ARCH")
+# 随包插件默认取统一构建入口（build_plugins.sh）按架构输出的目录；
+# 兼容沿用旧的 <DEPLOY>/agent/plugins 暂存位置。
+if [ -z "${RTUNNEL_PKG_PLUGINS:-}" ]; then
+    for cand in "$ROOT/build/deploy/plugins-$WANT_ARCH/plugins" "$DEPLOY/agent/plugins" \
+                "$DEPLOY/agent-web/plugins"; do
+        if [ -d "$cand" ] && find "$cand" -name 'lib*.so' -type f -print -quit 2>/dev/null | grep -q .; then
+            PLUGINS="$cand"
+            break
+        fi
+    done
+fi
+PLUGINS="${PLUGINS:-${RTUNNEL_PKG_PLUGINS:-$DEPLOY/agent/plugins}}"
 ARCH_HINT=("ARM 包：先跑 build_mp135.sh（它会把交叉产物放回 build/deploy/agent{,-web}）"
            "本机架构：显式指到宿主静态产物，例如"
            "  RTUNNEL_PKG_AGENT=$ROOT/build_static/bin/rtunnel-agent-noweb"
@@ -150,6 +161,12 @@ make_one() {
         mkdir -p "$d/plugins"
         cp -a "$PLUGINS/." "$d/plugins/"
         while IFS= read -r so; do
+            # 插件与 agent 必须同架构：防止把上一次另一种架构构建的暂存目录塞进包里
+            got=$(pkg_elf_arch "$so")
+            [ "$got" = "$WANT_ARCH" ] || {
+                echo "插件架构不符: $so 是 $got，目标是 $WANT_ARCH（先跑 build_plugins.sh --arch $WANT_ARCH）" >&2
+                exit 1
+            }
             pkg_strip_bin "$so"
         done < <(find "$d/plugins" -type f -name 'lib*.so')
     fi

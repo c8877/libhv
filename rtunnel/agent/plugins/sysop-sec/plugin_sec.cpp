@@ -3,6 +3,7 @@
 // 一个插件只负责一组 op，安装/卸载/重载互不影响；ABI 与调用约定见
 // agent/plugin/rt_plugin.h，界面由 ui_json 描述。
 #include "rt_plugin.h"
+#include "plugin_meta_generated.h"
 #include "rt_plugin_json.hpp"
 #include "sysop_groups.hpp"
 
@@ -328,15 +329,15 @@ const char* kUi = R"JSON({
 
 const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
-    "sysop-sec",
-    "安全与账号",
-    "1.2.7",
-    "防火墙规则、账号列表与锁定、口令校验",
+    rt_plugin_meta_sysop_sec::id,
+        rt_plugin_meta_sysop_sec::name,
+        rt_plugin_meta_sysop_sec::version,
+        rt_plugin_meta_sysop_sec::description,
     kUi,
     kOps,
-    "all",
+    rt_plugin_meta_sysop_sec::arch,
     nullptr,
-    1,
+    rt_plugin_meta_sysop_sec::default_enabled,
     __DATE__,
 };
 

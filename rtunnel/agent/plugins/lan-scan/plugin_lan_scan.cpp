@@ -4,6 +4,7 @@
 // 深度的端口/服务/脚本扫描在 lan-nmap 插件里。两件事分开的理由：一个零依赖、
 // 几秒出结果；一个依赖 nmap、可能跑几分钟。
 #include "rt_plugin.h"
+#include "plugin_meta_generated.h"
 #include "rt_plugin_json.hpp"
 
 #include "common/net_scan.hpp"
@@ -267,15 +268,15 @@ json doScan(const json& p) {
 extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugin_entry(void) {
     static const rt_plugin_desc kDesc = {
         2,
-        "lan-scan",
-        "局域网发现",
-        "1.0.3",
-        "经设备扫描其所在网段，找出开着指定端口的主机",
+        rt_plugin_meta_lan_scan::id,
+        rt_plugin_meta_lan_scan::name,
+        rt_plugin_meta_lan_scan::version,
+        rt_plugin_meta_lan_scan::description,
         kUi,
         kOps,
-        "all",
+        rt_plugin_meta_lan_scan::arch,
         nullptr,
-        1,
+        rt_plugin_meta_lan_scan::default_enabled,
         __DATE__,
     };
     return &kDesc;

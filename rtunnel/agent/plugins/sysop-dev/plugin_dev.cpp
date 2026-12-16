@@ -3,6 +3,7 @@
 // 一个插件只负责一组 op，安装/卸载/重载互不影响；ABI 与调用约定见
 // agent/plugin/rt_plugin.h，界面由 ui_json 描述。
 #include "rt_plugin.h"
+#include "plugin_meta_generated.h"
 #include "rt_plugin_json.hpp"
 #include "sysop_groups.hpp"
 
@@ -1343,15 +1344,15 @@ const char* kUi = R"JSON({
 
 const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
-    "sysop-dev",
-    "外设",
-    "1.5.0",
-    "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI、串口配置与控制台",
+    rt_plugin_meta_sysop_dev::id,
+        rt_plugin_meta_sysop_dev::name,
+        rt_plugin_meta_sysop_dev::version,
+        rt_plugin_meta_sysop_dev::description,
     kUi,
     kOps,
-    "all",
+    rt_plugin_meta_sysop_dev::arch,
     nullptr,
-    1,
+    rt_plugin_meta_sysop_dev::default_enabled,
     __DATE__,
 };
 

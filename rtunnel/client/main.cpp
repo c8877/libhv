@@ -1,5 +1,6 @@
 #include "client_app.hpp"
 #include "client_repo.hpp"
+#include "client_plugin.hpp"
 #include "hversion.h"
 
 #include <string.h>
@@ -14,6 +15,10 @@ int main(int argc, char** argv) {
     // 文件仓库子命令：纯 HTTP(S)，不建立隧道
     if (argc >= 2 && strcmp(argv[1], "repo") == 0) {
         return clientRepoMain(argc - 1, argv + 1);
+    }
+    // 插件仓库子命令：发布/入库/部署/查询，同样只走 HTTP(S)
+    if (argc >= 2 && strcmp(argv[1], "plugin") == 0) {
+        return clientPluginMain(argc - 1, argv + 1);
     }
     ClientApp app;
     return app.run(argc, argv);

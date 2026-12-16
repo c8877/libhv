@@ -3,6 +3,7 @@
 // 一个插件只负责一组 op，安装/卸载/重载互不影响；ABI 与调用约定见
 // agent/plugin/rt_plugin.h，界面由 ui_json 描述。
 #include "rt_plugin.h"
+#include "plugin_meta_generated.h"
 #include "rt_plugin_json.hpp"
 #include "sysop_groups.hpp"
 
@@ -307,15 +308,15 @@ const char* kUi = R"JSON({
 
 const rt_plugin_desc kDesc = {
     RT_PLUGIN_ABI,
-    "sysop-proc",
-    "诊断与跟踪",
-    "1.3.5",
-    "诊断命令与 strace；进程表已并入「进程快照」",
+    rt_plugin_meta_sysop_proc::id,
+        rt_plugin_meta_sysop_proc::name,
+        rt_plugin_meta_sysop_proc::version,
+        rt_plugin_meta_sysop_proc::description,
     kUi,
     kOps,
-    "all",
+    rt_plugin_meta_sysop_proc::arch,
     nullptr,
-    1,
+    rt_plugin_meta_sysop_proc::default_enabled,
     __DATE__,
 };
 
