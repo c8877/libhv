@@ -30,7 +30,7 @@ cmake -S . -B build_mp135 \
 cmake --build build_mp135 -j"$(nproc)" --target rtunnel-agent rtunnel-agent-noweb rtunnel-agent-root rtunnel-client \
     rtunnel_sysop_host_plugin rtunnel_sysop_proc_plugin rtunnel_sysop_svc_plugin rtunnel_sysop_sec_plugin \
     rtunnel_sysop_net_plugin rtunnel_sysop_dev_plugin rtunnel_sysinfo_proc_plugin rtunnel_sysinfo_net_plugin \
-    rtunnel_sysinfo_storage_plugin rtunnel_lan_scan_plugin rtunnel_lan_nmap_plugin
+    rtunnel_sysinfo_storage_plugin rtunnel_sysinfo_metrics_plugin rtunnel_lan_scan_plugin rtunnel_lan_nmap_plugin
 
 mkdir -p build/deploy/agent/bin build/deploy/agent/service \
          build/deploy/agent-web/bin build/deploy/agent-web/service
