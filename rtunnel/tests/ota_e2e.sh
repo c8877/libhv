@@ -39,6 +39,8 @@ tar -C "$T" -xzf "$PKG"
 PKGROOT="$T/rtunnel-agent-$VER-$ARCH"
 RTUNNEL_CONF_DIR="$T/etc" sh "$PKGROOT/install.sh" \
     --pkg-dir "$PKGROOT" --variant lite --version "$VER" --prefix "$T/agent" --no-units >/dev/null
+SLOT0=$(readlink "$T/agent/bin/rtunnel-agent")
+[ "$SLOT0" = "rtunnel-agent-a" ] || { echo "initial slot mismatch: $SLOT0"; exit 1; }
 
 echo "== relay $RP / admin $AP"
 e2e_start_relay admintok
@@ -73,9 +75,10 @@ done
 
 echo "status: $ST"
 [ "$ST" = "success" ] || { echo "OTA failed"; tail -30 "$T/agent.log"; exit 1; }
-[ "$(readlink "$T/agent/bin/rtunnel-agent")" = "rtunnel-agent-lite-$VER" ] || { echo "symlink mismatch"; exit 1; }
+[ "$(readlink "$T/agent/bin/rtunnel-agent")" = "rtunnel-agent-b" ] || { echo "symlink mismatch"; exit 1; }
 [ "$("$T/agent/bin/rtunnel-agent" --version)" = "$VER" ] || { echo "version mismatch"; exit 1; }
 [ ! -f "$T/agent/state/pending" ] || { echo "pending not cleared"; exit 1; }
+[ "$(cut -f1 "$T/agent/state/slot-b")" = "$VER" ] || { echo "slot-b metadata missing"; exit 1; }
 curl -fsS -b "$T/cookie" "http://127.0.0.1:$AP/api/v1/agents" | grep -q "\"$VER\"" || {
     echo "relay did not report $VER"; exit 1
 }
@@ -103,5 +106,5 @@ for _ in $(seq 1 30); do
 done
 echo "wrong-arch status: $ST"
 [ "$ST" = "failed" ] || { echo "wrong arch was not rejected"; exit 1; }
-[ "$(readlink "$T/agent/bin/rtunnel-agent")" = "rtunnel-agent-lite-$VER" ] || { echo "symlink changed"; exit 1; }
+[ "$(readlink "$T/agent/bin/rtunnel-agent")" = "rtunnel-agent-b" ] || { echo "symlink changed"; exit 1; }
 echo "WRONG ARCH REJECT PASS"

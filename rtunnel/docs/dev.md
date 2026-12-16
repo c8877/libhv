@@ -150,7 +150,7 @@ rtunnel/tests/ui/run-ui.sh list            # 列出全部套件
 三个组件同一套包格式，解压出一层 `rtunnel-<component>-<ver>-<arch>/`：
 
 ```
-bin/            版本化二进制 + 软链 + agent-boot-check.sh
+bin/            实体二进制（relay/agent 为 a/b 槽，client 版本化）+ 软链 + agent-boot-check.sh
 etc/            默认配置
 service/        systemd unit（可选）
 install.sh      只做文件操作：校验 manifest/版本/SHA256SUMS → 原子切软链

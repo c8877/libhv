@@ -204,7 +204,7 @@ A/C 支持最多 8 个 relay 地址，顺序即优先级，按序尝试并保持
 「默认端口与文件位置」维护；包内布局与 `install.sh` 契约见
 [`design/deploy-packages.md`](design/deploy-packages.md) §1、§4、§5。
 
-三个组件都是「实体二进制 + 当前软链」的布局（relay 为 a/b 双槽互切，agent/client 为版本化命名），只有 relay 主动监听；自举只需要
+三个组件都是「实体二进制 + 当前软链」的布局（relay 与 agent 为 a/b 双槽互切，client 为版本化命名），只有 relay 主动监听；自举只需要
 `rtunnel-client`：`rt-bootstrap.sh` 取 `packages/<组件>/latest/<arch>.json` → 下载 →
 校验 sha256 → 解包 → `install.sh`。命令见 [`dev.md`](dev.md)。
 

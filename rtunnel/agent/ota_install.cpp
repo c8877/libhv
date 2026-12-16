@@ -450,7 +450,8 @@ void AgentApp::handleOtaApply(const rtnp::Frame* f) {
             ack(false, NULL, e);
             return;
         }
-        std::string installed = app_prefix_ + "/bin/rtunnel-agent-" + m.variant + "-" + version;
+        // A/B 槽位布局下目标以 install.sh 的 INSTALLED= 为准；兜底走当前软链
+        std::string installed = app_prefix_ + "/bin/rtunnel-agent";
         size_t ip = log.find("INSTALLED=");
         if (ip != std::string::npos) {
             size_t start = ip + 10;

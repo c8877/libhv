@@ -103,6 +103,26 @@ done
 BIN=$PREFIX/bin
 STATE=$PREFIX/state
 
+# A/B 槽位：软链指向当前槽，新版本写入空闲槽；每个槽的版本/变体/helper_id
+# 记录在 state/slot-a|b（第一行 version<TAB>variant<TAB>helper_id）。
+slot_meta_field() {  # target field_no
+    case "$1" in
+        rtunnel-agent-a) _mf=$STATE/slot-a ;;
+        rtunnel-agent-b) _mf=$STATE/slot-b ;;
+        *) return 0 ;;
+    esac
+    [ -f "$_mf" ] || return 0
+    cut -f"$2" "$_mf" 2>/dev/null | head -n 1
+}
+
+# 状态文件写入：root 装过的文件属主是 root，OTA 以运行用户执行时直接覆盖会
+# Permission denied，先删旧文件再写；写完由安装流程统一交给运行用户。
+state_write() {
+    # $1 文件名，$2 内容（printf 格式已展开）
+    rm -f "$1" 2>/dev/null || true
+    printf '%s' "$2" > "$1" 2>/dev/null || echo "警告: 无法写 $1" >&2
+}
+
 # 两条 unit 固定使用 rtunnel；安装期的路径检查也按这个账号判断可写性。
 RUN_USER=${RTUNNEL_AGENT_USER:-rtunnel}
 [ "$RUN_USER" = rtunnel ] || { echo "unit 固定使用 rtunnel，不能设置 RTUNNEL_AGENT_USER=$RUN_USER" >&2; exit 2; }
@@ -201,10 +221,22 @@ fi
 
 if [ "$ACTION" = status ]; then
     cur=$(inst_current_target "$BIN/rtunnel-agent")
+    cur=${cur##*/}
     echo "prefix:   $PREFIX"
-    echo "current:  ${cur:-未安装}"
+    if [ -n "$cur" ]; then
+        cur_ver=$(slot_meta_field "$cur" 1)
+        cur_var=$(slot_meta_field "$cur" 2)
+        if [ -z "$cur_ver" ]; then
+            cur_ver=$("$BIN/rtunnel-agent" --version 2>/dev/null | tr -d '\r\n' || true)
+        fi
+        echo "current:  $cur${cur_ver:+ ($cur_ver${cur_var:+, $cur_var})}"
+    else
+        echo "current:  未安装"
+    fi
     if [ -f "$STATE/previous" ]; then
-        echo "previous: $(cut -f1 "$STATE/previous")"
+        prev=$(cut -f1 "$STATE/previous")
+        prev_ver=$(slot_meta_field "$prev" 1)
+        echo "previous: $prev${prev_ver:+ ($prev_ver)}"
     fi
     if [ -f "$STATE/pending" ]; then
         echo "pending:  $(cat "$STATE/pending")"
@@ -222,7 +254,14 @@ if [ "$ACTION" = check ]; then
 fi
 
 if [ "$ACTION" = rollback ]; then
+    old_cur=$(inst_current_target "$BIN/rtunnel-agent")
+    old_cur=${old_cur##*/}
     inst_rollback "$BIN" rtunnel-agent "$STATE/previous" || exit 4
+    new_cur=$(inst_current_target "$BIN/rtunnel-agent")
+    new_cur=${new_cur##*/}
+    if [ -n "$old_cur" ] && [ "$old_cur" != "$new_cur" ]; then
+        state_write "$STATE/previous" "$(printf '%s\t%s\n' "$old_cur" "$UNIT")"
+    fi
     rm -f "$STATE/pending"
     echo "已回滚到 $(inst_current_target "$BIN/rtunnel-agent")；执行 systemctl restart $UNIT 生效"
     exit 0
@@ -256,7 +295,13 @@ if [ -z "$VERSION" ]; then
 fi
 [ -n "$VERSION" ] || { echo "缺少 --version，且 manifest.json 里没有版本" >&2; exit 2; }
 
-NEW_TARGET=rtunnel-agent-$VARIANT-$VERSION
+# A/B 槽位：写入当前软链没指向的那一槽（旧版本化实体存在时视为未占槽，写 a）
+CUR_TARGET=$(inst_current_target "$BIN/rtunnel-agent")
+CUR_TARGET=${CUR_TARGET##*/}
+case "$CUR_TARGET" in
+    rtunnel-agent-a) NEW_TARGET=rtunnel-agent-b ;;
+    *) NEW_TARGET=rtunnel-agent-a ;;
+esac
 SRC=$PKG_DIR/bin/rtunnel-agent
 [ -f "$SRC" ] || { echo "包内缺少 bin/rtunnel-agent" >&2; exit 4; }
 [ -f "$PKG_DIR/etc/$CONF" ] || { echo "包内缺少 etc/$CONF" >&2; exit 4; }
@@ -418,10 +463,9 @@ fi
 
 mkdir -p "$BIN" "$STATE" "$PREFIX/service"
 
-OLD_TARGET=$(readlink "$BIN/rtunnel-agent" 2>/dev/null || true)
-OLD_TARGET=${OLD_TARGET##*/}
+OLD_TARGET=$CUR_TARGET
 
-# 1. 版本化二进制：先写临时名再 rename，绝不覆盖正在执行的 inode
+# 1. A/B 槽位：先写临时名再 rename，绝不覆盖正在执行的 inode
 tmp=$BIN/.$NEW_TARGET.tmp.$$
 cp "$SRC" "$tmp"
 chmod 0755 "$tmp"
@@ -653,14 +697,6 @@ if [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/
 fi
 
 # 5. 状态：pending 先落盘，symlink 是事务提交点
-#    root 安装会用 root 身份创建这些文件；OTA 以运行用户执行时如果直接写会
-#    Permission denied（目录属于 rtunnel，但文件属于 root）。写前先删旧文件，
-#    写完统一交给运行用户，保证下一次 OTA 能覆盖。
-state_write() {
-    # $1 文件名，$2 内容（printf 格式已展开）
-    rm -f "$1" 2>/dev/null || true
-    printf '%s' "$2" > "$1" 2>/dev/null || echo "警告: 无法写 $1" >&2
-}
 if [ -n "$OLD_TARGET" ] && [ "$OLD_TARGET" != "$NEW_TARGET" ]; then
     state_write "$STATE/previous" "$(printf '%s\t%s\n' "$OLD_TARGET" "$UNIT")"
     state_write "$STATE/pending" "$(printf '%s\t%s\t0\t0\n' "$OLD_TARGET" "$NEW_TARGET")"
@@ -668,6 +704,12 @@ else
     rm -f "$STATE/previous" "$STATE/pending"
 fi
 state_write "$STATE/unit" "$(printf '%s\n' "$UNIT")"
+case "$NEW_TARGET" in
+    rtunnel-agent-a) slot_meta=$STATE/slot-a ;;
+    rtunnel-agent-b) slot_meta=$STATE/slot-b ;;
+    *) slot_meta= ;;
+esac
+[ -n "$slot_meta" ] && state_write "$slot_meta" "$(printf '%s\t%s\t%s\n' "$VERSION" "$VARIANT" "$HELPER_ID")"
 if [ "$(id -u)" = 0 ] && [ "$RUN_USER" != root ] && id -u "$RUN_USER" >/dev/null 2>&1; then
     chown -R "$RUN_USER:$RUN_USER" "$STATE" 2>/dev/null || true
 fi

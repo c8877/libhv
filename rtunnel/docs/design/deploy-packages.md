@@ -105,7 +105,8 @@ rt-bootstrap.sh --component relay --version latest
   ├─ tar -xzf → rtunnel-relay-<ver>-<arch>/
   └─ install.sh（零参数：包目录=解压目录）
        ├─ manifest 架构/版本自检 + SHA256SUMS 核对
-       ├─ 写空闲 A/B 槽（bin/rtunnel-relay-a|b），原子切换 rtunnel-relay 软链
+       ├─ relay：写空闲 A/B 槽（bin/rtunnel-relay-a|b），原子切换 rtunnel-relay 软链
+       │  agent：写空闲 A/B 槽（bin/rtunnel-agent-a|b），写槽位元数据/previous/pending 后切软链
        ├─ 自举副本 bin/rtunnel-client、install.sh 副本
        ├─ unit 渲染并 enable，--start/--restart 才动服务
        └─ 重启后健康检查失败 → 自动回滚一次（退出 7）
@@ -115,11 +116,13 @@ rt-bootstrap.sh --component relay --version latest
 
 ```
 /opt/rtunnel/<component>/
-├── bin/rtunnel-relay-a|b      relay 的两个槽位（relay 用）
-├── bin/<component>-<ver>      版本化实体（agent/client 用）
-├── bin/<component> -> …       当前版本
+├── bin/rtunnel-relay-a|b      relay 的两个槽位
+├── bin/rtunnel-agent-a|b      agent 的两个槽位（variant 与版本记在 state/slot-a|b）
+├── bin/<component>-<ver>      版本化实体（client 用）
+├── bin/<component> -> …       当前版本/当前槽
 ├── bin/rtunnel-client         自举副本（relay/agent 包）
-├── state/previous             上一版，供 --rollback
+├── state/previous             上一槽/上一版，供 --rollback
+├── state/pending              agent OTA 待确认（boot-check 计数与自动回滚）
 ├── install.sh                 日常 --status/--rollback
 └── service/<unit>
 /etc/rtunnel/relay.env         只在新装时写示例

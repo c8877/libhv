@@ -25,12 +25,15 @@ relay 下发安装指令，统一记录在 `tasks`（`kind: "ota"`）。任务�
    `--version` 自检（`verifying`）→ ACK `verified`（`installing`）。
 5. **安装**：非 root agent 先检查 root helper/unit 的可信路径、兼容指纹和健康状态；若需要更新
    helper 或 unit，则不切换主程序、返回「请通过部署页以 root 重装」。兼容时仅安装主程序与
-   boot-check，写 `state/previous` 和 `state/pending`，最后原子切软链；不修改 root 程序或 unit。
+   boot-check：按当前软链指向选择空闲槽，写入 `bin/rtunnel-agent-a|b`，把版本/变体/helper_id
+   记入 `state/slot-a|b`，写 `state/previous` 和 `state/pending`，最后原子切软链；不修改 root
+   程序或 unit。
 6. **重启**：ACK `installed` 写出后主进程退出，由主 unit 的 `Restart=always` 重启，
    无须 sudo 或开放服务重启权限（`confirming`）。
 7. **确认**：新 agent 启动时 `ExecStartPre=agent-boot-check.sh` 计数；AUTH_OK 后校验 root helper
    的兼容指纹与健康状态，通过后上报 SYSINFO（版本、helper_id、helper_ok、caps.arch）并清 pending。
-   relay 必须同时看到目标版本和本次上线的 helper_ok 才能标记 `success`。
+   pending 里的目标就是槽位名，`clearOtaPending` 通过 `/proc/self/exe` 的文件名确认当前确实是
+   新槽；relay 必须同时看到目标版本和本次上线的 helper_ok 才能标记 `success`。
 
 状态：`scheduled → queued → running → success`；OTA 的阶段记在 `progress.phase`：
 `verifying`（版本校验）→ `installing`（安装）→ `confirming`（等待重启确认），
@@ -44,10 +47,11 @@ relay 下发安装指令，统一记录在 `tasks`（`kind: "ota"`）。任务�
 | 包校验/解包/`--version` 自检失败 | 不动现场，旧版继续跑 |
 | `install.sh` 失败 | 软链还没切换（切换是最后一步），旧版继续跑 |
 | root helper/unit 需要升级、路径可被 `rtunnel` 改写或服务不健康 | 安装前拒绝且不切主程序，必须从部署页以 root 重装 |
-| 新版本连续 3 次没起来、连不上 relay 或 root helper 确认失败 | `agent-boot-check.sh` 把主程序软链切回 `state/previous`，任务显示确认失败；不会改动 root helper |
+| 新版本连续 3 次没起来、连不上 relay 或 root helper 确认失败 | `agent-boot-check.sh` 把主程序软链切回 pending 记录的上一槽（`state/previous` 同值），任务显示确认失败；不会改动 root helper |
 | 手动回滚 | `/opt/rtunnel/agent/install.sh --rollback`，然后重启服务 |
 
-设备只保留当前和上一个二进制（回滚只需要这两个），更早的版本安装时清理。
+主程序固定两个槽位 `bin/rtunnel-agent-a|b`，软链 `bin/rtunnel-agent` 指向当前槽；
+`state/slot-a|b` 分别记录槽内二进制的 version/variant/helper_id，`state/previous` 记录上一槽。
 查看当前/上一版本：`/opt/rtunnel/agent/install.sh --status`。
 
 ## 前置条件与限制

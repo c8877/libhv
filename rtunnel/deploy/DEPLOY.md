@@ -191,7 +191,7 @@ AUTH 一直指纹不匹配）。运行时只读这个文件，`arch`/`hostname` 
 ### 3. 验证（必须做，别只看 install 返回 ok）
 
 ```bash
-readlink /opt/rtunnel/agent/bin/rtunnel-agent        # 指向新版本
+readlink /opt/rtunnel/agent/bin/rtunnel-agent        # 指向当前槽位 rtunnel-agent-a|b
 /opt/rtunnel/agent/bin/rtunnel-agent --version       # 版本号
 systemctl is-active rtunnel-agent                    # active
 cat /opt/rtunnel/agent/state/pending                 # 应为 cleared

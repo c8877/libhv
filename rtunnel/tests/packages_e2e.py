@@ -256,6 +256,30 @@ def main():
         e2e.check("bootstrap: agent 版本正确", out.strip() == VER, out.strip())
         e2e.check("bootstrap: 无 unit 安装不创建 root helper 执行目录",
                   not os.path.exists(os.path.join(p_agent, "bin/rtunnel-agent-root")), "")
+        e2e.check("bootstrap: agent 安装为 a/b 槽位（首次指向 a 槽）",
+                  os.readlink(os.path.join(p_agent, "bin/rtunnel-agent")) == "rtunnel-agent-a" and
+                  os.path.isfile(os.path.join(p_agent, "bin/rtunnel-agent-a")), "")
+        with open(os.path.join(p_agent, "state/slot-a")) as f:
+            slot_meta = f.read()
+        e2e.check("bootstrap: agent 槽位元数据记录版本与变体",
+                  VER in slot_meta and "lite" in slot_meta, slot_meta)
+        rc, out = run([os.path.join(p_agent, "install.sh"), "--status", "--prefix", p_agent], env)
+        e2e.check("install: agent --status 显示当前槽与版本",
+                  rc == 0 and "rtunnel-agent-a" in out and VER in out, out)
+
+        # 再次安装同版本：写空闲 b 槽并留下 pending；boot-check 连续启动失败后切回 a 槽
+        rc, out = run(["bash", os.path.join(ROOT, "rtunnel/deploy/rt-bootstrap.sh"),
+                       "--component", "agent", "--version", "latest", "--arch", "x86_64",
+                       "--variant", "lite", "--prefix", p_agent, "--no-units"], env_enrolled)
+        e2e.check("bootstrap: agent 第二次安装切到 b 槽",
+                  rc == 0 and os.readlink(os.path.join(p_agent, "bin/rtunnel-agent")) == "rtunnel-agent-b" and
+                  os.path.isfile(os.path.join(p_agent, "state/pending")), out[-300:])
+        env_bc = dict(env, RTUNNEL_AGENT_PREFIX=p_agent, OTA_BOOT_TRIES="3")
+        for _ in range(4):
+            rc, out = run([os.path.join(p_agent, "bin/agent-boot-check.sh")], env_bc)
+        e2e.check("boot-check: 连续启动失败回滚到上一槽并清 pending",
+                  rc == 0 and os.readlink(os.path.join(p_agent, "bin/rtunnel-agent")) == "rtunnel-agent-a" and
+                  not os.path.exists(os.path.join(p_agent, "state/pending")), out)
         e2e.check("bootstrap: agent 带自举 client",
                   os.path.isfile(os.path.join(p_agent, "bin/rtunnel-client")), "")
 

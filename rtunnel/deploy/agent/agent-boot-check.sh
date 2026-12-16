@@ -1,6 +1,7 @@
 #!/bin/sh
 # OTA 启动看门狗（systemd ExecStartPre）。
 # pending 由 install.sh 在切软链前写入：prev <TAB> new <TAB> attempts <TAB> ts
+# prev/new 是 A/B 槽位名（rtunnel-agent-a|b，旧布局为版本化文件名）。
 # 连续 OTA_BOOT_TRIES 次都没等到 agent 自己清掉 pending，就把软链切回 prev。
 set -u
 
@@ -43,6 +44,9 @@ if [ "$tries" -gt "$MAX" ]; then
         rm -f "$tmp"
         if ln -s "$prev" "$tmp" 2>/dev/null; then
             mv -f "$tmp" "$LINK"
+            unit=$(cat "$STATE/unit" 2>/dev/null || true)
+            [ -n "$unit" ] || unit=rtunnel-agent.service
+            printf '%s\t%s\n' "$new" "$unit" > "$STATE/previous" 2>/dev/null || true
             log "rollback $new -> $prev after $((tries - 1)) starts"
         else
             log "rollback link create failed ($new -> $prev)"
