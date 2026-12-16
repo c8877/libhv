@@ -137,7 +137,8 @@ cmake --build build_static --target rtunnel-agent rtunnel-agent-noweb rtunnel-cl
 4. 需要确认时再 `systemctl restart rtunnel-agent`，一般第 3 步已经重启过
 
 `install.sh` 只在配置不存在时写 `/opt/data/etc/rtunnel-agent.json`，升级不会覆盖现有能力配置；
-旧版本目录保留，软链切到新版本，`--rollback` 可退回。启动前它会检查 args 里有没有
+新版本写入空闲的 A/B 槽（`bin/rtunnel-agent-a|b`），原子切换 `bin/rtunnel-agent` 软链，旧的
+版本化二进制会被清理；`state/previous` 记录上一槽，`--rollback` 可退回。启动前它会检查 args 里有没有
 `--server` 与 `--dtk-file`，缺了直接报错（不然会装成功但连不上）；全新设备可以用
 `sudo sh install.sh --relay HOST:PORT --dtk-file FILE` 就地写入 args 并启动。
 

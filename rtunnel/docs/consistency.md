@@ -562,7 +562,7 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 | P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | 全部已处理 | 直接决定“装没装上”和“包里是不是新页面” |
 | P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | 全部已处理 | 协议与通道分叉，改动时容易只改一半 |
 | P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | 全部已处理 | 纯可维护性，改动面大但风险低 |
-| P3 | 第 2、3 节其余条目；A26 串口旧实现合并 | B2/B3/B4/B5/C1/C2/C3/A26 已处理 | 文档与流程、功能入口收敛，随手可做 |
+| P3 | 第 2、3 节其余条目；A26 串口旧实现合并；第 8 节文档漂移与旧兼容分支 | B2/B3/B4/B5/C1/C2/C3/A26 已处理；第 8 节 G1–G4 已更正、G5–G7 待决策 | 文档与流程、功能入口收敛，随手可做 |
 
 验收方式（建议固化成脚本或 CI 步骤）：
 
@@ -686,3 +686,27 @@ PY
 - **单测**：新增 `tests/common_util_test.cpp`（`rtunnel-common-util-test`，接入 CMake/CI/`dev.md`）覆盖引号转义、安全参数判定、URL 编解码往返与非法 `%`、递归建目录（已存在/遇到普通文件失败/错误文案）、递归删除不跟随符号链接。
 - **插件打包入口收成一份**：`build_mp135.sh` 原来直接调 `deploy/stage_plugins.sh` 收集插件（不校验导出符号/架构/libhv 依赖，且与 `build_plugins.sh` 的 `plugins/<id>` 布局不一致），改成两次调用 `deploy/build_plugins.sh --arch armv7l --out build/deploy/agent{,-web}`，删除 `stage_plugins.sh`；`AGENTS.md` 与 `plugin-dev.md` 同步。
 - **保留项**：各文件的 `nowMs()` 语义不同（`api_plugin_rpc_ws` 用 `steady_clock` 单调时间、`plugin_meta` 秒精度、`event_bus`/`plugin_manager` 系统时钟），合并会改语义，保留；`deploy_util.cpp:dEnsureDir` 是“单层目录 + stat 校验”、`client_store.cpp:ensureDir` 带 chmod 0700 递归，语义与通用 `mkdirs` 不同，也保留。
+
+## 8. 2026-12-16 全盘复查：文档漂移与旧兼容分支
+
+### 8.1 已直接更正的文档漂移
+
+- **G1 AGENTS.md 的首页说明与实现相反**（已更正）：`AGENTS.md:254` 写“登录后的首页 `/` 就是对话页、仪表盘在 `/overview`、`/assistant` 只是重定向”，实际 `router.js:9-10,23` 是 `/` 仪表盘、`/overview` 重定向到 `/`、`/assistant` 渲染 `pages/home.vue`；`tests/ui/admin/dashboard.js:9-15`、`home.js:76-80` 也在断言首页是仪表盘且不嵌 AI 对话。已改成实际路由。
+- **G2 `docs/design/rtunnel.md` 的旧对话页布局**（已更正）：`:777` 路由示例仍写 `#/overview`；`:1491` 仍写“紧凑模式只渲染最近 4 条……避免仪表盘被聊天记录顶长”，但 `AiChat.vue` 已无 compact 模式，助手也不再嵌在仪表盘；`:1517` “历史抽屉在首页和旧 `/assistant` 书签下”改成只在 `/assistant` 使用。
+- **G3 `deploy/DEPLOY.md` agent 升级布局**（已更正）：`:140` 还写“旧版本目录保留，软链切到新版本”，与现在的 A/B 槽（`deploy/agent/install.sh:298-303,720-722` 写空闲槽并清理旧版本化二进制）不符，已按 A/B 槽更新。
+- **G4 `docs/uiue.md:347`**（已更正）：“AI 首页的建议问题”改成“助手页的建议问题”，与首页为仪表盘一致。
+
+### 8.2 待决策的遗留兼容 / 命名问题（未改代码）
+
+| 编号 | 发现 | 证据 | 建议与验收 |
+|---|---|---|---|
+| G5 | **client 仍保留旧串口字段与旧配置格式兼容** | `client/client_app.cpp:1271` status 里保留 `tty` 作为第一条（注释“兼容旧页面”），新页面 `TtyManager.vue:170` 只用 `ttys`；`:922` 与 `:1781-1794` 还兼容 `settings.tty` 的旧单条字符串格式 | 当前页面已不再读 `tty`，按“开发阶段不写兼容代码”可删除旧字段与旧标量解析，并让 `settings.tty` 只认数组；若现场有从旧版 client 升级的机器，先确认是否需要一次性迁移，测试机可重装则直接删。验收：`grep -rn '兼容旧页面\|旧版本是单个 spec' client` 为空，`client/web` UI 用例通过 |
+| G6 | **B5 三条开发期兼容分支仍在** | 插件仓库 `.so` 回退 `api_plugins.cpp:275-281`；任务行 `devid`/`target` 双字段 `task_store.cpp:42-43`；AI assist 请求字段补充 `ai_assist.cpp:112-117` | 逐条核对消费方后再删：任务页/迁移测试已只用 `target`，`devid` 输出可优先删（`grep -rn '\"devid\"' relay/admin/web/src/pages/tasks tests` 确认）；插件 `.so` 回退要等仓库里旧 `plugins/<id>/<ver>/<arch>/*.so` 目录清理完；AI assist 的请求 `fields` 仍在 `AiAssist.vue` 与动态场景里发送，保留 |
+| G7 | **随包插件布局的命名误导**：`plugin_manager.cpp:6,570-574` 把 `<bundled>/<id>/lib<id>.so` 叫“旧布局”，但这正是现行随包分布布局（`docs/design/agent-plugins.md:46-48`、`build_plugins.sh` 产物仍是 `<id>/lib<id>.so + plugin.json + README.md`） | `agent/plugin/plugin_manager.cpp:6,570-574`；`build/deploy/plugins-x86_64/plugins/sysop-dev/` 目录 | 只改注释/变量名（如 bundled 单版本/legacy 名改 bundled），不要按“旧布局”去删除这条扫描分支，否则随包插件加载会失效 |
+
+### 8.3 本轮核对后判定不需要改的部分
+
+- 管理台路由与页面一一对应：`relay/admin/web/src/pages` 下所有页面都被 `router.js` 注册（无孤立页面）。
+- 已删除的 `storage-ui.js`、`svc-ui.js`、`file-view.js`、`OPEN_SVC`、`/ws/svc`、`stage_plugins.sh`、`upload_agent.sh` 在源码/脚本/文档中已无活引用（仅 `consistency.md` 记录历史）。
+- 任务模型迁移只在有旧表时执行并以 `settings.task_migrated` 防重复（`ops/task_migrate.cpp`），旧接口 `/api/v1/distributions`、`/api/v1/deploy/jobs` 是适配层保留的页面入口，不属于死接口。
+- `A2` 保留的静态站点存储差异（磁盘+预压缩 / 内嵌 blob / 单文件）与 `parseListen`/`sameOrigin` 分叉已注明理由；`git commit` 前可用 `npm run check:docs` 与 `npm run check:ui` 回归文档与前端约束。
