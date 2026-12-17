@@ -871,3 +871,25 @@ PY
   `admin/device-mgmt`(18)、`admin/settings`(15)、`admin/ui-nav`(14)、`admin/dashboard`(14)、
   `admin/home`(24)、`admin/usage`(8)、`admin/metrics`(27)、`local/metrics`(10)、`admin/plugin-serial`(19)、
   `admin/plugin-interact`(15)、`admin/plugin-storage`(13)、`admin/mobile`(30)、`admin/a11y`(26) 均通过。
+
+
+## 14. 2026-12-17 存储插件文件管理（`filetree` 卡片）与旧设备「文件」页
+
+- **需求**：存储插件支持创建文件/目录、递归删除目录、打开（目录进入/文件 hex|txt|tail）、
+  stat 属性信息卡、层级树展开/全部展开收起、批量删除/移动与右键菜单。
+- **实现**：`agent/plugins/sysinfo-storage/storage_file_ops.{hpp,cpp}` 提供 POSIX 文件 op
+  （`file_list/file_stat/file_read/file_create/file_mkdir/file_delete/file_move`），
+  `storage_plugin.cpp` 增加 `文件` 分组 schema v4 + `ops` 映射；渲染器新增 `filetree` 卡片类型
+  `relay/admin/web/src/components/plugin/PluginFileTree.vue`（Element `el-tree`/`el-dropdown`/
+  `el-drawer`/`el-descriptions`/`el-segmented`）；`RT_UI_SCHEMA_VERSION` 与前端
+  `UI_SCHEMA_VERSION` 升到 4；`tests/storage_file_test.cpp` 覆盖边界与递归删除。
+- **分叉点（未处理，需后续收敛）**：设备详情仍有旧一级页签「文件」（`DeviceView.vue:347`
+  `FileManagerCard` + `shared/web/fs-ui.js`，走 agent `OPEN_FS` WS 通道，支持上传/下载/打包/重命名/搜索），
+  与插件「存储 → 文件」是同一需求的两套实现：权限模型不同（`file.read/write` vs
+  `device.plugin.write`）、交互不同（旧页左键目录导航/树表切换；插件页双击进入/Element 树）、
+  数据通道不同（fs WS vs plugin_call）。本次未删除旧页签以免丢掉上传/下载/打包能力与现有用例；
+  后续应二选一收敛（把上传/下载/打包迁到存储插件后删除「文件」页签，或旧页签整体改为入口跳转
+  `?tab=plugins&plugin=sysinfo-storage`）。
+- **验收**：`rtunnel-storage-file-test` 通过；`plugin_host_test` schema 版本用例更新并通过；
+  `npm run check:ui` 通过；`admin/plugin-storage`、`admin/smoke`、`admin/device-nav`、`admin/mobile`、
+  `local/page` 通过；真机/133 relay 上验证文件树浏览、新建、打开三模式、属性、移动、递归删除。

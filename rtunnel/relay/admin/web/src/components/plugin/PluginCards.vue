@@ -253,6 +253,14 @@
           </div>
         </template>
 
+        <template v-else-if="c.type === 'filetree'">
+          <PluginFileTree :card="c" :devid="devid" :plugin-id="pluginId" :is-local="isLocal"
+                          :available="available" :can-write-card="canWriteCard(c)"
+                          :can-op="(op) => opAllowed(c, { op })"
+                          :call-op="(op, params) => call(op, params)"
+                          :filter="st(c).filter" />
+        </template>
+
         <template v-else-if="c.type === 'form' && c.display === 'drawer'">
           <el-row align="middle" class="plg-drawer-entry">
             <el-text type="info" size="small">{{ selText(c.sub || '') }}</el-text>
@@ -716,6 +724,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { pluginBus, closePluginBus } from '@/shared/plugin-bus.js'
 import AiAssist from '@/components/AiAssist.vue'
+import PluginFileTree from '@/components/plugin/PluginFileTree.vue'
 import { noteAssistSubmit, rememberAssist } from '@/shared/ai-assist.js'
 import { can } from '@/shared/store.js'
 import { bytes as fmtBytes, copyText, cssColor, hexDump } from '@/shared/utils.js'
@@ -994,13 +1003,15 @@ function onSelectRow(c, row) {
   if (same) return
   for (const x of props.cards || []) {
     if (x === c) continue
-    if (x.type === 'tree' && x.mount_from_sel) {
+    if ((x.type === 'tree' || x.type === 'filetree') && x.mount_from_sel) {
       const fld = typeof x.mount_from_sel === 'string' ? x.mount_from_sel : (x.mount_from_sel.field || 'mount')
       const m = row[fld]
       if (m !== undefined && m !== null && m !== '') {
         st(x).filter = m
-        st(x).treePath = ''
-        if (st(x).started) loadCard(x, null, true)
+        if (x.type === 'tree') {
+          st(x).treePath = ''
+          if (st(x).started) loadCard(x, null, true)
+        }
       }
       continue
     }
@@ -1894,7 +1905,7 @@ const spanOf = computed(() => {
   const base = (c) => {
     if (c.span === 1 || c.span === 2) return Number(c.span)
     const t = c.type || ''
-    if (t === 'table' || t === 'tree' || t === 'stream' || t === 'text' || t === 'stats' || t === 'console') return 2
+    if (t === 'table' || t === 'tree' || t === 'filetree' || t === 'stream' || t === 'text' || t === 'stats' || t === 'console') return 2
     if (t === 'kv') return (c.items || []).length > 6 ? 2 : 1
     if (t === 'form') return (c.fields || []).length >= 6 ? 2 : 1
     return 1
@@ -2325,7 +2336,10 @@ async function loadOptions(c) {
   const s = st(c)
   try {
     const r = await call(c.options_load, {})
-    if (r && r.ok === true) s.options = r.data || {}
+    if (r && r.ok === true) {
+      s.options = r.data || {}
+      initFilter(c)
+    }
   } catch (e) {
     // 选项拉不到就让用户手填/稍后重试，不阻塞卡片
   }

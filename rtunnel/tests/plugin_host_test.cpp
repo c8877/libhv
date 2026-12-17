@@ -213,7 +213,7 @@ int main(int argc, char** argv) {
         serr.clear();
         CHECK(rtplug::parseUiSchema("{\"schema_version\":1}", sv, serr) && sv == 1, "schema_version 1 合法");
         serr.clear();
-        CHECK(!rtplug::parseUiSchema("{\"schema_version\":2}", sv, serr), "schema_version 高于宿主被拒绝");
+        CHECK(!rtplug::parseUiSchema("{\"schema_version\":5}", sv, serr), "schema_version 高于宿主被拒绝");
         serr.clear();
         CHECK(!rtplug::parseUiSchema("{\"schema_version\":\"1\"}", sv, serr), "schema_version 非整数被拒绝");
         serr.clear();
@@ -221,7 +221,7 @@ int main(int argc, char** argv) {
         serr.clear();
         CHECK(!rtplug::parseUiSchema("{bad json", sv, serr), "ui_json 语法错误被拒绝");
         rtplug::get("sysop-host", info);
-        CHECK(info.ui_schema == 1, "样本插件报告的 schema 版本是 1");
+        CHECK(info.ui_schema == 3, "样本插件报告的 schema 版本是 3");
     }
 
     // 清理

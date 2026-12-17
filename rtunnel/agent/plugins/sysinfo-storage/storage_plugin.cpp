@@ -9,6 +9,7 @@
 #include "rt_plugin.h"
 #include "plugin_meta_generated.h"
 #include "rt_plugin_json.hpp"
+#include "storage_file_ops.hpp"
 #include "storage_jobs.hpp"
 
 #include "cpputil/json.hpp"
@@ -189,25 +190,32 @@ const char* kOps = R"JSON([
  {"name":"mounts","title":"挂载点容量","write":false,"timeout_ms":8000},
  {"name":"tree","title":"目录统计","write":false,"timeout_ms":33000},
  {"name":"cancel","title":"取消目录扫描","write":false},
- {"name":"push","title":"取待推送快照","write":false}
+ {"name":"push","title":"取待推送快照","write":false},
+ {"name":"file_list","title":"浏览目录","write":false,"timeout_ms":10000},
+ {"name":"file_stat","title":"文件属性","write":false,"timeout_ms":8000},
+ {"name":"file_read","title":"读取文件","write":false,"timeout_ms":12000},
+ {"name":"file_create","title":"创建文件","write":true,"timeout_ms":8000},
+ {"name":"file_mkdir","title":"创建目录","write":true,"timeout_ms":8000},
+ {"name":"file_delete","title":"删除文件/目录","write":true,"timeout_ms":30000},
+ {"name":"file_move","title":"移动文件/目录","write":true,"timeout_ms":30000}
 ])JSON";
 
-// 界面包含挂载点容量与按需触发的目录浏览：不自动扫整盘，单核设备扫一次就会卡。
+// 文件页以交互式层级树为主；容量统计仍在「统计」分组，不自动扫整盘。
 const char* kUi = R"JSON({
- "schema_version": 3,
+ "schema_version": 4,
  "order": 90,
  "category": "快照",
  "title": "存储",
  "nav": [
   {
-   "id": "storage",
-   "label": "统计",
+   "id": "files",
+   "label": "文件",
    "cards": [
     {
      "id": "storage-mounts",
      "type": "table",
      "title": "挂载点",
-     "sub": "容量每 15 秒刷新；点选挂载点后「目录与大文件」以它为根",
+     "sub": "容量每 15 秒刷新；选中挂载点后下方文件树以它为根",
      "load": "mounts",
      "data_path": "rows",
      "page_size": 12,
@@ -263,10 +271,44 @@ const char* kUi = R"JSON({
      "auto_select": true
     },
     {
+     "id": "storage-files",
+     "type": "filetree",
+     "title": "文件管理",
+     "sub": "勾选后可批量删除/移动；右键行可打开、属性、新建；双击目录进入",
+     "span": 2,
+     "options_load": "mounts",
+     "filter": {
+      "key": "mount",
+      "options_from": "rows",
+      "option_label": "mount",
+      "option_value": "mount",
+      "placeholder": "选择根目录/挂载点",
+      "default": "/"
+     },
+     "mount_from_sel": true,
+     "root": "/",
+     "max_read": 65536,
+     "ops": {
+      "list": "file_list",
+      "stat": "file_stat",
+      "read": "file_read",
+      "mkdir": "file_mkdir",
+      "create": "file_create",
+      "delete": "file_delete",
+      "move": "file_move"
+     }
+    }
+   ]
+  },
+  {
+   "id": "stats",
+   "label": "统计",
+   "cards": [
+    {
      "id": "storage-tree",
      "type": "tree",
      "title": "目录与大文件",
-     "sub": "点选上方挂载点后点「开始扫描」；点目录进入，文件按大小排序",
+     "sub": "选择挂载点后点「开始扫描」；目录占用按 du 口径统计",
      "load": "tree",
      "load_params": {
       "mount": "/",
@@ -369,12 +411,13 @@ static json runPlugin(const std::string& name, const json& p) {
     }
     else if (name == "about") {
         out = json{{"ok", true}, {"data", json{{"text",
-            "按 du 口径统计分区内目录占用：块计、不跨分区、硬链接只算一次。\n\n"
-            "用法：在「目录与大文件」里选挂载点，点「开始扫描」；点目录进入下一层，\n"
-            "同一层按大小列出子目录与大文件，可返回上级或重新扫描。\n"
-            "默认不扫描——整盘遍历在单核设备上会持续占 CPU 和磁盘。\n\n"
-            "扫描结果只落在本地缓存，重启 agent 后需要重新扫描。\n\n"
-            "与「已用」的差额：du 只统计目录里的文件块，各级目录自身的块也计入父项，\n"
+            "「文件」页按层级树浏览设备文件系统：勾选后可批量删除/移动，右键行可打开、属性、新建，"
+            "双击目录进入，也可直接输入绝对路径跳转。文件支持文本 / HEX / 尾部三种查看方式；"
+            "删除目录会递归删除全部子项且不可恢复，移动目录到自身或子目录会被拒绝。\n\n"
+            "「统计」页按 du 口径统计分区内目录占用：块计、不跨分区、硬链接只算一次。"
+            "整盘遍历在单核设备上会持续占 CPU 和磁盘，默认不扫描，选挂载点后点「开始扫描」才执行。\n\n"
+            "扫描结果落在本地缓存，重启 agent 后需要重新扫描。"
+            "与「已用」的差额：du 只统计目录里的文件块，各级目录自身的块也计入父项，"
             "所以子项之和会略小于父项，也不等于 df 的已用（df 还含保留块与元数据）。"}}}};
     }
     else if (name == "mounts") {
@@ -408,6 +451,27 @@ static json runPlugin(const std::string& name, const json& p) {
         else {
             out = json{{"ok", true}, {"data", json::object()}};
         }
+    }
+    else if (name == "file_list") {
+        out = rtstorage::fileList(p);
+    }
+    else if (name == "file_stat") {
+        out = rtstorage::fileStat(p);
+    }
+    else if (name == "file_read") {
+        out = rtstorage::fileRead(p);
+    }
+    else if (name == "file_create") {
+        out = rtstorage::fileCreate(p);
+    }
+    else if (name == "file_mkdir") {
+        out = rtstorage::fileMkdir(p);
+    }
+    else if (name == "file_delete") {
+        out = rtstorage::fileDelete(p);
+    }
+    else if (name == "file_move") {
+        out = rtstorage::fileMove(p);
     }
     else {
         out = json{{"ok", false}, {"error", "不支持的操作: " + name}};

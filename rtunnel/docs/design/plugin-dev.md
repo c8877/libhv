@@ -180,7 +180,7 @@ json r = json::parse(host->root_call("svc_logs", params.dump(), 9000), nullptr, 
 - 一个 `nav` 是一个分组。**按任务分**（地址/路由、账号、外设类别），不要把单张卡
   单独成一个分组，除非它是独立设备类别。
 - 每张卡必须有 `sub`（说明数据来源、刷新节奏或风险），表格必须有 `empty`。
-- `schema_version`：当前宿主支持 3（v2 增加 `chart`/`row_edit`，v3 增加 `stats`/`console`/`row_detail`/选择联动/抽屉表单/`rollback`/折叠卡片/`show_if` 组合）。改掉卡片语义、删字段、改 `data_path` 时抬一档；
+- `schema_version`：当前宿主支持 4（v2 增加 `chart`/`row_edit`，v3 增加 `stats`/`console`/`row_detail`/选择联动/抽屉表单/`rollback`/折叠卡片/`show_if` 组合，v4 增加 `filetree` 文件管理卡片）。改掉卡片语义、删字段、改 `data_path` 时抬一档；
   高于 `RT_UI_SCHEMA_VERSION` 的插件会被拒绝加载。
 - `meta_scope` + `meta_key`：允许管理台给条目起名/写备注（存 relay，不写设备）。
   新增 scope 时同步 `relay/admin/backend/device/plugin_meta.cpp` 的 `kScopes`。

@@ -4,7 +4,7 @@
 // 发布的插件）。agent 加载时会拒掉高于自身支持的版本，但管理台前端可能比 agent
 // 旧（relay 不跟着每台设备升级），所以这里再判一次：超版本不阻止渲染，只提示
 // "界面比本管理台新"，未识别的卡片由 PluginCards 渲染成占位行。
-export const UI_SCHEMA_VERSION = 3
+export const UI_SCHEMA_VERSION = 4
 
 // 返回提示文案；版本兼容或没有界面时返回空串。
 export function schemaNote(v) {

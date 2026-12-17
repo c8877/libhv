@@ -1,10 +1,10 @@
 {
   "id": "sysinfo-storage",
   "name": "存储",
-  "version": "1.2.11",
+  "version": "1.3.0",
   "arch": "all",
-  "description": "目录占用扫描、进度快照与结果缓存",
-  "agent_min": "1.6.0",
+  "description": "文件管理（层级树浏览、打开/属性/新建/递归删除/移动）与目录占用统计",
+  "agent_min": "1.6.167",
   "default_enabled": true,
-  "changelog": "界面改为容量用量进度条与挂载点选中联动目录扫描"
+  "changelog": "新增文件管理页：层级树、批量删除/移动、txt/hex/tail 打开、属性信息卡与右键菜单"
 }

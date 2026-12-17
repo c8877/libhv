@@ -81,6 +81,8 @@ const h = require('../lib/harness')
 
   // ---- 6. 目录树：选挂载点 → 开始扫描 → 进子目录 → 上一级 ----
   await open('sysinfo-storage')
+  await p.locator('.plg-cats .el-segmented__item', { hasText: '统计' }).first().click()
+  await p.waitForTimeout(800)
   // 说明卡正文里也有「开始扫描」，必须按工具栏元素定位
   const tree = p.locator('.plg-card').filter({ has: p.locator('.plg-tree-bar') }).first()
   await tree.locator('.plg-filter').click()

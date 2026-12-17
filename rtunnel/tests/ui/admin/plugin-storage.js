@@ -1,8 +1,16 @@
-// 分区目录统计插件：挂载点容量表 + 目录树卡片。
-// 不在测试机触发真实扫描（整盘遍历很重），只验证「按需扫描」的入口与筛选。
+// 存储插件：文件管理（层级树/新建/打开/属性/移动/递归删除/右键菜单）+ 统计分组。
+const fs = require('fs')
+const path = require('path')
 const h = require('../lib/harness')
 
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
 ;(async () => {
+  const uiDir = path.join(h.T, 'ui-files')
+  fs.mkdirSync(uiDir, { recursive: true })
+  fs.writeFileSync(path.join(uiDir, 'seed.log'), 'alpha line\nbeta line\n')
+  fs.writeFileSync(path.join(uiDir, 'big.log'), 'A'.repeat(68000) + '\nTAILMARK-END\n')
+
   const b = await h.launch()
   const { page: p, errs } = await h.openPage(b)
   await h.login(p)
@@ -14,11 +22,13 @@ const h = require('../lib/harness')
   await p.waitForSelector('.plg-card', { timeout: 20000 })
   await p.waitForTimeout(1200)
 
-  // 首屏必须是数据：容量表在前，统计口径的说明放最后
+  // 分组：文件（默认）+ 统计
+  const cats = (await p.locator('.plg-cats .el-segmented__item').allInnerTexts()).map((x) => x.trim())
+  h.check('存储分为文件/统计两组', cats.join(',') === '文件,统计', cats)
   const firstTitle = (await p.locator('.plg-cards > .plg-card .plg-card-t').first().innerText()).trim()
   h.check('首屏第一张卡是挂载点', firstTitle === '挂载点', firstTitle)
 
-  // 挂载点容量：来自 /proc/mounts + statvfs，应该有行且带使用率列
+  // 挂载点容量表
   const mountCard = p.locator('.plg-card').filter({ hasText: '总量' }).first()
   await mountCard.locator('.plg-table tbody tr').first().waitFor({ timeout: 15000 })
   const rows = await mountCard.locator('.plg-table tbody tr').count()
@@ -26,32 +36,184 @@ const h = require('../lib/harness')
   const head = (await mountCard.locator('.plg-table thead').innerText()).replace(/\s+/g, ' ')
   h.check('挂载点表有容量与使用率列', /总量/.test(head) && /已用/.test(head) && /使用率/.test(head), head)
   h.check('使用率列是进度条', (await mountCard.locator('.plg-table .el-progress').count()) > 0, '')
-  const selRow = mountCard.locator('.plg-table tbody tr.plg-row-sel')
-  h.check('挂载点表默认选中一行', (await selRow.count()) === 1, '')
+  h.check('挂载点表默认选中一行', (await mountCard.locator('.plg-table tbody tr.plg-row-sel').count()) === 1, '')
   await h.shot(p, 'storage-mounts')
 
-  // 目录树：懒加载，未点「开始扫描」前不应发起 tree 请求
-  // 「使用说明」卡片的正文里也有“目录占用”，必须按工具栏特征定位树卡片
-  const treeCard = p.locator('.plg-card').filter({ has: p.locator('.plg-tree-bar') }).first()
-  h.check('目录树未开始时显示开始扫描', (await treeCard.locator('button', { hasText: '开始扫描' }).count()) > 0, '')
-  h.check('目录树有挂载点下拉', (await treeCard.locator('.plg-filter').count()) > 0, '')
-  const select = treeCard.locator('.plg-filter').first()
-  await select.click()
+  // 文件管理卡片
+  const treeCard = p.locator('.plg-card').filter({ has: p.locator('.ft-root') }).first()
+  await treeCard.locator('.ft-root').waitFor({ timeout: 15000 })
+  const bar = (await treeCard.locator('.ft-bar').innerText()).replace(/\s+/g, ' ')
+  h.check('文件树工具条有全部操作', ['刷新', '全展开', '全收起', '新建目录', '新建文件', '删除', '移动到']
+    .every((t) => bar.includes(t)), bar)
+  h.check('文件卡有挂载点筛选下拉', (await treeCard.locator('.plg-filter').count()) === 1, '')
+  await h.shot(p, 'storage-files-root')
+
+  // 跳到测试目录
+  await treeCard.locator('.ft-jump input').fill(uiDir)
+  await treeCard.locator('.ft-jump input').press('Enter')
+  await treeCard.locator('.ft-crumb-cur').filter({ hasText: path.basename(uiDir) }).waitFor({ timeout: 15000 })
+  const rowOf = (name) => treeCard.locator('.el-tree-node__content').filter({
+    has: p.locator('.ft-name', { hasText: new RegExp('^' + esc(name) + '$') }),
+  }).first()
+  await rowOf('seed.log').waitFor({ timeout: 15000 })
+  h.check('层级树列出目录内容', (await rowOf('big.log').count()) === 1, '')
+
+  // 新建目录 / 新建文件
+  await treeCard.locator('.ft-bar button', { hasText: '新建目录' }).click()
+  const nameDlg = p.locator('.el-dialog:visible').filter({ hasText: '新建目录' }).first()
+  await nameDlg.locator('input').first().fill('dirA')
+  await nameDlg.locator('button', { hasText: '创建目录' }).click()
+  await p.waitForTimeout(1000)
+  await rowOf('dirA').waitFor({ timeout: 15000 })
+
+  await treeCard.locator('.ft-bar button', { hasText: '新建文件' }).click()
+  const fileDlg = p.locator('.el-dialog:visible').filter({ hasText: '新建文件' }).first()
+  await fileDlg.locator('input').first().fill('note.txt')
+  await fileDlg.locator('button', { hasText: '创建文件' }).click()
+  await p.waitForTimeout(1000)
+  await rowOf('note.txt').waitFor({ timeout: 15000 })
+  h.check('UI 新建目录与文件', fs.existsSync(path.join(uiDir, 'dirA')) &&
+    fs.existsSync(path.join(uiDir, 'note.txt')), '')
+
+  // 右键菜单：目录
+  await rowOf('dirA').locator('.ft-node').click({ button: 'right' })
   await p.waitForTimeout(400)
-  const opts = await p.locator('.el-select-dropdown__item:visible').allInnerTexts()
-  h.check('挂载点下拉有可选项', opts.length > 0, opts.slice(0, 4).join(','))
+  const dirMenu = (await p.locator('.el-dropdown-menu:visible .el-dropdown-menu__item').allInnerTexts())
+    .map((x) => x.trim())
+  h.check('目录右键菜单完整', ['打开（进入）', '展开 / 收起', '新建文件', '新建目录', '属性', '复制路径', '移动到…',
+    '删除目录（递归）'].every((t) => dirMenu.includes(t)), dirMenu)
   await p.keyboard.press('Escape')
   await p.waitForTimeout(300)
 
-  const bar = (await treeCard.innerText()).replace(/\s+/g, ' ')
-  h.check('未开始时显示未扫描状态', /未扫描/.test(bar), bar.slice(0, 80))
-  h.check('未开始时只有一个挂载点下拉', (await treeCard.locator('.plg-filter').count()) === 1, '')
-  h.check('目录树未开始时没有行', (await treeCard.locator('.plg-table tbody tr').count()) === 0, '')
-  await h.shot(p, 'storage-tree-idle')
-  const titles = (await p.locator('.plg-cards > .plg-card .plg-card-t').allInnerTexts()).map((x) => x.trim())
-  h.check('统计口径说明在最后', titles[titles.length - 1] === '统计口径', titles.join(','))
+  // 右键菜单「打开（进入）」→ 进入目录并列出内容
+  await rowOf('dirA').locator('.ft-node').click({ button: 'right' })
+  await p.waitForTimeout(300)
+  await p.locator('.el-dropdown-menu:visible .el-dropdown-menu__item', { hasText: '打开（进入）' }).click()
+  await p.waitForTimeout(1000)
+  h.check('打开目录进入并列出内容', (await treeCard.locator('.ft-crumb-cur').innerText()).trim() === 'dirA' &&
+    (await treeCard.locator('.el-tree').innerText()).includes('目录为空'), '')
 
-  h.check('分区统计插件无 JS 错误', errs.length === 0, errs.slice(0, 3))
+  // 在 dirA 里创建子目录 sub 与文件，再返回
+  await treeCard.locator('.ft-bar button', { hasText: '新建目录' }).click()
+  await p.locator('.el-dialog:visible input').first().fill('sub')
+  await p.locator('.el-dialog:visible button', { hasText: '创建目录' }).click()
+  await p.waitForTimeout(900)
+  await rowOf('sub').waitFor({ timeout: 15000 })
+  await treeCard.locator('.ft-bar button', { hasText: '新建文件' }).click()
+  await p.locator('.el-dialog:visible input').first().fill('deep.txt')
+  await p.locator('.el-dialog:visible button', { hasText: '创建文件' }).click()
+  await p.waitForTimeout(900)
+  await rowOf('deep.txt').waitFor({ timeout: 15000 })
+  await treeCard.locator('.ft-crumb-row button', { hasText: '上一级' }).click()
+  await treeCard.locator('.ft-crumb-cur').filter({ hasText: path.basename(uiDir) }).waitFor({ timeout: 15000 })
+  await rowOf('dirA').waitFor({ timeout: 15000 })
+
+  // 层级展开 / 全收起 / 全展开
+  await rowOf('dirA').locator('.el-tree-node__expand-icon').click()
+  await p.waitForTimeout(800)
+  await rowOf('sub').waitFor({ timeout: 15000 })
+  await rowOf('sub').locator('.el-tree-node__expand-icon').click()
+  await p.waitForTimeout(800)
+  await rowOf('deep.txt').waitFor({ timeout: 15000 })
+  await treeCard.locator('.ft-bar button', { hasText: '全收起' }).click()
+  await p.waitForTimeout(400)
+  h.check('全收起隐藏子节点', !(await rowOf('sub').isVisible().catch(() => false)) &&
+    !(await rowOf('deep.txt').isVisible().catch(() => false)), '')
+  await treeCard.locator('.ft-bar button', { hasText: '全展开' }).click()
+  await p.waitForTimeout(1500)
+  h.check('全展开恢复子节点', await rowOf('sub').isVisible() &&
+    await rowOf('deep.txt').isVisible().catch(() => false), '')
+  await h.shot(p, 'storage-files-tree')
+
+  // 打开文件：文本 / HEX / 尾部（右键菜单）
+  const openViaMenu = async (name, cmd) => {
+    await rowOf(name).locator('.ft-node').click({ button: 'right' })
+    await p.waitForTimeout(300)
+    await p.locator('.el-dropdown-menu:visible .el-dropdown-menu__item', { hasText: cmd }).click()
+    await p.locator('.ft-viewer-drawer .ft-viewer').waitFor({ timeout: 15000 })
+    await p.waitForTimeout(900)
+  }
+  await openViaMenu('seed.log', '打开（文本）')
+  let pre = (await p.locator('.ft-viewer-drawer .ft-viewer-pre').innerText()).trim()
+  h.check('文本打开显示内容', pre.includes('alpha line') && pre.includes('beta line'), pre.slice(0, 60))
+  await p.locator('.ft-viewer-drawer .el-segmented__item', { hasText: 'HEX' }).click()
+  await p.waitForTimeout(900)
+  pre = (await p.locator('.ft-viewer-drawer .ft-viewer-pre').innerText()).trim()
+  h.check('HEX 打开显示十六进制', /00000000/.test(pre) && /61 6C 70 68 61/.test(pre.toUpperCase()), pre.slice(0, 80))
+  await p.locator('.ft-viewer-drawer .el-drawer__close-btn').click().catch(() => p.keyboard.press('Escape'))
+  await p.waitForTimeout(500)
+
+  await openViaMenu('big.log', '以尾部打开')
+  const tailMeta = (await p.locator('.ft-viewer-drawer .ft-viewer-meta').innerText()).replace(/\s+/g, ' ')
+  const tailEnd = await p.locator('.ft-viewer-drawer .ft-viewer-pre')
+    .evaluate((el) => (el.textContent || '').slice(-40))
+  h.check('尾部打开显示末尾并标记截断', tailMeta.includes('仅显示文件末尾') &&
+    tailEnd.includes('TAILMARK-END'), { tailMeta, tailEnd })
+  await p.locator('.ft-viewer-drawer .el-drawer__close-btn').click().catch(() => p.keyboard.press('Escape'))
+  await p.waitForTimeout(500)
+
+  // 属性信息卡
+  await rowOf('seed.log').locator('.ft-node').click({ button: 'right' })
+  await p.waitForTimeout(300)
+  await p.locator('.el-dropdown-menu:visible .el-dropdown-menu__item', { hasText: '属性' }).click()
+  await p.locator('.ft-attr-drawer .ft-attr').waitFor({ timeout: 15000 })
+  await p.waitForTimeout(700)
+  const attrLabels = (await p.locator('.ft-attr-drawer .el-descriptions__label').allInnerTexts())
+    .map((x) => x.trim())
+  const attrText = (await p.locator('.ft-attr-drawer .ft-attr').innerText()).replace(/\s+/g, ' ')
+  h.check('属性卡展示完整 stat', ['路径', '大小', '权限', '所有者', 'inode', '修改时间', '访问时间', '状态变更']
+    .every((t) => attrLabels.includes(t)), attrLabels)
+  h.check('属性卡包含路径与大小', attrText.includes(path.join(uiDir, 'seed.log')) &&
+    attrText.includes('21 字节'), attrText.slice(0, 120))
+  await p.locator('.ft-attr-drawer .el-drawer__close-btn').click().catch(() => p.keyboard.press('Escape'))
+  await p.waitForTimeout(500)
+
+  // 批量选中 → 移动到 dirA
+  await rowOf('note.txt').locator('.el-checkbox').click()
+  await p.waitForTimeout(300)
+  h.check('勾选后显示已选标签', (await treeCard.locator('.ft-bar').innerText()).includes('已选 1 项'), '')
+  await rowOf('dirA').locator('.el-checkbox').click()
+  await p.waitForTimeout(400)
+  h.check('可同时勾选多项', (await treeCard.locator('.ft-bar').innerText()).includes('已选 2 项'), '')
+  await rowOf('dirA').locator('.el-checkbox').click()
+  await p.waitForTimeout(300)
+  await treeCard.locator('.ft-bar button', { hasText: '移动到' }).click()
+  const moveDlg = p.locator('.el-dialog:visible').filter({ hasText: '移动到' }).first()
+  await moveDlg.locator('input').first().fill(path.join(uiDir, 'dirA'))
+  await moveDlg.locator('button', { hasText: '移动' }).click()
+  await p.waitForTimeout(1200)
+  h.check('移动文件到目标目录', fs.existsSync(path.join(uiDir, 'dirA', 'note.txt')) &&
+    !fs.existsSync(path.join(uiDir, 'note.txt')), '')
+
+  // 递归删除目录（含 sub/deep.txt 与 note.txt）
+  await rowOf('dirA').locator('.el-checkbox').click()
+  await p.waitForTimeout(400)
+  await treeCard.locator('.ft-bar button', { hasText: '删除' }).click()
+  const confirm = p.locator('.el-message-box:visible').first()
+  await confirm.waitFor({ timeout: 8000 })
+  const confirmText = (await confirm.innerText()).replace(/\s+/g, ' ')
+  h.check('递归删除确认写明目录', /递归删除/.test(confirmText) && /dirA/.test(confirmText), confirmText.slice(0, 140))
+  await confirm.locator('button', { hasText: '删除' }).click()
+  await p.waitForTimeout(1400)
+  h.check('删除目录及其子孙', !fs.existsSync(path.join(uiDir, 'dirA')) &&
+    !fs.existsSync(path.join(uiDir, 'dirA', 'sub')) && !fs.existsSync(path.join(uiDir, 'dirA', 'note.txt')), '')
+  h.check('删除后树中不再出现该目录', (await rowOf('dirA').count()) === 0, '')
+
+  // 统计分组：目录占用保持按需扫描
+  await p.locator('.plg-cats .el-segmented__item', { hasText: '统计' }).first().click()
+  await p.waitForTimeout(900)
+  const statTree = p.locator('.plg-card').filter({ has: p.locator('.plg-tree-bar') }).first()
+  h.check('统计页有目录树未扫描状态', (await statTree.count()) === 1 &&
+    (await statTree.locator('button', { hasText: '开始扫描' }).count()) > 0 &&
+    (await statTree.locator('.plg-filter').count()) === 1, '')
+  const statTitles = (await p.locator('.plg-cards > .plg-card .plg-card-t').allInnerTexts()).map((x) => x.trim())
+  h.check('统计口径说明在最后', statTitles[statTitles.length - 1] === '统计口径', statTitles.join(','))
+  await h.shot(p, 'storage-tree-idle')
+
+  // 清理测试残留文件
+  try { fs.rmSync(uiDir, { recursive: true, force: true }) } catch (e) {}
+
+  h.check('存储插件无 JS 错误', errs.length === 0, errs.slice(0, 3))
   await b.close()
   h.finish('admin/plugin-storage')
 })().catch((e) => {
