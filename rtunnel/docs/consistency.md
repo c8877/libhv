@@ -212,7 +212,7 @@
 | 函数 | 位置 | 差异 |
 |---|---|---|
 | `bytes` | `shared/utils.js:3`、`PluginCards.vue:628`、`TtyManager.vue:188`、`ChannelsPage.vue:270` | 精度与上限不同；TtyManager 只到 MB，PluginCards 到 GB |
-| `ago` | `shared/utils.js:52`、`DeviceQuick.vue:83`、`ChannelsPage.vue:278`、`DeviceView.vue:591`（`agoText`） | 文案不同 |
+| `ago` | `shared/utils.js:52`、`ChannelsPage.vue:278`、`DeviceView.vue:591`（`agoText`） | 文案不同 |
 | `fmtTime` | `PluginView.vue:517`、`pages/plugin-detail.vue:299`、`pages/plugins.vue:346` | 三份同义 |
 
 - 说明：`src/client` 与 `src` 是同一个 Vite 工程的两个入口，可以 `import '@/shared/utils.js'`，

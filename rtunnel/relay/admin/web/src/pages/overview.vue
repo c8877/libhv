@@ -28,33 +28,21 @@
       </div>
     </div>
 
-    <!-- 常用输入：部署与设备是最常来的两个页面，不让人先跳过去再填 -->
-    <div v-if="showQuick" class="panel">
+    <!-- 常用入口：仪表盘只列功能入口，具体操作在各自页面完成 -->
+    <div v-if="quickEntries.length" class="panel">
       <div class="panel-head">
-        <h2>常用操作</h2>
-        <span class="muted">装一台设备、找一台设备，在首页就能做完</span>
-        <span class="spacer" />
-        <el-button v-if="can('ai.chat')" size="small" @click="diagnose">AI 诊断</el-button>
+        <h2>常用入口</h2>
+        <span class="muted">直接进入对应功能页面</span>
       </div>
       <div class="quick">
-        <div v-if="can('deploy.write')" class="quick-card">
-          <div class="qc-head">
-            <span class="qc-t">部署 agent</span>
-            <span class="muted">生成一次性安装命令或下载链接</span>
-            <span class="spacer" />
-            <router-link class="qc-link" to="/deploy">完整部署页 →</router-link>
+        <router-link v-for="q in quickEntries" :key="q.to" class="quick-card" :to="q.to">
+          <el-icon class="qc-icon"><component :is="iconOf(q.icon)" /></el-icon>
+          <div class="qc-body">
+            <div class="qc-t">{{ q.title }}</div>
+            <div class="qc-desc">{{ q.desc }}</div>
           </div>
-          <DeployQuick compact />
-        </div>
-        <div v-if="can('device.view')" class="quick-card">
-          <div class="qc-head">
-            <span class="qc-t">找设备</span>
-            <span class="muted">输入即查，点一行进详情</span>
-            <span class="spacer" />
-            <router-link class="qc-link" to="/agents">设备列表 →</router-link>
-          </div>
-          <DeviceQuick />
-        </div>
+          <el-icon class="qc-arrow"><component :is="iconOf('TopRight')" /></el-icon>
+        </router-link>
       </div>
     </div>
 
@@ -116,15 +104,27 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Api } from '@/shared/api.js'
 import { can, overview, relayUpdate } from '@/shared/store.js'
-import { useRouter } from 'vue-router'
 import { bytes, duration, time } from '@/shared/utils.js'
 import { usePolling } from '@/shared/usePolling.js'
-import DeployQuick from '@/components/DeployQuick.vue'
-import DeviceQuick from '@/components/DeviceQuick.vue'
+import { iconOf } from '@/shared/icons.js'
 
 const o = ref(overview.data)
-const router = useRouter()
-const showQuick = computed(() => can('deploy.write') || can('device.view'))
+// 常用功能区入口：只做导航，表单与操作留在对应页面；按页面权限过滤
+const QUICK_ENTRIES = [
+  { title: '部署安装', desc: '生成一次性安装命令、下载安装包', to: '/deploy', icon: 'UploadFilled', perm: 'deploy.read' },
+  { title: '设备管理', desc: '查看设备状态、详情、终端与文件', to: '/agents', icon: 'Monitor', perm: 'device.view' },
+  { title: 'Agent 升级', desc: '按架构选择安装包做 OTA 升级', to: '/ota', icon: 'Refresh',
+    perm: ['dist.write', 'device.view', 'repo.read'] },
+  { title: '文件仓库', desc: '安装包、客户端与插件的上传下载', to: '/files', icon: 'FolderOpened', perm: 'repo.read' },
+  { title: '插件中心', desc: '管理插件版本与批量部署', to: '/plugins', icon: 'Box', perm: 'plugin.read' },
+  { title: '任务中心', desc: '分发、OTA 与插件部署任务', to: '/tasks', icon: 'List', perm: 'dist.read' },
+  { title: '批量分发', desc: '向多台设备下发文件或命令', to: '/distribute', icon: 'Upload', perm: 'dist.write' },
+  { title: 'AI 助手', desc: '平台巡检、查询与操作辅助', to: '/assistant', icon: 'ChatDotRound', perm: 'ai.chat' },
+]
+const quickEntries = computed(() => QUICK_ENTRIES.filter((e) => {
+  const ps = Array.isArray(e.perm) ? e.perm : [e.perm]
+  return ps.every((p) => can(p))
+}))
 
 // ---------------------------------------------------------------- 待处理
 const todo = ref({ alerts: 0, pending: 0, failed: 0, certs: 0 })
@@ -278,15 +278,6 @@ function connect() {
   }
 }
 
-// 一键巡检：跳到 AI 助手，带着问题直接发问
-function diagnose() {
-  const q = '请做一次平台巡检：1) 平台总览（在线设备/客户端/会话、告警状态）；' +
-    '2) 指出离线设备、版本落后或负载/内存偏高的设备；' +
-    '3) 汇总失败的分发/OTA 任务、最近的自愈触发与快过期证书；' +
-    '4) 按优先级给出下一步排查建议。只依据工具数据，不要猜测。'
-  router.push({ path: '/assistant', query: { q } })
-}
-
 onMounted(() => {
   connect()
 })
@@ -332,29 +323,42 @@ onBeforeUnmount(() => {
   gap: 14px;
   margin-bottom: 18px;
 }
-/* 常用输入：宽屏两栏，窄屏一栏 */
+/* 常用入口：自适应网格，每张卡只做跳转 */
 .quick {
   display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px;
 }
 .quick-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   min-width: 0;
-  padding: 14px 16px 16px;
+  padding: 14px 16px;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 10px;
   background: var(--el-fill-color-blank);
+  text-decoration: none;
+  color: inherit;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
-.qc-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
+.quick-card:hover {
+  border-color: var(--el-color-primary-light-5);
+  background: var(--el-fill-color-light);
 }
+.qc-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  font-size: 18px;
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+.qc-body { flex: 1; min-width: 0; }
 .qc-t { font-weight: 650; }
-.qc-link { font-size: 12px; color: var(--el-color-primary); text-decoration: none; white-space: nowrap; }
-.qc-link:hover { text-decoration: underline; }
+.qc-desc { margin-top: 2px; font-size: 12px; color: var(--el-text-color-secondary); }
+.qc-arrow { flex: none; font-size: 14px; color: var(--el-text-color-secondary); }
 /* 事件与运行信息：事件为主，信息卡在右 */
 .cols {
   display: grid;
@@ -364,7 +368,7 @@ onBeforeUnmount(() => {
 }
 .cols .panel { margin-bottom: 0; }
 @media (max-width: 1100px) {
-  .quick, .cols { grid-template-columns: minmax(0, 1fr); }
+  .cols { grid-template-columns: minmax(0, 1fr); }
   .cols .panel { margin-bottom: 16px; }
 }
 .stat {

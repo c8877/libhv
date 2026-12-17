@@ -79,18 +79,11 @@ const h = require('../lib/harness')
   h.check('首页是仪表盘', (await p.locator('.cards .stat').count()) >= 4)
   h.check('仪表盘不嵌助手', (await p.locator('.ai-chat').count()) === 0)
 
-  // 仪表盘的 AI 诊断 → 助手页并带着问题
-  await p.locator('button', { hasText: 'AI 诊断' }).first().click()
+  // 仪表盘只列常用入口：AI 助手入口跳到助手页（不带预置问题）
+  await p.locator('.quick-card', { hasText: 'AI 助手' }).click()
   await p.waitForTimeout(900)
-  h.check('AI 诊断打开助手页', p.url().includes('#/assistant') && (await p.locator('.ai-chat').count()) === 1,
+  h.check('AI 助手入口打开助手页', p.url().includes('#/assistant') && (await p.locator('.ai-chat').count()) === 1,
     p.url())
-  h.check('AI 诊断把问题带进输入框',
-    (await p.locator('.composer textarea').inputValue()).includes('平台巡检'),
-    await p.locator('.composer textarea').inputValue())
-  if (await p.locator('.el-dialog:visible').count()) {
-    await p.locator('.el-dialog:visible').getByRole('button', { name: '取消' }).click({ force: true })
-    await p.waitForTimeout(400)
-  }
 
   // 品牌区回首页：侧栏 logo
   await p.goto(h.A + '/#/usage')
