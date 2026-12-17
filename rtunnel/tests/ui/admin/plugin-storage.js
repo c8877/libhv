@@ -64,7 +64,8 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   await treeCard.locator('.ft-crumb-cur').filter({ hasText: path.basename(uiDir) }).waitFor({ timeout: 15000 })
   const crumbItems = (await treeCard.locator('.ft-crumbs .el-breadcrumb__inner').allInnerTexts())
     .map((x) => x.trim())
-  h.check('面包屑不再显示根目录项', crumbItems.length > 0 && crumbItems.every((x) => x !== '/'), crumbItems)
+  h.check('面包屑从根目录 / 开始', crumbItems.length >= 2 && crumbItems[0] === '/', crumbItems)
+  h.check('面包屑根目录项可点击', (await treeCard.locator('.ft-crumbs .el-link', { hasText: /^\/$/ }).count()) >= 1, '')
   const rowOf = (name) => treeCard.locator('.ft-table tbody tr.el-table__row').filter({
     has: p.locator('.ft-name', { hasText: new RegExp('^' + esc(name) + '$') }),
   }).first()
@@ -213,6 +214,15 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   await p.waitForTimeout(1500)
   h.check('全展开恢复子节点', await rowOf('sub').isVisible() &&
     await rowOf('deep.txt').isVisible().catch(() => false), '')
+  // 目录行自动显示递归空间占用（du 口径），不再是「—」
+  let dirSizeText = ''
+  for (let i = 0; i < 25; i++) {
+    dirSizeText = (await rowOf('dirA').locator('.ft-size').innerText().catch(() => '')).trim()
+    if (dirSizeText && dirSizeText !== '—' && dirSizeText !== '统计中…') break
+    await p.waitForTimeout(200)
+  }
+  h.check('目录行显示空间占用', !!dirSizeText && dirSizeText !== '—' && dirSizeText !== '统计中…' &&
+    /B|KB|MB|GB/.test(dirSizeText), dirSizeText)
   await h.shot(p, 'storage-files-tree')
 
   // 打开文件：文本 / HEX / 尾部（右键菜单）
@@ -253,6 +263,19 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     .every((t) => attrLabels.includes(t)), attrLabels)
   h.check('属性卡包含路径与大小', attrText.includes(path.join(uiDir, 'seed.log')) &&
     attrText.includes('21 字节'), attrText.slice(0, 120))
+  await p.locator('.ft-attr-drawer .el-drawer__close-btn').click().catch(() => p.keyboard.press('Escape'))
+  await p.waitForTimeout(500)
+
+  // 目录属性卡：显示递归空间占用与包含的文件/目录数
+  await rowOf('dirA').locator('.ft-ops button', { hasText: '属性' }).click()
+  await p.locator('.ft-attr-drawer .ft-attr').waitFor({ timeout: 15000 })
+  await p.waitForTimeout(900)
+  const dirAttrLabels = (await p.locator('.ft-attr-drawer .el-descriptions__label').allInnerTexts())
+    .map((x) => x.trim())
+  const dirAttrText = (await p.locator('.ft-attr-drawer .ft-attr').innerText()).replace(/\s+/g, ' ')
+  h.check('目录属性卡展示空间占用', dirAttrLabels.includes('目录空间占用') &&
+    dirAttrLabels.includes('包含内容') && /包含内容.*文件 \d+ 个 · 目录 \d+ 个/.test(dirAttrText),
+    { dirAttrLabels, dirAttrText: dirAttrText.slice(0, 160) })
   await p.locator('.ft-attr-drawer .el-drawer__close-btn').click().catch(() => p.keyboard.press('Escape'))
   await p.waitForTimeout(500)
 

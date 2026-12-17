@@ -17,5 +17,6 @@ nlohmann::json fileMkdir(const nlohmann::json& p);
 nlohmann::json fileCreate(const nlohmann::json& p);
 nlohmann::json fileDelete(const nlohmann::json& p);
 nlohmann::json fileMove(const nlohmann::json& p);
+nlohmann::json fileUsage(const nlohmann::json& p);
 
 } // namespace rtstorage

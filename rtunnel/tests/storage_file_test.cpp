@@ -134,6 +134,31 @@ int main() {
     r = rtstorage::fileDelete({{"paths", json::array({"/"})}});
     CHECK(r.value("ok", false) && r["data"]["failed"].size() == 1, "拒绝删除根目录");
 
+    // 目录空间占用：按块递归统计，包含子孙与文件数
+    r = rtstorage::fileMkdir({{"path", root + "/usage"}});
+    CHECK(r.value("ok", false), "创建统计测试目录");
+    writeFile(root + "/usage/a.txt", std::string(4096, 'a'));
+    writeFile(root + "/usage/b.txt", std::string(2048, 'b'));
+    r = rtstorage::fileMkdir({{"path", root + "/usage/nested"}});
+    CHECK(r.value("ok", false), "创建统计子目录");
+    writeFile(root + "/usage/nested/c.txt", "hello");
+    r = rtstorage::fileUsage({{"paths", json::array({root + "/usage"})}});
+    CHECK(r.value("ok", false) && r["data"]["items"].size() == 1, "目录空间占用返回一项");
+    {
+        const auto& u = r["data"]["items"][0];
+        CHECK(u.value("ok", false) && u.value("is_dir", false) &&
+              u.value("files", 0LL) == 3 && u.value("dirs", 0LL) == 1 &&
+              u.value("disk_bytes", 0LL) >= 8192 &&
+              u.value("apparent_bytes", 0LL) >= 6149 &&
+              u.value("truncated", true) == false,
+              "目录空间占用递归统计子孙");
+    }
+    r = rtstorage::fileUsage({{"paths", json::array({root + "/usage/a.txt"})}});
+    CHECK(r.value("ok", false) && r["data"]["items"][0].value("files", 0LL) == 1 &&
+          r["data"]["items"][0].value("disk_bytes", 0LL) >= 4096, "文件空间占用");
+    r = rtstorage::fileUsage({{"paths", json::array({"/no/such/path"})}});
+    CHECK(r.value("ok", false) && !r["data"]["items"][0].value("ok", true), "不存在路径标记失败");
+
     // 路径与系统目录保护
     r = rtstorage::fileList({{"path", "relative/path"}});
     CHECK(!r.value("ok", true), "拒绝相对路径");

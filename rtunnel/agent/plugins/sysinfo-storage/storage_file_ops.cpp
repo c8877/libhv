@@ -5,8 +5,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <chrono>
 #include <cstring>
 #include <dirent.h>
+#include <mutex>
+#include <unordered_map>
 #include <fcntl.h>
 #include <set>
 #include <sstream>
@@ -356,6 +359,80 @@ bool removeRecursive(const std::string& path, std::string& err) {
     return true;
 }
 
+struct UsageCacheItem {
+    long long ts_ms = 0;
+    json item;
+};
+std::mutex gUsageMu;
+std::unordered_map<std::string, UsageCacheItem> gUsageCache;
+const long long kUsageTtlMs = 20000;
+long long wallMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+void clearUsageCache() {
+    std::lock_guard<std::mutex> lk(gUsageMu);
+    gUsageCache.clear();
+}
+
+struct UsageAcc {
+    unsigned long long disk = 0;
+    unsigned long long apparent = 0;
+    long long files = 0;
+    long long dirs = 0;
+    long long entries = 0;
+    bool truncated = false;
+    std::set<std::pair<unsigned long long, unsigned long long>> seen;
+};
+
+// 递归统计目录占用：按块计、不跨挂载点、硬链接只算一次、不跟随符号链接，并设时间与条目上限。
+// 读不动/没权限的子项跳过，只把结果标成 truncated，页面会显示「≥」提示。
+void walkUsage(const std::string& path, dev_t rootDev, UsageAcc& acc,
+               const std::chrono::steady_clock::time_point& deadline, bool isRoot) {
+    struct stat st {};
+    if (lstat(path.c_str(), &st) != 0) return;
+    if (isRoot && S_ISLNK(st.st_mode)) {
+        if (stat(path.c_str(), &st) != 0) return;
+    }
+    if (!isRoot && (S_ISLNK(st.st_mode))) return;
+    if (st.st_dev != rootDev) return;
+    if (++acc.entries > 200000 || std::chrono::steady_clock::now() > deadline) {
+        acc.truncated = true;
+        return;
+    }
+    if (S_ISDIR(st.st_mode)) {
+        if (!isRoot) ++acc.dirs;
+        DIR* d = opendir(path.c_str());
+        if (d != nullptr) {
+            struct dirent* ent;
+            while ((ent = readdir(d)) != nullptr) {
+                if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+                walkUsage(joinPath(path, ent->d_name), rootDev, acc, deadline, false);
+                if (acc.truncated) break;
+            }
+            closedir(d);
+        }
+        else {
+            acc.truncated = true;
+        }
+        acc.disk += (unsigned long long)st.st_blocks * 512ULL;
+    }
+    else if (S_ISREG(st.st_mode)) {
+        if (st.st_nlink > 1) {
+            auto key = std::make_pair((unsigned long long)st.st_dev, (unsigned long long)st.st_ino);
+            if (!acc.seen.insert(key).second) return;
+        }
+        ++acc.files;
+        acc.apparent += (unsigned long long)st.st_size;
+        acc.disk += (unsigned long long)st.st_blocks * 512ULL;
+    }
+    else {
+        acc.apparent += (unsigned long long)st.st_size;
+        acc.disk += (unsigned long long)st.st_blocks * 512ULL;
+    }
+}
+
 std::vector<std::string> uniqueTopPaths(const json& p, bool& allOk, json& failOut) {
     std::vector<std::string> out;
     json paths = p.contains("paths") ? p["paths"] : json::array();
@@ -528,6 +605,7 @@ nlohmann::json fileRead(const nlohmann::json& p) {
 }
 
 nlohmann::json fileMkdir(const nlohmann::json& p) {
+    clearUsageCache();
     std::string path;
     json nerr = normalizeOrFail(p, "path", path);
     if (!nerr.empty()) return nerr;
@@ -538,6 +616,7 @@ nlohmann::json fileMkdir(const nlohmann::json& p) {
 }
 
 nlohmann::json fileCreate(const nlohmann::json& p) {
+    clearUsageCache();
     std::string path;
     json nerr = normalizeOrFail(p, "path", path);
     if (!nerr.empty()) return nerr;
@@ -567,6 +646,7 @@ nlohmann::json fileCreate(const nlohmann::json& p) {
 }
 
 nlohmann::json fileDelete(const nlohmann::json& p) {
+    clearUsageCache();
     bool ok = false;
     json early;
     std::vector<std::string> paths = uniqueTopPaths(p, ok, early);
@@ -592,6 +672,7 @@ nlohmann::json fileDelete(const nlohmann::json& p) {
 }
 
 nlohmann::json fileMove(const nlohmann::json& p) {
+    clearUsageCache();
     std::string dest;
     json nerr = normalizeOrFail(p, "dest", dest);
     if (!nerr.empty()) return nerr;
@@ -642,6 +723,73 @@ nlohmann::json fileMove(const nlohmann::json& p) {
     data["dest"] = dest;
     data["moved"] = moved;
     data["failed"] = failed;
+    return okData(data);
+}
+
+nlohmann::json fileUsage(const json& p) {
+    json paths = p.contains("paths") ? p["paths"] : json::array();
+    if (!paths.is_array()) return fail("paths 必须是数组");
+    if (paths.size() > 200) return fail("一次最多统计 200 个路径");
+    bool refresh = p.value("refresh", false);
+    json items = json::array();
+    long long budgetMs = 6000;
+    if (p.contains("max_ms") && p["max_ms"].is_number_integer()) {
+        budgetMs = std::max<long long>(200, std::min<long long>(20000, p["max_ms"].get<long long>()));
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(budgetMs);
+    const long long now = wallMs();
+    for (const auto& raw : paths) {
+        if (!raw.is_string()) return fail("paths 包含非字符串");
+        std::string path, err;
+        if (!normalize(raw.get<std::string>(), path, err)) return fail(err);
+        if (!refresh) {
+            std::lock_guard<std::mutex> lk(gUsageMu);
+            auto it = gUsageCache.find(path);
+            if (it != gUsageCache.end() && now - it->second.ts_ms < kUsageTtlMs) {
+                items.push_back(it->second.item);
+                continue;
+            }
+        }
+        struct stat st {};
+        if (lstat(path.c_str(), &st) != 0) {
+            json item{{"path", path}, {"ok", false}, {"error", errnoText(errno)}};
+            items.push_back(item);
+            continue;
+        }
+        UsageAcc acc;
+        if (S_ISDIR(st.st_mode)) {
+            if (std::chrono::steady_clock::now() > deadline) {
+                acc.truncated = true;
+            }
+            else {
+                walkUsage(path, st.st_dev, acc, deadline, true);
+            }
+        }
+        else {
+            acc.apparent = (unsigned long long)st.st_size;
+            acc.disk = (unsigned long long)st.st_blocks * 512ULL;
+            if (!S_ISDIR(st.st_mode)) acc.files = S_ISREG(st.st_mode) ? 1 : 0;
+        }
+        json item;
+        item["path"] = path;
+        item["ok"] = true;
+        item["is_dir"] = S_ISDIR(st.st_mode);
+        item["disk_bytes"] = (long long)acc.disk;
+        item["apparent_bytes"] = (long long)acc.apparent;
+        item["files"] = acc.files;
+        item["dirs"] = acc.dirs;
+        item["truncated"] = acc.truncated;
+        {
+            std::lock_guard<std::mutex> lk(gUsageMu);
+            UsageCacheItem ci;
+            ci.ts_ms = now;
+            ci.item = item;
+            gUsageCache[path] = ci;
+        }
+        items.push_back(item);
+    }
+    json data;
+    data["items"] = items;
     return okData(data);
 }
 

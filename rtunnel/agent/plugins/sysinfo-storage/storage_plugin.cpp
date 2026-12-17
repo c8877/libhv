@@ -197,7 +197,8 @@ const char* kOps = R"JSON([
  {"name":"file_create","title":"创建文件","write":true,"timeout_ms":8000},
  {"name":"file_mkdir","title":"创建目录","write":true,"timeout_ms":8000},
  {"name":"file_delete","title":"删除文件/目录","write":true,"timeout_ms":30000},
- {"name":"file_move","title":"移动文件/目录","write":true,"timeout_ms":30000}
+ {"name":"file_move","title":"移动文件/目录","write":true,"timeout_ms":30000},
+ {"name":"file_usage","title":"目录空间占用","write":false,"timeout_ms":15000}
 ])JSON";
 
 // 文件页以交互式层级树为主；容量统计仍在「统计」分组，不自动扫整盘。
@@ -274,7 +275,7 @@ const char* kUi = R"JSON({
      "id": "storage-files",
      "type": "filetree",
      "title": "文件管理",
-     "sub": "点选上方挂载点切换根目录；勾选可批量移动/删除，表头可排序；右键节点打开/属性/新建，右键空白处刷新/上一级/新建/全展开收起",
+     "sub": "点选上方挂载点切换根目录；目录自动统计空间占用；勾选可批量移动/删除，表头可排序；右键节点打开/属性/新建，右键空白处刷新/上一级/新建/全展开收起",
      "span": 2,
      "mount_from_sel": true,
      "root": "/",
@@ -286,7 +287,8 @@ const char* kUi = R"JSON({
       "mkdir": "file_mkdir",
       "create": "file_create",
       "delete": "file_delete",
-      "move": "file_move"
+      "move": "file_move",
+      "usage": "file_usage"
      }
     }
    ]
@@ -463,6 +465,9 @@ static json runPlugin(const std::string& name, const json& p) {
     }
     else if (name == "file_move") {
         out = rtstorage::fileMove(p);
+    }
+    else if (name == "file_usage") {
+        out = rtstorage::fileUsage(p);
     }
     else {
         out = json{{"ok", false}, {"error", "不支持的操作: " + name}};

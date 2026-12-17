@@ -54,7 +54,7 @@
 | `text` | 一段说明/日志/诊断输出 | `key`、`plain`、`meta` |
 | `actions` | 少量全局动作（重启服务、清缓存） | `items[]` + 每项 `confirm` |
 | `tree` | 目录占用（扁平快照 + 逐层进入） | `filter`（挂载点）、`lazy`、`options_load` |
-| `filetree` | 设备文件管理（层级树 + 打开/属性/新建/移动/递归删除） | `ops{list,stat,read,mkdir,create,delete,move}`、`root`、`max_read`（可选 `mount_from_sel`，不使用 `filter` 下拉） |
+| `filetree` | 设备文件管理（层级树 + 打开/属性/新建/移动/递归删除） | `ops{list,stat,read,mkdir,create,delete,move,usage}`、`root`、`max_read`（可选 `mount_from_sel`，不使用 `filter` 下拉） |
 | `stream` | 串口/实时输出这类持续字节流 | `stream.op`、`fields`（端口/波特率）、`allow_input` |
 | `chart` | 时间序列曲线（监控采样） | `config_op`、`points_op`、`latest_op`、`refresh_ms`、`storage_key`、`readonly_local` |
 | `stats` | 顶部概览指标条（数值+单位+占比条） | `items:[{label,key,format,unit,tone,percent_of,sub_key,sub_format}]`、`stats_cols` |
@@ -139,7 +139,10 @@
   （清空排序时恢复目录在前、按名称升序）。勾选后出现批量操作条（移动到… / 删除 / 清空选择），
   行操作列提供打开、属性与「更多」下拉，手机端隐藏类型/大小/时间列并把行操作收进「操作」下拉。
   界面不放挂载点下拉、上一级按钮和整行工具条：根目录只跟随上方挂载点表选中行
-  （`mount_from_sel`），面包屑只列路径段、不显示根目录 `/`（根目录显示「根目录」），当前路径输入框用于直达。
+  （`mount_from_sel`），面包屑从根目录 `/` 开始列路径段、父级可点击返回，当前路径输入框用于直达。
+  目录行会自动调用 `file_usage` 递归统计空间占用（du 口径：按块、不跨挂载点、硬链接只算一次、不跟随
+  符号链接，有 6s/20 万条目上限并缓存 20s），在大小列显示为 `≥ x` 并带文件/目录数提示；
+  目录属性抽屉也展示「目录空间占用」与「包含内容」。
   节点与空白处共用同一个 `el-dropdown`（`virtual-triggering` + 虚拟锚点贴在指针坐标），
   `handleOpen()` + `updatePopper()` 负责替换当前菜单内容与位置，右键别的节点不会叠出多个菜单；
   `Escape`、点外部或树滚动会自动关闭。节点菜单含打开（目录进入 / 文件文本 / HEX / 尾部）、
