@@ -1,7 +1,6 @@
 <template>
   <div class="ft-root">
     <div class="ft-crumb-row">
-      <el-button size="small" :disabled="atRoot" @click="goUp">上一级</el-button>
       <el-breadcrumb separator="/" class="ft-crumbs">
         <el-breadcrumb-item v-for="(c, i) in crumbs" :key="c.path">
           <span v-if="i === crumbs.length - 1" class="mono ft-crumb-cur">{{ c.label }}</span>
@@ -15,32 +14,11 @@
       </el-input>
     </div>
 
-    <el-form inline size="small" class="ft-bar" @submit.prevent>
-      <el-form-item>
-        <el-button size="small" :loading="treeLoading" @click="loadRoot(currentPath)">刷新</el-button>
-        <el-button size="small" :loading="expanding" @click="expandAll">全展开</el-button>
-        <el-button size="small" @click="collapseAll">全收起</el-button>
-      </el-form-item>
-      <el-form-item>
-        <el-button size="small" :disabled="writeBlocked(ops.mkdir)" @click="openCreate(currentPath, 'dir')">新建目录</el-button>
-        <el-button size="small" :disabled="writeBlocked(ops.create)" @click="openCreate(currentPath, 'file')">新建文件</el-button>
-      </el-form-item>
-      <el-form-item>
-        <el-button size="small" type="danger" plain :disabled="!selectedRows.length || writeBlocked(ops.delete)"
-                   @click="deleteTargets(selectedRows)">删除{{ selectedRows.length ? ' (' + selectedRows.length + ')' : '' }}</el-button>
-        <el-button size="small" :disabled="!selectedRows.length || writeBlocked(ops.move)"
-                   @click="openMove(selectedRows)">移动到…</el-button>
-      </el-form-item>
-      <el-form-item v-if="selectedRows.length">
-        <el-tag size="small" type="info" effect="plain">已选 {{ selectedRows.length }} 项</el-tag>
-        <el-button link size="small" @click="clearSelection">清空选择</el-button>
-      </el-form-item>
-    </el-form>
-
     <div v-if="!available" class="plg-hint ft-empty">插件未加载，无法浏览文件</div>
     <template v-else>
       <el-alert v-if="treeErr" type="error" :closable="false" show-icon :title="treeErr" class="ft-alert" />
-      <div v-loading="treeLoading" class="ft-tree-wrap" @scroll="closeCtxMenu">
+      <div v-loading="treeLoading" class="ft-tree-wrap" @scroll="closeCtxMenu"
+           @contextmenu.prevent.stop="openDirMenu($event)">
         <el-tree ref="treeRef" :data="treeData" node-key="path"
                  :props="{ label: 'name', children: 'children', isLeaf: 'isLeaf' }"
                  lazy :load="loadChildren" show-checkbox check-strictly
@@ -69,31 +47,49 @@
                    :popper-options="ctxPopperOptions" popper-class="ft-ctx-popper"
                    @command="runNodeCmd">
         <template #dropdown>
-          <el-dropdown-menu v-if="ctxData">
-            <template v-if="ctxData.is_dir">
-              <el-dropdown-item command="open">打开（进入）</el-dropdown-item>
-              <el-dropdown-item command="toggle">展开 / 收起</el-dropdown-item>
-              <el-dropdown-item divided command="create-file" :disabled="writeBlocked(ops.create)">新建文件</el-dropdown-item>
-              <el-dropdown-item command="create-dir" :disabled="writeBlocked(ops.mkdir)">新建目录</el-dropdown-item>
+          <el-dropdown-menu v-if="ctxMode === 'dir' || ctxData">
+            <template v-if="ctxMode === 'node' && ctxData">
+              <template v-if="ctxData.is_dir">
+                <el-dropdown-item command="open">打开（进入）</el-dropdown-item>
+                <el-dropdown-item command="toggle">展开 / 收起</el-dropdown-item>
+                <el-dropdown-item divided command="create-file" :disabled="writeBlocked(ops.create)">新建文件</el-dropdown-item>
+                <el-dropdown-item command="create-dir" :disabled="writeBlocked(ops.mkdir)">新建目录</el-dropdown-item>
+              </template>
+              <template v-else>
+                <el-dropdown-item command="open">打开（文本）</el-dropdown-item>
+                <el-dropdown-item command="open-hex">以 HEX 打开</el-dropdown-item>
+                <el-dropdown-item command="open-tail">以尾部打开</el-dropdown-item>
+              </template>
+              <el-dropdown-item divided command="props">属性</el-dropdown-item>
+              <el-dropdown-item command="copy-path">复制路径</el-dropdown-item>
+              <el-dropdown-item divided command="move" :disabled="writeBlocked(ops.move)">移动到…</el-dropdown-item>
+              <el-dropdown-item command="delete" :disabled="writeBlocked(ops.delete)">
+                {{ ctxData.is_dir ? '删除目录（递归）' : '删除文件' }}
+              </el-dropdown-item>
             </template>
             <template v-else>
-              <el-dropdown-item command="open">打开（文本）</el-dropdown-item>
-              <el-dropdown-item command="open-hex">以 HEX 打开</el-dropdown-item>
-              <el-dropdown-item command="open-tail">以尾部打开</el-dropdown-item>
+              <el-dropdown-item command="refresh">刷新</el-dropdown-item>
+              <el-dropdown-item command="expand-all">全展开</el-dropdown-item>
+              <el-dropdown-item command="collapse-all">全收起</el-dropdown-item>
+              <el-dropdown-item divided command="create-file" :disabled="writeBlocked(ops.create)">新建文件</el-dropdown-item>
+              <el-dropdown-item command="create-dir" :disabled="writeBlocked(ops.mkdir)">新建目录</el-dropdown-item>
+              <template v-if="selectedRows.length">
+                <el-dropdown-item divided command="move-selected" :disabled="writeBlocked(ops.move)">
+                  移动选中项（{{ selectedRows.length }}）…
+                </el-dropdown-item>
+                <el-dropdown-item command="delete-selected" :disabled="writeBlocked(ops.delete)">
+                  删除选中项（{{ selectedRows.length }}）
+                </el-dropdown-item>
+                <el-dropdown-item command="clear-selection">清空选择</el-dropdown-item>
+              </template>
             </template>
-            <el-dropdown-item divided command="props">属性</el-dropdown-item>
-            <el-dropdown-item command="copy-path">复制路径</el-dropdown-item>
-            <el-dropdown-item divided command="move" :disabled="writeBlocked(ops.move)">移动到…</el-dropdown-item>
-            <el-dropdown-item command="delete" :disabled="writeBlocked(ops.delete)">
-              {{ ctxData.is_dir ? '删除目录（递归）' : '删除文件' }}
-            </el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
-      <div class="plg-hint ft-foot">
+      <div class="plg-hint ft-foot" @contextmenu.prevent.stop="openDirMenu($event)">
         共 {{ treeTotal }} 项<template v-if="treeTruncated">（仅显示前 {{ treeData.length }} 项）</template>
         <template v-if="selectedRows.length"> · 已选 {{ selectedRows.length }} 项</template>
-        · 双击目录进入 / 双击文件打开 · 右键节点有完整菜单
+        · 双击目录进入 / 双击文件打开 · 右键节点有完整菜单，右键空白处可刷新/新建/全展开收起
       </div>
       <div v-if="writeBlocked(ops.create) && !isLocal" class="plg-hint ft-foot">需要「管理插件」权限才能新建、删除或移动</div>
     </template>
@@ -283,6 +279,7 @@ const attr = reactive({ open: false, name: '', loading: false, err: '', data: nu
 
 const ctxMenuRef = ref(null)
 const ctxData = ref(null)
+const ctxMode = ref('node') // node：节点菜单；dir：空白处/当前目录菜单
 const ctxPoint = reactive({ x: 0, y: 0 })
 // Element 的 virtual-ref 支持 Measurable（带 getBoundingClientRect 的对象）；
 // 方法读取响应式坐标，指针变化时 Popper 会自动重算位置。
@@ -317,7 +314,7 @@ function onWinMouseDown(e) {
   if (t && t.closest) {
     if (t.closest('.ft-ctx-popper')) return
     // 右键另一个节点由节点自己的 contextmenu 直接换内容/位置，不先关闭避免闪烁
-    if (e.button === 2 && t.closest('.ft-node')) return
+    if (e.button === 2 && t.closest('.ft-tree-wrap')) return
   }
   closeCtxMenu()
 }
@@ -329,7 +326,6 @@ let loadSeq = 0
 let viewerSeq = 0
 let attrSeq = 0
 
-const atRoot = computed(() => currentPath.value === '/')
 const crumbs = computed(() => {
   const p = currentPath.value || '/'
   if (p === '/') return [{ label: '/', path: '/' }]
@@ -463,10 +459,6 @@ function jumpTo() {
   }
   loadRoot(p)
 }
-function goUp() {
-  if (currentPath.value === '/') return
-  loadRoot(parentOf(currentPath.value))
-}
 function onNodeClick(data) {
   if (!data || !treeRef.value) return
   treeRef.value.setCurrentKey(data.path)
@@ -480,15 +472,24 @@ function clearSelection() {
   if (treeRef.value) treeRef.value.setCheckedKeys([])
 }
 
-function openNodeMenu(e, data) {
-  if (!data) return
-  ctxPoint.x = e.clientX
-  ctxPoint.y = e.clientY
-  ctxData.value = data
-  if (treeRef.value) treeRef.value.setCurrentKey(data.path)
+function showCtxMenu(x, y) {
+  ctxPoint.x = x
+  ctxPoint.y = y
   nextTick(() => {
     if (ctxMenuRef.value) ctxMenuRef.value.handleOpen()
   })
+}
+function openNodeMenu(e, data) {
+  if (!data) return
+  ctxMode.value = 'node'
+  ctxData.value = data
+  if (treeRef.value) treeRef.value.setCurrentKey(data.path)
+  showCtxMenu(e.clientX, e.clientY)
+}
+function openDirMenu(e) {
+  ctxMode.value = 'dir'
+  ctxData.value = null
+  showCtxMenu(e.clientX, e.clientY)
 }
 
 function openNode(data) {
@@ -795,6 +796,21 @@ function collapseAll() {
 }
 
 function runNodeCmd(cmd) {
+  if (cmd === 'refresh') { loadRoot(currentPath.value); return }
+  if (cmd === 'expand-all') { expandAll(); return }
+  if (cmd === 'collapse-all') { collapseAll(); return }
+  if (cmd === 'clear-selection') { clearSelection(); return }
+  if (cmd === 'delete-selected') { deleteTargets(selectedRows.value); return }
+  if (cmd === 'move-selected') { openMove(selectedRows.value); return }
+  if (cmd === 'create-file' || cmd === 'create-dir') {
+    const kind = cmd === 'create-file' ? 'file' : 'dir'
+    const data = ctxData.value
+    const base = (ctxMode.value === 'node' && data)
+      ? (data.is_dir ? data.path : parentOf(data.path))
+      : currentPath.value
+    openCreate(base, kind)
+    return
+  }
   const data = ctxData.value
   if (!data) return
   if (cmd === 'open') openNode(data)
@@ -802,8 +818,6 @@ function runNodeCmd(cmd) {
   else if (cmd === 'open-tail') openFile(data, 'tail')
   else if (cmd === 'props') openProps(data)
   else if (cmd === 'toggle') toggleExpand(data)
-  else if (cmd === 'create-file') openCreate(data.is_dir ? data.path : parentOf(data.path), 'file')
-  else if (cmd === 'create-dir') openCreate(data.is_dir ? data.path : parentOf(data.path), 'dir')
   else if (cmd === 'copy-path') copyText(data.path, '路径已复制')
   else if (cmd === 'delete') deleteTargets(targetsFor(data))
   else if (cmd === 'move') openMove(targetsFor(data))
@@ -845,10 +859,6 @@ initRoot()
 .ft-crumbs :deep(.el-breadcrumb__inner) { font-size: 12px; }
 .ft-crumb-cur { font-size: 12px; color: var(--el-text-color-regular); }
 .ft-jump { width: 260px; max-width: 46%; }
-.ft-bar { margin-bottom: 4px; row-gap: 4px; }
-.ft-bar :deep(.el-form-item) { margin-right: 10px; margin-bottom: 4px; }
-.ft-bar :deep(.el-form-item .el-button) { margin-left: 4px; }
-.ft-bar :deep(.el-form-item .el-button:first-child) { margin-left: 0; }
 .ft-empty { padding: 24px 0; text-align: center; }
 .ft-alert { margin-bottom: 8px; }
 .ft-tree-wrap {

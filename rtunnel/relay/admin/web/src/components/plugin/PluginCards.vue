@@ -14,7 +14,7 @@
                       :options="variantOptions(c)" :disabled="!available"
                       @change="() => onVariant(c)" />
         <!-- 筛选：把选择值并进 load 参数，切换即重新取数（GPIO 按芯片、I2C 按总线） -->
-        <el-select v-if="c.filter && c.type !== 'tree'" v-model="st(c).filter" size="small" class="plg-filter"
+        <el-select v-if="c.filter && c.type !== 'tree' && c.type !== 'filetree'" v-model="st(c).filter" size="small" class="plg-filter"
                    :placeholder="c.filter.placeholder || '请选择'" :disabled="!available"
                    @change="() => onFilter(c)">
           <el-option v-for="o in filterOptions(c)" :key="o.value" :label="o.label" :value="o.value" />

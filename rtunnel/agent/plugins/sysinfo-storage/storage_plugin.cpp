@@ -274,17 +274,8 @@ const char* kUi = R"JSON({
      "id": "storage-files",
      "type": "filetree",
      "title": "文件管理",
-     "sub": "勾选后可批量删除/移动；右键行可打开、属性、新建；双击目录进入",
+     "sub": "点选上方挂载点切换根目录；右键节点打开/属性/新建，右键空白处刷新/新建/全展开收起",
      "span": 2,
-     "options_load": "mounts",
-     "filter": {
-      "key": "mount",
-      "options_from": "rows",
-      "option_label": "mount",
-      "option_value": "mount",
-      "placeholder": "选择根目录/挂载点",
-      "default": "/"
-     },
      "mount_from_sel": true,
      "root": "/",
      "max_read": 65536,

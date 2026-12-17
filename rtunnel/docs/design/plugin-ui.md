@@ -54,7 +54,7 @@
 | `text` | 一段说明/日志/诊断输出 | `key`、`plain`、`meta` |
 | `actions` | 少量全局动作（重启服务、清缓存） | `items[]` + 每项 `confirm` |
 | `tree` | 目录占用（扁平快照 + 逐层进入） | `filter`（挂载点）、`lazy`、`options_load` |
-| `filetree` | 设备文件管理（层级树 + 打开/属性/新建/移动/递归删除） | `ops{list,stat,read,mkdir,create,delete,move}`、`root`、`max_read`、`filter`/`options_load`（可选 `mount_from_sel`） |
+| `filetree` | 设备文件管理（层级树 + 打开/属性/新建/移动/递归删除） | `ops{list,stat,read,mkdir,create,delete,move}`、`root`、`max_read`（可选 `mount_from_sel`，不使用 `filter` 下拉） |
 | `stream` | 串口/实时输出这类持续字节流 | `stream.op`、`fields`（端口/波特率）、`allow_input` |
 | `chart` | 时间序列曲线（监控采样） | `config_op`、`points_op`、`latest_op`、`refresh_ms`、`storage_key`、`readonly_local` |
 | `stats` | 顶部概览指标条（数值+单位+占比条） | `items:[{label,key,format,unit,tone,percent_of,sub_key,sub_format}]`、`stats_cols` |
@@ -133,16 +133,18 @@
   选中行同步到树的 `filter.mount`；树仍保留下拉，便于手机或未选中时直接切换。
 - **文件管理（`type: "filetree"`，schema v4）**：由 `components/plugin/PluginFileTree.vue` 渲染，
   数据全走插件 op（不依赖设备 fs 通道）。`el-tree` 懒加载层级目录（`show-checkbox` + `check-strictly`
-  便于批量选择，`node-click` 不导航、双击目录进入）；工具栏有刷新、全展开/全收起（限制最多 200 个
-  目录/3000 节点并提示）、在当前目录新建文件/目录、对勾选项批量删除/移动；节点右键共用一个
-  `el-dropdown`（`virtual-triggering` + 虚拟锚点贴在指针坐标），`handleOpen()` 负责替换当前
-  菜单内容与位置，右键别的节点不会叠出多个菜单；`Escape`、点外部或树滚动会自动关闭。菜单项含
-  打开（目录进入 / 文件文本）、展开/收起、新建、属性、复制路径、移动、删除。挂载点表 `select:"single"` 或卡片 `filter` 下拉决定根目录（`mount_from_sel`
-  与 `tree` 同规则）。文件打开抽屉用 `el-segmented` 切换 txt/hex/tail（`file_read.mode` + `max_bytes`），
-  HEX 复用 `utils.hexDump`；属性抽屉用 `el-descriptions` 展示 `file_stat` 的完整 lstat（路径/类型/大小/
-  块占用/权限/uid:gid/nlink/inode/链接目标/真实路径/mtime/atime/ctime）。写 op 按 `write` 走
-  `device.plugin.write` 与审计；删除目录由插件递归删除且不跟随符号链接，移动拒绝移动到自身/子目录或
-  跨重名覆盖，`/proc`、`/sys`、`/dev` 与根目录禁止写/删/移。`filetree` 不需要 `refresh_ms`，也不做周期刷新。
+  便于批量选择，`node-click` 不导航、双击目录进入）。界面不放挂载点下拉、上一级按钮和工具条：
+  根目录只跟随上方挂载点表选中行（`mount_from_sel`），面包屑父级可点击返回，当前路径输入框用于直达。
+  节点与空白处共用同一个 `el-dropdown`（`virtual-triggering` + 虚拟锚点贴在指针坐标），
+  `handleOpen()` 负责替换当前菜单内容与位置，右键别的节点不会叠出多个菜单；`Escape`、点外部或
+  树滚动会自动关闭。节点菜单含打开（目录进入 / 文件文本 / HEX / 尾部）、展开/收起、新建、属性、
+  复制路径、移动、删除；空白处菜单含刷新、全展开/全收起（限制最多 200 个目录/3000 节点并提示）、
+  当前目录新建，以及勾选后的批量移动/删除/清空选择。文件打开抽屉用 `el-segmented` 切换
+  txt/hex/tail（`file_read.mode` + `max_bytes`），HEX 复用 `utils.hexDump`；属性抽屉用
+  `el-descriptions` 展示 `file_stat` 的完整 lstat（路径/类型/大小/块占用/权限/uid:gid/nlink/inode/
+  链接目标/真实路径/mtime/atime/ctime）。写 op 按 `write` 走 `device.plugin.write` 与审计；
+  删除目录由插件递归删除且不跟随符号链接，移动拒绝移动到自身/子目录或跨重名覆盖，
+  `/proc`、`/sys`、`/dev` 与根目录禁止写/删/移。`filetree` 不需要 `refresh_ms`，也不做周期刷新。
 - **行详情字段**：`row_detail.fields` 直接按行字段取值（不写 `op` 时展示选中行本身），
   适合连接表/USB 这种整行即完整对象的场景。
 - 分区卡片顺序、`$sel` 订阅、抽屉与回执细节见 `plugin-redesign.md` §5。
