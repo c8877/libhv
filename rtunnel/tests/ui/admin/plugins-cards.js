@@ -16,7 +16,7 @@ const GROUPS = [
   ['sysinfo-net', '网络', ['连接']],
   ['sysinfo-storage', '存储', ['统计']],
   ['lan-scan', '局域网', ['发现']],
-  ['lan-nmap', 'nmap', ['主机发现', '端口扫描', '服务识别', '系统识别', '脚本扫描', '综合扫描', '自定义']],
+  ['lan-nmap', 'nmap', ['扫描']],
   ['sysinfo-metrics', '监控', ['采样曲线', '采样配置']],
 ]
 const ROOT_ONLY = new Set(['sysop-sec/防火墙', 'sysop-dev/GPIO', 'sysop-svc/服务'])

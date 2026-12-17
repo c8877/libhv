@@ -1,7 +1,7 @@
 # 插件 IA / UI / UX 普查与重设计
 
-> 状态：**P0（schema v3 渲染原语）与 P1（进程、服务、系统、网络）已落地**（2026-12-17）；
-> P2（外设、监控、存储、安全、诊断）与 P3（网络快照、局域网、nmap）仍按本文待做。
+> 状态：**P0–P3 全部落地**（2026-12-17）：P0 渲染原语、P1 进程/服务/系统/网络/诊断、
+> P2 安全/外设/存储/监控、P3 网络快照/局域网/nmap 都已按本文重排。
 > 现行规范见 `plugin-ia.md` / `plugin-ui.md`；本文结论用于替换 `plugin-ia.md` §4 的逐插件规格，
 > 并给 `plugin-ui.md` 增加新的布局与卡片原语。
 >
@@ -12,7 +12,14 @@
 > - 抽屉表单为 `form.display:"drawer"` + `trigger` + `default_from_sel`（没有独立 `trigger` 卡）。
 > - 控制台为 `type:"console"`（提交型或 `load`+`refresh_ms` 订阅型），取代 form.show_result 的输出区。
 > - 回滚条做成 `form.rollback`（提交成功按返回秒数固定底部倒计时条），未做独立 `rollback_bar` 卡。
-> - `stats` 支持 `percent_of`/`sub_key`，列与 stats 均支持 `format:"progress"`；`tiles` 留到 P2/P3。
+> - `stats` 支持 `percent_of`/`sub_key`，列与 stats 均支持 `format:"progress"`。
+- P2/P3 未新增 `tiles` 卡片：结果列表统一用现有表格（`row_detail` / `result_table.expand`），
+  次要表用 `collapsible + default_collapsed` 收进可展开卡片（监控的「可添加指标」「添加进程指标」）。
+- 存储挂载点用 `table.select` + `row.mount_from_sel` 联动目录树（保留下拉做兜底）；
+  外设把 GPIO/连接/APN/串口配置全部改为抽屉，I2C 选中总线后 `$sel.bus` 才扫描；
+  nmap 七个场景合并为单页作业台（页内 `scenario` 单选 + `show_if` 组合显隐）；
+  局域网发现移除单独的说明卡，说明收进副标题与插件说明。
+- 表单抽屉支持 `show_result`：保存后结果留在抽屉内（串口配置/GPIO 读写），关闭抽屉再继续。
 
 现有插件平台把「页面」简化成「分组胶囊 + 一列卡片」，卡片又只有
 `table / form / kv / text / actions / tree / stream / chart` 几种通用形态。

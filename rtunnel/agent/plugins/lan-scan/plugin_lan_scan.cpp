@@ -41,7 +41,7 @@ const char* kOps = R"JSON([
 ])JSON";
 
 const char* kUi = R"JSON({
- "schema_version": 1,
+ "schema_version": 3,
  "order": 100,
  "category": "运维",
  "title": "局域网",
@@ -54,7 +54,7 @@ const char* kUi = R"JSON({
      "id": "scan-form",
      "type": "form",
      "title": "扫描主机",
-     "sub": "找出同网段里开着指定端口的主机；扫到的主机可以直接接入",
+     "sub": "找出同网段里开着指定端口的主机（限私有网段、最多 1024 个地址）；扫到的主机可以直接接入。深度扫描见「nmap」插件",
      "span": 2,
      "fields": [
       {
@@ -175,16 +175,8 @@ const char* kUi = R"JSON({
         }
        }
       ]
-     }
-    },
-    {
-     "id": "scan-about",
-     "type": "text",
-     "title": "说明",
-     "load": "about",
-     "key": "text",
-     "plain": true,
-     "no_refresh": true
+     },
+     "region": "top"
     }
    ]
   }

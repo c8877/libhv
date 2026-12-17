@@ -194,7 +194,7 @@ const char* kOps = R"JSON([
 
 // 界面包含挂载点容量与按需触发的目录浏览：不自动扫整盘，单核设备扫一次就会卡。
 const char* kUi = R"JSON({
- "schema_version": 1,
+ "schema_version": 3,
  "order": 90,
  "category": "快照",
  "title": "存储",
@@ -207,7 +207,7 @@ const char* kUi = R"JSON({
      "id": "storage-mounts",
      "type": "table",
      "title": "挂载点",
-     "sub": "容量每 15 秒刷新；目录明细见下方「目录与大文件」",
+     "sub": "容量每 15 秒刷新；点选挂载点后「目录与大文件」以它为根",
      "load": "mounts",
      "data_path": "rows",
      "page_size": 12,
@@ -251,17 +251,22 @@ const char* kUi = R"JSON({
       {
        "key": "use_pct",
        "label": "使用率",
-       "width": 100,
-       "format": "percent"
+       "width": 120,
+       "format": "progress",
+       "warn_at": 80,
+       "danger_at": 90
       }
      ],
-     "empty": "没有可显示的挂载点"
+     "empty": "没有可显示的挂载点",
+     "select": "single",
+     "select_key": "mount",
+     "auto_select": true
     },
     {
      "id": "storage-tree",
      "type": "tree",
      "title": "目录与大文件",
-     "sub": "选挂载点后点「开始扫描」；点目录进入，文件按大小排序",
+     "sub": "点选上方挂载点后点「开始扫描」；点目录进入，文件按大小排序",
      "load": "tree",
      "load_params": {
       "mount": "/",
@@ -302,7 +307,8 @@ const char* kUi = R"JSON({
      "empty": "扫描中，或这一层没有子项",
      "lazy": true,
      "options_load": "mounts",
-     "cancel_op": "cancel"
+     "cancel_op": "cancel",
+     "mount_from_sel": true
     },
     {
      "id": "storage-text",

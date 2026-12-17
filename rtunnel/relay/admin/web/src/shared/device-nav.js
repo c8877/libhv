@@ -93,10 +93,10 @@ function legacySysop(query) {
   }
 }
 
-// 旧局域网深链 → 两个插件：接入/快扫是 lan-scan，七个 nmap 场景是 lan-nmap 的对应分组
+// 旧局域网深链 → 两个插件：接入/快扫是 lan-scan，扫描场景是 lan-nmap（场景已收进单页表单）
 function legacyLan(sub) {
   if (!sub || sub === 'access') return { plugin: 'lan-scan', group: '' }
-  return { plugin: 'lan-nmap', group: sub }
+  return { plugin: 'lan-nmap', group: '' }
 }
 
 export function readDeviceNav(query = {}, opts = {}) {

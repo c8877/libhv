@@ -134,10 +134,10 @@ const h = require('../lib/harness')
     location.hash = '#/agents/' + encodeURIComponent(id) + '?tab=lan&sub=ports'
   }, h.DEV)
   await p.waitForTimeout(1500)
-  h.check('局域网扫描场景落到 nmap 插件对应分组',
+  h.check('局域网扫描场景落到 nmap 插件（单页作业台）',
     (await hash()).includes('plugin=lan-nmap') &&
     (await active('.plg-plugins .el-tabs__item.is-active')).includes('nmap') &&
-    (await active('.plg-cats .el-check-tag.is-checked')).includes('端口扫描'), await hash())
+    (await p.locator('.plg-card-t', { hasText: 'nmap 扫描' }).count()) > 0, await hash())
 
   // ---- 非法层级要纠正，不能停在空白页 ----------------------------------
   await p.goto(base + '?tab=nope&cat=nope&peri=nope', { waitUntil: 'domcontentloaded' })

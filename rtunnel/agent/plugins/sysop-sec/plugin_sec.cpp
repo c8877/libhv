@@ -58,7 +58,7 @@ const char* kOps = R"JSON([
 ])JSON";
 
 const char* kUi = R"JSON({
- "schema_version": 1,
+ "schema_version": 3,
  "order": 40,
  "category": "运维",
  "title": "安全",
@@ -69,16 +69,17 @@ const char* kUi = R"JSON({
    "cards": [
     {
      "id": "fw-kv",
-     "type": "kv",
-     "title": "防火墙",
-     "sub": "当前后端、能否编辑、链与规则数量",
+     "type": "stats",
+     "title": "防火墙概览",
+     "sub": "当前后端、能否编辑、链与规则数量；删除规则会立即生效",
      "load": "firewall",
      "load_params": {},
      "columns": 2,
      "items": [
       {
        "label": "后端",
-       "key": "backend"
+       "key": "backend",
+       "format": "mono"
       },
       {
        "label": "可编辑",
@@ -93,7 +94,9 @@ const char* kUi = R"JSON({
        "label": "规则数量",
        "key": "rule_count"
       }
-     ]
+     ],
+     "region": "top",
+     "stats_cols": 4
     },
     {
      "id": "fw-rules",
@@ -103,7 +106,7 @@ const char* kUi = R"JSON({
      "load_params": {},
      "data_path": "rules",
      "page_size": 12,
-     "sub": "删除会立即生效；链标识来自当前后端",
+     "sub": "点规则行旁「删除」会立即生效；规则写法随后端不同",
      "empty": "没有可管理的规则（策略链只有默认动作；ufw/firewalld 的规则见下方原始输出）",
      "columns": [
       {
@@ -131,7 +134,8 @@ const char* kUi = R"JSON({
        "success": "已删除"
       }
      ],
-     "action_width": 90
+     "action_width": 90,
+     "region": "main"
     },
     {
      "id": "fw-form",
@@ -139,7 +143,7 @@ const char* kUi = R"JSON({
      "title": "添加规则",
      "load": "firewall",
      "load_params": {},
-     "sub": "先选链，再填该后端的规则写法",
+     "sub": "先选链，再填该后端的规则写法；可编辑后端才能添加",
      "fields": [
       {
        "key": "chain",
@@ -162,15 +166,23 @@ const char* kUi = R"JSON({
      "submit": "fw_add",
      "submit_text": "添加",
      "ai_form": "sysop.fw.fw_add",
-     "confirm": "会立即修改防火墙，继续？"
+     "confirm": "会立即修改防火墙，继续？",
+     "display": "drawer",
+     "region": "side",
+     "trigger": "添加规则"
     },
     {
      "id": "fw-text",
-     "type": "text",
-     "title": "原始规则（只读）",
-     "sub": "后端自带的规则视图，便于和规则表对照",
+     "type": "console",
+     "title": "原始规则",
+     "region": "main",
+     "sub": "后端自带的规则视图（只读，可复制）",
      "load": "firewall",
-     "data_path": "sections[0].text"
+     "load_params": {},
+     "result_path": "sections[0].text",
+     "result_title": "规则文本",
+     "empty": "没有原始规则",
+     "no_refresh": true
     }
    ]
   },
@@ -187,7 +199,8 @@ const char* kUi = R"JSON({
      "hide_when_empty": true,
      "load_params": {},
      "plain": true,
-     "sub": "账号锁定状态与「有密码」标记的来源"
+     "sub": "账号锁定状态与「有密码」标记的来源；读不到 shadow 时才显示这段说明",
+     "region": "top"
     },
     {
      "id": "users-table",
@@ -198,7 +211,7 @@ const char* kUi = R"JSON({
      "load": "users",
      "data_path": "users",
      "page_size": 12,
-     "sub": "锁定/解锁只对能读到 shadow 的账号显示",
+     "sub": "锁定/解锁需要读取 shadow（root 辅助服务），只对可读账号显示",
      "empty": "没有可显示的账号",
      "search": {
       "keys": [
@@ -310,17 +323,20 @@ const char* kUi = R"JSON({
         "equals": true
        }
       }
-     ]
+     ],
+     "region": "main"
     },
     {
      "id": "users-sessions",
-     "type": "text",
+     "type": "console",
      "title": "登录会话",
-     "sub": "当前登录用户；没有会话时这张卡不显示",
+     "region": "side",
+     "sub": "当前登录用户；没有会话时不显示",
      "load": "users",
      "key": "sessions_text",
-     "hide_when_empty": true,
-     "load_params": {}
+     "result_path": "sessions_text",
+     "result_title": "会话",
+     "hide_when_empty": true
     }
    ]
   }

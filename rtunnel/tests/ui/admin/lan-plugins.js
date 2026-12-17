@@ -2,7 +2,7 @@
 //
 // 扫描走真实链路：测试 agent 在本机监听一个端口，扫 127.0.0.1/32 一定能扫到它，
 // 不依赖现场网段，也不用伪造插件返回。nmap 在测试机上可能没装，这里验证
-// 「没有 nmap 时给可读原因」和七个场景表单的结构。
+// 「没有 nmap 时给可读原因」和单页场景选择的结构。
 const h = require('../lib/harness')
 
 ;(async () => {
@@ -22,7 +22,9 @@ const h = require('../lib/harness')
   const scanCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: '扫描主机' }) }).first()
   h.check('扫描卡有网段与端口', (await scanCard.innerText()).includes('网段') &&
     (await scanCard.innerText()).includes('端口'))
-  h.check('说明卡在下方', (await p.locator('.plg-card-t', { hasText: '说明' }).count()) > 0)
+  h.check('说明收进卡片副标题（不再单占卡片）',
+    (await p.locator('.plg-card-t', { hasText: '说明' }).count()) === 0 &&
+    /私有网段|1024/.test(await scanCard.innerText()), (await scanCard.innerText()).slice(0, 120))
 
   const byLabel = (scope, re) => scope.locator('.el-form-item')
     .filter({ has: p.locator('.el-form-item__label', { hasText: re }) })
@@ -102,36 +104,42 @@ const h = require('../lib/harness')
     (await scanCard.innerText()).slice(0, 160))
 
   // ---------------------------------------------------------------- nmap 插件
-  await p.goto(h.A + '/#/agents/' + h.DEV + '?tab=plugins&plugin=lan-nmap&group=ports', { waitUntil: 'domcontentloaded' })
+  // 七个场景不再拆分组：同一张作业表单里选择场景，公共参数复用。
+  await p.goto(h.A + '/#/agents/' + h.DEV + '?tab=plugins&plugin=lan-nmap', { waitUntil: 'domcontentloaded' })
   await p.waitForSelector('.plg-card', { timeout: 25000 })
   await p.waitForTimeout(1000)
-  const cats = (await p.locator('.plg-cats .el-check-tag').allInnerTexts()).map((x) => x.trim())
-  h.check('nmap 七个场景都在', ['主机发现', '端口扫描', '服务识别', '系统识别', '脚本扫描', '综合扫描', '自定义']
-    .every((x) => cats.includes(x)), cats.join(','))
+  const runCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: 'nmap 扫描' }) }).first()
+  h.check('nmap 收成单页作业台（无分组胶囊）',
+    (await p.locator('.plg-cats').count()) === 0 && (await runCard.count()) === 1, '')
+  const scenLabels = (await runCard.locator('.el-radio-button').allInnerTexts()).map((x) => x.trim())
+  h.check('七个场景都在页内选择',
+    ['主机发现', '端口扫描', '服务识别', '系统识别', '脚本扫描', '综合扫描', '自定义']
+      .every((x) => scenLabels.includes(x)), scenLabels.join(','))
+  h.check('场景卡有 AI 入口', (await runCard.locator('.ai-form-btn').count()) === 1)
 
-  const portCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: '端口扫描' }) }).first()
-  h.check('端口扫描有目标网段', (await byLabel(portCard, /^目标网段$/).count()) === 1)
+  const pickScenario = async (label) => {
+    await runCard.locator('.el-radio-button', { hasText: label }).first().click()
+    await p.waitForTimeout(400)
+  }
+  await pickScenario('端口扫描')
+  h.check('端口扫描有目标网段', (await byLabel(runCard, /^目标网段$/).count()) === 1)
   h.check('端口扫描有扫描方式与端口范围',
-    (await portCard.innerText()).includes('扫描方式') && (await portCard.innerText()).includes('端口范围'))
-  h.check('场景卡有 AI 入口', (await portCard.locator('.ai-form-btn').count()) === 1)
+    (await runCard.innerText()).includes('扫描方式') && (await runCard.innerText()).includes('端口范围'))
 
-  await byLabel(portCard, /^目标网段$/).locator('input').fill('127.0.0.1/32')
-  await byLabel(portCard, /^目标网段$/).locator('input').press('Tab')
-  const startBtn = portCard.locator('button', { hasText: '开始扫描' }).first()
-  console.log('DEBUG startbtn', await startBtn.count(), await startBtn.isDisabled(), await startBtn.isVisible())
-  await startBtn.click()
+  await byLabel(runCard, /^目标网段$/).locator('input').fill('127.0.0.1/32')
+  await byLabel(runCard, /^目标网段$/).locator('input').press('Tab')
+  await runCard.locator('button', { hasText: '开始扫描' }).click()
   await p.waitForTimeout(2000)
-  // 测试机装了 nmap 就开始跑（结果可能还没回），没装则明确提示；两种都不是静默失败
   h.check('开始扫描给出反馈',
-    /扫描中|扫描结果|没有可用的 nmap|nmap|已完成|失败/.test((await portCard.innerText()).replace(/\s+/g, ' ')),
-    (await portCard.innerText()).replace(/\s+/g, ' ').slice(0, 200))
+    /扫描中|扫描结果|没有可用的 nmap|nmap|已完成|失败/.test((await runCard.innerText()).replace(/\s+/g, ' ')),
+    (await runCard.innerText()).replace(/\s+/g, ' ').slice(0, 200))
 
-  // 长任务必须能停：目标选一段不可达的私网 /24，扫描不会马上结束，
-  // 结果区应出现「停止」，点掉之后收敛到 cancelled / 不再有停止按钮
-  const customGo = p.locator('.plg-cats .el-check-tag', { hasText: '自定义' }).first()
-  await customGo.click()
-  await p.waitForTimeout(1200)
-  const runCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: /^自定义$/ }) }).first()
+  // 长任务必须能停：切换场景到自定义（不丢目标），选一段不可达的私网 /24
+  await pickScenario('自定义')
+  h.check('自定义场景有多选与开关',
+    (await runCard.innerText()).includes('脚本分类') &&
+    (await runCard.locator('.el-select').count()) >= 3 &&
+    (await runCard.locator('.el-switch').count()) >= 3)
   await byLabel(runCard, /^目标网段$/).locator('input').fill('10.255.255.0/24')
   await byLabel(runCard, /^目标网段$/).locator('input').press('Tab')
   await runCard.locator('button', { hasText: '开始扫描' }).click()
@@ -147,17 +155,6 @@ const h = require('../lib/harness')
   } else {
     h.skip('长任务结果区出现停止', '本机 nmap 立刻跑完，观察不到运行态')
   }
-
-  await p.locator('.plg-cats .el-check-tag', { hasText: '端口扫描' }).first().click()
-  await p.waitForTimeout(800)
-
-  // 自定义场景：脚本分类是多选、字段多，检查渲染没被裁掉
-  await p.locator('.plg-cats .el-check-tag', { hasText: '自定义' }).first().click()
-  await p.waitForTimeout(1200)
-  const customCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: '自定义' }) }).first()
-  h.check('自定义有多选与开关', (await customCard.innerText()).includes('脚本分类') &&
-    (await customCard.locator('.el-select').count()) >= 3 &&
-    (await customCard.locator('.el-switch').count()) >= 3)
 
   // ---------------------------------------------------------------- 手机
   await p.setViewportSize({ width: 390, height: 844 })

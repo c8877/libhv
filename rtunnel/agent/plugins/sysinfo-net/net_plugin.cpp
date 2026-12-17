@@ -82,7 +82,7 @@ const char* kOps = R"JSON([
 ])JSON";
 
 const char* kUi = R"JSON({
- "schema_version": 1,
+ "schema_version": 3,
  "order": 80,
  "category": "快照",
  "title": "网络",
@@ -93,15 +93,14 @@ const char* kUi = R"JSON({
    "cards": [
     {
      "id": "net-sum",
-     "type": "kv",
+     "type": "stats",
      "title": "连接统计",
-     "sub": "按协议计数，随下方连接表刷新",
+     "sub": "按协议计数，随下方连接表刷新；点连接行看完整地址、进程与 inode",
      "load": "snapshot",
      "load_params": {
       "scope": "all",
       "proc": false
      },
-     "columns": 3,
      "items": [
       {
        "label": "TCP",
@@ -124,13 +123,15 @@ const char* kUi = R"JSON({
        "key": "ts",
        "format": "time_ms"
       }
-     ]
+     ],
+     "region": "top",
+     "stats_cols": 5
     },
     {
      "id": "net-conn",
      "type": "table",
      "title": "连接",
-     "sub": "默认只看监听中的连接；需要看已建立/关闭的连点「连接范围 → 全部」",
+     "sub": "默认只看监听中的连接；点行看详情；需要看已建立/关闭的连点「连接范围 → 全部」",
      "load": "snapshot",
      "page_size": 20,
      "refresh_ms": 8000,
@@ -241,7 +242,7 @@ const char* kUi = R"JSON({
         }
        ],
        "total_path": "tcp.matched",
-  "empty": "没有 TCP 连接",
+       "empty": "没有 TCP 连接",
        "sort_map": {
         "local_addr": "local_addr",
         "local_port": "local_port",
@@ -365,7 +366,57 @@ const char* kUi = R"JSON({
        "empty": "没有 UNIX 套接字",
        "sub": "按路径/状态/进程排序"
       }
-     ]
+     ],
+     "row_detail": {
+      "label": "详情",
+      "title": "连接 $row.local_addr:$row.local_port",
+      "fields": [
+       {
+        "label": "本地地址",
+        "key": "local_addr",
+        "format": "mono"
+       },
+       {
+        "label": "本地端口",
+        "key": "local_port"
+       },
+       {
+        "label": "远端地址",
+        "key": "remote_addr",
+        "format": "mono"
+       },
+       {
+        "label": "远端端口",
+        "key": "remote_port"
+       },
+       {
+        "label": "状态",
+        "key": "state"
+       },
+       {
+        "label": "进程",
+        "key": "comm"
+       },
+       {
+        "label": "PID",
+        "key": "pid"
+       },
+       {
+        "label": "路径",
+        "key": "path",
+        "format": "mono"
+       },
+       {
+        "label": "类型",
+        "key": "type"
+       },
+       {
+        "label": "inode",
+        "key": "inode",
+        "format": "mono"
+       }
+      ]
+     }
     },
     {
      "id": "net-ipc",

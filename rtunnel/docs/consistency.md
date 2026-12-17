@@ -793,3 +793,39 @@ PY
   `admin/plugin-bus`(8)、`admin/a11y`(26)、`local/page`(33) 均通过；`npm run check:ui` 通过。
 - 仍待做：P2（外设/监控/存储/安全/诊断可继续按 `plugin-redesign.md` §4.4-4.10）与 P3
   （网络快照 stats 化、局域网结果 tiles、nmap 场景页内化）；`tiles` 卡片原语尚未实现。
+
+## 12. 2026-12-17 插件 IA/UI/UX 重设计（P2 + P3）
+
+### 12.1 已处理
+
+- **schema v3 补充原语**（`PluginCards.vue`）：卡片 `collapsible`/`default_collapsed` 折叠（标题栏展开/收起）；
+  `show_if` 支持 `in/not_equals/all/any` 组合条件；`tree.mount_from_sel` 由列表选中行联动树挂载点；
+  抽屉表单支持 `show_result`（结果留在抽屉，`resultText`/复制）。
+- **P2 插件**：
+  - `sysop-sec`：防火墙概览改 `stats`，添加规则改抽屉（`ai_form` 保留），原始规则改只读控制台；
+    账号页说明压到表 `sub`（`users-note` 只在读不到 shadow 时出现），登录会话改控制台。
+  - `sysop-dev`：USB 补行详情抽屉；GPIO 引脚表 `select` + 自定义/读取抽屉（选中预填编号）；
+    Wi-Fi 接口/热点选中后连接抽屉预填 SSID；4G 模块选中后 APN 抽屉预填；串口控制台提前，
+    配置表单改抽屉，选中配置行预填路径；I2C 总线表选中后 `$sel.bus` 触发扫描（不再自动/筛选下拉）。
+  - `sysinfo-storage`：挂载点表默认选中首项并补使用率进度条（>80 黄 >90 红），目录树用
+    `mount_from_sel` 联动选中的挂载点（保留下拉兜底）。
+  - `sysinfo-metrics`：采样配置页把「可添加指标」「添加进程指标」收成默认折叠卡片，首屏只留采样配置表。
+- **P3 插件**：
+  - `sysinfo-net`：连接统计改 `stats` 指标条，连接表补行详情抽屉（本地/远端/状态/进程/PID/inode/路径）。
+  - `lan-scan`：移除独立「说明」卡，说明收进扫描卡副标题与插件说明；表单/结果表保留。
+  - `lan-nmap`：七个场景分组合并为单页作业台（`scenario` 单选 + 字段 `show_if` 组合显隐，公共参数复用、
+    `$form.scenario` 作为 `profile`），结果仍走 `poll`/`cancel` 与主机展开表；旧 `?sub=ports` 深链不再落到分组。
+- 7 个插件版本递增：sysop-sec 1.2.9、sysop-dev 1.5.1、sysinfo-storage 1.2.11、
+  sysinfo-metrics 1.0.2、sysinfo-net 1.2.12、lan-scan 1.0.5、lan-nmap 1.0.5。
+- 文档同步：`plugin-redesign.md` 标记 P0–P3 已落地并记录落地差异，`plugin-ui.md` 补折叠/条件字段/
+  挂载点联动/抽屉结果；`prompt_library.md`、`guide.md`、`relay/deploy.md`、`relay/admin.md` 更新 nmap 作业台与监控折叠描述。
+
+### 12.2 验收
+
+- 受影响 UI 用例全部通过：`admin/plugin-sec`、`admin/plugin-dev`、`admin/plugin-storage`、
+  `admin/plugin-serial`、`admin/metrics`、`admin/plugin-net-variant`、`admin/lan-plugins`、
+  `admin/plugins-cards`、`admin/plugin-grid-check`、`admin/device-nav`、`admin/plugins`、
+  `admin/smoke`、`admin/mobile`、`admin/a11y`、`local/metrics`、`local/page`、`admin/plugin-host`、
+  `admin/plugin-proc`、`admin/plugin-svc`、`admin/plugin-ixd`、`admin/plugin-interact`、`admin/ai-assist`；
+  `npm run check:ui` 通过。
+- 未做：`tiles` 卡片（结果/对象列表继续用表格与 `row_detail` / `result_table.expand`）。

@@ -1,10 +1,10 @@
 {
   "id": "sysop-sec",
   "name": "安全",
-  "version": "1.2.8",
+  "version": "1.2.9",
   "arch": "all",
   "description": "防火墙规则、账号列表与锁定、口令校验",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "页签名称改为「安全」"
+  "changelog": "界面改为防火墙概览指标条、添加规则抽屉与原始规则控制台，账号页登录会话改控制台"
 }

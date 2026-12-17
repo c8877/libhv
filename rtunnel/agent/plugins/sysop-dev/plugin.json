@@ -1,10 +1,10 @@
 {
   "id": "sysop-dev",
   "name": "外设",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "arch": "all",
   "description": "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI、串口配置与控制台",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "串口配置、别名与完整通信参数迁入插件；控制台支持按配置打开、只读监听与强制接管"
+  "changelog": "界面改为设备详情抽屉/选中联动，GPIO/网络连接/串口配置改抽屉，I2C 选中总线再扫描"
 }

@@ -126,7 +126,7 @@ const char* kOps = R"JSON([
 ])JSON";
 
 const char* kUi = R"JSON({
- "schema_version": 1,
+ "schema_version": 3,
  "order": 60,
  "category": "运维",
  "title": "外设",
@@ -139,7 +139,7 @@ const char* kUi = R"JSON({
      "id": "usb-table",
      "type": "table",
      "title": "USB 设备",
-     "sub": "热插拔后点刷新；10 秒自动更新",
+     "sub": "热插拔后点刷新；点行看完整属性；10 秒自动更新",
      "meta_scope": "usb",
      "meta_key": "node",
      "load": "usb",
@@ -174,7 +174,43 @@ const char* kUi = R"JSON({
        "min_width": 200
       }
      ],
-     "empty": "没有 USB 设备"
+     "empty": "没有 USB 设备",
+     "row_detail": {
+      "label": "详情",
+      "title": "USB 设备 $row.product",
+      "fields": [
+       {
+        "label": "总线",
+        "key": "bus"
+       },
+       {
+        "label": "设备号",
+        "key": "dev"
+       },
+       {
+        "label": "VID",
+        "key": "vendor_id",
+        "format": "mono"
+       },
+       {
+        "label": "PID",
+        "key": "product_id",
+        "format": "mono"
+       },
+       {
+        "label": "名称",
+        "key": "product"
+       },
+       {
+        "label": "厂商",
+        "key": "manufacturer"
+       },
+       {
+        "label": "速率",
+        "key": "speed"
+       }
+      ]
+     }
     }
    ]
   },
@@ -188,7 +224,7 @@ const char* kUi = R"JSON({
      "title": "GPIO 引脚",
      "meta_scope": "gpio",
      "meta_key": "name",
-     "sub": "选芯片后列出引脚；申请/释放需要 root",
+     "sub": "选芯片后列出引脚；点行选中后可用「自定义引脚」预填编号；申请/释放需要 root",
      "load": "gpio",
      "data_path": "lines",
      "filter": {
@@ -281,13 +317,15 @@ const char* kUi = R"JSON({
        "confirm": "释放 $row.name？驱动可能需要重新申请该引脚"
       }
      ],
-     "empty": "没有可用的 GPIO 线"
+     "empty": "没有可用的 GPIO 线",
+     "select": "single",
+     "select_key": "num"
     },
     {
      "id": "gpio-apply",
      "type": "form",
      "title": "设置引脚",
-     "sub": "方向/上下拉与驱动能力在这里指定",
+     "sub": "方向/上下拉与驱动能力在这里指定；选中引脚后自动预填编号",
      "fields": [
       {
        "key": "num",
@@ -361,13 +399,18 @@ const char* kUi = R"JSON({
      "submit": "gpio_apply",
      "submit_text": "申请并设置",
      "show_result": true,
-     "result_title": "引脚状态"
+     "result_title": "引脚状态",
+     "display": "drawer",
+     "trigger": "自定义引脚",
+     "default_from_sel": {
+      "num": "num"
+     }
     },
     {
      "id": "gpio-read",
      "type": "form",
      "title": "读取引脚",
-     "sub": "没有申请过的引脚按输入读一次",
+     "sub": "没有申请过的引脚按输入读一次；选中引脚后自动预填编号",
      "fields": [
       {
        "key": "num",
@@ -381,7 +424,12 @@ const char* kUi = R"JSON({
      "submit": "gpio_read",
      "submit_text": "读取",
      "show_result": true,
-     "result_title": "引脚状态"
+     "result_title": "引脚状态",
+     "display": "drawer",
+     "trigger": "读取引脚",
+     "default_from_sel": {
+      "num": "num"
+     }
     }
    ]
   },
@@ -393,7 +441,7 @@ const char* kUi = R"JSON({
      "id": "wifi-ifaces",
      "type": "table",
      "title": "无线接口",
-     "sub": "状态每 5 秒刷新；断开会让管理连接中断",
+     "sub": "每 5 秒刷新；断开会让管理连接中断；选中接口后连接表单会带入",
      "load": "wifi",
      "data_path": "interfaces",
      "page_size": 8,
@@ -449,13 +497,15 @@ const char* kUi = R"JSON({
        "confirm": "$row.name 上的 Wi-Fi 将断开，管理连接可能中断"
       }
      ],
-     "empty": "没有无线接口"
+     "empty": "没有无线接口",
+     "select": "single",
+     "select_key": "name"
     },
     {
      "id": "wifi-scan",
      "type": "table",
      "title": "扫描结果",
-     "sub": "首次扫描需要几秒",
+     "sub": "首次扫描需要几秒；点选热点后「连接 Wi-Fi」会预填 SSID",
      "load": "wifi",
      "load_params": {
       "action": "scan"
@@ -490,13 +540,15 @@ const char* kUi = R"JSON({
        "min_width": 160
       }
      ],
-     "empty": "未扫描到网络（需要 wpa_supplicant / iw）"
+     "empty": "未扫描到网络（需要 wpa_supplicant / iw）",
+     "select": "single",
+     "select_key": "bssid"
     },
     {
      "id": "wifi-connect",
      "type": "form",
      "title": "连接 Wi-Fi",
-     "sub": "凭据保存在本机 wpa_supplicant，不落管理端",
+     "sub": "凭据保存在本机 wpa_supplicant，不落管理端；选中热点后预填 SSID",
      "load": "wifi",
      "fields": [
       {
@@ -529,7 +581,12 @@ const char* kUi = R"JSON({
      "submit": "wifi_set",
      "submit_text": "连接",
      "show_result": true,
-     "result_title": "结果"
+     "result_title": "结果",
+     "display": "drawer",
+     "trigger": "连接 Wi-Fi",
+     "default_from_sel": {
+      "ssid": "ssid"
+     }
     }
    ]
   },
@@ -606,7 +663,9 @@ const char* kUi = R"JSON({
        "confirm": "$row.model 的蜂窝连接将断开，管理连接可能中断"
       }
      ],
-     "empty": "没有检测到 4G 模块（需要 ModemManager）"
+     "empty": "没有检测到 4G 模块（需要 ModemManager）",
+     "select": "single",
+     "select_key": "index"
     },
     {
      "id": "modem-ifaces",
@@ -641,7 +700,7 @@ const char* kUi = R"JSON({
      "id": "modem-connect",
      "type": "form",
      "title": "APN 与拨号",
-     "sub": "连接会先保存 APN，再拨号",
+     "sub": "连接会先保存 APN，再拨号；选中模块后自动带入",
      "load": "modem",
      "fields": [
       {
@@ -677,7 +736,12 @@ const char* kUi = R"JSON({
      "submit": "modem_set",
      "submit_text": "保存并拨号",
      "show_result": true,
-     "result_title": "结果"
+     "result_title": "结果",
+     "display": "drawer",
+     "trigger": "APN 与拨号",
+     "default_from_sel": {
+      "modem": "index"
+     }
     }
    ]
   },
@@ -754,7 +818,9 @@ const char* kUi = R"JSON({
        "confirm": "关闭 $row.name？"
       }
      ],
-     "empty": "没有蓝牙适配器"
+     "empty": "没有蓝牙适配器",
+     "select": "single",
+     "select_key": "hci"
     },
     {
      "id": "ble-devices",
@@ -797,7 +863,7 @@ const char* kUi = R"JSON({
      "id": "i2c-buses",
      "type": "table",
      "title": "总线",
-     "sub": "来自 /dev/i2c-*，选一条总线做地址扫描",
+     "sub": "来自 /dev/i2c-*；选中一条总线后在下方扫描从机地址",
      "load": "i2c",
      "data_path": "buses",
      "page_size": 8,
@@ -819,22 +885,17 @@ const char* kUi = R"JSON({
        "min_width": 200
       }
      ],
-     "empty": "没有 I2C 总线"
+     "empty": "没有 I2C 总线",
+     "select": "single",
+     "select_key": "bus"
     },
     {
      "id": "i2c-scan",
      "type": "table",
      "title": "地址扫描",
-     "sub": "选总线后扫描从机地址",
+     "sub": "选中上方总线后扫描从机地址；需要 i2cdetect",
      "load": "i2c",
      "data_path": "addresses",
-     "filter": {
-      "key": "bus",
-      "options_from": "buses",
-      "option_label": "name",
-      "option_value": "bus",
-      "placeholder": "选择总线"
-     },
      "page_size": 12,
      "columns": [
       {
@@ -856,7 +917,11 @@ const char* kUi = R"JSON({
        "phone_hide": true
       }
      ],
-     "empty": "总线上没有从机（需要 i2cdetect）"
+     "empty": "先在上方选择一条总线，再查看扫描结果（需要 i2cdetect）",
+     "requires_sel": true,
+     "load_params": {
+      "bus": "$sel.bus"
+     }
     }
    ]
   },
@@ -925,238 +990,6 @@ const char* kUi = R"JSON({
    "id": "serial",
    "label": "串口",
    "cards": [
-    {
-     "id": "serial-config",
-     "type": "table",
-     "title": "串口配置",
-     "sub": "已配置端口的别名、参数与收发计数；每 5 秒刷新",
-     "load": "serial",
-     "data_path": "config",
-     "page_size": 10,
-     "refresh_ms": 5000,
-     "action_width": 150,
-     "columns": [
-      {
-       "key": "alias",
-       "label": "别名",
-       "width": 120
-      },
-      {
-       "key": "path",
-       "label": "路径",
-       "min_width": 180,
-       "format": "mono"
-      },
-      {
-       "key": "enabled",
-       "label": "状态",
-       "width": 80,
-       "format": "tag"
-      },
-      {
-       "key": "params",
-       "label": "参数",
-       "width": 130
-      },
-      {
-       "key": "rx",
-       "label": "RX",
-       "width": 90,
-       "format": "bytes",
-       "phone_hide": true
-      },
-      {
-       "key": "tx",
-       "label": "TX",
-       "width": 90,
-       "format": "bytes",
-       "phone_hide": true
-      }
-     ],
-     "actions": [
-      {
-       "label": "启用",
-       "op": "serial_config_save",
-       "params": {
-        "path": "$row.path",
-        "enabled": true
-       },
-       "when": {
-        "field": "enabled",
-        "equals": false
-       }
-      },
-      {
-       "label": "禁用",
-       "op": "serial_config_save",
-       "params": {
-        "path": "$row.path",
-        "enabled": false
-       },
-       "when": {
-        "field": "enabled",
-        "equals": true
-       }
-      },
-      {
-       "label": "删除",
-       "op": "serial_config_delete",
-       "params": {
-        "path": "$row.path"
-       },
-       "danger": true,
-       "confirm": "删除 $row.path 的串口配置？"
-      }
-     ],
-     "empty": "还没有配置串口，可在下方添加"
-    },
-    {
-     "id": "serial-config-form",
-     "type": "form",
-     "title": "添加或修改串口配置",
-     "sub": "选择端口后填写别名和通信参数；同一路径再次保存会覆盖原配置",
-     "load": "serial",
-     "fields": [
-      {
-       "key": "path",
-       "label": "串口",
-       "type": "select",
-       "required": true,
-       "options_from": "ports",
-       "option_label": "label",
-       "option_value": "path",
-       "placeholder": "选择串口"
-      },
-      {
-       "key": "alias",
-       "label": "别名",
-       "type": "text",
-       "placeholder": "设备内唯一，可留空"
-      },
-      {
-       "key": "enabled",
-       "label": "启用",
-       "type": "switch",
-       "default": true
-      },
-      {
-       "key": "baud",
-       "label": "波特率",
-       "type": "select",
-       "default": 115200,
-       "options": [
-        {
-         "label": "1200",
-         "value": 1200
-        },
-        {
-         "label": "2400",
-         "value": 2400
-        },
-        {
-         "label": "4800",
-         "value": 4800
-        },
-        {
-         "label": "9600",
-         "value": 9600
-        },
-        {
-         "label": "19200",
-         "value": 19200
-        },
-        {
-         "label": "38400",
-         "value": 38400
-        },
-        {
-         "label": "57600",
-         "value": 57600
-        },
-        {
-         "label": "115200",
-         "value": 115200
-        },
-        {
-         "label": "230400",
-         "value": 230400
-        },
-        {
-         "label": "460800",
-         "value": 460800
-        },
-        {
-         "label": "921600",
-         "value": 921600
-        }
-       ]
-      },
-      {
-       "key": "data_bits",
-       "label": "数据位",
-       "type": "select",
-       "default": 8,
-       "options": [
-        {
-         "label": "5",
-         "value": 5
-        },
-        {
-         "label": "6",
-         "value": 6
-        },
-        {
-         "label": "7",
-         "value": 7
-        },
-        {
-         "label": "8",
-         "value": 8
-        }
-       ]
-      },
-      {
-       "key": "parity",
-       "label": "校验",
-       "type": "select",
-       "default": "N",
-       "options": [
-        {
-         "label": "无 N",
-         "value": "N"
-        },
-        {
-         "label": "偶 E",
-         "value": "E"
-        },
-        {
-         "label": "奇 O",
-         "value": "O"
-        }
-       ]
-      },
-      {
-       "key": "stop_bits",
-       "label": "停止位",
-       "type": "select",
-       "default": 1,
-       "options": [
-        {
-         "label": "1",
-         "value": 1
-        },
-        {
-         "label": "2",
-         "value": 2
-        }
-       ]
-      }
-     ],
-     "submit": "serial_config_save",
-     "submit_text": "保存",
-     "show_result": true,
-     "result_title": "配置结果"
-    },
     {
      "id": "serial-console",
      "type": "stream",
@@ -1336,6 +1169,245 @@ const char* kUi = R"JSON({
       }
      },
      "empty": "选择串口后点「连接」"
+    },
+    {
+     "id": "serial-config",
+     "type": "table",
+     "title": "串口配置",
+     "sub": "已配置端口的别名、参数与收发计数；每 5 秒刷新",
+     "load": "serial",
+     "data_path": "config",
+     "page_size": 10,
+     "refresh_ms": 5000,
+     "action_width": 150,
+     "columns": [
+      {
+       "key": "alias",
+       "label": "别名",
+       "width": 120
+      },
+      {
+       "key": "path",
+       "label": "路径",
+       "min_width": 180,
+       "format": "mono"
+      },
+      {
+       "key": "enabled",
+       "label": "状态",
+       "width": 80,
+       "format": "tag"
+      },
+      {
+       "key": "params",
+       "label": "参数",
+       "width": 130
+      },
+      {
+       "key": "rx",
+       "label": "RX",
+       "width": 90,
+       "format": "bytes",
+       "phone_hide": true
+      },
+      {
+       "key": "tx",
+       "label": "TX",
+       "width": 90,
+       "format": "bytes",
+       "phone_hide": true
+      }
+     ],
+     "actions": [
+      {
+       "label": "启用",
+       "op": "serial_config_save",
+       "params": {
+        "path": "$row.path",
+        "enabled": true
+       },
+       "when": {
+        "field": "enabled",
+        "equals": false
+       }
+      },
+      {
+       "label": "禁用",
+       "op": "serial_config_save",
+       "params": {
+        "path": "$row.path",
+        "enabled": false
+       },
+       "when": {
+        "field": "enabled",
+        "equals": true
+       }
+      },
+      {
+       "label": "删除",
+       "op": "serial_config_delete",
+       "params": {
+        "path": "$row.path"
+       },
+       "danger": true,
+       "confirm": "删除 $row.path 的串口配置？"
+      }
+     ],
+     "empty": "还没有配置串口，可在下方添加",
+     "select": "single",
+     "select_key": "path"
+    },
+    {
+     "id": "serial-config-form",
+     "type": "form",
+     "title": "添加或修改串口配置",
+     "sub": "选择端口后填写别名和通信参数；同一路径再次保存会覆盖原配置；选中配置行后预填路径",
+     "load": "serial",
+     "fields": [
+      {
+       "key": "path",
+       "label": "串口",
+       "type": "select",
+       "required": true,
+       "options_from": "ports",
+       "option_label": "label",
+       "option_value": "path",
+       "placeholder": "选择串口"
+      },
+      {
+       "key": "alias",
+       "label": "别名",
+       "type": "text",
+       "placeholder": "设备内唯一，可留空"
+      },
+      {
+       "key": "enabled",
+       "label": "启用",
+       "type": "switch",
+       "default": true
+      },
+      {
+       "key": "baud",
+       "label": "波特率",
+       "type": "select",
+       "default": 115200,
+       "options": [
+        {
+         "label": "1200",
+         "value": 1200
+        },
+        {
+         "label": "2400",
+         "value": 2400
+        },
+        {
+         "label": "4800",
+         "value": 4800
+        },
+        {
+         "label": "9600",
+         "value": 9600
+        },
+        {
+         "label": "19200",
+         "value": 19200
+        },
+        {
+         "label": "38400",
+         "value": 38400
+        },
+        {
+         "label": "57600",
+         "value": 57600
+        },
+        {
+         "label": "115200",
+         "value": 115200
+        },
+        {
+         "label": "230400",
+         "value": 230400
+        },
+        {
+         "label": "460800",
+         "value": 460800
+        },
+        {
+         "label": "921600",
+         "value": 921600
+        }
+       ]
+      },
+      {
+       "key": "data_bits",
+       "label": "数据位",
+       "type": "select",
+       "default": 8,
+       "options": [
+        {
+         "label": "5",
+         "value": 5
+        },
+        {
+         "label": "6",
+         "value": 6
+        },
+        {
+         "label": "7",
+         "value": 7
+        },
+        {
+         "label": "8",
+         "value": 8
+        }
+       ]
+      },
+      {
+       "key": "parity",
+       "label": "校验",
+       "type": "select",
+       "default": "N",
+       "options": [
+        {
+         "label": "无 N",
+         "value": "N"
+        },
+        {
+         "label": "偶 E",
+         "value": "E"
+        },
+        {
+         "label": "奇 O",
+         "value": "O"
+        }
+       ]
+      },
+      {
+       "key": "stop_bits",
+       "label": "停止位",
+       "type": "select",
+       "default": 1,
+       "options": [
+        {
+         "label": "1",
+         "value": 1
+        },
+        {
+         "label": "2",
+         "value": 2
+        }
+       ]
+      }
+     ],
+     "submit": "serial_config_save",
+     "submit_text": "保存",
+     "show_result": true,
+     "result_title": "配置结果",
+     "display": "drawer",
+     "trigger": "添加/修改配置",
+     "default_from_sel": {
+      "path": "path"
+     }
     }
    ]
   }

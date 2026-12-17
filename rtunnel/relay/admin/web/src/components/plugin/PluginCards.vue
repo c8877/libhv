@@ -23,6 +23,10 @@
         <!-- 刷新走 trigger：复用已有订阅，只让服务端立刻重取一次，不新建连接 -->
         <span v-if="c.refresh_ms && st(c).ts" class="plg-hint plg-ts">更新于 {{ clock(st(c).ts) }}</span>
         <el-tag v-if="st(c).link === 'down'" size="small" type="warning" effect="plain">通道重连中</el-tag>
+        <el-button v-if="c.collapsible || c.default_collapsed !== undefined" link size="small"
+                   @click="st(c).collapsed = !st(c).collapsed">
+          {{ st(c).collapsed ? (c.expand_text || '展开') : (c.collapse_text || '收起') }}
+        </el-button>
         <el-button v-if="(c.load || c.type === 'chart') && c.type !== 'console' && !c.no_refresh && !(c.type === 'tree' && !st(c).started)" size="small"
                    :loading="st(c).loading" @click="onRefresh(c)">刷新</el-button>
       </div>
@@ -41,7 +45,7 @@
       <el-alert v-if="showErr(c)" type="error" :closable="false" show-icon
                 :title="st(c).err" :description="errHint(st(c).err)" />
 
-      <div v-loading="st(c).loading" class="plg-card-body">
+      <div v-show="!st(c).collapsed" v-loading="st(c).loading" class="plg-card-body">
         <template v-if="c.type === 'stats'">
           <el-skeleton v-if="st(c).loading && !st(c).data" :rows="2" animated class="plg-skeleton" />
           <div v-else class="plg-stats" :style="c.stats_cols ? { gridTemplateColumns: 'repeat(' + c.stats_cols + ', minmax(0, 1fr))' } : null">
@@ -606,6 +610,14 @@
             <div v-if="f.hint" class="plg-hint">{{ f.hint }}</div>
           </el-form-item>
         </el-form>
+        <div v-if="formDlg.card.show_result && st(formDlg.card).result" class="plg-result plg-drawer-result">
+          <div class="plg-result-h">
+            <span class="plg-sub">{{ formDlg.card.result_title || '结果' }}</span>
+            <span class="spacer" />
+            <el-button link type="primary" size="small" @click="copyText(resultText(formDlg.card))">复制</el-button>
+          </div>
+          <pre class="plg-pre">{{ resultText(formDlg.card) }}</pre>
+        </div>
         <div v-if="st(formDlg.card).receipt" class="plg-receipt plg-drawer-receipt"
              :class="st(formDlg.card).receipt.ok ? 'is-ok' : 'is-err'">
           <span class="plg-receipt-dot" />
@@ -747,6 +759,8 @@ function st(c) {
       console: { out: '', meta: null, err: '', running: false, at: 0, paused: false, touched: false },
       // 表单提交成功后的回滚倒计时（网络地址应用等危险配置）
       rollback: null,
+      // 折叠卡片：附加表/次要配置默认收起，点标题栏按钮展开
+      collapsed: c.default_collapsed === true,
     }
   }
   return state[key]
@@ -904,7 +918,7 @@ function selText(t) {
   return fillText(t, null, null)
 }
 function cardUsesSel(c) {
-  if (c.requires_sel || c.sel_filter) return true
+  if (c.requires_sel || c.sel_filter || c.mount_from_sel) return true
   try {
     const s = JSON.stringify([c.params || {}, c.load_params || {}, c.variants || [], c.actions || [], c.fields || []])
     return s.includes('$sel.')
@@ -949,6 +963,16 @@ function onSelectRow(c, row) {
   if (same) return
   for (const x of props.cards || []) {
     if (x === c) continue
+    if (x.type === 'tree' && x.mount_from_sel) {
+      const fld = typeof x.mount_from_sel === 'string' ? x.mount_from_sel : (x.mount_from_sel.field || 'mount')
+      const m = row[fld]
+      if (m !== undefined && m !== null && m !== '') {
+        st(x).filter = m
+        st(x).treePath = ''
+        if (st(x).started) loadCard(x, null, true)
+      }
+      continue
+    }
     if (!cardUsesSel(x)) continue
     if (x.type === 'console') st(x).console.cleared = false
     if (x.type === 'console' || x.load) loadCard(x, null, true)
@@ -1048,6 +1072,8 @@ function consoleOutput(c) {
     else if (l) v = String(l)
   }
   if (v === undefined || v === null || v === '') {
+    // 明确指定了输出路径就以该字段为准（如防火墙原始规则 sections[0].text）：空就是没有
+    if (path !== 'text') return ''
     if (src.note) return String(src.note)
     // 结构化结果（如 diag sysinfo）没有 text 字段：按 JSON 展示，别让控制台空白
     if (typeof src === 'object' && Object.keys(src).length) return JSON.stringify(src, null, 2)
@@ -1859,14 +1885,20 @@ function actionWidth(c) {
   const n = (c.actions || []).length + (c.row_edit ? 1 : 0) + (c.row_detail ? 1 : 0)
   return Math.min(90 + n * 56, 340)
 }
+function fieldCondMatch(cond, form) {
+  if (!cond) return true
+  if (Array.isArray(cond.all)) return cond.all.every((x) => fieldCondMatch(x, form))
+  if (Array.isArray(cond.any)) return cond.any.some((x) => fieldCondMatch(x, form))
+  if (!cond.field) return true
+  const v = String(form[cond.field])
+  if (Array.isArray(cond.in)) return cond.in.map(String).includes(v)
+  if (Array.isArray(cond.not_in)) return !cond.not_in.map(String).includes(v)
+  if (cond.not_equals !== undefined) return v !== String(cond.not_equals)
+  return v === String(cond.equals)
+}
 function visibleFields(c) {
   const f = st(c).form || {}
-  return (c.fields || []).filter((x) => {
-    if (!x.show_if) return true
-    const v = String(f[x.show_if.field])
-    if (Array.isArray(x.show_if.in)) return x.show_if.in.map(String).includes(v)
-    return v === String(x.show_if.equals)
-  })
+  return (c.fields || []).filter((x) => !x.show_if || fieldCondMatch(x.show_if, f))
 }
 // ------------------------------------------------------------ 表单 AI 辅助
 // 表单在 schema 里声明 ai_form（提示词库里已有的 form-key），字段右侧就有 ✦；
@@ -2581,7 +2613,7 @@ async function submitParams(c, params, confirm) {
     }
     ElMessage.success(c.success || '已保存')
     setReceipt(c, true, c.success || (c.submit_text || '提交') + '完成')
-    if (formDlg.card === c) formDlg.open = false
+    if (formDlg.card === c && !c.show_result) formDlg.open = false
     if (c.rollback) startRollback(c, params, r.data || {})
     if (c.show_result) {
       st(c).result = r.data || {}
@@ -3409,6 +3441,9 @@ onBeforeUnmount(() => {
 .plg-drawer-entry { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .plg-drawer-acts { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .plg-detail-body { min-height: 120px; }
+.plg-drawer-result { margin-top: 10px; }
+.plg-drawer-result .plg-pre { max-height: 220px; overflow: auto; }
+
 /* 底部固定回滚条 */
 .plg-rollbar {
   position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);

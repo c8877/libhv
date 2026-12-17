@@ -25,6 +25,9 @@ const h = require('../lib/harness')
   h.check('挂载点表有行', rows > 0, rows)
   const head = (await mountCard.locator('.plg-table thead').innerText()).replace(/\s+/g, ' ')
   h.check('挂载点表有容量与使用率列', /总量/.test(head) && /已用/.test(head) && /使用率/.test(head), head)
+  h.check('使用率列是进度条', (await mountCard.locator('.plg-table .el-progress').count()) > 0, '')
+  const selRow = mountCard.locator('.plg-table tbody tr.plg-row-sel')
+  h.check('挂载点表默认选中一行', (await selRow.count()) === 1, '')
   await h.shot(p, 'storage-mounts')
 
   // 目录树：懒加载，未点「开始扫描」前不应发起 tree 请求

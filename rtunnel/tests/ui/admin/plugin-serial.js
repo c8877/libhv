@@ -59,24 +59,31 @@ const h = require('../lib/harness')
   // ---- 串口配置：保存、列表展示、控制台选项带别名、删除 ----
   const cfgCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: /^串口配置$/ }) }).first()
   const formCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: '添加或修改串口配置' }) }).first()
-  h.check('串口配置表与表单已渲染',
-    (await cfgCard.count()) === 1 && (await formCard.count()) === 1, '')
+  h.check('串口配置表与抽屉入口已渲染',
+    (await cfgCard.count()) === 1 && (await formCard.count()) === 1 &&
+    (await formCard.locator('.plg-drawer-entry button').count()) === 1, '')
   if (tty && (await formCard.count()) === 1) {
-    const pathSel = formCard.locator('.el-form-item').first().locator('.el-select')
+    await formCard.locator('.plg-drawer-entry button').first().click()
+    await p.waitForSelector('.plg-form-drawer:visible', { timeout: 8000 })
+    const drawer = p.locator('.plg-form-drawer:visible')
+    const pathSel = drawer.locator('.el-form-item').first().locator('.el-select')
     await pathSel.click()
     await p.waitForTimeout(300)
     const cfgOpt = p.locator('.el-select-dropdown__item:visible').filter({ hasText: 'pts/' + tty }).first()
     if (await cfgOpt.count()) await cfgOpt.click()
     else await p.keyboard.press('Escape')
-    await formCard.locator('.el-form-item').filter({ hasText: '别名' }).locator('input').fill('unit-tty')
-    await formCard.locator('button', { hasText: '保存' }).click()
-    await p.waitForSelector('.plg-result .plg-pre', { timeout: 15000 })
-    const res = (await formCard.locator('.plg-result .plg-pre').innerText()).replace(/\s+/g, ' ')
+    await drawer.locator('.el-form-item').filter({ hasText: '别名' }).locator('input').fill('unit-tty')
+    await drawer.locator('button', { hasText: '保存' }).click()
+    await p.waitForSelector('.plg-form-drawer:visible .plg-result .plg-pre', { timeout: 15000 })
+    const res = (await drawer.locator('.plg-result .plg-pre').innerText()).replace(/\s+/g, ' ')
     h.check('串口配置保存成功', res.includes('已保存') && res.includes('unit-tty'), res.slice(0, 120))
     await p.waitForTimeout(600)
     const row = cfgCard.locator('.plg-table tbody tr').filter({ hasText: 'unit-tty' }).first()
     h.check('串口配置列表出现新行', (await row.count()) > 0 &&
       (await row.innerText()).includes('pts/' + tty), await row.innerText().catch(() => ''))
+    // 保存后抽屉保留结果，关闭后再继续操作配置表
+    await p.keyboard.press('Escape')
+    await p.waitForTimeout(500)
     // 控制台端口选项显示别名
     await card.locator('.plg-filter').click()
     await p.waitForTimeout(300)

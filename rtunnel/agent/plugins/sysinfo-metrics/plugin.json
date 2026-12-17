@@ -1,10 +1,10 @@
 {
   "id": "sysinfo-metrics",
   "name": "监控",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "arch": "all",
   "description": "采样曲线、采样配置、进程/网卡/串口指标采集",
   "agent_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "页签名称改为「监控」"
+  "changelog": "采样配置页把可添加指标与进程候选收成可折叠卡片，减少首屏占用"
 }

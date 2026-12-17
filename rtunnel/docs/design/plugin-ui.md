@@ -100,7 +100,8 @@
 - **抽屉表单（`form.display: "drawer"`）**：修改类表单项在页面上只显示一行入口
   （`trigger` 文本 + 按钮），点击后打开抽屉表单；`disabled_without_sel` 要求在列表中
   先选中对象，`default_from_sel` 把选中行字段预填到表单字段。失败时回执留在抽屉内，
-  成功才关闭并刷新卡片；需要 `AI 辅助` 的整表/字段级 ✦ 与普通表单一致。
+  成功才关闭并刷新卡片（`show_result: true` 时保留抽屉并把结果/输出显示在抽屉里）；
+  需要 `AI 辅助` 的整表/字段级 ✦ 与普通表单一致。
 - **控制台（`type: "console"`）**：两种模式——① 提交型（`fields` + `submit` + 可选
   `presets:[{label,set,params}]`，适合诊断/Ping/strace），② 订阅型（`load` + `refresh_ms`,
   可 `requires_sel`，适合服务日志）。输出文本取 `result_path`（缺省 `text`，数组按行拼接；
@@ -111,6 +112,14 @@
 - **回滚倒计时（`form.rollback`）**：危险配置提交成功且结果里有 `seconds_key`（缺省
   `rollback_sec`）时，页面底部固定显示倒计时条，带 `keep_op` / `rollback_op` 两个具名
   按钮（`keep_text`/`rollback_text`/`confirm`），到期自动消失；成功后刷新本页卡片。
+- **折叠卡片**：卡片写 `default_collapsed: true`（或 `collapsible: true`）时，标题栏出现
+  「展开/收起」按钮（`expand_text`/`collapse_text` 可改文案），正文默认收起；首屏只留主数据与配置表。
+- **条件字段**：`field.show_if` 支持 `{field,equals}`、`{field,in:[...]}`、`{field,not_equals}`，
+  以及组合 `{all:[...]}` / `{any:[...]}`；表单字段与 `options`/`fields` 随其它字段变化实时显隐。
+- **挂载点联动**：`tree.mount_from_sel: true`（或 `{field}`）让上方挂载点表 `select:"single"`
+  选中行同步到树的 `filter.mount`；树仍保留下拉，便于手机或未选中时直接切换。
+- **行详情字段**：`row_detail.fields` 直接按行字段取值（不写 `op` 时展示选中行本身），
+  适合连接表/USB 这种整行即完整对象的场景。
 - 分区卡片顺序、`$sel` 订阅、抽屉与回执细节见 `plugin-redesign.md` §5。
 
 ### 3.2 版本协商

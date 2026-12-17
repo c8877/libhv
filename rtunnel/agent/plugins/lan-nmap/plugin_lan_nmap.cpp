@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -314,35 +315,99 @@ json resultTable() {
 }
 
 json uiJson() {
-    json nav = json::array();
-    for (auto& s : scenarios()) {
-        json card;
-        card["id"] = std::string("run-") + s["id"].get<std::string>();
-        card["type"] = "form";
-        card["title"] = s["label"];
-        card["sub"] = s["hint"];
-        card["span"] = 2;
-        card["fields"] = s["fields"];
-        card["ai_form"] = "device.nmap.scan";
-        card["submit"] = "start";
-        card["submit_text"] = "开始扫描";
-        card["show_result"] = true;
-        card["result_title"] = "扫描结果";
-        card["result_op"] = "poll";
-        card["result_job_key"] = "job";
-        card["result_refresh_ms"] = 1500;
-        // 停止要带作业号：渲染器用 resultParams() 把 job 填进 cancel 的参数
-        card["cancel_op"] = "cancel";
-        card["params"] = json{{"profile", s["id"]}, {"timeout_s", s["timeout"]}};
-        card["result_meta"] = json::array({
-            json{{"label", "在线 "}, {"key", "hosts_up"}},
-            json{{"label", "用时 "}, {"key", "duration_ms"}, {"format", "ms"}},
-            json{{"label", "命令 "}, {"key", "command"}},
-        });
-        card["result_table"] = resultTable();
-        nav.push_back(json{{"id", s["id"]}, {"label", s["label"]}, {"cards", json::array({card})}});
+    // 场景不再拆成 7 个分组：同一页一个作业表单，场景作为页内选择，
+    // 公共参数只填一次；字段按场景用 show_if 控制显隐（support all/any）。
+    json merged = json::array();
+    std::map<std::string, size_t> idx;
+    std::map<std::string, std::vector<std::string>> profiles;
+    std::map<std::string, json> firstCond;
+    std::map<std::string, bool> condDiff;
+    for (auto& sc : scenarios()) {
+        std::string profile = sc["id"].get<std::string>();
+        for (auto& f : sc["fields"]) {
+            std::string k = f["key"].get<std::string>();
+            if (k == "target") continue;
+            if (!idx.count(k)) {
+                json nf = f;
+                json cond = f.contains("show_if") ? f["show_if"] : json();
+                nf.erase("show_if");
+                firstCond[k] = cond;
+                idx[k] = merged.size();
+                merged.push_back(nf);
+            } else {
+                json cond = f.contains("show_if") ? f["show_if"] : json();
+                if (cond != firstCond[k]) condDiff[k] = true;
+            }
+            profiles[k].push_back(profile);
+        }
     }
-    return json{{"schema_version", 1}, {"order", 110}, {"category", "运维"},
+    // 扫描方式的选项以自定义场景为准（connect / syn / udp）
+    auto addScenarioCond = [&](json& f, const std::string& k) {
+        json need{{"field", "scenario"}, {"in", profiles[k]}};
+        if (!condDiff[k] && firstCond[k].is_object() && !firstCond[k].empty()) {
+            json all = json::array({need, firstCond[k]});
+            f["show_if"] = json{{"all", all}};
+        } else if (condDiff[k] || (firstCond[k].is_object() && !firstCond[k].empty())) {
+            // 不同场景对同一字段的二级条件不一致（如自定义要求打开开关）：只在场景维度显隐
+            f["show_if"] = need;
+        } else {
+            f["show_if"] = need;
+        }
+    };
+    for (auto& kv : idx) {
+        json& f = merged[kv.second];
+        addScenarioCond(f, kv.first);
+    }
+    for (auto& f : merged) {
+        if (f.value("key", std::string()) == "scan_type") {
+            f["options"] = json::array({opt("TCP connect", "connect"), opt("SYN（需 root）", "syn"),
+                                        opt("UDP（很慢）", "udp")});
+        }
+        if (f.value("key", std::string()) == "script_groups") {
+            f["default"] = json::array({"default"});
+        }
+    }
+    json fields = json::array();
+    fields.push_back(json{{"key", "scenario"}, {"label", "扫描场景"}, {"type", "radio"},
+                          {"required", true}, {"default", "discover"}, {"ai_skip", true},
+                          {"options", json::array({opt("主机发现", "discover"), opt("端口扫描", "ports"),
+                                                   opt("服务识别", "service"), opt("系统识别", "os"),
+                                                   opt("脚本扫描", "scripts"), opt("综合扫描", "intense"),
+                                                   opt("自定义", "custom")})}});
+    json target = f_text("target", "目标网段", "192.168.1.0/24",
+                         "只允许私有 IPv4，最多 1024 个地址");
+    target["required"] = true;
+    target["min_width"] = 260;
+    target["ai_skip"] = true;
+    fields.push_back(target);
+    for (auto& f : merged) fields.push_back(f);
+
+    json card;
+    card["id"] = "run-scan";
+    card["type"] = "form";
+    card["title"] = "nmap 扫描";
+    card["sub"] = "选择场景并填目标；一次只跑一个作业，长任务可停止；切换场景不会丢目标";
+    card["span"] = 2;
+    card["fields"] = fields;
+    card["ai_form"] = "device.nmap.scan";
+    card["submit"] = "start";
+    card["submit_text"] = "开始扫描";
+    card["params"] = json{{"profile", "$form.scenario"}};
+    card["show_result"] = true;
+    card["result_title"] = "扫描结果";
+    card["result_op"] = "poll";
+    card["result_job_key"] = "job";
+    card["result_refresh_ms"] = 1500;
+    card["cancel_op"] = "cancel";
+    card["result_meta"] = json::array({
+        json{{"label", "在线 "}, {"key", "hosts_up"}},
+        json{{"label", "开放端口 "}, {"key", "open_ports"}},
+        json{{"label", "用时 "}, {"key", "duration_ms"}, {"format", "ms"}},
+        json{{"label", "命令 "}, {"key", "command"}},
+    });
+    card["result_table"] = resultTable();
+    json nav = json::array({json{{"id", "scan"}, {"label", "扫描"}, {"cards", json::array({card})}}});
+    return json{{"schema_version", 3}, {"order", 110}, {"category", "运维"},
                 {"title", "nmap"}, {"nav", nav}};
 }
 
