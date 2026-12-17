@@ -383,6 +383,7 @@ struct UsageAcc {
     long long dirs = 0;
     long long entries = 0;
     bool truncated = false;
+    bool exhausted = false; // 只表示到达时间/条目上限；权限读不到的子项只标 partial，不中断兄弟项
     std::set<std::pair<unsigned long long, unsigned long long>> seen;
 };
 
@@ -397,8 +398,10 @@ void walkUsage(const std::string& path, dev_t rootDev, UsageAcc& acc,
     }
     if (!isRoot && (S_ISLNK(st.st_mode))) return;
     if (st.st_dev != rootDev) return;
+    if (acc.exhausted) return;
     if (++acc.entries > 200000 || std::chrono::steady_clock::now() > deadline) {
         acc.truncated = true;
+        acc.exhausted = true;
         return;
     }
     if (S_ISDIR(st.st_mode)) {
@@ -409,7 +412,7 @@ void walkUsage(const std::string& path, dev_t rootDev, UsageAcc& acc,
             while ((ent = readdir(d)) != nullptr) {
                 if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
                 walkUsage(joinPath(path, ent->d_name), rootDev, acc, deadline, false);
-                if (acc.truncated) break;
+                if (acc.exhausted) break;
             }
             closedir(d);
         }
@@ -760,6 +763,7 @@ nlohmann::json fileUsage(const json& p) {
         if (S_ISDIR(st.st_mode)) {
             if (std::chrono::steady_clock::now() > deadline) {
                 acc.truncated = true;
+                acc.exhausted = true;
             }
             else {
                 walkUsage(path, st.st_dev, acc, deadline, true);
