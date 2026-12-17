@@ -19,11 +19,11 @@
         <span class="muted">15s 自动刷新</span>
       </div>
       <div class="tiles">
-        <router-link v-for="t in todoTiles" :key="t.key" :to="t.to" class="tile"
-                     :class="{ hot: t.value > 0 }">
-          <div class="tile-num">{{ t.value }}</div>
-          <div class="tile-label">{{ t.label }}</div>
-          <div class="tile-hint">{{ t.value > 0 ? t.hint : t.zero }}</div>
+        <router-link v-for="t in todoTiles" :key="t.key" :to="t.to" class="tile-link">
+          <el-card shadow="never" class="tile" :class="{ hot: t.value > 0 }">
+            <el-statistic :value="t.value" :title="t.label" />
+            <div class="tile-hint">{{ t.value > 0 ? t.hint : t.zero }}</div>
+          </el-card>
         </router-link>
       </div>
     </div>
@@ -47,9 +47,10 @@
     </div>
 
     <div class="cards">
-      <router-link v-for="s in stats" :key="s.label" :to="s.to" class="stat">
-        <div class="num">{{ s.value }}</div>
-        <div class="label">{{ s.label }}</div>
+      <router-link v-for="s in stats" :key="s.label" :to="s.to" class="stat-link">
+        <el-card shadow="never" class="stat">
+          <el-statistic :value="s.value" :title="s.label" />
+        </el-card>
       </router-link>
     </div>
 
@@ -295,26 +296,23 @@ onBeforeUnmount(() => {
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px;
 }
-.tile {
-  display: block;
-  padding: 14px 16px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 10px;
-  background: var(--el-fill-color-light);
-  text-decoration: none;
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-.tile:hover { border-color: var(--el-color-primary-light-5); }
-.tile.hot { background: color-mix(in srgb, var(--el-color-danger) 6%, var(--el-bg-color)); border-color: color-mix(in srgb, var(--el-color-danger) 26%, transparent); }
-.tile-num {
+.tile-link { display: block; min-width: 0; text-decoration: none; color: inherit; }
+.tile { height: 100%; transition: border-color 0.15s ease, background 0.15s ease; }
+.tile :deep(.el-card__body) { padding: 14px 16px; }
+.tile :deep(.el-statistic__head) { font-size: 13px; color: var(--el-text-color-regular); margin-bottom: 2px; }
+.tile :deep(.el-statistic__number) {
   font-size: 24px;
   font-weight: 700;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
   color: var(--el-text-color-primary);
 }
-.tile.hot .tile-num { color: var(--el-color-danger); }
-.tile-label { margin-top: 2px; font-size: 13px; color: var(--el-text-color-regular); }
+.tile:hover { border-color: var(--el-color-primary-light-5); }
+.tile.hot {
+  --el-card-bg-color: color-mix(in srgb, var(--el-color-danger) 6%, var(--el-bg-color));
+  border-color: color-mix(in srgb, var(--el-color-danger) 26%, transparent);
+}
+.tile.hot :deep(.el-statistic__number) { color: var(--el-color-danger); }
 .tile-hint { margin-top: 4px; font-size: 12px; color: var(--el-text-color-secondary); }
 
 .cards {
@@ -371,18 +369,14 @@ onBeforeUnmount(() => {
   .cols { grid-template-columns: minmax(0, 1fr); }
   .cols .panel { margin-bottom: 16px; }
 }
+.stat-link { display: block; min-width: 0; text-decoration: none; color: inherit; }
 .stat {
   position: relative;
+  height: 100%;
   overflow: hidden;
-  display: block;
-  text-decoration: none;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: var(--app-radius);
-  box-shadow: var(--app-shadow);
-  padding: 18px 18px 16px;
   transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
+.stat :deep(.el-card__body) { padding: 18px 18px 16px; }
 .stat::before {
   content: "";
   position: absolute;
@@ -393,12 +387,13 @@ onBeforeUnmount(() => {
   border-radius: 0 0 4px 0;
   background: var(--el-color-primary);
   opacity: 0.85;
+  z-index: 1;
 }
 .stat:hover {
   transform: translateY(-1px);
   box-shadow: 0 2px 4px rgba(15, 23, 42, 0.05), 0 20px 44px -26px rgba(15, 23, 42, 0.4);
 }
-.num {
+.stat :deep(.el-statistic__number) {
   font-size: 28px;
   font-weight: 700;
   line-height: 1.15;
@@ -406,7 +401,7 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
   color: var(--el-text-color-primary);
 }
-.label {
+.stat :deep(.el-statistic__head) {
   margin-top: 6px;
   font-size: 12px;
   color: var(--el-text-color-secondary);

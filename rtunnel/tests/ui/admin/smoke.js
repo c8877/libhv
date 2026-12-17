@@ -35,7 +35,7 @@ const h = require('../lib/harness')
   await p.waitForSelector('.sys-card .ov-kv', { timeout: 20000 })
   const sysGroups = (await p.locator('.sys-card .sys-sec').allInnerTexts()).map((x) => x.trim())
   h.check('系统信息分硬件/身份两组', sysGroups.join(',') === '硬件,接入与身份', sysGroups)
-  const sysLabels = await p.locator('.sys-card .ov-kv > span').evaluateAll((els) =>
+  const sysLabels = await p.locator('.sys-card .ov-kv .el-descriptions__label').evaluateAll((els) =>
     els.map((e) => ({ t: e.innerText.trim(), h: Math.round(e.getBoundingClientRect().height) })))
   h.check('系统信息标签不换行', sysLabels.every((x) => x.h <= 20), sysLabels)
   h.check('系统信息有采集时间', (await p.locator('.sys-card .sys-foot').innerText()).includes('采集'),
@@ -147,7 +147,7 @@ const h = require('../lib/harness')
   h.check('手机无横向溢出', mOver.s <= mOver.c + 1, mOver)
   h.check('手机四个 KPI', (await mp.locator('.ov-kpi').count()) === 4)
   await mp.waitForSelector('.sys-card .ov-kv', { timeout: 20000 })
-  const mSysLabels = await mp.locator('.sys-card .ov-kv > span').evaluateAll((els) =>
+  const mSysLabels = await mp.locator('.sys-card .ov-kv .el-descriptions__label').evaluateAll((els) =>
     els.map((e) => ({ t: e.innerText.trim(), h: Math.round(e.getBoundingClientRect().height) })))
   h.check('手机系统信息标签不换行', mSysLabels.every((x) => x.h <= 20), mSysLabels)
   const mHeadTop = await mp.evaluate(() => Math.round(document.querySelector('.dev-head').getBoundingClientRect().top))

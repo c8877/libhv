@@ -32,12 +32,17 @@
             </el-descriptions-item>
           </el-descriptions>
 
-          <div v-if="g.name === '告警' && canSettingsWrite" class="alert-bar">
-            <span class="muted">{{ alertText }}</span>
-            <span class="spacer" />
-            <el-button size="small" :loading="testing" @click="sendTest">发送测试</el-button>
-            <el-button size="small" @click="$router.push('/alerts')">看告警列表</el-button>
-          </div>
+          <el-alert v-if="g.name === '告警' && canSettingsWrite" class="alert-bar" type="info"
+                    :closable="false" show-icon>
+            <template #title>
+              <span class="alert-row">
+                <span class="muted">{{ alertText }}</span>
+                <span class="spacer" />
+                <el-button size="small" :loading="testing" @click="sendTest">发送测试</el-button>
+                <el-button size="small" @click="$router.push('/alerts')">看告警列表</el-button>
+              </span>
+            </template>
+          </el-alert>
         </div>
       </div>
     </div>
@@ -224,7 +229,9 @@ onMounted(load)
 .set-nav :deep(.el-anchor__link) { font-size: 12.5px; }
 .set-body { min-width: 0; }
 .unit { margin-left: 6px; color: var(--el-text-color-secondary); font-size: 12px; }
-.alert-bar { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.alert-bar { margin-top: 10px; }
+.alert-bar :deep(.el-alert__title) { width: 100%; }
+.alert-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 959px) {
   .set-wrap { grid-template-columns: 1fr; }
   .set-nav { display: none; }

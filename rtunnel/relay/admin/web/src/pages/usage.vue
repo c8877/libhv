@@ -17,20 +17,25 @@
       <el-button :loading="loading" @click="load">刷新</el-button>
     </div>
 
-    <div class="sum">
-      <div class="sum-card">
-        <div class="sum-num">{{ fmtQty(total, metric) }}</div>
-        <div class="sum-label">{{ metricLabel(metric) }}合计</div>
-      </div>
-      <div class="sum-card">
-        <div class="sum-num">{{ byDay.length ? fmtQty(Math.round(total / byDay.length), metric) : '—' }}</div>
-        <div class="sum-label">按天平均（{{ byDay.length }} 天）</div>
-      </div>
-      <div class="sum-card">
-        <div class="sum-num">{{ peak ? fmtQty(peak.qty, metric) : '—' }}</div>
-        <div class="sum-label">峰值日{{ peak ? ' · ' + peak.day : '' }}</div>
-      </div>
-    </div>
+    <el-row :gutter="12" class="sum">
+      <el-col :xs="24" :sm="8">
+        <el-card shadow="never" class="sum-card">
+          <el-statistic :title="metricLabel(metric) + '合计'" :value="fmtQty(total, metric)" />
+        </el-card>
+      </el-col>
+      <el-col :xs="24" :sm="8">
+        <el-card shadow="never" class="sum-card">
+          <el-statistic :title="'按天平均（' + byDay.length + ' 天）'"
+                        :value="byDay.length ? fmtQty(Math.round(total / byDay.length), metric) : '—'" />
+        </el-card>
+      </el-col>
+      <el-col :xs="24" :sm="8">
+        <el-card shadow="never" class="sum-card">
+          <el-statistic :title="'峰值日' + (peak ? ' · ' + peak.day : '')"
+                        :value="peak ? fmtQty(peak.qty, metric) : '—'" />
+        </el-card>
+      </el-col>
+    </el-row>
 
     <div v-if="byDay.length" class="chart">
       <div v-for="d in byDay" :key="d.day" class="bar-wrap"
@@ -174,15 +179,11 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 14px; }
-.sum-card {
-  padding: 12px 14px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 10px;
-  background: var(--el-fill-color-light);
-}
-.sum-num { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.sum-label { margin-top: 2px; font-size: 12px; color: var(--el-text-color-secondary); }
+.sum { row-gap: 12px; margin-bottom: 14px; }
+.sum-card { height: 100%; }
+.sum-card :deep(.el-card__body) { padding: 12px 14px; }
+.sum-card :deep(.el-statistic__head) { font-size: 12px; color: var(--el-text-color-secondary); }
+.sum-card :deep(.el-statistic__number) { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .chart {
   display: flex;
   align-items: flex-end;

@@ -121,68 +121,89 @@
 
     <!-- 概览 -->
     <div v-if="mainTab === 'overview'" class="ov-wrap">
-      <!-- 先给结论再给数据：有问题时最多三条，点一下直接去处理 -->
+      <!-- 先给结论再给数据：有问题时最多三条，点一下直接去处理；el-alert 承载提示样式 -->
       <div v-if="ovNotes.length" class="ov-notes">
-        <el-button v-for="n in ovNotes" :key="n.key" text class="ov-note" :class="n.tone"
-                   @click="n.go()">
-          <el-icon class="ov-note-ico"><WarningFilled /></el-icon>
-          <span class="ov-note-body">
-            <b>{{ n.title }}</b>
-            <span class="ov-note-d">{{ n.detail }}</span>
+        <el-alert v-for="n in ovNotes" :key="n.key" class="ov-note" :class="n.tone"
+                  :type="noteAlertType(n.tone)" :closable="false" show-icon
+                  tabindex="0" @click="n.go()" @keydown.enter="n.go()">
+          <template #title>
+            <span class="ov-note-title">{{ n.title }}</span>
+          </template>
+          <template #default>
+            <span class="ov-note-row">
+              <span class="ov-note-d">{{ n.detail }}</span>
+              <span class="spacer" />
+              <span class="ov-note-act">{{ n.label }} →</span>
+            </span>
+          </template>
+        </el-alert>
+      </div>
+
+      <!-- Agent 版本与可更新信息：有新版本或正在升级时给一条可操作入口（el-alert） -->
+      <el-alert v-if="!isLocal && agentUpgrade && (agentUpgrade.update_available || agentUpgradeActive)"
+                class="agent-upbar" :class="{ busy: agentUpgradeActive }"
+                :type="agentUpgradeActive ? 'success' : 'info'" :closable="false" show-icon>
+        <template #title>
+          <span class="agent-up-row">
+            <span class="agent-up-txt">
+              <template v-if="agentUpgradeActive">
+                Agent 正在升级到 <b>v{{ (agentUpgradeTask && agentUpgradeTask.target_version) || agentUpgrade.latest }}</b>
+                <span class="agent-up-sub">{{ upgradePhaseText(agentUpgradeTask) }}</span>
+              </template>
+              <template v-else>
+                Agent 有可更新版本 <b>v{{ agentUpgrade.latest }}</b>
+                <span class="agent-up-sub">当前 v{{ agentUpgrade.version || '未知' }}{{ agentUpgrade.arch ? ' · ' + agentUpgrade.arch : '' }}{{ agentUpgrade.variant ? '/' + agentUpgrade.variant : '' }}</span>
+              </template>
+            </span>
+            <span class="spacer" />
+            <template v-if="!agentUpgradeActive">
+              <span v-if="!canUpgrade" class="agent-up-hint">需要「分发」写权限</span>
+              <span v-else-if="!agentUpgrade.online" class="agent-up-hint">设备离线，暂不能升级</span>
+              <span v-else-if="!agentUpgrade.ota_enabled" class="agent-up-hint">设备未开启 OTA 升级</span>
+              <el-button v-else type="primary" size="small" @click.stop="openUpgradeDialog">升级到 v{{ agentUpgrade.latest }}</el-button>
+            </template>
+            <el-tag v-else type="success" effect="plain" size="small">{{ upgradePhaseText(agentUpgradeTask) }}</el-tag>
           </span>
-          <span class="ov-note-act">{{ n.label }} →</span>
-        </el-button>
-      </div>
-
-      <!-- Agent 版本与可更新信息：有新版本或正在升级时给一条可操作入口 -->
-      <div v-if="!isLocal && agentUpgrade && (agentUpgrade.update_available || agentUpgradeActive)"
-           class="agent-upbar" :class="{ busy: agentUpgradeActive }">
-        <el-icon class="agent-up-ico"><UploadFilled /></el-icon>
-        <span class="agent-up-txt">
-          <template v-if="agentUpgradeActive">
-            Agent 正在升级到 <b>v{{ (agentUpgradeTask && agentUpgradeTask.target_version) || agentUpgrade.latest }}</b>
-            <span class="agent-up-sub">{{ upgradePhaseText(agentUpgradeTask) }}</span>
-          </template>
-          <template v-else>
-            Agent 有可更新版本 <b>v{{ agentUpgrade.latest }}</b>
-            <span class="agent-up-sub">当前 v{{ agentUpgrade.version || '未知' }}{{ agentUpgrade.arch ? ' · ' + agentUpgrade.arch : '' }}{{ agentUpgrade.variant ? '/' + agentUpgrade.variant : '' }}</span>
-          </template>
-        </span>
-        <span class="spacer" />
-        <template v-if="!agentUpgradeActive">
-          <span v-if="!canUpgrade" class="agent-up-hint">需要「分发」写权限</span>
-          <span v-else-if="!agentUpgrade.online" class="agent-up-hint">设备离线，暂不能升级</span>
-          <span v-else-if="!agentUpgrade.ota_enabled" class="agent-up-hint">设备未开启 OTA 升级</span>
-          <el-button v-else type="primary" size="small" @click="openUpgradeDialog">升级到 v{{ agentUpgrade.latest }}</el-button>
         </template>
-        <el-tag v-else type="success" effect="plain" size="small">{{ upgradePhaseText(agentUpgradeTask) }}</el-tag>
-      </div>
+      </el-alert>
 
-      <div class="ov-kpis">
-        <div class="ov-card ov-kpi">
-          <div class="ov-k-head"><span>CPU</span><span class="ov-sub">{{ sys && sys.cpu_count ? sys.cpu_count + ' 核' : '—' }}</span></div>
-          <div class="ov-k-val">{{ ovCpuText }}<small>%</small></div>
-          <el-progress class="ov-bar" :percentage="ovCpuPct" :stroke-width="6" :show-text="false" />
-        </div>
-        <div class="ov-card ov-kpi">
-          <div class="ov-k-head"><span>内存</span><span class="ov-sub">{{ ovMemText }}</span></div>
-          <div class="ov-k-val">{{ ovMemPct }}<small>%</small></div>
-          <el-progress class="ov-bar" :percentage="ovMemPct" :stroke-width="6" :show-text="false" />
-        </div>
-        <div class="ov-card ov-kpi">
-          <div class="ov-k-head"><span>负载</span><span class="ov-sub">1 / 5 / 15 分钟</span></div>
-          <div class="ov-k-val sm mono">{{ ovLoadText }}</div>
-          <div class="ov-sub">{{ ovProcText }}</div>
-        </div>
-        <div class="ov-card ov-kpi">
-          <div class="ov-k-head"><span>网络</span><span class="ov-sub">{{ ovNicText }}</span></div>
-          <div class="ov-k-val sm mono">↓ {{ ovNetRx }} · ↑ {{ ovNetTx }}</div>
-          <div class="ov-sub">累计流量</div>
-        </div>
-      </div>
+      <el-row :gutter="12" class="ov-kpis">
+        <el-col :xs="12" :sm="6">
+          <el-card shadow="never" class="ov-kpi">
+            <div class="ov-k-head"><span>CPU</span><span class="ov-sub">{{ sys && sys.cpu_count ? sys.cpu_count + ' 核' : '—' }}</span></div>
+            <el-statistic class="ov-k-stat" :value="ovCpuText">
+              <template #suffix><span class="ov-k-unit">%</span></template>
+            </el-statistic>
+            <el-progress class="ov-bar" :percentage="ovCpuPct" :stroke-width="6" :show-text="false" />
+          </el-card>
+        </el-col>
+        <el-col :xs="12" :sm="6">
+          <el-card shadow="never" class="ov-kpi">
+            <div class="ov-k-head"><span>内存</span><span class="ov-sub">{{ ovMemText }}</span></div>
+            <el-statistic class="ov-k-stat" :value="ovMemPct">
+              <template #suffix><span class="ov-k-unit">%</span></template>
+            </el-statistic>
+            <el-progress class="ov-bar" :percentage="ovMemPct" :stroke-width="6" :show-text="false" />
+          </el-card>
+        </el-col>
+        <el-col :xs="12" :sm="6">
+          <el-card shadow="never" class="ov-kpi">
+            <div class="ov-k-head"><span>负载</span><span class="ov-sub">1 / 5 / 15 分钟</span></div>
+            <el-statistic class="ov-k-stat ov-k-sm" :value="ovLoadText" :value-style="monoNumStyle" />
+            <div class="ov-sub ov-k-foot">{{ ovProcText }}</div>
+          </el-card>
+        </el-col>
+        <el-col :xs="12" :sm="6">
+          <el-card shadow="never" class="ov-kpi">
+            <div class="ov-k-head"><span>网络</span><span class="ov-sub">{{ ovNicText }}</span></div>
+            <el-statistic class="ov-k-stat ov-k-sm" :value="'↓ ' + ovNetRx + ' · ↑ ' + ovNetTx" :value-style="monoNumStyle" />
+            <div class="ov-sub ov-k-foot">累计流量</div>
+          </el-card>
+        </el-col>
+      </el-row>
 
       <div class="ov-grid">
-        <div class="ov-card">
+        <el-card shadow="never" class="ov-card">
           <div class="ov-head">
             <span class="ov-title">资源趋势</span>
             <span class="ov-legend"><i class="ov-dot cpu" />CPU {{ ovCpuText }}%<i class="ov-dot mem" />内存 {{ ovMemPct }}%</span>
@@ -200,9 +221,9 @@
             <div class="ov-dir muted">左旧右新</div>
           </div>
           <div v-else class="ov-empty ov-wait">等待采样数据…</div>
-        </div>
+        </el-card>
 
-        <div class="ov-card">
+        <el-card shadow="never" class="ov-card">
           <div class="ov-head">
             <span class="ov-title">存储</span>
             <span class="spacer" />
@@ -218,11 +239,11 @@
             <el-progress :percentage="d.pct" :stroke-width="4" :show-text="false" :color="diskColor(d.pct)" />
           </div>
           <div v-if="!ovDisks.length" class="ov-empty">无挂载点</div>
-        </div>
+        </el-card>
       </div>
 
       <div class="ov-grid3" :class="{ local: isLocal }">
-        <div class="ov-card">
+        <el-card shadow="never" class="ov-card">
           <div class="ov-head">
             <span class="ov-title">网卡</span>
             <span class="spacer" />
@@ -235,9 +256,9 @@
             <span class="mono ov-nic-io">↓ {{ bytes(n.rx_bytes) }} · ↑ {{ bytes(n.tx_bytes) }}</span>
           </div>
           <div v-if="!ovNics.length" class="ov-empty">没有网卡信息</div>
-        </div>
+        </el-card>
 
-        <div v-if="!isLocal" class="ov-card">
+        <el-card v-if="!isLocal" shadow="never" class="ov-card">
           <div class="ov-head">
             <span class="ov-title">会话</span>
             <span class="spacer" />
@@ -252,9 +273,9 @@
             <span class="ov-sub">{{ time(s.opened_at_ms) }}</span>
           </div>
           <div v-if="!streams.length" class="ov-empty">当前无会话</div>
-        </div>
+        </el-card>
 
-        <div class="ov-card sys-card">
+        <el-card shadow="never" class="ov-card sys-card">
           <div class="ov-head">
             <span class="ov-title">系统信息</span>
             <span class="spacer" />
@@ -264,56 +285,71 @@
           <template v-if="sys">
             <!-- 分两组：硬件是一次性事实，接入与身份是排障时要核对的东西，混在一起很难扫 -->
             <div class="sys-sec first">硬件</div>
-            <div class="ov-kv">
-              <span>架构</span><b>{{ sys.machine || '—' }}</b>
-              <span>内核</span><b class="mono" :title="sys.kernel || ''">{{ sys.kernel || '—' }}</b>
-              <span>CPU</span><b :title="sys.cpu_model || ''">{{ sys.cpu_model || '—' }}</b>
-              <span>板卡</span><b :title="sys.board || ''">{{ sys.board || '—' }}</b>
-              <span>开机</span><b>{{ upFor }}</b>
-              <span>温度</span><b :class="{ 'temp-hot': ovTempHot }">{{ ovTempText }}</b>
-              <span>闪存</span>
-              <b :class="ovDiskTone ? 'disk-' + ovDiskTone : ''" :title="ovDiskHealthText">{{ ovDiskHealthText }}</b>
-              <span>Agent</span>
-              <b class="agent-ver-cell">
-                <span>{{ agentUpgrade && agentUpgrade.version ? 'v' + agentUpgrade.version : (agentVersion ? 'v' + agentVersion : '—') }}</span>
-                <el-tag v-if="agentUpgrade && agentUpgrade.auto_update" size="small" type="success" effect="plain" class="agent-up-tag">自动更新</el-tag>
-                <el-tag v-if="agentUpgrade && agentUpgrade.update_available" size="small" type="warning" effect="plain" class="agent-up-tag">可更新 v{{ agentUpgrade.latest }}</el-tag>
-                <el-button v-if="agentUpgrade && agentUpgrade.update_available && !agentUpgradeActive" link type="primary" size="small"
-                           class="agent-up-btn" :disabled="!canUpgrade || !agentUpgrade.online || !agentUpgrade.ota_enabled"
-                           @click="openUpgradeDialog">升级</el-button>
-              </b>
-            </div>
+            <el-descriptions class="ov-kv" :column="1" size="small" :label-width="64">
+              <el-descriptions-item label="架构">
+                <span class="ov-val">{{ sys.machine || '—' }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="内核">
+                <span class="ov-val mono" :title="sys.kernel || ''">{{ sys.kernel || '—' }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="CPU">
+                <span class="ov-val" :title="sys.cpu_model || ''">{{ sys.cpu_model || '—' }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="板卡">
+                <span class="ov-val" :title="sys.board || ''">{{ sys.board || '—' }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="开机"><span class="ov-val">{{ upFor }}</span></el-descriptions-item>
+              <el-descriptions-item label="温度">
+                <span class="ov-val" :class="{ 'temp-hot': ovTempHot }">{{ ovTempText }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="闪存">
+                <span class="ov-val" :class="ovDiskTone ? 'disk-' + ovDiskTone : ''" :title="ovDiskHealthText">{{ ovDiskHealthText }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="Agent">
+                <span class="agent-ver-cell">
+                  <span>{{ agentUpgrade && agentUpgrade.version ? 'v' + agentUpgrade.version : (agentVersion ? 'v' + agentVersion : '—') }}</span>
+                  <el-tag v-if="agentUpgrade && agentUpgrade.auto_update" size="small" type="success" effect="plain" class="agent-up-tag">自动更新</el-tag>
+                  <el-tag v-if="agentUpgrade && agentUpgrade.update_available" size="small" type="warning" effect="plain" class="agent-up-tag">可更新 v{{ agentUpgrade.latest }}</el-tag>
+                  <el-button v-if="agentUpgrade && agentUpgrade.update_available && !agentUpgradeActive" link type="primary" size="small"
+                             class="agent-up-btn" :disabled="!canUpgrade || !agentUpgrade.online || !agentUpgrade.ota_enabled"
+                             @click="openUpgradeDialog">升级</el-button>
+                </span>
+              </el-descriptions-item>
+            </el-descriptions>
 
             <div class="sys-sec">接入与身份</div>
-            <div class="ov-kv">
-              <span>mTLS</span>
-              <b><el-tag size="small" effect="plain" :type="sys.mtls ? 'success' : 'info'">{{ sys.mtls ? '已启用' : '未启用' }}</el-tag></b>
-              <span>设备指纹</span>
-              <b v-if="fpHash" class="mono fp" :title="fpHash">{{ fpHash.slice(0, 20) }}…</b>
-              <b v-else class="muted">未登记</b>
-              <span>绑定时间</span>
-              <b>{{ detail && detail.fp_bound_ms ? time(detail.fp_bound_ms) : '—' }}</b>
-              <span>签到令牌</span>
-              <b><el-tag size="small" effect="plain" :type="fpBound ? 'success' : 'info'">{{ fpBound ? '已绑定' : '未启用' }}</el-tag></b>
-            </div>
+            <el-descriptions class="ov-kv" :column="1" size="small" :label-width="64">
+              <el-descriptions-item label="mTLS">
+                <el-tag size="small" effect="plain" :type="sys.mtls ? 'success' : 'info'">{{ sys.mtls ? '已启用' : '未启用' }}</el-tag>
+              </el-descriptions-item>
+              <el-descriptions-item label="设备指纹">
+                <span v-if="fpHash" class="ov-val mono fp" :title="fpHash">{{ fpHash.slice(0, 20) }}…</span>
+                <span v-else class="ov-val muted">未登记</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="绑定时间">
+                <span class="ov-val">{{ detail && detail.fp_bound_ms ? time(detail.fp_bound_ms) : '—' }}</span>
+              </el-descriptions-item>
+              <el-descriptions-item label="签到令牌">
+                <el-tag size="small" effect="plain" :type="fpBound ? 'success' : 'info'">{{ fpBound ? '已绑定' : '未启用' }}</el-tag>
+              </el-descriptions-item>
+            </el-descriptions>
 
-            <div v-if="sys.mtls" class="ov-cert">
-              <div class="cert-kv">
-                <span>证书</span>
-                <b><el-tag size="small" effect="plain" :type="sys.cert_valid ? 'success' : 'danger'">{{ sys.cert_valid ? '有效' : '已过期' }}</el-tag></b>
-              </div>
-              <div class="cert-kv"><span>颁发给</span><b class="mono">{{ sys.cert_subject || '—' }}</b></div>
-              <div class="cert-kv"><span>颁发者</span><b class="mono">{{ sys.cert_issuer || '—' }}</b></div>
-            </div>
+            <el-descriptions v-if="sys.mtls" class="ov-cert" :column="1" size="small" :label-width="64">
+              <el-descriptions-item label="证书">
+                <el-tag size="small" effect="plain" :type="sys.cert_valid ? 'success' : 'danger'">{{ sys.cert_valid ? '有效' : '已过期' }}</el-tag>
+              </el-descriptions-item>
+              <el-descriptions-item label="颁发给"><span class="mono">{{ sys.cert_subject || '—' }}</span></el-descriptions-item>
+              <el-descriptions-item label="颁发者"><span class="mono">{{ sys.cert_issuer || '—' }}</span></el-descriptions-item>
+            </el-descriptions>
             <div class="sys-foot">
               采集 {{ time(sysTs) }}<template v-if="sysCached"> · 缓存快照</template>
             </div>
           </template>
           <div v-else-if="sysErr" class="ov-empty">{{ sysErr }}</div>
           <div v-else class="ov-empty">读取中…</div>
-        </div>
+        </el-card>
       </div>
-    <div class="ov-card ov-quick">
+    <el-card shadow="never" class="ov-card ov-quick">
       <div class="ov-head">
         <span class="ov-title">常用操作</span>
         <span class="spacer" />
@@ -329,7 +365,7 @@
         <el-button size="small" :disabled="!can('device.diag')" @click="downloadDiag">诊断包</el-button>
         <el-button size="small" :disabled="!canPower('reboot')" @click="powerAction('reboot')">重启设备</el-button>
       </div>
-    </div>
+    </el-card>
   </div>
 
 
@@ -349,32 +385,26 @@
                        @plugin="onPlugin" @group="onPluginGroup" @action="onPluginAction" />
         </el-tab-pane>
         <el-tab-pane label="能力" name="caps" lazy>
-          <div v-if="sys" class="kv-rows">
-            <div class="kv-row">
-              <span class="caret" />
-              <span class="k">agent 版本</span>
-              <span class="v mono">
-                {{ sys.version || '—' }}
+          <div v-if="sys" class="caps-rows">
+            <el-descriptions :column="1" border size="small" class="caps-kv">
+              <el-descriptions-item label="agent 版本">
+                <span class="mono">{{ sys.version || '—' }}</span>
                 <el-tag v-if="agentUpgrade && agentUpgrade.auto_update" size="small" type="success" effect="plain" class="agent-up-tag">自动更新</el-tag>
                 <el-tag v-if="agentUpgrade && agentUpgrade.update_available" size="small" type="warning" effect="plain" class="agent-up-tag">可更新 v{{ agentUpgrade.latest }}</el-tag>
                 <el-button v-if="agentUpgrade && agentUpgrade.update_available && !agentUpgradeActive" link type="primary" size="small"
                            class="agent-up-btn" :disabled="!canUpgrade || !agentUpgrade.online || !agentUpgrade.ota_enabled"
                            @click="openUpgradeDialog">升级</el-button>
-              </span>
-            </div>
-            <div class="kv-row">
-              <span class="caret" />
-              <span class="k">启动参数</span>
-              <span class="v"><code class="args">{{ sys.args || '—' }}</code></span>
-            </div>
-            <div class="kv-row">
-              <span class="caret" />
-              <span class="k">能力</span>
-              <span class="v chips">
-                <el-tag v-for="c in capsChips" :key="c" size="small" effect="plain">{{ c }}</el-tag>
-                <span v-if="!capsChips.length" class="muted">—</span>
-              </span>
-            </div>
+              </el-descriptions-item>
+              <el-descriptions-item label="启动参数">
+                <code class="args">{{ sys.args || '—' }}</code>
+              </el-descriptions-item>
+              <el-descriptions-item label="能力">
+                <span class="chips">
+                  <el-tag v-for="c in capsChips" :key="c" size="small" effect="plain">{{ c }}</el-tag>
+                  <span v-if="!capsChips.length" class="muted">—</span>
+                </span>
+              </el-descriptions-item>
+            </el-descriptions>
             <div v-if="sys" class="caps-edit">
                 <div class="caps-runtime">
                   <span class="muted">运行时配置</span>
@@ -555,7 +585,7 @@
 <script setup>
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, MoreFilled, Refresh, UploadFilled, WarningFilled } from '@element-plus/icons-vue'
+import { ArrowLeft, MoreFilled, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
@@ -936,6 +966,12 @@ async function loadDicts() {
 
 const DISK_WARN = 70
 const DISK_BAD = 85
+// 概览提示/更新的类型映射与等宽数值样式（Element 组件负责展示，这里只给参数）
+function noteAlertType(tone) {
+  return tone === 'danger' ? 'error' : (tone === 'warn' ? 'warning' : 'info')
+}
+const monoNumStyle = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }
+
 function diskTone(p) {
   return p >= DISK_BAD ? 'bad' : p >= DISK_WARN ? 'warn' : ''
 }
@@ -1674,19 +1710,21 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 .monitor-switch { margin-bottom: 12px; }
 
 .ov-wrap { display: flex; flex-direction: column; gap: 12px; }
-.ov-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.ov-card {
-  background: var(--el-bg-color); border: 1px solid var(--el-border-color-lighter);
-  border-radius: 10px; box-shadow: var(--app-shadow); padding: 14px 16px; min-width: 0;
-}
+.ov-kpis { row-gap: 12px; }
+.ov-kpi { height: 100%; }
+.ov-kpi :deep(.el-card__body) { padding: 12px 14px; }
+.ov-card { min-width: 0; }
+.ov-card :deep(.el-card__body) { padding: 14px 16px; }
 .ov-k-head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--el-text-color-secondary); }
 .ov-k-head .ov-sub { margin-left: auto; }
-.ov-k-val {
-  margin-top: 6px; font-size: 30px; font-weight: 650; line-height: 1.1;
+.ov-k-stat { margin-top: 6px; }
+.ov-k-stat :deep(.el-statistic__number) {
+  font-size: 30px; font-weight: 650; line-height: 1.1;
   letter-spacing: -0.02em; font-variant-numeric: tabular-nums;
 }
-.ov-k-val.sm { font-size: 16px; font-weight: 600; padding: 11px 0 8px; }
-.ov-k-val small { font-size: 14px; font-weight: 500; color: var(--el-text-color-secondary); margin-left: 2px; }
+.ov-k-stat.ov-k-sm :deep(.el-statistic__number) { font-size: 16px; font-weight: 600; padding: 11px 0 8px; letter-spacing: 0; }
+.ov-k-unit { font-size: 14px; font-weight: 500; color: var(--el-text-color-secondary); margin-left: 2px; }
+.ov-k-foot { margin-top: 2px; }
 .ov-bar { margin-top: 10px; }
 .ov-sub { font-size: 12px; color: var(--el-text-color-secondary); }
 .ov-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 12px; }
@@ -1695,40 +1733,18 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin-bottom: 12px;
 }
-.ov-note {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  height: auto;
-  margin: 0;
-  padding: 9px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--el-border-color-lighter);
-  background: var(--el-fill-color-lighter);
-  justify-content: flex-start;
-  text-align: left;
-  white-space: normal;
-}
-.ov-note.warn {
-  border-color: var(--el-color-warning-light-7);
-  background: var(--el-color-warning-light-9);
-}
-.ov-note.danger {
-  border-color: var(--el-color-danger-light-7);
-  background: var(--el-color-danger-light-9);
-}
-.ov-note-ico { flex: none; color: var(--el-color-warning); font-size: 16px; }
-.ov-note.danger .ov-note-ico { color: var(--el-color-danger); }
-.ov-note-body { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.4; }
-.ov-note-body b { font-size: 13px; font-weight: 600; color: var(--el-text-color-primary); }
+.ov-note { cursor: pointer; }
+.ov-note :deep(.el-alert__title) { font-size: 13px; font-weight: 600; }
+.ov-note :deep(.el-alert__description) { margin: 2px 0 0; font-size: 12px; }
+.ov-note-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .ov-note-d {
+  min-width: 0;
   font-size: 12px;
   color: var(--el-text-color-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ov-note-act { flex: none; font-size: 12px; color: var(--el-color-primary); }
 .ov-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
@@ -1773,25 +1789,31 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 }
 .ov-sess:last-child { border-bottom: 0; }
 .ov-sess > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ov-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 12px; font-size: 12px; line-height: 18px; align-items: start; }
-.ov-kv span { color: var(--el-text-color-secondary); }
-.ov-kv b { font-weight: 500; word-break: break-word; line-height: 18px; }
-.ov-kv b.temp-hot { color: var(--el-color-danger); }
-.ov-kv b.disk-warn { color: var(--el-color-warning); }
-.ov-kv b.disk-bad { color: var(--el-color-danger); }
+.ov-kv :deep(.el-descriptions__cell) { padding-bottom: 2px; }
+.ov-kv :deep(.el-descriptions__label) {
+  width: 64px; color: var(--el-text-color-secondary); font-weight: 400; font-size: 12px;
+  line-height: 18px; white-space: nowrap; vertical-align: top;
+}
+.ov-kv :deep(.el-descriptions__content) { font-size: 12px; line-height: 18px; word-break: break-word; }
+.ov-val { font-weight: 500; word-break: break-word; line-height: 18px; }
+.ov-val.temp-hot { color: var(--el-color-danger); }
+.ov-val.disk-warn { color: var(--el-color-warning); }
+.ov-val.disk-bad { color: var(--el-color-danger); }
 /* 分组标题：把「硬件」和「接入与身份」分开，12 行等权重的清单太难扫 */
 .sys-sec { margin: 12px 0 6px; font-size: 11px; letter-spacing: .3px; color: var(--el-text-color-secondary); }
 .sys-sec.first { margin-top: 2px; }
 .sys-foot { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--el-border-color-lighter); font-size: 11.5px; color: var(--el-text-color-secondary); }
 .ov-cert {
-  display: flex; flex-direction: column; gap: 4px; margin-top: 10px; padding-top: 9px;
-  border-top: 1px solid var(--el-border-color-lighter); font-size: 12px; word-break: break-all;
+  margin-top: 10px; padding-top: 9px;
+  border-top: 1px solid var(--el-border-color-lighter);
 }
-.cert-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 12px; line-height: 18px; }
-.cert-kv > span { color: var(--el-text-color-secondary); }
-.cert-kv > b { font-weight: 500; word-break: break-all; }
+.ov-cert :deep(.el-descriptions__cell) { padding-bottom: 2px; }
+.ov-cert :deep(.el-descriptions__label) {
+  width: 64px; color: var(--el-text-color-secondary); font-weight: 400; font-size: 12px;
+  line-height: 18px; white-space: nowrap; vertical-align: top;
+}
+.ov-cert :deep(.el-descriptions__content) { font-size: 12px; line-height: 18px; word-break: break-all; }
 @media (max-width: 1100px) {
-  .ov-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ov-grid { grid-template-columns: 1fr; }
   .ov-grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -1808,11 +1830,12 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
     mask-image: linear-gradient(to right, #000 calc(100% - 22px), transparent);
   }
   .dev-tabs :deep(.el-tabs__item) { padding: 7px 11px !important; font-size: 13px; }
-  .ov-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .ov-kpis { row-gap: 8px; }
   .ov-grid3 { grid-template-columns: 1fr; }
-  .ov-card { padding: 12px; }
-  .ov-k-val { font-size: 24px; }
-  .ov-k-val.sm { font-size: 14px; padding: 8px 0 7px; }
+  .ov-card :deep(.el-card__body) { padding: 12px; }
+  .ov-kpi :deep(.el-card__body) { padding: 10px 12px; }
+  .ov-k-stat :deep(.el-statistic__number) { font-size: 24px; }
+  .ov-k-stat.ov-k-sm :deep(.el-statistic__number) { font-size: 14px; padding: 8px 0 7px; }
   .ov-spark, .ov-spark svg { height: 120px; }
   /* 手机上不再隐藏图例：两条线没有图例就分不清谁是谁，改成换行放一行 */
   .ov-head { flex-wrap: wrap; row-gap: 2px; }
@@ -1831,14 +1854,10 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 .series-pop-actions { display: flex; justify-content: flex-end; gap: 4px; }
 .series-tip { margin: -4px 0 10px; font-size: 12px; color: var(--el-text-color-secondary); }
 
-.kv-rows { border: 1px solid var(--el-border-color-lighter); border-radius: 8px; overflow: hidden; }
-.kv-row { display: flex; align-items: flex-start; gap: 12px; padding: 9px 12px; border-bottom: 1px solid var(--el-border-color-lighter); }
-.kv-row:last-child { border-bottom: 0; }
-.kv-row .caret { flex: none; display: flex; align-items: center; justify-content: center; width: 16px; height: 24px; color: var(--el-text-color-secondary); }
-.kv-row .caret .el-icon { font-size: 12px; transition: transform 0.15s ease; }
-.kv-row .k { flex: none; width: 92px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 24px; }
-.kv-row .v { min-width: 0; font-size: 13px; word-break: break-all; }
-.kv-row .chips { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 1px; }
+.caps-rows { min-width: 0; }
+.caps-kv :deep(.el-descriptions__label) { width: 92px; color: var(--el-text-color-secondary); font-weight: 400; font-size: 12px; }
+.caps-kv :deep(.el-descriptions__content) { font-size: 13px; word-break: break-all; }
+.caps-kv .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .args { font-size: 12px; color: var(--el-text-color-regular); white-space: pre-wrap; word-break: break-all; }
 .caps-edit {
   margin-top: 12px;
@@ -1885,17 +1904,10 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 .metric-card { padding: 2px 0; }
 .metric-card-top { display: flex; align-items: center; gap: 6px; }
 .metric-card-meta { margin-top: 3px; font-size: 12px; color: var(--el-text-color-secondary); }
-/* Agent 可更新提示条与升级弹窗 */
-.agent-upbar {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  margin-bottom: 12px; padding: 10px 14px;
-  border: 1px solid var(--el-color-primary-light-7);
-  background: var(--el-color-primary-light-9);
-  border-radius: 10px;
-}
-.agent-upbar.busy { border-color: var(--el-color-success-light-5); background: var(--el-color-success-light-9); }
-.agent-up-ico { flex: none; color: var(--el-color-primary); font-size: 18px; }
-.agent-upbar.busy .agent-up-ico { color: var(--el-color-success); }
+/* Agent 可更新提示条与升级弹窗（el-alert 承载提示样式） */
+.agent-upbar :deep(.el-alert__content) { flex: 1; min-width: 0; }
+.agent-upbar :deep(.el-alert__title) { width: 100%; font-size: 13px; font-weight: 400; }
+.agent-up-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .agent-up-txt { font-size: 13px; min-width: 0; }
 .agent-up-txt b { font-weight: 650; }
 .agent-up-sub { margin-left: 8px; font-size: 12px; color: var(--el-text-color-secondary); }
@@ -1915,12 +1927,8 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 }
 @media (max-width: 599px) {
   .period { width: 76px; }
-  .kv-row { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 8px; row-gap: 2px; align-items: start; }
-  .kv-row .caret { grid-column: 1; grid-row: 1; height: 20px; }
-  .kv-row .k { grid-column: 2; grid-row: 1; width: auto; line-height: 20px; }
-  .kv-row .v { grid-column: 2; grid-row: 2; }
-  .kv-row .chips { gap: 4px; }
-  .kv-row .chips :deep(.el-tag) { height: 20px; padding: 0 5px; font-size: 11px; }
+  .caps-kv .chips { gap: 4px; }
+  .caps-kv .chips :deep(.el-tag) { height: 20px; padding: 0 5px; font-size: 11px; }
 }
 
 </style>

@@ -856,3 +856,18 @@ PY
 - **验收**：`npm run check:ui` 通过；受影响的 UI 用例（`plugin-host/proc/svc/ixd/interact/upgrade`、
   `plugins-cards`、`plugin-grid-check`、`plugin-dev/sec/storage/serial`、`metrics`、`plugins`、
   `device-nav/ui-nav/device-mgmt/smoke`、`lan-plugins`、`local/metrics`、`local/page` 等）通过。
+
+### 13.1 2026-12-17 第二轮：设备页 / 仪表盘 / 用量 / 插件工具条
+
+- **设备页（`DeviceView.vue`）**：概览 4 个 KPI 由手写 `.ov-kpi/.ov-k-val` → `el-row + el-col + el-card + el-statistic + el-progress`；
+  概览/资源/存储/网卡/会话/系统/常用操作卡片 → `el-card`；「需要注意」与 Agent 可更新提示条 → `el-alert`；
+  系统信息与证书键值 → `el-descriptions`；能力页版本/参数/能力摘要 → `el-descriptions`。
+- **仪表盘（`overview.vue`）**：待处理 `.tile` 与统计 `.stat` 数值 → `el-card + el-statistic`（保留原类名供入口点击与测试）。
+- **用量（`usage.vue`）**：三张汇总卡 → `el-row/el-col + el-card + el-statistic`；日用量柱状图保留（Element 无图表组件）。
+- **设置（`settings.vue`）**：告警测试/入口条 → `el-alert`。
+- **插件渲染器**：图表/串口/目录树工具条 → `el-form inline`（保留 `.plg-chart-bar/.plg-stream-bar/.plg-tree-bar` 类）；
+  串口输入 → `el-input` 的 `#append` 发送按钮；`smoke` 用例的系统信息标签选择器随 `el-descriptions` 更新。
+- **验收**：`npm run check:ui` 通过；`admin/smoke`(34)、`local/page`(33)、`admin/agent-upgrade`(11)、
+  `admin/device-mgmt`(18)、`admin/settings`(15)、`admin/ui-nav`(14)、`admin/dashboard`(14)、
+  `admin/home`(24)、`admin/usage`(8)、`admin/metrics`(27)、`local/metrics`(10)、`admin/plugin-serial`(19)、
+  `admin/plugin-interact`(15)、`admin/plugin-storage`(13)、`admin/mobile`(30)、`admin/a11y`(26) 均通过。

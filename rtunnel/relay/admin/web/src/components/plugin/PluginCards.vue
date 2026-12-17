@@ -204,24 +204,28 @@
 
         <template v-else-if="c.type === 'tree'">
           <!-- 目录统计：快照是扁平节点（d=相对层级），一次只展示直接子目录，点目录重新以该目录为根取数 -->
-          <div class="plg-tree-bar">
-            <el-select v-if="c.filter" v-model="st(c).filter" size="small" class="plg-filter"
-                       :placeholder="c.filter.placeholder || '选择挂载点'"
-                       @change="() => onFilter(c)">
-              <el-option v-for="o in filterOptions(c)" :key="o.value" :label="o.label" :value="o.value" />
-            </el-select>
-            <el-button v-if="!st(c).started" type="primary" size="small" :loading="st(c).loading"
-                       :disabled="c.filter && !st(c).filter" @click="treeStart(c)">开始扫描</el-button>
-            <template v-else>
-              <el-button size="small" :disabled="!st(c).treePath" @click="treeUp(c)">上一级</el-button>
-              <el-button size="small" :loading="st(c).loading"
-                         :disabled="treeInfo(c).state === 'running'" @click="treeRescan(c)">重新扫描</el-button>
-              <el-button v-if="c.cancel_op && isTreeBusy(c)" size="small" :loading="st(c).cancelling"
-                         @click="cancelTree(c)">取消</el-button>
-            </template>
-            <el-tag size="small" :type="treeStateType(c)">{{ treeStateText(c) }}</el-tag>
-            <span v-if="st(c).started" class="plg-hint plg-tree-path">{{ st(c).treePath || treeRoot(c) || '/' }}</span>
-          </div>
+          <el-form inline size="small" class="plg-console-bar plg-tree-bar" @submit.prevent>
+            <el-form-item v-if="c.filter">
+              <el-select v-model="st(c).filter" size="small" class="plg-filter"
+                         :placeholder="c.filter.placeholder || '选择挂载点'"
+                         @change="() => onFilter(c)">
+                <el-option v-for="o in filterOptions(c)" :key="o.value" :label="o.label" :value="o.value" />
+              </el-select>
+            </el-form-item>
+            <el-form-item>
+              <el-button v-if="!st(c).started" type="primary" size="small" :loading="st(c).loading"
+                         :disabled="c.filter && !st(c).filter" @click="treeStart(c)">开始扫描</el-button>
+              <template v-else>
+                <el-button size="small" :disabled="!st(c).treePath" @click="treeUp(c)">上一级</el-button>
+                <el-button size="small" :loading="st(c).loading"
+                           :disabled="treeInfo(c).state === 'running'" @click="treeRescan(c)">重新扫描</el-button>
+                <el-button v-if="c.cancel_op && isTreeBusy(c)" size="small" :loading="st(c).cancelling"
+                           @click="cancelTree(c)">取消</el-button>
+              </template>
+              <el-tag size="small" :type="treeStateType(c)">{{ treeStateText(c) }}</el-tag>
+              <span v-if="st(c).started" class="plg-hint plg-tree-path">{{ st(c).treePath || treeRoot(c) || '/' }}</span>
+            </el-form-item>
+          </el-form>
           <div class="plg-table-wrap">
           <el-table :data="treeRows(c)" size="small" class="plg-table" :max-height="c.max_height || 420"
                     :row-class-name="({ row }) => (row.t === 'd' ? 'plg-tree-dir' : 'plg-tree-file')"
@@ -443,57 +447,65 @@
 
         <template v-else-if="c.type === 'stream'">
           <!-- 流式通道：串口控制台这类需要持续收发的场景，不再靠轮询或单次取 N 行 -->
-          <div class="plg-stream-bar">
-            <template v-for="f in c.fields || []" :key="f.key">
-              <span class="plg-hint">{{ f.label }}</span>
+          <el-form inline size="small" class="plg-console-bar plg-stream-bar" @submit.prevent>
+            <el-form-item v-for="f in c.fields || []" :key="f.key" :label="f.label">
               <el-select v-if="f.type === 'select'" v-model="st(c).form[f.key]" size="small" class="plg-stream-sel">
                 <el-option v-for="o in optionsOf(c, f)" :key="o.value" :label="o.label" :value="o.value" />
               </el-select>
               <el-input-number v-else-if="f.type === 'number'" v-model="st(c).form[f.key]" size="small"
                                :min="f.min" :max="f.max" controls-position="right" class="plg-stream-num" />
               <el-switch v-else-if="f.type === 'switch'" v-model="st(c).form[f.key]" />
-            </template>
-            <el-button size="small" :type="st(c).stream.on ? 'danger' : 'primary'"
-                       :loading="st(c).stream.connecting" @click="toggleStream(c)">
-              {{ st(c).stream.on ? '断开' : '连接' }}
-            </el-button>
-            <el-tag size="small" effect="plain" :type="st(c).stream.on ? 'success' : 'info'">
-              {{ st(c).stream.on ? '已连接' : '未连接' }}
-            </el-tag>
-            <span class="spacer" />
-            <!-- 收到的原始字节不丢：文本模式按 UTF-8 显示，HEX 模式按字节显示 -->
-            <el-button link size="small" @click="st(c).stream.hex = !st(c).stream.hex">
-              {{ st(c).stream.hex ? '文本' : 'HEX' }}
-            </el-button>
-            <el-button link size="small" @click="clearStream(c)">清空</el-button>
-            <el-button link size="small" @click="copyText(streamText(c))">复制</el-button>
-          </div>
+            </el-form-item>
+            <el-form-item>
+              <el-button size="small" :type="st(c).stream.on ? 'danger' : 'primary'"
+                         :loading="st(c).stream.connecting" @click="toggleStream(c)">
+                {{ st(c).stream.on ? '断开' : '连接' }}
+              </el-button>
+              <el-tag size="small" effect="plain" :type="st(c).stream.on ? 'success' : 'info'">
+                {{ st(c).stream.on ? '已连接' : '未连接' }}
+              </el-tag>
+            </el-form-item>
+            <el-form-item>
+              <!-- 收到的原始字节不丢：文本模式按 UTF-8 显示，HEX 模式按字节显示 -->
+              <el-button link size="small" @click="st(c).stream.hex = !st(c).stream.hex">
+                {{ st(c).stream.hex ? '文本' : 'HEX' }}
+              </el-button>
+              <el-button link size="small" @click="clearStream(c)">清空</el-button>
+              <el-button link size="small" @click="copyText(streamText(c))">复制</el-button>
+            </el-form-item>
+          </el-form>
           <el-alert v-if="st(c).stream.err" type="error" :closable="false" show-icon :title="st(c).stream.err" />
           <pre :ref="(el) => setStreamRef(c, el)" class="plg-pre plg-stream-out">{{ streamText(c) || c.empty || '未连接' }}</pre>
-          <div v-if="c.allow_input !== false" class="plg-stream-in">
-            <el-input v-model="st(c).stream.input" size="small" :placeholder="st(c).stream.ro ? '只读模式' : '输入内容，回车发送'"
-                      :disabled="!st(c).stream.on || st(c).stream.ro" @keyup.enter="sendStream(c)" />
-            <el-button size="small" :disabled="!st(c).stream.on || st(c).stream.ro" @click="sendStream(c)">发送</el-button>
-          </div>
+          <el-input v-if="c.allow_input !== false" v-model="st(c).stream.input" size="small"
+                    class="plg-stream-in"
+                    :placeholder="st(c).stream.ro ? '只读模式' : '输入内容，回车发送'"
+                    :disabled="!st(c).stream.on || st(c).stream.ro" @keyup.enter="sendStream(c)">
+            <template #append>
+              <el-button :disabled="!st(c).stream.on || st(c).stream.ro" @click="sendStream(c)">发送</el-button>
+            </template>
+          </el-input>
         </template>
 
         <template v-else-if="c.type === 'chart'">
-          <div class="plg-chart-bar">
-            <span class="plg-hint">指标</span>
-            <el-select v-model="chartSt(c).selected" multiple filterable
-                       placeholder="选择指标" class="series-select plg-chart-select"
-                       :disabled="!available" @change="() => onChartPick(c)">
-              <template #header>
-                <div class="plg-hint">已选 {{ chartSt(c).selected.length }} / {{ chartEnabled(c).length }}</div>
-              </template>
-              <el-option v-for="it in chartEnabled(c)" :key="it.series"
-                         :label="chartItemLabel(c, it.series)" :value="it.series" />
-            </el-select>
-            <el-button size="small" :disabled="!available" @click="onChartAll(c)">全选</el-button>
-            <el-button size="small" :disabled="!available" @click="onChartClear(c)">清空</el-button>
-            <el-button size="small" :loading="chartSt(c).loading" :disabled="!available"
-                       @click="loadChartData(c, true)">全量</el-button>
-          </div>
+          <el-form inline size="small" class="plg-console-bar plg-chart-bar" @submit.prevent>
+            <el-form-item label="指标">
+              <el-select v-model="chartSt(c).selected" multiple filterable
+                         placeholder="选择指标" class="series-select plg-chart-select"
+                         :disabled="!available" @change="() => onChartPick(c)">
+                <template #header>
+                  <div class="plg-hint">已选 {{ chartSt(c).selected.length }} / {{ chartEnabled(c).length }}</div>
+                </template>
+                <el-option v-for="it in chartEnabled(c)" :key="it.series"
+                           :label="chartItemLabel(c, it.series)" :value="it.series" />
+              </el-select>
+            </el-form-item>
+            <el-form-item>
+              <el-button size="small" :disabled="!available" @click="onChartAll(c)">全选</el-button>
+              <el-button size="small" :disabled="!available" @click="onChartClear(c)">清空</el-button>
+              <el-button size="small" :loading="chartSt(c).loading" :disabled="!available"
+                         @click="loadChartData(c, true)">全量</el-button>
+            </el-form-item>
+          </el-form>
           <div v-if="chartSt(c).err" class="plg-hint plg-chart-err">{{ chartSt(c).err }}</div>
           <div v-if="!chartEnabled(c).length && !chartSt(c).loading" class="plg-hint">
             该设备还没有启用的采样指标，可在「采样配置」中添加
@@ -3373,7 +3385,7 @@ onBeforeUnmount(() => {
 .plg-facets { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
 .plg-facet { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .plg-facet-label { font-size: 12px; color: var(--el-text-color-secondary); }
-.plg-tree-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.plg-tree-bar { margin-bottom: 4px; }
 .plg-tree-path { margin-left: auto; word-break: break-all; }
 .plg-table .plg-tree-dir { cursor: pointer; }
 .plg-table .plg-tree-file { color: var(--el-text-color-regular); }
@@ -3395,7 +3407,7 @@ onBeforeUnmount(() => {
 .plg-actions-hint { margin-top: 6px; }
 .plg-table-hint { margin-top: 6px; }
 .plg-result { margin-top: 10px; }
-.plg-stream-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.plg-stream-bar { margin-bottom: 2px; }
 .plg-stream-sel { width: 180px; }
 .plg-stream-num { width: 130px; }
 .plg-stream-out { min-height: 220px; max-height: 420px; margin-bottom: 8px; }
@@ -3423,8 +3435,8 @@ onBeforeUnmount(() => {
   .plg-table .el-button + .el-button { margin-left: 8px; }
 }
 /* 监控图表卡片：与平台其他曲线相同的布局与 200px 高度 */
-.plg-chart-bar { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
-.plg-chart-select { flex: 1; min-width: 200px; }
+.plg-chart-bar { margin-bottom: 2px; }
+.plg-chart-select { min-width: 220px; }
 .plg-chart-err { color: var(--el-color-danger); }
 .series-tip { margin: -4px 0 8px; font-size: 12px; color: var(--el-text-color-secondary); }
 .chart-box { margin-top: 12px; height: 200px; position: relative; display: flex; flex-direction: column; }
