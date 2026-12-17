@@ -1,7 +1,9 @@
 <template>
   <div class="plg-cards" :class="{ 'plg-has-side': hasSideCards }">
-    <section v-for="c in orderedCards" v-show="showCard(c)" :key="cardKey(c)"
-             class="plg-card" :class="[cardSpan(c) === 2 && !hasSideCards ? 'plg-span-2' : '', 'region-' + (c.region || 'main')]">
+    <el-card v-for="c in orderedCards" v-show="showCard(c)" :key="cardKey(c)"
+             shadow="never" class="plg-card"
+             :class="[cardSpan(c) === 2 && !hasSideCards ? 'plg-span-2' : '', 'region-' + (c.region || 'main')]">
+      <template #header>
       <div class="plg-card-h">
         <span class="plg-card-t">{{ c.title || '' }}</span>
         <span v-if="subOf(c)" class="plg-sub">{{ selText(subOf(c)) }}</span>
@@ -30,6 +32,7 @@
         <el-button v-if="(c.load || c.type === 'chart') && c.type !== 'console' && !c.no_refresh && !(c.type === 'tree' && !st(c).started)" size="small"
                    :loading="st(c).loading" @click="onRefresh(c)">刷新</el-button>
       </div>
+      </template>
 
       <!-- 状态筛选条：服务按运行/自启状态分组，比在下拉里选更直接 -->
       <div v-if="c.facets && c.facets.length" class="plg-facets">
@@ -45,21 +48,27 @@
       <el-alert v-if="showErr(c)" type="error" :closable="false" show-icon
                 :title="st(c).err" :description="errHint(st(c).err)" />
 
+      <el-collapse-transition>
       <div v-show="!st(c).collapsed" v-loading="st(c).loading" class="plg-card-body">
         <template v-if="c.type === 'stats'">
           <el-skeleton v-if="st(c).loading && !st(c).data" :rows="2" animated class="plg-skeleton" />
-          <div v-else class="plg-stats" :style="c.stats_cols ? { gridTemplateColumns: 'repeat(' + c.stats_cols + ', minmax(0, 1fr))' } : null">
-            <div v-for="it in c.items || []" :key="it.key" class="plg-stat" :class="it.tone ? 'tone-' + it.tone : ''">
-              <div class="plg-stat-l">{{ it.label }}</div>
-              <div class="plg-stat-v">
-                <span :class="{ mono: it.format === 'mono' }">{{ fmt(vget(st(c).data, it.key), it.format, it) }}</span>
-                <small v-if="it.unit">{{ it.unit }}</small>
-              </div>
-              <el-progress v-if="it.percent_of || it.format === 'progress'" :percentage="statPct(c, it)"
-                           :show-text="false" :stroke-width="6" :status="pctStatus(statPct(c, it), it)" class="plg-stat-bar" />
-              <div v-if="it.sub_key" class="plg-stat-s">{{ fmt(vget(st(c).data, it.sub_key), it.sub_format || it.format, it) }}</div>
-            </div>
-          </div>
+          <el-row v-else :gutter="10" class="plg-stats"
+                  :justify="Number(c.stats_cols) === 5 ? 'space-between' : 'start'">
+            <el-col v-for="it in c.items || []" :key="it.key" class="plg-stat-col"
+                    :xs="12" :sm="statColSpan(c)" :md="statColSpan(c)" :lg="statColSpan(c)">
+              <el-card shadow="never" class="plg-stat" :class="it.tone ? 'tone-' + it.tone : ''"
+                       :body-style="{ padding: '10px 12px' }">
+                <el-statistic :title="it.label" :value="statText(c, it)" :value-style="statValueStyle(it)">
+                  <template v-if="it.unit" #suffix><span class="plg-stat-unit">{{ it.unit }}</span></template>
+                </el-statistic>
+                <el-progress v-if="it.percent_of || it.format === 'progress'" :percentage="statPct(c, it)"
+                             :show-text="false" :stroke-width="6" :status="pctStatus(statPct(c, it), it)" class="plg-stat-bar" />
+                <el-text v-if="it.sub_key" type="info" size="small" class="plg-stat-s">
+                  {{ fmt(vget(st(c).data, it.sub_key), it.sub_format || it.format, it) }}
+                </el-text>
+              </el-card>
+            </el-col>
+          </el-row>
         </template>
 
         <template v-else-if="c.type === 'kv'">
@@ -123,11 +132,10 @@
                 <template #default="{ row }">
                   <el-tag v-if="col.format === 'tag'" size="small" effect="plain"
                           :type="tagType(row[col.key])">{{ fmt(row[col.key], col.format, col) }}</el-tag>
-                  <div v-else-if="col.format === 'progress'" class="plg-prog-cell">
-                    <el-progress :percentage="pctNumber(row[col.key])" :show-text="false" :stroke-width="6"
-                                 :status="pctStatus(pctNumber(row[col.key]), col)" class="plg-prog-bar" />
-                    <span class="plg-prog-txt">{{ fmt(row[col.key], 'percent', col) }}</span>
-                  </div>
+                  <el-progress v-else-if="col.format === 'progress'" class="plg-prog"
+                               :percentage="pctNumber(row[col.key])" :stroke-width="6"
+                               :status="pctStatus(pctNumber(row[col.key]), col)"
+                               :format="() => fmt(row[col.key], 'percent', col)" />
                   <!-- 管理台给设备条目起的名字：原名保留在括号里，避免改完认不出是哪一项 -->
                   <div v-else-if="col.key === '__meta' || (col.key === c.meta_key && metaOf(c, row))" class="plg-meta-cell">
                     <span>{{ metaLabel(c, row, col.key === '__meta' ? metaKeyOf(c, row) : row[col.key]) }}</span>
@@ -242,16 +250,16 @@
         </template>
 
         <template v-else-if="c.type === 'form' && c.display === 'drawer'">
-          <div class="plg-drawer-entry">
-            <span class="plg-hint">{{ selText(c.sub || '') }}</span>
+          <el-row align="middle" class="plg-drawer-entry">
+            <el-text type="info" size="small">{{ selText(c.sub || '') }}</el-text>
             <span class="spacer" />
-            <span v-if="!opAllowed(c, { op: c.submit })" class="plg-hint">
+            <el-text v-if="!opAllowed(c, { op: c.submit })" type="info" size="small">
               {{ isLocal ? '本地页只读' : '需要写权限' }}
-            </span>
+            </el-text>
             <el-button type="primary" size="small"
                        :disabled="!available || !opAllowed(c, { op: c.submit }) || (c.disabled_without_sel && !selection.row)"
                        @click="openFormDrawer(c)">{{ selText(c.trigger || c.title || '修改') }}</el-button>
-          </div>
+          </el-row>
         </template>
 
         <template v-else-if="c.type === 'form'">
@@ -384,9 +392,8 @@
             {{ c.empty || '请先在左侧列表中选择一项' }}
           </div>
           <template v-else>
-            <div v-if="(c.fields || []).length" class="plg-console-bar">
-              <template v-for="f in visibleFields(c)" :key="f.key">
-                <span class="plg-hint">{{ f.label }}</span>
+            <el-form v-if="(c.fields || []).length" inline size="small" class="plg-console-bar" @submit.prevent>
+              <el-form-item v-for="f in visibleFields(c)" :key="f.key" :label="f.label">
                 <el-select v-if="f.type === 'select'" v-model="st(c).form[f.key]" size="small" class="plg-console-field"
                            :placeholder="f.placeholder || '选择'">
                   <el-option v-for="o in optionsOf(c, f)" :key="o.value" :label="o.label" :value="o.value" />
@@ -396,21 +403,23 @@
                 <el-switch v-else-if="f.type === 'switch'" v-model="st(c).form[f.key]" />
                 <el-input v-else v-model="st(c).form[f.key]" size="small" clearable class="plg-console-field"
                           :placeholder="f.placeholder || ''" />
-              </template>
-              <el-button v-if="c.submit" type="primary" size="small" :loading="st(c).console.running"
-                         :disabled="!opAllowed(c, { op: c.submit }) || !available"
-                         @click="runConsole(c, null, true)">{{ c.submit_text || '执行' }}</el-button>
-              <AiAssist v-if="c.ai_form" mode="form" :form-key="c.ai_form" :devid="devid"
-                        :fields="aiFieldsOf(c)" :values="st(c).form" :context="aiContext(c)"
-                        @apply="applyAi(c, $event)" />
-            </div>
-            <div v-if="(c.presets || []).length" class="plg-console-presets">
+              </el-form-item>
+              <el-form-item v-if="c.submit || c.ai_form">
+                <el-button v-if="c.submit" type="primary" size="small" :loading="st(c).console.running"
+                           :disabled="!opAllowed(c, { op: c.submit }) || !available"
+                           @click="runConsole(c, null, true)">{{ c.submit_text || '执行' }}</el-button>
+                <AiAssist v-if="c.ai_form" mode="form" :form-key="c.ai_form" :devid="devid"
+                          :fields="aiFieldsOf(c)" :values="st(c).form" :context="aiContext(c)"
+                          @apply="applyAi(c, $event)" />
+              </el-form-item>
+            </el-form>
+            <el-space v-if="(c.presets || []).length" wrap class="plg-console-presets">
               <el-tag v-if="c.presets_label" size="small" type="info" effect="plain" class="plg-presets-label">{{ c.presets_label }}</el-tag>
               <el-button v-for="pr in c.presets" :key="pr.label" size="small" plain
                          :disabled="!opAllowed(c, { op: c.submit }) || !available"
                          @click="runConsole(c, pr, false)">{{ pr.label }}</el-button>
-            </div>
-            <div class="plg-console-head">
+            </el-space>
+            <el-row align="middle" class="plg-console-head">
               <span class="plg-sub">{{ c.result_title || '输出' }}</span>
               <el-tag v-for="m in c.result_meta || []" :key="m.key" size="small" effect="plain">
                 {{ m.label }}{{ consoleMetaVal(c, m) }}
@@ -425,7 +434,7 @@
               <el-button link size="small" @click="consoleClear(c)">清空</el-button>
               <el-button link type="primary" size="small" :disabled="!consoleOutput(c)"
                          @click="copyText(consoleOutput(c))">复制</el-button>
-            </div>
+            </el-row>
             <pre v-if="consoleOutput(c)" class="plg-pre plg-console-out">{{ consoleOutput(c) }}</pre>
             <el-empty v-else-if="!st(c).loading && !st(c).console.running && !consoleErr(c)"
                       :description="c.empty || '没有输出'" :image-size="40" />
@@ -535,33 +544,41 @@
 
         <!-- 动作回执：toast 只负责瞬时提示，这里留下「做了什么、成没成、能不能重试」；
              抽屉表单失败时回执显示在抽屉里（卡片被遮住），只保留一份避免重复播报 -->
-        <div v-if="st(c).receipt && !(c.type === 'form' && c.display === 'drawer' && formDlg.open && formDlg.card === c)"
-             class="plg-receipt" :class="st(c).receipt.ok ? 'is-ok' : 'is-err'">
-          <span class="plg-receipt-dot" />
-          <span class="plg-receipt-t">{{ st(c).receipt.text }}</span>
-          <span class="plg-hint">{{ clock(st(c).receipt.at) }}</span>
-          <span class="spacer" />
-          <el-button v-if="st(c).receipt.retry" link type="primary" size="small" @click="retryReceipt(c)">重试</el-button>
-          <el-button link size="small" @click="st(c).receipt = null">关闭</el-button>
-        </div>
+        <el-alert v-if="st(c).receipt && !(c.type === 'form' && c.display === 'drawer' && formDlg.open && formDlg.card === c)"
+                  class="plg-receipt" :class="st(c).receipt.ok ? 'is-ok' : 'is-err'"
+                  :type="st(c).receipt.ok ? 'success' : 'error'" :closable="false" show-icon
+                  :title="st(c).receipt.text">
+          <template #default>
+            <span class="plg-receipt-time">{{ clock(st(c).receipt.at) }}</span>
+            <span class="spacer" />
+            <el-button v-if="st(c).receipt.retry" link type="primary" size="small" @click="retryReceipt(c)">重试</el-button>
+            <el-button link size="small" @click="st(c).receipt = null">关闭</el-button>
+          </template>
+        </el-alert>
       </div>
-    </section>
+      </el-collapse-transition>
+    </el-card>
 
-    <!-- 危险配置回滚条：提交成功后在倒计时内「保留 / 回滚」，固定可见 -->
-    <div v-if="activeRollback" class="plg-rollbar" role="status">
-      <span class="plg-rollbar-ico">!</span>
-      <span class="plg-rollbar-txt">
-        配置已应用<template v-if="activeRollback.r.target">（{{ activeRollback.r.target }}）</template>，
-        <b>{{ activeRollback.r.remaining }}s</b> 后自动回滚
-      </span>
-      <span class="spacer" />
-      <el-button size="small" type="primary" @click="doRollbackOp(activeRollback.c, 'keep')">
-        {{ activeRollback.r.cfg.keep_text || '保留配置' }}
-      </el-button>
-      <el-button size="small" type="danger" plain @click="doRollbackOp(activeRollback.c, 'rollback')">
-        {{ activeRollback.r.cfg.rollback_text || '立即回滚' }}
-      </el-button>
-    </div>
+    <!-- 危险配置回滚条：提交成功后在倒计时内「保留 / 回滚」，固定可见（el-affix + el-alert） -->
+    <el-affix v-if="activeRollback" position="bottom" :offset="18" class="plg-rollbar-affix">
+      <el-alert class="plg-rollbar" type="warning" :closable="false" show-icon>
+        <template #default>
+          <span class="plg-rollbar-row">
+            <span class="plg-rollbar-txt">
+              配置已应用<template v-if="activeRollback.r.target">（{{ activeRollback.r.target }}）</template>，
+              <b>{{ activeRollback.r.remaining }}s</b> 后自动回滚
+            </span>
+            <span class="spacer" />
+            <el-button size="small" type="primary" @click="doRollbackOp(activeRollback.c, 'keep')">
+              {{ activeRollback.r.cfg.keep_text || '保留配置' }}
+            </el-button>
+            <el-button size="small" type="danger" plain @click="doRollbackOp(activeRollback.c, 'rollback')">
+              {{ activeRollback.r.cfg.rollback_text || '立即回滚' }}
+            </el-button>
+          </span>
+        </template>
+      </el-alert>
+    </el-affix>
 
     <!-- 行详情抽屉：row_detail 声明字段与 detail_op，点行/详情打开 -->
     <el-drawer v-model="detailDlg.open" :title="detailDlg.title" :size="isPhone ? '100%' : '460px'"
@@ -618,15 +635,17 @@
           </div>
           <pre class="plg-pre">{{ resultText(formDlg.card) }}</pre>
         </div>
-        <div v-if="st(formDlg.card).receipt" class="plg-receipt plg-drawer-receipt"
-             :class="st(formDlg.card).receipt.ok ? 'is-ok' : 'is-err'">
-          <span class="plg-receipt-dot" />
-          <span class="plg-receipt-t">{{ st(formDlg.card).receipt.text }}</span>
-          <span class="spacer" />
-          <el-button v-if="st(formDlg.card).receipt.retry" link type="primary" size="small"
-                     @click="retryReceipt(formDlg.card)">重试</el-button>
-          <el-button link size="small" @click="st(formDlg.card).receipt = null">关闭</el-button>
-        </div>
+        <el-alert v-if="st(formDlg.card).receipt" class="plg-receipt plg-drawer-receipt"
+                  :class="st(formDlg.card).receipt.ok ? 'is-ok' : 'is-err'"
+                  :type="st(formDlg.card).receipt.ok ? 'success' : 'error'" :closable="false" show-icon
+                  :title="st(formDlg.card).receipt.text">
+          <template #default>
+            <span class="spacer" />
+            <el-button v-if="st(formDlg.card).receipt.retry" link type="primary" size="small"
+                       @click="retryReceipt(formDlg.card)">重试</el-button>
+            <el-button link size="small" @click="st(formDlg.card).receipt = null">关闭</el-button>
+          </template>
+        </el-alert>
         <div class="plg-drawer-acts">
           <AiAssist v-if="formDlg.card.ai_form" mode="form" :form-key="formDlg.card.ai_form" :devid="devid"
                     :fields="aiFieldsOf(formDlg.card)" :values="st(formDlg.card).form"
@@ -1338,6 +1357,23 @@ function pctNumber(v) {
   const n = Number(v)
   if (!Number.isFinite(n)) return 0
   return Math.max(0, Math.min(100, Math.round(n)))
+}
+// 指标条：数值格式化沿用插件 schema 的 fmt，展示交给 el-statistic / el-progress。
+function statText(c, it) {
+  return fmt(vget(st(c).data, it.key), it.format, it)
+}
+function statValueStyle(it) {
+  const style = {}
+  if (it.format === 'mono') style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace'
+  if (it.tone === 'danger') style.color = 'var(--el-color-danger)'
+  else if (it.tone === 'warn' || it.tone === 'warning') style.color = 'var(--el-color-warning)'
+  else if (it.tone === 'ok') style.color = 'var(--el-color-success)'
+  return style
+}
+function statColSpan(c) {
+  const n = Number(c.stats_cols)
+  if (n > 0 && n <= 24) return Math.max(1, Math.floor(24 / n))
+  return 6
 }
 
 function tagType(v) {
@@ -3297,7 +3333,9 @@ onBeforeUnmount(() => {
   .plg-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
   .plg-cards > .plg-span-2 { grid-column: span 2; }
 }
-.plg-card { border: 1px solid var(--el-border-color-light); border-radius: 8px; padding: 12px 14px; background: var(--el-bg-color); }
+.plg-card { min-width: 0; }
+.plg-card :deep(.el-card__header) { padding: 12px 14px 0; border-bottom: 0; }
+.plg-card :deep(.el-card__body) { padding: 0 14px 12px; }
 .plg-card-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .plg-card-body { min-height: 32px; }
 .plg-card-t { font-weight: 600; white-space: nowrap; }
@@ -3320,12 +3358,10 @@ onBeforeUnmount(() => {
 .plg-table :deep(tr.plg-kb-on > td) { background: var(--el-color-primary-light-9) !important; }
 .plg-kb-menu { display: flex; flex-direction: column; padding: 2px; }
 .plg-kb-menu :deep(.plg-kb-item) { justify-content: flex-start; width: 100%; margin: 0; padding: 6px 10px; height: auto; font-size: 13px; }
-/* 动作回执：成功/失败都在卡片里留一条，失败带重试 */
-.plg-receipt { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 6px 8px; border-radius: 6px; font-size: 12px; }
-.plg-receipt.is-ok { background: var(--el-color-success-light-9); color: var(--el-color-success); }
-.plg-receipt.is-err { background: var(--el-color-danger-light-9); color: var(--el-color-danger); }
-.plg-receipt-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
-.plg-receipt-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 动作回执：成功/失败都在卡片里留一条，失败带重试（el-alert 承载图标与配色） */
+.plg-receipt { margin-top: 8px; }
+.plg-receipt :deep(.el-alert__description) { display: flex; align-items: center; gap: 8px; margin: 2px 0 0; }
+.plg-receipt-time { font-size: 12px; color: var(--el-text-color-secondary); }
 .plg-swipe { display: block; margin-top: 6px; text-align: right; }
 .plg-skeleton { padding: 8px 4px; }
 .plg-pager { display: flex; justify-content: flex-end; margin-top: 8px; }
@@ -3368,7 +3404,8 @@ onBeforeUnmount(() => {
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 @media (max-width: 600px) {
-  .plg-card { padding: 10px; }
+  .plg-card :deep(.el-card__header) { padding: 10px 10px 0; }
+  .plg-card :deep(.el-card__body) { padding: 0 10px 10px; }
   .plg-form-acts { padding-left: 0; }
   .plg-form :deep(.el-form-item__label) { width: 78px !important; }
   .plg-num { width: 100%; }
@@ -3412,49 +3449,40 @@ onBeforeUnmount(() => {
   .plg-cards.plg-has-side > .region-main,
   .plg-cards.plg-has-side > .region-side { grid-column: 1; }
 }
-/* 指标条 */
-.plg-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
-.plg-stat { padding: 10px 12px; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; background: var(--el-fill-color-blank); min-width: 0; }
-.plg-stat-l { font-size: 12px; color: var(--el-text-color-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.plg-stat-v { margin-top: 2px; font-size: 18px; font-weight: 650; line-height: 1.35; word-break: break-all; }
-.plg-stat-v small { margin-left: 2px; font-size: 12px; font-weight: 400; color: var(--el-text-color-secondary); }
-.plg-stat-s { margin-top: 2px; font-size: 12px; color: var(--el-text-color-secondary); }
+/* 指标条：布局/数值由 el-row+el-col / el-card / el-statistic 完成，这里只补间距与字号 */
+.plg-stats { margin-bottom: 2px; }
+.plg-stat-col { margin-bottom: 10px; min-width: 0; }
+.plg-stat { height: 100%; }
+.plg-stat :deep(.el-statistic__head) { font-size: 12px; color: var(--el-text-color-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plg-stat :deep(.el-statistic__number) { font-size: 18px; font-weight: 650; line-height: 1.35; word-break: break-all; }
+.plg-stat-unit { margin-left: 2px; font-size: 12px; font-weight: 400; color: var(--el-text-color-secondary); }
+.plg-stat-s { display: block; margin-top: 2px; }
 .plg-stat-bar { margin-top: 6px; }
-.plg-stat.tone-danger .plg-stat-v { color: var(--el-color-danger); }
-.plg-stat.tone-warn .plg-stat-v { color: var(--el-color-warning); }
-.plg-stat.tone-ok .plg-stat-v { color: var(--el-color-success); }
-/* 表格里的占比条 */
-.plg-prog-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.plg-prog-bar { flex: 1; min-width: 40px; }
-.plg-prog-txt { flex: none; font-size: 12px; color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; }
+/* 表格里的占比条：el-progress 自带文本与条 */
+.plg-prog { width: 100%; }
 /* 选中行高亮（列表驱动右侧详情/日志） */
 :deep(.plg-row-sel) td { background: var(--el-color-primary-light-9) !important; }
-/* 控制台卡片 */
-.plg-console-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+/* 控制台卡片：工具条用 el-form inline，预设用 el-space，输出区保留等宽 pre */
+.plg-console-bar { margin-bottom: 2px; }
+.plg-console-bar :deep(.el-form-item) { margin-right: 10px; margin-bottom: 8px; }
 .plg-console-field { width: 180px; }
 .plg-console-num { width: 110px; }
-.plg-console-presets { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
-.plg-console-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 6px; }
+.plg-console-presets { width: 100%; margin-bottom: 8px; }
+.plg-console-head { gap: 8px; margin: 8px 0 6px; }
 .plg-console-out { max-height: 420px; margin: 0; white-space: pre; overflow: auto; }
 .plg-console-empty { padding: 18px 0; text-align: center; }
 /* 抽屉入口、抽屉表单 */
-.plg-drawer-entry { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.plg-drawer-entry { gap: 8px; min-height: 32px; flex-wrap: nowrap; }
+.plg-drawer-entry .spacer { flex: 1; }
 .plg-drawer-acts { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .plg-detail-body { min-height: 120px; }
 .plg-drawer-result { margin-top: 10px; }
 .plg-drawer-result .plg-pre { max-height: 220px; overflow: auto; }
 
-/* 底部固定回滚条 */
-.plg-rollbar {
-  position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
-  z-index: 2500; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  max-width: min(720px, calc(100vw - 24px)); padding: 10px 14px;
-  border: 1px solid var(--el-color-warning-light-5); border-radius: 10px;
-  background: var(--el-color-warning-light-9); box-shadow: var(--el-box-shadow-light);
-  font-size: 13px;
-}
-.plg-rollbar-ico { width: 20px; height: 20px; border-radius: 50%; flex: none; display: inline-flex;
-  align-items: center; justify-content: center; font-weight: 700; color: #fff; background: var(--el-color-warning); }
+/* 底部固定回滚条：el-affix 负责固定，el-alert 负责提示样式 */
+.plg-rollbar { width: min(720px, calc(100vw - 24px)); margin: 0 auto; }
+.plg-rollbar :deep(.el-alert__description) { margin: 0; }
+.plg-rollbar-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .plg-rollbar-txt b { font-variant-numeric: tabular-nums; }
 
 </style>

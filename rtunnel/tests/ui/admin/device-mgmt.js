@@ -23,7 +23,7 @@ const h = require('../lib/harness')
   h.check('外设调试落到插件页的外设插件',
     p.url().includes('tab=plugins') && p.url().includes('plugin=sysop-dev'), p.url())
   h.check('外设调试选中串口分组', p.url().includes('group=serial'), p.url())
-  const cats = (await p.locator('.plg-cats .el-check-tag').allInnerTexts()).map((x) => x.trim())
+  const cats = (await p.locator('.plg-cats .el-segmented__item').allInnerTexts()).map((x) => x.trim())
   h.check('外设分组齐全',
     ['串口', 'GPIO', 'USB', 'Wi-Fi', '4G', '蓝牙', 'I2C', 'SPI'].every((x) => cats.includes(x)), cats.join(','))
   await h.shot(p, 'device-mgmt-serial')
@@ -34,7 +34,7 @@ const h = require('../lib/harness')
   h.check('串口有连接按钮', (await serialCard.locator('button', { hasText: '连接' }).count()) > 0)
 
   // GPIO：行内电平和标注（名称/备注走管理端元数据）
-  await p.locator('.plg-cats .el-check-tag', { hasText: 'GPIO' }).first().click()
+  await p.locator('.plg-cats .el-segmented__item', { hasText: 'GPIO' }).first().click()
   await p.waitForTimeout(1500)
   const gpio = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: 'GPIO 引脚' }) }).first()
   // 测试机可能没有 /dev/gpiochip*：这时应该是清楚的空态，而不是一张没有内容的表
@@ -55,7 +55,7 @@ const h = require('../lib/harness')
 
   // USB / Wi-Fi / 4G / 蓝牙：确认各自的表或表单在
   const goCat = async (name) => {
-    await p.locator('.plg-cats .el-check-tag', { hasText: name }).first().click()
+    await p.locator('.plg-cats .el-segmented__item', { hasText: name }).first().click()
     await p.waitForTimeout(900)
   }
   await goCat('USB')

@@ -229,7 +229,8 @@ json scenarios() {
         json fields = json::array();
         portModeFields(fields);
         fields.push_back(f_switch("os_guess", "激进系统猜测", true));
-        fields.push_back(f_switch("traceroute", "路由追踪", true, "即 --traceroute"));
+        // --traceroute 需要 root；agent 以普通账号运行，默认关，避免一跑就退出
+        fields.push_back(f_switch("traceroute", "路由追踪", false, "即 --traceroute，需要 root"));
         fields.push_back(skipPingField());
         fields.push_back(timingField());
         fields.push_back(retriesField());

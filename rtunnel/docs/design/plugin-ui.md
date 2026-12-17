@@ -88,6 +88,13 @@
 
 ### 3.1 页面原语（schema v3）
 
+渲染器只负责把 schema 落到 **Element Plus 现成组件** 上，不另做一套等价控件：
+卡片 `el-card`、指标条 `el-row/el-col + el-card + el-statistic`、用量/进度 `el-progress`、
+回执与提示 `el-alert`、底部倒计时 `el-affix + el-alert`、分组切换 `el-segmented`、
+工具条 `el-form inline`、详情/表单抽屉 `el-drawer + el-descriptions/el-form`、
+折叠动效 `el-collapse-transition`。Element 没有对应能力的只有时间曲线（chart.js）、
+等宽输出区（`pre`）和插件结果里由管理台执行的动作桥接，这三处才保留自建实现。
+
 - **分区与主从布局**：卡片写 `region: "top" | "main" | "side" | "bar"`。同组有 `side` 卡片时
   渲染成「主区 + 侧区」两列（窄屏自动上下堆叠）；`top`/`bar` 占整行，否则保持原有两列网格。
 - **选择联动（`selection`）**：表格写 `select: "single"`（可选 `select_key`、`auto_select`），
@@ -103,17 +110,22 @@
   成功才关闭并刷新卡片（`show_result: true` 时保留抽屉并把结果/输出显示在抽屉里）；
   需要 `AI 辅助` 的整表/字段级 ✦ 与普通表单一致。
 - **控制台（`type: "console"`）**：两种模式——① 提交型（`fields` + `submit` + 可选
-  `presets:[{label,set,params}]`，适合诊断/Ping/strace），② 订阅型（`load` + `refresh_ms`,
-  可 `requires_sel`，适合服务日志）。输出文本取 `result_path`（缺省 `text`，数组按行拼接；
-  没有文本字段时把结构化结果按 JSON 展示），支持刷新/清空/复制与暂停跟随。
-- **统计条（`type: "stats"`）**：数值格式化沿用 `format`（`bytes/kbytes/duration/bool/tag/mono`）；
-  项写 `percent_of` 时按两字段比值渲染进度条（`warn_at`/`danger_at` 着色），
-  `sub_key` 显示次要数值。表格列与 stats 项都支持 `format: "progress"`（条 + 百分比）。
+  `presets:[{label,set,params}]`，适合诊断/Ping/strace）——工具条是 `el-form inline`、预设是
+  `el-space` + `el-button`；② 订阅型（`load` + `refresh_ms`, 可 `requires_sel`，适合服务日志）。
+  输出文本取 `result_path`（缺省 `text`，数组按行拼接；没有文本字段时把结构化结果按 JSON 展示），
+  输出区保留等宽 `pre`，刷新/清空/复制/暂停跟随用 `el-button`。
+- **统计条（`type: "stats"`）**：每项是 `el-col + el-card + el-statistic`（Element 负责标题/数值排版），
+  数值格式化沿用 `format`（`bytes/kbytes/duration/bool/tag/mono`）；项写 `percent_of` 时用
+  `el-progress` 按两字段比值渲染进度条（`warn_at`/`danger_at` 着色），`sub_key` 用 `el-text`
+  显示次要数值。表格列与 stats 项都支持 `format: "progress"`（`el-progress` + `format` 文本）。
 - **回滚倒计时（`form.rollback`）**：危险配置提交成功且结果里有 `seconds_key`（缺省
-  `rollback_sec`）时，页面底部固定显示倒计时条，带 `keep_op` / `rollback_op` 两个具名
-  按钮（`keep_text`/`rollback_text`/`confirm`），到期自动消失；成功后刷新本页卡片。
+  `rollback_sec`）时，`el-affix position="bottom"` 固定 `el-alert` 倒计时条，带 `keep_op` /
+  `rollback_op` 两个具名按钮（`keep_text`/`rollback_text`/`confirm`），到期自动消失；成功后刷新本页卡片。
+- **回执（`receipt`）**：成功/失败都落在 `el-alert`（success/error，`show-icon`、不可关闭），
+  失败带重试按钮；抽屉内的失败回执同样显示在抽屉里的 `el-alert`，不弹自绘提示块。
 - **折叠卡片**：卡片写 `default_collapsed: true`（或 `collapsible: true`）时，标题栏出现
-  「展开/收起」按钮（`expand_text`/`collapse_text` 可改文案），正文默认收起；首屏只留主数据与配置表。
+  「展开/收起」按钮（`expand_text`/`collapse_text` 可改文案），正文默认收起并使用
+  `el-collapse-transition` 过渡；首屏只留主数据与配置表。
 - **条件字段**：`field.show_if` 支持 `{field,equals}`、`{field,in:[...]}`、`{field,not_equals}`，
   以及组合 `{all:[...]}` / `{any:[...]}`；表单字段与 `options`/`fields` 随其它字段变化实时显隐。
 - **挂载点联动**：`tree.mount_from_sel: true`（或 `{field}`）让上方挂载点表 `select:"single"`

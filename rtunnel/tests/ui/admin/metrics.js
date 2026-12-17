@@ -25,7 +25,7 @@ const h = require('../lib/harness')
     await p.waitForTimeout(1800)
   }
   const showGroup = async (label) => {
-    await p.locator('.plg-cats .el-check-tag', { hasText: label }).first().click()
+    await p.locator('.plg-cats .el-segmented__item', { hasText: label }).first().click()
     await p.waitForTimeout(1200)
   }
   const waitFor = async (fn, desc, timeout = 12000) => {

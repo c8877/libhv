@@ -12,7 +12,7 @@ const h = require('../lib/harness')
   await p.waitForSelector('.plg-card', { timeout: 30000 })
   await p.waitForTimeout(1500)
 
-  const cats = (await p.locator('.plg-cats .el-check-tag').allInnerTexts()).map((x) => x.trim())
+  const cats = (await p.locator('.plg-cats .el-segmented__item').allInnerTexts()).map((x) => x.trim())
   h.check('安全插件分组为防火墙/账号', cats.includes('防火墙') && cats.includes('账号'), cats.join(','))
   h.check('不再有重复的「提示」分组', !cats.includes('提示'), cats.join(','))
 
@@ -71,7 +71,7 @@ const h = require('../lib/harness')
   }
 
   // 账号：锁定/解锁只对已知状态显示，确认点名账号
-  await p.locator('.plg-cats .el-check-tag', { hasText: '账号' }).first().click()
+  await p.locator('.plg-cats .el-segmented__item', { hasText: '账号' }).first().click()
   await p.waitForTimeout(1200)
   const users = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: '账号' }) }).first()
   h.check('账号表有行', (await users.locator('.plg-table tbody tr').count()) > 0)

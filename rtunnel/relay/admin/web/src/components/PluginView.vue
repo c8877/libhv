@@ -4,19 +4,22 @@
 
     <!-- 有新版本时先给一条可操作的入口，放在页签上方：管理区在页面底部且默认收起，
          升级动作不能等用户滚到底、再展开才看得到。 -->
-    <div v-if="updateCount" class="plg-update-bar">
-      <el-icon class="plg-update-ico"><UploadFilled /></el-icon>
-      <span class="plg-update-txt">
-        仓库里有 <b>{{ updateCount }}</b> 个插件可更新
-        <span class="plg-sub">{{ updateNames }}</span>
-      </span>
-      <span class="spacer" />
-      <span v-if="!online" class="plg-hint">设备离线，暂不能升级</span>
-      <el-button v-else-if="canDeploy" type="primary" size="small" :loading="bulkBusy"
-                 @click="upgradeAll">全部升级</el-button>
-      <span v-else class="plg-hint">需要「插件仓库」写权限</span>
-      <el-button link size="small" @click="openManage = ['manage']">逐项处理</el-button>
-    </div>
+    <el-alert v-if="updateCount" class="plg-update-bar" type="info" :closable="false" show-icon>
+      <template #default>
+        <span class="plg-update-row">
+          <span class="plg-update-txt">
+            仓库里有 <b>{{ updateCount }}</b> 个插件可更新
+            <span class="plg-sub">{{ updateNames }}</span>
+          </span>
+          <span class="spacer" />
+          <span v-if="!online" class="plg-hint">设备离线，暂不能升级</span>
+          <el-button v-else-if="canDeploy" type="primary" size="small" :loading="bulkBusy"
+                     @click="upgradeAll">全部升级</el-button>
+          <span v-else class="plg-hint">需要「插件仓库」写权限</span>
+          <el-button link size="small" @click="openManage = ['manage']">逐项处理</el-button>
+        </span>
+      </template>
+    </el-alert>
 
     <!-- 桌面：所有已安装插件平铺成一级页签，一眼能看到装了哪些。
          手机：页签会挤成两三行、把首屏占掉一半，改成下拉。 -->
@@ -86,12 +89,10 @@
       <el-alert v-if="!selected.loaded" type="warning" :closable="false" show-icon
                 :title="'插件未加载，界面暂时只读' + (selected.error ? '：' + selected.error : '')" />
       <el-alert v-else-if="schemaWarn" type="warning" :closable="false" show-icon :title="schemaWarn" />
-      <!-- 分组是插件内部的一层筛选，不是第三层页面导航：用小胶囊平铺，
+      <!-- 分组是插件内部的一层筛选，不是第三层页面导航：用 el-segmented 平铺，
            不占一整条页签栏，手机上也只占一行（放不下会换行）。 -->
-      <div v-if="nav.length > 1 && !isPhone" class="plg-cats">
-        <el-check-tag v-for="g in nav" :key="g.id" :checked="cat === g.id"
-                      @change="() => setCat(g.id)">{{ g.label }}</el-check-tag>
-      </div>
+      <el-segmented v-if="nav.length > 1 && !isPhone" :model-value="cat" :options="navOptions"
+                    size="small" class="plg-cats" @change="setCat" />
       <PluginCards v-if="cards.length" :cards="cards" :devid="devid" :is-local="isLocal"
                    :plugin-id="current" :write-ops="writeOps" :op-perms="opPerms"
                    :can-write="(canWrite || canAnyOpWrite) && selected.loaded" :available="selected.loaded"
@@ -138,11 +139,11 @@
                文字压在填充上；只有这一行变化，不影响同一批的其它插件 -->
           <el-table-column label="仓库" width="160">
             <template #default="{ row }">
-              <div v-if="jobOf(row.id)" class="plg-bar" :class="{ 'is-indet': barPct(jobOf(row.id)) < 0 }">
-                <div class="plg-bar-fill"
-                     :style="{ width: (barPct(jobOf(row.id)) < 0 ? 100 : barPct(jobOf(row.id))) + '%' }" />
-                <span class="plg-bar-txt">{{ phaseText(jobOf(row.id)) }}</span>
-              </div>
+              <el-progress v-if="jobOf(row.id)" class="plg-bar"
+                           :percentage="Math.max(0, barPct(jobOf(row.id)))"
+                           :indeterminate="barPct(jobOf(row.id)) < 0"
+                           :stroke-width="24" :text-inside="true"
+                           :format="() => phaseText(jobOf(row.id))" />
               <template v-else-if="errOf(row.id)">
                 <span class="plg-fail" :title="errOf(row.id)">升级失败</span>
                 <el-button link size="small" type="primary" :disabled="!canDeploy || !online"
@@ -259,7 +260,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { UploadFilled } from '@element-plus/icons-vue'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
 import { timeShort as fmtTime, cmpVersion } from '@/shared/utils.js'
@@ -328,6 +328,8 @@ const nav = computed(() => {
   if (Array.isArray(sc.cards)) return [{ id: 'main', label: sc.title || '界面', cards: sc.cards }]
   return []
 })
+// el-segmented 的选项：分组 id 作为值，分组名作为显示文本
+const navOptions = computed(() => nav.value.map((g) => ({ label: g.label || g.id, value: g.id })))
 const writeOps = computed(() => ((selected.value && selected.value.ops) || [])
   .filter((o) => o.write).map((o) => o.name))
 // 写 op 的权限点由插件声明（缺省 device.plugin.write），如监控采样用 device.metrics.write；
@@ -817,9 +819,9 @@ defineExpose({ reload: loadList })
 .plg-plugins { margin-bottom: -6px; }
 .plg-plugins-sel { width: 100%; max-width: 360px; }
 .plg-local-hint { display: block; padding: 6px 0; }
-/* 分组胶囊：比页签轻一档，提示这里是「筛选当前插件的分组」而不是换页面 */
-.plg-cats { display: flex; flex-wrap: wrap; gap: 6px; }
-.plg-cats :deep(.el-check-tag) { font-size: 12px; padding: 5px 12px; font-weight: 400; }
+/* 分组切换：比页签轻一档，提示这里是「筛选当前插件的分组」而不是换页面 */
+.plg-cats { max-width: 100%; flex-wrap: wrap; }
+.plg-cats :deep(.el-segmented__item) { font-size: 12px; }
 .plg-tab { display: inline-flex; align-items: center; gap: 6px; }
 .plg-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .plg-group-sel { width: 120px; }
@@ -838,32 +840,14 @@ defineExpose({ reload: loadList })
 .plg-hint { color: var(--el-text-color-secondary); font-size: 12px; }
 .plg-table { width: 100%; }
 .plg-schema { padding: 8px 2px; }
-/* 可更新的入口放在管理区外面：管理区默认收起，升级动作不能被藏住 */
-.plg-update-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px;
-  border: 1px solid var(--el-color-primary-light-7); background: var(--el-color-primary-light-9);
-  border-radius: 8px; }
-.plg-update-ico { color: var(--el-color-primary); }
+/* 可更新的入口放在管理区外面：管理区默认收起，升级动作不能被藏住（el-alert 承载提示） */
+.plg-update-bar :deep(.el-alert__description) { margin: 0; }
+.plg-update-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .plg-update-txt { font-size: 13px; }
 .plg-update-txt b { font-weight: 650; }
-/* 行内进度：单元格本身就是条，半透明主色从左侧铺开，文字居中压在填充上，
-   百分比变化时文字不移动。颜色全部走主题变量，深色模式自动适配。 */
-.plg-bar { position: relative; height: 24px; border-radius: 6px; overflow: hidden;
-  background: var(--el-fill-color-light); }
-.plg-bar-fill { position: absolute; inset: 0 auto 0 0;
-  background: color-mix(in srgb, var(--el-color-primary) 18%, transparent);
-  transition: width .3s linear; }
-.plg-bar.is-indet .plg-bar-fill { width: 100%; transition: none;
-  background: repeating-linear-gradient(135deg,
-    color-mix(in srgb, var(--el-color-primary) 22%, transparent) 0 6px,
-    color-mix(in srgb, var(--el-color-primary) 8%, transparent) 6px 12px);
-  background-size: 32px 100%; animation: plg-bar-slide 1s linear infinite; }
-.plg-bar-txt { position: relative; display: flex; align-items: center; justify-content: center;
-  height: 100%; font-size: 12px; color: var(--el-text-color-primary); }
+/* 行内进度：el-progress 负责条与文字（text-inside），只给单元格留一点宽度约束 */
+.plg-bar { width: 100%; }
 .plg-fail { color: var(--el-color-danger); font-size: 12px; margin-right: 4px; }
-@keyframes plg-bar-slide { from { background-position: 0 0; } to { background-position: 32px 0; } }
-@media (prefers-reduced-motion: reduce) {
-  .plg-bar.is-indet .plg-bar-fill { animation: none; }
-}
 :deep(.plg-row-busy) td { background: transparent !important; }
 /* 有新版本的行整行淡红底，配合「可更新」按钮，扫一眼就能找到 */
 :deep(.plg-row-update) td { background: var(--el-color-danger-light-9) !important; }

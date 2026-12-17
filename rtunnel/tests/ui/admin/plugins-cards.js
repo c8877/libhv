@@ -54,7 +54,7 @@ function cardInfo(p) {
     await p.waitForTimeout(900)
 
     for (const g of groups) {
-      const gt = p.locator('.plg-cats .el-check-tag', { hasText: g }).first()
+      const gt = p.locator('.plg-cats .el-segmented__item', { hasText: g }).first()
       if (await gt.count()) { await gt.click(); await p.waitForTimeout(700) }
       await p.waitForTimeout(900)
 
@@ -129,7 +129,7 @@ function cardInfo(p) {
 
   // ---- Ping：控制台工具条 + 必填校验
   await p.locator('#tab-sysop-net').click()
-  await p.locator('.plg-cats .el-check-tag', { hasText: '连通性' }).click()
+  await p.locator('.plg-cats .el-segmented__item', { hasText: '连通性' }).click()
   const pingCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: 'Ping' }) }).first()
   await pingCard.locator('.plg-console-bar input').first().waitFor({ timeout: 20000 })
   await p.waitForTimeout(700)
@@ -149,7 +149,7 @@ function cardInfo(p) {
   await p.locator('#tab-sysop-host').click()
   await p.waitForTimeout(1200)
   const hstat = p.locator('.plg-stat').filter({ hasText: '主机名' }).first()
-  const host = (await hstat.locator('.plg-stat-v').innerText()).trim()
+  const host = (await hstat.locator('.el-statistic__number').innerText()).trim()
   const hostCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: '修改主机名' }) }).first()
   await hostCard.locator('.plg-drawer-entry button').first().click()
   await p.waitForSelector('.plg-form-drawer:visible', { timeout: 8000 })
@@ -161,7 +161,7 @@ function cardInfo(p) {
 
   // ---- 账号表：状态未知时不显示空的操作列，并给出原因
   await p.locator('#tab-sysop-sec').click()
-  await p.locator('.plg-cats .el-check-tag', { hasText: '账号' }).click()
+  await p.locator('.plg-cats .el-segmented__item', { hasText: '账号' }).click()
   await p.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 20000 })
   await p.waitForTimeout(900)
   const userText = await p.locator('.plg-view').innerText()

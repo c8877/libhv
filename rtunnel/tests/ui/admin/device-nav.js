@@ -39,17 +39,17 @@ const h = require('../lib/harness')
     (await active('.plg-plugins .el-tabs__item.is-active')).includes('安全'), await hash())
 
   // ---- 插件内分组：push 而不是 replace ----------------------------------
-  await p.locator('.plg-cats .el-check-tag', { hasText: '账号' }).first().click()
+  await p.locator('.plg-cats .el-segmented__item', { hasText: '账号' }).first().click()
   await p.waitForTimeout(900)
   h.check('切插件分组写入 URL', (await hash()).includes('group=users'), await hash())
 
   await back()
   h.check('后退恢复上一分组', !(await hash()).includes('group=') &&
-    (await active('.plg-cats .el-check-tag.is-checked')).includes('防火墙'), await hash())
+    (await active('.plg-cats .el-segmented__item.is-selected')).includes('防火墙'), await hash())
 
   await forward()
   h.check('前进恢复下一分组', (await hash()).includes('group=users') &&
-    (await active('.plg-cats .el-check-tag.is-checked')).includes('账号'), await hash())
+    (await active('.plg-cats .el-segmented__item.is-selected')).includes('账号'), await hash())
   h.check('前进后分组内容已加载',
     (await p.locator('.plg-card-t', { hasText: '账号' }).count()) > 0)
 
@@ -57,15 +57,15 @@ const h = require('../lib/harness')
   await go('?tab=sysop&cat=dev&peri=i2c')
   h.check('外设深链恢复 I2C 插件分组',
     (await active('.plg-plugins .el-tabs__item.is-active')).includes('外设') &&
-    (await active('.plg-cats .el-check-tag.is-checked')).includes('I2C'), await hash())
+    (await active('.plg-cats .el-segmented__item.is-selected')).includes('I2C'), await hash())
 
-  await p.locator('.plg-cats .el-check-tag', { hasText: 'GPIO' }).first().click()
+  await p.locator('.plg-cats .el-segmented__item', { hasText: 'GPIO' }).first().click()
   await p.waitForTimeout(900)
   h.check('外设分组写入 URL', (await hash()).includes('group=gpio'), await hash())
 
   await back()
   h.check('后退恢复 I2C', (await hash()).includes('group=i2c') &&
-    (await active('.plg-cats .el-check-tag.is-checked')).includes('I2C'), await hash())
+    (await active('.plg-cats .el-segmented__item.is-selected')).includes('I2C'), await hash())
 
   // ---- 旧「网络」页签：改写到快照插件 -----------------------------------
   await go('?tab=net&sub=tcp')
@@ -80,13 +80,13 @@ const h = require('../lib/harness')
   h.check('旧监控深链落到监控插件',
     (await hash()).includes('plugin=sysinfo-metrics') &&
     (await active('.plg-plugins .el-tabs__item.is-active')).includes('监控'), await hash())
-  await p.locator('.plg-cats .el-check-tag', { hasText: '采样配置' }).first().click()
+  await p.locator('.plg-cats .el-segmented__item', { hasText: '采样配置' }).first().click()
   await p.waitForTimeout(900)
   h.check('插件内采样分组写入 URL', (await hash()).includes('group=config'), await hash())
 
   await back(1500)
   h.check('后退回到采样曲线分组', !(await hash()).includes('group=config') &&
-    (await active('.plg-cats .el-check-tag.is-checked')).includes('采样曲线'), await hash())
+    (await active('.plg-cats .el-segmented__item.is-selected')).includes('采样曲线'), await hash())
 
   // ---- 文件目录 ---------------------------------------------------------
   await go('?tab=file')

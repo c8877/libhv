@@ -829,3 +829,30 @@ PY
   `admin/plugin-proc`、`admin/plugin-svc`、`admin/plugin-ixd`、`admin/plugin-interact`、`admin/ai-assist`；
   `npm run check:ui` 通过。
 - 未做：`tiles` 卡片（结果/对象列表继续用表格与 `row_detail` / `result_table.expand`）。
+
+
+## 13. 2026-12-17 插件渲染器收敛到 Element Plus 现成组件
+
+- **原则**：插件 IA/UI/UX 需要的通用控件必须优先用 Element Plus（`el-card` / `el-statistic` /
+  `el-progress` / `el-alert` / `el-affix` / `el-segmented` / `el-form inline` / `el-drawer` /
+  `el-descriptions` / `el-collapse-transition`），不得绕开框架自造等价控件；Element 确实没有的
+  才保留最小实现并写明原因（chart.js 时间曲线、等宽输出 `pre`、结果里的管理台动作桥接）。
+- **已替换**：
+  - 指标条：手写 `.plg-stat-l/.plg-stat-v` 等 → `el-row + el-col + el-card + el-statistic + el-progress + el-text`。
+  - 表格用量条：自绘条+百分比文本 → `el-progress`（自带 `format` 文本）。
+  - 动作回执：自绘 `.plg-receipt` 色块 → `el-alert`（保留 `.plg-receipt` 类与 `.is-ok/.is-err` 状态类）。
+  - 网络配置回滚条：自绘 fixed 条 → `el-affix position="bottom" + el-alert`。
+  - 插件卡片容器：手写 `<section class="plg-card">` → `el-card`（`shadow="never"`，header slot 放原来的标题栏）。
+  - 控制台工具条：手写 flex 条 → `el-form inline`；预设按钮组 → `el-space`；输出标题栏 → `el-row`。
+  - 折叠正文：`v-show` 直接切换 → `el-collapse-transition`。
+  - 插件分组切换：`el-check-tag` 拼单选按钮组 → `el-segmented`。
+  - 插件页可更新提示条：自绘 `.plg-update-bar` → `el-alert`；行内升级进度：自绘 `.plg-bar-fill` → `el-progress`（`indeterminate` + `text-inside`）。
+- **防回归**：`relay/admin/web/scripts/check-ui-rules.mjs` 新增 `handrolled-progress`、
+  `handrolled-stat`、`handrolled-segmented` 三条规则；`AGENTS.md` 组件规则与 `plugin-ui.md` §3.1
+  同步写清可用的 Element 组件。
+- **顺带修复**：`lan-nmap` 综合场景的 `traceroute` 默认值是 true，合并成单页后自定义场景也继承为 true，
+  而 `--traceroute` 需要 root，非 root 的 agent 一跑就退出（`QUITTING`）。已把默认值改为 false
+  并在提示里写明需要 root，`lan-nmap` 升到 1.0.6。
+- **验收**：`npm run check:ui` 通过；受影响的 UI 用例（`plugin-host/proc/svc/ixd/interact/upgrade`、
+  `plugins-cards`、`plugin-grid-check`、`plugin-dev/sec/storage/serial`、`metrics`、`plugins`、
+  `device-nav/ui-nav/device-mgmt/smoke`、`lan-plugins`、`local/metrics`、`local/page` 等）通过。

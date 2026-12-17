@@ -36,7 +36,7 @@ const h = require('../lib/harness')
   h.check('本地页提示只读', tip.includes('本地页只读'), tip)
 
   // 采样配置分组：表格可见但所有写操作被禁用
-  await p.locator('.plg-cats .el-check-tag', { hasText: '采样配置' }).first().click()
+  await p.locator('.plg-cats .el-segmented__item', { hasText: '采样配置' }).first().click()
   await p.waitForTimeout(1500)
   const cfgText = await p.locator('.plg-view').innerText()
   h.check('本地页标注采样只读', cfgText.includes('本地页只读'), cfgText.slice(0, 200))

@@ -1,10 +1,10 @@
 {
   "id": "lan-nmap",
   "name": "nmap",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "arch": "all",
   "description": "经设备做 nmap 场景扫描：主机发现、端口、服务版本、系统识别与 NSE 脚本",
   "agent_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "nmap 七个场景合并为单页作业台，场景作为页内选择，公共参数复用"
+  "changelog": "路由追踪默认关闭（--traceroute 需要 root）"
 }

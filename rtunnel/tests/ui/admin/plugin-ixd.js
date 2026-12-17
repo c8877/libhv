@@ -45,7 +45,7 @@ const h = require('../lib/harness')
   // ---- 2. 回执：抽屉表单提交失败要留在卡片里并可重试
   // 测试环境没有 root 辅助服务，静态地址应用会失败，正好验证失败回执与重试。
   await open('sysop-net')
-  await p.locator('.plg-cats .el-check-tag', { hasText: '配置与回滚' }).first().click()
+  await p.locator('.plg-cats .el-segmented__item', { hasText: '配置与回滚' }).first().click()
   await p.waitForTimeout(1000)
   const netCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: '静态地址' }) }).first()
   await netCard.locator('.plg-drawer-entry button').first().click()

@@ -113,7 +113,7 @@ const h = require('../lib/harness')
 
   // ---- 7. 串口：连接 / 断开按钮状态 ----
   await open('sysop-dev')
-  await p.locator('.plg-cats .el-check-tag', { hasText: '串口' }).first().click()
+  await p.locator('.plg-cats .el-segmented__item', { hasText: '串口' }).first().click()
   await p.waitForTimeout(1500)
   const ser = p.locator('.plg-card').filter({ hasText: '串口控制台' }).first()
   const sendBtn = ser.locator('button', { hasText: '发送' }).first()

@@ -65,6 +65,27 @@ const rules = [
     what: '手写 DOM',
     fix: '改用模板和响应式状态；下载等浏览器能力用 ui-allow 标注',
   },
+  {
+    id: 'handrolled-progress',
+    scope: 'template',
+    re: /<div[^>]*class="[^"]*\b(?:[a-z0-9_-]*-)?(?:bar-fill|bar-track|progress-fill|progress-track)\b[^"]*"|role="progressbar"/g,
+    what: '手绘进度条',
+    fix: '改用 el-progress；不确定进度用 indeterminate，文字用 format / text-inside',
+  },
+  {
+    id: 'handrolled-stat',
+    scope: 'template',
+    re: /class="[^"]*\bstat-(?:value|label|num|number|title|v|l)\b[^"]*"/g,
+    what: '手绘统计指标块',
+    fix: '改用 el-statistic（布局用 el-row / el-col / el-card）',
+  },
+  {
+    id: 'handrolled-segmented',
+    scope: 'template',
+    re: /<el-check-tag\b/g,
+    what: '用 el-check-tag 拼切换按钮组',
+    fix: '改用 el-segmented（分组切换/单选分段）',
+  },
 ]
 
 function walk(dir) {

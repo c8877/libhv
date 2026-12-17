@@ -73,8 +73,8 @@ const h = require('../lib/harness')
   await p.waitForTimeout(2000)
   h.check('深链带到外设插件的 I2C 分组',
     p.url().includes('tab=plugins') && p.url().includes('plugin=sysop-dev') && p.url().includes('group=i2c'), p.url())
-  await p.waitForSelector('.plg-cats .el-check-tag', { timeout: 15000 })
-  const activePeri = (await p.locator('.plg-cats .el-check-tag.is-checked').innerText()).trim()
+  await p.waitForSelector('.plg-cats .el-segmented__item', { timeout: 15000 })
+  const activePeri = (await p.locator('.plg-cats .el-segmented__item.is-selected').innerText()).trim()
   h.check('I2C 分组已激活', activePeri.includes('I2C'), activePeri)
   await h.shot(p, 'ui-nav-peri')
 

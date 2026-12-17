@@ -12,7 +12,10 @@
 > - 抽屉表单为 `form.display:"drawer"` + `trigger` + `default_from_sel`（没有独立 `trigger` 卡）。
 > - 控制台为 `type:"console"`（提交型或 `load`+`refresh_ms` 订阅型），取代 form.show_result 的输出区。
 > - 回滚条做成 `form.rollback`（提交成功按返回秒数固定底部倒计时条），未做独立 `rollback_bar` 卡。
-> - `stats` 支持 `percent_of`/`sub_key`，列与 stats 均支持 `format:"progress"`。
+> - `stats` 支持 `percent_of`/`sub_key`，列与 stats 均支持 `format:"progress"`；实现全部落到
+>   Element Plus 组件（`el-card` / `el-row` / `el-col` / `el-statistic` / `el-progress` /
+>   `el-alert` / `el-affix` / `el-segmented` / `el-form inline` / `el-collapse-transition`），
+>   不再自绘指标块、进度条、回执条与倒计时条。
 - P2/P3 未新增 `tiles` 卡片：结果列表统一用现有表格（`row_detail` / `result_table.expand`），
   次要表用 `collapsible + default_collapsed` 收进可展开卡片（监控的「可添加指标」「添加进程指标」）。
 - 存储挂载点用 `table.select` + `row.mount_from_sel` 联动目录树（保留下拉做兜底）；

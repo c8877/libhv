@@ -38,7 +38,7 @@ const h = require('../lib/harness')
 
   // 表格必须铺满卡片：列宽固定 + 无弹性列时 Element 会留一大块空白（USB 只有 5 列）
   await open('sysop-dev', 1800)
-  await p.locator('.plg-cats .el-check-tag', { hasText: 'USB' }).first().click()
+  await p.locator('.plg-cats .el-segmented__item', { hasText: 'USB' }).first().click()
   await p.waitForTimeout(1600)
   const usbW = await p.$$eval('.plg-card', (els) => els.map(e => ({
     card: Math.round(e.getBoundingClientRect().width),
@@ -55,7 +55,7 @@ const h = require('../lib/harness')
 
   // 外设 GPIO：表格整行 + 两张表单并排
   await open('sysop-dev', 2000)
-  await p.locator('.plg-cats .el-check-tag', { hasText: 'GPIO' }).first().click()
+  await p.locator('.plg-cats .el-segmented__item', { hasText: 'GPIO' }).first().click()
   await p.waitForTimeout(2200)
   const gpioW = await p.$$eval('.plg-cards > .plg-card', (els) => els.map((e) => Math.round(e.getBoundingClientRect().width)))
   h.check('GPIO 表单并排', gpioW.length >= 3 && gpioW[1] < 700 && gpioW[2] < 700, gpioW)
