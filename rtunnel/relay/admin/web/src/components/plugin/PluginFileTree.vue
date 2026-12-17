@@ -378,7 +378,7 @@ const currentPath = ref('/')
 const jumpPath = ref('/')
 const expanding = ref(false)
 const selectedRows = ref([])
-const selectedDirRows = computed(() => selectedRows.value.filter((r) => r && r.is_dir))
+const selectedDirRows = computed(() => topRows(selectedRows.value.filter((r) => r && r.is_dir)))
 const batchUsageLoading = ref(false)
 const notice = reactive({ type: 'info', text: '' })
 const sortState = reactive({ prop: '', order: '' })
@@ -542,7 +542,49 @@ function rowPathFromTr(tr) {
   return el ? (el.getAttribute('title') || '') : ''
 }
 let lastSelPath = ''
-// Shift 范围多选：表头全选仍由 Element 处理；行首复选框 Shift 点击选中锚点到当前行之间的可见行
+function isRowSelected(row) {
+  if (!row) return false
+  return selectedRows.value.some((r) => r && r.path === row.path)
+}
+// 已加载的下级行（已展开或曾展开过的目录）；未加载的层级在展开时由 loadChildren 补选
+function descendantRows(row, out = []) {
+  if (!row || !row.is_dir) return out
+  const children = dirChildren.get(row.path) || []
+  for (const ch of children) {
+    if (!ch) continue
+    out.push(ch)
+    if (ch.is_dir) descendantRows(ch, out)
+  }
+  return out
+}
+function ancestorDirRows(row) {
+  const out = []
+  let p = parentOf(row && row.path)
+  while (p && p !== '/') {
+    const r = findRow(p)
+    if (r && r.is_dir) out.push(r)
+    p = parentOf(p)
+  }
+  return out
+}
+// 选中/取消目录时连带全选/全不选所有下级；取消下级时把祖先目录也取消，避免目录显示选中但子项未选
+function setRowChecked(row, checked, cascade = true) {
+  if (!row || !tableRef.value) return
+  tableRef.value.toggleRowSelection(row, checked)
+  if (!cascade) return
+  if (checked) {
+    if (!row.is_dir) return
+    for (const ch of descendantRows(row)) tableRef.value.toggleRowSelection(ch, true)
+  }
+  else {
+    for (const ch of ancestorDirRows(row)) tableRef.value.toggleRowSelection(ch, false)
+    if (row.is_dir) {
+      for (const ch of descendantRows(row)) tableRef.value.toggleRowSelection(ch, false)
+    }
+  }
+}
+
+// 行首复选框点击统一接管：Shift 范围多选 + 目录级联选择
 function onTableClickCapture(e) {
   const t = e.target
   if (!t || !t.closest) return
@@ -553,30 +595,39 @@ function onTableClickCapture(e) {
   if (!t.closest('.el-checkbox')) return
   const path = rowPathFromTr(tr)
   if (!path) return
-  if (!e.shiftKey) {
-    lastSelPath = path
-    return
-  }
+  const row = findRow(path)
+  if (!row) return
   const tbody = tr.closest('tbody')
-  if (!tbody) return
-  const trs = Array.from(tbody.querySelectorAll('tr.el-table__row'))
+  const trs = tbody ? Array.from(tbody.querySelectorAll('tr.el-table__row')) : [tr]
   const curIdx = trs.indexOf(tr)
-  const anchorIdx = trs.findIndex((x) => rowPathFromTr(x) === lastSelPath)
-  if (curIdx < 0 || anchorIdx < 0) {
-    lastSelPath = path
+
+  // Shift 范围多选：选中锚点到当前行之间的可见行，并级联选中其中的目录下级
+  if (e.shiftKey) {
+    const anchorIdx = trs.findIndex((x) => rowPathFromTr(x) === lastSelPath)
+    if (curIdx < 0 || anchorIdx < 0) {
+      lastSelPath = path
+      return
+    }
+    e.preventDefault()
+    e.stopPropagation()
+    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation()
+    const lo = Math.min(anchorIdx, curIdx)
+    const hi = Math.max(anchorIdx, curIdx)
+    if (!tableRef.value) return
+    tableRef.value.clearSelection()
+    for (let i = lo; i <= hi; i++) {
+      const r = findRow(rowPathFromTr(trs[i]))
+      if (r) setRowChecked(r, true)
+    }
     return
   }
+
+  // 普通点击：自己切换选中状态并级联下级/祖先，不再交给 Element 默认切换
   e.preventDefault()
   e.stopPropagation()
   if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation()
-  const lo = Math.min(anchorIdx, curIdx)
-  const hi = Math.max(anchorIdx, curIdx)
-  if (!tableRef.value) return
-  tableRef.value.clearSelection()
-  for (let i = lo; i <= hi; i++) {
-    const row = findRow(rowPathFromTr(trs[i]))
-    if (row) tableRef.value.toggleRowSelection(row, true)
-  }
+  lastSelPath = path
+  setRowChecked(row, !isRowSelected(row))
 }
 
 async function usageSelected() {
@@ -722,6 +773,12 @@ function loadChildren(row, treeNode, resolve) {
   if (!path) { resolve([]); return }
   loadDir(path).then((rows) => {
     resolve(rows)
+    // 已选中的目录展开后，新加载的下级行自动全选
+    if (isRowSelected(row)) {
+      nextTick(() => {
+        for (const ch of rows) setRowChecked(ch, true)
+      })
+    }
   }).catch((e) => {
     ElMessage.error('读取 ' + path + ' 失败：' + (e.message || String(e)))
     resolve([])

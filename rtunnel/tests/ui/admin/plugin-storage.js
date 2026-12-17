@@ -223,6 +223,39 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   await p.waitForTimeout(1500)
   h.check('全展开恢复子节点', await rowOf('sub').isVisible() &&
     await rowOf('deep.txt').isVisible().catch(() => false), '')
+
+  // 目录选中级联：已展开目录勾选后自动全选下级；取消某个下级时同步取消祖先
+  const isChecked = async (name) => (await rowOf(name).locator('.el-checkbox__input.is-checked').count()) > 0
+  await rowOf('dirA').locator('.el-checkbox').click()
+  await p.waitForTimeout(450)
+  const cascadeAll = { dirA: await isChecked('dirA'), sub: await isChecked('sub'), deep: await isChecked('deep.txt') }
+  h.check('选中已展开目录级联全选下级', cascadeAll.dirA && cascadeAll.sub && cascadeAll.deep, cascadeAll)
+  const cascadeTag = (await treeCard.locator('.ft-selbar .el-tag').innerText()).trim()
+  h.check('级联选中后计数包含下级', cascadeTag === '已选 3 项', cascadeTag)
+  await rowOf('deep.txt').locator('.el-checkbox').click()
+  await p.waitForTimeout(400)
+  const afterUncheck = { dirA: await isChecked('dirA'), sub: await isChecked('sub'), deep: await isChecked('deep.txt') }
+  h.check('取消下级同步取消祖先目录（兄弟项保持选中）', !afterUncheck.dirA && afterUncheck.sub &&
+    !afterUncheck.deep, afterUncheck)
+
+  // 折叠状态下勾选目录再展开：已缓存的下级级联选中，展开后仍保持全选
+  dirCtx = await openDirMenu()
+  await dirCtx.locator('.el-dropdown-menu__item', { hasText: '全收起' }).click()
+  await p.waitForTimeout(450)
+  await rowOf('dirA').locator('.el-checkbox').click()
+  await p.waitForTimeout(400)
+  h.check('折叠目录勾选级联已缓存下级',
+    (await treeCard.locator('.ft-selbar .el-tag').innerText()).trim() === '已选 3 项',
+    await treeCard.locator('.ft-selbar .el-tag').innerText())
+  await rowOf('dirA').locator('.el-table__expand-icon').click()
+  await p.waitForTimeout(1000)
+  await rowOf('sub').waitFor({ timeout: 15000 })
+  await rowOf('deep.txt').waitFor({ timeout: 15000 })
+  const expandedCascade = { dirA: await isChecked('dirA'), sub: await isChecked('sub'), deep: await isChecked('deep.txt') }
+  h.check('展开已选目录自动全选下级', expandedCascade.dirA && expandedCascade.sub && expandedCascade.deep, expandedCascade)
+  await treeCard.locator('.ft-selbar button', { hasText: '清空选择' }).click()
+  await p.waitForTimeout(350)
+
   // 目录默认不自动统计空间占用；点大小列「统计」后才递归统计（du 口径）
   await p.waitForTimeout(600)
   h.check('目录默认不自动统计空间占用', (await rowOf('dirA').locator('.ft-size').count()) === 0 &&
@@ -310,8 +343,9 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   h.check('勾选后出现批量操作条', selbar.includes('已选 1 项') && selbar.includes('移动到') &&
     selbar.includes('删除'), selbar)
   await rowOf('dirA').locator('.el-checkbox').click()
-  await p.waitForTimeout(400)
-  h.check('可同时勾选多项', (await treeCard.locator('.ft-foot').innerText()).includes('已选 2 项'), '')
+  await p.waitForTimeout(450)
+  // dirA 已展开，勾选目录会级联选中其下 sub 与 deep.txt：note.txt + dirA + sub + deep.txt
+  h.check('可同时勾选多项', (await treeCard.locator('.ft-foot').innerText()).includes('已选 4 项'), '')
   await rowOf('dirA').locator('.el-checkbox').click()
   await p.waitForTimeout(300)
   dirCtx = await openDirMenu()
