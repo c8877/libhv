@@ -95,7 +95,7 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   // 空白处右键菜单：刷新/全展开/全收起/新建
   let dirCtx = await openDirMenu()
   const emptyMenu = (await dirCtx.locator('.el-dropdown-menu__item').allInnerTexts()).map((x) => x.trim())
-  h.check('右键空白处菜单有刷新/全展开/全收起/新建', ['刷新', '全展开', '全收起', '新建文件', '新建目录']
+  h.check('右键空白处菜单有刷新/上一级/全展开/全收起/新建', ['刷新', '上一级', '全展开', '全收起', '新建文件', '新建目录']
     .every((t) => emptyMenu.includes(t)), emptyMenu)
   await p.keyboard.press('Escape')
   await p.locator('.el-dropdown-menu:visible').first().waitFor({ state: 'hidden', timeout: 2000 }).catch(() => {})
@@ -170,6 +170,14 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   await p.waitForTimeout(1000)
   h.check('打开目录进入并列出内容', (await treeCard.locator('.ft-crumb-cur').innerText()).trim() === 'dirA' &&
     (await treeCard.locator('.ft-table').innerText()).includes('目录为空'), '')
+
+  // 空白处右键「上一级」回到父目录，再点面包屑外的路径回到 dirA 继续
+  dirCtx = await openDirMenu()
+  await dirCtx.locator('.el-dropdown-menu__item', { hasText: '上一级' }).click()
+  await treeCard.locator('.ft-crumb-cur').filter({ hasText: path.basename(uiDir) }).waitFor({ timeout: 15000 })
+  await rowOf('dirA').waitFor({ timeout: 15000 })
+  await rowOf('dirA').locator('.ft-ops button', { hasText: '打开' }).click()
+  await treeCard.locator('.ft-crumb-cur').filter({ hasText: 'dirA' }).waitFor({ timeout: 15000 })
 
   // 在 dirA 里创建子目录 sub 与文件，再通过面包屑返回
   dirCtx = await openDirMenu()

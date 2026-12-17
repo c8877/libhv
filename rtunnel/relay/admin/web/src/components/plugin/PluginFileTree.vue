@@ -135,6 +135,7 @@
             </template>
             <template v-else>
               <el-dropdown-item command="refresh">刷新</el-dropdown-item>
+              <el-dropdown-item command="go-up" :disabled="currentPath === '/'">上一级</el-dropdown-item>
               <el-dropdown-item command="expand-all">全展开</el-dropdown-item>
               <el-dropdown-item command="collapse-all">全收起</el-dropdown-item>
               <el-dropdown-item divided command="create-file" :disabled="writeBlocked(ops.create)">新建文件</el-dropdown-item>
@@ -155,7 +156,7 @@
       <div class="plg-hint ft-foot" @contextmenu.prevent.stop="openDirMenu($event)">
         共 {{ treeTotal }} 项<template v-if="treeTruncated">（仅显示前 {{ treeData.length }} 项）</template>
         <template v-if="selectedRows.length"> · 已选 {{ selectedRows.length }} 项</template>
-        · 双击目录进入 / 双击文件打开 · 表头可排序 · 右键节点有完整菜单，右键空白处可刷新/新建/全展开收起
+        · 双击目录进入 / 双击文件打开 · 表头可排序 · 右键节点有完整菜单，右键空白处可刷新/上一级/新建/全展开收起
       </div>
       <div v-if="writeBlocked(ops.create) && !isLocal" class="plg-hint ft-foot">需要「管理插件」权限才能新建、删除或移动</div>
     </template>
@@ -994,8 +995,14 @@ function runRowCmd(row, cmd) {
   applyRowCmd(row, cmd)
 }
 
+function goUp() {
+  if (currentPath.value === '/') return
+  loadRoot(parentOf(currentPath.value))
+}
+
 function runNodeCmd(cmd) {
   if (cmd === 'refresh') { loadRoot(currentPath.value); return }
+  if (cmd === 'go-up') { goUp(); return }
   if (cmd === 'expand-all') { expandAll(); return }
   if (cmd === 'collapse-all') { collapseAll(); return }
   if (cmd === 'clear-selection') { clearSelection(); return }

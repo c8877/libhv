@@ -143,7 +143,7 @@
   节点与空白处共用同一个 `el-dropdown`（`virtual-triggering` + 虚拟锚点贴在指针坐标），
   `handleOpen()` + `updatePopper()` 负责替换当前菜单内容与位置，右键别的节点不会叠出多个菜单；
   `Escape`、点外部或树滚动会自动关闭。节点菜单含打开（目录进入 / 文件文本 / HEX / 尾部）、
-  展开/收起、新建、属性、复制路径、移动、删除；空白处菜单含刷新、全展开/全收起（限制最多
+  展开/收起、新建、属性、复制路径、移动、删除；空白处菜单含刷新、上一级（根目录禁用）、全展开/全收起（限制最多
   200 个目录/3000 节点并提示）、当前目录新建，以及勾选后的批量移动/删除/清空选择。
   空白表格用 `#empty` 放 `el-empty`。文件打开抽屉用 `el-segmented` 切换 txt/hex/tail
   （`file_read.mode` + `max_bytes`），HEX 复用 `utils.hexDump`；属性抽屉用 `el-descriptions` 展示
