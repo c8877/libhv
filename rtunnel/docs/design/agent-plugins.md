@@ -7,8 +7,8 @@
 agent 的功能按「有特权的操作」和「只读采集」两类拆成插件：
 
 - 系统运维 6 个：`sysop-host`、`sysop-proc`、`sysop-svc`、`sysop-sec`、`sysop-net`、`sysop-dev`
-- 只读采集 4 个：`sysinfo-proc`（进程快照）、`sysinfo-net`（网络快照）、
-  `sysinfo-storage`（分区目录统计）、`sysinfo-metrics`（监控采样与配置）
+- 只读采集 4 个：`sysinfo-proc`（进程）、`sysinfo-net`（网络）、
+  `sysinfo-storage`（存储）、`sysinfo-metrics`（监控）
 
 每个插件只含自己那组 op，单独安装/升级/回滚；agent 核心按 op 归属把调用路由到对应插件，
 不再链接这些实现。

@@ -139,6 +139,10 @@ enum Type : uint8_t {
     // A→B：str devid；返回单个设备的完整能力（含串口/允许端口/本地页）
     DEVICE_INFO_REQ = 0x50,
     DEVICE_INFO     = 0x51,  // B→A：str json {ok,device|error}
+    // C→B：空载荷；agent 开启 auto_update 后上线/定时请求检查更新，
+    // relay 转给管理面按设备版本/架构/变体匹配仓库新包并创建 OTA 任务。
+    OTA_CHECK       = 0x52,
+    OTA_CHECK_ACK   = 0x53,  // B→C：str json {ok,accepted,error?}
 };
 
 // 错误码

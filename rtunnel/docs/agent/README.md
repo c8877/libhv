@@ -232,8 +232,8 @@ RSS 里约 5–6 MB 是可回收文件页（二进制、libc/libstdc++/libcrypto
 ## 插件
 
 设备运维按功能拆成 6 个插件：`sysop-host`、`sysop-proc`、`sysop-svc`、`sysop-sec`、
-`sysop-net`、`sysop-dev`；只读采集拆成 `sysinfo-proc`（进程快照）、`sysinfo-net`
-（网络快照）与 `sysinfo-storage`（分区目录统计）。插件版本独立于 agent，随内容变化递增
+`sysop-net`、`sysop-dev`；只读采集拆成 `sysinfo-proc`（进程）、`sysinfo-net`
+（网络）、`sysinfo-storage`（存储）以及 `sysinfo-metrics`（监控）。插件版本独立于 agent，随内容变化递增
 （当前 1.2.x），仓库可保留旧版本做回滚；写插件的完整流程见
 [`../design/plugin-dev.md`](../design/plugin-dev.md)。agent 启动时从 `<二进制目录>/../plugins` 与 `/opt/data/plugins` 加载；
 核心不再链接这些实现，`rtsysop::run` 按 op 归属转发，`/api/v1/procs`、`/api/v1/net`、

@@ -91,6 +91,7 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/device/plugin_meta.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/storage_cache.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_exec.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/device/agent_upgrade.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_routes.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/api_fs_ws.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/api_proxy.cpp
@@ -104,6 +105,7 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/deploy/admin_db_dist.cpp
     ${RTUNNEL_ADMIN_BACKEND}/deploy/deploy_util.cpp
     ${RTUNNEL_ADMIN_BACKEND}/deploy/dist_plan.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/deploy/agent_upgrade.cpp
     ${RTUNNEL_ADMIN_BACKEND}/deploy/api_deploy_hosts.cpp
     ${RTUNNEL_ADMIN_BACKEND}/deploy/api_deploy_jobs.cpp
     ${RTUNNEL_ADMIN_BACKEND}/deploy/api_deploy_routes.cpp

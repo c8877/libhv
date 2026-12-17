@@ -1,10 +1,10 @@
 {
   "id": "sysinfo-net",
-  "name": "网络快照",
-  "version": "1.2.10",
+  "name": "网络",
+  "version": "1.2.11",
   "arch": "all",
   "description": "TCP/UDP/UNIX/IPC 连接快照",
   "agent_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "插件入口改用 RT_PLUGIN_INVOKE 统一应答分配，行为不变"
+  "changelog": "页签名称改为「网络」"
 }

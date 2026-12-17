@@ -96,18 +96,23 @@ const h = require('../lib/harness')
   // 一级页签平铺所有已安装插件，切换后各自都要有界面（不能只显示第一个）
   const plugTabs = p.locator('.plg-plugins .el-tabs__item')
   const plugNames = await plugTabs.allInnerTexts()
-  const wantPlugins = ['主机与系统', '诊断与跟踪', '服务管理', '安全与账号', '网络管理', '外设', '进程快照', '网络快照', '分区目录统计']
-  h.check('插件页平铺全部已安装插件', wantPlugins.every((n) => plugNames.some((x) => x.includes(n))), plugNames)
+  const wantPlugins = [
+    ['sysop-host', '系统'], ['sysop-proc', '诊断'], ['sysop-svc', '服务'], ['sysop-sec', '安全'],
+    ['sysop-net', '网络'], ['sysop-dev', '外设'], ['sysinfo-proc', '进程'], ['sysinfo-net', '网络'],
+    ['sysinfo-storage', '存储'],
+  ]
+  h.check('插件页平铺全部已安装插件', wantPlugins.every(([, n]) => plugNames.some((x) => x.includes(n))), plugNames)
   const noUi = []
-  for (const name of wantPlugins) {
-    await plugTabs.filter({ hasText: name }).first().click()
+  for (const [id, name] of wantPlugins) {
+    // 两个插件都叫「网络」，统一按插件 id 定位页签
+    await p.locator('#tab-' + id).click()
     // 慢机器上 schema 请求可能超过 1s：等到卡片真的出来（或超时）再判断
-    await p.waitForFunction((n) => {
-      const act = document.querySelector('.plg-plugins .el-tabs__item.is-active')
-      if (!act || !act.textContent.includes(n)) return false
+    await p.waitForFunction((pid) => {
+      const act = document.querySelector('#tab-' + pid)
+      if (!act || !act.classList.contains('is-active')) return false
       return [...document.querySelectorAll('.plg-card-t')]
         .some((x) => x.textContent !== '插件管理' && x.textContent !== '版本')
-    }, name, { timeout: 15000 }).catch(() => {})
+    }, id, { timeout: 15000 }).catch(() => {})
     const titles = (await p.locator('.plg-card-t').allInnerTexts()).filter((x) => x !== '插件管理' && x !== '版本')
     if (!titles.length) noUi.push(name)
   }
@@ -120,12 +125,12 @@ const h = require('../lib/harness')
     { waitUntil: 'domcontentloaded' })
   await p.waitForSelector('.plg-plugins', { timeout: 20000 })
   await p.waitForTimeout(1200)
-  await p.locator('.plg-plugins .el-tabs__item', { hasText: '网络管理' }).click()
+  await p.locator('#tab-sysop-net').click()
   await p.waitForTimeout(1200)
   await p.goBack()
   await p.waitForTimeout(1200)
   h.check('后退回到默认插件', !(await p.evaluate(() => decodeURIComponent(location.hash))).includes('plugin=') &&
-    (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('主机与系统'),
+    (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('系统'),
     await p.evaluate(() => decodeURIComponent(location.hash)))
 
   await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysop-net',
@@ -133,11 +138,11 @@ const h = require('../lib/harness')
   await p.waitForSelector('.plg-view', { timeout: 20000 })
   // 深链要等 schema 与卡片都到齐：慢机器上 1.5s 不够，而且卡片是异步拉的
   await p.waitForFunction(() => {
-    const act = document.querySelector('.plg-plugins .el-tabs__item.is-active')
-    if (!act || !act.textContent.includes('网络管理')) return false
+    const act = document.querySelector('#tab-sysop-net')
+    if (!act || !act.classList.contains('is-active')) return false
     return [...document.querySelectorAll('.plg-card-t')].some((x) => x.textContent === '地址')
   }, null, { timeout: 30000 }).catch(() => {})
-  const deepOk = (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('网络管理') &&
+  const deepOk = (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('网络') &&
     (await p.locator('.plg-card-t').allInnerTexts()).includes('地址')
   h.check('插件深链恢复', deepOk, await p.evaluate(() => decodeURIComponent(location.hash)))
 

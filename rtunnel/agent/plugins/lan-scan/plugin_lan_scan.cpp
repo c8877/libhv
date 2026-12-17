@@ -44,7 +44,7 @@ const char* kUi = R"JSON({
  "schema_version": 1,
  "order": 100,
  "category": "运维",
- "title": "局域网发现",
+ "title": "局域网",
  "nav": [
   {
    "id": "scan",

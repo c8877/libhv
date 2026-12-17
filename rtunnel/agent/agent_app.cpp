@@ -73,6 +73,12 @@ void AgentApp::onFrame(rtnp::Frame* f) {
     case rtnp::FILE_END: handleFileFrame(f); return;
     case rtnp::OTA_APPLY:
     case rtnp::OTA_CANCEL: handleOtaApply(f); return;
+    case rtnp::OTA_CHECK_ACK: {
+        rtnp::Reader r(f->payload, f->len);
+        std::string body = r.strBytes();
+        if (!r.err) logf_("[agent] ota check ack: %s", body.c_str());
+        return;
+    }
     case rtnp::NET_REQ: handleNetReq(f); return;
     case rtnp::PROC_REQ: handleProcReq(f); return;
     case rtnp::SYSOP_REQ: handleSysopReq(f); return;

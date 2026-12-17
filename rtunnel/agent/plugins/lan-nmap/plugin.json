@@ -1,10 +1,10 @@
 {
   "id": "lan-nmap",
-  "name": "局域网 nmap",
-  "version": "1.0.3",
+  "name": "nmap",
+  "version": "1.0.4",
   "arch": "all",
   "description": "经设备做 nmap 场景扫描：主机发现、端口、服务版本、系统识别与 NSE 脚本",
   "agent_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "插件入口改用 RT_PLUGIN_INVOKE 统一应答分配，行为不变"
+  "changelog": "页签名称改为「nmap」"
 }

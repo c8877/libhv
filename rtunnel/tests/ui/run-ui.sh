@@ -27,6 +27,7 @@ SUITES=(
   admin/tasks
   admin/devices
   admin/device-mgmt
+  admin/agent-upgrade
   admin/device-nav
   admin/ui-nav
   admin/batch
@@ -433,6 +434,7 @@ PY
 
 # ---- 跑用例 --------------------------------------------------------------
 export A="http://127.0.0.1:$AP"
+export UI_FILES="$T/files"
 export L="http://127.0.0.1:$LP"
 export C="http://127.0.0.1:$CP"
 export C2="http://127.0.0.1:$CP2"

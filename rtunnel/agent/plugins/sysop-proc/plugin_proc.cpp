@@ -45,7 +45,7 @@ const char* kUi = R"JSON({
  "schema_version": 1,
  "order": 20,
  "category": "运维",
- "title": "诊断与跟踪",
+ "title": "诊断",
  "nav": [
   {
    "id": "diag",

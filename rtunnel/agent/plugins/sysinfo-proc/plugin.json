@@ -1,10 +1,10 @@
 {
   "id": "sysinfo-proc",
-  "name": "进程快照",
-  "version": "1.2.8",
+  "name": "进程",
+  "version": "1.2.9",
   "arch": "all",
   "description": "进程列表、详情与 CPU 采样缓存",
   "agent_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "插件入口改用 RT_PLUGIN_INVOKE 统一应答分配，行为不变"
+  "changelog": "页签名称改为「进程」"
 }

@@ -343,7 +343,7 @@ json uiJson() {
         nav.push_back(json{{"id", s["id"]}, {"label", s["label"]}, {"cards", json::array({card})}});
     }
     return json{{"schema_version", 1}, {"order", 110}, {"category", "运维"},
-                {"title", "局域网 nmap"}, {"nav", nav}};
+                {"title", "nmap"}, {"nav", nav}};
 }
 
 // ---------------------------------------------------------------- 作业

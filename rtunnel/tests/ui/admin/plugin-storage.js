@@ -10,7 +10,7 @@ const h = require('../lib/harness')
   await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysinfo-storage',
     { waitUntil: 'domcontentloaded' })
   await p.waitForSelector('.plg-plugins', { timeout: 30000 })
-  await p.locator('.plg-plugins .el-tabs__item', { hasText: '分区目录统计' }).first().click()
+  await p.locator('#tab-sysinfo-storage').click()
   await p.waitForSelector('.plg-card', { timeout: 20000 })
   await p.waitForTimeout(1200)
 

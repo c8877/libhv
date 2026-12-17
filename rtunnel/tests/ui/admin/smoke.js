@@ -73,12 +73,12 @@ const h = require('../lib/harness')
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '概览' }).click()
   await p.waitForTimeout(500)
 
-  // 网络已并入插件：从概览的「全部 →」直接落到网络快照
+  // 网络已并入插件：从概览的「全部 →」直接落到网络
   await p.locator('.ov-card', { hasText: '网卡' }).first()
     .locator('button', { hasText: '全部' }).click()
   await p.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 30000 })
-  h.check('网络快照页可见', (await p.locator('.plg-view').count()) === 1 &&
-    (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('网络快照'),
+  h.check('网络页可见', (await p.locator('.plg-view').count()) === 1 &&
+    (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('网络'),
     await p.locator('.plg-plugins .el-tabs__item.is-active').innerText().catch(() => ''))
   h.check('连接表有数据', (await p.locator('.plg-card .plg-table tbody tr').count()) >= 1)
 
@@ -101,7 +101,7 @@ const h = require('../lib/harness')
 
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '插件' }).click()
   await p.waitForTimeout(1200)
-  await p.locator('.plg-plugins .el-tabs__item', { hasText: '系统监控' }).click()
+  await p.locator('#tab-sysinfo-metrics').click()
   await p.waitForTimeout(2000)
   h.check('监控曲线', (await p.locator('.chart-box canvas').count()) > 0)
   const sub = await p.locator('.plg-cats .el-check-tag').allInnerTexts()

@@ -6,18 +6,18 @@ const h = require('../lib/harness')
 
 // plugin → [分组, ...]；顺序按页面上的页签顺序
 const GROUPS = [
-  ['sysop-host', '主机与系统', ['设备', '系统']],
-  ['sysop-proc', '诊断与跟踪', ['诊断']],
-  ['sysop-svc', '服务管理', ['服务']],
-  ['sysop-sec', '安全与账号', ['防火墙', '账号']],
-  ['sysop-net', '网络管理', ['地址与路由', '连通性', '配置与回滚']],
+  ['sysop-host', '系统', ['设备', '系统']],
+  ['sysop-proc', '诊断', ['诊断']],
+  ['sysop-svc', '服务', ['服务']],
+  ['sysop-sec', '安全', ['防火墙', '账号']],
+  ['sysop-net', '网络', ['地址与路由', '连通性', '配置与回滚']],
   ['sysop-dev', '外设', ['USB', 'GPIO', 'Wi-Fi', '4G', '蓝牙', 'I2C', 'SPI', '串口']],
-  ['sysinfo-proc', '进程快照', ['进程']],
-  ['sysinfo-net', '网络快照', ['连接']],
-  ['sysinfo-storage', '分区目录统计', ['统计']],
-  ['lan-scan', '局域网发现', ['发现']],
-  ['lan-nmap', '局域网 nmap', ['主机发现', '端口扫描', '服务识别', '系统识别', '脚本扫描', '综合扫描', '自定义']],
-  ['sysinfo-metrics', '系统监控', ['采样曲线', '采样配置']],
+  ['sysinfo-proc', '进程', ['进程']],
+  ['sysinfo-net', '网络', ['连接']],
+  ['sysinfo-storage', '存储', ['统计']],
+  ['lan-scan', '局域网', ['发现']],
+  ['lan-nmap', 'nmap', ['主机发现', '端口扫描', '服务识别', '系统识别', '脚本扫描', '综合扫描', '自定义']],
+  ['sysinfo-metrics', '监控', ['采样曲线', '采样配置']],
 ]
 const ROOT_ONLY = new Set(['sysop-sec/防火墙', 'sysop-dev/GPIO'])
 
@@ -44,7 +44,8 @@ function cardInfo(p) {
   await p.waitForTimeout(1200)
 
   for (const [id, name, groups] of GROUPS) {
-    const tab = p.locator('.plg-plugins .el-tabs__item', { hasText: name }).first()
+    // 两个插件页签都叫「网络」，按插件 id 定位页签，避免文本重名
+    const tab = p.locator('#tab-' + id)
     const exists = await tab.count()
     h.check(id + ' 页签存在', exists > 0, name)
     if (!exists) continue
@@ -93,7 +94,7 @@ function cardInfo(p) {
   h.check('进程表按内存排序生效', (await firstRow()) !== r2, await firstRow())
 
   // ---- 网络快照：只列监听端口（load_params 里的 listen 必须到插件）
-  await p.locator('.plg-plugins .el-tabs__item', { hasText: '网络快照' }).click()
+  await p.locator('#tab-sysinfo-net').click()
   // 连接表默认是 TCP 变体（listen=true），切到 UDP/UNIX 才会换 scope。
   // 必须等这张卡自己出行：上一个插件的表格还在 DOM 里（只是隐藏），
   // 全局等 .plg-table 会命中隐藏行然后一直超时。
@@ -114,7 +115,7 @@ function cardInfo(p) {
   await p.waitForTimeout(1200)
 
   // ---- 诊断：默认系统概览，执行后结果内嵌在表单下
-  await p.locator('.plg-plugins .el-tabs__item', { hasText: '诊断与跟踪' }).click()
+  await p.locator('#tab-sysop-proc').click()
   await p.waitForTimeout(1200)
   // 只剩一个分组时页面不显示分组胶囊，直接就是诊断表单
   const diagCat = p.locator('.plg-cats .el-check-tag', { hasText: '诊断' }).first()
@@ -129,7 +130,7 @@ function cardInfo(p) {
   h.check('诊断结果内嵌显示', diag.length > 30, diag.slice(0, 60))
 
   // ---- Ping：结果内嵌 + 必填校验在表单项上
-  await p.locator('.plg-plugins .el-tabs__item', { hasText: '网络管理' }).click()
+  await p.locator('#tab-sysop-net').click()
   await p.locator('.plg-cats .el-check-tag', { hasText: '连通性' }).click()
   await p.waitForSelector('.plg-form', { timeout: 20000 })
   await p.waitForTimeout(700)
@@ -145,7 +146,7 @@ function cardInfo(p) {
   h.check('必填为空有行内校验', /不能为空/.test(verr), verr)
 
   // ---- 主机名表单预填当前值
-  await p.locator('.plg-plugins .el-tabs__item', { hasText: '主机与系统' }).click()
+  await p.locator('#tab-sysop-host').click()
   await p.waitForTimeout(1200)
   const kv = (await p.locator('.plg-kv').first().innerText()).replace(/\s+/g, ' ')
   const host = (kv.match(/主机名\s+(\S+)/) || [])[1]
@@ -153,7 +154,7 @@ function cardInfo(p) {
   h.check('修改主机名预填当前值', host && pre === host, pre + ' vs ' + host)
 
   // ---- 账号表：状态未知时不显示空的操作列，并给出原因
-  await p.locator('.plg-plugins .el-tabs__item', { hasText: '安全与账号' }).click()
+  await p.locator('#tab-sysop-sec').click()
   await p.locator('.plg-cats .el-check-tag', { hasText: '账号' }).click()
   await p.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 20000 })
   await p.waitForTimeout(900)
@@ -171,7 +172,7 @@ function cardInfo(p) {
   }
 
   // ---- 插件说明抽屉、插件管理表、管理台写按钮
-  await p.locator('.plg-plugins .el-tabs__item', { hasText: '主机与系统' }).click()
+  await p.locator('#tab-sysop-host').click()
   await p.waitForTimeout(900)
   await p.locator('.plg-meta button', { hasText: '说明' }).click()
   const docDrawer = p.locator('.el-drawer', { hasText: '说明 ·' })

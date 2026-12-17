@@ -74,7 +74,7 @@ const char* kUi = R"JSON({
  "schema_version": 1,
  "order": 10,
  "category": "运维",
- "title": "主机与系统",
+ "title": "系统",
  "nav": [
   {
    "id": "host",

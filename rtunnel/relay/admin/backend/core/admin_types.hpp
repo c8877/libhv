@@ -96,6 +96,16 @@ struct AiActor {
 // 跑过 stop()。如果这些字段是 AdminServer 的成员，delete AdminServer 就等于把它们
 // 一起释放 → 悬垂指针。放进 AdminCore 后，作业手里的 AdminDeps 复制品同时持有
 // shared_ptr，AdminServer 先退出也只是少一个引用。
+// agent 上线/定时发起的一次自更新检查；由 relay 线程入队、任务线程串行处理，
+// 避免在 relay 事件循环里扫描仓库或计算包 hash。
+struct AgentUpdateCheck {
+    std::string devid;
+    std::string version;
+    std::string arch;
+    std::string variant;
+    std::string file_dir;   // 设备 --file-dir，任务落盘路径用
+};
+
 struct AdminCore {
     AdminConfig        cfg;
     AdminDb            db;
@@ -108,6 +118,8 @@ struct AdminCore {
     PlaybookState      playbook;   // 自愈剧本队列
     RequestStats       http_stats; // 管理面 HTTP 统计
     std::atomic<int>   dist_active{0};   // 进行中的分发任务数（/metrics 用）
+    std::mutex         agent_update_mu;
+    std::vector<AgentUpdateCheck> agent_update_checks;  // agent 自更新检查队列
     StopFlag           stop;       // 后台线程停止信号
     TaskGroup          tasks{&stop};     // 一次性后台作业（停机时 join）
     std::string        admin_cert_path;  // 管理台 TLS 证书（自签时为生成路径）

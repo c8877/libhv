@@ -121,6 +121,7 @@ void RelayServer::forgetLiveState(const char* devid) {
     caps_file_dir.erase(devid);
     caps_ota.erase(devid);
     caps_arch.erase(devid);
+    caps_variant.erase(devid);
     caps_ports.erase(devid);
     caps_local_web.erase(devid);
     caps_net.erase(devid);

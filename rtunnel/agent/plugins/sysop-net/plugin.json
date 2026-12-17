@@ -1,10 +1,10 @@
 {
   "id": "sysop-net",
-  "name": "网络管理",
-  "version": "1.2.12",
+  "name": "网络",
+  "version": "1.2.13",
   "arch": "all",
   "description": "地址与路由、连通性测试、静态/DHCP 切换与回滚",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "插件入口改用 RT_PLUGIN_INVOKE 统一应答分配，行为不变"
+  "changelog": "页签名称改为「网络」"
 }

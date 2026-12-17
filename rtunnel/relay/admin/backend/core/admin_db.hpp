@@ -157,6 +157,7 @@ public:
     bool distSetPhase(long long id, const std::string& status, const std::string& error,
                       long long sent, long long relay_tid, long long started_ms);
     bool distOtaActive(const std::string& devid);
+    bool distOtaLatest(const std::string& devid, std::string& json_out);
     bool distOtaSucceeded(const std::string& devid, const std::string& version);
     bool distRecover();   // relay 重启后把中断的传输/安装阶段重新入队
 

@@ -9,7 +9,7 @@ const h = require('../lib/harness')
   await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysop-svc',
     { waitUntil: 'domcontentloaded' })
   await p.waitForSelector('.plg-plugins', { timeout: 30000 })
-  await p.locator('.plg-plugins .el-tabs__item', { hasText: '服务管理' }).first().click()
+  await p.locator('#tab-sysop-svc').click()
   await p.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 20000 })
   await p.waitForTimeout(1000)
 

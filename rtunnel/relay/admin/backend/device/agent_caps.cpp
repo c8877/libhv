@@ -40,11 +40,12 @@ static bool capsDispatch(const AdminDeps& d, const HttpContextPtr& ctx, const Ad
     bool has_fs_rw = req.contains("fs_rw");
     bool has_fs_max = req.contains("fs_max_mb");
     bool has_ota = req.contains("ota");
+    bool has_auto_update = req.contains("auto_update");
     bool has_reboot = req.contains("reboot");
     bool has_poweroff = req.contains("poweroff");
     bool has_tty = req.contains("allow_tty");
     if (!has_ports && !has_shell && !has_dir && !has_fs && !has_fs_root && !has_fs_rw && !has_fs_max &&
-        !has_ota && !has_reboot && !has_poweroff && !has_tty) {
+        !has_ota && !has_auto_update && !has_reboot && !has_poweroff && !has_tty) {
         apiError(ctx, HTTP_STATUS_BAD_REQUEST, "nothing to update");
         return false;
     }
@@ -56,7 +57,7 @@ static bool capsDispatch(const AdminDeps& d, const HttpContextPtr& ctx, const Ad
         ctx->send("{\"error\":\"forbidden\",\"need\":\"device.caps.write\"}");
         return false;
     }
-    if (has_ota && !hasPermIn(d, "device.ota.write")) {
+    if ((has_ota || has_auto_update) && !hasPermIn(d, "device.ota.write")) {
         ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
         ctx->send("{\"error\":\"forbidden\",\"need\":\"device.ota.write\"}");
         return false;
@@ -143,6 +144,13 @@ static bool capsDispatch(const AdminDeps& d, const HttpContextPtr& ctx, const Ad
             return false;
         }
         out["ota"] = req["ota"].get<bool>();
+    }
+    if (has_auto_update) {
+        if (!req["auto_update"].is_boolean()) {
+            apiError(ctx, HTTP_STATUS_BAD_REQUEST, "auto_update must be bool");
+            return false;
+        }
+        out["auto_update"] = req["auto_update"].get<bool>();
     }
     if (has_reboot) {
         if (!req["reboot"].is_boolean()) {

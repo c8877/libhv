@@ -85,7 +85,7 @@ const char* kUi = R"JSON({
  "schema_version": 1,
  "order": 80,
  "category": "快照",
- "title": "网络快照",
+ "title": "网络",
  "nav": [
   {
    "id": "net",

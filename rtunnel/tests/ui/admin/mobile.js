@@ -136,12 +136,12 @@ const h = require('../lib/harness')
   // 下拉里能换插件，且换完页面跟着变
   await page.locator('.plg-plugins-sel').click()
   await page.waitForSelector('.el-select-dropdown__item:visible', { timeout: 5000 })
-  await page.locator('.el-select-dropdown__item:visible', { hasText: '服务管理' }).first().click()
+  await page.locator('.el-select-dropdown__item:visible', { hasText: '服务' }).first().click()
   await page.waitForTimeout(1500)
   // 手机上 meta 行不显示插件 id（省一行高度），改看下拉的当前值
-  h.check('下拉选服务管理后切到该插件',
+  h.check('下拉选服务后切到该插件',
     new URL(page.url()).hash.includes('plugin=sysop-svc') &&
-    /服务管理/.test(await page.locator('.plg-plugins-sel').innerText()), page.url())
+    /服务/.test(await page.locator('.plg-plugins-sel').innerText()), page.url())
   await h.shot(page, 'mobile-plugin-select')
 
   // 设备页头：12 位 devid 加两个标签后，刷新/更多曾被挤到第二行孤零零站着

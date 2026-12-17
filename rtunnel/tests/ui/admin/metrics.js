@@ -1,5 +1,5 @@
 // 监控指标（sysinfo-metrics 插件）：采样配置、曲线与进程级指标
-//   - 在插件页「系统监控」里打开曲线与采样配置
+//   - 在插件页「监控」里打开曲线与采样配置
 //   - 添加进程指标：进程候选表搜索、加入 CPU/内存
 //   - 曲线下拉选择/取消只控制显示，不改采样；取消后数据仍在
 //   - 采样配置行内停用/启用与修改参数立即写插件并生效
@@ -49,7 +49,7 @@ const h = require('../lib/harness')
 
   await openMonitor(h.DEV)
   h.check('监控已并入插件页',
-    (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('系统监控'))
+    (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('监控'))
   h.check('图表已绘制', (await p.locator('.chart-box canvas').count()) > 0)
   let chips = await p.locator('.series-select .el-tag').allInnerTexts()
   h.check('默认选中系统指标 chip', chips.length > 0, chips)

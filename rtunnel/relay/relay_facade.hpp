@@ -91,6 +91,12 @@ public:
                                              const std::string& fp_json, const std::string& peer_ip,
                                              bool allow_anonymous, std::string& err)>;
     virtual void setAgentAuthHook(AgentAuthHook fn) = 0;
+    // agent 开启 auto_update 后上线/定时发 OTA_CHECK；relay 线程只入队，
+    // 管理面任务线程再扫描仓库并创建 OTA 任务（不在 loop 线程做磁盘/hash 工作）。
+    using AgentUpdateCheckHook = std::function<void(const std::string& devid, const std::string& version,
+                                                    const std::string& arch, const std::string& variant,
+                                                    const std::string& file_dir)>;
+    virtual void setAgentUpdateCheckHook(AgentUpdateCheckHook fn) = 0;
     virtual bool sendConfig(const char* devid, uint32_t sid, const std::string& json) = 0;
     virtual std::string configAck(const char* devid, uint32_t sid, uint64_t* ts) = 0;
 

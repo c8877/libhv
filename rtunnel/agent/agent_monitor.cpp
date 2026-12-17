@@ -458,6 +458,7 @@ nlohmann::json AgentApp::buildSysinfo() {
         caps["fs_token"] = fs_.tokenRequired();
         caps["fs_max_mb"] = file_max_mb;
         caps["ota"] = allow_ota != 0;
+        caps["auto_update"] = allow_auto_update != 0;
         caps["ota_pkg"] = "tar.gz"; // 支持 install.sh 部署包
         caps["reboot"] = allow_reboot != 0;
         caps["poweroff"] = allow_poweroff != 0;

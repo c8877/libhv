@@ -40,6 +40,19 @@ relay 下发安装指令，统一记录在 `tasks`（`kind: "ota"`）。任务�
 `status` 在三个阶段里始终是 `running`。失败分支 `failed / timeout / conflict / unsupported / canceled`。
 重试沿用分发任务的退避与截止时间。
 
+## 设备详情升级与自更新
+
+- **设备详情查看可更新信息**：`GET /api/v1/agents/:devid/upgrade`（`device.view`）返回当前版本、
+  架构、`lite/web` 变体、设备 OTA 开关、仓库中匹配架构/变体的包列表、可更新版本与最近一次
+  OTA 任务；概览与能力页显示「可更新」标签和升级按钮。确认后走现有
+  `POST /api/v1/distributions`（`kind: "ota"`）创建任务，需要 `dist.write`。
+- **Agent 自更新**：agent 配置 `"auto_update": true`（同时保持 `"ota": true`）后，上线时立即、
+  之后每 10 分钟向 relay 发 `OTA_CHECK`（0x52，空载荷）；relay 只把设备检查请求入队，
+  管理面任务线程按设备版本/架构/变体匹配 `packages/agent/` 中更新的包并自动创建普通 OTA
+  任务（actor=`agent-auto`），之后仍走同一套传输、校验、安装、确认与失败回滚流程。
+  管理台「能力」页的「自动更新」开关（`device.ota.write`）通过 CONFIG_SET 写入该字段；
+  按需 agent（`a:<user>`）不参与自更新。
+
 ## 失败与回滚
 
 | 情况 | 结果 |
@@ -115,3 +128,6 @@ RT=https://relay:9443 ATK_FILE=/etc/rtunnel/atk RTUNNEL_ARCH=armv7l \
 `POST /api/v1/distributions` 增加 `kind: "ota"` 与 `version`、`force` 字段；
 查询复用 `GET /api/v1/distributions?kind=ota` 与 `.../summary`；
 重试/取消复用 `POST /api/v1/distributions/:id/retry|cancel`。
+设备详情升级信息用 `GET /api/v1/agents/:devid/upgrade`（`device.view`）；前端确认后复用同一个
+`POST /api/v1/distributions` 创建任务（`dist.write`）。agent 主动自更新走 `OTA_CHECK`（0x52）
+帧，relay 回 `OTA_CHECK_ACK`（0x53）表示已入队。

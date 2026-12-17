@@ -383,6 +383,27 @@ bool AdminDb::distOtaActive(const std::string& devid) {
     return found;
 }
 
+bool AdminDb::distOtaLatest(const std::string& devid, std::string& json_out) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    const char* sql = "SELECT id,batch_id,devid,file_name,file_size,sub_dir,target_path,status,"
+        "start_at_ms,deadline_at_ms,retry_count,max_retries,next_retry_ms,extend_count,sent,error,"
+        "relay_tid,actor,created_ms,started_ms,finished_ms,file_sha,kind,target_version,"
+        "json_extract(progress,'$.phase')"
+        " FROM tasks WHERE target=? AND kind='ota' ORDER BY id DESC LIMIT 1";
+    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_text(st, 1, devid.c_str(), -1, SQLITE_TRANSIENT);
+    bool ok = false;
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        nlohmann::json j;
+        fillDistRow(st, j);
+        json_out = j.dump();
+        ok = true;
+    }
+    sqlite3_finalize(st);
+    return ok;
+}
+
 bool AdminDb::distOtaSucceeded(const std::string& devid, const std::string& version) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;

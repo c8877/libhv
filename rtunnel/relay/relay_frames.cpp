@@ -717,6 +717,11 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
                 sj["caps"]["local_web"].is_string()) {
                 caps_local_web[c->devid] = sj["caps"]["local_web"].get<std::string>();
             }
+            if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("variant") &&
+                sj["caps"]["variant"].is_string()) {
+                std::string v = sj["caps"]["variant"].get<std::string>();
+                if (v == "web" || v == "lite") caps_variant[c->devid] = v;
+            }
             if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("net")) {
                 caps_net[c->devid] = sj["caps"]["net"].get<bool>() ? 1 : 0;
             }
@@ -775,6 +780,37 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
         w.u8((uint8_t)online);
         w.u32(active);
         rtnp::send(c->io, rtnp::DEVICE_STATUS, 0, w.data, (uint16_t)w.len);
+        return;
+    }
+    case rtnp::OTA_CHECK: {
+        // agent 自更新检查：只入队，实际匹配仓库/创建任务由管理面任务线程处理。
+        if (c->role != rtnp::ROLE_AGENT || !c->authed || c->devid[0] == 0) return;
+        std::string devid = c->devid;
+        std::string version = agentVersion(devid.c_str());
+        std::string arch = agentArch(devid.c_str());
+        std::string variant;
+        auto vi = caps_variant.find(devid);
+        if (vi != caps_variant.end()) variant = vi->second;
+        std::string file_dir = fileDirOf(devid.c_str());
+        if (agent_update_check_hook_) {
+            agent_update_check_hook_(devid, version, arch, variant, file_dir);
+            nlohmann::json ack;
+            ack["ok"] = true;
+            ack["accepted"] = true;
+            rtnp::Writer w;
+            std::string s = ack.dump();
+            w.str(s.c_str());
+            rtnp::send(c->io, rtnp::OTA_CHECK_ACK, f->sid, w.data, (uint16_t)w.len);
+        } else {
+            nlohmann::json ack;
+            ack["ok"] = false;
+            ack["accepted"] = false;
+            ack["error"] = "update check unavailable";
+            rtnp::Writer w;
+            std::string s = ack.dump();
+            w.str(s.c_str());
+            rtnp::send(c->io, rtnp::OTA_CHECK_ACK, f->sid, w.data, (uint16_t)w.len);
+        }
         return;
     }
     case rtnp::DEVICE_LIST_REQ:

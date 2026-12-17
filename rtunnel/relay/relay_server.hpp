@@ -242,6 +242,7 @@ public:
     // 设备签到校验钩子：类型与语义见 RelayFacade::AgentAuthHook。
     // 未注入时一律拒绝——没有账号库的 relay 不再接受任何设备。
     void setAgentAuthHook(AgentAuthHook fn) { agent_auth_hook_ = std::move(fn); }
+    void setAgentUpdateCheckHook(AgentUpdateCheckHook fn) { agent_update_check_hook_ = std::move(fn); }
     std::string relayListStatus();    // JSON：配置 + 在线 agent 的采纳情况
     // 按任务快照下行（同步任务用，内容可与当前运行时列表不同）
     bool sendRelayListJson(const char* devid, const std::string& json);
@@ -274,6 +275,7 @@ private:
     std::unordered_map<std::string, std::string> caps_file_dir;
     std::unordered_map<std::string, int> caps_ota;      // devid -> 0/1（未知时无条目）
     std::unordered_map<std::string, std::string> caps_arch; // devid -> uname -m
+    std::unordered_map<std::string, std::string> caps_variant; // devid -> lite/web
     std::unordered_map<std::string, std::vector<int>> caps_ports; // devid -> 允许转发端口
     std::unordered_map<std::string, std::string> caps_local_web;  // devid -> 本地页监听地址
     std::unordered_map<std::string, int> caps_net;                 // devid -> 支持 NET_REQ
@@ -282,6 +284,7 @@ private:
     std::unordered_map<std::string, int> caps_exec;                // devid -> 支持 EXEC_REQ
     std::unordered_map<std::string, int> caps_storage_snap;        // devid -> 支持后台扫描+快照推送
     AgentAuthHook agent_auth_hook_;
+    AgentUpdateCheckHook agent_update_check_hook_;
     // 事件：relay 线程写，管理面 worker 通过 takeEvents 取走（同一线程执行）
     std::vector<std::string> event_pending;
     uint64_t event_dropped = 0;

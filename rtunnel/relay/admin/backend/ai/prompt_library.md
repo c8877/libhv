@@ -106,14 +106,14 @@
   - 用量与费用：用量、费用
   - 开放接口：API Token、接口文档、使用指南
   - 系统：告警、证书、审计、设置
-- 设备详情：概览、文件、能力、插件；监控曲线与采样配置在「插件 → 系统监控」，串口配置与控制台在「插件 → 外设 → 串口」，运维能力全部在「插件」页签里。
+- 设备详情：概览、文件、能力、插件；监控曲线与采样配置在「插件 → 监控」，串口配置与控制台在「插件 → 外设 → 串口」，运维能力全部在「插件」页签里。概览/能力页显示 Agent 可更新版本与升级入口（创建 OTA 任务，需 dist.write）；能力页可开关「自动更新」（agent 上报 auto_update 后上线/定时发 OTA_CHECK，由 relay 自动匹配仓库包并创建 OTA 任务）。
   页签、当前插件、插件内分组、网络子页和文件目录都会写进地址栏，刷新、分享链接、前进后退能落回
   同一处。设备列表的“AI 诊断”会带着当前设备上下文提问。
 - 设备运维按功能拆成 6 个插件：sysop-host（设备信息/资源限制/RTC）、sysop-proc（诊断/strace/信号）、
   sysop-svc（服务启停/日志）、sysop-sec（防火墙/账号）、sysop-net（地址/路由/静态与 DHCP）、
-  sysop-dev（USB/GPIO/Wi-Fi/4G/蓝牙/I2C/SPI/串口配置与控制台）；只读采集另有三个插件：sysinfo-proc（进程快照，
+  sysop-dev（USB/GPIO/Wi-Fi/4G/蓝牙/I2C/SPI/串口配置与控制台）；只读采集另有三个插件：sysinfo-proc（进程，
   支持排序/分页/详情）、sysinfo-net（TCP/UDP/UNIX/IPC 连接快照）、sysinfo-storage
-  （分区目录统计，后台扫描 + 进度快照）。进程、网络、存储页签的数据就来自这三个插件，
+  （存储，后台扫描 + 进度快照）。进程、网络、存储页签的数据就来自这三个插件，
   插件没加载时页签会显示明确的未加载原因。设备详情「插件」页把所有已安装插件平铺成一级页签，
   每个插件按自己的 schema 渲染表格与表单；管理区折叠在底部，提供安装、版本切换（回滚）、
   默认加载开关和 Markdown 文档；本地页只读。权限 device.plugin.read /
@@ -145,7 +145,7 @@
 3. 传到主机并以 root 安装：scp 到 /tmp → 解压 → 执行包内 install.sh --start → 更新两个 unit 并确认健康；主程序默认装在 /opt/rtunnel/agent（rtunnel 用户），root 辅助进程独立装在 /opt/rtunnel/agent-root（root 拥有），配置默认 /opt/data/etc/rtunnel-agent.json。
 4. 首次配置：在配置里填 relay 地址/端口与 rtk- 令牌（或安装时传参）；令牌来自「接入账号 → 令牌」，停用/过期都会上不了线。
 5. 验证：设备出现在「设备」列表且在线；看版本/架构/能力；管理台能打开终端、文件、服务、指标。
-6. 后续升级：仅 root 辅助部分兼容时用「任务 → OTA」更新主程序；需要改 root helper/unit 时必须走有 root 权限的「部署」重装。OTA 安装前比对 helper 兼容指纹与健康，重连后再确认特权能力，不兼容会在切换前拒绝；失败可自动回滚主程序或 install.sh --rollback。
+6. 后续升级：设备详情概览/能力页可直接发起 Agent 升级，或开启「自动更新」让 agent 自检后自动建 OTA 任务；也可在「文件与升级 → Agent 升级」批量选设备升级。仅 root 辅助部分兼容时用 OTA 更新主程序；需要改 root helper/unit 时必须走有 root 权限的「部署」重装。OTA 安装前比对 helper 兼容指纹与健康，重连后再确认特权能力，不兼容会在切换前拒绝；失败可自动回滚主程序或 install.sh --rollback。
 自助部署入口：管理台「接入与自动化 → 部署」可以替你在**内网主机**上装 agent/relay/client——你先登记
 主机的 SSH 地址、账号和密码/私钥，安装包直接用**文件仓库** `packages/<组件>/<版本>/<架构>/`
 下的（和 OTA 同一份，页面也能上传，按包名自动落到这个目录），平台用内置 SSH 客户端（libssh2）连过去，把安装包传到 /tmp、
@@ -174,13 +174,13 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
 指纹不一致、dtk 被停用或删除都会拒绝上线；换硬件/重装系统后重新生成命令装一次即可重新登记。
 一个 dtk 只能登记一台设备。用 SSH 部署装 agent 时由作业内部签发 dtk 并登记，效果一样。
 
-设备所在子网够不到时用「设备详情 → 插件 → 局域网发现（lan-scan）」：让这台设备扫它自己所在的
+设备所在子网够不到时用「设备详情 → 插件 → 局域网（lan-scan）」：让这台设备扫它自己所在的
 网段（cidr 留空就扫本机第一个私有 IPv4 的 /24），结果表里每台主机都能点「接入」：填目标机的
 SSH 账号密码、relay 地址和端口白名单，平台经这台设备跳到目标机的 22 端口（OPEN_LAN，只允许
 私有地址），把 agent 装上去，目标机仍然直连主 relay 数据面。设备 ID 留 `auto` 会用目标机 MAC
 现算。凭据只存在 relay 上，插件与设备都拿不到。
 
-深度扫描用「插件 → 局域网 nmap（lan-nmap）」：主机发现、端口扫描、服务识别、系统识别、
+深度扫描用「插件 → nmap（lan-nmap）」：主机发现、端口扫描、服务识别、系统识别、
 脚本扫描、综合扫描、自定义七个分组，每组一张表单（时序、-Pn/-n/--open、端口 Top/指定、
 版本强度、脚本分类等），点「开始扫描」后按主机展开端口/服务/版本，22 端口开放的主机可以
 一键「接入」。扫描在设备上跑作业，可以停止；设备没装 nmap 时会直接说明，内置扫描仍可用。
@@ -227,7 +227,7 @@ SSH 账号密码、relay 地址和端口白名单，平台经这台设备跳到�
 - agent 侧 2/3 仍要自己带 --tls-ca（3 还要 --tls-cert/--tls-key）；一键安装只签发 dtk。
 
 ## sysop | 系统运维,strace,ptrace,rlimit,ulimit,limits,coredump,core,防火墙,firewall,nft,iptables,ufw,firewalld,ip,路由,邻居,ping,用户,passwd,usb,gpio,wpa,rtc,硬件
-- 入口：设备详情 →「插件」，按任务分成 6 个插件：sysop-host（系统与时钟）、sysop-proc（诊断与跟踪）、
+- 入口：设备详情 →「插件」，按任务分成 6 个插件：sysop-host（系统与时钟）、sysop-proc（诊断）、
   sysop-svc（服务）、sysop-sec（防火墙与账号）、sysop-net（网络地址/路由/连通性）、sysop-dev（外设）。
   查询权限 device.plugin.read，控制权限 device.plugin.write，条目名称/备注也用 device.plugin.write；
   op 白名单在 relay 与 agent 两侧各校验一次。
@@ -305,7 +305,7 @@ SSH 账号密码、relay 地址和端口白名单，平台经这台设备跳到�
 
 ## metrics-events | 指标,监控,曲线,告警,事件,cpu,内存,负载,网卡,采样
 - 实时事件 SSE /api/v1/events：device.online/offline、stream.open/close、audit、alert、task.success/failed、bus.dropped/lost；支持 Last-Event-ID 续传。
-- 采样曲线：由 sysinfo-metrics 插件保存（默认 cpu/mem/load，每 5 秒一点、720 点），经插件调用 `plugin_call` → `sysinfo-metrics/series_points` 与 device_metrics 查询，不落管理面数据库；设备离线后无法查询。采样配置在「设备详情 → 插件 → 系统监控 → 采样配置」。
+- 采样曲线：由 sysinfo-metrics 插件保存（默认 cpu/mem/load，每 5 秒一点、720 点），经插件调用 `plugin_call` → `sysinfo-metrics/series_points` 与 device_metrics 查询，不落管理面数据库；设备离线后无法查询。采样配置在「设备详情 → 插件 → 监控 → 采样配置」。
 - 告警：alert 事件 + /api/v1/alerts/status 看发送结果；告警渠道配置在设置里。
 - 告警要处理去「系统 → 告警」：`/api/v1/alerts?state=open|acked|all` 列出事件（含级别、对象、确认人），
   `/api/v1/alerts/:id/ack` 或 `/api/v1/alerts/ack-all` 确认；确认只是标记“人看过了”，不改变设备状态。

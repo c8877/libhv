@@ -85,6 +85,7 @@ public:
     std::string args_line;               // 启动参数（展示/排障）
     std::vector<std::string> saved_argv; // 原样 argv，OTA 重启时 execv 使用
     int allow_ota = 0;                   // 允许 relay 通知安装 file_dir 里的新版本（默认关）
+    int allow_auto_update = 0;           // 开启后上线/定时向 relay 请求检查并自动升级（默认关）
     int allow_reboot = 0;                // 允许 relay 触发重启（默认关，执行时校验 root 密码）
     int allow_poweroff = 0;              // 允许 relay 触发关机（默认关，执行时校验 root 密码）
     std::string self_path;               // /proc/self/exe
@@ -274,6 +275,7 @@ private:
     int applyFileConfig(const std::string& root, int rw, int max_mb, int enabled, std::string& err);
     void handleConfigSet(const rtnp::Frame* f);
     void handleRelayList(const rtnp::Frame* f);
+    void sendOtaCheck();
     void handleFileFrame(const rtnp::Frame* f);
     void handleOtaApply(const rtnp::Frame* f);
     void handleNetReq(const rtnp::Frame* f);
@@ -309,6 +311,7 @@ private:
     uint32_t ota_restart_sid_ = 0;      // 重启失败时补发 OTA_APPLY_ACK 用
     int ota_flush_ticks_ = 0;           // ACK 写完后等 flush 的计时
     bool ota_connected_ = false;        // 本次进程是否已通过 relay 认证
+    htimer_t* ota_check_timer_ = nullptr; // 定时发送 OTA_CHECK
     std::string sha256File(const std::string& path);
     void cleanupParts(const std::string& dir, time_t cutoff);
 

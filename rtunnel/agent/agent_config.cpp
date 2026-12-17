@@ -86,6 +86,8 @@ void AgentApp::loadConfig() {
     }
     if (j.contains("shell") && j["shell"].is_boolean()) allow_shell = j["shell"].get<bool>() ? 1 : 0;
     if (j.contains("ota") && j["ota"].is_boolean()) allow_ota = j["ota"].get<bool>() ? 1 : 0;
+    if (j.contains("auto_update") && j["auto_update"].is_boolean())
+        allow_auto_update = j["auto_update"].get<bool>() ? 1 : 0;
     if (j.contains("reboot") && j["reboot"].is_boolean()) allow_reboot = j["reboot"].get<bool>() ? 1 : 0;
     if (j.contains("poweroff") && j["poweroff"].is_boolean()) allow_poweroff = j["poweroff"].get<bool>() ? 1 : 0;
     if (j.contains("allow_tty") && j["allow_tty"].is_array()) {
@@ -250,6 +252,7 @@ bool AgentApp::saveConfig() {
     j["fs_rw"] = file_rw != 0;
     j["fs_max_mb"] = file_max_mb;
     j["ota"] = allow_ota != 0;
+    j["auto_update"] = allow_auto_update != 0;
     j["reboot"] = allow_reboot != 0;
     j["poweroff"] = allow_poweroff != 0;
     // local_web 不在这里写：它来自部署配置或命令行，运行期端口占用导致的失败
@@ -485,6 +488,16 @@ void AgentApp::handleConfigSet(const rtnp::Frame* f) {
         new_ota = r["ota"].get<bool>() ? 1 : 0;
         ota_set = true;
     }
+    bool auto_update_set = false;
+    int new_auto_update = allow_auto_update;
+    if (r.contains("auto_update")) {
+        if (!r["auto_update"].is_boolean()) {
+            ackConfigError(io, f->sid, "auto_update must be bool");
+            return;
+        }
+        new_auto_update = r["auto_update"].get<bool>() ? 1 : 0;
+        auto_update_set = true;
+    }
     bool reboot_set = false;
     int new_reboot = allow_reboot;
     if (r.contains("reboot")) {
@@ -550,6 +563,7 @@ void AgentApp::handleConfigSet(const rtnp::Frame* f) {
     }
     if (shell_set) allow_shell = new_shell;
     if (ota_set) allow_ota = new_ota;
+    if (auto_update_set) allow_auto_update = new_auto_update;
     if (reboot_set) allow_reboot = new_reboot;
     if (poweroff_set) allow_poweroff = new_poweroff;
     if (tty_set) snprintf(allow_tty, sizeof(allow_tty), "%s", new_allow_tty.c_str());
@@ -567,11 +581,18 @@ void AgentApp::handleConfigSet(const rtnp::Frame* f) {
     ack["fs_rw"] = file_rw != 0;
     ack["fs_max_mb"] = file_max_mb;
     ack["ota"] = allow_ota != 0;
+    ack["auto_update"] = allow_auto_update != 0;
     ack["reboot"] = allow_reboot != 0;
     ack["poweroff"] = allow_poweroff != 0;
     ack["allow_tty"] = nlohmann::json::array();
     for (const auto& one : agentSplitList(allow_tty, ',')) ack["allow_tty"].push_back(one);
-    logf_("[agent] config set: ports=%d shell=%d fs=%d reboot=%d poweroff=%d persisted=%d", allow_ports[0],
-          allow_shell, file_enabled && fs_.ready(), allow_reboot, allow_poweroff, (int)persisted);
+    logf_("[agent] config set: ports=%d shell=%d fs=%d ota=%d auto_update=%d reboot=%d poweroff=%d persisted=%d",
+          allow_ports[0], allow_shell, file_enabled && fs_.ready(), allow_ota, allow_auto_update,
+          allow_reboot, allow_poweroff, (int)persisted);
     sendJsonFrame(io, rtnp::CONFIG_ACK, f->sid, ack);
+    if (auto_update_set && io) {
+        // caps 里有 auto_update，通知 relay 更新快照；开启后立即问一次有没有新包
+        sendSysinfo();
+        if (allow_auto_update) sendOtaCheck();
+    }
 }

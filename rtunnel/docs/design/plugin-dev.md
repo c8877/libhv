@@ -39,7 +39,7 @@ rtunnel/agent/plugins/<id>/
 ```json
 {
   "id": "sysop-svc",
-  "name": "服务管理",
+  "name": "服务",
   "version": "1.2.12",
   "arch": "all",
   "description": "systemd 服务列表、启停与 journal 日志",
@@ -143,7 +143,7 @@ json r = json::parse(host->root_call("svc_logs", params.dump(), 9000), nullptr, 
 ```json
 {
   "schema_version": 2,
-  "title": "服务管理",
+  "title": "服务",
   "nav": [
     {
       "id": "svc",

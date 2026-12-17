@@ -134,6 +134,30 @@
         </el-button>
       </div>
 
+      <!-- Agent 版本与可更新信息：有新版本或正在升级时给一条可操作入口 -->
+      <div v-if="!isLocal && agentUpgrade && (agentUpgrade.update_available || agentUpgradeActive)"
+           class="agent-upbar" :class="{ busy: agentUpgradeActive }">
+        <el-icon class="agent-up-ico"><UploadFilled /></el-icon>
+        <span class="agent-up-txt">
+          <template v-if="agentUpgradeActive">
+            Agent 正在升级到 <b>v{{ (agentUpgradeTask && agentUpgradeTask.target_version) || agentUpgrade.latest }}</b>
+            <span class="agent-up-sub">{{ upgradePhaseText(agentUpgradeTask) }}</span>
+          </template>
+          <template v-else>
+            Agent 有可更新版本 <b>v{{ agentUpgrade.latest }}</b>
+            <span class="agent-up-sub">当前 v{{ agentUpgrade.version || '未知' }}{{ agentUpgrade.arch ? ' · ' + agentUpgrade.arch : '' }}{{ agentUpgrade.variant ? '/' + agentUpgrade.variant : '' }}</span>
+          </template>
+        </span>
+        <span class="spacer" />
+        <template v-if="!agentUpgradeActive">
+          <span v-if="!canUpgrade" class="agent-up-hint">需要「分发」写权限</span>
+          <span v-else-if="!agentUpgrade.online" class="agent-up-hint">设备离线，暂不能升级</span>
+          <span v-else-if="!agentUpgrade.ota_enabled" class="agent-up-hint">设备未开启 OTA 升级</span>
+          <el-button v-else type="primary" size="small" @click="openUpgradeDialog">升级到 v{{ agentUpgrade.latest }}</el-button>
+        </template>
+        <el-tag v-else type="success" effect="plain" size="small">{{ upgradePhaseText(agentUpgradeTask) }}</el-tag>
+      </div>
+
       <div class="ov-kpis">
         <div class="ov-card ov-kpi">
           <div class="ov-k-head"><span>CPU</span><span class="ov-sub">{{ sys && sys.cpu_count ? sys.cpu_count + ' 核' : '—' }}</span></div>
@@ -249,6 +273,15 @@
               <span>温度</span><b :class="{ 'temp-hot': ovTempHot }">{{ ovTempText }}</b>
               <span>闪存</span>
               <b :class="ovDiskTone ? 'disk-' + ovDiskTone : ''" :title="ovDiskHealthText">{{ ovDiskHealthText }}</b>
+              <span>Agent</span>
+              <b class="agent-ver-cell">
+                <span>{{ agentUpgrade && agentUpgrade.version ? 'v' + agentUpgrade.version : (agentVersion ? 'v' + agentVersion : '—') }}</span>
+                <el-tag v-if="agentUpgrade && agentUpgrade.auto_update" size="small" type="success" effect="plain" class="agent-up-tag">自动更新</el-tag>
+                <el-tag v-if="agentUpgrade && agentUpgrade.update_available" size="small" type="warning" effect="plain" class="agent-up-tag">可更新 v{{ agentUpgrade.latest }}</el-tag>
+                <el-button v-if="agentUpgrade && agentUpgrade.update_available && !agentUpgradeActive" link type="primary" size="small"
+                           class="agent-up-btn" :disabled="!canUpgrade || !agentUpgrade.online || !agentUpgrade.ota_enabled"
+                           @click="openUpgradeDialog">升级</el-button>
+              </b>
             </div>
 
             <div class="sys-sec">接入与身份</div>
@@ -320,7 +353,14 @@
             <div class="kv-row">
               <span class="caret" />
               <span class="k">agent 版本</span>
-              <span class="v mono">{{ sys.version || '—' }}</span>
+              <span class="v mono">
+                {{ sys.version || '—' }}
+                <el-tag v-if="agentUpgrade && agentUpgrade.auto_update" size="small" type="success" effect="plain" class="agent-up-tag">自动更新</el-tag>
+                <el-tag v-if="agentUpgrade && agentUpgrade.update_available" size="small" type="warning" effect="plain" class="agent-up-tag">可更新 v{{ agentUpgrade.latest }}</el-tag>
+                <el-button v-if="agentUpgrade && agentUpgrade.update_available && !agentUpgradeActive" link type="primary" size="small"
+                           class="agent-up-btn" :disabled="!canUpgrade || !agentUpgrade.online || !agentUpgrade.ota_enabled"
+                           @click="openUpgradeDialog">升级</el-button>
+              </span>
             </div>
             <div class="kv-row">
               <span class="caret" />
@@ -375,6 +415,13 @@
                       <div class="vcontrol">
                         <el-switch v-model="capsForm.ota" :disabled="!canOta" />
                         <span class="muted">接收升级包</span>
+                      </div>
+                    </div>
+                    <div v-if="supportsAutoUpdate" class="vform-row">
+                      <span class="vlabel">自动更新</span>
+                      <div class="vcontrol">
+                        <el-switch v-model="capsForm.auto_update" :disabled="!canOta" />
+                        <span class="muted">上线/定时自检并向 relay 请求升级（需开启 OTA 升级）</span>
                       </div>
                     </div>
 
@@ -470,6 +517,36 @@
       </el-tabs>
     </div>
 
+    <!-- Agent 升级确认：写清版本变化与影响后再创建 OTA 任务 -->
+    <el-dialog v-model="upgradeDlg.open" title="升级 Agent" width="560px" :close-on-click-modal="false">
+      <div class="upg-head">
+        <span class="upg-name">{{ devid }}</span>
+        <span class="upg-id">{{ (agentUpgrade && agentUpgrade.arch) || '—' }}<template v-if="agentUpgrade && agentUpgrade.variant"> / {{ agentUpgrade.variant }}</template></span>
+      </div>
+      <el-descriptions :column="1" border size="small" class="upg-desc">
+        <el-descriptions-item label="版本">
+          <span class="upg-from">v{{ (agentUpgrade && agentUpgrade.version) || '未知' }}</span>
+          <span class="upg-arrow">→</span>
+          <el-tag size="small" type="primary" effect="dark">v{{ agentUpgrade && agentUpgrade.candidate && agentUpgrade.candidate.version }}</el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="安装包">
+          <span class="mono">{{ agentUpgrade && agentUpgrade.candidate && agentUpgrade.candidate.name }}</span>
+          <span v-if="agentUpgrade && agentUpgrade.candidate" class="muted"> · {{ bytes(agentUpgrade.candidate.size, true) }}</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="过程">
+          从仓库推送到设备并校验 SHA256 → 写入空闲槽并切软链 → 重启后确认版本
+        </el-descriptions-item>
+      </el-descriptions>
+      <el-alert type="warning" :closable="false" show-icon
+                title="升级会重启 agent 进程，正在进行的隧道与终端会话会中断；失败时自动回滚到上一槽。" />
+      <template #footer>
+        <el-button @click="upgradeDlg.open = false">取消</el-button>
+        <el-button type="primary" :loading="upgradeDlg.busy"
+                   :disabled="!agentUpgrade || !agentUpgrade.online || !agentUpgrade.ota_enabled || !canUpgrade"
+                   @click="doUpgrade">立即升级</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 经设备接入新主机：由插件结果里的「接入」动作打开 -->
     <DeployHostDialog ref="deployDlg" :devid="devid" />
  </div>
@@ -478,8 +555,8 @@
 <script setup>
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, MoreFilled, Refresh, WarningFilled } from '@element-plus/icons-vue'
-import { ElMessageBox } from 'element-plus'
+import { ArrowLeft, MoreFilled, Refresh, UploadFilled, WarningFilled } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
 import { DEVICE_TABS, TAB_GROUPS, deviceNavQuery, readDeviceNav, sameNavQuery, tabLabel } from '@/shared/device-nav.js'
@@ -520,6 +597,10 @@ const canFileEdit = computed(() => can('file.write'))
 const canCaps = computed(() => can('device.caps.write'))
 const canOta = computed(() => can('device.ota.write'))
 const canTty = computed(() => can('device.tty.write'))
+// 创建 OTA 升级任务需要分发写权限（与 /api/v1/distributions 一致）
+const canUpgrade = computed(() => !isLocal.value && can('dist.write'))
+const supportsAutoUpdate = computed(() => !!(sys.value && sys.value.caps &&
+  Object.prototype.hasOwnProperty.call(sys.value.caps, 'auto_update')))
 
 const detail = ref(null)
 // 详情接口 403/404 时页面拿不到任何设备数据：不能停在「正在读取设备能力…」上，
@@ -538,6 +619,104 @@ const fpBound = computed(() => {
   return !!(sys.value && sys.value.fingerprint_bound)
 })
 const sys = ref(null)
+// Agent 升级信息：当前版本、仓库匹配包与最近一次 OTA 任务（本地页没有管理能力）
+const agentUpgrade = ref(null)
+const upgradeDlg = reactive({ open: false, busy: false })
+let upgradePollTimer = null
+const UPGRADE_ACTIVE = ['scheduled', 'queued', 'running']
+const agentUpgradeTask = computed(() => (agentUpgrade.value && agentUpgrade.value.task) || null)
+const agentUpgradeActive = computed(() => !!(agentUpgrade.value && agentUpgrade.value.task_active))
+function upgradePhaseText(t) {
+  if (!t) return ''
+  if (t.status === 'scheduled') return '等待调度'
+  if (t.status === 'queued') return '排队中'
+  if (t.status === 'running') {
+    if (t.phase === 'verifying') return '校验版本'
+    if (t.phase === 'installing') return '安装中'
+    if (t.phase === 'confirming') return '等待重启确认'
+    const size = Number(t.file_size) || 0
+    const sent = Number(t.sent) || 0
+    if (size > 0) return '推送中 ' + Math.min(100, Math.round(sent * 100 / size)) + '%'
+    return '推送中'
+  }
+  return t.status || ''
+}
+function stopUpgradePoll() {
+  if (upgradePollTimer) {
+    clearTimeout(upgradePollTimer)
+    upgradePollTimer = null
+  }
+}
+function scheduleUpgradePoll() {
+  stopUpgradePoll()
+  if (!agentUpgrade.value || !agentUpgrade.value.task_active) return
+  upgradePollTimer = setTimeout(() => { loadAgentUpgrade(true) }, 1500)
+}
+async function loadAgentUpgrade(silent) {
+  if (isLocal.value || fatalErr.value) {
+    agentUpgrade.value = null
+    stopUpgradePoll()
+    return
+  }
+  try {
+    const prev = agentUpgrade.value
+    const r = await Api.get(agentBase.value + '/upgrade')
+    agentUpgrade.value = r || null
+    if (prev && prev.task_active && r && !r.task_active) {
+      const t = r.task || {}
+      if (t.status === 'success') ElMessage.success('Agent 已升级到 v' + (t.target_version || r.version || ''))
+      else if (t.status === 'canceled') ElMessage.warning('Agent 升级任务已取消')
+      else if (['failed', 'timeout', 'unsupported'].includes(t.status)) {
+        ElMessage.error('Agent 升级失败：' + (t.error || t.status))
+      }
+      await loadSysinfo(true)
+      try { detail.value = await Api.get(agentBase.value) } catch (e) { /* 刷新详情失败不打扰 */ }
+    }
+    scheduleUpgradePoll()
+  } catch (e) {
+    if (!silent) { /* 升级信息读取失败不影响详情展示 */ }
+    agentUpgrade.value = null
+    stopUpgradePoll()
+  }
+}
+function openUpgradeDialog() {
+  if (!canUpgrade.value) {
+    ElMessage.warning('需要「分发」写权限才能创建升级任务')
+    return
+  }
+  if (!agentUpgrade.value || !agentUpgrade.value.candidate) return
+  upgradeDlg.open = true
+}
+async function doUpgrade() {
+  const u = agentUpgrade.value
+  const c = u && u.candidate
+  if (!u || !c) return
+  upgradeDlg.busy = true
+  try {
+    const r = await Api.post('/api/v1/distributions', {
+      kind: 'ota',
+      file: c.path,
+      version: c.version,
+      devids: [devid.value],
+      deadline_at_ms: Date.now() + 3600 * 1000,
+      max_retries: 2,
+      force: false,
+    })
+    if (r && r.tasks && r.conflicts && r.conflicts >= r.tasks.length) {
+      ElMessage.warning('未创建升级任务：设备版本或任务状态冲突')
+    } else if (r && r.skipped_offline) {
+      ElMessage.warning('设备离线，未创建升级任务')
+    } else {
+      ElMessage.success('已创建升级任务，设备将重启到 v' + c.version)
+    }
+    upgradeDlg.open = false
+    await loadAgentUpgrade(true)
+  } catch (e) {
+    ElMessage.error('创建升级任务失败：' + (e.message || e))
+  } finally {
+    upgradeDlg.busy = false
+  }
+}
 const sysTs = ref(0)
 const sysCached = ref(false)
 const sysErr = ref('')
@@ -646,8 +825,8 @@ async function loadProcSummary() {
 const capsSaving = ref(false)
 const capsOpen = ref(false)
 const capsForm = reactive({
-  ports: [], file_dir: '', shell: false, ota: false, reboot: false, poweroff: false, allow_tty: [],
-  fs: false, fs_root: '', fs_rw: false, fs_max_mb: 512,
+  ports: [], file_dir: '', shell: false, ota: false, auto_update: false, reboot: false, poweroff: false,
+  allow_tty: [], fs: false, fs_root: '', fs_rw: false, fs_max_mb: 512,
 })
 // 没有字典读权限时退化成自由输入；portsRaw 只在该模式下使用
 const dictOk = ref(true)
@@ -688,6 +867,7 @@ const capsChips = computed(() => {
   if (c.shell) out.push('Shell')
   if (c.sysinfo) out.push('SYSINFO')
   if (c.ota) out.push('OTA 升级')
+  if (c.auto_update) out.push('自动更新')
   if (c.reboot) out.push('可重启')
   if (c.poweroff) out.push('可关机')
   if ((c.allow_tty || []).length) out.push('串口 ' + c.allow_tty.join(' '))
@@ -1164,6 +1344,7 @@ async function loadAll(opts = {}) {
     if (!silent) ElMessage.error(fatalErr.value)
   }
   await loadSysinfo(silent)
+  await loadAgentUpgrade(silent)
   if (mainTab.value === 'overview') loadProcSummary()
   nowTick.value = Date.now()
   if (mainTab.value === 'overview') await pullOverviewSeries(agentBase.value, devid.value, !silent)
@@ -1204,6 +1385,7 @@ function fillCapsFromSys() {
   capsForm.file_dir = c.file_dir || ''
   capsForm.shell = !!c.shell
   capsForm.ota = !!c.ota
+  capsForm.auto_update = !!c.auto_update
   capsForm.reboot = !!c.reboot
   capsForm.poweroff = !!c.poweroff
   capsForm.allow_tty = Array.isArray(c.allow_tty) ? c.allow_tty.slice() : []
@@ -1254,7 +1436,10 @@ async function saveCaps() {
     if (dir) body.file_dir = dir
     body.shell = capsForm.shell
   }
-  if (canOta.value) body.ota = !!capsForm.ota
+  if (canOta.value) {
+    body.ota = !!capsForm.ota
+    if (supportsAutoUpdate.value) body.auto_update = !!capsForm.auto_update
+  }
   if (canCaps.value) {
     body.reboot = !!capsForm.reboot
     body.poweroff = !!capsForm.poweroff
@@ -1292,6 +1477,7 @@ async function saveCaps() {
     if (body.fs !== undefined &&
         !(r.fs === body.fs && (!body.fs || r.fs_root === body.fs_root))) missed.push('文件管理')
     if (body.ota !== undefined && r.ota !== body.ota) missed.push('OTA 开关')
+    if (body.auto_update !== undefined && r.auto_update !== body.auto_update) missed.push('自动更新')
     if (body.reboot !== undefined && r.reboot !== body.reboot) missed.push('重启能力')
     if (body.poweroff !== undefined && r.poweroff !== body.poweroff) missed.push('关机能力')
     if (body.allow_tty !== undefined &&
@@ -1346,6 +1532,9 @@ async function init() {
   auto.value = false
   detail.value = null
   sys.value = null
+  agentUpgrade.value = null
+  upgradeDlg.open = false
+  stopUpgradePoll()
   sysErr.value = ''
   sysCached.value = false
   sysFull = false
@@ -1379,7 +1568,7 @@ watch([() => route.params.devid, () => route.query.tab, () => route.query.cat,
 
 
 onMounted(() => { init() })
-onBeforeUnmount(() => { stopTimer() })
+onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 </script>
 
 <style scoped>
@@ -1696,6 +1885,30 @@ onBeforeUnmount(() => { stopTimer() })
 .metric-card { padding: 2px 0; }
 .metric-card-top { display: flex; align-items: center; gap: 6px; }
 .metric-card-meta { margin-top: 3px; font-size: 12px; color: var(--el-text-color-secondary); }
+/* Agent 可更新提示条与升级弹窗 */
+.agent-upbar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-bottom: 12px; padding: 10px 14px;
+  border: 1px solid var(--el-color-primary-light-7);
+  background: var(--el-color-primary-light-9);
+  border-radius: 10px;
+}
+.agent-upbar.busy { border-color: var(--el-color-success-light-5); background: var(--el-color-success-light-9); }
+.agent-up-ico { flex: none; color: var(--el-color-primary); font-size: 18px; }
+.agent-upbar.busy .agent-up-ico { color: var(--el-color-success); }
+.agent-up-txt { font-size: 13px; min-width: 0; }
+.agent-up-txt b { font-weight: 650; }
+.agent-up-sub { margin-left: 8px; font-size: 12px; color: var(--el-text-color-secondary); }
+.agent-up-hint { font-size: 12px; color: var(--el-text-color-secondary); }
+.agent-up-tag { margin-left: 6px; }
+.agent-up-btn { margin-left: 4px; }
+.agent-ver-cell { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px; }
+.upg-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+.upg-name { font-size: 15px; font-weight: 600; }
+.upg-id { font-size: 12px; color: var(--el-text-color-secondary); }
+.upg-desc { margin-bottom: 12px; }
+.upg-from { font-family: var(--el-font-family-mono, monospace); }
+.upg-arrow { margin: 0 6px; color: var(--el-text-color-secondary); }
 @media (max-width: 899px) {
   .caps-grid { grid-template-columns: 1fr; }
   .caps-grid .span2, .caps-grid .vform-section { grid-column: auto; }

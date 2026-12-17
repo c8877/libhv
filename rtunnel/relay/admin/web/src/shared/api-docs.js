@@ -58,6 +58,15 @@ export const DOCS = [
     curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/agents/mp135"`,
   },
   {
+    group: 'device', method: 'GET', path: '/api/v1/agents/:devid/upgrade', minRole: 'viewer',
+    summary: 'Agent 可更新信息：当前版本、架构/变体、仓库匹配包与最近一次 OTA 任务',
+    params: [{ name: 'devid', in: 'path', desc: '设备 ID' }],
+    note: '按设备架构与 lite/web 变体从 packages/agent 选最新安装包；update_available 表示仓库版本高于当前版本。'
+      + '升级操作复用 POST /api/v1/distributions（kind=ota），需要 dist.write；agent 开启 auto_update 后也会通过 OTA_CHECK 自行请求升级',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/agents/mp135/upgrade"`,
+    resp: `{ "devid": "mp135", "online": true, "version": "1.6.160", "arch": "armv7l", "variant": "web", "ota_enabled": true, "auto_update": false, "latest": "1.6.161", "update_available": true, "candidate": { "version": "1.6.161", "path": "packages/agent/1.6.161/armv7l/rtunnel-agent-web-1.6.161-armv7l.tar.gz" }, "task": null }`,
+  },
+  {
     group: 'device', method: 'GET', path: '/api/v1/agents/:devid/sysinfo', minRole: 'viewer',
     summary: '实时系统信息（CPU/内存/磁盘/网络）',
     params: [
@@ -1585,7 +1594,7 @@ export const DOCS = [
     note: '会校验 ELF、id/版本/架构，写 plugin.json 与 README.md',
     curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
   -d '{"id":"sysop-host","version":"1.0.0","arch":"x86_64","dir":"plugins/_incoming/u1",\\
-       "name":"libsysop-host.so","label":"主机与系统","description":"设备信息与时钟","doc":"# 说明"}' \\
+       "name":"libsysop-host.so","label":"系统","description":"设备信息与时钟","doc":"# 说明"}' \\
   "$RT/api/v1/plugins/commit"`,
   },
   {

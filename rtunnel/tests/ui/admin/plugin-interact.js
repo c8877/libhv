@@ -60,7 +60,7 @@ const h = require('../lib/harness')
   }
 
   // ---- 5. 表单提交 + 结果区（诊断 uptime）----
-  await p.locator('.plg-plugins .el-tabs__item', { hasText: '诊断与跟踪' }).first().click()
+  await p.locator('#tab-sysop-proc').click()
   await p.waitForTimeout(1500)
   // 诊断只剩一个分组，页面不再显示分组胶囊
   const diagCat = p.locator('.plg-cats .el-check-tag', { hasText: '诊断' }).first()

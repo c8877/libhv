@@ -155,7 +155,7 @@ build/bin/rtunnel-client --server r1.example.com --server r2.example.com --port 
   ```
 
   `/metrics` 是 relay 自己的指标；设备侧曲线走设备插件调用
-  `plugin_call` → `sysinfo-metrics/series_points`（管理台「插件 → 系统监控」），两者不混用。
+  `plugin_call` → `sysinfo-metrics/series_points`（管理台「插件 → 监控」），两者不混用。
 - **租户与计费**：设备与接入账号各属一个租户，数据面按租户强制隔离；停用租户等于停用其下
   全部接入账号并断开连接。套餐限制设备数、并发、月流量（0 不限）。价目与结算单见
   [`admin.md`](admin.md)。

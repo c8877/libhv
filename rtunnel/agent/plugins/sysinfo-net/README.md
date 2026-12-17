@@ -1,4 +1,4 @@
-# 网络快照
+# 网络
 
 读取 `/proc/net/{tcp,tcp6,udp,udp6,unix}` 和 `lsipc`，生成 TCP/UDP/UNIX/IPC
 连接列表，用于设备详情的「网络」页签。只读，不需要 root。

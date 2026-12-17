@@ -236,6 +236,27 @@ void AgentApp::onReady() {
     ota_connected_ = true;
     sendSysinfo();
     clearOtaPending();
+    // 自更新：开启 auto_update 时上线立即检查一次，之后每 10 分钟再问一次；
+    // relay 匹配仓库新包后仍走标准 OTA 任务下发，失败由 boot-check 回滚。
+    sendOtaCheck();
+}
+
+void AgentApp::sendOtaCheck() {
+    if (!allow_ota || !allow_auto_update) return;
+    if (strncmp(devid, "a:", 2) == 0) return;   // 按需 agent 不支持 OTA
+    if (!ota_check_timer_) {
+        ota_check_timer_ = htimer_add(
+            loop,
+            [](htimer_t* t) {
+                auto* app = (AgentApp*)hevent_userdata(t);
+                if (app && app->ready()) app->sendOtaCheck();
+            },
+            10 * 60 * 1000, INFINITE);
+        if (ota_check_timer_) hevent_set_userdata(ota_check_timer_, this);
+    }
+    if (!io) return;
+    rtnp::send(io, rtnp::OTA_CHECK, 0, NULL, 0);
+    logf_("[agent] ota auto-check sent");
 }
 
 void AgentApp::scheduleAgentRestart(uint32_t sid, const std::string& installed) {

@@ -147,7 +147,7 @@ const h = require('../lib/harness')
   await tab('插件')
   await p.waitForSelector('.plg-card', { timeout: 30000 })
   await p.waitForTimeout(1800)
-  const svcTab = p.locator('.plg-plugins .el-tabs__item', { hasText: '服务管理' }).first()
+  const svcTab = p.locator('#tab-sysop-svc')
   h.check('本地页插件页签存在', (await svcTab.count()) > 0,
     await p.locator('.plg-plugins .el-tabs__item').allInnerTexts())
   await svcTab.click()
@@ -180,17 +180,17 @@ const h = require('../lib/harness')
   const deepHash = await p.evaluate(() => decodeURIComponent(location.hash))
   h.check('本地页保留深链 query',
     deepHash.includes('tab=plugins') && deepHash.includes('plugin=sysinfo-net'), deepHash)
-  h.check('本地页按深链落到网络快照',
+  h.check('本地页按深链落到网络',
     (await p.locator('.dev-tabs .el-tabs__item.is-active').innerText()).includes('插件') &&
-    (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('网络快照'),
+    (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('网络'),
     await p.locator('.plg-plugins .el-tabs__item.is-active').innerText().catch(() => ''))
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '概览' }).first().click()
   await p.waitForTimeout(900)
   await p.goBack()
   await p.waitForTimeout(1500)
-  h.check('本地页后退恢复网络快照',
+  h.check('本地页后退恢复网络',
     (await p.locator('.dev-tabs .el-tabs__item.is-active').innerText()).includes('插件') &&
-    (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('网络快照'),
+    (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('网络'),
     await p.evaluate(() => decodeURIComponent(location.hash)))
 
   h.check('本地页无 JS 错误', errs.length === 0, errs.slice(0, 4))

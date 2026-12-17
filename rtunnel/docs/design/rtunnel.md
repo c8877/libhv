@@ -448,6 +448,8 @@ B→C 同会话（c_sid=1）：`52 54 4E 50 01 10 00 00 00 00 00 01 00 02 00 00 
 | `0x4F` | `DEVICE_LIST` | B→A | `str json {ok,total,offset,limit,next_offset,items[]}` |
 | `0x50` | `DEVICE_INFO_REQ` | A→B | `str devid` |
 | `0x51` | `DEVICE_INFO` | B→A | `str json {ok,device|error}` |
+| `0x52` | `OTA_CHECK` | C→B | 空载荷：agent 开启 `auto_update` 后在上线/定时发送，请求检查并触发自身更新；relay 转给管理面按版本/架构/变体匹配仓库新包并创建 OTA 任务 |
+| `0x53` | `OTA_CHECK_ACK` | B→C | `str json {ok,accepted,error}`：relay 已受理检查请求 |
 
 - `items` 只含该接入账号权限组可见的**在线**设备：relay 不持久化设备表，离线设备由
   client.db 的收藏补足。每项带 `caps`（agent 能力）与 `acl`（该账号在这台设备上的

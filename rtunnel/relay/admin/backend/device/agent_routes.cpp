@@ -7,6 +7,8 @@ void AdminServer::registerDeviceRoutes() {
     onRoute(d, "device.view", "GET", "/api/v1/agents", ::handleAgents);
     // operator：详情/会话/文件读写/ACL 读
     onRoute(d, "device.view", "GET", "/api/v1/agents/:devid", ::handleAgentDetail);
+    // 设备详情「Agent 升级」：当前版本、仓库匹配包与最近一次 OTA 任务
+    onRoute(d, "device.view", "GET", "/api/v1/agents/:devid/upgrade", ::handleAgentUpgrade);
     // 设备命名：只改显示名，不影响 devid 与授权
     onRoute(d, "device.rename", "PUT", "/api/v1/agents/:devid/name", ::handleAgentRename);
     // 事件流：按连接打开时的权限快照过滤（受限账号只收自己设备的事件）

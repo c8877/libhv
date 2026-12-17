@@ -3,6 +3,7 @@
 #include "web/admin_tls.hpp"
 #include "core/admin_util.hpp"
 #include "device/storage_cache.hpp"
+#include "deploy/agent_upgrade.hpp"
 #include "web/admin_web_assets.hpp"
 #include "common/logging.hpp"
 #include "common/token_util.hpp"
@@ -221,6 +222,27 @@ int AdminServer::start(const AdminConfig& cfg) {
     task_engine_.add({"relay-rows", false, [this](long long now) { relaySyncTick(now); }});
     task_engine_.add({"file-ota", false, [this](long long now) { distTick(now); }});
     task_engine_.add({"plugin-deploy", false, [this](long long now) { pluginTick(now); }});
+    task_engine_.add({"agent-self-update", false, [this](long long now) {
+        agentUpgradeSelfUpdateTick(deps(), now);
+    }});
+    {
+        AdminDeps hd = deps();
+        relay_->setAgentUpdateCheckHook([hd](const std::string& devid, const std::string& version,
+                                             const std::string& arch, const std::string& variant,
+                                             const std::string& file_dir) {
+            if (!hd.core || (hd.stop && hd.stop->stopped())) return;
+            std::lock_guard<std::mutex> lk(hd.core->agent_update_mu);
+            auto& q = hd.core->agent_update_checks;
+            if (q.size() >= 256) q.erase(q.begin());
+            AgentUpdateCheck c;
+            c.devid = devid;
+            c.version = version;
+            c.arch = arch;
+            c.variant = variant;
+            c.file_dir = file_dir;
+            q.push_back(std::move(c));
+        });
+    }
     spawnWorker([this]() { taskLoop(); });
     // Token 用量：relay 只保留内存计数，这里按周期拉快照落库；
     // 同时取走用量事件（流量增量/会话/在线时长）写入流水与日聚合。

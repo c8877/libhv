@@ -22,7 +22,7 @@ const h = require('../lib/harness')
   await go('?tab=sysop&cat=fw')
   h.check('旧深链落到插件的安全插件',
     (await active('.dev-tabs .el-tabs__item.is-active')).includes('插件') &&
-    (await active('.plg-plugins .el-tabs__item.is-active')).includes('安全与账号'), await hash())
+    (await active('.plg-plugins .el-tabs__item.is-active')).includes('安全'), await hash())
   h.check('深链分组已加载内容',
     (await p.locator('.plg-card-t', { hasText: '防火墙' }).count()) > 0)
 
@@ -36,7 +36,7 @@ const h = require('../lib/harness')
   h.check('后退回到插件/安全',
     (await hash()).includes('plugin=sysop-sec') &&
     (await active('.dev-tabs .el-tabs__item.is-active')).includes('插件') &&
-    (await active('.plg-plugins .el-tabs__item.is-active')).includes('安全与账号'), await hash())
+    (await active('.plg-plugins .el-tabs__item.is-active')).includes('安全'), await hash())
 
   // ---- 插件内分组：push 而不是 replace ----------------------------------
   await p.locator('.plg-cats .el-check-tag', { hasText: '账号' }).first().click()
@@ -69,17 +69,17 @@ const h = require('../lib/harness')
 
   // ---- 旧「网络」页签：改写到快照插件 -----------------------------------
   await go('?tab=net&sub=tcp')
-  h.check('旧网络深链落到网络快照插件',
+  h.check('旧网络深链落到网络插件',
     (await hash()).includes('plugin=sysinfo-net') &&
-    (await active('.plg-plugins .el-tabs__item.is-active')).includes('网络快照'), await hash())
-  h.check('网络快照已加载连接表',
+    (await active('.plg-plugins .el-tabs__item.is-active')).includes('网络'), await hash())
+  h.check('网络已加载连接表',
     (await p.locator('.plg-card-t', { hasText: '连接' }).count()) > 0)
 
-  // ---- 旧监控页签：改写到系统监控插件 -----------------------------------
+  // ---- 旧监控页签：改写到监控插件 -----------------------------------
   await go('?tab=monitor')
-  h.check('旧监控深链落到系统监控插件',
+  h.check('旧监控深链落到监控插件',
     (await hash()).includes('plugin=sysinfo-metrics') &&
-    (await active('.plg-plugins .el-tabs__item.is-active')).includes('系统监控'), await hash())
+    (await active('.plg-plugins .el-tabs__item.is-active')).includes('监控'), await hash())
   await p.locator('.plg-cats .el-check-tag', { hasText: '采样配置' }).first().click()
   await p.waitForTimeout(900)
   h.check('插件内采样分组写入 URL', (await hash()).includes('group=config'), await hash())
@@ -128,7 +128,7 @@ const h = require('../lib/harness')
   await go('?tab=lan')
   await p.waitForSelector('.plg-card', { timeout: 20000 })
   h.check('旧局域网链接落到发现插件', (await hash()).includes('plugin=lan-scan') &&
-    (await active('.plg-plugins .el-tabs__item.is-active')).includes('局域网发现'), await hash())
+    (await active('.plg-plugins .el-tabs__item.is-active')).includes('局域网'), await hash())
 
   await p.evaluate((id) => {
     location.hash = '#/agents/' + encodeURIComponent(id) + '?tab=lan&sub=ports'
@@ -136,7 +136,7 @@ const h = require('../lib/harness')
   await p.waitForTimeout(1500)
   h.check('局域网扫描场景落到 nmap 插件对应分组',
     (await hash()).includes('plugin=lan-nmap') &&
-    (await active('.plg-plugins .el-tabs__item.is-active')).includes('局域网 nmap') &&
+    (await active('.plg-plugins .el-tabs__item.is-active')).includes('nmap') &&
     (await active('.plg-cats .el-check-tag.is-checked')).includes('端口扫描'), await hash())
 
   // ---- 非法层级要纠正，不能停在空白页 ----------------------------------
