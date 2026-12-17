@@ -36,7 +36,7 @@ const char* kOps = R"JSON([
 ])JSON";
 
 const char* kUi = R"JSON({
- "schema_version": 1,
+ "schema_version": 3,
  "order": 30,
  "category": "运维",
  "title": "服务",
@@ -49,11 +49,15 @@ const char* kUi = R"JSON({
      "id": "svc-list",
      "type": "table",
      "title": "服务",
-     "sub": "行内启停；状态每 5 秒刷新",
+     "region": "main",
+     "sub": "点选服务在右侧看日志；行内启停；状态每 5 秒刷新",
      "load": "svc_list",
      "data_path": "rows",
      "page_size": 15,
      "refresh_ms": 5000,
+     "select": "single",
+     "select_key": "unit",
+     "auto_select": true,
      "action_width": 210,
      "columns": [
       {
@@ -256,21 +260,17 @@ const char* kUi = R"JSON({
     },
     {
      "id": "svc-log",
-     "type": "form",
-     "title": "日志",
-     "sub": "选中服务后跟随 journal（2 秒刷新）",
-     "load": "svc_list",
+     "type": "console",
+     "title": "服务日志",
+     "region": "side",
+     "sub": "当前选中：$sel.unit（journal，2 秒跟随）",
+     "load": "svc_logs",
+     "params": {
+      "unit": "$sel.unit",
+      "lines": 100
+     },
+     "requires_sel": true,
      "fields": [
-      {
-       "key": "unit",
-       "label": "服务",
-       "type": "select",
-       "required": true,
-       "options_from": "rows",
-       "option_label": "unit",
-       "option_value": "unit",
-       "auto_first": true
-      },
       {
        "key": "lines",
        "label": "行数",
@@ -280,12 +280,10 @@ const char* kUi = R"JSON({
        "default": 100
       }
      ],
-     "submit": "svc_logs",
-     "submit_text": "查看",
-     "show_result": true,
-     "result_key": "text",
-     "result_title": "日志",
-     "result_refresh_ms": 2000,
+     "result_path": "text",
+     "result_title": "journal",
+     "empty": "从左侧列表选择一个服务查看日志",
+     "refresh_ms": 2000,
      "result_meta": [
       {
        "label": "服务",

@@ -71,22 +71,23 @@ const char* kOps = R"JSON([
 ])JSON";
 
 const char* kUi = R"JSON({
- "schema_version": 1,
+ "schema_version": 3,
  "order": 10,
  "category": "运维",
  "title": "系统",
  "nav": [
   {
    "id": "host",
-   "label": "设备",
+   "label": "系统",
    "cards": [
     {
-     "id": "host-kv",
-     "type": "kv",
-     "title": "设备信息",
+     "id": "host-stats",
+     "type": "stats",
+     "title": "系统概览",
+     "region": "top",
      "sub": "主机名/系统/内核/时区/RTC；手动刷新，不自动轮询",
      "load": "host",
-     "columns": 2,
+     "stats_cols": 4,
      "items": [
       {
        "label": "主机名",
@@ -131,7 +132,13 @@ const char* kUi = R"JSON({
      "id": "host-set",
      "type": "form",
      "title": "修改主机名",
+     "display": "drawer",
+     "trigger": "修改主机名",
      "sub": "写入 /etc/hostname 并立即生效",
+     "load": "host",
+     "default_from": {
+      "hostname": "hostname"
+     },
      "fields": [
       {
        "key": "hostname",
@@ -143,17 +150,19 @@ const char* kUi = R"JSON({
      ],
      "submit": "host_set",
      "submit_text": "保存",
-     "confirm": "可能影响依赖主机名的服务。",
-     "load": "host",
-     "default_from": {
-      "hostname": "hostname"
-     }
+     "confirm": "可能影响依赖主机名的服务。"
     },
     {
      "id": "time-set",
      "type": "form",
      "title": "设置时间",
+     "display": "drawer",
+     "trigger": "设置时间",
      "sub": "写入系统时间；NTP 开启时会被纠正",
+     "load": "host",
+     "default_from": {
+      "epoch": "now"
+     },
      "fields": [
       {
        "key": "epoch",
@@ -166,23 +175,73 @@ const char* kUi = R"JSON({
      "submit": "time_set",
      "submit_text": "设置",
      "confirm": "会立即改变系统时间，影响日志顺序与证书校验。",
-     "danger": true,
-     "load": "host",
-     "default_from": {
-      "epoch": "now"
-     }
-    }
-   ]
-  },
-  {
-   "id": "system",
-   "label": "系统",
-   "cards": [
+     "danger": true
+    },
+    {
+     "id": "rtc-kv",
+     "type": "kv",
+     "title": "RTC 状态",
+     "sub": "硬件时钟设备、时间与闹钟；手动刷新",
+     "load": "rtc",
+     "columns": 3,
+     "items": [
+      {
+       "label": "设备",
+       "key": "name",
+       "format": "mono"
+      },
+      {
+       "label": "日期",
+       "key": "date"
+      },
+      {
+       "label": "时间",
+       "key": "time",
+       "format": "mono"
+      },
+      {
+       "label": "时间戳",
+       "key": "since_epoch",
+       "format": "mono"
+      },
+      {
+       "label": "唤醒闹钟",
+       "key": "wakealarm"
+      }
+     ]
+    },
+    {
+     "id": "rtc-actions",
+     "type": "actions",
+     "title": "时钟同步",
+     "sub": "写入硬件时钟或从硬件时钟回读",
+     "items": [
+      {
+       "label": "系统 → RTC",
+       "op": "rtc_sync",
+       "params": {
+        "to": "hw"
+       },
+       "success": "已写入 RTC"
+      },
+      {
+       "label": "RTC → 系统",
+       "op": "rtc_sync",
+       "params": {
+        "to": "system"
+       },
+       "confirm": "会覆盖当前系统时间，继续？",
+       "success": "已从 RTC 恢复",
+       "danger": true
+      }
+     ],
+     "hint": "「系统 → RTC」把当前系统时间写入硬件时钟；「RTC → 系统」反之。两者都需要 root 辅助服务。"
+    },
     {
      "id": "limits-table",
      "type": "table",
      "title": "资源限制",
-     "sub": "agent 进程的软/硬上限；读其它进程用下面的「修改限制」",
+     "sub": "agent 进程的软/硬上限；修改其它进程用「修改限制」",
      "empty": "读不到限制项（进程权限不足或已退出）",
      "load": "limits",
      "data_path": "rows",
@@ -214,6 +273,8 @@ const char* kUi = R"JSON({
      "id": "rlimit-set",
      "type": "form",
      "title": "修改限制",
+     "display": "drawer",
+     "trigger": "修改限制",
      "sub": "prlimit 到指定进程；提高硬限制需要 root 辅助服务",
      "fields": [
       {
@@ -270,17 +331,14 @@ const char* kUi = R"JSON({
      "ai_form": "sysop.rlimit.rlimit_set",
      "submit_text": "修改",
      "confirm": "会改变该进程后续可分配的文件/进程/内存上限。",
-     "danger": true,
-     "show_result": true,
-     "result_title": "修改结果"
+     "danger": true
     },
     {
-     "id": "core-kv",
-     "type": "kv",
+     "id": "core-stats",
+     "type": "stats",
      "title": "core 配置",
      "sub": "core_pattern 与 systemd-coredump 的当前取值",
      "load": "coredump",
-     "columns": 2,
      "items": [
       {
        "label": "生成规则（core_pattern）",
@@ -289,7 +347,8 @@ const char* kUi = R"JSON({
       },
       {
        "label": "文件名带 PID",
-       "key": "uses_pid"
+       "key": "uses_pid",
+       "format": "bool"
       },
       {
        "label": "suid 转储级别",
@@ -306,7 +365,14 @@ const char* kUi = R"JSON({
      "id": "core-form",
      "type": "form",
      "title": "修改 core 配置",
+     "display": "drawer",
+     "trigger": "修改 core 配置",
      "sub": "只改写入位置与命名，不清理已有转储文件",
+     "load": "coredump",
+     "default_from": {
+      "pattern": "pattern",
+      "uses_pid": "uses_pid"
+     },
      "fields": [
       {
        "key": "pattern",
@@ -334,7 +400,7 @@ const char* kUi = R"JSON({
      "id": "core-files",
      "type": "table",
      "title": "转储文件",
-     "sub": "core_pattern 指向目录与 systemd-coredump 的文件；点刷新重新读取",
+     "sub": "core_pattern 指向目录与 systemd-coredump 的文件；点行看完整信息",
      "empty": "还没有转储文件",
      "load": "coredump",
      "data_path": "files",
@@ -358,68 +424,28 @@ const char* kUi = R"JSON({
        "width": 170,
        "format": "time_ms"
       }
-     ]
-    },
-    {
-     "id": "rtc-kv",
-     "type": "kv",
-     "title": "RTC 状态",
-     "sub": "硬件时钟设备、时间与闹钟；手动刷新",
-     "load": "rtc",
-     "load_params": {},
-     "columns": 3,
-     "items": [
-      {
-       "label": "设备",
-       "key": "name",
-       "format": "mono"
-      },
-      {
-       "label": "日期",
-       "key": "date"
-      },
-      {
-       "label": "时间",
-       "key": "time",
-       "format": "mono"
-      },
-      {
-       "label": "时间戳",
-       "key": "since_epoch",
-       "format": "mono"
-      },
-      {
-       "label": "唤醒闹钟",
-       "key": "wakealarm"
-      }
-     ]
-    },
-    {
-     "id": "rtc-actions",
-     "type": "actions",
-     "title": "时钟同步",
-     "items": [
-      {
-       "label": "系统 → RTC",
-       "op": "rtc_sync",
-       "params": {
-        "to": "hw"
-       },
-       "success": "已写入 RTC"
-      },
-      {
-       "label": "RTC → 系统",
-       "op": "rtc_sync",
-       "params": {
-        "to": "system"
-       },
-       "confirm": "会覆盖当前系统时间，继续？",
-       "success": "已从 RTC 恢复",
-       "danger": true
-      }
      ],
-     "hint": "「系统 → RTC」把当前系统时间写入硬件时钟；「RTC → 系统」反之。两者都需要 root 辅助服务。",
-     "sub": "写入硬件时钟或从硬件时钟回读"
+     "row_detail": {
+      "label": "详情",
+      "title": "转储文件 $row.name",
+      "fields": [
+       {
+        "label": "文件",
+        "key": "name",
+        "format": "mono"
+       },
+       {
+        "label": "大小",
+        "key": "size",
+        "format": "bytes"
+       },
+       {
+        "label": "时间",
+        "key": "mtime_ms",
+        "format": "time_ms"
+       }
+      ]
+     }
     }
    ]
   }

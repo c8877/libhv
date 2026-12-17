@@ -91,7 +91,7 @@ const char* kOps = R"JSON([
 ])JSON";
 
 const char* kUi = R"JSON({
- "schema_version": 1,
+ "schema_version": 3,
  "order": 50,
  "category": "运维",
  "title": "网络",
@@ -101,71 +101,11 @@ const char* kUi = R"JSON({
    "label": "地址与路由",
    "cards": [
     {
-     "id": "ip-table",
-     "type": "table",
-     "title": "地址",
-     "sub": "逐接口的 IPv4/IPv6 地址，5 秒刷新",
-     "empty": "没有地址记录",
-     "load": "ip",
-     "load_params": {
-      "scope": "addr"
-     },
-     "data_path": "rows",
-     "page_size": 12,
-     "columns": [
-      {
-       "key": "ifname",
-       "label": "接口",
-       "width": 120,
-       "format": "mono"
-      },
-      {
-       "key": "family",
-       "label": "族",
-       "width": 80
-      },
-      {
-       "key": "address",
-       "label": "地址",
-       "min_width": 180,
-       "format": "mono"
-      },
-      {
-       "key": "prefixlen",
-       "label": "前缀",
-       "width": 80
-      },
-      {
-       "key": "scope",
-       "label": "范围",
-       "width": 100
-      }
-     ],
-     "refresh_ms": 5000,
-     "meta_scope": "ip",
-     "meta_key": "ifname",
-     "actions": [
-      {
-       "label": "删除",
-       "op": "net_addr_del",
-       "params": {
-        "ifname": "$row.ifname",
-        "cidr": "$row.cidr"
-       },
-       "when": {
-        "field": "ifname",
-        "not_equals": "lo"
-       },
-       "danger": true,
-       "confirm": "$row.ifname 上的 $row.cidr 将被删除，管理连接可能中断。"
-      }
-     ]
-    },
-    {
      "id": "link-table",
      "type": "table",
      "title": "网卡",
-     "sub": "链路状态、MTU、速率与收/发计数，5 秒刷新；启用/停用会影响管理连接",
+     "region": "top",
+     "sub": "点选接口后，下方地址/路由/邻居只显示该接口的数据；启用/停用会影响管理连接",
      "load": "ip",
      "load_params": {
       "scope": "link"
@@ -173,6 +113,9 @@ const char* kUi = R"JSON({
      "data_path": "rows",
      "page_size": 12,
      "refresh_ms": 5000,
+     "select": "single",
+     "select_key": "ifname",
+     "auto_select": false,
      "columns": [
       {
        "key": "ifname",
@@ -228,6 +171,52 @@ const char* kUi = R"JSON({
       }
      ],
      "empty": "没有网卡",
+     "row_detail": {
+      "label": "详情",
+      "title": "网卡 $row.ifname",
+      "fields": [
+       {
+        "label": "接口",
+        "key": "ifname",
+        "format": "mono"
+       },
+       {
+        "label": "状态",
+        "key": "state"
+       },
+       {
+        "label": "MTU",
+        "key": "mtu"
+       },
+       {
+        "label": "MAC",
+        "key": "mac",
+        "format": "mono"
+       },
+       {
+        "label": "速率 Mb/s",
+        "key": "speed_mbps"
+       },
+       {
+        "label": "接收字节",
+        "key": "rx_bytes",
+        "format": "bytes"
+       },
+       {
+        "label": "发送字节",
+        "key": "tx_bytes",
+        "format": "bytes"
+       },
+       {
+        "label": "接收错误",
+        "key": "rx_errors"
+       },
+       {
+        "label": "发送错误",
+        "key": "tx_errors"
+       }
+      ]
+     },
      "actions": [
       {
        "label": "启用",
@@ -282,17 +271,80 @@ const char* kUi = R"JSON({
      ]
     },
     {
+     "id": "ip-table",
+     "type": "table",
+     "title": "地址",
+     "sub": "已选接口：$sel.ifname（未选时显示全部）；5 秒刷新",
+     "empty": "没有地址记录",
+     "load": "ip",
+     "load_params": {
+      "scope": "addr"
+     },
+     "data_path": "rows",
+     "page_size": 12,
+     "sel_filter": "ifname",
+     "columns": [
+      {
+       "key": "ifname",
+       "label": "接口",
+       "width": 120,
+       "format": "mono"
+      },
+      {
+       "key": "family",
+       "label": "族",
+       "width": 80
+      },
+      {
+       "key": "address",
+       "label": "地址",
+       "min_width": 180,
+       "format": "mono"
+      },
+      {
+       "key": "prefixlen",
+       "label": "前缀",
+       "width": 80
+      },
+      {
+       "key": "scope",
+       "label": "范围",
+       "width": 100
+      }
+     ],
+     "refresh_ms": 5000,
+     "meta_scope": "ip",
+     "meta_key": "ifname",
+     "actions": [
+      {
+       "label": "删除",
+       "op": "net_addr_del",
+       "params": {
+        "ifname": "$row.ifname",
+        "cidr": "$row.cidr"
+       },
+       "when": {
+        "field": "ifname",
+        "not_equals": "lo"
+       },
+       "danger": true,
+       "confirm": "$row.ifname 上的 $row.cidr 将被删除，管理连接可能中断。"
+      }
+     ]
+    },
+    {
      "id": "route-table",
      "type": "table",
      "title": "路由",
-     "sub": "按 metric 排序；default 为默认路由",
+     "sub": "已选接口：$sel.ifname（未选时显示全部）；按 metric 排序",
+     "empty": "没有路由",
      "load": "ip",
      "load_params": {
       "scope": "route"
      },
      "data_path": "rows",
      "page_size": 12,
-     "refresh_ms": 5000,
+     "sel_filter": "ifname",
      "columns": [
       {
        "key": "dst",
@@ -327,7 +379,7 @@ const char* kUi = R"JSON({
        "phone_hide": true
       }
      ],
-     "empty": "没有路由",
+     "refresh_ms": 5000,
      "actions": [
       {
        "label": "删除",
@@ -347,14 +399,15 @@ const char* kUi = R"JSON({
      "id": "neigh-table",
      "type": "table",
      "title": "邻居",
-     "sub": "ARP/NDP 缓存",
+     "sub": "ARP/NDP 缓存；已选接口：$sel.ifname（未选时显示全部）",
+     "empty": "邻居缓存为空。",
      "load": "ip",
      "load_params": {
       "scope": "neigh"
      },
      "data_path": "rows",
      "page_size": 12,
-     "refresh_ms": 5000,
+     "sel_filter": "ifname",
      "columns": [
       {
        "key": "ip",
@@ -383,16 +436,21 @@ const char* kUi = R"JSON({
        "format": "tag"
       }
      ],
-     "empty": "邻居缓存为空。"
+     "refresh_ms": 5000
     },
     {
      "id": "addr-add",
      "type": "form",
      "title": "添加地址",
+     "display": "drawer",
+     "trigger": "添加地址",
      "sub": "临时生效（重启后丢失）；接口从现有网卡里选",
      "load": "ip",
      "load_params": {
       "scope": "link"
+     },
+     "default_from_sel": {
+      "ifname": "ifname"
      },
      "fields": [
       {
@@ -428,6 +486,8 @@ const char* kUi = R"JSON({
      "id": "route-add",
      "type": "form",
      "title": "添加路由",
+     "display": "drawer",
+     "trigger": "添加路由",
      "sub": "临时路由，重启后失效；目标写 default 或 CIDR",
      "load": "ip",
      "load_params": {
@@ -479,10 +539,15 @@ const char* kUi = R"JSON({
      "id": "iface-rename",
      "type": "form",
      "title": "接口改名",
+     "display": "drawer",
+     "trigger": "接口改名",
      "sub": "依赖旧名字的防火墙、DHCP 与脚本需要同步改",
      "load": "ip",
      "load_params": {
       "scope": "link"
+     },
+     "default_from_sel": {
+      "ifname": "ifname"
      },
      "fields": [
       {
@@ -521,9 +586,10 @@ const char* kUi = R"JSON({
    "label": "连通性",
    "cards": [
     {
-     "id": "ping-form",
-     "type": "form",
+     "id": "ping-console",
+     "type": "console",
      "title": "Ping",
+     "sub": "最多 10 个包，结果保留最近一次",
      "fields": [
       {
        "key": "host",
@@ -536,15 +602,23 @@ const char* kUi = R"JSON({
        "label": "次数",
        "type": "number",
        "min": 1,
-       "max": 10
+       "max": 10,
+       "default": 4
       }
      ],
      "submit": "ping",
      "submit_text": "开始",
-     "sub": "最多 10 个包，结果直接显示在下方",
-     "show_result": true,
-     "result_key": "text",
+     "result_path": "text",
      "result_title": "输出",
+     "presets": [
+      {
+       "label": "网关 192.168.1.1",
+       "set": {
+        "host": "192.168.1.1",
+        "count": 4
+       }
+      }
+     ],
      "result_meta": [
       {
        "label": "目标",
@@ -559,7 +633,8 @@ const char* kUi = R"JSON({
        "label": "丢包",
        "key": "summary"
       }
-     ]
+     ],
+     "empty": "还没有执行 Ping"
     }
    ]
   },
@@ -571,10 +646,15 @@ const char* kUi = R"JSON({
      "id": "net-form",
      "type": "form",
      "title": "静态地址",
-     "sub": "应用后需要确认，否则超时回滚",
+     "display": "drawer",
+     "trigger": "应用静态地址",
+     "sub": "应用后需要确认，否则超时自动回滚；提交成功后底部出现倒计时条",
      "load": "ip",
      "load_params": {
       "scope": "link"
+     },
+     "default_from_sel": {
+      "ifname": "ifname"
      },
      "fields": [
       {
@@ -622,16 +702,32 @@ const char* kUi = R"JSON({
      "submit": "net_static",
      "submit_text": "应用",
      "ai_form": "sysop.network.net_static",
-     "confirm": "会短暂断开网络，随后需要确认，继续？"
+     "confirm": "会短暂断开网络，随后需要确认，继续？",
+     "rollback": {
+      "seconds_key": "rollback_sec",
+      "target_key": "ifname",
+      "keep_op": "net_confirm",
+      "rollback_op": "net_rollback",
+      "keep_text": "保留配置",
+      "rollback_text": "立即回滚",
+      "keep_success": "已保留配置",
+      "rollback_success": "已回滚配置",
+      "rollback_confirm": "立即回滚到上一个可用配置？管理连接可能短暂中断。"
+     }
     },
     {
      "id": "dhcp-form",
      "type": "form",
      "title": "切换到 DHCP",
+     "display": "drawer",
+     "trigger": "切换到 DHCP",
      "sub": "由 DHCP 重新分配地址，同样需要确认保留",
      "load": "ip",
      "load_params": {
       "scope": "link"
+     },
+     "default_from_sel": {
+      "ifname": "ifname"
      },
      "fields": [
       {
@@ -662,27 +758,18 @@ const char* kUi = R"JSON({
      "submit": "net_dhcp",
      "submit_text": "切换",
      "ai_form": "sysop.network.net_dhcp",
-     "confirm": "会释放当前地址并重新获取，可能断开管理连接，继续？"
-    },
-    {
-     "id": "net-act",
-     "type": "actions",
-     "title": "保留/回滚",
-     "sub": "应用后在窗口内点「保留配置」，否则自动回滚",
-     "items": [
-      {
-       "label": "保留配置",
-       "op": "net_confirm",
-       "success": "已保留"
-      },
-      {
-       "label": "回滚",
-       "op": "net_rollback",
-       "danger": true,
-       "confirm": "立即回滚到上一个可用配置？"
-      }
-     ],
-     "hint": "应用静态地址后需要在超时前「保留配置」，否则会自动回滚；也可以立即手动回滚。"
+     "confirm": "会释放当前地址并重新获取，可能断开管理连接，继续？",
+     "rollback": {
+      "seconds_key": "rollback_sec",
+      "target_key": "ifname",
+      "keep_op": "net_confirm",
+      "rollback_op": "net_rollback",
+      "keep_text": "保留配置",
+      "rollback_text": "立即回滚",
+      "keep_success": "已保留配置",
+      "rollback_success": "已回滚配置",
+      "rollback_confirm": "立即回滚到上一个可用配置？管理连接可能短暂中断。"
+     }
     }
    ]
   }

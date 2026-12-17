@@ -42,46 +42,49 @@ const h = require('../lib/harness')
     await h.shot(p, 'ixd-keyboard')
   }
 
-  // ---- 2. 回执：回滚一个不存在的待办配置，失败要留在卡片里并可重试
+  // ---- 2. 回执：抽屉表单提交失败要留在卡片里并可重试
+  // 测试环境没有 root 辅助服务，静态地址应用会失败，正好验证失败回执与重试。
   await open('sysop-net')
   await p.locator('.plg-cats .el-check-tag', { hasText: '配置与回滚' }).first().click()
   await p.waitForTimeout(1000)
-  const act = p.locator('.plg-card').filter({ hasText: '保留/回滚' }).first()
-  await act.locator('button', { hasText: '回滚' }).click()
+  const netCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: '静态地址' }) }).first()
+  await netCard.locator('.plg-drawer-entry button').first().click()
+  await p.waitForSelector('.plg-form-drawer:visible', { timeout: 8000 })
+  const drawer = p.locator('.plg-form-drawer:visible')
+  await drawer.locator('.el-select').first().click()
+  await p.waitForSelector('.el-select-dropdown:visible', { timeout: 8000 })
+  await p.locator('.el-select-dropdown:visible .el-select-dropdown__item').first().click()
+  await p.waitForTimeout(250)
+  await drawer.locator('.el-form-item').filter({ hasText: '地址/前缀' }).locator('input').fill('192.168.99.99/24')
+  await drawer.locator('button', { hasText: '应用' }).click()
   await p.waitForSelector('.el-message-box', { timeout: 8000 })
   await p.locator('.el-message-box__btns button', { hasText: '确定' }).click()
-  await p.waitForSelector('.plg-receipt.is-err', { timeout: 8000 })
+  await p.waitForSelector('.plg-receipt.is-err', { timeout: 20000 })
   const receipt = (await p.locator('.plg-receipt.is-err').innerText()).replace(/\s+/g, ' ')
-  // 测试环境可能先被 root 辅助服务挡住，原因文案不同，但都必须是「动作 + 原因」
-  h.check('失败回执说明动作与原因', /回滚失败：/.test(receipt) && /没有待回滚|root 辅助|root 权限/.test(receipt), receipt)
+  h.check('失败回执说明动作与原因', /失败：/.test(receipt) &&
+    /root 辅助|root 权限|辅助服务/.test(receipt), receipt)
   h.check('失败回执提供重试', (await p.locator('.plg-receipt.is-err button', { hasText: '重试' }).count()) > 0, '')
   await h.shot(p, 'ixd-receipt')
   await p.locator('.plg-receipt.is-err button', { hasText: '重试' }).click()
   await p.waitForSelector('.el-message-box', { timeout: 8000 })
-  h.check('重试危险动作会重新确认', /回滚/.test(await p.locator('.el-message-box').innerText()), '')
+  h.check('重试危险动作会重新确认', /(网络|继续|回滚)/.test(await p.locator('.el-message-box').innerText()), '')
   await p.locator('.el-message-box__btns button', { hasText: '取消' }).click()
   await p.waitForTimeout(300)
 
-  // ---- 3. 日志暂停：有结果后可暂停，暂停期间不再更新
+  // ---- 3. 日志暂停：控制台日志提供暂停/继续跟随（无输出时也可暂停订阅）
   await open('sysop-svc')
-  const logCard = p.locator('.plg-card').filter({ hasText: '日志' }).first()
-  await logCard.locator('button', { hasText: '查看' }).first().click()
-  await p.waitForTimeout(2500)
-  const hasResult = (await logCard.locator('.plg-result').count()) > 0
-  if (!hasResult) {
-    h.skip('日志可暂停跟随', '测试环境没有 root 辅助服务，取不到日志')
-  } else {
-    const pause = logCard.locator('button', { hasText: '暂停跟随' }).first()
-    h.check('日志提供暂停跟随', (await pause.count()) > 0, '')
-    if (await pause.count()) {
-      await pause.click()
-      await p.waitForTimeout(300)
-      h.check('暂停后显示已暂停', /已暂停/.test(await logCard.innerText()), '')
-      await h.shot(p, 'ixd-log-paused')
-      await logCard.locator('button', { hasText: '继续跟随' }).click()
-      await p.waitForTimeout(400)
-      h.check('继续后恢复跟随', !/已暂停/.test(await logCard.innerText()), '')
-    }
+  const logCard = p.locator('.plg-card').filter({ hasText: '服务日志' }).first()
+  await p.waitForTimeout(1800)
+  const pause = logCard.locator('button', { hasText: '暂停跟随' }).first()
+  h.check('日志提供暂停跟随', (await pause.count()) > 0, '')
+  if (await pause.count()) {
+    await pause.click()
+    await p.waitForTimeout(400)
+    h.check('暂停后显示已暂停', /已暂停/.test(await logCard.innerText()), '')
+    await h.shot(p, 'ixd-log-paused')
+    await logCard.locator('button', { hasText: '继续跟随' }).click()
+    await p.waitForTimeout(500)
+    h.check('继续后恢复跟随', !/已暂停/.test(await logCard.innerText()), '')
   }
 
   h.check('交互用例无 JS 错误', errs.length === 0, errs.slice(0, 3))

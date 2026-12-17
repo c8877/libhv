@@ -42,7 +42,7 @@ const char* kOps = R"JSON([
 ])JSON";
 
 const char* kUi = R"JSON({
- "schema_version": 1,
+ "schema_version": 3,
  "order": 20,
  "category": "运维",
  "title": "诊断",
@@ -52,16 +52,18 @@ const char* kUi = R"JSON({
    "label": "诊断",
    "cards": [
     {
-     "id": "diag-form",
-     "type": "form",
-     "title": "执行诊断",
-     "sub": "白名单命令，不经过 shell；结果直接显示在下方",
+     "id": "diag-console",
+     "type": "console",
+     "title": "诊断工具台",
+     "region": "top",
+     "sub": "白名单命令，不经 shell；点常用预设或选诊断项后执行，输出在下方控制台",
      "fields": [
       {
        "key": "cmd",
        "label": "诊断项",
        "type": "select",
        "required": true,
+       "default": "sysinfo",
        "options": [
         {
          "label": "系统概览",
@@ -195,8 +197,7 @@ const char* kUi = R"JSON({
          "label": "内存与交换（free）",
          "value": "free"
         }
-       ],
-       "default": "sysinfo"
+       ]
       },
       {
        "key": "host",
@@ -224,7 +225,8 @@ const char* kUi = R"JSON({
        "label": "行数",
        "type": "number",
        "min": 10,
-       "max": 2000
+       "max": 2000,
+       "default": 200
       },
       {
        "key": "pattern",
@@ -233,12 +235,69 @@ const char* kUi = R"JSON({
        "ai_skip": true
       }
      ],
+     "presets_label": "常用",
+     "presets": [
+      {
+       "label": "系统概览",
+       "set": {
+        "cmd": "sysinfo"
+       }
+      },
+      {
+       "label": "内核日志",
+       "set": {
+        "cmd": "dmesg",
+        "pattern": ""
+       }
+      },
+      {
+       "label": "最近日志",
+       "set": {
+        "cmd": "journal"
+       }
+      },
+      {
+       "label": "磁盘占用",
+       "set": {
+        "cmd": "df"
+       }
+      },
+      {
+       "label": "监听端口",
+       "set": {
+        "cmd": "sockets"
+       }
+      },
+      {
+       "label": "进程列表",
+       "set": {
+        "cmd": "ps"
+       }
+      },
+      {
+       "label": "内存与交换",
+       "set": {
+        "cmd": "free"
+       }
+      },
+      {
+       "label": "中断统计",
+       "set": {
+        "cmd": "interrupts"
+       }
+      },
+      {
+       "label": "内核模块",
+       "set": {
+        "cmd": "modules"
+       }
+      }
+     ],
      "submit": "diag",
      "submit_text": "执行",
      "ai_form": "sysop.diag.diag_cmd",
-     "show_result": true,
-     "result_key": "text",
      "result_title": "诊断输出",
+     "result_path": "text",
      "result_meta": [
       {
        "label": "命令",
@@ -248,13 +307,15 @@ const char* kUi = R"JSON({
        "label": "退出码",
        "key": "exit_code"
       }
-     ]
+     ],
+     "empty": "还没有执行诊断"
     },
     {
-     "id": "strace-form",
-     "type": "form",
-     "title": "跟踪进程",
-     "sub": "附加到已有进程；结果直接显示在下方",
+     "id": "strace-console",
+     "type": "console",
+     "title": "strace 跟踪",
+     "region": "top",
+     "sub": "附加到已有进程；按秒数自动结束。PID 可在「进程」插件里查看",
      "fields": [
       {
        "key": "pid",
@@ -267,7 +328,8 @@ const char* kUi = R"JSON({
        "label": "时长（秒）",
        "type": "number",
        "min": 1,
-       "max": 20
+       "max": 20,
+       "default": 5
       },
       {
        "key": "lines",
@@ -275,6 +337,7 @@ const char* kUi = R"JSON({
        "type": "number",
        "min": 20,
        "max": 800,
+       "default": 200,
        "placeholder": "200"
       },
       {
@@ -287,9 +350,8 @@ const char* kUi = R"JSON({
      "submit_text": "开始跟踪",
      "ai_form": "sysop.diag.strace",
      "confirm": "strace 会显著拖慢目标进程，确认继续？",
-     "show_result": true,
-     "result_key": "lines",
      "result_title": "系统调用",
+     "result_path": "lines",
      "result_meta": [
       {
        "label": "PID",
@@ -299,7 +361,8 @@ const char* kUi = R"JSON({
        "label": "行数",
        "key": "total_lines"
       }
-     ]
+     ],
+     "empty": "还没有跟踪结果"
     }
    ]
   }

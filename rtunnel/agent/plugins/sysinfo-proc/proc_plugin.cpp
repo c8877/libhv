@@ -128,7 +128,7 @@ const char* kOps = R"JSON([
 ])JSON";
 
 const char* kUi = R"JSON({
- "schema_version": 1,
+ "schema_version": 3,
  "order": 70,
  "category": "快照",
  "title": "进程",
@@ -139,14 +139,16 @@ const char* kUi = R"JSON({
    "cards": [
     {
      "id": "proc-sum",
-     "type": "kv",
+     "type": "stats",
      "title": "系统负载",
+     "region": "top",
+     "sub": "进程计数、内存与负载；每 5 秒刷新",
      "load": "list",
      "load_params": {
       "page": 1,
       "page_size": 1
      },
-     "columns": 2,
+     "refresh_ms": 5000,
      "items": [
       {
        "label": "进程总数",
@@ -154,7 +156,8 @@ const char* kUi = R"JSON({
       },
       {
        "label": "运行中",
-       "key": "summary.running"
+       "key": "summary.running",
+       "tone": "ok"
       },
       {
        "label": "睡眠",
@@ -166,17 +169,18 @@ const char* kUi = R"JSON({
       },
       {
        "label": "僵尸",
-       "key": "summary.zombie"
+       "key": "summary.zombie",
+       "tone": "warn"
       },
       {
-       "label": "内存已用",
+       "label": "内存已用 / 总量",
        "key": "summary.mem_used_kb",
-       "format": "kbytes"
-      },
-      {
-       "label": "内存总量",
-       "key": "summary.mem_total_kb",
-       "format": "kbytes"
+       "percent_of": "summary.mem_total_kb",
+       "format": "kbytes",
+       "sub_key": "summary.mem_total_kb",
+       "sub_format": "kbytes",
+       "warn_at": 80,
+       "danger_at": 92
       },
       {
        "label": "负载 1 分钟",
@@ -201,6 +205,7 @@ const char* kUi = R"JSON({
      "id": "proc-rows",
      "type": "table",
      "title": "进程列表",
+     "sub": "点行看详情；行内发信号（由 sysop-proc 执行）；按 CPU 默认排序",
      "load": "list",
      "load_params": {
       "sort": "cpu",
@@ -209,6 +214,9 @@ const char* kUi = R"JSON({
      },
      "data_path": "entries",
      "page_size": 15,
+     "select": "single",
+     "select_key": "pid",
+     "auto_select": false,
      "columns": [
       {
        "key": "pid",
@@ -272,7 +280,6 @@ const char* kUi = R"JSON({
        "phone_hide": true
       }
      ],
-     "sub": "按 CPU 默认排序；行内可控信号（由 sysop-proc 执行）",
      "empty": "没有匹配的进程",
      "search": {
       "server": true,
@@ -294,6 +301,76 @@ const char* kUi = R"JSON({
       "threads": "threads",
       "state": "state",
       "start_ms": "start"
+     },
+     "row_detail": {
+      "label": "详情",
+      "title": "进程 $row.comm（PID $row.pid）",
+      "op": "detail",
+      "params": {
+       "pid": "$row.pid"
+      },
+      "fields": [
+       {
+        "label": "PID",
+        "key": "pid",
+        "format": "mono"
+       },
+       {
+        "label": "名称",
+        "key": "comm",
+        "format": "mono"
+       },
+       {
+        "label": "用户",
+        "key": "user"
+       },
+       {
+        "label": "状态",
+        "key": "state_text"
+       },
+       {
+        "label": "父 PID",
+        "key": "ppid"
+       },
+       {
+        "label": "线程",
+        "key": "threads"
+       },
+       {
+        "label": "命令行",
+        "key": "cmd",
+        "format": "mono"
+       },
+       {
+        "label": "可执行文件",
+        "key": "exe",
+        "format": "mono"
+       },
+       {
+        "label": "工作目录",
+        "key": "cwd",
+        "format": "mono"
+       },
+       {
+        "label": "常驻内存",
+        "key": "rss_kb",
+        "format": "kbytes"
+       },
+       {
+        "label": "虚拟内存",
+        "key": "vsz_kb",
+        "format": "kbytes"
+       },
+       {
+        "label": "CPU 时间（秒）",
+        "key": "cpu_sec"
+       },
+       {
+        "label": "启动时间",
+        "key": "start_ms",
+        "format": "time_ms"
+       }
+      ]
      },
      "actions": [
       {
@@ -345,10 +422,17 @@ const char* kUi = R"JSON({
      "action_width": 250
     },
     {
-     "id": "proc-detail",
+     "id": "proc-signal",
      "type": "form",
-     "title": "进程详情",
-     "sub": "输 PID 查看命令行、工作目录、线程与内存占用",
+     "title": "自定义信号",
+     "display": "drawer",
+     "region": "top",
+     "trigger": "发送自定义信号",
+     "disabled_without_sel": true,
+     "sub": "针对列表中选中的进程（PID $sel.pid）；列表动作里没有的信号在这里发，由 sysop-proc 执行",
+     "default_from_sel": {
+      "pid": "pid"
+     },
      "fields": [
       {
        "key": "pid",
@@ -356,25 +440,6 @@ const char* kUi = R"JSON({
        "type": "number",
        "required": true,
        "min": 1,
-       "placeholder": "1234"
-      }
-     ],
-     "submit": "detail",
-     "submit_text": "查看",
-     "show_result": true,
-     "result_title": "详情"
-    },
-    {
-     "id": "proc-signal",
-     "type": "form",
-     "title": "自定义信号",
-     "sub": "列表里没有的动作在这里发；由 sysop-proc 执行",
-     "fields": [
-      {
-       "key": "pid",
-       "label": "PID",
-       "type": "number",
-       "required": true,
        "placeholder": "1234"
       },
       {

@@ -56,6 +56,8 @@
 | `tree` | 目录占用（扁平快照 + 逐层进入） | `filter`（挂载点）、`lazy`、`options_load` |
 | `stream` | 串口/实时输出这类持续字节流 | `stream.op`、`fields`（端口/波特率）、`allow_input` |
 | `chart` | 时间序列曲线（监控采样） | `config_op`、`points_op`、`latest_op`、`refresh_ms`、`storage_key`、`readonly_local` |
+| `stats` | 顶部概览指标条（数值+单位+占比条） | `items:[{label,key,format,unit,tone,percent_of,sub_key,sub_format}]`、`stats_cols` |
+| `console` | 工具台/日志/命令输出（等宽、复制、暂停、清空） | `fields`、`presets`、`submit`、`load`+`refresh_ms`、`result_path`、`result_meta` |
 | `html` | 预留，不鼓励 | — |
 
 约定：
@@ -84,9 +86,37 @@
   `client: "deploy_host"`，参数同样支持 `$row.*`。`perm` 声明它需要的权限，没权限就不渲染。
   设备侧插件不应该知道 relay 的部署接口，这条边界由渲染器转成页面事件。
 
-### 3.1 版本协商
+### 3.1 页面原语（schema v3）
 
-`kUi` 顶层写 `"schema_version": 2`（缺省按 1 处理；`chart` 卡片与 `table.row_edit` 需要 2）。三层各管一段：
+- **分区与主从布局**：卡片写 `region: "top" | "main" | "side" | "bar"`。同组有 `side` 卡片时
+  渲染成「主区 + 侧区」两列（窄屏自动上下堆叠）；`top`/`bar` 占整行，否则保持原有两列网格。
+- **选择联动（`selection`）**：表格写 `select: "single"`（可选 `select_key`、`auto_select`），
+  点行后把该行设为页面选择态；其它卡片的 `params` / `load_params` / `confirm` / `sub`
+  可用 `$sel.<field>` 引用，`sel_filter: "<field>"` 按选中行同名字段本地过滤列表。
+  选中变化会重新订阅引用 `$sel` 的卡片（右侧日志/详情随之切换）。
+- **行详情（`table.row_detail`）**：`{label, title, op, params, fields}`。点行或「详情」
+  按钮打开右侧抽屉，`op` 返回的数据按 `fields`（`{label,key,format}`）渲染成键值；
+  不写 `op` 时直接展示行本身字段。`params` 支持 `$row.*`。
+- **抽屉表单（`form.display: "drawer"`）**：修改类表单项在页面上只显示一行入口
+  （`trigger` 文本 + 按钮），点击后打开抽屉表单；`disabled_without_sel` 要求在列表中
+  先选中对象，`default_from_sel` 把选中行字段预填到表单字段。失败时回执留在抽屉内，
+  成功才关闭并刷新卡片；需要 `AI 辅助` 的整表/字段级 ✦ 与普通表单一致。
+- **控制台（`type: "console"`）**：两种模式——① 提交型（`fields` + `submit` + 可选
+  `presets:[{label,set,params}]`，适合诊断/Ping/strace），② 订阅型（`load` + `refresh_ms`,
+  可 `requires_sel`，适合服务日志）。输出文本取 `result_path`（缺省 `text`，数组按行拼接；
+  没有文本字段时把结构化结果按 JSON 展示），支持刷新/清空/复制与暂停跟随。
+- **统计条（`type: "stats"`）**：数值格式化沿用 `format`（`bytes/kbytes/duration/bool/tag/mono`）；
+  项写 `percent_of` 时按两字段比值渲染进度条（`warn_at`/`danger_at` 着色），
+  `sub_key` 显示次要数值。表格列与 stats 项都支持 `format: "progress"`（条 + 百分比）。
+- **回滚倒计时（`form.rollback`）**：危险配置提交成功且结果里有 `seconds_key`（缺省
+  `rollback_sec`）时，页面底部固定显示倒计时条，带 `keep_op` / `rollback_op` 两个具名
+  按钮（`keep_text`/`rollback_text`/`confirm`），到期自动消失；成功后刷新本页卡片。
+- 分区卡片顺序、`$sel` 订阅、抽屉与回执细节见 `plugin-redesign.md` §5。
+
+### 3.2 版本协商
+
+`kUi` 顶层写 `"schema_version": 3`（缺省按 1 处理；`chart`/`table.row_edit` 需要 2，
+`stats`/`console`/`row_detail`/选择联动/抽屉表单/`rollback` 需要 3）。三层各管一段：
 
 | 层 | 行为 |
 |---|---|

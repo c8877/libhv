@@ -1,10 +1,10 @@
 {
   "id": "sysop-net",
   "name": "网络",
-  "version": "1.2.13",
+  "version": "1.2.14",
   "arch": "all",
   "description": "地址与路由、连通性测试、静态/DHCP 切换与回滚",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "页签名称改为「网络」"
+  "changelog": "界面改为接口选中过滤、抽屉配置与回滚倒计时条"
 }

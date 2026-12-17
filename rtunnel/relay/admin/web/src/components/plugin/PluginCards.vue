@@ -1,10 +1,10 @@
 <template>
-  <div class="plg-cards">
-    <section v-for="c in cards" v-show="showCard(c)" :key="cardKey(c)"
-             class="plg-card" :class="{ 'plg-span-2': cardSpan(c) === 2 }">
+  <div class="plg-cards" :class="{ 'plg-has-side': hasSideCards }">
+    <section v-for="c in orderedCards" v-show="showCard(c)" :key="cardKey(c)"
+             class="plg-card" :class="[cardSpan(c) === 2 && !hasSideCards ? 'plg-span-2' : '', 'region-' + (c.region || 'main')]">
       <div class="plg-card-h">
         <span class="plg-card-t">{{ c.title || '' }}</span>
-        <span v-if="subOf(c)" class="plg-sub">{{ subOf(c) }}</span>
+        <span v-if="subOf(c)" class="plg-sub">{{ selText(subOf(c)) }}</span>
         <span class="spacer" />
         <el-tag v-if="c.tag" size="small" effect="plain">{{ c.tag }}</el-tag>
         <!-- 变体：同一张表的几种数据源（TCP/UDP/UNIX），切换只换 scope 与列，不新增卡片 -->
@@ -23,7 +23,7 @@
         <!-- 刷新走 trigger：复用已有订阅，只让服务端立刻重取一次，不新建连接 -->
         <span v-if="c.refresh_ms && st(c).ts" class="plg-hint plg-ts">更新于 {{ clock(st(c).ts) }}</span>
         <el-tag v-if="st(c).link === 'down'" size="small" type="warning" effect="plain">通道重连中</el-tag>
-        <el-button v-if="(c.load || c.type === 'chart') && !c.no_refresh && !(c.type === 'tree' && !st(c).started)" size="small"
+        <el-button v-if="(c.load || c.type === 'chart') && c.type !== 'console' && !c.no_refresh && !(c.type === 'tree' && !st(c).started)" size="small"
                    :loading="st(c).loading" @click="onRefresh(c)">刷新</el-button>
       </div>
 
@@ -42,7 +42,23 @@
                 :title="st(c).err" :description="errHint(st(c).err)" />
 
       <div v-loading="st(c).loading" class="plg-card-body">
-        <template v-if="c.type === 'kv'">
+        <template v-if="c.type === 'stats'">
+          <el-skeleton v-if="st(c).loading && !st(c).data" :rows="2" animated class="plg-skeleton" />
+          <div v-else class="plg-stats" :style="c.stats_cols ? { gridTemplateColumns: 'repeat(' + c.stats_cols + ', minmax(0, 1fr))' } : null">
+            <div v-for="it in c.items || []" :key="it.key" class="plg-stat" :class="it.tone ? 'tone-' + it.tone : ''">
+              <div class="plg-stat-l">{{ it.label }}</div>
+              <div class="plg-stat-v">
+                <span :class="{ mono: it.format === 'mono' }">{{ fmt(vget(st(c).data, it.key), it.format, it) }}</span>
+                <small v-if="it.unit">{{ it.unit }}</small>
+              </div>
+              <el-progress v-if="it.percent_of || it.format === 'progress'" :percentage="statPct(c, it)"
+                           :show-text="false" :stroke-width="6" :status="pctStatus(statPct(c, it), it)" class="plg-stat-bar" />
+              <div v-if="it.sub_key" class="plg-stat-s">{{ fmt(vget(st(c).data, it.sub_key), it.sub_format || it.format, it) }}</div>
+            </div>
+          </div>
+        </template>
+
+        <template v-else-if="c.type === 'kv'">
           <!-- 加载中显示骨架而不是一排「—」：一行横杠看起来像设备返回了空值 -->
           <el-skeleton v-if="st(c).loading && !st(c).data" :rows="Math.max(2, Math.ceil((c.items || []).length / kvColumns(c)))"
                        animated class="plg-skeleton" />
@@ -87,7 +103,9 @@
                     :style="phoneTableStyle(c)"
                     :max-height="c.max_height || 460"
                     :default-sort="c.default_sort || undefined"
-                    :row-class-name="({ rowIndex }) => rowClass(c, rowIndex)"
+                    :highlight-current-row="!!c.select"
+                    :row-class-name="({ row, rowIndex }) => tableRowClass(c, row, rowIndex)"
+                    @row-click="(row, column, event) => onRowClick(c, row, event)"
                     @sort-change="(e) => onSort(c, e)">
             <template v-for="col in tableCols(c)" :key="col.key">
               <!-- 列少时用一条空白列吃掉剩余宽度，数据列保持紧凑，不会全挤到最右边 -->
@@ -96,11 +114,16 @@
                                :width="col.key === flexKey(c) ? undefined : colW(col)"
                                :min-width="col.key === flexKey(c) ? (colMW(col) || colW(col) || 160) : (colMW(col) || 120)"
                                :sortable="col.sortable === false ? false : 'custom'"
-                               :align="col.align || (col.format === 'percent' || col.format === 'bytes' || col.format === 'kbytes' ? 'right' : 'left')"
+                               :align="col.align || (col.format === 'percent' || col.format === 'progress' || col.format === 'bytes' || col.format === 'kbytes' ? 'right' : 'left')"
                                show-overflow-tooltip>
                 <template #default="{ row }">
                   <el-tag v-if="col.format === 'tag'" size="small" effect="plain"
                           :type="tagType(row[col.key])">{{ fmt(row[col.key], col.format, col) }}</el-tag>
+                  <div v-else-if="col.format === 'progress'" class="plg-prog-cell">
+                    <el-progress :percentage="pctNumber(row[col.key])" :show-text="false" :stroke-width="6"
+                                 :status="pctStatus(pctNumber(row[col.key]), col)" class="plg-prog-bar" />
+                    <span class="plg-prog-txt">{{ fmt(row[col.key], 'percent', col) }}</span>
+                  </div>
                   <!-- 管理台给设备条目起的名字：原名保留在括号里，避免改完认不出是哪一项 -->
                   <div v-else-if="col.key === '__meta' || (col.key === c.meta_key && metaOf(c, row))" class="plg-meta-cell">
                     <span>{{ metaLabel(c, row, col.key === '__meta' ? metaKeyOf(c, row) : row[col.key]) }}</span>
@@ -125,8 +148,9 @@
                                         :disabled="!opAllowed(c, a)">
                         {{ a.label }}
                       </el-dropdown-item>
-                      <el-dropdown-item v-if="canEditRow(c)" :command="EDIT_CMD" divided>编辑</el-dropdown-item>
-                      <el-dropdown-item v-if="canMetaRow(c, row)" :command="META_CMD" :divided="!canEditRow(c)">标注</el-dropdown-item>
+                      <el-dropdown-item v-if="c.row_detail" :command="DETAIL_CMD" divided>{{ (c.row_detail.label || '详情') }}</el-dropdown-item>
+                      <el-dropdown-item v-if="canEditRow(c)" :command="EDIT_CMD" :divided="!c.row_detail">编辑</el-dropdown-item>
+                      <el-dropdown-item v-if="canMetaRow(c, row)" :command="META_CMD" :divided="!c.row_detail && !canEditRow(c)">标注</el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
@@ -137,6 +161,8 @@
                              @click="runAction(c, a, row)">
                     {{ a.label }}
                   </el-button>
+                  <el-button v-if="c.row_detail" link size="small" type="primary"
+                             @click="onRowClick(c, row, null)">{{ (c.row_detail.label || '详情') }}</el-button>
                   <el-button v-if="canEditRow(c)" link size="small" type="primary"
                              @click="openRowEdit(c, row)">编辑</el-button>
                   <el-button v-if="canMetaRow(c, row)" link size="small" @click="openMeta(c, row)">标注</el-button>
@@ -208,6 +234,19 @@
             共 {{ treeInfo(c).entries }} 项 · {{ fmt(treeInfo(c).bytes, 'bytes') }}
             <template v-if="treeInfo(c).state === 'running'">· 扫描中，列表会继续刷新</template>
             <template v-else-if="treeInfo(c).truncated">· 结果已截断</template>
+          </div>
+        </template>
+
+        <template v-else-if="c.type === 'form' && c.display === 'drawer'">
+          <div class="plg-drawer-entry">
+            <span class="plg-hint">{{ selText(c.sub || '') }}</span>
+            <span class="spacer" />
+            <span v-if="!opAllowed(c, { op: c.submit })" class="plg-hint">
+              {{ isLocal ? '本地页只读' : '需要写权限' }}
+            </span>
+            <el-button type="primary" size="small"
+                       :disabled="!available || !opAllowed(c, { op: c.submit }) || (c.disabled_without_sel && !selection.row)"
+                       @click="openFormDrawer(c)">{{ selText(c.trigger || c.title || '修改') }}</el-button>
           </div>
         </template>
 
@@ -336,6 +375,59 @@
           </div>
         </template>
 
+        <template v-else-if="c.type === 'console'">
+          <div v-if="!consoleReady(c)" class="plg-hint plg-console-empty">
+            {{ c.empty || '请先在左侧列表中选择一项' }}
+          </div>
+          <template v-else>
+            <div v-if="(c.fields || []).length" class="plg-console-bar">
+              <template v-for="f in visibleFields(c)" :key="f.key">
+                <span class="plg-hint">{{ f.label }}</span>
+                <el-select v-if="f.type === 'select'" v-model="st(c).form[f.key]" size="small" class="plg-console-field"
+                           :placeholder="f.placeholder || '选择'">
+                  <el-option v-for="o in optionsOf(c, f)" :key="o.value" :label="o.label" :value="o.value" />
+                </el-select>
+                <el-input-number v-else-if="f.type === 'number'" v-model="st(c).form[f.key]" size="small"
+                                 :min="f.min" :max="f.max" controls-position="right" class="plg-console-num" />
+                <el-switch v-else-if="f.type === 'switch'" v-model="st(c).form[f.key]" />
+                <el-input v-else v-model="st(c).form[f.key]" size="small" clearable class="plg-console-field"
+                          :placeholder="f.placeholder || ''" />
+              </template>
+              <el-button v-if="c.submit" type="primary" size="small" :loading="st(c).console.running"
+                         :disabled="!opAllowed(c, { op: c.submit }) || !available"
+                         @click="runConsole(c, null, true)">{{ c.submit_text || '执行' }}</el-button>
+              <AiAssist v-if="c.ai_form" mode="form" :form-key="c.ai_form" :devid="devid"
+                        :fields="aiFieldsOf(c)" :values="st(c).form" :context="aiContext(c)"
+                        @apply="applyAi(c, $event)" />
+            </div>
+            <div v-if="(c.presets || []).length" class="plg-console-presets">
+              <el-tag v-if="c.presets_label" size="small" type="info" effect="plain" class="plg-presets-label">{{ c.presets_label }}</el-tag>
+              <el-button v-for="pr in c.presets" :key="pr.label" size="small" plain
+                         :disabled="!opAllowed(c, { op: c.submit }) || !available"
+                         @click="runConsole(c, pr, false)">{{ pr.label }}</el-button>
+            </div>
+            <div class="plg-console-head">
+              <span class="plg-sub">{{ c.result_title || '输出' }}</span>
+              <el-tag v-for="m in c.result_meta || []" :key="m.key" size="small" effect="plain">
+                {{ m.label }}{{ consoleMetaVal(c, m) }}
+              </el-tag>
+              <span v-if="consoleAt(c)" class="plg-hint">{{ clock(consoleAt(c)) }}</span>
+              <span class="spacer" />
+              <el-tag v-if="c.load && c.refresh_ms && st(c).console.paused" size="small" type="info" effect="plain">已暂停</el-tag>
+              <el-button v-if="c.load && c.refresh_ms" link size="small" @click="toggleConsolePause(c)">
+                {{ st(c).console.paused ? '继续跟随' : '暂停跟随' }}
+              </el-button>
+              <el-button link size="small" :loading="st(c).loading || st(c).console.running" @click="consoleRefresh(c)">刷新</el-button>
+              <el-button link size="small" @click="consoleClear(c)">清空</el-button>
+              <el-button link type="primary" size="small" :disabled="!consoleOutput(c)"
+                         @click="copyText(consoleOutput(c))">复制</el-button>
+            </div>
+            <pre v-if="consoleOutput(c)" class="plg-pre plg-console-out">{{ consoleOutput(c) }}</pre>
+            <el-empty v-else-if="!st(c).loading && !st(c).console.running && !consoleErr(c)"
+                      :description="c.empty || '没有输出'" :image-size="40" />
+          </template>
+        </template>
+
         <template v-else-if="c.type === 'stream'">
           <!-- 流式通道：串口控制台这类需要持续收发的场景，不再靠轮询或单次取 N 行 -->
           <div class="plg-stream-bar">
@@ -437,8 +529,10 @@
 
         <div v-else-if="c.type !== 'html'" class="plg-hint">未知卡片类型：{{ c.type }}</div>
 
-        <!-- 动作回执：toast 只负责瞬时提示，这里留下「做了什么、成没成、能不能重试」 -->
-        <div v-if="st(c).receipt" class="plg-receipt" :class="st(c).receipt.ok ? 'is-ok' : 'is-err'">
+        <!-- 动作回执：toast 只负责瞬时提示，这里留下「做了什么、成没成、能不能重试」；
+             抽屉表单失败时回执显示在抽屉里（卡片被遮住），只保留一份避免重复播报 -->
+        <div v-if="st(c).receipt && !(c.type === 'form' && c.display === 'drawer' && formDlg.open && formDlg.card === c)"
+             class="plg-receipt" :class="st(c).receipt.ok ? 'is-ok' : 'is-err'">
           <span class="plg-receipt-dot" />
           <span class="plg-receipt-t">{{ st(c).receipt.text }}</span>
           <span class="plg-hint">{{ clock(st(c).receipt.at) }}</span>
@@ -448,6 +542,92 @@
         </div>
       </div>
     </section>
+
+    <!-- 危险配置回滚条：提交成功后在倒计时内「保留 / 回滚」，固定可见 -->
+    <div v-if="activeRollback" class="plg-rollbar" role="status">
+      <span class="plg-rollbar-ico">!</span>
+      <span class="plg-rollbar-txt">
+        配置已应用<template v-if="activeRollback.r.target">（{{ activeRollback.r.target }}）</template>，
+        <b>{{ activeRollback.r.remaining }}s</b> 后自动回滚
+      </span>
+      <span class="spacer" />
+      <el-button size="small" type="primary" @click="doRollbackOp(activeRollback.c, 'keep')">
+        {{ activeRollback.r.cfg.keep_text || '保留配置' }}
+      </el-button>
+      <el-button size="small" type="danger" plain @click="doRollbackOp(activeRollback.c, 'rollback')">
+        {{ activeRollback.r.cfg.rollback_text || '立即回滚' }}
+      </el-button>
+    </div>
+
+    <!-- 行详情抽屉：row_detail 声明字段与 detail_op，点行/详情打开 -->
+    <el-drawer v-model="detailDlg.open" :title="detailDlg.title" :size="isPhone ? '100%' : '460px'"
+               append-to-body class="plg-detail-drawer">
+      <div v-loading="detailDlg.loading" class="plg-detail-body">
+        <el-alert v-if="detailDlg.err" type="error" :closable="false" show-icon :title="detailDlg.err" />
+        <el-descriptions v-else-if="detailDlg.data" :column="1" border size="small" label-width="110px" class="plg-kv">
+          <el-descriptions-item v-for="f in detailFieldList()" :key="f.key" :label="f.label">
+            <span :class="{ mono: f.format === 'mono' }">{{ detailValue(f) }}</span>
+          </el-descriptions-item>
+        </el-descriptions>
+        <el-empty v-else-if="!detailDlg.loading" description="没有详情" :image-size="46" />
+      </div>
+    </el-drawer>
+
+    <!-- 抽屉表单：修改类配置点入口才展开，按当前值/选中行预填 -->
+    <el-drawer v-model="formDlg.open" :title="formDlg.title" :size="isPhone ? '100%' : '460px'"
+               append-to-body class="plg-form-drawer">
+      <template v-if="formDlg.card">
+        <el-form :ref="(el) => setFormRef(formDlg.card, el)" :model="st(formDlg.card).form"
+                 :rules="rulesOf(formDlg.card)" label-width="96px" class="plg-form" @submit.prevent>
+          <el-form-item v-for="f in visibleFields(formDlg.card)" :key="f.key" :label="f.label" :prop="f.key">
+            <div class="plg-field-row">
+              <el-radio-group v-if="f.type === 'radio'" v-model="st(formDlg.card).form[f.key]">
+                <el-radio-button v-for="o in optionsOf(formDlg.card, f)" :key="o.value" :value="o.value">{{ o.label }}</el-radio-button>
+              </el-radio-group>
+              <el-select v-else-if="f.type === 'multi_select'" v-model="st(formDlg.card).form[f.key]"
+                         multiple collapse-tags collapse-tags-tooltip class="plg-field" :placeholder="f.placeholder || '可多选'">
+                <el-option v-for="o in optionsOf(formDlg.card, f)" :key="o.value" :label="o.label" :value="o.value" />
+              </el-select>
+              <el-select v-else-if="f.type === 'select'" v-model="st(formDlg.card).form[f.key]"
+                         :placeholder="f.placeholder || '请选择'" filterable clearable class="plg-field">
+                <el-option v-for="o in optionsOf(formDlg.card, f)" :key="o.value" :label="o.label" :value="o.value" />
+              </el-select>
+              <el-switch v-else-if="f.type === 'switch'" v-model="st(formDlg.card).form[f.key]" />
+              <el-input-number v-else-if="f.type === 'number'" v-model="st(formDlg.card).form[f.key]"
+                               :min="f.min" :max="f.max" controls-position="right" class="plg-num" />
+              <el-input v-else-if="f.type === 'textarea'" v-model="st(formDlg.card).form[f.key]" type="textarea"
+                        :rows="f.rows || 3" :placeholder="f.placeholder || ''" class="plg-field" />
+              <el-input v-else v-model="st(formDlg.card).form[f.key]" :placeholder="f.placeholder || '请输入'"
+                        clearable class="plg-field" />
+              <AiAssist v-if="aiFormOf(formDlg.card, f)" mode="field" :form-key="aiFormOf(formDlg.card, f)"
+                        :devid="devid" :fields="aiFieldsOf(formDlg.card)" :values="st(formDlg.card).form"
+                        :context="aiContext(formDlg.card)" :focus="aiFocusOf(f)" @apply="applyAi(formDlg.card, $event)" />
+            </div>
+            <div v-if="f.hint" class="plg-hint">{{ f.hint }}</div>
+          </el-form-item>
+        </el-form>
+        <div v-if="st(formDlg.card).receipt" class="plg-receipt plg-drawer-receipt"
+             :class="st(formDlg.card).receipt.ok ? 'is-ok' : 'is-err'">
+          <span class="plg-receipt-dot" />
+          <span class="plg-receipt-t">{{ st(formDlg.card).receipt.text }}</span>
+          <span class="spacer" />
+          <el-button v-if="st(formDlg.card).receipt.retry" link type="primary" size="small"
+                     @click="retryReceipt(formDlg.card)">重试</el-button>
+          <el-button link size="small" @click="st(formDlg.card).receipt = null">关闭</el-button>
+        </div>
+        <div class="plg-drawer-acts">
+          <AiAssist v-if="formDlg.card.ai_form" mode="form" :form-key="formDlg.card.ai_form" :devid="devid"
+                    :fields="aiFieldsOf(formDlg.card)" :values="st(formDlg.card).form"
+                    :context="aiContext(formDlg.card)" @apply="applyAi(formDlg.card, $event)" />
+          <span v-if="formDlg.card.confirm" class="plg-hint">{{ selText(formDlg.card.confirm) }}</span>
+          <span class="spacer" />
+          <el-button @click="formDlg.open = false">取消</el-button>
+          <el-button type="primary" :loading="st(formDlg.card).saving"
+                     :disabled="!opAllowed(formDlg.card, { op: formDlg.card.submit })"
+                     @click="submitForm(formDlg.card)">{{ formDlg.card.submit_text || '保存' }}</el-button>
+        </div>
+      </template>
+    </el-drawer>
 
     <!-- 通用行编辑：schema 用 row_edit 声明字段与保存 op，弹窗由 el-form 按字段渲染 -->
     <el-dialog v-model="rowEditDlg.open" :title="rowEditDlg.title" width="440px" append-to-body class="plg-row-edit-dlg">
@@ -514,8 +694,17 @@ const props = defineProps({
   // 插件未加载时不去调用 op（只会得到一串「未加载」错误），只渲染静态结构
   available: { type: Boolean, default: true },
 })
+// 卡片分区：top/bar 全宽，side 在右列，其余为 main。默认全部 main（兼容旧 schema）。
+const hasSideCards = computed(() => (props.cards || []).some((c) => c.region === 'side'))
+const orderedCards = computed(() => {
+  const rank = (c) => (c.region === 'bar' ? 0 : c.region === 'top' ? 1 : c.region === 'side' ? 3 : 2)
+  return (props.cards || []).slice().sort((a, b) => rank(a) - rank(b))
+})
 const { isPhone } = useBreakpoint()
 const state = reactive({})
+// 页面选择态：列表（select:"single" / row_detail）选中一行后，同页其它卡片可
+// 用 $sel.<field> 引用它（服务→日志、接口→地址/路由、进程→信号抽屉）。
+const selection = reactive({ row: null, from: '', key: '', field: '' })
 const formRefs = {}
 const tableWraps = {}
 const kbMenus = {}
@@ -554,6 +743,10 @@ function st(c) {
       stream: { on: false, connecting: false, ro: false, err: '', buf: '', hex: false, raw: [], rawLen: 0, input: '' },
       // 图表卡片：配置、选中指标与进程名缓存（点位统一放在 shared/metrics.js）
       chart: { cfg: null, selected: [], loading: false, err: '', loaded: false, procNames: {}, subSpec: '' },
+      // 控制台卡片：输出文本、元信息与运行状态（load 模式或 submit 模式共用）
+      console: { out: '', meta: null, err: '', running: false, at: 0, paused: false, touched: false },
+      // 表单提交成功后的回滚倒计时（网络地址应用等危险配置）
+      rollback: null,
     }
   }
   return state[key]
@@ -646,7 +839,20 @@ function onVariant(c) {
 function cardParams(c, extra) {
   const s = st(c)
   const v = variantOf(c)
-  const out = Object.assign({}, c.params || {}, c.load_params || {}, (v && v.load_params) || {}, extra || {})
+  const raw = Object.assign({}, c.params || {}, c.load_params || {}, (v && v.load_params) || {}, extra || {})
+  // $sel.<field> 引用页面选中行；未选中时值为 undefined，发给插件前去掉
+  const out = {}
+  for (const k of Object.keys(raw)) {
+    const rv = resolveVal(raw[k], null)
+    if (rv !== undefined && rv !== null && rv !== '') out[k] = rv
+    else if (raw[k] !== undefined && raw[k] !== null && raw[k] !== '' && typeof raw[k] !== 'string') out[k] = raw[k]
+  }
+  if (c.type === 'console' && c.fields && c.fields.length) {
+    for (const f of c.fields) {
+      const fv = s.form[f.key]
+      if (fv !== undefined && fv !== null && fv !== '') out[f.key] = fv
+    }
+  }
   if (c.filter && s.filter !== '' && s.filter !== undefined && s.filter !== null) out[c.filter.key] = s.filter
   // 服务端搜索：本地只过滤当前页会给出错误的总数，交给插件按 q 过滤
   if (c.search && c.search.server) {
@@ -654,7 +860,7 @@ function cardParams(c, extra) {
     if (q) out[c.search.key || 'q'] = q
   }
   if (c.type === 'tree' && s.treePath) out.path = s.treePath
-  if (c.server_page) {
+  if ((c.type === 'table' || c.type === 'console') && c.server_page) {
     out.page = s.page
     out.page_size = pageSize(c)
     const sm = (v && v.sort_map) || c.sort_map
@@ -666,30 +872,373 @@ function cardParams(c, extra) {
   return out
 }
 
-function resolveVal(v, row) {
+function resolveVal(v, row, form) {
   if (typeof v !== 'string') return v
   if (v === '$devid') return props.devid
   if (v === '$isLocal') return props.isLocal
   if (v.startsWith('$row.')) return row ? row[v.slice(5)] : undefined
+  if (v.startsWith('$sel.')) return selection.row ? selection.row[v.slice(5)] : undefined
+  if (v.startsWith('$form.')) return form ? form[v.slice(6)] : undefined
   return v
 }
 function resolve(obj, row, form) {
+  if (Array.isArray(obj)) return obj.map((x) => (x && typeof x === 'object' ? resolve(x, row, form) : resolveVal(x, row, form)))
+  if (!obj || typeof obj !== 'object') return obj
   const out = {}
-  for (const k of Object.keys(obj || {})) {
+  for (const k of Object.keys(obj)) {
     const v = obj[k]
-    if (typeof v === 'string' && v.startsWith('$form.')) out[k] = form ? form[v.slice(6)] : undefined
-    else out[k] = resolveVal(v, row)
+    out[k] = (v && typeof v === 'object') ? resolve(v, row, form) : resolveVal(v, row, form)
   }
   return out
 }
-// 确认文案里点名对象：$row.unit → 实际服务名，$form.ifname → 表单里选的接口
+// 确认文案里点名对象：$row.unit → 实际服务名，$form.ifname → 表单里选的接口，$sel.x → 选中行
 function fillText(t, row, form) {
   if (typeof t !== 'string') return t
-  return t.replace(/\$(row|form)\.([A-Za-z0-9_]+)/g, (m, src, k) => {
-    const v = src === 'row' ? (row ? row[k] : undefined) : (form ? form[k] : undefined)
+  return t.replace(/\$(row|form|sel)\.([A-Za-z0-9_]+)/g, (m, src, k) => {
+    const srcObj = src === 'row' ? row : (src === 'form' ? form : selection.row)
+    const v = srcObj ? srcObj[k] : undefined
     return v === undefined || v === null ? '' : String(v)
   })
 }
+function selText(t) {
+  return fillText(t, null, null)
+}
+function cardUsesSel(c) {
+  if (c.requires_sel || c.sel_filter) return true
+  try {
+    const s = JSON.stringify([c.params || {}, c.load_params || {}, c.variants || [], c.actions || [], c.fields || []])
+    return s.includes('$sel.')
+  } catch (e) { return false }
+}
+function selKeyOf(c, row) {
+  if (!row || typeof row !== 'object') return ''
+  let field = c.select_key
+  if (!field) {
+    if ('unit' in row) field = 'unit'
+    else if ('pid' in row) field = 'pid'
+    else if ('ifname' in row) field = 'ifname'
+    else if ('address' in row) field = 'address'
+    else if ('id' in row) field = 'id'
+    else field = 'name'
+  }
+  return field + '=' + String(row[field])
+}
+function isSelectedRow(c, row) {
+  return !!(selection.row && selection.key && selection.key === selKeyOf(c, row))
+}
+
+// ------------------------------------------------------------ 页面选择 / 行详情 / 抽屉表单
+const detailDlg = reactive({ open: false, title: '', loading: false, err: '', data: null, fields: [], row: null, card: null })
+const formDlg = reactive({ open: false, card: null, title: '' })
+const rollbackTimers = new Map()
+
+// 列表行点击：选中联动其它卡片；row_detail 打开详情抽屉（也顺带选中该行）
+function onRowClick(c, row, ev) {
+  const t = ev && ev.target
+  if (t && t.closest && t.closest('button, .el-button, .el-dropdown, input, textarea, .el-select')) return
+  if (c.select || c.row_detail) onSelectRow(c, row)
+  if (c.row_detail) openRowDetail(c, row)
+}
+function onSelectRow(c, row) {
+  if (!row) return
+  const key = selKeyOf(c, row)
+  const same = selection.key === key && selection.from === cardKey(c)
+  selection.row = row
+  selection.from = cardKey(c)
+  selection.key = key
+  if (same) return
+  for (const x of props.cards || []) {
+    if (x === c) continue
+    if (!cardUsesSel(x)) continue
+    if (x.type === 'console') st(x).console.cleared = false
+    if (x.type === 'console' || x.load) loadCard(x, null, true)
+    else if (x.type === 'form' && x.display === 'drawer') applySelDefaults(x)
+  }
+}
+function openRowDetail(c, row) {
+  const rd = c.row_detail || {}
+  detailDlg.card = c
+  detailDlg.row = row
+  detailDlg.title = rd.title ? fillText(rd.title, row, st(c).form) : '详情'
+  detailDlg.fields = rd.fields || []
+  detailDlg.err = ''
+  detailDlg.data = rd.op ? null : row
+  detailDlg.open = true
+  if (!rd.op) {
+    detailDlg.loading = false
+    return
+  }
+  detailDlg.loading = true
+  const params = resolve(rd.params || {}, row, st(c).form)
+  call(rd.op, params, rd.plugin, false).then((r) => {
+    detailDlg.loading = false
+    if (!r || r.ok !== true) {
+      detailDlg.err = (r && r.error) || '读取详情失败'
+      return
+    }
+    detailDlg.data = r.data || {}
+  }).catch((e) => {
+    detailDlg.loading = false
+    detailDlg.err = e.message || String(e)
+  })
+}
+function detailValue(f) {
+  if (!detailDlg.data) return ''
+  const v = vget(detailDlg.data, f.key)
+  return fmt(v, f.format, f)
+}
+function detailFieldList() {
+  if (detailDlg.fields && detailDlg.fields.length) return detailDlg.fields
+  const d = detailDlg.data
+  if (!d || typeof d !== 'object') return []
+  return Object.keys(d).map((k) => ({ label: k, key: k, format: typeof d[k] === 'number' ? 'mono' : undefined }))
+}
+
+// 抽屉表单：修改类配置不常驻页面，点入口才展开；打开时按当前数据/选中行预填
+function applySelDefaults(c) {
+  const s = st(c)
+  const map = c.default_from_sel
+  if (!map || !selection.row) return
+  for (const k of Object.keys(map)) {
+    const v = vget(selection.row, map[k])
+    if (v !== undefined && v !== null) s.form[k] = v
+  }
+  for (const f of c.fields || []) {
+    if (f.from_sel && selection.row[f.from_sel] !== undefined) s.form[f.key] = selection.row[f.from_sel]
+  }
+}
+function applyDrawerDefaults(c) {
+  const s = st(c)
+  initForm(c)
+  if (c.default_from && s.data) {
+    for (const k of Object.keys(c.default_from)) {
+      const v = vget(s.data, c.default_from[k])
+      if (v !== '' && v !== null && v !== undefined) s.form[k] = v
+    }
+  }
+  if (c.default_from_sel) applySelDefaults(c)
+}
+function openFormDrawer(c) {
+  if (c.disabled_without_sel && !selection.row) return
+  applyDrawerDefaults(c)
+  formDlg.card = c
+  formDlg.title = c.drawer_title || c.title || '修改'
+  formDlg.open = true
+}
+function drawerVisibleFields(c) {
+  return visibleFields(c)
+}
+
+// ------------------------------------------------------------ 控制台卡片
+function consoleData(c) {
+  return c.load ? st(c).data : st(c).console.data
+}
+function consoleOutput(c) {
+  const s = st(c)
+  if (c.load && s.console.cleared) return ''
+  if (!c.load && s.console.cleared) return ''
+  const src = consoleData(c)
+  if (!src) return ''
+  const path = c.result_path || 'text'
+  let v = vget(src, path)
+  if (Array.isArray(v)) v = v.join('\n')
+  if ((v === undefined || v === null || v === '') && path === 'text') {
+    const l = vget(src, 'lines')
+    if (Array.isArray(l)) v = l.join('\n')
+    else if (l) v = String(l)
+  }
+  if (v === undefined || v === null || v === '') {
+    if (src.note) return String(src.note)
+    // 结构化结果（如 diag sysinfo）没有 text 字段：按 JSON 展示，别让控制台空白
+    if (typeof src === 'object' && Object.keys(src).length) return JSON.stringify(src, null, 2)
+    return ''
+  }
+  return String(v)
+}
+function consoleErr(c) {
+  // load 模式的错误已经由卡片顶部 alert 统一展示，避免同一句报错出现两次
+  return c.load ? '' : st(c).console.err
+}
+function consoleAt(c) {
+  return c.load ? st(c).ts : st(c).console.at
+}
+function consoleMetaVal(c, m) {
+  const src = consoleData(c)
+  if (!src) return ''
+  return fmt(vget(src, m.key), m.format)
+}
+function consoleReady(c) {
+  return !c.requires_sel || !!selection.row
+}
+function consoleRefresh(c) {
+  if (c.load) {
+    st(c).console.cleared = false
+    loadCard(c, null, true)
+  } else if (c.submit) {
+    runConsole(c, null, true)
+  }
+}
+function consoleClear(c) {
+  const s = st(c)
+  s.console.cleared = true
+  s.console.out = ''
+  s.console.data = null
+  if (!c.load) s.console.touched = false
+}
+function toggleConsolePause(c) {
+  const s = st(c)
+  if (!c.load) return
+  s.console.paused = !s.console.paused
+  if (s.console.paused) {
+    if (useBus() && subscribedKeys.has(subKey(c))) {
+      busOf().unsubscribe(subKey(c))
+      subscribedKeys.delete(subKey(c))
+    }
+    stopTimer(refreshTimers, cardKey(c))
+    stopTimer(resultTimers, cardKey(c))
+  } else {
+    loadCard(c, null, true)
+  }
+}
+async function runConsole(c, preset, validate) {
+  if (c.requires_sel && !selection.row) {
+    ElMessage.warning('请先在列表中选择对象')
+    return
+  }
+  const s = st(c)
+  if (preset && preset.set) {
+    for (const k of Object.keys(preset.set)) s.form[k] = preset.set[k]
+  }
+  if (validate) {
+    const ref = formRefs[cardKey(c)]
+    if (ref) {
+      const ok = await ref.validate().then(() => true).catch(() => false)
+      if (!ok) return
+    }
+    for (const f of visibleFields(c)) {
+      if (!f.required) continue
+      const v = s.form[f.key]
+      if (v === undefined || v === null || v === '') {
+        ElMessage.warning((f.label || f.key) + '不能为空')
+        return
+      }
+    }
+  }
+  const params = {}
+  for (const f of visibleFields(c)) {
+    if (s.form[f.key] !== undefined && s.form[f.key] !== '') params[f.key] = s.form[f.key]
+  }
+  Object.assign(params, resolve(c.params || {}, null, s.form))
+  if (preset && preset.set) {
+    for (const k of Object.keys(preset.set)) params[k] = preset.set[k]
+  }
+  if (preset && preset.params) Object.assign(params, resolve(preset.params, null, s.form))
+  if (c.confirm && !preset) {
+    try {
+      await ElMessageBox.confirm(fillText(c.confirm, null, s.form), c.title || '确认', { type: 'warning' })
+    } catch (e) { return }
+  }
+  s.console.running = true
+  s.console.err = ''
+  s.console.cleared = false
+  try {
+    const r = await call(c.submit, params, c.submit_plugin, c.write === true)
+    if (!r || r.ok !== true) {
+      const msg = (r && r.error) || '执行失败'
+      s.console.err = msg
+      setReceipt(c, false, (preset ? preset.label : (c.submit_text || '执行')) + '失败：' + msg,
+        { kind: 'console', preset })
+      return
+    }
+    s.console.data = r.data || {}
+    s.console.at = Date.now()
+    s.console.touched = true
+    s.ts = Date.now()
+    setReceipt(c, true, (preset ? preset.label : (c.submit_text || '执行')) + '完成')
+    // 提交类操作后同插件的其它卡片（列表/统计）跟着刷新
+    for (const card of props.cards) {
+      if (card !== c && card.load && card.type !== 'console') loadCard(card, null, true)
+    }
+  } catch (e) {
+    const msg = e.message || String(e)
+    s.console.err = msg
+    setReceipt(c, false, '执行失败：' + msg, { kind: 'console', preset })
+  } finally {
+    s.console.running = false
+  }
+}
+
+// ------------------------------------------------------------ 危险配置回滚倒计时
+function startRollback(c, params, resultData) {
+  const rb = c.rollback
+  if (!rb) return
+  const sec = Number(vget(resultData || {}, rb.seconds_key || 'rollback_sec')) || 0
+  if (sec <= 0) return
+  const s = st(c)
+  const target = params && rb.target_key && params[rb.target_key] !== undefined
+    ? String(params[rb.target_key]) : ''
+  s.rollback = { active: true, deadline: Date.now() + sec * 1000, remaining: sec, target, cfg: c.rollback }
+  const key = cardKey(c)
+  const old = rollbackTimers.get(key)
+  if (old) clearInterval(old)
+  const t = setInterval(() => {
+    const cur = st(c).rollback
+    if (!cur) { clearInterval(t); rollbackTimers.delete(key); return }
+    const left = Math.max(0, Math.ceil((cur.deadline - Date.now()) / 1000))
+    cur.remaining = left
+    if (left <= 0) {
+      cur.active = false
+      clearInterval(t)
+      rollbackTimers.delete(key)
+    }
+  }, 500)
+  rollbackTimers.set(key, t)
+}
+function stopRollback(c) {
+  const key = cardKey(c)
+  const t = rollbackTimers.get(key)
+  if (t) { clearInterval(t); rollbackTimers.delete(key) }
+  st(c).rollback = null
+}
+const activeRollback = computed(() => {
+  for (const c of props.cards || []) {
+    const r = st(c).rollback
+    if (r && r.active) return { c, r }
+  }
+  return null
+})
+async function doRollbackOp(c, which) {
+  const cur = st(c).rollback
+  const cfg = (cur && cur.cfg) || {}
+  const op = which === 'keep' ? cfg.keep_op : cfg.rollback_op
+  if (!op) { stopRollback(c); return }
+  if (which === 'rollback') {
+    try {
+      await ElMessageBox.confirm(cfg.rollback_confirm || '立即回滚配置？管理连接可能短暂中断。', '回滚配置', { type: 'warning' })
+    } catch (e) { return }
+  }
+  try {
+    const r = await call(op, resolve(cfg.params || {}, null, st(c).form))
+    if (!r || r.ok !== true) {
+      const msg = (r && r.error) || '操作失败'
+      setReceipt(c, false, (which === 'keep' ? (cfg.keep_text || '保留配置') : (cfg.rollback_text || '回滚配置')) + '失败：' + msg,
+        { kind: 'rollback', which })
+      ElMessage.error(msg)
+      return
+    }
+    ElMessage.success(which === 'keep' ? (cfg.keep_success || '已保留配置') : (cfg.rollback_success || '已回滚'))
+    setReceipt(c, true, which === 'keep' ? (cfg.keep_success || '已保留配置') : (cfg.rollback_success || '已回滚'))
+    stopRollback(c)
+    for (const x of props.cards || []) {
+      if (x.load) loadCard(x, null, true)
+    }
+  } catch (e) {
+    const msg = e.message || String(e)
+    setReceipt(c, false, '操作失败：' + msg)
+    ElMessage.error(msg)
+  }
+}
+
 
 // 支持 a.b、sections[0].text 两种写法：插件的 data_path 两种都在用
 function vget(obj, path) {
@@ -712,7 +1261,7 @@ function fmt(v, format, col) {
   if (format === 'time_ms') return new Date(Number(v)).toLocaleString()
   if (format === 'ms') return (Number(v) || 0) + ' ms'
   if (format === 'bool') return v ? '是' : '否'
-  if (format === 'percent') {
+  if (format === 'percent' || format === 'progress') {
     const n = Number(v) || 0
     return (Number.isInteger(n) ? String(n) : n.toFixed(1)) + '%'
   }
@@ -738,6 +1287,33 @@ function fmt(v, format, col) {
   }
   return String(v)
 }
+function statNum(v) {
+  const n = Number(v)
+  return Number.isFinite(n) ? n : 0
+}
+function statPct(c, it) {
+  const d = st(c).data || {}
+  if (it.percent_of) {
+    const total = statNum(vget(d, it.percent_of))
+    const val = statNum(vget(d, it.key))
+    if (total <= 0) return 0
+    const p = Math.round((val / total) * 100)
+    return Math.max(0, Math.min(100, p))
+  }
+  return Math.max(0, Math.min(100, Math.round(statNum(vget(d, it.key)))))
+}
+function pctStatus(p, it) {
+  const n = Number(p) || 0
+  if (it && it.danger_at !== undefined && n >= Number(it.danger_at)) return 'exception'
+  if (it && it.warn_at !== undefined && n >= Number(it.warn_at)) return 'warning'
+  return ''
+}
+function pctNumber(v) {
+  const n = Number(v)
+  if (!Number.isFinite(n)) return 0
+  return Math.max(0, Math.min(100, Math.round(n)))
+}
+
 function tagType(v) {
   if (v === null || v === undefined) return 'warning'
   if (v === true || v === 1 || v === 'yes') return 'success'
@@ -1078,6 +1654,14 @@ function rawRows(c) {
 }
 function rows(c) {
   let list = rawRows(c)
+  // sel_filter：按页面选中行的同名字段过滤（接口→地址/路由/邻居）
+  if (c.sel_filter && selection.row) {
+    const fld = typeof c.sel_filter === 'string' ? c.sel_filter : (c.sel_filter.field || 'ifname')
+    const val = selection.row[fld]
+    if (val !== undefined && val !== null && val !== '') {
+      list = list.filter((r) => r && String(r[fld]) === String(val))
+    }
+  }
   if (c.facets && c.facets.length) {
     const picked = st(c).facets
     list = list.filter((r) => c.facets.every((f) => {
@@ -1100,6 +1684,18 @@ function rows(c) {
     return false
   })
 }
+// 数据刷新后同步页面选择：同一张表刷新时按 key 找回新行对象，首次加载可自动选中第一行
+function syncSelection(c) {
+  if (!(c.select || c.auto_select)) return
+  const list = rawRows(c)
+  if (!list.length) return
+  if (selection.from === cardKey(c) && selection.key) {
+    const hit = list.find((r) => selKeyOf(c, r) === selection.key)
+    if (hit) { selection.row = hit; return }
+  }
+  if (c.auto_select && !selection.row) onSelectRow(c, list[0])
+}
+
 function pageSize(c) { return Number(c.page_size) || 20 }
 function tableSkeletonRows(c) { return Math.min(pageSize(c), 8) }
 // 服务端分页时 total 由插件给出（不同接口字段不同：matched / total / …）
@@ -1224,7 +1820,7 @@ const spanOf = computed(() => {
   const base = (c) => {
     if (c.span === 1 || c.span === 2) return Number(c.span)
     const t = c.type || ''
-    if (t === 'table' || t === 'tree' || t === 'stream' || t === 'text') return 2
+    if (t === 'table' || t === 'tree' || t === 'stream' || t === 'text' || t === 'stats' || t === 'console') return 2
     if (t === 'kv') return (c.items || []).length > 6 ? 2 : 1
     if (t === 'form') return (c.fields || []).length >= 6 ? 2 : 1
     return 1
@@ -1260,8 +1856,8 @@ function actionWidth(c) {
   // 手机端操作列是下拉按钮，固定窄宽
   if (isPhone.value) return 72
   if (c.action_width) return c.action_width
-  const n = (c.actions || []).length + (c.row_edit ? 1 : 0)
-  return Math.min(90 + n * 56, 320)
+  const n = (c.actions || []).length + (c.row_edit ? 1 : 0) + (c.row_detail ? 1 : 0)
+  return Math.min(90 + n * 56, 340)
 }
 function visibleFields(c) {
   const f = st(c).form || {}
@@ -1395,6 +1991,7 @@ function hasAnyAction(c) {
 // 本地页没有账号体系，也读不到管理端元数据，整块能力在这里关闭。
 const META_CMD = -1
 const EDIT_CMD = -2
+const DETAIL_CMD = -3
 const metaDlg = reactive({ open: false, scope: '', key: '', name: '', note: '', saving: false })
 // 通用行编辑弹窗（schema 的 row_edit）：字段来自插件声明，校验交给 el-form
 const rowEditFormRef = ref(null)
@@ -1411,6 +2008,7 @@ function canEditRow(c) {
 }
 function onRowCommand(c, row, i) {
   if (i === EDIT_CMD) openRowEdit(c, row)
+  else if (i === DETAIL_CMD) onRowClick(c, row, null)
   else if (i === META_CMD) openMeta(c, row)
   else runAction(c, visibleActions(c, row)[i], row)
 }
@@ -1478,7 +2076,7 @@ function canMetaRow(c, row) {
   return !!c.meta_scope && canMeta() && !!metaKeyOf(c, row)
 }
 function hasRowOps(c) {
-  return ((c.actions || []).length > 0 && hasAnyAction(c)) || pageRows(c).some((row) => canMetaRow(c, row)) || canEditRow(c)
+  return ((c.actions || []).length > 0 && hasAnyAction(c)) || pageRows(c).some((row) => canMetaRow(c, row)) || canEditRow(c) || !!c.row_detail
 }
 // 声明了 meta_scope 但表里没有该字段时，补一列「名称」，把管理台的叫法显示出来
 function tableCols(c) {
@@ -1705,6 +2303,7 @@ function applyPush(c, m) {
   s.started = true
   s.loading = false
   initForm(c)
+  syncSelection(c)
   // 首次拿到选项后自动选中默认项，再按该项取一次数据（第二次不会再次触发）
   if (initFilter(c)) {
     subscribeCard(c)
@@ -1728,6 +2327,13 @@ function fillDefaults(c) {
 
 async function loadCard(c, extra, force) {
   if (!c.load || !props.available) return
+  if (c.requires_sel && !selection.row) {
+    const s0 = st(c)
+    s0.data = null
+    s0.loading = false
+    s0.err = ''
+    return
+  }
   if (useBus()) {
     subscribeCard(c, extra, force)
     return
@@ -1771,6 +2377,7 @@ async function httpLoad(c, extra) {
     s.started = true
     armRefresh(c)
     initForm(c)
+    syncSelection(c)
     // 首次拿到选项后自动选中默认项，再按该项取一次数据（第二次不会再次触发）
     if (initFilter(c)) {
       s.loading = false
@@ -1797,6 +2404,12 @@ function setKbMenu(c, el) {
 function rowClass(c, i) {
   const s = st(c)
   return s.kbFocus && s.kbIndex === i ? 'plg-kb-on' : ''
+}
+function tableRowClass(c, row, rowIndex) {
+  const cls = []
+  if (st(c).kbFocus && st(c).kbIndex === rowIndex) cls.push('plg-kb-on')
+  if (isSelectedRow(c, row)) cls.push('plg-row-sel')
+  return cls.join(' ')
 }
 function onTableFocus(c) {
   st(c).kbFocus = true
@@ -1889,6 +2502,8 @@ function retryReceipt(c) {
   const r = st(c).receipt && st(c).receipt.retry
   if (!r) return
   if (r.kind === 'action') runAction(c, r.a, r.row)
+  else if (r.kind === 'console') runConsole(c, r.preset, false)
+  else if (r.kind === 'rollback') doRollbackOp(c, r.which)
   else submitParams(c, r.params, r.confirm)
 }
 
@@ -1966,6 +2581,8 @@ async function submitParams(c, params, confirm) {
     }
     ElMessage.success(c.success || '已保存')
     setReceipt(c, true, c.success || (c.submit_text || '提交') + '完成')
+    if (formDlg.card === c) formDlg.open = false
+    if (c.rollback) startRollback(c, params, r.data || {})
     if (c.show_result) {
       st(c).result = r.data || {}
       s.resultParams = params
@@ -2595,6 +3212,8 @@ watch(() => props.cards, (v) => {
   resultTimers.clear()
   closeAllStreams()
   destroyAllCharts()
+  rollbackTimers.forEach((t) => clearInterval(t))
+  rollbackTimers.clear()
   syncSubs(v)
   ;(v || []).forEach((c) => {
     initForm(c)
@@ -2625,6 +3244,8 @@ onBeforeUnmount(() => {
   resultTimers.clear()
   closeAllStreams()
   destroyAllCharts()
+  rollbackTimers.forEach((t) => clearInterval(t))
+  rollbackTimers.clear()
   document.removeEventListener('visibilitychange', onVisibility)
   window.removeEventListener('rt-theme', onChartTheme)
   if (useBus()) {
@@ -2745,5 +3366,60 @@ onBeforeUnmount(() => {
   display: flex; align-items: center; justify-content: center;
   font-size: 12px; color: var(--el-text-color-secondary); pointer-events: none;
 }
+
+/* ------------------------------------------------------------ 布局：主区 + 侧区 */
+.plg-cards.plg-has-side { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 14px; align-items: start; }
+.plg-cards.plg-has-side > .region-top,
+.plg-cards.plg-has-side > .region-bar { grid-column: 1 / -1; }
+.plg-cards.plg-has-side > .region-main { grid-column: 1; }
+.plg-cards.plg-has-side > .region-side { grid-column: 2; }
+@media (max-width: 1100px) {
+  .plg-cards.plg-has-side { grid-template-columns: minmax(0, 1fr); }
+  .plg-cards.plg-has-side > .region-top,
+  .plg-cards.plg-has-side > .region-bar,
+  .plg-cards.plg-has-side > .region-main,
+  .plg-cards.plg-has-side > .region-side { grid-column: 1; }
+}
+/* 指标条 */
+.plg-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+.plg-stat { padding: 10px 12px; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; background: var(--el-fill-color-blank); min-width: 0; }
+.plg-stat-l { font-size: 12px; color: var(--el-text-color-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plg-stat-v { margin-top: 2px; font-size: 18px; font-weight: 650; line-height: 1.35; word-break: break-all; }
+.plg-stat-v small { margin-left: 2px; font-size: 12px; font-weight: 400; color: var(--el-text-color-secondary); }
+.plg-stat-s { margin-top: 2px; font-size: 12px; color: var(--el-text-color-secondary); }
+.plg-stat-bar { margin-top: 6px; }
+.plg-stat.tone-danger .plg-stat-v { color: var(--el-color-danger); }
+.plg-stat.tone-warn .plg-stat-v { color: var(--el-color-warning); }
+.plg-stat.tone-ok .plg-stat-v { color: var(--el-color-success); }
+/* 表格里的占比条 */
+.plg-prog-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.plg-prog-bar { flex: 1; min-width: 40px; }
+.plg-prog-txt { flex: none; font-size: 12px; color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; }
+/* 选中行高亮（列表驱动右侧详情/日志） */
+:deep(.plg-row-sel) td { background: var(--el-color-primary-light-9) !important; }
+/* 控制台卡片 */
+.plg-console-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.plg-console-field { width: 180px; }
+.plg-console-num { width: 110px; }
+.plg-console-presets { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.plg-console-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 6px; }
+.plg-console-out { max-height: 420px; margin: 0; white-space: pre; overflow: auto; }
+.plg-console-empty { padding: 18px 0; text-align: center; }
+/* 抽屉入口、抽屉表单 */
+.plg-drawer-entry { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.plg-drawer-acts { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.plg-detail-body { min-height: 120px; }
+/* 底部固定回滚条 */
+.plg-rollbar {
+  position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+  z-index: 2500; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  max-width: min(720px, calc(100vw - 24px)); padding: 10px 14px;
+  border: 1px solid var(--el-color-warning-light-5); border-radius: 10px;
+  background: var(--el-color-warning-light-9); box-shadow: var(--el-box-shadow-light);
+  font-size: 13px;
+}
+.plg-rollbar-ico { width: 20px; height: 20px; border-radius: 50%; flex: none; display: inline-flex;
+  align-items: center; justify-content: center; font-weight: 700; color: #fff; background: var(--el-color-warning); }
+.plg-rollbar-txt b { font-variant-numeric: tabular-nums; }
 
 </style>

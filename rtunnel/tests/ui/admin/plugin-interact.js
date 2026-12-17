@@ -59,26 +59,22 @@ const h = require('../lib/harness')
     h.skip('服务表翻页到第 2 页', '服务数量不足一页')
   }
 
-  // ---- 5. 表单提交 + 结果区（诊断 uptime）----
+  // ---- 5. 诊断工具台：选工具执行 → 等宽控制台输出 ----
   await p.locator('#tab-sysop-proc').click()
   await p.waitForTimeout(1500)
-  // 诊断只剩一个分组，页面不再显示分组胶囊
-  const diagCat = p.locator('.plg-cats .el-check-tag', { hasText: '诊断' }).first()
-  if (await diagCat.count()) await diagCat.click()
-  await p.waitForTimeout(1200)
-  const diag = p.locator('.plg-card').filter({ hasText: '执行诊断' }).first()
-  await diag.locator('.el-select').click()
+  const diag = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: '诊断工具台' }) }).first()
+  await diag.locator('.plg-console-bar .el-select').click()
   await p.waitForTimeout(300)
   const opt = p.locator('.el-select-dropdown__item:visible').filter({ hasText: 'uptime' }).first()
   if (await opt.count()) {
     await opt.click()
-    await diag.locator('button', { hasText: '执行' }).click()
-    await p.waitForSelector('.plg-result .plg-pre', { timeout: 25000 })
-    const out = (await diag.locator('.plg-result .plg-pre').innerText()).replace(/\s+/g, ' ')
+    await diag.locator('.plg-console-bar button', { hasText: '执行' }).click()
+    await p.waitForSelector('.plg-console-out', { timeout: 25000 })
+    const out = (await diag.locator('.plg-console-out').innerText()).replace(/\s+/g, ' ')
     h.check('诊断结果有 uptime 输出', /load average|up\s/i.test(out), out.slice(0, 70))
     await h.shot(p, 'diag-result')
-    const btns2 = (await diag.locator('.plg-result button').allInnerTexts()).map((x) => x.trim())
-    h.check('结果区有复制按钮', btns2.includes('复制'), btns2)
+    const btns2 = (await diag.locator('.plg-console-head button').allInnerTexts()).map((x) => x.trim())
+    h.check('控制台有复制按钮', btns2.includes('复制'), btns2)
   } else {
     h.skip('诊断结果有 uptime 输出', '诊断项里没有 uptime')
   }

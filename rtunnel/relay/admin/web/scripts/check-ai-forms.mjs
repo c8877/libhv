@@ -98,7 +98,7 @@ for (const file of pluginFiles(pluginDir)) {
     if (!ui || !Array.isArray(ui.nav)) continue
     for (const nav of ui.nav) {
       for (const card of nav.cards || []) {
-        if (!card || card.type !== 'form' || !card.ai_form) continue
+        if (!card || (card.type !== 'form' && card.type !== 'console') || !card.ai_form) continue
         const keys = new Set([card.ai_form])
         // ai_map / ai_focus 声明了「提示词字段 ↔ 表单字段」的改名，两边都算这张表能接住的字段
         const models = new Set((card.fields || []).map((f) => f && f.key).filter(Boolean))

@@ -765,3 +765,31 @@ PY
   `CMakeLists.txt` 调一次 `rtunnel_add_plugin(<id>)`，按需改 `agent/sysop_route.cpp`。
 - 注意：仓库里旧的 `plugins/<id>/<ver>/<arch>/*.so` 兼容回退（G6）尚未删，等清理仓库旧版本后再收；
   本节的发布通道变更不影响读取旧目录。
+
+
+## 11. 2026-12-17 插件 IA/UI/UX 按功能重设计（P0 + P1）
+
+### 11.1 已处理
+
+- **schema v3 渲染原语**（`PluginCards.vue`）：`stats` 指标条、`console` 工具台（提交/订阅两种模式，
+  等宽输出/复制/清空/暂停跟随）、`table.row_detail` 抽屉、`table.select:"single"` + `$sel.*`
+  选择联动与 `sel_filter`、`form.display:"drawer"` 抽屉表单（`default_from_sel`、失败回执留在抽屉）、
+  `form.rollback` 底部固定倒计时回滚条、`format:"progress"` 用量条、`region: top|main|side|bar`
+  主从布局。`RT_UI_SCHEMA_VERSION` / `UI_SCHEMA_VERSION` 升到 3，`plugin-ui.md` §3.1 已补文档。
+- **P1 四个插件重排**：
+  - `sysinfo-proc`：顶部 stats + 进程表行点击详情抽屉 + 选中进程后自定义信号抽屉（删除手输 PID 的详情表单）。
+  - `sysop-svc`：服务表（`select` + `auto_select`）与右侧日志控制台主从布局，切换行日志跟随；删除「查看」表单。
+  - `sysop-host`：单页「系统概览 stats + 抽屉式修改入口（主机名/时间/rlimit/core）」，RTC/资源限制/转储表保留。
+  - `sysop-net`：网卡表选中过滤地址/路由/邻居、添加/路由/改名/静态/DHCP 全改抽屉、静态/DHCP 提交后底部回滚条、Ping 控制台。
+  - `sysop-proc`：诊断与 strace 改为控制台卡片（常用预设胶囊 + 参数条 + 等宽输出），`check-ai-forms` 允许 console 卡声明 `ai_form`。
+- 5 个插件版本递增（sysinfo-proc 1.2.10、sysop-svc 1.2.15、sysop-host 1.2.10、sysop-proc 1.3.7、sysop-net 1.2.14）。
+
+### 11.2 验收
+
+- UI 用例：`admin/plugin-proc`(12)、`admin/plugin-svc`(11)、`admin/plugin-host`(12)、
+  `admin/plugin-ixd`(13)、`admin/plugin-interact`(15)、`admin/plugins-cards`(118)、
+  `admin/ai-assist`(47)、`admin/plugin-grid-check`(19)、`admin/plugins`(34)、`admin/plugin-proc-snapshot`(9)、
+  `admin/device-mgmt`(18)、`admin/device-nav`(24)、`admin/smoke`(34)、`admin/mobile`(30)、
+  `admin/plugin-bus`(8)、`admin/a11y`(26)、`local/page`(33) 均通过；`npm run check:ui` 通过。
+- 仍待做：P2（外设/监控/存储/安全/诊断可继续按 `plugin-redesign.md` §4.4-4.10）与 P3
+  （网络快照 stats 化、局域网结果 tiles、nmap 场景页内化）；`tiles` 卡片原语尚未实现。

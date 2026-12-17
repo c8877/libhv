@@ -34,8 +34,8 @@ const h = require('../lib/harness')
 
   const schema = await (await sysop('plugin_schema', { id: 'sysop-host' })).json()
   const nav = (schema.data && schema.data.schema && schema.data.schema.nav) || []
-  h.check('schema 带分组', nav.length >= 2 && nav.some((g) => g.id === 'host'), nav.map((g) => g.id))
-  h.check('设备分组是数据卡片', nav.some((g) => g.id === 'host' && (g.cards || []).some((c) => c.type === 'kv')), '')
+  h.check('schema 带分组', nav.length >= 1 && nav.some((g) => g.id === 'host'), nav.map((g) => g.id))
+  h.check('主机分组首屏是指标条', nav.some((g) => g.id === 'host' && (g.cards || []).some((c) => c.type === 'stats')), '')
 
   // 进程/网络已经从核心搬到插件：接口输出仍是原来的形状
   const procs = await (await sysop('plugin_call', { id: 'sysinfo-proc', op: 'list',
@@ -90,8 +90,8 @@ const h = require('../lib/harness')
   await p.waitForSelector('.plg-view', { timeout: 30000 })
   await p.waitForTimeout(1500)
   const cards = await p.locator('.plg-card-t').allInnerTexts()
-  h.check('设备分组渲染 kv 卡片', cards.includes('设备信息'), cards)
-  h.check('kv 有主机名', (await p.locator('.plg-kv').first().innerText()).includes('主机名'), '')
+  h.check('主机分组渲染概览卡片', cards.includes('系统概览'), cards)
+  h.check('指标条有主机名', (await p.locator('.plg-stats').first().innerText()).includes('主机名'), '')
 
   // 一级页签平铺所有已安装插件，切换后各自都要有界面（不能只显示第一个）
   const plugTabs = p.locator('.plg-plugins .el-tabs__item')
@@ -152,8 +152,7 @@ const h = require('../lib/harness')
   await p.waitForSelector('.plg-plugins', { timeout: 20000 })
   await p.waitForTimeout(1200)
 
-  // 资源限制并进了「系统」分组，表还在，只是不再单独占一个分组
-  await p.locator('.plg-cats .el-check-tag', { hasText: '系统' }).click()
+  // 单分组主机页直接展示概览与资源限制表（不再有分组胶囊）
   await p.waitForTimeout(1200)
   const rows = await p.locator('.plg-table tbody tr').count()
   h.check('系统分组里的资源限制表有数据', rows > 0, rows)
@@ -164,8 +163,7 @@ const h = require('../lib/harness')
   await p.waitForSelector('.plg-view', { timeout: 20000 })
   await p.waitForTimeout(1500)
   h.check('未加载时仍展示插件界面',
-    (await p.locator('.plg-cats .el-check-tag').allInnerTexts()).includes('设备') &&
-    (await p.locator('.plg-card-t').allInnerTexts()).includes('设备信息'), '')
+    (await p.locator('.plg-card-t').allInnerTexts()).includes('系统概览'), '')
   h.check('未加载时给出只读提示',
     /插件未加载/.test(await p.locator('.plg-view').innerText()), '')
   await sysop('plugin_enable', { id: 'sysop-host' })

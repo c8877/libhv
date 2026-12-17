@@ -146,11 +146,25 @@ const CSR_SUGGEST = {
   }
   const cardOf = (title) => p.locator('.plg-card')
     .filter({ has: p.locator('.plg-card-t', { hasText: title }) }).first()
+  // 修改类表单一律在抽屉里：点卡片入口打开后再操作字段
+  const openCardDrawer = async (title) => {
+    const c = cardOf(title)
+    await c.locator('.plg-drawer-entry button').first().click()
+    await p.waitForSelector('.plg-form-drawer:visible', { timeout: 8000 })
+    await p.waitForTimeout(500)
+    return p.locator('.plg-form-drawer:visible')
+  }
+  const closeFormDrawer = async () => {
+    const cancel = p.locator('.plg-form-drawer:visible .plg-drawer-acts button', { hasText: '取消' }).first()
+    if (await cancel.count()) await cancel.click()
+    else if (await p.locator('.plg-form-drawer:visible').count()) await p.keyboard.press('Escape')
+    await p.waitForTimeout(450)
+  }
 
-  // ---- 入口：插件卡片里的静态地址表单 --------------------------------
+  // ---- 入口：插件卡片里的静态地址表单（抽屉） --------------------------------
   await openNet('cfg')
-  const dlg = cardOf('静态地址')
-  h.check('静态地址卡片有 4 个字段级 ✦', (await dlg.locator('.ai-dot').count()) === 4,
+  const dlg = await openCardDrawer('静态地址')
+  h.check('静态地址表单有 4 个字段级 ✦', (await dlg.locator('.ai-dot').count()) === 4,
     await dlg.locator('.ai-dot').count())
   h.check('有整表入口', (await dlg.locator('.ai-form-btn').count()) === 1)
 
@@ -201,17 +215,19 @@ const CSR_SUGGEST = {
   const rb = dlg.locator('.el-form-item').filter({ hasText: '回滚窗口' }).locator('input')
   h.check('回滚窗口是数字', (await rb.inputValue()) === '60', await rb.inputValue())
 
-  // ---- DHCP：另一张卡，只剩回滚窗口可建议
-  const dhcp = cardOf('切换到 DHCP')
-  h.check('DHCP 卡只留回滚窗口的 ✦', (await dhcp.locator('.ai-dot').count()) === 1,
+  // ---- DHCP：另一张抽屉表单，只剩回滚窗口可建议
+  await closeFormDrawer()
+  const dhcp = await openCardDrawer('切换到 DHCP')
+  h.check('DHCP 表单只留回滚窗口的 ✦', (await dhcp.locator('.ai-dot').count()) === 1,
     await dhcp.locator('.ai-dot').count())
+  await closeFormDrawer()
 
   // ---- 未配置模型：给可读提示，不是空白（重进一次，拿到全新的字段组件，
   // 否则同一个 ✦ 会直接显示上一次的建议，没有「生成」按钮）
   await p.reload({ waitUntil: 'domcontentloaded' })
   await p.waitForSelector('.plg-card', { timeout: 30000 })
   await p.waitForTimeout(1500)
-  const dlgErr = cardOf('静态地址')
+  const dlgErr = await openCardDrawer('静态地址')
   failAssist = true
   await dlgErr.locator('.ai-dot').first().click()
   await p.waitForSelector('.ai-assist-popper:visible', { timeout: 8000 })
@@ -221,12 +237,15 @@ const CSR_SUGGEST = {
   h.check('未配置时提示去设置模型', (await pop2.innerText()).includes('配置模型'), (await pop2.innerText()).slice(0, 80))
   failAssist = false
   await p.keyboard.press('Escape')
+  await p.waitForTimeout(300)
+  await closeFormDrawer()
 
-  // ---- 别的表单也接上了：添加地址、诊断都从库里的 key 取
+  // ---- 别的表单也接上了：添加地址（抽屉）、诊断工具台都从库里的 key 取
   await openNet('addr')
-  const addCard = cardOf('添加地址')
+  const addCard = await openCardDrawer('添加地址')
   h.check('添加地址也有 ✦', (await addCard.locator('.ai-dot').count()) === 1,
     await addCard.locator('.ai-dot').count())
+  await closeFormDrawer()
   await p.goto(h.A + '/#/agents/' + h.DEV + '?tab=plugins&plugin=sysop-proc', { waitUntil: 'domcontentloaded' })
   await p.waitForSelector('.plg-card', { timeout: 30000 })
   await p.waitForTimeout(1500)
@@ -279,7 +298,7 @@ const CSR_SUGGEST = {
 
   // ---- 提交回执：AI 填入后又改了一个字段，提交时要把改过的字段报上来
   await openNet('cfg')
-  const dlg2 = cardOf('静态地址')
+  const dlg2 = await openCardDrawer('静态地址')
   // 接口是必填项：先选一个，否则表单校验会拦住提交
   await dlg2.locator('.el-select').first().click()
   await p.waitForSelector('.el-select-dropdown:visible', { timeout: 8000 })

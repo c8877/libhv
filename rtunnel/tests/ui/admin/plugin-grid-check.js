@@ -28,10 +28,8 @@ const h = require('../lib/harness')
   h.check('表格卡片整行', netCols.every((w) => w > 700), netCols)
   await h.shot(p, 'grid-net')
 
-  // RTC：kv 与动作按钮并排（RTC 已并进「系统」分组，按标题取这两张卡）
+  // RTC：kv 与动作按钮并排（单分组页面不再显示分组胶囊）
   await open('sysop-host', 1500)
-  await p.locator('.plg-cats .el-check-tag', { hasText: '系统' }).first().click()
-  await p.waitForTimeout(1500)
   const rtcW = await p.$$eval('.plg-cards > .plg-card', (els) => els
     .filter((e) => /RTC 状态|时钟同步/.test((e.querySelector('.plg-card-t') || {}).innerText || ''))
     .map((e) => Math.round(e.getBoundingClientRect().width)))
@@ -71,12 +69,11 @@ const h = require('../lib/harness')
   await open('sysinfo-storage', 2500)
   await h.shot(p, 'grid-storage')
 
-  // 进程快照：汇总 kv 整行 + 进程表整行 + 详情表单整行
+  // 进程快照：概览指标条整行 + 进程表整行 + 抽屉入口卡
   await open('sysinfo-proc', 3000)
   const procW = await p.$$eval('.plg-cards > .plg-card', (els) => els.map((e) => Math.round(e.getBoundingClientRect().width)))
-  // 负载 kv 与进程表整行，信号/详情两张单字段表单并排
-  h.check('进程页表格整行、表单并排', procW.length >= 2 && procW[0] > 700 && procW[1] > 700 &&
-    procW.slice(2).every((w) => w < 700), procW)
+  h.check('进程页概览条与进程表整行', procW.length >= 2 && procW[0] > 700 && procW[1] > 700, procW)
+  h.check('进程概览是指标条', (await p.locator('.plg-card').first().locator('.plg-stat').count()) > 0, '')
   await h.shot(p, 'grid-proc')
 
   // 手机宽度：单列、表格可横向滚动

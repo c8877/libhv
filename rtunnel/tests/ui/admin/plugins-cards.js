@@ -6,7 +6,7 @@ const h = require('../lib/harness')
 
 // plugin → [分组, ...]；顺序按页面上的页签顺序
 const GROUPS = [
-  ['sysop-host', '系统', ['设备', '系统']],
+  ['sysop-host', '系统', ['系统']],
   ['sysop-proc', '诊断', ['诊断']],
   ['sysop-svc', '服务', ['服务']],
   ['sysop-sec', '安全', ['防火墙', '账号']],
@@ -19,7 +19,7 @@ const GROUPS = [
   ['lan-nmap', 'nmap', ['主机发现', '端口扫描', '服务识别', '系统识别', '脚本扫描', '综合扫描', '自定义']],
   ['sysinfo-metrics', '监控', ['采样曲线', '采样配置']],
 ]
-const ROOT_ONLY = new Set(['sysop-sec/防火墙', 'sysop-dev/GPIO'])
+const ROOT_ONLY = new Set(['sysop-sec/防火墙', 'sysop-dev/GPIO', 'sysop-svc/服务'])
 
 function cardInfo(p) {
   return p.locator('.plg-card').evaluateAll((els) => els.map((el) => {
@@ -114,44 +114,50 @@ function cardInfo(p) {
   await tcpCard.locator('.el-segmented__item', { hasText: 'TCP' }).first().click()
   await p.waitForTimeout(1200)
 
-  // ---- 诊断：默认系统概览，执行后结果内嵌在表单下
+  // ---- 诊断：控制台工具台，默认系统概览，执行后输出在控制台
   await p.locator('#tab-sysop-proc').click()
   await p.waitForTimeout(1200)
-  // 只剩一个分组时页面不显示分组胶囊，直接就是诊断表单
-  const diagCat = p.locator('.plg-cats .el-check-tag', { hasText: '诊断' }).first()
-  if (await diagCat.count()) await diagCat.click()
-  await p.waitForSelector('.plg-form', { timeout: 20000 })
-  await p.waitForTimeout(1000)
+  const diagCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: '诊断工具台' }) }).first()
+  await diagCard.locator('.plg-console-bar .el-select').waitFor({ timeout: 20000 })
+  await p.waitForTimeout(700)
   h.check('诊断项默认系统概览',
-    /系统概览/.test(await p.locator('.plg-form .el-select__wrapper').first().innerText()), '')
-  await p.locator('.plg-form button', { hasText: '执行' }).first().click()
-  await p.waitForTimeout(2500)
-  const diag = (await p.locator('.plg-result .plg-pre').innerText().catch(() => '')).replace(/\s+/g, ' ')
-  h.check('诊断结果内嵌显示', diag.length > 30, diag.slice(0, 60))
+    /系统概览/.test(await diagCard.locator('.plg-console-bar .el-select__wrapper').first().innerText()), '')
+  await diagCard.locator('.plg-console-bar button', { hasText: '执行' }).first().click()
+  await p.waitForSelector('.plg-console-out', { timeout: 25000 }).catch(() => {})
+  const diag = (await diagCard.locator('.plg-console-out').innerText().catch(() => '')).replace(/\s+/g, ' ')
+  h.check('诊断输出在控制台内显示', diag.length > 30, diag.slice(0, 60))
 
-  // ---- Ping：结果内嵌 + 必填校验在表单项上
+  // ---- Ping：控制台工具条 + 必填校验
   await p.locator('#tab-sysop-net').click()
   await p.locator('.plg-cats .el-check-tag', { hasText: '连通性' }).click()
-  await p.waitForSelector('.plg-form', { timeout: 20000 })
+  const pingCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: 'Ping' }) }).first()
+  await pingCard.locator('.plg-console-bar input').first().waitFor({ timeout: 20000 })
   await p.waitForTimeout(700)
-  await p.locator('.plg-form input').first().fill('127.0.0.1')
-  await p.locator('.plg-form button', { hasText: '开始' }).click()
-  await p.waitForTimeout(4000)
-  const ping = (await p.locator('.plg-result .plg-pre').innerText().catch(() => '')).replace(/\s+/g, ' ')
-  h.check('Ping 结果内嵌显示', /packet loss|bytes from/.test(ping), ping.slice(0, 60))
-  await p.locator('.plg-form input').first().fill('')
-  await p.locator('.plg-form button', { hasText: '开始' }).click()
+  await pingCard.locator('.plg-console-bar input').first().fill('127.0.0.1')
+  await pingCard.locator('.plg-console-bar button', { hasText: '开始' }).click()
+  await p.waitForSelector('.plg-console-out', { timeout: 20000 }).catch(() => {})
+  await p.waitForTimeout(500)
+  const ping = (await pingCard.locator('.plg-console-out').innerText().catch(() => '')).replace(/\s+/g, ' ')
+  h.check('Ping 输出在控制台内显示', /packet loss|bytes from/.test(ping), ping.slice(0, 60))
+  await pingCard.locator('.plg-console-bar input').first().fill('')
+  await pingCard.locator('.plg-console-bar button', { hasText: '开始' }).click()
   await p.waitForTimeout(600)
-  const verr = (await p.locator('.plg-form .el-form-item__error').allInnerTexts()).join(' ')
-  h.check('必填为空有行内校验', /不能为空/.test(verr), verr)
+  const msg = (await p.locator('.el-message').last().innerText().catch(() => '')).replace(/\s+/g, ' ')
+  h.check('必填为空有校验提示', /不能为空/.test(msg), msg)
 
-  // ---- 主机名表单预填当前值
+  // ---- 主机名表单（抽屉）预填当前值
   await p.locator('#tab-sysop-host').click()
   await p.waitForTimeout(1200)
-  const kv = (await p.locator('.plg-kv').first().innerText()).replace(/\s+/g, ' ')
-  const host = (kv.match(/主机名\s+(\S+)/) || [])[1]
-  const pre = await p.locator('.plg-form').first().locator('input').first().inputValue()
+  const hstat = p.locator('.plg-stat').filter({ hasText: '主机名' }).first()
+  const host = (await hstat.locator('.plg-stat-v').innerText()).trim()
+  const hostCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: '修改主机名' }) }).first()
+  await hostCard.locator('.plg-drawer-entry button').first().click()
+  await p.waitForSelector('.plg-form-drawer:visible', { timeout: 8000 })
+  await p.waitForTimeout(400)
+  const pre = await p.locator('.plg-form-drawer:visible .el-form-item input').first().inputValue()
   h.check('修改主机名预填当前值', host && pre === host, pre + ' vs ' + host)
+  await p.locator('.plg-form-drawer:visible .plg-drawer-acts button', { hasText: '取消' }).click()
+  await p.waitForTimeout(400)
 
   // ---- 账号表：状态未知时不显示空的操作列，并给出原因
   await p.locator('#tab-sysop-sec').click()
@@ -197,8 +203,12 @@ function cardInfo(p) {
   await p.keyboard.press('Escape')
   await p.waitForTimeout(500)
 
+  await hostCard.locator('.plg-drawer-entry button').first().click()
+  await p.waitForSelector('.plg-form-drawer:visible', { timeout: 8000 })
   h.check('管理台写表单按钮可用',
-    await p.locator('.plg-form button', { hasText: '保存' }).first().isEnabled(), '')
+    await p.locator('.plg-form-drawer:visible button', { hasText: '保存' }).first().isEnabled(), '')
+  await p.locator('.plg-form-drawer:visible .plg-drawer-acts button', { hasText: '取消' }).click()
+  await p.waitForTimeout(400)
 
   await p.locator('.plg-manage .el-collapse-item__header').click()
   await p.waitForTimeout(600)
