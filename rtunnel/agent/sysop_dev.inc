@@ -330,6 +330,16 @@ json opGpio(const json& p) {
                 if (l["consumer"].get<std::string>().empty() && !dit->second.consumer.empty())
                     l["consumer"] = dit->second.consumer;
             }
+            if (l["value"].is_null() && !l["busy"].get<bool>()) {
+                // 未被内核占用的线可像 gpio_read 一样临时申请为输入读一次电平，读完立即释放
+                std::string err;
+                int rfd = gpioChardevOpen(num, false, 0, false, "push-pull", err);
+                if (rfd >= 0) {
+                    int v = 0;
+                    if (gpioChardevGet(rfd, v, err)) l["value"] = v;
+                    close(rfd);
+                }
+            }
             auto hit = held.find(num);
             l["ours"] = (hit != held.end());
             if (hit != held.end()) {
