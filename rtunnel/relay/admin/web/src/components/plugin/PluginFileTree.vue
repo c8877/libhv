@@ -48,7 +48,11 @@
                 <span class="ft-name mono" :title="row.path">{{ row.name }}</span>
                 <el-tag v-if="row.is_link" size="small" type="warning" effect="plain">链接</el-tag>
                 <span v-if="isPhone" class="ft-inline-size">
-                  {{ row.is_dir ? dirUsageText(row) : bytes(row.size) }}
+                  <el-button v-if="row.is_dir && !row.usage_done" link type="primary" size="small"
+                             :loading="row.usage_pending" @click.stop="requestUsage(row)">
+                    {{ row.usage_pending ? '' : '统计' }}
+                  </el-button>
+                  <template v-else>{{ row.is_dir ? dirUsageText(row) : bytes(row.size) }}</template>
                 </span>
               </span>
             </template>
@@ -58,11 +62,15 @@
           </el-table-column>
           <el-table-column v-if="!isPhone" prop="size" label="大小" width="96" align="right" sortable="custom">
             <template #default="{ row }">
-              <el-tooltip v-if="row.is_dir" :content="dirUsageTip(row)" placement="top">
-                <span class="ft-size" :class="{ 'ft-size-loading': row.usage_pending }">
-                  {{ dirUsageText(row) }}
-                </span>
-              </el-tooltip>
+              <template v-if="row.is_dir">
+                <el-button v-if="!row.usage_done" link type="primary" size="small" :loading="row.usage_pending"
+                           @click.stop="requestUsage(row)">
+                  {{ row.usage_pending ? '' : '统计' }}
+                </el-button>
+                <el-tooltip v-else :content="dirUsageTip(row)" placement="top">
+                  <span class="ft-size">{{ dirUsageText(row) }}</span>
+                </el-tooltip>
+              </template>
               <span v-else class="ft-size">{{ bytes(row.size) }}</span>
             </template>
           </el-table-column>
@@ -86,6 +94,7 @@
                         <template v-if="row.is_dir">
                           <el-dropdown-item command="open">打开（进入）</el-dropdown-item>
                           <el-dropdown-item command="toggle">展开 / 收起</el-dropdown-item>
+                          <el-dropdown-item command="usage">统计空间占用</el-dropdown-item>
                           <el-dropdown-item divided command="create-file" :disabled="writeBlocked(ops.create)">新建文件</el-dropdown-item>
                           <el-dropdown-item command="create-dir" :disabled="writeBlocked(ops.mkdir)">新建目录</el-dropdown-item>
                         </template>
@@ -124,6 +133,7 @@
               <template v-if="ctxData.is_dir">
                 <el-dropdown-item command="open">打开（进入）</el-dropdown-item>
                 <el-dropdown-item command="toggle">展开 / 收起</el-dropdown-item>
+                <el-dropdown-item command="usage">统计空间占用</el-dropdown-item>
                 <el-dropdown-item divided command="create-file" :disabled="writeBlocked(ops.create)">新建文件</el-dropdown-item>
                 <el-dropdown-item command="create-dir" :disabled="writeBlocked(ops.mkdir)">新建目录</el-dropdown-item>
               </template>
@@ -272,7 +282,10 @@
                   <span>{{ bytes(attr.usage.disk_bytes) }}</span>
                   <span v-if="attr.usage.truncated" class="plg-hint">（采样上限，仅部分）</span>
                 </template>
-                <span v-else class="muted">—</span>
+                <span v-else class="muted">未统计</span>
+                <el-button link type="primary" size="small" :loading="attr.usageLoading" @click="loadAttrUsage">
+                  {{ attr.usage ? '重新统计' : '开始统计' }}
+                </el-button>
               </el-descriptions-item>
               <el-descriptions-item v-if="attr.usage" label="包含内容">
                 文件 {{ attr.usage.files }} 个 · 目录 {{ attr.usage.dirs }} 个 · 表观大小 {{ bytes(attr.usage.apparent_bytes) }}
@@ -367,7 +380,7 @@ const dirPromises = new Map()
 const nameDlg = reactive({ open: false, kind: 'file', base: '/', name: '', loading: false, err: '' })
 const moveDlg = reactive({ open: false, paths: [], preview: '', dest: '', loading: false, err: '' })
 const viewer = reactive({ open: false, name: '', path: '', mode: 'txt', loading: false, err: '', data: null })
-const attr = reactive({ open: false, name: '', loading: false, err: '', data: null, usage: null, usageLoading: false })
+const attr = reactive({ open: false, name: '', path: '', loading: false, err: '', data: null, usage: null, usageLoading: false })
 
 const ctxMenuRef = ref(null)
 const ctxData = ref(null)
@@ -472,12 +485,12 @@ function typeLabel(t) {
   return '其他'
 }
 function rowSizeValue(r) {
-  if (r.is_dir) return Number(r.usage_bytes) || 0
+  if (r.is_dir) return r.usage_done ? (Number(r.usage_bytes) || 0) : -1
   return Number(r.size) || 0
 }
 function dirUsageText(r) {
   if (r.usage_pending) return '统计中…'
-  if (r.usage_bytes === undefined || r.usage_bytes === null) return '—'
+  if (!r.usage_done) return '统计'
   return (r.usage_partial ? '≥ ' : '') + bytes(r.usage_bytes)
 }
 function dirUsageTip(r) {
@@ -491,44 +504,45 @@ function dirUsageTip(r) {
 function mapEntry(e) {
   // el-table 懒加载树按 hasChildren 判断是否画展开箭头
   const row = Object.assign({}, e, { hasChildren: !!e.is_dir, isLeaf: e.type !== 'dir' })
-  if (row.is_dir) row.usage_pending = true
+  if (row.is_dir) {
+    row.usage_pending = false
+    row.usage_done = false
+  }
   return row
 }
 
-function applyUsageItems(rows, items) {
-  const byPath = new Map()
-  for (const it of items || []) if (it && it.path) byPath.set(it.path, it)
-  for (const row of rows || []) {
-    if (!row || !row.is_dir) continue
-    const it = byPath.get(row.path)
-    row.usage_pending = false
-    if (it && it.ok) {
-      row.usage_bytes = Number(it.disk_bytes) || 0
-      row.usage_apparent = Number(it.apparent_bytes) || 0
-      row.usage_files = Number(it.files) || 0
-      row.usage_dirs = Number(it.dirs) || 0
-      row.usage_partial = !!it.truncated
-    }
-    else {
-      row.usage_bytes = null
-      row.usage_partial = false
-    }
+function applyUsageToRow(row, it) {
+  row.usage_pending = false
+  if (it && it.ok) {
+    row.usage_done = true
+    row.usage_bytes = Number(it.disk_bytes) || 0
+    row.usage_apparent = Number(it.apparent_bytes) || 0
+    row.usage_files = Number(it.files) || 0
+    row.usage_dirs = Number(it.dirs) || 0
+    row.usage_partial = !!it.truncated
   }
-  if (sortState.prop === 'size' && sortState.order) applySort()
+  else {
+    row.usage_done = false
+    row.usage_bytes = null
+    row.usage_partial = false
+  }
 }
-function fillUsage(rows) {
-  const dirs = (rows || []).filter((r) => r && r.is_dir)
-  if (!dirs.length || typeof props.callOp !== 'function') return
-  for (const r of dirs) r.usage_pending = true
-  const paths = dirs.map((r) => r.path)
-  props.callOp(ops.value.usage, { paths }).then((r) => {
-    if (!r || r.ok !== true) {
-      for (const row of dirs) row.usage_pending = false
-      return
+// 按需统计：只有点大小列「统计」、右键菜单或属性卡的「开始统计」时才递归扫描该目录
+function requestUsage(row, refresh = false) {
+  if (!row || !row.is_dir || row.usage_pending || typeof props.callOp !== 'function') return
+  if (refresh) row.usage_done = false
+  row.usage_pending = true
+  props.callOp(ops.value.usage, { paths: [row.path], refresh }).then((r) => {
+    const it = r && r.ok === true && r.data && (r.data.items || [])[0]
+    applyUsageToRow(row, it)
+    if (!it || !it.ok) {
+      ElMessage.error((r && r.error) || (it && it.error) || '空间占用统计失败')
     }
-    applyUsageItems(dirs, (r.data && r.data.items) || [])
-  }).catch(() => {
-    for (const row of dirs) row.usage_pending = false
+    if (sortState.prop === 'size' && sortState.order) applySort()
+  }).catch((e) => {
+    row.usage_pending = false
+    row.usage_done = false
+    ElMessage.error(e.message || String(e))
   })
 }
 function writeBlocked(op) {
@@ -616,7 +630,6 @@ function loadChildren(row, treeNode, resolve) {
   const path = row && row.path
   if (!path) { resolve([]); return }
   loadDir(path).then((rows) => {
-    fillUsage(rows)
     resolve(rows)
   }).catch((e) => {
     ElMessage.error('读取 ' + path + ' 失败：' + (e.message || String(e)))
@@ -666,7 +679,6 @@ async function loadRoot(path) {
     treeData.value = sortRows((d.entries || []).map(mapEntry))
     treeTotal.value = Number(d.total) || treeData.value.length
     treeTruncated.value = !!d.truncated
-    fillUsage(treeData.value)
     nextTick(() => {
       if (tableRef.value) {
         resetTableTreeState()
@@ -785,6 +797,7 @@ function openProps(data) {
   if (!data) return
   attr.open = true
   attr.name = data.name || ''
+  attr.path = data.path || ''
   attr.data = null
   attr.err = ''
   attr.usage = null
@@ -798,21 +811,24 @@ function openProps(data) {
       return
     }
     attr.data = r.data || {}
-    if (attr.data.is_dir) {
-      attr.usageLoading = true
-      props.callOp(ops.value.usage, { paths: [data.path] }).then((u) => {
-        if (seq !== attrSeq) return
-        const it = u && u.ok === true && u.data && (u.data.items || [])[0]
-        if (it && it.ok) attr.usage = it
-      }).catch(() => {}).finally(() => {
-        if (seq === attrSeq) attr.usageLoading = false
-      })
-    }
   }).catch((e) => {
     if (seq !== attrSeq) return
     attr.err = e.message || String(e)
   }).finally(() => {
     if (seq === attrSeq) attr.loading = false
+  })
+}
+
+function loadAttrUsage() {
+  if (!attr.path || attr.usageLoading) return
+  const seq = attrSeq
+  attr.usageLoading = true
+  props.callOp(ops.value.usage, { paths: [attr.path], refresh: true }).then((u) => {
+    if (seq !== attrSeq) return
+    const it = u && u.ok === true && u.data && (u.data.items || [])[0]
+    if (it && it.ok) attr.usage = it
+  }).catch(() => {}).finally(() => {
+    if (seq === attrSeq) attr.usageLoading = false
   })
 }
 
@@ -1001,7 +1017,6 @@ async function refreshDirs(dirs) {
       const d = await fetchDir(dir)
       const rows = sortRows((d.entries || []).map(mapEntry))
       dirChildren.set(dir, rows)
-      fillUsage(rows)
       if (tableRef.value && tableRef.value.updateKeyChildren) {
         tableRef.value.updateKeyChildren(dir, rows)
       }
@@ -1077,6 +1092,7 @@ function applyRowCmd(data, cmd) {
   else if (cmd === 'open-tail') openFile(data, 'tail')
   else if (cmd === 'props') openProps(data)
   else if (cmd === 'toggle') toggleExpand(data)
+  else if (cmd === 'usage') requestUsage(data, true)
   else if (cmd === 'copy-path') copyText(data.path, '路径已复制')
   else if (cmd === 'delete') deleteTargets(targetsFor(data))
   else if (cmd === 'move') openMove(targetsFor(data))
@@ -1144,6 +1160,8 @@ initRoot()
 .ft-crumb-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-width: 0; }
 .ft-crumbs { min-width: 0; flex: 1 1 auto; overflow: hidden; white-space: nowrap; }
 .ft-crumbs :deep(.el-breadcrumb__inner) { font-size: 12px; }
+.ft-crumbs :deep(.el-breadcrumb__item:first-child .el-breadcrumb__separator) { display: none; }
+.ft-crumbs :deep(.el-breadcrumb__item:first-child .el-breadcrumb__inner) { margin-right: 4px; }
 .ft-crumb-cur { font-size: 12px; color: var(--el-text-color-regular); }
 .ft-jump { width: 260px; max-width: 46%; }
 .ft-selbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
