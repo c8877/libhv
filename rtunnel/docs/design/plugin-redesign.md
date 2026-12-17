@@ -407,7 +407,7 @@ serial_open` 已够用；仅 `tiles`/`row_detail`/`drawer_form` 是渲染层能�
 **已落地补充（2026-12-17）**：按新需求把存储插件从只读统计扩成文件管理入口——
 新增 `文件` 分组（挂载点表 + `filetree` 文件管理卡片），插件 op 增补
 `file_list/file_stat/file_read/file_create/file_mkdir/file_delete/file_move`（写 op 需 `device.plugin.write`），
-前端渲染器新增 `filetree` 卡片原语（schema v4，基于 `el-tree` / `el-dropdown contextmenu` /
+前端渲染器新增 `filetree` 卡片原语（schema v4，基于 `el-table` 树形表格 / `el-dropdown contextmenu` /
 `el-drawer` / `el-descriptions` / `el-segmented`），原「统计」分组与按需扫描保持不变。
 
 ### 4.10 sysinfo-metrics · 监控

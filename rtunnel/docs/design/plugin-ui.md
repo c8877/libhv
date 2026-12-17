@@ -132,19 +132,25 @@
 - **挂载点联动**：`tree.mount_from_sel: true`（或 `{field}`）让上方挂载点表 `select:"single"`
   选中行同步到树的 `filter.mount`；树仍保留下拉，便于手机或未选中时直接切换。
 - **文件管理（`type: "filetree"`，schema v4）**：由 `components/plugin/PluginFileTree.vue` 渲染，
-  数据全走插件 op（不依赖设备 fs 通道）。`el-tree` 懒加载层级目录（`show-checkbox` + `check-strictly`
-  便于批量选择，`node-click` 不导航、双击目录进入）。界面不放挂载点下拉、上一级按钮和工具条：
-  根目录只跟随上方挂载点表选中行（`mount_from_sel`），面包屑父级可点击返回，当前路径输入框用于直达。
+  数据全走插件 op（不依赖设备 fs 通道）。文件列表是 `el-table` 树形表格：
+  `row-key="path"` + `lazy` + `load` + `tree-props`（`hasChildren` 标目录、`checkStrictly: true`
+  让勾选只作用于当前行），表头有勾选列、名称、类型、大小、修改时间、操作列；名称/类型/大小/
+  修改时间支持 `sortable="custom"` + `@sort-change`，排序同步作用于根层与已加载子层
+  （清空排序时恢复目录在前、按名称升序）。勾选后出现批量操作条（移动到… / 删除 / 清空选择），
+  行操作列提供打开、属性与「更多」下拉，手机端隐藏类型/大小/时间列并把行操作收进「操作」下拉。
+  界面不放挂载点下拉、上一级按钮和整行工具条：根目录只跟随上方挂载点表选中行
+  （`mount_from_sel`），面包屑只列路径段、不显示根目录 `/`（根目录显示「根目录」），当前路径输入框用于直达。
   节点与空白处共用同一个 `el-dropdown`（`virtual-triggering` + 虚拟锚点贴在指针坐标），
-  `handleOpen()` 负责替换当前菜单内容与位置，右键别的节点不会叠出多个菜单；`Escape`、点外部或
-  树滚动会自动关闭。节点菜单含打开（目录进入 / 文件文本 / HEX / 尾部）、展开/收起、新建、属性、
-  复制路径、移动、删除；空白处菜单含刷新、全展开/全收起（限制最多 200 个目录/3000 节点并提示）、
-  当前目录新建，以及勾选后的批量移动/删除/清空选择。文件打开抽屉用 `el-segmented` 切换
-  txt/hex/tail（`file_read.mode` + `max_bytes`），HEX 复用 `utils.hexDump`；属性抽屉用
-  `el-descriptions` 展示 `file_stat` 的完整 lstat（路径/类型/大小/块占用/权限/uid:gid/nlink/inode/
-  链接目标/真实路径/mtime/atime/ctime）。写 op 按 `write` 走 `device.plugin.write` 与审计；
-  删除目录由插件递归删除且不跟随符号链接，移动拒绝移动到自身/子目录或跨重名覆盖，
-  `/proc`、`/sys`、`/dev` 与根目录禁止写/删/移。`filetree` 不需要 `refresh_ms`，也不做周期刷新。
+  `handleOpen()` + `updatePopper()` 负责替换当前菜单内容与位置，右键别的节点不会叠出多个菜单；
+  `Escape`、点外部或树滚动会自动关闭。节点菜单含打开（目录进入 / 文件文本 / HEX / 尾部）、
+  展开/收起、新建、属性、复制路径、移动、删除；空白处菜单含刷新、全展开/全收起（限制最多
+  200 个目录/3000 节点并提示）、当前目录新建，以及勾选后的批量移动/删除/清空选择。
+  空白表格用 `#empty` 放 `el-empty`。文件打开抽屉用 `el-segmented` 切换 txt/hex/tail
+  （`file_read.mode` + `max_bytes`），HEX 复用 `utils.hexDump`；属性抽屉用 `el-descriptions` 展示
+  `file_stat` 的完整 lstat（路径/类型/大小/块占用/权限/uid:gid/nlink/inode/链接目标/真实路径/
+  mtime/atime/ctime）。写 op 按 `write` 走 `device.plugin.write` 与审计；删除目录由插件递归删除
+  且不跟随符号链接，移动拒绝移动到自身/子目录或跨重名覆盖，`/proc`、`/sys`、`/dev` 与根目录禁止
+  写/删/移。`filetree` 不需要 `refresh_ms`，也不做周期刷新。
 - **行详情字段**：`row_detail.fields` 直接按行字段取值（不写 `op` 时展示选中行本身），
   适合连接表/USB 这种整行即完整对象的场景。
 - 分区卡片顺序、`$sel` 订阅、抽屉与回执细节见 `plugin-redesign.md` §5。

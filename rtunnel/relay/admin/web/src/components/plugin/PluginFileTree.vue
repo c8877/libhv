@@ -1,12 +1,13 @@
 <template>
   <div class="ft-root">
     <div class="ft-crumb-row">
-      <el-breadcrumb separator="/" class="ft-crumbs">
+      <el-breadcrumb v-if="crumbs.length" separator="/" class="ft-crumbs">
         <el-breadcrumb-item v-for="(c, i) in crumbs" :key="c.path">
           <span v-if="i === crumbs.length - 1" class="mono ft-crumb-cur">{{ c.label }}</span>
           <el-link v-else type="primary" :underline="false" class="mono" @click="loadRoot(c.path)">{{ c.label }}</el-link>
         </el-breadcrumb-item>
       </el-breadcrumb>
+      <span v-else class="mono ft-crumb-cur">根目录</span>
       <span class="spacer" />
       <el-input v-model="jumpPath" size="small" clearable class="ft-jump" placeholder="输入绝对路径后回车"
                 @keyup.enter="jumpTo">
@@ -17,30 +18,95 @@
     <div v-if="!available" class="plg-hint ft-empty">插件未加载，无法浏览文件</div>
     <template v-else>
       <el-alert v-if="treeErr" type="error" :closable="false" show-icon :title="treeErr" class="ft-alert" />
+
+      <!-- 勾选后的批量操作条：平时不占位，选中才出现 -->
+      <div v-if="selectedRows.length" class="ft-selbar">
+        <el-tag size="small" type="info" effect="plain">已选 {{ selectedRows.length }} 项</el-tag>
+        <el-button size="small" :disabled="writeBlocked(ops.move)" @click="openMove(selectedRows)">移动到…</el-button>
+        <el-button size="small" type="danger" plain :disabled="writeBlocked(ops.delete)"
+                   @click="deleteTargets(selectedRows)">删除</el-button>
+        <el-button link size="small" @click="clearSelection">清空选择</el-button>
+      </div>
+
       <div v-loading="treeLoading" class="ft-tree-wrap" @scroll="closeCtxMenu"
            @contextmenu.prevent.stop="openDirMenu($event)">
-        <el-tree ref="treeRef" :data="treeData" node-key="path"
-                 :props="{ label: 'name', children: 'children', isLeaf: 'isLeaf' }"
-                 lazy :load="loadChildren" show-checkbox check-strictly
-                 :expand-on-click-node="false" highlight-current
-                 :empty-text="treeLoading ? '读取中…' : '目录为空'"
-                 :aria-label="'文件树：' + currentPath"
-                 @node-click="onNodeClick"
-                 @check="onCheck"
-                 @node-expand="onNodeExpand">
-          <template #default="{ data }">
-            <div class="ft-node" :class="{ 'is-dir': data.is_dir, 'is-link': data.is_link }"
-                 @contextmenu.stop.prevent="openNodeMenu($event, data)"
-                 @dblclick.stop="openNode(data)">
-              <el-icon class="ft-ico"><FolderOpened v-if="data.is_dir" /><Document v-else /></el-icon>
-              <span class="ft-name mono" :title="data.path">{{ data.name }}</span>
-              <el-tag v-if="data.is_link" size="small" type="warning" effect="plain">链接</el-tag>
-              <span class="ft-size">{{ data.is_dir ? '—' : bytes(data.size) }}</span>
-              <span class="ft-time">{{ shortTime(data.mtime_ms) }}</span>
-            </div>
+        <el-table ref="tableRef" :data="treeData" row-key="path"
+                  :tree-props="{ children: 'children', hasChildren: 'hasChildren', checkStrictly: true }"
+                  lazy :load="loadChildren"
+                  size="small" stripe highlight-current-row
+                  :max-height="isPhone ? 420 : 520"
+                  class="ft-table"
+                  :aria-label="'文件列表：' + currentPath"
+                  @sort-change="onSortChange"
+                  @selection-change="onSelectionChange"
+                  @row-dblclick="onRowDblclick"
+                  @row-contextmenu="onRowContextMenu">
+          <el-table-column type="selection" width="40" reserve-selection />
+          <el-table-column prop="name" label="名称" min-width="180" sortable="custom" class-name="ft-name-col">
+            <template #default="{ row }">
+              <span class="ft-node" :class="{ 'is-dir': row.is_dir, 'is-link': row.is_link }">
+                <el-icon class="ft-ico"><FolderOpened v-if="row.is_dir" /><Document v-else /></el-icon>
+                <span class="ft-name mono" :title="row.path">{{ row.name }}</span>
+                <el-tag v-if="row.is_link" size="small" type="warning" effect="plain">链接</el-tag>
+                <span v-if="isPhone && !row.is_dir" class="ft-inline-size">{{ bytes(row.size) }}</span>
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="!isPhone" prop="type" label="类型" width="88" sortable="custom">
+            <template #default="{ row }">{{ typeLabel(row.type) }}</template>
+          </el-table-column>
+          <el-table-column v-if="!isPhone" prop="size" label="大小" width="96" align="right" sortable="custom">
+            <template #default="{ row }">
+              <span class="ft-size">{{ row.is_dir ? '—' : bytes(row.size) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="!isPhone" prop="mtime_ms" label="修改时间" width="156" sortable="custom">
+            <template #default="{ row }">
+              <span class="ft-time">{{ shortTime(row.mtime_ms) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" :width="isPhone ? 64 : 150">
+            <template #default="{ row }">
+              <div class="ft-ops" @click.stop>
+                <el-space :size="4">
+                  <template v-if="!isPhone">
+                    <el-button link type="primary" size="small" @click="openNode(row)">打开</el-button>
+                    <el-button link size="small" @click="openProps(row)">属性</el-button>
+                  </template>
+                  <el-dropdown trigger="click" @command="(cmd) => runRowCmd(row, cmd)">
+                    <el-button link type="primary" size="small">{{ isPhone ? '操作' : '更多' }}</el-button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <template v-if="row.is_dir">
+                          <el-dropdown-item command="open">打开（进入）</el-dropdown-item>
+                          <el-dropdown-item command="toggle">展开 / 收起</el-dropdown-item>
+                          <el-dropdown-item divided command="create-file" :disabled="writeBlocked(ops.create)">新建文件</el-dropdown-item>
+                          <el-dropdown-item command="create-dir" :disabled="writeBlocked(ops.mkdir)">新建目录</el-dropdown-item>
+                        </template>
+                        <template v-else>
+                          <el-dropdown-item command="open">打开（文本）</el-dropdown-item>
+                          <el-dropdown-item command="open-hex">以 HEX 打开</el-dropdown-item>
+                          <el-dropdown-item command="open-tail">以尾部打开</el-dropdown-item>
+                        </template>
+                        <el-dropdown-item divided command="props">属性</el-dropdown-item>
+                        <el-dropdown-item command="copy-path">复制路径</el-dropdown-item>
+                        <el-dropdown-item divided command="move" :disabled="writeBlocked(ops.move)">移动到…</el-dropdown-item>
+                        <el-dropdown-item command="delete" :disabled="writeBlocked(ops.delete)">
+                          {{ row.is_dir ? '删除目录（递归）' : '删除文件' }}
+                        </el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                </el-space>
+              </div>
+            </template>
+          </el-table-column>
+          <template #empty>
+            <el-empty :description="treeLoading ? '读取中…' : '目录为空'" :image-size="42" />
           </template>
-        </el-tree>
+        </el-table>
       </div>
+
       <!-- 单个共享右键菜单：用虚拟锚点贴在指针位置，重复右键只替换内容不会叠出多份 -->
       <el-dropdown ref="ctxMenuRef" trigger="contextmenu" virtual-triggering
                    :virtual-ref="ctxVirtualRef" placement="bottom-start" :show-arrow="false"
@@ -89,7 +155,7 @@
       <div class="plg-hint ft-foot" @contextmenu.prevent.stop="openDirMenu($event)">
         共 {{ treeTotal }} 项<template v-if="treeTruncated">（仅显示前 {{ treeData.length }} 项）</template>
         <template v-if="selectedRows.length"> · 已选 {{ selectedRows.length }} 项</template>
-        · 双击目录进入 / 双击文件打开 · 右键节点有完整菜单，右键空白处可刷新/新建/全展开收起
+        · 双击目录进入 / 双击文件打开 · 表头可排序 · 右键节点有完整菜单，右键空白处可刷新/新建/全展开收起
       </div>
       <div v-if="writeBlocked(ops.create) && !isLocal" class="plg-hint ft-foot">需要「管理插件」权限才能新建、删除或移动</div>
     </template>
@@ -259,7 +325,7 @@ const viewModes = [
   { label: '尾部', value: 'tail' },
 ]
 
-const treeRef = ref(null)
+const tableRef = ref(null)
 const nameInput = ref(null)
 const treeData = ref([])
 const treeLoading = ref(false)
@@ -271,6 +337,11 @@ const jumpPath = ref('/')
 const expanding = ref(false)
 const selectedRows = ref([])
 const notice = reactive({ type: 'info', text: '' })
+const sortState = reactive({ prop: '', order: '' })
+
+// 已加载过的子目录内容（path -> entries），用于排序变化/刷新时回写 el-table 的懒加载节点
+const dirChildren = new Map()
+const dirPromises = new Map()
 
 const nameDlg = reactive({ open: false, kind: 'file', base: '/', name: '', loading: false, err: '' })
 const moveDlg = reactive({ open: false, paths: [], preview: '', dest: '', loading: false, err: '' })
@@ -326,10 +397,11 @@ let loadSeq = 0
 let viewerSeq = 0
 let attrSeq = 0
 
+// 面包屑不显示根目录「/」：/opt/data 只显示 opt / data，根目录给「根目录」占位
 const crumbs = computed(() => {
   const p = currentPath.value || '/'
-  if (p === '/') return [{ label: '/', path: '/' }]
-  const out = [{ label: '/', path: '/' }]
+  if (p === '/') return []
+  const out = []
   let acc = ''
   for (const part of p.split('/').filter(Boolean)) {
     acc += '/' + part
@@ -379,7 +451,8 @@ function typeLabel(t) {
   return '其他'
 }
 function mapEntry(e) {
-  return Object.assign({}, e, { isLeaf: e.type !== 'dir' })
+  // el-table 懒加载树按 hasChildren 判断是否画展开箭头
+  return Object.assign({}, e, { hasChildren: !!e.is_dir, isLeaf: e.type !== 'dir' })
 }
 function writeBlocked(op) {
   const name = typeof op === 'string' ? op : 'file_write'
@@ -392,10 +465,102 @@ function setNotice(type, text) {
   notice.text = text
 }
 
+// ---- 排序：自定义排序，根层和已展开的子层同步重排 ----
+function defaultCompare(a, b) {
+  const ad = !!a.is_dir
+  const bd = !!b.is_dir
+  if (ad !== bd) return ad ? -1 : 1
+  return String(a.name || '').localeCompare(String(b.name || ''), 'zh', { numeric: true })
+}
+function compareRows(a, b) {
+  if (!sortState.prop || !sortState.order) return defaultCompare(a, b)
+  let v = 0
+  if (sortState.prop === 'name') {
+    v = String(a.name || '').localeCompare(String(b.name || ''), 'zh', { numeric: true })
+  }
+  else if (sortState.prop === 'type') {
+    v = String(a.type || '').localeCompare(String(b.type || ''))
+  }
+  else if (sortState.prop === 'size') {
+    // 目录不显示大小，排序时当 0 处理（升序和默认目录在前一致）
+    const av = a.is_dir ? -1 : Number(a.size) || 0
+    const bv = b.is_dir ? -1 : Number(b.size) || 0
+    v = av - bv
+  }
+  else if (sortState.prop === 'mtime_ms') {
+    v = (Number(a.mtime_ms) || 0) - (Number(b.mtime_ms) || 0)
+  }
+  return sortState.order === 'descending' ? -v : v
+}
+function sortRows(rows) {
+  const arr = (rows || []).slice()
+  arr.sort(compareRows)
+  return arr
+}
+function onSortChange(e) {
+  sortState.prop = (e && e.order && e.prop) || ''
+  sortState.order = (e && e.order) || ''
+  applySort()
+}
+function applySort() {
+  treeData.value = sortRows(treeData.value)
+  for (const [path, rows] of dirChildren.entries()) {
+    const sorted = sortRows(rows)
+    dirChildren.set(path, sorted)
+    if (tableRef.value && tableRef.value.updateKeyChildren) {
+      tableRef.value.updateKeyChildren(path, sorted)
+    }
+  }
+}
+
+// ---- 目录读取：根层与懒加载子层共用 ----
 async function fetchDir(path) {
   const r = await props.callOp(ops.value.list, { path })
   if (!r || r.ok !== true) throw new Error((r && r.error) || '读取目录失败')
   return r.data || {}
+}
+
+function loadDir(path) {
+  if (dirChildren.has(path)) return Promise.resolve(dirChildren.get(path))
+  if (dirPromises.has(path)) return dirPromises.get(path)
+  const p = fetchDir(path).then((d) => {
+    const rows = sortRows((d.entries || []).map(mapEntry))
+    dirChildren.set(path, rows)
+    dirPromises.delete(path)
+    return rows
+  }).catch((e) => {
+    dirPromises.delete(path)
+    throw e
+  })
+  dirPromises.set(path, p)
+  return p
+}
+
+function loadChildren(row, treeNode, resolve) {
+  const path = row && row.path
+  if (!path) { resolve([]); return }
+  loadDir(path).then((rows) => {
+    resolve(rows)
+  }).catch((e) => {
+    ElMessage.error('读取 ' + path + ' 失败：' + (e.message || String(e)))
+    resolve([])
+  })
+}
+
+function clearDirCache() {
+  dirChildren.clear()
+  dirPromises.clear()
+}
+
+// 换根目录/刷新时清空 el-table 内部的懒加载缓存与展开态，避免旧目录的子项串到新列表
+function resetTableTreeState() {
+  const table = tableRef.value
+  const store = table && table.store
+  if (!store) return
+  const states = store.states
+  if (states.lazyTreeNodeMap) states.lazyTreeNodeMap.value = {}
+  if (states.expandRowKeys) states.expandRowKeys.value = []
+  if (store.updateTreeData) store.updateTreeData(true)
 }
 
 async function loadRoot(path) {
@@ -409,9 +574,11 @@ async function loadRoot(path) {
   jumpPath.value = target
   selectedRows.value = []
   treeErr.value = ''
+  clearDirCache()
   if (!props.available) {
     treeData.value = []
     treeTotal.value = 0
+    treeTruncated.value = false
     return
   }
   const seq = ++loadSeq
@@ -419,13 +586,14 @@ async function loadRoot(path) {
   try {
     const d = await fetchDir(target)
     if (seq !== loadSeq) return
-    treeData.value = (d.entries || []).map(mapEntry)
+    treeData.value = sortRows((d.entries || []).map(mapEntry))
     treeTotal.value = Number(d.total) || treeData.value.length
     treeTruncated.value = !!d.truncated
     nextTick(() => {
-      if (treeRef.value) {
-        treeRef.value.setCheckedKeys([])
-        treeRef.value.setCurrentKey(null)
+      if (tableRef.value) {
+        resetTableTreeState()
+        tableRef.value.clearSelection()
+        tableRef.value.setCurrentRow(null)
       }
     })
   } catch (e) {
@@ -439,17 +607,6 @@ async function loadRoot(path) {
   }
 }
 
-function loadChildren(node, resolve) {
-  const path = node && node.data && node.data.path
-  if (!path) { resolve([]); return }
-  fetchDir(path).then((d) => {
-    resolve((d.entries || []).map(mapEntry))
-  }).catch((e) => {
-    ElMessage.error('读取 ' + path + ' 失败：' + (e.message || String(e)))
-    resolve([])
-  })
-}
-
 function jumpTo() {
   const p = normPath(jumpPath.value)
   if (!p) {
@@ -459,37 +616,49 @@ function jumpTo() {
   }
   loadRoot(p)
 }
-function onNodeClick(data) {
-  if (!data || !treeRef.value) return
-  treeRef.value.setCurrentKey(data.path)
-}
-function onNodeExpand() { /* 展开由 el-tree 管理，这里保留回调便于后续扩展 */ }
-function onCheck(data, info) {
-  selectedRows.value = (info && info.checkedNodes) || []
+function onSelectionChange(rows) {
+  selectedRows.value = rows || []
 }
 function clearSelection() {
   selectedRows.value = []
-  if (treeRef.value) treeRef.value.setCheckedKeys([])
+  if (tableRef.value) tableRef.value.clearSelection()
 }
 
 function showCtxMenu(x, y) {
   ctxPoint.x = x
   ctxPoint.y = y
   nextTick(() => {
-    if (ctxMenuRef.value) ctxMenuRef.value.handleOpen()
+    const menu = ctxMenuRef.value
+    if (!menu) return
+    menu.handleOpen()
+    // 菜单已打开时 Element 不会自己重算虚拟锚点位置：换节点/换位置后补一次重排
+    nextTick(() => {
+      const tooltip = menu.popperRef
+      if (tooltip && tooltip.updatePopper) tooltip.updatePopper()
+    })
   })
 }
 function openNodeMenu(e, data) {
   if (!data) return
   ctxMode.value = 'node'
   ctxData.value = data
-  if (treeRef.value) treeRef.value.setCurrentKey(data.path)
+  if (tableRef.value) tableRef.value.setCurrentRow(data)
   showCtxMenu(e.clientX, e.clientY)
 }
 function openDirMenu(e) {
   ctxMode.value = 'dir'
   ctxData.value = null
   showCtxMenu(e.clientX, e.clientY)
+}
+function onRowContextMenu(row, column, event) {
+  if (event) {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+  openNodeMenu(event, row)
+}
+function onRowDblclick(row) {
+  openNode(row)
 }
 
 function openNode(data) {
@@ -621,6 +790,16 @@ function targetsFor(data) {
   return [data]
 }
 
+function purgeDirCache(path) {
+  const prefix = path === '/' ? '/' : path + '/'
+  for (const key of Array.from(dirChildren.keys())) {
+    if (key === path || key.startsWith(prefix)) dirChildren.delete(key)
+  }
+  for (const key of Array.from(dirPromises.keys())) {
+    if (key === path || key.startsWith(prefix)) dirPromises.delete(key)
+  }
+}
+
 async function deleteTargets(rows) {
   if (writeBlocked(ops.value.delete)) return
   const targets = topRows(rows)
@@ -650,6 +829,7 @@ async function deleteTargets(rows) {
     const d = r.data || {}
     const deleted = d.deleted || []
     const failed = d.failed || []
+    for (const p of deleted) purgeDirCache(p)
     if (failed.length) {
       const first = failed[0]
       setNotice('error', '删除完成 ' + deleted.length + ' 项，失败 ' + failed.length + ' 项：' +
@@ -695,6 +875,7 @@ async function submitMove() {
     const failed = d.failed || []
     const okCount = moved.length
     const movedPaths = moved.map((x) => x.from).filter(Boolean)
+    for (const p of movedPaths) purgeDirCache(p)
     if (failed.length) {
       const first = failed[0]
       moveDlg.err = '成功 ' + okCount + ' 项，失败 ' + failed.length + ' 项：' +
@@ -725,12 +906,13 @@ async function refreshDirs(dirs) {
     return
   }
   for (const dir of list) {
-    const node = treeRef.value && treeRef.value.getNode ? treeRef.value.getNode(dir) : null
-    if (!node || !node.loaded) continue
+    if (!dirChildren.has(dir)) continue
     try {
       const d = await fetchDir(dir)
-      if (treeRef.value && treeRef.value.updateKeyChildren) {
-        treeRef.value.updateKeyChildren(dir, (d.entries || []).map(mapEntry))
+      const rows = sortRows((d.entries || []).map(mapEntry))
+      dirChildren.set(dir, rows)
+      if (tableRef.value && tableRef.value.updateKeyChildren) {
+        tableRef.value.updateKeyChildren(dir, rows)
       }
     } catch (e) {
       // 子目录内容刷新失败时保留原列表，下次展开/刷新会重取
@@ -738,16 +920,26 @@ async function refreshDirs(dirs) {
   }
 }
 
+function findRow(path) {
+  if (!path) return null
+  for (const r of treeData.value) {
+    if (r && r.path === path) return r
+  }
+  for (const rows of dirChildren.values()) {
+    for (const r of rows) {
+      if (r && r.path === path) return r
+    }
+  }
+  return null
+}
+
 function toggleExpand(data) {
-  if (!data || !data.is_dir || !treeRef.value) return
-  const node = treeRef.value.getNode(data.path)
-  if (!node) return
-  if (node.expanded) node.collapse()
-  else node.expand()
+  if (!data || !data.is_dir || !tableRef.value) return
+  tableRef.value.toggleRowExpansion(data)
 }
 
 async function expandAll() {
-  if (expanding.value || !treeRef.value) return
+  if (expanding.value || !tableRef.value) return
   const MAX_DIRS = 200
   const MAX_NODES = 3000
   expanding.value = true
@@ -755,31 +947,21 @@ async function expandAll() {
   let nodes = 0
   let truncated = false
   try {
-    const walk = (node) => new Promise((resolve) => {
-      if (!node || node.isLeaf || dirs >= MAX_DIRS || nodes >= MAX_NODES) {
-        truncated = true
-        resolve()
-        return
-      }
-      node.expand(async () => {
-        await nextTick()
+    const walk = async (rows) => {
+      for (const row of rows || []) {
+        if (!row || !row.is_dir) continue
+        if (dirs >= MAX_DIRS || nodes >= MAX_NODES) { truncated = true; return }
         dirs++
-        const children = node.childNodes || []
+        tableRef.value.toggleRowExpansion(row, true)
+        let children = []
+        try { children = await loadDir(row.path) } catch (e) { children = [] }
         nodes += children.length
-        if (nodes >= MAX_NODES) { truncated = true; resolve(); return }
-        for (const ch of children) {
-          if (ch.isLeaf) continue
-          if (dirs >= MAX_DIRS) { truncated = true; break }
-          await walk(ch)
-        }
-        resolve()
-      })
-    })
-    for (const data of treeData.value) {
-      if (dirs >= MAX_DIRS || nodes >= MAX_NODES) { truncated = true; break }
-      const node = treeRef.value.getNode(data.path)
-      if (node && !node.isLeaf) await walk(node)
+        if (nodes >= MAX_NODES) { truncated = true; return }
+        await nextTick()
+        await walk(children)
+      }
     }
+    await walk(treeData.value)
     if (truncated) ElMessage.warning('目录较多，仅展开前 ' + MAX_DIRS + ' 个目录')
   } finally {
     expanding.value = false
@@ -787,12 +969,29 @@ async function expandAll() {
 }
 
 function collapseAll() {
-  if (!treeRef.value) return
-  const map = (treeRef.value.store && treeRef.value.store.nodesMap) || {}
-  for (const key of Object.keys(map)) {
-    const node = map[key]
-    if (node && node.expanded) node.collapse()
+  const table = tableRef.value
+  if (!table) return
+  const td = (table.store && table.store.states && table.store.states.treeData.value) || {}
+  for (const key of Object.keys(td)) {
+    if (!td[key].expanded) continue
+    const row = findRow(key)
+    if (row) table.toggleRowExpansion(row, false)
   }
+}
+
+function applyRowCmd(data, cmd) {
+  if (!data) return
+  if (cmd === 'open') openNode(data)
+  else if (cmd === 'open-hex') openFile(data, 'hex')
+  else if (cmd === 'open-tail') openFile(data, 'tail')
+  else if (cmd === 'props') openProps(data)
+  else if (cmd === 'toggle') toggleExpand(data)
+  else if (cmd === 'copy-path') copyText(data.path, '路径已复制')
+  else if (cmd === 'delete') deleteTargets(targetsFor(data))
+  else if (cmd === 'move') openMove(targetsFor(data))
+}
+function runRowCmd(row, cmd) {
+  applyRowCmd(row, cmd)
 }
 
 function runNodeCmd(cmd) {
@@ -811,16 +1010,7 @@ function runNodeCmd(cmd) {
     openCreate(base, kind)
     return
   }
-  const data = ctxData.value
-  if (!data) return
-  if (cmd === 'open') openNode(data)
-  else if (cmd === 'open-hex') openFile(data, 'hex')
-  else if (cmd === 'open-tail') openFile(data, 'tail')
-  else if (cmd === 'props') openProps(data)
-  else if (cmd === 'toggle') toggleExpand(data)
-  else if (cmd === 'copy-path') copyText(data.path, '路径已复制')
-  else if (cmd === 'delete') deleteTargets(targetsFor(data))
-  else if (cmd === 'move') openMove(targetsFor(data))
+  applyRowCmd(ctxData.value, cmd)
 }
 
 function initRoot() {
@@ -829,7 +1019,7 @@ function initRoot() {
 }
 watch(() => props.available, (on) => {
   if (on) initRoot()
-  else { treeData.value = []; treeErr.value = '' }
+  else { treeData.value = []; treeErr.value = ''; clearDirCache() }
 })
 watch(() => props.filter, (f) => {
   const p = normPath(f)
@@ -859,40 +1049,37 @@ initRoot()
 .ft-crumbs :deep(.el-breadcrumb__inner) { font-size: 12px; }
 .ft-crumb-cur { font-size: 12px; color: var(--el-text-color-regular); }
 .ft-jump { width: 260px; max-width: 46%; }
+.ft-selbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .ft-empty { padding: 24px 0; text-align: center; }
 .ft-alert { margin-bottom: 8px; }
 .ft-tree-wrap {
   min-height: 160px;
-  max-height: 520px;
-  overflow: auto;
-  padding: 6px 4px;
+  overflow: hidden;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 6px;
   background: var(--el-fill-color-blank);
 }
-.ft-tree-wrap :deep(.el-tree) { background: transparent; color: var(--el-text-color-regular); }
-.ft-tree-wrap :deep(.el-tree-node__content) { height: 30px; border-radius: 4px; }
-.ft-tree-wrap :deep(.el-tree-node__content:hover) { background: var(--el-fill-color-light); }
-.ft-tree-wrap :deep(.el-tree-node.is-current > .el-tree-node__content) { background: var(--el-color-primary-light-9); }
+.ft-tree-wrap :deep(.el-table) { width: 100%; }
+.ft-tree-wrap :deep(.el-table__inner-wrapper::before) { display: none; }
+.ft-tree-wrap :deep(.ft-name-col .cell) { display: flex; align-items: center; min-width: 0; }
 .ft-node {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  width: 100%;
-  height: 28px;
+  flex: 1 1 auto;
   font-size: 12.5px;
-  cursor: default;
-  padding-right: 8px;
-  box-sizing: border-box;
 }
 .ft-ico { flex: none; color: var(--el-color-info); }
 .ft-node.is-dir .ft-ico { color: var(--el-color-warning); }
 .ft-node.is-link .ft-ico { color: var(--el-color-primary); }
 .ft-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ft-node.is-dir .ft-name { font-weight: 600; }
-.ft-size { flex: none; width: 86px; text-align: right; color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; }
-.ft-time { flex: none; width: 136px; text-align: right; color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; }
+.ft-inline-size { flex: none; color: var(--el-text-color-secondary); font-size: 11px; }
+.ft-size { color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; }
+.ft-time { color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; }
+.ft-ops { display: inline-flex; align-items: center; }
+.ft-ops :deep(.el-button + .el-button) { margin-left: 4px; }
 .ft-foot { margin-top: 6px; }
 .ft-notice { margin-top: 10px; }
 .ft-dlg-path { word-break: break-all; font-size: 12px; }
@@ -911,8 +1098,5 @@ initRoot()
   .ft-crumb-row { flex-wrap: wrap; }
   .ft-crumb-row .ft-crumbs { flex-basis: 100%; order: 3; }
   .ft-jump { max-width: none; flex: 1 1 200px; width: auto; }
-  .ft-size { width: 72px; }
-  .ft-time { width: 92px; font-size: 11px; }
-  .ft-tree-wrap { max-height: 420px; }
 }
 </style>

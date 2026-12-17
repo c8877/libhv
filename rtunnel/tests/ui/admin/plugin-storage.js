@@ -50,8 +50,8 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const wrap = treeCard.locator('.ft-tree-wrap')
     const box = await wrap.boundingBox()
     await wrap.click({ button: 'right', position: {
-      x: Math.round((box.width || 320) / 2),
-      y: Math.max(1, Math.round((box.height || 160) - 3)),
+      x: Math.max(1, Math.round((box.width || 320) - 12)),
+      y: 10,
     } })
     await p.waitForTimeout(350)
     return p.locator('.el-dropdown-menu:visible')
@@ -62,11 +62,35 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   await treeCard.locator('.ft-jump input').fill(uiDir)
   await treeCard.locator('.ft-jump input').press('Enter')
   await treeCard.locator('.ft-crumb-cur').filter({ hasText: path.basename(uiDir) }).waitFor({ timeout: 15000 })
-  const rowOf = (name) => treeCard.locator('.el-tree-node__content').filter({
+  const crumbItems = (await treeCard.locator('.ft-crumbs .el-breadcrumb__inner').allInnerTexts())
+    .map((x) => x.trim())
+  h.check('面包屑不再显示根目录项', crumbItems.length > 0 && crumbItems.every((x) => x !== '/'), crumbItems)
+  const rowOf = (name) => treeCard.locator('.ft-table tbody tr.el-table__row').filter({
     has: p.locator('.ft-name', { hasText: new RegExp('^' + esc(name) + '$') }),
   }).first()
   await rowOf('seed.log').waitFor({ timeout: 15000 })
   h.check('层级树列出目录内容', (await rowOf('big.log').count()) === 1, '')
+
+  // 文件列表用 el-table 渲染：表头、列排序、多选列与操作列
+  const tableHead = (await treeCard.locator('.ft-table thead').innerText()).replace(/\s+/g, ' ')
+  h.check('文件表有 el-table 表头', ['名称', '类型', '大小', '修改时间', '操作']
+    .every((t) => tableHead.includes(t)), tableHead)
+  h.check('文件表有勾选列', (await treeCard.locator('.ft-table thead .el-checkbox').count()) >= 1, '')
+  const firstName = async () => (await treeCard.locator('.ft-table tbody tr.el-table__row').first()
+    .locator('.ft-name').innerText()).trim()
+  const sizeHead = treeCard.locator('.ft-table thead th').filter({ hasText: '大小' }).first()
+  await sizeHead.click()
+  await p.waitForTimeout(350)
+  const sizeAsc = await firstName()
+  await sizeHead.click()
+  await p.waitForTimeout(350)
+  const sizeDesc = await firstName()
+  h.check('点击表头可按列排序', sizeAsc === 'seed.log' && sizeDesc === 'big.log',
+    { asc: sizeAsc, desc: sizeDesc })
+  const rowOps = (await rowOf('seed.log').locator('.ft-ops').innerText()).replace(/\s+/g, ' ')
+  h.check('每行有操作列（打开/属性/更多）', rowOps.includes('打开') && rowOps.includes('属性') &&
+    rowOps.includes('更多'), rowOps)
+  await h.shot(p, 'storage-files-table')
 
   // 空白处右键菜单：刷新/全展开/全收起/新建
   let dirCtx = await openDirMenu()
@@ -74,7 +98,8 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   h.check('右键空白处菜单有刷新/全展开/全收起/新建', ['刷新', '全展开', '全收起', '新建文件', '新建目录']
     .every((t) => emptyMenu.includes(t)), emptyMenu)
   await p.keyboard.press('Escape')
-  await p.waitForTimeout(250)
+  await p.locator('.el-dropdown-menu:visible').first().waitFor({ state: 'hidden', timeout: 2000 }).catch(() => {})
+  await p.waitForTimeout(150)
 
   // 新建目录 / 新建文件（空白处右键菜单）
   dirCtx = await openDirMenu()
@@ -113,21 +138,17 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   h.check('目录右键菜单完整', ['打开（进入）', '展开 / 收起', '新建文件', '新建目录', '属性', '复制路径', '移动到…',
     '删除目录（递归）'].every((t) => dirMenu.includes(t)), dirMenu)
 
-  // 菜单未关时右键另一个未被菜单遮住的节点：旧菜单替换为新菜单，不叠出多份
-  const firstPop = dirPop
-  let other = null
-  for (const name of ['note.txt', 'big.log', 'seed.log']) {
-    const nb = await rowOf(name).locator('.ft-node').boundingBox()
-    if (!nb) continue
-    const x = Math.round(nb.x + 36)
-    const y = Math.round(nb.y + 12)
-    const covered = firstPop && x >= firstPop.x && x <= firstPop.x + firstPop.width &&
-      y >= firstPop.y && y <= firstPop.y + firstPop.height
-    if (!covered) { other = { x, y }; break }
-  }
-  h.check('存在可再次右键的节点', !!other, '')
-  if (!other) other = { x: dirX, y: dirY }
-  await p.mouse.click(other.x, other.y, { button: 'right' })
+  // 菜单未关时再触发另一个节点的右键事件：旧菜单替换为新菜单，不叠出多份
+  // （菜单会盖住下方行，用合成 contextmenu 事件直接打在目标节点上）
+  const targetNode = rowOf('note.txt').locator('.ft-node')
+  const nb = await targetNode.boundingBox()
+  const other = { x: Math.round(nb.x + 60), y: Math.round(nb.y + 12) }
+  await targetNode.evaluate((el, pt) => {
+    el.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, button: 2, buttons: 2,
+      clientX: pt.x, clientY: pt.y,
+    }))
+  }, other)
   await p.waitForTimeout(400)
   h.check('再次右键仍只有一个菜单', (await menus.count()) === 1, await menus.count())
   const fileMenu = (await menus.locator('.el-dropdown-menu__item').allInnerTexts())
@@ -148,7 +169,7 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   await p.locator('.el-dropdown-menu:visible .el-dropdown-menu__item', { hasText: '打开（进入）' }).click()
   await p.waitForTimeout(1000)
   h.check('打开目录进入并列出内容', (await treeCard.locator('.ft-crumb-cur').innerText()).trim() === 'dirA' &&
-    (await treeCard.locator('.el-tree').innerText()).includes('目录为空'), '')
+    (await treeCard.locator('.ft-table').innerText()).includes('目录为空'), '')
 
   // 在 dirA 里创建子目录 sub 与文件，再通过面包屑返回
   dirCtx = await openDirMenu()
@@ -168,10 +189,10 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   await rowOf('dirA').waitFor({ timeout: 15000 })
 
   // 层级展开 / 全收起 / 全展开
-  await rowOf('dirA').locator('.el-tree-node__expand-icon').click()
+  await rowOf('dirA').locator('.el-table__expand-icon').click()
   await p.waitForTimeout(800)
   await rowOf('sub').waitFor({ timeout: 15000 })
-  await rowOf('sub').locator('.el-tree-node__expand-icon').click()
+  await rowOf('sub').locator('.el-table__expand-icon').click()
   await p.waitForTimeout(800)
   await rowOf('deep.txt').waitFor({ timeout: 15000 })
   dirCtx = await openDirMenu()
@@ -213,10 +234,8 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   await p.locator('.ft-viewer-drawer .el-drawer__close-btn').click().catch(() => p.keyboard.press('Escape'))
   await p.waitForTimeout(500)
 
-  // 属性信息卡
-  await rowOf('seed.log').locator('.ft-node').click({ button: 'right' })
-  await p.waitForTimeout(300)
-  await p.locator('.el-dropdown-menu:visible .el-dropdown-menu__item', { hasText: '属性' }).click()
+  // 属性信息卡（行操作列「属性」）
+  await rowOf('seed.log').locator('.ft-ops button', { hasText: '属性' }).click()
   await p.locator('.ft-attr-drawer .ft-attr').waitFor({ timeout: 15000 })
   await p.waitForTimeout(700)
   const attrLabels = (await p.locator('.ft-attr-drawer .el-descriptions__label').allInnerTexts())
@@ -229,10 +248,13 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   await p.locator('.ft-attr-drawer .el-drawer__close-btn').click().catch(() => p.keyboard.press('Escape'))
   await p.waitForTimeout(500)
 
-  // 批量选中 → 右键空白处菜单移动到 dirA
+  // 批量选中 → 批量操作条/右键空白处菜单移动到 dirA
   await rowOf('note.txt').locator('.el-checkbox').click()
   await p.waitForTimeout(300)
   h.check('勾选后显示已选标签', (await treeCard.locator('.ft-foot').innerText()).includes('已选 1 项'), '')
+  const selbar = (await treeCard.locator('.ft-selbar').innerText()).replace(/\s+/g, ' ')
+  h.check('勾选后出现批量操作条', selbar.includes('已选 1 项') && selbar.includes('移动到') &&
+    selbar.includes('删除'), selbar)
   await rowOf('dirA').locator('.el-checkbox').click()
   await p.waitForTimeout(400)
   h.check('可同时勾选多项', (await treeCard.locator('.ft-foot').innerText()).includes('已选 2 项'), '')
@@ -242,7 +264,9 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const selMenu = (await dirCtx.locator('.el-dropdown-menu__item').allInnerTexts()).map((x) => x.trim())
   h.check('勾选后空白菜单出现批量移动/删除', selMenu.some((t) => t.includes('移动选中项')) &&
     selMenu.some((t) => t.includes('删除选中项')), selMenu)
-  await dirCtx.locator('.el-dropdown-menu__item', { hasText: '移动选中项' }).click()
+  await p.keyboard.press('Escape')
+  await p.waitForTimeout(250)
+  await treeCard.locator('.ft-selbar button', { hasText: '移动到' }).click()
   const moveDlg = p.locator('.el-dialog:visible').filter({ hasText: '移动到' }).first()
   await moveDlg.locator('input').first().fill(path.join(uiDir, 'dirA'))
   await moveDlg.locator('button', { hasText: '移动' }).click()
@@ -250,11 +274,10 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   h.check('移动文件到目标目录', fs.existsSync(path.join(uiDir, 'dirA', 'note.txt')) &&
     !fs.existsSync(path.join(uiDir, 'note.txt')), '')
 
-  // 递归删除目录（含 sub/deep.txt 与 note.txt）
+  // 递归删除目录（含 sub/deep.txt 与 note.txt）：通过批量操作条删除
   await rowOf('dirA').locator('.el-checkbox').click()
   await p.waitForTimeout(400)
-  dirCtx = await openDirMenu()
-  await dirCtx.locator('.el-dropdown-menu__item', { hasText: '删除选中项' }).click()
+  await treeCard.locator('.ft-selbar button', { hasText: '删除' }).click()
   const confirm = p.locator('.el-message-box:visible').first()
   await confirm.waitFor({ timeout: 8000 })
   const confirmText = (await confirm.innerText()).replace(/\s+/g, ' ')

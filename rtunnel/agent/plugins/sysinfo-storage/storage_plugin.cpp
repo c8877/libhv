@@ -274,7 +274,7 @@ const char* kUi = R"JSON({
      "id": "storage-files",
      "type": "filetree",
      "title": "文件管理",
-     "sub": "点选上方挂载点切换根目录；右键节点打开/属性/新建，右键空白处刷新/新建/全展开收起",
+     "sub": "点选上方挂载点切换根目录；勾选可批量移动/删除，表头可排序；右键节点打开/属性/新建，右键空白处刷新/新建/全展开收起",
      "span": 2,
      "mount_from_sel": true,
      "root": "/",

@@ -880,8 +880,7 @@ PY
 - **实现**：`agent/plugins/sysinfo-storage/storage_file_ops.{hpp,cpp}` 提供 POSIX 文件 op
   （`file_list/file_stat/file_read/file_create/file_mkdir/file_delete/file_move`），
   `storage_plugin.cpp` 增加 `文件` 分组 schema v4 + `ops` 映射；渲染器新增 `filetree` 卡片类型
-  `relay/admin/web/src/components/plugin/PluginFileTree.vue`（Element `el-tree`/`el-dropdown`/
-  `el-drawer`/`el-descriptions`/`el-segmented`）；`RT_UI_SCHEMA_VERSION` 与前端
+  `relay/admin/web/src/components/plugin/PluginFileTree.vue`（Element `el-table` 树形表格含表头排序/多选列/操作列、`el-dropdown`/`el-drawer`/`el-descriptions`/`el-segmented`）；`RT_UI_SCHEMA_VERSION` 与前端
   `UI_SCHEMA_VERSION` 升到 4；`tests/storage_file_test.cpp` 覆盖边界与递归删除。
 - **分叉点（未处理，需后续收敛）**：设备详情仍有旧一级页签「文件」（`DeviceView.vue:347`
   `FileManagerCard` + `shared/web/fs-ui.js`，走 agent `OPEN_FS` WS 通道，支持上传/下载/打包/重命名/搜索），
