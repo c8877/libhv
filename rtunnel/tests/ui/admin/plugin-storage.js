@@ -75,15 +75,42 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   h.check('UI 新建目录与文件', fs.existsSync(path.join(uiDir, 'dirA')) &&
     fs.existsSync(path.join(uiDir, 'note.txt')), '')
 
-  // 右键菜单：目录
-  await rowOf('dirA').locator('.ft-node').click({ button: 'right' })
+  // 右键菜单：目录，且菜单贴着鼠标指针弹出
+  const dirBox = await rowOf('dirA').locator('.ft-node').boundingBox()
+  const dirX = Math.round(dirBox.x + 36)
+  const dirY = Math.round(dirBox.y + 12)
+  await p.mouse.click(dirX, dirY, { button: 'right' })
   await p.waitForTimeout(400)
-  const dirMenu = (await p.locator('.el-dropdown-menu:visible .el-dropdown-menu__item').allInnerTexts())
+  const menus = p.locator('.el-dropdown-menu:visible')
+  h.check('右键只弹出一个菜单', (await menus.count()) === 1, await menus.count())
+  const dirPop = await menus.boundingBox()
+  const nearPointer = (box, x, y) => !!box && Math.abs(box.x - x) <= 24 &&
+    (Math.abs(box.y - y) <= 24 || Math.abs(box.y + box.height - y) <= 24)
+  h.check('右键菜单在指针位置弹出', nearPointer(dirPop, dirX, dirY),
+    { click: [dirX, dirY], menu: dirPop && [Math.round(dirPop.x), Math.round(dirPop.y), Math.round(dirPop.height)] })
+  const dirMenu = (await menus.locator('.el-dropdown-menu__item').allInnerTexts())
     .map((x) => x.trim())
   h.check('目录右键菜单完整', ['打开（进入）', '展开 / 收起', '新建文件', '新建目录', '属性', '复制路径', '移动到…',
     '删除目录（递归）'].every((t) => dirMenu.includes(t)), dirMenu)
+
+  // 菜单未关时右键另一个节点：旧菜单替换为新菜单，不叠出多份
+  const noteBox = await rowOf('note.txt').locator('.ft-node').boundingBox()
+  const noteX = Math.round(noteBox.x + 36)
+  const noteY = Math.round(noteBox.y + 12)
+  await p.mouse.click(noteX, noteY, { button: 'right' })
+  await p.waitForTimeout(400)
+  h.check('再次右键仍只有一个菜单', (await menus.count()) === 1, await menus.count())
+  const fileMenu = (await menus.locator('.el-dropdown-menu__item').allInnerTexts())
+    .map((x) => x.trim())
+  h.check('再次右键替换为新节点菜单', fileMenu.includes('以 HEX 打开') &&
+    !fileMenu.includes('打开（进入）'), fileMenu)
+  const notePop = await menus.boundingBox()
+  h.check('新右键菜单位置跟随指针', nearPointer(notePop, noteX, noteY),
+    { click: [noteX, noteY], menu: notePop && [Math.round(notePop.x), Math.round(notePop.y), Math.round(notePop.height)] })
+
   await p.keyboard.press('Escape')
-  await p.waitForTimeout(300)
+  await menus.first().waitFor({ state: 'hidden', timeout: 2000 }).catch(() => {})
+  h.check('Escape 关闭右键菜单', (await menus.count()) === 0, await menus.count())
 
   // 右键菜单「打开（进入）」→ 进入目录并列出内容
   await rowOf('dirA').locator('.ft-node').click({ button: 'right' })

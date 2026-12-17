@@ -40,7 +40,7 @@
     <div v-if="!available" class="plg-hint ft-empty">插件未加载，无法浏览文件</div>
     <template v-else>
       <el-alert v-if="treeErr" type="error" :closable="false" show-icon :title="treeErr" class="ft-alert" />
-      <div v-loading="treeLoading" class="ft-tree-wrap">
+      <div v-loading="treeLoading" class="ft-tree-wrap" @scroll="closeCtxMenu">
         <el-tree ref="treeRef" :data="treeData" node-key="path"
                  :props="{ label: 'name', children: 'children', isLeaf: 'isLeaf' }"
                  lazy :load="loadChildren" show-checkbox check-strictly
@@ -50,43 +50,46 @@
                  @node-click="onNodeClick"
                  @check="onCheck"
                  @node-expand="onNodeExpand">
-          <template #default="{ node, data }">
-            <!-- 右键菜单用 el-dropdown 的 contextmenu 触发，锚在节点内容上；空目录菜单由工具栏承担 -->
-            <el-dropdown trigger="contextmenu" class="ft-node-dd"
-                         @command="(cmd) => runNodeCmd(data, cmd)">
-              <div class="ft-node" :class="{ 'is-dir': data.is_dir, 'is-link': data.is_link }"
-                   @dblclick.stop="openNode(data)">
-                <el-icon class="ft-ico"><FolderOpened v-if="data.is_dir" /><Document v-else /></el-icon>
-                <span class="ft-name mono" :title="data.path">{{ data.name }}</span>
-                <el-tag v-if="data.is_link" size="small" type="warning" effect="plain">链接</el-tag>
-                <span class="ft-size">{{ data.is_dir ? '—' : bytes(data.size) }}</span>
-                <span class="ft-time">{{ shortTime(data.mtime_ms) }}</span>
-              </div>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <template v-if="data.is_dir">
-                    <el-dropdown-item command="open">打开（进入）</el-dropdown-item>
-                    <el-dropdown-item command="toggle">展开 / 收起</el-dropdown-item>
-                    <el-dropdown-item divided command="create-file" :disabled="writeBlocked(ops.create)">新建文件</el-dropdown-item>
-                    <el-dropdown-item command="create-dir" :disabled="writeBlocked(ops.mkdir)">新建目录</el-dropdown-item>
-                  </template>
-                  <template v-else>
-                    <el-dropdown-item command="open">打开（文本）</el-dropdown-item>
-                    <el-dropdown-item command="open-hex">以 HEX 打开</el-dropdown-item>
-                    <el-dropdown-item command="open-tail">以尾部打开</el-dropdown-item>
-                  </template>
-                  <el-dropdown-item divided command="props">属性</el-dropdown-item>
-                  <el-dropdown-item command="copy-path">复制路径</el-dropdown-item>
-                  <el-dropdown-item divided command="move" :disabled="writeBlocked(ops.move)">移动到…</el-dropdown-item>
-                  <el-dropdown-item command="delete" :disabled="writeBlocked(ops.delete)">
-                    {{ data.is_dir ? '删除目录（递归）' : '删除文件' }}
-                  </el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
+          <template #default="{ data }">
+            <div class="ft-node" :class="{ 'is-dir': data.is_dir, 'is-link': data.is_link }"
+                 @contextmenu.stop.prevent="openNodeMenu($event, data)"
+                 @dblclick.stop="openNode(data)">
+              <el-icon class="ft-ico"><FolderOpened v-if="data.is_dir" /><Document v-else /></el-icon>
+              <span class="ft-name mono" :title="data.path">{{ data.name }}</span>
+              <el-tag v-if="data.is_link" size="small" type="warning" effect="plain">链接</el-tag>
+              <span class="ft-size">{{ data.is_dir ? '—' : bytes(data.size) }}</span>
+              <span class="ft-time">{{ shortTime(data.mtime_ms) }}</span>
+            </div>
           </template>
         </el-tree>
       </div>
+      <!-- 单个共享右键菜单：用虚拟锚点贴在指针位置，重复右键只替换内容不会叠出多份 -->
+      <el-dropdown ref="ctxMenuRef" trigger="contextmenu" virtual-triggering
+                   :virtual-ref="ctxVirtualRef" placement="bottom-start" :show-arrow="false"
+                   :popper-options="ctxPopperOptions" popper-class="ft-ctx-popper"
+                   @command="runNodeCmd">
+        <template #dropdown>
+          <el-dropdown-menu v-if="ctxData">
+            <template v-if="ctxData.is_dir">
+              <el-dropdown-item command="open">打开（进入）</el-dropdown-item>
+              <el-dropdown-item command="toggle">展开 / 收起</el-dropdown-item>
+              <el-dropdown-item divided command="create-file" :disabled="writeBlocked(ops.create)">新建文件</el-dropdown-item>
+              <el-dropdown-item command="create-dir" :disabled="writeBlocked(ops.mkdir)">新建目录</el-dropdown-item>
+            </template>
+            <template v-else>
+              <el-dropdown-item command="open">打开（文本）</el-dropdown-item>
+              <el-dropdown-item command="open-hex">以 HEX 打开</el-dropdown-item>
+              <el-dropdown-item command="open-tail">以尾部打开</el-dropdown-item>
+            </template>
+            <el-dropdown-item divided command="props">属性</el-dropdown-item>
+            <el-dropdown-item command="copy-path">复制路径</el-dropdown-item>
+            <el-dropdown-item divided command="move" :disabled="writeBlocked(ops.move)">移动到…</el-dropdown-item>
+            <el-dropdown-item command="delete" :disabled="writeBlocked(ops.delete)">
+              {{ ctxData.is_dir ? '删除目录（递归）' : '删除文件' }}
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
       <div class="plg-hint ft-foot">
         共 {{ treeTotal }} 项<template v-if="treeTruncated">（仅显示前 {{ treeData.length }} 项）</template>
         <template v-if="selectedRows.length"> · 已选 {{ selectedRows.length }} 项</template>
@@ -222,7 +225,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { bytes, copyText, hexDump, time, timeShort as shortTime } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
@@ -277,6 +280,50 @@ const nameDlg = reactive({ open: false, kind: 'file', base: '/', name: '', loadi
 const moveDlg = reactive({ open: false, paths: [], preview: '', dest: '', loading: false, err: '' })
 const viewer = reactive({ open: false, name: '', path: '', mode: 'txt', loading: false, err: '', data: null })
 const attr = reactive({ open: false, name: '', loading: false, err: '', data: null })
+
+const ctxMenuRef = ref(null)
+const ctxData = ref(null)
+const ctxPoint = reactive({ x: 0, y: 0 })
+// Element 的 virtual-ref 支持 Measurable（带 getBoundingClientRect 的对象）；
+// 方法读取响应式坐标，指针变化时 Popper 会自动重算位置。
+const ctxVirtualRef = {
+  getBoundingClientRect() {
+    return {
+      x: ctxPoint.x,
+      y: ctxPoint.y,
+      width: 0,
+      height: 0,
+      top: ctxPoint.y,
+      bottom: ctxPoint.y,
+      left: ctxPoint.x,
+      right: ctxPoint.x,
+      toJSON() { return { x: ctxPoint.x, y: ctxPoint.y, width: 0, height: 0, top: ctxPoint.y, bottom: ctxPoint.y, left: ctxPoint.x, right: ctxPoint.x } },
+    }
+  },
+}
+// 右上/右下贴边时优先翻到上方左对齐，避免菜单盖住指针或横向居中偏移
+const ctxPopperOptions = {
+  modifiers: [
+    { name: 'offset', options: { offset: [0, 0] } },
+    { name: 'flip', options: { fallbackPlacements: ['top-start', 'bottom-start'] } },
+  ],
+}
+
+function closeCtxMenu() {
+  if (ctxMenuRef.value) ctxMenuRef.value.handleClose()
+}
+function onWinMouseDown(e) {
+  const t = e.target
+  if (t && t.closest) {
+    if (t.closest('.ft-ctx-popper')) return
+    // 右键另一个节点由节点自己的 contextmenu 直接换内容/位置，不先关闭避免闪烁
+    if (e.button === 2 && t.closest('.ft-node')) return
+  }
+  closeCtxMenu()
+}
+function onWinKeyDown(e) {
+  if (e.key === 'Escape') closeCtxMenu()
+}
 
 let loadSeq = 0
 let viewerSeq = 0
@@ -361,6 +408,7 @@ async function loadRoot(path) {
     ElMessage.warning('请输入绝对路径')
     return
   }
+  closeCtxMenu()
   currentPath.value = target
   jumpPath.value = target
   selectedRows.value = []
@@ -430,6 +478,17 @@ function onCheck(data, info) {
 function clearSelection() {
   selectedRows.value = []
   if (treeRef.value) treeRef.value.setCheckedKeys([])
+}
+
+function openNodeMenu(e, data) {
+  if (!data) return
+  ctxPoint.x = e.clientX
+  ctxPoint.y = e.clientY
+  ctxData.value = data
+  if (treeRef.value) treeRef.value.setCurrentKey(data.path)
+  nextTick(() => {
+    if (ctxMenuRef.value) ctxMenuRef.value.handleOpen()
+  })
 }
 
 function openNode(data) {
@@ -735,7 +794,8 @@ function collapseAll() {
   }
 }
 
-function runNodeCmd(data, cmd) {
+function runNodeCmd(cmd) {
+  const data = ctxData.value
   if (!data) return
   if (cmd === 'open') openNode(data)
   else if (cmd === 'open-hex') openFile(data, 'hex')
@@ -764,6 +824,15 @@ watch(() => props.filter, (f) => {
 watch(() => props.devid, () => {
   clearSelection()
   initRoot()
+})
+onMounted(() => {
+  window.addEventListener('mousedown', onWinMouseDown, true)
+  window.addEventListener('keydown', onWinKeyDown, true)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('mousedown', onWinMouseDown, true)
+  window.removeEventListener('keydown', onWinKeyDown, true)
+  closeCtxMenu()
 })
 initRoot()
 </script>
@@ -795,7 +864,6 @@ initRoot()
 .ft-tree-wrap :deep(.el-tree-node__content) { height: 30px; border-radius: 4px; }
 .ft-tree-wrap :deep(.el-tree-node__content:hover) { background: var(--el-fill-color-light); }
 .ft-tree-wrap :deep(.el-tree-node.is-current > .el-tree-node__content) { background: var(--el-color-primary-light-9); }
-.ft-node-dd { flex: 1 1 auto; min-width: 0; display: block; }
 .ft-node {
   display: flex;
   align-items: center;

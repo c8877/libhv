@@ -134,9 +134,10 @@
 - **文件管理（`type: "filetree"`，schema v4）**：由 `components/plugin/PluginFileTree.vue` 渲染，
   数据全走插件 op（不依赖设备 fs 通道）。`el-tree` 懒加载层级目录（`show-checkbox` + `check-strictly`
   便于批量选择，`node-click` 不导航、双击目录进入）；工具栏有刷新、全展开/全收起（限制最多 200 个
-  目录/3000 节点并提示）、在当前目录新建文件/目录、对勾选项批量删除/移动；节点右键由
-  `el-dropdown trigger="contextmenu"` 提供打开（目录进入 / 文件文本）、展开/收起、新建、属性、
-  复制路径、移动、删除。挂载点表 `select:"single"` 或卡片 `filter` 下拉决定根目录（`mount_from_sel`
+  目录/3000 节点并提示）、在当前目录新建文件/目录、对勾选项批量删除/移动；节点右键共用一个
+  `el-dropdown`（`virtual-triggering` + 虚拟锚点贴在指针坐标），`handleOpen()` 负责替换当前
+  菜单内容与位置，右键别的节点不会叠出多个菜单；`Escape`、点外部或树滚动会自动关闭。菜单项含
+  打开（目录进入 / 文件文本）、展开/收起、新建、属性、复制路径、移动、删除。挂载点表 `select:"single"` 或卡片 `filter` 下拉决定根目录（`mount_from_sel`
   与 `tree` 同规则）。文件打开抽屉用 `el-segmented` 切换 txt/hex/tail（`file_read.mode` + `max_bytes`），
   HEX 复用 `utils.hexDump`；属性抽屉用 `el-descriptions` 展示 `file_stat` 的完整 lstat（路径/类型/大小/
   块占用/权限/uid:gid/nlink/inode/链接目标/真实路径/mtime/atime/ctime）。写 op 按 `write` 走
