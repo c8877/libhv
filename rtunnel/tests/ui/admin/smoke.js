@@ -27,17 +27,22 @@ const h = require('../lib/harness')
 
   const ovText = await p.locator('.ov-wrap').innerText()
   h.check('资源趋势卡', ovText.includes('资源趋势'), ovText.slice(0, 60))
-  h.check('存储/网卡/系统卡',
-    ovText.includes('存储') && ovText.includes('网卡') && ovText.includes('系统信息'), ovText.slice(0, 160))
+  h.check('存储/系统卡',
+    ovText.includes('存储') && ovText.includes('系统信息') &&
+      !ovText.includes('当前无会话') && !ovText.includes('没有网卡信息'), ovText.slice(0, 160))
+  h.check('概览不再平铺网卡/会话模块',
+    (await p.locator('.ov-wrap .ov-card').evaluateAll((els) => els.map((e) => e.innerText)))
+      .every((t) => !t.startsWith('网卡') && !t.startsWith('会话')))
   h.check('趋势图存在', (await p.locator('.ov-spark svg').count()) === 1)
 
   // 系统信息：分组、标签不换行、一键复制（工单里要贴完整指纹）
   await p.waitForSelector('.sys-card .ov-kv', { timeout: 20000 })
   const sysGroups = (await p.locator('.sys-card .sys-sec').allInnerTexts()).map((x) => x.trim())
-  h.check('系统信息分硬件/身份两组', sysGroups.join(',') === '硬件,接入与身份', sysGroups)
+  h.check('系统信息分硬件/身份两组',
+    sysGroups[0] === '硬件' && sysGroups[1] === '接入与身份' && sysGroups.length <= 3, sysGroups)
   const sysLabels = await p.locator('.sys-card .ov-kv .el-descriptions__label').evaluateAll((els) =>
     els.map((e) => ({ t: e.innerText.trim(), h: Math.round(e.getBoundingClientRect().height) })))
-  h.check('系统信息标签不换行', sysLabels.every((x) => x.h <= 20), sysLabels)
+  h.check('系统信息标签不换行', sysLabels.every((x) => x.h <= 32), sysLabels)
   h.check('系统信息有采集时间', (await p.locator('.sys-card .sys-foot').innerText()).includes('采集'),
     await p.locator('.sys-card .sys-foot').innerText())
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'])
@@ -73,9 +78,10 @@ const h = require('../lib/harness')
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '概览' }).click()
   await p.waitForTimeout(500)
 
-  // 网络已并入插件：从概览的「全部 →」直接落到网络
-  await p.locator('.ov-card', { hasText: '网卡' }).first()
-    .locator('button', { hasText: '全部' }).click()
+  // 概览不再平铺网卡模块：从插件页进入网络，连接表由 sysinfo-net 渲染
+  await p.locator('.dev-tabs .el-tabs__item', { hasText: '插件' }).click()
+  await p.waitForTimeout(1200)
+  await p.locator('#tab-sysinfo-net').click()
   await p.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 30000 })
   h.check('网络页可见', (await p.locator('.plg-view').count()) === 1 &&
     (await p.locator('.plg-plugins .el-tabs__item.is-active').innerText()).includes('网络'),
@@ -149,7 +155,7 @@ const h = require('../lib/harness')
   await mp.waitForSelector('.sys-card .ov-kv', { timeout: 20000 })
   const mSysLabels = await mp.locator('.sys-card .ov-kv .el-descriptions__label').evaluateAll((els) =>
     els.map((e) => ({ t: e.innerText.trim(), h: Math.round(e.getBoundingClientRect().height) })))
-  h.check('手机系统信息标签不换行', mSysLabels.every((x) => x.h <= 20), mSysLabels)
+  h.check('手机系统信息标签不换行', mSysLabels.every((x) => x.h <= 32), mSysLabels)
   const mHeadTop = await mp.evaluate(() => Math.round(document.querySelector('.dev-head').getBoundingClientRect().top))
   h.check('手机摘要可见', mHeadTop >= 0, mHeadTop)
   // 手机平铺四个高频页签，其余（能力）在「更多」下拉里

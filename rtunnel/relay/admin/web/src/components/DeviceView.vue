@@ -242,113 +242,85 @@
         </el-card>
       </div>
 
-      <div class="ov-grid3" :class="{ local: isLocal }">
-        <el-card shadow="never" class="ov-card">
-          <div class="ov-head">
-            <span class="ov-title">网卡</span>
-            <span class="spacer" />
-            <el-button link type="primary" size="small" @click="openPluginView('sysinfo-net')">全部 →</el-button>
-          </div>
-          <div v-for="n in ovNics" :key="n.name" class="ov-nic">
-            <span class="mono strong ov-nic-name" :title="n.name">{{ n.name }}</span>
-            <el-tag size="small" :type="nicLinkUp(n) ? 'success' : 'info'">{{ n.operstate || (n.up ? 'up' : 'down') }}</el-tag>
-            <span class="mono ov-nic-ip">{{ n.ip || '—' }}</span>
-            <span class="mono ov-nic-io">↓ {{ bytes(n.rx_bytes) }} · ↑ {{ bytes(n.tx_bytes) }}</span>
-          </div>
-          <div v-if="!ovNics.length" class="ov-empty">没有网卡信息</div>
-        </el-card>
+      <el-card shadow="never" class="ov-card sys-card">
+        <div class="ov-head">
+          <span class="ov-title">系统信息</span>
+          <span class="ov-sub">硬件与接入身份</span>
+          <span class="spacer" />
+          <el-button v-if="sys" link type="primary" size="small" title="复制整机信息，便于贴进工单"
+                     @click="copySysInfo">复制</el-button>
+        </div>
+        <template v-if="sys">
+          <div class="sys-sec first">硬件</div>
+          <el-descriptions class="ov-kv" :column="sysCols" border size="small" :label-width="72">
+            <el-descriptions-item label="架构">
+              <span class="ov-val">{{ sys.machine || '—' }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="内核">
+              <span class="ov-val mono" :title="sys.kernel || ''">{{ sys.kernel || '—' }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="CPU">
+              <span class="ov-val" :title="sys.cpu_model || ''">{{ sys.cpu_model || '—' }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="板卡">
+              <span class="ov-val" :title="sys.board || ''">{{ sys.board || '—' }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="开机"><span class="ov-val">{{ upFor }}</span></el-descriptions-item>
+            <el-descriptions-item label="温度">
+              <span class="ov-val" :class="{ 'temp-hot': ovTempHot }">{{ ovTempText }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="闪存">
+              <span class="ov-val" :class="ovDiskTone ? 'disk-' + ovDiskTone : ''" :title="ovDiskHealthText">{{ ovDiskHealthText }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="Agent">
+              <span class="agent-ver-cell">
+                <span>{{ agentUpgrade && agentUpgrade.version ? 'v' + agentUpgrade.version : (agentVersion ? 'v' + agentVersion : '—') }}</span>
+                <el-tag v-if="agentUpgrade && agentUpgrade.auto_update" size="small" type="success" effect="plain" class="agent-up-tag">自动更新</el-tag>
+                <el-tag v-if="agentUpgrade && agentUpgrade.update_available" size="small" type="warning" effect="plain" class="agent-up-tag">可更新 v{{ agentUpgrade.latest }}</el-tag>
+                <el-button v-if="agentUpgrade && agentUpgrade.update_available && !agentUpgradeActive" link type="primary" size="small"
+                           class="agent-up-btn" :disabled="!canUpgrade || !agentUpgrade.online || !agentUpgrade.ota_enabled"
+                           @click="openUpgradeDialog">升级</el-button>
+              </span>
+            </el-descriptions-item>
+          </el-descriptions>
 
-        <el-card v-if="!isLocal" shadow="never" class="ov-card">
-          <div class="ov-head">
-            <span class="ov-title">会话</span>
-            <span class="spacer" />
-            <span class="ov-sub">共 {{ streams.length }} 条</span>
-          </div>
-          <div v-for="s in streams" :key="s.a_sid + '-' + s.c_sid" class="ov-sess">
-            <span class="mono">{{ s.a_user }}:{{ s.a_sid }}</span>
-            <span class="spacer" />
-            <el-tag size="small" :type="s.opened && !s.a_closed && !s.c_closed ? 'success' : 'info'">
-              {{ s.opened && !s.a_closed && !s.c_closed ? '活跃' : '关闭' }}
-            </el-tag>
-            <span class="ov-sub">{{ time(s.opened_at_ms) }}</span>
-          </div>
-          <div v-if="!streams.length" class="ov-empty">当前无会话</div>
-        </el-card>
-
-        <el-card shadow="never" class="ov-card sys-card">
-          <div class="ov-head">
-            <span class="ov-title">系统信息</span>
-            <span class="spacer" />
-            <el-button v-if="sys" link type="primary" size="small" title="复制整机信息，便于贴进工单"
-                       @click="copySysInfo">复制</el-button>
-          </div>
-          <template v-if="sys">
-            <!-- 分两组：硬件是一次性事实，接入与身份是排障时要核对的东西，混在一起很难扫 -->
-            <div class="sys-sec first">硬件</div>
-            <el-descriptions class="ov-kv" :column="1" size="small" :label-width="64">
-              <el-descriptions-item label="架构">
-                <span class="ov-val">{{ sys.machine || '—' }}</span>
-              </el-descriptions-item>
-              <el-descriptions-item label="内核">
-                <span class="ov-val mono" :title="sys.kernel || ''">{{ sys.kernel || '—' }}</span>
-              </el-descriptions-item>
-              <el-descriptions-item label="CPU">
-                <span class="ov-val" :title="sys.cpu_model || ''">{{ sys.cpu_model || '—' }}</span>
-              </el-descriptions-item>
-              <el-descriptions-item label="板卡">
-                <span class="ov-val" :title="sys.board || ''">{{ sys.board || '—' }}</span>
-              </el-descriptions-item>
-              <el-descriptions-item label="开机"><span class="ov-val">{{ upFor }}</span></el-descriptions-item>
-              <el-descriptions-item label="温度">
-                <span class="ov-val" :class="{ 'temp-hot': ovTempHot }">{{ ovTempText }}</span>
-              </el-descriptions-item>
-              <el-descriptions-item label="闪存">
-                <span class="ov-val" :class="ovDiskTone ? 'disk-' + ovDiskTone : ''" :title="ovDiskHealthText">{{ ovDiskHealthText }}</span>
-              </el-descriptions-item>
-              <el-descriptions-item label="Agent">
-                <span class="agent-ver-cell">
-                  <span>{{ agentUpgrade && agentUpgrade.version ? 'v' + agentUpgrade.version : (agentVersion ? 'v' + agentVersion : '—') }}</span>
-                  <el-tag v-if="agentUpgrade && agentUpgrade.auto_update" size="small" type="success" effect="plain" class="agent-up-tag">自动更新</el-tag>
-                  <el-tag v-if="agentUpgrade && agentUpgrade.update_available" size="small" type="warning" effect="plain" class="agent-up-tag">可更新 v{{ agentUpgrade.latest }}</el-tag>
-                  <el-button v-if="agentUpgrade && agentUpgrade.update_available && !agentUpgradeActive" link type="primary" size="small"
-                             class="agent-up-btn" :disabled="!canUpgrade || !agentUpgrade.online || !agentUpgrade.ota_enabled"
-                             @click="openUpgradeDialog">升级</el-button>
-                </span>
-              </el-descriptions-item>
-            </el-descriptions>
-
-            <div class="sys-sec">接入与身份</div>
-            <el-descriptions class="ov-kv" :column="1" size="small" :label-width="64">
-              <el-descriptions-item label="mTLS">
-                <el-tag size="small" effect="plain" :type="sys.mtls ? 'success' : 'info'">{{ sys.mtls ? '已启用' : '未启用' }}</el-tag>
-              </el-descriptions-item>
-              <el-descriptions-item label="设备指纹">
-                <span v-if="fpHash" class="ov-val mono fp" :title="fpHash">{{ fpHash.slice(0, 20) }}…</span>
-                <span v-else class="ov-val muted">未登记</span>
-              </el-descriptions-item>
-              <el-descriptions-item label="绑定时间">
-                <span class="ov-val">{{ detail && detail.fp_bound_ms ? time(detail.fp_bound_ms) : '—' }}</span>
-              </el-descriptions-item>
-              <el-descriptions-item label="签到令牌">
-                <el-tag size="small" effect="plain" :type="fpBound ? 'success' : 'info'">{{ fpBound ? '已绑定' : '未启用' }}</el-tag>
-              </el-descriptions-item>
-            </el-descriptions>
-
-            <el-descriptions v-if="sys.mtls" class="ov-cert" :column="1" size="small" :label-width="64">
-              <el-descriptions-item label="证书">
-                <el-tag size="small" effect="plain" :type="sys.cert_valid ? 'success' : 'danger'">{{ sys.cert_valid ? '有效' : '已过期' }}</el-tag>
-              </el-descriptions-item>
-              <el-descriptions-item label="颁发给"><span class="mono">{{ sys.cert_subject || '—' }}</span></el-descriptions-item>
-              <el-descriptions-item label="颁发者"><span class="mono">{{ sys.cert_issuer || '—' }}</span></el-descriptions-item>
-            </el-descriptions>
-            <div class="sys-foot">
-              采集 {{ time(sysTs) }}<template v-if="sysCached"> · 缓存快照</template>
+          <div class="sys-blocks" :class="{ split: sys.mtls }">
+            <div class="sys-block">
+              <div class="sys-sec">接入与身份</div>
+              <el-descriptions class="ov-kv" :column="sys.mtls ? 1 : sysCols" border size="small" :label-width="72">
+                <el-descriptions-item label="mTLS">
+                  <el-tag size="small" effect="plain" :type="sys.mtls ? 'success' : 'info'">{{ sys.mtls ? '已启用' : '未启用' }}</el-tag>
+                </el-descriptions-item>
+                <el-descriptions-item label="设备指纹">
+                  <span v-if="fpHash" class="ov-val mono fp" :title="fpHash">{{ fpHash.slice(0, 20) }}…</span>
+                  <span v-else class="ov-val muted">未登记</span>
+                </el-descriptions-item>
+                <el-descriptions-item label="绑定时间">
+                  <span class="ov-val">{{ detail && detail.fp_bound_ms ? time(detail.fp_bound_ms) : '—' }}</span>
+                </el-descriptions-item>
+                <el-descriptions-item label="签到令牌">
+                  <el-tag size="small" effect="plain" :type="fpBound ? 'success' : 'info'">{{ fpBound ? '已绑定' : '未启用' }}</el-tag>
+                </el-descriptions-item>
+              </el-descriptions>
             </div>
-          </template>
-          <div v-else-if="sysErr" class="ov-empty">{{ sysErr }}</div>
-          <div v-else class="ov-empty">读取中…</div>
-        </el-card>
-      </div>
+            <div v-if="sys.mtls" class="sys-block">
+              <div class="sys-sec">证书</div>
+              <el-descriptions class="ov-kv" :column="1" border size="small" :label-width="72">
+                <el-descriptions-item label="证书">
+                  <el-tag size="small" effect="plain" :type="sys.cert_valid ? 'success' : 'danger'">{{ sys.cert_valid ? '有效' : '已过期' }}</el-tag>
+                </el-descriptions-item>
+                <el-descriptions-item label="颁发给"><span class="mono">{{ sys.cert_subject || '—' }}</span></el-descriptions-item>
+                <el-descriptions-item label="颁发者"><span class="mono">{{ sys.cert_issuer || '—' }}</span></el-descriptions-item>
+              </el-descriptions>
+            </div>
+          </div>
+          <div class="sys-foot">
+            采集 {{ time(sysTs) }}<template v-if="sysCached"> · 缓存快照</template>
+          </div>
+        </template>
+        <div v-else-if="sysErr" class="ov-empty">{{ sysErr }}</div>
+        <div v-else class="ov-empty">读取中…</div>
+      </el-card>
     <el-card shadow="never" class="ov-card ov-quick">
       <div class="ov-head">
         <span class="ov-title">常用操作</span>
@@ -888,7 +860,6 @@ const disks = computed(() => {
 })
 const nics = computed(() => (sys.value && sys.value.nics) || [])
 
-const streams = computed(() => (detail.value && detail.value.streams) || [])
 const caps = computed(() => (sys.value && sys.value.caps) || {})
 const capsChips = computed(() => {
   const c = caps.value
@@ -1039,7 +1010,7 @@ const ovNotes = computed(() => deviceNotes({
   go: () => (n.action === 'storage' ? openPluginView('sysinfo-storage') : switchMainTab(n.action)),
 })))
 
-const ovNics = computed(() => nics.value.slice(0, 3))
+const sysCols = computed(() => (isPhone.value ? 1 : 2))
 const ovNicText = computed(() => {
   const up = nics.value.filter((n) => nicLinkUp(n)).length
   return `${nics.value.length} 个 · ${up} 个已连接`
@@ -1728,7 +1699,6 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 .ov-bar { margin-top: 10px; }
 .ov-sub { font-size: 12px; color: var(--el-text-color-secondary); }
 .ov-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 12px; }
-.ov-grid3.local { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .ov-notes {
   display: flex;
   flex-direction: column;
@@ -1747,8 +1717,6 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
   white-space: nowrap;
 }
 .ov-note-act { flex: none; font-size: 12px; color: var(--el-color-primary); }
-.ov-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.ov-quick { grid-column: 1 / -1; }
 .ov-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .ov-acts .el-button { margin: 0; }
 .ov-head { display: flex; align-items: center; gap: 10px; min-height: 24px; margin-bottom: 8px; }
@@ -1769,29 +1737,15 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 .ov-line.mem { stroke: var(--chart-mem); }
 .ov-empty { padding: 14px 0; font-size: 12px; color: var(--el-text-color-placeholder); }
 .ov-wait { padding: 62px 0; text-align: center; }
-.ov-nic-name { max-width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ov-disk + .ov-disk { margin-top: 10px; }
 .ov-disk-top { display: flex; align-items: baseline; gap: 10px; font-size: 12px; margin-bottom: 4px; }
 .ov-disk-top .ov-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ov-pct { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ov-pct.warn { color: var(--el-color-warning); }
 .ov-pct.bad { color: var(--el-color-danger); }
-.ov-nic {
-  display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 4px 8px; align-items: center;
-  padding: 7px 0; border-bottom: 1px solid var(--el-border-color-lighter); font-size: 12px;
-}
-.ov-nic:last-child { border-bottom: 0; }
-.ov-nic-ip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
-.ov-nic-io { grid-column: 1 / -1; color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; }
-.ov-sess {
-  display: flex; align-items: center; gap: 8px; padding: 7px 0; font-size: 12px; min-width: 0;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-}
-.ov-sess:last-child { border-bottom: 0; }
-.ov-sess > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ov-kv :deep(.el-descriptions__cell) { padding-bottom: 2px; }
+.ov-kv :deep(.el-descriptions__cell) { padding: 6px 10px; }
 .ov-kv :deep(.el-descriptions__label) {
-  width: 64px; color: var(--el-text-color-secondary); font-weight: 400; font-size: 12px;
+  width: 72px; color: var(--el-text-color-secondary); font-weight: 500; font-size: 12px;
   line-height: 18px; white-space: nowrap; vertical-align: top;
 }
 .ov-kv :deep(.el-descriptions__content) { font-size: 12px; line-height: 18px; word-break: break-word; }
@@ -1799,23 +1753,16 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 .ov-val.temp-hot { color: var(--el-color-danger); }
 .ov-val.disk-warn { color: var(--el-color-warning); }
 .ov-val.disk-bad { color: var(--el-color-danger); }
-/* 分组标题：把「硬件」和「接入与身份」分开，12 行等权重的清单太难扫 */
-.sys-sec { margin: 12px 0 6px; font-size: 11px; letter-spacing: .3px; color: var(--el-text-color-secondary); }
+/* 分组标题：把「硬件」「接入与身份」「证书」分开，字段不再平铺成一长条清单 */
+.sys-sec { margin: 14px 0 6px; font-size: 12px; font-weight: 600; color: var(--el-text-color-secondary); }
 .sys-sec.first { margin-top: 2px; }
-.sys-foot { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--el-border-color-lighter); font-size: 11.5px; color: var(--el-text-color-secondary); }
-.ov-cert {
-  margin-top: 10px; padding-top: 9px;
-  border-top: 1px solid var(--el-border-color-lighter);
-}
-.ov-cert :deep(.el-descriptions__cell) { padding-bottom: 2px; }
-.ov-cert :deep(.el-descriptions__label) {
-  width: 64px; color: var(--el-text-color-secondary); font-weight: 400; font-size: 12px;
-  line-height: 18px; white-space: nowrap; vertical-align: top;
-}
-.ov-cert :deep(.el-descriptions__content) { font-size: 12px; line-height: 18px; word-break: break-all; }
+.sys-blocks { display: grid; grid-template-columns: 1fr; gap: 0 16px; }
+.sys-blocks.split { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sys-block { min-width: 0; }
+.sys-foot { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--el-border-color-lighter); font-size: 11.5px; color: var(--el-text-color-secondary); }
 @media (max-width: 1100px) {
   .ov-grid { grid-template-columns: 1fr; }
-  .ov-grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sys-blocks.split { grid-template-columns: 1fr; }
 }
 @media (max-width: 760px) {
   .dev-head { padding: 10px 12px; }
@@ -1831,7 +1778,6 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
   }
   .dev-tabs :deep(.el-tabs__item) { padding: 7px 11px !important; font-size: 13px; }
   .ov-kpis { row-gap: 8px; }
-  .ov-grid3 { grid-template-columns: 1fr; }
   .ov-card :deep(.el-card__body) { padding: 12px; }
   .ov-kpi :deep(.el-card__body) { padding: 10px 12px; }
   .ov-k-stat :deep(.el-statistic__number) { font-size: 24px; }
