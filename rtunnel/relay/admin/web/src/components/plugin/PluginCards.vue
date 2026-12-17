@@ -56,9 +56,10 @@
                   :justify="Number(c.stats_cols) === 5 ? 'space-between' : 'start'">
             <el-col v-for="it in c.items || []" :key="it.key" class="plg-stat-col"
                     :xs="12" :sm="statColSpan(c)" :md="statColSpan(c)" :lg="statColSpan(c)">
-              <el-card shadow="never" class="plg-stat" :class="it.tone ? 'tone-' + it.tone : ''"
+              <el-card shadow="never" class="plg-stat"
+                       :class="[it.tone ? 'tone-' + it.tone : '', statCompact(c, it) ? 'plg-stat-compact' : '']"
                        :body-style="{ padding: '10px 12px' }">
-                <el-statistic :title="it.label" :value="statText(c, it)" :value-style="statValueStyle(it)">
+                <el-statistic :title="it.label" :value="statText(c, it)" :value-style="statValueStyle(c, it)">
                   <template v-if="it.unit" #suffix><span class="plg-stat-unit">{{ it.unit }}</span></template>
                 </el-statistic>
                 <el-progress v-if="it.percent_of || it.format === 'progress'" :percentage="statPct(c, it)"
@@ -1386,12 +1387,24 @@ function pctNumber(v) {
 function statText(c, it) {
   return fmt(vget(st(c).data, it.key), it.format, it)
 }
-function statValueStyle(it) {
+// 长文本（如发行版全称）用统计卡的大字号会撑高整行卡片，自动缩小并允许按词换行
+function statCompact(c, it) {
+  if (!it) return false
+  const t = statText(c, it)
+  return !!it.compact || (typeof t === 'string' && t.length > 28)
+}
+function statValueStyle(c, it) {
   const style = {}
   if (it.format === 'mono') style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace'
   if (it.tone === 'danger') style.color = 'var(--el-color-danger)'
   else if (it.tone === 'warn' || it.tone === 'warning') style.color = 'var(--el-color-warning)'
   else if (it.tone === 'ok') style.color = 'var(--el-color-success)'
+  if (statCompact(c, it)) {
+    style.fontSize = '13px'
+    style.fontWeight = '500'
+    style.lineHeight = '1.5'
+    style.wordBreak = 'break-word'
+  }
   return style
 }
 function statColSpan(c) {
@@ -3485,6 +3498,8 @@ onBeforeUnmount(() => {
 .plg-stat-unit { margin-left: 2px; font-size: 12px; font-weight: 400; color: var(--el-text-color-secondary); }
 .plg-stat-s { display: block; margin-top: 2px; }
 .plg-stat-bar { margin-top: 6px; }
+/* 长文本指标：保持卡片高度紧凑，不把同排其它指标一起撑高 */
+.plg-stat-compact :deep(.el-statistic__number) { word-break: break-word; }
 /* 表格里的占比条：el-progress 自带文本与条 */
 .plg-prog { width: 100%; }
 /* 选中行高亮（列表驱动右侧详情/日志） */

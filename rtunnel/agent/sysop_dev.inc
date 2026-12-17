@@ -62,12 +62,13 @@ struct gpioline_info {
 #define RT_GPIOHANDLE_REQUEST_OPEN_DRAIN 8u
 #define RT_GPIOHANDLE_REQUEST_OPEN_SOURCE 16u
 
-#define RT_GPIO_LINE_USED (1u << 0)
-#define RT_GPIO_LINE_ACTIVE_LOW (1u << 1)
-#define RT_GPIO_LINE_INPUT (1u << 2)
-#define RT_GPIO_LINE_OUTPUT (1u << 3)
-#define RT_GPIO_LINE_OPEN_DRAIN (1u << 6)
-#define RT_GPIO_LINE_OPEN_SOURCE (1u << 7)
+// GPIO_GET_LINEINFO_IOCTL 用的是 ABI v1 的 GPIOLINE_FLAG_*，不是 v2 的
+// GPIO_V2_LINE_FLAG_*：两者位含义不同，混用会把 direction 全部读成空值。
+#define RT_GPIO_LINE_KERNEL (1u << 0)
+#define RT_GPIO_LINE_IS_OUT (1u << 1)
+#define RT_GPIO_LINE_ACTIVE_LOW (1u << 2)
+#define RT_GPIO_LINE_OPEN_DRAIN (1u << 3)
+#define RT_GPIO_LINE_OPEN_SOURCE (1u << 4)
 
 struct GpioHeld {
     int fd = -1;
@@ -144,6 +145,51 @@ std::string gpioDriveOf(unsigned flags) {
     if (flags & RT_GPIO_LINE_OPEN_DRAIN) return "open-drain";
     if (flags & RT_GPIO_LINE_OPEN_SOURCE) return "open-source";
     return "push-pull";
+}
+
+struct GpioDebugLine {
+    std::string direction;
+    int value = -1;
+    std::string consumer;
+};
+
+// 内核 debugfs 的 /sys/kernel/debug/gpio 会列出每条线的方向与当前电平（包括被内核
+// 占用的线，linehandle ioctl 读不到它们的值）。root helper 里可读，读不到时忽略。
+std::map<long long, GpioDebugLine> gpioDebugLines() {
+    std::map<long long, GpioDebugLine> out;
+    std::string txt = readFile("/sys/kernel/debug/gpio", 1 << 20);
+    if (txt.empty()) return out;
+    std::istringstream is(txt);
+    std::string line;
+    while (std::getline(is, line)) {
+        std::string t = trim(line);
+        if (t.rfind("gpio-", 0) != 0) continue;
+        size_t i = 5;
+        while (i < t.size() && isdigit((unsigned char)t[i])) ++i;
+        if (i == 5) continue;
+        long long num = atoll(t.substr(5, i - 5).c_str());
+        GpioDebugLine info;
+        size_t lp = t.find('(', i);
+        size_t rp = lp == std::string::npos ? std::string::npos : t.rfind(')');
+        if (lp != std::string::npos && rp != std::string::npos && rp > lp) {
+            std::string inside = t.substr(lp + 1, rp - lp - 1);
+            size_t bar = inside.find('|');
+            if (bar != std::string::npos) info.consumer = trim(inside.substr(bar + 1));
+        }
+        if (rp != std::string::npos) {
+            std::istringstream rest(t.substr(rp + 1));
+            std::string a, b;
+            if (rest >> a && (a == "in" || a == "out")) {
+                info.direction = a;
+                if (rest >> b) {
+                    if (b == "hi") info.value = 1;
+                    else if (b == "lo") info.value = 0;
+                }
+            }
+        }
+        out[num] = info;
+    }
+    return out;
 }
 
 // 申请并返回持有的 fd；失败返回 -1 并写可读原因
@@ -256,6 +302,7 @@ json opGpio(const json& p) {
     if (!want.empty()) {
         GpioChip chip;
         if (!gpioChipNamed(want, chip)) return fail("gpio", "没有这个 gpiochip");
+        std::map<long long, GpioDebugLine> dbg = gpioDebugLines();
         for (long long off = 0; off < chip.ngpio; ++off) {
             long long num = chip.base + off;
             gpioline_info li;
@@ -271,11 +318,17 @@ json opGpio(const json& p) {
             if (gpioLineInfo(chip, off, li)) {
                 l["name"] = trim(std::string(li.name, strnlen(li.name, sizeof li.name)));
                 l["consumer"] = trim(std::string(li.consumer, strnlen(li.consumer, sizeof li.consumer)));
-                if (li.flags & RT_GPIO_LINE_OUTPUT) l["direction"] = "out";
-                else if (li.flags & RT_GPIO_LINE_INPUT) l["direction"] = "in";
+                l["direction"] = (li.flags & RT_GPIO_LINE_IS_OUT) ? "out" : "in";
                 l["active_low"] = (li.flags & RT_GPIO_LINE_ACTIVE_LOW) != 0;
                 l["drive"] = gpioDriveOf(li.flags);
-                l["busy"] = (li.flags & RT_GPIO_LINE_USED) != 0;
+                l["busy"] = (li.flags & RT_GPIO_LINE_KERNEL) != 0;
+            }
+            auto dit = dbg.find(num);
+            if (dit != dbg.end()) {
+                if (!dit->second.direction.empty()) l["direction"] = dit->second.direction;
+                if (dit->second.value >= 0) l["value"] = dit->second.value;
+                if (l["consumer"].get<std::string>().empty() && !dit->second.consumer.empty())
+                    l["consumer"] = dit->second.consumer;
             }
             auto hit = held.find(num);
             l["ours"] = (hit != held.end());

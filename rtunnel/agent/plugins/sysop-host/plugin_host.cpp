@@ -96,7 +96,8 @@ const char* kUi = R"JSON({
       },
       {
        "label": "系统",
-       "key": "os"
+       "key": "os",
+       "compact": true
       },
       {
        "label": "内核",

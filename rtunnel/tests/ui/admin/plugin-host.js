@@ -18,6 +18,11 @@ const h = require('../lib/harness')
   const stats = (await statsCard.locator('.plg-stats').innerText()).replace(/\s+/g, ' ')
   h.check('概览含主机名/内核/时区/RTC', /主机名/.test(stats) && /内核/.test(stats) &&
     /时区/.test(stats) && /RTC/.test(stats), stats.slice(0, 160))
+  const compactCard = statsCard.locator('.plg-stat.plg-stat-compact')
+  const compactFont = await compactCard.locator('.el-statistic__number').first()
+    .evaluate((el) => parseFloat(getComputedStyle(el).fontSize)).catch(() => 0)
+  h.check('概览长文本使用紧凑字号', (await compactCard.count()) >= 1 && compactFont > 0 && compactFont <= 14,
+    { compact: await compactCard.count(), compactFont })
   h.check('首屏不再有常驻表单', (await p.locator('.plg-cards .el-form').count()) === 0, '')
 
   const titles = (await p.locator('.plg-cards > .plg-card .plg-card-t').allInnerTexts()).map((x) => x.trim())

@@ -116,7 +116,8 @@
   输出文本取 `result_path`（缺省 `text`，数组按行拼接；没有文本字段时把结构化结果按 JSON 展示），
   输出区保留等宽 `pre`，刷新/清空/复制/暂停跟随用 `el-button`。
 - **统计条（`type: "stats"`）**：每项是 `el-col + el-card + el-statistic`（Element 负责标题/数值排版），
-  数值格式化沿用 `format`（`bytes/kbytes/duration/bool/tag/mono`）；项写 `percent_of` 时用
+  数值格式化沿用 `format`（`bytes/kbytes/duration/bool/tag/mono`）；长文本项写 `compact`（或内容超过 28 字自动启用）
+  改用紧凑字号并按词换行，避免撑高同排卡片；项写 `percent_of` 时用
   `el-progress` 按两字段比值渲染进度条（`warn_at`/`danger_at` 着色），`sub_key` 用 `el-text`
   显示次要数值。表格列与 stats 项都支持 `format: "progress"`（`el-progress` + `format` 文本）。
 - **回滚倒计时（`form.rollback`）**：危险配置提交成功且结果里有 `seconds_key`（缺省

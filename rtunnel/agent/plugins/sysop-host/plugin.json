@@ -1,10 +1,10 @@
 {
   "id": "sysop-host",
   "name": "系统",
-  "version": "1.2.10",
+  "version": "1.2.11",
   "arch": "all",
   "description": "设备信息、主机名与时间、资源限制、崩溃转储、RTC",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "界面改为系统概览与抽屉式修改入口"
+  "changelog": "系统概览的长文本（发行版名称）改用紧凑字号，避免撑高整行指标卡"
 }
