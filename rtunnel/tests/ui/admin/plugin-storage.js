@@ -232,6 +232,10 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   h.check('选中已展开目录级联全选下级', cascadeAll.dirA && cascadeAll.sub && cascadeAll.deep, cascadeAll)
   const cascadeTag = (await treeCard.locator('.ft-selbar .el-tag').innerText()).trim()
   h.check('级联选中后计数包含下级', cascadeTag === '已选 3 项', cascadeTag)
+  // 批量统计应识别选中的下级目录：dirA 与 sub 两个目录都要计入
+  const cascadeBatch = treeCard.locator('.ft-selbar button', { hasText: '统计占用' })
+  const cascadeBatchLabel = (await cascadeBatch.innerText()).replace(/\s+/g, ' ').trim()
+  h.check('批量统计计数包含选中的下级目录', cascadeBatchLabel.includes('(2)'), cascadeBatchLabel)
   await rowOf('deep.txt').locator('.el-checkbox').click()
   await p.waitForTimeout(400)
   const afterUncheck = { dirA: await isChecked('dirA'), sub: await isChecked('sub'), deep: await isChecked('deep.txt') }
@@ -253,8 +257,6 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   await rowOf('deep.txt').waitFor({ timeout: 15000 })
   const expandedCascade = { dirA: await isChecked('dirA'), sub: await isChecked('sub'), deep: await isChecked('deep.txt') }
   h.check('展开已选目录自动全选下级', expandedCascade.dirA && expandedCascade.sub && expandedCascade.deep, expandedCascade)
-  await treeCard.locator('.ft-selbar button', { hasText: '清空选择' }).click()
-  await p.waitForTimeout(350)
 
   // 目录默认不自动统计空间占用；点大小列「统计」后才递归统计（du 口径）
   await p.waitForTimeout(600)
@@ -268,6 +270,17 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     await p.waitForTimeout(200)
   }
   h.check('点击统计后目录行显示空间占用', !!dirSizeText && /B|KB|MB|GB/.test(dirSizeText), dirSizeText)
+  // 批量统计应回填级联选中的下级目录 sub（保持 dirA+sub 选中状态）
+  await cascadeBatch.click()
+  let cascadeSubSize = ''
+  for (let i = 0; i < 30; i++) {
+    cascadeSubSize = (await rowOf('sub').locator('.ft-size').innerText().catch(() => '')).trim()
+    if (cascadeSubSize && /B|KB|MB|GB/.test(cascadeSubSize)) break
+    await p.waitForTimeout(200)
+  }
+  h.check('批量统计回填选中的下级目录', !!cascadeSubSize && /B|KB|MB|GB/.test(cascadeSubSize), cascadeSubSize)
+  await treeCard.locator('.ft-selbar button', { hasText: '清空选择' }).click()
+  await p.waitForTimeout(350)
   await h.shot(p, 'storage-files-tree')
 
   // 打开文件：文本 / HEX / 尾部（右键菜单）
@@ -377,7 +390,7 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   // 勾选两个目录 → 批量统计空间占用
   await rowOf('dirA').locator('.el-checkbox').click()
   await rowOf('dirB').locator('.el-checkbox').click()
-  await p.waitForTimeout(300)
+  await p.waitForTimeout(350)
   const batchBtn = treeCard.locator('.ft-selbar button', { hasText: '统计占用' })
   const batchLabel = (await batchBtn.innerText()).replace(/\s+/g, ' ').trim()
   h.check('选中目录后出现批量统计占用', batchLabel.includes('(2)'), batchLabel)

@@ -1,10 +1,10 @@
 {
   "id": "sysinfo-storage",
   "name": "存储",
-  "version": "1.3.8",
+  "version": "1.3.9",
   "arch": "all",
   "description": "文件管理（层级树浏览、打开/属性/新建/递归删除/移动）与目录占用统计",
   "agent_min": "1.6.167",
   "default_enabled": true,
-  "changelog": "目录选中级联：选中目录（含展开时）自动全选已加载的下级，取消下级同步取消祖先目录"
+  "changelog": "批量统计目录占用时计入所有已选目录（含选中的下级目录），不再只统计顶层祖先"
 }

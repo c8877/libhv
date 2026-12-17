@@ -378,7 +378,7 @@ const currentPath = ref('/')
 const jumpPath = ref('/')
 const expanding = ref(false)
 const selectedRows = ref([])
-const selectedDirRows = computed(() => topRows(selectedRows.value.filter((r) => r && r.is_dir)))
+const selectedDirRows = computed(() => selectedRows.value.filter((r) => r && r.is_dir))
 const batchUsageLoading = ref(false)
 const notice = reactive({ type: 'info', text: '' })
 const sortState = reactive({ prop: '', order: '' })
@@ -631,7 +631,7 @@ function onTableClickCapture(e) {
 }
 
 async function usageSelected() {
-  const dirs = topRows(selectedDirRows.value)
+  const dirs = selectedDirRows.value
   if (!dirs.length || batchUsageLoading.value) return
   batchUsageLoading.value = true
   for (const r of dirs) {
