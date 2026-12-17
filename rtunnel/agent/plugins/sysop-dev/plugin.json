@@ -1,10 +1,10 @@
 {
   "id": "sysop-dev",
   "name": "外设",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "arch": "all",
   "description": "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI、串口配置与控制台",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "修复 GPIO 方向/低有效/驱动标志读取，补充内核占用线的电平与占用者读取"
+  "changelog": "修复内核占用线电平被空值覆盖的问题，GPIO 方向/电平/占用者正常显示"
 }

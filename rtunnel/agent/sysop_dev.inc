@@ -341,8 +341,6 @@ json opGpio(const json& p) {
                 l["active_low"] = hit->second.active_low;
                 l["drive"] = hit->second.drive;
                 l["busy"] = true;
-            } else {
-                l["value"] = nullptr;
             }
             lines.push_back(l);
         }
