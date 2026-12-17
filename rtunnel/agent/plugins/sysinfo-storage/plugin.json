@@ -1,10 +1,10 @@
 {
   "id": "sysinfo-storage",
   "name": "存储",
-  "version": "1.3.6",
+  "version": "1.3.7",
   "arch": "all",
   "description": "文件管理（层级树浏览、打开/属性/新建/递归删除/移动）与目录占用统计",
   "agent_min": "1.6.167",
   "default_enabled": true,
-  "changelog": "目录空间占用改为按需统计：点大小列「统计」、右键菜单或属性卡按钮才触发；修复面包屑根目录双斜杠"
+  "changelog": "支持 Shift 范围多选，选中多个目录后可批量统计空间占用；多目录统计时间预算按路径均分"
 }

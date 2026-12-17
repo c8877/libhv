@@ -21,6 +21,10 @@
       <!-- 勾选后的批量操作条：平时不占位，选中才出现 -->
       <div v-if="selectedRows.length" class="ft-selbar">
         <el-tag size="small" type="info" effect="plain">已选 {{ selectedRows.length }} 项</el-tag>
+        <el-button size="small" :loading="batchUsageLoading" :disabled="!selectedDirRows.length"
+                   @click="usageSelected">
+          统计占用{{ selectedDirRows.length ? ' (' + selectedDirRows.length + ')' : '' }}
+        </el-button>
         <el-button size="small" :disabled="writeBlocked(ops.move)" @click="openMove(selectedRows)">移动到…</el-button>
         <el-button size="small" type="danger" plain :disabled="writeBlocked(ops.delete)"
                    @click="deleteTargets(selectedRows)">删除</el-button>
@@ -28,6 +32,7 @@
       </div>
 
       <div v-loading="treeLoading" class="ft-tree-wrap" @scroll="closeCtxMenu"
+           @click.capture="onTableClickCapture"
            @contextmenu.prevent.stop="openDirMenu($event)">
         <el-table ref="tableRef" :data="treeData" row-key="path"
                   :tree-props="{ children: 'children', hasChildren: 'hasChildren', checkStrictly: true }"
@@ -157,7 +162,10 @@
               <el-dropdown-item divided command="create-file" :disabled="writeBlocked(ops.create)">新建文件</el-dropdown-item>
               <el-dropdown-item command="create-dir" :disabled="writeBlocked(ops.mkdir)">新建目录</el-dropdown-item>
               <template v-if="selectedRows.length">
-                <el-dropdown-item divided command="move-selected" :disabled="writeBlocked(ops.move)">
+                <el-dropdown-item v-if="selectedDirRows.length" divided command="usage-selected">
+                  统计选中项空间占用（{{ selectedDirRows.length }} 个目录）
+                </el-dropdown-item>
+                <el-dropdown-item :divided="!selectedDirRows.length" command="move-selected" :disabled="writeBlocked(ops.move)">
                   移动选中项（{{ selectedRows.length }}）…
                 </el-dropdown-item>
                 <el-dropdown-item command="delete-selected" :disabled="writeBlocked(ops.delete)">
@@ -370,6 +378,8 @@ const currentPath = ref('/')
 const jumpPath = ref('/')
 const expanding = ref(false)
 const selectedRows = ref([])
+const selectedDirRows = computed(() => selectedRows.value.filter((r) => r && r.is_dir))
+const batchUsageLoading = ref(false)
 const notice = reactive({ type: 'info', text: '' })
 const sortState = reactive({ prop: '', order: '' })
 
@@ -527,6 +537,87 @@ function applyUsageToRow(row, it) {
     row.usage_partial = false
   }
 }
+function rowPathFromTr(tr) {
+  const el = tr && tr.querySelector && tr.querySelector('.ft-name')
+  return el ? (el.getAttribute('title') || '') : ''
+}
+let lastSelPath = ''
+// Shift 范围多选：表头全选仍由 Element 处理；行首复选框 Shift 点击选中锚点到当前行之间的可见行
+function onTableClickCapture(e) {
+  const t = e.target
+  if (!t || !t.closest) return
+  const tr = t.closest('tr.el-table__row')
+  if (!tr) return
+  const td = t.closest('td')
+  if (!td || td !== tr.querySelector('td')) return
+  if (!t.closest('.el-checkbox')) return
+  const path = rowPathFromTr(tr)
+  if (!path) return
+  if (!e.shiftKey) {
+    lastSelPath = path
+    return
+  }
+  const tbody = tr.closest('tbody')
+  if (!tbody) return
+  const trs = Array.from(tbody.querySelectorAll('tr.el-table__row'))
+  const curIdx = trs.indexOf(tr)
+  const anchorIdx = trs.findIndex((x) => rowPathFromTr(x) === lastSelPath)
+  if (curIdx < 0 || anchorIdx < 0) {
+    lastSelPath = path
+    return
+  }
+  e.preventDefault()
+  e.stopPropagation()
+  if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation()
+  const lo = Math.min(anchorIdx, curIdx)
+  const hi = Math.max(anchorIdx, curIdx)
+  if (!tableRef.value) return
+  tableRef.value.clearSelection()
+  for (let i = lo; i <= hi; i++) {
+    const row = findRow(rowPathFromTr(trs[i]))
+    if (row) tableRef.value.toggleRowSelection(row, true)
+  }
+}
+
+async function usageSelected() {
+  const dirs = topRows(selectedDirRows.value)
+  if (!dirs.length || batchUsageLoading.value) return
+  batchUsageLoading.value = true
+  for (const r of dirs) {
+    r.usage_pending = true
+    r.usage_done = false
+  }
+  try {
+    const r = await props.callOp(ops.value.usage, { paths: dirs.map((x) => x.path), refresh: true })
+    if (!r || r.ok !== true) throw new Error((r && r.error) || '空间占用统计失败')
+    const byPath = new Map()
+    for (const it of (r.data && r.data.items) || []) if (it && it.path) byPath.set(it.path, it)
+    let okCount = 0
+    for (const row of dirs) {
+      const it = byPath.get(row.path)
+      applyUsageToRow(row, it)
+      if (it && it.ok) okCount++
+    }
+    if (sortState.prop === 'size' && sortState.order) applySort()
+    if (okCount < dirs.length) {
+      ElMessage.warning('已统计 ' + okCount + ' 个目录，' + (dirs.length - okCount) + ' 个失败')
+    }
+    else {
+      ElMessage.success('已统计 ' + okCount + ' 个目录的空间占用')
+    }
+  }
+  catch (e) {
+    for (const row of dirs) {
+      row.usage_pending = false
+      row.usage_done = false
+    }
+    ElMessage.error(e.message || String(e))
+  }
+  finally {
+    batchUsageLoading.value = false
+  }
+}
+
 // 按需统计：只有点大小列「统计」、右键菜单或属性卡的「开始统计」时才递归扫描该目录
 function requestUsage(row, refresh = false) {
   if (!row || !row.is_dir || row.usage_pending || typeof props.callOp !== 'function') return
@@ -663,6 +754,7 @@ async function loadRoot(path) {
   currentPath.value = target
   jumpPath.value = target
   selectedRows.value = []
+  lastSelPath = ''
   treeErr.value = ''
   clearDirCache()
   if (!props.available) {
@@ -1112,6 +1204,7 @@ function runNodeCmd(cmd) {
   if (cmd === 'expand-all') { expandAll(); return }
   if (cmd === 'collapse-all') { collapseAll(); return }
   if (cmd === 'clear-selection') { clearSelection(); return }
+  if (cmd === 'usage-selected') { usageSelected(); return }
   if (cmd === 'delete-selected') { deleteTargets(selectedRows.value); return }
   if (cmd === 'move-selected') { openMove(selectedRows.value); return }
   if (cmd === 'create-file' || cmd === 'create-dir') {

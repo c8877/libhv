@@ -114,6 +114,13 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   await rowOf('dirA').waitFor({ timeout: 15000 })
 
   dirCtx = await openDirMenu()
+  await dirCtx.locator('.el-dropdown-menu__item', { hasText: '新建目录' }).click()
+  await p.locator('.el-dialog:visible input').first().fill('dirB')
+  await p.locator('.el-dialog:visible button', { hasText: '创建目录' }).click()
+  await p.waitForTimeout(900)
+  await rowOf('dirB').waitFor({ timeout: 15000 })
+
+  dirCtx = await openDirMenu()
   await dirCtx.locator('.el-dropdown-menu__item', { hasText: '新建文件' }).click()
   const fileDlg = p.locator('.el-dialog:visible').filter({ hasText: '新建文件' }).first()
   await fileDlg.locator('input').first().fill('note.txt')
@@ -121,7 +128,7 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   await p.waitForTimeout(1000)
   await rowOf('note.txt').waitFor({ timeout: 15000 })
   h.check('UI 新建目录与文件', fs.existsSync(path.join(uiDir, 'dirA')) &&
-    fs.existsSync(path.join(uiDir, 'note.txt')), '')
+    fs.existsSync(path.join(uiDir, 'dirB')) && fs.existsSync(path.join(uiDir, 'note.txt')), '')
 
   // 右键菜单：目录，且菜单贴着鼠标指针弹出
   const dirBox = await rowOf('dirA').locator('.ft-node').boundingBox()
@@ -320,6 +327,36 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   await p.waitForTimeout(1200)
   h.check('移动文件到目标目录', fs.existsSync(path.join(uiDir, 'dirA', 'note.txt')) &&
     !fs.existsSync(path.join(uiDir, 'note.txt')), '')
+
+  // Shift 范围多选：首行复选框 + Shift 点击末行，选中中间所有可见行
+  const visibleRows = treeCard.locator('.ft-table tbody tr.el-table__row')
+  const rowCount = await visibleRows.count()
+  await visibleRows.first().locator('.el-checkbox').click()
+  await visibleRows.last().locator('.el-checkbox').click({ modifiers: ['Shift'] })
+  await p.waitForTimeout(400)
+  const selTag = (await treeCard.locator('.ft-selbar .el-tag').innerText()).trim()
+  h.check('Shift 点击可范围多选', rowCount >= 3 && selTag === '已选 ' + rowCount + ' 项',
+    { rowCount, selTag })
+  await treeCard.locator('.ft-selbar button', { hasText: '清空选择' }).click()
+  await p.waitForTimeout(300)
+
+  // 勾选两个目录 → 批量统计空间占用
+  await rowOf('dirA').locator('.el-checkbox').click()
+  await rowOf('dirB').locator('.el-checkbox').click()
+  await p.waitForTimeout(300)
+  const batchBtn = treeCard.locator('.ft-selbar button', { hasText: '统计占用' })
+  const batchLabel = (await batchBtn.innerText()).replace(/\s+/g, ' ').trim()
+  h.check('选中目录后出现批量统计占用', batchLabel.includes('(2)'), batchLabel)
+  await batchBtn.click()
+  let sizeB = ''
+  for (let i = 0; i < 30; i++) {
+    sizeB = (await rowOf('dirB').locator('.ft-size').innerText().catch(() => '')).trim()
+    if (sizeB && /B|KB|MB|GB/.test(sizeB)) break
+    await p.waitForTimeout(200)
+  }
+  h.check('批量统计后目录显示空间占用', !!sizeB && /B|KB|MB|GB/.test(sizeB), sizeB)
+  await treeCard.locator('.ft-selbar button', { hasText: '清空选择' }).click()
+  await p.waitForTimeout(300)
 
   // 递归删除目录（含 sub/deep.txt 与 note.txt）：通过批量操作条删除
   await rowOf('dirA').locator('.el-checkbox').click()

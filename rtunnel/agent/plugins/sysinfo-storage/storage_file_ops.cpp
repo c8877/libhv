@@ -739,20 +739,35 @@ nlohmann::json fileUsage(const json& p) {
     if (p.contains("max_ms") && p["max_ms"].is_number_integer()) {
         budgetMs = std::max<long long>(200, std::min<long long>(20000, p["max_ms"].get<long long>()));
     }
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(budgetMs);
+    const auto totalDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(budgetMs);
     const long long now = wallMs();
+    size_t remainingPaths = paths.size();
     for (const auto& raw : paths) {
         if (!raw.is_string()) return fail("paths 包含非字符串");
         std::string path, err;
         if (!normalize(raw.get<std::string>(), path, err)) return fail(err);
+        bool cached = false;
         if (!refresh) {
             std::lock_guard<std::mutex> lk(gUsageMu);
             auto it = gUsageCache.find(path);
             if (it != gUsageCache.end() && now - it->second.ts_ms < kUsageTtlMs) {
                 items.push_back(it->second.item);
-                continue;
+                cached = true;
             }
         }
+        if (cached) {
+            if (remainingPaths > 0) --remainingPaths;
+            continue;
+        }
+        // 多个路径共享总时间预算：按剩余路径数均分，避免前面的目录吃掉全部时间
+        const auto nowSteady = std::chrono::steady_clock::now();
+        long long leftMs = std::chrono::duration_cast<std::chrono::milliseconds>(totalDeadline - nowSteady).count();
+        if (leftMs < 0) leftMs = 0;
+        long long shareMs = remainingPaths > 0 ? leftMs / (long long)remainingPaths : leftMs;
+        if (shareMs < 200) shareMs = 200;
+        if (shareMs > leftMs && leftMs > 0) shareMs = leftMs;
+        const auto deadline = nowSteady + std::chrono::milliseconds(shareMs);
+        if (remainingPaths > 0) --remainingPaths;
         struct stat st {};
         if (lstat(path.c_str(), &st) != 0) {
             json item{{"path", path}, {"ok", false}, {"error", errnoText(errno)}};
