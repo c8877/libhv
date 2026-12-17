@@ -62,7 +62,7 @@
                   <template v-if="it.unit" #suffix><span class="plg-stat-unit">{{ it.unit }}</span></template>
                 </el-statistic>
                 <el-progress v-if="it.percent_of || it.format === 'progress'" :percentage="statPct(c, it)"
-                             :show-text="false" :stroke-width="6" :status="pctStatus(statPct(c, it), it)" class="plg-stat-bar" />
+                             :show-text="false" :stroke-width="6" :color="pctColor(statPct(c, it), it)" class="plg-stat-bar" />
                 <el-text v-if="it.sub_key" type="info" size="small" class="plg-stat-s">
                   {{ fmt(vget(st(c).data, it.sub_key), it.sub_format || it.format, it) }}
                 </el-text>
@@ -134,7 +134,7 @@
                           :type="tagType(row[col.key])">{{ fmt(row[col.key], col.format, col) }}</el-tag>
                   <el-progress v-else-if="col.format === 'progress'" class="plg-prog"
                                :percentage="pctNumber(row[col.key])" :stroke-width="6"
-                               :status="pctStatus(pctNumber(row[col.key]), col)"
+                               :color="pctColor(pctNumber(row[col.key]), col)"
                                :format="() => fmt(row[col.key], 'percent', col)" />
                   <!-- 管理台给设备条目起的名字：原名保留在括号里，避免改完认不出是哪一项 -->
                   <div v-else-if="col.key === '__meta' || (col.key === c.meta_key && metaOf(c, row))" class="plg-meta-cell">
@@ -1370,11 +1370,12 @@ function statPct(c, it) {
   }
   return Math.max(0, Math.min(100, Math.round(statNum(vget(d, it.key)))))
 }
-function pctStatus(p, it) {
+// 用颜色表示告警级别，不传 status：Element 的 status='exception' 会把百分比文本替换成 ✕ 图标
+function pctColor(p, it) {
   const n = Number(p) || 0
-  if (it && it.danger_at !== undefined && n >= Number(it.danger_at)) return 'exception'
-  if (it && it.warn_at !== undefined && n >= Number(it.warn_at)) return 'warning'
-  return ''
+  if (it && it.danger_at !== undefined && n >= Number(it.danger_at)) return 'var(--el-color-danger)'
+  if (it && it.warn_at !== undefined && n >= Number(it.warn_at)) return 'var(--el-color-warning)'
+  return 'var(--el-color-primary)'
 }
 function pctNumber(v) {
   const n = Number(v)
