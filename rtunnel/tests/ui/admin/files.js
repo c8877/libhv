@@ -44,6 +44,25 @@ const h = require('../lib/harness')
   const n3 = await names()
   h.check('名称首次升序', n3.indexOf('a.txt') >= 0 && n3.indexOf('a.txt') < n3.indexOf('b.txt'), n3)
 
+  // ---- Shift 范围选中：先勾第一行，再 Shift 勾第三行，中间行一起选中 ----
+  const rowPaths = await p.locator('.fs-host tbody tr[data-path]').evaluateAll((els) =>
+    els.map((el) => el.dataset.path))
+  const boxes = p.locator('.fs-host tbody tr[data-path] input[type=checkbox]')
+  h.check('文件列表有多行可范围选中', rowPaths.length >= 4, rowPaths)
+  await boxes.nth(0).click()
+  await p.waitForTimeout(250)
+  await boxes.nth(2).click({ modifiers: ['Shift'] })
+  await p.waitForTimeout(350)
+  const selRange = await p.locator('.fs-host tbody tr.sel').evaluateAll((els) =>
+    els.map((el) => el.dataset.path))
+  h.check('Shift 范围选中包含首尾与中间行',
+    selRange.length === 3 && rowPaths.slice(0, 3).every((x) => selRange.includes(x)),
+    { rowPaths: rowPaths.slice(0, 4), selRange })
+  await boxes.nth(2).click({ modifiers: ['Shift'] })
+  await p.waitForTimeout(300)
+  const selLeft = await p.locator('.fs-host tbody tr.sel').count()
+  h.check('Shift 取消范围选中', selLeft === 0, selLeft)
+
   // ---- 只读查看器：Hex / 文本（Vue + Element 弹层，不再是独立脚本）
   await p.locator('tr[data-path="/a.txt"]').click({ button: 'right' })
   await p.waitForTimeout(400)

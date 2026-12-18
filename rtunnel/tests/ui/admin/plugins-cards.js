@@ -14,7 +14,7 @@ const GROUPS = [
   ['sysop-dev', '外设', ['USB', 'GPIO', 'Wi-Fi', '4G', '蓝牙', 'I2C', 'SPI', '串口']],
   ['sysinfo-proc', '进程', ['进程']],
   ['sysinfo-net', '网络', ['连接']],
-  ['sysinfo-storage', '存储', ['文件', '统计']],
+  ['sysinfo-storage', '存储', ['文件']],
   ['lan-scan', '局域网', ['发现']],
   ['lan-nmap', 'nmap', ['扫描']],
   ['sysinfo-metrics', '监控', ['采样曲线', '采样配置']],

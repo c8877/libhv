@@ -381,6 +381,7 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
         this.entries = [];
         this.sel = new Set();          // 选中项的绝对路径
         this.selAll = new Set();       // 整棵子树都选中的目录（含尚未加载的子项）
+        this._selAnchor = null;        // Shift 范围选中的锚点（上一次普通勾选的行）
         this.dirSizes = new Map();     // path -> 递归统计结果
         this.dirPending = new Map();
         this.sortKey = 'name';
@@ -660,7 +661,7 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
         on('search', 'input', function () { self.setFilter(self.q.search.value); });
         on('upcancel', 'click', function () { self.uploadCancel = true; });
         // 底栏：选中后的批量动作
-        on('selClear', 'click', function () { self.sel.clear(); self.render(); });
+        on('selClear', 'click', function () { self.sel.clear(); self._selAnchor = null; self.render(); });
         on('selPack', 'click', function () { self.archiveSelected(); });
         on('selDel', 'click', function () { self.removeSelected(); });
         // 空目录直接给入口，不要求用户先知道右键
@@ -681,7 +682,14 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
             if (!tr || tr.dataset.path === undefined) return;
             if (Date.now() - (self._lpAt || 0) < 700) return;
             if (e.target.matches('input[type=checkbox]')) {
-                self.toggleSel(tr.dataset.path, e.target.checked);
+                var cbp = tr.dataset.path;
+                // Shift 范围选中：从上次普通勾选的行到当前行（含两端）按当前可见顺序批量选中/取消
+                if (e.shiftKey && self._selAnchor && self._rowItems.indexOf(self._selAnchor) >= 0) {
+                    self.selectRange(self._selAnchor, cbp, e.target.checked);
+                } else {
+                    self._selAnchor = cbp;
+                    self.toggleSel(cbp, e.target.checked);
+                }
                 return;
             }
             if (e.target.closest('button')) return;
@@ -1372,6 +1380,7 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
                 self.entries = r.entries || [];
                 self.sel.clear();
                 self.selAll.clear();
+                self._selAnchor = null;
                 self.dirSizes.clear();
                 self.dirPending.clear();
                 if (!sameRoot) {
@@ -2080,6 +2089,7 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
     Manager.prototype.selectAll = function (on) {
         this.sel.clear();
         this.selAll.clear();
+        this._selAnchor = null;
         if (on) {
             var tree = this.isTree();
             for (var i = 0; i < this._rowItems.length; i++) {
@@ -2114,6 +2124,21 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
 
     Manager.prototype.toggleSel = function (path, on) {
         this.applySel(path, on);
+        this.render();
+    };
+
+    // Shift 范围选中：在当前可见行顺序上，把锚点到目标行之间的所有项设为 on。
+    Manager.prototype.selectRange = function (anchor, target, on) {
+        var items = this._rowItems || [];
+        var a = items.indexOf(anchor), b = items.indexOf(target);
+        if (a < 0 || b < 0) {
+            this._selAnchor = target;
+            this.applySel(target, on);
+            this.render();
+            return;
+        }
+        if (a > b) { var t = a; a = b; b = t; }
+        for (var i = a; i <= b; i++) this.applySel(items[i], on);
         this.render();
     };
 

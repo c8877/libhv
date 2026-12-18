@@ -1,4 +1,4 @@
-// 存储插件：挂载点容量 + 目录占用统计；文件管理直接复用设备详情「文件」页签的 FileManagerCard。
+// 存储插件：挂载点容量 + 文件管理（复用设备详情「文件」页签的 FileManagerCard）；不再有「统计」页签。
 const h = require('../lib/harness')
 
 ;(async () => {
@@ -13,9 +13,11 @@ const h = require('../lib/harness')
   await p.waitForSelector('.plg-card', { timeout: 20000 })
   await p.waitForTimeout(1200)
 
-  // 分组：文件（默认）+ 统计；文件管理复用设备详情「文件」页签的 FileManagerCard
+  // 只有一个「文件」分组：不再渲染分组切换，也没有「统计」页签
   const cats = (await p.locator('.plg-cats .el-segmented__item').allInnerTexts()).map((x) => x.trim())
-  h.check('存储分为文件/统计两组', cats.join(',') === '文件,统计', cats)
+  h.check('存储插件不再有统计页签', cats.length === 0 &&
+    (await p.locator('.plg-group-sel').count()) === 0 &&
+    (await p.locator('.plg-card-t', { hasText: '统计口径' }).count()) === 0, cats)
   const firstTitle = (await p.locator('.plg-cards > .plg-card .plg-card-t').first().innerText()).trim()
   h.check('首屏第一张卡是挂载点', firstTitle === '挂载点', firstTitle)
   const fsCard = p.locator('.plg-card').filter({ has: p.locator('.fs-host') }).first()
@@ -61,17 +63,6 @@ const h = require('../lib/harness')
   h.check('挂载点不在文件管理根目录内时提示且不跳错目录',
     gotPath === '/dir1' && /不在文件管理根目录/.test(warnText), { gotPath, warnText })
   await h.shot(p, 'storage-mounts')
-
-  // 统计分组：目录占用保持按需扫描
-  await p.locator('.plg-cats .el-segmented__item', { hasText: '统计' }).first().click()
-  await p.waitForTimeout(900)
-  const statTree = p.locator('.plg-card').filter({ has: p.locator('.plg-tree-bar') }).first()
-  h.check('统计页有目录树未扫描状态', (await statTree.count()) === 1 &&
-    (await statTree.locator('button', { hasText: '开始扫描' }).count()) > 0 &&
-    (await statTree.locator('.plg-filter').count()) === 1, '')
-  const statTitles = (await p.locator('.plg-cards > .plg-card .plg-card-t').allInnerTexts()).map((x) => x.trim())
-  h.check('统计口径说明在最后', statTitles[statTitles.length - 1] === '统计口径', statTitles.join(','))
-  await h.shot(p, 'storage-tree-idle')
 
   h.check('存储插件无 JS 错误', errs.length === 0, errs.slice(0, 3))
   await b.close()

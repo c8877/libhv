@@ -207,7 +207,7 @@ const char* kUi = R"JSON({
      "id": "storage-mounts",
      "type": "table",
      "title": "挂载点",
-     "sub": "容量每 15 秒刷新；下方文件管理复用设备详情「文件」页签的同一前端",
+     "sub": "容量每 15 秒刷新；点击行切换下方文件管理的根目录",
      "load": "mounts",
      "data_path": "rows",
      "page_size": 10,
@@ -271,70 +271,6 @@ const char* kUi = R"JSON({
      "span": 2
     }
    ]
-  },
-  {
-   "id": "stats",
-   "label": "统计",
-   "cards": [
-    {
-     "id": "storage-tree",
-     "type": "tree",
-     "title": "目录与大文件",
-     "sub": "选择挂载点后点「开始扫描」；目录占用按 du 口径统计",
-     "load": "tree",
-     "load_params": {
-      "mount": "/",
-      "depth": 1
-     },
-     "filter": {
-      "key": "mount",
-      "options_from": "rows",
-      "option_label": "mount",
-      "option_value": "mount",
-      "placeholder": "选择挂载点"
-     },
-     "refresh_ms": 3000,
-     "columns": [
-      {
-       "key": "p",
-       "label": "名称",
-       "min_width": 240,
-       "format": "mono"
-      },
-      {
-       "key": "b",
-       "label": "大小",
-       "width": 110,
-       "format": "bytes"
-      },
-      {
-       "key": "n",
-       "label": "文件数",
-       "width": 100
-      },
-      {
-       "key": "t",
-       "label": "类型",
-       "width": 90
-      }
-     ],
-     "empty": "扫描中，或这一层没有子项",
-     "lazy": true,
-     "options_load": "mounts",
-     "cancel_op": "cancel",
-     "mount_from_sel": true
-    },
-    {
-     "id": "storage-text",
-     "type": "text",
-     "title": "统计口径",
-     "sub": "只读；与 df 的差额来自目录自身占用的块",
-     "load": "about",
-     "key": "text",
-     "plain": true,
-     "no_refresh": true
-    }
-   ]
   }
  ]
 })JSON";
@@ -383,12 +319,9 @@ static json runPlugin(const std::string& name, const json& p) {
     }
     else if (name == "about") {
         out = json{{"ok", true}, {"data", json{{"text",
-            "文件管理复用设备详情「文件」页签的同一文件前端（FileManagerCard）；本插件只负责挂载点容量与目录占用统计。\n\n"
-            "「统计」页按 du 口径统计分区内目录占用：块计、不跨分区、硬链接只算一次。"
-            "整盘遍历在单核设备上会持续占 CPU 和磁盘，默认不扫描，选挂载点后点「开始扫描」才执行。\n\n"
-            "扫描结果落在本地缓存，重启 agent 后需要重新扫描。"
-            "与「已用」的差额：du 只统计目录里的文件块，各级目录自身的块也计入父项，"
-            "所以子项之和会略小于父项，也不等于 df 的已用（df 还含保留块与元数据）。"}}}};
+            "本插件页面只包含挂载点容量表与文件管理；文件管理复用设备详情「文件」页签的同一前端"
+            "（FileManagerCard + fs-ui），点击挂载点行会把文件管理根目录切到该挂载点。\n\n"
+            "目录占用统计 op（tree/cancel/push）保留给接口调用，页面不再单独提供「统计」页签。"}}}};
     }
     else if (name == "mounts") {
         out = json{{"ok", true}, {"data", mountsJson()}};

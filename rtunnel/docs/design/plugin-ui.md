@@ -134,7 +134,7 @@
   选中行同步到树的 `filter.mount`；树仍保留下拉，便于手机或未选中时直接切换。
 - **文件管理只有一套实现**：位于设备详情「文件」页签
   （`components/FileManagerCard.vue` + `shared/web/fs-ui.js`，走 agent `OPEN_FS` WS 通道，
-  支持上传/下载/打包/重命名/搜索/文本/HEX/尾部查看与编辑）。插件需要展示文件管理时写
+  支持上传/下载/打包/重命名/搜索/文本/HEX/尾部查看与编辑、Shift 复选框范围选中）。插件需要展示文件管理时写
   `{"type":"fs"}` 卡片，由宿主在 `PluginCards.vue` 直接渲染 `FileManagerCard`（`sys`/权限/本地页
   WS 地址由 DeviceView→PluginView→PluginCards 透传），不要新增第二套文件树或文件 op。
   2026-12-18 已删除存储插件里重复的 `filetree` 原语（`PluginFileTree.vue`）与 `storage_file_ops`。

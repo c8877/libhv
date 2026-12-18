@@ -900,5 +900,10 @@ PY
   回归：`admin/plugin-storage` 验证插件页嵌入同一个文件管理器（出现 `#viewToggle` 与 `/a.txt`，
   无 `.ft-root`、`.tablewrap` 不内部滚动）；`admin/files` 覆盖设备「文件」页签；`local/page` 覆盖本地页；
   `npm run check:ui` 通过。
+- **已处理（2026-12-18 续）**：存储插件「统计」页签与文件管理的目录占用能力重叠，删除 `stats`
+  分组（`schema_version` 仍为 3，导航只剩「文件」分组：挂载点表 + `fs` 卡片）；`storage_plugin.cpp`
+  的 `tree/cancel/push` op 保留给接口调用。`sysinfo-storage` 升到 1.3.14。同步给 `fs-ui` 增加
+  Shift 点击复选框范围选中（按当前可见行顺序，支持选中/取消范围），用于两处文件管理入口。
 - **验收**：`npm run check:ui` 通过；`admin/plugin-storage`、`admin/files`、`admin/smoke`、
-  `admin/device-nav`、`admin/mobile`、`local/page` 通过；真机/133 relay 上验证插件只剩挂载点与统计。
+  `admin/device-nav`、`admin/mobile`、`local/page` 通过；真机/133 relay 上验证插件只有「文件」一组
+  （挂载点 + 文件管理），文件管理 Shift 范围选中生效。
