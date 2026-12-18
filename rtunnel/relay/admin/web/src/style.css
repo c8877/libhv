@@ -193,6 +193,15 @@ body {
   border-radius: var(--app-radius);
 }
 
+/* Element Plus 的 el-card__body 默认 overflow:auto：卡片被同排拉高或内容差几像素
+   就会在卡片内部出现滚动条，违反「页面里不做小区域二次滚动」的规则。
+   卡片只随内容展开，滚动统一交给 .page。 */
+/* 选择器要比 Element 自带的 .el-card__body 更具体：按需样式在懒加载 chunk 里，
+   加载顺序晚于本文件，同权重会被它的 overflow:auto 覆盖。 */
+.el-card > .el-card__body {
+  overflow: visible;
+}
+
 .el-descriptions__body {
   border-radius: 8px;
   overflow: hidden;

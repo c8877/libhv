@@ -65,7 +65,7 @@
           <span class="muted">新事件在上</span>
           <el-button text size="small" @click="events = []">清空</el-button>
         </div>
-        <el-scrollbar height="280px">
+        <div class="evt-list">
           <div v-for="e in events" :key="e.seq" class="evt">
             <span class="evt-time">{{ time(e.ts) }}</span>
             <el-tag size="small" :type="tagType(e.type)" effect="plain">{{ label(e.type) }}</el-tag>
@@ -74,7 +74,7 @@
           <div v-if="!events.length" class="muted evt-empty">
             等待事件…（设备上下线、会话、审计、告警、任务都会出现在这里）
           </div>
-        </el-scrollbar>
+        </div>
       </div>
 
       <div class="panel">

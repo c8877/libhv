@@ -103,6 +103,8 @@
 - **滚动容器是 `.page`**，页面里不要再套 `el-scrollbar` 做第二层滚动；也不要把输入框
   `position: sticky/fixed` 吸在底部（AI 对话页就是反面教材改过来的）。表格、卡片、输出区
   禁止固定高度后在页内再滚（`el-table` 不写 `max-height`），数据多了用分页，每页默认 10 行。
+  Element Plus 的 `.el-card__body` 默认 `overflow:auto`，卡片被同排拉高就会冒出滚动条；
+  `style.css` 已用 `.el-card > .el-card__body { overflow: visible }` 全局覆盖，不要去掉。
 - 二级页（设备详情、文档、分发）在内容顶部给「← 返回」，一级页不需要面包屑式返回。
 - 设备详情：摘要条 + 单层 tab 一起吸顶。**所有导航层级只存在 URL 里一份**，刷新、分享、
   前进后退都靠它恢复，组件内不再留第二份导航状态：

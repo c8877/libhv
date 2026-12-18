@@ -34,6 +34,12 @@ const h = require('../lib/harness')
     (await p.locator('.ov-wrap .ov-card').evaluateAll((els) => els.map((e) => e.innerText)))
       .every((t) => !t.startsWith('网卡') && !t.startsWith('会话')))
   h.check('趋势图存在', (await p.locator('.ov-spark svg').count()) === 1)
+  const cardBodies = await p.locator('.ov-wrap .el-card__body').evaluateAll((els) => els.map((el) => ({
+    overflow: getComputedStyle(el).overflowY,
+    over: el.scrollHeight - el.clientHeight,
+  })))
+  h.check('概览卡片不做页内二次滚动', cardBodies.length > 0 &&
+    cardBodies.every((x) => x.overflow === 'visible' && x.over <= 2), cardBodies)
 
   // 系统信息：分组、标签不换行、一键复制（工单里要贴完整指纹）
   await p.waitForSelector('.sys-card .ov-kv', { timeout: 20000 })
