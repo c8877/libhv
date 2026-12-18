@@ -180,6 +180,7 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   进程信号仍走 `sysop-proc` 的 `proc_signal`。
 - 生命周期在 `agent/plugin/plugin_manager.cpp`：版本目录
   `<primary>/<id>/versions/<ver>/`、`current` 软链、状态文件记 enabled/active/previous；
+  现场版本只保留最新 3 个（当前/上一个始终保留），安装与启动扫描自动删旧目录；
   支持 install(tar.gz/so)、enable/unload/reload/activate/rollback/delete_version/delete。
   `invoke` 用引用计数保护卸载，**必须先 freefn 再减 inflight**，否则 free 会落到已卸载的代码上。
 - 宿主 API（`rt_host_api`）必须是进程级静态对象：插件会在 init 里存下指针，

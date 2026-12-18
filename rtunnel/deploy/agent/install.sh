@@ -498,9 +498,12 @@ if [ -d "$PKG_DIR/plugins" ]; then
     fi
     cp -a "$PKG_DIR/plugins" "$PREFIX/plugins"
     chmod -R a+rX "$PREFIX/plugins"
-    if [ -d "$PREFIX/plugins.old.$$" ]; then
-        find "$PREFIX/plugins.old.$$" -depth -delete 2>/dev/null || true
-    fi
+    # 旧版本用 BusyBox 不支持的 find -delete 清理，目录会一直残留；统一用 rm -rf，
+    # 并顺手清掉历史上遗留的 plugins.old.*（随包插件只保留当前这一份）。
+    rm -rf "$PREFIX/plugins.old.$$"
+    for old in "$PREFIX"/plugins.old.*; do
+        [ -d "$old" ] && rm -rf "$old"
+    done
 fi
 
 # 3. 配置：不存在才装，已有配置不覆盖。
@@ -574,6 +577,8 @@ if [ "$(id -u)" = 0 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] &&
         # 旧程序可能仍在其他服务引用，保留其 inode；仅通过原子 rename 切换新文件。
         install -o root -g root -m 0755 "$PKG_DIR/bin/rtunnel-agent-root" "$tmp_root"
         mv -f "$tmp_root" "$ROOT_BIN"
+        # 清理异常中断留下的临时副本；根辅助程序只保留当前这一份可执行文件
+        rm -f /opt/rtunnel/agent-root/bin/.rtunnel-agent-root.* /opt/rtunnel/agent-root/bin/rtunnel-agent-root.tmp.* 2>/dev/null || true
         [ ! -L "$ROOT_BIN" ] && [ "$(stat -c %u "$ROOT_BIN")" = 0 ] || {
             echo "root helper 二进制属主不安全" >&2; exit 1;
         }

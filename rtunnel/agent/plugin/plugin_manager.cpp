@@ -46,6 +46,8 @@ const size_t kMaxResultBytes = 8u * 1024u * 1024u;
 const size_t kMaxDocBytes = 512u * 1024u;
 const size_t kMaxPackageBytes = 64u * 1024u * 1024u;
 const int kUnloadWaitMs = 5000;
+// 每个插件只保留最新 3 个现场版本（当前/上一个始终保留），避免设备版本目录无限增长。
+const int kKeepVersions = 3;
 
 struct Entry {
     PluginInfo info;
@@ -589,6 +591,32 @@ json readManifest(const std::string& dir) {
     return (j.is_discarded() || !j.is_object()) ? json::object() : j;
 }
 
+// 清理旧版本目录：版本号最大的 kKeepVersions 个 + 当前/上一个始终保留。
+// 必须在 e->mu 持锁下调用；只删现场安装版本（随包版本只读，不碰）。
+void pruneVersionsLocked(const std::shared_ptr<Entry>& e) {
+    std::vector<std::string> vs;
+    for (auto& kv : e->versions) {
+        if (kv.second.builtin || kv.second.dir.empty()) continue;
+        vs.push_back(kv.first);
+    }
+    std::sort(vs.begin(), vs.end(), [](const std::string& a, const std::string& b) {
+        return cmpVersion(a, b) > 0;
+    });
+    std::set<std::string> keep;
+    for (size_t i = 0; i < vs.size() && (int)keep.size() < kKeepVersions; ++i) keep.insert(vs[i]);
+    if (!e->info.active_version.empty()) keep.insert(e->info.active_version);
+    if (!e->info.previous_version.empty()) keep.insert(e->info.previous_version);
+    for (auto& v : vs) {
+        if (keep.count(v)) continue;
+        auto it = e->versions.find(v);
+        if (it == e->versions.end()) continue;
+        std::string dir = it->second.dir;
+        e->versions.erase(it);
+        if (e->info.previous_version == v) e->info.previous_version.clear();
+        if (!dir.empty()) rmrf(dir);
+    }
+}
+
 void scanLocked() {
     json state = loadState();
     std::map<std::string, std::vector<DiskVersion>> by_id;
@@ -737,6 +765,7 @@ void scanLocked() {
                 }
             }
         }
+        pruneVersionsLocked(e);
         if (e->info.name.empty()) e->info.name = id;
 
         // 描述符用于把界面上该显示的版本信息补齐（即使 disabled 也读）
@@ -984,6 +1013,18 @@ void init(const Config& cfg) {
     if (g_cfg.state_file.empty()) g_cfg.state_file = "/opt/data/etc/plugins.json";
     rtfs::mkdirs(dirOf(g_cfg.state_file));
     g_inited = true;
+    // 进程启动时没有在途安装：清掉上次崩溃/断电留下的暂存目录。
+    {
+        DIR* d = opendir(g_cfg.primary_dir.c_str());
+        if (d) {
+            struct dirent* de;
+            while ((de = readdir(d)) != nullptr) {
+                std::string n = de->d_name;
+                if (n.rfind(".staging.", 0) == 0) rmrf(g_cfg.primary_dir + "/" + n);
+            }
+            closedir(d);
+        }
+    }
     scanLocked();
 }
 
@@ -1319,6 +1360,7 @@ bool install(const std::string& filename, const std::string& data, std::string& 
         e->info.has_doc = !doc.empty() || meta.has_doc;
         e->doc_md = doc;
         e->info.error.clear();
+        pruneVersionsLocked(e);
     }
     saveStateLocked();
     bool want_load = false;

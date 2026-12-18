@@ -224,6 +224,52 @@ int main(int argc, char** argv) {
         CHECK(info.ui_schema == 3, "样本插件报告的 schema 版本是 3");
     }
 
+    // 版本保留：现场安装只保留最新 3 个版本（当前/上一个始终保留），旧目录要删掉
+    {
+        rtplug::unload("sysop-host", err);
+        std::string pdir = primary + "/sysop-host";
+        rmrf(pdir);
+        std::string vroot = pdir + "/versions";
+        for (int i = 1; i <= 5; ++i) {
+            std::string ver = "1.0." + std::to_string(i);
+            std::string vd = vroot + "/" + ver;
+            std::string cmd = "mkdir -p '" + vd + "'";
+            if (system(cmd.c_str()) != 0) continue;
+            FILE* f = fopen((vd + "/libsysop-host.so").c_str(), "wb");
+            if (f) {
+                fwrite(data.data(), 1, data.size(), f);
+                fclose(f);
+                chmod((vd + "/libsysop-host.so").c_str(), 0755);
+            }
+            std::string mf = "{\"id\":\"sysop-host\",\"name\":\"Sysop Host\",\"version\":\"" + ver +
+                             "\",\"arch\":\"all\"}";
+            FILE* m = fopen((vd + "/plugin.json").c_str(), "wb");
+            if (m) {
+                fwrite(mf.data(), 1, mf.size(), m);
+                fclose(m);
+            }
+        }
+        unlink((pdir + "/current").c_str());
+        symlink("versions/1.0.5", (pdir + "/current").c_str());
+        rtplug::rescan();
+        rtplug::PluginInfo pinfo;
+        rtplug::get("sysop-host", pinfo);
+        bool has3 = false, has4 = false, has5 = false, old1 = false, old2 = false;
+        for (auto& v : pinfo.versions) {
+            if (v.builtin) continue;
+            if (v.version == "1.0.3") has3 = true;
+            if (v.version == "1.0.4") has4 = true;
+            if (v.version == "1.0.5") has5 = true;
+            if (v.version == "1.0.1") old1 = true;
+            if (v.version == "1.0.2") old2 = true;
+        }
+        struct stat sst {};
+        bool dir1 = stat((vroot + "/1.0.1").c_str(), &sst) == 0;
+        bool dir2 = stat((vroot + "/1.0.2").c_str(), &sst) == 0;
+        CHECK(has3 && has4 && has5 && !old1 && !old2 && !dir1 && !dir2,
+              "只保留最新 3 个插件版本并删除旧版本目录");
+    }
+
     // 清理
     rmrf(dir);
     printf("%s\n", failures ? "plugin host test FAILED" : "plugin host test passed");
