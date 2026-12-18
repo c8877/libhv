@@ -192,7 +192,7 @@ const char* kOps = R"JSON([
  {"name":"push","title":"取待推送快照","write":false}
 ])JSON";
 
-// 只保留挂载点容量与目录占用统计；文件管理统一在设备详情的「文件」页签（FileManagerCard）。
+// 文件管理复用设备详情「文件」页签的 FileManagerCard（宿主渲染 fs 卡片），插件不重复实现。
 const char* kUi = R"JSON({
  "schema_version": 3,
  "order": 90,
@@ -200,14 +200,14 @@ const char* kUi = R"JSON({
  "title": "存储",
  "nav": [
   {
-   "id": "storage",
-   "label": "存储",
+   "id": "files",
+   "label": "文件",
    "cards": [
     {
      "id": "storage-mounts",
      "type": "table",
      "title": "挂载点",
-     "sub": "容量每 15 秒刷新；文件管理请到设备详情的「文件」页签",
+     "sub": "容量每 15 秒刷新；下方文件管理复用设备详情「文件」页签的同一前端",
      "load": "mounts",
      "data_path": "rows",
      "page_size": 10,
@@ -261,6 +261,13 @@ const char* kUi = R"JSON({
      "select": "single",
      "select_key": "mount",
      "auto_select": true
+    },
+    {
+     "id": "storage-files",
+     "type": "fs",
+     "title": "文件管理",
+     "sub": "与设备详情「文件」页签共用 FileManagerCard + fs-ui（走设备 fs WS 通道，权限与设备文件页一致）",
+     "span": 2
     }
    ]
   },
@@ -375,7 +382,7 @@ static json runPlugin(const std::string& name, const json& p) {
     }
     else if (name == "about") {
         out = json{{"ok", true}, {"data", json{{"text",
-            "文件管理统一在设备详情的「文件」页签；本插件只负责挂载点容量与目录占用统计。\n\n"
+            "文件管理复用设备详情「文件」页签的同一文件前端（FileManagerCard）；本插件只负责挂载点容量与目录占用统计。\n\n"
             "「统计」页按 du 口径统计分区内目录占用：块计、不跨分区、硬链接只算一次。"
             "整盘遍历在单核设备上会持续占 CPU 和磁盘，默认不扫描，选挂载点后点「开始扫描」才执行。\n\n"
             "扫描结果落在本地缓存，重启 agent 后需要重新扫描。"

@@ -1,4 +1,4 @@
-// 存储插件：挂载点容量 + 目录占用统计（文件管理在设备「文件」页签，插件不重复实现）。
+// 存储插件：挂载点容量 + 目录占用统计；文件管理直接复用设备详情「文件」页签的 FileManagerCard。
 const h = require('../lib/harness')
 
 ;(async () => {
@@ -13,13 +13,22 @@ const h = require('../lib/harness')
   await p.waitForSelector('.plg-card', { timeout: 20000 })
   await p.waitForTimeout(1200)
 
-  // 分组：存储（默认）+ 统计，不再有插件内的文件管理页
+  // 分组：文件（默认）+ 统计；文件管理复用设备详情「文件」页签的 FileManagerCard
   const cats = (await p.locator('.plg-cats .el-segmented__item').allInnerTexts()).map((x) => x.trim())
-  h.check('存储分为存储/统计两组', cats.join(',') === '存储,统计', cats)
+  h.check('存储分为文件/统计两组', cats.join(',') === '文件,统计', cats)
   const firstTitle = (await p.locator('.plg-cards > .plg-card .plg-card-t').first().innerText()).trim()
   h.check('首屏第一张卡是挂载点', firstTitle === '挂载点', firstTitle)
-  h.check('插件内不再重复文件管理', (await p.locator('.ft-root').count()) === 0 &&
-    (await p.locator('.plg-card-t', { hasText: '文件管理' }).count()) === 0, '')
+  const fsCard = p.locator('.plg-card').filter({ has: p.locator('.fs-host') }).first()
+  await fsCard.locator('.fs-host').waitFor({ timeout: 20000 })
+  await fsCard.locator('tr[data-path="/a.txt"]').waitFor({ timeout: 20000 })
+  h.check('文件页复用设备详情的同一个文件前端', (await fsCard.locator('#viewToggle').count()) === 1 &&
+    (await fsCard.locator('tr[data-path="/a.txt"]').count()) === 1, '')
+  const fsScroll = await fsCard.locator('.tablewrap').evaluate((el) => ({
+    overflow: getComputedStyle(el).overflowY,
+    over: el.scrollHeight - el.clientHeight,
+  })).catch(() => null)
+  h.check('嵌入文件管理不做页内二次滚动', !!fsScroll && fsScroll.overflow === 'visible' && fsScroll.over <= 2, fsScroll)
+  h.check('插件内不再有独立文件树', (await p.locator('.ft-root').count()) === 0, '')
 
   // 挂载点容量表
   const mountCard = p.locator('.plg-card').filter({ hasText: '总量' }).first()

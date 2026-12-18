@@ -54,6 +54,7 @@
 | `text` | 一段说明/日志/诊断输出 | `key`、`plain`、`meta` |
 | `actions` | 少量全局动作（重启服务、清缓存） | `items[]` + 每项 `confirm` |
 | `tree` | 目录占用（扁平快照 + 逐层进入） | `filter`（挂载点）、`lazy`、`options_load` |
+| `fs` | 复用设备详情「文件」页签的文件管理（宿主渲染，不走插件 op） | —（`FileManagerCard` 直接连 `fs` 通道） |
 | `stream` | 串口/实时输出这类持续字节流 | `stream.op`、`fields`（端口/波特率）、`allow_input` |
 | `chart` | 时间序列曲线（监控采样） | `config_op`、`points_op`、`latest_op`、`refresh_ms`、`storage_key`、`readonly_local` |
 | `console` | 工具台/日志/命令输出（等宽、复制、暂停、清空） | `fields`、`presets`、`submit`、`load`+`refresh_ms`、`result_path`、`result_meta` |
@@ -131,10 +132,12 @@
   以及组合 `{all:[...]}` / `{any:[...]}`；表单字段与 `options`/`fields` 随其它字段变化实时显隐。
 - **挂载点联动**：`tree.mount_from_sel: true`（或 `{field}`）让上方挂载点表 `select:"single"`
   选中行同步到树的 `filter.mount`；树仍保留下拉，便于手机或未选中时直接切换。
-- **文件管理不在插件 schema 里**：设备文件管理只有一套实现，位于设备详情「文件」页签
+- **文件管理只有一套实现**：位于设备详情「文件」页签
   （`components/FileManagerCard.vue` + `shared/web/fs-ui.js`，走 agent `OPEN_FS` WS 通道，
-  支持上传/下载/打包/重命名/搜索/文本/HEX/尾部查看与编辑）。2026-12-18 已删除存储插件里重复的
-  `filetree` 卡片原语（`PluginFileTree.vue`）与 `storage_file_ops`，不要再新增第二套文件管理界面。
+  支持上传/下载/打包/重命名/搜索/文本/HEX/尾部查看与编辑）。插件需要展示文件管理时写
+  `{"type":"fs"}` 卡片，由宿主在 `PluginCards.vue` 直接渲染 `FileManagerCard`（`sys`/权限/本地页
+  WS 地址由 DeviceView→PluginView→PluginCards 透传），不要新增第二套文件树或文件 op。
+  2026-12-18 已删除存储插件里重复的 `filetree` 原语（`PluginFileTree.vue`）与 `storage_file_ops`。
 - **行详情字段**：`row_detail.fields` 直接按行字段取值（不写 `op` 时展示选中行本身），
   适合连接表/USB 这种整行即完整对象的场景。
 - 分区卡片顺序、`$sel` 订阅、抽屉与回执细节见 `plugin-redesign.md` §5。

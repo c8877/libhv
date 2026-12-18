@@ -889,13 +889,16 @@ PY
   数据通道不同（fs WS vs plugin_call）。本次未删除旧页签以免丢掉上传/下载/打包能力与现有用例；
   后续应二选一收敛（把上传/下载/打包迁到存储插件后删除「文件」页签，或旧页签整体改为入口跳转
   `?tab=plugins&plugin=sysinfo-storage`）。
-- **已处理（2026-12-18）**：删除插件侧重复实现，文件管理统一走设备详情「文件」页签
-  （`FileManagerCard` + `fs-ui`）。删除 `agent/plugins/sysinfo-storage/storage_file_ops.{hpp,cpp}`、
-  `tests/storage_file_test.cpp`（及 `rtunnel-storage-file-test` 目标）、
-  `relay/admin/web/src/components/plugin/PluginFileTree.vue`；`storage_plugin.cpp` 去掉 `file_*` op、
-  `filetree` 卡片与「文件」分组（`schema_version` 回到 3，导航分组改为「存储 / 统计」）；
-  `PluginCards.vue` 移除 `filetree` 分支与 `PluginFileTree` 引用；`sysinfo-storage` 升到 1.3.11。
-  回归：`admin/plugin-storage` 改写为只验挂载点与统计分组（并断言无 `.ft-root`/文件管理卡片）、
-  `admin/files` 覆盖设备「文件」页签的列表排序/查看/编辑/新建/重命名/删除；`npm run check:ui` 通过。
+- **已处理（2026-12-18）**：不再维护两套文件前端。删除存储插件侧的完整重复实现
+  （`storage_file_ops.{hpp,cpp}`、`tests/storage_file_test.cpp` 及 `rtunnel-storage-file-test`、
+  `PluginFileTree.vue`），`storage_plugin.cpp` 去掉 `file_*` op 与 `filetree` 卡片。
+  存储插件的「文件」分组改为 `{"type":"fs"}` 卡片，由宿主 `PluginCards.vue` 直接渲染设备详情
+  「文件」页签同一个 `FileManagerCard`（`sys`/`canFileEdit`/本地页 WS 地址从 DeviceView→PluginView→
+  PluginCards 透传），组件与 `fs-ui` 只有一份；`sysinfo-storage` 升到 1.3.12。
+  同时修复 `fs-ui` 嵌入模式固定高度导致的页内二次滚动：inline 窗口高度自适应、`.tablewrap`
+  不再内部滚动（全屏模式仍保留视口填满滚动）。
+  回归：`admin/plugin-storage` 验证插件页嵌入同一个文件管理器（出现 `#viewToggle` 与 `/a.txt`，
+  无 `.ft-root`、`.tablewrap` 不内部滚动）；`admin/files` 覆盖设备「文件」页签；`local/page` 覆盖本地页；
+  `npm run check:ui` 通过。
 - **验收**：`npm run check:ui` 通过；`admin/plugin-storage`、`admin/files`、`admin/smoke`、
   `admin/device-nav`、`admin/mobile`、`local/page` 通过；真机/133 relay 上验证插件只剩挂载点与统计。

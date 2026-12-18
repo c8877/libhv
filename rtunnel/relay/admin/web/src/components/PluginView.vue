@@ -96,6 +96,8 @@
       <PluginCards v-if="cards.length" :cards="cards" :devid="devid" :is-local="isLocal"
                    :plugin-id="current" :write-ops="writeOps" :op-perms="opPerms"
                    :can-write="(canWrite || canAnyOpWrite) && selected.loaded" :available="selected.loaded"
+                   :fs-sys="fsSys" :fs-empty="fsEmpty" :fs-can-edit="fsCanEdit"
+                   :fs-ws-url="fsWsUrl" :fs-editor-url="fsEditorUrl"
                    @client-action="onClientAction" />
       <el-empty v-else-if="nav.length" :description="'「' + (groupLabel || '该分组') + '」没有界面'"
                 :image-size="54" />
@@ -281,6 +283,12 @@ const props = defineProps({
   arch: { type: String, default: '' },
   // 设备在线状态：离线时任务会直接失败，升级入口提前禁用
   online: { type: Boolean, default: true },
+  // fs 卡片复用设备详情「文件」页签，设备能力与连接参数从 DeviceView 透传
+  fsSys: { type: Object, default: null },
+  fsEmpty: { type: String, default: '' },
+  fsCanEdit: { type: Boolean, default: false },
+  fsWsUrl: { type: String, default: '' },
+  fsEditorUrl: { type: String, default: '' },
 })
 const emit = defineEmits(['plugin', 'group', 'action'])
 

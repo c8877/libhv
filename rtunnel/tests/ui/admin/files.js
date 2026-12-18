@@ -149,7 +149,12 @@ const h = require('../lib/harness')
     (await p.locator('tr[data-path="/deployed.txt"]').count()) === 1)
 
   // ---- 新建文件夹：prompt 走 ElMessageBox，确认后仍在当前目录创建 ----
-  await p.locator('.fs-host .tablewrap').click({ button: 'right', position: { x: 40, y: 300 } })
+  await p.locator('.fs-host .tablewrap').evaluate((el) => {
+    const r = el.getBoundingClientRect()
+    el.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, button: 2, clientX: r.left + 40, clientY: r.bottom - 4,
+    }))
+  })
   await p.waitForTimeout(400)
   await p.locator('#rowmenu button', { hasText: '新建文件夹' }).click()
   const mb = p.locator('.el-message-box')

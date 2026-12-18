@@ -250,6 +250,12 @@
         </template>
 
 
+        <!-- 文件管理：直接用设备详情「文件」页签的 FileManagerCard，禁止插件另写文件界面 -->
+        <template v-else-if="c.type === 'fs'">
+          <FileManagerCard embedded :devid="devid" :sys="fsSys" :sys-empty="fsEmpty" :can-edit="fsCanEdit"
+                           :editor-url="fsEditorUrl" :ws-url="fsWsUrl" />
+        </template>
+
         <template v-else-if="c.type === 'form' && c.display === 'drawer'">
           <el-row align="middle" class="plg-drawer-entry">
             <el-text type="info" size="small">{{ selText(c.sub || '') }}</el-text>
@@ -714,11 +720,12 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { pluginBus, closePluginBus } from '@/shared/plugin-bus.js'
 import AiAssist from '@/components/AiAssist.vue'
+const FileManagerCard = defineAsyncComponent(() => import('@/components/FileManagerCard.vue'))
 import { noteAssistSubmit, rememberAssist } from '@/shared/ai-assist.js'
 import { can } from '@/shared/store.js'
 import { bytes as fmtBytes, copyText, cssColor, hexDump } from '@/shared/utils.js'
@@ -729,6 +736,12 @@ const emit = defineEmits(['client-action'])
 
 const props = defineProps({
   cards: { type: Array, default: () => [] },
+  // fs 卡片复用设备详情「文件」页签：设备能力、编辑权限、本地页 WS/编辑器地址由外层透传
+  fsSys: { type: Object, default: null },
+  fsEmpty: { type: String, default: '' },
+  fsCanEdit: { type: Boolean, default: false },
+  fsWsUrl: { type: String, default: '' },
+  fsEditorUrl: { type: String, default: '' },
   devid: { type: String, required: true },
   pluginId: { type: String, default: 'sysop' },
   isLocal: { type: Boolean, default: false },
@@ -1915,7 +1928,7 @@ const spanOf = computed(() => {
   const base = (c) => {
     if (c.span === 1 || c.span === 2) return Number(c.span)
     const t = c.type || ''
-    if (t === 'table' || t === 'tree' || t === 'stream' || t === 'text' || t === 'console') return 2
+    if (t === 'table' || t === 'tree' || t === 'stream' || t === 'text' || t === 'console' || t === 'fs') return 2
     if (t === 'kv') return (c.items || []).length > 6 ? 2 : 1
     if (t === 'form') return (c.fields || []).length >= 6 ? 2 : 1
     return 1

@@ -61,12 +61,20 @@
 .overlay[hidden]{display:none}
 .overlay.inline{position:static;inset:auto;display:block;background:transparent;padding:0;z-index:auto}
 .overlay.inline[hidden]{display:none}
-.overlay.inline .win{width:100%;height:min(560px,70vh);box-shadow:none}
+.overlay.inline .win{width:100%;height:auto;overflow:visible;box-shadow:none}
 .overlay.inline header{display:none}
-.win:fullscreen{width:100vw;height:100vh;border:0;border-radius:0}
-.overlay.inline .win:fullscreen{width:100vw;height:100vh}
-.win:-webkit-full-screen{width:100vw;height:100vh;border:0;border-radius:0}
-.overlay.inline .win:-webkit-full-screen{width:100vw;height:100vh}
+/* 嵌入页签时不做页内二次滚动：表体随内容展开，滚动交给外层页面。
+   全屏模式下仍占满视口并恢复内部滚动。 */
+.overlay.inline .tablewrap{flex:none;overflow:visible}
+.overlay.inline thead th{position:static}
+.win:fullscreen{width:100vw;height:100vh;border:0;border-radius:0;overflow:hidden}
+.overlay.inline .win:fullscreen{width:100vw;height:100vh;overflow:hidden}
+.overlay.inline .win:fullscreen .tablewrap{flex:1;overflow:auto}
+.overlay.inline .win:fullscreen thead th{position:sticky}
+.win:-webkit-full-screen{width:100vw;height:100vh;border:0;border-radius:0;overflow:hidden}
+.overlay.inline .win:-webkit-full-screen{width:100vw;height:100vh;overflow:hidden}
+.overlay.inline .win:-webkit-full-screen .tablewrap{flex:1;overflow:auto}
+.overlay.inline .win:-webkit-full-screen thead th{position:sticky}
 .win{width:min(1080px,100%);height:min(760px,100%);background:var(--bg);border:1px solid var(--line);border-radius:14px;
   display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 70px rgba(0,0,0,.45)}
 header{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--panel)}

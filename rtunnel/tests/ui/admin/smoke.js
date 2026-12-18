@@ -63,8 +63,8 @@ const h = require('../lib/harness')
   // 摘要头与页签跟随页面滚动，不能吸顶固定
   await p.locator('.dev-tabs .el-tabs__item', { hasText: '文件' }).click()
   await p.waitForTimeout(1200)
-  await p.setViewportSize({ width: 1440, height: 700 })
-  await p.evaluate(() => { const el = document.querySelector('.page'); if (el) el.scrollTop = 700 })
+  await p.setViewportSize({ width: 1440, height: 360 })
+  await p.evaluate(() => { const el = document.querySelector('.page'); if (el) el.scrollTop = 400 })
   await p.waitForTimeout(500)
   const headScroll = await p.evaluate(() => {
     const pg = document.querySelector('.page')

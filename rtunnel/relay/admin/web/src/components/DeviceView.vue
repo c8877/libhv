@@ -354,6 +354,9 @@
           <PluginView :devid="devid" :is-local="isLocal" :plugin="pluginId" :group="pluginGroup"
                        :arch="(detail && detail.caps_arch) || ''" :online="isOnline"
                        :active="mainTab === 'plugins'"
+                       :fs-sys="sys" :fs-empty="fatalErr" :fs-can-edit="canFileEdit"
+                       :fs-ws-url="isLocal ? localWs('fs') : ''"
+                       :fs-editor-url="isLocal ? 'assets/cm-editor.js' : ''"
                        @plugin="onPlugin" @group="onPluginGroup" @action="onPluginAction" />
         </el-tab-pane>
         <el-tab-pane label="能力" name="caps" lazy>
