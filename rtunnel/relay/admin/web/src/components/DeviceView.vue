@@ -398,14 +398,31 @@
       </el-tabs>
     </div>
 
-    <!-- 能力配置抽屉：点击能力列表或运行时配置条打开，表单在抽屉内提交 -->
-    <el-drawer v-model="capsOpen" title="配置能力" :size="isPhone ? '100%' : '640px'" class="caps-drawer">
+    <!-- 能力配置抽屉：点击能力列表或运行时配置条打开，按用途分组，底部操作栏常驻 -->
+    <el-drawer v-model="capsOpen" :size="isPhone ? '100%' : '680px'" class="caps-drawer"
+               :before-close="closeCaps">
+      <template #header>
+        <div class="caps-dh">
+          <div class="caps-dh-t">配置能力</div>
+          <div class="caps-dh-m">
+            <span class="mono">{{ devid }}</span>
+            <span>agent {{ (sys && sys.version) || '—' }}</span>
+            <code class="mono">{{ (sys && sys.caps && sys.caps.config_file) || '—' }}</code>
+            <el-tag v-if="sys && sys.caps && sys.caps.config_loaded" size="small" type="success" effect="plain">已从文件加载</el-tag>
+            <el-tag v-else size="small" type="warning" effect="plain">使用命令行参数</el-tag>
+          </div>
+        </div>
+      </template>
       <div class="caps-form">
-          <div class="caps-grid">
-            <div class="vform-section span2">访问控制</div>
-            <div class="vform-row span2">
+        <div class="caps-grid">
+          <div class="caps-sec">
+            <div class="caps-sec-head">
+              <span class="caps-sec-t">访问与终端</span>
+              <span class="caps-sec-d">端口转发与交互终端</span>
+            </div>
+            <div class="vform-row">
               <span class="vlabel">转发端口</span>
-              <div class="vcontrol">
+              <div class="vcontrol stacked">
                 <DictChips v-if="dictOk" v-model="capsForm.ports" :options="portOptions"
                            :max="31" :can-edit="canCaps" kind="port"
                            :manage-to="can('dict.write') ? '/dicts' : ''"
@@ -414,73 +431,90 @@
                            @manage="router.push('/dicts')" />
                 <el-input v-else v-model="portsRaw" size="small" :disabled="!canCaps"
                           placeholder="22, 8080, 8099" />
+                <div class="vnote">最多 31 个；允许通过 relay 转发的 TCP 端口</div>
               </div>
             </div>
             <div class="vform-row">
               <span class="vlabel">允许 Shell</span>
-              <div class="vcontrol">
+              <div class="vcontrol stacked">
                 <el-switch v-model="capsForm.shell" :disabled="!canCaps" />
-                <span class="muted">通过 relay 打开交互终端</span>
+                <span class="vnote">通过 relay 打开交互终端</span>
               </div>
+            </div>
+          </div>
+
+          <div class="caps-sec">
+            <div class="caps-sec-head">
+              <span class="caps-sec-t">升级与更新</span>
+              <span class="caps-sec-d">OTA 升级开关与自动更新检查</span>
             </div>
             <div class="vform-row">
               <span class="vlabel">OTA 升级</span>
-              <div class="vcontrol">
-                <el-switch v-model="capsForm.ota" :disabled="!canOta" />
-                <span class="muted">接收升级包</span>
+              <div class="vcontrol stacked">
+                <el-switch v-model="capsForm.ota" :disabled="!canOta" @change="onOtaToggle" />
+                <span class="vnote">接收 relay 下发的升级包</span>
               </div>
             </div>
             <div v-if="supportsAutoUpdate" class="vform-row">
               <span class="vlabel">自动更新</span>
-              <div class="vcontrol">
-                <el-switch v-model="capsForm.auto_update" :disabled="!canOta" />
-                <span class="muted">上线/定时自检并向 relay 请求升级（需开启 OTA 升级）</span>
+              <div class="vcontrol stacked">
+                <el-switch v-model="capsForm.auto_update" :disabled="!canOta || !capsForm.ota" />
+                <span class="vnote">上线/定时自检并向 relay 请求升级（需开启 OTA 升级）</span>
               </div>
             </div>
+          </div>
 
-            <div class="vform-section span2">电源操作</div>
+          <div class="caps-sec">
+            <div class="caps-sec-head">
+              <span class="caps-sec-t">电源操作</span>
+              <span class="caps-sec-d">执行时校验 root 密码</span>
+            </div>
             <div class="vform-row">
               <span class="vlabel">允许重启</span>
               <div class="vcontrol">
                 <el-switch v-model="capsForm.reboot" :disabled="!canCaps" />
-                <span class="muted">执行时校验 root 密码</span>
               </div>
             </div>
             <div class="vform-row">
               <span class="vlabel">允许关机</span>
               <div class="vcontrol">
                 <el-switch v-model="capsForm.poweroff" :disabled="!canCaps" />
-                <span class="muted">执行时校验 root 密码</span>
               </div>
             </div>
+          </div>
 
-            <div class="vform-section span2">文件与数据</div>
-            <div class="vform-row span2">
+          <div class="caps-sec">
+            <div class="caps-sec-head">
+              <span class="caps-sec-t">文件与数据</span>
+              <span class="caps-sec-d">文件管理范围与升级包目录</span>
+            </div>
+            <div class="vform-row">
               <span class="vlabel">数据目录</span>
               <div class="vcontrol stacked">
                 <el-input v-model="capsForm.file_dir" size="small" :disabled="!canCaps" placeholder="/opt/data/files" />
-                <div class="vform-note">升级包存放目录；文件根目录留空时也用它</div>
+                <div class="vnote">升级包存放目录；文件根目录留空时也用它</div>
               </div>
             </div>
             <div class="vform-row">
               <span class="vlabel">文件管理</span>
-              <div class="vcontrol">
+              <div class="vcontrol stacked">
                 <el-switch v-model="capsForm.fs" :disabled="!canCaps" />
-                <span class="muted">浏览、上传与下载文件</span>
+                <span class="vnote">浏览、上传与下载文件</span>
               </div>
             </div>
             <div class="vform-row">
               <span class="vlabel">允许写入</span>
-              <div class="vcontrol">
+              <div class="vcontrol stacked">
                 <el-switch v-model="capsForm.fs_rw" :disabled="!canCaps || !capsForm.fs" />
-                <span class="muted">关闭后只读</span>
+                <span class="vnote">关闭后只读</span>
               </div>
             </div>
-            <div class="vform-row span2">
+            <div class="vform-row">
               <span class="vlabel">文件根目录</span>
-              <div class="vcontrol">
+              <div class="vcontrol stacked">
                 <el-input v-model="capsForm.fs_root" size="small" :disabled="!canCaps || !capsForm.fs"
                           placeholder="/opt/data/files" />
+                <div class="vnote">必须是绝对路径，且不能包含 ..</div>
               </div>
             </div>
             <div class="vform-row">
@@ -491,11 +525,16 @@
                 <span class="vunit">MB</span>
               </div>
             </div>
+          </div>
 
-            <div class="vform-section span2">串口白名单</div>
-            <div class="vform-row span2">
+          <div class="caps-sec">
+            <div class="caps-sec-head">
+              <span class="caps-sec-t">串口白名单</span>
+              <span class="caps-sec-d">客户端可直接访问的串口设备</span>
+            </div>
+            <div class="vform-row">
               <span class="vlabel">允许串口</span>
-              <div class="vcontrol tty-allow">
+              <div class="vcontrol stacked tty-allow">
                 <DictChips v-if="dictOk" v-model="capsForm.allow_tty" :options="ttyOptions"
                            :max="16" :can-edit="canTty" kind="tty"
                            :manage-to="can('dict.write') ? '/dicts' : ''"
@@ -509,18 +548,23 @@
                             placeholder="/dev/ttyS2" @keyup.enter="addAllowTty" @blur="addAllowTty" />
                   <el-button v-else size="small" :disabled="!canTty" @click="allowTtyOpen = true">+ 添加</el-button>
                 </template>
-                <div class="vform-note">客户端直接访问串口仅允许列出的设备路径</div>
+                <div class="vnote">客户端直接访问串口仅允许列出的设备路径</div>
               </div>
             </div>
           </div>
-          <div class="form-actions">
-            <span v-if="!canCaps && !canOta && !canTty" class="muted">没有修改能力配置的权限</span>
-            <span class="spacer" />
-            <el-button size="small" @click="fillCapsFromSys()">重置</el-button>
-            <el-button size="small" type="primary" :loading="capsSaving"
-                       :disabled="!canCaps && !canOta && !canTty" @click="saveCaps">保存并下发</el-button>
-          </div>
+        </div>
       </div>
+      <template #footer>
+        <div class="form-actions caps-actions">
+          <span v-if="!canEditCaps" class="muted">没有修改能力配置的权限</span>
+          <span v-else-if="capsDirty" class="caps-dirty">有未保存的修改</span>
+          <span v-else class="muted">保存后立即生效，并写入运行时配置文件</span>
+          <span class="spacer" />
+          <el-button size="small" :disabled="!capsDirty" @click="fillCapsFromSys()">重置</el-button>
+          <el-button size="small" type="primary" :loading="capsSaving"
+                     :disabled="!canEditCaps || !capsDirty" @click="saveCaps">保存并下发</el-button>
+        </div>
+      </template>
     </el-drawer>
 
     <!-- Agent 升级确认：写清版本变化与影响后再创建 OTA 任务 -->
@@ -603,6 +647,7 @@ const canFileEdit = computed(() => can('file.write'))
 const canCaps = computed(() => can('device.caps.write'))
 const canOta = computed(() => can('device.ota.write'))
 const canTty = computed(() => can('device.tty.write'))
+const canEditCaps = computed(() => canCaps.value || canOta.value || canTty.value)
 // 创建 OTA 升级任务需要分发写权限（与 /api/v1/distributions 一致）
 const canUpgrade = computed(() => !isLocal.value && can('dist.write'))
 const supportsAutoUpdate = computed(() => !!(sys.value && sys.value.caps &&
@@ -830,6 +875,7 @@ async function loadProcSummary() {
 }
 const capsSaving = ref(false)
 const capsOpen = ref(false)
+const capsBaseline = ref('')
 const capsForm = reactive({
   ports: [], file_dir: '', shell: false, ota: false, auto_update: false, reboot: false, poweroff: false,
   allow_tty: [], fs: false, fs_root: '', fs_rw: false, fs_max_mb: 512,
@@ -1387,7 +1433,46 @@ function removeAllowTty(i) {
 
 function openCaps() {
   if (isLocal.value) return
+  if (sys.value) fillCapsFromSys()
+  loadDicts()
   capsOpen.value = true
+}
+
+// 当前表单快照：和进入抽屉时的基线对比，提示未保存修改并控制按钮可用性
+function capsSnapshot() {
+  return JSON.stringify({
+    ports: capsForm.ports.map(Number).slice().sort((a, b) => a - b),
+    portsRaw: portsRaw.value.trim(),
+    file_dir: capsForm.file_dir.trim(),
+    shell: capsForm.shell,
+    ota: capsForm.ota,
+    auto_update: capsForm.auto_update,
+    reboot: capsForm.reboot,
+    poweroff: capsForm.poweroff,
+    allow_tty: capsForm.allow_tty.slice(),
+    fs: capsForm.fs,
+    fs_root: capsForm.fs_root.trim(),
+    fs_rw: capsForm.fs_rw,
+    fs_max_mb: capsForm.fs_max_mb,
+  })
+}
+const capsDirty = computed(() => capsBaseline.value !== '' && capsSnapshot() !== capsBaseline.value)
+
+function onOtaToggle(v) {
+  if (!v) capsForm.auto_update = false
+}
+
+// 有未保存修改时，关闭抽屉前确认，避免误点遮罩丢掉配置
+function closeCaps(done) {
+  if (capsSaving.value || !capsDirty.value) {
+    done()
+    return
+  }
+  ElMessageBox.confirm('有未保存的修改，关闭后不会生效。', '放弃修改？', {
+    type: 'warning',
+    confirmButtonText: '放弃修改',
+    cancelButtonText: '继续编辑',
+  }).then(() => done()).catch(() => {})
 }
 
 function fillCapsFromSys() {
@@ -1411,6 +1496,7 @@ function fillCapsFromSys() {
   capsForm.fs_root = c.fs_root || c.file_dir || ''
   capsForm.fs_rw = !!c.fs_rw
   capsForm.fs_max_mb = Number(c.fs_max_mb) || 512
+  capsBaseline.value = capsSnapshot()
 }
 
 // 能力配置以 agent 的 sysinfo 为准：强制拉全量后重新填充
@@ -1825,20 +1911,35 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 }
 .caps-edit.clickable { cursor: pointer; }
 .caps-edit.clickable:hover { border-color: var(--el-color-primary-light-5); }
-.caps-drawer :deep(.el-drawer__body) { padding-top: 8px; }
+.caps-drawer :deep(.el-drawer__header) { margin: 0; padding: 14px 20px 12px; border-bottom: 1px solid var(--el-border-color-lighter); align-items: flex-start; }
+.caps-drawer :deep(.el-drawer__body) { padding: 14px 20px; }
+.caps-drawer :deep(.el-drawer__footer) { padding: 10px 20px 12px; border-top: 1px solid var(--el-border-color-lighter); }
+.caps-dh { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.caps-dh-t { font-size: 16px; font-weight: 650; color: var(--el-text-color-primary); line-height: 1.3; }
+.caps-dh-m { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 12px; color: var(--el-text-color-secondary); }
+.caps-dh-m code { padding: 1px 6px; border-radius: 4px; background: var(--el-fill-color-light); }
 .caps-form { max-width: 100%; }
 .caps-runtime { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; font-size: 12px; }
 .caps-runtime code { padding: 1px 6px; border-radius: 4px; background: var(--el-fill-color-light); }
 .caps-runtime .spacer { flex: 1; }
-.caps-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 28px; align-items: start; }
-.caps-grid .span2 { grid-column: 1 / -1; }
-.caps-grid .vform-row + .vform-row { margin-top: 0; }
-.caps-grid .vform-section { grid-column: 1 / -1; margin: 8px 0 2px; }
-.caps-grid .vform-section:first-child { margin-top: 0; }
-.caps-grid .vform-note { margin: 2px 0 0; font-size: 12px; color: var(--el-text-color-secondary); }
-.caps-grid .vcontrol.stacked { flex-direction: column; align-items: stretch; gap: 2px; }
+.caps-grid { display: flex; flex-direction: column; gap: 16px; align-items: stretch; }
+.caps-sec { padding-top: 14px; border-top: 1px solid var(--el-border-color-lighter); }
+.caps-sec:first-child { padding-top: 0; border-top: 0; }
+.caps-sec-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 10px; }
+.caps-sec-t { font-size: 13px; font-weight: 600; color: var(--el-text-color-primary); }
+.caps-sec-d { font-size: 12px; color: var(--el-text-color-secondary); }
+.caps-grid .vform-row { align-items: flex-start; }
+.caps-grid .vform-row + .vform-row { margin-top: 12px; }
+.caps-grid .vform-row .vlabel { line-height: 24px; }
+.caps-grid .vcontrol.stacked { flex-direction: column; align-items: flex-start; gap: 4px; }
+.caps-grid .vcontrol.stacked .el-input,
+.caps-grid .vcontrol.stacked .dict-chips { width: 100%; }
+.vnote { margin: 0; font-size: 12px; line-height: 1.5; color: var(--el-text-color-secondary); }
 .tty-allow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .tty-allow .allow-input { width: 180px; }
+.caps-actions { margin-top: 0; padding-top: 0; border-top: 0; }
+.caps-dirty { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--el-color-warning); }
+.caps-dirty::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--el-color-warning); }
 /* vform 通用样式在 style.css（caps 页与监控组件共用） */
 .caps-grid .vcontrol > .el-input { width: 100%; }
 
@@ -1882,8 +1983,10 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 .upg-from { font-family: var(--el-font-family-mono, monospace); }
 .upg-arrow { margin: 0 6px; color: var(--el-text-color-secondary); }
 @media (max-width: 899px) {
-  .caps-grid { grid-template-columns: 1fr; }
-  .caps-grid .span2, .caps-grid .vform-section { grid-column: auto; }
+  .caps-drawer :deep(.el-drawer__body) { padding: 12px 14px; }
+  .caps-drawer :deep(.el-drawer__header) { padding: 12px 14px 10px; }
+  .caps-drawer :deep(.el-drawer__footer) { padding: 10px 14px; }
+  .caps-actions { flex-wrap: wrap; }
 }
 @media (max-width: 599px) {
   .period { width: 76px; }

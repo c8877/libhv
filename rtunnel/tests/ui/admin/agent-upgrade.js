@@ -49,7 +49,7 @@ const PKG_VER = '9.9.9'
   const autoRow = p.locator('.caps-form .vform-row', { hasText: '自动更新' }).first()
   h.check('能力表单有自动更新开关', (await autoRow.count()) > 0)
   await autoRow.locator('.el-switch').click()
-  await p.locator('.caps-form .form-actions button', { hasText: '保存并下发' }).click()
+  await p.locator('.el-drawer .caps-actions button', { hasText: '保存并下发' }).click()
   const on = await waitUntil(async () => {
     const r = await (await api('get', devBase + '/upgrade')).json()
     return r && r.auto_update === true ? r : null
@@ -59,7 +59,7 @@ const PKG_VER = '9.9.9'
   await p.waitForTimeout(600)
   await openCaps()
   await autoRow.locator('.el-switch').click()
-  await p.locator('.caps-form .form-actions button', { hasText: '保存并下发' }).click()
+  await p.locator('.el-drawer .caps-actions button', { hasText: '保存并下发' }).click()
   const off = await waitUntil(async () => {
     const r = await (await api('get', devBase + '/upgrade')).json()
     return r && r.auto_update === false ? r : null
