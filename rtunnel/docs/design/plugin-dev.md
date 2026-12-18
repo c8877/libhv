@@ -297,7 +297,7 @@ cd rtunnel/relay/admin/web && npm run check:ui
 
 ## 9. 设备侧安装与回滚
 
-- 设备侧安装顺序：推 tar.gz 到 `plugins/stage/` → `plugin_install` → 写版本目录
+- 设备侧安装顺序：推 tar.gz 到 `plugins/stage/<id>/<version>/` → `plugin_install` → 写版本目录后删除暂存包
   `<primary>/<id>/versions/<ver>/` → `current` 软链 → 卸载旧版本 → 加载新版本。
 - 失败会保留 `previous` 供 `plugin_rollback`；回滚后 `active_version` 必须跟着变。
 - 升级后检查 `plugin_list` 里的 `active_version` 与 `loaded`，确认新 `.so` 真的加载了；

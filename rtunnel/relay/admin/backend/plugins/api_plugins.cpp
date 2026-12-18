@@ -289,8 +289,11 @@ void handlePluginDeploy(const AdminDeps& d, const HttpContextPtr& ctx) {
             fsize = pkg.size;
             fsha = pkg.sha256;
         }
+        // 暂存目录按插件/版本分开：plugins/stage/<id>/<version>/<包名>，
+        // 不再把不同插件、不同版本的包全堆在 plugins/stage 根目录。
+        std::string stage_sub = "plugins/stage/" + id + "/" + version;
         if (!d.db->pluginInsert(batch, devid, id, version, arch, action, file, fsize,
-                                fsha, "plugins/stage", "", deadline, &tid)) {
+                                fsha, stage_sub, "", deadline, &tid)) {
             skipped.push_back(json{{"devid", devid}, {"error", "任务写入失败"}});
             continue;
         }

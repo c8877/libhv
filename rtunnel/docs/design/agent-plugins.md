@@ -317,7 +317,7 @@ relay 侧插件平台接口：
   `plugin.json`、`README.md` 与 `<id>-<ver>-<arch>.tar.gz`。上传只允许写
   `plugins/_incoming/`，入库后清空暂存目录。
 - **批量部署**：`POST /plugins/deploy` 按设备拆成 `tasks(kind='plugin')`，调度器逐台
-  推送 tar.gz 到设备 `plugins/stage/`，再调用 `plugin_install`；加载/卸载/回滚/删除
+  推送 tar.gz 到设备 `plugins/stage/<id>/<version>/`，再调用 `plugin_install`（带 `cleanup`，装完即删暂存包，不堆积）；加载/卸载/回滚/删除
   直接下发 op，不传文件。批次、阶段（pushing/installing）、错误都能在任务里看到。
 - **安装需要设备文件通道**：推送走 agent 的文件接收（`--file-rw`）。没有开启的设备
   会在任务里报「设备未开启文件写入」，此时只能通过 agent 安装包随包升级插件，

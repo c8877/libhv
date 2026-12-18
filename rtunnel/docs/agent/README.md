@@ -250,7 +250,7 @@ RSS 里约 5–6 MB 是可回收文件页（二进制、libc/libstdc++/libcrypto
   链接 C++ 运行时，交叉构建用设备自带 `libstdc++.so.6`。
 - 卸载/删除时若有调用未返回会等 5 秒后报 `busy`，不会把正在执行的插件代码从地址空间抽走。
 - 批量安装/回滚由 relay 插件平台完成（`POST /api/v1/plugins/deploy`）：先推送
-  tar.gz 到设备 `plugins/stage/`，再调用 `plugin_install`，逐设备记录结果。
+  tar.gz 到设备 `plugins/stage/<id>/<version>/`，再调用 `plugin_install`（装完即删暂存包），逐设备记录结果。
   推送依赖设备的文件写入能力（`--file-rw`）；没有开启时任务会明确报错，
   这类设备仍可通过 agent 安装包随包更新插件。
 - 可写目录 `/opt/data/plugins`、`/opt/data/files`（含 `files/plugins/stage`）由安装脚本

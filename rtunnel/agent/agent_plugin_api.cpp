@@ -8,6 +8,7 @@
 
 #include <limits.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 using nlohmann::json;
 
@@ -213,6 +214,23 @@ json handle(const std::string& op, const json& params, const std::vector<std::st
         std::string new_id;
         std::string new_ver;
         bool ok = rtplug::install(base, data, err, &new_id, &new_ver);
+        // 批量部署推到 plugins/stage/<id>/<ver>/ 的包只用于本次安装：
+        // 读完就删，成功或失败都不留；随后清掉变空的版本/插件目录。
+        if (params.value("cleanup", false)) {
+            ::unlink(rp.c_str());
+            size_t sp = rp.find("/plugins/stage/");
+            if (sp != std::string::npos) {
+                std::string cut = rp;
+                std::string stop = rp.substr(0, sp) + "/plugins/stage";
+                for (int i = 0; i < 2; ++i) {
+                    size_t sl = cut.find_last_of('/');
+                    if (sl == std::string::npos) break;
+                    cut.resize(sl);
+                    if (cut.size() <= stop.size()) break;
+                    ::rmdir(cut.c_str());
+                }
+            }
+        }
         // 安装成功但加载失败时也会返回 false；此时把已安装的版本信息带回去，
         // 界面上仍能选中这个插件、看到它的 schema 与错误原因。
         if (!ok && new_id.empty()) return fail(err.empty() ? "安装失败" : err);

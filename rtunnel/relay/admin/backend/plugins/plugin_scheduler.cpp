@@ -155,12 +155,15 @@ void AdminServer::pluginTick(long long now) {
             }
             std::string dev_root = callRelay([this, &devid]() { return relay_->fileDirOf(devid.c_str()); });
             std::string sub = j.value("sub", std::string("plugins/stage"));
+            if (sub.empty()) sub = "plugins/stage";
             std::string name = baseName(j.value("file", std::string()));
             if (name.empty()) name = plugin + "-" + version + "-" + arch + ".so";
             std::string path = dev_root + "/" + sub + "/" + name;
             json params;
             params["id"] = plugin;
             params["path"] = path;
+            // 安装完删除设备上的暂存包，避免插件包在设备上无限堆积
+            params["cleanup"] = true;
             json payload;
             payload["op"] = "plugin_install";
             payload["params"] = params;

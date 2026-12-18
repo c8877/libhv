@@ -369,6 +369,11 @@ if [ -d "$DATA_ROOT" ]; then
     install -d -m 0755 -o "$RUN_USER" -g "$RUN_USER" "$DATA_ROOT/files" 2>/dev/null || true
     install -d -m 0755 -o "$RUN_USER" -g "$RUN_USER" "$DATA_ROOT/files/plugins" 2>/dev/null || true
     install -d -m 0755 -o "$RUN_USER" -g "$RUN_USER" "$DATA_ROOT/files/plugins/stage" 2>/dev/null || true
+    # 旧版本把每个插件每个版本的部署包都堆在 stage 根目录，升级时顺手清空；
+    # 新版本按 plugins/stage/<id>/<ver>/ 存放且安装后即删，不会再堆积。
+    if [ -d "$DATA_ROOT/files/plugins/stage" ]; then
+        rm -rf "$DATA_ROOT/files/plugins/stage"/* 2>/dev/null || true
+    fi
     install -d -m 0755 -o "$RUN_USER" -g "$RUN_USER" "$CONF_DIR/plugins" 2>/dev/null || true
 fi
 
