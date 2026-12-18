@@ -99,8 +99,14 @@ const h = require('../lib/harness')
   h.check('能力页用 el-descriptions 展示', (await p.locator('.caps-kv.el-descriptions').count()) === 1)
   const capsKvText = await p.locator('.caps-kv').innerText()
   h.check('运行时配置并入描述列表',
-    capsKvText.includes('运行时配置') && capsKvText.includes('点击配置'), capsKvText.replace(/\n/g, ' ').slice(0, 160))
-  const capsEntry = p.locator('.caps-kv .chips.clickable')
+    capsKvText.includes('运行时配置') && capsKvText.includes('已从文件加载'), capsKvText.replace(/\n/g, ' ').slice(0, 160))
+  h.check('能力按用途分组展示',
+    ['访问与终端', '升级与更新', '电源操作', '文件与数据', '串口白名单', '安全与平台'].every((t) => capsKvText.includes(t)),
+    capsKvText.replace(/\n/g, ' ').slice(0, 200))
+  h.check('能力分组内显示键值项',
+    (await p.locator('.caps-kv .caps-cap .cap-k').count()) >= 8 &&
+    (await p.locator('.caps-kv .cap-item').filter({ hasText: '转发端口' }).count()) === 1, '')
+  const capsEntry = p.locator('.caps-cap.clickable').first()
   await capsEntry.click()
   await p.waitForSelector('.el-drawer .caps-grid', { timeout: 5000 })
   await p.waitForTimeout(300)

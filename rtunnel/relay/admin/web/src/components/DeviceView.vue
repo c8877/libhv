@@ -376,13 +376,20 @@
                 <el-tag v-else size="small" type="warning" effect="plain" class="caps-cfg-tag">使用命令行参数</el-tag>
                 <span class="muted caps-cfg-ver">agent {{ sys.caps.version || '—' }}</span>
               </el-descriptions-item>
-              <el-descriptions-item label="能力">
-                <span class="chips" :class="{ clickable: !isLocal }" :title="isLocal ? '' : '点击配置能力'"
-                      @click="openCaps">
-                  <el-tag v-for="c in capsChips" :key="c" size="small" effect="plain">{{ c }}</el-tag>
-                  <span v-if="!capsChips.length" class="muted">—</span>
-                  <span v-if="!isLocal" class="caps-edit-hint">点击配置</span>
-                </span>
+              <el-descriptions-item v-for="g in capsGroups" :key="g.key" :label="g.label">
+                <div class="caps-cap" :class="{ clickable: !isLocal }" :title="isLocal ? '' : '点击配置能力'"
+                     @click="openCaps">
+                  <div v-for="it in g.items" :key="it.key" class="cap-item" :class="{ off: !it.on }">
+                    <span class="cap-k">{{ it.label }}</span>
+                    <span v-if="it.chips && it.chips.length" class="cap-tags">
+                      <el-tag v-for="x in it.chips" :key="x" size="small" effect="plain">{{ x }}</el-tag>
+                    </span>
+                    <span v-else class="cap-v">
+                      <i v-if="it.dot" class="cap-dot" :class="{ on: it.on }" />
+                      <span :class="{ mono: it.mono }">{{ it.text }}</span>
+                    </span>
+                  </div>
+                </div>
               </el-descriptions-item>
             </el-descriptions>
           </div>
@@ -904,20 +911,64 @@ const disks = computed(() => {
 const nics = computed(() => (sys.value && sys.value.nics) || [])
 
 const caps = computed(() => (sys.value && sys.value.caps) || {})
-const capsChips = computed(() => {
+// 能力按用途分类，页面用 el-descriptions 的每个分组行展示，点任意一行进抽屉配置
+const capsGroups = computed(() => {
   const c = caps.value
-  const out = []
-  ;(c.ports || []).forEach((p) => out.push('TCP ' + p))
-  if (c.shell) out.push('Shell')
-  if (c.sysinfo) out.push('SYSINFO')
-  if (c.ota) out.push('OTA 升级')
-  if (c.auto_update) out.push('自动更新')
-  if (c.reboot) out.push('可重启')
-  if (c.poweroff) out.push('可关机')
-  if ((c.allow_tty || []).length) out.push('串口 ' + c.allow_tty.join(' '))
-  if (c.fs) out.push('文件管理 ' + (c.fs_root || '') + (c.fs_rw ? ' (读写)' : ' (只读)'))
-  out.push(c.mtls ? 'mTLS' : 'mTLS 未启用')
-  return out
+  const ports = (Array.isArray(c.ports) ? c.ports : [])
+    .map(Number).filter((x) => Number.isInteger(x) && x > 0 && x <= 65535)
+  const ttys = Array.isArray(c.allow_tty) ? c.allow_tty : []
+  const onOff = (label, key, onText = '允许') => ({
+    key, label, dot: true, on: !!c[key], text: c[key] ? onText : '未开启',
+  })
+  const fsOn = !!c.fs
+  return [
+    {
+      key: 'access', label: '访问与终端',
+      items: [
+        { key: 'ports', label: '转发端口', chips: ports.map((p) => 'TCP ' + p),
+          on: ports.length > 0, text: '未配置' },
+        onOff('Shell', 'shell'),
+      ],
+    },
+    {
+      key: 'update', label: '升级与更新',
+      items: [
+        onOff('OTA 升级', 'ota'),
+        onOff('自动更新', 'auto_update', '开启'),
+      ],
+    },
+    {
+      key: 'power', label: '电源操作',
+      items: [
+        onOff('重启', 'reboot'),
+        onOff('关机', 'poweroff'),
+      ],
+    },
+    {
+      key: 'files', label: '文件与数据',
+      items: [
+        { key: 'fs', label: '文件管理', dot: true, on: fsOn, mono: fsOn,
+          text: fsOn ? (c.fs_root || '—') + (c.fs_rw ? '（读写）' : '（只读）') : '未开启' },
+        { key: 'fs_max', label: '单文件上限', dot: fsOn, on: fsOn, mono: fsOn,
+          text: fsOn ? (Number(c.fs_max_mb) || 512) + ' MB' : '—' },
+      ],
+    },
+    {
+      key: 'tty', label: '串口白名单',
+      items: [
+        { key: 'tty', label: '允许串口', chips: ttys.map((p) => String(p)),
+          on: ttys.length > 0, text: '未配置' },
+      ],
+    },
+    {
+      key: 'security', label: '安全与平台',
+      items: [
+        onOff('SYSINFO', 'sysinfo'),
+        { key: 'mtls', label: 'mTLS', dot: true, on: !!c.mtls,
+          text: c.mtls ? '已启用' : '未启用' },
+      ],
+    },
+  ]
 })
 
 // 端口字典 -> chips；区间按展开后的端口逐个计数，* 和超长区间不提供
@@ -1875,13 +1926,33 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 .series-tip { margin: -4px 0 10px; font-size: 12px; color: var(--el-text-color-secondary); }
 
 .caps-rows { min-width: 0; }
-.caps-kv :deep(.el-descriptions__label) { width: 92px; color: var(--el-text-color-secondary); font-weight: 400; font-size: 12px; }
+.caps-kv :deep(.el-descriptions__label) { width: 100px; color: var(--el-text-color-secondary); font-weight: 400; font-size: 12px; }
 .caps-kv :deep(.el-descriptions__content) { font-size: 13px; word-break: break-all; }
-.caps-kv .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.caps-kv .chips.clickable { cursor: pointer; }
-.caps-kv .chips.clickable:hover :deep(.el-tag) { border-color: var(--el-color-primary); color: var(--el-color-primary); }
-.caps-kv .chips.clickable:hover .caps-edit-hint { color: var(--el-color-primary); }
-.caps-edit-hint { font-size: 12px; color: var(--el-text-color-secondary); }
+.caps-cap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 22px;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border-radius: 6px;
+}
+.caps-cap.clickable { cursor: pointer; }
+.caps-cap.clickable:hover { background: var(--el-fill-color-light); }
+.cap-item { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
+.cap-k { flex: none; font-size: 12px; color: var(--el-text-color-secondary); white-space: nowrap; }
+.cap-v { font-size: 13px; color: var(--el-text-color-primary); }
+.cap-item.off .cap-v { color: var(--el-text-color-secondary); }
+.cap-dot {
+  display: inline-block;
+  width: 6px; height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: var(--el-text-color-placeholder);
+}
+.cap-dot.on { background: var(--el-color-success); }
+.cap-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .caps-cfg-tag { margin-left: 6px; }
 .caps-cfg-ver { margin-left: 8px; font-size: 12px; }
 .args { font-size: 12px; color: var(--el-text-color-regular); white-space: pre-wrap; word-break: break-all; }
@@ -1961,8 +2032,8 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 }
 @media (max-width: 599px) {
   .period { width: 76px; }
-  .caps-kv .chips { gap: 4px; }
-  .caps-kv .chips :deep(.el-tag) { height: 20px; padding: 0 5px; font-size: 11px; }
+  .caps-cap { gap: 6px 14px; }
+  .caps-kv :deep(.el-tag) { height: 20px; padding: 0 5px; font-size: 11px; }
 }
 
 </style>

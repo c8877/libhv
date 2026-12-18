@@ -40,10 +40,10 @@ const PKG_VER = '9.9.9'
   // ---- 能力页：自动更新开关（此时仓库还没有新包，避免触发真实任务） ----
   await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=caps', { waitUntil: 'domcontentloaded' })
   await p.waitForSelector('.caps-kv', { timeout: 20000 })
-  await p.waitForSelector('.caps-kv .chips.clickable', { timeout: 8000 })
+  await p.waitForSelector('.caps-cap.clickable', { timeout: 8000 })
   await p.waitForTimeout(700)
   const openCaps = async () => {
-    await p.locator('.caps-kv .chips.clickable').click()
+    await p.locator('.caps-cap.clickable').first().click()
     await p.waitForSelector('.el-drawer .caps-form', { state: 'visible', timeout: 8000 })
   }
   await openCaps()
