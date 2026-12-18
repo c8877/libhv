@@ -39,6 +39,7 @@
                   lazy :load="loadChildren"
                   size="small" stripe highlight-current-row
                   class="ft-table"
+                  :default-sort="{ prop: 'size', order: 'descending' }"
                   :aria-label="'文件列表：' + currentPath"
                   @sort-change="onSortChange"
                   @selection-change="onSelectionChange"
@@ -64,7 +65,8 @@
           <el-table-column v-if="!isPhone" prop="type" label="类型" width="88" sortable="custom">
             <template #default="{ row }">{{ typeLabel(row.type) }}</template>
           </el-table-column>
-          <el-table-column v-if="!isPhone" prop="size" label="大小" width="96" align="right" sortable="custom">
+          <el-table-column v-if="!isPhone" prop="size" label="大小" width="96" align="right" sortable="custom"
+                            :sort-orders="['descending', 'ascending']">
             <template #default="{ row }">
               <template v-if="row.is_dir">
                 <el-button v-if="!row.usage_done" link type="primary" size="small" :loading="row.usage_pending"
@@ -389,7 +391,9 @@ const selectedRows = ref([])
 const selectedDirRows = computed(() => selectedRows.value.filter((r) => r && r.is_dir))
 const batchUsageLoading = ref(false)
 const notice = reactive({ type: 'info', text: '' })
-const sortState = reactive({ prop: '', order: '' })
+// 文件树默认按占用空间从大到小排：目录已统计的按占用排（未统计排后），
+// 目录始终在文件之前；点表头可切换其它列或反序。
+const sortState = reactive({ prop: 'size', order: 'descending' })
 
 // 已加载过的子目录内容（path -> entries），用于排序变化/刷新时回写 el-table 的懒加载节点
 const dirChildren = new Map()
@@ -657,7 +661,7 @@ async function usageSelected() {
       applyUsageToRow(row, it)
       if (it && it.ok) okCount++
     }
-    if (sortState.prop === 'size' && sortState.order) applySort()
+    if (sortState.prop === 'size' && sortState.order) applySort(false)
     if (okCount < dirs.length) {
       ElMessage.warning('已统计 ' + okCount + ' 个目录，' + (dirs.length - okCount) + ' 个失败')
     }
@@ -688,7 +692,7 @@ function requestUsage(row, refresh = false) {
     if (!it || !it.ok) {
       ElMessage.error((r && r.error) || (it && it.error) || '空间占用统计失败')
     }
-    if (sortState.prop === 'size' && sortState.order) applySort()
+    if (sortState.prop === 'size' && sortState.order) applySort(false)
   }).catch((e) => {
     row.usage_pending = false
     row.usage_done = false
@@ -723,9 +727,18 @@ function compareRows(a, b) {
     v = String(a.type || '').localeCompare(String(b.type || ''))
   }
   else if (sortState.prop === 'size') {
+    // 目录与文件分组：目录在前（已统计的按占用排，未统计的排后面），文件按大小排；
+    // 大小相同的按名称排，避免切换排序时顺序抖动。
+    const ad = !!a.is_dir
+    const bd = !!b.is_dir
+    if (ad !== bd) return ad ? -1 : 1
+    const au = ad && !a.usage_done
+    const bu = bd && !b.usage_done
+    if (au !== bu) return au ? 1 : -1
     const av = rowSizeValue(a)
     const bv = rowSizeValue(b)
-    v = av - bv
+    if (av === bv) return String(a.name || '').localeCompare(String(b.name || ''), 'zh', { numeric: true })
+    return sortState.order === 'descending' ? (bv - av) : (av - bv)
   }
   else if (sortState.prop === 'mtime_ms') {
     v = (Number(a.mtime_ms) || 0) - (Number(b.mtime_ms) || 0)
@@ -742,8 +755,9 @@ function onSortChange(e) {
   sortState.order = (e && e.order) || ''
   applySort()
 }
-function applySort() {
-  treePage.value = 1
+// resetPage=false 用于统计占用等数据更新后的重排：停留在当前页，不把用户甩回第一页
+function applySort(resetPage = true) {
+  if (resetPage) treePage.value = 1
   treeData.value = sortRows(treeData.value)
   for (const [path, rows] of dirChildren.entries()) {
     const sorted = sortRows(rows)

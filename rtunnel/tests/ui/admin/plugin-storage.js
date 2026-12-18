@@ -86,6 +86,7 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const firstName = async () => (await treeCard.locator('.ft-table tbody tr.el-table__row').first()
     .locator('.ft-name').innerText()).trim()
   const sizeHead = treeCard.locator('.ft-table thead th').filter({ hasText: '大小' }).first()
+  h.check('默认按占用空间从大到小排序', await firstName() === 'big.log', await firstName())
   await sizeHead.click()
   await p.waitForTimeout(350)
   const sizeAsc = await firstName()
@@ -433,6 +434,46 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const statTitles = (await p.locator('.plg-cards > .plg-card .plg-card-t').allInnerTexts()).map((x) => x.trim())
   h.check('统计口径说明在最后', statTitles[statTitles.length - 1] === '统计口径', statTitles.join(','))
   await h.shot(p, 'storage-tree-idle')
+
+  // 大目录分页：第二页全选统计占用后停留在第二页，并按占用从大到小排序
+  const manyDir = path.join(uiDir, 'many')
+  fs.mkdirSync(manyDir, { recursive: true })
+  for (let i = 1; i <= 12; i++) {
+    const name = 'm' + String(i).padStart(2, '0')
+    fs.mkdirSync(path.join(manyDir, name), { recursive: true })
+    // 跨度要大于文件系统块粒度（4KB），否则多个目录占用相同会按名称排
+    fs.writeFileSync(path.join(manyDir, name, 'f.bin'), Buffer.alloc(i * 16384, 65))
+  }
+  // 返回文件分组继续操作
+  await p.locator('.plg-cats .el-segmented__item', { hasText: '文件' }).first().click()
+  await p.waitForTimeout(800)
+  await treeCard.locator('.ft-jump input').fill(manyDir)
+  await treeCard.locator('.ft-jump input').press('Enter')
+  await treeCard.locator('.ft-crumb-cur').filter({ hasText: 'many' }).waitFor({ timeout: 15000 })
+  await treeCard.locator('.ft-table tbody tr.el-table__row').first().waitFor({ timeout: 15000 })
+  h.check('大目录超过一页显示分页', (await treeCard.locator('.ft-pager .el-pager li').count()) >= 2, '')
+  await treeCard.locator('.ft-pager .el-pager li.number').filter({ hasText: /^\s*2\s*$/ }).click()
+  await p.waitForTimeout(400)
+  h.check('翻到第二页', (await treeCard.locator('.ft-pager .el-pager li.is-active').innerText()).trim() === '2', '')
+  await treeCard.locator('.ft-table thead .el-checkbox').click()
+  await p.waitForTimeout(350)
+  const pageSelTag = (await treeCard.locator('.ft-selbar .el-tag').innerText()).trim()
+  h.check('第二页全选选中当前页目录', pageSelTag === '已选 2 项', pageSelTag)
+  await treeCard.locator('.ft-selbar button', { hasText: '统计占用' }).click()
+  let pageTwoSizes = 0
+  for (let i = 0; i < 30; i++) {
+    pageTwoSizes = await treeCard.locator('.ft-table tbody tr.el-table__row .ft-size').count()
+    if (pageTwoSizes >= 2) break
+    await p.waitForTimeout(200)
+  }
+  h.check('第二页统计占用后仍停留在第二页',
+    (await treeCard.locator('.ft-pager .el-pager li.is-active').innerText()).trim() === '2', '')
+  await treeCard.locator('.ft-pager .el-pager li.number').filter({ hasText: /^\s*1\s*$/ }).click()
+  await p.waitForTimeout(400)
+  const sortedNames = (await treeCard.locator('.ft-table tbody tr.el-table__row .ft-name').allInnerTexts())
+    .map((x) => x.trim())
+  h.check('空间统计后默认按占用从大到小排序', sortedNames[0] === 'm12' && sortedNames[1] === 'm11',
+    sortedNames.slice(0, 4))
 
   // 清理测试残留文件
   try { fs.rmSync(uiDir, { recursive: true, force: true }) } catch (e) {}
