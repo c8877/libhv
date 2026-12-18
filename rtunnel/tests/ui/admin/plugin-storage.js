@@ -43,8 +43,9 @@ const h = require('../lib/harness')
   h.check('使用率列显示百分比文字', usageTexts.length > 0 && usageTexts.every((x) => /%$/.test(x)), usageTexts)
   h.check('使用率列不显示异常状态图标', (await mountCard.locator('.plg-table .el-progress__text svg').count()) === 0, '')
   h.check('挂载点表默认选中一行', (await mountCard.locator('.plg-table tbody tr.plg-row-sel').count()) === 1, '')
-  // 点击挂载点行：文件管理当前目录切到该挂载点。
-  // 测试夹具的 fs_root 是临时目录，只有根挂载点 / 能落到夹具内；先进入子目录再点根挂载点验证切换。
+  // 点击挂载点行：挂载点会按 fs_root 换算成文件管理虚拟路径。
+  // 测试夹具的 fs_root 是临时目录，表里的宿主挂载点都在它之外：应提示并保持当前目录，
+  // 不能把宿主路径直接当虚拟路径去 open。虚拟路径换算的成功分支由 check-fs-path 单测覆盖。
   await fsCard.locator('#editPath').click()
   await fsCard.locator('#path').fill('/dir1')
   await fsCard.locator('#path').press('Enter')
@@ -56,7 +57,9 @@ const h = require('../lib/harness')
   await mountCard.locator('.plg-table tbody tr').nth(rootIdx).locator('td').first().click()
   await p.waitForTimeout(700)
   const gotPath = await fsCard.locator('#path').inputValue()
-  h.check('再次点击已选中的挂载点也会切回该根目录', gotPath === '/', gotPath)
+  const warnText = await p.locator('.el-message').last().innerText().catch(() => '')
+  h.check('挂载点不在文件管理根目录内时提示且不跳错目录',
+    gotPath === '/dir1' && /不在文件管理根目录/.test(warnText), { gotPath, warnText })
   await h.shot(p, 'storage-mounts')
 
   // 统计分组：目录占用保持按需扫描

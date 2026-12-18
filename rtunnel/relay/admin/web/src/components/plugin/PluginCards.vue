@@ -732,6 +732,7 @@ import { can } from '@/shared/store.js'
 import { bytes as fmtBytes, copyText, cssColor, hexDump } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { pullSeriesPoints, pushSeriesPoint, seriesPoints } from '@/shared/metrics.js'
+import { mountToFsPath } from '@/shared/fs-path.js'
 
 const emit = defineEmits(['client-action'])
 
@@ -1000,23 +1001,33 @@ const rollbackTimers = new Map()
 function onRowClick(c, row, ev) {
   const t = ev && ev.target
   if (t && t.closest && t.closest('button, .el-button, .el-dropdown, input, textarea, .el-select')) return
-  if (c.select || c.row_detail) onSelectRow(c, row)
+  if (c.select || c.row_detail) onSelectRow(c, row, true)
   if (c.row_detail) openRowDetail(c, row)
 }
-function onSelectRow(c, row) {
+function onSelectRow(c, row, byUser = false) {
   if (!row) return
   const key = selKeyOf(c, row)
   const same = selection.key === key && selection.from === cardKey(c)
   selection.row = row
   selection.from = cardKey(c)
   selection.key = key
-  // 文件卡声明 path_from_sel 时，选中行（如挂载点）决定文件管理当前根目录；
-  // 同一行再点也要生效，方便用户从子目录回到该挂载点。
-  for (const x of props.cards || []) {
-    if (x.type === 'fs' && x.path_from_sel) {
-      const fld = typeof x.path_from_sel === 'string' ? x.path_from_sel : (x.path_from_sel.field || 'mount')
-      const p = row[fld]
-      if (p !== undefined && p !== null && p !== '') st(x).fsPath = String(p)
+  // 文件卡声明 path_from_sel 时，用户点击选中行（如挂载点）决定文件管理当前目录；
+  // 挂载点是宿主路径，要按 fs_root 换算成虚拟路径。同一行再点也要生效，
+  // 方便用户从子目录回到该挂载点。自动选中首行不改文件目录，避免一进页面就弹提示。
+  if (byUser) {
+    for (const x of props.cards || []) {
+      if (x.type === 'fs' && x.path_from_sel) {
+        const fld = typeof x.path_from_sel === 'string' ? x.path_from_sel : (x.path_from_sel.field || 'mount')
+        const p = row[fld]
+        if (p === undefined || p === null || p === '') continue
+        const fsRoot = (props.fsSys && props.fsSys.caps && props.fsSys.caps.fs_root) || '/'
+        const mapped = mountToFsPath(String(p), fsRoot)
+        if (!mapped.ok) {
+          ElMessage.warning(mapped.reason)
+          continue
+        }
+        st(x).fsPath = mapped.path
+      }
     }
   }
   if (same) return
