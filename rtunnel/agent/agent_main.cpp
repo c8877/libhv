@@ -327,11 +327,12 @@ int AgentApp::run(int argc, char** argv) {
 
     hloop_t* lp = hloop_new(0);
     last_active_ms = hloop_now_ms(lp);
+    // CPU 采样给 sysinfo/设备列表的资源列用，常驻 agent 也需要，不能只在按需模式里起
+    agentSampleCpu(this);
+    htimer_t* cpu_timer = htimer_add(
+        lp, [](htimer_t* t) { agentSampleCpu((AgentApp*)hevent_userdata(t)); }, 1000, INFINITE);
+    hevent_set_userdata(cpu_timer, this);
     if (max_idle > 0) {
-        agentSampleCpu(this);
-        htimer_t* cpu_timer = htimer_add(
-            lp, [](htimer_t* t) { agentSampleCpu((AgentApp*)hevent_userdata(t)); }, 1000, INFINITE);
-        hevent_set_userdata(cpu_timer, this);
         htimer_t* idle_timer = htimer_add(
             lp,
             [](htimer_t* t) {

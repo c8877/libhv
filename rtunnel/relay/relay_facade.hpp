@@ -66,6 +66,11 @@ public:
     virtual std::string sysinfoOf(const char* devid, uint64_t* ts) = 0;
     virtual std::string sysinfoLastOf(const char* devid, bool* full, uint64_t* ts) = 0;
     virtual bool sendSysinfoReq(const char* devid, int mode = 0) = 0;
+    // 设备列表的 CPU/内存列：给没采样或过期的在线设备发一次 SYSINFO_REQ（有全量缓存走增量），
+    // 返回本次实际发了请求的 devid 列表；deviceMetricsFor 读当前缓存（只含在线设备）。
+    virtual std::vector<std::string> sampleDeviceMetrics(const std::vector<std::string>& devids,
+                                                         uint64_t stale_ms) = 0;
+    virtual std::vector<DeviceMetrics> deviceMetricsFor(const std::vector<std::string>& devids) = 0;
     virtual void warmDevice(const char* devid, uint32_t ttl_ms = 120000) = 0;
 
     // ---- 强制下线与撤权 --------------------------------------------------

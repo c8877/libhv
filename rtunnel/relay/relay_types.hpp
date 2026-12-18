@@ -14,6 +14,16 @@
 // 设备状态快照（纯数据，不含 JSON）：数据面唯一的「读设备状态」出口。
 // 管理面通过 deviceBriefs()/deviceStatesFor()/deviceState() 取走副本，不再自己遍历连接表与
 // caps 表，新增一个能力位只改这里 + 控制面的一处序列化。
+// 设备最近一次上报的 CPU/内存摘要（来自 SYSINFO 帧）：列表页直接读它，
+// 不需要为每一行解析完整 sysinfo JSON。cpu_usage < 0 表示还没采到。
+struct DeviceMetrics {
+    std::string devid;
+    double      cpu_usage = -1;
+    uint64_t    mem_total_kb = 0;
+    uint64_t    mem_available_kb = 0;
+    uint64_t    ts = 0;            // 采样入库时间（relay 时钟，ms）
+};
+
 struct DeviceState {
     std::string devid;
     std::string version;
@@ -33,6 +43,10 @@ struct DeviceState {
     uint64_t    bytes_out = 0;
     int         streams = 0;
     int         peer_proto = 0;    // 对端协议版本（排障用）
+    double      cpu_usage = -1;    // 无采样时为 -1
+    uint64_t    mem_total_kb = 0;
+    uint64_t    mem_available_kb = 0;
+    uint64_t    metrics_ts = 0;
 };
 
 // 设备简报：列表、告警、总览这类「每台都要看」的场景只需要少数字段。

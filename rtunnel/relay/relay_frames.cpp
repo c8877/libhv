@@ -651,6 +651,9 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
                     if (base.is_discarded()) base = nlohmann::json::object();
                     if (part.contains("helper_ok")) base["helper_ok"] = part["helper_ok"];
                     if (part.contains("swap_free_kb")) base["swap_free_kb"] = part["swap_free_kb"];
+                    for (const char* k : {"cpu_usage", "cpu_cores", "loadavg", "mem_free_kb", "mem_available_kb"}) {
+                        if (part.contains(k)) base[k] = part[k];
+                    }
                     if (part.contains("mounts") && base.contains("mounts")) {
                         std::map<std::string, std::pair<uint64_t, uint64_t>> usage;
                         for (auto& m : part["mounts"]) {
@@ -689,6 +692,17 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             sysinfo_last[c->devid] = sl;
             auto sj = nlohmann::json::parse(e.json, nullptr, false);
             if (!sj.is_discarded()) fillRelayDeviceMeta(device_meta[c->devid], sj);
+            if (!sj.is_discarded()) {
+                DeviceMetrics& dm = device_metrics[c->devid];
+                dm.devid = c->devid;
+                if (sj.contains("cpu_usage") && sj["cpu_usage"].is_number()) {
+                    double v = sj["cpu_usage"].get<double>();
+                    if (v >= 0) dm.cpu_usage = v;
+                }
+                dm.mem_total_kb = (uint64_t)numOf(sj, "mem_total_kb");
+                dm.mem_available_kb = (uint64_t)numOf(sj, "mem_available_kb");
+                dm.ts = e.ts;
+            }
             if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("shell")) {
                 caps_shell[c->devid] = sj["caps"]["shell"].get<bool>() ? 1 : 0;
             }

@@ -240,6 +240,37 @@ bool RelayServer::sendSysinfoReq(const char* devid, int mode) {
     return true;
 }
 
+std::vector<std::string> RelayServer::sampleDeviceMetrics(const std::vector<std::string>& devids,
+                                                          uint64_t stale_ms) {
+    std::vector<std::string> sent;
+    uint64_t now = hloop_now_ms(loop);
+    for (const auto& id : devids) {
+        RelayConn* a = findAgent(id.c_str());
+        if (!a || !a->io || a->role != rtnp::ROLE_AGENT || !a->authed) continue;
+        auto mi = device_metrics.find(id);
+        bool fresh = mi != device_metrics.end() && mi->second.cpu_usage >= 0 && mi->second.ts > 0 &&
+                     now >= mi->second.ts && now - mi->second.ts < stale_ms;
+        if (fresh) continue;
+        int mode = sysinfo_cache.find(id) != sysinfo_cache.end() ? 1 : 0;
+        rtnp::Writer w;
+        w.u8((uint8_t)mode);
+        if (rtnp::send(a->io, rtnp::SYSINFO_REQ, 0, w.data, (uint16_t)w.len) == 0)
+            sent.push_back(id);
+    }
+    return sent;
+}
+
+std::vector<DeviceMetrics> RelayServer::deviceMetricsFor(const std::vector<std::string>& devids) {
+    std::vector<DeviceMetrics> out;
+    out.reserve(devids.size());
+    for (const auto& id : devids) {
+        auto it = device_metrics.find(id);
+        if (it == device_metrics.end()) continue;
+        out.push_back(it->second);
+    }
+    return out;
+}
+
 std::string RelayServer::sysinfoLastOf(const char* devid, bool* full, uint64_t* ts) {
     auto it = sysinfo_last.find(devid);
     if (it == sysinfo_last.end()) { if (full) *full = true; if (ts) *ts = 0; return std::string(); }

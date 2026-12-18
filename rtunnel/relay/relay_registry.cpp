@@ -90,6 +90,14 @@ DeviceState RelayServer::snapshotOf(RelayConn* c) {
     d.ports = agentPorts(c->devid);
     d.boot_ms = agentBootMs(c->devid);
 
+    auto dm = device_metrics.find(c->devid);
+    if (dm != device_metrics.end()) {
+        d.cpu_usage = dm->second.cpu_usage;
+        d.mem_total_kb = dm->second.mem_total_kb;
+        d.mem_available_kb = dm->second.mem_available_kb;
+        d.metrics_ts = dm->second.ts;
+    }
+
     auto sh = caps_shell.find(c->devid);
     d.caps_shell = (sh == caps_shell.end()) ? 1 : sh->second;  // 旧 agent 默认允许 shell
     d.caps_ota = agentOtaCap(c->devid);

@@ -112,6 +112,7 @@ void RelayServer::forgetLiveState(const char* devid) {
         }
     }
     sysinfo_cache.erase(devid);
+    device_metrics.erase(devid);
     device_meta.erase(devid);
     config_acks.erase(devid);        // 配置 ack 只在一次下发后等几秒，断线即废
     // 能力表同理：文件下发、OTA、端口/本地页查询都要求设备在线，离线时这些值没人读得到

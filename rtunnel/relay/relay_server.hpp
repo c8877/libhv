@@ -267,6 +267,7 @@ private:
     // 设备下线时清掉只对在线连接有意义的缓存（sysinfo 实时值、配置 ack、能力表）
     void forgetLiveState(const char* devid);
     std::unordered_map<std::string, SysinfoEntry> sysinfo_cache;
+    std::unordered_map<std::string, DeviceMetrics> device_metrics;
     std::unordered_map<std::string, RelayDeviceMeta>   device_meta;
     struct SysinfoLast { std::string json; bool full = true; uint64_t ts = 0; };
     std::unordered_map<std::string, SysinfoLast> sysinfo_last;
@@ -399,6 +400,8 @@ public:
     bool         revokeSan(const std::string& san);   // 写黑名单 + 踢在线连接
     void         loadRevoked();                       // 启动时读 revoked.txt
     bool         sendSysinfoReq(const char* devid, int mode = 0);   // 要求 agent 立即上报
+    std::vector<std::string> sampleDeviceMetrics(const std::vector<std::string>& devids, uint64_t stale_ms);
+    std::vector<DeviceMetrics> deviceMetricsFor(const std::vector<std::string>& devids);
     bool         sendRelayList(RelayConn* c);                       // 给单条 agent 连接下发
     std::string  sysinfoOf(const char* devid, uint64_t* ts);
     std::string  sysinfoLastOf(const char* devid, bool* full, uint64_t* ts);

@@ -4,7 +4,8 @@
 
 void AdminServer::registerDeviceRoutes() {
     AdminDeps d = deps();
-    onRoute(d, "device.view", "GET", "/api/v1/agents", ::handleAgents);
+    // 当前页在线设备的 CPU/内存采样要等 agent 回 SYSINFO，异步回包
+    onRouteAsync(d, "device.view", "GET", "/api/v1/agents", ::handleAgents);
     // operator：详情/会话/文件读写/ACL 读
     onRoute(d, "device.view", "GET", "/api/v1/agents/:devid", ::handleAgentDetail);
     // 设备详情「Agent 升级」：当前版本、仓库匹配包与最近一次 OTA 任务

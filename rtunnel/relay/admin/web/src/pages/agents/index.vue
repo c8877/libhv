@@ -81,6 +81,15 @@
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
+        <el-table-column v-if="!isPhone" label="资源" width="184">
+          <template #default="{ row }">
+            <div v-if="row.online && hasMetrics(row)" class="res-cell">
+              <div class="res-line"><span class="res-k">CPU</span><span class="res-v mono">{{ cpuText(row) }}</span></div>
+              <div class="res-line"><span class="res-k">内存</span><span class="res-v mono">{{ memText(row) }}</span></div>
+            </div>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
         <el-table-column v-if="!isPhone" label="在线状态" width="100" prop="online" sortable="custom">
           <template #default="{ row }">
             <el-tag :type="row.online ? 'success' : 'info'" size="small" effect="plain"
@@ -202,7 +211,7 @@ import { useRoute, useRouter } from 'vue-router'
 import RowActions from '@/components/RowActions.vue'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
-import { ago, downloadBlob } from '@/shared/utils.js'
+import { ago, downloadBlob, kbText } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { usePolling } from '@/shared/usePolling.js'
 import AiAssist from '@/components/AiAssist.vue'
@@ -218,8 +227,8 @@ const loading = ref(true)
 const tableWrap = ref(null)
 const tableW = ref(0)
 const canRename = computed(() => can('device.rename'))
-// 命名/ID/版本/IP/状态 的最小宽度合计；剩余空间给操作列，放不下时由 RowActions 收进 ...
-const OTHER_COL_MIN = 720
+// 命名/ID/版本/IP/资源/状态 的最小宽度合计；剩余空间给操作列，放不下时由 RowActions 收进 ...
+const OTHER_COL_MIN = 900
 const actionWidth = computed(() => {
   if (isPhone.value) return 56
   return Math.max(56, Math.min(210, tableW.value - OTHER_COL_MIN))
@@ -233,6 +242,24 @@ function macOf(devid) {
 
 function statusTitle(row) {
   return row.online ? '' : (row.last_seen_ms ? '最后活跃 ' + ago(row.last_seen_ms) + ' 前' : '从未上线')
+}
+
+// 资源列：relay 缓存的最近一次 SYSINFO 采样（cpu_usage 采样不到时是 null）
+function hasMetrics(row) {
+  const cpu = Number(row.cpu_usage)
+  return (Number.isFinite(cpu) && cpu >= 0) || Number(row.mem_total_kb) > 0
+}
+function cpuText(row) {
+  const raw = Number(row.cpu_usage)
+  if (!Number.isFinite(raw) || raw < 0) return '—'
+  return Math.round(Math.max(0, Math.min(100, raw))) + '%'
+}
+function memText(row) {
+  const total = Number(row.mem_total_kb) || 0
+  if (!total) return '—'
+  const avail = Number(row.mem_available_kb) || 0
+  const used = Math.max(0, total - avail)
+  return kbText(used) + ' / ' + kbText(total)
 }
 
 function displayName(row) {
@@ -729,6 +756,10 @@ onBeforeUnmount(() => {
 .search { width: 260px; }
 .filters { flex: 0 0 auto; }
 .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; }
+.res-cell { display: flex; flex-direction: column; gap: 1px; line-height: 1.45; }
+.res-line { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.res-k { width: 28px; color: var(--el-text-color-secondary); font-size: 11.5px; }
+.res-v { color: var(--el-text-color-primary); font-size: 12px; }
 :deep(.row-click) { cursor: pointer; }
 .selbar {
   position: sticky;

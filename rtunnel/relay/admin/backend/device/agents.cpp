@@ -2,6 +2,7 @@
 #include "core/admin_server.hpp"
 #include "core/api_reply.hpp"
 #include "device/agents_internal.hpp"
+#include "device/device_poll.hpp"
 
 #include "common/gzip_util.hpp"
 #include "cpputil/hasync.h"
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -54,6 +56,11 @@ static json deviceStateJson(const DeviceState& d) {
     j["caps_net"] = d.caps_net;
     j["caps_proc"] = d.caps_proc;
     j["caps_sysop"] = d.caps_sysop;
+    // 最近一次 SYSINFO 的 CPU/内存采样；没采到时给 null，前端显示 —。
+    j["cpu_usage"] = d.cpu_usage >= 0 ? json(d.cpu_usage) : json(nullptr);
+    j["mem_total_kb"] = d.mem_total_kb;
+    j["mem_available_kb"] = d.mem_available_kb;
+    j["metrics_ts"] = d.metrics_ts;
     return j;
 }
 
@@ -108,7 +115,7 @@ struct AgentRow {
 // 直接会被服务端关连接；浏览器拿到几十万个对象也会卡死。
 // 参数：page / per_page / q / status(all|online|offline) / sort / dir。
 // 不带 page 和 per_page 时仍返回完整数组（脚本与老调用方）。
-void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
+int handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
     bool all = !devScopeRestricted();
     std::vector<std::string> mine = myDevidsOf(d);
     // 命名/停用/离线这些只存在库里，先取出来；relay 线程里不查库。
@@ -273,6 +280,10 @@ void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
         j["bytes_in"] = 0;
         j["bytes_out"] = 0;
         j["caps_shell"] = -1;
+        j["cpu_usage"] = nullptr;
+        j["mem_total_kb"] = 0;
+        j["mem_available_kb"] = 0;
+        j["metrics_ts"] = 0;
         return j;
     };
 
@@ -282,7 +293,7 @@ void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
         json arr = json::array();
         for (auto* r : view) arr.push_back(rowJson(*r, full));
         apiJson(ctx, arr);
-        return;
+        return HTTP_STATUS_OK;
     }
 
     int per_page = atoi(ctx->param("per_page").c_str());
@@ -296,17 +307,103 @@ void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx) {
     for (size_t i = begin; i < view.size() && (int)page_rows.size() < per_page; ++i) {
         page_rows.push_back(view[i]);
     }
-    auto full = fetchStates(page_rows);
-    json items = json::array();
-    for (auto* r : page_rows) items.push_back(rowJson(*r, full));
+
     json out;
-    out["items"] = items;
     out["total"] = total;
     out["online"] = online_total;
     out["offline"] = all_total - online_total;
     out["page"] = page;
     out["per_page"] = per_page;
-    apiJson(ctx, out);
+
+    // 当前页在线设备缺 CPU/内存采样（或超过 4s）时，向 agent 要一次增量 SYSINFO。
+    // 只查当前页，不为全量在线设备发请求；等回帧最多 800ms 且放到后台线程，
+    // 不阻塞管理台唯一的 HTTP 线程。页面 5s 轮询刷新，值随后自动更新。
+    std::vector<std::string> want;
+    for (const AgentRow* r : page_rows) {
+        if (r->online) want.push_back(r->devid);
+    }
+    uint64_t start_ms = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+    std::vector<std::string> requested;
+    if (!want.empty()) {
+        callRelayVia(d, [d, &want, &requested]() {
+            requested = d.relay->sampleDeviceMetrics(want, 4000);
+            return std::string("1");
+        });
+    }
+
+    if (requested.empty()) {
+        auto full = fetchStates(page_rows);
+        json items = json::array();
+        for (auto* r : page_rows) items.push_back(rowJson(*r, full));
+        out["items"] = std::move(items);
+        apiJson(ctx, out);
+        return HTTP_STATUS_OK;
+    }
+
+    std::vector<AgentRow> page_copy;
+    page_copy.reserve(page_rows.size());
+    for (const AgentRow* r : page_rows) page_copy.push_back(*r);
+
+    hv::async([d, ctx, page_copy, want, requested, start_ms, out]() mutable {
+        auto ready = [&]() {
+            std::vector<DeviceMetrics> ms;
+            callRelayVia(d, [d, &requested, &ms]() {
+                ms = d.relay->deviceMetricsFor(requested);
+                return std::string("1");
+            });
+            size_t fresh = 0;
+            for (const auto& m : ms) {
+                if (m.ts >= start_ms) ++fresh;
+            }
+            return fresh >= requested.size();
+        };
+        device_poll::pollUntil(device_poll::kFastMs, 800, ready);
+        std::vector<DeviceState> states;
+        callRelayVia(d, [d, &want, &states]() {
+            states = d.relay->deviceStatesFor(want);
+            return std::string("1");
+        });
+        std::unordered_map<std::string, DeviceState> full;
+        for (auto& st : states) full.emplace(st.devid, std::move(st));
+        json items = json::array();
+        for (const auto& r : page_copy) {
+            if (r.online) {
+                auto it = full.find(r.devid);
+                if (it != full.end()) {
+                    json j = deviceStateJson(it->second);
+                    j["name"] = r.name;
+                    j["enabled"] = r.enabled;
+                    items.push_back(std::move(j));
+                    continue;
+                }
+            }
+            json j;
+            j["devid"] = r.devid;
+            j["name"] = r.name;
+            j["enabled"] = r.enabled;
+            j["online"] = false;
+            j["version"] = r.version;
+            j["last_seen_ms"] = r.last_seen_ms;
+            j["ip"] = "";
+            j["remote_addr"] = "";
+            j["connected_at_ms"] = 0;
+            j["boot_ms"] = 0;
+            j["streams"] = 0;
+            j["bytes_in"] = 0;
+            j["bytes_out"] = 0;
+            j["caps_shell"] = -1;
+            j["cpu_usage"] = nullptr;
+            j["mem_total_kb"] = 0;
+            j["mem_available_kb"] = 0;
+            j["metrics_ts"] = 0;
+            items.push_back(std::move(j));
+        }
+        out["items"] = std::move(items);
+        apiJson(ctx, out);
+    });
+    return HTTP_STATUS_NEXT;
 }
 
 // 设备命名：只改显示名（默认展示 MAC），ID 不变

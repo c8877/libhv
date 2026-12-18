@@ -11,7 +11,7 @@
 int proxyAgentProc(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& devid,
                    const nlohmann::json& req);
 
-void handleAgents(const AdminDeps& d, const HttpContextPtr& ctx);
+int handleAgents(const AdminDeps& d, const HttpContextPtr& ctx);
 void handleAgentRename(const AdminDeps& d, const HttpContextPtr& ctx);
 void handleAgentDetail(const AdminDeps& d, const HttpContextPtr& ctx);
 void handleAgentUpgrade(const AdminDeps& d, const HttpContextPtr& ctx);

@@ -14,7 +14,7 @@ const h = require('../lib/harness')
 
   const rawHeads = (await p.locator('.el-table__header th').allInnerTexts()).map((x) => x.trim())
   const heads = rawHeads.filter(Boolean)
-  h.check('设备列表列顺序', heads.join('|') === '命名|设备 ID|agent 版本|IP|在线状态|操作', heads)
+  h.check('设备列表列顺序', heads.join('|') === '命名|设备 ID|agent 版本|IP|资源|在线状态|操作', heads)
 
   // 列位置按表头名字算，别写死序号（前面加了选择列会整体右移）
   const col = (name) => rawHeads.indexOf(name)
@@ -27,6 +27,8 @@ const h = require('../lib/harness')
   h.check('IP 列不带端口', ipText === '—' || !ipText.includes(':'), ipText)
   const stText = (await first.locator('td').nth(col('在线状态')).innerText()).trim()
   h.check('在线状态列', stText === '在线' || stText === '离线', stText)
+  const resText = (await first.locator('td').nth(col('资源')).innerText()).replace(/\s+/g, ' ').trim()
+  h.check('资源列显示 CPU 与内存', /CPU\s*\d+%/.test(resText) && /内存\s*\S+\s*\/\s*\S+/.test(resText), resText)
 
   // 没有命名时，命名列展示 devid（非 MAC 形态时）
   const nameText0 = (await first.locator('.nm').innerText()).trim()
