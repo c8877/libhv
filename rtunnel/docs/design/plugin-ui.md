@@ -54,7 +54,6 @@
 | `text` | 一段说明/日志/诊断输出 | `key`、`plain`、`meta` |
 | `actions` | 少量全局动作（重启服务、清缓存） | `items[]` + 每项 `confirm` |
 | `tree` | 目录占用（扁平快照 + 逐层进入） | `filter`（挂载点）、`lazy`、`options_load` |
-| `filetree` | 设备文件管理（层级树 + 打开/属性/新建/移动/递归删除） | `ops{list,stat,read,mkdir,create,delete,move,usage}`、`root`、`max_read`（可选 `mount_from_sel`，不使用 `filter` 下拉） |
 | `stream` | 串口/实时输出这类持续字节流 | `stream.op`、`fields`（端口/波特率）、`allow_input` |
 | `chart` | 时间序列曲线（监控采样） | `config_op`、`points_op`、`latest_op`、`refresh_ms`、`storage_key`、`readonly_local` |
 | `console` | 工具台/日志/命令输出（等宽、复制、暂停、清空） | `fields`、`presets`、`submit`、`load`+`refresh_ms`、`result_path`、`result_meta` |
@@ -132,36 +131,10 @@
   以及组合 `{all:[...]}` / `{any:[...]}`；表单字段与 `options`/`fields` 随其它字段变化实时显隐。
 - **挂载点联动**：`tree.mount_from_sel: true`（或 `{field}`）让上方挂载点表 `select:"single"`
   选中行同步到树的 `filter.mount`；树仍保留下拉，便于手机或未选中时直接切换。
-- **文件管理（`type: "filetree"`，schema v4）**：由 `components/plugin/PluginFileTree.vue` 渲染，
-  数据全走插件 op（不依赖设备 fs 通道）。文件列表是 `el-table` 树形表格：
-  `row-key="path"` + `lazy` + `load` + `tree-props`（`hasChildren` 标目录、`checkStrictly: true`
-  让勾选只作用于当前行），表头有勾选列、名称、类型、大小、修改时间、操作列；名称/类型/大小/
-  修改时间支持 `sortable="custom"` + `@sort-change`，排序同步作用于根层与已加载子层
-  （清空排序时恢复目录在前、按名称升序）。勾选后出现批量操作条（移动到… / 删除 / 清空选择），
-  行操作列提供打开、属性与「更多」下拉，手机端隐藏类型/大小/时间列并把行操作收进「操作」下拉。
-  界面不放挂载点下拉、上一级按钮和整行工具条：根目录只跟随上方挂载点表选中行
-  （`mount_from_sel`），面包屑从根目录 `/` 开始列路径段（首项不显示后续分隔，避免出现 `//`），父级可点击返回，当前路径输入框用于直达。
-  目录默认不自动统计空间占用：点大小列「统计」、右键「统计空间占用」或属性抽屉的「开始统计」时才调用
-  `file_usage` 递归统计（du 口径：按块、不跨挂载点、硬链接只算一次、不跟随符号链接，有 6s/20 万条目上限
-  并缓存 20s）；结果在大小列显示为 `≥ x` 并带文件/目录数提示，属性抽屉同时展示「目录空间占用」与
-  「包含内容」。勾选多个目录后批量操作条出现「统计占用 (N)」（空白处右键菜单也有「统计选中项空间占用」）；
-  文件树默认按占用空间从大到小排序（目录在前，未统计的目录排后），统计占用回填后保持当前页，不跳回第一页，
-  N 计入所有已选目录（含级联选中的下级目录），一次调用 `file_usage` 批量统计并回填各行，
-  多路径共享总时间预算并按路径均分。
-  勾选列支持 Shift 范围多选：记住最近一次点选的行作为锚点，Shift 点击另一行时选中两行之间的全部可见行。
-  目录勾选级联：选中目录会同时选中所有已加载的下级（含通过 Shift 选中目录），折叠目录展开时补选
-  新加载的下级；取消某个下级时同步取消其祖先目录。
-  节点与空白处共用同一个 `el-dropdown`（`virtual-triggering` + 虚拟锚点贴在指针坐标），
-  `handleOpen()` + `updatePopper()` 负责替换当前菜单内容与位置，右键别的节点不会叠出多个菜单；
-  `Escape`、点外部或树滚动会自动关闭。节点菜单含打开（目录进入 / 文件文本 / HEX / 尾部）、
-  展开/收起、新建、属性、复制路径、移动、删除；空白处菜单含刷新、上一级（根目录禁用）、全展开/全收起（限制最多
-  200 个目录/3000 节点并提示）、当前目录新建，以及勾选后的批量移动/删除/清空选择。
-  空白表格用 `#empty` 放 `el-empty`。文件打开抽屉用 `el-segmented` 切换 txt/hex/tail
-  （`file_read.mode` + `max_bytes`），HEX 复用 `utils.hexDump`；属性抽屉用 `el-descriptions` 展示
-  `file_stat` 的完整 lstat（路径/类型/大小/块占用/权限/uid:gid/nlink/inode/链接目标/真实路径/
-  mtime/atime/ctime）。写 op 按 `write` 走 `device.plugin.write` 与审计；删除目录由插件递归删除
-  且不跟随符号链接，移动拒绝移动到自身/子目录或跨重名覆盖，`/proc`、`/sys`、`/dev` 与根目录禁止
-  写/删/移。`filetree` 不需要 `refresh_ms`，也不做周期刷新。
+- **文件管理不在插件 schema 里**：设备文件管理只有一套实现，位于设备详情「文件」页签
+  （`components/FileManagerCard.vue` + `shared/web/fs-ui.js`，走 agent `OPEN_FS` WS 通道，
+  支持上传/下载/打包/重命名/搜索/文本/HEX/尾部查看与编辑）。2026-12-18 已删除存储插件里重复的
+  `filetree` 卡片原语（`PluginFileTree.vue`）与 `storage_file_ops`，不要再新增第二套文件管理界面。
 - **行详情字段**：`row_detail.fields` 直接按行字段取值（不写 `op` 时展示选中行本身），
   适合连接表/USB 这种整行即完整对象的场景。
 - 分区卡片顺序、`$sel` 订阅、抽屉与回执细节见 `plugin-redesign.md` §5。
@@ -169,7 +142,7 @@
 ### 3.2 版本协商
 
 `kUi` 顶层写 `"schema_version": 4`（缺省按 1 处理；`chart`/`table.row_edit` 需要 2，
-`console`/`row_detail`/选择联动/抽屉表单/`rollback` 需要 3（`stats` 已并入 `kv`），`filetree` 需要 4）。三层各管一段：
+`console`/`row_detail`/选择联动/抽屉表单/`rollback` 需要 3（`stats` 已并入 `kv`）；v4 曾用于 `filetree`，该原语已移除）。三层各管一段：
 
 | 层 | 行为 |
 |---|---|

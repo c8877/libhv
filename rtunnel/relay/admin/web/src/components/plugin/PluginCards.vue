@@ -14,7 +14,7 @@
                       :options="variantOptions(c)" :disabled="!available"
                       @change="() => onVariant(c)" />
         <!-- 筛选：把选择值并进 load 参数，切换即重新取数（GPIO 按芯片、I2C 按总线） -->
-        <el-select v-if="c.filter && c.type !== 'tree' && c.type !== 'filetree'" v-model="st(c).filter" size="small" class="plg-filter"
+        <el-select v-if="c.filter && c.type !== 'tree'" v-model="st(c).filter" size="small" class="plg-filter"
                    :placeholder="c.filter.placeholder || '请选择'" :disabled="!available"
                    @change="() => onFilter(c)">
           <el-option v-for="o in filterOptions(c)" :key="o.value" :label="o.label" :value="o.value" />
@@ -249,13 +249,6 @@
           </div>
         </template>
 
-        <template v-else-if="c.type === 'filetree'">
-          <PluginFileTree :card="c" :devid="devid" :plugin-id="pluginId" :is-local="isLocal"
-                          :available="available" :can-write-card="canWriteCard(c)"
-                          :can-op="(op) => opAllowed(c, { op })"
-                          :call-op="(op, params) => call(op, params)"
-                          :filter="st(c).filter" />
-        </template>
 
         <template v-else-if="c.type === 'form' && c.display === 'drawer'">
           <el-row align="middle" class="plg-drawer-entry">
@@ -726,7 +719,6 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { pluginBus, closePluginBus } from '@/shared/plugin-bus.js'
 import AiAssist from '@/components/AiAssist.vue'
-import PluginFileTree from '@/components/plugin/PluginFileTree.vue'
 import { noteAssistSubmit, rememberAssist } from '@/shared/ai-assist.js'
 import { can } from '@/shared/store.js'
 import { bytes as fmtBytes, copyText, cssColor, hexDump } from '@/shared/utils.js'
@@ -1005,7 +997,7 @@ function onSelectRow(c, row) {
   if (same) return
   for (const x of props.cards || []) {
     if (x === c) continue
-    if ((x.type === 'tree' || x.type === 'filetree') && x.mount_from_sel) {
+    if (x.type === 'tree' && x.mount_from_sel) {
       const fld = typeof x.mount_from_sel === 'string' ? x.mount_from_sel : (x.mount_from_sel.field || 'mount')
       const m = row[fld]
       if (m !== undefined && m !== null && m !== '') {
@@ -1923,7 +1915,7 @@ const spanOf = computed(() => {
   const base = (c) => {
     if (c.span === 1 || c.span === 2) return Number(c.span)
     const t = c.type || ''
-    if (t === 'table' || t === 'tree' || t === 'filetree' || t === 'stream' || t === 'text' || t === 'console') return 2
+    if (t === 'table' || t === 'tree' || t === 'stream' || t === 'text' || t === 'console') return 2
     if (t === 'kv') return (c.items || []).length > 6 ? 2 : 1
     if (t === 'form') return (c.fields || []).length >= 6 ? 2 : 1
     return 1

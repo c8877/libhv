@@ -427,13 +427,6 @@ add_executable(rtunnel-client client/main.cpp client/client_app.cpp client/shell
 target_include_directories(rtunnel-client PRIVATE
                            "${CMAKE_CURRENT_BINARY_DIR}/generated"
                            "${CMAKE_CURRENT_SOURCE_DIR}/3rd/sqlite3")
-# 插件运行时：生命周期、白名单、安装校验（用构建出的 libsysop.so 当样本）
-add_executable(rtunnel-storage-file-test tests/storage_file_test.cpp
-               agent/plugins/sysinfo-storage/storage_file_ops.cpp)
-target_include_directories(rtunnel-storage-file-test PRIVATE
-                           ${CMAKE_SOURCE_DIR}
-                           ${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/sysinfo-storage)
-
 add_executable(rtunnel-plugin-test tests/plugin_host_test.cpp agent/plugin/plugin_manager.cpp)
 target_include_directories(rtunnel-plugin-test PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR}

@@ -889,6 +889,13 @@ PY
   数据通道不同（fs WS vs plugin_call）。本次未删除旧页签以免丢掉上传/下载/打包能力与现有用例；
   后续应二选一收敛（把上传/下载/打包迁到存储插件后删除「文件」页签，或旧页签整体改为入口跳转
   `?tab=plugins&plugin=sysinfo-storage`）。
-- **验收**：`rtunnel-storage-file-test` 通过；`plugin_host_test` schema 版本用例更新并通过；
-  `npm run check:ui` 通过；`admin/plugin-storage`、`admin/smoke`、`admin/device-nav`、`admin/mobile`、
-  `local/page` 通过；真机/133 relay 上验证文件树浏览、新建、打开三模式、属性、移动、递归删除。
+- **已处理（2026-12-18）**：删除插件侧重复实现，文件管理统一走设备详情「文件」页签
+  （`FileManagerCard` + `fs-ui`）。删除 `agent/plugins/sysinfo-storage/storage_file_ops.{hpp,cpp}`、
+  `tests/storage_file_test.cpp`（及 `rtunnel-storage-file-test` 目标）、
+  `relay/admin/web/src/components/plugin/PluginFileTree.vue`；`storage_plugin.cpp` 去掉 `file_*` op、
+  `filetree` 卡片与「文件」分组（`schema_version` 回到 3，导航分组改为「存储 / 统计」）；
+  `PluginCards.vue` 移除 `filetree` 分支与 `PluginFileTree` 引用；`sysinfo-storage` 升到 1.3.11。
+  回归：`admin/plugin-storage` 改写为只验挂载点与统计分组（并断言无 `.ft-root`/文件管理卡片）、
+  `admin/files` 覆盖设备「文件」页签的列表排序/查看/编辑/新建/重命名/删除；`npm run check:ui` 通过。
+- **验收**：`npm run check:ui` 通过；`admin/plugin-storage`、`admin/files`、`admin/smoke`、
+  `admin/device-nav`、`admin/mobile`、`local/page` 通过；真机/133 relay 上验证插件只剩挂载点与统计。

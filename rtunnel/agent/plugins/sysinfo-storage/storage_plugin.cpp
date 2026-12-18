@@ -9,7 +9,6 @@
 #include "rt_plugin.h"
 #include "plugin_meta_generated.h"
 #include "rt_plugin_json.hpp"
-#include "storage_file_ops.hpp"
 #include "storage_jobs.hpp"
 
 #include "cpputil/json.hpp"
@@ -190,33 +189,25 @@ const char* kOps = R"JSON([
  {"name":"mounts","title":"挂载点容量","write":false,"timeout_ms":8000},
  {"name":"tree","title":"目录统计","write":false,"timeout_ms":33000},
  {"name":"cancel","title":"取消目录扫描","write":false},
- {"name":"push","title":"取待推送快照","write":false},
- {"name":"file_list","title":"浏览目录","write":false,"timeout_ms":10000},
- {"name":"file_stat","title":"文件属性","write":false,"timeout_ms":8000},
- {"name":"file_read","title":"读取文件","write":false,"timeout_ms":12000},
- {"name":"file_create","title":"创建文件","write":true,"timeout_ms":8000},
- {"name":"file_mkdir","title":"创建目录","write":true,"timeout_ms":8000},
- {"name":"file_delete","title":"删除文件/目录","write":true,"timeout_ms":30000},
- {"name":"file_move","title":"移动文件/目录","write":true,"timeout_ms":30000},
- {"name":"file_usage","title":"目录空间占用","write":false,"timeout_ms":15000}
+ {"name":"push","title":"取待推送快照","write":false}
 ])JSON";
 
-// 文件页以交互式层级树为主；容量统计仍在「统计」分组，不自动扫整盘。
+// 只保留挂载点容量与目录占用统计；文件管理统一在设备详情的「文件」页签（FileManagerCard）。
 const char* kUi = R"JSON({
- "schema_version": 4,
+ "schema_version": 3,
  "order": 90,
  "category": "快照",
  "title": "存储",
  "nav": [
   {
-   "id": "files",
-   "label": "文件",
+   "id": "storage",
+   "label": "存储",
    "cards": [
     {
      "id": "storage-mounts",
      "type": "table",
      "title": "挂载点",
-     "sub": "容量每 15 秒刷新；选中挂载点后下方文件树以它为根",
+     "sub": "容量每 15 秒刷新；文件管理请到设备详情的「文件」页签",
      "load": "mounts",
      "data_path": "rows",
      "page_size": 10,
@@ -270,26 +261,6 @@ const char* kUi = R"JSON({
      "select": "single",
      "select_key": "mount",
      "auto_select": true
-    },
-    {
-     "id": "storage-files",
-     "type": "filetree",
-     "title": "文件管理",
-     "sub": "点选上方挂载点切换根目录；目录默认不统计，点大小列「统计」或右键按需统计，勾选目录可批量统计占用；Shift 点击可范围多选，选中目录会自动全选下级（展开后也补选），勾选可批量移动/删除；表头可排序，右键空白处刷新/上一级/新建/全展开收起",
-     "span": 2,
-     "mount_from_sel": true,
-     "root": "/",
-     "max_read": 65536,
-     "ops": {
-      "list": "file_list",
-      "stat": "file_stat",
-      "read": "file_read",
-      "mkdir": "file_mkdir",
-      "create": "file_create",
-      "delete": "file_delete",
-      "move": "file_move",
-      "usage": "file_usage"
-     }
     }
    ]
   },
@@ -404,9 +375,7 @@ static json runPlugin(const std::string& name, const json& p) {
     }
     else if (name == "about") {
         out = json{{"ok", true}, {"data", json{{"text",
-            "「文件」页按层级树浏览设备文件系统：勾选后可批量删除/移动，右键行可打开、属性、新建，"
-            "双击目录进入，也可直接输入绝对路径跳转。文件支持文本 / HEX / 尾部三种查看方式；"
-            "删除目录会递归删除全部子项且不可恢复，移动目录到自身或子目录会被拒绝。\n\n"
+            "文件管理统一在设备详情的「文件」页签；本插件只负责挂载点容量与目录占用统计。\n\n"
             "「统计」页按 du 口径统计分区内目录占用：块计、不跨分区、硬链接只算一次。"
             "整盘遍历在单核设备上会持续占 CPU 和磁盘，默认不扫描，选挂载点后点「开始扫描」才执行。\n\n"
             "扫描结果落在本地缓存，重启 agent 后需要重新扫描。"
@@ -444,30 +413,6 @@ static json runPlugin(const std::string& name, const json& p) {
         else {
             out = json{{"ok", true}, {"data", json::object()}};
         }
-    }
-    else if (name == "file_list") {
-        out = rtstorage::fileList(p);
-    }
-    else if (name == "file_stat") {
-        out = rtstorage::fileStat(p);
-    }
-    else if (name == "file_read") {
-        out = rtstorage::fileRead(p);
-    }
-    else if (name == "file_create") {
-        out = rtstorage::fileCreate(p);
-    }
-    else if (name == "file_mkdir") {
-        out = rtstorage::fileMkdir(p);
-    }
-    else if (name == "file_delete") {
-        out = rtstorage::fileDelete(p);
-    }
-    else if (name == "file_move") {
-        out = rtstorage::fileMove(p);
-    }
-    else if (name == "file_usage") {
-        out = rtstorage::fileUsage(p);
     }
     else {
         out = json{{"ok", false}, {"error", "不支持的操作: " + name}};
