@@ -139,7 +139,7 @@ const char* kUi = R"JSON({
    "cards": [
     {
      "id": "proc-sum",
-     "type": "stats",
+     "type": "kv",
      "title": "系统负载",
      "region": "top",
      "sub": "进程计数、内存与负载；每 5 秒刷新",
@@ -149,6 +149,7 @@ const char* kUi = R"JSON({
       "page_size": 1
      },
      "refresh_ms": 5000,
+     "columns": 4,
      "items": [
       {
        "label": "进程总数",
@@ -210,10 +211,10 @@ const char* kUi = R"JSON({
      "load_params": {
       "sort": "cpu",
       "dir": -1,
-      "page_size": 15
+      "page_size": 10
      },
      "data_path": "entries",
-     "page_size": 15,
+     "page_size": 10,
      "select": "single",
      "select_key": "pid",
      "auto_select": false,

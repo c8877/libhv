@@ -255,7 +255,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 .ml4 { margin-left: 4px; }
 .hash { font-size: 11.5px; word-break: break-all; }
 .json {
-  margin: 0; max-height: 220px; overflow: auto; font-size: 12px;
+  margin: 0; font-size: 12px;
   white-space: pre-wrap; word-break: break-all;
 }
 .err { color: var(--el-color-danger); }

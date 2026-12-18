@@ -93,7 +93,7 @@ const char* kUi = R"JSON({
    "cards": [
     {
      "id": "net-sum",
-     "type": "stats",
+     "type": "kv",
      "title": "连接统计",
      "sub": "按协议计数，随下方连接表刷新；点连接行看完整地址、进程与 inode",
      "load": "snapshot",
@@ -101,6 +101,8 @@ const char* kUi = R"JSON({
       "scope": "all",
       "proc": false
      },
+     "columns": 5,
+     "span": 2,
      "items": [
       {
        "label": "TCP",
@@ -124,8 +126,7 @@ const char* kUi = R"JSON({
        "format": "time_ms"
       }
      ],
-     "region": "top",
-     "stats_cols": 5
+     "region": "top"
     },
     {
      "id": "net-conn",
@@ -133,7 +134,7 @@ const char* kUi = R"JSON({
      "title": "连接",
      "sub": "默认只看监听中的连接；点行看详情；需要看已建立/关闭的连点「连接范围 → 全部」",
      "load": "snapshot",
-     "page_size": 20,
+     "page_size": 10,
      "refresh_ms": 8000,
      "server_page": true,
      "default_variant": "tcp",
@@ -201,7 +202,7 @@ const char* kUi = R"JSON({
        "label": "TCP",
        "load_params": {
         "scope": "tcp",
-        "page_size": 20
+        "page_size": 10
        },
        "data_path": "tcp.entries",
        "columns": [
@@ -257,7 +258,7 @@ const char* kUi = R"JSON({
        "label": "UDP",
        "load_params": {
         "scope": "udp",
-        "page_size": 20
+        "page_size": 10
        },
        "data_path": "udp.entries",
        "columns": [
@@ -317,7 +318,7 @@ const char* kUi = R"JSON({
        "label": "UNIX",
        "load_params": {
         "scope": "unix",
-        "page_size": 20
+        "page_size": 10
        },
        "data_path": "unix.entries",
        "columns": [
@@ -424,7 +425,7 @@ const char* kUi = R"JSON({
      "title": "IPC",
      "sub": "System V 与 POSIX 的共享内存、消息队列、信号量",
      "load": "snapshot",
-     "page_size": 15,
+     "page_size": 10,
      "refresh_ms": 15000,
      "server_page": true,
      "default_variant": "shm",
@@ -477,7 +478,7 @@ const char* kUi = R"JSON({
        "load_params": {
         "scope": "ipc",
         "ipc_kind": "shm",
-        "page_size": 15
+        "page_size": 10
        },
        "data_path": "ipc.shm",
        "columns": [
@@ -531,7 +532,7 @@ const char* kUi = R"JSON({
        "load_params": {
         "scope": "ipc",
         "ipc_kind": "msg",
-        "page_size": 15
+        "page_size": 10
        },
        "data_path": "ipc.msg",
        "columns": [
@@ -585,7 +586,7 @@ const char* kUi = R"JSON({
        "load_params": {
         "scope": "ipc",
         "ipc_kind": "sem",
-        "page_size": 15
+        "page_size": 10
        },
        "data_path": "ipc.sem",
        "columns": [
@@ -634,7 +635,7 @@ const char* kUi = R"JSON({
        "load_params": {
         "scope": "ipc",
         "ipc_kind": "posix",
-        "page_size": 15
+        "page_size": 10
        },
        "data_path": "ipc.posix",
        "columns": [

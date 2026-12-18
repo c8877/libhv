@@ -148,8 +148,9 @@ function cardInfo(p) {
   // ---- 主机名表单（抽屉）预填当前值
   await p.locator('#tab-sysop-host').click()
   await p.waitForTimeout(1200)
-  const hstat = p.locator('.plg-stat').filter({ hasText: '主机名' }).first()
-  const host = (await hstat.locator('.el-statistic__number').innerText()).trim()
+  const host = (await p.locator('.plg-card').filter({
+    has: p.locator('.plg-card-t', { hasText: '系统概览' }),
+  }).first().locator('.el-descriptions__content').first().innerText()).trim()
   const hostCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: '修改主机名' }) }).first()
   await hostCard.locator('.plg-drawer-entry button').first().click()
   await p.waitForSelector('.plg-form-drawer:visible', { timeout: 8000 })

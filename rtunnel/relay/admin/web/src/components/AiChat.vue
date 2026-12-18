@@ -1078,8 +1078,6 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   font-size: 12px;
   white-space: pre-wrap;
-  max-height: 160px;
-  overflow: auto;
 }
 .tools { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
 .tool { display: flex; align-items: center; gap: 6px; font-size: 12px; }

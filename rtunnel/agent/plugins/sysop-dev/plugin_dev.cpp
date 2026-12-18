@@ -144,7 +144,7 @@ const char* kUi = R"JSON({
      "meta_key": "node",
      "load": "usb",
      "data_path": "rows",
-     "page_size": 12,
+     "page_size": 10,
      "refresh_ms": 10000,
      "columns": [
       {
@@ -235,7 +235,7 @@ const char* kUi = R"JSON({
       "auto_first": true,
       "placeholder": "选择芯片"
      },
-     "page_size": 20,
+     "page_size": 10,
      "action_width": 230,
      "columns": [
       {
@@ -444,7 +444,7 @@ const char* kUi = R"JSON({
      "sub": "每 5 秒刷新；断开会让管理连接中断；选中接口后连接表单会带入",
      "load": "wifi",
      "data_path": "interfaces",
-     "page_size": 8,
+     "page_size": 10,
      "refresh_ms": 5000,
      "action_width": 90,
      "columns": [
@@ -511,7 +511,7 @@ const char* kUi = R"JSON({
       "action": "scan"
      },
      "data_path": "scan",
-     "page_size": 12,
+     "page_size": 10,
      "columns": [
       {
        "key": "ssid",
@@ -601,7 +601,7 @@ const char* kUi = R"JSON({
      "sub": "ModemManager 报告的模块状态，5 秒刷新",
      "load": "modem",
      "data_path": "modems",
-     "page_size": 6,
+     "page_size": 10,
      "refresh_ms": 5000,
      "action_width": 90,
      "columns": [
@@ -674,7 +674,7 @@ const char* kUi = R"JSON({
      "sub": "蜂窝模块建出的网络接口，5 秒刷新",
      "load": "modem",
      "data_path": "interfaces",
-     "page_size": 8,
+     "page_size": 10,
      "refresh_ms": 5000,
      "columns": [
       {
@@ -756,7 +756,7 @@ const char* kUi = R"JSON({
      "sub": "状态每 5 秒刷新；上电/断电立即生效",
      "load": "ble",
      "data_path": "adapters",
-     "page_size": 6,
+     "page_size": 10,
      "refresh_ms": 5000,
      "action_width": 100,
      "columns": [
@@ -832,7 +832,7 @@ const char* kUi = R"JSON({
       "action": "scan"
      },
      "data_path": "devices",
-     "page_size": 12,
+     "page_size": 10,
      "columns": [
       {
        "key": "name",
@@ -866,7 +866,7 @@ const char* kUi = R"JSON({
      "sub": "来自 /dev/i2c-*；选中一条总线后在下方扫描从机地址",
      "load": "i2c",
      "data_path": "buses",
-     "page_size": 8,
+     "page_size": 10,
      "columns": [
       {
        "key": "bus",
@@ -896,7 +896,7 @@ const char* kUi = R"JSON({
      "sub": "选中上方总线后扫描从机地址；需要 i2cdetect",
      "load": "i2c",
      "data_path": "addresses",
-     "page_size": 12,
+     "page_size": 10,
      "columns": [
       {
        "key": "hex",
@@ -936,7 +936,7 @@ const char* kUi = R"JSON({
      "sub": "/dev/spidev*，按总线和片选编号",
      "load": "spi",
      "data_path": "devices",
-     "page_size": 12,
+     "page_size": 10,
      "columns": [
       {
        "key": "node",
@@ -969,7 +969,7 @@ const char* kUi = R"JSON({
      "sub": "/sys/class/spi_master 下的控制器与驱动",
      "load": "spi",
      "data_path": "masters",
-     "page_size": 8,
+     "page_size": 10,
      "columns": [
       {
        "key": "name",

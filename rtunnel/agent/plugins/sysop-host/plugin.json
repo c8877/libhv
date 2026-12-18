@@ -1,10 +1,10 @@
 {
   "id": "sysop-host",
   "name": "系统",
-  "version": "1.2.11",
+  "version": "1.2.12",
   "arch": "all",
   "description": "设备信息、主机名与时间、资源限制、崩溃转储、RTC",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "系统概览的长文本（发行版名称）改用紧凑字号，避免撑高整行指标卡"
+  "changelog": "系统概览与 core 配置改用 el-descriptions 展示，表格每页 10 行"
 }

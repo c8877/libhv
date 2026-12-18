@@ -35,7 +35,8 @@ const h = require('../lib/harness')
   const schema = await (await sysop('plugin_schema', { id: 'sysop-host' })).json()
   const nav = (schema.data && schema.data.schema && schema.data.schema.nav) || []
   h.check('schema 带分组', nav.length >= 1 && nav.some((g) => g.id === 'host'), nav.map((g) => g.id))
-  h.check('主机分组首屏是指标条', nav.some((g) => g.id === 'host' && (g.cards || []).some((c) => c.type === 'stats')), '')
+  h.check('主机分组首屏是键值描述', nav.some((g) => g.id === 'host' &&
+    (g.cards || []).some((c) => c.id === 'host-stats' && c.type === 'kv')), '')
 
   // 进程/网络已经从核心搬到插件：接口输出仍是原来的形状
   const procs = await (await sysop('plugin_call', { id: 'sysinfo-proc', op: 'list',
@@ -91,7 +92,7 @@ const h = require('../lib/harness')
   await p.waitForTimeout(1500)
   const cards = await p.locator('.plg-card-t').allInnerTexts()
   h.check('主机分组渲染概览卡片', cards.includes('系统概览'), cards)
-  h.check('指标条有主机名', (await p.locator('.plg-stats').first().innerText()).includes('主机名'), '')
+  h.check('概览描述有主机名', (await p.locator('.plg-card .el-descriptions').first().innerText()).includes('主机名'), '')
 
   // 一级页签平铺所有已安装插件，切换后各自都要有界面（不能只显示第一个）
   const plugTabs = p.locator('.plg-plugins .el-tabs__item')

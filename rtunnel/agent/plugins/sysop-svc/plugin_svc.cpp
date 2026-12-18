@@ -53,7 +53,7 @@ const char* kUi = R"JSON({
      "sub": "点选服务在右侧看日志；行内启停；状态每 5 秒刷新",
      "load": "svc_list",
      "data_path": "rows",
-     "page_size": 15,
+     "page_size": 10,
      "refresh_ms": 5000,
      "select": "single",
      "select_key": "unit",

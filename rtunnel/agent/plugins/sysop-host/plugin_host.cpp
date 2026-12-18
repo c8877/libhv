@@ -82,12 +82,12 @@ const char* kUi = R"JSON({
    "cards": [
     {
      "id": "host-stats",
-     "type": "stats",
+     "type": "kv",
      "title": "系统概览",
      "region": "top",
      "sub": "主机名/系统/内核/时区/RTC；手动刷新，不自动轮询",
      "load": "host",
-     "stats_cols": 4,
+     "columns": 2,
      "items": [
       {
        "label": "主机名",
@@ -96,8 +96,7 @@ const char* kUi = R"JSON({
       },
       {
        "label": "系统",
-       "key": "os",
-       "compact": true
+       "key": "os"
       },
       {
        "label": "内核",
@@ -246,7 +245,7 @@ const char* kUi = R"JSON({
      "empty": "读不到限制项（进程权限不足或已退出）",
      "load": "limits",
      "data_path": "rows",
-     "page_size": 12,
+     "page_size": 10,
      "columns": [
       {
        "key": "item",
@@ -336,10 +335,11 @@ const char* kUi = R"JSON({
     },
     {
      "id": "core-stats",
-     "type": "stats",
+     "type": "kv",
      "title": "core 配置",
      "sub": "core_pattern 与 systemd-coredump 的当前取值",
      "load": "coredump",
+     "columns": 2,
      "items": [
       {
        "label": "生成规则（core_pattern）",

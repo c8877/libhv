@@ -57,13 +57,13 @@
 | `filetree` | 设备文件管理（层级树 + 打开/属性/新建/移动/递归删除） | `ops{list,stat,read,mkdir,create,delete,move,usage}`、`root`、`max_read`（可选 `mount_from_sel`，不使用 `filter` 下拉） |
 | `stream` | 串口/实时输出这类持续字节流 | `stream.op`、`fields`（端口/波特率）、`allow_input` |
 | `chart` | 时间序列曲线（监控采样） | `config_op`、`points_op`、`latest_op`、`refresh_ms`、`storage_key`、`readonly_local` |
-| `stats` | 顶部概览指标条（数值+单位+占比条） | `items:[{label,key,format,unit,tone,percent_of,sub_key,sub_format}]`、`stats_cols` |
 | `console` | 工具台/日志/命令输出（等宽、复制、暂停、清空） | `fields`、`presets`、`submit`、`load`+`refresh_ms`、`result_path`、`result_meta` |
 | `html` | 预留，不鼓励 | — |
 
 约定：
 
 - 超过 100 行的列表用 `server_page`，插件自己排序分页；少量数据用本地分页即可。
+  所有表格每页固定 10 行（`el-pagination`），**禁止**用 `max-height` 把表格做成页内二次滚动。
 - 只有「选错也无害」的联动筛选才设 `auto_first`；扫描/探测类不要自动触发。
 - 依赖另一个下拉的表（I2C 扫地址、GPIO 选芯片）用 `filter`，选中值自动并进 `load` 参数。
 - 行内操作要有 `when` 条件（运行中才显示「停止」），避免一堆永远点不动的按钮。
@@ -90,7 +90,7 @@
 ### 3.1 页面原语（schema v3）
 
 渲染器只负责把 schema 落到 **Element Plus 现成组件** 上，不另做一套等价控件：
-卡片 `el-card`、指标条 `el-row/el-col + el-card + el-statistic`、用量/进度 `el-progress`、
+卡片 `el-card`、信息展示 `el-descriptions`（`kv`）、用量/进度 `el-progress`、
 回执与提示 `el-alert`、底部倒计时 `el-affix + el-alert`、分组切换 `el-segmented`、
 工具条 `el-form inline`、详情/表单抽屉 `el-drawer + el-descriptions/el-form`、
 折叠动效 `el-collapse-transition`。Element 没有对应能力的只有时间曲线（chart.js）、
@@ -115,11 +115,11 @@
   `el-space` + `el-button`；② 订阅型（`load` + `refresh_ms`, 可 `requires_sel`，适合服务日志）。
   输出文本取 `result_path`（缺省 `text`，数组按行拼接；没有文本字段时把结构化结果按 JSON 展示），
   输出区保留等宽 `pre`，刷新/清空/复制/暂停跟随用 `el-button`。
-- **统计条（`type: "stats"`）**：每项是 `el-col + el-card + el-statistic`（Element 负责标题/数值排版），
-  数值格式化沿用 `format`（`bytes/kbytes/duration/bool/tag/mono`）；长文本项写 `compact`（或内容超过 28 字自动启用）
-  改用紧凑字号并按词换行，避免撑高同排卡片；项写 `percent_of` 时用
-  `el-progress` 按两字段比值渲染进度条（`warn_at`/`danger_at` 着色），`sub_key` 用 `el-text`
-  显示次要数值。表格列与 stats 项都支持 `format: "progress"`（`el-progress` + `format` 文本）。
+- **键值（`type: "kv"`）**：信息展示统一用 `el-descriptions`（`columns` 控制列数，手机自动单列），
+  数值格式化沿用 `format`（`bytes/kbytes/duration/bool/tag/mono`）；项写 `percent_of` 时在描述格里用
+  `el-progress` 按两字段比值渲染进度条（`warn_at`/`danger_at` 着色），`sub_key`/`sub_format` 显示
+  总量等次要数值；`tone` 给数值上状态色。不要再做统计卡方块布局（`el-statistic` 卡片网格已移除）。
+  键值项与表格列都支持 `format: "progress"`（`el-progress` + `format` 文本）。
 - **回滚倒计时（`form.rollback`）**：危险配置提交成功且结果里有 `seconds_key`（缺省
   `rollback_sec`）时，`el-affix position="bottom"` 固定 `el-alert` 倒计时条，带 `keep_op` /
   `rollback_op` 两个具名按钮（`keep_text`/`rollback_text`/`confirm`），到期自动消失；成功后刷新本页卡片。
@@ -168,7 +168,7 @@
 ### 3.2 版本协商
 
 `kUi` 顶层写 `"schema_version": 4`（缺省按 1 处理；`chart`/`table.row_edit` 需要 2，
-`stats`/`console`/`row_detail`/选择联动/抽屉表单/`rollback` 需要 3，`filetree` 需要 4）。三层各管一段：
+`console`/`row_detail`/选择联动/抽屉表单/`rollback` 需要 3（`stats` 已并入 `kv`），`filetree` 需要 4）。三层各管一段：
 
 | 层 | 行为 |
 |---|---|
@@ -192,7 +192,8 @@
   只有一行胶囊的空间就给卡片。
 - 管理类页面的手机端与设备页同一套规则：表格主列合并（版本/大小/时间折进名称格）、
   次要列 `v-if="!isPhone"`、操作收进「更多」下拉、弹窗宽度 `isPhone ? '94%' : 'xxx px'`。
-- 表格 `max-height: 460`，超出内部滚动；分页固定在卡片底部右侧。
+- 表格不设 `max-height`，行数由 `el-pagination` 控制（每页 10 行）；分页固定在卡片底部右侧。
+  页面里不做小区域二次滚动，长输出/日志直接随页面展开。
 - 数字列右对齐（大小、百分比、端口计数），标识类用等宽字体（PID、地址、MAC、路径）。
 - 状态列用 `el-tag` 且按语义上色：运行/已启用绿、失败红、停止/禁用灰、未知黄。
 - 表格默认 `stripe`、`size=small`、`show-overflow-tooltip`；不要给每行加边框。

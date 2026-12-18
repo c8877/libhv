@@ -218,8 +218,6 @@ onMounted(load)
   position: sticky;
   top: 0;
   align-self: start;
-  max-height: calc(100vh - 96px);
-  overflow-y: auto;
   padding: 8px;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 10px;

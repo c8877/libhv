@@ -9,20 +9,17 @@ const h = require('../lib/harness')
 
   await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysop-host',
     { waitUntil: 'domcontentloaded' })
-  await p.waitForSelector('.plg-stats', { timeout: 30000 })
+  await p.waitForSelector('.plg-card .el-descriptions', { timeout: 30000 })
   await p.waitForTimeout(1500)
 
   // 单分组不再显示分组胶囊；首屏是概览指标条 + 抽屉式修改入口
   h.check('单分组不显示分组胶囊', (await p.locator('.plg-cats').count()) === 0, '')
   const statsCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: '系统概览' }) }).first()
-  const stats = (await statsCard.locator('.plg-stats').innerText()).replace(/\s+/g, ' ')
+  const stats = (await statsCard.locator('.el-descriptions').innerText()).replace(/\s+/g, ' ')
   h.check('概览含主机名/内核/时区/RTC', /主机名/.test(stats) && /内核/.test(stats) &&
     /时区/.test(stats) && /RTC/.test(stats), stats.slice(0, 160))
-  const compactCard = statsCard.locator('.plg-stat.plg-stat-compact')
-  const compactFont = await compactCard.locator('.el-statistic__number').first()
-    .evaluate((el) => parseFloat(getComputedStyle(el).fontSize)).catch(() => 0)
-  h.check('概览长文本使用紧凑字号', (await compactCard.count()) >= 1 && compactFont > 0 && compactFont <= 14,
-    { compact: await compactCard.count(), compactFont })
+  h.check('系统概览用 el-descriptions 展示',
+    (await statsCard.locator('.el-descriptions').count()) === 1 && (await statsCard.locator('.plg-stat').count()) === 0, '')
   h.check('首屏不再有常驻表单', (await p.locator('.plg-cards .el-form').count()) === 0, '')
 
   const titles = (await p.locator('.plg-cards > .plg-card .plg-card-t').allInnerTexts()).map((x) => x.trim())

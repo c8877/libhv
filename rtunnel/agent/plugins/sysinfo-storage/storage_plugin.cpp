@@ -219,7 +219,7 @@ const char* kUi = R"JSON({
      "sub": "容量每 15 秒刷新；选中挂载点后下方文件树以它为根",
      "load": "mounts",
      "data_path": "rows",
-     "page_size": 12,
+     "page_size": 10,
      "refresh_ms": 15000,
      "columns": [
       {

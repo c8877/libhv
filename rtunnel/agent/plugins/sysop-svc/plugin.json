@@ -1,10 +1,10 @@
 {
   "id": "sysop-svc",
   "name": "服务",
-  "version": "1.2.15",
+  "version": "1.2.16",
   "arch": "all",
   "description": "systemd 服务列表、启停与 journal 日志",
   "agent_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "界面改为服务列表与日志控制台主从布局"
+  "changelog": "服务表每页 10 行分页"
 }

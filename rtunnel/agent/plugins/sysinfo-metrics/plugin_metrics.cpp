@@ -1220,7 +1220,7 @@ const char* kUi = R"JSON({
      "sub": "系统指标、网卡流量与串口流量；默认收起，展开后点行内「添加」",
      "load": "candidates",
      "data_path": "items",
-     "page_size": 8,
+     "page_size": 10,
      "readonly_local": true,
      "columns": [
       {

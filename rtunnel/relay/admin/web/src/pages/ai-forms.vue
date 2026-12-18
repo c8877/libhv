@@ -390,8 +390,6 @@ onMounted(load)
 .hist-prompt {
   margin: 0 0 12px;
   padding: 10px;
-  max-height: 320px;
-  overflow: auto;
   white-space: pre-wrap;
   word-break: break-word;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;

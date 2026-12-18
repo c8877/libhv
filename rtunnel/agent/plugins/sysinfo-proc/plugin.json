@@ -1,10 +1,10 @@
 {
   "id": "sysinfo-proc",
   "name": "进程",
-  "version": "1.2.10",
+  "version": "1.2.11",
   "arch": "all",
   "description": "进程列表、详情与 CPU 采样缓存",
   "agent_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "界面改为监控统计条+主从进程详情抽屉，删除独立详情表单"
+  "changelog": "系统负载改用 el-descriptions 展示，进程表每页 10 行"
 }

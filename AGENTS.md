@@ -263,7 +263,8 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - AI 的平台知识写在 `rtunnel/relay/admin/backend/ai/prompt_library.md`（构建期嵌入）：**新增/修改平台能力时必须同步这份手册**，并保持 `## id | 关键词` 结构；内容指纹会自动让预热备忘失效。回答规则不要写回 `ai/ai_chat.cpp` 的大段字符串。
 - 设备详情的页签、系统运维分组、外设分组在 `src/shared/device-nav.js` 里只有一份：页面渲染与命令面板（`components/CommandPalette.vue`）都读它，加页签/分组时改这一处，别再在模板里手写列表。深链约定 `?tab=sysop&cat=dev&peri=i2c`。
 - 卡片内的加载/空/失败三态用 `components/AsyncState.vue`，不要各写 `el-skeleton` + `el-empty` + 灰字三套。
-- 插件 schema 原语也必须用 Element Plus 现成组件，不要自绘等价控件：卡片 `el-card`、指标条 `el-row/el-col + el-card + el-statistic`、进度/占比 `el-progress`（不确定进度用 `indeterminate`，文字用 `format`/`text-inside`）、回执与提示条 `el-alert`、底部倒计时条 `el-affix + el-alert`、分组切换 `el-segmented`、工具条 `el-form inline`、详情/表单 `el-drawer + el-descriptions/el-form`、折叠动效 `el-collapse-transition`。Element 确实没有的（chart.js 曲线、等宽输出 `pre`、自定义右键菜单）才在 `PluginCards.vue` 里保留最小封装并写明原因。
+- 插件 schema 原语也必须用 Element Plus 现成组件，不要自绘等价控件：卡片 `el-card`、信息展示 `el-descriptions`（`kv`）、进度/占比 `el-progress`（不确定进度用 `indeterminate`，文字用 `format`/`text-inside`）、回执与提示条 `el-alert`、底部倒计时条 `el-affix + el-alert`、分组切换 `el-segmented`、工具条 `el-form inline`、详情/表单 `el-drawer + el-descriptions/el-form`、折叠动效 `el-collapse-transition`。Element 确实没有的（chart.js 曲线、等宽输出 `pre`、自定义右键菜单）才在 `PluginCards.vue` 里保留最小封装并写明原因。
+- **禁止页内二次滚动**：页面/卡片的滚动容器只有 `.page`，`el-table` 不写 `max-height`，输出/日志 `pre` 不设 `max-height + overflow:auto`；表格统一用 `el-pagination` 每页 10 行，`npm run check:ui` 会拦截 `<el-table max-height>`。
 - agent 的阻塞任务分两组线程（`agent_workers.cpp`）：hi×2 跑服务列表/启停/日志，lo×1 跑 unit-file 清单与目录扫描；两个队列用同一个 cv，提交时必须 `notify_all`（`notify_one` 可能唤醒空队列的那个线程，表现为界面点了没反应）。服务动作一律 `--no-block`，enable/disable/mask 加 `--no-reload` 后后台补 daemon-reload，动作成功后就地 patch 列表缓存。
 
 - 设备页的页签栏与面板必须是同一套权限判断（`DeviceView` 的 `TAB_PERM` / `tabAllowed`）：

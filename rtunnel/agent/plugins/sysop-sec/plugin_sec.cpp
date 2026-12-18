@@ -69,12 +69,12 @@ const char* kUi = R"JSON({
    "cards": [
     {
      "id": "fw-kv",
-     "type": "stats",
+     "type": "kv",
      "title": "防火墙概览",
      "sub": "当前后端、能否编辑、链与规则数量；删除规则会立即生效",
      "load": "firewall",
      "load_params": {},
-     "columns": 2,
+     "columns": 4,
      "items": [
       {
        "label": "后端",
@@ -95,8 +95,7 @@ const char* kUi = R"JSON({
        "key": "rule_count"
       }
      ],
-     "region": "top",
-     "stats_cols": 4
+     "region": "top"
     },
     {
      "id": "fw-rules",
@@ -105,7 +104,7 @@ const char* kUi = R"JSON({
      "load": "firewall",
      "load_params": {},
      "data_path": "rules",
-     "page_size": 12,
+     "page_size": 10,
      "sub": "点规则行旁「删除」会立即生效；规则写法随后端不同",
      "empty": "没有可管理的规则（策略链只有默认动作；ufw/firewalld 的规则见下方原始输出）",
      "columns": [
@@ -210,7 +209,7 @@ const char* kUi = R"JSON({
      "meta_key": "name",
      "load": "users",
      "data_path": "users",
-     "page_size": 12,
+     "page_size": 10,
      "sub": "锁定/解锁需要读取 shadow（root 辅助服务），只对可读账号显示",
      "empty": "没有可显示的账号",
      "search": {

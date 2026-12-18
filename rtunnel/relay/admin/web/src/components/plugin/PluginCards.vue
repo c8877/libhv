@@ -50,36 +50,26 @@
 
       <el-collapse-transition>
       <div v-show="!st(c).collapsed" v-loading="st(c).loading" class="plg-card-body">
-        <template v-if="c.type === 'stats'">
-          <el-skeleton v-if="st(c).loading && !st(c).data" :rows="2" animated class="plg-skeleton" />
-          <el-row v-else :gutter="10" class="plg-stats"
-                  :justify="Number(c.stats_cols) === 5 ? 'space-between' : 'start'">
-            <el-col v-for="it in c.items || []" :key="it.key" class="plg-stat-col"
-                    :xs="12" :sm="statColSpan(c)" :md="statColSpan(c)" :lg="statColSpan(c)">
-              <el-card shadow="never" class="plg-stat"
-                       :class="[it.tone ? 'tone-' + it.tone : '', statCompact(c, it) ? 'plg-stat-compact' : '']"
-                       :body-style="{ padding: '10px 12px' }">
-                <el-statistic :title="it.label" :value="statText(c, it)" :value-style="statValueStyle(c, it)">
-                  <template v-if="it.unit" #suffix><span class="plg-stat-unit">{{ it.unit }}</span></template>
-                </el-statistic>
-                <el-progress v-if="it.percent_of || it.format === 'progress'" :percentage="statPct(c, it)"
-                             :show-text="false" :stroke-width="6" :color="pctColor(statPct(c, it), it)" class="plg-stat-bar" />
-                <el-text v-if="it.sub_key" type="info" size="small" class="plg-stat-s">
-                  {{ fmt(vget(st(c).data, it.sub_key), it.sub_format || it.format, it) }}
-                </el-text>
-              </el-card>
-            </el-col>
-          </el-row>
-        </template>
-
-        <template v-else-if="c.type === 'kv'">
+        <template v-if="c.type === 'kv'">
           <!-- 加载中显示骨架而不是一排「—」：一行横杠看起来像设备返回了空值 -->
           <el-skeleton v-if="st(c).loading && !st(c).data" :rows="Math.max(2, Math.ceil((c.items || []).length / kvColumns(c)))"
                        animated class="plg-skeleton" />
           <el-descriptions v-else :column="kvColumns(c)" :label-width="c.label_width || 108"
                            border size="small" class="plg-kv">
-            <el-descriptions-item v-for="it in c.items || []" :key="it.key" :label="it.label">
-              <span :class="{ mono: it.format === 'mono' }">{{ fmt(vget(st(c).data, it.key), it.format) }}</span>
+            <el-descriptions-item v-for="it in c.items || []" :key="it.key" :label="it.label" :span="it.span || 1">
+              <div v-if="it.percent_of || it.format === 'progress'" class="plg-kv-prog">
+                <div v-if="it.percent_of" class="plg-kv-val">
+                  <span :class="{ mono: it.format === 'mono' }" :style="kvToneStyle(it)">{{ kvItemText(c, it) }}</span>
+                  <span v-if="kvItemSub(c, it)" class="plg-kv-sub">/ {{ kvItemSub(c, it) }}</span>
+                </div>
+                <el-progress :percentage="statPct(c, it)" :stroke-width="6"
+                             :color="pctColor(statPct(c, it), it)"
+                             :format="() => statPct(c, it) + '%'" />
+              </div>
+              <template v-else>
+                <span :class="{ mono: it.format === 'mono' }" :style="kvToneStyle(it)">{{ kvItemText(c, it) }}</span>
+                <span v-if="kvItemSub(c, it)" class="plg-kv-sub">/ {{ kvItemSub(c, it) }}</span>
+              </template>
             </el-descriptions-item>
           </el-descriptions>
         </template>
@@ -115,7 +105,6 @@
             </el-popover>
           <el-table :data="pageRows(c)" size="small" stripe class="plg-table"
                     :style="phoneTableStyle(c)"
-                    :max-height="c.max_height || 460"
                     :default-sort="c.default_sort || undefined"
                     :highlight-current-row="!!c.select"
                     :row-class-name="({ row, rowIndex }) => tableRowClass(c, row, rowIndex)"
@@ -228,7 +217,7 @@
             </el-form-item>
           </el-form>
           <div class="plg-table-wrap">
-          <el-table :data="treeRows(c)" size="small" class="plg-table" :max-height="c.max_height || 420"
+          <el-table :data="treeRows(c)" size="small" class="plg-table"
                     :row-class-name="({ row }) => (row.t === 'd' ? 'plg-tree-dir' : 'plg-tree-file')"
                     @row-click="(row) => treeEnter(c, row)">
             <el-table-column v-for="col in columnsOf(c)" :key="col.key" :prop="col.key" :label="col.label"
@@ -251,6 +240,12 @@
             共 {{ treeInfo(c).entries }} 项 · {{ fmt(treeInfo(c).bytes, 'bytes') }}
             <template v-if="treeInfo(c).state === 'running'">· 扫描中，列表会继续刷新</template>
             <template v-else-if="treeInfo(c).truncated">· 结果已截断</template>
+          </div>
+          <div v-if="treeAllRows(c).length > pageSize(c)" class="plg-pager">
+            <el-pagination :layout="isPhone ? 'prev, pager, next' : 'total, prev, pager, next'"
+                           :pager-count="isPhone ? 3 : 7" :small="isPhone"
+                           :total="treeAllRows(c).length" :page-size="pageSize(c)" :current-page="st(c).page"
+                           @current-change="(p) => onPage(c, p)" />
           </div>
         </template>
 
@@ -391,6 +386,12 @@
                   </template>
                 </el-table-column>
               </el-table>
+              <div v-if="resultAllRows(c).length > pageSize(c)" class="plg-pager">
+                <el-pagination :layout="isPhone ? 'prev, pager, next' : 'total, prev, pager, next'"
+                               :pager-count="isPhone ? 3 : 7" :small="isPhone"
+                               :total="resultAllRows(c).length" :page-size="pageSize(c)" :current-page="st(c).page"
+                               @current-change="(p) => onPage(c, p)" />
+              </div>
               <div v-if="c.result_table.more_key && st(c).result[c.result_table.more_key]" class="plg-hint">
                 还有 {{ st(c).result[c.result_table.more_key] }} 条未显示，缩小范围再扫
               </div>
@@ -1383,34 +1384,20 @@ function pctNumber(v) {
   if (!Number.isFinite(n)) return 0
   return Math.max(0, Math.min(100, Math.round(n)))
 }
-// 指标条：数值格式化沿用插件 schema 的 fmt，展示交给 el-statistic / el-progress。
-function statText(c, it) {
+// 键值（el-descriptions）：数值格式化沿用插件 schema 的 fmt。
+function kvItemText(c, it) {
   return fmt(vget(st(c).data, it.key), it.format, it)
 }
-// 长文本（如发行版全称）用统计卡的大字号会撑高整行卡片，自动缩小并允许按词换行
-function statCompact(c, it) {
-  if (!it) return false
-  const t = statText(c, it)
-  return !!it.compact || (typeof t === 'string' && t.length > 28)
+function kvItemSub(c, it) {
+  if (!it.sub_key) return ''
+  return fmt(vget(st(c).data, it.sub_key), it.sub_format || it.format, it)
 }
-function statValueStyle(c, it) {
+function kvToneStyle(it) {
   const style = {}
-  if (it.format === 'mono') style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace'
   if (it.tone === 'danger') style.color = 'var(--el-color-danger)'
   else if (it.tone === 'warn' || it.tone === 'warning') style.color = 'var(--el-color-warning)'
   else if (it.tone === 'ok') style.color = 'var(--el-color-success)'
-  if (statCompact(c, it)) {
-    style.fontSize = '13px'
-    style.fontWeight = '500'
-    style.lineHeight = '1.5'
-    style.wordBreak = 'break-word'
-  }
   return style
-}
-function statColSpan(c) {
-  const n = Number(c.stats_cols)
-  if (n > 0 && n <= 24) return Math.max(1, Math.floor(24 / n))
-  return 6
 }
 
 function tagType(v) {
@@ -1443,11 +1430,16 @@ function showCard(c) {
   return !!textOf(c)
 }
 // 结构化结果的取数：默认 items，插件可改 result_table.path
-function resultRows(c) {
+function resultAllRows(c) {
   const t = c.result_table
   if (!t || !st(c).result) return []
   const v = vget(st(c).result, t.path || 'items')
   return Array.isArray(v) ? v : []
+}
+function resultRows(c) {
+  const all = resultAllRows(c)
+  const start = (st(c).page - 1) * pageSize(c)
+  return all.slice(start, start + pageSize(c))
 }
 // 结果行里的动作要按行判断：没有 when 表示每行都有；
 // 有 when（如 ssh_open=true）只在该行成立时出现，不能整列都挂上。
@@ -1527,6 +1519,7 @@ async function cancelResult(c) {
     const q = c.result_op || c.submit
     const t = await call(q, resultParams(c, s.resultParams))
     if (t && t.ok === true) {
+      s.page = 1
       s.result = t.data || {}
       if (resultFinished(c)) stopResult(c)
     }
@@ -1629,7 +1622,7 @@ function directChild(base, p) {
   const rel = p.slice(root.length + 1)
   return rel !== '' && rel.indexOf('/') < 0
 }
-function treeRows(c) {
+function treeAllRows(c) {
   const d = st(c).data || {}
   const base = (st(c).treePath || treeRoot(c) || '').replace(/\/$/, '') || '/'
   const rows = (d.nodes || [])
@@ -1649,6 +1642,11 @@ function treeRows(c) {
   // 目录在前、文件在后，各自按大小降序；du 口径下这一层最大的子树/文件一眼可见
   rows.sort((a, b) => (a.__file ? 1 : 0) - (b.__file ? 1 : 0) || (Number(b.b) || 0) - (Number(a.b) || 0))
   return rows
+}
+function treeRows(c) {
+  const all = treeAllRows(c)
+  const start = (st(c).page - 1) * pageSize(c)
+  return all.slice(start, start + pageSize(c))
 }
 function treeInfo(c) {
   const d = st(c).data || {}
@@ -1687,6 +1685,7 @@ function treeUp(c) {
   const sel = s.filter || (c.load_params && c.load_params.mount) || '/'
   const mount = String(sel).replace(/\/$/, '') || '/'
   const cur = (s.treePath || '').replace(/\/$/, '')
+  s.page = 1
   if (!cur || cur === mount) {
     s.treePath = ''
     return loadCard(c)
@@ -1704,10 +1703,13 @@ function treeStart(c) {
     return
   }
   s.started = true
+  s.page = 1
   loadCard(c)
 }
 function treeRescan(c) {
-  st(c).started = true
+  const s = st(c)
+  s.started = true
+  s.page = 1
   loadCard(c, { force: 1 })
 }
 // 扫描中：排队/启动/运行都算忙，才给「取消」
@@ -1732,6 +1734,7 @@ async function cancelTree(c) {
     stopTimer(refreshTimers, cardKey(c))
     s.started = false
     s.treePath = ''
+    s.page = 1
     s.data = null
     s.loading = false
     setReceipt(c, true, '已取消扫描')
@@ -1795,7 +1798,9 @@ function syncSelection(c) {
   if (c.auto_select && !selection.row) onSelectRow(c, list[0])
 }
 
-function pageSize(c) { return Number(c.page_size) || 20 }
+// 统一每页 10 行：页面内不做二次滚动，超出用分页。
+const PAGE_SIZE = 10
+function pageSize() { return PAGE_SIZE }
 function tableSkeletonRows(c) { return Math.min(pageSize(c), 8) }
 // 服务端分页时 total 由插件给出（不同接口字段不同：matched / total / …）
 // 某些列在非 root 下整列为空（网络快照的进程/PID）：整列隐藏，比一列—好看
@@ -1895,16 +1900,15 @@ function pageRows(c) {
         : String(y).localeCompare(String(x))
     })
   }
-  if (c.server_page || !c.page_size) return arr
+  if (c.server_page) return arr
   const start = (s.page - 1) * pageSize(c)
   return arr.slice(start, start + pageSize(c))
 }
 function onSort(c, e) {
   const s = st(c)
   s.sort = e && e.order ? { prop: e.prop, order: e.order } : null
-  if (!c.server_page) return
   s.page = 1
-  loadCard(c)
+  if (c.server_page) loadCard(c)
 }
 function onPage(c, p) {
   st(c).page = p
@@ -1919,7 +1923,7 @@ const spanOf = computed(() => {
   const base = (c) => {
     if (c.span === 1 || c.span === 2) return Number(c.span)
     const t = c.type || ''
-    if (t === 'table' || t === 'tree' || t === 'filetree' || t === 'stream' || t === 'text' || t === 'stats' || t === 'console') return 2
+    if (t === 'table' || t === 'tree' || t === 'filetree' || t === 'stream' || t === 'text' || t === 'console') return 2
     if (t === 'kv') return (c.items || []).length > 6 ? 2 : 1
     if (t === 'form') return (c.fields || []).length >= 6 ? 2 : 1
     return 1
@@ -2692,6 +2696,7 @@ async function submitParams(c, params, confirm) {
     if (formDlg.card === c && !c.show_result) formDlg.open = false
     if (c.rollback) startRollback(c, params, r.data || {})
     if (c.show_result) {
+      s.page = 1
       st(c).result = r.data || {}
       s.resultParams = params
       s.resultPaused = false
@@ -3430,7 +3435,7 @@ onBeforeUnmount(() => {
 .plg-hint { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
 .plg-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
 .plg-text { white-space: pre-wrap; line-height: 1.7; font-size: 13px; }
-.plg-pre { margin: 0; padding: 10px; background: var(--el-fill-color-light); border-radius: 6px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; max-height: 460px; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.plg-pre { margin: 0; padding: 10px; background: var(--el-fill-color-light); border-radius: 6px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .plg-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .plg-actions-hint { margin-top: 6px; }
 .plg-table-hint { margin-top: 6px; }
@@ -3438,7 +3443,7 @@ onBeforeUnmount(() => {
 .plg-stream-bar { margin-bottom: 2px; }
 .plg-stream-sel { width: 180px; }
 .plg-stream-num { width: 130px; }
-.plg-stream-out { min-height: 220px; max-height: 420px; margin-bottom: 8px; }
+.plg-stream-out { min-height: 220px; margin-bottom: 8px; }
 .plg-stream-in { display: flex; gap: 8px; align-items: center; }
 .plg-result-h { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -3489,17 +3494,10 @@ onBeforeUnmount(() => {
   .plg-cards.plg-has-side > .region-main,
   .plg-cards.plg-has-side > .region-side { grid-column: 1; }
 }
-/* 指标条：布局/数值由 el-row+el-col / el-card / el-statistic 完成，这里只补间距与字号 */
-.plg-stats { margin-bottom: 2px; }
-.plg-stat-col { margin-bottom: 10px; min-width: 0; }
-.plg-stat { height: 100%; }
-.plg-stat :deep(.el-statistic__head) { font-size: 12px; color: var(--el-text-color-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.plg-stat :deep(.el-statistic__number) { font-size: 18px; font-weight: 650; line-height: 1.35; word-break: break-all; }
-.plg-stat-unit { margin-left: 2px; font-size: 12px; font-weight: 400; color: var(--el-text-color-secondary); }
-.plg-stat-s { display: block; margin-top: 2px; }
-.plg-stat-bar { margin-top: 6px; }
-/* 长文本指标：保持卡片高度紧凑，不把同排其它指标一起撑高 */
-.plg-stat-compact :deep(.el-statistic__number) { word-break: break-word; }
+/* 键值里的占比：数值/总量一行，el-progress 负责条与百分比文字 */
+.plg-kv-prog { display: flex; flex-direction: column; gap: 4px; min-width: 160px; }
+.plg-kv-val { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.plg-kv-sub { color: var(--el-text-color-secondary); font-size: 12px; }
 /* 表格里的占比条：el-progress 自带文本与条 */
 .plg-prog { width: 100%; }
 /* 选中行高亮（列表驱动右侧详情/日志） */
@@ -3511,7 +3509,7 @@ onBeforeUnmount(() => {
 .plg-console-num { width: 110px; }
 .plg-console-presets { width: 100%; margin-bottom: 8px; }
 .plg-console-head { gap: 8px; margin: 8px 0 6px; }
-.plg-console-out { max-height: 420px; margin: 0; white-space: pre; overflow: auto; }
+.plg-console-out { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .plg-console-empty { padding: 18px 0; text-align: center; }
 /* 抽屉入口、抽屉表单 */
 .plg-drawer-entry { gap: 8px; min-height: 32px; flex-wrap: nowrap; }
@@ -3519,7 +3517,6 @@ onBeforeUnmount(() => {
 .plg-drawer-acts { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .plg-detail-body { min-height: 120px; }
 .plg-drawer-result { margin-top: 10px; }
-.plg-drawer-result .plg-pre { max-height: 220px; overflow: auto; }
 
 /* 底部固定回滚条：el-affix 负责固定，el-alert 负责提示样式 */
 .plg-rollbar { width: min(720px, calc(100vw - 24px)); margin: 0 auto; }

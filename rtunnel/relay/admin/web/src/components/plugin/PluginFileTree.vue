@@ -34,11 +34,10 @@
       <div v-loading="treeLoading" class="ft-tree-wrap" @scroll="closeCtxMenu"
            @click.capture="onTableClickCapture"
            @contextmenu.prevent.stop="openDirMenu($event)">
-        <el-table ref="tableRef" :data="treeData" row-key="path"
+        <el-table ref="tableRef" :data="pagedTreeData" row-key="path"
                   :tree-props="{ children: 'children', hasChildren: 'hasChildren', checkStrictly: true }"
                   lazy :load="loadChildren"
                   size="small" stripe highlight-current-row
-                  :max-height="isPhone ? 420 : 520"
                   class="ft-table"
                   :aria-label="'文件列表：' + currentPath"
                   @sort-change="onSortChange"
@@ -177,6 +176,12 @@
           </el-dropdown-menu>
         </template>
       </el-dropdown>
+      <div v-if="treeData.length > PAGE_SIZE" class="ft-pager">
+        <el-pagination :layout="isPhone ? 'prev, pager, next' : 'total, prev, pager, next'"
+                       :pager-count="isPhone ? 3 : 7" :small="isPhone"
+                       :total="treeData.length" :page-size="PAGE_SIZE" :current-page="treePage"
+                       @current-change="(p) => { treePage = p }" />
+      </div>
       <div class="plg-hint ft-foot" @contextmenu.prevent.stop="openDirMenu($event)">
         共 {{ treeTotal }} 项<template v-if="treeTruncated">（仅显示前 {{ treeData.length }} 项）</template>
         <template v-if="selectedRows.length"> · 已选 {{ selectedRows.length }} 项</template>
@@ -367,9 +372,12 @@ const viewModes = [
   { label: '尾部', value: 'tail' },
 ]
 
+const PAGE_SIZE = 10
 const tableRef = ref(null)
 const nameInput = ref(null)
 const treeData = ref([])
+const treePage = ref(1)
+const pagedTreeData = computed(() => treeData.value.slice((treePage.value - 1) * PAGE_SIZE, treePage.value * PAGE_SIZE))
 const treeLoading = ref(false)
 const treeErr = ref('')
 const treeTotal = ref(0)
@@ -735,6 +743,7 @@ function onSortChange(e) {
   applySort()
 }
 function applySort() {
+  treePage.value = 1
   treeData.value = sortRows(treeData.value)
   for (const [path, rows] of dirChildren.entries()) {
     const sorted = sortRows(rows)
@@ -821,6 +830,7 @@ async function loadRoot(path) {
     return
   }
   const seq = ++loadSeq
+  treePage.value = 1
   treeLoading.value = true
   try {
     const d = await fetchDir(target)
@@ -1354,7 +1364,7 @@ initRoot()
 .ft-viewer-path { word-break: break-all; }
 .ft-viewer-meta { display: flex; gap: 6px; flex-wrap: wrap; }
 .ft-viewer-body { min-height: 220px; }
-.ft-viewer-pre { max-height: calc(100vh - 260px); overflow: auto; }
+.ft-pager { display: flex; justify-content: center; margin-top: 8px; }
 .ft-attr-head { display: flex; align-items: center; gap: 8px; margin: 2px 0 12px; min-width: 0; }
 .ft-attr-ico { font-size: 24px; color: var(--el-color-warning); flex: none; }
 .ft-attr-name { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

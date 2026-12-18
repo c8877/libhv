@@ -340,7 +340,7 @@
           {{ (scanResult.duration_ms / 1000).toFixed(1) }} 秒 ·
           找到 {{ scanResult.items.length }} 台
         </div>
-        <el-table :data="scanResult.items" size="small" max-height="320">
+        <el-table :data="scanItems" size="small">
           <el-table-column label="地址" width="150">
             <template #default="{ row }"><span class="mono">{{ row.host }}</span></template>
           </el-table-column>
@@ -370,6 +370,11 @@
             <el-empty description="这个网段没有开着该端口的主机" :image-size="60" />
           </template>
         </el-table>
+        <div v-if="(scanResult.items || []).length > PAGE_SIZE" class="scan-pager">
+          <el-pagination layout="total, prev, pager, next" :total="scanResult.items.length"
+                         :page-size="PAGE_SIZE" :current-page="scanPage"
+                         @current-change="(p) => { scanPage = p }" />
+        </div>
       </template>
     </el-dialog>
 
@@ -702,6 +707,10 @@ const scanning = ref(false)
 const scanError = ref('')
 const scanResult = ref(null)
 const scanForm = reactive({ cidr: '', port: 22 })
+const PAGE_SIZE = 10
+const scanPage = ref(1)
+const scanItems = computed(() => ((scanResult.value && scanResult.value.items) || [])
+  .slice((scanPage.value - 1) * PAGE_SIZE, scanPage.value * PAGE_SIZE))
 
 // 用已选主机（或第一台）的 /24 当默认网段，省得手敲
 function guessCidr() {
@@ -727,6 +736,7 @@ async function doScan() {
   scanError.value = ''
   scanResult.value = null
   try {
+    scanPage.value = 1
     scanResult.value = await Api.post('/api/v1/deploy/scan', { cidr, port: scanForm.port })
     if (scanResult.value.items.length === 0) ElMessage.info('这个网段没有开着该端口的主机')
   } catch (e) {
@@ -1063,14 +1073,13 @@ onBeforeUnmount(() => {
 .scan-form { margin-bottom: 4px; }
 .scan-hint { line-height: 1.7; margin-bottom: 12px; }
 .scan-sum { margin: 4px 0 10px; }
+.scan-pager { display: flex; justify-content: flex-end; margin-top: 8px; }
 .log {
   background: var(--el-fill-color-light);
   border-radius: 8px;
   padding: 12px;
   font-size: 12px;
   line-height: 1.7;
-  max-height: calc(100vh - 340px);
-  overflow: auto;
   white-space: pre-wrap;
   word-break: break-all;
 }
@@ -1086,6 +1095,5 @@ onBeforeUnmount(() => {
   .sec .muted { flex: 1 0 100%; margin-left: 26px; line-height: 1.6; }
   /* 开关后面的说明单独一行，避免在窄屏上被挤成零碎几段 */
   .unit { flex: 1 0 100%; margin: 4px 0 0; line-height: 1.6; }
-  .log { max-height: 46vh; }
 }
 </style>

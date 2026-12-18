@@ -86,6 +86,13 @@ const rules = [
     what: '用 el-check-tag 拼切换按钮组',
     fix: '改用 el-segmented（分组切换/单选分段）',
   },
+  {
+    id: 'table-inner-scroll',
+    scope: 'template',
+    re: /<el-table\b[^>]*\b:?max-height\s*=/g,
+    what: '表格固定高度后在页内二次滚动',
+    fix: '去掉 max-height，按每页 10 行分页（el-pagination）',
+  },
 ]
 
 function walk(dir) {

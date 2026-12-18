@@ -193,7 +193,7 @@ onMounted(load)
 .sub { font-size: 11px; color: var(--el-text-color-secondary); }
 .dlg-tip { font-size: 12px; margin-bottom: 10px; }
 .pad { padding: 12px; }
-.grp-list { display: flex; flex-direction: column; max-height: 50vh; overflow: auto; }
+.grp-list { display: flex; flex-direction: column; }
 .grp-item { height: auto; margin: 0; padding: 6px 0; }
 .grp-item b { margin-right: 8px; }
 .ml6 { margin-left: 6px; }

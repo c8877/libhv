@@ -111,7 +111,7 @@ const char* kUi = R"JSON({
       "scope": "link"
      },
      "data_path": "rows",
-     "page_size": 12,
+     "page_size": 10,
      "refresh_ms": 5000,
      "select": "single",
      "select_key": "ifname",
@@ -281,7 +281,7 @@ const char* kUi = R"JSON({
       "scope": "addr"
      },
      "data_path": "rows",
-     "page_size": 12,
+     "page_size": 10,
      "sel_filter": "ifname",
      "columns": [
       {
@@ -343,7 +343,7 @@ const char* kUi = R"JSON({
       "scope": "route"
      },
      "data_path": "rows",
-     "page_size": 12,
+     "page_size": 10,
      "sel_filter": "ifname",
      "columns": [
       {
@@ -406,7 +406,7 @@ const char* kUi = R"JSON({
       "scope": "neigh"
      },
      "data_path": "rows",
-     "page_size": 12,
+     "page_size": 10,
      "sel_filter": "ifname",
      "columns": [
       {

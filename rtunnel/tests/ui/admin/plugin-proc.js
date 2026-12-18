@@ -11,17 +11,26 @@ const h = require('../lib/harness')
     { waitUntil: 'domcontentloaded' })
   await p.waitForSelector('.plg-plugins', { timeout: 30000 })
   await p.locator('#tab-sysinfo-proc').click()
-  await p.waitForSelector('.plg-stats', { timeout: 20000 })
+  await p.waitForSelector('.plg-card .el-descriptions', { timeout: 20000 })
   await p.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 20000 })
   await p.waitForTimeout(800)
 
-  // 顶部指标条：进程总数/内存/负载
-  const stats = (await p.locator('.plg-stats').innerText()).replace(/\s+/g, ' ')
-  h.check('顶部指标条有进程数与负载', /进程总数/.test(stats) && /负载/.test(stats) && /内存/.test(stats), stats.slice(0, 140))
-  h.check('内存有占比进度条', (await p.locator('.plg-stat .el-progress').count()) > 0, '')
+  // 顶部概览：el-descriptions 展示进程总数/内存/负载
+  const sumCard = p.locator('.plg-card').filter({ has: p.locator('.plg-card-t', { hasText: '系统负载' }) }).first()
+  const stats = (await sumCard.locator('.el-descriptions').innerText()).replace(/\s+/g, ' ')
+  h.check('顶部概览有进程数与负载', /进程总数/.test(stats) && /负载/.test(stats) && /内存/.test(stats), stats.slice(0, 140))
+  h.check('内存有占比进度条', (await sumCard.locator('.el-progress').count()) > 0, '')
 
   const rows = await p.locator('.plg-card .plg-table tbody tr').count()
-  h.check('进程表有行', rows > 10, rows)
+  h.check('进程表默认每页 10 行', rows > 0 && rows <= 10, rows)
+  const pagerText = (await p.locator('.plg-card .plg-pager').innerText().catch(() => '')).replace(/\s+/g, ' ')
+  const total = Number((pagerText.match(/共\s*(\d+)\s*条/) || [])[1] || 0)
+  h.check('进程表超过 10 行时出现分页', total > 10, pagerText)
+  const noInnerScroll = await p.locator('.plg-card .plg-table').first().evaluate((el) => {
+    const wrap = el.querySelector('.el-table__body-wrapper')
+    return !!wrap && wrap.scrollHeight <= wrap.clientHeight + 2
+  })
+  h.check('进程表表格不内部滚动', noInnerScroll, '')
   const head = await p.locator('.plg-card .plg-table thead').first().innerText()
   h.check('进程表列有 pid/用户/状态/启动时间', /PID/.test(head) && /用户/.test(head) && /状态/.test(head) && /启动时间/.test(head), head)
 

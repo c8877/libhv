@@ -265,7 +265,7 @@ onBeforeUnmount(stopPoll)
 .dd-job { margin-top: 6px; border-top: 1px solid var(--el-border-color-lighter); padding-top: 10px; }
 .dd-job-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
 .dd-log {
-  margin: 0; max-height: 220px; overflow: auto; padding: 8px 10px; font-size: 12px;
+  margin: 0; padding: 8px 10px; font-size: 12px;
   line-height: 1.6; background: var(--el-fill-color-light); border-radius: 6px; white-space: pre-wrap;
 }
 .dd-err { margin-top: 8px; color: #ef4444; font-size: 12.5px; }

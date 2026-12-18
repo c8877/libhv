@@ -73,7 +73,7 @@ const h = require('../lib/harness')
   await open('sysinfo-proc', 3000)
   const procW = await p.$$eval('.plg-cards > .plg-card', (els) => els.map((e) => Math.round(e.getBoundingClientRect().width)))
   h.check('进程页概览条与进程表整行', procW.length >= 2 && procW[0] > 700 && procW[1] > 700, procW)
-  h.check('进程概览是指标条', (await p.locator('.plg-card').first().locator('.plg-stat').count()) > 0, '')
+  h.check('进程概览用 el-descriptions 展示', (await p.locator('.plg-card').first().locator('.el-descriptions').count()) > 0, '')
   await h.shot(p, 'grid-proc')
 
   // 手机宽度：单列、表格可横向滚动

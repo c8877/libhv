@@ -122,7 +122,7 @@ schema）、`PluginView.vue` / `PluginCards.vue` 的渲染能力、`tests/ui/adm
 └ 底部/顶部常驻条（可选）：倒计时回滚、危险操作确认、全局动作 ┘
 ```
 
-- **首屏回答「现在怎样」**：用 `stats`/`usage`/状态卡呈现，而不是 kv 文字表。
+- **首屏回答「现在怎样」**：用 `kv`（`el-descriptions`）/`usage`/状态卡呈现；信息展示用 `el-descriptions`，不做统计卡方块。
 - **选中即绑定**：列表行点击/选中产生一个 `selection`（行对象），同页其它区域
   可以 `$sel.<field>` 引用它，详情/操作跟着切换；不再让用户在同页第二个下拉里重选。
 - **写入按需出现**：修改类 `form` 不默认占位，而是作为某个对象/按钮的
@@ -153,7 +153,7 @@ Element 组件实现。
 | 原语 | 形态 | 解决什么 | 建议 schema |
 |---|---|---|---|
 | `layout`（页面级） | `stack`（现状）/ `split` / `grid` | 主区 + 侧区；概览条与主体分区 | 顶层 `layout: {type:"split", main:"...", side:"..."}` 或卡片 `region: "main"|"side"|"top"|"bar"`；默认仍为纵向 |
-| `stats` 卡 | 指标块（值+单位+图标+色调+可选迷你趋势） | 替换大段 kv：CPU/内存/负载、连接数、分区用量 | `type:"stats", items:[{label,key,unit,format,tone,icon}]` |
+| `kv` 描述 | `el-descriptions` 键值表（值+单位+占比进度/色调） | CPU/内存/负载、连接数、主机信息；不再用统计卡方块 | `type:"kv", items:[{label,key,format,tone,percent_of,sub_key}]` |
 | `table.row_detail` | 行点击/「详情」打开右侧抽屉或侧栏，复用 kv/text 渲染 | 服务↔日志、进程↔详情、接口↔地址、USB↔属性 | `row_detail:{title, op, params:{pid:"$row.pid"}, fields 或 load, sections:[{type:"kv"|"text"|"table", ...}]}` |
 | `selection` 绑定 | 列表选中行写入页面选择态，其它卡/抽屉引用 `$sel.*` | 扫到的 Wi-Fi → 连接表单预填；选中分区 → 树根路径；选中服务 → 日志 | 表格 `select:"single"`；卡片 `load_params` / 表单 `default_from` 支持 `$sel.x` |
 | `drawer_form`（动作表单） | 按钮/行操作打开抽屉表单，不常驻页面 | 主机名/时间/添加地址/路由/改名/限制/规则等「改一个对象」 | 卡片 `trigger:{label, type:"form", op, fields, default_from, confirm}` 或表单 `display:"drawer"`，由卡片头按钮打开 |

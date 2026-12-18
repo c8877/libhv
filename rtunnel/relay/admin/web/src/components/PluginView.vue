@@ -861,5 +861,5 @@ defineExpose({ reload: loadList })
 .upg-log { margin-bottom: 12px; }
 .upg-log-body { margin-top: 6px; padding: 10px 12px; border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px; background: var(--el-fill-color-lighter); white-space: pre-line;
-  font-size: 13px; max-height: 140px; overflow: auto; }
+  font-size: 13px; }
 </style>
