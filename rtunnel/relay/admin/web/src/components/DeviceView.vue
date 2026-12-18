@@ -370,27 +370,21 @@
               <el-descriptions-item label="启动参数">
                 <code class="args">{{ sys.args || '—' }}</code>
               </el-descriptions-item>
+              <el-descriptions-item label="运行时配置">
+                <code class="mono">{{ sys.caps.config_file || '—' }}</code>
+                <el-tag v-if="sys.caps.config_loaded" size="small" type="success" effect="plain" class="caps-cfg-tag">已从文件加载</el-tag>
+                <el-tag v-else size="small" type="warning" effect="plain" class="caps-cfg-tag">使用命令行参数</el-tag>
+                <span class="muted caps-cfg-ver">agent {{ sys.caps.version || '—' }}</span>
+              </el-descriptions-item>
               <el-descriptions-item label="能力">
                 <span class="chips" :class="{ clickable: !isLocal }" :title="isLocal ? '' : '点击配置能力'"
                       @click="openCaps">
                   <el-tag v-for="c in capsChips" :key="c" size="small" effect="plain">{{ c }}</el-tag>
                   <span v-if="!capsChips.length" class="muted">—</span>
+                  <span v-if="!isLocal" class="caps-edit-hint">点击配置</span>
                 </span>
               </el-descriptions-item>
             </el-descriptions>
-            <div v-if="sys" class="caps-edit" :class="{ clickable: !isLocal }"
-                 :title="isLocal ? '' : '点击配置能力'" @click="openCaps">
-                <div class="caps-runtime">
-                  <span class="muted">运行时配置</span>
-                  <code class="mono">{{ sys.caps.config_file || '—' }}</code>
-                  <el-tag v-if="sys.caps.config_loaded" size="small" type="success" effect="plain">已从文件加载</el-tag>
-                  <el-tag v-else size="small" type="warning" effect="plain">使用命令行参数</el-tag>
-                  <span class="muted">agent {{ sys.caps.version || '—' }}</span>
-                  <span class="spacer" />
-                  <el-button link size="small" :loading="capsRefreshing" @click.stop="refreshCaps">刷新运行时</el-button>
-                  <el-button v-if="!isLocal" size="small" @click.stop="openCaps">编辑配置</el-button>
-                </div>
-            </div>
           </div>
           <el-skeleton v-else :rows="3" animated />
 
@@ -888,7 +882,6 @@ const dictTtys = ref([])
 const portsRaw = ref('')
 const allowTtyOpen = ref(false)
 const allowTtyInput = ref('')
-const capsRefreshing = ref(false)
 
 const disks = computed(() => {
   const mounts = (sys.value && sys.value.mounts) || []
@@ -1499,20 +1492,6 @@ function fillCapsFromSys() {
   capsBaseline.value = capsSnapshot()
 }
 
-// 能力配置以 agent 的 sysinfo 为准：强制拉全量后重新填充
-async function refreshCaps() {
-  capsRefreshing.value = true
-  try {
-    sysFull = false
-    sysCached.value = false
-    await loadSysinfo(true)
-    fillCapsFromSys()
-    await loadDicts()
-  } finally {
-    capsRefreshing.value = false
-  }
-}
-
 async function saveCaps() {
   let ports = []
   if (canCaps.value) {
@@ -1901,16 +1880,11 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 .caps-kv .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .caps-kv .chips.clickable { cursor: pointer; }
 .caps-kv .chips.clickable:hover :deep(.el-tag) { border-color: var(--el-color-primary); color: var(--el-color-primary); }
+.caps-kv .chips.clickable:hover .caps-edit-hint { color: var(--el-color-primary); }
+.caps-edit-hint { font-size: 12px; color: var(--el-text-color-secondary); }
+.caps-cfg-tag { margin-left: 6px; }
+.caps-cfg-ver { margin-left: 8px; font-size: 12px; }
 .args { font-size: 12px; color: var(--el-text-color-regular); white-space: pre-wrap; word-break: break-all; }
-.caps-edit {
-  margin-top: 12px;
-  padding: 12px 12px 14px;
-  background: var(--el-fill-color-lighter);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-}
-.caps-edit.clickable { cursor: pointer; }
-.caps-edit.clickable:hover { border-color: var(--el-color-primary-light-5); }
 .caps-drawer :deep(.el-drawer__header) { margin: 0; padding: 14px 20px 12px; border-bottom: 1px solid var(--el-border-color-lighter); align-items: flex-start; }
 .caps-drawer :deep(.el-drawer__body) { padding: 14px 20px; }
 .caps-drawer :deep(.el-drawer__footer) { padding: 10px 20px 12px; border-top: 1px solid var(--el-border-color-lighter); }
@@ -1919,9 +1893,6 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 .caps-dh-m { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 12px; color: var(--el-text-color-secondary); }
 .caps-dh-m code { padding: 1px 6px; border-radius: 4px; background: var(--el-fill-color-light); }
 .caps-form { max-width: 100%; }
-.caps-runtime { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; font-size: 12px; }
-.caps-runtime code { padding: 1px 6px; border-radius: 4px; background: var(--el-fill-color-light); }
-.caps-runtime .spacer { flex: 1; }
 .caps-grid { display: flex; flex-direction: column; gap: 16px; align-items: stretch; }
 .caps-sec { padding-top: 14px; border-top: 1px solid var(--el-border-color-lighter); }
 .caps-sec:first-child { padding-top: 0; border-top: 0; }

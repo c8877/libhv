@@ -111,7 +111,8 @@ const h = require('../lib/harness')
   // ---- 能力：只读 ----
   await tab('能力')
   await p.waitForTimeout(600)
-  h.check('本地页能力只读', (await p.locator('.caps-runtime button', { hasText: '编辑配置' }).count()) === 0)
+  h.check('本地页能力只读', (await p.locator('.caps-kv .chips.clickable').count()) === 0 &&
+    (await p.locator('.caps-edit-hint').count()) === 0)
   h.check('本地页无能力编辑表单', (await p.locator('.caps-grid').count()) === 0)
   await p.locator('.caps-kv .chips').click()
   await p.waitForTimeout(400)
