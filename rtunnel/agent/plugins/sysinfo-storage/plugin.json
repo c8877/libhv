@@ -1,10 +1,10 @@
 {
   "id": "sysinfo-storage",
   "name": "存储",
-  "version": "1.3.12",
+  "version": "1.3.13",
   "arch": "all",
   "description": "挂载点容量、目录占用统计与设备文件管理（复用设备「文件」页签前端）",
   "agent_min": "1.6.167",
   "default_enabled": true,
-  "changelog": "文件页改为直接复用设备详情「文件」页签的 FileManagerCard，不再使用独立文件树"
+  "changelog": "点击挂载点行可把文件管理根目录切到该挂载点路径"
 }

@@ -43,6 +43,20 @@ const h = require('../lib/harness')
   h.check('使用率列显示百分比文字', usageTexts.length > 0 && usageTexts.every((x) => /%$/.test(x)), usageTexts)
   h.check('使用率列不显示异常状态图标', (await mountCard.locator('.plg-table .el-progress__text svg').count()) === 0, '')
   h.check('挂载点表默认选中一行', (await mountCard.locator('.plg-table tbody tr.plg-row-sel').count()) === 1, '')
+  // 点击挂载点行：文件管理当前目录切到该挂载点。
+  // 测试夹具的 fs_root 是临时目录，只有根挂载点 / 能落到夹具内；先进入子目录再点根挂载点验证切换。
+  await fsCard.locator('#editPath').click()
+  await fsCard.locator('#path').fill('/dir1')
+  await fsCard.locator('#path').press('Enter')
+  await p.waitForTimeout(600)
+  h.check('文件管理可进入子目录', (await fsCard.locator('#path').inputValue()) === '/dir1', '')
+  const rootIdx = await mountCard.locator('.plg-table tbody tr').evaluateAll((trs) =>
+    trs.findIndex((tr) => ((tr.querySelector('td')?.innerText || '').trim() === '/')))
+  h.check('挂载点表包含根挂载点', rootIdx >= 0, rootIdx)
+  await mountCard.locator('.plg-table tbody tr').nth(rootIdx).locator('td').first().click()
+  await p.waitForTimeout(700)
+  const gotPath = await fsCard.locator('#path').inputValue()
+  h.check('再次点击已选中的挂载点也会切回该根目录', gotPath === '/', gotPath)
   await h.shot(p, 'storage-mounts')
 
   // 统计分组：目录占用保持按需扫描

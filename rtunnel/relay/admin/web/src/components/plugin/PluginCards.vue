@@ -253,7 +253,8 @@
         <!-- 文件管理：直接用设备详情「文件」页签的 FileManagerCard，禁止插件另写文件界面 -->
         <template v-else-if="c.type === 'fs'">
           <FileManagerCard embedded :devid="devid" :sys="fsSys" :sys-empty="fsEmpty" :can-edit="fsCanEdit"
-                           :editor-url="fsEditorUrl" :ws-url="fsWsUrl" />
+                           :editor-url="fsEditorUrl" :ws-url="fsWsUrl"
+                           :path="st(c).fsPath || ''" @path="(p) => (st(c).fsPath = p)" />
         </template>
 
         <template v-else-if="c.type === 'form' && c.display === 'drawer'">
@@ -808,6 +809,8 @@ function st(c) {
       rollback: null,
       // 折叠卡片：附加表/次要配置默认收起，点标题栏按钮展开
       collapsed: c.default_collapsed === true,
+      // 文件管理当前目录：path_from_sel 声明时由选中行（如挂载点）驱动
+      fsPath: '',
     }
   }
   return state[key]
@@ -1007,6 +1010,15 @@ function onSelectRow(c, row) {
   selection.row = row
   selection.from = cardKey(c)
   selection.key = key
+  // 文件卡声明 path_from_sel 时，选中行（如挂载点）决定文件管理当前根目录；
+  // 同一行再点也要生效，方便用户从子目录回到该挂载点。
+  for (const x of props.cards || []) {
+    if (x.type === 'fs' && x.path_from_sel) {
+      const fld = typeof x.path_from_sel === 'string' ? x.path_from_sel : (x.path_from_sel.field || 'mount')
+      const p = row[fld]
+      if (p !== undefined && p !== null && p !== '') st(x).fsPath = String(p)
+    }
+  }
   if (same) return
   for (const x of props.cards || []) {
     if (x === c) continue

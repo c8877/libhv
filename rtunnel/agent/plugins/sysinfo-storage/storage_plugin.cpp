@@ -266,7 +266,8 @@ const char* kUi = R"JSON({
      "id": "storage-files",
      "type": "fs",
      "title": "文件管理",
-     "sub": "与设备详情「文件」页签共用 FileManagerCard + fs-ui（走设备 fs WS 通道，权限与设备文件页一致）",
+     "sub": "点击上方挂载点切换当前根目录；与设备详情「文件」页签共用 FileManagerCard + fs-ui（走设备 fs WS 通道，权限与设备文件页一致）",
+     "path_from_sel": "mount",
      "span": 2
     }
    ]
