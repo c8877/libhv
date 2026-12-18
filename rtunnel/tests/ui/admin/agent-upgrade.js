@@ -42,9 +42,8 @@ const PKG_VER = '9.9.9'
   await p.waitForSelector('.caps-runtime', { timeout: 20000 })
   await p.waitForTimeout(700)
   const openCaps = async () => {
-    const btn = p.locator('.caps-runtime button', { hasText: '编辑配置' })
-    if (await btn.count()) await btn.click()
-    await p.waitForSelector('.caps-form', { timeout: 8000 })
+    await p.locator('.caps-runtime button', { hasText: '编辑配置' }).click()
+    await p.waitForSelector('.el-drawer .caps-form', { state: 'visible', timeout: 8000 })
   }
   await openCaps()
   const autoRow = p.locator('.caps-form .vform-row', { hasText: '自动更新' }).first()

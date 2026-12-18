@@ -371,13 +371,15 @@
                 <code class="args">{{ sys.args || '—' }}</code>
               </el-descriptions-item>
               <el-descriptions-item label="能力">
-                <span class="chips">
+                <span class="chips" :class="{ clickable: !isLocal }" :title="isLocal ? '' : '点击配置能力'"
+                      @click="openCaps">
                   <el-tag v-for="c in capsChips" :key="c" size="small" effect="plain">{{ c }}</el-tag>
                   <span v-if="!capsChips.length" class="muted">—</span>
                 </span>
               </el-descriptions-item>
             </el-descriptions>
-            <div v-if="sys" class="caps-edit">
+            <div v-if="sys" class="caps-edit" :class="{ clickable: !isLocal }"
+                 :title="isLocal ? '' : '点击配置能力'" @click="openCaps">
                 <div class="caps-runtime">
                   <span class="muted">运行时配置</span>
                   <code class="mono">{{ sys.caps.config_file || '—' }}</code>
@@ -385,132 +387,9 @@
                   <el-tag v-else size="small" type="warning" effect="plain">使用命令行参数</el-tag>
                   <span class="muted">agent {{ sys.caps.version || '—' }}</span>
                   <span class="spacer" />
-                  <el-button link size="small" :loading="capsRefreshing" @click="refreshCaps">刷新运行时</el-button>
-                  <el-button v-if="!isLocal" size="small" @click="capsOpen = !capsOpen">{{ capsOpen ? '收起配置' : '编辑配置' }}</el-button>
+                  <el-button link size="small" :loading="capsRefreshing" @click.stop="refreshCaps">刷新运行时</el-button>
+                  <el-button v-if="!isLocal" size="small" @click.stop="openCaps">编辑配置</el-button>
                 </div>
-                <el-collapse-transition>
-                  <div v-if="capsOpen" class="caps-form">
-                  <div class="caps-grid">
-                    <div class="vform-section span2">访问控制</div>
-                    <div class="vform-row span2">
-                      <span class="vlabel">转发端口</span>
-                      <div class="vcontrol">
-                        <DictChips v-if="dictOk" v-model="capsForm.ports" :options="portOptions"
-                                   :max="31" :can-edit="canCaps" kind="port"
-                                   :manage-to="can('dict.write') ? '/dicts' : ''"
-                                   placeholder="9000 或 8000-8010"
-                                   empty-hint="端口字典为空，可用「+ 自定义」添加"
-                                   @manage="router.push('/dicts')" />
-                        <el-input v-else v-model="portsRaw" size="small" :disabled="!canCaps"
-                                  placeholder="22, 8080, 8099" />
-                      </div>
-                    </div>
-                    <div class="vform-row">
-                      <span class="vlabel">允许 Shell</span>
-                      <div class="vcontrol">
-                        <el-switch v-model="capsForm.shell" :disabled="!canCaps" />
-                        <span class="muted">通过 relay 打开交互终端</span>
-                      </div>
-                    </div>
-                    <div class="vform-row">
-                      <span class="vlabel">OTA 升级</span>
-                      <div class="vcontrol">
-                        <el-switch v-model="capsForm.ota" :disabled="!canOta" />
-                        <span class="muted">接收升级包</span>
-                      </div>
-                    </div>
-                    <div v-if="supportsAutoUpdate" class="vform-row">
-                      <span class="vlabel">自动更新</span>
-                      <div class="vcontrol">
-                        <el-switch v-model="capsForm.auto_update" :disabled="!canOta" />
-                        <span class="muted">上线/定时自检并向 relay 请求升级（需开启 OTA 升级）</span>
-                      </div>
-                    </div>
-
-                    <div class="vform-section span2">电源操作</div>
-                    <div class="vform-row">
-                      <span class="vlabel">允许重启</span>
-                      <div class="vcontrol">
-                        <el-switch v-model="capsForm.reboot" :disabled="!canCaps" />
-                        <span class="muted">执行时校验 root 密码</span>
-                      </div>
-                    </div>
-                    <div class="vform-row">
-                      <span class="vlabel">允许关机</span>
-                      <div class="vcontrol">
-                        <el-switch v-model="capsForm.poweroff" :disabled="!canCaps" />
-                        <span class="muted">执行时校验 root 密码</span>
-                      </div>
-                    </div>
-
-                    <div class="vform-section span2">文件与数据</div>
-                    <div class="vform-row span2">
-                      <span class="vlabel">数据目录</span>
-                      <div class="vcontrol stacked">
-                        <el-input v-model="capsForm.file_dir" size="small" :disabled="!canCaps" placeholder="/opt/data/files" />
-                        <div class="vform-note">升级包存放目录；文件根目录留空时也用它</div>
-                      </div>
-                    </div>
-                    <div class="vform-row">
-                      <span class="vlabel">文件管理</span>
-                      <div class="vcontrol">
-                        <el-switch v-model="capsForm.fs" :disabled="!canCaps" />
-                        <span class="muted">浏览、上传与下载文件</span>
-                      </div>
-                    </div>
-                    <div class="vform-row">
-                      <span class="vlabel">允许写入</span>
-                      <div class="vcontrol">
-                        <el-switch v-model="capsForm.fs_rw" :disabled="!canCaps || !capsForm.fs" />
-                        <span class="muted">关闭后只读</span>
-                      </div>
-                    </div>
-                    <div class="vform-row span2">
-                      <span class="vlabel">文件根目录</span>
-                      <div class="vcontrol">
-                        <el-input v-model="capsForm.fs_root" size="small" :disabled="!canCaps || !capsForm.fs"
-                                  placeholder="/opt/data/files" />
-                      </div>
-                    </div>
-                    <div class="vform-row">
-                      <span class="vlabel">单文件上限</span>
-                      <div class="vcontrol">
-                        <el-input-number v-model="capsForm.fs_max_mb" :min="1" :max="10240"
-                                         :disabled="!canCaps || !capsForm.fs" size="small" />
-                        <span class="vunit">MB</span>
-                      </div>
-                    </div>
-
-                    <div class="vform-section span2">串口白名单</div>
-                    <div class="vform-row span2">
-                      <span class="vlabel">允许串口</span>
-                      <div class="vcontrol tty-allow">
-                        <DictChips v-if="dictOk" v-model="capsForm.allow_tty" :options="ttyOptions"
-                                   :max="16" :can-edit="canTty" kind="tty"
-                                   :manage-to="can('dict.write') ? '/dicts' : ''"
-                                   placeholder="/dev/ttyS3"
-                                   empty-hint="串口字典为空，可用「+ 自定义」添加"
-                                   @manage="router.push('/dicts')" />
-                        <template v-else>
-                          <el-tag v-for="(p, i) in capsForm.allow_tty" :key="p" size="small"
-                                  :closable="canTty" @close="removeAllowTty(i)">{{ p }}</el-tag>
-                          <el-input v-if="allowTtyOpen" v-model="allowTtyInput" size="small" class="allow-input"
-                                    placeholder="/dev/ttyS2" @keyup.enter="addAllowTty" @blur="addAllowTty" />
-                          <el-button v-else size="small" :disabled="!canTty" @click="allowTtyOpen = true">+ 添加</el-button>
-                        </template>
-                        <div class="vform-note">客户端直接访问串口仅允许列出的设备路径</div>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="form-actions">
-                    <span v-if="!canCaps && !canOta && !canTty" class="muted">没有修改能力配置的权限</span>
-                    <span class="spacer" />
-                    <el-button size="small" @click="fillCapsFromSys()">重置</el-button>
-                    <el-button size="small" type="primary" :loading="capsSaving"
-                               :disabled="!canCaps && !canOta && !canTty" @click="saveCaps">保存并下发</el-button>
-                  </div>
-                  </div>
-                </el-collapse-transition>
             </div>
           </div>
           <el-skeleton v-else :rows="3" animated />
@@ -518,6 +397,131 @@
         </el-tab-pane>
       </el-tabs>
     </div>
+
+    <!-- 能力配置抽屉：点击能力列表或运行时配置条打开，表单在抽屉内提交 -->
+    <el-drawer v-model="capsOpen" title="配置能力" :size="isPhone ? '100%' : '640px'" class="caps-drawer">
+      <div class="caps-form">
+          <div class="caps-grid">
+            <div class="vform-section span2">访问控制</div>
+            <div class="vform-row span2">
+              <span class="vlabel">转发端口</span>
+              <div class="vcontrol">
+                <DictChips v-if="dictOk" v-model="capsForm.ports" :options="portOptions"
+                           :max="31" :can-edit="canCaps" kind="port"
+                           :manage-to="can('dict.write') ? '/dicts' : ''"
+                           placeholder="9000 或 8000-8010"
+                           empty-hint="端口字典为空，可用「+ 自定义」添加"
+                           @manage="router.push('/dicts')" />
+                <el-input v-else v-model="portsRaw" size="small" :disabled="!canCaps"
+                          placeholder="22, 8080, 8099" />
+              </div>
+            </div>
+            <div class="vform-row">
+              <span class="vlabel">允许 Shell</span>
+              <div class="vcontrol">
+                <el-switch v-model="capsForm.shell" :disabled="!canCaps" />
+                <span class="muted">通过 relay 打开交互终端</span>
+              </div>
+            </div>
+            <div class="vform-row">
+              <span class="vlabel">OTA 升级</span>
+              <div class="vcontrol">
+                <el-switch v-model="capsForm.ota" :disabled="!canOta" />
+                <span class="muted">接收升级包</span>
+              </div>
+            </div>
+            <div v-if="supportsAutoUpdate" class="vform-row">
+              <span class="vlabel">自动更新</span>
+              <div class="vcontrol">
+                <el-switch v-model="capsForm.auto_update" :disabled="!canOta" />
+                <span class="muted">上线/定时自检并向 relay 请求升级（需开启 OTA 升级）</span>
+              </div>
+            </div>
+
+            <div class="vform-section span2">电源操作</div>
+            <div class="vform-row">
+              <span class="vlabel">允许重启</span>
+              <div class="vcontrol">
+                <el-switch v-model="capsForm.reboot" :disabled="!canCaps" />
+                <span class="muted">执行时校验 root 密码</span>
+              </div>
+            </div>
+            <div class="vform-row">
+              <span class="vlabel">允许关机</span>
+              <div class="vcontrol">
+                <el-switch v-model="capsForm.poweroff" :disabled="!canCaps" />
+                <span class="muted">执行时校验 root 密码</span>
+              </div>
+            </div>
+
+            <div class="vform-section span2">文件与数据</div>
+            <div class="vform-row span2">
+              <span class="vlabel">数据目录</span>
+              <div class="vcontrol stacked">
+                <el-input v-model="capsForm.file_dir" size="small" :disabled="!canCaps" placeholder="/opt/data/files" />
+                <div class="vform-note">升级包存放目录；文件根目录留空时也用它</div>
+              </div>
+            </div>
+            <div class="vform-row">
+              <span class="vlabel">文件管理</span>
+              <div class="vcontrol">
+                <el-switch v-model="capsForm.fs" :disabled="!canCaps" />
+                <span class="muted">浏览、上传与下载文件</span>
+              </div>
+            </div>
+            <div class="vform-row">
+              <span class="vlabel">允许写入</span>
+              <div class="vcontrol">
+                <el-switch v-model="capsForm.fs_rw" :disabled="!canCaps || !capsForm.fs" />
+                <span class="muted">关闭后只读</span>
+              </div>
+            </div>
+            <div class="vform-row span2">
+              <span class="vlabel">文件根目录</span>
+              <div class="vcontrol">
+                <el-input v-model="capsForm.fs_root" size="small" :disabled="!canCaps || !capsForm.fs"
+                          placeholder="/opt/data/files" />
+              </div>
+            </div>
+            <div class="vform-row">
+              <span class="vlabel">单文件上限</span>
+              <div class="vcontrol">
+                <el-input-number v-model="capsForm.fs_max_mb" :min="1" :max="10240"
+                                 :disabled="!canCaps || !capsForm.fs" size="small" />
+                <span class="vunit">MB</span>
+              </div>
+            </div>
+
+            <div class="vform-section span2">串口白名单</div>
+            <div class="vform-row span2">
+              <span class="vlabel">允许串口</span>
+              <div class="vcontrol tty-allow">
+                <DictChips v-if="dictOk" v-model="capsForm.allow_tty" :options="ttyOptions"
+                           :max="16" :can-edit="canTty" kind="tty"
+                           :manage-to="can('dict.write') ? '/dicts' : ''"
+                           placeholder="/dev/ttyS3"
+                           empty-hint="串口字典为空，可用「+ 自定义」添加"
+                           @manage="router.push('/dicts')" />
+                <template v-else>
+                  <el-tag v-for="(p, i) in capsForm.allow_tty" :key="p" size="small"
+                          :closable="canTty" @close="removeAllowTty(i)">{{ p }}</el-tag>
+                  <el-input v-if="allowTtyOpen" v-model="allowTtyInput" size="small" class="allow-input"
+                            placeholder="/dev/ttyS2" @keyup.enter="addAllowTty" @blur="addAllowTty" />
+                  <el-button v-else size="small" :disabled="!canTty" @click="allowTtyOpen = true">+ 添加</el-button>
+                </template>
+                <div class="vform-note">客户端直接访问串口仅允许列出的设备路径</div>
+              </div>
+            </div>
+          </div>
+          <div class="form-actions">
+            <span v-if="!canCaps && !canOta && !canTty" class="muted">没有修改能力配置的权限</span>
+            <span class="spacer" />
+            <el-button size="small" @click="fillCapsFromSys()">重置</el-button>
+            <el-button size="small" type="primary" :loading="capsSaving"
+                       :disabled="!canCaps && !canOta && !canTty" @click="saveCaps">保存并下发</el-button>
+          </div>
+      </div>
+    </el-drawer>
 
     <!-- Agent 升级确认：写清版本变化与影响后再创建 OTA 任务 -->
     <el-dialog v-model="upgradeDlg.open" title="升级 Agent" width="560px" :close-on-click-modal="false">
@@ -1381,6 +1385,11 @@ function removeAllowTty(i) {
   capsForm.allow_tty.splice(i, 1)
 }
 
+function openCaps() {
+  if (isLocal.value) return
+  capsOpen.value = true
+}
+
 function fillCapsFromSys() {
   if (!sys.value) return
   const c = sys.value.caps || {}
@@ -1804,6 +1813,8 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 .caps-kv :deep(.el-descriptions__label) { width: 92px; color: var(--el-text-color-secondary); font-weight: 400; font-size: 12px; }
 .caps-kv :deep(.el-descriptions__content) { font-size: 13px; word-break: break-all; }
 .caps-kv .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.caps-kv .chips.clickable { cursor: pointer; }
+.caps-kv .chips.clickable:hover :deep(.el-tag) { border-color: var(--el-color-primary); color: var(--el-color-primary); }
 .args { font-size: 12px; color: var(--el-text-color-regular); white-space: pre-wrap; word-break: break-all; }
 .caps-edit {
   margin-top: 12px;
@@ -1812,6 +1823,9 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
 }
+.caps-edit.clickable { cursor: pointer; }
+.caps-edit.clickable:hover { border-color: var(--el-color-primary-light-5); }
+.caps-drawer :deep(.el-drawer__body) { padding-top: 8px; }
 .caps-form { max-width: 100%; }
 .caps-runtime { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; font-size: 12px; }
 .caps-runtime code { padding: 1px 6px; border-radius: 4px; background: var(--el-fill-color-light); }

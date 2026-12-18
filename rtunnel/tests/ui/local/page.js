@@ -113,6 +113,9 @@ const h = require('../lib/harness')
   await p.waitForTimeout(600)
   h.check('本地页能力只读', (await p.locator('.caps-runtime button', { hasText: '编辑配置' }).count()) === 0)
   h.check('本地页无能力编辑表单', (await p.locator('.caps-grid').count()) === 0)
+  await p.locator('.caps-kv .chips').click()
+  await p.waitForTimeout(400)
+  h.check('本地页点击能力列表不打开配置抽屉', (await p.locator('.el-drawer :visible').count()) === 0)
 
   // ---- 文件：列表 + 编辑器 ----
   await tab('文件')
