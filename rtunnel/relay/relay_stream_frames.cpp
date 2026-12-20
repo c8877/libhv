@@ -26,10 +26,15 @@ void RelayServer::handleClientOpen(RelayConn* c, rtnp::Frame* f) {
             bool is_plugin = (f->flags & rtnp::OPEN_PLUGIN) != 0;
             uint16_t port = 0;
             uint8_t fs_rw = 0;
+            std::string fs_root;
             std::string lan_host;
             if (is_fs) {
                 fs_rw = r.u8();
                 r.u8();   // trusted：客户端值忽略，relay 转发时重写
+                if (r.remaining() > 0) {
+                    std::string ro = r.strBytes();
+                    if (!r.err && ro == "/") fs_root = "/";
+                }
             } else if (is_lan) {
                 // OPEN_LAN：devid + 子网目标 host + port
                 lan_host = r.strBytes();
@@ -137,8 +142,11 @@ void RelayServer::handleClientOpen(RelayConn* c, rtnp::Frame* f) {
             } else if (is_fs) {
                 // payload: u8 want_rw + u8 trusted。relay 已完成认证，trusted 由 relay 填写，
                 // agent 侧据此跳过本地 file-token 校验（本地 Web 入口仍会校验）。
-                char pl[2] = {(char)(fs_rw ? 1 : 0), 1};
-                rtnp::send(agent->io, rtnp::OPEN, s->c_sid, pl, sizeof(pl), f->flags);
+                rtnp::Writer w;
+                w.u8(fs_rw ? 1 : 0);
+                w.u8(1);   // trusted：relay 已完成认证
+                if (!fs_root.empty()) w.str(fs_root.c_str());   // 可选根目录覆盖
+                rtnp::send(agent->io, rtnp::OPEN, s->c_sid, w.data, (uint16_t)w.len, f->flags);
             } else if (is_lan) {
                 // 子网跳板：payload = str host + u16 port（agent 只接受私有 IPv4）
                 rtnp::Writer w;

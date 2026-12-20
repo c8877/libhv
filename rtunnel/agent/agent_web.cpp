@@ -49,6 +49,7 @@ private:
 struct LocalFsConn {
     WebSocketChannelPtr ws;
     std::unique_ptr<LocalSink> sink;
+    std::unique_ptr<rtfs::Service> own_svc;   // ?root=/ 时的独立根目录服务
     std::unique_ptr<rtfs::Session> session;
 };
 
@@ -265,7 +266,20 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
             auto conn = std::make_shared<LocalFsConn>();
             conn->ws = ch;
             conn->sink.reset(new LocalSink(conn.get()));
-            conn->session.reset(new rtfs::Session(&app->fsService(), conn->sink.get(), app->devid, false, true));
+            rtfs::Service* svc = &app->fsService();
+            const auto& q = req->query_params;
+            auto it = q.find("root");
+            if (it != q.end() && it->second == "/" && app->fsService().root() != "/") {
+                rtfs::Config cfg = app->fsService().config();
+                cfg.root = "/";
+                auto own = std::unique_ptr<rtfs::Service>(new rtfs::Service());
+                std::string oerr;
+                if (own->open(cfg, oerr) == 0) {
+                    svc = own.get();
+                    conn->own_svc = std::move(own);
+                }
+            }
+            conn->session.reset(new rtfs::Session(svc, conn->sink.get(), app->devid, false, true));
             conn->session->setUnlimited(true);
             std::lock_guard<std::mutex> lk(g_fs_mu);
             g_fs_conns[ch.get()] = conn;

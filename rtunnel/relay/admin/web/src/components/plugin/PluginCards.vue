@@ -254,6 +254,7 @@
         <template v-else-if="c.type === 'fs'">
           <FileManagerCard embedded :devid="devid" :sys="fsSys" :sys-empty="fsEmpty" :can-edit="fsCanEdit"
                            :editor-url="fsEditorUrl" :ws-url="fsWsUrl"
+                           :root-override="c.root || ''"
                            :path="st(c).fsPath || ''" @path="(p) => (st(c).fsPath = p)" />
         </template>
 
@@ -1020,7 +1021,9 @@ function onSelectRow(c, row, byUser = false) {
         const fld = typeof x.path_from_sel === 'string' ? x.path_from_sel : (x.path_from_sel.field || 'mount')
         const p = row[fld]
         if (p === undefined || p === null || p === '') continue
-        const fsRoot = (props.fsSys && props.fsSys.caps && props.fsSys.caps.fs_root) || '/'
+        // 卡片声明 root（如存储插件 "/"）时文件管理不以设备 fs_root 为限制，
+        // 挂载点直接就是虚拟根下的绝对路径；否则按 fs_root 换算。
+        const fsRoot = x.root || (props.fsSys && props.fsSys.caps && props.fsSys.caps.fs_root) || '/'
         const mapped = mountToFsPath(String(p), fsRoot)
         if (!mapped.ok) {
           ElMessage.warning(mapped.reason)

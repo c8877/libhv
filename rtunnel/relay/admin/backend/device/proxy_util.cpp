@@ -438,10 +438,16 @@ static int openBuiltinStream(const ProxyDeps& deps, const std::string& devid, ui
     return fd;
 }
 
-int openFsStream(const ProxyDeps& deps, const std::string& devid, bool rw, std::string& err) {
+int openFsStream(const ProxyDeps& deps, const std::string& devid, bool rw,
+                 std::string& err, const std::string& root) {
     std::string op;
     op.push_back((char)(rw ? 1 : 0));
     op.push_back((char)1);   // trusted：relay 已完成用户认证
+    if (!root.empty()) {
+        rtnp::Writer w;
+        w.str(root.c_str());   // u16 长度 + 字节，agent 侧按 str 读
+        op.append((const char*)w.data, w.len);
+    }
     return openBuiltinStream(deps, devid, rtnp::OPEN_FS, op, "admin-fs", err);
 }
 

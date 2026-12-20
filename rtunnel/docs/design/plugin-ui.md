@@ -54,7 +54,7 @@
 | `text` | 一段说明/日志/诊断输出 | `key`、`plain`、`meta` |
 | `actions` | 少量全局动作（重启服务、清缓存） | `items[]` + 每项 `confirm` |
 | `tree` | 目录占用（扁平快照 + 逐层进入） | `filter`（挂载点）、`lazy`、`options_load` |
-| `fs` | 复用设备详情「文件」页签的文件管理（宿主渲染，不走插件 op） | 可选 `path_from_sel`：用户点击选中行的字段值（如挂载点 `mount`）按设备 `fs_root` 换算成虚拟路径后作为当前目录；不在 `fs_root` 内时提示且不跳转（`FileManagerCard` 直接连 `fs` 通道） |
+| `fs` | 复用设备详情「文件」页签的文件管理（宿主渲染，不走插件 op） | 可选 `root`：文件管理根目录覆盖（如 `"/"` 可浏览/点击任意挂载点，不受设备 `fs_root` 限制；不写则用设备 `fs_root`）；可选 `path_from_sel`：用户点击选中行的字段值（如挂载点 `mount`）按有效根目录换算成虚拟路径后作为当前目录（`FileManagerCard` 直接连 `fs` 通道） |
 | `stream` | 串口/实时输出这类持续字节流 | `stream.op`、`fields`（端口/波特率）、`allow_input` |
 | `chart` | 时间序列曲线（监控采样） | `config_op`、`points_op`、`latest_op`、`refresh_ms`、`storage_key`、`readonly_local` |
 | `console` | 工具台/日志/命令输出（等宽、复制、暂停、清空） | `fields`、`presets`、`submit`、`load`+`refresh_ms`、`result_path`、`result_meta` |

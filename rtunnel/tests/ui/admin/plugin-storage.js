@@ -22,9 +22,12 @@ const h = require('../lib/harness')
   h.check('首屏第一张卡是挂载点', firstTitle === '挂载点', firstTitle)
   const fsCard = p.locator('.plg-card').filter({ has: p.locator('.fs-host') }).first()
   await fsCard.locator('.fs-host').waitFor({ timeout: 20000 })
-  await fsCard.locator('tr[data-path="/a.txt"]').waitFor({ timeout: 20000 })
+  await fsCard.locator('tr[data-path="/etc"]').waitFor({ timeout: 20000 })
   h.check('文件页复用设备详情的同一个文件前端', (await fsCard.locator('#viewToggle').count()) === 1 &&
-    (await fsCard.locator('tr[data-path="/a.txt"]').count()) === 1, '')
+    (await fsCard.locator('tr[data-path="/etc"]').count()) === 1, '')
+  h.check('存储插件文件管理以 / 为根不受 fs_root 限制',
+    (await fsCard.locator('tr[data-path="/etc"]').count()) === 1 &&
+    (await fsCard.locator('tr[data-path="/a.txt"]').count()) === 0, '')
   const fsScroll = await fsCard.locator('.tablewrap').evaluate((el) => ({
     overflow: getComputedStyle(el).overflowY,
     over: el.scrollHeight - el.clientHeight,
@@ -45,23 +48,33 @@ const h = require('../lib/harness')
   h.check('使用率列显示百分比文字', usageTexts.length > 0 && usageTexts.every((x) => /%$/.test(x)), usageTexts)
   h.check('使用率列不显示异常状态图标', (await mountCard.locator('.plg-table .el-progress__text svg').count()) === 0, '')
   h.check('挂载点表默认选中一行', (await mountCard.locator('.plg-table tbody tr.plg-row-sel').count()) === 1, '')
-  // 点击挂载点行：挂载点会按 fs_root 换算成文件管理虚拟路径。
-  // 测试夹具的 fs_root 是临时目录，表里的宿主挂载点都在它之外：应提示并保持当前目录，
-  // 不能把宿主路径直接当虚拟路径去 open。虚拟路径换算的成功分支由 check-fs-path 单测覆盖。
+  // 点击挂载点行切换文件管理当前根目录：插件文件管理以 "/" 为根，任意挂载点都可直接切换
   await fsCard.locator('#editPath').click()
-  await fsCard.locator('#path').fill('/dir1')
+  await fsCard.locator('#path').fill('/etc')
   await fsCard.locator('#path').press('Enter')
-  await p.waitForTimeout(600)
-  h.check('文件管理可进入子目录', (await fsCard.locator('#path').inputValue()) === '/dir1', '')
+  await p.waitForSelector('tr[data-path="/etc/hostname"], tr[data-path="/etc/hosts"]', { timeout: 10000 })
+  h.check('文件管理可进入子目录', (await fsCard.locator('#path').inputValue()) === '/etc', '')
   const rootIdx = await mountCard.locator('.plg-table tbody tr').evaluateAll((trs) =>
     trs.findIndex((tr) => ((tr.querySelector('td')?.innerText || '').trim() === '/')))
   h.check('挂载点表包含根挂载点', rootIdx >= 0, rootIdx)
   await mountCard.locator('.plg-table tbody tr').nth(rootIdx).locator('td').first().click()
   await p.waitForTimeout(700)
   const gotPath = await fsCard.locator('#path').inputValue()
-  const warnText = await p.locator('.el-message').last().innerText().catch(() => '')
-  h.check('挂载点不在文件管理根目录内时提示且不跳错目录',
-    gotPath === '/dir1' && /不在文件管理根目录/.test(warnText), { gotPath, warnText })
+  h.check('点击挂载点切换文件管理根目录', gotPath === '/', gotPath)
+  // 非根挂载点（如 /boot 或 /vendor）也应能直接切换，不再提示超出 fs_root
+  const otherMount = await mountCard.locator('.plg-table tbody tr').evaluateAll((trs) =>
+    trs.map((tr) => ((tr.querySelector('td')?.innerText || '').trim()))
+      .find((m) => m.startsWith('/') && m !== '/' && !m.startsWith('/opt/data')))
+  if (otherMount) {
+    const idx = await mountCard.locator('.plg-table tbody tr').evaluateAll((trs, m) =>
+      trs.findIndex((tr) => ((tr.querySelector('td')?.innerText || '').trim() === m)), otherMount)
+    await mountCard.locator('.plg-table tbody tr').nth(idx).locator('td').first().click()
+    await p.waitForTimeout(700)
+    const gotMount = await fsCard.locator('#path').inputValue()
+    h.check('点击其它挂载点切换根目录且无 fs_root 限制提示',
+      gotMount === otherMount && (await p.locator('.el-message').filter({ hasText: '不在文件管理根目录' }).count()) === 0,
+      { otherMount, gotMount })
+  }
   await h.shot(p, 'storage-mounts')
 
   h.check('存储插件无 JS 错误', errs.length === 0, errs.slice(0, 3))
