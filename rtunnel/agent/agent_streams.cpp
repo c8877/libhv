@@ -172,10 +172,6 @@ void AgentApp::streamFree(LocalStream* s) {
         delete s->fs_session;
         s->fs_session = NULL;
     }
-    if (s->fs_own) {
-        delete s->fs_own;
-        s->fs_own = NULL;
-    }
     if (s->local && !hio_is_closed(s->local)) {
         hio_set_context(s->local, NULL);
         hio_close(s->local);
@@ -395,30 +391,6 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
         }
         bool want_rw = f->len >= 1 && f->payload[0] != 0;
         bool trusted = f->len >= 2 && f->payload[1] != 0;
-        // 可选根目录覆盖（str）：如插件「存储」要点击任意挂载点切目录，用 "/" 打开整个文件系统；
-        // 设备详情「文件」页签不传，仍以 fs_root 为沙箱根。
-        std::string root_override;
-        if (f->len > 2) {
-            rtnp::Reader rr(f->payload + 2, f->len - 2);
-            root_override = rr.strBytes();
-            if (rr.err || root_override.empty() || root_override[0] != '/' ||
-                root_override.find("..") != std::string::npos)
-                root_override.clear();
-        }
-        rtfs::Service* svc = &fs_;
-        rtfs::Service* own = nullptr;
-        if (!root_override.empty() && root_override != fs_.root()) {
-            rtfs::Config cfg = fs_.config();
-            cfg.root = root_override;
-            own = new rtfs::Service();
-            std::string oerr;
-            if (own->open(cfg, oerr) != 0) {
-                delete own;
-                sendOpenFail(f->sid, rtnp::TARGET_NOT_ALLOWED, "open fs root failed");
-                return;
-            }
-            svc = own;
-        }
         auto* s = new LocalStream{};
         s->app = this;
         s->sid = f->sid;
@@ -430,8 +402,7 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
         s->next = streams;
         streams = s;
         auto* sink = new FsTunnelSink(this, f->sid);
-        s->fs_session = new rtfs::Session(svc, sink, devid, trusted, want_rw);
-        s->fs_own = own;
+        s->fs_session = new rtfs::Session(&fs_, sink, devid, trusted, want_rw);
         s->fs_session->setCredit(rtnp::DEFAULT_CREDIT);
         rtnp::Writer w;
         w.str("fs");

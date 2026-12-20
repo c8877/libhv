@@ -54,9 +54,7 @@ int openStreamSocket(const ProxyDeps& deps, const std::string& devid, const std:
 int openTtyStream(const ProxyDeps& deps, const std::string& devid, const std::string& path,
                   int baud, int data_bits, char parity, int stop_bits, uint16_t flags, std::string& err);
 // 打开设备文件管理流（OPEN_FS）。rw=false 时对方按只读处理。
-// root 为空时用设备 fs_root；root="/" 表示以整个文件系统为根（存储插件挂载点浏览）。
-int openFsStream(const ProxyDeps& deps, const std::string& devid, bool rw,
-                 std::string& err, const std::string& root = std::string());
+int openFsStream(const ProxyDeps& deps, const std::string& devid, bool rw, std::string& err);
 // 打开插件流（OPEN_PLUGIN），payload 是 {"id","op","params"} 的 JSON 文本
 int openPluginStream(const ProxyDeps& deps, const std::string& devid, const std::string& payload,
                      std::string& err, bool* readonly_out = nullptr);

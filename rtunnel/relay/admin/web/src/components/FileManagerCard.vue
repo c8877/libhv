@@ -43,21 +43,15 @@ const props = defineProps({
   editorUrl: { type: String, default: '' },
   // 当前目录：由 URL 的 ?path= 决定，前进/后退能回到之前的目录
   path: { type: String, default: '' },
-  // 根目录覆盖：插件 schema 的 fs 卡片可指定用 "/" 浏览整个文件系统（不受设备 fs_root 限制）
-  rootOverride: { type: String, default: '' },
   // sys 为空时的提示：没有设备权限/设备不存在时由外层传入，避免一直显示「正在读取」
   sysEmpty: { type: String, default: '' }
 })
 const emit = defineEmits(['path'])
-function withRootParam(u) {
-  if (!props.rootOverride) return u
-  return u + (u.includes('?') ? '&' : '?') + 'root=' + encodeURIComponent(props.rootOverride)
-}
 
 const caps = computed(() => (props.sys && props.sys.caps) || {})
 const fsOn = computed(() => !!caps.value.fs)
 const writable = computed(() => !!caps.value.fs_rw && props.canEdit)
-const root = computed(() => props.rootOverride || caps.value.fs_root || '/opt/data/files')
+const root = computed(() => caps.value.fs_root || '/opt/data/files')
 const maxMb = computed(() => caps.value.fs_max_mb || 512)
 
 const space = ref(null)
@@ -103,7 +97,7 @@ function ensureManager() {
   fm = RtunnelFs.createManager({
     inline: true,
     container: fsHost.value,
-    wsUrl: withRootParam(props.wsUrl || withRequestId(proto + location.host + '/ws/fs/' + encodeURIComponent(props.devid))),
+    wsUrl: props.wsUrl || withRequestId(proto + location.host + '/ws/fs/' + encodeURIComponent(props.devid)),
     title: '文件管理 - ' + props.devid,
     editorUrl: props.editorUrl || editorUrl,
     initialPath: props.path || '/',

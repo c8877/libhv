@@ -260,11 +260,7 @@ bool handleAgentWsOpen(const AdminDeps& d, const WebSocketChannelPtr& channel, c
     // tl_actor 会被同线程上其它请求覆盖，消息路径不能再读它。
     bool can_deploy = hasPermIn(d, "repo.read") && want_rw;
     std::string err;
-    // 插件「存储」需要浏览任意挂载点：?root=/ 表示以整个文件系统为根；其它值忽略。
-    std::string root_override;
-    auto rq = req->query_params.find("root");
-    if (rq != req->query_params.end() && rq->second == "/") root_override = "/";
-    int fd = openFsStream(proxyDepsOf(d), devid, want_rw, err, root_override);
+    int fd = openFsStream(proxyDepsOf(d), devid, want_rw, err);
     if (fd < 0) {
         nlohmann::json e;
         e["op"] = "error";

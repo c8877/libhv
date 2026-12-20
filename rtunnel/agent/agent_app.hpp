@@ -47,7 +47,6 @@ struct LocalStream {
     int is_plugin_cmd = 0;           // OPEN_PLUGIN(cmd)：管道命令流，关闭时按进程组发信号
     int is_fs = 0;                   // OPEN_FS：文件管理协议流
     rtfs::Session* fs_session = nullptr;
-    rtfs::Service* fs_own = nullptr; // 会话自带根目录（如存储插件用 / 浏览全部挂载点）时持有
     std::string tty_path;    // TTY 流对应设备路径
     int tty_readonly = 0;    // 只读串口流：丢弃写方向
     int is_monitor = 0;      // 只读监听流
