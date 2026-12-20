@@ -47,10 +47,14 @@ const h = require('../lib/harness')
     params: { scope: 'tcp', page_size: 3 } })).json()
   h.check('网络快照由插件提供', net.ok === true && Array.isArray(net.data.tcp.entries) &&
     net.data.summary.tcp >= 0, net.error || '')
-  const st = await (await sysop('plugin_call', { id: 'sysinfo-storage', op: 'tree',
-    params: { mount: '/', path: '/tmp', depth: 0 } })).json()
-  h.check('目录统计由插件提供', st.ok === true && ['starting', 'queued', 'running', 'done'].includes(st.data.state) &&
-    Number(st.data.total_kb) > 0, st.error || JSON.stringify(st.data || {}).slice(0, 120))
+  const st = await (await sysop('plugin_call', { id: 'sysinfo-storage', op: 'mounts',
+    params: {} })).json()
+  h.check('挂载点容量由插件提供', st.ok === true && Array.isArray(st.data.rows) &&
+    st.data.rows.length > 0, st.error || JSON.stringify(st.data || {}).slice(0, 120))
+  const stTree = await (await sysop('plugin_call', { id: 'sysinfo-storage', op: 'tree',
+    params: { mount: '/' } })).json()
+  h.check('目录统计 op 已移除', stTree.ok !== true && /未声明/.test(stTree.error || ''),
+    stTree.error || '')
 
   const procDoc = await (await sysop('plugin_doc', { id: 'sysinfo-proc' })).json()
   h.check('采集插件带 Markdown 说明', procDoc.ok === true && /操作/.test((procDoc.data || {}).doc || ''), '')

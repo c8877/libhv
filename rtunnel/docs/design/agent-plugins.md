@@ -227,7 +227,7 @@ relay 侧插件平台接口：
     `total_path`（如 `matched`、`tcp.matched`）取总数，翻页/排序会把
     `page/page_size/sort/dir` 传回 `load`，`sort_map` 把列 key 映射成接口的排序键。
     `default_sort: {prop, order}` 让表头显示默认排序。整列为空（非 root 时看不到
-    进程归属）用 `hide_empty_columns: true` 自动隐藏；列数太少时加一条
+    进程归属）用列上的 `hide_if_empty: true` + 表级 `hide_empty_columns: true` 自动隐藏（分页表只据首页判断，主数据列不标）；列数太少时加一条
     `{key:"__fill", filler:true}` 空白列吃掉剩余宽度。
     `refresh_ms` 让表格自动重取（服务状态这类实时数据）；`filter:{key,options_from,
     option_label,option_value,auto_first,placeholder}` 在卡片头显示筛选下拉，选中值

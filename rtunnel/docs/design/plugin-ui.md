@@ -277,7 +277,7 @@
   | `span` | 宽屏占两列（场景表单、宽表） |
   | `phone_width` / `phone_hide` | 手机上列宽与隐藏 |
   | `filler` | 空白列吃掉剩余宽度，数据列保持紧凑 |
-  | `hide_empty_columns` | 整列为空的列（非 root 时的进程/PID）自动隐藏 |
+  | `hide_empty_columns` | 对本表带 `hide_if_empty: true` 的列（非 root 时的进程/PID）按数据自动隐藏；主数据列不要标 |
 
 - **长任务**：`result_op` + `result_job_key` 把「提交一次」与「查询结果」分开。
   `submit` 返回作业号后，渲染器用 `result_op`（默认 `submit`）按 `result_refresh_ms`

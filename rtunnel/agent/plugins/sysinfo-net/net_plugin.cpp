@@ -227,11 +227,13 @@ const char* kUi = R"JSON({
         {
          "key": "comm",
          "label": "进程",
+         "hide_if_empty": true,
          "min_width": 140
         },
         {
          "key": "pid",
          "label": "PID",
+         "hide_if_empty": true,
          "width": 90,
          "align": "right"
         },
@@ -294,11 +296,13 @@ const char* kUi = R"JSON({
         {
          "key": "pid",
          "label": "PID",
+         "hide_if_empty": true,
          "width": 80
         },
         {
          "key": "comm",
          "label": "进程",
+         "hide_if_empty": true,
          "min_width": 140
         }
        ],
@@ -347,11 +351,13 @@ const char* kUi = R"JSON({
         {
          "key": "pid",
          "label": "PID",
+         "hide_if_empty": true,
          "width": 80
         },
         {
          "key": "comm",
          "label": "进程",
+         "hide_if_empty": true,
          "min_width": 140
         }
        ],

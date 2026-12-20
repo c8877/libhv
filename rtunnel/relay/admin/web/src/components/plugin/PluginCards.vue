@@ -1850,11 +1850,13 @@ function columnsOf(c) {
   // 没有行就无法判断「整列为空」：全显示。切变体时新数据还没回来，
   // 这里如果按空列表过滤会把表头整片抹掉。
   if (!list.length) return phoneCols(cols)
-  // 只有零星几行有值（非 root 时只能看到自己的 socket）：整列隐藏，
-  // 否则一列全是「—」比没有这一列更难看。
+  // 只有带 hide_if_empty 的列才参与「整列隐藏」：进程/PID 在非 root 时整列为空，
+  // 隐藏比一列「—」干净；路径、地址等主数据列即使当前页大多为空也始终保留
+  //（分页数据只看第一页，不能据此判断整列为空）。
   const min = Math.max(2, Math.ceil(list.length * 0.2))
   s.cols = cols.filter((col) => {
     if (col.filler) return true
+    if (!col.hide_if_empty) return true
     let filled = 0
     for (const r of list) {
       const v = r[col.key]

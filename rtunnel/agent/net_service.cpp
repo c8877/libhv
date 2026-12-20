@@ -916,6 +916,9 @@ json unixSection(const std::vector<UnixEntry>& all, bool want_entries, const Opt
             bool la = a.state_code == 0x01;
             bool lb = b.state_code == 0x01;
             if (la != lb) return la;
+            // 有路径的命名套接字排在前面，内核匿名套接字（路径为空）排后面
+            bool na = !a.path.empty(), nb = !b.path.empty();
+            if (na != nb) return na;
             if (a.path != b.path) return a.path < b.path;
             return a.inode < b.inode;
         });
