@@ -245,6 +245,39 @@ def main():
                      {"file": "scope.bin", "devids": ["dev1"], "kind": "file"})
         check("设备范围: 范围内设备可以建任务", r.get("_status") in (None, 200), r)
 
+        # ---- 插件写权限：按设备 plugin_list 里 ops[].perm 动态判定
+        #      （以前 relay 只硬编码 sysinfo-metrics -> device.metrics.write）。
+        g_met = group("pmet", ["device.plugin.read", "device.metrics.write"], "*")
+        call("POST", "/api/v1/users", {"username": "pmet", "password": "pw123456", "role": "viewer"})
+        uid["pmet"] = next(u.get("id") for u in items(call("GET", "/api/v1/users"))
+                           if u.get("username") == "pmet")
+        call("PUT", "/api/v1/users/%d/perm-groups" % uid["pmet"], {"ids": [g_met]})
+        met_jar, met_call = http_session(base)
+        met_call("POST", "/api/v1/login", {"username": "pmet", "password": "pw123456"})
+        met_sid = next((c.value for c in met_jar if c.name == "rt_sid"), None)
+        check("login pmet", bool(met_sid))
+        # 先拉 plugin_list 让 relay 缓存各 op 声明的 perm
+        pl = met_call("POST", "/api/v1/agents/dev1/plugin", {"op": "plugin_list"})
+        check("pmet 可读插件列表", pl.get("_status") in (None, 200) and pl.get("ok") is True,
+              str(pl)[:160])
+        r = met_call("POST", "/api/v1/agents/dev1/plugin",
+                     {"op": "plugin_call_write",
+                      "params": {"id": "sysinfo-metrics", "op": "series_set", "params": {}}})
+        check("metrics 写权限可调用监控写 op", r.get("_status") != 403, str(r)[:160])
+        r = met_call("POST", "/api/v1/agents/dev1/plugin",
+                     {"op": "plugin_call_write",
+                      "params": {"id": "sysop-host", "op": "host_set", "params": {}}})
+        check("没有 plugin.write 时拒绝其它插件写 op",
+              r.get("_status") == 403, str(r)[:160])
+        # 反向：只有 device.plugin.write 的账号不能调 metrics 写 op
+        g_pw = group("ppw", ["device.plugin.read", "device.plugin.write"], "*")
+        call("PUT", "/api/v1/users/%d/perm-groups" % uid["low"], {"ids": [g_pw]})
+        low_call("POST", "/api/v1/agents/dev1/plugin", {"op": "plugin_list"})
+        r = low_call("POST", "/api/v1/agents/dev1/plugin",
+                     {"op": "plugin_call_write",
+                      "params": {"id": "sysinfo-metrics", "op": "series_set", "params": {}}})
+        check("只有 plugin.write 时 metrics 写 op 仍被拒", r.get("_status") == 403, str(r)[:160])
+
         low_ws.close()
         ops_ws.close()
     finally:

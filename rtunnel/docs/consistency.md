@@ -726,7 +726,7 @@ PY
 
 | 编号 | 发现 | 证据 | 建议与验收 |
 |---|---|---|---|
-| M1 | **relay 侧写权限映射需与插件声明保持一致** | `relay/admin/backend/device/plugin_perm.hpp` 直接列出 `sysinfo-metrics` 的 5 个写 op → `device.metrics.write`；插件 `ops_json` 也声明同一 `perm`，agent `agent_plugin_api.cpp` 输出 ops[].perm | 目前只有监控插件使用专用权限，两处需一起改；后续若更多插件声明专用写入权限，应在 relay 缓存 `plugin_list` 的 ops[].perm 或把路由表下发，避免按插件名硬编码 |
+| M1 | **relay 侧写权限映射需与插件声明保持一致** | `relay/admin/backend/device/plugin_perm.hpp` 直接列出 `sysinfo-metrics` 的 5 个写 op → `device.metrics.write`；插件 `ops_json` 也声明同一 `perm`，agent `agent_plugin_api.cpp` 输出 ops[].perm | **已处理（2026-12-20）**：relay 在 `forwardSysop` 拿到 `plugin_list` 响应后把每个插件 `ops[].perm` 缓存到 `pluginperm::cachePluginList`（按 devid 维度，`device/plugin_perm.hpp`）；HTTP 与 WebSocket 写校验都改用 `pluginWritePerm(devid, plugin, op)`，优先用设备实际声明的 perm，未命中才回退内置映射。WebSocket 会话改为保存 `AdminActor` 快照并用 `actorPermAllowed` 逐次判断，支持任意 `perm` 键（错误提示“需要 <perm>”）。回归：`permission_e2e` 新增 4 条（metrics 写权限可调监控写 op、缺 plugin.write 拒绝其它插件、只有 plugin.write 仍拒绝监控写 op）通过，23/23 |
 | M2 | **监控写配置改为设备插件唯一来源**：relay 不再保留 `metric_series_config` 期望配置表与离线编辑/同步队列 | 迁移前该表负责离线编辑与 revision/ACK；现在插件在线 `series_set/update/add/remove` 立即生效并写 `series.json` | 设备离线时不能在管理台预先改采样配置（页面离线会报设备离线）；若以后需要离线排程，应重新引入「期望配置 + 下发任务」，不要再加回专用协议帧 |
 | M3 | **曲线选择不再联动启停进程采样**：`chart` 多选只保存到本地并控制显示，启停/删除只在「采样配置」操作 | `PluginCards.vue` 的 `onChartPick`/`saveChartSelection`；`plugin_metrics.cpp` 的 `applyConfigLocked` 在 disabled/remove 时清 ring | 这是本轮确认的行为（纯视图选择，避免误点隐藏曲线导致停采）；旧用户若想恢复旧行为需重新评估 |
 
@@ -926,6 +926,11 @@ PY
 - **管理页面**：新增「系统 → 安全」页（管理台 HTTPS 证书状态/SPKI pin/下载、插件签名公钥与 SHA-256
   指纹、接入安全等级）与设备能力页本地页令牌显示/复制；后端 `GET /api/v1/security/overview`。
 - **CI/文档**：CI 增加 `rtunnel-plugin-test`、`deploy_e2e`、`packages_e2e`、`self_update_e2e`、`task_migrate_e2e`、`compat_e2e`、`events_e2e`、`exec_e2e`、`playbook_e2e`（改为 `BUILD_SHARED=OFF` 以覆盖打包链路）；修正 `events_e2e` 依赖时序的偶发失败（先取 cursor 再回放）；文档插件数量修正为 12。
+- **插件写权限动态化（M1）**：relay 缓存 `plugin_list` 里 `ops[].perm`，写操作不再只按插件名硬编码
+  metrics；WS 会话按 `AdminActor` 快照逐次判权；`permission_e2e` 补 4 条回归（23/23）。
+- **CI / 容量基线**：新增 `rtunnel-ui.yml`（nightly + `ui` 标签）跑核心 UI 冒烟
+  （smoke/devices/files/plugin-storage/plugin-center-ui/security/local/page）；
+  `architecture.md` 记录本机 2000/5000 假 agent 建连基线（1971/2462 连接每秒、RSS 25.8MB）。
 - **插件签名**：新增 Ed25519 插件包签名链路——relay 生成并保存 `plugin-signing.key/.pub`
   （admin sqlite 同目录），部署调度器把签名随 `plugin_install` 下发，设备端从安装期写入的
   `rtunnel-agent.plugin-pub.pem` 取信任公钥验签（`common/plugin_sign.cpp`）；

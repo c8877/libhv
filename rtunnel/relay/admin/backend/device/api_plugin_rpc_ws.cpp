@@ -63,8 +63,8 @@ struct RpcSession {
     WebSocketChannelPtr ws;
     std::string devid;
     std::string role;
+    AdminActor actor;               // 握手时的身份/权限快照（WS 回调线程不能读 thread_local）
     bool can_write = false;
-    bool can_metrics_write = false;
     std::mutex mu;
     std::map<std::string, std::string> keys;   // cardId -> 订阅键
     std::atomic<bool> closed{false};
@@ -620,16 +620,16 @@ bool handlePluginRpcWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& chan
         channel->close();
         return true;
     }
-    // 权限只在握手线程可判（thread_local 身份）；WS 回调线程用这份快照
-    bool can_write = hasPermIn(d, "device.plugin.write");
-    bool can_metrics_write = hasPermIn(d, "device.metrics.write");
+    // 权限只在握手线程可判（thread_local 身份）；WS 回调线程用 actor 快照逐次判断，
+    // 支持插件在 ops[].perm 声明任意专用权限（不仅 metrics）。
+    bool can_write = actorPermAllowed(actor, "device.plugin.write");
 
     auto s = std::make_shared<RpcSession>();
     s->ws = channel;
     s->devid = devid;
     s->role = role;
+    s->actor = actor;
     s->can_write = can_write;
-    s->can_metrics_write = can_metrics_write;
     g_rpc_sessions.add(channel.get(), s);
     PluginRpcHub::get().ensure(d);
     registerConsoleWsOf(d, channel, actor, "plugin-rpc");
@@ -680,14 +680,15 @@ bool handlePluginRpcWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& c
         if (plugin.empty() || op.empty()) return true;
         bool write = objBool(j, "write");
         if (write) {
-            std::string need = pluginWritePerm(plugin, op);
-            bool ok = need == "device.metrics.write" ? s->can_metrics_write : s->can_write;
-            if (!ok) {
+            std::string need = pluginWritePerm(s->devid, plugin, op);
+            if (!actorPermAllowed(s->actor, need)) {
                 json e;
                 e["t"] = "result";
                 e["rid"] = objStr(j, "rid");
                 e["ok"] = false;
-                e["error"] = need == "device.metrics.write" ? "没有指标写权限" : "没有插件写权限";
+                e["error"] = need == "device.metrics.write"
+                                 ? "没有指标写权限"
+                                 : ("没有插件写权限（需要 " + need + "）");
                 channel->send(e.dump());
                 return true;
             }

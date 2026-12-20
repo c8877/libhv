@@ -270,14 +270,18 @@ bool hasPermIn(const AdminDeps& d, const std::string& key) {
     return permAllowed(key);
 }
 
-bool permAllowed(const std::string& key) {
-    if (tl_actor.super) return true;
-    if (tl_actor.is_client && permIsOperatorKey(key)) return false;
-    if (!tl_actor.perms.count(key)) return false;
+bool actorPermAllowed(const AdminActor& a, const std::string& key) {
+    if (a.super) return true;
+    if (a.is_client && permIsOperatorKey(key)) return false;
+    if (!a.perms.count(key)) return false;
     // 全局资源需要组显式开启「全局权限」（全部设备与 super 自动视为开启），
     // 避免受限设备的组通过 relay/dict 等全局键影响范围外的设备。
-    if (permIsGlobal(key) && !tl_actor.global_scope) return false;
+    if (permIsGlobal(key) && !a.global_scope) return false;
     return true;
+}
+
+bool permAllowed(const std::string& key) {
+    return actorPermAllowed(tl_actor, key);
 }
 
 // 浏览器写请求的同源校验：SameSite=Strict 之外再校验 Origin/Sec-Fetch-Site，

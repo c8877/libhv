@@ -406,7 +406,7 @@ static int forwardSysop(const AdminDeps& d, const HttpContextPtr& ctx, const std
     else if (op == "net_rollback") wait_ms = 30000;
     else if (op == "net_static" || op == "net_dhcp") wait_ms = 55000;
     else if (op == "plugin_call" || op == "plugin_call_write") wait_ms = 33000;
-    if (!d.spawn([d, ctx, rid, wait_ms]() {
+    if (!d.spawn([d, ctx, devid, op, rid, wait_ms]() {
         std::string out;
         device_poll::pollUntil(device_poll::kFastMs, wait_ms, [d, &out, rid]() {
             out = callRelayVia(d, [d, rid]() { return d.relay->takeSysopResult(rid); });
@@ -416,6 +416,8 @@ static int forwardSysop(const AdminDeps& d, const HttpContextPtr& ctx, const std
             apiError(ctx, HTTP_STATUS_GATEWAY_TIMEOUT, "timeout");
             return;
         }
+        // 插件列表响应携带每个 op 声明的 perm：缓存下来供后续写操作鉴权使用
+        if (op == "plugin_list") pluginperm::cachePluginList(devid, out);
         sendIfRunning(d, ctx, out);
     })) {
         apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, "后台作业繁忙，请稍后再试");
@@ -454,7 +456,7 @@ int handleAgentPlugin(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (op == "plugin_call_write") {
         std::string pid = params.value("id", std::string());
         std::string pop = params.value("op", std::string());
-        writePerm = pluginWritePerm(pid, pop);
+        writePerm = pluginWritePerm(devid, pid, pop);
     }
     if (pluginOpWrite(op) && !hasPermIn(d, writePerm)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");

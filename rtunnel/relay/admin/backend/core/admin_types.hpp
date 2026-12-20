@@ -319,6 +319,8 @@ bool wsAuthorizeIn(const AdminDeps& d, const HttpRequestPtr& req, AdminActor& ac
                    std::string& role);
 // 当前请求身份是否具备 key
 bool hasPermIn(const AdminDeps& d, const std::string& key);
+// 用保存的身份快照判断权限（WebSocket 回调线程无法读 thread_local 身份时用）。
+bool actorPermAllowed(const AdminActor& actor, const std::string& key);
 // 管理台 WS 会话登记（终端/串口/文件/服务/端口代理），撤权时要能主动断开
 inline void registerConsoleWsOf(const AdminDeps& d, const WebSocketChannelPtr& ws,
                                 const AdminActor& a, const char* kind) {

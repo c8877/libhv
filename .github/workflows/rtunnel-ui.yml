@@ -1,0 +1,75 @@
+name: rtunnel-ui
+
+# 设备视图 UI 回归（Playwright）：日常 PR 太重，按 nightly 跑核心冒烟；
+# 需要在某个 PR 上验证时给 PR 打 `ui` 标签或手动触发。
+on:
+  schedule:
+    - cron: '0 19 * * *'      # UTC 19:00 = 北京时间 03:00
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+
+concurrency:
+  group: rtunnel-ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ui:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ui'
+    name: admin/local UI smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RTUNNEL_BIN: ${{ github.workspace }}/build_static/bin
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev zlib1g-dev cmake g++ python3
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: rtunnel/relay/admin/web/package-lock.json
+
+      - name: configure
+        run: |
+          cmake -S . -B build_static \
+            -DRTUNNEL_ADMIN_WEB=ON \
+            -DWITH_OPENSSL=ON \
+            -DBUILD_EXAMPLES=OFF \
+            -DBUILD_UNITTEST=OFF \
+            -DBUILD_SHARED=OFF \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: build binaries + plugins
+        run: cmake --build build_static --target rtunnel-relay rtunnel-agent rtunnel-agent-noweb rtunnel-agent-root rtunnel-client rtunnel-plugins -j"$(nproc)"
+
+      - name: build admin web (dist)
+        working-directory: rtunnel/relay/admin/web
+        run: |
+          npm ci
+          npm run build
+
+      - name: install playwright
+        run: |
+          npm i -g playwright
+          npx playwright install --with-deps chromium
+
+      - name: ui smoke
+        run: |
+          bash rtunnel/tests/ui/run-ui.sh \
+            admin/smoke admin/devices admin/files admin/plugin-storage \
+            admin/plugin-center-ui admin/security local/page
+
+      - name: ui logs on failure
+        if: failure()
+        run: |
+          for f in /tmp/ui_*.log; do
+            [ -f "$f" ] || continue
+            echo "===== $f ====="
+            tail -80 "$f"
+          done
