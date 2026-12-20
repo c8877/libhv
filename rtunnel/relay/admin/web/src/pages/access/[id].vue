@@ -55,7 +55,9 @@
         <el-button v-if="can('account.write')" size="small" type="primary"
                    :loading="permSaving" @click="savePermGroups">保存权限组</el-button>
       </div>
-      <div v-if="!permGroups.length" class="muted empty-perm">暂无权限组，先到「权限组」页创建。</div>
+      <el-empty v-if="!permGroups.length" description="暂无权限组，先到「权限组」页创建。" :image-size="50">
+        <el-button size="small" @click="$router.push('/groups')">去权限组</el-button>
+      </el-empty>
       <el-checkbox-group v-else v-model="permIds" :disabled="!can('account.write')" class="perm-grid">
         <el-checkbox v-for="g in permGroups" :key="g.id" :value="g.id" class="perm-item">
           <b>{{ g.name }}</b>

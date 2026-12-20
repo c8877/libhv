@@ -147,7 +147,7 @@
     </el-drawer>
 
     <el-drawer v-model="hist.open" :title="'改动历史 · ' + hist.key" size="520px">
-      <div v-if="!hist.rows.length" class="muted">这张表还没有改过，当前就是第一版。</div>
+      <el-empty v-if="!hist.rows.length" description="这张表还没有改过，当前就是第一版。" :image-size="50" />
       <el-table v-else :data="hist.rows" size="small" highlight-current-row @row-click="pickVersion">
         <el-table-column label="时间" width="150">
           <template #default="{ row }"><span class="small">{{ time(row.saved_ms) }}</span></template>

@@ -113,7 +113,7 @@
                 <el-button link type="danger" @click="removeForward(row)">删除</el-button>
               </template>
             </el-table-column>
-            <template #empty>这台设备还没有本机映射</template>
+            <template #empty><el-empty description="这台设备还没有本机映射" :image-size="50" /></template>
           </el-table>
 
           <div v-if="deviceForwards.length > per" class="list-pager">

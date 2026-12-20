@@ -140,7 +140,7 @@
           </template>
         </el-table-column>
       </template>
-      <template #empty><div class="muted empty">暂无字典项</div></template>
+      <template #empty><el-empty description="暂无字典项" :image-size="60" /></template>
     </el-table>
 
     <div class="pager">

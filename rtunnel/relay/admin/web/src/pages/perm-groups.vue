@@ -29,7 +29,7 @@
               {{ g.super ? '全部资源' : g.resources.length + ' 资源' }} · {{ g.super || g.all_devices ? '全部' : g.device_count }} 设备<template v-if="g.global_scope && !g.all_devices"> · 全局</template> · {{ g.member_count }} 成员
             </span>
           </el-menu-item>
-          <div v-if="!filteredGroups.length" class="muted pg-empty">没有匹配的权限组</div>
+          <el-empty v-if="!filteredGroups.length" description="没有匹配的权限组" :image-size="40" />
         </el-menu>
       </aside>
 
@@ -92,7 +92,7 @@
                     <span><b>{{ subjectOf(k).name }}</b><em>{{ typeLabel(k) }} · {{ subjectOf(k).detail }}</em></span>
                     <el-button link type="danger" @click="removeMember(k)">移除</el-button>
                   </div>
-                  <div v-if="!form.members.length" class="muted pad-sm">还没有成员</div>
+                  <el-empty v-if="!form.members.length" description="还没有成员" :image-size="40" />
                 </div>
               </div>
               <el-button class="m-add" @click="memberPicker = true">+ 添加成员</el-button>

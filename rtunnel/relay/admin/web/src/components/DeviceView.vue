@@ -211,13 +211,7 @@
             <el-button link type="primary" size="small" @click="openPluginView('sysinfo-metrics')">查看监控 →</el-button>
           </div>
           <div v-if="ovCpuPath || ovMemPath" class="ov-spark">
-            <svg viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="CPU 与内存趋势">
-              <line x1="0" y1="10" x2="600" y2="10" class="ov-grid-line" />
-              <line x1="0" y1="60" x2="600" y2="60" class="ov-grid-line" />
-              <line x1="0" y1="110" x2="600" y2="110" class="ov-grid-line" />
-              <polyline v-if="ovMemPath" :points="ovMemPath" class="ov-line mem" />
-              <polyline v-if="ovCpuPath" :points="ovCpuPath" class="ov-line cpu" />
-            </svg>
+            <MiniSpark :cpu-path="ovCpuPath" :mem-path="ovMemPath" label="CPU 与内存趋势" />
             <div class="ov-dir muted">左旧右新</div>
           </div>
           <div v-else class="ov-empty ov-wait">等待采样数据…</div>
@@ -628,6 +622,7 @@ const DeployHostDialog = defineAsyncComponent(() => import('@/components/DeployH
 const PluginView = defineAsyncComponent(() => import('@/components/PluginView.vue'))
 const AsyncState = defineAsyncComponent(() => import('@/components/AsyncState.vue'))
 import DictChips from '@/components/DictChips.vue'
+import MiniSpark from '@/components/MiniSpark.vue'
 import { buildTtyOptions } from '@/shared/tty-options.js'
 
 const props = defineProps({
@@ -1893,10 +1888,6 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 .ov-dot.mem { background: var(--chart-mem); }
 .ov-spark { height: 150px; }
 .ov-spark svg { width: 100%; height: 150px; display: block; }
-.ov-grid-line { stroke: var(--el-border-color-lighter); stroke-width: 1; vector-effect: non-scaling-stroke; stroke-dasharray: 3 4; }
-.ov-line { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
-.ov-line.cpu { stroke: var(--chart-cpu); }
-.ov-line.mem { stroke: var(--chart-mem); }
 .ov-empty { padding: 14px 0; font-size: 12px; color: var(--el-text-color-placeholder); }
 .ov-wait { padding: 62px 0; text-align: center; }
 .ov-disk + .ov-disk { margin-top: 10px; }

@@ -732,6 +732,7 @@ import { can } from '@/shared/store.js'
 import { bytes as fmtBytes, copyText, cssColor, hexDump } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { pullSeriesPoints, pushSeriesPoint, seriesPoints } from '@/shared/metrics.js'
+import { buildChartData, formatChartLabels, lineChartOptions } from '@/shared/chart-data.js'
 import { mountToFsPath } from '@/shared/fs-path.js'
 import { withLocalToken } from '@/shared/web-token.js'
 
@@ -3218,23 +3219,6 @@ function onChartClear(c) {
   stopChartSubscription(c)
   destroyCardCharts(c)
 }
-function chartRateArrays(pts) {
-  let prx = 0
-  let ptx = 0
-  let prev = 0
-  const rx = []
-  const tx = []
-  for (const p of pts) {
-    const t = Number(p.ts) || 0
-    const dt = prev ? Math.max(1, t - prev) / 1000 : 1
-    rx.push([t, prev ? Math.max(0, (Number(p.rx) - prx) / dt) : 0])
-    tx.push([t, prev ? Math.max(0, (Number(p.tx) - ptx) / dt) : 0])
-    prx = Number(p.rx) || 0
-    ptx = Number(p.tx) || 0
-    prev = t
-  }
-  return { rx, tx }
-}
 async function renderCharts(c) {
   const key = cardKey(c)
   const cs = chartSt(c)
@@ -3261,66 +3245,19 @@ async function renderCharts(c) {
       chartInstances.delete(pk)
     }
     const names = cs.selected.filter((name) => chartGroupOf(c, name) === g.key)
-    const tsSet = new Set()
-    const data = {}
-    for (const name of names) {
-      const pts = seriesPoints(props.devid, name)
-      if (g.key === 'rate') {
-        const v = chartRateArrays(pts)
-        data[name] = v
-        v.rx.forEach((x) => tsSet.add(x[0]))
-        v.tx.forEach((x) => tsSet.add(x[0]))
-      } else {
-        const arr = pts.map((p) => [Number(p.ts), Number(p.v) || 0])
-        data[name] = arr
-        arr.forEach((x) => tsSet.add(x[0]))
-      }
-    }
-    const labels = [...tsSet].sort((a, b) => a - b)
-    if (!labels.length) continue
-    const idx = new Map(labels.map((t, i) => [t, i]))
-    const put = (arr) => {
-      const out = new Array(labels.length).fill(null)
-      arr.forEach((x) => {
-        const i = idx.get(x[0])
-        if (i !== undefined) out[i] = x[1]
-      })
-      return out
-    }
-    const datasets = []
-    names.forEach((name, si) => {
-      const color = colors[si % colors.length]
-      const v = data[name]
-      if (g.key === 'rate') {
-        datasets.push({ label: chartItemLabel(c, name) + ' RX', data: put(v.rx), borderColor: color, borderWidth: 2, pointRadius: 0 })
-        datasets.push({
-          label: chartItemLabel(c, name) + ' TX', data: put(v.tx), borderColor: color, borderDash: [4, 3],
-          borderWidth: 2, pointRadius: 0,
-        })
-      } else {
-        datasets.push({
-          label: chartItemLabel(c, name), data: put(v), borderColor: color, backgroundColor: color + '1f',
-          borderWidth: 2, pointRadius: 0, fill: true, tension: 0.2,
-        })
-      }
+    const built = buildChartData({
+      groupKey: g.key,
+      names,
+      pointsOf: (name) => seriesPoints(props.devid, name),
+      labelOf: (name) => chartItemLabel(c, name),
+      colors,
     })
-    {
-      chartInstances.set(pk, new Chart(el.getContext('2d'), {
-        type: 'line',
-        data: {
-          labels: labels.map((t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })),
-          datasets,
-        },
-        options: {
-          animation: false,
-          responsive: true,
-          maintainAspectRatio: false,
-          interaction: { mode: 'index', intersect: false },
-          plugins: { legend: { display: true, labels: { boxWidth: 10 } } },
-          scales: { x: { display: false }, y: { beginAtZero: true, ticks: { maxTicksLimit: 4 } } },
-        },
-      }))
-    }
+    if (!built) continue
+    chartInstances.set(pk, new Chart(el.getContext('2d'), {
+      type: 'line',
+      data: { labels: formatChartLabels(built.timestamps), datasets: built.datasets },
+      options: lineChartOptions(),
+    }))
   }
 }
 function onChartTheme() {
