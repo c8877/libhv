@@ -31,7 +31,7 @@ void printRelayUsage(const char* argv0) {
             "            [--admin-ca-cert C --admin-ca-key K --admin-cert-dir D]\n"
             "            [--admin-tls-cert C --admin-tls-key K | --admin-tls-selfsigned\n"
             "             [--admin-tls-dir D] [--admin-tls-days N]]\n"
-            "            [--admin-threads N]]\n",
+            "            [--admin-threads N] [--admin-allow-plaintext]\n",
             argv0);
 }
 
@@ -142,6 +142,8 @@ OptionsResult parseRelayOptions(int argc, char** argv, RelayOptions& relay, Admi
             admin.tls_key = v;
         } else if (strcmp(a, "--admin-tls-selfsigned") == 0) {
             admin.tls_selfsigned = true;
+        } else if (strcmp(a, "--admin-allow-plaintext") == 0) {
+            admin.allow_plaintext = true;
         } else if (strcmp(a, "--admin-tls-dir") == 0) {
             const char* v = valueOf(argc, argv, i);
             if (!v) return OptionsResult::UsageError;

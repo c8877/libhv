@@ -141,7 +141,10 @@ void handleDeployJobCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
     writeAuditEx(d, "deploy.job.create", "deploy_job", std::to_string(job_id), "ok",
             component + " -> " + hj.value("host", std::string()) + " " + pi.version);
     dCancelClear(job_id);
-    d.spawn([d, job_id]() { deployRunJob(d, job_id); });
+    if (!d.spawn([d, job_id]() { deployRunJob(d, job_id); })) {
+        apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, "后台作业繁忙，请稍后再试");
+        return;
+    }
     json out;
     out["id"] = job_id;
     apiJson(ctx, out);

@@ -1,7 +1,7 @@
 // 部署页「一键安装」：临时 atk + curl 命令。
 //
 // 目标机只需要 sh + curl，不需要 SSH、不需要预置 rtunnel-client：
-//   curl -fsSLk 'https://<relay>/install/atk-xxx' | sh
+//   curl -fsSL --pinnedpubkey 'sha256//...' 'https://<relay>/install/atk-xxx' | sh
 // 令牌是 purpose='install' 的临时 atk，只能取这个脚本和安装包，不能调管理 API，
 // 到期自动失效。设备 ID 用 MAC 生成，同一令牌可以在多台机器上装。
 #include "core/admin_server.hpp"
@@ -11,6 +11,8 @@
 #include "common/shell_quote.hpp"
 #include "common/token_util.hpp"
 #include "common/url_encoding.hpp"
+#include "common/sha256.hpp"
+#include "web/admin_tls.hpp"
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -229,7 +231,7 @@ std::string replaceAll(std::string s, const std::string& from, const std::string
 // 目标机执行的安装脚本。只依赖 sh + curl + tar，不假设有 rtunnel-client。
 const char* kInstallScript = R"SH(#!/bin/sh
 # rtunnel-agent 一键安装（管理台部署页生成，令牌到期后失效）
-#   curl -fsSLk 'https://<relay>/install/<atk>' | sh
+#   curl -fsSL --pinnedpubkey 'sha256//...' 'https://<relay>/install/<atk>' | sh
 set -eu
 
 BASE=@BASE@
@@ -238,9 +240,15 @@ VARIANT=@VARIANT@
 SERVER=@SERVER@
 ALLOW=@ALLOW@
 DTK=@DTK@
+PIN=@PIN@
 
 say() { printf '%s\n' "$*"; }
 die() { printf '安装失败: %s\n' "$*" >&2; exit 1; }
+if [ -n "$PIN" ]; then
+    fetch() { curl -fsSL --pinnedpubkey "$PIN" "$@"; }
+else
+    fetch() { curl -fsSL "$@"; }
+fi
 
 [ "$(id -u)" = "0" ] || die "需要 root 权限，请用 sudo sh 重跑"
 [ -n "$DTK" ] || die "安装令牌没有绑定设备令牌，请回管理台重新生成命令"
@@ -263,10 +271,13 @@ say "变体    : $VARIANT"
 say "relay   : $SERVER"
 
 say "下载安装包…"
-curl -fsSLk --retry 2 --connect-timeout 10 \
+fetch --retry 2 --connect-timeout 10 -D "$TMP/pkg.hdr" \
     "$BASE/install/$TOKEN/pkg?arch=$ARCH" -o "$TMP/pkg.tar.gz" \
     || die "下载失败（令牌可能已过期，回管理台重新生成）"
-
+WANT_SHA=$(sed -n 's/^[Xx]-[Pp]ackage-[Ss]ha256:[[:space:]]*//p' "$TMP/pkg.hdr" | tr -d '\r' | tail -1)
+[ -n "$WANT_SHA" ] || die "安装包响应缺少 X-Package-SHA256 校验值"
+GOT_SHA=$(sha256sum "$TMP/pkg.tar.gz" | awk '{print $1}')
+[ "$GOT_SHA" = "$WANT_SHA" ] || die "安装包 sha256 校验失败"
 tar -tzf "$TMP/pkg.tar.gz" >/dev/null 2>&1 || die "安装包不完整"
 mkdir -p "$TMP/pkg"
 tar -xzf "$TMP/pkg.tar.gz" --strip-components=1 -C "$TMP/pkg" || die "解压失败"
@@ -290,7 +301,7 @@ say "设备指纹: $(printf '%s' "$FP_HASH" | cut -c1-16)…（$FP_SRC）"
 # 登记：把 devid 拼进 agent 给的分量里，字段名与 relay 的 deviceInstallRegister 一致
 REG_JSON=$(printf '{"devid":"%s",%s' "$DEVID" "${FP_JSON#\{}")
 say "登记设备指纹…"
-curl -fsSLk --retry 2 --connect-timeout 10 -X POST \
+fetch --retry 2 --connect-timeout 10 -X POST \
     -H 'Content-Type: application/json' -d "$REG_JSON" \
     "$BASE/install/$TOKEN/register" -o "$TMP/register.json" \
     || die "设备登记失败（令牌可能已过期，回管理台重新生成）"
@@ -334,7 +345,7 @@ say "完成：$DEVID 已安装并绑定设备指纹，回管理台设备列表�
 // 管理台初始化令牌在目标机上生成并打印，不通过 URL 传递。
 const char* kRelayInstallScript = R"SH(#!/bin/sh
 # rtunnel-relay 一键安装（管理台部署页生成，令牌到期后失效）
-#   curl -fsSLk 'https://<relay>/install/<atk>?component=relay' | sudo sh
+#   curl -fsSL --pinnedpubkey 'sha256//...' 'https://<relay>/install/<atk>?component=relay' | sudo sh
 set -eu
 
 BASE=@BASE@
@@ -342,9 +353,15 @@ TOKEN=@TOKEN@
 ADMIN=@ADMIN@
 DATA_PORT=@DATA_PORT@
 TLS=@TLS@
+PIN=@PIN@
 
 say() { printf '%s\n' "$*"; }
 die() { printf '安装失败: %s\n' "$*" >&2; exit 1; }
+if [ -n "$PIN" ]; then
+    fetch() { curl -fsSL --pinnedpubkey "$PIN" "$@"; }
+else
+    fetch() { curl -fsSL "$@"; }
+fi
 
 [ "$(id -u)" = "0" ] || die "需要 root 权限，请用 sudo sh 重跑"
 [ -n "$DATA_PORT" ] || die "缺少数据端口，请回管理台重新生成命令"
@@ -377,9 +394,13 @@ TMP=$(mktemp -d /tmp/rtunnel-relay-install.XXXXXX) || die "mktemp 失败"
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 say "下载安装包…"
-curl -fsSLk --retry 2 --connect-timeout 10 \
+fetch --retry 2 --connect-timeout 10 -D "$TMP/pkg.hdr" \
     "$BASE/install/$TOKEN/pkg?arch=$ARCH" -o "$TMP/pkg.tar.gz" \
     || die "下载失败（令牌可能已过期，回管理台重新生成）"
+WANT_SHA=$(sed -n 's/^[Xx]-[Pp]ackage-[Ss]ha256:[[:space:]]*//p' "$TMP/pkg.hdr" | tr -d '\r' | tail -1)
+[ -n "$WANT_SHA" ] || die "安装包响应缺少 X-Package-SHA256 校验值"
+GOT_SHA=$(sha256sum "$TMP/pkg.tar.gz" | awk '{print $1}')
+[ "$GOT_SHA" = "$WANT_SHA" ] || die "安装包 sha256 校验失败"
 tar -tzf "$TMP/pkg.tar.gz" >/dev/null 2>&1 || die "安装包不完整"
 mkdir -p "$TMP/pkg"
 tar -xzf "$TMP/pkg.tar.gz" --strip-components=1 -C "$TMP/pkg" || die "解压失败"
@@ -410,6 +431,9 @@ else
     if [ "$TLS" = "1" ]; then
         # 自签证书必须落在 rtunnel 可写的目录，默认相对路径在 prefix 下会失败
         ARGS="$ARGS --admin-tls-selfsigned --admin-tls-dir $STATE_DIR/tls"
+    else
+        # 非回环明文监听默认拒绝，只有显式请求 tls=0 才放行
+        case "$ADMIN" in 127.0.0.1:*|localhost:*|\[::1\]:*|:*) ;; *) ARGS="$ARGS --admin-allow-plaintext" ;; esac
     fi
     umask 077
     printf 'RELAY_ARGS="%s"\n' "$ARGS" > "$CONF.new"
@@ -538,7 +562,11 @@ void handleInstallScript(const AdminDeps& d, const HttpContextPtr& ctx) {
             ctx->send("tls 只能是 0 或 1\n");
             return;
         }
+        std::string pin, perr;
+        if (adminReqIsHttps(ctx) && !d.cfg->tls_active_cert.empty())
+            admin_tls_cert_pin(d.cfg->tls_active_cert, pin, perr);
         std::string script = kRelayInstallScript;
+        script = replaceAll(script, "@PIN@", rtshell::quote(pin));
         script = replaceAll(script, "@BASE@", rtshell::quote(base));
         script = replaceAll(script, "@TOKEN@", rtshell::quote(ctx->param("token")));
         script = replaceAll(script, "@ADMIN@", rtshell::quote(admin));
@@ -582,7 +610,11 @@ void handleInstallScript(const AdminDeps& d, const HttpContextPtr& ctx) {
         return;
     }
 
+    std::string pin, perr;
+    if (adminReqIsHttps(ctx) && !d.cfg->tls_active_cert.empty())
+        admin_tls_cert_pin(d.cfg->tls_active_cert, pin, perr);
     std::string script = kInstallScript;
+    script = replaceAll(script, "@PIN@", rtshell::quote(pin));
     script = replaceAll(script, "@BASE@", rtshell::quote(base));
     script = replaceAll(script, "@TOKEN@", rtshell::quote(ctx->param("token")));
     script = replaceAll(script, "@VARIANT@", rtshell::quote(variant));
@@ -688,6 +720,8 @@ void handleInstallPkg(const AdminDeps& d, const HttpContextPtr& ctx) {
     ctx->response->content_type = APPLICATION_OCTET_STREAM;
     ctx->response->headers["Content-Disposition"] = "attachment; filename=\"" + p.file + "\"";
     ctx->response->headers["Cache-Control"] = "no-store";
+    // 包内容哈希：安装脚本据此校验下载结果，防止中间人/损坏替换
+    ctx->response->headers["X-Package-SHA256"] = rtutil::sha256File(p.path);
     w->Begin();
     w->WriteStatus(HTTP_STATUS_OK);
     w->EndHeaders("Content-Length", (long long)n);
@@ -944,20 +978,27 @@ void handleDeployInstallToken(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     std::string host;
     if (!installHost(ctx, host)) { apiBad(ctx, "bad host"); return; }
-    std::string base = (adminReqIsHttps(ctx) ? "https://" : "http://") + host;
+    bool https = adminReqIsHttps(ctx);
+    std::string base = (https ? "https://" : "http://") + host;
+    std::string curl_tls;
+    if (https && !d.cfg->tls_active_cert.empty()) {
+        std::string pin, perr;
+        if (admin_tls_cert_pin(d.cfg->tls_active_cert, pin, perr))
+            curl_tls = " --pinnedpubkey " + rtshell::quote(pin);
+    }
     std::string url, command;
     if (relay) {
         // relay 命令里不带设备令牌：目标机装的是另一台 relay，自己生成管理台初始化令牌。
         url = base + "/install/" + plain + "?component=relay&admin=" + rturl::encode(admin_addr, ":,") +
               "&data_port=" + rturl::encode(data_port, ":,") + "&tls=" + rturl::encode(tls, ":,");
-        command = "curl -fsSLk " + rtshell::quote(url) + " | sudo sh";
+        command = "curl -fsSL" + curl_tls + " " + rtshell::quote(url) + " | sudo sh";
     } else {
         // dtk 放在命令里：目标机取脚本时带回来，服务端核对哈希后写进设备。
         // 命令本身就是安装凭据，和 atk 一样不要贴到公开地方。
         url = base + "/install/" + plain + "?server=" + rturl::encode(server, ":,") +
               "&dtk=" + rturl::encode(dtk, ":,");
         if (!allow.empty()) url += "&allow=" + rturl::encode(allow, ":,");
-        command = "curl -fsSLk " + rtshell::quote(url) + " | sh";
+        command = "curl -fsSL" + curl_tls + " " + rtshell::quote(url) + " | sh";
     }
 
     json j = json::parse(out, nullptr, false);

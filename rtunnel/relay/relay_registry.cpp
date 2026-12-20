@@ -257,6 +257,8 @@ RelayStream* RelayServer::findStreamByC(RelayConn* c, uint32_t sid, RelayStream*
 }
 
 void RelayServer::streamRemove(RelayStream* s) {
+    if (s->c && s->c->stream_count > 0) s->c->stream_count--;
+    if (active_streams > 0) active_streams--;
     RelayStream* prev = NULL;
     if (findStreamByA(s->a, s->a_sid, &prev)) {
         if (prev) prev->next_a = s->next_a; else s->a->streams = s->next_a;

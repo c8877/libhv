@@ -168,3 +168,11 @@ build/bin/rtunnel-client --server r1.example.com --server r2.example.com --port 
 `/device` 的 HTTP 代理每个请求一条独立线程（上限 `proxy.max_concurrent`）；终端/文件/服务
 WebSocket 各有自己的读线程，管理面 worker 不会被长连接或慢设备拖住。分发/告警/清理等后台
 任务由 `AdminServer` 统一管理，`stop()` 时置标志、收掉代理线程并 join 全部 worker。
+
+## 管理面安全默认值
+
+- 非回环监听默认必须走 TLS（`--admin-tls-selfsigned` 或正式证书）；确实要明文暴露时必须显式加
+  `--admin-allow-plaintext`，否则拒绝启动。
+- 浏览器发起的写请求（带 `Origin` 或 `Sec-Fetch-Site`）必须与 `Host` 同源，否则 403；
+  脚本/API 客户端（无 Origin）按 Cookie/ATK 凭据正常访问。
+- relay 自更新必须带同名 `.sha256` 校验文件，缺失或哈希不一致会拒绝切换槽位。

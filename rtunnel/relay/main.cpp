@@ -37,6 +37,7 @@ AdminConfig buildAdminConfig(const AdminOptions& o, const RelayOptions& r,
     cfg.tls_dir = o.tls_dir;
     cfg.tls_days = o.tls_days;
     cfg.threads = o.threads;
+    cfg.allow_plaintext = o.allow_plaintext;
     return cfg;
 }
 #endif

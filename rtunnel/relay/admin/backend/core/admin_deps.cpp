@@ -280,6 +280,20 @@ bool permAllowed(const std::string& key) {
     return true;
 }
 
+// 浏览器写请求的同源校验：SameSite=Strict 之外再校验 Origin/Sec-Fetch-Site，
+// 防止不同源页面借浏览器凭据发起状态变更；无 Origin 的脚本/API 客户端不受影响。
+static bool adminCsrfOk(const HttpContextPtr& ctx) {
+    if (!ctx->request) return true;
+    auto m = ctx->request->method;
+    if (m == HTTP_GET || m == HTTP_HEAD || m == HTTP_OPTIONS) return true;
+    std::string host = ctx->request->GetHeader("Host");
+    std::string origin = ctx->request->GetHeader("Origin");
+    if (!origin.empty()) return rtweb::originMatchesHost(origin, host);
+    std::string site = ctx->request->GetHeader("Sec-Fetch-Site");
+    if (!site.empty()) return site == "same-origin" || site == "none";
+    return true;
+}
+
 int checkPerm(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& need,
               std::string& role) {
     role = resolveActor(d, ctx);
@@ -288,6 +302,12 @@ int checkPerm(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& 
         ctx->response->content_type = APPLICATION_JSON;
         ctx->response->body = "{\"error\":\"unauthorized\"}";
         return 401;
+    }
+    if (!adminCsrfOk(ctx)) {
+        ctx->response->status_code = HTTP_STATUS_FORBIDDEN;
+        ctx->response->content_type = APPLICATION_JSON;
+        ctx->response->body = "{\"error\":\"csrf\",\"message\":\"cross-origin request rejected\"}";
+        return 403;
     }
     if (need.empty() || need == "auth" || permAllowed(need)) return 0;
     // 越权也要留痕：审计里“拒绝”比“成功”更该看得见（谁、从哪、要什么）

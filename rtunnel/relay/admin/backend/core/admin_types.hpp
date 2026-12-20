@@ -53,10 +53,12 @@ struct AdminConfig {
     // 管理台 TLS：显式证书或自签；都为空时保持明文 HTTP
     std::string tls_cert;                // --admin-tls-cert
     std::string tls_key;                 // --admin-tls-key
+    std::string tls_active_cert;         // 实际生效的证书（自签时回填生成路径）
     bool        tls_selfsigned = false;  // --admin-tls-selfsigned
     std::string tls_dir;                 // --admin-tls-dir（默认 cert_dir/admin-tls）
     int         tls_days = 3650;         // --admin-tls-days
     int         threads = 4;             // --admin-threads（HTTP worker 数，1..32）
+    bool        allow_plaintext = false; // --admin-allow-plaintext：显式允许非回环明文监听
 };
 
 struct AdminActor {

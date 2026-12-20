@@ -148,6 +148,9 @@ void AgentApp::loadConfig() {
         int v = j["fs_max_mb"].get<int>();
         if (v > 0 && v <= 10240) file_max_mb = v;
     }
+    if (j.contains("web_token") && j["web_token"].is_string() && web_token.empty()) {
+        web_token = j["web_token"].get<std::string>();
+    }
     if (j.contains("local_web")) {
         if (j["local_web"].is_boolean() && !j["local_web"].get<bool>()) {
 #ifdef RTUNNEL_AGENT_WEB
@@ -626,4 +629,62 @@ void AgentApp::handleConfigSet(const rtnp::Frame* f) {
         sendSysinfo();
         if (allow_auto_update) sendOtaCheck();
     }
+}
+
+std::string AgentApp::ensureWebToken() {
+    if (!web_token.empty()) return web_token;
+    std::string dir = config_file;
+    size_t sl = dir.find_last_of('/');
+    if (sl == std::string::npos) dir = "/opt/data/etc";
+    else if (sl > 0) dir.resize(sl);
+    std::string path = dir + "/rtunnel-agent.web-token";
+    FILE* fp = fopen(path.c_str(), "r");
+    if (fp) {
+        char buf[256] = {0};
+        if (fgets(buf, sizeof(buf), fp)) {
+            std::string t(buf);
+            while (!t.empty() && (t.back() == '\n' || t.back() == '\r' || t.back() == ' ')) t.pop_back();
+            if (t.size() >= 16 && t.size() <= 128) {
+                fclose(fp);
+                web_token = t;
+                return web_token;
+            }
+        }
+        fclose(fp);
+    }
+    // 生成 32 位十六进制随机令牌并原子落盘 0600（只给 rtunnel 用户读）
+    unsigned char raw[16];
+    bool ok = false;
+    FILE* rnd = fopen("/dev/urandom", "rb");
+    if (rnd) {
+        ok = fread(raw, 1, sizeof(raw), rnd) == sizeof(raw);
+        fclose(rnd);
+    }
+    if (!ok) {
+        for (size_t i = 0; i < sizeof(raw); ++i) raw[i] = (unsigned char)(rand() & 0xff);
+    }
+    static const char hex[] = "0123456789abcdef";
+    std::string tok;
+    for (unsigned char c : raw) {
+        tok.push_back(hex[c >> 4]);
+        tok.push_back(hex[c & 15]);
+    }
+    std::string tmp = path + ".tmp";
+    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd >= 0) {
+        std::string body = tok + "\n";
+        ssize_t n = write(fd, body.data(), body.size());
+        if (n == (ssize_t)body.size()) {
+            fsync(fd);
+            fchmod(fd, 0600);
+            close(fd);
+            rename(tmp.c_str(), path.c_str());
+        } else {
+            close(fd);
+            unlink(tmp.c_str());
+        }
+    }
+    logf_("[agent] local web token file %s (use ?token=... or X-Rtunnel-Token)", path.c_str());
+    web_token = tok;
+    return web_token;
 }

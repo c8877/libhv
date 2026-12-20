@@ -91,6 +91,10 @@ struct CallResult {
     std::string body;
 };
 CallResult call(const std::string& id, const std::string& op, const std::string& params_json);
+// 带宿主侧超时的调用：超过 timeout_ms 返回超时错误，不会无限阻塞调用线程。
+// 插件函数无法强制中止，超时后仍在后台完成，inflight 保护直到它返回才允许卸载。
+CallResult call(const std::string& id, const std::string& op, const std::string& params_json,
+                int timeout_ms, bool* timed_out);
 
 // 流式 op：插件需导出可选的 rt_plugin_stream，返回执行描述（cmd/tty），
 // 由 agent 建立并持有流的生命周期。spec 是描述 JSON（已校验为对象）。

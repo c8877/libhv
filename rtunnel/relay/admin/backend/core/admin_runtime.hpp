@@ -11,6 +11,7 @@
 #include <functional>
 #include <mutex>
 #include <thread>
+#include <deque>
 #include <vector>
 
 class StopFlag {
@@ -54,17 +55,28 @@ public:
     explicit TaskGroup(StopFlag* stop = nullptr) : stop_(stop) {}
     ~TaskGroup();
 
-    // 已请求停止时返回 false（不再新建线程）
+    // 已请求停止或队列已满时返回 false（不再新建线程/排队）
     bool spawn(std::function<void()> fn);
 
     // 等待全部完成，最多等 timeout_ms；超时的线程转 detach 并记日志
     void join(int timeout_ms);
 
     int running() const { return running_.load(); }
+    int queued() const;
+
+    // 并发与排队上限：避免高并发管理请求（AI 对话、部署、设备查询）拉起大量线程。
+    static const int kMaxRunning = 4;
+    static const int kMaxQueued = 64;
 
 private:
+    void workerLoop();
     StopFlag*                stop_;
     std::mutex               mu_;
-    std::vector<std::thread> ths_;
+    std::condition_variable  cv_;
+    std::condition_variable  done_cv_;
+    std::vector<std::thread> workers_;
+    std::deque<std::function<void()>> queue_;
     std::atomic<int>         running_{0};
+    bool                     stopping_ = false;
+    bool                     joined_ = false;
 };

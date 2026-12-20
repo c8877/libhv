@@ -15,7 +15,7 @@ build/bin/rtunnel-agent --server 192.168.1.133 --port 8443 --devid board01 \
 # 带本地页（局域网可访问）
 build/bin/rtunnel-agent --server 192.168.1.133 --port 18443 --devid board01 \
     --dtk-file /opt/data/etc/rtunnel-agent.token \
-    --allow 22 --local-web 0.0.0.0:8080 --file-rw --file-token <token>
+    --allow 22 --local-web 0.0.0.0:8080 --file-rw
 ```
 
 唯一例外是 relay 拉起的按需 agent（`--devid a:<user>`），它复用客户端证书、不需要 dtk。
@@ -34,7 +34,8 @@ build/bin/rtunnel-agent --server 192.168.1.133 --port 18443 --devid board01 \
 | `--file-root DIR` | 文件管理根目录，默认同 `--file-dir`（`/opt/data/files`） |
 | `--file-rw` / `--file-ro` | 允许/禁止写操作；二进制默认只读，部署服务默认开读写 |
 | `--file-max-mb N` | 单文件上传上限，默认 512 |
-| `--file-token T` | 本地页写操作令牌（relay 代理路径由 relay 认证，不需要） |
+| `--file-token T` | 文件服务令牌（兼容旧字段；本地页写操作令牌见 `--web-token`） |
+| `--web-token T` | 本地页写操作令牌；不传时自动生成并写到 `<config_dir>/rtunnel-agent.web-token`（0600） |
 | `--dtk TOKEN` / `--dtk-file FILE` | 设备连接令牌；一键安装写入 0600 文件，args 只放 `--dtk-file` |
 | `--print-fingerprint` | 打印本机指纹摘要、来源与分量后退出（排障/登记用） |
 | `--tls-ca/--tls-cert/--tls-key/--tls-sni` | TLS / mTLS |
@@ -119,8 +120,10 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报�
 ```
 
 - `--local-web`：`8080` / `127.0.0.1:8080` 只监听本机；`:8080` / `0.0.0.0:8080` 监听所有网卡。
-  页面包含文件、服务等**可写**操作，同源检查只防浏览器跨站，**不能代替鉴权**：
-  对外监听时必须同时配 `--file-token`，否则同网段可直接读写文件。
+  页面包含文件、服务等**可写**操作：`procs/signal`、`plugin_call_write` 和 `/ws/fs` 必须带本地页令牌
+  （`X-Rtunnel-Token` 头、`?token=` 或打开 `/?token=<令牌>` 后种下的 `rt_web_token` Cookie）。
+  令牌在启动时自动生成并落到 `<config_dir>/rtunnel-agent.web-token`（0600），也可用 `--web-token`
+  或配置 `web_token` 指定；非回环监听没有令牌直接拒绝启动。管理台打开本地页时会自动带上令牌。
 - 页面与管理台设备详情是同一份 Vue 源码（`components/DeviceView.vue`），本地入口在
   `src/local`，通过 API 适配直连 agent；`npm run build:local` 打成单个 HTML 写入
   `agent/web/index.html`，由 CMake 内嵌，不加载外部资源。
@@ -155,7 +158,7 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报�
 |---|---|---|
 | 主事件循环 | 启动 | 隧道帧、定时器、所有 agent 状态 |
 | 查询 worker（`rtagent-query`） | 首次进程/网络/诊断请求；web 版本地页预热 | 进程双采样、网络/IPC 快照、诊断包 |
-| 插件/运维 worker（`rtagent-plugin`） | 首次插件调用或运维请求 | 串行执行 systemctl/nmap/helper 提权/diag，与进程/网络快照查询分开 |
+| 插件/运维 worker（`rtagent-plugin`，4 条） | 首次插件调用或运维请求 | 并发执行 systemctl/nmap/helper 提权/diag，与进程/网络快照查询分开；单 op 超过声明 `timeout_ms` 返回超时 |
 | nmap worker（`rtagent-nmap`） | 首次 nmap 场景扫描 | 一次扫描可能几分钟，单独一条线程、队列深度 2，不与进程/网络/存储/exec 排队 |
 | HTTP IO | 启用 `--local-web` | 本地页与 WebSocket |
 | `hv::async` | 首个异步接口请求 | 进程/网络/存储接口，上限 4、空闲 15s 退出 |

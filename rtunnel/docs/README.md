@@ -21,8 +21,8 @@ rtunnel 用 A（开发者机）→ B（有公网的 relay）→ C（设备）三
 | [`design/agent-plugins.md`](design/agent-plugins.md) | 设备侧插件 ABI、安装/加载/卸载、JSON 界面 schema、sysop 迁移 | 开发/发版 |
 | [`design/plugin-dev.md`](design/plugin-dev.md) | 从源码到设备：目录、ABI、schema、CMake、打包发布、验收清单 | 写插件的人 |
 | [`design/plugin-design-system.md`](design/plugin-design-system.md) | 插件中心的信息架构、页面规格、术语、状态矩阵与历史决策 | 改管理面的人 |
-| [`design/plugin-ia.md`](design/plugin-ia.md) | 单插件页面的组织方式与十一个插件的逐页规格 | 改插件界面的人 |
-| [`design/plugin-redesign.md`](design/plugin-redesign.md) | 12 个插件 IA/UI/UX 普查与重设计（P0/P1 已落地，P2/P3 待做）：按功能分 6 类页面形态与 schema v3 原语 | 改插件界面的人 |
+| [`design/plugin-ia.md`](design/plugin-ia.md) | 单插件页面的组织方式与 12 个插件的逐页规格 | 改插件界面的人 |
+| [`design/plugin-redesign.md`](design/plugin-redesign.md) | 12 个插件 IA/UI/UX 普查与重设计（P0/P1 已落地，P2/P3 已完成/历史记录）：按功能分 6 类页面形态与 schema v3 原语 | 改插件界面的人 |
 | [`design/plugin-ui.md`](design/plugin-ui.md) | 插件界面规范（卡片/状态/交互）与 WS 数据通道协议 | 改插件界面或通道的人 |
 | [`design/plugin-ixd.md`](design/plugin-ixd.md) | 任务流、反馈时序、键盘与焦点、可恢复性、微交互 | 改交互或验收的人 |
 | [`agent/ota.md`](agent/ota.md) | OTA 流程、状态机、失败回滚 | 发版/现场 |
@@ -49,7 +49,7 @@ rtunnel 用 A（开发者机）→ B（有公网的 relay）→ C（设备）三
 | 包格式、仓库布局、`install.sh` 契约 | [`design/deploy-packages.md`](design/deploy-packages.md)（只讲结构与契约，不列命令） |
 | 通用页面骨架、组件规约、移动端、文案口径 | [`uiue.md`](uiue.md) |
 | 插件卡片类型、状态与反馈、WS 数据通道 | [`design/plugin-ui.md`](design/plugin-ui.md) |
-| 十一个插件各自的页面分组与字段 | [`design/plugin-ia.md`](design/plugin-ia.md) |
+| 12 个插件各自的页面分组与字段 | [`design/plugin-ia.md`](design/plugin-ia.md) |
 | 任务流、键盘焦点、微交互、可恢复性 | [`design/plugin-ixd.md`](design/plugin-ixd.md) |
 | 术语、视觉 token、决策记录 | [`design/plugin-design-system.md`](design/plugin-design-system.md) |
 

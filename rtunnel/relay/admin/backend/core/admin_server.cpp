@@ -344,6 +344,14 @@ int AdminServer::start(const AdminConfig& cfg) {
         stop();
         return -1;
     }
+    // 非回环监听默认必须走 TLS（自签或正式证书），避免 Cookie/令牌明文过网；
+    // 明确知道风险时用 --admin-allow-plaintext 显式放行。
+    if (!loopback && !want_tls && !core_->cfg.allow_plaintext) {
+        logf_e_("[admin] 拒绝在 %s 明文监听：请加 --admin-tls-selfsigned/--admin-tls-cert，"
+                "或显式 --admin-allow-plaintext", host);
+        stop();
+        return -1;
+    }
 
     registerRoutes();
     initTerminal();
@@ -407,6 +415,7 @@ int AdminServer::start(const AdminConfig& cfg) {
         }
         server_.https_port = port;   // 只开 HTTPS，不开明文 HTTP
         core_->alert.admin_cert_path = tls_crt;  // 证书到期检查也会盯它
+        core_->cfg.tls_active_cert = tls_crt;
     } else {
         server_.setPort(port);
     }

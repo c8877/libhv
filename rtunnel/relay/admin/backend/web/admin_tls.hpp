@@ -18,3 +18,7 @@ bool admin_tls_ensure_selfsigned(const std::string& dir, const std::string& extr
 
 // 读取证书剩余天数；文件不可读/无 OpenSSL 时返回 false
 bool admin_tls_cert_days_left(const std::string& cert_path, int& days);
+
+// 计算证书 SPKI 的 SHA-256 pin，返回 curl --pinnedpubkey 可用的 "sha256//<base64>"。
+// 用于一键安装脚本固定目标 relay 证书，避免用 -k 关闭校验。
+bool admin_tls_cert_pin(const std::string& cert_path, std::string& pin, std::string& err);

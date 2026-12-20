@@ -101,6 +101,33 @@ bool sameOrigin(HttpRequest* req) {
     return rtweb::originMatchesHost(req->GetHeader("Origin"), req->GetHeader("Host"));
 }
 
+// 本地页写操作令牌：从 X-Rtunnel-Token 头、?token= 参数或 cookie 取，
+// 使用定长比较避免时序侧信道。令牌自动生成并落盘 0600，不随页面 HTML 下发。
+std::string webTokenOf(HttpRequest* req) {
+    std::string got = req->GetHeader("X-Rtunnel-Token");
+    if (got.empty()) got = req->GetParam("token");
+    if (got.empty()) {
+        std::string cookie = req->GetHeader("Cookie");
+        const std::string key = "rt_web_token=";
+        size_t pos = cookie.find(key);
+        if (pos != std::string::npos) {
+            size_t b = pos + key.size();
+            size_t e = cookie.find(';', b);
+            got = cookie.substr(b, e == std::string::npos ? std::string::npos : e - b);
+        }
+    }
+    return got;
+}
+
+bool webAuthorized(HttpRequest* req, const std::string& token) {
+    if (token.empty()) return false;
+    std::string got = webTokenOf(req);
+    if (got.size() != token.size()) return false;
+    unsigned char diff = 0;
+    for (size_t i = 0; i < got.size(); ++i) diff |= (unsigned char)(got[i] ^ token[i]);
+    return diff == 0;
+}
+
 } // namespace
 
 int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
@@ -108,10 +135,13 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
     std::string host;
     int port = 0;
     if (!rtweb::parseListen(listen, 8080, host, port, err)) return -1;
-    if (host != "127.0.0.1" && host != "localhost" && host != "::1") {
-        logf_w_("[agent] local web on %s:%d; file WebSocket access control is "
-                "same-origin only unless --file-token is configured",
-                host.c_str(), port);
+    if (!rtweb::loopbackHost(host) && app->web_token.empty()) {
+        err = "非回环监听必须配置本地页令牌（--web-token 或自动生成的 token 文件）";
+        return -1;
+    }
+    if (!rtweb::loopbackHost(host)) {
+        logf_w_("[agent] local web on %s:%d：写操作需要令牌（见 %s）",
+                host.c_str(), port, "rtunnel-agent.web-token");
     }
 
     // 异步 handler 跑在 hv::async 线程池。默认 min=1 会常驻一个线程、
@@ -132,6 +162,11 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
         app->requestWarm(90000);
         app->noteWebRequest();
         resp->SetHeader("X-Content-Type-Options", "nosniff");
+        // 带正确 ?token= 打开页面时种一个同源 HttpOnly Cookie，后续 WebSocket 也能带上
+        if (!app->web_token.empty() && webAuthorized(req, app->web_token)) {
+            resp->SetHeader("Set-Cookie",
+                            "rt_web_token=" + app->web_token + "; Path=/; HttpOnly; SameSite=Strict");
+        }
         return serveAsset(req, resp, g_html, TEXT_HTML);
     });
     service->GET("/api/v1/sysinfo", [app](HttpRequest* req, HttpResponse* resp) {
@@ -171,6 +206,10 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
     service->POST("/api/v1/procs/signal", [app](const HttpRequestPtr& req, const HttpResponseWriterPtr& writer) {
         if (!sameOrigin(req.get())) {
             sendJson(req.get(), writer, "{\"ok\":false,\"error\":\"origin not allowed\"}");
+            return;
+        }
+        if (!webAuthorized(req.get(), app->web_token)) {
+            sendJson(req.get(), writer, "{\"ok\":false,\"error\":\"本地写操作需要令牌（?token=...）\"}");
             return;
         }
         nlohmann::json j = nlohmann::json::parse(req->body, nullptr, false);
@@ -225,6 +264,10 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
             sendJson(req.get(), writer, "{\"ok\":false,\"error\":\"该操作只能从设备本地页发起\"}");
             return;
         }
+        if (op == "plugin_call_write" && !webAuthorized(req.get(), app->web_token)) {
+            sendJson(req.get(), writer, "{\"ok\":false,\"error\":\"本地写操作需要令牌（?token=...）\"}");
+            return;
+        }
         nlohmann::json p = nlohmann::json::parse(req->GetParam("params"), nullptr, false);
         if (p.is_discarded() || !p.is_object()) p = nlohmann::json::object();
         // 采样配置在本地页只读：管理台按 device.metrics.write 校验，本地无账号体系
@@ -257,8 +300,13 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
             ch->close();
             return;
         }
-        if (req->path == "/ws/fs" || req->path.compare(0, 7, "/ws/fs/") == 0) {
+        std::string wpath = req->Path();
+        if (wpath == "/ws/fs" || wpath.compare(0, 7, "/ws/fs/") == 0) {
             if (!app->fsReady()) {
+                ch->close();
+                return;
+            }
+            if (!webAuthorized(req.get(), app->web_token)) {
                 ch->close();
                 return;
             }

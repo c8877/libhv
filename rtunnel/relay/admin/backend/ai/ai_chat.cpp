@@ -468,7 +468,7 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
         ctx->response->headers["Connection"] = "close";
     }
 
-    d.spawn([d, ctx, msgs, endpoint, model, key, max_tokens, timeout_s, max_rounds,
+    if (!d.spawn([d, ctx, msgs, endpoint, model, key, max_tokens, timeout_s, max_rounds,
              temperature, insecure, devid, actor, session_id, subject, user_text,
              stream_ok]() {
       long long sid = session_id;
@@ -925,7 +925,16 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
         if (sse) sse->finish("error", body);
         else sendIfRunning(d, ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, body);
       }
-    });
+    })) {
+        if (stream_ok) {
+            ctx->response->headers.erase("Cache-Control");
+            ctx->response->headers.erase("X-Accel-Buffering");
+            ctx->response->headers.erase("Content-Type");
+            ctx->response->headers.erase("Connection");
+        }
+        apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, "后台作业繁忙，请稍后再试");
+        return (int)ctx->response->status_code;
+    }
 
     // 线程已接管响应；路由层返回 HTTP_STATUS_NEXT 表示不要收尾
     return HTTP_STATUS_NEXT;
@@ -946,7 +955,7 @@ int handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string key = prof.key;
     bool insecure = prof.insecure;
     int timeout_s = 90;
-    d.spawn([d, ctx, endpoint, model, key, insecure, timeout_s, prof]() {
+    if (!d.spawn([d, ctx, endpoint, model, key, insecure, timeout_s, prof]() {
         json messages = json::array();
         json m;
         m["role"] = "user";
@@ -983,7 +992,10 @@ int handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx) {
         if (doc.contains("model") && doc["model"].is_string())
             resp["served_model"] = doc["model"].get<std::string>();
         sendIfRunning(d, ctx, resp.dump(-1, ' ', false, json::error_handler_t::replace));
-    });
+    })) {
+        apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, "后台作业繁忙，请稍后再试");
+        return (int)ctx->response->status_code;
+    }
     // 线程已接管响应；路由层返回 HTTP_STATUS_NEXT 表示不要收尾
     return HTTP_STATUS_NEXT;
 }

@@ -37,6 +37,7 @@ struct AdminOptions {
     bool        tls_selfsigned = false;
     int         tls_days = 3650;
     int         threads = 4;
+    bool        allow_plaintext = false;   // 显式允许非回环明文监听（--admin-allow-plaintext）
 
     bool enabled() const { return !addr.empty(); }
 };

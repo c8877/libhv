@@ -363,7 +363,7 @@ bool handleAgentWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& chann
                 std::string devid = s->devid, role = s->role;
                 std::string repoName = repo, dest = target;
                 std::shared_ptr<DevWsSession> ss = s;
-                d.spawn([d, ss, job, devid, role, repoName, dest, overwrite, req_id]() {
+                if (!d.spawn([d, ss, job, devid, role, repoName, dest, overwrite, req_id]() {
                     auto wsSend = [ss](const std::string& t) {
                         std::lock_guard<std::mutex> lk(ss->ws_mu);
                         if (ss->ws && ss->ws->isConnected()) ss->ws->send(t);
@@ -373,7 +373,11 @@ bool handleAgentWsMessageIn(const AdminDeps& d, const WebSocketChannelPtr& chann
                         writeAuditAs(d, who.empty() ? r : who, a, detail);
                     };
                     runRepoPush(*d.cfg, proxyDepsOf(d), devid, role, repoName, dest, overwrite, req_id, job, wsSend, auditFn);
-                });
+                })) {
+                    s->push.reset();
+                    err("后台作业繁忙，请稍后再试", false);
+                    return true;
+                }
                 return true;
             }
             if (op == "push_cancel") {

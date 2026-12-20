@@ -267,23 +267,29 @@ bool relayInstallSelf(const std::string& pkg_abs, const std::string& version,
         err = "安装包不存在";
         return false;
     }
-    // 有 .sha256 旁车文件就核对，防止仓库包损坏
+    // 自更新包必须有 .sha256 旁车文件并严格核对：缺失或格式不对都拒绝，
+    // 避免仓库里的损坏/被替换二进制直接重启生效。
     std::string sidecar = pkg_abs + ".sha256";
-    if (regularFile(sidecar)) {
-        std::string sc;
-        if (readFileLimited(sidecar, 4096, sc, err)) {
-            size_t b = 0, e = 0;
-            while (b < sc.size() && isspace((unsigned char)sc[b])) ++b;
-            e = b;
-            while (e < sc.size() && isxdigit((unsigned char)sc[e])) ++e;
-            std::string want = sc.substr(b, e - b);
-            if (want.size() == 64) {
-                std::string got = rtutil::sha256File(pkg_abs);
-                if (got != want) {
-                    err = "安装包 sha256 校验失败";
-                    return false;
-                }
-            }
+    if (!regularFile(sidecar)) {
+        err = "安装包缺少 .sha256 校验文件，拒绝自更新";
+        return false;
+    }
+    std::string sc;
+    if (!readFileLimited(sidecar, 4096, sc, err)) return false;
+    size_t b = 0, e = 0;
+    while (b < sc.size() && isspace((unsigned char)sc[b])) ++b;
+    e = b;
+    while (e < sc.size() && isxdigit((unsigned char)sc[e])) ++e;
+    std::string want = sc.substr(b, e - b);
+    if (want.size() != 64) {
+        err = "安装包 .sha256 文件格式不对，拒绝自更新";
+        return false;
+    }
+    {
+        std::string got = rtutil::sha256File(pkg_abs);
+        if (got != want) {
+            err = "安装包 sha256 校验失败";
+            return false;
         }
     }
 

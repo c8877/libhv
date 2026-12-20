@@ -619,6 +619,7 @@ import { lastValue, pullOverviewSeries, sparkPath } from '@/shared/metrics.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
 import { ago, agoText, bytes, copyText, cssColor, downloadJson, duration, kbPair, kbText, nicLinkUp, time } from '@/shared/utils.js'
+import { localWebToken } from '@/shared/web-token.js'
 const FileManagerCard = defineAsyncComponent(() => import('@/components/FileManagerCard.vue'))
 
 const DeployHostDialog = defineAsyncComponent(() => import('@/components/DeployHostDialog.vue'))
@@ -645,7 +646,10 @@ const agentBase = computed(() => '/api/v1/agents/' + encodeURIComponent(devid.va
 function localWs(kind) {
   const base = location.pathname.replace(/\/?$/, '/')
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://'
-  return proto + location.host + base + 'ws/' + kind
+  let url = proto + location.host + base + 'ws/' + kind
+  const tok = localWebToken()
+  if (tok) url += '?token=' + encodeURIComponent(tok)
+  return url
 }
 const canFileEdit = computed(() => can('file.write'))
 const canCaps = computed(() => can('device.caps.write'))

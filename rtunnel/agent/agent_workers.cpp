@@ -57,11 +57,15 @@ void AgentApp::queryLoop() {
 // ---------------------------------------------------------------- 插件/运维慢操作 worker
 void AgentApp::pluginStart() {
     std::lock_guard<std::mutex> lk(plugin_start_mu_);
-    if (plugin_stop_.load() || plugin_thread_.joinable()) return;
-    plugin_thread_ = std::thread([this]() {
-        agentThreadName("rtagent-plugin");
-        pluginLoop();
-    });
+    if (plugin_stop_.load() || plugin_threads_[0].joinable()) return;
+    for (int i = 0; i < kPluginWorkers; ++i) {
+        plugin_threads_[i] = std::thread([this, i]() {
+            char tname[16];
+            snprintf(tname, sizeof(tname), "rtagent-plug%d", i);
+            agentThreadName(tname);
+            pluginLoop();
+        });
+    }
 }
 
 void AgentApp::pluginStop() {
@@ -72,7 +76,8 @@ void AgentApp::pluginStop() {
         plugin_q_.clear();
     }
     plugin_cv_.notify_all();
-    if (plugin_thread_.joinable()) plugin_thread_.join();
+    for (int i = 0; i < kPluginWorkers; ++i)
+        if (plugin_threads_[i].joinable()) plugin_threads_[i].join();
 }
 
 void AgentApp::pluginLoop() {

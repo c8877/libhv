@@ -636,6 +636,7 @@ const webDlg = ref(false)
 const webRow = ref(null)
 const webPort = ref('')
 const webChips = ref([])
+const webToken = ref('')
 const webLoading = ref(false)
 const validPort = computed(() => {
   const p = Number(webPort.value)
@@ -672,17 +673,18 @@ async function openWeb(row) {
   webChips.value = []
   webPort.value = ''
   try {
+    webToken.value = ''
     let ports = Array.isArray(row.caps_ports) ? row.caps_ports.slice() : null
-    if (!ports) {
-      // 老列表数据或刚上线：向设备要一次全量 sysinfo 拿 caps.ports
-      try {
-        const r = await Api.get('/api/v1/agents/' + encodeURIComponent(row.devid) + '/sysinfo?mode=full')
-        const c = (r.sysinfo && r.sysinfo.caps) || {}
-        ports = Array.isArray(c.ports) ? c.ports : []
-      } catch (e) {
-        ports = []
-      }
+    // 本地页写操作需要设备令牌，打开前取一次全量 sysinfo 拿 caps.ports 与 caps.web_token
+    try {
+      const r = await Api.get('/api/v1/agents/' + encodeURIComponent(row.devid) + '/sysinfo?mode=full')
+      const c = (r.sysinfo && r.sysinfo.caps) || {}
+      if (Array.isArray(c.ports)) ports = c.ports.slice()
+      if (c.web_token) webToken.value = String(c.web_token)
+    } catch (e) {
+      if (!ports) ports = []
     }
+    if (!ports) ports = []
     const list = Array.from(new Set(ports.map(Number).filter((p) => p >= 1 && p <= 65535)))
     list.sort((a, b) => a - b)
     const names = await portNames()
@@ -699,8 +701,9 @@ async function openWeb(row) {
 
 function confirmWeb() {
   if (!validPort.value || !webRow.value) return
-  const url = '/device/' + encodeURIComponent(webRow.value.devid) + '/' +
+  let url = '/device/' + encodeURIComponent(webRow.value.devid) + '/' +
     encodeURIComponent(webPort.value) + '/'
+  if (webToken.value) url += '?token=' + encodeURIComponent(webToken.value)
   webDlg.value = false
   window.open(url, '_blank')
 }

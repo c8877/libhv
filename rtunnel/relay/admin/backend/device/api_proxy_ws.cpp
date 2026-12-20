@@ -115,6 +115,9 @@ void handleDeviceWsOpenIn(const AdminDeps& d, const WebSocketChannelPtr& channel
     size_t s2 = rest.find('/');
     std::string port_s = (s2 == std::string::npos) ? rest : rest.substr(0, s2);
     std::string sub = (s2 == std::string::npos) ? "/" : rest.substr(s2);
+    // 本地页 WS 需要令牌（?token=），代理转发查询串，设备侧才能校验
+    std::string qs = hv::dump_query_params(req->query_params);
+    if (!qs.empty()) sub += (sub.find('?') == std::string::npos ? "?" : "&") + qs;
     int port = atoi(port_s.c_str());
     if (devid.empty() || port <= 0) { channel->close(); return; }
 

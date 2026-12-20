@@ -27,6 +27,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <set>
 #include <string>
 #include <vector>
@@ -1097,7 +1098,9 @@ std::string doc(const std::string& id) {
     return e->doc_md;
 }
 
-CallResult call(const std::string& id, const std::string& op, const std::string& params_json) {
+CallResult call(const std::string& id, const std::string& op, const std::string& params_json,
+                int timeout_ms, bool* timed_out) {
+    if (timed_out) *timed_out = false;
     CallResult r;
     auto e = findEntry(id);
     if (!e) {
@@ -1135,21 +1138,61 @@ CallResult call(const std::string& id, const std::string& op, const std::string&
         freefn = e->freefn;
         ++e->inflight;
     }
-    tlsDataDir = pluginDataDir(id);
-    char* out = invoke(op.c_str(), params_json.c_str());
-    // 先取走结果并释放插件分配的内存，再减 inflight：否则 unload 可能在
-    // freefn 执行前就 dlclose，函数指针指向已解除映射的代码（SIGBUS）。
-    std::string body;
-    if (out) {
-        body.assign(out);
-        freefn(out);
+    const std::string data_dir = pluginDataDir(id);
+    tlsDataDir = data_dir;
+
+    struct CallState {
+        std::mutex mu;
+        std::condition_variable cv;
+        bool done = false;
+        std::string out;
+        bool got = false;
+    };
+    std::shared_ptr<CallState> st = std::make_shared<CallState>();
+    std::string params_copy = params_json;
+    std::string op_copy = op;
+    std::thread th([st, e, invoke, freefn, op_copy, params_copy, data_dir]() {
+        tlsDataDir = data_dir;
+        char* out = invoke(op_copy.c_str(), params_copy.c_str());
+        std::string body;
+        bool got = out != nullptr;
+        if (out) {
+            body.assign(out);
+            freefn(out);
+        }
+        {
+            std::lock_guard<std::mutex> lk(st->mu);
+            st->out = std::move(body);
+            st->got = got;
+            st->done = true;
+        }
+        st->cv.notify_all();
+        {
+            std::lock_guard<std::mutex> lk(e->mu);
+            --e->inflight;
+            e->cv.notify_all();
+        }
+    });
+
+    if (timeout_ms > 0) {
+        std::unique_lock<std::mutex> lk(st->mu);
+        if (!st->cv.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] { return st->done; })) {
+            lk.unlock();
+            // 插件函数仍在后台执行，线程 detach；inflight 会一直保持到它返回
+            th.detach();
+            if (timed_out) *timed_out = true;
+            r.ok = false;
+            r.body = json{{"ok", false}, {"error", "插件调用超时（" + std::to_string(timeout_ms) + "ms）"}}.dump();
+            return r;
+        }
+    } else {
+        std::unique_lock<std::mutex> lk(st->mu);
+        st->cv.wait(lk, [&] { return st->done; });
     }
-    {
-        std::lock_guard<std::mutex> lk(e->mu);
-        --e->inflight;
-        e->cv.notify_all();
-    }
-    if (!out) {
+    th.join();
+    std::string body = st->out;
+    bool got = st->got;
+    if (!got) {
         r.body = json{{"ok", false}, {"error", "插件没有返回结果"}}.dump();
         return r;
     }
@@ -1165,6 +1208,11 @@ CallResult call(const std::string& id, const std::string& op, const std::string&
     r.ok = j.value("ok", false);
     r.body = std::move(body);
     return r;
+}
+
+CallResult call(const std::string& id, const std::string& op, const std::string& params_json) {
+    bool timed_out = false;
+    return call(id, op, params_json, 0, &timed_out);
 }
 
 bool streamSpec(const std::string& id, const std::string& op, const std::string& params_json,

@@ -165,6 +165,9 @@ int AgentApp::run(int argc, char** argv) {
         else if (strcmp(argv[i], "--file-token") == 0 && i + 1 < argc) {
             file_token = argv[++i];
         }
+        else if (strcmp(argv[i], "--web-token") == 0 && i + 1 < argc) {
+            web_token = argv[++i];
+        }
         else if (strcmp(argv[i], "--print-fingerprint") == 0) {
             print_fp = 1;
         }
@@ -228,6 +231,7 @@ int AgentApp::run(int argc, char** argv) {
                     "          [--local-web [ADDR:]PORT]\n"
 #endif
                     "          [--file-dir DIR] [--file-root DIR] [--file-rw|--file-ro] [--file-max-mb N] [--file-token T]\n"
+                    "          [--web-token T]\n"
                     ""
                     "       --server 可重复或逗号分隔，故障时按顺序自动切换（最多 8 个）\n",
                     argv[0]);
@@ -451,6 +455,7 @@ int AgentApp::run(int argc, char** argv) {
     init(lp);
 #ifdef RTUNNEL_AGENT_WEB
     if (web_enabled) {
+        web_token = ensureWebToken();
         // 只有启用本地页才预热：没有本地页时进程/服务缓存没人用，
         // 常驻这几 MB 不值得。relay 打开设备详情页会自己发 WARM_REQ。
         requestWarm(60000);

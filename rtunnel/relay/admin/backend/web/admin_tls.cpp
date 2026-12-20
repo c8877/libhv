@@ -250,6 +250,50 @@ bool admin_tls_supported() {
 #endif
 }
 
+bool admin_tls_cert_pin(const std::string& cert_path, std::string& pin, std::string& err) {
+#if !defined(WITH_OPENSSL)
+    (void)cert_path; (void)pin;
+    err = "built without OpenSSL (WITH_OPENSSL=OFF)";
+    return false;
+#else
+    pin.clear();
+    FILE* fp = fopen(cert_path.c_str(), "r");
+    if (!fp) { err = "证书不可读: " + cert_path; return false; }
+    X509* x = PEM_read_X509(fp, NULL, NULL, NULL);
+    fclose(fp);
+    if (!x) { err = "证书解析失败: " + cert_path; return false; }
+    X509_PUBKEY* pk = X509_get_X509_PUBKEY(x);
+    if (!pk) { err = "证书缺少公钥"; X509_free(x); return false; }
+    int len = i2d_X509_PUBKEY(pk, NULL);
+    if (len <= 0) { err = "公钥编码失败"; X509_free(x); return false; }
+    std::vector<unsigned char> der((size_t)len);
+    unsigned char* q = der.data();
+    if (i2d_X509_PUBKEY(pk, &q) != len) { err = "公钥编码失败"; X509_free(x); return false; }
+    X509_free(x);
+    unsigned char md[EVP_MAX_MD_SIZE];
+    unsigned int mdlen = 0;
+    if (EVP_Digest(der.data(), der.size(), md, &mdlen, EVP_sha256(), NULL) != 1 ||
+        mdlen != 32) {
+        err = "公钥摘要失败";
+        return false;
+    }
+    static const char kB64[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (size_t i = 0; i < 32; i += 3) {
+        unsigned v = (unsigned)md[i] << 16;
+        if (i + 1 < 32) v |= (unsigned)md[i + 1] << 8;
+        if (i + 2 < 32) v |= md[i + 2];
+        out += kB64[(v >> 18) & 63];
+        out += kB64[(v >> 12) & 63];
+        out += (i + 1 < 32) ? kB64[(v >> 6) & 63] : '=';
+        out += (i + 2 < 32) ? kB64[v & 63] : '=';
+    }
+    pin = "sha256//" + out;
+    return true;
+#endif
+}
+
 bool admin_tls_ensure_selfsigned(const std::string& dir, const std::string& extra_host,
                                  int days, int renew_days,
                                  std::string& cert_path, std::string& key_path,

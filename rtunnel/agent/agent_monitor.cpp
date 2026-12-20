@@ -484,6 +484,7 @@ nlohmann::json AgentApp::buildSysinfo() {
 #ifdef RTUNNEL_AGENT_WEB
         caps["variant"] = "web";
         caps["local_web"] = web_enabled ? web_listen : std::string();
+        caps["web_token"] = web_enabled ? web_token : std::string();
 #else
         caps["variant"] = "lite";
         caps["local_web"] = std::string();

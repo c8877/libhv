@@ -892,7 +892,8 @@ SSH 地址与凭据，平台直接连过去装 agent/relay/client。
 
 - **一键安装（免 SSH）**：不想登记主机/保存凭据时，部署页直接签发一个 `purpose=install` 的
   临时 atk（`admin_tokens.purpose/variant`）与一个 `purpose=device` 的 dtk，生成
-  `curl -fsSLk '<relay>/install/<atk>?server=…&dtk=…&allow=…'` 管道给 sh。
+  `curl -fsSL --pinnedpubkey 'sha256//…' '<relay>/install/<atk>?server=…&dtk=…&allow=…'` 管道给 sh；
+  脚本下载同样固定证书公钥，并从响应头 `X-Package-SHA256` 校验收到的包。
   目标机只要有 `sh/curl/tar` 和 root：脚本识别 `uname -m` 与第一块有 MAC 的网卡，设备 ID 即
   MAC（去掉冒号）；先采集 machine-id/DMI/MAC 调 `/register` 登记指纹，再按架构在
   `packages/agent/` 找该变体最新包，写 `/opt/data/etc/rtunnel-agent.args`（含 `--dtk-file`）

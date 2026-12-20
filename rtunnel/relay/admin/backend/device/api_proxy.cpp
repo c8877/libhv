@@ -292,7 +292,8 @@ int handleDeviceProxy(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string req = std::string(mstr) + " " + sub + " HTTP/1.1\r\n";
     req += "Host: " + devid + "\r\n";
     static const char* keep[] = { "User-Agent", "Accept", "Accept-Language", "Content-Type",
-                                  "Range", "If-Modified-Since", "If-None-Match", "Referer", "Origin" };
+                                  "Range", "If-Modified-Since", "If-None-Match", "Referer", "Origin",
+                                  "X-Rtunnel-Token" };
     for (const char* h : keep) {
         std::string v = ctx->header(h);
         if (!v.empty()) req += std::string(h) + ": " + v + "\r\n";

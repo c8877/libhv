@@ -195,12 +195,14 @@ void handleRelaySelfUpdateApply(const AdminDeps& d, const HttpContextPtr& ctx) {
     // 等响应写回后 drain 当前连接并退出进程；systemd Restart=always（或看护脚本）
     // 会按软链重新拉起，此时 rtunnel-relay 已经指向新槽。
     AdminDeps deps = d;
-    d.spawn([deps]() {
+    if (!d.spawn([deps]() {
         usleep(800 * 1000);
         relayMarkUpdateExit();
         callRelayVia(deps, [deps]() {
             deps.relay->onShutdown(SIGTERM);
             return std::string();
         });
-    });
+    })) {
+        logf_e_("[admin] 自更新重启作业提交失败（后台作业繁忙），需手工重启 relay");
+    }
 }

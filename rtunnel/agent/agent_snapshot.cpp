@@ -74,6 +74,8 @@ void AgentApp::refreshWebSnapshot() {
     bool active = web_req_ms_.load(std::memory_order_relaxed) + 15000 > now;
     if (!active && web_snapshot_ms_.load(std::memory_order_relaxed) + 10000 > now) return;
     nlohmann::json j = buildSysinfo();
+    // 本地页 HTTP 快照不能把令牌本身发给任何本机访问者（令牌只经 relay 下发给管理端）
+    if (j["caps"].is_object()) j["caps"].erase("web_token");
     j["ok"] = true;
     j["ts"] = (long long)time(NULL) * 1000;
     j["web"] = {{"listen", web_listen}, {"interval_ms", 2000}};

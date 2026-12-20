@@ -162,7 +162,7 @@ TCP 连接扫描；结果里已登记的主机会标出来，新主机点「登�
 
 没有 SSH 凭据、或者要在“一台陌生 Linux 上快速装一个”时用「部署 → 一键安装」：选 web/lite 变体、
 填 relay 地址（host:port）和端口白名单、选令牌有效期，页面生成一条
-`curl -fsSLk 'https://<relay>/install/atk-…?server=…&allow=…' | sh`。目标机只需要 sh + curl + tar
+`curl -fsSL --pinnedpubkey 'sha256//…' 'https://<relay>/install/atk-…?server=…&allow=…' | sh`。目标机只需要 sh + curl + tar
 和 root 权限，脚本自己识别架构与 MAC，设备 ID 就是 MAC（去掉冒号，如 aabbccddeeff），
 下载仓库里该架构最新的 agent 包，写 /opt/data/etc/rtunnel-agent.args 再执行包内 install.sh 并启动。
 生成的 atk 是 purpose=install 的临时令牌：只能取安装脚本和安装包，不能调管理 API，到期自动失效；

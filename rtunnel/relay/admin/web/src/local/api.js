@@ -2,6 +2,7 @@
 // 自己提供的 /api/v1/*。只有 DeviceView 共用的那几个接口，缺少的读写能力
 // 明确报错，按钮由资源权限隐藏。
 import { setApiAdapter } from '@/shared/api.js'
+import { localWebToken } from '@/shared/web-token.js'
 
 // 本地页可能被 relay 以 /device/<devid>/<port>/ 前缀代理，接口必须走相对路径
 function apiUrl(path) {
@@ -10,9 +11,10 @@ function apiUrl(path) {
 }
 
 async function jreq(path, opt) {
-  const r = await fetch(apiUrl(path), Object.assign({ cache: 'no-store' }, opt, {
-    headers: { 'X-Requested-With': 'fetch', 'Content-Type': 'application/json' },
-  }))
+  const headers = { 'X-Requested-With': 'fetch', 'Content-Type': 'application/json' }
+  const tok = localWebToken()
+  if (tok) headers['X-Rtunnel-Token'] = tok
+  const r = await fetch(apiUrl(path), Object.assign({ cache: 'no-store' }, opt, { headers }))
   if (!r.ok) {
     let msg = 'HTTP ' + r.status
     try {

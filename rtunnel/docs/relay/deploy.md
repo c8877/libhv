@@ -20,7 +20,7 @@ relay / client 装上去，不用先手工 scp。测试环境改用直推（不�
 权限，就能自己下载安装：
 
 ```sh
-curl -fsSLk 'https://relay:9443/install/atk-…?server=10.0.0.10:18443&allow=22' | sh
+curl -fsSL --pinnedpubkey 'sha256//…' 'https://relay:9443/install/atk-…?server=10.0.0.10:18443&allow=22' | sh
 ```
 
 - 设备 ID 就是目标机的 MAC（去掉冒号，如 `aabbccddeeff`），同一条命令可以在多台机器上执行。

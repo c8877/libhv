@@ -733,6 +733,7 @@ import { bytes as fmtBytes, copyText, cssColor, hexDump } from '@/shared/utils.j
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { pullSeriesPoints, pushSeriesPoint, seriesPoints } from '@/shared/metrics.js'
 import { mountToFsPath } from '@/shared/fs-path.js'
+import { withLocalToken } from '@/shared/web-token.js'
 
 const emit = defineEmits(['client-action'])
 
@@ -2848,8 +2849,9 @@ function streamUrl(c, params) {
   const readonly = !!(roField && st(c).form[roField.key]) ||
     !!(roWhen && String(st(c).form[roWhen.field]) === String(roWhen.equals))
   if (c.stream.write && !readonly) q.set('write', '1')
-  return proto + location.host + '/ws/plugin/' + encodeURIComponent(props.devid) + '/' +
+  const url = proto + location.host + '/ws/plugin/' + encodeURIComponent(props.devid) + '/' +
     encodeURIComponent(props.pluginId) + '/' + encodeURIComponent(c.stream.op) + '?' + q.toString()
+  return props.isLocal ? withLocalToken(url) : url
 }
 function setStreamRef(c, el) {
   if (el) streamRefs[cardKey(c)] = el

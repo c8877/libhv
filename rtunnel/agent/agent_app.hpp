@@ -101,6 +101,7 @@ public:
     int file_max_mb = 512;  // --file-max-mb
     int file_enabled = 1;   // 文件服务开关（可由 relay 配置关闭）
     std::string file_token; // --file-token
+    std::string web_token;  // 本地页写操作令牌（--web-token / 配置文件 / 自动生成并落盘）
     // 设备指纹与设备连接令牌（dtk）：一键安装时由脚本落到
     // /opt/data/etc/rtunnel-agent.token，args 里只放 --dtk-file。
     std::string fingerprint_hash;    // 64 位十六进制，空=采集失败
@@ -187,13 +188,15 @@ private:
     void pluginStop();
     void pluginLoop();
     bool pluginSubmit(std::function<void()> fn);
-    std::thread plugin_thread_;
+    // 多条并发 worker：一个慢插件/helper op 不会堵住其它插件与运维请求
+    static const int kPluginWorkers = 4;
+    std::thread plugin_threads_[kPluginWorkers];
     std::mutex plugin_start_mu_;
     std::mutex plugin_mu_;
     std::condition_variable plugin_cv_;
     std::deque<std::function<void()>> plugin_q_;
     std::atomic<bool> plugin_stop_{false};
-    static const size_t kPluginMaxQueue = 16;
+    static const size_t kPluginMaxQueue = 32;
 
     // 命令执行 worker：单独一条线程。exec 可能跑到超时（默认 30s），
     // 放进查询队列会把进程/网络/服务页一起卡住。
@@ -279,6 +282,9 @@ private:
     void onReady() override;
     void loadConfig();
     bool saveConfig();
+    // 确保本地页写操作令牌存在：优先 --web-token/config，否则读取或生成
+    // <config_dir>/rtunnel-agent.web-token（0600）。
+    std::string ensureWebToken();
     bool saveRelayList();   // 只写 relay_servers / relay_servers_rev
     int applyFileConfig(const std::string& root, int rw, int max_mb, int enabled, std::string& err);
     void handleConfigSet(const rtnp::Frame* f);

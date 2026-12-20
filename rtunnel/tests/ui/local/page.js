@@ -12,7 +12,7 @@ const h = require('../lib/harness')
   const assets = []
   p.on('request', (r) => { if (/cm-editor/.test(r.url())) assets.push(r.url()) })
 
-  await p.goto(h.L + '/')
+  await p.goto(h.L + '/?token=' + h.LTOK)
   await p.waitForSelector('.dev-tabs .el-tabs__item', { timeout: 30000 })
   await p.waitForTimeout(1500)
 
@@ -48,7 +48,7 @@ const h = require('../lib/harness')
   h.check('本地页不显示 relay 会话卡', !ovText.includes('会话'), ovText.slice(0, 200))
 
   // ---- 进程：已并入 sysinfo-proc 插件，排序仍由接口做 ----
-  await p.goto(h.L + '/#/device/' + encodeURIComponent(h.DEV) +
+  await p.goto(h.L + '/?token=' + h.LTOK + '#/device/' + encodeURIComponent(h.DEV) +
     '?tab=plugins&plugin=sysinfo-proc')
   await p.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 30000 })
   await p.waitForTimeout(600)
@@ -72,7 +72,7 @@ const h = require('../lib/harness')
     ((procJson.data || {}).entries || []).slice(0, 4).map((x) => x.cpu_pct))
 
   // ---- 网络：连接表在插件里，排序由插件按 sort/dir 做 ----
-  await p.goto(h.L + '/#/device/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysinfo-net',
+  await p.goto(h.L + '/?token=' + h.LTOK + '#/device/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysinfo-net',
     { waitUntil: 'domcontentloaded' })
   await p.waitForSelector('.plg-card .plg-table tbody tr', { timeout: 40000 })
   await p.waitForTimeout(800)
@@ -101,7 +101,7 @@ const h = require('../lib/harness')
   h.check('本地连接表有行', (await connCard.locator('.plg-table tbody tr').count()) > 0)
 
   // ---- 监控（sysinfo-metrics 插件） ----
-  await p.goto(h.L + '/#/device/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysinfo-metrics')
+  await p.goto(h.L + '/?token=' + h.LTOK + '#/device/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysinfo-metrics')
   await p.waitForSelector('.series-select', { timeout: 30000 })
   await p.waitForTimeout(2500)
   h.check('本地监控有曲线', (await p.locator('.chart-box canvas').count()) > 0)
@@ -141,7 +141,9 @@ const h = require('../lib/harness')
 
   // 进程信号在本地页也走辅助服务：harness 的 agent 是普通用户、没有 helper，
   // 必须明确报「需要 root 权限」，不能退回本地 kill（那样只会静默失败或误伤）
-  const sigRes = await p.request.post(h.L + '/api/v1/procs/signal', { data: { pid: 1, signal: 18 } })
+  const sigRes = await p.request.post(h.L + '/api/v1/procs/signal', {
+    data: { pid: 1, signal: 18 }, headers: { 'X-Rtunnel-Token': h.LTOK },
+  })
   const sigJson = await sigRes.json()
   h.check('本地页进程信号不退回本地执行',
     sigJson.ok === false && /辅助|root/i.test(sigJson.error || ''), sigJson)
@@ -166,18 +168,24 @@ const h = require('../lib/harness')
   // 写入口本身要放行：参数非法时应该是参数错误，而不是「只能在管理台执行」
   const writeQ = encodeURIComponent(JSON.stringify({ id: 'sysop-dev', op: 'gpio_apply', params: { num: -1 } }))
   const writeUrl = h.L + '/api/v1/plugin?op=plugin_call_write&params=' + writeQ
-  const wOk = await (await p.request.get(writeUrl, { headers: { 'X-Requested-With': 'fetch' } })).json()
+  const wOk = await (await p.request.get(writeUrl, {
+    headers: { 'X-Requested-With': 'fetch', 'X-Rtunnel-Token': h.LTOK },
+  })).json()
   h.check('本地页插件写入口已放行', wOk.ok === false && !/管理台/.test(wOk.error || ''), wOk)
   // 但必须挡住没有自定义头的跨站/顶层导航请求（CSRF）
   const wNo = await (await p.request.get(writeUrl)).json()
   h.check('本地页写入口拒绝无自定义头请求', /设备本地页/.test(wNo.error || ''), wNo)
+  const wNoTok = await (await p.request.get(writeUrl, { headers: { 'X-Requested-With': 'fetch' } })).json()
+  h.check('本地页写入口拒绝无令牌请求', /需要令牌/.test(wNoTok.error || ''), wNoTok)
+  const sigNoTok = await (await p.request.post(h.L + '/api/v1/procs/signal', { data: { pid: 1, signal: 18 } })).json()
+  h.check('本地页进程信号拒绝无令牌请求', /需要令牌/.test(sigNoTok.error || ''), sigNoTok)
   // 装包/拆包仍只读：本地页没有仓库
   const verBtn = p.locator('.plg-manage table').nth(0).locator('tbody tr').first().locator('button', { hasText: '卸载' }).first()
   h.check('本地页插件包管理仍只读', (await verBtn.count()) === 0 || (await verBtn.isDisabled()), '')
   await h.shot(p, 'local-plugins')
 
   // ---- hash 深链与后退：本地页启动不能再把 ?tab= / ?plugin= 冲掉 ----
-  await p.goto(h.L + '/#/device/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysinfo-net')
+  await p.goto(h.L + '/?token=' + h.LTOK + '#/device/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysinfo-net')
   await p.waitForSelector('.dev-tabs', { timeout: 30000 })
   await p.waitForTimeout(1800)
   const deepHash = await p.evaluate(() => decodeURIComponent(location.hash))

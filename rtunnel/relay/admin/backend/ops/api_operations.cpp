@@ -316,7 +316,7 @@ static int handleOpsApply(const AdminDeps& d, const HttpContextPtr& ctx, const s
         return (int)ctx->response->status_code;
     }
 
-    d.spawn([d, ctx, id, devid, payload, timeout_ms, argv, who]() {
+    if (!d.spawn([d, ctx, id, devid, payload, timeout_ms, argv, who]() {
         json resp;
         std::string err;
         bool ok = execOnDeviceIn(d, devid, payload.dump(), timeout_ms, resp, err);
@@ -345,7 +345,11 @@ static int handleOpsApply(const AdminDeps& d, const HttpContextPtr& ctx, const s
         std::string out;
         if (!d.db->opsGet(id, out)) out = resp.dump();
         sendIfRunning(d, ctx, out);
-    });
+    })) {
+        d.db->opsSetStatus(id, "failed", "", "后台作业繁忙");
+        apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, "后台作业繁忙，请稍后再试");
+        return (int)ctx->response->status_code;
+    }
     return HTTP_STATUS_NEXT;   // 响应在后台线程里发送
     return HTTP_STATUS_NEXT;   // 响应在后台线程里发送
 }
@@ -407,7 +411,7 @@ static int handleOpsVerify(const AdminDeps& d, const HttpContextPtr& ctx, const 
         return (int)ctx->response->status_code;
     }
 
-    d.spawn([d, ctx, id, devid, probe, who]() {
+    if (!d.spawn([d, ctx, id, devid, probe, who]() {
         json resp;
         std::string err;
         int timeout_ms = probe.value("timeout_ms", 30000);
@@ -430,7 +434,11 @@ static int handleOpsVerify(const AdminDeps& d, const HttpContextPtr& ctx, const 
         ae.op_id = std::to_string(id);
         d.audit->writeEntry(ae);
         sendIfRunning(d, ctx, out.dump());
-    });
+    })) {
+        d.db->opsSetStatus(id, "failed", "", "后台作业繁忙");
+        apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, "后台作业繁忙，请稍后再试");
+        return (int)ctx->response->status_code;
+    }
     return HTTP_STATUS_NEXT;   // 响应在后台线程里发送
 }
 

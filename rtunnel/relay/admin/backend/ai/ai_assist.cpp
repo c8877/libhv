@@ -250,7 +250,7 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (actor.empty()) actor = "anonymous";
 
     const bool evalCall = !ctx->header("X-AI-Eval").empty();
-    d.spawn([d, ctx, endpoint, model, key, insecure, messages, fields, focus, focusDefs, focusLabel,
+    if (!d.spawn([d, ctx, endpoint, model, key, insecure, messages, fields, focus, focusDefs, focusLabel,
              fieldMode, page, action, actor, form_key, values, context, evalCall]() {
         json msgs = messages;
         json bestOpts = json::array();
@@ -520,7 +520,10 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         if (!form_key.empty()) detail += " form=" + form_key;
         aiAudit(*d.audit, "ai:assistant|" + actor, "ai.assist", target, action, "ok", detail,
                 std::string());
-    });
+    })) {
+        apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, "后台作业繁忙，请稍后再试");
+        return (int)ctx->response->status_code;
+    }
 
     return HTTP_STATUS_NEXT;
 }

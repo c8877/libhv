@@ -910,3 +910,18 @@ PY
 - **验收**：`npm run check:ui` 通过；`admin/plugin-storage`、`admin/files`、`admin/smoke`、
   `admin/device-nav`、`admin/mobile`、`local/page` 通过；真机/133 relay 上验证插件只有「文件」一组
   （挂载点 + 文件管理），文件管理 Shift 范围选中生效。
+
+## 2026-12-20 全盘评估加固
+
+- **安装链路**：一键安装命令与脚本固定 relay 证书 SPKI（`curl --pinnedpubkey`，不再默认 `-k`）；
+  安装包响应头下发 `X-Package-SHA256`，脚本下载后强制校验 sha256 一致。
+- **本地页鉴权**：agent 自动生成 `rtunnel-agent.web-token`（0600），`procs/signal`、
+  `plugin_call_write` 与 `/ws/fs` 必须携带令牌（`X-Rtunnel-Token`/`?token=`/Cookie）；
+  非回环监听无令牌拒绝启动；管理台打开本地页自动带令牌。
+- **后台作业有界**：`TaskGroup` 改为 4 worker + 64 排队上限，超限返回 503。
+- **插件超时与并发**：插件调用按声明 `timeout_ms` 返回超时（inflight 保护直到后台结束），
+  agent 插件 worker 4 条并发，避免单个慢插件堵住其它插件/运维请求。
+- **资源上限**：relay 增加全局活跃流 8192 与单连接 128 上限，`max_sessions=0` 也有兜底。
+- **管理面**：写接口校验 Origin/Sec-Fetch-Site；非回环明文监听默认拒绝（显式
+  `--admin-allow-plaintext` 才放行）；relay 自更新必须带 `.sha256` 并校验。
+- **CI/文档**：CI 增加 `rtunnel-plugin-test`；文档插件数量修正为 12。

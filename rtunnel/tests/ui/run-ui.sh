@@ -241,6 +241,7 @@ cat > "$T/agent.json" <<JSON
   "fs_root": "$T/files",
   "fs_rw": true,
   "local_web": "127.0.0.1:$LP",
+  "web_token": "uitokloc",
   "metrics": {
     "series": [
       { "series": "cpu", "enabled": true, "interval_sec": 1, "points": 120 },
@@ -436,6 +437,7 @@ PY
 export A="http://127.0.0.1:$AP"
 export UI_FILES="$T/files"
 export L="http://127.0.0.1:$LP"
+export LTOK=uitokloc
 export C="http://127.0.0.1:$CP"
 export C2="http://127.0.0.1:$CP2"
 export C2TOK=uitok2

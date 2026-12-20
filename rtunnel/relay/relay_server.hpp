@@ -96,6 +96,7 @@ struct RelayConn {
     char         user[128] = {0};
     rtnp::Decoder in;
     RelayStream* streams = nullptr;
+    int          stream_count = 0;   // 当前挂在连接上的流数（每连接上限用）
     uint32_t     next_c_sid = 0;
     RelayConn*   next_all = nullptr; // 全局链表
     RelayConn*   reg_next = nullptr; // 注册表链表（仅 agent）
@@ -262,6 +263,10 @@ private:
     void forgetLiveState(const char* devid);
     std::unordered_map<std::string, SysinfoEntry> sysinfo_cache;
     std::unordered_map<std::string, DeviceMetrics> device_metrics;
+    // 全局活跃流计数：令牌 max_sessions 未配（0=不限）时兜底，防止无限开流耗尽 fd/内存
+    int active_streams = 0;
+    static const int kMaxActiveStreams = 8192;
+    static const int kMaxStreamsPerConn = 128;
     std::unordered_map<std::string, RelayDeviceMeta>   device_meta;
     struct SysinfoLast { std::string json; bool full = true; uint64_t ts = 0; };
     std::unordered_map<std::string, SysinfoLast> sysinfo_last;

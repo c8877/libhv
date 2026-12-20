@@ -52,6 +52,11 @@ void RelayServer::handleClientOpen(RelayConn* c, rtnp::Frame* f) {
                 sendErr(c->io, rtnp::OPEN_FAIL, f->sid, rtnp::PROTOCOL_ERROR, "sid in use");
                 return;
             }
+            // 全局/单连接流上限：配置 max_sessions=0 的令牌与内部代理链路也要有兜底
+            if (active_streams >= kMaxActiveStreams || c->stream_count >= kMaxStreamsPerConn) {
+                sendErr(c->io, rtnp::OPEN_FAIL, f->sid, rtnp::SESSION_LIMIT, "stream limit reached");
+                return;
+            }
             if (c->token_id != 0) {
                 uint32_t retry = 0;
                 if (!tokenRateAllow(c, &retry)) {
@@ -130,6 +135,8 @@ void RelayServer::handleClientOpen(RelayConn* c, rtnp::Frame* f) {
                 (f->flags & (rtnp::OPEN_TTY_MONITOR | rtnp::OPEN_TTY_RDONLY)) != 0;
             s->next_a = c->streams; c->streams = s;
             s->next_c = agent->streams; agent->streams = s;
+            c->stream_count++;
+            active_streams++;
             tokenSessionAdd(c);
 
             if (is_tty) {

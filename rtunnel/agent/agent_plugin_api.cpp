@@ -32,7 +32,7 @@ json versionJson(const rtplug::PluginVersion& v, const std::string& active) {
 }
 
 // 列表只带「当前版本 + 有几个版本」；完整版本表（含每版 sha256）由
-// plugin_versions 按插件取。11 个插件 × 每版 64 字节哈希很容易顶到 30KB 帧上限。
+// plugin_versions 按插件取。12 个插件 × 每版 64 字节哈希很容易顶到 30KB 帧上限。
 json itemJson(const rtplug::PluginInfo& i, bool with_versions = true) {
     json o;
     o["id"] = i.id;
@@ -185,7 +185,9 @@ json handle(const std::string& op, const json& params, const std::vector<std::st
             return fail("该操作需要 " + need + " 权限");
         }
         json p = params.contains("params") && params["params"].is_object() ? params["params"] : json::object();
-        rtplug::CallResult r = rtplug::call(id, pop, p.dump());
+        bool timed_out = false;
+        rtplug::CallResult r = rtplug::call(id, pop, p.dump(), oi.timeout_ms, &timed_out);
+        if (timed_out) return fail("插件调用超时（" + pop + "）");
         json out = json::parse(r.body, nullptr, false);
         return out.is_object() ? out : fail("插件返回了非法 JSON");
     }

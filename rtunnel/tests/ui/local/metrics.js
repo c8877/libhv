@@ -12,7 +12,7 @@ const h = require('../lib/harness')
     }
   })
 
-  await p.goto(h.L + '/#/device/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysinfo-metrics')
+  await p.goto(h.L + '/?token=' + h.LTOK + '#/device/' + encodeURIComponent(h.DEV) + '?tab=plugins&plugin=sysinfo-metrics')
   await p.waitForSelector('.series-select', { timeout: 30000 })
   await p.waitForTimeout(3000)
 

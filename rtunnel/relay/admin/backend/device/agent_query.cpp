@@ -406,7 +406,7 @@ static int forwardSysop(const AdminDeps& d, const HttpContextPtr& ctx, const std
     else if (op == "net_rollback") wait_ms = 30000;
     else if (op == "net_static" || op == "net_dhcp") wait_ms = 55000;
     else if (op == "plugin_call" || op == "plugin_call_write") wait_ms = 33000;
-    d.spawn([d, ctx, rid, wait_ms]() {
+    if (!d.spawn([d, ctx, rid, wait_ms]() {
         std::string out;
         device_poll::pollUntil(device_poll::kFastMs, wait_ms, [d, &out, rid]() {
             out = callRelayVia(d, [d, rid]() { return d.relay->takeSysopResult(rid); });
@@ -417,7 +417,10 @@ static int forwardSysop(const AdminDeps& d, const HttpContextPtr& ctx, const std
             return;
         }
         sendIfRunning(d, ctx, out);
-    });
+    })) {
+        apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, "后台作业繁忙，请稍后再试");
+        return HTTP_STATUS_SERVICE_UNAVAILABLE;
+    }
     return HTTP_STATUS_NEXT;
 }
 
