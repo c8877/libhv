@@ -3,7 +3,7 @@
 // 版本化布局：
 //   <primary>/<id>/versions/<ver>/{lib<id>.so,plugin.json,README.md}
 //   <primary>/<id>/current -> versions/<ver>
-// 随包插件是旧布局 <bundled>/<id>/lib<id>.so，只有一个版本，可被现场版本覆盖。
+// 随包插件布局是 <bundled>/<id>/{lib<id>.so,plugin.json,README.md}（单版本，builtin），可被现场版本覆盖。
 // 回滚 = 把 current 指回上一个可用版本并重载，文件都保留。
 #include "plugin_manager.hpp"
 
@@ -584,10 +584,10 @@ std::vector<DiskVersion> scanVersions(const std::string& id, const std::string& 
             closedir(d);
         }
     }
-    std::string legacy = plugin_dir + "/" + soNameOf(id);
-    if (isFile(legacy)) {
-        // 旧布局：版本号从 manifest 或描述符取，scan 时再补
-        out.push_back(DiskVersion{"", "", legacy, builtin});
+    std::string bundled_so = plugin_dir + "/" + soNameOf(id);
+    if (isFile(bundled_so)) {
+        // 随包单文件布局：版本号从 manifest 或描述符取，scan 时再补
+        out.push_back(DiskVersion{"", "", bundled_so, builtin});
     }
     return out;
 }
@@ -1657,7 +1657,7 @@ bool removeVersion(const std::string& id, const std::string& version, std::strin
         return false;
     }
     if (dir.empty()) {
-        err = "旧布局插件没有独立版本目录，请删除整个插件";
+        err = "该版本没有独立版本目录（随包单文件），请删除整个插件";
         return false;
     }
     // 删的是当前版本：先切到另一个版本，找不到就拒绝

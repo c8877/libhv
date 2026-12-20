@@ -45,10 +45,11 @@ jobs:
             -DWITH_OPENSSL=ON \
             -DBUILD_EXAMPLES=OFF \
             -DBUILD_UNITTEST=OFF \
+            -DBUILD_SHARED=OFF \
             -DCMAKE_BUILD_TYPE=Release
 
       - name: build
-        run: cmake --build build --target rtunnel-relay rtunnel-agent rtunnel-client rtunnel-plugins rtunnel-plugin-test rtunnel-ota-test rtunnel-ota-pkg-test rtunnel-fs-archive-test rtunnel-child-capture-test rtunnel-cookie-util-test rtunnel-common-util-test rtunnel-api-input-test rtunnel-dist-plan-test rtunnel-acl-test -j"$(nproc)"
+        run: cmake --build build --target rtunnel-relay rtunnel-agent rtunnel-agent-noweb rtunnel-agent-root rtunnel-client rtunnel-plugins rtunnel-plugin-test rtunnel-ota-test rtunnel-ota-pkg-test rtunnel-fs-archive-test rtunnel-child-capture-test rtunnel-cookie-util-test rtunnel-common-util-test rtunnel-api-input-test rtunnel-dist-plan-test rtunnel-acl-test -j"$(nproc)"
 
       - name: unit
         run: |
@@ -74,6 +75,17 @@ jobs:
           python3 rtunnel/tests/rid_e2e.py
           python3 rtunnel/tests/permission_e2e.py
           python3 rtunnel/tests/security_profile_e2e.py
+
+      - name: e2e (deploy / packages / self-update / tasks / events / exec / playbook)
+        run: |
+          python3 rtunnel/tests/deploy_e2e.py
+          python3 rtunnel/tests/packages_e2e.py
+          python3 rtunnel/tests/self_update_e2e.py
+          python3 rtunnel/tests/task_migrate_e2e.py
+          python3 rtunnel/tests/compat_e2e.py
+          python3 rtunnel/tests/events_e2e.py
+          python3 rtunnel/tests/exec_e2e.py
+          python3 rtunnel/tests/playbook_e2e.py
 
       - name: relay logs on failure
         if: failure()

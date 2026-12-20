@@ -99,6 +99,14 @@ def ev_data(e):
         return {}
 
 
+def hello_cursor(events):
+    """取 hello 事件里的 cursor，后续用 last=cursor 回放，避免事件先于 SSE 连接发出。"""
+    for e in events:
+        if e.get("event") == "hello":
+            return ev_data(e).get("cursor", 0)
+    return 0
+
+
 def sse_status(port, atk):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     conn.request("GET", "/api/v1/events", headers={"Authorization": "Bearer " + atk})
@@ -144,6 +152,12 @@ def main():
         atk = call("POST", "/api/v1/admin-tokens", {"name": "events-test"})["token"]
         e2e.check("events: 未授权被拒", sse_status(admin_port, "atk-bad") == 401, "")
 
+        # 先订阅拿 cursor，再让设备上线；随后从 cursor 回放，避免上线事件早于 SSE 连接
+        code, evs0 = sse_collect(admin_port, atk, 1.0)
+        names0 = ev_names(evs0)
+        e2e.check("events: 首帧是 hello", names0[:1] == ["hello"], str(names0[:3]))
+        cur_start = hello_cursor(evs0)
+
         agent = e2e.start_agent(relay, "dev1", os.path.join(LOG, "agent.log"),
                                 extra=["--allow", str(echo_port),
                                        "--config-file", os.path.join(LOG, "agent.json")],
@@ -151,10 +165,9 @@ def main():
         procs.append(agent)
         e2e.check("events: dev1 上线", wait_agent(base, "dev1"), "dev1 offline")
 
-        # 1) 首帧 hello + 设备上线
-        code, evs = sse_collect(admin_port, atk, 2.5)
+        # 1) 设备上线（从 cursor 回放）
+        code, evs = sse_collect(admin_port, atk, 3.0, last=cur_start, stop_on=("device.online",))
         names = ev_names(evs)
-        e2e.check("events: 首帧是 hello", names[:1] == ["hello"], str(names[:3]))
         e2e.check("events: 有设备上线事件", "device.online" in names, str(names[:6]))
         online = [ev_data(e) for e in evs if e.get("event") == "device.online"]
         e2e.check("events: 上线事件带 devid",
@@ -232,24 +245,24 @@ def main():
                                                       "stream.open", "stream.close", "audit")]
         e2e.check("events: 受限账号收不到别的设备事件", not leaked, str(leaked)[:200])
 
-        # 6) 设备重启 → 离线 + 上线
+        # 6) 设备重启 → 离线 + 上线（同样先拿 cursor，再回放两种事件）
+        code, evs0 = sse_collect(admin_port, atk, 0.8)
+        cur_kick = hello_cursor(evs0)
         agent.send_signal(15)
         try:
             agent.wait(timeout=5)
         except Exception:
             agent.kill()
-        code, evs = sse_collect(admin_port, atk, 5.0, stop_on=("device.offline",))
-        e2e.check("events: 有设备离线事件", "device.offline" in ev_names(evs), str(ev_names(evs)))
-
         agent2 = e2e.spawn_agent(relay, "dev1", os.path.join(LOG, "agent2.log"),
                                  extra=["--allow", str(echo_port),
                                         "--config-file", os.path.join(LOG, "agent.json")],
                                  verbose=True, env=env)
         procs.append(agent2)
         e2e.check("events: 设备重新上线", wait_agent(base, "dev1"), "dev1 offline")
-        code, evs = sse_collect(admin_port, atk, 3.0, stop_on=("device.online",))
-        e2e.check("events: 重连再次产生上线事件", "device.online" in ev_names(evs),
-                  str(ev_names(evs)))
+        code, evs = sse_collect(admin_port, atk, 3.0, last=cur_kick, stop_on=("device.online",))
+        names = ev_names(evs)
+        e2e.check("events: 有设备离线事件", "device.offline" in names, str(names))
+        e2e.check("events: 重连再次产生上线事件", "device.online" in names, str(names))
     finally:
         for p in procs:
             e2e.stop(p)

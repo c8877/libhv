@@ -919,7 +919,7 @@ bool ClientApp::saveForwardsDb(std::string& err) {
     return store_->saveForwards(list, err);
 }
 
-// 串口恢复列表存到 settings.tty：JSON 数组，旧版本是单个 spec 字符串，读取时兼容
+// 串口恢复列表存到 settings.tty：JSON 数组 [{"spec","monitor"}]
 bool ClientApp::saveTtyDb(std::string& err) {
     if (!store_) {
         err = "配置库未打开";
@@ -1268,10 +1268,7 @@ std::string ClientApp::webStatusJson() {
     j["forwards"] = std::move(fwds);
 
     // 串口可以同时开多条（不同设备/不同路径，或同一条的只读监听）。
-    // tty 保留为第一条，兼容旧页面；新页面用 ttys 数组。
     json ttys = json::array();
-    json tty;
-    bool tty_first = true;
     for (ClientStream* s = this->streams; s; s = s->next) {
         if (!s->is_tty) continue;
         json t;
@@ -1292,20 +1289,8 @@ std::string ClientApp::webStatusJson() {
             ssize_t n = readlink(s->tty_link, buf, sizeof(buf) - 1);
             if (n > 0) t["pts"] = std::string(buf, (size_t)n);
         }
-        if (tty_first) {
-            t["open"] = true;
-            tty = t;
-            tty_first = false;
-        }
         ttys.push_back(std::move(t));
     }
-    if (tty_first) {
-        tty["open"] = false;
-        tty["devid"] = std::string();
-        tty["path"] = std::string();
-        tty["link"] = std::string();
-    }
-    j["tty"] = std::move(tty);
     j["ttys"] = std::move(ttys);
     j["tty_error"] = tty_error_;
     j["tty_error_ms"] = tty_error_ms_;
@@ -1779,18 +1764,13 @@ int ClientApp::run(int argc, char** argv) {
         }
     }
     if (!saved.tty.empty()) {
-        if (saved.tty[0] == '[') {
-            // 多串口：{"spec","monitor"} 数组
-            auto arr = nlohmann::json::parse(saved.tty, nullptr, false);
-            if (arr.is_array()) {
-                for (auto& e : arr) {
-                    if (!e.is_object()) continue;
-                    std::string sp = e.value("spec", std::string());
-                    if (!sp.empty()) tty_restore_.push_back({sp, e.value("monitor", false) ? 1 : 0});
-                }
+        auto arr = nlohmann::json::parse(saved.tty, nullptr, false);
+        if (arr.is_array()) {
+            for (auto& e : arr) {
+                if (!e.is_object()) continue;
+                std::string sp = e.value("spec", std::string());
+                if (!sp.empty()) tty_restore_.push_back({sp, e.value("monitor", false) ? 1 : 0});
             }
-        } else {
-            snprintf(tty_spec, sizeof(tty_spec), "%s", saved.tty.c_str());
         }
     }
     for (const auto& f : saved.forwards) {

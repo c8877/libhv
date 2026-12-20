@@ -563,7 +563,7 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 | P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | 全部已处理 | 直接决定“装没装上”和“包里是不是新页面” |
 | P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | 全部已处理 | 协议与通道分叉，改动时容易只改一半 |
 | P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | 全部已处理 | 纯可维护性，改动面大但风险低 |
-| P3 | 第 2、3 节其余条目；A26 串口旧实现合并；第 8 节文档漂移与旧兼容分支 | B2/B3/B4/B5/C1/C2/C3/A26 已处理；第 8 节 G1–G4 已更正、G5–G7 待决策 | 文档与流程、功能入口收敛，随手可做 |
+| P3 | 第 2、3 节其余条目；A26 串口旧实现合并；第 8 节文档漂移与旧兼容分支 | B2/B3/B4/B5/C1/C2/C3/A26 已处理；第 8 节 G1–G7 已全部处理 | 文档与流程、功能入口收敛，随手可做 |
 
 验收方式（建议固化成脚本或 CI 步骤）：
 
@@ -701,9 +701,9 @@ PY
 
 | 编号 | 发现 | 证据 | 建议与验收 |
 |---|---|---|---|
-| G5 | **client 仍保留旧串口字段与旧配置格式兼容** | `client/client_app.cpp:1271` status 里保留 `tty` 作为第一条（注释“兼容旧页面”），新页面 `TtyManager.vue:170` 只用 `ttys`；`:922` 与 `:1781-1794` 还兼容 `settings.tty` 的旧单条字符串格式 | 当前页面已不再读 `tty`，按“开发阶段不写兼容代码”可删除旧字段与旧标量解析，并让 `settings.tty` 只认数组；若现场有从旧版 client 升级的机器，先确认是否需要一次性迁移，测试机可重装则直接删。验收：`grep -rn '兼容旧页面\|旧版本是单个 spec' client` 为空，`client/web` UI 用例通过 |
-| G6 | **B5 三条开发期兼容分支仍在** | 插件仓库 `.so` 回退 `api_plugins.cpp:275-281`；任务行 `devid`/`target` 双字段 `task_store.cpp:42-43`；AI assist 请求字段补充 `ai_assist.cpp:112-117` | 逐条核对消费方后再删：任务页/迁移测试已只用 `target`，`devid` 输出可优先删（`grep -rn '\"devid\"' relay/admin/web/src/pages/tasks tests` 确认）；插件 `.so` 回退要等仓库里旧 `plugins/<id>/<ver>/<arch>/*.so` 目录清理完；AI assist 的请求 `fields` 仍在 `AiAssist.vue` 与动态场景里发送，保留 |
-| G7 | **随包插件布局的命名误导**：`plugin_manager.cpp:6,570-574` 把 `<bundled>/<id>/lib<id>.so` 叫“旧布局”，但这正是现行随包分布布局（`docs/design/agent-plugins.md:46-48`、`build_plugins.sh` 产物仍是 `<id>/lib<id>.so + plugin.json + README.md`） | `agent/plugin/plugin_manager.cpp:6,570-574`；`build/deploy/plugins-x86_64/plugins/sysop-dev/` 目录 | 只改注释/变量名（如 bundled 单版本/legacy 名改 bundled），不要按“旧布局”去删除这条扫描分支，否则随包插件加载会失效 |
+| G5 | **client 仍保留旧串口字段与旧配置格式兼容** | `client/client_app.cpp:1271` status 里保留 `tty` 作为第一条（注释“兼容旧页面”），新页面 `TtyManager.vue:170` 只用 `ttys`；`:922` 与 `:1781-1794` 还兼容 `settings.tty` 的旧单条字符串格式 | **已处理（2026-12-20）**：status 只返回 `ttys` 数组，删除 `tty` 字段与 `settings.tty` 旧单条字符串解析（`settings.tty` 只认 `[{"spec","monitor"}]` 数组）。验收：`grep -rn '兼容旧页面' client` 为空，`client/web` UI 用例通过 |
+| G6 | **B5 三条开发期兼容分支仍在** | 插件仓库 `.so` 回退 `api_plugins.cpp:275-281`；任务行 `devid`/`target` 双字段 `task_store.cpp:42-43`；AI assist 请求字段补充 `ai_assist.cpp:112-117` | **已处理（2026-12-20）**：删除插件仓库缺 tar.gz 时回退 `.so` 的逻辑（缺包直接拒绝并给出错误）；任务行 `devid` 字段此前已删，清掉残留注释；AI assist 的 `fields` 仍被 `AiAssist.vue`/动态场景发送，保留。验收：`api_plugins.cpp` 不再把 `pkg.so_rel` 当作安装文件，`task_store.cpp` 无 `devid` 兼容注释 |
+| G7 | **随包插件布局的命名误导**：`plugin_manager.cpp:6,570-574` 把 `<bundled>/<id>/lib<id>.so` 叫“旧布局”，但这正是现行随包分布布局（`docs/design/agent-plugins.md:46-48`、`build_plugins.sh` 产物仍是 `<id>/lib<id>.so + plugin.json + README.md`） | `agent/plugin/plugin_manager.cpp:6,570-574`；`build/deploy/plugins-x86_64/plugins/sysop-dev/` 目录 | **已处理（2026-12-20）**：注释与变量名改为“随包单文件布局 / bundled_so”，保留扫描分支（删掉会导致随包插件加载失败） |
 
 ### 8.3 本轮核对后判定不需要改的部分
 
@@ -763,8 +763,7 @@ PY
   `rtunnel-client` 目标与 `rtunnel-plugins` 聚合目标编译通过；`packages_e2e.py` 全过。
 - 新增插件步骤只剩：建 `agent/plugins/<id>/{plugin.json,README.md,*.cpp}`，在
   `CMakeLists.txt` 调一次 `rtunnel_add_plugin(<id>)`，按需改 `agent/sysop_route.cpp`。
-- 注意：仓库里旧的 `plugins/<id>/<ver>/<arch>/*.so` 兼容回退（G6）尚未删，等清理仓库旧版本后再收；
-  本节的发布通道变更不影响读取旧目录。
+- 注意：仓库里旧的 `plugins/<id>/<ver>/<arch>/*.so` 兼容回退（G6）已于 2026-12-20 删除，安装只认 tar.gz 包。
 
 
 ## 11. 2026-12-17 插件 IA/UI/UX 按功能重设计（P0 + P1）
@@ -924,4 +923,4 @@ PY
 - **资源上限**：relay 增加全局活跃流 8192 与单连接 128 上限，`max_sessions=0` 也有兜底。
 - **管理面**：写接口校验 Origin/Sec-Fetch-Site；非回环明文监听默认拒绝（显式
   `--admin-allow-plaintext` 才放行）；relay 自更新必须带 `.sha256` 并校验。
-- **CI/文档**：CI 增加 `rtunnel-plugin-test`；文档插件数量修正为 12。
+- **CI/文档**：CI 增加 `rtunnel-plugin-test`、`deploy_e2e`、`packages_e2e`、`self_update_e2e`、`task_migrate_e2e`、`compat_e2e`、`events_e2e`、`exec_e2e`、`playbook_e2e`（改为 `BUILD_SHARED=OFF` 以覆盖打包链路）；修正 `events_e2e` 依赖时序的偶发失败（先取 cursor 再回放）；文档插件数量修正为 12。
