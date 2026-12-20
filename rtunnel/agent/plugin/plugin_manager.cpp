@@ -368,6 +368,11 @@ const char* hostAgentVersion() {
     return g_cfg.agent_version.c_str();
 }
 
+const char* hostHelperId() {
+    // 宿主与 helper 同一次构建；插件通过这个值对齐，不依赖自己的编译期指纹
+    return rtsysop::rootHelperId();
+}
+
 // 宿主 API 必须是**进程级**对象：插件在 init 里存下这个指针，之后在后台线程、
 // 定时器里继续用（storage 的扫描线程就会用 log/data_dir）。曾经返回栈上的局部
 // 变量，doLoad 返回后指针悬空，插件一打日志就跳到栈上（ASan 报 PC in stack）。
@@ -383,6 +388,7 @@ const rt_host_api* hostApi() {
         a.log = hostLog;
         a.data_dir = hostDataDir;
         a.agent_version = hostAgentVersion;
+        a.helper_id = hostHelperId;
         return a;
     }();
     return &api;

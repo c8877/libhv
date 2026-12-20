@@ -9,6 +9,8 @@
 
 #include <string>
 
+struct rt_host_api;
+
 namespace rtsysop {
 
 std::string defaultRootSocket();
@@ -22,6 +24,8 @@ const char* rootHelperId();
 // 插件与 agent 可能不是同一次构建，编译期指纹会不一致。由宿主注入当前 agent
 // 期望的指纹，插件据此校验 helper，避免升级 agent 后旧插件全部报「不兼容」。
 void setHostHelperId(const char* id);
+// 插件初始化时调用：把宿主 agent 的 helper 指纹注入本插件（用宿主构建的指纹校验 helper）。
+void pluginInitHost(const ::rt_host_api* host);
 bool inRootHelper();
 
 // 把 op 转给 helper。失败返回 null，err 给可读原因。

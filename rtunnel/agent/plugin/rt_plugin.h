@@ -51,6 +51,10 @@ typedef struct rt_host_api {
     // 插件可写目录（/opt/data/etc/plugins/<id>），init 时已创建。
     const char* (*data_dir)(void);
     const char* (*agent_version)(void);
+    // 追加（按 size 判断存在）：宿主当前 agent 构建对应的 root helper 指纹。
+    // 插件与 helper 分开构建，编译期指纹可能不同；插件初始化时必须用它对齐，
+    // 否则升级 agent/helper 后旧插件调用特权 op 会全部报「不兼容」。
+    const char* (*helper_id)(void);
 } rt_host_api;
 
 typedef struct rt_plugin_desc {

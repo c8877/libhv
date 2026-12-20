@@ -57,6 +57,9 @@ agent 的功能按「有特权的操作」和「只读采集」两类拆成插�
 - `bundled` 依次尝试 `<agent 二进制目录>/../plugins` 与 `<agent 目录>/plugins`。
 - **版本选择**：`current` 软链 > 状态文件 `active_version` > 版本号最高者；随包版本
   不建软链，删除现场版本后自动回落。
+- **helper 指纹对齐**：`rt_host_api` 末尾追加 `helper_id`（按 `size` 判断存在）。sysop 插件在
+  `rt_plugin_init` 里调用 `rtsysop::pluginInitHost(host)`，把宿主 agent 的 helper 指纹注入自己，
+  不再依赖插件编译期指纹；因此 helper 重新构建后不需要把已经安装的插件全部重新部署（旧插件除外）。
 - **包签名**：relay 在发布/部署时用 Ed25519 私钥对 tar.gz 原始字节签名（密钥保存在 admin sqlite
   同目录 `plugin-signing.key` 0600 / `plugin-signing.pub` 0644，首次使用生成；公钥可用
   `GET /api/v1/plugins/signing-key` 查看）。一键安装脚本会把该公钥写到设备

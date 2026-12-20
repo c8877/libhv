@@ -471,6 +471,11 @@ const rt_plugin_desc kDesc = {
 
 extern "C" {
 
+__attribute__((visibility("default"))) int rt_plugin_init(const rt_host_api* host) {
+    rtsysop::pluginInitHost(host);
+    return 0;
+}
+
 __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugin_entry(void) {
     return &kDesc;
 }

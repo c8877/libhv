@@ -3,6 +3,8 @@
 // 这里只做 socket 连接、协议帧与探测；具体 op 由 sysop 实现（helper 静态链接，
 // agent 侧经插件提供）。抽出来是为了让核心、helper、sysop 插件共用一份。
 #include "root_helper.hpp"
+#include "agent/plugin/rt_plugin.h"
+#include <cstddef>
 
 #include "sysop_service.hpp"
 
@@ -48,6 +50,14 @@ const char* rootHelperId() { return kHelperId; }
 
 void setHostHelperId(const char* id) {
     g_hostHelperId = (id == nullptr) ? std::string() : std::string(id);
+}
+
+void pluginInitHost(const ::rt_host_api* host) {
+    if (host && host->helper_id &&
+        host->size >= (int)(offsetof(rt_host_api, helper_id) + sizeof(host->helper_id))) {
+        const char* id = host->helper_id();
+        if (id && *id) setHostHelperId(id);
+    }
 }
 
 // ---------------------------------------------------------------- socket 工具

@@ -601,6 +601,7 @@ __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugin_entry(voi
 
 __attribute__((visibility("default"))) int rt_plugin_init(const rt_host_api* host) {
     g_data_dir = (host && host->data_dir) ? host->data_dir() : "";
+    rtsysop::pluginInitHost(host);
     return 0;
 }
 

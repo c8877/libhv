@@ -4,7 +4,12 @@
 
 #include <string>
 
+struct rt_host_api;
+
 namespace rtsysop {
+
+// 插件初始化入口调用，注入宿主 agent 的 helper 指纹（见 root_helper.cpp）。
+void pluginInitHost(const ::rt_host_api* host);
 
 // op 归属；未知 op 返回 nullptr。pluginIdOfGroup 把功能模块映射成插件 id
 // （sysop-host / sysop-proc / ...），核心桥接按它找插件。

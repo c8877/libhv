@@ -233,7 +233,8 @@ rtunnel_add_plugin(sysinfo-storage)
   只读 op、或纯前端行为不受这条约束。
 - **换 helper 时同一批要把插件也重新部署**：`/opt/data/plugins` 里的已安装版本带的是
   它自己编译时的指纹，会盖住随包插件。agent 换新 helper 之后，旧插件一律报
-  「root 辅助程序不兼容」，重装 agent 救不回来。发布 helper 变更的批次里，用插件中心
+  「root 辅助程序不兼容」；新版 sysop 插件在 `rt_plugin_init` 里通过宿主的 `rt_host_api.helper_id`
+  对齐指纹，升级后只需重新部署一次 M 版插件（更早的插件没有拿宿主指纹，才会报这句）。发布 helper 变更的批次里，用插件中心
   把受影响的插件按同版本重发一次，或删掉已安装版本回落到随包版本。
 
 ## 8. 构建、打包与发布（唯一流程）
