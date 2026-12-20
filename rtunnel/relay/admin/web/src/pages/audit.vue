@@ -103,6 +103,7 @@
 
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
 import { actionLabel, actorLabel, resultLabel } from '@/shared/auditLabels.js'
 import { NUM_ORDERS, TEXT_ORDERS, sortByOrder } from '@/shared/tableSort.js'
@@ -110,12 +111,28 @@ import { useBreakpoint } from '@/shared/useBreakpoint.js'
 
 const { isPhone } = useBreakpoint()
 
+const route = useRoute()
+const router = useRouter()
 const rows = ref([])
-const q = ref('')
+const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const loading = ref(false)
-const resultFilter = ref('')
+const resultFilter = ref(['ok', 'denied', 'error'].includes(route.query.result) ? route.query.result : '')
 const page = ref(1)
 const per = 50
+if (typeof route.query.page === 'string') {
+  const p = parseInt(route.query.page, 10)
+  if (p > 0) page.value = p
+}
+function syncQuery() {
+  const nq = { ...route.query }
+  if (q.value.trim()) nq.q = q.value.trim(); else delete nq.q
+  if (resultFilter.value) nq.result = resultFilter.value; else delete nq.result
+  if (page.value > 1) nq.page = String(page.value); else delete nq.page
+  if ((nq.q || '') !== (route.query.q || '') || (nq.result || '') !== (route.query.result || '') ||
+      (nq.page || '') !== (route.query.page || '')) {
+    router.replace({ path: '/audit', query: nq }).catch(() => {})
+  }
+}
 const dlEl = ref(null)
 const dlHref = ref('')
 const dlName = ref('')
@@ -173,6 +190,11 @@ function onSortChange({ prop, order }) {
 }
 
 watch([q, resultFilter], () => { page.value = 1 })
+watch([q, resultFilter, page], syncQuery)
+watch(() => filtered.value.length, (n) => {
+  const max = Math.max(1, Math.ceil(n / per))
+  if (page.value > max) page.value = max
+})
 
 function clearFilters() {
   q.value = ''

@@ -99,12 +99,13 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { bytes, time } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
+import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 import {
   askExtendDeadline, taskCanCancel as canCancel, taskCancelPath, taskCanRetry as canRetry,
   taskContent, taskIsFileLike, taskKindText, taskKindType,
@@ -296,12 +297,8 @@ function onAction(cmd, row) {
   else if (cmd === 'verify' || cmd === 'force') check(row, cmd)
 }
 
-let timer = null
-onMounted(() => {
-  load()
-  timer = setInterval(() => { if (!document.hidden) load(true) }, 2000)
-})
-onBeforeUnmount(() => { if (timer) clearInterval(timer) })
+useVisiblePoll(() => load(true), 2000, { immediate: false })
+onMounted(() => { load() })
 </script>
 
 <style scoped>

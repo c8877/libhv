@@ -4,7 +4,7 @@
       <h2>操作作业</h2>
       <span class="muted">共 {{ all.length }} 条</span>
       <span class="spacer" />
-      <el-select v-model="devid" clearable filterable placeholder="全部设备" class="sel" @change="load">
+      <el-select v-model="devid" clearable filterable placeholder="全部设备" class="sel" @change="onFilterChange">
         <el-option v-for="d in devices" :key="d.devid" :label="d.devid" :value="d.devid" />
       </el-select>
       <el-button :loading="loading" @click="load">刷新</el-button>
@@ -69,6 +69,13 @@
       </template>
     </el-table>
 
+    <div v-if="filtered.length > per" class="foot">
+      <el-pagination :layout="isPhone ? 'prev, pager, next' : 'total, prev, pager, next'"
+                     :pager-count="isPhone ? 3 : 7" :small="isPhone"
+                     :total="filtered.length" :page-size="per" :current-page="page"
+                     @current-change="(p) => (page = p)" />
+    </div>
+
     <el-dialog v-model="dlg" :title="'作业 #' + (cur.id || '')" width="640px">
       <el-descriptions :column="1" border size="small">
         <el-descriptions-item label="设备">{{ cur.target_id }}</el-descriptions-item>
@@ -100,17 +107,34 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
 import { can } from '@/shared/store.js'
+import { useBreakpoint } from '@/shared/useBreakpoint.js'
+import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 import { time } from '@/shared/utils.js'
 
-const tab = ref('pending_approval')
-const devid = ref('')
+const route = useRoute()
+const router = useRouter()
+const { isPhone } = useBreakpoint()
+// 列表状态写入 URL query：tab（all 表示全部）、devid、page，默认值不写
+function readQuery() {
+  const q = route.query
+  const t = typeof q.tab === 'string' ? q.tab : ''
+  return {
+    tab: t === 'all' ? '' : (t || 'pending_approval'),
+    devid: typeof q.devid === 'string' ? q.devid : '',
+    page: Math.max(1, parseInt(q.page || '1', 10) || 1),
+  }
+}
+const initQuery = readQuery()
+const tab = ref(initQuery.tab)
+const devid = ref(initQuery.devid)
 const devices = ref([])
 const all = ref([])
 const loading = ref(false)
-const page = ref(1)
+const page = ref(initQuery.page)
 const per = 20
 const dlg = ref(false)
 const cur = ref({})
@@ -127,7 +151,29 @@ const tabs = [
 const filtered = computed(() => (tab.value ? all.value.filter((x) => x.status === tab.value) : all.value))
 const pageRows = computed(() => filtered.value.slice((page.value - 1) * per, page.value * per))
 const countOf = (key) => (key ? all.value.filter((x) => x.status === key).length : all.value.length)
+function onFilterChange() {
+  page.value = 1
+  load()
+}
+// 状态写回 URL：默认值省略，保留可刷新/收藏/分享的筛选与页码
+function syncQuery() {
+  const q = {}
+  if (tab.value) q.tab = tab.value
+  else q.tab = 'all'
+  if (devid.value) q.devid = devid.value
+  if (page.value > 1) q.page = String(page.value)
+  const cur = route.query
+  if ((cur.tab || '') === q.tab && (cur.devid || '') === (q.devid || '') &&
+      (cur.page || '1') === (q.page || '1')) return
+  router.replace({ path: '/operations', query: q }).catch(() => {})
+}
 watch(tab, () => { page.value = 1 })
+watch([tab, devid, page], syncQuery)
+// 当前页超出筛选结果时回退到最后一页
+watch(filtered, (list) => {
+  const maxPage = Math.max(1, Math.ceil(list.length / per))
+  if (page.value > maxPage) page.value = maxPage
+})
 
 function cmdline(row) {
   const argv = (row.plan && row.plan.argv) || []
@@ -238,13 +284,8 @@ function openDetail(row) {
   dlg.value = true
 }
 
-let timer = null
-onMounted(() => {
-  loadDevices()
-  load()
-  timer = setInterval(() => { if (!document.hidden) load() }, 3000)
-})
-onBeforeUnmount(() => { if (timer) clearInterval(timer) })
+useVisiblePoll(load, 3000)
+onMounted(() => { loadDevices() })
 </script>
 
 <style scoped>

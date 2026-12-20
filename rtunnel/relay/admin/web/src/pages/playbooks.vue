@@ -8,7 +8,7 @@
       <el-button v-if="canWrite" type="primary" @click="openCreate">新建规则</el-button>
     </div>
 
-    <el-table :data="rules" v-loading="loading" row-key="id">
+    <el-table :data="pagedRules" v-loading="loading" row-key="id">
       <el-table-column prop="id" label="ID" width="64" />
       <el-table-column label="名称" min-width="130" prop="name" />
       <el-table-column label="触发" width="120">
@@ -55,8 +55,15 @@
           <el-button v-if="canWrite" link type="danger" @click="remove(row)">删除</el-button>
         </template>
       </el-table-column>
-      <template #empty><span class="muted">还没有规则。规则只做一件事：告警匹配后生成一个操作作业。</span></template>
+      <template #empty>
+        <el-empty description="还没有规则。规则只做一件事：告警匹配后生成一个操作作业。" :image-size="60" />
+      </template>
     </el-table>
+
+    <div v-if="rules.length > rulePer" class="list-pager">
+      <el-pagination v-model:current-page="rulePage" :page-size="rulePer" :total="rules.length"
+                     layout="prev, pager, next, total" background />
+    </div>
 
     <div class="hint muted">
       自动执行有三把锁：规则自身开启「自动执行」、命令风险 ≤ 系统设置
@@ -79,7 +86,7 @@
         <el-option label="失败" value="failed" />
       </el-select>
     </div>
-    <el-table :data="shownFires" v-loading="loading" row-key="op_id">
+    <el-table :data="pagedFires" v-loading="loading" row-key="op_id">
       <el-table-column label="时间" width="150">
         <template #default="{ row }">{{ time(row.created_ms) }}</template>
       </el-table-column>
@@ -101,13 +108,18 @@
       <el-table-column label="错误" min-width="150" show-overflow-tooltip>
         <template #default="{ row }"><span class="err">{{ row.error || '' }}</span></template>
       </el-table-column>
-      <template #empty><span class="muted">还没有触发记录</span></template>
+      <template #empty><el-empty description="还没有触发记录" :image-size="60" /></template>
     </el-table>
+
+    <div v-if="shownFires.length > firePer" class="list-pager">
+      <el-pagination v-model:current-page="firePage" :page-size="firePer" :total="shownFires.length"
+                     layout="prev, pager, next, total" background />
+    </div>
   </div>
 
   <el-dialog v-model="dlg" :title="form.id ? '编辑规则 #' + form.id : '新建规则'" width="560px">
-    <el-form :model="form" label-width="96px">
-      <el-form-item label="名称" required>
+    <el-form ref="ruleFormRef" :model="form" :rules="ruleRules" label-width="96px">
+      <el-form-item label="名称" prop="name">
 <el-input v-model="form.name" maxlength="64" placeholder="例如：上线自检">
           <template v-if="aiReady" #suffix>
             <AiAssist v-if="aiReady" mode="field" form-key="playbooks.rule.edit" :values="aiValues" :context="aiContext" focus="name" @apply="applyAi" />
@@ -129,7 +141,7 @@
           </template>
         </el-input>
       </el-form-item>
-      <el-form-item label="命令" required>
+      <el-form-item label="命令" prop="argvText">
         <div class="ai-fld">
           <el-input v-model="form.argvText" type="textarea" :rows="3"
                     placeholder="每行一段，例如：&#10;systemctl&#10;restart&#10;nginx" />
@@ -180,8 +192,10 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { Api } from '@/shared/api.js'
+import { usePaged } from '@/shared/usePaged.js'
+import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 import { can } from '@/shared/store.js'
 import { time } from '@/shared/utils.js'
 import AiAssist from '@/components/AiAssist.vue'
@@ -238,6 +252,14 @@ const form = reactive({
   argvText: '', verifyText: '', auto_apply: false,
   cooldown_s: 300, max_per_hour: 6, note: '',
 })
+const ruleFormRef = ref(null)
+const ruleRules = {
+  name: [{ required: true, whitespace: true, message: '请填写名称', trigger: 'blur' }],
+  argvText: [{
+    trigger: 'blur',
+    validator: (_rule, v, cb) => (lines(v).length ? cb() : cb(new Error('命令不能为空'))),
+  }],
+}
 
 function eventText(e) {
   const f = EVENTS.find((x) => x.value === e)
@@ -265,6 +287,9 @@ function statusType(s) { return STATUS_TYPE[s] || 'info' }
 
 const shownFires = computed(() =>
   fireStatus.value ? fires.value.filter((x) => x.status === fireStatus.value) : fires.value)
+const { page: rulePage, per: rulePer, rows: pagedRules } = usePaged(rules, { per: 20 })
+const { page: firePage, per: firePer, rows: pagedFires } =
+  usePaged(shownFires, { per: 20, reset: [fireStatus] })
 
 async function loadRules() {
   const r = await Api.get('/api/v1/playbooks')
@@ -319,9 +344,9 @@ function lines(text) {
 }
 
 async function save() {
+  const ok = await ruleFormRef.value.validate().catch(() => false)
+  if (!ok) return
   const argv = lines(form.argvText)
-  if (!form.name.trim()) { ElMessage.warning('请填写名称'); return }
-  if (!argv.length) { ElMessage.warning('命令不能为空'); return }
   noteAssistSubmit('playbooks.rule.edit', form)
   saving.value = true
   try {
@@ -386,12 +411,8 @@ async function runNow(row) {
   }
 }
 
-let timer = null
-onMounted(() => {
-  loadAll()
-  timer = setInterval(() => { if (!document.hidden) loadFires() }, 5000)
-})
-onBeforeUnmount(() => { if (timer) clearInterval(timer) })
+useVisiblePoll(loadFires, 5000, { immediate: false })
+onMounted(() => { loadAll() })
 </script>
 
 <style scoped>

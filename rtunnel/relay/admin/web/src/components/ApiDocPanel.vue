@@ -87,48 +87,54 @@
           <span class="muted hidden-tip" v-if="readOnlyCount">只读 {{ readOnlyCount }} 条</span>
         </div>
 
-        <div v-if="!visible.length" class="muted empty">没有匹配的接口</div>
+        <el-empty v-if="!visible.length" description="没有匹配的接口" :image-size="70">
+          <el-button size="small" @click="q = ''; onlyRead = false">清除筛选</el-button>
+        </el-empty>
 
-        <div v-for="g in groupList" :key="g.key" class="group">
-          <div class="group-head" @click="toggleGroup(g.key)">
-            <el-icon class="chev" :class="{ open: openGroups.has(g.key) }"><ArrowRight /></el-icon>
-            <b>{{ g.label }}</b>
-            <span class="muted">{{ g.items.length }}</span>
-          </div>
-          <div v-show="openGroups.has(g.key)" class="group-body">
-            <div v-for="(d, i) in g.items" :key="g.key + i" class="ep">
-              <div class="ep-head" @click="toggleEp(d)">
-                <span class="method" :class="d.method.toLowerCase()">{{ d.method }}</span>
-                <span class="path mono">{{ d.path }}</span>
-                <span class="spacer" />
-                <el-tag size="small" :type="d.method === 'GET' ? 'info' : 'warning'" class="role-tag">
-                  {{ d.method === 'GET' ? '只读' : '写' }}
-                </el-tag>
-                <el-icon class="chev sm" :class="{ open: isOpen(d) }"><ArrowRight /></el-icon>
-              </div>
-              <div class="ep-summary">{{ d.summary }}</div>
-              <div v-show="isOpen(d)" class="ep-body">
-                <div v-if="d.note" class="note">{{ d.note }}</div>
-                <!-- ui-allow: 接口参数是固定文档展示表，没有排序/分页/选择，不适合 el-table -->
-                <table v-if="d.params && d.params.length" class="params">
-                  <tr v-for="p in d.params" :key="p.name">
-                    <td class="pname mono">{{ p.name }}</td>
-                    <td class="pin muted">{{ p.in }}</td>
-                    <td class="muted">{{ p.desc }}</td>
-                  </tr>
-                </table>
-                <div class="code-wrap">
-                  <pre class="code">{{ d.curl }}</pre>
-                  <el-button size="small" text class="copy" @click="copy(d.curl)">复制 curl</el-button>
-                </div>
-                <template v-if="d.resp">
-                  <div class="resp-label muted">响应示例</div>
-                  <pre class="code resp">{{ d.resp }}</pre>
+        <el-collapse v-else v-model="openGroupKeys" class="group-collapse">
+          <el-collapse-item v-for="g in groupList" :key="g.key" :name="g.key" class="group">
+            <template #title>
+              <span class="group-title">
+                <b>{{ g.label }}</b>
+                <span class="muted">{{ g.items.length }}</span>
+              </span>
+            </template>
+            <el-collapse v-model="openEpKeys" class="ep-collapse">
+              <el-collapse-item v-for="(d, i) in g.items" :key="g.key + i" :name="epKey(d)" class="ep">
+                <template #title>
+                  <span class="ep-title">
+                    <span class="method" :class="d.method.toLowerCase()">{{ d.method }}</span>
+                    <span class="path mono">{{ d.path }}</span>
+                    <span class="ep-summary">{{ d.summary }}</span>
+                    <span class="spacer" />
+                    <el-tag size="small" :type="d.method === 'GET' ? 'info' : 'warning'" class="role-tag">
+                      {{ d.method === 'GET' ? '只读' : '写' }}
+                    </el-tag>
+                  </span>
                 </template>
-              </div>
-            </div>
-          </div>
-        </div>
+                <div class="ep-body">
+                  <div v-if="d.note" class="note">{{ d.note }}</div>
+                  <!-- ui-allow: 接口参数是固定文档展示表，没有排序/分页/选择，不适合 el-table -->
+                  <table v-if="d.params && d.params.length" class="params">
+                    <tr v-for="p in d.params" :key="p.name">
+                      <td class="pname mono">{{ p.name }}</td>
+                      <td class="pin muted">{{ p.in }}</td>
+                      <td class="muted">{{ p.desc }}</td>
+                    </tr>
+                  </table>
+                  <div class="code-wrap">
+                    <pre class="code">{{ d.curl }}</pre>
+                    <el-button size="small" text class="copy" @click="copy(d.curl)">复制 curl</el-button>
+                  </div>
+                  <template v-if="d.resp">
+                    <div class="resp-label muted">响应示例</div>
+                    <pre class="code resp">{{ d.resp }}</pre>
+                  </template>
+                </div>
+              </el-collapse-item>
+            </el-collapse>
+          </el-collapse-item>
+        </el-collapse>
       </el-tab-pane>
 
       <!-- ---------------------------------------------------------- 权限范围 -->
@@ -170,7 +176,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
-import { ArrowRight, Search } from '@element-plus/icons-vue'
+import { Search } from '@element-plus/icons-vue'
 import { copyText } from '@/shared/utils.js'
 import { ATK_UNAVAILABLE, DOCS, ERRORS, GROUPS } from '@/shared/api-docs.js'
 
@@ -182,8 +188,8 @@ defineProps({
 const tab = ref('start')
 const q = ref('')
 const onlyRead = ref(false)
-const openGroups = ref(new Set(['device']))
-const expanded = ref(new Set())
+const openGroupKeys = ref(['device'])
+const openEpKeys = ref([])
 
 const readOnlyCount = computed(() => DOCS.filter((d) => d.method === 'GET').length)
 
@@ -237,19 +243,8 @@ const aiSnippet = computed(() =>
   `{"mcpServers":{"rtunnel":{"command":"python3","args":["/opt/rtunnel/deploy/rt-mcp.py",\n` +
   `  "--rt","${location.origin}","--atk-file","/etc/rtunnel/atk","--insecure"]}}}`)
 
-function isOpen(d) {
-  return expanded.value.has(d.path + d.method)
-}
-function toggleEp(d) {
-  const k = d.path + d.method
-  const s = new Set(expanded.value)
-  s.has(k) ? s.delete(k) : s.add(k)
-  expanded.value = s
-}
-function toggleGroup(k) {
-  const s = new Set(openGroups.value)
-  s.has(k) ? s.delete(k) : s.add(k)
-  openGroups.value = s
+function epKey(d) {
+  return d.method + ' ' + d.path
 }
 function copy(text) {
   copyText(text, '已复制')
@@ -319,18 +314,18 @@ function copy(text) {
 .search { width: 280px; }
 .hidden-tip { font-size: 12px; }
 
-.group { border-top: 1px solid var(--el-border-color-lighter); }
-.group:first-of-type { border-top: 0; }
-.group-head {
-  display: flex; align-items: center; gap: 8px;
-  padding: 10px 2px; cursor: pointer; user-select: none;
-}
-.group-body { padding: 0 0 8px 6px; }
+.group-collapse { border-top: 0; border-bottom: 0; }
+.group-collapse :deep(.el-collapse-item__header) { height: auto; padding: 8px 2px; line-height: 1.4; border-bottom-color: var(--el-border-color-lighter); }
+.group-collapse :deep(.el-collapse-item__content) { padding-bottom: 6px; padding-left: 6px; }
+.group-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ep-collapse { border: 0; }
+.ep-collapse :deep(.el-collapse-item__header) { height: auto; padding: 6px 8px; line-height: 1.4; border-bottom: 0; border-radius: 8px; }
+.ep-collapse :deep(.el-collapse-item__header:hover) { background: var(--el-fill-color-light); }
+.ep-collapse :deep(.el-collapse-item__wrap) { border-bottom: 0; }
+.ep-collapse :deep(.el-collapse-item__content) { padding-bottom: 4px; }
+.ep-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; padding-right: 8px; }
+.ep-title .spacer { flex: 1; }
 
-.ep { border-radius: 8px; padding: 6px 8px; }
-.ep:hover { background: var(--el-fill-color-light); }
-.ep-head { display: flex; align-items: center; gap: 8px; cursor: pointer; }
-.ep-head .spacer { flex: 1; }
 .method {
   min-width: 48px; text-align: center; font-size: 10.5px; font-weight: 700;
   padding: 2px 6px; border-radius: 5px; background: var(--el-fill-color-dark);
@@ -347,11 +342,6 @@ html.dark .method.delete { background: #3b1414; color: #ffc9c9; }
 
 .path { font-size: 12px; }
 .role-tag { flex: none; }
-.chev { transition: transform 0.15s ease; }
-.chev.open { transform: rotate(90deg); }
-.chev.sm { font-size: 12px; color: var(--el-text-color-secondary); }
-.ep-summary { color: var(--el-text-color-secondary); padding: 2px 0 0 56px; }
-.ep-body { padding: 8px 0 4px 56px; }
 .note {
   margin-bottom: 8px; padding: 6px 8px; border-radius: 6px;
   background: var(--el-fill-color-lighter); color: var(--el-text-color-secondary);
@@ -363,7 +353,6 @@ html.dark .method.delete { background: #3b1414; color: #ffc9c9; }
 .pin { width: 42px; }
 .resp-label { margin: 6px 0 4px; font-size: 11.5px; }
 
-.empty { padding: 24px 0; text-align: center; }
 
 .role-table { display: flex; flex-direction: column; gap: 6px; }
 .role-row {
@@ -380,7 +369,8 @@ html.dark .method.delete { background: #3b1414; color: #ffc9c9; }
 @media (max-width: 599px) {
   .token-meta { margin-left: 0; }
   .search { width: 100%; }
-  .ep-summary, .ep-body { padding-left: 0; }
+  .ep-summary { display: none; }
+  .ep-body { padding-left: 0; }
   .copy { position: static; display: block; margin: -4px 0 6px; }
 }
 </style>

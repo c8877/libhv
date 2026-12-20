@@ -155,9 +155,10 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Api } from '@/shared/api.js'
+import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 import { NUM_ORDERS, TEXT_ORDERS, sortByOrder } from '@/shared/tableSort.js'
 import { checkPresetRows, selectPageRows } from '@/shared/device-select.js'
 import { bytes } from '@/shared/utils.js'
@@ -192,7 +193,6 @@ const taskPage = ref(1)
 const taskPer = 20
 const taskSort = reactive({ key: '', dir: 0 })
 const taskTotal = ref(0)
-let timer = null
 
 const onlineCount = computed(() => devices.value.filter((d) => d.online).length)
 const pkgInfo = computed(() => parsePkg(baseName(pkgPath.value)))
@@ -406,15 +406,11 @@ async function retry(row) {
   }
 }
 
+useVisiblePoll(loadTasks, 3000, { immediate: false })
 onMounted(async () => {
   await load()
   await loadTasks()
-  timer = setInterval(() => {
-    if (document.visibilityState === 'visible') loadTasks()
-  }, 3000)
 })
-
-onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 </script>
 
 <style scoped>

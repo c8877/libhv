@@ -199,7 +199,7 @@
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
       </div>
-      <el-table :data="filtered" v-loading="loading">
+      <el-table :data="paged" v-loading="loading">
         <el-table-column label="SAN（身份）" :min-width="isPhone ? 150 : 200" prop="san"
                          sortable :sort-orders="TEXT_ORDERS">
           <template #default="{ row }">
@@ -238,6 +238,11 @@
         </el-table-column>
         <template #empty><el-empty description="暂无证书" :image-size="70" /></template>
       </el-table>
+
+      <div v-if="filtered.length > per" class="list-pager">
+        <el-pagination v-model:current-page="page" :page-size="per" :total="filtered.length"
+                       layout="prev, pager, next, total" background />
+      </div>
     </div>
   </div>
 </template>
@@ -245,6 +250,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { Api } from '@/shared/api.js'
+import { usePaged } from '@/shared/usePaged.js'
 import { can } from '@/shared/store.js'
 import { copyText, downloadBlob } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
@@ -376,6 +382,7 @@ const filtered = computed(() => {
   const k = q.value.trim().toLowerCase()
   return k ? list.value.filter((c) => String(c.san).toLowerCase().includes(k)) : list.value
 })
+const { page, per, rows: paged } = usePaged(filtered, { per: 20, reset: [q] })
 const agentArgs = computed(() => {
   if (!result.value) return ''
   return '--tls-ca ca.crt --tls-cert ' + result.value.san + '.crt --tls-key ' + result.value.san + '.key'

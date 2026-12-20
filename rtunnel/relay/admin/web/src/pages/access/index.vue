@@ -10,7 +10,7 @@
       <el-button v-if="canCreate" type="primary" @click="openCreate">+ 新建账号</el-button>
     </div>
 
-    <el-table :data="list" v-loading="loading" row-class-name="row-click" @row-click="openDetail">
+    <el-table :data="paged" v-loading="loading" row-class-name="row-click" @row-click="openDetail">
       <el-table-column label="用户名" :min-width="isPhone ? 150 : 180" prop="username"
                        sortable :sort-orders="TEXT_ORDERS">
         <template #default="{ row }">
@@ -46,6 +46,11 @@
       </el-table-column>
       <template #empty><el-empty description="暂无接入账号" :image-size="70" /></template>
     </el-table>
+
+    <div v-if="list.length > per" class="list-pager">
+      <el-pagination v-model:current-page="page" :page-size="per" :total="list.length"
+                     layout="prev, pager, next, total" background />
+    </div>
 
     <el-dialog v-model="dlg" title="新建接入账号" width="440px">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="72px" @submit.prevent>
@@ -91,9 +96,10 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
+import { usePaged } from '@/shared/usePaged.js'
 import { can, isSuper } from '@/shared/store.js'
 import { time } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
@@ -108,10 +114,24 @@ const { isPhone } = useBreakpoint()
 const canCreate = computed(() => isSuper() || can('account.write'))
 
 const router = useRouter()
+const route = useRoute()
 const list = ref([])
 const { tenants, loadTenants, tenantName } = useTenants()
-const q = ref('')
+const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const loading = ref(false)
+const { page, per, rows: paged } = usePaged(list, { per: 20, reset: [q] })
+if (typeof route.query.page === 'string') {
+  const p = parseInt(route.query.page, 10)
+  if (p > 0) page.value = p
+}
+function syncQuery() {
+  const nq = { ...route.query }
+  if (q.value.trim()) nq.q = q.value.trim(); else delete nq.q
+  if (page.value > 1) nq.page = String(page.value); else delete nq.page
+  if ((nq.q || '') === (route.query.q || '') && (nq.page || '') === (route.query.page || '')) return
+  router.replace({ path: '/access', query: nq }).catch(() => {})
+}
+watch([q, page], syncQuery)
 const dlg = ref(false)
 const saving = ref(false)
 const formRef = ref(null)

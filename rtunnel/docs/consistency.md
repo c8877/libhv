@@ -935,3 +935,11 @@ PY
   （admin sqlite 同目录），部署调度器把签名随 `plugin_install` 下发，设备端从安装期写入的
   `rtunnel-agent.plugin-pub.pem` 取信任公钥验签（`common/plugin_sign.cpp`）；
   一键安装脚本内嵌公钥，`GET /api/v1/plugins/signing-key` 供排障/手动登记。
+
+## 2026-12-21 管理台 UI 一致性与轮询收敛
+
+- **P0 组件对齐**：权限组页成员/设备选择改用 `el-transfer`（右列保留已选项、搜索/类型筛选走 `filter-method`），标签与提示统一 `el-tag`/`el-alert`；接口文档接口清单改用嵌套 `el-collapse` 与 `el-empty`（筛选空态可一键清除）；设备能力配置抽屉改为 `el-form + rules + validate()`，能力卡片支持键盘 Enter/Space，移除了仅 caps 使用的 `vform-*` 全局样式；操作作业页补 `el-pagination`，`tab/devid/page` 写入 URL。
+- **P1 表单与轮询**：AiChat 模型设置、自愈规则、client 令牌页/本机端口、中继地址批量导入、网段扫描统一改为 `el-form + rules + validate()`；`useVisiblePoll` 支持手动 start/stop/refresh 与动态间隔，作业、OTA、中继列表、部署、自愈、插件部署、分发任务、client 控制台、设备详情自动刷新、部署主机对话框全部迁移，页面内不再直接写 `setInterval`。
+- **P1 列表**：新增 `shared/usePaged.js`；接入账号、证书、会话、授权对象、自愈规则/触发记录、客户端、租户、relay 升级包、接入账号详情 Token、AI 表单、插件详情版本/部署记录、费用/结算单、插件仓库以及 client 设备/映射/通道统一分页；接入账号与审计日志的 `q/state/page` 写入 URL。
+- **护栏与文档**：`check-ui-rules` 新增 `page-setinterval` 与 `list-page-pagination` 规则；`AGENTS.md` / `uiue.md` 同步每页条数与强化规则说明。回归：`npm run check:ui`、`npm run check:docs`、`build/build:local/build:client`、`admin/smoke`、`admin/agent-upgrade`、`admin/forms`、`admin/operations`、`admin/tables`、`admin/a11y`、`local/page`、`client/web`。
+- **fs-ui 内核收敛**：从 `shared/web/fs-ui.js` 抽出无 DOM 纯逻辑到 `shared/web/fs-core.js`（路径 join/parentOf/baseName、展开路径排序、目录排序、selectedRoots/partialDirs、rangeBounds）；`fs-ui.js` 只保留渲染/事件/协议并显式依赖 fs-core（漏引会抛错），查看器/编辑器/JSON/预览继续由 Vue + `fs-ui-bridge.js` 提供；新增 `scripts/check-fs-core.mjs` 接入 `check:ui`（17 条用例）；`admin/files`、`admin/plugin-storage`、`local/page` 通过。

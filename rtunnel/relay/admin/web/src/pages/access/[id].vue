@@ -88,7 +88,7 @@
         </el-tab-pane>
       </el-tabs>
 
-      <el-table :data="filteredTokens" v-loading="loading">
+      <el-table :data="paged" v-loading="loading">
         <el-table-column label="名称 / 前缀" :min-width="isPhone ? 120 : 160" prop="name"
                          sortable :sort-orders="TEXT_ORDERS">
           <template #default="{ row }">
@@ -151,8 +151,13 @@
             <span v-else class="muted">—</span>
           </template>
         </el-table-column>
-        <template #empty><div class="empty-pad muted">暂无 Token</div></template>
+        <template #empty><el-empty description="暂无 Token" :image-size="60" /></template>
       </el-table>
+
+      <div v-if="filteredTokens.length > per" class="list-pager">
+        <el-pagination v-model:current-page="page" :page-size="per" :total="filteredTokens.length"
+                       layout="prev, pager, next, total" background />
+      </div>
     </div>
 
     <!-- 编辑账号资料 -->
@@ -262,6 +267,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
+import { usePaged } from '@/shared/usePaged.js'
 import { can } from '@/shared/store.js'
 import { bytes, copyText, time } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
@@ -321,6 +327,7 @@ const counts = computed(() => {
 })
 const filteredTokens = computed(() =>
   filter.value === 'all' ? tokens.value : tokens.value.filter((t) => t.status === filter.value))
+const { page, per, rows: paged } = usePaged(filteredTokens, { per: 20, reset: [filter] })
 
 const effectiveText = computed(() => {
   if (!eff.value) return '—'

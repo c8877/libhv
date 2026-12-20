@@ -7,9 +7,9 @@
       <main class="client-main token-main">
         <div class="panel token-panel">
           <div class="panel-head"><h2>访问令牌</h2></div>
-          <el-form :model="tokenForm" @submit.prevent>
+          <el-form ref="tokenFormRef" :model="tokenForm" :rules="tokenRules" @submit.prevent>
             <div class="form-row">
-              <el-form-item label="--web-token" class="grow">
+              <el-form-item label="--web-token" prop="value" class="grow">
                 <el-input
                   id="tokeninput"
                   v-model="tokenForm.value"
@@ -104,6 +104,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 import { text, fmtUptime } from '@/shared/utils.js'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, Connection, Monitor, Setting } from '@element-plus/icons-vue'
@@ -120,6 +121,10 @@ const needToken = ref(!getToken())
 const hasToken = ref(!!getToken())
 const loadError = ref('')
 const tokenForm = reactive({ value: '' })
+const tokenFormRef = ref(null)
+const tokenRules = {
+  value: [{ required: true, whitespace: true, message: '请输入访问令牌', trigger: 'blur' }],
+}
 
 const titles = {
   devices: '设备',
@@ -163,14 +168,9 @@ function openDevice(d) {
   page.value = 'device'
 }
 
-let timer = null
+const poll = useVisiblePoll(load, 2000, { autoStart: false, immediate: false })
 
-function stopPoll() {
-  if (timer) {
-    clearInterval(timer)
-    timer = null
-  }
-}
+function stopPoll() { poll.stop() }
 
 async function load() {
   try {
@@ -197,17 +197,13 @@ function startPoll() {
   needToken.value = false
   hasToken.value = true
   load()
-  timer = setInterval(() => {
-    if (!document.hidden) load()
-  }, 2000)
+  poll.start()
 }
 
 async function saveToken() {
+  const ok = await tokenFormRef.value.validate().catch(() => false)
+  if (!ok) return
   const t = tokenForm.value.trim()
-  if (!t) {
-    ElMessage.warning('请输入访问令牌')
-    return
-  }
   setToken(t)
   hasToken.value = true
   try {

@@ -18,7 +18,7 @@
       </span>
     </div>
 
-    <el-table :data="shown" size="small" v-loading="loading" row-key="form_key">
+    <el-table :data="paged" size="small" v-loading="loading" row-key="form_key">
       <el-table-column label="表单" min-width="200" prop="title" sortable :sort-orders="TEXT_ORDERS">
         <template #default="{ row }">
           <div class="mono key">{{ row.form_key }}</div>
@@ -80,6 +80,11 @@
         <el-empty description="还没有登记任何表单" :image-size="60" />
       </template>
     </el-table>
+
+    <div v-if="shown.length > per" class="list-pager">
+      <el-pagination v-model:current-page="page" :page-size="per" :total="shown.length"
+                     layout="prev, pager, next, total" background />
+    </div>
 
     <el-drawer v-model="dlg.open" :title="dlg.isNew ? '登记新表单' : '编辑提示词'" size="560px">
       <el-form ref="formRef" :model="dlg" :rules="rules" label-width="92px" class="ff">
@@ -170,6 +175,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api'
+import { usePaged } from '@/shared/usePaged'
 import { can } from '@/shared/store'
 import { copyText, time } from '@/shared/utils'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort'
@@ -185,6 +191,7 @@ const shown = computed(() => {
   return rows.value.filter((r) =>
     [r.form_key, r.title, r.page, r.route].some((v) => (v || '').toLowerCase().includes(s)))
 })
+const { page, per, rows: paged } = usePaged(shown, { per: 20, reset: [q] })
 const enabledCount = computed(() => rows.value.filter((r) => r.enabled).length)
 
 async function load() {

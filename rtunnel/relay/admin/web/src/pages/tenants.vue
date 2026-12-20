@@ -7,7 +7,7 @@
       <el-button v-if="can('tenant.write')" type="primary" @click="openCreate">+ 新建租户</el-button>
     </div>
 
-    <el-table :data="list" v-loading="loading">
+    <el-table :data="paged" v-loading="loading">
       <el-table-column label="租户" :min-width="isPhone ? 150 : 200" prop="name"
                        sortable :sort-orders="TEXT_ORDERS">
         <template #default="{ row }">
@@ -50,6 +50,11 @@
       </el-table-column>
       <template #empty><el-empty description="暂无租户" :image-size="70" /></template>
     </el-table>
+
+    <div v-if="list.length > per" class="list-pager">
+      <el-pagination v-model:current-page="page" :page-size="per" :total="list.length"
+                     layout="prev, pager, next, total" background />
+    </div>
 
     <div class="hint muted">
       设备与接入账号都归属一个租户；接入令牌只能访问本租户的设备，用量按租户归集。
@@ -121,6 +126,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Api } from '@/shared/api.js'
+import { usePaged } from '@/shared/usePaged.js'
 import { can } from '@/shared/store.js'
 import AiAssist from '@/components/AiAssist.vue'
 import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
@@ -132,6 +138,7 @@ const { isPhone } = useBreakpoint()
 
 const list = ref([])
 const loading = ref(false)
+const { page, per, rows: paged } = usePaged(list, { per: 20 })
 const saving = ref(false)
 
 const createDlg = ref(false)

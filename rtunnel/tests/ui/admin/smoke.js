@@ -125,7 +125,7 @@ const h = require('../lib/harness')
     capsText.replace(/\n/g, ' ').slice(0, 160))
   const capsSave = p.locator('.el-drawer .caps-actions button', { hasText: '保存并下发' })
   h.check('未修改时保存按钮禁用', await capsSave.isDisabled())
-  const shellSwitch = p.locator('.el-drawer .vform-row', { hasText: '允许 Shell' }).first().locator('.el-switch')
+  const shellSwitch = p.locator('.el-drawer .el-form-item', { hasText: '允许 Shell' }).first().locator('.el-switch')
   await shellSwitch.click()
   h.check('修改后提示未保存并启用保存',
     (await p.locator('.el-drawer .caps-dirty').count()) === 1 && !(await capsSave.isDisabled()))

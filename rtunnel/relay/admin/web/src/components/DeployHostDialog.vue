@@ -72,6 +72,7 @@ import { can } from '@/shared/store.js'
 import AiAssist from '@/components/AiAssist.vue'
 import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 import { Api } from '@/shared/api.js'
+import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 
 const props = defineProps({ devid: { type: String, required: true } })
 const emit = defineEmits(['deployed'])
@@ -118,11 +119,8 @@ const jobTag = computed(() => (jobStatus.value === 'ok' ? 'success'
   : jobStatus.value === 'running' || jobStatus.value === 'queued' ? 'warning'
     : jobStatus.value ? 'danger' : 'info'))
 
-let pollTimer = null
-function stopPoll() {
-  if (pollTimer) clearInterval(pollTimer)
-  pollTimer = null
-}
+const jobPoll = useVisiblePoll(() => pollJob(), 1200, { autoStart: false, immediate: false })
+function stopPoll() { jobPoll.stop() }
 
 function defaultServer() {
   const h = window.location.hostname || '127.0.0.1'
@@ -225,7 +223,7 @@ async function submit() {
     jobStep.value = '排队'
     jobLog.value = ''
     stopPoll()
-    pollTimer = setInterval(pollJob, 1200)
+    jobPoll.start()
     pollJob()
   } catch (e) {
     jobError.value = e.message

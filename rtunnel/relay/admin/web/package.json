@@ -11,7 +11,7 @@
     "check:docs": "node scripts/check-api-docs.mjs",
     "gen:openapi": "node scripts/gen-openapi.mjs",
     "check:markdown": "node scripts/check-markdown.mjs",
-    "check:ui": "node scripts/check-ui-rules.mjs && node scripts/check-markdown.mjs && node scripts/check-ai-forms.mjs && node scripts/check-ai-tools.mjs && node scripts/check-health.mjs && node scripts/check-fs-path.mjs",
+    "check:ui": "node scripts/check-ui-rules.mjs && node scripts/check-markdown.mjs && node scripts/check-ai-forms.mjs && node scripts/check-ai-tools.mjs && node scripts/check-health.mjs && node scripts/check-fs-path.mjs && node scripts/check-fs-core.mjs",
     "build:local": "npm run check:ui && npm run build:editor && vite build --config vite.local.config.js && node scripts/inline-local-page.mjs",
     "build:client": "npm run check:ui && vite build --config vite.client.config.js && node scripts/inline-client-page.mjs",
     "check:ai-forms": "node scripts/check-ai-forms.mjs",

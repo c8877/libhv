@@ -14,7 +14,7 @@
       <el-button :loading="loading" @click="load">刷新</el-button>
     </div>
 
-    <el-table :data="rows" v-loading="loading" size="small">
+    <el-table :data="pagedRows" v-loading="loading" size="small">
       <el-table-column prop="tenant_name" label="租户" min-width="130" />
       <el-table-column label="指标" width="140">
         <template #default="{ row }">{{ metricLabel(row.metric) }}</template>
@@ -33,6 +33,11 @@
       </el-table-column>
       <template #empty><el-empty description="所选范围内没有用量" :image-size="70" /></template>
     </el-table>
+
+    <div v-if="rows.length > rowPer" class="list-pager">
+      <el-pagination v-model:current-page="rowPage" :page-size="rowPer" :total="rows.length"
+                     layout="prev, pager, next, total" background />
+    </div>
 
     <div class="hint muted">
       金额按「用量 ÷ 计价单位 × 单价」向下取整到 0.000001，仅用于核算，不生成账单/发票。
@@ -85,7 +90,7 @@
       <el-button :loading="stmtLoading" @click="loadStatements">刷新</el-button>
     </div>
 
-    <el-table :data="statements" v-loading="stmtLoading" size="small">
+    <el-table :data="pagedStatements" v-loading="stmtLoading" size="small">
       <el-table-column type="expand">
         <template #default="{ row }">
           <div class="lines">
@@ -134,6 +139,11 @@
       <template #empty><el-empty description="该账期还没有结算单" :image-size="60" /></template>
     </el-table>
 
+    <div v-if="statements.length > stmtPer" class="list-pager">
+      <el-pagination v-model:current-page="stmtPage" :page-size="stmtPer" :total="statements.length"
+                     layout="prev, pager, next, total" background />
+    </div>
+
     <div class="hint muted">
       生成只处理草稿：已有草稿按最新用量重算，已出账的记录跳过（需要调整先作废）。
       出账即冻结明细，之后价目或用量变化不影响这张单。
@@ -164,6 +174,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Api } from '@/shared/api.js'
+import { usePaged } from '@/shared/usePaged.js'
 import { can } from '@/shared/store.js'
 import { bytesIec, spanText } from '@/shared/utils.js'
 import { useTenants } from '@/shared/tenants.js'
@@ -199,6 +210,10 @@ const stmtLoading = ref(false)
 const genLoading = ref(false)
 const stmtStatus = ref('')
 const stmtPeriod = ref(defaultPeriod())
+const { page: rowPage, per: rowPer, rows: pagedRows } =
+  usePaged(rows, { per: 20, reset: [range, tenantId] })
+const { page: stmtPage, per: stmtPer, rows: pagedStatements } =
+  usePaged(statements, { per: 20, reset: [stmtPeriod, stmtStatus] })
 
 function defaultPeriod() {
   const d = new Date()

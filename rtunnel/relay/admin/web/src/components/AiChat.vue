@@ -160,7 +160,7 @@
           还没有历史会话。提问之后会自动保存，关掉页面也不会丢。
         </div>
         <div v-for="s in sessions" :key="s.id" class="hist-item" :class="{ on: s.id === sessionId }">
-          <div class="hist-main" @click="openSession(s)">
+          <div class="hist-main" tabindex="0" @click="openSession(s)" @keydown.enter.prevent="openSession(s)" @keydown.space.prevent="openSession(s)">
             <div class="hist-title">{{ s.title || '未命名会话' }}</div>
             <div class="muted hist-sub">
               {{ ago(s.updated_ms) }}前 · {{ s.msg_count }} 条
@@ -181,7 +181,7 @@
 
     <!-- 模型设置：只填服务商 + 模型 + API Key，其它参数不给用户看 -->
     <el-dialog v-model="setupDlg" title="模型设置（只影响本账号）" width="560px">
-      <el-form label-width="88px">
+      <el-form ref="setupFormRef" :model="form" :rules="setupRules" label-width="88px">
         <el-form-item label="服务商">
           <el-select v-model="form.provider" style="width: 100%" @change="onProvider">
             <el-option v-for="p in providers" :key="p.key" :label="p.label" :value="p.key">
@@ -190,7 +190,7 @@
             </el-option>
           </el-select>
         </el-form-item>
-        <el-form-item label="模型">
+        <el-form-item label="模型" prop="model">
           <el-input v-model="form.model" placeholder="选服务商后自动填默认，可改" maxlength="128" />
           <div v-if="providerHint" class="muted hint">{{ providerHint }}</div>
         </el-form-item>
@@ -292,6 +292,10 @@ const saving = ref(false)
 const testing = ref(false)
 const test = ref(null)
 const form = reactive({ provider: 'deepseek', model: '', key: '', endpoint: '', insecure: false })
+const setupFormRef = ref(null)
+const setupRules = {
+  model: [{ required: true, whitespace: true, message: '请填写模型名', trigger: 'blur' }],
+}
 
 const providers = computed(() => (cfg.value && cfg.value.providers) || [])
 const curProvider = computed(() => providers.value.find((p) => p.key === form.provider) || {})
@@ -338,10 +342,8 @@ function onProvider() {
 }
 
 async function saveSetup() {
-  if (!form.model.trim()) {
-    ElMessage.warning('请填模型名')
-    return
-  }
+  const ok = await setupFormRef.value.validate().catch(() => false)
+  if (!ok) return
   saving.value = true
   try {
     const body = { provider: form.provider, model: form.model.trim(), insecure: !!form.insecure }

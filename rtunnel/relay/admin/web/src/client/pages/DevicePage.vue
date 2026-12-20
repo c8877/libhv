@@ -98,7 +98,7 @@
             <h2>本机映射到设备端口</h2>
             <span class="muted">监听在本机，流量经 relay 到设备</span>
           </div>
-          <el-table :data="deviceForwards" size="small" class="w-full">
+          <el-table :data="pagedForwards" size="small" class="w-full">
             <el-table-column prop="listen" label="本机监听" min-width="170">
               <template #default="{ row }"><span class="mono">{{ row.listen }}</span></template>
             </el-table-column>
@@ -115,6 +115,11 @@
             </el-table-column>
             <template #empty>这台设备还没有本机映射</template>
           </el-table>
+
+          <div v-if="deviceForwards.length > per" class="list-pager">
+            <el-pagination v-model:current-page="page" :page-size="per" :total="deviceForwards.length"
+                           layout="prev, pager, next, total" background />
+          </div>
 
           <el-form
             ref="fwdRef"
@@ -193,17 +198,19 @@
                   映射到本机后可在浏览器打开。
                 </div>
                 <div v-else class="muted small">该 agent 是 lite 包或未开启本地页。</div>
-                <div v-if="localWebPort" class="quick-inline">
-                  <span class="muted small">本机端口</span>
-                  <el-input-number v-model="webLocalPort" class="w120" :min="1" :max="65535" :controls="false" />
-                </div>
+                <el-form v-if="localWebPort" ref="webFormRef" :model="webForm" :rules="webRules"
+                         inline class="quick-inline" @submit.prevent>
+                  <el-form-item label="本机端口" prop="port">
+                    <el-input-number v-model="webForm.port" class="w120" :min="1" :max="65535" :controls="false" />
+                  </el-form-item>
+                </el-form>
               </div>
               <div class="quick-act">
                 <el-button size="small" type="primary" plain :disabled="!localWebPort" @click="addWebForward">
                   映射到本机
                 </el-button>
                 <el-button v-if="webForward" size="small" link type="primary" @click="openLocalUrl">
-                  打开 http://127.0.0.1:{{ webLocalPort }}
+                  打开 http://127.0.0.1:{{ webForm.port }}
                 </el-button>
               </div>
             </div>
@@ -235,6 +242,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { text } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
+import { usePaged } from '@/shared/usePaged.js'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Refresh, Star } from '@element-plus/icons-vue'
 import { api } from '../api.js'
@@ -260,7 +268,14 @@ const fwdRef = ref(null)
 const fwdSaving = ref(false)
 
 const fwd = reactive({ host: '127.0.0.1', localPort: 16022, target: 22 })
-const webLocalPort = ref(18080)
+const webForm = reactive({ port: 18080 })
+const webFormRef = ref(null)
+const webRules = {
+  port: [
+    { required: true, message: '请填写本机端口', trigger: 'change' },
+    { type: 'number', min: 1, max: 65535, message: '端口范围 1-65535', trigger: 'change' },
+  ],
+}
 
 const detail = computed(() => (info.value && info.value.detail) || null)
 const item = computed(() => (info.value && info.value.item) || null)
@@ -304,6 +319,7 @@ const hasAnyCap = computed(() => {
 
 const forwardList = computed(() => (props.status && props.status.forwards) || [])
 const deviceForwards = computed(() => forwardList.value.filter((f) => f.devid === props.devid))
+const { page, per, rows: pagedForwards } = usePaged(deviceForwards, { per: 20 })
 
 const ttyPrefill = computed(() => prefsOf())
 
@@ -318,7 +334,7 @@ const localWebPort = computed(() => {
   return p > 0 && p < 65536 ? p : 0
 })
 const webForward = computed(() => {
-  const port = Number(webLocalPort.value) || 0
+  const port = Number(webForm.port) || 0
   return deviceForwards.value.find((f) => f.target === localWebPort.value && f.port === port) || null
 })
 
@@ -393,7 +409,7 @@ function applyPrefs() {
   const ports = allowedPorts.value
   fwd.localPort = Number(p.forward_local_port) || fwd.localPort
   fwd.target = Number(p.forward_target_port) || ports[0] || fwd.target
-  webLocalPort.value = Number(p.web_local_port) || webLocalPort.value
+  webForm.port = Number(p.web_local_port) || webForm.port
   prefsApplied.value = true
 }
 
@@ -475,11 +491,9 @@ async function rememberTty(p) {
 }
 
 async function addWebForward() {
-  const port = Number(webLocalPort.value) || 0
-  if (!port) {
-    ElMessage.warning('请填写本机端口')
-    return
-  }
+  const ok = await webFormRef.value.validate().catch(() => false)
+  if (!ok) return
+  const port = Number(webForm.port) || 0
   try {
     await api('forward', {
       method: 'POST',
@@ -495,7 +509,7 @@ async function addWebForward() {
 }
 
 function openLocalUrl() {
-  window.open('http://127.0.0.1:' + webLocalPort.value + '/', '_blank', 'noopener')
+  window.open('http://127.0.0.1:' + webForm.port + '/', '_blank', 'noopener')
 }
 
 async function copySocks() {

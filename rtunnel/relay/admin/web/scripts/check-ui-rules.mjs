@@ -19,6 +19,7 @@ const sharedWebDir = resolve(here, '../../../../shared/web')
 const KERNEL_ALLOW = {
   'shared/web/fs-ui.js': '文件管理器渲染内核：树形/大目录表格与右键菜单；编辑器/预览/JSON 查看弹层已由 Vue+Element 组件提供',
   'shared/web/table-ui.js': '表格排序状态/比较/箭头工具；页面表格本身由 Element 渲染',
+  'shared/web/fs-core.js': '文件管理纯逻辑内核（路径/排序/选中集合），无 DOM，由 fs-ui.js 调用并有 check-fs-core.mjs 单测',
 }
 const generated = new Set(['shared/web/cm-editor.bundle.js'])
 
@@ -87,6 +88,14 @@ const rules = [
     fix: '改用 el-segmented（分组切换/单选分段）',
   },
   {
+    id: 'page-setinterval',
+    scope: 'file',
+    re: /\bsetInterval\s*\(/g,
+    what: '页面自写 setInterval 轮询',
+    fix: '改用 shared/useVisiblePoll.js（或 usePolling），页面只声明要刷新什么',
+    only: (rel) => rel.startsWith('pages/') || rel.startsWith('client/'),
+  },
+  {
     id: 'table-inner-scroll',
     scope: 'template',
     re: /<el-table\b[^>]*\b:?max-height\s*=/g,
@@ -151,6 +160,7 @@ for (const { file, rel } of files) {
   })
 
   for (const rule of rules) {
+    if (rule.only && !rule.only(rel)) continue
     if (rule.scope === 'template' && (tplStart < 0 || tplEnd < 0)) continue
     for (const m of text.matchAll(rule.re)) {
       if (rule.scope === 'template' && (m.index < tplStart || m.index > tplEnd)) continue
@@ -165,6 +175,22 @@ for (const { file, rel } of files) {
         snippet: (lines[line - 1] || '').trim().slice(0, 100),
       })
     }
+  }
+}
+
+// 列表页有 el-table 就必须有 el-pagination（分页本地切片或服务端分页）
+for (const { file, rel } of files) {
+  if (!(rel.startsWith('pages/') || rel.startsWith('client/pages/'))) continue
+  const text = readFileSync(file, 'utf8')
+  if (/<el-table\b/.test(text) && !/<el-pagination\b/.test(text)) {
+    violations.push({
+      file: rel,
+      line: 1,
+      rule: 'list-page-pagination',
+      what: '列表页没有分页',
+      fix: '用 shared/usePaged.js 切页并渲染 el-pagination（每页 20 条）',
+      snippet: '(page missing el-pagination)',
+    })
   }
 }
 

@@ -391,7 +391,8 @@
               </el-descriptions-item>
               <el-descriptions-item v-for="g in capsGroups" :key="g.key" :label="g.label">
                 <div class="caps-cap" :class="{ clickable: !isLocal }" :title="isLocal ? '' : '点击配置能力'"
-                     @click="openCaps">
+                     :role="isLocal ? undefined : 'button'" :tabindex="isLocal ? undefined : 0"
+                     @click="openCaps" @keydown.enter.prevent="openCaps" @keydown.space.prevent="openCaps">
                   <div v-for="it in g.items" :key="it.key" class="cap-item" :class="{ off: !it.on }">
                     <span class="cap-k">{{ it.label }}</span>
                     <span v-if="it.chips && it.chips.length" class="cap-tags">
@@ -427,15 +428,16 @@
           </div>
         </div>
       </template>
-      <div class="caps-form">
+      <el-form ref="capsFormRef" :model="capsForm" :rules="capsRules" class="caps-form"
+               :label-width="isPhone ? 'auto' : '96px'" :label-position="isPhone ? 'top' : 'right'"
+               @submit.prevent>
         <div class="caps-grid">
           <div class="caps-sec">
             <div class="caps-sec-head">
               <span class="caps-sec-t">访问与终端</span>
               <span class="caps-sec-d">端口转发与交互终端</span>
             </div>
-            <div class="vform-row">
-              <span class="vlabel">转发端口</span>
+            <el-form-item label="转发端口" prop="ports">
               <div class="vcontrol stacked">
                 <DictChips v-if="dictOk" v-model="capsForm.ports" :options="portOptions"
                            :max="31" :can-edit="canCaps" kind="port"
@@ -447,14 +449,13 @@
                           placeholder="22, 8080, 8099" />
                 <div class="vnote">最多 31 个；允许通过 relay 转发的 TCP 端口</div>
               </div>
-            </div>
-            <div class="vform-row">
-              <span class="vlabel">允许 Shell</span>
+            </el-form-item>
+            <el-form-item label="允许 Shell">
               <div class="vcontrol stacked">
                 <el-switch v-model="capsForm.shell" :disabled="!canCaps" />
                 <span class="vnote">通过 relay 打开交互终端</span>
               </div>
-            </div>
+            </el-form-item>
           </div>
 
           <div class="caps-sec">
@@ -462,20 +463,18 @@
               <span class="caps-sec-t">升级与更新</span>
               <span class="caps-sec-d">OTA 升级开关与自动更新检查</span>
             </div>
-            <div class="vform-row">
-              <span class="vlabel">OTA 升级</span>
+            <el-form-item label="OTA 升级">
               <div class="vcontrol stacked">
                 <el-switch v-model="capsForm.ota" :disabled="!canOta" @change="onOtaToggle" />
                 <span class="vnote">接收 relay 下发的升级包</span>
               </div>
-            </div>
-            <div v-if="supportsAutoUpdate" class="vform-row">
-              <span class="vlabel">自动更新</span>
+            </el-form-item>
+            <el-form-item v-if="supportsAutoUpdate" label="自动更新">
               <div class="vcontrol stacked">
                 <el-switch v-model="capsForm.auto_update" :disabled="!canOta || !capsForm.ota" />
                 <span class="vnote">上线/定时自检并向 relay 请求升级（需开启 OTA 升级）</span>
               </div>
-            </div>
+            </el-form-item>
           </div>
 
           <div class="caps-sec">
@@ -483,18 +482,16 @@
               <span class="caps-sec-t">电源操作</span>
               <span class="caps-sec-d">执行时校验 root 密码</span>
             </div>
-            <div class="vform-row">
-              <span class="vlabel">允许重启</span>
+            <el-form-item label="允许重启">
               <div class="vcontrol">
                 <el-switch v-model="capsForm.reboot" :disabled="!canCaps" />
               </div>
-            </div>
-            <div class="vform-row">
-              <span class="vlabel">允许关机</span>
+            </el-form-item>
+            <el-form-item label="允许关机">
               <div class="vcontrol">
                 <el-switch v-model="capsForm.poweroff" :disabled="!canCaps" />
               </div>
-            </div>
+            </el-form-item>
           </div>
 
           <div class="caps-sec">
@@ -502,43 +499,38 @@
               <span class="caps-sec-t">文件与数据</span>
               <span class="caps-sec-d">文件管理范围与升级包目录</span>
             </div>
-            <div class="vform-row">
-              <span class="vlabel">数据目录</span>
+            <el-form-item label="数据目录">
               <div class="vcontrol stacked">
                 <el-input v-model="capsForm.file_dir" size="small" :disabled="!canCaps" placeholder="/opt/data/files" />
                 <div class="vnote">升级包存放目录；文件根目录留空时也用它</div>
               </div>
-            </div>
-            <div class="vform-row">
-              <span class="vlabel">文件管理</span>
+            </el-form-item>
+            <el-form-item label="文件管理">
               <div class="vcontrol stacked">
                 <el-switch v-model="capsForm.fs" :disabled="!canCaps" />
                 <span class="vnote">浏览、上传与下载文件</span>
               </div>
-            </div>
-            <div class="vform-row">
-              <span class="vlabel">允许写入</span>
+            </el-form-item>
+            <el-form-item label="允许写入">
               <div class="vcontrol stacked">
                 <el-switch v-model="capsForm.fs_rw" :disabled="!canCaps || !capsForm.fs" />
                 <span class="vnote">关闭后只读</span>
               </div>
-            </div>
-            <div class="vform-row">
-              <span class="vlabel">文件根目录</span>
+            </el-form-item>
+            <el-form-item label="文件根目录" prop="fs_root">
               <div class="vcontrol stacked">
                 <el-input v-model="capsForm.fs_root" size="small" :disabled="!canCaps || !capsForm.fs"
                           placeholder="/opt/data/files" />
                 <div class="vnote">必须是绝对路径，且不能包含 ..</div>
               </div>
-            </div>
-            <div class="vform-row">
-              <span class="vlabel">单文件上限</span>
+            </el-form-item>
+            <el-form-item label="单文件上限" prop="fs_max_mb">
               <div class="vcontrol">
                 <el-input-number v-model="capsForm.fs_max_mb" :min="1" :max="10240"
                                  :disabled="!canCaps || !capsForm.fs" size="small" />
                 <span class="vunit">MB</span>
               </div>
-            </div>
+            </el-form-item>
           </div>
 
           <div class="caps-sec">
@@ -546,8 +538,7 @@
               <span class="caps-sec-t">串口白名单</span>
               <span class="caps-sec-d">客户端可直接访问的串口设备</span>
             </div>
-            <div class="vform-row">
-              <span class="vlabel">允许串口</span>
+            <el-form-item label="允许串口">
               <div class="vcontrol stacked tty-allow">
                 <DictChips v-if="dictOk" v-model="capsForm.allow_tty" :options="ttyOptions"
                            :max="16" :can-edit="canTty" kind="tty"
@@ -564,10 +555,10 @@
                 </template>
                 <div class="vnote">客户端直接访问串口仅允许列出的设备路径</div>
               </div>
-            </div>
+            </el-form-item>
           </div>
         </div>
-      </div>
+      </el-form>
       <template #footer>
         <div class="form-actions caps-actions">
           <span v-if="!canEditCaps" class="muted">没有修改能力配置的权限</span>
@@ -630,6 +621,7 @@ import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
 import { ago, agoText, bytes, copyText, cssColor, downloadJson, duration, kbPair, kbText, nicLinkUp, time } from '@/shared/utils.js'
 import { localWebToken } from '@/shared/web-token.js'
+import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 const FileManagerCard = defineAsyncComponent(() => import('@/components/FileManagerCard.vue'))
 
 const DeployHostDialog = defineAsyncComponent(() => import('@/components/DeployHostDialog.vue'))
@@ -893,11 +885,51 @@ async function loadProcSummary() {
 }
 const capsSaving = ref(false)
 const capsOpen = ref(false)
+const capsFormRef = ref(null)
 const capsBaseline = ref('')
 const capsForm = reactive({
   ports: [], file_dir: '', shell: false, ota: false, auto_update: false, reboot: false, poweroff: false,
   allow_tty: [], fs: false, fs_root: '', fs_rw: false, fs_max_mb: 512,
 })
+const capsRules = {
+  ports: [{
+    trigger: 'change',
+    validator: (_rule, _value, cb) => {
+      if (!canCaps.value) return cb()
+      let list = []
+      if (dictOk.value) list = Array.from(new Set((capsForm.ports || []).map(Number)))
+      else {
+        const raw = portsRaw.value.trim()
+        list = raw ? raw.split(/[,\s]+/).filter(Boolean).map(Number) : []
+      }
+      if (list.length > 31) return cb(new Error('转发端口最多 31 个'))
+      if (list.some((x) => !Number.isInteger(x) || x <= 0 || x > 65535))
+        return cb(new Error('端口必须是 1–65535 的整数'))
+      return cb()
+    },
+  }],
+  fs_root: [{
+    trigger: 'blur',
+    validator: (_rule, _value, cb) => {
+      if (!canCaps.value || !capsForm.fs) return cb()
+      const root = capsForm.fs_root.trim()
+      if (!root || root[0] !== '/' || root.includes('..'))
+        return cb(new Error('文件根目录必须是绝对路径，且不能包含 ..'))
+      return cb()
+    },
+  }],
+  fs_max_mb: [{
+    trigger: 'change',
+    validator: (_rule, _value, cb) => {
+      if (!canCaps.value || !capsForm.fs) return cb()
+      const maxMb = Number(capsForm.fs_max_mb)
+      if (!Number.isInteger(maxMb) || maxMb < 1 || maxMb > 10240)
+        return cb(new Error('单文件上限必须是 1–10240 MB 的整数'))
+      return cb()
+    },
+  }],
+}
+
 // 没有字典读权限时退化成自由输入；portsRaw 只在该模式下使用
 const dictOk = ref(true)
 const dictLoading = ref(false)
@@ -1568,6 +1600,8 @@ function fillCapsFromSys() {
 }
 
 async function saveCaps() {
+  const valid = await capsFormRef.value.validate().catch(() => false)
+  if (!valid) return
   let ports = []
   if (canCaps.value) {
     if (dictOk.value) {
@@ -1575,14 +1609,6 @@ async function saveCaps() {
     } else {
       const raw = portsRaw.value.trim()
       ports = raw ? raw.split(/[,\s]+/).filter(Boolean).map(Number) : []
-    }
-    if (ports.length > 31) {
-      ElMessage.error('转发端口最多 31 个')
-      return
-    }
-    if (ports.some((x) => !Number.isInteger(x) || x <= 0 || x > 65535)) {
-      ElMessage.error('端口必须是 1–65535 的整数')
-      return
     }
   }
   const body = {}
@@ -1602,18 +1628,10 @@ async function saveCaps() {
   }
   if (canTty.value) body.allow_tty = capsForm.allow_tty.slice()
   if (canCaps.value) {
-    // 文件与服务能力只在有 device.caps.write 时提交
+    // 文件与服务能力只在有 device.caps.write 时提交（校验已在 el-form rules 中）
     if (capsForm.fs) {
       const root = capsForm.fs_root.trim()
-      if (!root || root[0] !== '/' || root.includes('..')) {
-        ElMessage.error('文件根目录必须是绝对路径，且不能包含 ..')
-        return
-      }
       const maxMb = Number(capsForm.fs_max_mb)
-      if (!Number.isInteger(maxMb) || maxMb < 1 || maxMb > 10240) {
-        ElMessage.error('单文件上限必须是 1–10240 MB 的整数')
-        return
-      }
       body.fs = true
       body.fs_root = root
       body.fs_rw = !!capsForm.fs_rw
@@ -1662,20 +1680,15 @@ function exportJson() {
   })
 }
 
-let timer = null
-
 // 自动刷新只重拉设备快照；曲线由监控组件按自己的采样间隔更新
+const poll = useVisiblePoll(() => loadAll({ silent: true }),
+  () => Math.max(5, Number(period.value) || 10) * 1000,
+  { autoStart: false, immediate: false })
 function onAutoChange() {
   stopTimer()
-  if (auto.value) timer = setInterval(() => loadAll({ silent: true }), Math.max(5, Number(period.value) || 10) * 1000)
+  if (auto.value) poll.start()
 }
-
-function stopTimer() {
-  if (timer) {
-    clearInterval(timer)
-    timer = null
-  }
-}
+function stopTimer() { poll.stop() }
 
 async function init() {
   stopTimer()
@@ -1995,9 +2008,11 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 .caps-sec-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 10px; }
 .caps-sec-t { font-size: 13px; font-weight: 600; color: var(--el-text-color-primary); }
 .caps-sec-d { font-size: 12px; color: var(--el-text-color-secondary); }
-.caps-grid .vform-row { align-items: flex-start; }
-.caps-grid .vform-row + .vform-row { margin-top: 12px; }
-.caps-grid .vform-row .vlabel { line-height: 24px; }
+.caps-grid .el-form-item { margin-bottom: 12px; }
+.caps-grid .el-form-item:last-child { margin-bottom: 0; }
+.caps-grid :deep(.el-form-item__label) { font-size: 12px; color: var(--el-text-color-secondary); line-height: 24px; }
+.caps-grid :deep(.el-form-item__content) { margin-left: 0 !important; min-width: 0; }
+.caps-grid .vcontrol { display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; }
 .caps-grid .vcontrol.stacked { flex-direction: column; align-items: flex-start; gap: 4px; }
 .caps-grid .vcontrol.stacked .el-input,
 .caps-grid .vcontrol.stacked .dict-chips { width: 100%; }
@@ -2007,7 +2022,6 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 .caps-actions { margin-top: 0; padding-top: 0; border-top: 0; }
 .caps-dirty { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--el-color-warning); }
 .caps-dirty::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--el-color-warning); }
-/* vform 通用样式在 style.css（caps 页与监控组件共用） */
 .caps-grid .vcontrol > .el-input { width: 100%; }
 
 .sub { margin-left: 6px; font-size: 11px; color: var(--el-text-color-secondary); }
@@ -2028,7 +2042,6 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 .sync.off::before { background: var(--el-text-color-placeholder); }
 .metric-edit { padding: 6px 12px 12px 42px; }
 .metric-form { max-width: 560px; }
-.metric-form .vlabel { width: 96px; }
 .metric-card { padding: 2px 0; }
 .metric-card-top { display: flex; align-items: center; gap: 6px; }
 .metric-card-meta { margin-top: 3px; font-size: 12px; color: var(--el-text-color-secondary); }

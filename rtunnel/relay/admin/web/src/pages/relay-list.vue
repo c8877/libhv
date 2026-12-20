@@ -322,8 +322,12 @@
   <el-dialog v-model="importDlg" title="批量导入中继地址" :width="isPhone ? '92%' : '520px'">
     <el-alert type="info" :closable="false" show-icon
               title="每行一条：地址 [名称] [备注]；地址支持 host、host:port、[v6]:port，重复的自动跳过" />
-    <el-input v-model="importText" type="textarea" :rows="8" class="import"
-              placeholder="10.0.0.2:18443 主 relay&#10;10.0.0.3:18443 备 relay" />
+    <el-form ref="importFormRef" :model="importForm" :rules="importRules" @submit.prevent>
+      <el-form-item prop="text">
+        <el-input v-model="importForm.text" type="textarea" :rows="8" class="import"
+                  placeholder="10.0.0.2:18443 主 relay&#10;10.0.0.3:18443 备 relay" />
+      </el-form-item>
+    </el-form>
     <template #footer>
       <el-button @click="importDlg = false">取消</el-button>
       <el-button type="primary" :loading="saving" @click="submitImport">导入</el-button>
@@ -332,11 +336,12 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { time } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
+import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 import { can } from '@/shared/store.js'
 import AiAssist from '@/components/AiAssist.vue'
 import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
@@ -471,7 +476,11 @@ async function saveList(silent) {
 // ---------------- 字典编辑
 const dlg = ref(false)
 const importDlg = ref(false)
-const importText = ref('')
+const importForm = reactive({ text: '' })
+const importFormRef = ref(null)
+const importRules = {
+  text: [{ required: true, whitespace: true, message: '请输入至少一行地址', trigger: 'blur' }],
+}
 const editId = ref(0)
 const formRef = ref(null)
 const form = reactive({ host: '', port: 18443, name: '', description: '', enabled: true })
@@ -554,18 +563,16 @@ async function removeDict(row) {
 }
 
 function openImport() {
-  importText.value = ''
+  importForm.text = ''
   importDlg.value = true
 }
 
 async function submitImport() {
-  if (!importText.value.trim()) {
-    ElMessage.warning('请输入至少一行地址')
-    return
-  }
+  const ok = await importFormRef.value.validate().catch(() => false)
+  if (!ok) return
   saving.value = true
   try {
-    const r = await Api.post('/api/v1/relay-dict/batch', { text: importText.value })
+    const r = await Api.post('/api/v1/relay-dict/batch', { text: importForm.text })
     importDlg.value = false
     await loadDict()
     ElMessage.success('新增 ' + r.added + ' 条，重复 ' + r.duplicated + ' 条，无效 ' + r.invalid + ' 条')
@@ -781,16 +788,12 @@ function onTab() {
   }
 }
 
-let timer = 0
+useVisiblePoll(() => {
+  loadTasks(true)
+  if (tab.value === 'devices') loadList()
+}, 8000, { immediate: false })
 onMounted(async () => {
   await Promise.all([loadDict(), loadList(), loadAgents(), loadTasks()])
-  timer = setInterval(() => {
-    loadTasks(true)
-    if (tab.value === 'devices') loadList()
-  }, 8000)
-})
-onBeforeUnmount(() => {
-  if (timer) clearInterval(timer)
 })
 </script>
 

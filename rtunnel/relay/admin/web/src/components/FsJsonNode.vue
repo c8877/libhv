@@ -1,6 +1,6 @@
 <template>
   <div class="fjn">
-    <div class="fjr" @click="toggle">
+    <div class="fjr" tabindex="0" @click="toggle" @keydown.enter.prevent="toggle" @keydown.space.prevent="toggle">
       <span class="fjc">{{ caret }}</span>
       <span class="fjt">
         <template v-if="nodeKey !== null">

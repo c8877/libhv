@@ -6,7 +6,7 @@
       <span class="spacer" />
       <el-button :loading="loading" @click="load">刷新</el-button>
     </div>
-    <el-table :data="list" v-loading="loading">
+    <el-table :data="paged" v-loading="loading">
       <el-table-column label="用户" min-width="140" prop="user"
                        sortable :sort-orders="TEXT_ORDERS">
         <template #default="{ row }">
@@ -34,6 +34,11 @@
       </el-table-column>
       <template #empty><el-empty description="暂无在线客户端" :image-size="70" /></template>
     </el-table>
+
+    <div v-if="list.length > per" class="list-pager">
+      <el-pagination v-model:current-page="page" :page-size="per" :total="list.length"
+                     layout="prev, pager, next, total" background />
+    </div>
   </div>
 </template>
 
@@ -41,6 +46,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
+import { usePaged } from '@/shared/usePaged.js'
 import { ago, bytes } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
@@ -50,6 +56,7 @@ const router = useRouter()
 const { isPhone } = useBreakpoint()
 const list = ref([])
 const loading = ref(false)
+const { page, per, rows: paged } = usePaged(list, { per: 20 })
 
 async function load(silent) {
   if (!silent) loading.value = true

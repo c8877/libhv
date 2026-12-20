@@ -47,7 +47,7 @@ const PKG_VER = '9.9.9'
     await p.waitForSelector('.el-drawer .caps-form', { state: 'visible', timeout: 8000 })
   }
   await openCaps()
-  const autoRow = p.locator('.caps-form .vform-row', { hasText: '自动更新' }).first()
+  const autoRow = p.locator('.caps-form .el-form-item', { hasText: '自动更新' }).first()
   h.check('能力表单有自动更新开关', (await autoRow.count()) > 0)
   await autoRow.locator('.el-switch').click()
   await p.locator('.el-drawer .caps-actions button', { hasText: '保存并下发' }).click()

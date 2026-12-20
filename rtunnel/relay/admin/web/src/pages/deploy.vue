@@ -317,8 +317,8 @@
 
     <!-- 网段扫描 -->
     <el-dialog v-model="scanDlg" title="扫描网段里的 SSH 主机" width="660px">
-      <el-form inline class="scan-form" @submit.prevent>
-        <el-form-item label="网段">
+      <el-form ref="scanFormRef" :model="scanForm" :rules="scanRules" inline class="scan-form" @submit.prevent>
+        <el-form-item label="网段" prop="cidr">
           <el-input v-model="scanForm.cidr" placeholder="192.168.1.0/24" class="w240"
                     @keyup.enter="doScan" />
         </el-form-item>
@@ -454,6 +454,7 @@ import AiAssist from '@/components/AiAssist.vue'
 import DeployQuick from '@/components/DeployQuick.vue'
 import { applyAssist, noteAssistSubmit } from '@/shared/ai-assist.js'
 import { Api } from '@/shared/api.js'
+import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 import { time } from '@/shared/utils.js'
 import { uploadFileChunked } from '@/shared/upload.js'
 
@@ -707,6 +708,10 @@ const scanning = ref(false)
 const scanError = ref('')
 const scanResult = ref(null)
 const scanForm = reactive({ cidr: '', port: 22 })
+const scanFormRef = ref(null)
+const scanRules = {
+  cidr: [{ required: true, whitespace: true, message: '先填要扫的网段', trigger: 'blur' }],
+}
 const PAGE_SIZE = 10
 const scanPage = ref(1)
 const scanItems = computed(() => ((scanResult.value && scanResult.value.items) || [])
@@ -727,11 +732,9 @@ function openScan() {
 }
 
 async function doScan() {
+  const ok = await scanFormRef.value.validate().catch(() => false)
+  if (!ok) return
   const cidr = scanForm.cidr.trim()
-  if (!cidr) {
-    ElMessage.warning('先填要扫的网段')
-    return
-  }
   scanning.value = true
   scanError.value = ''
   scanResult.value = null
@@ -979,22 +982,17 @@ async function cancelJob(row) {
   }
 }
 
-let timer = null
-function startPoll() {
-  if (timer) return
-  timer = setInterval(async () => {
-    const active = jobs.value.some((j) => j.status === 'running' || j.status === 'queued')
-    // 停在记录页时也刷新，别人发起的作业也能看到进度
-    if (active || logDlg.value || tab.value === 'jobs') {
-      await loadJobs()
-      if (logDlg.value && logJob.value) await refreshJob(logJob.value.id)
-    }
-    if (!active && !logDlg.value && tab.value !== 'jobs') stopPoll()
-  }, 2500)
-}
-function stopPoll() {
-  if (timer) { clearInterval(timer); timer = null }
-}
+const poll = useVisiblePoll(async () => {
+  const active = jobs.value.some((j) => j.status === 'running' || j.status === 'queued')
+  // 停在记录页时也刷新，别人发起的作业也能看到进度
+  if (active || logDlg.value || tab.value === 'jobs') {
+    await loadJobs()
+    if (logDlg.value && logJob.value) await refreshJob(logJob.value.id)
+  }
+  if (!active && !logDlg.value && tab.value !== 'jobs') stopPoll()
+}, 2500, { autoStart: false, immediate: false })
+function startPoll() { poll.start() }
+function stopPoll() { poll.stop() }
 
 onMounted(() => {
   reload()

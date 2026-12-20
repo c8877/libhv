@@ -35,7 +35,7 @@
           <span class="spacer" />
           <el-button size="small" :loading="cmp.busy" @click="compareDevices">对比设备版本</el-button>
         </div>
-        <el-table :data="shownVersions" v-loading="loading" size="small" class="pd-table">
+        <el-table :data="pagedVersions" v-loading="loading" size="small" class="pd-table">
           <el-table-column label="版本" :width="isPhone ? 0 : 150">
             <template #default="{ row }">
               <span class="mono">{{ row.version }}</span>
@@ -88,6 +88,11 @@
           </el-table-column>
           <template #empty><el-empty description="没有版本" :image-size="54" /></template>
         </el-table>
+
+        <div v-if="shownVersions.length > verPer" class="list-pager">
+          <el-pagination v-model:current-page="verPage" :page-size="verPer" :total="shownVersions.length"
+                         layout="prev, pager, next, total" background />
+        </div>
       </el-tab-pane>
 
       <el-tab-pane label="说明" name="doc">
@@ -111,7 +116,7 @@
           <span class="spacer" />
           <el-button size="small" :loading="jobLoading" @click="loadJobs">刷新</el-button>
         </div>
-        <el-table :data="jobs" v-loading="jobLoading" size="small" class="pd-table">
+        <el-table :data="pagedJobs" v-loading="jobLoading" size="small" class="pd-table">
           <el-table-column label="设备" min-width="140">
             <template #default="{ row }">
               <div class="mono">{{ row.devid }}</div>
@@ -169,6 +174,11 @@
           </el-table-column>
           <template #empty><el-empty description="这个插件还没有部署记录" :image-size="54" /></template>
         </el-table>
+
+        <div v-if="jobs.length > jobPer" class="list-pager">
+          <el-pagination v-model:current-page="jobPage" :page-size="jobPer" :total="jobs.length"
+                         layout="prev, pager, next, total" background />
+        </div>
       </el-tab-pane>
     </el-tabs>
 
@@ -219,6 +229,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
+import { usePaged } from '@/shared/usePaged.js'
 import { bytesIec as bytes, timeShort as fmtTime, cmpVersion } from '@/shared/utils.js'
 import { can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
@@ -257,6 +268,9 @@ const archs = computed(() => Array.from(new Set(versions.value.map((v) => v.arch
 const shownVersions = computed(() => (archFilter.value === '__all'
   ? versions.value
   : versions.value.filter((v) => v.arch === archFilter.value)))
+const { page: verPage, per: verPer, rows: pagedVersions } =
+  usePaged(shownVersions, { per: 20, reset: [archFilter] })
+const { page: jobPage, per: jobPer, rows: pagedJobs } = usePaged(jobs, { per: 20 })
 
 // 设备版本对比：仓库里是「有什么」，这里回答「谁在用哪一版」
 const cmp = reactive({ open: false, busy: false, rows: [], summary: '' })

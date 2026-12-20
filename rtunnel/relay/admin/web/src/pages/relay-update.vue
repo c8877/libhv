@@ -29,7 +29,7 @@
       仓库里没有包时先到「部署」页上传。
     </div>
 
-    <el-table :data="st.packages || []" v-loading="loading" row-key="version">
+    <el-table :data="paged" v-loading="loading" row-key="version">
       <el-table-column prop="version" label="版本" width="140">
         <template #default="{ row }">
           <span>{{ row.version }}</span>
@@ -59,13 +59,19 @@
         </el-empty>
       </template>
     </el-table>
+
+    <div v-if="packages.length > per" class="list-pager">
+      <el-pagination v-model:current-page="page" :page-size="per" :total="packages.length"
+                     layout="prev, pager, next, total" background />
+    </div>
   </div>
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
+import { usePaged } from '@/shared/usePaged.js'
 import { relayUpdate } from '@/shared/store.js'
 import { bytes, time } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
@@ -73,6 +79,8 @@ import { useBreakpoint } from '@/shared/useBreakpoint.js'
 const { isPhone } = useBreakpoint()
 const st = reactive({ version: '', arch: '', prefix: '', packages: [], manageable: false, reason: '' })
 const loading = ref(false)
+const packages = computed(() => st.packages || [])
+const { page, per, rows: paged } = usePaged(packages, { per: 20 })
 const applying = ref('')
 const restarting = ref(false)
 const restartText = ref('')

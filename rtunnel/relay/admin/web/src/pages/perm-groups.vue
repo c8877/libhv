@@ -97,49 +97,34 @@
               </div>
               <el-button class="m-add" @click="memberPicker = true">+ 添加成员</el-button>
             </div>
-            <div v-else class="transfer">
-              <div class="tr-pane">
-                <div class="tr-head">
-                  <span>候选对象</span>
-                  <el-select v-model="memberType" size="small" class="tr-type">
-                    <el-option label="全部类型" value="all" />
-                    <el-option label="账号" value="user" />
-                    <el-option label="atk 令牌" value="atk" />
-                    <el-option label="接入账号" value="client" />
-                    <el-option label="rtk 令牌" value="rtk" />
-                  </el-select>
-                  <el-input v-model="memberQ" size="small" placeholder="搜索" clearable class="tr-search" />
-                </div>
-                <el-checkbox-group v-model="leftChecked" class="tr-body">
-                  <el-checkbox v-for="s in candidates" :key="s.key" :value="s.key" class="tr-item">
-                    <span class="tr-name">{{ s.name }}</span>
-                    <span class="tr-tag">{{ typeLabel(s.key) }}</span>
-                    <span class="tr-detail">{{ s.detail }}</span>
-                  </el-checkbox>
-                  <div v-if="!candidates.length" class="muted pad-sm">没有可添加的对象</div>
-                </el-checkbox-group>
-                <div class="tr-foot">{{ candidates.length }} 个可选 · 已加入 {{ form.members.length }}</div>
+            <div v-else class="member-transfer">
+              <div class="tr-toolbar">
+                <el-select v-model="memberType" size="small" class="tr-type">
+                  <el-option label="全部类型" value="all" />
+                  <el-option label="账号" value="user" />
+                  <el-option label="atk 令牌" value="atk" />
+                  <el-option label="接入账号" value="client" />
+                  <el-option label="rtk 令牌" value="rtk" />
+                </el-select>
+                <span class="muted">左侧候选中按类型筛选；右侧已加入成员始终保留</span>
               </div>
-              <div class="tr-ops">
-                <el-button size="small" :disabled="!leftChecked.length" @click="addMembers">→</el-button>
-                <el-button size="small" :disabled="!rightChecked.length" @click="removeMembers">←</el-button>
-              </div>
-              <div class="tr-pane">
-                <div class="tr-head"><span>已加入</span><span class="muted">{{ form.members.length }}</span></div>
-                <el-checkbox-group v-model="rightChecked" class="tr-body">
-                  <el-checkbox v-for="k in form.members" :key="k" :value="k" class="tr-item">
-                    <span class="tr-name">{{ subjectOf(k).name }}</span>
-                    <span class="tr-tag">{{ typeLabel(k) }}</span>
-                    <span class="tr-detail">{{ subjectOf(k).detail }}</span>
-                  </el-checkbox>
-                </el-checkbox-group>
-                <div class="tr-foot">不选 = 该对象不属于本组</div>
-              </div>
+              <el-transfer v-model="form.members" :data="memberTransferData" filterable
+                           filter-placeholder="搜索名称或详情" :filter-method="memberFilter"
+                           :titles="['候选对象', '已加入 (' + form.members.length + ')']"
+                           :props="{ key: 'key', label: 'label', disabled: 'disabled' }"
+                           class="pg-transfer">
+                <template #default="{ option }">
+                  <span class="tr-name">{{ option.name }}</span>
+                  <el-tag size="small" effect="plain" class="tr-tag">{{ option.typeLabel }}</el-tag>
+                  <span class="tr-detail">{{ option.detail }}</span>
+                </template>
+              </el-transfer>
             </div>
           </el-tab-pane>
 
           <el-tab-pane :label="'功能资源 (' + (form.super ? '全部' : form.resources.length) + ')'" name="resources">
-            <div v-if="form.super" class="super-note">超级权限组拥有全部功能资源与全部设备，无需勾选。</div>
+            <el-alert v-if="form.super" type="info" :closable="false" show-icon class="pg-alert"
+                      title="超级权限组拥有全部功能资源与全部设备，无需勾选。" />
             <div class="res-toolbar">
               <span class="muted">已选 {{ form.resources.length }} / {{ resources.length }}</span>
               <span class="spacer" />
@@ -178,45 +163,28 @@
             <div class="dev-tip muted">
               新设备默认不授权；勾选「全部设备」后，该组自动包含以后新增的设备。
             </div>
-            <div v-if="form.super" class="dev-all">超级权限组自动包含全部设备</div>
-            <div v-else-if="form.all_devices" class="dev-all">已选择全部设备</div>
-            <div v-else class="transfer">
-              <div class="tr-pane">
-                <div class="tr-head">
-                  <span>候选设备</span>
-                  <el-input v-model="devQ" size="small" placeholder="搜索 devid / 名称" clearable class="tr-search" />
-                </div>
-                <el-checkbox-group v-model="devLeftChecked" class="tr-body">
-                  <el-checkbox v-for="d in devCandidates" :key="d.devid" :value="d.devid" class="tr-item">
-                    <span class="tr-name">{{ d.devid }}</span>
-                    <span class="tr-detail">{{ d.name || '—' }}</span>
-                    <span class="dot" :class="d.online ? 'on' : 'off'" />
-                  </el-checkbox>
-                  <div v-if="!devCandidates.length" class="muted pad-sm">没有可授权的设备</div>
-                </el-checkbox-group>
-                <div class="tr-foot">{{ devCandidates.length }} 台可选 · 已选 {{ form.devices.length }}</div>
-              </div>
-              <div class="tr-ops">
-                <el-button size="small" :disabled="!devLeftChecked.length || !writable" @click="addDevices">→</el-button>
-                <el-button size="small" :disabled="!devRightChecked.length || !writable" @click="removeDevices">←</el-button>
-              </div>
-              <div class="tr-pane">
-                <div class="tr-head"><span>已授权</span><span class="muted">{{ form.devices.length }}</span></div>
-                <el-checkbox-group v-model="devRightChecked" class="tr-body">
-                  <el-checkbox v-for="d in selectedDevices" :key="d.devid" :value="d.devid" class="tr-item">
-                    <span class="tr-name">{{ d.devid }}</span>
-                    <span class="tr-detail">{{ d.name || '—' }}</span>
-                    <span class="dot" :class="d.online ? 'on' : 'off'" />
-                  </el-checkbox>
-                </el-checkbox-group>
-                <div class="tr-foot">未选中的设备对成员不可见</div>
-              </div>
+            <el-alert v-if="form.super" type="info" :closable="false" show-icon class="pg-alert"
+                      title="超级权限组自动包含全部设备" />
+            <el-alert v-else-if="form.all_devices" type="success" :closable="false" show-icon class="pg-alert"
+                      title="已选择全部设备" />
+            <div v-else class="pg-transfer">
+              <el-transfer v-model="form.devices" :data="devTransferData" filterable
+                           filter-placeholder="搜索 devid / 名称" :filter-method="devFilter"
+                           :titles="['候选设备', '已授权 (' + form.devices.length + ')']"
+                           :props="{ key: 'key', label: 'label', disabled: 'disabled' }">
+                <template #default="{ option }">
+                  <span class="tr-name">{{ option.devid }}</span>
+                  <span class="tr-detail">{{ option.name || '—' }}</span>
+                  <span class="dot" :class="option.online ? 'on' : 'off'" />
+                </template>
+              </el-transfer>
             </div>
           </el-tab-pane>
         </el-tabs>
 
-        <div v-if="!form.super && form.resources.includes('device.view') && !form.all_devices && !form.devices.length"
-             class="warn">该组有「查看设备」资源，但没有授权任何设备，成员将看不到设备。</div>
+        <el-alert v-if="!form.super && form.resources.includes('device.view') && !form.all_devices && !form.devices.length"
+                  type="warning" :closable="false" show-icon class="pg-alert pg-warn"
+                  title="该组有「查看设备」资源，但没有授权任何设备，成员将看不到设备。" />
       </section>
     </div>
 
@@ -236,7 +204,7 @@
         <el-checkbox-group v-model="mobileChecked" class="picker-list">
           <el-checkbox v-for="s in candidates" :key="s.key" :value="s.key" class="tr-item">
             <span class="tr-name">{{ s.name }}</span>
-            <span class="tr-tag">{{ typeLabel(s.key) }}</span>
+            <el-tag size="small" effect="plain">{{ typeLabel(s.key) }}</el-tag>
             <span class="tr-detail">{{ s.detail }}</span>
           </el-checkbox>
         </el-checkbox-group>
@@ -287,10 +255,6 @@ const pgRules = {
   name: [{ required: true, message: '请填写权限组名称', trigger: 'blur' }],
 }
 
-const leftChecked = ref([])
-const rightChecked = ref([])
-const devLeftChecked = ref([])
-const devRightChecked = ref([])
 const mobileChecked = ref([])
 const memberType = ref('all')
 const memberQ = ref('')
@@ -320,6 +284,7 @@ const filteredGroups = computed(() => {
 })
 
 const selectedKeySet = computed(() => new Set(form.members))
+// 手机端弹窗的候选列表（桌面端交给 el-transfer）
 const candidates = computed(() => {
   const q = memberQ.value.trim().toLowerCase()
   const ty = memberType.value
@@ -329,6 +294,43 @@ const candidates = computed(() => {
     .filter((s) => ty === 'all' || s.type === ty)
     .filter((s) => !q || s.name.toLowerCase().includes(q) || (s.detail || '').toLowerCase().includes(q))
 })
+
+// el-transfer 数据：全部对象 + 已加入成员（即使不在 subjects 里也保留，避免右列丢项）
+const memberTransferData = computed(() => {
+  const seen = new Set()
+  const out = []
+  const push = (s) => {
+    const key = s.type + ':' + s.id
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push({
+      key,
+      type: s.type,
+      label: s.name || key,
+      name: s.name || key,
+      detail: s.detail || '',
+      typeLabel: TYPE_NAMES[s.type] || '',
+      disabled: !canMember.value,
+    })
+  }
+  subjects.value.forEach(push)
+  form.members.forEach((k) => {
+    if (seen.has(k)) return
+    const i = k.indexOf(':')
+    const type = i > 0 ? k.slice(0, i) : ''
+    const sub = subjectMap.value.get(k)
+    push(sub || { type, id: k, name: k, detail: '' })
+  })
+  return out
+})
+// 右列已加入成员只按搜索关键词过滤；左列候选额外按类型过滤
+function memberFilter(query, item) {
+  const q = (query || '').trim().toLowerCase()
+  const isMember = selectedKeySet.value.has(item.key)
+  if (!isMember && memberType.value !== 'all' && item.type !== memberType.value) return false
+  if (!q) return true
+  return (item.label || '').toLowerCase().includes(q) || (item.detail || '').toLowerCase().includes(q)
+}
 
 const devMap = computed(() => {
   const m = new Map()
@@ -345,6 +347,31 @@ const devCandidates = computed(() => {
 const selectedDevices = computed(() =>
   form.devices.map((id) => devMap.value.get(id) || { devid: id, name: '', online: false })
 )
+const devTransferData = computed(() => {
+  const seen = new Set()
+  const out = []
+  const push = (d, forcedKey) => {
+    const key = forcedKey || d.devid
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push({
+      key,
+      label: key + (d.name ? ' ' + d.name : ''),
+      devid: key,
+      name: d.name || '',
+      online: !!d.online,
+      disabled: !writable.value,
+    })
+  }
+  devices.value.forEach((d) => push(d))
+  selectedDevices.value.forEach((d) => push(d))
+  return out
+})
+function devFilter(query, item) {
+  const q = (query || '').trim().toLowerCase()
+  if (!q) return true
+  return (item.label || '').toLowerCase().includes(q)
+}
 
 const resourceCats = computed(() => {
   const q = resQ.value.trim().toLowerCase()
@@ -367,10 +394,6 @@ function resetForm() {
     id: 0, name: '', description: '', super: false, builtin_key: '',
     all_devices: false, global_scope: false, ports: '*', resources: [], devices: [], members: [],
   })
-  leftChecked.value = []
-  rightChecked.value = []
-  devLeftChecked.value = []
-  devRightChecked.value = []
   mobileChecked.value = []
   tab.value = 'members'
 }
@@ -413,10 +436,6 @@ async function selectGroup(g) {
     devices: d.devices || [],
     members: (d.members || []).map(keyOf),
   })
-  leftChecked.value = []
-  rightChecked.value = []
-  devLeftChecked.value = []
-  devRightChecked.value = []
 }
 
 function createGroup() {
@@ -488,16 +507,6 @@ async function removeGroup() {
   }
 }
 
-function addMembers() {
-  const add = leftChecked.value.filter((k) => !form.members.includes(k))
-  form.members.push(...add)
-  leftChecked.value = []
-}
-function removeMembers() {
-  const drop = new Set(rightChecked.value)
-  form.members = form.members.filter((k) => !drop.has(k))
-  rightChecked.value = []
-}
 function removeMember(k) {
   form.members = form.members.filter((x) => x !== k)
 }
@@ -508,16 +517,6 @@ function addMembersMobile() {
   memberPicker.value = false
 }
 
-function addDevices() {
-  const add = devLeftChecked.value.filter((k) => !form.devices.includes(k))
-  form.devices.push(...add)
-  devLeftChecked.value = []
-}
-function removeDevices() {
-  const drop = new Set(devRightChecked.value)
-  form.devices = form.devices.filter((k) => !drop.has(k))
-  devRightChecked.value = []
-}
 
 function toggleResource(key, on) {
   if (on) {
@@ -572,25 +571,31 @@ onMounted(reload)
 .pg-flags { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 2px 0 6px; font-size: 12px; }
 .pg-tabs { margin-top: 2px; }
 
-.transfer { display: grid; grid-template-columns: minmax(0, 1fr) 36px minmax(0, 1fr); gap: 8px; align-items: stretch; }
-.tr-pane {
-  display: flex; flex-direction: column; min-width: 0;
-  border: 1px solid var(--el-border-color-lighter); border-radius: 8px; overflow: hidden;
-  background: var(--el-fill-color-blank);
+.member-transfer { display: flex; flex-direction: column; gap: 8px; }
+.tr-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tr-type { width: 104px; }
+/* el-transfer 外壳与面板样式：列表高度交给页面滚动，不做页内小区域滚动 */
+.pg-transfer :deep(.el-transfer-panel) { width: 320px; max-width: 100%; }
+.pg-transfer :deep(.el-transfer-panel__header .el-checkbox__label) { font-size: 13px; }
+.pg-transfer :deep(.el-transfer-panel__body) { padding-bottom: 4px; }
+.pg-transfer :deep(.el-transfer-panel__list) {
+  height: auto; max-height: none; padding: 3px 0; margin: 0;
 }
-.tr-head { display: flex; align-items: center; gap: 6px; padding: 7px 9px; border-bottom: 1px solid var(--el-border-color-lighter); font-size: 12px; }
-.tr-type { width: 92px; }
-.tr-search { flex: 1; min-width: 80px; }
-.tr-body { flex: 1; padding: 3px 0; width: 100%; }
-.tr-item { display: flex; align-items: center; gap: 6px; width: 100%; height: auto; margin: 0; padding: 5px 9px; }
-.tr-item:hover { background: var(--el-fill-color-light); }
-.tr-item :deep(.el-checkbox__label) { display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%; }
+.pg-transfer :deep(.el-transfer-panel__item) {
+  display: flex; align-items: center; height: auto; padding: 4px 9px; margin-right: 0;
+}
+.pg-transfer :deep(.el-transfer-panel__item:hover) { background: var(--el-fill-color-light); }
+.pg-transfer :deep(.el-transfer-panel__item .el-checkbox__label) {
+  display: flex; align-items: center; gap: 6px; min-width: 0; width: 100%;
+}
+.pg-transfer :deep(.el-transfer-panel__footer) { padding: 5px 9px; font-size: 11px; color: var(--el-text-color-secondary); }
+.pg-transfer :deep(.el-transfer-panel__filter .el-input__inner) { font-size: 12px; }
 .tr-name { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tr-tag { flex: none; font-size: 10px; padding: 0 5px; border-radius: 3px; background: var(--el-fill-color); color: var(--el-text-color-secondary); }
+.tr-tag { flex: none; }
 .tr-detail { min-width: 0; font-size: 11px; color: var(--el-text-color-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tr-ops { display: flex; flex-direction: column; justify-content: center; gap: 6px; }
-.tr-ops .el-button { margin: 0; }
-.tr-foot { padding: 5px 9px; border-top: 1px solid var(--el-border-color-lighter); font-size: 11px; color: var(--el-text-color-secondary); }
+.tr-status { flex: none; margin-left: auto; }
+.pg-alert { margin-top: 8px; }
+.pg-warn { margin-top: 10px; }
 
 .res-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .res-toolbar .spacer { flex: 1; }
@@ -615,12 +620,9 @@ onMounted(reload)
 .res-text code { font-size: 10.5px; color: var(--el-text-color-secondary); }
 .res-text em { font-size: 11px; color: var(--el-text-color-secondary); font-style: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dev-tip { font-size: 12px; margin-bottom: 8px; }
-.dev-all { padding: 18px; text-align: center; color: var(--el-color-primary); background: var(--el-color-primary-light-9); border-radius: 8px; }
 .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; margin-left: auto; }
 .dot.on { background: var(--el-color-success); }
 .dot.off { background: var(--el-color-info-light-5); }
-.super-note { margin: 4px 0 10px; padding: 8px 10px; border-radius: 6px; background: var(--el-color-primary-light-9); color: var(--el-color-primary); font-size: 12px; }
-.warn { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: var(--el-color-warning-light-9); color: var(--el-color-warning-dark-2); font-size: 12px; }
 .member-hint { font-size: 12px; margin: 0 0 10px; line-height: 1.5; }
 .pad { padding: 16px; }
 .pad-sm { padding: 10px; font-size: 12px; }
@@ -651,8 +653,8 @@ onMounted(reload)
   .pg-mobile-pick { display: flex; }
   .pg-meta-form { grid-template-columns: 1fr; }
   .pg-meta-form .wide { grid-column: auto; }
-  .transfer { grid-template-columns: 1fr; }
-  .tr-ops { flex-direction: row; justify-content: center; }
+  .pg-transfer :deep(.el-transfer-panel) { width: 100%; }
+  .pg-transfer :deep(.el-transfer) { gap: 8px; }
   .res-grid { grid-template-columns: 1fr; }
   .pg-head { flex-wrap: wrap; }
   .pg-actions { width: 100%; justify-content: flex-end; }

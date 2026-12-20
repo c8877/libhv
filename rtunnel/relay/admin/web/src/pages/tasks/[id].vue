@@ -87,9 +87,10 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Api } from '@/shared/api.js'
+import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 import { bytes, copyText, time } from '@/shared/utils.js'
 import {
   askExtendDeadline, taskCanCancel as canCancel, taskCanRetry as canRetry,
@@ -160,12 +161,8 @@ async function check(api) {
   } catch (e) { ElMessage.error('操作失败：' + e.message) }
 }
 
-let timer = null
-onMounted(() => {
-  load()
-  timer = setInterval(() => { if (!document.hidden) load(true) }, 3000)
-})
-onBeforeUnmount(() => { if (timer) clearInterval(timer) })
+useVisiblePoll(() => load(true), 3000, { immediate: false })
+onMounted(() => { load() })
 watch(() => route.params.id, () => load())
 </script>
 

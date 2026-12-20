@@ -8,7 +8,7 @@
         <el-button type="primary" :icon="Plus" @click="openCreate">建立通道</el-button>
       </div>
 
-      <el-table :data="portChannels" class="w-full chan-table" size="small">
+      <el-table :data="pagedChannels" class="w-full chan-table" size="small">
         <el-table-column label="资源" :min-width="narrow ? 150 : 210">
           <template #default="{ row }">
             <div class="chan-res">
@@ -74,6 +74,11 @@
           </div>
         </template>
       </el-table>
+
+      <div v-if="portChannels.length > per" class="list-pager">
+        <el-pagination v-model:current-page="page" :page-size="per" :total="portChannels.length"
+                       layout="prev, pager, next, total" background />
+      </div>
 
       <el-alert
         v-if="last"
@@ -204,6 +209,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
+import { usePaged } from '@/shared/usePaged.js'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Plus, TopRight } from '@element-plus/icons-vue'
 import { agoText as ago, bytes, text } from '@/shared/utils.js'
@@ -227,6 +233,7 @@ const form = reactive({ devid: '', target: 0, host: '127.0.0.1', localPort: 1600
 
 const channels = computed(() => (props.status && props.status.channels) || [])
 const portChannels = computed(() => channels.value.filter((c) => c.kind === 'port'))
+const { page, per, rows: pagedChannels } = usePaged(portChannels, { per: 20 })
 const netChannels = computed(() => channels.value.filter((c) => c.kind === 'net'))
 const children = computed(() => (props.status && props.status.children) || [])
 const onlineDevices = computed(() => devices.value.filter((d) => d.online))

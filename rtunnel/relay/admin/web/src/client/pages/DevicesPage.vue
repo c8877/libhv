@@ -37,7 +37,7 @@
 
       <el-table
         v-loading="loading && !data"
-        :data="rows"
+        :data="pagedRows"
         size="small"
         class="w-full dev-table"
         row-key="devid"
@@ -112,6 +112,11 @@
           </div>
         </template>
       </el-table>
+
+      <div v-if="rows.length > per" class="list-pager">
+        <el-pagination v-model:current-page="page" :page-size="per" :total="rows.length"
+                       layout="prev, pager, next, total" background />
+      </div>
     </div>
   </div>
 </template>
@@ -120,6 +125,7 @@
 import { computed, ref } from 'vue'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
+import { usePaged } from '@/shared/usePaged.js'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { api } from '../api.js'
@@ -158,6 +164,8 @@ const rows = computed(() => {
     })
     .sort((a, b) => (b.online - a.online) || String(a.devid).localeCompare(String(b.devid)))
 })
+
+const { page, per, rows: pagedRows } = usePaged(rows, { per: 20, reset: [q, scope] })
 
 const emptyText = computed(() => {
   if (q.value.trim()) return '没有匹配的设备'

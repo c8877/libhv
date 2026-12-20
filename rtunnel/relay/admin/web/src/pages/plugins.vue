@@ -23,7 +23,7 @@
         </div>
         <!-- 版本不再是"行内下拉改整行"：行里显示最新版，多版本点「共 N 个版本」
              开抽屉，逐个版本看说明/下载/部署/删除——改下拉静默改变整行目标太隐蔽。 -->
-        <el-table ref="repoTable" :data="repoRows" v-loading="loading" row-key="id" class="plg-table"
+        <el-table ref="repoTable" :data="pagedRepo" v-loading="loading" row-key="id" class="plg-table"
                   @selection-change="(rows) => (sel = rows)">
           <el-table-column v-if="!isPhone" type="selection" width="44" />
           <el-table-column label="插件" :min-width="isPhone ? 0 : 220">
@@ -87,6 +87,11 @@
                       :image-size="54" />
           </template>
         </el-table>
+
+        <div v-if="repoRows.length > repoPer" class="list-pager">
+          <el-pagination v-model:current-page="repoPage" :page-size="repoPer" :total="repoRows.length"
+                         layout="prev, pager, next, total" background />
+        </div>
       </el-tab-pane>
 
       <el-tab-pane name="jobs">
@@ -278,10 +283,12 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Api } from '@/shared/api.js'
+import { usePaged } from '@/shared/usePaged.js'
 import { bytesIec as bytes, timeShort as fmtTime } from '@/shared/utils.js'
 import { uploadFileChunked } from '@/shared/upload.js'
 import { can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
+import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 import DeployDialog from '@/components/plugin/DeployDialog.vue'
 import {
   ACTIONS, BATCH_ACTIONS, actionLabel, isDone, isFailed, jobError, statusLabel, statusType,
@@ -300,7 +307,6 @@ const jobs = ref([])
 const jobLoading = ref(false)
 const jobBatch = ref('')
 const jobState = ref('all')
-const timer = ref(null)
 const JOB_STATES = [
   { label: '全部', value: 'all' },
   { label: '进行中', value: 'active' },
@@ -329,6 +335,7 @@ const repoRows = computed(() => {
     (p.name || '').toLowerCase().includes(kw) ||
     (p.description || '').toLowerCase().includes(kw))
 })
+const { page: repoPage, per: repoPer, rows: pagedRepo } = usePaged(repoRows, { per: 20, reset: [q] })
 const activeJobs = computed(() => jobs.value.filter((j) => !isDone(j.status)).length)
 // 状态分段只筛当前已取回的行（最多 200 条），够用且不用再请求
 const jobRows = computed(() => {
@@ -579,18 +586,16 @@ async function cancelJob(row) {
   }
 }
 
+const poll = useVisiblePoll(async () => {
+  if (tab.value !== 'jobs') return
+  await loadJobs()
+  if (!activeJobs.value) stopPoll()
+}, 3000, { autoStart: false, immediate: false })
 function startPoll() {
   stopPoll()
-  timer.value = setInterval(() => {
-    if (tab.value !== 'jobs') return
-    loadJobs().then(() => {
-      if (!activeJobs.value) stopPoll()
-    })
-  }, 3000)
+  poll.start()
 }
-function stopPoll() {
-  if (timer.value) { clearInterval(timer.value); timer.value = null }
-}
+function stopPoll() { poll.stop() }
 
 onMounted(async () => {
   await loadRepo()

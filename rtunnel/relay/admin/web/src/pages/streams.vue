@@ -8,7 +8,7 @@
         <template #prefix><el-icon><Search /></el-icon></template>
       </el-input>
     </div>
-    <el-table :data="filtered" v-loading="loading">
+    <el-table :data="paged" v-loading="loading">
       <el-table-column label="用户会话" :min-width="isPhone ? 150 : 160" prop="a_user"
                        sortable :sort-by="(r) => `${r.a_user}:${r.a_sid}`"
                        :sort-orders="TEXT_ORDERS">
@@ -43,12 +43,18 @@
       </el-table-column>
       <template #empty><el-empty description="当前无会话" :image-size="70" /></template>
     </el-table>
+
+    <div v-if="filtered.length > per" class="list-pager">
+      <el-pagination v-model:current-page="page" :page-size="per" :total="filtered.length"
+                     layout="prev, pager, next, total" background />
+    </div>
   </div>
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
 import { Api } from '@/shared/api.js'
+import { usePaged } from '@/shared/usePaged.js'
 import { ago } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
@@ -66,6 +72,7 @@ const filtered = computed(() => {
     String(s.a_user).toLowerCase().includes(k) ||
     String(s.c_devid || '').toLowerCase().includes(k))
 })
+const { page, per, rows: paged } = usePaged(filtered, { per: 20, reset: [q] })
 
 function stateType(s) {
   return { OPEN: 'success', OPENING: 'primary', HALF_CLOSED: 'warning' }[s] || 'warning'

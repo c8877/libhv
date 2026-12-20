@@ -12,7 +12,7 @@
     </el-tabs>
     <div class="subj-hint muted">{{ TAB_HINTS[tab] }}</div>
 
-    <el-table :data="rows" size="small" row-key="key" :show-header="!isPhone">
+    <el-table :data="paged" size="small" row-key="key" :show-header="!isPhone">
       <el-table-column label="对象" min-width="170" prop="name"
                        sortable :sort-orders="TEXT_ORDERS">
         <template #default="{ row }">
@@ -65,8 +65,13 @@
           <el-button size="small" link type="primary" :disabled="!canWrite" @click="openEdit(row)">权限组</el-button>
         </template>
       </el-table-column>
-      <template #empty><span class="muted">没有匹配的对象</span></template>
+      <template #empty><el-empty description="没有匹配的对象" :image-size="60" /></template>
     </el-table>
+
+    <div v-if="rows.length > per" class="list-pager">
+      <el-pagination v-model:current-page="page" :page-size="per" :total="rows.length"
+                     layout="prev, pager, next, total" background />
+    </div>
 
     <el-dialog v-model="dlg" :title="'分配权限组 · ' + edit.name" :width="isPhone ? '92%' : '560px'">
       <div class="dlg-tip muted">
@@ -100,6 +105,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Api } from '@/shared/api.js'
+import { usePaged } from '@/shared/usePaged.js'
 import { can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { NUM_ORDERS, TEXT_ORDERS } from '@/shared/tableSort.js'
@@ -148,6 +154,7 @@ const rows = computed(() => {
       (x.detail || '').toLowerCase().includes(needle))
     .map((x) => ({ ...x, key: x.type + ':' + x.id }))
 })
+const { page, per, rows: paged } = usePaged(rows, { per: 20, reset: [tab, q] })
 
 async function load() {
   const [sub, gs] = await Promise.all([

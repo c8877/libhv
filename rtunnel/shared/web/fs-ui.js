@@ -4,11 +4,16 @@
  *   fm.open();
  *
  * 协议：文本帧 JSON 控制消息，二进制帧 16 字节头 + 数据。
+ * 边界：这里只负责树形/表格渲染、事件与协议；纯路径/排序/选中集合计算在
+ * shared/web/fs-core.js，查看器/编辑器/JSON/预览弹层由 Vue + fs-ui-bridge.js 提供。
+ * 调用前必须先加载 fs-core.js（页面里在 fs-ui.js 之前 import）。
  */
 (function (global) {
     'use strict';
 
     var BIN_HEADER = 16;
+    var CORE = global.RtunnelFsCore;
+    if (!CORE) throw new Error('RtunnelFsCore 未加载：请先引入 shared/web/fs-core.js');
 
     function fmtSize(n) {
         if (n === null || n === undefined) return '-';
@@ -898,15 +903,9 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
         document.addEventListener('keydown', this._keyHandler);
     };
 
-    function join(dir, name) { return (dir === '/' ? '' : dir) + '/' + name; }
-    function parentOf(p) {
-        var i = p.lastIndexOf('/');
-        return i <= 0 ? '/' : p.slice(0, i);
-    }
-    function baseName(p) {
-        var i = p.lastIndexOf('/');
-        return i < 0 ? p : p.slice(i + 1);
-    }
+    var join = CORE.join;
+    var parentOf = CORE.parentOf;
+    var baseName = CORE.baseName;
     function saveBlob(blob, name) {
         var a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
@@ -1455,9 +1454,7 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
     // 刷新后重新读取所有已展开目录；父目录先于子目录
     Manager.prototype.reloadExpanded = function () {
         var self = this;
-        var paths = Array.from(this.expanded).sort(function (a, b) {
-            return a.split('/').length - b.split('/').length || a.localeCompare(b);
-        });
+        var paths = CORE.sortExpandedPaths(Array.from(this.expanded));
         var chain = Promise.resolve();
         paths.forEach(function (p) {
             chain = chain.then(function () { return self.fetchKids(p, true); }).catch(function () {});
@@ -1514,24 +1511,9 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
 
     Manager.prototype.sortEntries = function (list, parent) {
         var self = this;
-        list.sort(function (a, b) {
-            var k = self.sortKey;
-            if (k === 'size') {
-                // 目录大小来自勾选后的递归统计；未统计的目录排在最后
-                var ax = self.sizeForSort(a, join(parent, a.name)), bx = self.sizeForSort(b, join(parent, b.name));
-                if (ax === null && bx === null) return String(a.name).localeCompare(String(b.name), 'zh-CN');
-                if (ax === null) return 1;
-                if (bx === null) return -1;
-                if (ax !== bx) return self.sortDir * (ax - bx);
-                return String(a.name).localeCompare(String(b.name), 'zh-CN');
-            }
-            var d = (a.type === 'dir' ? 0 : 1) - (b.type === 'dir' ? 0 : 1);
-            if (d) return d;
-            var x = a[k], y = b[k];
-            if (k === 'name') return self.sortDir * String(x).localeCompare(String(y), 'zh-CN');
-            return self.sortDir * ((x || 0) - (y || 0));
-        });
-        return list;
+        // 目录大小来自勾选后的递归统计；未统计的目录排在最后（规则在 fs-core.js）
+        return CORE.sortEntries(list, { key: this.sortKey, dir: this.sortDir }, parent,
+            function (e, p) { return self.sizeForSort(e, p); });
     };
 
     // 搜索：后端支持递归搜索时（文件仓库）走服务端，否则只过滤已加载节点
@@ -2058,32 +2040,12 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
 
     // 选中集合的顶层路径：祖先已选中时忽略后代，避免删除/移动重复处理
     Manager.prototype.selectedRoots = function () {
-        var self = this, out = [];
-        this.sel.forEach(function (p) {
-            var a = parentOf(p);
-            while (a && a.length >= self.cwd.length) {
-                if (self.sel.has(a)) return;
-                if (a === self.cwd) break;
-                a = parentOf(a);
-            }
-            out.push(p);
-        });
-        return out;
+        return CORE.selectedRoots(this.sel, this.cwd);
     };
 
     // 当前选中集合的祖先目录里，自身没选中但下面有选中项的目录
     Manager.prototype.partialDirs = function () {
-        var out = new Set();
-        var cwd = this.cwd;
-        var self = this;
-        this.sel.forEach(function (p) {
-            var a = parentOf(p);
-            while (a && a.length > cwd.length) {
-                if (!self.sel.has(a)) out.add(a);
-                a = parentOf(a);
-            }
-        });
-        return out;
+        return CORE.partialDirs(this.sel, this.cwd);
     };
 
     Manager.prototype.selectAll = function (on) {
@@ -2130,15 +2092,14 @@ footer.selmode .summary,footer.selmode .meta,footer.selmode .dest,footer.selmode
     // Shift 范围选中：在当前可见行顺序上，把锚点到目标行之间的所有项设为 on。
     Manager.prototype.selectRange = function (anchor, target, on) {
         var items = this._rowItems || [];
-        var a = items.indexOf(anchor), b = items.indexOf(target);
-        if (a < 0 || b < 0) {
+        var r = CORE.rangeBounds(items, anchor, target);
+        if (!r) {
             this._selAnchor = target;
             this.applySel(target, on);
             this.render();
             return;
         }
-        if (a > b) { var t = a; a = b; b = t; }
-        for (var i = a; i <= b; i++) this.applySel(items[i], on);
+        for (var i = r.a; i <= r.b; i++) this.applySel(items[i], on);
         this.render();
     };
 

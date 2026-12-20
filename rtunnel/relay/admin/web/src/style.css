@@ -274,29 +274,9 @@ body {
   margin-bottom: 12px;
 }
 .net-pager { display: flex; justify-content: flex-end; margin-top: 8px; }
-
-/* ---- 垂直表单：设备能力配置（caps）与监控/串口配置共用 ---- */
-.vform-row { display: flex; align-items: center; gap: 0; }
-.vform-row + .vform-row { margin-top: 10px; }
-.vform-row .vlabel { flex: none; width: 104px; padding-right: 14px; text-align: right; font-size: 12px; line-height: 24px; color: var(--el-text-color-secondary); }
-.vform-row .vcontrol { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; }
-.vform-row .vcontrol > .el-input { width: 420px; max-width: 100%; }
-.vform-row .vcontrol > .el-input-number { width: 140px; }
-.vform-row .vcontrol > .el-checkbox { margin-right: 0; }
-.vunit { flex: none; font-size: 12px; color: var(--el-text-color-secondary); }
-.vreadonly { font-size: 13px; }
-.vform-section { display: flex; align-items: center; gap: 10px; margin: 16px 0 10px; font-size: 12px; color: var(--el-text-color-secondary); }
-.vform-section::before, .vform-section::after { content: ''; flex: 1; height: 1px; background: var(--el-border-color-lighter); }
-.vform-note { margin: 12px 0 0 104px; font-size: 12px; }
-.vform-actions { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--el-border-color-lighter); }
-.vform-actions .spacer, .form-actions .spacer { flex: 1; }
-.form-actions { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--el-border-color-lighter); }
-.vform-actions .el-button + .el-button, .form-actions .el-button + .el-button { margin-left: 0; }
+.list-pager { display: flex; justify-content: flex-end; margin-top: 12px; overflow-x: auto; }
+.list-pager .el-pagination { flex-wrap: wrap; }
 
 @media (max-width: 599px) {
-  .vform-row { flex-direction: column; align-items: stretch; gap: 5px; }
-  .vform-row .vlabel { width: auto; padding-right: 0; text-align: left; }
-  .vform-row .vcontrol > .el-input { width: 100%; }
-  .vform-note { margin-left: 0; }
-  .form-actions, .vform-actions { flex-wrap: wrap; }
+  .form-actions { flex-wrap: wrap; }
 }
