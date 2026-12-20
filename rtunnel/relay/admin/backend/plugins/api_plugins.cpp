@@ -7,6 +7,7 @@
 #include "core/hash_util.hpp"
 #include "device/proxy_util.hpp"
 #include "plugins/plugin_repo.hpp"
+#include "plugins/plugin_signer.hpp"
 
 #include "common/logging.hpp"
 #include "common/fs_util.hpp"
@@ -344,11 +345,22 @@ void handlePluginJobCancel(const AdminDeps& d, const HttpContextPtr& ctx) {
     apiJson(ctx, json{{"ok", true}});
 }
 
+// GET /api/v1/plugins/signing-key —— relay 的插件签名公钥（PEM），排障与设备手动登记用
+void handlePluginSigningKey(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string pub, err;
+    if (!pluginsign::publicKey(*d.cfg, pub, err)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err.empty() ? "读取签名公钥失败" : err);
+        return;
+    }
+    apiJson(ctx, json{{"public_key", pub}});
+}
+
 // ---- 路由注册（与 handler 同一文件）----
 void AdminServer::registerPluginRoutes() {
     AdminDeps d = deps();
     onRoute(d, "plugin.read", "GET", "/api/v1/plugins", ::handlePluginRepoList);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugins/jobs", ::handlePluginJobs);
+    onRoute(d, "plugin.read", "GET", "/api/v1/plugins/signing-key", ::handlePluginSigningKey);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugins/:id", ::handlePluginRepoGet);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugins/:id/doc", ::handlePluginRepoDoc);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugins/:id/download", ::handlePluginRepoDownload);

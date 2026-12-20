@@ -58,6 +58,28 @@
 
 void AgentApp::loadConfig() {
     if (config_file.empty()) return;
+    auto loadPluginPubkey = [this](const std::string& path) {
+        FILE* pf = fopen(path.c_str(), "rb");
+        if (!pf) return;
+        std::string pem;
+        char kbuf[4096];
+        size_t kn;
+        while ((kn = fread(kbuf, 1, sizeof kbuf, pf)) > 0 && pem.size() < 8192)
+            pem.append(kbuf, kn);
+        fclose(pf);
+        if (pem.find("BEGIN PUBLIC KEY") == std::string::npos) {
+            logf_e_("[agent] plugin pubkey %s is not a PEM public key, ignored", path.c_str());
+            return;
+        }
+        plugin_pubkey = pem;
+        logf_("[agent] plugin signature pubkey loaded: %s", path.c_str());
+    };
+    {
+        // 默认信任锚：与配置文件同目录（一键安装脚本写入）；没有时仅按 sha256 校验并在安装时提示。
+        size_t sl = config_file.find_last_of('/');
+        std::string dir = sl == std::string::npos ? std::string(".") : config_file.substr(0, sl);
+        loadPluginPubkey(dir + "/rtunnel-agent.plugin-pub.pem");
+    }
     FILE* fp = fopen(config_file.c_str(), "r");
     if (!fp) {
         logf_("[agent] config file %s not found, using command line options", config_file.c_str());
@@ -150,6 +172,13 @@ void AgentApp::loadConfig() {
     }
     if (j.contains("web_token") && j["web_token"].is_string() && web_token.empty()) {
         web_token = j["web_token"].get<std::string>();
+    }
+    if (j.contains("plugin_pubkey_file") && j["plugin_pubkey_file"].is_string()) {
+        std::string v = j["plugin_pubkey_file"].get<std::string>();
+        if (!v.empty() && v[0] == '/' && v.find("..") == std::string::npos) {
+            plugin_pubkey.clear();
+            loadPluginPubkey(v);
+        }
     }
     if (j.contains("local_web")) {
         if (j["local_web"].is_boolean() && !j["local_web"].get<bool>()) {

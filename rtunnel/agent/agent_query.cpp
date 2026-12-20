@@ -168,8 +168,9 @@ void AgentApp::handleSysopReq(const rtnp::Frame* f) {
     std::vector<std::string> roots;
     roots.push_back(file_dir);
     roots.push_back("/tmp");
-    if (!pluginSubmit([this, sid, op, params, roots]() {
-            json out = rtplugapi::isPluginOp(op) ? rtplugapi::handle(op, params, roots, false)
+    std::string pubkey = plugin_pubkey;
+    if (!pluginSubmit([this, sid, op, params, roots, pubkey]() {
+            json out = rtplugapi::isPluginOp(op) ? rtplugapi::handle(op, params, roots, false, pubkey)
                                                  : rtsysop::run(op, params);
             std::string body = out.dump();
             // 单帧 payload 32KB。插件界面（lan-nmap 有七个场景）和诊断输出会超过它，

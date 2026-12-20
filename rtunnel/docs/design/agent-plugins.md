@@ -57,6 +57,13 @@ agent 的功能按「有特权的操作」和「只读采集」两类拆成插�
 - `bundled` 依次尝试 `<agent 二进制目录>/../plugins` 与 `<agent 目录>/plugins`。
 - **版本选择**：`current` 软链 > 状态文件 `active_version` > 版本号最高者；随包版本
   不建软链，删除现场版本后自动回落。
+- **包签名**：relay 在发布/部署时用 Ed25519 私钥对 tar.gz 原始字节签名（密钥保存在 admin sqlite
+  同目录 `plugin-signing.key` 0600 / `plugin-signing.pub` 0644，首次使用生成；公钥可用
+  `GET /api/v1/plugins/signing-key` 查看）。一键安装脚本会把该公钥写到设备
+  `<配置目录>/rtunnel-agent.plugin-pub.pem`（默认 `/opt/data/etc/rtunnel-agent.plugin-pub.pem`，
+  也可在 agent 配置里用 `plugin_pubkey_file` 指定）。设备端 `plugin_install` 在配置了公钥时
+  强制要求 `signature` 参数并通过 Ed25519 验签，缺失或不匹配直接拒绝；没有该文件（裸包/旧设备）
+  时仍做 sha256 校验并在插件部署日志提示未配置信任锚。
 - **包校验**：批量部署推送与设备端 `plugin_install` 都会按任务里的 `sha256` 校验 tar.gz；
   设备安装后把 `.so` 的 `sha256` 写入该版本 `plugin.json`，扫描与加载前均复验，文件被替换/损坏
   的版本会被跳过并记录错误。

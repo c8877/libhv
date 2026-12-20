@@ -18,7 +18,7 @@ target_include_directories(rtnp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(rtnp PUBLIC ${HV_LIBRARIES})
 
 add_library(rtunnel_common STATIC common/endpoint.cpp common/tunnel_link.cpp common/shell_spawn.cpp
-                                 common/sha256.cpp common/token_util.cpp)
+                                 common/sha256.cpp common/token_util.cpp common/plugin_sign.cpp)
 target_link_libraries(rtunnel_common PUBLIC rtnp rtunnel_gzip)
 
 # 嵌入式目标静态链接 C++ 运行时（目标机无 libstdc++ 时使用，如 MP135）
@@ -118,6 +118,8 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/plugins/admin_db_plugin.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/api_plugins.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_scheduler.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_signer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/common/plugin_sign.cpp
     # files：文件仓库（上传 / 下载 / 列表）
     ${RTUNNEL_ADMIN_BACKEND}/files/api_files.cpp
     ${RTUNNEL_ADMIN_BACKEND}/files/api_upload.cpp

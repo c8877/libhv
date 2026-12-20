@@ -12,7 +12,9 @@
 #include "common/token_util.hpp"
 #include "common/url_encoding.hpp"
 #include "common/sha256.hpp"
+#include "common/logging.hpp"
 #include "web/admin_tls.hpp"
+#include "plugins/plugin_signer.hpp"
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -241,6 +243,7 @@ SERVER=@SERVER@
 ALLOW=@ALLOW@
 DTK=@DTK@
 PIN=@PIN@
+PLUGIN_PUBKEY=@PLUGIN_PUBKEY@
 
 say() { printf '%s\n' "$*"; }
 die() { printf '安装失败: %s\n' "$*" >&2; exit 1; }
@@ -321,6 +324,13 @@ printf 'AGENT_ARGS="%s"\n' "$ARGS" > "$CONF_DIR/rtunnel-agent.args.new"
 chmod 0600 "$CONF_DIR/rtunnel-agent.args.new"
 mv -f "$CONF_DIR/rtunnel-agent.args.new" "$CONF_DIR/rtunnel-agent.args"
 umask 022
+# 插件包签名信任锚：之后 relay 下发的插件包都必须带这把私钥的签名才能安装
+if [ -n "$PLUGIN_PUBKEY" ]; then
+    printf '%s\n' "$PLUGIN_PUBKEY" > "$CONF_DIR/rtunnel-agent.plugin-pub.pem.new"
+    chmod 0644 "$CONF_DIR/rtunnel-agent.plugin-pub.pem.new"
+    mv -f "$CONF_DIR/rtunnel-agent.plugin-pub.pem.new" "$CONF_DIR/rtunnel-agent.plugin-pub.pem"
+    say "已写入插件签名公钥: $CONF_DIR/rtunnel-agent.plugin-pub.pem"
+fi
 
 say "安装…"
 sh "$TMP/pkg/install.sh" --pkg-dir "$TMP/pkg" --variant "$VARIANT" \
@@ -613,8 +623,12 @@ void handleInstallScript(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string pin, perr;
     if (adminReqIsHttps(ctx) && !d.cfg->tls_active_cert.empty())
         admin_tls_cert_pin(d.cfg->tls_active_cert, pin, perr);
+    std::string pubkey, pkerr;
+    if (!pluginsign::publicKey(*d.cfg, pubkey, pkerr))
+        logf_w_("[install] 生成插件签名公钥失败: %s", pkerr.c_str());
     std::string script = kInstallScript;
     script = replaceAll(script, "@PIN@", rtshell::quote(pin));
+    script = replaceAll(script, "@PLUGIN_PUBKEY@", rtshell::quote(pubkey));
     script = replaceAll(script, "@BASE@", rtshell::quote(base));
     script = replaceAll(script, "@TOKEN@", rtshell::quote(ctx->param("token")));
     script = replaceAll(script, "@VARIANT@", rtshell::quote(variant));

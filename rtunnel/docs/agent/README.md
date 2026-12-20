@@ -124,6 +124,9 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报�
   （`X-Rtunnel-Token` 头、`?token=` 或打开 `/?token=<令牌>` 后种下的 `rt_web_token` Cookie）。
   令牌在启动时自动生成并落到 `<config_dir>/rtunnel-agent.web-token`（0600），也可用 `--web-token`
   或配置 `web_token` 指定；非回环监听没有令牌直接拒绝启动。管理台打开本地页时会自动带上令牌。
+- **插件包签名**：`<config_dir>/rtunnel-agent.plugin-pub.pem`（一键安装脚本写入；也可在配置里用
+  `plugin_pubkey_file` 指定）是插件包的信任公钥。该文件存在时 `plugin_install` 必须带 relay 用
+  Ed25519 私钥生成的 `signature`，缺签名或验签失败直接拒绝；没有该文件时只按 sha256 校验。
 - 页面与管理台设备详情是同一份 Vue 源码（`components/DeviceView.vue`），本地入口在
   `src/local`，通过 API 适配直连 agent；`npm run build:local` 打成单个 HTML 写入
   `agent/web/index.html`，由 CMake 内嵌，不加载外部资源。

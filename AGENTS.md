@@ -201,6 +201,10 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   入库时生成 `plugin.json`/`README.md`/tar.gz；批量部署写 `tasks(kind='plugin')`，
   调度器推 tar.gz 到设备 `plugins/stage/` 再调 `plugin_install`。权限 `plugin.read/write`。
   上传只能用 `plugins/_incoming/`（`.` 开头的目录会被仓库路径校验拒绝）。
+- 插件包签名是 Ed25519：relay 在 admin sqlite 同目录自动生成 `plugin-signing.key/.pub`，
+  部署任务带 `signature` 下发；设备端信任公钥在 `<配置目录>/rtunnel-agent.plugin-pub.pem`
+  （一键安装脚本写入），有公钥时 `plugin_install` 缺签名/验签失败直接拒绝。改签名链路时
+  同步 `common/plugin_sign.cpp`、`plugins/plugin_signer.cpp` 和安装脚本模板。
 - 安装脚本要建好两个可写目录并交给运行用户：`/opt/data/plugins`（插件版本目录）与
   `/opt/data/files`（含 `files/plugins/stage`，relay 推包落脚点）。`/opt/data` 是
   `root:rtunnel 0750`，agent 自己建不了；缺 `files` 时批量部署只会报一句「无法创建暂存目录」。

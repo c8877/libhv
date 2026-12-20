@@ -2,6 +2,7 @@
 
 #include "plugin/plugin_manager.hpp"
 #include "common/sha256.hpp"
+#include "common/plugin_sign.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -122,7 +123,7 @@ bool isPluginOp(const std::string& op) {
 }
 
 json handle(const std::string& op, const json& params, const std::vector<std::string>& staging_roots,
-            bool local) {
+            bool local, const std::string& verify_pubkey) {
     const bool read_only = op == "plugin_list" || op == "plugin_schema" || op == "plugin_doc" ||
                            op == "plugin_versions" || op == "plugin_call";
     // 本地页是「人就在设备旁边」的控制台：设备能力（服务启停、GPIO、Wi-Fi…）必须能用，
@@ -215,6 +216,14 @@ json handle(const std::string& op, const json& params, const std::vector<std::st
         std::string want_sha = params.value("sha256", std::string());
         if (!want_sha.empty() && rtutil::sha256Hex(data) != want_sha)
             return fail("插件包校验失败（sha256 不一致）");
+        // 信任公钥来自安装期落盘（不由 relay 下发）：配置了公钥就必须带合法 Ed25519 签名
+        if (!verify_pubkey.empty()) {
+            std::string sig = params.value("signature", std::string());
+            if (sig.empty()) return fail("插件包缺少签名，拒绝安装");
+            std::string verr;
+            if (!rtutil::ed25519VerifyHex(verify_pubkey, sig, data, verr))
+                return fail("插件包签名校验失败（" + verr + "）");
+        }
         std::string base = rp.substr(rp.find_last_of('/') + 1);
         std::string err;
         std::string new_id;

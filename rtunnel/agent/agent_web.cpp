@@ -278,8 +278,9 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
         std::vector<std::string> roots;
         roots.push_back(app->file_dir);
         roots.push_back("/tmp");
-        std::string body = app->querySync([op, p, roots]() {
-            std::string s = rtplugapi::handle(op, p, roots, true).dump();
+        std::string pubkey = app->plugin_pubkey;
+        std::string body = app->querySync([op, p, roots, pubkey]() {
+            std::string s = rtplugapi::handle(op, p, roots, true, pubkey).dump();
             if (s.size() > 30000) s = "{\"ok\":false,\"error\":\"结果过大，请缩小查询范围\"}";
             return s;
         });

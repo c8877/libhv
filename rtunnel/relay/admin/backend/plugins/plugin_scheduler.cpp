@@ -6,9 +6,11 @@
 #include "core/hash_util.hpp"
 #include "common/logging.hpp"
 #include "plugins/plugin_repo.hpp"
+#include "plugins/plugin_signer.hpp"
 
 #include "cpputil/json.hpp"
 
+#include <cstdio>
 #include <string>
 
 using nlohmann::json;
@@ -162,6 +164,39 @@ void AdminServer::pluginTick(long long now) {
             json params;
             params["id"] = plugin;
             params["path"] = path;
+            // 用 relay 插件签名私钥对包原始字节签名：设备端用安装期信任公钥校验，
+            // 防止仓库里的包被整包替换后仍能装上。签名失败不继续安装。
+            std::string local_pkg;
+            if (!adminRepoPath(core_->cfg.file_dir, j.value("file", std::string()), local_pkg)) {
+                core_->db.pluginFinish(id, "failed", "仓库里找不到插件包，无法签名", now);
+                continue;
+            }
+            std::string pkg_data;
+            {
+                FILE* fp = fopen(local_pkg.c_str(), "rb");
+                if (!fp) {
+                    core_->db.pluginFinish(id, "failed", "读取插件包失败，无法签名", now);
+                    continue;
+                }
+                char buf[65536];
+                size_t n;
+                bool too_big = false;
+                while ((n = fread(buf, 1, sizeof buf, fp)) > 0) {
+                    pkg_data.append(buf, n);
+                    if (pkg_data.size() > 32 * 1024 * 1024) { too_big = true; break; }
+                }
+                fclose(fp);
+                if (too_big || pkg_data.empty()) {
+                    core_->db.pluginFinish(id, "failed", too_big ? "插件包过大，无法签名" : "插件包为空", now);
+                    continue;
+                }
+            }
+            std::string sig, sign_err;
+            if (!pluginsign::signPackage(core_->cfg, pkg_data, sig, sign_err)) {
+                core_->db.pluginFinish(id, "failed", "插件签名失败: " + sign_err, now);
+                continue;
+            }
+            params["signature"] = sig;
             // 设备端复验推送包的 sha256（与推送阶段的大小/哈希校验形成双重保证）
             std::string want_sha = j.value("sha", std::string());
             if (!want_sha.empty()) params["sha256"] = want_sha;

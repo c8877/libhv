@@ -12,8 +12,10 @@
 namespace rtplugapi {
 
 // staging_roots：允许作为 plugin_install 来源的目录（file_dir、/tmp 等）。
+// verify_pubkey：插件包签名信任公钥 PEM（空表示未配置，只做 sha256 校验）。
 nlohmann::json handle(const std::string& op, const nlohmann::json& params,
-                      const std::vector<std::string>& staging_roots, bool local);
+                      const std::vector<std::string>& staging_roots, bool local,
+                      const std::string& verify_pubkey = std::string());
 
 bool isPluginOp(const std::string& op);
 

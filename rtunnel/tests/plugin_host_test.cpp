@@ -1,5 +1,6 @@
 // 插件运行时生命周期测试：加载/卸载/重载/安装/删除与错误路径。
 // 用构建出来的 libsysop-host.so 当样本，不启动 agent、不依赖 root helper。
+#include "common/plugin_sign.hpp"
 #include "plugin/plugin_manager.hpp"
 #include "root_helper.hpp"
 
@@ -298,6 +299,21 @@ int main(int argc, char** argv) {
             rmrf(vdir);
             rtplug::rescan();
         }
+    }
+
+    // Ed25519 签名链：生成密钥、签名、验签、篡改拒绝
+    {
+        std::string priv, pub, sgnerr, sig, verr;
+        CHECK(rtutil::ed25519Generate(priv, pub, sgnerr), "生成 Ed25519 插件签名密钥");
+        const std::string pkg = "pretend-plugin-tar-gz-payload";
+        CHECK(rtutil::ed25519SignHex(priv, pkg, sig, sgnerr) && sig.size() == 128, "插件包签名");
+        CHECK(rtutil::ed25519VerifyHex(pub, sig, pkg, verr), "插件包验签通过");
+        std::string tampered = pkg;
+        tampered[3] ^= 1;
+        CHECK(!rtutil::ed25519VerifyHex(pub, sig, tampered, verr), "篡改内容验签失败");
+        std::string badsig = sig;
+        badsig[0] = badsig[0] == 'a' ? 'b' : 'a';
+        CHECK(!rtutil::ed25519VerifyHex(pub, badsig, pkg, verr), "篡改签名验签失败");
     }
 
     // 清理

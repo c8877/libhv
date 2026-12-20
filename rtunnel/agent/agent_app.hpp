@@ -102,6 +102,7 @@ public:
     int file_enabled = 1;   // 文件服务开关（可由 relay 配置关闭）
     std::string file_token; // --file-token
     std::string web_token;  // 本地页写操作令牌（--web-token / 配置文件 / 自动生成并落盘）
+    std::string plugin_pubkey; // 插件包签名信任公钥（PEM）：<配置目录>/rtunnel-agent.plugin-pub.pem
     // 设备指纹与设备连接令牌（dtk）：一键安装时由脚本落到
     // /opt/data/etc/rtunnel-agent.token，args 里只放 --dtk-file。
     std::string fingerprint_hash;    // 64 位十六进制，空=采集失败
