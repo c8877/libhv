@@ -214,7 +214,7 @@ static bool writeConfigFile(const std::string& path, const std::string& body) {
     if (fd >= 0) {
         if (had_old) {
             fchmod(fd, old_st.st_mode & 0777);
-            if (geteuid() == 0) fchown(fd, old_st.st_uid, old_st.st_gid);
+            if (geteuid() == 0 && fchown(fd, old_st.st_uid, old_st.st_gid) != 0) { /* 保留原属主失败不影响写入 */ }
         }
         bool ok = true;
         size_t off = 0;
