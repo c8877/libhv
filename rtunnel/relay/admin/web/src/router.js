@@ -24,6 +24,7 @@ const routes = [
   { path: '/ai-forms', component: () => import('./pages/ai-forms.vue'), meta: { title: '填表提示词' } },
   { path: '/docs', component: () => import('./pages/docs.vue'), meta: { title: '接口文档' } },
   { path: '/streams', component: () => import('./pages/streams.vue'), meta: { title: '会话' } },
+  { path: '/security', component: () => import('./pages/security.vue'), meta: { title: '安全' } },
   { path: '/certs', component: () => import('./pages/certs.vue'), meta: { title: '证书' } },
   { path: '/alerts', component: () => import('./pages/alerts.vue'), meta: { title: '告警' } },
   { path: '/accounts', component: () => import('./pages/accounts.vue'), meta: { title: '账号' } },

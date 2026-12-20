@@ -1510,6 +1510,12 @@ export const DOCS = [
     curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins"`,
   },
   {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/signing-key', minRole: 'operator',
+    summary: 'relay 插件签名公钥（PEM）',
+    note: 'Ed25519 公钥；部署任务使用对应私钥对 tar.gz 签名，设备安装期写入的 rtunnel-agent.plugin-pub.pem 用它验签。',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/signing-key"`,
+  },
+  {
     group: 'plugin', method: 'GET', path: '/api/v1/plugins/:id', minRole: 'operator',
     summary: '单个插件的版本列表',
     params: [{ name: 'id', in: 'path', desc: '插件 ID，如 sysop-host' }],
@@ -2053,6 +2059,12 @@ export const DOCS = [
     group: 'sys', method: 'GET', path: '/api/v1/certs', minRole: 'manager',
     summary: '证书台账',
     curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/certs"`,
+  },
+  {
+    group: 'sys', method: 'GET', path: '/api/v1/security/overview', minRole: 'manager',
+    summary: '安全概览：管理台 TLS 证书、插件签名公钥与接入安全等级',
+    note: '管理台 TLS 返回当前证书的 subject/issuer/序列号/到期时间/剩余天数/SPKI pin/PEM；插件签名返回公钥 PEM、SHA-256 指纹与文件路径。',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/security/overview"`,
   },
   {
     group: 'sys', method: 'GET', path: '/api/v1/certs/ca', minRole: 'manager',

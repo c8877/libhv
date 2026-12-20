@@ -19,4 +19,7 @@ bool ed25519SignHex(const std::string& priv_pem, const std::string& data,
 bool ed25519VerifyHex(const std::string& pub_pem, const std::string& sig_hex,
                       const std::string& data, std::string& err);
 
+// 公钥 SPKI DER 的 SHA-256 指纹（hex），用于管理台展示与比对。不涉及私钥。
+bool ed25519PubFingerprintHex(const std::string& pub_pem, std::string& hex, std::string& err);
+
 } // namespace rtutil

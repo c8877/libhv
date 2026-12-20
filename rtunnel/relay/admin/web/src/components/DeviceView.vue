@@ -379,6 +379,16 @@
                 <el-tag v-else size="small" type="warning" effect="plain" class="caps-cfg-tag">使用命令行参数</el-tag>
                 <span class="muted caps-cfg-ver">agent {{ sys.caps.version || '—' }}</span>
               </el-descriptions-item>
+              <el-descriptions-item v-if="sys.caps.web_token && canSeeWebToken" label="本地页令牌">
+                <span class="caps-token">
+                  <code class="mono">{{ webTokenShown ? sys.caps.web_token : '••••••••••••' }}</code>
+                  <el-button link size="small" @click="webTokenShown = !webTokenShown">
+                    {{ webTokenShown ? '隐藏' : '显示' }}
+                  </el-button>
+                  <el-button link size="small" @click="copyWebToken">复制</el-button>
+                  <span class="muted">本地页写操作与文件通道需要；对应设备文件 rtunnel-agent.web-token</span>
+                </span>
+              </el-descriptions-item>
               <el-descriptions-item v-for="g in capsGroups" :key="g.key" :label="g.label">
                 <div class="caps-cap" :class="{ clickable: !isLocal }" :title="isLocal ? '' : '点击配置能力'"
                      @click="openCaps">
@@ -918,6 +928,13 @@ const disks = computed(() => {
 const nics = computed(() => (sys.value && sys.value.nics) || [])
 
 const caps = computed(() => (sys.value && sys.value.caps) || {})
+const webTokenShown = ref(false)
+// 本地页令牌用于设备本地页写操作：只给有写权限的账号看，避免只读账号拿到设备写入口
+const canSeeWebToken = computed(() => !isLocal.value && (canCaps.value || can('device.plugin.write')))
+function copyWebToken() {
+  const t = (sys.value && sys.value.caps && sys.value.caps.web_token) || ''
+  if (t) copyText(t, '已复制本地页令牌')
+}
 // 能力按用途分类，页面用 el-descriptions 的每个分组行展示，点任意一行进抽屉配置
 const capsGroups = computed(() => {
   const c = caps.value
@@ -1963,6 +1980,7 @@ onBeforeUnmount(() => { stopTimer(); stopUpgradePoll() })
 .caps-cfg-tag { margin-left: 6px; }
 .caps-cfg-ver { margin-left: 8px; font-size: 12px; }
 .args { font-size: 12px; color: var(--el-text-color-regular); white-space: pre-wrap; word-break: break-all; }
+.caps-token { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .caps-drawer :deep(.el-drawer__header) { margin: 0; padding: 14px 20px 12px; border-bottom: 1px solid var(--el-border-color-lighter); align-items: flex-start; }
 .caps-drawer :deep(.el-drawer__body) { padding: 14px 20px; }
 .caps-drawer :deep(.el-drawer__footer) { padding: 10px 20px 12px; border-top: 1px solid var(--el-border-color-lighter); }

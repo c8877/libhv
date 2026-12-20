@@ -97,6 +97,8 @@ bool ensureKeys(const AdminConfig& cfg, std::string& priv_pem, std::string& pub_
 
 } // namespace
 
+std::string publicKeyPath(const AdminConfig& cfg) { return pubPath(cfg); }
+
 bool publicKey(const AdminConfig& cfg, std::string& pub_pem, std::string& err) {
     std::lock_guard<std::mutex> lk(g_mu);
     std::string priv;

@@ -81,6 +81,7 @@ export const NAV_GROUPS = [
     label: '系统',
     items: [
       { path: '/alerts', icon: 'Bell', perm: 'alert.read' },
+      { path: '/security', icon: 'Key', perm: 'cert.read' },
       { path: '/certs', icon: 'Lock', perm: 'cert.read' },
       { path: '/audit', icon: 'Memo', perm: 'audit.read' },
       { path: '/settings', icon: 'Setting', perm: 'settings.read' },

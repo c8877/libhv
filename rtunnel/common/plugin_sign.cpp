@@ -3,6 +3,7 @@
 #include <openssl/bio.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
+#include <openssl/x509.h>
 
 #include <cstring>
 #include <vector>
@@ -146,6 +147,30 @@ bool ed25519VerifyHex(const std::string& pub_pem, const std::string& sig_hex,
         err = "签名与内容不匹配";
         return false;
     }
+    return true;
+}
+
+bool ed25519PubFingerprintHex(const std::string& pub_pem, std::string& hex, std::string& err) {
+    hex.clear();
+    EVP_PKEY* key = loadPublic(pub_pem);
+    if (!key) { err = "解析公钥失败"; return false; }
+    int len = i2d_PUBKEY(key, nullptr);
+    if (len <= 0) { err = "公钥编码失败"; EVP_PKEY_free(key); return false; }
+    std::vector<unsigned char> der((size_t)len);
+    unsigned char* p = der.data();
+    if (i2d_PUBKEY(key, &p) != len) {
+        err = "公钥编码失败";
+        EVP_PKEY_free(key);
+        return false;
+    }
+    EVP_PKEY_free(key);
+    unsigned char md[EVP_MAX_MD_SIZE];
+    unsigned int mdlen = 0;
+    if (EVP_Digest(der.data(), der.size(), md, &mdlen, EVP_sha256(), nullptr) != 1 || mdlen != 32) {
+        err = "公钥摘要失败";
+        return false;
+    }
+    hex = toHex(md, mdlen);
     return true;
 }
 

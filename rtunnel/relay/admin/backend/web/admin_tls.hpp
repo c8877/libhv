@@ -22,3 +22,16 @@ bool admin_tls_cert_days_left(const std::string& cert_path, int& days);
 // 计算证书 SPKI 的 SHA-256 pin，返回 curl --pinnedpubkey 可用的 "sha256//<base64>"。
 // 用于一键安装脚本固定目标 relay 证书，避免用 -k 关闭校验。
 bool admin_tls_cert_pin(const std::string& cert_path, std::string& pin, std::string& err);
+
+// 管理台证书详情（安全页展示）：主题/签发者/序列号/有效期/PEM/SPKI pin。
+struct AdminTlsCertInfo {
+    std::string subject;
+    std::string issuer;
+    std::string serial;
+    std::string pem;
+    std::string pin;
+    long long   not_before_ms = 0;
+    long long   not_after_ms = 0;
+    int         days_left = 0;
+};
+bool admin_tls_cert_info(const std::string& cert_path, AdminTlsCertInfo& out, std::string& err);

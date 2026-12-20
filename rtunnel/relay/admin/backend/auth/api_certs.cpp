@@ -2,6 +2,9 @@
 #include "core/admin_server.hpp"
 #include "core/api_reply.hpp"
 #include "cpputil/json.hpp"
+#include "web/admin_tls.hpp"
+#include "plugins/plugin_signer.hpp"
+#include "common/plugin_sign.hpp"
 
 #include <stdio.h>
 #include <string.h>
@@ -654,10 +657,60 @@ static void handleCertCsrInspect(const AdminDeps& d, const HttpContextPtr& ctx) 
 #endif
 }
 
+// GET /api/v1/security/overview —— 安全页：管理台 TLS 证书、插件签名公钥与接入安全等级
+static void handleSecurityOverview(const AdminDeps& d, const HttpContextPtr& ctx) {
+    json out = json::object();
+    json tls = json::object();
+    tls["addr"] = d.cfg->addr;
+    tls["tls_enabled"] = !d.cfg->tls_active_cert.empty();
+    tls["self_signed"] = d.cfg->tls_selfsigned && d.cfg->tls_cert.empty();
+    tls["allow_plaintext"] = d.cfg->allow_plaintext;
+    tls["cert_path"] = d.cfg->tls_active_cert;
+    if (!d.cfg->tls_active_cert.empty()) {
+        AdminTlsCertInfo info;
+        std::string err;
+        if (admin_tls_cert_info(d.cfg->tls_active_cert, info, err)) {
+            tls["subject"] = info.subject;
+            tls["issuer"] = info.issuer;
+            tls["serial"] = info.serial;
+            tls["not_before_ms"] = info.not_before_ms;
+            tls["not_after_ms"] = info.not_after_ms;
+            tls["days_left"] = info.days_left;
+            tls["pin"] = info.pin;
+            tls["cert_pem"] = info.pem;
+        } else {
+            tls["error"] = err;
+        }
+    }
+    out["admin_tls"] = tls;
+
+    json ps = json::object();
+    std::string pub, pkerr;
+    if (pluginsign::publicKey(*d.cfg, pub, pkerr)) {
+        ps["ready"] = true;
+        ps["public_key"] = pub;
+        ps["pub_path"] = pluginsign::publicKeyPath(*d.cfg);
+        ps["device_path"] = "/opt/data/etc/rtunnel-agent.plugin-pub.pem";
+        std::string fp, ferr;
+        if (rtutil::ed25519PubFingerprintHex(pub, fp, ferr)) ps["fingerprint"] = fp;
+    } else {
+        ps["ready"] = false;
+        ps["error"] = pkerr;
+    }
+    out["plugin_sign"] = ps;
+
+    int profile = d.settings ? d.settings->intOf("security.profile", 1) : 1;
+    out["security_profile"] = profile;
+    out["cert_warn_days"] = d.settings ? d.settings->intOf("alert.cert_warn_days", 30) : 30;
+    out["cert_crit_days"] = d.settings ? d.settings->intOf("alert.cert_crit_days", 7) : 7;
+    apiJson(ctx, out);
+}
+
 // ---- 路由注册（与上面的 handler 同一模块）----
 void AdminServer::registerCertRoutes() {
     AdminDeps d = deps();
     onRoute(d, "cert.read", "GET", "/api/v1/certs", handleCerts);
+    onRoute(d, "cert.read", "GET", "/api/v1/security/overview", handleSecurityOverview);
     onRoute(d, "cert.read", "GET", "/api/v1/certs/ca", handleCertCa);
     onRoute(d, "cert.read", "POST", "/api/v1/certs/csr/inspect", handleCertCsrInspect);
     onRoleRoute(d, "cert.write", "POST", "/api/v1/certs/issue", handleCertIssue);

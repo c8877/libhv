@@ -923,6 +923,8 @@ PY
 - **资源上限**：relay 增加全局活跃流 8192 与单连接 128 上限，`max_sessions=0` 也有兜底。
 - **管理面**：写接口校验 Origin/Sec-Fetch-Site；非回环明文监听默认拒绝（显式
   `--admin-allow-plaintext` 才放行）；relay 自更新必须带 `.sha256` 并校验。
+- **管理页面**：新增「系统 → 安全」页（管理台 HTTPS 证书状态/SPKI pin/下载、插件签名公钥与 SHA-256
+  指纹、接入安全等级）与设备能力页本地页令牌显示/复制；后端 `GET /api/v1/security/overview`。
 - **CI/文档**：CI 增加 `rtunnel-plugin-test`、`deploy_e2e`、`packages_e2e`、`self_update_e2e`、`task_migrate_e2e`、`compat_e2e`、`events_e2e`、`exec_e2e`、`playbook_e2e`（改为 `BUILD_SHARED=OFF` 以覆盖打包链路）；修正 `events_e2e` 依赖时序的偶发失败（先取 cursor 再回放）；文档插件数量修正为 12。
 - **插件签名**：新增 Ed25519 插件包签名链路——relay 生成并保存 `plugin-signing.key/.pub`
   （admin sqlite 同目录），部署调度器把签名随 `plugin_install` 下发，设备端从安装期写入的

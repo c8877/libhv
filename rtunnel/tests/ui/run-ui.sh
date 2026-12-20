@@ -73,6 +73,7 @@ SUITES=(
   admin/audit
   admin/settings
   admin/relay-update
+  admin/security
   admin/certs
   admin/billing
   admin/terminal

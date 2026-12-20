@@ -294,6 +294,61 @@ bool admin_tls_cert_pin(const std::string& cert_path, std::string& pin, std::str
 #endif
 }
 
+bool admin_tls_cert_info(const std::string& cert_path, AdminTlsCertInfo& out, std::string& err) {
+    out = AdminTlsCertInfo{};
+#if !defined(WITH_OPENSSL)
+    (void)cert_path;
+    err = "built without OpenSSL (WITH_OPENSSL=OFF)";
+    return false;
+#else
+    FILE* fp = fopen(cert_path.c_str(), "r");
+    if (!fp) { err = "证书不可读: " + cert_path; return false; }
+    X509* x = PEM_read_X509(fp, NULL, NULL, NULL);
+    fclose(fp);
+    if (!x) { err = "证书解析失败: " + cert_path; return false; }
+    char buf[512];
+    X509_NAME_oneline(X509_get_subject_name(x), buf, sizeof buf);
+    out.subject = buf;
+    X509_NAME_oneline(X509_get_issuer_name(x), buf, sizeof buf);
+    out.issuer = buf;
+    BIO* sb = BIO_new(BIO_s_mem());
+    if (sb) {
+        i2a_ASN1_INTEGER(sb, X509_get_serialNumber(x));
+        char* sp = nullptr;
+        long sn = BIO_get_mem_data(sb, &sp);
+        if (sp && sn > 0) out.serial = std::string(sp, (size_t)sn);
+        BIO_free(sb);
+    }
+    BIO* cb = BIO_new(BIO_s_mem());
+    if (cb && PEM_write_bio_X509(cb, x) == 1) {
+        char* cp = nullptr;
+        long cn = BIO_get_mem_data(cb, &cp);
+        if (cp && cn > 0) out.pem = std::string(cp, (size_t)cn);
+    }
+    BIO_free(cb);
+    auto toMs = [](const ASN1_TIME* t, long long& ms) -> bool {
+        struct tm tm{};
+        if (ASN1_TIME_to_tm(t, &tm) != 1) return false;
+        time_t tt = timegm(&tm);
+        ms = (long long)tt * 1000;
+        return true;
+    };
+    toMs(X509_getm_notBefore(x), out.not_before_ms);
+    toMs(X509_getm_notAfter(x), out.not_after_ms);
+    int pday = 0, psec = 0;
+    if (ASN1_TIME_diff(&pday, &psec, NULL, X509_getm_notAfter(x)) == 1 && pday > 0) out.days_left = pday;
+    else if (out.not_after_ms > 0) {
+        long long now = (long long)time(NULL) * 1000;
+        long long d = (out.not_after_ms - now) / 86400000;
+        out.days_left = d > 0 ? (int)d : (d == 0 ? 0 : -1);
+    }
+    X509_free(x);
+    std::string perr;
+    admin_tls_cert_pin(cert_path, out.pin, perr);
+    return true;
+#endif
+}
+
 bool admin_tls_ensure_selfsigned(const std::string& dir, const std::string& extra_host,
                                  int days, int renew_days,
                                  std::string& cert_path, std::string& key_path,

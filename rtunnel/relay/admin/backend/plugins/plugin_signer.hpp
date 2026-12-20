@@ -11,6 +11,9 @@ namespace pluginsign {
 // 读取（必要时生成）插件签名公钥 PEM。
 bool publicKey(const AdminConfig& cfg, std::string& pub_pem, std::string& err);
 
+// 公钥文件路径（admin sqlite 同目录的 plugin-signing.pub）。
+std::string publicKeyPath(const AdminConfig& cfg);
+
 // 对插件包原始字节签名，返回 hex 签名（128 字符）。
 bool signPackage(const AdminConfig& cfg, const std::string& data,
                  std::string& sig_hex, std::string& err);
