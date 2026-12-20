@@ -162,6 +162,9 @@ void AdminServer::pluginTick(long long now) {
             json params;
             params["id"] = plugin;
             params["path"] = path;
+            // 设备端复验推送包的 sha256（与推送阶段的大小/哈希校验形成双重保证）
+            std::string want_sha = j.value("sha", std::string());
+            if (!want_sha.empty()) params["sha256"] = want_sha;
             // 安装完删除设备上的暂存包，避免插件包在设备上无限堆积
             params["cleanup"] = true;
             json payload;

@@ -18,9 +18,9 @@ static int failures = 0;
 #define CHECK(cond, msg)                                                                 \
     do {                                                                                 \
         if (cond) {                                                                      \
-            printf("ok   %s\n", msg);                                                    \
+            printf("ok   %s\n", std::string(msg).c_str());                               \
         } else {                                                                         \
-            printf("FAIL %s\n", msg);                                                    \
+            printf("FAIL %s\n", std::string(msg).c_str());                               \
             ++failures;                                                                  \
         }                                                                                \
     } while (0)
@@ -95,6 +95,7 @@ int main(int argc, char** argv) {
     rtplug::PluginInfo info;
     CHECK(rtplug::get("sysop-host", info) && info.loaded, "启动时自动加载随包插件");
     CHECK(info.builtin, "标记为随包插件");
+    const std::string bundled_ver = info.version;   // 随包版本号来自插件描述符，随 plugin.json 升级变化
 
     auto r = rtplug::call("sysop-host", "info", "{}");
     CHECK(r.ok && r.body.find("\"agent_pid\"") != std::string::npos, "调用已加载插件");
@@ -133,9 +134,9 @@ int main(int argc, char** argv) {
             rtplug::get("sysop-host", info);
             std::string installed = info.active_version;
             std::string aerr;
-            CHECK(rtplug::activate("sysop-host", "1.0.0", aerr), "切换到随包版本: " + aerr);
+            CHECK(rtplug::activate("sysop-host", bundled_ver, aerr), "切换到随包版本: " + aerr);
             rtplug::get("sysop-host", info);
-            CHECK(info.loaded && info.active_version == "1.0.0" && info.builtin, "随包版本已加载");
+            CHECK(info.loaded && info.active_version == bundled_ver && info.builtin, "随包版本已加载");
             // 卸载后切到同一版本：必须重新加载，不能因为 active 相同就跳过
             aerr.clear();
             CHECK(rtplug::unload("sysop-host", aerr), "再次卸载");

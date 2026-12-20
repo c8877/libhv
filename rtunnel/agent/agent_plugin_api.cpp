@@ -1,6 +1,7 @@
 #include "agent_plugin_api.hpp"
 
 #include "plugin/plugin_manager.hpp"
+#include "common/sha256.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -209,6 +210,9 @@ json handle(const std::string& op, const json& params, const std::vector<std::st
         size_t got = fread(&data[0], 1, (size_t)sz, fp);
         fclose(fp);
         if (got != (size_t)sz) return fail("读取文件失败");
+        std::string want_sha = params.value("sha256", std::string());
+        if (!want_sha.empty() && rtutil::sha256Hex(data) != want_sha)
+            return fail("插件包校验失败（sha256 不一致）");
         std::string base = rp.substr(rp.find_last_of('/') + 1);
         std::string err;
         std::string new_id;
