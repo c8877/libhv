@@ -12,7 +12,6 @@
 #include "common/shell_spawn.hpp"
 #include "fs_session.hpp"
 #include "sysop_service.hpp"
-#include "storage_service.hpp"
 #include "exec_service.hpp"
 #include "../common/net_scan.hpp"
 #include "../common/nmap_run.hpp"
@@ -164,11 +163,12 @@ void AgentApp::handleSysopReq(const rtnp::Frame* f) {
     json params = json::object();
     if (rj.contains("params") && rj["params"].is_object()) params = rj["params"];
 
-    // strace/ping 会阻塞到超时，必须放查询线程；结果裁到帧上限以内
+    // 插件与运维 op 可能阻塞数十秒（systemctl/nmap/提权网络/diag），放独立的
+    // 插件 worker，与进程/网络快照查询互不阻塞。结果裁到帧上限以内。
     std::vector<std::string> roots;
     roots.push_back(file_dir);
     roots.push_back("/tmp");
-    if (!querySubmit([this, sid, op, params, roots]() {
+    if (!pluginSubmit([this, sid, op, params, roots]() {
             json out = rtplugapi::isPluginOp(op) ? rtplugapi::handle(op, params, roots, false)
                                                  : rtsysop::run(op, params);
             std::string body = out.dump();

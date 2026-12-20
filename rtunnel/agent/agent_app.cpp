@@ -85,7 +85,6 @@ void AgentApp::onFrame(rtnp::Frame* f) {
     case rtnp::WARM_REQ: handleWarmReq(f); return;
     case rtnp::POWER_REQ: handlePowerReq(f); return;
     case rtnp::DIAG_REQ: handleDiagReq(f); return;
-    case rtnp::STORAGE_REQ: handleStorageReq(f); return;
     case rtnp::EXEC_REQ: handleExecReq(f); return;
     case rtnp::FILE_CHECK_REQ: {
         rtnp::Reader r(f->payload, f->len);

@@ -616,7 +616,9 @@ if [ "$(id -u)" = 0 ]; then
         # 配置只给读取权限（能力 JSON 由运行中的 agent 写回）。
         chown -R "$RUN_USER:$RUN_USER" "$PREFIX"
         chown root:"$RUN_USER" "$CONF_DIR" 2>/dev/null || true
-        chmod 0750 "$CONF_DIR" 2>/dev/null || true
+        # 组可写：运行用户要能在配置目录里建临时文件再 rename，保证配置原子替换
+        # （之前只能原地截断写，掉电可能留下半截 JSON）。root 文件本身仍是 0640。
+        chmod 0770 "$CONF_DIR" 2>/dev/null || true
         # 设备数据分区默认 0700 root：运行用户连门都进不去。
         # 目录给「可进入」而不是可写，只有文件服务的工作目录归运行用户。
         DATA_ROOT=$(dirname "$CONF_DIR")

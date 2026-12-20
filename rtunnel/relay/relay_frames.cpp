@@ -202,7 +202,6 @@ std::string RelayServer::deviceListJson(RelayConn* c, const std::string& query, 
         caps["proc"] = flagOf(caps_proc, d);
         caps["sysop"] = flagOf(caps_sysop, d);
         caps["exec"] = flagOf(caps_exec, d);
-        caps["storage_snap"] = flagOf(caps_storage_snap, d);
         caps["ports"] = json::array();
         auto pi = caps_ports.find(d);
         if (pi != caps_ports.end())
@@ -303,7 +302,6 @@ std::string RelayServer::deviceInfoJson(RelayConn* c, const std::string& devid) 
     caps["proc"] = flagOf(caps_proc, devid);
     caps["sysop"] = flagOf(caps_sysop, devid);
     caps["exec"] = flagOf(caps_exec, devid);
-    caps["storage_snap"] = flagOf(caps_storage_snap, devid);
     auto pi = caps_ports.find(devid);
     caps["ports"] = json::array();
     if (pi != caps_ports.end())
@@ -475,79 +473,6 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             diag_acc.erase(it);
         }
         if (diag_results.size() > 8) diag_results.erase(diag_results.begin());
-        return;
-    }
-    case rtnp::STORAGE_INFO: {
-        rtnp::Reader rr(f->payload, f->len);
-        static char sm[8192];
-        rr.str(sm, sizeof sm);
-        if (!rr.err) storage_acc[f->sid].meta = std::string(sm);
-        return;
-    }
-    case rtnp::STORAGE_DATA: {
-        ChunkAcc& acc = storage_acc[f->sid];
-        // 目录树回传上限 8MB；超过说明 agent 端节点上限失效
-        if (acc.body.size() + f->len > 8 * 1024 * 1024) {
-            acc.body.clear();
-            acc.meta = "{\"ok\":false,\"error\":\"tree too large\"}";
-            return;
-        }
-        acc.body.append((const char*)f->payload, f->len);
-        return;
-    }
-    case rtnp::STORAGE_SNAP: {
-        // agent 主动推的目录树快照（大分区扫描中每 1.2 秒一份）。
-        // 分片按 (devid,key) 组装，gen 变了说明是新一轮扫描，丢掉半截重来。
-        if (c->role != rtnp::ROLE_AGENT || c->devid[0] == 0) return;
-        rtnp::Reader rr(f->payload, f->len);
-        uint32_t gen = rr.u32();
-        uint16_t part = rr.u16();
-        uint16_t total = rr.u16();
-        uint8_t flags = rr.u8();
-        std::string key = rr.strBytes();
-        std::string chunk = rr.strBytes();
-        if (rr.err || total == 0 || part >= total || key.empty() || key.size() > 2048) return;
-        std::string ak = std::string(c->devid) + '\n' + key;
-        StorageSnapAcc& acc = storage_snap_acc[ak];
-        if (acc.gen != gen || acc.total != total) {
-            acc.gen = gen;
-            acc.total = total;
-            acc.got = 0;
-            acc.data.clear();
-        }
-        if (part != acc.got || acc.data.size() + chunk.size() > 4 * 1024 * 1024) {
-            storage_snap_acc.erase(ak);
-            return;
-        }
-        acc.data += chunk;
-        if (++acc.got < acc.total) return;
-        StorageSnap snap;
-        snap.devid = c->devid;
-        snap.key = std::move(key);
-        snap.body = std::move(acc.data);
-        snap.done = (flags & 0x02) != 0;
-        snap.gen = gen;
-        snap.ts_ms = (uint64_t)time(NULL) * 1000;
-        storage_snap_acc.erase(ak);
-        storage_snap_pending.push_back(std::move(snap));
-        // 管理面每 500ms 取一次；正常不会堆积。除了份数，再按总字节收一道：
-        // 单份上限 4MB，64 份极端情况下是 256MB，不该让一个 agent 撑爆 relay。
-        size_t pending_bytes = 0;
-        for (const auto& s : storage_snap_pending) pending_bytes += s.body.size();
-        while (storage_snap_pending.size() > 1 &&
-               (storage_snap_pending.size() > 64 || pending_bytes > 16 * 1024 * 1024)) {
-            pending_bytes -= storage_snap_pending.front().body.size();
-            storage_snap_pending.erase(storage_snap_pending.begin());
-        }
-        return;
-    }
-    case rtnp::STORAGE_END: {
-        auto it = storage_acc.find(f->sid);
-        if (it != storage_acc.end()) {
-            storage_results[f->sid] = std::move(it->second);
-            storage_acc.erase(it);
-        }
-        if (storage_results.size() > 8) storage_results.erase(storage_results.begin());
         return;
     }
     case rtnp::EXEC_DATA: {
@@ -747,11 +672,6 @@ void RelayServer::handleFrame(RelayConn* c, rtnp::Frame* f) {
             }
             if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("exec")) {
                 caps_exec[c->devid] = sj["caps"]["exec"].get<bool>() ? 1 : 0;
-            }
-            // 大分区目录统计：支持后台扫描 + STORAGE_SNAP 推送。没有这一位的旧 agent
-            // 走「一次请求一棵树」的旧路径，管理面按这个位切换。
-            if (!sj.is_discarded() && sj.contains("caps") && sj["caps"].contains("storage_snap")) {
-                caps_storage_snap[c->devid] = sj["caps"]["storage_snap"].get<bool>() ? 1 : 0;
             }
             // uptime 只出现在全量帧；用收帧时刻反推开机时间，列表可随时算当前时长
             if (full && !sj.is_discarded()) {

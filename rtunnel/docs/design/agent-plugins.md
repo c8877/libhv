@@ -291,7 +291,7 @@ relay 侧插件平台接口：
 |---|---|---|
 | `sysinfo-proc` | list / detail / warm | `/api/v1/procs`、PROC_REQ、进程详情、30s 预热 |
 | `sysinfo-net` | snapshot | `/api/v1/net`、NET_REQ |
-| `sysinfo-storage` | tree / push | `/api/v1/storage/tree`、STORAGE_REQ、STORAGE_SNAP |
+| `sysinfo-storage` | mounts / about | 插件页挂载点表 + 复用 `FileManagerCard` 的 `fs` 卡片（文件管理） |
 | `sysinfo-metrics` | series_config / series_points / series_latest / candidates / proc_candidates / series_set / series_update / series_add / series_add_proc / series_remove | 监控采样线程、环形缓冲与 `series.json`（写 op 需要 `device.metrics.write`） |
 
 - 采样缓存（进程 35s、IPC 30s）跟着实现进插件，核心只保留调度：`sysinfo_bridge.cpp`
@@ -299,9 +299,8 @@ relay 侧插件平台接口：
 - 进程信号没有搬：它需要 root 提权，继续走 `sysop-proc` 的 `proc_signal`，
   核心统一调用 `rtsysop::run("proc_signal")`，不再自己判断身份。
 - 插件未加载时接口返回「进程快照插件（sysinfo-proc）未加载」，前端按原有 error 字段展示。
-- 目录统计的扫描线程、快照缓存与落盘跟着 `storage_jobs.cpp` 一起进插件；插件自己起线程，
-  核心每 1s 调一次 `push` 取明文快照，**压缩与分片留在核心**——插件 ABI 只传文本，
-  二进制会破坏 JSON 编码。缓存目录用 `data_dir()/state`，升级换 `.so` 不用重扫。
+- `sysinfo-storage` 只提供挂载点容量（`mounts`）；文件管理由宿主 `fs` 卡片复用设备
+  「文件」页签的 `FileManagerCard`，不再有目录占用扫描线程、快照缓存与 `STORAGE_SNAP` 推送链路。
 - 这两个插件也提供自己的 schema 界面（负载+进程表、连接统计+监听表），
   插件页直接可看，不必跳回专用页签。
 

@@ -222,12 +222,6 @@ public:
     // 事件流（都在 relay 线程）
     // 事件：一行一条 JSON {"type":..,"ts":..,...}，管理面取走后广播给 SSE 并与审计合并
     std::string takeEvents();
-    // 取走 agent 推来的目录树快照（relay 线程），管理面写进自己的缓存后直接给页面用
-    void takeStorageSnapshots(std::vector<StorageSnap>& out);
-    // agent 是否支持后台扫描 + 快照推送（caps.storage_snap）；-1 未知
-    int  agentStorageSnap(const char* devid);
-    // 让 agent 确保后台任务在跑（不取整棵树，结果靠快照推送）
-    bool ensureStorageJob(const char* devid, const std::string& json, std::string& err);
     // agent 准入等级 0..3（见 relay_auth）：0 无认证、1 dtk、2 TLS+dtk、3 mTLS。
     // 由管理面按设置推送；数据面 TLS 能力在启动时固定，等级升到 2/3 时要求已配置。
     void setSecurityProfile(int profile);
@@ -283,7 +277,6 @@ private:
     std::unordered_map<std::string, int> caps_proc;                // devid -> 支持 PROC_REQ
     std::unordered_map<std::string, int> caps_sysop;               // devid -> 支持 SYSOP_REQ
     std::unordered_map<std::string, int> caps_exec;                // devid -> 支持 EXEC_REQ
-    std::unordered_map<std::string, int> caps_storage_snap;        // devid -> 支持后台扫描+快照推送
     AgentAuthHook agent_auth_hook_;
     AgentUpdateCheckHook agent_update_check_hook_;
     // 事件：relay 线程写，管理面 worker 通过 takeEvents 取走（同一线程执行）
@@ -313,19 +306,7 @@ private:
     std::unordered_map<uint32_t, ChunkAcc> diag_acc;      // 分块接收中
     std::unordered_map<uint32_t, ChunkAcc> diag_results;  // 已收完，等管理台取走
     uint32_t diag_seq = 0;
-    std::unordered_map<uint32_t, ChunkAcc> storage_acc;
-    std::unordered_map<uint32_t, ChunkAcc> storage_results;
-    uint32_t storage_seq = 0;
     // agent 主动推的目录树快照：分片按 (devid,key) 组装，收齐了进待取队列，
-    // 管理面 worker 通过 takeStorageSnapshots() 取走写进缓存。
-    struct StorageSnapAcc {
-        uint32_t gen = 0;
-        uint16_t total = 0;
-        uint16_t got = 0;
-        std::string data;
-    };
-    std::unordered_map<std::string, StorageSnapAcc> storage_snap_acc;
-    std::vector<StorageSnap> storage_snap_pending;
     std::unordered_map<uint32_t, ChunkAcc> exec_acc;
     std::unordered_map<uint32_t, ChunkAcc> exec_results;
     uint32_t exec_seq = 0;
@@ -433,10 +414,6 @@ public:
     bool         startDiag(const char* devid, const std::string& json, uint32_t& rid, std::string& err);
     // 取走诊断包；meta 是 DIAG_INFO 的 json，body 是 tar.gz 内容。没有结果返回 false。
     bool         takeDiag(uint32_t rid, std::string& meta, std::string& body);
-    bool         startStorageQuery(const char* devid, const std::string& json, uint32_t& rid,
-                                   std::string& err);
-    // 取走目录树；meta 是 STORAGE_INFO 的 json，body 是 nodes 数组 JSON。
-    bool         takeStorageResult(uint32_t rid, std::string& meta, std::string& body);
     uint64_t     agentBootMs(const char* devid);   // 系统开机时间（epoch ms），0 未知
     bool         startFileCheck(const char* devid, const char* dir, const char* name,
                                 uint32_t& cid, std::string& err);

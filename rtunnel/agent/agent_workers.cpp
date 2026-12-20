@@ -54,6 +54,52 @@ void AgentApp::queryLoop() {
     }
 }
 
+// ---------------------------------------------------------------- 插件/运维慢操作 worker
+void AgentApp::pluginStart() {
+    std::lock_guard<std::mutex> lk(plugin_start_mu_);
+    if (plugin_stop_.load() || plugin_thread_.joinable()) return;
+    plugin_thread_ = std::thread([this]() {
+        agentThreadName("rtagent-plugin");
+        pluginLoop();
+    });
+}
+
+void AgentApp::pluginStop() {
+    std::lock_guard<std::mutex> lk(plugin_start_mu_);
+    plugin_stop_.store(true);
+    {
+        std::lock_guard<std::mutex> qlk(plugin_mu_);
+        plugin_q_.clear();
+    }
+    plugin_cv_.notify_all();
+    if (plugin_thread_.joinable()) plugin_thread_.join();
+}
+
+void AgentApp::pluginLoop() {
+    for (;;) {
+        std::function<void()> fn;
+        {
+            std::unique_lock<std::mutex> lk(plugin_mu_);
+            plugin_cv_.wait(lk, [this]() { return plugin_stop_.load() || !plugin_q_.empty(); });
+            if (plugin_stop_.load()) return;
+            fn = std::move(plugin_q_.front());
+            plugin_q_.pop_front();
+        }
+        fn();
+    }
+}
+
+bool AgentApp::pluginSubmit(std::function<void()> fn) {
+    pluginStart();
+    {
+        std::lock_guard<std::mutex> lk(plugin_mu_);
+        if (plugin_stop_.load() || plugin_q_.size() >= kPluginMaxQueue) return false;
+        plugin_q_.push_back(std::move(fn));
+    }
+    plugin_cv_.notify_one();
+    return true;
+}
+
 void AgentApp::execStart() {
     std::lock_guard<std::mutex> lk(exec_start_mu_);
     if (exec_stop_.load() || exec_thread_.joinable()) return;

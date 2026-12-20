@@ -20,6 +20,9 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#include <pwd.h>
+#include <set>
+#include <vector>
 
 using nlohmann::json;
 
@@ -307,6 +310,28 @@ int runRootHelper(const std::string& socket_path) {
         close(s);
         return 1;
     }
+    // 允许的对端：root（安装期探活）与运行 agent 的 rtunnel 账号；
+    // 可用 RTUNNEL_HELPER_ALLOW_UID 追加（逗号分隔，测试/定制部署用）。
+    std::vector<uid_t> allow_uids;
+    allow_uids.push_back(0);
+    if (struct passwd* pw = getpwnam("rtunnel")) allow_uids.push_back(pw->pw_uid);
+    if (const char* extra = getenv("RTUNNEL_HELPER_ALLOW_UID")) {
+        std::string list(extra);
+        size_t pos = 0;
+        while (pos < list.size()) {
+            size_t e = list.find(',', pos);
+            std::string one = list.substr(pos, e == std::string::npos ? std::string::npos : e - pos);
+            if (!one.empty()) allow_uids.push_back((uid_t)strtoul(one.c_str(), nullptr, 10));
+            if (e == std::string::npos) break;
+            pos = e + 1;
+        }
+    }
+    // 高危 op 在辅助进程侧留一条访问日志（journald），便于审计谁触发过。
+    static const std::set<std::string> kAuditOps = {
+        "core_set", "user_lock", "net_static", "net_dhcp", "net_rollback",
+        "net_config", "route_add", "route_del", "fw_add", "fw_del",
+        "rlimit_set", "time_set", "host_set", "svc_action",
+    };
     fprintf(stderr, "[sysop-root] listening on %s (uid=%d)\n", socket_path.c_str(), (int)geteuid());
 
     for (;;) {
@@ -316,6 +341,28 @@ int runRootHelper(const std::string& socket_path) {
             break;
         }
         fcntl(c, F_SETFD, FD_CLOEXEC);
+        struct ucred cred;
+        socklen_t cred_len = sizeof(cred);
+        memset(&cred, 0, sizeof(cred));
+        if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) != 0 ||
+            cred_len != sizeof(cred)) {
+            fprintf(stderr, "[sysop-root] reject peer: SO_PEERCRED failed\n");
+            close(c);
+            continue;
+        }
+        bool peer_ok = false;
+        for (uid_t u : allow_uids) {
+            if (cred.uid == u) {
+                peer_ok = true;
+                break;
+            }
+        }
+        if (!peer_ok) {
+            fprintf(stderr, "[sysop-root] reject peer uid=%d pid=%d: not allowed\n",
+                    (int)cred.uid, (int)cred.pid);
+            close(c);
+            continue;
+        }
         std::string line;
         while (fdReadLine(c, line, 120000)) {
             json req = json::parse(line, nullptr, false);
@@ -324,6 +371,10 @@ int runRootHelper(const std::string& socket_path) {
                 continue;
             }
             std::string op = req.value("op", std::string());
+            if (kAuditOps.count(op)) {
+                fprintf(stderr, "[sysop-root] audit uid=%u pid=%d op=%s result=pending\n",
+                        (unsigned)cred.uid, (int)cred.pid, op.c_str());
+            }
             if (op == "__ping") {
                 json d;
                 d["pid"] = (long long)getpid();

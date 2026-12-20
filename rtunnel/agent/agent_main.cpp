@@ -369,14 +369,6 @@ int AgentApp::run(int argc, char** argv) {
         },
         3600 * 1000, INFINITE);
     hevent_set_userdata(part_timer, this);
-    htimer_t* storage_timer = htimer_add(
-        lp,
-        [](htimer_t* t) {
-            auto* app = (AgentApp*)hevent_userdata(t);
-            app->storagePushTick();
-        },
-        500, INFINITE);
-    hevent_set_userdata(storage_timer, this);
     loadConfig();
     {
         // 插件目录放在设备数据区；测试/临时前缀用环境变量覆盖。
@@ -481,6 +473,7 @@ int AgentApp::run(int argc, char** argv) {
 #endif
     hloop_run(lp);
     workerStop();
+    pluginStop();
     queryStop();
     execStop();
 #ifdef RTUNNEL_AGENT_WEB

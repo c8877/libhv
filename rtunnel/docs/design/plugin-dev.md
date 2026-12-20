@@ -215,7 +215,7 @@ const char* kOps = R"JSON([
 
 ```cmake
 rtunnel_add_plugin(sysinfo-metrics)                    # 自动收集目录下全部 .cpp
-rtunnel_add_plugin(sysinfo-storage agent/storage_service.cpp agent/storage_jobs.cpp LIBS crypt)
+rtunnel_add_plugin(sysinfo-storage)
 ```
 
   它会完成：`MODULE` 目标 `rtunnel_<id>_plugin`、`OUTPUT_NAME`/输出目录

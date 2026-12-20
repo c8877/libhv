@@ -40,12 +40,6 @@ public:
     virtual RelayCounters counters() = 0;
     virtual RelayCacheStats cacheStats() const = 0;
     virtual std::string onlineAgentDevids() = 0;   // JSON 数组
-    // 目录树快照：大分区扫描期间 agent 每 3s 主动推一份，管理面取走后自己缓存
-    virtual void takeStorageSnapshots(std::vector<StorageSnap>& out) = 0;
-    // 设备是否支持后台扫描 + 快照推送（-1 未知 0 不支持 1 支持）
-    virtual int  agentStorageSnap(const char* devid) = 0;
-    // 让设备确保后台任务在跑；不取整棵树，结果靠快照推送
-    virtual bool ensureStorageJob(const char* devid, const std::string& json, std::string& err) = 0;
 
     // ---- 设备身份与能力 --------------------------------------------------
     virtual bool agentOnline(const char* devid) = 0;
@@ -140,9 +134,6 @@ public:
     virtual bool startDiag(const char* devid, const std::string& json, uint32_t& rid,
                            std::string& err) = 0;
     virtual bool takeDiag(uint32_t rid, std::string& meta, std::string& body) = 0;
-    virtual bool startStorageQuery(const char* devid, const std::string& json, uint32_t& rid,
-                                   std::string& err) = 0;
-    virtual bool takeStorageResult(uint32_t rid, std::string& meta, std::string& body) = 0;
     virtual bool startFileCheck(const char* devid, const char* dir, const char* name, uint32_t& cid,
                                 std::string& err) = 0;
     virtual std::string takeCheckResult(uint32_t cid) = 0;

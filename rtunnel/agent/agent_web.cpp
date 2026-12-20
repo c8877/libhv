@@ -10,7 +10,6 @@
 #include "fs_session.hpp"
 #include "fs_ui_js.hpp"
 #include "file_view_js.hpp"
-#include "storage_ui_js.hpp"
 #include "sysop_service.hpp"
 #include "agent_plugin_api.hpp"
 #include "table_ui_js.hpp"
@@ -203,20 +202,6 @@ int agentWebStart(AgentApp* app, const std::string& listen, std::string& err) {
         if (body.empty())
             body = "{\"error\":\"busy\",\"scope\":\"" + q["scope"].get<std::string>() +
                    "\",\"summary\":{\"tcp\":-1,\"udp\":-1,\"unix\":-1,\"ipc\":-1}}";
-        sendJson(req.get(), writer, body);
-    });
-    service->GET("/api/v1/storage/tree", [app](const HttpRequestPtr& req, const HttpResponseWriterPtr& writer) {
-        nlohmann::json q;
-        q["mount"] = req->GetParam("mount", "/");
-        std::string path = req->GetParam("path");
-        if (!path.empty()) q["path"] = path;
-        int depth = atoi(req->GetParam("depth", "1").c_str());
-        if (depth < 0) depth = 0;
-        if (depth > 64) depth = 64;
-        q["depth"] = depth;
-        if (req->GetParam("force") == "1") q["force"] = true;
-        std::string body = app->storageSync([app, q]() { return app->storageTreeJson(q); });
-        if (body.empty()) body = "{\"ok\":false,\"error\":\"busy\"}";
         sendJson(req.get(), writer, body);
     });
     service->GET("/api/v1/plugin", [app](const HttpRequestPtr& req, const HttpResponseWriterPtr& writer) {

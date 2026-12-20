@@ -89,30 +89,6 @@ int RelayServer::agentNetCap(const char* devid) {
     return it == caps_net.end() ? -1 : it->second;
 }
 
-int RelayServer::agentStorageSnap(const char* devid) {
-    auto it = caps_storage_snap.find(devid);
-    return it == caps_storage_snap.end() ? -1 : it->second;
-}
-
-// 让 agent 确保后台扫描任务在跑。只发请求、不等结果：agent 立即回一个骨架，
-// 进度和最终结果都走 STORAGE_SNAP 主动上报，页面读 relay 侧缓存。
-bool RelayServer::ensureStorageJob(const char* devid, const std::string& json, std::string& err) {
-    RelayConn* a = findAgent(devid);
-    if (!a || !a->io) {
-        err = "device offline";
-        return false;
-    }
-    ++storage_seq;
-    rtnp::Writer w;
-    w.str(json.c_str());
-    rtnp::send(a->io, rtnp::STORAGE_REQ, storage_seq, w.data, (uint16_t)w.len);
-    return true;
-}
-
-void RelayServer::takeStorageSnapshots(std::vector<StorageSnap>& out) {
-    out.swap(storage_snap_pending);
-}
-
 int RelayServer::agentProcCap(const char* devid) {
     auto it = caps_proc.find(devid);
     return it == caps_proc.end() ? -1 : it->second;
@@ -247,29 +223,6 @@ bool RelayServer::takeDiag(uint32_t rid, std::string& meta, std::string& body) {
     meta = it->second.meta;
     body = std::move(it->second.body);
     diag_results.erase(it);
-    return true;
-}
-
-bool RelayServer::startStorageQuery(const char* devid, const std::string& json, uint32_t& rid,
-                                    std::string& err) {
-    RelayConn* a = findAgent(devid);
-    if (!a || !a->io) {
-        err = "device offline";
-        return false;
-    }
-    rid = ++storage_seq;
-    rtnp::Writer w;
-    w.str(json.c_str());
-    rtnp::send(a->io, rtnp::STORAGE_REQ, rid, w.data, (uint16_t)w.len);
-    return true;
-}
-
-bool RelayServer::takeStorageResult(uint32_t rid, std::string& meta, std::string& body) {
-    auto it = storage_results.find(rid);
-    if (it == storage_results.end()) return false;
-    meta = it->second.meta;
-    body = std::move(it->second.body);
-    storage_results.erase(it);
     return true;
 }
 

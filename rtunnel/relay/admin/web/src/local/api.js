@@ -89,7 +89,6 @@ export function installLocalApi() {
       }, row)
     }
     if (suffix === '/net') return jget('api/v1/net' + query)
-    if (suffix === '/storage') return jget('api/v1/storage/tree' + query)
     if (suffix === '/caps') {
       const d = await sysinfo()
       return (d && d.caps) || {}

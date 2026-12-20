@@ -30,7 +30,6 @@ void AdminServer::registerDeviceRoutes() {
     // 条目的显示名称与备注：存 relay，不写设备
     onRouteAsync(d, "device.plugin.read", "GET", "/api/v1/agents/:devid/plugin-meta", ::handlePluginMetaGet);
     onRouteAsync(d, "device.plugin.write", "PUT", "/api/v1/agents/:devid/plugin-meta", ::handlePluginMetaPut);
-    onRouteAsync(d, "device.view", "GET", "/api/v1/agents/:devid/storage", ::handleAgentStorage);
     onRouteAsync(d, "device.power", "POST", "/api/v1/agents/:devid/power", ::handleAgentPower);
     onRouteAsync(d, "device.diag", "GET", "/api/v1/agents/:devid/diag", ::handleAgentDiag);
     // 逐字段鉴权在 handler 内完成：能力/OTA/串口分别对应不同资源

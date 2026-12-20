@@ -123,7 +123,6 @@ public:
     // 必须在工作线程调用，不能跑在 loop 上。
     std::string procsListJson(const nlohmann::json& req);
     std::string netSnapshotJson(const nlohmann::json& req);
-    std::string storageTreeJson(const nlohmann::json& req);
 
 #ifdef RTUNNEL_AGENT_WEB
     // 本地页打开期间续期进程/服务预热（与 relay 详情的 WARM_REQ 共用缓存）。
@@ -139,18 +138,12 @@ public:
     std::string querySync(const std::function<std::string()>& fn);
 #endif
     // 提交到某个阻塞队列并同步等结果；stop 置位或队列满时返回空串。
-    // querySync / storageSync 共用，避免各写一份 mutex+cv。
+    // querySync 等同步等待入口共用，避免各写一份 mutex+cv。
     std::string submitAndWait(const std::function<bool(std::function<void()>)>& submit,
                               const std::atomic<bool>& stop,
                               const std::function<std::string()>& fn);
 
-    // 分区目录占用扫描独立成一个后台任务线程：整盘遍历要几十秒到几分钟，
-    // 放查询队列会让同时打开的进程/网络页一起等。请求只取当前快照，扫不完不阻塞。
-    bool storageSubmit(std::function<void()> fn);
-    // 把「有新快照」的扫描结果推给 relay（loop 线程每秒调一次）
-    void storagePushTick();
 #ifdef RTUNNEL_AGENT_WEB
-    std::string storageSync(const std::function<std::string()>& fn);
 
     // HTTP 线程在页面请求时调用：记录活跃时间，空闲后首个请求触发一次快照重建。
     void noteWebRequest();
@@ -186,6 +179,21 @@ private:
     std::deque<std::function<void()>> query_q_;
     std::atomic<bool> query_stop_{false};
     static const size_t kQueryMaxQueue = 16;
+
+    // 插件/运维慢操作 worker：单独一条线程 + 队列。插件调用（systemctl、nmap、
+    // helper 提权网络操作）和诊断打包可能阻塞数十秒；放在查询队列里会把同时
+    // 打开的进程/网络页面一起堵死。与 query 队列分开后两边互不影响。
+    void pluginStart();
+    void pluginStop();
+    void pluginLoop();
+    bool pluginSubmit(std::function<void()> fn);
+    std::thread plugin_thread_;
+    std::mutex plugin_start_mu_;
+    std::mutex plugin_mu_;
+    std::condition_variable plugin_cv_;
+    std::deque<std::function<void()>> plugin_q_;
+    std::atomic<bool> plugin_stop_{false};
+    static const size_t kPluginMaxQueue = 16;
 
     // 命令执行 worker：单独一条线程。exec 可能跑到超时（默认 30s），
     // 放进查询队列会把进程/网络/服务页一起卡住。
@@ -304,6 +312,7 @@ private:
     static bool otaProbe(const std::string& path, const std::string& expect, std::string& out);
     bool hasOtaPending();
     void clearOtaPending();
+    void cleanupOtaPackages();
     void scheduleAgentRestart(uint32_t sid, const std::string& installed);
     void restartAgentNow();
     std::string app_prefix_;            // /opt/rtunnel/agent（由 /proc/self/exe 推导）

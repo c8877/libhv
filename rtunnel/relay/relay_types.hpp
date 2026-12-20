@@ -76,17 +76,6 @@ struct ClientState {
     std::vector<std::string> devids;       // 当前会话关联的设备（去重、仅已认证）
 };
 
-// agent 主动推来的目录树快照。大分区整盘遍历要几分钟，扫描期间每 1.2 秒推一份
-// 「截至目前」的结果，扫完再推一份 done=1；relay 按设备缓存，页面读缓存不等设备。
-struct StorageSnap {
-    std::string devid;
-    std::string key;      // mount + "\n" + path + "\n" + depth
-    std::string body;     // '\1'+gzip(JSON) 或 '\0'+JSON（与 STORAGE_DATA 的约定一致）
-    bool        done = false;
-    uint32_t    gen = 0;  // 重扫代数：管理面据此丢弃上一轮的半截结果
-    uint64_t    ts_ms = 0;
-};
-
 // 一条转发流的只读快照
 struct StreamState {
     std::string c_devid;

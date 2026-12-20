@@ -22,6 +22,7 @@
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <dirent.h>
 
 // ---------------------------------------------------------------- OTA 安装
 // 部署包：gzip(tar)，内含 manifest.json + install.sh + bin + service + etc。
@@ -199,6 +200,90 @@ static int otaRunInstaller(const std::string& prefix, const std::string& pkgdir,
     return WEXITSTATUS(status);
 }
 
+// 本次 OTA 安装包路径记在 state/ota-pkg：新版本确认生效后删除，避免每次升级都在
+// 设备上留下一份完整的升级包（历史版本还会越积越多）。
+static std::string otaStatePath(const std::string& prefix) {
+    return prefix + "/state/ota-pkg";
+}
+
+static std::string otaReadPackagePath(const std::string& prefix) {
+    std::string p = otaStatePath(prefix);
+    FILE* fp = fopen(p.c_str(), "r");
+    if (!fp) return std::string();
+    char line[1024] = {0};
+    bool got = fgets(line, sizeof(line), fp) != NULL;
+    fclose(fp);
+    if (!got) return std::string();
+    std::string s(line);
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
+    return s;
+}
+
+static void otaRecordPackagePath(const std::string& prefix, const std::string& path) {
+    std::string p = otaStatePath(prefix);
+    std::string tmp = p + ".tmp";
+    FILE* fp = fopen(tmp.c_str(), "w");
+    if (!fp) return;
+    bool ok = fprintf(fp, "%s\n", path.c_str()) > 0 && fflush(fp) == 0 && fsync(fileno(fp)) == 0;
+    if (fclose(fp) != 0) ok = false;
+    if (!ok) {
+        unlink(tmp.c_str());
+        return;
+    }
+    if (rename(tmp.c_str(), p.c_str()) != 0) unlink(tmp.c_str());
+}
+
+static bool otaPathUnder(const std::string& path, const std::string& root) {
+    if (root.empty()) return false;
+    std::string r = root;
+    while (r.size() > 1 && r.back() == '/') r.pop_back();
+    if (path.size() <= r.size() || path.compare(0, r.size(), r) != 0) return false;
+    return path[r.size()] == '/';
+}
+
+// 删除一个 OTA 包文件，并清掉变空的 <arch>/<version> 目录（不删 packages/agent 本身）。
+static void otaRemovePackageFile(const std::string& path, const std::string& file_dir) {
+    if (path.empty() || !otaPathUnder(path, file_dir)) return;
+    unlink(path.c_str());
+    std::string stop = file_dir;
+    while (stop.size() > 1 && stop.back() == '/') stop.pop_back();
+    stop += "/packages/agent";
+    std::string cur = path;
+    for (int i = 0; i < 2; ++i) {
+        size_t sl = cur.find_last_of('/');
+        if (sl == std::string::npos) break;
+        cur.resize(sl);
+        if (cur.size() <= stop.size()) break;
+        if (rmdir(cur.c_str()) != 0) break;
+    }
+}
+
+// 清理 file_dir/packages/agent 下历史 OTA 包：只保留 keep_path 所在版本目录（尚未确认的本次包）。
+static void otaPrunePackages(const std::string& file_dir, const std::string& keep_path) {
+    std::string root = file_dir;
+    while (root.size() > 1 && root.back() == '/') root.pop_back();
+    std::string dir = root + "/packages/agent";
+    DIR* d = opendir(dir.c_str());
+    if (!d) return;
+    std::string keep_name;
+    if (otaPathUnder(keep_path, dir)) {
+        std::string rest = keep_path.substr(dir.size() + 1);
+        size_t sl = rest.find('/');
+        keep_name = sl == std::string::npos ? rest : rest.substr(0, sl);
+    }
+    int removed = 0;
+    struct dirent* de;
+    while ((de = readdir(d)) != nullptr) {
+        std::string n = de->d_name;
+        if (n == "." || n == "..") continue;
+        if (!keep_name.empty() && n == keep_name) continue;
+        rtopkg::removeTree(dir + "/" + n);
+        ++removed;
+    }
+    closedir(d);
+    if (removed > 0) logf_("[agent] ota: cleaned %d old package(s) under %s", removed, dir.c_str());
+}
+
 bool AgentApp::hasOtaPending() {
     if (app_prefix_.empty()) return false;
     return access((app_prefix_ + "/state/pending").c_str(), F_OK) == 0;
@@ -220,7 +305,25 @@ void AgentApp::clearOtaPending() {
     std::string target = (t1 != std::string::npos && t2 != std::string::npos) ? s.substr(t1 + 1, t2 - t1 - 1) : std::string();
     // 只有当前进程就是 pending 里的新版本才清；回滚后的旧进程要留给 boot-check 判断
     if (target.empty() || otaBaseName(self_path) != target) return;
-    if (unlink(p.c_str()) == 0) logf_("[agent] ota pending cleared (%s)", target.c_str());
+    if (unlink(p.c_str()) == 0) {
+        logf_("[agent] ota pending cleared (%s)", target.c_str());
+        // 新版本已确认生效（helper 握手通过并连上 relay）：本次 OTA 包不再需要，
+        // 保留它只会让设备每次升级多占一份 2-3MB。回退靠 A/B 槽里的旧二进制，不靠包。
+        std::string pkg = otaReadPackagePath(app_prefix_);
+        if (!pkg.empty()) {
+            otaRemovePackageFile(pkg, file_dir);
+            unlink(otaStatePath(app_prefix_).c_str());
+            logf_("[agent] ota: removed package %s", pkg.c_str());
+        }
+    }
+}
+
+void AgentApp::cleanupOtaPackages() {
+    if (file_dir.empty()) return;
+    std::string keep;
+    // 还在待确认/回滚状态时保留本次包，避免重试时重新传输；确认后全部清掉。
+    if (hasOtaPending()) keep = otaReadPackagePath(app_prefix_);
+    otaPrunePackages(file_dir, keep);
 }
 
 void AgentApp::onReady() {
@@ -234,8 +337,9 @@ void AgentApp::onReady() {
         }
     }
     ota_connected_ = true;
-    sendSysinfo();
     clearOtaPending();
+    cleanupOtaPackages();
+    sendSysinfo();
     // 自更新：开启 auto_update 时上线立即检查一次，之后每 10 分钟再问一次；
     // relay 匹配仓库新包后仍走标准 OTA 任务下发，失败由 boot-check 回滚。
     sendOtaCheck();
@@ -461,6 +565,8 @@ void AgentApp::handleOtaApply(const rtnp::Frame* f) {
             return;
         }
         ack(true, "verified", "");
+        // 先记下包路径：新版本确认后据此删除本次升级包（重启后由新进程读）。
+        otaRecordPackagePath(app_prefix_, path);
 
         std::string log;
         int rc = otaRunInstaller(app_prefix_, pkgroot, m.variant, version, otaUnderSystemd(), log);

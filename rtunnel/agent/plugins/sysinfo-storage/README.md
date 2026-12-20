@@ -8,14 +8,14 @@
   「文件」页签的 `FileManagerCard` + `fs-ui`（同一组件、同一 `fs` WS 通道、同一权限），
   不存在第二套文件界面。文件管理支持 Shift 点击复选框范围选中。
 
+目录占用统计入口已移除（文件管理器按需统计目录大小），插件不再维护后台扫描线程与快照推送。
+
 ## op
 
 | op | 权限 | 说明 |
 |---|---|---|
-| `mounts` | 读 | 挂载点容量（statvfs） |
-| `tree` | 读 | 取当前统计快照；`force` 重扫，`ensure` 只让任务跑起来（接口调用保留，页面不再展示） |
-| `cancel` | 读 | 取消目录占用扫描 |
-| `push` | 读 | 取一份有新内容的快照，核心压缩后推送 |
+| `about` | 读 | 插件说明 |
+| `mounts` | 读 | 挂载点容量（`/proc/mounts` + `statvfs`） |
 
 ## 调用路径
 
@@ -27,9 +27,3 @@ rtunnel-relay ──► rtunnel-agent ──► dlopen(libsysinfo-storage.so)
                                         ├─ mounts：/proc/mounts + statvfs
                                         └─ fs 卡片：宿主 FileManagerCard（走 fs 通道）
 ```
-
-## 缓存
-
-- 统计快照超过 5 分钟视为过期，下次请求自动重扫（接口路径）。
-- 结果落盘在插件数据目录 `state/storage/*.json`，升级或重启后不必重扫。
-- 同时只跑一个扫描任务，没人再问的任务 2 分钟后自动取消。

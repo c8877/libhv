@@ -70,7 +70,15 @@ void AgentApp::loadConfig() {
     fclose(fp);
     auto j = nlohmann::json::parse(js, nullptr, false);
     if (j.is_discarded() || !j.is_object()) {
-        logf_("[agent] config file %s is not valid json, using command line options", config_file.c_str());
+        // 解析失败时保留一份 .bad 供人工恢复，并明确告警，不要无提示回退。
+        std::string bad = config_file + ".bad";
+        FILE* bf = fopen(bad.c_str(), "w");
+        if (bf) {
+            fwrite(js.data(), 1, js.size(), bf);
+            fclose(bf);
+        }
+        logf_e_("[agent] config file %s is not valid json; backed up to %s, using command line options",
+                config_file.c_str(), bad.c_str());
         return;
     }
     config_loaded = true;
@@ -196,29 +204,52 @@ void AgentApp::loadConfig() {
 // saveConfig 永远失败 —— 表现为 ack 里 persisted=false，设备重启后
 // 能力配置与 relay 地址列表全部回退。
 static bool writeConfigFile(const std::string& path, const std::string& body) {
-    FILE* fp = fopen(path.c_str(), "w");
-    if (fp != nullptr) {
-        bool ok = fwrite(body.data(), 1, body.size(), fp) == body.size();
-        if (ok) ok = fflush(fp) == 0;
-        if (ok) ok = fsync(fileno(fp)) == 0;
-        if (fclose(fp) != 0) ok = false;
-        if (ok) return true;
-        // 原地写失败就把文件留成半截？再尝试临时文件路径（目录可写时可用）
+    // 首选：同目录临时文件 + fsync + rename（原子替换，断电不会留下半截 JSON）。
+    // 旧设备上 /opt/data/etc 是 root:rtunnel 0750（运行用户无目录写权限），
+    // 临时文件建不出来时退回原地写并 fsync，至少保证数据落盘。
+    struct stat old_st {};
+    bool had_old = stat(path.c_str(), &old_st) == 0;
+    std::string tmp = path + ".tmp." + std::to_string((long)getpid());
+    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0640);
+    if (fd >= 0) {
+        if (had_old) {
+            fchmod(fd, old_st.st_mode & 0777);
+            if (geteuid() == 0) fchown(fd, old_st.st_uid, old_st.st_gid);
+        }
+        bool ok = true;
+        size_t off = 0;
+        while (off < body.size()) {
+            ssize_t n = write(fd, body.data() + off, body.size() - off);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) { ok = false; break; }
+            off += (size_t)n;
+        }
+        if (ok && fsync(fd) != 0) ok = false;
+        if (close(fd) != 0) ok = false;
+        if (!ok) {
+            unlink(tmp.c_str());
+            return false;
+        }
+        if (rename(tmp.c_str(), path.c_str()) != 0) {
+            unlink(tmp.c_str());
+            return false;
+        }
+        size_t slash = path.find_last_of('/');
+        std::string dir = slash == std::string::npos ? std::string(".") : path.substr(0, slash);
+        int dfd = open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dfd >= 0) {
+            fsync(dfd);
+            close(dfd);
+        }
+        return true;
     }
-    std::string tmp = path + ".tmp";
-    fp = fopen(tmp.c_str(), "w");
+    FILE* fp = fopen(path.c_str(), "w");
     if (fp == nullptr) return false;
     bool ok = fwrite(body.data(), 1, body.size(), fp) == body.size();
-    fclose(fp);
-    if (!ok) {
-        unlink(tmp.c_str());
-        return false;
-    }
-    if (rename(tmp.c_str(), path.c_str()) != 0) {
-        unlink(tmp.c_str());
-        return false;
-    }
-    return true;
+    if (ok) ok = fflush(fp) == 0;
+    if (ok) ok = fsync(fileno(fp)) == 0;
+    if (fclose(fp) != 0) ok = false;
+    return ok;
 }
 
 bool AgentApp::saveConfig() {

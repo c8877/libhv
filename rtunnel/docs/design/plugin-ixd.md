@@ -253,4 +253,4 @@ idle → confirming（可选）→ running → ok
 - [ ] 390px 下主操作首屏可达，不出现横向溢出。
 
 对应实现：`components/plugin/PluginCards.vue`（键盘、回执、暂停、取消）、
-`agent/storage_jobs.cpp`（`Jobs::cancel`）、`plugins/sysinfo-storage`（`cancel` op）。
+目录占用统计已移除（文件管理器按需统计目录大小），不再有独立的扫描任务/取消 op。

@@ -270,6 +270,35 @@ int main(int argc, char** argv) {
               "只保留最新 3 个插件版本并删除旧版本目录");
     }
 
+    // 插件文件完整性：manifest 的 sha256 与 .so 不一致时拒绝加载该版本
+    if (argc > 2) {
+        std::string pkg = slurp(argv[2]);
+        if (!pkg.empty()) {
+            rtplug::unload("sysop-host", err);
+            std::string oid, over;
+            err.clear();
+            CHECK(rtplug::install("renamed-pkg.tar.gz", pkg, err, &oid, &over) && !over.empty(),
+                  "安装用于校验测试的版本");
+            std::string vdir = primary + "/sysop-host/versions/" + over;
+            std::string sofile = vdir + "/libsysop-host.so";
+            FILE* f = fopen(sofile.c_str(), "ab");
+            if (f) {
+                fputc(0, f);
+                fclose(f);
+            }
+            rtplug::rescan();
+            rtplug::PluginInfo pinfo;
+            rtplug::get("sysop-host", pinfo);
+            bool still = false;
+            for (auto& v : pinfo.versions)
+                if (!v.builtin && v.version == over) still = true;
+            CHECK(!still && pinfo.error.find("sha256") != std::string::npos,
+                  "篡改 .so 后 sha256 校验失败并拒绝该版本");
+            rmrf(vdir);
+            rtplug::rescan();
+        }
+    }
+
     // 清理
     rmrf(dir);
     printf("%s\n", failures ? "plugin host test FAILED" : "plugin host test passed");

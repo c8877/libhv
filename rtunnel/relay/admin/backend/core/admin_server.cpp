@@ -2,7 +2,6 @@
 #include "common/http_encoding.hpp"
 #include "web/admin_tls.hpp"
 #include "core/admin_util.hpp"
-#include "device/storage_cache.hpp"
 #include "deploy/agent_upgrade.hpp"
 #include "web/admin_web_assets.hpp"
 #include "common/logging.hpp"
@@ -276,20 +275,6 @@ int AdminServer::start(const AdminConfig& cfg) {
                             core_->bus.publish(type, e.dump());
                         }
                     }
-                }
-            }
-            long long now = AdminDb::nowMs();
-            // 目录树快照：agent 扫描中每 1.2s 推一份，取回后进管理面缓存，页面轮询直接读内存。
-            // 和事件同一个 500ms 节拍，不再为它单开线程。
-            if (relay_ != nullptr) {
-                std::vector<StorageSnap> snaps;
-                callRelay([this, &snaps]() {
-                    relay_->takeStorageSnapshots(snaps);
-                    return std::string("1");
-                });
-                if (!snaps.empty()) {
-                    for (const auto& s : snaps) storage_cache::put(s, now);
-                    storage_cache::prune(now);
                 }
             }
         }

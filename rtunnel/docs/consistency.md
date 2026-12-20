@@ -895,6 +895,9 @@ PY
   存储插件的「文件」分组改为 `{"type":"fs"}` 卡片，由宿主 `PluginCards.vue` 直接渲染设备详情
   「文件」页签同一个 `FileManagerCard`（`sys`/`canFileEdit`/本地页 WS 地址从 DeviceView→PluginView→
   PluginCards 透传），组件与 `fs-ui` 只有一份；`sysinfo-storage` 升到 1.3.12。
+  （2026-12-19 续）目录占用统计的页面已删，后端链路一并清掉：插件去掉 `tree/cancel/push` op 与
+  `storage_jobs`/`storage_service`、agent 去掉 `STORAGE_REQ`/`STORAGE_SNAP` 与 `/api/v1/storage/tree`、
+  relay 去掉 `/api/v1/agents/:devid/storage` 与 `storage_cache`；`sysinfo-storage` 1.3.15。
   同时修复 `fs-ui` 嵌入模式固定高度导致的页内二次滚动：inline 窗口高度自适应、`.tablewrap`
   不再内部滚动（全屏模式仍保留视口填满滚动）。
   回归：`admin/plugin-storage` 验证插件页嵌入同一个文件管理器（出现 `#viewToggle` 与 `/a.txt`，

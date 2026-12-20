@@ -84,19 +84,6 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报�
   `POST .../procs/signal {pid,signal}`：扫 `/proc/<pid>/*`，CPU 首次 300ms 双采样，
   之后用累计 CPU 时间差。PID 1 与 agent 自身拒绝发信号。查看要 `device.proc.read`，
   信号要 `device.proc.signal`。
-- `GET /api/v1/agents/{devid}/storage?mount=/&path=&depth=`：只回 `path` 下 `depth` 层内节点，
-  展开再按路径请求。node = `{p,b,n,d,m,t,c}`（路径/字节/文件数/子目录数/修改时间/类型/还有子项）；
-  `t` 为 `d`/`f`/`o`（小文件聚合）。文件只回 ≥64KB 的，其余按目录聚合。
-  **数字直接取自 `du`**（`du -skx`，`depth=1` 时等价于 `du -sh <path>/*`）：按块计、
-  不跨分区、硬链接只算一次，和设备上跑 du 的结果一致；`depth>1` 用
-  `du --max-depth` 取目录、`find -size +64k` 取大文件，所以父项会比子项之和多出
-  各级目录自身占的块。跳过无权限目录并回报给页面，权限复用 `device.view`。
-  大分区不再「限时 20s 扫一小段」：请求只触发/读取后台任务并立即返回当前快照
-  （`state=starting|queued|running|done`），du 在 `rtagent-scan` 线程里继续，
-  agent 通过 `STORAGE_SNAP` 每 1.2s 把进度推给 relay，页面轮询拿进度。单次上限
-  600s；扫完的结果写 `<prefix>/state/storage/*.json`，重启后直接复用。
-  同一 `mount/path/depth` 只跑一个任务，结果超过 5 分钟自动重扫（`force=1` 立即重扫）；
-  超过 2 分钟没人再请求则取消，避免关掉页面后空转。
 - `GET /api/v1/agents/{devid}/diag`：返回 `application/gzip` 诊断包（sysinfo、dmesg、
   journal 500 行、`ip addr/route`、`ss -s`、服务列表、前 30 进程、网络快照、本机配置），
   上限 8MB，权限 `device.diag`。
@@ -145,10 +132,10 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报�
   TTL 120s，关掉页面约 2 分钟后停止预热，服务列表不用等 `systemctl` 首次全量扫描
   （单核设备约 4s）。
 - HTTP：`GET /`、`/api/v1/sysinfo`、`/api/v1/procs`、`/api/v1/net`、`/api/v1/metrics`、
-  `/api/v1/storage/tree`、`/api/v1/plugin`（插件 op）、`/api/v1/health`；文件走
+  `/api/v1/plugin`（插件 op）、`/api/v1/health`；文件走
   `GET /ws/fs`。旧的 `/api/v1/sysop` 已删除，服务、网络、账号、外设等运维能力只有插件一条路
   （`/api/v1/plugin?op=plugin_call[_write]`）。
-- 可能阻塞的接口（进程/网络/存储/诊断）用异步 handler 交给 `hv::async`，采集在共享 worker
+- 可能阻塞的接口（进程/网络/诊断）用异步 handler 交给 `hv::async`，采集在共享 worker
   串行执行，不占 HTTP IO 线程。
 - 页面与 `fs-ui.js`/`table-ui.js`/`cm-editor.bundle.js` 构建时压成 gzip
   以字节数组嵌入，运行时直接发压缩体；响应支持 `Accept-Encoding` 协商并带
@@ -168,8 +155,7 @@ relay 通过 `SYSINFO_REQ(0x19)` / `SYSINFO(0x1A)` 采集：设备上线时报�
 |---|---|---|
 | 主事件循环 | 启动 | 隧道帧、定时器、所有 agent 状态 |
 | 查询 worker（`rtagent-query`） | 首次进程/网络/诊断请求；web 版本地页预热 | 进程双采样、网络/IPC 快照、诊断包 |
-| 阻塞 worker（`rtagent-work`） | 首次服务列表 | systemctl/journalctl 与文件仓库收尾共用一个线程，服务优先 |
-| 扫描 worker（`rtagent-scan`） | 首次请求分区目录统计 | 跑 `du` 统计整盘，单独一条线程；同一时间只跑一个任务，其余排队，进度每 1.2s 推 relay |
+| 插件/运维 worker（`rtagent-plugin`） | 首次插件调用或运维请求 | 串行执行 systemctl/nmap/helper 提权/diag，与进程/网络快照查询分开 |
 | nmap worker（`rtagent-nmap`） | 首次 nmap 场景扫描 | 一次扫描可能几分钟，单独一条线程、队列深度 2，不与进程/网络/存储/exec 排队 |
 | HTTP IO | 启用 `--local-web` | 本地页与 WebSocket |
 | `hv::async` | 首个异步接口请求 | 进程/网络/存储接口，上限 4、空闲 15s 退出 |
@@ -237,7 +223,7 @@ RSS 里约 5–6 MB 是可回收文件页（二进制、libc/libstdc++/libcrypto
 （当前 1.2.x），仓库可保留旧版本做回滚；写插件的完整流程见
 [`../design/plugin-dev.md`](../design/plugin-dev.md)。agent 启动时从 `<二进制目录>/../plugins` 与 `/opt/data/plugins` 加载；
 核心不再链接这些实现，`rtsysop::run` 按 op 归属转发，`/api/v1/procs`、`/api/v1/net`、
-`/api/v1/storage/tree` 与 PROC_REQ/NET_REQ/STORAGE_REQ 经 `sysinfo_bridge.cpp` 走插件。ABI、版本目录、生命周期与界面 schema 见
+PROC_REQ/NET_REQ 经 `sysinfo_bridge.cpp` 走插件。ABI、版本目录、生命周期与界面 schema 见
 [`../design/agent-plugins.md`](../design/agent-plugins.md)。
 
 - 版本目录：`/opt/data/plugins/<id>/versions/<ver>/`，`current` 指向激活版本；

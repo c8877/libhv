@@ -449,6 +449,15 @@ bool doLoad(const std::string& id, std::shared_ptr<Entry> e, std::string& err) {
         e->info.error = err;
         return false;
     }
+    // 加载前复验 .so 的 sha256：防止扫描后文件被替换（设备文件目录对运行用户可写）。
+    if (!e->info.sha256.empty()) {
+        std::string got = rtutil::sha256File(e->info.path);
+        if (got.empty() || got != e->info.sha256) {
+            err = "插件文件校验失败（sha256 不一致）";
+            e->info.error = err;
+            return false;
+        }
+    }
     void* h = dlopen(e->info.path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!h) {
         err = std::string("dlopen 失败: ") + dlerror();
@@ -705,6 +714,14 @@ void scanLocked() {
             v.sha256 = rtutil::sha256File(dv.so);
             v.changelog = changelog;
             v.builtin = dv.builtin;
+            // 安装包写入的 manifest 带 .so 的 sha256：扫描时复验，文件被替换/损坏就跳过该版本。
+            std::string want_sha = m.value("sha256", std::string());
+            if (!want_sha.empty() && want_sha != v.sha256) {
+                logf_w_("[plugin] %s %s sha256 校验失败，跳过该版本", id.c_str(), ver.c_str());
+                if (e->info.error.empty())
+                    e->info.error = "插件文件校验失败（" + ver + " sha256 不一致）";
+                continue;
+            }
             if (m.contains("installed_at") && m["installed_at"].is_number())
                 v.installed_at = m["installed_at"].get<long long>();
             else if (isFile(dv.so)) {
@@ -1293,6 +1310,7 @@ bool install(const std::string& filename, const std::string& data, std::string& 
         return false;
     }
     chmod(so_path.c_str(), 0755);
+    const std::string so_sha = rtutil::sha256File(so_path);
     std::string doc = pkg.doc;
     if (doc.empty() && probed.has_doc) doc = "";  // 描述符里的 doc 由插件在运行时提供
     if (!doc.empty()) writeAll(vdir + "/README.md", doc);
@@ -1310,6 +1328,7 @@ bool install(const std::string& filename, const std::string& data, std::string& 
     mf["changelog"] = m.value("changelog", std::string());
     mf["default_enabled"] = m.value("default_enabled", 1);
     mf["built"] = m.value("built", std::string());
+    mf["sha256"] = so_sha;
     mf["installed_at"] = nowMs();
     writeAll(vdir + "/plugin.json", mf.dump(2));
 
@@ -1335,7 +1354,7 @@ bool install(const std::string& filename, const std::string& data, std::string& 
         v.version = version;
         v.dir = vdir;
         v.path = so_path;
-        v.sha256 = rtutil::sha256File(so_path);
+        v.sha256 = so_sha;
         v.changelog = mf.value("changelog", std::string());
         v.installed_at = nowMs();
         v.builtin = false;

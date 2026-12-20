@@ -14,7 +14,6 @@
 #include "fs_session.hpp"
 #include "net_service.hpp"
 #include "proc_service.hpp"
-#include "storage_service.hpp"
 #include "exec_service.hpp"
 #include "plugin/plugin_manager.hpp"
 #include "root_helper.hpp"

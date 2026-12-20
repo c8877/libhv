@@ -4,7 +4,7 @@
 // 与 relay 管理台的设备详情同源：
 //   GET /                      设备页（概览/存储/文件/服务/进程/网络/监控/串口/能力）
 //   GET /api/v1/sysinfo        系统快照，loop 线程生成、HTTP 线程只读
-//   GET /api/v1/procs|net|metrics|storage/tree   按需查询，走共享 worker
+//   GET /api/v1/procs|net|metrics   按需查询，走共享 worker
 //   GET /ws/fs                 文件管理 WebSocket
 // 页面打开时会续期进程与服务预热（requestWarm），关闭后自动停止。
 

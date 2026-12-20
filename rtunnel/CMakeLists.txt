@@ -89,7 +89,6 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_query.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/admin_db_plugin_meta.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/plugin_meta.cpp
-    ${RTUNNEL_ADMIN_BACKEND}/device/storage_cache.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_exec.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_upgrade.cpp
     ${RTUNNEL_ADMIN_BACKEND}/device/agent_routes.cpp
@@ -392,7 +391,7 @@ endforeach()
 # 只读采集插件：进程/网络/分区/监控。核心不再链接这些实现，统一经桥接转插件。
 rtunnel_add_plugin(sysinfo-proc agent/proc_service.cpp)
 rtunnel_add_plugin(sysinfo-net agent/net_service.cpp)
-rtunnel_add_plugin(sysinfo-storage agent/storage_service.cpp agent/storage_jobs.cpp)
+rtunnel_add_plugin(sysinfo-storage)
 rtunnel_add_plugin(sysinfo-metrics)
 
 # 局域网：发现（内置 TCP/nmap 快扫）与 nmap 场景扫描。

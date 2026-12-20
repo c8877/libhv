@@ -115,11 +115,8 @@ enum Type : uint8_t {
     DIAG_INFO      = 0x3B,   // C→B：str json {ok,name,size,sha256,error}；sid 回显
     DIAG_DATA      = 0x3C,   // C→B：原始字节（顺序拼接）；sid 回显
     DIAG_END       = 0x3D,   // C→B：str json {ok,size,sha256,error}；sid 回显
-    STORAGE_REQ    = 0x3E,   // B→C：str json {mount,path,depth,force}；sid=请求号。
                              //   新 agent 只负责「确保后台任务在跑」，立即回当前快照
-    STORAGE_INFO   = 0x3F,   // C→B：str json {ok,mount,total_kb,used_kb,...,error}；sid 回显
     STORAGE_DATA   = 0x40,   // C→B：原始字节，首字节 \\1=gzip / \\0=明文，顺序拼接；sid 回显
-    STORAGE_END    = 0x41,   // C→B：str json {ok,size,error}；sid 回显
     RELAY_LIST     = 0x42,   // B→C：str json {servers,rev,allow_leave}；连接级
     RELAY_LIST_ACK = 0x43,   // C→B：str json {ok,rev,count,current,switching,error}
     EXEC_REQ       = 0x44,   // B→C：str json {argv,cwd,timeout_ms,max_bytes}；sid=请求号，不经过 shell
@@ -129,7 +126,6 @@ enum Type : uint8_t {
     // C→B：大分区后台扫描主动上报。分块是 u32 gen + u16 part + u16 total +
     //       u8 flags(bit0=gzip,bit1=done) + str key + bytes chunk，按 key 组装，gen 变了就重来。
     // 只在扫描中/完成时推，relay 按设备缓存，页面直接读 relay 不用等设备。
-    STORAGE_SNAP   = 0x4B,
     SYSOP_REQ      = 0x4C,   // B→C：str json {op,params}；sid=请求号
     SYSOP_INFO     = 0x4D,   // C→B：str json {ok,op,data|error}；sid 回显
     // A→B：空载荷或 str json {q,offset,limit}；只返回该接入账号有权访问的在线设备

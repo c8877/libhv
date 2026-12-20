@@ -329,7 +329,7 @@ void AgentApp::handleDiagReq(const rtnp::Frame* f) {
         auto j = json::parse(req, nullptr, false);
         if (!j.is_discarded() && j.is_object()) rj = j;
     }
-    if (!querySubmit([this, sid, rj]() {
+    if (!pluginSubmit([this, sid, rj]() {
             std::string name, sha, err;
             std::string body = buildDiagBundle(rj, name, sha, err);
             ChunkPost* p = new ChunkPost;

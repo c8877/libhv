@@ -1070,20 +1070,6 @@ export const DOCS = [
     resp: `{ "ts": 1763349000123, "scope": "tcp", "cached": false, "summary": { "tcp": 12, "udp": 6, "unix": 41, "ipc": 3 }, "tcp": { "total": 12, "listening": 5, "connected": 6, "entries": [{ "local_addr": "0.0.0.0", "local_port": 22, "remote_addr": "0.0.0.0", "remote_port": 0, "state": "LISTEN", "pid": 812, "comm": "sshd" }] } }`,
   },
   {
-    group: 'device', method: 'GET', path: '/api/v1/agents/:devid/storage', minRole: 'viewer',
-    summary: '分区与目录占用（按挂载点/路径/层级）',
-    params: [
-      { name: 'devid', in: 'path', desc: '设备 ID' },
-      { name: 'mount', in: 'query', desc: '挂载点，默认 /' },
-      { name: 'path', in: 'query', desc: '相对挂载点的子目录，省略=列分区根' },
-      { name: 'depth', in: 'query', desc: '相对 path 的回传层级，默认 1，最大 64' },
-      { name: 'force', in: 'query', desc: '1=跳过 60s 缓存重新扫描' },
-    ],
-    note: 'path 必须落在 mount 内；同一参数 60s 内复用上次结果，force=1 重扫；大目录返回 gzip（按 Accept-Encoding），最多等 30s',
-    curl: `curl -sS --compressed -H "Authorization: Bearer $ATK" \\\n     "$RT/api/v1/agents/mp135/storage?mount=/&depth=1"`,
-    resp: `{ "ok": true, "mount": "/", "total_kb": 7456000, "used_kb": 2310000, "nodes": [{ "name": "root", "path": "/", "size_kb": 2310000, "children": 18 }] }`,
-  },
-  {
     group: 'device', method: 'POST', path: '/api/v1/agents/:devid/power', minRole: 'manager',
     summary: '设备重启 / 关机',
     params: [
