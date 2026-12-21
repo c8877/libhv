@@ -203,7 +203,8 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   并 `++inflight`（中间不能有窗口，否则空闲回收会 dlclose 掉正在调用的代码）。
   每 30s `reapIdle()` 卸载「已加载 && `inflight==0` && `pins==0` && 租约到期 && 空闲超
   `idle_ttl_ms`（默认 5 分钟）&& `rt_plugin_busy()` 为 0」的插件，只 `doUnload`、**不动
-  enabled 与状态文件**。relay 用 `PLUGIN_LEASE`(0x54) 按 plugin-rpc 订阅续租；插件流
+  enabled 与状态文件**。`doUnload` 在放掉 `e->mu` 之后调 `malloc_trim(0)`（glibc）：
+  dlclose 后堆空闲页不会自动还给系统，不 trim 的话卸载后 RSS 不降。relay 用 `PLUGIN_LEASE`(0x54) 按 plugin-rpc 订阅续租；插件流
   （cmd/tty/monitor）打开期间 `pin` 住。`RTUNNEL_PLUGIN_EAGER=1` / `RTUNNEL_PLUGIN_IDLE_TTL_MS`
   可回退/调参。插件内存状态跨卸载就没了（metrics 环形缓冲在 `shutdown` 落盘、重载读回），
   有长任务的插件必须导出 `rt_plugin_busy`（如 `lan-nmap`）。前端按 `enabled` 判断可用性，

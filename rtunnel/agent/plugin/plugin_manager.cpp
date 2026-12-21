@@ -37,6 +37,9 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 
 using nlohmann::json;
 
@@ -552,26 +555,36 @@ bool doLoad(const std::string& id, std::shared_ptr<Entry> e, std::string& err) {
 }
 
 void doUnload(std::shared_ptr<Entry> e) {
-    std::unique_lock<std::mutex> lk(e->mu);
-    if (!e->info.loaded) {
+    bool unloaded = false;
+    {
+        std::unique_lock<std::mutex> lk(e->mu);
+        if (!e->info.loaded) {
+            e->dropping = false;
+            return;
+        }
+        e->dropping = true;
+        if (e->cv.wait_for(lk, std::chrono::milliseconds(kUnloadWaitMs), [&] { return e->inflight == 0; })) {
+            if (e->shutdown) e->shutdown();
+            if (e->handle) dlclose(e->handle);
+            e->handle = nullptr;
+            e->invoke = nullptr;
+            e->streamfn = nullptr;
+            e->freefn = nullptr;
+            e->shutdown = nullptr;
+            e->busyfn = nullptr;
+            e->info.loaded = false;
+            unloaded = true;
+            logf_("[plugin] 已卸载 %s", e->info.id.c_str());
+        }
         e->dropping = false;
-        return;
+        e->cv.notify_all();
     }
-    e->dropping = true;
-    if (e->cv.wait_for(lk, std::chrono::milliseconds(kUnloadWaitMs), [&] { return e->inflight == 0; })) {
-        if (e->shutdown) e->shutdown();
-        if (e->handle) dlclose(e->handle);
-        e->handle = nullptr;
-        e->invoke = nullptr;
-        e->streamfn = nullptr;
-        e->freefn = nullptr;
-        e->shutdown = nullptr;
-        e->busyfn = nullptr;
-        e->info.loaded = false;
-        logf_("[plugin] 已卸载 %s", e->info.id.c_str());
-    }
-    e->dropping = false;
-    e->cv.notify_all();
+#if defined(__GLIBC__)
+    // dlclose 只把插件的代码与数据摘掉，glibc 的堆不会把空闲页还给系统，
+    // 表现为卸载后 RSS 不降。空闲回收的目的就是让出内存，所以卸载后主动 trim 一次
+    // （毫秒级，每个插件最多每 5 分钟一次）。必须在放掉 e->mu 之后做。
+    if (unloaded) malloc_trim(0);
+#endif
 }
 
 std::shared_ptr<Entry> findEntry(const std::string& id) {
