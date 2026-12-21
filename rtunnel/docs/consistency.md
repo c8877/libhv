@@ -655,7 +655,7 @@ PY
 | 管理台自签证书 | OpenSSL X509 API 直接生成、自动采集 SAN、到期续签 | 不依赖外部 `openssl` CLI/mkcert（静态单文件、设备可能无 CLI），框架本身是 OpenSSL（`web/admin_tls.cpp:1-2,197-242,282`） |
 | AI 对话流式解析 | `AiChat.vue` 用 `fetch` + `getReader` 解析 SSE | EventSource 不支持 POST body、自定义头和 AbortController；解析约 40 行（`components/AiChat.vue:711-760`） |
 | 插件 schema 渲染 | `PluginCards.vue` 按 JSON schema 渲染 table/form/kv/stream/tree | Element 无这类业务 schema 渲染器（含流式/树/动作卡片），通用 JSON Form 库覆盖不了 stream/tree；属产品界面协议 |
-| 阻塞 worker / 任务引擎 | `agent_workers.cpp` 用 `std::thread`+条件变量；`task_engine.hpp` 单线程分阶段推进 | 需要高/低优先级双队列、DB 持久化重试与阶段顺序；libhv `hthreadpool` 无优先级与持久化（`agent_workers.cpp:1-5`、`task_engine.hpp:1-10`） |
+| 任务引擎 | `task_engine.hpp` 单线程分阶段推进 | 需要 DB 持久化重试与阶段顺序；libhv `hthreadpool` 无持久化（`task_engine.hpp:1-10`） |
 
 ### 7.3 自研但值得收敛 / 需要决策
 

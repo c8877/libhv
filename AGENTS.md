@@ -297,8 +297,8 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - 插件 schema 原语也必须用 Element Plus 现成组件，不要自绘等价控件：卡片 `el-card`、信息展示 `el-descriptions`（`kv`）、进度/占比 `el-progress`（不确定进度用 `indeterminate`，文字用 `format`/`text-inside`）、回执与提示条 `el-alert`、底部倒计时条 `el-affix + el-alert`、分组切换 `el-segmented`、工具条 `el-form inline`、详情/表单 `el-drawer + el-descriptions/el-form`、折叠动效 `el-collapse-transition`。Element 确实没有的（chart.js 曲线、等宽输出 `pre`、自定义右键菜单）才在 `PluginCards.vue` 里保留最小封装并写明原因。
 - **禁止页内二次滚动**：页面/卡片的滚动容器只有 `.page`，`el-table` 不写 `max-height`，输出/日志 `pre` 不设 `max-height + overflow:auto`；表格统一用 `el-pagination` 每页 20 行（审计 50、用量 30），本地切片用 `shared/usePaged.js`，`npm run check:ui` 会拦截 `<el-table max-height>` 和有 `el-table` 却无 `el-pagination` 的列表页。
 - **页面轮询不用自写定时器**：页面/客户端脚本禁止直接 `setInterval`，统一用 `shared/useVisiblePoll.js`（可见才跑、卸载停止，可 `{ autoStart: false }` 手动 `start/stop/refresh`）或 `shared/usePolling.js`；`npm run check:ui` 会拦截 `pages/` 与 `client/` 下的 `setInterval`。
-- agent 的阻塞任务分两组线程（`agent_workers.cpp`）：hi×2 跑服务列表/启停/日志，lo×1 跑 unit-file 清单与目录扫描；两个队列用同一个 cv，提交时必须 `notify_all`（`notify_one` 可能唤醒空队列的那个线程，表现为界面点了没反应）。服务动作一律 `--no-block`，enable/disable/mask 加 `--no-reload` 后后台补 daemon-reload，动作成功后就地 patch 列表缓存。
-  四组池（query / plugin×4 / exec / worker）都在首次提交时按需启动，空闲超过 `kPoolIdle`（120s）自行退出并在下次提交时 join 旧线程后重建：提交必须是**先入队、再按存活计数决定拉起**，线程退出时在队列锁里 `--alive`，否则会丢唤醒（线程刚退出、任务刚入队没人处理）；不要直接检查 `thread.joinable()` 判断是否在跑。
+- agent 的阻塞任务线程池（`agent_workers.cpp`）分三组：query×1（进程/网络快照）、plugin×4（插件/运维慢操作）、exec×1（受控命令执行）。服务动作一律 `--no-block`，enable/disable/mask 加 `--no-reload` 后后台补 daemon-reload，动作成功后就地 patch 列表缓存。
+  三组池都在首次提交时按需启动，空闲超过 `kPoolIdle`（120s）自行退出并在下次提交时 join 旧线程后重建：提交必须是**先入队、再按存活计数决定拉起**，线程退出时在队列锁里 `--alive`，否则会丢唤醒（线程刚退出、任务刚入队没人处理）；不要直接检查 `thread.joinable()` 判断是否在跑。
 
 - 设备页的页签栏与面板必须是同一套权限判断（`DeviceView` 的 `TAB_PERM` / `tabAllowed`）：
   只给面板加 `v-if` 会出现「页签在、点进去空白」，用户会当成功能缺失。深链到没权限的页签

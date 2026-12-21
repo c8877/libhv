@@ -217,29 +217,6 @@ private:
     std::atomic<int> exec_alive_{0};
     static const size_t kExecMaxQueue = 4;
 
-
-    // 阻塞 worker：服务操作（高优先级）与目录扫描（低优先级）共用一个线程。
-    // 单核设备上 systemctl 与整盘遍历串行执行即可，没必要各占一个线程。
-    // 按需启动，空闲时睡在条件变量，不是周期轮询。
-    void workerStart();
-    void workerStop();
-    void workerLoop(bool high);
-    bool workerSubmit(std::function<void()> fn, bool high);
-    // 高优先级（服务列表/启停/日志）两条线程：一次 systemctl show 在单核设备上要 1–3s，
-    // 只有一条时后面排队的请求全部要等，界面上就是「翻页/排序很慢」。
-    // 低优先级（unit-file 清单、目录扫描）单独一条，避免把服务请求堵在后面。
-    static const int kWorkerHiThreads = 2;
-    std::thread worker_hi_threads_[kWorkerHiThreads];
-    std::thread worker_lo_thread_;
-    std::mutex worker_start_mu_;
-    std::mutex worker_mu_;
-    std::condition_variable worker_cv_;
-    std::deque<std::function<void()>> worker_hi_;
-    std::deque<std::function<void()>> worker_lo_;
-    std::atomic<bool> worker_stop_{false};
-    std::atomic<int> worker_alive_{0};
-    static const size_t kWorkerMaxQueue = 16;
-
     // 大分区目录统计已经搬进 sysinfo-storage 插件：扫描线程、快照缓存与落盘
     // 都在插件里，核心只通过 sysinfo_bridge 取快照、取推送。
 

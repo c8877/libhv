@@ -496,7 +496,6 @@ int AgentApp::run(int argc, char** argv) {
     }
 #endif
     hloop_run(lp);
-    workerStop();
     pluginStop();
     queryStop();
     execStop();
