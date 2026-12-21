@@ -181,6 +181,7 @@ private:
     std::condition_variable query_cv_;
     std::deque<std::function<void()>> query_q_;
     std::atomic<bool> query_stop_{false};
+    std::atomic<int> query_alive_{0};   // 在跑的空闲可退出的线程数（0 = 已全部退出）
     static const size_t kQueryMaxQueue = 16;
 
     // 插件/运维慢操作 worker：单独一条线程 + 队列。插件调用（systemctl、nmap、
@@ -198,6 +199,7 @@ private:
     std::condition_variable plugin_cv_;
     std::deque<std::function<void()>> plugin_q_;
     std::atomic<bool> plugin_stop_{false};
+    std::atomic<int> plugin_alive_{0};
     static const size_t kPluginMaxQueue = 32;
 
     // 命令执行 worker：单独一条线程。exec 可能跑到超时（默认 30s），
@@ -212,6 +214,7 @@ private:
     std::condition_variable exec_cv_;
     std::deque<std::function<void()>> exec_q_;
     std::atomic<bool> exec_stop_{false};
+    std::atomic<int> exec_alive_{0};
     static const size_t kExecMaxQueue = 4;
 
 
@@ -234,6 +237,7 @@ private:
     std::deque<std::function<void()>> worker_hi_;
     std::deque<std::function<void()>> worker_lo_;
     std::atomic<bool> worker_stop_{false};
+    std::atomic<int> worker_alive_{0};
     static const size_t kWorkerMaxQueue = 16;
 
     // 大分区目录统计已经搬进 sysinfo-storage 插件：扫描线程、快照缓存与落盘

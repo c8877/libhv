@@ -28,7 +28,8 @@
         <template #label>
           <span class="plg-tab">
             <span>{{ p.name }}</span>
-            <el-tag v-if="!p.loaded" size="small" type="info" effect="plain">{{ p.enabled ? '待命' : '已停用' }}</el-tag>
+            <!-- 未加载是按需加载的正常态，不挂标记；只有被停用才需要提示 -->
+            <el-tag v-if="!p.enabled" size="small" type="warning" effect="plain">已停用</el-tag>
           </span>
         </template>
       </el-tab-pane>
@@ -36,7 +37,7 @@
     <el-select v-else-if="plugins.length" v-model="current" class="plg-plugins-sel"
                :teleported="false" @change="onPick">
       <el-option v-for="p in plugins" :key="p.id" :value="p.id"
-                 :label="p.name + (p.loaded ? '' : (p.enabled ? '（待命）' : '（已停用）'))" />
+                 :label="p.name + (p.enabled ? '' : '（已停用）')" />
     </el-select>
 
     <!-- 手机：插件信息压成一行（版本 + 状态 + 分组下拉 + 更多），
