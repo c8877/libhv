@@ -194,6 +194,10 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   现场版本只保留最新 3 个（当前/上一个始终保留），安装与启动扫描自动删旧目录；
   支持 install(tar.gz/so)、enable/unload/reload/activate/rollback/delete_version/delete。
   `invoke` 用引用计数保护卸载，**必须先 freefn 再减 inflight**，否则 free 会落到已卸载的代码上。
+  安装是串行的（同一把 `install_mu`），暂存目录每次安装唯一（`.staging.<pid>.<seq>`）：
+  批量部署会把多个插件的安装并发丢进同一进程，共用暂存目录时后一个安装会删掉前一个的
+  `probe.so`，报「dlopen 失败: probe.so 不存在」或「plugin.json 的 id 与 .so 不一致」。
+  回归用例见 `tests/plugin_host_test.cpp` 的「多线程并发安装全部成功」。
 - **插件按需加载 + 空闲回收**：启动只扫描元数据（`probeFile`，不 `dlopen`、不调
   `rt_plugin_init`）；`call()`/`streamSpec()` 里 `ensureLoaded` 后**在同一把锁里**取函数指针
   并 `++inflight`（中间不能有窗口，否则空闲回收会 dlclose 掉正在调用的代码）。

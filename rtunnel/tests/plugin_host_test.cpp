@@ -209,6 +209,26 @@ int main(int argc, char** argv) {
         }
     }
 
+    // 并发安装同一批包：批量部署会把多个安装丢进同一进程，暂存目录必须各自唯一、
+    // 安装必须串行，否则后一个安装会删掉前一个的 probe.so（表现为 dlopen 失败或 id 不一致）
+    {
+        std::atomic<int> failed{0};
+        std::vector<std::thread> th;
+        for (int i = 0; i < 4; ++i) {
+            th.emplace_back([&]() {
+                for (int k = 0; k < 5; ++k) {
+                    std::string ierr;
+                    if (!rtplug::install("libsysop-host.so", data, ierr)) {
+                        ++failed;
+                        printf("并发安装失败: %s\n", ierr.c_str());
+                    }
+                }
+            });
+        }
+        for (auto& t : th) t.join();
+        CHECK(failed.load() == 0, "多线程并发安装全部成功");
+    }
+
     // 并发重载：调用线程不停打，主线程重载/卸载，模拟插件页一边刷卡片一边换版本
     if (argc > 3 && std::string(argv[3]) == "stress") {
         std::atomic<bool> stop{false};

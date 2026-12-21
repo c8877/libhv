@@ -17,6 +17,7 @@
 #include <dlfcn.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
@@ -1436,10 +1437,19 @@ bool install(const std::string& filename, const std::string& data, std::string& 
         err = "插件超过 32MB";
         return false;
     }
+    // 安装串行：版本目录、current 软链与状态文件都不允许两个安装并发改写。
+    static std::mutex install_mu;
+    std::lock_guard<std::mutex> install_lk(install_mu);
+
     Package pkg;
     if (!preparePackage(filename, data, pkg, err)) return false;
 
-    std::string staging = g_cfg.primary_dir + "/.staging." + std::to_string(getpid());
+    // 暂存目录必须每次安装唯一：批量部署会把多个插件的安装并发丢进同一进程，
+    // 共用 .staging.<pid> 时后开始的安装会把先开始的 probe.so 删掉/覆盖，
+    // 表现为「dlopen 失败: probe.so 不存在」或「plugin.json 的 id 与 .so 不一致」。
+    static std::atomic<unsigned> staging_seq{0};
+    std::string staging = g_cfg.primary_dir + "/.staging." + std::to_string(getpid()) + "." +
+                          std::to_string(staging_seq.fetch_add(1));
     rmrf(staging);
     if (!rtfs::mkdirs(staging)) {
         err = "无法创建插件暂存目录 " + staging + "（检查 " + g_cfg.primary_dir + " 的权限/属主）";
