@@ -28,8 +28,8 @@ API Token，见 `../docs/agent/ota.md`。
 |---|---|
 | 1 提交 | `git commit`（钩子把 `HV_VERSION_PATCH` +1） |
 | 2 前端 | 改过管理台先 `(cd rtunnel/relay/admin/web && npm run build)`；改过 client 控制台跑 `npm run build:client`；改过设备本地页跑 `npm run build:local` |
-| 3 构建+打包 | `./rtunnel/deploy/build.sh --component all --arch <x86_64|armv7l> --build-type <release|debug> --link <static|dynamic>`；默认 release+static 的 x86_64 沿用 `build_static`，armv7l 沿用 `build_mp135`，其他维度在 `build/rtunnel-<arch>-<build>-<link>` |
-| 4 发布 | `RT=… ATK_FILE=… ./rtunnel/deploy/publish.sh --component all --version <ver> --arch <arch> --build-type <build> --link <link>` |
+| 3 构建+打包 | `./rtunnel/deploy/build.sh --component all --arch <x86_64|armv7l> --build-type <release|debug> --link <static|dynamic>`；默认 release+static 的 x86_64 沿用 `build_static`，armv7l 沿用 `build_mp135`，其他维度在 `build/rtunnel-<arch>-<build>-<link>`；`all`/`agent` 同时把插件暂存到 `build/deploy/plugins-<arch>/`，只编插件用 `--component plugin` |
+| 4 发布 | `RT=… ATK_FILE=… ./rtunnel/deploy/publish.sh --component all --version <ver> --arch <arch> --build-type <build> --link <link>`；`all` 同时发布已构建的插件（也可 `--component plugin` / `publish_plugins.sh` 单独发，插件版本取各 `plugin.json`） |
 | 5 安装 | relay：`rt-bootstrap.sh --component relay --version latest --arch <arch> --build-type <build> --link <link> --prefix … [--no-units]`；设备：仅主程序变化用管理台 OTA；helper/unit 有变化时以 root 运行部署页一键安装/SSH 部署重装 |
 | 6 验证 | 版本/软链、主 unit 以 `rtunnel` 运行、辅助 unit 以 root 运行且可执行文件所在路径由 root 控制、`--check-helper` / `sysop info.priv=helper`、ESTAB/线程/RSS；relay 再走 `/device/<devid>/<port>/` |
 
@@ -43,6 +43,7 @@ API Token，见 `../docs/agent/ota.md`。
 | 构建形态 | `debug` / `release` | release 默认开 section GC |
 | 链接类型 | `static` / `dynamic` | static：`libhv.a` 链进可执行文件，单文件运行<br>dynamic：可执行文件 `NEEDED libhv.so`，包内带 `lib/libhv.so`，RPATH=`$ORIGIN/../lib` |
 | agent 变体 | `lite` / `web` | lite 不含本地页，web 内嵌本地页；共用日志与 root helper |
+| 插件（component=plugin） | 独立分发 | `build.sh --component plugin --arch <arch>` 编译 `rtunnel-plugins` 并校验/暂存到 `build/deploy/plugins-<arch>/`；版本取各 `plugin.json`，不随 rtunnel 版本号，也没有 debug/release、static/dynamic 维度（插件禁止依赖 `libhv.so`） |
 
 包名（也是解压后的顶层目录名）：
 
@@ -426,11 +427,18 @@ RT=https://192.168.1.133:9443 ATK_FILE=/etc/rtunnel/atk \
 
 ### 插件仓库（插件包发布）
 
-插件和 agent/relay 一样走 ATK 一键发布，不需要管理台账号密码：
+插件和 agent/relay 一样走 ATK 一键发布，不需要管理台账号密码。构建/发布都在统一入口里：
 
 ```bash
+# 1) 构建 + 校验 + strip，产物 build/deploy/plugins-<arch>/（all/agent 构建时也会顺带做）
+./rtunnel/deploy/build.sh --component plugin --arch x86_64
+
+# 2) 发布到插件仓库（--component plugin 不需要 --version，版本来自各 plugin.json）
 RT=https://192.168.1.133:9443 ATK_FILE=/etc/rtunnel/atk \
-  ./rtunnel/deploy/publish_plugins.sh --arch x86_64
+  ./rtunnel/deploy/publish.sh --component plugin --arch x86_64 --insecure
+# 等价于 publish_plugins.sh（参数更全：--ids / --deploy / --dry / --allow-unstripped）
+RT=https://192.168.1.133:9443 ATK_FILE=/etc/rtunnel/atk \
+  ./rtunnel/deploy/publish_plugins.sh --arch x86_64 --insecure
 
 # 只发几个 / 覆盖版本 / 发完直接推到设备
 RT=... ATK_FILE=... ./rtunnel/deploy/publish_plugins.sh --arch armv7l \
@@ -440,7 +448,9 @@ RT=... ATK_FILE=... ./rtunnel/deploy/publish_plugins.sh --arch armv7l \
 RT=... ./rtunnel/deploy/publish_plugins.sh --atk atk-xxxx --arch x86_64
 ```
 
-脚本只是 `rtunnel-client plugin publish` 的薄壳：按架构默认取
+`publish.sh --component all` 在发布 relay/agent/client 包之后也会用同一份已构建插件产物发布
+插件；没有 `build/deploy/plugins-<arch>/plugins` 时打印提示并跳过，显式 `--component plugin`
+缺产物则直接失败。脚本只是 `rtunnel-client plugin publish` 的薄壳：按架构默认取
 `build/deploy/plugins-<arch>/plugins`（`build_plugins.sh` 的统一产物），分片上传 `.so`
 到 `plugins/_incoming/`、再 `commit` 入库、可选 `deploy`；`plugin.json`、`README.md`
 和 `<id>-<ver>-<arch>.tar.gz` 由 relay 生成，不要手工拼目录。ATK 只需要

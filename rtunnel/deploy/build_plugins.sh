@@ -17,7 +17,10 @@
 #   * 架构由 --arch 决定，交叉构建用 build_mp135，宿主用 build_static。
 #
 # 发布：本脚本只负责产物，上传/入库/批量部署仍是
+#   ./rtunnel/deploy/publish.sh --component plugin --arch <arch>
 #   ./rtunnel/deploy/publish_plugins.sh --build-dir <out> --arch <arch> [--deploy ...]
+# 统一构建入口 ./rtunnel/deploy/build.sh --component plugin --arch <arch> 会配置构建目录、
+# 调本脚本并输出同一位置；agent 打包也会自动收集这里。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

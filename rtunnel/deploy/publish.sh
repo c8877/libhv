@@ -13,10 +13,14 @@
 # 幂等：同 sha256 的包重复发布会跳过（rtunnel-client repo put 的默认行为）。
 #
 # 用法：
-#   ./deploy/publish.sh --version 1.4.130 --arch x86_64 [--component all|relay|agent|client]
+#   ./deploy/publish.sh --version 1.4.130 --arch x86_64 [--component all|relay|agent|client|plugin]
 #                       [--variant all|lite|web] [--build-type debug|release]
 #                       [--link static|dynamic] [--dir build/deploy/packages]
 #                       [--rt https://host:9443] [--atk-file F] [--insecure] [--client BIN]
+#
+# plugin 组件走 publish_plugins.sh（rtunnel-client plugin publish）：插件版本来自各插件
+# plugin.json，不随 rtunnel 版本号走，因此只发插件时可以省略 --version；--component all
+# 在主程序包之外也会顺带发布 build/deploy/plugins-<arch> 下已构建的插件（没有产物则跳过）。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -46,7 +50,7 @@ while [ $# -gt 0 ]; do
         --atk-file) ATK_FILE=$2; shift 2 ;;
         --insecure) INSECURE=1; shift ;;
         --client) CLIENT=$2; shift 2 ;;
-        -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "未知参数: $1" >&2; exit 2 ;;
     esac
 done
@@ -54,16 +58,24 @@ done
 ARCH=$(pkg_norm_arch "$ARCH")
 BUILD_TYPE=$(pkg_norm_build_type "$BUILD_TYPE")
 LINK=$(pkg_norm_link "$LINK")
-case "$COMPONENT" in all|relay|agent|client) ;; *) echo "component 只能是 all/relay/agent/client" >&2; exit 2 ;; esac
+case "$COMPONENT" in
+    all|relay|agent|client|plugin) ;;
+    plugins) COMPONENT=plugin ;;
+    *) echo "component 只能是 all/relay/agent/client/plugin" >&2; exit 2 ;;
+esac
 case "$VARIANT" in all|lite|web) ;; *) echo "variant 只能是 all/lite/web" >&2; exit 2 ;; esac
-[ -n "$VER" ] || { echo "缺少 --version" >&2; exit 2; }
+if [ "$COMPONENT" != plugin ]; then
+    [ -n "$VER" ] || { echo "缺少 --version" >&2; exit 2; }
+fi
 [ -n "$RT" ] || { echo "缺少 --rt（或环境变量 RT）" >&2; exit 2; }
 [ -n "$ATK_FILE" ] || { echo "缺少 --atk-file（或环境变量 ATK_FILE）" >&2; exit 2; }
 
 # 优先用已安装/指定 client，回退到构建目录（优先静态/release 产物）
+# 注意不要把旧暂存目录 build/deploy/agent/bin 放在前面：交叉构建后那里可能是 ARM 产物，
+# 发布脚本需要能在本机执行的 client。
 if [ -z "$CLIENT" ]; then
-    for cand in "$ROOT/build/deploy/agent/bin/rtunnel-client" \
-                "$ROOT/build_static/bin/rtunnel-client"; do
+    for cand in "$ROOT/build_static/bin/rtunnel-client" \
+                "$ROOT/build/deploy/agent/bin/rtunnel-client"; do
         if [ -x "$cand" ]; then CLIENT="$cand"; break; fi
     done
     [ -n "$CLIENT" ] || CLIENT=rtunnel-client
@@ -71,6 +83,22 @@ fi
 
 COMMON=(--rt "$RT" --atk-file "$ATK_FILE")
 [ "$INSECURE" = 1 ] && COMMON+=(--insecure)
+
+# 插件发布：复用 publish_plugins.sh（薄壳转 rtunnel-client plugin publish），
+# 版本取自各插件 plugin.json，按架构取 build/deploy/plugins-<arch>。
+publish_plugins() {
+    local pdir="$ROOT/build/deploy/plugins-$ARCH"
+    local args=(--build-dir "$pdir" --arch "$ARCH" --rt "$RT" --atk-file "$ATK_FILE")
+    [ -n "$CLIENT" ] && args+=(--client "$CLIENT")
+    [ "$INSECURE" = 1 ] && args+=(--insecure)
+    bash "$ROOT/rtunnel/deploy/publish_plugins.sh" "${args[@]}"
+}
+
+if [ "$COMPONENT" = plugin ]; then
+    publish_plugins
+    echo "完成：plugin ($ARCH)"
+    exit 0
+fi
 
 repo() { "$CLIENT" repo "$@" "${COMMON[@]}"; }
 
@@ -148,4 +176,11 @@ if [ "$COMPONENT" = all ] || [ "$COMPONENT" = agent ]; then
 fi
 
 [ "$did" = 1 ] || { echo "没有可发布的组件" >&2; exit 1; }
+if [ "$COMPONENT" = all ]; then
+    if [ -d "$ROOT/build/deploy/plugins-$ARCH/plugins" ]; then
+        publish_plugins
+    else
+        echo "跳过插件发布：缺少 $ROOT/build/deploy/plugins-$ARCH/plugins（先跑 build.sh --component plugin|all）"
+    fi
+fi
 echo "完成：$COMPONENT $VER ($ARCH / $BUILD_TYPE / $LINK)"

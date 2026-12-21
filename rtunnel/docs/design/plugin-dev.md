@@ -245,9 +245,10 @@ MinSizeRel 出 `-Os`，同一个插件两种体积口径）。
 
 | 阶段 | 命令 | 产物/落点 |
 |---|---|---|
-| 编译 + 裁剪 + 校验 | `./rtunnel/deploy/build_plugins.sh --arch armv7l`（内部构建聚合目标 `rtunnel-plugins`） | `build/deploy/plugins-armv7l/plugins/<id>/`（含 `manifest.json`） |
-| 随包进 agent | `./build_mp135.sh` → `package_agent.sh` | `package_agent.sh` 自动选 `build/deploy/plugins-<arch>/plugins`；包内 `plugins/<id>/`，装机落到 `/opt/data/plugins` |
-| 入库 | `publish_plugins.sh --build-dir build/deploy/plugins-armv7l --arch armv7l [--ids a,b]`（薄壳，转调 `rtunnel-client plugin publish`） | 仓库 `plugins/<id>/<ver>/<arch>/` |
+| 统一入口 | `./rtunnel/deploy/build.sh --component plugin --arch armv7l`（配置 + 构建聚合目标 `rtunnel-plugins` + 收集校验） | `build/deploy/plugins-armv7l/plugins/<id>/`（含 `manifest.json`） |
+| 单独编译 + 裁剪 + 校验 | `./rtunnel/deploy/build_plugins.sh --arch armv7l`（复用已有构建目录） | 同上 |
+| 随包进 agent | `./build_mp135.sh` 或 `build.sh --component all/agent` → `build_packages.sh` | 自动选 `build/deploy/plugins-<arch>/plugins`；包内 `plugins/<id>/`，装机落到 `/opt/data/plugins` |
+| 入库 | `./rtunnel/deploy/publish.sh --component plugin --arch armv7l`，或 `publish_plugins.sh --arch armv7l [--ids a,b]`（薄壳，转调 `rtunnel-client plugin publish`） | 仓库 `plugins/<id>/<ver>/<arch>/` |
 | 批量部署 | 上一条再加 `--deploy devid,...`；或 `rtunnel-client plugin deploy/jobs/cancel` | 任务队列 → 设备 `plugins/stage/` → `plugin_install` |
 
 `rtunnel-client plugin` 子命令组统一承载插件仓库操作（复用 `client_http.hpp` 的
@@ -278,7 +279,9 @@ ATK/TLS/分片实现，不再依赖 curl + python3）：
   client 发 JSON 请求。只需要 `plugin.write`，不再需要文件仓库的 `repo.write`。
   `publish_plugins.sh` 只是参数薄壳，不要再往脚本或页面里另写分片上传/裸 curl。
 - **版本**：`plugin.json.version` 是唯一来源（`kDesc` 经生成头文件引用），改实现就递增，
-  不要只改代码不改版本——仓库和设备都会显示旧版本。
+  不要只改代码不改版本——仓库和设备都会显示旧版本。插件不随 rtunnel 版本号走，也不区分
+  debug/release、static/dynamic；`build.sh --component plugin` 只按架构产出可发布插件目录，
+  `publish.sh --component plugin` 不带 `--version` 时按各插件自己的版本发布。
 
 体积参考（1.2.x，strip 后）：armv7l 80–170 KB，x86_64 240–840 KB。
 

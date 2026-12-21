@@ -117,7 +117,7 @@ def main():
         env["ATK_FILE"] = atk_file
         env["RTUNNEL_ARCH"] = "x86_64"
         env["RTUNNEL_DEPLOY_DIR"] = DEPLOY
-        env["RTUNNEL_CLIENT"] = os.path.join(BIN, "rtunnel-client")
+        env["RTUNNEL_CLIENT"] = static_bin("rtunnel-client")
 
         prepare_deploy()
         rc, out = run(["bash", os.path.join(ROOT, "rtunnel/deploy/build_packages.sh"),

@@ -2,17 +2,19 @@
 # rtunnel 统一编译 + 打包入口：所有组件、架构、构建形态、链接类型走同一套参数。
 #
 # 支持维度：
-#   组件   relay | agent | client | all（agent 再分 lite / web 变体）
+#   组件   relay | agent | client | plugin | all（agent 再分 lite / web 变体）
 #   架构   x86_64 | armv7l（armv7l 使用 cmake/mp135.toolchain.cmake 交叉编译）
 #   形态   debug | release
 #   链接   static（libhv.a 链进可执行文件，单文件运行）
 #          dynamic（依赖 lib/libhv.so，RPATH=$ORIGIN/../lib，包内自带库）
+#   plugin 独立分发：编译 rtunnel-plugins 并暂存到 build/deploy/plugins-<arch>/，
+#          不随 rtunnel-<component>-... 的版本号/链接类型命名（版本在 plugin.json）
 #
 # 包名：rtunnel-<component>[-<variant>]-<arch>-<build>[-dynamic]-<version>.tar.gz
 # 产物默认放在 build/deploy/packages/，同时生成 .sha256。
 #
 # 用法：
-#   ./rtunnel/deploy/build.sh [--component all|relay|agent|client]
+#   ./rtunnel/deploy/build.sh [--component all|relay|agent|client|plugin]
 #        [--arch x86_64|armv7l] [--build-type debug|release]
 #        [--link static|dynamic] [--variant all|lite|web]
 #        [--version VER] [--out DIR] [--build-dir DIR] [--jobs N] [--no-package]
@@ -38,7 +40,7 @@ BUILD_DIR="${RTUNNEL_BUILD_DIR:-}"
 JOBS="$(nproc 2>/dev/null || echo 4)"
 NO_PACKAGE=0
 
-usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -60,8 +62,9 @@ done
 ARCH=$(pkg_norm_arch "$ARCH")
 BUILD_TYPE=$(pkg_norm_build_type "$BUILD_TYPE")
 LINK=$(pkg_norm_link "$LINK")
-case "$COMPONENT" in all|relay|agent|client) ;;
-    *) echo "component 只能是 all/relay/agent/client" >&2; exit 2 ;;
+case "$COMPONENT" in all|relay|agent|client|plugin) ;;
+    plugins) COMPONENT=plugin ;;
+    *) echo "component 只能是 all/relay/agent/client/plugin" >&2; exit 2 ;;
 esac
 case "$VARIANT" in all|lite|web) ;;
     *) echo "variant 只能是 all/lite/web" >&2; exit 2 ;;
@@ -150,6 +153,7 @@ case "$COMPONENT" in
     relay)  TARGETS=(rtunnel-relay-embedded rtunnel-client) ;;
     client) TARGETS=(rtunnel-client) ;;
     agent)  TARGETS=(rtunnel-agent rtunnel-agent-noweb rtunnel-agent-root rtunnel-plugins) ;;
+    plugin) TARGETS=(rtunnel-plugins) ;;
     all)    TARGETS=(rtunnel-relay-embedded rtunnel-client rtunnel-agent rtunnel-agent-noweb
                      rtunnel-agent-root rtunnel-plugins) ;;
 esac
@@ -162,12 +166,16 @@ if [ "$NO_PACKAGE" = 1 ]; then
 fi
 
 # 插件统一收集（agent 包随包插件）：复用当前构建目录，产物按架构归档
-if [ "$COMPONENT" = all ] || [ "$COMPONENT" = agent ]; then
+if [ "$COMPONENT" = all ] || [ "$COMPONENT" = agent ] || [ "$COMPONENT" = plugin ]; then
     PLUGIN_ENV=()
     [ -n "${RTUNNEL_STRIP:-}" ] && PLUGIN_ENV+=(RTUNNEL_STRIP="$RTUNNEL_STRIP")
     env "${PLUGIN_ENV[@]}" bash "$ROOT/rtunnel/deploy/build_plugins.sh" \
         --arch "$ARCH" --build-dir "$BUILD_DIR" \
         --out "$ROOT/build/deploy/plugins-$ARCH" --quiet
+    if [ "$COMPONENT" = plugin ]; then
+        echo "插件产物: $ROOT/build/deploy/plugins-$ARCH"
+        exit 0
+    fi
 fi
 
 if [ -z "$VER" ]; then

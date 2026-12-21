@@ -973,5 +973,12 @@ PY
 - **验收**：`build.sh` 已实测 x86_64 release static、x86_64 release dynamic、x86_64 debug static、
   armv7l release static、armv7l release dynamic（全部产出包；动态包解包后可脱离构建目录运行，
   `readelf -d` 核验 NEEDED/RUNPATH，armv7l 用 qemu 跑 `--version`；动态 relay/client/agent 装到临时
-  prefix 后带 `lib/libhv.so` 可运行）；`rtunnel/tests/packages_e2e.py` 49/49 通过；`build_mp135.sh`
+   prefix 后带 `lib/libhv.so` 可运行）；`rtunnel/tests/packages_e2e.py` 49/49 通过；`build_mp135.sh`
   与 `package_agent.sh` 兼容入口保留可用。
+- **插件纳入统一构建/发布入口**：`build.sh` 新增 `--component plugin`（`plugins` 别名）只构建并校验
+  `rtunnel-plugins`，产物仍由 `build_plugins.sh` 校验后暂存到 `build/deploy/plugins-<arch>/`；
+  `all`/`agent` 继续顺带收集插件进 agent 包。`publish.sh` 新增 `--component plugin`（薄壳转
+  `publish_plugins.sh`，不需要 `--version`，版本取各插件 `plugin.json`）；`--component all`
+  在发布主程序包后对已存在的 `build/deploy/plugins-<arch>/plugins` 一并发布，缺产物时提示跳过。
+  插件无 debug/release、static/dynamic 维度且禁止依赖 `libhv.so`，保持独立分发。验收：实测
+  `build.sh --component plugin` x86_64 / armv7l 均产出 12 个已 strip 且架构匹配的插件。

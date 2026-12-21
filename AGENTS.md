@@ -168,11 +168,13 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   漏调用会在配置期报错。`plugin.json` 是元数据唯一来源（id/name/version/description/arch），
   配置期生成 `plugin_meta_generated.h`，插件 `kDesc` 引用 `rt_plugin_meta_<id>` 里的字段，
   不要再手写第二份字符串；`build_mp135.sh` 也只构建 `rtunnel-plugins`。
-- 插件产物统一走 `rtunnel/deploy/build_plugins.sh --arch <x86_64|armv7l>`（strip + 校验
-  导出符号/架构/libhv 依赖），产物在 `build/deploy/plugins-<arch>/`；`package_agent.sh`
+- 插件产物统一走 `rtunnel/deploy/build.sh --component plugin --arch <x86_64|armv7l>`（底层调
+  `build_plugins.sh` 做 strip + 校验导出符号/架构/libhv 依赖），产物在
+  `build/deploy/plugins-<arch>/`；`build.sh --component all/agent` 也会顺带收集；`package_agent.sh`
   按架构自动选这个目录（`RTUNNEL_PKG_PLUGINS` 仅用于覆盖），并核对插件架构一致。
   发布统一用 `rtunnel-client plugin <publish|list|get|doc|download|delete|deploy|jobs|cancel>`
-  （`deploy/publish_plugins.sh` 只是参数薄壳）：`plugin publish` 走 `/api/v1/plugins/upload/:name`
+  （`deploy/publish.sh --component plugin --arch <arch>` 与 `deploy/publish_plugins.sh` 是参数薄壳，
+  `publish.sh --component all` 也顺带发布已构建的插件；插件版本取 `plugin.json`，不带 `--version`）：`plugin publish` 走 `/api/v1/plugins/upload/:name`
   + `upload-status` 分片续传并 `commit`，只要求 `plugin.write`，不再需要 `repo.write`；
   别在脚本/页面里另写裸 curl，也不要再走 `repo put` 上传插件。
 - 系统运维拆成 6 个功能插件（sysop-host/proc/svc/sec/net/dev），op→分组的唯一映射在
