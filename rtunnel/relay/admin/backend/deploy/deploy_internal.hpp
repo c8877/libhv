@@ -83,6 +83,8 @@ struct PkgInfo {
     std::string version;
     std::string arch;
     std::string variant;    // agent: lite/web
+    std::string build_type; // debug / release
+    std::string link_type;  // static / dynamic
     long long   size = 0;
     long long   mtime_ms = 0;
 };

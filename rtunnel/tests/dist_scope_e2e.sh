@@ -9,11 +9,11 @@ PKGDIR="${1:-$ROOT/build/deploy/packages}"
 ARCH="${RTUNNEL_ARCH:-$(uname -m)}"
 VER="${2:-}"
 if [ -z "$VER" ]; then
-    pkg=$(ls -1t "$PKGDIR"/rtunnel-agent-lite-*-"${ARCH}".tar.gz 2>/dev/null | head -1 || true)
+    pkg=$(ls -1t "$PKGDIR"/rtunnel-agent-lite-"${ARCH}"-release-*.tar.gz 2>/dev/null | head -1 || true)
     [ -n "$pkg" ] || { echo "缺少部署包" >&2; exit 1; }
-    VER=$(basename "$pkg" | sed -E 's/^rtunnel-agent-lite-(.+)-[^-]+\.tar\.gz$/\1/')
+    VER=$(basename "$pkg" | sed -E "s/^rtunnel-agent-lite-${ARCH}-release-(.+)\.tar\.gz$/\1/")
 fi
-PKG="$PKGDIR/rtunnel-agent-lite-$VER-$ARCH.tar.gz"
+PKG="$PKGDIR/rtunnel-agent-lite-$ARCH-release-$VER.tar.gz"
 [ -f "$PKG" ] || { echo "缺少 $PKG" >&2; exit 1; }
 
 e2e_init scope

@@ -330,7 +330,7 @@ if [ "$(id -u)" != 0 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] &&
     }
     # 只要求运行用户改不了这条路径，不要求 /opt 等祖先归 root：
     # 允许由管理员拥有的 /opt（如 755 admin:admin），只要 rtunnel 无写权限。
-    for p in /opt /opt/rtunnel /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin "$ROOT_BIN"; do
+    for p in /opt /opt/rtunnel /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin /opt/rtunnel/agent-root/lib "$ROOT_BIN"; do
         [ ! -L "$p" ] && ! path_writable_by_agent "$p" || {
             echo "root 辅助程序执行路径不安全：$p；请通过部署页以 root 重装" >&2; exit 5;
         }
@@ -451,7 +451,7 @@ if [ "$(id -u)" = 0 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] &&
                 echo "运行用户可改写 root helper 路径：$dir" >&2; exit 1;
             }
         done
-        for dir in /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin; do
+        for dir in /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin /opt/rtunnel/agent-root/lib; do
             [ ! -e "$dir" ] || ensure_root_dir "$dir" || {
                 echo "root helper 目录属主/权限不安全：$dir（需要 root 拥有，且组/其他不可写）" >&2
                 echo "  若属主不是 root，请先 chown -R root:root /opt/rtunnel/agent-root 后重试" >&2
@@ -471,6 +471,7 @@ mkdir -p "$BIN" "$STATE" "$PREFIX/service"
 OLD_TARGET=$CUR_TARGET
 
 # 1. A/B 槽位：先写临时名再 rename，绝不覆盖正在执行的 inode
+inst_install_lib "$PKG_DIR" "$PREFIX" || { echo "安装 libhv.so 失败" >&2; exit 4; }
 tmp=$BIN/.$NEW_TARGET.tmp.$$
 cp "$SRC" "$tmp"
 chmod 0755 "$tmp"
@@ -557,15 +558,20 @@ fi
 if [ "$(id -u)" = 0 ] && [ "$UNITS" = 1 ] && [ -d /run/systemd/system ] &&
    [ "$PREFIX" = /opt/rtunnel/agent ]; then
     if [ "${RTUNNEL_INSTALL_NO_ROOT_HELPER:-0}" != 1 ]; then
-        mkdir -p /opt/rtunnel/agent-root/bin
+        mkdir -p /opt/rtunnel/agent-root/bin /opt/rtunnel/agent-root/lib
         # mkdir 的权限受 umask 影响；这里显式收紧，避免刚建完就被下面的检查判成不安全
-        chmod 0755 /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin 2>/dev/null || true
-        for dir in /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin; do
+        chmod 0755 /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin /opt/rtunnel/agent-root/lib 2>/dev/null || true
+        for dir in /opt/rtunnel/agent-root /opt/rtunnel/agent-root/bin /opt/rtunnel/agent-root/lib; do
             ensure_root_dir "$dir" || {
                 echo "root helper 目录属主/权限不安全：$dir（需要 root 拥有，且组/其他不可写）" >&2
                 exit 1
             }
         done
+        if [ -f "$PKG_DIR/lib/libhv.so" ]; then
+            tmp_root_lib=/opt/rtunnel/agent-root/lib/.libhv.so.tmp.$$
+            install -o root -g root -m 0755 "$PKG_DIR/lib/libhv.so" "$tmp_root_lib"
+            mv -f "$tmp_root_lib" /opt/rtunnel/agent-root/lib/libhv.so
+        fi
         [ ! -e /opt/rtunnel ] || ! path_writable_by_agent /opt/rtunnel || {
             echo "运行用户可改写 root helper 路径：/opt/rtunnel" >&2; exit 1;
         }

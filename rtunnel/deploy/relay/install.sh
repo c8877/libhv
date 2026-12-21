@@ -385,6 +385,9 @@ inst_refuse_downgrade "$CUR_VER" "$M_VERSION" "$FORCE" || exit 6
 
 mkdir -p "$BIN" "$STATE" "$PREFIX/service" "$CONF_DIR" "$STATE_DIR"
 
+# 动态链接包随包带 lib/libhv.so：装到 prefix/lib（启动器和自更新都以 rtunnel 运行）
+inst_install_lib "$PKG_DIR" "$PREFIX" || { echo "安装 libhv.so 失败" >&2; exit 4; }
+
 # 1. A/B 槽位：写当前软链没指向的那一槽；先写临时名再 rename，绝不覆盖正在执行的 inode
 case "$CUR_TARGET" in
     rtunnel-relay-a) NEW_TARGET=rtunnel-relay-b ;;
@@ -497,6 +500,7 @@ done
 if [ "$(id -u)" = 0 ] && id -u "$RUN_USER" >/dev/null 2>&1; then
     chown "$RUN_USER:$RUN_USER" "$PREFIX" "$PREFIX/service" 2>/dev/null || true
     chown -R "$RUN_USER:$RUN_USER" "$BIN" "$STATE" 2>/dev/null || true
+    [ -d "$PREFIX/lib" ] && chown -R "$RUN_USER:$RUN_USER" "$PREFIX/lib" 2>/dev/null || true
     [ -d "$PREFIX/deploy" ] && chown -R "$RUN_USER:$RUN_USER" "$PREFIX/deploy" 2>/dev/null || true
     for f in "$PREFIX/install.sh" "$PREFIX/install_common.sh" "$PREFIX/rt-bootstrap.sh" \
              "$PREFIX/restart.sh" "$PREFIX/install-boot.sh"; do

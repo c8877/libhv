@@ -3,6 +3,7 @@
 // 拆自 api_deploy.cpp 的匿名 namespace；现在由 deploy_internal.hpp 声明，
 // 接口侧（hosts / jobs）各自只保留 handler。
 #include "deploy/deploy_internal.hpp"
+#include "deploy/pkg_name.hpp"
 
 #include "common/logging.hpp"
 #include "common/shell_quote.hpp"
@@ -205,29 +206,18 @@ StepOut dUpload(DeployConn& c, const std::string& local, const std::string& remo
 
 // ---------------------------------------------------------------- 安装包
 
-// 包名约定：rtunnel-<component>[-<variant>]-<version>-<arch>.tar.gz
+// 包名约定：rtunnel-<component>[-<variant>]-<arch>-<build>[-dynamic]-<version>.tar.gz
+// 同时兼容旧的 rtunnel-<component>[-<variant>]-<version>-<arch>.tar.gz
 bool dParsePkg(const std::string& name, PkgInfo& p) {
-    const std::string suffix = ".tar.gz";
-    if (name.size() <= suffix.size() ||
-        name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
-        return false;
-    std::string stem = name.substr(0, name.size() - suffix.size());
-    if (stem.compare(0, 8, "rtunnel-") != 0) return false;
-    std::vector<std::string> parts;
-    size_t pos = 0;
-    while (pos <= stem.size()) {
-        size_t dash = stem.find('-', pos);
-        parts.push_back(stem.substr(pos, (dash == std::string::npos ? stem.size() : dash) - pos));
-        if (dash == std::string::npos) break;
-        pos = dash + 1;
-    }
-    if (parts.size() < 4) return false;
+    rtpkgname::Parsed q;
+    if (!rtpkgname::parsePkgName(name, q)) return false;
     p.name = name;
-    p.component = parts[1];
-    if (p.component != "agent" && p.component != "relay" && p.component != "client") return false;
-    p.arch = parts.back();
-    p.version = parts[parts.size() - 2];
-    if (p.component == "agent" && parts.size() >= 5) p.variant = parts[2];
+    p.component = q.component;
+    p.variant = q.variant;
+    p.arch = q.arch;
+    p.version = q.version;
+    p.build_type = q.build_type;
+    p.link_type = q.link_type;
     return true;
 }
 

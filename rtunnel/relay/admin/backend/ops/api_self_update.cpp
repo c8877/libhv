@@ -6,6 +6,7 @@
 #include "core/api_reply.hpp"
 #include "core/hash_util.hpp"
 #include "deploy/deploy_internal.hpp"
+#include "deploy/pkg_name.hpp"
 #include "relay/relay_update.hpp"
 
 #include "hversion.h"
@@ -83,6 +84,9 @@ void handleRelaySelfUpdateStatus(const AdminDeps& d, const HttpContextPtr& ctx) 
         std::sort(rel.begin(), rel.end(), [](const PkgInfo& a, const PkgInfo& b) {
             int c = verCmp(a.version, b.version);
             if (c != 0) return c > 0;
+            int pa = rtpkgname::pkgPreference(a.build_type, a.link_type);
+            int pb = rtpkgname::pkgPreference(b.build_type, b.link_type);
+            if (pa != pb) return pa > pb;   // 同版本优先 release / static
             return a.mtime_ms > b.mtime_ms;
         });
         for (size_t i = 0; i < rel.size(); ++i) {
@@ -96,6 +100,8 @@ void handleRelaySelfUpdateStatus(const AdminDeps& d, const HttpContextPtr& ctx) 
             j["arch"] = p.arch;
             j["name"] = p.name;
             j["path"] = p.path;
+            j["build_type"] = p.build_type;
+            j["link_type"] = p.link_type;
             j["size"] = p.size;
             j["mtime_ms"] = p.mtime_ms;
             j["current"] = (p.version == cur);
@@ -157,10 +163,12 @@ void handleRelaySelfUpdateApply(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (dListPackages(d.cfg->file_dir, pkgs)) {
         const std::string arch = relayHostArch();
         for (const auto& p : pkgs) {
-            if (p.component == "relay" && p.arch == arch && p.version == version) {
+            if (p.component != "relay" || p.arch != arch || p.version != version) continue;
+            if (!found ||
+                rtpkgname::pkgPreference(p.build_type, p.link_type) >
+                    rtpkgname::pkgPreference(chosen.build_type, chosen.link_type)) {
                 chosen = p;
                 found = true;
-                break;
             }
         }
     }

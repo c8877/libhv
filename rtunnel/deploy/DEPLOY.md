@@ -27,45 +27,65 @@ API Token，见 `../docs/agent/ota.md`。
 | 步骤 | 命令 |
 |---|---|
 | 1 提交 | `git commit`（钩子把 `HV_VERSION_PATCH` +1） |
-| 2 宿主构建 | 改过 client 控制台先 `(cd rtunnel/relay/admin/web && npm run build:client)`；再 `cmake -S . -B build_static -DRTUNNEL_ADMIN_WEB=ON -DBUILD_SHARED=OFF` → `cmake --build build_static --target rtunnel-relay-embedded rtunnel-client` → `cmake --build build_static --target rtunnel-deploy`（这一步在 `BUILD_SHARED=ON` 的构建里会直接失败） |
-| 3 交叉构建 | 改过设备页先 `(cd rtunnel/relay/admin/web && npm run build:local)`；再 `./build_mp135.sh` |
-| 4 打包 | `./rtunnel/deploy/build_packages.sh <ver> --arch $(uname -m) --component all`；设备包：ARM 用 `SYSROOT=… RTUNNEL_ARCH=armv7l RTUNNEL_PKG_RUNNER="qemu-arm-static -L $SYSROOT" bash rtunnel/deploy/package_agent.sh <ver>`，本机架构见下方命令（必须指定静态主程序、root helper、client） |
-| 5 发布 | `RT=… ATK_FILE=… ./rtunnel/deploy/publish.sh --component relay --version <ver> --arch $(uname -m)`；同法发 `--component agent --variant all --arch armv7l`（client 用 `--component client`） |
-| 6 安装 | relay：`rt-bootstrap.sh --component relay --version <ver> --arch … --prefix … [--no-units]`；设备：仅主程序变化用管理台 OTA；helper/unit 有变化时以 root 运行部署页一键安装/SSH 部署重装 |
-| 7 验证 | 版本/软链、主 unit 以 `rtunnel` 运行、辅助 unit 以 root 运行且可执行文件所在路径由 root 控制、`--check-helper` / `sysop info.priv=helper`、ESTAB/线程/RSS；relay 再走 `/device/<devid>/<port>/` |
+| 2 前端 | 改过管理台先 `(cd rtunnel/relay/admin/web && npm run build)`；改过 client 控制台跑 `npm run build:client`；改过设备本地页跑 `npm run build:local` |
+| 3 构建+打包 | `./rtunnel/deploy/build.sh --component all --arch <x86_64|armv7l> --build-type <release|debug> --link <static|dynamic>`；默认 release+static 的 x86_64 沿用 `build_static`，armv7l 沿用 `build_mp135`，其他维度在 `build/rtunnel-<arch>-<build>-<link>` |
+| 4 发布 | `RT=… ATK_FILE=… ./rtunnel/deploy/publish.sh --component all --version <ver> --arch <arch> --build-type <build> --link <link>` |
+| 5 安装 | relay：`rt-bootstrap.sh --component relay --version latest --arch <arch> --build-type <build> --link <link> --prefix … [--no-units]`；设备：仅主程序变化用管理台 OTA；helper/unit 有变化时以 root 运行部署页一键安装/SSH 部署重装 |
+| 6 验证 | 版本/软链、主 unit 以 `rtunnel` 运行、辅助 unit 以 root 运行且可执行文件所在路径由 root 控制、`--check-helper` / `sysop info.priv=helper`、ESTAB/线程/RSS；relay 再走 `/device/<devid>/<port>/` |
 
-**部署包只发静态单文件，不做动态链接。** 三类包都是这么发的：
+### 构建维度与包命名
 
-| 包 | 形态 |
+统一入口 `rtunnel/deploy/build.sh` 覆盖三个维度：
+
+| 维度 | 取值 | 说明 |
+|---|---|---|
+| 芯片架构 | `x86_64` / `armv7l` | armv7l 用 `cmake/mp135.toolchain.cmake` 交叉编译，打包自检用 qemu |
+| 构建形态 | `debug` / `release` | release 默认开 section GC |
+| 链接类型 | `static` / `dynamic` | static：`libhv.a` 链进可执行文件，单文件运行<br>dynamic：可执行文件 `NEEDED libhv.so`，包内带 `lib/libhv.so`，RPATH=`$ORIGIN/../lib` |
+| agent 变体 | `lite` / `web` | lite 不含本地页，web 内嵌本地页；共用日志与 root helper |
+
+包名（也是解压后的顶层目录名）：
+
+```
+rtunnel-<component>[-<variant>]-<arch>-<build>[-dynamic]-<version>.tar.gz
+例：rtunnel-relay-x86_64-release-1.6.210.tar.gz
+    rtunnel-agent-web-x86_64-release-1.6.210.tar.gz
+    rtunnel-agent-lite-armv7l-release-dynamic-1.6.210.tar.gz
+    rtunnel-client-x86_64-debug-1.6.210.tar.gz
+```
+
+静态是默认形态，不追加链接标记；动态追加 `-dynamic` 避免同名覆盖。`manifest.json` 记录
+`build_type` / `link_type` / `variant` / `arch` / `version`，`install.sh` 零参数安装时会安装
+包内 `lib/libhv.so` 到 `<prefix>/lib/`（静态包无 `lib/`，该步为空操作），relay 自更新也会原子更新该库。
+管理面选包在同版本下优先 `release` 再 `static`。
+
+| 包 | 内容 |
 |---|---|
-| relay | `rtunnel-relay-embedded`：前端内嵌，`build/deploy/relay/` 里只有 `bin/rtunnel-relay` 一个可执行文件 |
-| agent | lite（不含本地页）/ web（页面内嵌）共用独立 root 辅助程序，均为静态：`build_static/bin/rtunnel-agent{,-noweb,-root}` |
-| client | 静态单文件 `build_static/bin/rtunnel-client` |
+| relay | `rtunnel-relay-embedded`（前端内嵌）+ 自举 client；dynamic 带 `lib/libhv.so` |
+| agent | lite/web 两包，带 `rtunnel-agent-root`、随包插件、自举 client；dynamic 带 `lib/libhv.so` |
+| client | `rtunnel-client` + Web 启动脚本；dynamic 带 `lib/libhv.so` |
 
-`BUILD_SHARED=ON` 的产物 `NEEDED libhv.so`、`RUNPATH` 指向构建机，装到目标机上起不来；而且
-`--version` 由动态库提供，构建机能过版本自检、设备上失败。所以三道闸门都拦：
-
-1. `cmake --build <shared> --target rtunnel-deploy` 直接失败，并打印静态构建命令（不再「警告后照常生成」）；
-2. `build_packages.sh` 对 relay/client 做 `readelf -d` 检查，见到 `libhv.so` 报「不可移植」；
-3. `package_agent.sh` 对 agent/client 做同样的检查。
+**打包前的硬检查**（`deploy/lib/package_common.sh` 的 `pkg_check_link`）：static 包内可执行文件
+不得 `NEEDED libhv.so`；dynamic 必须 `NEEDED libhv.so` 且 RPATH/RUNPATH 包含 `$ORIGIN/../lib`，
+并核对随包 `libhv.so` 架构与目标一致；root helper 与插件不链接 libhv，只校验架构/导出符号。
+架构不匹配、版本自检不一致、file strip 失败都直接退出 1，不产出半截包。
 
 **包内二进制一律 `strip --strip-all`。** Release 构建没有 `-g`，但 `.symtab` 还留着，裸文件里占
 10%~16%（relay 7.4 MB、agent 1.6 MB、client 702 KB 都是 strip 之后的）；压缩后只省 3%~4%，
-真正在意的是设备上的安装体积。两条打包脚本都会 strip，并在 strip **之后**再跑一次
-`--version` 自检（架构检查只看 ELF 头，改坏的头照样能过）。
+真正在意的是设备上的安装体积。打包脚本 strip 后会再跑一次 `--version` 自检（架构检查只看 ELF 头，
+改坏的头照样能过）。
 
-- `RTUNNEL_PKG_STRIP=0` 保留符号（现场排查用，包会大一点）；
-- 交叉编译用 `RTUNNEL_STRIP=<cross>strip`；交叉产物已经 strip 过时会自动跳过（用本机 `strip` 处理
-  ARM 文件会报 `Unable to recognise the format`）；
-- 回溯不要指望设备上这份：要用**同版本构建树**里带符号的产物来符号化，所以镜像/构建缓存里
-  留着对应版本的 `build_static/bin/`。
+- `RTUNNEL_PKG_STRIP=0` 保留符号（现场排查用，包会大一点）；dynamic 的 `libhv.so` 用 `--strip-unneeded`；
+- 交叉编译用工具链自带的 strip（`build.sh --arch armv7l` 会自动设置）；已 strip 过会自动跳过；
+- 回溯不要指望设备上这份：要用**同版本构建树**里带符号的产物来符号化（release+static 是
+  `build_static/bin/`，其他维度在各自构建目录下）。
 
-**第 2、3 步谁先谁后都可以**，但两者写的是不同目录：`rtunnel-deploy` 只写 `relay/`（含它自己的
-client），`build_mp135.sh` 只写 `agent/`、`agent-web/`。打包脚本会读 ELF 校验包内二进制架构，
-对不上直接失败——以前两个构建共用 `build/deploy/agent`，包里的架构取决于最后跑的是哪一个。
+跨架构/跨链接形态的构建目录互相独立；`build.sh` 只写当前维度的构建目录和 `build/deploy/packages`，
+不会把另一个架构的产物覆盖进包里。`build_mp135.sh` 是 `build.sh --component all --arch armv7l
+--build-type release --link static` 的兼容快捷方式。
 
 例外只有一种：目标机没有 client、或发布机没有 atk。这时允许 `scp` 包 + `install.sh` 直推，
-但同一轮必须补第 5 步，保证仓库里有这个版本，否则新设备和 OTA 拿不到。
+但同一轮必须补第 4 步，保证仓库里有这个版本，否则新设备和 OTA 拿不到。
 
 ## C：设备侧
 
@@ -75,51 +95,28 @@ client），`build_mp135.sh` 只写 `agent/`、`agent-web/`。打包脚本会读
 cd <repo 根目录>
 # 设备本地页与设备详情共用 DeviceView；改过前端后先生成单文件 HTML
 (cd rtunnel/relay/admin/web && npm run build:local)
-./build_mp135.sh                      # 产物 build/deploy/agent{,-web}/bin/rtunnel-agent
-SYSROOT=/opt/st/myir-yf13x/4.0.4-snapshot/sysroots/cortexa7t2hf-neon-vfpv4-ostl-linux-gnueabi
-RTUNNEL_ARCH=armv7l RTUNNEL_PKG_RUNNER="qemu-arm-static -L $SYSROOT" \
-    bash rtunnel/deploy/package_agent.sh <版本>
+# 统一入口：交叉编译 + 插件 + 打包 + qemu 版本自检一步完成
+./rtunnel/deploy/build.sh --component agent --arch armv7l --build-type release --link static
 ```
 
-`package_agent.sh` 用 qemu 跑目标二进制取 `--version` 自检，所以 `RTUNNEL_PKG_RUNNER`
-必须给，否则版本对不上。产物：`build/deploy/packages/rtunnel-agent-{web,lite}-<版本>-armv7l.tar.gz`
-（解压目录是 `rtunnel-agent-<版本>-armv7l/`，包内固定 `bin/rtunnel-agent`）。
+`build.sh` 会按 `mp135.toolchain.cmake` 交叉编译，自动设置 qemu 自检（`qemu-arm-static -L <sysroot>`）
+和工具链 strip，产物：`build/deploy/packages/rtunnel-agent-{lite,web}-armv7l-release-<版本>.tar.gz`
+（dynamic 追加 `-dynamic`，包内 `lib/libhv.so`；解压目录与包名一致，包内固定 `bin/rtunnel-agent`）。
+只编不打包加 `--no-package`；`build_mp135.sh` 等价于 `--component all --arch armv7l
+--build-type release --link static`。
 
 #### 在宿主机上打本机架构的 agent 包
 
-`build/deploy/agent{,-web}` 是**交叉编译专用暂存区**，宿主构建（`rtunnel-deploy`）不会往里写
-agent —— 两边都写会互相覆盖，曾经打出「ARM 包却装着 x86_64 agent」。所以在本机打 x86_64 /
-aarch64 包时要把产物显式指过去：
+统一用 `build.sh --component agent --arch $(uname -m) --build-type release --link static`
+（或 `--link dynamic`），默认产物在 `build_static/bin/`，不再依赖 `build/deploy/agent` 这个
+交叉专用暂存区。如果已有产物单独打包（`build_packages.sh --component agent` 或兼容入口
+`package_agent.sh`），用 `RTUNNEL_PKG_AGENT` / `RTUNNEL_PKG_AGENT_WEB` / `RTUNNEL_PKG_HELPER` /
+`RTUNNEL_PKG_CLIENT` 指向对应构建目录的 `bin/`；默认 static 包仍会拒绝依赖 `libhv.so` 的二进制，
+dynamic 包则要求该二进制依赖 `libhv.so`，两者不能混用（例如不能拿 `build_static` 里的静态二进制
+按 `--link dynamic` 打包）。
 
-```bash
-RTUNNEL_ARCH=$(uname -m) \
-RTUNNEL_PKG_AGENT=$PWD/build_static/bin/rtunnel-agent-noweb \
-RTUNNEL_PKG_AGENT_WEB=$PWD/build_static/bin/rtunnel-agent \
-RTUNNEL_PKG_HELPER=$PWD/build_static/bin/rtunnel-agent-root \
-RTUNNEL_PKG_CLIENT=$PWD/build_static/bin/rtunnel-client \
-    bash rtunnel/deploy/package_agent.sh <版本>
-```
-
-不指的话脚本会明确报错（`架构不匹配: .../rtunnel-agent 是 armv7l，包声明的 RTUNNEL_ARCH 是 x86_64`），
-不会静默打出错架构的包。包里的 `rtunnel-client` 会按目标架构在 `agent/bin` 和 `relay/bin`
-里各找一次，所以宿主上也能带上同架构的 client；但这两处的 client 也是共享构建，要用
-`RTUNNEL_PKG_CLIENT=$PWD/build_static/bin/rtunnel-client` 换成静态的。
-
-**必须用 `build_static`，不能用 `build/bin`。** `build/bin` 是共享构建（`BUILD_SHARED=ON`），
-产出的二进制 `NEEDED libhv.so` 且 RPATH 指向构建机的 `build/lib`：
-
-- 设备上没有这个库，agent 直接起不来（`error while loading shared libraries: libhv.so`）；
-- 更隐蔽的是 `--version` 由动态库里的 `hv_version()` 提供，在构建机上会打印**当前构建树的版本**，
-  所以 `install.sh` 的版本自检在构建机能通过、到设备上就失败。历史上一批 x86_64 包
-  （1.4.11–1.4.279）都是这么来的，已清掉。
-
-`package_agent.sh` 现在会拦：发现 `libhv.so` 依赖直接报「不可移植」并给出静态构建命令。
-本机没有 `build_static` 时先建一次：
-
-```bash
-cmake -S . -B build_static -DBUILD_SHARED=OFF
-cmake --build build_static --target rtunnel-agent rtunnel-agent-noweb rtunnel-client -j"$(nproc)"
-```
+`build.sh` 会按链接类型自动做 ELF 动态段检查：static 发现 `libhv.so` 直接报「不可移植」，
+dynamic 发现没有 `libhv.so` 或 RPATH 不含 `$ORIGIN/../lib` 直接失败。
 
 ### 2. 推送安装
 
@@ -258,35 +255,27 @@ RTUNNEL_RELAY_STOP_WAIT=120 ./restart.sh --prefix ... --log ...
 
 ## B：relay 侧
 
-二进制必须是**静态构建**（`build_static`）：共享库版本只拷二进制会报
-`undefined symbol: hv_version`。
-
-推荐用内嵌前端的单二进制（前端编进可执行文件，换 relay 不会再出现“页面还是旧的”）：
+推荐用内嵌前端的单二进制（前端编进可执行文件，换 relay 不会再出现“页面还是旧的”）。
+发布用 static（默认）或 dynamic 都可以，统一走 `build.sh`：
 
 ```bash
 cd <repo 根目录>
-cmake -S . -B build_static -DRTUNNEL_ADMIN_WEB=ON -DBUILD_SHARED=OFF
-cmake --build build_static --target rtunnel-relay-embedded rtunnel-agent rtunnel-client -j8
-
-# 只要数据面（压测/无管理台）：-DRTUNNEL_ADMIN=OFF 后编 rtunnel-relay，
+# static：单文件，x86_64 release 沿用 build_static；dynamic 在独立构建目录并打包 lib/libhv.so
+./rtunnel/deploy/build.sh --component all --arch $(uname -m) --build-type release --link static
+# 只要数据面（压测/无管理台）：先 cmake -DRTUNNEL_ADMIN=OFF 单独构建 rtunnel-relay，
 # 产物不含管理面源码与 SQLite/HTTP 依赖，带 --admin* 启动会直接报错。
-cmake --build build_static --target rtunnel-deploy -j8     # 组装 build/deploy
 ```
 
 ### 方式 A：部署包 + client 自举（推荐，可复现）
 
 ```bash
-# 1) 打包：relay/client 统一入口；agent 要单独打，且必须指到宿主产物
-#    （build/deploy/agent 是交叉专用暂存区，宿主构建不往里写 agent）
-./rtunnel/deploy/build_packages.sh <版本> --arch $(uname -m)
-RTUNNEL_ARCH=$(uname -m) \
-RTUNNEL_PKG_AGENT=$PWD/build_static/bin/rtunnel-agent-noweb \
-RTUNNEL_PKG_AGENT_WEB=$PWD/build_static/bin/rtunnel-agent \
-    ./rtunnel/deploy/package_agent.sh <版本>
+# 1) 构建 + 打包三端（多架构/形态/链接类型用同一入口重复执行）
+./rtunnel/deploy/build.sh --component all --arch $(uname -m) --build-type release --link static
 
-# 2) 发布到文件仓库（幂等，可重复执行）
+# 2) 发布到文件仓库（幂等，可重复执行；维度参数必须与打包一致）
 RT=https://192.168.1.133:9443 ATK_FILE=/etc/rtunnel/atk \
-  ./rtunnel/deploy/publish.sh --component all --version <版本> --arch $(uname -m)
+  ./rtunnel/deploy/publish.sh --component all --version <版本> --arch $(uname -m) \
+  --build-type release --link static
 
 # 3) 目标机自举（需要在机器上已有 rtunnel-client；首次 scp 这一个文件即可）
 RT=https://192.168.1.133:9443 ATK_FILE=/etc/rtunnel/atk \
@@ -303,8 +292,9 @@ RT=https://192.168.1.133:9443 ATK_FILE=/etc/rtunnel/atk \
 仓库位置：
 
 ```
-<admin-file-dir>/packages/relay/<ver>/<arch>/rtunnel-relay-<ver>-<arch>.tar.gz
-<admin-file-dir>/packages/relay/latest/<arch>.json      # {"version","file","sha256"}
+<admin-file-dir>/packages/relay/<ver>/<arch>/rtunnel-relay-<arch>-<build>[-dynamic]-<ver>.tar.gz
+<admin-file-dir>/packages/relay/latest/<arch>-<build>-<link>.json   # {"version","file","sha256",...}
+<admin-file-dir>/packages/relay/latest/<arch>.json                  # release+static 兼容旧客户端
 ```
 
 ### 方式 B：无 systemd（容器 / `/tmp` 手工部署，B 机器就是这种）
@@ -314,13 +304,10 @@ RT=https://192.168.1.133:9443 ATK_FILE=/etc/rtunnel/atk \
 
 ```bash
 # 0) 本机构建 + 打包（内嵌前端版）
-cmake -S . -B build_static -DRTUNNEL_ADMIN_WEB=ON -DBUILD_SHARED=OFF
-cmake --build build_static --target rtunnel-relay-embedded rtunnel-client -j8
-cmake --build build_static --target rtunnel-deploy -j8
-./rtunnel/deploy/build_packages.sh <版本> --arch x86_64
+./rtunnel/deploy/build.sh --component all --arch x86_64 --build-type release --link static
 
 # 1) 首次：只需要把一个 rtunnel-client 放进目标机
-scp rtunnel-client-<版本>-x86_64.tar.gz guest@B:/tmp/
+scp build/deploy/packages/rtunnel-client-x86_64-release-<版本>.tar.gz guest@B:/tmp/
 # 解出 bin/rtunnel-client，写 /tmp/rtpkg/tok2（atk-，0600）
 
 # 2) 发布（在目标机本地执行，走 127.0.0.1，避免自签证书）

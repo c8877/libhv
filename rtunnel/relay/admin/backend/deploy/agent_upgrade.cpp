@@ -1,6 +1,7 @@
 // agent 版本匹配、设备详情升级状态所需包列表、agent 主动检查触发的自更新任务。
 #include "deploy/agent_upgrade.hpp"
 #include "deploy/dist_plan.hpp"
+#include "deploy/pkg_name.hpp"
 
 #include "core/admin_server.hpp"
 #include "core/hash_util.hpp"
@@ -62,6 +63,9 @@ bool agentUpgradeMatch(const std::string& file_dir, const std::string& arch,
     std::sort(want.begin(), want.end(), [](const PkgInfo& a, const PkgInfo& b) {
         int c = agentVersionCmp(a.version, b.version);
         if (c != 0) return c > 0;
+        int pa = rtpkgname::pkgPreference(a.build_type, a.link_type);
+        int pb = rtpkgname::pkgPreference(b.build_type, b.link_type);
+        if (pa != pb) return pa > pb;   // 同版本优先 release / static
         if (a.mtime_ms != b.mtime_ms) return a.mtime_ms > b.mtime_ms;
         return a.name < b.name;
     });

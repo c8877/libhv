@@ -56,15 +56,15 @@ def main():
         rc, out = run(["bash", os.path.join(ROOT, "rtunnel/deploy/build_packages.sh"),
                        "--component", "relay", "--out", pkgout, ver], env)
         e2e.check("selfpkg: relay 打包成功", rc == 0, out[-400:])
-        pkg = os.path.join(pkgout, "rtunnel-relay-%s-x86_64.tar.gz" % ver)
+        pkg = os.path.join(pkgout, "rtunnel-relay-x86_64-release-%s.tar.gz" % ver)
         e2e.check("selfpkg: 生成 relay 包", os.path.isfile(pkg), pkg)
 
         # 不再有启动看门狗；service 无条件拉起软链（退出码 0 是主动停机不拉起）
         rc, out = run(["tar", "-tzf", pkg], env)
         e2e.check("selfpkg: 包内没有 relay-boot-check.sh",
-                  ("rtunnel-relay-%s-x86_64/bin/relay-boot-check.sh" % ver) not in out, "")
+                  ("rtunnel-relay-x86_64-release-%s/bin/relay-boot-check.sh" % ver) not in out, "")
         rc, unit = run(["tar", "-xzOf", pkg,
-                        "rtunnel-relay-%s-x86_64/service/rtunnel-relay.service" % ver], env)
+                        "rtunnel-relay-x86_64-release-%s/service/rtunnel-relay.service" % ver], env)
         e2e.check("selfpkg: unit 无条件拉起且不拦正常停机",
                   rc == 0 and "Restart=always" in unit and
                   "RestartPreventExitStatus=0" in unit and
@@ -74,7 +74,7 @@ def main():
         ext = os.path.join(tmp, "ext")
         os.makedirs(ext)
         subprocess.check_call(["tar", "-xzf", pkg, "-C", ext])
-        pkgroot = os.path.join(ext, "rtunnel-relay-%s-x86_64" % ver)
+        pkgroot = os.path.join(ext, "rtunnel-relay-x86_64-release-%s" % ver)
         prefix = os.path.join(tmp, "prefix-relay")
         rc, out = run(["sh", os.path.join(pkgroot, "install.sh"), "--pkg-dir", pkgroot,
                        "--prefix", prefix, "--no-units"], env)

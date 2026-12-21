@@ -30,6 +30,8 @@ json pkgJson(const PkgInfo& p) {
     j["version"] = p.version;
     j["arch"] = p.arch;
     j["variant"] = p.variant;
+    j["build_type"] = p.build_type;
+    j["link_type"] = p.link_type;
     j["size"] = p.size;
     j["mtime_ms"] = p.mtime_ms;
     return j;

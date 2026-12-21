@@ -15,11 +15,11 @@ ARCH="${RTUNNEL_ARCH:-$(uname -m)}"
 VER="${2:-}"
 
 if [ -z "$VER" ]; then
-    pkg=$(ls -1t "$PKGDIR"/rtunnel-agent-lite-*-"${ARCH}".tar.gz 2>/dev/null | head -1 || true)
-    [ -n "$pkg" ] || { echo "缺少 $PKGDIR/rtunnel-agent-lite-*-$ARCH.tar.gz，先打包" >&2; exit 1; }
-    VER=$(basename "$pkg" | sed -E 's/^rtunnel-agent-lite-(.+)-[^-]+\.tar\.gz$/\1/')
+    pkg=$(ls -1t "$PKGDIR"/rtunnel-agent-lite-"${ARCH}"-release-*.tar.gz 2>/dev/null | head -1 || true)
+    [ -n "$pkg" ] || { echo "缺少 $PKGDIR/rtunnel-agent-lite-$ARCH-release-*.tar.gz，先打包" >&2; exit 1; }
+    VER=$(basename "$pkg" | sed -E "s/^rtunnel-agent-lite-${ARCH}-release-(.+)\.tar\.gz$/\1/")
 fi
-PKG="$PKGDIR/rtunnel-agent-lite-$VER-$ARCH.tar.gz"
+PKG="$PKGDIR/rtunnel-agent-lite-$ARCH-release-$VER.tar.gz"
 [ -f "$PKG" ] || { echo "缺少 $PKG" >&2; exit 1; }
 
 # relay 判 OTA 成功的条件里带 helper_ok（见 deploy/dist_scheduler.cpp 的 confirming 阶段）：
@@ -36,7 +36,7 @@ E2E_COOKIE="$T/cookie"
 E2E_FILES="$T/repo"
 mkdir -p "$T/agent" "$T/etc" "$T/repo"
 tar -C "$T" -xzf "$PKG"
-PKGROOT="$T/rtunnel-agent-$VER-$ARCH"
+PKGROOT="$T/$(tar -tzf "$PKG" | awk -F/ 'NR==1{print $1}')"
 RTUNNEL_CONF_DIR="$T/etc" sh "$PKGROOT/install.sh" \
     --pkg-dir "$PKGROOT" --variant lite --version "$VER" --prefix "$T/agent" --no-units >/dev/null
 SLOT0=$(readlink "$T/agent/bin/rtunnel-agent")
@@ -86,14 +86,14 @@ curl -fsS -b "$T/cookie" "http://127.0.0.1:$AP/api/v1/agents" | grep -q "\"$VER\
 echo "OTA E2E PASS ($VER, $ARCH)"
 
 echo "== negative: wrong arch package must fail without touching symlink"
-WRONG="$T/rtunnel-agent-lite-$VER-mips64"
+WRONG="$T/rtunnel-agent-lite-mips64-release-$VER"
 cp -a "$PKGROOT" "$WRONG"
 sed -i "s/\"arch\":\"$ARCH\"/\"arch\":\"mips64\"/" "$WRONG/manifest.json"
 tar --format=ustar -C "$T" -cf - "$(basename "$WRONG")" | gzip -9 -n >"$T/wrong.tar.gz"
 curl -fsS -b "$T/cookie" -X POST --data-binary @"$T/wrong.tar.gz" \
-    "http://127.0.0.1:$AP/api/v1/files/rtunnel-agent-lite-$VER-mips64.tar.gz?dir=agent" >/dev/null
+    "http://127.0.0.1:$AP/api/v1/files/rtunnel-agent-lite-mips64-release-$VER.tar.gz?dir=agent" >/dev/null
 RESP=$(curl -fsS -b "$T/cookie" -X POST -H 'Content-Type: application/json' \
-    -d "{\"file\":\"agent/rtunnel-agent-lite-$VER-mips64.tar.gz\",\"kind\":\"ota\",\"version\":\"$VER\",\"devids\":[\"otae2e\"],\"force\":true,\"max_retries\":0}" \
+    -d "{\"file\":\"agent/rtunnel-agent-lite-mips64-release-$VER.tar.gz\",\"kind\":\"ota\",\"version\":\"$VER\",\"devids\":[\"otae2e\"],\"force\":true,\"max_retries\":0}" \
     "http://127.0.0.1:$AP/api/v1/distributions")
 BATCH=$(python3 -c 'import json,sys;print(json.loads(sys.argv[1]).get("batch_id",""))' "$RESP")
 ST=?

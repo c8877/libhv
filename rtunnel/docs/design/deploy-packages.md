@@ -6,7 +6,7 @@
 ```
  构建机                                relay 管理面                       目标机
 ┌──────────────┐   atk + repo.write  ┌──────────────────┐   atk + repo.read  ┌────────────────────┐
-│ build_packages│ ─────────────────▶ │ <admin-file-dir>/ │ ◀──────────────── │ rtunnel-client     │
+│ build.sh      │ ─────────────────▶ │ <admin-file-dir>/ │ ◀──────────────── │ rtunnel-client     │
 │ package_agent │    repo put        │   packages/...    │   repo get        │   repo get         │
 │ publish.sh    │                    └──────────────────┘                   │     ↓ sha256 校验  │
 └──────────────┘                                                           │   tar -xzf         │
@@ -19,13 +19,21 @@
 
 ## 1. 包结构
 
-解压后一层目录，目录名与包名一致（agent 的文件名带 variant，目录不带）：
+包名（也是解压后的顶层目录名）统一为：
 
 ```
-rtunnel-relay-<ver>-<arch>/
+rtunnel-<component>[-<variant>]-<arch>-<build>[-dynamic]-<version>.tar.gz
+```
+
+`component` 为 `relay|agent|client`；agent 保留 `<variant>`=`lite|web`；`<arch>` 为
+`x86_64|armv7l|...`；`<build>` 为 `release|debug`；只有动态链接包才追加 `-dynamic`
+（`link_type=dynamic`，包内带 `lib/libhv.so`）。static 包把 `libhv.a` 链进可执行文件。
+
+```
+rtunnel-relay-<arch>-<build>[-dynamic]-<ver>/
 ├── install.sh                     唯一入口，幂等，支持 --status/--rollback
 ├── install_common.sh              三个 install.sh 共用的原语（manifest 解析/校验/切链/回滚/清理）
-├── manifest.json                  name/version/arch/binary
+├── manifest.json                  name/version/arch/build_type/link_type/binary/commit/built_at
 ├── SHA256SUMS                     包内文件校验清单（install.sh 会核对）
 ├── bin/
 │   ├── rtunnel-relay
@@ -33,18 +41,20 @@ rtunnel-relay-<ver>-<arch>/
 │   ├── rt-bootstrap.sh            自举脚本副本（安装到 prefix）
 │   ├── restart.sh                 无 systemd 环境的重启脚本（安装到 prefix）
 │   └── install-boot.sh            无 systemd 的开机自启（crontab，--boot 时调用）
+├── lib/libhv.so                   （仅 dynamic 包）可执行文件 RPATH=$ORIGIN/../lib 加载
 ├── etc/relay.args.example         → /etc/rtunnel/relay.env（不覆盖现网）
 └── service/rtunnel-relay.service  @PREFIX@/@STATE_DIR@/@FRONTEND_ARGS@ 由 install.sh 渲染
 
-rtunnel-client-<ver>-<arch>/
+rtunnel-client-<arch>-<build>[-dynamic]-<ver>/
 ├── install.sh
 ├── install_common.sh
 ├── bin/rtunnel-client
 ├── bin/rt-bootstrap.sh
+├── lib/libhv.so                   （仅 dynamic 包）
 ├── etc/client.args.example        RT / ATK_FILE / SERVER / TOKEN
 └── service/rtunnel-client-socks.service   可选常驻 SOCKS
 
-rtunnel-agent-<ver>-<arch>/        （文件名 rtunnel-agent-<lite|web>-<ver>-<arch>.tar.gz）
+rtunnel-agent-<lite|web>-<arch>-<build>[-dynamic]-<ver>/
 ├── install.sh
 ├── install_common.sh
 ├── bin/rtunnel-agent             统一入口名；variant 只写在 manifest
@@ -52,6 +62,7 @@ rtunnel-agent-<ver>-<arch>/        （文件名 rtunnel-agent-<lite|web>-<ver>-<
 ├── bin/rt-bootstrap.sh
 ├── bin/rtunnel-client
 ├── bin/rtunnel-agent-root        root 辅助可执行文件（仅 root 安装时落到 /opt/rtunnel/agent-root）
+├── lib/libhv.so                  （仅 dynamic 包）
 ├── etc/rtunnel-agent.json
 ├── plugins/                      随包插件（<id>/lib<id>.so + plugin.json + README.md）
 └── service/rtunnel-agent{,-root}.service
@@ -62,8 +73,11 @@ rtunnel-agent-<ver>-<arch>/        （文件名 rtunnel-agent-<lite|web>-<ver>-<
   `install.sh`**——缺了公共库会直接退出 2（这是有意的：宁可报错，也不要跑一份少了校验的旧脚本）。
 
 - 压缩：`tar --format=ustar | gzip -9 -n`，同时产出 `<pkg>.tar.gz.sha256`
-- agent 的文件名保留 `lite|web`，因为 OTA 页面按文件名选择变体；解压目录不带 variant（spec 要求的统一布局）
-- `manifest.json` 里的 `binary` 固定为 `bin/rtunnel-agent` / `bin/rtunnel-relay` / `bin/rtunnel-client`
+- agent 的文件名与解压目录都保留 `lite|web`；`manifest.json` 中 `binary` 固定为
+  `bin/rtunnel-agent` / `bin/rtunnel-relay` / `bin/rtunnel-client`
+- 包名从旧格式 `rtunnel-<component>[-<variant>]-<version>-<arch>.tar.gz` 迁移到新格式，
+  管理面解析器（`deploy/pkg_name.hpp`）、OTA 页面、`rt-bootstrap.sh`、发布脚本都同时认新旧命名，
+  同版本选包优先 `release` 再 `static`
 
 ## 2. 仓库布局
 
@@ -71,15 +85,18 @@ rtunnel-agent-<ver>-<arch>/        （文件名 rtunnel-agent-<lite|web>-<ver>-<
 <admin-file-dir>/
 └── packages/
     ├── relay/
-    │   ├── 1.4.130/x86_64/rtunnel-relay-1.4.130-x86_64.tar.gz(+.sha256)
+    │   ├── 1.4.130/x86_64/rtunnel-relay-x86_64-release-1.4.130.tar.gz(+.sha256)
+    │   ├── 1.4.130/x86_64/rtunnel-relay-x86_64-release-dynamic-1.4.130.tar.gz
     │   ├── 1.4.129/x86_64/…                       保留上一版，回滚不用找构建机
-    │   └── latest/x86_64.json                     {"version","file","sha256"}
+    │   ├── latest/x86_64-release-static.json      含 version/file/sha256/build_type/link_type
+    │   ├── latest/x86_64-release-dynamic.json
+    │   └── latest/x86_64.json                     release+static 兼容旧客户端
     ├── agent/
-    │   ├── 1.4.130/armv7l/rtunnel-agent-{lite,web}-1.4.130-armv7l.tar.gz
-    │   └── latest/armv7l-{lite,web}.json
+    │   ├── 1.4.130/armv7l/rtunnel-agent-{lite,web}-armv7l-release-1.4.130.tar.gz
+    │   └── latest/armv7l-{lite,web}-release-static.json（+ 旧版 armv7l-{lite,web}.json）
     └── client/
         ├── 1.4.130/x86_64/…
-        └── latest/x86_64.json
+        └── latest/x86_64-release-static.json（+ 旧版 x86_64.json）
 ```
 
 `latest` 指针最后上传，避免指向半截文件；包与指针在同一仓库，下载时用指针里的 sha256 兜底。
@@ -87,7 +104,7 @@ rtunnel-agent-<ver>-<arch>/        （文件名 rtunnel-agent-<lite|web>-<ver>-<
 ## 3. 命令链路
 
 构建 → 打包 → 发布 → 自举的具体命令只在 [`../../deploy/DEPLOY.md`](../../deploy/DEPLOY.md)
-的「发布规范」维护，这里不重复。链路本身是：构建（静态、内嵌前端）→ 打包（三组件同构，agent 分 lite/web）
+的「发布规范」维护，这里不重复。链路本身是：构建（统一 `build.sh`，架构/构建形态/链接类型三维，内嵌前端）→ 打包（三组件同构，agent 分 lite/web）
 → 发布到 `<admin-file-dir>/packages/`（同 sha256 幂等跳过）→ 目标机用 `rt-bootstrap.sh`
 取 `latest` 指针、校验 sha256、解包、执行包内 `install.sh`。
 
@@ -99,10 +116,10 @@ rtunnel-agent-<ver>-<arch>/        （文件名 rtunnel-agent-<lite|web>-<ver>-<
   │ RT=https://relay:9443  ATK_FILE=/etc/rtunnel/atk
   ▼
 rt-bootstrap.sh --component relay --version latest
-  ├─ client repo get packages/relay/latest/<arch>.json      → version/file/sha256
+  ├─ client repo get packages/relay/latest/<arch>-<build>-<link>.json → version/file/sha256
   ├─ client repo get packages/relay/<ver>/<arch>/<pkg>.tar.gz --resume
   ├─ sha256 与 latest 指针比对（失败退出 5）
-  ├─ tar -xzf → rtunnel-relay-<ver>-<arch>/
+  ├─ tar -xzf → rtunnel-relay-<arch>-<build>[-dynamic]-<ver>/
   └─ install.sh（零参数：包目录=解压目录）
        ├─ manifest 架构/版本自检 + SHA256SUMS 核对
        ├─ relay：写空闲 A/B 槽（bin/rtunnel-relay-a|b），原子切换 rtunnel-relay 软链
@@ -121,6 +138,7 @@ rt-bootstrap.sh --component relay --version latest
 ├── bin/<component>-<ver>      版本化实体（client 用）
 ├── bin/<component> -> …       当前版本/当前槽
 ├── bin/rtunnel-client         自举副本（relay/agent 包）
+├── lib/libhv.so               动态链接包安装的共享库（RPATH=$ORIGIN/../lib）
 ├── state/previous             上一槽/上一版，供 --rollback
 ├── state/pending              agent OTA 待确认（boot-check 计数与自动回滚）
 ├── install.sh                 日常 --status/--rollback

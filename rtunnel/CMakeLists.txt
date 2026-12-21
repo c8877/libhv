@@ -523,6 +523,18 @@ target_link_libraries(rtunnel-client rtunnel_common rtunnel_sqlite)
 target_link_libraries(rtnp-codec-test rtnp)
 target_link_libraries(rtunnel-endpoint-test rtunnel_common)
 
+# 统一 RUNPATH：构建树、部署包和装机布局里可执行文件都在 bin/，共享库在 ../lib/。
+# 静态链接时该设置不起作用；动态链接（BUILD_SHARED=ON）时构建树与安装包都靠它
+# 找到 libhv.so，不再依赖构建机的绝对路径。
+foreach(_rt_bin rtunnel-relay rtunnel-relay-embedded rtunnel-agent rtunnel-agent-noweb
+                rtunnel-agent-root rtunnel-client)
+    if (TARGET ${_rt_bin})
+        set_target_properties(${_rt_bin} PROPERTIES
+            BUILD_WITH_INSTALL_RPATH TRUE
+            INSTALL_RPATH "$ORIGIN/../lib")
+    endif()
+endforeach()
+
 if (RTUNNEL_STATIC_LIBGCC)
     target_link_options(rtunnel-relay  PRIVATE -static-libstdc++ -static-libgcc)
     if (TARGET rtunnel-relay-embedded)
@@ -545,11 +557,9 @@ install(TARGETS rtunnel-relay rtunnel-agent rtunnel-client
 # build/deploy/agent-web/{bin,service}  带本地 Web（页面内嵌，无需额外文件）
 set(RTUNNEL_DEPLOY_DIR "${CMAKE_SOURCE_DIR}/build/deploy" CACHE PATH "rtunnel deploy output directory")
 set(RTUNNEL_WEB_DIST "${CMAKE_CURRENT_SOURCE_DIR}/relay/admin/web/dist")
-# 部署目录与部署包只放静态单文件：BUILD_SHARED=ON 的产物 NEEDED libhv.so、RUNPATH 指向
-# 构建机，装到目标机上直接起不来；更隐蔽的是 --version 由动态库里的 hv_version() 提供，
-# 在构建机会打印构建树里的版本，install.sh 的版本自检在构建机通过、到设备失败。
-# 所以这里不做「警告后照常生成」，而是让目标失败并给出正确命令。
-set(RTUNNEL_DEPLOY_BLOCKED ${BUILD_SHARED})
+# 部署目录支持两种链接形态：静态单文件（BUILD_SHARED=OFF）把 libhv.a 编进可执行文件；
+# 动态形态（BUILD_SHARED=ON）在 relay/lib/ 放 libhv.so，可执行文件通过 $ORIGIN/../lib 加载。
+# 发布包命名与打包入口见 deploy/build.sh / deploy/build_packages.sh。
 if(NOT EXISTS "${RTUNNEL_WEB_DIST}/admin.html")
     message(STATUS "rtunnel-deploy: ${RTUNNEL_WEB_DIST} 未构建，先执行 npm run build")
 endif()
@@ -560,13 +570,19 @@ else()
     set(RTUNNEL_DEPLOY_RELAY_TARGET rtunnel-relay)
 endif()
 # 只裁剪部署副本，保留构建目录里的调试符号
-# agent/ 与 agent-web/ 里的二进制只由 build_mp135.sh 写（交叉产物）；宿主构建不要碰，
-# 否则同一个暂存目录被两边轮流覆盖，打出来的包架构取决于最后一次构建。
 set(RTUNNEL_STRIP_ARGS "")
 if(CMAKE_STRIP)
     list(APPEND RTUNNEL_STRIP_ARGS
         COMMAND ${CMAKE_STRIP} --strip-all "${RTUNNEL_DEPLOY_DIR}/relay/bin/rtunnel-relay"
         COMMAND ${CMAKE_STRIP} --strip-all "${RTUNNEL_DEPLOY_DIR}/relay/bin/rtunnel-client")
+endif()
+if (BUILD_SHARED)
+    set(RTUNNEL_DEPLOY_LIB_ARGS
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${RTUNNEL_DEPLOY_DIR}/relay/lib"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:hv>" "${RTUNNEL_DEPLOY_DIR}/relay/lib/libhv.so")
+else()
+    set(RTUNNEL_DEPLOY_LIB_ARGS "")
 endif()
 # 内嵌版不再分发 web/dist，避免二进制与磁盘前端版本不一致
 if (TARGET rtunnel-relay-embedded)
@@ -578,15 +594,6 @@ else()
         COMMAND ${CMAKE_COMMAND} -E copy_directory
                 "${RTUNNEL_WEB_DIST}" "${RTUNNEL_DEPLOY_DIR}/relay/web/dist")
 endif()
-if(RTUNNEL_DEPLOY_BLOCKED)
-    add_custom_target(rtunnel-deploy
-        COMMAND ${CMAKE_COMMAND} -E echo "rtunnel-deploy 拒绝在共享构建（BUILD_SHARED=ON）里生成部署产物："
-        COMMAND ${CMAKE_COMMAND} -E echo "  cmake -S ${CMAKE_SOURCE_DIR} -B build_static -DBUILD_SHARED=OFF -DRTUNNEL_ADMIN_WEB=ON"
-        COMMAND ${CMAKE_COMMAND} -E echo "  cmake --build build_static --target rtunnel-deploy"
-        COMMAND ${CMAKE_COMMAND} -E echo "部署与 OTA 只发静态单文件，动态链接的包到设备上起不来。"
-        COMMAND sh -c "exit 1"
-        COMMENT "rtunnel-deploy: 请改用静态构建")
-else()
 add_custom_target(rtunnel-deploy
     COMMAND ${CMAKE_COMMAND} -E make_directory
             "${RTUNNEL_DEPLOY_DIR}/relay/bin"
@@ -599,6 +606,7 @@ add_custom_target(rtunnel-deploy
             $<TARGET_FILE:${RTUNNEL_DEPLOY_RELAY_TARGET}> "${RTUNNEL_DEPLOY_DIR}/relay/bin/rtunnel-relay"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:rtunnel-client> "${RTUNNEL_DEPLOY_DIR}/relay/bin/rtunnel-client"
+    ${RTUNNEL_DEPLOY_LIB_ARGS}
     ${RTUNNEL_STRIP_ARGS}
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${CMAKE_CURRENT_SOURCE_DIR}/deploy/relay/rtunnel-relay.service"
@@ -620,8 +628,7 @@ add_custom_target(rtunnel-deploy
             "${RTUNNEL_DEPLOY_DIR}/agent/etc/rtunnel-agent.json"
     ${RTUNNEL_DEPLOY_WEB_ARGS}
     DEPENDS ${RTUNNEL_DEPLOY_RELAY_TARGET} rtunnel-client
-    COMMENT "assembling rtunnel deploy directory (agent: build_mp135.sh)")
-endif()
+    COMMENT "assembling rtunnel deploy directory (agent: deploy/build.sh)")
 
 if (RTUNNEL_AGENT_WEB)
     add_custom_target(rtunnel-deploy-web

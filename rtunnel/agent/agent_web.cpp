@@ -9,7 +9,6 @@
 #include "common/local_web.hpp"
 #include "fs_session.hpp"
 #include "fs_ui_js.hpp"
-#include "file_view_js.hpp"
 #include "sysop_service.hpp"
 #include "agent_plugin_api.hpp"
 #include "table_ui_js.hpp"

@@ -430,10 +430,10 @@
   已在同一次调用里做，但 agent 走 `build_mp135.sh`，需要串在同一个脚本步骤里）；
   发布记录里写明 commit。
 
-- **已处理（可追溯部分）**：三个组件的 `manifest.json` 都写入 `commit` 与 `built_at`
-  （`deploy/lib/package_common.sh` 的 `pkg_commit`/`pkg_built_at`），`DEPLOY.md` 的发布规范
-  据此可以核对“同版本号是不是同一次构建”。真正的“一次构建三端”仍需按 DEPLOY.md 第 2–5 步
-  在同一轮做完，脚本没有强制。
+- **已处理（2026-12-21）**：三个组件的 `manifest.json` 都写入 `commit` 与 `built_at`
+  （`deploy/lib/package_common.sh` 的 `pkg_commit`/`pkg_built_at`）；新增统一入口
+  `deploy/build.sh`，一次 `--component all` 调用内完成三端编译与打包（agent 不再单独走
+  `build_mp135.sh`），`DEPLOY.md` 发布规范已按该入口重写。
 
 ### B3. 安装路径散落在 3 个后端文件与多个脚本（后端已收）
 
@@ -944,3 +944,34 @@ PY
 - **护栏与文档**：`check-ui-rules` 新增 `page-setinterval` 与 `list-page-pagination` 规则；`AGENTS.md` / `uiue.md` 同步每页条数与强化规则说明。回归：`npm run check:ui`、`npm run check:docs`、`build/build:local/build:client`、`admin/smoke`、`admin/agent-upgrade`、`admin/forms`、`admin/operations`、`admin/tables`、`admin/a11y`、`local/page`、`client/web`。
 - **图表与空态收敛**：设备概览迷你趋势抽为 `components/MiniSpark.vue`；监控图表的数据组装/时间轴对齐/速率折算/统一 options 抽到 `shared/chart-data.js`（`PluginCards` 只负责 canvas 与订阅），新增 `scripts/check-chart-data.mjs` 接入 `check:ui`（9 条用例）；`dicts`/`perm-groups`/`access/[id]`/`ai-forms`/client `DevicePage` 剩余自绘空态改 `el-empty`。
 - **fs-ui 内核收敛**：从 `shared/web/fs-ui.js` 抽出无 DOM 纯逻辑到 `shared/web/fs-core.js`（路径 join/parentOf/baseName、展开路径排序、目录排序、selectedRoots/partialDirs、rangeBounds）；`fs-ui.js` 只保留渲染/事件/协议并显式依赖 fs-core（漏引会抛错），查看器/编辑器/JSON/预览继续由 Vue + `fs-ui-bridge.js` 提供；新增 `scripts/check-fs-core.mjs` 接入 `check:ui`（17 条用例）；`admin/files`、`admin/plugin-storage`、`local/page` 通过。
+
+## 2026-12-21 编译/打包/部署统一构建维度
+
+- **统一入口 `rtunnel/deploy/build.sh`**：组件（relay/agent/client/all）、架构（x86_64/armv7l）、
+  构建形态（debug/release）、链接类型（static/dynamic）四个维度收口到一份脚本；`build_mp135.sh`
+  与 `package_agent.sh` 变成薄兼容入口，`build_packages.sh` 成为三端共用打包实现（agent 打包不再
+  是第二套脚本）。默认构建目录按维度隔离：`x86_64 release static`→`build_static`，
+  `armv7l release static`→`build_mp135`，其余→`build/rtunnel-<arch>-<build>-<link>`。
+- **包名与包内容规范**：`rtunnel-<component>[-<variant>]-<arch>-<build>[-dynamic]-<version>.tar.gz`
+  （`pkg_package_name` 唯一实现，顶层目录同名）。static 把 `libhv.a` 链进可执行文件、包内无 `lib/`；
+  dynamic 可执行文件 `NEEDED libhv.so`、RPATH=`$ORIGIN/../lib`、包内带 `lib/libhv.so`。
+  打包校验 `pkg_check_link` 检查 ELF 动态段（static 禁止依赖，dynamic 必须依赖且 RPATH 正确），
+  root helper 与插件不链接 libhv 只校验架构。
+- **安装与自更新支持动态库**：三个 `install.sh` 通过 `inst_install_lib` 把 `lib/libhv.so` 安装到
+  `<prefix>/lib/`（static 包为空操作）；relay 自更新在切槽前原子替换 `prefix/lib/libhv.so`；
+  agent root helper 的 `lib/` 路径纳入 root 属主/不可写安全检查。
+- **发布与自举**：`publish.sh` / `rt-bootstrap.sh` 支持 `--build-type` / `--link`；latest 指针按
+  `<arch>[-<variant>]-<build>-<link>.json` 上传，release+static 额外写旧版 `<arch>.json` 兼容；
+  显式版本下载在缺失新命名时回退旧包名。
+- **管理面兼容新旧包名**：新增 `deploy/pkg_name.hpp` 统一解析新旧文件名（带 `build_type`/`link_type`），
+  `deploy_util.cpp` / `api_install.cpp` / `agent_upgrade.cpp` / `api_self_update.cpp` 共用；
+  同版本选包优先级 `release > debug`、`static > dynamic`；OTA 页面显示 debug/dynamic 标签并兼容旧命名；
+  `manifest.json` 解析新增 `build_type`/`link_type` 校验（agent OTA）。
+- **顺带修复**：`agent_web.cpp` 删除已删资源 `file_view_js.hpp` 的残留 include（此前靠旧构建目录残留
+  头文件才编过，干净构建会失败）；`pkg_depends_libhv` 只解析 ELF 动态段，不再对整文件 grep
+  `libhv.so` 导致静态二进制被误判。
+- **验收**：`build.sh` 已实测 x86_64 release static、x86_64 release dynamic、x86_64 debug static、
+  armv7l release static、armv7l release dynamic（全部产出包；动态包解包后可脱离构建目录运行，
+  `readelf -d` 核验 NEEDED/RUNPATH，armv7l 用 qemu 跑 `--version`；动态 relay/client/agent 装到临时
+  prefix 后带 `lib/libhv.so` 可运行）；`rtunnel/tests/packages_e2e.py` 49/49 通过；`build_mp135.sh`
+  与 `package_agent.sh` 兼容入口保留可用。

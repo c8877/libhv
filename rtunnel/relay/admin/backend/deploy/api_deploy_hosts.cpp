@@ -292,6 +292,8 @@ void handleDeployPackages(const AdminDeps& d, const HttpContextPtr& ctx) {
         j["version"] = p.version;
         j["arch"] = p.arch;
         j["variant"] = p.variant;
+        j["build_type"] = p.build_type;
+        j["link_type"] = p.link_type;
         j["size"] = p.size;
         j["mtime_ms"] = p.mtime_ms;
         items.push_back(j);
@@ -305,7 +307,7 @@ void handleDeployPackageUpload(const AdminDeps& d, const HttpContextPtr& ctx, co
     std::string name = urlDecode(ctx->param("name"));
     PkgInfo p;
     if (!dParsePkg(name, p)) {
-        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "文件名要按 rtunnel-<组件>[-<变体>]-<版本>-<架构>.tar.gz");
+        apiError(ctx, HTTP_STATUS_BAD_REQUEST, "文件名要按 rtunnel-<组件>[-<变体>]-<架构>-<debug|release>[-dynamic]-<版本>.tar.gz");
         return;
     }
     if (d.cfg->file_dir.empty()) {

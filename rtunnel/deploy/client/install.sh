@@ -163,6 +163,7 @@ CUR_VER=$(inst_version_of "$CUR_TARGET" rtunnel-client)
 inst_refuse_downgrade "$CUR_VER" "$M_VERSION" "$FORCE" || exit 6
 
 mkdir -p "$BIN" "$STATE" "$PREFIX/service" "$CONF_DIR"
+inst_install_lib "$PKG_DIR" "$PREFIX" || { echo "安装 libhv.so 失败" >&2; exit 4; }
 
 NEW_TARGET=rtunnel-client-$M_VERSION
 tmp=$BIN/.$NEW_TARGET.tmp.$$

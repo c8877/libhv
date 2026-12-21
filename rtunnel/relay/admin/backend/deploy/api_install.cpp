@@ -5,6 +5,7 @@
 // 令牌是 purpose='install' 的临时 atk，只能取这个脚本和安装包，不能调管理 API，
 // 到期自动失效。设备 ID 用 MAC 生成，同一令牌可以在多台机器上装。
 #include "core/admin_server.hpp"
+#include "deploy/pkg_name.hpp"
 #include "core/admin_util.hpp"
 #include "core/api_reply.hpp"
 #include "cpputil/json.hpp"
@@ -37,6 +38,8 @@ struct RepoPkg {
     std::string version;
     std::string arch;
     std::string variant;     // 仅 agent：lite / web
+    std::string build_type;  // debug / release
+    std::string link_type;   // static / dynamic
     long long   size = 0;
 };
 
@@ -89,69 +92,18 @@ int versionCmp(const std::string& a, const std::string& b) {
     return 0;
 }
 
-// rtunnel-agent-<variant>-<version>-<arch>.tar.gz
-bool parseAgentPkg(const std::string& name, RepoPkg& p) {
-    const std::string prefix = "rtunnel-agent-";
-    const std::string suffix = ".tar.gz";
-    if (name.size() <= prefix.size() + suffix.size()) return false;
-    if (name.compare(0, prefix.size(), prefix) != 0) return false;
-    if (name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) return false;
-    std::string stem = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
-    std::vector<std::string> parts;
-    size_t pos = 0;
-    while (pos <= stem.size()) {
-        size_t dash = stem.find('-', pos);
-        parts.push_back(stem.substr(pos, dash == std::string::npos ? std::string::npos : dash - pos));
-        if (dash == std::string::npos) break;
-        pos = dash + 1;
-    }
-    if (parts.size() < 3) return false;
-    p.variant = parts[0];
-    if (p.variant != "lite" && p.variant != "web") return false;
-    p.arch = parts.back();
-    p.version = parts[parts.size() - 2];
-    p.file = name;
-    p.component = "agent";
-    return true;
-}
-
-// rtunnel-client-<version>-<arch>.tar.gz
-bool parseClientPkg(const std::string& name, RepoPkg& p) {
-    const std::string prefix = "rtunnel-client-";
-    const std::string suffix = ".tar.gz";
-    if (name.size() <= prefix.size() + suffix.size()) return false;
-    if (name.compare(0, prefix.size(), prefix) != 0) return false;
-    if (name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) return false;
-    std::string stem = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
-    size_t dash = stem.rfind('-');
-    if (dash == std::string::npos || dash == 0 || dash + 1 >= stem.size()) return false;
-    p.version = stem.substr(0, dash);
-    p.arch = stem.substr(dash + 1);
-    p.file = name;
-    p.component = "client";
-    return true;
-}
-
-// rtunnel-relay-<version>-<arch>.tar.gz
-bool parseRelayPkg(const std::string& name, RepoPkg& p) {
-    const std::string prefix = "rtunnel-relay-";
-    const std::string suffix = ".tar.gz";
-    if (name.size() <= prefix.size() + suffix.size()) return false;
-    if (name.compare(0, prefix.size(), prefix) != 0) return false;
-    if (name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0) return false;
-    std::string stem = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
-    size_t dash = stem.rfind('-');
-    if (dash == std::string::npos || dash == 0 || dash + 1 >= stem.size()) return false;
-    p.version = stem.substr(0, dash);
-    p.arch = stem.substr(dash + 1);
-    p.file = name;
-    p.component = "relay";
-    return true;
-}
-
-// 目录里的包只按文件名识别，agent / client / relay 都收；其它包忽略
+// 包名解析统一在 deploy/pkg_name.hpp（新旧命名都认）
 bool parseRepoPkg(const std::string& name, RepoPkg& p) {
-    return parseAgentPkg(name, p) || parseClientPkg(name, p) || parseRelayPkg(name, p);
+    rtpkgname::Parsed q;
+    if (!rtpkgname::parsePkgName(name, q)) return false;
+    p.component = q.component;
+    p.variant = q.variant;
+    p.arch = q.arch;
+    p.version = q.version;
+    p.build_type = q.build_type;
+    p.link_type = q.link_type;
+    p.file = name;
+    return true;
 }
 
 void walkRepoPkgs(const std::string& dir, int depth, std::vector<RepoPkg>& out) {
@@ -205,7 +157,12 @@ bool findPkg(const std::string& file_dir, const std::string& component, const st
             if (p.component != component || p.arch != arch) continue;
             if (!variant.empty() && p.variant != variant) continue;
             if (!version.empty() && p.version != version) continue;
-            if (best == nullptr || versionCmp(p.version, best->version) > 0) best = &p;
+            if (best == nullptr) { best = &p; continue; }
+            int vc = versionCmp(p.version, best->version);
+            if (vc > 0 ||
+                (vc == 0 && rtpkgname::pkgPreference(p.build_type, p.link_type) >
+                                 rtpkgname::pkgPreference(best->build_type, best->link_type)))
+                best = &p;
         }
         if (best != nullptr) {
             out = *best;
@@ -774,6 +731,9 @@ void handleDeployDownloadOptions(const AdminDeps& d, const HttpContextPtr& ctx) 
     std::sort(list.begin(), list.end(), [](const RepoPkg* a, const RepoPkg* b) {
         int c = versionCmp(a->version, b->version);
         if (c != 0) return c > 0;                 // 版本新的在前
+        int pa = rtpkgname::pkgPreference(a->build_type, a->link_type);
+        int pb = rtpkgname::pkgPreference(b->build_type, b->link_type);
+        if (pa != pb) return pa > pb;             // release/static 优先
         if (a->arch != b->arch) return a->arch < b->arch;
         if (a->variant != b->variant) return a->variant < b->variant;
         return a->file < b->file;
@@ -784,6 +744,8 @@ void handleDeployDownloadOptions(const AdminDeps& d, const HttpContextPtr& ctx) 
         o["version"] = p->version;
         o["arch"] = p->arch;
         if (!p->variant.empty()) o["variant"] = p->variant;
+        o["build_type"] = p->build_type;
+        o["link_type"] = p->link_type;
         o["filename"] = p->file;
         o["size"] = p->size;
         items.push_back(std::move(o));
@@ -859,6 +821,8 @@ void handleDeployPkgDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
     j["size"] = p.size;
     j["arch"] = p.arch;
     if (!p.variant.empty()) j["variant"] = p.variant;
+    j["build_type"] = p.build_type;
+    j["link_type"] = p.link_type;
     j["version"] = p.version;
     j["expires_at_ms"] = expires;
     j["ttl_seconds"] = 600;

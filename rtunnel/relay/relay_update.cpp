@@ -367,6 +367,18 @@ bool relayInstallSelf(const std::string& pkg_abs, const std::string& version,
 
     std::string dest = bin + "/" + next_slot;
     if (!copyFileAtomic(pkgbin, dest, 0755, bin + "/." + next_slot + ".tmp", err)) return false;
+    // 动态链接包带 lib/libhv.so：先原子替换 prefix/lib/libhv.so 再切软链。
+    // 正在运行的进程已映射旧 inode，不受覆盖影响；新槽位起来时按 $ORIGIN/../lib 加载新库。
+    std::string pkg_lib = pkgroot + "/lib/libhv.so";
+    if (regularFile(pkg_lib)) {
+        std::string libdir = prefix + "/lib";
+        if (!rtfs::mkdirs(libdir)) {
+            err = "创建 lib 目录失败: " + libdir;
+            return false;
+        }
+        if (!copyFileAtomic(pkg_lib, libdir + "/libhv.so", 0755, libdir + "/.libhv.so.tmp", err))
+            return false;
+    }
     if (!switchLinkAtomic(bin, next_slot, err)) return false;
 
     recordPrevious(prefix, cur);

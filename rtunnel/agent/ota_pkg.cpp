@@ -257,6 +257,8 @@ bool readManifest(const std::string& dir, Manifest& m, std::string& err) {
     m.variant = j.value("variant", std::string());
     m.version = j.value("version", std::string());
     m.arch = j.value("arch", std::string());
+    m.build_type = j.value("build_type", std::string("release"));
+    m.link_type = j.value("link_type", std::string("static"));
     m.binary = j.value("binary", std::string());
     if (m.name != "rtunnel-agent" && m.name != "rtunnel-relay" && m.name != "rtunnel-client") {
         err = "manifest name mismatch";
@@ -279,6 +281,14 @@ bool readManifest(const std::string& dir, Manifest& m, std::string& err) {
             err = "manifest arch invalid";
             return false;
         }
+    }
+    if (m.build_type != "debug" && m.build_type != "release") {
+        err = "manifest build_type invalid";
+        return false;
+    }
+    if (m.link_type != "static" && m.link_type != "dynamic") {
+        err = "manifest link_type invalid";
+        return false;
     }
     // 统一包布局：包内固定为 bin/<组件名>（agent 变体只体现在 manifest 与文件名）
     if (m.binary != "bin/" + m.name) {

@@ -5,7 +5,7 @@
 再跑 deploy/ 里的脚本，覆盖的是脚本与包格式本身。
 
 场景：
-  1. build_packages.sh / package_agent.sh 产出统一布局的 tar.gz + .sha256
+  1. build_packages.sh 产出统一布局的 tar.gz + .sha256
   2. publish.sh 上传到 packages/<c>/<ver>/<arch>/ 并写 latest 指针
   3. publish 重复执行 → 全部 skip（幂等）
   4. rt-bootstrap.sh 用 client 下载 latest 并安装到临时 prefix
@@ -92,6 +92,9 @@ def main():
         if os.path.isdir(p):
             shutil.rmtree(p)
         os.makedirs(p, exist_ok=True)
+    for name in os.listdir(LOG):
+        if name.startswith("prefix-"):
+            shutil.rmtree(os.path.join(LOG, name), ignore_errors=True)
 
     relay_port, admin_port = e2e.free_port(), e2e.free_port()
     base = "http://127.0.0.1:%d" % admin_port
@@ -121,12 +124,12 @@ def main():
                        "--out", OUT], env)
         e2e.check("pkg: relay/client 打包成功", rc == 0, out[-400:])
         for f in ("rtunnel-relay", "rtunnel-client"):
-            name = "%s-%s-x86_64.tar.gz" % (f, VER)
+            name = "%s-x86_64-release-%s.tar.gz" % (f, VER)
             e2e.check("pkg: 生成 %s" % name, os.path.isfile(os.path.join(OUT, name)), "")
 
         rc, out = run(["bash", os.path.join(ROOT, "rtunnel/deploy/package_agent.sh")], env)
         e2e.check("pkg: agent 打包成功", rc == 0, out[-300:])
-        agent_pkg = os.path.join(OUT, "rtunnel-agent-lite-%s-x86_64.tar.gz" % VER)
+        agent_pkg = os.path.join(OUT, "rtunnel-agent-lite-x86_64-release-%s.tar.gz" % VER)
         e2e.check("pkg: 生成 agent lite 包", os.path.isfile(agent_pkg), "")
         rc, contents = run(["tar", "-tzf", agent_pkg], env)
         e2e.check("pkg: agent 包含独立 root helper 与 unit",
@@ -134,25 +137,25 @@ def main():
                   "service/rtunnel-agent-root.service" in contents, contents[-200:])
 
         # 目录结构符合约定
-        rc, out = run(["tar", "-tzf", os.path.join(OUT, "rtunnel-client-%s-x86_64.tar.gz" % VER)], env)
+        rc, out = run(["tar", "-tzf", os.path.join(OUT, "rtunnel-client-x86_64-release-%s.tar.gz" % VER)], env)
         e2e.check("pkg: client 包带一键启动脚本",
-                  ("rtunnel-client-%s-x86_64/bin/rtunnel-client-web" % VER) in out, out[-200:])
+                  ("rtunnel-client-x86_64-release-%s/bin/rtunnel-client-web" % VER) in out, out[-200:])
 
-        rc, out = run(["tar", "-tzf", os.path.join(OUT, "rtunnel-relay-%s-x86_64.tar.gz" % VER)], env)
+        rc, out = run(["tar", "-tzf", os.path.join(OUT, "rtunnel-relay-x86_64-release-%s.tar.gz" % VER)], env)
         e2e.check("pkg: relay 包为顶层目录",
-                  out.splitlines()[0].startswith("rtunnel-relay-%s-x86_64/" % VER), out[:120])
+                  out.splitlines()[0].startswith("rtunnel-relay-x86_64-release-%s/" % VER), out[:120])
         for part in ("bin/rtunnel-relay", "bin/rtunnel-client", "bin/rt-bootstrap.sh",
                      "bin/restart.sh", "bin/install-boot.sh",
                      "install.sh", "manifest.json", "SHA256SUMS",
                      "service/rtunnel-relay.service"):
             e2e.check("pkg: relay 包含 %s" % part,
-                      ("rtunnel-relay-%s-x86_64/" % VER + part) in out, "")
+                      ("rtunnel-relay-x86_64-release-%s/" % VER + part) in out, "")
 
         # unit 里的 RELAY_ARGS 必须是 $VAR 形式：systemd 只对 $VAR 按空格拆分，
         # ${VAR} 会把整串参数当成一个 argv，relay 解析失败就打 Usage 退出 1。
         # 注释里会提到 ${RELAY_ARGS}（说明为什么不能用），所以先去掉注释行再判断。
-        rc, unit = run(["tar", "-xzOf", os.path.join(OUT, "rtunnel-relay-%s-x86_64.tar.gz" % VER),
-                        "rtunnel-relay-%s-x86_64/service/rtunnel-relay.service" % VER], env)
+        rc, unit = run(["tar", "-xzOf", os.path.join(OUT, "rtunnel-relay-x86_64-release-%s.tar.gz" % VER),
+                        "rtunnel-relay-x86_64-release-%s/service/rtunnel-relay.service" % VER], env)
         effective = "\n".join(l for l in unit.splitlines() if not l.lstrip().startswith("#"))
         e2e.check("pkg: relay unit 用 $RELAY_ARGS 展开（不是 ${RELAY_ARGS}）",
                   rc == 0 and "$RELAY_ARGS" in effective and "${RELAY_ARGS}" not in effective,
@@ -297,7 +300,7 @@ def main():
 
         # 篡改：把仓库里的 client 包写坏，bootstrap 必须拒绝
         bad = os.path.join(LOG, "files/packages/client/%s/x86_64" % VER,
-                           ("rtunnel-client-%s-x86_64.tar.gz" % VER))
+                           ("rtunnel-client-x86_64-release-%s.tar.gz" % VER))
         with open(bad, "wb") as f:
             f.write(b"not a tarball" * 64)
         os.utime(bad, None)

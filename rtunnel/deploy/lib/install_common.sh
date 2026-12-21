@@ -30,7 +30,7 @@ inst_current_target() {  # link_path
 }
 
 # 从版本化文件名解析版本号：inst_version_of rtunnel-relay-1.6.10 rtunnel-relay
-# agent 的文件名多一段 variant（rtunnel-agent-web-1.6.10），由调用方拼前缀。
+# agent 包名/目录名多一段 variant（rtunnel-agent-web-<arch>-<build>[-dynamic]-<ver>），由调用方拼前缀。
 inst_version_of() {  # basename prefix
     case "$1" in
         "$2"-*) echo "${1#"$2"-}" ;;
@@ -68,6 +68,19 @@ inst_rollback() {  # bin_dir link_name previous_file
     inst_switch_link "$1" "$2" "$prev" || return 4
     echo "已切换到 $prev"
     return 0
+}
+
+# 动态链接包随包带 lib/libhv.so，安装到 <prefix>/lib/（可执行文件 RPATH=$ORIGIN/../lib）。
+# 静态包没有 lib/ 目录，调用是空操作；旧 prefix 残留的 libhv.so 对静态二进制无影响。
+inst_install_lib() {  # pkg_dir prefix
+    [ -f "$1/lib/libhv.so" ] || return 0
+    mkdir -p "$2/lib" || return 0
+    tmp="$2/lib/.libhv.so.tmp.$$"
+    if cp "$1/lib/libhv.so" "$tmp" && chmod 0755 "$tmp" && mv -f "$tmp" "$2/lib/libhv.so"; then
+        return 0
+    fi
+    rm -f "$tmp"
+    return 1
 }
 
 # 只保留当前与上一个：其余同名版本化文件删除。

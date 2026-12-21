@@ -6,15 +6,16 @@ relay 下发安装指令，统一记录在 `tasks`（`kind: "ota"`）。任务�
 
 ## 流程
 
-1. **打包**：`deploy/package_agent.sh` 生成 `rtunnel-agent-lite-<ver>-<arch>.tar.gz` 与
-   `rtunnel-agent-web-<ver>-<arch>.tar.gz`。解压目录 `rtunnel-agent-<ver>-<arch>/`，
+1. **打包**：`deploy/build.sh --component agent --arch <arch> --build-type <debug|release>
+   --link <static|dynamic>`（或对已有产物用 `build_packages.sh --component agent` / 兼容入口
+   `package_agent.sh`）生成 `rtunnel-agent-lite-<arch>-<build>[-dynamic]-<ver>.tar.gz` 与
+   `rtunnel-agent-web-<arch>-<build>[-dynamic]-<ver>.tar.gz`，解压目录与包名（去掉 `.tar.gz`）一致。
    包里固定 `bin/rtunnel-agent`、`bin/rtunnel-agent-root`、`bin/agent-boot-check.sh`、
    `etc/rtunnel-agent.json`、两条 unit（`rtunnel-agent.service` / `rtunnel-agent-root.service`）、
-   含 `helper_id` 的 `manifest.json`、`SHA256SUMS`；`bin/rtunnel-client`
-   是设备侧自举/排障用的附赠品，**只有架构与目标一致时才带**（`RTUNNEL_PKG_CLIENT` 可指定
-   路径，设 `0` 则完全不带）。交叉编译时若忘了换 client，打包会告警并跳过，不会把宿主架构的
-   client 塞进 ARM 包。variant 只体现在文件名与 manifest；版本取二进制 `--version`，
-   架构取 `uname -m`（交叉编译用 `RTUNNEL_ARCH`，`build_mp135.sh` 已固定传 `armv7l`）。
+   含 `helper_id`/`build_type`/`link_type` 的 `manifest.json`、`SHA256SUMS`；dynamic 包另带
+   `lib/libhv.so`。`bin/rtunnel-client` 是设备侧自举/排障用的附赠品，**只有架构与目标一致时才带**
+   （`RTUNNEL_PKG_CLIENT` 可指定路径，设 `0` 则完全不带）。variant/构建形态/链接类型都记录在
+   文件名、目录名与 manifest；版本取二进制 `--version`。
 2. **发布**：`deploy/publish.sh --component agent --variant web` 用 `rtunnel-client repo`
    上传到 `packages/agent/<版本>/<架构>/`（需要 atk）。`/ota` 页按文件名递归搜索该目录，
    解析 variant/版本/架构，并按架构过滤设备。
@@ -88,8 +89,8 @@ relay 下发安装指令，统一记录在 `tasks`（`kind: "ota"`）。任务�
 已经拿到安装包时，解包后在包目录里执行即可，不需要任何打包参数：
 
 ```bash
-tar -xzf rtunnel-agent-lite-<ver>-<arch>.tar.gz
-cd rtunnel-agent-<ver>-<arch>
+tar -xzf rtunnel-agent-lite-<arch>-<build>[-dynamic]-<ver>.tar.gz
+cd rtunnel-agent-lite-<arch>-<build>[-dynamic]-<ver>
 
 # 已接入过的设备：升级 + 重启（args 已存在，自动识别包目录/variant/version）
 sudo sh install.sh
@@ -107,17 +108,14 @@ sudo sh install.sh --relay 10.0.0.10:18443 --dtk-file ./dtk
 ## 打包命令
 
 ```bash
-# lite + web 两个包（版本默认取二进制 --version，架构默认 uname -m）
-./deploy/package_agent.sh <版本>
+# 构建 + 打包（lite + web；架构/形态/链接类型统一参数）
+./rtunnel/deploy/build.sh --component agent --arch x86_64 --build-type release --link static
+./rtunnel/deploy/build.sh --component agent --arch armv7l --build-type release --link dynamic
 
-# 交叉编译（ARM）：qemu 跑目标二进制自检，并显式指定架构
-RTUNNEL_DEPLOY_DIR=build/deploy_mp135 RTUNNEL_ARCH=armv7l \
-RTUNNEL_PKG_RUNNER="qemu-arm-static -L <sysroot>" \
-./deploy/package_agent.sh <版本>
-
-# 上传（架构要与打包时一致）
-RT=https://relay:9443 ATK_FILE=/etc/rtunnel/atk RTUNNEL_ARCH=armv7l \
-  ./deploy/publish.sh --component agent --variant web --version <版本> --arch armv7l
+# 上传（维度参数要与打包时一致）
+RT=https://relay:9443 ATK_FILE=/etc/rtunnel/atk \
+  ./deploy/publish.sh --component agent --variant web --version <版本> --arch armv7l \
+  --build-type release --link dynamic
 ```
 
 容器或临时目录试装时加 `RTUNNEL_INSTALL_NO_UNITS=1`（或 `--no-units`），

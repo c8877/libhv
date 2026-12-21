@@ -15,6 +15,8 @@
               <span>{{ f.name }}</span>
               <el-tag v-if="parsePkg(f.name)" size="small" class="vt">{{ parsePkg(f.name).variant }}</el-tag>
               <el-tag v-if="parsePkg(f.name)" size="small" type="info" class="vt">{{ parsePkg(f.name).arch }}</el-tag>
+              <el-tag v-if="parsePkg(f.name) && parsePkg(f.name).build_type === 'debug'" size="small" type="warning" class="vt">debug</el-tag>
+              <el-tag v-if="parsePkg(f.name) && parsePkg(f.name).link_type === 'dynamic'" size="small" type="info" class="vt">dynamic</el-tag>
               <span class="muted" style="float:right">{{ bytes(f.size, true) }}</span>
             </el-option>
             <template #empty><span class="muted">packages/agent 下暂无升级包</span></template>
@@ -38,8 +40,8 @@
     </div>
     <div class="hint muted">
       升级包由 <code>publish.sh</code> 发布到文件库 <code>packages/agent/&lt;版本&gt;/&lt;架构&gt;/</code>，命名
-      <code>rtunnel-agent-&lt;lite|web&gt;-&lt;版本&gt;-&lt;架构&gt;.tar.gz</code>
-      （由 <code>deploy/package_agent.sh</code> 生成，含安装脚本和服务文件）；
+      <code>rtunnel-agent-&lt;lite|web&gt;-&lt;架构&gt;-&lt;debug|release&gt;[-dynamic]-&lt;版本&gt;.tar.gz</code>
+      （由 <code>deploy/build.sh</code> 生成，含安装脚本和服务文件）；
       选择后自动填入版本号，并按架构过滤设备。列表按文件名递归搜索，无需手工敲路径。
     </div>
 
@@ -254,13 +256,22 @@ async function loadFiles() {
   }
 }
 
-// rtunnel-agent-<lite|web>-<版本>-<架构>.tar.gz
+// rtunnel-agent-<lite|web>-<arch>-<build>[-dynamic]-<version>.tar.gz
+// 兼容旧命名 rtunnel-agent-<lite|web>-<version>-<arch>.tar.gz
 function parsePkg(name) {
-  const m = String(name || '').match(
-    /^rtunnel-agent-(lite|web)-(\d+\.\d+\.\d+(?:[-+][\w.]+)?)-([A-Za-z0-9_]+)\.tar\.gz$/,
+  const n = String(name || '')
+  let m = n.match(
+    /^rtunnel-agent-(lite|web)-([A-Za-z0-9_]+)-(debug|release)(-dynamic)?-(\d+\.\d+\.\d+(?:[-+][\w.]+)?)\.tar\.gz$/,
   )
+  if (m) {
+    return {
+      variant: m[1], arch: m[2], build_type: m[3],
+      link_type: m[4] ? 'dynamic' : 'static', version: m[5],
+    }
+  }
+  m = n.match(/^rtunnel-agent-(lite|web)-(\d+\.\d+\.\d+(?:[-+][\w.]+)?)-([A-Za-z0-9_]+)\.tar\.gz$/)
   if (!m) return null
-  return { variant: m[1], version: m[2], arch: m[3] }
+  return { variant: m[1], version: m[2], arch: m[3], build_type: 'release', link_type: 'static' }
 }
 
 function baseName(p) {

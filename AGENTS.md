@@ -130,9 +130,18 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - **三个 `install.sh` 都必须零参数可用**：在解压目录里 `sudo sh install.sh` 就装完，包目录取脚本位置、
   版本/架构读 `manifest.json`；`--pkg-dir` 等参数只留给部署作业覆盖默认行为。新增组件时保持同一条，
   这是终端用户拿到的唯一入口（在已安装副本上跑则打印状态 + 升级方式，不要退回 usage）。
-- **部署包只发静态单文件**（`BUILD_SHARED=OFF`）：relay 用 `rtunnel-relay-embedded`（前端内嵌），agent 用 `build_static/bin/rtunnel-agent{,-noweb}`，client 用 `build_static/bin/rtunnel-client`。共享构建的产物 `NEEDED libhv.so`，装到目标机上起不来；`rtunnel-deploy` 在共享构建里会失败，两个打包脚本会拦 `libhv.so` 依赖。
-- **包内二进制都 strip**（`--strip-all`）：两个打包脚本默认 strip，`RTUNNEL_PKG_STRIP=0` 才保留符号；
-  交叉编译已 strip 过会自动跳过。回溯用同版本 `build_static/bin/` 里的产物，不是设备上那份。
+- **构建/打包/发布统一走 `rtunnel/deploy/build.sh`**：
+  `--component all|relay|agent|client`、`--arch x86_64|armv7l`、`--build-type debug|release`、
+  `--link static|dynamic`。包名统一为
+  `rtunnel-<component>[-<variant>]-<arch>-<build>[-dynamic]-<version>.tar.gz`（`-dynamic` 仅动态链接追加；
+  agent 保留 `lite|web`）。`static` 把 `libhv.a` 编进可执行文件单文件运行；`dynamic` 链接
+  `libhv.so` 并在包内带 `lib/libhv.so`，可执行文件 RPATH 为 `$ORIGIN/../lib`。默认
+  x86_64/armv7l 的 release+static 分别沿用 `build_static` / `build_mp135`，其他维度独立目录。
+  打包会按链接类型校验 ELF 动态段（static 不得 `NEEDED libhv.so`；dynamic 必须有且 RPATH 正确，
+  root helper 与插件不依赖 libhv 不参与此校验）。
+- **包内二进制都 strip**（`--strip-all`）：打包脚本默认 strip，`RTUNNEL_PKG_STRIP=0` 才保留符号；
+  交叉编译已 strip 过会自动跳过。回溯用同版本 `build_static/bin/`（或该维度构建目录 `bin/`）
+  里的产物，不是设备上那份。
 - **agent 以 `rtunnel` 运行，不以 root**：unit 里的 `User=` 决定远程命令的权限；指纹由安装期
   落盘（`/opt/data/etc/rtunnel-agent.fp`），因为 DMI 是 0400 root。OTA 只换二进制，**改 unit 必须
   走部署页面重装**。新增需要特权的设备能力时，先想清楚是走 sudoers 白名单还是干脆不做。

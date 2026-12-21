@@ -7,6 +7,7 @@
 #   rt-bootstrap.sh --component relay|client [--version latest|1.4.130]
 #   rt-bootstrap.sh --component agent      # 仅升级：设备必须已由一键安装接入
 #                   [--arch $(uname -m)] [--variant web|lite]
+#                   [--build-type release|debug] [--link static|dynamic]
 #                   [--rt URL] [--atk-file F] [--insecure] [--tls-ca F]
 #                   [--client BIN] [--workdir DIR] [--prefix P]
 #                   [--start|--restart] [--boot] [--keep]
@@ -21,6 +22,8 @@ COMPONENT=
 VERSION=latest
 ARCH=$(uname -m)
 VARIANT=web
+BUILD_TYPE="${RTUNNEL_BUILD_TYPE:-release}"
+LINK="${RTUNNEL_LINK:-static}"
 RT="${RT:-}"
 ATK_FILE="${ATK_FILE:-}"
 TLS_CA=""
@@ -45,6 +48,8 @@ while [ $# -gt 0 ]; do
         --version) VERSION=$2; shift 2 ;;
         --arch) ARCH=$2; shift 2 ;;
         --variant) VARIANT=$2; shift 2 ;;
+        --build-type) BUILD_TYPE=$2; shift 2 ;;
+        --link) LINK=$2; shift 2 ;;
         --rt) RT=$2; shift 2 ;;
         --atk-file) ATK_FILE=$2; shift 2 ;;
         --tls-ca) TLS_CA=$2; shift 2 ;;
@@ -66,6 +71,8 @@ done
 
 case "$COMPONENT" in relay|agent|client) ;; *) echo "--component 必须是 relay/agent/client" >&2; exit 2 ;; esac
 case "$VARIANT" in lite|web) ;; *) echo "--variant 只能是 lite/web" >&2; exit 2 ;; esac
+case "$BUILD_TYPE" in debug|release) ;; *) echo "--build-type 只能是 debug/release" >&2; exit 2 ;; esac
+case "$LINK" in static|dynamic) ;; *) echo "--link 只能是 static/dynamic" >&2; exit 2 ;; esac
 
 if [ -z "$PREFIX" ]; then
     case "$COMPONENT" in
@@ -129,33 +136,68 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# 包名：rtunnel-<component>[-<variant>]-<arch>-<build>[-dynamic]-<version>
+pkg_file_name() {  # component variant arch build link version
+    local n="rtunnel-$1"
+    [ -n "$2" ] && n="$n-$2"
+    n="$n-$3-$4"
+    [ "$5" = dynamic ] && n="$n-dynamic"
+    echo "$n-$6.tar.gz"
+}
+
 # ---- 解析 latest（文件指针与包同仓库，sha256 由发布机写入）
 COMP=$COMPONENT
 if [ "$VERSION" = latest ]; then
-    case "$COMP" in
-        agent) LATEST="packages/agent/latest/$ARCH-$VARIANT.json" ;;
-        *) LATEST="packages/$COMP/latest/$ARCH.json" ;;
-    esac
-    echo "读取 $LATEST"
-    repo get --dir "$(dirname "$LATEST")" --name "$(basename "$LATEST")" --out "$TMP/latest.json" --quiet
+    if [ "$COMP" = agent ]; then
+        LATEST_NEW="packages/agent/latest/$ARCH-$VARIANT-$BUILD_TYPE-$LINK.json"
+        LATEST_OLD="packages/agent/latest/$ARCH-$VARIANT.json"
+    else
+        LATEST_NEW="packages/$COMP/latest/$ARCH-$BUILD_TYPE-$LINK.json"
+        LATEST_OLD="packages/$COMP/latest/$ARCH.json"
+    fi
+    got_latest=0
+    if repo get --dir "$(dirname "$LATEST_NEW")" --name "$(basename "$LATEST_NEW")" \
+               --out "$TMP/latest.json" --quiet 2>/dev/null; then
+        got_latest=1
+    elif [ "$BUILD_TYPE" = release ] && [ "$LINK" = static ]; then
+        # 兼容旧仓库：只有 <arch>.json / <arch>-<variant>.json
+        repo get --dir "$(dirname "$LATEST_OLD")" --name "$(basename "$LATEST_OLD")" \
+                 --out "$TMP/latest.json" --quiet && got_latest=1
+    fi
+    [ "$got_latest" = 1 ] || { echo "读取 latest 指针失败（$LATEST_NEW）" >&2; exit 4; }
     VERSION=$(json_get "$TMP/latest.json" version)
     FILE=$(json_get "$TMP/latest.json" file)
     WANT_SHA=$(json_get "$TMP/latest.json" sha256)
     [ -n "$VERSION" ] && [ -n "$FILE" ] || { echo "latest 指针缺字段" >&2; exit 4; }
 else
     case "$COMP" in
-        relay) FILE="rtunnel-relay-$VERSION-$ARCH.tar.gz" ;;
-        client) FILE="rtunnel-client-$VERSION-$ARCH.tar.gz" ;;
-        agent) FILE="rtunnel-agent-$VARIANT-$VERSION-$ARCH.tar.gz" ;;
+        agent) FILE="$(pkg_file_name agent "$VARIANT" "$ARCH" "$BUILD_TYPE" "$LINK" "$VERSION")" ;;
+        *) FILE="$(pkg_file_name "$COMP" "" "$ARCH" "$BUILD_TYPE" "$LINK" "$VERSION")" ;;
     esac
     WANT_SHA=""
 fi
 
-echo "组件 $COMP 版本 $VERSION 架构 $ARCH"
+echo "组件 $COMP 版本 $VERSION 架构 $ARCH 构建 $BUILD_TYPE 链接 $LINK"
 
-# ---- 下载
+# ---- 下载（显式版本时兼容旧包名）
 PKG_DIR="packages/$COMP/$VERSION/$ARCH"
-repo get --dir "$PKG_DIR" --name "$FILE" --out "$TMP/$FILE" --resume --quiet
+if ! repo get --dir "$PKG_DIR" --name "$FILE" --out "$TMP/$FILE" --resume --quiet 2>/dev/null; then
+    if [ "$VERSION" != latest ] && [ "$BUILD_TYPE" = release ] && [ "$LINK" = static ]; then
+        case "$COMP" in
+            relay) OLD_FILE="rtunnel-relay-$VERSION-$ARCH.tar.gz" ;;
+            client) OLD_FILE="rtunnel-client-$VERSION-$ARCH.tar.gz" ;;
+            agent) OLD_FILE="rtunnel-agent-$VARIANT-$VERSION-$ARCH.tar.gz" ;;
+            *) OLD_FILE="" ;;
+        esac
+        if [ -n "$OLD_FILE" ] && repo get --dir "$PKG_DIR" --name "$OLD_FILE" --out "$TMP/$OLD_FILE" --resume --quiet 2>/dev/null; then
+            FILE="$OLD_FILE"
+        else
+            echo "下载失败: packages/$COMP/$VERSION/$ARCH/$FILE" >&2; exit 4
+        fi
+    else
+        echo "下载失败: packages/$COMP/$VERSION/$ARCH/$FILE" >&2; exit 4
+    fi
+fi
 
 # ---- 校验：优先与 latest 指针比对，其次与随包 .sha256 比对
 got=$(sha256sum "$TMP/$FILE" | awk '{print $1}')
@@ -174,9 +216,9 @@ fi
 EXDIR="$TMP/ex"
 mkdir -p "$EXDIR"
 tar -xzf "$TMP/$FILE" -C "$EXDIR" || { echo "解包失败: $FILE" >&2; exit 4; }
-PKGROOT="$EXDIR/rtunnel-$COMP-$VERSION-$ARCH"
+PKGROOT="$EXDIR/${FILE%.tar.gz}"
 if [ ! -f "$PKGROOT/manifest.json" ]; then
-    # 兼容目录名与预期不同：找第一个带 manifest.json 的一级目录
+    # 目录名与预期不同（如旧包）：找第一个带 manifest.json 的一级目录
     PKGROOT=
     for d in "$EXDIR"/*; do
         [ -d "$d" ] && [ -f "$d/manifest.json" ] && PKGROOT=$d && break

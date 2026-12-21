@@ -11,6 +11,8 @@ struct Manifest {
     std::string variant;
     std::string version;
     std::string arch;
+    std::string build_type;
+    std::string link_type;
     std::string binary;
 };
 

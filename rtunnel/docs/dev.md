@@ -146,31 +146,41 @@ rtunnel/tests/ui/run-ui.sh list            # 列出全部套件
 
 ## 打包
 
-三个组件同一套包格式，解压出一层 `rtunnel-<component>-<ver>-<arch>/`：
+统一构建/打包入口是 `rtunnel/deploy/build.sh`，覆盖三个维度：
+
+```bash
+./rtunnel/deploy/build.sh --component all|relay|agent|client \
+  --arch x86_64|armv7l --build-type release|debug --link static|dynamic \
+  [--variant all|lite|web] [--version VER] [--out DIR] [--no-package]
+```
+
+- `static`（默认）：把 `libhv.a` 链接进可执行文件，单文件运行；
+- `dynamic`：可执行文件链接 `libhv.so`（RPATH=`$ORIGIN/../lib`），包内带 `lib/libhv.so`，
+  `install.sh` / relay 自更新安装到 `<prefix>/lib/`。
+- 默认构建目录：`x86_64 release static` → `build_static`，`armv7l release static` → `build_mp135`，
+  其他维度 → `build/rtunnel-<arch>-<build>-<link>`，互不覆盖。
+- 包名：`rtunnel-<component>[-<variant>]-<arch>-<build>[-dynamic]-<version>.tar.gz`，
+  解压后的顶层目录与包名（去掉 `.tar.gz`）一致。
+
+三个组件同一套包格式；包内 `lib/` 仅在 dynamic 包出现：
 
 ```
 bin/            实体二进制（relay/agent 为 a/b 槽，client 版本化）+ 软链 + agent-boot-check.sh
 etc/            默认配置
+lib/            dynamic 包：libhv.so（RPATH=$ORIGIN/../lib 加载）
 service/        systemd unit（可选）
 install.sh      只做文件操作：校验 manifest/版本/SHA256SUMS → 原子切软链
-manifest.json   组件/版本/架构/变体
+manifest.json   组件/版本/架构/变体/构建形态/链接类型
 SHA256SUMS
 ```
 
-```bash
-./rtunnel/deploy/build_packages.sh <ver> --arch x86_64
-./rtunnel/deploy/package_agent.sh <ver>                 # agent 的 lite / web 变体
-
-# 交叉编译（ARM）：qemu 跑目标二进制自检，架构必须显式给
-RTUNNEL_DEPLOY_DIR=build/deploy_mp135 RTUNNEL_ARCH=armv7l \
-RTUNNEL_PKG_RUNNER="qemu-arm-static -L <sysroot>" \
-  ./rtunnel/deploy/package_agent.sh <ver>
-```
+已有产物单独打包：`./rtunnel/deploy/build_packages.sh <ver> --component all|agent|relay|client
+--arch <arch> --build-type <build> --link <link>`；`package_agent.sh` / `build_mp135.sh` 只是兼容入口。
+`build_packages.sh` 会按链接类型校验 ELF 动态段（static 不得 `NEEDED libhv.so`，dynamic 必须
+有且 RPATH 包含 `$ORIGIN/../lib`）并核对随包 `libhv.so` 架构。
 
 包里的 `bin/rtunnel-client` 会按 ELF 架构校验，和目标架构不符就跳过并告警——它只是自举/
-排障附赠，塞错架构会让 lite 包从 220 KiB 涨到 500 KiB；需要指定或彻底不带用
-`RTUNNEL_PKG_CLIENT=<path>` / `RTUNNEL_PKG_CLIENT=0`。`build_mp135.sh` 会一起交叉编译
-client 并传 `RTUNNEL_ARCH=armv7l`。
+排障附赠；需要指定或彻底不带用 `RTUNNEL_PKG_CLIENT=<path>` / `RTUNNEL_PKG_CLIENT=0`。
 
 `install.sh` 的退出码（2 参数错、3 权限不足、4 无可回滚版本、5 包校验失败、6 版本降级、
 7 启后健康检查失败）以 [`design/deploy-packages.md`](design/deploy-packages.md) §5 为准。
