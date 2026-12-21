@@ -78,6 +78,8 @@ int main(int argc, char** argv) {
     cfg.primary_dir = primary;
     cfg.state_file = state;
     cfg.agent_version = "test";
+    // 按需加载：启动只扫描元数据，空闲 1ms 就回收（测试里只有显式 reapIdle 会触发）
+    cfg.idle_ttl_ms = 1;
     cfg.bundled_dirs.push_back(dir + "/bundled");
     mkdir((dir + "/bundled").c_str(), 0755);
     mkdir((dir + "/bundled/sysop-host").c_str(), 0755);
@@ -94,14 +96,35 @@ int main(int argc, char** argv) {
 
     rtplug::init(cfg);
     rtplug::PluginInfo info;
-    CHECK(rtplug::get("sysop-host", info) && info.loaded, "启动时自动加载随包插件");
+    // 按需加载：启动不 dlopen，但元数据（ops/schema/版本）必须齐，界面才能渲染
+    CHECK(rtplug::get("sysop-host", info) && !info.loaded && info.enabled,
+          "启动只扫描元数据，不加载插件");
+    CHECK(!info.ops.empty() && !info.ui_json.empty(), "未加载时元数据（ops/界面 schema）可用");
     CHECK(info.builtin, "标记为随包插件");
     const std::string bundled_ver = info.version;   // 随包版本号来自插件描述符，随 plugin.json 升级变化
 
     auto r = rtplug::call("sysop-host", "info", "{}");
-    CHECK(r.ok && r.body.find("\"agent_pid\"") != std::string::npos, "调用已加载插件");
+    CHECK(r.ok && r.body.find("\"agent_pid\"") != std::string::npos, "首次调用按需加载并成功");
+    CHECK(rtplug::isLoaded("sysop-host"), "调用后插件已加载");
     r = rtplug::call("sysop-host", "not_declared", "{}");
     CHECK(!r.ok, "未声明的 op 被拒绝");
+
+    // 空闲回收：有租约/被 pin 时不卸载，都放开且空闲超时才卸载；卸载后仍 enabled，可再按需加载
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        rtplug::pin("sysop-host");
+        CHECK(rtplug::reapIdle() == 0 && rtplug::isLoaded("sysop-host"), "插件流打开期间不回收");
+        rtplug::unpin("sysop-host");
+        rtplug::lease({"sysop-host"}, 60000);
+        CHECK(rtplug::reapIdle() == 0 && rtplug::isLoaded("sysop-host"), "租约期内不回收");
+        rtplug::lease({}, 0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        CHECK(rtplug::reapIdle() == 1 && !rtplug::isLoaded("sysop-host"), "空闲超时自动卸载");
+        rtplug::get("sysop-host", info);
+        CHECK(info.enabled && !info.loaded, "空闲卸载不改 enabled");
+        auto rr = rtplug::call("sysop-host", "info", "{}");
+        CHECK(rr.ok && rtplug::isLoaded("sysop-host"), "卸载后再次调用自动加载");
+    }
 
     std::string err;
     CHECK(rtplug::unload("sysop-host", err), "卸载插件");
@@ -154,8 +177,13 @@ int main(int argc, char** argv) {
     CHECK(!rtplug::install("notlib.txt", data, err), "拒绝非 .so 文件名");
     CHECK(!rtplug::install("libbad.so", "not elf", err), "拒绝非 ELF");
 
-    rtplug::rescan();
-    CHECK(rtplug::get("sysop-host", info) && info.loaded, "rescan 不会卸载已加载插件");
+    // 按需加载下 rescan 不主动加载，但也不能把已经加载的插件卸掉
+    {
+        std::string lerr;
+        CHECK(rtplug::load("sysop-host", lerr), "rescan 前先加载插件");
+        rtplug::rescan();
+        CHECK(rtplug::get("sysop-host", info) && info.loaded, "rescan 不会卸载已加载插件");
+    }
 
     // 并发安装：调用线程还在插件里时卸载/替换，不能崩
     if (argc > 2) {

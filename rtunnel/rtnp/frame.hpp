@@ -139,6 +139,10 @@ enum Type : uint8_t {
     // relay 转给管理面按设备版本/架构/变体匹配仓库新包并创建 OTA 任务。
     OTA_CHECK       = 0x52,
     OTA_CHECK_ACK   = 0x53,  // B→C：str json {ok,accepted,error?}
+    // B→C：str json {plugins:[id...], ttl_ms}；连接级。页面有插件订阅时周期续租，
+    // agent 在租约期内不空闲卸载这些插件；ttl_ms<=0 表示立即释放。
+    // 旧 agent 忽略未知 B→C 帧，所以不需要能力协商。
+    PLUGIN_LEASE    = 0x54,
 };
 
 // 错误码

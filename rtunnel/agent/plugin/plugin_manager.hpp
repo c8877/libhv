@@ -50,8 +50,10 @@ struct PluginInfo {
     std::string active_version;
     std::string previous_version;
     std::string arch;
-    bool enabled = false;       // 默认加载（落盘，重启后仍然生效）
-    bool loaded = false;
+    bool enabled = false;       // 允许加载（落盘，重启后仍然生效）；按需加载时是「允许被自动加载」
+    bool loaded = false;        // 当前是否已 dlopen（空闲会被回收，enabled 且未 loaded 是正常状态）
+    long long last_used_ms = 0; // 最近一次调用/租约时间，界面显示空闲时长用
+    long long idle_ms = 0;      // 距上次使用的毫秒数（list 时计算）
     bool builtin = false;       // 当前版本随 agent 包分发（只读）
     bool has_doc = false;
     long long installed_at = 0;
@@ -70,6 +72,11 @@ struct Config {
     std::string state_file;               // /opt/data/etc/plugins.json
     std::string agent_version;
     std::string arch;                     // x86_64 / armv7l / ...
+    // 按需加载：启动只扫描元数据，不 dlopen；首次调用或收到租约时才加载。
+    // false 时保持旧行为（enabled 的插件启动即全部加载）。
+    bool on_demand = true;
+    // 空闲多久后卸载（毫秒）。0 表示不自动卸载（等价于常驻）。
+    long long idle_ttl_ms = 300000;
 };
 
 // 幂等；进程启动时调用一次。目录不存在会创建。
@@ -77,6 +84,27 @@ void init(const Config& cfg);
 
 // 重新扫描目录与状态文件；不会重复加载已加载的插件。
 void rescan();
+
+// 空闲回收：卸载「已加载、无在途调用、无租约、空闲超过 idle_ttl_ms」的插件。
+// 由 agent 的定时器调用；返回本次卸载的数量。
+int reapIdle();
+
+// 租约：页面/relay 声明「这些插件我马上要用」，在 ttl_ms 内不许空闲回收。
+// 传空 ids 表示给当前所有 enabled 插件续租。ttl_ms<=0 表示立即释放租约。
+void lease(const std::vector<std::string>& ids, long long ttl_ms);
+
+// 记一次使用（调用路径内部已自动记录，外部一般不用）。
+void touch(const std::string& id);
+
+// 长驻引用：插件流（cmd/tty）打开期间持有，空闲回收不会卸载它。
+void pin(const std::string& id);
+void unpin(const std::string& id);
+
+// 插件当前是否已 dlopen（预热这类「不该把插件拉起来」的路径用它判断）。
+bool isLoaded(const std::string& id);
+
+// 插件可写数据目录（<状态文件目录>/plugins/<id>）。
+std::string dataDir(const std::string& id);
 
 std::vector<PluginInfo> list();
 bool get(const std::string& id, PluginInfo& out);

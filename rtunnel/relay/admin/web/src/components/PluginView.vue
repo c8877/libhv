@@ -28,7 +28,7 @@
         <template #label>
           <span class="plg-tab">
             <span>{{ p.name }}</span>
-            <el-tag v-if="!p.loaded" size="small" type="info" effect="plain">未加载</el-tag>
+            <el-tag v-if="!p.loaded" size="small" type="info" effect="plain">{{ p.enabled ? '待命' : '已停用' }}</el-tag>
           </span>
         </template>
       </el-tab-pane>
@@ -36,7 +36,7 @@
     <el-select v-else-if="plugins.length" v-model="current" class="plg-plugins-sel"
                :teleported="false" @change="onPick">
       <el-option v-for="p in plugins" :key="p.id" :value="p.id"
-                 :label="p.name + (p.loaded ? '' : '（未加载）')" />
+                 :label="p.name + (p.loaded ? '' : (p.enabled ? '（待命）' : '（已停用）'))" />
     </el-select>
 
     <!-- 手机：插件信息压成一行（版本 + 状态 + 分组下拉 + 更多），
@@ -44,8 +44,8 @@
     <div v-if="selected" class="plg-meta">
       <span v-if="!isPhone" class="plg-id">{{ selected.id }}</span>
       <span class="plg-sub">{{ selected.active_version || selected.version || '—' }}</span>
-      <el-tag size="small" effect="plain" :type="selected.loaded ? 'success' : 'info'">
-        {{ selected.loaded ? '已加载' : '未加载' }}
+      <el-tag size="small" effect="plain" :type="stateOf(selected).type">
+        {{ stateOf(selected).label }}
       </el-tag>
       <el-tag v-if="selected.builtin && !isPhone" size="small" effect="plain">随包</el-tag>
       <!-- 开机自启是持久状态：不显示的话，用户没法判断重启后插件还在不在 -->
@@ -84,10 +84,11 @@
     <el-skeleton v-if="selected && selected.has_ui && schemaLoading" :rows="6" animated class="plg-schema" />
 
     <!-- 插件界面来自插件的 ui_json，是静态元数据：即使还没加载也展示，
-         否则「装上插件却看不到任何界面」，用户会以为安装没生效。 -->
+         否则「装上插件却看不到任何界面」，用户会以为安装没生效。
+         按需加载下 enabled && !loaded 是正常态（页面一开就会拉起来），只有停用才提示只读。 -->
     <template v-else-if="selected && selected.has_ui">
-      <el-alert v-if="!selected.loaded" type="warning" :closable="false" show-icon
-                :title="'插件未加载，界面暂时只读' + (selected.error ? '：' + selected.error : '')" />
+      <el-alert v-if="!selected.enabled" type="warning" :closable="false" show-icon
+                :title="'插件已停用，界面暂时只读' + (selected.error ? '：' + selected.error : '')" />
       <el-alert v-else-if="schemaWarn" type="warning" :closable="false" show-icon :title="schemaWarn" />
       <!-- 分组是插件内部的一层筛选，不是第三层页面导航：用 el-segmented 平铺，
            不占一整条页签栏，手机上也只占一行（放不下会换行）。 -->
@@ -95,7 +96,7 @@
                     size="small" class="plg-cats" @change="setCat" />
       <PluginCards v-if="cards.length" :cards="cards" :devid="devid" :is-local="isLocal"
                    :plugin-id="current" :write-ops="writeOps" :op-perms="opPerms"
-                   :can-write="(canWrite || canAnyOpWrite) && selected.loaded" :available="selected.loaded"
+                   :can-write="(canWrite || canAnyOpWrite) && selected.enabled" :available="selected.enabled"
                    :fs-sys="fsSys" :fs-empty="fsEmpty" :fs-can-edit="fsCanEdit"
                    :fs-ws-url="fsWsUrl" :fs-editor-url="fsEditorUrl"
                    @client-action="onClientAction" />
@@ -129,8 +130,11 @@
               <el-tooltip v-if="row.error" :content="row.error" placement="top">
                 <el-tag size="small" effect="plain" type="warning">{{ health(row.error).label }}</el-tag>
               </el-tooltip>
-              <el-tag v-else size="small" effect="plain" :type="row.loaded ? 'success' : 'info'">
-                {{ row.loaded ? '已加载' : '未加载' }}
+              <el-tooltip v-else-if="!row.loaded && row.enabled" :content="stateHint(row)" placement="top">
+                <el-tag size="small" effect="plain" :type="stateOf(row).type">{{ stateOf(row).label }}</el-tag>
+              </el-tooltip>
+              <el-tag v-else size="small" effect="plain" :type="stateOf(row).type">
+                {{ stateOf(row).label }}
               </el-tag>
             </template>
           </el-table-column>
@@ -777,6 +781,21 @@ function health(err) {
     if (re.test(e)) return { label, hint }
   }
   return { label: '加载失败', hint: '先「重新加载」，仍失败则回滚到上一版并查设备日志' }
+}
+
+// 按需加载的三态：已加载 / 空闲待命（enabled 但已被回收，下次调用自动拉起）/ 已停用。
+// agent 侧只卸载不改 enabled，所以「待命」是正常态而不是故障。
+function stateOf(row) {
+  if (row && row.loaded) return { label: '已加载', type: 'success' }
+  if (row && row.enabled) return { label: '空闲待命', type: 'info' }
+  return { label: '已停用', type: 'warning' }
+}
+
+function stateHint(row) {
+  const idle = Number(row && row.idle_ms)
+  const mins = Number.isFinite(idle) && idle > 0 ? Math.round(idle / 60000) : 0
+  return '页面打开时自动加载；' + (mins ? '已空闲约 ' + mins + ' 分钟，' : '') +
+    '长时间不用会自动卸载以回收内存'
 }
 
 function onMetaCmd(cmd) {

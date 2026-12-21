@@ -194,6 +194,16 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   现场版本只保留最新 3 个（当前/上一个始终保留），安装与启动扫描自动删旧目录；
   支持 install(tar.gz/so)、enable/unload/reload/activate/rollback/delete_version/delete。
   `invoke` 用引用计数保护卸载，**必须先 freefn 再减 inflight**，否则 free 会落到已卸载的代码上。
+- **插件按需加载 + 空闲回收**：启动只扫描元数据（`probeFile`，不 `dlopen`、不调
+  `rt_plugin_init`）；`call()`/`streamSpec()` 里 `ensureLoaded` 后**在同一把锁里**取函数指针
+  并 `++inflight`（中间不能有窗口，否则空闲回收会 dlclose 掉正在调用的代码）。
+  每 30s `reapIdle()` 卸载「已加载 && `inflight==0` && `pins==0` && 租约到期 && 空闲超
+  `idle_ttl_ms`（默认 5 分钟）&& `rt_plugin_busy()` 为 0」的插件，只 `doUnload`、**不动
+  enabled 与状态文件**。relay 用 `PLUGIN_LEASE`(0x54) 按 plugin-rpc 订阅续租；插件流
+  （cmd/tty/monitor）打开期间 `pin` 住。`RTUNNEL_PLUGIN_EAGER=1` / `RTUNNEL_PLUGIN_IDLE_TTL_MS`
+  可回退/调参。插件内存状态跨卸载就没了（metrics 环形缓冲在 `shutdown` 落盘、重载读回），
+  有长任务的插件必须导出 `rt_plugin_busy`（如 `lan-nmap`）。前端按 `enabled` 判断可用性，
+  `loaded` 只是「此刻在内存里」，「已加载 / 空闲待命 / 已停用」三态别再显示成「未加载」。
 - 宿主 API（`rt_host_api`）必须是进程级静态对象：插件会在 init 里存下指针，
   之后在后台线程/定时器里继续用 `log` / `data_dir`。返回栈上的局部变量会让插件
   跳到栈上（ASan: PC in stack），`plugin_manager.cpp` 的 `hostApi()` 就是为此。

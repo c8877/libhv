@@ -46,6 +46,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <unistd.h>
@@ -58,6 +59,10 @@ namespace {
 constexpr int kMinEveryMs = 1000;
 constexpr int kMaxEveryMs = 60000;
 constexpr int kMaxBackoffMs = 30000;
+// 插件租约：agent 侧默认空闲 5 分钟卸载，页面开着就得一直续着。
+constexpr uint32_t kLeaseTtlMs = 120000;    // 下发给 agent 的租约时长
+constexpr long long kLeaseRenewMs = 30000;  // 到期前这么久就开始续期
+constexpr long long kLeaseCheckMs = 2000;   // 订阅没变化时的巡检间隔
 
 struct RpcSession {
     WebSocketChannelPtr ws;
@@ -265,6 +270,7 @@ public:
                 sess->keys[card] = key;
             }
         }
+        markLeaseDirty();
         startWorkers();
         cv_.notify_all();
     }
@@ -345,6 +351,7 @@ public:
                 sess->keys[card] = key;
             }
         }
+        markLeaseDirty();
         startWorkers();
         cv_.notify_all();
     }
@@ -366,6 +373,77 @@ private:
         if (v.empty()) {
             subs_.erase(it);
             logf_("[plugin] rpc sub remove %s", key.c_str());
+        }
+        lease_dirty_ = true;
+    }
+
+    void markLeaseDirty() {
+        std::lock_guard<std::mutex> lk(mu_);
+        lease_dirty_ = true;
+    }
+
+    // 插件租约：按设备汇总「当前有订阅的插件」，集合变了立刻下发，否则到期前续期；
+    // 订阅归零发一次释放（空 ids + ttl 0），agent 随即按空闲回收把插件卸载掉。
+    // 设备离线时下发是空操作，续期周期（30s）保证重连后能自愈。
+    void reconcileLeases() {
+        long long now = nowMs();
+        std::map<std::string, std::set<std::string>> want;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (!lease_dirty_ && now < lease_next_ms_) return;
+            lease_dirty_ = false;
+            lease_next_ms_ = now + kLeaseCheckMs;
+            for (auto& kv : subs_) {
+                if (kv.second->subs.empty()) continue;
+                want[kv.second->devid].insert(kv.second->plugin);
+            }
+        }
+        struct Send {
+            std::string devid;
+            std::vector<std::string> ids;
+            uint32_t ttl = 0;
+        };
+        std::vector<Send> sends;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            for (auto& kv : want) {
+                auto it = leases_.find(kv.first);
+                bool changed = (it == leases_.end()) || it->second.ids != kv.second;
+                bool expiring = (it != leases_.end()) && now + kLeaseRenewMs >= it->second.until_ms;
+                if (!changed && !expiring) continue;
+                LeaseState& st = leases_[kv.first];
+                st.ids = kv.second;
+                st.until_ms = now + kLeaseTtlMs;
+                Send s;
+                s.devid = kv.first;
+                s.ids.assign(kv.second.begin(), kv.second.end());
+                s.ttl = kLeaseTtlMs;
+                sends.push_back(std::move(s));
+            }
+            for (auto it = leases_.begin(); it != leases_.end();) {
+                if (want.count(it->first)) {
+                    ++it;
+                    continue;
+                }
+                Send s;
+                s.devid = it->first;
+                s.ttl = 0;
+                sends.push_back(std::move(s));
+                it = leases_.erase(it);
+            }
+        }
+        if (sends.empty()) return;
+        AdminDeps d = depsCopy();
+        if (d.relay == nullptr) return;
+        for (auto& s : sends) {
+            // 按值捕获：callRelayVia 超时后调用方会返回，回调可能稍后才在 relay 线程执行
+            std::string devid = s.devid;
+            std::vector<std::string> ids = s.ids;
+            uint32_t ttl = s.ttl;
+            callRelayVia(d, [d, devid, ids, ttl]() {
+                d.relay->leasePlugins(devid.c_str(), ids, ttl);
+                return std::string("1");
+            });
         }
     }
 
@@ -411,6 +489,7 @@ private:
             }
             if (has_job) runJob(job);
             for (auto& s : due) fetchSub(s);
+            reconcileLeases();
         }
     }
 
@@ -598,6 +677,14 @@ private:
     std::unique_ptr<AdminDeps> deps_;
     std::map<std::string, SubPtr> subs_;
     std::deque<Job> jobs_;
+    // 插件租约：devid -> 已下发的插件集合与到期时间
+    struct LeaseState {
+        std::set<std::string> ids;
+        long long until_ms = 0;
+    };
+    std::map<std::string, LeaseState> leases_;
+    bool lease_dirty_ = false;
+    long long lease_next_ms_ = 0;
 };
 
 WsHub<RpcSession> g_rpc_sessions;

@@ -90,6 +90,7 @@ char* rt_plugin_invoke(const char* op, const char* params_json);
 void  rt_plugin_free(char* s);
 int   rt_plugin_init(const rt_host_api* host);     // 可选
 void  rt_plugin_shutdown(void);                    // 可选
+int   rt_plugin_busy(void);                        // 可选：有长任务在跑时返回非 0
 char* rt_plugin_stream(const char* op, const char* params_json); // 可选，流式 op
 ```
 
@@ -99,6 +100,12 @@ char* rt_plugin_stream(const char* op, const char* params_json); // 可选，流
   共享状态加锁，别把 `g_host` 指向栈上对象。
 - `rt_plugin_init` 里保存的宿主指针是进程级的，可以在后台线程继续用；不要在
   `shutdown` 之后再碰它，也不要留下线程或 fd。
+- **插件是按需加载、空闲自动卸载的**：宿主启动时不 dlopen，第一次调用才加载；空闲
+  超过 5 分钟（且没有在途调用、没有插件流、租约到期）会被 `shutdown` + `dlclose`，
+  下次调用再加载。所以内存里的状态（采样缓冲、作业进度）跨卸载就没了——需要保留的
+  自己落盘到 `data_dir`，不能被打断的长任务必须导出 `rt_plugin_busy`（返回非 0 时
+  宿主跳过回收）。`shutdown` 里必须停掉自己起的线程，否则 `dlclose` 后线程还在跑
+  已卸载的代码。
 - 导出符号只允许 `rt_plugin_*`：构建用 `-fvisibility=hidden` + `--exclude-libs,ALL`，
   否则插件里的 `rtsysop::run` 会抢掉 agent 的同名桥接符号，表现为无限递归。
 - 返回体上限 30KB（本地接口与 relay 都会截断），查询类 op 要支持分页/过滤，
@@ -268,7 +275,8 @@ ATK/TLS/分片实现，不再依赖 curl + python3）：
   新增插件只调用一次函数，不再维护 target 清单（`build_mp135.sh` 也只构建 `rtunnel-plugins`）。
 - **strip**：发布/进包的一律 `strip --strip-all`；构建树不 strip，留给 UI 用例和回溯。
   client `plugin publish` 见到 `.symtab` 直接拒绝（`--allow-unstripped` 只给排障用）。
-- **导出符号**：只允许 `rt_plugin_entry/invoke/free` 三个；多一个就按符号抢占处理。
+- **导出符号**：只允许 `rt_plugin_*`（`entry/invoke/free` 必选，`init/shutdown/stream/busy`
+  可选）；多一个就按符号抢占处理。
 - **依赖**：不许出现 `NEEDED libhv.so`，设备上没有这个库。
 - **架构**：ELF 头必须与 `--arch` 一致；x86_64 用 `build_static`，armv7l 用
   `build_mp135`，交叉 strip 用 `arm-linux-gnueabi-strip`（先 source 工具链 env）。
@@ -296,8 +304,8 @@ cd rtunnel/relay/admin/web && npm run check:ui
 ./rtunnel/tests/ui/run-ui.sh admin/plugin-svc    # 用例在 tests/ui/admin/plugin-*.js
 ```
 
-`-Os` + `gc-sections` 之后要按 id 抽验：至少跑一次 `plugin_list` 的 `loaded=true`
-和该插件的主要读 op，避免裁掉只在特定路径用到的符号。
+`-Os` + `gc-sections` 之后要按 id 抽验：先调一次该插件的主要读 op（按需加载会把
+它拉起来），再跑 `plugin_list` 看 `loaded=true`，避免裁掉只在特定路径用到的符号。
 
 ## 9. 设备侧安装与回滚
 

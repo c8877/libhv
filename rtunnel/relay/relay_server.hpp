@@ -433,6 +433,10 @@ public:
     std::string  takeSysopResult(uint32_t rid);
     // 详情页打开期间让 agent 每 30s 预采样（同一设备 15s 内只下发一次）
     void         warmDevice(const char* devid, uint32_t ttl_ms = 120000);
+    // 插件租约：页面有这些插件的订阅时周期续期，agent 在 ttl 内不空闲卸载它们。
+    // 空 ids + ttl_ms=0 表示释放。旧 agent 忽略未知帧，不需要能力协商。
+    void         leasePlugins(const char* devid, const std::vector<std::string>& ids,
+                              uint32_t ttl_ms);
     bool         hasAgent(const char* devid);
     bool         agentOnline(const char* devid) { return findAgent(devid) != nullptr; }
     std::string  fileDirOf(const char* devid);   // 设备文件仓库的根目录（分发用）

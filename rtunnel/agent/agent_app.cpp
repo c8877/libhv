@@ -83,6 +83,7 @@ void AgentApp::onFrame(rtnp::Frame* f) {
     case rtnp::PROC_REQ: handleProcReq(f); return;
     case rtnp::SYSOP_REQ: handleSysopReq(f); return;
     case rtnp::WARM_REQ: handleWarmReq(f); return;
+    case rtnp::PLUGIN_LEASE: handlePluginLease(f); return;
     case rtnp::POWER_REQ: handlePowerReq(f); return;
     case rtnp::DIAG_REQ: handleDiagReq(f); return;
     case rtnp::EXEC_REQ: handleExecReq(f); return;

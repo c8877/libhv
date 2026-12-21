@@ -742,4 +742,10 @@ extern "C" __attribute__((visibility("default"))) void rt_plugin_shutdown(void) 
     if (t.joinable()) t.join();
 }
 
+// 扫描作业在跑：宿主空闲回收必须跳过，否则作业会被卸载打断
+extern "C" __attribute__((visibility("default"))) int rt_plugin_busy(void) {
+    std::lock_guard<std::mutex> lk(g_job.mu);
+    return g_job.running ? 1 : 0;
+}
+
 extern "C" __attribute__((visibility("default"))) void rt_plugin_free(char* s) { free(s); }

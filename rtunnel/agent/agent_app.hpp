@@ -45,6 +45,7 @@ struct LocalStream {
     pid_t child_pid = -1;            // shell / 插件命令子进程
     int is_shell = 0;                // OPEN_SHELL：pty 而非 TCP socket
     int is_plugin_cmd = 0;           // OPEN_PLUGIN(cmd)：管道命令流，关闭时按进程组发信号
+    std::string plugin_id;           // OPEN_PLUGIN：来自哪个插件（流开着期间 pin 住它）
     int is_fs = 0;                   // OPEN_FS：文件管理协议流
     rtfs::Session* fs_session = nullptr;
     std::string tty_path;    // TTY 流对应设备路径
@@ -297,6 +298,7 @@ private:
     void handleProcReq(const rtnp::Frame* f);
     void handleSysopReq(const rtnp::Frame* f);
     void handleWarmReq(const rtnp::Frame* f);
+    void handlePluginLease(const rtnp::Frame* f);
     void handlePowerReq(const rtnp::Frame* f);
     void handleDiagReq(const rtnp::Frame* f);
     void handleStorageReq(const rtnp::Frame* f);

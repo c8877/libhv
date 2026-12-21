@@ -378,6 +378,7 @@ sequenceDiagram
 | `0x4B` | `STORAGE_SNAP` | C→B | 主动推：`u32 gen + u16 part + u16 total + u8 flags(bit0=gzip, bit1=done) + str key + 分块字节`，按 `key` 拼装、`gen` 变化即丢弃重来；扫描期间每 1.2s 一份，`ok=false` 是终态 |
 | `0x4C` | `SYSOP_REQ` | B→C | `str json {op,params}`，sid 为请求号；`op` 走 `agent/sysop_route.cpp` 的归属表转给对应 `sysop-*` 插件，特权操作由 root 辅助服务执行 |
 | `0x4D` | `SYSOP_INFO` | C→B | `str json {ok,op,data\|error}`，sid 回显；插件统一返回 `{ok,data}` 信封，核心桥接补上 `op` |
+| `0x54` | `PLUGIN_LEASE` | B→C | `str json {plugins:[id...], ttl_ms}`，连接级（sid=0）：页面有这些插件的订阅时周期续租，agent 在租约期内不空闲卸载它们；空 `plugins` + `ttl_ms<=0` 表示释放。旧 agent 忽略未知 B→C 帧，不需要能力协商 |
 
 **会话级（stream_id > 0）**
 

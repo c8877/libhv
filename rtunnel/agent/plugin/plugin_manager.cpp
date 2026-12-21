@@ -59,9 +59,12 @@ struct Entry {
     rt_plugin_stream_fn streamfn = nullptr;
     rt_plugin_free_fn freefn = nullptr;
     rt_plugin_shutdown_fn shutdown = nullptr;
+    rt_plugin_busy_fn busyfn = nullptr;
     std::mutex mu;
     std::condition_variable cv;
     int inflight = 0;
+    int pins = 0;               // 插件流打开期间的常驻引用
+    long long lease_until_ms = 0;  // 页面/relay 租约到期时间
     bool dropping = false;
 };
 
@@ -450,6 +453,11 @@ bool setCurrent(const std::string& id, const std::string& ver, std::string& err)
 
 bool doLoad(const std::string& id, std::shared_ptr<Entry> e, std::string& err) {
     std::lock_guard<std::mutex> lk(e->mu);
+    // 正在卸载时不能加载（也不允许「已加载」直接返回 true：那一半正在被 dlclose）
+    if (e->dropping) {
+        err = "插件正在卸载";
+        return false;
+    }
     if (e->info.loaded) return true;
     if (e->info.path.empty() || !isFile(e->info.path)) {
         err = "插件文件不存在";
@@ -477,6 +485,7 @@ bool doLoad(const std::string& id, std::shared_ptr<Entry> e, std::string& err) {
     auto freefn = (rt_plugin_free_fn)dlsym(h, "rt_plugin_free");
     auto initfn = (rt_plugin_init_fn)dlsym(h, "rt_plugin_init");
     auto shutdown = (rt_plugin_shutdown_fn)dlsym(h, "rt_plugin_shutdown");
+    auto busyfn = (rt_plugin_busy_fn)dlsym(h, "rt_plugin_busy");
     if (!entry || !invoke || !freefn) {
         err = "缺少 rt_plugin_entry / rt_plugin_invoke / rt_plugin_free";
         dlclose(h);
@@ -532,9 +541,11 @@ bool doLoad(const std::string& id, std::shared_ptr<Entry> e, std::string& err) {
     e->streamfn = streamfn;
     e->freefn = freefn;
     e->shutdown = shutdown;
+    e->busyfn = busyfn;
     e->info = ni;
     e->info.loaded = true;
     e->info.error.clear();
+    e->info.last_used_ms = nowMs();
     logf_("[plugin] 已加载 %s %s", id.c_str(), e->info.version.c_str());
     return true;
 }
@@ -551,8 +562,10 @@ void doUnload(std::shared_ptr<Entry> e) {
         if (e->handle) dlclose(e->handle);
         e->handle = nullptr;
         e->invoke = nullptr;
+        e->streamfn = nullptr;
         e->freefn = nullptr;
         e->shutdown = nullptr;
+        e->busyfn = nullptr;
         e->info.loaded = false;
         logf_("[plugin] 已卸载 %s", e->info.id.c_str());
     }
@@ -564,6 +577,31 @@ std::shared_ptr<Entry> findEntry(const std::string& id) {
     std::lock_guard<std::mutex> lk(g_mu);
     auto it = g_entries.find(id);
     return it == g_entries.end() ? nullptr : it->second;
+}
+
+// 按需加载：调用前确保插件已 dlopen。enabled 且未加载时先加载；
+// 未 enabled（用户手动卸载过）不自动拉起。加载与 ++inflight 之间不能有窗口，
+// 否则并发调用会重复 dlopen，或加载后立刻被空闲回收摘掉。
+bool ensureLoaded(const std::string& id, const std::shared_ptr<Entry>& e, std::string& err) {
+    {
+        std::lock_guard<std::mutex> lk(e->mu);
+        if (e->info.loaded && !e->dropping) {
+            e->info.last_used_ms = nowMs();
+            return true;
+        }
+        if (!e->info.enabled) {
+            err = e->info.error.empty() ? "插件未加载（" + id + "）" : e->info.error;
+            return false;
+        }
+    }
+    if (!doLoad(id, e, err)) return false;
+    std::lock_guard<std::mutex> lk(e->mu);
+    if (!e->info.loaded || e->dropping) {
+        err = "插件未加载（" + id + "）";
+        return false;
+    }
+    e->info.last_used_ms = nowMs();
+    return true;
 }
 
 // 目录里的一个版本（尚未 probe）
@@ -816,7 +854,7 @@ void scanLocked() {
         if (doc.empty()) doc = probed.doc_md;
         e->doc_md = doc;
         e->info.has_doc = !doc.empty();
-        if (e->info.enabled) load_now.push_back(id);
+        if (e->info.enabled && !g_cfg.on_demand) load_now.push_back(id);
         elk.unlock();
     }
 
@@ -839,6 +877,8 @@ bool copyInfo(const std::shared_ptr<Entry>& e, PluginInfo& out) {
     out = e->info;
     out.doc_md.clear();
     out.versions.clear();
+    long long now = nowMs();
+    out.idle_ms = out.last_used_ms > 0 ? now - out.last_used_ms : 0;
     for (auto& kv : e->versions) out.versions.push_back(kv.second);
     std::sort(out.versions.begin(), out.versions.end(),
               [](const PluginVersion& a, const PluginVersion& b) { return cmpVersion(a.version, b.version) > 0; });
@@ -1058,6 +1098,94 @@ void rescan() {
     scanLocked();
 }
 
+void touch(const std::string& id) {
+    auto e = findEntry(id);
+    if (!e) return;
+    std::lock_guard<std::mutex> lk(e->mu);
+    e->info.last_used_ms = nowMs();
+}
+
+void pin(const std::string& id) {
+    auto e = findEntry(id);
+    if (!e) return;
+    std::lock_guard<std::mutex> lk(e->mu);
+    ++e->pins;
+    e->info.last_used_ms = nowMs();
+}
+
+void unpin(const std::string& id) {
+    auto e = findEntry(id);
+    if (!e) return;
+    std::lock_guard<std::mutex> lk(e->mu);
+    if (e->pins > 0) --e->pins;
+    e->info.last_used_ms = nowMs();
+}
+
+bool isLoaded(const std::string& id) {
+    auto e = findEntry(id);
+    if (!e) return false;
+    std::lock_guard<std::mutex> lk(e->mu);
+    return e->info.loaded;
+}
+
+std::string dataDir(const std::string& id) { return pluginDataDir(id); }
+
+void lease(const std::vector<std::string>& ids, long long ttl_ms) {
+    long long now = nowMs();
+    long long until = ttl_ms > 0 ? now + ttl_ms : 0;
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (auto& kv : g_entries) {
+        if (!ids.empty() && std::find(ids.begin(), ids.end(), kv.first) == ids.end()) continue;
+        std::lock_guard<std::mutex> elk(kv.second->mu);
+        kv.second->lease_until_ms = until;
+        if (ttl_ms > 0) kv.second->info.last_used_ms = now;
+    }
+}
+
+int reapIdle() {
+    if (g_cfg.idle_ttl_ms <= 0) return 0;
+    std::vector<std::shared_ptr<Entry>> cands;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        for (auto& kv : g_entries) cands.push_back(kv.second);
+    }
+    int reaped = 0;
+    for (auto& e : cands) {
+        auto idle = [&e]() {
+            // 必须在 e->mu 下调用
+            if (!e->info.loaded || e->dropping) return false;
+            if (e->inflight > 0 || e->pins > 0) return false;
+            long long now = nowMs();
+            if (now < e->lease_until_ms) return false;
+            if (e->info.last_used_ms > 0 && now - e->info.last_used_ms < g_cfg.idle_ttl_ms) return false;
+            return true;
+        };
+        rt_plugin_busy_fn busyfn = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(e->mu);
+            if (!idle()) continue;
+            busyfn = e->busyfn;
+        }
+        // 插件自己声明有长任务（扫描、导出…）：续一次，别把作业打断。
+        // busy 在锁外调：插件的 busy 实现可能等自己的作业锁，宿主不能拿着 e->mu 陪等。
+        if (busyfn && busyfn()) {
+            std::lock_guard<std::mutex> lk(e->mu);
+            e->info.last_used_ms = nowMs();
+            continue;
+        }
+        {
+            // 上面判过之后可能又有调用/租约进来，卸载前再确认一次
+            std::lock_guard<std::mutex> lk(e->mu);
+            if (!idle()) continue;
+        }
+        // 只卸载，不动 enabled / 状态文件：下次调用会按需重新加载
+        doUnload(e);
+        std::lock_guard<std::mutex> lk(e->mu);
+        if (!e->info.loaded) ++reaped;
+    }
+    return reaped;
+}
+
 std::vector<PluginInfo> list() {
     std::vector<PluginInfo> out;
     std::lock_guard<std::mutex> lk(g_mu);
@@ -1116,10 +1244,6 @@ CallResult call(const std::string& id, const std::string& op, const std::string&
     bool declared = false;
     {
         std::lock_guard<std::mutex> lk(e->mu);
-        if (!e->info.loaded || e->dropping) {
-            r.body = json{{"ok", false}, {"error", e->info.error.empty() ? "插件未加载（" + id + "）" : e->info.error}}.dump();
-            return r;
-        }
         for (auto& o : e->info.ops) {
             if (o.name == op) {
                 declared = true;
@@ -1131,18 +1255,27 @@ CallResult call(const std::string& id, const std::string& op, const std::string&
         r.body = json{{"ok", false}, {"error", "插件未声明该操作: " + op}}.dump();
         return r;
     }
-
+    // 按需加载：没加载就现加载（未 enabled 的插件不会被拉起来）。
+    // 加载完成到 ++inflight 之间不能有窗口，否则空闲回收会在这中间把插件 dlclose 掉；
+    // 因此取函数指针与计数在同一把锁里做，撞上卸载就再来一次。
     rt_plugin_invoke_fn invoke = nullptr;
     rt_plugin_free_fn freefn = nullptr;
-    {
+    std::string lerr;
+    for (int attempt = 0; attempt < 3 && !invoke; ++attempt) {
+        if (!ensureLoaded(id, e, lerr)) break;
         std::unique_lock<std::mutex> lk(e->mu);
-        if (!e->info.loaded || e->dropping) {
-            r.body = json{{"ok", false}, {"error", "插件未加载（" + id + "）"}}.dump();
-            return r;
+        if (e->info.loaded && !e->dropping) {
+            invoke = e->invoke;
+            freefn = e->freefn;
+            e->info.last_used_ms = nowMs();
+            ++e->inflight;
+            break;
         }
-        invoke = e->invoke;
-        freefn = e->freefn;
-        ++e->inflight;
+        lerr = "插件未加载（" + id + "）";
+    }
+    if (!invoke || !freefn) {
+        r.body = json{{"ok", false}, {"error", lerr.empty() ? ("插件未加载（" + id + "）") : lerr}}.dump();
+        return r;
     }
     const std::string data_dir = pluginDataDir(id);
     tlsDataDir = data_dir;
@@ -1175,6 +1308,8 @@ CallResult call(const std::string& id, const std::string& op, const std::string&
         st->cv.notify_all();
         {
             std::lock_guard<std::mutex> lk(e->mu);
+            // 调用结束再记一次：长调用返回后不应立刻被空闲回收摘掉
+            e->info.last_used_ms = nowMs();
             --e->inflight;
             e->cv.notify_all();
         }
@@ -1228,29 +1363,41 @@ bool streamSpec(const std::string& id, const std::string& op, const std::string&
         err = "插件不存在（" + id + "）";
         return false;
     }
-    rt_plugin_stream_fn streamfn = nullptr;
-    rt_plugin_free_fn freefn = nullptr;
+    bool declared = false;
     {
         std::lock_guard<std::mutex> lk(e->mu);
-        if (!e->info.loaded || e->dropping) {
-            err = e->info.error.empty() ? "插件未加载（" + id + "）" : e->info.error;
-            return false;
-        }
-        if (!e->streamfn) {
-            err = "插件不支持流式操作";
-            return false;
-        }
         for (auto& o : e->info.ops) {
             if (o.name == op) {
-                streamfn = e->streamfn;
-                freefn = e->freefn;
-                ++e->inflight;
+                declared = true;
                 break;
             }
         }
     }
-    if (!streamfn) {
+    if (!declared) {
         err = "插件未声明该操作: " + op;
+        return false;
+    }
+    // 按需加载 + 同锁取函数指针与计数（与 call() 同一套，见那里的说明）
+    rt_plugin_stream_fn streamfn = nullptr;
+    rt_plugin_free_fn freefn = nullptr;
+    for (int attempt = 0; attempt < 3 && !streamfn; ++attempt) {
+        if (!ensureLoaded(id, e, err)) return false;
+        std::lock_guard<std::mutex> lk(e->mu);
+        if (e->info.loaded && !e->dropping) {
+            if (!e->streamfn) {
+                err = "插件不支持流式操作";
+                return false;
+            }
+            streamfn = e->streamfn;
+            freefn = e->freefn;
+            e->info.last_used_ms = nowMs();
+            ++e->inflight;
+            break;
+        }
+        err = "插件未加载（" + id + "）";
+    }
+    if (!streamfn || !freefn) {
+        if (err.empty()) err = "插件未加载（" + id + "）";
         return false;
     }
     tlsDataDir = pluginDataDir(id);
@@ -1262,6 +1409,7 @@ bool streamSpec(const std::string& id, const std::string& op, const std::string&
     }
     {
         std::lock_guard<std::mutex> lk(e->mu);
+        e->info.last_used_ms = nowMs();
         --e->inflight;
         e->cv.notify_all();
     }

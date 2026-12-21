@@ -11,6 +11,10 @@
 // 可选：
 //   int   rt_plugin_init(const rt_host_api* host);   // 0 成功
 //   void  rt_plugin_shutdown(void);
+//   int   rt_plugin_busy(void);   // 非 0 表示有长任务在跑，宿主空闲回收时跳过它
+//        // 插件按需加载、空闲卸载：宿主只在有调用/有租约时才保持它加载，
+//        // 长时间没人用会 dlclose 回收内存。跑后台作业（扫描、导出…）的插件
+//        // 必须导出它，否则作业会被空闲回收打断。
 //   char* rt_plugin_stream(const char* op, const char* params_json);
 //        // 流式 op：返回一次性执行描述（JSON），由宿主建立并管理流，
 //        // 内存用 rt_plugin_free 释放。描述格式：
@@ -83,6 +87,7 @@ typedef struct rt_plugin_desc {
 typedef const rt_plugin_desc* (*rt_plugin_entry_fn)(void);
 typedef int (*rt_plugin_init_fn)(const rt_host_api* host);
 typedef void (*rt_plugin_shutdown_fn)(void);
+typedef int (*rt_plugin_busy_fn)(void);
 typedef char* (*rt_plugin_invoke_fn)(const char* op, const char* params_json);
 typedef char* (*rt_plugin_stream_fn)(const char* op, const char* params_json);
 typedef void (*rt_plugin_free_fn)(char* s);

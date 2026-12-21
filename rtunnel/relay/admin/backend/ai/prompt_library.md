@@ -114,8 +114,11 @@
   sysop-dev（USB/GPIO/Wi-Fi/4G/蓝牙/I2C/SPI/串口配置与控制台）；只读采集另有三个插件：sysinfo-proc（进程，
   支持排序/分页/详情）、sysinfo-net（TCP/UDP/UNIX/IPC 连接快照）、sysinfo-storage
   （存储：挂载点容量表 + 文件管理，文件管理与设备详情「文件」页签共用同一个前端，支持
-  上传/下载/新建/重命名/删除、打开 txt/hex/tail、Shift 范围选中；没有目录扫描统计后端）。进程、网络、存储的数据就来自这三个插件，
-  插件没加载时页签会显示明确的未加载原因。设备详情「插件」页把所有已安装插件平铺成一级页签，
+  上传/下载/新建/重命名/删除、打开 txt/hex/tail、Shift 范围选中；没有目录扫描统计后端）。进程、网络、存储的数据就来自这三个插件。
+  插件是**按需加载**的：agent 启动不加载任何插件，页面打开、第一次调用时才加载，空闲约 5 分钟
+  自动卸载以回收内存（页面开着时 relay 会续租，扫描等长任务不会被中断）。所以插件列表里
+  「空闲待命」是正常状态，不是故障；只有被停用（默认加载开关关掉）才会显示「已停用」且能力不可用。
+  设备详情「插件」页把所有已安装插件平铺成一级页签，
   每个插件按自己的 schema 渲染表格与表单；管理区折叠在底部，提供安装、版本切换（回滚）、
   默认加载开关和 Markdown 文档；本地页只读。权限 device.plugin.read /
   device.plugin.write。
@@ -308,7 +311,7 @@ SSH 账号密码、relay 地址和端口白名单，平台经这台设备跳到�
 
 ## metrics-events | 指标,监控,曲线,告警,事件,cpu,内存,负载,网卡,采样
 - 实时事件 SSE /api/v1/events：device.online/offline、stream.open/close、audit、alert、task.success/failed、bus.dropped/lost；支持 Last-Event-ID 续传。
-- 采样曲线：由 sysinfo-metrics 插件保存（默认 cpu/mem/load，每 5 秒一点、720 点），经插件调用 `plugin_call` → `sysinfo-metrics/series_points` 与 device_metrics 查询，不落管理面数据库；设备离线后无法查询。采样配置在「设备详情 → 插件 → 监控 → 采样配置」。
+- 采样曲线：由 sysinfo-metrics 插件保存（默认 cpu/mem/load，每 5 秒一点、720 点），经插件调用 `plugin_call` → `sysinfo-metrics/series_points` 与 device_metrics 查询，不落管理面数据库；设备离线后无法查询。采样配置在「设备详情 → 插件 → 监控 → 采样配置」。采样线程只在插件加载期间跑（页面打开或查询触发），插件空闲卸载时环形缓冲落盘、再次加载时读回，所以曲线会有空档而不是断掉。
 - 告警：alert 事件 + /api/v1/alerts/status 看发送结果；告警渠道配置在设置里。
 - 告警要处理去「系统 → 告警」：`/api/v1/alerts?state=open|acked|all` 列出事件（含级别、对象、确认人），
   `/api/v1/alerts/:id/ack` 或 `/api/v1/alerts/ack-all` 确认；确认只是标记“人看过了”，不改变设备状态。

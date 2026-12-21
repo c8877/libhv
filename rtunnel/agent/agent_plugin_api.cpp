@@ -45,6 +45,8 @@ json itemJson(const rtplug::PluginInfo& i, bool with_versions = true) {
     o["description"] = i.description;
     o["enabled"] = i.enabled;
     o["loaded"] = i.loaded;
+    // 按需加载下 enabled && !loaded 是正常态（空闲待命），界面用它显示「已空闲卸载」
+    o["idle_ms"] = i.idle_ms;
     o["builtin"] = i.builtin;
     o["error"] = i.error;
     o["has_ui"] = !i.ui_json.empty();

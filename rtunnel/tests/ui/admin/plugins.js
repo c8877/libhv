@@ -21,7 +21,9 @@ const h = require('../lib/harness')
   h.check('插件按功能拆分', ['sysop-host', 'sysop-proc', 'sysop-svc', 'sysop-sec', 'sysop-net', 'sysop-dev',
     'sysinfo-proc', 'sysinfo-net', 'sysinfo-storage', 'lan-scan', 'lan-nmap'].every((id) => ids.includes(id)), ids)
   const host = items.find((x) => x.id === 'sysop-host')
-  h.check('sysop-host 已加载且随包', host && host.loaded === true && host.builtin === true, host && host.error)
+  // 按需加载：启动不 dlopen，但元数据（ops/schema/版本）必须齐，界面才能渲染
+  h.check('sysop-host 随包且按需待命', host && host.builtin === true && host.enabled === true &&
+    Array.isArray(host.ops) && host.ops.length > 0, host && host.error)
   h.check('声明 op 白名单', host && host.ops.some((x) => x.name === 'info') &&
     host.ops.some((x) => x.name === 'host_set' && x.write === true), host && host.ops.length)
   // 列表只带版本数（完整版本表按插件取，避免 11 个插件把 30KB 帧撑爆）
@@ -64,6 +66,11 @@ const h = require('../lib/harness')
 
   const call = await (await sysop('plugin_call', { id: 'sysop-host', op: 'info' })).json()
   h.check('plugin_call 转发到宿主插件', call.ok === true && call.data.agent_pid > 0, call.error || '')
+
+  const list2 = await (await sysop('plugin_list')).json()
+  const host2 = ((list2.data && list2.data.items) || []).find((x) => x.id === 'sysop-host')
+  h.check('首次调用后按需加载', host2 && host2.loaded === true && typeof host2.idle_ms === 'number',
+    host2 && host2.error)
 
   const versions = await (await sysop('plugin_versions', { id: 'sysop-host' })).json()
   h.check('版本列表带当前版本', versions.ok === true &&
@@ -162,15 +169,15 @@ const h = require('../lib/harness')
   const rows = await p.locator('.plg-table tbody tr').count()
   h.check('系统分组里的资源限制表有数据', rows > 0, rows)
 
-  // 卸载后界面仍然要能看到（静态 schema 与加载状态无关），只是不可操作
+  // 停用后界面仍然要能看到（静态 schema 与加载状态无关），只是不可操作
   await sysop('plugin_unload', { id: 'sysop-host' })
   await p.reload({ waitUntil: 'domcontentloaded' })
   await p.waitForSelector('.plg-view', { timeout: 20000 })
   await p.waitForTimeout(1500)
-  h.check('未加载时仍展示插件界面',
+  h.check('停用时仍展示插件界面',
     (await p.locator('.plg-card-t').allInnerTexts()).includes('系统概览'), '')
-  h.check('未加载时给出只读提示',
-    /插件未加载/.test(await p.locator('.plg-view').innerText()), '')
+  h.check('停用时给出只读提示',
+    /已停用/.test(await p.locator('.plg-view').innerText()), '')
   await sysop('plugin_enable', { id: 'sysop-host' })
   await p.reload({ waitUntil: 'domcontentloaded' })
   await p.waitForSelector('.plg-view', { timeout: 20000 })

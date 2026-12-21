@@ -18,6 +18,7 @@
 #include "agent_web.hpp"
 #endif
 #include "agent_post.hpp"
+#include "plugin/plugin_manager.hpp"
 
 #include <stdio.h>
 #include <sys/utsname.h>
@@ -181,4 +182,27 @@ void AgentApp::handleWarmReq(const rtnp::Frame* f) {
         warm_next_ms_.store(now);
         onWarmTick();
     }
+}
+
+// B→C：页面有插件订阅时续租，agent 在租约期内不把这些插件空闲卸载。
+// 空 ids 表示给所有 enabled 插件续租；ttl_ms<=0 立即释放。
+void AgentApp::handlePluginLease(const rtnp::Frame* f) {
+    using nlohmann::json;
+    std::vector<std::string> ids;
+    long long ttl = 0;
+    if (f->len) {
+        rtnp::Reader r(f->payload, f->len);
+        std::string req = r.strBytes();
+        json j = json::parse(req, nullptr, false);
+        if (!j.is_discarded() && j.is_object()) {
+            ttl = j.value("ttl_ms", 0LL);
+            if (j.contains("plugins") && j["plugins"].is_array()) {
+                for (auto& it : j["plugins"])
+                    if (it.is_string()) ids.push_back(it.get<std::string>());
+            }
+        }
+    }
+    if (ttl > 600000) ttl = 600000;
+    if (ttl < 0) ttl = 0;
+    rtplug::lease(ids, ttl);
 }

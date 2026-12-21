@@ -725,6 +725,96 @@ SeriesCfg parseCfgLocked(const json& r, bool& ok) {
     return c;
 }
 
+// 历史点位快照：插件按需加载、空闲卸载，卸载前把环形缓冲落盘，
+// 下次加载时读回来，页面/AI 看到的曲线不会因为回收而断档。
+// 只存启用中的指标，每条最多保留配置点数，总量有上限防止撑爆数据目录。
+const size_t kMaxHistoryBytes = 4u * 1024u * 1024u;
+
+std::string historyFile() {
+    return g_data_dir.empty() ? std::string() : g_data_dir + "/series-history.json";
+}
+
+bool writeFileAtomic(const std::string& path, const std::string& body) {
+    if (path.empty()) return false;
+    std::string tmp = path + ".tmp";
+    FILE* fp = fopen(tmp.c_str(), "w");
+    if (!fp) return false;
+    bool ok = fwrite(body.data(), 1, body.size(), fp) == body.size();
+    if (ok) ok = fflush(fp) == 0;
+    if (ok) ok = fsync(fileno(fp)) == 0;
+    if (fclose(fp) != 0) ok = false;
+    if (!ok) {
+        unlink(tmp.c_str());
+        return false;
+    }
+    if (rename(tmp.c_str(), path.c_str()) != 0) {
+        unlink(tmp.c_str());
+        return false;
+    }
+    return true;
+}
+
+void saveHistoryLocked() {
+    std::string path = historyFile();
+    if (path.empty()) return;
+    json j = json::object();
+    json rings = json::object();
+    size_t approx = 0;
+    for (auto& kv : g_cfgs) {
+        if (!kv.second.enabled) continue;
+        auto it = g_rings.find(kv.first);
+        if (it == g_rings.end() || it->second.empty()) continue;
+        json arr = json::array();
+        for (auto& p : it->second) {
+            if (!p.is_object()) continue;
+            arr.push_back(p);
+            approx += 64;
+            if (approx > kMaxHistoryBytes) break;
+        }
+        if (arr.empty()) continue;
+        rings[kv.first] = arr;
+        if (approx > kMaxHistoryBytes) break;
+    }
+    if (rings.empty()) {
+        unlink(path.c_str());
+        return;
+    }
+    j["saved_at"] = nowWallMs();
+    j["rings"] = rings;
+    std::string body = j.dump();
+    if (body.size() > kMaxHistoryBytes) {
+        hostLog(2, "采样历史过大，本次不落盘");
+        return;
+    }
+    writeFileAtomic(path, body);
+}
+
+void loadHistoryLocked() {
+    std::string path = historyFile();
+    if (path.empty()) return;
+    FILE* fp = fopen(path.c_str(), "r");
+    if (!fp) return;
+    std::string js;
+    char buf[8192];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, fp)) > 0) js.append(buf, n);
+    fclose(fp);
+    auto j = json::parse(js, nullptr, false);
+    if (j.is_discarded() || !j.is_object() || !j.contains("rings") || !j["rings"].is_object()) return;
+    for (auto& kv : j["rings"].items()) {
+        if (!validSeriesName(kv.key())) continue;
+        auto cfg = g_cfgs.find(kv.key());
+        if (cfg == g_cfgs.end() || !kv.value().is_array()) continue;
+        auto& ring = g_rings[kv.key()];
+        ring.clear();
+        for (auto& p : kv.value()) {
+            if (!p.is_object()) continue;
+            ring.push_back(p);
+            while ((int)ring.size() > cfg->second.points) ring.pop_front();
+        }
+    }
+}
+
 void loadStateLocked() {
     g_cfgs.clear();
     g_rings.clear();
@@ -1149,12 +1239,22 @@ __attribute__((visibility("default"))) int rt_plugin_init(const rt_host_api* hos
     g_host = host;
     g_data_dir = (host && host->data_dir) ? host->data_dir() : "";
     g_state_file = g_data_dir.empty() ? std::string() : g_data_dir + "/series.json";
+    // 上一次加载留下的线程必须先停掉再重置 g_stop：先置 false 再 join 会让
+    // 旧线程永远等不到退出信号，join 直接死锁（按需加载会反复加载这个插件）。
+    if (g_thread.joinable()) {
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            g_stop = true;
+        }
+        g_cv.notify_all();
+        g_thread.join();
+    }
     {
         std::lock_guard<std::mutex> lk(g_mu);
         g_stop = false;
         loadStateLocked();
+        loadHistoryLocked();
     }
-    if (g_thread.joinable()) g_thread.join();
     g_thread = std::thread(samplingLoop);
     hostLog(1, "sysinfo-metrics 已加载");
     return 0;
@@ -1167,6 +1267,9 @@ __attribute__((visibility("default"))) void rt_plugin_shutdown(void) {
     }
     g_cv.notify_all();
     if (g_thread.joinable()) g_thread.join();
+    // 卸载前把历史点位落盘：空闲回收后重新打开页面/AI 查询不会看到空曲线
+    std::lock_guard<std::mutex> lk(g_mu);
+    saveHistoryLocked();
 }
 
 __attribute__((visibility("default"))) void rt_plugin_free(char* s) {

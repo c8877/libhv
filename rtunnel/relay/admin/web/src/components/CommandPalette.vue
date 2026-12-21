@@ -324,7 +324,8 @@ async function loadPlugins() {
     const r = await Api.post('/api/v1/agents/' + encodeURIComponent(devid.value) + '/plugin', {
       data: { op: 'plugin_list' },
     })
-    plugins.value = ((r && r.data && r.data.items) || []).filter((x) => x && x.id && x.loaded !== false)
+    // 按需加载下「未 loaded」是正常空闲态，只有被停用的插件才不出现在命令面板里
+    plugins.value = ((r && r.data && r.data.items) || []).filter((x) => x && x.id && x.enabled !== false)
     plugFetchedAt = Date.now()
   } catch (e) {
     plugins.value = []

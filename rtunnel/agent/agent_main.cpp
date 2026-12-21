@@ -396,22 +396,41 @@ int AgentApp::run(int argc, char** argv) {
         pc.bundled_dirs.push_back(bin + "/plugins");
         pc.agent_version = hv_version();
         pc.arch = otaHostArch();
+        // 插件按需加载 + 空闲卸载：没有页面在用就不占内存、不起采样线程。
+        // RTUNNEL_PLUGIN_EAGER=1 退回「启动全部加载」，RTUNNEL_PLUGIN_IDLE_TTL_MS 调空闲时长。
+        const char* eager = getenv("RTUNNEL_PLUGIN_EAGER");
+        pc.on_demand = !(eager && eager[0] == '1');
+        const char* ttl = getenv("RTUNNEL_PLUGIN_IDLE_TTL_MS");
+        if (ttl && ttl[0]) {
+            long long v = atoll(ttl);
+            if (v >= 0) pc.idle_ttl_ms = v;
+        }
         rtplug::init(pc);
     }
+    // 空闲回收定时器：每 30s 摘掉没人用的插件（不动 enabled，下次调用自动加载）。
+    htimer_t* reap_timer = htimer_add(
+        lp, [](htimer_t*) { rtplug::reapIdle(); }, 30000, INFINITE);
+    hevent_set_userdata(reap_timer, this);
     // 一次性迁移：旧版本的采样配置保存在 rtunnel-agent.json 的 metrics.series；
     // 插件已有 series.json 时不覆盖，只有插件还是默认配置时把旧列表灌进去。
+    // 先看旧配置里有没有东西要迁：没有就不调用插件，避免启动就把采样插件拉起来。
     {
-        rtplug::CallResult cr = rtplug::call("sysinfo-metrics", "series_config", "{}");
-        auto res = nlohmann::json::parse(cr.body, nullptr, false);
-        if (!res.is_discarded() && res.value("ok", false) &&
-            res["data"].value("source", std::string()) == "default") {
+        bool has_legacy = false;
+        std::string legacy_js;
+        {
             std::ifstream cf(config_file);
-            if (cf) {
-                std::string js((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
-                auto cj = nlohmann::json::parse(js, nullptr, false);
-                if (!cj.is_discarded() && cj.is_object() && cj.contains("metrics") &&
-                    cj["metrics"].is_object() && cj["metrics"].contains("series") &&
-                    cj["metrics"]["series"].is_array() && !cj["metrics"]["series"].empty()) {
+            if (cf) legacy_js.assign((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
+        }
+        auto cj = nlohmann::json::parse(legacy_js, nullptr, false);
+        has_legacy = !cj.is_discarded() && cj.is_object() && cj.contains("metrics") &&
+                     cj["metrics"].is_object() && cj["metrics"].contains("series") &&
+                     cj["metrics"]["series"].is_array() && !cj["metrics"]["series"].empty();
+        if (has_legacy) {
+            rtplug::CallResult cr = rtplug::call("sysinfo-metrics", "series_config", "{}");
+            auto res = nlohmann::json::parse(cr.body, nullptr, false);
+            if (!res.is_discarded() && res.value("ok", false) &&
+                res["data"].value("source", std::string()) == "default") {
+                {
                     nlohmann::json sp;
                     sp["series"] = cj["metrics"]["series"];
                     // revision 0 仅用于标记这是一次整体替换

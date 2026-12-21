@@ -142,6 +142,11 @@ LocalStream* AgentApp::streamFind(uint32_t sid) {
 void AgentApp::streamFree(LocalStream* s) {
     if (s == NULL || s->freed) return;
     s->freed = 1;
+    if (!s->plugin_id.empty()) {
+        // 与 OPEN_PLUGIN 建流时的 pin 配对：流没了，插件就可以被空闲回收
+        rtplug::unpin(s->plugin_id);
+        s->plugin_id.clear();
+    }
     LocalStream** pp = &streams;
     while (*pp) {
         if (*pp == s) {
@@ -461,6 +466,8 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
             s->sid = f->sid;
             s->credit = rtnp::DEFAULT_CREDIT;
             s->is_plugin_cmd = 1;
+            s->plugin_id = id;
+            rtplug::pin(id);   // 流开着期间不许空闲回收把插件卸掉
             had_stream = 1;
             s->opened_ms = wallMs();
             s->next = streams;
@@ -545,6 +552,8 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
                 m->monitor_of = target->sid;
                 m->tty_path = path;
                 m->tty_readonly = 1;
+                m->plugin_id = id;
+                rtplug::pin(id);
                 m->opened_ms = wallMs();
                 m->next = streams;
                 streams = m;
@@ -597,6 +606,8 @@ void AgentApp::handleOpen(const rtnp::Frame* f) {
             s->credit = rtnp::DEFAULT_CREDIT;
             had_stream = 1;
             s->opened_ms = wallMs();
+            s->plugin_id = id;
+            rtplug::pin(id);
             s->next = streams;
             streams = s;
             hio_t* tio = hio_get(loop, fd);

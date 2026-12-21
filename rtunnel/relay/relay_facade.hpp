@@ -66,6 +66,10 @@ public:
                                                          uint64_t stale_ms) = 0;
     virtual std::vector<DeviceMetrics> deviceMetricsFor(const std::vector<std::string>& devids) = 0;
     virtual void warmDevice(const char* devid, uint32_t ttl_ms = 120000) = 0;
+    // 插件租约：页面有这些插件的订阅时周期续期，agent 在 ttl 内不空闲卸载它们。
+    // 空 ids + ttl_ms=0 表示释放。旧 agent 忽略未知帧，不需要能力协商。
+    virtual void leasePlugins(const char* devid, const std::vector<std::string>& ids,
+                              uint32_t ttl_ms) = 0;
 
     // ---- 强制下线与撤权 --------------------------------------------------
     virtual bool kickAgent(const char* devid) = 0;

@@ -32,6 +32,13 @@ agent 的功能按「有特权的操作」和「只读采集」两类拆成插�
 - **卸载不是热更新银弹**：插件自己打开的 fd、起的线程、注册的回调必须在
   `rt_plugin_shutdown` 里释放，否则 `dlclose` 只是解除映射，资源仍然泄漏。
   `reload` 的语义是 `shutdown → dlclose → dlopen → init`，不保留任何内存状态。
+- **按需加载 + 空闲回收**：agent 启动只扫描元数据（`probeFile` 读描述符，不调
+  `rt_plugin_init`、不起线程），**不 dlopen 任何插件**；第一次 `invoke`/`stream`
+  或收到 relay 的租约时才加载。空闲超过 `idle_ttl_ms`（默认 5 分钟）且没有在途
+  调用、没有插件流、租约已到期、`rt_plugin_busy()` 返回 0 的插件会被自动卸载
+  （只 `dlclose`，**不改 enabled 与状态文件**，下次调用再按需拉起）。因此插件的
+  内存状态（采样环形缓冲、作业进度）在卸载后就没了：需要跨卸载保留的必须自己落盘，
+  有长任务不能被打断的必须导出 `rt_plugin_busy`。
 
 ## 2. 目录与安装布局
 
@@ -117,6 +124,8 @@ const rt_plugin_desc* rt_plugin_entry(void);
 // 可选：
 int rt_plugin_init(const rt_host_api* host);   // 返回 0 成功
 void rt_plugin_shutdown(void);
+// 可选：有长任务在跑（扫描、导出…）时返回非 0，宿主空闲回收会跳过这个插件
+int rt_plugin_busy(void);
 // 必须导出：成功/失败都返回 JSON 对象（{"ok":true,"data":...} / {"ok":false,"error":...}）。
 // 返回值由插件 malloc，宿主调用 rt_plugin_free 释放。
 char* rt_plugin_invoke(const char* op, const char* params_json);
@@ -150,9 +159,14 @@ void rt_plugin_free(char* s);
 | activate / rollback | 切换到指定版本（或 `previous_version`）并重新加载 | 版本不存在直接拒绝 |
 | delete_version | 删除指定版本的目录；若它是当前版本，先卸载并回落到可用版本 | 当前版本仍被调用时等待后报 busy |
 | delete | 删除全部现场版本并卸载；随包版本仍在时回落 | 随包版本不能删 |
+| 空闲回收（自动） | 每 30s 扫一遍：已加载 && `inflight==0` && `pins==0` && 租约到期 && 空闲超 `idle_ttl_ms` && `rt_plugin_busy()` 为 0 → `rt_plugin_shutdown` + `dlclose`；**不动 enabled 与状态文件** | 状态文件不动，重启后仍是 enabled |
 
-启动时按状态文件加载 enabled 的插件；首次见到随包插件时按 `default_enabled`
-（ABI 2）决定。加载失败只影响该插件，不会拖住 agent。
+启动时只扫描元数据（版本、ops、界面 schema、说明），**不加载任何插件**；首次见到
+随包插件时按 `default_enabled`（ABI 2）决定 enabled。加载只发生在第一次调用、
+收到 relay 租约或用户手动 load/enable 时，失败只影响该插件，不会拖住 agent。
+`RTUNNEL_PLUGIN_EAGER=1` 退回「启动即加载」，`RTUNNEL_PLUGIN_IDLE_TTL_MS` 调空闲
+时长（0 = 不回收）。页面打开期间 relay 按订阅周期下发 `PLUGIN_LEASE` 续租，插件流
+（cmd/tty/monitor）打开期间插件被 pin 住，都不会被回收。
 
 ## 5. HTTP 接口
 
@@ -160,7 +174,7 @@ void rt_plugin_free(char* s);
 
 | op | 权限 | 说明 |
 |---|---|---|
-| `plugin_list` | 读 | id/name/version/loaded/enabled/builtin/versions/ops/doc 摘要 |
+| `plugin_list` | 读 | id/name/version/loaded/enabled/idle_ms/builtin/versions/ops/doc 摘要 |
 | `plugin_schema` | 读 | UI schema |
 | `plugin_doc` | 读 | 当前版本 README.md（Markdown 原文） |
 | `plugin_versions` | 读 | 版本列表、active/previous |
@@ -350,10 +364,11 @@ relay 侧插件平台接口：
 
 ## 10. 测试
 
-- `rtunnel-plugin-test`：随包加载、版本信息、安装/覆盖/删除/回落、非法文件名、非 ELF、
-  未声明 op、rescan 不卸载；覆盖 `.so` 与 tar.gz 两种安装包。
+- `rtunnel-plugin-test`：按需加载（启动不 dlopen、首次调用加载）、空闲回收（pin/租约
+  保护、空闲超时卸载且不改 enabled、卸载后再次调用自动加载）、版本信息、安装/覆盖/删除/回落、
+  非法文件名、非 ELF、未声明 op、rescan 不卸载；覆盖 `.so` 与 tar.gz 两种安装包。
 - `rtunnel/tests/ui/admin/plugins.js`：11 个功能插件都在、schema/文档/版本列表、
-  只读入口拒绝写 op、卸载后 sysop 入口报明确原因、重载恢复、页面渲染。
+  只读入口拒绝写 op、停用后 sysop 入口报明确原因、重载恢复、页面渲染。
 - `rtunnel/tests/ui/admin/plugin-platform.js`：上传→入库→文档→批量安装→切换版本→
   删除版本，全部经 relay 调度器与真实设备完成。
 - `rtunnel/tests/ui/admin/plugin-*.js`（host/svc/proc/sec/net-variant/storage/serial 等）逐插件验证拆分后行为不变。

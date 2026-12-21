@@ -154,6 +154,22 @@ void RelayServer::warmDevice(const char* devid, uint32_t ttl_ms) {
     rtnp::send(a->io, rtnp::WARM_REQ, 0, w.data, (uint16_t)w.len);
 }
 
+// 插件租约（连接级）：管理面按「这台设备当前有哪些插件被页面订阅」周期续期，
+// agent 在租约期内不把这些插件空闲卸载。空 ids + ttl_ms=0 表示释放。
+// 不做节流：调用方（plugin-rpc）自己按订阅变化与到期时间控制发送频率。
+void RelayServer::leasePlugins(const char* devid, const std::vector<std::string>& ids,
+                               uint32_t ttl_ms) {
+    RelayConn* a = findAgent(devid);
+    if (!a || !a->io) return;
+    nlohmann::json j;
+    j["plugins"] = ids;
+    j["ttl_ms"] = ttl_ms;
+    std::string s = j.dump();
+    rtnp::Writer w;
+    w.str(s.c_str());
+    rtnp::send(a->io, rtnp::PLUGIN_LEASE, 0, w.data, (uint16_t)w.len);
+}
+
 std::string RelayServer::takeProcResult(uint32_t rid) {
     auto it = proc_results.find(rid);
     if (it == proc_results.end()) return std::string();

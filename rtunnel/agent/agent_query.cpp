@@ -3,6 +3,7 @@
 #include "agent_util.hpp"
 #include "agent_plugin_api.hpp"
 #include "sysinfo_bridge.hpp"
+#include "plugin/plugin_manager.hpp"
 #include "common/gzip_util.hpp"
 #include "common/stream_util.hpp"
 #include "common/sha256.hpp"
@@ -218,6 +219,9 @@ void AgentApp::onWarmTick() {
     uint64_t until = warm_until_ms_.load(std::memory_order_relaxed);
     if (!until || now > until) return;
     if (now < warm_next_ms_.load(std::memory_order_relaxed)) return;
+    // 预热只服务已经加载的插件：空闲卸载后不能因为预热又把它拉起来，
+    // 否则「没有页面在用就不跑插件」这条约定会被后台定时器破坏。
+    if (!rtplug::isLoaded(rtinfo::kProcPlugin)) return;
     int expect = 0;
     if (!warm_inflight_.compare_exchange_strong(expect, 1)) return;
     warm_next_ms_.store(now + 30000);
