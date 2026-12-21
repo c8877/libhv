@@ -283,8 +283,9 @@ def main():
         e2e.check("boot-check: 连续启动失败回滚到上一槽并清 pending",
                   rc == 0 and os.readlink(os.path.join(p_agent, "bin/rtunnel-agent")) == "rtunnel-agent-a" and
                   not os.path.exists(os.path.join(p_agent, "state/pending")), out)
-        e2e.check("bootstrap: agent 带自举 client",
-                  os.path.isfile(os.path.join(p_agent, "bin/rtunnel-client")), "")
+        e2e.check("bootstrap: agent 包不带 client 与 rt-bootstrap.sh",
+                  not os.path.exists(os.path.join(p_agent, "bin/rtunnel-client")) and
+                  not os.path.exists(os.path.join(p_agent, "rt-bootstrap.sh")), "")
 
         # status
         rc, out = run([os.path.join(p_relay, "install.sh"), "--status", "--prefix", p_relay], env)

@@ -63,7 +63,7 @@ rtunnel-<component>[-<variant>]-<arch>-<build>[-dynamic]-<version>.tar.gz
 | 包 | 内容 |
 |---|---|
 | relay | `rtunnel-relay-embedded`（前端内嵌）+ 自举 client；dynamic 带 `lib/libhv.so` |
-| agent | lite/web 两包，带 `rtunnel-agent-root`、随包插件、自举 client；dynamic 带 `lib/libhv.so` |
+| agent | lite/web 两包，带 `rtunnel-agent-root`、随包插件；dynamic 带 `lib/libhv.so`（**不带** `rtunnel-client`/`rt-bootstrap.sh`：升级走 agent 自升级，首次接入走一键安装脚本） |
 | client | `rtunnel-client` + Web 启动脚本；dynamic 带 `lib/libhv.so` |
 
 **打包前的硬检查**（`deploy/lib/package_common.sh` 的 `pkg_check_link`）：static 包内可执行文件
@@ -112,7 +112,7 @@ cd <repo 根目录>
 （或 `--link dynamic`），默认产物在 `build_static/bin/`，不再依赖 `build/deploy/agent` 这个
 交叉专用暂存区。如果已有产物单独打包（`build_packages.sh --component agent` 或兼容入口
 `package_agent.sh`），用 `RTUNNEL_PKG_AGENT` / `RTUNNEL_PKG_AGENT_WEB` / `RTUNNEL_PKG_HELPER` /
-`RTUNNEL_PKG_CLIENT` 指向对应构建目录的 `bin/`；默认 static 包仍会拒绝依赖 `libhv.so` 的二进制，
+`RTUNNEL_PKG_PLUGINS` 指向对应构建目录的 `bin/`；默认 static 包仍会拒绝依赖 `libhv.so` 的二进制，
 dynamic 包则要求该二进制依赖 `libhv.so`，两者不能混用（例如不能拿 `build_static` 里的静态二进制
 按 `--link dynamic` 打包）。
 
@@ -140,12 +140,9 @@ dynamic 发现没有 `libhv.so` 或 RPATH 不含 `$ORIGIN/../lib` 直接失败�
 `--server` 与 `--dtk-file`，缺了直接报错（不然会装成功但连不上）；全新设备可以用
 `sudo sh install.sh --relay HOST:PORT --dtk-file FILE` 就地写入 args 并启动。
 
-设备上已有 `rtunnel-client` 时也可以用它换包（同样是升级，不写身份）：
-
-```bash
-RT=https://192.168.1.133:9443 ATK_FILE=/etc/rtunnel/atk \
-  ./rt-bootstrap.sh --component agent --variant web --version latest --arch armv7l --restart
-```
+agent 包里**没有** `rtunnel-client`：升级由 agent 自己完成（管理台 OTA / 部署页重装），首次接入用
+一键安装脚本（`sh + curl + tar`）。设备上要手工拉仓库包时得先自备一个 `rtunnel-client`，或直接 scp 包 +
+`sudo sh install.sh`。
 
 #### 运行用户与特权（agent 不以 root 跑）
 

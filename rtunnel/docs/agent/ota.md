@@ -13,8 +13,8 @@ relay 下发安装指令，统一记录在 `tasks`（`kind: "ota"`）。任务�
    包里固定 `bin/rtunnel-agent`、`bin/rtunnel-agent-root`、`bin/agent-boot-check.sh`、
    `etc/rtunnel-agent.json`、两条 unit（`rtunnel-agent.service` / `rtunnel-agent-root.service`）、
    含 `helper_id`/`build_type`/`link_type` 的 `manifest.json`、`SHA256SUMS`；dynamic 包另带
-   `lib/libhv.so`。`bin/rtunnel-client` 是设备侧自举/排障用的附赠品，**只有架构与目标一致时才带**
-   （`RTUNNEL_PKG_CLIENT` 可指定路径，设 `0` 则完全不带）。variant/构建形态/链接类型都记录在
+   `lib/libhv.so`。agent 包**不带** `rtunnel-client` 与 `rt-bootstrap.sh`——升级由 agent 自己完成，
+   设备侧不需要 client。variant/构建形态/链接类型都记录在
    文件名、目录名与 manifest；版本取二进制 `--version`。
 2. **发布**：`deploy/publish.sh --component agent --variant web` 用 `rtunnel-client repo`
    上传到 `packages/agent/<版本>/<架构>/`（需要 atk）。`/ota` 页按文件名递归搜索该目录，

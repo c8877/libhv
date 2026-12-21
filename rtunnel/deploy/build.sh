@@ -201,7 +201,6 @@ PKG_ENV=(
     RTUNNEL_PKG_AGENT="$BUILD_DIR/bin/rtunnel-agent-noweb"
     RTUNNEL_PKG_AGENT_WEB="$BUILD_DIR/bin/rtunnel-agent"
     RTUNNEL_PKG_HELPER="$BUILD_DIR/bin/rtunnel-agent-root"
-    RTUNNEL_PKG_CLIENT="$BUILD_DIR/bin/rtunnel-client"
     RTUNNEL_PKG_PLUGINS="$ROOT/build/deploy/plugins-$ARCH/plugins"
 )
 if [ "$COMPONENT" = all ] || [ "$COMPONENT" = agent ]; then

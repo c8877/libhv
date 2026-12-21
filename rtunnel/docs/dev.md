@@ -184,8 +184,8 @@ SHA256SUMS
 `build_packages.sh` 会按链接类型校验 ELF 动态段（static 不得 `NEEDED libhv.so`，dynamic 必须
 有且 RPATH 包含 `$ORIGIN/../lib`）并核对随包 `libhv.so` 架构。
 
-包里的 `bin/rtunnel-client` 会按 ELF 架构校验，和目标架构不符就跳过并告警——它只是自举/
-排障附赠；需要指定或彻底不带用 `RTUNNEL_PKG_CLIENT=<path>` / `RTUNNEL_PKG_CLIENT=0`。
+agent 包不带 `rtunnel-client` 与 `rt-bootstrap.sh`：升级由 agent 自己完成（`ota_install.cpp`），
+首次接入走一键安装脚本，设备侧不需要 client。
 
 `install.sh` 的退出码（2 参数错、3 权限不足、4 无可回滚版本、5 包校验失败、6 版本降级、
 7 启后健康检查失败）以 [`design/deploy-packages.md`](design/deploy-packages.md) §5 为准。

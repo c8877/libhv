@@ -59,8 +59,6 @@ rtunnel-agent-<lite|web>-<arch>-<build>[-dynamic]-<ver>/
 ├── install_common.sh
 ├── bin/rtunnel-agent             统一入口名；variant 只写在 manifest
 ├── bin/agent-boot-check.sh
-├── bin/rt-bootstrap.sh
-├── bin/rtunnel-client
 ├── bin/rtunnel-agent-root        root 辅助可执行文件（仅 root 安装时落到 /opt/rtunnel/agent-root）
 ├── lib/libhv.so                  （仅 dynamic 包）
 ├── etc/rtunnel-agent.json
@@ -124,7 +122,7 @@ rt-bootstrap.sh --component relay --version latest
        ├─ manifest 架构/版本自检 + SHA256SUMS 核对
        ├─ relay：写空闲 A/B 槽（bin/rtunnel-relay-a|b），原子切换 rtunnel-relay 软链
        │  agent：写空闲 A/B 槽（bin/rtunnel-agent-a|b），写槽位元数据/previous/pending 后切软链
-       ├─ 自举副本 bin/rtunnel-client、install.sh 副本
+       ├─ 自举副本 bin/rtunnel-client、install.sh 副本（仅 relay/client 包；agent 包不带）
        ├─ unit 渲染并 enable，--start/--restart 才动服务
        └─ 重启后健康检查失败 → 自动回滚一次（退出 7）
 ```
@@ -137,7 +135,7 @@ rt-bootstrap.sh --component relay --version latest
 ├── bin/rtunnel-agent-a|b      agent 的两个槽位（variant 与版本记在 state/slot-a|b）
 ├── bin/<component>-<ver>      版本化实体（client 用）
 ├── bin/<component> -> …       当前版本/当前槽
-├── bin/rtunnel-client         自举副本（relay/agent 包）
+├── bin/rtunnel-client         自举副本（仅 relay 包；agent 升级由 agent 自己完成）
 ├── lib/libhv.so               动态链接包安装的共享库（RPATH=$ORIGIN/../lib）
 ├── state/previous             上一槽/上一版，供 --rollback
 ├── state/pending              agent OTA 待确认（boot-check 计数与自动回滚）

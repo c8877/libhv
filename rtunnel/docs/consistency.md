@@ -982,3 +982,9 @@ PY
   在发布主程序包后对已存在的 `build/deploy/plugins-<arch>/plugins` 一并发布，缺产物时提示跳过。
   插件无 debug/release、static/dynamic 维度且禁止依赖 `libhv.so`，保持独立分发。验收：实测
   `build.sh --component plugin` x86_64 / armv7l 均产出 12 个已 strip 且架构匹配的插件。
+- **agent 包不再带 client 与 rt-bootstrap.sh**：agent 自升级（`agent/ota_install.cpp`）与一键安装
+  （`deploy/api_install.cpp`，只依赖 `sh+curl+tar`）都不需要 `rtunnel-client`，部署作业校验也只跑
+  `bin/rtunnel-agent --version`；设备侧那份 `rt-bootstrap.sh` 从来没有调用方，还要求机器上先有 client。
+  因此删除 `build_packages.sh` 的 agent client 分支与 `RTUNNEL_PKG_CLIENT` 开关、`agent/install.sh`
+  的两段自举副本拷贝、`build.sh` 的 `RTUNNEL_PKG_CLIENT`，并同步包结构文档与 `packages_e2e.py`
+  断言（改为断言不带）。armv7l lite 包因此少 1.5 MB（比 agent 本体还大）。

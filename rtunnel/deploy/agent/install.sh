@@ -484,17 +484,6 @@ cp "$PKG_DIR/install.sh" "$PREFIX/install.sh"
 chmod 0755 "$PREFIX/install.sh"
 cp "$PKG_DIR/install_common.sh" "$PREFIX/install_common.sh"
 chmod 0644 "$PREFIX/install_common.sh"
-# 自举脚本副本：设备上可继续用同一个脚本升级其它组件
-if [ -f "$PKG_DIR/bin/rt-bootstrap.sh" ]; then
-    cp "$PKG_DIR/bin/rt-bootstrap.sh" "$PREFIX/rt-bootstrap.sh"
-    chmod 0755 "$PREFIX/rt-bootstrap.sh"
-fi
-# 自举副本：设备上用它下载后续升级包（包里带了才装）
-if [ -f "$PKG_DIR/bin/rtunnel-client" ]; then
-    cp "$PKG_DIR/bin/rtunnel-client" "$BIN/.rtunnel-client.tmp.$$"
-    chmod 0755 "$BIN/.rtunnel-client.tmp.$$"
-    mv -f "$BIN/.rtunnel-client.tmp.$$" "$BIN/rtunnel-client"
-fi
 
 # 随包插件：整体替换 plugins 目录，避免升级后残留上一版已删除的插件。
 # 现场安装的插件在 /opt/data/plugins（优先于这里），不受影响。

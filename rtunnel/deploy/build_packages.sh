@@ -24,7 +24,6 @@
 #   RTUNNEL_PKG_AGENT      agent lite（noweb）二进制
 #   RTUNNEL_PKG_AGENT_WEB  agent web 二进制
 #   RTUNNEL_PKG_HELPER     root 辅助可执行文件
-#   RTUNNEL_PKG_CLIENT     要带进 agent 包的 client；=0 不带
 #   RTUNNEL_PKG_PLUGINS    随包插件目录，默认 build/deploy/plugins-<arch>/plugins
 #   RTUNNEL_LIBHV_SO       动态包的 libhv.so，默认 <构建目录>/lib/libhv.so
 #   RTUNNEL_ARCH / RTUNNEL_BUILD_TYPE / RTUNNEL_LINK
@@ -220,19 +219,6 @@ if [ -z "${RTUNNEL_PKG_PLUGINS:-}" ]; then
 fi
 PLUGINS="${PLUGINS:-${RTUNNEL_PKG_PLUGINS:-$DEPLOY/agent/plugins}}"
 
-# agent 包里的 client 只作自举/排障，按目标架构挑
-if [ -n "${RTUNNEL_PKG_CLIENT:-}" ]; then
-    AGENT_CLIENT="$RTUNNEL_PKG_CLIENT"
-else
-    AGENT_CLIENT=""
-    for cand in "$DEPLOY/agent/bin/rtunnel-client" "$DEPLOY/relay/bin/rtunnel-client" \
-                "$ROOT/build_static/bin/rtunnel-client"; do
-        [ -x "$cand" ] || continue
-        if [ "$(pkg_elf_arch "$cand")" = "$ARCH" ]; then AGENT_CLIENT="$cand"; break; fi
-    done
-    [ -n "$AGENT_CLIENT" ] || AGENT_CLIENT="$DEPLOY/agent/bin/rtunnel-client"
-fi
-
 AGENT_HELPER_ID=""
 agent_preflight() {
     [ -x "$HELPER" ] || { echo "缺少 root 辅助可执行文件: $HELPER" >&2; exit 1; }
@@ -258,25 +244,10 @@ make_agent_one() {  # variant src
     pkg_strip_bin "$d/bin/rtunnel-agent-root"
     cp "$AGENT_SRC_DIR/agent-boot-check.sh" "$d/bin/agent-boot-check.sh"
     chmod 0755 "$d/bin/agent-boot-check.sh"
-    if [ "${RTUNNEL_PKG_CLIENT:-}" = 0 ]; then
-        :
-    elif [ ! -x "$AGENT_CLIENT" ]; then
-        echo "  提示: 未带 rtunnel-client（$AGENT_CLIENT 不存在）" >&2
-    elif [ "$(pkg_elf_arch "$AGENT_CLIENT")" != "$ARCH" ]; then
-        echo "  警告: $AGENT_CLIENT 是 $(pkg_elf_arch "$AGENT_CLIENT")，与目标 $ARCH 不符，跳过（要带请设 RTUNNEL_PKG_CLIENT）" >&2
-    else
-        pkg_check_arch "$ARCH" "$AGENT_CLIENT" "${ARCH_HINT[@]}"
-        pkg_check_link "$LINK" "$AGENT_CLIENT" "${ARCH_HINT[@]}"
-        cp "$AGENT_CLIENT" "$d/bin/rtunnel-client"
-        chmod 0755 "$d/bin/rtunnel-client"
-        pkg_strip_bin "$d/bin/rtunnel-client"
-    fi
     stage_lib "$d"
     cp "$AGENT_SRC_DIR/install.sh" "$d/install.sh"
     chmod 0755 "$d/install.sh"
     cp "$ROOT/rtunnel/deploy/lib/install_common.sh" "$d/install_common.sh"
-    cp "$ROOT/rtunnel/deploy/rt-bootstrap.sh" "$d/bin/rt-bootstrap.sh"
-    chmod 0755 "$d/bin/rt-bootstrap.sh"
     cp "$AGENT_SRC_DIR/rtunnel-agent.json" "$d/etc/rtunnel-agent.json"
     cp "$AGENT_SRC_DIR/rtunnel-agent.service" "$d/service/rtunnel-agent.service"
     cp "$AGENT_SRC_DIR/rtunnel-agent-root.service" "$d/service/rtunnel-agent-root.service"
