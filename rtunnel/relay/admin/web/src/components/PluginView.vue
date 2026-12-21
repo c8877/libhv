@@ -100,7 +100,7 @@
                    :can-write="(canWrite || canAnyOpWrite) && selected.enabled" :available="selected.enabled"
                    :fs-sys="fsSys" :fs-empty="fsEmpty" :fs-can-edit="fsCanEdit"
                    :fs-ws-url="fsWsUrl" :fs-editor-url="fsEditorUrl"
-                   @client-action="onClientAction" />
+                   @client-action="onClientAction" @loaded="onPluginLoaded" />
       <el-empty v-else-if="nav.length" :description="'「' + (groupLabel || '该分组') + '」没有界面'"
                 :image-size="54" />
       <el-empty v-else description="该插件没有提供界面（只有接口）" :image-size="54" />
@@ -541,6 +541,26 @@ async function setEnabled(row, v) {
   }
   ElMessage.success(v ? '已设为默认加载' : '已停止加载（文件保留）')
   await loadList()
+}
+
+// 按需加载：卡片第一次调用成功就说明插件已被拉起，只把列表里的 loaded/idle_ms/enabled 刷一遍，
+// 不重拉 schema、不重置分组，避免页面闪动
+async function onPluginLoaded() {
+  try {
+    const r = await call('plugin_list')
+    if (!r || r.ok !== true) return
+    const map = {}
+    for (const it of (r.data && r.data.items) || []) map[it.id] = it
+    for (const p of plugins.value) {
+      const s = map[p.id]
+      if (!s) continue
+      p.loaded = s.loaded
+      p.idle_ms = s.idle_ms
+      p.enabled = s.enabled
+    }
+  } catch (e) {
+    // 状态刷新失败不影响卡片本身
+  }
 }
 
 async function loadVersions() {

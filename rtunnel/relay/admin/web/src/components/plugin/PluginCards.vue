@@ -736,7 +736,7 @@ import { buildChartData, formatChartLabels, lineChartOptions } from '@/shared/ch
 import { mountToFsPath } from '@/shared/fs-path.js'
 import { withLocalToken } from '@/shared/web-token.js'
 
-const emit = defineEmits(['client-action'])
+const emit = defineEmits(['client-action', 'loaded'])
 
 const props = defineProps({
   cards: { type: Array, default: () => [] },
@@ -754,7 +754,8 @@ const props = defineProps({
   // op -> 权限点（缺省 device.plugin.write）；组件按 op 逐项判断按钮是否可用
   opPerms: { type: Object, default: () => ({}) },
   canWrite: { type: Boolean, default: true },
-  // 插件未加载时不去调用 op（只会得到一串「未加载」错误），只渲染静态结构
+  // 插件停用时不去调用 op（否则按钮点了只会报「未加载」），只渲染静态结构；
+  // 按需加载下 enabled 但未加载是正常态，调用会自动把插件拉起来
   available: { type: Boolean, default: true },
 })
 // 卡片分区：top/bar 全宽，side 在右列，其余为 main。默认全部 main（兼容旧 schema）。
@@ -836,18 +837,25 @@ function errHint(e) {
 
 // 行内操作可以声明由另一个插件执行（a.plugin）：进程表的采样归 sysinfo-proc，
 // 发信号的特权归 sysop-proc，跨插件调用避免两份实现。
+// 按需加载：第一次有调用成功，说明插件已被拉起；通知外层刷新列表里的 loaded 状态
+const loadedSeen = new Set()
+function noteLoaded(pid, r) {
+  if (!r || r.ok !== true || loadedSeen.has(pid)) return
+  loadedSeen.add(pid)
+  emit('loaded', pid)
+}
 function call(op, params, target, forceWrite) {
   const pid = target || props.pluginId
   const write = forceWrite === true || (pid === props.pluginId && props.writeOps.includes(op))
   // 管理台走插件数据通道：一条 WS 复用，不再为每次动作单独建 HTTP 连接。
   // 通道没连上（反向代理拦截 WS 等）时自动退回 HTTP，功能不因传输层缺失而消失。
   const b = busOf()
-  if (b && b.isReady()) return b.call(pid, op, params, write)
+  if (b && b.isReady()) return Promise.resolve(b.call(pid, op, params, write)).then((r) => { noteLoaded(pid, r); return r })
   const sysop = write ? 'plugin_call_write' : 'plugin_call'
   // 插件调用的参数必须放在 params 里：agent 对 plugin_call 只取
   // params.params 传给插件，平铺在顶层会被静默丢弃（表现为表单/排序/分页全无效）。
-  return Api.post('/api/v1/agents/' + encodeURIComponent(props.devid) + '/plugin',
-    { op: sysop, params: { id: pid, op, params: params || {} } })
+  return Promise.resolve(Api.post('/api/v1/agents/' + encodeURIComponent(props.devid) + '/plugin',
+    { op: sysop, params: { id: pid, op, params: params || {} } })).then((r) => { noteLoaded(pid, r); return r })
 }
 // 卡片级只读：卡片可声明 readonly_local，在本地页连写入口也不显示
 function canWriteCard(c) {
@@ -3313,6 +3321,7 @@ watch(() => props.pluginId, () => {
   destroyAllCharts()
   for (const k of Object.keys(state)) delete state[k]
   for (const k of Object.keys(rulesCache)) delete rulesCache[k]
+  loadedSeen.clear()
   syncSubs([])
 })
 watch(() => props.available, (on) => {

@@ -114,6 +114,9 @@ const h = require('../lib/harness')
     ['sysinfo-storage', '存储'],
   ]
   h.check('插件页平铺全部已安装插件', wantPlugins.every(([, n]) => plugNames.some((x) => x.includes(n))), plugNames)
+  h.check('插件页签不带待命标记', !plugNames.some((x) => /待命/.test(x)), plugNames)
+  h.check('打开的插件显示已加载', /已加载/.test(await p.locator('.plg-meta').innerText()),
+    (await p.locator('.plg-meta').innerText()).slice(0, 80))
   const noUi = []
   for (const [id, name] of wantPlugins) {
     // 两个插件都叫「网络」，统一按插件 id 定位页签
