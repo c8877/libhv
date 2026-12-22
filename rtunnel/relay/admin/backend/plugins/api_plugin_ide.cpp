@@ -187,8 +187,9 @@ std::string ideAiSystemPrompt() {
         "\"items\":[{\"label\":\"名称\",\"key\":\"<返回字段名>\",\"format\":\"mono|tag|bytes|kbytes|duration|bool|percent|progress\"}]}；"
         "items 至少 1 项，展示 load op 的返回字段。\n"
         "   - table: {\"id\":\"list\",\"type\":\"table\",\"title\":\"列表\",\"load\":\"<只读op>\",\"data_path\":\"rows\","
-        "\"columns\":[{\"key\":\"name\",\"label\":\"名称\",\"format\":\"mono|tag|bytes|kbytes|duration|bool|percent|progress|ms|time\"}]}；"
-        "columns 至少 1 列，key 对应 load op 的返回字段。\n"
+        "\"columns\":[{\"key\":\"name\",\"label\":\"名称\",\"format\":\"mono|tag|bytes|kbytes|duration|bool|percent|progress|ms|time\","
+        "\"min_width\":160,\"warn_at\":80,\"danger_at\":90}],\"select\":\"single|multi\",\"select_key\":\"<行键>\",\"auto_select\":true}；"
+        "columns 至少 1 列，key 对应 load op 的返回字段；需要点击行联动下方卡片时用 select/select_key/auto_select。\n"
         "   - form: {\"id\":\"run\",\"type\":\"form\",\"title\":\"执行\",\"submit\":\"<写op或带参读op>\","
         "\"submit_text\":\"执行\",\"show_result\":true,\"result_title\":\"执行结果\",\"confirm\":\"可选\","
         "\"fields\":[{\"key\":\"snake_case\",\"label\":\"\",\"type\":\"text|textarea|number|switch|select|radio|checkbox|date|time\","
@@ -198,7 +199,11 @@ std::string ideAiSystemPrompt() {
         "\"plain\":true,\"hide_when_empty\":true}\n"
         "   - actions: {\"id\":\"ops\",\"type\":\"actions\",\"title\":\"操作\",\"items\":[{\"label\":\"\",\"op\":\"<写op>\","
         "\"confirm\":\"\",\"danger\":false,\"params\":{}}]}；items 至少 1 项。\n"
-        "   展示数据用 kv/table/text 绑定只读 op；触发动作/提交用 form/actions 绑定对应 op。\n"
+        "   - fs: {\"id\":\"files\",\"type\":\"fs\",\"title\":\"文件管理\",\"sub\":\"\",\"path_from_sel\":\"<table 的 select_key>\",\"span\":2}；"
+        "复用宿主文件管理卡片，不绑定 op，path_from_sel 用表格选中行的字段（如挂载点）。\n"
+        "   - console: {\"id\":\"diag\",\"type\":\"console\",\"title\":\"诊断\",\"submit\":\"<op>\",\"submit_text\":\"执行\","
+        "\"fields\":[...],\"result_path\":\"text\",\"empty\":\"没有输出\"} 或把 submit 换成 load 绑定只读 op；result_path 指向结果中的文本字段。\n"
+        "   展示数据用 kv/table/text 绑定只读 op；触发动作/提交用 form/actions/console 绑定对应 op。\n"
         "6. capabilities：root_call 与 stream 只能用于 agent，且仅当需求明确要求 root 特权操作或流式传输时才为 true；"
         "relay/client 一律 false，不要因为“可能有用”而打开。background 仅长任务/后台作业为 true；"
         "persist_data 仅在需要把数据保存到插件 data_dir 时为 true。\n"
@@ -319,7 +324,7 @@ int handleIdeAi(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string actor = currentActorLabel();
     if (actor.empty()) actor = "anonymous";
 
-    if (!d.spawn([d, ctx, endpoint, key, model, insecure, messages, mode, taxCopy, actor, kindHint]() {
+    if (!d.spawn([d, ctx, endpoint, key, model, insecure, messages, mode, taxCopy, actor, kindHint, current]() {
             json msgs = messages;
             int maxTok = 6144;
             json finalSpec = json::object(), finalAnalysis = json::object(), finalOut = json::object();
@@ -365,6 +370,13 @@ int handleIdeAi(const AdminDeps& d, const HttpContextPtr& ctx) {
                         continue;
                     }
                     break;
+                }
+                if (mode == "refine" && rawSpec.is_object() && current.is_object() &&
+                    current.contains("source") && current["source"].is_string() &&
+                    !current["source"].get<std::string>().empty() &&
+                    (!rawSpec.contains("source") || !rawSpec["source"].is_string() ||
+                     rawSpec["source"].get<std::string>().empty())) {
+                    rawSpec["source"] = current["source"];
                 }
                 json spec, analysis;
                 std::string nerr;

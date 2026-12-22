@@ -1110,3 +1110,40 @@ PY
   `/api/v1/plugin-ide/ai` 覆盖失败提示、生成回填、预览直达、完善草稿携带当前 spec、覆盖确认、
   新建清空、手机端 AI 卡片不溢出）；桌面与手机端截图逐张审阅并修正输入框字数统计与占位文案重叠；
   `npm run check:ui`、`npm run check:docs`（路由/文档 254 条对齐）、`npm run build` 通过。
+
+## 2026-12-23 插件 IDE 等效开发（dogfood：sysinfo-storage）
+
+- **起因**：要求用插件 IDE 界面参照现有 Agent 插件开发等效插件，检验界面能否交付可运行插件。
+  参照 `rtunnel/plugins/agent/sysinfo-storage/storage_plugin.cpp`（`nav.files` 中的挂载点表格 +
+  `type:"fs"` 文件管理卡片，`select single/select_key mount/auto_select`，列 `width/min_width/
+  warn_at/danger_at` 与 `format:progress`）。
+- **基线缺口（可复核）**：① `normalizeCard` 原只认 `kv/form/table/text/actions`，提交 `fs` 返回
+  「类型不支持: fs（支持 kv/form/table/text/actions）」；② 卡片模型缺 `fs`/`console` 及表格行选择
+  `select/select_key/auto_select/hide_empty_columns/empty`、列 `width/min_width/warn_at/danger_at`
+  等运行时已支持字段；③ `normalizeCards` 固定单页签 `main/功能`，无法表达 `ui.nav`；④
+  `generateFiles` 生成的 `<id>.cpp` 只有每个 op 的 TODO 占位，界面无法交付可运行实现。
+- **已处理**：
+  - `relay/admin/backend/plugins/plugin_ide.cpp`：`normalizeCard` 支持 `fs`（`path_from_sel` 字符串或
+    `{field}`，不绑 op）、`console`（`load`/`submit` 至少一个、`fields`/`presets`/`result_path` 等）、
+    表格行选择与列扩展、form `display/trigger/disabled_without_sel/default_from_sel`、kv `label_width`、
+    actions `success`、卡片通用 `region/no_refresh/load_params/params`；`normalizeCards` 支持
+    `ui.nav`（≤8 页签、卡片总数 ≤20）并兼容旧 `ui.cards`（规范化成单页签，`nav_id/nav_label` 默认
+    `main/功能`），新增 `cardsOf()` 汇总各页签卡片给分析与绑定检查；`cardCatalog()` 增 `fs/console`；
+    `normalizeSpec` 接受 `source`（≤256KB，必须含 `rt_plugin_entry` 与 `RT_PLUGIN_INVOKE`/
+    `rt_plugin_invoke`），`generateFiles` 用它覆盖 `<id>.cpp`。
+  - `api_plugin_ide.cpp`：AI 系统提示补 `fs`/`console` 与表格扩展字段说明；`mode=refine` 时模型
+    未返回 `source` 则保留 `current.source`。
+  - `PluginIdePane.vue`：步骤 4 增加页签 ID/名称、表格空数据/行选择/select_key/自动选行、列宽/
+    阈值（`el-input` 前置可见标签）、`fs`/`console` 卡片编辑、`region/no_refresh`、form
+    `display/trigger`；步骤 5 增「实现源码（可选）」textarea 与「载入当前骨架」；载入多页签项目
+    时合并卡片并提示只编辑单页签；手机端步骤用短标题避免逐字折行。
+  - **可验证闭环**：用 Playwright 仅通过界面创建 `storage-ide 1.3.18`（12 文件项目包，包内
+    `<id>.cpp` 与填入实现 diff=0、`ui.nav`/`fs` 卡片规范化正确），`apply-to-libhv.sh` 注册后
+    `verify.sh x86_64` 构建并 lint 通过；在 UI 测试设备加载后 `plugin_call` `about` 与 `mounts`
+    返回与 `sysinfo-storage` 逐字段一致，设备插件页显示同样的挂载点表 + `FileManagerCard`。
+    临时插件源、构建产物与临时用例验证后已移除，避免与 `sysinfo-storage` 重复维护。
+  - **测试与文档**：`plugin_ide_api_test.py` 139 项（新增扩展卡片/多页签/source 覆盖与校验/AI 提示
+    与 refine 保留 source）、`admin/plugin-ide` 100 项（新增 fs/console/表格扩展/源码编辑/多页签
+    载入提示/手机端步骤与溢出截图审阅）；同步 `plugin-dev.md` §11、`plugin-guide.md` 3.3、
+    `design/plugin-center.md`、`design/plugin-platform.md` §9、`design/plugin-ide-plan.md` 与
+    `ai/prompt_library.md`。

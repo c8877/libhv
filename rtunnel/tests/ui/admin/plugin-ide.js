@@ -235,6 +235,16 @@ const h = require('../lib/harness')
   const itemByLabel = (label) => p.locator('.ide-form .el-form-item').filter({
     has: p.locator('.el-form-item__label', { hasText: label }),
   }).first()
+  const choose = async (sel, text) => {
+    await sel.click()
+    await p.waitForTimeout(300)
+    await p.locator('.el-select-dropdown__item:visible').filter({ hasText: text }).first().click()
+    await p.waitForTimeout(250)
+  }
+  const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const cItem = (card, label) => card.locator('.el-form-item').filter({
+    has: p.locator('.el-form-item__label', { hasText: new RegExp('^' + escRe(label) + '$') }),
+  }).first()
   await itemByLabel('项目名称（草稿名）').locator('input').fill('UI 端到端演示')
   await itemByLabel('插件 ID').locator('input').fill('ui-demo')
   await itemByLabel('显示名称').locator('input').fill('UI 演示插件')
@@ -288,22 +298,98 @@ const h = require('../lib/harness')
   await p.waitForTimeout(300)
   h.check('添加卡片后 2 张', (await p.locator('.op-card').count()) === 2, await p.locator('.op-card').count())
   const card2 = p.locator('.op-card').nth(1)
-  await card2.locator('.el-form-item', { hasText: '卡片类型' }).locator('.el-select').click()
+  await cItem(card2, '卡片类型').locator('.el-select').click()
   await p.waitForTimeout(400)
   await p.locator('.el-select-dropdown__item:visible', { hasText: '表单' }).first().click()
   await p.waitForTimeout(300)
-  await card2.locator('.el-form-item', { hasText: '提交操作（submit）' }).locator('.el-select').click()
-  await p.waitForTimeout(400)
-  await p.locator('.el-select-dropdown__item:visible', { hasText: 'do_thing' }).first().click()
+  await choose(cItem(card2, '提交操作（submit）').locator('.el-select'), 'do_thing')
+  await cItem(card2, '展示方式（display）').locator('.el-select').click()
   await p.waitForTimeout(300)
+  const formOpts = (await p.locator('.el-select-dropdown__item:visible').allInnerTexts()).join('|')
+  await p.locator('.el-select-dropdown__item:visible', { hasText: '抽屉' }).first().click()
+  h.check('表单卡片支持内联/抽屉展示', formOpts.includes('内联') && formOpts.includes('抽屉'), formOpts)
+  await cItem(card2, '区域（region）').locator('.el-select').click()
+  await p.waitForTimeout(300)
+  const regionOpts = (await p.locator('.el-select-dropdown__item:visible').allInnerTexts()).join('|')
+  await p.locator('.el-select-dropdown__item:visible', { hasText: '顶部' }).first().click()
+  h.check('卡片通用 region 选项完整', ['主区', '顶部', '侧栏', '底栏'].every((x) => regionOpts.includes(x)), regionOpts)
+  await cItem(card2, '不随页面刷新（no_refresh）').locator('.el-switch').click()
+  await p.waitForTimeout(200)
+  // 新增表格卡片，验证行选择、空数据文案、列宽/阈值与标签
+  await p.locator('button', { hasText: '添加卡片' }).click()
+  await p.waitForTimeout(300)
+  const card3 = p.locator('.op-card').nth(2)
+  await cItem(card3, '卡片类型').locator('.el-select').click()
+  await p.waitForTimeout(400)
+  const typeOpts = (await p.locator('.el-select-dropdown__item:visible').allInnerTexts()).join('|')
+  h.check('卡片类型包含表格/文件管理/控制台',
+    typeOpts.includes('table') && typeOpts.includes('文件管理') && typeOpts.includes('控制台'), typeOpts)
+  await p.locator('.el-select-dropdown__item:visible', { hasText: '（table）' }).first().click()
+  await p.waitForTimeout(300)
+  await cItem(card3, '卡片 ID').locator('input').fill('items-tbl')
+  await cItem(card3, '标题').locator('input').fill('条目表')
+  await choose(cItem(card3, '绑定读取操作（load）').locator('.el-select'), 'list_items')
+  await cItem(card3, '数据路径（data_path）').locator('input').fill('items')
+  await cItem(card3, '空数据文案').locator('input').fill('暂无条目')
+  await choose(cItem(card3, '行选择').locator('.el-select'), '单选')
+  await cItem(card3, '行唯一键（select_key）').locator('input').fill('name')
+  await cItem(card3, '默认选中首行').locator('.el-switch').click()
+  const colRow = card3.locator('.field-row').first()
+  await colRow.locator('input[placeholder="列 key"]').fill('name')
+  await colRow.locator('input[placeholder="列名"]').fill('名称')
+  const colNums = colRow.locator('.col-num')
+  const colNumTexts = await colNums.allInnerTexts()
+  h.check('列数值输入有可见前缀标签', colNumTexts.length === 4 &&
+    ['最小宽', '固定宽', '警告', '危险'].every((t, i) => (colNumTexts[i] || '').includes(t)),
+    colNumTexts)
+  await colNums.nth(0).locator('input').fill('120')
+  await colNums.nth(1).locator('input').fill('160')
+  await colNums.nth(2).locator('input').fill('80')
+  await colNums.nth(3).locator('input').fill('90')
+  // 文件管理卡片：不绑定 op，用表格 select_key 联动
+  await p.locator('button', { hasText: '添加卡片' }).click()
+  await p.waitForTimeout(300)
+  const card4 = p.locator('.op-card').nth(3)
+  await choose(cItem(card4, '卡片类型').locator('.el-select'), '文件管理')
+  await cItem(card4, '卡片 ID').locator('input').fill('files-fs')
+  await cItem(card4, '标题').locator('input').fill('文件管理')
+  await cItem(card4, '路径来源字段（path_from_sel）').locator('input').fill('name')
+  h.check('文件管理卡片提示复用宿主 FileManagerCard',
+    (await card4.innerText()).includes('FileManagerCard'))
+  // 控制台卡片：绑定 load/submit 与输出路径
+  await p.locator('button', { hasText: '添加卡片' }).click()
+  await p.waitForTimeout(300)
+  const card5 = p.locator('.op-card').nth(4)
+  await choose(cItem(card5, '卡片类型').locator('.el-select'), '控制台')
+  await cItem(card5, '卡片 ID').locator('input').fill('diag-con')
+  await cItem(card5, '标题').locator('input').fill('诊断控制台')
+  await choose(cItem(card5, '刷新读取操作（load）').locator('.el-select'), 'list_items')
+  await choose(cItem(card5, '执行操作（submit）').locator('.el-select'), 'do_thing')
+  await cItem(card5, '结果文本路径（result_path）').locator('input').fill('items')
+  await cItem(card5, '结果标题').locator('input').fill('输出')
+  await cItem(card5, '空输出文案').locator('input').fill('暂无输出')
+  await h.shot(p, 'plugin-ide-step4')
   await p.locator('.ide-actions button', { hasText: '下一步' }).click()
   await p.waitForTimeout(500)
   h.check('进入步骤 5 生成与下载', (await p.locator('.ide-actions').innerText()).includes('步骤 5 / 5'),
     await p.locator('.ide-actions').innerText())
   h.check('未保存时显示下载提示', (await p.locator('.ide-download-hint').count()) === 1)
 
-  // ---- 步骤 5：生成预览 ----
-  await p.locator('.preview-head button', { hasText: '生成预览' }).click()
+  // ---- 步骤 5：实现源码（载入骨架 / 手写实现覆盖 cpp） ----
+  const srcSec = p.locator('.ide-section', { hasText: '实现源码（可选）' })
+  await srcSec.locator('button', { hasText: '载入当前骨架' }).click()
+  await p.waitForFunction(() => {
+    const ta = document.querySelector('.ide-source-edit textarea')
+    return ta && ta.value.includes('rt_plugin_entry')
+  }, { timeout: 15000 })
+  const skel = await p.locator('.ide-source-edit textarea').inputValue()
+  h.check('载入当前骨架生成 ABI3 源码', skel.includes('rt_plugin_entry') && skel.includes('RT_PLUGIN_INVOKE') &&
+    skel.includes('list_items'), skel.slice(0, 120))
+  const CUSTOM_SRC = '#include "rt_plugin.h"\nextern "C" int rt_plugin_entry(const rt_plugin_api* a) { (void)a; return 0; }\nRT_PLUGIN_INVOKE(runPlugin, "custom failure")\n'
+  await p.locator('.ide-source-edit textarea').fill(CUSTOM_SRC)
+  h.check('实现源码字符计数显示', (await srcSec.innerText()).includes('已填写 ' + CUSTOM_SRC.length + ' 字符'),
+    await srcSec.innerText())
+  await p.locator('.ide-actions button', { hasText: '生成预览' }).click()
   await p.waitForSelector('.preview-desc', { timeout: 15000 })
   await p.waitForTimeout(500)
   const prevText = await p.locator('.plugin-ide').innerText()
@@ -328,6 +414,17 @@ const h = require('../lib/harness')
   const anaText = await p.locator('.analysis-block').innerText()
   h.check('分析块含权限矩阵/数据流/验证清单',
     anaText.includes('权限矩阵') && anaText.includes('数据流') && anaText.includes('验证清单'), anaText.slice(0, 300))
+  // 预览中的 C++ 源码使用填写的实现
+  const cppItem = p.locator('.ide-collapse .el-collapse-item').filter({
+    hasText: 'plugins/agent/ui-demo/ui-demo.cpp',
+  }).first()
+  await cppItem.locator('.el-collapse-item__header').click()
+  await p.waitForTimeout(400)
+  const cppText = await cppItem.locator('.ide-code').innerText()
+  h.check('预览 C++ 使用填写的实现源码',
+    cppText.includes('custom failure') && cppText.includes('rt_plugin_entry') && !cppText.includes('TODO'),
+    cppText.slice(0, 160))
+  await h.shot(p, 'plugin-ide-step5')
 
   // ---- 保存草稿 + 下载触发 ----
   await p.locator('.ide-top-actions button', { hasText: '保存草稿' }).click()
@@ -362,6 +459,19 @@ const h = require('../lib/harness')
   const loadedId = await itemByLabel('插件 ID').locator('input').inputValue()
   h.check('载入项目回填项目名', loadedName === 'UI 端到端演示', loadedName)
   h.check('载入项目回填插件 ID', loadedId === 'ui-demo', loadedId)
+  await p.locator('.ide-steps .step-link', { hasText: '界面建模' }).click()
+  await p.waitForTimeout(500)
+  const loadedTbl = p.locator('.op-card').nth(2)
+  h.check('载入项目回填表格行选择/列配置',
+    (await loadedTbl.locator('.el-form-item', { hasText: '行唯一键（select_key）' }).locator('input').inputValue()) === 'name' &&
+    (await loadedTbl.locator('.col-num').nth(1).locator('input').inputValue()) === '160',
+    await loadedTbl.innerText().then((x) => x.slice(0, 200)))
+  const loadedFs = p.locator('.op-card').nth(3)
+  h.check('载入项目回填 fs 卡片',
+    (await loadedFs.locator('.el-form-item', { hasText: '路径来源字段（path_from_sel）' }).locator('input').inputValue()) === 'name')
+  await p.locator('.ide-steps .step-link', { hasText: '生成与下载' }).click()
+  await p.waitForTimeout(500)
+  h.check('载入项目回填实现源码', (await p.locator('.ide-source-edit textarea').inputValue()) === CUSTOM_SRC)
 
   // 删除项目
   await p.locator('.ide-top-actions button', { hasText: '我的项目' }).click()
@@ -375,6 +485,56 @@ const h = require('../lib/harness')
   h.check('删除草稿后列表为空', left === 0, left)
   await p.keyboard.press('Escape')
   await p.waitForTimeout(300)
+
+  // ---- 多页签项目载入：提示只编辑首页签，卡片扁平合并 ----
+  const navSpec = {
+    kind: 'agent',
+    plugin: {
+      id: 'nav-demo', name: '多页签演示', version: '0.1.0', arch: 'all',
+      description: '多页签载入测试', publisher: 'acme', type: ptype, category: cat,
+      tags: [], keywords: [], license: 'MIT', host_min: '1.6.220',
+      default_enabled: false, changelog: 'v1',
+    },
+    requirements: {
+      background: '测试多页签', goal: '测试多页签载入', users: '管理员', inputs: '无',
+      outputs: '卡片', acceptance: '载入后卡片合并', constraints: '无', non_goals: '无',
+    },
+    capabilities: { root_call: false, background: false, persist_data: false, stream: false },
+    ops: [{ name: 'list_items', title: '列表', description: '列出条目', write: false, timeout_ms: 9000,
+      params: [], returns: [{ key: 'items', type: 'array', desc: '条目' }] }],
+    ui: {
+      title: '多页签演示', category: '工具', order: 100,
+      nav: [
+        { id: 'files', label: '文件', cards: [
+          { id: 'c1', type: 'kv', title: '概览', load: 'list_items', columns: 2,
+            items: [{ label: '条目', key: 'items' }] }] },
+        { id: 'diag', label: '诊断', cards: [
+          { id: 'c2', type: 'text', title: '文本', load: 'list_items', key: 'text' }] },
+      ],
+    },
+    verification: { notes: '', scenarios: [] },
+  }
+  const pr = await p.request.post(h.A + '/api/v1/plugin-ide/projects', {
+    data: { project_name: '多页签测试', spec: navSpec },
+  })
+  h.check('接口创建多页签项目', pr.status() === 200, pr.status())
+  await p.locator('.ide-top-actions button', { hasText: '我的项目' }).click()
+  await p.waitForSelector('.el-drawer .proj-table', { timeout: 10000 })
+  await p.waitForTimeout(500)
+  const navRow = p.locator('.el-drawer .proj-table .el-table__row', { hasText: '多页签测试' }).first()
+  await navRow.locator('button', { hasText: '载入' }).click()
+  await p.waitForTimeout(900)
+  const navWarn = (await p.locator('.el-message').allInnerTexts()).join(' | ')
+  h.check('载入多页签项目提示只编辑单页签', /当前表单只编辑单页签/.test(navWarn), navWarn)
+  await p.locator('.ide-steps .step-link', { hasText: '界面建模' }).click()
+  await p.waitForTimeout(400)
+  h.check('多页签卡片扁平合并到表单', (await p.locator('.op-card').count()) === 2,
+    await p.locator('.op-card').count())
+  await p.setViewportSize({ width: 390, height: 844 })
+  await p.waitForTimeout(500)
+  const mStep = await p.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }))
+  h.check('手机端卡片表单无横向溢出', mStep.sw <= mStep.iw + 1, mStep)
+  await h.shot(p, 'plugin-ide-mobile-step4')
 
   h.check('桌面端无 JS 错误', errs.length === 0, errs)
 

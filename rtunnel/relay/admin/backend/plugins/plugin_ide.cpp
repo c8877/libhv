@@ -454,7 +454,364 @@ bool normalizeColumns(const json& raw, const std::string& tag, json& out, std::s
         static const std::vector<std::string> fmts = {"mono", "tag", "bytes", "kbytes", "duration",
                                                        "bool", "percent", "progress", "ms", "time"};
         if (!fmt.empty() && std::find(fmts.begin(), fmts.end(), fmt) != fmts.end()) nc["format"] = fmt;
+        if (c.contains("warn_at") && c["warn_at"].is_number()) {
+            int w = jint(c, "warn_at", -1);
+            if (w >= 0 && w <= 100) nc["warn_at"] = w;
+        }
+        if (c.contains("danger_at") && c["danger_at"].is_number()) {
+            int d = jint(c, "danger_at", -1);
+            if (d >= 0 && d <= 100) nc["danger_at"] = d;
+        }
+        std::string align = lowerAscii(trim(jstr(c, "align")));
+        if (align == "left" || align == "center" || align == "right") nc["align"] = align;
+        if (jbool(c, "sortable", false)) nc["sortable"] = true;
+        if (jbool(c, "phone_hide", false)) nc["phone_hide"] = true;
+        if (c.contains("phone_width") && c["phone_width"].is_number()) {
+            int pw = jint(c, "phone_width", 0);
+            if (pw > 0) nc["phone_width"] = std::min(pw, 400);
+        }
+        if (jbool(c, "filler", false)) nc["filler"] = true;
         out.push_back(nc);
+    }
+    return true;
+}
+
+bool normalizeCard(const json& rc, const std::string& tag, const json& ops,
+                   const std::map<std::string, const json*>& op_map, std::set<std::string>& ids,
+                   json& nc, std::string& err) {
+    (void)ops;
+    if (!rc.is_object()) {
+        err = tag + " 必须是对象";
+        return false;
+    }
+    std::string id = trim(jstr(rc, "id"));
+    if (!validCardId(id)) {
+        err = tag + " 的 id 不合法（小写字母开头，a-z0-9-，最多 40 位）";
+        return false;
+    }
+    if (ids.count(id)) {
+        err = "卡片 id 重复: " + id;
+        return false;
+    }
+    ids.insert(id);
+    std::string type = lowerAscii(trim(jstr(rc, "type", "table")));
+    static const std::vector<std::string> ctypes = {"kv", "form", "table", "text", "actions", "fs", "console"};
+    if (std::find(ctypes.begin(), ctypes.end(), type) == ctypes.end()) {
+        err = tag + " 类型不支持: " + type + "（支持 kv/form/table/text/actions/fs/console）";
+        return false;
+    }
+    std::string title = cleanText(jstr(rc, "title", id));
+    if (title.empty()) title = id;
+    if (title.size() > 80) {
+        err = tag + " 的 title 最多 80 字";
+        return false;
+    }
+    std::string sub = cleanText(jstr(rc, "sub"));
+    if (sub.size() > 300) {
+        err = tag + " 的 sub 最多 300 字";
+        return false;
+    }
+    int span = jint(rc, "span", 2);
+    if (span != 1 && span != 2) span = 2;
+    int refresh_ms = jint(rc, "refresh_ms", 0);
+    if (refresh_ms < 0 || (refresh_ms > 0 && (refresh_ms < 1000 || refresh_ms > 60000))) {
+        err = tag + " 的 refresh_ms 只能是 0（不轮询）或 1000-60000";
+        return false;
+    }
+    nc = json{{"id", id}, {"type", type}, {"title", title}, {"span", span},
+              {"refresh_ms", refresh_ms}};
+    if (!sub.empty()) nc["sub"] = sub;
+    std::string region = lowerAscii(trim(jstr(rc, "region")));
+    if (region == "main" || region == "top" || region == "side" || region == "bar") nc["region"] = region;
+    if (jbool(rc, "no_refresh", false)) nc["no_refresh"] = true;
+    if (rc.contains("load_params") && rc["load_params"].is_object()) nc["load_params"] = rc["load_params"];
+    if (rc.contains("params") && rc["params"].is_object()) nc["params"] = rc["params"];
+    auto checkOp = [&](const std::string& opn, const char* fld) -> bool {
+        if (opn.empty()) return true;
+        if (!op_map.count(opn)) {
+            err = tag + " 的 " + fld + " 引用了不存在的操作: " + opn;
+            return false;
+        }
+        return true;
+    };
+    auto autoResultMeta = [&](const std::string& opn) {
+        json meta = json::array();
+        auto it = op_map.find(opn);
+        if (it == op_map.end()) return meta;
+        const json& rets = (*it->second)["returns"];
+        if (rets.is_array()) {
+            for (const auto& r : rets)
+                meta.push_back(json{{"label", jstr(r, "key")}, {"key", jstr(r, "key")}});
+        }
+        return meta;
+    };
+    auto normResultMeta = [&](const json& rmeta_raw, const std::string& opn) {
+        json rmeta = autoResultMeta(opn);
+        if (rmeta_raw.is_array()) {
+            json nm = json::array();
+            for (const auto& m : rmeta_raw) {
+                if (!m.is_object()) continue;
+                std::string k = jstr(m, "key");
+                if (k.empty()) continue;
+                json item = json{{"label", cleanText(jstr(m, "label", k))}, {"key", k}};
+                if (!jstr(m, "format").empty()) item["format"] = jstr(m, "format");
+                nm.push_back(item);
+            }
+            rmeta = nm;
+        }
+        return rmeta;
+    };
+    if (type == "kv") {
+        std::string load = trim(jstr(rc, "load"));
+        if (load.empty()) {
+            err = tag + "（kv）需要绑定 load 操作";
+            return false;
+        }
+        if (!checkOp(load, "load")) return false;
+        nc["load"] = load;
+        int cols = jint(rc, "columns", 2);
+        if (cols < 1 || cols > 4) cols = 2;
+        nc["columns"] = cols;
+        if (rc.contains("label_width") && rc["label_width"].is_number()) {
+            int lw = jint(rc, "label_width", 0);
+            if (lw >= 40 && lw <= 300) nc["label_width"] = lw;
+        }
+        json items = json::array();
+        const json& ritems = rc.contains("items") ? rc["items"] : json::array();
+        if (!ritems.is_array() || ritems.empty()) {
+            err = tag + "（kv）至少需要 1 个展示项 items";
+            return false;
+        }
+        if (ritems.size() > 30) {
+            err = tag + "（kv）最多 30 个展示项";
+            return false;
+        }
+        for (const auto& it : ritems) {
+            if (!it.is_object()) continue;
+            std::string key = trim(jstr(it, "key"));
+            if (key.empty()) {
+                err = tag + "（kv）展示项缺少 key";
+                return false;
+            }
+            std::string label = cleanText(jstr(it, "label", key));
+            json ni = json{{"label", label.empty() ? key : label}, {"key", key}};
+            std::string fmt = trim(jstr(it, "format"));
+            static const std::vector<std::string> fmts = {"mono", "tag", "bytes", "kbytes",
+                                                           "duration", "bool", "percent", "progress"};
+            if (!fmt.empty() && std::find(fmts.begin(), fmts.end(), fmt) != fmts.end())
+                ni["format"] = fmt;
+            items.push_back(ni);
+        }
+        if (items.empty()) {
+            err = tag + "（kv）至少需要 1 个展示项 items";
+            return false;
+        }
+        nc["items"] = items;
+    } else if (type == "form") {
+        std::string submit = trim(jstr(rc, "submit"));
+        if (submit.empty()) {
+            err = tag + "（form）需要绑定 submit 操作";
+            return false;
+        }
+        if (!checkOp(submit, "submit")) return false;
+        nc["submit"] = submit;
+        std::string display = lowerAscii(trim(jstr(rc, "display")));
+        if (display == "drawer" || display == "inline") nc["display"] = display;
+        std::string submit_text = cleanText(jstr(rc, "submit_text", "执行"));
+        if (submit_text.empty()) submit_text = "执行";
+        if (submit_text.size() > 30) submit_text = submit_text.substr(0, 30);
+        nc["submit_text"] = submit_text;
+        json fields;
+        if (!normalizeFields(rc.contains("fields") ? rc["fields"] : json::array(),
+                             tag + "（form）的 fields", fields, err))
+            return false;
+        if (fields.empty()) {
+            err = tag + "（form）至少需要 1 个字段 fields";
+            return false;
+        }
+        nc["fields"] = fields;
+        nc["show_result"] = jbool(rc, "show_result", true);
+        std::string result_title = cleanText(jstr(rc, "result_title", "执行结果"));
+        if (result_title.empty()) result_title = "执行结果";
+        if (result_title.size() > 60) result_title = result_title.substr(0, 60);
+        nc["result_title"] = result_title;
+        nc["result_meta"] = normResultMeta(rc.contains("result_meta") ? rc["result_meta"] : json(),
+                                           submit);
+        std::string confirm = cleanText(jstr(rc, "confirm"));
+        if (!confirm.empty()) nc["confirm"] = confirm.substr(0, 200);
+        std::string trigger = cleanText(jstr(rc, "trigger"));
+        if (!trigger.empty() && trigger.size() <= 30) nc["trigger"] = trigger;
+        if (jbool(rc, "disabled_without_sel", false)) nc["disabled_without_sel"] = true;
+        if (rc.contains("default_from_sel") && rc["default_from_sel"].is_string() &&
+            rc["default_from_sel"].get<std::string>().size() <= 60)
+            nc["default_from_sel"] = rc["default_from_sel"];
+    } else if (type == "table") {
+        std::string load = trim(jstr(rc, "load"));
+        if (load.empty()) {
+            err = tag + "（table）需要绑定 load 操作";
+            return false;
+        }
+        if (!checkOp(load, "load")) return false;
+        nc["load"] = load;
+        std::string data_path = cleanText(jstr(rc, "data_path", "rows"));
+        nc["data_path"] = data_path.empty() ? "rows" : data_path;
+        nc["page_size"] = 10;
+        json columns;
+        if (!normalizeColumns(rc.contains("columns") ? rc["columns"] : json::array(),
+                              tag + "（table）的 columns", columns, err))
+            return false;
+        nc["columns"] = columns;
+        std::string empty_text = cleanText(jstr(rc, "empty"));
+        if (!empty_text.empty()) nc["empty"] = empty_text.substr(0, 100);
+        std::string select = lowerAscii(trim(jstr(rc, "select")));
+        if (!select.empty()) {
+            if (select != "single" && select != "multi") {
+                err = tag + "（table）的 select 只能是 single 或 multi";
+                return false;
+            }
+            nc["select"] = select;
+        }
+        std::string select_key = trim(jstr(rc, "select_key"));
+        if (!select_key.empty()) {
+            if (select_key.size() > 60) {
+                err = tag + "（table）的 select_key 最多 60 字";
+                return false;
+            }
+            nc["select_key"] = select_key;
+        }
+        if (jbool(rc, "auto_select", false)) nc["auto_select"] = true;
+        if (jbool(rc, "hide_empty_columns", false)) nc["hide_empty_columns"] = true;
+        std::string filter = lowerAscii(trim(jstr(rc, "filter")));
+        if (filter == "none" || filter == "select") nc["filter"] = filter;
+        if (rc.contains("search") && rc["search"].is_object()) nc["search"] = rc["search"];
+        if (rc.contains("facets") && rc["facets"].is_array()) nc["facets"] = rc["facets"];
+        if (rc.contains("actions") && rc["actions"].is_array()) {
+            json acts = json::array();
+            for (const auto& it : rc["actions"]) {
+                if (!it.is_object()) continue;
+                std::string label = cleanText(jstr(it, "label"));
+                std::string opn = trim(jstr(it, "op"));
+                if (label.empty() || !validOpName(opn) || !checkOp(opn, "actions.op")) continue;
+                json ni = json{{"label", label}, {"op", opn}};
+                if (it.contains("params") && it["params"].is_object()) ni["params"] = it["params"];
+                std::string c = cleanText(jstr(it, "confirm"));
+                if (!c.empty()) ni["confirm"] = c.substr(0, 200);
+                if (jbool(it, "danger", false)) ni["danger"] = true;
+                acts.push_back(ni);
+            }
+            if (!acts.empty()) nc["actions"] = acts;
+        }
+    } else if (type == "text") {
+        std::string load = trim(jstr(rc, "load"));
+        std::string key = trim(jstr(rc, "key"));
+        if (load.empty()) {
+            err = tag + "（text）需要绑定 load 操作";
+            return false;
+        }
+        if (key.empty()) {
+            err = tag + "（text）需要 key（从操作结果取文本的字段）";
+            return false;
+        }
+        if (!checkOp(load, "load")) return false;
+        nc["load"] = load;
+        nc["key"] = key;
+        nc["plain"] = jbool(rc, "plain", true);
+        nc["hide_when_empty"] = jbool(rc, "hide_when_empty", true);
+    } else if (type == "actions") {
+        const json& ritems = rc.contains("items") ? rc["items"] : json::array();
+        if (!ritems.is_array() || ritems.empty()) {
+            err = tag + "（actions）至少需要 1 个动作 items";
+            return false;
+        }
+        if (ritems.size() > 20) {
+            err = tag + "（actions）最多 20 个动作";
+            return false;
+        }
+        json items = json::array();
+        for (const auto& it : ritems) {
+            if (!it.is_object()) continue;
+            std::string label = cleanText(jstr(it, "label"));
+            std::string opn = trim(jstr(it, "op"));
+            if (label.empty()) {
+                err = tag + "（actions）动作缺少 label";
+                return false;
+            }
+            if (!validOpName(opn) || !checkOp(opn, "items.op")) {
+                if (err.empty()) err = tag + "（actions）动作引用了不存在的操作: " + opn;
+                return false;
+            }
+            json ni = json{{"label", label}, {"op", opn}};
+            if (it.contains("params") && it["params"].is_object()) ni["params"] = it["params"];
+            std::string confirm = cleanText(jstr(it, "confirm"));
+            std::string success = cleanText(jstr(it, "success"));
+            if (!confirm.empty()) ni["confirm"] = confirm.substr(0, 200);
+            if (!success.empty()) ni["success"] = success.substr(0, 100);
+            if (jbool(it, "danger", false)) ni["danger"] = true;
+            items.push_back(ni);
+        }
+        nc["items"] = items;
+        std::string hint = cleanText(jstr(rc, "hint"));
+        if (!hint.empty()) nc["hint"] = hint.substr(0, 300);
+    } else if (type == "fs") {
+        if (rc.contains("path_from_sel")) {
+            if (rc["path_from_sel"].is_string()) {
+                std::string pfs = cleanText(rc["path_from_sel"].get<std::string>());
+                if (pfs.size() > 60) pfs = pfs.substr(0, 60);
+                if (!pfs.empty()) nc["path_from_sel"] = pfs;
+            } else if (rc["path_from_sel"].is_object()) {
+                std::string fld = trim(jstr(rc["path_from_sel"], "field"));
+                if (fld.size() > 60) fld = fld.substr(0, 60);
+                if (!fld.empty()) nc["path_from_sel"] = json{{"field", fld}};
+            }
+        }
+    } else if (type == "console") {
+        std::string load = trim(jstr(rc, "load"));
+        std::string submit = trim(jstr(rc, "submit"));
+        if (!load.empty() && !checkOp(load, "load")) return false;
+        if (!submit.empty() && !checkOp(submit, "submit")) return false;
+        if (load.empty() && submit.empty()) {
+            err = tag + "（console）需要绑定 load 或 submit 操作";
+            return false;
+        }
+        if (!load.empty()) nc["load"] = load;
+        if (!submit.empty()) nc["submit"] = submit;
+        std::string submit_text = cleanText(jstr(rc, "submit_text", "执行"));
+        if (submit_text.empty()) submit_text = "执行";
+        if (submit_text.size() > 30) submit_text = submit_text.substr(0, 30);
+        nc["submit_text"] = submit_text;
+        json fields;
+        if (!normalizeFields(rc.contains("fields") ? rc["fields"] : json::array(),
+                             tag + "（console）的 fields", fields, err))
+            return false;
+        if (!fields.empty()) nc["fields"] = fields;
+        nc["show_result"] = jbool(rc, "show_result", true);
+        if (rc.contains("result_meta"))
+            nc["result_meta"] = normResultMeta(rc["result_meta"], load.empty() ? submit : load);
+        std::string result_title = cleanText(jstr(rc, "result_title"));
+        if (!result_title.empty() && result_title.size() <= 60) nc["result_title"] = result_title;
+        std::string result_path = cleanText(jstr(rc, "result_path"));
+        if (!result_path.empty() && result_path.size() <= 200) nc["result_path"] = result_path;
+        std::string empty_text = cleanText(jstr(rc, "empty"));
+        if (!empty_text.empty()) nc["empty"] = empty_text.substr(0, 100);
+        std::string meta_key = trim(jstr(rc, "meta_key"));
+        if (!meta_key.empty() && meta_key.size() <= 60) nc["meta_key"] = meta_key;
+        std::string meta_scope = trim(jstr(rc, "meta_scope"));
+        if (!meta_scope.empty() && meta_scope.size() <= 60) nc["meta_scope"] = meta_scope;
+        if (rc.contains("presets") && rc["presets"].is_array()) {
+            json presets = json::array();
+            for (const auto& pr : rc["presets"]) {
+                if (!pr.is_object() || presets.size() >= 20) continue;
+                std::string label = cleanText(jstr(pr, "label"));
+                if (label.empty() || label.size() > 60) continue;
+                json np = json{{"label", label}};
+                if (pr.contains("set") && pr["set"].is_object()) np["set"] = pr["set"];
+                else if (pr.contains("params") && pr["params"].is_object()) np["params"] = pr["params"];
+                presets.push_back(np);
+            }
+            if (!presets.empty()) nc["presets"] = presets;
+            std::string presets_label = cleanText(jstr(rc, "presets_label"));
+            if (!presets_label.empty() && presets_label.size() <= 40) nc["presets_label"] = presets_label;
+        }
     }
     return true;
 }
@@ -464,15 +821,6 @@ bool normalizeCards(const json& raw, const json& ops, const std::string& plugin_
     std::map<std::string, const json*> op_map;
     for (const auto& o : ops) op_map[jstr(o, "name")] = &o;
     json ui = raw.is_object() ? raw : json::object();
-    json rcards = ui.contains("cards") ? ui["cards"] : json::array();
-    if (!rcards.is_array() || rcards.empty()) {
-        err = "至少需要 1 张界面卡片（ui.cards）";
-        return false;
-    }
-    if (rcards.size() > 20) {
-        err = "界面卡片最多 20 张";
-        return false;
-    }
     int order = jint(ui, "order", 100);
     if (order < 0 || order > 100000) order = 100;
     std::string ui_category = cleanText(jstr(ui, "category", "工具"));
@@ -481,233 +829,99 @@ bool normalizeCards(const json& raw, const json& ops, const std::string& plugin_
     if (ui_title.empty()) ui_title = plugin_name;
     if (ui_title.size() > 80) ui_title = ui_title.substr(0, 80);
     out = json{{"order", order}, {"category", ui_category}, {"title", ui_title},
-               {"cards", json::array()}};
-    std::set<std::string> ids;
-    const std::vector<std::string> ctypes = {"kv", "form", "table", "text", "actions"};
-    for (size_t ci = 0; ci < rcards.size(); ++ci) {
-        const json& rc = rcards[ci];
-        std::string tag = "第 " + std::to_string(ci + 1) + " 张卡片";
-        if (!rc.is_object()) {
-            err = tag + " 必须是对象";
+               {"nav", json::array()}, {"cards", json::array()}};
+    bool has_nav = ui.contains("nav") && ui["nav"].is_array() && !ui["nav"].empty();
+    std::set<std::string> ids, nav_ids;
+    size_t total_cards = 0;
+    auto normTabCards = [&](const json& rcards, const std::string& tabTag, json& cardOut) -> bool {
+        if (!rcards.is_array()) {
+            err = tabTag + " 的 cards 必须是数组";
             return false;
         }
-        std::string id = trim(jstr(rc, "id"));
-        if (!validCardId(id)) {
-            err = tag + " 的 id 不合法（小写字母开头，a-z0-9-，最多 40 位）";
+        for (size_t ci = 0; ci < rcards.size(); ++ci) {
+            total_cards += 1;
+            if (total_cards > 20) {
+                err = "界面卡片总数最多 20 张";
+                return false;
+            }
+            json nc;
+            if (!normalizeCard(rcards[ci], tabTag + " 第 " + std::to_string(ci + 1) + " 张卡片",
+                               ops, op_map, ids, nc, err))
+                return false;
+            cardOut.push_back(nc);
+            out["cards"].push_back(nc);
+        }
+        return true;
+    };
+    if (has_nav) {
+        if (ui["nav"].size() > 8) {
+            err = "页面页签（ui.nav）最多 8 个";
             return false;
         }
-        if (ids.count(id)) {
-            err = "卡片 id 重复: " + id;
+        for (size_t ti = 0; ti < ui["nav"].size(); ++ti) {
+            const json& rt = ui["nav"][ti];
+            std::string tag = "第 " + std::to_string(ti + 1) + " 个页签";
+            if (!rt.is_object()) {
+                err = tag + " 必须是对象";
+                return false;
+            }
+            std::string tid = trim(jstr(rt, "id"));
+            if (!validCardId(tid)) {
+                err = tag + " 的 id 不合法（小写字母开头，a-z0-9-，最多 40 位）";
+                return false;
+            }
+            if (nav_ids.count(tid)) {
+                err = "页签 id 重复: " + tid;
+                return false;
+            }
+            nav_ids.insert(tid);
+            std::string label = cleanText(jstr(rt, "label", tid));
+            if (label.empty()) label = tid;
+            if (label.size() > 40) {
+                err = tag + " 的 label 最多 40 字";
+                return false;
+            }
+            json cards = json::array();
+            if (!normTabCards(rt.contains("cards") ? rt["cards"] : json::array(), tag, cards))
+                return false;
+            out["nav"].push_back(json{{"id", tid}, {"label", label}, {"cards", cards}});
+        }
+        if (total_cards == 0) {
+            err = "至少需要 1 张界面卡片（ui.nav[].cards）";
             return false;
         }
-        ids.insert(id);
-        std::string type = lowerAscii(trim(jstr(rc, "type", "table")));
-        if (std::find(ctypes.begin(), ctypes.end(), type) == ctypes.end()) {
-            err = tag + " 类型不支持: " + type + "（支持 kv/form/table/text/actions）";
+    } else {
+        const json& rcards = ui.contains("cards") ? ui["cards"] : json::array();
+        if (!rcards.is_array() || rcards.empty()) {
+            err = "至少需要 1 张界面卡片（ui.cards）";
             return false;
         }
-        std::string title = cleanText(jstr(rc, "title", id));
-        if (title.empty()) title = id;
-        if (title.size() > 80) {
-            err = tag + " 的 title 最多 80 字";
+        if (rcards.size() > 20) {
+            err = "界面卡片最多 20 张";
             return false;
         }
-        std::string sub = cleanText(jstr(rc, "sub"));
-        if (sub.size() > 300) {
-            err = tag + " 的 sub 最多 300 字";
-            return false;
-        }
-        int span = jint(rc, "span", 2);
-        if (span != 1 && span != 2) span = 2;
-        int refresh_ms = jint(rc, "refresh_ms", 0);
-        if (refresh_ms < 0 || (refresh_ms > 0 && (refresh_ms < 1000 || refresh_ms > 60000))) {
-            err = tag + " 的 refresh_ms 只能是 0（不轮询）或 1000-60000";
-            return false;
-        }
-        json nc = json{{"id", id}, {"type", type}, {"title", title}, {"span", span},
-                       {"refresh_ms", refresh_ms}};
-        if (!sub.empty()) nc["sub"] = sub;
-        auto checkOp = [&](const std::string& opn, const char* fld) -> bool {
-            if (opn.empty()) return true;
-            if (!op_map.count(opn)) {
-                err = tag + " 的 " + fld + " 引用了不存在的操作: " + opn;
-                return false;
-            }
-            return true;
-        };
-        auto autoResultMeta = [&](const std::string& opn) {
-            json meta = json::array();
-            auto it = op_map.find(opn);
-            if (it == op_map.end()) return meta;
-            const json& rets = (*it->second)["returns"];
-            if (rets.is_array()) {
-                for (const auto& r : rets)
-                    meta.push_back(json{{"label", jstr(r, "key")}, {"key", jstr(r, "key")}});
-            }
-            return meta;
-        };
-        if (type == "kv") {
-            std::string load = trim(jstr(rc, "load"));
-            if (load.empty()) {
-                err = tag + "（kv）需要绑定 load 操作";
-                return false;
-            }
-            if (!checkOp(load, "load")) return false;
-            nc["load"] = load;
-            int cols = jint(rc, "columns", 2);
-            if (cols < 1 || cols > 4) cols = 2;
-            nc["columns"] = cols;
-            json items = json::array();
-            const json& ritems = rc.contains("items") ? rc["items"] : json::array();
-            if (!ritems.is_array() || ritems.empty()) {
-                err = tag + "（kv）至少需要 1 个展示项 items";
-                return false;
-            }
-            if (ritems.size() > 30) {
-                err = tag + "（kv）最多 30 个展示项";
-                return false;
-            }
-            for (const auto& it : ritems) {
-                if (!it.is_object()) continue;
-                std::string key = trim(jstr(it, "key"));
-                if (key.empty()) {
-                    err = tag + "（kv）展示项缺少 key";
-                    return false;
-                }
-                std::string label = cleanText(jstr(it, "label", key));
-                json ni = json{{"label", label.empty() ? key : label}, {"key", key}};
-                std::string fmt = trim(jstr(it, "format"));
-                static const std::vector<std::string> fmts = {"mono", "tag", "bytes", "kbytes",
-                                                               "duration", "bool", "percent", "progress"};
-                if (!fmt.empty() && std::find(fmts.begin(), fmts.end(), fmt) != fmts.end())
-                    ni["format"] = fmt;
-                items.push_back(ni);
-            }
-            if (items.empty()) {
-                err = tag + "（kv）至少需要 1 个展示项 items";
-                return false;
-            }
-            nc["items"] = items;
-        } else if (type == "form") {
-            std::string submit = trim(jstr(rc, "submit"));
-            if (submit.empty()) {
-                err = tag + "（form）需要绑定 submit 操作";
-                return false;
-            }
-            if (!checkOp(submit, "submit")) return false;
-            nc["submit"] = submit;
-            std::string submit_text = cleanText(jstr(rc, "submit_text", "执行"));
-            if (submit_text.empty()) submit_text = "执行";
-            if (submit_text.size() > 30) submit_text = submit_text.substr(0, 30);
-            nc["submit_text"] = submit_text;
-            json fields;
-            if (!normalizeFields(rc.contains("fields") ? rc["fields"] : json::array(),
-                                 tag + "（form）的 fields", fields, err))
-                return false;
-            if (fields.empty()) {
-                err = tag + "（form）至少需要 1 个字段 fields";
-                return false;
-            }
-            nc["fields"] = fields;
-            nc["show_result"] = jbool(rc, "show_result", true);
-            std::string result_title = cleanText(jstr(rc, "result_title", "执行结果"));
-            if (result_title.empty()) result_title = "执行结果";
-            if (result_title.size() > 60) result_title = result_title.substr(0, 60);
-            nc["result_title"] = result_title;
-            json rmeta = autoResultMeta(submit);
-            if (rc.contains("result_meta") && rc["result_meta"].is_array()) {
-                json nm = json::array();
-                for (const auto& m : rc["result_meta"]) {
-                    if (!m.is_object()) continue;
-                    std::string k = jstr(m, "key");
-                    if (k.empty()) continue;
-                    json item = json{{"label", cleanText(jstr(m, "label", k))}, {"key", k}};
-                    if (!jstr(m, "format").empty()) item["format"] = jstr(m, "format");
-                    nm.push_back(item);
-                }
-                rmeta = nm;
-            }
-            nc["result_meta"] = rmeta;
-            std::string confirm = cleanText(jstr(rc, "confirm"));
-            if (!confirm.empty()) nc["confirm"] = confirm.substr(0, 200);
-        } else if (type == "table") {
-            std::string load = trim(jstr(rc, "load"));
-            if (load.empty()) {
-                err = tag + "（table）需要绑定 load 操作";
-                return false;
-            }
-            if (!checkOp(load, "load")) return false;
-            nc["load"] = load;
-            std::string data_path = cleanText(jstr(rc, "data_path", "rows"));
-            nc["data_path"] = data_path.empty() ? "rows" : data_path;
-            nc["page_size"] = 10;
-            json columns;
-            if (!normalizeColumns(rc.contains("columns") ? rc["columns"] : json::array(),
-                                  tag + "（table）的 columns", columns, err))
-                return false;
-            nc["columns"] = columns;
-            std::string empty_text = cleanText(jstr(rc, "empty"));
-            if (!empty_text.empty()) nc["empty"] = empty_text.substr(0, 100);
-        } else if (type == "text") {
-            std::string load = trim(jstr(rc, "load"));
-            std::string key = trim(jstr(rc, "key"));
-            if (load.empty()) {
-                err = tag + "（text）需要绑定 load 操作";
-                return false;
-            }
-            if (key.empty()) {
-                err = tag + "（text）需要 key（从操作结果取文本的字段）";
-                return false;
-            }
-            if (!checkOp(load, "load")) return false;
-            nc["load"] = load;
-            nc["key"] = key;
-            nc["plain"] = jbool(rc, "plain", true);
-            nc["hide_when_empty"] = jbool(rc, "hide_when_empty", true);
-        } else if (type == "actions") {
-            const json& ritems = rc.contains("items") ? rc["items"] : json::array();
-            if (!ritems.is_array() || ritems.empty()) {
-                err = tag + "（actions）至少需要 1 个动作 items";
-                return false;
-            }
-            if (ritems.size() > 20) {
-                err = tag + "（actions）最多 20 个动作";
-                return false;
-            }
-            json items = json::array();
-            for (const auto& it : ritems) {
-                if (!it.is_object()) continue;
-                std::string label = cleanText(jstr(it, "label"));
-                std::string opn = trim(jstr(it, "op"));
-                if (label.empty()) {
-                    err = tag + "（actions）动作缺少 label";
-                    return false;
-                }
-                if (!validOpName(opn) || !checkOp(opn, "items.op")) {
-                    if (err.empty()) err = tag + "（actions）动作引用了不存在的操作: " + opn;
-                    return false;
-                }
-                json ni = json{{"label", label}, {"op", opn}};
-                if (it.contains("params") && it["params"].is_object()) ni["params"] = it["params"];
-                std::string confirm = cleanText(jstr(it, "confirm"));
-                std::string success = cleanText(jstr(it, "success"));
-                if (!confirm.empty()) ni["confirm"] = confirm.substr(0, 200);
-                if (!success.empty()) ni["success"] = success.substr(0, 100);
-                if (jbool(it, "danger", false)) ni["danger"] = true;
-                items.push_back(ni);
-            }
-            nc["items"] = items;
-            std::string hint = cleanText(jstr(rc, "hint"));
-            if (!hint.empty()) nc["hint"] = hint.substr(0, 300);
-        }
-        out["cards"].push_back(nc);
+        std::string nav_id = trim(jstr(ui, "nav_id", "main"));
+        if (!validCardId(nav_id)) nav_id = "main";
+        std::string nav_label = cleanText(jstr(ui, "nav_label", "功能"));
+        if (nav_label.empty()) nav_label = "功能";
+        if (nav_label.size() > 40) nav_label = nav_label.substr(0, 40);
+        json cards = json::array();
+        if (!normTabCards(rcards, "卡片", cards)) return false;
+        out["nav"].push_back(json{{"id", nav_id}, {"label", nav_label}, {"cards", cards}});
     }
     return true;
 }
 
 std::vector<const json*> cardsOf(const json& ui) {
     std::vector<const json*> out;
-    if (ui.is_object() && ui.contains("cards") && ui["cards"].is_array())
+    if (!ui.is_object()) return out;
+    if (ui.contains("nav") && ui["nav"].is_array()) {
+        for (const auto& tab : ui["nav"]) {
+            if (!tab.is_object() || !tab.contains("cards") || !tab["cards"].is_array()) continue;
+            for (const auto& c : tab["cards"]) out.push_back(&c);
+        }
+    }
+    if (out.empty() && ui.contains("cards") && ui["cards"].is_array())
         for (const auto& c : ui["cards"]) out.push_back(&c);
     return out;
 }
@@ -1267,6 +1481,15 @@ const json& cardCatalog() {
              {"desc", "一组带确认/成功提示的操作按钮"},
              {"bindings", json::array({"items[].op"})},
              {"fields", json::array({"items", "hint"})}},
+        json{{"type", "fs"}, {"name", "文件管理"},
+             {"desc", "复用宿主 FileManagerCard + fs WS 通道的文件管理卡片，不另写界面"},
+             {"bindings", json::array()},
+             {"fields", json::array({"path_from_sel", "span", "sub"})}},
+        json{{"type", "console"}, {"name", "控制台"},
+             {"desc", "命令/诊断输出或表单式控制台，绑定 load 或 submit 操作"},
+             {"bindings", json::array({"load", "submit"})},
+             {"fields", json::array({"fields", "load", "submit", "submit_text", "result_path",
+                                     "result_title", "presets", "empty"})}},
     });
     return c;
 }
@@ -1513,9 +1736,33 @@ bool normalizeSpec(const json& raw, const pluginplatform::Taxonomy& tax,
         }
     }
 
+    std::string source;
+    if (raw.contains("source") && !raw["source"].is_null()) {
+        if (!raw["source"].is_string()) {
+            err = "source 必须是字符串";
+            return false;
+        }
+        source = raw["source"].get<std::string>();
+        if (source.size() > 256 * 1024) {
+            err = "source 超过 256KB，请精简实现代码";
+            return false;
+        }
+        if (!source.empty()) {
+            if (source.find("rt_plugin_entry") == std::string::npos) {
+                err = "source 缺少 rt_plugin_entry 导出";
+                return false;
+            }
+            if (source.find("RT_PLUGIN_INVOKE") == std::string::npos &&
+                source.find("rt_plugin_invoke") == std::string::npos) {
+                err = "source 缺少 rt_plugin_invoke / RT_PLUGIN_INVOKE 导出";
+                return false;
+            }
+        }
+    }
     spec = json{{"schema_version", 1}, {"kind", kind}, {"plugin", mf},
                 {"requirements", req}, {"capabilities", caps}, {"ops", ops_norm},
                 {"ui", ui_norm}, {"verification", ver}};
+    if (!source.empty()) spec["source"] = source;
     if (!buildAnalysis(spec, analysis, err)) return false;
     if (publisher_default)
         analysis["warnings"].push_back("未填写 publisher，已暂用 official；发布到插件仓库前改成所在开发者的 devkey");
@@ -1566,7 +1813,14 @@ bool generateFiles(const json& spec, const json& analysis, std::vector<File>& fi
     const json& caps = spec["capabilities"];
     json kUi = json{{"schema_version", 4}, {"order", jint(ui, "order", 100)},
                     {"category", jstr(ui, "category", "工具")}, {"title", jstr(ui, "title", jstr(p, "name"))},
-                    {"nav", json::array({json{{"id", "main"}, {"label", "功能"}, {"cards", ui["cards"]}}})}};
+                    {"nav", json::array()}};
+    if (ui.contains("nav") && ui["nav"].is_array() && !ui["nav"].empty()) {
+        kUi["nav"] = ui["nav"];
+    } else if (ui.contains("cards") && ui["cards"].is_array()) {
+        kUi["nav"] = json::array({json{{"id", "main"}, {"label", "功能"}, {"cards", ui["cards"]}}});
+    } else {
+        kUi["nav"] = json::array();
+    }
     std::string ops_json = jdump(ops, 2);
     std::string ui_json = jdump(kUi, 2);
 
@@ -1647,6 +1901,11 @@ bool generateFiles(const json& spec, const json& analysis, std::vector<File>& fi
     }
     cpp += "RT_PLUGIN_INVOKE(runPlugin, \"" + jstr(p, "name") + "插件执行失败\")\n\n";
     cpp += "extern \"C\" __attribute__((visibility(\"default\"))) void rt_plugin_free(char* s) { free(s); }\n";
+
+    if (spec.contains("source") && spec["source"].is_string() &&
+        !spec["source"].get<std::string>().empty()) {
+        cpp = spec["source"].get<std::string>();
+    }
 
     std::string root = id + "/";
     auto add = [&](const std::string& path, const std::string& content, unsigned mode, const std::string& lang) {

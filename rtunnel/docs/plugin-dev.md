@@ -391,6 +391,28 @@ rtunnel-client plugin delete --id ID --version V --arch A [--kind K]
 | `DELETE /api/v1/plugin-ide/projects/:id` | `plugin.publish` 或 `plugin.write` | 删除草稿（审计 `plugin.ide.delete`） |
 | `GET /api/v1/plugin-ide/projects/:id/download` | `plugin.read` | `application/gzip` 附件 + `X-Package-SHA256`（审计 `plugin.ide.download`） |
 
+**卡片模型、多页签与实现源码**
+
+- 卡片类型：`kv/form/table/text/actions` 加上运行时已支持的 `fs`（文件管理，复用宿主
+  `FileManagerCard` + `fs` WS，不绑定 op；`path_from_sel` 可为字段名或 `{field}`，配合表格
+  `select/select_key` 切换根目录）与 `console`（控制台/日志输出，绑定 `load` 或 `submit`，
+  支持 `fields`、`presets`、`result_path`、`result_title`、`empty` 等）。卡片通用字段支持
+  `span`、`refresh_ms`、`region`、`no_refresh`、`load_params`、`params`；kv 支持
+  `label_width`；form 支持 `display(drawer|inline)`、`trigger`、`confirm`、
+  `disabled_without_sel`、`default_from_sel`；actions 动作支持 `success`。
+- 表格：支持 `data_path`、`empty`、`select(single|multi)`、`select_key`、`auto_select`、
+  `hide_empty_columns`、`filter`、`search`、`facets`、行内 `actions`；列支持
+  `width/min_width/warn_at/danger_at/align/sortable/phone_hide/phone_width/filler` 及
+  `format`。所有字段按运行时 `PluginCards.vue` 的 schema 校验/裁剪，非法值直接 400。
+- 多页签：`ui.nav` 为 `[{id,label,cards}]` 数组（最多 8 个页签、卡片总数 ≤20）；缺省时
+  旧 `ui.cards` 规范化为单个页签（`ui.nav_id`/`ui.nav_label`，默认 `main`/`功能`）。
+  规范化后的 `ui.nav` 写入 `spec/plugin-model.json`，`ui.cards` 仍汇总全部卡片。
+- 实现源码 `spec.source`（可选字符串，≤256KB）：必须含 `rt_plugin_entry` 与
+  `RT_PLUGIN_INVOKE`/`rt_plugin_invoke` 导出；非空时 `generateFiles()` 用这份源码直接覆盖
+  项目包里的 `plugins/<kind>/<id>/<id>.cpp`，留空才生成 ABI 3 的 TODO 骨架。前端步骤 5
+  「实现源码（可选）」可粘贴完整实现，或点「载入当前骨架」先取当前规格生成的骨架再改；
+  AI `refine` 时模型若未返回 `source`，后端保留当前草稿的 `source`。
+
 **AI 辅助（`POST /api/v1/plugin-ide/ai`）**
 
 复用 `ai/ai_internal.hpp` 的按账号模型配置与 `aiModelJson`（OpenAI 兼容），不另建模型客户端；
@@ -413,7 +435,7 @@ rtunnel-client plugin delete --id ID --version V --arch A [--kind K]
 | `spec/plugin-model.json` | 规范化 spec + analysis 的机器可读模型 |
 | `plugins/<kind>/<id>/plugin.json` | v2 元数据（来自表单，字段与发布校验一致） |
 | `plugins/<kind>/<id>/README.md` | 插件说明（满足 README 分节规范） |
-| `plugins/<kind>/<id>/<id>.cpp` | ABI 3 源码骨架：导出 `rt_plugin_*`、`RT_PLUGIN_INVOKE`、每个 op 的 `handle_<op>` 与按能力生成的辅助函数 |
+| `plugins/<kind>/<id>/<id>.cpp` | 填写了 `spec.source` 时直接使用该实现；否则生成 ABI 3 源码骨架（导出 `rt_plugin_*`、`RT_PLUGIN_INVOKE`、每个 op 的 `handle_<op>` 与按能力生成的辅助函数） |
 | `scripts/apply-to-libhv.sh` | 复制到 `rtunnel/plugins/<kind>/<id>/` 并幂等注册 `rtunnel_add_plugin(<kind> <id>)` |
 | `scripts/verify.sh` | 调用 `deploy/build.sh --component plugin --kind <kind> --arch <arch>` 并跑 `rtunnel-client plugin lint` |
 
@@ -421,17 +443,22 @@ rtunnel-client plugin delete --id ID --version V --arch A [--kind K]
 
 - 元数据复用 `pluginplatform::prepareMeta`（类型/分类必须来自启用字典、SemVer、devkey、
   tags≤8、keywords≤16、changelog 必填）；id 复用 `pluginrepo::validId`；ops≤20、每 op
-  参数/返回≤20、卡片≤20、table `page_size` 固定 10；卡片绑定 op 必须已声明。
+  参数/返回≤20、卡片≤20、table `page_size` 固定 10；卡片绑定 op 必须已声明；`ui.nav`≤8 页签
+  且页签 id 唯一；`console` 至少绑定 `load` 或 `submit`；`source` 需含两个导出符号。
 - 警告（不阻止生成）：写 op 未绑定到 form/actions 卡片、非 Agent 使用 `root_call`/流式、
   `publisher=official`、需求目标/验收为空、未填 publisher。
 - 风险等级：声明 `root_call` 为高，含写操作为中，只读为低。
 - 归档复用 `pluginrepo::tarGz`，校验路径无 `..`/绝对路径且总计 ≤1MB；脚本模式 0755。
 
-**验收**：`python3 rtunnel/tests/plugin_ide_api_test.py`（宿主目录、分析与警告、项目 CRUD/分页/
-owner 隔离/权限、下载响应头与 tar 12 文件/权限、审计、坏 JSON 不崩溃；AI 权限 403/未配置 503/
-缺参数 400/generate 与 refine/校验失败重试/两次非法 422/上游 502/审计 `plugin.ide.ai`）；UI 套件
-`run-ui.sh admin/plugin-ide`（含 AI 卡片错误提示、生成回填与预览、完善草稿、覆盖确认、手机端
-不溢出）；生成示例项目后 `apply-to-libhv.sh` + `verify.sh` 可编译并 lint 通过。
+**验收**：`python3 rtunnel/tests/plugin_ide_api_test.py`（139 项断言：宿主目录、分析与警告、
+项目 CRUD/分页/owner 隔离/权限、下载响应头与 tar 12 文件/权限、审计、坏 JSON 不崩溃；扩展卡片/
+多页签/`source` 覆盖 cpp 与校验；AI 权限 403/未配置 503/缺参数 400/generate 与 refine/校验失败
+重试/两次非法 422/上游 502/审计 `plugin.ide.ai`/AI 提示含 fs+console/refine 保留 source）；UI 套件
+`run-ui.sh admin/plugin-ide`（100 项，含 fs/console/表格行选择与列宽阈值、源码编辑与载入骨架、
+多页签载入提示、项目回填、AI 卡片、手机端不溢出与截图审阅）；按界面实际生成等效
+`sysinfo-storage` 的 `storage-ide` 项目包后，`apply-to-libhv.sh` + `verify.sh x86_64` 编译与 lint
+通过，测试设备 `plugin_call about/mounts` 输出与 `sysinfo-storage` 逐字段一致（临时插件与产物验证后
+已移除，见 `docs/consistency.md`）。
 
 ## 12. 上线前检查清单 {#checklist}
 

@@ -208,14 +208,19 @@
   点「查看生成预览」直达结果；「AI 完善当前草稿」基于现有 spec 增改，已有草稿重新生成先确认
   覆盖；AI 只回填不保存草稿，需要 `plugin.read`+`ai.chat` 且已配置模型（未配置 503、方案仍
   不合法 422、上游错误 502），写审计 `plugin.ide.ai`。
-- 5 步表单：宿主与元数据 → 需求分析 → 功能建模 ops → 界面建模卡片（kv/form/table/text/actions）
-  → 生成与下载（验证场景/备注）。点「生成预览」输出风险/权限/数据流/验证清单/警告和 12 个文件，
-  保存草稿后点「下载项目包」得 `<id>-plugin-ide-<version>.tar.gz`（含 `AGENTS.md`、`docs/01..04`、
-  `spec/plugin-model.json`、`plugins/<kind>/<id>/{plugin.json,README.md,<id>.cpp}`、
+- 5 步表单：宿主与元数据 → 需求分析 → 功能建模 ops → 界面建模卡片（kv/form/table/text/actions/
+  fs/console，支持页签 ID/名称、多页签 `ui.nav` 规范化为最多 8 页签；表格支持 `select`/`select_key`/
+  `auto_select`/`empty` 与列 `width/min_width/warn_at/danger_at`；`fs` 卡片用 `path_from_sel`
+  配合表格选中挂载点复用宿主 FileManagerCard；`console` 绑 `load` 或 `submit` 输出结果）
+  → 生成与下载（实现源码、验证场景/备注）。步骤 5 的「实现源码（可选）」可粘贴完整 ABI 3 实现
+  （必须含 `rt_plugin_entry` 与 `RT_PLUGIN_INVOKE`/`rt_plugin_invoke`，≤256KB），或点「载入当前骨架」
+  取当前规格生成的骨架再改；填写后下载包 `<id>.cpp` 使用这份源码，留空才是 TODO 骨架。AI refine
+  时模型未返回 `source` 会保留当前草稿源码。点「生成预览」输出风险/权限/数据流/验证清单/警告和
+  12 个文件，保存草稿后点「下载项目包」得 `<id>-plugin-ide-<version>.tar.gz`（含 `AGENTS.md`、
+  `docs/01..04`、`spec/plugin-model.json`、`plugins/<kind>/<id>/{plugin.json,README.md,<id>.cpp}`、
   `scripts/{apply-to-libhv,verify}.sh`）。解压后 `bash scripts/apply-to-libhv.sh <libhv-root>`
   接入并注册 `rtunnel_add_plugin(<kind> <id>)`，再 `LIBHV_ROOT=<libhv-root> bash scripts/verify.sh <arch>`
-  构建 + lint；IDE 不编译/不运行/不自动发布，业务逻辑仍由开发者在本地或编码 Agent 实现后走现有
-  发布通道。
+  构建 + lint；IDE 本身不编译/不自动发布，编译验证与发布走上述脚本和现有发布通道。
 - 接口（`/api/v1/plugin-ide/*`）：GET `hosts`、POST `analyze`、POST `ai`；GET/POST `projects`；
   GET/PATCH/DELETE `projects/:id`；GET `projects/:id/download`（`application/gzip` 附件、
   `X-Package-SHA256`）。写接口审计 `plugin.ide.create/update/delete/download/ai`；校验失败 400、

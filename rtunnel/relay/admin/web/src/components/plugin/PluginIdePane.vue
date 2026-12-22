@@ -112,7 +112,7 @@
     <el-steps :active="step" align-center finish-status="success" class="ide-steps">
       <el-step v-for="(s, i) in STEPS" :key="s">
         <template #title>
-          <span class="step-link" :class="{ current: i === step }" @click="goStep(i)">{{ s }}</span>
+          <span class="step-link" :class="{ current: i === step }" @click="goStep(i)">{{ isPhone ? STEP_SHORT[i] : s }}</span>
         </template>
       </el-step>
     </el-steps>
@@ -336,9 +336,15 @@
               <el-input-number v-model="form.ui.order" :min="0" :max="100000" :step="10"
                                controls-position="right" class="w-full" />
             </el-form-item>
+            <el-form-item label="页签 ID">
+              <el-input v-model="form.ui.nav_id" placeholder="main（小写字母开头，a-z0-9-）" />
+            </el-form-item>
+            <el-form-item label="页签名称">
+              <el-input v-model="form.ui.nav_label" placeholder="功能" />
+            </el-form-item>
           </div>
           <div class="ide-sec-row">
-            <span class="muted">卡片类型：表 / 表单 / 键值信息 / 文本 / 动作组；数据绑定必须引用上一步的操作名</span>
+            <span class="muted">卡片类型：表 / 表单 / 键值信息 / 文本 / 动作组 / 文件管理 / 控制台；数据绑定必须引用上一步的操作名</span>
             <el-button size="small" type="primary" plain :disabled="form.ui.cards.length >= (limits.cards_max || 20)"
                        @click="addCard">添加卡片</el-button>
           </div>
@@ -375,6 +381,17 @@
                 <el-input-number v-model="card.refresh_ms" :min="0" :max="60000" :step="1000"
                                  controls-position="right" class="w-full" />
                 <div class="field-hint">0 = 不轮询；非 0 需在 1000-60000 之间</div>
+              </el-form-item>
+              <el-form-item label="区域（region）">
+                <el-select v-model="card.region" clearable placeholder="默认 main" class="w-full">
+                  <el-option label="主区（main）" value="main" />
+                  <el-option label="顶部（top）" value="top" />
+                  <el-option label="侧栏（side）" value="side" />
+                  <el-option label="底栏（bar）" value="bar" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="不随页面刷新（no_refresh）">
+                <el-switch v-model="card.no_refresh" />
               </el-form-item>
             </div>
 
@@ -427,6 +444,15 @@
                 <el-form-item label="提交前确认提示">
                   <el-input v-model="card.confirm" placeholder="留空不确认" />
                 </el-form-item>
+                <el-form-item label="展示方式（display）">
+                  <el-select v-model="card.display" class="w-full">
+                    <el-option label="内联（inline）" value="inline" />
+                    <el-option label="抽屉（drawer）" value="drawer" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="触发按钮文案（trigger）">
+                  <el-input v-model="card.trigger" placeholder="留空直接显示表单" />
+                </el-form-item>
               </div>
               <div class="sub-list">
                 <div class="sub-head">
@@ -464,20 +490,51 @@
                 <el-form-item label="数据路径（data_path）">
                   <el-input v-model="card.data_path" placeholder="rows" />
                 </el-form-item>
+                <el-form-item label="空数据文案">
+                  <el-input v-model="card.empty" placeholder="没有可显示的数据" />
+                </el-form-item>
+                <el-form-item label="行选择">
+                  <el-select v-model="card.select" clearable placeholder="不启用行选择" class="w-full">
+                    <el-option label="单选（single）" value="single" />
+                    <el-option label="多选（multi）" value="multi" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="行唯一键（select_key）">
+                  <el-input v-model="card.select_key" placeholder="行数据字段，如 mount" />
+                </el-form-item>
+                <el-form-item label="默认选中首行">
+                  <el-switch v-model="card.auto_select" />
+                </el-form-item>
               </div>
               <div class="sub-list">
                 <div class="sub-head">
                   <span>列配置（{{ (card.columns || []).length }}，表格固定每页 10 行）</span>
                   <el-button size="small" link type="primary" @click="addTableColumn(card)">添加列</el-button>
                 </div>
-                <div v-for="(col, coli) in card.columns" :key="coli" class="sub-row">
-                  <el-input v-model="col.key" placeholder="列 key" />
-                  <el-input v-model="col.label" placeholder="列名" />
-                  <el-select v-model="col.format" clearable placeholder="格式" class="w140">
-                    <el-option v-for="f in FORMATS" :key="f" :label="f" :value="f" />
-                  </el-select>
-                  <span class="sub-spacer" />
-                  <el-button link type="danger" @click="card.columns.splice(coli, 1)">删除</el-button>
+                <div v-for="(col, coli) in card.columns" :key="coli" class="field-row">
+                  <div class="sub-row">
+                    <el-input v-model="col.key" placeholder="列 key" />
+                    <el-input v-model="col.label" placeholder="列名" />
+                    <el-select v-model="col.format" clearable placeholder="格式" class="w140">
+                      <el-option v-for="f in FORMATS" :key="f" :label="f" :value="f" />
+                    </el-select>
+                    <span class="sub-spacer" />
+                    <el-button link type="danger" @click="card.columns.splice(coli, 1)">删除</el-button>
+                  </div>
+                  <div class="sub-row">
+                    <el-input v-model="col.min_width" placeholder="px" class="col-num">
+                      <template #prepend>最小宽</template>
+                    </el-input>
+                    <el-input v-model="col.width" placeholder="px" class="col-num">
+                      <template #prepend>固定宽</template>
+                    </el-input>
+                    <el-input v-model="col.warn_at" placeholder="%" class="col-num">
+                      <template #prepend>警告</template>
+                    </el-input>
+                    <el-input v-model="col.danger_at" placeholder="%" class="col-num">
+                      <template #prepend>危险</template>
+                    </el-input>
+                  </div>
                 </div>
               </div>
             </template>
@@ -503,7 +560,7 @@
             </template>
 
             <!-- actions -->
-            <template v-else>
+            <template v-else-if="card.type === 'actions'">
               <div class="sub-list">
                 <div class="sub-head">
                   <span>动作按钮（{{ card.items.length }}）</span>
@@ -519,12 +576,90 @@
                 </div>
               </div>
             </template>
+            <!-- fs -->
+            <template v-else-if="card.type === 'fs'">
+              <div class="form-grid">
+                <el-form-item label="路径来源字段（path_from_sel）">
+                  <el-input v-model="card.path_from_sel" placeholder="表格选中行的字段，如 mount；留空用默认目录" />
+                  <div class="field-hint">文件管理由宿主复用设备「文件」页签的 FileManagerCard，不需要绑定 op；配合上方表格的 select/select_key 切换根目录</div>
+                </el-form-item>
+              </div>
+            </template>
+
+            <!-- console -->
+            <template v-else-if="card.type === 'console'">
+              <div class="form-grid">
+                <el-form-item label="刷新读取操作（load）">
+                  <el-select v-model="card.load" filterable clearable placeholder="可选，绑定只读 op" class="w-full">
+                    <el-option v-for="o in opOptions" :key="o.value" :label="o.label" :value="o.value" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="执行操作（submit）">
+                  <el-select v-model="card.submit" filterable clearable placeholder="可选，绑定执行 op" class="w-full">
+                    <el-option v-for="o in opOptions" :key="o.value" :label="o.label" :value="o.value" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="执行按钮文案">
+                  <el-input v-model="card.submit_text" placeholder="执行" />
+                </el-form-item>
+                <el-form-item label="结果文本路径（result_path）">
+                  <el-input v-model="card.result_path" placeholder="text" />
+                </el-form-item>
+                <el-form-item label="结果标题">
+                  <el-input v-model="card.result_title" placeholder="执行结果" />
+                </el-form-item>
+                <el-form-item label="空输出文案">
+                  <el-input v-model="card.empty" placeholder="没有输出" />
+                </el-form-item>
+              </div>
+              <div class="sub-list">
+                <div class="sub-head">
+                  <span>控制台字段（{{ (card.fields || []).length }}，可留空）</span>
+                  <el-button size="small" link type="primary" @click="addFormField(card)">添加字段</el-button>
+                </div>
+                <div v-for="(f, fi) in card.fields" :key="fi" class="field-row">
+                  <div class="sub-row">
+                    <el-input v-model="f.key" placeholder="字段 key" />
+                    <el-input v-model="f.label" placeholder="显示名" />
+                    <el-select v-model="f.type" class="w120">
+                      <el-option v-for="t in FIELD_TYPES" :key="t" :label="t" :value="t" />
+                    </el-select>
+                    <el-switch v-model="f.required" active-text="必填" />
+                    <el-input v-model="f.placeholder" placeholder="placeholder" />
+                    <el-button link type="danger" @click="card.fields.splice(fi, 1)">删除</el-button>
+                  </div>
+                  <div class="sub-row">
+                    <el-input v-model="f.hint" placeholder="字段提示 hint" />
+                    <el-input v-if="f.type === 'select' || f.type === 'radio'" v-model="f.optionsText"
+                              placeholder="选项：value 或 label=value，多个用逗号分隔" />
+                  </div>
+                </div>
+              </div>
+            </template>
+
           </el-card>
         </div>
       </template>
 
       <!-- 5. 生成与下载 -->
       <template v-else>
+        <div class="ide-section">
+          <div class="ide-sec-row">
+            <div class="ide-sec-title">实现源码（可选）</div>
+            <el-button size="small" type="primary" plain :loading="analyzing" :disabled="analyzing"
+                       @click="loadSkeleton">载入当前骨架</el-button>
+          </div>
+          <div class="field-hint">
+            留空时后端生成 ABI 3 C++ 骨架（每个 op 为未实现占位）；要交付可运行插件，在这里粘贴或编写完整实现，
+            也可以先点「载入当前骨架」再补充业务逻辑。下载包中的插件 C++ 源码会使用这份实现。
+          </div>
+          <el-input v-model="form.sourceCode" type="textarea" :rows="isPhone ? 10 : 16"
+                    spellcheck="false" class="ide-source-edit"
+                    placeholder="留空使用后端骨架；也可以先点「载入当前骨架」再编辑" />
+          <div v-if="form.sourceCode" class="field-hint">
+            已填写 {{ form.sourceCode.length }} 字符，将写入项目包 plugins/{{ form.kind }}/{{ form.plugin.id || 'id' }}/{{ form.plugin.id || 'id' }}.cpp
+          </div>
+        </div>
         <div class="ide-section">
           <div class="ide-sec-title">验证规划与说明</div>
           <div class="form-grid">
@@ -684,6 +819,8 @@ import { enabledCategories, enabledTypes, loadTaxonomy, taxonomy } from '@/share
 import AsyncState from '@/components/AsyncState.vue'
 
 const STEPS = ['宿主与元数据', '需求分析', '功能建模 ops', '界面建模', '生成与下载']
+// 手机宽度下五步标题挤一行会逐字折行，用短标题
+const STEP_SHORT = ['元数据', '需求', 'ops', '界面', '生成']
 const ARCHS = ['all', 'x86_64', 'armv7l', 'aarch64']
 const PARAM_TYPES = ['string', 'number', 'boolean', 'select', 'array', 'object']
 const FIELD_TYPES = ['text', 'textarea', 'number', 'switch', 'select', 'radio', 'checkbox', 'date', 'time']
@@ -694,6 +831,8 @@ const FALLBACK_CARD_TYPES = [
   { type: 'table', name: '列表' },
   { type: 'text', name: '文本输出' },
   { type: 'actions', name: '动作组' },
+  { type: 'fs', name: '文件管理' },
+  { type: 'console', name: '控制台' },
 ]
 const { isPhone } = useBreakpoint()
 const canWrite = computed(() => can('plugin.publish') || can('plugin.write'))
@@ -757,6 +896,8 @@ function baseCard() {
     submit: '', submit_text: '执行', show_result: true, result_title: '执行结果', confirm: '',
     fields: [], data_path: 'rows',
     key: 'text', plain: true, hide_when_empty: true,
+    path_from_sel: '', select: '', select_key: '', auto_select: false, hide_empty_columns: false,
+    empty: '', result_path: '', display: 'inline', trigger: '', region: '', no_refresh: false,
     actions: [],
   }
 }
@@ -782,8 +923,9 @@ function defaultForm(kind) {
     },
     capabilities: { root_call: false, background: false, persist_data: false, stream: false },
     ops: [baseOp()],
-    ui: { order: d.order || 100, category: '工具', title: '', cards: [baseCard()] },
+    ui: { order: d.order || 100, category: '工具', title: '', nav_id: 'main', nav_label: '功能', cards: [baseCard()] },
     verification: { notes: '', scenarios: [] },
+    sourceCode: '',
   }
 }
 
@@ -799,7 +941,8 @@ const downloading = ref(false)
 const preview = ref(null)
 const detailPanels = ref([])
 const hasDraft = computed(() => !!projectId.value || !!(form.plugin.id || '').trim() ||
-  !!(form.plugin.name || '').trim() || form.ops.length > 1 || form.ui.cards.length > 1)
+  !!(form.plugin.name || '').trim() || form.ops.length > 1 || form.ui.cards.length > 1 ||
+  !!(form.sourceCode || '').trim())
 
 const AI_EXAMPLES = [
   { label: '日志查看器', text: '做一个 Agent 插件：列出设备 /var/log 下的日志文件（文件名、大小、修改时间），支持关键字筛选，并查看选中文件最后 100 行。' },
@@ -904,7 +1047,7 @@ function newCardForType(type) {
   } else if (type === 'form') {
     c.fields = [{ key: 'value', label: '值', type: 'text', required: false, placeholder: '', hint: '', optionsText: '' }]
   } else if (type === 'table') {
-    c.columns = [{ key: 'name', label: '名称', format: '' }]
+    c.columns = [{ key: 'name', label: '名称', format: '', width: '', min_width: '', warn_at: '', danger_at: '' }]
     c.data_path = 'rows'
   } else if (type === 'text') {
     c.key = 'text'
@@ -912,6 +1055,14 @@ function newCardForType(type) {
     c.hide_when_empty = true
   } else if (type === 'actions') {
     c.items = [{ label: '执行', op: first, confirm: '' }]
+  } else if (type === 'fs') {
+    c.load = ''
+    c.submit = ''
+    c.path_from_sel = ''
+  } else if (type === 'console') {
+    c.submit = ''
+    c.load = first
+    c.fields = []
   }
   return c
 }
@@ -929,25 +1080,30 @@ function removeCard(i) {
 }
 function onCardTypeChange(card) {
   const t = card.type
-  const nc = newCardForType(t)
+  const first = opOptions.value.length ? opOptions.value[0].value : ''
   Object.assign(card, {
-    columns: t === 'kv' ? 2 : (t === 'table' ? [{ key: 'name', label: '名称', format: '' }] : undefined),
+    columns: t === 'kv' ? 2 : (t === 'table'
+      ? [{ key: 'name', label: '名称', format: '', width: '', min_width: '', warn_at: '', danger_at: '' }]
+      : undefined),
     items: t === 'kv' ? [{ label: '名称', key: 'name', format: '' }]
-      : (t === 'actions' ? [{ label: '执行', op: opOptions.value.length ? opOptions.value[0].value : '', confirm: '' }] : []),
-    fields: t === 'form' ? [{ key: 'value', label: '值', type: 'text', required: false, placeholder: '', hint: '', optionsText: '' }] : [],
-    submit: t === 'form' ? (opOptions.value.length ? opOptions.value[0].value : '') : card.submit,
-    submit_text: t === 'form' ? '执行' : card.submit_text,
+      : (t === 'actions' ? [{ label: '执行', op: first, confirm: '' }] : []),
+    fields: t === 'form'
+      ? [{ key: 'value', label: '值', type: 'text', required: false, placeholder: '', hint: '', optionsText: '' }]
+      : (t === 'console' ? [] : []),
+    submit: t === 'form' ? first : '',
+    submit_text: t === 'form' || t === 'console' ? '执行' : card.submit_text,
     show_result: t === 'form' ? true : card.show_result,
-    result_title: t === 'form' ? '执行结果' : card.result_title,
+    result_title: t === 'form' || t === 'console' ? '执行结果' : card.result_title,
     confirm: t === 'form' ? '' : card.confirm,
-    load: (t === 'kv' || t === 'table' || t === 'text')
-      ? (opOptions.value.length ? opOptions.value[0].value : '') : card.load,
+    load: (t === 'kv' || t === 'table' || t === 'text' || t === 'console') ? first : '',
     data_path: t === 'table' ? 'rows' : card.data_path,
     key: t === 'text' ? 'text' : card.key,
     plain: t === 'text' ? true : card.plain,
     hide_when_empty: t === 'text' ? true : card.hide_when_empty,
+    path_from_sel: t === 'fs' ? (card.path_from_sel || '') : '',
+    select: '', select_key: '', auto_select: false, hide_empty_columns: false, empty: '',
+    result_path: '', display: 'inline', trigger: '', region: '', no_refresh: false,
   })
-  void nc
 }
 function addKvItem(card) {
   if (card.items.length >= 30) return
@@ -959,7 +1115,7 @@ function addFormField(card) {
 }
 function addTableColumn(card) {
   if (!Array.isArray(card.columns) || card.columns.length >= 20) return
-  card.columns.push({ key: '', label: '', format: '' })
+  card.columns.push({ key: '', label: '', format: '', width: '', min_width: '', warn_at: '', danger_at: '' })
 }
 function addActionItem(card) {
   if (card.items.length >= 20) return
@@ -971,7 +1127,7 @@ function addScenario() {
 }
 
 // ---- 规格构造与载入 ----
-function buildSpec() {
+function buildSpec(includeSource = true) {
   const p = form.plugin
   const plugin = {
     id: String(p.id || '').trim(), name: String(p.name || '').trim(), version: String(p.version || '').trim(),
@@ -1000,11 +1156,17 @@ function buildSpec() {
       key: String(r.key || '').trim(), type: r.type || 'string', desc: r.desc || '',
     })),
   }))
+  const posNum = (v, max) => {
+    const n = Number(v)
+    return Number.isFinite(n) && n > 0 ? Math.min(Math.round(n), max) : 0
+  }
   const cards = form.ui.cards.map((c) => {
     const base = {
       id: String(c.id || '').trim(), type: c.type || 'kv', title: String(c.title || '').trim(),
       sub: String(c.sub || '').trim(), span: Number(c.span) || 2, refresh_ms: Number(c.refresh_ms) || 0,
     }
+    if (c.region) base.region = c.region
+    if (c.no_refresh) base.no_refresh = true
     if (c.type === 'kv') {
       base.load = c.load || ''
       base.columns = Number(c.columns) || 2
@@ -1018,6 +1180,8 @@ function buildSpec() {
       base.submit_text = c.submit_text || '执行'
       base.show_result = c.show_result !== false
       base.result_title = c.result_title || '执行结果'
+      if (c.display && c.display !== 'inline') base.display = c.display
+      if (c.trigger) base.trigger = c.trigger
       if (c.confirm) base.confirm = c.confirm
       base.fields = (c.fields || []).map((f) => {
         const x = {
@@ -1038,9 +1202,22 @@ function buildSpec() {
     } else if (c.type === 'table') {
       base.load = c.load || ''
       base.data_path = c.data_path || 'rows'
+      if (c.empty) base.empty = c.empty
+      if (c.select) base.select = c.select
+      if (c.select_key) base.select_key = String(c.select_key).trim()
+      if (c.auto_select) base.auto_select = true
+      if (c.hide_empty_columns) base.hide_empty_columns = true
       base.columns = (c.columns || []).map((col) => {
         const x = { key: String(col.key || '').trim(), label: col.label || '' }
         if (col.format) x.format = col.format
+        const width = posNum(col.width, 600)
+        const minw = posNum(col.min_width, 600)
+        const warn = posNum(col.warn_at, 100)
+        const danger = posNum(col.danger_at, 100)
+        if (width) x.width = width
+        if (minw) x.min_width = minw
+        if (warn) x.warn_at = warn
+        if (danger) x.danger_at = danger
         return x
       })
     } else if (c.type === 'text') {
@@ -1054,16 +1231,49 @@ function buildSpec() {
         if (it.confirm) x.confirm = it.confirm
         return x
       })
+    } else if (c.type === 'fs') {
+      const pfs = String(c.path_from_sel || '').trim()
+      if (pfs) base.path_from_sel = pfs
+    } else if (c.type === 'console') {
+      if (c.load) base.load = c.load
+      if (c.submit) base.submit = c.submit
+      base.submit_text = c.submit_text || '执行'
+      if (c.result_path) base.result_path = String(c.result_path).trim()
+      if (c.result_title) base.result_title = c.result_title
+      if (c.empty) base.empty = c.empty
+      if (Array.isArray(c.fields) && c.fields.length) {
+        base.fields = c.fields.map((f) => {
+          const x = {
+            key: String(f.key || '').trim(), label: f.label || '', type: f.type || 'text',
+            required: !!f.required,
+          }
+          if (f.placeholder) x.placeholder = f.placeholder
+          if (f.hint) x.hint = f.hint
+          if (f.type === 'select' || f.type === 'radio') {
+            const opts = String(f.optionsText || '').split(',').map((s) => s.trim()).filter(Boolean).map((s) => {
+              const i = s.indexOf('=')
+              return i > 0 ? { label: s.slice(0, i).trim(), value: s.slice(i + 1).trim() } : { label: s, value: s }
+            }).filter((o) => o.value)
+            if (opts.length) x.options = opts
+          }
+          return x
+        })
+      }
     }
     return base
   })
-  return {
+  const spec = {
     kind: form.kind,
     plugin,
     requirements,
     capabilities: { ...form.capabilities },
     ops,
-    ui: { order: Number(form.ui.order) || 100, category: form.ui.category || '工具', title: form.ui.title || '', cards },
+    ui: {
+      order: Number(form.ui.order) || 100, category: form.ui.category || '工具', title: form.ui.title || '',
+      nav_id: String(form.ui.nav_id || '').trim() || 'main',
+      nav_label: String(form.ui.nav_label || '').trim() || '功能',
+      cards,
+    },
     verification: {
       notes: form.verification.notes || '',
       scenarios: (form.verification.scenarios || []).map((sc) => ({
@@ -1072,6 +1282,8 @@ function buildSpec() {
       })),
     },
   }
+  if (includeSource && String(form.sourceCode || '').trim()) spec.source = form.sourceCode
+  return spec
 }
 
 function opFromSpec(o) {
@@ -1097,6 +1309,7 @@ function cardFromSpec(c) {
   const out = Object.assign(base, {
     id: c.id || '', type, title: c.title || '', sub: c.sub || '',
     span: c.span || 2, refresh_ms: c.refresh_ms || 0,
+    region: c.region || '', no_refresh: !!c.no_refresh,
   })
   if (type === 'kv') {
     out.load = c.load || ''
@@ -1107,12 +1320,23 @@ function cardFromSpec(c) {
     out.submit_text = c.submit_text || '执行'
     out.show_result = c.show_result !== false
     out.result_title = c.result_title || '执行结果'
+    out.display = c.display || 'inline'
+    out.trigger = c.trigger || ''
     out.confirm = c.confirm || ''
     out.fields = (c.fields || []).map(fieldFromSpec)
   } else if (type === 'table') {
     out.load = c.load || ''
     out.data_path = c.data_path || 'rows'
-    out.columns = (c.columns || []).map((col) => ({ key: col.key || '', label: col.label || '', format: col.format || '' }))
+    out.empty = c.empty || ''
+    out.select = c.select || ''
+    out.select_key = c.select_key || ''
+    out.auto_select = !!c.auto_select
+    out.hide_empty_columns = !!c.hide_empty_columns
+    out.columns = (c.columns || []).map((col) => ({
+      key: col.key || '', label: col.label || '', format: col.format || '',
+      width: col.width || '', min_width: col.min_width || '',
+      warn_at: col.warn_at || '', danger_at: col.danger_at || '',
+    }))
   } else if (type === 'text') {
     out.load = c.load || ''
     out.key = c.key || ''
@@ -1120,6 +1344,17 @@ function cardFromSpec(c) {
     out.hide_when_empty = c.hide_when_empty !== false
   } else if (type === 'actions') {
     out.items = (c.items || []).map((it) => ({ label: it.label || '', op: it.op || '', confirm: it.confirm || '' }))
+  } else if (type === 'fs') {
+    const pfs = c.path_from_sel
+    out.path_from_sel = typeof pfs === 'string' ? pfs : ((pfs && pfs.field) || '')
+  } else if (type === 'console') {
+    out.load = c.load || ''
+    out.submit = c.submit || ''
+    out.submit_text = c.submit_text || '执行'
+    out.result_path = c.result_path || ''
+    out.result_title = c.result_title || ''
+    out.empty = c.empty || ''
+    out.fields = (c.fields || []).map(fieldFromSpec)
   }
   return out
 }
@@ -1153,12 +1388,30 @@ function applySpec(spec) {
   }
   form.ops = Array.isArray(spec.ops) && spec.ops.length ? spec.ops.map(opFromSpec) : [baseOp()]
   const ui = spec.ui || {}
+  let navId = ui.nav_id || 'main'
+  let navLabel = ui.nav_label || '功能'
+  let navCards = []
+  if (Array.isArray(ui.nav) && ui.nav.length) {
+    const tabs = ui.nav.filter((t) => t && typeof t === 'object')
+    const first = tabs.length ? tabs[0] : {}
+    navId = first.id || navId
+    navLabel = first.label || navLabel
+    tabs.forEach((t) => {
+      if (Array.isArray(t.cards)) navCards = navCards.concat(t.cards)
+    })
+    if (tabs.length > 1) ElMessage.warning('当前表单只编辑单页签，其余页签的卡片已合并展示；保存前请留意页签结构')
+  } else if (Array.isArray(ui.cards)) {
+    navCards = ui.cards
+  }
   form.ui = {
     order: ui.order || base.ui.order,
     category: ui.category || base.ui.category,
     title: ui.title || '',
-    cards: Array.isArray(ui.cards) && ui.cards.length ? ui.cards.map(cardFromSpec) : [baseCard()],
+    nav_id: navId,
+    nav_label: navLabel,
+    cards: navCards.length ? navCards.map(cardFromSpec) : [baseCard()],
   }
+  form.sourceCode = typeof spec.source === 'string' ? spec.source : ''
   const ver = spec.verification || {}
   form.verification = {
     notes: ver.notes || '',
@@ -1224,6 +1477,26 @@ async function analyze(showOk = true) {
     setErr(e, '校验或生成失败')
     if (showOk) ElMessage.error(errorMsg.value)
     return false
+  } finally {
+    analyzing.value = false
+  }
+}
+
+async function loadSkeleton() {
+  if (!(await validateMeta(true))) return
+  analyzing.value = true
+  errorMsg.value = ''
+  try {
+    const r = await Api.post('/api/v1/plugin-ide/analyze', { spec: buildSpec(false) })
+    if (!r || r.ok !== true) throw new Error((r && r.error) || '生成骨架失败')
+    const files = (r.data && r.data.files) || []
+    const cpp = files.find((f) => /\/[^/]+\.cpp$/.test(f.path || ''))
+    if (!cpp) throw new Error('没有生成 C++ 源码')
+    form.sourceCode = cpp.content || ''
+    ElMessage.success('已载入当前骨架，可在此基础上补充业务逻辑')
+  } catch (e) {
+    setErr(e, '载入骨架失败')
+    ElMessage.error(errorMsg.value)
   } finally {
     analyzing.value = false
   }
@@ -1325,7 +1598,7 @@ function aiGenerate() {
     runAi('generate')
     return
   }
-  ElMessageBox.confirm('AI 会按描述重填当前表单的元数据、需求、ops 与界面，未保存的修改会被覆盖。',
+  ElMessageBox.confirm('AI 会按描述重填当前表单的元数据、需求、ops、界面与实现源码，未保存的修改会被覆盖。',
     'AI 生成完整方案', { type: 'warning', confirmButtonText: '继续生成', cancelButtonText: '取消' })
     .then(() => runAi('generate'))
     .catch(() => {})
@@ -1490,6 +1763,7 @@ onMounted(async () => {
 .w120 { width: 120px; }
 .w140 { width: 140px; }
 .w220 { width: 220px; }
+.col-num { width: 170px; }
 .op-card { margin-bottom: 10px; border-radius: 8px; }
 .ide-unit-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sub-list { margin-top: 8px; border-top: 1px dashed var(--el-border-color-lighter); padding-top: 8px; }
@@ -1501,6 +1775,12 @@ onMounted(async () => {
 .preview-desc { margin-bottom: 10px; }
 .ide-collapse { margin-top: 8px; }
 .file-title { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ide-source-edit { display: block; margin-top: 6px; }
+.ide-source-edit :deep(.el-textarea__inner) {
+  font-family: var(--el-font-family-mono, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+}
 .ide-code {
   margin: 0;
   padding: 10px;
@@ -1536,7 +1816,7 @@ onMounted(async () => {
   .ide-top-actions { width: 100%; }
   .ide-top-actions .el-button { flex: 1; margin-left: 0; }
   .form-grid { grid-template-columns: 1fr; }
-  .w120, .w140, .w220, .proj-kind { width: 100%; }
+  .w120, .w140, .w220, .col-num, .proj-kind { width: 100%; }
   .ide-actions .spacer { display: none; }
   .ide-actions .el-button { flex: 1 1 auto; margin-left: 0; }
   .ide-code { font-size: 11px; }

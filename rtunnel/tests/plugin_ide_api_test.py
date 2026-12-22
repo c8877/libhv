@@ -295,7 +295,7 @@ def main():
         check("relay/client no root_call/stream", ab_r.get("root_call") is False and ab_r.get("stream") is False and
               ab_c.get("root_call") is False and ab_c.get("stream") is False, str(ab_r) + str(ab_c))
         cards = [c.get("type") for c in data.get("cards", [])]
-        check("card types 5", set(cards) == {"kv", "form", "table", "text", "actions"}, str(cards))
+        check("card types 7", set(cards) == {"kv", "form", "table", "text", "actions", "fs", "console"}, str(cards))
         lim = data.get("limits", {})
         check("limits", lim.get("ops_max") == 20 and lim.get("cards_max") == 20, str(lim))
         r = sv.req("GET", "/api/v1/plugin-ide/hosts")
@@ -340,6 +340,134 @@ def main():
             mj = {}
         check("plugin-model.json valid", mj.get("kind") == "agent" and
               (mj.get("plugin") or {}).get("id") == "demo-hello", str(mj)[:200])
+        old_nav = (mj.get("ui") or {}).get("nav") or []
+        check("old ui.cards normalizes to single nav tab",
+              len(old_nav) == 1 and old_nav[0].get("id") == "main" and old_nav[0].get("label") == "功能" and
+              len(old_nav[0].get("cards") or []) == 2, str(old_nav)[:240])
+
+        # 2.1) 扩展卡片：多页签 ui.nav、表格行选择/列扩展、fs/console、实现源码覆盖
+        SRC = ('#include "rt_plugin.h"\nextern "C" int rt_plugin_entry(const rt_plugin_api* a) { return 0; }\n'
+               'RT_PLUGIN_INVOKE(runPlugin, "demo 插件执行失败")\n')
+        ext = mk_spec(plugin_type=ptype, category=cat)
+        ext["ui"] = {
+            "title": "存储", "category": "快照", "order": 90,
+            "nav": [
+                {"id": "files", "label": "文件", "cards": [
+                    {"id": "storage-mounts", "type": "table", "title": "挂载点",
+                     "load": "list_items", "data_path": "items", "refresh_ms": 15000,
+                     "empty": "没有挂载点", "select": "single", "select_key": "mount",
+                     "auto_select": True, "hide_empty_columns": True, "filter": "select",
+                     "search": {"placeholder": "筛选"}, "facets": [{"key": "fstype", "label": "类型"}],
+                     "actions": [{"label": "刷新", "op": "list_items", "danger": False}],
+                     "columns": [
+                         {"key": "mount", "label": "挂载点", "format": "mono", "min_width": 160,
+                          "width": 200, "warn_at": 80, "danger_at": 90, "align": "right",
+                          "sortable": True, "phone_hide": True, "phone_width": 120, "filler": True},
+                         {"key": "use_pct", "label": "使用率", "format": "progress", "warn_at": 85,
+                          "danger_at": 95, "sortable": True},
+                     ]},
+                    {"id": "storage-files", "type": "fs", "title": "文件管理",
+                     "sub": "点击挂载点切换", "path_from_sel": "mount", "span": 2},
+                ]},
+                {"id": "diag", "label": "诊断", "cards": [
+                    {"id": "diag-console", "type": "console", "title": "诊断控制台",
+                     "load": "list_items", "submit": "do_thing", "submit_text": "执行",
+                     "result_path": "items", "result_title": "输出", "empty": "暂无输出",
+                     "fields": [{"key": "limit", "label": "条数", "type": "number"}],
+                     "presets": [{"label": "前 10 条", "params": {"limit": 10}},
+                                 {"label": "默认", "set": {"limit": 20}}]},
+                    {"id": "summary", "type": "kv", "title": "概览", "load": "list_items",
+                     "label_width": 120, "items": [{"label": "条目", "key": "total"}]},
+                    {"id": "form1", "type": "form", "title": "执行", "submit": "do_thing",
+                     "display": "drawer", "trigger": "执行写入", "columns": 2,
+                     "fields": [{"key": "limit", "label": "条数", "type": "number", "required": False}]},
+                    {"id": "act1", "type": "actions", "title": "操作",
+                     "items": [{"label": "写入", "op": "do_thing", "confirm": "确认执行？",
+                                "success": "已执行"}]},
+                ]},
+            ],
+        }
+        ext["source"] = SRC
+        r = s1.req("POST", "/api/v1/plugin-ide/analyze", {"spec": ext})
+        ej = r.json or {}
+        ed = ej.get("data", {})
+        e_spec = ed.get("spec", {})
+        e_nav = (e_spec.get("ui") or {}).get("nav") or []
+        e_files = ed.get("files", [])
+        e_cpp = next((f.get("content", "") for f in e_files if f["path"].endswith("demo-hello.cpp")), "")
+        e_model = next((json.loads(f.get("content", "{}")) for f in e_files
+                        if f["path"].endswith("spec/plugin-model.json")), {})
+        e_cards = (e_model.get("ui") or {}).get("cards") or []
+        e_tbl = next((c for c in e_cards if c.get("id") == "storage-mounts"), {})
+        e_fs = next((c for c in e_cards if c.get("id") == "storage-files"), {})
+        e_con = next((c for c in e_cards if c.get("id") == "diag-console"), {})
+        e_col0 = (e_tbl.get("columns") or [{}])[0]
+        check("analyze extended cards 200", r.status == 200 and ej.get("ok") is True, (r.status, r.body[:240]))
+        check("ui.nav two tabs normalized",
+              [(t.get("id"), t.get("label")) for t in e_nav] == [("files", "文件"), ("diag", "诊断")] and
+              len((e_model.get("ui") or {}).get("nav") or []) == 2 and len(e_cards) == 6,
+              str(e_nav)[:240])
+        check("table selection and extras normalized",
+              e_tbl.get("select") == "single" and e_tbl.get("select_key") == "mount" and
+              e_tbl.get("auto_select") is True and e_tbl.get("hide_empty_columns") is True and
+              e_tbl.get("empty") == "没有挂载点" and e_tbl.get("filter") == "select" and
+              isinstance(e_tbl.get("search"), dict) and len(e_tbl.get("facets") or []) == 1 and
+              len(e_tbl.get("actions") or []) == 1, str(e_tbl)[:320])
+        check("table column extras normalized",
+              e_col0.get("min_width") == 160 and e_col0.get("width") == 200 and
+              e_col0.get("warn_at") == 80 and e_col0.get("danger_at") == 90 and
+              e_col0.get("align") == "right" and e_col0.get("sortable") is True and
+              e_col0.get("phone_hide") is True and e_col0.get("phone_width") == 120 and
+              e_col0.get("filler") is True, str(e_col0)[:280])
+        check("fs card normalized", e_fs.get("type") == "fs" and e_fs.get("path_from_sel") == "mount" and
+              e_fs.get("span") == 2, str(e_fs)[:240])
+        check("console card normalized", e_con.get("type") == "console" and e_con.get("load") == "list_items" and
+              e_con.get("submit") == "do_thing" and e_con.get("result_path") == "items" and
+              e_con.get("result_title") == "输出" and len(e_con.get("fields") or []) == 1 and
+              len(e_con.get("presets") or []) == 2 and e_con.get("empty") == "暂无输出", str(e_con)[:320])
+        check("source overrides generated cpp", e_cpp == SRC and e_spec.get("source") == SRC,
+              (len(e_cpp), len(SRC)))
+
+        # fs path_from_sel 对象形式 + source 校验 + 多页签/console 校验失败
+        ext_obj = mk_spec(plugin_type=ptype, category=cat)
+        ext_obj["ui"] = {"title": "x", "nav": [{"id": "main", "label": "功能", "cards": [
+            {"id": "fs1", "type": "fs", "title": "文件", "path_from_sel": {"field": "mount"}}]}]}
+        rr = s1.req("POST", "/api/v1/plugin-ide/analyze", {"spec": ext_obj})
+        fs_norm = (((((rr.json or {}).get("data") or {}).get("spec") or {}).get("ui") or {})
+                   .get("nav") or [{}])[0].get("cards", [{}])[0]
+        check("fs path_from_sel object normalized", rr.status == 200 and
+              fs_norm.get("path_from_sel") == {"field": "mount"}, (rr.status, str(fs_norm)[:200]))
+
+        def bad_spec(name, mutate, substr=""):
+            sp = mk_spec(plugin_type=ptype, category=cat)
+            mutate(sp)
+            rr = s1.req("POST", "/api/v1/plugin-ide/analyze", {"spec": sp})
+            ok = rr.status == 400 and bool((rr.json or {}).get("error"))
+            if substr:
+                ok = ok and substr in (rr.body or "")
+            check(name, ok, (rr.status, rr.body[:200]))
+        bad_spec("reject source missing entry", lambda x: x.update({"source": "int rt_plugin_invoke(){}"}),
+                 "rt_plugin_entry")
+        bad_spec("reject source missing invoke", lambda x: x.update({"source": "int rt_plugin_entry(){}"}),
+                 "rt_plugin_invoke")
+        bad_spec("reject source non-string", lambda x: x.update({"source": 123}), "source")
+        bad_spec("reject table bad select",
+                 lambda x: x["ui"]["cards"].append({"id": "t1", "type": "table", "title": "表",
+                                                    "load": "list_items", "select": "many",
+                                                    "columns": [{"key": "a", "label": "A"}]}),
+                 "select")
+        bad_spec("reject console without load/submit",
+                 lambda x: x["ui"]["cards"].append({"id": "c1", "type": "console", "title": "控制台"}),
+                 "load 或 submit")
+        bad_spec("reject duplicate nav id",
+                 lambda x: x["ui"].update({"nav": [
+                     {"id": "main", "label": "A", "cards": x["ui"]["cards"][:1]},
+                     {"id": "main", "label": "B", "cards": x["ui"]["cards"][1:2]}]}), "页签 id 重复")
+        bad_spec("reject nav over 8 tabs",
+                 lambda x: x["ui"].update({"nav": [
+                     {"id": "t%d" % i, "label": "T%d" % i,
+                      "cards": [x["ui"]["cards"][0]] if i == 0 else []} for i in range(9)]}),
+                 "最多 8 个")
 
         # 3) analyze 校验失败与警告
         def bad(name, mutate, substr=""):
@@ -581,9 +709,13 @@ def main():
         sys_msg = next((m.get("content", "") for m in ok_call.get("messages", []) if m.get("role") == "system"), "")
         check("AI system prompt requires spec json", "summary" in sys_msg and "notes" in sys_msg and "spec" in sys_msg,
               sys_msg[:120])
+        check("AI system prompt includes fs/console and table extensions",
+              "fs" in sys_msg and "console" in sys_msg and "path_from_sel" in sys_msg and
+              "select_key" in sys_msg and "warn_at" in sys_msg, sys_msg[:200])
 
         # refine：带上 current_spec，保留原 id，kind_hint 取 current.kind
         cur_spec = mk_spec(pid="my-draft", kind="relay", plugin_type=ptype, category=cat)
+        cur_spec["source"] = SRC
         CALLS.clear()
         r = ai_call({"mode": "refine", "intent": "补充界面说明", "spec": cur_spec})
         aj = r.json or {}
@@ -591,6 +723,9 @@ def main():
         check("AI refine 200 keeps id", r.status == 200 and adata.get("mode") == "refine" and
               (adata.get("spec") or {}).get("plugin", {}).get("id") == "my-draft" and
               (adata.get("spec") or {}).get("kind") == "relay", (r.status, r.body[:300]))
+        check("AI refine preserves current source when model omits it",
+              (adata.get("spec") or {}).get("source") == SRC,
+              str((adata.get("spec") or {}).get("source", ""))[:120])
         rf_call = CALLS[-1] if CALLS else {}
         rf_user = next((m.get("content", "") for m in rf_call.get("messages", []) if m.get("role") == "user"), "")
         try:

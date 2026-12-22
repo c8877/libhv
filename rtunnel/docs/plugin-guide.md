@@ -247,7 +247,16 @@ rtunnel_add_plugin(agent demo-hello)
    安装/调用入口、权限、能力（`root_call` / `stream` 仅 Agent 支持）与默认元数据；切换页签即选用宿主，
    默认元数据与能力边界会一起切换。
 2. 按 5 步表单填写：宿主与元数据 → 需求分析 → 功能建模（ops 与能力声明）→ 界面建模
-   （卡片类型 kv/form/table/text/actions）→ 生成与下载（验证场景/备注）。
+   （卡片类型 kv/form/table/text/actions/fs/console，页签 ID 与名称）→ 生成与下载（实现源码、
+   验证场景/备注）。
+   - 界面建模支持表格行选择（`select single|multi`、`select_key`、`auto_select`、`empty`）
+     与列宽/阈值（`width/min_width/warn_at/danger_at`）；`fs` 卡片复用宿主文件管理，填
+     `path_from_sel` 指向上方表格的 `select_key` 字段即可点击挂载点切换根目录；`console`
+     卡片绑定 `load` 或 `submit` 输出日志/命令结果。多页签 `ui.nav` 项目载入表单时只编辑
+     首页签并弹提示，其余页签合并展示（完整结构可在项目包里的 `spec/plugin-model.json` 维护）。
+   - 步骤 5 的「生成与下载」提供「实现源码（可选）」：留空会生成每个 op 为占位的 ABI 3 骨架；
+     要直接交付可运行插件，点「载入当前骨架」取得当前规格的骨架再补全业务逻辑，或粘贴完整
+     实现。下载包里的 `plugins/<kind>/<id>/<id>.cpp` 会使用这份源码。
 3. 点「生成预览」查看风险等级/权限矩阵/数据流/验证清单/警告和各文件全文；点「保存草稿」
    存入「我的项目」（搜索、分页、载入、下载、删除），再点「下载项目包」得到
    `<id>-plugin-ide-<version>.tar.gz`。
