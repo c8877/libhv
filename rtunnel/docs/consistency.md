@@ -1093,3 +1093,20 @@ PY
   审计、畸形 JSON 不崩溃）；UI 套件 `admin/plugin-ide`（64 项，记录 `rtunnel/tests/ui/admin/plugin-ide.js`，
   登记 `run-ui.sh`）；生成 `demo-hello` 项目包后执行 `scripts/apply-to-libhv.sh` + `scripts/verify.sh x86_64`
   实测构建并 lint 通过（验证后已移除临时插件源与产物）；`npm run check:docs/check:ui/build` 通过。
+
+## 2026-12-23 插件 IDE AI 辅助开发
+
+- **复用现有 AI 能力，不另建模型客户端**：`api_plugin_ide.cpp` 的 `POST /api/v1/plugin-ide/ai`
+  复用 `ai/ai_internal.hpp` 的 `loadAiProfile`（按账号模型配置与密钥隔离）、`aiModelJson`
+  （OpenAI 兼容调用）、`clampText` 与 `aiAudit`，路由沿用 `onRouteAsync` 异步作业与
+  `sendIfRunning` 回写；需要 `plugin.read` + `ai.chat`，未配置模型 503、上游错误 502。
+- **方案校验单点仍在 `plugin_ide.cpp`**：模型返回的 `spec` 先过 `normalizeSpec`，失败把具体
+  校验原因回传模型重试一次（截断提高预算并要求精简完整 JSON），仍不通过 422；成功返回规范化
+  `spec/analysis/summary/notes/mode`，写审计 `plugin.ide.ai`。前端 `PluginIdePane.vue` 只提供
+  AI 需求输入/示例/生成与完善按钮/覆盖确认/结果提示并调用 `applySpec` 回填，不复制校验规则，
+  不自动保存草稿。
+- **验收**：`plugin_ide_api_test.py`（121 项，含 AI 403/503/400/generate/refine/校验重试/两次
+  非法 422/上游 502/审计 `plugin.ide.ai`）；UI 套件 `admin/plugin-ide`（85 项，mock
+  `/api/v1/plugin-ide/ai` 覆盖失败提示、生成回填、预览直达、完善草稿携带当前 spec、覆盖确认、
+  新建清空、手机端 AI 卡片不溢出）；桌面与手机端截图逐张审阅并修正输入框字数统计与占位文案重叠；
+  `npm run check:ui`、`npm run check:docs`（路由/文档 254 条对齐）、`npm run build` 通过。

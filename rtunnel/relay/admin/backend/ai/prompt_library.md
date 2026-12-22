@@ -202,6 +202,12 @@
   relay（管理面同进程，无 root/流式，`plugin.read/write`）；client（本机，无 root/流式，
   `--plugin-dir` 默认 `~/.rtunnel/plugins`）。切换宿主自动套用默认元数据并关闭非 agent 的
   `root_call`/`stream`。
+- AI 辅助开发：顶部卡片输入自然语言需求（3 条示例），「AI 生成完整方案」调用
+  `POST /api/v1/plugin-ide/ai`（复用当前账号的模型配置，后端把启用字典/宿主能力当上下文，
+  强制过 IDE 校验且失败带原因重试一次），成功回填 5 步表单并展示摘要/假设说明/方案提示，
+  点「查看生成预览」直达结果；「AI 完善当前草稿」基于现有 spec 增改，已有草稿重新生成先确认
+  覆盖；AI 只回填不保存草稿，需要 `plugin.read`+`ai.chat` 且已配置模型（未配置 503、方案仍
+  不合法 422、上游错误 502），写审计 `plugin.ide.ai`。
 - 5 步表单：宿主与元数据 → 需求分析 → 功能建模 ops → 界面建模卡片（kv/form/table/text/actions）
   → 生成与下载（验证场景/备注）。点「生成预览」输出风险/权限/数据流/验证清单/警告和 12 个文件，
   保存草稿后点「下载项目包」得 `<id>-plugin-ide-<version>.tar.gz`（含 `AGENTS.md`、`docs/01..04`、
@@ -210,10 +216,11 @@
   接入并注册 `rtunnel_add_plugin(<kind> <id>)`，再 `LIBHV_ROOT=<libhv-root> bash scripts/verify.sh <arch>`
   构建 + lint；IDE 不编译/不运行/不自动发布，业务逻辑仍由开发者在本地或编码 Agent 实现后走现有
   发布通道。
-- 接口（`/api/v1/plugin-ide/*`）：GET `hosts`、POST `analyze`；GET/POST `projects`；
+- 接口（`/api/v1/plugin-ide/*`）：GET `hosts`、POST `analyze`、POST `ai`；GET/POST `projects`；
   GET/PATCH/DELETE `projects/:id`；GET `projects/:id/download`（`application/gzip` 附件、
-  `X-Package-SHA256`）。写接口审计 `plugin.ide.create/update/delete/download`；校验失败 400、
-  越权 403、不存在 404。生成逻辑唯一的实现在后端 `plugin_ide.cpp`，前端只表单与预览。
+  `X-Package-SHA256`）。写接口审计 `plugin.ide.create/update/delete/download/ai`；校验失败 400、
+  越权 403、不存在 404、AI 未配置模型 503/上游 502/模型方案不合规 422。生成逻辑唯一的实现在
+  后端 `plugin_ide.cpp`，前端只表单与预览。
 - 提示与常见问题：警告可能包含写 op 未绑定 form/actions 卡片、非 Agent 使用 root_call/流式、
   publisher 仍是 official、需求目标/验收为空；这些不阻止生成但建议先补全。保存按钮灰/提示无权限
   → 账号缺 `plugin.publish` 或 `plugin.write`；无法下载 → 先保存草稿且需是所有者或管理员；

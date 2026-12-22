@@ -9,9 +9,11 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _cands = [os.path.join(ROOT, p) for p in ("build_static/bin/rtunnel-relay", "build/bin/rtunnel-relay")]
@@ -23,6 +25,90 @@ RLY = 19346
 BASE = "http://127.0.0.1:%d" % PORT
 
 FAILS = []
+CALLS = []
+STATE = {"ptype": "", "cat": ""}
+
+
+class FakeModel(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, obj):
+        data = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _reply(self, content):
+        self._send(200, {"choices": [{"message": {"role": "assistant", "content": content},
+                                      "finish_reason": "stop"}]})
+
+    def _spec(self, **kw):
+        sp = mk_spec(pid="ai-log-viewer", kind="agent",
+                     plugin_type=STATE["ptype"], category=STATE["cat"], **kw)
+        sp["plugin"]["publisher"] = ""
+        return sp
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(n).decode() or "{}")
+        CALLS.append(body)
+        msgs = body.get("messages", [])
+        model = body.get("model", "")
+        if model == "fail-model":
+            self._send(400, {"error": {"message": "model not found"}})
+            return
+        joined = json.dumps(msgs, ensure_ascii=False)
+        last_user = ""
+        for m in msgs:
+            if m.get("role") == "user":
+                last_user = m.get("content", "")
+        payload = {}
+        try:
+            payload = json.loads(last_user)
+        except Exception:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+
+        def out(spec_obj, summary="已生成日志查看插件方案", notes=None):
+            return json.dumps({
+                "summary": summary,
+                "notes": notes if notes is not None else ["默认按 Agent 插件设计，可继续在表单里调整"],
+                "spec": spec_obj,
+            }, ensure_ascii=False)
+
+        if "一直坏" in joined:
+            bad = self._spec()
+            bad["ops"] = []
+            self._reply(out(bad))
+            return
+        if "一直无JSON" in joined:
+            self._reply("抱歉，我无法按这个要求生成方案。")
+            return
+        if "先坏后好" in joined:
+            if "未通过插件 IDE 校验" in last_user:
+                self._reply(out(self._spec()))
+            else:
+                bad = self._spec()
+                bad["kind"] = "desktop"
+                self._reply(out(bad))
+            return
+        if payload.get("mode") == "refine":
+            sp = self._spec()
+            cur = payload.get("current_spec") or {}
+            if isinstance(cur, dict) and isinstance(cur.get("plugin"), dict) and cur["plugin"].get("id"):
+                sp["plugin"]["id"] = cur["plugin"]["id"]
+            if isinstance(cur, dict) and cur.get("kind"):
+                sp["kind"] = cur["kind"]
+            sp["plugin"]["description"] = "AI 完善后的描述"
+            self._reply(out(sp, summary="已按草稿完善方案"))
+            return
+        self._reply(out(self._spec()))
 
 def check(name, cond, detail=""):
     if cond:
@@ -150,6 +236,9 @@ def main():
     if os.path.isdir(files):
         shutil.rmtree(files)
     os.makedirs(files, exist_ok=True)
+    model = ThreadingHTTPServer(("127.0.0.1", 0), FakeModel)
+    model_port = model.server_address[1]
+    threading.Thread(target=model.serve_forever, daemon=True).start()
     logf = open(os.path.join(LOG, "relay.log"), "w")
     proc = subprocess.Popen(
         [RELAY, "--host", "127.0.0.1", "--port", str(RLY),
@@ -186,6 +275,7 @@ def main():
         ptype = types[0]
         cat = next((c for c, t in cats if t == ptype), cats[0][0] if cats else "other")
         mismatch_cat = next((c for c, t in cats if t != ptype), None) or "__bad__"
+        STATE["ptype"], STATE["cat"] = ptype, cat
 
         # 1) hosts（三宿主目录 + 卡片类型 + 限制）
         r = adm.req("GET", "/api/v1/plugin-ide/hosts", headers=bearer(atk_root))
@@ -437,9 +527,109 @@ def main():
         r = s1.req("DELETE", "/api/v1/plugin-ide/projects/%d" % pid)
         check("delete missing 404", r.status == 404, (r.status, r.body[:160]))
 
+        # 8.5) AI 辅助：权限、缺模型、校验重试、refine、上游错误
+        CALLS.clear()
+        r = s1.req("POST", "/api/v1/plugin-ide/ai", {"mode": "generate", "intent": "正常日志插件"})
+        check("AI no ai.chat -> 403", r.status == 403 and "ai.chat" in (r.body or ""), (r.status, r.body[:200]))
+        r = adm.req("POST", "/api/v1/plugin-ide/ai", {"mode": "generate", "intent": "正常日志插件"},
+                    headers=bearer(atk_root))
+        check("AI unconfigured -> 503", r.status == 503 and bool((r.json or {}).get("error")),
+              (r.status, r.body[:200]))
+        r = adm.req("PUT", "/api/v1/ai/config", {
+            "provider": "custom", "endpoint": "http://127.0.0.1:%d/v1" % model_port, "model": "fake-model",
+        }, headers=bearer(atk_root))
+        check("AI config saved", r.status == 200, (r.status, r.body[:200]))
+        r = adm.req("PUT", "/api/v1/ai/key", {"key": "sk-ide-test-123456"}, headers=bearer(atk_root))
+        check("AI key saved", r.status == 200, (r.status, r.body[:200]))
+
+        def ai_call(body):
+            return adm.req("POST", "/api/v1/plugin-ide/ai", body, headers=bearer(atk_root))
+        r = ai_call({"mode": "generate"})
+        check("AI generate missing intent 400", r.status == 400, (r.status, r.body[:160]))
+        r = ai_call({"mode": "refine", "intent": "优化"})
+        check("AI refine missing spec 400", r.status == 400, (r.status, r.body[:160]))
+        r = ai_call({"mode": "magic", "intent": "x"})
+        check("AI invalid mode 400", r.status == 400, (r.status, r.body[:160]))
+
+        CALLS.clear()
+        r = ai_call({"mode": "generate", "intent": "正常日志插件", "kind": "agent"})
+        aj = r.json or {}
+        adata = aj.get("data", {})
+        check("AI generate 200", r.status == 200 and aj.get("ok") is True and aj.get("model") == "fake-model",
+              (r.status, r.body[:300]))
+        check("AI generate normalized spec", adata.get("mode") == "generate" and
+              (adata.get("spec") or {}).get("plugin", {}).get("id") == "ai-log-viewer" and
+              (adata.get("spec") or {}).get("plugin", {}).get("publisher") == "official",
+              str((adata.get("spec") or {}).get("plugin", {}))[:200])
+        check("AI generate warns publisher default",
+              any("publisher" in w for w in (adata.get("analysis") or {}).get("warnings", [])),
+              str((adata.get("analysis") or {}).get("warnings", []))[:200])
+        check("AI generate has analysis/summary/notes", isinstance(adata.get("analysis"), dict) and
+              bool(adata.get("summary")) and isinstance(adata.get("notes"), list) and
+              len(adata.get("notes", [])) >= 1, str(adata)[:300])
+        ok_call = CALLS[-1] if CALLS else {}
+        ok_user = next((m.get("content", "") for m in ok_call.get("messages", []) if m.get("role") == "user"), "")
+        try:
+            ok_payload = json.loads(ok_user)
+        except Exception:
+            ok_payload = {}
+        check("AI prompt sends taxonomy/hosts/limits",
+              ok_call.get("max_tokens") == 6144 and
+              isinstance(ok_payload.get("taxonomy"), dict) and
+              len(ok_payload.get("taxonomy", {}).get("types", [])) >= 1 and
+              len(ok_payload.get("hosts", [])) == 3 and "limits" in ok_payload, str(ok_payload)[:300])
+        sys_msg = next((m.get("content", "") for m in ok_call.get("messages", []) if m.get("role") == "system"), "")
+        check("AI system prompt requires spec json", "summary" in sys_msg and "notes" in sys_msg and "spec" in sys_msg,
+              sys_msg[:120])
+
+        # refine：带上 current_spec，保留原 id，kind_hint 取 current.kind
+        cur_spec = mk_spec(pid="my-draft", kind="relay", plugin_type=ptype, category=cat)
+        CALLS.clear()
+        r = ai_call({"mode": "refine", "intent": "补充界面说明", "spec": cur_spec})
+        aj = r.json or {}
+        adata = aj.get("data", {})
+        check("AI refine 200 keeps id", r.status == 200 and adata.get("mode") == "refine" and
+              (adata.get("spec") or {}).get("plugin", {}).get("id") == "my-draft" and
+              (adata.get("spec") or {}).get("kind") == "relay", (r.status, r.body[:300]))
+        rf_call = CALLS[-1] if CALLS else {}
+        rf_user = next((m.get("content", "") for m in rf_call.get("messages", []) if m.get("role") == "user"), "")
+        try:
+            rf_payload = json.loads(rf_user)
+        except Exception:
+            rf_payload = {}
+        check("AI refine payload has current_spec/kind_hint",
+              rf_payload.get("mode") == "refine" and rf_payload.get("kind_hint") == "relay" and
+              (rf_payload.get("current_spec") or {}).get("plugin", {}).get("id") == "my-draft",
+              str(rf_payload)[:200])
+
+        # 首轮非法 → 带校验原因重试一次 → 成功
+        CALLS.clear()
+        r = ai_call({"mode": "generate", "intent": "先坏后好"})
+        check("AI retry after invalid spec succeeds", r.status == 200 and len(CALLS) == 2 and
+              "未通过插件 IDE 校验" in (CALLS[-1].get("messages", [{}])[-1].get("content", "")),
+              (r.status, len(CALLS), r.body[:200]))
+
+        # 两次都非法 / 始终无 JSON → 422
+        CALLS.clear()
+        r = ai_call({"mode": "generate", "intent": "一直坏"})
+        check("AI invalid twice -> 422", r.status == 422 and "未通过校验" in (r.body or "") and len(CALLS) == 2,
+              (r.status, len(CALLS), r.body[:200]))
+        CALLS.clear()
+        r = ai_call({"mode": "generate", "intent": "一直无JSON"})
+        check("AI no json twice -> 422", r.status == 422 and len(CALLS) == 2, (r.status, len(CALLS), r.body[:200]))
+
+        # 上游错误 → 502 且文案可读；恢复模型
+        r = adm.req("PUT", "/api/v1/ai/config", {"model": "fail-model"}, headers=bearer(atk_root))
+        check("AI switch fail model", r.status == 200, (r.status, r.body[:160]))
+        r = ai_call({"mode": "generate", "intent": "正常日志插件"})
+        check("AI upstream error -> 502", r.status == 502 and bool((r.json or {}).get("error")),
+              (r.status, r.body[:200]))
+        adm.req("PUT", "/api/v1/ai/config", {"model": "fake-model"}, headers=bearer(atk_root))
+
         # 9) 审计记录（内存 ring）
         r = adm.req("GET", "/api/v1/audit?limit=500", headers=bearer(atk_root))
-        for act in ("plugin.ide.create", "plugin.ide.update", "plugin.ide.delete", "plugin.ide.download"):
+        for act in ("plugin.ide.create", "plugin.ide.update", "plugin.ide.delete", "plugin.ide.download",
+                    "plugin.ide.ai"):
             check("audit has " + act, r.status == 200 and act in (r.body or ""), (r.status, act))
 
         # 10) 坏 JSON 创建不崩溃
@@ -454,6 +644,8 @@ def main():
             proc.wait(timeout=5)
         except Exception:
             proc.kill()
+        model.shutdown()
+        model.server_close()
     print("FAILURES:", len(FAILS), FAILS)
     return 1 if FAILS else 0
 

@@ -345,6 +345,7 @@ rtunnel-client plugin delete --id ID --version V --arch A [--kind K]
 | `GET/POST /api/v1/relay-plugins*` | relay 本机插件状态、schema/doc/call/install/action |
 | `rtunnel-client client-plugin*` | client 本机插件管理（install/list/load/call/doc/rollback 等） |
 | `GET /api/v1/plugin-ide/hosts`、`POST /api/v1/plugin-ide/analyze` | 宿主框架目录与表单规格分析预览（`plugin.read`） |
+| `POST /api/v1/plugin-ide/ai` | AI 生成/完善插件规格（`plugin.read`+`ai.chat`+本账号已配置模型，审计 `plugin.ide.ai`） |
 | `GET/POST /api/v1/plugin-ide/projects`、`GET/PATCH/DELETE .../projects/:id`、`GET .../download` | IDE 项目草稿 CRUD 与 tar.gz 下载（写操作需 `plugin.publish`/`plugin.write`；owner 或管理员可见） |
 
 所有接口的完整参数、响应与 curl 示例在管理台「接口文档」（`#/docs`，筛选分组 `plugin`）；新接口必须同步
@@ -382,12 +383,22 @@ rtunnel-client plugin delete --id ID --version V --arch A [--kind K]
 |---|---|---|
 | `GET /api/v1/plugin-ide/hosts` | `plugin.read` | 三类宿主能力/目录/默认值、卡片类型目录、数量上限 |
 | `POST /api/v1/plugin-ide/analyze` | `plugin.read` | 校验并返回规范化 spec、分析与 12 个文件预览（不落库） |
+| `POST /api/v1/plugin-ide/ai` | `plugin.read` + `ai.chat` | AI 生成/完善规范化 spec 与 analysis（需当前账号已配置模型；审计 `plugin.ide.ai`） |
 | `GET /api/v1/plugin-ide/projects?page=&page_size=&q=&kind=` | `plugin.read` | 列表分页 10；普通账号仅自己，管理员/`plugin.write` 可见全部 |
 | `POST /api/v1/plugin-ide/projects` | `plugin.publish` 或 `plugin.write` | 创建草稿（审计 `plugin.ide.create`） |
 | `GET /api/v1/plugin-ide/projects/:id` | `plugin.read` | 详情含 spec/analysis/files，owner 或管理员 |
 | `PATCH /api/v1/plugin-ide/projects/:id` | `plugin.publish` 或 `plugin.write` | 更新草稿（审计 `plugin.ide.update`） |
 | `DELETE /api/v1/plugin-ide/projects/:id` | `plugin.publish` 或 `plugin.write` | 删除草稿（审计 `plugin.ide.delete`） |
 | `GET /api/v1/plugin-ide/projects/:id/download` | `plugin.read` | `application/gzip` 附件 + `X-Package-SHA256`（审计 `plugin.ide.download`） |
+
+**AI 辅助（`POST /api/v1/plugin-ide/ai`）**
+
+复用 `ai/ai_internal.hpp` 的按账号模型配置与 `aiModelJson`（OpenAI 兼容），不另建模型客户端；
+`mode=generate|refine`，上下文带启用字典（type/category）、精简宿主目录与限制，`refine` 额外带
+`current_spec`。模型输出只接受包含 `spec` 的 JSON，并强制过 `pluginide::normalizeSpec` 校验：
+缺失/不合法会带着具体校验原因重试一次（输出截断时提高预算并要求精简完整输出），仍失败返回 422；
+上游错误 502；未配置模型 503；成功返回规范化 `spec/analysis/summary/notes/mode`。前端只回填
+表单并刷新预览，不自动保存草稿，写操作审计 `plugin.ide.ai`。
 
 **项目包结构**（根目录 `<id>/`，文件名 `<id>-plugin-ide-<version>.tar.gz`）
 
@@ -417,8 +428,10 @@ rtunnel-client plugin delete --id ID --version V --arch A [--kind K]
 - 归档复用 `pluginrepo::tarGz`，校验路径无 `..`/绝对路径且总计 ≤1MB；脚本模式 0755。
 
 **验收**：`python3 rtunnel/tests/plugin_ide_api_test.py`（宿主目录、分析与警告、项目 CRUD/分页/
-owner 隔离/权限、下载响应头与 tar 12 文件/权限、审计、坏 JSON 不崩溃）；UI 套件
-`run-ui.sh admin/plugin-ide`；生成示例项目后 `apply-to-libhv.sh` + `verify.sh` 可编译并 lint 通过。
+owner 隔离/权限、下载响应头与 tar 12 文件/权限、审计、坏 JSON 不崩溃；AI 权限 403/未配置 503/
+缺参数 400/generate 与 refine/校验失败重试/两次非法 422/上游 502/审计 `plugin.ide.ai`）；UI 套件
+`run-ui.sh admin/plugin-ide`（含 AI 卡片错误提示、生成回填与预览、完善草稿、覆盖确认、手机端
+不溢出）；生成示例项目后 `apply-to-libhv.sh` + `verify.sh` 可编译并 lint 通过。
 
 ## 12. 上线前检查清单 {#checklist}
 

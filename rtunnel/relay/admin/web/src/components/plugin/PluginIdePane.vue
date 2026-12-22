@@ -22,6 +22,46 @@
     <el-alert v-if="errorMsg" type="error" :title="errorMsg" show-icon class="ide-alert"
               @close="errorMsg = ''" />
 
+    <!-- AI 辅助：自然语言需求 → 校验后的完整 spec，回填 5 步表单并刷新预览 -->
+    <el-card shadow="never" class="ide-card ide-ai">
+      <template #header>
+        <div class="ide-card-head">
+          <span>AI 辅助开发</span>
+          <span class="muted">描述插件要做什么，AI 生成宿主、元数据、需求分析、ops 与界面卡片；回填后仍可逐项修改</span>
+        </div>
+      </template>
+      <el-input v-model="ai.intent" type="textarea" :rows="isPhone ? 3 : 2" resize="vertical"
+                :disabled="aiBusy"
+                placeholder="描述插件要做什么：例如列出设备日志文件，支持关键字筛选并查看最后 100 行"
+                maxlength="2000" show-word-limit />
+      <div class="ide-ai-examples">
+        <span class="muted">示例需求：</span>
+        <el-button v-for="ex in AI_EXAMPLES" :key="ex.label" link type="primary" size="small"
+                   :disabled="aiBusy" @click="ai.intent = ex.text">{{ ex.label }}</el-button>
+      </div>
+      <div class="ide-ai-actions">
+        <el-button type="primary" :loading="ai.generating" :disabled="aiBusy || !ai.intent.trim()"
+                   @click="aiGenerate">AI 生成完整方案</el-button>
+        <el-button :loading="ai.refining" :disabled="aiBusy || (!hasDraft && !ai.intent.trim())"
+                   @click="aiRefine">AI 完善当前草稿</el-button>
+        <el-button v-if="ai.ready" @click="step = 4">查看生成预览</el-button>
+        <span class="muted">生成只回填表单与预览，不会自动保存草稿</span>
+      </div>
+      <el-alert v-if="ai.error" type="error" show-icon :closable="false" class="ide-ai-alert"
+                :title="ai.error" />
+      <div v-if="ai.summary || ai.notes.length || ai.warnings.length" class="ide-ai-result">
+        <el-alert v-if="ai.summary" type="success" show-icon :closable="false" :title="ai.summary" />
+        <el-alert v-if="ai.notes.length" type="info" show-icon :closable="false"
+                  :title="'AI 假设与说明（' + ai.notes.length + '）'" class="ide-ai-alert">
+          <div v-for="(n, i) in ai.notes" :key="i" class="ide-ai-line">· {{ n }}</div>
+        </el-alert>
+        <el-alert v-if="ai.warnings.length" type="warning" show-icon :closable="false"
+                  :title="'方案提示（' + ai.warnings.length + '）'" class="ide-ai-alert">
+          <div v-for="(w, i) in ai.warnings" :key="i" class="ide-ai-line">· {{ w }}</div>
+        </el-alert>
+      </div>
+    </el-card>
+
     <!-- 三类宿主框架（仅第一步展示，页签切换即选用对应宿主） -->
     <el-card v-if="step === 0" shadow="never" class="ide-card">
       <template #header>
@@ -761,6 +801,18 @@ const detailPanels = ref([])
 const hasDraft = computed(() => !!projectId.value || !!(form.plugin.id || '').trim() ||
   !!(form.plugin.name || '').trim() || form.ops.length > 1 || form.ui.cards.length > 1)
 
+const AI_EXAMPLES = [
+  { label: '日志查看器', text: '做一个 Agent 插件：列出设备 /var/log 下的日志文件（文件名、大小、修改时间），支持关键字筛选，并查看选中文件最后 100 行。' },
+  { label: '评分报表', text: '做一个 Relay 插件：按插件类型统计已发布插件的评分分布，提供类型筛选与只读报表页面。' },
+  { label: 'SSH 主机列表', text: '做一个 Client 插件：读取本机 ~/.ssh/config 的主机别名、地址与端口，支持关键字搜索并以表格展示。' },
+]
+const ai = reactive({
+  intent: '', generating: false, refining: false,
+  summary: '', notes: [], warnings: [], error: '', ready: false,
+})
+const aiBusy = computed(() => ai.generating || ai.refining)
+
+
 const metaRules = {
   'plugin.id': [
     { required: true, message: '插件 ID 必填', trigger: 'blur' },
@@ -1147,6 +1199,8 @@ function resetForm() {
   detailPanels.value = []
   errorMsg.value = ''
   step.value = 0
+  ai.intent = ''
+  clearAiResult()
   if (metaRef.value) metaRef.value.clearValidate()
 }
 
@@ -1206,6 +1260,79 @@ async function saveProject() {
   } finally {
     saving.value = false
   }
+}
+
+
+function clearAiResult() {
+  ai.summary = ''
+  ai.notes = []
+  ai.warnings = []
+  ai.error = ''
+  ai.ready = false
+}
+function applyAiResult(d, mode) {
+  applySpec(d.spec || {})
+  ai.summary = d.summary || (mode === 'generate' ? 'AI 已生成完整方案' : 'AI 已完善当前方案')
+  ai.notes = Array.isArray(d.notes) ? d.notes : []
+  const an = d.analysis || {}
+  ai.warnings = Array.isArray(an.warnings) ? [...an.warnings] : []
+  ai.error = ''
+  ai.ready = true
+}
+async function runAi(mode) {
+  if (aiBusy.value) return
+  const intent = ai.intent.trim()
+  if (mode === 'generate' && !intent) {
+    ElMessage.warning('请先描述插件需求')
+    return
+  }
+  if (mode === 'refine' && !hasDraft.value && !intent) {
+    ElMessage.warning('当前还没有可完善的表单内容，请先填写或生成方案')
+    return
+  }
+  if (mode === 'generate') ai.generating = true
+  else ai.refining = true
+  ai.error = ''
+  try {
+    const body = { mode, intent, kind: form.kind }
+    if (mode === 'refine') body.spec = buildSpec()
+    const r = await Api.post('/api/v1/plugin-ide/ai', body)
+    if (!r || r.ok !== true) throw new Error((r && r.error) || 'AI 生成失败')
+    const d = r.data || {}
+    if (!d.spec || typeof d.spec !== 'object') throw new Error('AI 没有返回可用的方案')
+    applyAiResult(d, mode)
+    const ok = await analyze(false)
+    if (preview.value && preview.value.analysis && Array.isArray(preview.value.analysis.warnings)) {
+      ai.warnings = [...preview.value.analysis.warnings]
+    }
+    if (ok) ElMessage.success(mode === 'generate' ? 'AI 已生成方案并回填表单' : 'AI 已完善方案并回填表单')
+    else ElMessage.warning('AI 方案已回填表单，但预览生成未通过：' + errorMsg.value)
+  } catch (e) {
+    ai.error = (e && e.message) || String(e || 'AI 生成失败')
+    ElMessage.error(ai.error)
+  } finally {
+    ai.generating = false
+    ai.refining = false
+  }
+}
+function aiGenerate() {
+  if (aiBusy.value) return
+  if (!ai.intent.trim()) {
+    ElMessage.warning('请先描述插件需求')
+    return
+  }
+  if (!hasDraft.value) {
+    runAi('generate')
+    return
+  }
+  ElMessageBox.confirm('AI 会按描述重填当前表单的元数据、需求、ops 与界面，未保存的修改会被覆盖。',
+    'AI 生成完整方案', { type: 'warning', confirmButtonText: '继续生成', cancelButtonText: '取消' })
+    .then(() => runAi('generate'))
+    .catch(() => {})
+}
+function aiRefine() {
+  if (aiBusy.value) return
+  runAi('refine')
 }
 
 function downloadById(id) {
@@ -1279,6 +1406,7 @@ async function openProject(id) {
     setPreview({ spec: d.spec || {}, analysis: d.analysis || {}, files: d.files || [] })
     step.value = 0
     errorMsg.value = ''
+    clearAiResult()
     projects.open = false
     ElMessage.success('已载入项目：' + (projectName.value || ('#' + projectId.value)))
   } catch (e) {
@@ -1326,6 +1454,16 @@ onMounted(async () => {
 .ide-alert { margin: 0; }
 .ide-card { border-radius: 8px; }
 .ide-card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.ide-ai :deep(.el-textarea__inner) { padding-bottom: 24px; }
+.ide-ai-examples { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+.ide-ai-examples .el-button { margin-left: 0; padding: 0 4px; font-size: 12px; }
+.ide-ai-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.ide-ai-actions .muted { margin-left: 2px; }
+.ide-ai-result { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.ide-ai-alert { margin-top: 8px; }
+.ide-ai-result .ide-ai-alert { margin-top: 0; }
+.ide-ai-line { font-size: 12px; line-height: 1.6; white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
+
 .host-tabs :deep(.el-tabs__header) { margin-bottom: 10px; }
 .host-tabs :deep(.el-tabs__item) { font-size: 14px; }
 .host-pane-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
@@ -1402,5 +1540,7 @@ onMounted(async () => {
   .ide-actions .spacer { display: none; }
   .ide-actions .el-button { flex: 1 1 auto; margin-left: 0; }
   .ide-code { font-size: 11px; }
+  .ide-ai-actions .el-button { flex: 1 1 auto; margin-left: 0; }
+  .ide-ai-actions .muted { flex: 1 1 100%; margin-left: 0; }
 }
 </style>

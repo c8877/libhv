@@ -2652,6 +2652,18 @@ export const DOCS = [
     curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"spec":{"kind":"agent","plugin":{"id":"demo-hello","name":"示例","version":"0.1.0","description":"示例插件"},"ops":[{"name":"list_items","title":"列出条目","params":[],"returns":[{"key":"items","type":"array"}]}],"ui":{"cards":[{"id":"summary","type":"kv","title":"概览","load":"list_items","columns":2,"items":[{"label":"名称","key":"name"}]}]}}}' \\\n  "$RT/api/v1/plugin-ide/analyze"`,
   },
   {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugin-ide/ai', minRole: 'operator',
+    summary: '插件 IDE 的 AI 辅助：按自然语言生成/完善完整插件规格并返回分析结果',
+    params: [
+      { name: 'mode', in: 'body', desc: 'generate（从需求生成）或 refine（完善当前草稿），默认 generate' },
+      { name: 'intent', in: 'body', desc: '自然语言插件需求或补充要求，<=3000 字' },
+      { name: 'kind', in: 'body', desc: '倾向的宿主 agent/relay/client，仅作提示' },
+      { name: 'spec', in: 'body', desc: 'refine 时的当前草稿 spec' },
+    ],
+    note: '需要 plugin.read 与 ai.chat，且本账号已配置模型。模型输出经 plugin_ide 的 normalizeSpec 校验（不过会自动修正重试一次）；成功返回规范化 spec、analysis、summary、notes、mode，不自动保存草稿。写审计 plugin.ide.ai',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\n  -d '{"mode":"generate","intent":"做一个 Agent 插件，列出日志文件并查看最后 100 行"}' \\n  "$RT/api/v1/plugin-ide/ai"`,
+  },
+  {
     group: 'plugin', method: 'GET', path: '/api/v1/plugin-ide/projects', minRole: 'operator',
     summary: '插件 IDE 草稿项目列表（分页，普通账号仅自己；plugin.write/超管看全部）',
     params: [

@@ -192,6 +192,9 @@ typedef struct rt_host_api {
   `sub=guide|dev|ide`）。旧链接 `?view=developers|review|recommendations|taxonomy|guide|dev|ide`
   与 `?view=market&sub=...` 自动改写为新视图；详情页返回时回到对应 kind 页签；无权限视图
   （如无 `plugin.review` 访问 `view=review`）回退到插件市场并显示 `permNotice`。
+- 开发 · 插件 IDE 顶部提供「AI 辅助开发」卡片：自然语言需求（附 3 条示例）生成或完善完整 spec，
+  结果为规范化方案并回填 5 步表单、展示摘要/假设/方案提示，可直达生成预览；只回填不自动保存，
+  需 `ai.chat` 且本账号已配置模型。
 
 ### 3.2 页面结构（含开放平台视图）
 

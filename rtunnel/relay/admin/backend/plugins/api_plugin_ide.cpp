@@ -1,7 +1,9 @@
 // 插件 IDE：三类宿主框架目录、表单规格分析预览、项目草稿 CRUD 与项目包下载。
 #include "core/admin_server.hpp"
 #include "core/api_reply.hpp"
+#include "ai/ai_internal.hpp"
 #include "plugins/plugin_ide.hpp"
+#include "plugins/plugin_repo.hpp"
 #include "common/sha256.hpp"
 
 #include "cpputil/json.hpp"
@@ -82,6 +84,132 @@ long long projectId(const HttpContextPtr& ctx) {
     return atoll(ctx->param("id").c_str());
 }
 
+std::string ideAiTrim(const std::string& s) {
+    size_t a = 0, b = s.size();
+    while (a < b && (unsigned char)s[a] <= ' ') ++a;
+    while (b > a && (unsigned char)s[b - 1] <= ' ') --b;
+    return s.substr(a, b - a);
+}
+
+json parseIdeJson(const std::string& text) {
+    size_t a = text.find('{');
+    size_t b = text.rfind('}');
+    if (a == std::string::npos || b == std::string::npos || b <= a) return json::object();
+    json j = json::parse(text.substr(a, b - a + 1), nullptr, false);
+    return j.is_discarded() || !j.is_object() ? json::object() : j;
+}
+
+std::string ideAiDump(const json& j) {
+    return j.dump(-1, ' ', false, json::error_handler_t::replace);
+}
+
+// 启用字典 + 精简上下文：模型只能选这里给出的类型/分类；标签可参考已有标签但可新增。
+bool buildIdeAiContext(const AdminDeps& d, json& compact, pluginplatform::Taxonomy& tax) {
+    std::string tx;
+    if (!d.db->pluginTaxonomyJson(tx)) return false;
+    json tj = json::parse(tx, nullptr, false);
+    if (!tj.is_object()) return false;
+    compact = json::object();
+    json types = json::array(), cats = json::array(), tags = json::array();
+    if (tj.contains("types") && tj["types"].is_array()) {
+        for (const auto& t : tj["types"]) {
+            if (!t.is_object() || !jb(t, "enabled", true)) continue;
+            std::string key = js(t, "key");
+            if (key.empty()) continue;
+            tax.types.push_back(key);
+            types.push_back(json{{"key", key}, {"name", js(t, "name", key)},
+                                 {"description", js(t, "description")}});
+        }
+    }
+    if (tj.contains("categories") && tj["categories"].is_array()) {
+        for (const auto& c : tj["categories"]) {
+            if (!c.is_object() || !jb(c, "enabled", true)) continue;
+            std::string key = js(c, "key");
+            std::string tk = js(c, "type_key");
+            if (key.empty() || tk.empty()) continue;
+            tax.cat_type[key] = tk;
+            cats.push_back(json{{"key", key}, {"type_key", tk}, {"name", js(c, "name", key)},
+                                {"description", js(c, "description")}});
+        }
+    }
+    if (tj.contains("tags") && tj["tags"].is_array()) {
+        for (const auto& t : tj["tags"]) {
+            if (tags.size() >= 80) break;
+            if (!t.is_object()) continue;
+            std::string tag = js(t, "tag");
+            if (tag.empty()) continue;
+            tags.push_back(tag);
+        }
+    }
+    compact["types"] = types;
+    compact["categories"] = cats;
+    compact["tags"] = tags;
+    return true;
+}
+
+std::string ideAiSystemPrompt() {
+    return
+        "你是 rtunnel 插件 IDE 的方案设计助手。用户给出自然语言需求，你负责把它整理成一个完整、"
+        "可直接生成项目并通过插件 IDE 校验的插件规格（spec）。\n"
+        "只输出一个 JSON 对象，不要 markdown 代码块，不要前后解释。输出格式：\n"
+        "{\"summary\":\"中文摘要，<=80字\",\"notes\":[\"关键假设或需人工确认的事项，最多3条\"],\"spec\":{...}}\n\n"
+        "spec 必须完整包含以下字段（字段名和类型严格一致）：\n"
+        "{\n"
+        "  \"kind\": \"agent|relay|client\",\n"
+        "  \"plugin\": {\"id\":\"小写字母开头2-40位，仅a-z0-9_-\",\"name\":\"显示名\",\"version\":\"0.1.0\","
+        "\"arch\":\"all\",\"description\":\"<=500字\",\"publisher\":\"\",\"type\":\"taxonomy 里的类型 key\","
+        "\"category\":\"taxonomy 里属于该类型的分类 key\",\"tags\":[\"<=8个\"],\"keywords\":[\"<=16个\"],"
+        "\"license\":\"MIT\",\"host_min\":\"1.6.220\",\"default_enabled\":false,"
+        "\"changelog\":\"首个版本：...\"},\n"
+        "  \"requirements\": {\"background\":\"\",\"goal\":\"\",\"users\":\"\",\"inputs\":\"\",\"outputs\":\"\","
+        "\"non_goals\":\"\",\"constraints\":\"\",\"acceptance\":\"\",\"scenarios\":[\"...\"]},\n"
+        "  \"capabilities\": {\"root_call\":false,\"background\":false,\"persist_data\":false,\"stream\":false},\n"
+        "  \"ops\": [{\"name\":\"snake_case\",\"title\":\"中文标题\",\"description\":\"做什么\",\"write\":false,"
+        "\"timeout_ms\":9000,\"params\":[{\"name\":\"snake_case\",\"type\":\"string|number|boolean|select|array|object\","
+        "\"desc\":\"\",\"required\":false}],\"returns\":[{\"key\":\"snake_case\","
+        "\"type\":\"string|number|boolean|select|array|object\",\"desc\":\"\"}]}],\n"
+        "  \"ui\": {\"order\":100,\"category\":\"中文分组名（如 工具/运维/网络）\",\"title\":\"页面标题\",\"cards\":[...]},\n"
+        "  \"verification\": {\"notes\":\"\",\"scenarios\":[{\"name\":\"\",\"steps\":[\"...\"],\"expected\":\"\"}]}\n"
+        "}\n\n"
+        "规则：\n"
+        "1. 只能使用 context.taxonomy 里启用的 type 与 category key，且 category 必须归属该 type；"
+        "ui.category 是中文显示分组名，不是字典 key。\n"
+        "2. plugin.publisher 固定为空字符串 \"\"（发布前由用户选择自己所属的开发者），不要写 official 或杜撰 devkey；"
+        "plugin.id 不要用 demo-hello 之类常见占位名；plugin.description 写清能力与边界，<=500 字。\n"
+        "3. requirements 全部使用中文并有实质内容：background/goal/users/inputs/outputs/non_goals/constraints/"
+        "acceptance 都要填，scenarios 2-4 条业务场景；verification.scenarios 2-4 条，含 name/steps/expected。\n"
+        "4. ops 必须 1-6 个，覆盖需求但不要凑数；name 小写字母开头、a-z0-9_、<=40 位且互不重复；"
+        "title <=80 字，description <=500 字，timeout_ms 在 100-120000；params/returns 各 <=20，desc <=200 字。"
+        "只有会改变状态/写入数据/执行动作的 op 才写 write=true，纯查询写 false。"
+        "select 参数可以附加 options:[{\"label\":\"\",\"value\":\"\"}]。\n"
+        "5. ui.cards 1-4 张，id 小写字母开头、a-z0-9-、<=40 位且唯一，title <=80 字；每张卡片只能引用 ops 里已声明的 op：\n"
+        "   - kv: {\"id\":\"overview\",\"type\":\"kv\",\"title\":\"概览\",\"load\":\"<只读op>\",\"columns\":2,"
+        "\"items\":[{\"label\":\"名称\",\"key\":\"<返回字段名>\",\"format\":\"mono|tag|bytes|kbytes|duration|bool|percent|progress\"}]}；"
+        "items 至少 1 项，展示 load op 的返回字段。\n"
+        "   - table: {\"id\":\"list\",\"type\":\"table\",\"title\":\"列表\",\"load\":\"<只读op>\",\"data_path\":\"rows\","
+        "\"columns\":[{\"key\":\"name\",\"label\":\"名称\",\"format\":\"mono|tag|bytes|kbytes|duration|bool|percent|progress|ms|time\"}]}；"
+        "columns 至少 1 列，key 对应 load op 的返回字段。\n"
+        "   - form: {\"id\":\"run\",\"type\":\"form\",\"title\":\"执行\",\"submit\":\"<写op或带参读op>\","
+        "\"submit_text\":\"执行\",\"show_result\":true,\"result_title\":\"执行结果\",\"confirm\":\"可选\","
+        "\"fields\":[{\"key\":\"snake_case\",\"label\":\"\",\"type\":\"text|textarea|number|switch|select|radio|checkbox|date|time\","
+        "\"required\":false,\"hint\":\"\",\"options\":[{\"label\":\"\",\"value\":\"\"}]}]}；fields 至少 1 项，select/radio 必须给 options，"
+        "危险/破坏性操作必须写 confirm。\n"
+        "   - text: {\"id\":\"output\",\"type\":\"text\",\"title\":\"输出\",\"load\":\"<只读op>\",\"key\":\"<返回字段名>\","
+        "\"plain\":true,\"hide_when_empty\":true}\n"
+        "   - actions: {\"id\":\"ops\",\"type\":\"actions\",\"title\":\"操作\",\"items\":[{\"label\":\"\",\"op\":\"<写op>\","
+        "\"confirm\":\"\",\"danger\":false,\"params\":{}}]}；items 至少 1 项。\n"
+        "   展示数据用 kv/table/text 绑定只读 op；触发动作/提交用 form/actions 绑定对应 op。\n"
+        "6. capabilities：root_call 与 stream 只能用于 agent，且仅当需求明确要求 root 特权操作或流式传输时才为 true；"
+        "relay/client 一律 false，不要因为“可能有用”而打开。background 仅长任务/后台作业为 true；"
+        "persist_data 仅在需要把数据保存到插件 data_dir 时为 true。\n"
+        "7. 不要编造不存在的宿主 API：op 只描述输入、输出与业务效果；宿主提供的能力以 context.hosts 为准。\n"
+        "8. mode=generate：按 intent 全新设计；kind_hint 只是倾向，需求明显更适合其他宿主时可以调整，并在 notes 说明。\n"
+        "9. mode=refine：以 current_spec 为基础按 intent 增改；保留已存在的 id、name、op 名称与正确内容，"
+        "不要无故重命名或删除已有功能；补齐缺失字段、修正卡片与 op 绑定不一致、修正字典 key；"
+        "若 intent 为空则完善草稿（补全需求/验证/缺失界面，修正不一致）。\n"
+        "10. 宁简勿滥：不要为凑数添加无意义 op 或卡片；所有内容要适合直接落入表单供人继续编辑。";
+}
+
 void handleHosts(const AdminDeps& d, const HttpContextPtr& ctx) {
     (void)d;
     apiJson(ctx, json{{"ok", true}, {"data", pluginide::hostCatalog()}});
@@ -109,6 +237,191 @@ void handleAnalyze(const AdminDeps& d, const HttpContextPtr& ctx) {
     apiJson(ctx, json{{"ok", true},
                       {"data", json{{"spec", spec}, {"analysis", analysis},
                                     {"files", filesJson(files)}}}});
+}
+
+int handleIdeAi(const AdminDeps& d, const HttpContextPtr& ctx) {
+    if (!hasPermIn(d, "ai.chat")) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "需要 ai.chat 权限才能使用 AI 辅助开发");
+        return (int)ctx->response->status_code;
+    }
+    AdminActor snap = currentActorSnapshot();
+    AiProfile prof = loadAiProfile(*d.db, d.cfg->db_path, aiSubject(snap));
+    if (!prof.ready()) {
+        apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, prof.missing());
+        return (int)ctx->response->status_code;
+    }
+    json req = reqBodyObj(ctx);
+    std::string mode = ideAiTrim(reqStr(req, "mode", "generate"));
+    if (mode.empty()) mode = "generate";
+    if (mode != "generate" && mode != "refine") {
+        apiBad(ctx, "mode 只能是 generate 或 refine");
+        return (int)ctx->response->status_code;
+    }
+    std::string intent = clampText(ideAiTrim(reqStr(req, "intent")), 3000);
+    json current = req.contains("spec") && req["spec"].is_object() ? req["spec"] : json::object();
+    if (mode == "generate" && intent.empty()) {
+        apiBad(ctx, "请先描述插件需求（intent）");
+        return (int)ctx->response->status_code;
+    }
+    json currentDump = current;
+    if (mode == "refine" && current.empty()) {
+        apiBad(ctx, "完善当前方案需要提供 spec");
+        return (int)ctx->response->status_code;
+    }
+    if (currentDump.dump().size() > 80 * 1024) {
+        apiBad(ctx, "当前方案过大，请精简后再让 AI 优化");
+        return (int)ctx->response->status_code;
+    }
+    std::string kindHint = ideAiTrim(reqStr(req, "kind", "agent"));
+    if (mode == "refine") {
+        std::string sk = ideAiTrim(js(current, "kind"));
+        if (!sk.empty()) kindHint = sk;
+    }
+    if (!pluginrepo::validKind(kindHint)) kindHint = "agent";
+    if (intent.empty()) {
+        intent = "检查当前方案，补齐缺失的需求、操作、界面与验证内容，并修正不一致；保持原有意图与已填对的字段。";
+    }
+
+    json compactTax;
+    pluginplatform::Taxonomy taxCopy;
+    if (!buildIdeAiContext(d, compactTax, taxCopy)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取插件字典失败");
+        return (int)ctx->response->status_code;
+    }
+    json hosts = json::array();
+    const json& hc = pluginide::hostCatalog();
+    if (hc.contains("hosts") && hc["hosts"].is_array()) {
+        for (const auto& h : hc["hosts"]) {
+            if (!h.is_object()) continue;
+            hosts.push_back(json{{"kind", js(h, "kind")}, {"name", js(h, "name")},
+                                 {"host", js(h, "host")}, {"abilities", h.value("abilities", json::object())},
+                                 {"defaults", h.value("defaults", json::object())},
+                                 {"permissions", h.value("permissions", json::array())}});
+        }
+    }
+    json payload = json::object();
+    payload["mode"] = mode;
+    payload["kind_hint"] = kindHint;
+    payload["intent"] = intent;
+    payload["taxonomy"] = compactTax;
+    payload["hosts"] = hosts;
+    payload["limits"] = hc.value("limits", json::object());
+    if (mode == "refine") payload["current_spec"] = current;
+
+    json messages = json::array({
+        json{{"role", "system"}, {"content", ideAiSystemPrompt()}},
+        json{{"role", "user"}, {"content", ideAiDump(payload)}},
+    });
+    std::string endpoint = prof.endpoint;
+    std::string model = prof.model;
+    std::string key = prof.key;
+    bool insecure = prof.insecure;
+    std::string actor = currentActorLabel();
+    if (actor.empty()) actor = "anonymous";
+
+    if (!d.spawn([d, ctx, endpoint, key, model, insecure, messages, mode, taxCopy, actor, kindHint]() {
+            json msgs = messages;
+            int maxTok = 6144;
+            json finalSpec = json::object(), finalAnalysis = json::object(), finalOut = json::object();
+            std::string lastViolation;
+            bool got = false;
+            for (int attempt = 0; attempt < 2 && !got; ++attempt) {
+                json doc;
+                std::string err;
+                if (!aiModelJson(endpoint, key, model, msgs, maxTok, 0.2, 120, insecure, doc, err)) {
+                    json resp;
+                    resp["error"] = err;
+                    sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY, ideAiDump(resp));
+                    aiAudit(*d.audit, "ai:assistant|" + actor, "plugin.ide.ai", "plugin", "-",
+                            "error", clampText(err, 200), "");
+                    return;
+                }
+                std::string content, finish;
+                if (doc.contains("choices") && doc["choices"].is_array() && !doc["choices"].empty()) {
+                    json ch = doc["choices"][0];
+                    finish = ch.value("finish_reason", std::string());
+                    json msg = ch.contains("message") && ch["message"].is_object()
+                                   ? ch["message"] : json::object();
+                    if (msg.contains("content") && msg["content"].is_string())
+                        content = msg["content"].get<std::string>();
+                }
+                json out = parseIdeJson(content);
+                json rawSpec = out.contains("spec") && out["spec"].is_object()
+                                   ? out["spec"] : json::object();
+                if (rawSpec.empty() && out.contains("plugin") && out.contains("ops")) rawSpec = out;
+                if (rawSpec.empty()) {
+                    lastViolation = finish == "length" ? "模型输出被截断，未形成完整 JSON"
+                                                       : "模型没有返回可用的 spec 对象";
+                    if (attempt == 0) {
+                        if (finish == "length") maxTok = 8192;
+                        msgs.push_back(json{{"role", "assistant"},
+                                            {"content", content.empty() ? std::string("（空）") : content}});
+                        msgs.push_back(json{{"role", "user"},
+                                            {"content", finish == "length"
+                                                ? "输出被截断了。请直接输出完整 JSON，精简说明文字与无关字段，"
+                                                  "只保留必要内容，spec 必须完整闭合。"
+                                                : "上一条没有返回可用的 JSON。只输出那一个 JSON 对象，"
+                                                  "包含 summary、notes、spec，不要任何解释、前后缀或 markdown。"}});
+                        continue;
+                    }
+                    break;
+                }
+                json spec, analysis;
+                std::string nerr;
+                if (!pluginide::normalizeSpec(rawSpec, taxCopy, spec, analysis, nerr)) {
+                    lastViolation = nerr.empty() ? "spec 校验失败" : nerr;
+                    if (attempt == 0) {
+                        msgs.push_back(json{{"role", "assistant"}, {"content", content}});
+                        msgs.push_back(json{{"role", "user"},
+                                            {"content", "上一版 spec 未通过插件 IDE 校验：" + lastViolation +
+                                                            "。请修正这一处并输出完整 JSON（格式与字段要求不变，"
+                                                            "spec 要完整，不要只给 diff）。"}});
+                        continue;
+                    }
+                    break;
+                }
+                finalSpec = spec;
+                finalAnalysis = analysis;
+                finalOut = out;
+                got = true;
+            }
+            if (!got) {
+                json resp;
+                resp["error"] = "AI 生成的方案未通过校验：" +
+                                (lastViolation.empty() ? std::string("没有给出可用方案") : lastViolation);
+                sendIfRunning(d, ctx, HTTP_STATUS_UNPROCESSABLE_ENTITY, ideAiDump(resp));
+                aiAudit(*d.audit, "ai:assistant|" + actor, "plugin.ide.ai", "plugin", "-",
+                        "error", clampText(resp["error"].get<std::string>(), 200), "");
+                return;
+            }
+            json notes = json::array();
+            if (finalOut.contains("notes") && finalOut["notes"].is_array()) {
+                for (const auto& n : finalOut["notes"]) {
+                    if (notes.size() >= 4) break;
+                    if (!n.is_string()) continue;
+                    std::string s = clampText(ideAiTrim(n.get<std::string>()), 200);
+                    if (!s.empty()) notes.push_back(s);
+                }
+            }
+            json data;
+            data["spec"] = finalSpec;
+            data["analysis"] = finalAnalysis;
+            data["summary"] = clampText(ideAiTrim(finalOut.value("summary", std::string())), 240);
+            data["notes"] = notes;
+            data["mode"] = mode;
+            json resp;
+            resp["ok"] = true;
+            resp["data"] = data;
+            resp["model"] = model;
+            sendIfRunning(d, ctx, ideAiDump(resp));
+            std::string pid = js(finalSpec, "kind") + "/" + js(finalSpec.value("plugin", json::object()), "id");
+            aiAudit(*d.audit, "ai:assistant|" + actor, "plugin.ide.ai", "plugin", pid,
+                    "ok", "mode=" + mode + " kind_hint=" + kindHint + " model=" + model, "");
+        })) {
+        apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, "后台作业繁忙，请稍后再试");
+        return (int)ctx->response->status_code;
+    }
+    return HTTP_STATUS_NEXT;
 }
 
 void handleProjectsList(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -374,6 +687,7 @@ void AdminServer::registerPluginIdeRoutes() {
     AdminDeps d = deps();
     onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/hosts", ::handleHosts);
     onRoute(d, "plugin.read", "POST", "/api/v1/plugin-ide/analyze", ::handleAnalyze);
+    onRouteAsync(d, "plugin.read", "POST", "/api/v1/plugin-ide/ai", ::handleIdeAi);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/projects", ::handleProjectsList);
     onRoute(d, "plugin.publish|plugin.write", "POST", "/api/v1/plugin-ide/projects",
             ::handleProjectCreate);

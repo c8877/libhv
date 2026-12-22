@@ -7,12 +7,193 @@ const h = require('../lib/harness')
   const { page: p, errs } = await h.openPage(b, { viewport: { width: 1440, height: 1000 } })
   await h.login(p)
 
+  // ---- AI 辅助开发：mock 模型接口，验证生成/完善/错误提示与回填 ----
+  const txResp = await p.request.get(h.A + '/api/v1/plugin-taxonomy')
+  const tx = (await txResp.json()) || {}
+  const txs = (tx.types || []).filter((t) => t.enabled !== false && t.key)
+  const cats = (tx.categories || []).filter((c) => c.enabled !== false && c.key)
+  const ptype = txs.length ? txs[0].key : 'tool'
+  const cat = (cats.find((c) => c.type_key === ptype) || cats[0] || { key: 'other' }).key
+  const AI_SPEC = {
+    kind: 'agent',
+    plugin: {
+      id: 'ai-log-viewer', name: '日志查看器', version: '0.1.0', arch: 'all',
+      description: '列出设备日志文件并查看最后 100 行', publisher: 'official',
+      type: ptype, category: cat, tags: ['日志', '诊断'], keywords: ['log'], license: 'MIT',
+      host_min: '1.6.220', default_enabled: false, changelog: '首个版本：AI 生成',
+    },
+    requirements: {
+      background: '需要快速查看设备日志', goal: '列出并查看日志文件',
+      users: '设备管理员', inputs: '关键字与文件名', outputs: '文件列表与日志内容',
+      non_goals: '不修改日志', constraints: '只读', acceptance: '列表与查看结果正确',
+      scenarios: ['列出日志文件', '查看选中文件尾部'],
+    },
+    capabilities: { root_call: false, background: false, persist_data: false, stream: false },
+    ops: [
+      { name: 'list_logs', title: '列出日志', description: '列出 /var/log 下的日志文件', write: false, timeout_ms: 9000,
+        params: [{ name: 'keyword', type: 'string', desc: '关键字筛选', required: false }],
+        returns: [{ key: 'items', type: 'array', desc: '日志文件列表' }] },
+      { name: 'tail_log', title: '查看尾部', description: '查看选中文件最后 100 行', write: false, timeout_ms: 9000,
+        params: [{ name: 'name', type: 'string', desc: '文件名', required: true }],
+        returns: [{ key: 'lines', type: 'string', desc: '日志内容' }] },
+    ],
+    ui: {
+      order: 100, category: '工具', title: '日志查看器',
+      cards: [
+        { id: 'overview', type: 'kv', title: '概览', load: 'list_logs', columns: 2,
+          items: [{ label: '文件数', key: 'total', format: '' }] },
+        { id: 'logs', type: 'table', title: '日志文件', load: 'list_logs', data_path: 'items',
+          columns: [{ key: 'name', label: '名称', format: 'mono' }, { key: 'size', label: '大小', format: 'bytes' }] },
+        { id: 'tail', type: 'form', title: '查看尾部', submit: 'tail_log', submit_text: '查看',
+          show_result: true, result_title: '最后 100 行',
+          fields: [{ key: 'name', label: '文件名', type: 'text', required: true, hint: '', options: [] }] },
+      ],
+    },
+    verification: {
+      notes: '本机编译并验证列表与查看',
+      scenarios: [{ name: '查看日志', steps: ['打开页面', '选择文件查看'], expected: '显示最后 100 行' }],
+    },
+  }
+  let aiFail = false
+  let aiCalls = []
+  let projectPosts = 0
+  p.context().on('request', (req) => {
+    if (req.method() === 'POST' && /\/api\/v1\/plugin-ide\/projects$/.test(req.url())) projectPosts++
+  })
+  await p.route('**/api/v1/plugin-ide/ai', async (route) => {
+    const body = route.request().postDataJSON() || {}
+    aiCalls.push(body)
+    if (aiFail) {
+      return route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: false, error: '还没配置模型：请在「AI 助手 → 模型设置」里选一家服务商' }),
+      })
+    }
+    const mode = body.mode || 'generate'
+    const spec = JSON.parse(JSON.stringify(AI_SPEC))
+    if (mode === 'refine') spec.plugin.description = 'AI 完善后的描述'
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ok: true,
+        model: 'fake-model',
+        data: {
+          mode, spec, analysis: { warnings: [] },
+          summary: mode === 'refine' ? '已按草稿完善方案' : '已生成日志查看插件方案',
+          notes: ['默认按 Agent 插件设计', '发布前请选择所属开发者'],
+        },
+      }),
+    })
+  })
+
   await p.goto(h.A + '/#/plugins?view=develop&sub=ide')
   await p.waitForSelector('.plugin-ide', { timeout: 25000 })
   await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
   await p.waitForTimeout(600)
   h.check('插件 IDE 页签可打开', p.url().includes('view=develop') && p.url().includes('sub=ide'), p.url())
   h.check('无只读提示（管理员可写）', (await p.locator('.ide-alert', { hasText: '当前账号没有' }).count()) === 0)
+
+  // ---- AI 辅助开发卡片 ----
+  const ideItem = (label) => p.locator('.ide-form .el-form-item').filter({
+    has: p.locator('.el-form-item__label', { hasText: label }),
+  }).first()
+  const aiCard = p.locator('.ide-ai')
+  h.check('AI 辅助卡片可见', await aiCard.isVisible())
+  h.check('AI 卡片头部说明', (await aiCard.innerText()).includes('AI 辅助开发'))
+  const aiInput = aiCard.locator('textarea')
+  h.check('AI 需求输入框存在', await aiInput.isVisible())
+  const exBtns = aiCard.locator('.ide-ai-examples .el-button')
+  h.check('AI 示例需求 3 条', (await exBtns.count()) === 3, await exBtns.count())
+  const aiGenBtn = aiCard.locator('button', { hasText: 'AI 生成完整方案' })
+  const aiRefBtn = aiCard.locator('button', { hasText: 'AI 完善当前草稿' })
+  h.check('AI 生成按钮初始禁用', await aiGenBtn.isDisabled())
+  h.check('AI 完善按钮初始禁用', await aiRefBtn.isDisabled())
+  await exBtns.first().click()
+  h.check('点击示例填入需求', (await aiInput.inputValue()).includes('/var/log'))
+  h.check('填写需求后生成按钮可用', !(await aiGenBtn.isDisabled()))
+
+  aiFail = true
+  await aiGenBtn.click()
+  await aiCard.locator('.ide-ai-alert.el-alert--error').waitFor({ timeout: 8000 })
+  h.check('AI 未配置模型错误提示',
+    (await aiCard.locator('.ide-ai-alert.el-alert--error').innerText()).includes('还没配置模型'),
+    await aiCard.locator('.ide-ai-alert.el-alert--error').innerText())
+  h.check('AI 失败不改动表单', (await ideItem('插件 ID').locator('input').inputValue()) === '')
+  h.check('AI 请求携带 mode/intent/kind',
+    aiCalls.length === 1 && aiCalls[0].mode === 'generate' && aiCalls[0].intent.includes('/var/log') &&
+    aiCalls[0].kind === 'agent', aiCalls[0])
+
+  aiFail = false
+  await aiGenBtn.click()
+  await aiCard.locator('.ide-ai-result .el-alert--success').waitFor({ timeout: 10000 })
+  h.check('AI 生成成功摘要',
+    (await aiCard.locator('.ide-ai-result .el-alert--success').innerText()).includes('已生成日志查看插件方案'),
+    await aiCard.locator('.ide-ai-result .el-alert--success').innerText())
+  h.check('AI 回填插件 ID/名称',
+    (await ideItem('插件 ID').locator('input').inputValue()) === 'ai-log-viewer' &&
+    (await ideItem('显示名称').locator('input').inputValue()) === '日志查看器',
+    (await ideItem('插件 ID').locator('input').inputValue()) + ' / ' +
+    (await ideItem('显示名称').locator('input').inputValue()))
+  const aiResultText = await aiCard.innerText()
+  h.check('AI 假设说明展示',
+    aiResultText.includes('AI 假设与说明（2）') && aiResultText.includes('默认按 Agent 插件设计'), aiResultText.slice(0, 300))
+  h.check('AI 方案提示展示', aiResultText.includes('方案提示（') && aiResultText.includes('official'),
+    aiResultText.slice(0, 400))
+  h.check('AI 生成不自动保存草稿', projectPosts === 0, projectPosts)
+  h.check('AI 完成后出现查看预览按钮',
+    (await aiCard.locator('button', { hasText: '查看生成预览' }).count()) === 1)
+  await aiCard.locator('button', { hasText: '查看生成预览' }).click()
+  await p.waitForSelector('.preview-desc', { timeout: 10000 })
+  const aiPrevText = await p.locator('.plugin-ide').innerText()
+  h.check('AI 结果可直达生成预览', aiPrevText.includes('ai-log-viewer') &&
+    aiPrevText.includes('plugins/agent/ai-log-viewer/ai-log-viewer.cpp') &&
+    (await p.locator('.ide-actions').innerText()).includes('步骤 5 / 5'),
+    aiPrevText.slice(0, 300))
+
+  // 完善当前草稿：携带当前 spec，回填并更新结果（回到第一步查看表单回填）
+  await p.locator('.ide-steps .step-link', { hasText: '宿主与元数据' }).click()
+  await p.waitForTimeout(400)
+  await aiInput.fill('把插件描述写得更详细')
+  aiCalls = []
+  await aiRefBtn.click()
+  await p.waitForFunction(() => {
+    const el = document.querySelector('.ide-ai .ide-ai-result .el-alert--success')
+    return el && el.innerText.includes('已按草稿完善方案')
+  }, { timeout: 10000 })
+  h.check('AI 完善请求携带当前草稿',
+    aiCalls.length === 1 && aiCalls[0].mode === 'refine' && aiCalls[0].spec &&
+    aiCalls[0].spec.plugin && aiCalls[0].spec.plugin.id === 'ai-log-viewer' &&
+    Array.isArray(aiCalls[0].spec.ops) && aiCalls[0].spec.ops.length === 2,
+    JSON.stringify(aiCalls[0]).slice(0, 300))
+  h.check('AI 完善回填描述',
+    (await ideItem('插件描述').locator('textarea').inputValue()) === 'AI 完善后的描述',
+    await ideItem('插件描述').locator('textarea').inputValue())
+
+  // 已有草稿时重新生成先确认覆盖
+  await aiInput.fill('再生成一版')
+  await aiGenBtn.click()
+  await p.waitForSelector('.el-message-box', { timeout: 6000 })
+  h.check('AI 覆盖草稿前弹出确认',
+    (await p.locator('.el-message-box__title').innerText()).includes('AI 生成完整方案'),
+    await p.locator('.el-message-box__title').innerText())
+  const beforeCalls = aiCalls.length
+  await p.locator('.el-message-box__btns .el-button--primary').click()
+  await p.waitForFunction(() => {
+    const el = document.querySelector('.ide-ai .ide-ai-result .el-alert--success')
+    return el && el.innerText.includes('已生成日志查看插件方案')
+  }, { timeout: 10000 })
+  h.check('确认后执行 AI 生成',
+    aiCalls.length > beforeCalls && aiCalls[aiCalls.length - 1].mode === 'generate', aiCalls.length)
+
+  // 清空表单，回到后续用例的初始状态
+  await p.locator('.ide-top-actions button', { hasText: '新建' }).click()
+  await p.waitForSelector('.el-message-box', { timeout: 6000 })
+  await p.locator('.el-message-box__btns .el-button--primary').click()
+  await p.waitForTimeout(700)
+  h.check('新建后清空 AI 结果',
+    (await aiCard.locator('.ide-ai-result').count()) === 0 && (await aiInput.inputValue()) === '')
 
   // ---- 三宿主框架 ----
   const tabCount = await p.locator('.host-tabs .el-tabs__item').count()
@@ -215,6 +396,20 @@ const h = require('../lib/harness')
   })
   h.check('手机端无横向溢出', mw.sw <= mw.iw + 1, mw)
   h.check('手机端宿主页签完整', mw.tabs === 3, mw)
+  const aiM = await m.evaluate(() => {
+    const card = document.querySelector('.ide-ai')
+    if (!card) return { ok: false }
+    const r = card.getBoundingClientRect()
+    return {
+      ok: true, width: Math.round(r.width), vw: window.innerWidth,
+      btns: card.querySelectorAll('.ide-ai-actions .el-button').length,
+      exBtns: card.querySelectorAll('.ide-ai-examples .el-button').length,
+      textarea: !!card.querySelector('textarea'),
+      overflow: card.scrollWidth <= card.clientWidth + 1,
+    }
+  })
+  h.check('手机端 AI 卡片可见且不溢出',
+    aiM.ok && aiM.textarea && aiM.exBtns === 3 && aiM.overflow && aiM.width <= aiM.vw, aiM)
   h.check('手机端宿主详情单列（每行标签+值）', mw.rowCells === 2, mw)
   h.check('手机端无 JS 错误', merrs.length === 0, merrs)
 
