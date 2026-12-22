@@ -1,4 +1,4 @@
-// 插件 IDE：三宿主框架展示、5 步表单、宿主切换、校验、ops/卡片建模、生成预览、
+// 插件 IDE：三宿主 el-tabs 框架、5 步表单、宿主切换、校验、ops/卡片建模、生成预览、
 // 生成文件列表、保存草稿、项目抽屉、下载触发与删除。
 const h = require('../lib/harness')
 
@@ -9,38 +9,39 @@ const h = require('../lib/harness')
 
   await p.goto(h.A + '/#/plugins?view=ide')
   await p.waitForSelector('.plugin-ide', { timeout: 25000 })
-  await p.waitForSelector('.host-item', { timeout: 15000 })
+  await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
   await p.waitForTimeout(600)
   h.check('插件 IDE 页签可打开', p.url().includes('view=ide'), p.url())
   h.check('无只读提示（管理员可写）', (await p.locator('.ide-alert', { hasText: '当前账号没有' }).count()) === 0)
 
   // ---- 三宿主框架 ----
-  const hostCount = await p.locator('.host-item').count()
-  h.check('展示三类宿主卡片', hostCount === 3, hostCount)
-  const hostText = await p.locator('.host-grid').innerText()
-  for (const k of ['Agent 插件', 'Relay 插件', 'Client 插件',
-    'rtunnel/plugins/agent/', 'rtunnel/plugins/relay/', 'rtunnel/plugins/client/',
-    'root_call 支持', 'root_call 不支持', 'stream 支持', 'stream 不支持',
+  const tabCount = await p.locator('.host-tabs .el-tabs__item').count()
+  h.check('宿主框架用 el-tabs 组织三类宿主', tabCount === 3, tabCount)
+  const segText = await p.locator('.host-tabs .el-tabs__nav').innerText()
+  h.check('宿主页签含 Agent/Relay/Client', segText.includes('Agent 插件') && segText.includes('Relay 插件') && segText.includes('Client 插件'), segText)
+  h.check('默认选中 Agent 页签', (await p.locator('.host-tabs .el-tabs__item.is-active').innerText()).includes('Agent 插件'))
+  const hostText = await p.locator('.host-tabs .el-tab-pane:visible').innerText()
+  for (const k of ['rtunnel/plugins/agent/', 'root_call 支持', 'stream 支持',
     'device.plugin.read（读 op/查看）']) {
-    h.check('宿主框架包含: ' + k, hostText.includes(k), hostText.slice(0, 300))
+    h.check('Agent 宿主页签包含: ' + k, hostText.includes(k), hostText.slice(0, 300))
   }
-  const segText = await p.locator('.kind-row').innerText()
-  h.check('宿主切换分段可见', segText.includes('Agent 插件') && segText.includes('Relay 插件') && segText.includes('Client 插件'), segText)
+  h.check('同一时刻只显示当前宿主详情', !hostText.includes('rtunnel/plugins/relay/'), hostText.slice(0, 200))
   const stepsText = await p.locator('.ide-steps').innerText()
   for (const s of ['宿主与元数据', '需求分析', '功能建模 ops', '界面建模', '生成与下载']) {
     h.check('步骤包含: ' + s, stepsText.includes(s), stepsText)
   }
   h.check('主操作区步骤计数 1/5', (await p.locator('.ide-actions').innerText()).includes('步骤 1 / 5'))
 
-  // 切换宿主：Relay 卡片「选用此宿主」，再切回 Agent
-  await p.locator('.host-item', { hasText: 'Relay 插件' }).locator('button', { hasText: '选用此宿主' }).click()
+  // 切换宿主页签：Relay 后显示 Relay 详情，再切回 Agent
+  await p.locator('.host-tabs .el-tabs__item', { hasText: 'Relay 插件' }).click()
   await p.waitForTimeout(500)
-  h.check('切换 Relay 宿主后卡片高亮', (await p.locator('.host-item.active').innerText()).includes('Relay 插件'),
-    await p.locator('.host-item.active').count())
-  h.check('切换 Relay 后分段显示 Relay', (await p.locator('.kind-row').innerText()).includes('Relay 插件'))
-  await p.locator('.host-item', { hasText: 'Agent 插件' }).locator('button', { hasText: '选用此宿主' }).click()
+  h.check('切换 Relay 页签后高亮 Relay', (await p.locator('.host-tabs .el-tabs__item.is-active').innerText()).includes('Relay 插件'))
+  const relayText = await p.locator('.host-tabs .el-tab-pane:visible').innerText()
+  h.check('Relay 页签显示 Relay 宿主详情', relayText.includes('rtunnel/plugins/relay/') && relayText.includes('rtunnel-relay'), relayText.slice(0, 300))
+  h.check('Relay 页签标记能力差异', relayText.includes('root_call 不支持') && relayText.includes('stream 不支持'), relayText.slice(0, 400))
+  await p.locator('.host-tabs .el-tabs__item', { hasText: 'Agent 插件' }).click()
   await p.waitForTimeout(400)
-  h.check('切回 Agent 宿主', (await p.locator('.host-item.active').innerText()).includes('Agent 插件'))
+  h.check('切回 Agent 页签', (await p.locator('.host-tabs .el-tabs__item.is-active').innerText()).includes('Agent 插件'))
 
   // ---- 步骤 1：必填校验 ----
   await p.locator('.ide-actions button', { hasText: '下一步' }).click()
@@ -200,15 +201,21 @@ const h = require('../lib/harness')
   const { page: m, errs: merrs } = await h.openPage(b, { viewport: { width: 390, height: 844 } })
   await h.login(m)
   await m.goto(h.A + '/#/plugins?view=ide')
-  await m.waitForSelector('.host-item', { timeout: 20000 })
+  await m.waitForSelector('.host-tabs .el-tabs__item', { timeout: 20000 })
   await m.waitForTimeout(600)
-  const mw = await m.evaluate(() => ({
-    sw: document.documentElement.scrollWidth,
-    iw: window.innerWidth,
-    cols: getComputedStyle(document.querySelector('.host-grid')).gridTemplateColumns.split(' ').length,
-  }))
+  const mw = await m.evaluate(() => {
+    const pane = document.querySelector('.host-tabs .el-tab-pane:not([style*="display: none"])')
+    const row = pane && pane.querySelector('.host-desc .el-descriptions__table tr')
+    return {
+      sw: document.documentElement.scrollWidth,
+      iw: window.innerWidth,
+      tabs: document.querySelectorAll('.host-tabs .el-tabs__item').length,
+      rowCells: row ? row.children.length : 0,
+    }
+  })
   h.check('手机端无横向溢出', mw.sw <= mw.iw + 1, mw)
-  h.check('手机端宿主卡片单列', mw.cols === 1, mw)
+  h.check('手机端宿主页签完整', mw.tabs === 3, mw)
+  h.check('手机端宿主详情单列（每行标签+值）', mw.rowCells === 2, mw)
   h.check('手机端无 JS 错误', merrs.length === 0, merrs)
 
   await b.close()

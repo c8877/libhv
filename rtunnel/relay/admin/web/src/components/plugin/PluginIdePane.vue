@@ -22,58 +22,50 @@
     <el-alert v-if="errorMsg" type="error" :title="errorMsg" show-icon class="ide-alert"
               @close="errorMsg = ''" />
 
-    <!-- 三类宿主框架（仅第一步展示，避免后续步骤重复占屏） -->
+    <!-- 三类宿主框架（仅第一步展示，页签切换即选用对应宿主） -->
     <el-card v-if="step === 0" shadow="never" class="ide-card">
       <template #header>
         <div class="ide-card-head">
           <span>三类宿主插件框架</span>
-          <span class="muted">切换宿主自动调整默认元数据与能力边界</span>
+          <span class="muted">按宿主分流：Agent（设备侧）/ Relay（管理面同进程）/ Client（客户端本机），切换页签即选用</span>
         </div>
       </template>
-      <div class="kind-row">
-        <span class="kind-label">宿主类型</span>
-        <el-segmented v-model="form.kind" :options="hostOptions" class="kind-seg" @change="onKindChange" />
-      </div>
       <AsyncState :loading="hostsLoading" :error="hostsError" :empty="!hosts.length"
                   empty-text="暂无宿主框架目录" retryable @retry="loadHosts">
-        <div class="host-grid">
-          <el-card v-for="h in hosts" :key="h.kind" shadow="never" class="host-item"
-                   :class="{ active: h.kind === form.kind }">
-            <div class="host-title">
-              <span>{{ h.name }}</span>
-              <el-tag size="small" :type="h.kind === form.kind ? 'primary' : 'info'">{{ h.kind }}</el-tag>
+        <el-tabs v-model="form.kind" class="host-tabs" @tab-change="onKindChange">
+          <el-tab-pane v-for="h in hosts" :key="h.kind" :name="h.kind" :label="h.name">
+            <div class="host-pane">
+              <div class="host-pane-head">
+                <el-tag size="small" effect="plain">{{ h.kind }}</el-tag>
+                <span class="muted">当前宿主：切换页签会套用该宿主的默认元数据与能力边界</span>
+              </div>
+              <el-descriptions :column="isPhone ? 1 : 2" border size="small"
+                               :label-width="isPhone ? '80px' : '104px'" class="host-desc">
+                <el-descriptions-item label="宿主">{{ h.host }}</el-descriptions-item>
+                <el-descriptions-item label="源码目录"><span class="mono">{{ h.source_dir }}</span></el-descriptions-item>
+                <el-descriptions-item label="产物"><span class="mono">{{ h.artifact }}</span></el-descriptions-item>
+                <el-descriptions-item label="插件目录"><span class="mono">{{ h.plugin_dir }}</span></el-descriptions-item>
+                <el-descriptions-item label="数据目录"><span class="mono">{{ h.data_dir }}</span></el-descriptions-item>
+                <el-descriptions-item label="安装">{{ h.install }}</el-descriptions-item>
+                <el-descriptions-item label="调用">{{ h.call }}</el-descriptions-item>
+                <el-descriptions-item label="发布">{{ h.publish }}</el-descriptions-item>
+                <el-descriptions-item label="权限">
+                  <el-tag v-for="p in (h.permissions || [])" :key="p" size="small" class="ide-tag">{{ p }}</el-tag>
+                </el-descriptions-item>
+                <el-descriptions-item label="能力">
+                  <el-tag v-for="cap in capabilityList(h)" :key="cap.key" size="small"
+                          :type="cap.on ? 'success' : 'info'" class="ide-tag">{{ cap.label }}</el-tag>
+                </el-descriptions-item>
+                <el-descriptions-item label="默认值">
+                  <span class="mono">{{ defaultsText(h.defaults) }}</span>
+                </el-descriptions-item>
+                <el-descriptions-item v-if="(h.notes || []).length" label="说明">
+                  <div v-for="n in h.notes" :key="n" class="host-note">· {{ n }}</div>
+                </el-descriptions-item>
+              </el-descriptions>
             </div>
-            <el-descriptions :column="1" size="small" border label-width="82px" class="host-desc">
-              <el-descriptions-item label="宿主">{{ h.host }}</el-descriptions-item>
-              <el-descriptions-item label="源码目录"><span class="mono">{{ h.source_dir }}</span></el-descriptions-item>
-              <el-descriptions-item label="产物"><span class="mono">{{ h.artifact }}</span></el-descriptions-item>
-              <el-descriptions-item label="插件目录"><span class="mono">{{ h.plugin_dir }}</span></el-descriptions-item>
-              <el-descriptions-item label="数据目录"><span class="mono">{{ h.data_dir }}</span></el-descriptions-item>
-              <el-descriptions-item label="安装">{{ h.install }}</el-descriptions-item>
-              <el-descriptions-item label="调用">{{ h.call }}</el-descriptions-item>
-              <el-descriptions-item label="权限">
-                <el-tag v-for="p in (h.permissions || [])" :key="p" size="small" class="ide-tag">{{ p }}</el-tag>
-              </el-descriptions-item>
-              <el-descriptions-item label="发布">{{ h.publish }}</el-descriptions-item>
-              <el-descriptions-item label="能力">
-                <el-tag v-for="cap in capabilityList(h)" :key="cap.key" size="small"
-                        :type="cap.on ? 'success' : 'info'" class="ide-tag">{{ cap.label }}</el-tag>
-              </el-descriptions-item>
-              <el-descriptions-item label="默认值">
-                <span class="mono">{{ defaultsText(h.defaults) }}</span>
-              </el-descriptions-item>
-              <el-descriptions-item v-if="(h.notes || []).length" label="说明">
-                <div v-for="n in h.notes" :key="n" class="host-note">· {{ n }}</div>
-              </el-descriptions-item>
-            </el-descriptions>
-            <div class="host-foot">
-              <el-button size="small" :type="h.kind === form.kind ? 'primary' : 'default'"
-                         @click="selectHost(h.kind)">
-                {{ h.kind === form.kind ? '当前宿主' : '选用此宿主' }}
-              </el-button>
-            </div>
-          </el-card>
-        </div>
+          </el-tab-pane>
+        </el-tabs>
       </AsyncState>
     </el-card>
 
@@ -663,12 +655,6 @@ const FALLBACK_CARD_TYPES = [
   { type: 'text', name: '文本输出' },
   { type: 'actions', name: '动作组' },
 ]
-const FALLBACK_HOSTS = [
-  { kind: 'agent', name: 'Agent 插件' },
-  { kind: 'relay', name: 'Relay 插件' },
-  { kind: 'client', name: 'Client 插件' },
-]
-
 const { isPhone } = useBreakpoint()
 const canWrite = computed(() => can('plugin.publish') || can('plugin.write'))
 
@@ -679,10 +665,6 @@ const hostsError = ref('')
 const hosts = computed(() => (hostsData.value.hosts && hostsData.value.hosts.length ? hostsData.value.hosts : []))
 const cardTypes = computed(() => (hostsData.value.cards && hostsData.value.cards.length ? hostsData.value.cards : FALLBACK_CARD_TYPES))
 const limits = computed(() => hostsData.value.limits || {})
-const hostOptions = computed(() => {
-  const list = hosts.value.length ? hosts.value : FALLBACK_HOSTS
-  return list.map((h) => ({ label: h.name || h.kind, value: h.kind }))
-})
 const typeOptions = computed(() => enabledTypes())
 const categoryOptions = computed(() => enabledCategories(form.plugin.type))
 const tagOptions = computed(() => (taxonomy.tags || []).map((t) => t.tag))
@@ -821,11 +803,6 @@ function onKindChange(kind) {
     form.capabilities.root_call = false
     form.capabilities.stream = false
   }
-}
-function selectHost(kind) {
-  if (form.kind === kind) return
-  form.kind = kind
-  onKindChange(kind)
 }
 function onPluginTypeChange() {
   const cats = enabledCategories(form.plugin.type)
@@ -1349,20 +1326,15 @@ onMounted(async () => {
 .ide-alert { margin: 0; }
 .ide-card { border-radius: 8px; }
 .ide-card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.kind-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
-.kind-label { font-size: 14px; color: var(--el-text-color-regular); }
-.kind-seg { max-width: 100%; }
+.host-tabs :deep(.el-tabs__header) { margin-bottom: 10px; }
+.host-tabs :deep(.el-tabs__item) { font-size: 14px; }
+.host-pane-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .host-desc :deep(.el-descriptions__table) { table-layout: fixed; }
 .host-desc :deep(.el-descriptions__label) { white-space: nowrap; word-break: keep-all; }
 .host-desc :deep(.el-descriptions__content) { white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
 .host-desc .mono { font-size: 12px; }
 .host-desc :deep(.el-tag) { height: auto; line-height: 1.5; padding-top: 2px; padding-bottom: 2px; white-space: normal; word-break: break-word; max-width: 100%; }
-.host-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
-.host-item { border: 1px solid var(--el-border-color-lighter); border-radius: 8px; }
-.host-item.active { border-color: var(--el-color-primary); box-shadow: 0 0 0 1px var(--el-color-primary) inset; }
-.host-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; margin-bottom: 8px; }
 .host-note { font-size: 12px; line-height: 1.5; color: var(--el-text-color-regular); }
-.host-foot { margin-top: 8px; display: flex; justify-content: flex-end; }
 .ide-tag { margin: 2px 4px 2px 0; }
 .ide-steps { margin: 4px 0; }
 .step-link { cursor: pointer; }
@@ -1423,12 +1395,8 @@ onMounted(async () => {
 .proj-table { width: 100%; }
 .list-pager { display: flex; justify-content: flex-end; margin-top: 10px; }
 @media (max-width: 599px) {
-  .kind-row { flex-direction: column; align-items: stretch; gap: 4px; }
-  .kind-seg, .kind-seg :deep(.el-segmented__group) { width: 100%; }
-  .kind-seg :deep(.el-segmented__item) { flex: 1 1 0; min-width: 0; padding-left: 6px; padding-right: 6px; }
   .ide-top-actions { width: 100%; }
   .ide-top-actions .el-button { flex: 1; margin-left: 0; }
-  .host-grid { grid-template-columns: 1fr; }
   .form-grid { grid-template-columns: 1fr; }
   .w120, .w140, .w220, .proj-kind { width: 100%; }
   .ide-actions .spacer { display: none; }
