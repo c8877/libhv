@@ -1,11 +1,28 @@
 {
+  "schema": 2,
   "id": "sysinfo-storage",
   "kind": "agent",
   "name": "存储",
-  "version": "1.3.16",
+  "version": "1.3.17",
   "arch": "all",
   "description": "挂载点容量与设备文件管理（复用设备「文件」页签前端）",
+  "publisher": "official",
+  "type": "observability",
+  "category": "storage",
+  "tags": [
+    "storage",
+    "files",
+    "mount"
+  ],
+  "keywords": [
+    "storage",
+    "mount",
+    "capacity",
+    "disk",
+    "files"
+  ],
+  "license": "BSD-3-Clause",
   "host_min": "1.6.167",
   "default_enabled": true,
-  "changelog": "移除目录占用统计 op 与后台扫描线程，插件只保留挂载点容量与文件管理；ABI 3 / kind=agent 统一插件框架"
+  "changelog": "移除目录占用统计 op 与后台扫描线程，插件只保留挂载点容量与文件管理；ABI 3 / kind=agent 统一插件框架；插件开放平台 v2 元数据（schema/publisher/type/category/tags/keywords/license）"
 }

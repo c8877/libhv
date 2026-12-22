@@ -115,8 +115,17 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/deploy/install_acceptance.cpp
     # plugins：插件包仓库、批量部署与调度
     ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_repo.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_meta.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_rank.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/admin_db_plugin.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/admin_db_plugin_platform.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_service.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/api_plugins.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/api_plugin_developers.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/api_plugin_review.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/api_plugin_taxonomy.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/api_plugin_reviews.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/api_plugin_rank.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/api_relay_plugins.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/relay/plugin_host.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_scheduler.cpp
@@ -467,10 +476,12 @@ endif()
 add_executable(rtunnel-client client/main.cpp client/client_app.cpp client/shell_client.cpp
                client/client_repo.cpp client/client_plugin.cpp client/client_plugin_host.cpp
                client/client_plugin_host_cli.cpp client/client_web.cpp client/client_store.cpp
-               plugin/plugin_host.cpp)
+               plugin/plugin_host.cpp
+               relay/admin/backend/plugins/plugin_meta.cpp)
 target_include_directories(rtunnel-client PRIVATE
                            "${CMAKE_CURRENT_BINARY_DIR}/generated"
-                           "${CMAKE_CURRENT_SOURCE_DIR}/3rd/sqlite3")
+                           "${CMAKE_CURRENT_SOURCE_DIR}/3rd/sqlite3"
+                           ${CMAKE_CURRENT_SOURCE_DIR}/relay/admin/backend)
 add_executable(rtunnel-plugin-test tests/plugin_host_test.cpp agent/plugin/plugin_manager.cpp
                plugin/plugin_host.cpp)
 target_include_directories(rtunnel-plugin-test PRIVATE
@@ -514,6 +525,13 @@ target_include_directories(rtunnel-ota-pkg-test PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR}
                            ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # 管理面请求参数校验：只依赖 json，脱离 relay/DB 也能跑
+add_executable(rtunnel-plugin-platform-test tests/plugin_platform_test.cpp
+               relay/admin/backend/plugins/plugin_meta.cpp
+               relay/admin/backend/plugins/plugin_rank.cpp)
+target_include_directories(rtunnel-plugin-platform-test PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR}
+                           ${CMAKE_CURRENT_SOURCE_DIR}/relay/admin/backend
+                           ${CMAKE_CURRENT_SOURCE_DIR}/..)
 add_executable(rtunnel-api-input-test tests/api_input_test.cpp)
 target_include_directories(rtunnel-api-input-test PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR}

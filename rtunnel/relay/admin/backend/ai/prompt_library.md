@@ -123,12 +123,16 @@
   每个插件按自己的 schema 渲染表格与表单；管理区折叠在底部，提供安装、版本切换（回滚）、
   默认加载开关和 Markdown 文档；本地页只读。权限 device.plugin.read /
   device.plugin.write。
-- 管理台「插件中心」按类型分 Agent / Relay / Client 三个页签，共用插件仓库与版本管理：
-  仓库按插件聚合版本，可上传 .so 或 tar.gz 包（填类型/ id/版本/架构/说明/Markdown）、查看文档、下载、
-  删除版本。Agent 页签内还有「部署任务」，按批次显示每台设备的推送/执行阶段与错误，支持批量安装、
-  加载/卸载、回滚、删除版本；Relay 页签显示「当前 relay」状态并可安装到本 relay，详情页「本机状态与界面」
-  用插件 schema 渲染并直接调用；Client 页签给出 `rtunnel-client client-plugin install --id … --rt … --atk-file …`
-  安装命令与 CLI/本地控制台用法。详情路由 `/#/plugins/<agent|relay|client>/<id>`。权限 plugin.read / plugin.write。
+- 管理台「插件中心」一级视图：插件市场 / 开发者 / 审核 / 推荐与榜单 / 分类与标签：
+  插件市场按 Agent / Relay / Client 分类型，子页签「发现（榜单/搜索）| 全部插件（仓库与版本）|
+  部署任务（Agent）| 待审核/我的发布」。仓库按插件聚合版本，可上传 .so/tar.gz（v2 元数据：类型/分类/
+  标签/关键词/发布者等 + Markdown）、查看文档、下载、删除版本；Agent 部署任务按批次显示阶段与错误；
+  Relay 显示「当前 relay」并可安装到本 relay，详情页「本机状态与界面」用 schema 渲染并直接调用；
+  Client 给出 `rtunnel-client client-plugin install --id … --rt … --atk-file …` 命令。详情路由
+  `/#/plugins/<agent|relay|client>/<id>`，页签含概览/版本/说明/评分与评论/相似推荐/[部署记录 或
+  本机状态与界面 或 安装与使用]。权限 plugin.read / plugin.write / plugin.publish / plugin.review /
+  plugin.developer / plugin.moderate；内置账号角色 developer 只有 plugin.read+publish（可发布自己所属开发者的插件，
+  提交后进待审核，不能审核/评分评论）。
 - 手机（≤599px）底部固定四个高频入口：助手、设备、告警、概览，其余在汉堡抽屉里。
 - 「告警」页：未确认/已确认/全部，单条或全部确认，15 秒自动刷新；设备离线、证书将过期、任务失败都在这里。
 - 「概览」顶部是“待处理”磁贴：未确认告警、待审批作业、失败任务、证书将过期，点磁贴直达对应页。
@@ -146,6 +150,38 @@
   按 `form_key`（如 `sysop.network.net_static`）检索；用户问“某张表的 AI 建议不准 /
   想改提示词”，就让他去那里改，改完立即生效，不用发版。
 - 找不到入口时先说“这个账号可能没有该资源权限”，再给出需要哪个权限键/找谁开。
+
+## plugin-platform | 插件,插件中心,开发者,发布,审核,评分,评论,排行,榜单,推荐,标签,分类,字典,plugin,review,rating,recommend,publisher,devkey
+- 插件开放平台（/api/v1/plugins*）：仓库路径 plugins/<kind>/<id>/<version>/<arch>/，插件元数据 plugin.json v2
+  必填 schema=2、publisher(devkey)、type、category、tags(≤8)、keywords(≤16)、license、description、changelog；
+  类型/分类必须来自启用字典（GET /api/v1/plugin-taxonomy）。发布状态：pending 待审核 / published 已发布 /
+  rejected 已驳回 / unlisted 已下架 / deprecated 已废弃；已发布版本不可覆盖，新版本 SemVer 必须更大且
+  changelog 不能与上一已发布版本相同。README 至少一级标题 + 两个 ## 分节（有 ops 时含「操作」）。
+- 开发者：/api/v1/plugin-developers（列表/创建/详情/编辑、成员、发布令牌）；开发者 owner 或管理员维护成员，
+  发布令牌是 atk- 一次性明文展示，只能用于 plugin.read/plugin.publish，不能管理令牌/审核/评论。普通成员
+  发布时只能选所属开发者（publisher），提交进 pending；管理员/plugin.review/可信开发者(auto_publish +
+  review_mode=trusted) 可直接 published。自审被拒（是开发者成员又非 plugin.write/review 时不能审核自己的提交）。
+- 审核：GET /api/v1/plugins/review/queue?state=pending&kind=&publisher=&page=；POST
+  /api/v1/plugins/review/:kind/:id/:version/{approve,reject}；驳回必须带 reason(1–500 字)；POST
+  /api/v1/plugins/:kind/:id/state 改 published/unlisted/deprecated。审核写审计 plugin.review.*，
+  页面：插件中心 → 审核（或市场子页签待审核），可预览 README、批量通过。
+- 评分与评论：GET/POST /api/v1/plugins/:kind/:id/reviews（需登录管理账号，1–5 星，每账号每插件一条，
+  再次提交覆盖；POST 返回 summary 与 mine）、DELETE .../reviews/mine、管理员 PATCH
+  .../reviews/:review_id {status: visible|hidden} 隐藏评论；只有 published 插件可评分；评分变化影响详情统计
+  stats（rating_avg/rating_count/review_count）与排行榜。详情页「评分与评论」提交/修改/删除，管理员在评论行隐藏/恢复。
+- 榜单与推荐：GET /api/v1/plugins/rankings?kind=&dimension=hot|rating|downloads|installs|new|trending&
+  window=7d|30d|all&q=&type=&category=&tag=&page=；GET /api/v1/plugins/recommended?slot=featured|banner|kind_top|
+  category_top&kind=&limit=；GET /api/v1/plugins/:kind/:id/similar；管理接口 /api/v1/plugins/recommendations
+  （人工排序/时间窗，增删改）与 GET/PATCH /api/v1/plugins/rank-config（权重、补位、review_mode always|trusted，
+  需 plugin.moderate|plugin.write）。人工推荐优先（source=manual，reason=运营推荐），不足按榜单算法补位
+  （source=algorithm）。详情页「相似推荐」给出相似度与理由；发现页可切维度/时间窗/搜索。
+- 字典：GET /api/v1/plugin-taxonomy；POST/PATCH /api/v1/plugin-taxonomy/{types,categories}[/:key]；
+  POST /api/v1/plugin-taxonomy/aliases、DELETE .../aliases/:alias、POST /api/v1/plugin-taxonomy/tags/merge
+  （需 plugin.moderate|plugin.write）；标签 2–20 字符，合并后旧标签变别名，搜索旧标签命中新标签。
+- 常见问题：提交报「不能以该开发者身份发布（非旗下成员）」→ 当前账号未加入 publisher 所属开发者或 publisher
+  写错；报缺少 publisher → plugin.json/CLI 加 --developer；报未知推荐位补位键 → 检查键名是否
+  featured/banner/kind_top/category_top、值是否是榜单维度；无审核页签/深链被回退 → 账号缺 plugin.review
+  （developer/operator/viewer 角色默认没有）；发布令牌不显示第二次 → 只显示一次，需重新生成。
 
 ## deploy | 部署,安装,装,接入,上线,新主机,新机器,内网,install,install.sh,自举,安装包,agent,ota,升级,deploy,new host,一键安装,curl,临时令牌,临时atk
 把 rtunnel 部署到一台内网主机的正确路径：

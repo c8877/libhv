@@ -34,7 +34,95 @@
       </template>
     </div>
 
+    <div class="pd-summary">
+      <el-tag v-if="badgeOf('verified')" size="small" type="success" effect="plain">已认证</el-tag>
+      <el-tag v-if="badgeOf('official')" size="small" effect="plain">官方</el-tag>
+      <el-tag v-if="badgeOf('featured')" size="small" type="warning" effect="plain">推荐</el-tag>
+      <el-tag v-if="item.state" size="small" :type="stateTypeOf(item.state)">
+        {{ stateLabelOf(item.state) }}
+      </el-tag>
+      <span v-if="item.publisher && (item.publisher.name || item.publisher.devkey)" class="pd-pub">
+        <el-link type="primary" :underline="false" @click="goDevelopers">
+          {{ item.publisher.name || item.publisher.devkey }}
+        </el-link>
+        <span v-if="item.publisher.devkey" class="muted mono small">{{ item.publisher.devkey }}</span>
+        <el-tag v-if="item.publisher.verified" size="small" type="success" effect="plain">已认证</el-tag>
+      </span>
+      <span class="muted small">{{ typeName(item.type) }} / {{ categoryName(item.category) }}</span>
+      <span class="pd-rating">
+        <el-rate :model-value="Number(item.stats?.rating_avg || 0)" disabled allow-half size="small" />
+        <span class="muted small">
+          {{ Number(item.stats?.rating_avg || 0).toFixed(1) }} ({{ item.stats?.rating_count || 0 }})
+        </span>
+      </span>
+      <span class="muted small">下载 {{ item.stats?.download_count || 0 }} · 安装 {{ item.stats?.install_count || 0 }}</span>
+      <el-tag v-for="t in (item.tags || []).slice(0, 6)" :key="t" size="small" effect="plain">{{ t }}</el-tag>
+    </div>
+
     <el-tabs v-model="tab" class="pd-tabs">
+      <el-tab-pane label="概览" name="overview" lazy>
+        <el-descriptions :column="isPhone ? 1 : 2" border size="small" class="pd-overview">
+          <el-descriptions-item label="插件">
+            <span class="mono">{{ kind }}/{{ item.id || id }}</span>
+            <el-tag size="small" :type="stateTypeOf(item.state)" class="pd-ml">
+              {{ stateLabelOf(item.state || 'published') }}
+            </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="开发者">
+            <template v-if="item.publisher && (item.publisher.name || item.publisher.devkey)">
+              <el-link type="primary" :underline="false" @click="goDevelopers">
+                {{ item.publisher.name || item.publisher.devkey }}
+              </el-link>
+              <span class="muted mono small pd-ml">{{ item.publisher.devkey }}</span>
+              <el-tag v-if="item.publisher.verified" size="small" type="success" effect="plain" class="pd-ml">已认证</el-tag>
+            </template>
+            <span v-else class="muted">—</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="类型 / 分类">
+            {{ typeName(item.type) }}<span class="muted">（{{ item.type || '—' }}）</span> /
+            {{ categoryName(item.category) }}<span class="muted">（{{ item.category || '—' }}）</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="许可证">{{ item.license || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="标签">
+            <el-tag v-for="t in (item.tags || [])" :key="t" size="small" effect="plain" class="pd-tag">{{ t }}</el-tag>
+            <span v-if="!(item.tags || []).length" class="muted">—</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="关键词">
+            <el-tag v-for="t in (item.keywords || [])" :key="t" size="small" effect="plain" class="pd-tag">{{ t }}</el-tag>
+            <span v-if="!(item.keywords || []).length" class="muted">—</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="主页">
+            <el-link v-if="item.homepage" type="primary" :href="item.homepage" target="_blank" :underline="false">
+              {{ item.homepage }}
+            </el-link>
+            <span v-else class="muted">—</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="仓库">
+            <el-link v-if="item.repository" type="primary" :href="item.repository" target="_blank" :underline="false">
+              {{ item.repository }}
+            </el-link>
+            <span v-else class="muted">—</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="最新版本">
+            <span class="mono">{{ item.latest_version || latest?.version || '—' }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="更新时间">{{ fmtTime(item.updated_ms || latest?.mtime_ms) }}</el-descriptions-item>
+          <el-descriptions-item label="统计">
+            下载 {{ item.stats?.download_count || 0 }} · 安装 {{ item.stats?.install_count || 0 }} ·
+            评分 {{ Number(item.stats?.rating_avg || 0).toFixed(1) }}（{{ item.stats?.rating_count || 0 }}）
+          </el-descriptions-item>
+          <el-descriptions-item label="热度">{{ Number(item.stats?.hot_score || 0).toFixed(1) }}</el-descriptions-item>
+        </el-descriptions>
+        <el-alert v-if="(item.recommendations || []).length" type="warning" :closable="false" show-icon
+                  class="pd-alert pd-rec" :title="'平台推荐位：' + recText">
+          <span class="muted small">运营推荐会在插件市场「发现」页优先展示</span>
+        </el-alert>
+        <div v-if="item.description" class="pd-desc-block">
+          <div class="pd-sec-title">简介</div>
+          <div>{{ item.description }}</div>
+        </div>
+      </el-tab-pane>
+
       <el-tab-pane label="版本" name="ver">
         <div class="pd-ver-bar">
           <span class="muted">{{ shownVersions.length }} 个构建</span>
@@ -217,6 +305,61 @@
         </el-descriptions>
       </el-tab-pane>
 
+      <el-tab-pane label="评分与评论" name="reviews" lazy>
+        <PluginReviews :kind="kind" :plugin-id="id"
+                       :plugin-state="item.state || (item.profile && item.profile.state) || 'published'"
+                       :default-version="latest ? latest.version : ''"
+                       @changed="onReviewsChanged" />
+      </el-tab-pane>
+
+      <el-tab-pane label="相似推荐" name="similar" lazy>
+        <AsyncState v-if="!similarRows.length" :empty="true" empty-text="暂无相似插件" />
+        <template v-else>
+          <el-table :data="pagedSimilar" size="small" class="pd-table">
+            <el-table-column label="插件" min-width="isPhone ? 0 : 200">
+              <template #default="{ row }">
+                <div class="pd-sim-name">
+                  <el-link type="primary" :underline="false" @click="goPlugin(row)">{{ row.name }}</el-link>
+                  <el-tag v-if="row.state === 'deprecated'" size="small" type="info">已废弃</el-tag>
+                </div>
+                <div class="muted small mono">{{ row.kind }}/{{ row.id }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="!isPhone" label="类型 / 分类" width="140">
+              <template #default="{ row }">
+                <div>{{ typeName(row.type) }}</div>
+                <div class="muted small">{{ categoryName(row.category) }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="!isPhone" label="开发者" width="130">
+              <template #default="{ row }">{{ row.publisher?.name || row.publisher?.devkey || '—' }}</template>
+            </el-table-column>
+            <el-table-column v-if="!isPhone" label="评分" width="140">
+              <template #default="{ row }">
+                <el-rate :model-value="Number(row.stats?.rating_avg || 0)" disabled allow-half size="small" />
+                <span class="muted small">({{ row.stats?.rating_count || 0 }})</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="相似推荐理由" min-width="150">
+              <template #default="{ row }">
+                <div>{{ row.reason || '—' }}</div>
+                <div class="muted small">相似度 {{ (Number(row.similarity || 0) * 100).toFixed(0) }}%</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="80">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="goPlugin(row)">详情</el-button>
+              </template>
+            </el-table-column>
+            <template #empty><el-empty description="暂无相似插件" :image-size="54" /></template>
+          </el-table>
+          <div class="list-pager">
+            <el-pagination v-model:current-page="similarPage" :page-size="20" :total="similarRows.length"
+                           layout="prev, pager, next, total" background />
+          </div>
+        </template>
+      </el-tab-pane>
+
       <el-tab-pane v-if="kind === 'agent'" name="jobs">
         <template #label>
           <span>部署记录<el-badge v-if="activeJobs" :value="activeJobs" type="warning" class="pd-badge" /></span>
@@ -346,8 +489,11 @@ import { can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { schemaNote } from '@/shared/plugin-schema.js'
 import MarkdownView from '@/components/MarkdownView.vue'
+import AsyncState from '@/components/AsyncState.vue'
 import DeployDialog from '@/components/plugin/DeployDialog.vue'
 import PluginCards from '@/components/plugin/PluginCards.vue'
+import PluginReviews from '@/components/plugin/PluginReviews.vue'
+import { loadTaxonomy, typeName, categoryName } from '@/shared/plugin-taxonomy.js'
 import {
   actionLabel, isDone, isFailed, jobError, statusLabel, statusType,
 } from '@/shared/plugin-actions.js'
@@ -382,6 +528,37 @@ const deployDlg = ref(null)
 const latest = computed(() => versions.value[0] || null)
 const versionCount = computed(() => new Set(versions.value.map((v) => v.version)).size)
 const activeJobs = computed(() => jobs.value.filter((j) => !isDone(j.status)).length)
+
+// 概览/相似推荐
+const similarRows = computed(() => (item.value.similar || []))
+const { page: similarPage, rows: pagedSimilar } = usePaged(similarRows, { per: 20 })
+const recText = computed(() => (item.value.recommendations || [])
+  .map((r) => ({ featured: '精选推荐', banner: '横幅', kind_top: '分类置顶', category_top: '功能置顶' }[r.slot] || r.slot) +
+    (r.remark ? '（' + r.remark + '）' : '')).join('、'))
+function badgeOf(key) {
+  return Array.isArray(item.value.badges) && item.value.badges.includes(key)
+}
+function stateLabelOf(s) {
+  return { pending: '待审核', rejected: '已驳回', published: '已发布', unlisted: '已下架',
+    deprecated: '已废弃' }[s] || s || '已发布'
+}
+function stateTypeOf(s) {
+  if (s === 'pending') return 'warning'
+  if (s === 'rejected') return 'danger'
+  if (s === 'unlisted' || s === 'deprecated') return 'info'
+  return 'success'
+}
+function goDevelopers() {
+  router.push({ path: '/plugins', query: { view: 'developers' } })
+}
+function goPlugin(row) {
+  if (!row) return
+  const k = String(row.kind || 'agent')
+  router.push({ path: '/plugins/' + k + '/' + encodeURIComponent(row.id || '') })
+}
+async function onReviewsChanged() {
+  await load()
+}
 
 // 版本表按架构筛选：同一个插件常有 armv7l/x86_64 两份，混在一起很难找
 const archFilter = ref('__all')
@@ -755,9 +932,10 @@ watch(tab, (t) => {
   if (t === 'relay' && kind.value === 'relay') reloadRelay()
 })
 
-// 列表页用 ?tab= 深链到某个页签（版本 / 说明 / 部署记录）
+// 列表页用 ?tab= 深链到某个页签（免费版本 / 说明 / 部署记录 / 概览 / 评分 / 相似）
+const DETAIL_TABS = ['ver', 'doc', 'jobs', 'overview', 'reviews', 'similar', 'relay', 'guide']
 watch(() => route.query.tab, (t) => {
-  if (t && ['ver', 'doc', 'jobs'].includes(String(t))) tab.value = String(t)
+  if (t && DETAIL_TABS.includes(String(t))) tab.value = String(t)
 })
 
 async function loadCurrent() {
@@ -772,7 +950,7 @@ async function loadCurrent() {
   cmp.open = false
   relayState.item = null
   relayState.schema = null
-  if (route.query.tab && ['ver', 'doc', 'jobs'].includes(String(route.query.tab))) {
+  if (route.query.tab && DETAIL_TABS.includes(String(route.query.tab))) {
     tab.value = String(route.query.tab)
   }
   await load()
@@ -784,7 +962,10 @@ watch(() => [route.params.kind, route.params.id], () => {
   if (route.path.startsWith('/plugins/')) loadCurrent()
 })
 
-onMounted(loadCurrent)
+onMounted(() => {
+  loadTaxonomy()
+  loadCurrent()
+})
 </script>
 
 <style scoped>
@@ -800,6 +981,16 @@ onMounted(loadCurrent)
 }
 .pd-meta .mono { font-family: var(--el-font-family-mono, monospace); }
 .pd-tabs { margin-top: 2px; }
+.pd-summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -2px 0 10px; font-size: 12px; }
+.pd-pub { display: inline-flex; align-items: center; gap: 4px; }
+.pd-rating { display: inline-flex; align-items: center; gap: 4px; }
+.pd-overview { margin-bottom: 12px; }
+.pd-ml { margin-left: 6px; }
+.pd-tag { margin-right: 4px; margin-bottom: 2px; }
+.pd-rec { margin-bottom: 12px; }
+.pd-sec-title { font-weight: 500; margin: 10px 0 6px; }
+.pd-sim-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 500; }
+.small { font-size: 12px; }
 .pd-table { width: 100%; }
 .pd-latest { margin-left: 6px; }
 .pd-doc-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }

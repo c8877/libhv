@@ -1,11 +1,28 @@
 {
+  "schema": 2,
   "id": "lan-scan",
   "kind": "agent",
   "name": "局域网",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "arch": "all",
   "description": "经设备扫描其所在网段，找出开着指定端口的主机，可直接接入部署",
+  "publisher": "official",
+  "type": "network",
+  "category": "scan",
+  "tags": [
+    "lan",
+    "scan",
+    "discovery"
+  ],
+  "keywords": [
+    "lan",
+    "scan",
+    "port",
+    "discovery",
+    "onboard"
+  ],
+  "license": "BSD-3-Clause",
   "host_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "界面收口扫描表单与结果，说明移入卡片副标题与插件说明；ABI 3 / kind=agent 统一插件框架"
+  "changelog": "界面收口扫描表单与结果，说明移入卡片副标题与插件说明；ABI 3 / kind=agent 统一插件框架；插件开放平台 v2 元数据（schema/publisher/type/category/tags/keywords/license）"
 }

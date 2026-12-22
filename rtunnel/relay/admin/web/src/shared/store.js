@@ -20,6 +20,7 @@ export const ROLE_NAMES = {
   manager: '管理员',
   operator: '操作员',
   viewer: '浏览者',
+  developer: '插件开发者',
 }
 
 export function roleOf() {

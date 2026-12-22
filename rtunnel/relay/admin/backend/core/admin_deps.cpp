@@ -313,7 +313,20 @@ int checkPerm(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& 
         ctx->response->body = "{\"error\":\"csrf\",\"message\":\"cross-origin request rejected\"}";
         return 403;
     }
-    if (need.empty() || need == "auth" || permAllowed(need)) return 0;
+    if (need.empty() || need == "auth") return 0;
+    if (need.find('|') != std::string::npos) {
+        // 多资源取并集：任一满足即可（如 plugin.publish|plugin.write）
+        size_t s = 0;
+        while (s <= need.size()) {
+            size_t b = need.find('|', s);
+            std::string k = need.substr(s, b == std::string::npos ? std::string::npos : b - s);
+            if (!k.empty() && permAllowed(k)) return 0;
+            if (b == std::string::npos) break;
+            s = b + 1;
+        }
+    } else if (permAllowed(need)) {
+        return 0;
+    }
     // 越权也要留痕：审计里“拒绝”比“成功”更该看得见（谁、从哪、要什么）
     std::string path = ctx->request ? ctx->request->path : std::string();
     writeAuditEx(d, "perm.denied", "perm", need, "denied",

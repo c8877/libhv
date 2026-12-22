@@ -81,5 +81,10 @@ export const Api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body || {}),
   }),
+  patch: (p, body) => req(p, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  }),
   del: (p) => req(p, { method: 'DELETE' }),
 }

@@ -1017,3 +1017,23 @@ PY
   `admin/plugin-bus`、`admin/plugins`、`client/web`；文档同步 `AGENTS.md`、`deploy/DEPLOY.md`、
   `design/{plugin-center,agent-plugins,plugin-dev}.md`、`docs/{README,dev,uiue}.md` 与
   `prompt_library.md`。
+
+## 2026-12-22 插件开放平台（P0–P4）
+
+- **新增能力未复制实现**：开放平台（开发者/发布审核/评分/排行/推荐/字典）复用既有插件仓库、
+  统一插件框架与 Element Plus 组件，未新增第二套表格/弹层/轮询：列表统一 `el-pagination`（20/页）+
+  `shared/usePaged.js`，加载/空/失败统一 `AsyncState.vue`，刷新走 `useVisiblePoll`，页面没有
+  `setInterval` 或 `max-height`；类型/分类字典只有 `shared/plugin-taxonomy.js` 一份前端缓存，
+  归一化/校验只在后端 `pluginplatform::normalizeTag`（`plugin_meta.cpp`）一份；榜单/相似度/
+  补位公式只在 `plugin_rank.{hpp,cpp}` 一份，单测与接口共用。
+- **修复：榜单配置 PATCH 的补位键校验用错集合**（`relay/admin/backend/plugins/api_plugin_rank.cpp`
+  `handleRankConfigPatch`）：`fallback` 分支误用维度集合 `dim_ok` 校验推荐位键名，导致保存
+  任意 `featured/banner/kind_top/category_top` 都报 `未知的推荐位补位键`。现拆为 `slot_ok`
+  （推荐位键）与 `dim_ok`（补位维度取值）。验收：新增接口脚本断言 `PATCH /api/v1/plugins/rank-config`
+  `fallback+review_mode` 与还原；UI 用例 `admin/plugin-platform-open` 保存 trusted 后核对。
+- **验收入口固化**：接口脚本 `rtunnel/tests/plugin_platform_api_test.py`（本地 relay + 真实 HTTP +
+  CLI publish，含 `rankings?q`、补位/审核模式、标签合并、审核/权限/审计断言）；UI 套件
+  `rtunnel/tests/ui/admin/plugin-platform-open.js`（60 用例：开发者/成员/令牌一次性明文、无
+  `plugin.review` 深链回退与我的发布、审核预览/驳回必填/批量通过、发现页榜单与搜索、仓库筛选分页、
+  详情评分提交/更新/删除与相似推荐、推荐位增删、权重/审核配置保存、类型/分类/别名/合并、手机端
+  无横向溢出），已登记 `run-ui.sh` 的 `SUITES`。

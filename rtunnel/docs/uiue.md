@@ -170,12 +170,18 @@
 - 「插件管理」（安装、加载/卸载/重载/删除、默认加载开关、版本切换/删除）放在页面底部的折叠区，
   默认收起：界面要排在首屏，管理是低频操作。管理区只对 `device.plugin.write` 可操作；
   本地页只读，按钮置灰。
-- 管理台侧栏「插件中心」（`pages/plugins.vue`）外层 `el-tabs` 分 Agent / Relay / Client 三类：
-  共用仓库表（`PluginRepoPane`，按 kind 显示操作与「当前 relay」列），Agent 内层还有「部署任务」
-  按批次展示每台设备的阶段（推送/执行）与错误，可取消；上传走 `el-upload` 选 `.so`，再填类型、
-  id/版本/架构、说明与 Markdown。详情页 `/plugins/:kind/:id`（`pages/plugin-detail.vue`）按类型给
-  主操作（Agent 部署…/Relay 安装到本 relay…/Client 复制安装命令）和专属页签（Agent 部署记录、
-  Relay 本机状态与界面、Client 安装与使用）；Relay/Client 界面复用 `PluginCards`。
+- 管理台侧栏「插件中心」（`pages/plugins.vue`）一级 `el-tabs` 为插件市场 / 开发者 / 审核 /
+  推荐与榜单 / 分类与标签（后三项按 `plugin.review|plugin.moderate|plugin.write` 显示，无权限的深链
+  回退到市场并用 `el-alert` 说明缺哪个权限）；插件市场内再按 Agent / Relay / Client 分 kind，
+  子页签为「发现（推荐位 + 榜单 + 搜索 + 时间窗/维度切换）| 全部插件（`PluginRepoPane` 搜索/筛选/
+  分页，按 kind 显示操作、「当前 relay」列与部署任务）| 待审核/我的发布」。列表统一每页 20 条，
+  不设页内滚动。详情页 `/plugins/:kind/:id`（`pages/plugin-detail.vue`）页签为概览 / 版本 / 说明 /
+  [Relay 本机状态与界面] / [Client 安装与使用] / 评分与评论 / 相似推荐 / [Agent 部署记录]；
+  评分评论卡片用 `el-rate` + `el-form` 校验与 `el-pagination`，开发者详情抽屉里发布令牌明文只展示一次，
+  审核驳回必须填原因（1–500 字），所有写操作走 Element 确认/表单校验并在成功后刷新列表。
+- 插件中心上传走完整 v2 元数据（类型/功能分类/标签/关键词/许可/主页/开发者 + Markdown 说明），
+  先分片上传再 `commit`；开发者账号只是成员时只能看到「我的发布」且没有审核操作按钮。
+  详情页的 Relay/Client 界面继续复用 `PluginCards`，开放平台的新增页面都只用 Element Plus 组件。
 - 插件说明是 Markdown，支持表格和围栏代码里的 ASCII 图，统一用 `MarkdownView` 渲染，
   不要自己拼 HTML 或引入第三方 markdown 库。
 - 设备运维只有「插件」一个入口：`sysop-host`（系统与时钟）、`sysop-proc`（诊断）、

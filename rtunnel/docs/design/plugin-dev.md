@@ -3,7 +3,8 @@
 这份文档只讲「新增/修改一个插件要动哪些文件、按什么顺序验证」。界面长什么样看
 [`plugin-ia.md`](plugin-ia.md)，卡片与通道契约看 [`plugin-ui.md`](plugin-ui.md)，
 交互规则看 [`plugin-ixd.md`](plugin-ixd.md)，运行时与安装校验看
-[`agent-plugins.md`](agent-plugins.md)。
+[`agent-plugins.md`](agent-plugins.md)。开放平台（开发者账号、发布审核、类型/标签、评分排行与推荐）见
+[`plugin-platform.md`](plugin-platform.md)。
 
 ## 1. 先决定放在哪一层
 
@@ -35,21 +36,38 @@ rtunnel/plugins/<kind>/<id>/          # kind ∈ agent / relay / client
 
 ## 3. 描述符与版本
 
-`plugin.json`：
+`plugin.json`（v2 开放平台元数据，`schema`: 2；完整字段/取值规则见
+[`plugin-platform.md`](plugin-platform.md) §3）：
 
 ```json
 {
+  "schema": 2,
   "id": "sysop-svc",
   "kind": "agent",
   "name": "服务",
   "version": "1.2.12",
   "arch": "all",
   "description": "systemd 服务列表、启停与 journal 日志",
+  "publisher": "official",
+  "type": "ops",
+  "category": "system",
+  "tags": ["系统", "服务"],
+  "keywords": ["systemd", "journalctl"],
+  "license": "MIT",
+  "homepage": "https://example.com/sysop-svc",
+  "repository": "https://github.com/example/rtunnel-plugins",
   "host_min": "1.6.0",
   "default_enabled": true,
   "changelog": "一句人话，说明这次改了什么"
 }
 ```
+
+- v2 发布必填：`schema=2`、`id/kind/name/version/arch/description/publisher/type/category/tags/keywords/license/changelog`；
+  `type`、`category` 必须是当前启用的字典项（`GET /api/v1/plugin-taxonomy`），`tags` ≤8、`keywords` ≤16（单个 2–20 字符），
+  `homepage`/`repository` 只接受 `http(s)://`，`license` 使用 SPDX 标识。
+- `version` 为 SemVer；已发布的版本不可覆盖，新版本必须大于已发布最大版本，`changelog` 不得与上一已发布版本相同。
+- `publisher` 是开发者 `devkey`，发布账号必须是该开发者成员；README 至少一级标题 + 两个 `##` 分节（声明了 ops 时其中一节包含「操作」）。
+- 本地先跑 `rtunnel-client plugin lint` 核对元数据/README/产物，再发布；`default_enabled` 缺省仍为 `false`（安装后不自动加载）。
 
 `plugin_<name>.cpp` 里的 `kDesc` 元数据不再手写，而是引用 CMake 配置期生成的
 `plugin_meta_generated.h`（来源就是 `plugin.json`）：
@@ -259,7 +277,8 @@ MinSizeRel 出 `-Os`，同一个插件两种体积口径）。
 | 统一入口 | `./rtunnel/deploy/build.sh --component plugin --kind <agent|relay|client> --arch armv7l`（配置 + 构建聚合目标 `rtunnel-plugins-<kind>` + 收集校验） | `build/deploy/plugins-<kind>-armv7l/plugins/<kind>/<id>/`（含 `manifest.json`） |
 | 单独编译 + 裁剪 + 校验 | `./rtunnel/deploy/build_plugins.sh --arch armv7l`（复用已有构建目录） | 同上 |
 | 随包进 agent | `./build_mp135.sh` 或 `build.sh --component all/agent` → `build_packages.sh` | 自动选 `build/deploy/plugins-agent-<arch>/plugins`；包内 `plugins/agent/<id>/`，装机落到 `/opt/data/plugins/agent/<id>`（旧 `plugins/<id>` 仍兜底） |
-| 入库 | `./rtunnel/deploy/publish.sh --component plugin --kind <kind> --arch armv7l`，或 `publish_plugins.sh --kind <kind> --arch armv7l [--ids a,b]`（薄壳，转调 `rtunnel-client plugin publish --kind`） | 仓库 `plugins/<kind>/<id>/<ver>/<arch>/` |
+| 本地检查 | `rtunnel-client plugin lint --build-dir DIR [--kind K] [--arch A] [--developer devkey]` | 校验 v2 元数据、类型/分类字典、README 分节与包产物，不联网 |
+| 入库 | `./rtunnel/deploy/publish.sh --component plugin --kind <kind> --arch armv7l`，或 `publish_plugins.sh --kind <kind> --arch armv7l [--ids a,b]`（薄壳，转调 `rtunnel-client plugin publish --kind`）；也可 `rtunnel-client plugin publish --developer <devkey> --atk-file <file>` | 仓库 `plugins/<kind>/<id>/<ver>/<arch>/`（含签名 `plugin.sig`） |
 | 批量部署 | 上一条再加 `--deploy devid,...`；或 `rtunnel-client plugin deploy/jobs/cancel` | 任务队列 → 设备 `plugins/stage/` → `plugin_install` |
 
 `rtunnel-client plugin` 子命令组统一承载插件仓库操作（复用 `client_http.hpp` 的
@@ -288,7 +307,10 @@ ATK/TLS/分片实现，不再依赖 curl + python3）：
 - **上传与权限**：`rtunnel-client plugin publish` 走插件专用上传通道
   `POST /api/v1/plugins/upload/:name` + `GET /api/v1/plugins/upload-status/:name`
   （分片续传、sha256 跳过、TLS 校验都在 client 内），入库 `commit`、部署 `deploy` 也由
-  client 发 JSON 请求。只需要 `plugin.write`，不再需要文件仓库的 `repo.write`。
+  client 发 JSON 请求。平台管理员用 `plugin.write` 可直接发布；普通开发者账号用
+  `plugin.publish` + 所属开发者成员身份提交，进入待审核队列（`state=pending`），审核通过后公开；
+  发布令牌是用途 `plugin_publish` 的 `atk-`（只能继承所属账号的 `plugin.read/plugin.publish`，
+  不能管理令牌、审核或评分）。不再需要文件仓库的 `repo.write`。
   `publish_plugins.sh` 只是参数薄壳，不要再往脚本或页面里另写分片上传/裸 curl。
 - **版本**：`plugin.json.version` 是唯一来源（`kDesc` 经生成头文件引用），改实现就递增，
   不要只改代码不改版本——仓库和设备都会显示旧版本。插件不随 rtunnel 版本号走，也不区分

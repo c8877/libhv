@@ -22,21 +22,21 @@ static std::unordered_map<std::string, std::pair<int, time_t>> g_ip_fail;
 
 namespace {
 bool roleKnown(const std::string& r) {
-    return r == "admin" || r == "manager" || r == "operator" || r == "viewer";
+    return r == "admin" || r == "manager" || r == "operator" || r == "viewer" || r == "developer";
 }
 // actor 能管理的目标账号（admin 不可被管理）；有 account.write 资源即可管理非超管账号
 bool canManage(const AdminActor& a, const DbUser& t) {
     if (t.role == "admin") return false;
     if (a.role == "admin" || a.super) return roleKnown(t.role);
     if (a.perms.count("account.write")) return true;
-    if (a.role == "manager") return t.role == "operator" || t.role == "viewer";
+    if (a.role == "manager") return t.role == "operator" || t.role == "viewer" || t.role == "developer";
     return false;
 }
 bool canCreateRole(const AdminActor& a, const std::string& r) {
     if (r == "admin") return false;
     if (a.role == "admin" || a.super) return true;
     if (a.perms.count("account.write")) return r == "operator" || r == "viewer";
-    if (a.role == "manager") return r == "operator" || r == "viewer";
+    if (a.role == "manager") return r == "operator" || r == "viewer" || r == "developer";
     return false;
 }
 } // namespace

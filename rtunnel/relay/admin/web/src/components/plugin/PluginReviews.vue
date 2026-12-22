@@ -1,0 +1,317 @@
+<template>
+  <div class="rev-pane">
+    <el-card shadow="never" class="rev-card">
+      <template #header>
+        <div class="rev-head">
+          <span>评分汇总</span>
+          <span class="spacer" />
+          <el-button size="small" :loading="loading" @click="load">刷新</el-button>
+        </div>
+      </template>
+      <el-descriptions :column="isPhone ? 1 : 3" border size="small">
+        <el-descriptions-item label="平均评分">
+          <el-rate :model-value="avg" disabled allow-half size="small" />
+          <span class="rev-avg">{{ avg.toFixed(1) }}</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="评分人数">{{ summary.rating_count || 0 }}</el-descriptions-item>
+        <el-descriptions-item label="评论数">{{ summary.review_count || 0 }}</el-descriptions-item>
+      </el-descriptions>
+      <div class="rev-dist">
+        <div v-for="s in [5, 4, 3, 2, 1]" :key="s" class="rev-dist-row">
+          <span class="rev-star">{{ s }} 星</span>
+          <el-progress :percentage="distPct(s)" :stroke-width="8" :show-text="false" class="rev-bar" />
+          <span class="muted rev-count">{{ hist[s - 1] || 0 }}</span>
+        </div>
+      </div>
+    </el-card>
+
+    <el-card shadow="never" class="rev-card">
+      <template #header>
+        <div class="rev-head">
+          <span>{{ mine ? '修改我的评分' : '写评分/评论' }}</span>
+          <span v-if="mine" class="muted small">当前 {{ mine.score }} 星</span>
+        </div>
+      </template>
+      <el-alert v-if="!published" type="info" :closable="false" show-icon class="rev-alert"
+                title="只有已发布的插件可以评分/评论" />
+      <el-form v-else ref="formRef" :model="form" :rules="rules" label-width="84px" size="small"
+               class="rev-form">
+        <el-form-item label="评分" prop="score">
+          <el-rate v-model="form.score" :texts="SCORE_TEXTS" show-text />
+        </el-form-item>
+        <el-form-item label="评论" prop="content">
+          <el-input v-model="form.content" type="textarea" :rows="3" maxlength="1000" show-word-limit
+                    placeholder="说说使用体验（最多 1000 字，可留空只打分）" />
+        </el-form-item>
+        <el-form-item label="版本">
+          <el-input v-model="form.version" placeholder="评价的版本，如 1.2.0（可选）" class="rev-ver" />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" :loading="saving" @click="submit">
+            {{ mine ? '更新评分' : '提交评分' }}
+          </el-button>
+          <el-button v-if="mine" :loading="saving" @click="removeMine">删除我的评分</el-button>
+        </el-form-item>
+      </el-form>
+    </el-card>
+
+    <el-card shadow="never" class="rev-card">
+      <template #header>
+        <div class="rev-head">
+          <span>评论列表</span>
+          <span class="muted small">共 {{ total }} 条</span>
+        </div>
+      </template>
+      <AsyncState v-if="!loading && !rows.length" :empty="true" empty-text="还没有评论" />
+      <template v-else>
+        <el-table :data="rows" v-loading="loading" size="small" class="rev-table">
+          <el-table-column label="用户" width="150">
+            <template #default="{ row }">
+              <span>{{ row.username || '—' }}</span>
+              <el-tag v-if="row.user_id === mineId" size="small" effect="plain" class="rev-mine">我</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="评分" width="150">
+            <template #default="{ row }">
+              <el-rate :model-value="row.score" disabled size="small" />
+            </template>
+          </el-table-column>
+          <el-table-column label="评论" min-width="200">
+            <template #default="{ row }">
+              <div class="rev-content">{{ row.content || '（无文字评论）' }}</div>
+              <div class="muted small">
+                {{ row.version ? '版本 ' + row.version + ' · ' : '' }}
+                {{ fmtTime(row.updated_ms || row.created_ms) }}
+                <el-tag v-if="row.status === 'hidden'" size="small" type="info" class="rev-hidden">已隐藏</el-tag>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="canModerate" label="操作" width="110">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" :loading="busyId === row.id"
+                         @click="toggleHidden(row)">
+                {{ row.status === 'hidden' ? '恢复显示' : '隐藏' }}
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div class="list-pager">
+          <el-pagination v-model:current-page="page" :page-size="per" :total="total"
+                         layout="prev, pager, next, total" background @current-change="load" />
+        </div>
+      </template>
+    </el-card>
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Api } from '@/shared/api.js'
+import { auth, can } from '@/shared/store.js'
+import { timeShort as fmtTime } from '@/shared/utils.js'
+import { useBreakpoint } from '@/shared/useBreakpoint.js'
+import AsyncState from '@/components/AsyncState.vue'
+
+const emit = defineEmits(['changed'])
+const props = defineProps({
+  kind: { type: String, required: true },
+  pluginId: { type: String, required: true },
+  pluginState: { type: String, default: 'published' },
+  defaultVersion: { type: String, default: '' },
+})
+const { isPhone } = useBreakpoint()
+const SCORE_TEXTS = ['很差', '较差', '一般', '不错', '很棒']
+
+const base = computed(() => '/api/v1/plugins/' + encodeURIComponent(props.kind) +
+  '/' + encodeURIComponent(props.pluginId) + '/reviews')
+const published = computed(() => props.pluginState === 'published')
+const canModerate = computed(() => can('plugin.review') || can('plugin.write'))
+const mineId = computed(() => (auth.me && auth.me.id) || 0)
+
+const rows = ref([])
+const total = ref(0)
+const page = ref(1)
+const per = 20
+const loading = ref(false)
+const summary = reactive({ rating_avg: 0, rating_count: 0, review_count: 0, ratings: [0, 0, 0, 0, 0] })
+const mine = ref(null)
+const form = reactive({ score: 0, content: '', version: '' })
+const formRef = ref(null)
+const saving = ref(false)
+const busyId = ref(0)
+let seq = 0
+
+const rules = {
+  score: [{
+    required: true,
+    validator: (rule, value, cb) => (Number(value) >= 1 && Number(value) <= 5)
+      ? cb() : cb(new Error('请选择 1-5 星评分')),
+    trigger: 'change',
+  }],
+  content: [{ max: 1000, message: '评论最多 1000 字', trigger: 'blur' }],
+}
+
+const avg = computed(() => Number(summary.rating_avg || 0))
+const hist = computed(() => {
+  const a = Array.isArray(summary.ratings) ? summary.ratings : []
+  return [0, 1, 2, 3, 4].map((i) => Number(a[i] || 0))
+})
+function distPct(star) {
+  const totalCount = summary.rating_count || 0
+  if (!totalCount) return 0
+  const n = hist.value[star - 1] || 0
+  return Math.round((n / totalCount) * 100)
+}
+
+function applyMine(m) {
+  mine.value = m || null
+  if (m) {
+    form.score = Number(m.score) || 0
+    form.content = m.content || ''
+    form.version = m.version || ''
+  } else {
+    form.score = 0
+    form.content = ''
+    form.version = ''
+  }
+  if (formRef.value) formRef.value.clearValidate()
+}
+
+async function load() {
+  const my = ++seq
+  loading.value = true
+  try {
+    const q = new URLSearchParams()
+    q.set('page', String(page.value))
+    q.set('page_size', String(per))
+    const r = await Api.get(base.value + '?' + q.toString())
+    if (my !== seq) return
+    rows.value = (r && r.items) || []
+    total.value = (r && r.total) || rows.value.length
+    if (r && r.summary) {
+      summary.rating_avg = Number(r.summary.rating_avg || 0)
+      summary.rating_count = Number(r.summary.rating_count || 0)
+      summary.review_count = Number(r.summary.review_count || 0)
+      summary.ratings = Array.isArray(r.summary.ratings) ? r.summary.ratings : [0, 0, 0, 0, 0]
+    }
+    if (r && 'mine' in r) applyMine(r.mine)
+    if (r && r.page && r.page !== page.value) page.value = r.page
+  } catch (e) {
+    if (my === seq) {
+      rows.value = []
+      total.value = 0
+    }
+  } finally {
+    if (my === seq) loading.value = false
+  }
+}
+
+async function submit() {
+  if (!formRef.value) return
+  try {
+    await formRef.value.validate()
+  } catch (e) {
+    return
+  }
+  saving.value = true
+  try {
+    const body = { score: form.score, content: form.content, version: form.version }
+    const r = await Api.post(base.value, body)
+    if (r && r.summary) {
+      summary.rating_avg = Number(r.summary.rating_avg || 0)
+      summary.rating_count = Number(r.summary.rating_count || 0)
+      summary.review_count = Number(r.summary.review_count || 0)
+      summary.ratings = Array.isArray(r.summary.ratings) ? r.summary.ratings : [0, 0, 0, 0, 0]
+    }
+    if (r && 'mine' in r) applyMine(r.mine)
+    ElMessage.success('已提交评分')
+    page.value = 1
+    await load()
+    emit('changed')
+  } catch (e) {
+    ElMessage.error('提交失败：' + (e.message || e))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function removeMine() {
+  try {
+    await ElMessageBox.confirm('删除你对这个插件的评分与评论？', '删除我的评分', { type: 'warning' })
+  } catch (e) {
+    return
+  }
+  saving.value = true
+  try {
+    await Api.del(base.value + '/mine')
+    ElMessage.success('已删除')
+    await load()
+    emit('changed')
+  } catch (e) {
+    ElMessage.error('删除失败：' + (e.message || e))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function toggleHidden(row) {
+  const next = row.status === 'hidden' ? 'visible' : 'hidden'
+  busyId.value = row.id
+  try {
+    await Api.patch(base.value + '/' + row.id, { status: next })
+    ElMessage.success(next === 'hidden' ? '已隐藏' : '已恢复显示')
+    await load()
+    emit('changed')
+  } catch (e) {
+    ElMessage.error('操作失败：' + (e.message || e))
+  } finally {
+    busyId.value = 0
+  }
+}
+
+watch(() => props.defaultVersion, (v) => {
+  if (!mine.value && v) form.version = v
+})
+watch(() => [props.kind, props.pluginId], () => {
+  page.value = 1
+  rows.value = []
+  total.value = 0
+  applyMine(null)
+  if (props.defaultVersion) form.version = props.defaultVersion
+  load()
+})
+
+onMounted(() => {
+  if (props.defaultVersion) form.version = props.defaultVersion
+  load()
+})
+
+defineExpose({ reload: load })
+</script>
+
+<style scoped>
+.rev-pane { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.rev-card :deep(.el-card__header) { padding: 10px 14px; }
+.rev-card :deep(.el-card__body) { padding: 14px; }
+.rev-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rev-head .spacer { flex: 1; }
+.rev-avg { margin-left: 8px; font-weight: 600; }
+.rev-dist { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; }
+.rev-dist-row { display: flex; align-items: center; gap: 8px; }
+.rev-star { width: 40px; font-size: 12px; color: var(--el-text-color-secondary); }
+.rev-bar { flex: 1; }
+.rev-count { width: 36px; text-align: right; font-size: 12px; }
+.rev-alert { margin-bottom: 4px; }
+.rev-form { max-width: 720px; }
+.rev-ver { width: 220px; }
+.rev-table { width: 100%; }
+.rev-mine { margin-left: 6px; }
+.rev-hidden { margin-left: 6px; }
+.rev-content { white-space: pre-wrap; word-break: break-word; }
+.small { font-size: 12px; }
+.muted { color: var(--el-text-color-secondary); }
+@media (max-width: 599px) {
+  .rev-ver { width: 100%; }
+}
+</style>

@@ -1,11 +1,28 @@
 {
+  "schema": 2,
   "id": "sysinfo-proc",
   "kind": "agent",
   "name": "进程",
-  "version": "1.2.12",
+  "version": "1.2.13",
   "arch": "all",
   "description": "进程列表、详情与 CPU 采样缓存",
+  "publisher": "official",
+  "type": "observability",
+  "category": "metrics",
+  "tags": [
+    "process",
+    "cpu",
+    "snapshot"
+  ],
+  "keywords": [
+    "process",
+    "cpu",
+    "memory",
+    "load",
+    "snapshot"
+  ],
+  "license": "BSD-3-Clause",
   "host_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "系统负载改用 el-descriptions 展示，进程表每页 10 行；ABI 3 / kind=agent 统一插件框架"
+  "changelog": "系统负载改用 el-descriptions 展示，进程表每页 10 行；ABI 3 / kind=agent 统一插件框架；插件开放平台 v2 元数据（schema/publisher/type/category/tags/keywords/license）"
 }

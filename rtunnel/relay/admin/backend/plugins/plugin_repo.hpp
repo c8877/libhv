@@ -41,12 +41,17 @@ bool get(const std::string& file_dir, const std::string& kind, const std::string
 bool find(const std::string& file_dir, const std::string& kind, const std::string& id,
           const std::string& version, const std::string& arch, Pkg& out, std::string& err);
 
+// 该版本/架构目录是否已存在（用于判断已发布版本不可覆盖）。
+bool exists(const std::string& file_dir, const std::string& kind, const std::string& id,
+            const std::string& version, const std::string& arch);
+
 // 把一个上传到 plugins/.incoming/<dir> 的文件收进仓库布局，并补写 plugin.json/README.md。
-// 返回生成的具体 Pkg。
+// meta 非空时整份写入 plugin.json（开放平台元数据 v2），否则按兼容字段生成。
 bool commit(const std::string& file_dir, const std::string& kind, const std::string& id,
             const std::string& version, const std::string& arch, const std::string& incoming_dir,
             const std::string& name, const std::string& pkg_name, const std::string& description,
-            const std::string& changelog, const std::string& doc, Pkg& out, std::string& err);
+            const std::string& changelog, const std::string& doc, const nlohmann::json& meta,
+            Pkg& out, std::string& err);
 
 bool remove(const std::string& file_dir, const std::string& kind, const std::string& id,
             const std::string& version, const std::string& arch, std::string& err);

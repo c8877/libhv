@@ -59,9 +59,15 @@ void AdminServer::pluginTick(long long now) {
         int last_pct = j.value("pct", -1);
         long long deadline = j.value("deadline_ms", 0LL);
         long long tid = j.value("relay_tid", 0LL);
+        auto finishTask = [&](const char* status, const std::string& error) {
+            if (action == "install" && !plugin.empty())
+                core_->db.pluginRecordMetric("agent", plugin,
+                                             std::string(status) == "success" ? "install" : "install_fail");
+            core_->db.pluginFinish(id, status, error, now);
+        };
 
         if (deadline > 0 && now > deadline) {
-            core_->db.pluginFinish(id, "timeout", "部署超时", now);
+            finishTask("timeout", "部署超时");
             logf_w_("[plugin] job %lld timeout dev=%s plugin=%s", id, devid.c_str(), plugin.c_str());
             continue;
         }
@@ -71,7 +77,7 @@ void AdminServer::pluginTick(long long now) {
                               return relay_->agentOnline(devid.c_str()) ? std::string("1") : std::string("0");
                           }) == "1";
             if (!online) {
-                core_->db.pluginFinish(id, "failed", "设备离线", now);
+                finishTask("failed", "设备离线");
                 continue;
             }
             if (needsFilePush(action)) {
@@ -79,12 +85,12 @@ void AdminServer::pluginTick(long long now) {
                 std::string local;
                 std::string rel = j.value("file", std::string());
                 if (rel.empty() || !adminRepoPath(core_->cfg.file_dir, rel, local)) {
-                    core_->db.pluginFinish(id, "failed", "仓库里找不到插件包", now);
+                    finishTask("failed", "仓库里找不到插件包");
                     continue;
                 }
                 std::string dev_root = callRelay([this, &devid]() { return relay_->fileDirOf(devid.c_str()); });
                 if (dev_root.empty()) {
-                    core_->db.pluginFinish(id, "failed", "设备没有上报文件目录", now);
+                    finishTask("failed", "设备没有上报文件目录");
                     continue;
                 }
                 std::string sub = j.value("sub", std::string("plugins/stage"));
@@ -101,7 +107,7 @@ void AdminServer::pluginTick(long long now) {
                                : "0";
                 });
                 if (ok != "1") {
-                    core_->db.pluginFinish(id, "failed", err.empty() ? "开始推送失败" : err, now);
+                    finishTask("failed", err.empty() ? "开始推送失败" : err);
                     continue;
                 }
                 core_->db.pluginSetPhase(id, "running", "pushing", ptid, "", now);
@@ -121,7 +127,7 @@ void AdminServer::pluginTick(long long now) {
                 return relay_->startSysopQuery(devid.c_str(), payload.dump(), rid, err) ? "1" : "0";
             });
             if (ok != "1") {
-                core_->db.pluginFinish(id, "failed", err.empty() ? "设备离线" : err, now);
+                finishTask("failed", err.empty() ? "设备离线" : err);
                 continue;
             }
             core_->db.pluginSetPhase(id, "running", "installing", rid, "", now);
@@ -152,7 +158,7 @@ void AdminServer::pluginTick(long long now) {
                     perr = "设备无法创建暂存目录：检查 /opt/data/files 是否存在且属主为 rtunnel（重装 agent 包可自动创建）";
                 else if (perr == "open failed")
                     perr = "设备无法写入暂存文件：/opt/data/files 不可写（属主应为 rtunnel）";
-                core_->db.pluginFinish(id, "failed", perr, now);
+                finishTask("failed", perr);
                 continue;
             }
             std::string dev_root = callRelay([this, &devid]() { return relay_->fileDirOf(devid.c_str()); });
@@ -168,14 +174,14 @@ void AdminServer::pluginTick(long long now) {
             // 防止仓库里的包被整包替换后仍能装上。签名失败不继续安装。
             std::string local_pkg;
             if (!adminRepoPath(core_->cfg.file_dir, j.value("file", std::string()), local_pkg)) {
-                core_->db.pluginFinish(id, "failed", "仓库里找不到插件包，无法签名", now);
+                finishTask("failed", "仓库里找不到插件包，无法签名");
                 continue;
             }
             std::string pkg_data;
             {
                 FILE* fp = fopen(local_pkg.c_str(), "rb");
                 if (!fp) {
-                    core_->db.pluginFinish(id, "failed", "读取插件包失败，无法签名", now);
+                    finishTask("failed", "读取插件包失败，无法签名");
                     continue;
                 }
                 char buf[65536];
@@ -187,13 +193,13 @@ void AdminServer::pluginTick(long long now) {
                 }
                 fclose(fp);
                 if (too_big || pkg_data.empty()) {
-                    core_->db.pluginFinish(id, "failed", too_big ? "插件包过大，无法签名" : "插件包为空", now);
+                    finishTask("failed", too_big ? "插件包过大，无法签名" : "插件包为空");
                     continue;
                 }
             }
             std::string sig, sign_err;
             if (!pluginsign::signPackage(core_->cfg, pkg_data, sig, sign_err)) {
-                core_->db.pluginFinish(id, "failed", "插件签名失败: " + sign_err, now);
+                finishTask("failed", "插件签名失败: " + sign_err);
                 continue;
             }
             params["signature"] = sig;
@@ -211,7 +217,7 @@ void AdminServer::pluginTick(long long now) {
                 return relay_->startSysopQuery(devid.c_str(), payload.dump(), rid, err) ? "1" : "0";
             });
             if (ok != "1") {
-                core_->db.pluginFinish(id, "failed", err.empty() ? "安装请求下发失败" : err, now);
+                finishTask("failed", err.empty() ? "安装请求下发失败" : err);
                 continue;
             }
             core_->db.pluginSetPhase(id, "running", "installing", rid, "", now);
@@ -226,9 +232,9 @@ void AdminServer::pluginTick(long long now) {
             bool ok = r.is_object() && r.value("ok", false);
             if (!ok) {
                 std::string err = r.is_object() ? r.value("error", std::string("执行失败")) : std::string("设备返回异常");
-                core_->db.pluginFinish(id, "failed", err, now);
+                finishTask("failed", err);
             } else {
-                core_->db.pluginFinish(id, "success", "", now);
+                finishTask("success", "");
             }
             logf_("[plugin] %s %s %s -> %s", action.c_str(), plugin.c_str(), version.c_str(), devid.c_str());
             continue;

@@ -4,7 +4,8 @@
 >
 > 关联文档：现有 agent 插件运行时与 ABI 见 [`agent-plugins.md`](agent-plugins.md)，
 > 信息架构/术语见 [`plugin-design-system.md`](plugin-design-system.md)，插件开发规范见
-> [`plugin-dev.md`](plugin-dev.md)，卡片与通道契约见 [`plugin-ui.md`](plugin-ui.md)。
+> [`plugin-dev.md`](plugin-dev.md)，卡片与通道契约见 [`plugin-ui.md`](plugin-ui.md)；开放平台层（开发者/发布审核/评分/排行/推荐）见
+> [`plugin-platform.md`](plugin-platform.md)。
 
 ## 0. 目标
 
@@ -185,42 +186,47 @@ typedef struct rt_host_api {
 - `nav.js` 路径/图标/权限不变，菜单名继续从 router 取（改一处即生效）。
 - 同步入口文案：`overview.vue` 快捷卡片、`docs/guide.md`、`prompt_library.md`、
   CommandPalette/帮助文档里的「插件」入口与 UI 用例断言。
-- 深链：`/plugins?tab=agent|relay|client` 决定当前页签；详情页返回时回到对应 kind 页签。
+- 深链：`/plugins?view=market|developers|review|recommendations|taxonomy&tab=agent|relay|client&sub=discover|repo|jobs|review`；
+  详情页返回时回到对应 kind 页签；无权限视图（如无 `plugin.review` 访问 `view=review`）回退到插件市场并显示 `permNotice`。
 
-### 3.2 页面结构
+### 3.2 页面结构（含开放平台视图）
 
 ```
-插件中心（页头：标题 + 副标题「Agent / Relay / Client 插件的仓库、版本与部署」+ [上传插件] [刷新]）
-└─ el-tabs（外层，按 kind）
-   ├─ Agent 插件   → 内层子视图：仓库 | 部署任务(n)（保留现有能力）
-   ├─ Relay 插件   → 仓库表 + 当前 relay 安装/加载状态列
-   └─ Client 插件  → 仓库表 + 安装方式提示（复制安装命令）
+插件中心（页头：标题 + 副标题 + [上传插件] [刷新]）
+├─ el-alert permNotice（无权限深链回退提示）
+└─ el-tabs.plg-views（一级视图）
+   ├─ 插件市场 market
+   │  ├─ el-tabs.plg-kind-tabs（Agent / Relay / Client）
+   │  └─ el-tabs.plg-tabs（发现 discover | 全部插件 repo | 部署任务 jobs[agent] | 待审核/我的发布 review）
+   ├─ 开发者 developers      → PluginDevelopersPane
+   ├─ 审核 review（plugin.review|plugin.write） → PluginReviewQueue（全类型）
+   ├─ 推荐与榜单 recommendations（plugin.moderate|plugin.write） → PluginRecommendPane
+   └─ 分类与标签 taxonomy（plugin.moderate|plugin.write） → PluginTaxonomyPane
 ```
 
-- 抽出可复用 `components/plugin/PluginRepoPane.vue`（props: kind），三页签共用同一张仓库表、
-  搜索、分页、空态与详情跳转；差异只通过 kind 配置/插槽注入：
-  - **Agent**：列同现状；行操作「详情 / 部署… / 下载」；支持多选批量部署；
-    内层页签「部署任务」保持现有任务列表、重试、取消、查看界面。
-  - **Relay**：列增加「当前 relay」状态（未安装 / 已安装 vX·未加载 / 已加载 vX）；
-    行操作「详情 / 安装到本 relay… / 下载」；安装/切换/回滚/卸载/重载/移除在详情页
-    （或行内「管理」下拉）完成，操作后刷新状态；无设备批量部署。
-  - **Client**：行操作「详情 / 下载 / 复制安装命令」；不提供远端部署（客户端在本机，
-    由客户端本地控制台或 CLI 安装），页面给出 `rtunnel-client client-plugin install ...` 命令。
-- 上传对话框：kind 由当前页签带入（可切换），字段 id/名称/版本/架构/说明/变更记录/
-  Markdown 说明/文件；`.so` 文件名自动带出 id；提交 `kind` 到 commit 接口。
-- 详情页 `/plugins/:kind/:id`：
-  - 页头显示 kind 标签（Agent / Relay / Client）；主操作按 kind 变化：
-    Agent「部署…」；Relay「安装到本 relay / 切换版本…」；Client「复制安装命令 / 下载」。
-  - 页签：版本（版本/架构/大小/时间/变更记录/说明/下载/删除/部署或安装）、
-    说明（Markdown，按版本切换）、kind 专属页签：
-    - Agent：部署记录（现有）；
-    - Relay：本机状态与「界面」（已安装且有 schema 时用 `PluginCards` 渲染并可直接调用 op）；
-    - Client：安装与使用说明（命令示例）。
-- **卡片渲染复用**：给 `PluginCards.vue` 增加可注入的传输层（`call(pluginId, op, params)`，
-  可选 `subscribe`）。设备页仍用现有 WS `plugin-rpc` 传输；relay 详情页用 HTTP
-  `/api/v1/relay-plugins/:id/call` 传输；client 本地控制台用本地 API 传输。无订阅时按
-  schema `refresh_ms` 用 `useVisiblePoll` 轮询，禁止 `setInterval`，不另写第二套渲染器。
-- 所有列表分页/无页内二次滚动/Element 组件规则继续遵守 `check:ui`。
+- **插件市场**：`PluginDiscoverPane`（推荐位卡片 + 榜单维度/时间窗/类型/分类/标签/搜索，分页 20，
+  复用 `usePaged`）；`PluginRepoPane`（props: kind，三 kind 共用仓库表、筛选、搜索、分页、空态与详情跳转；
+  Agent 支持多选批量部署与「部署任务」，Relay 显示本机状态与「安装到本 relay」，Client 给复制安装命令）；
+  上传对话框字段完整 v2（kind/id/名称/版本/架构/publisher/type/category/tags/keywords/license/
+  homepage/description/changelog/Markdown 说明/.so），先分片上传再 `commit`，按返回状态进入审核或仓库。
+- **开发者**（`PluginDevelopersPane`）：列表搜索/分页、新建开发者；详情抽屉分「基本信息/成员/发布令牌/插件」，
+  成员管理按 owner/管理员权限；发布令牌明文只显示一次（`atk-` 一次性展示 + 复制按钮），重新打开不再出现。
+- **审核**（`PluginReviewQueue`）：按状态/类型/publisher 过滤，行操作预览（`el-drawer` + `MarkdownView`）、
+  通过、驳回（必填原因 1–500 字）、下架/废弃/重新上架；支持勾选批量通过；无 `plugin.review` 的开发者只看到
+  「我的发布」（`mine=1`）且没有审核/驳回按钮。
+- **评分与评论**（详情页 `PluginReviews`）：均分/人数/评论数 + 1–5 星分布条、写/改评分（`el-rate` +
+  `el-form` 校验）、提交/更新/删除我的评分、评论分页列表，管理员可隐藏/恢复评论。
+- **详情页** `/plugins/:kind/:id`：页头（名称/kind/ID/状态/开发者/类型分类/评分/下载安装/标签 + 主操作）；
+  页签「概览 / 版本 / 说明 / [Relay 本机状态与界面] / [Client 安装与使用] / 评分与评论 / 相似推荐 / [Agent 部署记录]」，
+  概览/评分/相似推荐 lazy 加载；相似推荐展示相似度、理由、操作；部署记录成功行可「查看界面」直达设备插件页。
+- **推荐与榜单**（`PluginRecommendPane`）：推荐位人工增删改（slot/kind/plugin/sort/生效时间窗/备注，分页 20）；
+  「榜单权重与审核模式」配置权重/补位/审核模式并保存，签名位、补位与有效期在服务端解析。
+- **分类与标签**（`PluginTaxonomyPane`）：类型/功能分类/标签与别名与合并三页签；类型/分类新建编辑（启用状态、
+  所属类型、排序），标签别名增删，标签合并（旧标签变别名）；只维护登记字典，不旁路 `plugin-taxonomy` 接口。
+- **卡片渲染复用**：`PluginCards.vue` 传输层可注入（`call(pluginId, op, params)` / `subscribe`）。
+  设备页用 WS `plugin-rpc`；relay 详情页用 HTTP `/api/v1/relay-plugins/:id/call`；client 本地控制台用本地 API。
+- 所有列表分页 20、禁止页内二次滚动、只用 Element Plus 组件与 `AsyncState`/`usePaged`/`useVisiblePoll`，
+  遵守 `npm run check:ui`；插件的分类/类型字典共用 `src/shared/plugin-taxonomy.js` 缓存。
 
 ### 3.3 客户端本地控制台
 
@@ -249,6 +255,12 @@ typedef struct rt_host_api {
 
 `plugin_repo` 内部接口加 `kind` 参数/字段（`Pkg.kind`）；`list/get/find/commit/remove/readDoc`
 都按 kind 定位目录。
+
+开放平台层路由（开发者/成员/发布令牌、审核队列/通过/驳回/状态、评分评论、榜单/相似/推荐/权重配置、
+字典/别名/合并）分别在 `plugins/api_plugin_{developers,review,reviews,rank,taxonomy}.cpp`，
+权限键 `plugin.publish/plugin.review/plugin.developer/plugin.moderate` 与内置 `developer` 角色；
+写操作都记审计，成功响应统一 `apiJson`、错误统一 `apiBad/apiError`，接口契约与字段见
+[`plugin-platform.md`](plugin-platform.md) §7–§8，`npm run check:docs` 与路由一一对表。
 
 ### 4.2 Relay 插件宿主
 
@@ -330,12 +342,14 @@ typedef struct rt_host_api {
 
 ### P4 插件中心 UI
 
-- `pages/plugins.vue` 外层三 kind `el-tabs` + `PluginRepoPane`；详情页 `/plugins/:kind/:id`；
-  上传对话框 kind；relay 详情「本机状态/界面」；client 复制安装命令；
-  `PluginCards` 传输层可注入；菜单/路由/概览/命令面板/提示词/文档文案改「插件中心」。
-- 退出：`npm run check:ui`、`build`、`build:local`、`build:client` 通过；
-  `admin/plugins`（含三页签、kind 上传/详情、relay 安装调用、client 命令）、
-  `admin/plugin-detail`、`admin/plugin-platform`、`client/web` 等 UI 套件全部通过。
+- `pages/plugins.vue` 一级视图 market/developers/review/recommendations/taxonomy，market 内三 kind 页签 +
+  子页签 discover/repo/jobs/review；`PluginRepoPane` 复用仓库表，新增 `PluginDiscoverPane`/
+  `PluginDevelopersPane`/`PluginReviewQueue`/`PluginReviews`/`PluginRecommendPane`/`PluginTaxonomyPane`；
+  详情页 `/plugins/:kind/:id` 增概览/评分与评论/相似推荐；上传对话框完整 v2 字段；无权限视图深链回退提示。
+- 退出：`npm run check:ui`、`check:docs`、`build`、`build:local`、`build:client` 通过；
+  `admin/plugins`、`admin/plugin-center-ui`、`admin/plugin-center-kinds`、`admin/plugin-detail`、
+  `admin/plugin-platform`、`admin/plugin-platform-open`（开放平台全流程 60 用例）、`admin/plugin-upgrade`、
+  `client/web` 等 UI 套件全部通过。
 
 ### P5 文档、发布与真实环境验收
 

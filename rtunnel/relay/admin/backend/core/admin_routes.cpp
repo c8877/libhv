@@ -75,6 +75,12 @@ void AdminServer::registerRoutes() {
     registerCertRoutes();
     registerDeployRoutes();
     registerDeviceRoutes();
+    // 开放平台静态子路由（rankings/taxonomy/review/queue/...）必须先于 /plugins/:kind/:id
+    registerPluginTaxonomyRoutes();
+    registerPluginRankRoutes();
+    registerPluginReviewRoutes();
+    registerPluginDeveloperRoutes();
+    registerPluginReviewsRoutes();
     registerPluginRoutes();
     registerRelayPluginRoutes();
     registerDistRoutes();

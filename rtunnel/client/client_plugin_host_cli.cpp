@@ -118,6 +118,16 @@ int cmdInstall(HostOpts& o) {
     }
     std::string out_id, out_ver;
     bool ok = rtplug::install("rt-plugin-package.tar.gz", body, err, &out_id, &out_ver);
+    {
+        // 安装结果回调（尽力而为，失败不影响本地结果）
+        json ev;
+        ev["kind"] = "client";
+        ev["id"] = out_id.empty() ? o.id : out_id;
+        ev["event"] = ok ? "install" : "install_fail";
+        std::string rb, re;
+        clientHttpCall(o, https, "POST", "/api/v1/plugins/metric", ev.dump(), rb, re,
+                       "application/json");
+    }
     if (!ok) {
         fprintf(stderr, "安装失败: %s\n", err.empty() ? "未知错误" : err.c_str());
         return out_id.empty() ? 5 : 4;

@@ -79,6 +79,11 @@ private:
     void        registerCertRoutes();         // api_certs.cpp
     void        registerDeployRoutes();       // deploy/api_deploy_routes.cpp
     void        registerPluginRoutes();       // plugins/api_plugins.cpp
+    void        registerPluginDeveloperRoutes();  // plugins/api_plugin_developers.cpp
+    void        registerPluginReviewRoutes();     // plugins/api_plugin_review.cpp
+    void        registerPluginTaxonomyRoutes();   // plugins/api_plugin_taxonomy.cpp
+    void        registerPluginReviewsRoutes();    // plugins/api_plugin_reviews.cpp
+    void        registerPluginRankRoutes();       // plugins/api_plugin_rank.cpp
     void        registerRelayPluginRoutes();  // plugins/api_relay_plugins.cpp
     void        registerDeviceRoutes();       // api_agents.cpp
     void        registerDistRoutes();         // api_dist.cpp

@@ -3,6 +3,7 @@
 const fs = require('fs')
 const path = require('path')
 const h = require('../lib/harness')
+const { commitBody } = require('../lib/plugin-v2')
 
 const RELAY_SO = process.env.RELAY_PLUGIN_SO || path.resolve(__dirname,
   '../../../../build/rtunnel-x86_64-release-dynamic/plugins/relay/relay-netprobe/librelay-netprobe.so')
@@ -25,11 +26,13 @@ const VER = '1.0.0'
     const up = await api('post', '/api/v1/plugins/upload/lib' + id + '.so?dir=' + encodeURIComponent(dir),
       fs.readFileSync(so))
     h.check(kind + ' 插件上传', up.status() === 200, up.status())
-    const c = await (await api('post', '/api/v1/plugins/commit', {
-      kind, id, version: VER, arch: 'x86_64', dir, name: 'lib' + id + '.so',
-      label: kind + ' 探测（测试）', description: '插件中心分类用例',
-      doc: '# ' + id + '\n\n插件中心分类用例文档\n',
-    })).json()
+    const c = await (await api('post', '/api/v1/plugins/commit', commitBody({
+      kind, id, version: VER, arch: 'x86_64', dir, name: kind + ' 探测（测试）',
+      description: '插件中心分类用例', changelog: 'ui-kinds ' + Date.now(),
+      publisher: 'official', type: 'network', category: 'tcp',
+      tags: ['探测', '网络'], keywords: ['probe', 'tcp'], license: 'MIT',
+      doc: '# ' + id + '\n\n## 功能\n插件中心分类用例文档\n\n## 操作\n- 探测\n',
+    }))).json()
     h.check(kind + ' 插件入库', c.ok === true, c)
   }
 
@@ -37,7 +40,7 @@ const VER = '1.0.0'
   await commitPlugin('client', 'client-netprobe', CLIENT_SO)
 
   // ---------------- Relay 插件：仓库 → 安装到本 relay → 详情界面 ----------------
-  await p.goto(h.A + '/#/plugins?tab=relay', { waitUntil: 'domcontentloaded' })
+  await p.goto(h.A + '/#/plugins?view=market&tab=relay&sub=repo', { waitUntil: 'domcontentloaded' })
   await p.waitForSelector('.plg-kind-tabs', { timeout: 25000 })
   await p.waitForSelector('.plg-table:visible tbody tr', { timeout: 25000 })
   await p.waitForTimeout(800)
@@ -79,7 +82,7 @@ const VER = '1.0.0'
   h.check('Relay 卡片调用返回可达', /可达/.test(resultTxt) && /true/.test(resultTxt), resultTxt.slice(0, 200))
 
   // ---------------- Client 插件：详情安装与使用说明 ----------------
-  await p.goto(h.A + '/#/plugins?tab=client', { waitUntil: 'domcontentloaded' })
+  await p.goto(h.A + '/#/plugins?view=market&tab=client&sub=repo', { waitUntil: 'domcontentloaded' })
   await p.waitForSelector('.plg-kind-tabs', { timeout: 25000 })
   await p.waitForSelector('.plg-table:visible tbody tr', { timeout: 25000 })
   await p.waitForTimeout(600)

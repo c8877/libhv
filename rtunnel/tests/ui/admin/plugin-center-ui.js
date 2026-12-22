@@ -1,15 +1,14 @@
-// 插件中心页：仓库表与部署任务的桌面/手机布局。
-// 手机端必须把版本/大小/时间折进插件单元格、操作收进「更多」下拉，
-// 否则 390px 下要横向滚动才能看到操作列。
+// 插件中心页：市场子页签、仓库表与部署任务的桌面/手机布局。
+// 手机端折叠次要列、操作收进「更多」下拉，否则 390px 下要横向滚动才能看到操作列。
 const fs = require('fs')
 const path = require('path')
 const h = require('../lib/harness')
+const { commitBody } = require('../lib/plugin-v2')
 
 const SO = process.env.PLUGIN_SO || [
   path.resolve(__dirname, '../../../../build/rtunnel-x86_64-release-dynamic/plugins/agent/sysop-host/libsysop-host.so'),
   path.resolve(__dirname, '../../../../build/plugins/sysop-host/libsysop-host.so'),
 ].find((x) => fs.existsSync(x)) || ''
-const VER = '9.9.8'
 
 ;(async () => {
   const b = await h.launch()
@@ -17,21 +16,22 @@ const VER = '9.9.8'
   await h.login(p)
 
   const api = (m, pth, data) => p.request[m](h.A + pth, data === undefined ? {} : { data })
-  const repoOf = async () => ((await (await api('get', '/api/v1/plugins')).json()) || {}).items || []
+  const repoOf = async () => ((await (await api('get', '/api/v1/plugins?page_size=100')).json()) || {}).items || []
 
-  // 本地测试 relay 的仓库默认是空的：先入库两个版本，行级与抽屉断言才有对象。
-  // 没有构建产物就跳过（与 plugin-platform 同一口径）。
+  // 本地测试 relay 的仓库默认是空的：先入库两个版本，行级与详情断言才有对象。
   const created = []
   const ensureVersion = async (v) => {
     if (!fs.existsSync(SO)) return false
     const dir = 'plugins/_incoming/agent/uicenter' + v.replace(/\./g, '')
     await api('post', '/api/v1/plugins/upload/libsysop-host.so?dir=' + encodeURIComponent(dir),
       fs.readFileSync(SO))
-    const c = await (await api('post', '/api/v1/plugins/commit', {
-      kind: 'agent', id: 'sysop-host', version: v, arch: 'x86_64', dir, name: 'libsysop-host.so',
-      label: '主机与系统（测试）', description: '插件中心布局用例', changelog: 'ui ' + v,
-      doc: '# 主机与系统\n\n| op | 权限 |\n|---|---|\n| `host` | 读 |\n',
-    })).json()
+    const c = await (await api('post', '/api/v1/plugins/commit', commitBody({
+      kind: 'agent', id: 'sysop-host', version: v, arch: 'x86_64', dir,
+      name: '主机与系统（测试）', description: '插件中心布局用例', changelog: 'ui ' + v,
+      type: 'ops', category: 'system', tags: ['系统', '主机'], keywords: ['host', 'sysop'],
+      license: 'MIT',
+      doc: '# 主机与系统\n\n## 功能\n插件中心布局用例\n\n## 操作\n| op | 权限 |\n|---|---|\n| `host` | 读 |\n',
+    }))).json()
     if (c.ok === true) created.push(v)
     return c.ok === true
   }
@@ -44,52 +44,56 @@ const VER = '9.9.8'
       await b.close()
       return h.finish()
     }
+    // SemVer 必须先小后大入库
+    await ensureVersion('9.9.7')
     await ensureVersion('9.9.8')
-    await ensureVersion('9.9.7')
-  } else if (host0.versions.length < 2) {
-    await ensureVersion('9.9.7')
+  } else if ((host0.versions || []).length < 2) {
+    const top = (host0.versions || []).map((v) => v.version).sort().pop() || '0.0.0'
+    const v = '9.9.' + (Number(top.split('.')[2]) + 1 || 9)
+    await ensureVersion(v)
   }
 
-  // 同一个 URL 的 goto 不会重新挂载页面，页签停在上一段的位置：
-  // 每次都显式点一次目标页签，不要依赖默认值。
   const openCenter = async (which) => {
-    await p.goto(h.A + '/#/plugins', { waitUntil: 'domcontentloaded' })
-    await p.waitForSelector('.plg-tabs', { timeout: 25000 })
-    await p.locator('.plg-tabs .el-tabs__item',
-      { hasText: which === 'jobs' ? '部署任务' : '插件仓库' }).click()
-    await p.waitForSelector('.plg-table:visible', { timeout: 25000 })
-    await p.waitForTimeout(1200)
+    const sub = which === 'jobs' ? 'jobs' : 'repo'
+    await p.goto(h.A + '/#/plugins?view=market&tab=agent&sub=' + sub, { waitUntil: 'domcontentloaded' })
     if (which === 'jobs') {
-      // 任务列表是进页面时取的，显式点一次「刷新」，否则刚创建的任务不出现
+      await p.waitForSelector('.plg-jobs-bar', { timeout: 25000 })
       await p.locator('.panel-head button', { hasText: '刷新' }).click()
-      await p.waitForTimeout(1500)
+      await p.waitForTimeout(1200)
+    } else {
+      await p.waitForSelector('.plg-table:visible tbody tr', { timeout: 25000 })
+      await p.waitForTimeout(800)
     }
   }
 
   // ---------------- 桌面 ----------------
   await openCenter('repo')
-  // 两个页签的表格同时存在于 DOM（非活动页 display:none），必须只看可见的那张
   const heads = (await p.locator('.plg-table:visible th').allInnerTexts()).map((x) => x.trim())
-  h.check('桌面仓库表列齐全', ['插件', '版本', '大小', '更新时间', '说明', '操作'].every((x) => heads.includes(x)), heads)
+  h.check('桌面仓库表列齐全',
+    ['插件', '类型/分类', '开发者', '评分', '下载 / 安装', '版本', '更新时间', '操作'].every((x) => heads.includes(x)), heads)
   const kindTabs = (await p.locator('.plg-kind-tabs > .el-tabs__header .el-tabs__item').allInnerTexts()).map((x) => x.trim())
   h.check('插件中心按类型分页签', ['Agent 插件', 'Relay 插件', 'Client 插件'].every((x) => kindTabs.includes(x)), kindTabs)
   await p.locator('.plg-kind-tabs > .el-tabs__header .el-tabs__item', { hasText: 'Relay 插件' }).click()
-  await p.waitForTimeout(800)
-  const relayHeads = (await p.locator('.plg-table:visible th').allInnerTexts()).map((x) => x.trim())
-  h.check('Relay 插件页有当前 relay 列', relayHeads.includes('当前 relay'), relayHeads)
+  await p.waitForTimeout(900)
   h.check('Relay 页签记住在 URL', new URL(p.url()).hash.includes('tab=relay'), p.url())
+  if (await p.locator('.plg-table:visible').count()) {
+    const relayHeads = (await p.locator('.plg-table:visible').innerText()).replace(/\s+/g, ' ')
+    h.check('Relay 插件页有当前 relay 列', /当前 relay/.test(relayHeads), relayHeads.slice(0, 160))
+  } else {
+    h.skip('Relay 插件页有当前 relay 列', '仓库里没有 relay 插件')
+  }
   await p.locator('.plg-kind-tabs > .el-tabs__header .el-tabs__item', { hasText: 'Client 插件' }).click()
   await p.waitForTimeout(800)
   await p.locator('.plg-kind-tabs > .el-tabs__header .el-tabs__item', { hasText: 'Agent 插件' }).click()
   await p.waitForTimeout(800)
+  await p.waitForSelector('.plg-table:visible tbody tr', { timeout: 20000 })
   const repoRows = await p.locator('.plg-table:visible tbody tr').count()
   h.check('仓库列出插件', repoRows > 0, repoRows)
   const firstRow = p.locator('.plg-table:visible tbody tr').first()
-  // 版本不再是行内下拉（改下拉会静默改变整行的大小/时间/操作目标）
   h.check('桌面行内没有版本下拉', (await firstRow.locator('.el-select').count()) === 0, '')
-  // 第 0 列是勾选框，第 1 列插件，第 2 列版本
-  const verCell = (await firstRow.locator('td').nth(2).innerText()).replace(/\s+/g, ' ')
-  h.check('版本列显示最新版与版本数', /\d+\.\d+\.\d+/.test(verCell) && /共 \d+ 个版本/.test(verCell), verCell)
+  // 第 0 列是勾选框，第 1 列插件，第 2 列类型/分类
+  const typeCell = (await firstRow.locator('td').nth(2).innerText()).replace(/\s+/g, ' ')
+  h.check('类型/分类列有中文名', /运维管理|系统配置/.test(typeCell), typeCell)
   const deskBtns = (await firstRow.locator('button').allInnerTexts()).map((x) => x.trim())
   h.check('桌面行内是详情/部署…',
     deskBtns.includes('详情') && deskBtns.some((x) => x.includes('部署')), deskBtns)
@@ -103,20 +107,15 @@ const VER = '9.9.8'
   const docW = await p.evaluate(() => ({ doc: document.documentElement.scrollWidth, win: window.innerWidth }))
   h.check('手机端页面不横向滚动', docW.doc <= docW.win + 1, docW)
 
-  const mHeads = (await p.locator('.plg-table:visible th').allInnerTexts()).map((x) => x.trim())
-  h.check('手机端仓库表只留插件与操作', mHeads.includes('插件') && !mHeads.includes('更新时间') &&
-    !mHeads.includes('大小') && !mHeads.includes('说明'), mHeads)
+  const mHeads = (await p.locator('.plg-table:visible th').allInnerTexts()).map((x) => x.trim()).filter(Boolean)
+  h.check('手机端仓库表只留插件列', mHeads.length === 1 && mHeads[0] === '插件', mHeads)
 
   const mRow = p.locator('.plg-table:visible tbody tr').first()
   const cellTxt = (await mRow.locator('td').first().innerText()).replace(/\s+/g, ' ')
-  h.check('手机端插件格含版本与大小', /\d+\.\d+\.\d+/.test(cellTxt) && /(KiB|MiB| B)/.test(cellTxt), cellTxt.slice(0, 80))
+  h.check('手机端插件格含版本与开发者', /\d+\.\d+\.\d+/.test(cellTxt) && /官方|official/.test(cellTxt), cellTxt.slice(0, 100))
   h.check('手机端不再用版本下拉', (await mRow.locator('.el-select').count()) === 0, '')
   h.check('手机端操作收进「更多」', (await mRow.locator('button', { hasText: '更多' }).count()) === 1, '')
 
-  h.check('手机端有版本数入口',
-    (await mRow.locator('button', { hasText: '个版本' }).count()) === 1, '')
-
-  // 先截图再开菜单：Esc 关菜单有动画，截在动画里会拍到半开的浮层
   await h.shot(p, 'center-repo-mobile')
   await mRow.locator('button', { hasText: '更多' }).click()
   await p.waitForSelector('.el-dropdown-menu:visible', { timeout: 5000 })
@@ -125,22 +124,21 @@ const VER = '9.9.8'
   await p.keyboard.press('Escape')
   await p.waitForTimeout(400)
 
-  // 版本管理已迁到详情页：行内「共 N 个版本」变成入口，不再就地开抽屉
-  await mRow.locator('button', { hasText: '个版本' }).click()
-  await p.waitForTimeout(1200)
-  h.check('版本入口跳到详情页',
-    new URL(p.url()).hash.includes('/plugins/agent/sysop-host'), p.url())
+  // 点插件名进详情：版本表、最新标记、页签齐全
+  await mRow.locator('.plg-name a').first().click()
   await p.waitForSelector('.pd-tabs', { timeout: 20000 })
+  await p.waitForTimeout(900)
+  h.check('点插件名跳到详情页', new URL(p.url()).hash.includes('/plugins/agent/sysop-host'), p.url())
   const pdRows = await p.locator('.pd-table:visible tbody tr').count()
   h.check('详情页列出全部版本', pdRows >= 1, pdRows)
   const pdText = (await p.locator('.pd-table:visible').innerText()).replace(/\s+/g, ' ')
   h.check('详情页标出最新版', /最新/.test(pdText), pdText.slice(0, 80))
-  h.check('详情页有三个页签',
-    (await p.locator('.pd-tabs .el-tabs__item').allInnerTexts()).join('|').includes('部署记录'), '')
+  const pdTabNames = await p.locator('.pd-tabs .el-tabs__item').allInnerTexts()
+  h.check('详情页页签齐全',
+    ['概览', '版本', '说明', '评分与评论', '相似推荐', '部署记录'].every((x) => pdTabNames.some((t) => t.includes(x))), pdTabNames)
   await h.shot(p, 'center-detail-mobile')
 
   // ---------------- 手机：部署任务 ----------------
-  // 没有任务就先造一条（reload 不需要版本，成功失败都只用于验证行内容）
   const jobs0 = ((await (await api('get', '/api/v1/plugins/jobs')).json()) || {}).items || []
   if (!jobs0.length) {
     await api('post', '/api/v1/plugins/deploy', { action: 'reload', id: 'sysop-host', devids: [h.DEV] })
@@ -178,13 +176,16 @@ const VER = '9.9.8'
   await openCenter('repo')
   const before = await p.locator('.plg-table:visible tbody tr').count()
   await p.locator('.repo-q input:visible').fill('sysop')
-  await p.waitForTimeout(500)
+  await p.locator('.repo-q input:visible').press('Enter')
+  await p.waitForTimeout(800)
   h.check('搜索按名称/ID 过滤', (await p.locator('.plg-table:visible tbody tr').count()) === before, before)
   await p.locator('.repo-q input:visible').fill('zzz-nothing')
-  await p.waitForTimeout(500)
-  h.check('搜索无结果给空态', /没有匹配的插件/.test(await p.locator('.plg-table:visible').innerText()), '')
+  await p.locator('.repo-q input:visible').press('Enter')
+  await p.waitForTimeout(900)
+  h.check('搜索无结果给空态', /没有匹配的插件/.test(await p.locator('.repo-pane').innerText()), '')
   await p.locator('.repo-q input:visible').fill('')
-  await p.waitForTimeout(500)
+  await p.locator('.repo-q input:visible').press('Enter')
+  await p.waitForTimeout(800)
 
   // 勾选 → 批量部署：对话框列出所选插件、动作里没有危险项
   await p.locator('.plg-table:visible tbody tr .el-checkbox').first().click()
@@ -194,30 +195,26 @@ const VER = '9.9.8'
   await p.waitForSelector('.el-dialog:visible', { timeout: 8000 })
   await p.waitForTimeout(600)
   const bdText = (await p.locator('.el-dialog:visible').innerText()).replace(/\s+/g, ' ')
-  h.check('批量对话框列出所选插件与设备', /批量部署/.test(bdText) && /台设备/.test(bdText), bdText.slice(0, 100))
-  // 动作里不提供删除/移除：批量卸载多插件风险太大
+  h.check('批量对话框列出所选插件与设备', /批量部署/.test(bdText) && /台设备/.test(bdText), bdText.slice(0, 120))
   await p.locator('.el-dialog:visible .el-select').first().click()
   await p.waitForSelector('.el-select-dropdown:visible', { timeout: 5000 })
   const acts = (await p.locator('.el-select-dropdown:visible').innerText()).replace(/\s+/g, ' ')
   h.check('批量动作不含删除/移除', !/删除|移除/.test(acts), acts)
   await p.locator('.el-select-dropdown:visible .el-select-dropdown__item', { hasText: '安装 / 升级' }).first().click()
-  // 动作下拉的收起动画没走完就点设备下拉，两个浮层会叠在一起（element is not stable）
   await p.keyboard.press('Escape')
   await p.waitForTimeout(600)
   await p.locator('.el-dialog:visible .el-select').last().click()
   await p.waitForSelector('.el-select-dropdown:visible', { timeout: 5000 })
   await p.waitForTimeout(600)
-  // 两台设备一起选：同批次多行才能验证合并单元格
-  await p.locator('.el-select-dropdown:visible .el-select-dropdown__item').first()
-    .click({ timeout: 8000 })
+  await p.locator('.el-select-dropdown:visible .el-select-dropdown__item').first().click({ timeout: 8000 })
   await p.waitForTimeout(400)
   const devOpts = p.locator('.el-select-dropdown:visible .el-select-dropdown__item')
   if (await devOpts.count() >= 2) await devOpts.nth(1).click({ timeout: 8000 })
-  // 点标题栏收掉多选浮层，否则它盖住页脚按钮（Esc 会把整个对话框关掉）
   await p.locator('.el-dialog:visible .el-dialog__header').click({ position: { x: 10, y: 10 } })
   await p.waitForTimeout(500)
   await p.locator('.el-dialog:visible button', { hasText: '创建作业' }).click()
   await p.waitForTimeout(2500)
+  await p.waitForSelector('.plg-jobs-bar', { timeout: 15000 }).catch(() => {})
   h.check('批量部署后跳到任务页', (await p.locator('.plg-jobs-bar').count()) >= 1, '')
   const jobText = (await p.locator('.plg-table:visible').innerText()).replace(/\s+/g, ' ')
   h.check('任务页出现批量作业', /sysop-host/.test(jobText), jobText.slice(0, 120))
@@ -242,8 +239,6 @@ const VER = '9.9.8'
   h.check('插件中心无 JS 错误', errs.length === 0, errs.slice(0, 3))
 
   // 清理：仓库里的测试版本要删，设备上被装上去的也要切回随包版本再删。
-  // 用例之间共用同一台 agent（同一个 relay 实例），留着会让后面的插件页
-  // 读到测试版本的短说明。
   const listed = await (await api('post', '/api/v1/agents/' + h.DEV + '/plugin',
     { op: 'plugin_list', params: {} })).json()
   const host = ((listed.data && listed.data.items) || []).find((x) => x.id === 'sysop-host')

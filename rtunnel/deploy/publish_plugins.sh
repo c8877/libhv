@@ -34,6 +34,7 @@ RT="${RT:-}"
 ATK_FILE="${ATK_FILE:-}"
 ATK="${ATK:-}"
 DEPLOY=""
+DEVELOPER="${RTUNNEL_PLUGIN_DEVELOPER:-}"
 CLIENT="${CLIENT:-${RTUNNEL_CLIENT:-}}"
 INSECURE=0
 DRY=0
@@ -52,6 +53,7 @@ while [ $# -gt 0 ]; do
         --atk-file) ATK_FILE=$2; shift 2 ;;
         --client) CLIENT=$2; shift 2 ;;
         --deploy) DEPLOY=$2; shift 2 ;;
+        --developer) DEVELOPER=$2; shift 2 ;;
         --insecure) INSECURE=1; shift ;;
         --dry) DRY=1; shift ;;
         --allow-unstripped) ALLOW_UNSTRIPPED=1; shift ;;
@@ -101,6 +103,7 @@ run_one() {  # $1=kind $2=build_dir
     [ -n "$IDS" ] && args+=(--ids "$IDS")
     [ -n "$VER" ] && args+=(--version "$VER")
     [ -n "$DEPLOY" ] && args+=(--deploy "$DEPLOY")
+    [ -n "$DEVELOPER" ] && args+=(--developer "$DEVELOPER")
     [ "$INSECURE" = 1 ] && args+=(--insecure)
     [ "$DRY" = 1 ] && args+=(--dry)
     [ "$ALLOW_UNSTRIPPED" = 1 ] && args+=(--allow-unstripped)

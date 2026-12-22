@@ -239,6 +239,20 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   入库时生成 `plugin.json`/`README.md`/tar.gz；批量部署写 `tasks(kind='plugin')`，
   调度器推 tar.gz 到设备 `plugins/stage/` 再调 `plugin_install`。权限 `plugin.read/write`。
   上传只能用 `plugins/_incoming/`（`.` 开头的目录会被仓库路径校验拒绝）。
+- 插件开放平台（v2 元数据/开发者/发布审核/评分/排行/推荐/字典）：规范与接口见
+  `rtunnel/docs/design/plugin-platform.md`，后端在 `relay/admin/backend/plugins/`：
+  `plugin_meta.cpp`（元数据 v2/README/标签归一化/公式入口）、`plugin_service.cpp`（Catalog/stats/
+  settings）、`api_plugin_{developers,review,reviews,rank,taxonomy}.cpp`；`plugin.json` 必填
+  `schema=2/publisher/type/category/tags/keywords/license/changelog`，类型分类来自启用字典；
+  发布状态 `pending/published/rejected/unlisted/deprecated`，已发布版本不可覆盖、SemVer 递增、
+  `changelog` 不得与上一已发布版相同；自审被拒（非 `plugin.write/review` 且为开发者成员）。
+  权限 `plugin.publish/review/developer/moderate`，内置角色 `developer` 只有 `plugin.read+publish`；
+  发布令牌 `admin_tokens(purpose='plugin_publish')` 明文只返回一次。管理台 `/#/plugins` 一级视图
+  `market/developers/review/recommendations/taxonomy`，无权限视图深链回退 `permNotice`；
+  写接口审计、`api-reply` 契约与 `api-docs.js` 对表由 `check:docs` 校验。改榜单/补位配置时注意
+  `fallback` 键（featured/banner/kind_top/category_top）与维度取值（hot/rating/downloads/installs/new/trending）
+  是两套集合（2026-12-22 曾因混用导致 PATCH 400）。验收脚本：
+  `python3 rtunnel/tests/plugin_platform_api_test.py`、`rtunnel/tests/ui/run-ui.sh admin/plugin-platform-open`。
 - 插件包签名是 Ed25519：relay 在 admin sqlite 同目录自动生成 `plugin-signing.key/.pub`，
   部署任务带 `signature` 下发；设备端信任公钥在 `<配置目录>/rtunnel-agent.plugin-pub.pem`
   （一键安装脚本写入），有公钥时 `plugin_install` 缺签名/验签失败直接拒绝。改签名链路时

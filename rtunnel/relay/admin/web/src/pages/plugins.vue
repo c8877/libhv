@@ -2,183 +2,252 @@
   <div class="panel">
     <div class="panel-head">
       <h2>插件中心</h2>
-      <span class="muted">Agent / Relay / Client 插件的仓库、版本与部署</span>
+      <span class="muted">Agent / Relay / Client 插件的发现、仓库、开发者、审核与推荐</span>
       <span class="spacer" />
       <el-button v-if="canWrite" type="primary" @click="openUpload">上传插件</el-button>
-      <el-button @click="reload">刷新</el-button>
+      <el-button @click="reloadAll">刷新</el-button>
     </div>
 
-    <el-tabs v-model="kindTab" class="plg-kind-tabs" @tab-change="onKindChange">
-      <el-tab-pane label="Agent 插件" name="agent">
-        <el-tabs v-model="tab" class="plg-tabs">
-          <el-tab-pane label="插件仓库" name="repo">
-            <PluginRepoPane
-              ref="agentPane"
-              kind="agent"
-              :rows="agentRows"
-              :loading="loading"
-              :can-write="canWrite"
-              selectable
-              @detail="goDetail"
-              @deploy="openDeploy"
-              @download="download"
-              @batch="openBatch"
-              @selection-change="onPaneSelection"
-            />
-          </el-tab-pane>
+    <el-alert v-if="permNotice" type="warning" :closable="true" show-icon class="plg-notice"
+              :title="permNotice" @close="permNotice = ''" />
 
-          <el-tab-pane name="jobs">
-            <template #label>
-              <span>部署任务<el-badge v-if="activeJobs" :value="activeJobs" type="warning" class="plg-badge" /></span>
-            </template>
-            <div class="plg-jobs-bar">
-              <el-segmented v-model="jobState" size="small" :options="JOB_STATES" />
-              <el-input v-model="jobBatch" size="small" placeholder="批次 ID（可选）" clearable class="w220"
-                        @keyup.enter="loadJobs" />
-              <el-button size="small" @click="loadJobs">查询</el-button>
-              <span class="spacer" />
-              <el-button v-if="failedHere.length" size="small" type="danger" plain :disabled="!canWrite"
-                         @click="retryFailed">重试失败项（{{ failedHere.length }}）</el-button>
-              <span class="muted">{{ jobRows.length }} 条 · 进行中 {{ activeJobs }}</span>
-            </div>
-            <el-table :data="pagedJobRows" v-loading="jobLoading" size="small" class="plg-table"
-                      :span-method="spanBatch">
-              <el-table-column v-if="!isPhone" label="批次" width="96">
-                <template #default="{ row }">
-                  <el-tooltip :content="row.batch_id || '—'" placement="top">
-                    <span class="mono muted">{{ (row.batch_id || '').slice(0, 6) }}</span>
-                  </el-tooltip>
-                  <div v-if="batchCount(row) > 1" class="batch-n">{{ batchCount(row) }} 台</div>
-                </template>
-              </el-table-column>
-              <el-table-column :label="isPhone ? '设备 / 插件' : '设备'" :min-width="isPhone ? 190 : 140">
-                <template #default="{ row }">
-                  <div class="mono">{{ row.devid }}</div>
-                  <template v-if="isPhone">
-                    <div class="plg-cell-sub">
-                      <div class="plg-cell-line">
-                        <span>{{ row.plugin }}</span>
-                        <span class="muted">{{ row.version }}</span>
-                        <span class="muted">{{ actionLabel(row.action) }}</span>
-                      </div>
-                      <div class="muted">{{ fmtTime(row.finished_ms || row.started_ms || row.created_ms) }}</div>
-                    </div>
-                  </template>
-                </template>
-              </el-table-column>
-              <el-table-column v-if="!isPhone" label="动作" width="110">
-                <template #default="{ row }">{{ actionLabel(row.action) }}</template>
-              </el-table-column>
-              <el-table-column v-if="!isPhone" label="插件" min-width="160">
-                <template #default="{ row }">{{ row.plugin }}<span class="muted" v-if="row.version"> · {{ row.version }}</span></template>
-              </el-table-column>
-              <el-table-column label="状态" :width="isPhone ? 96 : 120">
-                <template #default="{ row }">
-                  <el-tag size="small" :type="statusType(row.status)">{{ statusLabel(row.status, row.phase) }}</el-tag>
-                  <div v-if="isPhone && row.error" class="plg-cell-err">{{ jobError(row.error) }}</div>
-                </template>
-              </el-table-column>
-              <el-table-column v-if="!isPhone" label="错误" min-width="140" show-overflow-tooltip>
-                <template #default="{ row }">
-                  <span v-if="row.error">{{ jobError(row.error) }}</span>
-                  <span v-else class="muted">—</span>
-                </template>
-              </el-table-column>
-              <el-table-column v-if="!isPhone" label="时间" width="150">
-                <template #default="{ row }">{{ fmtTime(row.finished_ms || row.started_ms || row.created_ms) }}</template>
-              </el-table-column>
-              <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 70 : 200">
-                <template #default="{ row }">
-                  <el-dropdown v-if="isPhone" trigger="click" @command="(c) => onJobAction(c, row)">
-                    <el-button size="small">更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
-                    <template #dropdown>
-                      <el-dropdown-menu>
-                        <el-dropdown-item v-if="row.status === 'success'" command="open">查看界面</el-dropdown-item>
-                        <el-dropdown-item v-if="canRetry(row)" command="retry">重试</el-dropdown-item>
-                        <el-dropdown-item v-if="!isDone(row.status)" command="cancel"
-                                          :disabled="!canWrite">取消</el-dropdown-item>
-                      </el-dropdown-menu>
-                    </template>
-                  </el-dropdown>
-                  <template v-else>
-                    <el-button v-if="row.status === 'success'" link type="primary" size="small"
-                               @click="openDevicePlugin(row)">查看界面</el-button>
-                    <el-button v-if="canRetry(row)" link type="primary" size="small"
-                               :disabled="!canWrite" @click="retryJob(row)">重试</el-button>
-                    <el-button v-if="!isDone(row.status)" link type="danger" size="small"
-                               :disabled="!canWrite" @click="cancelJob(row)">取消</el-button>
-                  </template>
-                </template>
-              </el-table-column>
-              <template #empty><el-empty description="还没有部署任务" :image-size="54" /></template>
-            </el-table>
-            <div v-if="jobRows.length > jobPer" class="list-pager">
-              <el-pagination v-model:current-page="jobPage" :page-size="jobPer" :total="jobRows.length"
-                             layout="prev, pager, next, total" background />
-            </div>
-          </el-tab-pane>
-        </el-tabs>
-      </el-tab-pane>
-
-      <el-tab-pane label="Relay 插件" name="relay">
-        <PluginRepoPane
-          kind="relay"
-          :rows="relayRows"
-          :loading="loading"
-          :can-write="canWrite"
-          :relay-state="relayLocal"
-          @detail="goDetail"
-          @install-relay="installRelay"
-          @download="download"
-        />
-      </el-tab-pane>
-
-      <el-tab-pane label="Client 插件" name="client">
-        <PluginRepoPane
-          kind="client"
-          :rows="clientRows"
-          :loading="loading"
-          :can-write="canWrite"
-          @detail="goDetail"
-          @copy-cmd="copyInstallCmd"
-          @download="download"
-        />
-      </el-tab-pane>
+    <el-tabs v-model="view" class="plg-views" @tab-change="onViewChange">
+      <el-tab-pane label="插件市场" name="market" />
+      <el-tab-pane label="开发者" name="developers" />
+      <el-tab-pane v-if="canReview" label="审核" name="review" />
+      <el-tab-pane v-if="canModerate" label="推荐与榜单" name="recommendations" />
+      <el-tab-pane v-if="canModerate" label="分类与标签" name="taxonomy" />
     </el-tabs>
 
-    <!-- 上传：先传 .so 到 plugins/_incoming/<kind>，再入库 -->
-    <el-dialog v-model="up.open" title="上传插件" :width="isPhone ? '94%' : '640px'"
+    <!-- 插件市场 -->
+    <template v-if="view === 'market'">
+      <el-tabs :model-value="kindTab" class="plg-kind-tabs" @tab-change="onKindChange">
+        <el-tab-pane label="Agent 插件" name="agent" />
+        <el-tab-pane label="Relay 插件" name="relay" />
+        <el-tab-pane label="Client 插件" name="client" />
+      </el-tabs>
+
+      <el-tabs v-model="sub" class="plg-tabs" @tab-change="onSubChange">
+        <el-tab-pane label="发现" name="discover" />
+        <el-tab-pane label="全部插件" name="repo" />
+        <el-tab-pane v-if="kindTab === 'agent'" name="jobs">
+          <template #label>
+            <span>部署任务<el-badge v-if="activeJobs" :value="activeJobs" type="warning" class="plg-badge" /></span>
+          </template>
+        </el-tab-pane>
+        <el-tab-pane v-if="canReview || canPublish" :label="canReview ? '待审核' : '我的发布'" name="review" />
+      </el-tabs>
+
+      <div v-if="sub === 'discover'">
+        <PluginDiscoverPane :kind="kindTab" :revisions="revisions" @detail="goDetail" />
+      </div>
+
+      <div v-else-if="sub === 'repo'">
+        <PluginRepoPane
+          :key="kindTab"
+          ref="repoPane"
+          :kind="kindTab"
+          :can-write="canWrite"
+          :selectable="kindTab === 'agent'"
+          :relay-state="relayLocal"
+          :revisions="revisions"
+          @detail="goDetail"
+          @deploy="openDeploy"
+          @install-relay="installRelay"
+          @download="download"
+          @copy-cmd="copyInstallCmd"
+          @batch="openBatch"
+          @selection-change="onPaneSelection"
+        />
+      </div>
+
+      <div v-else-if="sub === 'review'">
+        <PluginReviewQueue
+          :key="canReview ? 'rev-' + kindTab : 'mine'"
+          :default-state="'pending'"
+          :kind="kindTab"
+          :revisions="revisions"
+          @detail="goDetail"
+          @changed="onReviewChanged"
+        />
+      </div>
+
+      <div v-else-if="sub === 'jobs'">
+        <div class="plg-jobs-bar">
+          <el-segmented v-model="jobState" size="small" :options="JOB_STATES" />
+          <el-input v-model="jobBatch" size="small" placeholder="批次 ID（可选）" clearable class="w220"
+                    @keyup.enter="loadJobs" />
+          <el-button size="small" @click="loadJobs">查询</el-button>
+          <span class="spacer" />
+          <el-button v-if="failedHere.length" size="small" type="danger" plain :disabled="!canWrite"
+                     @click="retryFailed">重试失败项（{{ failedHere.length }}）</el-button>
+          <span class="muted">{{ jobRows.length }} 条 · 进行中 {{ activeJobs }}</span>
+        </div>
+        <el-table :data="pagedJobRows" v-loading="jobLoading" size="small" class="plg-table"
+                  :span-method="spanBatch">
+          <el-table-column v-if="!isPhone" label="批次" width="96">
+            <template #default="{ row }">
+              <el-tooltip :content="row.batch_id || '—'" placement="top">
+                <span class="mono muted">{{ (row.batch_id || '').slice(0, 6) }}</span>
+              </el-tooltip>
+              <div v-if="batchCount(row) > 1" class="batch-n">{{ batchCount(row) }} 台</div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="isPhone ? '设备 / 插件' : '设备'" :min-width="isPhone ? 190 : 140">
+            <template #default="{ row }">
+              <div class="mono">{{ row.devid }}</div>
+              <template v-if="isPhone">
+                <div class="plg-cell-sub">
+                  <div class="plg-cell-line">
+                    <span>{{ row.plugin }}</span>
+                    <span class="muted">{{ row.version }}</span>
+                    <span class="muted">{{ actionLabel(row.action) }}</span>
+                  </div>
+                  <div class="muted">{{ fmtTime(row.finished_ms || row.started_ms || row.created_ms) }}</div>
+                </div>
+              </template>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="!isPhone" label="动作" width="110">
+            <template #default="{ row }">{{ actionLabel(row.action) }}</template>
+          </el-table-column>
+          <el-table-column v-if="!isPhone" label="插件" min-width="160">
+            <template #default="{ row }">{{ row.plugin }}<span class="muted" v-if="row.version"> · {{ row.version }}</span></template>
+          </el-table-column>
+          <el-table-column label="状态" :width="isPhone ? 96 : 120">
+            <template #default="{ row }">
+              <el-tag size="small" :type="statusType(row.status)">{{ statusLabel(row.status, row.phase) }}</el-tag>
+              <div v-if="isPhone && row.error" class="plg-cell-err">{{ jobError(row.error) }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="!isPhone" label="错误" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span v-if="row.error">{{ jobError(row.error) }}</span>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="!isPhone" label="时间" width="150">
+            <template #default="{ row }">{{ fmtTime(row.finished_ms || row.started_ms || row.created_ms) }}</template>
+          </el-table-column>
+          <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 70 : 200">
+            <template #default="{ row }">
+              <el-dropdown v-if="isPhone" trigger="click" @command="(c) => onJobAction(c, row)">
+                <el-button size="small">更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item v-if="row.status === 'success'" command="open">查看界面</el-dropdown-item>
+                    <el-dropdown-item v-if="canRetry(row)" command="retry">重试</el-dropdown-item>
+                    <el-dropdown-item v-if="!isDone(row.status)" command="cancel"
+                                      :disabled="!canWrite">取消</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <template v-else>
+                <el-button v-if="row.status === 'success'" link type="primary" size="small"
+                           @click="openDevicePlugin(row)">查看界面</el-button>
+                <el-button v-if="canRetry(row)" link type="primary" size="small"
+                           :disabled="!canWrite" @click="retryJob(row)">重试</el-button>
+                <el-button v-if="!isDone(row.status)" link type="danger" size="small"
+                           :disabled="!canWrite" @click="cancelJob(row)">取消</el-button>
+              </template>
+            </template>
+          </el-table-column>
+          <template #empty><el-empty description="还没有部署任务" :image-size="54" /></template>
+        </el-table>
+        <div class="list-pager">
+          <el-pagination v-model:current-page="jobPage" :page-size="jobPer" :total="jobRows.length"
+                         layout="prev, pager, next, total" background />
+        </div>
+      </div>
+    </template>
+
+    <!-- 开发者视图 -->
+    <div v-else-if="view === 'developers'">
+      <PluginDevelopersPane @detail="goDetail" />
+    </div>
+
+    <!-- 审核视图 -->
+    <div v-else-if="view === 'review'">
+      <PluginReviewQueue default-state="pending" kind="" :revisions="revisions"
+                         @detail="goDetail" @changed="onReviewChanged" />
+    </div>
+
+    <!-- 推荐与榜单 -->
+    <div v-else-if="view === 'recommendations'">
+      <PluginRecommendPane @detail="goDetail" />
+    </div>
+
+    <!-- 分类与标签 -->
+    <div v-else-if="view === 'taxonomy'">
+      <PluginTaxonomyPane />
+    </div>
+
+    <!-- 上传：先传 .so 到 plugins/_incoming/<kind>，再带完整 v2 meta 入库 -->
+    <el-dialog v-model="up.open" title="上传插件" :width="isPhone ? '94%' : '680px'"
                :close-on-click-modal="false">
-      <el-form :model="up.form" label-width="96px" class="plg-form">
-        <el-form-item label="类型" required>
+      <el-alert v-if="uploadPendingHint" type="info" :closable="false" show-icon class="plg-upload-hint"
+                title="新版本入库后进入待审核，审核通过后才会公开；具备 plugin.write 权限可直接发布" />
+      <el-form ref="upFormRef" :model="up.form" :rules="upRules" label-width="100px" class="plg-form">
+        <el-form-item label="类型" prop="kind">
           <el-select v-model="up.form.kind" class="w160">
             <el-option v-for="k in KINDS" :key="k.value" :label="k.label" :value="k.value" />
           </el-select>
           <span class="muted plg-hint">插件会进入对应类型的仓库；id 在三类间全局唯一</span>
         </el-form-item>
-        <el-form-item label="插件 ID" required>
+        <el-form-item label="插件 ID" prop="id">
           <el-input v-model="up.form.id" placeholder="sysop-host（小写字母开头，可含 - _）" />
         </el-form-item>
-        <el-form-item label="名称">
+        <el-form-item label="名称" prop="label">
           <el-input v-model="up.form.label" placeholder="显示名，留空用 ID" />
         </el-form-item>
         <el-form-item label="版本" required>
           <div class="plg-inline">
-            <el-input v-model="up.form.version" placeholder="1.0.0" class="w160" />
+            <el-input v-model="up.form.version" placeholder="1.0.0（SemVer）" class="w160" />
             <el-select v-model="up.form.arch" class="w140">
               <el-option v-for="a in ARCHS" :key="a" :label="a" :value="a" />
             </el-select>
           </div>
         </el-form-item>
-        <el-form-item label="说明">
+        <el-form-item label="发布者" prop="publisher">
+          <el-input v-model="up.form.publisher" placeholder="开发者 devkey（留空自动推断当前账号所属开发者）" />
+        </el-form-item>
+        <el-form-item label="类型/分类" required>
+          <div class="plg-inline">
+            <el-select v-model="up.form.type" placeholder="插件类型" class="w160" @change="onUpType">
+              <el-option v-for="t in enabledTypes()" :key="t.key" :label="t.name + ' (' + t.key + ')'" :value="t.key" />
+            </el-select>
+            <el-select v-model="up.form.category" placeholder="功能分类" class="w180">
+              <el-option v-for="c in upCats" :key="c.key" :label="c.name + ' (' + c.key + ')'" :value="c.key" />
+            </el-select>
+          </div>
+        </el-form-item>
+        <el-form-item label="标签">
+          <el-select v-model="up.form.tags" multiple filterable allow-create default-first-option
+                     :multiple-limit="8" placeholder="最多 8 个，输入后回车（2-20 字符）" class="w-full">
+            <el-option v-for="t in tagOptions" :key="t" :label="t" :value="t" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="关键词">
+          <el-select v-model="up.form.keywords" multiple filterable allow-create default-first-option
+                     :multiple-limit="16" placeholder="最多 16 个，搜索用，输入后回车" class="w-full">
+            <el-option v-for="t in tagOptions" :key="'k-' + t" :label="t" :value="t" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="许可证" prop="license">
+          <el-input v-model="up.form.license" placeholder="BSD-3-Clause" class="w200" />
+        </el-form-item>
+        <el-form-item label="主页" prop="homepage">
+          <el-input v-model="up.form.homepage" placeholder="https://...（可选）" />
+        </el-form-item>
+        <el-form-item label="说明" prop="description">
           <el-input v-model="up.form.description" placeholder="一句话说明，列表里显示" />
         </el-form-item>
-        <el-form-item label="变更记录">
-          <el-input v-model="up.form.changelog" placeholder="可选" />
+        <el-form-item label="变更记录" prop="changelog">
+          <el-input v-model="up.form.changelog" placeholder="本版本改了什么（新版本必填）" />
         </el-form-item>
-        <el-form-item label="说明（Markdown）">
+        <el-form-item label="说明（Markdown）" prop="doc">
           <el-input v-model="up.form.doc" type="textarea" :rows="8"
-                    placeholder="功能说明，支持表格与围栏代码里的 ASCII 图" />
+                    placeholder="# 插件名，至少两个 ## 分节（功能 / 操作 / 权限）；支持表格与围栏代码" />
         </el-form-item>
         <el-form-item label="插件文件" required>
           <el-upload :auto-upload="false" :limit="1" accept=".so" :on-change="onFile"
@@ -193,7 +262,7 @@
       </el-form>
       <template #footer>
         <el-button @click="up.open = false">取消</el-button>
-        <el-button type="primary" :loading="up.saving" :disabled="!up.file" @click="submitUpload">上传并入库</el-button>
+        <el-button type="primary" :loading="up.saving" @click="submitUpload">上传并入库</el-button>
       </template>
     </el-dialog>
 
@@ -253,10 +322,16 @@ import { can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 import { usePaged } from '@/shared/usePaged.js'
+import { enabledCategories, enabledTypes, loadTaxonomy, taxonomy } from '@/shared/plugin-taxonomy.js'
 import DeployDialog from '@/components/plugin/DeployDialog.vue'
 import PluginRepoPane from '@/components/plugin/PluginRepoPane.vue'
+import PluginDiscoverPane from '@/components/plugin/PluginDiscoverPane.vue'
+import PluginReviewQueue from '@/components/plugin/PluginReviewQueue.vue'
+import PluginDevelopersPane from '@/components/plugin/PluginDevelopersPane.vue'
+import PluginRecommendPane from '@/components/plugin/PluginRecommendPane.vue'
+import PluginTaxonomyPane from '@/components/plugin/PluginTaxonomyPane.vue'
 import {
-  ACTIONS, BATCH_ACTIONS, actionLabel, isDone, isFailed, jobError, statusLabel, statusType,
+  BATCH_ACTIONS, actionLabel, isDone, isFailed, jobError, statusLabel, statusType,
 } from '@/shared/plugin-actions.js'
 
 const ARCHS = ['x86_64', 'armv7l', 'aarch64', 'all']
@@ -266,84 +341,117 @@ const KINDS = [
   { label: 'Client 插件（客户端本机）', value: 'client' },
 ]
 const KIND_NAMES = ['agent', 'relay', 'client']
+const VIEWS = ['market', 'developers', 'review', 'recommendations', 'taxonomy']
+const SUBS = ['discover', 'repo', 'jobs', 'review']
 function normalizeKind(k) {
   const s = String(k || '')
   return KIND_NAMES.includes(s) ? s : 'agent'
+}
+function normalizeView(v) {
+  const s = String(v || '')
+  return VIEWS.includes(s) ? s : 'market'
+}
+function normalizeSub(s) {
+  const v = String(s || '')
+  return SUBS.includes(v) ? v : 'discover'
 }
 
 const route = useRoute()
 const router = useRouter()
 const { isPhone } = useBreakpoint()
 const canWrite = computed(() => can('plugin.write'))
+const canReview = computed(() => can('plugin.review') || can('plugin.write'))
+const canModerate = computed(() => can('plugin.moderate') || can('plugin.write'))
+const canPublish = computed(() => can('plugin.publish'))
 
-const kindTab = ref(normalizeKind(route.query.tab))
-const tab = ref('repo')
-const loading = ref(false)
-const repo = ref([])
+const view = ref('market')
+const kindTab = ref('agent')
+const sub = ref('discover')
+const permNotice = ref('')
+const revisions = ref(0)
+
 const relayLocal = ref({})
-
-const jobs = ref([])
-const jobLoading = ref(false)
-const jobBatch = ref('')
-const jobState = ref('all')
-const JOB_STATES = [
-  { label: '全部', value: 'all' },
-  { label: '进行中', value: 'active' },
-  { label: '失败', value: 'failed' },
-]
-
+const repoPane = ref(null)
+const deployDlg = ref(null)
+const sel = ref([])
 const devices = ref([])
 
-const up = reactive({
-  open: false, saving: false, pct: 0, file: null,
-  form: { kind: 'agent', id: '', label: '', version: '', arch: 'x86_64', description: '', changelog: '', doc: '' },
-})
-const bd = reactive({ open: false, saving: false, action: 'install', devids: [] })
-const sel = ref([])
-const agentPane = ref(null)
-const deployDlg = ref(null)
-
-const agentRows = computed(() => repo.value.filter((p) => normalizeKind(p.kind) === 'agent'))
-const relayRows = computed(() => repo.value.filter((p) => p.kind === 'relay'))
-const clientRows = computed(() => repo.value.filter((p) => p.kind === 'client'))
-
-const activeJobs = computed(() => jobs.value.filter((j) => !isDone(j.status)).length)
-const jobRows = computed(() => {
-  if (jobState.value === 'active') return jobs.value.filter((j) => !isDone(j.status))
-  if (jobState.value === 'failed') return jobs.value.filter((j) => isFailed(j.status))
-  return jobs.value
-})
-const failedHere = computed(() => jobRows.value.filter((j) => isFailed(j.status)))
-const { page: jobPage, per: jobPer, rows: pagedJobRows } = usePaged(jobRows, { per: 20, reset: [jobState] })
-function latestVer(row) {
-  return (row && row.versions && row.versions[0]) || null
+// ---- 路由与权限守卫 ----
+function replaceQuery(patch) {
+  router.replace({ path: '/plugins', query: { ...route.query, ...patch } })
+}
+function applyRoute() {
+  const rawView = normalizeView(route.query.view)
+  const wantKind = normalizeKind(route.query.tab)
+  const wantSub = normalizeSub(route.query.sub)
+  let v = rawView
+  let s = wantSub
+  const patch = {}
+  if (v === 'review' && !canReview.value) {
+    permNotice.value = '需要 plugin.review 权限才能访问审核视图，已返回插件市场'
+    v = 'market'
+    patch.view = v
+  }
+  if ((v === 'recommendations' || v === 'taxonomy') && !canModerate.value) {
+    permNotice.value = '需要 ' + (v === 'recommendations' ? 'plugin.moderate' : 'plugin.moderate') +
+      ' 权限才能访问该视图，已返回插件市场'
+    v = 'market'
+    patch.view = v
+  }
+  if (v === 'market') {
+    if (s === 'jobs' && wantKind !== 'agent') {
+      s = 'discover'
+      patch.sub = s
+    }
+    if (s === 'review' && !(canReview.value || canPublish.value)) {
+      permNotice.value = '需要 plugin.review 权限才能查看审核队列，已返回发现页'
+      s = 'discover'
+      patch.sub = s
+    }
+  }
+  if (Object.keys(patch).length) replaceQuery(patch)
+  view.value = v
+  kindTab.value = wantKind
+  sub.value = v === 'market' ? s : 'discover'
+  if (v === 'market' && s === 'jobs') {
+    loadJobs()
+    if (activeJobs.value) startPoll()
+  }
+  if (v === 'market' && wantKind === 'relay') loadRelayState()
+}
+function onViewChange(name) {
+  router.replace({ path: '/plugins', query: { ...route.query, view: name } })
+}
+function onKindChange(k) {
+  const nk = normalizeKind(k)
+  const q = { ...route.query, view: 'market', tab: nk }
+  if (sub.value === 'jobs' && nk !== 'agent') q.sub = 'discover'
+  router.replace({ path: '/plugins', query: q })
+  if (nk === 'relay') loadRelayState()
+}
+function onSubChange(s) {
+  sel.value = []
+  router.replace({ path: '/plugins', query: { ...route.query, view: 'market', tab: kindTab.value, sub: s } })
+  if (s === 'jobs') {
+    loadJobs()
+    if (activeJobs.value) startPoll()
+  }
 }
 
+watch(() => [route.query.view, route.query.tab, route.query.sub], () => {
+  if (route.path === '/plugins') applyRoute()
+})
+
+// ---- 列表/详情动作 ----
 function goDetail(row) {
   if (!row) return
-  const kind = normalizeKind(row.kind)
-  router.push({ path: '/plugins/' + kind + '/' + encodeURIComponent(row.id) })
+  const kind = normalizeKind(row.kind || kindTab.value)
+  const id = row.id || row.plugin_id || ''
+  if (!id) return
+  router.push({ path: '/plugins/' + kind + '/' + encodeURIComponent(id) })
 }
-
-function onKindChange(k) {
-  kindTab.value = normalizeKind(k)
-  router.replace({ path: '/plugins', query: { ...route.query, tab: kindTab.value } })
-}
-watch(() => route.query.tab, (t) => {
-  const k = normalizeKind(t)
-  if (k !== kindTab.value) kindTab.value = k
-})
-
-async function loadRepo() {
-  loading.value = true
-  try {
-    const r = await Api.get('/api/v1/plugins')
-    repo.value = (r && r.items) || []
-  } catch (e) {
-    ElMessage.error('读取仓库失败：' + (e.message || e))
-  } finally {
-    loading.value = false
-  }
+function onReviewChanged() {
+  revisions.value++
 }
 
 async function loadRelayState() {
@@ -372,61 +480,108 @@ async function loadDevices() {
   }
 }
 
-async function loadJobs() {
-  jobLoading.value = true
-  try {
-    const r = await Api.get('/api/v1/plugins/jobs' + (jobBatch.value ? '?batch=' + encodeURIComponent(jobBatch.value) : ''))
-    jobs.value = (r && r.items) || []
-  } catch (e) {
-    // 轮询失败不打扰
-  } finally {
-    jobLoading.value = false
-  }
+// ---- 上传 ----
+const up = reactive({
+  open: false, saving: false, pct: 0, file: null,
+  form: {
+    kind: 'agent', id: '', label: '', version: '', arch: 'x86_64', publisher: '',
+    type: '', category: '', tags: [], keywords: [], license: 'BSD-3-Clause', homepage: '',
+    description: '', changelog: '', doc: '',
+  },
+})
+const upFormRef = ref(null)
+const uploadPendingHint = computed(() => !canWrite.value)
+const upCats = computed(() => enabledCategories(up.form.type))
+const tagOptions = computed(() => (taxonomy.tags || []).map((t) => t.tag))
+const upRules = {
+  kind: [{ required: true, message: '请选择插件类型', trigger: 'change' }],
+  id: [
+    { required: true, message: '插件 ID 必填', trigger: 'blur' },
+    { pattern: /^[a-z][a-z0-9_-]{1,39}$/, message: '小写字母开头，可含数字、- 和 _', trigger: 'blur' },
+  ],
+  version: [
+    { required: true, message: '版本必填', trigger: 'blur' },
+    { pattern: /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/, message: 'SemVer 格式，如 1.0.0', trigger: 'blur' },
+  ],
+  publisher: [
+    { pattern: /^[a-z][a-z0-9-]{1,23}$/, message: 'devkey 2-24 位小写字母/数字/-', trigger: 'blur' },
+  ],
+  description: [{ required: true, message: '说明必填', trigger: 'blur' }],
+  changelog: [{ required: true, message: '新版本必须填写变更记录', trigger: 'blur' }],
+  license: [{ required: true, message: '许可证必填', trigger: 'blur' }],
+  doc: [{ required: true, message: '请填写 README 说明', trigger: 'blur' }],
+  homepage: [{
+    validator: (rule, value, cb) => (!value || /^https?:\/\/.+/i.test(String(value).trim()))
+      ? cb() : cb(new Error('只允许 http:// 或 https:// 链接')),
+    trigger: 'blur',
+  }],
+  type: [{ required: true, message: '请选择插件类型', trigger: 'change' }],
+  category: [{ required: true, message: '请选择功能分类', trigger: 'change' }],
 }
-
-async function reload() {
-  await Promise.all([loadRepo(), loadJobs(), loadRelayState()])
+function onUpType() {
+  const cat = taxonomy.categories.find((c) => c.key === up.form.category)
+  if (cat && cat.type_key !== up.form.type) up.form.category = ''
 }
-
 function openUpload() {
   up.form = {
-    kind: kindTab.value, id: '', label: '', version: '', arch: 'x86_64',
+    kind: kindTab.value, id: '', label: '', version: '', arch: 'x86_64', publisher: '',
+    type: '', category: '', tags: [], keywords: [], license: 'BSD-3-Clause', homepage: '',
     description: '', changelog: '', doc: '',
   }
   up.file = null
   up.pct = 0
   up.open = true
+  loadTaxonomy()
+  if (upFormRef.value) upFormRef.value.clearValidate()
 }
-
 function onFile(uploadFile) {
   up.file = uploadFile?.raw || null
   const m = up.file && up.file.name.match(/^lib([a-z0-9_-]+)\.so$/i)
   if (m && !up.form.id) up.form.id = m[1]
 }
-
 async function submitUpload() {
-  const f = up.form
-  if (!f.id || !f.version || !up.file) {
-    ElMessage.warning('插件 ID、版本和文件必填')
+  if (upFormRef.value) {
+    try {
+      await upFormRef.value.validate()
+    } catch (e) {
+      return
+    }
+  }
+  if (!up.file) {
+    ElMessage.warning('请选择插件文件（lib<id>.so）')
     return
   }
   up.saving = true
   up.pct = 0
   try {
+    const f = up.form
     const kind = normalizeKind(f.kind)
+    const id = f.id.trim()
+    const version = f.version.trim()
     const dir = 'plugins/_incoming/' + kind + '/' + Math.random().toString(36).slice(2) + Date.now().toString(36)
-    const name = 'lib' + f.id + '.so'
+    const name = 'lib' + id + '.so'
     const base = '/api/v1/plugins/upload/' + encodeURIComponent(name) + '?dir=' + encodeURIComponent(dir)
     await uploadFileChunked({ url: base, sep: '&', file: up.file, onProgress: (p) => { up.pct = p } })
+    const meta = {
+      schema: 2, id, kind, name: f.label.trim() || id, version, arch: f.arch,
+      description: f.description.trim(), changelog: f.changelog.trim(),
+      type: f.type, category: f.category, tags: f.tags, keywords: f.keywords,
+      license: f.license.trim(),
+    }
+    if (f.publisher.trim()) meta.publisher = f.publisher.trim()
+    if (f.homepage.trim()) meta.homepage = f.homepage.trim()
     const r = await Api.post('/api/v1/plugins/commit', {
-      kind, id: f.id, version: f.version, arch: f.arch, dir, name,
-      label: f.label, description: f.description, changelog: f.changelog, doc: f.doc,
+      kind, id, version, arch: f.arch, dir, name, doc: f.doc, meta,
     })
     if (!r || r.ok !== true) throw new Error((r && r.error) || '入库失败')
-    ElMessage.success('已入库 ' + f.id + ' ' + f.version)
+    const state = r.state || (r.data && r.data.state) || 'published'
+    ElMessage.success('已入库 ' + id + ' ' + version +
+      (state === 'pending' ? '，待审核通过后公开' : ''))
     up.open = false
-    kindTab.value = kind
-    await Promise.all([loadRepo(), loadRelayState()])
+    revisions.value++
+    const q = { ...route.query, view: 'market', tab: kind, sub: state === 'pending' ? 'review' : 'repo' }
+    router.replace({ path: '/plugins', query: q })
+    if (kind === 'relay') loadRelayState()
   } catch (e) {
     ElMessage.error('上传失败：' + (e.message || e))
   } finally {
@@ -434,32 +589,36 @@ async function submitUpload() {
   }
 }
 
+// ---- 部署/安装/下载 ----
 function download(row, v) {
   if (!v) return
-  const url = v.download || ('/api/v1/plugins/' + normalizeKind(row.kind) + '/' +
-    encodeURIComponent(row.id) + '/download?version=' + encodeURIComponent(v.version) +
+  const kind = normalizeKind(row.kind || kindTab.value)
+  const id = row.id || row.plugin_id || ''
+  const url = v.download || ('/api/v1/plugins/' + kind + '/' + encodeURIComponent(id) +
+    '/download?version=' + encodeURIComponent(v.version) +
     '&arch=' + encodeURIComponent(v.arch))
   window.open(url, '_blank')
 }
-
 function copyInstallCmd(row, v) {
   if (!row) return
-  const ver = (v && v.version) || (latestVer(row)?.version || '')
-  const arch = (v && v.arch) || (latestVer(row)?.arch || '')
+  const ver = (v && v.version) || (row.latest_version || '')
+  const arch = (v && v.arch) || ''
   const cmd = 'rtunnel-client client-plugin install --id ' + row.id +
     (ver ? ' --version ' + ver : '') + (arch ? ' --arch ' + arch : '') +
     ' --rt ' + location.origin + ' --atk-file <atk 令牌文件>'
   copyText(cmd)
   ElMessage.success('已复制安装命令')
 }
-
+function latestVer(row) {
+  return (row && row.versions && row.versions[0]) || null
+}
 async function installRelay(row, v) {
   if (!row) return
-  const ver = (v && v.version) || (latestVer(row)?.version || '')
-  const arch = (v && v.arch) || (latestVer(row)?.arch || '')
+  const ver = (v && v.version) || row.latest_version || ''
+  const arch = (v && v.arch) || ''
   try {
-    await ElMessageBox.confirm('把 ' + row.id + ' ' + ver + ' (' + arch + ') 安装到当前 relay？',
-      '安装到本 relay', { type: 'warning' })
+    await ElMessageBox.confirm('把 ' + row.id + ' ' + ver + (arch ? ' (' + arch + ')' : '') +
+      ' 安装到当前 relay？', '安装到本 relay', { type: 'warning' })
   } catch (e) {
     return
   }
@@ -467,29 +626,25 @@ async function installRelay(row, v) {
     await Api.post('/api/v1/relay-plugins/install', { id: row.id, version: ver, arch })
     ElMessage.success('已安装到本 relay')
     await loadRelayState()
+    revisions.value++
   } catch (e) {
     ElMessage.error('安装失败：' + (e.message || e))
   }
 }
-
 function onPaneSelection(rows) {
   sel.value = rows || []
 }
-
 function openDeploy(row, v) {
   if (!row || !deployDlg.value) return
   deployDlg.value.openWith({ id: row.id, name: row.name, versions: row.versions || [] },
     v || latestVer(row))
 }
-
 function onDeployed(ev) {
-  kindTab.value = 'agent'
-  tab.value = 'jobs'
-  jobBatch.value = (ev && ev.batchId) || ''
+  router.replace({ path: '/plugins', query: { ...route.query, view: 'market', tab: 'agent', sub: 'jobs' } })
+  if (ev && ev.batchId) jobBatch.value = ev.batchId
   loadJobs()
   startPoll()
 }
-
 function openBatch() {
   if (!sel.value.length) return
   bd.action = 'install'
@@ -497,7 +652,7 @@ function openBatch() {
   bd.open = true
   if (!devices.value.length) loadDevices()
 }
-
+const bd = reactive({ open: false, saving: false, action: 'install', devids: [] })
 async function submitBatch() {
   if (!sel.value.length || !bd.devids.length) return
   bd.saving = true
@@ -506,12 +661,11 @@ async function submitBatch() {
   const failed = []
   try {
     for (const p of sel.value) {
-      const v = latestVer(p)
       const r = await Api.post('/api/v1/plugins/deploy', {
         action: bd.action,
         id: p.id,
-        version: bd.action === 'install' ? (v ? v.version : '') : '',
-        arch: bd.action === 'install' ? (v ? v.arch : '') : '',
+        version: bd.action === 'install' ? (p.versions && p.versions.length ? p.versions[0].version : p.latest_version) : '',
+        arch: bd.action === 'install' ? (p.versions && p.versions.length ? p.versions[0].arch : '') : '',
         devids: bd.devids,
       })
       if (r && r.ok === true) {
@@ -525,16 +679,15 @@ async function submitBatch() {
       ElMessage.success('已创建 ' + batches + ' 个批次 · ' + created + ' 个作业' +
         (failed.length ? ' · ' + failed.length + ' 个插件提交失败' : ''))
       bd.open = false
-      kindTab.value = 'agent'
-      tab.value = 'jobs'
       jobBatch.value = ''
+      router.replace({ path: '/plugins', query: { ...route.query, view: 'market', tab: 'agent', sub: 'jobs' } })
       await loadJobs()
       startPoll()
     } else {
       ElMessage.error('提交失败：' + (failed.length ? failed.join('、') : '没有可部署的插件'))
     }
     sel.value = []
-    agentPane.value && agentPane.value.clearSelection()
+    if (repoPane.value) repoPane.value.clearSelection()
   } catch (e) {
     ElMessage.error('提交失败：' + (e.message || e))
   } finally {
@@ -542,16 +695,50 @@ async function submitBatch() {
   }
 }
 
+// ---- 部署任务 ----
+const jobs = ref([])
+const jobLoading = ref(false)
+const jobBatch = ref('')
+const jobState = ref('all')
+const JOB_STATES = [
+  { label: '全部', value: 'all' },
+  { label: '进行中', value: 'active' },
+  { label: '失败', value: 'failed' },
+]
+const activeJobs = computed(() => jobs.value.filter((j) => !isDone(j.status)).length)
+const jobRows = computed(() => {
+  if (jobState.value === 'active') return jobs.value.filter((j) => !isDone(j.status))
+  if (jobState.value === 'failed') return jobs.value.filter((j) => isFailed(j.status))
+  return jobs.value
+})
+const failedHere = computed(() => jobRows.value.filter((j) => isFailed(j.status)))
+const { page: jobPage, per: jobPer, rows: pagedJobRows } = usePaged(jobRows, { per: 20, reset: [jobState] })
+
+async function loadJobs() {
+  jobLoading.value = true
+  try {
+    const r = await Api.get('/api/v1/plugins/jobs' +
+      (jobBatch.value ? '?batch=' + encodeURIComponent(jobBatch.value) : ''))
+    jobs.value = (r && r.items) || []
+  } catch (e) {
+    // 轮询失败不打扰
+  } finally {
+    jobLoading.value = false
+  }
+}
 function openDevicePlugin(row) {
   if (!row || !row.devid || !row.plugin) return
   router.push({ path: '/agents/' + encodeURIComponent(row.devid),
     query: { tab: 'plugins', plugin: row.plugin } })
 }
-
+function onJobAction(cmd, row) {
+  if (cmd === 'open') return openDevicePlugin(row)
+  if (cmd === 'retry') return retryJob(row)
+  if (cmd === 'cancel') return cancelJob(row)
+}
 function batchCount(row) {
   return pagedJobRows.value.filter((j) => j.batch_id === row.batch_id).length
 }
-
 function spanBatch({ row, columnIndex, rowIndex }) {
   if (isPhone.value || columnIndex !== 0) return
   const rows = pagedJobRows.value
@@ -560,11 +747,9 @@ function spanBatch({ row, columnIndex, rowIndex }) {
   }
   return { rowspan: batchCount(row), colspan: 1 }
 }
-
 function canRetry(row) {
   return isFailed(row.status) && !!row.plugin
 }
-
 async function retryJobs(rows) {
   if (!rows.length) return
   const failed = []
@@ -585,7 +770,6 @@ async function retryJobs(rows) {
     ElMessage.error('重试失败：' + (failed.join('、') || '没有可重试的行'))
   }
 }
-
 function retryJob(row) { return retryJobs([row]) }
 function retryFailed() { return retryJobs(failedHere.value) }
 
@@ -600,7 +784,7 @@ async function cancelJob(row) {
 }
 
 const poll = useVisiblePoll(async () => {
-  if (kindTab.value !== 'agent' || tab.value !== 'jobs') return
+  if (!(view.value === 'market' && kindTab.value === 'agent' && sub.value === 'jobs')) return
   await loadJobs()
   if (!activeJobs.value) stopPoll()
 }, 3000, { autoStart: false, immediate: false })
@@ -610,27 +794,42 @@ function startPoll() {
 }
 function stopPoll() { poll.stop() }
 
+async function reloadAll() {
+  revisions.value++
+  await Promise.all([loadJobs(), loadRelayState()])
+}
+
 onMounted(async () => {
-  await Promise.all([loadRepo(), loadJobs(), loadRelayState()])
-  if (activeJobs.value) startPoll()
+  applyRoute()
+  loadTaxonomy()
+  await Promise.all([loadJobs(), loadRelayState()])
+  if (activeJobs.value && view.value === 'market' && sub.value === 'jobs') startPoll()
 })
 onBeforeUnmount(stopPoll)
 
-defineExpose({ reload })
+watch(() => kindTab.value, (k) => {
+  if (k === 'relay') loadRelayState()
+})
+
+defineExpose({ reload: reloadAll })
 </script>
 
 <style scoped>
 .panel-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .panel-head h2 { margin: 0; }
 .spacer { flex: 1; }
-.plg-kind-tabs { margin-top: 6px; }
+.plg-notice { margin: 6px 0 4px; }
+.plg-views { margin-top: 6px; }
+.plg-kind-tabs { margin-top: 2px; }
 .plg-tabs { margin-top: 2px; }
 .plg-table { width: 100%; }
+.plg-upload-hint { margin-bottom: 10px; }
 .mono { font-family: var(--el-font-family-mono, monospace); }
-.w200 { width: 200px; }
-.w220 { width: 220px; }
 .w140 { width: 140px; }
 .w160 { width: 160px; }
+.w180 { width: 180px; }
+.w200 { width: 200px; }
+.w220 { width: 220px; }
 .w-full { width: 100%; }
 .plg-jobs-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .batch-n { margin-top: 2px; font-size: 12px; color: var(--el-text-color-secondary); }
@@ -638,14 +837,14 @@ defineExpose({ reload })
 .plg-file { margin-top: 4px; }
 .plg-dev-tag { float: right; }
 .plg-badge { margin-left: 6px; }
-.plg-inline { display: flex; gap: 8px; width: 100%; }
+.plg-inline { display: flex; gap: 8px; width: 100%; flex-wrap: wrap; }
 .plg-cell-sub { margin-top: 4px; display: flex; flex-direction: column; gap: 4px; }
 .plg-cell-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
-.plg-cell-desc { font-size: 12px; color: var(--el-text-color-secondary); }
 .plg-cell-err { margin-top: 4px; font-size: 12px; color: var(--el-color-danger); line-height: 1.4; word-break: break-all; }
 .bd-plugins { display: flex; flex-wrap: wrap; gap: 6px; }
 @media (max-width: 599px) {
   .panel-head { flex-wrap: wrap; row-gap: 8px; }
   .panel-head > .muted { display: none; }
+  .w140, .w160, .w180, .w200, .w220 { width: 100%; }
 }
 </style>

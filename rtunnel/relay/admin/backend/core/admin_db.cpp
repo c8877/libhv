@@ -282,7 +282,8 @@ bool AdminDb::createUser(const std::string& user, const std::string& pass,
                          const std::string& role, std::string& err, long long* out_id) {
     if (!validUserName(user)) { err = "用户名不合法（1-64 字符，不含控制字符，首尾不能是空格）"; return false; }
     if (pass.size() < 8) { err = "password < 8 chars"; return false; }
-    if (role != "admin" && role != "manager" && role != "operator" && role != "viewer") {
+    if (role != "admin" && role != "manager" && role != "operator" && role != "viewer" &&
+        role != "developer") {
         err = "bad role";
         return false;
     }

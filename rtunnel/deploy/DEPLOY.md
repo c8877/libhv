@@ -445,7 +445,41 @@ RT=... ATK_FILE=... ./rtunnel/deploy/publish_plugins.sh --kind agent --arch armv
 
 # 令牌也可以直接写进命令（和 rtunnel-client 一样）：
 RT=... ./rtunnel/deploy/publish_plugins.sh --kind client --atk atk-xxxx --arch x86_64
+
+# 上传前本地校验 plugin.json v2 / 产物 / 架构（不需要 RT/ATK）：
+rtunnel-client plugin lint --build-dir build/deploy/plugins-agent-x86_64 --arch x86_64
+rtunnel-client plugin lint --kind agent --dir rtunnel/plugins/agent/sysinfo-net
 ```
+
+**插件开放平台（v2 元数据、开发者、审核、评分/榜单/推荐）**：
+
+- `plugin.json` 必填 v2 字段：`schema:2`、`publisher`（开发者 devkey）、`type`/`category`（取自启用字典）、
+  `tags`/`keywords`、`license`、`changelog`；`version` 用 SemVer，已发布版本不可覆盖、
+  `changelog` 不得与上一已发布版相同。`plugin lint` 会按平台字典校验。
+- 开发者/成员在管理台「插件中心 → 开发者」维护；普通账号角色为 `developer`（只能 `plugin.read/publish`，
+  看不到设备页）时，用 `POST /api/v1/users {username,password,role:"developer"}` 建号，再在开发者详情里「加成员」。
+  非 `plugin.write` 账号需要发布令牌（`POST /api/v1/plugin-developers/<id>/tokens`，明文 `atk-` 只返回一次，
+  存 0600 文件）：
+  ```bash
+  rtunnel-client plugin publish --kind agent --build-dir build/deploy/plugins-agent-x86_64 \
+    --arch x86_64 --developer <devkey> --rt "$RT" --atk-file /path/to/plugin-atk
+  ./rtunnel/deploy/publish_plugins.sh --kind agent --arch x86_64 \
+    --developer <devkey> --rt "$RT" --atk-file /path/to/plugin-atk
+  ```
+  成员提交的版本进入 `pending` 待审核（`publisher` 需是所属开发者成员）；`plugin.write`/`plugin.review`
+  或 `review_mode=trusted` + 开发者 `auto_publish` 时直发 `published`。
+- 审核接口：`GET /api/v1/plugins/review/queue`（`mine=1` 只看自己所属开发者）、
+  `POST /api/v1/plugins/review/<kind>/<id>/<version>/approve`、
+  `POST .../reject {reason}`（原因 1–500 字，非 `plugin.write` 的开发者成员不能审自己的提交）。
+  管理台「插件中心 → 审核」页面可直接预览 README/操作并逐条/批量通过或驳回。
+- 评分/评论：登录后在插件详情提交 1–5 星（`POST /api/v1/plugins/<kind>/<id>/reviews`），
+  `DELETE .../reviews/mine` 删除自己的；管理员 `PATCH .../reviews/<id> {status:visible|hidden}`。
+- 榜单/推荐位/词典：`GET/PATCH /api/v1/plugins/rank-config`（`weights`、`fallback`、`review_mode`）、
+  `GET /api/v1/plugins/rankings`（`q/type/category/tag/kind/dimension/window`）、
+  推荐位 `GET/POST /api/v1/plugins/recommendations`（slot ∈ featured/banner/kind_top/category_top）、
+  类型/分类/标签别名在「插件中心 → 字典」。改配置后管理台「插件中心 → 市场/推荐」即时生效。
+- 接口回归：`python3 rtunnel/tests/plugin_platform_api_test.py`；UI 回归：
+  `bash rtunnel/tests/ui/run-ui.sh admin/plugin-platform-open` 等（见 `tests/ui/run-ui.sh` SUITES）。
 
 `publish.sh --component all` 在发布 relay/agent/client 包之后也会按 `agent/relay/client` 三类
 依次发布已构建插件产物；某类没有 `build/deploy/plugins-<kind>-<arch>/plugins` 时打印提示并

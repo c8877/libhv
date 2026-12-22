@@ -1,11 +1,28 @@
 {
+  "schema": 2,
   "id": "client-netprobe",
   "kind": "client",
   "name": "网络探测",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "arch": "all",
   "description": "从本机 client 做 TCP/HTTP 连通性探测",
+  "publisher": "official",
+  "type": "network",
+  "category": "tcp",
+  "tags": [
+    "netprobe",
+    "tcp",
+    "http"
+  ],
+  "keywords": [
+    "probe",
+    "tcp",
+    "http",
+    "connectivity",
+    "client"
+  ],
+  "license": "BSD-3-Clause",
   "host_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "首个版本"
+  "changelog": "首个版本；插件开放平台 v2 元数据（schema/publisher/type/category/tags/keywords/license）"
 }

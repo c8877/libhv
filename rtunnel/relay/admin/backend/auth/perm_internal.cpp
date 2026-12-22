@@ -205,6 +205,8 @@ bool permIsGlobalKey(const std::string& key) {
         "billing.read", "billing.write",
         "settings.read", "settings.write", "system.shutdown",
         "repo.read", "repo.write", "repo.delete",
+        "plugin.read", "plugin.write", "plugin.publish", "plugin.review",
+        "plugin.developer", "plugin.moderate",
         "op.approve",
         "playbook.read", "playbook.write",
         "ai.chat",

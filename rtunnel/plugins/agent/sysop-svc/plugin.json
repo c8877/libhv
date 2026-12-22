@@ -1,11 +1,28 @@
 {
+  "schema": 2,
   "id": "sysop-svc",
   "kind": "agent",
   "name": "服务",
-  "version": "1.2.18",
+  "version": "1.2.19",
   "arch": "all",
   "description": "systemd 服务列表、启停与 journal 日志",
+  "publisher": "official",
+  "type": "ops",
+  "category": "service",
+  "tags": [
+    "service",
+    "systemd",
+    "journal"
+  ],
+  "keywords": [
+    "service",
+    "systemd",
+    "start",
+    "stop",
+    "journal"
+  ],
+  "license": "BSD-3-Clause",
   "host_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "初始化时从宿主取当前 helper 指纹，升级 agent/root helper 后不再误报「辅助程序不兼容」；ABI 3 / kind=agent 统一插件框架"
+  "changelog": "初始化时从宿主取当前 helper 指纹，升级 agent/root helper 后不再误报「辅助程序不兼容」；ABI 3 / kind=agent 统一插件框架；插件开放平台 v2 元数据（schema/publisher/type/category/tags/keywords/license）"
 }

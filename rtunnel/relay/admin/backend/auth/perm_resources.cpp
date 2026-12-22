@@ -44,6 +44,10 @@ const PermResDef kPermRes[] = {
 
     {"plugin.read", "插件", "查看插件仓库", "插件包列表、版本、Markdown 说明与下载（全局）"},
     {"plugin.write", "插件", "管理插件仓库", "上传/删除插件包、批量安装与回滚（全局）"},
+    {"plugin.publish", "插件", "发布插件", "向插件中心提交自己名下开发者的插件版本（全局）"},
+    {"plugin.review", "插件", "审核插件", "审核队列、通过/驳回、上下架、废弃与隐藏评论（全局）"},
+    {"plugin.developer", "插件", "管理开发者", "开发者主体创建/验证/停用与成员维护（全局）"},
+    {"plugin.moderate", "插件", "运营插件中心", "类型/功能分类/标签字典、推荐位与榜单权重（全局）"},
 
     {"file.read", "文件", "查看文件", "仓库列表、下载、Hex 与尾部"},
     {"file.write", "文件", "写入文件", "上传、新建、编辑、移动"},
@@ -112,6 +116,7 @@ const PermGroupDef kPermGroups[] = {
     {"manager", "管理员", "日常运维：设备、文件、分发、权限字典、账号与令牌", 0},
     {"operator", "操作员", "查看设备、使用终端、上传文件、查看字典", 0},
     {"viewer", "观察者", "只读查看设备与设置", 0},
+    {"developer", "插件开发者", "发布自己名下开发者的插件（插件中心与发布接口）", 0},
 };
 
 std::vector<std::string> presetResources(const std::string& builtin) {
@@ -136,7 +141,10 @@ std::vector<std::string> presetResources(const std::string& builtin) {
                     k == "usage.read" || k == "alert.read";
         } else if (builtin == "viewer") {
             allow = k == "device.view" || k == "device.tty.read" || k == "device.proc.read" ||
-                    k == "device.plugin.read" || k == "settings.read" || k == "alert.read";
+                    k == "device.plugin.read" || k == "plugin.read" || k == "settings.read" ||
+                    k == "alert.read";
+        } else if (builtin == "developer") {
+            allow = k == "plugin.read" || k == "plugin.publish" || k == "device.plugin.read";
         }
         if (allow) out.push_back(k);
     }

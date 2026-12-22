@@ -1,11 +1,29 @@
 {
+  "schema": 2,
   "id": "sysop-net",
   "kind": "agent",
   "name": "网络",
-  "version": "1.2.17",
+  "version": "1.2.18",
   "arch": "all",
   "description": "地址与路由、连通性测试、静态/DHCP 切换与回滚",
+  "publisher": "official",
+  "type": "ops",
+  "category": "system",
+  "tags": [
+    "network",
+    "route",
+    "dhcp"
+  ],
+  "keywords": [
+    "address",
+    "route",
+    "ping",
+    "static",
+    "dhcp",
+    "rollback"
+  ],
+  "license": "BSD-3-Clause",
   "host_min": "1.5.0",
   "default_enabled": true,
-  "changelog": "初始化时从宿主取当前 helper 指纹，升级 agent/root helper 后不再误报「辅助程序不兼容」；ABI 3 / kind=agent 统一插件框架"
+  "changelog": "初始化时从宿主取当前 helper 指纹，升级 agent/root helper 后不再误报「辅助程序不兼容」；ABI 3 / kind=agent 统一插件框架；插件开放平台 v2 元数据（schema/publisher/type/category/tags/keywords/license）"
 }

@@ -1,11 +1,29 @@
 {
+  "schema": 2,
   "id": "sysinfo-metrics",
   "kind": "agent",
   "name": "监控",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "arch": "all",
   "description": "采样曲线、采样配置、进程/网卡/串口指标采集",
+  "publisher": "official",
+  "type": "observability",
+  "category": "metrics",
+  "tags": [
+    "metrics",
+    "monitor",
+    "sampling"
+  ],
+  "keywords": [
+    "monitor",
+    "metrics",
+    "series",
+    "process",
+    "nic",
+    "serial"
+  ],
+  "license": "BSD-3-Clause",
   "host_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "空闲卸载前采样历史落盘、重新加载时读回；ABI 3 / kind=agent 统一插件框架"
+  "changelog": "空闲卸载前采样历史落盘、重新加载时读回；ABI 3 / kind=agent 统一插件框架；插件开放平台 v2 元数据（schema/publisher/type/category/tags/keywords/license）"
 }

@@ -883,7 +883,7 @@ bool AdminDb::adminTokenAuth(const std::string& hash, long long now_ms, const st
     sqlite3_finalize(st);
 
     // 临时安装令牌只能下载安装包，不能当管理 API 凭据用
-    if (!purpose.empty()) { err = "token is not an admin token"; return false; }
+    if (!purpose.empty() && purpose != "plugin_publish") { err = "token is not an admin token"; return false; }
     if (tstatus != "active" || revoked != 0) { err = "token disabled"; return false; }
     if (expires > 0 && now_ms >= expires) { err = "token expired"; return false; }
     if (user.status != "active") { err = "account disabled"; return false; }

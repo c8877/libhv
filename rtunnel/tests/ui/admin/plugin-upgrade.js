@@ -3,6 +3,7 @@
 const fs = require('fs')
 const path = require('path')
 const h = require('../lib/harness')
+const { commitBody } = require('../lib/plugin-v2')
 
 const SO = process.env.PLUGIN_SO || [
   path.resolve(__dirname, '../../../../build/rtunnel-x86_64-release-dynamic/plugins/agent/sysop-host/libsysop-host.so'),
@@ -23,10 +24,13 @@ const VER = '9.9.8'
   const dir = 'plugins/_incoming/agent/upgtest' + Date.now()
   await api('post', '/api/v1/plugins/upload/libsysop-host.so?dir=' + encodeURIComponent(dir),
     fs.readFileSync(SO))
-  const commit = await (await api('post', '/api/v1/plugins/commit', {
-    kind: 'agent', id: 'sysop-host', version: VER, arch: 'x86_64', dir, name: 'libsysop-host.so',
-    label: '主机与系统', description: 'uitest', changelog: '修复回环地址识别，新增温度传感器',
-  })).json()
+  const commit = await (await api('post', '/api/v1/plugins/commit', commitBody({
+    kind: 'agent', id: 'sysop-host', version: VER, arch: 'x86_64', dir, name: '主机与系统',
+    description: 'uitest', changelog: '修复回环地址识别，新增温度传感器',
+    publisher: 'official', type: 'ops', category: 'system',
+    tags: ['系统', '主机'], keywords: ['upgrade'], license: 'MIT',
+    doc: '# 主机与系统\n\n## 功能\n插件升级用例\n\n## 操作\n- host\n',
+  }))).json()
   h.check('准备仓库版本', commit.ok === true, commit)
 
   await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins', { waitUntil: 'domcontentloaded' })

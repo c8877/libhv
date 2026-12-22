@@ -21,6 +21,7 @@
 #include "common/sha256.hpp"
 #include "common/url_encoding.hpp"
 #include "cpputil/json.hpp"
+#include "plugins/plugin_meta.hpp"
 
 #include <dirent.h>
 #include <sys/utsname.h>
@@ -45,6 +46,8 @@ struct PluginOpts : ClientHttpOpts {
     std::string arch;
     std::string out;
     std::string build_dir;
+    std::string dir;
+    std::string developer;
     std::string label;
     std::string description;
     std::string changelog;
@@ -74,9 +77,12 @@ void usage() {
         "                               下载插件 .so（同架构缺省取最新版本）\n"
         "  delete --id ID --version V --arch A [--kind K]\n"
         "                               删除仓库里的某个版本\n"
+        "  lint [--build-dir DIR | --dir rtunnel/plugins/<kind>/<id>] [--kind K] [--arch A]\n"
+        "       [--ids a,b] [--version V] [--developer devkey]\n"
+        "                               本地自检 v2 元数据/SemVer/分类/标签/README/产物（不需要令牌）\n"
         "  publish --build-dir DIR [--kind K] [--arch A] [--ids a,b] [--version V]\n"
-        "          [--deploy dev1,dev2] [--dry] [--force] [--allow-unstripped]\n"
-        "                               上传并入库 build_plugins.sh 产物，可顺便批量安装\n"
+        "          [--developer devkey] [--deploy dev1,dev2] [--dry] [--force] [--allow-unstripped]\n"
+        "                               自检并上传入库 build_plugins.sh 产物（返回 state=pending|published）\n"
         "  deploy --id ID [--version V] [--arch A] --devices dev1,dev2 [--action install]\n"
         "                               批量部署（install/load/enable/unload/uninstall/\n"
         "                               reload/delete/delete_version/rollback/activate）\n"
@@ -282,6 +288,14 @@ bool splitBuildDir(const PluginOpts& o, std::string& kind, std::vector<std::stri
     return true;
 }
 
+void applyMetaOverrides(json& mf, const PluginOpts& o) {
+    if (!o.version.empty()) mf["version"] = o.version;
+    if (!o.label.empty()) mf["name"] = o.label;
+    if (!o.description.empty()) mf["description"] = o.description;
+    if (!o.changelog.empty()) mf["changelog"] = o.changelog;
+    if (!o.developer.empty()) mf["publisher"] = o.developer;
+}
+
 bool parsePluginJson(const std::string& path, const std::string& want_id, const std::string& want_kind,
                      const PluginOpts& o, json& out, std::string& err) {
     std::string txt;
@@ -293,12 +307,101 @@ bool parsePluginJson(const std::string& path, const std::string& want_id, const 
         err = path + " 的 id=" + (id.empty() ? "<空>" : id) + " 与目录名 " + want_id + " 不符";
         return false;
     }
-    if (!o.version.empty()) out["version"] = o.version;
+    applyMetaOverrides(out, o);
     if (out.value("version", std::string()).empty()) { err = path + " 缺少 version"; return false; }
     if (out.value("name", std::string()).empty()) { err = path + " 缺少 name"; return false; }
     std::string pk = out.value("kind", std::string());
     if (pk.empty()) { err = path + " 缺少 kind"; return false; }
     if (pk != want_kind) { err = path + " 的 kind=" + pk + " 与目录 " + want_kind + " 不符"; return false; }
+    return true;
+}
+
+void defaultTaxonomy(pluginplatform::Taxonomy& tax) {
+    for (const auto& t : pluginplatform::defaultTypes()) tax.types.push_back(t.key);
+    for (const auto& c : pluginplatform::defaultCategories()) tax.cat_type[c.key] = c.type;
+}
+
+// 可选：从 relay 拉取当前启用字典（没有令牌/网络时用内置种子兜底）。
+bool fetchTaxonomy(Ctx& ctx, pluginplatform::Taxonomy& tax) {
+    std::string init_err;
+    if (!ctx.init(init_err)) return false;
+    std::string err, body;
+    int code = ctx.call("GET", "/api/v1/plugin-taxonomy", std::string(), body, err);
+    if (code != 200) return false;
+    json tj = json::parse(body, nullptr, false);
+    if (tj.is_discarded() || !tj.is_object()) return false;
+    pluginplatform::Taxonomy got;
+    for (auto& t : tj.value("types", json::array())) {
+        if (t.is_object() && t.value("enabled", true)) got.types.push_back(t.value("key", std::string()));
+    }
+    for (auto& c : tj.value("categories", json::array())) {
+        if (c.is_object() && c.value("enabled", true))
+            got.cat_type[c.value("key", std::string())] = c.value("type_key", std::string());
+    }
+    if (got.types.empty()) return false;
+    tax = got;
+    return true;
+}
+
+// 读 ELF e_machine 判断架构：62=x86_64, 40=armv7l；非 ELF 返回 false。
+bool elfArch(const std::string& path, std::string& arch) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    unsigned char hdr[20];
+    f.read((char*)hdr, sizeof hdr);
+    if (f.gcount() != (std::streamsize)sizeof hdr) return false;
+    if (hdr[0] != 0x7f || hdr[1] != 'E' || hdr[2] != 'L' || hdr[3] != 'F') return false;
+    if (hdr[5] != 1) return false;  // 只支持小端
+    unsigned machine = (unsigned)hdr[18] | ((unsigned)hdr[19] << 8);
+    if (machine == 62) arch = "x86_64";
+    else if (machine == 40) arch = "armv7l";
+    else { arch = "machine-" + std::to_string(machine); return true; }
+    return true;
+}
+
+// 本地自检单个插件：与 relay commit 共用 plugins/plugin_meta.cpp 的同一套校验。
+bool lintOne(const std::string& kind, const std::string& id, const std::string& dir,
+             const std::string& arch, const PluginOpts& o, const pluginplatform::Taxonomy& tax,
+             bool require_binary, std::string& version_out, std::string& err) {
+    std::string meta_path = dir + "/plugin.json";
+    std::string txt;
+    if (!readFileText(meta_path, txt)) { err = "读不到 " + meta_path; return false; }
+    json mf = json::parse(txt, nullptr, false);
+    if (mf.is_discarded() || !mf.is_object()) { err = meta_path + " 不是合法 JSON"; return false; }
+    if (mf.value("id", std::string()) != id) {
+        err = meta_path + " 的 id=" + mf.value("id", std::string("<空>")) + " 与目录名 " + id + " 不符";
+        return false;
+    }
+    if (mf.value("kind", std::string()) != kind) {
+        err = meta_path + " 的 kind=" + mf.value("kind", std::string("<空>")) + " 与目录 " + kind + " 不符";
+        return false;
+    }
+    applyMetaOverrides(mf, o);
+    if (!pluginplatform::prepareMeta(mf, tax, true, err)) return false;
+    std::string doc;
+    if (!readFileText(dir + "/README.md", doc)) { err = "缺少 " + dir + "/README.md"; return false; }
+    bool has_ops = (mf.contains("ops") && mf["ops"].is_array() && !mf["ops"].empty()) ||
+                   (mf.contains("ops_json") && mf["ops_json"].is_string() &&
+                    !mf["ops_json"].get<std::string>().empty());
+    if (!pluginplatform::validateReadme(doc, has_ops, err)) return false;
+    std::string a = mf.value("arch", std::string());
+    if (a != "all" && !arch.empty() && a != arch) {
+        err = "plugin.json arch=" + a + " 与目标架构 " + arch + " 不符";
+        return false;
+    }
+    std::string so = dir + "/lib" + id + ".so";
+    if (require_binary && !clientIsFile(so)) { err = "缺少产物 " + so; return false; }
+    if (clientIsFile(so)) {
+        long long sz = clientFileSize(so);
+        if (sz <= 0) { err = "产物为空: " + so; return false; }
+        std::string ea;
+        if (!elfArch(so, ea)) { err = so + " 不是 ELF 文件"; return false; }
+        if (!arch.empty() && ea != arch) {
+            err = so + " 架构是 " + ea + "，与目标架构 " + arch + " 不符";
+            return false;
+        }
+    }
+    version_out = mf.value("version", std::string());
     return true;
 }
 
@@ -395,6 +498,9 @@ int cmdPublish(Ctx& ctx, PluginOpts& o) {
         fprintf(stderr, "%s\n", err.c_str());
         return 2;
     }
+    pluginplatform::Taxonomy tax;
+    defaultTaxonomy(tax);
+    if (!o.rt.empty() || !o.atk.empty() || !o.atk_file.empty()) fetchTaxonomy(ctx, tax);
     struct Staged { std::string kind, id, version, arch; };
     std::vector<Staged> staged;
     int n_ok = 0, n_fail = 0, n_dry = 0;
@@ -435,7 +541,12 @@ int cmdPublish(Ctx& ctx, PluginOpts& o) {
             n_fail++;
             continue;
         }
-        std::string version = j.value("version", std::string());
+        std::string version;
+        if (!lintOne(kind, id, dir, arch, o, tax, true, version, err)) {
+            fprintf(stderr, "lint 失败 %s/%s: %s\n", kind.c_str(), id.c_str(), err.c_str());
+            n_fail++;
+            continue;
+        }
         std::string label = j.value("name", std::string());
         std::string desc = j.value("description", std::string());
         std::string chg = j.value("changelog", std::string());
@@ -497,6 +608,7 @@ int cmdPublish(Ctx& ctx, PluginOpts& o) {
         body["description"] = desc;
         body["changelog"] = chg;
         body["doc"] = doc;
+        body["meta"] = j;
         std::string resp;
         int code = ctx.call("POST", "/api/v1/plugins/commit", body.dump(), resp, err,
                             "application/json");
@@ -508,8 +620,14 @@ int cmdPublish(Ctx& ctx, PluginOpts& o) {
             n_fail++;
             continue;
         }
-        printf("ok %s/%s %s (%s) size=%lld sha256=%s\n", kind.c_str(), id.c_str(), version.c_str(),
-               arch.c_str(), size, sha.c_str());
+        std::string state = rj.value("state", std::string());
+        if (state.empty() && rj.contains("data") && rj["data"].is_object())
+            state = rj["data"].value("state", std::string());
+        if (state.empty()) state = "unknown";
+        printf("ok %s/%s %s (%s) size=%lld sha256=%s state=%s\n", kind.c_str(), id.c_str(),
+               version.c_str(), arch.c_str(), size, sha.c_str(), state.c_str());
+        if (state == "pending")
+            printf("  待审核：需审核员在管理台「插件中心 → 待审核」通过后才会公开\n");
         n_ok++;
         staged.push_back({kind, id, version, arch});
       }
@@ -556,6 +674,87 @@ int cmdPublish(Ctx& ctx, PluginOpts& o) {
     }
     printf("入库 %d 个，失败 %d 个\n", n_ok, n_fail);
     return n_fail == 0 ? 0 : 4;
+}
+
+int cmdLint(Ctx& ctx, const PluginOpts& o) {
+    pluginplatform::Taxonomy tax;
+    defaultTaxonomy(tax);
+    if (!o.rt.empty() || !o.atk.empty() || !o.atk_file.empty()) fetchTaxonomy(ctx, tax);
+    std::string err;
+    if (!o.dir.empty()) {
+        std::string dir = o.dir;
+        while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
+        size_t slash = dir.rfind('/');
+        std::string id = slash == std::string::npos ? dir : dir.substr(slash + 1);
+        std::string parent = slash == std::string::npos ? std::string() : dir.substr(0, slash);
+        size_t p2 = parent.rfind('/');
+        std::string kind = p2 == std::string::npos ? parent : parent.substr(p2 + 1);
+        if (kind != "agent" && kind != "relay" && kind != "client") {
+            fprintf(stderr, "无法从目录推断 kind（需要 .../plugins/<kind>/<id>）: %s\n", o.dir.c_str());
+            return 2;
+        }
+        if (!o.kind.empty() && o.kind != kind) {
+            fprintf(stderr, "--kind=%s 与目录 kind=%s 不符\n", o.kind.c_str(), kind.c_str());
+            return 2;
+        }
+        std::string version;
+        if (!lintOne(kind, id, dir, o.arch, o, tax, false, version, err)) {
+            fprintf(stderr, "lint 失败 %s/%s: %s\n", kind.c_str(), id.c_str(), err.c_str());
+            return 5;
+        }
+        printf("ok %s/%s %s\n", kind.c_str(), id.c_str(), version.c_str());
+        return 0;
+    }
+    if (o.build_dir.empty()) {
+        fprintf(stderr, "lint 需要 --build-dir DIR 或 --dir rtunnel/plugins/<kind>/<id>\n");
+        return 2;
+    }
+    std::string bd = o.build_dir;
+    while (!bd.empty() && bd.back() == '/') bd.pop_back();
+    PluginOpts oo = o;
+    oo.build_dir = bd;
+    std::string kind_sel, arch;
+    std::vector<std::string> ids;
+    if (!splitBuildDir(oo, kind_sel, ids, arch, err)) {
+        fprintf(stderr, "%s\n", err.c_str());
+        return 2;
+    }
+    std::vector<std::string> kinds;
+    if (kind_sel == "all") kinds = {"agent", "relay", "client"};
+    else kinds.push_back(kind_sel);
+    int n_ok = 0, n_fail = 0;
+    for (const auto& kind : kinds) {
+        std::vector<std::string> kind_ids;
+        if (kind_sel == "all") {
+            std::string pdir = bd + "/plugins/" + kind;
+            DIR* d = opendir(pdir.c_str());
+            if (!d) continue;
+            struct dirent* de;
+            while ((de = readdir(d)) != nullptr) {
+                std::string id = de->d_name;
+                if (id == "." || id == "..") continue;
+                if (!clientIsFile(pdir + "/" + id + "/plugin.json")) continue;
+                kind_ids.push_back(id);
+            }
+            closedir(d);
+            std::sort(kind_ids.begin(), kind_ids.end());
+        } else {
+            kind_ids = ids;
+        }
+        for (const auto& id : kind_ids) {
+            std::string dir = bd + "/plugins/" + kind + "/" + id;
+            std::string version;
+            if (!lintOne(kind, id, dir, arch, o, tax, true, version, err)) {
+                fprintf(stderr, "lint 失败 %s/%s: %s\n", kind.c_str(), id.c_str(), err.c_str());
+                n_fail++;
+                continue;
+            }
+            printf("ok %s/%s %s (%s)\n", kind.c_str(), id.c_str(), version.c_str(), arch.c_str());
+            n_ok++;
+        }
+    }
+    printf("lint 通过 %d 个，失败 %d 个\n", n_ok, n_fail);
+    return n_fail == 0 ? 0 : 5;
 }
 
 int cmdList(Ctx& ctx, const PluginOpts& o) {
@@ -795,6 +994,8 @@ int clientPluginMain(int argc, char** argv) {
         else if (a == "--arch") o.arch = need("--arch");
         else if (a == "--out") o.out = need("--out");
         else if (a == "--build-dir") o.build_dir = need("--build-dir");
+        else if (a == "--dir") o.dir = need("--dir");
+        else if (a == "--developer") o.developer = need("--developer");
         else if (a == "--label") o.label = need("--label");
         else if (a == "--description") o.description = need("--description");
         else if (a == "--changelog") o.changelog = need("--changelog");
@@ -825,7 +1026,8 @@ int clientPluginMain(int argc, char** argv) {
     Ctx ctx;
     ctx.opt = o;
     std::string err;
-    // publish --dry 只检查本地构建产物，不需要 RT/ATK
+    // publish --dry / lint 只检查本地构建产物，不需要 RT/ATK
+    if (o.sub == "lint") return cmdLint(ctx, o);
     if (!(o.sub == "publish" && o.dry)) {
         if (!ctx.init(err)) { fprintf(stderr, "%s\n", err.c_str()); return 3; }
     }

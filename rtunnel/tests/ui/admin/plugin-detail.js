@@ -2,6 +2,7 @@
 const fs = require('fs')
 const path = require('path')
 const h = require('../lib/harness')
+const { commitBody } = require('../lib/plugin-v2')
 
 const SO = process.env.PLUGIN_SO || [
   path.resolve(__dirname, '../../../../build/rtunnel-x86_64-release-dynamic/plugins/agent/sysop-host/libsysop-host.so'),
@@ -25,11 +26,13 @@ const ID = 'sysop-host'
     const dir = 'plugins/_incoming/agent/pd' + v.replace(/\./g, '')
     await api('post', '/api/v1/plugins/upload/libsysop-host.so?dir=' + encodeURIComponent(dir),
       fs.readFileSync(SO))
-    const c = await (await api('post', '/api/v1/plugins/commit', {
-      kind: 'agent', id: ID, version: v, arch: 'x86_64', dir, name: 'libsysop-host.so',
-      label: '主机与系统（测试）', description: '插件详情页用例', changelog: 'pd ' + v,
-      doc: '# 主机与系统\n\n| op | 权限 |\n|---|---|\n| `host` | 读 |\n\n```text\n┌────┐\n│ ok │\n└────┘\n```\n',
-    })).json()
+    const c = await (await api('post', '/api/v1/plugins/commit', commitBody({
+      kind: 'agent', id: ID, version: v, arch: 'x86_64', dir, name: '主机与系统（测试）',
+      description: '插件详情页用例', changelog: 'pd ' + v,
+      publisher: 'official', type: 'ops', category: 'system',
+      tags: ['系统', '主机'], keywords: ['detail', 'host'], license: 'MIT',
+      doc: '# 主机与系统\n\n## 功能\n插件详情页用例\n\n## 操作\n| op | 权限 |\n|---|---|\n| `host` | 读 |\n\n```text\n┌────┐\n│ ok │\n└────┘\n```\n',
+    }))).json()
     if (c.ok === true) created.push(v)
     return c.ok === true
   }
@@ -39,10 +42,12 @@ const ID = 'sysop-host'
       await b.close()
       return h.finish()
     }
+    await ensure('8.8.7')
     await ensure('8.8.8')
-    await ensure('8.8.7')
   } else if (host.versions.length < 2) {
-    await ensure('8.8.7')
+    const top = host.versions.map((v) => v.version).sort().pop() || '8.8.0'
+    const parts = top.split('.').map((n) => parseInt(n, 10) || 0)
+    await ensure(parts[0] + '.' + parts[1] + '.' + (parts[2] + 1))
   }
 
   const openDetail = async (query = '') => {

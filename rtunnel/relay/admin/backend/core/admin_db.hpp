@@ -7,6 +7,8 @@
 #include <mutex>
 #include <atomic>
 
+#include "cpputil/json.hpp"
+
 struct sqlite3;
 struct sqlite3_stmt;
 
@@ -582,6 +584,93 @@ public:
                       const std::string& by, long long now_ms, std::string& err);
 
     bool deviceList(std::vector<std::string>& out);
+
+    // ---- 插件开放平台（开发者/元数据/版本状态/评论指标/推荐/字典）----
+    bool pluginPlatformSeed(std::string& err);
+    bool pluginTaxonomyJson(std::string& json_out);
+    bool pluginTaxonomyUpsertType(const std::string& key, const std::string& name,
+                                  const std::string& desc, int sort, int enabled, std::string& err);
+    bool pluginTaxonomyUpsertCategory(const std::string& key, const std::string& type_key,
+                                      const std::string& name, const std::string& desc, int sort,
+                                      int enabled, std::string& err);
+    bool pluginTagAliasAdd(const std::string& alias, const std::string& tag, std::string& err);
+    bool pluginTagAliasDelete(const std::string& alias, std::string& err);
+    bool pluginTagMerge(const std::string& from, const std::string& to, std::string& err);
+    bool pluginTagAliasesJson(std::string& json_out);
+
+    bool pluginDevList(const std::string& q, long long member_user_id, std::string& json_out);
+    bool pluginDevCreate(const std::string& devkey, const std::string& name, const std::string& bio,
+                         const std::string& contact, const std::string& homepage,
+                         long long owner_user_id, long long& out_id, std::string& err);
+    bool pluginDevGet(long long id, std::string& json_out, std::string& err);
+    bool pluginDevGetByDevkey(const std::string& devkey, long long& out_id, std::string& err);
+    bool pluginDevInfo(long long id, std::string& devkey, long long& owner_user_id, int& verified,
+                       int& auto_publish, std::string& status, std::string& name, std::string& bio,
+                       std::string& contact, std::string& homepage, std::string& err);
+    bool pluginDevUpdate(long long id, const std::string& name, const std::string& bio,
+                         const std::string& contact, const std::string& homepage,
+                         const std::string& status, int verified, int auto_publish, std::string& err);
+    bool pluginDevMemberRole(long long dev_id, long long user_id, std::string& role, std::string& err);
+    bool pluginDevMembershipList(long long user_id, std::string& json_out);
+    bool pluginDevAddMember(long long dev_id, long long user_id, const std::string& role,
+                            std::string& err);
+    bool pluginDevRemoveMember(long long dev_id, long long user_id, std::string& err);
+    bool pluginDevOwnerCount(long long dev_id, int& n, std::string& err);
+
+    bool pluginVersionState(const std::string& kind, const std::string& id, const std::string& version,
+                            const std::string& arch, std::string& state);
+    bool pluginVersionMaxPublished(const std::string& kind, const std::string& id, std::string& version);
+    bool pluginVersionMaxPublishedChangelog(const std::string& kind, const std::string& id,
+                                           std::string& changelog);
+    bool pluginProfileOwner(const std::string& kind, const std::string& id, long long& developer_id,
+                            bool& exists);
+    bool pluginVersionBackfill(const std::string& kind, const std::string& id, const std::string& version,
+                               const std::string& arch, const std::string& name,
+                               const std::string& description, const std::string& changelog,
+                               long long mtime_ms, long long size);
+    bool pluginVersionSave(const std::string& kind, const std::string& id, const std::string& version,
+                           const std::string& arch, const std::string& state,
+                           const nlohmann::json& meta, const std::string& changelog,
+                           const std::string& sha256, const std::string& pkg_sha256,
+                           const std::string& signature, long long size, long long pkg_size,
+                           long long submitted_by, long long developer_id, std::string& err);
+    bool pluginVersionSetState(const std::string& kind, const std::string& id,
+                               const std::string& version, const std::string& arch,
+                               const std::string& new_state, long long reviewer,
+                               const std::string& reason, bool whole_plugin, int& changed,
+                               std::string& err);
+    bool pluginPlatformSnapshot(std::string& json_out);
+
+    bool pluginReviewUpsert(const std::string& kind, const std::string& id, long long user_id,
+                            const std::string& username, int score, const std::string& content,
+                            const std::string& version, std::string& err);
+    bool pluginReviewDeleteMine(const std::string& kind, const std::string& id, long long user_id,
+                                std::string& err);
+    bool pluginReviewSetStatus(const std::string& kind, const std::string& id, long long review_id,
+                               const std::string& status, std::string& err);
+    bool pluginReviewsList(const std::string& kind, const std::string& id, int page, int page_size,
+                           bool include_hidden, long long viewer_user_id, std::string& json_out);
+    bool pluginRecordMetric(const std::string& kind, const std::string& id, const std::string& event);
+
+    bool pluginRecommendationsList(const std::string& slot, const std::string& kind, bool admin_view,
+                                   std::string& json_out);
+    bool pluginRecommendationActive(const std::string& slot, const std::string& kind, long long now_ms,
+                                    std::string& json_out);
+    bool pluginRecommendationAdd(const std::string& slot, const std::string& kind,
+                                 const std::string& plugin_id, long long sort, long long start_ms,
+                                 long long end_ms, const std::string& remark, long long created_by,
+                                 long long& out_id, std::string& err);
+    bool pluginRecommendationUpdate(long long id, long long sort, long long start_ms,
+                                    long long end_ms, const std::string& remark, std::string& err);
+    bool pluginRecommendationDelete(long long id, std::string& err);
+    // 开发者发布令牌（purpose=plugin_publish）：成员账号签发，仅显示一次明文。
+    bool pluginDevTokenCreate(long long dev_id, long long user_id, const std::string& name,
+                              long long expires_at_ms, const std::string& by,
+                              std::string& plain_out, std::string& json_out, std::string& err);
+    // 删除某版本 DB 记录并重算档案/标签。
+    bool pluginVersionDelete(const std::string& kind, const std::string& id, const std::string& version,
+                             const std::string& arch, std::string& err);
+
 
     // 工具
     static std::string hashPassword(const std::string& pass, std::string& err);

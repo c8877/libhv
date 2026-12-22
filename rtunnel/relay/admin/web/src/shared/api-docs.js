@@ -1505,10 +1505,20 @@ export const DOCS = [
   },
   {
     group: 'plugin', method: 'GET', path: '/api/v1/plugins', minRole: 'operator',
-    summary: '插件包仓库（按 kind + id 聚合版本）',
-    note: '布局 plugins/<kind>/<id>/<version>/<arch>/（kind=agent/relay/client），含 lib<id>.so、plugin.json、README.md',
-    params: [{ name: 'kind', in: 'query', desc: '按类型过滤：agent / relay / client，空返回全部' }],
-    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins?kind=relay"`,
+    summary: '插件列表（平台目录 + 仓库版本聚合，分页）',
+    note: '布局 plugins/<kind>/<id>/<version>/<arch>/；默认只返回已发布/弃用插件，带 plugin.write/review/publish 可用 state 过滤；sort 支持 hot/rating/downloads/installs/new/trending/updated',
+    params: [
+      { name: 'kind', in: 'query', desc: '按类型过滤：agent / relay / client，空返回全部' },
+      { name: 'q', in: 'query', desc: '关键词搜索（id/名称/描述/标签）' },
+      { name: 'type', in: 'query', desc: '插件类型字典 key' },
+      { name: 'category', in: 'query', desc: '功能分类字典 key' },
+      { name: 'tag', in: 'query', desc: '标签过滤' },
+      { name: 'sort', in: 'query', desc: '排序：hot/rating/downloads/installs/new/trending/updated' },
+      { name: 'state', in: 'query', desc: '状态过滤（审核员/发布者）：published/pending/rejected/unlisted/deprecated，默认 published' },
+      { name: 'page', in: 'query', desc: '页码，默认 1' },
+      { name: 'page_size', in: 'query', desc: '每页条数，默认 20，最大 100' },
+    ],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins?kind=relay&page=1&page_size=20"`,
   },
   {
     group: 'plugin', method: 'GET', path: '/api/v1/plugins/signing-key', minRole: 'operator',
@@ -1518,7 +1528,8 @@ export const DOCS = [
   },
   {
     group: 'plugin', method: 'GET', path: '/api/v1/plugins/:kind/:id', minRole: 'operator',
-    summary: '单个插件的版本列表',
+    summary: '插件详情（版本列表 + 资料 + 评分汇总 + 推荐位 + 相似推荐）',
+    note: '返回 buildItem + profile（type/category/tags/keywords/license/publisher/state/latest_version/developer）+ reviews_summary + recommendations + similar；对当前账号不可见的插件返回 404',
     params: [
       { name: 'kind', in: 'path', desc: '插件类型：agent / relay / client' },
       { name: 'id', in: 'path', desc: '插件 ID，如 sysop-host' },
@@ -1592,7 +1603,7 @@ export const DOCS = [
   {
     group: 'plugin', method: 'POST', path: '/api/v1/plugins/commit', minRole: 'manager',
     summary: '把上传文件收进仓库版本目录',
-    note: '会校验 ELF、id/版本/架构，写 plugin.json 与 README.md；kind 缺省 agent',
+    note: '会校验 ELF、id/版本/架构、SemVer 递增、plugin.json v2 元数据（type/category/tags/keywords/license 必填）与 README 结构；kind 缺省 agent；按审核模式落 pending 或 published，响应带 state',
     curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
   -d '{"kind":"agent","id":"sysop-host","version":"1.0.0","arch":"x86_64","dir":"plugins/_incoming/agent/u1",\\
        "name":"libsysop-host.so","label":"系统","description":"设备信息与时钟","doc":"# 说明"}' \\
@@ -1618,6 +1629,334 @@ export const DOCS = [
     summary: '取消排队或执行中的部署任务',
     params: [{ name: 'id', in: 'path', desc: '任务 ID' }],
     curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/jobs/12/cancel"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugins/metric', minRole: 'operator',
+    summary: '上报插件安装结果指标（client 安装回执）',
+    note: 'event 只能是 install/install_fail；kind 缺省 client；写审计 plugin.metric',
+    body: `{ "kind": "client", "id": "client-netprobe", "event": "install" }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"kind":"client","id":"client-netprobe","event":"install"}' "$RT/api/v1/plugins/metric"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/taxonomy', minRole: 'operator',
+    summary: '插件字典：类型、分类、标签使用数与别名',
+    note: '返回 { types, categories, tags: [{ tag, display, usage_count }], aliases: [{ alias, tag }] }；与 /api/v1/plugin-taxonomy 同一实现',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/taxonomy"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugin-taxonomy', minRole: 'operator',
+    summary: '插件字典（同 /api/v1/plugins/taxonomy）',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-taxonomy"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugin-taxonomy/types', minRole: 'manager',
+    summary: '新增或更新插件类型',
+    note: '需要 plugin.moderate 或 plugin.write；key 1-32 位小写字母/数字/下划线，已存在则更新',
+    body: `{ "key": "tool", "name": "工具", "description": "", "sort": 10, "enabled": true }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"key":"tool","name":"工具","sort":10,"enabled":true}' "$RT/api/v1/plugin-taxonomy/types"`,
+  },
+  {
+    group: 'plugin', method: 'PATCH', path: '/api/v1/plugin-taxonomy/types/:key', minRole: 'manager',
+    summary: '修改插件类型',
+    params: [{ name: 'key', in: 'path', desc: '类型 key' }],
+    body: `{ "name": "工具", "description": "", "sort": 10, "enabled": true }`,
+    curl: `curl -sS -X PATCH -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"name":"工具","enabled":false}' "$RT/api/v1/plugin-taxonomy/types/tool"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugin-taxonomy/categories', minRole: 'manager',
+    summary: '新增或更新插件功能分类',
+    note: 'type_key 必须指向已存在类型；分类归属决定「类型 + 功能」两级筛选',
+    body: `{ "key": "monitor", "type_key": "ops", "name": "监控", "description": "", "sort": 10, "enabled": true }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"key":"monitor","type_key":"ops","name":"监控","sort":10,"enabled":true}' \\
+  "$RT/api/v1/plugin-taxonomy/categories"`,
+  },
+  {
+    group: 'plugin', method: 'PATCH', path: '/api/v1/plugin-taxonomy/categories/:key', minRole: 'manager',
+    summary: '修改插件功能分类',
+    params: [{ name: 'key', in: 'path', desc: '分类 key' }],
+    body: `{ "name": "监控", "description": "", "sort": 10, "enabled": true }`,
+    curl: `curl -sS -X PATCH -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"name":"监控"}' "$RT/api/v1/plugin-taxonomy/categories/monitor"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugin-taxonomy/tags/merge', minRole: 'manager',
+    summary: '合并标签（from 归并到 to）',
+    body: `{ "from": "系统信息", "to": "系统" }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"from":"系统信息","to":"系统"}' "$RT/api/v1/plugin-taxonomy/tags/merge"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugin-taxonomy/aliases', minRole: 'manager',
+    summary: '添加标签别名（同义标签归并到主标签）',
+    body: `{ "alias": "系统信息", "tag": "系统" }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"alias":"系统信息","tag":"系统"}' "$RT/api/v1/plugin-taxonomy/aliases"`,
+  },
+  {
+    group: 'plugin', method: 'DELETE', path: '/api/v1/plugin-taxonomy/aliases/:alias', minRole: 'manager',
+    summary: '删除标签别名',
+    params: [{ name: 'alias', in: 'path', desc: '别名（URL 编码）' }],
+    curl: `curl -sS -X DELETE -H "Authorization: Bearer $ATK" \\
+  "$RT/api/v1/plugin-taxonomy/aliases/%E7%B3%BB%E7%BB%9F%E4%BF%A1%E6%81%AF"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugin-developers', minRole: 'operator',
+    summary: '插件开发者列表',
+    params: [
+      { name: 'q', in: 'query', desc: '按名称/devkey 模糊搜索' },
+      { name: 'page', in: 'query', desc: '页码，默认 1' },
+      { name: 'page_size', in: 'query', desc: '每页条数，默认 20，最大 100' },
+    ],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-developers?q=official"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugin-developers', minRole: 'manager',
+    summary: '创建插件开发者',
+    note: '需要 plugin.developer 或 plugin.write；devkey 2-24 位小写字母/数字/连字符',
+    body: `{ "devkey": "acme", "name": "Acme 团队", "bio": "", "homepage": "", "contact": "", "owner_user_id": 1 }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"devkey":"acme","name":"Acme 团队"}' "$RT/api/v1/plugin-developers"`,
+    resp: `{ "ok": true, "data": { "id": 2, "devkey": "acme" } }`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugin-developers/:id', minRole: 'operator',
+    summary: '开发者详情（成员、插件与统计）',
+    params: [{ name: 'id', in: 'path', desc: '开发者 ID' }],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-developers/1"`,
+  },
+  {
+    group: 'plugin', method: 'PATCH', path: '/api/v1/plugin-developers/:id', minRole: 'operator',
+    summary: '修改开发者信息 / 成员自管',
+    note: 'owner 或平台管理员可改名称等资料；status/verified/auto_publish 仅平台管理员（plugin.developer/plugin.write）可改',
+    params: [{ name: 'id', in: 'path', desc: '开发者 ID' }],
+    body: `{ "name": "Acme 团队", "bio": "", "homepage": "https://acme.example", "contact": "", "verified": true, "auto_publish": false, "status": "active" }`,
+    curl: `curl -sS -X PATCH -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"name":"Acme 团队"}' "$RT/api/v1/plugin-developers/2"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugin-developers/:id/members', minRole: 'operator',
+    summary: '添加开发者成员',
+    note: 'owner 或平台管理员可操作；role 为 owner/member，账号必须已存在',
+    params: [{ name: 'id', in: 'path', desc: '开发者 ID' }],
+    body: `{ "user_id": 2, "role": "member" }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"user_id":2,"role":"member"}' "$RT/api/v1/plugin-developers/2/members"`,
+  },
+  {
+    group: 'plugin', method: 'DELETE', path: '/api/v1/plugin-developers/:id/members/:user_id', minRole: 'operator',
+    summary: '移除开发者成员（至少保留一个 owner）',
+    params: [
+      { name: 'id', in: 'path', desc: '开发者 ID' },
+      { name: 'user_id', in: 'path', desc: '账号 ID' },
+    ],
+    curl: `curl -sS -X DELETE -H "Authorization: Bearer $ATK" \\
+  "$RT/api/v1/plugin-developers/2/members/3"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugin-developers/:id/tokens', minRole: 'operator',
+    summary: '创建插件发布令牌（一次性返回明文 token）',
+    note: '令牌 purpose=plugin_publish，继承账号权限，只用于插件发布/只读插件；不能管理令牌、审核、评分评论；API Token 账号不可再签发',
+    params: [{ name: 'id', in: 'path', desc: '开发者 ID' }],
+    body: `{ "user_id": 1, "name": "ci-publish", "expires_in_days": 90 }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"name":"ci-publish","expires_in_days":90}' "$RT/api/v1/plugin-developers/2/tokens"`,
+    resp: `{ "ok": true, "token": "atk-...", "data": { "id": 5, "name": "ci-publish", "purpose": "plugin_publish", "expires_at_ms": 1790000000000 } }`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/rankings', minRole: 'operator',
+    summary: '插件榜单（综合/评分/下载/安装/最新/趋势）',
+    note: 'dimension=hot/rating/downloads/installs/new/trending；window=7d/30d/all；只含已发布/弃用插件；q 模糊匹配 id/名称/描述/标签',
+    params: [
+      { name: 'kind', in: 'query', desc: 'agent/relay/client，空为全部' },
+      { name: 'dimension', in: 'query', desc: '榜单维度，默认 hot' },
+      { name: 'window', in: 'query', desc: '统计窗口 7d/30d/all，默认 7d' },
+      { name: 'type', in: 'query', desc: '类型 key 过滤' },
+      { name: 'category', in: 'query', desc: '分类 key 过滤' },
+      { name: 'tag', in: 'query', desc: '标签过滤' },
+      { name: 'q', in: 'query', desc: '关键词搜索' },
+      { name: 'page', in: 'query', desc: '页码，默认 1' },
+      { name: 'page_size', in: 'query', desc: '每页条数，默认 20，最大 100' },
+    ],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" \\
+  "$RT/api/v1/plugins/rankings?kind=agent&dimension=hot&window=7d&page=1&page_size=20"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/recommended', minRole: 'operator',
+    summary: '推荐位内容（运营人工优先，不足按权重算法补位）',
+    params: [
+      { name: 'slot', in: 'query', desc: 'featured/banner/kind_top/category_top，默认 featured' },
+      { name: 'kind', in: 'query', desc: 'agent/relay/client' },
+      { name: 'type', in: 'query', desc: '类型 key 过滤' },
+      { name: 'category', in: 'query', desc: '分类 key 过滤' },
+      { name: 'tag', in: 'query', desc: '标签过滤' },
+      { name: 'limit', in: 'query', desc: '条数，默认 6，最大 20' },
+    ],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/recommended?slot=featured&kind=agent"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/rank-config', minRole: 'manager',
+    summary: '榜单权重 / 推荐补位 / 审核模式配置',
+    note: '需要 plugin.moderate 或 plugin.write；weights 0-1，bayes_c 0-1000，bayes_m 0-5，freshness_days 1-3650',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/rank-config"`,
+  },
+  {
+    group: 'plugin', method: 'PATCH', path: '/api/v1/plugins/rank-config', minRole: 'manager',
+    summary: '修改榜单权重 / 推荐补位 / 审核模式',
+    note: '只更新传入的字段；review_mode=always 需人工审核（plugin.write 可直发），trusted 时开发者 auto_publish=1 免审直发',
+    body: `{ "weights": { "installs_7d": 0.3, "installs_30d": 0.2, "downloads_7d": 0.15, "rating": 0.2, "freshness": 0.1, "success": 0.05 }, "fallback": { "featured": 3, "banner": 2, "kind_top": 3, "category_top": 2, "limit_max": 20 }, "review_mode": "always" }`,
+    curl: `curl -sS -X PATCH -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"review_mode":"always"}' "$RT/api/v1/plugins/rank-config"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/:kind/:id/similar', minRole: 'operator',
+    summary: '相似插件推荐（标签 Jaccard + 分类/类型 + 热度）',
+    params: [
+      { name: 'kind', in: 'path', desc: '插件类型' },
+      { name: 'id', in: 'path', desc: '插件 ID' },
+      { name: 'limit', in: 'query', desc: '条数，默认 5，最大 20' },
+    ],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/agent/sysop-host/similar?limit=5"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/recommendations', minRole: 'operator',
+    summary: '推荐位人工配置列表',
+    params: [
+      { name: 'slot', in: 'query', desc: '推荐位过滤' },
+      { name: 'kind', in: 'query', desc: 'kind 过滤' },
+    ],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/recommendations?slot=featured"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugins/recommendations', minRole: 'manager',
+    summary: '添加推荐位配置',
+    note: '需要 plugin.moderate 或 plugin.write；start_ms/end_ms 可为空（立即生效/长期），sort 小的在前',
+    body: `{ "slot": "featured", "kind": "agent", "plugin_id": "sysop-host", "sort": 10, "start_ms": 0, "end_ms": 0, "remark": "" }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"slot":"featured","kind":"agent","plugin_id":"sysop-host","sort":10}' \\
+  "$RT/api/v1/plugins/recommendations"`,
+  },
+  {
+    group: 'plugin', method: 'PATCH', path: '/api/v1/plugins/recommendations/:id', minRole: 'manager',
+    summary: '修改推荐位配置（排序、生效时间、备注）',
+    params: [{ name: 'id', in: 'path', desc: '推荐配置 ID' }],
+    body: `{ "sort": 5, "start_ms": 0, "end_ms": 0, "remark": "首页主推" }`,
+    curl: `curl -sS -X PATCH -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"sort":5,"remark":"首页主推"}' "$RT/api/v1/plugins/recommendations/1"`,
+  },
+  {
+    group: 'plugin', method: 'DELETE', path: '/api/v1/plugins/recommendations/:id', minRole: 'manager',
+    summary: '删除推荐位配置',
+    params: [{ name: 'id', in: 'path', desc: '推荐配置 ID' }],
+    curl: `curl -sS -X DELETE -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/recommendations/1"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/review/queue', minRole: 'operator',
+    summary: '插件版本审核队列（版本/架构粒度）',
+    note: '有 plugin.review/plugin.write 时可查全部（可按 publisher 过滤）；否则只能带 mine=1 看自己开发者的提交',
+    params: [
+      { name: 'state', in: 'query', desc: 'pending/rejected/published/unlisted/deprecated/all，默认 pending' },
+      { name: 'kind', in: 'query', desc: 'agent/relay/client 过滤' },
+      { name: 'publisher', in: 'query', desc: '开发者 devkey 过滤（审核员）' },
+      { name: 'mine', in: 'query', desc: '1=仅自己所属开发者' },
+      { name: 'page', in: 'query', desc: '页码，默认 1' },
+      { name: 'page_size', in: 'query', desc: '每页条数，默认 20，最大 100' },
+    ],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/review/queue?state=pending"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugins/review/:kind/:id/:version/approve', minRole: 'manager',
+    summary: '审核通过一个版本/架构并发布',
+    note: '需要 plugin.review 或 plugin.write，不能审核自己提交的版本（除非 plugin.write）；body 的 arch 必填',
+    params: [
+      { name: 'kind', in: 'path', desc: '插件类型' },
+      { name: 'id', in: 'path', desc: '插件 ID' },
+      { name: 'version', in: 'path', desc: '版本号' },
+    ],
+    body: `{ "arch": "x86_64" }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"arch":"x86_64"}' "$RT/api/v1/plugins/review/agent/sysop-host/1.0.0/approve"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugins/review/:kind/:id/:version/reject', minRole: 'manager',
+    summary: '审核驳回版本（必须填写原因）',
+    note: '需要 plugin.review 或 plugin.write；reason 1-500 字，会回显在提交人与审核队列',
+    params: [
+      { name: 'kind', in: 'path', desc: '插件类型' },
+      { name: 'id', in: 'path', desc: '插件 ID' },
+      { name: 'version', in: 'path', desc: '版本号' },
+    ],
+    body: `{ "arch": "x86_64", "reason": "README 缺少操作说明章节" }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"arch":"x86_64","reason":"README 缺少操作说明章节"}' \\
+  "$RT/api/v1/plugins/review/agent/sysop-host/1.0.0/reject"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugins/:kind/:id/state', minRole: 'manager',
+    summary: '修改已发布插件版本状态（下架/弃用/重新上架）',
+    note: 'state=unlisted/deprecated/published；需要 plugin.review 或 plugin.write；version 与 arch 必填',
+    params: [
+      { name: 'kind', in: 'path', desc: '插件类型' },
+      { name: 'id', in: 'path', desc: '插件 ID' },
+    ],
+    body: `{ "state": "deprecated", "version": "1.0.0", "arch": "x86_64" }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"state":"deprecated","version":"1.0.0","arch":"x86_64"}' \\
+  "$RT/api/v1/plugins/agent/sysop-host/state"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/:kind/:id/reviews', minRole: 'operator',
+    summary: '插件评分与评论列表（分页）',
+    note: '返回 items/total/summary/mine；summary.ratings 是 1-5 星的 5 元数组；hidden 评论只有审核员可见',
+    params: [
+      { name: 'kind', in: 'path', desc: '插件类型' },
+      { name: 'id', in: 'path', desc: '插件 ID' },
+      { name: 'page', in: 'query', desc: '页码，默认 1' },
+      { name: 'page_size', in: 'query', desc: '每页条数，默认 20，最大 100' },
+    ],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" \\
+  "$RT/api/v1/plugins/agent/sysop-host/reviews?page=1&page_size=20"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugins/:kind/:id/reviews', minRole: 'operator',
+    summary: '提交或更新我的评分与评论',
+    note: '仅管理台登录账号可写（发布令牌/API Token 不行）；1 小时内最多 20 次；只能评价已发布插件；score 1-5，content 最多 1000 字',
+    params: [
+      { name: 'kind', in: 'path', desc: '插件类型' },
+      { name: 'id', in: 'path', desc: '插件 ID' },
+    ],
+    body: `{ "score": 5, "content": "开箱即用", "version": "1.0.0" }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"score":5,"content":"开箱即用","version":"1.0.0"}' \\
+  "$RT/api/v1/plugins/agent/sysop-host/reviews"`,
+    resp: `{ "ok": true, "data": { "id": 1, "score": 5, "content": "开箱即用", "status": "visible" }, "summary": { "rating_avg": 5, "rating_count": 1, "ratings": [0,0,0,0,1] }, "mine": { "id": 1, "score": 5 } }`,
+  },
+  {
+    group: 'plugin', method: 'DELETE', path: '/api/v1/plugins/:kind/:id/reviews/mine', minRole: 'operator',
+    summary: '删除我的评分与评论',
+    params: [
+      { name: 'kind', in: 'path', desc: '插件类型' },
+      { name: 'id', in: 'path', desc: '插件 ID' },
+    ],
+    curl: `curl -sS -X DELETE -H "Authorization: Bearer $ATK" \\
+  "$RT/api/v1/plugins/agent/sysop-host/reviews/mine"`,
+  },
+  {
+    group: 'plugin', method: 'PATCH', path: '/api/v1/plugins/:kind/:id/reviews/:review_id', minRole: 'manager',
+    summary: '隐藏或恢复一条评论（审核员）',
+    note: '需要 plugin.review 或 plugin.write；status=visible/hidden；hidden 不计入均分',
+    params: [
+      { name: 'kind', in: 'path', desc: '插件类型' },
+      { name: 'id', in: 'path', desc: '插件 ID' },
+      { name: 'review_id', in: 'path', desc: '评论 ID' },
+    ],
+    body: `{ "status": "hidden" }`,
+    curl: `curl -sS -X PATCH -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"status":"hidden"}' \\
+  "$RT/api/v1/plugins/agent/sysop-host/reviews/1"`,
   },
   {
     group: 'plugin', method: 'GET', path: '/api/v1/relay-plugins', minRole: 'operator',

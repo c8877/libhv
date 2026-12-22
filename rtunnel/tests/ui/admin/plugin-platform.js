@@ -2,6 +2,7 @@
 const fs = require('fs')
 const path = require('path')
 const h = require('../lib/harness')
+const { commitBody } = require('../lib/plugin-v2')
 
 const SO = process.env.PLUGIN_SO || [
   path.resolve(__dirname, '../../../../build/rtunnel-x86_64-release-dynamic/plugins/agent/sysop-host/libsysop-host.so'),
@@ -36,10 +37,13 @@ const VER = '9.9.9'
     fs.readFileSync(SO))
   h.check('上传插件包', up.status() === 200, up.status())
 
-  const commit = await (await api('post', '/api/v1/plugins/commit', {
-    kind: 'agent', id: 'sysop-host', version: VER, arch: 'x86_64', dir, name: 'libsysop-host.so',
-    label: '主机与系统（测试）', description: 'uitest', changelog: '测试版本', doc: '# 主机与系统\n\n| op | 权限 |\n|---|---|\n| `host` | 读 |\n',
-  })).json()
+  const commit = await (await api('post', '/api/v1/plugins/commit', commitBody({
+    kind: 'agent', id: 'sysop-host', version: VER, arch: 'x86_64', dir, name: '主机与系统（测试）',
+    description: 'uitest', changelog: '测试版本',
+    publisher: 'official', type: 'ops', category: 'system',
+    tags: ['系统', '主机'], keywords: ['platform', 'host'], license: 'MIT',
+    doc: '# 主机与系统\n\n## 功能\n插件平台用例\n\n## 操作\n| op | 权限 |\n|---|---|\n| `host` | 读 |\n',
+  }))).json()
   h.check('入库到版本目录', commit.ok === true && commit.data && commit.data.version === VER, commit)
 
   const repo = await (await api('get', '/api/v1/plugins')).json()
@@ -113,14 +117,14 @@ const VER = '9.9.9'
   h.check('测试版本已移除', vers2.ok === true && !(vers2.data.items || []).some((v) => v.version === VER), vers2)
 
   // ---- 页面 --------------------------------------------------------------
-  await p.goto(h.A + '/#/plugins', { waitUntil: 'domcontentloaded' })
+  await p.goto(h.A + '/#/plugins?view=market&tab=agent&sub=repo', { waitUntil: 'domcontentloaded' })
   await p.waitForSelector('.plg-table', { timeout: 20000 })
   await p.waitForTimeout(800)
   const body = await p.locator('.panel').innerText()
   h.check('插件中心列出仓库', /sysop-host/.test(body) && /主机与系统/.test(body), body.slice(0, 120))
   h.check('页面有上传入口', (await p.locator('button', { hasText: '上传插件' }).count()) > 0, '')
-  await p.locator('.el-tabs__item', { hasText: '部署任务' }).click()
-  await p.waitForTimeout(600)
+  await p.locator('.plg-tabs .el-tabs__item', { hasText: '部署任务' }).click()
+  await p.waitForSelector('.plg-jobs-bar', { timeout: 8000 })
   h.check('部署任务页可切换', (await p.locator('.plg-jobs-bar').count()) > 0, '')
 
   h.check('插件平台无 JS 错误', errs.length === 0, errs.slice(0, 3))

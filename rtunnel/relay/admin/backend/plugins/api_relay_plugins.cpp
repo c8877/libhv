@@ -148,6 +148,14 @@ void handleRelayPluginInstall(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiBad(ctx, "仓库里缺少该版本的 tar.gz 安装包");
         return;
     }
+    {
+        std::string st;
+        d.db->pluginVersionState("relay", id, pkg.version, pkg.arch, st);
+        if (!st.empty() && st != "published" && st != "deprecated") {
+            apiBad(ctx, "插件版本未发布（当前状态: " + st + "）");
+            return;
+        }
+    }
     std::string abs;
     if (!adminRepoPath(d.cfg->file_dir, pkg.pkg_rel, abs)) {
         apiBad(ctx, "仓库路径不合法");
@@ -172,10 +180,12 @@ void handleRelayPluginInstall(const AdminDeps& d, const HttpContextPtr& ctx) {
                "relay/" + out_id + " " + out_ver);
     json data_json = json{{"id", out_id}, {"version", out_ver}, {"active_version", out_ver}};
     if (!ok) {
+        d.db->pluginRecordMetric("relay", out_id.empty() ? id : out_id, "install_fail");
         data_json["error"] = err;
         apiJson(ctx, json{{"ok", false}, {"error", err}, {"data", data_json}});
         return;
     }
+    d.db->pluginRecordMetric("relay", out_id.empty() ? id : out_id, "install");
     apiJson(ctx, json{{"ok", true}, {"data", data_json}});
 }
 

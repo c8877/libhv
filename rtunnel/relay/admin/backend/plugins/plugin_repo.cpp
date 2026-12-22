@@ -151,6 +151,23 @@ bool elfMagic(const std::string& path) {
     return n == 4 && h[0] == 0x7f && h[1] == 'E' && h[2] == 'L' && h[3] == 'F';
 }
 
+// 校验 ELF 架构与声明一致（arch=all/any 跳过）。只支持小端。
+bool elfArchMatches(const std::string& path, const std::string& arch) {
+    if (arch == "all" || arch == "any") return true;
+    FILE* fp = fopen(path.c_str(), "rb");
+    if (!fp) return false;
+    unsigned char h[20] = {0};
+    size_t n = fread(h, 1, sizeof h, fp);
+    fclose(fp);
+    if (n < 20 || h[5] != 1) return false;
+    unsigned m = (unsigned)h[18] | ((unsigned)h[19] << 8);
+    if (arch == "x86_64") return m == 62;
+    if (arch == "armv7l") return m == 40;
+    if (arch == "aarch64") return m == 183;
+    if (arch == "i386") return m == 3;
+    return false;
+}
+
 
 // ---- 插件包（tar.gz）--------------------------------------------------------
 // 设备端 plugin_install 接受 tar.gz：包里的 plugin.json 决定版本/架构，
@@ -410,10 +427,18 @@ bool find(const std::string& file_dir, const std::string& kind, const std::strin
     return true;
 }
 
+bool exists(const std::string& file_dir, const std::string& kind, const std::string& id,
+            const std::string& version, const std::string& arch) {
+    if (!validKind(kind) || !validId(id) || !validVersion(version) || !validArch(arch)) return false;
+    std::string dir = join(file_dir, "plugins/" + kind + "/" + id + "/" + version + "/" + arch);
+    return isDir(dir) && isFile(dir + "/lib" + id + ".so");
+}
+
 bool commit(const std::string& file_dir, const std::string& kind, const std::string& id,
             const std::string& version, const std::string& arch, const std::string& incoming_dir,
             const std::string& name, const std::string& pkg_name, const std::string& description,
-            const std::string& changelog, const std::string& doc, Pkg& out, std::string& err) {
+            const std::string& changelog, const std::string& doc, const nlohmann::json& meta,
+            Pkg& out, std::string& err) {
     if (file_dir.empty()) {
         err = "文件仓库没配置";
         return false;
@@ -444,6 +469,10 @@ bool commit(const std::string& file_dir, const std::string& kind, const std::str
         err = "不是 ELF 文件";
         return false;
     }
+    if (!elfArchMatches(src, arch)) {
+        err = "ELF 架构与声明 arch=" + arch + " 不一致";
+        return false;
+    }
 
     std::string base = "plugins/" + kind + "/" + id + "/" + version + "/" + arch;
     std::string dir = join(file_dir, base);
@@ -454,15 +483,16 @@ bool commit(const std::string& file_dir, const std::string& kind, const std::str
     std::string so = dir + "/lib" + id + ".so";
     if (!copyFile(src, so, err)) return false;
 
-    json mf;
-    mf["id"] = id;
-    mf["kind"] = kind;
-    mf["name"] = pkg_name.empty() ? id : pkg_name;
-    mf["version"] = version;
-    mf["arch"] = arch;
-    mf["description"] = description;
-    mf["changelog"] = changelog;
-    mf["host_min"] = "1.5.0";
+    json mf = meta.is_object() && !meta.empty() ? meta : json::object();
+    if (!mf.contains("id")) mf["id"] = id;
+    if (!mf.contains("kind")) mf["kind"] = kind;
+    if (!mf.contains("name") || !mf["name"].is_string() || mf["name"].get<std::string>().empty())
+        mf["name"] = pkg_name.empty() ? id : pkg_name;
+    if (!mf.contains("version")) mf["version"] = version;
+    if (!mf.contains("arch")) mf["arch"] = arch;
+    if (!mf.contains("description")) mf["description"] = description;
+    if (!mf.contains("changelog")) mf["changelog"] = changelog;
+    if (!mf.contains("host_min")) mf["host_min"] = "1.5.0";
     if (!writeText(dir + "/plugin.json", mf.dump(2) + "\n")) {
         err = "写 plugin.json 失败";
         return false;
