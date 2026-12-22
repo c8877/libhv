@@ -759,8 +759,6 @@ bool buildAnalysis(const json& spec, json& analysis, std::string& err) {
     if (jbool(caps, "root_call", false) && kind != "agent")
         warnings.push_back("root_call / rtunnel-agent-root 只存在于 agent 宿主；" + kind +
                            " 宿主调用特权接口会返回不支持");
-    if (jstr(p, "publisher") == "official")
-        warnings.push_back("发布者当前是 official；自己的插件请在 plugin.json 填所在开发者 devkey 后再发布");
 
     bool any_write = !write_ops.empty();
     bool root = jbool(caps, "root_call", false);
@@ -1520,7 +1518,9 @@ bool normalizeSpec(const json& raw, const pluginplatform::Taxonomy& tax,
                 {"ui", ui_norm}, {"verification", ver}};
     if (!buildAnalysis(spec, analysis, err)) return false;
     if (publisher_default)
-        analysis["warnings"].push_back("未填写 publisher，已使用 official；发布到插件仓库前改成所在开发者的 devkey");
+        analysis["warnings"].push_back("未填写 publisher，已暂用 official；发布到插件仓库前改成所在开发者的 devkey");
+    else if (jstr(spec["plugin"], "publisher") == "official")
+        analysis["warnings"].push_back("发布者当前是 official；自己的插件请在 plugin.json 填所在开发者 devkey 后再发布");
     if (default_goal)
         analysis["warnings"].push_back("需求目标为空，已按操作列表生成默认目标，建议补全 docs/01-requirements.md");
     if (default_acceptance)

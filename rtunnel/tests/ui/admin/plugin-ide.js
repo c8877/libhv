@@ -24,7 +24,7 @@ const h = require('../lib/harness')
     'device.plugin.read（读 op/查看）']) {
     h.check('宿主框架包含: ' + k, hostText.includes(k), hostText.slice(0, 300))
   }
-  const segText = await p.locator('.ide-kind-form').innerText()
+  const segText = await p.locator('.kind-row').innerText()
   h.check('宿主切换分段可见', segText.includes('Agent 插件') && segText.includes('Relay 插件') && segText.includes('Client 插件'), segText)
   const stepsText = await p.locator('.ide-steps').innerText()
   for (const s of ['宿主与元数据', '需求分析', '功能建模 ops', '界面建模', '生成与下载']) {
@@ -37,7 +37,7 @@ const h = require('../lib/harness')
   await p.waitForTimeout(500)
   h.check('切换 Relay 宿主后卡片高亮', (await p.locator('.host-item.active').innerText()).includes('Relay 插件'),
     await p.locator('.host-item.active').count())
-  h.check('切换 Relay 后分段显示 Relay', (await p.locator('.ide-kind-form').innerText()).includes('Relay 插件'))
+  h.check('切换 Relay 后分段显示 Relay', (await p.locator('.kind-row').innerText()).includes('Relay 插件'))
   await p.locator('.host-item', { hasText: 'Agent 插件' }).locator('button', { hasText: '选用此宿主' }).click()
   await p.waitForTimeout(400)
   h.check('切回 Agent 宿主', (await p.locator('.host-item.active').innerText()).includes('Agent 插件'))
@@ -149,8 +149,8 @@ const h = require('../lib/harness')
 
   // ---- 保存草稿 + 下载触发 ----
   await p.locator('.ide-top-actions button', { hasText: '保存草稿' }).click()
-  await p.waitForSelector('.el-message--success', { timeout: 12000 })
-  const msg = await p.locator('.el-message').last().innerText()
+  await p.waitForSelector('.el-message--success:has-text("草稿已保存")', { timeout: 12000 })
+  const msg = await p.locator('.el-message', { hasText: '草稿已保存' }).last().innerText()
   h.check('保存草稿成功提示', msg.includes('草稿已保存'), msg)
   await p.waitForTimeout(400)
   h.check('保存后隐藏下载提示', (await p.locator('.ide-download-hint').count()) === 0)

@@ -10,7 +10,7 @@
       </div>
       <div class="ide-top-actions">
         <el-button @click="openProjects">我的项目</el-button>
-        <el-button @click="resetForm">新建</el-button>
+        <el-button @click="newProject">新建</el-button>
         <el-button type="primary" :disabled="!canWrite" :loading="saving" @click="saveProject">
           保存草稿
         </el-button>
@@ -22,19 +22,18 @@
     <el-alert v-if="errorMsg" type="error" :title="errorMsg" show-icon class="ide-alert"
               @close="errorMsg = ''" />
 
-    <!-- 三类宿主框架 -->
-    <el-card shadow="never" class="ide-card">
+    <!-- 三类宿主框架（仅第一步展示，避免后续步骤重复占屏） -->
+    <el-card v-if="step === 0" shadow="never" class="ide-card">
       <template #header>
         <div class="ide-card-head">
           <span>三类宿主插件框架</span>
           <span class="muted">切换宿主自动调整默认元数据与能力边界</span>
         </div>
       </template>
-      <el-form label-width="84px" class="ide-kind-form">
-        <el-form-item label="宿主类型">
-          <el-segmented v-model="form.kind" :options="hostOptions" @change="onKindChange" />
-        </el-form-item>
-      </el-form>
+      <div class="kind-row">
+        <span class="kind-label">宿主类型</span>
+        <el-segmented v-model="form.kind" :options="hostOptions" class="kind-seg" @change="onKindChange" />
+      </div>
       <AsyncState :loading="hostsLoading" :error="hostsError" :empty="!hosts.length"
                   empty-text="暂无宿主框架目录" retryable @retry="loadHosts">
         <div class="host-grid">
@@ -44,7 +43,7 @@
               <span>{{ h.name }}</span>
               <el-tag size="small" :type="h.kind === form.kind ? 'primary' : 'info'">{{ h.kind }}</el-tag>
             </div>
-            <el-descriptions :column="1" size="small" border>
+            <el-descriptions :column="1" size="small" border label-width="82px" class="host-desc">
               <el-descriptions-item label="宿主">{{ h.host }}</el-descriptions-item>
               <el-descriptions-item label="源码目录"><span class="mono">{{ h.source_dir }}</span></el-descriptions-item>
               <el-descriptions-item label="产物"><span class="mono">{{ h.artifact }}</span></el-descriptions-item>
@@ -79,7 +78,11 @@
     </el-card>
 
     <el-steps :active="step" align-center finish-status="success" class="ide-steps">
-      <el-step v-for="s in STEPS" :key="s" :title="s" />
+      <el-step v-for="(s, i) in STEPS" :key="s">
+        <template #title>
+          <span class="step-link" :class="{ current: i === step }" @click="goStep(i)">{{ s }}</span>
+        </template>
+      </el-step>
     </el-steps>
 
     <el-form ref="metaRef" :model="form" :rules="metaRules" label-position="top" class="ide-form">
@@ -773,6 +776,8 @@ const saving = ref(false)
 const downloading = ref(false)
 const preview = ref(null)
 const detailPanels = ref([])
+const hasDraft = computed(() => !!projectId.value || !!(form.plugin.id || '').trim() ||
+  !!(form.plugin.name || '').trim() || form.ops.length > 1 || form.ui.cards.length > 1)
 
 const metaRules = {
   'plugin.id': [
@@ -1142,6 +1147,20 @@ function setPreview(data) {
   detailPanels.value = doc ? [doc.path] : []
 }
 
+async function goStep(i) {
+  if (i === step.value) return
+  if (i > 0 && step.value === 0) {
+    if (!(await validateMeta(true))) return
+  }
+  step.value = i
+}
+
+function newProject() {
+  if (!hasDraft.value) { resetForm(); return }
+  ElMessageBox.confirm('新建会清空当前表单，未保存的内容将丢失。', '新建插件 IDE 项目', { type: 'warning' })
+    .then(() => resetForm())
+    .catch(() => {})
+}
 function resetForm() {
   const kind = form.kind || 'agent'
   Object.assign(form, defaultForm(kind))
@@ -1222,11 +1241,9 @@ function downloadProject() {
     return
   }
   downloading.value = true
-  try {
-    downloadById(projectId.value)
-  } finally {
-    downloading.value = false
-  }
+  downloadById(projectId.value)
+  ElMessage.success('已开始下载项目包，请查看浏览器下载列表')
+  setTimeout(() => { downloading.value = false }, 800)
 }
 function riskType(risk) {
   if (risk === 'high') return 'danger'
@@ -1332,7 +1349,14 @@ onMounted(async () => {
 .ide-alert { margin: 0; }
 .ide-card { border-radius: 8px; }
 .ide-card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.ide-kind-form { margin-bottom: 4px; }
+.kind-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.kind-label { font-size: 14px; color: var(--el-text-color-regular); }
+.kind-seg { max-width: 100%; }
+.host-desc :deep(.el-descriptions__table) { table-layout: fixed; }
+.host-desc :deep(.el-descriptions__label) { white-space: nowrap; word-break: keep-all; }
+.host-desc :deep(.el-descriptions__content) { white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
+.host-desc .mono { font-size: 12px; }
+.host-desc :deep(.el-tag) { height: auto; line-height: 1.5; padding-top: 2px; padding-bottom: 2px; white-space: normal; word-break: break-word; max-width: 100%; }
 .host-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
 .host-item { border: 1px solid var(--el-border-color-lighter); border-radius: 8px; }
 .host-item.active { border-color: var(--el-color-primary); box-shadow: 0 0 0 1px var(--el-color-primary) inset; }
@@ -1341,6 +1365,9 @@ onMounted(async () => {
 .host-foot { margin-top: 8px; display: flex; justify-content: flex-end; }
 .ide-tag { margin: 2px 4px 2px 0; }
 .ide-steps { margin: 4px 0; }
+.step-link { cursor: pointer; }
+.step-link:hover { color: var(--el-color-primary); }
+.step-link.current { cursor: default; }
 .ide-form { display: block; min-width: 0; }
 .ide-section { border: 1px solid var(--el-border-color-lighter); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
 .ide-sec-title { font-weight: 600; margin-bottom: 8px; }
@@ -1396,6 +1423,9 @@ onMounted(async () => {
 .proj-table { width: 100%; }
 .list-pager { display: flex; justify-content: flex-end; margin-top: 10px; }
 @media (max-width: 599px) {
+  .kind-row { flex-direction: column; align-items: stretch; gap: 4px; }
+  .kind-seg, .kind-seg :deep(.el-segmented__group) { width: 100%; }
+  .kind-seg :deep(.el-segmented__item) { flex: 1 1 0; min-width: 0; padding-left: 6px; padding-right: 6px; }
   .ide-top-actions { width: 100%; }
   .ide-top-actions .el-button { flex: 1; margin-left: 0; }
   .host-grid { grid-template-columns: 1fr; }
