@@ -3,7 +3,7 @@
   "id": "sysinfo-net",
   "kind": "agent",
   "name": "网络",
-  "version": "1.2.16",
+  "version": "1.2.17",
   "arch": "all",
   "description": "TCP/UDP/UNIX/IPC 连接快照",
   "publisher": "official",
@@ -25,5 +25,5 @@
   "license": "BSD-3-Clause",
   "host_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "UNIX 连接有路径的排前面，进程/PID 列显式标记 hide_if_empty，路径列不再被误隐藏；ABI 3 / kind=agent 统一插件框架；插件开放平台 v2 元数据（schema/publisher/type/category/tags/keywords/license）"
+  "changelog": "UNIX 连接有路径的排前面，进程/PID 列显式标记 hide_if_empty，路径列不再被误隐藏；ABI 3 / kind=agent 统一插件框架；以插件开放平台 v2 元数据发布（schema/publisher/type/category/tags/keywords/license）"
 }

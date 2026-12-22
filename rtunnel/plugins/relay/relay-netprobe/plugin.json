@@ -3,7 +3,7 @@
   "id": "relay-netprobe",
   "kind": "relay",
   "name": "网络探测",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "arch": "all",
   "description": "从 relay 侧做 TCP/HTTP 连通性探测",
   "publisher": "official",
@@ -24,5 +24,5 @@
   "license": "BSD-3-Clause",
   "host_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "首个版本；插件开放平台 v2 元数据（schema/publisher/type/category/tags/keywords/license）"
+  "changelog": "首个版本；以插件开放平台 v2 元数据发布（schema/publisher/type/category/tags/keywords/license）"
 }

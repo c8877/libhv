@@ -3,7 +3,7 @@
   "id": "lan-nmap",
   "kind": "agent",
   "name": "nmap",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "arch": "all",
   "description": "经设备做 nmap 场景扫描：主机发现、端口、服务版本、系统识别与 NSE 脚本",
   "publisher": "official",
@@ -25,5 +25,5 @@
   "license": "BSD-3-Clause",
   "host_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "导出 rt_plugin_busy：扫描作业期间不被空闲回收卸载；ABI 3 / kind=agent 统一插件框架；插件开放平台 v2 元数据（schema/publisher/type/category/tags/keywords/license）"
+  "changelog": "导出 rt_plugin_busy：扫描作业期间不被空闲回收卸载；ABI 3 / kind=agent 统一插件框架；以插件开放平台 v2 元数据发布（schema/publisher/type/category/tags/keywords/license）"
 }

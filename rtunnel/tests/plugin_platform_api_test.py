@@ -96,7 +96,7 @@ def fake_elf(machine=62, salt=b"x"):
 _counter = [0]
 def make_build(kind, pid, version, publisher, changelog="v1", arch_meta="all",
                ptype="ops", category="service", tags=None, keywords=None,
-               salt=b"x", meta_extra=None, omit=None):
+               salt=b"x", meta_extra=None, omit=None, machine=62):
     _counter[0] += 1
     bd = os.path.join(LOG, "bd-%d" % _counter[0])
     d = os.path.join(bd, "plugins", kind, pid)
@@ -120,12 +120,12 @@ def make_build(kind, pid, version, publisher, changelog="v1", arch_meta="all",
     with open(os.path.join(d, "README.md"), "w") as f:
         f.write("# %s\n\n## 功能\n测试插件\n\n## 权限与影响\n无特权\n\n## 变更日志\n%s\n" % (pid, changelog))
     with open(os.path.join(d, "lib%s.so" % pid), "wb") as f:
-        f.write(fake_elf(62, salt))
+        f.write(fake_elf(machine, salt))
     return bd
 
-def cli_publish(bd, kind, atk_file, extra=None):
+def cli_publish(bd, kind, atk_file, extra=None, arch="x86_64"):
     cmd = [CLIENT, "plugin", "publish", "--kind", kind, "--build-dir", bd,
-           "--rt", BASE, "--atk-file", atk_file, "--arch", "x86_64", "--quiet"]
+           "--rt", BASE, "--atk-file", atk_file, "--arch", arch, "--quiet"]
     if extra:
         cmd += extra
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
@@ -267,6 +267,19 @@ def main():
         r = raw_req("GET", BASE + "/api/v1/plugins/agent/acme-demo/download?version=1.0.0&arch=x86_64",
                     headers=bearer(tok_dev2))
         check("public download published version", r.status == 200, (r.status, r.body[:120]))
+
+        # multi-arch: 同一 SemVer 按不同架构分别发布其它架构应允许（多架构发布）
+        bd_arm = make_build("agent", "acme-demo", "1.0.0", "acme", changelog="first release",
+                            tags=["demo", "service"], salt=b"m", machine=40)
+        rc, out = cli_publish(bd_arm, "agent", atk_dev1_file, arch="armv7l")
+        check("same version other arch publish pending", rc == 0 and "state=pending" in out, out[-400:])
+        r = adm.req("POST", "/api/v1/plugins/review/agent/acme-demo/1.0.0/approve",
+                    {"arch": "armv7l"}, headers=bearer(atk_root))
+        check("approve multi-arch 1.0.0", r.status == 200, (r.status, r.body[:200]))
+        r = raw_req("GET", BASE + "/api/v1/plugins/agent/acme-demo", headers=bearer(tok_dev2))
+        vers = (r.json or {}).get("versions", [])
+        arches = sorted({v.get("arch") for v in vers if v.get("version") == "1.0.0"})
+        check("multi-arch same version listed", arches == ["armv7l", "x86_64"], str(arches))
 
         # 4) duplicate/overwrite rejected; rollback version rejected; changelog same rejected
         bd2 = make_build("agent", "acme-demo", "1.0.1", "acme", changelog="first release",

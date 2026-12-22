@@ -714,11 +714,13 @@ void handlePluginCommit(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     std::string max_pub;
     d.db->pluginVersionMaxPublished(kind, id, max_pub);
-    if (!max_pub.empty() && pluginplatform::compareSemver(version, max_pub) <= 0) {
+    int cmp_max = max_pub.empty() ? 1 : pluginplatform::compareSemver(version, max_pub);
+    if (!max_pub.empty() && cmp_max < 0) {
         apiBad(ctx, "新版本号必须大于已发布最大版本 " + max_pub + ": " + version);
         return;
     }
-    if (!max_pub.empty()) {
+    // 同一版本允许按不同架构分别发布（多架构发布同一 SemVer）；仅新版本要求 changelog 变化。
+    if (!max_pub.empty() && cmp_max > 0) {
         std::string prev_chg;
         d.db->pluginVersionMaxPublishedChangelog(kind, id, prev_chg);
         if (!prev_chg.empty() && prev_chg == changelog) {
