@@ -1072,3 +1072,24 @@ PY
   导致 UI 无法创建指南第 2 节要求的插件开发者账号；已补 `developer`（创建/徽标/管理范围一致）。
   验收：`npm run check:ui`、`npm run check:docs`、`npm run build`，UI 套件
   `admin/plugin-docs`（记录为 `rtunnel/tests/ui/admin/plugin-docs.js`，登记 `run-ui.sh`）。
+
+## 2026-12-22 插件 IDE（在线开发插件）
+
+- **模型/生成/文档单点维护**：宿主目录、spec 规范化校验、分析警告、需求/功能模型/设计/验证文档、
+  C++ 骨架与脚本只在 `relay/admin/backend/plugins/plugin_ide.{hpp,cpp}`（`normalizeSpec` /
+  `buildAnalysis` / `generateFiles` / `packageProject`），HTTP 只做请求解析、权限、审计与下载响应
+  （`api_plugin_ide.cpp`）；草稿表 `plugin_ide_projects` 只存 `spec_json`，读取时重算分析与文件，
+  不存第二份文件树。前端 `PluginIdePane.vue` 只渲染表单/预览/项目抽屉，不在前端复制校验或模板。
+- **复用既有能力不另造实现**：元数据校验复用 `pluginplatform::prepareMeta`（启用字典/版本/发布者/
+  README 规则），id/kind/arch 校验与 tar.gz 打包复用 `pluginrepo::validId/validKind/validArch` 与
+  抽出的 `pluginrepo::tarGz`（支持 ustar 长路径），生成代码统一用 `RT_PLUGIN_INVOKE` 且 meta 来自
+  `plugin_meta_generated.h`；路由沿用 `onRoute` 权限串与 `writeAudit`，响应只用 `apiReply`；
+  前端沿用 Element Plus 组件与 `AsyncState`（无自写表格/弹层/内部滚动/轮询定时器）。
+- **实现期修正**：`scripts/apply-to-libhv.sh` 模板里的 Python 注册行原写成 `$s` 占位（ASP/模板串误写），
+  生成的接入脚本执行必报语法错误；改为 `% (kind, pid)`。生成模板按 C++11 写（不使用结构化绑定与
+  带默认成员初始化的聚合初始化），否则 libhv 默认构建失败。
+- **验收**：`python3 rtunnel/tests/plugin_ide_api_test.py`（100 项断言：三宿主目录与能力差异、analyze
+  文件 12 个与脚本 0755、校验失败/警告、项目分页/owner 隔离/角色权限、下载响应头与 SHA256 与 tar 解包、
+  审计、畸形 JSON 不崩溃）；UI 套件 `admin/plugin-ide`（64 项，记录 `rtunnel/tests/ui/admin/plugin-ide.js`，
+  登记 `run-ui.sh`）；生成 `demo-hello` 项目包后执行 `scripts/apply-to-libhv.sh` + `scripts/verify.sh x86_64`
+  实测构建并 lint 通过（验证后已移除临时插件源与产物）；`npm run check:docs/check:ui/build` 通过。

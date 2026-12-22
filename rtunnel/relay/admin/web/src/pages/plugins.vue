@@ -19,6 +19,7 @@
       <el-tab-pane v-if="canModerate" label="分类与标签" name="taxonomy" />
       <el-tab-pane label="开发指南" name="guide" />
       <el-tab-pane label="开发文档" name="dev" />
+      <el-tab-pane v-if="canRead" label="插件 IDE" name="ide" />
     </el-tabs>
 
     <!-- 插件市场 -->
@@ -189,6 +190,11 @@
       <PluginDocPane :kind="view" />
     </div>
 
+    <!-- 插件 IDE -->
+    <div v-else-if="view === 'ide'">
+      <PluginIdePane />
+    </div>
+
     <!-- 上传：先传 .so 到 plugins/_incoming/<kind>，再带完整 v2 meta 入库 -->
     <el-dialog v-model="up.open" title="上传插件" :width="isPhone ? '94%' : '680px'"
                :close-on-click-modal="false">
@@ -338,6 +344,7 @@ import PluginDevelopersPane from '@/components/plugin/PluginDevelopersPane.vue'
 import PluginRecommendPane from '@/components/plugin/PluginRecommendPane.vue'
 import PluginTaxonomyPane from '@/components/plugin/PluginTaxonomyPane.vue'
 import PluginDocPane from '@/components/plugin/PluginDocPane.vue'
+import PluginIdePane from '@/components/plugin/PluginIdePane.vue'
 import {
   BATCH_ACTIONS, actionLabel, isDone, isFailed, jobError, statusLabel, statusType,
 } from '@/shared/plugin-actions.js'
@@ -349,7 +356,7 @@ const KINDS = [
   { label: 'Client 插件（客户端本机）', value: 'client' },
 ]
 const KIND_NAMES = ['agent', 'relay', 'client']
-const VIEWS = ['market', 'developers', 'review', 'recommendations', 'taxonomy', 'guide', 'dev']
+const VIEWS = ['market', 'developers', 'review', 'recommendations', 'taxonomy', 'guide', 'dev', 'ide']
 const SUBS = ['discover', 'repo', 'jobs', 'review']
 function normalizeKind(k) {
   const s = String(k || '')
@@ -368,6 +375,7 @@ const route = useRoute()
 const router = useRouter()
 const { isPhone } = useBreakpoint()
 const canWrite = computed(() => can('plugin.write'))
+const canRead = computed(() => can('plugin.read'))
 const canReview = computed(() => can('plugin.review') || can('plugin.write'))
 const canModerate = computed(() => can('plugin.moderate') || can('plugin.write'))
 const canPublish = computed(() => can('plugin.publish'))
@@ -397,6 +405,11 @@ function applyRoute() {
   const patch = {}
   if (v === 'review' && !canReview.value) {
     permNotice.value = '需要 plugin.review 权限才能访问审核视图，已返回插件市场'
+    v = 'market'
+    patch.view = v
+  }
+  if (v === 'ide' && !canRead.value) {
+    permNotice.value = '需要 plugin.read 权限才能访问插件 IDE，已返回插件市场'
     v = 'market'
     patch.view = v
   }

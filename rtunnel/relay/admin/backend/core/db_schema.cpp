@@ -647,6 +647,17 @@ bool AdminDb::migrate(std::string& err) {
         " created_by INTEGER NOT NULL DEFAULT 0,"
         " created_ms INTEGER NOT NULL DEFAULT 0,"
         " UNIQUE(slot,kind,plugin_id));"
+        "CREATE TABLE IF NOT EXISTS plugin_ide_projects("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " owner_user_id INTEGER NOT NULL DEFAULT 0,"
+        " owner_username TEXT NOT NULL DEFAULT '',"
+        " kind TEXT NOT NULL DEFAULT 'agent',"
+        " plugin_id TEXT NOT NULL DEFAULT '',"
+        " project_name TEXT NOT NULL DEFAULT '',"
+        " spec_json TEXT NOT NULL DEFAULT '{}',"
+        " created_ms INTEGER NOT NULL DEFAULT 0,"
+        " updated_ms INTEGER NOT NULL DEFAULT 0);"
+        "CREATE INDEX IF NOT EXISTS idx_plugin_ide_owner ON plugin_ide_projects(owner_user_id, updated_ms);"
 
         "UPDATE users SET role='admin' WHERE role='superadmin';"
         "UPDATE users SET role='viewer' WHERE role='user';",

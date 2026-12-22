@@ -344,6 +344,8 @@ rtunnel-client plugin delete --id ID --version V --arch A [--kind K]
 | `POST /api/v1/agents/:devid/plugin` | 设备侧插件列表/加载/调用/安装等（`device.plugin.*`） |
 | `GET/POST /api/v1/relay-plugins*` | relay 本机插件状态、schema/doc/call/install/action |
 | `rtunnel-client client-plugin*` | client 本机插件管理（install/list/load/call/doc/rollback 等） |
+| `GET /api/v1/plugin-ide/hosts`、`POST /api/v1/plugin-ide/analyze` | 宿主框架目录与表单规格分析预览（`plugin.read`） |
+| `GET/POST /api/v1/plugin-ide/projects`、`GET/PATCH/DELETE .../projects/:id`、`GET .../download` | IDE 项目草稿 CRUD 与 tar.gz 下载（写操作需 `plugin.publish`/`plugin.write`；owner 或管理员可见） |
 
 所有接口的完整参数、响应与 curl 示例在管理台「接口文档」（`#/docs`，筛选分组 `plugin`）；新接口必须同步
 `rtunnel/relay/admin/web/src/shared/api-docs.js`，否则 `npm run check:docs` 失败。
@@ -364,7 +366,61 @@ rtunnel-client plugin delete --id ID --version V --arch A [--kind K]
 - **文档/包下载**：文档/包下载的 `Content-Type` 由接口设置（`text/markdown` / `application/gzip` / `application/octet-stream`）；保存文件时按 `Content-Disposition` 文件名处理。
 - **改了前端 UI/schema**：按 `npm run check:ui`（管理台/本地页/client 共用检查）并跑相关 Playwright 用例；插件界面只用 schema 原语。
 
-## 11. 上线前检查清单 {#checklist}
+## 11. 插件 IDE 与项目包 {#ide}
+
+管理台「插件中心 → 插件 IDE」（`#/plugins?view=ide`，组件 `PluginIdePane.vue`）用表单生成
+插件骨架与文档。**生成逻辑只在后端 `relay/admin/backend/plugins/plugin_ide.{hpp,cpp}` 一份**：
+`hostCatalog()` 宿主目录、`normalizeSpec()` 校验规范化与 `buildAnalysis()` 分析、
+`generateFiles()` 生成 12 个文件、`packageProject()` 打包 tar.gz；HTTP 路由在
+`api_plugin_ide.cpp`，草稿表 `plugin_ide_projects`（只存 `spec_json`，读取时重新规范化、
+分析与生成，不存文件树），管理方法在 `admin_db_plugin_ide.cpp`。前端只做表单与预览，不改写
+规范、不另维护模板。
+
+**接口与权限**
+
+| 接口 | 权限 | 说明 |
+|---|---|---|
+| `GET /api/v1/plugin-ide/hosts` | `plugin.read` | 三类宿主能力/目录/默认值、卡片类型目录、数量上限 |
+| `POST /api/v1/plugin-ide/analyze` | `plugin.read` | 校验并返回规范化 spec、分析与 12 个文件预览（不落库） |
+| `GET /api/v1/plugin-ide/projects?page=&page_size=&q=&kind=` | `plugin.read` | 列表分页 10；普通账号仅自己，管理员/`plugin.write` 可见全部 |
+| `POST /api/v1/plugin-ide/projects` | `plugin.publish` 或 `plugin.write` | 创建草稿（审计 `plugin.ide.create`） |
+| `GET /api/v1/plugin-ide/projects/:id` | `plugin.read` | 详情含 spec/analysis/files，owner 或管理员 |
+| `PATCH /api/v1/plugin-ide/projects/:id` | `plugin.publish` 或 `plugin.write` | 更新草稿（审计 `plugin.ide.update`） |
+| `DELETE /api/v1/plugin-ide/projects/:id` | `plugin.publish` 或 `plugin.write` | 删除草稿（审计 `plugin.ide.delete`） |
+| `GET /api/v1/plugin-ide/projects/:id/download` | `plugin.read` | `application/gzip` 附件 + `X-Package-SHA256`（审计 `plugin.ide.download`） |
+
+**项目包结构**（根目录 `<id>/`，文件名 `<id>-plugin-ide-<version>.tar.gz`）
+
+| 文件 | 用途 |
+|---|---|
+| `AGENTS.md` | 给本地编码 Agent 的交接契约：阅读顺序、约束、构建/验证命令与完成定义 |
+| `README.md` | 项目总览与快速开始 |
+| `docs/01-requirements.md` | 需求分析（背景/目标/角色/场景/输入输出/非目标/约束/验收/自动提示） |
+| `docs/02-functional-model.md` | 功能模型（ops 参数/返回、UI 卡片表、能力声明） |
+| `docs/03-design.md` | 设计方案（宿主边界、调用链路、权限/审计、数据与生命周期） |
+| `docs/04-verification.md` | 实现与验证规划（本机/接口/UI/真机步骤与场景验收） |
+| `spec/plugin-model.json` | 规范化 spec + analysis 的机器可读模型 |
+| `plugins/<kind>/<id>/plugin.json` | v2 元数据（来自表单，字段与发布校验一致） |
+| `plugins/<kind>/<id>/README.md` | 插件说明（满足 README 分节规范） |
+| `plugins/<kind>/<id>/<id>.cpp` | ABI 3 源码骨架：导出 `rt_plugin_*`、`RT_PLUGIN_INVOKE`、每个 op 的 `handle_<op>` 与按能力生成的辅助函数 |
+| `scripts/apply-to-libhv.sh` | 复制到 `rtunnel/plugins/<kind>/<id>/` 并幂等注册 `rtunnel_add_plugin(<kind> <id>)` |
+| `scripts/verify.sh` | 调用 `deploy/build.sh --component plugin --kind <kind> --arch <arch>` 并跑 `rtunnel-client plugin lint` |
+
+**校验与分析要点**
+
+- 元数据复用 `pluginplatform::prepareMeta`（类型/分类必须来自启用字典、SemVer、devkey、
+  tags≤8、keywords≤16、changelog 必填）；id 复用 `pluginrepo::validId`；ops≤20、每 op
+  参数/返回≤20、卡片≤20、table `page_size` 固定 10；卡片绑定 op 必须已声明。
+- 警告（不阻止生成）：写 op 未绑定到 form/actions 卡片、非 Agent 使用 `root_call`/流式、
+  `publisher=official`、需求目标/验收为空、未填 publisher。
+- 风险等级：声明 `root_call` 为高，含写操作为中，只读为低。
+- 归档复用 `pluginrepo::tarGz`，校验路径无 `..`/绝对路径且总计 ≤1MB；脚本模式 0755。
+
+**验收**：`python3 rtunnel/tests/plugin_ide_api_test.py`（宿主目录、分析与警告、项目 CRUD/分页/
+owner 隔离/权限、下载响应头与 tar 12 文件/权限、审计、坏 JSON 不崩溃）；UI 套件
+`run-ui.sh admin/plugin-ide`；生成示例项目后 `apply-to-libhv.sh` + `verify.sh` 可编译并 lint 通过。
+
+## 12. 上线前检查清单 {#checklist}
 
 - [ ] `plugin.json` v2 字段齐全且合法，`id`/目录名/`lib<id>.so` 一致，跨 kind 不重名，版本递增、changelog 新写
 - [ ] `README.md` 有标题、功能、权限与影响、操作（有 ops 时）、界面与变更日志，≤256KB

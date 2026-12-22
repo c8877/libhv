@@ -81,6 +81,7 @@ void AdminServer::registerRoutes() {
     registerPluginReviewRoutes();
     registerPluginDeveloperRoutes();
     registerPluginReviewsRoutes();
+    registerPluginIdeRoutes();
     registerPluginRoutes();
     registerRelayPluginRoutes();
     registerDistRoutes();

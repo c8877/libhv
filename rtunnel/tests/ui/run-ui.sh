@@ -42,6 +42,7 @@ SUITES=(
   admin/plugin-platform
   admin/plugin-platform-open
   admin/plugin-docs
+  admin/plugin-ide
   admin/plugin-upgrade
   admin/plugin-svc
   admin/plugin-bus

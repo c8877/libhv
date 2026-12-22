@@ -126,6 +126,9 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/plugins/api_plugin_taxonomy.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/api_plugin_reviews.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/api_plugin_rank.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_ide.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/admin_db_plugin_ide.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/api_plugin_ide.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/api_relay_plugins.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/relay/plugin_host.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_scheduler.cpp

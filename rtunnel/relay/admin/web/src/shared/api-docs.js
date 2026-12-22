@@ -2638,6 +2638,72 @@ export const DOCS = [
     params: [{ name: 'ids', in: 'body', desc: '权限组 id 数组' }],
     curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"ids":[2,5]}' "$RT/api/v1/users/2/perm-groups"`,
   },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugin-ide/hosts', minRole: 'operator',
+    summary: '插件 IDE 宿主框架目录（Agent/Relay/Client 能力矩阵、卡片类型与约束）',
+    note: '返回 hosts/cards/limits 单点目录；后端与界面共用同一份定义',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/hosts"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugin-ide/analyze', minRole: 'operator',
+    summary: '校验插件 IDE 规格并返回需求分析、功能建模与生成文件预览',
+    params: [{ name: 'spec', in: 'body', desc: '插件规格对象（可省略外层，直接传 spec）' }],
+    note: '不落库；返回规范化 spec、analysis（风险/权限/数据流/警告/清单）与 files',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"spec":{"kind":"agent","plugin":{"id":"demo-hello","name":"示例","version":"0.1.0","description":"示例插件"},"ops":[{"name":"list_items","title":"列出条目","params":[],"returns":[{"key":"items","type":"array"}]}],"ui":{"cards":[{"id":"summary","type":"kv","title":"概览","load":"list_items","columns":2,"items":[{"label":"名称","key":"name"}]}]}}}' \\\n  "$RT/api/v1/plugin-ide/analyze"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugin-ide/projects', minRole: 'operator',
+    summary: '插件 IDE 草稿项目列表（分页，普通账号仅自己；plugin.write/超管看全部）',
+    params: [
+      { name: 'page', in: 'query', desc: '页码，从 1 开始' },
+      { name: 'page_size', in: 'query', desc: '每页条数，默认 10' },
+      { name: 'q', in: 'query', desc: '按项目名或插件 ID 搜索' },
+      { name: 'kind', in: 'query', desc: '按宿主过滤：agent / relay / client' },
+    ],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/projects?page=1&page_size=10"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugin-ide/projects', minRole: 'manager',
+    summary: '创建插件 IDE 项目草稿（校验 spec 并保存规范化规格）',
+    params: [
+      { name: 'project_name', in: 'body', desc: '项目名称（缺省使用插件名）' },
+      { name: 'spec', in: 'body', desc: '插件规格对象' },
+    ],
+    note: '需要 plugin.publish 或 plugin.write；写审计 plugin.ide.create',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"project_name":"示例项目","spec":{"kind":"agent","plugin":{"id":"demo-hello","name":"示例","version":"0.1.0"}}}' \\\n  "$RT/api/v1/plugin-ide/projects"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugin-ide/projects/:id', minRole: 'operator',
+    summary: '插件 IDE 项目详情（规格 + 分析预览 + 生成文件）',
+    params: [{ name: 'id', in: 'path', desc: '项目 ID' }],
+    note: '仅项目所有者或 plugin.write/超管可读',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/projects/1"`,
+  },
+  {
+    group: 'plugin', method: 'PATCH', path: '/api/v1/plugin-ide/projects/:id', minRole: 'manager',
+    summary: '更新插件 IDE 项目草稿并校验 spec',
+    params: [
+      { name: 'id', in: 'path', desc: '项目 ID' },
+      { name: 'project_name', in: 'body', desc: '项目名称（可选）' },
+      { name: 'spec', in: 'body', desc: '插件规格对象（可选，缺省沿用已存规格）' },
+    ],
+    note: '需要 plugin.publish 或 plugin.write 且为所有者/管理；写审计 plugin.ide.update',
+    curl: `curl -sS -X PATCH -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\\n  -d '{"project_name":"示例项目 v2"}' "$RT/api/v1/plugin-ide/projects/1"`,
+  },
+  {
+    group: 'plugin', method: 'DELETE', path: '/api/v1/plugin-ide/projects/:id', minRole: 'manager',
+    summary: '删除插件 IDE 项目草稿',
+    params: [{ name: 'id', in: 'path', desc: '项目 ID' }],
+    note: '需要 plugin.publish 或 plugin.write 且为所有者/管理；写审计 plugin.ide.delete',
+    curl: `curl -sS -X DELETE -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/projects/1"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugin-ide/projects/:id/download', minRole: 'operator',
+    summary: '下载插件 IDE 项目包（tar.gz，含文档/规格/模板源码/脚本）',
+    params: [{ name: 'id', in: 'path', desc: '项目 ID' }],
+    note: '响应头 Content-Type: application/gzip、Content-Disposition 附件名 <id>-plugin-ide-<version>.tar.gz、X-Package-SHA256；仅所有者或管理可下载',
+    curl: `curl -sS -OJ -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/projects/1/download"`,
+  },
 ]
 
 // API Token 无法使用的接口（仅账号会话可用），用于文档中的「不可用能力」说明

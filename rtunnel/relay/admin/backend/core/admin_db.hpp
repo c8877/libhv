@@ -663,6 +663,19 @@ public:
     bool pluginRecommendationUpdate(long long id, long long sort, long long start_ms,
                                     long long end_ms, const std::string& remark, std::string& err);
     bool pluginRecommendationDelete(long long id, std::string& err);
+
+    // 插件 IDE 项目（只存 spec_json）：列表/创建/读取/更新/删除。
+    bool pluginIdeProjectList(const std::string& q, const std::string& kind, long long owner_user_id,
+                              int page, int page_size, std::string& json_out);
+    bool pluginIdeProjectGet(long long id, std::string& json_out, bool& found);
+    bool pluginIdeProjectCreate(long long owner_user_id, const std::string& owner_username,
+                                const std::string& kind, const std::string& plugin_id,
+                                const std::string& project_name, const std::string& spec_json,
+                                long long& out_id, std::string& err);
+    bool pluginIdeProjectUpdate(long long id, const std::string& kind, const std::string& plugin_id,
+                                const std::string& project_name, const std::string& spec_json,
+                                std::string& err);
+    bool pluginIdeProjectDelete(long long id, std::string& err);
     // 开发者发布令牌（purpose=plugin_publish）：成员账号签发，仅显示一次明文。
     bool pluginDevTokenCreate(long long dev_id, long long user_id, const std::string& name,
                               long long expires_at_ms, const std::string& by,

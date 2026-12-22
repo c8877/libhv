@@ -84,6 +84,7 @@ private:
     void        registerPluginTaxonomyRoutes();   // plugins/api_plugin_taxonomy.cpp
     void        registerPluginReviewsRoutes();    // plugins/api_plugin_reviews.cpp
     void        registerPluginRankRoutes();       // plugins/api_plugin_rank.cpp
+    void        registerPluginIdeRoutes();        // plugins/api_plugin_ide.cpp
     void        registerRelayPluginRoutes();  // plugins/api_relay_plugins.cpp
     void        registerDeviceRoutes();       // api_agents.cpp
     void        registerDistRoutes();         // api_dist.cpp

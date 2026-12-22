@@ -123,7 +123,7 @@
   每个插件按自己的 schema 渲染表格与表单；管理区折叠在底部，提供安装、版本切换（回滚）、
   默认加载开关和 Markdown 文档；本地页只读。权限 device.plugin.read /
   device.plugin.write。
-- 管理台「插件中心」一级视图：插件市场 / 开发者 / 审核 / 推荐与榜单 / 分类与标签 / 开发指南 / 开发文档：
+- 管理台「插件中心」一级视图：插件市场 / 开发者 / 审核 / 推荐与榜单 / 分类与标签 / 开发指南 / 开发文档 / 插件 IDE（`#/plugins?view=ide`）：
   「开发指南」（`#/plugins?view=guide`）与「开发文档」（`#/plugins?view=dev`）直接渲染仓库
   `rtunnel/docs/plugin-guide.md` 与 `plugin-dev.md`（同源 Markdown，带目录跳转），覆盖账号与发布令牌、
   创建插件、ABI 3/plugin.json v2/ops/UI schema、构建 lint、发布审核、部署调用、升级回滚、评分排行与排障；
@@ -186,6 +186,33 @@
   写错；报缺少 publisher → plugin.json/CLI 加 --developer；报未知推荐位补位键 → 检查键名是否
   featured/banner/kind_top/category_top、值是否是榜单维度；无审核页签/深链被回退 → 账号缺 plugin.review
   （developer/operator/viewer 角色默认没有）；发布令牌不显示第二次 → 只显示一次，需重新生成。
+
+## plugin-ide | 插件IDE,插件 ide,ide,在线开发,生成模板,需求分析,功能建模,验证规划,项目包,plugin-ide,pluginide,apply-to-libhv,verify.sh
+
+- 入口：管理台「插件中心 → 插件 IDE」（`#/plugins?view=ide`），查看/分析/下载自己的项目需
+  `plugin.read`；保存草稿、修改、删除需 `plugin.publish` 或 `plugin.write`，管理员与
+  `plugin.write` 可见/管理全部项目。「我的项目」抽屉按 10 行分页，支持搜索、载入、下载、删除。
+- 三类宿主框架卡展示差异：agent（rtunnel-agent 设备侧，`root_call`/`stream` 支持，源码
+  `rtunnel/plugins/agent/<id>/`，插件目录 `/opt/data/plugins`，权限 device.plugin.read/write）；
+  relay（管理面同进程，无 root/流式，`plugin.read/write`）；client（本机，无 root/流式，
+  `--plugin-dir` 默认 `~/.rtunnel/plugins`）。切换宿主自动套用默认元数据并关闭非 agent 的
+  `root_call`/`stream`。
+- 5 步表单：宿主与元数据 → 需求分析 → 功能建模 ops → 界面建模卡片（kv/form/table/text/actions）
+  → 生成与下载（验证场景/备注）。点「生成预览」输出风险/权限/数据流/验证清单/警告和 12 个文件，
+  保存草稿后点「下载项目包」得 `<id>-plugin-ide-<version>.tar.gz`（含 `AGENTS.md`、`docs/01..04`、
+  `spec/plugin-model.json`、`plugins/<kind>/<id>/{plugin.json,README.md,<id>.cpp}`、
+  `scripts/{apply-to-libhv,verify}.sh`）。解压后 `bash scripts/apply-to-libhv.sh <libhv-root>`
+  接入并注册 `rtunnel_add_plugin(<kind> <id>)`，再 `LIBHV_ROOT=<libhv-root> bash scripts/verify.sh <arch>`
+  构建 + lint；IDE 不编译/不运行/不自动发布，业务逻辑仍由开发者在本地或编码 Agent 实现后走现有
+  发布通道。
+- 接口（`/api/v1/plugin-ide/*`）：GET `hosts`、POST `analyze`；GET/POST `projects`；
+  GET/PATCH/DELETE `projects/:id`；GET `projects/:id/download`（`application/gzip` 附件、
+  `X-Package-SHA256`）。写接口审计 `plugin.ide.create/update/delete/download`；校验失败 400、
+  越权 403、不存在 404。生成逻辑唯一的实现在后端 `plugin_ide.cpp`，前端只表单与预览。
+- 提示与常见问题：警告可能包含写 op 未绑定 form/actions 卡片、非 Agent 使用 root_call/流式、
+  publisher 仍是 official、需求目标/验收为空；这些不阻止生成但建议先补全。保存按钮灰/提示无权限
+  → 账号缺 `plugin.publish` 或 `plugin.write`；无法下载 → 先保存草稿且需是所有者或管理员；
+  生成预览报错 → 检查插件 ID 格式、类型/分类是否来自启用字典、卡片绑定的 op 是否已在步骤 3 声明。
 
 ## deploy | 部署,安装,装,接入,上线,新主机,新机器,内网,install,install.sh,自举,安装包,agent,ota,升级,deploy,new host,一键安装,curl,临时令牌,临时atk
 把 rtunnel 部署到一台内网主机的正确路径：

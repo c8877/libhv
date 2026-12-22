@@ -66,4 +66,14 @@ bool validId(const std::string& id);
 bool validVersion(const std::string& v);
 bool validArch(const std::string& a);
 
+// 打包任意文本文件（相对路径 + 内容 + 权限位）为 tar.gz，供插件包与插件 IDE 项目下载复用。
+struct TarFile {
+    std::string name;
+    std::string data;
+    unsigned mode = 0644;
+    TarFile() = default;
+    TarFile(const std::string& n, const std::string& d, unsigned m) : name(n), data(d), mode(m) {}
+};
+bool tarGz(const std::vector<TarFile>& files, std::string& out, std::string& err);
+
 } // namespace pluginrepo

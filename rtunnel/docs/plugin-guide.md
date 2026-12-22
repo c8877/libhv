@@ -231,6 +231,41 @@ rtunnel_add_plugin(agent demo-hello)
 
 目录 `<kind>` 与 `plugin.json.kind` 必须一致，插件 id 不能与已有插件重名；`plugin.json` 有目录但没调用 `rtunnel_add_plugin()` 时 CMake 配置期直接报错。
 
+### 3.3 用插件 IDE 生成项目骨架
+
+不想手抄元数据、文档和 C++ 骨架时，打开管理台「插件中心 → 插件 IDE」（`#/plugins?view=ide`，
+需要 `plugin.read`；保存草稿还需 `plugin.publish` 或 `plugin.write`）：
+
+1. 顶部「三类宿主插件框架」卡片展示 Agent / Relay / Client 的宿主进程、源码目录、产物、
+   安装/调用入口、权限、能力（`root_call` / `stream` 仅 Agent 支持）与默认元数据；点
+   「选用此宿主」或分段按钮切换类型，默认元数据与能力边界会一起切换。
+2. 按 5 步表单填写：宿主与元数据 → 需求分析 → 功能建模（ops 与能力声明）→ 界面建模
+   （卡片类型 kv/form/table/text/actions）→ 生成与下载（验证场景/备注）。
+3. 点「生成预览」查看风险等级/权限矩阵/数据流/验证清单/警告和各文件全文；点「保存草稿」
+   存入「我的项目」（搜索、分页、载入、下载、删除），再点「下载项目包」得到
+   `<id>-plugin-ide-<version>.tar.gz`。
+
+项目包内容（根目录 `<id>/`）：
+
+```text
+AGENTS.md  README.md  docs/{01-requirements,02-functional-model,03-design,04-verification}.md
+spec/plugin-model.json  plugins/<kind>/<id>/{plugin.json,README.md,<id>.cpp}
+scripts/apply-to-libhv.sh  scripts/verify.sh
+```
+
+把包解压到本机后复用编码 Agent 开发：
+
+```bash
+# 已解压在 libhv 仓库外时，先接入源码并注册 rtunnel_add_plugin(<kind> <id>)
+bash scripts/apply-to-libhv.sh /path/to/libhv
+
+# 构建插件 + lint 自检（依赖本机 libhv 仓库与构建产物）
+LIBHV_ROOT=/path/to/libhv bash scripts/verify.sh x86_64
+```
+
+生成器只是起点：`AGENTS.md` 与 `docs/` 是交给编码 Agent 的需求/设计/验证约束，业务逻辑仍需
+在 `plugins/<kind>/<id>/<id>.cpp` 的 `handle_<op>` 中实现，并按第 5、6 节发布与部署。
+
 ## 4. 构建与本地自检 {#build}
 
 在 rtunnel 仓库根目录执行：

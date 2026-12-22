@@ -23,8 +23,8 @@ rtunnel 用 A（开发者机）→ B（有公网的 relay）→ C（设备）三
 | [`design/plugin-design-system.md`](design/plugin-design-system.md) | 插件中心的信息架构、页面规格、术语、状态矩阵与历史决策 | 改管理面的人 |
 | [`design/plugin-center.md`](design/plugin-center.md) | 插件中心三类页签（Agent/Relay/Client）与统一插件框架（ABI 3，P0–P5 已落地） | 改插件中心/框架的人 |
 | [`design/plugin-platform.md`](design/plugin-platform.md) | 插件开放平台：开发/发布标准、开发者账号、类型/功能/标签、评分排行、推荐机制与分阶段验收（P0–P5 已落地） | 改插件平台/中心的人 |
-| [`plugin-guide.md`](plugin-guide.md) | 插件开发指南：从账号/令牌到创建、构建、发布、审核、部署、调用、升级、回滚的完整上手步骤 | 写插件/发布插件的人 |
-| [`plugin-dev.md`](plugin-dev.md) | 插件开发文档：ABI 3 / plugin.json v2 / ops / UI schema / 构建签名 / 仓库与接口速查 | 写插件的人 |
+| [`plugin-guide.md`](plugin-guide.md) | 插件开发指南：从账号/令牌到创建（含插件 IDE 表单生成与项目包）、构建、发布、审核、部署、调用、升级、回滚的完整上手步骤 | 写插件/发布插件的人 |
+| [`plugin-dev.md`](plugin-dev.md) | 插件开发文档：ABI 3 / plugin.json v2 / ops / UI schema / 构建签名 / 插件 IDE 项目包 / 仓库与接口速查 | 写插件的人 |
 | [`design/plugin-ia.md`](design/plugin-ia.md) | 单插件页面的组织方式与 12 个插件的逐页规格 | 改插件界面的人 |
 | [`design/plugin-redesign.md`](design/plugin-redesign.md) | 12 个插件 IA/UI/UX 普查与重设计（P0/P1 已落地，P2/P3 已完成/历史记录）：按功能分 6 类页面形态与 schema v3 原语 | 改插件界面的人 |
 | [`design/plugin-ui.md`](design/plugin-ui.md) | 插件界面规范（卡片/状态/交互）与 WS 数据通道协议 | 改插件界面或通道的人 |

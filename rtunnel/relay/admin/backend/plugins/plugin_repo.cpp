@@ -178,10 +178,27 @@ void tarOct(char* p, size_t len, unsigned long long v) {
 }
 
 bool tarAppend(std::string& out, const std::string& name, const std::string& data, mode_t mode) {
-    if (name.size() > 99) return false;
+    // ustar 单字段 name 100 字节；更长的路径拆到 prefix(155) + name(100)，
+    // 否则长插件 id 生成的 IDE 项目路径会被拒。
+    std::string base = name, prefix;
+    if (base.size() > 99) {
+        size_t pos = base.rfind('/');
+        while (pos != std::string::npos) {
+            size_t blen = base.size() - pos - 1;
+            if (blen > 0 && blen <= 100 && pos <= 155) {
+                prefix = base.substr(0, pos);
+                base = base.substr(pos + 1);
+                break;
+            }
+            if (pos == 0) break;
+            pos = base.rfind('/', pos - 1);
+        }
+        if (prefix.empty() || base.size() > 100) return false;
+    }
     char h[512];
     memset(h, 0, sizeof h);
-    memcpy(h, name.c_str(), name.size());
+    memcpy(h, base.c_str(), base.size());
+    if (!prefix.empty()) memcpy(h + 345, prefix.c_str(), prefix.size());
     tarOct(h + 100, 8, mode);
     tarOct(h + 108, 8, 0);
     tarOct(h + 116, 8, 0);
@@ -576,6 +593,26 @@ std::string readDoc(const std::string& file_dir, const std::string& kind, const 
     }
     fclose(fp);
     return s;
+}
+
+bool tarGz(const std::vector<TarFile>& files, std::string& out, std::string& err) {
+    std::string tar;
+    for (const auto& f : files) {
+        if (f.name.empty() || f.name[0] == '/' || f.name.find("..") != std::string::npos) {
+            err = "归档路径不合法: " + f.name;
+            return false;
+        }
+        if (!tarAppend(tar, f.name, f.data, (mode_t)f.mode)) {
+            err = "归档路径过长或非法: " + f.name;
+            return false;
+        }
+    }
+    tar.append(1024, '\0');
+    if (!gzipCompress(tar, out, 6)) {
+        err = "gzip 压缩失败";
+        return false;
+    }
+    return true;
 }
 
 } // namespace pluginrepo
