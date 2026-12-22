@@ -7,7 +7,7 @@
 #   形态   debug | release
 #   链接   static（libhv.a 链进可执行文件，单文件运行）
 #          dynamic（依赖 lib/libhv.so，RPATH=$ORIGIN/../lib，包内自带库）
-#   plugin 独立分发：编译 rtunnel-plugins 并暂存到 build/deploy/plugins-<arch>/，
+#   plugin 独立分发：编译 rtunnel-plugins 并按 kind 暂存到 build/deploy/plugins-<kind>-<arch>/，
 #          不随 rtunnel-<component>-... 的版本号/链接类型命名（版本在 plugin.json）
 #
 # 包名：rtunnel-<component>[-<variant>]-<arch>-<build>[-dynamic]-<version>.tar.gz
@@ -15,6 +15,7 @@
 #
 # 用法：
 #   ./rtunnel/deploy/build.sh [--component all|relay|agent|client|plugin]
+#        [--kind all|agent|relay|client]
 #        [--arch x86_64|armv7l] [--build-type debug|release]
 #        [--link static|dynamic] [--variant all|lite|web]
 #        [--version VER] [--out DIR] [--build-dir DIR] [--jobs N] [--no-package]
@@ -30,6 +31,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/rtunnel/deploy/lib/package_common.sh"
 
 COMPONENT=all
+KIND=${RTUNNEL_PLUGIN_KIND:-all}
 ARCH="${RTUNNEL_ARCH:-$(uname -m)}"
 BUILD_TYPE="${RTUNNEL_BUILD_TYPE:-release}"
 LINK="${RTUNNEL_LINK:-static}"
@@ -45,6 +47,7 @@ usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --component) COMPONENT=$2; shift 2 ;;
+        --kind) KIND=$2; shift 2 ;;
         --arch) ARCH=$2; shift 2 ;;
         --build-type) BUILD_TYPE=$2; shift 2 ;;
         --link) LINK=$2; shift 2 ;;
@@ -68,6 +71,9 @@ case "$COMPONENT" in all|relay|agent|client|plugin) ;;
 esac
 case "$VARIANT" in all|lite|web) ;;
     *) echo "variant 只能是 all/lite/web" >&2; exit 2 ;;
+esac
+case "$KIND" in all|agent|relay|client) ;;
+    *) echo "kind 只能是 all/agent/relay/client" >&2; exit 2 ;;
 esac
 case "$ARCH" in
     x86_64) ;;
@@ -153,7 +159,7 @@ case "$COMPONENT" in
     relay)  TARGETS=(rtunnel-relay-embedded rtunnel-client) ;;
     client) TARGETS=(rtunnel-client) ;;
     agent)  TARGETS=(rtunnel-agent rtunnel-agent-noweb rtunnel-agent-root rtunnel-plugins) ;;
-    plugin) TARGETS=(rtunnel-plugins) ;;
+    plugin) if [ "$KIND" = all ]; then TARGETS=(rtunnel-plugins); else TARGETS=("rtunnel-plugins-$KIND"); fi ;;
     all)    TARGETS=(rtunnel-relay-embedded rtunnel-client rtunnel-agent rtunnel-agent-noweb
                      rtunnel-agent-root rtunnel-plugins) ;;
 esac
@@ -170,10 +176,14 @@ if [ "$COMPONENT" = all ] || [ "$COMPONENT" = agent ] || [ "$COMPONENT" = plugin
     PLUGIN_ENV=()
     [ -n "${RTUNNEL_STRIP:-}" ] && PLUGIN_ENV+=(RTUNNEL_STRIP="$RTUNNEL_STRIP")
     env "${PLUGIN_ENV[@]}" bash "$ROOT/rtunnel/deploy/build_plugins.sh" \
-        --arch "$ARCH" --build-dir "$BUILD_DIR" \
-        --out "$ROOT/build/deploy/plugins-$ARCH" --quiet
+        --kind "$KIND" --arch "$ARCH" --build-dir "$BUILD_DIR" \
+        --out-base "$ROOT/build/deploy" --quiet
     if [ "$COMPONENT" = plugin ]; then
-        echo "插件产物: $ROOT/build/deploy/plugins-$ARCH"
+        if [ "$KIND" = all ]; then
+            echo "插件产物: $ROOT/build/deploy/plugins-<kind>-$ARCH"
+        else
+            echo "插件产物: $ROOT/build/deploy/plugins-$KIND-$ARCH"
+        fi
         exit 0
     fi
 fi
@@ -201,7 +211,7 @@ PKG_ENV=(
     RTUNNEL_PKG_AGENT="$BUILD_DIR/bin/rtunnel-agent-noweb"
     RTUNNEL_PKG_AGENT_WEB="$BUILD_DIR/bin/rtunnel-agent"
     RTUNNEL_PKG_HELPER="$BUILD_DIR/bin/rtunnel-agent-root"
-    RTUNNEL_PKG_PLUGINS="$ROOT/build/deploy/plugins-$ARCH/plugins"
+    RTUNNEL_PKG_PLUGINS="$ROOT/build/deploy/plugins-agent-$ARCH/plugins"
 )
 if [ "$COMPONENT" = all ] || [ "$COMPONENT" = agent ]; then
     PKG_ENV+=(RTUNNEL_REQUIRE_WEB=1)

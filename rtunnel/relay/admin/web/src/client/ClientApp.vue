@@ -44,6 +44,9 @@
           <el-menu-item index="channels">
             <el-icon><Connection /></el-icon><span>通道</span>
           </el-menu-item>
+          <el-menu-item index="plugins">
+            <el-icon><Box /></el-icon><span>插件</span>
+          </el-menu-item>
           <el-menu-item index="settings">
             <el-icon><Setting /></el-icon><span>设置</span>
           </el-menu-item>
@@ -95,6 +98,7 @@
             @open="openDevice"
             @settings="go('settings')"
           />
+          <PluginsPage v-else-if="page === 'plugins'" />
           <SettingsPage v-else-if="page === 'settings'" :status="status" @reload="load" />
         </main>
       </section>
@@ -107,11 +111,12 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 import { text, fmtUptime } from '@/shared/utils.js'
 import { ElMessage } from 'element-plus'
-import { ArrowLeft, Connection, Monitor, Setting } from '@element-plus/icons-vue'
+import { ArrowLeft, Box, Connection, Monitor, Setting } from '@element-plus/icons-vue'
 import { api, getToken, setToken } from './api.js'
 import DevicesPage from './pages/DevicesPage.vue'
 import DevicePage from './pages/DevicePage.vue'
 import ChannelsPage from './pages/ChannelsPage.vue'
+import PluginsPage from './pages/PluginsPage.vue'
 import SettingsPage from './pages/SettingsPage.vue'
 
 const page = ref('devices')
@@ -130,6 +135,7 @@ const titles = {
   devices: '设备',
   device: '设备详情',
   channels: '通道',
+  plugins: '插件',
   settings: '设置',
 }
 const pageTitle = computed(() => titles[page.value] || '')

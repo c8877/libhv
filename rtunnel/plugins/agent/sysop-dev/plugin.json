@@ -1,0 +1,11 @@
+{
+  "id": "sysop-dev",
+  "kind": "agent",
+  "name": "外设",
+  "version": "1.5.7",
+  "arch": "all",
+  "description": "USB、GPIO、Wi-Fi、4G、蓝牙、I2C、SPI、串口配置与控制台",
+  "host_min": "1.5.0",
+  "default_enabled": true,
+  "changelog": "初始化时从宿主取当前 helper 指纹，升级 agent/root helper 后不再误报「辅助程序不兼容」；ABI 3 / kind=agent 统一插件框架"
+}

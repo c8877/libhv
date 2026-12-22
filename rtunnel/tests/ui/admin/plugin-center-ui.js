@@ -5,7 +5,10 @@ const fs = require('fs')
 const path = require('path')
 const h = require('../lib/harness')
 
-const SO = path.resolve(__dirname, '../../../../build/plugins/sysop-host/libsysop-host.so')
+const SO = process.env.PLUGIN_SO || [
+  path.resolve(__dirname, '../../../../build/rtunnel-x86_64-release-dynamic/plugins/agent/sysop-host/libsysop-host.so'),
+  path.resolve(__dirname, '../../../../build/plugins/sysop-host/libsysop-host.so'),
+].find((x) => fs.existsSync(x)) || ''
 const VER = '9.9.8'
 
 ;(async () => {
@@ -21,11 +24,11 @@ const VER = '9.9.8'
   const created = []
   const ensureVersion = async (v) => {
     if (!fs.existsSync(SO)) return false
-    const dir = 'plugins/_incoming/uicenter' + v.replace(/\./g, '')
+    const dir = 'plugins/_incoming/agent/uicenter' + v.replace(/\./g, '')
     await api('post', '/api/v1/plugins/upload/libsysop-host.so?dir=' + encodeURIComponent(dir),
       fs.readFileSync(SO))
     const c = await (await api('post', '/api/v1/plugins/commit', {
-      id: 'sysop-host', version: v, arch: 'x86_64', dir, name: 'libsysop-host.so',
+      kind: 'agent', id: 'sysop-host', version: v, arch: 'x86_64', dir, name: 'libsysop-host.so',
       label: '主机与系统（测试）', description: '插件中心布局用例', changelog: 'ui ' + v,
       doc: '# 主机与系统\n\n| op | 权限 |\n|---|---|\n| `host` | 读 |\n',
     })).json()
@@ -68,6 +71,17 @@ const VER = '9.9.8'
   // 两个页签的表格同时存在于 DOM（非活动页 display:none），必须只看可见的那张
   const heads = (await p.locator('.plg-table:visible th').allInnerTexts()).map((x) => x.trim())
   h.check('桌面仓库表列齐全', ['插件', '版本', '大小', '更新时间', '说明', '操作'].every((x) => heads.includes(x)), heads)
+  const kindTabs = (await p.locator('.plg-kind-tabs > .el-tabs__header .el-tabs__item').allInnerTexts()).map((x) => x.trim())
+  h.check('插件中心按类型分页签', ['Agent 插件', 'Relay 插件', 'Client 插件'].every((x) => kindTabs.includes(x)), kindTabs)
+  await p.locator('.plg-kind-tabs > .el-tabs__header .el-tabs__item', { hasText: 'Relay 插件' }).click()
+  await p.waitForTimeout(800)
+  const relayHeads = (await p.locator('.plg-table:visible th').allInnerTexts()).map((x) => x.trim())
+  h.check('Relay 插件页有当前 relay 列', relayHeads.includes('当前 relay'), relayHeads)
+  h.check('Relay 页签记住在 URL', new URL(p.url()).hash.includes('tab=relay'), p.url())
+  await p.locator('.plg-kind-tabs > .el-tabs__header .el-tabs__item', { hasText: 'Client 插件' }).click()
+  await p.waitForTimeout(800)
+  await p.locator('.plg-kind-tabs > .el-tabs__header .el-tabs__item', { hasText: 'Agent 插件' }).click()
+  await p.waitForTimeout(800)
   const repoRows = await p.locator('.plg-table:visible tbody tr').count()
   h.check('仓库列出插件', repoRows > 0, repoRows)
   const firstRow = p.locator('.plg-table:visible tbody tr').first()
@@ -115,7 +129,7 @@ const VER = '9.9.8'
   await mRow.locator('button', { hasText: '个版本' }).click()
   await p.waitForTimeout(1200)
   h.check('版本入口跳到详情页',
-    new URL(p.url()).hash.includes('/plugins/sysop-host'), p.url())
+    new URL(p.url()).hash.includes('/plugins/agent/sysop-host'), p.url())
   await p.waitForSelector('.pd-tabs', { timeout: 20000 })
   const pdRows = await p.locator('.pd-table:visible tbody tr').count()
   h.check('详情页列出全部版本', pdRows >= 1, pdRows)
@@ -163,20 +177,20 @@ const VER = '9.9.8'
   await p.setViewportSize({ width: 1440, height: 1000 })
   await openCenter('repo')
   const before = await p.locator('.plg-table:visible tbody tr').count()
-  await p.locator('.repo-q input').fill('sysop')
+  await p.locator('.repo-q input:visible').fill('sysop')
   await p.waitForTimeout(500)
   h.check('搜索按名称/ID 过滤', (await p.locator('.plg-table:visible tbody tr').count()) === before, before)
-  await p.locator('.repo-q input').fill('zzz-nothing')
+  await p.locator('.repo-q input:visible').fill('zzz-nothing')
   await p.waitForTimeout(500)
   h.check('搜索无结果给空态', /没有匹配的插件/.test(await p.locator('.plg-table:visible').innerText()), '')
-  await p.locator('.repo-q input').fill('')
+  await p.locator('.repo-q input:visible').fill('')
   await p.waitForTimeout(500)
 
   // 勾选 → 批量部署：对话框列出所选插件、动作里没有危险项
   await p.locator('.plg-table:visible tbody tr .el-checkbox').first().click()
   await p.waitForTimeout(300)
-  h.check('勾选后出现批量入口', (await p.locator('.plg-repo-bar button', { hasText: '批量部署' }).count()) === 1, '')
-  await p.locator('.plg-repo-bar button', { hasText: '批量部署' }).click()
+  h.check('勾选后出现批量入口', (await p.locator('.plg-repo-bar:visible button', { hasText: '批量部署' }).count()) === 1, '')
+  await p.locator('.plg-repo-bar:visible button', { hasText: '批量部署' }).click()
   await p.waitForSelector('.el-dialog:visible', { timeout: 8000 })
   await p.waitForTimeout(600)
   const bdText = (await p.locator('.el-dialog:visible').innerText()).replace(/\s+/g, ' ')
@@ -241,7 +255,7 @@ const VER = '9.9.8'
     }
     await api('post', '/api/v1/plugins/deploy',
       { action: 'delete_version', id: 'sysop-host', version: v, devids: [h.DEV] })
-    await api('delete', '/api/v1/plugins/sysop-host?version=' + v + '&arch=x86_64')
+    await api('delete', '/api/v1/plugins/agent/sysop-host?version=' + v + '&arch=x86_64')
   }
   await b.close()
   h.finish()

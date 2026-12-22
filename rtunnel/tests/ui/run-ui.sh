@@ -36,6 +36,7 @@ SUITES=(
   admin/proc-net
   admin/plugins
   admin/plugin-center-ui
+  admin/plugin-center-kinds
   admin/plugin-detail
   admin/plugins-cards
   admin/plugin-platform
@@ -393,7 +394,25 @@ curl -fsS -b "$T/cookie" -X PUT -H 'Content-Type: application/json' \
   -d "{\"ids\":[$CGID]}" \
   "http://127.0.0.1:$AP/api/v1/client-accounts/$CACC/perm-groups" >/dev/null
 sleep 0.5
+# 客户端插件目录按测试实例隔离，并准备 client-netprobe 安装包供控制台上传安装用例使用
+UI_CLIENT_PLUGIN_DIR="$T/client-plugins"
+mkdir -p "$UI_CLIENT_PLUGIN_DIR"
+CLIENT_PLUGIN_SRC=""
+for cand in \
+  "$(cd "$BIN/.." && pwd)/plugins/client/client-netprobe" \
+  "$ROOT/build/deploy/plugins-client-x86_64/plugins/client/client-netprobe" \
+  "$ROOT/build/deploy/plugins-client-armv7l/plugins/client/client-netprobe" \
+  "$ROOT/build/rtunnel-x86_64-release-dynamic/plugins/client/client-netprobe" \
+  "$ROOT/build/rtunnel-x86_64-release-dynamic/plugins/client/client-netprobe/plugins/client/client-netprobe"; do
+  if [ -f "$cand/libclient-netprobe.so" ] && [ -f "$cand/plugin.json" ]; then CLIENT_PLUGIN_SRC="$cand"; break; fi
+done
+UI_CLIENT_PLUGIN_PKG=""
+if [ -n "$CLIENT_PLUGIN_SRC" ]; then
+  UI_CLIENT_PLUGIN_PKG="$T/client-netprobe.tar.gz"
+  tar -czf "$UI_CLIENT_PLUGIN_PKG" -C "$CLIENT_PLUGIN_SRC" libclient-netprobe.so plugin.json README.md
+fi
 "$BIN/rtunnel-client" --web "127.0.0.1:$CP" --web-token uitok --db "$T/client.db" \
+  --plugin-dir "$UI_CLIENT_PLUGIN_DIR" \
   >"$T/client.log" 2>&1 &
 CLIENT_PID=$!
 for _ in $(seq 1 50); do
@@ -437,6 +456,8 @@ PY
 # ---- 跑用例 --------------------------------------------------------------
 export A="http://127.0.0.1:$AP"
 export UI_FILES="$T/files"
+export UI_CLIENT_PLUGIN_PKG
+export UI_CLIENT_PLUGIN_DIR
 export L="http://127.0.0.1:$LP"
 export LTOK=uitokloc
 export C="http://127.0.0.1:$CP"

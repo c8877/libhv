@@ -152,29 +152,37 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - 上传文件仓库用 `deploy/publish.sh`（rtunnel-client + atk）；令牌放 `ATK_FILE`（0600），不要写进脚本或仓库，需要新的就直接开口要。
 - 汇报只说结果：版本、服务状态、隧道是否 ESTAB、线程/RSS。不要复述步骤清单。
 
-## 设备插件（rtunnel/agent/plugin）
+## 插件框架（rtunnel/plugin + rtunnel/plugins/<kind>/<id>）
 
-- ABI 在 `agent/plugin/rt_plugin.h`：插件只依赖 libc，导出 `rt_plugin_entry/invoke/free`；
+- 统一插件框架 ABI 3：头文件 `rtunnel/plugin/rt_plugin.h`，通用运行时
+  `rtunnel/plugin/plugin_host.cpp`（命名空间 `rtplug`，`kind` ∈ `agent`/`relay`/`client`）。
+  三个宿主都是同一份生命周期/安装/加载/空闲回收代码，只注入不同的 `rt_host_api` 能力：
+  agent 薄壳在 `agent/plugin/plugin_manager.cpp`（`rtplug::initAgent` 注入 root_call/stream/helper_id），
+  relay 在 `relay/plugin_host.*`，client 在 `client/client_plugin_host.*`。
+  插件源码统一放 `rtunnel/plugins/<kind>/<id>/`，不再新建 `agent/plugins`。
+- 插件只依赖 libc，导出 `rt_plugin_entry/invoke/free`；
   不链接 libhv、不共享 C++ 类型，跨边界只传 JSON 字符串；op 一律返回 `{ok, data}` 信封
   （schema 卡片按 `r.data` 取数）。改 ABI 只增字段，按 `size` 兼容。
-- 插件的 `rt_plugin_invoke` 一律用 `agent/plugin/rt_plugin_json.hpp` 的
+- 插件的 `rt_plugin_invoke` 一律用 `rtunnel/plugin/rt_plugin_json.hpp` 的
   `RT_PLUGIN_INVOKE(runFn, err_text)` 生成：参数解析、`malloc` 应答、异常兜底只有这一份，
   插件里只写 `runPlugin(op, params)` 分派。不要再写 `dupStr`/`dupJson` 之类的应答函数。
 - 插件用 `-fvisibility=hidden` + `-static-libstdc++` 构建，只导出三个 C 符号；否则插件里的
   `rtsysop::run` 会被 agent 的同名桥接符号抢占（表现为无限递归）。
-- 插件接入统一在 `rtunnel/CMakeLists.txt` 调一次 `rtunnel_add_plugin(<id> [额外源文件] [LIBS ...])`：
-  它收集 `agent/plugins/<id>/*.cpp`、固定 `-Os`（非 Debug）+ `-Wl,--gc-sections`、
+- 插件接入统一在 `rtunnel/CMakeLists.txt` 调一次 `rtunnel_add_plugin(<kind> <id> [额外源文件] [LIBS ...])`：
+  它收集 `rtunnel/plugins/<kind>/<id>/*.cpp`、固定 `-Os`（非 Debug）+ `-Wl,--gc-sections`、
   `-fvisibility=hidden`、复制 `plugin.json/README.md` 并登记聚合目标 `rtunnel-plugins`；
   漏调用会在配置期报错。`plugin.json` 是元数据唯一来源（id/name/version/description/arch），
   配置期生成 `plugin_meta_generated.h`，插件 `kDesc` 引用 `rt_plugin_meta_<id>` 里的字段，
   不要再手写第二份字符串；`build_mp135.sh` 也只构建 `rtunnel-plugins`。
-- 插件产物统一走 `rtunnel/deploy/build.sh --component plugin --arch <x86_64|armv7l>`（底层调
-  `build_plugins.sh` 做 strip + 校验导出符号/架构/libhv 依赖），产物在
-  `build/deploy/plugins-<arch>/`；`build.sh --component all/agent` 也会顺带收集；`package_agent.sh`
-  按架构自动选这个目录（`RTUNNEL_PKG_PLUGINS` 仅用于覆盖），并核对插件架构一致。
+- 插件产物统一走 `rtunnel/deploy/build.sh --component plugin --kind <agent|relay|client> --arch <x86_64|armv7l>`
+  （底层调 `build_plugins.sh` 做 strip + 校验导出符号/架构/libhv 依赖），产物在
+  `build/deploy/plugins-<kind>-<arch>/`（包内 `plugins/<kind>/<id>/` + `manifest.json`）；
+  `build.sh --component all/agent` 也会顺带收集；`package_agent.sh` 按架构自动选
+  `plugins-agent-<arch>/plugins`（`RTUNNEL_PKG_PLUGINS` 仅用于覆盖），agent 包内布局
+  `plugins/agent/<id>/`，装到 `$PREFIX/plugins/agent/`，`agent_main.cpp` 同时兜底旧 `plugins/<id>`。
   发布统一用 `rtunnel-client plugin <publish|list|get|doc|download|delete|deploy|jobs|cancel>`
-  （`deploy/publish.sh --component plugin --arch <arch>` 与 `deploy/publish_plugins.sh` 是参数薄壳，
-  `publish.sh --component all` 也顺带发布已构建的插件；插件版本取 `plugin.json`，不带 `--version`）：`plugin publish` 走 `/api/v1/plugins/upload/:name`
+  （`deploy/publish.sh --component plugin --kind <kind> --arch <arch>` 与 `deploy/publish_plugins.sh` 是参数薄壳，
+  `publish.sh --component all` 也顺带发布已构建的三类插件；插件版本取 `plugin.json`，不带 `--version`）：`plugin publish` 走 `/api/v1/plugins/upload/:name`
   + `upload-status` 分片续传并 `commit`，只要求 `plugin.write`，不再需要 `repo.write`；
   别在脚本/页面里另写裸 curl，也不要再走 `repo put` 上传插件。
 - 系统运维拆成 6 个功能插件（sysop-host/proc/svc/sec/net/dev），op→分组的唯一映射在
@@ -189,7 +197,7 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   `SCAN_REQ`/`NMAP_REQ` 帧；「接入」是管理台的 client 动作（打开部署对话框），
   已登记状态由结果表 `result_table.known` 在管理台标注。
   进程信号仍走 `sysop-proc` 的 `proc_signal`。
-- 生命周期在 `agent/plugin/plugin_manager.cpp`：版本目录
+- 生命周期在 `rtunnel/plugin/plugin_host.cpp`（agent 薄壳 `agent/plugin/plugin_manager.cpp` 委托它）：版本目录
   `<primary>/<id>/versions/<ver>/`、`current` 软链、状态文件记 enabled/active/previous；
   现场版本只保留最新 3 个（当前/上一个始终保留），安装与启动扫描自动删旧目录；
   支持 install(tar.gz/so)、enable/unload/reload/activate/rollback/delete_version/delete。
@@ -211,7 +219,7 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
   `loaded` 只是「此刻在内存里」，「已加载 / 空闲待命 / 已停用」三态别再显示成「未加载」。
 - 宿主 API（`rt_host_api`）必须是进程级静态对象：插件会在 init 里存下指针，
   之后在后台线程/定时器里继续用 `log` / `data_dir`。返回栈上的局部变量会让插件
-  跳到栈上（ASan: PC in stack），`plugin_manager.cpp` 的 `hostApi()` 就是为此。
+  跳到栈上（ASan: PC in stack），`plugin_host.cpp` 的 `hostApi()` 就是为此。
   插件状态保存也要逐条持锁读 `info`/`versions`，否则 reload 与页面取信息并发时是数据竞争。
 - 插件界面用 JSON schema（`table/form/kv/text/actions/stream/tree`），前端由
   `components/PluginView.vue` + `components/plugin/PluginCards.vue` 渲染；不要为单个插件
@@ -223,7 +231,11 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - 插件管理走 `plugin_list/schema/doc/versions/call/call_write/install/load/enable/unload/
   uninstall/reload/rollback/activate/delete_version/delete/batch`；安装只接受 `file_dir`
   或 `/tmp` 下的本地文件，先上传再安装。管理台权限 `device.plugin.read/write`，写动作必须审计。
-- relay 插件平台在 `relay/admin/backend/plugins/`：仓库 `plugins/<id>/<ver>/<arch>/`，
+- 插件中心（管理台 `/#/plugins`，页签 Agent/Relay/Client）统一管理三类插件仓库与版本：接口
+  `/api/v1/plugins?kind=&/api/v1/plugins/<kind>/:id...`（仓库 `plugins/<kind>/<id>/<ver>/<arch>/`），
+  `/api/v1/relay-plugins`（本 relay 已装/加载状态、schema/doc、call、install、action），
+  client 本地控制台 `/api/v1/plugins*` 与 CLI `rtunnel-client client-plugin ...`。
+  relay 插件平台在 `relay/admin/backend/plugins/`：仓库 `plugins/<kind>/<id>/<ver>/<arch>/`，
   入库时生成 `plugin.json`/`README.md`/tar.gz；批量部署写 `tasks(kind='plugin')`，
   调度器推 tar.gz 到设备 `plugins/stage/` 再调 `plugin_install`。权限 `plugin.read/write`。
   上传只能用 `plugins/_incoming/`（`.` 开头的目录会被仓库路径校验拒绝）。
@@ -311,4 +323,3 @@ GitHub Actions (`.github/workflows/CI.yml`): builds and tests on Linux (with Ope
 - 表单里的 ✦ 只写 `form-key`：字段、提示词、示例句子都在 `ai_form_prompts`（页面 `/#/ai-forms` 可改），写回用 `shared/ai-assist.js` 的 `applyAssist`。**改提示词或加表单后跑 `npm run check:ui`（内含 check:ai-forms）**，再按 `rtunnel/tests/ai/README.md` 跑一次评测；高风险表单的值由 `backend/ai/ai_form_rules.cpp` 兜底校验，别只靠提示词。
 - 助手不允许“问死”：没有查询工具也要能回答能力问题；工具轮次不是固定 4 轮（24 轮 + 180s 预算），无论怎么截断都要有收尾回答，且不能让用户自己拆问题。
 - 顶部品牌区（侧栏 logo、手机页头 `brand-mini`）都要能点回首页，新增布局时别把这条去掉。
-

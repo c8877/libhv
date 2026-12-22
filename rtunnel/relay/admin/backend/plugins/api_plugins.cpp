@@ -1,6 +1,6 @@
 // 插件平台 API：包仓库（列表/详情/文档/下载/删除/入库）与批量部署。
 //
-// 仓库按 plugins/<id>/<version>/<arch>/ 存放，设备侧安装由调度器逐设备推送
+// 仓库按 plugins/<kind>/<id>/<version>/<arch>/ 存放（kind=agent/relay/client），设备侧安装由调度器逐设备推送
 // （见 plugin_scheduler.cpp）。这里只做校验、落库和审计。
 #include "core/admin_server.hpp"
 #include "core/api_reply.hpp"
@@ -31,8 +31,9 @@ json versionJson(const pluginrepo::Pkg& p) {
     v["size"] = p.size;
     v["sha256"] = p.sha256;
     v["mtime_ms"] = p.mtime_ms;
+    v["kind"] = p.kind;
     v["doc"] = !p.doc_rel.empty();
-    v["download"] = "/api/v1/plugins/" + p.id + "/download?version=" + p.version + "&arch=" + p.arch;
+    v["download"] = "/api/v1/plugins/" + p.kind + "/" + p.id + "/download?version=" + p.version + "&arch=" + p.arch;
     if (!p.changelog.empty()) v["changelog"] = p.changelog;
     return v;
 }
@@ -62,11 +63,24 @@ bool readFileAll(const std::string& path, std::string& out, std::string& err, si
 // 插件包上传：先落到 plugins/_incoming/<id>/，再由 /plugins/commit 收进版本目录。
 // 复用文件仓库的分片协议（?append=1&upload=..&offset=..、?finalize=1），但只允许写
 // 这个固定前缀，避免 plugin.write 变成任意文件写入。
+bool validPluginIncomingDir(const std::string& dir) {
+    if (dir.size() > 64 || dir.find("..") != std::string::npos || !adminValidRepoPath(dir)) return false;
+    const std::string prefix = "plugins/_incoming/";
+    if (dir.compare(0, prefix.size(), prefix) != 0) return false;
+    std::string rest = dir.substr(prefix.size());
+    size_t slash = rest.find('/');
+    if (slash == std::string::npos || slash == 0 || slash + 1 >= rest.size()) return false;
+    std::string kind = rest.substr(0, slash);
+    std::string sub = rest.substr(slash + 1);
+    if (!pluginrepo::validKind(kind)) return false;
+    if (sub.find('/') != std::string::npos) return false;
+    return true;
+}
+
 void handlePluginUpload(const AdminDeps& d, const HttpContextPtr& ctx, const std::string& role) {
     std::string dir = urlDecode(ctx->param("dir"));
-    if (dir.rfind("plugins/_incoming/", 0) != 0 || dir.size() > 64 ||
-        dir.find("..") != std::string::npos || !adminValidRepoPath(dir)) {
-        apiBad(ctx, "上传目录不合法");
+    if (!validPluginIncomingDir(dir)) {
+        apiBad(ctx, "上传目录不合法（应为 plugins/_incoming/<agent|relay|client>/<随机目录>）");
         return;
     }
     std::string abs;
@@ -79,9 +93,8 @@ void handlePluginUpload(const AdminDeps& d, const HttpContextPtr& ctx, const std
 
 int handlePluginUploadStatus(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string dir = urlDecode(ctx->param("dir"));
-    if (dir.rfind("plugins/_incoming/", 0) != 0 || dir.size() > 64 ||
-        dir.find("..") != std::string::npos || !adminValidRepoPath(dir)) {
-        apiBad(ctx, "上传目录不合法");
+    if (!validPluginIncomingDir(dir)) {
+        apiBad(ctx, "上传目录不合法（应为 plugins/_incoming/<agent|relay|client>/<随机目录>）");
         return (int)ctx->response->status_code;
     }
     return adminUploadStatus(d, ctx);
@@ -90,24 +103,31 @@ int handlePluginUploadStatus(const AdminDeps& d, const HttpContextPtr& ctx) {
 } // namespace
 
 void handlePluginRepoList(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string kind = ctx->param("kind");
+    if (!kind.empty() && !pluginrepo::validKind(kind)) {
+        apiBad(ctx, "kind 只能是 agent/relay/client");
+        return;
+    }
     std::vector<pluginrepo::Pkg> all;
     std::string err;
-    if (!pluginrepo::list(d.cfg->file_dir, all, err)) {
+    if (!pluginrepo::list(d.cfg->file_dir, all, err, kind)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err);
         return;
     }
-    // 按 id 聚合，版本按时间倒序
+    // 按 kind + id 聚合，版本号倒序
     json items = json::array();
     json cur;
-    std::string cur_id;
+    std::string cur_key;
     auto flush = [&]() {
-        if (!cur_id.empty()) items.push_back(cur);
+        if (!cur_key.empty()) items.push_back(cur);
         cur = json::object();
     };
     for (auto& p : all) {
-        if (p.id != cur_id) {
+        std::string key = p.kind + "/" + p.id;
+        if (key != cur_key) {
             flush();
-            cur_id = p.id;
+            cur_key = key;
+            cur["kind"] = p.kind;
             cur["id"] = p.id;
             cur["name"] = p.name;
             cur["description"] = p.description;
@@ -120,10 +140,11 @@ void handlePluginRepoList(const AdminDeps& d, const HttpContextPtr& ctx) {
 }
 
 void handlePluginRepoGet(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string kind = ctx->param("kind");
     std::string id = ctx->param("id");
     json out;
     std::string err;
-    if (!pluginrepo::get(d.cfg->file_dir, id, out, err)) {
+    if (!pluginrepo::get(d.cfg->file_dir, kind, id, out, err)) {
         apiNotFound(ctx, err);
         return;
     }
@@ -131,11 +152,12 @@ void handlePluginRepoGet(const AdminDeps& d, const HttpContextPtr& ctx) {
 }
 
 void handlePluginRepoDoc(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string kind = ctx->param("kind");
     std::string id = ctx->param("id");
     std::string version = ctx->param("version");
     std::string arch = ctx->param("arch");
     std::string err;
-    std::string doc = pluginrepo::readDoc(d.cfg->file_dir, id, version, arch, err);
+    std::string doc = pluginrepo::readDoc(d.cfg->file_dir, kind, id, version, arch, err);
     if (!err.empty() && doc.empty()) {
         apiNotFound(ctx, err);
         return;
@@ -145,17 +167,24 @@ void handlePluginRepoDoc(const AdminDeps& d, const HttpContextPtr& ctx) {
 }
 
 void handlePluginRepoDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string kind = ctx->param("kind");
     std::string id = ctx->param("id");
     std::string version = ctx->param("version");
     std::string arch = ctx->param("arch");
     pluginrepo::Pkg p;
     std::string err;
-    if (!pluginrepo::find(d.cfg->file_dir, id, version, arch, p, err)) {
+    if (!pluginrepo::find(d.cfg->file_dir, kind, id, version, arch, p, err)) {
         apiNotFound(ctx, err);
         return;
     }
+    bool want_pkg = ctx->param("pkg") == "1";
+    std::string rel = want_pkg ? p.pkg_rel : p.so_rel;
+    if (want_pkg && rel.empty()) {
+        apiNotFound(ctx, "仓库里缺少该版本的 tar.gz 安装包");
+        return;
+    }
     std::string abs;
-    if (!adminRepoPath(d.cfg->file_dir, p.so_rel, abs)) {
+    if (!adminRepoPath(d.cfg->file_dir, rel, abs)) {
         apiBad(ctx, "仓库路径不合法");
         return;
     }
@@ -164,29 +193,38 @@ void handlePluginRepoDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiNotFound(ctx, err);
         return;
     }
-    ctx->response->content_type = APPLICATION_OCTET_STREAM;
+    ctx->response->content_type = want_pkg ? APPLICATION_GZIP : APPLICATION_OCTET_STREAM;
     ctx->response->headers["Content-Disposition"] =
-        "attachment; filename=\"lib" + id + ".so\"";
+        "attachment; filename=\"" +
+        (want_pkg ? id + "-" + p.version + "-" + p.arch + ".tar.gz" : "lib" + id + ".so") + "\"";
+    if (want_pkg && !p.pkg_sha256.empty()) ctx->response->headers["X-Package-Sha256"] = p.pkg_sha256;
     ctx->send(body);
 }
 
 void handlePluginRepoDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
+    std::string kind = ctx->param("kind");
     std::string id = ctx->param("id");
     std::string version = ctx->param("version");
     std::string arch = ctx->param("arch");
     std::string err;
-    if (!pluginrepo::remove(d.cfg->file_dir, id, version, arch, err)) {
+    if (!pluginrepo::remove(d.cfg->file_dir, kind, id, version, arch, err)) {
         apiBad(ctx, err);
         return;
     }
     writeAudit(d, currentActorSnapshot().username, "plugin.write",
-               "delete repo " + id + " " + version + " " + arch);
+               "delete repo " + kind + "/" + id + " " + version + " " + arch);
     apiJson(ctx, json{{"ok", true}});
 }
 
 // 上传落到 plugins/_incoming/<dir>，这里再收进仓库布局。
 void handlePluginCommit(const AdminDeps& d, const HttpContextPtr& ctx) {
     json req = reqBodyObj(ctx);
+    std::string kind = reqStr(req, "kind");
+    if (kind.empty()) kind = "agent";
+    if (!pluginrepo::validKind(kind)) {
+        apiBad(ctx, "kind 只能是 agent/relay/client");
+        return;
+    }
     std::string id = reqStr(req, "id");
     std::string version = reqStr(req, "version");
     std::string arch = reqStr(req, "arch");
@@ -206,19 +244,26 @@ void handlePluginCommit(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     pluginrepo::Pkg p;
     std::string err;
-    if (!pluginrepo::commit(d.cfg->file_dir, id, version, arch, dir, name, label, description,
+    if (!pluginrepo::commit(d.cfg->file_dir, kind, id, version, arch, dir, name, label, description,
                             changelog, doc, p, err)) {
         apiBad(ctx, err);
         return;
     }
     writeAudit(d, currentActorSnapshot().username, "plugin.write",
-               "upload " + id + " " + version + " " + arch + " " + std::to_string(p.size));
+               "upload " + kind + "/" + id + " " + version + " " + arch + " " +
+                   std::to_string(p.size));
     apiJson(ctx, json{{"ok", true}, {"data", versionJson(p)}});
 }
 
 void handlePluginDeploy(const AdminDeps& d, const HttpContextPtr& ctx) {
     json req = reqBodyObj(ctx);
     std::string action = reqStr(req, "action");
+    std::string kind = reqStr(req, "kind");
+    if (kind.empty()) kind = "agent";
+    if (kind != "agent") {
+        apiBad(ctx, "只有 agent 插件支持设备批量部署；relay/client 请走本机插件入口");
+        return;
+    }
     std::string id = reqStr(req, "id");
     std::string version = reqStr(req, "version");
     std::string arch = reqStr(req, "arch");
@@ -254,7 +299,7 @@ void handlePluginDeploy(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string err;
     bool with_file = (action == "install");
     if (with_file) {
-        if (!pluginrepo::find(d.cfg->file_dir, id, version, arch, pkg, err)) {
+        if (!pluginrepo::find(d.cfg->file_dir, "agent", id, version, arch, pkg, err)) {
             apiBad(ctx, err);
             return;
         }
@@ -297,7 +342,7 @@ void handlePluginDeploy(const AdminDeps& d, const HttpContextPtr& ctx) {
         created++;
     }
     writeAudit(d, currentActorSnapshot().username, "plugin.write",
-               "deploy " + action + " " + id + " " + version + " batch=" + batch +
+               "deploy " + action + " agent/" + id + " " + version + " batch=" + batch +
                    " devices=" + std::to_string(created));
     ctx->send(json{{"ok", true},
                    {"data", json{{"batch_id", batch}, {"created", created}, {"skipped", skipped}}}}
@@ -361,14 +406,15 @@ void AdminServer::registerPluginRoutes() {
     onRoute(d, "plugin.read", "GET", "/api/v1/plugins", ::handlePluginRepoList);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugins/jobs", ::handlePluginJobs);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugins/signing-key", ::handlePluginSigningKey);
-    onRoute(d, "plugin.read", "GET", "/api/v1/plugins/:id", ::handlePluginRepoGet);
-    onRoute(d, "plugin.read", "GET", "/api/v1/plugins/:id/doc", ::handlePluginRepoDoc);
-    onRoute(d, "plugin.read", "GET", "/api/v1/plugins/:id/download", ::handlePluginRepoDownload);
+    onRoute(d, "plugin.read", "GET", "/api/v1/plugins/:kind/:id", ::handlePluginRepoGet);
+    onRoute(d, "plugin.read", "GET", "/api/v1/plugins/:kind/:id/doc", ::handlePluginRepoDoc);
+    onRoute(d, "plugin.read", "GET", "/api/v1/plugins/:kind/:id/download",
+            ::handlePluginRepoDownload);
     onRoute(d, "plugin.write", "POST", "/api/v1/plugins/commit", ::handlePluginCommit);
     onRoleRoute(d, "plugin.write", "POST", "/api/v1/plugins/upload/:name", ::handlePluginUpload);
     onRouteAsync(d, "plugin.write", "GET", "/api/v1/plugins/upload-status/:name",
                  ::handlePluginUploadStatus);
-    onRoute(d, "plugin.write", "DELETE", "/api/v1/plugins/:id", ::handlePluginRepoDelete);
+    onRoute(d, "plugin.write", "DELETE", "/api/v1/plugins/:kind/:id", ::handlePluginRepoDelete);
     onRoute(d, "plugin.write", "POST", "/api/v1/plugins/deploy", ::handlePluginDeploy);
     onRoute(d, "plugin.write", "POST", "/api/v1/plugins/jobs/:id/cancel", ::handlePluginJobCancel);
 }

@@ -1,0 +1,11 @@
+{
+  "id": "sysop-sec",
+  "kind": "agent",
+  "name": "安全",
+  "version": "1.2.12",
+  "arch": "all",
+  "description": "防火墙规则、账号列表与锁定、口令校验",
+  "host_min": "1.5.0",
+  "default_enabled": true,
+  "changelog": "初始化时从宿主取当前 helper 指纹，升级 agent/root helper 后不再误报「辅助程序不兼容」；ABI 3 / kind=agent 统一插件框架"
+}

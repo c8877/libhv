@@ -79,6 +79,7 @@ private:
     void        registerCertRoutes();         // api_certs.cpp
     void        registerDeployRoutes();       // deploy/api_deploy_routes.cpp
     void        registerPluginRoutes();       // plugins/api_plugins.cpp
+    void        registerRelayPluginRoutes();  // plugins/api_relay_plugins.cpp
     void        registerDeviceRoutes();       // api_agents.cpp
     void        registerDistRoutes();         // api_dist.cpp
     void        registerTaskRoutes();       // ops/api_tasks.cpp
@@ -137,6 +138,7 @@ private:
 
     // 任务阶段表：start() 里按「批次 -> 行级」顺序注册
     TaskEngine task_engine_;
+    long long  relay_plugin_reap_ms_ = 0;   // relay 插件空闲回收上次检查时间
 
     // 常驻后台 worker：统一受 stop() 管理，避免 detached 线程在析构后访问 this
     std::vector<std::thread> workers_;

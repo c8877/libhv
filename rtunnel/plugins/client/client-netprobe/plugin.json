@@ -1,0 +1,11 @@
+{
+  "id": "client-netprobe",
+  "kind": "client",
+  "name": "网络探测",
+  "version": "1.0.0",
+  "arch": "all",
+  "description": "从本机 client 做 TCP/HTTP 连通性探测",
+  "host_min": "1.6.0",
+  "default_enabled": true,
+  "changelog": "首个版本"
+}

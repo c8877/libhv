@@ -115,6 +115,7 @@ public:
     // 本地 Web 控制台（--web）。只监听回环地址；非回环必须配 --web-token。
     char        web_spec[256] = {0};
     char        web_token[128] = {0};
+    std::string plugin_dir;            // --plugin-dir：客户端插件目录（缺省 ~/.rtunnel/plugins）
     hio_t*      socks_io = nullptr;    // socks5 监听句柄（运行时可开关）
     uint64_t    socks_since_ms_ = 0;
     long long   start_time = 0;

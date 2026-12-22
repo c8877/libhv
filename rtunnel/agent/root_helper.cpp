@@ -3,7 +3,7 @@
 // 这里只做 socket 连接、协议帧与探测；具体 op 由 sysop 实现（helper 静态链接，
 // agent 侧经插件提供）。抽出来是为了让核心、helper、sysop 插件共用一份。
 #include "root_helper.hpp"
-#include "agent/plugin/rt_plugin.h"
+#include "plugin/rt_plugin.h"
 #include <cstddef>
 
 #include "sysop_service.hpp"

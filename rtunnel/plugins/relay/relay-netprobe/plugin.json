@@ -1,0 +1,11 @@
+{
+  "id": "relay-netprobe",
+  "kind": "relay",
+  "name": "网络探测",
+  "version": "1.0.0",
+  "arch": "all",
+  "description": "从 relay 侧做 TCP/HTTP 连通性探测",
+  "host_min": "1.6.0",
+  "default_enabled": true,
+  "changelog": "首个版本"
+}

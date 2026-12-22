@@ -4,11 +4,11 @@
 // plugin.read / plugin.write（发布只要求 plugin.write，不再绕道文件仓库的 repo.write）。
 //
 // 复用的服务端接口：
-//   GET    /api/v1/plugins
-//   GET    /api/v1/plugins/:id
-//   GET    /api/v1/plugins/:id/doc?version=&arch=
-//   GET    /api/v1/plugins/:id/download?version=&arch=
-//   DELETE /api/v1/plugins/:id?version=&arch=
+//   GET    /api/v1/plugins?kind=
+//   GET    /api/v1/plugins/:kind/:id
+//   GET    /api/v1/plugins/:kind/:id/doc?version=&arch=
+//   GET    /api/v1/plugins/:kind/:id/download?version=&arch=
+//   DELETE /api/v1/plugins/:kind/:id?version=&arch=
 //   POST   /api/v1/plugins/upload/:name?dir=plugins/_incoming/<dir>[&append=1&offset=N|&finalize=1]
 //   GET    /api/v1/plugins/upload-status/:name?dir=...&upload=UID
 //   POST   /api/v1/plugins/commit
@@ -38,6 +38,7 @@ namespace {
 
 struct PluginOpts : ClientHttpOpts {
     std::string sub;
+    std::string kind;
     std::string id;
     std::string ids;
     std::string version;
@@ -65,15 +66,15 @@ void usage() {
         "用法: rtunnel-client plugin <子命令> --rt URL [--atk-file F | --atk T] [选项]\n"
         "\n"
         "子命令:\n"
-        "  list                         列出插件仓库（--json 输出原始 JSON）\n"
-        "  get --id ID                  查看插件信息与全部版本（--json）\n"
-        "  doc --id ID [--version V --arch A] [--out F]\n"
+        "  list [--kind K]              列出插件仓库（kind 缺省=全部；--json 输出原始 JSON）\n"
+        "  get --id ID [--kind K]       查看插件信息与全部版本（--json，kind 缺省 agent）\n"
+        "  doc --id ID [--kind K] [--version V --arch A] [--out F]\n"
         "                               查看/保存插件说明（Markdown）\n"
-        "  download --id ID [--version V --arch A] [--out F]\n"
+        "  download --id ID [--kind K] [--version V --arch A] [--out F]\n"
         "                               下载插件 .so（同架构缺省取最新版本）\n"
-        "  delete --id ID --version V --arch A\n"
+        "  delete --id ID --version V --arch A [--kind K]\n"
         "                               删除仓库里的某个版本\n"
-        "  publish --build-dir DIR [--arch A] [--ids a,b] [--version V]\n"
+        "  publish --build-dir DIR [--kind K] [--arch A] [--ids a,b] [--version V]\n"
         "          [--deploy dev1,dev2] [--dry] [--force] [--allow-unstripped]\n"
         "                               上传并入库 build_plugins.sh 产物，可顺便批量安装\n"
         "  deploy --id ID [--version V] [--arch A] --devices dev1,dev2 [--action install]\n"
@@ -131,6 +132,14 @@ bool readFileText(const std::string& path, std::string& out) {
     std::ifstream f(path, std::ios::binary);
     if (!f) return false;
     out.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    return true;
+}
+
+
+bool clientIsDir(const std::string& path) {
+    DIR* d = opendir(path.c_str());
+    if (!d) return false;
+    closedir(d);
     return true;
 }
 
@@ -213,31 +222,57 @@ bool elfHasSymtab(const std::string& path) {
     return has;
 }
 
-bool splitBuildDir(const PluginOpts& o, std::vector<std::string>& ids, std::string& arch,
-                   std::string& err) {
+bool splitBuildDir(const PluginOpts& o, std::string& kind, std::vector<std::string>& ids,
+                   std::string& arch, std::string& err) {
     arch = o.arch;
+    kind = o.kind == "all" ? std::string() : o.kind;
+    std::string mf_kind;
     if (!o.build_dir.empty()) {
         std::string manifest, txt;
         manifest = o.build_dir + "/manifest.json";
         if (readFileText(manifest, txt)) {
             json mf = json::parse(txt, nullptr, false);
-            if (!mf.is_discarded() && mf.is_object() && arch.empty())
-                arch = mf.value("arch", std::string());
+            if (!mf.is_discarded() && mf.is_object()) {
+                if (arch.empty()) arch = mf.value("arch", std::string());
+                mf_kind = mf.value("kind", std::string());
+            }
         }
     }
     if (arch.empty()) arch = hostArch();
-    if (o.ids.empty() && o.id.empty() && !o.build_dir.empty()) {
-        std::string pdir = o.build_dir + "/plugins";
-        DIR* d = opendir(pdir.c_str());
-        if (!d) { err = "打不开构建产物目录: " + pdir; return false; }
-        struct dirent* de;
-        while ((de = readdir(d)) != nullptr) {
-            std::string id = de->d_name;
-            if (id == "." || id == "..") continue;
-            if (!clientIsFile(pdir + "/" + id + "/plugin.json")) continue;
-            ids.push_back(id);
+    if (!kind.empty() && !mf_kind.empty() && kind != mf_kind) {
+        err = "--kind=" + kind + " 与 manifest.json 的 kind=" + mf_kind + " 不一致";
+        return false;
+    }
+    if (kind.empty()) kind = mf_kind;
+    if (!kind.empty() && kind != "agent" && kind != "relay" && kind != "client") {
+        err = "kind 只能是 agent/relay/client";
+        return false;
+    }
+    // 新布局：build/deploy/plugins-<kind>-<arch>/plugins/<kind>/<id>/；未给 kind 且没有 manifest 时扫描三类目录
+    std::vector<std::string> kinds;
+    if (!kind.empty()) {
+        kinds.push_back(kind);
+    } else {
+        for (auto* k : {"agent", "relay", "client"}) {
+            if (clientIsDir(o.build_dir + "/plugins/" + k)) kinds.push_back(k);
         }
-        closedir(d);
+    }
+    if (kinds.empty()) { err = "找不到插件构建产物（build_plugins.sh 按 kind 输出）"; return false; }
+    kind = kinds.size() == 1 ? kinds[0] : "all";
+    if (o.ids.empty() && o.id.empty()) {
+        for (auto& k : kinds) {
+            std::string pdir = o.build_dir + "/plugins/" + k;
+            DIR* d = opendir(pdir.c_str());
+            if (!d) continue;
+            struct dirent* de;
+            while ((de = readdir(d)) != nullptr) {
+                std::string id = de->d_name;
+                if (id == "." || id == "..") continue;
+                if (!clientIsFile(pdir + "/" + id + "/plugin.json")) continue;
+                ids.push_back(id);
+            }
+            closedir(d);
+        }
         std::sort(ids.begin(), ids.end());
     } else {
         ids = splitComma(o.ids);
@@ -247,8 +282,8 @@ bool splitBuildDir(const PluginOpts& o, std::vector<std::string>& ids, std::stri
     return true;
 }
 
-bool parsePluginJson(const std::string& path, const std::string& want_id, const PluginOpts& o,
-                     json& out, std::string& err) {
+bool parsePluginJson(const std::string& path, const std::string& want_id, const std::string& want_kind,
+                     const PluginOpts& o, json& out, std::string& err) {
     std::string txt;
     if (!readFileText(path, txt)) { err = "读不到 " + path; return false; }
     out = json::parse(txt, nullptr, false);
@@ -261,6 +296,9 @@ bool parsePluginJson(const std::string& path, const std::string& want_id, const 
     if (!o.version.empty()) out["version"] = o.version;
     if (out.value("version", std::string()).empty()) { err = path + " 缺少 version"; return false; }
     if (out.value("name", std::string()).empty()) { err = path + " 缺少 name"; return false; }
+    std::string pk = out.value("kind", std::string());
+    if (pk.empty()) { err = path + " 缺少 kind"; return false; }
+    if (pk != want_kind) { err = path + " 的 kind=" + pk + " 与目录 " + want_kind + " 不符"; return false; }
     return true;
 }
 
@@ -326,10 +364,11 @@ int pluginUpload(Ctx& ctx, const std::string& file, const std::string& dir,
     return 0;
 }
 
-bool remoteSameSha(Ctx& ctx, const std::string& id, const std::string& version,
-                   const std::string& arch, const std::string& sha) {
+bool remoteSameSha(Ctx& ctx, const std::string& kind, const std::string& id,
+                   const std::string& version, const std::string& arch, const std::string& sha) {
     std::string err, body;
-    int code = ctx.call("GET", "/api/v1/plugins/" + rturl::encode(id), std::string(), body, err);
+    int code = ctx.call("GET", "/api/v1/plugins/" + rturl::encode(kind) + "/" + rturl::encode(id),
+                        std::string(), body, err);
     if (code != 200) return false;
     json j = json::parse(body, nullptr, false);
     if (j.is_discarded() || !j.is_object() || !j.contains("versions") || !j["versions"].is_array())
@@ -350,26 +389,48 @@ int cmdPublish(Ctx& ctx, PluginOpts& o) {
         return 2;
     }
     while (!o.build_dir.empty() && o.build_dir.back() == '/') o.build_dir.pop_back();
-    std::string err, arch;
+    std::string err, arch, kind_sel;
     std::vector<std::string> ids;
-    if (!splitBuildDir(o, ids, arch, err)) {
+    if (!splitBuildDir(o, kind_sel, ids, arch, err)) {
         fprintf(stderr, "%s\n", err.c_str());
         return 2;
     }
-    struct Staged { std::string id, version, arch; };
+    struct Staged { std::string kind, id, version, arch; };
     std::vector<Staged> staged;
     int n_ok = 0, n_fail = 0, n_dry = 0;
-    for (const auto& id : ids) {
-        std::string dir = o.build_dir + "/plugins/" + id;
+    std::vector<std::string> kinds;
+    if (kind_sel == "all") kinds = {"agent", "relay", "client"};
+    else kinds.push_back(kind_sel);
+    for (const auto& kind : kinds) {
+      std::vector<std::string> kind_ids;
+      if (kind_sel == "all") {
+        std::string pdir = o.build_dir + "/plugins/" + kind;
+        DIR* d = opendir(pdir.c_str());
+        if (!d) continue;
+        struct dirent* de;
+        while ((de = readdir(d)) != nullptr) {
+            std::string id = de->d_name;
+            if (id == "." || id == "..") continue;
+            if (!clientIsFile(pdir + "/" + id + "/plugin.json")) continue;
+            kind_ids.push_back(id);
+        }
+        closedir(d);
+        std::sort(kind_ids.begin(), kind_ids.end());
+        if (kind_ids.empty()) continue;
+      } else {
+        kind_ids = ids;
+      }
+      for (const auto& id : kind_ids) {
+        std::string dir = o.build_dir + "/plugins/" + kind + "/" + id;
         std::string so = dir + "/lib" + id + ".so";
         std::string meta = dir + "/plugin.json";
         if (!clientIsFile(so) || !clientIsFile(meta)) {
-            fprintf(stderr, "skip %s: 缺少 %s 或 plugin.json\n", id.c_str(), so.c_str());
+            fprintf(stderr, "skip %s/%s: 缺少 %s 或 plugin.json\n", kind.c_str(), id.c_str(), so.c_str());
             n_fail++;
             continue;
         }
         json j;
-        if (!parsePluginJson(meta, id, o, j, err)) {
+        if (!parsePluginJson(meta, id, kind, o, j, err)) {
             fprintf(stderr, "skip %s: %s\n", id.c_str(), err.c_str());
             n_fail++;
             continue;
@@ -394,8 +455,8 @@ int cmdPublish(Ctx& ctx, PluginOpts& o) {
             continue;
         }
         if (o.dry) {
-            printf("dry %s %s (%s) %lld B\n", id.c_str(), version.c_str(), arch.c_str(), size);
-            staged.push_back({id, version, arch});
+            printf("dry %s/%s %s (%s) %lld B\n", kind.c_str(), id.c_str(), version.c_str(), arch.c_str(), size);
+            staged.push_back({kind, id, version, arch});
             n_dry++;
             continue;
         }
@@ -406,31 +467,27 @@ int cmdPublish(Ctx& ctx, PluginOpts& o) {
             n_fail++;
             continue;
         }
-        if (!o.force && remoteSameSha(ctx, id, version, arch, sha)) {
-            printf("skip %s %s (%s) (sha256 已一致)\n", id.c_str(), version.c_str(), arch.c_str());
-            staged.push_back({id, version, arch});
+        if (!o.force && remoteSameSha(ctx, kind, id, version, arch, sha)) {
+            printf("skip %s/%s %s (%s) (sha256 已一致)\n", kind.c_str(), id.c_str(), version.c_str(), arch.c_str());
+            staged.push_back({kind, id, version, arch});
             continue;
         }
 
         std::string inc;
         {
             char buf[96];
-            snprintf(buf, sizeof buf, "plugins/_incoming/pub-%s-%s-%lx%x",
-                     id.c_str(), arch.c_str(), (unsigned long)time(nullptr), (unsigned)getpid());
+            snprintf(buf, sizeof buf, "plugins/_incoming/%s/u%lx%x",
+                     kind.c_str(), (unsigned long)time(nullptr), (unsigned)getpid());
             inc = buf;
-            if (inc.size() > 64) {
-                snprintf(buf, sizeof buf, "plugins/_incoming/p-%s-%lx%x",
-                         id.c_str(), (unsigned long)time(nullptr), (unsigned)getpid());
-                inc = buf;
-            }
         }
         const std::string name = "lib" + id + ".so";
-        printf("上传 %s %s (%s) ... ", id.c_str(), version.c_str(), arch.c_str());
+        printf("上传 %s/%s %s (%s) ... ", kind.c_str(), id.c_str(), version.c_str(), arch.c_str());
         fflush(stdout);
         int rc = pluginUpload(ctx, so, inc, name, sha, size);
         if (rc != 0) { n_fail++; continue; }
 
         json body;
+        body["kind"] = kind;
         body["id"] = id;
         body["version"] = version;
         body["arch"] = arch;
@@ -451,15 +508,23 @@ int cmdPublish(Ctx& ctx, PluginOpts& o) {
             n_fail++;
             continue;
         }
-        printf("ok %s %s (%s) size=%lld sha256=%s\n", id.c_str(), version.c_str(), arch.c_str(),
-               size, sha.c_str());
+        printf("ok %s/%s %s (%s) size=%lld sha256=%s\n", kind.c_str(), id.c_str(), version.c_str(),
+               arch.c_str(), size, sha.c_str());
         n_ok++;
-        staged.push_back({id, version, arch});
+        staged.push_back({kind, id, version, arch});
+      }
     }
 
     if (!o.devids.empty() && !o.dry) {
         for (const auto& st : staged) {
+            if (st.kind != "agent") {
+                fprintf(stderr, "部署 %s/%s：只有 agent 插件支持设备批量部署\n",
+                        st.kind.c_str(), st.id.c_str());
+                n_fail++;
+                continue;
+            }
             json req;
+            req["kind"] = "agent";
             req["action"] = "install";
             req["id"] = st.id;
             req["version"] = st.version;
@@ -472,7 +537,7 @@ int cmdPublish(Ctx& ctx, PluginOpts& o) {
             json rj = json::parse(resp, nullptr, false);
             if (code == 200 && !rj.is_discarded() && rj.value("ok", false)) {
                 const auto& dj = rj.contains("data") && rj["data"].is_object() ? rj["data"] : rj;
-                printf("部署 %s %s -> %s: batch=%s created=%lld\n", st.id.c_str(),
+                printf("部署 agent/%s %s -> %s: batch=%s created=%lld\n", st.id.c_str(),
                        st.version.c_str(), o.devids.empty() ? "?" : "devices",
                        dj.value("batch_id", std::string()).c_str(),
                        dj.value("created", (long long)0));
@@ -495,7 +560,9 @@ int cmdPublish(Ctx& ctx, PluginOpts& o) {
 
 int cmdList(Ctx& ctx, const PluginOpts& o) {
     std::string err, body;
-    int code = ctx.call("GET", "/api/v1/plugins", std::string(), body, err);
+    std::string path = "/api/v1/plugins";
+    if (!o.kind.empty()) path += "?kind=" + rturl::encode(o.kind);
+    int code = ctx.call("GET", path, std::string(), body, err);
     if (code != 200) { apiErr("查询插件仓库", code, body); return 4; }
     if (o.json_out) { printf("%s\n", body.c_str()); return 0; }
     json j = json::parse(body, nullptr, false);
@@ -504,9 +571,10 @@ int cmdList(Ctx& ctx, const PluginOpts& o) {
         return 4;
     }
     for (auto& it : j["items"]) {
+        std::string kind = it.value("kind", std::string("agent"));
         std::string id = it.value("id", std::string());
         std::string name = it.value("name", std::string());
-        printf("%s  %s\n", id.c_str(), name.c_str());
+        printf("%s/%s  %s\n", kind.c_str(), id.c_str(), name.c_str());
         if (it.contains("versions") && it["versions"].is_array()) {
             for (auto& v : it["versions"]) {
                 printf("  %-12s %-7s %8lld  %s\n",
@@ -520,14 +588,19 @@ int cmdList(Ctx& ctx, const PluginOpts& o) {
     return 0;
 }
 
+std::string repoKind(const PluginOpts& o) { return o.kind.empty() ? "agent" : o.kind; }
+
 int cmdGet(Ctx& ctx, const PluginOpts& o) {
     if (o.id.empty()) { fprintf(stderr, "需要 --id\n"); return 2; }
     std::string err, body;
-    int code = ctx.call("GET", "/api/v1/plugins/" + rturl::encode(o.id), std::string(), body, err);
+    std::string kind = repoKind(o);
+    int code = ctx.call("GET", "/api/v1/plugins/" + rturl::encode(kind) + "/" + rturl::encode(o.id),
+                        std::string(), body, err);
     if (code != 200) { apiErr("查询插件", code, body); return 4; }
     if (o.json_out) { printf("%s\n", body.c_str()); return 0; }
     json j = json::parse(body, nullptr, false);
     if (j.is_discarded() || !j.is_object()) { fprintf(stderr, "返回格式无效\n"); return 4; }
+    printf("kind:        %s\n", j.value("kind", kind).c_str());
     printf("id:          %s\n", j.value("id", std::string()).c_str());
     printf("name:        %s\n", j.value("name", std::string()).c_str());
     printf("description: %s\n", j.value("description", std::string()).c_str());
@@ -550,7 +623,9 @@ int cmdDoc(Ctx& ctx, const PluginOpts& o) {
         q = "?version=" + rturl::encode(o.version) + "&arch=" + rturl::encode(o.arch);
     }
     std::string err, body;
-    int code = ctx.call("GET", "/api/v1/plugins/" + rturl::encode(o.id) + "/doc" + q,
+    std::string kind = repoKind(o);
+    int code = ctx.call("GET", "/api/v1/plugins/" + rturl::encode(kind) + "/" + rturl::encode(o.id) +
+                            "/doc" + q,
                         std::string(), body, err);
     if (code != 200) { apiErr("读取插件说明", code, body); return 4; }
     if (!o.out.empty()) {
@@ -574,7 +649,9 @@ int cmdDownload(Ctx& ctx, PluginOpts& o) {
         q = "?version=" + rturl::encode(o.version) + "&arch=" + rturl::encode(o.arch);
     }
     std::string err, body;
-    int code = ctx.call("GET", "/api/v1/plugins/" + rturl::encode(o.id) + "/download" + q,
+    std::string kind = repoKind(o);
+    int code = ctx.call("GET", "/api/v1/plugins/" + rturl::encode(kind) + "/" + rturl::encode(o.id) +
+                            "/download" + q,
                         std::string(), body, err);
     if (code != 200) { apiErr("下载插件", code, body); return 4; }
     std::ofstream f(o.out, std::ios::binary);
@@ -592,7 +669,8 @@ int cmdDelete(Ctx& ctx, const PluginOpts& o) {
         return 2;
     }
     std::string err, body;
-    int code = ctx.call("DELETE", "/api/v1/plugins/" + rturl::encode(o.id) +
+    std::string kind = repoKind(o);
+    int code = ctx.call("DELETE", "/api/v1/plugins/" + rturl::encode(kind) + "/" + rturl::encode(o.id) +
                             "?version=" + rturl::encode(o.version) +
                             "&arch=" + rturl::encode(o.arch),
                         std::string(), body, err);
@@ -613,7 +691,13 @@ int cmdDeploy(Ctx& ctx, PluginOpts& o) {
         fprintf(stderr, "install 需要 --arch（或省略 action 使用 install）\n");
         return 2;
     }
+    std::string kind = repoKind(o);
+    if (kind != "agent") {
+        fprintf(stderr, "只有 agent 插件支持设备批量部署（当前 --kind %s）\n", kind.c_str());
+        return 2;
+    }
     json req;
+    req["kind"] = "agent";
     req["action"] = o.action;
     req["id"] = o.id;
     req["version"] = o.version;
@@ -700,7 +784,8 @@ int clientPluginMain(int argc, char** argv) {
             }
             return argv[++i];
         };
-        if (a == "--rt") o.rt = need("--rt");
+        if (a == "--kind") o.kind = need("--kind");
+        else if (a == "--rt") o.rt = need("--rt");
         else if (a == "--atk") o.atk = need("--atk");
         else if (a == "--atk-file") o.atk_file = need("--atk-file");
         else if (a == "--tls-ca") o.tls_ca = need("--tls-ca");

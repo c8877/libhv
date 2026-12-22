@@ -1505,9 +1505,10 @@ export const DOCS = [
   },
   {
     group: 'plugin', method: 'GET', path: '/api/v1/plugins', minRole: 'operator',
-    summary: '插件包仓库（按 id 聚合版本）',
-    note: '布局 plugins/<id>/<version>/<arch>/，含 lib<id>.so、plugin.json、README.md',
-    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins"`,
+    summary: '插件包仓库（按 kind + id 聚合版本）',
+    note: '布局 plugins/<kind>/<id>/<version>/<arch>/（kind=agent/relay/client），含 lib<id>.so、plugin.json、README.md',
+    params: [{ name: 'kind', in: 'query', desc: '按类型过滤：agent / relay / client，空返回全部' }],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins?kind=relay"`,
   },
   {
     group: 'plugin', method: 'GET', path: '/api/v1/plugins/signing-key', minRole: 'operator',
@@ -1516,42 +1517,50 @@ export const DOCS = [
     curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/signing-key"`,
   },
   {
-    group: 'plugin', method: 'GET', path: '/api/v1/plugins/:id', minRole: 'operator',
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/:kind/:id', minRole: 'operator',
     summary: '单个插件的版本列表',
-    params: [{ name: 'id', in: 'path', desc: '插件 ID，如 sysop-host' }],
-    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/sysop-host"`,
+    params: [
+      { name: 'kind', in: 'path', desc: '插件类型：agent / relay / client' },
+      { name: 'id', in: 'path', desc: '插件 ID，如 sysop-host' },
+    ],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/agent/sysop-host"`,
   },
   {
-    group: 'plugin', method: 'GET', path: '/api/v1/plugins/:id/doc', minRole: 'operator',
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/:kind/:id/doc', minRole: 'operator',
     summary: '插件说明（Markdown 原文）',
     params: [
+      { name: 'kind', in: 'path', desc: '插件类型：agent / relay / client' },
       { name: 'id', in: 'path', desc: '插件 ID' },
       { name: 'version', in: 'query', desc: '版本，空取最新' },
       { name: 'arch', in: 'query', desc: '架构，空取任意' },
     ],
-    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/sysop-host/doc?version=1.0.0&arch=x86_64"`,
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/agent/sysop-host/doc?version=1.0.0&arch=x86_64"`,
   },
   {
-    group: 'plugin', method: 'GET', path: '/api/v1/plugins/:id/download', minRole: 'operator',
-    summary: '下载插件 .so',
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/:kind/:id/download', minRole: 'operator',
+    summary: '下载插件 .so 或 tar.gz 安装包',
+    note: '`pkg=1` 返回 tar.gz 安装包（带 X-Package-Sha256 头），缺省返回 lib<id>.so',
     params: [
+      { name: 'kind', in: 'path', desc: '插件类型：agent / relay / client' },
       { name: 'id', in: 'path', desc: '插件 ID' },
       { name: 'version', in: 'query', desc: '版本，空取最新' },
       { name: 'arch', in: 'query', desc: '架构' },
+      { name: 'pkg', in: 'query', desc: '1=下载 tar.gz 安装包' },
     ],
     curl: `curl -sS -OJ -H "Authorization: Bearer $ATK" \\
-  "$RT/api/v1/plugins/sysop-host/download?version=1.0.0&arch=x86_64"`,
+  "$RT/api/v1/plugins/client/client-netprobe/download?version=1.0.0&arch=x86_64&pkg=1"`,
   },
   {
-    group: 'plugin', method: 'DELETE', path: '/api/v1/plugins/:id', minRole: 'manager',
+    group: 'plugin', method: 'DELETE', path: '/api/v1/plugins/:kind/:id', minRole: 'manager',
     summary: '删除仓库里的插件版本',
     params: [
+      { name: 'kind', in: 'path', desc: '插件类型：agent / relay / client' },
       { name: 'id', in: 'path', desc: '插件 ID' },
       { name: 'version', in: 'query', desc: '版本（必填）' },
       { name: 'arch', in: 'query', desc: '架构（必填）' },
     ],
     curl: `curl -sS -X DELETE -H "Authorization: Bearer $ATK" \\
-  "$RT/api/v1/plugins/sysop-host?version=1.0.0&arch=x86_64"`,
+  "$RT/api/v1/plugins/agent/sysop-host?version=1.0.0&arch=x86_64"`,
   },
   {
     group: 'plugin', method: 'POST', path: '/api/v1/plugins/upload/:name', minRole: 'manager',
@@ -1559,14 +1568,14 @@ export const DOCS = [
     note: '与 /api/v1/files 相同的分片协议；只允许写 plugins/_incoming/ 前缀',
     params: [
       { name: 'name', in: 'path', desc: '文件名，如 libsysop-host.so' },
-      { name: 'dir', in: 'query', desc: 'plugins/_incoming/<随机串>' },
+      { name: 'dir', in: 'query', desc: 'plugins/_incoming/<agent|relay|client>/<随机串>' },
       { name: 'upload', in: 'query', desc: '分片上传 ID' },
       { name: 'append', in: 'query', desc: '1=追加分片' },
       { name: 'offset', in: 'query', desc: '分片偏移' },
       { name: 'finalize', in: 'query', desc: '1=落盘' },
     ],
     curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" --data-binary @libsysop-host.so \\
-  "$RT/api/v1/plugins/upload/libsysop-host.so?dir=plugins/_incoming/u1"`,
+  "$RT/api/v1/plugins/upload/libsysop-host.so?dir=plugins/_incoming/agent/u1"`,
   },
   {
     group: 'plugin', method: 'GET', path: '/api/v1/plugins/upload-status/:name', minRole: 'manager',
@@ -1583,9 +1592,9 @@ export const DOCS = [
   {
     group: 'plugin', method: 'POST', path: '/api/v1/plugins/commit', minRole: 'manager',
     summary: '把上传文件收进仓库版本目录',
-    note: '会校验 ELF、id/版本/架构，写 plugin.json 与 README.md',
+    note: '会校验 ELF、id/版本/架构，写 plugin.json 与 README.md；kind 缺省 agent',
     curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
-  -d '{"id":"sysop-host","version":"1.0.0","arch":"x86_64","dir":"plugins/_incoming/u1",\\
+  -d '{"kind":"agent","id":"sysop-host","version":"1.0.0","arch":"x86_64","dir":"plugins/_incoming/agent/u1",\\
        "name":"libsysop-host.so","label":"系统","description":"设备信息与时钟","doc":"# 说明"}' \\
   "$RT/api/v1/plugins/commit"`,
   },
@@ -1609,6 +1618,48 @@ export const DOCS = [
     summary: '取消排队或执行中的部署任务',
     params: [{ name: 'id', in: 'path', desc: '任务 ID' }],
     curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" "$RT/api/v1/plugins/jobs/12/cancel"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/relay-plugins', minRole: 'operator',
+    summary: '当前 relay 已安装的 relay 插件（版本、加载状态、op 列表）',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/relay-plugins"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/relay-plugins/:id/schema', minRole: 'operator',
+    summary: 'relay 插件的界面 schema',
+    params: [{ name: 'id', in: 'path', desc: '插件 ID' }],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/relay-plugins/relay-netprobe/schema"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/relay-plugins/:id/doc', minRole: 'operator',
+    summary: 'relay 插件的说明文档（Markdown）',
+    params: [{ name: 'id', in: 'path', desc: '插件 ID' }],
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/relay-plugins/relay-netprobe/doc"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/relay-plugins/:id/call', minRole: 'operator',
+    summary: '调用 relay 插件 op',
+    note: '读 op 需要 plugin.read；写 op 需要 plugin.write 并写审计 relay.plugin.call',
+    body: `{ "op": "tcp_connect", "params": { "host": "127.0.0.1", "port": 443, "timeout_ms": 3000 } }`,
+    params: [{ name: 'id', in: 'path', desc: '插件 ID' }],
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"op":"about"}' "$RT/api/v1/relay-plugins/relay-netprobe/call"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/relay-plugins/install', minRole: 'manager',
+    summary: '从插件仓库安装 relay 插件到当前 relay',
+    body: `{ "id": "relay-netprobe", "version": "1.0.0", "arch": "x86_64" }`,
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"id":"relay-netprobe","version":"1.0.0","arch":"x86_64"}' "$RT/api/v1/relay-plugins/install"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/relay-plugins/:id/action', minRole: 'manager',
+    summary: 'relay 插件生命周期动作',
+    note: 'action：load/enable/unload/disable/reload/remove/activate/rollback/delete_version；delete_version 需 version，activate/rollback 可带 version',
+    body: `{ "action": "reload" }`,
+    params: [{ name: 'id', in: 'path', desc: '插件 ID' }],
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
+  -d '{"action":"reload"}' "$RT/api/v1/relay-plugins/relay-netprobe/action"`,
   },
   {
     group: 'ops', method: 'GET', path: '/api/v1/deploy/packages', minRole: 'manager',

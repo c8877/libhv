@@ -161,11 +161,12 @@ rtunnel/tests/ui/run-ui.sh list            # 列出全部套件
   其他维度 → `build/rtunnel-<arch>-<build>-<link>`，互不覆盖。
 - 包名：`rtunnel-<component>[-<variant>]-<arch>-<build>[-dynamic]-<version>.tar.gz`，
   解压后的顶层目录与包名（去掉 `.tar.gz`）一致。
-- 插件：`--component plugin` 只编译并校验 `rtunnel-plugins`，暂存到
-  `build/deploy/plugins-<arch>/`（`all`/`agent` 也会顺带收集进 agent 包）；插件独立分发，
-  版本取各 `plugin.json`，没有 debug/release、static/dynamic 维度。发布走
-  `publish.sh --component plugin --arch <arch>`（或 `publish_plugins.sh`），`--component all`
-  同时发布已构建的插件产物。
+- 插件：`--component plugin --kind <agent|relay|client>` 只编译并校验对应 kind 的
+  `rtunnel-plugins-<kind>`，暂存到 `build/deploy/plugins-<kind>-<arch>/`（`all`/`agent`
+  也会顺带收集；源码在 `rtunnel/plugins/<kind>/<id>/`）；插件独立分发，版本取各
+  `plugin.json`，没有 debug/release、static/dynamic 维度。发布走
+  `publish.sh --component plugin --kind <kind> --arch <arch>`（或 `publish_plugins.sh`），
+  `--component all` 同时发布已构建的三类插件产物。
 
 三个组件同一套包格式；包内 `lib/` 仅在 dynamic 包出现：
 

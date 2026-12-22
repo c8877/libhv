@@ -14,13 +14,14 @@
 #
 # 用法：
 #   ./deploy/publish.sh --version 1.4.130 --arch x86_64 [--component all|relay|agent|client|plugin]
+#                       [--kind all|agent|relay|client]
 #                       [--variant all|lite|web] [--build-type debug|release]
 #                       [--link static|dynamic] [--dir build/deploy/packages]
 #                       [--rt https://host:9443] [--atk-file F] [--insecure] [--client BIN]
 #
 # plugin 组件走 publish_plugins.sh（rtunnel-client plugin publish）：插件版本来自各插件
 # plugin.json，不随 rtunnel 版本号走，因此只发插件时可以省略 --version；--component all
-# 在主程序包之外也会顺带发布 build/deploy/plugins-<arch> 下已构建的插件（没有产物则跳过）。
+# 在主程序包之外也会顺带发布 build/deploy/plugins-<kind>-<arch> 下已构建的插件（没有产物则跳过）。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -30,6 +31,7 @@ ARCH="${RTUNNEL_ARCH:-$(uname -m)}"
 BUILD_TYPE="${RTUNNEL_BUILD_TYPE:-release}"
 LINK="${RTUNNEL_LINK:-static}"
 COMPONENT=all
+KIND=${RTUNNEL_PLUGIN_KIND:-all}
 VARIANT=all
 PKG_DIR="${RTUNNEL_DEPLOY_DIR:-$ROOT/build/deploy}/packages"
 RT="${RT:-}"
@@ -44,6 +46,7 @@ while [ $# -gt 0 ]; do
         --build-type) BUILD_TYPE=$2; shift 2 ;;
         --link) LINK=$2; shift 2 ;;
         --component) COMPONENT=$2; shift 2 ;;
+        --kind) KIND=$2; shift 2 ;;
         --variant) VARIANT=$2; shift 2 ;;
         --dir) PKG_DIR=$2; shift 2 ;;
         --rt) RT=$2; shift 2 ;;
@@ -64,6 +67,7 @@ case "$COMPONENT" in
     *) echo "component 只能是 all/relay/agent/client/plugin" >&2; exit 2 ;;
 esac
 case "$VARIANT" in all|lite|web) ;; *) echo "variant 只能是 all/lite/web" >&2; exit 2 ;; esac
+case "$KIND" in all|agent|relay|client) ;; *) echo "kind 只能是 all/agent/relay/client" >&2; exit 2 ;; esac
 if [ "$COMPONENT" != plugin ]; then
     [ -n "$VER" ] || { echo "缺少 --version" >&2; exit 2; }
 fi
@@ -85,13 +89,23 @@ COMMON=(--rt "$RT" --atk-file "$ATK_FILE")
 [ "$INSECURE" = 1 ] && COMMON+=(--insecure)
 
 # 插件发布：复用 publish_plugins.sh（薄壳转 rtunnel-client plugin publish），
-# 版本取自各插件 plugin.json，按架构取 build/deploy/plugins-<arch>。
+# 版本取自各插件 plugin.json，按 kind 与架构取 build/deploy/plugins-<kind>-<arch>。
 publish_plugins() {
-    local pdir="$ROOT/build/deploy/plugins-$ARCH"
-    local args=(--build-dir "$pdir" --arch "$ARCH" --rt "$RT" --atk-file "$ATK_FILE")
-    [ -n "$CLIENT" ] && args+=(--client "$CLIENT")
-    [ "$INSECURE" = 1 ] && args+=(--insecure)
-    bash "$ROOT/rtunnel/deploy/publish_plugins.sh" "${args[@]}"
+    local want="${1:-$KIND}"
+    local kinds=()
+    if [ "$want" = all ]; then kinds=(agent relay client); else kinds=("$want"); fi
+    local did=0 k pdir args=()
+    for k in "${kinds[@]}"; do
+        pdir="$ROOT/build/deploy/plugins-$k-$ARCH"
+        [ -d "$pdir/plugins" ] || continue
+        args=(--kind "$k" --build-dir "$pdir" --arch "$ARCH" --rt "$RT" --atk-file "$ATK_FILE")
+        [ -n "$CLIENT" ] && args+=(--client "$CLIENT")
+        [ "$INSECURE" = 1 ] && args+=(--insecure)
+        bash "$ROOT/rtunnel/deploy/publish_plugins.sh" "${args[@]}"
+        did=1
+    done
+    [ "$did" = 1 ] || echo "跳过插件发布：缺少 $ROOT/build/deploy/plugins-<kind>-$ARCH/plugins（先跑 build.sh --component plugin|all）" >&2
+    return 0
 }
 
 if [ "$COMPONENT" = plugin ]; then
@@ -177,10 +191,10 @@ fi
 
 [ "$did" = 1 ] || { echo "没有可发布的组件" >&2; exit 1; }
 if [ "$COMPONENT" = all ]; then
-    if [ -d "$ROOT/build/deploy/plugins-$ARCH/plugins" ]; then
-        publish_plugins
+    if compgen -G "$ROOT/build/deploy/plugins-*-$ARCH/plugins" >/dev/null 2>&1; then
+        publish_plugins "$KIND"
     else
-        echo "跳过插件发布：缺少 $ROOT/build/deploy/plugins-$ARCH/plugins（先跑 build.sh --component plugin|all）"
+        echo "跳过插件发布：缺少 $ROOT/build/deploy/plugins-<kind>-$ARCH/plugins（先跑 build.sh --component plugin|all）"
     fi
 fi
 echo "完成：$COMPONENT $VER ($ARCH / $BUILD_TYPE / $LINK)"

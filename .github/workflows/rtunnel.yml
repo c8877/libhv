@@ -62,7 +62,7 @@ jobs:
           build/bin/rtunnel-api-input-test
           build/bin/rtunnel-dist-plan-test
           build/bin/rtunnel-acl-test
-          build/bin/rtunnel-plugin-test build/plugins/sysop-host/libsysop-host.so
+          build/bin/rtunnel-plugin-test build/plugins/agent/sysop-host/libsysop-host.so
 
       - name: protocol doc
         run: python3 rtunnel/tests/protocol_doc_test.py

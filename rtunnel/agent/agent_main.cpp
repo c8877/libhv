@@ -392,9 +392,12 @@ int AgentApp::run(int argc, char** argv) {
         // agent 以 rtunnel 运行时无法原子替换（rename 需要目录写权限）。
         pc.state_file = (ps && ps[0]) ? ps : pc.primary_dir + "/plugins.json";
         std::string bin = self_path.substr(0, self_path.find_last_of('/'));
+        // 统一布局：随包插件在 plugins/agent/<id>；保留 plugins/<id> 兼容旧包
+        pc.bundled_dirs.push_back(bin + "/../plugins/agent");
+        pc.bundled_dirs.push_back(bin + "/plugins/agent");
         pc.bundled_dirs.push_back(bin + "/../plugins");
         pc.bundled_dirs.push_back(bin + "/plugins");
-        pc.agent_version = hv_version();
+        pc.host_version = hv_version();
         pc.arch = otaHostArch();
         // 插件按需加载 + 空闲卸载：没有页面在用就不占内存、不起采样线程。
         // RTUNNEL_PLUGIN_EAGER=1 退回「启动全部加载」，RTUNNEL_PLUGIN_IDLE_TTL_MS 调空闲时长。
@@ -405,7 +408,7 @@ int AgentApp::run(int argc, char** argv) {
             long long v = atoll(ttl);
             if (v >= 0) pc.idle_ttl_ms = v;
         }
-        rtplug::init(pc);
+        rtplug::initAgent(pc);
     }
     // 空闲回收定时器：每 30s 摘掉没人用的插件（不动 enabled，下次调用自动加载）。
     htimer_t* reap_timer = htimer_add(

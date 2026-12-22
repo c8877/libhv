@@ -117,9 +117,12 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_repo.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/admin_db_plugin.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/api_plugins.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/api_relay_plugins.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/relay/plugin_host.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_scheduler.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_signer.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/common/plugin_sign.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/plugin/plugin_host.cpp
     # files：文件仓库（上传 / 下载 / 列表）
     ${RTUNNEL_ADMIN_BACKEND}/files/api_files.cpp
     ${RTUNNEL_ADMIN_BACKEND}/files/api_upload.cpp
@@ -190,7 +193,7 @@ set(RTUNNEL_AGENT_SOURCES agent/main.cpp agent/agent_app.cpp agent/agent_streams
                            agent/fs_service.cpp agent/fs_session.cpp agent/fs_archive.cpp
                                                       agent/sysop_bridge.cpp agent/sysinfo_bridge.cpp
                            agent/sysop_route.cpp agent/root_helper.cpp agent/agent_plugin_api.cpp
-                           agent/plugin/plugin_manager.cpp
+                           plugin/plugin_host.cpp agent/plugin/plugin_manager.cpp
                            agent/exec_service.cpp
                            common/net_scan.cpp common/device_fp.cpp)
 # 共享前端：fs-ui.js / table-ui.js 同时给本地 Web 和 relay-admin 使用。
@@ -281,11 +284,11 @@ string(SHA256 RTUNNEL_HELPER_ID "${RTUNNEL_HELPER_INPUT}")
 add_executable(rtunnel-agent-root ${RTUNNEL_HELPER_SOURCES})
 target_compile_definitions(rtunnel-agent-root PRIVATE RTUNNEL_ROOT_HELPER=1 RTUNNEL_HELPER_ID="${RTUNNEL_HELPER_ID}")
 target_link_libraries(rtunnel-agent-root rtunnel_common crypt)
-# ---- 插件统一接入 -----------------------------------------------------------
-# 规范只有一份：agent/plugins/<id>/plugin.json 是元数据唯一来源，CMake 配置期生成
-# plugin_meta_generated.h 供插件里的 kDesc 引用；每个插件调用一次 rtunnel_add_plugin()
-# 就自动完成输出目录/符号隐藏/-Os/gc-sections/元数据复制和聚合目标登记。
-# 构建和打包脚本只认聚合目标 rtunnel-plugins，不再手写插件 target 清单。
+# ---- 统一插件接入 -----------------------------------------------------------
+# 规范只有一份：plugins/<kind>/<id>/plugin.json 是元数据唯一来源，CMake 配置期生成
+# plugin_meta_generated.h 供插件 kDesc 引用；每个插件调用一次 rtunnel_add_plugin().
+# kind = agent | relay | client，id 跨 kind 全局唯一。构建和打包脚本只认聚合目标
+# rtunnel-plugins（以及按类别的 rtunnel-plugins-<kind>）。
 
 function(rtunnel_plugin_field pid txt key outvar)
     string(REGEX MATCH "\"${key}\"[ \t\r\n]*:[ \t\r\n]*\"([^\"]+)\"" _m "${txt}")
@@ -293,30 +296,57 @@ function(rtunnel_plugin_field pid txt key outvar)
         message(FATAL_ERROR "${pid}: plugin.json 缺少字段 ${key}")
     endif()
     set(_v "${CMAKE_MATCH_1}")
-    # 生成 C 字符串字面量：转义反斜杠与双引号
     string(REPLACE "\\" "\\\\" _v "${_v}")
     string(REPLACE "\"" "\\\"" _v "${_v}")
     set(${outvar} "${_v}" PARENT_SCOPE)
 endfunction()
 
+function(rtunnel_plugin_field_opt pid txt key outvar)
+    string(REGEX MATCH "\"${key}\"[ \t\r\n]*:[ \t\r\n]*\"([^\"]*)\"" _m "${txt}")
+    if (_m)
+        set(_v "${CMAKE_MATCH_1}")
+    else()
+        set(_v "")
+    endif()
+    set(${outvar} "${_v}" PARENT_SCOPE)
+endfunction()
+
+set(RTUNNEL_PLUGIN_KINDS agent relay client)
 set(RTUNNEL_PLUGIN_META_HDR "${CMAKE_CURRENT_BINARY_DIR}/generated/plugin_meta_generated.h")
 file(WRITE "${RTUNNEL_PLUGIN_META_HDR}"
-     "// 由 CMake 根据 agent/plugins/*/plugin.json 生成，不要手改。\n#pragma once\n\n")
+     "// 由 CMake 根据 plugins/<kind>/*/plugin.json 生成，不要手改。\n#pragma once\n\n")
 file(GLOB RTUNNEL_PLUGIN_JSONS CONFIGURE_DEPENDS
-     "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/*/plugin.json")
-set(RTUNNEL_PLUGIN_META_IDS "")
+     "${CMAKE_CURRENT_SOURCE_DIR}/plugins/*/*/plugin.json")
+set(RTUNNEL_PLUGIN_META_KEYS "")
+set(RTUNNEL_PLUGIN_SEEN_IDS "")
 foreach(pjson ${RTUNNEL_PLUGIN_JSONS})
     get_filename_component(_pdir "${pjson}" DIRECTORY)
     get_filename_component(pid "${_pdir}" NAME)
+    get_filename_component(_kdir "${_pdir}" DIRECTORY)
+    get_filename_component(pkind "${_kdir}" NAME)
+    list(FIND RTUNNEL_PLUGIN_KINDS "${pkind}" _ki)
+    if (_ki EQUAL -1)
+        message(FATAL_ERROR "${pjson}: 插件目录必须是 plugins/<agent|relay|client>/<id>/")
+    endif()
     file(READ "${pjson}" _txt)
     rtunnel_plugin_field("${pid}" "${_txt}" id _v_id)
     if (NOT _v_id STREQUAL pid)
         message(FATAL_ERROR "${pid}: plugin.json 的 id 是 ${_v_id}，与目录名不一致")
     endif()
+    list(FIND RTUNNEL_PLUGIN_SEEN_IDS "${pid}" _dup)
+    if (NOT _dup EQUAL -1)
+        message(FATAL_ERROR "${pid}: 插件 id 重复（跨 kind 必须全局唯一）")
+    endif()
+    list(APPEND RTUNNEL_PLUGIN_SEEN_IDS "${pid}")
+    rtunnel_plugin_field("${pid}" "${_txt}" kind _v_kind)
+    if (NOT _v_kind STREQUAL pkind)
+        message(FATAL_ERROR "${pid}: plugin.json 的 kind 是 ${_v_kind}，与目录 ${pkind} 不一致")
+    endif()
     rtunnel_plugin_field("${pid}" "${_txt}" name _v_name)
     rtunnel_plugin_field("${pid}" "${_txt}" version _v_version)
     rtunnel_plugin_field("${pid}" "${_txt}" description _v_description)
     rtunnel_plugin_field("${pid}" "${_txt}" arch _v_arch)
+    rtunnel_plugin_field_opt("${pid}" "${_txt}" host_min _v_host_min)
     set(_v_default 0)
     string(REGEX MATCH "\"default_enabled\"[ \t\r\n]*:[ \t\r\n]*(true|false)" _m "${_txt}")
     if (_m AND CMAKE_MATCH_1 STREQUAL "true")
@@ -326,35 +356,37 @@ foreach(pjson ${RTUNNEL_PLUGIN_JSONS})
     file(APPEND "${RTUNNEL_PLUGIN_META_HDR}"
         "namespace rt_plugin_meta_${_ns} {\n"
         "static constexpr const char* id = \"${_v_id}\";\n"
+        "static constexpr const char* kind = \"${_v_kind}\";\n"
         "static constexpr const char* name = \"${_v_name}\";\n"
         "static constexpr const char* version = \"${_v_version}\";\n"
         "static constexpr const char* description = \"${_v_description}\";\n"
         "static constexpr const char* arch = \"${_v_arch}\";\n"
+        "static constexpr const char* host_min = \"${_v_host_min}\";\n"
         "static constexpr int default_enabled = ${_v_default};\n"
         "}  // namespace rt_plugin_meta_${_ns}\n\n")
-    list(APPEND RTUNNEL_PLUGIN_META_IDS "${pid}")
+    list(APPEND RTUNNEL_PLUGIN_META_KEYS "${pkind}/${pid}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${pjson}")
 endforeach()
 file(APPEND "${RTUNNEL_PLUGIN_META_HDR}" "// end of generated plugin metadata\n")
 
-function(rtunnel_add_plugin id)
+function(rtunnel_add_plugin kind id)
     cmake_parse_arguments(ARG "" "" "LIBS" ${ARGN})
     string(REPLACE "-" "_" _tid "${id}")
-    set(_target "rtunnel_${_tid}_plugin")
+    set(_target "rtunnel_${kind}_${_tid}_plugin")
     file(GLOB _plugin_srcs CONFIGURE_DEPENDS
-         "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/${id}/*.cpp")
+         "${CMAKE_CURRENT_SOURCE_DIR}/plugins/${kind}/${id}/*.cpp")
     if (NOT _plugin_srcs)
-        message(FATAL_ERROR "${id}: 找不到 agent/plugins/${id}/*.cpp")
+        message(FATAL_ERROR "${id}: 找不到 plugins/${kind}/${id}/*.cpp")
     endif()
     add_library(${_target} MODULE ${_plugin_srcs} ${ARG_UNPARSED_ARGUMENTS})
     target_include_directories(${_target} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/agent
-        ${CMAKE_CURRENT_SOURCE_DIR}/agent/plugin
+        ${CMAKE_CURRENT_SOURCE_DIR}/${kind}
+        ${CMAKE_CURRENT_SOURCE_DIR}/plugin
         "${CMAKE_CURRENT_BINARY_DIR}/generated")
     set_target_properties(${_target} PROPERTIES
         OUTPUT_NAME "${id}"
-        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/${id}"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/${kind}/${id}"
         CXX_VISIBILITY_PRESET hidden
         VISIBILITY_INLINES_HIDDEN ON)
     target_link_libraries(${_target} dl ${ARG_LIBS})
@@ -369,47 +401,56 @@ function(rtunnel_add_plugin id)
     target_link_options(${_target} PRIVATE $<$<NOT:$<CONFIG:Debug>>:-Wl,--gc-sections>)
     add_custom_command(TARGET ${_target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/${id}/plugin.json"
-                "${CMAKE_BINARY_DIR}/plugins/${id}/plugin.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/plugins/${kind}/${id}/plugin.json"
+                "${CMAKE_BINARY_DIR}/plugins/${kind}/${id}/plugin.json"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_CURRENT_SOURCE_DIR}/agent/plugins/${id}/README.md"
-                "${CMAKE_BINARY_DIR}/plugins/${id}/README.md")
+                "${CMAKE_CURRENT_SOURCE_DIR}/plugins/${kind}/${id}/README.md"
+                "${CMAKE_BINARY_DIR}/plugins/${kind}/${id}/README.md")
     set_property(GLOBAL APPEND PROPERTY RTUNNEL_PLUGIN_TARGETS "${_target}")
-    set_property(GLOBAL APPEND PROPERTY RTUNNEL_PLUGIN_IDS "${id}")
+    set_property(GLOBAL APPEND PROPERTY RTUNNEL_PLUGIN_TARGETS_${kind} "${_target}")
+    set_property(GLOBAL APPEND PROPERTY RTUNNEL_PLUGIN_KEYS "${kind}/${id}")
     set(RTUNNEL_PLUGIN_TARGET "${_target}" PARENT_SCOPE)
 endfunction()
 
 # 系统运维按功能拆成多个插件：每个插件只包含自己那组实现 + root helper 客户端。
 set(RTUNNEL_SYSOP_GROUPS host proc svc sec net dev)
 foreach(g ${RTUNNEL_SYSOP_GROUPS})
-    rtunnel_add_plugin(sysop-${g}
-        agent/sysop_${g}.cpp agent/exec_service.cpp agent/root_helper.cpp
+    rtunnel_add_plugin(agent sysop-${g}
+        ${CMAKE_CURRENT_SOURCE_DIR}/agent/sysop_${g}.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/agent/exec_service.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/agent/root_helper.cpp
         LIBS crypt)
-    # 插件只用 helper 客户端；服务端引 rtsysop::run，链进来会缺符号
     target_compile_definitions(${RTUNNEL_PLUGIN_TARGET} PRIVATE
         RTUNNEL_HELPER_ID="${RTUNNEL_HELPER_ID}" RTUNNEL_PLUGIN_ONLY=1)
 endforeach()
 
 # 只读采集插件：进程/网络/分区/监控。核心不再链接这些实现，统一经桥接转插件。
-rtunnel_add_plugin(sysinfo-proc agent/proc_service.cpp)
-rtunnel_add_plugin(sysinfo-net agent/net_service.cpp)
-rtunnel_add_plugin(sysinfo-storage)
-rtunnel_add_plugin(sysinfo-metrics)
+rtunnel_add_plugin(agent sysinfo-proc ${CMAKE_CURRENT_SOURCE_DIR}/agent/proc_service.cpp)
+rtunnel_add_plugin(agent sysinfo-net ${CMAKE_CURRENT_SOURCE_DIR}/agent/net_service.cpp)
+rtunnel_add_plugin(agent sysinfo-storage)
+rtunnel_add_plugin(agent sysinfo-metrics)
 
 # 局域网：发现（内置 TCP/nmap 快扫）与 nmap 场景扫描。
-rtunnel_add_plugin(lan-scan common/net_scan.cpp common/nmap_run.cpp)
-rtunnel_add_plugin(lan-nmap common/nmap_run.cpp common/net_scan.cpp)
+rtunnel_add_plugin(agent lan-scan ${CMAKE_CURRENT_SOURCE_DIR}/common/net_scan.cpp ${CMAKE_CURRENT_SOURCE_DIR}/common/nmap_run.cpp)
+rtunnel_add_plugin(agent lan-nmap ${CMAKE_CURRENT_SOURCE_DIR}/common/nmap_run.cpp ${CMAKE_CURRENT_SOURCE_DIR}/common/net_scan.cpp)
 
-# 有 plugin.json 没接入的目录直接报错，避免构建脚本按目录发现却在 CMake 里漏了 target。
-get_property(_plugin_ids GLOBAL PROPERTY RTUNNEL_PLUGIN_IDS)
-foreach(pid ${RTUNNEL_PLUGIN_META_IDS})
-    list(FIND _plugin_ids "${pid}" _idx)
+# relay/client 插件（后续阶段补充）；有 plugin.json 没接入的目录直接报错。
+rtunnel_add_plugin(relay relay-netprobe)
+rtunnel_add_plugin(client client-netprobe)
+
+get_property(_plugin_keys GLOBAL PROPERTY RTUNNEL_PLUGIN_KEYS)
+foreach(key ${RTUNNEL_PLUGIN_META_KEYS})
+    list(FIND _plugin_keys "${key}" _idx)
     if (_idx EQUAL -1)
-        message(FATAL_ERROR "agent/plugins/${pid} 有 plugin.json 但没调用 rtunnel_add_plugin(${pid})")
+        message(FATAL_ERROR "plugins/${key} 有 plugin.json 但没调用 rtunnel_add_plugin()")
     endif()
 endforeach()
 get_property(RTUNNEL_PLUGIN_TARGETS GLOBAL PROPERTY RTUNNEL_PLUGIN_TARGETS)
 add_custom_target(rtunnel-plugins DEPENDS ${RTUNNEL_PLUGIN_TARGETS})
+foreach(kind ${RTUNNEL_PLUGIN_KINDS})
+    get_property(_kind_targets GLOBAL PROPERTY RTUNNEL_PLUGIN_TARGETS_${kind})
+    add_custom_target(rtunnel-plugins-${kind} DEPENDS ${_kind_targets})
+endforeach()
 
 add_executable(rtunnel-agent ${RTUNNEL_AGENT_SOURCES})
 target_compile_definitions(rtunnel-agent PRIVATE RTUNNEL_HELPER_ID="${RTUNNEL_HELPER_ID}")
@@ -424,16 +465,41 @@ if (RTUNNEL_AGENT_WEB)
 endif()
 
 add_executable(rtunnel-client client/main.cpp client/client_app.cpp client/shell_client.cpp
-               client/client_repo.cpp client/client_plugin.cpp client/client_web.cpp client/client_store.cpp)
+               client/client_repo.cpp client/client_plugin.cpp client/client_plugin_host.cpp
+               client/client_plugin_host_cli.cpp client/client_web.cpp client/client_store.cpp
+               plugin/plugin_host.cpp)
 target_include_directories(rtunnel-client PRIVATE
                            "${CMAKE_CURRENT_BINARY_DIR}/generated"
                            "${CMAKE_CURRENT_SOURCE_DIR}/3rd/sqlite3")
-add_executable(rtunnel-plugin-test tests/plugin_host_test.cpp agent/plugin/plugin_manager.cpp)
+add_executable(rtunnel-plugin-test tests/plugin_host_test.cpp agent/plugin/plugin_manager.cpp
+               plugin/plugin_host.cpp)
 target_include_directories(rtunnel-plugin-test PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR}
+                           ${CMAKE_CURRENT_SOURCE_DIR}/plugin
                            ${CMAKE_CURRENT_SOURCE_DIR}/agent
                            ${CMAKE_CURRENT_SOURCE_DIR}/agent/plugin)
 target_compile_definitions(rtunnel-plugin-test PRIVATE RTUNNEL_HELPER_ID="${RTUNNEL_HELPER_ID}")
+
+# 单测夹具：同一份源码编成不同 kind/host_min/ABI 的 .so，供 rtunnel-plugin-test 验证校验路径
+function(rtunnel_add_test_fixture name kind host_min abi)
+    add_library(rtunnel-test-fixture-${name} MODULE tests/plugin_fixture.cpp)
+    target_include_directories(rtunnel-test-fixture-${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/plugin")
+    target_compile_definitions(rtunnel-test-fixture-${name} PRIVATE
+        TEST_PLUGIN_ID="test-fixture" TEST_PLUGIN_KIND="${kind}"
+        TEST_PLUGIN_HOST_MIN="${host_min}" TEST_PLUGIN_ABI=${abi})
+    set_target_properties(rtunnel-test-fixture-${name} PROPERTIES
+        PREFIX "" OUTPUT_NAME "fixture-${name}"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests/plugins")
+    set_target_properties(rtunnel-test-fixture-${name} PROPERTIES CXX_VISIBILITY_PRESET hidden)
+endfunction()
+rtunnel_add_test_fixture(agent agent 0.0.0 3)
+rtunnel_add_test_fixture(relay relay 0.0.0 3)
+rtunnel_add_test_fixture(hostmin agent 99.0.0 3)
+rtunnel_add_test_fixture(abi2 agent 0.0.0 2)
+add_dependencies(rtunnel-plugin-test rtunnel-test-fixture-agent rtunnel-test-fixture-relay
+                 rtunnel-test-fixture-hostmin rtunnel-test-fixture-abi2)
+target_compile_definitions(rtunnel-plugin-test PRIVATE
+    RTUNNEL_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/tests/plugins")
 target_link_libraries(rtunnel-plugin-test dl hv_static rtunnel_common)
 
 add_executable(rtnp-codec-test tests/codec_test.cpp)
@@ -485,7 +551,7 @@ target_include_directories(rtunnel-dist-plan-test PRIVATE
 target_include_directories(rtunnel-relay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/3rd/sqlite3
                             "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_include_directories(rtunnel-relay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/relay/admin/backend)
-target_link_libraries(rtunnel-relay  rtnp rtunnel_sqlite rtunnel_gzip rtunnel_ssh2 OpenSSL::Crypto)
+target_link_libraries(rtunnel-relay  rtnp rtunnel_sqlite rtunnel_gzip rtunnel_ssh2 OpenSSL::Crypto ${CMAKE_DL_LIBS})
 
 if (RTUNNEL_ADMIN_WEB)
     set(RTUNNEL_ADMIN_DIST "${CMAKE_CURRENT_SOURCE_DIR}/relay/admin/web/dist")
@@ -519,7 +585,7 @@ if (RTUNNEL_ADMIN_WEB)
 endif()
 
 target_link_libraries(rtunnel-agent  rtunnel_common crypt)
-target_link_libraries(rtunnel-client rtunnel_common rtunnel_sqlite)
+target_link_libraries(rtunnel-client rtunnel_common rtunnel_sqlite ${CMAKE_DL_LIBS})
 target_link_libraries(rtnp-codec-test rtnp)
 target_link_libraries(rtunnel-endpoint-test rtunnel_common)
 

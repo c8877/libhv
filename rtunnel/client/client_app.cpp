@@ -1,5 +1,6 @@
 #include "client_app.hpp"
 #include "client_web.hpp"
+#include "client_plugin_host.hpp"
 #include "client_store.hpp"
 #include "common/logging.hpp"
 #include "common/shell_spawn.hpp"
@@ -1810,6 +1811,8 @@ int ClientApp::run(int argc, char** argv) {
             snprintf(web_spec, sizeof(web_spec), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--web-token") == 0 && i + 1 < argc) {
             snprintf(web_token, sizeof(web_token), "%s", argv[++i]);
+        } else if (strcmp(argv[i], "--plugin-dir") == 0 && i + 1 < argc) {
+            plugin_dir = argv[++i];
         } else if (strcmp(argv[i], "--socks5") == 0 && i + 1 < argc) {
             socks_enabled = 1;
             char buf[256];
@@ -1901,7 +1904,7 @@ int ClientApp::run(int argc, char** argv) {
             fprintf(stderr,
                 "Usage: %s [--token rtk-...] [--server H[:P] ...] [--port P] [--socks5 HOST:PORT]\n"
                 "          [--forward 127.0.0.1:16022=devid:22 ...]\n"
-                "          [--web 127.0.0.1:8081 [--web-token TOKEN]] [--db PATH]\n"
+                "          [--web 127.0.0.1:8081 [--web-token TOKEN]] [--db PATH] [--plugin-dir DIR]\n"
                 "          [--allow-shell [--agent-path P] [--agent-idle S] [--agent-config F]]\n"
                 "          [--log-level LEVEL] [--verbose] [--log-file PREFIX [--log-max-mb N]] [--log-json]\n"
                 "          shell <devid>   # 直连设备免密 shell\n"
@@ -1974,6 +1977,8 @@ int ClientApp::run(int argc, char** argv) {
     }
     hloop_t* lp = hloop_new(0);
     init(lp, has_token);   // 先绑定 loop；没令牌时只起控制台，保存后再连
+    clientplug::init(plugin_dir);
+    htimer_add(lp, [](htimer_t*) { clientplug::reapIdle(); }, 30000, INFINITE);
 
     std::string sock_err;
     if (socks_enabled && startSocks(sock_err) != 0) {
@@ -2005,6 +2010,7 @@ int ClientApp::run(int argc, char** argv) {
 
     hloop_run(lp);
     clientWebStop();
+    clientplug::shutdown();
     for (auto& c : children) {
         if (c.pid > 0) kill(c.pid, SIGTERM);
     }

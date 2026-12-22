@@ -3,7 +3,10 @@ const fs = require('fs')
 const path = require('path')
 const h = require('../lib/harness')
 
-const SO = path.resolve(__dirname, '../../../../build/plugins/sysop-host/libsysop-host.so')
+const SO = process.env.PLUGIN_SO || [
+  path.resolve(__dirname, '../../../../build/rtunnel-x86_64-release-dynamic/plugins/agent/sysop-host/libsysop-host.so'),
+  path.resolve(__dirname, '../../../../build/plugins/sysop-host/libsysop-host.so'),
+].find((x) => fs.existsSync(x)) || ''
 const VER = '9.9.9'
 
 ;(async () => {
@@ -27,14 +30,14 @@ const VER = '9.9.9'
   }
 
   // ---- 上传 → 入库 -------------------------------------------------------
-  const dir = 'plugins/_incoming/uitest' + Date.now()
+  const dir = 'plugins/_incoming/agent/uitest' + Date.now()
   const up = await api('post',
     '/api/v1/plugins/upload/libsysop-host.so?dir=' + encodeURIComponent(dir),
     fs.readFileSync(SO))
   h.check('上传插件包', up.status() === 200, up.status())
 
   const commit = await (await api('post', '/api/v1/plugins/commit', {
-    id: 'sysop-host', version: VER, arch: 'x86_64', dir, name: 'libsysop-host.so',
+    kind: 'agent', id: 'sysop-host', version: VER, arch: 'x86_64', dir, name: 'libsysop-host.so',
     label: '主机与系统（测试）', description: 'uitest', changelog: '测试版本', doc: '# 主机与系统\n\n| op | 权限 |\n|---|---|\n| `host` | 读 |\n',
   })).json()
   h.check('入库到版本目录', commit.ok === true && commit.data && commit.data.version === VER, commit)
@@ -67,10 +70,10 @@ const VER = '9.9.9'
     (await p.locator('.plg-update-bar').innerText().catch(() => '')).includes('可更新'),
     await p.locator('.plg-update-bar').innerText().catch(() => ''))
 
-  const docTxt = await (await api('get', '/api/v1/plugins/sysop-host/doc?version=' + VER + '&arch=x86_64')).text()
+  const docTxt = await (await api('get', '/api/v1/plugins/agent/sysop-host/doc?version=' + VER + '&arch=x86_64')).text()
   h.check('返回 Markdown 说明', /主机与系统/.test(docTxt) && /\| op \|/.test(docTxt), docTxt.slice(0, 60))
 
-  const dl = await api('get', '/api/v1/plugins/sysop-host/download?version=' + VER + '&arch=x86_64')
+  const dl = await api('get', '/api/v1/plugins/agent/sysop-host/download?version=' + VER + '&arch=x86_64')
   h.check('下载插件包', dl.status() === 200 && (await dl.body()).length > 1000, dl.status())
 
   // ---- 批量安装 → 设备上出现新版本 ---------------------------------------
@@ -123,7 +126,7 @@ const VER = '9.9.9'
   h.check('插件平台无 JS 错误', errs.length === 0, errs.slice(0, 3))
 
   // 清理仓库里的测试版本，红标也应随之消失（提示只跟仓库里实际存在的版本走）
-  await api('delete', '/api/v1/plugins/sysop-host?version=' + VER + '&arch=x86_64')
+  await api('delete', '/api/v1/plugins/agent/sysop-host?version=' + VER + '&arch=x86_64')
   hostRow = await openManage()
   await p.waitForFunction((ver) => ![...document.querySelectorAll('.plg-manage .plg-table button')]
     .some((x) => x.textContent.includes(ver)), VER, { timeout: 20000 }).catch(() => {})

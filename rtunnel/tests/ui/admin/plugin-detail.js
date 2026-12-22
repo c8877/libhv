@@ -1,9 +1,12 @@
 // 插件详情页：版本 / 说明 / 部署记录三个页签，深链可分享，手机端合并列
 const fs = require('fs')
+const path = require('path')
 const h = require('../lib/harness')
 
-const SO = process.env.PLUGIN_SO ||
-  '/home/zhangshichong/.openclaw/workspace/work/libhv/build/plugins/sysop-host/libsysop-host.so'
+const SO = process.env.PLUGIN_SO || [
+  path.resolve(__dirname, '../../../../build/rtunnel-x86_64-release-dynamic/plugins/agent/sysop-host/libsysop-host.so'),
+  path.resolve(__dirname, '../../../../build/plugins/sysop-host/libsysop-host.so'),
+].find((x) => fs.existsSync(x)) || ''
 const ID = 'sysop-host'
 
 ;(async () => {
@@ -19,11 +22,11 @@ const ID = 'sysop-host'
   const host = ((repo && repo.items) || []).find((x) => x.id === ID)
   const ensure = async (v) => {
     if (!fs.existsSync(SO)) return false
-    const dir = 'plugins/_incoming/pd' + v.replace(/\./g, '')
+    const dir = 'plugins/_incoming/agent/pd' + v.replace(/\./g, '')
     await api('post', '/api/v1/plugins/upload/libsysop-host.so?dir=' + encodeURIComponent(dir),
       fs.readFileSync(SO))
     const c = await (await api('post', '/api/v1/plugins/commit', {
-      id: ID, version: v, arch: 'x86_64', dir, name: 'libsysop-host.so',
+      kind: 'agent', id: ID, version: v, arch: 'x86_64', dir, name: 'libsysop-host.so',
       label: '主机与系统（测试）', description: '插件详情页用例', changelog: 'pd ' + v,
       doc: '# 主机与系统\n\n| op | 权限 |\n|---|---|\n| `host` | 读 |\n\n```text\n┌────┐\n│ ok │\n└────┘\n```\n',
     })).json()
@@ -43,7 +46,7 @@ const ID = 'sysop-host'
   }
 
   const openDetail = async (query = '') => {
-    await p.goto(h.A + '/#/plugins/' + ID + query, { waitUntil: 'domcontentloaded' })
+    await p.goto(h.A + '/#/plugins/agent/' + ID + query, { waitUntil: 'domcontentloaded' })
     await p.waitForSelector('.pd-tabs', { timeout: 30000 })
     await p.waitForTimeout(1200)
   }
@@ -161,7 +164,7 @@ const ID = 'sysop-host'
   // 返回按钮回到仓库，且是同一浏览上下文
   await p.locator('.panel-head button', { hasText: '返回' }).click()
   await p.waitForTimeout(900)
-  h.check('返回回到插件仓库', new URL(p.url()).hash.endsWith('/plugins'), p.url())
+  h.check('返回回到插件中心', /^#\/plugins(\?|$)/.test(new URL(p.url()).hash), p.url())
 
   // ---------------- 手机 ----------------
   await p.setViewportSize({ width: 390, height: 844 })
@@ -179,7 +182,7 @@ const ID = 'sysop-host'
   // 清理本用例入库的版本
   if (gid) await api('delete', '/api/v1/permission/groups/' + gid)
   for (const v of created) {
-    await api('delete', '/api/v1/plugins/' + ID + '?version=' + v + '&arch=x86_64')
+    await api('delete', '/api/v1/plugins/agent/' + ID + '?version=' + v + '&arch=x86_64')
   }
   await b.close()
   h.finish()

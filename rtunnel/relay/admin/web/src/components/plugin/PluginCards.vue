@@ -757,6 +757,9 @@ const props = defineProps({
   // 插件停用时不去调用 op（否则按钮点了只会报「未加载」），只渲染静态结构；
   // 按需加载下 enabled 但未加载是正常态，调用会自动把插件拉起来
   available: { type: Boolean, default: true },
+  // 传输层注入：{ call(pluginId, op, params, write) => Promise<envelope> }。
+  // client 本地控制台等非管理台宿主传入自己的调用实现，不依赖管理台 WS/HTTP。
+  transport: { type: Object, default: null },
 })
 // 卡片分区：top/bar 全宽，side 在右列，其余为 main。默认全部 main（兼容旧 schema）。
 const hasSideCards = computed(() => (props.cards || []).some((c) => c.region === 'side'))
@@ -847,6 +850,12 @@ function noteLoaded(pid, r) {
 function call(op, params, target, forceWrite) {
   const pid = target || props.pluginId
   const write = forceWrite === true || (pid === props.pluginId && props.writeOps.includes(op))
+  if (props.transport && typeof props.transport.call === 'function') {
+    return Promise.resolve(props.transport.call(pid, op, params || {}, write)).then((r) => {
+      noteLoaded(pid, r)
+      return r
+    })
+  }
   // 管理台走插件数据通道：一条 WS 复用，不再为每次动作单独建 HTTP 连接。
   // 通道没连上（反向代理拦截 WS 等）时自动退回 HTTP，功能不因传输层缺失而消失。
   const b = busOf()

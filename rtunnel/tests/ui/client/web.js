@@ -9,6 +9,8 @@
 //   DEV   第一台设备 devid（uitest）
 //   TTY1 / TTY2  两台 agent 上真实可打开的串口路径（run-ui.sh 现开 PTY）
 const { C, C2, CTOK, C2TOK, RP, FPORT, TTY1, TTY2, DEV, check, launch, openPage, shot, finish } = require('../lib/harness')
+const PLUGIN_PKG = process.env.UI_CLIENT_PLUGIN_PKG || ''
+const PLUGIN_DIR = process.env.UI_CLIENT_PLUGIN_DIR || ''
 
 ;(async () => {
   check('已注入 client 地址与令牌', !!C && !!CTOK && !!RP,
@@ -37,8 +39,10 @@ const { C, C2, CTOK, C2TOK, RP, FPORT, TTY1, TTY2, DEV, check, launch, openPage,
 
   // ---- 布局与设置页 --------------------------------------------------------
   // 通道是主入口：设备 / 通道 / 设置，不再按端口、串口、会话分三页
-  check('侧边导航是设备/通道/设置', (await page.locator('.side-menu .el-menu-item').count()) === 3,
+  check('侧边导航是设备/通道/插件/设置', (await page.locator('.side-menu .el-menu-item').count()) === 4,
     await page.locator('.side-menu .el-menu-item').allInnerTexts())
+  const menuTexts = await page.locator('.side-menu .el-menu-item').allInnerTexts()
+  check('导航包含插件入口', menuTexts.some((t) => t.includes('插件')), menuTexts)
   check('默认进入设备页', (await page.locator('.page-title').innerText()).includes('设备'),
     await page.locator('.page-title').innerText())
 
@@ -355,6 +359,74 @@ const { C, C2, CTOK, C2TOK, RP, FPORT, TTY1, TTY2, DEV, check, launch, openPage,
   check('通道页说明 SOCKS5 用法', chanMain.includes('socks5-hostname') || chanMain.includes('SOCKS5'),
     chanMain.slice(0, 400))
   await shot(page, 'client-channels')
+
+  // ---- 插件页：状态、schema 卡片、调用 op、上传本地包安装 ------------------
+  await page.locator('.side-menu .el-menu-item', { hasText: '插件' }).click()
+  await page.waitForTimeout(900)
+  check('插件页标题为插件', (await page.locator('.page-title').innerText()).includes('插件'),
+    await page.locator('.page-title').innerText())
+  check('插件目录初始为空', (await page.locator('.app-main').innerText()).includes('本机还没有安装插件'),
+    (await page.locator('.app-main').innerText()).slice(0, 200))
+  if (PLUGIN_PKG) {
+    await page.locator('.panel-head button', { hasText: '安装插件' }).click()
+    await page.waitForSelector('.el-dialog', { timeout: 5000 })
+    await page.locator('.el-dialog input[type=file]').setInputFiles(PLUGIN_PKG)
+    await page.waitForTimeout(400)
+    await page.locator('.el-dialog button', { hasText: '安装' }).last().click()
+    let installed = false
+    for (let i = 0; i < 30; i++) {
+      await page.waitForTimeout(300)
+      if ((await page.locator('.el-table .el-table__row', { hasText: 'client-netprobe' }).count()) > 0) {
+        installed = true
+        break
+      }
+    }
+    check('上传本地插件包安装成功', installed, (await page.locator('.app-main').innerText()).slice(0, 300))
+    const row = page.locator('.el-table .el-table__row', { hasText: 'client-netprobe' }).first()
+    check('插件列表展示状态与版本', installed &&
+      (await row.innerText()).includes('1.0.0') && (await row.innerText()).includes('已加载'),
+      installed ? await row.innerText() : '')
+    await row.locator('button', { hasText: '界面' }).click()
+    const dw = page.locator('.el-drawer', { has: page.locator('.plug-detail-head') })
+    await dw.waitFor({ state: 'visible', timeout: 5000 })
+    await page.waitForTimeout(1500)
+    const dwText = await dw.innerText()
+    check('插件详情展示信息描述', dwText.includes('client-netprobe') && dwText.includes('1.0.0') &&
+      dwText.includes('启用'), dwText.slice(0, 400))
+    check('插件 schema 渲染出卡片', (await dw.locator('.plg-card').count()) >= 2,
+      await dw.locator('.plg-card').count())
+    await page.waitForTimeout(1000)
+    const cardsText = await dw.innerText()
+    check('about 卡片显示宿主类型 client', cardsText.includes('client'), cardsText.slice(0, 500))
+    const tcpCard = dw.locator('.plg-card', { hasText: 'TCP 连通性' }).first()
+    await tcpCard.locator('input').first().fill('127.0.0.1')
+    const portItem = tcpCard.locator('.el-form-item').filter({ hasText: '端口' }).first()
+    await portItem.locator('input').fill(String(RP))
+    await portItem.locator('input').press('Enter')
+    await page.waitForTimeout(300)
+    await tcpCard.locator('button', { hasText: '探测' }).click()
+    let ok = false
+    for (let i = 0; i < 30; i++) {
+      await page.waitForTimeout(300)
+      const t = await tcpCard.innerText()
+      if (t.includes('可达true') || t.includes('可达 true')) { ok = true; break }
+    }
+    check('卡片表单调用 tcp_connect 显示结果', ok, (await tcpCard.innerText()).slice(0, 300))
+    await shot(page, 'client-plugin-drawer')
+    await dw.locator('.el-drawer__close-btn').click()
+    await page.waitForTimeout(800)
+    // 停用/启用切换
+    await page.locator('.el-table .el-table__row', { hasText: 'client-netprobe' }).locator('button', { hasText: '停用' }).click()
+    await page.waitForTimeout(900)
+    check('列表支持停用插件',
+      (await page.locator('.el-table .el-table__row', { hasText: 'client-netprobe' }).innerText()).includes('已停用'),
+      await page.locator('.el-table .el-table__row', { hasText: 'client-netprobe' }).innerText())
+    await page.locator('.el-table .el-table__row', { hasText: 'client-netprobe' }).locator('button', { hasText: '启用' }).click()
+    await page.waitForTimeout(900)
+    await shot(page, 'client-plugins')
+  } else {
+    check('已准备 client 插件安装包', false, '缺少 UI_CLIENT_PLUGIN_PKG')
+  }
 
   // 手机宽度：侧栏折成顶部横向菜单，不能出现横向滚动
   await page.locator('.side-menu .el-menu-item', { hasText: '设备' }).click()

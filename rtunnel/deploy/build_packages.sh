@@ -24,7 +24,7 @@
 #   RTUNNEL_PKG_AGENT      agent lite（noweb）二进制
 #   RTUNNEL_PKG_AGENT_WEB  agent web 二进制
 #   RTUNNEL_PKG_HELPER     root 辅助可执行文件
-#   RTUNNEL_PKG_PLUGINS    随包插件目录，默认 build/deploy/plugins-<arch>/plugins
+#   RTUNNEL_PKG_PLUGINS    随包插件目录，默认 build/deploy/plugins-agent-<arch>/plugins
 #   RTUNNEL_LIBHV_SO       动态包的 libhv.so，默认 <构建目录>/lib/libhv.so
 #   RTUNNEL_ARCH / RTUNNEL_BUILD_TYPE / RTUNNEL_LINK
 #   RTUNNEL_PKG_RUNNER     交叉编译时用 qemu 跑目标二进制做 --version 自检
@@ -207,17 +207,9 @@ build_client() {
 # ---------------------------------------------------------------- agent
 AGENT_SRC_DIR="$ROOT/rtunnel/deploy/agent"
 
-# 随包插件目录：按架构选统一 build_plugins.sh 产物，兼容旧暂存位置
-if [ -z "${RTUNNEL_PKG_PLUGINS:-}" ]; then
-    for cand in "$ROOT/build/deploy/plugins-$ARCH/plugins" "$DEPLOY/agent/plugins" \
-                "$DEPLOY/agent-web/plugins"; do
-        if [ -d "$cand" ] && find "$cand" -name 'lib*.so' -type f -print -quit 2>/dev/null | grep -q .; then
-            PLUGINS="$cand"
-            break
-        fi
-    done
-fi
-PLUGINS="${PLUGINS:-${RTUNNEL_PKG_PLUGINS:-$DEPLOY/agent/plugins}}"
+# 随包插件目录：agent 包只收集 agent kind 产物（relay/client 插件不随 agent 分发）
+AGENT_PLUGINS_SRC="$ROOT/build/deploy/plugins-agent-$ARCH/plugins"
+PLUGINS="${PLUGINS:-${RTUNNEL_PKG_PLUGINS:-$AGENT_PLUGINS_SRC}}"
 
 AGENT_HELPER_ID=""
 agent_preflight() {

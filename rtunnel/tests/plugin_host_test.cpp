@@ -67,7 +67,7 @@ static std::string slurp(const std::string& path) {
 }
 
 int main(int argc, char** argv) {
-    std::string so = argc > 1 ? argv[1] : "plugins/sysop-host/libsysop-host.so";
+    std::string so = argc > 1 ? argv[1] : "plugins/agent/sysop-host/libsysop-host.so";
     std::string dir = "/tmp/rtunnel-plugin-test-" + std::to_string(getpid());
     std::string primary = dir + "/plugins";
     mkdir(dir.c_str(), 0755);
@@ -77,7 +77,8 @@ int main(int argc, char** argv) {
     rtplug::Config cfg;
     cfg.primary_dir = primary;
     cfg.state_file = state;
-    cfg.agent_version = "test";
+    cfg.kind = "agent";
+    cfg.host_version = "1.6.222";
     // 按需加载：启动只扫描元数据，空闲 1ms 就回收（测试里只有显式 reapIdle 会触发）
     cfg.idle_ttl_ms = 1;
     cfg.bundled_dirs.push_back(dir + "/bundled");
@@ -95,6 +96,44 @@ int main(int argc, char** argv) {
     fclose(fp);
 
     rtplug::init(cfg);
+#ifdef RTUNNEL_TEST_PLUGIN_DIR
+    // ABI 3 校验：kind 不匹配、host_min 过高、ABI 不符都必须在安装阶段被拒绝
+    {
+        const std::string pdir = RTUNNEL_TEST_PLUGIN_DIR;
+        std::string e;
+        std::string relay_so = slurp(pdir + "/fixture-relay.so");
+        std::string hostmin_so = slurp(pdir + "/fixture-hostmin.so");
+        std::string abi2_so = slurp(pdir + "/fixture-abi2.so");
+        std::string ok_so = slurp(pdir + "/fixture-agent.so");
+        CHECK(!relay_so.empty() && !hostmin_so.empty() && !abi2_so.empty() && !ok_so.empty(),
+              "读取 ABI3 夹具插件");
+        CHECK(!rtplug::install("fixture-relay.so", relay_so, e, nullptr, nullptr) &&
+                  e.find("与当前宿主 agent 不符") != std::string::npos,
+              "kind 与宿主不符被拒绝");
+        CHECK(!rtplug::install("fixture-hostmin.so", hostmin_so, e, nullptr, nullptr) &&
+                  e.find("要求宿主版本") != std::string::npos,
+              "host_min 高于宿主版本被拒绝");
+        CHECK(!rtplug::install("fixture-abi2.so", abi2_so, e, nullptr, nullptr) &&
+                  e.find("ABI 不兼容") != std::string::npos,
+              "ABI 2 插件被 ABI 3 宿主拒绝");
+        CHECK(rtplug::install("fixture-agent.so", ok_so, e, nullptr, nullptr),
+              "ABI 3 kind=agent 插件安装成功");
+        rtplug::PluginInfo fi;
+        CHECK(rtplug::get("test-fixture", fi) && fi.kind == "agent" && fi.enabled,
+              "安装后记录 kind=agent");
+        auto fr = rtplug::call("test-fixture", "ping", "{}");
+        CHECK(fr.ok && fr.body.find("\"host_kind\":\"agent\"") != std::string::npos &&
+                  fr.body.find("\"host_version\":\"1.6.222\"") != std::string::npos,
+              "插件读到宿主 kind/version");
+        rtplug::OpInfo oi;
+        CHECK(rtplug::opInfo("test-fixture", "ping", oi) && !oi.write &&
+                  rtplug::opInfo("test-fixture", "write", oi) && oi.write,
+              "op 读写标记来自插件声明");
+        std::string rm;
+        CHECK(rtplug::remove("test-fixture", rm), "清理测试夹具插件");
+    }
+#endif
+
     rtplug::PluginInfo info;
     // 按需加载：启动不 dlopen，但元数据（ops/schema/版本）必须齐，界面才能渲染
     CHECK(rtplug::get("sysop-host", info) && !info.loaded && info.enabled,

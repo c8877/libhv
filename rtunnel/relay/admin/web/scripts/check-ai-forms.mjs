@@ -76,7 +76,7 @@ for (const file of walk(webSrc)) {
 
 // 插件表单不在 .vue 里：schema 是插件 .cpp 里内嵌的 JSON。这里按「一个表单卡」
 // 单独校验，避免同一文件里另一张表的字段把缺失项掩盖掉。
-const pluginDir = join(root, 'agent/plugins')
+const pluginDir = join(root, 'plugins')
 function pluginFiles(dir, out = []) {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name)

@@ -187,7 +187,7 @@
         </el-table>
 
         <div v-if="isLocal" class="plg-hint plg-local-hint">
-          本地页只做设备控制；插件的安装、卸载与版本切换请在管理台的「文件与升级 → 插件」里做。
+          本地页只做设备控制；插件的安装、卸载与版本切换请在管理台的「插件中心」里做。
         </div>
 
         <div v-if="selected" class="plg-ver-h">
@@ -730,8 +730,8 @@ async function watchJob(id, batch, quiet) {
     setJob(id, { batch, status: j.status, phase: j.phase, pct: j.pct })
   }
   dropJob(id)
-  setErr(id, '升级超时，请到「文件与升级 → 插件」查看任务')
-  ElMessage.error(id + ' 升级超时，请到「文件与升级 → 插件」查看任务')
+  setErr(id, '升级超时，请到「插件中心」查看任务')
+  ElMessage.error(id + ' 升级超时，请到「插件中心」查看任务')
   return null
 }
 

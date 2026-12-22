@@ -1,0 +1,11 @@
+{
+  "id": "sysinfo-storage",
+  "kind": "agent",
+  "name": "存储",
+  "version": "1.3.16",
+  "arch": "all",
+  "description": "挂载点容量与设备文件管理（复用设备「文件」页签前端）",
+  "host_min": "1.6.167",
+  "default_enabled": true,
+  "changelog": "移除目录占用统计 op 与后台扫描线程，插件只保留挂载点容量与文件管理；ABI 3 / kind=agent 统一插件框架"
+}

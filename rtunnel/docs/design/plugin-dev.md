@@ -14,13 +14,14 @@
 | relay 侧的仓库、权限、任务 | relay | 不跑在设备上 |
 
 一条判断标准：**这个能力失败时，能不能只回滚它自己？** 能就做成插件。
-插件只依赖 libc 与 `agent/plugin/rt_plugin.h`，不链接 libhv，也不共享 agent 的 C++ 类型。
+三类宿主（agent / relay / client）共用统一插件框架 ABI 3：头文件 `rtunnel/plugin/rt_plugin.h`，
+运行时 `rtunnel/plugin/plugin_host.cpp`，插件只依赖 libc 与头文件，不链接 libhv，也不共享宿主的 C++ 类型。
 
 ## 2. 目录布局
 
 ```
-rtunnel/agent/plugins/<id>/
-├── plugin.json          # 仓库/设备读取的元数据（版本唯一来源）
+rtunnel/plugins/<kind>/<id>/          # kind ∈ agent / relay / client
+├── plugin.json          # 仓库/设备读取的元数据（版本唯一来源，含 "kind"）
 ├── README.md            # 设备「说明」页签与仓库详情页
 └── plugin_<name>.cpp    # 描述符 + kUi + op 分发
 ```
@@ -39,11 +40,12 @@ rtunnel/agent/plugins/<id>/
 ```json
 {
   "id": "sysop-svc",
+  "kind": "agent",
   "name": "服务",
   "version": "1.2.12",
   "arch": "all",
   "description": "systemd 服务列表、启停与 journal 日志",
-  "agent_min": "1.5.0",
+  "host_min": "1.6.0",
   "default_enabled": true,
   "changelog": "一句人话，说明这次改了什么"
 }
@@ -215,14 +217,16 @@ const char* kOps = R"JSON([
 
 ## 7. 接进构建
 
-- 每个插件只需要一个目录 `agent/plugins/<id>/`，放 `plugin.json`、`README.md` 和若干 `.cpp`
+- 每个插件只需要一个目录 `plugins/<kind>/<id>/`，放 `plugin.json`、`README.md` 和若干 `.cpp`
   （入口/op 实现，`rt_plugin_desc kDesc` 引用 `plugin_meta_generated.h` 里的
   `rt_plugin_meta_<id>` 命名空间）。
 - 在 `rtunnel/CMakeLists.txt` 里调用一次统一入口：
 
 ```cmake
-rtunnel_add_plugin(sysinfo-metrics)                    # 自动收集目录下全部 .cpp
-rtunnel_add_plugin(sysinfo-storage)
+rtunnel_add_plugin(agent sysinfo-metrics)               # 自动收集 plugins/agent/<id>/*.cpp
+rtunnel_add_plugin(agent sysinfo-storage)
+rtunnel_add_plugin(relay relay-netprobe)
+rtunnel_add_plugin(client client-netprobe)
 ```
 
   它会完成：`MODULE` 目标 `rtunnel_<id>_plugin`、`OUTPUT_NAME`/输出目录
@@ -252,10 +256,10 @@ MinSizeRel 出 `-Os`，同一个插件两种体积口径）。
 
 | 阶段 | 命令 | 产物/落点 |
 |---|---|---|
-| 统一入口 | `./rtunnel/deploy/build.sh --component plugin --arch armv7l`（配置 + 构建聚合目标 `rtunnel-plugins` + 收集校验） | `build/deploy/plugins-armv7l/plugins/<id>/`（含 `manifest.json`） |
+| 统一入口 | `./rtunnel/deploy/build.sh --component plugin --kind <agent|relay|client> --arch armv7l`（配置 + 构建聚合目标 `rtunnel-plugins-<kind>` + 收集校验） | `build/deploy/plugins-<kind>-armv7l/plugins/<kind>/<id>/`（含 `manifest.json`） |
 | 单独编译 + 裁剪 + 校验 | `./rtunnel/deploy/build_plugins.sh --arch armv7l`（复用已有构建目录） | 同上 |
-| 随包进 agent | `./build_mp135.sh` 或 `build.sh --component all/agent` → `build_packages.sh` | 自动选 `build/deploy/plugins-<arch>/plugins`；包内 `plugins/<id>/`，装机落到 `/opt/data/plugins` |
-| 入库 | `./rtunnel/deploy/publish.sh --component plugin --arch armv7l`，或 `publish_plugins.sh --arch armv7l [--ids a,b]`（薄壳，转调 `rtunnel-client plugin publish`） | 仓库 `plugins/<id>/<ver>/<arch>/` |
+| 随包进 agent | `./build_mp135.sh` 或 `build.sh --component all/agent` → `build_packages.sh` | 自动选 `build/deploy/plugins-agent-<arch>/plugins`；包内 `plugins/agent/<id>/`，装机落到 `/opt/data/plugins/agent/<id>`（旧 `plugins/<id>` 仍兜底） |
+| 入库 | `./rtunnel/deploy/publish.sh --component plugin --kind <kind> --arch armv7l`，或 `publish_plugins.sh --kind <kind> --arch armv7l [--ids a,b]`（薄壳，转调 `rtunnel-client plugin publish --kind`） | 仓库 `plugins/<kind>/<id>/<ver>/<arch>/` |
 | 批量部署 | 上一条再加 `--deploy devid,...`；或 `rtunnel-client plugin deploy/jobs/cancel` | 任务队列 → 设备 `plugins/stage/` → `plugin_install` |
 
 `rtunnel-client plugin` 子命令组统一承载插件仓库操作（复用 `client_http.hpp` 的

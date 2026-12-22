@@ -988,3 +988,32 @@ PY
   因此删除 `build_packages.sh` 的 agent client 分支与 `RTUNNEL_PKG_CLIENT` 开关、`agent/install.sh`
   的两段自举副本拷贝、`build.sh` 的 `RTUNNEL_PKG_CLIENT`，并同步包结构文档与 `packages_e2e.py`
   断言（改为断言不带）。armv7l lite 包因此少 1.5 MB（比 agent 本体还大）。
+
+## 2026-12-22 统一插件框架与插件中心三类插件
+
+- **统一插件框架（ABI 3）**：此前插件运行时只在 `agent/plugin/plugin_manager.cpp`，ABI 与宿主能力
+  绑定 agent，relay/client 没有插件宿主。收敛为 `rtunnel/plugin/plugin_host.cpp`（`rtplug::PluginHost`）
+  一份安装/加载/空闲回收/生命周期实现，`rt_plugin_desc` 追加 `kind`/`host_min`、`rt_host_api` 追加
+  `host_kind`/`host_version`/`helper_id`；agent 保留薄壳 `agent/plugin/plugin_manager.cpp`，
+  relay/client 分别由 `relay/plugin_host.*`、`client/client_plugin_host.*` 注入各自能力。
+- **插件源码与产物按 kind 分目录**：源码从 `rtunnel/agent/plugins/<id>/` 迁到
+  `rtunnel/plugins/<kind>/<id>/`（agent 12 个 + relay/client netprobe），CMake 统一
+  `rtunnel_add_plugin(<kind> <id>)`；`build_plugins.sh` 输出 `build/deploy/plugins-<kind>-<arch>/plugins/<kind>/<id>/`，
+  agent 包内布局 `plugins/agent/<id>/` 并保留旧 `plugins/<id>` 扫描兜底；`build.sh`/`publish.sh`/
+  `publish_plugins.sh` 增加 `--kind`，`rtunnel-client plugin --kind` 与 `client-plugin` CLI 同步。
+- **插件仓库与插件中心**：仓库路径改为 `plugins/<kind>/<id>/<ver>/<arch>/`，接口
+  `GET /api/v1/plugins?kind=`、`GET/DELETE /api/v1/plugins/<kind>/<id>[/doc|/download]`、
+  `POST /commit` 带 `kind`、上传暂存 `plugins/_incoming/<kind>/`；新增
+  `/api/v1/relay-plugins`（列表/schema/doc/call/install/action）与 client 本地
+  `/api/v1/plugins*`；管理台 `/#/plugins` 改「插件中心」三页签（`PluginRepoPane`），详情页
+  `/#/plugins/<kind>/<id>` 按 kind 展示部署/安装到本 relay/复制安装命令及专属页签，
+  client 控制台新增插件页。
+- **共享实现**：插件元数据 JSON 统一 `rtunnel/plugin/plugin_json.hpp`（`versionJson/infoJson`），
+  宿主运行时统一 `rtunnel/plugin/rt_plugin_json.hpp` 的 `RT_PLUGIN_INVOKE`，接口文档
+  `api-docs.js` 补 `/api/v1/relay-plugins*`（裸 `Handle` 在 `check-api-docs.mjs` 的 `RAW_ALLOW` 登记）。
+- **验收**：`plugin_host_test`、`npm run check:ui/check:docs/build/build:local/build:client`；
+  UI 套件 `admin/plugin-center-kinds`（16 用例，含 relay 安装/调用与 client 安装说明）、
+  `admin/plugin-center-ui`、`admin/plugin-detail`、`admin/plugin-platform`、`admin/plugin-upgrade`、
+  `admin/plugin-bus`、`admin/plugins`、`client/web`；文档同步 `AGENTS.md`、`deploy/DEPLOY.md`、
+  `design/{plugin-center,agent-plugins,plugin-dev}.md`、`docs/{README,dev,uiue}.md` 与
+  `prompt_library.md`。

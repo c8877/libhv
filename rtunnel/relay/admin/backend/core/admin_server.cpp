@@ -2,6 +2,7 @@
 #include "common/http_encoding.hpp"
 #include "web/admin_tls.hpp"
 #include "core/admin_util.hpp"
+#include "relay/plugin_host.hpp"
 #include "deploy/agent_upgrade.hpp"
 #include "web/admin_web_assets.hpp"
 #include "common/logging.hpp"
@@ -165,6 +166,8 @@ void AdminServer::joinWorkers() {
 int AdminServer::start(const AdminConfig& cfg) {
     core_->cfg = cfg;
     core_->stop.reset();
+    // relay 本机插件宿主：目录与状态文件放在状态目录（admin.db 所在目录）下
+    relayplug::init(dirOf(core_->cfg.db_path));
 
     {
         std::string db_err;
@@ -221,6 +224,11 @@ int AdminServer::start(const AdminConfig& cfg) {
     task_engine_.add({"relay-rows", false, [this](long long now) { relaySyncTick(now); }});
     task_engine_.add({"file-ota", false, [this](long long now) { distTick(now); }});
     task_engine_.add({"plugin-deploy", false, [this](long long now) { pluginTick(now); }});
+    task_engine_.add({"relay-plugins", false, [this](long long now) {
+        if (now - relay_plugin_reap_ms_ < 30000) return;
+        relay_plugin_reap_ms_ = now;
+        relayplug::reapIdle();
+    }});
     task_engine_.add({"agent-self-update", false, [this](long long now) {
         agentUpgradeSelfUpdateTick(deps(), now);
     }});
@@ -456,4 +464,5 @@ void AdminServer::stop() {
     // 超时的那几个转 detach：它们手里的 AdminDeps 持有 core_ 的 shared_ptr，不会悬垂。
     core_->tasks.join(kTaskJoinMs);
     joinWorkers();
+    relayplug::shutdown();
 }

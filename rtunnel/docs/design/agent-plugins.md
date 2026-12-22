@@ -90,10 +90,10 @@ agent 的功能按「有特权的操作」和「只读采集」两类拆成插�
 
 ## 3. ABI
 
-`rtunnel/agent/plugin/rt_plugin.h`：
+`rtunnel/plugin/rt_plugin.h`（ABI 3，Agent / Relay / Client 三个宿主共用）：
 
 ```c
-#define RT_PLUGIN_ABI 2
+#define RT_PLUGIN_ABI 3
 
 typedef struct rt_host_api {
     int size;                                   // 结构体大小，向后兼容用
@@ -101,6 +101,11 @@ typedef struct rt_host_api {
     void (*log)(int level, const char* msg);
     const char* (*data_dir)(void);
     const char* (*agent_version)(void);
+
+    // ---- ABI 3 ----
+    const char* (*host_kind)(void);             // "agent" / "relay" / "client"
+    const char* (*host_version)(void);
+    const char* (*helper_id)(void);             // agent: root helper 指纹，可为空
 } rt_host_api;
 
 typedef struct rt_plugin_desc {
@@ -117,6 +122,10 @@ typedef struct rt_plugin_desc {
     const char* doc_md;      // 内嵌 Markdown（安装包里的 README.md 优先）
     int default_enabled;     // 首次安装是否默认加载
     const char* build_time;
+
+    // ---- ABI 3 ----
+    const char* kind;        // "agent" / "relay" / "client"
+    const char* host_min;    // 宿主最低版本（host_version >= host_min）
 } rt_plugin_desc;
 
 // 必须导出：
@@ -162,7 +171,9 @@ void rt_plugin_free(char* s);
 | 空闲回收（自动） | 每 30s 扫一遍：已加载 && `inflight==0` && `pins==0` && 租约到期 && 空闲超 `idle_ttl_ms` && `rt_plugin_busy()` 为 0 → `rt_plugin_shutdown` + `dlclose`；**不动 enabled 与状态文件** | 状态文件不动，重启后仍是 enabled |
 
 启动时只扫描元数据（版本、ops、界面 schema、说明），**不加载任何插件**；首次见到
-随包插件时按 `default_enabled`（ABI 2）决定 enabled。加载只发生在第一次调用、
+随包插件时按 `default_enabled`（ABI 2）决定 enabled。三类宿主（agent/relay/client）
+共用 `rtunnel/plugin/plugin_host.cpp` 的同一套安装/加载/空闲回收代码，各自只注入不同的
+`rt_host_api` 能力；插件目录按 kind 分开：`plugins/<kind>/<id>/`。加载只发生在第一次调用、
 收到 relay 租约或用户手动 load/enable 时，失败只影响该插件，不会拖住 agent。
 `RTUNNEL_PLUGIN_EAGER=1` 退回「启动即加载」，`RTUNNEL_PLUGIN_IDLE_TTL_MS` 调空闲
 时长（0 = 不回收）。页面打开期间 relay 按订阅周期下发 `PLUGIN_LEASE` 续租，插件流

@@ -29,6 +29,7 @@ const RAW_ALLOW = new Set([
   'api_permission.cpp|PUT /api/v1/permission/dict/ttys/:id',
   'api_permission.cpp|DELETE /api/v1/permission/dict/ports/:id',
   'api_permission.cpp|DELETE /api/v1/permission/dict/ttys/:id',
+  'api_relay_plugins.cpp|POST /api/v1/relay-plugins/:id/call', // 读 op 不写审计、写 op 单独写审计，需绕开 onRoute 的写接口审计校验
   'admin_routes.cpp|GET /api/v1/openapi.json', // 静态文件，不涉及账号数据
 ])
 

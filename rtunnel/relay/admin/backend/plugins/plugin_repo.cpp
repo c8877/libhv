@@ -250,6 +250,10 @@ bool buildPackage(const std::string& dir, const std::string& id, const std::stri
 
 } // namespace
 
+bool validKind(const std::string& k) {
+    return k == "agent" || k == "relay" || k == "client";
+}
+
 bool validId(const std::string& id) {
     if (id.size() < 2 || id.size() > 40) return false;
     if (!(id[0] >= 'a' && id[0] <= 'z')) return false;
@@ -274,51 +278,66 @@ bool validArch(const std::string& a) {
     return false;
 }
 
-bool list(const std::string& file_dir, std::vector<Pkg>& out, std::string& err) {
+bool list(const std::string& file_dir, std::vector<Pkg>& out, std::string& err,
+          const std::string& kind_filter) {
     out.clear();
     if (file_dir.empty()) {
         err = "文件仓库没配置";
         return false;
     }
+    if (!kind_filter.empty() && !validKind(kind_filter)) {
+        err = "kind 只能是 agent/relay/client";
+        return false;
+    }
     std::string root = join(file_dir, "plugins");
-    for (auto& id : subdirs(root)) {
-        if (id == ".incoming" || !validId(id)) continue;
-        for (auto& ver : subdirs(join(root, id))) {
-            if (!validVersion(ver)) continue;
-            for (auto& arch : subdirs(join(join(root, id), ver))) {
-                if (!validArch(arch)) continue;
-                Pkg p;
-                p.id = id;
-                p.version = ver;
-                p.arch = arch;
-                p.so_rel = "plugins/" + id + "/" + ver + "/" + arch + "/lib" + id + ".so";
-                p.doc_rel = "plugins/" + id + "/" + ver + "/" + arch + "/README.md";
-                std::string abs = join(file_dir, p.so_rel);
-                if (!isFile(abs)) continue;
-                struct stat st {};
-                if (stat(abs.c_str(), &st) != 0) continue;
-                p.size = (long long)st.st_size;
-                p.mtime_ms = (long long)st.st_mtime * 1000;
-                p.sha256 = adminSha256File(abs);
-                p.pkg_rel = "plugins/" + id + "/" + ver + "/" + arch + "/" + id + "-" + ver + "-" + arch + ".tar.gz";
-                std::string pkg = join(file_dir, p.pkg_rel);
-                struct stat ps {};
-                if (stat(pkg.c_str(), &ps) == 0 && S_ISREG(ps.st_mode)) {
-                    p.pkg_size = (long long)ps.st_size;
-                    p.pkg_sha256 = adminSha256File(pkg);
-                } else {
-                    p.pkg_rel.clear();
+    for (auto& kind : subdirs(root)) {
+        if (!validKind(kind)) continue;
+        if (!kind_filter.empty() && kind != kind_filter) continue;
+        std::string kdir = join(root, kind);
+        for (auto& id : subdirs(kdir)) {
+            if (!validId(id)) continue;
+            std::string idir = join(kdir, id);
+            for (auto& ver : subdirs(idir)) {
+                if (!validVersion(ver)) continue;
+                std::string vdir = join(idir, ver);
+                for (auto& arch : subdirs(vdir)) {
+                    if (!validArch(arch)) continue;
+                    Pkg p;
+                    p.kind = kind;
+                    p.id = id;
+                    p.version = ver;
+                    p.arch = arch;
+                    std::string base = "plugins/" + kind + "/" + id + "/" + ver + "/" + arch;
+                    p.so_rel = base + "/lib" + id + ".so";
+                    p.doc_rel = base + "/README.md";
+                    std::string abs = join(file_dir, p.so_rel);
+                    if (!isFile(abs)) continue;
+                    struct stat st {};
+                    if (stat(abs.c_str(), &st) != 0) continue;
+                    p.size = (long long)st.st_size;
+                    p.mtime_ms = (long long)st.st_mtime * 1000;
+                    p.sha256 = adminSha256File(abs);
+                    p.pkg_rel = base + "/" + id + "-" + ver + "-" + arch + ".tar.gz";
+                    std::string pkg = join(file_dir, p.pkg_rel);
+                    struct stat ps {};
+                    if (stat(pkg.c_str(), &ps) == 0 && S_ISREG(ps.st_mode)) {
+                        p.pkg_size = (long long)ps.st_size;
+                        p.pkg_sha256 = adminSha256File(pkg);
+                    } else {
+                        p.pkg_rel.clear();
+                    }
+                    json mf = readManifest(dirName(abs) + "/plugin.json");
+                    p.name = mf.value("name", id);
+                    p.description = mf.value("description", std::string());
+                    p.changelog = mf.value("changelog", std::string());
+                    if (p.name.empty()) p.name = id;
+                    out.push_back(p);
                 }
-                json mf = readManifest(dirName(abs) + "/plugin.json");
-                p.name = mf.value("name", id);
-                p.description = mf.value("description", std::string());
-                p.changelog = mf.value("changelog", std::string());
-                if (p.name.empty()) p.name = id;
-                out.push_back(p);
             }
         }
     }
     std::sort(out.begin(), out.end(), [](const Pkg& a, const Pkg& b) {
+        if (a.kind != b.kind) return a.kind < b.kind;
         if (a.id != b.id) return a.id < b.id;
         if (a.version != b.version) return cmpVersion(a.version, b.version) > 0;
         return a.arch < b.arch;
@@ -326,9 +345,14 @@ bool list(const std::string& file_dir, std::vector<Pkg>& out, std::string& err) 
     return true;
 }
 
-bool get(const std::string& file_dir, const std::string& id, json& out, std::string& err) {
+bool get(const std::string& file_dir, const std::string& kind, const std::string& id, json& out,
+         std::string& err) {
+    if (!validKind(kind)) {
+        err = "kind 只能是 agent/relay/client";
+        return false;
+    }
     std::vector<Pkg> all;
-    if (!list(file_dir, all, err)) return false;
+    if (!list(file_dir, all, err, kind)) return false;
     json versions = json::array();
     json doc;
     std::string name;
@@ -352,14 +376,19 @@ bool get(const std::string& file_dir, const std::string& id, json& out, std::str
         err = "插件不存在";
         return false;
     }
-    out = json{{"id", id}, {"name", name}, {"description", description}, {"versions", versions}};
+    out = json{{"kind", kind}, {"id", id}, {"name", name}, {"description", description},
+               {"versions", versions}};
     return true;
 }
 
-bool find(const std::string& file_dir, const std::string& id, const std::string& version,
-          const std::string& arch, Pkg& out, std::string& err) {
+bool find(const std::string& file_dir, const std::string& kind, const std::string& id,
+          const std::string& version, const std::string& arch, Pkg& out, std::string& err) {
+    if (!validKind(kind)) {
+        err = "kind 只能是 agent/relay/client";
+        return false;
+    }
     std::vector<Pkg> all;
-    if (!list(file_dir, all, err)) return false;
+    if (!list(file_dir, all, err, kind)) return false;
     const Pkg* best = nullptr;
     for (auto& p : all) {
         if (p.id != id) continue;
@@ -381,12 +410,16 @@ bool find(const std::string& file_dir, const std::string& id, const std::string&
     return true;
 }
 
-bool commit(const std::string& file_dir, const std::string& id, const std::string& version,
-            const std::string& arch, const std::string& incoming_dir, const std::string& name,
-            const std::string& pkg_name, const std::string& description, const std::string& changelog,
-            const std::string& doc, Pkg& out, std::string& err) {
+bool commit(const std::string& file_dir, const std::string& kind, const std::string& id,
+            const std::string& version, const std::string& arch, const std::string& incoming_dir,
+            const std::string& name, const std::string& pkg_name, const std::string& description,
+            const std::string& changelog, const std::string& doc, Pkg& out, std::string& err) {
     if (file_dir.empty()) {
         err = "文件仓库没配置";
+        return false;
+    }
+    if (!validKind(kind)) {
+        err = "kind 只能是 agent/relay/client";
         return false;
     }
     if (!validId(id) || !validVersion(version) || !validArch(arch)) {
@@ -412,7 +445,8 @@ bool commit(const std::string& file_dir, const std::string& id, const std::strin
         return false;
     }
 
-    std::string dir = join(file_dir, "plugins/" + id + "/" + version + "/" + arch);
+    std::string base = "plugins/" + kind + "/" + id + "/" + version + "/" + arch;
+    std::string dir = join(file_dir, base);
     if (!rtfs::mkdirs(dir, 0700)) {
         err = "创建仓库目录失败";
         return false;
@@ -422,12 +456,13 @@ bool commit(const std::string& file_dir, const std::string& id, const std::strin
 
     json mf;
     mf["id"] = id;
+    mf["kind"] = kind;
     mf["name"] = pkg_name.empty() ? id : pkg_name;
     mf["version"] = version;
     mf["arch"] = arch;
     mf["description"] = description;
     mf["changelog"] = changelog;
-    mf["agent_min"] = "1.5.0";
+    mf["host_min"] = "1.5.0";
     if (!writeText(dir + "/plugin.json", mf.dump(2) + "\n")) {
         err = "写 plugin.json 失败";
         return false;
@@ -437,11 +472,12 @@ bool commit(const std::string& file_dir, const std::string& id, const std::strin
         return false;
     }
 
+    out.kind = kind;
     out.id = id;
     out.version = version;
     out.arch = arch;
-    out.so_rel = "plugins/" + id + "/" + version + "/" + arch + "/lib" + id + ".so";
-    out.doc_rel = "plugins/" + id + "/" + version + "/" + arch + "/README.md";
+    out.so_rel = base + "/lib" + id + ".so";
+    out.doc_rel = base + "/README.md";
     out.name = mf["name"].get<std::string>();
     out.description = description;
     out.changelog = changelog;
@@ -452,7 +488,7 @@ bool commit(const std::string& file_dir, const std::string& id, const std::strin
     }
     out.sha256 = adminSha256File(so);
     if (!buildPackage(dir, id, version, arch, err)) return false;
-    out.pkg_rel = "plugins/" + id + "/" + version + "/" + arch + "/" + id + "-" + version + "-" + arch + ".tar.gz";
+    out.pkg_rel = base + "/" + id + "-" + version + "-" + arch + ".tar.gz";
     std::string pkg = join(file_dir, out.pkg_rel);
     struct stat ps {};
     if (stat(pkg.c_str(), &ps) != 0) {
@@ -466,13 +502,17 @@ bool commit(const std::string& file_dir, const std::string& id, const std::strin
     return true;
 }
 
-bool remove(const std::string& file_dir, const std::string& id, const std::string& version,
-            const std::string& arch, std::string& err) {
+bool remove(const std::string& file_dir, const std::string& kind, const std::string& id,
+            const std::string& version, const std::string& arch, std::string& err) {
+    if (!validKind(kind)) {
+        err = "kind 只能是 agent/relay/client";
+        return false;
+    }
     if (!validId(id) || !validVersion(version) || !validArch(arch)) {
         err = "id / 版本 / 架构不合法";
         return false;
     }
-    std::string dir = join(file_dir, "plugins/" + id + "/" + version + "/" + arch);
+    std::string dir = join(file_dir, "plugins/" + kind + "/" + id + "/" + version + "/" + arch);
     if (!isDir(dir)) {
         err = "没有这个版本";
         return false;
@@ -486,10 +526,10 @@ bool remove(const std::string& file_dir, const std::string& id, const std::strin
     return true;
 }
 
-std::string readDoc(const std::string& file_dir, const std::string& id, const std::string& version,
-                    const std::string& arch, std::string& err) {
+std::string readDoc(const std::string& file_dir, const std::string& kind, const std::string& id,
+                    const std::string& version, const std::string& arch, std::string& err) {
     Pkg p;
-    if (!find(file_dir, id, version, arch, p, err)) return std::string();
+    if (!find(file_dir, kind, id, version, arch, p, err)) return std::string();
     std::string path = join(file_dir, p.doc_rel);
     FILE* fp = fopen(path.c_str(), "rb");
     if (!fp) {

@@ -1,0 +1,11 @@
+{
+  "id": "lan-scan",
+  "kind": "agent",
+  "name": "局域网",
+  "version": "1.0.6",
+  "arch": "all",
+  "description": "经设备扫描其所在网段，找出开着指定端口的主机，可直接接入部署",
+  "host_min": "1.6.0",
+  "default_enabled": true,
+  "changelog": "界面收口扫描表单与结果，说明移入卡片副标题与插件说明；ABI 3 / kind=agent 统一插件框架"
+}

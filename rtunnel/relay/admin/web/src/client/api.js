@@ -49,3 +49,17 @@ export async function api(path, opt = {}) {
   }
   return body || {}
 }
+
+
+// ---------------------------------------------------------------- 插件（本机客户端插件）
+export const pluginApi = {
+  list: () => api('plugins'),
+  schema: (id) => api('plugins/' + encodeURIComponent(id) + '/schema'),
+  doc: (id) => api('plugins/' + encodeURIComponent(id) + '/doc'),
+  call: (id, op, params) =>
+    api('plugins/' + encodeURIComponent(id) + '/call', { method: 'POST', body: { op, params: params || {} } }),
+  install: (payload) => api('plugins/install', { method: 'POST', body: payload }),
+  action: (id, action, version) =>
+    api('plugins/' + encodeURIComponent(id) + '/action', { method: 'POST', body: { action, version: version || '' } }),
+  rescan: () => api('plugins/rescan', { method: 'POST', body: {} }),
+}

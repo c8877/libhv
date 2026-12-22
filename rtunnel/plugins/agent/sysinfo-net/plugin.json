@@ -1,0 +1,11 @@
+{
+  "id": "sysinfo-net",
+  "kind": "agent",
+  "name": "网络",
+  "version": "1.2.15",
+  "arch": "all",
+  "description": "TCP/UDP/UNIX/IPC 连接快照",
+  "host_min": "1.6.0",
+  "default_enabled": true,
+  "changelog": "UNIX 连接有路径的排前面，进程/PID 列显式标记 hide_if_empty，路径列不再被误隐藏；ABI 3 / kind=agent 统一插件框架"
+}

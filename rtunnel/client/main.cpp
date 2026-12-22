@@ -1,6 +1,7 @@
 #include "client_app.hpp"
 #include "client_repo.hpp"
 #include "client_plugin.hpp"
+#include "client_plugin_host_cli.hpp"
 #include "hversion.h"
 
 #include <string.h>
@@ -19,6 +20,10 @@ int main(int argc, char** argv) {
     // 插件仓库子命令：发布/入库/部署/查询，同样只走 HTTP(S)
     if (argc >= 2 && strcmp(argv[1], "plugin") == 0) {
         return clientPluginMain(argc - 1, argv + 1);
+    }
+    // 本机客户端插件管理：安装/启停/调用插件（不建立隧道）
+    if (argc >= 2 && strcmp(argv[1], "client-plugin") == 0) {
+        return clientPluginHostMain(argc - 1, argv + 1);
     }
     ClientApp app;
     return app.run(argc, argv);

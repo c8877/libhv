@@ -4,7 +4,10 @@ const fs = require('fs')
 const path = require('path')
 const h = require('../lib/harness')
 
-const SO = path.resolve(__dirname, '../../../../build/plugins/sysop-host/libsysop-host.so')
+const SO = process.env.PLUGIN_SO || [
+  path.resolve(__dirname, '../../../../build/rtunnel-x86_64-release-dynamic/plugins/agent/sysop-host/libsysop-host.so'),
+  path.resolve(__dirname, '../../../../build/plugins/sysop-host/libsysop-host.so'),
+].find((x) => fs.existsSync(x)) || ''
 const VER = '9.9.8'
 
 ;(async () => {
@@ -17,11 +20,11 @@ const VER = '9.9.8'
   await h.login(p)
   const api = (m, pth, data) => p.request[m](h.A + pth, data === undefined ? {} : { data })
 
-  const dir = 'plugins/_incoming/upgtest' + Date.now()
+  const dir = 'plugins/_incoming/agent/upgtest' + Date.now()
   await api('post', '/api/v1/plugins/upload/libsysop-host.so?dir=' + encodeURIComponent(dir),
     fs.readFileSync(SO))
   const commit = await (await api('post', '/api/v1/plugins/commit', {
-    id: 'sysop-host', version: VER, arch: 'x86_64', dir, name: 'libsysop-host.so',
+    kind: 'agent', id: 'sysop-host', version: VER, arch: 'x86_64', dir, name: 'libsysop-host.so',
     label: '主机与系统', description: 'uitest', changelog: '修复回环地址识别，新增温度传感器',
   })).json()
   h.check('准备仓库版本', commit.ok === true, commit)
@@ -96,7 +99,7 @@ const VER = '9.9.8'
   await api('post', '/api/v1/plugins/deploy', {
     action: 'delete_version', id: 'sysop-host', version: VER, devids: [h.DEV],
   })
-  await api('delete', '/api/v1/plugins/sysop-host?version=' + VER + '&arch=x86_64')
+  await api('delete', '/api/v1/plugins/agent/sysop-host?version=' + VER + '&arch=x86_64')
   await b.close()
   h.finish()
 })()
