@@ -180,7 +180,7 @@ if [ "$COMPONENT" = all ] || [ "$COMPONENT" = agent ] || [ "$COMPONENT" = plugin
         --out-base "$ROOT/build/deploy" --quiet
     if [ "$COMPONENT" = plugin ]; then
         if [ "$KIND" = all ]; then
-            echo "插件产物: $ROOT/build/deploy/plugins-<kind>-$ARCH"
+            echo "插件产物: $ROOT/build/deploy/plugins-{agent,relay,client}-$ARCH"
         else
             echo "插件产物: $ROOT/build/deploy/plugins-$KIND-$ARCH"
         fi

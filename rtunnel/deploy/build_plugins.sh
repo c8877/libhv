@@ -170,4 +170,8 @@ PY
 done
 
 [ "$TOTAL_FAIL" = 0 ] || exit 5
-echo "产物: $OUT_BASE/plugins-<kind>-$ARCH（${TOTAL_N} 插件，已 strip 并校验）"
+if [ "$KIND" = all ]; then
+    echo "产物: $OUT_BASE/plugins-{agent,relay,client}-$ARCH（${TOTAL_N} 插件，已 strip 并校验）"
+else
+    echo "产物: $OUT_BASE/plugins-$KIND-$ARCH（${TOTAL_N} 插件，已 strip 并校验）"
+fi

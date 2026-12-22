@@ -16,6 +16,8 @@
 #include <cstdlib>
 #include <string>
 
+#include <sys/utsname.h>
+
 using nlohmann::json;
 
 namespace {
@@ -64,6 +66,17 @@ void usage() {
 
 bool validLocalId(const std::string& id) { return rtplug::validId(id); }
 
+std::string hostArchName() {
+    struct utsname u {};
+    if (uname(&u) != 0) return "x86_64";
+    std::string m = u.machine;
+    if (m == "x86_64" || m == "amd64") return "x86_64";
+    if (m == "aarch64" || m == "arm64") return "aarch64";
+    if (m.rfind("armv7", 0) == 0) return "armv7l";
+    if (m == "i686" || m == "i386") return "i386";
+    return m;
+}
+
 int cmdList(const HostOpts& o) {
     if (o.json_out) {
         json items = json::array();
@@ -92,9 +105,10 @@ int cmdInstall(HostOpts& o) {
     std::string err;
     if (!clientHttpInit(o, err)) { fprintf(stderr, "%s\n", err.c_str()); return 3; }
     bool https = clientHttpIsHttps(o.rt);
+    std::string arch = o.arch.empty() ? hostArchName() : o.arch;
     std::string path = "/api/v1/plugins/client/" + rturl::encode(o.id) +
                        "/download?pkg=1&version=" + rturl::encode(o.version) +
-                       "&arch=" + rturl::encode(o.arch);
+                       "&arch=" + rturl::encode(arch);
     std::string body;
     int code = clientHttpCall(o, https, "GET", path, std::string(), body, err);
     if (code != 200) {
