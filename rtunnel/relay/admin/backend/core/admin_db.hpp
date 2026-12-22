@@ -676,6 +676,17 @@ public:
                                 const std::string& project_name, const std::string& spec_json,
                                 std::string& err);
     bool pluginIdeProjectDelete(long long id, std::string& err);
+    // 插件 IDE 开发历史事件（按项目 seq 递增）：列表/详情/追加/计数，删除项目级联清理。
+    bool pluginIdeEventList(long long project_id, int page, int page_size, bool order_asc,
+                            std::string& json_out);
+    bool pluginIdeEventGet(long long project_id, long long event_id, std::string& json_out,
+                           bool& found);
+    bool pluginIdeEventAppend(long long project_id, const std::string& actor,
+                              const std::string& source, const std::string& kind,
+                              const std::string& title, int step, const std::string& detail_json,
+                              const std::string& snapshot_json, std::string& json_out,
+                              std::string& err);
+    bool pluginIdeEventCount(long long project_id, long long& out);
     // 开发者发布令牌（purpose=plugin_publish）：成员账号签发，仅显示一次明文。
     bool pluginDevTokenCreate(long long dev_id, long long user_id, const std::string& name,
                               long long expires_at_ms, const std::string& by,

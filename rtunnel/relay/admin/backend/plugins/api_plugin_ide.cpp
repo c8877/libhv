@@ -84,6 +84,10 @@ long long projectId(const HttpContextPtr& ctx) {
     return atoll(ctx->param("id").c_str());
 }
 
+void recordIdeEvent(const AdminDeps& d, long long project_id, const std::string& actor,
+                    const std::string& source, const std::string& kind, const std::string& title,
+                    int step, const json& detail, const json& snapshot);
+
 std::string ideAiTrim(const std::string& s) {
     size_t a = 0, b = s.size();
     while (a < b && (unsigned char)s[a] <= ' ') ++a;
@@ -485,6 +489,9 @@ void handleProjectCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
     writeAudit(d, a.username, "plugin.ide.create",
                "id=" + std::to_string(id) + " plugin=" + kind + "/" + plugin_id +
                    " name=" + project_name);
+    recordIdeEvent(d, id, a.username, "backend", "project.create", "创建项目与初始方案", 0,
+                   json{{"project_name", project_name}, {"kind", kind}, {"plugin_id", plugin_id}},
+                   spec);
     apiJson(ctx, json{{"ok", true},
                       {"data", json{{"id", id}, {"kind", kind}, {"plugin_id", plugin_id},
                                     {"project_name", project_name}, {"spec", spec},
@@ -529,6 +536,8 @@ void handleProjectGet(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err.empty() ? "生成模板失败" : err);
         return;
     }
+    long long history_count = 0;
+    d.db->pluginIdeEventCount(id, history_count);
     json data{{"id", p.value("id", 0LL)},
               {"owner_user_id", p.value("owner_user_id", 0LL)},
               {"owner_username", js(p, "owner_username")},
@@ -537,6 +546,7 @@ void handleProjectGet(const AdminDeps& d, const HttpContextPtr& ctx) {
               {"project_name", js(p, "project_name")},
               {"created_ms", p.value("created_ms", 0LL)},
               {"updated_ms", p.value("updated_ms", 0LL)},
+              {"history_count", history_count},
               {"spec", spec},
               {"analysis", analysis},
               {"files", filesJson(files)}};
@@ -565,6 +575,11 @@ void handleProjectUpdate(const AdminDeps& d, const HttpContextPtr& ctx) {
         return;
     }
     json req = reqBodyObj(ctx);
+    int ui_step = 0;
+    if (req.contains("step") && req["step"].is_number_integer()) {
+        ui_step = req["step"].get<int>();
+        if (ui_step < 0 || ui_step > 4) ui_step = 0;
+    }
     json raw;
     if (req.contains("spec") && req["spec"].is_object()) raw = req["spec"];
     else if (req.contains("plugin") || req.contains("ops") || req.contains("ui") ||
@@ -598,6 +613,9 @@ void handleProjectUpdate(const AdminDeps& d, const HttpContextPtr& ctx) {
     writeAudit(d, a.username, "plugin.ide.update",
                "id=" + std::to_string(id) + " plugin=" + kind + "/" + plugin_id +
                    " name=" + project_name);
+    recordIdeEvent(d, id, a.username, "backend", "project.update", "保存草稿", ui_step,
+                   json{{"project_name", project_name}, {"kind", kind}, {"plugin_id", plugin_id}},
+                   spec);
     apiJson(ctx, json{{"ok", true},
                       {"data", json{{"id", id}, {"kind", kind}, {"plugin_id", plugin_id},
                                     {"project_name", project_name}, {"spec", spec},
@@ -691,6 +709,256 @@ void handleProjectDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
     writeAudit(d, a.username, "plugin.ide.download",
                "id=" + std::to_string(id) + " plugin=" + js(p, "kind") + "/" + plugin_id +
                    " file=" + filename + " sha256=" + sha);
+    recordIdeEvent(d, id, a.username, "backend", "project.download", "下载项目包", 4,
+                   json{{"filename", filename}, {"sha256", sha}, {"size", (long long)tar_gz.size()}},
+                   json());
+}
+
+
+bool validEventKind(const std::string& k) {
+    if (k.empty() || k.size() > 40) return false;
+    if (!(k[0] >= 'a' && k[0] <= 'z')) return false;
+    for (char c : k) {
+        bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+                  c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+bool validEventSource(const std::string& s) {
+    return s == "ui" || s == "ai" || s == "api" || s == "backend";
+}
+
+void recordIdeEvent(const AdminDeps& d, long long project_id, const std::string& actor,
+                    const std::string& source, const std::string& kind, const std::string& title,
+                    int step, const json& detail, const json& snapshot) {
+    std::string out, err;
+    std::string snap = snapshot.is_object() || snapshot.is_array()
+                           ? snapshot.dump(-1, ' ', false, json::error_handler_t::replace)
+                           : std::string();
+    d.db->pluginIdeEventAppend(project_id, actor, source, kind, title, step,
+                               detail.dump(-1, ' ', false, json::error_handler_t::replace), snap, out,
+                               err);
+}
+
+void handleProjectEventsList(const AdminDeps& d, const HttpContextPtr& ctx) {
+    long long id = projectId(ctx);
+    if (id <= 0) {
+        apiNotFound(ctx, "项目不存在");
+        return;
+    }
+    AdminActor a = currentActorSnapshot();
+    json p;
+    bool found = false;
+    if (!loadProject(d, id, p, found)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取项目失败");
+        return;
+    }
+    if (!found) {
+        apiNotFound(ctx, "项目不存在");
+        return;
+    }
+    if (!projectAllowed(d, a, p)) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权查看该项目历史");
+        return;
+    }
+    int page = atoi(ctx->param("page").c_str());
+    int page_size = atoi(ctx->param("page_size").c_str());
+    if (page < 1) page = 1;
+    if (page_size < 1) page_size = 10;
+    if (page_size > 100) page_size = 100;
+    bool order_asc = ctx->param("order") == "asc";
+    std::string out;
+    if (!d.db->pluginIdeEventList(id, page, page_size, order_asc, out)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "查询开发历史失败");
+        return;
+    }
+    json j = json::parse(out, nullptr, false);
+    apiJson(ctx, json{{"ok", true}, {"data", j.is_object() ? j : json::object()}});
+}
+
+void handleProjectEventGet(const AdminDeps& d, const HttpContextPtr& ctx) {
+    long long id = projectId(ctx);
+    long long eid = atoll(ctx->param("eid").c_str());
+    if (id <= 0 || eid <= 0) {
+        apiNotFound(ctx, "历史记录不存在");
+        return;
+    }
+    AdminActor a = currentActorSnapshot();
+    json p;
+    bool found = false;
+    if (!loadProject(d, id, p, found)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取项目失败");
+        return;
+    }
+    if (!found) {
+        apiNotFound(ctx, "项目不存在");
+        return;
+    }
+    if (!projectAllowed(d, a, p)) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权查看该项目历史");
+        return;
+    }
+    std::string out;
+    bool ev_found = false;
+    if (!d.db->pluginIdeEventGet(id, eid, out, ev_found)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取历史详情失败");
+        return;
+    }
+    if (!ev_found) {
+        apiNotFound(ctx, "历史记录不存在");
+        return;
+    }
+    json ev = json::parse(out, nullptr, false);
+    apiJson(ctx, json{{"ok", true}, {"data", ev.is_object() ? ev : json::object()}});
+}
+
+void handleProjectEventsAppend(const AdminDeps& d, const HttpContextPtr& ctx) {
+    long long id = projectId(ctx);
+    if (id <= 0) {
+        apiNotFound(ctx, "项目不存在");
+        return;
+    }
+    AdminActor a = currentActorSnapshot();
+    json p;
+    bool found = false;
+    if (!loadProject(d, id, p, found)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取项目失败");
+        return;
+    }
+    if (!found) {
+        apiNotFound(ctx, "项目不存在");
+        return;
+    }
+    if (!projectAllowed(d, a, p)) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权记录该项目历史");
+        return;
+    }
+    json req = reqBodyObj(ctx);
+    json items = json::array();
+    if (req.contains("items") && req["items"].is_array()) items = req["items"];
+    else items.push_back(req);
+    if (items.empty() || items.size() > 20) {
+        apiBad(ctx, "items 需为 1-20 条事件");
+        return;
+    }
+    pluginplatform::Taxonomy tax;
+    if (!loadTaxonomy(d, tax)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取插件字典失败");
+        return;
+    }
+    struct Item {
+        std::string source, kind, title, detail_json, snapshot_json;
+        int step = 0;
+    };
+    std::vector<Item> prepared;
+    for (const auto& it : items) {
+        if (!it.is_object()) {
+            apiBad(ctx, "事件必须是对象");
+            return;
+        }
+        Item one;
+        one.kind = js(it, "kind");
+        if (!validEventKind(one.kind)) {
+            apiBad(ctx, "事件 kind 非法（需为小写字母开头、仅含 a-z0-9._-，≤40 字符）");
+            return;
+        }
+        one.source = js(it, "source", "ui");
+        if (!validEventSource(one.source)) {
+            apiBad(ctx, "事件 source 只能是 ui / ai / api / backend");
+            return;
+        }
+        one.title = js(it, "title");
+        if (one.title.size() > 360) {
+            apiBad(ctx, "事件 title 过长（上限 360 字节）");
+            return;
+        }
+        if (it.contains("step")) {
+            if (!it["step"].is_number_integer()) {
+                apiBad(ctx, "事件 step 必须是 0-4 整数");
+                return;
+            }
+            one.step = it["step"].get<int>();
+            if (one.step < 0 || one.step > 4) {
+                apiBad(ctx, "事件 step 必须在 0-4 之间");
+                return;
+            }
+        }
+        json detail = it.contains("detail") ? it["detail"] : json::object();
+        if (!detail.is_object()) {
+            apiBad(ctx, "事件 detail 必须是对象");
+            return;
+        }
+        one.detail_json = detail.dump(-1, ' ', false, json::error_handler_t::replace);
+        if (one.detail_json.size() > 64 * 1024) {
+            apiBad(ctx, "事件 detail 过大（上限 64KB）");
+            return;
+        }
+        const json* rawSpec = nullptr;
+        if (it.contains("spec") && !it["spec"].is_null()) {
+            if (!it["spec"].is_object()) {
+                apiBad(ctx, "事件 spec 必须是对象");
+                return;
+            }
+            rawSpec = &it["spec"];
+        } else if (it.contains("snapshot") && !it["snapshot"].is_null()) {
+            if (!it["snapshot"].is_object()) {
+                apiBad(ctx, "事件 snapshot 必须是对象");
+                return;
+            }
+            rawSpec = &it["snapshot"];
+        }
+        if (rawSpec) {
+            std::string cand = rawSpec->dump(-1, ' ', false, json::error_handler_t::replace);
+            if (cand.size() > 512 * 1024) {
+                apiBad(ctx, "事件快照过大（上限 512KB）");
+                return;
+            }
+            json norm, analysis;
+            std::string nerr;
+            if (pluginide::normalizeSpec(*rawSpec, tax, norm, analysis, nerr)) {
+                one.snapshot_json = norm.dump(-1, ' ', false, json::error_handler_t::replace);
+            } else {
+                one.snapshot_json = cand;
+            }
+            if (one.snapshot_json.size() > 512 * 1024) {
+                apiBad(ctx, "事件快照过大（上限 512KB）");
+                return;
+            }
+        }
+        prepared.push_back(std::move(one));
+    }
+    json events = json::array();
+    int dedup = 0;
+    for (const auto& one : prepared) {
+        std::string out, err;
+        if (!d.db->pluginIdeEventAppend(id, a.username, one.source, one.kind, one.title, one.step,
+                                        one.detail_json, one.snapshot_json, out, err)) {
+            if (err == "项目不存在") apiNotFound(ctx, err);
+            else apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err.empty() ? "记录开发历史失败" : err);
+            return;
+        }
+        json ev = json::parse(out, nullptr, false);
+        if (ev.is_object() && ev.value("dedup", false)) {
+            ++dedup;
+            continue;
+        }
+        if (ev.is_object()) events.push_back(ev);
+    }
+    std::string kinds;
+    for (const auto& one : prepared) {
+        if (!kinds.empty()) kinds += ",";
+        kinds += one.kind;
+        if (kinds.size() > 160) break;
+    }
+    writeAudit(d, a.username, "plugin.ide.events",
+               "id=" + std::to_string(id) + " n=" + std::to_string((int)events.size()) +
+                   " dedup=" + std::to_string(dedup) + " kinds=" + kinds);
+    apiJson(ctx, json{{"ok", true},
+                      {"data", json{{"events", events},
+                                    {"count", (int)events.size()},
+                                    {"dedup", dedup}}}});
 }
 
 } // namespace
@@ -710,4 +978,10 @@ void AdminServer::registerPluginIdeRoutes() {
             ::handleProjectDelete);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/projects/:id/download",
             ::handleProjectDownload);
+    onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/projects/:id/events",
+            ::handleProjectEventsList);
+    onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/projects/:id/events/:eid",
+            ::handleProjectEventGet);
+    onRoute(d, "plugin.publish|plugin.write", "POST", "/api/v1/plugin-ide/projects/:id/events",
+            ::handleProjectEventsAppend);
 }

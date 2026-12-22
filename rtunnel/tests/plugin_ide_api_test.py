@@ -761,10 +761,159 @@ def main():
               (r.status, r.body[:200]))
         adm.req("PUT", "/api/v1/ai/config", {"model": "fake-model"}, headers=bearer(atk_root))
 
+
+        # 8.6) 开发历史：自动记录/批量追加/差异/回放快照/去重/权限/分页/级联删除
+        hspec = mk_spec(plugin_type=ptype, category=cat)
+        r = s1.req("POST", "/api/v1/plugin-ide/projects", {"project_name": "历史项目", "spec": hspec})
+        hpid = ((r.json or {}).get("data") or {}).get("id")
+        check("history project created", r.status == 200 and isinstance(hpid, int) and hpid > 0,
+              (r.status, r.body[:200]))
+        r = s1.req("GET", "/api/v1/plugin-ide/projects/%d" % hpid)
+        check("project detail has history_count 1", ((r.json or {}).get("data") or {}).get("history_count") == 1,
+              r.body[:200])
+        r = s1.req("GET", "/api/v1/plugin-ide/projects/%d/events" % hpid)
+        hd = (r.json or {}).get("data") or {}
+        hitems = hd.get("items") or []
+        check("history list create event", r.status == 200 and hd.get("total") == 1 and len(hitems) == 1 and
+              hitems[0].get("seq") == 1 and hitems[0].get("kind") == "project.create" and
+              hitems[0].get("source") == "backend" and hitems[0].get("has_snapshot") is True and
+              "snapshot" not in hitems[0] and isinstance(hitems[0].get("diff"), list),
+              str(hd)[:300])
+        # 更新：step + diff + 标题
+        uspec = mk_spec(plugin_type=ptype, category=cat)
+        uspec["plugin"]["description"] = "更新后的描述"
+        r = s1.req("PATCH", "/api/v1/plugin-ide/projects/%d" % hpid,
+                   {"project_name": "历史项目 v2", "spec": uspec, "step": 2})
+        check("history project patched", r.status == 200, (r.status, r.body[:160]))
+        r = s1.req("GET", "/api/v1/plugin-ide/projects/%d/events?order=asc" % hpid)
+        hitems = ((r.json or {}).get("data") or {}).get("items") or []
+        ev2 = hitems[1] if len(hitems) > 1 else {}
+        diff2 = ev2.get("diff") or []
+        check("history update event seq2 step2", ev2.get("seq") == 2 and ev2.get("kind") == "project.update" and
+              ev2.get("step") == 2 and ev2.get("title") == "保存草稿", str(ev2)[:260])
+        check("history update diff description", any(c.get("path") == "plugin.description" and
+              c.get("op") == "set" and c.get("before") == "由接口测试创建的演示插件" and
+              c.get("after") == "更新后的描述" for c in diff2), str(diff2)[:260])
+        # 下载自动事件（无快照）
+        s1.raw("GET", "/api/v1/plugin-ide/projects/%d/download" % hpid)
+        r = s1.req("GET", "/api/v1/plugin-ide/projects/%d/events?order=asc" % hpid)
+        hitems = ((r.json or {}).get("data") or {}).get("items") or []
+        ev3 = hitems[2] if len(hitems) > 2 else {}
+        check("history download event seq3", ev3.get("seq") == 3 and ev3.get("kind") == "project.download" and
+              ev3.get("has_snapshot") is False and (ev3.get("diff") or []) == [] and
+              "demo-hello-plugin-ide-0.1.0.tar.gz" in str(ev3.get("detail", {})), str(ev3)[:260])
+        # 单条追加（无快照）：详情回退最近前置快照
+        r = s1.req("POST", "/api/v1/plugin-ide/projects/%d/events" % hpid,
+                   {"kind": "project.analyze", "title": "生成预览", "step": 4,
+                    "detail": {"warnings": 0, "files": 12}})
+        aj = (r.json or {}).get("data") or {}
+        aev = (aj.get("events") or [{}])[0]
+        check("history append analyze event", r.status == 200 and aj.get("count") == 1 and
+              aev.get("seq") == 4 and aev.get("has_snapshot") is False and aev.get("step") == 4,
+              (r.status, r.body[:260]))
+        if aev.get("id"):
+            r = s1.req("GET", "/api/v1/plugin-ide/projects/%d/events/%d" % (hpid, aev.get("id")))
+            ed = (r.json or {}).get("data") or {}
+            check("history detail resolves prior snapshot",
+                  r.status == 200 and isinstance(ed.get("snapshot"), dict) and
+                  ed.get("snapshot_seq") == 2 and
+                  (ed.get("snapshot") or {}).get("plugin", {}).get("description") == "更新后的描述" and
+                  (ed.get("detail") or {}).get("files") == 12, str(ed)[:260])
+        else:
+            check("history detail resolves prior snapshot", False, str(aj)[:200])
+        # 批量追加：ui.edit + 同快照去重 + 新增操作自动标题 + AI 事件
+        es2 = mk_spec(plugin_type=ptype, category=cat)
+        es2["plugin"]["description"] = "UI 编辑后的描述"
+        es2["requirements"]["goal"] = "UI 更新后的目标"
+        r = s1.req("POST", "/api/v1/plugin-ide/projects/%d/events" % hpid,
+                   {"items": [
+                       {"kind": "ui.edit", "source": "ui", "step": 1, "spec": es2},
+                       {"kind": "ui.edit", "source": "ui", "step": 1, "spec": es2},
+                       {"kind": "ai.generate", "source": "ai", "title": "AI 生成方案", "step": 0,
+                        "detail": {"mode": "generate", "intent": "日志插件", "model": "fake-model",
+                                   "summary": "已生成", "notes": ["说明"], "warnings": []}},
+                   ]})
+        bj = (r.json or {}).get("data") or {}
+        bev = bj.get("events") or []
+        edit_ev = next((e for e in bev if e.get("kind") == "ui.edit"), {})
+        check("history batch append + dedup", r.status == 200 and bj.get("dedup") == 1 and
+              bj.get("count") == 2 and len(bev) == 2, (r.status, r.body[:260]))
+        check("history ui.edit auto title/diff",
+              edit_ev.get("seq") == 5 and edit_ev.get("has_snapshot") is True and
+              "编辑表单" in str(edit_ev.get("title")) and "元数据" in str(edit_ev.get("title")) and
+              any(c.get("path") == "plugin.description" and c.get("after") == "UI 编辑后的描述"
+                  for c in (edit_ev.get("diff") or [])), str(edit_ev)[:300])
+        ai_ev = next((e for e in bev if e.get("kind") == "ai.generate"), {})
+        check("history ai event detail", ai_ev.get("source") == "ai" and
+              (ai_ev.get("detail") or {}).get("intent") == "日志插件" and
+              (ai_ev.get("detail") or {}).get("model") == "fake-model", str(ai_ev)[:200])
+        es3 = mk_spec(plugin_type=ptype, category=cat)
+        es3["plugin"]["description"] = "UI 编辑后的描述"
+        es3["requirements"]["goal"] = "UI 更新后的目标"
+        es3["ops"].append(op("history_op"))
+        r = s1.req("POST", "/api/v1/plugin-ide/projects/%d/events" % hpid,
+                   {"kind": "ui.edit", "step": 2, "spec": es3})
+        evn = (((r.json or {}).get("data") or {}).get("events") or [{}])[0]
+        check("history add op diff/title", r.status == 200 and "新增操作 history_op" in str(evn.get("title")) and
+              any(str(c.get("path", "")).startswith("ops[history_op]") and c.get("op") == "add"
+                  for c in (evn.get("diff") or [])), str(evn)[:300])
+        # 分页/排序/空快照过滤
+        r = s1.req("GET", "/api/v1/plugin-ide/projects/%d/events?page_size=2" % hpid)
+        pd = (r.json or {}).get("data") or {}
+        check("history list paging desc", r.status == 200 and len(pd.get("items") or []) == 2 and
+              (pd.get("items") or [{}])[0].get("seq", 0) > (pd.get("items") or [{}])[1].get("seq", 0) and
+              pd.get("total", 0) >= 7, str(pd)[:200])
+        r = s1.req("GET", "/api/v1/plugin-ide/projects/%d/events?order=asc&page_size=100" % hpid)
+        all_ev = ((r.json or {}).get("data") or {}).get("items") or []
+        check("history list order asc", len(all_ev) == pd.get("total") and all_ev[0].get("seq") == 1 and
+              all(all_ev[i].get("seq") < all_ev[i+1].get("seq") for i in range(len(all_ev)-1)),
+              str([e.get("seq") for e in all_ev]))
+        # 校验与权限
+        bad_bodies = [
+            {"kind": "BadKind"},
+            {"items": []},
+            {"kind": "ui.edit", "detail": [1, 2]},
+            {"kind": "ui.edit", "step": 9},
+            {"kind": "ui.edit", "spec": "not-object"},
+            {"kind": "ui.edit", "source": "root"},
+            {"items": [{"kind": "ui.edit"}] * 21},
+        ]
+        for i, bb in enumerate(bad_bodies):
+            rr = s1.req("POST", "/api/v1/plugin-ide/projects/%d/events" % hpid, bb)
+            check("history bad body %d -> 400" % i, rr.status == 400, (rr.status, rr.body[:160]))
+        r = s2.req("POST", "/api/v1/plugin-ide/projects/%d/events" % hpid, {"kind": "ui.edit"})
+        check("dev2 cannot append dev1 history", r.status == 403, (r.status, r.body[:160]))
+        r = sv.req("POST", "/api/v1/plugin-ide/projects/%d/events" % hpid, {"kind": "ui.edit"})
+        check("viewer cannot append history", r.status == 403, (r.status, r.body[:160]))
+        r = s2.req("GET", "/api/v1/plugin-ide/projects/%d/events" % hpid)
+        check("dev2 cannot read dev1 history", r.status == 403, (r.status, r.body[:160]))
+        r = sv.req("GET", "/api/v1/plugin-ide/projects/%d/events" % hpid)
+        check("viewer cannot read dev1 history", r.status == 403, (r.status, r.body[:160]))
+        r = adm.req("GET", "/api/v1/plugin-ide/projects/%d/events" % hpid, headers=bearer(atk_root))
+        check("admin can read any history", r.status == 200 and ((r.json or {}).get("data") or {}).get("total", 0) >= 7,
+              (r.status, r.body[:200]))
+        r = s1.req("GET", "/api/v1/plugin-ide/projects/%d/events/999999" % hpid)
+        check("history missing event 404", r.status == 404, (r.status, r.body[:160]))
+        r = adm.req("GET", "/api/v1/plugin-ide/projects/%d/events/%d" % (d2pid, aev.get("id") or 0),
+                    headers=bearer(atk_root))
+        check("history event wrong project 404", r.status == 404, (r.status, r.body[:160]))
+        import sqlite3
+        con = sqlite3.connect(os.path.join(LOG, "admin.db"))
+        r = s1.req("DELETE", "/api/v1/plugin-ide/projects/%d" % hpid)
+        check("history project deleted", r.status == 200, (r.status, r.body[:160]))
+        try:
+            cnt = con.execute("SELECT COUNT(*) FROM plugin_ide_events WHERE project_id=?", (hpid,)).fetchone()[0]
+        except Exception as e:
+            cnt = -1
+        con.close()
+        check("history events deleted with project", cnt == 0, cnt)
+        r = s1.req("GET", "/api/v1/plugin-ide/projects/%d/events" % hpid)
+        check("deleted project history 404", r.status == 404, (r.status, r.body[:160]))
+
         # 9) 审计记录（内存 ring）
         r = adm.req("GET", "/api/v1/audit?limit=500", headers=bearer(atk_root))
         for act in ("plugin.ide.create", "plugin.ide.update", "plugin.ide.delete", "plugin.ide.download",
-                    "plugin.ide.ai"):
+                    "plugin.ide.ai", "plugin.ide.events"):
             check("audit has " + act, r.status == 200 and act in (r.body or ""), (r.status, act))
 
         # 10) 坏 JSON 创建不崩溃

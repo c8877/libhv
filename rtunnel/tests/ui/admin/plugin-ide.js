@@ -473,6 +473,127 @@ const h = require('../lib/harness')
   await p.waitForTimeout(500)
   h.check('载入项目回填实现源码', (await p.locator('.ide-source-edit textarea').inputValue()) === CUSTOM_SRC)
 
+  // ---- 开发历史：编辑自动记录、保存/下载/分析/更新事件、详情 diff ----
+  const histPosts = []
+  p.context().on('request', (req) => {
+    if (req.method() === 'POST' && /\/api\/v1\/plugin-ide\/projects\/\d+\/events$/.test(req.url())) {
+      try { histPosts.push(req.postDataJSON()) } catch (e) { histPosts.push({}) }
+    }
+  })
+  await p.locator('.ide-steps .step-link', { hasText: '宿主与元数据' }).click()
+  await p.waitForTimeout(400)
+  await itemByLabel('插件描述').locator('textarea').fill('历史编辑描述')
+  await p.waitForTimeout(1900)
+  const editEv = histPosts.some((b) => (b.items || [b]).some((x) => x.kind === 'ui.edit' &&
+    x.spec && x.spec.plugin && x.spec.plugin.description === '历史编辑描述'))
+  h.check('表单编辑自动记录 ui.edit 事件（含快照）', editEv, JSON.stringify(histPosts).slice(0, 240))
+  const analyzeResp = p.waitForResponse((r) => r.url().includes('/api/v1/plugin-ide/analyze') && r.request().method() === 'POST' && r.status() === 200, { timeout: 15000 })
+  await p.locator('.ide-actions button', { hasText: '生成预览' }).click()
+  await analyzeResp
+  await p.waitForTimeout(800)
+  const anEv = histPosts.some((b) => (b.items || [b]).some((x) => x.kind === 'project.analyze'))
+  h.check('生成预览记录 project.analyze 事件', anEv, JSON.stringify(histPosts).slice(0, 240))
+  await p.locator('.ide-top-actions button', { hasText: '保存草稿' }).click()
+  await p.waitForTimeout(1200)
+  const histBtn = p.locator('.ide-top-actions button', { hasText: '开发历史' })
+  h.check('工具栏开发历史按钮显示计数', (await histBtn.innerText()).includes('开发历史 ('), await histBtn.innerText())
+  await histBtn.click()
+  await p.waitForSelector('.hist-wrap .hist-table .el-table__row', { timeout: 10000 })
+  await p.waitForTimeout(700)
+  const histRows = p.locator('.hist-table .el-table__row')
+  const histTexts = await histRows.allInnerTexts()
+  const histJoined = histTexts.join(' | ')
+  h.check('历史列表含创建/下载/编辑/分析/保存事件',
+    histTexts.length >= 5 && histJoined.includes('创建项目与初始方案') && histJoined.includes('下载项目包') &&
+    histJoined.includes('编辑表单') && histJoined.includes('生成预览') && histJoined.includes('保存草稿'),
+    histJoined.slice(0, 400))
+  h.check('历史抽屉带分页与摘要', (await p.locator('.hist-wrap .list-pager .el-pagination').count()) === 1 &&
+    (await p.locator('.hist-summary').innerText()).includes('事件 / 快照'),
+    await p.locator('.hist-summary').innerText())
+  const editRow = p.locator('.hist-table .el-table__row', { hasText: '编辑表单' }).first()
+  await editRow.click()
+  await p.waitForSelector('.hist-detail', { timeout: 8000 })
+  await p.waitForTimeout(500)
+  const diffText = await p.locator('.hist-detail .hist-diff-list').innerText()
+  h.check('历史详情展示字段 diff 与前后值',
+    diffText.includes('plugin.description') && diffText.includes('由 UI 用例创建的演示插件') &&
+    diffText.includes('历史编辑描述'), diffText.slice(0, 260))
+  await h.shot(p, 'plugin-ide-history')
+
+  // ---- 回放：抽屉控制、横幅、步骤切换、关闭抽屉继续回放、暂停/播放 ----
+  await p.locator('.hist-replay-bar button', { hasText: '从头回放' }).click()
+  await p.waitForSelector('.ide-replay-banner', { timeout: 10000 })
+  await p.locator('.hist-replay-bar button', { hasText: '暂停' }).click()
+  await p.waitForTimeout(400)
+  let bannerText = await p.locator('.ide-replay-banner').innerText()
+  h.check('从头回放从第 1 步开始并进入只读回放态',
+    /第 1 \/ \d+ 步/.test(bannerText) && (await p.locator('.plugin-ide.replaying').count()) === 1,
+    (bannerText.slice(0, 160), await p.locator('.ide-actions').innerText()))
+  h.check('回放初始步骤与表单跟随创建快照',
+    (await p.locator('.ide-actions').innerText()).includes('步骤 1 / 5') &&
+    (await itemByLabel('插件描述').locator('textarea').inputValue()) === '由 UI 用例创建的演示插件',
+    await p.locator('.ide-actions').innerText())
+  await p.locator('.hist-replay-bar button', { hasText: '下一步' }).click()
+  await p.waitForTimeout(500)
+  bannerText = await p.locator('.ide-replay-banner').innerText()
+  h.check('回放到下载事件跳到第 5 步', /第 2 \/ \d+ 步/.test(bannerText) &&
+    (await p.locator('.ide-actions').innerText()).includes('步骤 5 / 5'),
+    (bannerText.slice(0, 120), await p.locator('.ide-actions').innerText()))
+  await p.locator('.hist-replay-bar button', { hasText: '上一步' }).click()
+  await p.waitForTimeout(500)
+  h.check('回放上一步回到第 1 步', (await p.locator('.ide-actions').innerText()).includes('步骤 1 / 5'),
+    await p.locator('.ide-actions').innerText())
+  await p.keyboard.press('Escape')
+  await p.waitForSelector('.hist-wrap', { state: 'hidden', timeout: 6000 })
+  h.check('关闭历史抽屉保留回放横幅', (await p.locator('.ide-replay-banner').count()) === 1 &&
+    (await p.locator('.plugin-ide.replaying').count()) === 1)
+  await p.locator('.ide-replay-banner button', { hasText: '下一步' }).click()
+  await p.waitForTimeout(500)
+  await p.locator('.ide-replay-banner button', { hasText: '下一步' }).click()
+  await p.waitForTimeout(500)
+  bannerText = await p.locator('.ide-replay-banner').innerText()
+  h.check('横幅下一步回放到编辑事件并回填表单',
+    /第 3 \/ \d+ 步/.test(bannerText) && (await p.locator('.ide-actions').innerText()).includes('步骤 1 / 5') &&
+    (await itemByLabel('插件描述').locator('textarea').inputValue()) === '历史编辑描述',
+    (bannerText.slice(0, 160), await itemByLabel('插件描述').locator('textarea').inputValue()))
+  await h.shot(p, 'plugin-ide-replay')
+  await p.locator('.ide-replay-banner button', { hasText: '播放' }).click()
+  await p.waitForTimeout(250)
+  const playingNow = await p.locator('.ide-replay-banner button', { hasText: '暂停' }).count()
+  await p.locator('.ide-replay-banner button', { hasText: '暂停' }).click()
+  await p.waitForTimeout(250)
+  const pausedText = await p.locator('.ide-replay-banner').innerText()
+  await p.waitForTimeout(1600)
+  const stillText = await p.locator('.ide-replay-banner').innerText()
+  h.check('回放播放/暂停并停在当前步', playingNow === 1 && pausedText === stillText, (playingNow, pausedText.slice(0, 80)))
+  await p.locator('.ide-replay-banner button', { hasText: '退出回放' }).click()
+  await p.waitForTimeout(400)
+  h.check('退出回放恢复可编辑态', (await p.locator('.ide-replay-banner').count()) === 0 &&
+    (await p.locator('.plugin-ide.replaying').count()) === 0)
+
+  // ---- 载入任意一步到表单：无快照事件回退最近前置快照 ----
+  await p.locator('.ide-top-actions button', { hasText: '开发历史' }).click()
+  await p.waitForSelector('.hist-wrap .hist-table .el-table__row', { timeout: 10000 })
+  await p.waitForTimeout(600)
+  await p.locator('.hist-table .el-table__row', { hasText: '下载项目包' }).first().click()
+  await p.waitForSelector('.hist-detail', { timeout: 8000 })
+  await p.waitForTimeout(500)
+  const dlDetail = await p.locator('.hist-detail').innerText()
+  h.check('无快照事件详情回退前置快照',
+    dlDetail.includes('第 1 步快照') && dlDetail.includes('ui-demo-plugin-ide-0.1.0.tar.gz'),
+    dlDetail.slice(0, 260))
+  await p.locator('.hist-detail-actions button', { hasText: '载入此步到表单' }).click()
+  await p.waitForSelector('.el-message--success:has-text("已载入第 2 步方案到表单")', { timeout: 8000 })
+  await p.keyboard.press('Escape')
+  await p.waitForSelector('.hist-wrap', { state: 'hidden', timeout: 6000 })
+  await p.waitForTimeout(300)
+  h.check('载入此步恢复对应步骤', (await p.locator('.ide-actions').innerText()).includes('步骤 5 / 5'),
+    await p.locator('.ide-actions').innerText())
+  await p.locator('.ide-steps .step-link', { hasText: '宿主与元数据' }).click()
+  await p.waitForTimeout(400)
+  h.check('载入此步恢复前置快照内容',
+    (await itemByLabel('插件描述').locator('textarea').inputValue()) === '由 UI 用例创建的演示插件',
+    await itemByLabel('插件描述').locator('textarea').inputValue())
   // 删除项目
   await p.locator('.ide-top-actions button', { hasText: '我的项目' }).click()
   await p.waitForSelector('.el-drawer .proj-table', { timeout: 10000 })
@@ -573,6 +694,34 @@ const h = require('../lib/harness')
   h.check('手机端宿主详情单列（每行标签+值）', mw.rowCells === 2, mw)
   h.check('手机端无 JS 错误', merrs.length === 0, merrs)
 
+  // ---- 手机端：项目行历史入口、历史抽屉与详情无横向溢出 ----
+  const mpr = await m.request.post(h.A + '/api/v1/plugin-ide/projects', {
+    data: { project_name: '手机历史', spec: AI_SPEC },
+  })
+  h.check('手机接口创建历史项目', mpr.status() === 200, mpr.status())
+  await m.locator('.ide-top-actions button', { hasText: '我的项目' }).click()
+  await m.waitForSelector('.el-drawer .proj-table', { timeout: 10000 })
+  await m.waitForTimeout(500)
+  await m.locator('.el-drawer .proj-table .el-table__row', { hasText: '手机历史' }).first().locator('button', { hasText: '历史' }).click()
+  await m.waitForSelector('.hist-wrap', { timeout: 10000 })
+  await m.waitForTimeout(800)
+  const mh = await m.evaluate(() => ({
+    sw: document.documentElement.scrollWidth, iw: window.innerWidth,
+    rows: document.querySelectorAll('.hist-table .el-table__row').length,
+    cols: document.querySelectorAll('.hist-table .el-table__header-wrapper th').length,
+    replayBar: !!document.querySelector('.hist-replay-bar'),
+  }))
+  h.check('手机端项目行历史进入回放抽屉', mh.rows >= 1 && mh.replayBar && mh.sw <= mh.iw + 1, mh)
+  h.check('手机端历史表格精简列', mh.cols === 2, mh.cols)
+  await m.locator('.hist-table .el-table__row').first().click()
+  await m.waitForSelector('.hist-detail', { timeout: 8000 })
+  await m.waitForTimeout(500)
+  const mhd = await m.evaluate(() => ({
+    sw: document.documentElement.scrollWidth, iw: window.innerWidth,
+    detail: !!document.querySelector('.hist-detail'),
+  }))
+  h.check('手机端历史详情无横向溢出', mhd.detail && mhd.sw <= mhd.iw + 1, mhd)
+  await h.shot(m, 'plugin-ide-mobile-history')
   await b.close()
   h.finish()
 })()

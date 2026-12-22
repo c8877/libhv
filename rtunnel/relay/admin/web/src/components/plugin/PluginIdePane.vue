@@ -1,5 +1,5 @@
 <template>
-  <div class="plugin-ide">
+  <div class="plugin-ide" :class="{ replaying: replay.active }">
     <div class="ide-top">
       <div class="ide-top-text">
         <h3>插件 IDE</h3>
@@ -9,6 +9,9 @@
         </div>
       </div>
       <div class="ide-top-actions">
+        <el-button :disabled="!projectId" @click="openHistory">
+          {{ historyCount ? '开发历史 (' + historyCount + ')' : '开发历史' }}
+        </el-button>
         <el-button @click="openProjects">我的项目</el-button>
         <el-button @click="newProject">新建</el-button>
         <el-button type="primary" :disabled="!canWrite" :loading="saving" @click="saveProject">
@@ -21,6 +24,16 @@
               title="当前账号没有 plugin.publish / plugin.write 权限：可以填写表单并生成预览，但不能保存草稿；下载项目包需要是项目所有者或管理员" />
     <el-alert v-if="errorMsg" type="error" :title="errorMsg" show-icon class="ide-alert"
               @close="errorMsg = ''" />
+    <el-alert v-if="replay.active" type="warning" :closable="false" show-icon class="ide-alert ide-replay-banner"
+              :title="'正在回放开发历史：第 ' + (replay.index + 1) + ' / ' + replay.total + ' 步 · ' + ((replay.event && replay.event.title) || '')">
+      <div class="replay-actions">
+        <el-button size="small" :disabled="replay.index <= 0" @click="replayStep(-1)">上一步</el-button>
+        <el-button size="small" type="primary" @click="toggleReplayPlay">{{ replay.playing ? '暂停' : '播放' }}</el-button>
+        <el-button size="small" :disabled="replay.index >= replay.total - 1" @click="replayStep(1)">下一步</el-button>
+        <el-button size="small" @click="stopReplay">退出回放</el-button>
+        <span class="muted">回放期间表单只读，退出后保留当前步骤内容</span>
+      </div>
+    </el-alert>
 
     <!-- AI 辅助：自然语言需求 → 校验后的完整 spec，回填 5 步表单并刷新预览 -->
     <el-card shadow="never" class="ide-card ide-ai">
@@ -790,9 +803,10 @@
           <el-table-column label="更新时间" width="140">
             <template #default="{ row }">{{ fmtTime(row.updated_ms) }}</template>
           </el-table-column>
-          <el-table-column label="操作" :width="isPhone ? 170 : 190">
+          <el-table-column label="操作" :width="isPhone ? 220 : 240">
             <template #default="{ row }">
               <el-button link type="primary" size="small" @click="openProject(row.id)">载入</el-button>
+              <el-button link type="primary" size="small" @click="openProjectHistory(row)">历史</el-button>
               <el-button link type="primary" size="small" @click="downloadById(row.id)">下载</el-button>
               <el-button link type="danger" size="small" :disabled="!canWrite" @click="removeProject(row)">删除</el-button>
             </template>
@@ -805,11 +819,139 @@
         </div>
       </AsyncState>
     </el-drawer>
+
+    <!-- 开发历史与回放 -->
+    <el-drawer v-model="history.open" :title="historyTitle" :size="isPhone ? '100%' : '860px'"
+               :modal="false" @closed="onHistoryClosed">
+      <div class="hist-wrap">
+        <el-descriptions :column="isPhone ? 1 : 3" border size="small" class="hist-summary">
+          <el-descriptions-item label="项目">{{ history.projectName || ('#' + history.projectId) }}</el-descriptions-item>
+          <el-descriptions-item label="事件 / 快照">{{ history.total }} / {{ history.snapshotCount }}</el-descriptions-item>
+          <el-descriptions-item label="最近记录">{{ historyLastText }}</el-descriptions-item>
+        </el-descriptions>
+
+        <div class="hist-replay-bar">
+          <el-button type="primary" size="small" :loading="replay.loading" @click="beginReplay(true, 0)">从头回放</el-button>
+          <el-button size="small" :disabled="!replay.active || replay.index <= 0" @click="replayStep(-1)">上一步</el-button>
+          <el-button size="small" :disabled="!replay.active" @click="toggleReplayPlay">{{ replay.playing ? '暂停' : '播放' }}</el-button>
+          <el-button size="small" :disabled="!replay.active || replay.index >= replay.total - 1" @click="replayStep(1)">下一步</el-button>
+          <el-select v-model="replay.speed" size="small" class="hist-speed" @change="onReplaySpeedChange">
+            <el-option v-for="sp in REPLAY_SPEEDS" :key="sp" :label="sp + 'x'" :value="sp" />
+          </el-select>
+          <el-button v-if="replay.active" size="small" @click="stopReplay">退出回放</el-button>
+          <span class="muted hist-replay-status">
+            {{ replay.active ? ('第 ' + (replay.index + 1) + ' / ' + replay.total + ' 步') : ('共 ' + history.total + ' 步') }}
+          </span>
+        </div>
+
+        <div class="hist-toolbar">
+          <el-segmented v-model="history.order" :options="historyOrderOptions" size="small" @change="onHistoryOrderChange" />
+          <span class="muted">点击记录查看操作细节与字段差异；回放会把该步方案回填到表单</span>
+        </div>
+
+        <AsyncState :loading="history.loading" :error="history.error" :empty="!history.items.length"
+                    empty-text="还没有开发历史记录" retryable @retry="loadHistory()">
+          <el-table :data="history.items" size="small" class="hist-table" :row-class-name="historyRowClass"
+                    @row-click="selectHistoryRow">
+            <el-table-column label="步序" width="64" prop="seq" />
+            <el-table-column v-if="!isPhone" label="时间" width="130">
+              <template #default="{ row }">{{ fmtTime(row.ts_ms) }}</template>
+            </el-table-column>
+            <el-table-column label="操作" min-width="190">
+              <template #default="{ row }">
+                <div class="hist-op">
+                  <span class="hist-title">{{ row.title || row.kind }}</span>
+                  <span class="hist-tags">
+                    <el-tag size="small" effect="plain">{{ row.kind }}</el-tag>
+                    <el-tag size="small" type="info" effect="plain">{{ row.source }}</el-tag>
+                  </span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="!isPhone" label="变更" width="88">
+              <template #default="{ row }">
+                <span v-if="(row.diff || []).length">{{ row.diff.length }} 处</span>
+                <span v-else-if="row.has_snapshot" class="muted">快照</span>
+                <span v-else class="muted">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column v-if="!isPhone" label="步骤" width="76">
+              <template #default="{ row }">第 {{ row.step + 1 }} 步</template>
+            </el-table-column>
+            <el-table-column v-if="!isPhone" label="操作人" width="100" prop="actor" show-overflow-tooltip />
+          </el-table>
+          <div class="list-pager">
+            <el-pagination :current-page="history.page" :page-size="history.pageSize"
+                           :total="history.total" layout="prev, pager, next, total" background
+                           @current-change="onHistoryPage" />
+          </div>
+        </AsyncState>
+
+        <el-card v-if="history.selectedId" shadow="never" class="hist-detail">
+          <template #header>
+            <div class="ide-card-head">
+              <span>事件详情 #{{ history.detail ? history.detail.seq : '' }}</span>
+              <span class="muted">{{ history.detail ? (history.detail.title || history.detail.kind) : '' }}</span>
+            </div>
+          </template>
+          <div v-if="history.detailLoading" class="muted">加载详情…</div>
+          <template v-else-if="history.detail">
+            <el-descriptions :column="isPhone ? 1 : 2" border size="small" class="hist-desc">
+              <el-descriptions-item label="时间">{{ fmtTime(history.detail.ts_ms) }}</el-descriptions-item>
+              <el-descriptions-item label="操作人">{{ history.detail.actor || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="来源 / 类型">{{ history.detail.source }} · {{ history.detail.kind }}</el-descriptions-item>
+              <el-descriptions-item label="步骤">第 {{ (history.detail.step || 0) + 1 }} 步</el-descriptions-item>
+              <el-descriptions-item label="快照来源">
+                {{ history.detail.snapshot ? ('第 ' + (history.detail.snapshot_seq || history.detail.seq) + ' 步快照') : '无快照' }}
+              </el-descriptions-item>
+            </el-descriptions>
+
+            <template v-if="histDetailItems.length">
+              <div class="hist-sub-title">操作细节</div>
+              <el-descriptions :column="1" border size="small" class="hist-desc">
+                <el-descriptions-item v-for="it in histDetailItems" :key="it.key" :label="it.label">
+                  <template v-if="it.list">
+                    <div v-for="(line, li) in it.list" :key="li" class="hist-line">· {{ line }}</div>
+                  </template>
+                  <template v-else>{{ it.text }}</template>
+                </el-descriptions-item>
+              </el-descriptions>
+            </template>
+
+            <div class="hist-sub-title">字段差异（{{ (history.detail.diff || []).length }} 处）</div>
+            <div v-if="!(history.detail.diff || []).length" class="muted">该步骤没有字段变更（操作记录或重复保存）</div>
+            <div v-else class="hist-diff-list">
+              <div v-for="(c, i) in history.detail.diff" :key="i" class="hist-diff-row">
+                <div class="hist-diff-head">
+                  <el-tag size="small" :type="diffTagType(c.op)" effect="plain">{{ diffOpText(c.op) }}</el-tag>
+                  <span class="mono hist-diff-path">{{ c.path }}</span>
+                </div>
+                <div class="hist-diff-val">
+                  <span v-if="c.op !== 'add'" class="hist-before">{{ diffText(c.before) }}</span>
+                  <span v-if="c.op === 'set'" class="hist-arrow">→</span>
+                  <span v-if="c.op !== 'remove'" class="hist-after">{{ diffText(c.after) }}</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="hist-detail-actions">
+              <el-button type="primary" size="small" :disabled="!history.detail.snapshot" @click="loadStepToForm">载入此步到表单</el-button>
+              <el-button size="small" :loading="replay.loading" @click="beginReplay(true, history.detail.seq)">从这一步回放</el-button>
+            </div>
+            <el-collapse v-if="history.detail.snapshot" v-model="history.snapshotPanels" class="ide-collapse">
+              <el-collapse-item title="查看该步完整方案快照（JSON）" name="snapshot">
+                <pre class="ide-code hist-snapshot">{{ JSON.stringify(history.detail.snapshot, null, 2) }}</pre>
+              </el-collapse-item>
+            </el-collapse>
+          </template>
+        </el-card>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { timeShort as fmtTime } from '@/shared/utils.js'
@@ -954,6 +1096,391 @@ const ai = reactive({
   summary: '', notes: [], warnings: [], error: '', ready: false,
 })
 const aiBusy = computed(() => ai.generating || ai.refining)
+
+// ---- 开发历史：记录、差异详情与逐步回放 ----
+const REPLAY_SPEEDS = [0.5, 1, 2, 4]
+const historyOrderOptions = [
+  { label: '最新在前', value: 'desc' },
+  { label: '最早在前', value: 'asc' },
+]
+const historyCount = ref(0)
+const history = reactive({
+  open: false, projectId: 0, projectName: '', loading: false, error: '',
+  items: [], total: 0, page: 1, pageSize: 10, order: 'desc',
+  snapshotCount: 0, lastMs: 0,
+  selectedId: 0, detail: null, detailLoading: false, snapshotPanels: [],
+})
+const replay = reactive({
+  loading: false, active: false, playing: false, index: 0, seq: 0,
+  total: 0, speed: 1, event: null, list: [], timer: null,
+})
+const historyTitle = computed(() => '开发历史' + (history.projectName ? ' · ' + history.projectName : ''))
+const historyLastText = computed(() => (history.lastMs ? fmtTime(history.lastMs) : '—'))
+const HIST_DETAIL_LABELS = {
+  intent: '需求描述', mode: '模式', model: '模型', summary: '摘要',
+  notes: '假设与说明', warnings: '告警/提示', filename: '文件名',
+  sha256: 'SHA256', size: '字节大小', warning_count: '告警数',
+  files_count: '生成文件数', file: '骨架文件', ok: '结果',
+  project_name: '项目名', kind: '宿主', plugin_id: '插件 ID',
+  status: '状态', error: '错误',
+}
+const histDetailItems = computed(() => {
+  const det = (history.detail && history.detail.detail) || {}
+  const out = []
+  for (const k of Object.keys(det)) {
+    const v = det[k]
+    if (v === undefined || v === null || v === '') continue
+    const label = HIST_DETAIL_LABELS[k] || k
+    if (Array.isArray(v)) {
+      out.push({ key: k, label, list: v.map((x) => (typeof x === 'object' && x !== null ? JSON.stringify(x) : String(x))) })
+    } else if (typeof v === 'object') {
+      out.push({ key: k, label, text: JSON.stringify(v) })
+    } else {
+      out.push({ key: k, label, text: typeof v === 'boolean' ? (v ? '是' : '否') : String(v) })
+    }
+  }
+  return out
+})
+
+let trackingBaseline = ''
+let suppressTracking = false
+let pendingEditTimer = null
+let eventQueue = []
+let flushChain = null
+
+function currentSpecSnapshot() {
+  try { return buildSpec() } catch (e) { return null }
+}
+function clearPendingEdit() {
+  if (pendingEditTimer) { clearTimeout(pendingEditTimer); pendingEditTimer = null }
+}
+function resetTrackingBaseline() {
+  clearPendingEdit()
+  const sp = currentSpecSnapshot()
+  trackingBaseline = sp ? JSON.stringify(sp) : ''
+}
+watch(form, () => {
+  if (!projectId.value || !canWrite.value || suppressTracking || replay.active) return
+  clearPendingEdit()
+  pendingEditTimer = setTimeout(() => {
+    pendingEditTimer = null
+    if (!projectId.value || !canWrite.value || suppressTracking || replay.active) return
+    const spec = currentSpecSnapshot()
+    if (!spec) return
+    const s = JSON.stringify(spec)
+    if (s === trackingBaseline) return
+    trackingBaseline = s
+    eventQueue.push({ source: 'ui', kind: 'ui.edit', step: step.value, spec })
+    flushEvents()
+  }, 1200)
+}, { deep: true })
+
+async function flushEvents() {
+  if (!eventQueue.length) return
+  const pid = projectId.value
+  if (!pid) { eventQueue = []; return }
+  while (flushChain) {
+    try { await flushChain } catch (e) { /* ignore */ }
+  }
+  const batch = eventQueue.splice(0, 20)
+  if (!batch.length) return
+  flushChain = (async () => {
+    try {
+      const r = await Api.post('/api/v1/plugin-ide/projects/' + pid + '/events', { items: batch })
+      if (!r || r.ok !== true) throw new Error((r && r.error) || '记录开发历史失败')
+      const d = r.data || {}
+      const n = Array.isArray(d.events) ? d.events.length : 0
+      if (n && pid === projectId.value) {
+        historyCount.value += n
+        if (history.projectId === pid && history.open) loadHistory(false)
+      }
+    } catch (e) {
+      resetTrackingBaseline()
+    }
+  })()
+  try { await flushChain } finally { flushChain = null }
+  if (eventQueue.length) return flushEvents()
+}
+
+async function recordEvent(kind, title, detail, opts = {}) {
+  if (!projectId.value || !canWrite.value) return
+  const item = { source: opts.source || 'ui', kind, title, step: opts.step != null ? opts.step : step.value }
+  if (detail && typeof detail === 'object') item.detail = detail
+  if (opts.spec && typeof opts.spec === 'object') item.spec = opts.spec
+  if (opts.spec || opts.resetBaseline) {
+    clearPendingEdit()
+    const sp = currentSpecSnapshot()
+    trackingBaseline = sp ? JSON.stringify(sp) : ''
+  }
+  eventQueue.push(item)
+  if (opts.immediate === false) return
+  await flushEvents()
+}
+
+async function loadHistory(showLoading = true) {
+  const pid = history.projectId
+  if (!pid) return
+  if (showLoading) history.loading = true
+  history.error = ''
+  try {
+    const qs = new URLSearchParams()
+    qs.set('page', String(history.page))
+    qs.set('page_size', String(history.pageSize))
+    if (history.order === 'asc') qs.set('order', 'asc')
+    const r = await Api.get('/api/v1/plugin-ide/projects/' + pid + '/events?' + qs.toString())
+    if (!r || r.ok !== true) throw new Error((r && r.error) || '查询开发历史失败')
+    if (history.projectId !== pid) return
+    const d = r.data || {}
+    history.items = Array.isArray(d.items) ? d.items : []
+    history.total = Number(d.total) || 0
+    history.snapshotCount = Number(d.snapshot_count) || 0
+    history.lastMs = Number(d.last_ms) || 0
+  } catch (e) {
+    history.error = e.message || String(e)
+  } finally {
+    if (showLoading) history.loading = false
+  }
+}
+function onHistoryPage(p) {
+  history.page = p
+  loadHistory()
+}
+function onHistoryOrderChange() {
+  history.page = 1
+  loadHistory()
+}
+function historyRowClass({ row }) {
+  const cls = []
+  if (history.selectedId && row.id === history.selectedId) cls.push('hist-row-selected')
+  if (replay.active && row.seq === replay.seq) cls.push('hist-row-current')
+  return cls.join(' ')
+}
+function selectHistoryRow(row) {
+  if (!row || !row.id) return
+  history.selectedId = row.id
+  loadHistoryDetail(row.id)
+}
+async function loadHistoryDetail(id) {
+  history.detailLoading = true
+  try {
+    const r = await Api.get('/api/v1/plugin-ide/projects/' + history.projectId + '/events/' + id)
+    if (!r || r.ok !== true) throw new Error((r && r.error) || '读取历史详情失败')
+    history.detail = r.data || null
+    history.snapshotPanels = []
+  } catch (e) {
+    history.detail = null
+    ElMessage.error('读取历史详情失败：' + (e.message || e))
+  } finally {
+    history.detailLoading = false
+  }
+}
+function diffTagType(op) {
+  if (op === 'add') return 'success'
+  if (op === 'remove') return 'danger'
+  return 'warning'
+}
+function diffOpText(op) {
+  if (op === 'add') return '新增'
+  if (op === 'remove') return '删除'
+  return '修改'
+}
+function diffText(v) {
+  if (v === undefined) return '（无）'
+  if (v === null) return 'null'
+  if (typeof v === 'object') return JSON.stringify(v)
+  const s = String(v)
+  return s === '' ? '（空）' : s
+}
+function clearReplayTimer() {
+  if (replay.timer) { clearTimeout(replay.timer); replay.timer = null }
+}
+function stopReplay() {
+  replay.playing = false
+  replay.active = false
+  clearReplayTimer()
+  replay.event = null
+  replay.index = 0
+  replay.seq = 0
+  replay.total = 0
+}
+async function loadReplayTimeline() {
+  replay.loading = true
+  try {
+    const pid = history.projectId || projectId.value
+    const all = []
+    let page = 1
+    let total = 0
+    do {
+      const r = await Api.get('/api/v1/plugin-ide/projects/' + pid + '/events?order=asc&page=' + page + '&page_size=100')
+      if (!r || r.ok !== true) throw new Error((r && r.error) || '读取历史时间线失败')
+      const d = r.data || {}
+      total = Number(d.total) || 0
+      const items = Array.isArray(d.items) ? d.items : []
+      all.push(...items)
+      if (!items.length) break
+      page += 1
+    } while (all.length < total && page <= 50)
+    replay.list = all
+    return all
+  } finally {
+    replay.loading = false
+  }
+}
+function syncHistoryPageToSeq(seq) {
+  if (!history.open || !history.total) return
+  const size = history.pageSize
+  let page = 1
+  if (history.order === 'asc') page = Math.floor((seq - 1) / size) + 1
+  else page = Math.floor((history.total - seq) / size) + 1
+  page = Math.max(1, Math.min(page, Math.ceil(history.total / size) || 1))
+  if (page !== history.page) {
+    history.page = page
+    loadHistory(false)
+  }
+}
+async function applyReplayIndex(idx) {
+  if (!replay.list.length) return
+  const clamped = Math.max(0, Math.min(idx, replay.list.length - 1))
+  const item = replay.list[clamped]
+  replay.index = clamped
+  replay.seq = item.seq || 0
+  const pid = history.projectId || projectId.value
+  try {
+    const r = await Api.get('/api/v1/plugin-ide/projects/' + pid + '/events/' + item.id)
+    if (!r || r.ok !== true) throw new Error((r && r.error) || '读取历史步骤失败')
+    const ev = r.data || item
+    replay.event = ev
+    replay.seq = ev.seq || item.seq || 0
+    history.selectedId = ev.id || item.id
+    history.detail = ev
+    history.snapshotPanels = []
+    suppressTracking = true
+    if (ev.snapshot && typeof ev.snapshot === 'object') applySpec(ev.snapshot)
+    const st = Number(ev.step)
+    step.value = Number.isInteger(st) && st >= 0 && st <= 4 ? st : 0
+    preview.value = null
+    errorMsg.value = ''
+    await nextTick()
+    if (metaRef.value && metaRef.value.clearValidate) metaRef.value.clearValidate()
+    suppressTracking = false
+    resetTrackingBaseline()
+    syncHistoryPageToSeq(replay.seq)
+  } catch (e) {
+    suppressTracking = false
+    ElMessage.error('回放失败：' + (e.message || e))
+    stopReplay()
+  }
+}
+async function beginReplay(autoPlay = true, fromSeq = 0) {
+  if (!projectId.value) { ElMessage.warning('请先保存草稿再回放'); return }
+  if (replay.loading) return
+  await flushEvents()
+  if (!history.projectId) history.projectId = projectId.value
+  stopReplay()
+  try {
+    const list = await loadReplayTimeline()
+    if (!list.length) { ElMessage.info('暂无开发历史可回放'); return }
+    history.total = list.length
+    history.order = 'asc'
+    history.page = 1
+    if (history.open) loadHistory(false)
+    let idx = 0
+    if (fromSeq > 0) {
+      const i = list.findIndex((e) => e.seq === fromSeq)
+      if (i >= 0) idx = i
+    }
+    replay.active = true
+    replay.total = list.length
+    await applyReplayIndex(idx)
+    replay.playing = !!autoPlay
+    if (autoPlay) scheduleReplayNext()
+  } catch (e) {
+    stopReplay()
+    ElMessage.error('回放失败：' + (e.message || e))
+  }
+}
+function scheduleReplayNext() {
+  clearReplayTimer()
+  if (!replay.playing || !replay.active) return
+  const delay = Math.round(1400 / (Number(replay.speed) || 1))
+  replay.timer = setTimeout(async () => {
+    replay.timer = null
+    if (!replay.playing || !replay.active) return
+    if (replay.index >= replay.list.length - 1) { replay.playing = false; return }
+    await applyReplayIndex(replay.index + 1)
+    if (replay.playing && replay.active) scheduleReplayNext()
+  }, delay)
+}
+async function replayStep(delta) {
+  if (!replay.active) return
+  replay.playing = false
+  clearReplayTimer()
+  const idx = replay.index + delta
+  if (idx < 0 || idx >= replay.list.length) return
+  await applyReplayIndex(idx)
+}
+async function toggleReplayPlay() {
+  if (!replay.active) { await beginReplay(true, 0); return }
+  if (replay.playing) {
+    replay.playing = false
+    clearReplayTimer()
+    return
+  }
+  if (replay.index >= replay.list.length - 1) await applyReplayIndex(0)
+  replay.playing = true
+  scheduleReplayNext()
+}
+function onReplaySpeedChange() {
+  if (replay.playing && replay.active) scheduleReplayNext()
+}
+function onHistoryClosed() {
+  // 关闭抽屉不打断回放：暂停自动播放，保留回放横幅与表单步骤
+  if (replay.active) {
+    replay.playing = false
+    clearReplayTimer()
+  }
+}
+async function openHistory() {
+  if (!projectId.value) {
+    ElMessage.warning('请先保存草稿，保存后会自动记录开发历史')
+    return
+  }
+  await flushEvents()
+  stopReplay()
+  history.projectId = projectId.value
+  history.projectName = String(projectName.value || '')
+  history.page = 1
+  history.selectedId = 0
+  history.detail = null
+  history.snapshotPanels = []
+  history.order = 'desc'
+  history.open = true
+  await loadHistory()
+}
+async function openProjectHistory(row) {
+  await openProject(row.id)
+  if (projectId.value === row.id) await openHistory()
+}
+async function loadStepToForm() {
+  const d = history.detail
+  if (!d) return
+  if (!d.snapshot || typeof d.snapshot !== 'object') {
+    ElMessage.warning('该步骤没有可用方案快照')
+    return
+  }
+  if (replay.active) stopReplay()
+  suppressTracking = true
+  applySpec(d.snapshot)
+  const st = Number(d.step)
+  step.value = Number.isInteger(st) && st >= 0 && st <= 4 ? st : 0
+  preview.value = null
+  errorMsg.value = ''
+  await nextTick()
+  if (metaRef.value && metaRef.value.clearValidate) metaRef.value.clearValidate()
+  suppressTracking = false
+  resetTrackingBaseline()
+  ElMessage.success('已载入第 ' + d.seq + ' 步方案到表单，可继续编辑并保存')
+}
 
 
 const metaRules = {
@@ -1440,14 +1967,21 @@ async function goStep(i) {
 function newProject() {
   if (!hasDraft.value) { resetForm(); return }
   ElMessageBox.confirm('新建会清空当前表单，未保存的内容将丢失。', '新建插件 IDE 项目', { type: 'warning' })
-    .then(() => resetForm())
+    .then(async () => { await flushEvents(); resetForm() })
     .catch(() => {})
 }
 function resetForm() {
+  stopReplay()
+  clearPendingEdit()
+  clearReplayTimer()
+  eventQueue = []
+  historyCount.value = 0
+  history.projectId = 0
   const kind = form.kind || 'agent'
+  projectId.value = 0
+  suppressTracking = true
   Object.assign(form, defaultForm(kind))
   projectName.value = ''
-  projectId.value = 0
   preview.value = null
   detailPanels.value = []
   errorMsg.value = ''
@@ -1455,6 +1989,8 @@ function resetForm() {
   ai.intent = ''
   clearAiResult()
   if (metaRef.value) metaRef.value.clearValidate()
+  suppressTracking = false
+  resetTrackingBaseline()
 }
 
 // ---- 分析/保存/下载 ----
@@ -1465,12 +2001,19 @@ function setErr(e, prefix) {
 
 async function analyze(showOk = true) {
   if (!(await validateMeta(true))) return false
+  await flushEvents()
   analyzing.value = true
   errorMsg.value = ''
   try {
     const r = await Api.post('/api/v1/plugin-ide/analyze', { spec: buildSpec() })
     if (!r || r.ok !== true) throw new Error((r && r.error) || '生成失败')
-    setPreview(r.data || {})
+    const data = r.data || {}
+    setPreview(data)
+    await recordEvent('project.analyze', '生成预览', {
+      ok: true,
+      warning_count: ((data.analysis && data.analysis.warnings) || []).length,
+      files_count: (data.files || []).length,
+    })
     if (showOk) ElMessage.success('已生成需求分析、设计/验证规划与模板预览')
     return true
   } catch (e) {
@@ -1493,6 +2036,8 @@ async function loadSkeleton() {
     const cpp = files.find((f) => /\/[^/]+\.cpp$/.test(f.path || ''))
     if (!cpp) throw new Error('没有生成 C++ 源码')
     form.sourceCode = cpp.content || ''
+    await recordEvent('ui.load_skeleton', '载入源码骨架', { file: cpp.path || '' },
+      { spec: buildSpec(), resetBaseline: true })
     ElMessage.success('已载入当前骨架，可在此基础上补充业务逻辑')
   } catch (e) {
     setErr(e, '载入骨架失败')
@@ -1508,6 +2053,8 @@ async function saveProject() {
     return
   }
   if (!(await validateMeta(true))) return
+  const wasNew = !projectId.value
+  await flushEvents()
   saving.value = true
   errorMsg.value = ''
   try {
@@ -1519,13 +2066,18 @@ async function saveProject() {
       ((spec.plugin && (spec.plugin.name || spec.plugin.id)) || '未命名插件')
     let r
     if (projectId.value) {
-      r = await Api.patch('/api/v1/plugin-ide/projects/' + projectId.value, { project_name: name, spec })
+      r = await Api.patch('/api/v1/plugin-ide/projects/' + projectId.value,
+        { project_name: name, spec, step: step.value })
     } else {
-      r = await Api.post('/api/v1/plugin-ide/projects', { project_name: name, spec })
+      r = await Api.post('/api/v1/plugin-ide/projects',
+        { project_name: name, spec, step: step.value })
     }
     if (!r || r.ok !== true) throw new Error((r && r.error) || '保存失败')
-    projectId.value = r.data.id
+    const newId = r.data.id
+    projectId.value = newId
     projectName.value = r.data.project_name || name
+    historyCount.value = wasNew ? 1 : historyCount.value + 1
+    resetTrackingBaseline()
     ElMessage.success('草稿已保存（#' + projectId.value + '），可随时下载项目包')
   } catch (e) {
     setErr(e, '保存失败')
@@ -1573,7 +2125,15 @@ async function runAi(mode) {
     if (!r || r.ok !== true) throw new Error((r && r.error) || 'AI 生成失败')
     const d = r.data || {}
     if (!d.spec || typeof d.spec !== 'object') throw new Error('AI 没有返回可用的方案')
+    suppressTracking = true
     applyAiResult(d, mode)
+    await nextTick()
+    suppressTracking = false
+    resetTrackingBaseline()
+    await recordEvent(mode === 'generate' ? 'ai.generate' : 'ai.refine',
+      mode === 'generate' ? 'AI 生成方案' : 'AI 完善方案',
+      { mode, intent, model: r.model || '', summary: ai.summary, notes: ai.notes, warnings: ai.warnings },
+      { source: 'ai', spec: d.spec, resetBaseline: true })
     const ok = await analyze(false)
     if (preview.value && preview.value.analysis && Array.isArray(preview.value.analysis.warnings)) {
       ai.warnings = [...preview.value.analysis.warnings]
@@ -1612,13 +2172,15 @@ function downloadById(id) {
   if (!id) return
   window.open('/api/v1/plugin-ide/projects/' + id + '/download', '_blank')
 }
-function downloadProject() {
+async function downloadProject() {
   if (!projectId.value) {
     ElMessage.warning('请先保存草稿再下载项目包')
     return
   }
+  await flushEvents()
   downloading.value = true
   downloadById(projectId.value)
+  historyCount.value += 1
   ElMessage.success('已开始下载项目包，请查看浏览器下载列表')
   setTimeout(() => { downloading.value = false }, 800)
 }
@@ -1667,19 +2229,28 @@ function onProjectPage(p) {
   loadProjects()
 }
 async function openProject(id) {
+  await flushEvents()
   projects.loading = true
   projects.error = ''
   try {
     const r = await Api.get('/api/v1/plugin-ide/projects/' + id)
     if (!r || r.ok !== true) throw new Error((r && r.error) || '读取项目失败')
     const d = r.data || {}
+    stopReplay()
+    clearPendingEdit()
+    eventQueue = []
+    suppressTracking = true
     applySpec(d.spec || {})
     projectId.value = d.id || id
     projectName.value = d.project_name || ''
+    historyCount.value = Number(d.history_count) || 0
     setPreview({ spec: d.spec || {}, analysis: d.analysis || {}, files: d.files || [] })
     step.value = 0
     errorMsg.value = ''
     clearAiResult()
+    await nextTick()
+    suppressTracking = false
+    resetTrackingBaseline()
     projects.open = false
     ElMessage.success('已载入项目：' + (projectName.value || ('#' + projectId.value)))
   } catch (e) {
@@ -1700,8 +2271,14 @@ async function removeProject(row) {
     if (r && r.ok !== true) throw new Error(r.error || '删除失败')
     ElMessage.success('已删除草稿')
     if (projectId.value === row.id) {
+      stopReplay()
+      clearPendingEdit()
+      eventQueue = []
       projectId.value = 0
       preview.value = null
+      historyCount.value = 0
+      if (history.projectId === row.id) history.open = false
+      resetTrackingBaseline()
     }
     await loadProjects()
   } catch (e) {
@@ -1715,6 +2292,12 @@ onMounted(async () => {
     const p = defaultPlugin(form.kind)
     Object.assign(form.plugin, p)
   }
+})
+
+onBeforeUnmount(() => {
+  clearPendingEdit()
+  clearReplayTimer()
+  flushEvents()
 })
 </script>
 
@@ -1812,7 +2395,48 @@ onMounted(async () => {
 .proj-kind { width: 130px; }
 .proj-table { width: 100%; }
 .list-pager { display: flex; justify-content: flex-end; margin-top: 10px; }
+.ide-replay-banner { border-left: 4px solid var(--el-color-warning); }
+.replay-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.replay-actions .el-button { margin-left: 0; }
+.plugin-ide.replaying .ide-top,
+.plugin-ide.replaying .ide-card,
+.plugin-ide.replaying .ide-steps,
+.plugin-ide.replaying .ide-form,
+.plugin-ide.replaying .ide-actions,
+.plugin-ide.replaying .ide-download-hint,
+.plugin-ide.replaying .ide-alert:not(.ide-replay-banner) { pointer-events: none; opacity: .72; }
+.hist-wrap { display: flex; flex-direction: column; gap: 10px; min-width: 200px; }
+.hist-summary :deep(.el-descriptions__table) { table-layout: fixed; }
+.hist-summary :deep(.el-descriptions__content),
+.hist-desc :deep(.el-descriptions__content) { white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
+.hist-replay-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hist-replay-bar .el-button { margin-left: 0; }
+.hist-speed { width: 90px; }
+.hist-replay-status { margin-left: auto; }
+.hist-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hist-table { width: 100%; }
+.hist-op { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hist-title { font-weight: 500; word-break: break-word; }
+.hist-tags { display: flex; gap: 4px; flex-wrap: wrap; }
+.hist-table :deep(.hist-row-current td) { background: var(--el-color-warning-light-9) !important; }
+.hist-table :deep(.hist-row-selected td) { background: var(--el-color-primary-light-9); }
+.hist-detail { border-radius: 8px; }
+.hist-detail :deep(.el-card__body) { display: flex; flex-direction: column; gap: 8px; }
+.hist-desc :deep(.el-descriptions__label) { white-space: nowrap; word-break: keep-all; }
+.hist-sub-title { font-weight: 600; margin-top: 6px; }
+.hist-line { font-size: 12px; line-height: 1.6; white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
+.hist-diff-list { display: flex; flex-direction: column; gap: 6px; }
+.hist-diff-row { border: 1px solid var(--el-border-color-lighter); border-radius: 6px; padding: 6px 8px; }
+.hist-diff-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.hist-diff-path { font-size: 12px; word-break: break-all; }
+.hist-diff-val { margin-top: 4px; font-size: 12px; line-height: 1.6; word-break: break-word; overflow-wrap: anywhere; display: flex; gap: 6px; flex-wrap: wrap; }
+.hist-before { color: var(--el-color-danger); text-decoration: line-through; }
+.hist-after { color: var(--el-color-success); }
+.hist-arrow { color: var(--el-text-color-secondary); }
+.hist-detail-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.hist-snapshot { font-size: 11px; }
 @media (max-width: 599px) {
+  .hist-replay-status { margin-left: 0; flex: 1 1 100%; }
   .ide-top-actions { width: 100%; }
   .ide-top-actions .el-button { flex: 1; margin-left: 0; }
   .form-grid { grid-template-columns: 1fr; }

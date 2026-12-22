@@ -1,6 +1,8 @@
-// 插件 IDE 项目 DB 层：草稿项目只存 spec_json，按归属过滤与分页。
+// 插件 IDE 项目 DB 层：草稿项目只存 spec_json，按归属过滤与分页；开发历史事件表。
 #include "core/admin_db.hpp"
 
+#include "plugins/plugin_ide_history.hpp"
+#include "common/sha256.hpp"
 #include "cpputil/json.hpp"
 
 #include "sqlite3.h"
@@ -209,5 +211,258 @@ bool AdminDb::pluginIdeProjectDelete(long long id, std::string& err) {
         err = "项目不存在";
         return false;
     }
+    sqlite3_stmt* ev = nullptr;
+    if (sqlite3_prepare_v2(db_, "DELETE FROM plugin_ide_events WHERE project_id=?", -1, &ev, nullptr) ==
+        SQLITE_OK) {
+        sqlite3_bind_int64(ev, 1, id);
+        sqlite3_step(ev);
+        sqlite3_finalize(ev);
+    }
+    return true;
+}
+
+namespace {
+
+const char* kEventCols =
+    "id,project_id,seq,ts_ms,actor,source,kind,title,step,detail_json,snapshot_json,snapshot_hash,diff_json";
+
+json parseObjOr(const std::string& s, bool want_array) {
+    json j = json::parse(s, nullptr, false);
+    if (want_array) return j.is_array() ? j : json::array();
+    return j.is_object() ? j : json::object();
+}
+
+json rowEvent(sqlite3_stmt* st) {
+    json j{{"id", (long long)sqlite3_column_int64(st, 0)},
+           {"project_id", (long long)sqlite3_column_int64(st, 1)},
+           {"seq", (long long)sqlite3_column_int64(st, 2)},
+           {"ts_ms", (long long)sqlite3_column_int64(st, 3)},
+           {"actor", colText(st, 4)},
+           {"source", colText(st, 5)},
+           {"kind", colText(st, 6)},
+           {"title", colText(st, 7)},
+           {"step", (int)sqlite3_column_int(st, 8)},
+           {"detail", parseObjOr(colText(st, 9), false)},
+           {"has_snapshot", sqlite3_column_type(st, 10) != SQLITE_NULL},
+           {"snapshot_hash", colText(st, 11)},
+           {"diff", parseObjOr(colText(st, 12), true)}};
+    return j;
+}
+
+} // namespace
+
+bool AdminDb::pluginIdeEventList(long long project_id, int page, int page_size, bool order_asc,
+                                 std::string& json_out) {
+    if (page < 1) page = 1;
+    if (page_size < 1) page_size = 10;
+    if (page_size > 100) page_size = 100;
+    std::lock_guard<std::mutex> lk(mu_);
+    long long total = 0, snapshots = 0, first_ms = 0, last_ms = 0;
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_,
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN snapshot_json IS NOT NULL THEN 1 ELSE 0 END),0),"
+            " COALESCE(MIN(ts_ms),0), COALESCE(MAX(ts_ms),0) FROM plugin_ide_events WHERE project_id=?",
+            -1, &st, nullptr) != SQLITE_OK)
+        return false;
+    sqlite3_bind_int64(st, 1, project_id);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        total = sqlite3_column_int64(st, 0);
+        snapshots = sqlite3_column_int64(st, 1);
+        first_ms = sqlite3_column_int64(st, 2);
+        last_ms = sqlite3_column_int64(st, 3);
+    }
+    sqlite3_finalize(st);
+    std::string sql = std::string("SELECT ") + kEventCols +
+                      " FROM plugin_ide_events WHERE project_id=? ORDER BY seq " +
+                      (order_asc ? "ASC" : "DESC") + " LIMIT ? OFFSET ?";
+    if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(st, 1, project_id);
+    sqlite3_bind_int(st, 2, page_size);
+    sqlite3_bind_int(st, 3, (page - 1) * page_size);
+    json items = json::array();
+    while (sqlite3_step(st) == SQLITE_ROW) items.push_back(rowEvent(st));
+    sqlite3_finalize(st);
+    json out{{"items", items}, {"total", total}, {"page", page}, {"page_size", page_size},
+            {"snapshot_count", snapshots}, {"first_ms", first_ms}, {"last_ms", last_ms}};
+    json_out = out.dump();
+    return true;
+}
+
+bool AdminDb::pluginIdeEventGet(long long project_id, long long event_id, std::string& json_out,
+                                bool& found) {
+    found = false;
+    std::lock_guard<std::mutex> lk(mu_);
+    std::string sql = std::string("SELECT ") + kEventCols +
+                      " FROM plugin_ide_events WHERE project_id=? AND id=?";
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(st, 1, project_id);
+    sqlite3_bind_int64(st, 2, event_id);
+    json ev;
+    std::string own_snapshot;
+    bool own_has = false;
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        found = true;
+        ev = rowEvent(st);
+        if (sqlite3_column_type(st, 10) != SQLITE_NULL) {
+            own_snapshot = colText(st, 10);
+            own_has = true;
+        }
+    }
+    sqlite3_finalize(st);
+    if (!found) return true;
+    if (own_has) {
+        json sp = json::parse(own_snapshot, nullptr, false);
+        ev["snapshot"] = sp.is_discarded() ? json(nullptr) : sp;
+        ev["snapshot_seq"] = ev.value("seq", 0LL);
+    } else {
+        long long seq = ev.value("seq", 0LL);
+        sqlite3_stmt* ps = nullptr;
+        if (sqlite3_prepare_v2(db_,
+                "SELECT seq,snapshot_json FROM plugin_ide_events WHERE project_id=? AND seq<=?"
+                " AND snapshot_json IS NOT NULL ORDER BY seq DESC LIMIT 1",
+                -1, &ps, nullptr) == SQLITE_OK) {
+            sqlite3_bind_int64(ps, 1, project_id);
+            sqlite3_bind_int64(ps, 2, seq);
+            if (sqlite3_step(ps) == SQLITE_ROW) {
+                json sp = json::parse(colText(ps, 1), nullptr, false);
+                ev["snapshot"] = sp.is_discarded() ? json(nullptr) : sp;
+                ev["snapshot_seq"] = (long long)sqlite3_column_int64(ps, 0);
+            } else {
+                ev["snapshot"] = nullptr;
+            }
+            sqlite3_finalize(ps);
+        } else {
+            ev["snapshot"] = nullptr;
+        }
+    }
+    json_out = ev.dump();
+    return true;
+}
+
+bool AdminDb::pluginIdeEventAppend(long long project_id, const std::string& actor,
+                                   const std::string& source, const std::string& kind,
+                                   const std::string& title, int step,
+                                   const std::string& detail_json, const std::string& snapshot_json,
+                                   std::string& json_out, std::string& err) {
+    if (step < 0) step = 0;
+    if (step > 4) step = 4;
+    if (detail_json.size() > 64 * 1024) {
+        err = "detail 过大（上限 64KB）";
+        return false;
+    }
+    if (snapshot_json.size() > 512 * 1024) {
+        err = "快照数据过大（上限 512KB）";
+        return false;
+    }
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT 1 FROM plugin_ide_projects WHERE id=?", -1, &st, nullptr) !=
+        SQLITE_OK) {
+        err = "查询项目失败";
+        return false;
+    }
+    sqlite3_bind_int64(st, 1, project_id);
+    bool exists = sqlite3_step(st) == SQLITE_ROW;
+    sqlite3_finalize(st);
+    if (!exists) {
+        err = "项目不存在";
+        return false;
+    }
+    long long maxseq = 0;
+    if (sqlite3_prepare_v2(db_, "SELECT COALESCE(MAX(seq),0) FROM plugin_ide_events WHERE project_id=?",
+                           -1, &st, nullptr) != SQLITE_OK) {
+        err = "查询历史序号失败";
+        return false;
+    }
+    sqlite3_bind_int64(st, 1, project_id);
+    if (sqlite3_step(st) == SQLITE_ROW) maxseq = sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    std::string prev_snapshot, prev_hash;
+    bool has_prev = false;
+    if (sqlite3_prepare_v2(db_,
+            "SELECT snapshot_json,snapshot_hash FROM plugin_ide_events WHERE project_id=?"
+            " AND snapshot_json IS NOT NULL ORDER BY seq DESC LIMIT 1",
+            -1, &st, nullptr) == SQLITE_OK) {
+        sqlite3_bind_int64(st, 1, project_id);
+        if (sqlite3_step(st) == SQLITE_ROW) {
+            prev_snapshot = colText(st, 0);
+            prev_hash = colText(st, 1);
+            has_prev = true;
+        }
+        sqlite3_finalize(st);
+    }
+    bool has_snapshot = !snapshot_json.empty();
+    std::string hash = has_snapshot ? rtutil::sha256Hex(snapshot_json) : std::string();
+    if (kind == "ui.edit" && has_snapshot && has_prev && hash == prev_hash) {
+        json_out = json{{"dedup", true}, {"has_snapshot", true}, {"snapshot_hash", hash}}.dump();
+        return true;
+    }
+    json diff = json::array();
+    if (has_snapshot && has_prev) {
+        json pb = json::parse(prev_snapshot, nullptr, false);
+        json nb = json::parse(snapshot_json, nullptr, false);
+        if (!pb.is_discarded() && !nb.is_discarded()) diff = pluginide::diffJson(pb, nb);
+    }
+    std::string final_title = title;
+    if (final_title.empty()) {
+        if (has_snapshot && has_prev) {
+            final_title = pluginide::autoTitle(diff);
+            if (final_title == "无变化") final_title = "更新方案快照";
+        } else if (has_snapshot) {
+            final_title = "记录初始快照";
+        } else {
+            final_title = "操作记录";
+        }
+    }
+    long long now = nowMs();
+    long long seq = maxseq + 1;
+    if (sqlite3_prepare_v2(db_,
+            "INSERT INTO plugin_ide_events(project_id,seq,ts_ms,actor,source,kind,title,step,"
+            "detail_json,snapshot_json,snapshot_hash,diff_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            -1, &st, nullptr) != SQLITE_OK) {
+        err = "写入开发历史失败";
+        return false;
+    }
+    sqlite3_bind_int64(st, 1, project_id);
+    sqlite3_bind_int64(st, 2, seq);
+    sqlite3_bind_int64(st, 3, now);
+    sqlite3_bind_text(st, 4, actor.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 5, source.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 6, kind.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 7, final_title.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(st, 8, step);
+    sqlite3_bind_text(st, 9, detail_json.c_str(), -1, SQLITE_TRANSIENT);
+    if (has_snapshot) sqlite3_bind_text(st, 10, snapshot_json.c_str(), -1, SQLITE_TRANSIENT);
+    else sqlite3_bind_null(st, 10);
+    sqlite3_bind_text(st, 11, hash.c_str(), -1, SQLITE_TRANSIENT);
+    std::string diff_dump = diff.dump(-1, ' ', false, json::error_handler_t::replace);
+    sqlite3_bind_text(st, 12, diff_dump.c_str(), -1, SQLITE_TRANSIENT);
+    bool ok = sqlite3_step(st) == SQLITE_DONE;
+    sqlite3_finalize(st);
+    if (!ok) {
+        err = "写入开发历史失败";
+        return false;
+    }
+    long long id = sqlite3_last_insert_rowid(db_);
+    json det = parseObjOr(detail_json, false);
+    json ev{{"id", id}, {"project_id", project_id}, {"seq", seq}, {"ts_ms", now},
+            {"actor", actor}, {"source", source}, {"kind", kind}, {"title", final_title},
+            {"step", step}, {"detail", det}, {"diff", diff},
+            {"has_snapshot", has_snapshot}, {"snapshot_hash", hash}, {"dedup", false}};
+    json_out = ev.dump(-1, ' ', false, json::error_handler_t::replace);
+    return true;
+}
+
+bool AdminDb::pluginIdeEventCount(long long project_id, long long& out) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT COUNT(*) FROM plugin_ide_events WHERE project_id=?", -1, &st,
+                           nullptr) != SQLITE_OK)
+        return false;
+    sqlite3_bind_int64(st, 1, project_id);
+    out = 0;
+    if (sqlite3_step(st) == SQLITE_ROW) out = sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
     return true;
 }

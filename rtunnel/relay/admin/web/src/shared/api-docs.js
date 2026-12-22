@@ -2716,6 +2716,44 @@ export const DOCS = [
     note: '响应头 Content-Type: application/gzip、Content-Disposition 附件名 <id>-plugin-ide-<version>.tar.gz、X-Package-SHA256；仅所有者或管理可下载',
     curl: `curl -sS -OJ -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/projects/1/download"`,
   },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugin-ide/projects/:id/events', minRole: 'operator',
+    summary: '插件 IDE 项目开发历史列表（分页，默认序号倒序，含 detail/diff 不含整份快照）',
+    params: [
+      { name: 'id', in: 'path', desc: '项目 ID' },
+      { name: 'page', in: 'query', desc: '页码，从 1 开始' },
+      { name: 'page_size', in: 'query', desc: '每页条数，默认 10，上限 100' },
+      { name: 'order', in: 'query', desc: 'asc 正序（回放用）或 desc 倒序（默认）' },
+    ],
+    note: '仅项目所有者或 plugin.write/超管可读；每条含 seq/ts_ms/actor/source/kind/title/step/detail/diff/has_snapshot',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/projects/1/events?page=1&page_size=10"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugin-ide/projects/:id/events/:eid', minRole: 'operator',
+    summary: '插件 IDE 开发历史单条详情（含完整 spec 快照；无快照事件回退最近前置快照）',
+    params: [
+      { name: 'id', in: 'path', desc: '项目 ID' },
+      { name: 'eid', in: 'path', desc: '事件 ID' },
+    ],
+    note: '返回 snapshot 与 snapshot_seq（快照来源序号），可用于回放或载入到表单；仅所有者或管理可读',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/projects/1/events/1"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugin-ide/projects/:id/events', minRole: 'manager',
+    summary: '追加插件 IDE 开发历史事件（单条或 items 批量，支持带 spec 快照自动算 diff/标题）',
+    params: [
+      { name: 'id', in: 'path', desc: '项目 ID' },
+      { name: 'items', in: 'body', desc: '事件数组（1-20 条）；也可直接把单条事件作为 body' },
+      { name: 'kind', in: 'body', desc: '事件类型（小写字母开头，a-z0-9._-，<=40）' },
+      { name: 'source', in: 'body', desc: 'ui / ai / api / backend，默认 ui' },
+      { name: 'title', in: 'body', desc: '标题（可缺省，带快照时后端自动生成）' },
+      { name: 'step', in: 'body', desc: '开发步骤 0-4' },
+      { name: 'detail', in: 'body', desc: '操作细节对象（<=64KB）' },
+      { name: 'spec', in: 'body', desc: '当前 spec 快照（<=512KB，能规范化则存规范化结果）' },
+    ],
+    note: '需要 plugin.publish 或 plugin.write 且为所有者/管理；整批先校验再逐条写入、写审计 plugin.ide.events；ui.edit 快照相同自动去重',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' -d '{"kind":"project.analyze","title":"生成预览","step":4}' "$RT/api/v1/plugin-ide/projects/1/events"`,
+  },
 ]
 
 // API Token 无法使用的接口（仅账号会话可用），用于文档中的「不可用能力」说明

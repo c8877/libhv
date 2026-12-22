@@ -221,9 +221,20 @@
   `scripts/{apply-to-libhv,verify}.sh`）。解压后 `bash scripts/apply-to-libhv.sh <libhv-root>`
   接入并注册 `rtunnel_add_plugin(<kind> <id>)`，再 `LIBHV_ROOT=<libhv-root> bash scripts/verify.sh <arch>`
   构建 + lint；IDE 本身不编译/不自动发布，编译验证与发布走上述脚本和现有发布通道。
+- 开发历史与回放：每个项目按 `seq` 记录开发操作，自动写 `project.create` / `project.update` /
+  `project.download`，界面写 `ui.edit`（表单 1.2s 防抖快照）、`project.analyze`、`ai.generate` / `ai.refine`、
+  `ui.load_skeleton`，也可经 `POST /api/v1/plugin-ide/projects/:id/events` 追加（单条或 `{items:[...]}`
+  1-20 条）。每条含来源（ui/ai/api/backend）、类型、标题、步骤、detail、快照与字段级 diff；
+  `ui.edit` 快照相同自动去重，事件无快照时详情回退最近前置快照并给出 `snapshot_seq`。
+  IDE「开发历史 (N)」按钮和「我的项目」行「历史」打开抽屉：摘要、正倒序、10 行分页、详情 diff/快照
+  JSON、「载入此步到表单」，以及「从头回放 / 上一步 / 播放暂停 / 下一步 / 速度 0.5x-4x / 退出回放」；
+  回放时表单只读、步骤跟随事件 `step`，关闭抽屉仍保留回放横幅，退出后可在当前快照继续改/保存。
+  历史读取需 `plugin.read` 且 owner/管理，追加需 `plugin.publish` 或 `plugin.write` 且 owner/管理，
+  越权 403、不存在 404、非法输入 400，追加写审计 `plugin.ide.events`。
 - 接口（`/api/v1/plugin-ide/*`）：GET `hosts`、POST `analyze`、POST `ai`；GET/POST `projects`；
   GET/PATCH/DELETE `projects/:id`；GET `projects/:id/download`（`application/gzip` 附件、
-  `X-Package-SHA256`）。写接口审计 `plugin.ide.create/update/delete/download/ai`；校验失败 400、
+  `X-Package-SHA256`）；GET `projects/:id/events`、GET `projects/:id/events/:eid`、POST `projects/:id/events`。
+  写接口审计 `plugin.ide.create/update/delete/download/ai/events`；校验失败 400、
   越权 403、不存在 404、AI 未配置模型 503/上游 502/模型方案不合规 422。生成逻辑唯一的实现在
   后端 `plugin_ide.cpp`，前端只表单与预览。
 - 提示与常见问题：警告可能包含写 op 未绑定 form/actions 卡片、非 Agent 使用 root_call/流式、

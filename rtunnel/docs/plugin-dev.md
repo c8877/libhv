@@ -347,6 +347,7 @@ rtunnel-client plugin delete --id ID --version V --arch A [--kind K]
 | `GET /api/v1/plugin-ide/hosts`、`POST /api/v1/plugin-ide/analyze` | 宿主框架目录与表单规格分析预览（`plugin.read`） |
 | `POST /api/v1/plugin-ide/ai` | AI 生成/完善插件规格（`plugin.read`+`ai.chat`+本账号已配置模型，审计 `plugin.ide.ai`） |
 | `GET/POST /api/v1/plugin-ide/projects`、`GET/PATCH/DELETE .../projects/:id`、`GET .../download` | IDE 项目草稿 CRUD 与 tar.gz 下载（写操作需 `plugin.publish`/`plugin.write`；owner 或管理员可见） |
+| `GET .../projects/:id/events`、`GET .../events/:eid`、`POST .../events` | 开发历史列表/详情/追加（读 `plugin.read`，追加 `plugin.publish`/`plugin.write`；owner 或管理员；写审计 `plugin.ide.events`） |
 
 所有接口的完整参数、响应与 curl 示例在管理台「接口文档」（`#/docs`，筛选分组 `plugin`）；新接口必须同步
 `rtunnel/relay/admin/web/src/shared/api-docs.js`，否则 `npm run check:docs` 失败。
@@ -390,6 +391,9 @@ rtunnel-client plugin delete --id ID --version V --arch A [--kind K]
 | `PATCH /api/v1/plugin-ide/projects/:id` | `plugin.publish` 或 `plugin.write` | 更新草稿（审计 `plugin.ide.update`） |
 | `DELETE /api/v1/plugin-ide/projects/:id` | `plugin.publish` 或 `plugin.write` | 删除草稿（审计 `plugin.ide.delete`） |
 | `GET /api/v1/plugin-ide/projects/:id/download` | `plugin.read` | `application/gzip` 附件 + `X-Package-SHA256`（审计 `plugin.ide.download`） |
+| `GET /api/v1/plugin-ide/projects/:id/events?page=&page_size=&order=` | `plugin.read` | 开发历史分页（默认 10/页、上限 100，默认 `seq desc`，`order=asc` 正序）；返回 `items`、`total`、`snapshot_count`、`first_ms`、`last_ms`；item 含 detail/diff/`has_snapshot` 不含完整 snapshot |
+| `GET /api/v1/plugin-ide/projects/:id/events/:eid` | `plugin.read` | 单条详情 + 快照；事件自身无快照时回退最近一条前置非空快照并返回 `snapshot_seq`（无则 `snapshot=null`） |
+| `POST /api/v1/plugin-ide/projects/:id/events` | `plugin.publish` 或 `plugin.write` | 追加历史事件；body 可为单条或 `{items:[...]}`（1-20 条，整批先校验字段、再按序逐条写入，一条审计 `plugin.ide.events`）；`ui.edit` 快照哈希与上一快照相同则 `dedup:true` 不入库；返回 `{events, count, dedup}` |
 
 **卡片模型、多页签与实现源码**
 
@@ -412,6 +416,13 @@ rtunnel-client plugin delete --id ID --version V --arch A [--kind K]
   项目包里的 `plugins/<kind>/<id>/<id>.cpp`，留空才生成 ABI 3 的 TODO 骨架。前端步骤 5
   「实现源码（可选）」可粘贴完整实现，或点「载入当前骨架」先取当前规格生成的骨架再改；
   AI `refine` 时模型若未返回 `source`，后端保留当前草稿的 `source`。
+
+**开发历史与回放**
+
+- 记录：每个项目的事件按 `seq` 递增写入 `plugin_ide_events`（`kind/source/title/step/detail_json/snapshot_json/snapshot_hash/diff_json`）。后端自动记录 `project.create`（带首快照）、`project.update`（带新快照、`step` 取请求体 0-4）、`project.download`（detail 含 `filename/sha256/size`，step=4）；界面记录 `ui.edit`（表单深度 watcher 1.2s 防抖，带当前 spec 快照与步骤）、`project.analyze`、`ai.generate`/`ai.refine`、`ui.load_skeleton`；外部可经 `POST .../events` 追加。
+- diff 与标题：写入时有前置快照则用 `pluginide::diffJson` 生成字段级差异（对象按 key 对齐，含共享 `id/name/key/label` 的全对象数组按身份键对齐，路径如 `ops[history_op]`、`ui.nav[files]`），长值截断到 300 字符、单事件最多 200 条；标题缺省时按单项结构变更自动生成（如「新增操作 history_op」「新增卡片 files」），否则归并为「编辑表单：…（N 处）」。删除项目级联删除事件。
+- 界面：IDE 工具条「开发历史」按钮（显示 `history_count`）与「我的项目」行「历史」打开抽屉；抽屉含摘要 `el-descriptions`、回放控制条（从头回放/上一步/播放暂停/下一步/速度 0.5x-4x/退出）、`el-segmented` 排序、`el-table` 10 行分页，行选中显示详情（字段差异前后值、detail、可折叠快照 JSON、载入此步到表单/从这一步回放）。回放时 IDE 顶部显示 `el-alert` 横幅并锁只读（`pointer-events:none`），按事件快照回填表单、切到该步；Escape 关闭抽屉只暂停自动播放、不退出回放；退出回放保留当前快照并恢复编辑。手机端抽屉 100%，表格仅保留步序+操作列，无横向溢出。
+- 权限：历史读取需 `plugin.read` 且 owner/`plugin.write`/超管；追加需 `plugin.publish` 或 `plugin.write` 且 owner/管理；越权 403、不存在 404、非法输入（kind/source/step/title/detail/spec 超限或类型错误）400。
 
 **AI 辅助（`POST /api/v1/plugin-ide/ai`）**
 
@@ -450,12 +461,12 @@ rtunnel-client plugin delete --id ID --version V --arch A [--kind K]
 - 风险等级：声明 `root_call` 为高，含写操作为中，只读为低。
 - 归档复用 `pluginrepo::tarGz`，校验路径无 `..`/绝对路径且总计 ≤1MB；脚本模式 0755。
 
-**验收**：`python3 rtunnel/tests/plugin_ide_api_test.py`（139 项断言：宿主目录、分析与警告、
+**验收**：`python3 rtunnel/tests/plugin_ide_api_test.py`（172 项断言：宿主目录、分析与警告、
 项目 CRUD/分页/owner 隔离/权限、下载响应头与 tar 12 文件/权限、审计、坏 JSON 不崩溃；扩展卡片/
 多页签/`source` 覆盖 cpp 与校验；AI 权限 403/未配置 503/缺参数 400/generate 与 refine/校验失败
-重试/两次非法 422/上游 502/审计 `plugin.ide.ai`/AI 提示含 fs+console/refine 保留 source）；UI 套件
-`run-ui.sh admin/plugin-ide`（100 项，含 fs/console/表格行选择与列宽阈值、源码编辑与载入骨架、
-多页签载入提示、项目回填、AI 卡片、手机端不溢出与截图审阅）；按界面实际生成等效
+重试/两次非法 422/上游 502/审计 `plugin.ide.ai`/AI 提示含 fs+console/refine 保留 source；开发历史自动事件、批量追加/去重/详情快照回退/diff 与标题/权限隔离/删除级联/审计）；UI 套件
+`run-ui.sh admin/plugin-ide`（121 项，含 fs/console/表格行选择与列宽阈值、源码编辑与载入骨架、
+多页签载入提示、项目回填、AI 卡片、开发历史抽屉/详情 diff/回放/载入步骤、手机端历史抽屉与无溢出、桌面/手机截图审阅）；按界面实际生成等效
 `sysinfo-storage` 的 `storage-ide` 项目包后，`apply-to-libhv.sh` + `verify.sh x86_64` 编译与 lint
 通过，测试设备 `plugin_call about/mounts` 输出与 `sysinfo-storage` 逐字段一致（临时插件与产物验证后
 已移除，见 `docs/consistency.md`）。
