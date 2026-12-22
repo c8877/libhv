@@ -59,7 +59,7 @@ async function loginAs(browser, user, pass) {
   h.check('账号列表包含测试开发者', !!devUserItem, usersArr.map((u) => u.username).slice(0, 8))
 
   // ---------------- 开发者管理 UI：创建 / 成员 / 发布令牌 ----------------
-  await p.goto(h.A + '/#/plugins?view=developers', { waitUntil: 'domcontentloaded' })
+  await p.goto(h.A + '/#/plugins?view=publish&sub=developers', { waitUntil: 'domcontentloaded' })
   await p.waitForSelector('.dev-pane', { timeout: 25000 })
   await p.waitForTimeout(600)
   await p.locator('.dev-bar button', { hasText: '新建开发者' }).click()
@@ -163,8 +163,8 @@ async function loginAs(browser, user, pass) {
   h.check('开发者深链审核视图回退并提示权限', (await notice.count()) === 1 &&
     (await notice.innerText()).includes('plugin.review'), await notice.innerText().catch(() => ''))
   const devViewTabs = (await devPage.locator('.plg-views .el-tabs__item').allInnerTexts()).map((x) => x.trim())
-  h.check('开发者看不到审核/运营页签', !devViewTabs.includes('审核') &&
-    !devViewTabs.includes('推荐与榜单') && !devViewTabs.includes('分类与标签'), devViewTabs)
+  h.check('开发者看不到平台运营页签', !devViewTabs.includes('审核') && !devViewTabs.includes('平台运营') &&
+    !devViewTabs.includes('推荐位') && !devViewTabs.includes('榜单与审核'), devViewTabs)
   h.check('回退后停留在插件市场', /插件市场/.test(await devPage.locator('.plg-views .el-tabs__item.is-active').innerText()))
 
   await devPage.goto(h.A + '/#/plugins?view=recommendations', { waitUntil: 'domcontentloaded' })
@@ -361,9 +361,9 @@ async function loginAs(browser, user, pass) {
   // 审核模式配置保存与还原
   const cfg0R = await api('get', '/api/v1/plugins/rank-config')
   const cfg0 = cfg0R.body || {}
-  await p.locator('.rec-pane .el-tabs__item', { hasText: '榜单权重与审核模式' }).click()
+  await p.locator('.plg-tabs .el-tabs__item', { hasText: '榜单与审核' }).click()
   await p.waitForTimeout(600)
-  const cfgPane = p.locator('.rec-pane .el-tab-pane:visible')
+  const cfgPane = p.locator('.rec-pane')
   const trustedRadio = cfgPane.locator('.el-radio', { hasText: '可信开发者直发' })
   await trustedRadio.locator('.el-radio__input').click()
   await p.waitForTimeout(300)
@@ -382,7 +382,7 @@ async function loginAs(browser, user, pass) {
   await p.waitForSelector('.tx-pane', { timeout: 25000 })
   await p.waitForTimeout(700)
   const txPane = p.locator('.tx-pane')
-  const txActive = () => txPane.locator('.el-tab-pane:visible')
+  const txActive = () => txPane
   await txActive().locator('button', { hasText: '新建类型' }).click()
   let txDlg = p.locator('.el-dialog:visible')
   await txDlg.waitFor({ timeout: 8000 })
@@ -393,7 +393,7 @@ async function loginAs(browser, user, pass) {
   let txTxt = (await txActive().locator('.tx-table tbody').innerText().catch(() => '')).replace(/\s+/g, ' ')
   h.check('新建插件类型成功并展示', txTxt.includes(typeKey) && txTxt.includes('UI 测试类型'), txTxt.slice(0, 200))
 
-  await txPane.locator('.el-tabs__item', { hasText: '功能分类' }).click()
+  await p.locator('.plg-tabs .el-tabs__item', { hasText: '功能分类' }).click()
   await p.waitForTimeout(400)
   await txActive().locator('button', { hasText: '新建分类' }).click()
   txDlg = p.locator('.el-dialog:visible')
@@ -408,7 +408,7 @@ async function loginAs(browser, user, pass) {
   txTxt = (await txActive().locator('.tx-table tbody').innerText().catch(() => '')).replace(/\s+/g, ' ')
   h.check('新建功能分类成功并归属类型', txTxt.includes(catKey) && txTxt.includes('UI 测试类型'), txTxt.slice(0, 200))
 
-  await txPane.locator('.el-tabs__item', { hasText: '标签与别名' }).click()
+  await p.locator('.plg-tabs .el-tabs__item', { hasText: '标签与别名' }).click()
   await p.waitForTimeout(500)
   const tagPane = txActive()
   await tagPane.locator('input[placeholder="legacy-tag"]').fill(alias)

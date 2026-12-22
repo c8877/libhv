@@ -5,9 +5,6 @@
         <a v-for="h in toc" :key="h.id" class="toc-item" @click="go(h.id)">{{ h.text }}</a>
       </div>
       <span class="spacer" />
-      <el-button text size="small" @click="switchDoc">
-        {{ kind === 'guide' ? '开发文档' : '开发指南' }}
-      </el-button>
       <el-button text size="small" @click="$router.push('/docs')">接口文档</el-button>
     </div>
     <div class="doc-body">
@@ -42,9 +39,6 @@ function go(id) {
   if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
-function switchDoc() {
-  router.replace({ path: '/plugins', query: { ...router.currentRoute.value.query, view: props.kind === 'guide' ? 'dev' : 'guide' } })
-}
 
 watch(() => props.kind, () => {
   toc.value = []

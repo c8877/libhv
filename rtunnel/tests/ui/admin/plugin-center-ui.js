@@ -71,9 +71,9 @@ const SO = process.env.PLUGIN_SO || [
   const heads = (await p.locator('.plg-table:visible th').allInnerTexts()).map((x) => x.trim())
   h.check('桌面仓库表列齐全',
     ['插件', '类型/分类', '开发者', '评分', '下载 / 安装', '版本', '更新时间', '操作'].every((x) => heads.includes(x)), heads)
-  const kindTabs = (await p.locator('.plg-kind-tabs > .el-tabs__header .el-tabs__item').allInnerTexts()).map((x) => x.trim())
-  h.check('插件中心按类型分页签', ['Agent 插件', 'Relay 插件', 'Client 插件'].every((x) => kindTabs.includes(x)), kindTabs)
-  await p.locator('.plg-kind-tabs > .el-tabs__header .el-tabs__item', { hasText: 'Relay 插件' }).click()
+  const kindTabs = (await p.locator('.plg-kind-seg .el-segmented__item').allInnerTexts()).map((x) => x.trim())
+  h.check('插件中心按宿主类型筛选', ['Agent 插件', 'Relay 插件', 'Client 插件'].every((x) => kindTabs.includes(x)), kindTabs)
+  await p.locator('.plg-kind-seg .el-segmented__item', { hasText: 'Relay 插件' }).click()
   await p.waitForTimeout(900)
   h.check('Relay 页签记住在 URL', new URL(p.url()).hash.includes('tab=relay'), p.url())
   if (await p.locator('.plg-table:visible').count()) {
@@ -82,9 +82,9 @@ const SO = process.env.PLUGIN_SO || [
   } else {
     h.skip('Relay 插件页有当前 relay 列', '仓库里没有 relay 插件')
   }
-  await p.locator('.plg-kind-tabs > .el-tabs__header .el-tabs__item', { hasText: 'Client 插件' }).click()
+  await p.locator('.plg-kind-seg .el-segmented__item', { hasText: 'Client 插件' }).click()
   await p.waitForTimeout(800)
-  await p.locator('.plg-kind-tabs > .el-tabs__header .el-tabs__item', { hasText: 'Agent 插件' }).click()
+  await p.locator('.plg-kind-seg .el-segmented__item', { hasText: 'Agent 插件' }).click()
   await p.waitForTimeout(800)
   await p.waitForSelector('.plg-table:visible tbody tr', { timeout: 20000 })
   const repoRows = await p.locator('.plg-table:visible tbody tr').count()

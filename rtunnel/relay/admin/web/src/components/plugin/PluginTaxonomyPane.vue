@@ -1,7 +1,6 @@
 <template>
   <div class="tx-pane">
-    <el-tabs v-model="tab">
-      <el-tab-pane label="插件类型" name="types">
+    <template v-if="section === 'types'">
         <div class="tx-bar">
           <el-button type="primary" size="small" @click="openType()">新建类型</el-button>
           <el-button size="small" :loading="loading" @click="reload">刷新</el-button>
@@ -38,9 +37,9 @@
           <el-pagination v-model:current-page="typePage" :page-size="20" :total="taxonomy.types.length"
                          layout="prev, pager, next, total" background />
         </div>
-      </el-tab-pane>
+    </template>
 
-      <el-tab-pane label="功能分类" name="categories">
+    <template v-else-if="section === 'categories'">
         <div class="tx-bar">
           <el-button type="primary" size="small" @click="openCat()">新建分类</el-button>
           <el-button size="small" :loading="loading" @click="reload">刷新</el-button>
@@ -80,9 +79,9 @@
           <el-pagination v-model:current-page="catPage" :page-size="20" :total="taxonomy.categories.length"
                          layout="prev, pager, next, total" background />
         </div>
-      </el-tab-pane>
+    </template>
 
-      <el-tab-pane label="标签与别名" name="tags">
+    <template v-else-if="section === 'tags'">
         <el-card shadow="never" class="tx-card">
           <template #header><span>标签别名（搜索与展示时把别名归并到主标签）</span></template>
           <el-form inline size="small" @submit.prevent>
@@ -158,8 +157,7 @@
                            layout="prev, pager, next, total" background />
           </div>
         </el-card>
-      </el-tab-pane>
-    </el-tabs>
+    </template>
 
     <el-dialog v-model="dlg.open" :title="dlgTitle" :width="isPhone ? '94%' : '520px'" :close-on-click-modal="false">
       <el-form ref="dlgFormRef" :model="dlg.form" :rules="dlgRules" label-width="92px" size="small">
@@ -201,8 +199,8 @@ import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { usePaged } from '@/shared/usePaged.js'
 import { loadTaxonomy, taxonomy, typeName } from '@/shared/plugin-taxonomy.js'
 
+defineProps({ section: { type: String, default: 'types' } })
 const { isPhone } = useBreakpoint()
-const tab = ref('types')
 const loading = ref(false)
 
 async function reload() {

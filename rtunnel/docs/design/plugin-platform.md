@@ -3,7 +3,7 @@
 > 状态：**已实施并验收**（P0–P5 全部落地；回归脚本 rtunnel/tests/plugin_platform_api_test.py、UI 套件 rtunnel/tests/ui/admin/plugin-platform-open.js，真实环境 133 已完成发布→审核→评分/排行/推荐→设备/客户端调用验收）。
 >
 > 开发者文档与指南：面向插件开发者的步骤与规范在 [`../plugin-guide.md`](../plugin-guide.md) 与 [`../plugin-dev.md`](../plugin-dev.md)，
-> 管理台插件中心「开发指南 / 开发文档」页签（`#/plugins?view=guide|dev`，`PluginDocPane.vue` 以 `?raw` 直接渲染仓库文档）与仓库同源；
+> 管理台插件中心「开发 → 开发指南 / 开发文档」页签（`#/plugins?view=develop&sub=guide|dev`，`PluginDocPane.vue` 以 `?raw` 直接渲染仓库文档）与仓库同源；
 > 账号页「账号」角色下拉已补 `developer`（与 `api_users.cpp` 的 `roleKnown/canManage/canCreateRole` 对齐）。
 >
 > 关联文档：插件中心三类页签与统一插件框架见 [`plugin-center.md`](plugin-center.md)，
@@ -181,7 +181,7 @@
 
 规则：
 
-- 新增分类只能在管理台 `#/plugins?view=taxonomy` 维护，需 `plugin.moderate`，写审计。
+- 新增分类只能在管理台 `#/plugins?view=ops&sub=categories` 维护，需 `plugin.moderate`，写审计。
 - 一个插件只能选择一个 `type` 和一个 `category`；`category` 必须归属该 `type`。
 - 分类禁用（`enabled=0`）不影响已发布插件展示，但新发布不可选。
 
@@ -779,18 +779,28 @@ trending 固定 7d/前 7d）。`deprecated` 在所有榜单位次乘以 0.5 或�
 
 ### 9.1 信息架构与路由
 
-保持 `/#/plugins` 为插件中心入口，扩展子视图（不新开侧栏一级菜单，避免导航膨胀）：
+保持 `/#/plugins` 为插件中心入口（不新开侧栏一级菜单，避免导航膨胀）。一级视图按任务分四块
+`view=market|publish|ops|develop`，二级每个页签只做一件事，层级不超过两层：
 
 | 路由 | 视图 | 权限 |
 |---|---|---|
-| `/plugins`（默认 `?view=market`） | 顶部 kind 页签（Agent/Relay/Client）+ 二级页签：发现、全部插件、部署任务(agent)、待审核(有 review 权限时) | `plugin.read` |
-| `/plugins?view=developers` | 开发者列表/详情抽屉（主体、成员、验证、发布令牌） | `plugin.read` 本人/管理员；编辑 `plugin.developer` 或 owner |
-| `/plugins?view=review` | 审核队列（pending/rejected，版本级，通过/驳回、批量） | `plugin.review` |
-| `/plugins?view=recommendations` | 推荐位管理（按 slot/kind 分组、排序/时间窗） + 榜单权重配置 | `plugin.moderate` |
-| `/plugins?view=taxonomy` | 类型/功能分类/标签与别名管理 | `plugin.moderate` |
+| `/plugins`（默认 `?view=market&tab=agent&sub=discover`） | 插件市场：宿主筛选 `tab=agent|relay|client` + 页签「发现 `discover` / 全部插件 `repo`」 | `plugin.read` |
+| `/plugins?view=publish&sub=review` | 发布与部署 · 审核队列 / 我的发布（pending/rejected，版本级，通过/驳回、批量） | 管理员 `plugin.review`；开发者看「我的发布」（`plugin.read`+本人范围） |
+| `/plugins?view=publish&sub=jobs` | 发布与部署 · 部署任务（Agent 插件安装/卸载任务、重试、取消、查看界面） | `plugin.read`；重试/取消需 `plugin.write` |
+| `/plugins?view=publish&sub=developers` | 发布与部署 · 开发者列表/详情抽屉（主体、成员、验证、发布令牌） | `plugin.read` 本人/管理员；编辑 `plugin.developer` 或 owner |
+| `/plugins?view=ops&sub=slots` | 平台运营 · 推荐位管理（按 slot/kind 筛选、排序/时间窗） | `plugin.moderate` |
+| `/plugins?view=ops&sub=ranking` | 平台运营 · 榜单权重、补位算法与发布审核模式 | `plugin.moderate` |
+| `/plugins?view=ops&sub=types` | 平台运营 · 插件类型字典 | `plugin.moderate` |
+| `/plugins?view=ops&sub=categories` | 平台运营 · 功能分类字典（归属类型） | `plugin.moderate` |
+| `/plugins?view=ops&sub=tags` | 平台运营 · 标签别名、标签合并与使用情况 | `plugin.moderate` |
+| `/plugins?view=develop&sub=guide` | 开发 · 开发指南 | `plugin.read` |
+| `/plugins?view=develop&sub=dev` | 开发 · 开发文档 | `plugin.read` |
+| `/plugins?view=develop&sub=ide` | 开发 · 插件 IDE | `plugin.read`；保存/删除需 `plugin.publish` 或 `plugin.write` |
 | `/plugins/:kind/:id` | 插件详情（概览、版本与更新日志、评分与评论、相似推荐、安装/部署/下载、本机状态） | `plugin.read` |
 
-权限不足的视图/页签不渲染入口；深链到无权限视图跳回发现页并提示缺哪个权限（与设备页签约定一致）。
+旧链接 `?view=developers|review|recommendations|taxonomy|guide|dev|ide` 与 `?view=market&sub=...`
+在 `applyRoute()` 中自动改写为新视图路由。权限不足的视图/页签不渲染入口（「平台运营」页签
+仅 `plugin.moderate` 可见）；深链到无权限视图跳回发现页并提示缺哪个权限（与设备页签约定一致）。
 
 ### 9.2 页面规格
 

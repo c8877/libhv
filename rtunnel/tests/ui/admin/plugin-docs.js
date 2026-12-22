@@ -8,7 +8,7 @@ const h = require('../lib/harness')
   await h.login(p)
 
   // ---- 开发指南 ----
-  await p.goto(h.A + '/#/plugins?view=guide')
+  await p.goto(h.A + '/#/plugins?view=develop&sub=guide')
   await p.waitForSelector('.plugin-doc .md-body', { timeout: 25000 })
   await p.waitForTimeout(600)
 
@@ -39,9 +39,9 @@ const h = require('../lib/harness')
   h.check('指南目录可跳转到章节', inView)
 
   // ---- 切换到开发文档 ----
-  await p.locator('.plugin-doc .doc-bar button', { hasText: '开发文档' }).click()
+  await p.locator('.plg-tabs .el-tabs__item', { hasText: '开发文档' }).click()
   await p.waitForTimeout(700)
-  h.check('切换后路由到开发文档', p.url().includes('view=dev'), p.url())
+  h.check('切换后路由到开发文档', p.url().includes('view=develop') && p.url().includes('sub=dev'), p.url())
   await p.waitForSelector('.plugin-doc .md-body', { timeout: 15000 })
   await p.waitForTimeout(400)
   const devH2 = await p.locator('.plugin-doc .md-body h2').count()
@@ -53,9 +53,9 @@ const h = require('../lib/harness')
     h.check('文档包含: ' + k, devText.includes(k))
   }
   // 切回开发指南
-  await p.locator('.plugin-doc .doc-bar button', { hasText: '开发指南' }).click()
+  await p.locator('.plg-tabs .el-tabs__item', { hasText: '开发指南' }).click()
   await p.waitForTimeout(600)
-  h.check('可切回开发指南', p.url().includes('view=guide'), p.url())
+  h.check('可切回开发指南', p.url().includes('view=develop') && p.url().includes('sub=guide'), p.url())
   h.check('接口文档入口存在', (await p.locator('.plugin-doc .doc-bar button', { hasText: '接口文档' }).count()) === 1)
 
   // ---- 账号页角色下拉包含插件开发者 ----

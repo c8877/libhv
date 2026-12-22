@@ -4,7 +4,7 @@
 第一次写插件请先按 `rtunnel/docs/plugin-guide.md`（管理台 插件中心 →「开发指南」）走一遍；内部设计推理与实现细节见
 `rtunnel/docs/design/plugin-dev.md`、`plugin-ui.md`、`plugin-platform.md`，界面规范见 `uiue.md`。
 
-管理台内对应位置：插件中心 →「开发文档」（`#/plugins?view=dev`）与「开发指南」（`#/plugins?view=guide`）；
+管理台内对应位置：插件中心 → 开发 →「开发文档」（`#/plugins?view=develop&sub=dev`）与「开发指南」（`#/plugins?view=develop&sub=guide`）；
 API 列表见 [接口文档](#/docs)，筛选分组 `plugin`。
 
 ## 1. 框架与边界 {#architecture}
@@ -141,7 +141,7 @@ helper 不可用时返回「root 辅助服务未运行」，不要回退本地�
 
 ### 3.1 字典（type / category / tags）
 
-- `GET /api/v1/plugin-taxonomy` 返回启用的 `types`、`categories`、`tags` 与别名；管理台在「插件中心 → 分类与标签」维护。
+- `GET /api/v1/plugin-taxonomy` 返回启用的 `types`、`categories`、`tags` 与别名；管理台在「插件中心 → 平台运营 → 插件类型 / 功能分类 / 标签与别名」维护。
 - 默认类型：`ops`（运维管理）、`observability`（观测采集）、`network`（网络诊断）、`security`（安全合规）、`integration`（集成通道）、`automation`（自动化）、`tool`（通用工具）。
 - 默认分类与父类型见 `plugin-taxonomy` 响应；新增分类需 `plugin.moderate`，禁用分类不可用于新发布，但已发布插件不受影响。
 - 标签有同义词/别名表；`POST /api/v1/plugin-taxonomy/tags/merge` 合并后旧标签变别名，搜索旧标签仍命中新标签。
@@ -368,7 +368,7 @@ rtunnel-client plugin delete --id ID --version V --arch A [--kind K]
 
 ## 11. 插件 IDE 与项目包 {#ide}
 
-管理台「插件中心 → 插件 IDE」（`#/plugins?view=ide`，组件 `PluginIdePane.vue`）用表单生成
+管理台「插件中心 → 开发 → 插件 IDE」（`#/plugins?view=develop&sub=ide`，组件 `PluginIdePane.vue`）用表单生成
 插件骨架与文档。**生成逻辑只在后端 `relay/admin/backend/plugins/plugin_ide.{hpp,cpp}` 一份**：
 `hostCatalog()` 宿主目录、`normalizeSpec()` 校验规范化与 `buildAnalysis()` 分析、
 `generateFiles()` 生成 12 个文件、`packageProject()` 打包 tar.gz；HTTP 路由在

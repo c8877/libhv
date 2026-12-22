@@ -549,7 +549,7 @@ function stateTypeOf(s) {
   return 'success'
 }
 function goDevelopers() {
-  router.push({ path: '/plugins', query: { view: 'developers' } })
+  router.push({ path: '/plugins', query: { view: 'publish', sub: 'developers' } })
 }
 function goPlugin(row) {
   if (!row) return

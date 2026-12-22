@@ -1,11 +1,11 @@
 # 插件开发指南
 
 这份指南按「准备开发者身份 → 写第一个插件 → 本地构建自检 → 发布审核 → 装到设备/relay/client → 升级维护」走一遍。
-接口字段、ABI 符号与校验规则的完整参考见「插件开发文档」（管理台 `#/plugins?view=dev`，仓库文档 `rtunnel/docs/plugin-dev.md`）。
+接口字段、ABI 符号与校验规则的完整参考见「插件开发文档」（管理台 `#/plugins?view=develop&sub=dev`，仓库文档 `rtunnel/docs/plugin-dev.md`）。
 
 ## 1. 先看全流程 {#flow}
 
-1. **开发者身份**：平台管理员建一个「插件开发者」账号，再在「插件中心 → 开发者」创建开发者主体并指定 owner。
+1. **开发者身份**：平台管理员建一个「插件开发者」账号，再在「插件中心 → 发布与部署 → 开发者」创建开发者主体并指定 owner。
 2. **发布令牌**：开发者用浏览器登录管理台，在开发者详情里生成发布令牌（`atk-…`，只显示一次，保存成 0600 文件）。
 3. **写插件**：在 `rtunnel/plugins/<kind>/<id>/` 下放 `plugin.json`、`README.md` 和 C++ 实现，接入 CMake。
 4. **构建自检**：`build.sh --component plugin --kind <kind> --arch <arch>` 产出插件目录，`rtunnel-client plugin lint` 校验元数据、文档与产物。
@@ -23,7 +23,7 @@
 由超级管理员操作：
 
 1. 打开「账号」（`#/accounts`）→「新建账号」，用户名/密码，角色选 **插件开发者**（`developer`）。
-2. 打开「插件中心 → 开发者」（`#/plugins?view=developers`）→「新建开发者」：
+2. 打开「插件中心 → 发布与部署 → 开发者」（`#/plugins?view=publish&sub=developers`）→「新建开发者」：
    - `devkey`：2–24 位小写字母开头，只能含小写字母、数字和 `-`，例如 `acme`；
    - 名称、简介、主页、联系方式；
    - 「负责人」选刚建的开发者账号（不选则默认当前管理员账号）。
@@ -34,7 +34,7 @@
 发布令牌只能由**真实登录会话**创建，API Token（`atk-`）不能创建任何令牌。步骤：
 
 1. 用开发者账号在浏览器登录管理台（`#/login`）。
-2. 进入「插件中心 → 开发者」，点开自己所属的开发者详情。
+2. 进入「插件中心 → 发布与部署 → 开发者」，点开自己所属的开发者详情。
 3. 切到「发布令牌」页签，选择账号（默认当前账号）、填名称与有效期（0 表示不过期），点「生成发布令牌」。
 4. 明文 `atk-…` 只在生成时显示一次，立即复制并落盘：
 
@@ -89,7 +89,7 @@ rtunnel/plugins/<kind>/<id>/
 }
 ```
 
-把 `publisher` 改成你的开发者 `devkey`；`type` / `category` 必须是平台启用字典里的组合（`GET /api/v1/plugin-taxonomy`，或在管理台「插件中心 → 分类与标签」查看）。
+把 `publisher` 改成你的开发者 `devkey`；`type` / `category` 必须是平台启用字典里的组合（`GET /api/v1/plugin-taxonomy`，或在管理台「插件中心 → 平台运营 → 插件类型 / 功能分类 / 标签与别名」查看）。
 
 `README.md` 至少包含一级标题、两个二级分节，声明了 ops 时必须有一节标题带「操作」：
 
@@ -233,12 +233,12 @@ rtunnel_add_plugin(agent demo-hello)
 
 ### 3.3 用插件 IDE 生成项目骨架
 
-不想手抄元数据、文档和 C++ 骨架时，打开管理台「插件中心 → 插件 IDE」（`#/plugins?view=ide`，
+不想手抄元数据、文档和 C++ 骨架时，打开管理台「插件中心 → 开发 → 插件 IDE」（`#/plugins?view=develop&sub=ide`，
 需要 `plugin.read`；保存草稿还需 `plugin.publish` 或 `plugin.write`）：
 
-1. 顶部「三类宿主插件框架」卡片展示 Agent / Relay / Client 的宿主进程、源码目录、产物、
-   安装/调用入口、权限、能力（`root_call` / `stream` 仅 Agent 支持）与默认元数据；点
-   「选用此宿主」或分段按钮切换类型，默认元数据与能力边界会一起切换。
+1. 顶部「三类宿主插件框架」卡片的页签展示 Agent / Relay / Client 的宿主进程、源码目录、产物、
+   安装/调用入口、权限、能力（`root_call` / `stream` 仅 Agent 支持）与默认元数据；切换页签即选用宿主，
+   默认元数据与能力边界会一起切换。
 2. 按 5 步表单填写：宿主与元数据 → 需求分析 → 功能建模（ops 与能力声明）→ 界面建模
    （卡片类型 kv/form/table/text/actions）→ 生成与下载（验证场景/备注）。
 3. 点「生成预览」查看风险等级/权限矩阵/数据流/验证清单/警告和各文件全文；点「保存草稿」
@@ -329,8 +329,8 @@ ATK_FILE="$HOME/.rtunnel-plugin-atk"
 
 ### 5.2 等待审核
 
-- 开发者登录管理台 →「插件中心 → 插件市场 → 我的发布」（或 `#/plugins?view=market&sub=review`）查看提交状态和驳回原因。
-- 审核员在「插件中心 → 审核」或插件市场「待审核」子页签：预览 README/操作、按版本与架构通过或驳回；驳回必须填写原因。
+- 开发者登录管理台 →「插件中心 → 发布与部署 → 我的发布」（`#/plugins?view=publish&sub=review`）查看提交状态和驳回原因。
+- 审核员在「插件中心 → 发布与部署 → 审核队列」（同路由，管理员显示「审核队列」）：预览 README/操作、按版本与架构通过或驳回；驳回必须填写原因。
 - 审核通过后状态变为 `published`，插件出现在市场/仓库列表；通过前其他人看不到，也不能被下载/部署。
 - 被驳回后修正内容可以重新提交：同版本重传会覆盖被驳回/待审核记录；已发布版本不可覆盖，必须递增版本号。
 - 开发者不能审核自己名下的提交（即使是审核员也需另一审核员或管理员处理）。
@@ -341,7 +341,7 @@ ATK_FILE="$HOME/.rtunnel-plugin-atk"
 
 ### 6.1 Agent 插件：部署到设备
 
-1. 管理台「插件中心 → Agent 插件 → 全部插件」找到插件，点「部署…」选设备；也可以勾选后批量部署；
+1. 管理台「插件中心 → 插件市场 →（宿主筛选 Agent）→ 全部插件」找到插件，点「部署…」选设备；也可以勾选后批量部署；
    或者用 CLI：
 
 ```bash
@@ -375,7 +375,7 @@ curl -sS -X POST -H "Authorization: Bearer $(cat "$ATK_FILE")" \
 
 ### 6.2 Relay 插件：安装到当前 relay
 
-1. 管理台「插件中心 → Relay 插件 → 全部插件」选版本 →「安装到本 relay…」（需要 `plugin.write`/管理员）；
+1. 管理台「插件中心 → 插件市场 →（宿主筛选 Relay）→ 全部插件」选版本 →「安装到本 relay…」（需要 `plugin.write`/管理员）；
 2. 或者调用接口：
 
 ```bash
@@ -387,7 +387,7 @@ curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/j
   -d '{"op":"hello"}' "$RT/api/v1/relay-plugins/demo-hello/call"
 ```
 
-3. 在「插件中心 → Relay 插件 → 本机状态与界面」查看已加载插件并按 schema 调用。
+3. 在 Relay 插件详情页的「本机状态与界面」查看已加载插件并按 schema 调用。
 
 ### 6.3 Client 插件：装到客户端本机
 
@@ -430,7 +430,7 @@ ATK_FILE="$HOME/.rtunnel-plugin-atk"
 - 评分即时重算插件统计，并影响 `rating` 榜与热度里的贝叶斯评分；
 - 管理员可在详情页评论行隐藏/恢复恶意评论，隐藏后不计入评分统计；
 - 榜单支持 `hot / rating / downloads / installs / new / trending` 与 `7d / 30d / all` 时间窗；
-- 推荐位（`featured / banner / kind_top / category_top`）由运营在「插件中心 → 推荐与榜单」配置，人工位优先、不足按算法补位；相似插件（同标签/分类/类型）自动计算。
+- 推荐位（`featured / banner / kind_top / category_top`）由运营在「插件中心 → 平台运营 → 推荐位 / 榜单与审核」配置，人工位优先、不足按算法补位；相似插件（同标签/分类/类型）自动计算。
 
 ## 9. 常见问题与排查 {#troubleshoot}
 
@@ -440,7 +440,7 @@ ATK_FILE="$HOME/.rtunnel-plugin-atk"
 | `只有开发者 owner 或平台管理员可创建发布令牌` | 当前账号不是该开发者 owner | 让 owner 操作，或把账号加为成员/owner；超级管理员可管理全部 |
 | lint 报 `缺少 schema` / `缺少 publisher` | 还是旧版 v1 `plugin.json` | 补 `schema:2`、`publisher`（开发者 devkey）、`type`、`category`、`license`、`changelog` 等 |
 | lint 报 `publisher 不是合法 devkey` | 含大写/下划线或长度不对 | 用 2–24 位小写字母开头，仅小写/数字/`-`；与开发者 `devkey` 完全一致 |
-| lint 报 `未知的功能分类` 或 `不属于类型 type` | `type`/`category` 没取启用字典或配错父子关系 | 在「插件中心 → 分类与标签」或用 `GET /api/v1/plugin-taxonomy` 查启用项 |
+| lint 报 `未知的功能分类` 或 `不属于类型 type` | `type`/`category` 没取启用字典或配错父子关系 | 在「插件中心 → 平台运营 → 插件类型 / 功能分类」或用 `GET /api/v1/plugin-taxonomy` 查启用项 |
 | README 报 `缺少操作说明章节` | 声明了 ops 但 README 没有含「操作」或「op」的 `##` 标题 | 加 `## 操作` 并列出 op 表 |
 | 发布报 `未 strip` | 直接传了构建树里未裁剪的 .so | 用 `deploy/build.sh --component plugin` / `build_plugins.sh` 的产物 |
 | publish 打印 `skip … sha256 已一致` | 同版本 .so 没变化 | 递增 `plugin.json.version`（及新 changelog）后重新构建发布 |

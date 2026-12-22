@@ -123,9 +123,11 @@ const VER = '9.9.9'
   const body = await p.locator('.panel').innerText()
   h.check('插件中心列出仓库', /sysop-host/.test(body) && /主机与系统/.test(body), body.slice(0, 120))
   h.check('页面有上传入口', (await p.locator('button', { hasText: '上传插件' }).count()) > 0, '')
+  await p.locator('.plg-views .el-tabs__item', { hasText: '发布与部署' }).click()
+  await p.waitForSelector('.plg-tabs', { timeout: 8000 })
   await p.locator('.plg-tabs .el-tabs__item', { hasText: '部署任务' }).click()
   await p.waitForSelector('.plg-jobs-bar', { timeout: 8000 })
-  h.check('部署任务页可切换', (await p.locator('.plg-jobs-bar').count()) > 0, '')
+  h.check('发布与部署 → 部署任务可切换', (await p.locator('.plg-jobs-bar').count()) > 0, '')
 
   h.check('插件平台无 JS 错误', errs.length === 0, errs.slice(0, 3))
 

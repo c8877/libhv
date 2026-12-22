@@ -1,7 +1,6 @@
 <template>
   <div class="rec-pane">
-    <el-tabs v-model="tab">
-      <el-tab-pane label="推荐位" name="slots">
+    <template v-if="section === 'slots'">
         <el-form inline size="small" class="rec-bar" @submit.prevent>
           <el-form-item>
             <el-select v-model="fSlot" placeholder="全部推荐位" clearable class="w150" @change="loadRecs">
@@ -78,9 +77,9 @@
                            layout="prev, pager, next, total" background />
           </div>
         </template>
-      </el-tab-pane>
+    </template>
 
-      <el-tab-pane label="榜单权重与审核模式" name="config">
+    <template v-else-if="section === 'ranking'">
         <el-alert type="info" :closable="false" show-icon class="rec-alert"
                   title="综合热度 = 100 × Σ(权重 × 归一化指标) / Σ权重；修改后立即影响榜单与推荐补位" />
         <el-form ref="cfgFormRef" :model="cfg" label-width="130px" size="small" class="rec-form">
@@ -146,8 +145,7 @@
             <el-button :loading="cfgLoading" @click="loadCfg">重新读取</el-button>
           </el-form-item>
         </el-form>
-      </el-tab-pane>
-    </el-tabs>
+    </template>
 
     <el-dialog v-model="dlg.open" :title="dlg.id ? '编辑推荐' : '添加推荐'"
                :width="isPhone ? '94%' : '560px'" :close-on-click-modal="false">
@@ -209,6 +207,7 @@ import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { usePaged } from '@/shared/usePaged.js'
 import AsyncState from '@/components/AsyncState.vue'
 
+defineProps({ section: { type: String, default: 'slots' } })
 const emit = defineEmits(['detail'])
 const { isPhone } = useBreakpoint()
 
@@ -232,7 +231,6 @@ const FALLBACKS = [
   { key: 'kind_top', label: '分类置顶补位' },
   { key: 'category_top', label: '功能置顶补位' },
 ]
-const tab = ref('slots')
 
 function slotLabel(v) {
   const s = SLOTS.find((x) => x.value === v)

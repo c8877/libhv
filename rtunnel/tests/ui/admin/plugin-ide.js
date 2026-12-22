@@ -7,11 +7,11 @@ const h = require('../lib/harness')
   const { page: p, errs } = await h.openPage(b, { viewport: { width: 1440, height: 1000 } })
   await h.login(p)
 
-  await p.goto(h.A + '/#/plugins?view=ide')
+  await p.goto(h.A + '/#/plugins?view=develop&sub=ide')
   await p.waitForSelector('.plugin-ide', { timeout: 25000 })
   await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
   await p.waitForTimeout(600)
-  h.check('插件 IDE 页签可打开', p.url().includes('view=ide'), p.url())
+  h.check('插件 IDE 页签可打开', p.url().includes('view=develop') && p.url().includes('sub=ide'), p.url())
   h.check('无只读提示（管理员可写）', (await p.locator('.ide-alert', { hasText: '当前账号没有' }).count()) === 0)
 
   // ---- 三宿主框架 ----
@@ -200,7 +200,7 @@ const h = require('../lib/harness')
   // ---- 手机视口不横向溢出 ----
   const { page: m, errs: merrs } = await h.openPage(b, { viewport: { width: 390, height: 844 } })
   await h.login(m)
-  await m.goto(h.A + '/#/plugins?view=ide')
+  await m.goto(h.A + '/#/plugins?view=develop&sub=ide')
   await m.waitForSelector('.host-tabs .el-tabs__item', { timeout: 20000 })
   await m.waitForTimeout(600)
   const mw = await m.evaluate(() => {

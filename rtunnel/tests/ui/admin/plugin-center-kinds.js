@@ -41,7 +41,7 @@ const VER = '1.0.0'
 
   // ---------------- Relay 插件：仓库 → 安装到本 relay → 详情界面 ----------------
   await p.goto(h.A + '/#/plugins?view=market&tab=relay&sub=repo', { waitUntil: 'domcontentloaded' })
-  await p.waitForSelector('.plg-kind-tabs', { timeout: 25000 })
+  await p.waitForSelector('.plg-kind-seg', { timeout: 25000 })
   await p.waitForSelector('.plg-table:visible tbody tr', { timeout: 25000 })
   await p.waitForTimeout(800)
   const relayRow = p.locator('.plg-table:visible tbody tr', { hasText: 'relay-netprobe' }).first()
@@ -83,7 +83,7 @@ const VER = '1.0.0'
 
   // ---------------- Client 插件：详情安装与使用说明 ----------------
   await p.goto(h.A + '/#/plugins?view=market&tab=client&sub=repo', { waitUntil: 'domcontentloaded' })
-  await p.waitForSelector('.plg-kind-tabs', { timeout: 25000 })
+  await p.waitForSelector('.plg-kind-seg', { timeout: 25000 })
   await p.waitForSelector('.plg-table:visible tbody tr', { timeout: 25000 })
   await p.waitForTimeout(600)
   const clientRow = p.locator('.plg-table:visible tbody tr', { hasText: 'client-netprobe' }).first()

@@ -2,7 +2,7 @@
   <div class="panel">
     <div class="panel-head">
       <h2>插件中心</h2>
-      <span class="muted">Agent / Relay / Client 插件的发现、仓库、开发者、审核、推荐与开发文档</span>
+      <span class="muted">按任务分成四块：插件市场（发现/全部插件）、发布与部署（审核/部署任务/开发者）、平台运营（推荐/分类）、开发（指南/文档/IDE）</span>
       <span class="spacer" />
       <el-button v-if="canWrite" type="primary" @click="openUpload">上传插件</el-button>
       <el-button @click="reloadAll">刷新</el-button>
@@ -13,33 +13,23 @@
 
     <el-tabs v-model="view" class="plg-views" @tab-change="onViewChange">
       <el-tab-pane label="插件市场" name="market" />
-      <el-tab-pane label="开发者" name="developers" />
-      <el-tab-pane v-if="canReview" label="审核" name="review" />
-      <el-tab-pane v-if="canModerate" label="推荐与榜单" name="recommendations" />
-      <el-tab-pane v-if="canModerate" label="分类与标签" name="taxonomy" />
-      <el-tab-pane label="开发指南" name="guide" />
-      <el-tab-pane label="开发文档" name="dev" />
-      <el-tab-pane v-if="canRead" label="插件 IDE" name="ide" />
+      <el-tab-pane label="发布与部署" name="publish" />
+      <el-tab-pane v-if="canModerate" label="平台运营" name="ops" />
+      <el-tab-pane label="开发" name="develop" />
     </el-tabs>
 
-    <!-- 插件市场 -->
+    <!-- 插件市场：发现 / 全部插件 + 宿主筛选 -->
     <template v-if="view === 'market'">
-      <el-tabs :model-value="kindTab" class="plg-kind-tabs" @tab-change="onKindChange">
-        <el-tab-pane label="Agent 插件" name="agent" />
-        <el-tab-pane label="Relay 插件" name="relay" />
-        <el-tab-pane label="Client 插件" name="client" />
-      </el-tabs>
-
-      <el-tabs v-model="sub" class="plg-tabs" @tab-change="onSubChange">
-        <el-tab-pane label="发现" name="discover" />
-        <el-tab-pane label="全部插件" name="repo" />
-        <el-tab-pane v-if="kindTab === 'agent'" name="jobs">
-          <template #label>
-            <span>部署任务<el-badge v-if="activeJobs" :value="activeJobs" type="warning" class="plg-badge" /></span>
-          </template>
-        </el-tab-pane>
-        <el-tab-pane v-if="canReview || canPublish" :label="canReview ? '待审核' : '我的发布'" name="review" />
-      </el-tabs>
+      <div class="plg-browse-head">
+        <el-tabs v-model="sub" class="plg-tabs" @tab-change="onSubChange">
+          <el-tab-pane label="发现" name="discover" />
+          <el-tab-pane label="全部插件" name="repo" />
+        </el-tabs>
+        <div class="plg-kind-filter">
+          <span class="plg-kind-label">宿主类型</span>
+          <el-segmented v-model="kindTab" :options="KIND_OPTIONS" class="plg-kind-seg" @change="onKindChange" />
+        </div>
+      </div>
 
       <div v-if="sub === 'discover'">
         <PluginDiscoverPane :kind="kindTab" :revisions="revisions" @detail="goDetail" />
@@ -63,19 +53,37 @@
           @selection-change="onPaneSelection"
         />
       </div>
+    </template>
 
-      <div v-else-if="sub === 'review'">
+    <!-- 发布与部署：审核/我的发布、部署任务、开发者 -->
+    <template v-else-if="view === 'publish'">
+      <el-tabs v-model="sub" class="plg-tabs" @tab-change="onSubChange">
+        <el-tab-pane v-if="canReview || canPublish" :label="canReview ? '审核队列' : '我的发布'" name="review" />
+        <el-tab-pane name="jobs">
+          <template #label>
+            <span>部署任务<el-badge v-if="activeJobs" :value="activeJobs" type="warning" class="plg-badge" /></span>
+          </template>
+        </el-tab-pane>
+        <el-tab-pane label="开发者" name="developers" />
+      </el-tabs>
+
+      <div v-if="sub === 'review'">
         <PluginReviewQueue
-          :key="canReview ? 'rev-' + kindTab : 'mine'"
-          :default-state="'pending'"
-          :kind="kindTab"
+          :key="canReview ? 'rev-all' : 'mine-all'"
+          default-state="pending"
+          kind=""
           :revisions="revisions"
           @detail="goDetail"
           @changed="onReviewChanged"
         />
       </div>
-
       <div v-else-if="sub === 'jobs'">
+        <div class="plg-sub-head">
+          <div>
+            <div class="plg-sec-title">Agent 插件部署任务</div>
+            <div class="muted">查看插件安装/卸载到设备的执行结果；重试与取消需要 plugin.write 权限</div>
+          </div>
+        </div>
         <div class="plg-jobs-bar">
           <el-segmented v-model="jobState" size="small" :options="JOB_STATES" />
           <el-input v-model="jobBatch" size="small" placeholder="批次 ID（可选）" clearable class="w220"
@@ -162,38 +170,42 @@
                          layout="prev, pager, next, total" background />
         </div>
       </div>
+      <div v-else-if="sub === 'developers'">
+        <PluginDevelopersPane @detail="goDetail" />
+      </div>
     </template>
 
-    <!-- 开发者视图 -->
-    <div v-else-if="view === 'developers'">
-      <PluginDevelopersPane @detail="goDetail" />
-    </div>
+    <!-- 平台运营：推荐位、榜单与审核、插件类型、功能分类、标签与别名 -->
+    <template v-else-if="view === 'ops' && canModerate">
+      <el-tabs v-model="sub" class="plg-tabs" @tab-change="onSubChange">
+        <el-tab-pane label="推荐位" name="slots" />
+        <el-tab-pane label="榜单与审核" name="ranking" />
+        <el-tab-pane label="插件类型" name="types" />
+        <el-tab-pane label="功能分类" name="categories" />
+        <el-tab-pane label="标签与别名" name="tags" />
+      </el-tabs>
+      <div v-if="sub === 'slots' || sub === 'ranking'">
+        <PluginRecommendPane :section="sub" @detail="goDetail" />
+      </div>
+      <div v-else-if="sub === 'types' || sub === 'categories' || sub === 'tags'">
+        <PluginTaxonomyPane :section="sub" />
+      </div>
+    </template>
 
-    <!-- 审核视图 -->
-    <div v-else-if="view === 'review'">
-      <PluginReviewQueue default-state="pending" kind="" :revisions="revisions"
-                         @detail="goDetail" @changed="onReviewChanged" />
-    </div>
-
-    <!-- 推荐与榜单 -->
-    <div v-else-if="view === 'recommendations'">
-      <PluginRecommendPane @detail="goDetail" />
-    </div>
-
-    <!-- 分类与标签 -->
-    <div v-else-if="view === 'taxonomy'">
-      <PluginTaxonomyPane />
-    </div>
-
-    <!-- 开发指南 / 开发文档 -->
-    <div v-else-if="view === 'guide' || view === 'dev'" class="plg-doc">
-      <PluginDocPane :kind="view" />
-    </div>
-
-    <!-- 插件 IDE -->
-    <div v-else-if="view === 'ide'">
-      <PluginIdePane />
-    </div>
+    <!-- 开发：指南 / 文档 / 插件 IDE -->
+    <template v-else-if="view === 'develop'">
+      <el-tabs v-model="sub" class="plg-tabs" @tab-change="onSubChange">
+        <el-tab-pane label="开发指南" name="guide" />
+        <el-tab-pane label="开发文档" name="dev" />
+        <el-tab-pane v-if="canRead" label="插件 IDE" name="ide" />
+      </el-tabs>
+      <div v-if="sub === 'guide' || sub === 'dev'" class="plg-doc">
+        <PluginDocPane :kind="sub" />
+      </div>
+      <div v-else-if="sub === 'ide'">
+        <PluginIdePane />
+      </div>
+    </template>
 
     <!-- 上传：先传 .so 到 plugins/_incoming/<kind>，再带完整 v2 meta 入库 -->
     <el-dialog v-model="up.open" title="上传插件" :width="isPhone ? '94%' : '680px'"
@@ -356,19 +368,15 @@ const KINDS = [
   { label: 'Client 插件（客户端本机）', value: 'client' },
 ]
 const KIND_NAMES = ['agent', 'relay', 'client']
-const VIEWS = ['market', 'developers', 'review', 'recommendations', 'taxonomy', 'guide', 'dev', 'ide']
-const SUBS = ['discover', 'repo', 'jobs', 'review']
+const KIND_OPTIONS = [
+  { label: 'Agent 插件', value: 'agent' },
+  { label: 'Relay 插件', value: 'relay' },
+  { label: 'Client 插件', value: 'client' },
+]
+const SECTION_NAMES = ['market', 'publish', 'ops', 'develop']
 function normalizeKind(k) {
   const s = String(k || '')
   return KIND_NAMES.includes(s) ? s : 'agent'
-}
-function normalizeView(v) {
-  const s = String(v || '')
-  return VIEWS.includes(s) ? s : 'market'
-}
-function normalizeSub(s) {
-  const v = String(s || '')
-  return SUBS.includes(v) ? v : 'discover'
 }
 
 const route = useRoute()
@@ -396,66 +404,104 @@ const devices = ref([])
 function replaceQuery(patch) {
   router.replace({ path: '/plugins', query: { ...route.query, ...patch } })
 }
+function defaultSubFor(name) {
+  if (name === 'publish') return (canReview.value || canPublish.value) ? 'review' : 'developers'
+  if (name === 'ops') return 'slots'
+  if (name === 'develop') return 'guide'
+  return 'discover'
+}
+function sectionQuery(name) {
+  const q = { view: name, sub: defaultSubFor(name) }
+  if (name === 'market') q.tab = kindTab.value
+  return q
+}
 function applyRoute() {
-  const rawView = normalizeView(route.query.view)
+  const rawView = String(route.query.view || 'market')
+  const rawSub = String(route.query.sub || '')
   const wantKind = normalizeKind(route.query.tab)
-  const wantSub = normalizeSub(route.query.sub)
-  let v = rawView
-  let s = wantSub
   const patch = {}
-  if (v === 'review' && !canReview.value) {
-    permNotice.value = '需要 plugin.review 权限才能访问审核视图，已返回插件市场'
-    v = 'market'
-    patch.view = v
+  let v = rawView
+  let s = rawSub
+  let strictReview = false
+  // 旧链接兼容：view=developers/review/recommendations/taxonomy/guide/dev/ide 与 market 下的子页签
+  const OPS_SUBS = ['slots', 'ranking', 'types', 'categories', 'tags']
+  if (v === 'developers') { v = 'publish'; s = 'developers' }
+  else if (v === 'review') { v = 'publish'; s = 'review'; strictReview = true }
+  else if (v === 'recommendations') { v = 'ops'; s = 'slots' }
+  else if (v === 'taxonomy') { v = 'ops'; s = 'types' }
+  else if (v === 'guide' || v === 'dev' || v === 'ide') { s = v; v = 'develop' }
+  else if (v === 'market' && (
+    ['jobs', 'review', 'developers'].includes(s) ||
+    ['recommendations', 'taxonomy', ...OPS_SUBS].includes(s) ||
+    ['guide', 'dev', 'ide'].includes(s)
+  )) {
+    const keepSub = s
+    if (['developers', 'jobs', 'review'].includes(keepSub)) { v = 'publish'; s = keepSub }
+    else if (['recommendations', 'taxonomy', ...OPS_SUBS].includes(keepSub)) {
+      v = 'ops'
+      s = keepSub === 'recommendations' ? 'slots' : keepSub === 'taxonomy' ? 'types' : keepSub
+    } else { v = 'develop' }
   }
-  if (v === 'ide' && !canRead.value) {
-    permNotice.value = '需要 plugin.read 权限才能访问插件 IDE，已返回插件市场'
-    v = 'market'
-    patch.view = v
-  }
-  if ((v === 'recommendations' || v === 'taxonomy') && !canModerate.value) {
-    permNotice.value = '需要 ' + (v === 'recommendations' ? 'plugin.moderate' : 'plugin.moderate') +
-      ' 权限才能访问该视图，已返回插件市场'
-    v = 'market'
-    patch.view = v
-  }
-  if (v === 'market') {
-    if (s === 'jobs' && wantKind !== 'agent') {
-      s = 'discover'
-      patch.sub = s
+  if (!SECTION_NAMES.includes(v)) { v = 'market'; s = 'discover' }
+  if (v !== rawView || s !== rawSub) { patch.view = v; patch.sub = s }
+
+  if (v === 'publish') {
+    if (s === 'review') {
+      const ok = strictReview ? canReview.value : (canReview.value || canPublish.value)
+      if (!ok) {
+        permNotice.value = '需要 plugin.review 权限才能访问审核视图，已返回插件市场'
+        v = 'market'; s = 'discover'
+        patch.view = v; patch.sub = s
+      }
+    } else if (!['review', 'jobs', 'developers'].includes(s)) {
+      s = defaultSubFor(v); patch.sub = s
     }
-    if (s === 'review' && !(canReview.value || canPublish.value)) {
-      permNotice.value = '需要 plugin.review 权限才能查看审核队列，已返回发现页'
-      s = 'discover'
-      patch.sub = s
+  } else if (v === 'market') {
+    if (!['discover', 'repo'].includes(s)) { s = 'discover'; patch.sub = s }
+  } else if (v === 'ops') {
+    if (!canModerate.value) {
+      permNotice.value = '需要 plugin.moderate 权限才能访问平台运营，已返回插件市场'
+      v = 'market'; s = 'discover'
+      patch.view = v; patch.sub = s
+    } else if (!OPS_SUBS.includes(s)) {
+      s = defaultSubFor(v); patch.sub = s
+    }
+  } else if (v === 'develop') {
+    if (s === 'ide' && !canRead.value) {
+      permNotice.value = '需要 plugin.read 权限才能访问插件 IDE，已返回插件市场'
+      v = 'market'; s = 'discover'
+      patch.view = v; patch.sub = s
+    } else if (!['guide', 'dev', 'ide'].includes(s)) {
+      s = defaultSubFor(v); patch.sub = s
     }
   }
   if (Object.keys(patch).length) replaceQuery(patch)
   view.value = v
   kindTab.value = wantKind
-  sub.value = v === 'market' ? s : 'discover'
-  if (v === 'market' && s === 'jobs') {
+  sub.value = s
+  if (v === 'publish' && s === 'jobs') {
     loadJobs()
     if (activeJobs.value) startPoll()
+  } else {
+    stopPoll()
   }
   if (v === 'market' && wantKind === 'relay') loadRelayState()
 }
 function onViewChange(name) {
-  router.replace({ path: '/plugins', query: { ...route.query, view: name } })
+  sel.value = []
+  router.replace({ path: '/plugins', query: sectionQuery(name) })
 }
 function onKindChange(k) {
   const nk = normalizeKind(k)
-  const q = { ...route.query, view: 'market', tab: nk }
-  if (sub.value === 'jobs' && nk !== 'agent') q.sub = 'discover'
-  router.replace({ path: '/plugins', query: q })
+  router.replace({ path: '/plugins', query: { view: 'market', tab: nk, sub: sub.value || 'discover' } })
   if (nk === 'relay') loadRelayState()
 }
 function onSubChange(s) {
   sel.value = []
-  router.replace({ path: '/plugins', query: { ...route.query, view: 'market', tab: kindTab.value, sub: s } })
-  if (s === 'jobs') {
-    loadJobs()
-    if (activeJobs.value) startPoll()
+  if (view.value === 'market') {
+    router.replace({ path: '/plugins', query: { view: 'market', tab: kindTab.value, sub: s } })
+  } else {
+    router.replace({ path: '/plugins', query: { view: view.value, sub: s } })
   }
 }
 
@@ -600,7 +646,7 @@ async function submitUpload() {
       (state === 'pending' ? '，待审核通过后公开' : ''))
     up.open = false
     revisions.value++
-    const q = { ...route.query, view: 'market', tab: kind, sub: state === 'pending' ? 'review' : 'repo' }
+    const q = state === 'pending' ? { view: 'publish', sub: 'review' } : { view: 'market', tab: kind, sub: 'repo' }
     router.replace({ path: '/plugins', query: q })
     if (kind === 'relay') loadRelayState()
   } catch (e) {
@@ -661,7 +707,7 @@ function openDeploy(row, v) {
     v || latestVer(row))
 }
 function onDeployed(ev) {
-  router.replace({ path: '/plugins', query: { ...route.query, view: 'market', tab: 'agent', sub: 'jobs' } })
+  router.replace({ path: '/plugins', query: { view: 'publish', sub: 'jobs' } })
   if (ev && ev.batchId) jobBatch.value = ev.batchId
   loadJobs()
   startPoll()
@@ -701,7 +747,7 @@ async function submitBatch() {
         (failed.length ? ' · ' + failed.length + ' 个插件提交失败' : ''))
       bd.open = false
       jobBatch.value = ''
-      router.replace({ path: '/plugins', query: { ...route.query, view: 'market', tab: 'agent', sub: 'jobs' } })
+      router.replace({ path: '/plugins', query: { view: 'publish', sub: 'jobs' } })
       await loadJobs()
       startPoll()
     } else {
@@ -805,7 +851,7 @@ async function cancelJob(row) {
 }
 
 const poll = useVisiblePoll(async () => {
-  if (!(view.value === 'market' && kindTab.value === 'agent' && sub.value === 'jobs')) return
+  if (!(view.value === 'publish' && sub.value === 'jobs')) return
   await loadJobs()
   if (!activeJobs.value) stopPoll()
 }, 3000, { autoStart: false, immediate: false })
@@ -824,7 +870,7 @@ onMounted(async () => {
   applyRoute()
   loadTaxonomy()
   await Promise.all([loadJobs(), loadRelayState()])
-  if (activeJobs.value && view.value === 'market' && sub.value === 'jobs') startPoll()
+  if (activeJobs.value && view.value === 'publish' && sub.value === 'jobs') startPoll()
 })
 onBeforeUnmount(stopPoll)
 
@@ -841,8 +887,14 @@ defineExpose({ reload: reloadAll })
 .spacer { flex: 1; }
 .plg-notice { margin: 6px 0 4px; }
 .plg-views { margin-top: 6px; }
-.plg-kind-tabs { margin-top: 2px; }
 .plg-tabs { margin-top: 2px; }
+.plg-browse-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.plg-browse-head .plg-tabs { flex: 1 1 240px; min-width: 0; }
+.plg-kind-filter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.plg-kind-label { font-size: 12px; color: var(--el-text-color-secondary); }
+.plg-kind-seg { max-width: 100%; }
+.plg-sub-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 4px 0 10px; }
+.plg-sec-title { font-weight: 600; margin-bottom: 2px; }
 .plg-table { width: 100%; }
 .plg-upload-hint { margin-bottom: 10px; }
 .mono { font-family: var(--el-font-family-mono, monospace); }

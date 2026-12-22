@@ -186,23 +186,33 @@ typedef struct rt_host_api {
 - `nav.js` 路径/图标/权限不变，菜单名继续从 router 取（改一处即生效）。
 - 同步入口文案：`overview.vue` 快捷卡片、`docs/guide.md`、`prompt_library.md`、
   CommandPalette/帮助文档里的「插件」入口与 UI 用例断言。
-- 深链：`/plugins?view=market|developers|review|recommendations|taxonomy&tab=agent|relay|client&sub=discover|repo|jobs|review`；
-  详情页返回时回到对应 kind 页签；无权限视图（如无 `plugin.review` 访问 `view=review`）回退到插件市场并显示 `permNotice`。
+- 深链：`/plugins` 一级视图按任务分四块：`market`（插件市场，`tab=agent|relay|client`、
+  `sub=discover|repo`）、`publish`（发布与部署，`sub=review|jobs|developers`）、`ops`（平台运营，
+  仅 `plugin.moderate` 可见，`sub=slots|ranking|types|categories|tags`）、`develop`（开发，
+  `sub=guide|dev|ide`）。旧链接 `?view=developers|review|recommendations|taxonomy|guide|dev|ide`
+  与 `?view=market&sub=...` 自动改写为新视图；详情页返回时回到对应 kind 页签；无权限视图
+  （如无 `plugin.review` 访问 `view=review`）回退到插件市场并显示 `permNotice`。
 
 ### 3.2 页面结构（含开放平台视图）
 
 ```
 插件中心（页头：标题 + 副标题 + [上传插件] [刷新]）
 ├─ el-alert permNotice（无权限深链回退提示）
-└─ el-tabs.plg-views（一级视图）
+└─ el-tabs.plg-views（一级视图，按任务分组）
    ├─ 插件市场 market
-   │  ├─ el-tabs.plg-kind-tabs（Agent / Relay / Client）
-   │  └─ el-tabs.plg-tabs（发现 discover | 全部插件 repo | 部署任务 jobs[agent] | 待审核/我的发布 review）
-   ├─ 开发者 developers      → PluginDevelopersPane
-   ├─ 审核 review（plugin.review|plugin.write） → PluginReviewQueue（全类型）
-   ├─ 推荐与榜单 recommendations（plugin.moderate|plugin.write） → PluginRecommendPane
-   └─ 分类与标签 taxonomy（plugin.moderate|plugin.write） → PluginTaxonomyPane
+   │  ├─ el-segmented.plg-kind-seg（宿主筛选：Agent / Relay / Client）
+   │  └─ el-tabs.plg-tabs（发现 discover | 全部插件 repo）
+   ├─ 发布与部署 publish
+   │  └─ el-tabs.plg-tabs（审核队列/我的发布 review | 部署任务 jobs | 开发者 developers）
+   ├─ 平台运营 ops（仅 plugin.moderate，页签本身不渲染）
+   │  └─ el-tabs.plg-tabs（推荐位 slots | 榜单与审核 ranking | 插件类型 types |
+   │                       功能分类 categories | 标签与别名 tags）
+   └─ 开发 develop
+      └─ el-tabs.plg-tabs（开发指南 guide | 开发文档 dev | 插件 IDE ide）
 ```
+
+层级固定为两级：一级按任务分组，二级每个页签只做一件事；`PluginRecommendPane` 与
+`PluginTaxonomyPane` 通过 `section` prop 渲染单个分区，内部不再有第三层 `el-tabs`。
 
 - **插件市场**：`PluginDiscoverPane`（推荐位卡片 + 榜单维度/时间窗/类型/分类/标签/搜索，分页 20，
   复用 `usePaged`）；`PluginRepoPane`（props: kind，三 kind 共用仓库表、筛选、搜索、分页、空态与详情跳转；
@@ -219,9 +229,9 @@ typedef struct rt_host_api {
 - **详情页** `/plugins/:kind/:id`：页头（名称/kind/ID/状态/开发者/类型分类/评分/下载安装/标签 + 主操作）；
   页签「概览 / 版本 / 说明 / [Relay 本机状态与界面] / [Client 安装与使用] / 评分与评论 / 相似推荐 / [Agent 部署记录]」，
   概览/评分/相似推荐 lazy 加载；相似推荐展示相似度、理由、操作；部署记录成功行可「查看界面」直达设备插件页。
-- **推荐与榜单**（`PluginRecommendPane`）：推荐位人工增删改（slot/kind/plugin/sort/生效时间窗/备注，分页 20）；
-  「榜单权重与审核模式」配置权重/补位/审核模式并保存，签名位、补位与有效期在服务端解析。
-- **分类与标签**（`PluginTaxonomyPane`）：类型/功能分类/标签与别名与合并三页签；类型/分类新建编辑（启用状态、
+- **平台运营 · 推荐位**（`PluginRecommendPane section="slots"`）：推荐位人工增删改（slot/kind/plugin/sort/生效时间窗/备注，分页 20）。
+- **平台运营 · 榜单与审核**（`section="ranking"`）：配置热度权重/补位算法/审核模式并保存，签名位、补位与有效期在服务端解析。
+- **平台运营 · 插件类型 / 功能分类 / 标签与别名**（`PluginTaxonomyPane`）：类型/分类新建编辑（启用状态、
   所属类型、排序），标签别名增删，标签合并（旧标签变别名）；只维护登记字典，不旁路 `plugin-taxonomy` 接口。
 - **卡片渲染复用**：`PluginCards.vue` 传输层可注入（`call(pluginId, op, params)` / `subscribe`）。
   设备页用 WS `plugin-rpc`；relay 详情页用 HTTP `/api/v1/relay-plugins/:id/call`；client 本地控制台用本地 API。

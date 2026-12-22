@@ -123,13 +123,18 @@
   每个插件按自己的 schema 渲染表格与表单；管理区折叠在底部，提供安装、版本切换（回滚）、
   默认加载开关和 Markdown 文档；本地页只读。权限 device.plugin.read /
   device.plugin.write。
-- 管理台「插件中心」一级视图：插件市场 / 开发者 / 审核 / 推荐与榜单 / 分类与标签 / 开发指南 / 开发文档 / 插件 IDE（`#/plugins?view=ide`）：
-  「开发指南」（`#/plugins?view=guide`）与「开发文档」（`#/plugins?view=dev`）直接渲染仓库
-  `rtunnel/docs/plugin-guide.md` 与 `plugin-dev.md`（同源 Markdown，带目录跳转），覆盖账号与发布令牌、
-  创建插件、ABI 3/plugin.json v2/ops/UI schema、构建 lint、发布审核、部署调用、升级回滚、评分排行与排障；
-  用户问插件怎么开发/怎么发布/示例配置，先指向这两个页签。
-  插件市场按 Agent / Relay / Client 分类型，子页签「发现（榜单/搜索）| 全部插件（仓库与版本）|
-  部署任务（Agent）| 待审核/我的发布」。仓库按插件聚合版本，可上传 .so/tar.gz（v2 元数据：类型/分类/
+- 管理台「插件中心」一级视图按任务分四块（两级页签）：插件市场 / 发布与部署 / 平台运营（仅 plugin.moderate 可见）/ 开发：
+  「开发」（`#/plugins?view=develop`）子页签「开发指南」（`sub=guide`）、「开发文档」（`sub=dev`）、
+  「插件 IDE」（`sub=ide`）；指南与文档直接渲染仓库 `rtunnel/docs/plugin-guide.md` 与 `plugin-dev.md`
+  （同源 Markdown，带目录跳转），覆盖账号与发布令牌、创建插件、ABI 3/plugin.json v2/ops/UI schema、构建 lint、
+  发布审核、部署调用、升级回滚、评分排行与排障；用户问插件怎么开发/怎么发布/示例配置，先指向这两个页签。
+  「插件市场」（`#/plugins?view=market`）顶部按宿主筛选 Agent / Relay / Client（`&tab=agent|relay|client`），
+  子页签「发现（榜单/搜索）」（`sub=discover`）|「全部插件（仓库与版本）」（`sub=repo`）。
+  「发布与部署」（`#/plugins?view=publish`）子页签「审核队列/我的发布」（`sub=review`）|「部署任务」（`sub=jobs`）|
+  「开发者」（`sub=developers`）。「平台运营」（`#/plugins?view=ops`）子页签「推荐位」（`sub=slots`）|
+  「榜单与审核」（`sub=ranking`）|「插件类型」（`sub=types`）|「功能分类」（`sub=categories`）|「标签与别名」（`sub=tags`）。
+  旧链接 `?view=developers|review|recommendations|taxonomy|guide|dev|ide` 自动兼容。
+  仓库按插件聚合版本，可上传 .so/tar.gz（v2 元数据：类型/分类/
   标签/关键词/发布者等 + Markdown）、查看文档、下载、删除版本；Agent 部署任务按批次显示阶段与错误；
   Relay 显示「当前 relay」并可安装到本 relay，详情页「本机状态与界面」用 schema 渲染并直接调用；
   Client 给出 `rtunnel-client client-plugin install --id … --rt … --atk-file …` 命令。详情路由
@@ -168,7 +173,7 @@
 - 审核：GET /api/v1/plugins/review/queue?state=pending&kind=&publisher=&page=；POST
   /api/v1/plugins/review/:kind/:id/:version/{approve,reject}；驳回必须带 reason(1–500 字)；POST
   /api/v1/plugins/:kind/:id/state 改 published/unlisted/deprecated。审核写审计 plugin.review.*，
-  页面：插件中心 → 审核（或市场子页签待审核），可预览 README、批量通过。
+  页面：插件中心 → 发布与部署 → 审核队列（`#/plugins?view=publish&sub=review`），可预览 README、批量通过。
 - 评分与评论：GET/POST /api/v1/plugins/:kind/:id/reviews（需登录管理账号，1–5 星，每账号每插件一条，
   再次提交覆盖；POST 返回 summary 与 mine）、DELETE .../reviews/mine、管理员 PATCH
   .../reviews/:review_id {status: visible|hidden} 隐藏评论；只有 published 插件可评分；评分变化影响详情统计
@@ -189,7 +194,7 @@
 
 ## plugin-ide | 插件IDE,插件 ide,ide,在线开发,生成模板,需求分析,功能建模,验证规划,项目包,plugin-ide,pluginide,apply-to-libhv,verify.sh
 
-- 入口：管理台「插件中心 → 插件 IDE」（`#/plugins?view=ide`），查看/分析/下载自己的项目需
+- 入口：管理台「插件中心 → 开发 → 插件 IDE」（`#/plugins?view=develop&sub=ide`），查看/分析/下载自己的项目需
   `plugin.read`；保存草稿、修改、删除需 `plugin.publish` 或 `plugin.write`，管理员与
   `plugin.write` 可见/管理全部项目。「我的项目」抽屉按 10 行分页，支持搜索、载入、下载、删除。
 - 三类宿主框架卡展示差异：agent（rtunnel-agent 设备侧，`root_call`/`stream` 支持，源码
