@@ -948,7 +948,7 @@ trending 固定 7d/前 7d）。`deprecated` 在所有榜单位次乘以 0.5 或�
       评分/排行/推荐在真实数据下核对；`git push github rtunnel`。
 - [x] 验收：见 §13（接口脚本与 Playwright UI 套件全绿；真实 133 用登录会话签发开发者令牌，
       `pending`→审核通过→下载/评分/隐藏/榜单/推荐/字典，以及两台设备与 client 插件加载调用均通过；
-      修复真实环境暴露的文档/下载 Content-Type 与老库 viewer 内置组 `plugin.read` 迁移缺口）。
+      修复真实环境暴露的文档/下载 Content-Type、老库 viewer 内置组 `plugin.read` 迁移缺口与删除最后版本残留空档案）。
 
 ## 13. 总验收标准与测试矩阵
 

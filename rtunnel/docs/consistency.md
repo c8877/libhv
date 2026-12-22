@@ -1051,3 +1051,9 @@ PY
   `ctx->send(body, TEXT_MARKDOWN / APPLICATION_OCTET_STREAM / APPLICATION_GZIP)`。验收：
   `plugin_platform_api_test.py` 校验 `.so`、`?pkg=1` tar.gz 与 README 三个接口的 Content-Type；
   真实 133 下载插件包同样核对。
+- **修复：删除最后一个插件版本后残留空档案**（`plugins/admin_db_plugin_platform.cpp`
+  `pluginVersionDelete` / `pluginPlatformSeed`）：删完所有版本只重算 profile，仍保留 `plugin_profiles`
+  空壳（详情 200、`latest_version=""`、开发者 `plugin_count` 虚增）。现最后一个版本删除时同步清
+  profile/stats/reviews/recommendations/metric_daily；启动种子顺带清理历史空档案（无版本行）。
+  验收：`plugin_platform_api_test.py` 断言删唯一版本后详情 404、多版本删一个仍保留；真实环境清理
+  测试插件后开发者 `plugin_count` 归零。

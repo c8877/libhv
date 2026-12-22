@@ -287,6 +287,19 @@ bool AdminDb::pluginPlatformSeed(std::string& err) {
         sqlite3_finalize(st);
         if (!ok) return finish(false);
     }
+    // 清理没有任何版本的历史空档案（删除最后一个版本留下的孤儿，避免开发者 plugin_count/详情残留）
+    if (!exec("DELETE FROM plugin_stats WHERE NOT EXISTS (SELECT 1 FROM plugin_versions v"
+              " WHERE v.kind=plugin_stats.kind AND v.plugin_id=plugin_stats.plugin_id);"
+              "DELETE FROM plugin_reviews WHERE NOT EXISTS (SELECT 1 FROM plugin_versions v"
+              " WHERE v.kind=plugin_reviews.kind AND v.plugin_id=plugin_reviews.plugin_id);"
+              "DELETE FROM plugin_recommendations WHERE NOT EXISTS (SELECT 1 FROM plugin_versions v"
+              " WHERE v.kind=plugin_recommendations.kind AND v.plugin_id=plugin_recommendations.plugin_id);"
+              "DELETE FROM plugin_metric_daily WHERE NOT EXISTS (SELECT 1 FROM plugin_versions v"
+              " WHERE v.kind=plugin_metric_daily.kind AND v.plugin_id=plugin_metric_daily.plugin_id);"
+              "DELETE FROM plugin_profiles WHERE NOT EXISTS (SELECT 1 FROM plugin_versions v"
+              " WHERE v.kind=plugin_profiles.kind AND v.plugin_id=plugin_profiles.plugin_id);",
+              err))
+        return finish(false);
     return finish(true);
 }
 
@@ -2119,7 +2132,36 @@ bool AdminDb::pluginVersionDelete(const std::string& kind, const std::string& id
     sqlite3_finalize(st);
     if (!ok) { finish(false); return false; }
     if (n == 0) { finish(false); return true; }
-    if (!recomputeProfile(db_, kind, id, nowMs())) return finish(false);
+    long long left = 0;
+    st = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT COUNT(*) FROM plugin_versions WHERE kind=? AND plugin_id=?",
+                           -1, &st, nullptr) != SQLITE_OK)
+        return finish(false);
+    sqlite3_bind_text(st, 1, kind.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, id.c_str(), -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(st) == SQLITE_ROW) left = sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    if (left == 0) {
+        // 删除最后一个版本：插件档案与附属数据一并清理，不留空壳详情
+        const char* del_sql[] = {
+            "DELETE FROM plugin_profiles WHERE kind=? AND plugin_id=?",
+            "DELETE FROM plugin_stats WHERE kind=? AND plugin_id=?",
+            "DELETE FROM plugin_reviews WHERE kind=? AND plugin_id=?",
+            "DELETE FROM plugin_recommendations WHERE kind=? AND plugin_id=?",
+            "DELETE FROM plugin_metric_daily WHERE kind=? AND plugin_id=?",
+        };
+        for (const char* sql : del_sql) {
+            st = nullptr;
+            if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return finish(false);
+            sqlite3_bind_text(st, 1, kind.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 2, id.c_str(), -1, SQLITE_TRANSIENT);
+            bool dok = sqlite3_step(st) == SQLITE_DONE;
+            sqlite3_finalize(st);
+            if (!dok) return finish(false);
+        }
+    } else if (!recomputeProfile(db_, kind, id, nowMs())) {
+        return finish(false);
+    }
     if (!syncTagUsage(db_)) return finish(false);
     return finish(true);
 }

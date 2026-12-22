@@ -465,7 +465,19 @@ def main():
                     {"kind": "client", "id": "client-demo", "event": "bogus"}, headers=bearer(atk_root))
         check("metric bad event rejected", r.status == 400, (r.status, r.body[:160]))
 
-        # 13) audit trail (via audit API?)
+        # 13) deleting last version removes profile/detail; remaining versions keep plugin
+        r = adm.req("DELETE", "/api/v1/plugins/agent/root-demo?version=1.0.0&arch=x86_64",
+                    headers=bearer(atk_root))
+        check("delete last version ok", r.status == 200, (r.status, r.body[:160]))
+        r = raw_req("GET", BASE + "/api/v1/plugins/agent/root-demo", headers=bearer(atk_root))
+        check("deleted last version leaves no ghost detail", r.status == 404, (r.status, r.body[:200]))
+        r = adm.req("DELETE", "/api/v1/plugins/agent/acme-demo?version=1.0.1&arch=x86_64",
+                    headers=bearer(atk_root))
+        check("delete one of multiple versions ok", r.status == 200, (r.status, r.body[:160]))
+        r = raw_req("GET", BASE + "/api/v1/plugins/agent/acme-demo", headers=bearer(atk_root))
+        check("remaining version keeps plugin detail", r.status == 200 and (r.json or {}).get("id") == "acme-demo", (r.status, r.body[:200]))
+
+        # 14) audit trail (via audit API?)
         # optional: check relay log errors
     finally:
         proc.terminate()
