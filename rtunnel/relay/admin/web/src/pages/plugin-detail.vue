@@ -334,7 +334,9 @@ function openDoc(v) {
   loadDoc()
 }
 
+let docSeq = 0
 async function loadDoc() {
+  const seq = ++docSeq
   const [version, arch] = String(docVer.value || '').split('|')
   doc.text = ''
   if (!version) return
@@ -342,9 +344,10 @@ async function loadDoc() {
     const r = await fetch('/api/v1/plugins/' + encodeURIComponent(id.value) + '/doc?version=' +
       encodeURIComponent(version) + '&arch=' + encodeURIComponent(arch),
       { headers: { 'X-Requested-With': 'fetch' } })
-    doc.text = r.ok ? await r.text() : ''
+    const text = r.ok ? await r.text() : ''
+    if (seq === docSeq) doc.text = text
   } catch (e) {
-    doc.text = ''
+    if (seq === docSeq) doc.text = ''
   }
 }
 

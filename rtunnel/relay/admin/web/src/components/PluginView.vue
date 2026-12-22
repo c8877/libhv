@@ -95,7 +95,7 @@
            不占一整条页签栏，手机上也只占一行（放不下会换行）。 -->
       <el-segmented v-if="nav.length > 1 && !isPhone" :model-value="cat" :options="navOptions"
                     size="small" class="plg-cats" @change="setCat" />
-      <PluginCards v-if="cards.length" :cards="cards" :devid="devid" :is-local="isLocal"
+      <PluginCards v-if="cards.length" :key="current" :cards="cards" :devid="devid" :is-local="isLocal"
                    :plugin-id="current" :write-ops="writeOps" :op-perms="opPerms"
                    :can-write="(canWrite || canAnyOpWrite) && selected.enabled" :available="selected.enabled"
                    :fs-sys="fsSys" :fs-empty="fsEmpty" :fs-can-edit="fsCanEdit"
@@ -330,6 +330,12 @@ const upgradeErr = ref({})
 const bulkBusy = ref(false)
 const upg = ref({ open: false, id: '', name: '', from: '', to: '', arch: '', changelog: '', busy: false })
 let alive = true
+// 切插件/刷新时旧请求可能晚于新请求返回：每次加载发序号，只有最新请求能改界面，
+// 否则会在新插件页签下显示上一个插件的 schema/版本/说明。
+let listSeq = 0
+let schemaSeq = 0
+let verSeq = 0
+let docSeq = 0
 onBeforeUnmount(() => { alive = false })
 
 const selected = computed(() => plugins.value.find((p) => p.id === current.value) || null)
@@ -461,10 +467,12 @@ async function loadRepo() {
 }
 
 async function loadList() {
+  const seq = ++listSeq
   loading.value = true
   err.value = ''
   try {
     const r = await call('plugin_list')
+    if (seq !== listSeq) return
     if (!r || r.ok !== true) {
       err.value = (r && r.error) || '读取插件列表失败'
       return
@@ -479,24 +487,34 @@ async function loadList() {
     }
     // 切了插件时交给 watch(current) 拉 schema，避免一次列表刷两次请求
     if (before === current.value) await loadSchema()
-    if (selected.value) await loadVersions()
+    if (seq === listSeq && selected.value) await loadVersions()
   } catch (e) {
-    err.value = e.message || String(e)
+    if (seq === listSeq) err.value = e.message || String(e)
   } finally {
-    loading.value = false
+    if (seq === listSeq) loading.value = false
   }
 }
 
 async function loadSchema() {
+  const seq = ++schemaSeq
+  const id = current.value
   schema.value = null
   schemaVer.value = 0
   cat.value = ''
-  if (!current.value) return
-  const p = plugins.value.find((x) => x.id === current.value)
-  if (!p || !p.has_ui) return
+  err.value = ''
+  if (!id) {
+    schemaLoading.value = false
+    return
+  }
+  const p = plugins.value.find((x) => x.id === id)
+  if (!p || !p.has_ui) {
+    schemaLoading.value = false
+    return
+  }
   schemaLoading.value = true
   try {
-    const r = await call('plugin_schema', { id: current.value })
+    const r = await call('plugin_schema', { id })
+    if (seq !== schemaSeq || current.value !== id) return
     if (!r || r.ok !== true) {
       err.value = (r && r.error) || '读取插件界面失败'
       return
@@ -506,7 +524,7 @@ async function loadSchema() {
     const want = props.group && nav.value.some((g) => g.id === props.group) ? props.group : ''
     cat.value = want || (nav.value[0] ? nav.value[0].id : '')
   } finally {
-    schemaLoading.value = false
+    if (seq === schemaSeq) schemaLoading.value = false
   }
 }
 
@@ -546,9 +564,10 @@ async function setEnabled(row, v) {
 // 按需加载：卡片第一次调用成功就说明插件已被拉起，只把列表里的 loaded/idle_ms/enabled 刷一遍，
 // 不重拉 schema、不重置分组，避免页面闪动
 async function onPluginLoaded() {
+  const seq = listSeq
   try {
     const r = await call('plugin_list')
-    if (!r || r.ok !== true) return
+    if (!r || r.ok !== true || seq !== listSeq) return
     const map = {}
     for (const it of (r.data && r.data.items) || []) map[it.id] = it
     for (const p of plugins.value) {
@@ -565,11 +584,14 @@ async function onPluginLoaded() {
 
 async function loadVersions() {
   if (!selected.value) return
+  const id = selected.value.id
+  const seq = ++verSeq
   verLoading.value = true
   try {
-    const r = await call('plugin_versions', { id: selected.value.id })
+    const r = await call('plugin_versions', { id })
+    if (seq !== verSeq) return
     if (r && r.ok && r.data) {
-      const idx = plugins.value.findIndex((p) => p.id === selected.value.id)
+      const idx = plugins.value.findIndex((p) => p.id === id)
       if (idx >= 0) {
         plugins.value[idx].versions = r.data.items || []
         plugins.value[idx].active_version = r.data.active_version || ''
@@ -577,7 +599,7 @@ async function loadVersions() {
       }
     }
   } finally {
-    verLoading.value = false
+    if (seq === verSeq) verLoading.value = false
   }
 }
 
@@ -612,10 +634,12 @@ async function removeVersion(row) {
 }
 
 async function openDoc(row) {
+  const seq = ++docSeq
   docTitle.value = row.name || row.id
   docText.value = ''
   docOpen.value = true
   const r = await call('plugin_doc', { id: row.id })
+  if (seq !== docSeq) return
   if (r && r.ok && r.data) docText.value = r.data.doc || ''
 }
 
@@ -844,7 +868,12 @@ watch(current, () => {
 watch(() => props.active, (on) => { if (on) { loadList(); loadRepo() } })
 // 设备详情页在同一个组件里切设备时 arch 会变；仓库最新版是按架构挑的，
 // 不跟着重算就会出现「armv7l 设备看不到 x86 那份新版本」的漏报。
-watch([() => props.devid, () => props.arch], () => { if (props.active) loadRepo() })
+watch([() => props.devid, () => props.arch], () => {
+  if (!props.active) return
+  // 切设备后插件列表/界面也属于新设备；只重拉仓库会继续显示上一台设备的插件与卡片
+  loadList()
+  loadRepo()
+})
 // 分组深链：同一个插件下换分组（外设的不同类别）不走 loadSchema
 // 分组深链：URL 不带 group 时回到该插件的第一个分组，别让界面停在上一层的选择上
 watch(() => props.group, (v) => {

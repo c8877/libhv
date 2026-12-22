@@ -135,6 +135,31 @@ const h = require('../lib/harness')
   h.check('切换插件写入 URL', (await p.evaluate(() => decodeURIComponent(location.hash))).includes('plugin='),
     await p.evaluate(() => decodeURIComponent(location.hash)))
 
+  // 切插件时上一个插件的 schema 请求可能晚到：不能把旧插件界面留在新页签下
+  await p.locator('#tab-sysop-host').click()
+  await p.waitForTimeout(400)
+  await p.route('**/api/v1/agents/*/plugin', async (route) => {
+    let body = {}
+    try { body = JSON.parse(route.request().postData() || '{}') } catch (e) {}
+    if (body.op === 'plugin_schema' && (body.params || {}).id === 'sysop-sec') {
+      await new Promise((r) => setTimeout(r, 1200))
+    }
+    await route.continue()
+  })
+  await p.locator('#tab-sysop-sec').click()
+  await p.waitForTimeout(120)
+  await p.locator('#tab-sysop-net').click()
+  await p.waitForFunction(() => {
+    const act = document.querySelector('#tab-sysop-net')
+    if (!act || !act.classList.contains('is-active')) return false
+    return [...document.querySelectorAll('.plg-card-t')].some((x) => x.textContent === '地址')
+  }, null, { timeout: 15000 }).catch(() => {})
+  await p.waitForTimeout(1500)
+  const staleTitles = (await p.locator('.plg-card-t').allInnerTexts()).filter((x) => x !== '插件管理' && x !== '版本')
+  await p.unroute('**/api/v1/agents/*/plugin')
+  h.check('旧插件 schema 晚到不覆盖当前页签',
+    staleTitles.includes('地址') && !staleTitles.includes('防火墙概览'), staleTitles)
+
   // 新开一次，点一下再后退，确认历史能回到默认插件
   await p.goto(h.A + '/#/agents/' + encodeURIComponent(h.DEV) + '?tab=plugins',
     { waitUntil: 'domcontentloaded' })
