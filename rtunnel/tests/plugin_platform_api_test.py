@@ -371,6 +371,47 @@ def main():
         st = (r.json or {}).get("stats", {})
         check("stats rating aggregated", abs(st.get("rating_avg", 0) - 5.0) < 1e-6 and st.get("rating_count") == 1, str(st))
         check("stats download counted", st.get("download_count", 0) >= 1, str(st))
+        # viewer 角色账号可评分（plugin.read），二次评分覆盖不新增计数；管理员可隐藏评论
+        r = adm.req("POST", "/api/v1/users",
+                    {"username": "viewer1", "password": "viewerpass1", "role": "viewer"})
+        check("create viewer1 account", r.status == 200, (r.status, r.body[:160]))
+        viewer = Session(BASE)
+        viewer.req("POST", "/api/v1/login", {"username": "viewer1", "password": "viewerpass1"})
+        r = viewer.req("POST", "/api/v1/plugins/agent/acme-demo/reviews", {"score": 4, "content": "不错"})
+        check("viewer account review ok", r.status == 200, (r.status, r.body[:200]))
+        r = raw_req("GET", BASE + "/api/v1/plugins/agent/acme-demo", headers=bearer(atk_root))
+        st = (r.json or {}).get("stats", {})
+        check("two accounts average=4.5 count=2", abs(st.get("rating_avg", 0) - 4.5) < 1e-6 and st.get("rating_count") == 2, str(st))
+        r = viewer.req("POST", "/api/v1/plugins/agent/acme-demo/reviews", {"score": 3, "content": "改评分"})
+        check("viewer re-rate ok", r.status == 200, (r.status, r.body[:200]))
+        r = raw_req("GET", BASE + "/api/v1/plugins/agent/acme-demo", headers=bearer(atk_root))
+        st = (r.json or {}).get("stats", {})
+        check("re-rate overwrites average=4.0 count=2", abs(st.get("rating_avg", 0) - 4.0) < 1e-6 and st.get("rating_count") == 2, str(st))
+        r = raw_req("GET", BASE + "/api/v1/plugins/agent/acme-demo/reviews", headers=bearer(atk_root))
+        vrev = next((x for x in (r.json or {}).get("items", []) if x.get("username") == "viewer1"), None)
+        check("viewer review listed", vrev is not None, r.body[:300])
+        if vrev:
+            r = adm.req("PATCH", "/api/v1/plugins/agent/acme-demo/reviews/%s" % vrev.get("id"),
+                        {"status": "hidden"}, headers=bearer(atk_root))
+            check("hide review ok", r.status == 200, (r.status, r.body[:160]))
+            r = raw_req("GET", BASE + "/api/v1/plugins/agent/acme-demo", headers=bearer(atk_root))
+            st = (r.json or {}).get("stats", {})
+            check("hidden review excluded average=5.0 count=1",
+                  abs(st.get("rating_avg", 0) - 5.0) < 1e-6 and st.get("rating_count") == 1, str(st))
+        # 文档与包下载必须保留各自的 Content-Type（ctx->send 默认 JSON 会覆盖）
+        for path, prefix in [
+            ("/api/v1/plugins/agent/acme-demo/download?version=1.0.0&arch=x86_64", "application/octet-stream"),
+            ("/api/v1/plugins/agent/acme-demo/download?version=1.0.0&arch=x86_64&pkg=1", "application/gzip"),
+            ("/api/v1/plugins/agent/acme-demo/doc?version=1.0.0&arch=x86_64", "text/markdown"),
+        ]:
+            try:
+                ur = urllib.request.urlopen(urllib.request.Request(BASE + path, headers=bearer(atk_root)), timeout=10)
+                ct = ur.headers.get("Content-Type", "")
+                ur.close()
+                check("content-type " + path.split("?")[0].rsplit("/", 1)[-1] + (" pkg" if "pkg=1" in path else ""),
+                      ct.startswith(prefix), ct)
+            except Exception as e:
+                check("content-type fetch " + path, False, str(e))
 
         # 11) rankings & recommended & similar & rank-config
         r = raw_req("GET", BASE + "/api/v1/plugins/rankings?kind=agent&dimension=rating&window=all", headers=bearer(atk_root))

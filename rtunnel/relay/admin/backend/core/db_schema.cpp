@@ -169,6 +169,7 @@ bool AdminDb::migrate(std::string& err) {
         " all_devices INTEGER NOT NULL DEFAULT 0,"
         " global_scope INTEGER NOT NULL DEFAULT 0,"
         " ports TEXT NOT NULL DEFAULT '*',"
+        " preset_rev INTEGER NOT NULL DEFAULT 0,"
         " created_ms INTEGER NOT NULL,"
         " updated_ms INTEGER NOT NULL);"
         "CREATE TABLE IF NOT EXISTS perm_group_resources("
@@ -721,6 +722,10 @@ bool AdminDb::migrate(std::string& err) {
     }
     if (!hasColumn("perm_groups", "ports")) {
         if (!exec("ALTER TABLE perm_groups ADD COLUMN ports TEXT NOT NULL DEFAULT '*'", err)) return false;
+    }
+    // 预置组资源归属修订号：老库按修订增量补齐新归属（如 viewer 的 plugin.read）
+    if (!hasColumn("perm_groups", "preset_rev")) {
+        if (!exec("ALTER TABLE perm_groups ADD COLUMN preset_rev INTEGER NOT NULL DEFAULT 0", err)) return false;
     }
     // 令牌带宽上限（kilobit/s，0 = 不限）：老库补列，默认不限，行为不变
     if (!hasColumn("client_tokens", "rate_kbps")) {

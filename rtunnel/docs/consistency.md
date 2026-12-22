@@ -1037,3 +1037,17 @@ PY
   `plugin.review` 深链回退与我的发布、审核预览/驳回必填/批量通过、发现页榜单与搜索、仓库筛选分页、
   详情评分提交/更新/删除与相似推荐、推荐位增删、权重/审核配置保存、类型/分类/别名/合并、手机端
   无横向溢出），已登记 `run-ui.sh` 的 `SUITES`。
+
+- **修复：老库内置组新增预置资源未迁移**（`relay/admin/backend/auth/perm_resources.cpp`、
+  `core/db_schema.cpp`）：P1 把 `plugin.read` 加进 `viewer` 的预设集合，但 `permSeed()` 只在
+  资源键本身是首次插入时补组；老库的 `viewer` 组（如 133 的 group 4）已有记录且 `seeded=1`，
+  导致观察者账号评分返回 `403 需要 plugin.read 权限`。现给 `perm_groups` 增 `preset_rev`，
+  按 `kPermPresetChanges` 版本增量 `INSERT OR IGNORE` 新归属（已有 `allowed=0` 的显式拒绝保留），
+  新库/新建组直接写当前版本。验收：本地 `plugin_platform_api_test.py` 的 viewer 登录评分/隐藏断言；
+  真机 133 升级后用观察者账号 `/api/v1/me` 可见 `plugin.read` 并可评分。
+- **修复：插件文档/包下载 Content-Type 被默认 JSON 覆盖**（`relay/admin/backend/plugins/api_plugins.cpp`）：
+  `HttpContext::send(str)` 默认参数 `APPLICATION_JSON` 会覆盖之前设置的 `response->content_type`，
+  使 `/plugins/:kind/:id/doc` 与 `/download` 实际响应为 `application/json`。改为显式
+  `ctx->send(body, TEXT_MARKDOWN / APPLICATION_OCTET_STREAM / APPLICATION_GZIP)`。验收：
+  `plugin_platform_api_test.py` 校验 `.so`、`?pkg=1` tar.gz 与 README 三个接口的 Content-Type；
+  真实 133 下载插件包同样核对。

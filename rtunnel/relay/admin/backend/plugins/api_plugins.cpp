@@ -422,8 +422,7 @@ void handlePluginRepoDoc(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiNotFound(ctx, err);
         return;
     }
-    ctx->response->content_type = TEXT_MARKDOWN;
-    ctx->send(doc);
+    ctx->send(doc, TEXT_MARKDOWN);
 }
 
 void handlePluginRepoDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -474,13 +473,13 @@ void handlePluginRepoDownload(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     if (state == "published" || state == "deprecated")
         d.db->pluginRecordMetric(kind, id, "download");
-    ctx->response->content_type = want_pkg ? APPLICATION_GZIP : APPLICATION_OCTET_STREAM;
     ctx->response->headers["Content-Disposition"] =
         "attachment; filename=\"" +
         (want_pkg ? id + "-" + p.version + "-" + p.arch + ".tar.gz" : "lib" + id + ".so") + "\"";
     if (want_pkg && !p.pkg_sha256.empty())
         ctx->response->headers["X-Package-Sha256"] = p.pkg_sha256;
-    ctx->send(body);
+    // send(str) 默认把 content_type 改回 JSON，二进制/文档必须显式传类型
+    ctx->send(body, want_pkg ? APPLICATION_GZIP : APPLICATION_OCTET_STREAM);
 }
 
 void handlePluginRepoDelete(const AdminDeps& d, const HttpContextPtr& ctx) {

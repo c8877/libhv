@@ -119,6 +119,18 @@ const PermGroupDef kPermGroups[] = {
     {"developer", "插件开发者", "发布自己名下开发者的插件（插件中心与发布接口）", 0},
 };
 
+// 内置组后续新增的预置资源归属。老库按 preset_rev 增量补 INSERT OR IGNORE，
+// 不重排或删除管理员改过的旧资源（已有 allowed=0 的显式拒绝也保留）。
+struct PermPresetChange {
+    int rev;
+    const char* builtin;
+    const char* resource;
+};
+const PermPresetChange kPermPresetChanges[] = {
+    {1, "viewer", "plugin.read"},   // P1 开放平台：观察者可见插件仓库/评分
+};
+const int kPermPresetRev = 1;
+
 std::vector<std::string> presetResources(const std::string& builtin) {
     std::vector<std::string> out;
     for (const auto& r : kPermRes) {
@@ -295,17 +307,50 @@ bool AdminDb::permSeed() {
             exec("ROLLBACK", e);
             return false;
         }
-        int seeded = 0;
+        int seeded = 0, preset_rev = 0;
         st = nullptr;
-        if (sqlite3_prepare_v2(db_, "SELECT seeded FROM perm_groups WHERE id=?", -1, &st, nullptr) == SQLITE_OK) {
+        if (sqlite3_prepare_v2(db_, "SELECT seeded,preset_rev FROM perm_groups WHERE id=?", -1, &st,
+                               nullptr) == SQLITE_OK) {
             sqlite3_bind_int64(st, 1, gid);
-            if (sqlite3_step(st) == SQLITE_ROW) seeded = sqlite3_column_int(st, 0);
+            if (sqlite3_step(st) == SQLITE_ROW) {
+                seeded = sqlite3_column_int(st, 0);
+                preset_rev = sqlite3_column_int(st, 1);
+            }
         }
         sqlite3_finalize(st);
-        if (seeded) continue;   // 已初始化过，保留管理员的勾选结果
+        if (seeded) {   // 已初始化过：保留管理员的勾选结果，只补新版新增的归属
+            if (!g.super && preset_rev < kPermPresetRev) {
+                for (const auto& ch : kPermPresetChanges) {
+                    if (ch.rev <= preset_rev || g.key != ch.builtin) continue;
+                    st = nullptr;
+                    if (sqlite3_prepare_v2(db_,
+                            "INSERT OR IGNORE INTO perm_group_resources(group_id,resource_key,allowed)"
+                            " VALUES(?,?,1)", -1, &st, nullptr) != SQLITE_OK) {
+                        exec("ROLLBACK", e);
+                        return false;
+                    }
+                    sqlite3_bind_int64(st, 1, gid);
+                    sqlite3_bind_text(st, 2, ch.resource, -1, SQLITE_TRANSIENT);
+                    bool rok = sqlite3_step(st) == SQLITE_DONE;
+                    sqlite3_finalize(st);
+                    if (!rok) {
+                        exec("ROLLBACK", e);
+                        return false;
+                    }
+                }
+                sqlite3_prepare_v2(db_, "UPDATE perm_groups SET preset_rev=? WHERE id=?", -1, &st, nullptr);
+                sqlite3_bind_int(st, 1, kPermPresetRev);
+                sqlite3_bind_int64(st, 2, gid);
+                sqlite3_step(st);
+                sqlite3_finalize(st);
+            }
+            continue;
+        }
         if (g.super) {
-            sqlite3_prepare_v2(db_, "UPDATE perm_groups SET seeded=1 WHERE id=?", -1, &st, nullptr);
-            sqlite3_bind_int64(st, 1, gid);
+            sqlite3_prepare_v2(db_, "UPDATE perm_groups SET seeded=1,preset_rev=? WHERE id=?", -1, &st,
+                               nullptr);
+            sqlite3_bind_int(st, 1, kPermPresetRev);
+            sqlite3_bind_int64(st, 2, gid);
             sqlite3_step(st);
             sqlite3_finalize(st);
             continue;
@@ -326,8 +371,10 @@ bool AdminDb::permSeed() {
                 return false;
             }
         }
-        sqlite3_prepare_v2(db_, "UPDATE perm_groups SET seeded=1 WHERE id=?", -1, &st, nullptr);
-        sqlite3_bind_int64(st, 1, gid);
+        sqlite3_prepare_v2(db_, "UPDATE perm_groups SET seeded=1,preset_rev=? WHERE id=?", -1, &st,
+                           nullptr);
+        sqlite3_bind_int(st, 1, kPermPresetRev);
+        sqlite3_bind_int64(st, 2, gid);
         sqlite3_step(st);
         sqlite3_finalize(st);
     }

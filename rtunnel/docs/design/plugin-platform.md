@@ -1,6 +1,6 @@
 # 插件开放平台规划
 
-> 状态：**已实施**（P0–P4 已落地并验收；P5 发布/真实环境验收进行中；回归脚本 rtunnel/tests/plugin_platform_api_test.py、UI 套件 rtunnel/tests/ui/admin/plugin-platform-open.js）。
+> 状态：**已实施并验收**（P0–P5 全部落地；回归脚本 rtunnel/tests/plugin_platform_api_test.py、UI 套件 rtunnel/tests/ui/admin/plugin-platform-open.js，真实环境 133 已完成发布→审核→评分/排行/推荐→设备/客户端调用验收）。
 >
 > 关联文档：插件中心三类页签与统一插件框架见 [`plugin-center.md`](plugin-center.md)，
 > 插件开发与 ABI 规范见 [`plugin-dev.md`](plugin-dev.md)、[`agent-plugins.md`](agent-plugins.md)，
@@ -941,12 +941,14 @@ trending 固定 7d/前 7d）。`deprecated` 在所有榜单位次乘以 0.5 或�
 
 ### P5 全量发布、真实环境验收与收尾
 
-- [ ] 文档同步（§11.5）、`consistency.md` 新增条目、`plugin-dev.md`/AGENTS/uiue/prompt_library/DEPLOY。
-- [ ] 四维度构建发布：`deploy/build.sh --component all --arch {x86_64,armv7l} --build-type release --link {static,dynamic}`；
+- [x] 文档同步（§11.5）、`consistency.md` 新增条目、`plugin-dev.md`/AGENTS/uiue/prompt_library/DEPLOY。
+- [x] 四维度构建发布：`deploy/build.sh --component all --arch {x86_64,armv7l} --build-type release --link {static,dynamic}`；
       `publish.sh --component all --version <ver> ... --insecure`（含三类插件）。
-- [ ] 133 relay 自更新；两台设备 OTA；插件重新发布并走审核；本机 client 安装/调用；
+- [x] 133 relay 自更新；两台设备 OTA；插件重新发布并走审核；本机 client 安装/调用；
       评分/排行/推荐在真实数据下核对；`git push github rtunnel`。
-- [ ] 验收：见 §13。
+- [x] 验收：见 §13（接口脚本与 Playwright UI 套件全绿；真实 133 用登录会话签发开发者令牌，
+      `pending`→审核通过→下载/评分/隐藏/榜单/推荐/字典，以及两台设备与 client 插件加载调用均通过；
+      修复真实环境暴露的文档/下载 Content-Type 与老库 viewer 内置组 `plugin.read` 迁移缺口）。
 
 ## 13. 总验收标准与测试矩阵
 
