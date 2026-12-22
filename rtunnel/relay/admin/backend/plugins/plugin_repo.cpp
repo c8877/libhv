@@ -344,6 +344,7 @@ bool list(const std::string& file_dir, std::vector<Pkg>& out, std::string& err,
                         p.pkg_rel.clear();
                     }
                     json mf = readManifest(dirName(abs) + "/plugin.json");
+                    p.meta = mf;
                     p.name = mf.value("name", id);
                     p.description = mf.value("description", std::string());
                     p.changelog = mf.value("changelog", std::string());

@@ -627,7 +627,7 @@ public:
     bool pluginVersionBackfill(const std::string& kind, const std::string& id, const std::string& version,
                                const std::string& arch, const std::string& name,
                                const std::string& description, const std::string& changelog,
-                               long long mtime_ms, long long size);
+                               long long mtime_ms, long long size, const std::string& meta_json);
     bool pluginVersionSave(const std::string& kind, const std::string& id, const std::string& version,
                            const std::string& arch, const std::string& state,
                            const nlohmann::json& meta, const std::string& changelog,

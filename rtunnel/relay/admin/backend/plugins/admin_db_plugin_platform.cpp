@@ -1029,63 +1029,179 @@ bool AdminDb::pluginProfileOwner(const std::string& kind, const std::string& id,
 bool AdminDb::pluginVersionBackfill(const std::string& kind, const std::string& id,
                                     const std::string& version, const std::string& arch,
                                     const std::string& name, const std::string& description,
-                                    const std::string& changelog, long long mtime_ms, long long size) {
+                                    const std::string& changelog, long long mtime_ms, long long size,
+                                    const std::string& meta_json) {
     std::lock_guard<std::mutex> lk(mu_);
     long long now = nowMs();
+    json meta = meta_json.empty() ? json::object() : json::parse(meta_json, nullptr, false);
+    if (!meta.is_object()) meta = json::object();
+    const int schema = meta.value("schema", 1);
+    const std::string pname = meta.value("name", name);
+    const std::string pdesc = meta.value("description", description);
+    const std::string pchg = meta.value("changelog", changelog);
+    const std::string type = meta.value("type", std::string("tool"));
+    const std::string category = meta.value("category", std::string("other"));
+    const json tags = (meta.contains("tags") && meta["tags"].is_array()) ? meta["tags"] : json::array();
+    const json kws = (meta.contains("keywords") && meta["keywords"].is_array()) ? meta["keywords"]
+                                                                               : json::array();
+    const std::string license = meta.value("license", std::string());
+    const std::string homepage = meta.value("homepage", std::string());
+    const std::string repository = meta.value("repository", std::string());
+    const std::string tags_json = tags.dump();
+    const std::string kw_json = kws.dump();
+    long long dev = officialDevId(db_);
+    const std::string publisher = meta.value("publisher", std::string());
+    if (!publisher.empty() && publisher != "official") {
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(db_, "SELECT id FROM plugin_developers WHERE devkey=?", -1, &st, nullptr) ==
+            SQLITE_OK) {
+            sqlite3_bind_text(st, 1, publisher.c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(st) == SQLITE_ROW) dev = sqlite3_column_int64(st, 0);
+            sqlite3_finalize(st);
+        }
+    }
+    auto addTags = [&]() {
+        for (auto& t : tags) {
+            if (!t.is_string()) continue;
+            sqlite3_stmt* st = nullptr;
+            if (sqlite3_prepare_v2(db_, "INSERT OR IGNORE INTO plugin_tags(tag,display) VALUES(?,?)", -1,
+                                   &st, nullptr) == SQLITE_OK) {
+                std::string tag = t.get<std::string>();
+                sqlite3_bind_text(st, 1, tag.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(st, 2, tag.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_step(st);
+            }
+            sqlite3_finalize(st);
+        }
+    };
+    bool exists = false;
+    int old_schema = 99;
     {
         sqlite3_stmt* st = nullptr;
         if (sqlite3_prepare_v2(db_,
-                "SELECT 1 FROM plugin_versions WHERE kind=? AND plugin_id=? AND version=? AND arch=?",
+                "SELECT meta_json FROM plugin_versions WHERE kind=? AND plugin_id=? AND version=? AND arch=?",
                 -1, &st, nullptr) == SQLITE_OK) {
             sqlite3_bind_text(st, 1, kind.c_str(), -1, SQLITE_TRANSIENT);
             sqlite3_bind_text(st, 2, id.c_str(), -1, SQLITE_TRANSIENT);
             sqlite3_bind_text(st, 3, version.c_str(), -1, SQLITE_TRANSIENT);
             sqlite3_bind_text(st, 4, arch.c_str(), -1, SQLITE_TRANSIENT);
-            bool exists = sqlite3_step(st) == SQLITE_ROW;
+            if (sqlite3_step(st) == SQLITE_ROW) {
+                exists = true;
+                json om = json::parse(jstr(st, 0), nullptr, false);
+                old_schema = om.is_object() ? om.value("schema", 1) : 1;
+            }
             sqlite3_finalize(st);
-            if (exists) return true;
         }
     }
-    long long dev = officialDevId(db_);
+    if (exists) {
+        // 已有版本只在仓库 plugin.json 升级到更高 schema 时补全元数据（旧版回填默认 tool/other）。
+        if (old_schema >= schema) return false;
+        std::string mjs = meta.dump();
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(db_,
+                "UPDATE plugin_versions SET meta_json=?, changelog=? WHERE kind=? AND plugin_id=? AND "
+                "version=? AND arch=?",
+                -1, &st, nullptr) != SQLITE_OK)
+            return false;
+        sqlite3_bind_text(st, 1, mjs.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, pchg.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 3, kind.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 4, id.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 5, version.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 6, arch.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_step(st);
+        sqlite3_finalize(st);
+        // 仅在档案仍是旧回填默认值时刷新，避免覆盖新平台写入的开发者资料。
+        bool legacy_profile = false;
+        st = nullptr;
+        if (sqlite3_prepare_v2(db_,
+                "SELECT type,category,tags_json,keywords_json,license FROM plugin_profiles "
+                "WHERE kind=? AND plugin_id=?",
+                -1, &st, nullptr) == SQLITE_OK) {
+            sqlite3_bind_text(st, 1, kind.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 2, id.c_str(), -1, SQLITE_TRANSIENT);
+            if (sqlite3_step(st) == SQLITE_ROW) {
+                legacy_profile = std::string(jstr(st, 0)) == "tool" &&
+                                 std::string(jstr(st, 1)) == "other" &&
+                                 std::string(jstr(st, 2)) == "[]" &&
+                                 std::string(jstr(st, 3)) == "[]" &&
+                                 std::string(jstr(st, 4)).empty();
+            }
+            sqlite3_finalize(st);
+        }
+        if (legacy_profile) {
+            st = nullptr;
+            if (sqlite3_prepare_v2(db_,
+                    "UPDATE plugin_profiles SET developer_id=?,type=?,category=?,tags_json=?,"
+                    "keywords_json=?,license=?,homepage=?,repository=?,updated_ms=? "
+                    "WHERE kind=? AND plugin_id=?",
+                    -1, &st, nullptr) == SQLITE_OK) {
+                sqlite3_bind_int64(st, 1, dev);
+                sqlite3_bind_text(st, 2, type.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(st, 3, category.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(st, 4, tags_json.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(st, 5, kw_json.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(st, 6, license.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(st, 7, homepage.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(st, 8, repository.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_int64(st, 9, now);
+                sqlite3_bind_text(st, 10, kind.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(st, 11, id.c_str(), -1, SQLITE_TRANSIENT);
+                sqlite3_step(st);
+                sqlite3_finalize(st);
+            }
+        }
+        addTags();
+        if (!recomputeProfile(db_, kind, id, now)) return false;
+        if (!syncTagUsage(db_)) return false;
+        return true;
+    }
     {
+        std::string mjs = meta.dump();
         sqlite3_stmt* st = nullptr;
         if (sqlite3_prepare_v2(db_,
                 "INSERT OR IGNORE INTO plugin_profiles(kind,plugin_id,developer_id,type,category,"
                 " tags_json,keywords_json,license,homepage,repository,state,latest_version,created_ms,"
-                " updated_ms) VALUES(?,?,?,'tool','other','[]','[]','','','','published',?,?,?)",
+                " updated_ms) VALUES(?,?,?,?,?,?,?,?,?,?,'published',?,?,?)",
                 -1, &st, nullptr) != SQLITE_OK)
             return false;
         sqlite3_bind_text(st, 1, kind.c_str(), -1, SQLITE_TRANSIENT);
         sqlite3_bind_text(st, 2, id.c_str(), -1, SQLITE_TRANSIENT);
         sqlite3_bind_int64(st, 3, dev);
-        sqlite3_bind_text(st, 4, version.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int64(st, 5, mtime_ms > 0 ? mtime_ms : now);
-        sqlite3_bind_int64(st, 6, now);
+        sqlite3_bind_text(st, 4, type.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 5, category.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 6, tags_json.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 7, kw_json.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 8, license.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 9, homepage.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 10, repository.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 11, version.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(st, 12, mtime_ms > 0 ? mtime_ms : now);
+        sqlite3_bind_int64(st, 13, now);
+        sqlite3_step(st);
+        sqlite3_finalize(st);
+        st = nullptr;
+        if (sqlite3_prepare_v2(db_,
+                "INSERT OR IGNORE INTO plugin_versions(kind,plugin_id,version,arch,state,changelog,"
+                "meta_json,size,submitted_ms,published_ms) VALUES(?,?,?,?,'published',?,?,?,?,?)",
+                -1, &st, nullptr) != SQLITE_OK)
+            return false;
+        sqlite3_bind_text(st, 1, kind.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 2, id.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 3, version.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 4, arch.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 5, pchg.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 6, mjs.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(st, 7, size);
+        sqlite3_bind_int64(st, 8, mtime_ms > 0 ? mtime_ms : now);
+        sqlite3_bind_int64(st, 9, mtime_ms > 0 ? mtime_ms : now);
         sqlite3_step(st);
         sqlite3_finalize(st);
     }
-    json meta{{"schema", 1}, {"id", id}, {"kind", kind}, {"name", name}, {"version", version},
-              {"arch", arch}, {"description", description}, {"type", "tool"}, {"category", "other"},
-              {"tags", json::array()}, {"keywords", json::array()}, {"license", ""},
-              {"publisher", "official"}, {"changelog", changelog}};
-    std::string mjs = meta.dump();
-    sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db_,
-            "INSERT OR IGNORE INTO plugin_versions(kind,plugin_id,version,arch,state,changelog,meta_json,"
-            " size,submitted_ms,published_ms) VALUES(?,?,?,?,'published',?,?,?,?,?)",
-            -1, &st, nullptr) != SQLITE_OK)
-        return false;
-    sqlite3_bind_text(st, 1, kind.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 2, id.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 3, version.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 4, arch.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 5, changelog.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 6, mjs.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(st, 7, size);
-    sqlite3_bind_int64(st, 8, mtime_ms > 0 ? mtime_ms : now);
-    sqlite3_bind_int64(st, 9, mtime_ms > 0 ? mtime_ms : now);
-    sqlite3_step(st);
-    sqlite3_finalize(st);
+    (void)pname;
+    (void)pdesc;
+    addTags();
+    if (!ensureStats(db_, kind, id)) return false;
     if (!recomputeProfile(db_, kind, id, now)) return false;
     if (!syncTagUsage(db_)) return false;
     return true;

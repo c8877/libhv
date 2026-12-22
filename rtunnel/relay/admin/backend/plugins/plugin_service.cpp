@@ -159,9 +159,9 @@ bool loadCatalog(const AdminDeps& d, Catalog& c, std::string& err) {
     bool changed = false;
     for (auto& p : pkgs) {
         std::string vk = versionKey(p.kind, p.id, p.version, p.arch);
-        if (c.version_by_key.count(vk)) continue;
+        std::string mjs = p.meta.is_object() ? p.meta.dump() : std::string();
         if (d.db->pluginVersionBackfill(p.kind, p.id, p.version, p.arch, p.name, p.description,
-                                        p.changelog, p.mtime_ms, p.size))
+                                        p.changelog, p.mtime_ms, p.size, mjs))
             changed = true;
     }
     if (changed) {

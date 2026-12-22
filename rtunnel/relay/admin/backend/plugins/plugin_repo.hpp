@@ -22,6 +22,7 @@ struct Pkg {
     std::string name;
     std::string description;
     std::string changelog;
+    nlohmann::json meta;  // 仓库内 plugin.json 原文（v2 开放平台元数据）
     long long size = 0;
     long long pkg_size = 0;
     long long mtime_ms = 0;
