@@ -2,7 +2,7 @@
   <div class="panel">
     <div class="panel-head">
       <h2>插件中心</h2>
-      <span class="muted">Agent / Relay / Client 插件的发现、仓库、开发者、审核与推荐</span>
+      <span class="muted">Agent / Relay / Client 插件的发现、仓库、开发者、审核、推荐与开发文档</span>
       <span class="spacer" />
       <el-button v-if="canWrite" type="primary" @click="openUpload">上传插件</el-button>
       <el-button @click="reloadAll">刷新</el-button>
@@ -17,6 +17,8 @@
       <el-tab-pane v-if="canReview" label="审核" name="review" />
       <el-tab-pane v-if="canModerate" label="推荐与榜单" name="recommendations" />
       <el-tab-pane v-if="canModerate" label="分类与标签" name="taxonomy" />
+      <el-tab-pane label="开发指南" name="guide" />
+      <el-tab-pane label="开发文档" name="dev" />
     </el-tabs>
 
     <!-- 插件市场 -->
@@ -182,6 +184,11 @@
       <PluginTaxonomyPane />
     </div>
 
+    <!-- 开发指南 / 开发文档 -->
+    <div v-else-if="view === 'guide' || view === 'dev'" class="plg-doc">
+      <PluginDocPane :kind="view" />
+    </div>
+
     <!-- 上传：先传 .so 到 plugins/_incoming/<kind>，再带完整 v2 meta 入库 -->
     <el-dialog v-model="up.open" title="上传插件" :width="isPhone ? '94%' : '680px'"
                :close-on-click-modal="false">
@@ -330,6 +337,7 @@ import PluginReviewQueue from '@/components/plugin/PluginReviewQueue.vue'
 import PluginDevelopersPane from '@/components/plugin/PluginDevelopersPane.vue'
 import PluginRecommendPane from '@/components/plugin/PluginRecommendPane.vue'
 import PluginTaxonomyPane from '@/components/plugin/PluginTaxonomyPane.vue'
+import PluginDocPane from '@/components/plugin/PluginDocPane.vue'
 import {
   BATCH_ACTIONS, actionLabel, isDone, isFailed, jobError, statusLabel, statusType,
 } from '@/shared/plugin-actions.js'
@@ -341,7 +349,7 @@ const KINDS = [
   { label: 'Client 插件（客户端本机）', value: 'client' },
 ]
 const KIND_NAMES = ['agent', 'relay', 'client']
-const VIEWS = ['market', 'developers', 'review', 'recommendations', 'taxonomy']
+const VIEWS = ['market', 'developers', 'review', 'recommendations', 'taxonomy', 'guide', 'dev']
 const SUBS = ['discover', 'repo', 'jobs', 'review']
 function normalizeKind(k) {
   const s = String(k || '')

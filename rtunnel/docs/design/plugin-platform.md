@@ -2,6 +2,10 @@
 
 > 状态：**已实施并验收**（P0–P5 全部落地；回归脚本 rtunnel/tests/plugin_platform_api_test.py、UI 套件 rtunnel/tests/ui/admin/plugin-platform-open.js，真实环境 133 已完成发布→审核→评分/排行/推荐→设备/客户端调用验收）。
 >
+> 开发者文档与指南：面向插件开发者的步骤与规范在 [`../plugin-guide.md`](../plugin-guide.md) 与 [`../plugin-dev.md`](../plugin-dev.md)，
+> 管理台插件中心「开发指南 / 开发文档」页签（`#/plugins?view=guide|dev`，`PluginDocPane.vue` 以 `?raw` 直接渲染仓库文档）与仓库同源；
+> 账号页「账号」角色下拉已补 `developer`（与 `api_users.cpp` 的 `roleKnown/canManage/canCreateRole` 对齐）。
+>
 > 关联文档：插件中心三类页签与统一插件框架见 [`plugin-center.md`](plugin-center.md)，
 > 插件开发与 ABI 规范见 [`plugin-dev.md`](plugin-dev.md)、[`agent-plugins.md`](agent-plugins.md)，
 > 卡片与通道契约见 [`plugin-ui.md`](plugin-ui.md)，信息架构与术语见

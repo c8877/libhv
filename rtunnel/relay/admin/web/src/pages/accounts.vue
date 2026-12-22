@@ -182,7 +182,7 @@ const pageRows = computed(() => filtered.value.slice((page.value - 1) * per, pag
 watch(q, () => { page.value = 1 })
 
 const roleChoices = computed(() => {
-  const roles = isSuper() ? ['viewer', 'operator', 'manager'] : ['viewer', 'operator']
+  const roles = isSuper() ? ['viewer', 'operator', 'manager', 'developer'] : ['viewer', 'operator']
   return roles.map((value) => ({ value, label: ROLE_NAMES[value] }))
 })
 
@@ -190,7 +190,7 @@ function roleName(r) {
   return ROLE_NAMES[r] || r
 }
 function roleType(r) {
-  return { admin: 'warning', manager: 'primary', operator: 'info', viewer: 'info' }[r] || 'info'
+  return { admin: 'warning', manager: 'primary', operator: 'info', viewer: 'info', developer: 'success' }[r] || 'info'
 }
 
 function canManageTarget(u) {
@@ -198,7 +198,7 @@ function canManageTarget(u) {
   if (!can('account.write') || !u) return false
   if (u.role === 'admin' || u.username === me.value.username) return false
   if (isSuper()) return true
-  return u.role === 'operator' || u.role === 'viewer'
+  return u.role === 'operator' || u.role === 'viewer' || u.role === 'developer'
 }
 function canEdit(u) {
   return canManageTarget(u) || (u && u.username === me.value.username)

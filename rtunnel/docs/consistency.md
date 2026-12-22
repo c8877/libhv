@@ -1057,3 +1057,18 @@ PY
   profile/stats/reviews/recommendations/metric_daily；启动种子顺带清理历史空档案（无版本行）。
   验收：`plugin_platform_api_test.py` 断言删唯一版本后详情 404、多版本删一个仍保留；真实环境清理
   测试插件后开发者 `plugin_count` 归零。
+
+## 2026-12-22 插件开发文档/指南与账号 developer 角色
+
+- **插件开发文档与指南只有一份仓库源**：此前插件规范散在 `docs/design/plugin-dev.md`、`plugin-platform.md`、
+  `plugin-ui.md`，没有面向开发者的完整上手文档，管理台插件中心也没有入口。现新增
+  `rtunnel/docs/plugin-guide.md`（账号/令牌→脚手架→构建 lint→发布审核→部署调用→升级回滚→评分排行→排障）
+  与 `rtunnel/docs/plugin-dev.md`（ABI 3 / plugin.json v2 / ops / UI schema / 构建签名 / 仓库与接口速查），
+  管理台 `components/plugin/PluginDocPane.vue` 用 Vite `?raw` 直接导入这两份文档渲染，插件中心新增
+  「开发指南 / 开发文档」页签（`#/plugins?view=guide|dev`，`VIEWS` 已登记），不再在 Vue 里另复制正文。
+- **账号页可选角色缺 `developer`**：后端 `relay/admin/backend/users/api_users.cpp` 的
+  `roleKnown/canManage/canCreateRole` 已支持 `developer`（manager/super 可创建），但
+  `relay/admin/web/src/pages/accounts.vue` 的 `roleChoices`/`roleType`/`canManageTarget` 漏掉该角色，
+  导致 UI 无法创建指南第 2 节要求的插件开发者账号；已补 `developer`（创建/徽标/管理范围一致）。
+  验收：`npm run check:ui`、`npm run check:docs`、`npm run build`，UI 套件
+  `admin/plugin-docs`（记录为 `rtunnel/tests/ui/admin/plugin-docs.js`，登记 `run-ui.sh`）。

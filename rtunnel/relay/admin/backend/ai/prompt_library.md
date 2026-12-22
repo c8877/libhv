@@ -123,7 +123,11 @@
   每个插件按自己的 schema 渲染表格与表单；管理区折叠在底部，提供安装、版本切换（回滚）、
   默认加载开关和 Markdown 文档；本地页只读。权限 device.plugin.read /
   device.plugin.write。
-- 管理台「插件中心」一级视图：插件市场 / 开发者 / 审核 / 推荐与榜单 / 分类与标签：
+- 管理台「插件中心」一级视图：插件市场 / 开发者 / 审核 / 推荐与榜单 / 分类与标签 / 开发指南 / 开发文档：
+  「开发指南」（`#/plugins?view=guide`）与「开发文档」（`#/plugins?view=dev`）直接渲染仓库
+  `rtunnel/docs/plugin-guide.md` 与 `plugin-dev.md`（同源 Markdown，带目录跳转），覆盖账号与发布令牌、
+  创建插件、ABI 3/plugin.json v2/ops/UI schema、构建 lint、发布审核、部署调用、升级回滚、评分排行与排障；
+  用户问插件怎么开发/怎么发布/示例配置，先指向这两个页签。
   插件市场按 Agent / Relay / Client 分类型，子页签「发现（榜单/搜索）| 全部插件（仓库与版本）|
   部署任务（Agent）| 待审核/我的发布」。仓库按插件聚合版本，可上传 .so/tar.gz（v2 元数据：类型/分类/
   标签/关键词/发布者等 + Markdown）、查看文档、下载、删除版本；Agent 部署任务按批次显示阶段与错误；
@@ -384,7 +388,8 @@ SSH 账号密码、relay 地址和端口白名单，平台经这台设备跳到�
 - 回答费用时说明时间范围、租户、是否含税/折扣（以价目配置为准），不要编造单价。
 
 ## accounts-perms | 账号,权限,权限组,令牌,登录,密码,角色,atk,rtk,授权,成员,permission,token
-- 管理台账号 users：admin/manager/operator/viewer 只是内置组别名；权限只按组求值，移出所有组=零权限。
+- 管理台账号 users：admin/manager/operator/viewer/developer 只是内置组别名；权限只按组求值，移出所有组=零权限。
+  developer 是插件开发者角色（内置只有 plugin.read+publish），超管/管理员可在「账号」页创建与管理。
 - 接入账号 client_accounts：客户侧身份，归属租户；rtk- 令牌用于数据面。
 - atk- 是管理台 API Token（归属 users），rtk- 是接入令牌（归属 client_accounts）；令牌权限只能收窄，不能超过归属账号。
 - 权限组：资源键 + 设备范围 + 端口范围 + 成员（user/atk/client/rtk）；all_devices 含以后新增；global_scope 用于全局资源键。
