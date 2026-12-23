@@ -21,6 +21,8 @@ void handleAiConfigGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     j["key_hint"] = p.key_hint;
     j["key_updated_ms"] = p.key_updated_ms;
     j["insecure"] = p.insecure;
+    j["kind"] = p.is_cli ? "cli" : "http";
+    j["command"] = p.cli_command;
     // 前端只需要知道“能不能直接用”，不用自己拼判断
     j["ready"] = p.ready();
     j["providers"] = providerCatalog();
@@ -50,37 +52,62 @@ void handleAiConfigSet(const AdminDeps& d, const HttpContextPtr& ctx, const std:
         return;
     }
 
+    const bool is_cli = def->kind != nullptr && std::string(def->kind) == "cli";
     std::string endpoint = req.contains("endpoint") && req["endpoint"].is_string()
                                ? hv::trim(req["endpoint"].get<std::string>())
                                : cur.endpoint;
-    // 换厂商时没给地址：用该厂商的预置地址
-    if (endpoint.empty() || (provider != cur.provider && !req.contains("endpoint")))
-        endpoint = def->endpoint;
-    if (endpoint.empty()) {
-        apiBad(ctx, "自定义厂商需要填写接口地址（…/v1）");
-        return;
-    }
-    if (endpoint.rfind("http://", 0) != 0 && endpoint.rfind("https://", 0) != 0) {
-        apiBad(ctx, "接口地址必须以 http:// 或 https:// 开头");
-        return;
-    }
-    if (endpoint.size() > 300) {
-        apiBad(ctx, "接口地址过长");
-        return;
-    }
-
     std::string model = req.contains("model") && req["model"].is_string()
                             ? hv::trim(req["model"].get<std::string>())
                             : cur.model;
-    if (model.empty() || (provider != cur.provider && !req.contains("model")))
-        model = def->model;
-    if (model.empty()) {
-        apiBad(ctx, "请填写模型名");
-        return;
-    }
-    if (model.size() > 128) {
-        apiBad(ctx, "模型名过长");
-        return;
+    if (is_cli) {
+        // CLI 提供方的 endpoint 字段是可执行文件/命令覆盖；空表示用服务商默认命令
+        if (!req.contains("endpoint") && provider != cur.provider) endpoint.clear();
+        if (endpoint.size() > 300) {
+            apiBad(ctx, "CLI 命令过长");
+            return;
+        }
+        for (unsigned char c : endpoint) {
+            if (c < 0x20 || c == 0x7f) {
+                apiBad(ctx, "CLI 命令不能包含控制字符或换行");
+                return;
+            }
+        }
+        if (endpoint.empty() && (def->command == nullptr || def->command[0] == '\0')) {
+            apiBad(ctx, "自定义 CLI 需要填写可执行文件路径或命令名");
+            return;
+        }
+        // 模型可选：留空就用 CLI 自己的默认模型
+        if (!req.contains("model") && provider != cur.provider) model = def->model;
+        if (model.size() > 128) {
+            apiBad(ctx, "模型名过长");
+            return;
+        }
+    } else {
+        // 换厂商时没给地址：用该厂商的预置地址
+        if (endpoint.empty() || (provider != cur.provider && !req.contains("endpoint")))
+            endpoint = def->endpoint;
+        if (endpoint.empty()) {
+            apiBad(ctx, "自定义厂商需要填写接口地址（…/v1）");
+            return;
+        }
+        if (endpoint.rfind("http://", 0) != 0 && endpoint.rfind("https://", 0) != 0) {
+            apiBad(ctx, "接口地址必须以 http:// 或 https:// 开头");
+            return;
+        }
+        if (endpoint.size() > 300) {
+            apiBad(ctx, "接口地址过长");
+            return;
+        }
+        if (model.empty() || (provider != cur.provider && !req.contains("model")))
+            model = def->model;
+        if (model.empty()) {
+            apiBad(ctx, "请填写模型名");
+            return;
+        }
+        if (model.size() > 128) {
+            apiBad(ctx, "模型名过长");
+            return;
+        }
     }
 
     json adv = json::object();

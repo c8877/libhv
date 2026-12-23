@@ -36,11 +36,40 @@ static std::string joinPath(const std::string& base, const char* tail) {
 
 // 调一次模型。stream=true 时按 SSE 解析上游增量，把正文片段交给 onDelta，
 // 最后仍组装成和一次性调用相同的 choices[0].message 形状，调用方无需分支。
-static bool aiModelSend(const std::string& endpoint, const std::string& key, const std::string& model,
-                        const json& messages, const json& tools, int max_tokens, double temperature,
-                        int timeout_s, bool insecure, bool stream,
+static bool aiModelSend(const AiProfile& prof, const json& messages, const json& tools,
+                        int max_tokens, double temperature, int timeout_s, bool stream,
                         const std::function<void(const std::string&)>& onDelta, json& out,
                         std::string& err) {
+    if (prof.is_cli) {
+        json cli_msgs = messages;
+        if (!tools.empty()) {
+            json note = json::object();
+            note["role"] = "system";
+            note["content"] = "本次调用通过本地 CLI 完成，无法调用平台提供的结构化工具；"
+                              "请基于已有上下文直接回答，不要输出工具调用 JSON。";
+            cli_msgs.push_back(note);
+        }
+        json doc;
+        std::string cerr;
+        if (!aiCliComplete(prof, cli_msgs, timeout_s, doc, cerr)) {
+            err = cerr.empty() ? "CLI 调用失败" : cerr;
+            return false;
+        }
+        std::string content;
+        if (doc.contains("choices") && doc["choices"].is_array() && !doc["choices"].empty()) {
+            const json& ch = doc["choices"][0];
+            if (ch.contains("message") && ch["message"].is_object() &&
+                ch["message"].contains("content") && ch["message"]["content"].is_string())
+                content = ch["message"]["content"].get<std::string>();
+        }
+        if (stream && onDelta && !content.empty()) onDelta(content);
+        out = doc;
+        return true;
+    }
+    const std::string& endpoint = prof.endpoint;
+    const std::string& key = prof.key;
+    const std::string& model = prof.model;
+    bool insecure = prof.insecure;
     json req_body;
     req_body["model"] = model;
     req_body["messages"] = messages;
@@ -204,19 +233,18 @@ static bool aiModelSend(const std::string& endpoint, const std::string& key, con
     return true;
 }
 
-static bool aiCallModel(const std::string& endpoint, const std::string& key, const std::string& model,
-                        const json& messages, const json& tools, int max_tokens, double temperature,
-                        int timeout_s, bool insecure, json& out, std::string& err) {
-    return aiModelSend(endpoint, key, model, messages, tools, max_tokens, temperature, timeout_s,
-                       insecure, false, nullptr, out, err);
+static bool aiCallModel(const AiProfile& prof, const json& messages, const json& tools,
+                        int max_tokens, double temperature, int timeout_s, json& out,
+                        std::string& err) {
+    return aiModelSend(prof, messages, tools, max_tokens, temperature, timeout_s, false, nullptr,
+                       out, err);
 }
 
 // 供表单辅助等模块复用：不挂工具的一次性调用。
-bool aiModelJson(const std::string& endpoint, const std::string& key, const std::string& model,
-                 const json& messages, int max_tokens, double temperature, int timeout_s,
-                 bool insecure, json& out, std::string& err) {
-    return aiModelSend(endpoint, key, model, messages, json::array(), max_tokens, temperature,
-                       timeout_s, insecure, false, nullptr, out, err);
+bool aiModelJson(const AiProfile& prof, const json& messages, int max_tokens, double temperature,
+                 int timeout_s, json& out, std::string& err) {
+    return aiModelSend(prof, messages, json::array(), max_tokens, temperature, timeout_s, false,
+                       nullptr, out, err);
 }
 
 static bool aiBlank(const std::string& s) {
@@ -392,9 +420,7 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
         apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, prof.missing());
         return (int)ctx->response->status_code;
     }
-    std::string endpoint = prof.endpoint;
-    std::string model = prof.model;
-    std::string key = prof.key;
+    std::string model = prof.model.empty() ? prof.provider : prof.model;
 
     json req = json::parse(ctx->body(), nullptr, false);
     if (req.is_discarded() || !req.is_object() || !req.contains("messages") ||
@@ -451,7 +477,6 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
     int max_tokens = 2048;
     int timeout_s = 90;
     int max_rounds = kMaxToolRounds;
-    bool insecure = prof.insecure;
     double temperature = 0.3;
 
     // 流式：只有 HTTP/1 连接能分块写（h2 的 SSE 在 libhv 里没实现），
@@ -468,8 +493,8 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
         ctx->response->headers["Connection"] = "close";
     }
 
-    if (!d.spawn([d, ctx, msgs, endpoint, model, key, max_tokens, timeout_s, max_rounds,
-             temperature, insecure, devid, actor, session_id, subject, user_text,
+    if (!d.spawn([d, ctx, msgs, model, max_tokens, timeout_s, max_rounds,
+             temperature, prof, devid, actor, session_id, subject, user_text,
              stream_ok]() {
       long long sid = session_id;
       // 帧一律在 IO 线程写；这里只投递
@@ -553,8 +578,7 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
             bmsgs.push_back(bm);
             json bdoc;
             std::string berr;
-            if (aiCallModel(endpoint, key, model, bmsgs, json::array(), 900, 0.2, 20, insecure,
-                            bdoc, berr)) {
+            if (aiCallModel(prof, bmsgs, json::array(), 900, 0.2, 20, bdoc, berr)) {
                 std::string bt;
                 if (bdoc.contains("choices") && bdoc["choices"].is_array() &&
                     !bdoc["choices"].empty() && bdoc["choices"][0].contains("message")) {
@@ -657,11 +681,11 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
                              std::string& e) {
             emitStatus("thinking", std::string(), json::object());
             if (!sse) {
-                return aiCallModel(endpoint, key, model, msgs_in, tools_in, max_tokens, temperature,
-                                   timeout_s, insecure, doc, e);
+                return aiCallModel(prof, msgs_in, tools_in, max_tokens, temperature,
+                                   timeout_s, doc, e);
             }
-            return aiModelSend(endpoint, key, model, msgs_in, tools_in, max_tokens, temperature,
-                               timeout_s, insecure, true,
+            return aiModelSend(prof, msgs_in, tools_in, max_tokens, temperature,
+                               timeout_s, true,
                                [&](const std::string& piece) {
                                    if (sse->closed()) return;
                                    streamed += piece;
@@ -950,12 +974,8 @@ int handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, prof.missing());
         return (int)ctx->response->status_code;
     }
-    std::string endpoint = prof.endpoint;
-    std::string model = prof.model;
-    std::string key = prof.key;
-    bool insecure = prof.insecure;
     int timeout_s = 90;
-    if (!d.spawn([d, ctx, endpoint, model, key, insecure, timeout_s, prof]() {
+    if (!d.spawn([d, ctx, timeout_s, prof]() {
         json messages = json::array();
         json m;
         m["role"] = "user";
@@ -964,16 +984,16 @@ int handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx) {
         auto t0 = std::chrono::steady_clock::now();
         json doc;
         std::string err;
-        bool ok = aiCallModel(endpoint, key, model, messages, json::array(), 32, 0, timeout_s,
-                              insecure, doc, err);
+        bool ok = aiCallModel(prof, messages, json::array(), 32, 0, timeout_s, doc, err);
         long long ms = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
                            std::chrono::steady_clock::now() - t0)
                            .count();
         json resp;
         resp["ok"] = ok;
         resp["provider"] = prof.provider;
-        resp["endpoint"] = endpoint;
-        resp["model"] = model;
+        resp["endpoint"] = prof.endpoint;
+        resp["model"] = prof.model;
+        resp["command"] = prof.cli_command;
         resp["latency_ms"] = ms;
         if (!ok) {
             resp["error"] = err;

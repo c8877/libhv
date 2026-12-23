@@ -488,6 +488,9 @@ API Token › 新建、接入账号 › 新建、接入 Token › 新建、设�
 
 模型配置按账号隔离：在「AI 助手 → 更多 → 模型设置」选服务商（DeepSeek / Kimi / OpenAI /
 通义 / GLM / 本地 Ollama / 自定义网关）、确认模型名、贴 API Key、点「测试连接」。
+也可以用 CLI 提供方（`cli-codebuddy` / `cli-kimi` / `cli-deepseek` / `cli`）：不需要 API Key，
+relay 起子进程执行本机 `codebuddy-code` / `kimi` / `deepseek-harness`（或自定义命令），
+把提示词作为单次非交互请求传入并解析输出；可用「CLI 命令」覆盖可执行文件路径或命令名。
 API Key 只写 relay 本机 `<admin.db 同目录>/ai/<账号>.key`（0600），不进数据库、不回显。
 
 历史会话每轮自动落库、**永久保留**（只有手动删除才消失），按账号隔离；「历史」列出最近

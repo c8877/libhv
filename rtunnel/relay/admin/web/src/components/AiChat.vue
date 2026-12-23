@@ -3,7 +3,7 @@
     <div class="panel-head">
       <h2>AI 助手</h2>
       <el-tag v-if="cfg" size="small" :type="cfg.ready ? 'success' : 'warning'">
-        {{ cfg.ready ? (providerLabel(cfg.provider) + ' · ' + cfg.model) : '未配置' }}
+        {{ cfg.ready ? (providerLabel(cfg.provider) + ' · ' + (cfg.model || cfg.command || '')) : '未配置' }}
       </el-tag>
       <span class="spacer" />
       <el-select v-model="devid" clearable filterable placeholder="设备上下文（可选）"
@@ -31,7 +31,7 @@
       <el-alert type="warning" :closable="false" show-icon>
         <template #title>还不能对话：{{ cfg.subject ? '这个账号还没配好模型' : '读不到账号信息' }}</template>
         <div class="setup-text">
-          选一家服务商、贴一个 API Key 就能用，模型名有默认值。
+          选一家服务商贴 API Key，或选 CLI 提供方直接调用本机命令行工具。
           配置只属于你自己的账号，别人登录看到的是他自己那份。
         </div>
         <el-button size="small" type="primary" @click="openSetup">去配置</el-button>
@@ -191,10 +191,10 @@
           </el-select>
         </el-form-item>
         <el-form-item label="模型" prop="model">
-          <el-input v-model="form.model" placeholder="选服务商后自动填默认，可改" maxlength="128" />
+          <el-input v-model="form.model" :placeholder="isCli ? '可留空使用 CLI 默认模型，也可填模型名' : '选服务商后自动填默认，可改'" maxlength="128" />
           <div v-if="providerHint" class="muted hint">{{ providerHint }}</div>
         </el-form-item>
-        <el-form-item label="API Key">
+        <el-form-item v-if="!isCli" label="API Key">
           <el-input v-model="form.key" type="password" show-password maxlength="512"
                     :placeholder="keyPlaceholder" />
           <div class="muted hint">
@@ -207,15 +207,19 @@
         </el-form-item>
         <el-form-item label=" ">
           <el-button text type="primary" @click="showAdv = !showAdv">
-            {{ showAdv ? '收起高级' : '高级（接口地址 / 自签证书）' }}
+            {{ showAdv ? '收起高级' : (isCli ? '高级（CLI 命令路径）' : '高级（接口地址 / 自签证书）') }}
           </el-button>
         </el-form-item>
         <template v-if="showAdv">
-          <el-form-item label="接口地址">
+          <el-form-item :label="isCli ? 'CLI 命令' : '接口地址'">
             <el-input v-model="form.endpoint" :placeholder="autoEndpoint" maxlength="300" />
-            <div class="muted hint">留空使用服务商默认地址；自建网关填完整的 <code>…/v1</code>。</div>
+            <div v-if="isCli" class="muted hint">
+              留空使用默认命令 <code>{{ curProvider.command || '（自定义 CLI 需填写）' }}</code>；
+              可填完整路径或 PATH 里的命令名。
+            </div>
+            <div v-else class="muted hint">留空使用服务商默认地址；自建网关填完整的 <code>…/v1</code>。</div>
           </el-form-item>
-          <el-form-item label="证书">
+          <el-form-item v-if="!isCli" label="证书">
             <el-checkbox v-model="form.insecure">跳过 TLS 证书校验（仅内网自签证书）</el-checkbox>
           </el-form-item>
         </template>
@@ -230,7 +234,7 @@
       </div>
 
       <template #footer>
-        <el-button v-if="cfg && cfg.key_set" text @click="clearKey">清除密钥</el-button>
+        <el-button v-if="cfg && cfg.key_set && !isCli" text @click="clearKey">清除密钥</el-button>
         <span class="spacer" />
         <el-button :loading="testing" @click="testConn">测试连接</el-button>
         <el-button @click="setupDlg = false">取消</el-button>
@@ -293,13 +297,18 @@ const testing = ref(false)
 const test = ref(null)
 const form = reactive({ provider: 'deepseek', model: '', key: '', endpoint: '', insecure: false })
 const setupFormRef = ref(null)
-const setupRules = {
-  model: [{ required: true, whitespace: true, message: '请填写模型名', trigger: 'blur' }],
-}
 
 const providers = computed(() => (cfg.value && cfg.value.providers) || [])
 const curProvider = computed(() => providers.value.find((p) => p.key === form.provider) || {})
-const autoEndpoint = computed(() => curProvider.value.endpoint || '完整的 …/v1 地址')
+const isCli = computed(() => curProvider.value.kind === 'cli')
+const setupRules = computed(() => ({
+  model: isCli.value
+    ? []
+    : [{ required: true, whitespace: true, message: '请填写模型名', trigger: 'blur' }],
+}))
+const autoEndpoint = computed(() => isCli.value
+  ? (curProvider.value.command || '可执行文件路径或命令名')
+  : (curProvider.value.endpoint || '完整的 …/v1 地址'))
 const providerHint = computed(() => curProvider.value.hint || '')
 
 function providerLabel(key) {
@@ -327,7 +336,7 @@ function openSetup() {
   form.insecure = !!c.insecure
   // 有配置时高级区默认收起；自定义厂商或地址不是预置值时展开，否则用户看不到地址栏
   const def = providers.value.find((p) => p.key === form.provider)
-  showAdv.value = form.provider === 'custom' || (!!def && !!def.endpoint && c.endpoint !== def.endpoint)
+  showAdv.value = form.provider === 'custom' || (!!def && (def.kind === 'cli' || (!!def.endpoint && c.endpoint !== def.endpoint)))
   test.value = null
   setupDlg.value = true
 }
@@ -337,7 +346,7 @@ function onProvider() {
   // 换服务商时把模型名带回默认值，避免留着上一家的模型名
   form.model = p.model || ''
   form.endpoint = ''
-  if (p.key === 'custom') showAdv.value = true
+  if (p.key === 'custom' || p.kind === 'cli') showAdv.value = true
   test.value = null
 }
 
@@ -374,16 +383,14 @@ async function testConn() {
   test.value = null
   try {
     // 先用当前表单值落库，测试才有意义（否则测的是旧配置）
-    if (form.key.trim() || form.model.trim()) {
-      const body = { provider: form.provider, model: form.model.trim(), insecure: !!form.insecure }
-      const ep = form.endpoint.trim()
-      if (ep && ep !== curProvider.value.endpoint) body.endpoint = ep
-      if (form.key.trim()) {
-        await Api.put('/api/v1/ai/key', { key: form.key.trim() })
-        form.key = ''
-      }
-      cfg.value = await Api.put('/api/v1/ai/config', body)
+    const body = { provider: form.provider, model: form.model.trim(), insecure: !!form.insecure }
+    const ep = form.endpoint.trim()
+    if (ep && ep !== curProvider.value.endpoint) body.endpoint = ep
+    if (form.key.trim()) {
+      await Api.put('/api/v1/ai/key', { key: form.key.trim() })
+      form.key = ''
     }
+    cfg.value = await Api.put('/api/v1/ai/config', body)
     test.value = await Api.post('/api/v1/ai/test', {})
   } catch (e) {
     test.value = { ok: false, error: e.message || '测试失败' }

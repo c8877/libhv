@@ -761,6 +761,70 @@ def main():
               (r.status, r.body[:200]))
         adm.req("PUT", "/api/v1/ai/config", {"model": "fake-model"}, headers=bearer(atk_root))
 
+        # 8.5.1) CLI provider：子进程执行 + 提示词/输出解析
+        cli_dir = os.path.join(LOG, "cli")
+        os.makedirs(cli_dir, exist_ok=True)
+        cli_args_file = os.path.join(cli_dir, "args.txt")
+        cli_payload_file = os.path.join(cli_dir, "payload.json")
+        cli_path = os.path.join(cli_dir, "fake-cli.py")
+        cli_payload = {
+            "summary": "CLI 生成日志插件方案",
+            "notes": ["来自 fake CLI 子进程"],
+            "spec": mk_spec(pid="cli-log-viewer", kind="agent", plugin_type=ptype, category=cat),
+        }
+        with open(cli_payload_file, "w") as f:
+            f.write(json.dumps(cli_payload, ensure_ascii=False))
+        with open(cli_path, "w") as f:
+            f.write("#!/usr/bin/env python3\n"
+                    "import sys\n"
+                    "with open(%r, 'w') as f:\n"
+                    "    f.write('\\n'.join(sys.argv[1:]))\n"
+                    "with open(%r) as f:\n"
+                    "    print(f.read())\n" % (cli_args_file, cli_payload_file))
+        os.chmod(cli_path, 0o755)
+        # CLI 不需要 API Key：先清掉密钥，配置仍需 ready
+        r = adm.req("DELETE", "/api/v1/ai/key", headers=bearer(atk_root))
+        check("CLI clear key", r.status == 200, (r.status, r.body[:160]))
+        r = adm.req("PUT", "/api/v1/ai/config", {"provider": "cli", "endpoint": cli_path, "model": ""},
+                    headers=bearer(atk_root))
+        cj = (r.json or {}).get("data") or r.json or {}
+        check("CLI config saved ready without key", r.status == 200 and cj.get("ready") is True and
+              cj.get("kind") == "cli" and cj.get("command") == cli_path,
+              (r.status, r.body[:240]))
+        provs = {x.get("key"): x for x in (cj.get("providers") or []) if isinstance(x, dict)}
+        check("CLI providers catalog", all(k in provs and provs[k].get("kind") == "cli" and
+              provs[k].get("requires_key") is False for k in ("cli-codebuddy", "cli-kimi", "cli-deepseek", "cli")),
+              str({k: provs.get(k) for k in ("cli-codebuddy", "cli-kimi", "cli-deepseek", "cli")}))
+        r = adm.req("PUT", "/api/v1/ai/config", {"provider": "cli", "endpoint": "", "model": ""},
+                    headers=bearer(atk_root))
+        check("CLI custom empty command rejected", r.status == 400, (r.status, r.body[:200]))
+        r = ai_call({"mode": "generate", "intent": "CLI 生成日志插件"})
+        aj = r.json or {}
+        adata = aj.get("data", {})
+        check("CLI AI generate 200", r.status == 200 and aj.get("ok") is True and
+              aj.get("model") == "cli" and adata.get("summary") == "CLI 生成日志插件方案" and
+              (adata.get("spec") or {}).get("plugin", {}).get("id") == "cli-log-viewer",
+              (r.status, r.body[:300]))
+        try:
+            cli_args = open(cli_args_file).read()
+        except Exception:
+            cli_args = ""
+        check("CLI prompt passed via -p", "-p" in cli_args.split("\n") and "CLI 生成日志插件" in cli_args,
+              cli_args[:200])
+        # 不存在的命令：502 且错误可读
+        r = adm.req("PUT", "/api/v1/ai/config",
+                    {"provider": "cli", "endpoint": "/nonexistent/rtunnel-cli-xyz", "model": ""},
+                    headers=bearer(atk_root))
+        check("CLI missing command config saves", r.status == 200, (r.status, r.body[:160]))
+        r = ai_call({"mode": "generate", "intent": "CLI 生成日志插件"})
+        check("CLI missing command -> 502", r.status == 502 and "无法启动 CLI 命令" in (r.body or ""),
+              (r.status, r.body[:200]))
+        # 恢复 HTTP 模型配置
+        r = adm.req("PUT", "/api/v1/ai/config", {
+            "provider": "custom", "endpoint": "http://127.0.0.1:%d/v1" % model_port, "model": "fake-model",
+        }, headers=bearer(atk_root))
+        adm.req("PUT", "/api/v1/ai/key", {"key": "sk-ide-test-123456"}, headers=bearer(atk_root))
+
 
         # 8.6) 开发历史：自动记录/批量追加/差异/回放快照/去重/权限/分页/级联删除
         hspec = mk_spec(plugin_type=ptype, category=cat)

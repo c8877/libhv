@@ -203,7 +203,8 @@
   `--plugin-dir` 默认 `~/.rtunnel/plugins`）。切换宿主自动套用默认元数据并关闭非 agent 的
   `root_call`/`stream`。
 - AI 辅助开发：顶部卡片输入自然语言需求（3 条示例），「AI 生成完整方案」调用
-  `POST /api/v1/plugin-ide/ai`（复用当前账号的模型配置，后端把启用字典/宿主能力当上下文，
+  `POST /api/v1/plugin-ide/ai`（复用当前账号的模型配置，既支持 OpenAI 兼容接口也支持
+  CLI 提供方 `cli-codebuddy`/`cli-kimi`/`cli-deepseek`/`cli` 子进程调用，后端把启用字典/宿主能力当上下文，
   强制过 IDE 校验且失败带原因重试一次），成功回填 5 步表单并展示摘要/假设说明/方案提示，
   点「查看生成预览」直达结果；「AI 完善当前草稿」基于现有 spec 增改，已有草稿重新生成先确认
   覆盖；AI 只回填不保存草稿，需要 `plugin.read`+`ai.chat` 且已配置模型（未配置 503、方案仍

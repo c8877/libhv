@@ -321,14 +321,11 @@ int handleIdeAi(const AdminDeps& d, const HttpContextPtr& ctx) {
         json{{"role", "system"}, {"content", ideAiSystemPrompt()}},
         json{{"role", "user"}, {"content", ideAiDump(payload)}},
     });
-    std::string endpoint = prof.endpoint;
-    std::string model = prof.model;
-    std::string key = prof.key;
-    bool insecure = prof.insecure;
+    std::string model = prof.model.empty() ? prof.provider : prof.model;
     std::string actor = currentActorLabel();
     if (actor.empty()) actor = "anonymous";
 
-    if (!d.spawn([d, ctx, endpoint, key, model, insecure, messages, mode, taxCopy, actor, kindHint, current]() {
+    if (!d.spawn([d, ctx, prof, model, messages, mode, taxCopy, actor, kindHint, current]() {
             json msgs = messages;
             int maxTok = 6144;
             json finalSpec = json::object(), finalAnalysis = json::object(), finalOut = json::object();
@@ -337,7 +334,7 @@ int handleIdeAi(const AdminDeps& d, const HttpContextPtr& ctx) {
             for (int attempt = 0; attempt < 2 && !got; ++attempt) {
                 json doc;
                 std::string err;
-                if (!aiModelJson(endpoint, key, model, msgs, maxTok, 0.2, 120, insecure, doc, err)) {
+                if (!aiModelJson(prof, msgs, maxTok, 0.2, 120, doc, err)) {
                     json resp;
                     resp["error"] = err;
                     sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY, ideAiDump(resp));

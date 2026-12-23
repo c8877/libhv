@@ -163,6 +163,7 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_common.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_tools.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_chat.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ai/ai_cli.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_assist.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_forms.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_form_rules.cpp

@@ -242,15 +242,12 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
     usr["content"] = payload.dump(-1, ' ', false, json::error_handler_t::replace);
     json messages = json::array({sys, usr});
 
-    std::string endpoint = prof.endpoint;
-    std::string model = prof.model;
-    std::string key = prof.key;
-    bool insecure = prof.insecure;
+    std::string model = prof.model.empty() ? prof.provider : prof.model;
     std::string actor = currentActorLabel();
     if (actor.empty()) actor = "anonymous";
 
     const bool evalCall = !ctx->header("X-AI-Eval").empty();
-    if (!d.spawn([d, ctx, endpoint, model, key, insecure, messages, fields, focus, focusDefs, focusLabel,
+    if (!d.spawn([d, ctx, prof, model, messages, fields, focus, focusDefs, focusLabel,
              fieldMode, page, action, actor, form_key, values, context, evalCall]() {
         json msgs = messages;
         json bestOpts = json::array();
@@ -269,7 +266,7 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         for (int attempt = 0; attempt < 2 && !have; ++attempt) {
             json doc;
             std::string err;
-            if (!aiModelJson(endpoint, key, model, msgs, maxTok, 0.2, 90, insecure, doc, err)) {
+            if (!aiModelJson(prof, msgs, maxTok, 0.2, 90, doc, err)) {
                 json resp;
                 resp["error"] = err;
                 sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY,

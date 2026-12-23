@@ -324,7 +324,7 @@ export const DOCS = [
     group: 'sys', method: 'GET', path: '/api/v1/ai/config', minRole: 'operator',
     summary: '本账号的模型配置（不含密钥内容）',
     note: '需要 ai.chat。配置按账号隔离：每个账号一份，别人的配置和密钥你看不到也用不到。'
-      + '返回 provider/model/endpoint/key_set/ready，以及 providers 预置清单（前端下拉用）',
+      + '返回 provider/model/endpoint/key_set/ready/kind/command，以及 providers 预置清单（含 kind=http|cli、command）',
     curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/ai/config"`,
     resp: `{ "subject": "u-3", "provider": "deepseek", "endpoint": "https://api.deepseek.com/v1", "model": "deepseek-chat", "key_set": true, "key_hint": "sk-…abcd", "ready": true, "insecure": false, "tools": 9, "providers": [{ "key": "deepseek", "label": "DeepSeek", "endpoint": "https://api.deepseek.com/v1", "model": "deepseek-chat" }] }`,
   },
@@ -332,13 +332,13 @@ export const DOCS = [
     group: 'sys', method: 'PUT', path: '/api/v1/ai/config', minRole: 'operator',
     summary: '保存本账号的模型配置',
     params: [
-      { name: 'provider', in: 'body', desc: 'deepseek / moonshot / openai / qwen / zhipu / ollama / custom' },
-      { name: 'model', in: 'body', desc: '模型名；不传时用该服务商的默认值' },
-      { name: 'endpoint', in: 'body', desc: '可选：覆盖服务商默认地址（自定义网关时必填）' },
+      { name: 'provider', in: 'body', desc: 'deepseek / moonshot / openai / qwen / zhipu / ollama / custom，或 CLI 提供方 cli-codebuddy / cli-kimi / cli-deepseek / cli' },
+      { name: 'model', in: 'body', desc: '模型名；不传时用该服务商的默认值（CLI 提供方可留空）' },
+      { name: 'endpoint', in: 'body', desc: 'HTTP 时覆盖服务商默认地址（自定义网关必填）；CLI 时是可执行文件路径/命令名覆盖' },
       { name: 'insecure', in: 'body', desc: '可选：跳过 TLS 证书校验（内网自签）' },
     ],
     note: '需要 ai.chat。只影响调用者自己的账号；采样参数（max_tokens/temperature/超时/轮次）'
-      + '固定在服务端，不作为配置项暴露',
+      + '固定在服务端，不作为配置项暴露。CLI 提供方走子进程执行（codebuddy-code / kimi / deepseek-harness / 自定义），不需要 API Key',
     body: `{ "provider": "deepseek", "model": "deepseek-chat" }`,
     curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \
      -d '{"provider":"deepseek","model":"deepseek-chat"}' "$RT/api/v1/ai/config"`,
@@ -802,7 +802,7 @@ export const DOCS = [
     group: 'sys', method: 'GET', path: '/api/v1/ai/config', minRole: 'operator',
     summary: '本账号的模型配置（不含密钥内容）',
     note: '需要 ai.chat。配置按账号隔离：每个账号一份，别人的配置和密钥你看不到也用不到。'
-      + '返回 provider/model/endpoint/key_set/ready，以及 providers 预置清单（前端下拉用）',
+      + '返回 provider/model/endpoint/key_set/ready/kind/command，以及 providers 预置清单（含 kind=http|cli、command）',
     curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/ai/config"`,
     resp: `{ "subject": "u-3", "provider": "deepseek", "endpoint": "https://api.deepseek.com/v1", "model": "deepseek-chat", "key_set": true, "key_hint": "sk-…abcd", "ready": true, "insecure": false, "tools": 9, "providers": [{ "key": "deepseek", "label": "DeepSeek", "endpoint": "https://api.deepseek.com/v1", "model": "deepseek-chat" }] }`,
   },
@@ -810,13 +810,13 @@ export const DOCS = [
     group: 'sys', method: 'PUT', path: '/api/v1/ai/config', minRole: 'operator',
     summary: '保存本账号的模型配置',
     params: [
-      { name: 'provider', in: 'body', desc: 'deepseek / moonshot / openai / qwen / zhipu / ollama / custom' },
-      { name: 'model', in: 'body', desc: '模型名；不传时用该服务商的默认值' },
-      { name: 'endpoint', in: 'body', desc: '可选：覆盖服务商默认地址（自定义网关时必填）' },
+      { name: 'provider', in: 'body', desc: 'deepseek / moonshot / openai / qwen / zhipu / ollama / custom，或 CLI 提供方 cli-codebuddy / cli-kimi / cli-deepseek / cli' },
+      { name: 'model', in: 'body', desc: '模型名；不传时用该服务商的默认值（CLI 提供方可留空）' },
+      { name: 'endpoint', in: 'body', desc: 'HTTP 时覆盖服务商默认地址（自定义网关必填）；CLI 时是可执行文件路径/命令名覆盖' },
       { name: 'insecure', in: 'body', desc: '可选：跳过 TLS 证书校验（内网自签）' },
     ],
     note: '需要 ai.chat。只影响调用者自己的账号；采样参数（max_tokens/temperature/超时/轮次）'
-      + '固定在服务端，不作为配置项暴露',
+      + '固定在服务端，不作为配置项暴露。CLI 提供方走子进程执行（codebuddy-code / kimi / deepseek-harness / 自定义），不需要 API Key',
     body: `{ "provider": "deepseek", "model": "deepseek-chat" }`,
     curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \
      -d '{"provider":"deepseek","model":"deepseek-chat"}' "$RT/api/v1/ai/config"`,

@@ -84,17 +84,29 @@ bool aiCan(const AiActor& a, const char* key) {
 
 const ProviderDef kProviders[] = {
     {"deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat",
-     "官方直连；模型可填 deepseek-chat / deepseek-reasoner"},
+     "官方直连；模型可填 deepseek-chat / deepseek-reasoner", "http", ""},
     {"moonshot", "Kimi（月之暗面）", "https://api.moonshot.cn/v1", "moonshot-v1-8k",
-     "每月有免费额度，长文本便宜"},
-    {"openai", "OpenAI", "https://api.openai.com/v1", "gpt-4o-mini", "需要可访问 api.openai.com"},
+     "每月有免费额度，长文本便宜", "http", ""},
+    {"openai", "OpenAI", "https://api.openai.com/v1", "gpt-4o-mini", "需要可访问 api.openai.com",
+     "http", ""},
     {"qwen", "通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus",
-     "阿里云百炼的 OpenAI 兼容地址"},
+     "阿里云百炼的 OpenAI 兼容地址", "http", ""},
     {"zhipu", "智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4-flash",
-     "glm-4-flash 免费，适合日常问答"},
+     "glm-4-flash 免费，适合日常问答", "http", ""},
     {"ollama", "本地 Ollama", "http://127.0.0.1:11434/v1", "qwen2.5:7b",
-     "本机/内网跑模型，密钥随便填一个非空值"},
-    {"custom", "自定义 / 网关", "", "", "填完整的 .../v1 地址和模型名（如 deepseek-v4.1-flash）"},
+     "本机/内网跑模型，密钥随便填一个非空值", "http", ""},
+    {"custom", "自定义 / 网关", "", "", "填完整的 .../v1 地址和模型名（如 deepseek-v4.1-flash）",
+     "http", ""},
+    {"cli-codebuddy", "CodeBuddy CLI（codebuddy-code）", "", "",
+     "子进程调用本机 codebuddy-code --print 生成；不需要 API Key，可留空模型用 CLI 默认", "cli",
+     "codebuddy-code"},
+    {"cli-kimi", "Kimi CLI（kimi）", "", "",
+     "子进程调用本机 kimi --prompt 生成；不需要 API Key，可留空模型用 CLI 默认", "cli", "kimi"},
+    {"cli-deepseek", "DeepSeek Harness CLI", "", "",
+     "子进程调用本机 deepseek-harness -p 生成；不需要 API Key", "cli", "deepseek-harness"},
+    {"cli", "自定义 CLI", "", "",
+     "endpoint 填可执行文件路径或命令名（PATH 里能找到），按 -p <prompt> 调用；可留空模型与 Key",
+     "cli", ""},
 };
 
 const ProviderDef* findProvider(const std::string& key) {
@@ -112,6 +124,9 @@ json providerCatalog() {
         o["endpoint"] = p.endpoint;
         o["model"] = p.model;
         o["hint"] = p.hint;
+        o["kind"] = p.kind;
+        o["command"] = p.command;
+        o["requires_key"] = std::string(p.kind) == "http";
         arr.push_back(o);
     }
     return arr;
@@ -134,6 +149,14 @@ AiProfile loadAiProfile(AdminDb& db, const std::string& db_path, const std::stri
     p.key_updated_ms = j.value("key_updated_ms", (long long)0);
     if (j.contains("advanced") && j["advanced"].is_object())
         p.insecure = j["advanced"].value("insecure", false);
+
+    // CLI 提供方：endpoint 存可执行文件/命令覆盖，留空用服务商默认命令；不需要密钥
+    const ProviderDef* def = findProvider(p.provider);
+    if (def != nullptr && std::string(def->kind) == "cli") {
+        p.is_cli = true;
+        std::string cmd = hv::trim(p.endpoint);
+        p.cli_command = cmd.empty() ? std::string(def->command) : cmd;
+    }
 
     std::string kp = aiKeyPath(db_path, subject);
     p.key = readAiKey(kp);

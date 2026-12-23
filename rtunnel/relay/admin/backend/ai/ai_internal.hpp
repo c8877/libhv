@@ -15,6 +15,8 @@ struct ProviderDef {
     const char* endpoint;
     const char* model;
     const char* hint;
+    const char* kind;      // "http"（OpenAI 兼容接口）或 "cli"（本地子进程）
+    const char* command;   // kind=cli 时默认命令；空表示必须由 endpoint 覆盖
 };
 
 // 每个账号一份模型配置；密钥只在文件里，key 字段仅本进程内使用，不回给接口
@@ -28,12 +30,23 @@ struct AiProfile {
     bool        key_set = false;
     bool        insecure = false;
     bool        saved = false;
+    // kind=cli 的 provider：不要求 endpoint/key，只要求有可执行命令
+    bool        is_cli = false;
+    std::string cli_command;
 
-    // 三项齐了才算可用；缺哪项由调用方给具体提示
-    bool ready() const { return !endpoint.empty() && !model.empty() && key_set; }
+    // HTTP 要求地址/模型/密钥三项齐；CLI 只要求命令非空
+    bool ready() const {
+        if (is_cli) return !cli_command.empty();
+        return !endpoint.empty() && !model.empty() && key_set;
+    }
 
     // 缺什么就说缺什么，不要笼统地报“配置不完整”
     std::string missing() const {
+        if (is_cli) {
+            if (cli_command.empty())
+                return "还没配置 CLI 命令：请在「AI 助手 → 模型设置」里填写可执行文件路径";
+            return std::string();
+        }
         if (endpoint.empty()) return "还没配置模型：请在「AI 助手 → 模型设置」里选一家服务商";
         if (model.empty()) return "还没填模型名：请在「AI 助手 → 模型设置」里补上";
         if (!key_set) return "还没填 API Key：请在「AI 助手 → 模型设置」里保存密钥";
@@ -75,6 +88,11 @@ std::string aiValidateSuggestion(const std::string& form_key, const nlohmann::js
                                  const nlohmann::json& context);
 
 // 单次纯文本补全（不带工具）：表单辅助这类“给一段 JSON 就回来”的调用用它。
-bool aiModelJson(const std::string& endpoint, const std::string& key, const std::string& model,
-                 const nlohmann::json& messages, int max_tokens, double temperature,
-                 int timeout_s, bool insecure, nlohmann::json& out, std::string& err);
+// HTTP 与 CLI 两种 provider 共用这一入口，按 prof.is_cli 分流。
+bool aiModelJson(const AiProfile& prof, const nlohmann::json& messages,
+                 int max_tokens, double temperature, int timeout_s,
+                 nlohmann::json& out, std::string& err);
+
+// CLI provider 执行：拼提示词 → 启动子进程 → 解析输出 → 组装 choices[0].message
+bool aiCliComplete(const AiProfile& prof, const nlohmann::json& messages, int timeout_s,
+                   nlohmann::json& out, std::string& err);
