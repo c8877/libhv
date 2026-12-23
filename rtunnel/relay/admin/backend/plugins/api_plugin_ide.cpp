@@ -103,6 +103,18 @@ json parseIdeJson(const std::string& text) {
     return j.is_discarded() || !j.is_object() ? json::object() : j;
 }
 
+// refine 时模型只返回变更字段即可，缺省字段沿用当前 spec（含嵌套对象），避免重写整份界面与描述。
+void fillSpecFromCurrent(json& raw, const json& cur) {
+    if (!raw.is_object() || !cur.is_object()) return;
+    for (auto it = cur.begin(); it != cur.end(); ++it) {
+        if (!raw.contains(it.key()) || raw[it.key()].is_null()) {
+            raw[it.key()] = it.value();
+        } else if (raw[it.key()].is_object() && it.value().is_object()) {
+            fillSpecFromCurrent(raw[it.key()], it.value());
+        }
+    }
+}
+
 std::string ideAiDump(const json& j) {
     return j.dump(-1, ' ', false, json::error_handler_t::replace);
 }
@@ -215,6 +227,7 @@ std::string ideAiSystemPrompt() {
         "8. mode=generate：按 intent 全新设计；kind_hint 只是倾向，需求明显更适合其他宿主时可以调整，并在 notes 说明。\n"
         "9. mode=refine：以 current_spec 为基础按 intent 增改；保留已存在的 id、name、op 名称与正确内容，"
         "不要无故重命名或删除已有功能；补齐缺失字段、修正卡片与 op 绑定不一致、修正字典 key；"
+        "spec 可以只返回需要变更的字段，未返回的字段由服务端沿用 current_spec（要改源码必须返回 spec.source）。"
         "若 intent 为空则完善草稿（补全需求/验证/缺失界面，修正不一致）。\n"
         "10. 宁简勿滥：不要为凑数添加无意义 op 或卡片；所有内容要适合直接落入表单供人继续编辑。";
 }
@@ -375,6 +388,9 @@ int handleIdeAi(const AdminDeps& d, const HttpContextPtr& ctx) {
                         continue;
                     }
                     break;
+                }
+                if (mode == "refine" && rawSpec.is_object() && current.is_object()) {
+                    fillSpecFromCurrent(rawSpec, current);
                 }
                 if (mode == "refine" && rawSpec.is_object() && current.is_object() &&
                     current.contains("source") && current["source"].is_string() &&
