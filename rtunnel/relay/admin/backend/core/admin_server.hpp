@@ -41,7 +41,11 @@ std::string certsJson(const AdminDeps& d);
 class AdminServer {
 public:
     explicit AdminServer(RelayFacade* relay)
-        : relay_(relay), server_(&service_), core_(std::make_shared<AdminCore>()) {}
+        : relay_(relay), server_(&service_), core_(std::make_shared<AdminCore>()) {
+        // 异步 AI 请求会经设备插件跑 CLI，单次最多 120s、失败重试后可达数分钟；
+        // libhv 默认 75s keepalive 会在响应发出前断开连接，长请求至少要覆盖重试窗口。
+        service_.keepalive_timeout = 300000;
+    }
 
     int  start(const AdminConfig& cfg);
     void stop();

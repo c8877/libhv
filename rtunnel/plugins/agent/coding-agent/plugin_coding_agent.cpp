@@ -32,10 +32,10 @@ namespace {
 const int kMaxTimeoutMs = 115000;
 const int kDefaultTimeoutMs = 60000;
 const size_t kMaxPromptBytes = 256 * 1024;
-const size_t kDefaultMaxOutputBytes = 12000;
-const size_t kMaxOutputBytes = 16000;
+const size_t kDefaultMaxOutputBytes = 65536;
+const size_t kMaxOutputBytes = 65536;
 const size_t kMaxCaptureBytes = 2 * 1024 * 1024;
-const size_t kMaxResultJsonBytes = 22000;
+const size_t kMaxResultJsonBytes = 180 * 1024;
 
 std::string g_data_dir;
 std::mutex g_mu;
@@ -1378,6 +1378,15 @@ json doConfigSet(const json& p) {
         if (tms < 500) tms = 500;
         if (tms > kMaxTimeoutMs) tms = kMaxTimeoutMs;
         a.timeout_ms = (int)tms;
+        any = true;
+    }
+    long long max_out = 0;
+    bool hmax = false;
+    if (!optInt(p, "max_output_bytes", max_out, hmax, e)) return failJson(e);
+    if (hmax) {
+        if (max_out < 512) max_out = 512;
+        if (max_out > (long long)kMaxOutputBytes) max_out = (long long)kMaxOutputBytes;
+        cfg.max_output_bytes = (size_t)max_out;
         any = true;
     }
     if (!any) return failJson("没有可保存的字段");
