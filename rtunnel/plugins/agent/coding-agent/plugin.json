@@ -1,0 +1,28 @@
+{
+  "schema": 2,
+  "id": "coding-agent",
+  "kind": "agent",
+  "name": "编程 Agent",
+  "version": "1.0.0",
+  "arch": "all",
+  "description": "在设备上执行编程 CLI（codebuddy-code / kimi / deepseek-harness / dsh 或自定义包装器），供管理台 AI 助手与插件 IDE 经 agent-plugin provider 调用",
+  "publisher": "official",
+  "type": "tool",
+  "category": "other",
+  "tags": [
+    "ai",
+    "coding-agent",
+    "cli"
+  ],
+  "keywords": [
+    "ai",
+    "coding",
+    "agent",
+    "cli",
+    "provider"
+  ],
+  "license": "BSD-3-Clause",
+  "host_min": "1.6.0",
+  "default_enabled": true,
+  "changelog": "首次发布：探测/配置/执行设备端编程 Agent（codebuddy-code/kimi/deepseek-harness/dsh/自定义），支持参数模板、env、超时、输出解析与截断；ABI 3 / kind=agent 插件"
+}

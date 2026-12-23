@@ -48,8 +48,13 @@ std::string valueText(const json& v) {
 }  // namespace
 
 int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
-    std::string subject = aiSubject(currentActorSnapshot());
+    AdminActor cur = currentActorSnapshot();
+    std::string subject = aiSubject(cur);
     AiProfile prof = loadAiProfile(*d.db, d.cfg->db_path, subject);
+    prof.actor = cur;
+    prof.actor_set = true;
+    prof.actor_label = currentActorLabel();
+    if (prof.actor_label.empty()) prof.actor_label = "anonymous";
     if (!prof.ready()) {
         apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, prof.missing());
         return (int)ctx->response->status_code;
@@ -266,7 +271,7 @@ int handleAiAssist(const AdminDeps& d, const HttpContextPtr& ctx) {
         for (int attempt = 0; attempt < 2 && !have; ++attempt) {
             json doc;
             std::string err;
-            if (!aiModelJson(prof, msgs, maxTok, 0.2, 90, doc, err)) {
+            if (!aiModelJson(d, prof, msgs, maxTok, 0.2, 90, doc, err)) {
                 json resp;
                 resp["error"] = err;
                 sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY,

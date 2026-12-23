@@ -36,10 +36,36 @@ static std::string joinPath(const std::string& base, const char* tail) {
 
 // 调一次模型。stream=true 时按 SSE 解析上游增量，把正文片段交给 onDelta，
 // 最后仍组装成和一次性调用相同的 choices[0].message 形状，调用方无需分支。
-static bool aiModelSend(const AiProfile& prof, const json& messages, const json& tools,
-                        int max_tokens, double temperature, int timeout_s, bool stream,
-                        const std::function<void(const std::string&)>& onDelta, json& out,
-                        std::string& err) {
+static bool aiModelSend(const AdminDeps& d, const AiProfile& prof, const json& messages,
+                        const json& tools, int max_tokens, double temperature, int timeout_s,
+                        bool stream, const std::function<void(const std::string&)>& onDelta,
+                        json& out, std::string& err) {
+    if (prof.is_agent) {
+        json agent_msgs = messages;
+        if (!tools.empty()) {
+            json note = json::object();
+            note["role"] = "system";
+            note["content"] = "本次调用经设备端编程 Agent 插件完成，无法调用平台提供的结构化工具；"
+                              "请基于已有上下文直接回答，不要输出工具调用 JSON。";
+            agent_msgs.push_back(note);
+        }
+        json doc;
+        std::string aerr;
+        if (!aiAgentPluginComplete(d, prof, agent_msgs, timeout_s, doc, aerr)) {
+            err = aerr.empty() ? "Agent 插件调用失败" : aerr;
+            return false;
+        }
+        std::string content;
+        if (doc.contains("choices") && doc["choices"].is_array() && !doc["choices"].empty()) {
+            const json& ch = doc["choices"][0];
+            if (ch.contains("message") && ch["message"].is_object() &&
+                ch["message"].contains("content") && ch["message"]["content"].is_string())
+                content = ch["message"]["content"].get<std::string>();
+        }
+        if (stream && onDelta && !content.empty()) onDelta(content);
+        out = doc;
+        return true;
+    }
     if (prof.is_cli) {
         json cli_msgs = messages;
         if (!tools.empty()) {
@@ -233,17 +259,17 @@ static bool aiModelSend(const AiProfile& prof, const json& messages, const json&
     return true;
 }
 
-static bool aiCallModel(const AiProfile& prof, const json& messages, const json& tools,
-                        int max_tokens, double temperature, int timeout_s, json& out,
-                        std::string& err) {
-    return aiModelSend(prof, messages, tools, max_tokens, temperature, timeout_s, false, nullptr,
+static bool aiCallModel(const AdminDeps& d, const AiProfile& prof, const json& messages,
+                        const json& tools, int max_tokens, double temperature, int timeout_s,
+                        json& out, std::string& err) {
+    return aiModelSend(d, prof, messages, tools, max_tokens, temperature, timeout_s, false, nullptr,
                        out, err);
 }
 
 // 供表单辅助等模块复用：不挂工具的一次性调用。
-bool aiModelJson(const AiProfile& prof, const json& messages, int max_tokens, double temperature,
-                 int timeout_s, json& out, std::string& err) {
-    return aiModelSend(prof, messages, json::array(), max_tokens, temperature, timeout_s, false,
+bool aiModelJson(const AdminDeps& d, const AiProfile& prof, const json& messages, int max_tokens,
+                 double temperature, int timeout_s, json& out, std::string& err) {
+    return aiModelSend(d, prof, messages, json::array(), max_tokens, temperature, timeout_s, false,
                        nullptr, out, err);
 }
 
@@ -440,6 +466,9 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
     actor.perms = cur.perms;
     actor.label = currentActorLabel();
     if (actor.label.empty()) actor.label = "anonymous";
+    prof.actor = cur;
+    prof.actor_set = true;
+    prof.actor_label = actor.label;
 
     // 只接受 user/assistant，防客户端伪造 system 覆盖规则
     json msgs = json::array();
@@ -578,7 +607,7 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
             bmsgs.push_back(bm);
             json bdoc;
             std::string berr;
-            if (aiCallModel(prof, bmsgs, json::array(), 900, 0.2, 20, bdoc, berr)) {
+            if (aiCallModel(d, prof, bmsgs, json::array(), 900, 0.2, 20, bdoc, berr)) {
                 std::string bt;
                 if (bdoc.contains("choices") && bdoc["choices"].is_array() &&
                     !bdoc["choices"].empty() && bdoc["choices"][0].contains("message")) {
@@ -681,10 +710,10 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
                              std::string& e) {
             emitStatus("thinking", std::string(), json::object());
             if (!sse) {
-                return aiCallModel(prof, msgs_in, tools_in, max_tokens, temperature,
+                return aiCallModel(d, prof, msgs_in, tools_in, max_tokens, temperature,
                                    timeout_s, doc, e);
             }
-            return aiModelSend(prof, msgs_in, tools_in, max_tokens, temperature,
+            return aiModelSend(d, prof, msgs_in, tools_in, max_tokens, temperature,
                                timeout_s, true,
                                [&](const std::string& piece) {
                                    if (sse->closed()) return;
@@ -968,12 +997,17 @@ int handleAiChat(const AdminDeps& d, const HttpContextPtr& ctx, const std::strin
 
 
 int handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx) {
-    std::string subject = aiSubject(currentActorSnapshot());
+    AdminActor cur = currentActorSnapshot();
+    std::string subject = aiSubject(cur);
     AiProfile prof = loadAiProfile(*d.db, d.cfg->db_path, subject);
     if (!prof.ready()) {
         apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, prof.missing());
         return (int)ctx->response->status_code;
     }
+    prof.actor = cur;
+    prof.actor_set = true;
+    prof.actor_label = currentActorLabel();
+    if (prof.actor_label.empty()) prof.actor_label = "anonymous";
     int timeout_s = 90;
     if (!d.spawn([d, ctx, timeout_s, prof]() {
         json messages = json::array();
@@ -984,16 +1018,23 @@ int handleAiTest(const AdminDeps& d, const HttpContextPtr& ctx) {
         auto t0 = std::chrono::steady_clock::now();
         json doc;
         std::string err;
-        bool ok = aiCallModel(prof, messages, json::array(), 32, 0, timeout_s, doc, err);
+        bool ok = aiCallModel(d, prof, messages, json::array(), 32, 0, timeout_s, doc, err);
         long long ms = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
                            std::chrono::steady_clock::now() - t0)
                            .count();
         json resp;
         resp["ok"] = ok;
         resp["provider"] = prof.provider;
+        resp["kind"] = prof.is_agent ? "agent" : (prof.is_cli ? "cli" : "http");
         resp["endpoint"] = prof.endpoint;
         resp["model"] = prof.model;
         resp["command"] = prof.cli_command;
+        if (prof.is_agent) {
+            resp["agent_devid"] = prof.agent_devid;
+            resp["agent_plugin"] = prof.agent_plugin;
+            resp["agent_op"] = prof.agent_op;
+            resp["agent_write"] = prof.agent_write;
+        }
         resp["latency_ms"] = ms;
         if (!ok) {
             resp["error"] = err;

@@ -405,7 +405,11 @@ static int forwardSysop(const AdminDeps& d, const HttpContextPtr& ctx, const std
     else if (op == "net_config" || op == "route_add" || op == "route_del") wait_ms = 12000;
     else if (op == "net_rollback") wait_ms = 30000;
     else if (op == "net_static" || op == "net_dhcp") wait_ms = 55000;
-    else if (op == "plugin_call" || op == "plugin_call_write") wait_ms = 33000;
+    else if (op == "plugin_call" || op == "plugin_call_write") {
+        std::string pid = params.is_object() ? params.value("id", std::string()) : std::string();
+        std::string pop = params.is_object() ? params.value("op", std::string()) : std::string();
+        wait_ms = pluginCallWaitMs(devid, pid, pop);
+    }
     if (!d.spawn([d, ctx, devid, op, rid, wait_ms]() {
         std::string out;
         device_poll::pollUntil(device_poll::kFastMs, wait_ms, [d, &out, rid]() {

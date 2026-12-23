@@ -255,6 +255,10 @@ int handleIdeAi(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     AdminActor snap = currentActorSnapshot();
     AiProfile prof = loadAiProfile(*d.db, d.cfg->db_path, aiSubject(snap));
+    prof.actor = snap;
+    prof.actor_set = true;
+    prof.actor_label = currentActorLabel();
+    if (prof.actor_label.empty()) prof.actor_label = "anonymous";
     if (!prof.ready()) {
         apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, prof.missing());
         return (int)ctx->response->status_code;
@@ -334,7 +338,7 @@ int handleIdeAi(const AdminDeps& d, const HttpContextPtr& ctx) {
             for (int attempt = 0; attempt < 2 && !got; ++attempt) {
                 json doc;
                 std::string err;
-                if (!aiModelJson(prof, msgs, maxTok, 0.2, 120, doc, err)) {
+                if (!aiModelJson(d, prof, msgs, maxTok, 0.2, 120, doc, err)) {
                     json resp;
                     resp["error"] = err;
                     sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY, ideAiDump(resp));

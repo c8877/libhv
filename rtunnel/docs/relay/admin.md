@@ -492,6 +492,13 @@ API Token › 新建、接入账号 › 新建、接入 Token › 新建、设�
 relay 起子进程执行本机 `codebuddy-code` / `kimi` / `deepseek-harness`（或自定义命令），
 把提示词作为单次非交互请求传入并解析输出；可用「CLI 命令」覆盖可执行文件路径或命令名。
 API Key 只写 relay 本机 `<admin.db 同目录>/ai/<账号>.key`（0600），不进数据库、不回显。
+还有一种 **Agent 插件 provider**（`agent-plugin`，设置页叫「Agent 插件（设备端编程 CLI）」）：选目标设备、
+插件 id（如 `coding-agent`）、操作（默认 `run`）和是否写操作，提示词经 `plugin_call[_write]` 下发到设备端
+编程 Agent 插件执行；不需要 API Key，要求设备在授权范围内且有 `device.plugin.read`（写操作另需插件声明的写权限）。
+超长提示词在 relay 侧自动 gzip 压缩后走 SYSOP 单帧（首字节 0x01），agent 解压后分发插件。
+
+设备端 `coding-agent` 插件（默认探测/执行 `codebuddy-code`、`kimi`、`deepseek-harness`、`dsh` 或自定义包装器）
+可在管理台「插件中心 → 发布与部署」上传并批量部署到设备；插件页签提供探测、配置与 `run` 表单。
 
 历史会话每轮自动落库、**永久保留**（只有手动删除才消失），按账号隔离；「历史」列出最近
 10 个，可往前翻、改名/删除，点开是完整对话（工具调用与确认卡都还原）。

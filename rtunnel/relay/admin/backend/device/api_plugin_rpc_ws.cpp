@@ -151,17 +151,6 @@ uint64_t digestOf(const std::string& s) {
     return h;
 }
 
-// 设备侧 op 等待时长：与 HTTP 入口保持同一张表，避免两套超时。
-int waitMsFor(const std::string& op) {
-    if (op == "strace") return 24000;
-    if (op == "ping") return 33000;
-    if (op == "firewall") return 12000;
-    if (op == "diag") return 20000;
-    if (op == "net_config" || op == "route_add" || op == "route_del") return 12000;
-    if (op == "net_rollback") return 30000;
-    if (op == "net_static" || op == "net_dhcp") return 55000;
-    return 33000;
-}
 
 class PluginRpcHub {
 public:
@@ -498,7 +487,7 @@ private:
         if (!sess || sess->closed.load()) return;
         AdminDeps d = depsCopy();
         std::string body, err;
-        int wait_ms = waitMsFor(j.op);
+        int wait_ms = pluginCallWaitMs(sess->devid, j.plugin, j.op);
         bool ok = fetch(d, sess->devid, j.plugin, j.op, j.params, j.write, wait_ms, body, err);
         json out;
         out["t"] = "result";
@@ -530,7 +519,7 @@ private:
         std::string body, err;
         // 订阅是后台刷新：设备卡住时不能像用户手动查询那样等 33 秒，
         // 否则一个坏设备会把两个 worker 都占住，其它订阅跟着排队。
-        int wait_ms = std::min(waitMsFor(s->op), 15000);
+        int wait_ms = std::min(pluginCallWaitMs(s->devid, s->plugin, s->op), 15000);
         bool ok = fetch(d, s->devid, s->plugin, s->op, s->params, false, wait_ms, body, err);
 
         json r = ok ? json::parse(body, nullptr, false) : json();

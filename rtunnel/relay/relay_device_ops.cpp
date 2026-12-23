@@ -5,6 +5,7 @@
 #include "relay_server.hpp"
 
 #include "common/logging.hpp"
+#include "common/gzip_util.hpp"
 #include "cpputil/json.hpp"
 
 #include <string>
@@ -184,10 +185,34 @@ bool RelayServer::startSysopQuery(const char* devid, const std::string& json, ui
         err = "device offline";
         return false;
     }
+    // 单帧 payload 32KB（字符串前面还有 2 字节长度）。长提示词（AI 经设备插件调编程 CLI）
+    // 会超过它：首字节 0x01 标记后面是 gzip，agent 收到后先解压再按 JSON 解析。
+    // JSON 一定以 '{' 开头，不会和标记撞上。
+    std::string payload = json;
+    if (payload.size() + 2 > rtnp::MAX_PAYLOAD) {
+        std::string gz;
+        if (!gzipCompress(payload, gz)) {
+            err = "请求过大且压缩失败";
+            return false;
+        }
+        payload.assign(1, '\x01');
+        payload += gz;
+    }
+    if (payload.size() + 2 > rtnp::MAX_PAYLOAD) {
+        err = "请求过大（压缩后仍超过单帧上限）";
+        return false;
+    }
     rid = ++sysop_seq;
     rtnp::Writer w;
-    w.str(json.c_str());
-    rtnp::send(a->io, rtnp::SYSOP_REQ, rid, w.data, (uint16_t)w.len);
+    w.strn(payload.data(), payload.size());
+    if (w.err || w.len > rtnp::MAX_PAYLOAD) {
+        err = "请求编码失败";
+        return false;
+    }
+    if (rtnp::send(a->io, rtnp::SYSOP_REQ, rid, w.data, (uint16_t)w.len) != 0) {
+        err = "发送请求失败";
+        return false;
+    }
     return true;
 }
 

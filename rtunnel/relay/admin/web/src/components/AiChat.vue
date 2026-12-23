@@ -3,7 +3,9 @@
     <div class="panel-head">
       <h2>AI 助手</h2>
       <el-tag v-if="cfg" size="small" :type="cfg.ready ? 'success' : 'warning'">
-        {{ cfg.ready ? (providerLabel(cfg.provider) + ' · ' + (cfg.model || cfg.command || '')) : '未配置' }}
+        {{ cfg.ready ? (providerLabel(cfg.provider) + ' · ' + (cfg.kind === 'agent'
+          ? (cfg.agent_plugin + '/' + cfg.agent_op + (cfg.agent_devid ? '@' + cfg.agent_devid : ''))
+          : (cfg.model || cfg.command || ''))) : '未配置' }}
       </el-tag>
       <span class="spacer" />
       <el-select v-model="devid" clearable filterable placeholder="设备上下文（可选）"
@@ -190,11 +192,29 @@
             </el-option>
           </el-select>
         </el-form-item>
+        <template v-if="isAgent">
+          <el-form-item label="目标设备" prop="agent_devid">
+            <el-select v-model="form.agent_devid" filterable placeholder="选择运行编程 CLI 的设备" style="width: 100%">
+              <el-option v-for="d in devices" :key="d.devid" :label="d.devid + (d.online ? '' : '（离线）')" :value="d.devid" />
+            </el-select>
+            <div class="muted hint">经设备端 agent 插件执行编程 CLI（不占用 relay 本机），需要该插件与设备权限。</div>
+          </el-form-item>
+          <el-form-item label="插件" prop="agent_plugin">
+            <el-input v-model="form.agent_plugin" maxlength="64" placeholder="coding-agent" />
+          </el-form-item>
+          <el-form-item label="操作" prop="agent_op">
+            <el-input v-model="form.agent_op" maxlength="64" placeholder="run" />
+          </el-form-item>
+          <el-form-item label="写操作">
+            <el-switch v-model="form.agent_write" />
+            <span class="muted hint ml6">开启走 plugin_call_write（需要写权限），关闭走只读 plugin_call</span>
+          </el-form-item>
+        </template>
         <el-form-item label="模型" prop="model">
-          <el-input v-model="form.model" :placeholder="isCli ? '可留空使用 CLI 默认模型，也可填模型名' : '选服务商后自动填默认，可改'" maxlength="128" />
+          <el-input v-model="form.model" :placeholder="isAgent ? '可选：传给 Agent 插件的模型名，留空用插件默认' : (isCli ? '可留空使用 CLI 默认模型，也可填模型名' : '选服务商后自动填默认，可改')" maxlength="128" />
           <div v-if="providerHint" class="muted hint">{{ providerHint }}</div>
         </el-form-item>
-        <el-form-item v-if="!isCli" label="API Key">
+        <el-form-item v-if="!isCli && !isAgent" label="API Key">
           <el-input v-model="form.key" type="password" show-password maxlength="512"
                     :placeholder="keyPlaceholder" />
           <div class="muted hint">
@@ -205,12 +225,12 @@
             <template v-else>密钥只写入 relay 本机文件，不进数据库、不回显。</template>
           </div>
         </el-form-item>
-        <el-form-item label=" ">
+        <el-form-item v-if="!isAgent" label=" ">
           <el-button text type="primary" @click="showAdv = !showAdv">
             {{ showAdv ? '收起高级' : (isCli ? '高级（CLI 命令路径）' : '高级（接口地址 / 自签证书）') }}
           </el-button>
         </el-form-item>
-        <template v-if="showAdv">
+        <template v-if="showAdv && !isAgent">
           <el-form-item :label="isCli ? 'CLI 命令' : '接口地址'">
             <el-input v-model="form.endpoint" :placeholder="autoEndpoint" maxlength="300" />
             <div v-if="isCli" class="muted hint">
@@ -219,7 +239,7 @@
             </div>
             <div v-else class="muted hint">留空使用服务商默认地址；自建网关填完整的 <code>…/v1</code>。</div>
           </el-form-item>
-          <el-form-item v-if="!isCli" label="证书">
+          <el-form-item v-if="!isCli && !isAgent" label="证书">
             <el-checkbox v-model="form.insecure">跳过 TLS 证书校验（仅内网自签证书）</el-checkbox>
           </el-form-item>
         </template>
@@ -227,14 +247,16 @@
 
       <div v-if="test" class="test" :class="{ bad: !test.ok }">
         <template v-if="test.ok">
-          连接正常 · {{ test.latency_ms }}ms · 实际模型 {{ test.served_model || test.model }} ·
+          {{ test.kind === 'agent'
+            ? ('连接正常 · ' + test.latency_ms + 'ms · Agent ' + test.agent_plugin + '@' + test.agent_devid)
+            : ('连接正常 · ' + test.latency_ms + 'ms · 实际模型 ' + (test.served_model || test.model)) }} ·
           回复「{{ test.reply }}」
         </template>
         <template v-else>{{ test.error }}</template>
       </div>
 
       <template #footer>
-        <el-button v-if="cfg && cfg.key_set && !isCli" text @click="clearKey">清除密钥</el-button>
+        <el-button v-if="cfg && cfg.key_set && !isCli && !isAgent" text @click="clearKey">清除密钥</el-button>
         <span class="spacer" />
         <el-button :loading="testing" @click="testConn">测试连接</el-button>
         <el-button @click="setupDlg = false">取消</el-button>
@@ -295,17 +317,30 @@ const showAdv = ref(false)
 const saving = ref(false)
 const testing = ref(false)
 const test = ref(null)
-const form = reactive({ provider: 'deepseek', model: '', key: '', endpoint: '', insecure: false })
+const form = reactive({
+  provider: 'deepseek', model: '', key: '', endpoint: '', insecure: false,
+  agent_devid: '', agent_plugin: 'coding-agent', agent_op: 'run', agent_write: true,
+})
 const setupFormRef = ref(null)
 
 const providers = computed(() => (cfg.value && cfg.value.providers) || [])
 const curProvider = computed(() => providers.value.find((p) => p.key === form.provider) || {})
 const isCli = computed(() => curProvider.value.kind === 'cli')
-const setupRules = computed(() => ({
-  model: isCli.value
-    ? []
-    : [{ required: true, whitespace: true, message: '请填写模型名', trigger: 'blur' }],
-}))
+const isAgent = computed(() => curProvider.value.kind === 'agent')
+const setupRules = computed(() => {
+  if (isAgent.value) {
+    return {
+      agent_devid: [{ required: true, message: '请选择目标设备', trigger: 'change' }],
+      agent_plugin: [{ required: true, whitespace: true, message: '请填写插件 id', trigger: 'blur' }],
+      agent_op: [{ required: true, whitespace: true, message: '请填写操作名', trigger: 'blur' }],
+    }
+  }
+  return {
+    model: isCli.value
+      ? []
+      : [{ required: true, whitespace: true, message: '请填写模型名', trigger: 'blur' }],
+  }
+})
 const autoEndpoint = computed(() => isCli.value
   ? (curProvider.value.command || '可执行文件路径或命令名')
   : (curProvider.value.endpoint || '完整的 …/v1 地址'))
@@ -334,6 +369,10 @@ function openSetup() {
   form.key = ''
   form.endpoint = c.endpoint || ''
   form.insecure = !!c.insecure
+  form.agent_devid = c.agent_devid || (devid.value || '')
+  form.agent_plugin = c.agent_plugin || 'coding-agent'
+  form.agent_op = c.agent_op || 'run'
+  form.agent_write = c.agent_write !== false
   // 有配置时高级区默认收起；自定义厂商或地址不是预置值时展开，否则用户看不到地址栏
   const def = providers.value.find((p) => p.key === form.provider)
   showAdv.value = form.provider === 'custom' || (!!def && (def.kind === 'cli' || (!!def.endpoint && c.endpoint !== def.endpoint)))
@@ -346,8 +385,29 @@ function onProvider() {
   // 换服务商时把模型名带回默认值，避免留着上一家的模型名
   form.model = p.model || ''
   form.endpoint = ''
+  if (p.kind === 'agent') {
+    form.agent_plugin = form.agent_plugin || 'coding-agent'
+    form.agent_op = form.agent_op || 'run'
+    form.agent_devid = form.agent_devid || devid.value || ''
+  }
   if (p.key === 'custom' || p.kind === 'cli') showAdv.value = true
   test.value = null
+}
+
+function buildSetupBody() {
+  const body = { provider: form.provider, model: form.model.trim(), insecure: !!form.insecure }
+  if (isAgent.value) {
+    body.agent_devid = form.agent_devid
+    body.agent_plugin = form.agent_plugin.trim()
+    body.agent_op = form.agent_op.trim()
+    body.agent_write = !!form.agent_write
+    body.insecure = false
+    return body
+  }
+  const ep = form.endpoint.trim()
+  const def = curProvider.value
+  if (ep && ep !== def.endpoint) body.endpoint = ep
+  return body
 }
 
 async function saveSetup() {
@@ -355,21 +415,17 @@ async function saveSetup() {
   if (!ok) return
   saving.value = true
   try {
-    const body = { provider: form.provider, model: form.model.trim(), insecure: !!form.insecure }
-    const ep = form.endpoint.trim()
-    const def = curProvider.value
-    if (ep && ep !== def.endpoint) body.endpoint = ep
-    if (form.key.trim()) {
+    if (!isAgent.value && form.key.trim()) {
       await Api.put('/api/v1/ai/key', { key: form.key.trim() })
       form.key = ''
     }
-    cfg.value = await Api.put('/api/v1/ai/config', body)
+    cfg.value = await Api.put('/api/v1/ai/config', buildSetupBody())
     test.value = null
     if (cfg.value.ready) {
-      ElMessage.success('已保存，现在可以对话了')
+      ElMessage.success(isAgent.value ? '已保存，现在可以经设备 Agent 插件对话了' : '已保存，现在可以对话了')
       setupDlg.value = false
     } else {
-      ElMessage.warning('已保存，但还缺 API Key')
+      ElMessage.warning('已保存，但配置还不完整')
     }
   } catch (e) {
     ElMessage.error(e.message || '保存失败')
@@ -383,14 +439,11 @@ async function testConn() {
   test.value = null
   try {
     // 先用当前表单值落库，测试才有意义（否则测的是旧配置）
-    const body = { provider: form.provider, model: form.model.trim(), insecure: !!form.insecure }
-    const ep = form.endpoint.trim()
-    if (ep && ep !== curProvider.value.endpoint) body.endpoint = ep
-    if (form.key.trim()) {
+    if (!isAgent.value && form.key.trim()) {
       await Api.put('/api/v1/ai/key', { key: form.key.trim() })
       form.key = ''
     }
-    cfg.value = await Api.put('/api/v1/ai/config', body)
+    cfg.value = await Api.put('/api/v1/ai/config', buildSetupBody())
     test.value = await Api.post('/api/v1/ai/test', {})
   } catch (e) {
     test.value = { ok: false, error: e.message || '测试失败' }

@@ -1,0 +1,1539 @@
+// 编程 Agent 插件（coding-agent）：在设备上执行编程 CLI，把提示词交给
+// codebuddy-code / kimi / deepseek-harness / dsh / 自定义包装器，解析输出后返回纯文本。
+// 配置存插件数据目录 config.json（0600）；不依赖 libhv，只链接 libc 与头文件库。
+#include "rt_plugin.h"
+#include "plugin_meta_generated.h"
+#include "rt_plugin_json.hpp"
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+using nlohmann::json;
+
+extern char** environ;
+
+namespace {
+
+const int kMaxTimeoutMs = 115000;
+const int kDefaultTimeoutMs = 60000;
+const size_t kMaxPromptBytes = 256 * 1024;
+const size_t kDefaultMaxOutputBytes = 12000;
+const size_t kMaxOutputBytes = 16000;
+const size_t kMaxCaptureBytes = 2 * 1024 * 1024;
+const size_t kMaxResultJsonBytes = 22000;
+
+std::string g_data_dir;
+std::mutex g_mu;
+
+const char* kOps = R"JSON([
+ {
+  "name": "about",
+  "title": "说明",
+  "write": false,
+  "timeout_ms": 5000
+ },
+ {
+  "name": "probe",
+  "title": "探测编程 CLI",
+  "write": false,
+  "timeout_ms": 20000
+ },
+ {
+  "name": "config_get",
+  "title": "读取 Agent 配置",
+  "write": false,
+  "timeout_ms": 5000
+ },
+ {
+  "name": "config_set",
+  "title": "保存 Agent 配置",
+  "write": true,
+  "timeout_ms": 5000
+ },
+ {
+  "name": "run",
+  "title": "执行编程 Agent",
+  "write": true,
+  "timeout_ms": 120000
+ }
+])JSON";
+
+const char* kUi = R"JSON({
+ "schema_version": 3,
+ "order": 165,
+ "category": "运维",
+ "title": "编程 Agent",
+ "nav": [
+  {
+   "id": "coding-agent",
+   "label": "编程 Agent",
+   "cards": [
+    {
+     "id": "about",
+     "type": "text",
+     "title": "说明",
+     "span": 2,
+     "load": "about",
+     "key": "text",
+     "plain": false
+    },
+    {
+     "id": "probe",
+     "type": "table",
+     "title": "可用编程 CLI",
+     "sub": "探测预设命令是否可执行与版本；刷新查看最新结果",
+     "span": 2,
+     "load": "probe",
+     "data_path": "items",
+     "empty": "没有配置任何 Agent",
+     "columns": [
+      {"key": "agent", "label": "Agent", "width": 110},
+      {"key": "command", "label": "命令", "min_width": 150},
+      {"key": "model", "label": "模型", "min_width": 100},
+      {"key": "available", "label": "可用", "width": 76, "format": "bool"},
+      {"key": "resolved", "label": "解析路径", "min_width": 220},
+      {"key": "version", "label": "版本", "min_width": 120}
+     ]
+    },
+    {
+     "id": "run",
+     "type": "form",
+     "title": "执行编程 Agent",
+     "sub": "在设备上启动编程 CLI，输出解析为文本；AI 助手调用时走 run 操作",
+     "span": 2,
+     "write": true,
+     "submit": "run",
+     "submit_text": "执行",
+     "confirm": "确定在设备上启动编程 Agent 进程吗？",
+     "show_result": true,
+     "result_title": "执行结果",
+     "result_path": "text",
+     "result_meta": [
+      {"key": "agent", "label": "Agent"},
+      {"key": "elapsed_ms", "label": "耗时", "format": "ms"},
+      {"key": "truncated", "label": "已截断", "format": "bool"}
+     ],
+     "fields": [
+      {
+       "key": "prompt",
+       "label": "提示词",
+       "type": "textarea",
+       "rows": 6,
+       "required": true,
+       "placeholder": "要让编程 Agent 做什么"
+      },
+      {
+       "key": "agent",
+       "label": "Agent",
+       "placeholder": "留空用默认；如 codebuddy / kimi / deepseek / dsh / custom",
+       "hint": "对应「Agent 配置」里的名称；留空用配置的默认 Agent"
+      },
+      {
+       "key": "model",
+       "label": "模型",
+       "placeholder": "留空用配置默认/CLI 默认模型"
+      },
+      {
+       "key": "timeout_ms",
+       "label": "超时(ms)",
+       "type": "number",
+       "min": 500,
+       "max": 115000,
+       "placeholder": "留空用配置默认（60000）"
+      }
+     ]
+    },
+    {
+     "id": "config",
+     "type": "form",
+     "title": "Agent 配置",
+     "sub": "保存到插件数据目录 config.json（0600）；未填的字段保持原值",
+     "span": 2,
+     "write": true,
+     "submit": "config_set",
+     "submit_text": "保存配置",
+     "show_result": true,
+     "result_title": "保存结果",
+     "result_path": "text",
+     "fields": [
+      {
+       "key": "agent",
+       "label": "Agent",
+       "required": true,
+       "default": "codebuddy",
+       "placeholder": "codebuddy / kimi / deepseek / dsh / custom",
+       "hint": "要修改的 Agent 名称；不存在会新建"
+      },
+      {
+       "key": "command",
+       "label": "命令",
+       "placeholder": "可执行文件名或绝对路径，如 codebuddy-code 或 /path/wrapper"
+      },
+      {
+       "key": "args",
+       "label": "参数模板",
+       "type": "textarea",
+       "rows": 3,
+       "placeholder": "JSON 数组，如 [\"--print\",\"{prompt}\"]；或每行一个参数"
+      },
+      {
+       "key": "model_args",
+       "label": "模型参数",
+       "type": "textarea",
+       "rows": 2,
+       "placeholder": "JSON 数组，如 [\"--model\",\"{model}\"]；模型为空时不追加"
+      },
+      {
+       "key": "model",
+       "label": "默认模型",
+       "placeholder": "可留空"
+      },
+      {
+       "key": "env",
+       "label": "环境变量",
+       "type": "textarea",
+       "rows": 3,
+       "placeholder": "每行 KEY=VALUE，如 PATH=/usr/local/lib/node_v24/bin:/usr/bin:/bin"
+      },
+      {
+       "key": "workdir",
+       "label": "工作目录",
+       "placeholder": "可留空；必须是已存在的目录"
+      },
+      {
+       "key": "timeout_ms",
+       "label": "超时(ms)",
+       "type": "number",
+       "min": 500,
+       "max": 115000,
+       "placeholder": "500..115000，默认 60000"
+      },
+      {
+       "key": "set_default",
+       "label": "设为默认",
+       "type": "switch",
+       "default": false,
+       "hint": "开启后 run 未指定 agent 时使用这个"
+      }
+     ]
+    },
+    {
+     "id": "config-view",
+     "type": "table",
+     "title": "当前配置",
+     "sub": "env 只显示键名不回显值；保存配置后自动刷新",
+     "span": 2,
+     "load": "config_get",
+     "data_path": "items",
+     "empty": "没有配置",
+     "columns": [
+      {"key": "agent", "label": "Agent", "width": 110},
+      {"key": "command", "label": "命令", "min_width": 170},
+      {"key": "model", "label": "模型", "min_width": 100},
+      {"key": "timeout_ms", "label": "超时(ms)", "width": 96},
+      {"key": "workdir", "label": "工作目录", "min_width": 130},
+      {"key": "env_keys", "label": "环境变量键", "min_width": 130},
+      {"key": "default", "label": "默认", "width": 72, "format": "bool"}
+     ]
+    }
+   ]
+  }
+ ]
+})JSON";
+
+std::string trimCopy(const std::string& s) {
+    size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return std::string();
+    size_t b = s.find_last_not_of(" \t\r\n");
+    return s.substr(a, b - a + 1);
+}
+
+long long nowMs() {
+    return (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+void sanitizeUtf8(std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    size_t i = 0;
+    while (i < s.size()) {
+        unsigned char c = (unsigned char)s[i];
+        int n = 0;
+        if (c < 0x80) n = 1;
+        else if ((c & 0xE0) == 0xC0) n = 2;
+        else if ((c & 0xF0) == 0xE0) n = 3;
+        else if ((c & 0xF8) == 0xF0) n = 4;
+        else {
+            out.push_back('?');
+            ++i;
+            continue;
+        }
+        if (i + (size_t)n > s.size()) {
+            out.push_back('?');
+            ++i;
+            continue;
+        }
+        bool ok = true;
+        for (int k = 1; k < n; ++k) {
+            if (((unsigned char)s[i + k] & 0xC0) != 0x80) {
+                ok = false;
+                break;
+            }
+        }
+        if (!ok) {
+            out.push_back('?');
+            ++i;
+            continue;
+        }
+        out.append(s, i, (size_t)n);
+        i += (size_t)n;
+    }
+    s.swap(out);
+}
+
+std::string clampUtf8(std::string s, size_t max_bytes) {
+    sanitizeUtf8(s);
+    if (s.size() <= max_bytes) return s;
+    size_t n = max_bytes;
+    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) --n;
+    s.resize(n);
+    s += "…";
+    return s;
+}
+
+std::string stripAnsi(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size();) {
+        if (s[i] != '\x1b') {
+            out.push_back(s[i++]);
+            continue;
+        }
+        if (i + 1 < s.size() && s[i + 1] == '[') {
+            i += 2;
+            while (i < s.size() && !(s[i] >= '@' && s[i] <= '~')) ++i;
+            if (i < s.size()) ++i;
+            continue;
+        }
+        if (i + 1 < s.size() && s[i + 1] == ']') {
+            i += 2;
+            while (i < s.size() && s[i] != '\a' &&
+                   !(s[i] == '\x1b' && i + 1 < s.size() && s[i + 1] == '\\'))
+                ++i;
+            if (i < s.size()) {
+                if (s[i] == '\x1b' && i + 1 < s.size()) i += 2;
+                else ++i;
+            }
+            continue;
+        }
+        ++i;
+    }
+    return out;
+}
+
+std::string firstLine(const std::string& raw, size_t max_bytes) {
+    std::string s = stripAnsi(raw);
+    size_t nl = s.find('\n');
+    if (nl != std::string::npos) s = s.substr(0, nl);
+    return clampUtf8(trimCopy(s), max_bytes);
+}
+
+void replaceAll(std::string& s, const std::string& from, const std::string& to) {
+    if (from.empty()) return;
+    size_t pos = 0;
+    while ((pos = s.find(from, pos)) != std::string::npos) {
+        s.replace(pos, from.size(), to);
+        pos += to.size();
+    }
+}
+
+json failJson(std::string msg) {
+    if (msg.empty()) msg = "插件执行失败";
+    sanitizeUtf8(msg);
+    return json{{"ok", false}, {"error", msg}};
+}
+
+json okJson(const json& data) {
+    return json{{"ok", true}, {"data", data}};
+}
+
+bool optStr(const json& j, const char* k, std::string& out, bool& has, std::string& err) {
+    has = false;
+    auto it = j.find(k);
+    if (it == j.end()) return true;
+    if (!it->is_string()) {
+        err = std::string("参数 ") + k + " 必须是字符串";
+        return false;
+    }
+    out = it->get<std::string>();
+    has = true;
+    return true;
+}
+
+bool optInt(const json& j, const char* k, long long& out, bool& has, std::string& err) {
+    has = false;
+    auto it = j.find(k);
+    if (it == j.end()) return true;
+    if (it->is_number_integer()) {
+        out = it->get<long long>();
+    } else if (it->is_number_unsigned()) {
+        out = (long long)it->get<unsigned long long>();
+    } else if (it->is_number_float()) {
+        out = (long long)it->get<double>();
+    } else {
+        err = std::string("参数 ") + k + " 必须是数字";
+        return false;
+    }
+    has = true;
+    return true;
+}
+
+bool controlFree(const std::string& s) {
+    for (unsigned char c : s)
+        if (c < 0x20 || c == 0x7f) return false;
+    return true;
+}
+
+bool agentNameOk(const std::string& s) {
+    if (s.empty() || s.size() > 32) return false;
+    for (char c : s) {
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '-'))
+            return false;
+    }
+    return true;
+}
+
+bool envKeyOk(const std::string& s) {
+    if (s.empty() || s.size() > 128) return false;
+    for (size_t i = 0; i < s.size(); ++i) {
+        char c = s[i];
+        bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' ||
+                  (i > 0 && c >= '0' && c <= '9');
+        if (!ok) return false;
+    }
+    return true;
+}
+
+bool envValueOk(const std::string& s) {
+    if (s.size() > 2048) return false;
+    for (unsigned char c : s)
+        if (c < 0x20 || c == 0x7f) return false;
+    return true;
+}
+
+struct AgentCfg {
+    std::string command;
+    std::vector<std::string> args;
+    std::vector<std::string> model_args;
+    std::string model;
+    std::map<std::string, std::string> env;
+    std::string workdir;
+    int timeout_ms = kDefaultTimeoutMs;
+};
+
+struct Config {
+    std::string default_agent = "codebuddy";
+    size_t max_output_bytes = kDefaultMaxOutputBytes;
+    std::map<std::string, AgentCfg> agents;
+};
+
+Config defaultConfig() {
+    Config c;
+    {
+        AgentCfg a;
+        a.command = "codebuddy-code";
+        a.args = {"--print", "--output-format", "text", "--tools", "",
+                  "--no-session-persistence", "--max-turns", "1", "{prompt}"};
+        a.model_args = {"--model", "{model}"};
+        c.agents["codebuddy"] = a;
+    }
+    {
+        AgentCfg a;
+        a.command = "kimi";
+        a.args = {"--prompt", "{prompt}", "--output-format", "text"};
+        a.model_args = {"--model", "{model}"};
+        c.agents["kimi"] = a;
+    }
+    {
+        AgentCfg a;
+        a.command = "deepseek-harness";
+        a.args = {"-p", "{prompt}"};
+        a.model_args = {"--model", "{model}"};
+        c.agents["deepseek"] = a;
+    }
+    {
+        AgentCfg a;
+        a.command = "dsh";
+        a.args = {"-p", "{prompt}"};
+        a.model_args = {"--model", "{model}"};
+        c.agents["dsh"] = a;
+    }
+    {
+        AgentCfg a;
+        a.command = "";
+        a.args = {"-p", "{prompt}"};
+        a.model_args = {"--model", "{model}"};
+        c.agents["custom"] = a;
+    }
+    return c;
+}
+
+std::string configPath() {
+    return g_data_dir.empty() ? std::string() : g_data_dir + "/config.json";
+}
+
+bool ensureDirs(const std::string& dir) {
+    if (dir.empty()) return false;
+    std::string cur;
+    size_t i = 0;
+    if (dir[0] == '/') {
+        cur = "/";
+        i = 1;
+    }
+    while (i <= dir.size()) {
+        size_t e = dir.find('/', i);
+        std::string part = dir.substr(i, e == std::string::npos ? std::string::npos : e - i);
+        if (!part.empty()) {
+            if (!cur.empty() && cur.back() != '/') cur += "/";
+            cur += part;
+            if (mkdir(cur.c_str(), 0700) != 0 && errno != EEXIST) return false;
+        }
+        if (e == std::string::npos) break;
+        i = e + 1;
+    }
+    return true;
+}
+
+bool parseArgArray(const json& arr, std::vector<std::string>& out, std::string& err) {
+    if (!arr.is_array()) {
+        err = "args 必须是数组";
+        return false;
+    }
+    if (arr.size() > 64) {
+        err = "参数过多（最多 64 个）";
+        return false;
+    }
+    std::vector<std::string> vec;
+    size_t total = 0;
+    for (const auto& it : arr) {
+        if (!it.is_string()) {
+            err = "参数必须是字符串";
+            return false;
+        }
+        std::string s = it.get<std::string>();
+        if (s.size() > 4096) {
+            err = "单个参数过长";
+            return false;
+        }
+        if (s.find('\0') != std::string::npos) {
+            err = "参数不能包含 NUL";
+            return false;
+        }
+        total += s.size();
+        if (total > 16384) {
+            err = "参数总长度过长";
+            return false;
+        }
+        vec.push_back(std::move(s));
+    }
+    out = std::move(vec);
+    return true;
+}
+
+bool parseArgsValue(const json& v, std::vector<std::string>& out, std::string& err) {
+    if (v.is_array()) return parseArgArray(v, out, err);
+    if (!v.is_string()) {
+        err = "args 必须是 JSON 数组字符串或按行文本";
+        return false;
+    }
+    std::string s = trimCopy(v.get<std::string>());
+    if (s.empty()) {
+        out.clear();
+        return true;
+    }
+    if (s[0] == '[') {
+        json arr = json::parse(s, nullptr, false);
+        if (arr.is_discarded()) {
+            err = "args JSON 解析失败";
+            return false;
+        }
+        return parseArgArray(arr, out, err);
+    }
+    std::vector<std::string> vec;
+    size_t total = 0;
+    size_t pos = 0;
+    while (pos <= s.size()) {
+        size_t nl = s.find('\n', pos);
+        std::string line = s.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        line = trimCopy(line);
+        if (!line.empty()) {
+            if (line.size() > 4096) {
+                err = "单个参数过长";
+                return false;
+            }
+            total += line.size();
+            if (total > 16384 || vec.size() >= 64) {
+                err = "参数过多或总长度过长";
+                return false;
+            }
+            vec.push_back(line);
+        }
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
+    }
+    out = std::move(vec);
+    return true;
+}
+
+bool parseEnvValue(const json& v, std::map<std::string, std::string>& out, std::string& err) {
+    std::map<std::string, std::string> m;
+    size_t total = 0;
+    auto add = [&](const std::string& k, const std::string& val) -> bool {
+        if (!envKeyOk(k)) {
+            err = "环境变量名不合法: " + k;
+            return false;
+        }
+        if (!envValueOk(val)) {
+            err = "环境变量值不合法或过长: " + k;
+            return false;
+        }
+        total += k.size() + val.size();
+        if (total > 8192 || m.size() >= 64) {
+            err = "环境变量过多或总长度过长";
+            return false;
+        }
+        m[k] = val;
+        return true;
+    };
+    if (v.is_object()) {
+        for (auto it = v.begin(); it != v.end(); ++it) {
+            if (!it.value().is_string()) {
+                err = "环境变量值必须是字符串: " + it.key();
+                return false;
+            }
+            if (!add(it.key(), it.value().get<std::string>())) return false;
+        }
+        out = std::move(m);
+        return true;
+    }
+    if (!v.is_string()) {
+        err = "env 必须是对象或按行 KEY=VALUE";
+        return false;
+    }
+    std::string s = v.get<std::string>();
+    size_t pos = 0;
+    while (pos <= s.size()) {
+        size_t nl = s.find('\n', pos);
+        std::string line = s.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::string t = trimCopy(line);
+        if (!t.empty()) {
+            size_t eq = line.find('=');
+            if (eq == std::string::npos) {
+                err = "环境变量行缺少 '=': " + clampUtf8(t, 80);
+                return false;
+            }
+            std::string k = trimCopy(line.substr(0, eq));
+            std::string val = line.substr(eq + 1);
+            val = trimCopy(val);
+            if (!add(k, val)) return false;
+        }
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
+    }
+    out = std::move(m);
+    return true;
+}
+
+bool parseAgentCfg(const json& j, AgentCfg& a, std::string& err) {
+    if (!j.is_object()) {
+        err = "Agent 配置必须是对象";
+        return false;
+    }
+    if (j.contains("command")) {
+        if (!j["command"].is_string()) {
+            err = "command 必须是字符串";
+            return false;
+        }
+        std::string cmd = trimCopy(j["command"].get<std::string>());
+        if (cmd.size() > 300 || !controlFree(cmd)) {
+            err = "command 过长或包含控制字符";
+            return false;
+        }
+        a.command = cmd;
+    }
+    if (j.contains("args") && !parseArgArray(j["args"], a.args, err)) return false;
+    if (j.contains("model_args") && !parseArgArray(j["model_args"], a.model_args, err)) return false;
+    if (j.contains("model")) {
+        if (!j["model"].is_string()) {
+            err = "model 必须是字符串";
+            return false;
+        }
+        std::string m = trimCopy(j["model"].get<std::string>());
+        if (m.size() > 128 || !controlFree(m)) {
+            err = "model 过长或包含控制字符";
+            return false;
+        }
+        a.model = m;
+    }
+    if (j.contains("env") && !parseEnvValue(j["env"], a.env, err)) return false;
+    if (j.contains("workdir")) {
+        if (!j["workdir"].is_string()) {
+            err = "workdir 必须是字符串";
+            return false;
+        }
+        std::string w = trimCopy(j["workdir"].get<std::string>());
+        if (w.size() > 300 || !controlFree(w)) {
+            err = "workdir 过长或包含控制字符";
+            return false;
+        }
+        a.workdir = w;
+    }
+    if (j.contains("timeout_ms")) {
+        long long v = 0;
+        bool has = false;
+        std::string e;
+        if (!optInt(j, "timeout_ms", v, has, e) || !has) {
+            err = "timeout_ms 必须是数字";
+            return false;
+        }
+        if (v < 500) v = 500;
+        if (v > kMaxTimeoutMs) v = kMaxTimeoutMs;
+        a.timeout_ms = (int)v;
+    }
+    return true;
+}
+
+bool loadConfigLocked(Config& cfg, std::string& err) {
+    cfg = defaultConfig();
+    err.clear();
+    std::string path = configPath();
+    if (path.empty()) return true;
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) {
+        if (errno == ENOENT) return true;
+        err = std::string("读取配置失败: ") + strerror(errno);
+        return false;
+    }
+    std::string text;
+    char buf[4096];
+    while (text.size() <= 1024 * 1024) {
+        size_t n = fread(buf, 1, sizeof buf, f);
+        if (n == 0) break;
+        text.append(buf, n);
+    }
+    fclose(f);
+    if (text.size() > 1024 * 1024) {
+        err = "配置文件过大";
+        return false;
+    }
+    json j = json::parse(text, nullptr, false);
+    if (j.is_discarded() || !j.is_object()) {
+        err = "配置文件格式错误";
+        return false;
+    }
+    if (j.contains("max_output_bytes") && j["max_output_bytes"].is_number_integer()) {
+        long long v = j["max_output_bytes"].get<long long>();
+        if (v < 512) v = 512;
+        if (v > (long long)kMaxOutputBytes) v = (long long)kMaxOutputBytes;
+        cfg.max_output_bytes = (size_t)v;
+    }
+    if (j.contains("agents") && j["agents"].is_object()) {
+        for (auto it = j["agents"].begin(); it != j["agents"].end(); ++it) {
+            std::string name = it.key();
+            if (!agentNameOk(name)) {
+                err = "Agent 名称不合法: " + clampUtf8(name, 40);
+                return false;
+            }
+            AgentCfg a;
+            auto ex = cfg.agents.find(name);
+            if (ex != cfg.agents.end()) {
+                a = ex->second;
+            } else {
+                a.args = {"-p", "{prompt}"};
+                a.model_args = {"--model", "{model}"};
+            }
+            if (!parseAgentCfg(it.value(), a, err)) return false;
+            cfg.agents[name] = a;
+        }
+    }
+    if (j.contains("default_agent") && j["default_agent"].is_string()) {
+        std::string da = trimCopy(j["default_agent"].get<std::string>());
+        if (agentNameOk(da) && cfg.agents.count(da)) cfg.default_agent = da;
+    }
+    if (cfg.agents.find(cfg.default_agent) == cfg.agents.end() && !cfg.agents.empty())
+        cfg.default_agent = cfg.agents.begin()->first;
+    return true;
+}
+
+bool writeFileAtomic(const std::string& path, const std::string& data, std::string& err) {
+    size_t slash = path.find_last_of('/');
+    std::string dir = slash == std::string::npos ? std::string(".") : path.substr(0, slash);
+    if (!ensureDirs(dir)) {
+        err = "无法创建插件数据目录";
+        return false;
+    }
+    std::string tmp = path + ".tmp." + std::to_string(getpid());
+    int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) {
+        err = std::string("无法写入配置: ") + strerror(errno);
+        return false;
+    }
+    size_t off = 0;
+    bool ok = true;
+    while (off < data.size()) {
+        ssize_t n = write(fd, data.data() + off, data.size() - off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ok = false;
+            break;
+        }
+        off += (size_t)n;
+    }
+    if (close(fd) != 0) ok = false;
+    if (!ok) {
+        unlink(tmp.c_str());
+        err = "写入配置失败";
+        return false;
+    }
+    chmod(tmp.c_str(), 0600);
+    if (rename(tmp.c_str(), path.c_str()) != 0) {
+        unlink(tmp.c_str());
+        err = std::string("替换配置失败: ") + strerror(errno);
+        return false;
+    }
+    return true;
+}
+
+bool saveConfigLocked(const Config& cfg, std::string& err) {
+    std::string path = configPath();
+    if (path.empty()) {
+        err = "插件数据目录未初始化";
+        return false;
+    }
+    json j;
+    j["schema"] = 1;
+    j["default_agent"] = cfg.default_agent;
+    j["max_output_bytes"] = (int)cfg.max_output_bytes;
+    json agents = json::object();
+    for (const auto& kv : cfg.agents) {
+        const AgentCfg& a = kv.second;
+        json x;
+        x["command"] = a.command;
+        x["args"] = a.args;
+        x["model_args"] = a.model_args;
+        x["model"] = a.model;
+        json env = json::object();
+        for (const auto& e : a.env) env[e.first] = e.second;
+        x["env"] = env;
+        x["workdir"] = a.workdir;
+        x["timeout_ms"] = a.timeout_ms;
+        agents[kv.first] = x;
+    }
+    j["agents"] = agents;
+    return writeFileAtomic(path, j.dump(2) + "\n", err);
+}
+
+std::map<std::string, std::string> effectiveEnv(const std::map<std::string, std::string>& over) {
+    std::map<std::string, std::string> m;
+    if (environ) {
+        for (char** e = environ; *e; ++e) {
+            std::string s(*e);
+            size_t p = s.find('=');
+            if (p != std::string::npos) m[s.substr(0, p)] = s.substr(p + 1);
+        }
+    }
+    for (const auto& kv : over) m[kv.first] = kv.second;
+    return m;
+}
+
+bool resolveCommand(const std::string& cmd, const std::map<std::string, std::string>& env,
+                    std::string& out) {
+    std::string c = trimCopy(cmd);
+    if (c.empty()) return false;
+    if (c.find('/') != std::string::npos) {
+        struct stat st;
+        if (stat(c.c_str(), &st) == 0 && S_ISREG(st.st_mode) && access(c.c_str(), X_OK) == 0) {
+            out = c;
+            return true;
+        }
+        return false;
+    }
+    std::string path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+    auto it = env.find("PATH");
+    if (it != env.end()) path = it->second;
+    size_t pos = 0;
+    while (pos <= path.size()) {
+        size_t e = path.find(':', pos);
+        std::string d = path.substr(pos, e == std::string::npos ? std::string::npos : e - pos);
+        if (d.empty()) d = ".";
+        std::string p = (d.back() == '/' ? d : d + "/") + c;
+        struct stat st;
+        if (stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode) && access(p.c_str(), X_OK) == 0) {
+            out = p;
+            return true;
+        }
+        if (e == std::string::npos) break;
+        pos = e + 1;
+    }
+    return false;
+}
+
+// fork + execve 运行进程组，并发读 stdout/stderr，超时杀整个进程组。
+bool runProcess(const std::string& exe, const std::vector<std::string>& args,
+                const std::map<std::string, std::string>& env_over, const std::string& workdir,
+                int timeout_ms, std::string& out, std::string& err_out, int& exit_code,
+                bool& timed_out, bool& out_truncated, std::string& err) {
+    out.clear();
+    err_out.clear();
+    exit_code = -1;
+    timed_out = false;
+    out_truncated = false;
+    err.clear();
+
+    std::map<std::string, std::string> envmap = effectiveEnv(env_over);
+    std::vector<std::string> envs;
+    envs.reserve(envmap.size());
+    for (const auto& kv : envmap) envs.push_back(kv.first + "=" + kv.second);
+    std::vector<char*> envp;
+    envp.reserve(envs.size() + 1);
+    for (auto& s : envs) envp.push_back(const_cast<char*>(s.c_str()));
+    envp.push_back(nullptr);
+
+    std::vector<std::string> argv_s;
+    argv_s.reserve(args.size() + 1);
+    argv_s.push_back(exe);
+    for (const auto& a : args) argv_s.push_back(a);
+    std::vector<char*> argv;
+    argv.reserve(argv_s.size() + 1);
+    for (auto& s : argv_s) argv.push_back(const_cast<char*>(s.c_str()));
+    argv.push_back(nullptr);
+
+    int out_pipe[2] = {-1, -1};
+    int err_pipe[2] = {-1, -1};
+    if (pipe(out_pipe) != 0) {
+        err = "创建输出管道失败";
+        return false;
+    }
+    if (pipe(err_pipe) != 0) {
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        err = "创建错误管道失败";
+        return false;
+    }
+    int devnull = open("/dev/null", O_RDONLY);
+    if (devnull < 0) {
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        close(err_pipe[0]);
+        close(err_pipe[1]);
+        err = "打开 /dev/null 失败";
+        return false;
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        int e = errno;
+        close(devnull);
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        close(err_pipe[0]);
+        close(err_pipe[1]);
+        err = std::string("fork 失败: ") + strerror(e);
+        return false;
+    }
+    if (pid == 0) {
+        setpgid(0, 0);
+        if (!workdir.empty() && chdir(workdir.c_str()) != 0) _exit(126);
+        if (dup2(devnull, STDIN_FILENO) < 0 || dup2(out_pipe[1], STDOUT_FILENO) < 0 ||
+            dup2(err_pipe[1], STDERR_FILENO) < 0)
+            _exit(126);
+        close(devnull);
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        close(err_pipe[0]);
+        close(err_pipe[1]);
+        execve(exe.c_str(), argv.data(), envp.data());
+        _exit(127);
+    }
+
+    close(devnull);
+    close(out_pipe[1]);
+    close(err_pipe[1]);
+    fcntl(out_pipe[0], F_SETFL, fcntl(out_pipe[0], F_GETFL) | O_NONBLOCK);
+    fcntl(err_pipe[0], F_SETFL, fcntl(err_pipe[0], F_GETFL) | O_NONBLOCK);
+
+    if (timeout_ms <= 0) timeout_ms = 1000;
+    long long deadline = nowMs() + (long long)timeout_ms;
+    bool out_open = true, err_open = true, exited = false;
+    int status = 0;
+    char buf[8192];
+
+    while (true) {
+        if (!exited) {
+            pid_t w = waitpid(pid, &status, WNOHANG);
+            if (w == pid || w < 0) exited = true;
+        }
+        if (exited && !out_open && !err_open) break;
+        if (nowMs() >= deadline) {
+            if (!exited) {
+                timed_out = true;
+                kill(-pid, SIGKILL);
+                kill(pid, SIGKILL);
+            }
+            break;
+        }
+        struct pollfd fds[2];
+        int nf = 0;
+        int oi = -1, ei = -1;
+        if (out_open) {
+            fds[nf].fd = out_pipe[0];
+            fds[nf].events = POLLIN | POLLHUP | POLLERR;
+            fds[nf].revents = 0;
+            oi = nf++;
+        }
+        if (err_open) {
+            fds[nf].fd = err_pipe[0];
+            fds[nf].events = POLLIN | POLLHUP | POLLERR;
+            fds[nf].revents = 0;
+            ei = nf++;
+        }
+        long long remain = deadline - nowMs();
+        int wait_ms = (int)std::min<long long>(remain > 0 ? remain : 1, exited ? 20 : 100);
+        int pr = poll(fds, nf, wait_ms);
+        if (pr <= 0) continue;
+        if (oi >= 0 && (fds[oi].revents & (POLLIN | POLLHUP | POLLERR))) {
+            ssize_t n = read(out_pipe[0], buf, sizeof buf);
+            if (n > 0) {
+                if (out.size() < kMaxCaptureBytes) {
+                    size_t room = kMaxCaptureBytes - out.size();
+                    if ((size_t)n > room) {
+                        out.append(buf, room);
+                        out_truncated = true;
+                    } else {
+                        out.append(buf, (size_t)n);
+                    }
+                } else {
+                    out_truncated = true;
+                }
+            } else if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {
+                close(out_pipe[0]);
+                out_open = false;
+            }
+        }
+        if (ei >= 0 && (fds[ei].revents & (POLLIN | POLLHUP | POLLERR))) {
+            ssize_t n = read(err_pipe[0], buf, sizeof buf);
+            if (n > 0) {
+                if (err_out.size() < kMaxCaptureBytes) {
+                    size_t room = kMaxCaptureBytes - err_out.size();
+                    err_out.append(buf, std::min((size_t)n, room));
+                }
+            } else if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {
+                close(err_pipe[0]);
+                err_open = false;
+            }
+        }
+    }
+
+    if (out_open) close(out_pipe[0]);
+    if (err_open) close(err_pipe[0]);
+    if (!exited) {
+        int st2 = 0;
+        while (waitpid(pid, &st2, 0) < 0 && errno == EINTR) {
+        }
+        status = st2;
+        exited = true;
+    }
+    if (timed_out) {
+        err = "执行超时（" + std::to_string(timeout_ms) + " ms）";
+        return false;
+    }
+    if (WIFEXITED(status)) {
+        exit_code = WEXITSTATUS(status);
+        if (exit_code == 0) return true;
+        err = "CLI 返回非零退出码 " + std::to_string(exit_code);
+    } else if (WIFSIGNALED(status)) {
+        exit_code = 128 + WTERMSIG(status);
+        err = "CLI 被信号终止（signal " + std::to_string(WTERMSIG(status)) + "）";
+    } else {
+        err = "CLI 退出状态未知";
+    }
+    std::string tail = clampUtf8(trimCopy(err_out), 500);
+    if (!tail.empty()) {
+        err += "：" + tail;
+    } else {
+        std::string otail = clampUtf8(trimCopy(out), 300);
+        if (!otail.empty()) err += "：" + otail;
+    }
+    return false;
+}
+
+std::string contentFromOpenAi(const json& doc) {
+    if (!doc.is_object() || !doc.contains("choices") || !doc["choices"].is_array() ||
+        doc["choices"].empty())
+        return std::string();
+    const json& ch = doc["choices"][0];
+    if (!ch.is_object() || !ch.contains("message") || !ch["message"].is_object()) return std::string();
+    const json& m = ch["message"];
+    if (m.contains("content") && m["content"].is_string()) return m["content"].get<std::string>();
+    return std::string();
+}
+
+// 解析 CLI 输出：纯文本、单个 JSON、NDJSON（stream-json）与 OpenAI choices 形状。
+std::string extractCliText(const std::string& raw) {
+    std::string s = trimCopy(stripAnsi(raw));
+    if (s.empty()) return std::string();
+    json doc = json::parse(s, nullptr, false);
+    if (!doc.is_discarded()) {
+        if (doc.is_object()) {
+            std::string c = contentFromOpenAi(doc);
+            if (!c.empty()) return c;
+            if (doc.contains("result") && doc["result"].is_string())
+                return doc["result"].get<std::string>();
+            if (doc.contains("content") && doc["content"].is_string())
+                return doc["content"].get<std::string>();
+            if (doc.contains("text") && doc["text"].is_string()) return doc["text"].get<std::string>();
+            if (doc.contains("message") && doc["message"].is_string())
+                return doc["message"].get<std::string>();
+        } else if (doc.is_string()) {
+            return doc.get<std::string>();
+        }
+    }
+    if (s.find('\n') != std::string::npos) {
+        std::string result, acc;
+        bool parsed_any = false;
+        size_t pos = 0;
+        while (pos <= s.size()) {
+            size_t nl = s.find('\n', pos);
+            std::string line = s.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+            if (nl == std::string::npos)
+                pos = s.size() + 1;
+            else
+                pos = nl + 1;
+            line = trimCopy(line);
+            if (line.empty() || line[0] != '{') continue;
+            json j = json::parse(line, nullptr, false);
+            if (j.is_discarded() || !j.is_object()) continue;
+            parsed_any = true;
+            std::string type = j.value("type", std::string());
+            if (j.contains("result") && j["result"].is_string())
+                result = j["result"].get<std::string>();
+            if (type == "assistant" && j.contains("message") && j["message"].is_object()) {
+                const json& m = j["message"];
+                if (m.contains("content") && m["content"].is_array()) {
+                    for (const auto& part : m["content"]) {
+                        if (part.is_object() && part.value("type", std::string()) == "text" &&
+                            part.contains("text") && part["text"].is_string())
+                            acc += part["text"].get<std::string>();
+                    }
+                }
+                if (m.contains("content") && m["content"].is_string())
+                    acc += m["content"].get<std::string>();
+            }
+            if (j.contains("delta") && j["delta"].is_string())
+                acc += j["delta"].get<std::string>();
+            if (type == "result" && result.empty() && j.contains("content") &&
+                j["content"].is_string())
+                result = j["content"].get<std::string>();
+        }
+        if (!result.empty()) return result;
+        if (!acc.empty()) return acc;
+        if (parsed_any) return s;
+    }
+    return s;
+}
+
+std::vector<std::string> buildArgs(const AgentCfg& a, const std::string& prompt,
+                                   const std::string& model) {
+    std::vector<std::string> out;
+    auto appendModelArgs = [&]() {
+        if (model.empty()) return;
+        for (const auto& raw : a.model_args) {
+            std::string s = raw;
+            replaceAll(s, "{model}", model);
+            replaceAll(s, "{prompt}", prompt);
+            out.push_back(s);
+        }
+    };
+    bool has_prompt = false;
+    bool model_done = false;
+    for (const auto& raw : a.args) {
+        std::string s = raw;
+        if (s.find("{prompt}") != std::string::npos) {
+            if (!model_done) {
+                appendModelArgs();
+                model_done = true;
+            }
+            has_prompt = true;
+            replaceAll(s, "{prompt}", prompt);
+        }
+        replaceAll(s, "{model}", model);
+        out.push_back(s);
+    }
+    if (!has_prompt) {
+        if (!model_done) appendModelArgs();
+        out.push_back(prompt);
+    }
+    return out;
+}
+
+json doAbout() {
+    std::string path = configPath();
+    std::string t;
+    t += "在设备上执行编程 CLI，把输出解析为文本回复。\n";
+    t += "流程：先用「可用编程 CLI」的刷新（probe）查看命令是否可执行；在「Agent 配置」设置 "
+         "command / args / model_args / env（PATH、HOME 等）/ workdir / timeout_ms；"
+         "在「执行编程 Agent」直接测试。\n";
+    t += "管理台 AI 助手：模型设置选择「Agent 插件」，填设备、插件 coding-agent、操作 run，"
+         "保存后 AI 对话、表单辅助与插件 IDE 都会经这个插件调用。\n";
+    t += "默认预设：codebuddy（codebuddy-code）、kimi、deepseek（deepseek-harness）、"
+         "dsh、custom（命令留空待配置）。\n";
+    t += "参数占位：{prompt} 是提示词；模型非空时才追加 model_args（{model} 占位）。\n";
+    t += "配置文件：" + (path.empty() ? std::string("（插件数据目录未初始化）") : path) + "\n";
+    return okJson(json{{"text", t}});
+}
+
+std::string argsPreview(const std::vector<std::string>& args) {
+    std::string s;
+    for (const auto& a : args) {
+        if (!s.empty()) s += " ";
+        s += a;
+    }
+    return clampUtf8(s, 160);
+}
+
+json doProbe() {
+    Config cfg;
+    std::string lerr;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!loadConfigLocked(cfg, lerr)) return failJson(lerr);
+    }
+    json items = json::array();
+    int avail = 0;
+    for (const auto& kv : cfg.agents) {
+        const AgentCfg& a = kv.second;
+        std::map<std::string, std::string> env = effectiveEnv(a.env);
+        std::string resolved;
+        bool ok = resolveCommand(a.command, env, resolved);
+        json it;
+        it["agent"] = kv.first;
+        it["command"] = a.command;
+        it["model"] = a.model;
+        it["timeout_ms"] = a.timeout_ms;
+        it["default"] = (kv.first == cfg.default_agent);
+        it["available"] = ok;
+        it["resolved"] = ok ? resolved : "";
+        it["version"] = "";
+        if (ok) {
+            ++avail;
+            std::vector<std::string> vargs = {"--version"};
+            std::string out, errout, rerr;
+            int code = -1;
+            bool tout = false, trunc = false;
+            bool rok = runProcess(resolved, vargs, a.env, "", 3000, out, errout, code, tout,
+                                  trunc, rerr);
+            if (rok) {
+                it["version"] = firstLine(out.empty() ? errout : out, 120);
+            } else if (!out.empty()) {
+                it["version"] = firstLine(out, 120);
+            }
+        }
+        items.push_back(it);
+    }
+    json data;
+    data["items"] = items;
+    data["default_agent"] = cfg.default_agent;
+    data["config_path"] = configPath();
+    data["text"] = "默认 Agent：" + cfg.default_agent + "；可用 " + std::to_string(avail) + " / " +
+                   std::to_string((int)cfg.agents.size()) + " 个";
+    return okJson(data);
+}
+
+json doConfigGet() {
+    Config cfg;
+    std::string lerr;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!loadConfigLocked(cfg, lerr)) return failJson(lerr);
+    }
+    json items = json::array();
+    for (const auto& kv : cfg.agents) {
+        const AgentCfg& a = kv.second;
+        std::vector<std::string> keys;
+        for (const auto& e : a.env) keys.push_back(e.first);
+        std::string env_keys;
+        for (const auto& k : keys) {
+            if (!env_keys.empty()) env_keys += ",";
+            env_keys += k;
+        }
+        json it;
+        it["agent"] = kv.first;
+        it["command"] = a.command;
+        it["model"] = a.model;
+        it["timeout_ms"] = a.timeout_ms;
+        it["workdir"] = a.workdir;
+        it["env_keys"] = env_keys;
+        it["args_preview"] = argsPreview(a.args);
+        it["default"] = (kv.first == cfg.default_agent);
+        items.push_back(it);
+    }
+    json data;
+    data["items"] = items;
+    data["default_agent"] = cfg.default_agent;
+    data["max_output_bytes"] = (int)cfg.max_output_bytes;
+    data["config_path"] = configPath();
+    data["text"] = "默认 Agent：" + cfg.default_agent + "；配置：" +
+                   (configPath().empty() ? std::string("（未初始化）") : configPath());
+    return okJson(data);
+}
+
+json doConfigSet(const json& p) {
+    std::string agent;
+    bool has = false;
+    std::string e;
+    if (!optStr(p, "agent", agent, has, e)) return failJson(e);
+    agent = trimCopy(agent);
+    if (!agentNameOk(agent))
+        return failJson("agent 名称不合法（1-32 位字母/数字/_/-，例如 codebuddy）");
+    std::lock_guard<std::mutex> lk(g_mu);
+    Config cfg;
+    std::string lerr;
+    if (!loadConfigLocked(cfg, lerr)) return failJson(lerr);
+    auto it = cfg.agents.find(agent);
+    AgentCfg a;
+    if (it != cfg.agents.end()) {
+        a = it->second;
+    } else {
+        a.args = {"-p", "{prompt}"};
+        a.model_args = {"--model", "{model}"};
+    }
+
+    std::string s;
+    bool h = false;
+    bool any = false;
+    if (!optStr(p, "command", s, h, e)) return failJson(e);
+    if (h) {
+        s = trimCopy(s);
+        if (s.size() > 300 || !controlFree(s)) return failJson("command 过长或包含控制字符");
+        a.command = s;
+        any = true;
+    }
+    if (p.contains("args")) {
+        if (!parseArgsValue(p["args"], a.args, e)) return failJson(e);
+        any = true;
+    }
+    if (p.contains("model_args")) {
+        if (!parseArgsValue(p["model_args"], a.model_args, e)) return failJson(e);
+        any = true;
+    }
+    if (!optStr(p, "model", s, h, e)) return failJson(e);
+    if (h) {
+        s = trimCopy(s);
+        if (s.size() > 128 || !controlFree(s)) return failJson("model 过长或包含控制字符");
+        a.model = s;
+        any = true;
+    }
+    if (p.contains("env")) {
+        std::map<std::string, std::string> env;
+        if (!parseEnvValue(p["env"], env, e)) return failJson(e);
+        a.env = env;
+        any = true;
+    }
+    if (!optStr(p, "workdir", s, h, e)) return failJson(e);
+    if (h) {
+        s = trimCopy(s);
+        if (s.size() > 300 || !controlFree(s)) return failJson("workdir 过长或包含控制字符");
+        if (!s.empty()) {
+            struct stat st;
+            if (stat(s.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))
+                return failJson("工作目录不存在或不是目录: " + clampUtf8(s, 200));
+        }
+        a.workdir = s;
+        any = true;
+    }
+    long long tms = 0;
+    bool ht = false;
+    if (!optInt(p, "timeout_ms", tms, ht, e)) return failJson(e);
+    if (ht) {
+        if (tms < 500) tms = 500;
+        if (tms > kMaxTimeoutMs) tms = kMaxTimeoutMs;
+        a.timeout_ms = (int)tms;
+        any = true;
+    }
+    if (!any) return failJson("没有可保存的字段");
+
+    cfg.agents[agent] = a;
+    bool set_default = false;
+    auto sd = p.find("set_default");
+    if (sd != p.end() && sd->is_boolean() && sd->get<bool>()) set_default = true;
+    if (set_default) cfg.default_agent = agent;
+    if (!saveConfigLocked(cfg, e)) return failJson(e);
+
+    json data;
+    data["text"] = "已保存 " + agent + " 配置";
+    data["agent"] = agent;
+    data["command"] = a.command;
+    data["timeout_ms"] = a.timeout_ms;
+    data["default_agent"] = cfg.default_agent;
+    data["config_path"] = configPath();
+    return okJson(data);
+}
+
+json doRun(const json& p) {
+    std::string prompt;
+    bool hp = false;
+    std::string e;
+    if (!optStr(p, "prompt", prompt, hp, e)) return failJson(e);
+    if (!hp || trimCopy(prompt).empty()) return failJson("缺少 prompt");
+    if (prompt.size() > kMaxPromptBytes) return failJson("提示词过长（最大 256KB）");
+
+    Config cfg;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!loadConfigLocked(cfg, e)) return failJson(e);
+    }
+
+    std::string agent;
+    bool ha = false;
+    if (!optStr(p, "agent", agent, ha, e)) return failJson(e);
+    agent = trimCopy(agent);
+    if (agent.empty()) agent = cfg.default_agent;
+    auto ait = cfg.agents.find(agent);
+    if (ait == cfg.agents.end()) {
+        std::string names;
+        for (const auto& kv : cfg.agents) {
+            if (!names.empty()) names += ", ";
+            names += kv.first;
+        }
+        return failJson("未知的 agent: " + clampUtf8(agent, 60) + "（可用：" + names + "）");
+    }
+    const AgentCfg& a = ait->second;
+    if (trimCopy(a.command).empty())
+        return failJson("agent " + agent + " 还没有配置 command");
+
+    std::string model;
+    bool hm = false;
+    if (!optStr(p, "model", model, hm, e)) return failJson(e);
+    model = trimCopy(model);
+    if (model.empty()) model = a.model;
+
+    long long tms = 0;
+    bool ht = false;
+    if (!optInt(p, "timeout_ms", tms, ht, e)) return failJson(e);
+    int timeout_ms = ht ? (int)tms : a.timeout_ms;
+    if (timeout_ms < 500) timeout_ms = 500;
+    if (timeout_ms > kMaxTimeoutMs) timeout_ms = kMaxTimeoutMs;
+
+    std::map<std::string, std::string> env = effectiveEnv(a.env);
+    std::string resolved;
+    if (!resolveCommand(a.command, env, resolved))
+        return failJson("找不到可执行的命令 " + clampUtf8(a.command, 120) + "（agent " + agent +
+                        "）：请检查 command 或配置 env.PATH");
+
+    std::vector<std::string> args = buildArgs(a, prompt, model);
+    std::string out, errout, rerr;
+    int code = -1;
+    bool tout = false, trunc_out = false;
+    long long t0 = nowMs();
+    bool ok = runProcess(resolved, args, a.env, a.workdir, timeout_ms, out, errout, code, tout,
+                         trunc_out, rerr);
+    long long elapsed = nowMs() - t0;
+    if (!ok) return failJson(rerr.empty() ? "CLI 执行失败" : rerr);
+
+    std::string reply = extractCliText(out);
+    reply = trimCopy(reply);
+    if (reply.empty()) {
+        std::string tail = clampUtf8(trimCopy(errout), 300);
+        return failJson(tail.empty() ? "CLI 没有返回内容" : "CLI 没有返回内容：" + tail);
+    }
+    bool truncated = trunc_out;
+    size_t maxb = cfg.max_output_bytes;
+    if (maxb < 512) maxb = 512;
+    if (maxb > kMaxOutputBytes) maxb = kMaxOutputBytes;
+    if (reply.size() > maxb) {
+        reply = clampUtf8(reply, maxb);
+        truncated = true;
+    }
+    sanitizeUtf8(reply);
+
+    json data;
+    data["agent"] = agent;
+    data["command"] = resolved;
+    data["model"] = model;
+    data["reply"] = reply;
+    data["text"] = reply;
+    data["elapsed_ms"] = elapsed;
+    data["exit_code"] = code;
+    data["output_bytes"] = (long long)out.size();
+    data["truncated"] = truncated;
+    while (data.dump().size() > kMaxResultJsonBytes && reply.size() > 256) {
+        size_t next = reply.size() * 3 / 4;
+        if (next >= reply.size()) next = reply.size() - 1;
+        reply = clampUtf8(reply, next);
+        data["reply"] = reply;
+        data["text"] = reply;
+        data["truncated"] = true;
+    }
+    return okJson(data);
+}
+
+}  // namespace
+
+extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugin_entry(void) {
+    static const rt_plugin_desc kDesc = {
+        RT_PLUGIN_ABI,
+        rt_plugin_meta_coding_agent::id,
+        rt_plugin_meta_coding_agent::name,
+        rt_plugin_meta_coding_agent::version,
+        rt_plugin_meta_coding_agent::description,
+        kUi,
+        kOps,
+        rt_plugin_meta_coding_agent::arch,
+        nullptr,
+        rt_plugin_meta_coding_agent::default_enabled,
+        __DATE__,
+        rt_plugin_meta_coding_agent::kind,
+        rt_plugin_meta_coding_agent::host_min,
+    };
+    return &kDesc;
+}
+
+extern "C" __attribute__((visibility("default"))) int rt_plugin_init(const rt_host_api* host) {
+    g_data_dir = (host && host->data_dir) ? host->data_dir() : "";
+    return 0;
+}
+
+static json runPlugin(const std::string& name, const json& p) {
+    if (name == "about") return doAbout();
+    if (name == "probe") return doProbe();
+    if (name == "config_get") return doConfigGet();
+    if (name == "config_set") return doConfigSet(p);
+    if (name == "run") return doRun(p);
+    return failJson("不支持的操作: " + name);
+}
+
+RT_PLUGIN_INVOKE(runPlugin, "编程 Agent 插件执行失败")
+
+extern "C" __attribute__((visibility("default"))) void rt_plugin_free(char* s) {
+    free(s);
+}

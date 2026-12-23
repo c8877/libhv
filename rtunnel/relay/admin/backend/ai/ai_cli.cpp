@@ -390,6 +390,10 @@ bool runCliProcess(const std::vector<std::string>& args, int timeout_s, std::str
 
 }  // namespace
 
+std::string aiCliPrompt(const nlohmann::json& messages) {
+    return buildCliPrompt(messages);
+}
+
 bool aiCliComplete(const AiProfile& prof, const nlohmann::json& messages, int timeout_s,
                    nlohmann::json& out, std::string& err) {
     if (!prof.is_cli || prof.cli_command.empty()) {

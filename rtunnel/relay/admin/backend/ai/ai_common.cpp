@@ -107,6 +107,9 @@ const ProviderDef kProviders[] = {
     {"cli", "自定义 CLI", "", "",
      "endpoint 填可执行文件路径或命令名（PATH 里能找到），按 -p <prompt> 调用；可留空模型与 Key",
      "cli", ""},
+    {"agent-plugin", "Agent 插件（设备端编程 CLI）", "", "",
+     "经指定设备的 agent 插件执行编程 CLI（如 coding-agent 插件 run）；不用 API Key，可选填模型名",
+     "agent", ""},
 };
 
 const ProviderDef* findProvider(const std::string& key) {
@@ -147,11 +150,22 @@ AiProfile loadAiProfile(AdminDb& db, const std::string& db_path, const std::stri
     p.model = j.value("model", std::string());
     p.key_hint = j.value("key_hint", std::string());
     p.key_updated_ms = j.value("key_updated_ms", (long long)0);
-    if (j.contains("advanced") && j["advanced"].is_object())
-        p.insecure = j["advanced"].value("insecure", false);
+    if (j.contains("advanced") && j["advanced"].is_object()) {
+        const json& adv = j["advanced"];
+        p.insecure = adv.value("insecure", false);
+        p.agent_devid = adv.value("agent_devid", std::string());
+        p.agent_plugin = adv.value("agent_plugin", std::string());
+        p.agent_op = adv.value("agent_op", std::string("run"));
+        p.agent_write = adv.value("agent_write", true);
+        if (p.agent_op.empty()) p.agent_op = "run";
+    }
 
-    // CLI 提供方：endpoint 存可执行文件/命令覆盖，留空用服务商默认命令；不需要密钥
     const ProviderDef* def = findProvider(p.provider);
+    if (def != nullptr && std::string(def->kind) == "agent") {
+        p.is_agent = true;
+        p.is_cli = false;
+    }
+    // CLI 提供方：endpoint 存可执行文件/命令覆盖，留空用服务商默认命令；不需要密钥
     if (def != nullptr && std::string(def->kind) == "cli") {
         p.is_cli = true;
         std::string cmd = hv::trim(p.endpoint);

@@ -158,6 +158,19 @@ void AgentApp::handleSysopReq(const rtnp::Frame* f) {
         rtnp::Reader r(f->payload, f->len);
         req = r.strBytes();
     }
+    // 首字节 0x01 表示 gzip（relay 为超过单帧上限的长请求压缩）；JSON 以 '{' 开头不冲突。
+    if (!req.empty() && req[0] == '\x01') {
+        std::string out;
+        if (!gzipDecompress(req.data() + 1, req.size() - 1, out, 4 * 1024 * 1024)) {
+            json e;
+            e["ok"] = false;
+            e["op"] = "";
+            e["error"] = "请求解压失败";
+            sendJsonFrame(io, rtnp::SYSOP_INFO, sid, e);
+            return;
+        }
+        req.swap(out);
+    }
     json rj = json::parse(req, nullptr, false);
     if (rj.is_discarded() || !rj.is_object()) rj = json::object();
     std::string op = rj.value("op", std::string());

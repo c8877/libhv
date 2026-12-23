@@ -164,6 +164,7 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_tools.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_chat.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_cli.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/ai/ai_agent_plugin.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_assist.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_forms.cpp
     ${RTUNNEL_ADMIN_BACKEND}/ai/ai_form_rules.cpp
@@ -447,6 +448,7 @@ rtunnel_add_plugin(agent sysinfo-metrics)
 # 局域网：发现（内置 TCP/nmap 快扫）与 nmap 场景扫描。
 rtunnel_add_plugin(agent lan-scan ${CMAKE_CURRENT_SOURCE_DIR}/common/net_scan.cpp ${CMAKE_CURRENT_SOURCE_DIR}/common/nmap_run.cpp)
 rtunnel_add_plugin(agent lan-nmap ${CMAKE_CURRENT_SOURCE_DIR}/common/nmap_run.cpp ${CMAKE_CURRENT_SOURCE_DIR}/common/net_scan.cpp)
+rtunnel_add_plugin(agent coding-agent)
 
 # relay/client 插件（后续阶段补充）；有 plugin.json 没接入的目录直接报错。
 rtunnel_add_plugin(relay relay-netprobe)

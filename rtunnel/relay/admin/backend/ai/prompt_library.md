@@ -115,6 +115,10 @@
   支持排序/分页/详情）、sysinfo-net（TCP/UDP/UNIX/IPC 连接快照）、sysinfo-storage
   （存储：挂载点容量表 + 文件管理，文件管理与设备详情「文件」页签共用同一个前端，支持
   上传/下载/新建/重命名/删除、打开 txt/hex/tail、Shift 范围选中；没有目录扫描统计后端）。进程、网络、存储的数据就来自这三个插件。
+  另有编程 Agent 插件 coding-agent（运维分组）：在设备上探测/配置/执行 codebuddy-code、kimi、deepseek-harness、dsh
+  或自定义包装器，ops 有 about/probe/config_get/config_set/run；管理台 AI 模型设置可选 agent-plugin provider，
+  填目标设备 devid、插件 id（coding-agent）、操作（run）和是否写操作，即经设备端插件执行（不占 relay 本机），
+  需要 device.plugin.read 与插件写权限；超长提示词由 relay 自动 gzip 压缩后走 SYSOP 单帧。
   插件是**按需加载**的：agent 启动不加载任何插件，页面打开、第一次调用时才加载，空闲约 5 分钟
   自动卸载以回收内存（页面开着时 relay 会续租，扫描等长任务不会被中断）。所以插件未加载
   是正常状态（页签不额外标注，管理区表格里显示「空闲待命」），不是故障；只有被停用
@@ -471,3 +475,14 @@ SSH 账号密码、relay 地址和端口白名单，平台经这台设备跳到�
 - 任务失败：看 `/api/v1/tasks/:id` 的 error/attempt/next_run_ms/deadline_ms 与 events；OTA 的阶段在 progress.phase（verifying/installing/confirming）。
 - 平台级异常：看 /metrics、实时事件里的 bus.dropped/lost、relay 日志；不要凭单条告警下结论。
 给出排查建议时要可执行：查哪个页面/接口、看哪个字段、下一步命令（已接入且有 exec 的设备可以提议执行）。
+
+
+## ai-agent-plugin | 编程agent,agent插件,coding-agent,codebuddy,kimi,deepseek-harness,dsh,设备端CLI,agent-plugin
+
+- AI 模型设置里 `agent-plugin` 是设备端编程 Agent provider：配置目标设备 devid、插件 id（默认 `coding-agent`）、
+  操作名（默认 `run`）与是否写操作（默认开，走 `plugin_call_write`，需 `device.plugin.write`；关走只读 `plugin_call`）。
+- 设备端 `coding-agent` 插件 ops：`about`（说明）、`probe`（探测各 CLI 是否可用/路径/版本）、`config_get`、
+  `config_set`（写，配置 command/args/model_args/model/env/workdir/timeout_ms，可设默认 agent）、`run`（写，
+  参数 prompt 必填，可选 agent/model/timeout_ms，返回 reply/text/agent/elapsed_ms/truncated）。
+- 预设 agent 名：codebuddy / kimi / deepseek / dsh / custom；不要回答“只能在 relay 本机跑编程 CLI”，
+  设备端可用时优先说明 Agent 插件路线。

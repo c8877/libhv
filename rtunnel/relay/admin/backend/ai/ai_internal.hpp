@@ -33,15 +33,32 @@ struct AiProfile {
     // kind=cli 的 provider：不要求 endpoint/key，只要求有可执行命令
     bool        is_cli = false;
     std::string cli_command;
+    // kind=agent 的 provider：经设备端 agent 插件执行编程 CLI
+    bool        is_agent = false;
+    std::string agent_devid;
+    std::string agent_plugin;
+    std::string agent_op = "run";
+    bool        agent_write = true;
+    // 请求线程快照（后台线程里 tl_actor 为空，鉴权/归属必须用这份）
+    AdminActor  actor;
+    bool        actor_set = false;
+    std::string actor_label;
 
-    // HTTP 要求地址/模型/密钥三项齐；CLI 只要求命令非空
+    // HTTP 要求地址/模型/密钥三项齐；CLI 只要求命令非空；Agent 插件要求设备+插件+操作
     bool ready() const {
+        if (is_agent) return !agent_devid.empty() && !agent_plugin.empty() && !agent_op.empty();
         if (is_cli) return !cli_command.empty();
         return !endpoint.empty() && !model.empty() && key_set;
     }
 
-    // 缺什么就说缺什么，不要笼统地报“配置不完整”
+    // 缺什么就说缺什么，不要笼统地报"配置不完整"
     std::string missing() const {
+        if (is_agent) {
+            if (agent_devid.empty()) return "还没选择目标设备：请在「AI 助手 → 模型设置」里配置 Agent 插件";
+            if (agent_plugin.empty()) return "还没填插件 id：请在「AI 助手 → 模型设置」里配置 Agent 插件";
+            if (agent_op.empty()) return "还没填插件操作名：请在「AI 助手 → 模型设置」里配置 Agent 插件";
+            return std::string();
+        }
         if (is_cli) {
             if (cli_command.empty())
                 return "还没配置 CLI 命令：请在「AI 助手 → 模型设置」里填写可执行文件路径";
@@ -89,9 +106,16 @@ std::string aiValidateSuggestion(const std::string& form_key, const nlohmann::js
 
 // 单次纯文本补全（不带工具）：表单辅助这类“给一段 JSON 就回来”的调用用它。
 // HTTP 与 CLI 两种 provider 共用这一入口，按 prof.is_cli 分流。
-bool aiModelJson(const AiProfile& prof, const nlohmann::json& messages,
+bool aiModelJson(const AdminDeps& d, const AiProfile& prof, const nlohmann::json& messages,
                  int max_tokens, double temperature, int timeout_s,
                  nlohmann::json& out, std::string& err);
+
+// 把对话消息拼成单条 CLI 提示词（CLI 与 Agent 插件共用）
+std::string aiCliPrompt(const nlohmann::json& messages);
+// Agent 插件 provider 执行：经设备端插件（plugin_call[_write]）调用编程 CLI
+bool aiAgentPluginComplete(const AdminDeps& d, const AiProfile& prof,
+                           const nlohmann::json& messages, int timeout_s,
+                           nlohmann::json& out, std::string& err);
 
 // CLI provider 执行：拼提示词 → 启动子进程 → 解析输出 → 组装 choices[0].message
 bool aiCliComplete(const AiProfile& prof, const nlohmann::json& messages, int timeout_s,
