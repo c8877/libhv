@@ -3934,6 +3934,8 @@ onBeforeUnmount(() => {
   .plg-cards.plg-has-side > .region-side { grid-column: 1; }
 }
 /* 键值里的占比：数值/总量一行，el-progress 负责条与百分比文字 */
+.plg-kv :deep(.el-descriptions__label) { white-space: nowrap; }
+.plg-kv :deep(.el-descriptions__content) { word-break: break-word; overflow-wrap: anywhere; }
 .plg-kv-prog { display: flex; flex-direction: column; gap: 4px; min-width: 160px; }
 .plg-kv-val { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
 .plg-kv-sub { color: var(--el-text-color-secondary); font-size: 12px; }
@@ -4073,13 +4075,13 @@ onBeforeUnmount(() => {
   box-shadow: none !important; background: transparent; padding: 2px 0;
   font-size: 13px; line-height: 1.65;
 }
-.harness-tools { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+.harness-tools { display: flex; align-items: flex-end; gap: 8px; margin-top: 6px; flex-wrap: nowrap; }
 .harness-selects {
   display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; flex-wrap: wrap;
 }
 .harness-sel { width: 130px; }
-.harness-sel-model { width: 170px; }
-.harness-send { flex: none; }
+.harness-sel-model { width: 220px; }
+.harness-send { flex: none; align-self: flex-end; }
 .harness-foot {
   display: flex; align-items: center; gap: 8px; margin-top: 6px;
   font-size: 11.5px; color: var(--el-text-color-secondary);
