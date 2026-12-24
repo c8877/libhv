@@ -1277,14 +1277,18 @@ int handlePromptIterate(const AdminDeps& d, const HttpContextPtr& ctx) {
             std::string content, model_used, devid, agent, err;
             long long pid = 0;
             int pver = 0;
+            auto iter_t0 = std::chrono::steady_clock::now();
             bool ok = pluginideai::callRaw(d, snap, actor_label, target, "iterate", payload, sys,
                                            ideAiDump(payload), 4096, doc, content, model_used,
                                            pid, pver, devid, agent, err);
+            long long iter_ms = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    std::chrono::steady_clock::now() - iter_t0)
+                                    .count();
             if (!ok) {
                 long long run_id = 0;
                 std::string rerr;
                 d.db->pluginIdePromptRecordRun(iter.id, "iterate", project_id, devid, agent,
-                                               model_used, false, err, 0, "stage=" + stage,
+                                               model_used, false, err, iter_ms, "stage=" + stage,
                                                snap.username, run_id, rerr);
                 writeAudit(d, snap.username, "plugin.ide.prompt.iterate",
                            "stage=" + stage + " ok=0 error=" + clampText(err, 180));
@@ -1299,7 +1303,7 @@ int handlePromptIterate(const AdminDeps& d, const HttpContextPtr& ctx) {
                 long long run_id = 0;
                 std::string rerr;
                 d.db->pluginIdePromptRecordRun(iter.id, "iterate", project_id, devid, agent,
-                                               model_used, false, "AI 输出缺少 content", 0,
+                                               model_used, false, "AI 输出缺少 content", iter_ms,
                                                "stage=" + stage, snap.username, run_id, rerr);
                 writeAudit(d, snap.username, "plugin.ide.prompt.iterate",
                            "stage=" + stage + " ok=0 error=missing content");
@@ -1330,7 +1334,7 @@ int handlePromptIterate(const AdminDeps& d, const HttpContextPtr& ctx) {
             long long run_id = 0;
             std::string rerr;
             d.db->pluginIdePromptRecordRun(iter.id, "iterate", project_id, devid, agent, model_used,
-                                           true, "", 0, "stage=" + stage + " -> v" +
+                                           true, "", iter_ms, "stage=" + stage + " -> v" +
                                                              std::to_string(cur.version + 1),
                                            snap.username, run_id, rerr);
             writeAudit(d, snap.username, "plugin.ide.prompt.iterate",

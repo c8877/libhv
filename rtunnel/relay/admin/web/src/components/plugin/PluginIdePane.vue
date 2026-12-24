@@ -91,7 +91,7 @@
             <el-option v-for="dv in ideTarget.devices" :key="dv.devid"
                        :label="(dv.name || dv.devid) + (dv.online ? '' : '（离线）')" :value="dv.devid">
               <span>{{ dv.name || dv.devid }}</span>
-              <span class="muted opt-meta">{{ dv.devid }} · {{ dv.online ? '在线' : '离线' }} · v{{ dv.version || '-' }}</span>
+              <span class="muted opt-meta">{{ dv.name ? dv.devid + ' · ' : '' }}{{ dv.online ? '在线' : '离线' }} · v{{ dv.version || '-' }}</span>
             </el-option>
           </el-select>
         </el-form-item>
@@ -1149,18 +1149,23 @@
                         :empty="!prompts.items.length" empty-text="暂无提示词版本" retryable
                         @retry="loadPrompts">
               <el-table :data="prompts.items" size="small" class="prompt-table">
-                <el-table-column label="阶段" width="110">
+                <el-table-column label="阶段" :width="isPhone ? 88 : 110">
                   <template #default="{ row }">
                     <el-tag size="small" effect="plain">{{ stageLabel(row.stage) }}</el-tag>
                   </template>
                 </el-table-column>
-                <el-table-column label="名称 / 版本" min-width="130" show-overflow-tooltip>
+                <el-table-column label="名称 / 版本" :min-width="isPhone ? 100 : 130" show-overflow-tooltip>
                   <template #default="{ row }">
                     <span>{{ row.name || row.stage }}</span>
                     <span class="muted"> · v{{ row.version }}</span>
+                    <div v-if="isPhone">
+                      <el-tag size="small" :type="promptStatusType(row.status)">
+                        {{ promptStatusText(row.status) }}
+                      </el-tag>
+                    </div>
                   </template>
                 </el-table-column>
-                <el-table-column label="状态" width="82">
+                <el-table-column v-if="!isPhone" label="状态" width="82">
                   <template #default="{ row }">
                     <el-tag size="small" :type="promptStatusType(row.status)">
                       {{ promptStatusText(row.status) }}
@@ -1177,7 +1182,7 @@
                 <el-table-column v-if="!isPhone" label="更新时间" width="140">
                   <template #default="{ row }">{{ fmtTime(row.updated_ms) }}</template>
                 </el-table-column>
-                <el-table-column label="操作" :width="isPhone ? 180 : 240">
+                <el-table-column label="操作" :width="isPhone ? 156 : 240">
                   <template #default="{ row }">
                     <div class="prompt-ops">
                       <el-button link type="primary" size="small" @click="editPrompt(row)">编辑</el-button>
@@ -1211,15 +1216,16 @@
                         :empty="!prompts.runs.items.length" empty-text="暂无运行记录" retryable
                         @retry="loadPromptRuns">
               <el-table :data="prompts.runs.items" size="small" class="prompt-table">
-                <el-table-column label="时间" width="140">
-                  <template #default="{ row }">{{ fmtTime(row.created_ms) }}</template>
+                <el-table-column label="时间" :width="isPhone ? 92 : 140">
+                  <template #default="{ row }">{{ isPhone ? fmtShortTime(row.created_ms) : fmtTime(row.created_ms) }}</template>
                 </el-table-column>
-                <el-table-column label="阶段" width="100">
+                <el-table-column label="阶段" :width="isPhone ? 92 : 100">
                   <template #default="{ row }">
                     <el-tag size="small" effect="plain">{{ stageLabel(row.stage) }}</el-tag>
+                    <div v-if="isPhone" class="mono muted">#{{ row.prompt_id }} v{{ row.prompt_version }}</div>
                   </template>
                 </el-table-column>
-                <el-table-column label="提示词" width="96">
+                <el-table-column v-if="!isPhone" label="提示词" width="96">
                   <template #default="{ row }">
                     <span class="mono">#{{ row.prompt_id }} v{{ row.prompt_version }}</span>
                   </template>
@@ -1231,13 +1237,13 @@
                     <span v-if="row.agent" class="muted"> / {{ row.agent }}</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="结果" width="110">
+                <el-table-column label="结果" :width="isPhone ? 76 : 110">
                   <template #default="{ row }">
                     <el-tag size="small" :type="row.ok ? 'success' : 'danger'">{{ row.ok ? '成功' : '失败' }}</el-tag>
-                    <span class="muted"> {{ row.duration_ms }} ms</span>
+                    <span v-if="!isPhone" class="muted"> {{ row.duration_ms }} ms</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="说明 / 错误" min-width="160" show-overflow-tooltip>
+                <el-table-column label="说明 / 错误" :min-width="isPhone ? 80 : 160" show-overflow-tooltip>
                   <template #default="{ row }">
                     <span v-if="row.error" class="pipe-error">{{ row.error }}</span>
                     <span v-else>{{ row.notes || '—' }}</span>
@@ -1257,7 +1263,7 @@
     </el-drawer>
 
     <el-dialog v-model="prompts.editor.open" :title="prompts.editor.id ? '编辑提示词' : '新建提示词'"
-               :width="isPhone ? '96%' : '760px'" append-to-body>
+               :width="isPhone ? '96%' : '760px'" :top="isPhone ? '4vh' : '15vh'" append-to-body>
       <el-form label-position="top">
         <el-form-item label="阶段">
           <el-select v-model="prompts.editor.stage" :disabled="!!prompts.editor.id" class="w220">
@@ -1281,7 +1287,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="提示词内容">
-          <el-input v-model="prompts.editor.content" type="textarea" :rows="isPhone ? 12 : 16" resize="vertical"
+          <el-input v-model="prompts.editor.content" type="textarea" :rows="isPhone ? 8 : 16" resize="vertical"
                     maxlength="65536" placeholder="支持 {{intent}} / {{error}} / {{kind}} / {{plugin_id}} / {{stage}} 变量" />
         </el-form-item>
         <el-alert v-if="prompts.editor.error" type="error" :title="prompts.editor.error" show-icon
@@ -1788,6 +1794,13 @@ function promptStatusType(s) {
   if (s === 'active') return 'success'
   if (s === 'draft') return 'warning'
   return 'info'
+}
+function fmtShortTime(ms) {
+  const t = Number(ms) || 0
+  if (!t) return '—'
+  const d = new Date(t)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 async function loadPrompts() {
   prompts.loading = true

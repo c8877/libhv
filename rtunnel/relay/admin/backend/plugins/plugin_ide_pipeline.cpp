@@ -824,7 +824,7 @@ bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor
                 json norm, analysis;
                 if (!normalizeCurrent(norm, analysis, serr)) return false;
                 std::string kind = jstr(norm, "kind", "agent");
-                std::string id = jstr(norm["plugin"], "id");
+                std::string plugin_id = jstr(norm["plugin"], "id");
                 std::string version = jstr(norm["plugin"], "version", "0.1.0");
                 std::string arch;
                 if (!pluginidecompile::resolveArch(arch_req, jstr(norm["plugin"], "arch", "all"), arch,
@@ -842,7 +842,7 @@ bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor
                 }
                 std::vector<pluginide::File> files;
                 if (!pluginide::generateFiles(norm, analysis, files, serr)) return false;
-                std::string readme = readmeFromFiles(files, kind, id);
+                std::string readme = readmeFromFiles(files, kind, plugin_id);
                 json mf = norm["plugin"];
                 mf["schema"] = 2;
                 std::string pub_override = jstr(opts, "publisher");
@@ -860,18 +860,18 @@ bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor
                     serr = "无法创建发布暂存目录";
                     return false;
                 }
-                if (!writeFileBytes(incoming_abs + "/lib" + id + ".so", so)) {
+                if (!writeFileBytes(incoming_abs + "/lib" + plugin_id + ".so", so)) {
                     serr = "写入发布包失败";
                     return false;
                 }
                 json creq;
                 creq["kind"] = kind;
-                creq["id"] = id;
+                creq["id"] = plugin_id;
                 creq["version"] = version;
                 creq["arch"] = arch;
                 creq["dir"] = incoming_rel;
-                creq["name"] = "lib" + id + ".so";
-                creq["label"] = jstr(norm["plugin"], "name", id);
+                creq["name"] = "lib" + plugin_id + ".so";
+                creq["label"] = jstr(norm["plugin"], "name", plugin_id);
                 creq["description"] = jstr(norm["plugin"], "description");
                 creq["changelog"] = mf["changelog"];
                 creq["doc"] = readme;
@@ -901,7 +901,7 @@ bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor
                 std::string state = jstr(cresp, "state");
                 appendEvent(dd, project_id, who, "backend", "project.publish", "发布插件到仓库", 4,
                             json{{"job_id", id}, {"version", version}, {"arch", arch},
-                                 {"state", state}, {"plugin_id", id}});
+                                 {"state", state}, {"plugin_id", plugin_id}});
                 return true;
             }
 
@@ -911,7 +911,7 @@ bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor
                     return false;
                 }
                 std::string kind = jstr(spec, "kind", "agent");
-                std::string id = jstr(spec["plugin"], "id");
+                std::string plugin_id = jstr(spec["plugin"], "id");
                 std::string version = jstr(spec["plugin"], "version", "0.1.0");
                 std::string arch;
                 if (!pluginidecompile::resolveArch(arch_req, jstr(spec["plugin"], "arch", "all"), arch,
@@ -929,7 +929,7 @@ bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor
                 json dreq;
                 dreq["action"] = "install";
                 dreq["kind"] = kind;
-                dreq["id"] = id;
+                dreq["id"] = plugin_id;
                 dreq["version"] = version;
                 dreq["arch"] = arch;
                 dreq["devids"] = devids;
