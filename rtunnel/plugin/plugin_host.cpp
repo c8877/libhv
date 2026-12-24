@@ -232,7 +232,7 @@ bool parseOps(const std::string& text, std::vector<OpInfo>& out, std::string& er
             }
         }
         if (o.timeout_ms < 500) o.timeout_ms = 500;
-        if (o.timeout_ms > 120000) o.timeout_ms = 120000;
+        if (o.timeout_ms > 300000) o.timeout_ms = 300000;
         out.push_back(o);
     }
     return true;

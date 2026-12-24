@@ -133,8 +133,8 @@ rtunnel-agent 插件宿主 → coding-agent 插件
 | `probe` | 否 | 20000 | — | 每个 Agent 的 available/resolved/version/installed_version/managed/install_package |
 | `config_get` | 否 | 5000 | — | 配置总览（env 只回键名），含安装字段 |
 | `config_set` | 是 | 5000 | agent, command, args, model_args, model, env, workdir, timeout_ms, max_output_bytes, set_default, npm_package, npm_bin, install_command | 保存配置（原子写 0600） |
-| `install` | 是 | 120000 | agent, version? | 未安装则安装；已安装则提示并可改用 update；返回版本/路径/输出摘要 |
-| `update` | 是 | 120000 | agent, version? | 重新安装最新/指定版本并原子更新配置中的命令路径 |
+| `install` | 是 | 300000 | agent, version? | 未安装则安装；已安装则提示并可改用 update；返回版本/路径/输出摘要 |
+| `update` | 是 | 300000 | agent, version? | 重新安装最新/指定版本并原子更新配置中的命令路径 |
 | `run` | 是 | 120000 | prompt, agent?, model?, timeout_ms? | 执行 CLI，解析为文本 reply |
 
 安装/更新实现：

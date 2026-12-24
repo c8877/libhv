@@ -116,14 +116,14 @@ inline std::string pluginWritePerm(const std::string& plugin, const std::string&
 }
 
 // 插件 op 的等待时长：优先用设备 plugin_list 声明的 timeout_ms + 2s，
-// 上限 125s（插件宿主 timeout_ms 最大 120000），未缓存时退回 33s。
+// 上限 305s（插件宿主 timeout_ms 最大 300000），未缓存时退回 33s。
 inline int pluginCallWaitMs(const std::string& devid, const std::string& plugin,
                             const std::string& op) {
     int tm = 0;
     if (pluginperm::cachedOpTimeoutMs(devid, plugin, op, tm)) {
         long long w = (long long)tm + 2000;
         if (w < 33000) w = 33000;
-        if (w > 125000) w = 125000;
+        if (w > 305000) w = 305000;
         return (int)w;
     }
     return 33000;

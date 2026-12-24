@@ -3,7 +3,7 @@
   "id": "coding-agent",
   "kind": "agent",
   "name": "编程 Agent",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "arch": "all",
   "description": "在设备上安装、更新、配置并执行编程 CLI（codebuddy-code / kimi / deepseek-harness(dsh) 或自定义包装器），供管理台 AI 助手与插件 IDE 经 agent-plugin provider 调用",
   "publisher": "official",
@@ -24,5 +24,5 @@
   "license": "BSD-3-Clause",
   "host_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "界面改用 el-tabs 按 Agent 分页：总览显示 Node/npm 版本与各 Agent 当前/可升级版本，各页组织安装、更新、配置与测试；新增 runtime/agent_status，probe 支持 agent 过滤与 check_updates（npm 最新版本，5 分钟缓存），config_get 支持 agent 过滤"
+  "changelog": "安装/更新超时放宽到 300s，避免 npm 安装依赖较多时误报设备响应超时；界面按 Agent 分页显示 Node/npm 版本、各 Agent 当前版本与可升级版本"
 }

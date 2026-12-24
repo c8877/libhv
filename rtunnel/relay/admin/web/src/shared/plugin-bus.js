@@ -189,10 +189,12 @@ class PluginBus {
         return
       }
       const rid = 'r' + (++this.seq)
+      // 与后台插件调用的等待上限对齐（插件 op timeout_ms 最大 300s + 2s），
+      // 安装/更新 npm 包这类长操作不能在 60s 就被前端提前判超时。
       const timer = setTimeout(() => {
         this.pending.delete(rid)
         resolve({ ok: false, error: '设备响应超时' })
-      }, 60000)
+      }, 310000)
       this.pending.set(rid, { resolve, timer })
       this.send({ t: 'call', rid, plugin, op, params: params || {}, write: !!write })
     })

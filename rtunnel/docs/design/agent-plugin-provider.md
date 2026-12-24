@@ -19,7 +19,7 @@
      执行编程 CLI 只需 `rtunnel` 可执行对应命令）。
    - 单帧 `SYSOP_REQ` / `SYSOP_INFO` payload 上限 32768 字节；响应 >24000 字节会 gzip，
      首字节 `0x01` 标记，解压上限 4MB；压缩后仍 >32000 字节会被替换为「结果过大」。
-   - 插件 op 的 `timeout_ms` 由宿主钳制在 500..120000ms；relay 侧插件调用等待目前固定 33000ms。
+   - 插件 op 的 `timeout_ms` 由宿主钳制在 500..300000ms；relay 侧按插件声明的 `timeout_ms + 2s` 等待（上限 305s），前端数据通道按同样上限等待。
 3. 安全：
    - 插件调用路由要求 `device.plugin.read`，写调用额外要求 `device.plugin.write`（或插件
      op 声明的 `perm`）；设备必须在当前账号授权范围（含租户）内。
@@ -182,7 +182,7 @@ command、args（JSON 数组或按行）、env 键值、workdir 存在性、time
   1. 权限：设备归属 `actorOwnsDevid`（含客户端租户判断）；读权限；写权限。
   2. 提示词：复用 `aiCliPrompt(messages)`（ai_cli.cpp 暴露非匿名包装）；>256KB 报错。
   3. 参数：`{prompt, model?, timeout_ms?}`，按 `timeout_s` 派生进程超时与 relay 等待时长
-     （等待上限 125000ms；插件 op 上限 120000ms）。
+     （等待上限 305000ms；插件 op 上限 300000ms）。
   4. 调用 `relayCallPluginSync`：     - 在线检查、`agentSysopCap==1` 检查、构造 `plugin_call[_write]` payload、`startSysopQuery`；
      - 在后台线程轮询 `takeSysopResult`（50ms，最长 wait_ms）；
      - 解析 JSON；超时/离线/版本过旧给出明确错误。
@@ -206,7 +206,7 @@ command、args（JSON 数组或按行）、env 键值、workdir 存在性、time
 ### 4.5 插件等待时长
 
 - `plugin_perm.hpp` 的缓存扩展记录每个 op 的 `timeout_ms`（plugin_list 响应自带）。
-- 新增 `pluginCallWaitMs(devid, plugin, op)`：命中时 `min(125000, max(33000, timeout_ms+2000))`，
+- 新增 `pluginCallWaitMs(devid, plugin, op)`：命中时 `min(305000, max(33000, timeout_ms+2000))`，
   未命中 33000。
 - `forwardSysop` 的 `plugin_call/plugin_call_write` 与插件 RPC WS 的 `runJob` 使用该等待，
   使 `coding-agent/run`（120s）不会在 33s 被误判超时；订阅拉取仍限 15s，避免坏设备占满 worker。

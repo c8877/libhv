@@ -82,13 +82,13 @@ const char* kOps = R"JSON([
   "name": "install",
   "title": "安装编程 Agent",
   "write": true,
-  "timeout_ms": 120000
+  "timeout_ms": 300000
  },
  {
   "name": "update",
   "title": "更新编程 Agent",
   "write": true,
-  "timeout_ms": 120000
+  "timeout_ms": 300000
  },
  {
   "name": "run",
@@ -1974,7 +1974,7 @@ json doInstall(const json& p, bool is_update) {
     int code = -1;
     bool tout = false, trunc = false;
     long long t0 = nowMs();
-    bool ok = runProcess(exe, argv, env, "", 110000, out, errout, code, tout, trunc, rerr);
+    bool ok = runProcess(exe, argv, env, "", 290000, out, errout, code, tout, trunc, rerr);
     long long elapsed = nowMs() - t0;
     if (!ok) {
         std::string detail = tailText(out, errout, 500);
