@@ -302,9 +302,9 @@ int main(int argc, char** argv) {
         serr.clear();
         CHECK(rtplug::parseUiSchema("{\"schema_version\":1}", sv, serr) && sv == 1, "schema_version 1 合法");
         serr.clear();
-        CHECK(rtplug::parseUiSchema("{\"schema_version\":5}", sv, serr) && sv == 5, "schema_version 5 合法");
+        CHECK(rtplug::parseUiSchema("{\"schema_version\":6}", sv, serr) && sv == 6, "schema_version 6 合法");
         serr.clear();
-        CHECK(!rtplug::parseUiSchema("{\"schema_version\":6}", sv, serr), "schema_version 高于宿主被拒绝");
+        CHECK(!rtplug::parseUiSchema("{\"schema_version\":7}", sv, serr), "schema_version 高于宿主被拒绝");
         serr.clear();
         CHECK(!rtplug::parseUiSchema("{\"schema_version\":\"1\"}", sv, serr), "schema_version 非整数被拒绝");
         serr.clear();

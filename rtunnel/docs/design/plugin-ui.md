@@ -59,6 +59,7 @@
 | `chart` | 时间序列曲线（监控采样） | `config_op`、`points_op`、`latest_op`、`refresh_ms`、`storage_key`、`readonly_local` |
 | `console` | 工具台/日志/命令输出（等宽、复制、暂停、清空） | `fields`、`presets`、`submit`、`load`+`refresh_ms`、`result_path`、`result_meta` |
 | `tabs` | 用 `el-tabs` 把多组卡片分页（如按 Agent 组织安装/配置/测试） | `tabs[{id,label,cards[]}]`，页签内容递归渲染为一组卡片，默认激活第一个且按需挂载 |
+| `harness_chat` | 会话式编程 Agent 工作台（deepseek-harness web 风格） | `params.agent`、`load`（会话列表，默认最近 100 个根会话）、`get_op`（会话消息）、`run_op`（发送/续聊，带 `session_id`）、`config_get_op`/`config_set_op`/`config_fields`、`models`/`efforts`/`permissions` |
 | `html` | 预留，不鼓励 | — |
 
 约定：
@@ -130,6 +131,11 @@
   分页，每个 `cards` 递归复用同一套卡片渲染器（各自管理加载/订阅/表单/回执），`lazy` 页签
   首次打开才挂载。适合插件里有多组同类对象的安装/配置/测试界面，避免所有卡片堆在一页；
   页签内卡片 id 仍需全局唯一（订阅按 `插件#卡片 id` 区分）。
+- **会话工作台（`type: "harness_chat"`）**：左侧栏列最近会话（`load` 返回 `{items:[{id,title,workspace,cwd,updated_at,...}], total}`，上限 100），
+  点击会话用 `get_op`（参数 `{agent, session_id}`）加载消息流，底部输入框发送时调 `run_op`（新会话不带
+  `session_id`，续聊带当前 `session_id`），可选模型/规格/权限随请求覆盖但不改动全局配置；右上角「配置」抽屉
+  复用 `config_fields` + `config_get_op`/`config_set_op`。手机端左侧栏改为 `el-drawer`，由页头「会话」按钮打开；
+  消息流用 `MarkdownView` 渲染 assistant 文本，页面滚动只走主区，不做页内二次滚动。
 - **折叠卡片**：卡片写 `default_collapsed: true`（或 `collapsible: true`）时，标题栏出现
   「展开/收起」按钮（`expand_text`/`collapse_text` 可改文案），正文默认收起并使用
   `el-collapse-transition` 过渡；首屏只留主数据与配置表。
@@ -149,8 +155,8 @@
 
 ### 3.2 版本协商
 
-`kUi` 顶层写 `"schema_version": 5`（缺省按 1 处理；`chart`/`table.row_edit` 需要 2，
-`console`/`row_detail`/选择联动/抽屉表单/`rollback` 需要 3（`stats` 已并入 `kv`）；v4 曾用于 `filetree`，该原语已移除；v5 新增 `tabs` 卡片）。三层各管一段：
+`kUi` 顶层写 `"schema_version": 6`（缺省按 1 处理；`chart`/`table.row_edit` 需要 2，
+`console`/`row_detail`/选择联动/抽屉表单/`rollback` 需要 3（`stats` 已并入 `kv`）；v4 曾用于 `filetree`，该原语已移除；v5 新增 `tabs` 卡片，v6 新增 `harness_chat` 会话工作台卡片）。三层各管一段：
 
 | 层 | 行为 |
 |---|---|

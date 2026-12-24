@@ -168,11 +168,11 @@ helper 不可用时返回「root 辅助服务未运行」，不要回退本地�
 
 ## 5. 界面 schema {#ui}
 
-`ui_json` 是宿主按 JSON 声明渲染的界面描述，当前 `RT_UI_SCHEMA_VERSION = 5`；顶层写 `"schema_version": 5`。宿主只接受 Element Plus 组件能表达的能力，插件不能注入 HTML/样式/脚本。
+`ui_json` 是宿主按 JSON 声明渲染的界面描述，当前 `RT_UI_SCHEMA_VERSION = 6`；顶层写 `"schema_version": 6`。宿主只接受 Element Plus 组件能表达的能力，插件不能注入 HTML/样式/脚本。
 
 ```json
 {
-  "schema_version": 5,
+  "schema_version": 6,
   "order": 200,
   "category": "工具",
   "title": "示例问候",
@@ -364,7 +364,7 @@ rtunnel-client plugin delete --id ID --version V --arch A [--kind K]
 - **`不能以该开发者身份发布（非旗下成员）`**：发布账号不是 `publisher` 的成员；把账号加为成员/owner，或管理员用 `plugin.write` 发布。
 - **调用报 `插件未加载`**：设备先 `plugin_load` 或打开插件页；client 先 `client-plugin load`；确认插件已 `published` 且安装成功。
 - **`root 辅助程序不兼容` / `不支持的操作`**：插件与宿主 helper 指纹不一致，或 op 不在白名单；重新部署受影响插件/agent，并确保新特权 op 已登记在白名单。
-- **`schema_version` 过高被拒加载**：宿主只支持到 `RT_UI_SCHEMA_VERSION`（当前 5），降低 schema 版本或升级宿主。
+- **`schema_version` 过高被拒加载**：宿主只支持到 `RT_UI_SCHEMA_VERSION`（当前 6），降低 schema 版本或升级宿主。
 - **文档/包下载**：文档/包下载的 `Content-Type` 由接口设置（`text/markdown` / `application/gzip` / `application/octet-stream`）；保存文件时按 `Content-Disposition` 文件名处理。
 - **改了前端 UI/schema**：按 `npm run check:ui`（管理台/本地页/client 共用检查）并跑相关 Playwright 用例；插件界面只用 schema 原语。
 
@@ -477,7 +477,7 @@ rtunnel-client plugin delete --id ID --version V --arch A [--kind K]
 - [ ] `README.md` 有标题、功能、权限与影响、操作（有 ops 时）、界面与变更日志，≤256KB
 - [ ] ABI 3：导出 `rt_plugin_*`（含 entry/invoke/free），描述符引用生成头文件，返回统一信封，ops 全声明、写操作标 `write:true`、超时合理
 - [ ] 需要 root 的动作走 `host->root_call` 白名单；`data_dir` 落盘；长任务导出 `rt_plugin_busy`；`shutdown` 清理线程/fd
-- [ ] UI schema：`schema_version` 5、卡片 `sub`、表格 `empty`、每页 10 行分页、危险动作具名 `confirm`，不引入手写页面/二次滚动
+- [ ] UI schema：`schema_version` 6、卡片 `sub`、表格 `empty`、每页 10 行分页、危险动作具名 `confirm`，不引入手写页面/二次滚动
 - [ ] `deploy/build.sh --component plugin` 产物通过 strip/符号/架构/libhv 校验；`plugin lint`（含线上字典）通过
 - [ ] 开发者在发布令牌下提交成功，审核员通过/驳回路径验证，发布后市场可见、下载可装、可部署/加载/调用
 - [ ] 升级版本按 SemVer 递增、回滚/下架/废弃路径明确；文档与 `changelog` 已同步

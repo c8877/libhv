@@ -22,6 +22,12 @@
   `agent_status` 取单个 Agent 的同一份版本信息并带上 Node 版本。
 - **界面**：用 `el-tabs` 按 Agent 分页（总览 / codebuddy / kimi / deepseek / custom），总览显示
   Node/npm 与各 Agent 版本表，各页组织安装、更新、配置与测试卡片。
+- **deepseek 会话工作台**：deepseek 页用 `harness_chat` 卡片呈现 dsh web 风格会话页面——左侧列出
+  `$DSH_HOME/sessions` 下最近 100 个根会话（仅 `session-*`，排除子 agent），中间消息流（user 文本与
+  assistant text 块），底部输入框带模型/规格/权限选择；右上角「配置」抽屉复用 config_get/config_set。
+  点击历史会话调用 `session_get` 加载消息并用记录的 cwd 作为工作目录，通过 `--session-id` 继续；
+  新会话用 `--json` 创建并从首个 `session` 事件拿 `sessionId`。模型配置、规格、权限在输入框选择时
+  按次覆盖；会话读取由内嵌 Node 标准库脚本解析多帧 zstd 的 `session.v4.jsonl.zstd`，子会话过滤。
 - **执行**：`run` 用 fork+exec 启动独立进程组，并发读 stdout/stderr，超时杀进程组，输出按 UTF-8 截断。
 
 ## 限制
@@ -43,4 +49,6 @@
 | `config_set` | 是 | 模型配置（api_key/base_url/model/reasoning_effort/context_window/permission_mode/clear_api_key）与高级配置（command/args/model_args/env/workdir/timeout_ms/npm_*/install_command/set_default） |
 | `install` | 是 | `{agent, version?}` 安装到托管目录并写回命令 |
 | `update` | 是 | `{agent, version?}` 更新托管目录中的命令 |
-| `run` | 是 | `{prompt, agent?, model?, timeout_ms?}` 执行并返回 reply/text |
+| `sessions` | 否 | `{agent?, limit?}` 读取 dsh 最近 N（≤100）个根会话（标题/工作区/模型/更新时间） |
+| `session_get` | 否 | `{agent?, session_id}` 读取单个会话消息（最近 80 条、最多 110KB，截断标记） |
+| `run` | 是 | `{prompt, agent?, model?, session_id?, reasoning_effort?, permission_mode?, timeout_ms?}` 执行并返回 reply/text；deepseek 传 session_id 时按历史会话 cwd 续聊 |

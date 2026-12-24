@@ -92,6 +92,18 @@ const char* kOps = R"JSON([
   "timeout_ms": 300000
  },
  {
+  "name": "sessions",
+  "title": "读取 deepseek-harness 会话历史",
+  "write": false,
+  "timeout_ms": 30000
+ },
+ {
+  "name": "session_get",
+  "title": "读取 deepseek-harness 会话消息",
+  "write": false,
+  "timeout_ms": 30000
+ },
+ {
   "name": "run",
   "title": "执行编程 Agent",
   "write": true,
@@ -398,16 +410,43 @@ std::string buildUiJson() {
                 {"permission_mode", "current.permission_mode"}
             };
             if (agent == "codebuddy") defaults["context_window"] = "current.context_window";
-            cards.push_back(json{
-                {"id", "config_" + agent}, {"type", "form"}, {"title", "配置 " + agent},
-                {"sub", "模型配置：API Key、大模型、模型规格与编程 Agent 权限；保存到插件数据目录 config.json（0600），未填字段保持原值"},
-                {"span", 2}, {"write", true}, {"submit", "config_set"}, {"submit_text", "保存配置"},
-                {"show_result", true}, {"result_title", "保存结果"}, {"result_path", "text"},
-                {"params", json{{"agent", agent}}},
-                {"load", "config_get"}, {"load_params", json{{"agent", agent}}},
-                {"default_from", defaults},
-                {"fields", configFieldsFor(agent)}
-            });
+            if (agent == "deepseek") {
+                // deepseek-harness：把原先独立的「配置 deepseek」与「测试 deepseek」两块合成
+                // 一页会话式工作台（左侧最近 100 个历史会话、中间消息流、底部输入框）；
+                // 模型配置收进卡片内「配置」抽屉，复用 config_get/config_set 与同一份字段声明。
+                json efforts = json::array();
+                efforts.push_back(opt("off", "off（关闭思考）"));
+                efforts.push_back(opt("low", "low（低）"));
+                efforts.push_back(opt("high", "high（高）"));
+                efforts.push_back(opt("max", "max（最高）"));
+                json perms = json::array();
+                perms.push_back(opt("read-only", "只读（read-only）"));
+                perms.push_back(opt("workspace-write", "工作区可写（workspace-write）"));
+                perms.push_back(opt("danger-full-access", "完全访问（danger-full-access）"));
+                cards.push_back(json{
+                    {"id", "chat_deepseek"}, {"type", "harness_chat"}, {"title", "DeepSeek Harness 会话"},
+                    {"sub", "会话式配置与编程：左侧记录最近 100 个历史会话，点击切换并继续工作；新会话直接发送，配置在右上角设置"},
+                    {"span", 2}, {"write", true},
+                    {"load", "sessions"}, {"load_params", json{{"agent", "deepseek"}, {"limit", 100}}},
+                    {"params", json{{"agent", "deepseek"}}},
+                    {"run_op", "run"}, {"get_op", "session_get"},
+                    {"config_get_op", "config_get"}, {"config_set_op", "config_set"},
+                    {"config_fields", configFieldsFor("deepseek")},
+                    {"models", modelOptions("deepseek")},
+                    {"efforts", efforts}, {"permissions", perms}
+                });
+            } else {
+                cards.push_back(json{
+                    {"id", "config_" + agent}, {"type", "form"}, {"title", "配置 " + agent},
+                    {"sub", "模型配置：API Key、大模型、模型规格与编程 Agent 权限；保存到插件数据目录 config.json（0600），未填字段保持原值"},
+                    {"span", 2}, {"write", true}, {"submit", "config_set"}, {"submit_text", "保存配置"},
+                    {"show_result", true}, {"result_title", "保存结果"}, {"result_path", "text"},
+                    {"params", json{{"agent", agent}}},
+                    {"load", "config_get"}, {"load_params", json{{"agent", agent}}},
+                    {"default_from", defaults},
+                    {"fields", configFieldsFor(agent)}
+                });
+            }
             cards.push_back(json{
                 {"id", "adv_" + agent}, {"type", "form"}, {"title", "高级配置（命令与运行参数）"},
                 {"sub", "一般无需修改；未填字段保持原值，env 只显示键名不回显值"},
@@ -419,29 +458,31 @@ std::string buildUiJson() {
             });
         }
 
-        json runFields = json::array();
-        runFields.push_back(json{{"key", "prompt"}, {"label", "提示词"}, {"type", "textarea"},
-            {"rows", 5}, {"required", true}, {"placeholder", "要让编程 Agent 做什么"}});
-        if (agent == "custom") {
-            runFields.push_back(json{{"key", "model"}, {"label", "模型"},
-                {"placeholder", "留空用配置默认/CLI 默认模型"}});
-        } else {
-            json ropts = modelOptions(agent);
-            runFields.push_back(json{{"key", "model"}, {"label", "模型"}, {"type", "select"},
-                {"allow_create", true}, {"options", ropts},
-                {"placeholder", "留空用配置默认/CLI 默认模型"}});
+        if (agent != "deepseek") {
+            json runFields = json::array();
+            runFields.push_back(json{{"key", "prompt"}, {"label", "提示词"}, {"type", "textarea"},
+                {"rows", 5}, {"required", true}, {"placeholder", "要让编程 Agent 做什么"}});
+            if (agent == "custom") {
+                runFields.push_back(json{{"key", "model"}, {"label", "模型"},
+                    {"placeholder", "留空用配置默认/CLI 默认模型"}});
+            } else {
+                json ropts = modelOptions(agent);
+                runFields.push_back(json{{"key", "model"}, {"label", "模型"}, {"type", "select"},
+                    {"allow_create", true}, {"options", ropts},
+                    {"placeholder", "留空用配置默认/CLI 默认模型"}});
+            }
+            runFields.push_back(json{{"key", "timeout_ms"}, {"label", "超时(ms)"}, {"type", "number"},
+                {"min", 500}, {"max", 115000}, {"placeholder", "留空用配置默认（60000）"}});
+            cards.push_back(json{
+                {"id", "run_" + agent}, {"type", "form"}, {"title", "测试 " + agent},
+                {"sub", "在设备上启动编程 CLI，输出解析为文本；AI 助手调用时同样走 run 操作"},
+                {"span", 2}, {"write", true}, {"submit", "run"}, {"submit_text", "执行测试"},
+                {"confirm", "确定在设备上启动 " + label + " 吗？"},
+                {"show_result", true}, {"result_title", "执行结果"}, {"result_path", "text"},
+                {"result_meta", resultMeta(true)}, {"params", json{{"agent", agent}}},
+                {"fields", runFields}
+            });
         }
-        runFields.push_back(json{{"key", "timeout_ms"}, {"label", "超时(ms)"}, {"type", "number"},
-            {"min", 500}, {"max", 115000}, {"placeholder", "留空用配置默认（60000）"}});
-        cards.push_back(json{
-            {"id", "run_" + agent}, {"type", "form"}, {"title", "测试 " + agent},
-            {"sub", "在设备上启动编程 CLI，输出解析为文本；AI 助手调用时同样走 run 操作"},
-            {"span", 2}, {"write", true}, {"submit", "run"}, {"submit_text", "执行测试"},
-            {"confirm", "确定在设备上启动 " + label + " 吗？"},
-            {"show_result", true}, {"result_title", "执行结果"}, {"result_path", "text"},
-            {"result_meta", resultMeta(true)}, {"params", json{{"agent", agent}}},
-            {"fields", runFields}
-        });
 
         json cfgCols = json::array();
         cfgCols.push_back(json{{"key", "model"}, {"label", "模型"}, {"min_width", 120}});
@@ -468,11 +509,11 @@ std::string buildUiJson() {
 
     json tabsCard = json{
         {"id", "agent_tabs"}, {"type", "tabs"}, {"title", "编程 Agent"},
-        {"sub", "按 Agent 分页管理安装、更新、模型配置与测试；「总览」查看 Node 版本、各 Agent 版本与可升级版本"},
+        {"sub", "按 Agent 分页管理安装、更新、模型配置与测试；deepseek 使用会话式工作台；「总览」查看 Node 版本、各 Agent 版本与可升级版本"},
         {"span", 2}, {"tabs", tabs}
     };
     json root;
-    root["schema_version"] = 5;
+    root["schema_version"] = 6;
     root["order"] = 165;
     root["category"] = "运维";
     root["title"] = "编程 Agent";
@@ -2600,6 +2641,489 @@ json doInstall(const json& p, bool is_update) {
     return okJson(data);
 }
 
+// ------------------------------------------------------------ deepseek-harness 会话历史
+// dsh 把会话持久化在 $DSH_HOME/sessions/<路径转义>/<session-id>/session.v4.jsonl.zstd
+// （多帧 zstd），投影缓存在 storages/session_projcache/sessions/<id>.json 里。插件内嵌
+// 一段只依赖 Node 标准库的读取脚本（node -e）：list 只列 session- 前缀的根会话并截取
+// 最近 100 个，get 只保留 user 文本与 assistant text 块（跳过 reasoning / tool-call），
+// meta 取续聊必须使用的会话 cwd（dsh --session-id 要求与录制的 cwd 一致）。
+const char* kSessionHelperJs = R"JSONJS('use strict';
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+
+const home = process.env.DSH_HELPER_HOME || process.argv[2] || '';
+const mode = process.env.DSH_HELPER_MODE || process.argv[3] || '';
+const arg = process.env.DSH_HELPER_ARG || process.argv[4] || '';
+
+function out(o) { process.stdout.write(JSON.stringify(o)); }
+function fail(msg) { out({ error: String(msg) }); process.exit(0); }
+
+const ZSTD_MAGIC = 0xFD2FB528;
+
+function scanFrames(buf) {
+  const frames = [];
+  let offset = 0;
+  while (offset < buf.length) {
+    const start = offset;
+    if (buf.length - offset < 4) break;
+    if (buf.readUInt32LE(offset) !== ZSTD_MAGIC) break;
+    offset += 4;
+    if (offset === buf.length) break;
+    const desc = buf.readUInt8(offset++);
+    const csFlag = desc >>> 6;
+    const single = (desc & 32) !== 0;
+    const csum = (desc & 4) !== 0;
+    const dict = desc & 3;
+    const dictBytes = dict === 3 ? 4 : dict;
+    const csBytes = csFlag === 0 ? (single ? 1 : 0) : (1 << csFlag);
+    const rest = (single ? 0 : 1) + dictBytes + csBytes;
+    if (buf.length - offset < rest) break;
+    offset += rest;
+    let complete = false;
+    for (;;) {
+      if (buf.length - offset < 3) break;
+      const bh = buf.readUIntLE(offset, 3);
+      offset += 3;
+      const last = (bh & 1) !== 0;
+      const type = (bh >>> 1) & 3;
+      const size = bh >>> 3;
+      if (type === 3) break;
+      const payload = type === 1 ? 1 : size;
+      if (buf.length - offset < payload) break;
+      offset += payload;
+      if (last) { complete = true; break; }
+    }
+    if (!complete) break;
+    if (csum) {
+      if (buf.length - offset < 4) break;
+      offset += 4;
+    }
+    frames.push([start, offset]);
+  }
+  return frames;
+}
+
+function parseLines(text, events) {
+  for (const line of text.split('\n')) {
+    const s = line.trim();
+    if (!s) continue;
+    try { events.push(JSON.parse(s)); } catch (_) {}
+  }
+}
+
+function readEvents(file) {
+  const buf = fs.readFileSync(file);
+  const events = [];
+  if (file.endsWith('.zstd')) {
+    for (const [s, e] of scanFrames(buf)) {
+      let text;
+      try { text = zlib.zstdDecompressSync(buf.subarray(s, e)).toString('utf8'); } catch (_) { continue; }
+      parseLines(text, events);
+    }
+  } else {
+    parseLines(buf.toString('utf8'), events);
+  }
+  return events;
+}
+
+function logFile(dir) {
+  let names;
+  try { names = fs.readdirSync(dir); } catch (_) { return ''; }
+  const cands = [];
+  for (const n of names) {
+    const m = /^session(?:\.v(\d+))?\.jsonl(\.zstd)?$/.exec(n);
+    if (!m) continue;
+    const f = path.join(dir, n);
+    let mt = 0;
+    try { mt = fs.statSync(f).mtimeMs; } catch (_) {}
+    cands.push({ f, ver: m[1] ? Number(m[1]) : 0, mt });
+  }
+  if (!cands.length) return '';
+  cands.sort((a, b) => (b.ver - a.ver) || (b.mt - a.mt));
+  return cands[0].f;
+}
+
+function findSessionDir(sid) {
+  if (!/^[A-Za-z0-9_-]{1,96}$/.test(sid)) return '';
+  const root = path.join(home, 'sessions');
+  let keys = [];
+  try { keys = fs.readdirSync(root); } catch (_) { return ''; }
+  for (const k of keys) {
+    const d = path.join(root, k, sid);
+    try {
+      if (fs.statSync(d).isDirectory()) return d;
+    } catch (_) {}
+  }
+  return '';
+}
+
+function textOfContent(content) {
+  if (typeof content === 'string') return content.trim();
+  if (!Array.isArray(content)) return '';
+  const parts = [];
+  for (const b of content) {
+    if (!b || b.type !== 'text' || typeof b.text !== 'string') continue;
+    if (b.text) parts.push(b.text);
+  }
+  return parts.join('\n').trim();
+}
+
+function summarize(events) {
+  let header = {};
+  let title = '';
+  let model = '';
+  let effort = '';
+  let turns = 0;
+  let lastTime = 0;
+  const messages = [];
+  let firstPrompt = '';
+  for (const ev of events) {
+    if (!ev || typeof ev !== 'object') continue;
+    const t = ev.type;
+    const d = ev.data || {};
+    const tm = Number(ev.time) || 0;
+    if (tm > lastTime) lastTime = tm;
+    if (t === 'session') {
+      header = ev;
+      continue;
+    }
+    if (t === 'session/title') {
+      if (typeof d.title === 'string' && d.title.trim()) title = d.title.trim();
+      continue;
+    }
+    if (t === 'request/context') {
+      if (typeof d.model === 'string' && d.model) model = d.model;
+      continue;
+    }
+    if (t === 'request/header') {
+      const cfg = d.header && d.header.config;
+      if (cfg) {
+        if (!model && typeof cfg.model === 'string') model = cfg.model;
+        if (typeof cfg.reasoningEffort === 'string') effort = cfg.reasoningEffort;
+      }
+      continue;
+    }
+    if (t === 'turn/start') { turns += 1; continue; }
+    if (t === 'user/message') {
+      const src = d.source || {};
+      if (src.kind !== 'user') continue;
+      const text = textOfContent(d.content);
+      if (!text) continue;
+      if (!firstPrompt) firstPrompt = text;
+      messages.push({ role: 'user', text, time: tm });
+      continue;
+    }
+    if (t === 'assistant/message') {
+      const msg = d.message || d;
+      const text = textOfContent(msg.content);
+      if (!text) continue;
+      messages.push({ role: 'assistant', text, time: tm });
+      continue;
+    }
+  }
+  const created = Number(header.createdAt || header.created_at || 0);
+  const cwd = String(header.cwd || '');
+  if (!title) {
+    const one = firstPrompt.replace(/\s+/g, ' ').trim();
+    title = one.length > 60 ? one.slice(0, 60) + '…' : (one || '未命名会话');
+  }
+  return { header, created, cwd, title, model, effort, turns, lastTime, messages };
+}
+
+function cacheMeta(sid, sessionFile) {
+  let mtime = 0;
+  try { mtime = Math.floor(fs.statSync(sessionFile).mtimeMs); } catch (_) {}
+  let c = null;
+  try {
+    const cp = path.join(home, 'storages', 'session_projcache', 'sessions', sid + '.json');
+    c = JSON.parse(fs.readFileSync(cp, 'utf8')).record;
+  } catch (_) {}
+  const rows = (c && c.rows) || {};
+  const val = (k) => rows[k] && rows[k].val;
+  const ident = (c && c.identity) || {};
+  const titleVal = val('title');
+  const titleInput = val('titleInput');
+  const meta = val('sessionListMetadata');
+  const modelVal = val('modelSelection');
+  const stats = val('sessionStats');
+  const ctx = val('contextPressure');
+  let title = typeof titleVal === 'string' ? titleVal.trim() : '';
+  let cwd = String(ident.cwd || '');
+  let created = Number(ident.createdAt || 0);
+  let updated = Number(meta && meta.lastPromptAt) || mtime;
+  let model = '';
+  let effort = '';
+  if (modelVal && modelVal.lastUsed) {
+    model = String(modelVal.lastUsed.model || '');
+    effort = String(modelVal.lastUsed.reasoningEffort || '');
+  }
+  let turns = Number(stats && stats.turns) || 0;
+  let fallback = null;
+  if (!title || !cwd || !created) {
+    const events = readEvents(sessionFile);
+    fallback = summarize(events);
+    if (!title) title = fallback.title;
+    if (!cwd) cwd = fallback.cwd;
+    if (!created) created = fallback.created;
+    if (!updated || updated < fallback.lastTime) updated = fallback.lastTime || mtime;
+    if (!model) model = fallback.model;
+    if (!effort) effort = fallback.effort;
+    if (!turns) turns = fallback.turns;
+    if (!titleInput && !fallback.messages.length) title = title || '未命名会话';
+  }
+  if (!updated) updated = mtime;
+  return { id: sid, title: title || '未命名会话', cwd, workspace: path.basename(cwd || ''), model, reasoning_effort: effort, created_at: created, updated_at: updated, turns: turns || (fallback ? fallback.messages.filter(m => m.role === 'user').length : 0) };
+}
+
+function doList() {
+  const limit = Math.max(1, Math.min(100, Number(arg) || 100));
+  const root = path.join(home, 'sessions');
+  const items = [];
+  let keys = [];
+  try { keys = fs.readdirSync(root); } catch (_) { keys = []; }
+  for (const k of keys) {
+    const kd = path.join(root, k);
+    let ids = [];
+    try { if (!fs.statSync(kd).isDirectory()) continue; ids = fs.readdirSync(kd); } catch (_) { continue; }
+    for (const id of ids) {
+      if (!id.startsWith('session-') || !/^[A-Za-z0-9_-]{1,96}$/.test(id)) continue;
+      const dir = path.join(kd, id);
+      let isDir = false;
+      try { isDir = fs.statSync(dir).isDirectory(); } catch (_) {}
+      if (!isDir) continue;
+      const f = logFile(dir);
+      if (!f) continue;
+      try { items.push(cacheMeta(id, f)); } catch (_) {}
+    }
+  }
+  items.sort((a, b) => (b.updated_at - a.updated_at) || (b.created_at - a.created_at));
+  const total = items.length;
+  out({ items: items.slice(0, limit), total, limit });
+}
+
+function doMeta(sid) {
+  const dir = findSessionDir(sid);
+  if (!dir) return fail('会话不存在或已删除：' + sid);
+  const f = logFile(dir);
+  if (!f) return fail('会话文件不存在：' + sid);
+  out(cacheMeta(sid, f));
+}
+
+function doGet(sid) {
+  const dir = findSessionDir(sid);
+  if (!dir) return fail('会话不存在或已删除：' + sid);
+  const f = logFile(dir);
+  if (!f) return fail('会话文件不存在：' + sid);
+  let mtime = 0;
+  try { mtime = Math.floor(fs.statSync(f).mtimeMs); } catch (_) {}
+  const events = readEvents(f);
+  if (!events.length) return fail('会话内容为空或无法解析：' + sid);
+  const sm = summarize(events);
+  let updated = sm.lastTime || mtime;
+  if (mtime > updated) updated = mtime;
+  const totalMsgs = sm.messages.length;
+  const MAX_MSGS = 80, MAX_BYTES = 110000, MAX_TEXT = 16000;
+  const kept = [];
+  let bytes = 0;
+  for (let i = sm.messages.length - 1; i >= 0 && kept.length < MAX_MSGS; i--) {
+    let m = sm.messages[i];
+    let text = m.text;
+    if (Buffer.byteLength(text, 'utf8') > MAX_TEXT) text = text.slice(0, MAX_TEXT) + '\n…（已截断）';
+    const b = Buffer.byteLength(text, 'utf8') + 80;
+    if (kept.length && bytes + b > MAX_BYTES) break;
+    kept.push({ role: m.role, text, time: m.time });
+    bytes += b;
+    if (bytes >= MAX_BYTES) break;
+  }
+  kept.reverse();
+  out({
+    session_id: sm.header.id || sid,
+    title: sm.title,
+    cwd: sm.cwd,
+    workspace: path.basename(sm.cwd || ''),
+    model: sm.model,
+    reasoning_effort: sm.effort,
+    created_at: sm.created,
+    updated_at: updated,
+    turns: sm.turns || sm.messages.filter(m => m.role === 'user').length,
+    messages: kept,
+    total_messages: totalMsgs,
+    truncated: kept.length < totalMsgs,
+  });
+}
+
+function main() {
+  if (!home) return fail('缺少 DSH_HOME');
+  if (mode === 'list') doList();
+  else if (mode === 'meta') doMeta(arg);
+  else if (mode === 'get') doGet(arg);
+  else return fail('未知模式：' + mode);
+}
+try {
+  main();
+} catch (e) {
+  fail((e && e.message) || String(e));
+}
+)JSONJS";
+
+bool sessionIdOk(const std::string& s) {
+    if (s.empty() || s.size() > 96) return false;
+    for (unsigned char c : s) {
+        if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+              c == '_' || c == '-'))
+            return false;
+    }
+    return true;
+}
+
+bool runSessionHelper(const std::string& mode, const std::string& arg, const AgentCfg& a,
+                      json& out, std::string& err) {
+    if (g_data_dir.empty()) {
+        err = "插件数据目录未初始化";
+        return false;
+    }
+    std::map<std::string, std::string> env = agentEnv("deepseek", a);
+    std::string node = findToolPath("node", env);
+    if (node.empty()) {
+        err = "找不到 node 可执行文件，无法读取 dsh 会话";
+        return false;
+    }
+    env["DSH_HELPER_HOME"] = g_data_dir + "/agents/deepseek/home";
+    env["DSH_HELPER_MODE"] = mode;
+    env["DSH_HELPER_ARG"] = arg;
+    std::string raw, errout, rerr;
+    int code = -1;
+    bool tout = false, trunc = false;
+    bool ok = runProcess(node, {"-e", kSessionHelperJs}, env, "", 30000, raw, errout, code,
+                         tout, trunc, rerr);
+    if (!ok) {
+        err = rerr.empty() ? "会话读取失败" : rerr;
+        return false;
+    }
+    json doc = json::parse(trimCopy(raw), nullptr, false);
+    if (doc.is_discarded() || !doc.is_object()) {
+        err = "会话数据解析失败";
+        return false;
+    }
+    if (doc.contains("error") && doc["error"].is_string()) {
+        err = doc["error"].get<std::string>();
+        return false;
+    }
+    out = doc;
+    return true;
+}
+
+std::string dshErrorFromOutput(const std::string& raw) {
+    std::string s = stripAnsi(raw);
+    size_t pos = 0;
+    std::string last;
+    while (pos <= s.size()) {
+        size_t nl = s.find('\n', pos);
+        std::string line = trimCopy(s.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos));
+        if (nl == std::string::npos) pos = s.size() + 1;
+        else pos = nl + 1;
+        if (line.empty() || line[0] != '{') continue;
+        json j = json::parse(line, nullptr, false);
+        if (j.is_discarded() || !j.is_object()) continue;
+        std::string type = j.value("type", std::string());
+        if (type != "error") continue;
+        if (j.contains("message") && j["message"].is_string()) last = j["message"].get<std::string>();
+        else if (j.contains("error") && j["error"].is_string()) last = j["error"].get<std::string>();
+        else if (j.contains("text") && j["text"].is_string()) last = j["text"].get<std::string>();
+    }
+    return trimCopy(last);
+}
+
+// 解析 dsh --json 的 NDJSON 事件：session 事件拿新会话 sessionId，
+// final 事件的 text 是最终答复（否则拼 text 事件）。
+bool parseDshJsonOutput(const std::string& raw, std::string& reply, std::string& session_id) {
+    std::string s = stripAnsi(raw);
+    size_t pos = 0;
+    bool saw_dsh = false;
+    std::string acc, final_text;
+    while (pos <= s.size()) {
+        size_t nl = s.find('\n', pos);
+        std::string line = trimCopy(s.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos));
+        if (nl == std::string::npos) pos = s.size() + 1;
+        else pos = nl + 1;
+        if (line.empty() || line[0] != '{') continue;
+        json j = json::parse(line, nullptr, false);
+        if (j.is_discarded() || !j.is_object()) continue;
+        std::string type = j.value("type", std::string());
+        if (type == "session") {
+            saw_dsh = true;
+            if (j.contains("sessionId") && j["sessionId"].is_string())
+                session_id = j["sessionId"].get<std::string>();
+        } else if (type == "status") {
+            saw_dsh = true;
+        } else if (type == "text") {
+            saw_dsh = true;
+            if (j.contains("text") && j["text"].is_string())
+                acc += j["text"].get<std::string>();
+        } else if (type == "final") {
+            saw_dsh = true;
+            if (j.contains("text") && j["text"].is_string())
+                final_text = j["text"].get<std::string>();
+        } else if (type == "error") {
+            saw_dsh = true;
+        }
+    }
+    if (!saw_dsh) return false;
+    reply = !final_text.empty() ? final_text : acc;
+    return true;
+}
+
+json doSessions(const json& p) {
+    std::string agent = optAgentParam(p);
+    if (agent.empty()) agent = "deepseek";
+    if (agent != "deepseek") return failJson("仅 deepseek（deepseek-harness / dsh）支持会话历史");
+    Config cfg;
+    std::string e;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!loadConfigLocked(cfg, e)) return failJson(e);
+    }
+    AgentCfg a;
+    auto it = cfg.agents.find("deepseek");
+    if (it != cfg.agents.end()) a = it->second;
+    long long lim = 0;
+    bool h = false;
+    if (!optInt(p, "limit", lim, h, e)) return failJson(e);
+    if (!h || lim <= 0) lim = 100;
+    if (lim > 100) lim = 100;
+    json doc;
+    if (!runSessionHelper("list", std::to_string(lim), a, doc, e)) return failJson(e);
+    doc["agent"] = "deepseek";
+    doc["limit"] = lim;
+    return okJson(doc);
+}
+
+json doSessionGet(const json& p) {
+    std::string agent = optAgentParam(p);
+    if (agent.empty()) agent = "deepseek";
+    if (agent != "deepseek") return failJson("仅 deepseek（deepseek-harness / dsh）支持会话历史");
+    std::string sid;
+    bool hs = false;
+    std::string e;
+    if (!optStr(p, "session_id", sid, hs, e)) return failJson(e);
+    sid = trimCopy(sid);
+    if (!hs || sid.empty()) return failJson("缺少 session_id");
+    if (!sessionIdOk(sid)) return failJson("session_id 不合法");
+    Config cfg;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!loadConfigLocked(cfg, e)) return failJson(e);
+    }
+    AgentCfg a;
+    auto it = cfg.agents.find("deepseek");
+    if (it != cfg.agents.end()) a = it->second;
+    json doc;
+    if (!runSessionHelper("get", sid, a, doc, e)) return failJson(e);
+    doc["agent"] = "deepseek";
+    return okJson(doc);
+}
+
 json doRun(const json& p) {
     std::string prompt;
     bool hp = false;
@@ -2636,7 +3160,35 @@ json doRun(const json& p) {
     bool hm = false;
     if (!optStr(p, "model", model, hm, e)) return failJson(e);
     model = trimCopy(model);
+    if (model == "__default__") model.clear();
     if (model.empty()) model = a.model;
+
+    std::string session_id;
+    bool hsid = false;
+    if (!optStr(p, "session_id", session_id, hsid, e)) return failJson(e);
+    session_id = trimCopy(session_id);
+    if (!session_id.empty()) {
+        if (!sessionIdOk(session_id))
+            return failJson("session_id 不合法（仅允许字母/数字/_/-，最长 96）");
+        if (agent != "deepseek") return failJson("仅 deepseek（dsh）支持按 session_id 续聊");
+    }
+
+    std::string effort_in, perm_in;
+    bool heff = false, hperm = false;
+    if (!optStr(p, "reasoning_effort", effort_in, heff, e)) return failJson(e);
+    if (!optStr(p, "permission_mode", perm_in, hperm, e)) return failJson(e);
+    effort_in = trimCopy(effort_in);
+    perm_in = trimCopy(perm_in);
+    if (effort_in == "__default__") effort_in.clear();
+    if (perm_in == "__default__" || perm_in == "default") perm_in.clear();
+    if (!effort_in.empty() && !validEffortValue(agent, effort_in))
+        return failJson("reasoning_effort 不支持该值: " + clampUtf8(effort_in, 40));
+    if (!perm_in.empty() && !validPermissionValue(agent, perm_in))
+        return failJson("permission_mode 不支持该值: " + clampUtf8(perm_in, 40));
+
+    AgentCfg aeff = a;
+    if (!effort_in.empty()) aeff.reasoning_effort = effort_in;
+    if (!perm_in.empty()) aeff.permission_mode = perm_in;
 
     long long tms = 0;
     bool ht = false;
@@ -2651,24 +3203,66 @@ json doRun(const json& p) {
         return failJson("找不到可执行的命令 " + clampUtf8(a.command, 120) + "（agent " + agent +
                         "）：请先安装（install/update）或检查 command 与 env.PATH");
 
+    // deepseek-harness 会话：续聊必须沿用会话记录的工作目录（dsh --session-id 校验
+    // 录制 cwd），新会话落在插件数据目录的 workspace，避免随 agent 进程 cwd 漂移。
+    std::string run_workdir = aeff.workdir;
+    if (agent == "deepseek") {
+        if (!session_id.empty()) {
+            json meta;
+            std::string merr;
+            if (!runSessionHelper("meta", session_id, aeff, meta, merr))
+                return failJson("无法读取历史会话 " + session_id + "：" + merr);
+            std::string cwd = meta.value("cwd", std::string());
+            if (cwd.empty() || !dirExists(cwd))
+                return failJson("历史会话记录的工作目录不存在：" +
+                                clampUtf8(cwd.empty() ? std::string("(空)") : cwd, 200) +
+                                "，无法继续该会话");
+            run_workdir = cwd;
+        } else if (run_workdir.empty()) {
+            if (g_data_dir.empty()) return failJson("插件数据目录未初始化");
+            std::string ws = g_data_dir + "/agents/deepseek/workspace";
+            if (!ensureDirs(ws)) return failJson("无法创建 deepseek 工作目录");
+            run_workdir = ws;
+        }
+    }
+
     std::vector<std::string> extra;
     std::string perr;
-    if (!prepareAgentRun(agent, a, model, env, extra, perr))
+    if (!prepareAgentRun(agent, aeff, model, env, extra, perr))
         return failJson(perr.empty() ? "准备模型配置失败" : perr);
+    if (agent == "deepseek") {
+        auto has_arg = [&](const std::string& flag) {
+            return std::find(a.args.begin(), a.args.end(), flag) != a.args.end();
+        };
+        if (!has_arg("--json")) extra.push_back("--json");
+        if (!session_id.empty() && !has_arg("--session-id")) {
+            extra.push_back("--session-id");
+            extra.push_back(session_id);
+        }
+    }
     std::vector<std::string> args = buildArgs(a, prompt, model, extra);
     std::string out, errout, rerr;
     int code = -1;
     bool tout = false, trunc_out = false;
     long long t0 = nowMs();
-    bool ok = runProcess(resolved, args, env, a.workdir, timeout_ms, out, errout, code, tout,
+    bool ok = runProcess(resolved, args, env, run_workdir, timeout_ms, out, errout, code, tout,
                          trunc_out, rerr);
     long long elapsed = nowMs() - t0;
-    if (!ok) return failJson(rerr.empty() ? "CLI 执行失败" : rerr);
+    if (!ok) {
+        if (agent == "deepseek") {
+            std::string derr = dshErrorFromOutput(out);
+            if (!derr.empty()) return failJson(derr);
+        }
+        return failJson(rerr.empty() ? "CLI 执行失败" : rerr);
+    }
 
-    std::string reply = extractCliText(out);
+    std::string reply, dsh_sid;
+    bool dsh_json = false;
+    if (agent == "deepseek") dsh_json = parseDshJsonOutput(out, reply, dsh_sid);
+    if (!dsh_json) reply = extractCliText(out);
     reply = trimCopy(reply);
     if (reply.empty()) {
-        std::string tail = clampUtf8(trimCopy(errout), 300);
+        std::string tail = clampUtf8(trimCopy(errout.empty() ? out : errout), 300);
         return failJson(tail.empty() ? "CLI 没有返回内容" : "CLI 没有返回内容：" + tail);
     }
     bool truncated = trunc_out;
@@ -2681,18 +3275,39 @@ json doRun(const json& p) {
     }
     sanitizeUtf8(reply);
 
+    std::string out_sid = !session_id.empty() ? session_id : dsh_sid;
+    json sess_meta;
+    if (agent == "deepseek" && !out_sid.empty()) {
+        json m;
+        std::string me;
+        if (runSessionHelper("meta", out_sid, aeff, m, me)) sess_meta = m;
+    }
+
     json data;
     data["agent"] = agent;
     data["command"] = resolved;
     data["model"] = model;
-    data["permission_mode"] = a.permission_mode;
-    data["reasoning_effort"] = a.reasoning_effort;
+    data["permission_mode"] = aeff.permission_mode;
+    data["reasoning_effort"] = aeff.reasoning_effort;
     data["reply"] = reply;
     data["text"] = reply;
     data["elapsed_ms"] = elapsed;
     data["exit_code"] = code;
     data["output_bytes"] = (long long)out.size();
     data["truncated"] = truncated;
+    if (agent == "deepseek") {
+        data["session_id"] = out_sid;
+        data["session_cwd"] = run_workdir;
+        if (sess_meta.is_object() && !sess_meta.empty()) {
+            if (sess_meta.contains("title") && sess_meta["title"].is_string())
+                data["session_title"] = sess_meta["title"];
+            if (sess_meta.contains("cwd") && sess_meta["cwd"].is_string() &&
+                !sess_meta["cwd"].get<std::string>().empty())
+                data["session_cwd"] = sess_meta["cwd"];
+            if (sess_meta.contains("updated_at")) data["session_updated_at"] = sess_meta["updated_at"];
+            if (sess_meta.contains("turns")) data["session_turns"] = sess_meta["turns"];
+        }
+    }
     while (data.dump().size() > kMaxResultJsonBytes && reply.size() > 256) {
         size_t next = reply.size() * 3 / 4;
         if (next >= reply.size()) next = reply.size() - 1;
@@ -2744,6 +3359,8 @@ static json runPlugin(const std::string& name, const json& p) {
     if (name == "config_set") return doConfigSet(p);
     if (name == "install") return doInstall(p, false);
     if (name == "update") return doInstall(p, true);
+    if (name == "sessions") return doSessions(p);
+    if (name == "session_get") return doSessionGet(p);
     if (name == "run") return doRun(p);
     return failJson("不支持的操作: " + name);
 }

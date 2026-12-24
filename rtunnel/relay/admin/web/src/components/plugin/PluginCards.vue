@@ -70,8 +70,169 @@
                 :title="st(c).err" :description="errHint(st(c).err)" />
 
       <el-collapse-transition>
-      <div v-show="!st(c).collapsed" v-loading="st(c).loading" class="plg-card-body">
-        <template v-if="c.type === 'kv'">
+      <div v-show="!st(c).collapsed" v-loading="st(c).loading && c.type !== 'harness_chat'" class="plg-card-body">
+        <template v-if="c.type === 'harness_chat'">
+          <div class="plg-harness">
+            <aside v-if="!isPhone" class="harness-side">
+              <div class="harness-brand">
+                <span class="harness-brand-mark">◈</span> deepseek <b>HARNESS</b>
+              </div>
+              <el-button class="harness-new" @click="newChatSession(c)">
+                <el-icon><Plus /></el-icon> 新会话
+              </el-button>
+              <div class="harness-side-head">
+                <span>最近会话</span>
+                <span>{{ chatSessions(c).length }}/{{ chatTotal(c) }}</span>
+              </div>
+              <div class="harness-sessions" v-loading="st(c).loading && !chatSessions(c).length">
+                <div v-if="!chatSessions(c).length" class="harness-sess-empty">还没有历史会话，发送第一条消息后会自动保存</div>
+                <div v-for="it in chatSessions(c)" :key="it.id" class="harness-sess"
+                     :class="{ on: it.id === chatOf(c).currentId }" tabindex="0"
+                     @click="openChatSession(c, it)" @keydown.enter.prevent="openChatSession(c, it)">
+                  <div class="harness-sess-title">{{ it.title || '未命名会话' }}</div>
+                  <div class="harness-sess-sub">
+                    <span class="harness-ws">{{ it.workspace || 'workspace' }}</span>
+                    <span>{{ agoText(it.updated_at) }}</span>
+                  </div>
+                </div>
+              </div>
+            </aside>
+
+            <el-drawer v-if="isPhone" v-model="chatOf(c).sideOpen" direction="ltr" size="84%"
+                       :with-header="false" class="harness-side-drawer">
+              <div class="harness-side-drawer-body">
+                <div class="harness-brand">
+                  <span class="harness-brand-mark">◈</span> deepseek <b>HARNESS</b>
+                  <span class="spacer" />
+                  <el-button text size="small" @click="chatOf(c).sideOpen = false">关闭</el-button>
+                </div>
+                <el-button class="harness-new" @click="newChatSession(c)">
+                  <el-icon><Plus /></el-icon> 新会话
+                </el-button>
+                <div class="harness-side-head">
+                  <span>最近会话</span>
+                  <span>{{ chatSessions(c).length }}/{{ chatTotal(c) }}</span>
+                </div>
+                <div class="harness-sessions">
+                  <div v-if="!chatSessions(c).length" class="harness-sess-empty">还没有历史会话，发送第一条消息后会自动保存</div>
+                  <div v-for="it in chatSessions(c)" :key="it.id" class="harness-sess"
+                       :class="{ on: it.id === chatOf(c).currentId }" tabindex="0"
+                       @click="openChatSession(c, it)" @keydown.enter.prevent="openChatSession(c, it)">
+                    <div class="harness-sess-title">{{ it.title || '未命名会话' }}</div>
+                    <div class="harness-sess-sub">
+                      <span class="harness-ws">{{ it.workspace || 'workspace' }}</span>
+                      <span>{{ agoText(it.updated_at) }}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </el-drawer>
+
+            <section class="harness-main">
+              <div class="harness-head">
+                <el-button v-if="isPhone" size="small" @click="chatOf(c).sideOpen = true">
+                  <el-icon><Menu /></el-icon> 会话
+                </el-button>
+                <div class="harness-head-main">
+                  <div class="harness-title">{{ chatOf(c).title || '新会话' }}</div>
+                  <div class="harness-head-sub">
+                    <span>{{ chatOf(c).workspace || 'deepseek-harness' }}</span>
+                    <span v-if="chatOf(c).currentId" class="mono">{{ chatOf(c).currentId }}</span>
+                    <span v-if="chatOf(c).turns">共 {{ chatOf(c).turns }} 轮</span>
+                  </div>
+                </div>
+                <el-button size="small" :disabled="!chatConfigWritable(c)" @click="openChatConfig(c)">
+                  <el-icon><Setting /></el-icon> 配置
+                </el-button>
+              </div>
+
+              <div class="harness-msgs" :ref="(el) => setChatMsgsEl(c, el)"
+                   v-loading="chatOf(c).loadingSession || (st(c).loading && !chatSessions(c).length)">
+                <div v-if="!chatOf(c).messages.length && !chatOf(c).loadingSession" class="harness-empty">
+                  <div class="harness-empty-mark">◈</div>
+                  <div class="harness-empty-title">{{ chatOf(c).currentId ? '这个会话还没有可显示的消息' : '探索未至之境' }}</div>
+                  <div class="harness-empty-lead">
+                    {{ chatOf(c).currentId
+                      ? '直接输入继续这个历史会话，或从左侧切换其它会话。'
+                      : '在下方输入开始新的 DeepSeek Harness 会话；左侧记录最近 100 个历史会话，点击即可切换继续工作。' }}
+                  </div>
+                </div>
+                <div v-for="(m, i) in chatOf(c).messages" :key="i" class="harness-msg" :class="m.role">
+                  <div class="harness-bubble">
+                    <MarkdownView v-if="m.role === 'assistant'" :source="m.text" dense />
+                    <div v-else class="harness-plain">{{ m.text }}</div>
+                  </div>
+                </div>
+                <div v-if="chatOf(c).sending" class="harness-msg assistant">
+                  <div class="harness-bubble harness-thinking">
+                    <span class="dot" /><span class="dot" /><span class="dot" />
+                    <span>DeepSeek Harness 正在工作…</span>
+                  </div>
+                </div>
+              </div>
+
+              <el-alert v-if="chatOf(c).sessionErr" class="harness-err" type="error" :closable="true"
+                        show-icon :title="chatOf(c).sessionErr" @close="chatOf(c).sessionErr = ''" />
+
+              <div class="harness-composer">
+                <div class="harness-box">
+                  <el-input v-model="chatOf(c).input" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }"
+                            resize="none" class="harness-input"
+                            placeholder="描述你想让 DeepSeek Harness 做什么；Enter 发送，Shift + Enter 换行"
+                            @keydown="onChatKey(c, $event)" />
+                  <div class="harness-tools">
+                    <div class="harness-selects">
+                      <el-select v-model="chatOf(c).model" size="small" clearable filterable allow-create
+                                 default-first-option placeholder="默认模型" class="harness-sel harness-sel-model">
+                        <el-option v-for="o in chatModelOptions(c)" :key="o.value" :label="o.label" :value="o.value" />
+                      </el-select>
+                      <el-select v-model="chatOf(c).effort" size="small" clearable placeholder="默认规格" class="harness-sel">
+                        <el-option v-for="o in chatOptionsWithCurrent(c.efforts, chatOf(c).effort)" :key="o.value"
+                                   :label="o.label" :value="o.value" />
+                      </el-select>
+                      <el-select v-model="chatOf(c).perm" size="small" clearable placeholder="默认权限" class="harness-sel">
+                        <el-option v-for="o in chatOptionsWithCurrent(c.permissions, chatOf(c).perm)" :key="o.value"
+                                   :label="o.label" :value="o.value" />
+                      </el-select>
+                    </div>
+                    <el-button type="primary" circle class="harness-send" :loading="chatOf(c).sending"
+                               :disabled="!canSendChat(c)" @click="sendChat(c)">
+                      <el-icon v-if="!chatOf(c).sending"><Promotion /></el-icon>
+                    </el-button>
+                  </div>
+                </div>
+                <div class="harness-foot">
+                  <span>{{ chatOf(c).currentId ? '继续历史会话' : '新会话' }}</span>
+                  <span class="spacer" />
+                  <span>模型/规格/权限留空则跟随右上角配置</span>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <el-drawer v-model="chatOf(c).cfgOpen" :title="'模型配置 · deepseek'" :size="isPhone ? '92%' : '460px'">
+            <el-form label-position="top" class="harness-cfg" @submit.prevent>
+              <el-form-item v-for="f in c.config_fields || []" :key="f.key" :label="f.label">
+                <el-input v-if="f.type === 'password'" v-model="chatOf(c).cfgForm[f.key]" type="password"
+                          show-password autocomplete="new-password" :placeholder="f.placeholder || ''" />
+                <el-select v-else-if="f.type === 'select'" v-model="chatOf(c).cfgForm[f.key]"
+                           class="harness-cfg-sel" filterable :allow-create="f.allow_create === true"
+                           default-first-option :placeholder="f.placeholder || ''">
+                  <el-option v-for="o in f.options || []" :key="o.value" :label="o.label" :value="o.value" />
+                </el-select>
+                <el-switch v-else-if="f.type === 'switch'" v-model="chatOf(c).cfgForm[f.key]" />
+                <el-input v-else v-model="chatOf(c).cfgForm[f.key]" :placeholder="f.placeholder || ''" />
+                <div v-if="f.hint" class="plg-hint harness-cfg-hint">{{ f.hint }}</div>
+              </el-form-item>
+            </el-form>
+            <template #footer>
+              <el-button @click="chatOf(c).cfgOpen = false">取消</el-button>
+              <el-button type="primary" :loading="chatOf(c).cfgSaving"
+                         :disabled="!chatConfigWritable(c)" @click="saveChatConfig(c)">保存配置</el-button>
+            </template>
+          </el-drawer>
+        </template>
+        <template v-else-if="c.type === 'kv'">
           <!-- 加载中显示骨架而不是一排「—」：一行横杠看起来像设备返回了空值 -->
           <el-skeleton v-if="st(c).loading && !st(c).data" :rows="Math.max(2, Math.ceil((c.items || []).length / kvColumns(c)))"
                        animated class="plg-skeleton" />
@@ -750,10 +911,11 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { pluginBus, closePluginBus } from '@/shared/plugin-bus.js'
 import AiAssist from '@/components/AiAssist.vue'
+import MarkdownView from '@/components/MarkdownView.vue'
 const FileManagerCard = defineAsyncComponent(() => import('@/components/FileManagerCard.vue'))
 import { noteAssistSubmit, rememberAssist } from '@/shared/ai-assist.js'
 import { can } from '@/shared/store.js'
-import { bytes as fmtBytes, copyText, cssColor, hexDump } from '@/shared/utils.js'
+import { agoText, bytes as fmtBytes, copyText, cssColor, hexDump } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { pullSeriesPoints, pushSeriesPoint, seriesPoints } from '@/shared/metrics.js'
 import { buildChartData, formatChartLabels, lineChartOptions } from '@/shared/chart-data.js'
@@ -806,6 +968,7 @@ const resultTimers = new Map()
 // 流的 WebSocket 不放进 reactive：代理过的实例调 send/close 容易丢 this
 const streamSockets = new Map()
 const streamRefs = {}
+const chatMsgEls = {}
 // 监控图：canvas 引用、chart.js 实例与加载序号（按卡片 id 分组管理）
 const chartCanvas = {}
 const chartInstances = new Map()
@@ -836,6 +999,13 @@ function st(c) {
       chart: { cfg: null, selected: [], loading: false, err: '', loaded: false, procNames: {}, subSpec: '' },
       // 控制台卡片：输出文本、元信息与运行状态（load 模式或 submit 模式共用）
       console: { out: '', meta: null, err: '', running: false, at: 0, paused: false, touched: false },
+      // deepseek-harness 会话工作台：最近会话、当前会话消息、输入与模型配置抽屉
+      chat: {
+        inited: false, currentId: '', title: '', cwd: '', workspace: '', turns: 0,
+        messages: [], loadingSession: false, sending: false, input: '', sessionErr: '',
+        cfgLoaded: false, cfgOpen: false, cfgSaving: false, cfgForm: {}, cfgCurrent: {},
+        model: '', effort: '', perm: '', sideOpen: false,
+      },
       // 表单提交成功后的回滚倒计时（网络地址应用等危险配置）
       rollback: null,
       // 折叠卡片：附加表/次要配置默认收起，点标题栏按钮展开
@@ -1038,6 +1208,244 @@ function selKeyOf(c, row) {
 }
 function isSelectedRow(c, row) {
   return !!(selection.row && selection.key && selection.key === selKeyOf(c, row))
+}
+
+// ------------------------------------------------------------ deepseek-harness 会话工作台
+// 卡片类型 harness_chat：左侧最近 100 个 dsh 根会话（sessions 订阅），中间消息流
+// （session_get），底部输入框（run，带 session_id 即续聊）；模型配置收进卡片内抽屉，
+// 复用 config_get/config_set 字段声明，不另写一套配置界面。
+function chatOf(c) { return st(c).chat }
+function chatAgent(c) { return (c.params && c.params.agent) || 'deepseek' }
+function chatSessions(c) {
+  const d = st(c).data || {}
+  return Array.isArray(d.items) ? d.items : []
+}
+function chatTotal(c) {
+  return Number((st(c).data || {}).total) || chatSessions(c).length
+}
+function chatWriteAllowed(c, op) {
+  if (!props.canWrite || !props.available) return false
+  if (props.isLocal) return !c.readonly_local
+  return can(props.opPerms[op] || 'device.plugin.write')
+}
+function chatConfigWritable(c) { return chatWriteAllowed(c, c.config_set_op || 'config_set') }
+function chatOptionsWithCurrent(list, cur) {
+  const arr = (list || []).map((x) => ({ label: x.label, value: x.value }))
+  if (cur && !arr.some((o) => o.value === cur)) arr.unshift({ label: cur, value: cur })
+  return arr
+}
+function chatModelOptions(c) { return chatOptionsWithCurrent(c.models, chatOf(c).model) }
+function syncChatSelectors(c) {
+  const ch = chatOf(c)
+  const cur = ch.cfgCurrent || {}
+  const pick = (v) => (v && v !== '__default__' ? v : '')
+  ch.model = pick(cur.model)
+  ch.effort = pick(cur.reasoning_effort)
+  ch.perm = pick(cur.permission_mode)
+}
+async function loadChatConfig(c, keepSel) {
+  const ch = chatOf(c)
+  try {
+    const r = await call(c.config_get_op || 'config_get', { agent: chatAgent(c) })
+    if (!r || r.ok !== true) return
+    const d = r.data || {}
+    const cur = d.current || {}
+    const item = (d.items || []).find((x) => x && x.agent === chatAgent(c)) || {}
+    const form = {
+      api_key: '',
+      base_url: cur.base_url || '',
+      model: cur.model || '__default__',
+      reasoning_effort: cur.reasoning_effort || '__default__',
+      permission_mode: cur.permission_mode || '__default__',
+      clear_api_key: false,
+      set_default: item.default === true,
+    }
+    for (const f of c.config_fields || []) {
+      if (form[f.key] === undefined) form[f.key] = f.default !== undefined ? f.default : ''
+    }
+    ch.cfgForm = form
+    ch.cfgCurrent = cur
+    ch.cfgLoaded = true
+  } catch (e) {
+    // 配置读取失败不阻塞会话阅读；保存时后端会再返回具体原因
+  }
+  if (!keepSel) syncChatSelectors(c)
+}
+function initChat(c) {
+  const ch = chatOf(c)
+  if (!props.available || ch.inited) return
+  ch.inited = true
+  loadChatConfig(c)
+}
+function setChatMsgsEl(c, el) {
+  const k = cardKey(c)
+  if (el) chatMsgEls[k] = el
+  else delete chatMsgEls[k]
+}
+function scrollChatBottom(c) {
+  nextTick(() => {
+    const el = chatMsgEls[cardKey(c)]
+    if (el) el.scrollTop = el.scrollHeight
+  })
+}
+function openChatSession(c, it) {
+  const ch = chatOf(c)
+  if (!it || !it.id) return
+  ch.sideOpen = false
+  if (ch.loadingSession) return
+  ch.loadingSession = true
+  ch.sessionErr = ''
+  call(c.get_op || 'session_get', { agent: chatAgent(c), session_id: it.id }).then((r) => {
+    if (!r || r.ok !== true) {
+      ch.sessionErr = (r && r.error) || '读取会话失败'
+      ElMessage.error(ch.sessionErr)
+      return
+    }
+    const d = r.data || {}
+    ch.currentId = d.session_id || it.id
+    ch.title = d.title || it.title || '未命名会话'
+    ch.cwd = d.cwd || it.cwd || ''
+    ch.workspace = d.workspace || it.workspace || ''
+    ch.turns = Number(d.turns !== undefined ? d.turns : it.turns) || 0
+    ch.messages = (d.messages || []).map((m) => ({
+      role: m && m.role === 'assistant' ? 'assistant' : 'user',
+      text: String((m && m.text) || ''),
+    }))
+    syncChatSelectors(c)
+    if (d.model) ch.model = d.model
+    if (d.reasoning_effort) ch.effort = d.reasoning_effort
+  }).catch((e) => {
+    ch.sessionErr = e.message || String(e)
+    ElMessage.error(ch.sessionErr)
+  }).finally(() => {
+    ch.loadingSession = false
+    scrollChatBottom(c)
+  })
+}
+function newChatSession(c) {
+  const ch = chatOf(c)
+  ch.sideOpen = false
+  ch.currentId = ''
+  ch.title = ''
+  ch.cwd = ''
+  ch.workspace = ''
+  ch.turns = 0
+  ch.messages = []
+  ch.input = ''
+  ch.sessionErr = ''
+  syncChatSelectors(c)
+}
+function openChatConfig(c) {
+  if (!chatConfigWritable(c)) return
+  const ch = chatOf(c)
+  ch.cfgOpen = true
+  loadChatConfig(c, true)
+}
+async function saveChatConfig(c) {
+  const ch = chatOf(c)
+  if (!chatConfigWritable(c)) return
+  const params = { agent: chatAgent(c) }
+  for (const f of c.config_fields || []) {
+    const v = ch.cfgForm[f.key]
+    if (v === undefined) continue
+    if (v === '' && f.send_empty !== true) continue
+    params[f.key] = v
+  }
+  ch.cfgSaving = true
+  try {
+    const r = await call(c.config_set_op || 'config_set', params, null, true)
+    if (!r || r.ok !== true) {
+      const msg = (r && r.error) || '保存配置失败'
+      ElMessage.error(msg)
+      return
+    }
+    ElMessage.success('配置已保存')
+    ch.cfgOpen = false
+    await loadChatConfig(c, !!ch.currentId)
+    for (const x of props.cards || []) {
+      if (x !== c && x.load === (c.config_get_op || 'config_get')) reloadCard(x)
+    }
+  } catch (e) {
+    ElMessage.error(e.message || String(e))
+  } finally {
+    ch.cfgSaving = false
+  }
+}
+function chatSelValue(v) {
+  const s = String(v || '').trim()
+  return s === '__default__' ? '' : s
+}
+function workspaceOf(cwd) {
+  const parts = String(cwd || '').split('/').filter(Boolean)
+  return parts.length ? parts[parts.length - 1] : ''
+}
+function canSendChat(c) {
+  const ch = chatOf(c)
+  return !!String(ch.input || '').trim() && !ch.sending && !ch.loadingSession &&
+    chatWriteAllowed(c, c.run_op || 'run')
+}
+function onChatKey(c, ev) {
+  if (ev && ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+    ev.preventDefault()
+    if (canSendChat(c)) sendChat(c)
+  }
+}
+async function sendChat(c) {
+  const ch = chatOf(c)
+  const text = String(ch.input || '').trim()
+  if (!text || ch.sending) return
+  if (!chatWriteAllowed(c, c.run_op || 'run')) {
+    ElMessage.warning('当前账号没有执行编程 Agent 的权限')
+    return
+  }
+  const params = { agent: chatAgent(c), prompt: text }
+  const model = chatSelValue(ch.model)
+  const effort = chatSelValue(ch.effort)
+  const perm = chatSelValue(ch.perm)
+  if (model) params.model = model
+  if (effort) params.reasoning_effort = effort
+  if (perm) params.permission_mode = perm
+  if (ch.currentId) params.session_id = ch.currentId
+  const msg = { role: 'user', text }
+  ch.messages.push(msg)
+  ch.input = ''
+  ch.sending = true
+  ch.sessionErr = ''
+  scrollChatBottom(c)
+  try {
+    const r = await call(c.run_op || 'run', params, null, true)
+    if (!r || r.ok !== true) {
+      const err = (r && r.error) || '发送失败'
+      ch.sessionErr = err
+      const idx = ch.messages.lastIndexOf(msg)
+      if (idx >= 0) ch.messages.splice(idx, 1)
+      if (!ch.input) ch.input = text
+      ElMessage.error(err)
+      return
+    }
+    const d = r.data || {}
+    if (d.session_id) ch.currentId = d.session_id
+    if (d.session_title) ch.title = d.session_title
+    if (d.session_cwd) {
+      ch.cwd = d.session_cwd
+      ch.workspace = workspaceOf(d.session_cwd)
+    }
+    if (d.session_turns !== undefined) ch.turns = Number(d.session_turns) || ch.turns + 1
+    else ch.turns += 1
+    const reply = String(d.reply || d.text || '')
+    if (reply) ch.messages.push({ role: 'assistant', text: reply })
+    if (c.load) loadCard(c, null, true)
+  } catch (e) {
+    const err = e.message || String(e)
+    ch.sessionErr = err
+    const idx = ch.messages.lastIndexOf(msg)
+    if (idx >= 0) ch.messages.splice(idx, 1)
+    if (!ch.input) ch.input = text
+    ElMessage.error(err)
+  } finally {
+    ch.sending = false
+    scrollChatBottom(c)
+  }
 }
 
 // ------------------------------------------------------------ 页面选择 / 行详情 / 抽屉表单
@@ -3320,6 +3728,7 @@ onMounted(() => {
     initMeta(c)
     if (c.result_table && c.result_table.known) refreshKnownHosts()
     if (c.options_load) loadOptions(c)
+    if (c.type === 'harness_chat') initChat(c)
     if (c.type === 'chart') initChart(c)
     else if (!c.lazy) loadCard(c)
     armRefresh(c)
@@ -3347,6 +3756,7 @@ watch(() => props.cards, (v) => {
     initForm(c)
     initMeta(c)
     if (c.options_load) loadOptions(c)
+    if (c.type === 'harness_chat') initChat(c)
     if (c.type === 'chart') initChart(c)
     else if (!c.lazy) loadCard(c)
     armRefresh(c)
@@ -3363,8 +3773,15 @@ watch(() => props.pluginId, () => {
   syncSubs([])
 })
 watch(() => props.available, (on) => {
-  if (on) props.cards.forEach((c) => (c.type === 'chart' ? initChart(c) : loadCard(c)))
-  else if (useBus()) syncSubs([])
+  if (on) {
+    props.cards.forEach((c) => {
+      if (c.type === 'harness_chat') initChat(c)
+      if (c.type === 'chart') initChart(c)
+      else loadCard(c)
+    })
+  } else if (useBus()) {
+    syncSubs([])
+  }
 })
 onBeforeUnmount(() => {
   refreshTimers.forEach((t) => clearInterval(t))
@@ -3546,4 +3963,140 @@ onBeforeUnmount(() => {
 .plg-rollbar-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .plg-rollbar-txt b { font-variant-numeric: tabular-nums; }
 
+
+/* ------------------------------------------------------------ deepseek-harness 会话工作台 */
+.plg-harness {
+  display: flex; height: clamp(460px, 68vh, 680px); min-height: 460px;
+  border: 1px solid var(--el-border-color-lighter); border-radius: 12px;
+  overflow: hidden; background: var(--el-bg-color);
+}
+.harness-side {
+  width: 248px; flex: 0 0 248px; display: flex; flex-direction: column; gap: 10px;
+  padding: 12px; border-right: 1px solid var(--el-border-color-lighter);
+  background: var(--el-fill-color-lighter); min-height: 0;
+}
+.harness-brand {
+  display: flex; align-items: center; gap: 6px; font-size: 13px; letter-spacing: 0.01em;
+  white-space: nowrap; color: var(--el-text-color-primary);
+}
+.harness-brand b { font-size: 11px; letter-spacing: 0.14em; font-weight: 700; }
+.harness-brand-mark { color: var(--el-color-primary); font-size: 16px; line-height: 1; }
+.harness-new { width: 100%; border-radius: 18px; }
+.harness-side-head {
+  display: flex; align-items: center; justify-content: space-between; padding: 0 2px;
+  font-size: 12px; color: var(--el-text-color-secondary);
+}
+.harness-sessions {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column;
+  gap: 4px; padding-right: 2px;
+}
+.harness-sess-empty {
+  padding: 14px 4px; font-size: 12px; line-height: 1.65; color: var(--el-text-color-secondary);
+}
+.harness-sess {
+  padding: 8px 9px; border-radius: 8px; cursor: pointer; border: 1px solid transparent;
+  transition: background 0.15s ease, border-color 0.15s ease; outline: none;
+}
+.harness-sess:hover { background: var(--el-fill-color); }
+.harness-sess:focus-visible { border-color: var(--el-color-primary-light-5); }
+.harness-sess.on { background: var(--el-color-primary-light-9); border-color: var(--el-color-primary-light-7); }
+.harness-sess-title {
+  font-size: 12.5px; font-weight: 550; line-height: 1.45; display: -webkit-box;
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word;
+}
+.harness-sess-sub {
+  display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11px;
+  color: var(--el-text-color-secondary); min-width: 0;
+}
+.harness-ws {
+  max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: var(--el-fill-color); padding: 1px 5px; border-radius: 4px;
+}
+.harness-main {
+  flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+  background: var(--el-bg-color);
+}
+.harness-head {
+  flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.harness-head-main { flex: 1 1 auto; min-width: 0; }
+.harness-title {
+  font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.harness-head-sub {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px;
+  font-size: 11px; color: var(--el-text-color-secondary);
+}
+.harness-head-sub .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+.harness-msgs {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column;
+  gap: 14px; padding: 18px 18px 12px;
+}
+.harness-empty { margin: auto; padding: 20px 12px; text-align: center; max-width: 520px; }
+.harness-empty-mark { font-size: 32px; color: var(--el-color-primary); line-height: 1; }
+.harness-empty-title { font-size: 21px; font-weight: 650; margin: 12px 0 8px; letter-spacing: 0.02em; }
+.harness-empty-lead { font-size: 12.5px; line-height: 1.75; color: var(--el-text-color-secondary); }
+.harness-msg { display: flex; }
+.harness-msg.user { justify-content: flex-end; }
+.harness-bubble {
+  max-width: 86%; padding: 10px 13px; border-radius: 12px; background: var(--el-fill-color-light);
+  font-size: 13px; line-height: 1.7; word-break: break-word; overflow-wrap: anywhere;
+}
+.harness-msg.assistant .harness-bubble {
+  border: 1px solid var(--el-border-color-lighter); background: var(--el-bg-color);
+}
+.harness-msg.user .harness-bubble {
+  max-width: 78%; background: var(--el-color-primary-light-8);
+  border: 1px solid var(--el-color-primary-light-7);
+}
+.harness-plain { white-space: pre-wrap; }
+.harness-bubble :deep(.md-code) { margin: 8px 0; }
+.harness-thinking { display: flex; align-items: center; gap: 5px; }
+.harness-thinking .dot {
+  width: 5px; height: 5px; border-radius: 50%; background: var(--el-text-color-secondary);
+  animation: harness-blink 1.2s infinite;
+}
+.harness-thinking .dot:nth-child(2) { animation-delay: 0.2s; }
+.harness-thinking .dot:nth-child(3) { animation-delay: 0.4s; }
+@keyframes harness-blink { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+.harness-err { margin: 0 14px 8px; flex: none; }
+.harness-composer { flex: none; padding: 10px 14px 12px; }
+.harness-box {
+  border: 1px solid var(--el-border-color); border-radius: 14px; padding: 8px 10px;
+  background: var(--el-bg-color); transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.harness-box:focus-within {
+  border-color: var(--el-color-primary); box-shadow: 0 0 0 3px var(--el-color-primary-light-9);
+}
+.harness-input :deep(.el-textarea__inner) {
+  box-shadow: none !important; background: transparent; padding: 2px 0;
+  font-size: 13px; line-height: 1.65;
+}
+.harness-tools { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+.harness-selects {
+  display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; flex-wrap: wrap;
+}
+.harness-sel { width: 130px; }
+.harness-sel-model { width: 170px; }
+.harness-send { flex: none; }
+.harness-foot {
+  display: flex; align-items: center; gap: 8px; margin-top: 6px;
+  font-size: 11.5px; color: var(--el-text-color-secondary);
+}
+.harness-side-drawer :deep(.el-drawer__body) { padding: 12px; }
+.harness-side-drawer-body { display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 0; }
+.harness-cfg-sel { width: 100%; }
+.harness-cfg-hint { margin-top: 4px; }
+@media (max-width: 768px) {
+  .plg-harness { height: 72vh; min-height: 480px; }
+  .harness-head { padding: 8px 10px; gap: 8px; }
+  .harness-msgs { padding: 12px 10px 8px; }
+  .harness-composer { padding: 8px 10px 10px; }
+  .harness-sel { width: 112px; }
+  .harness-sel-model { width: 140px; }
+  .harness-head-sub .mono { max-width: 150px; }
+  .harness-empty-title { font-size: 18px; }
+  .harness-foot span:last-child { display: none; }
+}
 </style>

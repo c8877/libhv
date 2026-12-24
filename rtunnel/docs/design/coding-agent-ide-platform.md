@@ -168,21 +168,21 @@ rtunnel-agent 插件宿主 → coding-agent 插件
 - `probe` 对每个 Agent 执行版本探测（3s 超时），返回安装来源与版本；安装后刷新即可看到 updated 版本。
 - `run` 使用同一解析函数，保证安装后不用手工改 command。
 
-### 4.5 界面（kUi schema_version=4）
+### 4.5 界面（kUi schema_version=6）
 
-在现有「编程 Agent」页签内提供：
+「编程 Agent」页签用 `el-tabs` 按 Agent 分页（总览 / codebuddy / kimi / deepseek / custom），
+每页保留版本与状态（kv）、安装/更新（form）、当前配置（table）与默认折叠的高级配置。deepseek 页
+不再单独放配置与测试表单，改为 `harness_chat` 会话工作台：
 
-1. **说明**（text）：补充“先在「Agent 状态」查看，再到「安装/更新」一键部署，再到「执行」测试”。
-2. **Agent 状态**（table, load=probe, data_path=items）：列 agent / available(bool) / command /
-   resolved / version / installed_version / managed(bool) / install_package。
-3. **安装编程 Agent**（form, submit=install, write, confirm）：字段 agent（select：
-   codebuddy/kimi/deepseek/custom）、version（text，留空 latest），show_result，result_meta 显示
-   agent/version/elapsed_ms。
-4. **更新编程 Agent**（form, submit=update, write, confirm）：字段同安装，提示“会重新下载并替换托管目录”。
-5. **执行编程 Agent**（现有 run 表单）
-6. **Agent 配置**（form，load=config_get）：主表单为模型配置——API Key（密码框，不回显）、API Base URL、大模型（select + allow_create）、
-   模型规格（推理强度 / 上下文窗口）、编程 Agent 权限与默认 Agent；`高级配置（命令与运行参数）`（collapsible）保留 command/args/model_args/env/workdir/timeout/npm_*/install_command。
-7. **当前配置**（table, load=config_get）：新增 installed_version / managed 列。
+1. **总览**：运行环境（Node/npm）与各 Agent 版本表（当前/已安装/可升级版本与安装包）。
+2. **版本与状态**（kv，load=agent_status）：当前版本 / 已安装版本 / 可升级版本 / Node 版本等。
+3. **安装/更新**（form, submit=install/update, write, confirm）：按 Agent 固定目标，version 留空为 latest。
+4. **会话工作台**（harness_chat，仅 deepseek）：左侧最近 100 个历史根会话（标题/工作区/相对时间），
+   点击通过 `session_get` 加载消息流；底部输入框可临时选择模型/规格/权限并发送，新会话直接 `run`，
+   历史会话带 `session_id` 续聊（插件用 `--session-id` 在会话录制时的 cwd 继续）；右上角「配置」抽屉
+   用 `config_fields`（API Key/Base URL/大模型/模型规格/编程权限）读写 `config_get`/`config_set`。
+   会话读取由插件内嵌 Node 脚本解析 dsh 的多帧 zstd jsonl 与投影缓存，只列 `session-` 前缀根会话。
+5. **当前配置**（table, load=config_get）：显示当前模型、权限、版本等；高级配置卡片默认折叠。
 
 所有卡片沿用既有 Element Plus 渲染器，不新增页内滚动；表格分页由 schema 渲染器统一处理。
 

@@ -222,10 +222,20 @@ def main():
         cars = ((schema.get("nav") or [{}])[0].get("cards") or [])
         tc = next((c for c in cars if c.get("type") == "tabs"), {})
         tids = [t.get("id") for t in (tc.get("tabs") or [])]
-        check("schema v5 tabs",
-              st == 200 and schema.get("schema_version") == 5 and
+        check("schema v6 tabs",
+              st == 200 and schema.get("schema_version") == 6 and
               tids == ["overview", "codebuddy", "kimi", "deepseek", "custom"],
               (st, str(schema)[:260]))
+        ds_tab = next((t for t in (tc.get("tabs") or []) if t.get("id") == "deepseek"), {})
+        ds_cards = {c.get("id"): c for c in (ds_tab.get("cards") or []) if isinstance(c, dict)}
+        chat_card = ds_cards.get("chat_deepseek") or {}
+        check("deepseek tab uses harness_chat session card",
+              chat_card.get("type") == "harness_chat" and
+              "config_deepseek" not in ds_cards and "run_deepseek" not in ds_cards and
+              chat_card.get("load") == "sessions" and chat_card.get("run_op") == "run" and
+              len(chat_card.get("config_fields") or []) >= 5 and
+              any(x.get("key") == "base_url" for x in (chat_card.get("config_fields") or [])),
+              (list(ds_cards), str(chat_card)[:300]))
         cb_tab = next((t for t in (tc.get("tabs") or []) if t.get("id") == "codebuddy"), {})
         cb_cards = {c.get("id"): c for c in (cb_tab.get("cards") or [])}
         cfg_card = cb_cards.get("config_codebuddy") or {}
@@ -292,6 +302,150 @@ def main():
               bool(patch_found) and "deepseek-v4-pro" in ptext and
               'reasoningEffort: "high"' in ptext and "sk-ds-e2e" not in ptext,
               ptext[:300])
+
+        # 5b2) deepseek-harness 会话历史：sessions/session_get 只读 op 与 --session-id 续聊
+        import time as _time
+        ds_base = os.path.join(TMP, "plugins", "plugins", "coding-agent", "agents", "deepseek")
+        dsh_home = os.path.join(ds_base, "home")
+        hist_work = os.path.join(TMP, "history-work")
+        os.makedirs(hist_work, exist_ok=True)
+        sess_dir = os.path.join(dsh_home, "sessions", "--history--", "session-e2e-history")
+        os.makedirs(sess_dir, exist_ok=True)
+        now_ms = int(_time.time() * 1000)
+        hist_events = [
+            {"type": "session", "version": 4, "id": "session-e2e-history",
+             "createdAt": now_ms - 60000, "cwd": hist_work, "isSeeded": False,
+             "delegationDepth": 0, "agentPreset": "ptc"},
+            {"type": "request/context", "time": now_ms - 59000,
+             "data": {"model": "deepseek-flash"}},
+            {"type": "turn/start", "time": now_ms - 58000, "data": {}},
+            {"type": "user/message", "time": now_ms - 57000,
+             "data": {"source": {"kind": "user"},
+                      "content": [{"type": "text", "text": "hello history"}]}},
+            {"type": "assistant/message", "time": now_ms - 56000,
+             "data": {"message": {"content": [
+                 {"type": "reasoning", "text": "hidden thinking"},
+                 {"type": "tool-call", "id": "t1", "name": "shell"},
+                 {"type": "text", "text": "history reply"}]}}},
+            {"type": "session/title", "time": now_ms - 55000,
+             "data": {"title": "历史会话 E2E"}},
+        ]
+        with open(os.path.join(sess_dir, "session.jsonl"), "w", encoding="utf-8") as hf:
+            for ev in hist_events:
+                hf.write(json.dumps(ev, ensure_ascii=False) + "\n")
+        # 子会话是普通 UUID，不应出现在会话列表里
+        sub_dir = os.path.join(dsh_home, "sessions", "--history--",
+                               "11111111-2222-3333-4444-555555555555")
+        os.makedirs(sub_dir, exist_ok=True)
+        with open(os.path.join(sub_dir, "session.jsonl"), "w", encoding="utf-8") as hf:
+            hf.write(json.dumps({"type": "session", "version": 4,
+                                 "id": "11111111-2222-3333-4444-555555555555",
+                                 "createdAt": now_ms, "cwd": hist_work,
+                                 "origin": "subagent",
+                                 "parentSession": "session-e2e-history"}) + "\n")
+
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "sessions",
+                            {"agent": "deepseek", "limit": 100})
+        sdata = r.get("data") if isinstance(r, dict) else {}
+        sits = (sdata or {}).get("items") or []
+        sit = next((x for x in sits if x.get("id") == "session-e2e-history"), None)
+        check("sessions lists root dsh history only",
+              st == 200 and r.get("ok") is True and (sdata or {}).get("total") == 1 and
+              len(sits) == 1 and sit is not None and sit.get("title") == "历史会话 E2E" and
+              sit.get("workspace") == "history-work" and
+              all(not x.get("id", "").startswith("11111111") for x in sits),
+              (st, str(r)[:400]))
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "session_get",
+                            {"agent": "deepseek", "session_id": "session-e2e-history"})
+        hdata = r.get("data") if isinstance(r, dict) else {}
+        hmsgs = (hdata or {}).get("messages") or []
+        check("session_get returns user/assistant text only",
+              st == 200 and r.get("ok") is True and
+              hdata.get("session_id") == "session-e2e-history" and
+              hdata.get("title") == "历史会话 E2E" and hdata.get("cwd") == hist_work and
+              hdata.get("model") == "deepseek-flash" and len(hmsgs) == 2 and
+              hmsgs[0].get("role") == "user" and hmsgs[0].get("text") == "hello history" and
+              hmsgs[1].get("role") == "assistant" and hmsgs[1].get("text") == "history reply" and
+              "hidden thinking" not in json.dumps(hdata, ensure_ascii=False),
+              (st, str(r)[:500]))
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "session_get",
+                            {"agent": "deepseek", "session_id": "session-missing-e2e"})
+        check("session_get missing is readable",
+              st == 200 and isinstance(r, dict) and r.get("ok") is False and
+              "不存在" in (r.get("error") or ""), str(r)[:200])
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "session_get",
+                            {"agent": "deepseek", "session_id": "../etc/passwd"})
+        check("session_get rejects bad id",
+              st == 200 and isinstance(r, dict) and r.get("ok") is False, str(r)[:200])
+
+        # 假 dsh：按真实方式输出 NDJSON 事件（session/text/final），日志带 cwd
+        fake_dsh = os.path.join(TMP, "bin", "fake_dsh")
+        fake_src = (
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "args = sys.argv[1:]\n"
+            "if '--version' in args:\n"
+            "    print('dsh 0.3.0-e2e'); sys.exit(0)\n"
+            "log = os.environ.get('FAKE_CLI_LOG')\n"
+            "if log:\n"
+            "    with open(log, 'a') as lf:\n"
+            "        lf.write(repr(args) + '|cwd=' + os.getcwd() + '\\n')\n"
+            "sid = args[args.index('--session-id') + 1] if '--session-id' in args else 'session-created-e2e'\n"
+            "prompt = args[-1] if args else ''\n"
+            "print(json.dumps({'type': 'session', 'sessionId': sid, 'cwd': os.getcwd()}))\n"
+            "print(json.dumps({'type': 'status', 'phase': 'turn_start', 'turn': 1}))\n"
+            "print(json.dumps({'type': 'text', 'text': 'DSH-REPLY:' + prompt}))\n"
+            "print(json.dumps({'type': 'final', 'text': 'DSH-REPLY:' + prompt}))\n"
+        )
+        with open(fake_dsh, "w", encoding="utf-8") as f:
+            f.write(fake_src)
+        os.chmod(fake_dsh, 0o755)
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set",
+                            {"agent": "deepseek", "command": fake_dsh})
+        check("config_set deepseek fake dsh", st == 200 and r.get("ok") is True, str(r)[:200])
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "run", {
+            "agent": "deepseek", "prompt": "new session", "reasoning_effort": "low",
+            "permission_mode": "workspace-write"})
+        nd = r.get("data") if isinstance(r, dict) else {}
+        expect_ws = os.path.join(ds_base, "workspace")
+        check("deepseek new session returns session_id and overrides",
+              st == 200 and r.get("ok") is True and
+              nd.get("reply") == "DSH-REPLY:new session" and
+              nd.get("session_id") == "session-created-e2e" and
+              nd.get("reasoning_effort") == "low" and
+              nd.get("permission_mode") == "workspace-write" and
+              nd.get("session_cwd") == expect_ws and os.path.isdir(expect_ws),
+              (st, str(r)[:400]))
+        try:
+            nlog = open(cli_log).read().strip().splitlines()[-1]
+        except Exception:
+            nlog = ""
+        check("deepseek new session uses --json and workspace cwd",
+              "'--json'" in nlog and "|cwd=" + expect_ws in nlog and
+              "'--session-id'" not in nlog, nlog[:400])
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "run", {
+            "agent": "deepseek", "prompt": "continue history",
+            "session_id": "session-e2e-history"})
+        cd = r.get("data") if isinstance(r, dict) else {}
+        check("deepseek resumes history session by id",
+              st == 200 and r.get("ok") is True and
+              cd.get("reply") == "DSH-REPLY:continue history" and
+              cd.get("session_id") == "session-e2e-history" and
+              cd.get("session_cwd") == hist_work and
+              cd.get("session_title") == "历史会话 E2E",
+              (st, str(r)[:400]))
+        try:
+            clog = open(cli_log).read().strip().splitlines()[-1]
+        except Exception:
+            clog = ""
+        check("deepseek resume passes session-id and recorded cwd",
+              "'--session-id', 'session-e2e-history'" in clog and
+              "|cwd=" + hist_work in clog and "'--json'" in clog, clog[:400])
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "run", {
+            "agent": "deepseek", "prompt": "bad session", "session_id": "session-missing-e2e"})
+        check("deepseek resume missing session fails",
+              st == 200 and isinstance(r, dict) and r.get("ok") is False and
+              "无法读取历史会话" in (r.get("error") or ""), str(r)[:240])
 
         # 5c) kimi：插件隔离 KIMI_CODE_HOME/config.toml + 权限参数
         st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set", {
