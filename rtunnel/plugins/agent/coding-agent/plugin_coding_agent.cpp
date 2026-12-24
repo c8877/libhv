@@ -6,6 +6,7 @@
 #include "rt_plugin_json.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -51,7 +52,19 @@ const char* kOps = R"JSON([
   "name": "probe",
   "title": "探测编程 CLI",
   "write": false,
-  "timeout_ms": 20000
+  "timeout_ms": 60000
+ },
+ {
+  "name": "runtime",
+  "title": "读取 Node/NPM 运行环境",
+  "write": false,
+  "timeout_ms": 15000
+ },
+ {
+  "name": "agent_status",
+  "title": "读取单个编程 Agent 版本与可升级版本",
+  "write": false,
+  "timeout_ms": 60000
  },
  {
   "name": "config_get",
@@ -85,290 +98,200 @@ const char* kOps = R"JSON([
  }
 ])JSON";
 
-const char* kUi = R"JSON({
- "schema_version": 3,
- "order": 165,
- "category": "运维",
- "title": "编程 Agent",
- "nav": [
-  {
-   "id": "coding-agent",
-   "label": "编程 Agent",
-   "cards": [
-    {
-     "id": "about",
-     "type": "text",
-     "title": "说明",
-     "span": 2,
-     "load": "about",
-     "key": "text",
-     "plain": false
-    },
-    {
-     "id": "probe",
-     "type": "table",
-     "title": "Agent 状态",
-     "sub": "查看 codebuddy / kimi / deepseek 等命令是否可用、版本与托管安装状态",
-     "span": 2,
-     "load": "probe",
-     "data_path": "items",
-     "empty": "没有配置任何 Agent",
-     "columns": [
-      {"key": "agent", "label": "Agent", "width": 100},
-      {"key": "available", "label": "可用", "width": 70, "format": "bool"},
-      {"key": "version", "label": "探测版本", "min_width": 110},
-      {"key": "installed_version", "label": "已安装版本", "min_width": 110},
-      {"key": "managed", "label": "托管", "width": 68, "format": "bool"},
-      {"key": "command", "label": "命令", "min_width": 130},
-      {"key": "resolved", "label": "解析路径", "min_width": 200},
-      {"key": "install_package", "label": "安装包", "min_width": 180}
-     ]
-    },
-    {
-     "id": "install",
-     "type": "form",
-     "title": "安装编程 Agent",
-     "sub": "把 codebuddy / kimi / deepseek 安装到插件托管目录（无需 root）；安装完成后状态表会显示托管路径与版本",
-     "span": 2,
-     "write": true,
-     "submit": "install",
-     "submit_text": "安装",
-     "confirm": "确定在设备上安装所选编程 Agent 吗？会通过 npm 下载到插件数据目录。",
-     "show_result": true,
-     "result_title": "安装结果",
-     "result_path": "text",
-     "result_meta": [
-      {"key": "agent", "label": "Agent"},
-      {"key": "version", "label": "版本"},
-      {"key": "elapsed_ms", "label": "耗时", "format": "ms"}
-     ],
-     "fields": [
-      {
-       "key": "agent",
-       "label": "Agent",
-       "type": "select",
-       "required": true,
-       "default": "codebuddy",
-       "options": [
-        {"label": "codebuddy（codebuddy-code）", "value": "codebuddy"},
-        {"label": "kimi（kimi-code）", "value": "kimi"},
-        {"label": "deepseek（deepseek-harness / dsh）", "value": "deepseek"},
-        {"label": "custom（自定义安装命令）", "value": "custom"}
-       ],
-       "hint": "使用预设的 npm 包或「Agent 配置」里的 install_command 安装"
-      },
-      {
-       "key": "version",
-       "label": "版本",
-       "placeholder": "留空安装最新版本，如 1.2.3"
-      }
-     ]
-    },
-    {
-     "id": "update",
-     "type": "form",
-     "title": "更新编程 Agent",
-     "sub": "重新下载并替换托管目录中的命令，保留参数/模型/环境变量配置",
-     "span": 2,
-     "write": true,
-     "submit": "update",
-     "submit_text": "更新",
-     "confirm": "确定更新所选编程 Agent 吗？会重新安装并替换托管目录中的文件。",
-     "show_result": true,
-     "result_title": "更新结果",
-     "result_path": "text",
-     "result_meta": [
-      {"key": "agent", "label": "Agent"},
-      {"key": "version", "label": "版本"},
-      {"key": "elapsed_ms", "label": "耗时", "format": "ms"}
-     ],
-     "fields": [
-      {
-       "key": "agent",
-       "label": "Agent",
-       "type": "select",
-       "required": true,
-       "default": "codebuddy",
-       "options": [
-        {"label": "codebuddy（codebuddy-code）", "value": "codebuddy"},
-        {"label": "kimi（kimi-code）", "value": "kimi"},
-        {"label": "deepseek（deepseek-harness / dsh）", "value": "deepseek"},
-        {"label": "custom（自定义安装命令）", "value": "custom"}
-       ]
-      },
-      {
-       "key": "version",
-       "label": "版本",
-       "placeholder": "留空更新到最新版本，也可指定版本"
-      }
-     ]
-    },
-    {
-     "id": "run",
-     "type": "form",
-     "title": "执行编程 Agent",
-     "sub": "在设备上启动编程 CLI，输出解析为文本；AI 助手调用时走 run 操作",
-     "span": 2,
-     "write": true,
-     "submit": "run",
-     "submit_text": "执行",
-     "confirm": "确定在设备上启动编程 Agent 进程吗？",
-     "show_result": true,
-     "result_title": "执行结果",
-     "result_path": "text",
-     "result_meta": [
-      {"key": "agent", "label": "Agent"},
-      {"key": "elapsed_ms", "label": "耗时", "format": "ms"},
-      {"key": "truncated", "label": "已截断", "format": "bool"}
-     ],
-     "fields": [
-      {
-       "key": "prompt",
-       "label": "提示词",
-       "type": "textarea",
-       "rows": 6,
-       "required": true,
-       "placeholder": "要让编程 Agent 做什么"
-      },
-      {
-       "key": "agent",
-       "label": "Agent",
-       "placeholder": "留空用默认；如 codebuddy / kimi / deepseek / dsh / custom",
-       "hint": "对应「Agent 配置」里的名称；留空用配置的默认 Agent"
-      },
-      {
-       "key": "model",
-       "label": "模型",
-       "placeholder": "留空用配置默认/CLI 默认模型"
-      },
-      {
-       "key": "timeout_ms",
-       "label": "超时(ms)",
-       "type": "number",
-       "min": 500,
-       "max": 115000,
-       "placeholder": "留空用配置默认（60000）"
-      }
-     ]
-    },
-    {
-     "id": "config",
-     "type": "form",
-     "title": "Agent 配置",
-     "sub": "保存到插件数据目录 config.json（0600）；未填的字段保持原值",
-     "span": 2,
-     "write": true,
-     "submit": "config_set",
-     "submit_text": "保存配置",
-     "show_result": true,
-     "result_title": "保存结果",
-     "result_path": "text",
-     "fields": [
-      {
-       "key": "agent",
-       "label": "Agent",
-       "required": true,
-       "default": "codebuddy",
-       "placeholder": "codebuddy / kimi / deepseek / dsh / custom",
-       "hint": "要修改的 Agent 名称；不存在会新建"
-      },
-      {
-       "key": "command",
-       "label": "命令",
-       "placeholder": "可执行文件名或绝对路径，如 codebuddy-code 或 /path/wrapper"
-      },
-      {
-       "key": "args",
-       "label": "参数模板",
-       "type": "textarea",
-       "rows": 3,
-       "placeholder": "JSON 数组，如 [\"--print\",\"{prompt}\"]；或每行一个参数"
-      },
-      {
-       "key": "model_args",
-       "label": "模型参数",
-       "type": "textarea",
-       "rows": 2,
-       "placeholder": "JSON 数组，如 [\"--model\",\"{model}\"]；模型为空时不追加"
-      },
-      {
-       "key": "model",
-       "label": "默认模型",
-       "placeholder": "可留空"
-      },
-      {
-       "key": "env",
-       "label": "环境变量",
-       "type": "textarea",
-       "rows": 3,
-       "placeholder": "每行 KEY=VALUE，如 PATH=/usr/local/lib/node_v24/bin:/usr/bin:/bin"
-      },
-      {
-       "key": "workdir",
-       "label": "工作目录",
-       "placeholder": "可留空；必须是已存在的目录"
-      },
-      {
-       "key": "timeout_ms",
-       "label": "超时(ms)",
-       "type": "number",
-       "min": 500,
-       "max": 115000,
-       "placeholder": "500..115000，默认 60000"
-      },
-      {
-       "key": "npm_package",
-       "label": "npm 安装包",
-       "placeholder": "如 @tencent-ai/codebuddy-code；留空保持原值",
-       "hint": "安装/更新时使用；内置预设已填好，可覆盖"
-      },
-      {
-       "key": "npm_bin",
-       "label": "可执行文件名",
-       "placeholder": "如 codebuddy-code；留空保持原值"
-      },
-      {
-       "key": "install_command",
-       "label": "自定义安装命令",
-       "type": "textarea",
-       "rows": 2,
-       "placeholder": "可选；支持 {prefix} {version} {package} 占位，如 sh /opt/install.sh {prefix}",
-       "hint": "填写后优先于 npm 安装；命令由管理员配置并直接执行"
-      },
-      {
-       "key": "set_default",
-       "label": "设为默认",
-       "type": "switch",
-       "default": false,
-       "hint": "开启后 run 未指定 agent 时使用这个"
-      }
-     ]
-    },
-    {
-     "id": "config-view",
-     "type": "table",
-     "title": "当前配置",
-     "sub": "env 只显示键名不回显值；保存配置后自动刷新",
-     "span": 2,
-     "load": "config_get",
-     "data_path": "items",
-     "empty": "没有配置",
-     "columns": [
-      {"key": "agent", "label": "Agent", "width": 100},
-      {"key": "command", "label": "命令", "min_width": 170},
-      {"key": "model", "label": "模型", "min_width": 100},
-      {"key": "installed_version", "label": "已安装版本", "min_width": 110},
-      {"key": "managed", "label": "托管", "width": 68, "format": "bool"},
-      {"key": "timeout_ms", "label": "超时(ms)", "width": 96},
-      {"key": "workdir", "label": "工作目录", "min_width": 130},
-      {"key": "env_keys", "label": "环境变量键", "min_width": 130},
-      {"key": "default", "label": "默认", "width": 72, "format": "bool"}
-     ]
+std::string buildUiJson() {
+    auto agentLabel = [](const std::string& agent) -> std::string {
+        if (agent == "codebuddy") return "codebuddy（codebuddy-code）";
+        if (agent == "kimi") return "kimi（kimi-code）";
+        if (agent == "deepseek") return "deepseek（deepseek-harness / dsh）";
+        return "custom（自定义）";
+    };
+    json configFields = json::array();
+    configFields.push_back(json{{"key", "command"}, {"label", "命令"},
+        {"placeholder", "可执行文件名或绝对路径，如 codebuddy-code 或 /path/wrapper"}});
+    configFields.push_back(json{{"key", "args"}, {"label", "参数模板"}, {"type", "textarea"}, {"rows", 3},
+        {"placeholder", "JSON 数组，如 [\"--print\",\"{prompt}\"]；或每行一个参数"}});
+    configFields.push_back(json{{"key", "model_args"}, {"label", "模型参数"}, {"type", "textarea"}, {"rows", 2},
+        {"placeholder", "JSON 数组，如 [\"--model\",\"{model}\"]；模型为空时不追加"}});
+    configFields.push_back(json{{"key", "model"}, {"label", "默认模型"}, {"placeholder", "可留空"}});
+    configFields.push_back(json{{"key", "env"}, {"label", "环境变量"}, {"type", "textarea"}, {"rows", 3},
+        {"placeholder", "每行 KEY=VALUE，如 PATH=/usr/local/lib/node_v24/bin:/usr/bin:/bin"}});
+    configFields.push_back(json{{"key", "workdir"}, {"label", "工作目录"}, {"placeholder", "可留空；必须是已存在的目录"}});
+    configFields.push_back(json{{"key", "timeout_ms"}, {"label", "超时(ms)"}, {"type", "number"},
+        {"min", 500}, {"max", 115000}, {"placeholder", "500..115000，默认 60000"}});
+    configFields.push_back(json{{"key", "npm_package"}, {"label", "npm 安装包"},
+        {"placeholder", "如 @tencent-ai/codebuddy-code；留空保持原值"},
+        {"hint", "安装/更新时使用；内置预设已填好，可覆盖"}});
+    configFields.push_back(json{{"key", "npm_bin"}, {"label", "可执行文件名"},
+        {"placeholder", "如 codebuddy-code；留空保持原值"}});
+    configFields.push_back(json{{"key", "install_command"}, {"label", "自定义安装命令"}, {"type", "textarea"}, {"rows", 2},
+        {"placeholder", "可选；支持 {prefix} {version} {package} 占位，如 sh /opt/install.sh {prefix}"},
+        {"hint", "填写后优先于 npm 安装；命令由管理员配置并直接执行"}});
+    configFields.push_back(json{{"key", "set_default"}, {"label", "设为默认"}, {"type", "switch"},
+        {"default", false}, {"hint", "开启后 run 未指定 agent 时使用这个"}});
+
+    auto resultMeta = [](bool for_run) {
+        json m = json::array();
+        if (for_run) {
+            m.push_back(json{{"key", "agent"}, {"label", "Agent"}});
+            m.push_back(json{{"key", "elapsed_ms"}, {"label", "耗时"}, {"format", "ms"}});
+            m.push_back(json{{"key", "truncated"}, {"label", "已截断"}, {"format", "bool"}});
+        } else {
+            m.push_back(json{{"key", "agent"}, {"label", "Agent"}});
+            m.push_back(json{{"key", "version"}, {"label", "版本"}});
+            m.push_back(json{{"key", "elapsed_ms"}, {"label", "耗时"}, {"format", "ms"}});
+        }
+        return m;
+    };
+
+    json tabs = json::array();
+    json overviewCards = json::array();
+    json rtItems = json::array();
+    rtItems.push_back(json{{"label", "Node 版本"}, {"key", "node_version"}, {"format", "mono"}});
+    rtItems.push_back(json{{"label", "Node 路径"}, {"key", "node_path"}, {"format", "mono"}});
+    rtItems.push_back(json{{"label", "npm 版本"}, {"key", "npm_version"}, {"format", "mono"}});
+    rtItems.push_back(json{{"label", "npm 路径"}, {"key", "npm_path"}, {"format", "mono"}});
+    rtItems.push_back(json{{"label", "默认 Agent"}, {"key", "default_agent"}, {"format", "mono"}});
+    rtItems.push_back(json{{"label", "配置文件"}, {"key", "config_path"}, {"format", "mono"}});
+    overviewCards.push_back(json{
+        {"id", "runtime"}, {"type", "kv"}, {"title", "运行环境"},
+        {"sub", "设备上当前安装的 Node / npm 版本与路径"}, {"span", 2},
+        {"load", "runtime"}, {"columns", 2}, {"items", rtItems}
+    });
+    json probeCols = json::array();
+    probeCols.push_back(json{{"key", "agent"}, {"label", "Agent"}, {"width", 100}});
+    probeCols.push_back(json{{"key", "available"}, {"label", "可用"}, {"width", 70}, {"format", "bool"}});
+    probeCols.push_back(json{{"key", "current_version"}, {"label", "当前版本"}, {"min_width", 120}});
+    probeCols.push_back(json{{"key", "installed_version"}, {"label", "已安装版本"}, {"min_width", 110}});
+    probeCols.push_back(json{{"key", "latest_version"}, {"label", "可升级版本"}, {"min_width", 110}});
+    probeCols.push_back(json{{"key", "upgradable"}, {"label", "可升级"}, {"width", 80}, {"format", "bool"}});
+    probeCols.push_back(json{{"key", "upgrade_note"}, {"label", "检测说明"}, {"min_width", 160}});
+    probeCols.push_back(json{{"key", "managed"}, {"label", "托管"}, {"width", 68}, {"format", "bool"}});
+    probeCols.push_back(json{{"key", "install_package"}, {"label", "安装包"}, {"min_width", 180}});
+    overviewCards.push_back(json{
+        {"id", "agent_versions"}, {"type", "table"}, {"title", "编程 Agent 版本"},
+        {"sub", "各 Agent 当前版本、已安装版本与可升级版本（检查 npm registry 最新版本）"},
+        {"span", 2}, {"load", "probe"}, {"load_params", json{{"check_updates", true}}},
+        {"data_path", "items"}, {"empty", "没有配置任何 Agent"}, {"page_size", 10},
+        {"columns", probeCols}
+    });
+    tabs.push_back(json{{"id", "overview"}, {"label", "总览"}, {"cards", overviewCards}});
+
+    const char* names[] = {"codebuddy", "kimi", "deepseek", "custom"};
+    for (const char* rawName : names) {
+        std::string agent(rawName);
+        std::string label = agentLabel(agent);
+        json cards = json::array();
+        json statusItems = json::array();
+        statusItems.push_back(json{{"label", "Agent"}, {"key", "agent"}, {"format", "mono"}});
+        statusItems.push_back(json{{"label", "状态"}, {"key", "available"}, {"format", "bool"}});
+        statusItems.push_back(json{{"label", "当前版本"}, {"key", "current_version"}, {"format", "mono"}});
+        statusItems.push_back(json{{"label", "已安装版本"}, {"key", "installed_version"}, {"format", "mono"}});
+        statusItems.push_back(json{{"label", "可升级版本"}, {"key", "latest_version"}, {"format", "mono"}});
+        statusItems.push_back(json{{"label", "可升级"}, {"key", "upgradable"}, {"format", "bool"}});
+        statusItems.push_back(json{{"label", "Node 版本"}, {"key", "node_version"}, {"format", "mono"}});
+        statusItems.push_back(json{{"label", "检查说明"}, {"key", "upgrade_note"}});
+        statusItems.push_back(json{{"label", "托管安装"}, {"key", "managed"}, {"format", "bool"}});
+        statusItems.push_back(json{{"label", "命令"}, {"key", "command"}, {"format", "mono"}});
+        statusItems.push_back(json{{"label", "解析路径"}, {"key", "resolved"}, {"format", "mono"}});
+        statusItems.push_back(json{{"label", "安装包"}, {"key", "install_package"}, {"format", "mono"}});
+        cards.push_back(json{
+            {"id", "status_" + agent}, {"type", "kv"}, {"title", "版本与状态"},
+            {"sub", "当前版本、可升级版本、Node 与托管状态"}, {"span", 2},
+            {"load", "agent_status"},
+            {"load_params", json{{"agent", agent}, {"check_updates", true}}},
+            {"columns", 2}, {"items", statusItems}
+        });
+
+        json installFields = json::array();
+        installFields.push_back(json{{"key", "version"}, {"label", "版本"},
+            {"placeholder", "留空安装最新版本，如 1.2.3"}});
+        cards.push_back(json{
+            {"id", "install_" + agent}, {"type", "form"}, {"title", "安装 " + agent},
+            {"sub", "把 " + label + " 安装到插件托管目录（无需 root）；安装完成后状态与版本自动刷新"},
+            {"span", 2}, {"write", true}, {"submit", "install"}, {"submit_text", "安装"},
+            {"confirm", "确定在设备上安装 " + label + " 吗？会按配置的安装方式写入插件数据目录。"},
+            {"show_result", true}, {"result_title", "安装结果"}, {"result_path", "text"},
+            {"result_meta", resultMeta(false)}, {"params", json{{"agent", agent}}},
+            {"fields", installFields}
+        });
+
+        json updateFields = json::array();
+        updateFields.push_back(json{{"key", "version"}, {"label", "版本"},
+            {"placeholder", "留空更新到最新版本，也可指定版本"}});
+        cards.push_back(json{
+            {"id", "update_" + agent}, {"type", "form"}, {"title", "更新 " + agent},
+            {"sub", "重新下载并替换托管目录中的命令，保留参数/模型/环境变量配置"},
+            {"span", 2}, {"write", true}, {"submit", "update"}, {"submit_text", "更新"},
+            {"confirm", "确定更新 " + label + " 吗？会重新安装并替换托管目录中的文件。"},
+            {"show_result", true}, {"result_title", "更新结果"}, {"result_path", "text"},
+            {"result_meta", resultMeta(false)}, {"params", json{{"agent", agent}}},
+            {"fields", updateFields}
+        });
+
+        cards.push_back(json{
+            {"id", "config_" + agent}, {"type", "form"}, {"title", "配置 " + agent},
+            {"sub", "保存到插件数据目录 config.json（0600）；未填的字段保持原值"},
+            {"span", 2}, {"write", true}, {"submit", "config_set"}, {"submit_text", "保存配置"},
+            {"show_result", true}, {"result_title", "保存结果"}, {"result_path", "text"},
+            {"params", json{{"agent", agent}}}, {"fields", configFields}
+        });
+
+        json runFields = json::array();
+        runFields.push_back(json{{"key", "prompt"}, {"label", "提示词"}, {"type", "textarea"},
+            {"rows", 5}, {"required", true}, {"placeholder", "要让编程 Agent 做什么"}});
+        runFields.push_back(json{{"key", "model"}, {"label", "模型"},
+            {"placeholder", "留空用配置默认/CLI 默认模型"}});
+        runFields.push_back(json{{"key", "timeout_ms"}, {"label", "超时(ms)"}, {"type", "number"},
+            {"min", 500}, {"max", 115000}, {"placeholder", "留空用配置默认（60000）"}});
+        cards.push_back(json{
+            {"id", "run_" + agent}, {"type", "form"}, {"title", "测试 " + agent},
+            {"sub", "在设备上启动编程 CLI，输出解析为文本；AI 助手调用时同样走 run 操作"},
+            {"span", 2}, {"write", true}, {"submit", "run"}, {"submit_text", "执行测试"},
+            {"confirm", "确定在设备上启动 " + label + " 吗？"},
+            {"show_result", true}, {"result_title", "执行结果"}, {"result_path", "text"},
+            {"result_meta", resultMeta(true)}, {"params", json{{"agent", agent}}},
+            {"fields", runFields}
+        });
+
+        json cfgCols = json::array();
+        cfgCols.push_back(json{{"key", "command"}, {"label", "命令"}, {"min_width", 170}});
+        cfgCols.push_back(json{{"key", "model"}, {"label", "模型"}, {"min_width", 100}});
+        cfgCols.push_back(json{{"key", "installed_version"}, {"label", "已安装版本"}, {"min_width", 110}});
+        cfgCols.push_back(json{{"key", "managed"}, {"label", "托管"}, {"width", 68}, {"format", "bool"}});
+        cfgCols.push_back(json{{"key", "timeout_ms"}, {"label", "超时(ms)"}, {"width", 96}});
+        cfgCols.push_back(json{{"key", "workdir"}, {"label", "工作目录"}, {"min_width", 130}});
+        cfgCols.push_back(json{{"key", "env_keys"}, {"label", "环境变量键"}, {"min_width", 130}});
+        cfgCols.push_back(json{{"key", "default"}, {"label", "默认"}, {"width", 72}, {"format", "bool"}});
+        cards.push_back(json{
+            {"id", "config_view_" + agent}, {"type", "table"}, {"title", "当前配置"},
+            {"sub", "env 只显示键名不回显值；保存配置后自动刷新"}, {"span", 2},
+            {"load", "config_get"}, {"load_params", json{{"agent", agent}}},
+            {"data_path", "items"}, {"empty", "没有配置"},
+            {"collapsible", true}, {"default_collapsed", true},
+            {"columns", cfgCols}
+        });
+        tabs.push_back(json{{"id", agent}, {"label", agent}, {"cards", cards}});
     }
-   ]
-  }
- ]
-})JSON";
+
+    json tabsCard = json{
+        {"id", "agent_tabs"}, {"type", "tabs"}, {"title", "编程 Agent"},
+        {"sub", "按 Agent 分页管理安装、更新、配置与测试；「总览」查看 Node 版本、各 Agent 版本与可升级版本"},
+        {"span", 2}, {"tabs", tabs}
+    };
+    json root;
+    root["schema_version"] = 5;
+    root["order"] = 165;
+    root["category"] = "运维";
+    root["title"] = "编程 Agent";
+    json nav = json::array();
+    json group;
+    group["id"] = "coding-agent";
+    group["label"] = "编程 Agent";
+    group["cards"] = json::array({tabsCard});
+    nav.push_back(group);
+    root["nav"] = nav;
+    return root.dump(-1, ' ', false);
+}
 
 std::string trimCopy(const std::string& s) {
     size_t a = s.find_first_not_of(" \t\r\n");
@@ -1431,16 +1354,13 @@ json doAbout() {
     std::string path = configPath();
     std::string t;
     t += "在设备上执行编程 CLI，把输出解析为文本回复。\n";
-    t += "流程：先用「Agent 状态」查看编码 Agent 是否可用与版本；在「安装编程 Agent」/「更新编程 Agent」"
-         "把 codebuddy / kimi / deepseek 安装到插件托管目录（npm --prefix，无需 root）；"
-         "在「Agent 配置」可改 command / args / model_args / env（PATH、HOME 等）/ workdir / timeout_ms / "
-         "npm_package / install_command；最后在「执行编程 Agent」直接测试。\n";
+    t += "界面按 Agent 分页（codebuddy / kimi / deepseek / custom）：「总览」查看设备当前 Node/npm 版本、"
+         "各 Agent 当前版本、已安装版本与可升级版本；各 Agent 页完成安装、更新、配置与测试。\n";
+    t += "「最新版本检查」通过 npm view 读取配置的 npm_package 最新版本；可升级为 true 表示最新版本高于当前版本。\n";
+    t += "安装/更新把编程 CLI 安装到插件托管目录（npm --prefix，无需 root），也可用 install_command 自定义。\n";
+    t += "参数占位：{prompt} 是提示词；模型非空时才追加 model_args（{model} 占位）。\n";
     t += "管理台 AI 助手：模型设置选择「Agent 插件」，填设备、插件 coding-agent、操作 run，"
          "保存后 AI 对话、表单辅助与插件 IDE 都会经这个插件调用。\n";
-    t += "默认预设：codebuddy（codebuddy-code / @tencent-ai/codebuddy-code）、"
-         "kimi（kimi-code / @moonshot-ai/kimi-code）、deepseek（deepseek-harness / dsh / "
-         "@deepseek-ai/dsh）、custom（自定义命令/安装命令）。\n";
-    t += "参数占位：{prompt} 是提示词；模型非空时才追加 model_args（{model} 占位）。\n";
     t += "配置文件：" + (path.empty() ? std::string("（插件数据目录未初始化）") : path) + "\n";
     return okJson(json{{"text", t}});
 }
@@ -1454,16 +1374,199 @@ std::string argsPreview(const std::vector<std::string>& args) {
     return clampUtf8(s, 160);
 }
 
-json doProbe() {
-    Config cfg;
-    std::string lerr;
-    {
-        std::lock_guard<std::mutex> lk(g_mu);
-        if (!loadConfigLocked(cfg, lerr)) return failJson(lerr);
+std::string pickVersionText(const std::string& raw) {
+    std::string s = trimCopy(raw);
+    if (s.empty()) return s;
+    size_t i = 0;
+    while (i < s.size() && !(s[i] >= '0' && s[i] <= '9')) ++i;
+    if (i >= s.size()) return s;
+    size_t j = i;
+    while (j < s.size()) {
+        char c = s[j];
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            c == '.' || c == '-' || c == '+')
+            ++j;
+        else
+            break;
     }
+    return s.substr(i, j - i);
+}
+
+int compareVersions(const std::string& a, const std::string& b) {
+    std::string x = pickVersionText(a), y = pickVersionText(b);
+    auto split = [](const std::string& s, std::vector<long long>& nums, std::string& pre) {
+        std::string core = s;
+        size_t plus = core.find('+');
+        if (plus != std::string::npos) core = core.substr(0, plus);
+        size_t dash = core.find('-');
+        if (dash != std::string::npos) {
+            pre = core.substr(dash + 1);
+            core = core.substr(0, dash);
+        }
+        size_t pos = 0;
+        while (pos <= core.size()) {
+            size_t e = core.find('.', pos);
+            std::string tok = core.substr(pos, e == std::string::npos ? std::string::npos : e - pos);
+            long long v = 0;
+            for (char c : tok) {
+                if (c >= '0' && c <= '9') v = v * 10 + (c - '0');
+                else break;
+            }
+            nums.push_back(v);
+            if (e == std::string::npos) break;
+            pos = e + 1;
+        }
+    };
+    std::vector<long long> xn, yn;
+    std::string xp, yp;
+    split(x, xn, xp);
+    split(y, yn, yp);
+    size_t n = std::max(xn.size(), yn.size());
+    for (size_t i = 0; i < n; ++i) {
+        long long xv = i < xn.size() ? xn[i] : 0;
+        long long yv = i < yn.size() ? yn[i] : 0;
+        if (xv != yv) return xv < yv ? -1 : 1;
+    }
+    if (xp.empty() && !yp.empty()) return 1;
+    if (!xp.empty() && yp.empty()) return -1;
+    if (xp != yp) return xp < yp ? -1 : 1;
+    return 0;
+}
+
+std::string findToolPath(const std::string& name, const std::map<std::string, std::string>& env) {
+    std::string p;
+    if (resolveCommand(name, env, p)) return p;
+    const char* cands[] = {
+        "/usr/local/lib/node_v24/bin/node", "/usr/local/bin/node", "/usr/bin/node",
+        "/usr/local/lib/node_v24/bin/npm", "/usr/local/bin/npm", "/usr/bin/npm",
+    };
+    for (const char* c : cands) {
+        std::string s(c);
+        size_t slash = s.find_last_of('/');
+        if (slash == std::string::npos || s.substr(slash + 1) != name) continue;
+        struct stat st;
+        if (stat(c, &st) == 0 && S_ISREG(st.st_mode) && access(c, X_OK) == 0) return s;
+    }
+    return std::string();
+}
+
+struct RuntimeInfo {
+    std::string node_path;
+    std::string node_version;
+    std::string npm_path;
+    std::string npm_version;
+};
+
+RuntimeInfo collectRuntime() {
+    RuntimeInfo rt;
+    AgentCfg def;
+    std::map<std::string, std::string> env = agentEnv("", def);
+    rt.node_path = findToolPath("node", env);
+    if (!rt.node_path.empty()) {
+        std::string out, errout, rerr;
+        int code = -1;
+        bool tout = false, trunc = false;
+        bool ok = runProcess(rt.node_path, {"--version"}, env, "", 3000, out, errout, code,
+                             tout, trunc, rerr);
+        if (ok || !out.empty()) rt.node_version = pickVersionText(firstLine(out.empty() ? errout : out, 120));
+    }
+    rt.npm_path = findToolPath("npm", env);
+    if (!rt.npm_path.empty()) {
+        std::string out, errout, rerr;
+        int code = -1;
+        bool tout = false, trunc = false;
+        bool ok = runProcess(rt.npm_path, {"--version"}, env, "", 5000, out, errout, code,
+                             tout, trunc, rerr);
+        if (ok || !out.empty()) rt.npm_version = pickVersionText(firstLine(out.empty() ? errout : out, 120));
+    }
+    return rt;
+}
+
+struct LatestCache {
+    long long ts = 0;
+    std::string version;
+    std::string error;
+};
+std::mutex g_latest_mu;
+std::map<std::string, LatestCache> g_latest_cache;
+const long long kLatestTtlMs = 5 * 60 * 1000;
+
+std::string parseNpmVersionOutput(const std::string& raw) {
+    std::string s = trimCopy(raw);
+    if (s.empty()) return s;
+    json doc = json::parse(s, nullptr, false);
+    if (!doc.is_discarded()) {
+        if (doc.is_string()) return trimCopy(doc.get<std::string>());
+        if (doc.is_array() && !doc.empty()) {
+            const json& last = doc.back();
+            if (last.is_string()) return trimCopy(last.get<std::string>());
+        }
+    }
+    if (s.size() >= 2 && s.front() == '"' && s.back() == '"') s = s.substr(1, s.size() - 2);
+    size_t nl = s.find('\n');
+    if (nl != std::string::npos) s = s.substr(0, nl);
+    return pickVersionText(trimCopy(s));
+}
+
+void queryNpmLatest(const std::string& pkg, std::string& version, std::string& error) {
+    version.clear();
+    error.clear();
+    long long now = nowMs();
+    {
+        std::lock_guard<std::mutex> lk(g_latest_mu);
+        auto it = g_latest_cache.find(pkg);
+        if (it != g_latest_cache.end() && it->second.ts > 0 && now - it->second.ts < kLatestTtlMs) {
+            version = it->second.version;
+            error = it->second.error;
+            return;
+        }
+    }
+    AgentCfg def;
+    std::map<std::string, std::string> env = agentEnv("", def);
+    std::string npm = findToolPath("npm", env);
+    if (npm.empty()) {
+        error = "未找到 npm，无法检查最新版本";
+    } else {
+        std::string out, errout, rerr;
+        int code = -1;
+        bool tout = false, trunc = false;
+        bool ok = runProcess(npm, {"view", pkg, "version", "--json"}, env, "", 8000, out,
+                             errout, code, tout, trunc, rerr);
+        if (!ok) {
+            std::string detail = firstLine(errout.empty() ? out : errout, 160);
+            if (!rerr.empty()) error = rerr;
+            else if (!detail.empty()) error = detail;
+            else error = "npm view 失败";
+        } else {
+            version = parseNpmVersionOutput(out);
+            if (version.empty()) error = "npm 未返回版本号";
+        }
+    }
+    std::lock_guard<std::mutex> lk(g_latest_mu);
+    LatestCache entry;
+    entry.ts = now;
+    entry.version = version;
+    entry.error = error;
+    g_latest_cache[pkg] = entry;
+}
+
+bool parseOptBool(const json& p, const char* key, bool def_val) {
+    if (!p.is_object() || !p.contains(key)) return def_val;
+    const json& v = p[key];
+    if (v.is_boolean()) return v.get<bool>();
+    if (v.is_number_integer()) return v.get<long long>() != 0;
+    return def_val;
+}
+
+std::string optAgentParam(const json& p) {
+    if (!p.is_object() || !p.contains("agent") || !p["agent"].is_string()) return std::string();
+    return canonAgentName(p["agent"].get<std::string>());
+}
+
+json buildProbeItems(const Config& cfg, const std::string& only_agent, bool check_updates) {
     json items = json::array();
-    int avail = 0;
     for (const auto& kv : cfg.agents) {
+        if (!only_agent.empty() && kv.first != only_agent) continue;
         const AgentCfg& a = kv.second;
         std::map<std::string, std::string> env;
         std::string resolved;
@@ -1482,7 +1585,6 @@ json doProbe() {
         it["installed_version"] = a.installed_version;
         it["installed_path"] = a.installed_path;
         if (ok) {
-            ++avail;
             std::vector<std::string> vargs = {"--version"};
             std::string out, errout, rerr;
             int code = -1;
@@ -1495,26 +1597,130 @@ json doProbe() {
                 it["version"] = firstLine(out, 120);
             }
         }
+        std::string current = pickVersionText(
+            !a.installed_version.empty() ? a.installed_version : it["version"].get<std::string>());
+        it["current_version"] = current;
+        it["latest_version"] = "";
+        it["upgradable"] = false;
+        it["latest_error"] = "";
+        it["upgrade_note"] = "";
+        if (check_updates) {
+            std::string pkg = trimCopy(a.npm_package);
+            std::string icmd = trimCopy(a.install_command);
+            std::string latest, lerr;
+            if (!icmd.empty()) {
+                lerr = "自定义安装命令，最新版本以安装源为准";
+            } else if (pkg.empty()) {
+                lerr = "未配置 npm_package";
+            } else {
+                queryNpmLatest(pkg, latest, lerr);
+            }
+            it["latest_version"] = latest;
+            it["latest_error"] = lerr;
+            if (!latest.empty() && !current.empty()) {
+                bool up = compareVersions(latest, current) > 0;
+                it["upgradable"] = up;
+                it["upgrade_note"] = up ? ("可升级到 " + latest) : "已是最新";
+            } else if (!latest.empty()) {
+                it["upgrade_note"] = "当前版本未知，可安装最新版本";
+            } else {
+                it["upgrade_note"] = lerr;
+            }
+        }
         items.push_back(it);
     }
-    json data;
-    data["items"] = items;
-    data["default_agent"] = cfg.default_agent;
-    data["config_path"] = configPath();
-    data["text"] = "默认 Agent：" + cfg.default_agent + "；可用 " + std::to_string(avail) + " / " +
-                   std::to_string((int)cfg.agents.size()) + " 个";
-    return okJson(data);
+    return items;
 }
 
-json doConfigGet() {
+json doProbe(const json& p) {
     Config cfg;
     std::string lerr;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (!loadConfigLocked(cfg, lerr)) return failJson(lerr);
     }
+    std::string only = optAgentParam(p);
+    bool check_updates = parseOptBool(p, "check_updates", false);
+    json items = buildProbeItems(cfg, only, check_updates);
+    int avail = 0;
+    for (const auto& it : items) {
+        if (it.value("available", false)) ++avail;
+    }
+    json data;
+    data["items"] = items;
+    data["default_agent"] = cfg.default_agent;
+    data["config_path"] = configPath();
+    data["checked_updates"] = check_updates;
+    data["text"] = "默认 Agent：" + cfg.default_agent + "；可用 " + std::to_string(avail) + " / " +
+                   std::to_string((int)items.size()) + " 个";
+    return okJson(data);
+}
+
+json doRuntime() {
+    RuntimeInfo rt = collectRuntime();
+    std::string default_agent = "codebuddy";
+    std::string lerr;
+    Config cfg;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (loadConfigLocked(cfg, lerr)) default_agent = cfg.default_agent;
+    }
+    json data;
+    data["node_version"] = rt.node_version;
+    data["node_path"] = rt.node_path;
+    data["npm_version"] = rt.npm_version;
+    data["npm_path"] = rt.npm_path;
+    data["default_agent"] = default_agent;
+    data["config_path"] = configPath();
+    std::string text = "Node " + (rt.node_version.empty() ? std::string("未检测到") : rt.node_version) +
+                       "；npm " +
+                       (rt.npm_version.empty() ? std::string("未检测到") : rt.npm_version);
+    data["text"] = text;
+    return okJson(data);
+}
+
+json doAgentStatus(const json& p) {
+    Config cfg;
+    std::string lerr;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!loadConfigLocked(cfg, lerr)) return failJson(lerr);
+    }
+    std::string agent = optAgentParam(p);
+    if (agent.empty()) agent = cfg.default_agent;
+    bool check_updates = parseOptBool(p, "check_updates", false);
+    json items = buildProbeItems(cfg, agent, check_updates);
+    if (!items.is_array() || items.empty())
+        return failJson("未知的 agent: " + clampUtf8(agent, 60));
+    json item = items[0];
+    RuntimeInfo rt = collectRuntime();
+    item["node_version"] = rt.node_version;
+    item["node_path"] = rt.node_path;
+    item["npm_version"] = rt.npm_version;
+    item["npm_path"] = rt.npm_path;
+    item["default_agent"] = cfg.default_agent;
+    item["config_path"] = configPath();
+    std::string text = agent + " 当前版本 " +
+                       (item.value("current_version", std::string()).empty()
+                            ? std::string("未知")
+                            : item.value("current_version", std::string()));
+    if (!item.value("latest_version", std::string()).empty())
+        text += "；可升级版本 " + item.value("latest_version", std::string());
+    item["text"] = text;
+    return okJson(item);
+}
+
+json doConfigGet(const json& p) {
+    Config cfg;
+    std::string lerr;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!loadConfigLocked(cfg, lerr)) return failJson(lerr);
+    }
+    std::string only = optAgentParam(p);
     json items = json::array();
     for (const auto& kv : cfg.agents) {
+        if (!only.empty() && kv.first != only) continue;
         const AgentCfg& a = kv.second;
         std::vector<std::string> keys;
         for (const auto& e : a.env) keys.push_back(e.first);
@@ -1951,6 +2157,11 @@ json doRun(const json& p) {
     return okJson(data);
 }
 
+const char* uiJson() {
+    static const std::string s = buildUiJson();
+    return s.c_str();
+}
+
 }  // namespace
 
 extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugin_entry(void) {
@@ -1960,7 +2171,7 @@ extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugi
         rt_plugin_meta_coding_agent::name,
         rt_plugin_meta_coding_agent::version,
         rt_plugin_meta_coding_agent::description,
-        kUi,
+        uiJson(),
         kOps,
         rt_plugin_meta_coding_agent::arch,
         nullptr,
@@ -1979,8 +2190,10 @@ extern "C" __attribute__((visibility("default"))) int rt_plugin_init(const rt_ho
 
 static json runPlugin(const std::string& name, const json& p) {
     if (name == "about") return doAbout();
-    if (name == "probe") return doProbe();
-    if (name == "config_get") return doConfigGet();
+    if (name == "probe") return doProbe(p);
+    if (name == "runtime") return doRuntime();
+    if (name == "agent_status") return doAgentStatus(p);
+    if (name == "config_get") return doConfigGet(p);
     if (name == "config_set") return doConfigSet(p);
     if (name == "install") return doInstall(p, false);
     if (name == "update") return doInstall(p, true);

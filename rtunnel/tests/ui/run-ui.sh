@@ -57,6 +57,7 @@ SUITES=(
   admin/plugin-dev
   admin/plugin-serial
   admin/plugin-storage
+  admin/plugin-coding-agent
   admin/ai-assist
   admin/files
   admin/forms

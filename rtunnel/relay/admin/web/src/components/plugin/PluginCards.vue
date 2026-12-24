@@ -1,6 +1,27 @@
 <template>
   <div class="plg-cards" :class="{ 'plg-has-side': hasSideCards }">
-    <el-card v-for="c in orderedCards" v-show="showCard(c)" :key="cardKey(c)"
+    <template v-for="c in orderedCards" :key="cardKey(c)">
+    <!-- 页签卡片不套外层 el-card：页签自己就是这一块的分组容器，
+         页签内再渲染卡片列表，避免「卡片里再套一层带边框的大卡片」。 -->
+    <div v-if="c.type === 'tabs'" v-show="showCard(c)" class="plg-tabs-wrap"
+         :class="[cardSpan(c) === 2 && !hasSideCards ? 'plg-span-2' : '', 'region-' + (c.region || 'main')]">
+      <div v-if="c.title || c.sub" class="plg-tabs-head">
+        <span class="plg-card-t">{{ c.title || '' }}</span>
+        <span v-if="c.sub" class="plg-sub">{{ c.sub }}</span>
+      </div>
+      <el-tabs v-model="st(c).tab" class="plg-tabs">
+        <el-tab-pane v-for="t in c.tabs || []" :key="t.id || t.label" :label="t.label || t.id"
+                     :name="t.id || t.label" lazy>
+          <PluginCards class="plg-tabs-cards" :cards="t.cards || []" :devid="devid" :plugin-id="pluginId"
+                       :is-local="isLocal" :write-ops="writeOps" :op-perms="opPerms"
+                       :can-write="canWrite" :available="available" :transport="transport"
+                       :fs-sys="fsSys" :fs-empty="fsEmpty" :fs-can-edit="fsCanEdit"
+                       :fs-ws-url="fsWsUrl" :fs-editor-url="fsEditorUrl"
+                       @loaded="forwardLoaded" @client-action="forwardClientAction" />
+        </el-tab-pane>
+      </el-tabs>
+    </div>
+    <el-card v-else v-show="showCard(c)"
              shadow="never" class="plg-card"
              :class="[cardSpan(c) === 2 && !hasSideCards ? 'plg-span-2' : '', 'region-' + (c.region || 'main')]">
       <template #header>
@@ -580,6 +601,7 @@
       </div>
       </el-collapse-transition>
     </el-card>
+    </template>
 
     <!-- 危险配置回滚条：提交成功后在倒计时内「保留 / 回滚」，固定可见（el-affix + el-alert） -->
     <el-affix v-if="activeRollback" position="bottom" :offset="18" class="plg-rollbar-affix">
@@ -818,11 +840,16 @@ function st(c) {
       collapsed: c.default_collapsed === true,
       // 文件管理当前目录：path_from_sel 声明时由选中行（如挂载点）驱动
       fsPath: '',
+      // 页签卡片当前页签：默认第一个，避免 el-tabs 进来时一个页签都不亮
+      tab: ((c.tabs || [])[0] && ((c.tabs || [])[0].id || (c.tabs || [])[0].label)) || '',
     }
   }
   return state[key]
 }
 function cardKey(c) { return c.id || c.title || c.type || 'card' }
+// 页签卡片把子卡片的事件转给外层（与顶层卡片行为一致）
+function forwardLoaded(pid) { emit('loaded', pid) }
+function forwardClientAction(a) { emit('client-action', a) }
 function showErr(c) {
   const e = st(c).err
   if (!e) return false
@@ -1972,7 +1999,7 @@ const spanOf = computed(() => {
   const base = (c) => {
     if (c.span === 1 || c.span === 2) return Number(c.span)
     const t = c.type || ''
-    if (t === 'table' || t === 'tree' || t === 'stream' || t === 'text' || t === 'console' || t === 'fs') return 2
+    if (t === 'table' || t === 'tree' || t === 'stream' || t === 'text' || t === 'console' || t === 'fs' || t === 'tabs') return 2
     if (t === 'kv') return (c.items || []).length > 6 ? 2 : 1
     if (t === 'form') return (c.fields || []).length >= 6 ? 2 : 1
     return 1
@@ -3366,6 +3393,12 @@ onBeforeUnmount(() => {
   .plg-cards > .plg-span-2 { grid-column: span 2; }
 }
 .plg-card { min-width: 0; }
+/* 页签卡片：不套外层卡片；标题行 + el-tabs，内层卡片沿用同一套网格 */
+.plg-tabs-wrap { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.plg-tabs-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.plg-tabs-head .plg-sub { white-space: normal; flex: 1 1 auto; }
+.plg-tabs :deep(.el-tabs__header) { margin-bottom: 10px; }
+.plg-tabs-cards { padding-top: 2px; }
 .plg-card :deep(.el-card__header) { padding: 12px 14px 0; border-bottom: 0; }
 .plg-card :deep(.el-card__body) { padding: 0 14px 12px; }
 .plg-card-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }

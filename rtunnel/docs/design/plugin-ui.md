@@ -58,6 +58,7 @@
 | `stream` | 串口/实时输出这类持续字节流 | `stream.op`、`fields`（端口/波特率）、`allow_input` |
 | `chart` | 时间序列曲线（监控采样） | `config_op`、`points_op`、`latest_op`、`refresh_ms`、`storage_key`、`readonly_local` |
 | `console` | 工具台/日志/命令输出（等宽、复制、暂停、清空） | `fields`、`presets`、`submit`、`load`+`refresh_ms`、`result_path`、`result_meta` |
+| `tabs` | 用 `el-tabs` 把多组卡片分页（如按 Agent 组织安装/配置/测试） | `tabs[{id,label,cards[]}]`，页签内容递归渲染为一组卡片，默认激活第一个且按需挂载 |
 | `html` | 预留，不鼓励 | — |
 
 约定：
@@ -125,6 +126,10 @@
   `rollback_op` 两个具名按钮（`keep_text`/`rollback_text`/`confirm`），到期自动消失；成功后刷新本页卡片。
 - **回执（`receipt`）**：成功/失败都落在 `el-alert`（success/error，`show-icon`、不可关闭），
   失败带重试按钮；抽屉内的失败回执同样显示在抽屉里的 `el-alert`，不弹自绘提示块。
+- **页签卡片（`type: "tabs"`）**：卡片里写 `tabs: [{id, label, cards: [...]}]`，渲染器用 `el-tabs`
+  分页，每个 `cards` 递归复用同一套卡片渲染器（各自管理加载/订阅/表单/回执），`lazy` 页签
+  首次打开才挂载。适合插件里有多组同类对象的安装/配置/测试界面，避免所有卡片堆在一页；
+  页签内卡片 id 仍需全局唯一（订阅按 `插件#卡片 id` 区分）。
 - **折叠卡片**：卡片写 `default_collapsed: true`（或 `collapsible: true`）时，标题栏出现
   「展开/收起」按钮（`expand_text`/`collapse_text` 可改文案），正文默认收起并使用
   `el-collapse-transition` 过渡；首屏只留主数据与配置表。
@@ -144,8 +149,8 @@
 
 ### 3.2 版本协商
 
-`kUi` 顶层写 `"schema_version": 4`（缺省按 1 处理；`chart`/`table.row_edit` 需要 2，
-`console`/`row_detail`/选择联动/抽屉表单/`rollback` 需要 3（`stats` 已并入 `kv`）；v4 曾用于 `filetree`，该原语已移除）。三层各管一段：
+`kUi` 顶层写 `"schema_version": 5`（缺省按 1 处理；`chart`/`table.row_edit` 需要 2，
+`console`/`row_detail`/选择联动/抽屉表单/`rollback` 需要 3（`stats` 已并入 `kv`）；v4 曾用于 `filetree`，该原语已移除；v5 新增 `tabs` 卡片）。三层各管一段：
 
 | 层 | 行为 |
 |---|---|
@@ -164,9 +169,10 @@
   半宽」才留在半宽，否则自动占整行——不要留下半行空白。手机与窄屏一律单列（`grid` 不生效）。
 - 卡片头一行：标题（600 字重）、灰色 `sub`、右侧状态标签/筛选/搜索/更新时间/刷新按钮。
   头部允许换行，`sub` 在手机独占一行。
-- 插件内的分组（`nav`）是**筛选**不是页面，桌面用 `el-check-tag` 胶囊平铺；不要再加
+- 插件内的分组（`nav`）是**筛选**不是页面，桌面用 `el-check-tag` 胶囊平铺；不要在插件导航上再加
   第三条页签栏——页签只保留「主页面」和「插件」两级。手机上分组收进 meta 行的下拉，
-  只有一行胶囊的空间就给卡片。
+  只有一行胶囊的空间就给卡片。需要在一个分组内按对象（如编程 Agent）组织多组卡片时，
+  用卡片级的 `type:"tabs"`（`el-tabs`），它只在卡片内容区切换，不改变插件导航层级。
 - 管理类页面的手机端与设备页同一套规则：表格主列合并（版本/大小/时间折进名称格）、
   次要列 `v-if="!isPhone"`、操作收进「更多」下拉、弹窗宽度 `isPhone ? '94%' : 'xxx px'`。
 - 表格不设 `max-height`，行数由 `el-pagination` 控制（每页 10 行）；分页固定在卡片底部右侧。

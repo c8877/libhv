@@ -150,6 +150,46 @@ def main():
               st == 200 and r.get("ok") is True and pitem.get("available") is True and
               "codebuddy-code 9.9.9" in (pitem.get("version") or ""),
               str(pitem)[:260])
+        check("probe current_version parsed",
+              pitem.get("current_version") == "9.9.9" and pitem.get("latest_version") == "",
+              str(pitem)[:260])
+
+        # 4b) 运行环境、单 Agent 版本、agent 过滤与可升级检查、页签 schema
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "runtime", {})
+        rt = r.get("data") if isinstance(r, dict) else {}
+        check("runtime reports node/npm",
+              st == 200 and r.get("ok") is True and "node_version" in (rt or {}) and
+              "npm_version" in (rt or {}) and (rt or {}).get("default_agent") == "codebuddy",
+              str(rt)[:260])
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "agent_status",
+                            {"agent": "codebuddy", "check_updates": False})
+        sd = r.get("data") if isinstance(r, dict) else {}
+        check("agent_status codebuddy",
+              st == 200 and r.get("ok") is True and sd.get("agent") == "codebuddy" and
+              sd.get("available") is True and sd.get("current_version") == "9.9.9" and
+              "node_version" in sd, str(sd)[:300])
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "probe",
+                            {"agent": "custom", "check_updates": True})
+        ci = ((r.get("data") or {}).get("items") or []) if isinstance(r, dict) else []
+        check("probe agent filter + latest check",
+              st == 200 and len(ci) == 1 and ci[0].get("agent") == "custom" and
+              ci[0].get("latest_version") == "" and "npm_package" in (ci[0].get("latest_error") or ""),
+              str(ci)[:300])
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "config_get", {"agent": "deepseek"})
+        gi = ((r.get("data") or {}).get("items") or []) if isinstance(r, dict) else []
+        check("config_get agent filter",
+              st == 200 and len(gi) == 1 and gi[0].get("agent") == "deepseek",
+              str(gi)[:240])
+        st, r = post_plugin(adm, "dev1", {"op": "plugin_schema",
+                                          "params": {"id": "coding-agent"}})
+        schema = ((r or {}).get("data") or {}).get("schema") or {}
+        cars = ((schema.get("nav") or [{}])[0].get("cards") or [])
+        tc = next((c for c in cars if c.get("type") == "tabs"), {})
+        tids = [t.get("id") for t in (tc.get("tabs") or [])]
+        check("schema v5 tabs",
+              st == 200 and schema.get("schema_version") == 5 and
+              tids == ["overview", "codebuddy", "kimi", "deepseek", "custom"],
+              (st, str(schema)[:260]))
 
         # 5) run 基本执行 + model 参数
         st, r = call_plugin(adm, "dev1", True, "coding-agent", "run",

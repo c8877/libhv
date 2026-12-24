@@ -112,3 +112,14 @@
 - 7.3 UI 截图审阅：桌面 + 手机打开插件 IDE，覆盖目标选择、流水线、提示词库；逐张看并修复。
 - 7.4 收尾：更新设计/文档状态；`git add` → `git commit -m "<单行中文>"`（hook 升版本）→
   重跑 build/publish/self-update（最终版本）→ `git push github rtunnel`；清理临时账号/脚本/文件。
+
+## 阶段 8：设备插件页版本信息与页签整理（已完成，coding-agent 1.2.0）
+
+- 8.1 后端：新增只读 op `runtime`（设备 Node/npm 版本与路径）和 `agent_status`（单个 Agent 版本/
+  可升级版本 + Node 版本）；`probe` 支持 `agent` 过滤与 `check_updates`（`npm view <pkg> version --json`，
+  5 分钟内存缓存）返回 `current_version/latest_version/upgradable/upgrade_note`；`config_get` 支持 `agent` 过滤。
+- 8.2 UI schema v5：新增 `tabs` 卡片（`tabs:[{id,label,cards}]`，`PluginCards.vue` 递归渲染、
+  页签懒挂载）；coding-agent 按「总览 / codebuddy / kimi / deepseek / custom」分页，总览展示
+  Node/npm 与各 Agent 可升级版本表，各页组织状态、安装、更新、配置、测试与当前配置。
+- 8.3 测试：`agent_plugin_ai_e2e.py` 覆盖 runtime/agent_status/probe 过滤与可升级检查/schema v5；
+  新增 `tests/ui/admin/plugin-coding-agent.js` 覆盖页签切换、版本展示与移动端。

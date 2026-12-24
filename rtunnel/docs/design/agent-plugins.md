@@ -269,6 +269,8 @@ relay 侧插件平台接口：
     `default_from: {formKey: dataPath}` 先 load 一份数据，把当前值预填进表单。
     `load` 与 `form` 同时出现时，刷新卡片只重新取预填值，不会覆盖用户输入。
   - `kv`：`load`、`load_params`、`items[{label,key,format}]`、`columns`（手机自动降为 1 列）。
+  - `tabs`：`tabs[{id,label,cards[]}]`，用 `el-tabs` 分页承载多组卡片（递归复用卡片渲染器），
+    适合按对象（如编程 Agent）组织安装、配置、测试等界面；卡片 id 全插件唯一。
   - `stream`：长连接卡片（串口控制台、日志跟随）。
     `stream: {op, write, send_cr}` 指向插件声明的流 op；`write: true` 表示允许写方向，
     前端会在 URL 上带 `write=1`，后端额外检查 `device.plugin.write` 权限。
