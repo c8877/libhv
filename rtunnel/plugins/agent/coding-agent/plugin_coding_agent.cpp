@@ -139,33 +139,33 @@ std::string buildUiJson() {
         json fields = json::array();
         std::string keyHint, basePlaceholder, baseHint, modelHint, specHint, permHint;
         if (agent == "codebuddy") {
-            keyHint = "保存到设备插件数据目录（0600），运行时写入 CODEBUDDY_API_KEY；不回显密钥";
-            basePlaceholder = "如 https://api.example.com/v1；留空用 CLI 默认";
-            baseHint = "保存空值会清除地址；运行时写入 CODEBUDDY_BASE_URL";
-            modelHint = "运行时追加 --model <ID>；可下拉选择或直接输入自定义模型";
-            specHint = "推理强度映射到 --effort，上下文窗口映射到 --context-window";
-            permHint = "映射到 --permission-mode（仅规划、自动接受编辑、跳过权限检查等）";
+            keyHint = "保存到插件数据目录（0600），运行写 CODEBUDDY_API_KEY；不回显";
+            basePlaceholder = "如 https://api.example.com/v1，留空用 CLI 默认";
+            baseHint = "保存空值会清除；运行写 CODEBUDDY_BASE_URL";
+            modelHint = "运行时追加 --model <ID>；可下拉选择或直接输入";
+            specHint = "推理强度→--effort；上下文→--context-window";
+            permHint = "映射 --permission-mode（仅规划/自动编辑/跳过权限等）";
         } else if (agent == "kimi") {
-            keyHint = "保存到设备插件数据目录（0600），并生成插件隔离的 Kimi 配置（KIMI_CODE_HOME）；不回显密钥";
+            keyHint = "保存到插件数据目录（0600），生成隔离 Kimi 配置；不回显";
             basePlaceholder = "默认 https://api.moonshot.cn/v1";
-            baseHint = "填写 API Key/模型后生成插件隔离配置；保存空值恢复默认地址";
-            modelHint = "运行时追加 --model <别名>；插件托管配置会映射为真实模型 ID";
-            specHint = "映射到 Kimi 配置 [thinking] effort（填写 API Key 后生效）";
-            permHint = "映射到 -y/--yolo（按需询问）、--auto（全部自动）或 --plan（仅规划）";
+            baseHint = "填写 Key/模型后生成隔离配置；空值恢复默认";
+            modelHint = "运行时追加 --model <别名>；托管配置映射真实模型 ID";
+            specHint = "写入 Kimi 配置 [thinking] effort（需 API Key）";
+            permHint = "映射 -y/--yolo、--auto 或 --plan";
         } else {
-            keyHint = "保存到设备插件数据目录（0600），运行时写入 DEEPSEEK_API_KEY；不回显密钥";
+            keyHint = "保存到插件数据目录（0600），运行写 DEEPSEEK_API_KEY；不回显";
             basePlaceholder = "默认 https://api.deepseek.com/anthropic";
-            baseHint = "运行时写入 DEEPSEEK_BASE_URL；保存空值恢复默认地址";
-            modelHint = "写入 dsh --patch 的 agent-default-model（dsh 没有 --model 参数）";
-            specHint = "推理强度写入 dsh patch 的 reasoningEffort（off/low/high/max）";
-            permHint = "映射到 DSH_PERMISSION_MODE（read-only/workspace-write/danger-full-access）";
+            baseHint = "运行写 DEEPSEEK_BASE_URL；空值恢复默认";
+            modelHint = "写入 dsh --patch（dsh 没有 --model 参数）";
+            specHint = "写入 dsh patch reasoningEffort（off/low/high/max）";
+            permHint = "映射 DSH_PERMISSION_MODE（只读/工作区写/完全访问）";
         }
         fields.push_back(json{
             {"key", "api_key"}, {"label", "API Key"}, {"type", "password"},
             {"placeholder", "已配置时留空保持原值；未配置时填写新的 Key"}, {"hint", keyHint}
         });
         fields.push_back(json{
-            {"key", "base_url"}, {"label", "API Base URL"},
+            {"key", "base_url"}, {"label", "Base URL"},
             {"placeholder", basePlaceholder}, {"hint", baseHint}, {"send_empty", true}
         });
         json mopts = json::array();
@@ -197,7 +197,7 @@ std::string buildUiJson() {
             copts.push_back(opt("400k", "400k"));
             copts.push_back(opt("1m", "1m"));
             fields.push_back(json{
-                {"key", "context_window"}, {"label", "上下文窗口"}, {"type", "select"},
+                {"key", "context_window"}, {"label", "上下文"}, {"type", "select"},
                 {"allow_create", true}, {"options", copts},
                 {"placeholder", "默认/auto/max 或 token 数（如 400000、1m）"},
                 {"hint", "映射到 --context-window（可输入自定义 token 预算）"}
@@ -209,7 +209,7 @@ std::string buildUiJson() {
             eopts.push_back(opt("high", "high（高）"));
             eopts.push_back(opt("max", "max（最高）"));
             fields.push_back(json{
-                {"key", "reasoning_effort"}, {"label", "模型规格 / 推理强度"}, {"type", "select"},
+                {"key", "reasoning_effort"}, {"label", "模型规格"}, {"type", "select"},
                 {"options", eopts}, {"placeholder", "使用 CLI 默认"}, {"hint", specHint}
             });
         } else {
@@ -242,15 +242,15 @@ std::string buildUiJson() {
             popts.push_back(opt("danger-full-access", "完全访问（danger-full-access）"));
         }
         fields.push_back(json{
-            {"key", "permission_mode"}, {"label", "编程 Agent 权限"}, {"type", "select"},
+            {"key", "permission_mode"}, {"label", "编程权限"}, {"type", "select"},
             {"options", popts}, {"placeholder", "选择权限"}, {"hint", permHint}
         });
         fields.push_back(json{
-            {"key", "clear_api_key"}, {"label", "清除 API Key"}, {"type", "switch"},
-            {"default", false}, {"hint", "开启后清除已保存的 API Key（与上方新值同时提交时以清除为准）"}
+            {"key", "clear_api_key"}, {"label", "清除密钥"}, {"type", "switch"},
+            {"default", false}, {"hint", "开启后清除已保存密钥（与新值同时提交以清除为准）"}
         });
         fields.push_back(json{
-            {"key", "set_default"}, {"label", "设为默认 Agent"}, {"type", "switch"},
+            {"key", "set_default"}, {"label", "设为默认"}, {"type", "switch"},
             {"default", false}, {"hint", "开启后 run 未指定 agent 时使用这个"}
         });
         return fields;

@@ -65,7 +65,7 @@ const h = require('../lib/harness')
       const cfgCard = cardOf('配置 ' + ag)
       const labels = (await cfgCard.locator('.el-form-item__label').allInnerTexts()).map((x) => x.trim())
       h.check(`${ag} 模型配置字段`,
-        ['API Key', 'API Base URL', '大模型', '编程 Agent 权限'].every((x) => labels.includes(x)),
+        ['API Key', 'Base URL', '大模型', '编程权限'].every((x) => labels.includes(x)),
         labels)
       const pw = await cfgCard.locator('input[type="password"]').count()
       h.check(`${ag} API Key 为密码框`, pw >= 1, pw)
