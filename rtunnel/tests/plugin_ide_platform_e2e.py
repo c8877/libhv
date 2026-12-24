@@ -1,0 +1,606 @@
+#!/usr/bin/env python3
+"""插件 IDE 平台端到端验收：coding-agent 安装/配置/probe、目标设备编程 Agent、
+IDE AI 目标化、提示词库/提炼、静态验证与编译、发布部署及智能开发流水线。"""
+import json
+import os
+import shutil
+import sqlite3
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# 默认用 build_static/bin（随包插件在 ../plugins/agent）
+if not os.environ.get("RTUNNEL_BIN"):
+    cand = os.path.join(ROOT, "build_static", "bin")
+    if os.path.isdir(cand):
+        os.environ["RTUNNEL_BIN"] = cand
+if not os.environ.get("RTUNNEL_LIB"):
+    cand = os.path.join(ROOT, "build_static", "lib")
+    if os.path.isdir(cand):
+        os.environ["RTUNNEL_LIB"] = cand
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import e2e  # noqa: E402
+from e2e import Admin, check, finish, start_agent, start_relay, stop, wait_http  # noqa: E402
+
+LOG = "/tmp/plugin-ide-platform-e2e"
+TMP = os.path.join(LOG, "work")
+
+FAKE_CLI = r'''#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+if '--version' in args or '-V' in args:
+    print('codebuddy-code 9.9.9')
+    sys.exit(0)
+log = os.environ.get('FAKE_CLI_LOG')
+if log:
+    try:
+        with open(log, 'a') as f:
+            f.write(repr(args) + '\n')
+    except Exception:
+        pass
+prompt = args[-1] if args else ''
+idx = prompt.rfind('【用户】')
+user = prompt[idx + len('【用户】'):].strip() if idx >= 0 else ''
+payload = {}
+try:
+    payload = json.loads(user)
+except Exception:
+    payload = {}
+if not isinstance(payload, dict):
+    payload = {}
+stage = 'iterate' if (payload.get('mode') == 'iterate' or 'current_prompt' in payload) else (payload.get('stage') or payload.get('mode') or 'generate')
+intent = payload.get('intent') or ''
+cur = payload.get('current_spec') if isinstance(payload.get('current_spec'), dict) else {}
+pid = 'ide-e2e-demo'
+if isinstance(cur.get('plugin'), dict) and cur['plugin'].get('id'):
+    pid = cur['plugin']['id']
+ptype = os.environ.get('IDE_FAKE_TYPE', 'tool')
+pcat = os.environ.get('IDE_FAKE_CAT', 'other')
+ns = pid.replace('-', '_')
+
+def source(broken=False):
+    ops = [{'name': 'about', 'title': '说明', 'write': False, 'timeout_ms': 5000}]
+    kops = json.dumps(json.dumps(ops, ensure_ascii=False, separators=(',', ':')), ensure_ascii=False)
+    lines = [
+        '#include "rt_plugin.h"',
+        '#include "plugin_meta_generated.h"',
+        '#include "rt_plugin_json.hpp"',
+        '#include <cstdlib>',
+        'static const char* kUi = "{}";',
+        'static const char* kOps = ' + kops + ';',
+        'extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugin_entry(void) {',
+        '    static const rt_plugin_desc kDesc = {',
+        '        RT_PLUGIN_ABI,',
+        '        rt_plugin_meta_' + ns + '::id,',
+        '        rt_plugin_meta_' + ns + '::name,',
+        '        rt_plugin_meta_' + ns + '::version,',
+        '        rt_plugin_meta_' + ns + '::description,',
+        '        kUi, kOps,',
+        '        rt_plugin_meta_' + ns + '::arch,',
+        '        nullptr,',
+        '        rt_plugin_meta_' + ns + '::default_enabled,',
+        '        __DATE__,',
+        '        rt_plugin_meta_' + ns + '::kind,',
+        '        rt_plugin_meta_' + ns + '::host_min,',
+        '    };',
+        '    return &kDesc;',
+        '}',
+        'static nlohmann::json runPlugin(const std::string& op, const nlohmann::json& p) {',
+        '    (void)p;',
+        '    return nlohmann::json{{"ok", true}, {"data", nlohmann::json{{"op", op}}}}' + ('' if broken else ';'),
+        '}',
+        'RT_PLUGIN_INVOKE(runPlugin, "demo failed")',
+        'extern "C" __attribute__((visibility("default"))) void rt_plugin_free(char* s) { std::free(s); }',
+        '',
+    ]
+    return '\n'.join(lines)
+
+def spec(src=None):
+    s = {
+        'kind': 'agent',
+        'plugin': {
+            'id': pid, 'name': 'IDE E2E 演示插件', 'version': '0.1.0', 'arch': 'all',
+            'description': '由设备编程 Agent 生成的演示插件', 'publisher': 'e2e-dev',
+            'type': ptype, 'category': pcat, 'tags': ['e2e'], 'keywords': ['e2e'],
+            'license': 'MIT', 'host_min': '1.6.0', 'default_enabled': False,
+            'changelog': '首个版本：E2E 流水线生成',
+        },
+        'requirements': {
+            'background': '验证插件 IDE 智能开发流水线', 'goal': '提供 about 只读操作',
+            'users': '设备管理员', 'inputs': '无', 'outputs': '操作结果',
+            'acceptance': '静态验证、编译、打包、发布和部署均通过',
+            'constraints': '无特权', 'non_goals': '不做持久化',
+        },
+        'capabilities': {'root_call': False, 'background': False, 'persist_data': False, 'stream': False},
+        'ops': [{
+            'name': 'about', 'title': '说明', 'description': '返回运行说明', 'write': False,
+            'timeout_ms': 5000, 'params': [],
+            'returns': [{'key': 'op', 'type': 'string', 'desc': '操作名'}],
+        }],
+        'ui': {
+            'title': 'IDE E2E', 'category': '工具', 'order': 100,
+            'cards': [{
+                'id': 'summary', 'type': 'kv', 'title': '概览', 'load': 'about', 'columns': 2,
+                'items': [{'label': '操作', 'key': 'op'}],
+            }],
+        },
+        'verification': {
+            'notes': '由 IDE 流水线编译验证',
+            'scenarios': [{'name': '读取说明', 'expected': '返回 ok', 'steps': ['调用 about']}],
+        },
+    }
+    if src is not None:
+        s['source'] = src
+    return s
+
+if stage == 'generate':
+    print(json.dumps({'summary': 'E2E 生成完整方案', 'notes': ['设备编程 Agent 已生成 spec'],
+                      'spec': spec()}, ensure_ascii=False))
+elif stage == 'develop':
+    broken = ('compile-fix' in intent) or ('compile-fix' in prompt)
+    print(json.dumps({'summary': 'E2E 实现插件源码', 'notes': ['实现 about 操作'],
+                      'spec': spec(source(broken))}, ensure_ascii=False))
+elif stage == 'compile_fix':
+    print(json.dumps({'summary': 'E2E 修复编译错误', 'notes': ['补齐分号'],
+                      'spec': spec(source(False))}, ensure_ascii=False))
+elif stage == 'verify':
+    print(json.dumps({'summary': 'E2E 审查完成',
+                      'issues': [{'severity': 'warning', 'message': 'E2E 审查提示'}]},
+                     ensure_ascii=False))
+elif stage == 'iterate':
+    print(json.dumps({'summary': 'E2E 提炼提示词新版本',
+                      'content': 'E2E 提炼提示词 v2：{{intent}} / {{error}}'},
+                     ensure_ascii=False))
+elif stage == 'debug':
+    print(json.dumps({'summary': 'E2E 调试完成', 'notes': ['debug'],
+                      'spec': spec(source(False))}, ensure_ascii=False))
+else:
+    print(json.dumps({'summary': 'E2E 默认输出', 'notes': [],
+                      'spec': spec(source(False))}, ensure_ascii=False))
+'''
+
+INSTALL_SH = r'''#!/bin/sh
+prefix="$1"
+version="$2"
+package="$3"
+mkdir -p "$prefix/node_modules/.bin"
+cat > "$prefix/node_modules/.bin/custom-cli" <<'EOF'
+#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "custom-cli 1.2.3"
+  exit 0
+fi
+echo '{"summary":"custom","notes":[],"spec":{}}'
+EOF
+chmod +x "$prefix/node_modules/.bin/custom-cli"
+echo "installed $package@$version"
+'''
+
+
+def post_plugin(adm, devid, body):
+    return adm.raw("POST", "/api/v1/agents/%s/plugin" % devid, body)
+
+
+def call_plugin(adm, devid, write, plugin, op, params):
+    return post_plugin(adm, devid, {"op": "plugin_call_write" if write else "plugin_call",
+                                    "params": {"id": plugin, "op": op, "params": params}})
+
+
+def base_spec(ptype, pcat, pid="ide-e2e-demo"):
+    sp = {
+        "kind": "agent",
+        "plugin": {
+            "id": pid, "name": "IDE E2E 演示插件", "version": "0.1.0", "arch": "all",
+            "description": "由设备编程 Agent 生成的演示插件", "publisher": "e2e-dev",
+            "type": ptype, "category": pcat, "tags": ["e2e"], "keywords": ["e2e"],
+            "license": "MIT", "host_min": "1.6.0", "default_enabled": False,
+            "changelog": "首个版本：E2E 流水线生成",
+        },
+        "requirements": {
+            "background": "验证插件 IDE 智能开发流水线", "goal": "提供 about 只读操作",
+            "users": "设备管理员", "inputs": "无", "outputs": "操作结果",
+            "acceptance": "静态验证、编译、打包、发布和部署均通过",
+            "constraints": "无特权", "non_goals": "不做持久化",
+        },
+        "capabilities": {"root_call": False, "background": False, "persist_data": False, "stream": False},
+        "ops": [{
+            "name": "about", "title": "说明", "description": "返回运行说明", "write": False,
+            "timeout_ms": 5000, "params": [],
+            "returns": [{"key": "op", "type": "string", "desc": "操作名"}],
+        }],
+        "ui": {
+            "title": "IDE E2E", "category": "工具", "order": 100,
+            "cards": [{
+                "id": "summary", "type": "kv", "title": "概览", "load": "about", "columns": 2,
+                "items": [{"label": "操作", "key": "op"}],
+            }],
+        },
+        "verification": {
+            "notes": "由 IDE 流水线编译验证",
+            "scenarios": [{"name": "读取说明", "expected": "返回 ok", "steps": ["调用 about"]}],
+        },
+    }
+    return sp
+
+
+def wait_pipeline(adm, job_id, timeout=90):
+    end = time.time() + timeout
+    last = {}
+    while time.time() < end:
+        st, js = adm.raw("GET", "/api/v1/plugin-ide/pipeline/%d" % job_id)
+        if st == 200 and isinstance(js, dict) and isinstance(js.get("data"), dict):
+            last = js["data"]
+            if last.get("status") in ("succeeded", "failed"):
+                return last
+        time.sleep(0.25)
+    return last
+
+
+def stage_of(job, name):
+    for st in (job or {}).get("stages", []):
+        if isinstance(st, dict) and st.get("name") == name:
+            return st
+    return {}
+
+
+def main():
+    shutil.rmtree(LOG, ignore_errors=True)
+    for d in (TMP, os.path.join(TMP, "etc"), os.path.join(TMP, "files"),
+              os.path.join(TMP, "plugins"), os.path.join(TMP, "bin")):
+        os.makedirs(d, exist_ok=True)
+    cli_log = os.path.join(TMP, "cli_args.txt")
+    fake_bin = os.path.join(TMP, "bin", "codebuddy-code")
+    dsh_bin = os.path.join(TMP, "bin", "dsh")
+    for p in (fake_bin, dsh_bin):
+        with open(p, "w") as f:
+            f.write(FAKE_CLI)
+        os.chmod(p, 0o755)
+    install_sh = os.path.join(TMP, "install.sh")
+    with open(install_sh, "w") as f:
+        f.write(INSTALL_SH)
+    os.chmod(install_sh, 0o755)
+
+    relay = None
+    agent = None
+    try:
+        relay = start_relay(os.path.join(TMP, "admin.db"), os.path.join(LOG, "relay.log"))
+        wait_http(relay.base, timeout=15)
+        adm = Admin(relay.base).login()
+
+        # 取启用的字典，传给设备上的假编程 Agent 生成合法 plugin.json
+        st, tax = adm.raw("GET", "/api/v1/plugin-taxonomy")
+        types = [t.get("key") for t in (tax or {}).get("types", [])
+                 if isinstance(t, dict) and t.get("enabled", True) and t.get("key")]
+        cats = [(c.get("key"), c.get("type_key")) for c in (tax or {}).get("categories", [])
+                if isinstance(c, dict) and c.get("enabled", True) and c.get("key")]
+        check("taxonomy loaded", st == 200 and len(types) >= 1, (st, str(tax)[:200]))
+        ptype = types[0] if types else "tool"
+        pcat = next((c for c, t in cats if t == ptype), cats[0][0] if cats else "other")
+
+        # 创建开发者，供流水线 publish 使用
+        st, js = adm.raw("POST", "/api/v1/plugin-developers",
+                         {"devkey": "e2e-dev", "name": "E2E Developer"})
+        check("developer created", st == 200, (st, str(js)[:240]))
+
+        # 启动真实 agent（加载 build_static/plugins/agent 下的 coding-agent）
+        env = e2e.make_env()
+        env["PATH"] = os.path.join(TMP, "bin") + ":" + env.get("PATH", "")
+        env["RTUNNEL_PLUGIN_DIR"] = os.path.join(TMP, "plugins")
+        env["RTUNNEL_PLUGIN_STATE"] = os.path.join(TMP, "plugins", "plugins.json")
+        env["FAKE_CLI_LOG"] = cli_log
+        env["IDE_FAKE_TYPE"] = ptype
+        env["IDE_FAKE_CAT"] = pcat
+        agent = start_agent(relay, "dev1", os.path.join(LOG, "agent.log"),
+                            extra=["--config-file", os.path.join(TMP, "etc", "rtunnel-agent.json"),
+                                   "--file-dir", os.path.join(TMP, "files")],
+                            env=env)
+        online = False
+        for _ in range(60):
+            st, js = adm.raw("GET", "/api/v1/agents")
+            items = js.get("items", js) if isinstance(js, dict) else js
+            if isinstance(items, list) and any(isinstance(x, dict) and x.get("devid") == "dev1"
+                                               and x.get("online") for x in items):
+                online = True
+                break
+            time.sleep(0.2)
+        check("agent online", online)
+
+        # 1) coding-agent install / 失败保护 / 别名
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set", {
+            "agent": "custom", "command": "/bin/true", "npm_bin": "custom-cli",
+            "npm_package": "@e2e/custom",
+            "install_command": "sh %s {prefix} {version} {package}" % install_sh,
+        })
+        check("config_set custom install_command", st == 200 and r.get("ok") is True, (st, str(r)[:240]))
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "install", {"agent": "custom"})
+        data = r.get("data") if isinstance(r, dict) else {}
+        check("coding-agent install managed", st == 200 and r.get("ok") is True and
+              "custom-cli 1.2.3" in (data.get("version") or "") and
+              (data.get("path") or "").endswith("/agents/custom/node_modules/.bin/custom-cli"),
+              (st, str(r)[:360]))
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set", {
+            "agent": "custom", "install_command": "sh -c 'exit 7'",
+        })
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "update", {"agent": "custom"})
+        check("coding-agent update failure rejected", st == 200 and r.get("ok") is False, (st, str(r)[:260]))
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "config_get", {})
+        citem = next((x for x in ((r.get("data") or {}).get("items") or [])
+                      if isinstance(x, dict) and x.get("agent") == "custom"), {})
+        check("failed update keeps managed install",
+              citem.get("managed") is True and "custom-cli 1.2.3" in (citem.get("installed_version") or ""),
+              str(citem)[:300])
+
+        # 把 codebuddy / deepseek 指向绝对路径假 CLI（避免系统真实 CLI 抢占 PATH）
+        for ag, cmd in (("codebuddy", fake_bin), ("deepseek", dsh_bin)):
+            st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set",
+                                {"agent": ag, "command": cmd, "timeout_ms": 30000})
+            check("config_set " + ag, st == 200 and r.get("ok") is True, (st, str(r)[:200]))
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "probe", {})
+        pitems = {x.get("agent"): x for x in ((r.get("data") or {}).get("items") or [])
+                  if isinstance(x, dict)}
+        check("probe codebuddy via absolute command",
+              pitems.get("codebuddy", {}).get("available") is True and
+              "9.9.9" in (pitems.get("codebuddy", {}).get("version") or ""),
+              str(pitems.get("codebuddy"))[:300])
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "probe", {})
+        check("probe deepseek alias available",
+              (r.get("data") or {}).get("items") and
+              next((x for x in r["data"]["items"] if x.get("agent") == "deepseek"), {}).get("available"),
+              str(r.get("data"))[:300])
+
+        # 2) targets：设备与设备上的编程 Agent
+        st, js = adm.raw("GET", "/api/v1/plugin-ide/targets")
+        td = (js or {}).get("data", {})
+        check("targets devices only", st == 200 and
+              any(d.get("devid") == "dev1" for d in td.get("devices", [])) and
+              (td.get("agents") or []) == [], (st, str(td)[:260]))
+        st, js = adm.raw("GET", "/api/v1/plugin-ide/targets?devid=dev1")
+        td = (js or {}).get("data", {})
+        tags = {a.get("agent"): a for a in td.get("agents", []) if isinstance(a, dict)}
+        check("targets dev1 agents", st == 200 and td.get("devid") == "dev1" and
+              tags.get("codebuddy", {}).get("available") is True and "9.9.9" in
+              (tags.get("codebuddy", {}).get("version") or ""), (st, str(td)[:360]))
+        check("targets default agent codebuddy", td.get("default_agent") == "codebuddy",
+              td.get("default_agent"))
+
+        # 3) IDE AI 目标化（经设备 coding-agent）
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/ai", {
+            "mode": "generate", "intent": "做一个演示日志插件", "kind": "agent",
+            "devid": "dev1", "agent": "codebuddy", "model": "e2e-model",
+        })
+        ad = (js or {}).get("data", {})
+        check("IDE AI via device agent", st == 200 and (js or {}).get("ok") is True and
+              (ad.get("spec") or {}).get("plugin", {}).get("id") == "ide-e2e-demo" and
+              bool(ad.get("summary")), (st, str(js)[:360]))
+        try:
+            args_text = open(cli_log).read()
+        except Exception:
+            args_text = ""
+        check("device agent got model args", "--model" in args_text and "e2e-model" in args_text,
+              args_text[-300:])
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/ai", {
+            "mode": "generate", "intent": "缺 agent", "devid": "dev1",
+        })
+        check("IDE AI target missing agent 400", st == 400, (st, str(js)[:200]))
+
+        # 4) 提示词库：种子/CRUD/激活/删除保护/提炼/运行记录
+        st, js = adm.raw("GET", "/api/v1/plugin-ide/prompts?page=1&page_size=20")
+        pd = (js or {}).get("data", {})
+        stages = {x.get("key") for x in pd.get("stages", []) if isinstance(x, dict)}
+        check("prompts seeded", st == 200 and pd.get("total", 0) >= 6 and
+              {"generate", "develop", "debug", "compile_fix", "verify", "iterate"} <= stages,
+              (st, str(pd)[:300]))
+        gen_prompt = next((x for x in pd.get("items", []) if x.get("stage") == "generate" and
+                           x.get("status") == "active"), {})
+        check("generate active prompt exists", bool(gen_prompt.get("id")), str(gen_prompt)[:200])
+
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/prompts", {
+            "stage": "generate", "name": "E2E 草稿", "description": "e2e",
+            "content": "E2E 自定义提示词 {{intent}}", "status": "draft",
+        })
+        newp = (js or {}).get("data", {})
+        npid = newp.get("id")
+        check("prompt create", st == 200 and npid and newp.get("status") == "draft",
+              (st, str(js)[:260]))
+        st, js = adm.raw("PATCH", "/api/v1/plugin-ide/prompts/%s" % npid,
+                         {"description": "e2e updated", "name": "E2E 草稿 v1"})
+        check("prompt patch", st == 200 and ((js or {}).get("data") or {}).get("description") == "e2e updated",
+              (st, str(js)[:260]))
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/prompts/%s/activate" % npid, {})
+        check("prompt activate", st == 200 and ((js or {}).get("data") or {}).get("status") == "active",
+              (st, str(js)[:260]))
+        st, js = adm.raw("DELETE", "/api/v1/plugin-ide/prompts/%s" % npid)
+        check("active prompt delete rejected", st == 400, (st, str(js)[:200]))
+
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/prompts/iterate", {
+            "stage": "generate", "guidance": "更简洁并强调校验", "activate": False, "count": 5,
+            "devid": "dev1", "agent": "codebuddy",
+        })
+        itd = (js or {}).get("data", {})
+        check("prompt iterate", st == 200 and itd.get("new_version", 0) >= 2 and
+              (itd.get("prompt") or {}).get("source") == "ai" and
+              (itd.get("prompt") or {}).get("status") == "draft" and
+              "E2E 提炼提示词" in ((itd.get("prompt") or {}).get("content") or ""),
+              (st, str(js)[:360]))
+        st, js = adm.raw("GET", "/api/v1/plugin-ide/prompts/runs?page=1&page_size=20")
+        rd = (js or {}).get("data", {})
+        runs = rd.get("items", [])
+        check("prompt runs recorded", st == 200 and rd.get("total", 0) >= 2 and
+              any(r.get("stage") == "iterate" and r.get("ok") for r in runs) and
+              any(r.get("stage") == "generate" and r.get("ok") and r.get("devid") == "dev1"
+                  for r in runs), (st, str(rd)[:360]))
+
+        # 恢复 generate 的内置激活版本，避免影响后续流水线提示词文本（仍走设备 Agent）
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/prompts/%s/activate" % gen_prompt.get("id"), {})
+        check("restore builtin generate prompt", st == 200, (st, str(js)[:200]))
+        st, js = adm.raw("DELETE", "/api/v1/plugin-ide/prompts/%s" % npid)
+        check("delete non-active prompt after switch", st == 200, (st, str(js)[:200]))
+
+        # 5) 静态验证 + 真实 g++ 编译
+        import importlib.util
+        # 构造一个带完整好源码的 spec（与假 CLI 同结构）
+        good_src = None
+        try:
+            ns = "ide_e2e_demo"
+            ops_good = [{"name": "about", "title": "说明", "write": False, "timeout_ms": 5000}]
+            kops_good = json.dumps(json.dumps(ops_good, ensure_ascii=False, separators=(',', ':')))
+            good_src = '\n'.join([
+                '#include "rt_plugin.h"',
+                '#include "plugin_meta_generated.h"',
+                '#include "rt_plugin_json.hpp"',
+                '#include <cstdlib>',
+                'static const char* kUi = "{}";',
+                'static const char* kOps = ' + kops_good + ';',
+                'extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugin_entry(void) {',
+                '    static const rt_plugin_desc kDesc = {',
+                '        RT_PLUGIN_ABI,',
+                '        rt_plugin_meta_' + ns + '::id,',
+                '        rt_plugin_meta_' + ns + '::name,',
+                '        rt_plugin_meta_' + ns + '::version,',
+                '        rt_plugin_meta_' + ns + '::description,',
+                '        kUi, kOps,',
+                '        rt_plugin_meta_' + ns + '::arch,',
+                '        nullptr,',
+                '        rt_plugin_meta_' + ns + '::default_enabled,',
+                '        __DATE__,',
+                '        rt_plugin_meta_' + ns + '::kind,',
+                '        rt_plugin_meta_' + ns + '::host_min,',
+                '    };',
+                '    return &kDesc;',
+                '}',
+                'static nlohmann::json runPlugin(const std::string& op, const nlohmann::json& p) {',
+                '    (void)p;',
+                '    return nlohmann::json{{"ok", true}, {"data", nlohmann::json{{"op", op}}}};',
+                '}',
+                'RT_PLUGIN_INVOKE(runPlugin, "demo failed")',
+                'extern "C" __attribute__((visibility("default"))) void rt_plugin_free(char* s) { std::free(s); }',
+                '',
+            ])
+        except Exception:
+            good_src = ""
+        sp = base_spec(ptype, pcat)
+        sp["source"] = good_src
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/verify", {"spec": sp, "compile": True})
+        vd = (js or {}).get("data", {})
+        check("verify static ok", st == 200 and (js or {}).get("ok") is True and vd.get("ok") is True,
+              (st, str(js)[:300]))
+        comp = vd.get("compile") or {}
+        check("verify compile real g++", isinstance(comp, dict) and comp.get("ok") is True and
+              comp.get("arch") in ("x86_64", "armv7l", "aarch64") and
+              (comp.get("size") or 0) > 1000 and len(comp.get("sha256") or "") == 64,
+              str(comp)[:300])
+        bad_src = good_src.replace('return nlohmann::json{{"ok", true}, {"data", nlohmann::json{{"op", op}}}};',
+                                   'return nlohmann::json{{"ok", true}, {"data", nlohmann::json{{"op", op}}}}')
+        sp_bad = base_spec(ptype, pcat)
+        sp_bad["source"] = bad_src
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/verify", {"spec": sp_bad, "compile": True})
+        bd = (js or {}).get("data", {})
+        check("verify compile catches syntax error", st == 200 and bd.get("ok") is False and
+              (bd.get("compile") or {}).get("ok") is False, (st, str(js)[:300]))
+
+        # 6) 项目与智能开发流水线（成功链路：generate→skeleton→develop→verify→compile→package）
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/projects",
+                         {"project_name": "IDE E2E 流水线", "spec": base_spec(ptype, pcat)})
+        pid = ((js or {}).get("data") or {}).get("id")
+        check("project created", st == 200 and pid, (st, str(js)[:240]))
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/projects/%s/pipeline" % pid, {
+            "intent": "生成一个演示 about 操作插件", "devid": "dev1", "agent": "codebuddy",
+            "arch": "all", "max_fix": 2, "verify_ai": False, "publish": False, "deploy": False,
+        })
+        job_id = ((js or {}).get("data") or {}).get("job_id")
+        check("pipeline start", st == 200 and job_id and
+              set(((js or {}).get("data") or {}).get("stages") or []) >=
+              {"generate", "skeleton", "develop", "verify", "compile", "package"},
+              (st, str(js)[:300]))
+        job = wait_pipeline(adm, job_id)
+        check("pipeline succeeded", job.get("status") == "succeeded", str(job)[:500])
+        check("pipeline compile stage", stage_of(job, "compile").get("status") == "succeeded" and
+              (stage_of(job, "compile").get("detail") or {}).get("ok") is True,
+              str(stage_of(job, "compile"))[:320])
+        pkg = stage_of(job, "package").get("detail") or {}
+        check("pipeline package artifact", stage_of(job, "package").get("status") == "succeeded" and
+              bool(pkg.get("path")) and (pkg.get("size") or 0) > 100,
+              str(stage_of(job, "package"))[:320])
+        # 项目已回写源码与产物
+        st, pj = adm.raw("GET", "/api/v1/plugin-ide/projects/%s" % pid)
+        pspec = ((pj or {}).get("data") or {}).get("spec") or {}
+        check("pipeline saved source", "rt_plugin_entry" in (pspec.get("source") or ""),
+              str(pspec.get("source", ""))[:120])
+
+        # 7) 流水线 compile_fix：develop 产坏源码，compile 失败后 AI 修复成功
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/projects", {
+            "project_name": "IDE E2E compile-fix",
+            "spec": base_spec(ptype, pcat, pid="ide-e2e-fix"),
+        })
+        pid_fix = ((js or {}).get("data") or {}).get("id")
+        check("fix project created", st == 200 and pid_fix, (st, str(js)[:240]))
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/projects/%s/pipeline" % pid_fix, {
+            "intent": "compile-fix 测试：故意先生成编译错误再由 AI 修复", "devid": "dev1",
+            "agent": "codebuddy", "arch": "all", "max_fix": 2,
+            "stages": ["generate", "skeleton", "develop", "verify", "compile"],
+        })
+        jid_fix = ((js or {}).get("data") or {}).get("job_id")
+        check("compile-fix pipeline start", st == 200 and jid_fix, (st, str(js)[:260]))
+        jobf = wait_pipeline(adm, jid_fix)
+        cfix = stage_of(jobf, "compile")
+        check("compile-fix pipeline succeeded",
+              jobf.get("status") == "succeeded" and cfix.get("status") == "succeeded" and
+              (cfix.get("detail") or {}).get("fixes", 0) >= 1, str(jobf)[:500])
+        ev = None
+        st, ejs = adm.raw("GET", "/api/v1/plugin-ide/projects/%s/events?page=1&page_size=50" % pid_fix)
+        for it in ((ejs or {}).get("data") or {}).get("items", []):
+            if it.get("kind") == "ai.compile_fix":
+                ev = it
+        check("compile-fix event recorded", bool(ev), str(ejs)[:300])
+
+        # 8) 流水线发布 + 部署（到 dev1）
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/projects", {
+            "project_name": "IDE E2E publish-deploy",
+            "spec": base_spec(ptype, pcat, pid="ide-e2e-deploy"),
+        })
+        pid_pub = ((js or {}).get("data") or {}).get("id")
+        check("publish project created", st == 200 and pid_pub, (st, str(js)[:240]))
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/projects/%s/pipeline" % pid_pub, {
+            "intent": "生成并发布部署演示插件", "devid": "dev1", "agent": "codebuddy",
+            "arch": "all", "max_fix": 2, "publish": True, "deploy": True,
+            "publisher": "e2e-dev", "changelog": "E2E 流水线首个版本", "deploy_devids": ["dev1"],
+        })
+        jid_pub = ((js or {}).get("data") or {}).get("job_id")
+        check("publish pipeline start", st == 200 and jid_pub, (st, str(js)[:300]))
+        jobp = wait_pipeline(adm, jid_pub, timeout=120)
+        pubd = stage_of(jobp, "publish").get("detail") or {}
+        depd = stage_of(jobp, "deploy").get("detail") or {}
+        check("publish pipeline succeeded", jobp.get("status") == "succeeded" and
+              stage_of(jobp, "publish").get("status") == "succeeded" and
+              pubd.get("state") == "published" and bool(pubd.get("version")),
+              str(jobp)[:600])
+        check("deploy pipeline succeeded", stage_of(jobp, "deploy").get("status") == "succeeded" and
+              bool(depd.get("batch_id")), str(stage_of(jobp, "deploy"))[:360])
+        # 命令式编译端点（已发布项目再次编译）与列表
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/projects/%s/compile" % pid_pub, {"arch": "all"})
+        cdata = (js or {}).get("data") or {}
+        check("project compile endpoint", st == 200 and cdata.get("ok") is True and
+              (cdata.get("sha256") or ""), (st, str(js)[:300]))
+        st, js = adm.raw("GET", "/api/v1/plugin-ide/projects/%s/pipeline?page=1&page_size=10" % pid_pub)
+        check("pipeline list", st == 200 and ((js or {}).get("data") or {}).get("total", 0) >= 1,
+              (st, str(js)[:260]))
+
+        # 9) 审计
+        st, js = adm.raw("GET", "/api/v1/audit?limit=1000")
+        body = json.dumps(js, ensure_ascii=False)
+        for act in ("ai.agent.plugin", "plugin.ide.ai", "plugin.ide.prompt.iterate",
+                    "plugin.ide.pipeline", "plugin.commit", "plugin.deploy"):
+            check("audit has " + act, st == 200 and act in body, act)
+        # 10) relay 存活
+        st, js = adm.raw("GET", "/api/v1/plugin-ide/hosts")
+        check("relay alive at end", st == 200, st)
+    finally:
+        stop(agent)
+        if relay is not None:
+            relay.stop()
+    return finish()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

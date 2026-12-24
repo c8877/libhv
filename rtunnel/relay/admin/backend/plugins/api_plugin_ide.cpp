@@ -3,12 +3,23 @@
 #include "core/api_reply.hpp"
 #include "ai/ai_internal.hpp"
 #include "plugins/plugin_ide.hpp"
+#include "plugins/plugin_ide_ai.hpp"
+#include "plugins/plugin_ide_compile.hpp"
+#include "plugins/plugin_ide_pipeline.hpp"
+#include "plugins/plugin_ide_prompts.hpp"
+#include "plugins/plugin_publish.hpp"
+#include "core/hash_util.hpp"
+#include "common/fs_util.hpp"
 #include "plugins/plugin_repo.hpp"
 #include "common/sha256.hpp"
 
 #include "cpputil/json.hpp"
 
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -259,202 +270,6 @@ void handleAnalyze(const AdminDeps& d, const HttpContextPtr& ctx) {
     apiJson(ctx, json{{"ok", true},
                       {"data", json{{"spec", spec}, {"analysis", analysis},
                                     {"files", filesJson(files)}}}});
-}
-
-int handleIdeAi(const AdminDeps& d, const HttpContextPtr& ctx) {
-    if (!hasPermIn(d, "ai.chat")) {
-        apiError(ctx, HTTP_STATUS_FORBIDDEN, "需要 ai.chat 权限才能使用 AI 辅助开发");
-        return (int)ctx->response->status_code;
-    }
-    AdminActor snap = currentActorSnapshot();
-    AiProfile prof = loadAiProfile(*d.db, d.cfg->db_path, aiSubject(snap));
-    prof.actor = snap;
-    prof.actor_set = true;
-    prof.actor_label = currentActorLabel();
-    if (prof.actor_label.empty()) prof.actor_label = "anonymous";
-    if (!prof.ready()) {
-        apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, prof.missing());
-        return (int)ctx->response->status_code;
-    }
-    json req = reqBodyObj(ctx);
-    std::string mode = ideAiTrim(reqStr(req, "mode", "generate"));
-    if (mode.empty()) mode = "generate";
-    if (mode != "generate" && mode != "refine") {
-        apiBad(ctx, "mode 只能是 generate 或 refine");
-        return (int)ctx->response->status_code;
-    }
-    std::string intent = clampText(ideAiTrim(reqStr(req, "intent")), 3000);
-    json current = req.contains("spec") && req["spec"].is_object() ? req["spec"] : json::object();
-    if (mode == "generate" && intent.empty()) {
-        apiBad(ctx, "请先描述插件需求（intent）");
-        return (int)ctx->response->status_code;
-    }
-    json currentDump = current;
-    if (mode == "refine" && current.empty()) {
-        apiBad(ctx, "完善当前方案需要提供 spec");
-        return (int)ctx->response->status_code;
-    }
-    if (currentDump.dump().size() > 80 * 1024) {
-        apiBad(ctx, "当前方案过大，请精简后再让 AI 优化");
-        return (int)ctx->response->status_code;
-    }
-    std::string kindHint = ideAiTrim(reqStr(req, "kind", "agent"));
-    if (mode == "refine") {
-        std::string sk = ideAiTrim(js(current, "kind"));
-        if (!sk.empty()) kindHint = sk;
-    }
-    if (!pluginrepo::validKind(kindHint)) kindHint = "agent";
-    if (intent.empty()) {
-        intent = "检查当前方案，补齐缺失的需求、操作、界面与验证内容，并修正不一致；保持原有意图与已填对的字段。";
-    }
-
-    json compactTax;
-    pluginplatform::Taxonomy taxCopy;
-    if (!buildIdeAiContext(d, compactTax, taxCopy)) {
-        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取插件字典失败");
-        return (int)ctx->response->status_code;
-    }
-    json hosts = json::array();
-    const json& hc = pluginide::hostCatalog();
-    if (hc.contains("hosts") && hc["hosts"].is_array()) {
-        for (const auto& h : hc["hosts"]) {
-            if (!h.is_object()) continue;
-            hosts.push_back(json{{"kind", js(h, "kind")}, {"name", js(h, "name")},
-                                 {"host", js(h, "host")}, {"abilities", h.value("abilities", json::object())},
-                                 {"defaults", h.value("defaults", json::object())},
-                                 {"permissions", h.value("permissions", json::array())}});
-        }
-    }
-    json payload = json::object();
-    payload["mode"] = mode;
-    payload["kind_hint"] = kindHint;
-    payload["intent"] = intent;
-    payload["taxonomy"] = compactTax;
-    payload["hosts"] = hosts;
-    payload["limits"] = hc.value("limits", json::object());
-    if (mode == "refine") payload["current_spec"] = current;
-
-    json messages = json::array({
-        json{{"role", "system"}, {"content", ideAiSystemPrompt()}},
-        json{{"role", "user"}, {"content", ideAiDump(payload)}},
-    });
-    std::string model = prof.model.empty() ? prof.provider : prof.model;
-    std::string actor = currentActorLabel();
-    if (actor.empty()) actor = "anonymous";
-
-    if (!d.spawn([d, ctx, prof, model, messages, mode, taxCopy, actor, kindHint, current]() {
-            json msgs = messages;
-            int maxTok = 6144;
-            json finalSpec = json::object(), finalAnalysis = json::object(), finalOut = json::object();
-            std::string lastViolation;
-            bool got = false;
-            for (int attempt = 0; attempt < 2 && !got; ++attempt) {
-                json doc;
-                std::string err;
-                if (!aiModelJson(d, prof, msgs, maxTok, 0.2, 120, doc, err)) {
-                    json resp;
-                    resp["error"] = err;
-                    sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY, ideAiDump(resp));
-                    aiAudit(*d.audit, "ai:assistant|" + actor, "plugin.ide.ai", "plugin", "-",
-                            "error", clampText(err, 200), "");
-                    return;
-                }
-                std::string content, finish;
-                if (doc.contains("choices") && doc["choices"].is_array() && !doc["choices"].empty()) {
-                    json ch = doc["choices"][0];
-                    finish = ch.value("finish_reason", std::string());
-                    json msg = ch.contains("message") && ch["message"].is_object()
-                                   ? ch["message"] : json::object();
-                    if (msg.contains("content") && msg["content"].is_string())
-                        content = msg["content"].get<std::string>();
-                }
-                json out = parseIdeJson(content);
-                json rawSpec = out.contains("spec") && out["spec"].is_object()
-                                   ? out["spec"] : json::object();
-                if (rawSpec.empty() && out.contains("plugin") && out.contains("ops")) rawSpec = out;
-                if (rawSpec.empty()) {
-                    lastViolation = finish == "length" ? "模型输出被截断，未形成完整 JSON"
-                                                       : "模型没有返回可用的 spec 对象";
-                    if (attempt == 0) {
-                        if (finish == "length") maxTok = 8192;
-                        msgs.push_back(json{{"role", "assistant"},
-                                            {"content", content.empty() ? std::string("（空）") : content}});
-                        msgs.push_back(json{{"role", "user"},
-                                            {"content", finish == "length"
-                                                ? "输出被截断了。请直接输出完整 JSON，精简说明文字与无关字段，"
-                                                  "只保留必要内容，spec 必须完整闭合。"
-                                                : "上一条没有返回可用的 JSON。只输出那一个 JSON 对象，"
-                                                  "包含 summary、notes、spec，不要任何解释、前后缀或 markdown。"}});
-                        continue;
-                    }
-                    break;
-                }
-                if (mode == "refine" && rawSpec.is_object() && current.is_object()) {
-                    fillSpecFromCurrent(rawSpec, current);
-                }
-                if (mode == "refine" && rawSpec.is_object() && current.is_object() &&
-                    current.contains("source") && current["source"].is_string() &&
-                    !current["source"].get<std::string>().empty() &&
-                    (!rawSpec.contains("source") || !rawSpec["source"].is_string() ||
-                     rawSpec["source"].get<std::string>().empty())) {
-                    rawSpec["source"] = current["source"];
-                }
-                json spec, analysis;
-                std::string nerr;
-                if (!pluginide::normalizeSpec(rawSpec, taxCopy, spec, analysis, nerr)) {
-                    lastViolation = nerr.empty() ? "spec 校验失败" : nerr;
-                    if (attempt == 0) {
-                        msgs.push_back(json{{"role", "assistant"}, {"content", content}});
-                        msgs.push_back(json{{"role", "user"},
-                                            {"content", "上一版 spec 未通过插件 IDE 校验：" + lastViolation +
-                                                            "。请修正这一处并输出完整 JSON（格式与字段要求不变，"
-                                                            "spec 要完整，不要只给 diff）。"}});
-                        continue;
-                    }
-                    break;
-                }
-                finalSpec = spec;
-                finalAnalysis = analysis;
-                finalOut = out;
-                got = true;
-            }
-            if (!got) {
-                json resp;
-                resp["error"] = "AI 生成的方案未通过校验：" +
-                                (lastViolation.empty() ? std::string("没有给出可用方案") : lastViolation);
-                sendIfRunning(d, ctx, HTTP_STATUS_UNPROCESSABLE_ENTITY, ideAiDump(resp));
-                aiAudit(*d.audit, "ai:assistant|" + actor, "plugin.ide.ai", "plugin", "-",
-                        "error", clampText(resp["error"].get<std::string>(), 200), "");
-                return;
-            }
-            json notes = json::array();
-            if (finalOut.contains("notes") && finalOut["notes"].is_array()) {
-                for (const auto& n : finalOut["notes"]) {
-                    if (notes.size() >= 4) break;
-                    if (!n.is_string()) continue;
-                    std::string s = clampText(ideAiTrim(n.get<std::string>()), 200);
-                    if (!s.empty()) notes.push_back(s);
-                }
-            }
-            json data;
-            data["spec"] = finalSpec;
-            data["analysis"] = finalAnalysis;
-            data["summary"] = clampText(ideAiTrim(finalOut.value("summary", std::string())), 240);
-            data["notes"] = notes;
-            data["mode"] = mode;
-            json resp;
-            resp["ok"] = true;
-            resp["data"] = data;
-            resp["model"] = model;
-            sendIfRunning(d, ctx, ideAiDump(resp));
-            std::string pid = js(finalSpec, "kind") + "/" + js(finalSpec.value("plugin", json::object()), "id");
-            aiAudit(*d.audit, "ai:assistant|" + actor, "plugin.ide.ai", "plugin", pid,
-                    "ok", "mode=" + mode + " kind_hint=" + kindHint + " model=" + model, "");
-        })) {
-        apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, "后台作业繁忙，请稍后再试");
-        return (int)ctx->response->status_code;
-    }
-    return HTTP_STATUS_NEXT;
 }
 
 void handleProjectsList(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -978,7 +793,1109 @@ void handleProjectEventsAppend(const AdminDeps& d, const HttpContextPtr& ctx) {
                                     {"dedup", dedup}}}});
 }
 
+bool promptStageValid(const std::string& stage) {
+    for (const auto& s : pluginideprompt::stages())
+        if (s == stage) return true;
+    return false;
+}
+
+std::string stateDirForIde(const AdminDeps& d) {
+    std::string s = d.cfg ? d.cfg->db_path : std::string();
+    size_t slash = s.find_last_of('/');
+    if (slash == std::string::npos) return ".";
+    if (slash == 0) return "/";
+    return s.substr(0, slash);
+}
+
+bool actorOwnsDevidIde(const AdminDeps& d, const AdminActor& a, const std::string& devid) {
+    if (devid.empty()) return false;
+    if (a.is_client) {
+        long long t = 0;
+        if (d.db == nullptr || !d.db->deviceTenant(devid, t) || t != a.tenant_id) return false;
+    }
+    if (a.super || a.all_devices) return true;
+    return a.devices.count(devid) > 0;
+}
+
+json collectIdeTarget(const json& req) {
+    json target = json::object();
+    if (req.contains("target") && req["target"].is_object()) target = req["target"];
+    auto take = [&](const char* k) {
+        if (!req.is_object() || !req.contains(k)) return;
+        if (!target.contains(k) || target[k].is_null() || target[k].get<std::string>().empty())
+            target[k] = req[k];
+    };
+    take("devid");
+    take("agent");
+    take("model");
+    take("timeout_ms");
+    return target;
+}
+
+int handleIdeAi(const AdminDeps& d, const HttpContextPtr& ctx) {
+    if (!hasPermIn(d, "ai.chat")) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "需要 ai.chat 权限才能使用 AI 辅助开发");
+        return (int)ctx->response->status_code;
+    }
+    AdminActor snap = currentActorSnapshot();
+    std::string actor_label = currentActorLabel();
+    if (actor_label.empty()) actor_label = "anonymous";
+    json req = reqBodyObj(ctx);
+    std::string mode = ideAiTrim(reqStr(req, "mode", "generate"));
+    if (mode.empty()) mode = "generate";
+    if (mode != "generate" && mode != "refine") {
+        apiBad(ctx, "mode 只能是 generate 或 refine");
+        return (int)ctx->response->status_code;
+    }
+    std::string stage = ideAiTrim(reqStr(req, "stage", "generate"));
+    if (stage.empty()) stage = "generate";
+    if (!promptStageValid(stage) || stage == "iterate") {
+        apiBad(ctx, "stage 只能是 generate/develop/debug/compile_fix/verify");
+        return (int)ctx->response->status_code;
+    }
+    std::string intent = clampText(ideAiTrim(reqStr(req, "intent")), 3000);
+    json current = req.contains("spec") && req["spec"].is_object() ? req["spec"] : json::object();
+    if (mode == "generate" && stage == "generate" && intent.empty()) {
+        apiBad(ctx, "请先描述插件需求（intent）");
+        return (int)ctx->response->status_code;
+    }
+    if (mode == "refine" && current.empty()) {
+        apiBad(ctx, "完善当前方案需要提供 spec");
+        return (int)ctx->response->status_code;
+    }
+    if (stage != "generate" && current.empty()) {
+        apiBad(ctx, "该阶段需要提供当前 spec");
+        return (int)ctx->response->status_code;
+    }
+    if (current.dump().size() > 400 * 1024) {
+        apiBad(ctx, "当前方案过大，请精简后再让 AI 优化");
+        return (int)ctx->response->status_code;
+    }
+    std::string kindHint = ideAiTrim(reqStr(req, "kind", "agent"));
+    if (current.is_object() && current.contains("kind") && current["kind"].is_string()) {
+        std::string sk = ideAiTrim(current["kind"].get<std::string>());
+        if (!sk.empty()) kindHint = sk;
+    }
+    if (!pluginrepo::validKind(kindHint)) kindHint = "agent";
+    if (intent.empty()) {
+        if (stage == "verify")
+            intent = "审查当前实现的完整性、安全性与界面一致性，只报告问题";
+        else if (stage == "develop")
+            intent = "按需求实现完整源码，替换所有占位与未实现逻辑";
+        else
+            intent = "检查当前方案，补齐缺失内容并修正不一致；保持原有意图与已填对的字段。";
+    }
+    json target = collectIdeTarget(req);
+    std::string error_text = clampText(ideAiTrim(reqStr(req, "error")), 8000);
+    long long project_id = reqInt(req, "project_id", 0);
+    std::string tgt_devid = target.is_object() ? ideAiTrim(js(target, "devid")) : std::string();
+    std::string tgt_agent = target.is_object() ? ideAiTrim(js(target, "agent")) : std::string();
+    if (!tgt_devid.empty() && tgt_agent.empty()) {
+        apiBad(ctx, "请选择设备上的编程 Agent 类型（agent）");
+        return (int)ctx->response->status_code;
+    }
+    if (tgt_devid.empty()) {
+        AiProfile pre = loadAiProfile(*d.db, d.cfg ? d.cfg->db_path : std::string(), aiSubject(snap));
+        if (!pre.ready()) {
+            std::string miss = pre.missing();
+            apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE,
+                     miss.empty() ? "AI 未配置：请先在模型设置里配置服务商" : miss);
+            return (int)ctx->response->status_code;
+        }
+    }
+
+    pluginideai::Input in;
+    in.actor = snap;
+    in.actor_label = actor_label;
+    in.target = target;
+    in.stage = stage;
+    in.mode = mode;
+    in.intent = intent;
+    in.error = error_text;
+    in.kind_hint = kindHint;
+    in.current = current;
+    in.plugin_id = current.contains("plugin") && current["plugin"].is_object()
+                       ? js(current["plugin"], "id")
+                       : std::string();
+    in.project_id = project_id;
+
+    if (!d.spawn([d, ctx, in, actor_label, mode, stage, kindHint, target, project_id]() {
+            pluginideai::Output out;
+            auto t0 = std::chrono::steady_clock::now();
+            bool ok = pluginideai::call(d, in, out);
+            (void)t0;
+            std::string devid = target.is_object() ? js(target, "devid") : std::string();
+            std::string agent = target.is_object() ? js(target, "agent") : std::string();
+            std::string detail = "stage=" + stage + " mode=" + mode + " model=" + out.model +
+                                 (devid.empty() ? std::string() : " devid=" + devid) +
+                                 (agent.empty() ? std::string() : " agent=" + agent);
+            if (!ok) {
+                std::string err = out.error.empty() ? std::string("AI 生成失败") : out.error;
+                bool validation = err.find("未通过校验") != std::string::npos ||
+                                  err.find("校验") != std::string::npos;
+                int status = validation ? HTTP_STATUS_UNPROCESSABLE_ENTITY : HTTP_STATUS_BAD_GATEWAY;
+                json resp;
+                resp["error"] = err;
+                sendIfRunning(d, ctx, status, resp.dump());
+                aiAudit(*d.audit, "ai:assistant|" + actor_label, "plugin.ide.ai", "plugin", "-",
+                        "error", clampText(detail + " error=" + err, 250), "");
+                return;
+            }
+            json data;
+            data["mode"] = mode;
+            data["stage"] = stage;
+            data["summary"] = out.summary;
+            data["notes"] = out.notes;
+            data["prompt_id"] = out.prompt_id;
+            data["prompt_version"] = out.prompt_version;
+            if (stage == "verify") {
+                data["issues"] = out.issues;
+            } else {
+                data["spec"] = out.spec;
+                data["analysis"] = out.analysis;
+            }
+            json resp;
+            resp["ok"] = true;
+            resp["data"] = data;
+            resp["model"] = out.model;
+            sendIfRunning(d, ctx, resp.dump());
+            std::string pid = out.spec.is_object() && out.spec.contains("plugin") &&
+                                      out.spec["plugin"].is_object()
+                                  ? js(out.spec, "kind") + "/" + js(out.spec["plugin"], "id")
+                                  : std::string("-");
+            aiAudit(*d.audit, "ai:assistant|" + actor_label, "plugin.ide.ai", "plugin", pid, "ok",
+                    detail, "");
+        })) {
+        apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, "后台作业繁忙，请稍后再试");
+        return (int)ctx->response->status_code;
+    }
+    return HTTP_STATUS_NEXT;
+}
+
+void handleIdeTargets(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor actor = currentActorSnapshot();
+    std::vector<DeviceBrief> briefs;
+    if (d.relay) {
+        callRelayVia(d, [&]() {
+            briefs = d.relay->deviceBriefs();
+            return std::string("1");
+        });
+    }
+    std::vector<DeviceMeta> metas;
+    if (d.db) d.db->resDevicesMetaList(metas);
+    std::map<std::string, std::string> name_of;
+    std::map<std::string, std::string> ver_of;
+    for (const auto& m : metas) {
+        name_of[m.devid] = m.name;
+        ver_of[m.devid] = m.version;
+    }
+    json devices = json::array();
+    std::set<std::string> seen;
+    for (const auto& b : briefs) {
+        if (!actorOwnsDevidIde(d, actor, b.devid)) continue;
+        seen.insert(b.devid);
+        devices.push_back(json{{"devid", b.devid}, {"name", name_of[b.devid]},
+                               {"online", true}, {"version", b.version}});
+    }
+    for (const auto& m : metas) {
+        if (seen.count(m.devid)) continue;
+        if (!actorOwnsDevidIde(d, actor, m.devid)) continue;
+        devices.push_back(json{{"devid", m.devid}, {"name", m.name}, {"online", false},
+                               {"version", m.version}});
+    }
+    std::string devid = ctx->param("devid");
+    json agents = json::array();
+    std::string probe_error;
+    std::string default_agent;
+    if (!devid.empty()) {
+        if (!actorOwnsDevidIde(d, actor, devid)) {
+            probe_error = "设备不在授权范围内";
+        } else {
+            json out;
+            std::string perr;
+            if (!aiAgentPluginCall(d, actor, devid, "coding-agent", "probe", false, json::object(),
+                                   20000, out, perr)) {
+                probe_error = perr.empty() ? std::string("探测设备编程 Agent 失败") : perr;
+            } else {
+                default_agent = js(out, "default_agent");
+                if (out.contains("items") && out["items"].is_array()) {
+                    for (const auto& it : out["items"]) {
+                        if (!it.is_object()) continue;
+                        agents.push_back(json{
+                            {"agent", js(it, "agent")},
+                            {"available", jb(it, "available", false)},
+                            {"version", js(it, "version")},
+                            {"installed_version", js(it, "installed_version")},
+                            {"managed", jb(it, "managed", false)},
+                            {"command", js(it, "command")},
+                            {"resolved", js(it, "resolved")},
+                            {"model", js(it, "model")},
+                            {"default", jb(it, "default", false)},
+                            {"install_package", js(it, "install_package")}});
+                    }
+                }
+            }
+        }
+    }
+    apiJson(ctx, json{{"ok", true},
+                      {"data", json{{"devices", devices},
+                                    {"devid", devid},
+                                    {"agents", agents},
+                                    {"default_agent", default_agent},
+                                    {"probe_error", probe_error}}}});
+}
+
+void handlePromptsList(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor a = currentActorSnapshot();
+    pluginideprompt::seedIfEmpty(*d.db, a.username.empty() ? "system" : a.username);
+    int page = atoi(ctx->param("page").c_str());
+    int page_size = atoi(ctx->param("page_size").c_str());
+    if (page < 1) page = 1;
+    if (page_size < 1) page_size = 10;
+    if (page_size > 100) page_size = 100;
+    std::string out;
+    if (!d.db->pluginIdePromptList(ctx->param("stage"), ctx->param("status"), page, page_size,
+                                   out)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "查询提示词列表失败");
+        return;
+    }
+    json j = json::parse(out, nullptr, false);
+    if (!j.is_object()) j = json::object();
+    json stages = json::array();
+    for (const auto& s : pluginideprompt::stages())
+        stages.push_back(json{{"key", s}, {"description", pluginideprompt::stageDescription(s)}});
+    j["stages"] = stages;
+    apiJson(ctx, json{{"ok", true}, {"data", j}});
+}
+
+void handlePromptCreate(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor a = currentActorSnapshot();
+    json req = reqBodyObj(ctx);
+    std::string stage = ideAiTrim(reqStr(req, "stage"));
+    if (!promptStageValid(stage)) {
+        apiBad(ctx, "stage 不合法");
+        return;
+    }
+    std::string content = reqStr(req, "content");
+    if (content.empty()) {
+        apiBad(ctx, "content 不能为空");
+        return;
+    }
+    if (content.size() > 64 * 1024) {
+        apiBad(ctx, "提示词内容超过 64KB");
+        return;
+    }
+    std::string name = ideAiTrim(reqStr(req, "name"));
+    if (name.empty()) name = stage;
+    std::string description = clampText(ideAiTrim(reqStr(req, "description")), 500);
+    std::string vars = "[]", tags = "[]";
+    if (req.contains("variables") && req["variables"].is_array()) vars = req["variables"].dump();
+    if (req.contains("tags") && req["tags"].is_array()) tags = req["tags"].dump();
+    std::string source = ideAiTrim(reqStr(req, "source", "user"));
+    if (source != "user" && source != "ai") source = "user";
+    long long parent_id = reqInt(req, "parent_id", 0);
+    std::string status = ideAiTrim(reqStr(req, "status", "draft"));
+    if (reqBool(req, "activate", false)) status = "active";
+    if (status != "active" && status != "draft" && status != "archived") {
+        apiBad(ctx, "status 只能是 active/draft/archived");
+        return;
+    }
+    long long id = 0;
+    std::string err;
+    if (!d.db->pluginIdePromptCreate(stage, name, content, description, vars, tags, source,
+                                     parent_id, status, a.username, id, err)) {
+        apiBad(ctx, err.empty() ? "创建提示词失败" : err);
+        return;
+    }
+    writeAudit(d, a.username, "plugin.ide.prompt.create",
+               "id=" + std::to_string(id) + " stage=" + stage + " name=" + name +
+                   " status=" + status);
+    std::string out;
+    bool found = false;
+    d.db->pluginIdePromptGet(id, out, found);
+    json item = json::parse(out, nullptr, false);
+    apiJson(ctx, json{{"ok", true}, {"data", item.is_object() ? item : json::object()}});
+}
+
+void handlePromptPatch(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor a = currentActorSnapshot();
+    long long id = atoll(ctx->param("id").c_str());
+    if (id <= 0) {
+        apiNotFound(ctx, "提示词不存在");
+        return;
+    }
+    json req = reqBodyObj(ctx);
+    bool set_content = req.contains("content");
+    std::string content = set_content ? reqStr(req, "content") : std::string();
+    bool set_name = req.contains("name");
+    std::string name = set_name ? ideAiTrim(reqStr(req, "name")) : std::string();
+    bool set_desc = req.contains("description");
+    std::string desc = set_desc ? clampText(ideAiTrim(reqStr(req, "description")), 500)
+                                : std::string();
+    bool set_status = req.contains("status");
+    std::string status = set_status ? ideAiTrim(reqStr(req, "status")) : std::string();
+    std::string err;
+    if (!d.db->pluginIdePromptUpdate(id, set_content, content, set_name, name, set_desc, desc,
+                                     set_status, status, err)) {
+        if (err == "提示词不存在") apiNotFound(ctx, err);
+        else apiBad(ctx, err.empty() ? "更新提示词失败" : err);
+        return;
+    }
+    writeAudit(d, a.username, "plugin.ide.prompt.update",
+               "id=" + std::to_string(id) + (set_status ? " status=" + status : "") +
+                   (set_content ? " content_updated=1" : ""));
+    std::string out;
+    bool found = false;
+    d.db->pluginIdePromptGet(id, out, found);
+    json item = json::parse(out, nullptr, false);
+    if (!found) {
+        apiNotFound(ctx, "提示词不存在");
+        return;
+    }
+    apiJson(ctx, json{{"ok", true}, {"data", item}});
+}
+
+void handlePromptActivate(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor a = currentActorSnapshot();
+    long long id = atoll(ctx->param("id").c_str());
+    if (id <= 0) {
+        apiNotFound(ctx, "提示词不存在");
+        return;
+    }
+    std::string stage, err;
+    if (!d.db->pluginIdePromptActivate(id, stage, err)) {
+        if (err == "提示词不存在") apiNotFound(ctx, err);
+        else apiBad(ctx, err.empty() ? "激活提示词失败" : err);
+        return;
+    }
+    writeAudit(d, a.username, "plugin.ide.prompt.activate",
+               "id=" + std::to_string(id) + " stage=" + stage);
+    std::string out;
+    bool found = false;
+    d.db->pluginIdePromptGet(id, out, found);
+    json item = json::parse(out, nullptr, false);
+    apiJson(ctx, json{{"ok", true}, {"data", item.is_object() ? item : json::object()}});
+}
+
+void handlePromptDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor a = currentActorSnapshot();
+    long long id = atoll(ctx->param("id").c_str());
+    if (id <= 0) {
+        apiNotFound(ctx, "提示词不存在");
+        return;
+    }
+    std::string err;
+    if (!d.db->pluginIdePromptDelete(id, err)) {
+        if (err == "提示词不存在") apiNotFound(ctx, err);
+        else apiBad(ctx, err.empty() ? "删除提示词失败" : err);
+        return;
+    }
+    writeAudit(d, a.username, "plugin.ide.prompt.delete", "id=" + std::to_string(id));
+    apiJson(ctx, json{{"ok", true}, {"data", json{{"id", id}}}});
+}
+
+void handlePromptRuns(const AdminDeps& d, const HttpContextPtr& ctx) {
+    int page = atoi(ctx->param("page").c_str());
+    int page_size = atoi(ctx->param("page_size").c_str());
+    if (page < 1) page = 1;
+    if (page_size < 1) page_size = 10;
+    if (page_size > 100) page_size = 100;
+    long long project_id = atoll(ctx->param("project_id").c_str());
+    std::string out;
+    if (!d.db->pluginIdePromptRuns(ctx->param("stage"), project_id, page, page_size, out)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "查询运行记录失败");
+        return;
+    }
+    json j = json::parse(out, nullptr, false);
+    apiJson(ctx, json{{"ok", true}, {"data", j.is_object() ? j : json::object()}});
+}
+
+int handlePromptIterate(const AdminDeps& d, const HttpContextPtr& ctx) {
+    if (!hasPermIn(d, "ai.chat")) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "需要 ai.chat 权限才能提炼提示词");
+        return (int)ctx->response->status_code;
+    }
+    AdminActor snap = currentActorSnapshot();
+    std::string actor_label = currentActorLabel();
+    if (actor_label.empty()) actor_label = "anonymous";
+    json req = reqBodyObj(ctx);
+    std::string stage = ideAiTrim(reqStr(req, "stage"));
+    if (!promptStageValid(stage)) {
+        apiBad(ctx, "stage 不合法");
+        return (int)ctx->response->status_code;
+    }
+    std::string guidance = clampText(ideAiTrim(reqStr(req, "guidance")), 2000);
+    bool activate = reqBool(req, "activate", false);
+    int count = (int)reqInt(req, "count", 5);
+    if (count < 1) count = 1;
+    if (count > 20) count = 20;
+    long long project_id = reqInt(req, "project_id", 0);
+    json target = collectIdeTarget(req);
+
+    if (!d.spawn([d, ctx, snap, actor_label, stage, guidance, activate, count, project_id,
+                  target]() {
+            pluginideprompt::ActivePrompt cur, iter;
+            std::string perr;
+            if (!pluginideprompt::activePrompt(*d.db, stage, snap.username, cur, perr)) {
+                json resp{{"error", perr.empty() ? std::string("读取当前提示词失败") : perr}};
+                sendIfRunning(d, ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, resp.dump());
+                return;
+            }
+            if (!pluginideprompt::activePrompt(*d.db, "iterate", snap.username, iter, perr)) {
+                json resp{{"error", perr.empty() ? std::string("读取 iterate 提示词失败") : perr}};
+                sendIfRunning(d, ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, resp.dump());
+                return;
+            }
+            std::string cur_json;
+            bool cur_found = false;
+            d.db->pluginIdePromptGet(cur.id, cur_json, cur_found);
+            json cur_item = json::parse(cur_json, nullptr, false);
+            if (!cur_item.is_object()) cur_item = json::object();
+            std::string runs_json;
+            d.db->pluginIdePromptRuns(stage, project_id, 1, count, runs_json);
+            json runs = json::parse(runs_json, nullptr, false);
+            json payload;
+            payload["stage"] = stage;
+            payload["current_prompt"] = json{{"id", cur.id}, {"name", cur.name},
+                                             {"version", cur.version}, {"content", cur.content}};
+            payload["stats"] = json{{"use_count", cur_item.value("use_count", 0LL)},
+                                    {"success_count", cur_item.value("success_count", 0LL)},
+                                    {"fail_count", cur_item.value("fail_count", 0LL)},
+                                    {"avg_ms", cur_item.value("avg_ms", 0LL)}};
+            payload["recent_runs"] =
+                runs.is_object() && runs.contains("items") && runs["items"].is_array()
+                    ? runs["items"]
+                    : json::array();
+            payload["guidance"] = guidance;
+            payload["project_id"] = project_id;
+            std::string sys = iter.content;
+            if (sys.empty()) sys = pluginideprompt::builtinPrompt("iterate");
+            sys = pluginideprompt::render(
+                sys, {{"stage", stage}, {"intent", guidance}, {"error", ""}, {"kind", ""},
+                      {"plugin_id", ""}});
+            json doc;
+            std::string content, model_used, devid, agent, err;
+            long long pid = 0;
+            int pver = 0;
+            bool ok = pluginideai::callRaw(d, snap, actor_label, target, "iterate", payload, sys,
+                                           ideAiDump(payload), 4096, doc, content, model_used,
+                                           pid, pver, devid, agent, err);
+            if (!ok) {
+                long long run_id = 0;
+                std::string rerr;
+                d.db->pluginIdePromptRecordRun(iter.id, "iterate", project_id, devid, agent,
+                                               model_used, false, err, 0, "stage=" + stage,
+                                               snap.username, run_id, rerr);
+                writeAudit(d, snap.username, "plugin.ide.prompt.iterate",
+                           "stage=" + stage + " ok=0 error=" + clampText(err, 180));
+                json resp{{"error", err.empty() ? std::string("AI 提炼失败") : err}};
+                sendIfRunning(d, ctx, HTTP_STATUS_BAD_GATEWAY, resp.dump());
+                return;
+            }
+            json parsed = parseIdeJson(content);
+            std::string new_content = js(parsed, "content");
+            std::string summary = clampText(ideAiTrim(js(parsed, "summary")), 240);
+            if (new_content.empty()) {
+                long long run_id = 0;
+                std::string rerr;
+                d.db->pluginIdePromptRecordRun(iter.id, "iterate", project_id, devid, agent,
+                                               model_used, false, "AI 输出缺少 content", 0,
+                                               "stage=" + stage, snap.username, run_id, rerr);
+                writeAudit(d, snap.username, "plugin.ide.prompt.iterate",
+                           "stage=" + stage + " ok=0 error=missing content");
+                json resp{{"error", "AI 返回的提示词格式不正确（缺少 content）"}};
+                sendIfRunning(d, ctx, HTTP_STATUS_UNPROCESSABLE_ENTITY, resp.dump());
+                return;
+            }
+            if (new_content.size() > 64 * 1024) {
+                new_content = new_content.substr(0, 64 * 1024);
+            }
+            std::string vars = "[]", tags = "[]";
+            if (cur_item.contains("variables") && cur_item["variables"].is_array())
+                vars = cur_item["variables"].dump();
+            if (cur_item.contains("tags") && cur_item["tags"].is_array())
+                tags = cur_item["tags"].dump();
+            std::string pname = cur.name.empty() ? stage : cur.name;
+            long long new_id = 0;
+            std::string cerr;
+            std::string new_status = activate ? "active" : "draft";
+            if (!d.db->pluginIdePromptCreate(stage, pname, new_content, summary, vars, tags, "ai",
+                                             cur.id, new_status, snap.username, new_id, cerr)) {
+                writeAudit(d, snap.username, "plugin.ide.prompt.iterate",
+                           "stage=" + stage + " ok=0 error=" + clampText(cerr, 180));
+                json resp{{"error", cerr.empty() ? std::string("保存新提示词失败") : cerr}};
+                sendIfRunning(d, ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, resp.dump());
+                return;
+            }
+            long long run_id = 0;
+            std::string rerr;
+            d.db->pluginIdePromptRecordRun(iter.id, "iterate", project_id, devid, agent, model_used,
+                                           true, "", 0, "stage=" + stage + " -> v" +
+                                                             std::to_string(cur.version + 1),
+                                           snap.username, run_id, rerr);
+            writeAudit(d, snap.username, "plugin.ide.prompt.iterate",
+                       "stage=" + stage + " base=c" + std::to_string(cur.id) + "@v" +
+                           std::to_string(cur.version) + " new=" + std::to_string(new_id) +
+                           " status=" + new_status + " summary=" + clampText(summary, 120));
+            std::string out;
+            bool found = false;
+            d.db->pluginIdePromptGet(new_id, out, found);
+            json item = json::parse(out, nullptr, false);
+            json resp;
+            resp["ok"] = true;
+            resp["data"] = json{{"prompt", item.is_object() ? item : json::object()},
+                                {"previous_version", cur.version},
+                                {"new_version", cur.version + 1},
+                                {"summary", summary},
+                                {"activated", activate},
+                                {"model", model_used}};
+            sendIfRunning(d, ctx, resp.dump());
+        })) {
+        apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE, "后台作业繁忙，请稍后再试");
+        return (int)ctx->response->status_code;
+    }
+    return HTTP_STATUS_NEXT;
+}
+
+void handleIdeVerify(const AdminDeps& d, const HttpContextPtr& ctx) {
+    json req = reqBodyObj(ctx);
+    json raw = req.contains("spec") && req["spec"].is_object() ? req["spec"] : req;
+    pluginplatform::Taxonomy tax;
+    if (!loadTaxonomy(d, tax)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取插件字典失败");
+        return;
+    }
+    json spec, analysis;
+    std::string err;
+    if (!pluginide::normalizeSpec(raw, tax, spec, analysis, err)) {
+        apiBad(ctx, err.empty() ? "spec 校验失败" : err);
+        return;
+    }
+    std::vector<pluginide::File> files;
+    if (!pluginide::generateFiles(spec, analysis, files, err)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err.empty() ? "生成模板失败" : err);
+        return;
+    }
+    json issues;
+    bool ok = false;
+    pluginide::verifySpec(spec, analysis, files, issues, ok);
+    json data;
+    data["ok"] = ok;
+    data["issues"] = issues;
+    data["files"] = (int)files.size();
+    if (reqBool(req, "compile", false)) {
+        std::string source = spec.contains("source") && spec["source"].is_string()
+                                 ? spec["source"].get<std::string>()
+                                 : std::string();
+        if (source.empty()) {
+            issues.push_back(json{{"severity", "error"}, {"message", "源码为空，无法编译"}});
+            ok = false;
+        } else {
+            std::string arch;
+            std::string aerr;
+            if (!pluginidecompile::resolveArch(reqStr(req, "arch"),
+                                               js(spec["plugin"], "arch", "all"), arch, aerr)) {
+                issues.push_back(json{{"severity", "error"}, {"message", aerr}});
+                ok = false;
+                data["compile"] = json{{"ok", false}, {"error", aerr}};
+            } else {
+                pluginidecompile::Result res;
+                std::string cerr;
+                bool cok = pluginidecompile::compileAndSave(spec, source, arch, "", 0, res, cerr);
+                data["compile"] = json{{"ok", cok},
+                                       {"arch", arch},
+                                       {"size", res.size},
+                                       {"sha256", res.sha256},
+                                       {"elapsed_ms", res.elapsed_ms},
+                                       {"error", cok ? std::string() : cerr},
+                                       {"output", res.output}};
+                if (!cok) {
+                    issues.push_back(json{{"severity", "error"},
+                                          {"message", "编译失败: " + clampText(cerr, 800)}});
+                    ok = false;
+                }
+            }
+        }
+    }
+    data["ok"] = ok;
+    data["issues"] = issues;
+    data["analysis"] = analysis;
+    apiJson(ctx, json{{"ok", true}, {"data", data}});
+}
+
+void handleProjectCompile(const AdminDeps& d, const HttpContextPtr& ctx) {
+    long long id = projectId(ctx);
+    if (id <= 0) {
+        apiNotFound(ctx, "项目不存在");
+        return;
+    }
+    AdminActor a = currentActorSnapshot();
+    json p;
+    bool found = false;
+    if (!loadProject(d, id, p, found)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取项目失败");
+        return;
+    }
+    if (!found) {
+        apiNotFound(ctx, "项目不存在");
+        return;
+    }
+    if (!projectAllowed(d, a, p)) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权访问该项目");
+        return;
+    }
+    pluginplatform::Taxonomy tax;
+    if (!loadTaxonomy(d, tax)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取插件字典失败");
+        return;
+    }
+    json raw = p.contains("spec") && p["spec"].is_object() ? p["spec"] : json::object();
+    json spec, analysis;
+    std::string err;
+    if (!pluginide::normalizeSpec(raw, tax, spec, analysis, err)) {
+        apiBad(ctx, "项目 spec 校验失败: " + err);
+        return;
+    }
+    std::string source = spec.contains("source") && spec["source"].is_string()
+                             ? spec["source"].get<std::string>()
+                             : std::string();
+    if (source.empty()) {
+        apiBad(ctx, "源码为空，请先实现插件源码");
+        return;
+    }
+    json req = reqBodyObj(ctx);
+    std::string arch, aerr;
+    if (!pluginidecompile::resolveArch(reqStr(req, "arch"), js(spec["plugin"], "arch", "all"),
+                                       arch, aerr)) {
+        apiBad(ctx, aerr);
+        return;
+    }
+    pluginidecompile::Result res;
+    std::string cerr;
+    bool ok = pluginidecompile::compileAndSave(spec, source, arch, stateDirForIde(d), id, res, cerr);
+    writeAudit(d, a.username, "plugin.ide.compile",
+               "id=" + std::to_string(id) + " plugin=" + js(spec, "kind") + "/" +
+                   js(spec["plugin"], "id") + " arch=" + arch + (ok ? " ok=1" : " ok=0") +
+                   (ok ? "" : " error=" + clampText(cerr, 160)));
+    recordIdeEvent(d, id, a.username, "backend", "project.compile", ok ? "编译插件动态库" : "编译失败",
+                   3,
+                   json{{"ok", ok}, {"arch", arch}, {"size", res.size}, {"sha256", res.sha256},
+                        {"path", res.path}, {"elapsed_ms", res.elapsed_ms},
+                        {"error", ok ? std::string() : cerr}},
+                   json());
+    if (!ok) {
+        apiError(ctx, HTTP_STATUS_UNPROCESSABLE_ENTITY, cerr.empty() ? "编译失败" : cerr);
+        return;
+    }
+    apiJson(ctx, json{{"ok", true},
+                      {"data", json{{"ok", true},
+                                    {"arch", res.arch},
+                                    {"size", res.size},
+                                    {"sha256", res.sha256},
+                                    {"path", res.path},
+                                    {"elapsed_ms", res.elapsed_ms},
+                                    {"output", res.output}}}});
+}
+
+void handleProjectPublish(const AdminDeps& d, const HttpContextPtr& ctx) {
+    long long id = projectId(ctx);
+    if (id <= 0) {
+        apiNotFound(ctx, "项目不存在");
+        return;
+    }
+    AdminActor a = currentActorSnapshot();
+    json p;
+    bool found = false;
+    if (!loadProject(d, id, p, found)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取项目失败");
+        return;
+    }
+    if (!found) {
+        apiNotFound(ctx, "项目不存在");
+        return;
+    }
+    if (!projectAllowed(d, a, p)) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权发布该项目");
+        return;
+    }
+    if (!actorPermAllowed(a, "plugin.write") && !actorPermAllowed(a, "plugin.publish")) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "缺少 plugin.publish / plugin.write 权限");
+        return;
+    }
+    pluginplatform::Taxonomy tax;
+    if (!loadTaxonomy(d, tax)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取插件字典失败");
+        return;
+    }
+    json raw = p.contains("spec") && p["spec"].is_object() ? p["spec"] : json::object();
+    json spec, analysis;
+    std::string err;
+    if (!pluginide::normalizeSpec(raw, tax, spec, analysis, err)) {
+        apiBad(ctx, "项目 spec 校验失败: " + err);
+        return;
+    }
+    std::string source = spec.contains("source") && spec["source"].is_string()
+                             ? spec["source"].get<std::string>()
+                             : std::string();
+    if (source.empty()) {
+        apiBad(ctx, "源码为空，请先实现插件源码");
+        return;
+    }
+    json req = reqBodyObj(ctx);
+    std::string arch, aerr;
+    if (!pluginidecompile::resolveArch(reqStr(req, "arch"), js(spec["plugin"], "arch", "all"),
+                                       arch, aerr)) {
+        apiBad(ctx, aerr);
+        return;
+    }
+    pluginidecompile::Result res;
+    std::string cerr;
+    if (!pluginidecompile::compileAndSave(spec, source, arch, stateDirForIde(d), id, res, cerr)) {
+        recordIdeEvent(d, id, a.username, "backend", "project.publish", "发布前编译失败", 4,
+                       json{{"ok", false}, {"error", cerr}}, json());
+        apiBad(ctx, "发布前编译失败: " + cerr);
+        return;
+    }
+    std::vector<pluginide::File> files;
+    if (!pluginide::generateFiles(spec, analysis, files, err)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err.empty() ? "生成模板失败" : err);
+        return;
+    }
+    std::string kind = js(spec, "kind", "agent");
+    std::string plugin_id = js(spec["plugin"], "id");
+    std::string version = js(spec["plugin"], "version", "0.1.0");
+    std::string readme;
+    {
+        std::string target = "plugins/" + kind + "/" + plugin_id + "/README.md";
+        for (const auto& f : files) {
+            if (f.path.size() > target.size() &&
+                f.path.compare(f.path.size() - target.size(), target.size(), target) == 0) {
+                readme = f.content;
+                break;
+            }
+            if (readme.empty() && f.path.size() > 9 &&
+                f.path.compare(f.path.size() - 9, 9, "README.md") == 0)
+                readme = f.content;
+        }
+    }
+    json mf = spec["plugin"];
+    mf["schema"] = 2;
+    if (req.contains("publisher") && req["publisher"].is_string() &&
+        !req["publisher"].get<std::string>().empty())
+        mf["publisher"] = req["publisher"];
+    if (req.contains("changelog") && req["changelog"].is_string() &&
+        !req["changelog"].get<std::string>().empty())
+        mf["changelog"] = req["changelog"];
+    if (!mf.contains("changelog") || !mf["changelog"].is_string() ||
+        mf["changelog"].get<std::string>().empty())
+        mf["changelog"] = "首个版本：由插件 IDE 编译发布";
+    std::string incoming_rel = "plugins/_incoming/" + kind + "/" + AdminDb::randomHex(8);
+    std::string incoming_abs;
+    if (!d.cfg || d.cfg->file_dir.empty() ||
+        !adminRepoPath(d.cfg->file_dir, incoming_rel, incoming_abs) ||
+        !rtfs::mkdirs(incoming_abs, 0700)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "无法创建发布暂存目录");
+        return;
+    }
+    {
+        FILE* fp = fopen((incoming_abs + "/lib" + plugin_id + ".so").c_str(), "wb");
+        if (!fp || (res.so.size() && fwrite(res.so.data(), 1, res.so.size(), fp) != res.so.size()) ||
+            fclose(fp) != 0) {
+            if (fp) fclose(fp);
+            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "写入发布包失败");
+            return;
+        }
+    }
+    json creq;
+    creq["kind"] = kind;
+    creq["id"] = plugin_id;
+    creq["version"] = version;
+    creq["arch"] = arch;
+    creq["dir"] = incoming_rel;
+    creq["name"] = "lib" + plugin_id + ".so";
+    creq["label"] = js(spec["plugin"], "name", plugin_id);
+    creq["description"] = js(spec["plugin"], "description");
+    creq["changelog"] = mf["changelog"];
+    creq["doc"] = readme;
+    creq["meta"] = mf;
+    json cresp;
+    int cstatus = 200;
+    std::string cerr2;
+    bool cok = pluginpublish::commitCore(d, a, creq, cresp, cstatus, cerr2);
+    if (!cok) {
+        std::string msg = cerr2;
+        if (cresp.is_object() && cresp.contains("error") && cresp["error"].is_string())
+            msg = cresp["error"].get<std::string>();
+        recordIdeEvent(d, id, a.username, "backend", "project.publish", "发布失败", 4,
+                       json{{"ok", false}, {"version", version}, {"arch", arch}, {"error", msg}},
+                       json());
+        writeAudit(d, a.username, "plugin.ide.publish",
+                   "id=" + std::to_string(id) + " ok=0 error=" + clampText(msg, 160));
+        apiError(ctx, cstatus == 200 ? HTTP_STATUS_BAD_REQUEST : cstatus,
+                 msg.empty() ? "发布失败" : msg);
+        return;
+    }
+    writeAudit(d, a.username, "plugin.ide.publish",
+               "id=" + std::to_string(id) + " plugin=" + kind + "/" + plugin_id + " " + version +
+                   " " + arch + " state=" + js(cresp, "state"));
+    recordIdeEvent(d, id, a.username, "backend", "project.publish", "发布插件到仓库", 4,
+                   json{{"ok", true}, {"state", js(cresp, "state")}, {"version", version},
+                        {"arch", arch}, {"plugin_id", plugin_id}},
+                   json());
+    apiJson(ctx, cresp);
+}
+
+void handleProjectDeploy(const AdminDeps& d, const HttpContextPtr& ctx) {
+    long long id = projectId(ctx);
+    if (id <= 0) {
+        apiNotFound(ctx, "项目不存在");
+        return;
+    }
+    AdminActor a = currentActorSnapshot();
+    json p;
+    bool found = false;
+    if (!loadProject(d, id, p, found)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取项目失败");
+        return;
+    }
+    if (!found) {
+        apiNotFound(ctx, "项目不存在");
+        return;
+    }
+    if (!projectAllowed(d, a, p)) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权部署该项目");
+        return;
+    }
+    if (!actorPermAllowed(a, "plugin.write")) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "缺少 plugin.write 权限");
+        return;
+    }
+    json raw = p.contains("spec") && p["spec"].is_object() ? p["spec"] : json::object();
+    std::string version = js(raw.contains("plugin") && raw["plugin"].is_object() ? raw["plugin"]
+                                                                                  : json::object(),
+                             "version", "0.1.0");
+    std::string spec_arch = js(raw.contains("plugin") && raw["plugin"].is_object() ? raw["plugin"]
+                                                                                    : json::object(),
+                               "arch", "all");
+    json req = reqBodyObj(ctx);
+    std::string req_version = reqStr(req, "version");
+    if (!req_version.empty()) version = req_version;
+    std::string arch, aerr;
+    if (!pluginidecompile::resolveArch(reqStr(req, "arch"), spec_arch, arch, aerr)) {
+        apiBad(ctx, aerr);
+        return;
+    }
+    json devids = json::array();
+    if (req.contains("devids") && req["devids"].is_array())
+        devids = req["devids"];
+    else if (req.contains("deploy_devids") && req["deploy_devids"].is_array())
+        devids = req["deploy_devids"];
+    if (devids.empty()) {
+        apiBad(ctx, "devids 不能为空");
+        return;
+    }
+    json dreq;
+    dreq["action"] = "install";
+    dreq["kind"] = js(raw, "kind", "agent");
+    dreq["id"] = js(raw["plugin"], "id");
+    dreq["version"] = version;
+    dreq["arch"] = arch;
+    dreq["devids"] = devids;
+    json dresp;
+    int dstatus = 200;
+    std::string derr;
+    bool dok = pluginpublish::deployCore(d, a, dreq, dresp, dstatus, derr);
+    if (!dok) {
+        std::string msg = derr;
+        if (dresp.is_object() && dresp.contains("error") && dresp["error"].is_string())
+            msg = dresp["error"].get<std::string>();
+        writeAudit(d, a.username, "plugin.ide.deploy",
+                   "id=" + std::to_string(id) + " ok=0 error=" + clampText(msg, 160));
+        apiError(ctx, dstatus == 200 ? HTTP_STATUS_BAD_REQUEST : dstatus,
+                 msg.empty() ? "部署失败" : msg);
+        return;
+    }
+    writeAudit(d, a.username, "plugin.ide.deploy",
+               "id=" + std::to_string(id) + " plugin=" + js(raw, "kind", "agent") + "/" +
+                   js(raw["plugin"], "id") + " " + version + " " + arch);
+    recordIdeEvent(d, id, a.username, "backend", "project.deploy", "部署插件到设备", 4,
+                   json{{"ok", true}, {"version", version}, {"arch", arch},
+                        {"batch_id", dresp.contains("data") && dresp["data"].is_object()
+                                         ? dresp["data"].value("batch_id", std::string())
+                                         : std::string()}},
+                   json());
+    apiJson(ctx, dresp);
+}
+
+void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
+    long long id = projectId(ctx);
+    if (id <= 0) {
+        apiNotFound(ctx, "项目不存在");
+        return;
+    }
+    AdminActor a = currentActorSnapshot();
+    std::string actor_label = currentActorLabel();
+    if (actor_label.empty()) actor_label = a.username;
+    json p;
+    bool found = false;
+    if (!loadProject(d, id, p, found)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取项目失败");
+        return;
+    }
+    if (!found) {
+        apiNotFound(ctx, "项目不存在");
+        return;
+    }
+    if (!projectAllowed(d, a, p)) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权操作该项目");
+        return;
+    }
+    json req = reqBodyObj(ctx);
+    std::string intent = clampText(ideAiTrim(reqStr(req, "intent")), 4000);
+    std::vector<std::string> stages;
+    std::string serr;
+    if (!pluginidepipeline::resolveStages(req, js(p, "kind", "agent"), js(p, "plugin_id"), stages,
+                                          serr)) {
+        apiBad(ctx, serr.empty() ? "流水线阶段不合法" : serr);
+        return;
+    }
+    bool has_publish = false, has_deploy = false;
+    for (const auto& s : stages) {
+        if (s == "publish") has_publish = true;
+        if (s == "deploy") has_deploy = true;
+    }
+    if (has_publish && !(actorPermAllowed(a, "plugin.write") ||
+                         actorPermAllowed(a, "plugin.publish"))) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "缺少 plugin.publish / plugin.write 权限");
+        return;
+    }
+    if (has_deploy && !actorPermAllowed(a, "plugin.write")) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "缺少 plugin.write 权限");
+        return;
+    }
+    json target = collectIdeTarget(req);
+    if (!target.contains("devid") || js(target, "devid").empty()) {
+        apiBad(ctx, "请选择目标设备（devid）");
+        return;
+    }
+    json opts = target;
+    opts["devid"] = js(target, "devid");
+    opts["agent"] = js(target, "agent");
+    opts["model"] = js(target, "model");
+    if (req.contains("arch") && req["arch"].is_string()) opts["arch"] = req["arch"];
+    opts["publish"] = has_publish;
+    opts["deploy"] = has_deploy;
+    if (req.contains("publisher") && req["publisher"].is_string())
+        opts["publisher"] = req["publisher"];
+    if (req.contains("changelog") && req["changelog"].is_string())
+        opts["changelog"] = req["changelog"];
+    if (req.contains("deploy_devids") && req["deploy_devids"].is_array())
+        opts["deploy_devids"] = req["deploy_devids"];
+    else
+        opts["deploy_devids"] = json::array({js(target, "devid")});
+    if (req.contains("max_fix")) opts["max_fix"] = reqInt(req, "max_fix", 2);
+    opts["verify_ai"] = reqBool(req, "verify_ai", false);
+    if (req.contains("kind_hint") && req["kind_hint"].is_string())
+        opts["kind_hint"] = req["kind_hint"];
+    if (req.contains("timeout_ms")) opts["timeout_ms"] = req["timeout_ms"];
+    long long job_id = 0;
+    std::string jerr;
+    if (!pluginidepipeline::start(d, a, actor_label, id, opts, intent, stages, opts, job_id,
+                                  jerr)) {
+        if (jerr.find("繁忙") != std::string::npos ||
+            jerr.find("不可用") != std::string::npos)
+            apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE,
+                     jerr.empty() ? "后台作业不可用" : jerr);
+        else
+            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR,
+                     jerr.empty() ? "创建流水线作业失败" : jerr);
+        return;
+    }
+    writeAudit(d, a.username, "plugin.ide.pipeline",
+               "start project=" + std::to_string(id) + " job=" + std::to_string(job_id) +
+                   " devid=" + js(target, "devid") + " agent=" + js(target, "agent") +
+                   " stages=" + std::to_string((int)stages.size()));
+    apiJson(ctx, json{{"ok", true},
+                      {"data", json{{"job_id", job_id}, {"stages", stages}}}});
+}
+
+bool loadJobAllowed(const AdminDeps& d, const AdminActor& a, const HttpContextPtr& ctx,
+                    json& job) {
+    long long jid = atoll(ctx->param("job_id").c_str());
+    if (jid <= 0) {
+        apiNotFound(ctx, "作业不存在");
+        return false;
+    }
+    std::string out;
+    bool found = false;
+    if (!d.db->pluginIdeJobGet(jid, out, found)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取作业失败");
+        return false;
+    }
+    if (!found) {
+        apiNotFound(ctx, "作业不存在");
+        return false;
+    }
+    job = json::parse(out, nullptr, false);
+    if (!job.is_object()) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "作业数据损坏");
+        return false;
+    }
+    long long owner = job.value("owner_user_id", 0LL);
+    if (!canManageAll(d, a) && (a.id <= 0 || owner != a.id)) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权查看该作业");
+        return false;
+    }
+    return true;
+}
+
+void handlePipelineGet(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor a = currentActorSnapshot();
+    json job;
+    if (!loadJobAllowed(d, a, ctx, job)) return;
+    apiJson(ctx, json{{"ok", true}, {"data", job}});
+}
+
+void handlePipelineList(const AdminDeps& d, const HttpContextPtr& ctx) {
+    long long id = projectId(ctx);
+    if (id <= 0) {
+        apiNotFound(ctx, "项目不存在");
+        return;
+    }
+    AdminActor a = currentActorSnapshot();
+    json p;
+    bool found = false;
+    if (!loadProject(d, id, p, found)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取项目失败");
+        return;
+    }
+    if (!found) {
+        apiNotFound(ctx, "项目不存在");
+        return;
+    }
+    if (!projectAllowed(d, a, p)) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权查看该项目");
+        return;
+    }
+    int page = atoi(ctx->param("page").c_str());
+    int page_size = atoi(ctx->param("page_size").c_str());
+    if (page < 1) page = 1;
+    if (page_size < 1) page_size = 10;
+    if (page_size > 100) page_size = 100;
+    std::string out;
+    if (!d.db->pluginIdeJobList(id, page, page_size, out)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "查询流水线作业失败");
+        return;
+    }
+    json j = json::parse(out, nullptr, false);
+    apiJson(ctx, json{{"ok", true}, {"data", j.is_object() ? j : json::object()}});
+}
+
 } // namespace
+
+namespace pluginideprompt {
+std::string ideDefaultGeneratePrompt() { return ideAiSystemPrompt(); }
+} // namespace pluginideprompt
 
 void AdminServer::registerPluginIdeRoutes() {
     AdminDeps d = deps();
@@ -1001,4 +1918,30 @@ void AdminServer::registerPluginIdeRoutes() {
             ::handleProjectEventGet);
     onRoute(d, "plugin.publish|plugin.write", "POST", "/api/v1/plugin-ide/projects/:id/events",
             ::handleProjectEventsAppend);
+    onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/targets", ::handleIdeTargets);
+    onRoute(d, "plugin.read", "POST", "/api/v1/plugin-ide/verify", ::handleIdeVerify);
+    onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/prompts", ::handlePromptsList);
+    onRoute(d, "plugin.publish|plugin.write", "POST", "/api/v1/plugin-ide/prompts",
+            ::handlePromptCreate);
+    onRoute(d, "plugin.publish|plugin.write", "PATCH", "/api/v1/plugin-ide/prompts/:id",
+            ::handlePromptPatch);
+    onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/prompts/runs", ::handlePromptRuns);
+    onRouteAsync(d, "plugin.read", "POST", "/api/v1/plugin-ide/prompts/iterate",
+                 ::handlePromptIterate);
+    onRoute(d, "plugin.publish|plugin.write", "POST",
+            "/api/v1/plugin-ide/prompts/:id/activate", ::handlePromptActivate);
+    onRoute(d, "plugin.publish|plugin.write", "DELETE", "/api/v1/plugin-ide/prompts/:id",
+            ::handlePromptDelete);
+    onRoute(d, "plugin.read", "POST", "/api/v1/plugin-ide/projects/:id/compile",
+            ::handleProjectCompile);
+    onRoute(d, "plugin.publish|plugin.write", "POST", "/api/v1/plugin-ide/projects/:id/publish",
+            ::handleProjectPublish);
+    onRoute(d, "plugin.write", "POST", "/api/v1/plugin-ide/projects/:id/deploy",
+            ::handleProjectDeploy);
+    onRoute(d, "plugin.publish|plugin.write", "POST", "/api/v1/plugin-ide/projects/:id/pipeline",
+            ::handlePipelineStart);
+    onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/projects/:id/pipeline",
+            ::handlePipelineList);
+    onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/pipeline/:job_id",
+            ::handlePipelineGet);
 }

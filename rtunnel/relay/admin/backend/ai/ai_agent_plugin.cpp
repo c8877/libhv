@@ -133,6 +133,7 @@ bool aiAgentPluginComplete(const AdminDeps& d, const AiProfile& prof, const json
 
     json params;
     params["prompt"] = aiCliPrompt(messages);
+    if (!prof.agent_type.empty()) params["agent"] = prof.agent_type;
     if (!prof.model.empty()) params["model"] = prof.model;
     if (timeout_s > 0) {
         int tmo = timeout_s * 1000 - 3000;
@@ -208,5 +209,65 @@ bool aiAgentPluginComplete(const AdminDeps& d, const AiProfile& prof, const json
     out["choices"] = json::array({ch});
     out["model"] = prof.model.empty() ? (used_model.empty() ? prof.provider : used_model) : prof.model;
     audit("ok", prof.model.empty() ? std::string() : ("model=" + prof.model));
+    return true;
+}
+bool aiAgentPluginCall(const AdminDeps& d, const AdminActor& actor, const std::string& devid,
+                       const std::string& plugin, const std::string& op, bool write,
+                       const json& params, int wait_ms, json& out, std::string& err) {
+    auto audit = [&](const std::string& result, const std::string& detail) {
+        if (d.audit == nullptr) return;
+        std::string who = actor.username.empty() ? std::string("ai:assistant") : actor.username;
+        if (!actor.ai_actor.empty()) who = actor.ai_actor + "|" + who;
+        aiAudit(*d.audit, who, "ai.agent.plugin", "device", devid, result,
+                clampText(plugin + "/" + op + " " + detail, 300), "");
+    };
+    if (devid.empty() || plugin.empty() || op.empty()) {
+        err = "缺少设备或插件参数";
+        return false;
+    }
+    if (!actorOwnsDevid(d, actor, devid)) {
+        err = "设备不在授权范围内";
+        audit("error", err);
+        return false;
+    }
+    if (!actorHasPerm(actor, "device.plugin.read")) {
+        err = "缺少 device.plugin.read 权限";
+        audit("error", err);
+        return false;
+    }
+    if (write) {
+        std::string need = pluginWritePerm(devid, plugin, op);
+        if (!actorHasPerm(actor, need)) {
+            err = "缺少 " + need + " 权限";
+            audit("error", err);
+            return false;
+        }
+    }
+    json inner;
+    inner["id"] = plugin;
+    inner["op"] = op;
+    inner["params"] = params;
+    if (wait_ms < 1000) wait_ms = 1000;
+    if (wait_ms > 125000) wait_ms = 125000;
+    std::string body;
+    if (!sysopRoundTrip(d, devid, write ? "plugin_call_write" : "plugin_call", inner, wait_ms,
+                        body, err)) {
+        audit("error", err);
+        return false;
+    }
+    json r = json::parse(body, nullptr, false);
+    if (r.is_discarded() || !r.is_object()) {
+        err = "设备返回了无法解析的结果";
+        audit("error", err);
+        return false;
+    }
+    if (!r.value("ok", false)) {
+        err = r.value("error", std::string("插件调用失败"));
+        if (err.empty()) err = "插件调用失败";
+        audit("error", err);
+        return false;
+    }
+    out = r.contains("data") ? r["data"] : json::object();
+    audit("ok", "");
     return true;
 }

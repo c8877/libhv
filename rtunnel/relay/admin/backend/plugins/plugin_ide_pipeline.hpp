@@ -1,0 +1,28 @@
+// 插件 IDE 智能开发流水线：generate → skeleton → develop → verify → compile(+修复) → package → publish → deploy。
+#pragma once
+
+#include "core/admin_types.hpp"
+#include "cpputil/json.hpp"
+
+#include <string>
+
+namespace pluginidepipeline {
+
+// 解析请求里的流水线阶段（默认到 package；publish/deploy 由 publish/deploy 标志追加）。
+// 失败返回 false 并给 err。结果写入 out_stages。
+bool resolveStages(const nlohmann::json& req, const std::string& kind,
+                   const std::string& plugin_id, std::vector<std::string>& out_stages,
+                   std::string& err);
+
+// 创建作业并提交后台执行；返回 job_id。
+bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor_label,
+           long long project_id, const nlohmann::json& target_opts, const std::string& intent,
+           const std::vector<std::string>& stages, const nlohmann::json& job_target_json,
+           long long& job_id, std::string& err);
+
+// 供单独 publish/deploy 接口复用权限与状态校验（内部调用核心）。
+// 项目编译产物路径与包文件名辅助。
+std::string buildDir(const AdminDeps& d, long long project_id, const std::string& version,
+                     const std::string& arch);
+
+} // namespace pluginidepipeline

@@ -39,6 +39,8 @@ struct AiProfile {
     std::string agent_plugin;
     std::string agent_op = "run";
     bool        agent_write = true;
+    // 设备端 coding-agent 里要使用的 Agent 名（codebuddy/kimi/deepseek 等）；空则用其默认
+    std::string agent_type;
     // 请求线程快照（后台线程里 tl_actor 为空，鉴权/归属必须用这份）
     AdminActor  actor;
     bool        actor_set = false;
@@ -116,6 +118,11 @@ std::string aiCliPrompt(const nlohmann::json& messages);
 bool aiAgentPluginComplete(const AdminDeps& d, const AiProfile& prof,
                            const nlohmann::json& messages, int timeout_s,
                            nlohmann::json& out, std::string& err);
+// 直接调用设备插件某个 op（走同样的设备归属/权限校验），成功时 out=data
+bool aiAgentPluginCall(const AdminDeps& d, const AdminActor& actor, const std::string& devid,
+                       const std::string& plugin, const std::string& op, bool write,
+                       const nlohmann::json& params, int wait_ms, nlohmann::json& out,
+                       std::string& err);
 
 // CLI provider 执行：拼提示词 → 启动子进程 → 解析输出 → 组装 choices[0].message
 bool aiCliComplete(const AiProfile& prof, const nlohmann::json& messages, int timeout_s,

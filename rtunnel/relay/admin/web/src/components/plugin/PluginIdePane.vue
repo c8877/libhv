@@ -13,6 +13,7 @@
           {{ historyCount ? '开发历史 (' + historyCount + ')' : '开发历史' }}
         </el-button>
         <el-button @click="openProjects">我的项目</el-button>
+        <el-button @click="openPrompts">提示词库</el-button>
         <el-button @click="newProject">新建</el-button>
         <el-button type="primary" :disabled="!canWrite" :loading="saving" @click="saveProject">
           保存草稿
@@ -72,6 +73,179 @@
                   :title="'方案提示（' + ai.warnings.length + '）'" class="ide-ai-alert">
           <div v-for="(w, i) in ai.warnings" :key="i" class="ide-ai-line">· {{ w }}</div>
         </el-alert>
+      </div>
+    </el-card>
+
+    <!-- 设备编程 Agent 与智能开发流水线 -->
+    <el-card shadow="never" class="ide-card ide-pipeline">
+      <template #header>
+        <div class="ide-card-head">
+          <span>设备编程 Agent 与智能开发</span>
+          <span class="muted">选择设备与设备上的编程 Agent 类型，经 rtunnel-agent 的 coding-agent 插件完成生成、开发、调试、验证、编译、打包、发布与部署</span>
+        </div>
+      </template>
+      <el-form label-position="top" class="target-row">
+        <el-form-item label="目标设备" class="target-item">
+          <el-select v-model="ideTarget.devid" filterable clearable placeholder="选择已授权的设备"
+                     :loading="ideTarget.loading" class="w-full" @change="onTargetDeviceChange">
+            <el-option v-for="dv in ideTarget.devices" :key="dv.devid"
+                       :label="(dv.name || dv.devid) + (dv.online ? '' : '（离线）')" :value="dv.devid">
+              <span>{{ dv.name || dv.devid }}</span>
+              <span class="muted opt-meta">{{ dv.devid }} · {{ dv.online ? '在线' : '离线' }} · v{{ dv.version || '-' }}</span>
+            </el-option>
+          </el-select>
+        </el-form-item>
+        <el-form-item label="编程 Agent 类型" class="target-item">
+          <el-select v-model="ideTarget.agent" :disabled="!ideTarget.devid" :loading="ideTarget.loading"
+                     placeholder="选择设备上的编程 Agent" class="w-full" @change="onTargetAgentChange">
+            <el-option v-for="ag in ideTarget.agents" :key="ag.agent"
+                       :label="agentOptionLabel(ag)" :value="ag.agent" :disabled="!ag.available" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="模型（可选）" class="target-item">
+          <el-input v-model="ideTarget.model" clearable placeholder="留空使用 Agent 默认模型" class="w-full" />
+        </el-form-item>
+        <el-form-item label=" " class="target-item target-refresh">
+          <el-button :loading="ideTarget.loading" @click="loadIdeTargets(ideTarget.devid)">刷新设备/Agent</el-button>
+        </el-form-item>
+      </el-form>
+      <el-alert v-if="ideTarget.error" type="warning" :title="ideTarget.error" :closable="false"
+                show-icon class="ide-ai-alert" />
+      <el-alert v-if="!ideTarget.devid" type="info" :closable="false" show-icon class="ide-ai-alert"
+                title="未选择目标设备时，上方 AI 辅助开发使用 relay 的全局模型配置；选择设备后将通过 rtunnel-agent 调用该设备上的编程 Agent" />
+      <el-descriptions v-if="selectedAgentInfo" :column="isPhone ? 1 : 3" border size="small"
+                       class="target-desc">
+        <el-descriptions-item label="Agent">{{ selectedAgentInfo.agent }}</el-descriptions-item>
+        <el-descriptions-item label="可用 / 版本">
+          <el-tag size="small" :type="selectedAgentInfo.available ? 'success' : 'danger'">
+            {{ selectedAgentInfo.available ? '可用' : '不可用' }}
+          </el-tag>
+          <span class="mono"> {{ selectedAgentInfo.version || selectedAgentInfo.installed_version || '-' }}</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="托管安装">{{ selectedAgentInfo.managed ? '是' : '否' }}</el-descriptions-item>
+        <el-descriptions-item label="默认模型">{{ selectedAgentInfo.model || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="命令">
+          <span class="mono">{{ selectedAgentInfo.command || ideTarget.default_agent || '—' }}</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="解析路径">
+          <span class="mono">{{ selectedAgentInfo.resolved || '—' }}</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="安装包">
+          <span class="mono">{{ selectedAgentInfo.install_package || '—' }}</span>
+        </el-descriptions-item>
+      </el-descriptions>
+      <div class="pipeline-form">
+        <el-form label-position="top" class="pipeline-el-form">
+          <el-form-item label="流水线需求（可留空沿用上方 AI 需求）">
+            <el-input v-model="pipeline.intent" type="textarea" :rows="2" resize="vertical"
+                      placeholder="描述要开发的插件，例如：做一个 Agent 插件列出日志文件并查看最后 100 行"
+                      maxlength="4000" show-word-limit />
+          </el-form-item>
+          <div class="pipeline-opts">
+            <el-form-item label="目标架构">
+              <el-select v-model="pipeline.arch" class="w140">
+                <el-option v-for="a in ARCHS" :key="a"
+                           :label="a === 'all' ? '自动（宿主架构）' : a" :value="a" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="编译失败最多修复次数">
+              <el-input-number v-model="pipeline.max_fix" :min="0" :max="5" class="w140" />
+            </el-form-item>
+            <el-form-item label="AI 审查">
+              <el-switch v-model="pipeline.verify_ai" />
+            </el-form-item>
+            <el-form-item label="发布到插件中心">
+              <el-switch v-model="pipeline.publish" :disabled="!canWrite" />
+            </el-form-item>
+            <el-form-item label="部署到设备">
+              <el-switch v-model="pipeline.deploy" :disabled="!canWrite"
+                         @change="onPipelineDeployChange" />
+            </el-form-item>
+          </div>
+          <div v-if="pipeline.publish || pipeline.deploy" class="pipeline-opts">
+            <el-form-item v-if="pipeline.publish" label="发布者（可选）">
+              <el-input v-model="pipeline.publisher" clearable placeholder="默认使用插件元数据 publisher"
+                        class="w220" />
+            </el-form-item>
+            <el-form-item v-if="pipeline.publish" label="更新说明（可选）">
+              <el-input v-model="pipeline.changelog" clearable placeholder="默认首个版本说明"
+                        class="w220" />
+            </el-form-item>
+            <el-form-item v-if="pipeline.deploy" label="部署目标设备" class="deploy-devids-item">
+              <el-select v-model="pipeline.deploy_devids" multiple collapse-tags collapse-tags-tooltip
+                         filterable placeholder="默认部署到目标设备" class="w-full">
+                <el-option v-for="dv in ideTarget.devices" :key="dv.devid"
+                           :label="(dv.name || dv.devid) + (dv.online ? '' : '（离线）')" :value="dv.devid" />
+              </el-select>
+            </el-form-item>
+          </div>
+        </el-form>
+        <div class="ide-ai-actions">
+          <el-button type="primary" :loading="pipeline.starting" :disabled="!canWrite || pipeline.running"
+                     @click="startPipeline">保存草稿并启动智能开发</el-button>
+          <el-button :disabled="pipeline.running || !pipeline.job" :loading="pipeline.polling"
+                     @click="pollPipeline(true)">刷新进度</el-button>
+          <span class="muted">流水线会先保存当前表单，再按 generate → skeleton → develop → verify → compile → package 顺序执行；开启发布/部署会追加对应阶段</span>
+        </div>
+        <el-alert v-if="pipeline.error" type="error" :title="pipeline.error" show-icon
+                  class="ide-ai-alert" @close="pipeline.error = ''" />
+        <div v-if="pipeline.job" class="pipeline-job">
+          <el-descriptions :column="isPhone ? 1 : 3" border size="small" class="preview-desc">
+            <el-descriptions-item label="作业">#{{ pipeline.job.id }} · 项目 #{{ pipeline.job.project_id }}</el-descriptions-item>
+            <el-descriptions-item label="状态">
+              <el-tag :type="jobStatusType(pipeline.job.status)" size="small">
+                {{ jobStatusText(pipeline.job.status) }}
+              </el-tag>
+              <span v-if="pipeline.job.stage" class="muted"> · 当前阶段 {{ stageLabel(pipeline.job.stage) }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item label="目标">
+              {{ (pipeline.job.target && pipeline.job.target.devid) || '—' }}
+              <span v-if="pipeline.job.target && pipeline.job.target.agent" class="muted">
+                / {{ pipeline.job.target.agent }}
+              </span>
+            </el-descriptions-item>
+            <el-descriptions-item label="开始 / 完成">
+              {{ fmtTime(pipeline.job.created_ms) }} / {{ pipeline.job.finished_ms ? fmtTime(pipeline.job.finished_ms) : '—' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="模型">
+              {{ (pipeline.job.target && pipeline.job.target.model) || '默认' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="结果">
+              <span v-if="pipeline.job.error" class="pipe-error">{{ pipeline.job.error }}</span>
+              <span v-else-if="pipeline.job.status === 'succeeded'">全部阶段完成</span>
+              <span v-else class="muted">执行中…</span>
+            </el-descriptions-item>
+          </el-descriptions>
+          <el-table :data="pipeline.job.stages || []" size="small" class="pipe-table">
+            <el-table-column label="阶段" width="110">
+              <template #default="{ row }">{{ stageLabel(row.name) }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="96">
+              <template #default="{ row }">
+                <el-tag size="small" :type="stageStatusType(row.status)">
+                  {{ stageStatusText(row.status) }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="耗时" width="90">
+              <template #default="{ row }">{{ stageDuration(row) }}</template>
+            </el-table-column>
+            <el-table-column label="详情" min-width="240">
+              <template #default="{ row }">
+                <div v-for="(line, li) in stageDetailLines(row)" :key="li" class="pipe-line">{{ line }}</div>
+                <div v-if="row.error" class="pipe-error">{{ row.error }}</div>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div v-if="pipelineResult.length" class="pipeline-result">
+            <div class="ide-sec-title">产物与发布部署结果</div>
+            <el-descriptions :column="isPhone ? 1 : 2" border size="small">
+              <el-descriptions-item v-for="it in pipelineResult" :key="it.label" :label="it.label">
+                <span class="mono pipe-result-val">{{ it.value }}</span>
+              </el-descriptions-item>
+            </el-descriptions>
+          </div>
+        </div>
       </div>
     </el-card>
 
@@ -947,6 +1121,212 @@
         </el-card>
       </div>
     </el-drawer>
+
+    <!-- 提示词库：版本、激活、AI 提炼与运行统计 -->
+    <el-drawer v-model="prompts.open" title="插件 IDE 提示词库" :size="isPhone ? '100%' : '980px'">
+      <div class="prompt-wrap">
+        <el-alert v-if="!canWrite" type="info" :closable="false" show-icon
+                  title="当前账号没有 plugin.publish / plugin.write 权限：可以查看提示词与运行记录，不能新建、编辑、激活或删除" />
+        <el-tabs v-model="prompts.tab" @tab-change="onPromptTabChange">
+          <el-tab-pane label="提示词版本" name="list">
+            <div class="prompt-bar">
+              <el-select v-model="prompts.stage" clearable placeholder="全部阶段" class="prompt-stage"
+                         @change="searchPrompts">
+                <el-option v-for="s in promptStageOptions" :key="s.key"
+                           :label="s.label + '（' + s.key + '）'" :value="s.key" />
+              </el-select>
+              <el-select v-model="prompts.status" clearable placeholder="全部状态" class="prompt-status"
+                         @change="searchPrompts">
+                <el-option label="生效" value="active" />
+                <el-option label="草稿" value="draft" />
+                <el-option label="已归档" value="archived" />
+              </el-select>
+              <el-button @click="loadPrompts">刷新</el-button>
+              <span class="spacer" />
+              <el-button type="primary" :disabled="!canWrite" @click="newPrompt">新建提示词</el-button>
+            </div>
+            <AsyncState :loading="prompts.loading" :error="prompts.error"
+                        :empty="!prompts.items.length" empty-text="暂无提示词版本" retryable
+                        @retry="loadPrompts">
+              <el-table :data="prompts.items" size="small" class="prompt-table">
+                <el-table-column label="阶段" width="110">
+                  <template #default="{ row }">
+                    <el-tag size="small" effect="plain">{{ stageLabel(row.stage) }}</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="名称 / 版本" min-width="130" show-overflow-tooltip>
+                  <template #default="{ row }">
+                    <span>{{ row.name || row.stage }}</span>
+                    <span class="muted"> · v{{ row.version }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="状态" width="82">
+                  <template #default="{ row }">
+                    <el-tag size="small" :type="promptStatusType(row.status)">
+                      {{ promptStatusText(row.status) }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column v-if="!isPhone" label="来源" width="76" prop="source" />
+                <el-table-column v-if="!isPhone" label="使用统计" width="140">
+                  <template #default="{ row }">
+                    <div class="prompt-stat">用 {{ row.use_count }} / 成 {{ row.success_count }} / 败 {{ row.fail_count }}</div>
+                    <div class="muted">平均 {{ row.avg_ms || 0 }} ms</div>
+                  </template>
+                </el-table-column>
+                <el-table-column v-if="!isPhone" label="更新时间" width="140">
+                  <template #default="{ row }">{{ fmtTime(row.updated_ms) }}</template>
+                </el-table-column>
+                <el-table-column label="操作" :width="isPhone ? 180 : 240">
+                  <template #default="{ row }">
+                    <div class="prompt-ops">
+                      <el-button link type="primary" size="small" @click="editPrompt(row)">编辑</el-button>
+                      <el-button link type="primary" size="small" :disabled="!canWrite || row.status === 'active'"
+                                 @click="activatePrompt(row)">激活</el-button>
+                      <el-button link type="primary" size="small" @click="openPromptIterate(row)">AI 提炼</el-button>
+                      <el-button link type="danger" size="small" :disabled="!canWrite || row.status === 'active'"
+                                 @click="deletePrompt(row)">删除</el-button>
+                    </div>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <div class="list-pager">
+                <el-pagination :current-page="prompts.page" :page-size="prompts.pageSize"
+                               :total="prompts.total" layout="prev, pager, next, total" background
+                               @current-change="onPromptPage" />
+              </div>
+            </AsyncState>
+          </el-tab-pane>
+          <el-tab-pane label="运行记录" name="runs">
+            <div class="prompt-bar">
+              <el-select v-model="prompts.runs.stage" clearable placeholder="全部阶段" class="prompt-stage"
+                         @change="searchPromptRuns">
+                <el-option v-for="s in promptStageOptions" :key="s.key"
+                           :label="s.label + '（' + s.key + '）'" :value="s.key" />
+              </el-select>
+              <el-button @click="loadPromptRuns">刷新</el-button>
+              <span class="muted">记录每次阶段提示词的调用结果、模型与目标设备，供 AI 提炼下一版提示词参考</span>
+            </div>
+            <AsyncState :loading="prompts.runs.loading" :error="prompts.runs.error"
+                        :empty="!prompts.runs.items.length" empty-text="暂无运行记录" retryable
+                        @retry="loadPromptRuns">
+              <el-table :data="prompts.runs.items" size="small" class="prompt-table">
+                <el-table-column label="时间" width="140">
+                  <template #default="{ row }">{{ fmtTime(row.created_ms) }}</template>
+                </el-table-column>
+                <el-table-column label="阶段" width="100">
+                  <template #default="{ row }">
+                    <el-tag size="small" effect="plain">{{ stageLabel(row.stage) }}</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="提示词" width="96">
+                  <template #default="{ row }">
+                    <span class="mono">#{{ row.prompt_id }} v{{ row.prompt_version }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column v-if="!isPhone" label="模型" width="110" prop="model" show-overflow-tooltip />
+                <el-table-column v-if="!isPhone" label="目标设备 / Agent" min-width="130">
+                  <template #default="{ row }">
+                    <span class="mono">{{ row.devid || 'relay' }}</span>
+                    <span v-if="row.agent" class="muted"> / {{ row.agent }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="结果" width="110">
+                  <template #default="{ row }">
+                    <el-tag size="small" :type="row.ok ? 'success' : 'danger'">{{ row.ok ? '成功' : '失败' }}</el-tag>
+                    <span class="muted"> {{ row.duration_ms }} ms</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="说明 / 错误" min-width="160" show-overflow-tooltip>
+                  <template #default="{ row }">
+                    <span v-if="row.error" class="pipe-error">{{ row.error }}</span>
+                    <span v-else>{{ row.notes || '—' }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column v-if="!isPhone" label="操作人" width="96" prop="created_by" show-overflow-tooltip />
+              </el-table>
+              <div class="list-pager">
+                <el-pagination :current-page="prompts.runs.page" :page-size="prompts.runs.pageSize"
+                               :total="prompts.runs.total" layout="prev, pager, next, total" background
+                               @current-change="onPromptRunPage" />
+              </div>
+            </AsyncState>
+          </el-tab-pane>
+        </el-tabs>
+      </div>
+    </el-drawer>
+
+    <el-dialog v-model="prompts.editor.open" :title="prompts.editor.id ? '编辑提示词' : '新建提示词'"
+               :width="isPhone ? '96%' : '760px'" append-to-body>
+      <el-form label-position="top">
+        <el-form-item label="阶段">
+          <el-select v-model="prompts.editor.stage" :disabled="!!prompts.editor.id" class="w220">
+            <el-option v-for="s in promptStageOptions" :key="s.key"
+                       :label="s.label + '（' + s.key + '）'" :value="s.key" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="名称">
+          <el-input v-model="prompts.editor.name" maxlength="120" show-word-limit
+                    placeholder="提示词名称，例如：generate 默认" />
+        </el-form-item>
+        <el-form-item label="说明">
+          <el-input v-model="prompts.editor.description" maxlength="500" show-word-limit
+                    placeholder="这版提示词的用途、改进点" />
+        </el-form-item>
+        <el-form-item label="状态">
+          <el-select v-model="prompts.editor.status" class="w140">
+            <el-option label="草稿" value="draft" />
+            <el-option label="生效" value="active" />
+            <el-option label="已归档" value="archived" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="提示词内容">
+          <el-input v-model="prompts.editor.content" type="textarea" :rows="isPhone ? 12 : 16" resize="vertical"
+                    maxlength="65536" placeholder="支持 {{intent}} / {{error}} / {{kind}} / {{plugin_id}} / {{stage}} 变量" />
+        </el-form-item>
+        <el-alert v-if="prompts.editor.error" type="error" :title="prompts.editor.error" show-icon
+                  :closable="false" />
+      </el-form>
+      <template #footer>
+        <el-button @click="prompts.editor.open = false">取消</el-button>
+        <el-button type="primary" :loading="prompts.editor.saving" :disabled="!canWrite"
+                   @click="savePrompt">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="prompts.iterate.open" title="AI 提炼提示词新版本"
+               :width="isPhone ? '96%' : '680px'" append-to-body>
+      <el-form label-position="top">
+        <el-form-item label="阶段">
+          <el-tag effect="plain">{{ stageLabel(prompts.iterate.stage) }}（{{ prompts.iterate.stage }}）</el-tag>
+          <span class="muted iterate-hint">基于当前生效版本与最近运行统计生成新版本，默认保存为草稿</span>
+        </el-form-item>
+        <el-form-item label="提炼指导（可选）">
+          <el-input v-model="prompts.iterate.guidance" type="textarea" :rows="3" resize="vertical"
+                    maxlength="2000" show-word-limit
+                    placeholder="例如：减少输出冗余，强调必须先读取宿主框架目录再写 ops；补充编译错误修复约束" />
+        </el-form-item>
+        <div class="pipeline-opts">
+          <el-form-item label="参考最近运行条数">
+            <el-input-number v-model="prompts.iterate.count" :min="1" :max="20" class="w140" />
+          </el-form-item>
+          <el-form-item label="生成后立即激活">
+            <el-switch v-model="prompts.iterate.activate" :disabled="!canWrite" />
+          </el-form-item>
+        </div>
+        <el-alert v-if="ideTarget.devid" type="info" :closable="false" show-icon
+                  :title="'将使用目标设备 ' + ideTarget.devid + (ideTarget.agent ? ' / ' + ideTarget.agent : '') + ' 上的编程 Agent 执行提炼'" />
+        <el-alert v-else type="info" :closable="false" show-icon
+                  title="未选择目标设备：将使用 relay 的全局模型配置执行提炼" />
+        <el-alert v-if="prompts.iterate.error" type="error" :title="prompts.iterate.error" show-icon
+                  :closable="false" class="ide-ai-alert" />
+      </el-form>
+      <template #footer>
+        <el-button @click="prompts.iterate.open = false">取消</el-button>
+        <el-button type="primary" :loading="prompts.iterate.busy" :disabled="!canWrite"
+                   @click="runPromptIterate">开始提炼</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -959,6 +1339,7 @@ import { can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { enabledCategories, enabledTypes, loadTaxonomy, taxonomy } from '@/shared/plugin-taxonomy.js'
 import AsyncState from '@/components/AsyncState.vue'
+import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 
 const STEPS = ['宿主与元数据', '需求分析', '功能建模 ops', '界面建模', '生成与下载']
 // 手机宽度下五步标题挤一行会逐字折行，用短标题
@@ -1096,6 +1477,499 @@ const ai = reactive({
   summary: '', notes: [], warnings: [], error: '', ready: false,
 })
 const aiBusy = computed(() => ai.generating || ai.refining)
+
+// ---- 设备编程 Agent 目标（经 rtunnel-agent 的 coding-agent 插件调用） ----
+const ideTarget = reactive({
+  loading: false, error: '', devices: [], agents: [], default_agent: '',
+  devid: '', agent: '', model: '',
+})
+const selectedAgentInfo = computed(() =>
+  ideTarget.agents.find((a) => a.agent === ideTarget.agent) || null)
+function agentOptionLabel(ag) {
+  const ver = ag.version || ag.installed_version || ''
+  const def = ag.default || ag.agent === ideTarget.default_agent ? ' · 默认' : ''
+  return ag.agent + (ver ? ' · ' + ver : '') + (ag.available ? '' : '（不可用）') + def
+}
+async function loadIdeTargets(devidArg) {
+  const dv = typeof devidArg === 'string' ? devidArg : ideTarget.devid
+  ideTarget.loading = true
+  ideTarget.error = ''
+  try {
+    const qs = new URLSearchParams()
+    if (dv) qs.set('devid', dv)
+    const r = await Api.get('/api/v1/plugin-ide/targets' + (qs.toString() ? '?' + qs.toString() : ''))
+    if (!r || r.ok !== true) throw new Error((r && r.error) || '加载设备与编程 Agent 失败')
+    const d = r.data || {}
+    ideTarget.devices = d.devices || []
+    if (dv) {
+      ideTarget.devid = d.devid || dv
+      ideTarget.agents = d.agents || []
+      ideTarget.default_agent = d.default_agent || ''
+      ideTarget.error = d.probe_error || ''
+      if (!ideTarget.agents.some((a) => a.agent === ideTarget.agent)) {
+        const def = ideTarget.agents.find((a) => a.agent === ideTarget.default_agent)
+        const avail = ideTarget.agents.find((a) => a.available)
+        const pick = (def && def.available ? def : avail || def || ideTarget.agents[0]) || null
+        ideTarget.agent = pick ? pick.agent : ''
+      }
+      const info = ideTarget.agents.find((a) => a.agent === ideTarget.agent)
+      if (info && info.model && !ideTarget.model) ideTarget.model = info.model
+    } else {
+      ideTarget.agents = []
+      ideTarget.default_agent = ''
+      ideTarget.agent = ''
+      ideTarget.model = ''
+    }
+  } catch (e) {
+    ideTarget.error = e.message || String(e)
+  } finally {
+    ideTarget.loading = false
+  }
+}
+function onTargetDeviceChange(v) {
+  ideTarget.agent = ''
+  ideTarget.model = ''
+  loadIdeTargets(v || '')
+}
+function onTargetAgentChange(v) {
+  const info = ideTarget.agents.find((a) => a.agent === v)
+  ideTarget.model = (info && info.model) || ''
+}
+function targetPayload() {
+  const t = {}
+  if (ideTarget.devid) {
+    t.devid = ideTarget.devid
+    t.agent = ideTarget.agent
+    if (ideTarget.model) t.model = ideTarget.model
+  }
+  return t
+}
+
+// ---- 智能开发流水线 ----
+const STAGE_LABELS = {
+  generate: 'AI 生成方案', skeleton: '生成项目骨架', develop: 'AI 开发实现',
+  verify: '静态验证', compile: '编译动态库', package: '打包插件包',
+  publish: '发布到插件中心', deploy: '部署到设备', debug: 'AI 调试',
+  compile_fix: 'AI 修复编译', iterate: '提示词提炼',
+}
+function stageLabel(s) { return STAGE_LABELS[s] || s || '—' }
+function fmtBytes(n) {
+  const v = Number(n) || 0
+  if (v >= 1024 * 1024) return (v / 1024 / 1024).toFixed(1) + ' MB'
+  if (v >= 1024) return (v / 1024).toFixed(1) + ' KB'
+  return v + ' B'
+}
+function jobStatusText(s) {
+  if (s === 'queued') return '排队中'
+  if (s === 'running') return '执行中'
+  if (s === 'succeeded') return '已完成'
+  if (s === 'failed') return '失败'
+  return s || '未知'
+}
+function jobStatusType(s) {
+  if (s === 'succeeded') return 'success'
+  if (s === 'failed') return 'danger'
+  if (s === 'running') return 'warning'
+  return 'info'
+}
+function stageStatusText(s) {
+  if (s === 'running') return '执行中'
+  if (s === 'succeeded') return '成功'
+  if (s === 'failed') return '失败'
+  return s || '待执行'
+}
+function stageStatusType(s) {
+  if (s === 'succeeded') return 'success'
+  if (s === 'failed') return 'danger'
+  if (s === 'running') return 'warning'
+  return 'info'
+}
+function stageDuration(row) {
+  if (!row || !row.started_ms) return '—'
+  const end = row.finished_ms || Date.now()
+  return Math.max(0, Math.round((end - row.started_ms) / 100) / 10) + ' s'
+}
+function stageDetailLines(row) {
+  const d = (row && row.detail) || {}
+  const out = []
+  if (d.skipped) out.push('跳过：' + (d.reason || '无需执行'))
+  if (d.summary) out.push('摘要：' + d.summary)
+  if (d.model) out.push('模型：' + d.model)
+  if (d.plugin_id) out.push('插件：' + d.plugin_id + (d.version ? ' v' + d.version : ''))
+  if (d.prompt_id) out.push('提示词：#' + d.prompt_id + (d.prompt_version ? ' v' + d.prompt_version : ''))
+  if (d.files !== undefined) out.push('模板文件：' + d.files + (d.has_source ? '（含源码）' : ''))
+  if (d.source_bytes !== undefined) out.push('源码：' + fmtBytes(d.source_bytes))
+  if (d.ok !== undefined) out.push('结果：' + (d.ok ? '通过' : '失败'))
+  if (Array.isArray(d.issues) && d.issues.length) {
+    out.push('静态问题：' + d.issues.map((x) => (x.severity || '') + ':' + (x.message || '')).join('；').slice(0, 300))
+  }
+  if (Array.isArray(d.ai_issues) && d.ai_issues.length) {
+    out.push('AI 审查：' + d.ai_issues.map((x) => (x.severity || '') + ':' + (x.message || '')).join('；').slice(0, 300))
+  }
+  if (d.ai_verify_error) out.push('AI 审查失败：' + d.ai_verify_error)
+  if (d.arch) out.push('架构：' + d.arch)
+  if (d.size !== undefined) out.push('大小：' + fmtBytes(d.size))
+  if (d.sha256) out.push('SHA256：' + d.sha256)
+  if (d.path) out.push('产物：' + d.path)
+  if (d.file) out.push('包文件：' + d.file)
+  if (d.elapsed_ms !== undefined) out.push('耗时：' + d.elapsed_ms + ' ms')
+  if (d.fixes !== undefined) out.push('修复次数：' + d.fixes)
+  if (d.state) out.push('状态：' + d.state)
+  if (d.batch_id) out.push('部署批次：' + d.batch_id)
+  if (d.output) out.push('编译输出：' + String(d.output).trim().slice(0, 300))
+  return out
+}
+const pipeline = reactive({
+  intent: '', arch: 'all', max_fix: 2, verify_ai: false, publish: false, deploy: false,
+  publisher: '', changelog: '', deploy_devids: [],
+  starting: false, running: false, polling: false, error: '', job: null, syncedJobId: 0,
+})
+const pipelineResult = computed(() => {
+  const stages = (pipeline.job && pipeline.job.stages) || []
+  const by = (name) => (stages.find((s) => s.name === name) || {}).detail || {}
+  const out = []
+  const c = by('compile')
+  if (c.arch) {
+    out.push({
+      label: '编译产物',
+      value: (c.path || '-') + ' · ' + c.arch + ' · ' + fmtBytes(c.size) +
+        ' · sha256 ' + (c.sha256 || '-') + (c.fixes ? ' · 修复 ' + c.fixes + ' 次' : ''),
+    })
+  }
+  const pk = by('package')
+  if (pk.file || pk.path) {
+    out.push({
+      label: '插件包',
+      value: (pk.file || pk.path) + ' · ' + fmtBytes(pk.size) + ' · sha256 ' + (pk.sha256 || '-'),
+    })
+  }
+  const pub = by('publish')
+  if (pub.state) {
+    out.push({
+      label: '发布结果',
+      value: 'state=' + pub.state + ' · ' + (pub.version || '') + ' · ' + (pub.arch || ''),
+    })
+  }
+  const dep = by('deploy')
+  if (dep.batch_id || dep.version) {
+    out.push({
+      label: '部署结果',
+      value: 'batch=' + (dep.batch_id || '-') + ' · ' + (dep.version || '') + ' · ' + (dep.arch || ''),
+    })
+  }
+  return out
+})
+function onPipelineDeployChange(v) {
+  if (v) pipeline.publish = true
+}
+async function syncPipelineProject() {
+  if (!projectId.value) return
+  try {
+    const r = await Api.get('/api/v1/plugin-ide/projects/' + projectId.value)
+    if (!r || r.ok !== true || !r.data) return
+    const d = r.data
+    suppressTracking = true
+    applySpec(d.spec || {})
+    setPreview({ spec: d.spec || {}, analysis: d.analysis || {}, files: d.files || [] })
+    await nextTick()
+    suppressTracking = false
+    resetTrackingBaseline()
+  } catch (e) {
+    suppressTracking = false
+  }
+}
+async function pollPipeline(manual) {
+  if (!pipeline.job || !pipeline.job.id || pipeline.polling) return
+  pipeline.polling = true
+  try {
+    const r = await Api.get('/api/v1/plugin-ide/pipeline/' + pipeline.job.id)
+    if (!r || r.ok !== true) throw new Error((r && r.error) || '读取流水线作业失败')
+    pipeline.job = r.data || pipeline.job
+    const st = pipeline.job.status
+    pipeline.running = st === 'queued' || st === 'running'
+    if (!pipeline.running) {
+      pipelinePoll.stop()
+      if (st === 'succeeded' && pipeline.syncedJobId !== pipeline.job.id) {
+        pipeline.syncedJobId = pipeline.job.id
+        await syncPipelineProject()
+      }
+    }
+  } catch (e) {
+    const msg = e.message || String(e)
+    pipeline.error = msg
+    if (manual) ElMessage.error(msg)
+  } finally {
+    pipeline.polling = false
+  }
+}
+const pipelinePoll = useVisiblePoll(() => pollPipeline(false), 2000, { autoStart: false, immediate: false })
+async function startPipeline() {
+  if (!canWrite.value) {
+    ElMessage.warning('需要 plugin.publish 或 plugin.write 权限')
+    return
+  }
+  if (!ideTarget.devid) {
+    ElMessage.warning('请先选择目标设备')
+    return
+  }
+  if (!ideTarget.agent) {
+    ElMessage.warning('请选择设备上的编程 Agent 类型')
+    return
+  }
+  pipeline.starting = true
+  pipeline.error = ''
+  try {
+    if (!(await saveProject())) return
+    const intent = String(pipeline.intent || ai.intent || '').trim()
+    const body = {
+      devid: ideTarget.devid, agent: ideTarget.agent, model: ideTarget.model || '', intent,
+      arch: pipeline.arch, max_fix: pipeline.max_fix, verify_ai: pipeline.verify_ai,
+      publish: pipeline.publish || pipeline.deploy, deploy: pipeline.deploy,
+    }
+    if (body.publish) {
+      if (pipeline.publisher.trim()) body.publisher = pipeline.publisher.trim()
+      if (pipeline.changelog.trim()) body.changelog = pipeline.changelog.trim()
+    }
+    if (body.deploy) {
+      body.deploy_devids = pipeline.deploy_devids.length ? [...pipeline.deploy_devids] : [ideTarget.devid]
+    }
+    const r = await Api.post('/api/v1/plugin-ide/projects/' + projectId.value + '/pipeline', body)
+    if (!r || r.ok !== true) throw new Error((r && r.error) || '启动流水线失败')
+    const d = r.data || {}
+    pipeline.job = {
+      id: d.job_id, project_id: projectId.value, status: 'queued', stage: '',
+      target: { devid: body.devid, agent: body.agent, model: body.model },
+      stages: [], error: '', created_ms: Date.now(), finished_ms: 0,
+    }
+    pipeline.syncedJobId = 0
+    pipeline.running = true
+    pipelinePoll.start()
+    await pollPipeline(true)
+    ElMessage.success('智能开发流水线已启动（作业 #' + d.job_id + '）')
+  } catch (e) {
+    pipeline.error = e.message || String(e)
+    ElMessage.error(pipeline.error)
+  } finally {
+    pipeline.starting = false
+  }
+}
+
+// ---- 提示词库 ----
+const DEFAULT_PROMPT_STAGES = [
+  { key: 'generate', label: '生成方案', description: '自然语言生成完整插件 spec' },
+  { key: 'develop', label: '开发实现', description: '根据骨架实现完整插件源码' },
+  { key: 'debug', label: '调试修复', description: '根据验证/运行错误修复源码' },
+  { key: 'compile_fix', label: '修复编译', description: '根据编译错误修复源码' },
+  { key: 'verify', label: '质量审查', description: '审查 spec 与源码质量' },
+  { key: 'iterate', label: '提示词提炼', description: '根据运行统计提炼新提示词' },
+]
+const prompts = reactive({
+  open: false, tab: 'list', stages: [], loading: false, error: '',
+  items: [], total: 0, page: 1, pageSize: 10, stage: '', status: '',
+  runs: { loading: false, error: '', items: [], total: 0, page: 1, pageSize: 10, stage: '' },
+  editor: { open: false, id: 0, stage: 'generate', name: '', description: '', content: '', status: 'draft', saving: false, error: '' },
+  iterate: { open: false, stage: 'generate', guidance: '', count: 5, activate: false, busy: false, error: '' },
+})
+const promptStageOptions = computed(() => {
+  if (prompts.stages && prompts.stages.length) {
+    return prompts.stages.map((s) => ({
+      key: s.key, label: stageLabel(s.key), description: s.description || '',
+    }))
+  }
+  return DEFAULT_PROMPT_STAGES
+})
+function promptStatusText(s) {
+  if (s === 'active') return '生效'
+  if (s === 'draft') return '草稿'
+  if (s === 'archived') return '归档'
+  return s || '—'
+}
+function promptStatusType(s) {
+  if (s === 'active') return 'success'
+  if (s === 'draft') return 'warning'
+  return 'info'
+}
+async function loadPrompts() {
+  prompts.loading = true
+  prompts.error = ''
+  try {
+    const qs = new URLSearchParams()
+    qs.set('page', String(prompts.page))
+    qs.set('page_size', String(prompts.pageSize))
+    if (prompts.stage) qs.set('stage', prompts.stage)
+    if (prompts.status) qs.set('status', prompts.status)
+    const r = await Api.get('/api/v1/plugin-ide/prompts?' + qs.toString())
+    if (!r || r.ok !== true) throw new Error((r && r.error) || '加载提示词失败')
+    const d = r.data || {}
+    prompts.items = d.items || []
+    prompts.total = d.total || 0
+    if (Array.isArray(d.stages) && d.stages.length) prompts.stages = d.stages
+  } catch (e) {
+    prompts.error = e.message || String(e)
+  } finally {
+    prompts.loading = false
+  }
+}
+function searchPrompts() {
+  prompts.page = 1
+  loadPrompts()
+}
+function onPromptPage(p) {
+  prompts.page = p
+  loadPrompts()
+}
+async function loadPromptRuns() {
+  const rn = prompts.runs
+  rn.loading = true
+  rn.error = ''
+  try {
+    const qs = new URLSearchParams()
+    qs.set('page', String(rn.page))
+    qs.set('page_size', String(rn.pageSize))
+    if (rn.stage) qs.set('stage', rn.stage)
+    const r = await Api.get('/api/v1/plugin-ide/prompts/runs?' + qs.toString())
+    if (!r || r.ok !== true) throw new Error((r && r.error) || '加载运行记录失败')
+    const d = r.data || {}
+    rn.items = d.items || []
+    rn.total = d.total || 0
+  } catch (e) {
+    rn.error = e.message || String(e)
+  } finally {
+    rn.loading = false
+  }
+}
+function searchPromptRuns() {
+  prompts.runs.page = 1
+  loadPromptRuns()
+}
+function onPromptRunPage(p) {
+  prompts.runs.page = p
+  loadPromptRuns()
+}
+function openPrompts() {
+  prompts.open = true
+  prompts.tab = 'list'
+  prompts.page = 1
+  loadPrompts()
+}
+function onPromptTabChange(name) {
+  if (name === 'runs') {
+    prompts.runs.page = 1
+    loadPromptRuns()
+  } else {
+    loadPrompts()
+  }
+}
+function openPromptEditor(item) {
+  const p = item || {}
+  prompts.editor.id = p.id || 0
+  prompts.editor.stage = p.stage || prompts.stage || 'generate'
+  prompts.editor.name = p.name || ''
+  prompts.editor.description = p.description || ''
+  prompts.editor.content = p.content || ''
+  prompts.editor.status = p.status || 'draft'
+  prompts.editor.error = ''
+  prompts.editor.open = true
+}
+function newPrompt() {
+  if (!canWrite.value) return
+  openPromptEditor({ stage: prompts.stage || 'generate', status: 'draft' })
+}
+function editPrompt(row) {
+  openPromptEditor(row)
+}
+async function savePrompt() {
+  const ed = prompts.editor
+  if (!String(ed.content || '').trim()) {
+    ed.error = '提示词内容不能为空'
+    return
+  }
+  ed.saving = true
+  ed.error = ''
+  try {
+    let r
+    if (ed.id) {
+      r = await Api.patch('/api/v1/plugin-ide/prompts/' + ed.id, {
+        name: ed.name, description: ed.description, status: ed.status, content: ed.content,
+      })
+    } else {
+      r = await Api.post('/api/v1/plugin-ide/prompts', {
+        stage: ed.stage, name: ed.name || ed.stage, description: ed.description,
+        status: ed.status, content: ed.content,
+      })
+    }
+    if (!r || r.ok !== true) throw new Error((r && r.error) || '保存提示词失败')
+    ed.open = false
+    ElMessage.success('提示词已保存')
+    await loadPrompts()
+  } catch (e) {
+    ed.error = e.message || String(e)
+  } finally {
+    ed.saving = false
+  }
+}
+async function activatePrompt(row) {
+  try {
+    const r = await Api.post('/api/v1/plugin-ide/prompts/' + row.id + '/activate', {})
+    if (!r || r.ok !== true) throw new Error((r && r.error) || '激活失败')
+    ElMessage.success('已激活提示词 #' + row.id + '（' + stageLabel(row.stage) + ' v' + row.version + '）')
+    await loadPrompts()
+  } catch (e) {
+    ElMessage.error('激活失败：' + (e.message || e))
+  }
+}
+async function deletePrompt(row) {
+  try {
+    await ElMessageBox.confirm('确定删除提示词「' + (row.name || row.stage) + ' v' + row.version + '」？',
+      '删除提示词', { type: 'warning' })
+  } catch (e) {
+    return
+  }
+  try {
+    const r = await Api.del('/api/v1/plugin-ide/prompts/' + row.id)
+    if (!r || r.ok !== true) throw new Error((r && r.error) || '删除失败')
+    ElMessage.success('已删除提示词')
+    await loadPrompts()
+  } catch (e) {
+    ElMessage.error('删除失败：' + (e.message || e))
+  }
+}
+function openPromptIterate(row) {
+  prompts.iterate.stage = row ? row.stage : (prompts.stage || 'generate')
+  prompts.iterate.guidance = ''
+  prompts.iterate.count = 5
+  prompts.iterate.activate = false
+  prompts.iterate.error = ''
+  prompts.iterate.open = true
+}
+async function runPromptIterate() {
+  const it = prompts.iterate
+  if (it.busy) return
+  it.busy = true
+  it.error = ''
+  try {
+    const body = {
+      stage: it.stage, guidance: it.guidance, count: it.count, activate: it.activate,
+      project_id: projectId.value || 0,
+    }
+    if (ideTarget.devid) Object.assign(body, targetPayload())
+    const r = await Api.post('/api/v1/plugin-ide/prompts/iterate', body)
+    if (!r || r.ok !== true) throw new Error((r && r.error) || 'AI 提炼失败')
+    const d = r.data || {}
+    it.open = false
+    ElMessage.success('已提炼提示词 v' + (d.new_version || '') +
+      (d.activated ? ' 并激活' : '，保存为草稿') + (d.summary ? '：' + d.summary : ''))
+    await loadPrompts()
+    if (prompts.tab === 'runs') await loadPromptRuns()
+    if (d.prompt && d.prompt.id) openPromptEditor(d.prompt)
+  } catch (e) {
+    it.error = e.message || String(e)
+    ElMessage.error(it.error)
+  } finally {
+    it.busy = false
+  }
+}
+
 
 // ---- 开发历史：记录、差异详情与逐步回放 ----
 const REPLAY_SPEEDS = [0.5, 1, 2, 4]
@@ -1988,6 +2862,12 @@ function resetForm() {
   step.value = 0
   ai.intent = ''
   clearAiResult()
+  pipeline.job = null
+  pipeline.running = false
+  pipeline.error = ''
+  pipeline.intent = ''
+  pipeline.syncedJobId = 0
+  pipelinePoll.stop()
   if (metaRef.value) metaRef.value.clearValidate()
   suppressTracking = false
   resetTrackingBaseline()
@@ -2050,9 +2930,9 @@ async function loadSkeleton() {
 async function saveProject() {
   if (!canWrite.value) {
     ElMessage.warning('需要 plugin.publish 或 plugin.write 权限')
-    return
+    return false
   }
-  if (!(await validateMeta(true))) return
+  if (!(await validateMeta(true))) return false
   const wasNew = !projectId.value
   await flushEvents()
   saving.value = true
@@ -2079,9 +2959,11 @@ async function saveProject() {
     historyCount.value = wasNew ? 1 : historyCount.value + 1
     resetTrackingBaseline()
     ElMessage.success('草稿已保存（#' + projectId.value + '），可随时下载项目包')
+    return true
   } catch (e) {
     setErr(e, '保存失败')
     ElMessage.error(errorMsg.value)
+    return false
   } finally {
     saving.value = false
   }
@@ -2115,12 +2997,18 @@ async function runAi(mode) {
     ElMessage.warning('当前还没有可完善的表单内容，请先填写或生成方案')
     return
   }
+  if (ideTarget.devid && !ideTarget.agent) {
+    ai.error = '请选择设备上的编程 Agent 类型'
+    ElMessage.warning(ai.error)
+    return
+  }
   if (mode === 'generate') ai.generating = true
   else ai.refining = true
   ai.error = ''
   try {
     const body = { mode, intent, kind: form.kind }
     if (mode === 'refine') body.spec = buildSpec()
+    Object.assign(body, targetPayload())
     const r = await Api.post('/api/v1/plugin-ide/ai', body)
     if (!r || r.ok !== true) throw new Error((r && r.error) || 'AI 生成失败')
     const d = r.data || {}
@@ -2287,7 +3175,7 @@ async function removeProject(row) {
 }
 
 onMounted(async () => {
-  await Promise.all([loadHosts(), loadTaxonomy().catch(() => null)])
+  await Promise.all([loadHosts(), loadTaxonomy().catch(() => null), loadIdeTargets('')])
   if (!form.plugin.id && !form.plugin.name) {
     const p = defaultPlugin(form.kind)
     Object.assign(form.plugin, p)
@@ -2435,7 +3323,42 @@ onBeforeUnmount(() => {
 .hist-arrow { color: var(--el-text-color-secondary); }
 .hist-detail-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .hist-snapshot { font-size: 11px; }
+.target-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 12px; align-items: start; }
+.target-row :deep(.el-form-item) { margin-bottom: 10px; }
+.target-row .w-full { width: 100%; }
+.opt-meta { margin-left: 8px; font-size: 12px; }
+.target-desc { margin: 8px 0; }
+.target-desc :deep(.el-descriptions__table) { table-layout: fixed; }
+.target-desc :deep(.el-descriptions__content) { white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
+.pipeline-form { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--el-border-color-lighter); }
+.pipeline-opts { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
+.pipeline-opts :deep(.el-form-item) { margin-bottom: 10px; }
+.pipeline-opts .w140 { width: 140px; }
+.pipeline-opts .w220 { width: 220px; }
+.deploy-devids-item { flex: 1 1 260px; min-width: 200px; }
+.pipeline-job { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.pipe-table { width: 100%; }
+.pipe-line { font-size: 12px; line-height: 1.6; white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
+.pipe-error { color: var(--el-color-danger); font-size: 12px; line-height: 1.6; white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
+.pipe-result-val { font-size: 12px; white-space: normal; word-break: break-all; }
+.pipeline-result { margin-top: 4px; }
+.prompt-wrap { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.prompt-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.prompt-stage { width: 170px; }
+.prompt-status { width: 120px; }
+.prompt-table { width: 100%; }
+.prompt-stat { font-size: 12px; line-height: 1.4; }
+.prompt-ops { display: flex; gap: 4px; flex-wrap: wrap; }
+.prompt-ops .el-button { margin-left: 0; }
+.iterate-hint { margin-left: 8px; }
 @media (max-width: 599px) {
+  .target-row { grid-template-columns: 1fr; }
+  .pipeline-opts .el-form-item { flex: 1 1 100%; }
+  .pipeline-opts .w140, .pipeline-opts .w220 { width: 100%; }
+  .prompt-stage, .prompt-status { width: 100%; }
+  .prompt-bar .spacer { display: none; }
+  .prompt-ops .el-button { flex: 1 1 auto; }
+  .iterate-hint { margin-left: 0; flex: 1 1 100%; }
   .hist-replay-status { margin-left: 0; flex: 1 1 100%; }
   .ide-top-actions { width: 100%; }
   .ide-top-actions .el-button { flex: 1; margin-left: 0; }

@@ -3,9 +3,9 @@
   "id": "coding-agent",
   "kind": "agent",
   "name": "编程 Agent",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "arch": "all",
-  "description": "在设备上执行编程 CLI（codebuddy-code / kimi / deepseek-harness / dsh 或自定义包装器），供管理台 AI 助手与插件 IDE 经 agent-plugin provider 调用",
+  "description": "在设备上安装、更新、配置并执行编程 CLI（codebuddy-code / kimi / deepseek-harness(dsh) 或自定义包装器），供管理台 AI 助手与插件 IDE 经 agent-plugin provider 调用",
   "publisher": "official",
   "type": "tool",
   "category": "other",
@@ -24,5 +24,5 @@
   "license": "BSD-3-Clause",
   "host_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "扩大输出上限（单次 64KB，结果 JSON 180KB）并支持 config_set 调整 max_output_bytes，满足插件 IDE 生成完整插件源码的返回长度"
+  "changelog": "新增 install/update：托管安装 codebuddy-code / kimi / deepseek-harness(dsh)，支持 npm 或自定义 install_command；状态表显示托管版本与路径；输出上限保持 64KB"
 }

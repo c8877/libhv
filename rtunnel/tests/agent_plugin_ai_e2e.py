@@ -123,13 +123,15 @@ def main():
         agents = {x.get("agent"): x for x in (data or {}).get("items", []) if isinstance(x, dict)}
         check("config_get default agents",
               st == 200 and r.get("ok") is True and all(k in agents for k in
-                                                       ("codebuddy", "kimi", "deepseek", "dsh", "custom")) and
+                                                       ("codebuddy", "kimi", "deepseek", "custom")) and
               (data or {}).get("default_agent") == "codebuddy",
               (st, str(r)[:400]))
 
         # 3) config_set 保存 + 校验非法 agent 名
+        # 托管 bin 目录会被 agentEnv 固定 prepend 到 PATH 前面，这里显式用绝对路径指向假 CLI。
         st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set",
-                            {"agent": "codebuddy", "env": {"FAKE_CFG": "1"}, "timeout_ms": 15000})
+                            {"agent": "codebuddy", "command": fake,
+                             "env": {"FAKE_CFG": "1"}, "timeout_ms": 15000})
         check("config_set ok", st == 200 and r.get("ok") is True, (st, str(r)[:300]))
         st, r = call_plugin(adm, "dev1", False, "coding-agent", "config_get", {})
         data = r.get("data") or {}

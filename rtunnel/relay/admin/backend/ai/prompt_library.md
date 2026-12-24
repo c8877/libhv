@@ -115,10 +115,13 @@
   支持排序/分页/详情）、sysinfo-net（TCP/UDP/UNIX/IPC 连接快照）、sysinfo-storage
   （存储：挂载点容量表 + 文件管理，文件管理与设备详情「文件」页签共用同一个前端，支持
   上传/下载/新建/重命名/删除、打开 txt/hex/tail、Shift 范围选中；没有目录扫描统计后端）。进程、网络、存储的数据就来自这三个插件。
-  另有编程 Agent 插件 coding-agent（运维分组）：在设备上探测/配置/执行 codebuddy-code、kimi、deepseek-harness、dsh
-  或自定义包装器，ops 有 about/probe/config_get/config_set/run；管理台 AI 模型设置可选 agent-plugin provider，
-  填目标设备 devid、插件 id（coding-agent）、操作（run）和是否写操作，即经设备端插件执行（不占 relay 本机），
-  需要 device.plugin.read 与插件写权限；超长提示词由 relay 自动 gzip 压缩后走 SYSOP 单帧。
+  另有编程 Agent 插件 coding-agent（1.1.0，运维分组）：在设备上探测/配置/安装/更新/执行编程 Agent，
+  默认预设有 codebuddy（codebuddy-code）、kimi（kimi）、deepseek（命令 dsh，deepseek-harness/dsh 为别名）与 custom；
+  ops 有 about/probe/config_get/config_set/run/install/update（install/update 为写操作，把所选 Agent 安装到
+  <插件数据目录>/agents/<agent> 的托管目录或执行配置的 install_command，可选版本；成功后回写 command/installed_*，
+  失败保留原配置）；管理台 AI 模型设置可选 agent-plugin provider，填目标设备 devid、插件 id（coding-agent）、
+  操作（run）和是否写操作，即经设备端插件执行（不占 relay 本机），需要 device.plugin.read 与插件写权限；
+  超长提示词由 relay 自动 gzip 压缩后走 SYSOP 单帧。插件页签提供状态表与安装/更新/配置/探测/run 表单。
   插件是**按需加载**的：agent 启动不加载任何插件，页面打开、第一次调用时才加载，空闲约 5 分钟
   自动卸载以回收内存（页面开着时 relay 会续租，扫描等长任务不会被中断）。所以插件未加载
   是正常状态（页签不额外标注，管理区表格里显示「空闲待命」），不是故障；只有被停用
@@ -196,7 +199,7 @@
   featured/banner/kind_top/category_top、值是否是榜单维度；无审核页签/深链被回退 → 账号缺 plugin.review
   （developer/operator/viewer 角色默认没有）；发布令牌不显示第二次 → 只显示一次，需重新生成。
 
-## plugin-ide | 插件IDE,插件 ide,ide,在线开发,生成模板,需求分析,功能建模,验证规划,项目包,plugin-ide,pluginide,apply-to-libhv,verify.sh
+## plugin-ide | 插件IDE,插件 ide,ide,在线开发,生成模板,需求分析,功能建模,验证规划,项目包,plugin-ide,pluginide,apply-to-libhv,verify.sh,编程agent,智能开发,流水线,提示词库,设备编程agent
 
 - 入口：管理台「插件中心 → 开发 → 插件 IDE」（`#/plugins?view=develop&sub=ide`），查看/分析/下载自己的项目需
   `plugin.read`；保存草稿、修改、删除需 `plugin.publish` 或 `plugin.write`，管理员与
@@ -207,12 +210,31 @@
   `--plugin-dir` 默认 `~/.rtunnel/plugins`）。切换宿主自动套用默认元数据并关闭非 agent 的
   `root_call`/`stream`。
 - AI 辅助开发：顶部卡片输入自然语言需求（3 条示例），「AI 生成完整方案」调用
-  `POST /api/v1/plugin-ide/ai`（复用当前账号的模型配置，既支持 OpenAI 兼容接口也支持
-  CLI 提供方 `cli-codebuddy`/`cli-kimi`/`cli-deepseek`/`cli` 子进程调用，后端把启用字典/宿主能力当上下文，
+  `POST /api/v1/plugin-ide/ai`（支持 `stage` 阶段提示词与可选目标 `devid`/`agent`/`model`：选了目标设备时经
+  该设备 coding-agent 插件执行，不选则复用当前账号的全局模型配置；全局支持 OpenAI 兼容接口与
+  CLI 提供方 `cli-codebuddy`/`cli-kimi`/`cli-deepseek`/`cli` 子进程调用；后端把启用字典/宿主能力当上下文，
   强制过 IDE 校验且失败带原因重试一次），成功回填 5 步表单并展示摘要/假设说明/方案提示，
   点「查看生成预览」直达结果；「AI 完善当前草稿」基于现有 spec 增改，已有草稿重新生成先确认
-  覆盖；AI 只回填不保存草稿，需要 `plugin.read`+`ai.chat` 且已配置模型（未配置 503、方案仍
-  不合法 422、上游错误 502），写审计 `plugin.ide.ai`。
+  覆盖；AI 只回填不保存草稿，需要 `plugin.read`+`ai.chat`（目标设备另需设备权限与插件权限），
+  带 devid 但缺 agent 400，未选设备且全局模型未配置 503、方案仍不合法 422、上游错误 502，写审计 `plugin.ide.ai`。
+- 设备编程 Agent 与提示词库：卡片顶部「设备编程 Agent 与智能开发」用 `GET /api/v1/plugin-ide/targets` 列设备与
+  coding-agent 可用 Agent（probe/config_get，显示版本/托管安装/模型/命令），可选择设备、Agent 类型与模型后调用
+  AI 或流水线。提示词库按阶段存库（generate/develop/debug/compile_fix/verify/iterate 各有一套内置种子，首次访问落库），
+  抽屉可 10 行分页查看/过滤、新建/编辑、激活（同阶段唯一 active，active 不可删）、删除，并查看运行记录
+  （阶段/提示词/模型/目标设备 Agent/结果/耗时/操作人）；「AI 提炼」用 iterate 提示词与近期运行记录生成新版本
+  （`source=ai`、`parent_id`、可立即激活，写 `plugin.ide.prompt.iterate` 审计与运行统计）；
+  接口：GET/POST `/api/v1/plugin-ide/prompts`、PATCH/DELETE `prompts/:id`、POST `prompts/:id/activate`、
+  GET `prompts/runs`、POST `prompts/iterate`。
+- 验证、编译与一键智能开发：`POST /api/v1/plugin-ide/verify` 做静态校验（导出符号、无 TODO/未实现、include 白名单、
+  spec/元数据/README 等），`compile:true` 用内嵌 SDK 与 relay 本机 g++ 真实编译 `.so` 并校验 ELF 架构/大小/SHA256。
+  `POST /api/v1/plugin-ide/projects/:id/pipeline` 启动后台流水线，默认阶段
+  `generate → skeleton → develop → verify → compile → package`，可选 `publish`/`deploy` 或通过 `stages` 裁剪；
+  compile 失败自动进入 `compile_fix` 循环（`max_fix` 0..5，修复后重新验证编译）；package 生成含
+  `plugin.json schema=2 + README.md + lib<id>.so` 的 `<id>-<version>-<arch>.tar.gz`；publish 走仓库 commit 核心
+  （需 `plugin.publish` 或 `plugin.write`、开发者归属、SemVer 不可覆盖、changelog 变化与签名），deploy 走部署核心
+  创建批量任务（agent 插件且版本已发布），写 `plugin.commit`/`plugin.deploy` 审计。`GET /api/v1/plugin-ide/pipeline/:job_id`
+  返回作业与顶层 `stages`（每阶段状态/耗时/详情/错误），`GET projects/:id/pipeline` 分页列项目作业；界面展示阶段
+  进度、产物与发布部署结果，完成后刷新项目源码；项目事件记录 `pipeline.start`/`ai.generate`/`project.compile` 等。
 - 5 步表单：宿主与元数据 → 需求分析 → 功能建模 ops → 界面建模卡片（kv/form/table/text/actions/
   fs/console，支持页签 ID/名称、多页签 `ui.nav` 规范化为最多 8 页签；表格支持 `select`/`select_key`/
   `auto_select`/`empty` 与列 `width/min_width/warn_at/danger_at`；`fs` 卡片用 `path_from_sel`
@@ -225,7 +247,7 @@
   `docs/01..04`、`spec/plugin-model.json`、`plugins/<kind>/<id>/{plugin.json,README.md,<id>.cpp}`、
   `scripts/{apply-to-libhv,verify}.sh`）。解压后 `bash scripts/apply-to-libhv.sh <libhv-root>`
   接入并注册 `rtunnel_add_plugin(<kind> <id>)`，再 `LIBHV_ROOT=<libhv-root> bash scripts/verify.sh <arch>`
-  构建 + lint；IDE 本身不编译/不自动发布，编译验证与发布走上述脚本和现有发布通道。
+  构建 + lint；也可直接用 IDE 的验证/编译与智能开发流水线做真实编译、打包、发布和部署。
 - 开发历史与回放：每个项目按 `seq` 记录开发操作，自动写 `project.create` / `project.update` /
   `project.download`，界面写 `ui.edit`（表单 1.2s 防抖快照）、`project.analyze`、`ai.generate` / `ai.refine`、
   `ui.load_skeleton`，也可经 `POST /api/v1/plugin-ide/projects/:id/events` 追加（单条或 `{items:[...]}`
@@ -481,8 +503,11 @@ SSH 账号密码、relay 地址和端口白名单，平台经这台设备跳到�
 
 - AI 模型设置里 `agent-plugin` 是设备端编程 Agent provider：配置目标设备 devid、插件 id（默认 `coding-agent`）、
   操作名（默认 `run`）与是否写操作（默认开，走 `plugin_call_write`，需 `device.plugin.write`；关走只读 `plugin_call`）。
-- 设备端 `coding-agent` 插件 ops：`about`（说明）、`probe`（探测各 CLI 是否可用/路径/版本）、`config_get`、
-  `config_set`（写，配置 command/args/model_args/model/env/workdir/timeout_ms，可设默认 agent）、`run`（写，
-  参数 prompt 必填，可选 agent/model/timeout_ms，返回 reply/text/agent/elapsed_ms/truncated）。
-- 预设 agent 名：codebuddy / kimi / deepseek / dsh / custom；不要回答“只能在 relay 本机跑编程 CLI”，
-  设备端可用时优先说明 Agent 插件路线。
+- 设备端 `coding-agent` 插件 ops：`about`（说明）、`probe`（探测各 Agent 是否可用/解析路径/版本/已安装版本/托管状态/安装包）、
+  `config_get`、`config_set`（写，配置 command/args/model_args/model/env/workdir/timeout_ms/npm_package/npm_bin/install_command，
+  可设默认 agent）、`run`（写，参数 prompt 必填，可选 agent/model/timeout_ms，返回 reply/text/agent/elapsed_ms/truncated）、
+  `install`/`update`（写，参数 agent/version 可选；npm --prefix <插件数据目录>/agents/<agent> 或 install_command 安装/更新，
+  成功后回写 command/managed/installed_version/installed_path/installed_at，失败不改原配置）。
+- 预设 agent 名：codebuddy（codebuddy-code）/ kimi（kimi）/ deepseek（命令 dsh）/ custom；
+  codebuddy-code、deepseek-harness、dsh 作为别名归一；安装脚本用占位 `{prefix}`/`{version}`/`{package}`。
+  不要回答“只能在 relay 本机跑编程 CLI”，设备端可用时优先说明 Agent 插件路线。

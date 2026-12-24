@@ -687,6 +687,39 @@ public:
                               const std::string& snapshot_json, std::string& json_out,
                               std::string& err);
     bool pluginIdeEventCount(long long project_id, long long& out);
+    // 插件 IDE 提示词库 / 运行记录 / 流水线作业。
+    bool pluginIdePromptList(const std::string& stage, const std::string& status, int page,
+                             int page_size, std::string& json_out);
+    bool pluginIdePromptGet(long long id, std::string& json_out, bool& found);
+    bool pluginIdePromptCreate(const std::string& stage, const std::string& name,
+                               const std::string& content, const std::string& description,
+                               const std::string& variables_json, const std::string& tags_json,
+                               const std::string& source, long long parent_id,
+                               const std::string& status, const std::string& actor,
+                               long long& out_id, std::string& err);
+    bool pluginIdePromptUpdate(long long id, bool set_content, const std::string& content,
+                               bool set_name, const std::string& name, bool set_description,
+                               const std::string& description, bool set_status,
+                               const std::string& status, std::string& err);
+    bool pluginIdePromptActivate(long long id, std::string& stage_out, std::string& err);
+    bool pluginIdePromptDelete(long long id, std::string& err);
+    bool pluginIdePromptActive(const std::string& stage, std::string& json_out, bool& found);
+    bool pluginIdePromptRecordRun(long long prompt_id, const std::string& stage, long long project_id,
+                                  const std::string& devid, const std::string& agent,
+                                  const std::string& model, bool ok, const std::string& error,
+                                  long long duration_ms, const std::string& notes,
+                                  const std::string& actor, long long& run_id, std::string& err);
+    bool pluginIdePromptRuns(const std::string& stage, long long project_id, int page,
+                             int page_size, std::string& json_out);
+    bool pluginIdeJobCreate(long long project_id, long long owner_user_id,
+                            const std::string& owner_username, const std::string& target_json,
+                            const std::string& intent, const std::string& stages_json,
+                            long long& out_id, std::string& err);
+    bool pluginIdeJobUpdate(long long id, const std::string& status, const std::string& stage,
+                            const std::string& result_json, const std::string& error,
+                            long long finished_ms, std::string& err);
+    bool pluginIdeJobGet(long long id, std::string& json_out, bool& found);
+    bool pluginIdeJobList(long long project_id, int page, int page_size, std::string& json_out);
     // 开发者发布令牌（purpose=plugin_publish）：成员账号签发，仅显示一次明文。
     bool pluginDevTokenCreate(long long dev_id, long long user_id, const std::string& name,
                               long long expires_at_ms, const std::string& by,

@@ -1931,6 +1931,144 @@ bool generateFiles(const json& spec, const json& analysis, std::vector<File>& fi
     return true;
 }
 
+bool verifySpec(const json& spec, const json& analysis, const std::vector<File>& files,
+                json& issues, bool& ok) {
+    issues = json::array();
+    auto add = [&](const char* sev, const std::string& msg) {
+        issues.push_back(json{{"severity", sev}, {"message", msg}});
+    };
+    auto clampLine = [](const std::string& s) {
+        return s.size() > 160 ? s.substr(0, 160) : s;
+    };
+    (void)analysis;
+    if (!spec.is_object() || !spec.contains("plugin") || !spec["plugin"].is_object()) {
+        add("error", "spec 缺少 plugin");
+        ok = false;
+        return true;
+    }
+    const json& p = spec["plugin"];
+    std::string id = jstr(p, "id");
+    std::string kind = jstr(spec, "kind");
+    if (!pluginrepo::validId(id) || !pluginrepo::validKind(kind)) {
+        add("error", "插件 id 或 kind 不合法");
+        ok = false;
+        return true;
+    }
+    if (!spec.contains("ops") || !spec["ops"].is_array() || spec["ops"].empty()) {
+        add("error", "没有定义任何操作（ops 为空）");
+    }
+    if (files.empty()) {
+        add("error", "模板文件生成结果为空");
+    } else {
+        bool has_cpp = false, has_manifest = false, has_readme = false;
+        for (const auto& f : files) {
+            if (f.path.size() >= 4 && f.path.compare(f.path.size() - 4, 4, ".cpp") == 0)
+                has_cpp = true;
+            if (f.path.find("/plugin.json") != std::string::npos ||
+                f.path == "plugin.json")
+                has_manifest = true;
+            if (f.path.size() >= 9 && f.path.compare(f.path.size() - 9, 9, "README.md") == 0)
+                has_readme = true;
+        }
+        if (!has_cpp) add("error", "生成文件缺少插件源码 .cpp");
+        if (!has_manifest) add("error", "生成文件缺少 plugin.json");
+        if (!has_readme) add("warning", "生成文件缺少 README.md");
+    }
+    std::string source;
+    if (spec.contains("source") && spec["source"].is_string())
+        source = spec["source"].get<std::string>();
+    if (source.empty()) {
+        add("error", "源码为空（spec.source 缺失），请先开发实现");
+    } else {
+        if (source.size() > 256 * 1024) add("error", "源码超过 256KB 上限");
+        if (source.find("rt_plugin_entry") == std::string::npos)
+            add("error", "源码缺少 rt_plugin_entry 导出");
+        if (source.find("rt_plugin_free") == std::string::npos)
+            add("error", "源码缺少 rt_plugin_free 导出");
+        if (source.find("RT_PLUGIN_INVOKE") == std::string::npos &&
+            source.find("rt_plugin_invoke") == std::string::npos)
+            add("error", "源码缺少 rt_plugin_invoke / RT_PLUGIN_INVOKE 导出");
+        if (source.find("TODO") != std::string::npos)
+            add("error", "源码仍残留 TODO 占位，请实现完整逻辑");
+        if (source.find("未实现") != std::string::npos)
+            add("error", "源码仍残留“未实现”占位返回，请实现完整逻辑");
+
+        // include 白名单：只允许标准头与插件 SDK 头，阻止引用仓库内部实现。
+        static const std::set<std::string> kQuotedAllowed = {
+            "rt_plugin.h", "plugin_meta_generated.h", "rt_plugin_json.hpp",
+            "cpputil/json.hpp"};
+        static const std::set<std::string> kAngleAllowed = {
+            // C 标准头
+            "assert.h", "ctype.h", "errno.h", "float.h", "inttypes.h", "limits.h",
+            "locale.h", "math.h", "setjmp.h", "signal.h", "stdarg.h", "stddef.h",
+            "stdint.h", "stdio.h", "stdlib.h", "string.h", "time.h", "wchar.h",
+            "wctype.h", "stdbool.h", "stdalign.h", "stdnoreturn.h", "stdatomic.h",
+            "threads.h", "uchar.h", "complex.h", "fenv.h", "iso646.h", "tgmath.h",
+            // C++ 标准头
+            "algorithm", "array", "atomic", "bitset", "cassert", "cctype", "cerrno",
+            "cfloat", "chrono", "cinttypes", "climits", "clocale", "cmath",
+            "condition_variable", "csetjmp", "csignal", "cstdarg", "cstddef",
+            "cstdint", "cstdio", "cstdlib", "cstring", "ctime", "cwchar", "cwctype",
+            "deque", "exception", "fstream", "functional", "future", "initializer_list",
+            "iomanip", "ios", "iosfwd", "iostream", "istream", "iterator", "limits",
+            "list", "locale", "map", "memory", "mutex", "new", "numeric", "ostream",
+            "queue", "random", "ratio", "regex", "set", "sstream", "stack",
+            "stdexcept", "streambuf", "string", "system_error", "thread", "tuple",
+            "type_traits", "typeindex", "typeinfo", "unordered_map", "unordered_set",
+            "utility", "valarray", "vector", "cstdbool", "cstddef", "cstdint",
+            // POSIX 常用头
+            "unistd.h", "fcntl.h", "poll.h", "dirent.h", "pthread.h", "netdb.h",
+            "arpa/inet.h", "netinet/in.h", "sys/types.h", "sys/stat.h", "sys/wait.h",
+            "sys/socket.h", "sys/ioctl.h", "sys/utsname.h", "sys/time.h", "ifaddrs.h",
+            "termios.h", "syslog.h", "utime.h"};
+        size_t pos = 0;
+        while (pos < source.size()) {
+            size_t nl = source.find('\n', pos);
+            std::string line = source.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+            pos = nl == std::string::npos ? source.size() : nl + 1;
+            std::string t = trim(line);
+            if (t.rfind("#include", 0) != 0) continue;
+            size_t q1 = t.find('"');
+            size_t a1 = t.find('<');
+            if (q1 != std::string::npos) {
+                size_t q2 = t.find('"', q1 + 1);
+                if (q2 == std::string::npos) {
+                    add("error", "#include 格式不完整: " + clampLine(t));
+                    continue;
+                }
+                std::string inc = t.substr(q1 + 1, q2 - q1 - 1);
+                if (inc.find("..") != std::string::npos || (!inc.empty() && inc[0] == '/')) {
+                    add("error", "禁止 include 相对/绝对路径: " + inc);
+                } else if (!kQuotedAllowed.count(inc)) {
+                    add("error", "include 不在白名单内: " + inc +
+                                      "（仅允许 rt_plugin.h / plugin_meta_generated.h / "
+                                      "rt_plugin_json.hpp / cpputil/json.hpp）");
+                }
+            } else if (a1 != std::string::npos) {
+                size_t a2 = t.find('>', a1 + 1);
+                if (a2 == std::string::npos) {
+                    add("error", "#include 格式不完整: " + clampLine(t));
+                    continue;
+                }
+                std::string inc = t.substr(a1 + 1, a2 - a1 - 1);
+                if (inc.find("..") != std::string::npos || (!inc.empty() && inc[0] == '/')) {
+                    add("error", "禁止 include 相对/绝对路径: " + inc);
+                } else if (!kAngleAllowed.count(inc)) {
+                    add("error", "系统头文件不在白名单内: " + inc);
+                }
+            }
+        }
+    }
+    ok = true;
+    for (const auto& it : issues) {
+        if (it.is_object() && it.value("severity", std::string()) == "error") {
+            ok = false;
+            break;
+        }
+    }
+    return true;
+}
+
 bool packageProject(const std::string& plugin_id, const std::vector<File>& files,
                     std::string& tar_gz, std::string& filename, std::string& err) {
     if (!pluginrepo::validId(plugin_id)) {

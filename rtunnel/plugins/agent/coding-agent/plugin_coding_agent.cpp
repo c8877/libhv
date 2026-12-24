@@ -66,6 +66,18 @@ const char* kOps = R"JSON([
   "timeout_ms": 5000
  },
  {
+  "name": "install",
+  "title": "安装编程 Agent",
+  "write": true,
+  "timeout_ms": 120000
+ },
+ {
+  "name": "update",
+  "title": "更新编程 Agent",
+  "write": true,
+  "timeout_ms": 120000
+ },
+ {
   "name": "run",
   "title": "执行编程 Agent",
   "write": true,
@@ -95,19 +107,100 @@ const char* kUi = R"JSON({
     {
      "id": "probe",
      "type": "table",
-     "title": "可用编程 CLI",
-     "sub": "探测预设命令是否可执行与版本；刷新查看最新结果",
+     "title": "Agent 状态",
+     "sub": "查看 codebuddy / kimi / deepseek 等命令是否可用、版本与托管安装状态",
      "span": 2,
      "load": "probe",
      "data_path": "items",
      "empty": "没有配置任何 Agent",
      "columns": [
-      {"key": "agent", "label": "Agent", "width": 110},
-      {"key": "command", "label": "命令", "min_width": 150},
-      {"key": "model", "label": "模型", "min_width": 100},
-      {"key": "available", "label": "可用", "width": 76, "format": "bool"},
-      {"key": "resolved", "label": "解析路径", "min_width": 220},
-      {"key": "version", "label": "版本", "min_width": 120}
+      {"key": "agent", "label": "Agent", "width": 100},
+      {"key": "available", "label": "可用", "width": 70, "format": "bool"},
+      {"key": "version", "label": "探测版本", "min_width": 110},
+      {"key": "installed_version", "label": "已安装版本", "min_width": 110},
+      {"key": "managed", "label": "托管", "width": 68, "format": "bool"},
+      {"key": "command", "label": "命令", "min_width": 130},
+      {"key": "resolved", "label": "解析路径", "min_width": 200},
+      {"key": "install_package", "label": "安装包", "min_width": 180}
+     ]
+    },
+    {
+     "id": "install",
+     "type": "form",
+     "title": "安装编程 Agent",
+     "sub": "把 codebuddy / kimi / deepseek 安装到插件托管目录（无需 root）；安装完成后状态表会显示托管路径与版本",
+     "span": 2,
+     "write": true,
+     "submit": "install",
+     "submit_text": "安装",
+     "confirm": "确定在设备上安装所选编程 Agent 吗？会通过 npm 下载到插件数据目录。",
+     "show_result": true,
+     "result_title": "安装结果",
+     "result_path": "text",
+     "result_meta": [
+      {"key": "agent", "label": "Agent"},
+      {"key": "version", "label": "版本"},
+      {"key": "elapsed_ms", "label": "耗时", "format": "ms"}
+     ],
+     "fields": [
+      {
+       "key": "agent",
+       "label": "Agent",
+       "type": "select",
+       "required": true,
+       "default": "codebuddy",
+       "options": [
+        {"label": "codebuddy（codebuddy-code）", "value": "codebuddy"},
+        {"label": "kimi（kimi-code）", "value": "kimi"},
+        {"label": "deepseek（deepseek-harness / dsh）", "value": "deepseek"},
+        {"label": "custom（自定义安装命令）", "value": "custom"}
+       ],
+       "hint": "使用预设的 npm 包或「Agent 配置」里的 install_command 安装"
+      },
+      {
+       "key": "version",
+       "label": "版本",
+       "placeholder": "留空安装最新版本，如 1.2.3"
+      }
+     ]
+    },
+    {
+     "id": "update",
+     "type": "form",
+     "title": "更新编程 Agent",
+     "sub": "重新下载并替换托管目录中的命令，保留参数/模型/环境变量配置",
+     "span": 2,
+     "write": true,
+     "submit": "update",
+     "submit_text": "更新",
+     "confirm": "确定更新所选编程 Agent 吗？会重新安装并替换托管目录中的文件。",
+     "show_result": true,
+     "result_title": "更新结果",
+     "result_path": "text",
+     "result_meta": [
+      {"key": "agent", "label": "Agent"},
+      {"key": "version", "label": "版本"},
+      {"key": "elapsed_ms", "label": "耗时", "format": "ms"}
+     ],
+     "fields": [
+      {
+       "key": "agent",
+       "label": "Agent",
+       "type": "select",
+       "required": true,
+       "default": "codebuddy",
+       "options": [
+        {"label": "codebuddy（codebuddy-code）", "value": "codebuddy"},
+        {"label": "kimi（kimi-code）", "value": "kimi"},
+        {"label": "deepseek（deepseek-harness / dsh）", "value": "deepseek"},
+        {"label": "custom（自定义安装命令）", "value": "custom"}
+       ]
+      },
+      {
+       "key": "version",
+       "label": "版本",
+       "placeholder": "留空更新到最新版本，也可指定版本"
+      }
      ]
     },
     {
@@ -224,6 +317,25 @@ const char* kUi = R"JSON({
        "placeholder": "500..115000，默认 60000"
       },
       {
+       "key": "npm_package",
+       "label": "npm 安装包",
+       "placeholder": "如 @tencent-ai/codebuddy-code；留空保持原值",
+       "hint": "安装/更新时使用；内置预设已填好，可覆盖"
+      },
+      {
+       "key": "npm_bin",
+       "label": "可执行文件名",
+       "placeholder": "如 codebuddy-code；留空保持原值"
+      },
+      {
+       "key": "install_command",
+       "label": "自定义安装命令",
+       "type": "textarea",
+       "rows": 2,
+       "placeholder": "可选；支持 {prefix} {version} {package} 占位，如 sh /opt/install.sh {prefix}",
+       "hint": "填写后优先于 npm 安装；命令由管理员配置并直接执行"
+      },
+      {
        "key": "set_default",
        "label": "设为默认",
        "type": "switch",
@@ -242,9 +354,11 @@ const char* kUi = R"JSON({
      "data_path": "items",
      "empty": "没有配置",
      "columns": [
-      {"key": "agent", "label": "Agent", "width": 110},
+      {"key": "agent", "label": "Agent", "width": 100},
       {"key": "command", "label": "命令", "min_width": 170},
       {"key": "model", "label": "模型", "min_width": 100},
+      {"key": "installed_version", "label": "已安装版本", "min_width": 110},
+      {"key": "managed", "label": "托管", "width": 68, "format": "bool"},
       {"key": "timeout_ms", "label": "超时(ms)", "width": 96},
       {"key": "workdir", "label": "工作目录", "min_width": 130},
       {"key": "env_keys", "label": "环境变量键", "min_width": 130},
@@ -447,6 +561,14 @@ struct AgentCfg {
     std::map<std::string, std::string> env;
     std::string workdir;
     int timeout_ms = kDefaultTimeoutMs;
+    // 安装/更新元数据（schema=2，可选）：npm 包或管理员自定义安装命令
+    std::string npm_package;
+    std::string npm_bin;
+    std::string install_command;
+    bool managed = false;
+    std::string installed_version;
+    std::string installed_path;
+    long long installed_at = 0;
 };
 
 struct Config {
@@ -463,6 +585,8 @@ Config defaultConfig() {
         a.args = {"--print", "--output-format", "text", "--tools", "",
                   "--no-session-persistence", "--max-turns", "1", "{prompt}"};
         a.model_args = {"--model", "{model}"};
+        a.npm_package = "@tencent-ai/codebuddy-code";
+        a.npm_bin = "codebuddy-code";
         c.agents["codebuddy"] = a;
     }
     {
@@ -470,21 +594,18 @@ Config defaultConfig() {
         a.command = "kimi";
         a.args = {"--prompt", "{prompt}", "--output-format", "text"};
         a.model_args = {"--model", "{model}"};
+        a.npm_package = "@moonshot-ai/kimi-code";
+        a.npm_bin = "kimi";
         c.agents["kimi"] = a;
-    }
-    {
-        AgentCfg a;
-        a.command = "deepseek-harness";
-        a.args = {"-p", "{prompt}"};
-        a.model_args = {"--model", "{model}"};
-        c.agents["deepseek"] = a;
     }
     {
         AgentCfg a;
         a.command = "dsh";
         a.args = {"-p", "{prompt}"};
         a.model_args = {"--model", "{model}"};
-        c.agents["dsh"] = a;
+        a.npm_package = "@deepseek-ai/dsh";
+        a.npm_bin = "dsh";
+        c.agents["deepseek"] = a;
     }
     {
         AgentCfg a;
@@ -494,6 +615,33 @@ Config defaultConfig() {
         c.agents["custom"] = a;
     }
     return c;
+}
+
+// 常见别名归一：用户可能直接说 codebuddy-code / deepseek-harness / dsh
+std::string canonAgentName(const std::string& raw) {
+    std::string s = trimCopy(raw);
+    if (s == "codebuddy-code") return "codebuddy";
+    if (s == "deepseek-harness" || s == "dsh") return "deepseek";
+    return s;
+}
+
+std::string managedPrefix(const std::string& agent) {
+    if (g_data_dir.empty()) return std::string();
+    return g_data_dir + "/agents/" + agent;
+}
+
+std::string managedBinPath(const std::string& agent, const AgentCfg& a) {
+    std::string prefix = managedPrefix(agent);
+    if (prefix.empty()) return std::string();
+    std::string bin = trimCopy(a.npm_bin);
+    if (bin.empty()) {
+        std::string cmd = trimCopy(a.command);
+        size_t slash = cmd.find_last_of('/');
+        bin = slash == std::string::npos ? cmd : cmd.substr(slash + 1);
+    }
+    if (bin.empty() || bin.find('/') != std::string::npos || bin.find("..") != std::string::npos)
+        return std::string();
+    return prefix + "/node_modules/.bin/" + bin;
 }
 
 std::string configPath() {
@@ -720,6 +868,29 @@ bool parseAgentCfg(const json& j, AgentCfg& a, std::string& err) {
         if (v > kMaxTimeoutMs) v = kMaxTimeoutMs;
         a.timeout_ms = (int)v;
     }
+    auto parseStr = [&](const char* k, std::string& dst, size_t maxlen, bool allowControl) -> bool {
+        if (!j.contains(k)) return true;
+        if (!j[k].is_string()) {
+            err = std::string(k) + " 必须是字符串";
+            return false;
+        }
+        std::string v = trimCopy(j[k].get<std::string>());
+        if (v.size() > maxlen || (!allowControl && !controlFree(v))) {
+            err = std::string(k) + " 过长或包含控制字符";
+            return false;
+        }
+        dst = v;
+        return true;
+    };
+    if (!parseStr("npm_package", a.npm_package, 200, false)) return false;
+    if (!parseStr("npm_bin", a.npm_bin, 100, false)) return false;
+    if (!parseStr("install_command", a.install_command, 1000, false)) return false;
+    if (j.contains("managed") && j["managed"].is_boolean()) a.managed = j["managed"].get<bool>();
+    if (!parseStr("installed_version", a.installed_version, 120, false)) return false;
+    if (!parseStr("installed_path", a.installed_path, 300, false)) return false;
+    if (j.contains("installed_at") && j["installed_at"].is_number()) {
+        a.installed_at = (long long)j["installed_at"].get<double>();
+    }
     return true;
 }
 
@@ -831,7 +1002,7 @@ bool saveConfigLocked(const Config& cfg, std::string& err) {
         return false;
     }
     json j;
-    j["schema"] = 1;
+    j["schema"] = 2;
     j["default_agent"] = cfg.default_agent;
     j["max_output_bytes"] = (int)cfg.max_output_bytes;
     json agents = json::object();
@@ -847,6 +1018,13 @@ bool saveConfigLocked(const Config& cfg, std::string& err) {
         x["env"] = env;
         x["workdir"] = a.workdir;
         x["timeout_ms"] = a.timeout_ms;
+        if (!a.npm_package.empty()) x["npm_package"] = a.npm_package;
+        if (!a.npm_bin.empty()) x["npm_bin"] = a.npm_bin;
+        if (!a.install_command.empty()) x["install_command"] = a.install_command;
+        x["managed"] = a.managed;
+        if (!a.installed_version.empty()) x["installed_version"] = a.installed_version;
+        if (!a.installed_path.empty()) x["installed_path"] = a.installed_path;
+        if (a.installed_at > 0) x["installed_at"] = a.installed_at;
         agents[kv.first] = x;
     }
     j["agents"] = agents;
@@ -896,6 +1074,45 @@ bool resolveCommand(const std::string& cmd, const std::map<std::string, std::str
         pos = e + 1;
     }
     return false;
+}
+
+bool dirExists(const std::string& d) {
+    struct stat st;
+    return stat(d.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+// 合并环境变量并为托管 Agent 注入安装目录 bin 与常见 node 路径。
+std::map<std::string, std::string> agentEnv(const std::string& agent, const AgentCfg& a) {
+    std::map<std::string, std::string> env = effectiveEnv(a.env);
+    std::string prepend;
+    std::string prefix = managedPrefix(agent);
+    if (!prefix.empty()) {
+        std::string bindir = prefix + "/node_modules/.bin";
+        if (dirExists(bindir)) prepend += bindir + ":";
+    }
+    for (const char* d : {"/usr/local/lib/node_v24/bin", "/usr/local/bin"}) {
+        if (dirExists(d)) prepend += std::string(d) + ":";
+    }
+    if (!prepend.empty()) {
+        auto it = env.find("PATH");
+        std::string cur = it == env.end() ? std::string("/usr/bin:/bin") : it->second;
+        if (cur.compare(0, prepend.size(), prepend) != 0) env["PATH"] = prepend + cur;
+    }
+    return env;
+}
+
+bool resolveAgentCommand(const std::string& agent, const AgentCfg& a,
+                         std::map<std::string, std::string>& env, std::string& out) {
+    env = agentEnv(agent, a);
+    std::string mp = managedBinPath(agent, a);
+    if (!mp.empty()) {
+        struct stat st;
+        if (stat(mp.c_str(), &st) == 0 && S_ISREG(st.st_mode) && access(mp.c_str(), X_OK) == 0) {
+            out = mp;
+            return true;
+        }
+    }
+    return resolveCommand(a.command, env, out);
 }
 
 // fork + execve 运行进程组，并发读 stdout/stderr，超时杀整个进程组。
@@ -1098,6 +1315,17 @@ std::string contentFromOpenAi(const json& doc) {
     return std::string();
 }
 
+// CLI 包装输出（如 {type,result} / {content}）与模型直接输出的业务 JSON 要区分开：
+// 后者可能自带 content 字段（如 IDE 提示词提炼的 {summary,content}），不能把外层剥掉。
+bool looksLikeCliWrapper(const json& doc) {
+    if (!doc.is_object()) return false;
+    if (doc.size() <= 1) return true;
+    for (const char* k : {"type", "role", "id", "model", "object", "usage", "session_id", "subtype"}) {
+        if (doc.contains(k)) return true;
+    }
+    return false;
+}
+
 // 解析 CLI 输出：纯文本、单个 JSON、NDJSON（stream-json）与 OpenAI choices 形状。
 std::string extractCliText(const std::string& raw) {
     std::string s = trimCopy(stripAnsi(raw));
@@ -1107,13 +1335,16 @@ std::string extractCliText(const std::string& raw) {
         if (doc.is_object()) {
             std::string c = contentFromOpenAi(doc);
             if (!c.empty()) return c;
-            if (doc.contains("result") && doc["result"].is_string())
-                return doc["result"].get<std::string>();
-            if (doc.contains("content") && doc["content"].is_string())
-                return doc["content"].get<std::string>();
-            if (doc.contains("text") && doc["text"].is_string()) return doc["text"].get<std::string>();
-            if (doc.contains("message") && doc["message"].is_string())
-                return doc["message"].get<std::string>();
+            if (looksLikeCliWrapper(doc)) {
+                if (doc.contains("result") && doc["result"].is_string())
+                    return doc["result"].get<std::string>();
+                if (doc.contains("content") && doc["content"].is_string())
+                    return doc["content"].get<std::string>();
+                if (doc.contains("text") && doc["text"].is_string())
+                    return doc["text"].get<std::string>();
+                if (doc.contains("message") && doc["message"].is_string())
+                    return doc["message"].get<std::string>();
+            }
         } else if (doc.is_string()) {
             return doc.get<std::string>();
         }
@@ -1200,13 +1431,15 @@ json doAbout() {
     std::string path = configPath();
     std::string t;
     t += "在设备上执行编程 CLI，把输出解析为文本回复。\n";
-    t += "流程：先用「可用编程 CLI」的刷新（probe）查看命令是否可执行；在「Agent 配置」设置 "
-         "command / args / model_args / env（PATH、HOME 等）/ workdir / timeout_ms；"
-         "在「执行编程 Agent」直接测试。\n";
+    t += "流程：先用「Agent 状态」查看编码 Agent 是否可用与版本；在「安装编程 Agent」/「更新编程 Agent」"
+         "把 codebuddy / kimi / deepseek 安装到插件托管目录（npm --prefix，无需 root）；"
+         "在「Agent 配置」可改 command / args / model_args / env（PATH、HOME 等）/ workdir / timeout_ms / "
+         "npm_package / install_command；最后在「执行编程 Agent」直接测试。\n";
     t += "管理台 AI 助手：模型设置选择「Agent 插件」，填设备、插件 coding-agent、操作 run，"
          "保存后 AI 对话、表单辅助与插件 IDE 都会经这个插件调用。\n";
-    t += "默认预设：codebuddy（codebuddy-code）、kimi、deepseek（deepseek-harness）、"
-         "dsh、custom（命令留空待配置）。\n";
+    t += "默认预设：codebuddy（codebuddy-code / @tencent-ai/codebuddy-code）、"
+         "kimi（kimi-code / @moonshot-ai/kimi-code）、deepseek（deepseek-harness / dsh / "
+         "@deepseek-ai/dsh）、custom（自定义命令/安装命令）。\n";
     t += "参数占位：{prompt} 是提示词；模型非空时才追加 model_args（{model} 占位）。\n";
     t += "配置文件：" + (path.empty() ? std::string("（插件数据目录未初始化）") : path) + "\n";
     return okJson(json{{"text", t}});
@@ -1232,9 +1465,9 @@ json doProbe() {
     int avail = 0;
     for (const auto& kv : cfg.agents) {
         const AgentCfg& a = kv.second;
-        std::map<std::string, std::string> env = effectiveEnv(a.env);
+        std::map<std::string, std::string> env;
         std::string resolved;
-        bool ok = resolveCommand(a.command, env, resolved);
+        bool ok = resolveAgentCommand(kv.first, a, env, resolved);
         json it;
         it["agent"] = kv.first;
         it["command"] = a.command;
@@ -1244,13 +1477,17 @@ json doProbe() {
         it["available"] = ok;
         it["resolved"] = ok ? resolved : "";
         it["version"] = "";
+        it["managed"] = a.managed;
+        it["install_package"] = a.npm_package;
+        it["installed_version"] = a.installed_version;
+        it["installed_path"] = a.installed_path;
         if (ok) {
             ++avail;
             std::vector<std::string> vargs = {"--version"};
             std::string out, errout, rerr;
             int code = -1;
             bool tout = false, trunc = false;
-            bool rok = runProcess(resolved, vargs, a.env, "", 3000, out, errout, code, tout,
+            bool rok = runProcess(resolved, vargs, env, "", 3000, out, errout, code, tout,
                                   trunc, rerr);
             if (rok) {
                 it["version"] = firstLine(out.empty() ? errout : out, 120);
@@ -1295,6 +1532,13 @@ json doConfigGet() {
         it["env_keys"] = env_keys;
         it["args_preview"] = argsPreview(a.args);
         it["default"] = (kv.first == cfg.default_agent);
+        it["npm_package"] = a.npm_package;
+        it["npm_bin"] = a.npm_bin;
+        it["install_command"] = a.install_command;
+        it["managed"] = a.managed;
+        it["installed_version"] = a.installed_version;
+        it["installed_path"] = a.installed_path;
+        it["installed_at"] = a.installed_at;
         items.push_back(it);
     }
     json data;
@@ -1319,6 +1563,10 @@ json doConfigSet(const json& p) {
     Config cfg;
     std::string lerr;
     if (!loadConfigLocked(cfg, lerr)) return failJson(lerr);
+    if (cfg.agents.find(agent) == cfg.agents.end()) {
+        std::string canon = canonAgentName(agent);
+        if (cfg.agents.count(canon)) agent = canon;
+    }
     auto it = cfg.agents.find(agent);
     AgentCfg a;
     if (it != cfg.agents.end()) {
@@ -1389,6 +1637,29 @@ json doConfigSet(const json& p) {
         cfg.max_output_bytes = (size_t)max_out;
         any = true;
     }
+    if (!optStr(p, "npm_package", s, h, e)) return failJson(e);
+    if (h) {
+        s = trimCopy(s);
+        if (s.size() > 200 || !controlFree(s)) return failJson("npm_package 过长或包含控制字符");
+        a.npm_package = s;
+        any = true;
+    }
+    if (!optStr(p, "npm_bin", s, h, e)) return failJson(e);
+    if (h) {
+        s = trimCopy(s);
+        if (s.size() > 100 || !controlFree(s) || s.find('/') != std::string::npos)
+            return failJson("npm_bin 过长、含控制字符或路径分隔符");
+        a.npm_bin = s;
+        any = true;
+    }
+    if (!optStr(p, "install_command", s, h, e)) return failJson(e);
+    if (h) {
+        s = trimCopy(s);
+        if (s.size() > 1000 || !controlFree(s))
+            return failJson("install_command 过长或包含控制字符");
+        a.install_command = s;
+        any = true;
+    }
     if (!any) return failJson("没有可保存的字段");
 
     cfg.agents[agent] = a;
@@ -1405,6 +1676,180 @@ json doConfigSet(const json& p) {
     data["timeout_ms"] = a.timeout_ms;
     data["default_agent"] = cfg.default_agent;
     data["config_path"] = configPath();
+    return okJson(data);
+}
+
+std::string tailText(const std::string& out, const std::string& errout, size_t maxb) {
+    std::string t = stripAnsi(trimCopy(out + (out.empty() || errout.empty() ? "" : "\n") + errout));
+    return clampUtf8(t, maxb);
+}
+
+json doInstall(const json& p, bool is_update) {
+    std::string agent;
+    bool has = false;
+    std::string e;
+    if (!optStr(p, "agent", agent, has, e)) return failJson(e);
+    agent = trimCopy(agent);
+    if (!agentNameOk(agent)) return failJson("agent 名称不合法（1-32 位字母/数字/_/-）");
+    agent = canonAgentName(agent);
+    std::string version;
+    bool hv = false;
+    if (!optStr(p, "version", version, hv, e)) return failJson(e);
+    version = trimCopy(version);
+    if (version.size() > 64) return failJson("version 过长");
+    if (!version.empty()) {
+        for (unsigned char c : version) {
+            if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                  c == '.' || c == '-' || c == '_' || c == '+'))
+                return failJson("version 只能包含字母、数字、. - _ +");
+        }
+    }
+
+    Config cfg;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (!loadConfigLocked(cfg, e)) return failJson(e);
+    }
+    auto ait = cfg.agents.find(agent);
+    if (ait == cfg.agents.end()) {
+        std::string names;
+        for (const auto& kv : cfg.agents) {
+            if (!names.empty()) names += ", ";
+            names += kv.first;
+        }
+        return failJson("未知的 agent: " + clampUtf8(agent, 60) + "（可用：" + names + "）");
+    }
+    AgentCfg a = ait->second;
+    std::string prefix = managedPrefix(agent);
+    if (prefix.empty()) return failJson("插件数据目录未初始化，无法安装");
+    if (!ensureDirs(prefix)) return failJson("无法创建托管安装目录: " + clampUtf8(prefix, 200));
+
+    std::string pkg = trimCopy(a.npm_package);
+    std::string ver = version.empty() ? std::string("latest") : version;
+    std::string install_cmd = trimCopy(a.install_command);
+    std::string rendered;
+    if (!install_cmd.empty()) {
+        rendered = install_cmd;
+        replaceAll(rendered, "{prefix}", prefix);
+        replaceAll(rendered, "{version}", version);
+        replaceAll(rendered, "{package}", pkg);
+    } else {
+        if (pkg.empty())
+            return failJson("agent " + agent + " 没有配置 npm_package 或 install_command，无法安装");
+    }
+
+    std::map<std::string, std::string> env = agentEnv(agent, a);
+    std::string exe, args;
+    std::vector<std::string> argv;
+    if (!install_cmd.empty()) {
+        exe = "/bin/sh";
+        argv = {"-c", rendered};
+    } else {
+        std::string npm_exe;
+        if (!resolveCommand("npm", env, npm_exe)) {
+            for (const char* c : {"/usr/local/lib/node_v24/bin/npm", "/usr/local/bin/npm",
+                                  "/usr/bin/npm"}) {
+                struct stat st;
+                if (stat(c, &st) == 0 && S_ISREG(st.st_mode) && access(c, X_OK) == 0) {
+                    npm_exe = c;
+                    break;
+                }
+            }
+        }
+        if (npm_exe.empty())
+            return failJson("找不到 npm，无法安装（请在 env.PATH 中补上 node/npm 目录）");
+        exe = npm_exe;
+        std::string target = pkg + "@" + ver;
+        argv = {"install", "--prefix", prefix, "--no-fund", "--no-audit", "--loglevel=error", target};
+        args = target;
+    }
+
+    std::string out, errout, rerr;
+    int code = -1;
+    bool tout = false, trunc = false;
+    long long t0 = nowMs();
+    bool ok = runProcess(exe, argv, env, "", 110000, out, errout, code, tout, trunc, rerr);
+    long long elapsed = nowMs() - t0;
+    if (!ok) {
+        std::string detail = tailText(out, errout, 500);
+        return failJson(std::string(is_update ? "更新失败：" : "安装失败：") +
+                        (rerr.empty() ? std::string("命令执行失败") : rerr) +
+                        (detail.empty() ? "" : "；输出：" + detail));
+    }
+
+    // 安装后定位可执行文件：托管 bin 优先，其次 config 中 command
+    std::string resolved;
+    std::string mp = managedBinPath(agent, a);
+    struct stat st;
+    if (!mp.empty() && stat(mp.c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
+        access(mp.c_str(), X_OK) == 0) {
+        resolved = mp;
+    } else {
+        std::map<std::string, std::string> env2;
+        if (resolveAgentCommand(agent, a, env2, resolved)) {
+            env = env2;
+        } else {
+            resolved.clear();
+        }
+    }
+    if (resolved.empty())
+        return failJson("安装命令成功，但没有找到可执行文件（可执行文件名：npm_bin 或 command）");
+
+    std::string detected;
+    {
+        std::string vout, verr, vrerr;
+        int vcode = -1;
+        bool vtout = false, vtrunc = false;
+        if (runProcess(resolved, {"--version"}, env, "", 5000, vout, verr, vcode, vtout, vtrunc,
+                       vrerr)) {
+            detected = firstLine(vout.empty() ? verr : vout, 120);
+        } else if (!vout.empty()) {
+            detected = firstLine(vout, 120);
+        }
+    }
+    if (detected.empty() && !version.empty()) detected = version;
+
+    a.command = resolved;
+    a.managed = true;
+    a.installed_path = resolved;
+    a.installed_version = detected;
+    a.installed_at = nowMs();
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        Config latest;
+        std::string lerr;
+        if (loadConfigLocked(latest, lerr)) {
+            // 只回写安装相关字段，避免覆盖安装期间用户改的其他配置
+            auto lit = latest.agents.find(agent);
+            if (lit != latest.agents.end()) {
+                lit->second.command = resolved;
+                lit->second.managed = true;
+                lit->second.installed_path = resolved;
+                lit->second.installed_version = detected;
+                lit->second.installed_at = a.installed_at;
+                if (!saveConfigLocked(latest, lerr))
+                    return failJson("保存安装状态失败：" + lerr);
+            } else {
+                latest.agents[agent] = a;
+                if (!saveConfigLocked(latest, lerr))
+                    return failJson("保存安装状态失败：" + lerr);
+            }
+        } else {
+            return failJson("重新读取配置失败：" + lerr);
+        }
+    }
+
+    json data;
+    data["agent"] = agent;
+    data["action"] = is_update ? "update" : "install";
+    data["version"] = detected;
+    data["path"] = resolved;
+    data["package"] = pkg;
+    data["elapsed_ms"] = elapsed;
+    data["output"] = tailText(out, errout, 1000);
+    data["truncated"] = trunc;
+    data["text"] = (is_update ? "已更新 " : "已安装 ") + agent +
+                   (detected.empty() ? "" : " " + detected) + "（" + resolved + "）";
     return okJson(data);
 }
 
@@ -1453,18 +1898,18 @@ json doRun(const json& p) {
     if (timeout_ms < 500) timeout_ms = 500;
     if (timeout_ms > kMaxTimeoutMs) timeout_ms = kMaxTimeoutMs;
 
-    std::map<std::string, std::string> env = effectiveEnv(a.env);
+    std::map<std::string, std::string> env;
     std::string resolved;
-    if (!resolveCommand(a.command, env, resolved))
+    if (!resolveAgentCommand(agent, a, env, resolved))
         return failJson("找不到可执行的命令 " + clampUtf8(a.command, 120) + "（agent " + agent +
-                        "）：请检查 command 或配置 env.PATH");
+                        "）：请先安装（install/update）或检查 command 与 env.PATH");
 
     std::vector<std::string> args = buildArgs(a, prompt, model);
     std::string out, errout, rerr;
     int code = -1;
     bool tout = false, trunc_out = false;
     long long t0 = nowMs();
-    bool ok = runProcess(resolved, args, a.env, a.workdir, timeout_ms, out, errout, code, tout,
+    bool ok = runProcess(resolved, args, env, a.workdir, timeout_ms, out, errout, code, tout,
                          trunc_out, rerr);
     long long elapsed = nowMs() - t0;
     if (!ok) return failJson(rerr.empty() ? "CLI 执行失败" : rerr);
@@ -1537,6 +1982,8 @@ static json runPlugin(const std::string& name, const json& p) {
     if (name == "probe") return doProbe();
     if (name == "config_get") return doConfigGet();
     if (name == "config_set") return doConfigSet(p);
+    if (name == "install") return doInstall(p, false);
+    if (name == "update") return doInstall(p, true);
     if (name == "run") return doRun(p);
     return failJson("不支持的操作: " + name);
 }

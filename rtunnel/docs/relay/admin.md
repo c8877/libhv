@@ -497,8 +497,39 @@ API Key 只写 relay 本机 `<admin.db 同目录>/ai/<账号>.key`（0600），�
 编程 Agent 插件执行；不需要 API Key，要求设备在授权范围内且有 `device.plugin.read`（写操作另需插件声明的写权限）。
 超长提示词在 relay 侧自动 gzip 压缩后走 SYSOP 单帧（首字节 0x01），agent 解压后分发插件。
 
-设备端 `coding-agent` 插件（默认探测/执行 `codebuddy-code`、`kimi`、`deepseek-harness`、`dsh` 或自定义包装器）
-可在管理台「插件中心 → 发布与部署」上传并批量部署到设备；插件页签提供探测、配置与 `run` 表单。
+设备端 `coding-agent` 插件（1.1.0）可在管理台「插件中心 → 发布与部署」上传并批量部署到设备；
+插件页签提供状态表、安装、更新、探测、配置与 `run` 表单。默认托管预设有三个：
+`codebuddy`（`codebuddy-code` / `@tencent-ai/codebuddy-code`）、`kimi`（`kimi` / `@moonshot-ai/kimi-code`）与
+`deepseek`（命令 `dsh`，包 `@deepseek-ai/dsh`，同时把 `deepseek-harness`/`dsh` 归一为别名），外加 `custom`；
+ops 为 `about` / `probe` / `config_get` / `config_set` / `run` / `install` / `update`（后两者 write，超时 120s）。
+`install`/`update` 在设备上以运行用户执行：优先用 `install_command`（`/bin/sh -c`，支持 `{prefix}`/`{version}`/`{package}`
+占位），否则用 npm `install --prefix <插件数据目录>/agents/<agent>` 装到托管目录（无需 root）；
+成功后定位托管 bin、执行 `--version` 并回写 `command/managed/installed_version/installed_path/installed_at`，
+失败保留原配置并返回输出摘要。托管 bin 目录会自动 prepend 到该 Agent 子进程的 `PATH`；`config_set` 支持
+`command/args/model_args/model/env/workdir/timeout_ms/max_output_bytes/npm_package/npm_bin/install_command/set_default`。
+插件配置 `schema_version=2` 读写兼容旧的 schema 1。
+
+### 插件 IDE：设备编程 Agent 与智能开发流水线
+
+- 「插件中心 → 开发 → 插件 IDE」顶部新增「设备编程 Agent 与智能开发」卡片：选择目标设备（`GET /api/v1/plugin-ide/targets`
+  返回设备列表与各设备 coding-agent 的 probe/config_get 结果）、编程 Agent 类型（`codebuddy/kimi/deepseek/...`，不可用项禁用）
+  与可选模型；AI 辅助开发（`POST /api/v1/plugin-ide/ai`，含 `stage`）与提示词提炼会经所选设备上的编程 Agent 执行
+  （不占 relay 本机），带设备但缺 `agent` 返回 400，未选设备时回退到当前账号的全局模型配置（未配置 503）。
+- 提示词库（`plugin_ide_prompts` / `plugin_ide_prompt_runs`）：首次访问自动落库 6 个阶段（generate/develop/debug/
+  compile_fix/verify/iterate）内置提示词；抽屉支持列表（阶段/状态过滤、10 行分页）、新建/编辑、激活（同阶段唯一 active，
+  active 不可删除）、删除与运行记录；「AI 提炼」经设备 Agent 或全局模型生成新版本（草稿或立即激活），
+  记录 `source=ai`、`parent_id` 与运行统计。接口：GET/POST `prompts`、PATCH/DELETE `prompts/:id`、
+  POST `prompts/:id/activate`、GET `prompts/runs`、POST `prompts/iterate`。
+- 静态验证与真实编译：`POST /api/v1/plugin-ide/verify` 先检查 spec/source（导出符号、无 TODO/未实现、include 白名单、
+  README/插件元数据等），`compile:true` 时用内嵌 SDK 与 relay 本机 `g++` 真实编译 `.so` 并校验 ELF 架构/大小/SHA256。
+- 一键智能开发流水线（`POST /api/v1/plugin-ide/projects/:id/pipeline`，后台执行，`GET .../pipeline/:job_id` 轮询）：
+  阶段默认 `generate → skeleton → develop → verify → compile → package`，可加 `publish`/`deploy` 或通过 `stages` 裁剪；
+  `compile` 失败会进入 `compile_fix` 循环（`max_fix` 0..5，修复后重新验证/编译）；`package` 产出
+  `plugin.json schema=2 + README.md + lib<id>.so` 的 tar.gz；`publish` 复用仓库 commit 核心（需 `plugin.publish` 或
+  `plugin.write`、开发者归属、SemVer 不可覆盖、changelog 变化与 Ed25519 签名），`deploy` 复用部署核心创建批量任务
+  （仅 agent 插件、目标版本需已发布）。每阶段状态/耗时/详情写入 job（`stages` 顶层返回），同时写项目事件
+  `pipeline.start/ai.generate/.../project.publish/project.deploy/pipeline.done`，审计 `plugin.ide.pipeline`、
+  `plugin.commit`、`plugin.deploy`。流水线完成后自动刷新项目源码与产物。
 
 历史会话每轮自动落库、**永久保留**（只有手动删除才消失），按账号隔离；「历史」列出最近
 10 个，可往前翻、改名/删除，点开是完整对话（工具调用与确认卡都还原）。

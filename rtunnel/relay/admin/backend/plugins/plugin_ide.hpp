@@ -35,6 +35,11 @@ struct File {
 bool generateFiles(const nlohmann::json& spec, const nlohmann::json& analysis,
                    std::vector<File>& files, std::string& err);
 
+// 静态验证 spec 与生成文件（导出符号、TODO/未实现、include 白名单、占位返回等）。
+// issues 为 [{severity,message}]，ok 表示没有 error 级问题。
+bool verifySpec(const nlohmann::json& spec, const nlohmann::json& analysis,
+                const std::vector<File>& files, nlohmann::json& issues, bool& ok);
+
 // 打 tar.gz：根目录为 <id>/，返回字节与建议文件名。
 bool packageProject(const std::string& plugin_id, const std::vector<File>& files,
                     std::string& tar_gz, std::string& filename, std::string& err);

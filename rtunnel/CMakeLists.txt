@@ -129,6 +129,11 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_ide.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_ide_history.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/admin_db_plugin_ide.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/admin_db_plugin_ide_ai.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_ide_prompts.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_ide_ai.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_ide_compile.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_ide_pipeline.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/api_plugin_ide.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/api_relay_plugins.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/relay/plugin_host.cpp
@@ -270,6 +275,20 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RTUNNEL_AI_PRO
 rtunnel_embed_asset("${RTUNNEL_AI_PROMPT}" kAiPromptBlob
                     "${CMAKE_CURRENT_BINARY_DIR}/generated/ai_prompt_library_blob.hpp"
                     "relay/admin/backend/ai/prompt_library.md")
+
+# 插件 IDE 编译服务所需的 SDK 头文件：嵌入二进制，自更新后的 relay 也能独立编译插件。
+set(RTUNNEL_IDE_SDK_PLUGIN "${CMAKE_CURRENT_SOURCE_DIR}/plugin/rt_plugin.h")
+set(RTUNNEL_IDE_SDK_JSON "${CMAKE_CURRENT_SOURCE_DIR}/plugin/rt_plugin_json.hpp")
+set(RTUNNEL_IDE_SDK_NLOHMANN "${PROJECT_SOURCE_DIR}/cpputil/json.hpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RTUNNEL_IDE_SDK_PLUGIN}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RTUNNEL_IDE_SDK_JSON}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RTUNNEL_IDE_SDK_NLOHMANN}")
+rtunnel_embed_asset("${RTUNNEL_IDE_SDK_PLUGIN}" kIdeSdkRtPluginBlob
+                    "${CMAKE_CURRENT_BINARY_DIR}/generated/ide_sdk_rt_plugin.hpp" "plugin/rt_plugin.h")
+rtunnel_embed_asset("${RTUNNEL_IDE_SDK_JSON}" kIdeSdkRtPluginJsonBlob
+                    "${CMAKE_CURRENT_BINARY_DIR}/generated/ide_sdk_rt_plugin_json.hpp" "plugin/rt_plugin_json.hpp")
+rtunnel_embed_asset("${RTUNNEL_IDE_SDK_NLOHMANN}" kIdeSdkNlohmannJsonBlob
+                    "${CMAKE_CURRENT_BINARY_DIR}/generated/ide_sdk_nlohmann_json.hpp" "cpputil/json.hpp")
 
 # 独立 root helper 只编译运维实现；主 agent 的其它功能升级不改变兼容指纹。
 # helper 源码及所链接的 rtunnel_common 实现变更都需要 root 重装，不靠版本号/编译时间。

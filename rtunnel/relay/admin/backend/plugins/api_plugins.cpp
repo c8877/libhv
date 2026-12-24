@@ -8,6 +8,7 @@
 #include "core/hash_util.hpp"
 #include "device/proxy_util.hpp"
 #include "plugins/plugin_meta.hpp"
+#include "plugins/plugin_publish.hpp"
 #include "plugins/plugin_rank.hpp"
 #include "plugins/plugin_repo.hpp"
 #include "plugins/plugin_service.hpp"
@@ -115,6 +116,16 @@ bool writeFileBytes(const std::string& path, const std::string& data) {
 // 插件包上传：先落到 plugins/_incoming/<id>/，再由 /plugins/commit 收进版本目录。
 // 复用文件仓库的分片协议（?append=1&upload=..&offset=..、?finalize=1），但只允许写
 // 这个固定前缀，避免 plugin.write 变成任意文件写入。
+bool actorOwnsDevidIn(const AdminDeps& d, const AdminActor& a, const std::string& devid) {
+    if (devid.empty()) return false;
+    if (a.is_client) {
+        long long t = 0;
+        if (d.db == nullptr || !d.db->deviceTenant(devid, t) || t != a.tenant_id) return false;
+    }
+    if (a.super || a.all_devices) return true;
+    return a.devices.count(devid) > 0;
+}
+
 bool validPluginIncomingDir(const std::string& dir) {
     if (dir.size() > 64 || dir.find("..") != std::string::npos || !adminValidRepoPath(dir))
         return false;
@@ -501,13 +512,18 @@ void handlePluginRepoDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 // 上传落到 plugins/_incoming/<dir>，这里按开放平台标准校验元数据/文档/版本/归属，
 // 重新打包并签名后写仓库与 DB（默认 pending，具备审核权限或开发者 auto_publish 直发 published）。
-void handlePluginCommit(const AdminDeps& d, const HttpContextPtr& ctx) {
-    json req = reqBodyObj(ctx);
+namespace pluginpublish {
+
+bool commitCore(const AdminDeps& d, const AdminActor& actor, const json& req, json& resp,
+                int& status, std::string& err) {
+    resp = json::object();
+    status = HTTP_STATUS_OK;
+    err.clear();
     std::string kind = reqStr(req, "kind");
     if (kind.empty()) kind = "agent";
     if (!pluginrepo::validKind(kind)) {
-        apiBad(ctx, "kind 只能是 agent/relay/client");
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; err = "kind 只能是 agent/relay/client"; return false; }
+        return false;
     }
     std::string id = reqStr(req, "id");
     std::string version = reqStr(req, "version");
@@ -520,26 +536,25 @@ void handlePluginCommit(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string doc = reqStr(req, "doc");
     if (!pluginrepo::validId(id) || !pluginrepo::validVersion(version) ||
         !pluginrepo::validArch(arch)) {
-        apiBad(ctx, "id / 版本 / 架构不合法");
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; err = "id / 版本 / 架构不合法"; return false; }
+        return false;
     }
     if (dir.empty() || !validPluginIncomingDir(dir) ||
         dir.compare(0, std::string("plugins/_incoming/" + kind + "/").size(),
                     "plugins/_incoming/" + kind + "/") != 0) {
-        apiBad(ctx, "上传目录不合法（应为 plugins/_incoming/" + kind + "/<随机目录>）");
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; err = "上传目录不合法（应为 plugins/_incoming/" + kind + "/<随机目录>）"; return false; }
+        return false;
     }
     if (name.empty()) name = "lib" + id + ".so";
     if (name != "lib" + id + ".so" || name.find('/') != std::string::npos) {
-        apiBad(ctx, "插件文件名必须为 lib" + id + ".so");
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; err = "插件文件名必须为 lib" + id + ".so"; return false; }
+        return false;
     }
-    AdminActor actor = currentActorSnapshot();
-    const bool can_write = hasPermIn(d, "plugin.write");
-    const bool can_publish = hasPermIn(d, "plugin.publish");
+    const bool can_write = actorPermAllowed(actor, "plugin.write");
+    const bool can_publish = actorPermAllowed(actor, "plugin.publish");
     if (!can_write && !can_publish) {
-        apiError(ctx, HTTP_STATUS_FORBIDDEN, "forbidden");
-        return;
+        { status = HTTP_STATUS_FORBIDDEN; err = "forbidden"; return false; }
+        return false;
     }
 
     // 组装元数据（优先请求里的完整 plugin.json，缺省再回退顶层字段）
@@ -584,11 +599,11 @@ void handlePluginCommit(const AdminDeps& d, const HttpContextPtr& ctx) {
                 mj[0]["devkey"].is_string()) {
                 mf["publisher"] = mj[0]["devkey"].get<std::string>();
             } else if (mj.is_array() && mj.size() > 1) {
-                apiBad(ctx, "当前账号属于多个开发者，请用 --developer 指定 publisher（或 plugin.json 写明）");
-                return;
+                { status = HTTP_STATUS_BAD_REQUEST; err = "当前账号属于多个开发者，请用 --developer 指定 publisher（或 plugin.json 写明）"; return false; }
+                return false;
             } else {
-                apiBad(ctx, "缺少 publisher（开发者 devkey），且当前账号不属于任何开发者");
-                return;
+                { status = HTTP_STATUS_BAD_REQUEST; err = "缺少 publisher（开发者 devkey），且当前账号不属于任何开发者"; return false; }
+                return false;
             }
         }
     }
@@ -599,23 +614,23 @@ void handlePluginCommit(const AdminDeps& d, const HttpContextPtr& ctx) {
             mf["schema"] = 2;
     }
     if (mf.contains("id") && mf["id"].is_string() && mf["id"].get<std::string>() != id) {
-        apiBad(ctx, "plugin.json 的 id 与请求不一致");
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; err = "plugin.json 的 id 与请求不一致"; return false; }
+        return false;
     }
     if (mf.contains("kind") && mf["kind"].is_string() && mf["kind"].get<std::string>() != kind) {
-        apiBad(ctx, "plugin.json 的 kind 与请求不一致");
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; err = "plugin.json 的 kind 与请求不一致"; return false; }
+        return false;
     }
     if (mf.contains("version") && mf["version"].is_string() &&
         mf["version"].get<std::string>() != version) {
-        apiBad(ctx, "plugin.json 的 version 与请求不一致");
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; err = "plugin.json 的 version 与请求不一致"; return false; }
+        return false;
     }
     if (mf.contains("arch") && mf["arch"].is_string()) {
         const std::string mf_arch = mf["arch"].get<std::string>();
         if (mf_arch != arch && mf_arch != "all") {
-            apiBad(ctx, "plugin.json 的 arch 与请求不一致");
-            return;
+            { status = HTTP_STATUS_BAD_REQUEST; err = "plugin.json 的 arch 与请求不一致"; return false; }
+            return false;
         }
     }
     changelog = mf.contains("changelog") && mf["changelog"].is_string()
@@ -626,8 +641,8 @@ void handlePluginCommit(const AdminDeps& d, const HttpContextPtr& ctx) {
     // 类型/分类字典（只允许启用的条目）
     std::string tax_json;
     if (!d.db->pluginTaxonomyJson(tax_json)) {
-        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取插件字典失败");
-        return;
+        { status = HTTP_STATUS_INTERNAL_SERVER_ERROR; err = "读取插件字典失败"; return false; }
+        return false;
     }
     json tj = json::parse(tax_json, nullptr, false);
     pluginplatform::Taxonomy tax;
@@ -638,10 +653,9 @@ void handlePluginCommit(const AdminDeps& d, const HttpContextPtr& ctx) {
             if (c.is_object() && jboolOf(c, "enabled", true))
                 tax.cat_type[jstrOf(c, "key")] = jstrOf(c, "type_key");
     }
-    std::string err;
     if (!pluginplatform::prepareMeta(mf, tax, true, err)) {
-        apiBad(ctx, err);
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; /* err preserved */; return false; }
+        return false;
     }
     // 文档：请求带 doc，否则尝试从上传目录读取 README.md
     if (doc.empty()) {
@@ -655,47 +669,47 @@ void handlePluginCommit(const AdminDeps& d, const HttpContextPtr& ctx) {
                    (mf.contains("ops_json") && mf["ops_json"].is_string() &&
                     !mf["ops_json"].get<std::string>().empty());
     if (!pluginplatform::validateReadme(doc, has_ops, err)) {
-        apiBad(ctx, err);
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; /* err preserved */; return false; }
+        return false;
     }
 
     // 开发者归属/权限
     std::string publisher = mf.value("publisher", std::string());
     long long dev_id = 0;
     if (!d.db->pluginDevGetByDevkey(publisher, dev_id, err)) {
-        apiBad(ctx, err.empty() ? "开发者不存在" : err);
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; if (err.empty()) err = "开发者不存在"; return false; }
+        return false;
     }
     std::string dk, dname, dbio, dcontact, dhome, dstatus;
     long long downer = 0;
     int dverified = 0, dauto = 0;
     if (!d.db->pluginDevInfo(dev_id, dk, downer, dverified, dauto, dstatus, dname, dbio, dcontact,
                              dhome, err)) {
-        apiBad(ctx, err);
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; /* err preserved */; return false; }
+        return false;
     }
     if (dstatus != "active") {
-        apiError(ctx, HTTP_STATUS_FORBIDDEN, "开发者已停用，不能发布新版本");
-        return;
+        { status = HTTP_STATUS_FORBIDDEN; err = "开发者已停用，不能发布新版本"; return false; }
+        return false;
     }
     if (!can_write) {
         std::string mrole;
         d.db->pluginDevMemberRole(dev_id, actor.id, mrole, err);
         if (mrole.empty()) {
-            apiError(ctx, HTTP_STATUS_FORBIDDEN, "不能以该开发者身份发布（非旗下成员）");
-            return;
+            { status = HTTP_STATUS_FORBIDDEN; err = "不能以该开发者身份发布（非旗下成员）"; return false; }
+            return false;
         }
     }
     {
         long long owner = 0;
         bool exists = false;
         if (!d.db->pluginProfileOwner(kind, id, owner, exists)) {
-            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "查询插件归属失败");
-            return;
+            { status = HTTP_STATUS_INTERNAL_SERVER_ERROR; err = "查询插件归属失败"; return false; }
+            return false;
         }
         if (exists && owner > 0 && owner != dev_id) {
-            apiError(ctx, HTTP_STATUS_FORBIDDEN, "插件已归属其他开发者（publisher 不一致）");
-            return;
+            { status = HTTP_STATUS_FORBIDDEN; err = "插件已归属其他开发者（publisher 不一致）"; return false; }
+            return false;
         }
     }
 
@@ -704,39 +718,39 @@ void handlePluginCommit(const AdminDeps& d, const HttpContextPtr& ctx) {
     d.db->pluginVersionState(kind, id, version, arch, cur_state);
     bool repo_exists = pluginrepo::exists(d.cfg->file_dir, kind, id, version, arch);
     if (cur_state == "published" || cur_state == "unlisted" || cur_state == "deprecated") {
-        apiBad(ctx, "版本已发布且不可覆盖，请递增版本号: " + version);
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; err = "版本已发布且不可覆盖，请递增版本号: " + version; return false; }
+        return false;
     }
     if (cur_state.empty() && repo_exists) {
-        apiBad(ctx, "版本已存在，请递增版本号: " + version);
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; err = "版本已存在，请递增版本号: " + version; return false; }
+        return false;
     }
     std::string max_pub;
     d.db->pluginVersionMaxPublished(kind, id, max_pub);
     int cmp_max = max_pub.empty() ? 1 : pluginplatform::compareSemver(version, max_pub);
     if (!max_pub.empty() && cmp_max < 0) {
-        apiBad(ctx, "新版本号必须大于已发布最大版本 " + max_pub + ": " + version);
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; err = "新版本号必须大于已发布最大版本 " + max_pub + ": " + version; return false; }
+        return false;
     }
     // 同一版本允许按不同架构分别发布（多架构发布同一 SemVer）；仅新版本要求 changelog 变化。
     if (!max_pub.empty() && cmp_max > 0) {
         std::string prev_chg;
         d.db->pluginVersionMaxPublishedChangelog(kind, id, prev_chg);
         if (!prev_chg.empty() && prev_chg == changelog) {
-            apiBad(ctx, "changelog 不得与上一已发布版本完全相同");
-            return;
+            { status = HTTP_STATUS_BAD_REQUEST; err = "changelog 不得与上一已发布版本完全相同"; return false; }
+            return false;
         }
     }
     if (doc.size() > 256 * 1024) {
-        apiBad(ctx, "README.md 超过 256KB");
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; err = "README.md 超过 256KB"; return false; }
+        return false;
     }
 
     pluginrepo::Pkg p;
     if (!pluginrepo::commit(d.cfg->file_dir, kind, id, version, arch, dir, name,
                             label.empty() ? id : label, description, changelog, doc, mf, p, err)) {
-        apiBad(ctx, err.empty() ? "入库失败" : err);
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; if (err.empty()) err = "入库失败"; return false; }
+        return false;
     }
     // 签名：对 tar.gz 包原始字节 Ed25519 签名，写 plugin.sig
     std::string sig_rel;
@@ -751,32 +765,31 @@ void handlePluginCommit(const AdminDeps& d, const HttpContextPtr& ctx) {
         if (!adminRepoPath(d.cfg->file_dir, p.pkg_rel, pkg_abs) ||
             !readFileAll(pkg_abs, data, err, 40 * 1024 * 1024)) {
             pluginrepo::remove(d.cfg->file_dir, kind, id, version, arch, err);
-            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取插件包失败");
-            return;
+            { status = HTTP_STATUS_INTERNAL_SERVER_ERROR; err = "读取插件包失败"; return false; }
+            return false;
         }
         if (!pluginsign::signPackage(*d.cfg, data, sig_hex, err)) {
             pluginrepo::remove(d.cfg->file_dir, kind, id, version, arch, err);
-            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR,
-                     err.empty() ? "插件包签名失败" : err);
-            return;
+            { status = HTTP_STATUS_INTERNAL_SERVER_ERROR; if (err.empty()) err = "插件包签名失败"; return false; }
+            return false;
         }
         std::string sig_abs;
         if (!adminRepoPath(d.cfg->file_dir, sig_rel, sig_abs) ||
             !writeFileBytes(sig_abs, sig_hex)) {
             pluginrepo::remove(d.cfg->file_dir, kind, id, version, arch, err);
-            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "写入插件签名失败");
-            return;
+            { status = HTTP_STATUS_INTERNAL_SERVER_ERROR; err = "写入插件签名失败"; return false; }
+            return false;
         }
     }
     bool trusted_direct = dauto != 0 && pluginsvc::loadReviewMode(d) == "trusted";
-    bool direct = can_write || hasPermIn(d, "plugin.review") || trusted_direct;
+    bool direct = can_write || actorPermAllowed(actor, "plugin.review") || trusted_direct;
     std::string new_state = direct ? "published" : "pending";
     if (!d.db->pluginVersionSave(kind, id, version, arch, new_state, mf, changelog, p.sha256,
                                  p.pkg_sha256, sig_hex, p.size, p.pkg_size, actor.id, dev_id, err)) {
         std::string rerr;
         pluginrepo::remove(d.cfg->file_dir, kind, id, version, arch, rerr);
-        apiBad(ctx, err.empty() ? "保存插件版本失败" : err);
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; if (err.empty()) err = "保存插件版本失败"; return false; }
+        return false;
     }
     writeAudit(d, actor.username, "plugin.commit",
                "commit " + kind + "/" + id + " " + version + " " + arch + " publisher=" +
@@ -787,17 +800,20 @@ void handlePluginCommit(const AdminDeps& d, const HttpContextPtr& ctx) {
     data["type"] = mf.value("type", std::string());
     data["category"] = mf.value("category", std::string());
     data["developer_id"] = dev_id;
-    apiJson(ctx, json{{"ok", true}, {"state", new_state}, {"data", data}});
+    resp = json{{"ok", true}, {"state", new_state}, {"data", data}}; status = HTTP_STATUS_OK; err.clear(); return true;
 }
 
-void handlePluginDeploy(const AdminDeps& d, const HttpContextPtr& ctx) {
-    json req = reqBodyObj(ctx);
+bool deployCore(const AdminDeps& d, const AdminActor& actor, const json& req, json& resp,
+                int& status, std::string& err) {
+    resp = json::object();
+    status = HTTP_STATUS_OK;
+    err.clear();
     std::string action = reqStr(req, "action");
     std::string kind = reqStr(req, "kind");
     if (kind.empty()) kind = "agent";
     if (kind != "agent") {
-        apiBad(ctx, "只有 agent 插件支持设备批量部署；relay/client 请走本机插件入口");
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; err = "只有 agent 插件支持设备批量部署；relay/client 请走本机插件入口"; return false; }
+        return false;
     }
     std::string id = reqStr(req, "id");
     std::string version = reqStr(req, "version");
@@ -808,54 +824,53 @@ void handlePluginDeploy(const AdminDeps& d, const HttpContextPtr& ctx) {
     for (auto* a : kActions)
         if (action == a) ok_action = true;
     if (!ok_action) {
-        apiBad(ctx, "不支持的动作");
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; err = "不支持的动作"; return false; }
+        return false;
     }
     if (!pluginrepo::validId(id)) {
-        apiBad(ctx, "插件 id 不合法");
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; err = "插件 id 不合法"; return false; }
+        return false;
     }
     if (d.cfg->file_dir.empty()) {
-        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "文件仓库没配置");
-        return;
+        { status = HTTP_STATUS_INTERNAL_SERVER_ERROR; err = "文件仓库没配置"; return false; }
+        return false;
     }
 
     json devs = req.contains("devids") && req["devids"].is_array() ? req["devids"] : json::array();
     if (devs.empty()) {
-        apiBad(ctx, "devids 不能为空");
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; err = "devids 不能为空"; return false; }
+        return false;
     }
     if (devs.size() > 64) {
-        apiBad(ctx, "一次最多 64 台设备");
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; err = "一次最多 64 台设备"; return false; }
+        return false;
     }
 
     pluginrepo::Pkg pkg;
-    std::string err;
     bool with_file = (action == "install");
     if (with_file) {
         if (!pluginrepo::find(d.cfg->file_dir, "agent", id, version, arch, pkg, err)) {
-            apiBad(ctx, err);
-            return;
+            { status = HTTP_STATUS_BAD_REQUEST; /* err preserved */; return false; }
+            return false;
         }
         version = pkg.version;
         arch = pkg.arch;
     } else if (version.empty() && (action == "delete_version" || action == "activate")) {
-        apiBad(ctx, "该动作需要指定版本");
-        return;
+        { status = HTTP_STATUS_BAD_REQUEST; err = "该动作需要指定版本"; return false; }
+        return false;
     }
     if (with_file || !version.empty()) {
         pluginsvc::Catalog catalog;
         if (!pluginsvc::loadCatalog(d, catalog, err)) {
-            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err);
-            return;
+            { status = HTTP_STATUS_INTERNAL_SERVER_ERROR; /* err preserved */; return false; }
+            return false;
         }
         std::string vstate;
         d.db->pluginVersionState("agent", id, version, arch, vstate);
         if (with_file && vstate != "published" && vstate != "deprecated") {
-            apiBad(ctx, "插件版本未发布，不能部署（当前状态: " +
-                            (vstate.empty() ? std::string("未知") : vstate) + "）");
-            return;
+            { status = HTTP_STATUS_BAD_REQUEST; err = "插件版本未发布，不能部署（当前状态: " +
+                            (vstate.empty() ? std::string("未知") : vstate) + "）"; return false; }
+            return false;
         }
     }
 
@@ -866,7 +881,7 @@ void handlePluginDeploy(const AdminDeps& d, const HttpContextPtr& ctx) {
     for (auto& dv : devs) {
         if (!dv.is_string()) continue;
         std::string devid = dv.get<std::string>();
-        if (!ownsDevidIn(d, devid)) {
+        if (!actorOwnsDevidIn(d, actor, devid)) {
             skipped.push_back(json{{"devid", devid}, {"error", "forbidden"}});
             continue;
         }
@@ -887,12 +902,48 @@ void handlePluginDeploy(const AdminDeps& d, const HttpContextPtr& ctx) {
         }
         created++;
     }
-    writeAudit(d, currentActorSnapshot().username, "plugin.deploy",
+    writeAudit(d, actor.username, "plugin.deploy",
                "deploy " + action + " agent/" + id + " " + version + " batch=" + batch +
                    " devices=" + std::to_string(created));
-    ctx->send(json{{"ok", true},
-                   {"data", json{{"batch_id", batch}, {"created", created}, {"skipped", skipped}}}}
-                  .dump());
+    resp = json{{"ok", true},
+                {"data", json{{"batch_id", batch}, {"created", created}, {"skipped", skipped}}}};
+    status = HTTP_STATUS_OK;
+    err.clear();
+    return true;
+}
+
+} // namespace pluginpublish
+
+void handlePluginCommit(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor actor = currentActorSnapshot();
+    json resp;
+    int status = HTTP_STATUS_OK;
+    std::string err;
+    bool ok = pluginpublish::commitCore(d, actor, reqBodyObj(ctx), resp, status, err);
+    if (!ok) {
+        if (status == HTTP_STATUS_OK) status = HTTP_STATUS_BAD_REQUEST;
+        ctx->response->status_code = (http_status)status;
+        ctx->send(json{{"error", err.empty() ? std::string("commit failed") : err}}.dump());
+        return;
+    }
+    ctx->response->status_code = (http_status)status;
+    ctx->send(resp.dump());
+}
+
+void handlePluginDeploy(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor actor = currentActorSnapshot();
+    json resp;
+    int status = HTTP_STATUS_OK;
+    std::string err;
+    bool ok = pluginpublish::deployCore(d, actor, reqBodyObj(ctx), resp, status, err);
+    if (!ok) {
+        if (status == HTTP_STATUS_OK) status = HTTP_STATUS_BAD_REQUEST;
+        ctx->response->status_code = (http_status)status;
+        ctx->send(json{{"error", err.empty() ? std::string("deploy failed") : err}}.dump());
+        return;
+    }
+    ctx->response->status_code = (http_status)status;
+    ctx->send(resp.dump());
 }
 
 void handlePluginJobs(const AdminDeps& d, const HttpContextPtr& ctx) {
