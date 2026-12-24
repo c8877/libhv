@@ -191,6 +191,12 @@ def main():
         check("probe current_version parsed",
               pitem.get("current_version") == "9.9.9" and pitem.get("latest_version") == "",
               str(pitem)[:260])
+        pmodels = pitem.get("models") or []
+        check("probe returns model options",
+              len(pmodels) == 22 and
+              "deepseek-v4.1-flash" in [m.get("value") for m in pmodels if isinstance(m, dict)] and
+              all("label" in m and "value" in m for m in pmodels if isinstance(m, dict)),
+              str(pmodels)[:240])
 
         # 4b) 运行环境、单 Agent 版本、agent 过滤与可升级检查、页签 schema
         st, r = call_plugin(adm, "dev1", False, "coding-agent", "runtime", {})
@@ -205,13 +211,14 @@ def main():
         check("agent_status codebuddy",
               st == 200 and r.get("ok") is True and sd.get("agent") == "codebuddy" and
               sd.get("available") is True and sd.get("current_version") == "9.9.9" and
-              "node_version" in sd, str(sd)[:300])
+              "node_version" in sd and len(sd.get("models") or []) == 22, str(sd)[:300])
         st, r = call_plugin(adm, "dev1", False, "coding-agent", "probe",
                             {"agent": "custom", "check_updates": True})
         ci = ((r.get("data") or {}).get("items") or []) if isinstance(r, dict) else []
         check("probe agent filter + latest check",
               st == 200 and len(ci) == 1 and ci[0].get("agent") == "custom" and
-              ci[0].get("latest_version") == "" and "npm_package" in (ci[0].get("latest_error") or ""),
+              ci[0].get("latest_version") == "" and "npm_package" in (ci[0].get("latest_error") or "") and
+              ci[0].get("models") == [],
               str(ci)[:300])
         st, r = call_plugin(adm, "dev1", False, "coding-agent", "config_get", {"agent": "deepseek"})
         gi = ((r.get("data") or {}).get("items") or []) if isinstance(r, dict) else []

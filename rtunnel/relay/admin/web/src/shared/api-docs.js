@@ -2774,7 +2774,7 @@ export const DOCS = [
     params: [
       { name: 'devid', in: 'query', desc: '目标设备 ID；提供时返回该设备的编程 Agent 列表' },
     ],
-    note: '只返回当前账号有权限的设备；agents 含可用性、版本、命令、默认模型与安装包信息，probe 失败在 probe_error 说明',
+    note: '只返回当前账号有权限的设备；agents 含可用性、版本、命令、默认模型、可选模型列表 models（[{label,value}]，IDE 目标配置下拉用）与安装包信息，probe 失败在 probe_error 说明',
     curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/targets?devid=d843aee615cd"`,
   },
   {

@@ -111,6 +111,36 @@ const char* kOps = R"JSON([
  }
 ])JSON";
 
+json modelOptionList(const std::string& agent) {
+    auto opt = [](const std::string& value, const std::string& label) {
+        return json{{"label", label}, {"value", value}};
+    };
+    json arr = json::array();
+    if (agent == "codebuddy") {
+        const char* ids[] = {
+            "hy4std", "hy4.1-flash", "hy4.1-flash-paid", "deepseek-v4.1-flash",
+            "deepseek-v4-pro", "minimax-m4", "minimax-m4-highspeed", "qwen4-max",
+            "kimi-k3.2-flash", "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro",
+            "glm-5.4", "glm-5.3", "glm-5.3-flash", "step-5", "mimo-v2.6-pro",
+            "custom-local:auto", "custom-local:deepseek-v4.1-flash",
+            "custom-local:deepseek-v4-pro", "custom-local:minimax-m4",
+            "custom-local:kimi-k3.1-pro", "custom-local:glm-5.4"};
+        for (const char* id : ids) arr.push_back(opt(id, id));
+    } else if (agent == "kimi") {
+        arr.push_back(opt("deepseek/deepseek-flash", "DeepSeek V4.1 Flash（deepseek/deepseek-flash）"));
+        arr.push_back(opt("deepseek/deepseek-v4-flash", "DeepSeek V4 Flash（deepseek/deepseek-v4-flash）"));
+        arr.push_back(opt("deepseek/deepseek-v4-pro", "DeepSeek V4 Pro（deepseek/deepseek-v4-pro）"));
+        arr.push_back(opt("kimi-code/k3.1-pro-highspeed", "Kimi K3.1 Pro Highspeed（kimi-code/k3.1-pro-highspeed）"));
+        arr.push_back(opt("kimi-code/k3.1-pro", "Kimi K3.1 Pro（kimi-code/k3.1-pro）"));
+        arr.push_back(opt("kimi-code/k3", "Kimi K3（kimi-code/k3）"));
+        arr.push_back(opt("kimi-code/kimi-for-coding", "Kimi for Coding（kimi-code/kimi-for-coding）"));
+    } else if (agent == "deepseek") {
+        arr.push_back(opt("deepseek-flash", "DeepSeek V4.1 Flash（deepseek-flash）"));
+        arr.push_back(opt("deepseek-v4-pro", "DeepSeek V4 Pro（deepseek-v4-pro）"));
+    }
+    return arr;
+}
+
 std::string buildUiJson() {
     auto agentLabel = [](const std::string& agent) -> std::string {
         if (agent == "codebuddy") return "codebuddy（codebuddy-code）";
@@ -121,32 +151,7 @@ std::string buildUiJson() {
     auto opt = [](const std::string& value, const std::string& label) {
         return json{{"label", label}, {"value", value}};
     };
-    auto modelOptions = [&](const std::string& agent) {
-        json arr = json::array();
-        if (agent == "codebuddy") {
-            const char* ids[] = {
-                "hy4std", "hy4.1-flash", "hy4.1-flash-paid", "deepseek-v4.1-flash",
-                "deepseek-v4-pro", "minimax-m4", "minimax-m4-highspeed", "qwen4-max",
-                "kimi-k3.2-flash", "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro",
-                "glm-5.4", "glm-5.3", "glm-5.3-flash", "step-5", "mimo-v2.6-pro",
-                "custom-local:auto", "custom-local:deepseek-v4.1-flash",
-                "custom-local:deepseek-v4-pro", "custom-local:minimax-m4",
-                "custom-local:kimi-k3.1-pro", "custom-local:glm-5.4"};
-            for (const char* id : ids) arr.push_back(opt(id, id));
-        } else if (agent == "kimi") {
-            arr.push_back(opt("deepseek/deepseek-flash", "DeepSeek V4.1 Flash（deepseek/deepseek-flash）"));
-            arr.push_back(opt("deepseek/deepseek-v4-flash", "DeepSeek V4 Flash（deepseek/deepseek-v4-flash）"));
-            arr.push_back(opt("deepseek/deepseek-v4-pro", "DeepSeek V4 Pro（deepseek/deepseek-v4-pro）"));
-            arr.push_back(opt("kimi-code/k3.1-pro-highspeed", "Kimi K3.1 Pro Highspeed（kimi-code/k3.1-pro-highspeed）"));
-            arr.push_back(opt("kimi-code/k3.1-pro", "Kimi K3.1 Pro（kimi-code/k3.1-pro）"));
-            arr.push_back(opt("kimi-code/k3", "Kimi K3（kimi-code/k3）"));
-            arr.push_back(opt("kimi-code/kimi-for-coding", "Kimi for Coding（kimi-code/kimi-for-coding）"));
-        } else if (agent == "deepseek") {
-            arr.push_back(opt("deepseek-flash", "DeepSeek V4.1 Flash（deepseek-flash）"));
-            arr.push_back(opt("deepseek-v4-pro", "DeepSeek V4 Pro（deepseek-v4-pro）"));
-        }
-        return arr;
-    };
+    auto modelOptions = [&](const std::string& agent) { return modelOptionList(agent); };
     auto configFieldsFor = [&](const std::string& agent) {
         json fields = json::array();
         std::string keyHint, basePlaceholder, baseHint, modelHint, specHint, permHint;
@@ -2096,6 +2101,7 @@ json buildProbeItems(const Config& cfg, const std::string& only_agent, bool chec
         it["agent"] = kv.first;
         it["command"] = a.command;
         it["model"] = a.model;
+        it["models"] = modelOptionList(kv.first);
         it["timeout_ms"] = a.timeout_ms;
         it["default"] = (kv.first == cfg.default_agent);
         it["available"] = ok;

@@ -18,6 +18,7 @@
   工作目录、超时、npm 包/命令名/安装命令。
 - **运行环境与版本**：`runtime` 读取设备上的 Node/npm 版本与路径；`probe` 支持 `agent` 过滤与
   `check_updates`，返回各 Agent 的可用性、解析路径、当前版本、已安装版本、托管状态、安装包、
+  可选大模型清单（`models: [{label,value}]`，供插件 IDE 目标配置下拉）、
   可升级版本（`npm view <npm_package> version --json`，5 分钟内存缓存）与可升级判断；
   `agent_status` 取单个 Agent 的同一份版本信息并带上 Node 版本。
 - **界面**：外层用 `el-tabs` 按 Agent 分页（总览 / codebuddy / kimi / deepseek / custom），总览显示
@@ -51,7 +52,7 @@
 | op | 写 | 说明 |
 |---|---|---|
 | `about` | 否 | 使用说明与配置路径 |
-| `probe` | 否 | `{agent?, check_updates?}` 探测各 Agent 可用性、当前/已安装/可升级版本与托管状态 |
+| `probe` | 否 | `{agent?, check_updates?}` 探测各 Agent 可用性、当前/已安装/可升级版本、托管状态与可选模型 `models` |
 | `runtime` | 否 | 读取设备 Node/npm 版本与路径、默认 Agent 与配置路径 |
 | `agent_status` | 否 | `{agent?, check_updates?}` 读取单个 Agent 的版本/可升级版本与 Node 版本 |
 | `config_get` | 否 | `{agent?}` 当前配置总览（API Key 只显示状态、env 只显示键名；指定 agent 时返回 `current` 预填值） |

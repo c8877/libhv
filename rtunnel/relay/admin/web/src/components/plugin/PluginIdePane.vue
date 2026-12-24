@@ -103,7 +103,12 @@
           </el-select>
         </el-form-item>
         <el-form-item label="模型（可选）" class="target-item">
-          <el-input v-model="ideTarget.model" clearable placeholder="留空使用 Agent 默认模型" class="w-full" />
+          <el-select v-model="ideTarget.model" filterable clearable allow-create default-first-option
+                     :disabled="!ideTarget.devid" :loading="ideTarget.loading"
+                     :placeholder="modelPlaceholder" class="w-full">
+            <el-option v-for="m in (selectedAgentInfo && selectedAgentInfo.models) || []" :key="m.value"
+                       :label="m.label || m.value" :value="m.value" />
+          </el-select>
         </el-form-item>
         <el-form-item label=" " class="target-item target-refresh">
           <el-button :loading="ideTarget.loading" @click="loadIdeTargets(ideTarget.devid)">刷新设备/Agent</el-button>
@@ -1496,6 +1501,11 @@ function agentOptionLabel(ag) {
   const def = ag.default || ag.agent === ideTarget.default_agent ? ' · 默认' : ''
   return ag.agent + (ver ? ' · ' + ver : '') + (ag.available ? '' : '（不可用）') + def
 }
+const modelPlaceholder = computed(() =>
+  selectedAgentInfo.value && selectedAgentInfo.value.model
+    ? '留空或清除则使用已配置模型：' + selectedAgentInfo.value.model
+    : '留空使用 Agent 默认模型；可下拉选择或直接输入'
+)
 async function loadIdeTargets(devidArg) {
   const dv = typeof devidArg === 'string' ? devidArg : ideTarget.devid
   ideTarget.loading = true

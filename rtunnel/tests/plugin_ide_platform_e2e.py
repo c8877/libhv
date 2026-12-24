@@ -348,6 +348,16 @@ def main():
               (r.get("data") or {}).get("items") and
               next((x for x in r["data"]["items"] if x.get("agent") == "deepseek"), {}).get("available"),
               str(r.get("data"))[:300])
+        def _model_vals(item):
+            return [m.get("value") for m in (item.get("models") or []) if isinstance(m, dict)]
+        cb_models = _model_vals(pitems.get("codebuddy", {}))
+        km_models = _model_vals(pitems.get("kimi", {}))
+        ds_models = _model_vals(next((x for x in r["data"]["items"] if x.get("agent") == "deepseek"), {}))
+        check("probe returns models per agent",
+              len(cb_models) == 22 and "deepseek-v4.1-flash" in cb_models and
+              "kimi-code/k3.1-pro" in km_models and
+              ds_models == ["deepseek-flash", "deepseek-v4-pro"],
+              (cb_models[:4], km_models[:3], ds_models))
 
         # 2) targets：设备与设备上的编程 Agent
         st, js = adm.raw("GET", "/api/v1/plugin-ide/targets")
@@ -363,6 +373,13 @@ def main():
               (tags.get("codebuddy", {}).get("version") or ""), (st, str(td)[:360]))
         check("targets default agent codebuddy", td.get("default_agent") == "codebuddy",
               td.get("default_agent"))
+        def _tvals(agent):
+            return [m.get("value") for m in (tags.get(agent, {}).get("models") or []) if isinstance(m, dict)]
+        check("targets models pass through",
+              len(_tvals("codebuddy")) == 22 and "hy4std" in _tvals("codebuddy") and
+              "deepseek/deepseek-flash" in _tvals("kimi") and
+              _tvals("deepseek") == ["deepseek-flash", "deepseek-v4-pro"],
+              (_tvals("codebuddy")[:3], _tvals("kimi")[:3], _tvals("deepseek")))
 
         # 3) IDE AI 目标化（经设备 coding-agent）
         st, js = adm.raw("POST", "/api/v1/plugin-ide/ai", {

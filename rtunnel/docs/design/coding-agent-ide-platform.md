@@ -205,7 +205,8 @@ rtunnel-agent 插件宿主 → coding-agent 插件
      agent_type=agent, model=model），权限与归属仍由 `aiAgentPluginComplete` 按请求身份快照校验；
   2. 未带 `devid`：沿用全局 AI profile（兼容现有行为）。
 - `/api/v1/plugin-ide/targets?devid=xxx`：返回当前账号可见设备列表（devid/online/name）以及所选设备
-  coding-agent 的 Agent 列表（来自 `probe`/配置：name/available/version/model/command）。设备离线或
+  coding-agent 的 Agent 列表（来自 `probe`/配置：name/available/version/model/models/command；
+  `models` 为该 Agent 可选大模型 `[{label,value}]`，前端模型下拉用）。设备离线或
   插件不可用时仍返回设备列表并标记原因，前端提示。
 - 调用审计：`ai.agent.plugin` 记录 target 设备与 `coding-agent/run`；`plugin.ide.ai` 记录使用阶段与模型。
 
@@ -349,7 +350,7 @@ spec 约束摘要。
 1. **AI 辅助卡片**新增目标条（el-form inline）：
    - 设备 el-select（/api/v1/plugin-ide/targets 设备列表，显示在线状态）
    - Agent 类型 el-select（选中设备后加载该设备 coding-agent 的可用 Agent，显示版本/可用）
-   - 模型 el-input（可选，覆盖 Agent 默认模型）
+   - 模型 el-select（可选，filterable/clearable/allow-create，选项来自 targets 返回的 Agent `models`；清空则用 Agent 默认模型，切换 Agent 时重置为该 Agent 默认模型）
    - 选择状态保存在组件内存，调用 /plugin-ide/ai 时带 devid/agent/model。
 2. **一键智能开发**：
    - 按钮打开 el-dialog：需求摘要、目标（设备/Agent/模型）、架构（x86_64/armv7l）、

@@ -88,12 +88,124 @@ const h = require('../lib/harness')
     })
   })
 
+  // ---- 设备编程 Agent 目标配置：mock targets，验证模型下拉可选与切换 Agent 联动 ----
+  const MODEL_OPTS = {
+    codebuddy: ['hy4std', 'deepseek-v4.1-flash', 'deepseek-v4-pro', 'minimax-m4', 'glm-5.4'],
+    kimi: [
+      { value: 'deepseek/deepseek-flash', label: 'DeepSeek V4.1 Flash（deepseek/deepseek-flash）' },
+      { value: 'kimi-code/k3.1-pro', label: 'Kimi K3.1 Pro（kimi-code/k3.1-pro）' },
+    ],
+    deepseek: [
+      { value: 'deepseek-flash', label: 'DeepSeek V4.1 Flash（deepseek-flash）' },
+      { value: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro（deepseek-v4-pro）' },
+    ],
+  }
+  const mkModels = (agent) => (MODEL_OPTS[agent] || []).map((m) =>
+    typeof m === 'string' ? { value: m, label: m } : { value: m.value, label: m.label })
+  const DEFAULT_MODEL = { codebuddy: 'deepseek-v4.1-flash', kimi: 'kimi-code/k3.1-pro', deepseek: 'deepseek-flash', custom: '' }
+  const targetAgent = (agent, extra) => Object.assign({
+    agent, available: true, version: '1.0.0', installed_version: '1.0.0', managed: true,
+    command: agent + '-cli', resolved: '/usr/local/bin/' + agent + '-cli',
+    model: DEFAULT_MODEL[agent] || '', models: mkModels(agent),
+    default: agent === 'codebuddy', install_package: agent + '-pkg',
+  }, extra || {})
+  let targetsWithDev = 0
+  await p.route('**/api/v1/plugin-ide/targets**', async (route) => {
+    const u = new URL(route.request().url())
+    const devid = u.searchParams.get('devid') || ''
+    const devices = [
+      { devid: 'dev1', name: '测试设备', online: true, version: '1.6.253' },
+      { devid: 'dev2', name: '备用设备', online: false, version: '1.6.250' },
+    ]
+    if (!devid) {
+      return route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ ok: true, data: { devices, devid: '', agents: [], default_agent: '', probe_error: '' } }),
+      })
+    }
+    targetsWithDev++
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        ok: true,
+        data: {
+          devices, devid, default_agent: 'codebuddy', probe_error: '',
+          agents: [
+            targetAgent('codebuddy'),
+            targetAgent('kimi'),
+            targetAgent('deepseek'),
+            targetAgent('custom', { available: false, command: '/bin/sh', model: '', models: [] }),
+          ],
+        },
+      }),
+    })
+  })
+
   await p.goto(h.A + '/#/plugins?view=develop&sub=ide')
   await p.waitForSelector('.plugin-ide', { timeout: 25000 })
   await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
   await p.waitForTimeout(600)
   h.check('插件 IDE 页签可打开', p.url().includes('view=develop') && p.url().includes('sub=ide'), p.url())
   h.check('无只读提示（管理员可写）', (await p.locator('.ide-alert', { hasText: '当前账号没有' }).count()) === 0)
+
+  // ---- 设备编程 Agent 目标：模型下拉（不再自由文本） ----
+  const pipelineCard = p.locator('.ide-pipeline')
+  const targetItem = (label) => pipelineCard.locator('.target-item').filter({
+    has: p.locator('.el-form-item__label', { hasText: label }),
+  }).first()
+  const modelItem = targetItem('模型（可选）')
+  const waitDropdownClosed = () => p.waitForFunction(() => [...document.querySelectorAll('.el-select-dropdown')].every((d) => {
+    const rect = d.getBoundingClientRect()
+    return rect.width === 0 || rect.height === 0 || getComputedStyle(d).visibility === 'hidden'
+  }), null, { timeout: 5000 })
+  h.check('模型字段为下拉选择', (await modelItem.locator('.el-select').count()) === 1 &&
+    (await modelItem.locator('.el-select__wrapper').count()) === 1)
+  // 选设备 → 自动选中默认 codebuddy 并带入其默认模型
+  await targetItem('目标设备').locator('.el-select__wrapper').click()
+  await p.waitForSelector('.el-select-dropdown:visible .el-select-dropdown__item', { timeout: 5000 })
+  const devOpts = await p.locator('.el-select-dropdown:visible .el-select-dropdown__item').allInnerTexts()
+  h.check('设备下拉列出 mock 设备与在线状态',
+    devOpts.some((t) => t.includes('测试设备') && t.includes('在线')) &&
+    devOpts.some((t) => t.includes('备用设备') && t.includes('离线')), devOpts.join('|'))
+  await p.locator('.el-select-dropdown:visible .el-select-dropdown__item', { hasText: '测试设备' }).first().click()
+  await waitDropdownClosed()
+  await p.waitForFunction(() => {
+    const el = document.querySelector('.ide-pipeline')
+    return el && el.innerText.includes('deepseek-v4.1-flash')
+  }, null, { timeout: 10000 })
+  h.check('加载目标后默认 Agent 与模型带入', targetsWithDev >= 1 &&
+    (await targetItem('编程 Agent 类型').innerText()).includes('codebuddy') &&
+    (await modelItem.innerText()).includes('deepseek-v4.1-flash'),
+    await modelItem.innerText())
+  // 打开模型下拉：选项来自后端 models
+  await modelItem.locator('.el-select__wrapper').click()
+  await p.waitForSelector('.el-select-dropdown:visible .el-select-dropdown__item', { timeout: 5000 })
+  const codebuddyOpts = await p.locator('.el-select-dropdown:visible .el-select-dropdown__item').allInnerTexts()
+  h.check('模型下拉列出 Agent 可选模型', codebuddyOpts.length === MODEL_OPTS.codebuddy.length &&
+    codebuddyOpts.some((t) => t.includes('deepseek-v4.1-flash')) &&
+    codebuddyOpts.some((t) => t.includes('glm-5.4')), codebuddyOpts.join('|'))
+  await p.locator('.el-select-dropdown:visible .el-select-dropdown__item', { hasText: 'glm-5.4' }).first().click()
+  await waitDropdownClosed()
+  await p.waitForTimeout(200)
+  h.check('可下拉选择模型', (await modelItem.innerText()).includes('glm-5.4'), await modelItem.innerText())
+  // 切换 Agent 类型 → 模型重置为新 Agent 默认模型，下拉切换为新清单
+  await targetItem('编程 Agent 类型').locator('.el-select__wrapper').click()
+  await p.waitForSelector('.el-select-dropdown:visible .el-select-dropdown__item', { timeout: 5000 })
+  await p.locator('.el-select-dropdown:visible .el-select-dropdown__item', { hasText: 'kimi' }).first().click()
+  await waitDropdownClosed()
+  await p.waitForTimeout(300)
+  h.check('切换 Agent 后模型重置为该 Agent 默认模型',
+    (await modelItem.innerText()).includes('Kimi K3.1 Pro'), await modelItem.innerText())
+  await modelItem.locator('.el-select__wrapper').click()
+  await p.waitForSelector('.el-select-dropdown:visible .el-select-dropdown__item', { timeout: 5000 })
+  const kimiOpts = await p.locator('.el-select-dropdown:visible .el-select-dropdown__item').allInnerTexts()
+  h.check('切换 Agent 后模型下拉切换为新清单', kimiOpts.length === MODEL_OPTS.kimi.length &&
+    kimiOpts.some((t) => t.includes('DeepSeek V4.1 Flash')), kimiOpts.join('|'))
+  await p.locator('.el-select-dropdown:visible .el-select-dropdown__item', { hasText: 'DeepSeek V4.1 Flash' }).first().click()
+  await waitDropdownClosed()
+  await p.waitForTimeout(200)
+  h.check('kimi 下拉选择生效', (await modelItem.innerText()).includes('DeepSeek V4.1 Flash'),
+    await modelItem.innerText())
 
   // ---- AI 辅助开发卡片 ----
   const ideItem = (label) => p.locator('.ide-form .el-form-item').filter({

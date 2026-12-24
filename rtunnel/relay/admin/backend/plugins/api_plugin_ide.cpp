@@ -1021,6 +1021,8 @@ void handleIdeTargets(const AdminDeps& d, const HttpContextPtr& ctx) {
                 if (out.contains("items") && out["items"].is_array()) {
                     for (const auto& it : out["items"]) {
                         if (!it.is_object()) continue;
+                        json models = json::array();
+                        if (it.contains("models") && it["models"].is_array()) models = it["models"];
                         agents.push_back(json{
                             {"agent", js(it, "agent")},
                             {"available", jb(it, "available", false)},
@@ -1030,6 +1032,7 @@ void handleIdeTargets(const AdminDeps& d, const HttpContextPtr& ctx) {
                             {"command", js(it, "command")},
                             {"resolved", js(it, "resolved")},
                             {"model", js(it, "model")},
+                            {"models", models},
                             {"default", jb(it, "default", false)},
                             {"install_package", js(it, "install_package")}});
                     }
