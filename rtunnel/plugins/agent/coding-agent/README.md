@@ -14,15 +14,16 @@
   kimi 生成插件隔离的 `KIMI_CODE_HOME/config.toml`（provider+model+thinking.effort）与 `-y/--auto/--plan`，
   deepseek(dsh) 写入 `DEEPSEEK_API_KEY/DEEPSEEK_BASE_URL/DSH_PERMISSION_MODE` 并用 `--profile headless --patch`
   设置 `agent-default-model`（model/reasoningEffort）。
-- **高级配置**（折叠）：命令、参数模板（`{prompt}`/`{model}` 占位）、模型参数、环境变量、
-  工作目录、超时、npm 包/可执行文件名/安装命令。
+- **高级配置**：命令、参数模板（`{prompt}`/`{model}` 占位）、模型参数、环境变量、
+  工作目录、超时、npm 包/命令名/安装命令。
 - **运行环境与版本**：`runtime` 读取设备上的 Node/npm 版本与路径；`probe` 支持 `agent` 过滤与
   `check_updates`，返回各 Agent 的可用性、解析路径、当前版本、已安装版本、托管状态、安装包、
   可升级版本（`npm view <npm_package> version --json`，5 分钟内存缓存）与可升级判断；
   `agent_status` 取单个 Agent 的同一份版本信息并带上 Node 版本。
-- **界面**：用 `el-tabs` 按 Agent 分页（总览 / codebuddy / kimi / deepseek / custom），总览显示
-  Node/npm 与各 Agent 版本表；codebuddy / kimi / deepseek 统一为 `harness_chat` 会话工作台，
-  custom 保留命令/参数/默认模型配置表单。
+- **界面**：外层用 `el-tabs` 按 Agent 分页（总览 / codebuddy / kimi / deepseek / custom），总览显示
+  Node/npm 与各 Agent 版本表；每个 Agent 页签内再用二级 `el-tabs` 组织
+  「会话 / 版本与状态 / 安装 / 更新 / 高级配置」。codebuddy / kimi / deepseek 的会话为 `harness_chat` 会话工作台，
+  custom 的会话为测试表单，包装器配置与当前配置在高级配置。
 - **会话工作台（codebuddy / kimi / deepseek 通用）**：`harness_chat` 卡片呈现会话页面——左侧列出
   最近 100 个历史会话（标题/工作区/相对时间），中间消息流（user 文本与 assistant text 块），底部输入框带
   模型/规格/权限选择；右上角「配置」抽屉复用 config_get/config_set。点击历史会话调用 `session_get`

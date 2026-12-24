@@ -228,8 +228,50 @@ def main():
               st == 200 and schema.get("schema_version") == 6 and
               tids == ["overview", "codebuddy", "kimi", "deepseek", "custom"],
               (st, str(schema)[:260]))
+        def flatten_tab_cards(cards):
+            out = []
+            for c in cards or []:
+                if not isinstance(c, dict):
+                    continue
+                out.append(c)
+                if c.get("type") == "tabs":
+                    for t in c.get("tabs") or []:
+                        if isinstance(t, dict):
+                            out.extend(flatten_tab_cards(t.get("cards") or []))
+            return out
+
+        def section_ids(tab):
+            secs = []
+            for c in (tab or {}).get("cards") or []:
+                if isinstance(c, dict) and c.get("type") == "tabs":
+                    for t in c.get("tabs") or []:
+                        if isinstance(t, dict):
+                            secs.append((t.get("label"),
+                                         [x.get("id") for x in (t.get("cards") or []) if isinstance(x, dict)]))
+            return secs
+
+        WANT_SECS = ["会话", "版本与状态", "安装", "更新", "高级配置"]
+        for tid in ("codebuddy", "kimi", "deepseek", "custom"):
+            tab = next((t for t in (tc.get("tabs") or []) if t.get("id") == tid), {})
+            secs = section_ids(tab)
+            labels = [x[0] for x in secs]
+            by_label = {x[0]: x[1] for x in secs}
+            if tid == "custom":
+                ok = ("run_custom" in by_label.get("会话", []) and
+                      "status_custom" in by_label.get("版本与状态", []) and
+                      "install_custom" in by_label.get("安装", []) and
+                      "update_custom" in by_label.get("更新", []) and
+                      {"config_custom", "config_view_custom"} <= set(by_label.get("高级配置", [])))
+            else:
+                ok = (by_label.get("会话") == ["chat_" + tid] and
+                      by_label.get("版本与状态") == ["status_" + tid] and
+                      by_label.get("安装") == ["install_" + tid] and
+                      by_label.get("更新") == ["update_" + tid] and
+                      {"adv_" + tid, "config_view_" + tid} <= set(by_label.get("高级配置", [])))
+            check(tid + " tab groups sections with inner el-tabs",
+                  labels == WANT_SECS and ok, (labels, by_label))
         ds_tab = next((t for t in (tc.get("tabs") or []) if t.get("id") == "deepseek"), {})
-        ds_cards = {c.get("id"): c for c in (ds_tab.get("cards") or []) if isinstance(c, dict)}
+        ds_cards = {c.get("id"): c for c in flatten_tab_cards(ds_tab.get("cards"))}
         chat_card = ds_cards.get("chat_deepseek") or {}
         check("deepseek tab uses harness_chat session card",
               chat_card.get("type") == "harness_chat" and
@@ -239,7 +281,7 @@ def main():
               any(x.get("key") == "base_url" for x in (chat_card.get("config_fields") or [])),
               (list(ds_cards), str(chat_card)[:300]))
         cb_tab = next((t for t in (tc.get("tabs") or []) if t.get("id") == "codebuddy"), {})
-        cb_cards = {c.get("id"): c for c in (cb_tab.get("cards") or [])}
+        cb_cards = {c.get("id"): c for c in flatten_tab_cards(cb_tab.get("cards"))}
         cb_chat = cb_cards.get("chat_codebuddy") or {}
         cfg_keys = [f.get("key") for f in (cb_chat.get("config_fields") or []) if isinstance(f, dict)]
         check("schema model config fields",
@@ -249,7 +291,7 @@ def main():
                                           "context_window", "permission_mode", "clear_api_key")),
               (list(cb_cards), cfg_keys))
         km_tab = next((t for t in (tc.get("tabs") or []) if t.get("id") == "kimi"), {})
-        km_cards = {c.get("id"): c for c in (km_tab.get("cards") or [])}
+        km_cards = {c.get("id"): c for c in flatten_tab_cards(km_tab.get("cards"))}
         km_chat = km_cards.get("chat_kimi") or {}
         km_keys = [f.get("key") for f in (km_chat.get("config_fields") or []) if isinstance(f, dict)]
         check("kimi tab uses harness_chat session card",
@@ -261,8 +303,8 @@ def main():
               (list(km_cards), km_keys))
         adv_card = cb_cards.get("adv_codebuddy") or {}
         adv_keys = [f.get("key") for f in (adv_card.get("fields") or []) if isinstance(f, dict)]
-        check("schema advanced config collapsed",
-              adv_card.get("default_collapsed") is True and
+        check("schema advanced config fields",
+              adv_card.get("type") == "form" and adv_card.get("default_collapsed") is not True and
               all(k in adv_keys for k in ("command", "args", "model_args", "env", "timeout_ms")),
               (adv_card.get("default_collapsed"), adv_keys))
         ds_item = next((x for x in (gi or []) if x.get("agent") == "deepseek"), {})

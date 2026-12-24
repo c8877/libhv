@@ -280,12 +280,12 @@ std::string buildUiJson() {
         fields.push_back(json{{"key", "workdir"}, {"label", "工作目录"}, {"placeholder", "可留空；必须是已存在的目录"}});
         fields.push_back(json{{"key", "timeout_ms"}, {"label", "超时(ms)"}, {"type", "number"},
             {"min", 500}, {"max", 115000}, {"placeholder", "500..115000，默认 60000"}});
-        fields.push_back(json{{"key", "npm_package"}, {"label", "npm 安装包"},
+        fields.push_back(json{{"key", "npm_package"}, {"label", "npm 包"},
             {"placeholder", "如 @tencent-ai/codebuddy-code；留空保持原值"},
             {"hint", "安装/更新时使用；内置预设已填好，可覆盖"}});
-        fields.push_back(json{{"key", "npm_bin"}, {"label", "可执行文件名"},
+        fields.push_back(json{{"key", "npm_bin"}, {"label", "命令名"},
             {"placeholder", "如 codebuddy-code；留空保持原值"}});
-        fields.push_back(json{{"key", "install_command"}, {"label", "自定义安装命令"}, {"type", "textarea"}, {"rows", 2},
+        fields.push_back(json{{"key", "install_command"}, {"label", "安装命令"}, {"type", "textarea"}, {"rows", 2},
             {"placeholder", "可选；支持 {prefix} {version} {package} 占位，如 sh /opt/install.sh {prefix}"},
             {"hint", "填写后优先于 npm 安装；命令由管理员配置并直接执行"}});
         return fields;
@@ -460,12 +460,11 @@ std::string buildUiJson() {
                 {"empty_lead_cont", "直接输入继续这个历史会话，或从左侧切换其它会话。"}
             });
             cards.push_back(json{
-                {"id", "adv_" + agent}, {"type", "form"}, {"title", "高级配置（命令与运行参数）"},
+                {"id", "adv_" + agent}, {"type", "form"}, {"title", "命令与运行参数"},
                 {"sub", "一般无需修改；未填字段保持原值，env 只显示键名不回显值"},
                 {"span", 2}, {"write", true}, {"submit", "config_set"}, {"submit_text", "保存高级配置"},
                 {"show_result", true}, {"result_title", "保存结果"}, {"result_path", "text"},
                 {"params", json{{"agent", agent}}},
-                {"collapsible", true}, {"default_collapsed", true},
                 {"fields", advancedFields()}
             });
         }
@@ -513,15 +512,35 @@ std::string buildUiJson() {
             {"sub", "API Key 只显示状态不回显值；env 只显示键名；保存配置后自动刷新"}, {"span", 2},
             {"load", "config_get"}, {"load_params", json{{"agent", agent}}},
             {"data_path", "items"}, {"empty", "没有配置"},
-            {"collapsible", true}, {"default_collapsed", true},
             {"columns", cfgCols}
         });
-        tabs.push_back(json{{"id", agent}, {"label", agent}, {"cards", cards}});
+        // 每个 Agent 页签内再用二级 el-tabs 组织：会话 / 版本与状态 / 安装 / 更新 / 高级配置。
+        // custom 没有会话历史：测试表单归「会话」，包装器配置与当前配置表归「高级配置」。
+        json secChat = json::array(), secStatus = json::array(), secInstall = json::array();
+        json secUpdate = json::array(), secAdvanced = json::array();
+        for (auto& c : cards) {
+            std::string id = c.value("id", std::string());
+            if (id.rfind("chat_", 0) == 0 || id.rfind("run_", 0) == 0) secChat.push_back(c);
+            else if (id.rfind("status_", 0) == 0) secStatus.push_back(c);
+            else if (id.rfind("install_", 0) == 0) secInstall.push_back(c);
+            else if (id.rfind("update_", 0) == 0) secUpdate.push_back(c);
+            else secAdvanced.push_back(c);
+        }
+        json secTabs = json::array();
+        secTabs.push_back(json{{"id", "chat"}, {"label", "会话"}, {"cards", secChat}});
+        secTabs.push_back(json{{"id", "status"}, {"label", "版本与状态"}, {"cards", secStatus}});
+        secTabs.push_back(json{{"id", "install"}, {"label", "安装"}, {"cards", secInstall}});
+        secTabs.push_back(json{{"id", "update"}, {"label", "更新"}, {"cards", secUpdate}});
+        secTabs.push_back(json{{"id", "advanced"}, {"label", "高级配置"}, {"cards", secAdvanced}});
+        json sectionsCard = json{
+            {"id", "sections_" + agent}, {"type", "tabs"}, {"span", 2}, {"tabs", secTabs}
+        };
+        tabs.push_back(json{{"id", agent}, {"label", agent}, {"cards", json::array({sectionsCard})}});
     }
 
     json tabsCard = json{
         {"id", "agent_tabs"}, {"type", "tabs"}, {"title", "编程 Agent"},
-        {"sub", "按 Agent 分页管理安装、更新与会话工作台；各 Agent 支持最近 100 个历史会话切换续聊与配置抽屉；「总览」查看 Node 版本、各 Agent 版本与可升级版本"},
+        {"sub", "按 Agent 分页；每页内用二级页签组织会话 / 版本与状态 / 安装 / 更新 / 高级配置；「总览」查看 Node 版本、各 Agent 版本与可升级版本"},
         {"span", 2}, {"tabs", tabs}
     };
     json root;

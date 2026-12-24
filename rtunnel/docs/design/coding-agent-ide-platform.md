@@ -170,14 +170,13 @@ rtunnel-agent 插件宿主 → coding-agent 插件
 
 ### 4.5 界面（kUi schema_version=6）
 
-「编程 Agent」页签用 `el-tabs` 按 Agent 分页（总览 / codebuddy / kimi / deepseek / custom），
-每页保留版本与状态（kv）、安装/更新（form）、当前配置（table）与默认折叠的高级配置。
-codebuddy / kimi / deepseek 三页统一改为 `harness_chat` 会话工作台（custom 仍保留配置/测试表单）：
+「编程 Agent」页签外层用 `el-tabs` 按 Agent 分页（总览 / codebuddy / kimi / deepseek / custom），
+每个 Agent 页签内再用二级 `el-tabs` 组织五个分区：
+**会话 / 版本与状态 / 安装 / 更新 / 高级配置**。codebuddy / kimi / deepseek 的会话为 `harness_chat`
+会话工作台；custom 的测试表单归会话，包装器配置与当前配置归高级配置。
 
 1. **总览**：运行环境（Node/npm）与各 Agent 版本表（当前/已安装/可升级版本与安装包）。
-2. **版本与状态**（kv，load=agent_status）：当前版本 / 已安装版本 / 可升级版本 / Node 版本等。
-3. **安装/更新**（form, submit=install/update, write, confirm）：按 Agent 固定目标，version 留空为 latest。
-4. **会话工作台**（harness_chat，codebuddy / kimi / deepseek）：左侧最近 100 个历史会话（标题/工作区/相对时间），
+2. **会话**（harness_chat，codebuddy / kimi / deepseek）：左侧最近 100 个历史会话（标题/工作区/相对时间），
    点击通过 `session_get` 加载消息流；底部输入框可临时选择模型/规格/权限并发送，新会话直接 `run`，
    历史会话带 `session_id` 续聊（沿用会话录制时的 cwd）；右上角「配置」抽屉用 `config_fields`
    读写 `config_get`/`config_set`；品牌/产品名/占位与空态文案由卡片 schema 字段按 Agent 提供。
@@ -186,7 +185,11 @@ codebuddy / kimi / deepseek 三页统一改为 `harness_chat` 会话工作台（
      消息从尾部按块限量读取；运行时归一 `--output-format json` 并去掉 `--no-session-persistence`，`--resume` 续聊。
    - kimi：读取 `$KIMI_CODE_HOME`（或 `~/.kimi-code`）`state.json` 与 `agents/main/wire.jsonl`；
      `--output-format stream-json`，`--session` 续聊，`session.resume_hint` 取 session_id。
-5. **当前配置**（table, load=config_get）：显示当前模型、权限、版本等；高级配置卡片默认折叠。
+   - custom：会话分区为测试表单（run）。
+3. **版本与状态**（kv，load=agent_status）：当前版本 / 已安装版本 / 可升级版本 / Node 版本等。
+4. **安装 / 更新**（form, submit=install/update, write, confirm）：按 Agent 固定目标，version 留空为 latest。
+5. **高级配置**：命令与运行参数（form, submit=config_set，直接展开）与当前配置（table, load=config_get）：
+   显示当前模型、权限、版本等；custom 为包装器配置（命令/参数/默认模型）与当前配置表。
 
 所有卡片沿用既有 Element Plus 渲染器，不新增页内滚动；表格分页由 schema 渲染器统一处理。
 

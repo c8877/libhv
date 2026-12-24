@@ -3,7 +3,7 @@
   "id": "coding-agent",
   "kind": "agent",
   "name": "编程 Agent",
-  "version": "1.3.3",
+  "version": "1.3.5",
   "arch": "all",
   "description": "在设备上安装、更新、配置并执行编程 CLI（codebuddy-code / kimi / deepseek-harness(dsh) 或自定义包装器），供管理台 AI 助手与插件 IDE 经 agent-plugin provider 调用",
   "publisher": "official",
@@ -24,5 +24,5 @@
   "license": "BSD-3-Clause",
   "host_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "codebuddy / kimi / deepseek 三个页签统一为 harness_chat 会话工作台：最近 100 个历史会话、切换续聊与配置抽屉；sessions/session_get 支持 codebuddy jsonl（大文件尾部限量读取）与 kimi state.json/wire.jsonl；run 支持 codebuddy --resume/--output-format json、kimi --session/--output-format stream-json 新会话捕获 session_id，并统一返回 session_* 元数据"
+  "changelog": "编程 Agent 页签内用二级 el-tabs 组织：会话 / 版本与状态 / 安装 / 更新 / 高级配置；高级配置与当前配置直接展开，custom 测试归会话、包装器配置与当前配置归高级配置；精简高级配置字段标签"
 }
