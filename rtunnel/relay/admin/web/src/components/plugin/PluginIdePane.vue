@@ -91,7 +91,7 @@
             <el-option v-for="dv in ideTarget.devices" :key="dv.devid"
                        :label="(dv.name || dv.devid) + (dv.online ? '' : '（离线）')" :value="dv.devid">
               <span>{{ dv.name || dv.devid }}</span>
-              <span class="muted opt-meta">{{ dv.name ? dv.devid + ' · ' : '· ' }}{{ dv.online ? '在线' : '离线' }} · v{{ dv.version || '-' }}</span>
+              <span class="muted opt-meta">{{ dv.name ? ' · ' + dv.devid : '' }} · {{ dv.online ? '在线' : '离线' }} · v{{ dv.version || '-' }}</span>
             </el-option>
           </el-select>
         </el-form-item>
