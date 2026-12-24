@@ -61,6 +61,24 @@ const h = require('../lib/harness')
       titles)
     const forms = await pane().locator('.plg-card .el-form').count()
     h.check(`${ag} 表单渲染`, forms >= 3, forms)
+    if (ag !== 'custom') {
+      const cfgCard = cardOf('配置 ' + ag)
+      const labels = (await cfgCard.locator('.el-form-item__label').allInnerTexts()).map((x) => x.trim())
+      h.check(`${ag} 模型配置字段`,
+        ['API Key', 'API Base URL', '大模型', '编程 Agent 权限'].every((x) => labels.includes(x)),
+        labels)
+      const pw = await cfgCard.locator('input[type="password"]').count()
+      h.check(`${ag} API Key 为密码框`, pw >= 1, pw)
+      const advCard = cardOf('高级配置（命令与运行参数）')
+      h.check(`${ag} 高级配置卡片可折叠`, (await advCard.count()) === 1, '')
+      const advVisible = await advCard.locator('.plg-card-body:visible').count()
+      h.check(`${ag} 高级配置默认折叠`, advVisible === 0, advVisible)
+    } else {
+      const cfgCard = cardOf('配置 custom')
+      const labels = (await cfgCard.locator('.el-form-item__label').allInnerTexts()).map((x) => x.trim())
+      h.check('custom 保留命令/参数/默认模型字段',
+        ['命令', '参数模板', '默认模型', '设为默认'].every((x) => labels.includes(x)), labels)
+    }
     const errAlerts = await pane().locator('.plg-card .el-alert--error:visible').count()
     h.check(`${ag} 没有加载报错`, errAlerts === 0, errAlerts)
   }

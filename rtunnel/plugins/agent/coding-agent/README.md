@@ -8,7 +8,13 @@
 - **安装/更新**：`install` / `update` 通过 `npm --prefix <插件数据目录>/agents/<agent>` 安装到托管目录（无需 root），
   或执行管理员在配置里写的 `install_command`（支持 `{prefix}`/`{version}`/`{package}` 占位）；
   安装后自动定位可执行文件、执行 `--version` 并回写 command 与安装信息。
-- **可配置**：命令、参数模板（`{prompt}`/`{model}` 占位）、模型参数、默认模型、环境变量（含 PATH/HOME/API Key）、
+- **模型配置**：按 Agent 提供 API Key（密码框，保存后不回显，只返回是否已配置）、API Base URL、
+  大模型选择（下拉+可自定义输入）、模型规格（推理强度/上下文窗口）与编程 Agent 权限选择；
+  codebuddy 写入 `CODEBUDDY_API_KEY/CODEBUDDY_BASE_URL` 与 `--model/--effort/--context-window/--permission-mode`，
+  kimi 生成插件隔离的 `KIMI_CODE_HOME/config.toml`（provider+model+thinking.effort）与 `-y/--auto/--plan`，
+  deepseek(dsh) 写入 `DEEPSEEK_API_KEY/DEEPSEEK_BASE_URL/DSH_PERMISSION_MODE` 并用 `--profile headless --patch`
+  设置 `agent-default-model`（model/reasoningEffort）。
+- **高级配置**（折叠）：命令、参数模板（`{prompt}`/`{model}` 占位）、模型参数、环境变量、
   工作目录、超时、npm 包/可执行文件名/安装命令。
 - **运行环境与版本**：`runtime` 读取设备上的 Node/npm 版本与路径；`probe` 支持 `agent` 过滤与
   `check_updates`，返回各 Agent 的可用性、解析路径、当前版本、已安装版本、托管状态、安装包、
@@ -22,7 +28,8 @@
 
 - 运行用户是 `rtunnel`（agent 账号）；托管安装落在插件数据目录下，不需要 root。
 - `run` 提示词上限 256KB；单次输出默认上限 65536 字节（可在配置里调小）。
-- 配置存于插件数据目录 `config.json`（0600，schema=2），env 值不回显，只返回键名。
+- 配置存于插件数据目录 `config.json`（0600，schema=3），API Key 与 env 值不回显；
+  `config_get` 只返回 `api_key_status`（已配置/未配置）与 env 键名，`agent` 过滤时额外返回 `current` 供表单预填。
 
 ## op
 
@@ -32,8 +39,8 @@
 | `probe` | 否 | `{agent?, check_updates?}` 探测各 Agent 可用性、当前/已安装/可升级版本与托管状态 |
 | `runtime` | 否 | 读取设备 Node/npm 版本与路径、默认 Agent 与配置路径 |
 | `agent_status` | 否 | `{agent?, check_updates?}` 读取单个 Agent 的版本/可升级版本与 Node 版本 |
-| `config_get` | 否 | `{agent?}` 当前配置总览（env 只显示键名） |
-| `config_set` | 是 | 修改配置、env、超时、默认 Agent、npm 包/安装命令 |
+| `config_get` | 否 | `{agent?}` 当前配置总览（API Key 只显示状态、env 只显示键名；指定 agent 时返回 `current` 预填值） |
+| `config_set` | 是 | 模型配置（api_key/base_url/model/reasoning_effort/context_window/permission_mode/clear_api_key）与高级配置（command/args/model_args/env/workdir/timeout_ms/npm_*/install_command/set_default） |
 | `install` | 是 | `{agent, version?}` 安装到托管目录并写回命令 |
 | `update` | 是 | `{agent, version?}` 更新托管目录中的命令 |
 | `run` | 是 | `{prompt, agent?, model?, timeout_ms?}` 执行并返回 reply/text |

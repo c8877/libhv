@@ -308,7 +308,8 @@
                   <el-option v-for="o in optionsOf(c, f)" :key="o.value" :label="o.label" :value="o.value" />
                 </el-select>
                 <el-select v-else-if="f.type === 'select'" v-model="st(c).form[f.key]"
-                           :placeholder="f.placeholder || '请选择'" filterable clearable class="plg-field">
+                           :placeholder="f.placeholder || '请选择'" filterable clearable
+                           :allow-create="f.allow_create === true" default-first-option class="plg-field">
                   <el-option v-for="o in optionsOf(c, f)" :key="o.value" :label="o.label" :value="o.value" />
                 </el-select>
                 <el-switch v-else-if="f.type === 'switch'" v-model="st(c).form[f.key]" />
@@ -654,7 +655,8 @@
                 <el-option v-for="o in optionsOf(formDlg.card, f)" :key="o.value" :label="o.label" :value="o.value" />
               </el-select>
               <el-select v-else-if="f.type === 'select'" v-model="st(formDlg.card).form[f.key]"
-                         :placeholder="f.placeholder || '请选择'" filterable clearable class="plg-field">
+                         :placeholder="f.placeholder || '请选择'" filterable clearable
+                         :allow-create="f.allow_create === true" default-first-option class="plg-field">
                 <el-option v-for="o in optionsOf(formDlg.card, f)" :key="o.value" :label="o.label" :value="o.value" />
               </el-select>
               <el-switch v-else-if="f.type === 'switch'" v-model="st(formDlg.card).form[f.key]" />
@@ -1270,7 +1272,7 @@ async function runConsole(c, preset, validate) {
   }
   const params = {}
   for (const f of visibleFields(c)) {
-    if (s.form[f.key] !== undefined && s.form[f.key] !== '') params[f.key] = s.form[f.key]
+    if (s.form[f.key] !== undefined && (s.form[f.key] !== '' || f.send_empty === true)) params[f.key] = s.form[f.key]
   }
   Object.assign(params, resolve(c.params || {}, null, s.form))
   if (preset && preset.set) {
@@ -2740,7 +2742,7 @@ async function submitForm(c) {
   }
   const params = {}
   for (const f of visibleFields(c)) {
-    if (s.form[f.key] !== undefined && s.form[f.key] !== '') params[f.key] = s.form[f.key]
+    if (s.form[f.key] !== undefined && (s.form[f.key] !== '' || f.send_empty === true)) params[f.key] = s.form[f.key]
   }
   Object.assign(params, resolve(c.params, null, s.form))
   await submitParams(c, params, c.confirm)

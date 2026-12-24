@@ -138,7 +138,43 @@ def main():
         cb = next((x for x in data.get("items", []) if x.get("agent") == "codebuddy"), {})
         check("config_get reflects save", cb.get("timeout_ms") == 15000 and "FAKE_CFG" in (cb.get("env_keys") or ""),
               str(cb)[:300])
-        st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set", {"agent": "bad name"})
+
+        # 3b) 模型配置：API Key/Base URL/模型/规格/权限，密钥不回显
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set", {
+            "agent": "codebuddy", "api_key": "sk-e2e-secret-9527",
+            "base_url": "https://example.com/v1", "model": "hy4.1-flash",
+            "reasoning_effort": "high", "context_window": "400k",
+            "permission_mode": "acceptEdits", "clear_api_key": False})
+        check("config_set model options", st == 200 and r.get("ok") is True and
+              (r.get("data") or {}).get("model") == "hy4.1-flash" and
+              (r.get("data") or {}).get("permission_mode") == "acceptEdits",
+              (st, str(r)[:300]))
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "config_get", {"agent": "codebuddy"})
+        raw_get = json.dumps(r, ensure_ascii=False)
+        dcur = (r.get("data") or {}).get("current") or {}
+        ci = ((r.get("data") or {}).get("items") or [{}])[0]
+        check("config_get hides api key + returns current",
+              st == 200 and "sk-e2e-secret-9527" not in raw_get and
+              ci.get("api_key_set") is True and ci.get("api_key_status") == "已配置" and
+              ci.get("base_url") == "https://example.com/v1" and
+              ci.get("reasoning_effort") == "high" and ci.get("context_window") == "400k" and
+              ci.get("permission_mode") == "acceptEdits" and
+              dcur.get("model") == "hy4.1-flash" and dcur.get("permission_mode") == "acceptEdits",
+              (st, raw_get[:400]))
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set",
+                            {"agent": "codebuddy", "base_url": "ftp://bad"})
+        check("config_set rejects bad base_url", isinstance(r, dict) and r.get("ok") is False, str(r)[:200])
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set",
+                            {"agent": "deepseek", "permission_mode": "bogus"})
+        check("config_set rejects bad permission", isinstance(r, dict) and r.get("ok") is False, str(r)[:200])
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set",
+                            {"agent": "codebuddy", "clear_api_key": True})
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "config_get", {"agent": "codebuddy"})
+        ci2 = ((r.get("data") or {}).get("items") or [{}])[0]
+        check("config_set clears api key", st == 200 and ci2.get("api_key_set") is False and
+              ci2.get("api_key_status") == "未配置", str(ci2)[:260])
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set",
+                            {"agent": "bad name"})
         check("config_set rejects bad agent", isinstance(r, dict) and r.get("ok") is False,
               (st, str(r)[:200]))
 
@@ -190,6 +226,23 @@ def main():
               st == 200 and schema.get("schema_version") == 5 and
               tids == ["overview", "codebuddy", "kimi", "deepseek", "custom"],
               (st, str(schema)[:260]))
+        cb_tab = next((t for t in (tc.get("tabs") or []) if t.get("id") == "codebuddy"), {})
+        cb_cards = {c.get("id"): c for c in (cb_tab.get("cards") or [])}
+        cfg_card = cb_cards.get("config_codebuddy") or {}
+        cfg_keys = [f.get("key") for f in (cfg_card.get("fields") or []) if isinstance(f, dict)]
+        check("schema model config fields",
+              all(k in cfg_keys for k in ("api_key", "base_url", "model", "reasoning_effort",
+                                          "context_window", "permission_mode", "clear_api_key")),
+              cfg_keys)
+        adv_card = cb_cards.get("adv_codebuddy") or {}
+        adv_keys = [f.get("key") for f in (adv_card.get("fields") or []) if isinstance(f, dict)]
+        check("schema advanced config collapsed",
+              adv_card.get("default_collapsed") is True and
+              all(k in adv_keys for k in ("command", "args", "model_args", "env", "timeout_ms")),
+              (adv_card.get("default_collapsed"), adv_keys))
+        ds_item = next((x for x in (gi or []) if x.get("agent") == "deepseek"), {})
+        check("deepseek default preset headless",
+              "--profile headless" in (ds_item.get("args_preview") or ""), str(ds_item)[:200])
 
         # 5) run 基本执行 + model 参数
         st, r = call_plugin(adm, "dev1", True, "coding-agent", "run",
@@ -204,7 +257,72 @@ def main():
         except Exception:
             pass
         check("run passes model args", "--model" in args_text and "m-test" in args_text and
-              "--print" in args_text and "--no-session-persistence" in args_text, args_text[:300])
+              "--print" in args_text and "--no-session-persistence" in args_text and
+              "--permission-mode" in args_text and "acceptEdits" in args_text and
+              "--effort" in args_text and "high" in args_text and
+              "--context-window" in args_text and "400k" in args_text, args_text[-400:])
+
+        # 5b) deepseek(dsh)：--profile headless + --patch 模型/推理强度
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set", {
+            "agent": "deepseek", "command": fake, "model": "deepseek-v4-pro",
+            "reasoning_effort": "high", "permission_mode": "read-only",
+            "api_key": "sk-ds-e2e", "base_url": "https://api.deepseek.example"})
+        check("config_set deepseek model config", st == 200 and r.get("ok") is True,
+              (st, str(r)[:250]))
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "run",
+                            {"agent": "deepseek", "prompt": "deep check"})
+        rd = r.get("data") if isinstance(r, dict) else {}
+        check("deepseek run with patch", st == 200 and r.get("ok") is True and
+              rd.get("reply") == "ECHO:deep check" and rd.get("model") == "deepseek-v4-pro",
+              (st, str(r)[:300]))
+        try:
+            dl = open(cli_log).read().strip().splitlines()[-1]
+        except Exception:
+            dl = ""
+        check("deepseek args use headless + patch",
+              "'--profile', 'headless', '--patch'" in dl and "profile.patch.yml" in dl,
+              dl[:300])
+        patch_found = []
+        for root, _dirs, files in os.walk(TMP):
+            for fn in files:
+                if fn == "profile.patch.yml":
+                    patch_found.append(os.path.join(root, fn))
+        ptext = open(patch_found[0], encoding="utf-8").read() if patch_found else ""
+        check("deepseek patch has model/effort",
+              bool(patch_found) and "deepseek-v4-pro" in ptext and
+              'reasoningEffort: "high"' in ptext and "sk-ds-e2e" not in ptext,
+              ptext[:300])
+
+        # 5c) kimi：插件隔离 KIMI_CODE_HOME/config.toml + 权限参数
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set", {
+            "agent": "kimi", "command": fake, "args": ["{prompt}"],
+            "model": "deepseek/deepseek-flash", "reasoning_effort": "low",
+            "permission_mode": "auto", "api_key": "sk-kimi-e2e",
+            "base_url": "https://kimi.example/v1"})
+        check("config_set kimi model config", st == 200 and r.get("ok") is True,
+              (st, str(r)[:250]))
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "run",
+                            {"agent": "kimi", "prompt": "kimi check"})
+        rd = r.get("data") if isinstance(r, dict) else {}
+        check("kimi run with managed config", st == 200 and r.get("ok") is True and
+              rd.get("reply") == "ECHO:kimi check", (st, str(r)[:320]))
+        try:
+            kl = open(cli_log).read().strip().splitlines()[-1]
+        except Exception:
+            kl = ""
+        check("kimi args include model + permission",
+              "--model" in kl and "deepseek/deepseek-flash" in kl and "--auto" in kl, kl[:300])
+        kcfg = []
+        for root, _dirs, files in os.walk(TMP):
+            for fn in files:
+                if fn == "config.toml" and "kimi" in root:
+                    kcfg.append(os.path.join(root, fn))
+        ktext = open(kcfg[0], encoding="utf-8").read() if kcfg else ""
+        check("kimi generated config maps model/effort",
+              bool(kcfg) and 'default_model = "deepseek/deepseek-flash"' in ktext and
+              'model = "deepseek-flash"' in ktext and 'effort = "low"' in ktext and
+              'base_url = "https://kimi.example/v1"' in ktext and 'api_key = "sk-kimi-e2e"' in ktext,
+              ktext[:400])
 
         # 6) 长提示词（>32KB SYSOP 单帧，走 gzip 压缩/解压）
         big = "A" * 80000 + "TAIL"

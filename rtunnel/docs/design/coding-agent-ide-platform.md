@@ -91,11 +91,11 @@ rtunnel-agent 插件宿主 → coding-agent 插件
 - 安装后的可执行文件解析优先于系统 PATH：`<prefix>/node_modules/.bin/<npm_bin>`；同时把该 bin 目录加入
   该 Agent 运行时 `PATH` 前缀，保证 CLI 子进程也能找到自身依赖。
 
-### 4.2 配置模型（config.json schema=2，兼容 schema=1）
+### 4.2 配置模型（config.json schema=3，兼容 schema=1/2）
 
 ```json
 {
-  "schema": 2,
+  "schema": 3,
   "default_agent": "codebuddy",
   "max_output_bytes": 65536,
   "agents": {
@@ -104,6 +104,11 @@ rtunnel-agent 插件宿主 → coding-agent 插件
       "args": ["--print", "..."],
       "model_args": ["--model", "{model}"],
       "model": "custom-local:hy4flash",
+      "api_key": "（仅存盘，不回显）",
+      "base_url": "https://api.example.com/v1",
+      "reasoning_effort": "high",
+      "context_window": "400k",
+      "permission_mode": "acceptEdits",
       "env": {"PATH": "..."},
       "workdir": "/tmp",
       "timeout_ms": 115000,
@@ -122,6 +127,11 @@ rtunnel-agent 插件宿主 → coding-agent 插件
 - 新增字段均可选：`npm_package`（≤200）、`npm_bin`（≤100）、`install_command`（≤1000，可含
   `{prefix}`、`{version}`、`{package}` 占位）、`managed`、`installed_version`、`installed_path`、
   `installed_at`。`config_set` 可修改 `npm_package/npm_bin/install_command`，安装状态只由 install/update 写。
+- 模型配置字段：`api_key`/`base_url`/`reasoning_effort`/`context_window`/`permission_mode`（均可选，`api_key` 不回显、`config_get` 只返回 `api_key_status`）。
+  codebuddy 运行时写入 `CODEBUDDY_API_KEY/CODEBUDDY_BASE_URL` 与 `--model/--effort/--context-window/--permission-mode`；
+  kimi 填了 API Key/Base URL/推理强度时在 `<data>/agents/kimi/home/config.toml` 生成隔离配置（`KIMI_CODE_HOME`）并追加 `-y/--auto/--plan`；
+  dsh 写入 `DEEPSEEK_API_KEY/DEEPSEEK_BASE_URL/DSH_PERMISSION_MODE`，隔离 `DSH_HOME`，模型与推理强度写 `--patch` 的 `agent-default-model`；
+  默认参数改为 `--profile headless {prompt}`（v2 旧默认加载时自动迁移，不动用户自定义参数）。
 - 已有 `env` 仍按“配置覆盖进程环境”合并；安装状态不改变用户显式设置的 env（只在解析命令时自动补全
   managed bin 到 PATH）。
 
@@ -132,7 +142,7 @@ rtunnel-agent 插件宿主 → coding-agent 插件
 | `about` | 否 | 5000 | — | 使用说明（含安装/更新/配置/调用路径） |
 | `probe` | 否 | 20000 | — | 每个 Agent 的 available/resolved/version/installed_version/managed/install_package |
 | `config_get` | 否 | 5000 | — | 配置总览（env 只回键名），含安装字段 |
-| `config_set` | 是 | 5000 | agent, command, args, model_args, model, env, workdir, timeout_ms, max_output_bytes, set_default, npm_package, npm_bin, install_command | 保存配置（原子写 0600） |
+| `config_set` | 是 | 5000 | agent, api_key, clear_api_key, base_url, model, reasoning_effort, context_window, permission_mode, command, args, model_args, env, workdir, timeout_ms, max_output_bytes, set_default, npm_package, npm_bin, install_command | 保存配置（原子写 0600） |
 | `install` | 是 | 300000 | agent, version? | 未安装则安装；已安装则提示并可改用 update；返回版本/路径/输出摘要 |
 | `update` | 是 | 300000 | agent, version? | 重新安装最新/指定版本并原子更新配置中的命令路径 |
 | `run` | 是 | 120000 | prompt, agent?, model?, timeout_ms? | 执行 CLI，解析为文本 reply |
@@ -170,7 +180,8 @@ rtunnel-agent 插件宿主 → coding-agent 插件
    agent/version/elapsed_ms。
 4. **更新编程 Agent**（form, submit=update, write, confirm）：字段同安装，提示“会重新下载并替换托管目录”。
 5. **执行编程 Agent**（现有 run 表单）
-6. **Agent 配置**（现有 config_set 表单，新增 npm_package / npm_bin / install_command 字段）
+6. **Agent 配置**（form，load=config_get）：主表单为模型配置——API Key（密码框，不回显）、API Base URL、大模型（select + allow_create）、
+   模型规格（推理强度 / 上下文窗口）、编程 Agent 权限与默认 Agent；`高级配置（命令与运行参数）`（collapsible）保留 command/args/model_args/env/workdir/timeout/npm_*/install_command。
 7. **当前配置**（table, load=config_get）：新增 installed_version / managed 列。
 
 所有卡片沿用既有 Element Plus 渲染器，不新增页内滚动；表格分页由 schema 渲染器统一处理。

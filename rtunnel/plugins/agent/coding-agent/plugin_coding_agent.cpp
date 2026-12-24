@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <map>
 #include <mutex>
 #include <string>
@@ -105,29 +106,178 @@ std::string buildUiJson() {
         if (agent == "deepseek") return "deepseek（deepseek-harness / dsh）";
         return "custom（自定义）";
     };
-    json configFields = json::array();
-    configFields.push_back(json{{"key", "command"}, {"label", "命令"},
-        {"placeholder", "可执行文件名或绝对路径，如 codebuddy-code 或 /path/wrapper"}});
-    configFields.push_back(json{{"key", "args"}, {"label", "参数模板"}, {"type", "textarea"}, {"rows", 3},
-        {"placeholder", "JSON 数组，如 [\"--print\",\"{prompt}\"]；或每行一个参数"}});
-    configFields.push_back(json{{"key", "model_args"}, {"label", "模型参数"}, {"type", "textarea"}, {"rows", 2},
-        {"placeholder", "JSON 数组，如 [\"--model\",\"{model}\"]；模型为空时不追加"}});
-    configFields.push_back(json{{"key", "model"}, {"label", "默认模型"}, {"placeholder", "可留空"}});
-    configFields.push_back(json{{"key", "env"}, {"label", "环境变量"}, {"type", "textarea"}, {"rows", 3},
-        {"placeholder", "每行 KEY=VALUE，如 PATH=/usr/local/lib/node_v24/bin:/usr/bin:/bin"}});
-    configFields.push_back(json{{"key", "workdir"}, {"label", "工作目录"}, {"placeholder", "可留空；必须是已存在的目录"}});
-    configFields.push_back(json{{"key", "timeout_ms"}, {"label", "超时(ms)"}, {"type", "number"},
-        {"min", 500}, {"max", 115000}, {"placeholder", "500..115000，默认 60000"}});
-    configFields.push_back(json{{"key", "npm_package"}, {"label", "npm 安装包"},
-        {"placeholder", "如 @tencent-ai/codebuddy-code；留空保持原值"},
-        {"hint", "安装/更新时使用；内置预设已填好，可覆盖"}});
-    configFields.push_back(json{{"key", "npm_bin"}, {"label", "可执行文件名"},
-        {"placeholder", "如 codebuddy-code；留空保持原值"}});
-    configFields.push_back(json{{"key", "install_command"}, {"label", "自定义安装命令"}, {"type", "textarea"}, {"rows", 2},
-        {"placeholder", "可选；支持 {prefix} {version} {package} 占位，如 sh /opt/install.sh {prefix}"},
-        {"hint", "填写后优先于 npm 安装；命令由管理员配置并直接执行"}});
-    configFields.push_back(json{{"key", "set_default"}, {"label", "设为默认"}, {"type", "switch"},
-        {"default", false}, {"hint", "开启后 run 未指定 agent 时使用这个"}});
+    auto opt = [](const std::string& value, const std::string& label) {
+        return json{{"label", label}, {"value", value}};
+    };
+    auto modelOptions = [&](const std::string& agent) {
+        json arr = json::array();
+        if (agent == "codebuddy") {
+            const char* ids[] = {
+                "hy4std", "hy4.1-flash", "hy4.1-flash-paid", "deepseek-v4.1-flash",
+                "deepseek-v4-pro", "minimax-m4", "minimax-m4-highspeed", "qwen4-max",
+                "kimi-k3.2-flash", "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro",
+                "glm-5.4", "glm-5.3", "glm-5.3-flash", "step-5", "mimo-v2.6-pro",
+                "custom-local:auto", "custom-local:deepseek-v4.1-flash",
+                "custom-local:deepseek-v4-pro", "custom-local:minimax-m4",
+                "custom-local:kimi-k3.1-pro", "custom-local:glm-5.4"};
+            for (const char* id : ids) arr.push_back(opt(id, id));
+        } else if (agent == "kimi") {
+            arr.push_back(opt("deepseek/deepseek-flash", "DeepSeek V4.1 Flash（deepseek/deepseek-flash）"));
+            arr.push_back(opt("deepseek/deepseek-v4-flash", "DeepSeek V4 Flash（deepseek/deepseek-v4-flash）"));
+            arr.push_back(opt("deepseek/deepseek-v4-pro", "DeepSeek V4 Pro（deepseek/deepseek-v4-pro）"));
+            arr.push_back(opt("kimi-code/k3.1-pro-highspeed", "Kimi K3.1 Pro Highspeed（kimi-code/k3.1-pro-highspeed）"));
+            arr.push_back(opt("kimi-code/k3.1-pro", "Kimi K3.1 Pro（kimi-code/k3.1-pro）"));
+            arr.push_back(opt("kimi-code/k3", "Kimi K3（kimi-code/k3）"));
+            arr.push_back(opt("kimi-code/kimi-for-coding", "Kimi for Coding（kimi-code/kimi-for-coding）"));
+        } else if (agent == "deepseek") {
+            arr.push_back(opt("deepseek-flash", "DeepSeek V4.1 Flash（deepseek-flash）"));
+            arr.push_back(opt("deepseek-v4-pro", "DeepSeek V4 Pro（deepseek-v4-pro）"));
+        }
+        return arr;
+    };
+    auto configFieldsFor = [&](const std::string& agent) {
+        json fields = json::array();
+        std::string keyHint, basePlaceholder, baseHint, modelHint, specHint, permHint;
+        if (agent == "codebuddy") {
+            keyHint = "保存到设备插件数据目录（0600），运行时写入 CODEBUDDY_API_KEY；不回显密钥";
+            basePlaceholder = "如 https://api.example.com/v1；留空用 CLI 默认";
+            baseHint = "保存空值会清除地址；运行时写入 CODEBUDDY_BASE_URL";
+            modelHint = "运行时追加 --model <ID>；可下拉选择或直接输入自定义模型";
+            specHint = "推理强度映射到 --effort，上下文窗口映射到 --context-window";
+            permHint = "映射到 --permission-mode（仅规划、自动接受编辑、跳过权限检查等）";
+        } else if (agent == "kimi") {
+            keyHint = "保存到设备插件数据目录（0600），并生成插件隔离的 Kimi 配置（KIMI_CODE_HOME）；不回显密钥";
+            basePlaceholder = "默认 https://api.moonshot.cn/v1";
+            baseHint = "填写 API Key/模型后生成插件隔离配置；保存空值恢复默认地址";
+            modelHint = "运行时追加 --model <别名>；插件托管配置会映射为真实模型 ID";
+            specHint = "映射到 Kimi 配置 [thinking] effort（填写 API Key 后生效）";
+            permHint = "映射到 -y/--yolo（按需询问）、--auto（全部自动）或 --plan（仅规划）";
+        } else {
+            keyHint = "保存到设备插件数据目录（0600），运行时写入 DEEPSEEK_API_KEY；不回显密钥";
+            basePlaceholder = "默认 https://api.deepseek.com/anthropic";
+            baseHint = "运行时写入 DEEPSEEK_BASE_URL；保存空值恢复默认地址";
+            modelHint = "写入 dsh --patch 的 agent-default-model（dsh 没有 --model 参数）";
+            specHint = "推理强度写入 dsh patch 的 reasoningEffort（off/low/high/max）";
+            permHint = "映射到 DSH_PERMISSION_MODE（read-only/workspace-write/danger-full-access）";
+        }
+        fields.push_back(json{
+            {"key", "api_key"}, {"label", "API Key"}, {"type", "password"},
+            {"placeholder", "已配置时留空保持原值；未配置时填写新的 Key"}, {"hint", keyHint}
+        });
+        fields.push_back(json{
+            {"key", "base_url"}, {"label", "API Base URL"},
+            {"placeholder", basePlaceholder}, {"hint", baseHint}, {"send_empty", true}
+        });
+        json mopts = json::array();
+        mopts.push_back(opt("__default__", "（使用 CLI 默认）"));
+        for (const auto& o : modelOptions(agent)) mopts.push_back(o);
+        fields.push_back(json{
+            {"key", "model"}, {"label", "大模型"}, {"type", "select"},
+            {"allow_create", true}, {"options", mopts},
+            {"placeholder", "选择或输入模型 ID"}, {"hint", modelHint}
+        });
+        if (agent == "codebuddy") {
+            json eopts = json::array();
+            eopts.push_back(opt("__default__", "（使用 CLI 默认）"));
+            eopts.push_back(opt("minimal", "minimal（最快）"));
+            eopts.push_back(opt("low", "low（低）"));
+            eopts.push_back(opt("medium", "medium（中）"));
+            eopts.push_back(opt("high", "high（高）"));
+            eopts.push_back(opt("xhigh", "xhigh（很高）"));
+            eopts.push_back(opt("max", "max（最高）"));
+            fields.push_back(json{
+                {"key", "reasoning_effort"}, {"label", "推理强度"}, {"type", "select"},
+                {"options", eopts}, {"placeholder", "使用 CLI 默认"}, {"hint", specHint}
+            });
+            json copts = json::array();
+            copts.push_back(opt("__default__", "（使用 CLI 默认）"));
+            copts.push_back(opt("auto", "auto"));
+            copts.push_back(opt("default", "default"));
+            copts.push_back(opt("max", "max"));
+            copts.push_back(opt("400k", "400k"));
+            copts.push_back(opt("1m", "1m"));
+            fields.push_back(json{
+                {"key", "context_window"}, {"label", "上下文窗口"}, {"type", "select"},
+                {"allow_create", true}, {"options", copts},
+                {"placeholder", "默认/auto/max 或 token 数（如 400000、1m）"},
+                {"hint", "映射到 --context-window（可输入自定义 token 预算）"}
+            });
+        } else if (agent == "kimi") {
+            json eopts = json::array();
+            eopts.push_back(opt("__default__", "（使用 CLI 默认）"));
+            eopts.push_back(opt("low", "low（低）"));
+            eopts.push_back(opt("high", "high（高）"));
+            eopts.push_back(opt("max", "max（最高）"));
+            fields.push_back(json{
+                {"key", "reasoning_effort"}, {"label", "模型规格 / 推理强度"}, {"type", "select"},
+                {"options", eopts}, {"placeholder", "使用 CLI 默认"}, {"hint", specHint}
+            });
+        } else {
+            json eopts = json::array();
+            eopts.push_back(opt("__default__", "（使用 CLI 默认）"));
+            eopts.push_back(opt("off", "off（关闭思考）"));
+            eopts.push_back(opt("low", "low（低）"));
+            eopts.push_back(opt("high", "high（高）"));
+            eopts.push_back(opt("max", "max（最高）"));
+            fields.push_back(json{
+                {"key", "reasoning_effort"}, {"label", "模型规格 / 推理强度"}, {"type", "select"},
+                {"options", eopts}, {"placeholder", "使用 CLI 默认"}, {"hint", specHint}
+            });
+        }
+        json popts = json::array();
+        popts.push_back(opt("__default__", "默认（跟随 CLI）"));
+        if (agent == "codebuddy") {
+            popts.push_back(opt("acceptEdits", "自动接受编辑（acceptEdits）"));
+            popts.push_back(opt("plan", "仅规划 / 只读（plan）"));
+            popts.push_back(opt("dontAsk", "未授权直接拒绝（dontAsk）"));
+            popts.push_back(opt("bypassPermissions", "跳过权限检查（bypassPermissions）"));
+            popts.push_back(opt("auto", "自动模式（auto）"));
+        } else if (agent == "kimi") {
+            popts.push_back(opt("yolo", "按需询问（-y / --yolo）"));
+            popts.push_back(opt("auto", "全部自动（--auto）"));
+            popts.push_back(opt("plan", "仅规划（--plan）"));
+        } else {
+            popts.push_back(opt("read-only", "只读（read-only）"));
+            popts.push_back(opt("workspace-write", "工作区可写（workspace-write）"));
+            popts.push_back(opt("danger-full-access", "完全访问（danger-full-access）"));
+        }
+        fields.push_back(json{
+            {"key", "permission_mode"}, {"label", "编程 Agent 权限"}, {"type", "select"},
+            {"options", popts}, {"placeholder", "选择权限"}, {"hint", permHint}
+        });
+        fields.push_back(json{
+            {"key", "clear_api_key"}, {"label", "清除 API Key"}, {"type", "switch"},
+            {"default", false}, {"hint", "开启后清除已保存的 API Key（与上方新值同时提交时以清除为准）"}
+        });
+        fields.push_back(json{
+            {"key", "set_default"}, {"label", "设为默认 Agent"}, {"type", "switch"},
+            {"default", false}, {"hint", "开启后 run 未指定 agent 时使用这个"}
+        });
+        return fields;
+    };
+    auto advancedFields = [&]() {
+        json fields = json::array();
+        fields.push_back(json{{"key", "command"}, {"label", "命令"},
+            {"placeholder", "可执行文件名或绝对路径，如 codebuddy-code 或 /path/wrapper"}});
+        fields.push_back(json{{"key", "args"}, {"label", "参数模板"}, {"type", "textarea"}, {"rows", 3},
+            {"placeholder", "JSON 数组，如 [\"--print\",\"{prompt}\"]；或每行一个参数"}});
+        fields.push_back(json{{"key", "model_args"}, {"label", "模型参数"}, {"type", "textarea"}, {"rows", 2},
+            {"placeholder", "JSON 数组，如 [\"--model\",\"{model}\"]；模型为空时不追加"}});
+        fields.push_back(json{{"key", "env"}, {"label", "环境变量"}, {"type", "textarea"}, {"rows", 3},
+            {"placeholder", "每行 KEY=VALUE，如 PATH=/usr/local/lib/node_v24/bin:/usr/bin:/bin"}});
+        fields.push_back(json{{"key", "workdir"}, {"label", "工作目录"}, {"placeholder", "可留空；必须是已存在的目录"}});
+        fields.push_back(json{{"key", "timeout_ms"}, {"label", "超时(ms)"}, {"type", "number"},
+            {"min", 500}, {"max", 115000}, {"placeholder", "500..115000，默认 60000"}});
+        fields.push_back(json{{"key", "npm_package"}, {"label", "npm 安装包"},
+            {"placeholder", "如 @tencent-ai/codebuddy-code；留空保持原值"},
+            {"hint", "安装/更新时使用；内置预设已填好，可覆盖"}});
+        fields.push_back(json{{"key", "npm_bin"}, {"label", "可执行文件名"},
+            {"placeholder", "如 codebuddy-code；留空保持原值"}});
+        fields.push_back(json{{"key", "install_command"}, {"label", "自定义安装命令"}, {"type", "textarea"}, {"rows", 2},
+            {"placeholder", "可选；支持 {prefix} {version} {package} 占位，如 sh /opt/install.sh {prefix}"},
+            {"hint", "填写后优先于 npm 安装；命令由管理员配置并直接执行"}});
+        return fields;
+    };
 
     auto resultMeta = [](bool for_run) {
         json m = json::array();
@@ -228,19 +378,59 @@ std::string buildUiJson() {
             {"fields", updateFields}
         });
 
-        cards.push_back(json{
-            {"id", "config_" + agent}, {"type", "form"}, {"title", "配置 " + agent},
-            {"sub", "保存到插件数据目录 config.json（0600）；未填的字段保持原值"},
-            {"span", 2}, {"write", true}, {"submit", "config_set"}, {"submit_text", "保存配置"},
-            {"show_result", true}, {"result_title", "保存结果"}, {"result_path", "text"},
-            {"params", json{{"agent", agent}}}, {"fields", configFields}
-        });
+        if (agent == "custom") {
+            json fields = advancedFields();
+            fields.push_back(json{{"key", "model"}, {"label", "默认模型"}, {"placeholder", "可留空"}});
+            fields.push_back(json{{"key", "set_default"}, {"label", "设为默认"}, {"type", "switch"},
+                {"default", false}, {"hint", "开启后 run 未指定 agent 时使用这个"}});
+            cards.push_back(json{
+                {"id", "config_" + agent}, {"type", "form"}, {"title", "配置 " + agent},
+                {"sub", "自定义包装器：命令、参数、环境变量完全由管理员配置；保存到 config.json（0600），未填字段保持原值"},
+                {"span", 2}, {"write", true}, {"submit", "config_set"}, {"submit_text", "保存配置"},
+                {"show_result", true}, {"result_title", "保存结果"}, {"result_path", "text"},
+                {"params", json{{"agent", agent}}}, {"fields", fields}
+            });
+        } else {
+            json defaults = json{
+                {"model", "current.model"},
+                {"base_url", "current.base_url"},
+                {"reasoning_effort", "current.reasoning_effort"},
+                {"permission_mode", "current.permission_mode"}
+            };
+            if (agent == "codebuddy") defaults["context_window"] = "current.context_window";
+            cards.push_back(json{
+                {"id", "config_" + agent}, {"type", "form"}, {"title", "配置 " + agent},
+                {"sub", "模型配置：API Key、大模型、模型规格与编程 Agent 权限；保存到插件数据目录 config.json（0600），未填字段保持原值"},
+                {"span", 2}, {"write", true}, {"submit", "config_set"}, {"submit_text", "保存配置"},
+                {"show_result", true}, {"result_title", "保存结果"}, {"result_path", "text"},
+                {"params", json{{"agent", agent}}},
+                {"load", "config_get"}, {"load_params", json{{"agent", agent}}},
+                {"default_from", defaults},
+                {"fields", configFieldsFor(agent)}
+            });
+            cards.push_back(json{
+                {"id", "adv_" + agent}, {"type", "form"}, {"title", "高级配置（命令与运行参数）"},
+                {"sub", "一般无需修改；未填字段保持原值，env 只显示键名不回显值"},
+                {"span", 2}, {"write", true}, {"submit", "config_set"}, {"submit_text", "保存高级配置"},
+                {"show_result", true}, {"result_title", "保存结果"}, {"result_path", "text"},
+                {"params", json{{"agent", agent}}},
+                {"collapsible", true}, {"default_collapsed", true},
+                {"fields", advancedFields()}
+            });
+        }
 
         json runFields = json::array();
         runFields.push_back(json{{"key", "prompt"}, {"label", "提示词"}, {"type", "textarea"},
             {"rows", 5}, {"required", true}, {"placeholder", "要让编程 Agent 做什么"}});
-        runFields.push_back(json{{"key", "model"}, {"label", "模型"},
-            {"placeholder", "留空用配置默认/CLI 默认模型"}});
+        if (agent == "custom") {
+            runFields.push_back(json{{"key", "model"}, {"label", "模型"},
+                {"placeholder", "留空用配置默认/CLI 默认模型"}});
+        } else {
+            json ropts = modelOptions(agent);
+            runFields.push_back(json{{"key", "model"}, {"label", "模型"}, {"type", "select"},
+                {"allow_create", true}, {"options", ropts},
+                {"placeholder", "留空用配置默认/CLI 默认模型"}});
+        }
         runFields.push_back(json{{"key", "timeout_ms"}, {"label", "超时(ms)"}, {"type", "number"},
             {"min", 500}, {"max", 115000}, {"placeholder", "留空用配置默认（60000）"}});
         cards.push_back(json{
@@ -254,17 +444,20 @@ std::string buildUiJson() {
         });
 
         json cfgCols = json::array();
+        cfgCols.push_back(json{{"key", "model"}, {"label", "模型"}, {"min_width", 120}});
+        cfgCols.push_back(json{{"key", "api_key_status"}, {"label", "API Key"}, {"width", 88}});
+        cfgCols.push_back(json{{"key", "base_url"}, {"label", "Base URL"}, {"min_width", 150}});
+        cfgCols.push_back(json{{"key", "reasoning_effort"}, {"label", "规格/强度"}, {"width", 96}});
+        cfgCols.push_back(json{{"key", "context_window"}, {"label", "上下文窗口"}, {"width", 100}});
+        cfgCols.push_back(json{{"key", "permission_mode"}, {"label", "权限"}, {"min_width", 110}});
         cfgCols.push_back(json{{"key", "command"}, {"label", "命令"}, {"min_width", 170}});
-        cfgCols.push_back(json{{"key", "model"}, {"label", "模型"}, {"min_width", 100}});
         cfgCols.push_back(json{{"key", "installed_version"}, {"label", "已安装版本"}, {"min_width", 110}});
         cfgCols.push_back(json{{"key", "managed"}, {"label", "托管"}, {"width", 68}, {"format", "bool"}});
-        cfgCols.push_back(json{{"key", "timeout_ms"}, {"label", "超时(ms)"}, {"width", 96}});
-        cfgCols.push_back(json{{"key", "workdir"}, {"label", "工作目录"}, {"min_width", 130}});
         cfgCols.push_back(json{{"key", "env_keys"}, {"label", "环境变量键"}, {"min_width", 130}});
         cfgCols.push_back(json{{"key", "default"}, {"label", "默认"}, {"width", 72}, {"format", "bool"}});
         cards.push_back(json{
             {"id", "config_view_" + agent}, {"type", "table"}, {"title", "当前配置"},
-            {"sub", "env 只显示键名不回显值；保存配置后自动刷新"}, {"span", 2},
+            {"sub", "API Key 只显示状态不回显值；env 只显示键名；保存配置后自动刷新"}, {"span", 2},
             {"load", "config_get"}, {"load_params", json{{"agent", agent}}},
             {"data_path", "items"}, {"empty", "没有配置"},
             {"collapsible", true}, {"default_collapsed", true},
@@ -275,7 +468,7 @@ std::string buildUiJson() {
 
     json tabsCard = json{
         {"id", "agent_tabs"}, {"type", "tabs"}, {"title", "编程 Agent"},
-        {"sub", "按 Agent 分页管理安装、更新、配置与测试；「总览」查看 Node 版本、各 Agent 版本与可升级版本"},
+        {"sub", "按 Agent 分页管理安装、更新、模型配置与测试；「总览」查看 Node 版本、各 Agent 版本与可升级版本"},
         {"span", 2}, {"tabs", tabs}
     };
     json root;
@@ -484,6 +677,12 @@ struct AgentCfg {
     std::map<std::string, std::string> env;
     std::string workdir;
     int timeout_ms = kDefaultTimeoutMs;
+    // 模型配置（供界面按 API Key / 模型 / 规格 / 权限选择；存 config.json 0600）
+    std::string api_key;         // 敏感：config_get 只返回是否已配置与末位提示
+    std::string base_url;
+    std::string reasoning_effort; // codebuddy --effort / kimi thinking.effort / dsh reasoningEffort
+    std::string context_window;   // codebuddy --context-window
+    std::string permission_mode;  // codebuddy --permission-mode / kimi -y|--auto|--plan / dsh DSH_PERMISSION_MODE
     // 安装/更新元数据（schema=2，可选）：npm 包或管理员自定义安装命令
     std::string npm_package;
     std::string npm_bin;
@@ -505,8 +704,9 @@ Config defaultConfig() {
     {
         AgentCfg a;
         a.command = "codebuddy-code";
-        a.args = {"--print", "--output-format", "text", "--tools", "",
-                  "--no-session-persistence", "--max-turns", "1", "{prompt}"};
+        // 默认启用工具能力；权限由 permission_mode（--permission-mode / 默认不追加）控制
+        a.args = {"--print", "--output-format", "text",
+                  "--no-session-persistence", "{prompt}"};
         a.model_args = {"--model", "{model}"};
         a.npm_package = "@tencent-ai/codebuddy-code";
         a.npm_bin = "codebuddy-code";
@@ -524,8 +724,8 @@ Config defaultConfig() {
     {
         AgentCfg a;
         a.command = "dsh";
-        a.args = {"-p", "{prompt}"};
-        a.model_args = {"--model", "{model}"};
+        // dsh 用 profile + task 调用；模型/规格走 --patch 文件，不再用 --model 参数
+        a.args = {"--profile", "headless", "{prompt}"};
         a.npm_package = "@deepseek-ai/dsh";
         a.npm_bin = "dsh";
         c.agents["deepseek"] = a;
@@ -808,6 +1008,11 @@ bool parseAgentCfg(const json& j, AgentCfg& a, std::string& err) {
     if (!parseStr("npm_package", a.npm_package, 200, false)) return false;
     if (!parseStr("npm_bin", a.npm_bin, 100, false)) return false;
     if (!parseStr("install_command", a.install_command, 1000, false)) return false;
+    if (!parseStr("api_key", a.api_key, 512, false)) return false;
+    if (!parseStr("base_url", a.base_url, 300, false)) return false;
+    if (!parseStr("reasoning_effort", a.reasoning_effort, 32, false)) return false;
+    if (!parseStr("context_window", a.context_window, 32, false)) return false;
+    if (!parseStr("permission_mode", a.permission_mode, 40, false)) return false;
     if (j.contains("managed") && j["managed"].is_boolean()) a.managed = j["managed"].get<bool>();
     if (!parseStr("installed_version", a.installed_version, 120, false)) return false;
     if (!parseStr("installed_path", a.installed_path, 300, false)) return false;
@@ -851,6 +1056,8 @@ bool loadConfigLocked(Config& cfg, std::string& err) {
         if (v > (long long)kMaxOutputBytes) v = (long long)kMaxOutputBytes;
         cfg.max_output_bytes = (size_t)v;
     }
+    long long schema = 0;
+    if (j.contains("schema") && j["schema"].is_number()) schema = j["schema"].get<long long>();
     if (j.contains("agents") && j["agents"].is_object()) {
         for (auto it = j["agents"].begin(); it != j["agents"].end(); ++it) {
             std::string name = it.key();
@@ -867,6 +1074,22 @@ bool loadConfigLocked(Config& cfg, std::string& err) {
                 a.model_args = {"--model", "{model}"};
             }
             if (!parseAgentCfg(it.value(), a, err)) return false;
+            if (schema < 3) {
+                // v2 -> v3：老预设迁移到新 CLI 参数（只改仍是老默认值的配置，不动用户自定义）
+                if (name == "deepseek" &&
+                    a.args == std::vector<std::string>{"-p", "{prompt}"}) {
+                    a.args = {"--profile", "headless", "{prompt}"};
+                    if (a.model_args == std::vector<std::string>{"--model", "{model}"})
+                        a.model_args.clear();
+                }
+                if (name == "codebuddy" &&
+                    a.args == std::vector<std::string>{"--print", "--output-format", "text", "--tools", "",
+                                                       "--no-session-persistence", "--max-turns", "1",
+                                                       "{prompt}"}) {
+                    a.args = {"--print", "--output-format", "text",
+                              "--no-session-persistence", "{prompt}"};
+                }
+            }
             cfg.agents[name] = a;
         }
     }
@@ -925,7 +1148,7 @@ bool saveConfigLocked(const Config& cfg, std::string& err) {
         return false;
     }
     json j;
-    j["schema"] = 2;
+    j["schema"] = 3;
     j["default_agent"] = cfg.default_agent;
     j["max_output_bytes"] = (int)cfg.max_output_bytes;
     json agents = json::object();
@@ -944,6 +1167,11 @@ bool saveConfigLocked(const Config& cfg, std::string& err) {
         if (!a.npm_package.empty()) x["npm_package"] = a.npm_package;
         if (!a.npm_bin.empty()) x["npm_bin"] = a.npm_bin;
         if (!a.install_command.empty()) x["install_command"] = a.install_command;
+        if (!a.api_key.empty()) x["api_key"] = a.api_key;
+        if (!a.base_url.empty()) x["base_url"] = a.base_url;
+        if (!a.reasoning_effort.empty()) x["reasoning_effort"] = a.reasoning_effort;
+        if (!a.context_window.empty()) x["context_window"] = a.context_window;
+        if (!a.permission_mode.empty()) x["permission_mode"] = a.permission_mode;
         x["managed"] = a.managed;
         if (!a.installed_version.empty()) x["installed_version"] = a.installed_version;
         if (!a.installed_path.empty()) x["installed_path"] = a.installed_path;
@@ -952,6 +1180,213 @@ bool saveConfigLocked(const Config& cfg, std::string& err) {
     }
     j["agents"] = agents;
     return writeFileAtomic(path, j.dump(2) + "\n", err);
+}
+
+// ---- 模型配置（API Key / 模型 / 规格 / 权限）运行辅助 ----
+bool inStrList(const std::string& v, std::initializer_list<const char*> xs) {
+    for (const char* x : xs) {
+        if (v == x) return true;
+    }
+    return false;
+}
+
+void agentKeyVars(const std::string& agent, std::string& keyVar, std::string& baseVar) {
+    keyVar.clear();
+    baseVar.clear();
+    if (agent == "codebuddy") {
+        keyVar = "CODEBUDDY_API_KEY";
+        baseVar = "CODEBUDDY_BASE_URL";
+    } else if (agent == "kimi") {
+        keyVar = "KIMI_API_KEY";
+        baseVar = "KIMI_BASE_URL";
+    } else if (agent == "deepseek") {
+        keyVar = "DEEPSEEK_API_KEY";
+        baseVar = "DEEPSEEK_BASE_URL";
+    }
+}
+
+std::string agentEffectiveKey(const std::string& agent, const AgentCfg& a) {
+    if (!a.api_key.empty()) return a.api_key;
+    std::string keyVar, baseVar;
+    agentKeyVars(agent, keyVar, baseVar);
+    if (!keyVar.empty()) {
+        auto it = a.env.find(keyVar);
+        if (it != a.env.end()) return it->second;
+    }
+    return std::string();
+}
+
+std::string agentEffectiveBaseUrl(const std::string& agent, const AgentCfg& a) {
+    if (!a.base_url.empty()) return a.base_url;
+    std::string keyVar, baseVar;
+    agentKeyVars(agent, keyVar, baseVar);
+    if (!baseVar.empty()) {
+        auto it = a.env.find(baseVar);
+        if (it != a.env.end()) return it->second;
+    }
+    return std::string();
+}
+
+bool validBaseUrlValue(const std::string& v) {
+    if (v.empty() || v.size() > 300) return false;
+    if (!controlFree(v)) return false;
+    bool ok = v.compare(0, 7, "http://") == 0 || v.compare(0, 8, "https://") == 0;
+    if (!ok) return false;
+    for (unsigned char c : v) {
+        if (c <= 0x20) return false;
+    }
+    return true;
+}
+
+bool validEffortValue(const std::string& agent, const std::string& v) {
+    if (agent == "codebuddy") return inStrList(v, {"minimal", "low", "medium", "high", "xhigh", "max"});
+    if (agent == "kimi") return inStrList(v, {"low", "high", "max"});
+    if (agent == "deepseek") return inStrList(v, {"off", "low", "high", "max"});
+    return v.size() <= 32 && controlFree(v);
+}
+
+bool validPermissionValue(const std::string& agent, const std::string& v) {
+    if (agent == "codebuddy")
+        return inStrList(v, {"acceptEdits", "plan", "dontAsk", "bypassPermissions", "auto"});
+    if (agent == "kimi") return inStrList(v, {"yolo", "auto", "plan"});
+    if (agent == "deepseek") return inStrList(v, {"read-only", "workspace-write", "danger-full-access"});
+    return v.size() <= 40 && controlFree(v);
+}
+
+bool validContextWindowValue(const std::string& v) {
+    if (v == "auto" || v == "default" || v == "max") return true;
+    if (v.empty() || v.size() > 16) return false;
+    size_t end = v.size();
+    char last = v.back();
+    if (last == 'k' || last == 'K' || last == 'm' || last == 'M') end = v.size() - 1;
+    if (end == 0) return false;
+    for (size_t i = 0; i < end; ++i) {
+        if (!std::isdigit((unsigned char)v[i])) return false;
+    }
+    return true;
+}
+
+std::string tomlEscape(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (char c : s) {
+        if (c == '\\' || c == '"') out.push_back('\\');
+        if (c == '\n') {
+            out += "\\n";
+            continue;
+        }
+        if (c == '\r') continue;
+        out.push_back(c);
+    }
+    return out;
+}
+
+std::string kimiActualModel(const std::string& alias) {
+    size_t slash = alias.find('/');
+    if (slash != std::string::npos) return alias.substr(slash + 1);
+    return alias;
+}
+
+// 运行前准备：把 API Key / Base URL / 权限 / 推理强度转成环境变量、配置文件和额外参数。
+bool prepareAgentRun(const std::string& agent, const AgentCfg& a, const std::string& model,
+                     std::map<std::string, std::string>& env, std::vector<std::string>& extra,
+                     std::string& err) {
+    std::string keyVar, baseVar;
+    agentKeyVars(agent, keyVar, baseVar);
+    if (!keyVar.empty() && !a.api_key.empty()) env[keyVar] = a.api_key;
+    if (!baseVar.empty() && !a.base_url.empty()) env[baseVar] = a.base_url;
+
+    if (agent == "codebuddy") {
+        if (!a.permission_mode.empty() && a.permission_mode != "default") {
+            if (a.permission_mode == "yolo") {
+                extra.push_back("-y");
+            } else {
+                extra.push_back("--permission-mode");
+                extra.push_back(a.permission_mode);
+            }
+        }
+        if (!a.reasoning_effort.empty()) {
+            extra.push_back("--effort");
+            extra.push_back(a.reasoning_effort);
+        }
+        if (!a.context_window.empty()) {
+            extra.push_back("--context-window");
+            extra.push_back(a.context_window);
+        }
+    } else if (agent == "kimi") {
+        if (a.permission_mode == "yolo") extra.push_back("-y");
+        else if (a.permission_mode == "auto") extra.push_back("--auto");
+        else if (a.permission_mode == "plan") extra.push_back("--plan");
+        bool managed = !a.api_key.empty() || !a.base_url.empty() || !a.reasoning_effort.empty();
+        if (managed) {
+            if (model.empty()) {
+                err = "kimi 使用插件管理的 API Key/Base URL/推理强度时，请先在模型配置里选择大模型";
+                return false;
+            }
+            std::string effKey = agentEffectiveKey(agent, a);
+            if (effKey.empty()) {
+                err = "kimi 需要先填写 API Key";
+                return false;
+            }
+            if (g_data_dir.empty()) {
+                err = "插件数据目录未初始化";
+                return false;
+            }
+            std::string home = g_data_dir + "/agents/kimi/home";
+            if (!ensureDirs(home)) {
+                err = "无法创建插件数据目录";
+                return false;
+            }
+            std::string base = agentEffectiveBaseUrl(agent, a);
+            if (base.empty()) base = "https://api.moonshot.cn/v1";
+            std::string effort = a.reasoning_effort.empty() ? "high" : a.reasoning_effort;
+            std::string actual = kimiActualModel(model);
+            std::string cfg;
+            cfg += "default_model = \"" + tomlEscape(model) + "\"\n\n";
+            cfg += "[thinking]\nenabled = true\neffort = \"" + tomlEscape(effort) + "\"\n\n";
+            cfg += "[providers.plugin]\ntype = \"openai\"\n";
+            cfg += "api_key = \"" + tomlEscape(effKey) + "\"\n";
+            cfg += "base_url = \"" + tomlEscape(base) + "\"\n\n";
+            cfg += "[models.\"" + tomlEscape(model) + "\"]\n";
+            cfg += "provider = \"plugin\"\n";
+            cfg += "model = \"" + tomlEscape(actual) + "\"\n";
+            cfg += "max_context_size = 1000000\n";
+            cfg += "capabilities = [ \"thinking\", \"tool_use\" ]\n";
+            cfg += "display_name = \"" + tomlEscape(model) + "\"\n";
+            cfg += "support_efforts = [ \"low\", \"high\", \"max\" ]\n";
+            cfg += "default_effort = \"" + tomlEscape(effort) + "\"\n";
+            if (!writeFileAtomic(home + "/config.toml", cfg, err)) return false;
+            env["KIMI_CODE_HOME"] = home;
+        }
+    } else if (agent == "deepseek") {
+        if (!a.permission_mode.empty()) env["DSH_PERMISSION_MODE"] = a.permission_mode;
+        bool needPatch = !model.empty() || !a.reasoning_effort.empty();
+        if (needPatch && g_data_dir.empty()) {
+            err = "插件数据目录未初始化";
+            return false;
+        }
+        if (!g_data_dir.empty()) {
+            std::string home = g_data_dir + "/agents/deepseek/home";
+            if (!ensureDirs(home)) {
+                err = "无法创建插件数据目录";
+                return false;
+            }
+            env["DSH_HOME"] = home;
+            if (needPatch) {
+                std::string m = model.empty() ? std::string("deepseek-flash") : model;
+                std::string patch = "- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: ";
+                patch += json(m).dump();
+                patch += "\n";
+                if (!a.reasoning_effort.empty())
+                    patch += std::string("    reasoningEffort: ") + json(a.reasoning_effort).dump() + "\n";
+                std::string ppath = g_data_dir + "/agents/deepseek/profile.patch.yml";
+                if (!writeFileAtomic(ppath, patch, err)) return false;
+                extra.push_back("--patch");
+                extra.push_back(ppath);
+            }
+        }
+    }
+    return true;
 }
 
 std::map<std::string, std::string> effectiveEnv(const std::map<std::string, std::string>& over) {
@@ -1317,26 +1752,29 @@ std::string extractCliText(const std::string& raw) {
 }
 
 std::vector<std::string> buildArgs(const AgentCfg& a, const std::string& prompt,
-                                   const std::string& model) {
+                                   const std::string& model,
+                                   const std::vector<std::string>& extra) {
     std::vector<std::string> out;
+    bool flags_done = false;
     auto appendModelArgs = [&]() {
-        if (model.empty()) return;
-        for (const auto& raw : a.model_args) {
-            std::string s = raw;
-            replaceAll(s, "{model}", model);
-            replaceAll(s, "{prompt}", prompt);
-            out.push_back(s);
+        if (!flags_done) {
+            flags_done = true;
+            if (!model.empty()) {
+                for (const auto& raw : a.model_args) {
+                    std::string s = raw;
+                    replaceAll(s, "{model}", model);
+                    replaceAll(s, "{prompt}", prompt);
+                    out.push_back(s);
+                }
+            }
+            for (const auto& e : extra) out.push_back(e);
         }
     };
     bool has_prompt = false;
-    bool model_done = false;
     for (const auto& raw : a.args) {
         std::string s = raw;
         if (s.find("{prompt}") != std::string::npos) {
-            if (!model_done) {
-                appendModelArgs();
-                model_done = true;
-            }
+            appendModelArgs();
             has_prompt = true;
             replaceAll(s, "{prompt}", prompt);
         }
@@ -1344,7 +1782,7 @@ std::vector<std::string> buildArgs(const AgentCfg& a, const std::string& prompt,
         out.push_back(s);
     }
     if (!has_prompt) {
-        if (!model_done) appendModelArgs();
+        appendModelArgs();
         out.push_back(prompt);
     }
     return out;
@@ -1358,6 +1796,9 @@ json doAbout() {
          "各 Agent 当前版本、已安装版本与可升级版本；各 Agent 页完成安装、更新、配置与测试。\n";
     t += "「最新版本检查」通过 npm view 读取配置的 npm_package 最新版本；可升级为 true 表示最新版本高于当前版本。\n";
     t += "安装/更新把编程 CLI 安装到插件托管目录（npm --prefix，无需 root），也可用 install_command 自定义。\n";
+    t += "模型配置：API Key / Base URL 保存在 config.json（0600，不回显）；运行时按 Agent 写入环境变量或隔离配置。\n";
+    t += "大模型：codebuddy/kimi 通过 model_args（--model {model}）传递；deepseek 写入 --patch 的 agent-default-model。\n";
+    t += "模型规格与权限：codebuddy 用 --effort/--context-window/--permission-mode，kimi 用 thinking.effort 与 -y/--auto/--plan，dsh 用 reasoningEffort 与 DSH_PERMISSION_MODE。\n";
     t += "参数占位：{prompt} 是提示词；模型非空时才追加 model_args（{model} 占位）。\n";
     t += "管理台 AI 助手：模型设置选择「Agent 插件」，填设备、插件 coding-agent、操作 run，"
          "保存后 AI 对话、表单辅助与插件 IDE 都会经这个插件调用。\n";
@@ -1719,6 +2160,8 @@ json doConfigGet(const json& p) {
     }
     std::string only = optAgentParam(p);
     json items = json::array();
+    json current;
+    bool has_current = false;
     for (const auto& kv : cfg.agents) {
         if (!only.empty() && kv.first != only) continue;
         const AgentCfg& a = kv.second;
@@ -1729,6 +2172,8 @@ json doConfigGet(const json& p) {
             if (!env_keys.empty()) env_keys += ",";
             env_keys += k;
         }
+        std::string effKey = agentEffectiveKey(kv.first, a);
+        std::string effBase = agentEffectiveBaseUrl(kv.first, a);
         json it;
         it["agent"] = kv.first;
         it["command"] = a.command;
@@ -1741,14 +2186,35 @@ json doConfigGet(const json& p) {
         it["npm_package"] = a.npm_package;
         it["npm_bin"] = a.npm_bin;
         it["install_command"] = a.install_command;
+        it["api_key_set"] = !effKey.empty();
+        it["api_key_status"] = effKey.empty() ? "未配置" : "已配置";
+        it["base_url"] = effBase;
+        it["reasoning_effort"] = a.reasoning_effort;
+        it["context_window"] = a.context_window;
+        it["permission_mode"] = a.permission_mode;
         it["managed"] = a.managed;
         it["installed_version"] = a.installed_version;
         it["installed_path"] = a.installed_path;
         it["installed_at"] = a.installed_at;
         items.push_back(it);
+        if (!only.empty() && kv.first == only) {
+            has_current = true;
+            current["agent"] = kv.first;
+            current["model"] = a.model.empty() ? "__default__" : a.model;
+            current["base_url"] = effBase;
+            current["reasoning_effort"] =
+                a.reasoning_effort.empty() ? "__default__" : a.reasoning_effort;
+            current["context_window"] =
+                a.context_window.empty() ? "__default__" : a.context_window;
+            current["permission_mode"] =
+                a.permission_mode.empty() ? "__default__" : a.permission_mode;
+            current["api_key_set"] = !effKey.empty();
+            current["api_key_status"] = effKey.empty() ? "未配置" : "已配置";
+        }
     }
     json data;
     data["items"] = items;
+    if (has_current) data["current"] = current;
     data["default_agent"] = cfg.default_agent;
     data["max_output_bytes"] = (int)cfg.max_output_bytes;
     data["config_path"] = configPath();
@@ -1803,6 +2269,7 @@ json doConfigSet(const json& p) {
     if (!optStr(p, "model", s, h, e)) return failJson(e);
     if (h) {
         s = trimCopy(s);
+        if (s == "__default__") s.clear();
         if (s.size() > 128 || !controlFree(s)) return failJson("model 过长或包含控制字符");
         a.model = s;
         any = true;
@@ -1812,6 +2279,77 @@ json doConfigSet(const json& p) {
         if (!parseEnvValue(p["env"], env, e)) return failJson(e);
         a.env = env;
         any = true;
+    }
+    std::string keyVar, baseVar;
+    agentKeyVars(agent, keyVar, baseVar);
+    bool clear_key = false;
+    auto ck = p.find("clear_api_key");
+    if (ck != p.end() && ck->is_boolean() && ck->get<bool>()) clear_key = true;
+    if (clear_key) {
+        a.api_key.clear();
+        if (!keyVar.empty()) a.env.erase(keyVar);
+        any = true;
+    } else if (p.contains("api_key")) {
+        if (!optStr(p, "api_key", s, h, e)) return failJson(e);
+        if (h) {
+            s = trimCopy(s);
+            if (s.size() > 512 || !controlFree(s)) return failJson("api_key 过长或包含控制字符");
+            if (!s.empty()) {
+                a.api_key = s;
+                if (!keyVar.empty()) a.env.erase(keyVar);
+                any = true;
+            }
+        }
+    }
+    if (p.contains("base_url")) {
+        if (!optStr(p, "base_url", s, h, e)) return failJson(e);
+        if (h) {
+            s = trimCopy(s);
+            if (s.empty()) {
+                a.base_url.clear();
+                if (!baseVar.empty()) a.env.erase(baseVar);
+                any = true;
+            } else {
+                if (!validBaseUrlValue(s))
+                    return failJson("base_url 必须是 http:// 或 https:// 开头的地址");
+                a.base_url = s;
+                if (!baseVar.empty()) a.env.erase(baseVar);
+                any = true;
+            }
+        }
+    }
+    if (p.contains("reasoning_effort")) {
+        if (!optStr(p, "reasoning_effort", s, h, e)) return failJson(e);
+        if (h) {
+            s = trimCopy(s);
+            if (s == "__default__") s.clear();
+            if (!s.empty() && !validEffortValue(agent, s))
+                return failJson("reasoning_effort 不支持该值: " + clampUtf8(s, 40));
+            a.reasoning_effort = s;
+            any = true;
+        }
+    }
+    if (p.contains("context_window")) {
+        if (!optStr(p, "context_window", s, h, e)) return failJson(e);
+        if (h) {
+            s = trimCopy(s);
+            if (s == "__default__") s.clear();
+            if (!s.empty() && !validContextWindowValue(s))
+                return failJson("context_window 仅支持 auto/default/max 或 token 数（如 400000、1m）");
+            a.context_window = s;
+            any = true;
+        }
+    }
+    if (p.contains("permission_mode")) {
+        if (!optStr(p, "permission_mode", s, h, e)) return failJson(e);
+        if (h) {
+            s = trimCopy(s);
+            if (s == "__default__" || s == "default") s.clear();
+            if (!s.empty() && !validPermissionValue(agent, s))
+                return failJson("permission_mode 不支持该值: " + clampUtf8(s, 40));
+            a.permission_mode = s;
+            any = true;
+        }
     }
     if (!optStr(p, "workdir", s, h, e)) return failJson(e);
     if (h) {
@@ -1879,6 +2417,9 @@ json doConfigSet(const json& p) {
     data["text"] = "已保存 " + agent + " 配置";
     data["agent"] = agent;
     data["command"] = a.command;
+    data["model"] = a.model;
+    data["permission_mode"] = a.permission_mode;
+    data["api_key_set"] = !agentEffectiveKey(agent, a).empty();
     data["timeout_ms"] = a.timeout_ms;
     data["default_agent"] = cfg.default_agent;
     data["config_path"] = configPath();
@@ -2110,7 +2651,11 @@ json doRun(const json& p) {
         return failJson("找不到可执行的命令 " + clampUtf8(a.command, 120) + "（agent " + agent +
                         "）：请先安装（install/update）或检查 command 与 env.PATH");
 
-    std::vector<std::string> args = buildArgs(a, prompt, model);
+    std::vector<std::string> extra;
+    std::string perr;
+    if (!prepareAgentRun(agent, a, model, env, extra, perr))
+        return failJson(perr.empty() ? "准备模型配置失败" : perr);
+    std::vector<std::string> args = buildArgs(a, prompt, model, extra);
     std::string out, errout, rerr;
     int code = -1;
     bool tout = false, trunc_out = false;
@@ -2140,6 +2685,8 @@ json doRun(const json& p) {
     data["agent"] = agent;
     data["command"] = resolved;
     data["model"] = model;
+    data["permission_mode"] = a.permission_mode;
+    data["reasoning_effort"] = a.reasoning_effort;
     data["reply"] = reply;
     data["text"] = reply;
     data["elapsed_ms"] = elapsed;
