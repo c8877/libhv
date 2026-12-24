@@ -95,7 +95,7 @@ data_dir 由宿主注入 `host->data_dir()`（设备上为 `/opt/data/etc/plugin
   "agents": {
     "codebuddy": {
       "command": "codebuddy-code",
-      "args": ["--print","--output-format","text","--tools","","--no-session-persistence","--max-turns","1","{prompt}"],
+      "args": ["--print","--output-format","json","{prompt}"],
       "model_args": ["--model","{model}"],
       "model": "",
       "env": {"PATH": "..."},
@@ -107,7 +107,7 @@ data_dir 由宿主注入 `host->data_dir()`（设备上为 `/opt/data/etc/plugin
 ```
 
 内置预设（无配置文件时生效）：
-- `codebuddy`: `codebuddy-code --print --output-format text --tools "" --no-session-persistence --max-turns 1 {prompt}`
+- `codebuddy`: `codebuddy-code --print --output-format json {prompt}`（保留会话记录）
 - `kimi`: `kimi --prompt {prompt} --output-format text`
 - `deepseek`: `deepseek-harness -p {prompt}`
 - `dsh`: `dsh -p {prompt}`

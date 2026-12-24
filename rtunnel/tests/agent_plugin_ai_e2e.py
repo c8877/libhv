@@ -86,6 +86,8 @@ def main():
         env["RTUNNEL_PLUGIN_DIR"] = os.path.join(TMP, "plugins")
         env["RTUNNEL_PLUGIN_STATE"] = os.path.join(TMP, "plugins", "plugins.json")
         env["FAKE_CLI_LOG"] = cli_log
+        env["CODEBUDDY_CONFIG_DIR"] = os.path.join(TMP, "codebuddy-home")
+        env["KIMI_CODE_HOME"] = os.path.join(TMP, "kimi-home")
         agent = start_agent(relay, "dev1", os.path.join(LOG, "agent.log"),
                             extra=["--config-file", os.path.join(TMP, "etc", "rtunnel-agent.json"),
                                    "--file-dir", os.path.join(TMP, "files")],
@@ -238,12 +240,25 @@ def main():
               (list(ds_cards), str(chat_card)[:300]))
         cb_tab = next((t for t in (tc.get("tabs") or []) if t.get("id") == "codebuddy"), {})
         cb_cards = {c.get("id"): c for c in (cb_tab.get("cards") or [])}
-        cfg_card = cb_cards.get("config_codebuddy") or {}
-        cfg_keys = [f.get("key") for f in (cfg_card.get("fields") or []) if isinstance(f, dict)]
+        cb_chat = cb_cards.get("chat_codebuddy") or {}
+        cfg_keys = [f.get("key") for f in (cb_chat.get("config_fields") or []) if isinstance(f, dict)]
         check("schema model config fields",
+              cb_chat.get("type") == "harness_chat" and
+              "config_codebuddy" not in cb_cards and "run_codebuddy" not in cb_cards and
               all(k in cfg_keys for k in ("api_key", "base_url", "model", "reasoning_effort",
                                           "context_window", "permission_mode", "clear_api_key")),
-              cfg_keys)
+              (list(cb_cards), cfg_keys))
+        km_tab = next((t for t in (tc.get("tabs") or []) if t.get("id") == "kimi"), {})
+        km_cards = {c.get("id"): c for c in (km_tab.get("cards") or [])}
+        km_chat = km_cards.get("chat_kimi") or {}
+        km_keys = [f.get("key") for f in (km_chat.get("config_fields") or []) if isinstance(f, dict)]
+        check("kimi tab uses harness_chat session card",
+              km_chat.get("type") == "harness_chat" and
+              "config_kimi" not in km_cards and "run_kimi" not in km_cards and
+              km_chat.get("params", {}).get("agent") == "kimi" and
+              all(k in km_keys for k in ("api_key", "base_url", "model", "reasoning_effort",
+                                         "permission_mode")),
+              (list(km_cards), km_keys))
         adv_card = cb_cards.get("adv_codebuddy") or {}
         adv_keys = [f.get("key") for f in (adv_card.get("fields") or []) if isinstance(f, dict)]
         check("schema advanced config collapsed",
@@ -267,7 +282,8 @@ def main():
         except Exception:
             pass
         check("run passes model args", "--model" in args_text and "m-test" in args_text and
-              "--print" in args_text and "--no-session-persistence" in args_text and
+              "--print" in args_text and "--no-session-persistence" not in args_text and
+              "'--output-format', 'json'" in args_text and
               "--permission-mode" in args_text and "acceptEdits" in args_text and
               "--effort" in args_text and "high" in args_text and
               "--context-window" in args_text and "400k" in args_text, args_text[-400:])
@@ -477,6 +493,251 @@ def main():
               'model = "deepseek-flash"' in ktext and 'effort = "low"' in ktext and
               'base_url = "https://kimi.example/v1"' in ktext and 'api_key = "sk-kimi-e2e"' in ktext,
               ktext[:400])
+
+        # 5d) codebuddy / kimi 统一会话工作台：sessions / session_get / 新会话与续聊
+        cb_base = os.path.join(TMP, "plugins", "plugins", "coding-agent", "agents", "codebuddy")
+        km_base = os.path.join(TMP, "plugins", "plugins", "coding-agent", "agents", "kimi")
+        cb_ws = os.path.join(cb_base, "workspace")
+        km_ws = os.path.join(km_base, "workspace")
+
+        fake_cb = os.path.join(TMP, "bin", "fake_cb_json")
+        cb_src = """#!/usr/bin/env python3
+import json, os, sys, time
+args = sys.argv[1:]
+if '--version' in args:
+    print('codebuddy-code 9.9.9'); sys.exit(0)
+log = os.environ.get('FAKE_CLI_LOG')
+if log:
+    with open(log, 'a') as lf:
+        lf.write(repr(args) + '|cwd=' + os.getcwd() + '\\n')
+prompt = args[-1] if args else ''
+sid = None
+if '--resume' in args:
+    i = args.index('--resume')
+    if i + 1 < len(args): sid = args[i + 1]
+resumed = bool(sid)
+if not sid: sid = 'cb-e2e-session-1'
+home = os.environ.get('CODEBUDDY_CONFIG_DIR') or os.path.join(os.path.expanduser('~'), '.codebuddy')
+d = os.path.join(home, 'projects', 'e2e-project')
+os.makedirs(d, exist_ok=True)
+f = os.path.join(d, sid + '.jsonl')
+reply = ('CB:RESUMED:' if resumed else 'CB:NEW:') + prompt
+now = int(time.time() * 1000)
+def line(o):
+    with open(f, 'a', encoding='utf-8') as fh:
+        fh.write(json.dumps(o, ensure_ascii=False) + '\\n')
+if not os.path.exists(f):
+    line({'type': 'session-meta', 'sessionId': sid, 'timestamp': now - 2000,
+          'meta': {'codebuddy.ai/sessionTitle': [{'type': 'ai-title', 'aiTitle': 'CodeBuddy 历史会话 E2E'}]}})
+    line({'type': 'ai-title', 'aiTitle': 'CodeBuddy 历史会话 E2E', 'sessionId': sid, 'cwd': os.getcwd(), 'timestamp': now - 1500})
+line({'type': 'message', 'role': 'user', 'sessionId': sid, 'cwd': os.getcwd(), 'timestamp': now - 1000,
+      'content': [{'type': 'input_text', 'text': prompt}]})
+line({'type': 'message', 'role': 'assistant', 'sessionId': sid, 'cwd': os.getcwd(), 'timestamp': now,
+      'providerData': {'model': 'deepseek-v4.1-flash'},
+      'content': [{'type': 'output_text', 'text': reply}]})
+print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False,
+                  'result': reply, 'session_id': sid}, ensure_ascii=False))
+"""
+        with open(fake_cb, "w", encoding="utf-8") as f:
+            f.write(cb_src)
+        os.chmod(fake_cb, 0o755)
+
+        fake_km = os.path.join(TMP, "bin", "fake_kimi_json")
+        km_src = """#!/usr/bin/env python3
+import json, os, sys, time
+args = sys.argv[1:]
+if '--version' in args:
+    print('kimi 2.5.3-e2e'); sys.exit(0)
+log = os.environ.get('FAKE_CLI_LOG')
+if log:
+    with open(log, 'a') as lf:
+        lf.write(repr(args) + '|cwd=' + os.getcwd() + '\\n')
+prompt = ''
+if '--prompt' in args:
+    i = args.index('--prompt')
+    if i + 1 < len(args): prompt = args[i + 1]
+elif '-p' in args:
+    i = args.index('-p')
+    if i + 1 < len(args): prompt = args[i + 1]
+sid = None
+for flag in ('--session', '-S'):
+    if flag in args:
+        i = args.index(flag)
+        if i + 1 < len(args): sid = args[i + 1]
+resumed = bool(sid)
+if not sid: sid = 'session_e2e-kimi-1'
+home = os.environ.get('KIMI_CODE_HOME') or os.path.join(os.path.expanduser('~'), '.kimi-code')
+d = os.path.join(home, 'sessions', 'wd_e2e', sid)
+os.makedirs(os.path.join(d, 'agents', 'main'), exist_ok=True)
+now = int(time.time() * 1000)
+state = {'id': sid, 'version': 2, 'cwd': os.getcwd(), 'archived': False,
+         'agents': {'main': {'homedir': os.path.join(d, 'agents', 'main'), 'type': 'main'}},
+         'title': 'Kimi 历史会话 E2E', 'lastPrompt': prompt,
+         'createdAt': now - 1000, 'updatedAt': now}
+with open(os.path.join(d, 'state.json'), 'w', encoding='utf-8') as fh:
+    json.dump(state, fh, ensure_ascii=False)
+wire = os.path.join(d, 'agents', 'main', 'wire.jsonl')
+with open(wire, 'a', encoding='utf-8') as fh:
+    fh.write(json.dumps({'type': 'profile.bind', 'modelAlias': 'deepseek/deepseek-flash',
+                         'thinkingEffort': 'low'}, ensure_ascii=False) + '\\n')
+    fh.write(json.dumps({'type': 'agent.message.appended', 'time': now - 500,
+                         'message': {'message': {'role': 'user', 'content': [{'type': 'text', 'text': prompt}]},
+                                     'meta': {'source': 'input'}}}, ensure_ascii=False) + '\\n')
+    reply = ('KM:RESUMED:' if resumed else 'KM:NEW:') + prompt
+    fh.write(json.dumps({'type': 'agent.message.appended', 'time': now,
+                         'message': {'message': {'role': 'assistant',
+                                                 'content': [{'type': 'think', 'text': 'hidden'},
+                                                             {'type': 'text', 'text': reply}]},
+                                     'meta': {'source': 'llm'}}}, ensure_ascii=False) + '\\n')
+print(json.dumps({'role': 'meta', 'type': 'system.version', 'version': '2.5.3'}))
+print(json.dumps({'role': 'assistant', 'content': reply}, ensure_ascii=False))
+print(json.dumps({'role': 'meta', 'type': 'session.resume_hint', 'session_id': sid}))
+"""
+        with open(fake_km, "w", encoding="utf-8") as f:
+            f.write(km_src)
+        os.chmod(fake_km, 0o755)
+
+        # codebuddy：空历史 -> 新会话（result JSON 提取 session_id）-> 列表/详情 -> 续聊
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "sessions",
+                            {"agent": "codebuddy", "limit": 100})
+        cbs = r.get("data") if isinstance(r, dict) else {}
+        check("codebuddy sessions starts empty",
+              st == 200 and r.get("ok") is True and (cbs or {}).get("items") == [] and
+              (cbs or {}).get("total") == 0, (st, str(r)[:260]))
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set",
+                            {"agent": "codebuddy", "command": fake_cb, "workdir": ""})
+        check("config_set codebuddy fake json cli",
+              st == 200 and r.get("ok") is True, (st, str(r)[:200]))
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "run", {
+            "agent": "codebuddy", "prompt": "cb new", "model": "hy4.1-flash",
+            "reasoning_effort": "low", "permission_mode": "plan"})
+        cbd = r.get("data") if isinstance(r, dict) else {}
+        check("codebuddy new session returns session metadata",
+              st == 200 and r.get("ok") is True and
+              cbd.get("reply") == "CB:NEW:cb new" and
+              cbd.get("session_id") == "cb-e2e-session-1" and
+              cbd.get("session_cwd") == cb_ws and os.path.isdir(cb_ws) and
+              cbd.get("session_title") == "CodeBuddy 历史会话 E2E" and
+              cbd.get("model") == "hy4.1-flash" and
+              cbd.get("reasoning_effort") == "low" and cbd.get("permission_mode") == "plan",
+              (st, str(r)[:500]))
+        try:
+            cblog = open(cli_log).read().strip().splitlines()[-1]
+        except Exception:
+            cblog = ""
+        check("codebuddy run normalizes json args and workspace cwd",
+              "'--output-format', 'json'" in cblog and "--no-session-persistence" not in cblog and
+              "'--resume'" not in cblog and "|cwd=" + cb_ws in cblog, cblog[:400])
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "sessions",
+                            {"agent": "codebuddy", "limit": 100})
+        cbs = r.get("data") if isinstance(r, dict) else {}
+        cit = next((x for x in (cbs or {}).get("items", []) if x.get("id") == "cb-e2e-session-1"), None)
+        check("codebuddy sessions lists new session",
+              st == 200 and r.get("ok") is True and cit is not None and
+              cit.get("title") == "CodeBuddy 历史会话 E2E" and
+              cit.get("workspace") == "workspace" and cit.get("cwd") == cb_ws,
+              str(cit)[:300])
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "session_get",
+                            {"agent": "codebuddy", "session_id": "cb-e2e-session-1"})
+        cgd = r.get("data") if isinstance(r, dict) else {}
+        cgm = (cgd or {}).get("messages") or []
+        check("codebuddy session_get returns text messages",
+              st == 200 and r.get("ok") is True and cgd.get("cwd") == cb_ws and
+              cgd.get("model") == "deepseek-v4.1-flash" and len(cgm) >= 2 and
+              any(m.get("role") == "user" and m.get("text") == "cb new" for m in cgm) and
+              any(m.get("role") == "assistant" and m.get("text") == "CB:NEW:cb new" for m in cgm),
+              (st, str(r)[:500]))
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "run", {
+            "agent": "codebuddy", "prompt": "cb resume", "session_id": "cb-e2e-session-1"})
+        cbd = r.get("data") if isinstance(r, dict) else {}
+        check("codebuddy resumes session by id",
+              st == 200 and r.get("ok") is True and
+              cbd.get("reply") == "CB:RESUMED:cb resume" and
+              cbd.get("session_id") == "cb-e2e-session-1" and
+              cbd.get("session_cwd") == cb_ws and
+              cbd.get("session_title") == "CodeBuddy 历史会话 E2E", (st, str(r)[:400]))
+        try:
+            cbclog = open(cli_log).read().strip().splitlines()[-1]
+        except Exception:
+            cbclog = ""
+        check("codebuddy resume passes --resume and recorded cwd",
+              "'--resume', 'cb-e2e-session-1'" in cbclog and "|cwd=" + cb_ws in cbclog,
+              cbclog[:400])
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "run", {
+            "agent": "codebuddy", "prompt": "cb missing", "session_id": "cb-missing-e2e"})
+        check("codebuddy resume missing session fails",
+              st == 200 and isinstance(r, dict) and r.get("ok") is False and
+              "无法读取历史会话" in (r.get("error") or ""), str(r)[:240])
+
+        # kimi：stream-json 解析 session_id / 文本 -> 列表/详情 -> 续聊
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set",
+                            {"agent": "kimi", "command": fake_km})
+        check("config_set kimi fake stream cli",
+              st == 200 and r.get("ok") is True, (st, str(r)[:200]))
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "run", {
+            "agent": "kimi", "prompt": "km new", "permission_mode": "plan"})
+        kmd = r.get("data") if isinstance(r, dict) else {}
+        check("kimi new session returns session metadata",
+              st == 200 and r.get("ok") is True and
+              kmd.get("reply") == "KM:NEW:km new" and
+              kmd.get("session_id") == "session_e2e-kimi-1" and
+              kmd.get("session_cwd") == km_ws and os.path.isdir(km_ws) and
+              kmd.get("session_title") == "Kimi 历史会话 E2E" and
+              kmd.get("permission_mode") == "plan", (st, str(r)[:500]))
+        try:
+            kmlog = open(cli_log).read().strip().splitlines()[-1]
+        except Exception:
+            kmlog = ""
+        check("kimi run normalizes stream-json args and workspace cwd",
+              "'--output-format', 'stream-json'" in kmlog and
+              "'--prompt', 'km new'" in kmlog and "'--plan'" in kmlog and
+              "|cwd=" + km_ws in kmlog, kmlog[:400])
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "sessions",
+                            {"agent": "kimi", "limit": 100})
+        kms = r.get("data") if isinstance(r, dict) else {}
+        kit = next((x for x in (kms or {}).get("items", []) if x.get("id") == "session_e2e-kimi-1"), None)
+        check("kimi sessions lists new session",
+              st == 200 and r.get("ok") is True and kit is not None and
+              kit.get("title") == "Kimi 历史会话 E2E" and
+              kit.get("workspace") == "workspace" and kit.get("cwd") == km_ws,
+              str(kit)[:300])
+        st, r = call_plugin(adm, "dev1", False, "coding-agent", "session_get",
+                            {"agent": "kimi", "session_id": "session_e2e-kimi-1"})
+        kgd = r.get("data") if isinstance(r, dict) else {}
+        kgm = (kgd or {}).get("messages") or []
+        check("kimi session_get returns text messages",
+              st == 200 and r.get("ok") is True and kgd.get("cwd") == km_ws and
+              kgd.get("model") == "deepseek/deepseek-flash" and
+              kgd.get("reasoning_effort") == "low" and len(kgm) >= 2 and
+              any(m.get("role") == "user" and m.get("text") == "km new" for m in kgm) and
+              any(m.get("role") == "assistant" and m.get("text") == "KM:NEW:km new" for m in kgm) and
+              "hidden" not in json.dumps(kgd, ensure_ascii=False),
+              (st, str(r)[:500]))
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "run", {
+            "agent": "kimi", "prompt": "km resume", "session_id": "session_e2e-kimi-1"})
+        kmd = r.get("data") if isinstance(r, dict) else {}
+        check("kimi resumes session by id",
+              st == 200 and r.get("ok") is True and
+              kmd.get("reply") == "KM:RESUMED:km resume" and
+              kmd.get("session_id") == "session_e2e-kimi-1" and
+              kmd.get("session_cwd") == km_ws and
+              kmd.get("session_title") == "Kimi 历史会话 E2E", (st, str(r)[:400]))
+        try:
+            kmclog = open(cli_log).read().strip().splitlines()[-1]
+        except Exception:
+            kmclog = ""
+        check("kimi resume passes --session and recorded cwd",
+              "'--session', 'session_e2e-kimi-1'" in kmclog and "|cwd=" + km_ws in kmclog,
+              kmclog[:400])
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "run", {
+            "agent": "kimi", "prompt": "km missing", "session_id": "session-missing-e2e"})
+        check("kimi resume missing session fails",
+              st == 200 and isinstance(r, dict) and r.get("ok") is False and
+              "无法读取历史会话" in (r.get("error") or ""), str(r)[:240])
+        # 恢复默认 agent codebuddy 的通用假 CLI（后续 AI 测试/长提示词用例依赖 ECHO/LEN 输出）
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set",
+                            {"agent": "codebuddy", "command": fake})
+        check("restore codebuddy fake cli", st == 200 and r.get("ok") is True, (st, str(r)[:200]))
 
         # 6) 长提示词（>32KB SYSOP 单帧，走 gzip 压缩/解压）
         big = "A" * 80000 + "TAIL"

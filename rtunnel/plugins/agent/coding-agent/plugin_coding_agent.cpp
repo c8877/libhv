@@ -93,13 +93,13 @@ const char* kOps = R"JSON([
  },
  {
   "name": "sessions",
-  "title": "读取 deepseek-harness 会话历史",
+  "title": "读取编程 Agent 会话历史",
   "write": false,
   "timeout_ms": 30000
  },
  {
   "name": "session_get",
-  "title": "读取 deepseek-harness 会话消息",
+  "title": "读取编程 Agent 会话消息",
   "write": false,
   "timeout_ms": 30000
  },
@@ -403,50 +403,62 @@ std::string buildUiJson() {
                 {"params", json{{"agent", agent}}}, {"fields", fields}
             });
         } else {
-            json defaults = json{
-                {"model", "current.model"},
-                {"base_url", "current.base_url"},
-                {"reasoning_effort", "current.reasoning_effort"},
-                {"permission_mode", "current.permission_mode"}
-            };
-            if (agent == "codebuddy") defaults["context_window"] = "current.context_window";
-            if (agent == "deepseek") {
-                // deepseek-harness：把原先独立的「配置 deepseek」与「测试 deepseek」两块合成
-                // 一页会话式工作台（左侧最近 100 个历史会话、中间消息流、底部输入框）；
-                // 模型配置收进卡片内「配置」抽屉，复用 config_get/config_set 与同一份字段声明。
-                json efforts = json::array();
+            // 非 custom Agent 统一为会话式工作台（harness_chat）：左侧最近 100 个历史会话、
+            // 中间消息流、底部输入与模型/规格/权限选择，模型配置收进右上角抽屉。
+            json efforts = json::array();
+            json perms = json::array();
+            if (agent == "codebuddy") {
+                efforts.push_back(opt("minimal", "minimal（最快）"));
+                efforts.push_back(opt("low", "low（低）"));
+                efforts.push_back(opt("medium", "medium（中）"));
+                efforts.push_back(opt("high", "high（高）"));
+                efforts.push_back(opt("xhigh", "xhigh（很高）"));
+                efforts.push_back(opt("max", "max（最高）"));
+                perms.push_back(opt("acceptEdits", "自动接受编辑（acceptEdits）"));
+                perms.push_back(opt("plan", "仅规划 / 只读（plan）"));
+                perms.push_back(opt("dontAsk", "未授权直接拒绝（dontAsk）"));
+                perms.push_back(opt("bypassPermissions", "跳过权限检查（bypassPermissions）"));
+                perms.push_back(opt("auto", "自动模式（auto）"));
+            } else if (agent == "kimi") {
+                efforts.push_back(opt("low", "low（低）"));
+                efforts.push_back(opt("high", "high（高）"));
+                efforts.push_back(opt("max", "max（最高）"));
+                perms.push_back(opt("yolo", "按需询问（-y / --yolo）"));
+                perms.push_back(opt("auto", "全部自动（--auto）"));
+                perms.push_back(opt("plan", "仅规划（--plan）"));
+            } else {
                 efforts.push_back(opt("off", "off（关闭思考）"));
                 efforts.push_back(opt("low", "low（低）"));
                 efforts.push_back(opt("high", "high（高）"));
                 efforts.push_back(opt("max", "max（最高）"));
-                json perms = json::array();
                 perms.push_back(opt("read-only", "只读（read-only）"));
                 perms.push_back(opt("workspace-write", "工作区可写（workspace-write）"));
                 perms.push_back(opt("danger-full-access", "完全访问（danger-full-access）"));
-                cards.push_back(json{
-                    {"id", "chat_deepseek"}, {"type", "harness_chat"}, {"title", "DeepSeek Harness 会话"},
-                    {"sub", "会话式配置与编程：左侧记录最近 100 个历史会话，点击切换并继续工作；新会话直接发送，配置在右上角设置"},
-                    {"span", 2}, {"write", true},
-                    {"load", "sessions"}, {"load_params", json{{"agent", "deepseek"}, {"limit", 100}}},
-                    {"params", json{{"agent", "deepseek"}}},
-                    {"run_op", "run"}, {"get_op", "session_get"},
-                    {"config_get_op", "config_get"}, {"config_set_op", "config_set"},
-                    {"config_fields", configFieldsFor("deepseek")},
-                    {"models", modelOptions("deepseek")},
-                    {"efforts", efforts}, {"permissions", perms}
-                });
-            } else {
-                cards.push_back(json{
-                    {"id", "config_" + agent}, {"type", "form"}, {"title", "配置 " + agent},
-                    {"sub", "模型配置：API Key、大模型、模型规格与编程 Agent 权限；保存到插件数据目录 config.json（0600），未填字段保持原值"},
-                    {"span", 2}, {"write", true}, {"submit", "config_set"}, {"submit_text", "保存配置"},
-                    {"show_result", true}, {"result_title", "保存结果"}, {"result_path", "text"},
-                    {"params", json{{"agent", agent}}},
-                    {"load", "config_get"}, {"load_params", json{{"agent", agent}}},
-                    {"default_from", defaults},
-                    {"fields", configFieldsFor(agent)}
-                });
             }
+            std::string product = agent == "codebuddy" ? "CodeBuddy Code"
+                                : (agent == "kimi" ? "Kimi Code" : "DeepSeek Harness");
+            std::string brandTag = agent == "deepseek" ? "HARNESS" : "CODE";
+            std::string wsLabel = agent == "codebuddy" ? "codebuddy-code"
+                                : (agent == "kimi" ? "kimi-code" : "deepseek-harness");
+            cards.push_back(json{
+                {"id", "chat_" + agent}, {"type", "harness_chat"}, {"title", product + " 会话"},
+                {"sub", "会话式配置与编程：左侧记录最近 100 个历史会话，点击切换并继续工作；新会话直接发送，配置在右上角设置"},
+                {"span", 2}, {"write", true},
+                {"load", "sessions"}, {"load_params", json{{"agent", agent}, {"limit", 100}}},
+                {"params", json{{"agent", agent}}},
+                {"run_op", "run"}, {"get_op", "session_get"},
+                {"config_get_op", "config_get"}, {"config_set_op", "config_set"},
+                {"config_fields", configFieldsFor(agent)},
+                {"models", modelOptions(agent)},
+                {"efforts", efforts}, {"permissions", perms},
+                {"brand", agent}, {"brand_tag", brandTag}, {"product_name", product},
+                {"workspace_label", wsLabel},
+                {"placeholder", "描述你想让 " + product + " 做什么；Enter 发送，Shift + Enter 换行"},
+                {"thinking_text", product + " 正在工作…"},
+                {"empty_title", "探索未至之境"},
+                {"empty_lead_new", "在下方输入开始新的 " + product + " 会话；左侧记录最近 100 个历史会话，点击即可切换继续工作。"},
+                {"empty_lead_cont", "直接输入继续这个历史会话，或从左侧切换其它会话。"}
+            });
             cards.push_back(json{
                 {"id", "adv_" + agent}, {"type", "form"}, {"title", "高级配置（命令与运行参数）"},
                 {"sub", "一般无需修改；未填字段保持原值，env 只显示键名不回显值"},
@@ -458,7 +470,7 @@ std::string buildUiJson() {
             });
         }
 
-        if (agent != "deepseek") {
+        if (agent == "custom") {
             json runFields = json::array();
             runFields.push_back(json{{"key", "prompt"}, {"label", "提示词"}, {"type", "textarea"},
                 {"rows", 5}, {"required", true}, {"placeholder", "要让编程 Agent 做什么"}});
@@ -509,7 +521,7 @@ std::string buildUiJson() {
 
     json tabsCard = json{
         {"id", "agent_tabs"}, {"type", "tabs"}, {"title", "编程 Agent"},
-        {"sub", "按 Agent 分页管理安装、更新、模型配置与测试；deepseek 使用会话式工作台；「总览」查看 Node 版本、各 Agent 版本与可升级版本"},
+        {"sub", "按 Agent 分页管理安装、更新与会话工作台；各 Agent 支持最近 100 个历史会话切换续聊与配置抽屉；「总览」查看 Node 版本、各 Agent 版本与可升级版本"},
         {"span", 2}, {"tabs", tabs}
     };
     json root;
@@ -745,9 +757,9 @@ Config defaultConfig() {
     {
         AgentCfg a;
         a.command = "codebuddy-code";
-        // 默认启用工具能力；权限由 permission_mode（--permission-mode / 默认不追加）控制
-        a.args = {"--print", "--output-format", "text",
-                  "--no-session-persistence", "{prompt}"};
+        // 默认启用工具能力；权限由 permission_mode（--permission-mode / 默认不追加）控制；
+        // 运行时会归一为 --output-format json 并保留会话记录（--no-session-persistence 已移除）。
+        a.args = {"--print", "--output-format", "json", "{prompt}"};
         a.model_args = {"--model", "{model}"};
         a.npm_package = "@tencent-ai/codebuddy-code";
         a.npm_bin = "codebuddy-code";
@@ -756,7 +768,7 @@ Config defaultConfig() {
     {
         AgentCfg a;
         a.command = "kimi";
-        a.args = {"--prompt", "{prompt}", "--output-format", "text"};
+        a.args = {"{extra}", "--output-format", "stream-json", "--prompt", "{prompt}"};
         a.model_args = {"--model", "{model}"};
         a.npm_package = "@moonshot-ai/kimi-code";
         a.npm_bin = "kimi";
@@ -1814,6 +1826,10 @@ std::vector<std::string> buildArgs(const AgentCfg& a, const std::string& prompt,
     bool has_prompt = false;
     for (const auto& raw : a.args) {
         std::string s = raw;
+        if (s == "{extra}") {
+            appendModelArgs();
+            continue;
+        }
         if (s.find("{prompt}") != std::string::npos) {
             appendModelArgs();
             has_prompt = true;
@@ -1834,13 +1850,16 @@ json doAbout() {
     std::string t;
     t += "在设备上执行编程 CLI，把输出解析为文本回复。\n";
     t += "界面按 Agent 分页（codebuddy / kimi / deepseek / custom）：「总览」查看设备当前 Node/npm 版本、"
-         "各 Agent 当前版本、已安装版本与可升级版本；各 Agent 页完成安装、更新、配置与测试。\n";
+         "各 Agent 当前版本、已安装版本与可升级版本；codebuddy / kimi / deepseek 页为会话式工作台"
+         "（最近 100 个历史会话、切换续聊、底部模型/规格/权限选择与配置抽屉），各页也可安装与更新。\n";
     t += "「最新版本检查」通过 npm view 读取配置的 npm_package 最新版本；可升级为 true 表示最新版本高于当前版本。\n";
     t += "安装/更新把编程 CLI 安装到插件托管目录（npm --prefix，无需 root），也可用 install_command 自定义。\n";
     t += "模型配置：API Key / Base URL 保存在 config.json（0600，不回显）；运行时按 Agent 写入环境变量或隔离配置。\n";
     t += "大模型：codebuddy/kimi 通过 model_args（--model {model}）传递；deepseek 写入 --patch 的 agent-default-model。\n";
     t += "模型规格与权限：codebuddy 用 --effort/--context-window/--permission-mode，kimi 用 thinking.effort 与 -y/--auto/--plan，dsh 用 reasoningEffort 与 DSH_PERMISSION_MODE。\n";
-    t += "参数占位：{prompt} 是提示词；模型非空时才追加 model_args（{model} 占位）。\n";
+    t += "参数占位：{prompt} 是提示词；{extra} 是模型/权限等附加参数插入位置（一般无需手写）；模型非空时才追加 model_args（{model} 占位）。\n";
+    t += "会话历史：sessions / session_get 支持 agent=codebuddy|kimi|deepseek 读取最近 100 个历史会话与消息；"
+         "run 传 session_id 继续该会话（自动沿用历史会话的工作目录），新会话默认落在插件 data 目录的 workspace。\n";
     t += "管理台 AI 助手：模型设置选择「Agent 插件」，填设备、插件 coding-agent、操作 run，"
          "保存后 AI 对话、表单辅助与插件 IDE 都会经这个插件调用。\n";
     t += "配置文件：" + (path.empty() ? std::string("（插件数据目录未初始化）") : path) + "\n";
@@ -1850,6 +1869,7 @@ json doAbout() {
 std::string argsPreview(const std::vector<std::string>& args) {
     std::string s;
     for (const auto& a : args) {
+        if (a == "{extra}") continue;
         if (!s.empty()) s += " ";
         s += a;
     }
@@ -2651,10 +2671,18 @@ const char* kSessionHelperJs = R"JSONJS('use strict';
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const os = require('os');
 
-const home = process.env.DSH_HELPER_HOME || process.argv[2] || '';
-const mode = process.env.DSH_HELPER_MODE || process.argv[3] || '';
-const arg = process.env.DSH_HELPER_ARG || process.argv[4] || '';
+const agent = process.env.RT_SESS_AGENT || process.env.DSH_HELPER_AGENT || 'deepseek';
+const mode = process.env.RT_SESS_MODE || process.env.DSH_HELPER_MODE || process.argv[3] || '';
+const arg = process.env.RT_SESS_ARG || process.env.DSH_HELPER_ARG || process.argv[4] || '';
+let home = process.env.RT_SESS_HOME || process.env.DSH_HELPER_HOME || process.argv[2] || '';
+if (!home) {
+  const uh = process.env.HOME || os.homedir();
+  if (agent === 'kimi') home = process.env.KIMI_CODE_HOME || path.join(uh, '.kimi-code');
+  else if (agent === 'codebuddy') home = process.env.CODEBUDDY_CONFIG_DIR || path.join(uh, '.codebuddy');
+  else home = process.env.DSH_HOME || path.join(uh, '.dsh');
+}
 
 function out(o) { process.stdout.write(JSON.stringify(o)); }
 function fail(msg) { out({ error: String(msg) }); process.exit(0); }
@@ -2953,12 +2981,412 @@ function doGet(sid) {
   });
 }
 
+
+function readdirSafe(p) {
+  try { return fs.readdirSync(p); } catch (_) { return []; }
+}
+function statSafe(p) {
+  try { return fs.statSync(p); } catch (_) { return null; }
+}
+function oneLine(s) {
+  return String(s || '').replace(/\s+/g, ' ').trim();
+}
+function shortTitle(s) {
+  const t = oneLine(s);
+  return t.length > 60 ? t.slice(0, 60) + '…' : t;
+}
+function textOfTyped(content, types) {
+  if (typeof content === 'string') return content.trim();
+  if (!Array.isArray(content)) return '';
+  const parts = [];
+  for (const b of content) {
+    if (!b || typeof b !== 'object') continue;
+    if (types && types.indexOf(b.type) < 0) continue;
+    if (typeof b.text === 'string' && b.text) parts.push(b.text);
+  }
+  return parts.join('\n').trim();
+}
+function readHeadText(file, bytes) {
+  const st = statSafe(file);
+  if (!st || !st.isFile()) return '';
+  const n = Math.min(st.size, bytes || 262144);
+  if (n <= 0) return '';
+  const buf = Buffer.alloc(n);
+  const fd = fs.openSync(file, 'r');
+  try { fs.readSync(fd, buf, 0, n, 0); } finally { fs.closeSync(fd); }
+  return buf.toString('utf8');
+}
+function scanTailLines(file, onLine, shouldStop) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const st = fs.fstatSync(fd);
+    let pos = st.size;
+    let carry = Buffer.alloc(0);
+    const CHUNK = 256 * 1024;
+    while (pos > 0) {
+      const start = Math.max(0, pos - CHUNK);
+      const len = pos - start;
+      const chunk = Buffer.alloc(len);
+      fs.readSync(fd, chunk, 0, len, start);
+      const buf = carry.length ? Buffer.concat([chunk, carry]) : chunk;
+      let body;
+      if (start > 0) {
+        const firstNl = buf.indexOf(10);
+        if (firstNl < 0) { carry = buf; pos = start; continue; }
+        carry = Buffer.from(buf.subarray(0, firstNl));
+        body = buf.subarray(firstNl + 1);
+      } else {
+        carry = Buffer.alloc(0);
+        body = buf;
+      }
+      const lines = body.toString('utf8').split('\n');
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i].trim();
+        if (!line) continue;
+        let ev;
+        try { ev = JSON.parse(line); } catch (_) { continue; }
+        if (!ev || typeof ev !== 'object') continue;
+        if (onLine(ev) === true) return;
+        if (shouldStop && shouldStop()) return;
+      }
+      pos = start;
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+// ---------------------------------------------------------------- codebuddy-code
+// 会话日志在 <CODEBUDDY_CONFIG_DIR|~/.codebuddy>/projects/<encoded-cwd>/<sid>.jsonl，
+// 单文件可能接近 1GB。列表只读文件头部取元数据，消息读取从文件尾部按块倒序扫描。
+function cbHeadInfo(file) {
+  const head = readHeadText(file, 262144);
+  const lines = head.split('\n');
+  if (head.length >= 262144) lines.pop();
+  let sid = '';
+  let title = '';
+  let cwd = '';
+  let model = '';
+  let firstPrompt = '';
+  let created = 0;
+  let updated = 0;
+  let userCount = 0;
+  for (const line of lines) {
+    const t = line.trim();
+    if (!t || t[0] !== '{') continue;
+    let ev;
+    try { ev = JSON.parse(t); } catch (_) { continue; }
+    if (!ev || typeof ev !== 'object') continue;
+    const ts = Number(ev.timestamp) || 0;
+    if (ts) {
+      if (!created || ts < created) created = ts;
+      if (ts > updated) updated = ts;
+    }
+    if (!sid && typeof ev.sessionId === 'string' && ev.sessionId) sid = ev.sessionId;
+    if (ev.type === 'session-meta') {
+      const meta = ev.meta || {};
+      const arr = meta['codebuddy.ai/sessionTitle'];
+      if (Array.isArray(arr)) {
+        for (const it of arr) {
+          if (it && typeof it.aiTitle === 'string' && it.aiTitle.trim()) title = it.aiTitle.trim();
+        }
+      }
+    } else if (ev.type === 'ai-title') {
+      if (typeof ev.aiTitle === 'string' && ev.aiTitle.trim()) title = ev.aiTitle.trim();
+      if (typeof ev.cwd === 'string' && ev.cwd) cwd = ev.cwd;
+    } else if (typeof ev.cwd === 'string' && ev.cwd && !cwd) {
+      cwd = ev.cwd;
+    }
+    if (ev.type === 'message') {
+      if (ev.role === 'user') {
+        const text = textOfTyped(ev.content, ['input_text', 'text']);
+        if (text && !/^<system-reminder>/i.test(text)) {
+          if (!firstPrompt) firstPrompt = text;
+          userCount++;
+        }
+      } else if (ev.role === 'assistant') {
+        const m = ev.providerData && ev.providerData.model;
+        if (typeof m === 'string' && m) model = m;
+      }
+    }
+  }
+  if (!title) title = shortTitle(firstPrompt) || '未命名会话';
+  return {
+    id: sid || path.basename(file, '.jsonl'),
+    title: title,
+    cwd: cwd,
+    workspace: path.basename(cwd || ''),
+    model: model,
+    reasoning_effort: '',
+    created_at: created,
+    updated_at: updated,
+    turns: userCount
+  };
+}
+function cbFindFile(sid) {
+  if (!/^[A-Za-z0-9_-]{1,96}$/.test(sid)) return '';
+  const root = path.join(home, 'projects');
+  for (const d of readdirSafe(root)) {
+    const f = path.join(root, d, sid + '.jsonl');
+    const st = statSafe(f);
+    if (st && st.isFile()) return f;
+  }
+  return '';
+}
+function cbList() {
+  const limit = Math.max(1, Math.min(100, Number(arg) || 100));
+  const root = path.join(home, 'projects');
+  const files = [];
+  for (const d of readdirSafe(root)) {
+    const dd = path.join(root, d);
+    const dst = statSafe(dd);
+    if (!dst || !dst.isDirectory()) continue;
+    for (const n of readdirSafe(dd)) {
+      if (!n.endsWith('.jsonl')) continue;
+      const id = n.slice(0, -6);
+      if (!/^[A-Za-z0-9_-]{1,96}$/.test(id)) continue;
+      const f = path.join(dd, n);
+      const st = statSafe(f);
+      if (!st || !st.isFile() || st.size < 2) continue;
+      files.push({ f: f, id: id, mt: st.mtimeMs });
+    }
+  }
+  files.sort((a, b) => b.mt - a.mt);
+  const total = files.length;
+  const items = [];
+  for (const x of files.slice(0, limit)) {
+    try {
+      const info = cbHeadInfo(x.f);
+      info.id = x.id;
+      info.updated_at = Math.floor(x.mt);
+      items.push(info);
+    } catch (_) {
+      items.push({ id: x.id, title: '未命名会话', cwd: '', workspace: '', model: '', reasoning_effort: '', created_at: 0, updated_at: Math.floor(x.mt), turns: 0 });
+    }
+  }
+  out({ items: items, total: total, limit: limit });
+}
+function cbMetaRead(f, sid) {
+  const info = cbHeadInfo(f);
+  info.id = sid;
+  const st = statSafe(f);
+  if (st) info.updated_at = Math.floor(st.mtimeMs);
+  return info;
+}
+function cbMeta(sid) {
+  const f = cbFindFile(sid);
+  if (!f) return fail('会话不存在或已删除：' + sid);
+  out(cbMetaRead(f, sid));
+}
+function cbGet(sid) {
+  const f = cbFindFile(sid);
+  if (!f) return fail('会话不存在或已删除：' + sid);
+  const info = cbHeadInfo(f);
+  info.id = sid;
+  const MAX_MSGS = 80, MAX_BYTES = 110000, MAX_TEXT = 16000;
+  const rev = [];
+  let bytes = 0;
+  let truncated = false;
+  scanTailLines(f, (ev) => {
+    if (ev.type !== 'message') return false;
+    const role = ev.role === 'assistant' ? 'assistant' : (ev.role === 'user' ? 'user' : '');
+    if (!role) return false;
+    const types = role === 'assistant' ? ['output_text', 'text'] : ['input_text', 'text'];
+    let text = textOfTyped(ev.content, types);
+    if (!text) return false;
+    if (role === 'user' && /^<system-reminder>/i.test(text)) return false;
+    if (rev.length >= MAX_MSGS) { truncated = true; return true; }
+    if (bytes > 0 && bytes + Buffer.byteLength(text, 'utf8') + 80 > MAX_BYTES) { truncated = true; return true; }
+    if (Buffer.byteLength(text, 'utf8') > MAX_TEXT) text = text.slice(0, MAX_TEXT) + '\n…（已截断）';
+    rev.push({ role: role, text: text, time: Number(ev.timestamp) || 0 });
+    bytes += Buffer.byteLength(text, 'utf8') + 80;
+    if (role === 'assistant' && !info.model && ev.providerData && typeof ev.providerData.model === 'string') info.model = ev.providerData.model;
+    return false;
+  });
+  rev.reverse();
+  const st = statSafe(f);
+  const mtime = st ? Math.floor(st.mtimeMs) : 0;
+  let updated = Math.max(mtime, info.updated_at || 0);
+  let userCount = 0;
+  for (const m of rev) if (m.role === 'user') userCount++;
+  out({
+    session_id: sid,
+    title: info.title,
+    cwd: info.cwd,
+    workspace: path.basename(info.cwd || ''),
+    model: info.model || '',
+    reasoning_effort: '',
+    created_at: info.created_at || 0,
+    updated_at: updated,
+    turns: userCount || info.turns || 0,
+    messages: rev,
+    total_messages: rev.length,
+    truncated: truncated
+  });
+}
+
+// ---------------------------------------------------------------- kimi-code
+// 会话在 <KIMI_CODE_HOME|~/.kimi-code>/sessions/<wd>/<session_id>/：
+// state.json 存标题/工作目录/时间，agents/main/wire.jsonl 存消息事件。
+function kimiFindDir(sid) {
+  if (!/^[A-Za-z0-9_-]{1,96}$/.test(sid)) return '';
+  const root = path.join(home, 'sessions');
+  for (const k of readdirSafe(root)) {
+    const d = path.join(root, k, sid);
+    const st = statSafe(d);
+    if (st && st.isDirectory() && statSafe(path.join(d, 'state.json'))) return d;
+  }
+  return '';
+}
+function kimiState(dir) {
+  try { return JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')); } catch (_) { return null; }
+}
+function kimiInfo(dir, state, mtime) {
+  const id = String(state.id || path.basename(dir));
+  const cwd = String(state.cwd || '');
+  let title = String(state.title || '').trim();
+  if (!title) title = shortTitle(state.lastPrompt) || '未命名会话';
+  let model = '', effort = '', perm = '';
+  const wire = path.join(dir, 'agents', 'main', 'wire.jsonl');
+  const head = readHeadText(wire, 262144).split('\n');
+  for (const line of head) {
+    const t = line.trim();
+    if (!t || t[0] !== '{') continue;
+    let ev;
+    try { ev = JSON.parse(t); } catch (_) { continue; }
+    if (!ev || typeof ev !== 'object') continue;
+    if (ev.type === 'profile.bind') {
+      if (typeof ev.modelAlias === 'string' && ev.modelAlias) model = ev.modelAlias;
+      if (typeof ev.thinkingEffort === 'string' && ev.thinkingEffort) effort = ev.thinkingEffort;
+    } else if (ev.type === 'permission.set_mode') {
+      if (typeof ev.mode === 'string' && ev.mode) perm = ev.mode;
+    }
+  }
+  const updated = Number(state.updatedAt) || mtime || 0;
+  return {
+    id: id,
+    title: title,
+    cwd: cwd,
+    workspace: path.basename(cwd || ''),
+    model: model,
+    reasoning_effort: effort,
+    permission_mode: perm,
+    created_at: Number(state.createdAt) || 0,
+    updated_at: updated,
+    turns: 0
+  };
+}
+function kimiList() {
+  const limit = Math.max(1, Math.min(100, Number(arg) || 100));
+  const root = path.join(home, 'sessions');
+  const items = [];
+  let total = 0;
+  for (const k of readdirSafe(root)) {
+    const kd = path.join(root, k);
+    const kst = statSafe(kd);
+    if (!kst || !kst.isDirectory()) continue;
+    for (const id of readdirSafe(kd)) {
+      if (!/^[A-Za-z0-9_-]{1,96}$/.test(id)) continue;
+      const dir = path.join(kd, id);
+      const dst = statSafe(dir);
+      if (!dst || !dst.isDirectory()) continue;
+      const state = kimiState(dir);
+      if (!state) continue;
+      if (state.archived === true) continue;
+      total++;
+      if (items.length >= limit) continue;
+      try { items.push(kimiInfo(dir, state, Math.floor(dst.mtimeMs))); } catch (_) {}
+    }
+  }
+  items.sort((a, b) => (b.updated_at - a.updated_at) || (b.created_at - a.created_at));
+  out({ items: items.slice(0, limit), total: total, limit: limit });
+}
+function kimiMeta(sid) {
+  const dir = kimiFindDir(sid);
+  if (!dir) return fail('会话不存在或已删除：' + sid);
+  const state = kimiState(dir);
+  if (!state) return fail('会话状态文件无法读取：' + sid);
+  const st = statSafe(dir);
+  out(kimiInfo(dir, state, st ? Math.floor(st.mtimeMs) : 0));
+}
+function kimiGet(sid) {
+  const dir = kimiFindDir(sid);
+  if (!dir) return fail('会话不存在或已删除：' + sid);
+  const state = kimiState(dir);
+  if (!state) return fail('会话状态文件无法读取：' + sid);
+  const st = statSafe(dir);
+  const info = kimiInfo(dir, state, st ? Math.floor(st.mtimeMs) : 0);
+  let wire = path.join(dir, 'agents', 'main', 'wire.jsonl');
+  if (state.agents && state.agents.main && typeof state.agents.main.homedir === 'string' && state.agents.main.homedir) {
+    const w2 = path.join(state.agents.main.homedir, 'wire.jsonl');
+    if (statSafe(w2)) wire = w2;
+  }
+  const MAX_MSGS = 80, MAX_BYTES = 110000, MAX_TEXT = 16000;
+  const rev = [];
+  let bytes = 0;
+  let truncated = false;
+  if (statSafe(wire)) {
+    scanTailLines(wire, (ev) => {
+      if (ev.type !== 'agent.message.appended') return false;
+      const wrap = ev.message || {};
+      const msg = wrap.message || {};
+      const meta = wrap.meta || {};
+      const role = msg.role;
+      if (role !== 'user' && role !== 'assistant') return false;
+      if (role === 'user') {
+        if (meta.source && meta.source !== 'input') return false;
+      } else if (role === 'assistant') {
+        if (meta.source && meta.source !== 'llm') return false;
+      }
+      let text = textOfTyped(msg.content, ['text']);
+      if (!text) return false;
+      if (role === 'user' && (/^<system-reminder>/i.test(text) || text.indexOf('<system-reminder>') === 0)) return false;
+      if (rev.length >= MAX_MSGS) { truncated = true; return true; }
+      if (bytes > 0 && bytes + Buffer.byteLength(text, 'utf8') + 80 > MAX_BYTES) { truncated = true; return true; }
+      if (Buffer.byteLength(text, 'utf8') > MAX_TEXT) text = text.slice(0, MAX_TEXT) + '\n…（已截断）';
+      rev.push({ role: role, text: text, time: Number(ev.time) || 0 });
+      bytes += Buffer.byteLength(text, 'utf8') + 80;
+      return false;
+    });
+  }
+  rev.reverse();
+  let userCount = 0;
+  for (const m of rev) if (m.role === 'user') userCount++;
+  out({
+    session_id: sid,
+    title: info.title,
+    cwd: info.cwd,
+    workspace: path.basename(info.cwd || ''),
+    model: info.model || '',
+    reasoning_effort: info.reasoning_effort || '',
+    permission_mode: info.permission_mode || '',
+    created_at: info.created_at || 0,
+    updated_at: info.updated_at || 0,
+    turns: userCount || info.turns || 0,
+    messages: rev,
+    total_messages: rev.length,
+    truncated: truncated
+  });
+}
+
 function main() {
-  if (!home) return fail('缺少 DSH_HOME');
-  if (mode === 'list') doList();
-  else if (mode === 'meta') doMeta(arg);
-  else if (mode === 'get') doGet(arg);
-  else return fail('未知模式：' + mode);
+  if (!home) return fail('缺少会话目录');
+  if (mode === 'list') {
+    if (agent === 'deepseek') doList();
+    else if (agent === 'codebuddy') cbList();
+    else if (agent === 'kimi') kimiList();
+    else fail('不支持的 Agent：' + agent);
+  } else if (mode === 'meta') {
+    if (agent === 'deepseek') doMeta(arg);
+    else if (agent === 'codebuddy') cbMeta(arg);
+    else if (agent === 'kimi') kimiMeta(arg);
+    else fail('不支持的 Agent：' + agent);
+  } else if (mode === 'get') {
+    if (agent === 'deepseek') doGet(arg);
+    else if (agent === 'codebuddy') cbGet(arg);
+    else if (agent === 'kimi') kimiGet(arg);
+    else fail('不支持的 Agent：' + agent);
+  } else return fail('未知模式：' + mode);
 }
 try {
   main();
@@ -2977,21 +3405,37 @@ bool sessionIdOk(const std::string& s) {
     return true;
 }
 
-bool runSessionHelper(const std::string& mode, const std::string& arg, const AgentCfg& a,
-                      json& out, std::string& err) {
-    if (g_data_dir.empty()) {
+bool runSessionHelper(const std::string& agent, const std::string& mode, const std::string& arg,
+                      const AgentCfg& a, json& out, std::string& err) {
+    if (g_data_dir.empty() && agent == "deepseek") {
         err = "插件数据目录未初始化";
         return false;
     }
-    std::map<std::string, std::string> env = agentEnv("deepseek", a);
+    std::map<std::string, std::string> env = agentEnv(agent, a);
     std::string node = findToolPath("node", env);
     if (node.empty()) {
-        err = "找不到 node 可执行文件，无法读取 dsh 会话";
+        err = "找不到 node 可执行文件，无法读取会话历史";
         return false;
     }
-    env["DSH_HELPER_HOME"] = g_data_dir + "/agents/deepseek/home";
-    env["DSH_HELPER_MODE"] = mode;
-    env["DSH_HELPER_ARG"] = arg;
+    std::string home;
+    if (agent == "deepseek") {
+        home = g_data_dir + "/agents/deepseek/home";
+    } else if (agent == "kimi") {
+        bool managed = !a.api_key.empty() || !a.base_url.empty() || !a.reasoning_effort.empty();
+        if (managed && !g_data_dir.empty()) {
+            home = g_data_dir + "/agents/kimi/home";
+        } else {
+            auto it = env.find("KIMI_CODE_HOME");
+            if (it != env.end()) home = it->second;
+        }
+    } else if (agent == "codebuddy") {
+        auto it = env.find("CODEBUDDY_CONFIG_DIR");
+        if (it != env.end()) home = it->second;
+    }
+    if (!home.empty()) env["RT_SESS_HOME"] = home;
+    env["RT_SESS_AGENT"] = agent;
+    env["RT_SESS_MODE"] = mode;
+    env["RT_SESS_ARG"] = arg;
     std::string raw, errout, rerr;
     int code = -1;
     bool tout = false, trunc = false;
@@ -3074,10 +3518,172 @@ bool parseDshJsonOutput(const std::string& raw, std::string& reply, std::string&
     return true;
 }
 
+// codebuddy-code --output-format json：单行 result 对象带 session_id 与 result 文本。
+bool parseCodebuddyJsonOutput(const std::string& raw, std::string& reply,
+                              std::string& session_id, std::string& err) {
+    std::string s = stripAnsi(raw);
+    size_t pos = 0;
+    bool found = false;
+    while (pos <= s.size()) {
+        size_t nl = s.find('\n', pos);
+        std::string line = trimCopy(s.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos));
+        if (nl == std::string::npos) pos = s.size() + 1;
+        else pos = nl + 1;
+        if (line.empty() || line[0] != '{') continue;
+        json j = json::parse(line, nullptr, false);
+        if (j.is_discarded() || !j.is_object()) continue;
+        if (j.value("type", std::string()) != "result") continue;
+        found = true;
+        if (j.contains("session_id") && j["session_id"].is_string())
+            session_id = j["session_id"].get<std::string>();
+        if (j.contains("result") && j["result"].is_string())
+            reply = j["result"].get<std::string>();
+        bool is_err = j.value("is_error", false);
+        std::string msg;
+        auto pick = [&](const json& arr) {
+            if (!arr.is_array()) return;
+            for (const auto& it : arr) {
+                std::string t;
+                if (it.is_string()) t = it.get<std::string>();
+                else if (it.is_object()) {
+                    if (it.contains("message") && it["message"].is_string())
+                        t = it["message"].get<std::string>();
+                    else if (it.contains("details") && it["details"].is_string())
+                        t = it["details"].get<std::string>();
+                }
+                if (!t.empty()) {
+                    if (!msg.empty()) msg += "; ";
+                    msg += t;
+                }
+            }
+        };
+        if (j.contains("errors")) pick(j["errors"]);
+        if (msg.empty() && j.contains("errors_info")) pick(j["errors_info"]);
+        if (is_err || !msg.empty()) {
+            if (msg.empty()) msg = reply.empty() ? "CodeBuddy 执行失败" : reply;
+            err = msg;
+        }
+    }
+    return found;
+}
+
+// kimi --output-format stream-json：meta.resume_hint 带 session_id，assistant 行带最终文本。
+bool parseKimiJsonOutput(const std::string& raw, std::string& reply,
+                         std::string& session_id, std::string& err) {
+    std::string s = stripAnsi(raw);
+    size_t pos = 0;
+    bool saw = false;
+    std::string last_assistant;
+    while (pos <= s.size()) {
+        size_t nl = s.find('\n', pos);
+        std::string line = trimCopy(s.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos));
+        if (nl == std::string::npos) pos = s.size() + 1;
+        else pos = nl + 1;
+        if (line.empty() || line[0] != '{') continue;
+        json j = json::parse(line, nullptr, false);
+        if (j.is_discarded() || !j.is_object()) continue;
+        std::string type = j.value("type", std::string());
+        std::string role = j.value("role", std::string());
+        if (role == "meta" && type == "session.resume_hint") {
+            saw = true;
+            if (j.contains("session_id") && j["session_id"].is_string())
+                session_id = j["session_id"].get<std::string>();
+        } else if (type == "error") {
+            saw = true;
+            std::string m = j.value("message", std::string());
+            if (m.empty()) m = j.value("error", std::string());
+            if (m.empty()) m = "Kimi 执行失败";
+            std::string code = j.value("code", std::string());
+            if (!code.empty()) m += " (" + code + ")";
+            err = m;
+        } else if (role == "assistant") {
+            saw = true;
+            std::string text;
+            if (j.contains("content")) {
+                if (j["content"].is_string()) text = j["content"].get<std::string>();
+                else if (j["content"].is_array()) {
+                    std::string acc;
+                    for (const auto& b : j["content"]) {
+                        if (b.is_object() && b.value("type", std::string()) == "text" &&
+                            b.contains("text") && b["text"].is_string()) {
+                            if (!acc.empty()) acc += "\n";
+                            acc += b["text"].get<std::string>();
+                        }
+                    }
+                    text = acc;
+                }
+            }
+            if (!trimCopy(text).empty()) last_assistant = text;
+        } else if (role == "meta" || role == "tool") {
+            saw = true;
+        }
+    }
+    reply = last_assistant;
+    return saw;
+}
+
+// 统一会话工作台运行时参数：codebuddy 输出 json 并去掉禁用持久化参数；
+// kimi 输出 stream-json 并用 {extra} 把模型/权限/续聊参数放在 --prompt 之前。
+void normalizeHarnessArgs(const std::string& agent, AgentCfg& ac,
+                          std::vector<std::string>& extra) {
+    if (agent == "codebuddy") {
+        std::vector<std::string> out;
+        bool had_fmt = false;
+        for (size_t i = 0; i < ac.args.size(); ++i) {
+            const std::string& s = ac.args[i];
+            if (s == "--no-session-persistence") continue;
+            if (s == "--output-format" && i + 1 < ac.args.size()) {
+                out.push_back(s);
+                out.push_back("json");
+                ++i;
+                had_fmt = true;
+                continue;
+            }
+            if (s.rfind("--output-format=", 0) == 0) {
+                out.push_back("--output-format=json");
+                had_fmt = true;
+                continue;
+            }
+            out.push_back(s);
+        }
+        ac.args = out;
+        if (!had_fmt) {
+            extra.push_back("--output-format");
+            extra.push_back("json");
+        }
+    } else if (agent == "kimi") {
+        std::vector<std::string> kept;
+        for (size_t i = 0; i < ac.args.size(); ++i) {
+            const std::string& s = ac.args[i];
+            if (s == "--output-format" && i + 1 < ac.args.size()) {
+                ++i;
+                continue;
+            }
+            if (s.rfind("--output-format=", 0) == 0) continue;
+            if ((s == "--prompt" || s == "-p") && i + 1 < ac.args.size() &&
+                ac.args[i + 1] == "{prompt}") {
+                ++i;
+                continue;
+            }
+            if (s == "{prompt}" || s == "{extra}") continue;
+            kept.push_back(s);
+        }
+        std::vector<std::string> out;
+        out.push_back("{extra}");
+        for (const auto& s : kept) out.push_back(s);
+        out.push_back("--output-format");
+        out.push_back("stream-json");
+        out.push_back("--prompt");
+        out.push_back("{prompt}");
+        ac.args = out;
+    }
+}
+
 json doSessions(const json& p) {
     std::string agent = optAgentParam(p);
     if (agent.empty()) agent = "deepseek";
-    if (agent != "deepseek") return failJson("仅 deepseek（deepseek-harness / dsh）支持会话历史");
+    if (agent != "deepseek" && agent != "codebuddy" && agent != "kimi")
+        return failJson("仅 codebuddy / kimi / deepseek 支持会话历史");
     Config cfg;
     std::string e;
     {
@@ -3085,7 +3691,7 @@ json doSessions(const json& p) {
         if (!loadConfigLocked(cfg, e)) return failJson(e);
     }
     AgentCfg a;
-    auto it = cfg.agents.find("deepseek");
+    auto it = cfg.agents.find(agent);
     if (it != cfg.agents.end()) a = it->second;
     long long lim = 0;
     bool h = false;
@@ -3093,8 +3699,8 @@ json doSessions(const json& p) {
     if (!h || lim <= 0) lim = 100;
     if (lim > 100) lim = 100;
     json doc;
-    if (!runSessionHelper("list", std::to_string(lim), a, doc, e)) return failJson(e);
-    doc["agent"] = "deepseek";
+    if (!runSessionHelper(agent, "list", std::to_string(lim), a, doc, e)) return failJson(e);
+    doc["agent"] = agent;
     doc["limit"] = lim;
     return okJson(doc);
 }
@@ -3102,7 +3708,8 @@ json doSessions(const json& p) {
 json doSessionGet(const json& p) {
     std::string agent = optAgentParam(p);
     if (agent.empty()) agent = "deepseek";
-    if (agent != "deepseek") return failJson("仅 deepseek（deepseek-harness / dsh）支持会话历史");
+    if (agent != "deepseek" && agent != "codebuddy" && agent != "kimi")
+        return failJson("仅 codebuddy / kimi / deepseek 支持会话历史");
     std::string sid;
     bool hs = false;
     std::string e;
@@ -3116,11 +3723,11 @@ json doSessionGet(const json& p) {
         if (!loadConfigLocked(cfg, e)) return failJson(e);
     }
     AgentCfg a;
-    auto it = cfg.agents.find("deepseek");
+    auto it = cfg.agents.find(agent);
     if (it != cfg.agents.end()) a = it->second;
     json doc;
-    if (!runSessionHelper("get", sid, a, doc, e)) return failJson(e);
-    doc["agent"] = "deepseek";
+    if (!runSessionHelper(agent, "get", sid, a, doc, e)) return failJson(e);
+    doc["agent"] = agent;
     return okJson(doc);
 }
 
@@ -3155,6 +3762,7 @@ json doRun(const json& p) {
     const AgentCfg& a = ait->second;
     if (trimCopy(a.command).empty())
         return failJson("agent " + agent + " 还没有配置 command");
+    const bool sess_agent = (agent == "deepseek" || agent == "codebuddy" || agent == "kimi");
 
     std::string model;
     bool hm = false;
@@ -3170,7 +3778,7 @@ json doRun(const json& p) {
     if (!session_id.empty()) {
         if (!sessionIdOk(session_id))
             return failJson("session_id 不合法（仅允许字母/数字/_/-，最长 96）");
-        if (agent != "deepseek") return failJson("仅 deepseek（dsh）支持按 session_id 续聊");
+        if (!sess_agent) return failJson("agent " + agent + " 不支持按 session_id 续聊");
     }
 
     std::string effort_in, perm_in;
@@ -3203,14 +3811,14 @@ json doRun(const json& p) {
         return failJson("找不到可执行的命令 " + clampUtf8(a.command, 120) + "（agent " + agent +
                         "）：请先安装（install/update）或检查 command 与 env.PATH");
 
-    // deepseek-harness 会话：续聊必须沿用会话记录的工作目录（dsh --session-id 校验
-    // 录制 cwd），新会话落在插件数据目录的 workspace，避免随 agent 进程 cwd 漂移。
+    // 会话续聊必须沿用会话记录的工作目录（各 CLI 的 session 校验录制 cwd），
+    // 新会话落在插件数据目录的 workspace，避免随 agent 进程 cwd 漂移。
     std::string run_workdir = aeff.workdir;
-    if (agent == "deepseek") {
+    if (sess_agent) {
         if (!session_id.empty()) {
             json meta;
             std::string merr;
-            if (!runSessionHelper("meta", session_id, aeff, meta, merr))
+            if (!runSessionHelper(agent, "meta", session_id, aeff, meta, merr))
                 return failJson("无法读取历史会话 " + session_id + "：" + merr);
             std::string cwd = meta.value("cwd", std::string());
             if (cwd.empty() || !dirExists(cwd))
@@ -3220,27 +3828,39 @@ json doRun(const json& p) {
             run_workdir = cwd;
         } else if (run_workdir.empty()) {
             if (g_data_dir.empty()) return failJson("插件数据目录未初始化");
-            std::string ws = g_data_dir + "/agents/deepseek/workspace";
-            if (!ensureDirs(ws)) return failJson("无法创建 deepseek 工作目录");
+            std::string ws = g_data_dir + "/agents/" + agent + "/workspace";
+            if (!ensureDirs(ws)) return failJson("无法创建 " + agent + " 工作目录");
             run_workdir = ws;
         }
     }
 
     std::vector<std::string> extra;
+    AgentCfg arun = a;
+    normalizeHarnessArgs(agent, arun, extra);
     std::string perr;
     if (!prepareAgentRun(agent, aeff, model, env, extra, perr))
         return failJson(perr.empty() ? "准备模型配置失败" : perr);
     if (agent == "deepseek") {
         auto has_arg = [&](const std::string& flag) {
-            return std::find(a.args.begin(), a.args.end(), flag) != a.args.end();
+            return std::find(arun.args.begin(), arun.args.end(), flag) != arun.args.end();
         };
         if (!has_arg("--json")) extra.push_back("--json");
         if (!session_id.empty() && !has_arg("--session-id")) {
             extra.push_back("--session-id");
             extra.push_back(session_id);
         }
+    } else if (agent == "codebuddy") {
+        if (!session_id.empty()) {
+            extra.push_back("--resume");
+            extra.push_back(session_id);
+        }
+    } else if (agent == "kimi") {
+        if (!session_id.empty()) {
+            extra.push_back("--session");
+            extra.push_back(session_id);
+        }
     }
-    std::vector<std::string> args = buildArgs(a, prompt, model, extra);
+    std::vector<std::string> args = buildArgs(arun, prompt, model, extra);
     std::string out, errout, rerr;
     int code = -1;
     bool tout = false, trunc_out = false;
@@ -3248,18 +3868,23 @@ json doRun(const json& p) {
     bool ok = runProcess(resolved, args, env, run_workdir, timeout_ms, out, errout, code, tout,
                          trunc_out, rerr);
     long long elapsed = nowMs() - t0;
+
+    std::string reply, parsed_sid, out_err;
+    bool parsed = false;
+    if (agent == "deepseek") parsed = parseDshJsonOutput(out, reply, parsed_sid);
+    else if (agent == "codebuddy") parsed = parseCodebuddyJsonOutput(out, reply, parsed_sid, out_err);
+    else if (agent == "kimi") parsed = parseKimiJsonOutput(out, reply, parsed_sid, out_err);
     if (!ok) {
         if (agent == "deepseek") {
             std::string derr = dshErrorFromOutput(out);
             if (!derr.empty()) return failJson(derr);
+        } else if (!out_err.empty()) {
+            return failJson(out_err);
         }
         return failJson(rerr.empty() ? "CLI 执行失败" : rerr);
     }
-
-    std::string reply, dsh_sid;
-    bool dsh_json = false;
-    if (agent == "deepseek") dsh_json = parseDshJsonOutput(out, reply, dsh_sid);
-    if (!dsh_json) reply = extractCliText(out);
+    if (!parsed) reply = extractCliText(out);
+    if (!out_err.empty() && trimCopy(reply).empty()) return failJson(out_err);
     reply = trimCopy(reply);
     if (reply.empty()) {
         std::string tail = clampUtf8(trimCopy(errout.empty() ? out : errout), 300);
@@ -3275,12 +3900,12 @@ json doRun(const json& p) {
     }
     sanitizeUtf8(reply);
 
-    std::string out_sid = !session_id.empty() ? session_id : dsh_sid;
+    std::string out_sid = !session_id.empty() ? session_id : parsed_sid;
     json sess_meta;
-    if (agent == "deepseek" && !out_sid.empty()) {
+    if (sess_agent && !out_sid.empty()) {
         json m;
         std::string me;
-        if (runSessionHelper("meta", out_sid, aeff, m, me)) sess_meta = m;
+        if (runSessionHelper(agent, "meta", out_sid, aeff, m, me)) sess_meta = m;
     }
 
     json data;
@@ -3295,7 +3920,7 @@ json doRun(const json& p) {
     data["exit_code"] = code;
     data["output_bytes"] = (long long)out.size();
     data["truncated"] = truncated;
-    if (agent == "deepseek") {
+    if (sess_agent) {
         data["session_id"] = out_sid;
         data["session_cwd"] = run_workdir;
         if (sess_meta.is_object() && !sess_meta.empty()) {

@@ -75,7 +75,7 @@
           <div class="plg-harness">
             <aside v-if="!isPhone" class="harness-side">
               <div class="harness-brand">
-                <span class="harness-brand-mark">◈</span> deepseek <b>HARNESS</b>
+                <span class="harness-brand-mark">◈</span> {{ chatBrand(c) }} <b>{{ chatBrandTag(c) }}</b>
               </div>
               <el-button class="harness-new" @click="newChatSession(c)">
                 <el-icon><Plus /></el-icon> 新会话
@@ -102,7 +102,7 @@
                        :with-header="false" class="harness-side-drawer">
               <div class="harness-side-drawer-body">
                 <div class="harness-brand">
-                  <span class="harness-brand-mark">◈</span> deepseek <b>HARNESS</b>
+                  <span class="harness-brand-mark">◈</span> {{ chatBrand(c) }} <b>{{ chatBrandTag(c) }}</b>
                   <span class="spacer" />
                   <el-button text size="small" @click="chatOf(c).sideOpen = false">关闭</el-button>
                 </div>
@@ -136,7 +136,7 @@
                 <div class="harness-head-main">
                   <div class="harness-title">{{ chatOf(c).title || '新会话' }}</div>
                   <div class="harness-head-sub">
-                    <span>{{ chatOf(c).workspace || 'deepseek-harness' }}</span>
+                    <span>{{ chatOf(c).workspace || chatWorkspaceLabel(c) }}</span>
                     <span v-if="chatOf(c).currentId" class="mono">{{ chatOf(c).currentId }}</span>
                     <span v-if="chatOf(c).turns">共 {{ chatOf(c).turns }} 轮</span>
                   </div>
@@ -150,12 +150,8 @@
                    v-loading="chatOf(c).loadingSession || (st(c).loading && !chatSessions(c).length)">
                 <div v-if="!chatOf(c).messages.length && !chatOf(c).loadingSession" class="harness-empty">
                   <div class="harness-empty-mark">◈</div>
-                  <div class="harness-empty-title">{{ chatOf(c).currentId ? '这个会话还没有可显示的消息' : '探索未至之境' }}</div>
-                  <div class="harness-empty-lead">
-                    {{ chatOf(c).currentId
-                      ? '直接输入继续这个历史会话，或从左侧切换其它会话。'
-                      : '在下方输入开始新的 DeepSeek Harness 会话；左侧记录最近 100 个历史会话，点击即可切换继续工作。' }}
-                  </div>
+                  <div class="harness-empty-title">{{ chatEmptyTitle(c) }}</div>
+                  <div class="harness-empty-lead">{{ chatEmptyLead(c) }}</div>
                 </div>
                 <div v-for="(m, i) in chatOf(c).messages" :key="i" class="harness-msg" :class="m.role">
                   <div class="harness-bubble">
@@ -166,7 +162,7 @@
                 <div v-if="chatOf(c).sending" class="harness-msg assistant">
                   <div class="harness-bubble harness-thinking">
                     <span class="dot" /><span class="dot" /><span class="dot" />
-                    <span>DeepSeek Harness 正在工作…</span>
+                    <span>{{ chatThinking(c) }}</span>
                   </div>
                 </div>
               </div>
@@ -178,7 +174,7 @@
                 <div class="harness-box">
                   <el-input v-model="chatOf(c).input" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }"
                             resize="none" class="harness-input"
-                            placeholder="描述你想让 DeepSeek Harness 做什么；Enter 发送，Shift + Enter 换行"
+                            :placeholder="chatPlaceholder(c)"
                             @keydown="onChatKey(c, $event)" />
                   <div class="harness-tools">
                     <div class="harness-selects">
@@ -210,7 +206,7 @@
             </section>
           </div>
 
-          <el-drawer v-model="chatOf(c).cfgOpen" :title="'模型配置 · deepseek'" :size="isPhone ? '92%' : '460px'">
+          <el-drawer v-model="chatOf(c).cfgOpen" :title="'模型配置 · ' + chatAgent(c)" :size="isPhone ? '92%' : '460px'">
             <el-form label-position="top" class="harness-cfg" @submit.prevent>
               <el-form-item v-for="f in c.config_fields || []" :key="f.key" :label="f.label">
                 <el-input v-if="f.type === 'password'" v-model="chatOf(c).cfgForm[f.key]" type="password"
@@ -1216,6 +1212,22 @@ function isSelectedRow(c, row) {
 // 复用 config_get/config_set 字段声明，不另写一套配置界面。
 function chatOf(c) { return st(c).chat }
 function chatAgent(c) { return (c.params && c.params.agent) || 'deepseek' }
+function chatBrand(c) { return c.brand || chatAgent(c) }
+function chatBrandTag(c) { return c.brand_tag || 'HARNESS' }
+function chatProduct(c) { return c.product_name || c.brand || chatAgent(c) }
+function chatWorkspaceLabel(c) { return c.workspace_label || chatAgent(c) }
+function chatPlaceholder(c) {
+  return c.placeholder || ('描述你想让 ' + chatProduct(c) + ' 做什么；Enter 发送，Shift + Enter 换行')
+}
+function chatThinking(c) { return c.thinking_text || (chatProduct(c) + ' 正在工作…') }
+function chatEmptyTitle(c) {
+  return chatOf(c).currentId ? '这个会话还没有可显示的消息' : (c.empty_title || '探索未至之境')
+}
+function chatEmptyLead(c) {
+  const ch = chatOf(c)
+  if (ch.currentId) return c.empty_lead_cont || '直接输入继续这个历史会话，或从左侧切换其它会话。'
+  return c.empty_lead_new || ('在下方输入开始新的 ' + chatProduct(c) + ' 会话；左侧记录最近 100 个历史会话，点击即可切换继续工作。')
+}
 function chatSessions(c) {
   const d = st(c).data || {}
   return Array.isArray(d.items) ? d.items : []

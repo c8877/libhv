@@ -21,13 +21,21 @@
   可升级版本（`npm view <npm_package> version --json`，5 分钟内存缓存）与可升级判断；
   `agent_status` 取单个 Agent 的同一份版本信息并带上 Node 版本。
 - **界面**：用 `el-tabs` 按 Agent 分页（总览 / codebuddy / kimi / deepseek / custom），总览显示
-  Node/npm 与各 Agent 版本表，各页组织安装、更新、配置与测试卡片。
-- **deepseek 会话工作台**：deepseek 页用 `harness_chat` 卡片呈现 dsh web 风格会话页面——左侧列出
-  `$DSH_HOME/sessions` 下最近 100 个根会话（仅 `session-*`，排除子 agent），中间消息流（user 文本与
-  assistant text 块），底部输入框带模型/规格/权限选择；右上角「配置」抽屉复用 config_get/config_set。
-  点击历史会话调用 `session_get` 加载消息并用记录的 cwd 作为工作目录，通过 `--session-id` 继续；
-  新会话用 `--json` 创建并从首个 `session` 事件拿 `sessionId`。模型配置、规格、权限在输入框选择时
-  按次覆盖；会话读取由内嵌 Node 标准库脚本解析多帧 zstd 的 `session.v4.jsonl.zstd`，子会话过滤。
+  Node/npm 与各 Agent 版本表；codebuddy / kimi / deepseek 统一为 `harness_chat` 会话工作台，
+  custom 保留命令/参数/默认模型配置表单。
+- **会话工作台（codebuddy / kimi / deepseek 通用）**：`harness_chat` 卡片呈现会话页面——左侧列出
+  最近 100 个历史会话（标题/工作区/相对时间），中间消息流（user 文本与 assistant text 块），底部输入框带
+  模型/规格/权限选择；右上角「配置」抽屉复用 config_get/config_set。点击历史会话调用 `session_get`
+  加载消息并用记录的 cwd 作为工作目录续聊，新会话落在插件数据目录的 `agents/<agent>/workspace`。
+  - deepseek：读取 `$DSH_HOME/sessions` 下多帧 zstd 的 `session.v4.jsonl.zstd` 与投影缓存（只列 `session-` 根会话），
+    续聊用 `--session-id`（`--json` 捕获新会话 sessionId）。
+  - codebuddy：读取 `$CODEBUDDY_CONFIG_DIR`（或 `~/.codebuddy`）`projects/<cwd>/<sid>.jsonl`，列表只读文件头，
+    消息从尾部按块倒序限量读取（单文件可能接近 1GB）；运行时归一为 `--output-format json` 并移除
+    `--no-session-persistence`，续聊用 `--resume <sid>`，从 result JSON 取 `session_id`/`result`。
+  - kimi：读取 `$KIMI_CODE_HOME`（或 `~/.kimi-code`）`sessions/<wd>/<sid>/state.json` 与
+    `agents/main/wire.jsonl`；运行时用 `--output-format stream-json`，续聊用 `--session <sid>`，
+    从 `session.resume_hint` 取 session_id、assistant 行取最终文本。
+  输入框选择的模型/规格/权限按次覆盖配置；`run` 统一返回 `session_id/session_cwd/session_title/session_turns/session_updated_at`。
 - **执行**：`run` 用 fork+exec 启动独立进程组，并发读 stdout/stderr，超时杀进程组，输出按 UTF-8 截断。
 
 ## 限制
@@ -49,6 +57,6 @@
 | `config_set` | 是 | 模型配置（api_key/base_url/model/reasoning_effort/context_window/permission_mode/clear_api_key）与高级配置（command/args/model_args/env/workdir/timeout_ms/npm_*/install_command/set_default） |
 | `install` | 是 | `{agent, version?}` 安装到托管目录并写回命令 |
 | `update` | 是 | `{agent, version?}` 更新托管目录中的命令 |
-| `sessions` | 否 | `{agent?, limit?}` 读取 dsh 最近 N（≤100）个根会话（标题/工作区/模型/更新时间） |
-| `session_get` | 否 | `{agent?, session_id}` 读取单个会话消息（最近 80 条、最多 110KB，截断标记） |
-| `run` | 是 | `{prompt, agent?, model?, session_id?, reasoning_effort?, permission_mode?, timeout_ms?}` 执行并返回 reply/text；deepseek 传 session_id 时按历史会话 cwd 续聊 |
+| `sessions` | 否 | `{agent?, limit?}` 读取 codebuddy/kimi/deepseek 最近 N（≤100）个历史会话（标题/工作区/模型/更新时间） |
+| `session_get` | 否 | `{agent?, session_id}` 读取单个会话消息（最近 80 条、最多 110KB，截断标记；跳过 reasoning/think 与工具事件） |
+| `run` | 是 | `{prompt, agent?, model?, session_id?, reasoning_effort?, permission_mode?, timeout_ms?}` 执行并返回 reply/text；三个 Agent 传 session_id 时按历史会话 cwd 续聊并返回 session_* 元数据 |
