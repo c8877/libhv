@@ -148,16 +148,25 @@ const h = require('../lib/harness')
   h.check('插件 IDE 页签可打开', p.url().includes('view=develop') && p.url().includes('sub=ide'), p.url())
   h.check('无只读提示（管理员可写）', (await p.locator('.ide-alert', { hasText: '当前账号没有' }).count()) === 0)
 
-  // ---- 设备编程 Agent 目标：模型下拉（不再自由文本） ----
+  // ---- 设备编程 Agent 配置：卡片内按钮弹出抽屉，模型下拉可选 ----
   const pipelineCard = p.locator('.ide-pipeline')
-  const targetItem = (label) => pipelineCard.locator('.target-item').filter({
-    has: p.locator('.el-form-item__label', { hasText: label }),
-  }).first()
-  const modelItem = targetItem('模型（可选）')
   const waitDropdownClosed = () => p.waitForFunction(() => [...document.querySelectorAll('.el-select-dropdown')].every((d) => {
     const rect = d.getBoundingClientRect()
     return rect.width === 0 || rect.height === 0 || getComputedStyle(d).visibility === 'hidden'
   }), null, { timeout: 5000 })
+  const configBtn = pipelineCard.locator('button', { hasText: '配置编程 Agent' })
+  h.check('卡片头部有配置编程 Agent 按钮，默认不内联配置表单',
+    (await configBtn.count()) === 1 && (await pipelineCard.locator('.target-row:visible').count()) === 0 &&
+    (await pipelineCard.locator('.target-summary').innerText()).includes('未选择'),
+    await pipelineCard.locator('.target-summary').innerText())
+  await configBtn.click()
+  const targetDrawer = p.locator('.el-drawer').filter({ hasText: '配置设备编程 Agent' }).first()
+  await targetDrawer.waitFor({ state: 'visible', timeout: 8000 })
+  h.check('点击按钮弹出配置抽屉', await targetDrawer.isVisible())
+  const targetItem = (label) => targetDrawer.locator('.target-item').filter({
+    has: p.locator('.el-form-item__label', { hasText: label }),
+  }).first()
+  const modelItem = targetItem('模型（可选）')
   h.check('模型字段为下拉选择', (await modelItem.locator('.el-select').count()) === 1 &&
     (await modelItem.locator('.el-select__wrapper').count()) === 1)
   // 选设备 → 自动选中默认 codebuddy 并带入其默认模型
@@ -170,13 +179,17 @@ const h = require('../lib/harness')
   await p.locator('.el-select-dropdown:visible .el-select-dropdown__item', { hasText: '测试设备' }).first().click()
   await waitDropdownClosed()
   await p.waitForFunction(() => {
-    const el = document.querySelector('.ide-pipeline')
+    const el = document.querySelector('.ide-pipeline .target-summary')
     return el && el.innerText.includes('deepseek-v4.1-flash')
   }, null, { timeout: 10000 })
   h.check('加载目标后默认 Agent 与模型带入', targetsWithDev >= 1 &&
     (await targetItem('编程 Agent 类型').innerText()).includes('codebuddy') &&
     (await modelItem.innerText()).includes('deepseek-v4.1-flash'),
     await modelItem.innerText())
+  h.check('抽屉内展示 Agent 探测信息',
+    (await targetDrawer.locator('.target-desc').innerText()).includes('codebuddy') &&
+    (await targetDrawer.locator('.target-desc').innerText()).includes('/usr/local/bin/codebuddy-cli'),
+    await targetDrawer.locator('.target-desc').innerText())
   // 打开模型下拉：选项来自后端 models
   await modelItem.locator('.el-select__wrapper').click()
   await p.waitForSelector('.el-select-dropdown:visible .el-select-dropdown__item', { timeout: 5000 })
@@ -206,6 +219,18 @@ const h = require('../lib/harness')
   await p.waitForTimeout(200)
   h.check('kimi 下拉选择生效', (await modelItem.innerText()).includes('DeepSeek V4.1 Flash'),
     await modelItem.innerText())
+  // 关闭抽屉后卡片摘要保留当前目标，页面可继续操作
+  await targetDrawer.locator('.target-drawer-foot button', { hasText: '完成' }).click()
+  await p.waitForFunction(() => {
+    const d = document.querySelector('.el-drawer')
+    if (!d) return true
+    const r = d.getBoundingClientRect()
+    return r.width === 0 || getComputedStyle(d).display === 'none'
+  }, null, { timeout: 6000 })
+  const summaryText = await pipelineCard.locator('.target-summary').innerText()
+  h.check('关闭抽屉后卡片显示当前目标摘要',
+    summaryText.includes('测试设备') && summaryText.includes('kimi') &&
+    summaryText.includes('deepseek/deepseek-flash'), summaryText)
 
   // ---- AI 辅助开发卡片 ----
   const ideItem = (label) => p.locator('.ide-form .el-form-item').filter({
@@ -804,6 +829,24 @@ const h = require('../lib/harness')
   h.check('手机端 AI 卡片可见且不溢出',
     aiM.ok && aiM.textarea && aiM.exBtns === 3 && aiM.overflow && aiM.width <= aiM.vw, aiM)
   h.check('手机端宿主详情单列（每行标签+值）', mw.rowCells === 2, mw)
+  // 手机端：编程 Agent 配置抽屉（按钮弹出、单列、无横向溢出）
+  await m.locator('.ide-pipeline button', { hasText: '配置编程 Agent' }).click()
+  const mtDrawer = m.locator('.el-drawer').filter({ hasText: '配置设备编程 Agent' }).first()
+  await mtDrawer.waitFor({ state: 'visible', timeout: 8000 })
+  await m.waitForTimeout(300)
+  const mt = await m.evaluate(() => {
+    const d = [...document.querySelectorAll('.el-drawer')].find((x) => x.innerText.includes('配置设备编程 Agent'))
+    const row = d && d.querySelector('.target-row')
+    return {
+      drawer: !!d, sw: document.documentElement.scrollWidth, iw: window.innerWidth,
+      modelSelect: !!(d && d.querySelector('.target-item .el-select')),
+      cols: row ? getComputedStyle(row).gridTemplateColumns.split(' ').length : 0,
+    }
+  })
+  h.check('手机端编程 Agent 配置抽屉打开且单列不溢出',
+    mt.drawer && mt.modelSelect && mt.cols === 1 && mt.sw <= mt.iw + 1, mt)
+  await mtDrawer.locator('.target-drawer-foot button', { hasText: '完成' }).click()
+  await m.waitForTimeout(400)
   h.check('手机端无 JS 错误', merrs.length === 0, merrs)
 
   // ---- 手机端：项目行历史入口、历史抽屉与详情无横向溢出 ----

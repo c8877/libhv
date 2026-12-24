@@ -76,69 +76,43 @@
       </div>
     </el-card>
 
-    <!-- 设备编程 Agent 与智能开发流水线 -->
+    <!-- 设备编程 Agent 与智能开发流水线：目标配置收进抽屉，卡片内仅展示当前目标摘要 -->
     <el-card shadow="never" class="ide-card ide-pipeline">
       <template #header>
         <div class="ide-card-head">
           <span>设备编程 Agent 与智能开发</span>
           <span class="muted">选择设备与设备上的编程 Agent 类型，经 rtunnel-agent 的 coding-agent 插件完成生成、开发、调试、验证、编译、打包、发布与部署</span>
+          <span class="spacer" />
+          <el-button size="small" type="primary" plain @click="openTargetDrawer">配置编程 Agent</el-button>
         </div>
       </template>
-      <el-form label-position="top" class="target-row">
-        <el-form-item label="目标设备" class="target-item">
-          <el-select v-model="ideTarget.devid" filterable clearable placeholder="选择已授权的设备"
-                     :loading="ideTarget.loading" class="w-full" @change="onTargetDeviceChange">
-            <el-option v-for="dv in ideTarget.devices" :key="dv.devid"
-                       :label="(dv.name || dv.devid) + (dv.online ? '' : '（离线）')" :value="dv.devid">
-              <span>{{ dv.name || dv.devid }}</span>
-              <span class="muted opt-meta">{{ dv.name ? ' · ' + dv.devid : '' }} · {{ dv.online ? '在线' : '离线' }} · v{{ dv.version || '-' }}</span>
-            </el-option>
-          </el-select>
-        </el-form-item>
-        <el-form-item label="编程 Agent 类型" class="target-item">
-          <el-select v-model="ideTarget.agent" :disabled="!ideTarget.devid" :loading="ideTarget.loading"
-                     placeholder="选择设备上的编程 Agent" class="w-full" @change="onTargetAgentChange">
-            <el-option v-for="ag in ideTarget.agents" :key="ag.agent"
-                       :label="agentOptionLabel(ag)" :value="ag.agent" :disabled="!ag.available" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="模型（可选）" class="target-item">
-          <el-select v-model="ideTarget.model" filterable clearable allow-create default-first-option
-                     :disabled="!ideTarget.devid" :loading="ideTarget.loading"
-                     :placeholder="modelPlaceholder" class="w-full">
-            <el-option v-for="m in (selectedAgentInfo && selectedAgentInfo.models) || []" :key="m.value"
-                       :label="m.label || m.value" :value="m.value" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label=" " class="target-item target-refresh">
-          <el-button :loading="ideTarget.loading" @click="loadIdeTargets(ideTarget.devid)">刷新设备/Agent</el-button>
-        </el-form-item>
-      </el-form>
       <el-alert v-if="ideTarget.error" type="warning" :title="ideTarget.error" :closable="false"
-                show-icon class="ide-ai-alert" />
-      <el-alert v-if="!ideTarget.devid" type="info" :closable="false" show-icon class="ide-ai-alert"
-                title="未选择目标设备时，上方 AI 辅助开发使用 relay 的全局模型配置；选择设备后将通过 rtunnel-agent 调用该设备上的编程 Agent" />
-      <el-descriptions v-if="selectedAgentInfo" :column="isPhone ? 1 : 3" border size="small"
-                       class="target-desc">
-        <el-descriptions-item label="Agent">{{ selectedAgentInfo.agent }}</el-descriptions-item>
-        <el-descriptions-item label="可用 / 版本">
-          <el-tag size="small" :type="selectedAgentInfo.available ? 'success' : 'danger'">
-            {{ selectedAgentInfo.available ? '可用' : '不可用' }}
-          </el-tag>
-          <span class="mono"> {{ selectedAgentInfo.version || selectedAgentInfo.installed_version || '-' }}</span>
+                show-icon class="ide-ai-alert target-card-alert" />
+      <el-descriptions :column="isPhone ? 1 : 3" border size="small" class="target-summary">
+        <el-descriptions-item label="目标设备">
+          <template v-if="ideTarget.devid">
+            {{ (selectedDeviceInfo && selectedDeviceInfo.name) || ideTarget.devid }}
+            <span v-if="selectedDeviceInfo && selectedDeviceInfo.name" class="muted mono"> · {{ ideTarget.devid }}</span>
+            <el-tag v-if="selectedDeviceInfo && !selectedDeviceInfo.online" size="small" type="warning">离线</el-tag>
+          </template>
+          <span v-else class="muted">未选择（点击右上角「配置编程 Agent」）</span>
         </el-descriptions-item>
-        <el-descriptions-item label="托管安装">{{ selectedAgentInfo.managed ? '是' : '否' }}</el-descriptions-item>
-        <el-descriptions-item label="默认模型">{{ selectedAgentInfo.model || '—' }}</el-descriptions-item>
-        <el-descriptions-item label="命令">
-          <span class="mono">{{ selectedAgentInfo.command || ideTarget.default_agent || '—' }}</span>
+        <el-descriptions-item label="编程 Agent">
+          <template v-if="selectedAgentInfo">
+            {{ selectedAgentInfo.agent }}
+            <span class="mono"> {{ selectedAgentInfo.version || selectedAgentInfo.installed_version || '-' }}</span>
+            <el-tag size="small" :type="selectedAgentInfo.available ? 'success' : 'danger'">
+              {{ selectedAgentInfo.available ? '可用' : '不可用' }}
+            </el-tag>
+          </template>
+          <span v-else class="muted">未选择</span>
         </el-descriptions-item>
-        <el-descriptions-item label="解析路径">
-          <span class="mono">{{ selectedAgentInfo.resolved || '—' }}</span>
-        </el-descriptions-item>
-        <el-descriptions-item label="安装包">
-          <span class="mono">{{ selectedAgentInfo.install_package || '—' }}</span>
+        <el-descriptions-item label="模型">
+          {{ ideTarget.model || (selectedAgentInfo && selectedAgentInfo.model) || 'Agent 默认' }}
         </el-descriptions-item>
       </el-descriptions>
+      <el-alert v-if="!ideTarget.devid" type="info" :closable="false" show-icon class="ide-ai-alert target-card-alert"
+                title="未选择目标设备时，上方 AI 辅助开发使用 relay 的全局模型配置；选择设备后将通过 rtunnel-agent 调用该设备上的编程 Agent" />
       <div class="pipeline-form">
         <el-form label-position="top" class="pipeline-el-form">
           <el-form-item label="流水线需求（可留空沿用上方 AI 需求）">
@@ -253,6 +227,71 @@
         </div>
       </div>
     </el-card>
+
+    <el-drawer v-model="targetDrawerOpen" title="配置设备编程 Agent" :size="isPhone ? '100%' : '640px'"
+               class="target-drawer">
+      <el-form label-position="top" class="target-row">
+        <el-form-item label="目标设备" class="target-item">
+          <el-select v-model="ideTarget.devid" filterable clearable placeholder="选择已授权的设备"
+                     :loading="ideTarget.loading" class="w-full" @change="onTargetDeviceChange">
+            <el-option v-for="dv in ideTarget.devices" :key="dv.devid"
+                       :label="(dv.name || dv.devid) + (dv.online ? '' : '（离线）')" :value="dv.devid">
+              <span>{{ dv.name || dv.devid }}</span>
+              <span class="muted opt-meta">{{ dv.name ? ' · ' + dv.devid : '' }} · {{ dv.online ? '在线' : '离线' }} · v{{ dv.version || '-' }}</span>
+            </el-option>
+          </el-select>
+        </el-form-item>
+        <el-form-item label="编程 Agent 类型" class="target-item">
+          <el-select v-model="ideTarget.agent" :disabled="!ideTarget.devid" :loading="ideTarget.loading"
+                     placeholder="选择设备上的编程 Agent" class="w-full" @change="onTargetAgentChange">
+            <el-option v-for="ag in ideTarget.agents" :key="ag.agent"
+                       :label="agentOptionLabel(ag)" :value="ag.agent" :disabled="!ag.available" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="模型（可选）" class="target-item">
+          <el-select v-model="ideTarget.model" filterable clearable allow-create default-first-option
+                     :disabled="!ideTarget.devid" :loading="ideTarget.loading"
+                     :placeholder="modelPlaceholder" class="w-full">
+            <el-option v-for="m in (selectedAgentInfo && selectedAgentInfo.models) || []" :key="m.value"
+                       :label="m.label || m.value" :value="m.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label=" " class="target-item target-refresh">
+          <el-button :loading="ideTarget.loading" @click="loadIdeTargets(ideTarget.devid)">刷新设备/Agent</el-button>
+        </el-form-item>
+      </el-form>
+      <el-alert v-if="ideTarget.error" type="warning" :title="ideTarget.error" :closable="false"
+                show-icon class="ide-ai-alert" />
+      <el-alert v-if="!ideTarget.devid" type="info" :closable="false" show-icon class="ide-ai-alert"
+                title="请选择目标设备；选择后将通过 rtunnel-agent 调用该设备上的编程 Agent，未选择时上方 AI 辅助开发使用 relay 的全局模型配置" />
+      <el-descriptions v-if="selectedAgentInfo" :column="isPhone ? 1 : 2" border size="small"
+                       class="target-desc">
+        <el-descriptions-item label="Agent">{{ selectedAgentInfo.agent }}</el-descriptions-item>
+        <el-descriptions-item label="可用 / 版本">
+          <el-tag size="small" :type="selectedAgentInfo.available ? 'success' : 'danger'">
+            {{ selectedAgentInfo.available ? '可用' : '不可用' }}
+          </el-tag>
+          <span class="mono"> {{ selectedAgentInfo.version || selectedAgentInfo.installed_version || '-' }}</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="托管安装">{{ selectedAgentInfo.managed ? '是' : '否' }}</el-descriptions-item>
+        <el-descriptions-item label="默认模型">{{ selectedAgentInfo.model || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="命令">
+          <span class="mono">{{ selectedAgentInfo.command || ideTarget.default_agent || '—' }}</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="解析路径">
+          <span class="mono">{{ selectedAgentInfo.resolved || '—' }}</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="安装包">
+          <span class="mono">{{ selectedAgentInfo.install_package || '—' }}</span>
+        </el-descriptions-item>
+      </el-descriptions>
+      <template #footer>
+        <div class="target-drawer-foot">
+          <span class="muted">配置作用于当前 IDE 会话：AI 辅助开发与智能开发流水线都会使用该目标设备与编程 Agent</span>
+          <el-button type="primary" @click="targetDrawerOpen = false">完成</el-button>
+        </div>
+      </template>
+    </el-drawer>
 
     <!-- 三类宿主框架（仅第一步展示，页签切换即选用对应宿主） -->
     <el-card v-if="step === 0" shadow="never" class="ide-card">
@@ -1494,8 +1533,15 @@ const ideTarget = reactive({
   loading: false, error: '', devices: [], agents: [], default_agent: '',
   devid: '', agent: '', model: '',
 })
+const targetDrawerOpen = ref(false)
+const selectedDeviceInfo = computed(() =>
+  ideTarget.devices.find((d) => d.devid === ideTarget.devid) || null)
 const selectedAgentInfo = computed(() =>
   ideTarget.agents.find((a) => a.agent === ideTarget.agent) || null)
+function openTargetDrawer() {
+  if (!ideTarget.devices.length) loadIdeTargets(ideTarget.devid || '')
+  targetDrawerOpen.value = true
+}
 function agentOptionLabel(ag) {
   const ver = ag.version || ag.installed_version || ''
   const def = ag.default || ag.agent === ideTarget.default_agent ? ' · 默认' : ''
@@ -3350,9 +3396,15 @@ onBeforeUnmount(() => {
 .target-row :deep(.el-form-item) { margin-bottom: 10px; }
 .target-row .w-full { width: 100%; }
 .opt-meta { margin-left: 8px; font-size: 12px; }
+.target-summary { margin: 8px 0; }
+.target-summary :deep(.el-descriptions__table) { table-layout: fixed; }
+.target-summary :deep(.el-descriptions__content) { white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
+.target-card-alert { margin: 8px 0; }
 .target-desc { margin: 8px 0; }
 .target-desc :deep(.el-descriptions__table) { table-layout: fixed; }
 .target-desc :deep(.el-descriptions__content) { white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
+.target-drawer-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.target-drawer-foot .muted { flex: 1 1 220px; }
 .pipeline-form { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--el-border-color-lighter); }
 .pipeline-opts { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
 .pipeline-opts :deep(.el-form-item) { margin-bottom: 10px; }

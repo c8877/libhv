@@ -347,11 +347,12 @@ spec 约束摘要。
 
 ### 5.8 前端界面
 
-1. **AI 辅助卡片**新增目标条（el-form inline）：
-   - 设备 el-select（/api/v1/plugin-ide/targets 设备列表，显示在线状态）
-   - Agent 类型 el-select（选中设备后加载该设备 coding-agent 的可用 Agent，显示版本/可用）
-   - 模型 el-select（可选，filterable/clearable/allow-create，选项来自 targets 返回的 Agent `models`；清空则用 Agent 默认模型，切换 Agent 时重置为该 Agent 默认模型）
-   - 选择状态保存在组件内存，调用 /plugin-ide/ai 时带 devid/agent/model。
+1. **设备编程 Agent 配置（「设备编程 Agent 与智能开发」卡片）**：
+   - 目标配置收进 `el-drawer`（「配置设备编程 Agent」），由卡片头部「配置编程 Agent」按钮弹出；卡片内只展示当前目标摘要 `el-descriptions`（目标设备 / 编程 Agent 版本与可用性 / 模型）。
+   - 抽屉内 `el-form`：设备 el-select（/api/v1/plugin-ide/targets 设备列表，显示在线状态）、
+     Agent 类型 el-select（选中设备后加载该设备 coding-agent 的可用 Agent，显示版本/可用）、
+     模型 el-select（可选，filterable/clearable/allow-create，选项来自 targets 返回的 Agent `models`；清空则用 Agent 默认模型，切换 Agent 时重置为该 Agent 默认模型），以及刷新设备/Agent 与 Agent 探测信息 `el-descriptions`。
+   - 选择状态保存在组件内存，调用 /plugin-ide/ai 与流水线时带 devid/agent/model。
 2. **一键智能开发**：
    - 按钮打开 el-dialog：需求摘要、目标（设备/Agent/模型）、架构（x86_64/armv7l）、
      是否发布（publisher/changelog）、部署设备（默认目标设备）、最大修复次数。
