@@ -119,6 +119,33 @@ const h = require('../lib/harness')
       }),
     })
   })
+  const pipelineStarts = []
+  await p.route('**/api/v1/plugin-ide/projects/*/pipeline', async (route) => {
+    if (route.request().method() === 'POST') {
+      pipelineStarts.push({ url: route.request().url(), body: route.request().postDataJSON() || {} })
+      return route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ ok: true, data: { job_id: 910258, stages: ['generate', 'skeleton', 'develop', 'verify', 'compile', 'package'] } }),
+      })
+    }
+    return route.continue()
+  })
+  await p.route('**/api/v1/plugin-ide/pipeline/*', async (route) => {
+    if (route.request().method() === 'GET') {
+      return route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          data: {
+            id: 910258, project_id: 0, status: 'failed', stage: 'generate',
+            target: { devid: 'dev1', agent: 'codebuddy', model: 'deepseek-v4.1-flash' },
+            stages: [], error: 'mock 停止', created_ms: 1, finished_ms: 2,
+          },
+        }),
+      })
+    }
+    return route.continue()
+  })
 
   await p.goto(h.A + '/#/plugins?view=develop&sub=ide')
   await p.waitForSelector('.plugin-ide', { timeout: 25000 })
@@ -252,6 +279,64 @@ const h = require('../lib/harness')
   await p.reload()
   await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
   await p.waitForTimeout(500)
+
+  // ---- 只填需求即可启动智能开发（必填元数据不完整时建占位项目，由 AI 生成方案）----
+  await p.locator('.ide-top-actions button', { hasText: '配置编程 Agent' }).click()
+  const pipeDrawer = p.locator('.el-drawer').filter({ hasText: '配置设备编程 Agent' }).first()
+  await pipeDrawer.waitFor({ state: 'visible', timeout: 8000 })
+  await pipeDrawer.locator('.target-item').filter({
+    has: p.locator('.el-form-item__label', { hasText: '目标设备' }),
+  }).first().locator('.el-select__wrapper').click()
+  await p.waitForSelector('.el-select-dropdown:visible .el-select-dropdown__item', { timeout: 5000 })
+  await p.locator('.el-select-dropdown:visible .el-select-dropdown__item', { hasText: '测试设备' }).first().click()
+  await waitDropdownClosed()
+  await p.waitForFunction(() => {
+    const el = document.querySelector('.el-drawer .target-desc')
+    return el && el.innerText.includes('codebuddy')
+  }, null, { timeout: 10000 })
+  await pipeDrawer.locator('.target-drawer-foot button', { hasText: '完成' }).click()
+  await pipeDrawer.waitFor({ state: 'hidden', timeout: 6000 })
+  await p.waitForTimeout(300)
+  await p.locator('.ide-pipeline textarea').first().fill('实现一个 modbus 数据采集插件，支持 modbus-rtu/udp/tcp 与数据表格配置')
+  const provRespP = p.waitForResponse((r) => r.url().endsWith('/api/v1/plugin-ide/projects') &&
+    r.request().method() === 'POST', { timeout: 15000 })
+  await p.locator('.ide-pipeline .ide-ai-actions button', { hasText: '启动智能开发' }).click()
+  const provResp = await provRespP
+  const provJson = await provResp.json().catch(() => ({}))
+  const provId = provJson && provJson.data && provJson.data.id
+  await p.waitForFunction(() => {
+    const btn = [...document.querySelectorAll('.ide-pipeline .ide-ai-actions button')]
+      .find((x) => x.innerText.includes('启动智能开发'))
+    return btn && !btn.classList.contains('is-disabled')
+  }, null, { timeout: 10000 })
+  await p.waitForTimeout(600)
+  const provErrors = await p.locator('.ide-form .el-form-item__error').count()
+  const provStep = await p.locator('.ide-actions').innerText()
+  h.check('只填需求点启动不拦截填表、不跳步、无必填报错',
+    provResp.status() === 200 && provId > 0 && provErrors === 0 && provStep.includes('步骤 1 / 5'),
+    { status: provResp.status(), provId, provErrors, provStep })
+  h.check('自动创建占位草稿项目且 spec 有效',
+    String(provJson && provJson.data && provJson.data.spec && provJson.data.spec.plugin &&
+      provJson.data.spec.plugin.id || '').startsWith('ide-draft-'),
+    JSON.stringify(provJson).slice(0, 260))
+  h.check('流水线启动请求携带需求与目标设备/Agent/模型',
+    pipelineStarts.length === 1 &&
+    pipelineStarts[0].url.includes('/projects/' + provId + '/pipeline') &&
+    String(pipelineStarts[0].body.intent || '').includes('modbus') &&
+    pipelineStarts[0].body.devid === 'dev1' && pipelineStarts[0].body.agent === 'codebuddy' &&
+    pipelineStarts[0].body.model === 'deepseek-v4.1-flash',
+    JSON.stringify(pipelineStarts).slice(0, 400))
+  h.check('启动后页面展示流水线作业', (await p.locator('.pipeline-job').innerText()).includes('#910258'),
+    await p.locator('.pipeline-job').innerText())
+  // 清理：重置表单并删除占位项目，避免影响后续用例
+  await p.locator('.ide-top-actions button', { hasText: '新建' }).click()
+  const provConfirm = p.locator('.el-message-box')
+  if (await provConfirm.count()) {
+    await provConfirm.locator('.el-button--primary').click()
+    await p.waitForTimeout(400)
+  }
+  if (provId) await p.request.delete(h.A + '/api/v1/plugin-ide/projects/' + provId)
+  await p.waitForTimeout(300)
 
   // ---- 三宿主框架 ----
   const tabCount = await p.locator('.host-tabs .el-tabs__item').count()

@@ -212,8 +212,9 @@
 - 智能开发流水线：顶部工具栏有「配置编程 Agent」按钮（弹出抽屉配置目标设备/编程 Agent 类型/可选模型，数据来自
   `GET /api/v1/plugin-ide/targets`）与「开发历史/我的项目/提示词库/新建/保存草稿」；页面不再有单独的「AI 辅助开发」卡片
   （原生成方案入口已删除，方案生成由流水线的 generate 阶段完成）。流水线卡片内联填写「流水线需求」（可留空沿用项目
-  说明）、目标架构、编译失败最多修复次数、AI 审查、发布到插件中心与部署到设备，点「保存草稿并启动智能开发」调用
-  `POST /api/v1/plugin-ide/projects/:id/pipeline`（权限 `plugin.publish` 或 `plugin.write`）。
+  说明）、目标架构、编译失败最多修复次数、AI 审查、发布到插件中心与部署到设备，点「启动智能开发」调用
+  `POST /api/v1/plugin-ide/projects/:id/pipeline`（权限 `plugin.publish` 或 `plugin.write`）；只填开发需求即可启动，
+  元数据必填项未填完不弹必填校验拦截，前端先建占位草稿项目（`ide-draft-*`）再由流水线 generate 阶段生成完整方案回填。
   `POST /api/v1/plugin-ide/ai` 仅由流水线 generate 阶段与提示词提炼使用（支持 `stage` 阶段提示词与目标 `devid`/`agent`/`model`：
   选了目标设备时经该设备 coding-agent 插件执行，不选则复用当前账号的全局模型配置；全局支持 OpenAI 兼容接口与
   CLI 提供方 `cli-codebuddy`/`cli-kimi`/`cli-deepseek`/`cli` 子进程调用；后端把启用字典/宿主能力当上下文，

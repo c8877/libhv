@@ -41,7 +41,7 @@
     <el-card shadow="never" class="ide-card ide-pipeline">
       <div class="pipeline-form">
         <el-form label-position="top" class="pipeline-el-form">
-          <el-form-item label="流水线需求（可留空沿用上方 AI 需求）">
+          <el-form-item label="开发需求（用自然语言描述即可，留空则沿用当前项目已有方案）">
             <el-input v-model="pipeline.intent" type="textarea" :rows="2" resize="vertical"
                       placeholder="描述要开发的插件，例如：做一个 Agent 插件列出日志文件并查看最后 100 行"
                       maxlength="4000" show-word-limit />
@@ -87,10 +87,10 @@
         </el-form>
         <div class="ide-ai-actions">
           <el-button type="primary" :loading="pipeline.starting" :disabled="!canWrite || pipeline.running"
-                     @click="startPipeline">保存草稿并启动智能开发</el-button>
+                     @click="startPipeline">启动智能开发</el-button>
           <el-button :disabled="pipeline.running || !pipeline.job" :loading="pipeline.polling"
                      @click="pollPipeline(true)">刷新进度</el-button>
-          <span class="muted">流水线会先保存当前表单，再按 generate → skeleton → develop → verify → compile → package 顺序执行；开启发布/部署会追加对应阶段</span>
+          <span class="muted">只需填写需求即可启动：relay 通过设备编程 Agent 自动生成方案与源码，再按 generate → skeleton → develop → verify → compile → package 顺序执行；表单必填项不完整时由 AI 生成，开启发布/部署会追加对应阶段</span>
         </div>
         <el-alert v-if="pipeline.error" type="error" :title="pipeline.error" show-icon
                   class="ide-ai-alert" @close="pipeline.error = ''" />
@@ -1723,24 +1723,85 @@ async function pollPipeline(manual) {
   }
 }
 const pipelinePoll = useVisiblePoll(() => pollPipeline(false), 2000, { autoStart: false, immediate: false })
+async function createProvisionalProject(intent) {
+  const text = String(intent || '').trim().replace(/\s+/g, ' ')
+  const spec = {
+    kind: form.kind || 'agent',
+    plugin: {
+      id: 'ide-draft-' + Date.now().toString(36),
+      name: text ? text.slice(0, 24) : '待生成插件',
+      version: '0.1.0',
+      arch: form.plugin.arch || 'all',
+      description: text ? text.slice(0, 300) : '由插件 IDE 智能开发流水线自动生成',
+      publisher: '',
+      type: form.plugin.type || 'tool',
+      category: form.plugin.category || 'other',
+      tags: [],
+      keywords: [],
+      license: form.plugin.license || 'BSD-3-Clause',
+      host_min: form.plugin.host_min || '1.6.220',
+      default_enabled: false,
+      changelog: '首个版本：由插件 IDE 智能开发流水线生成',
+    },
+    requirements: {
+      background: text.slice(0, 1000), goal: '', users: '', inputs: '', outputs: '',
+      non_goals: '', constraints: '', acceptance: '', scenarios: [],
+    },
+    capabilities: { root_call: false, background: false, persist_data: false, stream: false },
+    ops: [baseOp()],
+    ui: { order: 100, category: '工具', title: '', nav_id: 'main', nav_label: '功能', cards: [baseCard()] },
+    verification: { notes: '', scenarios: [] },
+  }
+  const name = String(projectName.value || '').trim() || spec.plugin.name
+  const r = await Api.post('/api/v1/plugin-ide/projects', { project_name: name, spec, step: step.value })
+  if (!r || r.ok !== true) throw new Error((r && r.error) || '创建待开发项目失败')
+  projectId.value = r.data.id
+  projectName.value = r.data.project_name || name
+  historyCount.value += 1
+  resetTrackingBaseline()
+}
 async function startPipeline() {
   if (!canWrite.value) {
     ElMessage.warning('需要 plugin.publish 或 plugin.write 权限')
     return
   }
   if (!ideTarget.devid) {
-    ElMessage.warning('请先选择目标设备')
+    ElMessage.warning('请先在顶部「配置编程 Agent」选择目标设备')
     return
   }
   if (!ideTarget.agent) {
-    ElMessage.warning('请选择设备上的编程 Agent 类型')
+    ElMessage.warning('请先在顶部「配置编程 Agent」选择设备上的编程 Agent 类型')
     return
   }
   pipeline.starting = true
   pipeline.error = ''
   try {
-    if (!(await saveProject())) return
     const intent = String(pipeline.intent || '').trim()
+    const metaOk = metaRef.value ? await validateMeta(false) : true
+    let ready = false
+    if (metaOk) {
+      ready = await saveProject({ quiet: true, skipValidate: true })
+      if (!ready) {
+        pipeline.error = errorMsg.value || '保存草稿失败'
+        ElMessage.error(pipeline.error)
+        return
+      }
+    } else if (projectId.value) {
+      // 已有项目：表单未填完时不必保存，流水线按需求重新生成或沿用项目已有方案
+      if (metaRef.value) metaRef.value.clearValidate()
+      ready = true
+    } else if (intent) {
+      // 只有需求即可启动：先建一个占位草稿项目，generate 阶段由设备编程 Agent 生成完整方案并覆盖
+      if (metaRef.value) metaRef.value.clearValidate()
+      await createProvisionalProject(intent)
+      ready = true
+    } else {
+      if (metaRef.value) metaRef.value.clearValidate()
+      await validateMeta(true)
+      ElMessage.warning('请填写开发需求，或先补全必填的插件信息')
+      return
+    }
+    if (!ready) return
     const body = {
       devid: ideTarget.devid, agent: ideTarget.agent, model: ideTarget.model || '', intent,
       arch: pipeline.arch, max_fix: pipeline.max_fix, verify_ai: pipeline.verify_ai,
@@ -2952,12 +3013,12 @@ async function loadSkeleton() {
   }
 }
 
-async function saveProject() {
+async function saveProject(opts = {}) {
   if (!canWrite.value) {
     ElMessage.warning('需要 plugin.publish 或 plugin.write 权限')
     return false
   }
-  if (!(await validateMeta(true))) return false
+  if (!opts.skipValidate && !(await validateMeta(true))) return false
   const wasNew = !projectId.value
   await flushEvents()
   saving.value = true
@@ -2983,11 +3044,11 @@ async function saveProject() {
     projectName.value = r.data.project_name || name
     historyCount.value = wasNew ? 1 : historyCount.value + 1
     resetTrackingBaseline()
-    ElMessage.success('草稿已保存（#' + projectId.value + '），可随时下载项目包')
+    if (!opts.quiet) ElMessage.success('草稿已保存（#' + projectId.value + '），可随时下载项目包')
     return true
   } catch (e) {
     setErr(e, '保存失败')
-    ElMessage.error(errorMsg.value)
+    if (!opts.quiet) ElMessage.error(errorMsg.value)
     return false
   } finally {
     saving.value = false

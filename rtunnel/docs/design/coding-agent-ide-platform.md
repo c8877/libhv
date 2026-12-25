@@ -354,9 +354,11 @@ spec 约束摘要。
      模型 el-select（可选，filterable/clearable/allow-create，选项来自 targets 返回的 Agent `models`；清空则用 Agent 默认模型，切换 Agent 时重置为该 Agent 默认模型），以及刷新设备/Agent 与 Agent 探测信息 `el-descriptions`。
    - 选择状态按登录账号保存到数据库 `user_prefs`（key `plugin_ide_target`，JSON：devid/agent/model），接口 `GET/PUT /api/v1/plugin-ide/target`（需要 plugin.read；PUT 校验设备在当前账号授权范围内，写审计 `plugin.ide.target`）；再次打开 IDE 或刷新页面时自动恢复并重新拉取该设备的 targets，多账号互不共享；若保存的设备已不在当前账号可见设备列表里则自动清空并保存。调用 /plugin-ide/ai 与流水线时带 devid/agent/model。
 2. **一键智能开发**：
-   - 页面内联卡片表单：流水线需求、目标架构（x86_64/armv7l/自动）、编译失败最多修复次数、AI 审查、
+   - 页面内联卡片表单：开发需求、目标架构（x86_64/armv7l/自动）、编译失败最多修复次数、AI 审查、
      是否发布（publisher/changelog）、部署设备（默认目标设备）。
-   - 启动前如未保存项目自动保存/创建；调用 pipeline 接口；轮询作业详情。
+   - 只填开发需求即可启动，元数据必填项未填完不拦截：前端先创建占位草稿项目（合法最小 spec，插件 id
+     `ide-draft-*`），由流水线 generate 阶段用设备编程 Agent 生成完整方案并回写到项目和表单；元数据完整时先静默保存草稿。
+     调用 pipeline 接口；轮询作业详情。
    - 卡片内用表格展示阶段状态（等待/运行/成功/失败）+ 错误 + 产物（包 sha、
      发布版本/状态、部署 batch），完成后刷新项目与开发历史。
 3. **提示词库**：
