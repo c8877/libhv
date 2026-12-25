@@ -552,6 +552,16 @@ def main():
         check("verify compile catches syntax error", st == 200 and bd.get("ok") is False and
               (bd.get("compile") or {}).get("ok") is False, (st, str(js)[:300]))
 
+        # 操作说明按 Unicode 字符计数，不按 UTF-8 字节计数。
+        sp_cn = base_spec(ptype, pcat)
+        sp_cn["ops"][0]["description"] = "说明" * 250
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/analyze", {"spec": sp_cn})
+        check("500 Chinese characters accepted in op description", st == 200 and js.get("ok"), st)
+        sp_cn["ops"][0]["description"] += "字"
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/analyze", {"spec": sp_cn})
+        check("501 Chinese characters rejected in op description", st == 400 and
+              "500 字" in (js or {}).get("error", ""), (st, js))
+
         # 6) 项目与智能开发流水线（成功链路：generate→skeleton→develop→verify→compile→package）
         st, js = adm.raw("POST", "/api/v1/plugin-ide/projects",
                          {"project_name": "IDE E2E 流水线", "spec": base_spec(ptype, pcat)})
@@ -581,6 +591,24 @@ def main():
         check("pipeline saved source", "rt_plugin_entry" in (pspec.get("source") or ""),
               str(pspec.get("source", ""))[:120])
 
+        st, ejs = adm.raw("GET", "/api/v1/plugin-ide/projects/%s/events?page_size=50" % pid)
+        events = ((ejs or {}).get("data") or {}).get("items", [])
+        snapshots = {}
+        for event in events:
+            if not event.get("has_snapshot"):
+                continue
+            _, detail = adm.raw("GET", "/api/v1/plugin-ide/projects/%s/events/%s" % (pid, event["id"]))
+            detail = (detail or {}).get("data") or {}
+            if detail.get("snapshot_seq") == event.get("seq"):
+                snapshots[event["title"]] = detail.get("snapshot") or {}
+        generated = snapshots.get("保存生成方案", {})
+        skeleton = snapshots.get("生成项目骨架", {}).get("source")
+        developed = snapshots.get("保存实现源码", {}).get("source")
+        check("pipeline replays distinct spec, skeleton and implementation",
+              st == 200 and generated.get("plugin", {}).get("id") == pspec.get("plugin", {}).get("id")
+              and bool(skeleton) and skeleton != developed and developed == pspec.get("source"),
+              sorted(snapshots))
+
         # 7) 流水线 compile_fix：develop 产坏源码，compile 失败后 AI 修复成功
         st, js = adm.raw("POST", "/api/v1/plugin-ide/projects", {
             "project_name": "IDE E2E compile-fix",
@@ -606,6 +634,18 @@ def main():
             if it.get("kind") == "ai.compile_fix":
                 ev = it
         check("compile-fix event recorded", bool(ev), str(ejs)[:300])
+
+        events = ((ejs or {}).get("data") or {}).get("items", [])
+        fixed = next((e for e in events if e.get("kind") == "project.compile" and e.get("has_snapshot")), None)
+        fixed_detail = {}
+        if fixed:
+            _, js = adm.raw("GET", "/api/v1/plugin-ide/projects/%s/events/%s" % (pid_fix, fixed["id"]))
+            fixed_detail = (js or {}).get("data") or {}
+        _, pj = adm.raw("GET", "/api/v1/plugin-ide/projects/%s" % pid_fix)
+        fixed_source = (((pj or {}).get("data") or {}).get("spec") or {}).get("source")
+        check("compile-fix replay restores saved source",
+              bool(fixed and fixed_source and fixed_detail.get("snapshot_seq") == fixed.get("seq")
+                   and (fixed_detail.get("snapshot") or {}).get("source") == fixed_source))
 
         # 8) 流水线发布 + 部署（到 dev1）
         st, js = adm.raw("POST", "/api/v1/plugin-ide/projects", {

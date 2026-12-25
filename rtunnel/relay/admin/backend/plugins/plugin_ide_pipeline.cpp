@@ -144,10 +144,13 @@ bool saveSpec(const AdminDeps& d, long long project_id, const json& spec, std::s
 
 void appendEvent(const AdminDeps& d, long long project_id, const std::string& actor,
                  const std::string& source, const std::string& kind, const std::string& title,
-                 int step, const json& detail) {
+                 int step, const json& detail, const json* snapshot = nullptr) {
     std::string out, err;
-    d.db->pluginIdeEventAppend(project_id, actor, source, kind, title, step,
-                               dumpJ(detail.is_object() ? detail : json::object()), "", out, err);
+    if (!d.db->pluginIdeEventAppend(project_id, actor, source, kind, title, step,
+                                   dumpJ(detail.is_object() ? detail : json::object()),
+                                   snapshot ? dumpJ(*snapshot) : "", out, err)) {
+        logf_w_("[ide-pipeline] project %lld event %s: %s", project_id, kind.c_str(), err.c_str());
+    }
 }
 
 bool readFileBytes(const std::string& path, std::string& out) {
@@ -460,7 +463,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                              {"model", out.model}, {"prompt_id", out.prompt_id},
                              {"prompt_version", out.prompt_version}});
             appendEvent(dd, project_id, act.username, "ai", "project.update", "保存生成方案", 1,
-                        json{{"job_id", id}, {"plugin_id", jstr(spec["plugin"], "id")}});
+                        json{{"job_id", id}, {"plugin_id", jstr(spec["plugin"], "id")}}, &spec);
             return true;
         }
 
@@ -520,7 +523,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                                        !spec["source"].get<std::string>().empty();
             appendEvent(dd, project_id, act.username, "backend", "ui.load_skeleton",
                         "生成项目骨架", 1,
-                        json{{"job_id", id}, {"files", (int)files.size()}});
+                        json{{"job_id", id}, {"files", (int)files.size()}}, &spec);
             return true;
         }
 
@@ -592,7 +595,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                              {"model", out.model}, {"prompt_id", out.prompt_id},
                              {"prompt_version", out.prompt_version}});
             appendEvent(dd, project_id, act.username, "ai", "project.update", "保存实现源码", 2,
-                        json{{"job_id", id}, {"source_bytes", (long long)jstr(spec, "source").size()}});
+                        json{{"job_id", id}, {"source_bytes", (long long)jstr(spec, "source").size()}}, &spec);
             return true;
         }
 
@@ -749,7 +752,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                         "编译插件动态库", 3,
                         json{{"job_id", id}, {"ok", true}, {"arch", res.arch},
                              {"size", res.size}, {"sha256", res.sha256}, {"fixes", fixes},
-                             {"elapsed_ms", res.elapsed_ms}});
+                             {"elapsed_ms", res.elapsed_ms}}, fixes > 0 ? &spec : nullptr);
             return true;
         }
 

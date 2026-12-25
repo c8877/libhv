@@ -36,6 +36,10 @@ std::string cleanText(const std::string& s) {
     return trim(out);
 }
 
+size_t utf8Length(const std::string& s) {
+    return std::count_if(s.begin(), s.end(), [](unsigned char c) { return (c & 0xc0) != 0x80; });
+}
+
 bool strField(const json& obj, const char* key, std::string& out) {
     if (!obj.is_object()) return false;
     auto it = obj.find(key);
@@ -235,12 +239,12 @@ bool normalizeOps(const json& raw, json& out, std::vector<OpInfo>& ops, std::str
         names.insert(name);
         std::string title = cleanText(jstr(r, "title", name));
         if (title.empty()) title = name;
-        if (title.size() > 80) {
+        if (utf8Length(title) > 80) {
             err = "操作 " + name + " 的 title 最多 80 字";
             return false;
         }
         std::string desc = cleanText(jstr(r, "description"));
-        if (desc.size() > 500) {
+        if (utf8Length(desc) > 500) {
             err = "操作 " + name + " 的 description 最多 500 字";
             return false;
         }
@@ -284,7 +288,7 @@ bool normalizeOps(const json& raw, json& out, std::vector<OpInfo>& ops, std::str
                     return false;
                 }
                 std::string pdesc = cleanText(jstr(p, "desc", jstr(p, "description")));
-                if (pdesc.size() > 200) {
+                if (utf8Length(pdesc) > 200) {
                     err = "操作 " + name + " 参数 " + pn + " 说明最多 200 字";
                     return false;
                 }
@@ -336,7 +340,7 @@ bool normalizeOps(const json& raw, json& out, std::vector<OpInfo>& ops, std::str
                     return false;
                 }
                 std::string rdesc = cleanText(jstr(ret, "desc", jstr(ret, "description")));
-                if (rdesc.size() > 200) {
+                if (utf8Length(rdesc) > 200) {
                     err = "操作 " + name + " 返回字段 " + rk + " 说明最多 200 字";
                     return false;
                 }
