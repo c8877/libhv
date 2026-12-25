@@ -192,9 +192,9 @@ typedef struct rt_host_api {
   `sub=guide|dev|ide`）。旧链接 `?view=developers|review|recommendations|taxonomy|guide|dev|ide`
   与 `?view=market&sub=...` 自动改写为新视图；详情页返回时回到对应 kind 页签；无权限视图
   （如无 `plugin.review` 访问 `view=review`）回退到插件市场并显示 `permNotice`。
-- 开发 · 插件 IDE 顶部提供「AI 辅助开发」卡片：自然语言需求（附 3 条示例）生成或完善完整 spec，
-  结果为规范化方案并回填 5 步表单、展示摘要/假设/方案提示，可直达生成预览；只回填不自动保存，
-  需 `ai.chat` 且本账号已配置模型。
+- 开发 · 插件 IDE 顶部工具栏提供「配置编程 Agent」按钮（抽屉选择目标设备/编程 Agent 类型/模型），
+  页面下方提供「智能开发流水线」卡片：填写流水线需求与架构/发布/部署选项后调用设备编程 Agent 开发、
+  编译、打包与发布部署；不再保留单独的 AI 辅助开发卡片。
 - 开发 · 插件 IDE 界面建模支持 `fs`（文件管理，复用宿主 FileManagerCard）与 `console` 卡片、
   多页签 `ui.nav`（表单编辑页签 ID/名称与首页签，加载多页签项目时提示并合并其余卡片）、表格
   行选择与列宽/阈值；步骤 5「实现源码（可选）」可粘贴实现或「载入当前骨架」后编辑，下载包

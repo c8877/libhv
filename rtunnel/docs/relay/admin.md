@@ -511,9 +511,10 @@ ops 为 `about` / `probe` / `config_get` / `config_set` / `run` / `install` / `u
 
 ### 插件 IDE：设备编程 Agent 与智能开发流水线
 
-- 「插件中心 → 开发 → 插件 IDE」顶部新增「设备编程 Agent 与智能开发」卡片：选择目标设备（`GET /api/v1/plugin-ide/targets`
+- 「插件中心 → 开发 → 插件 IDE」顶部工具栏有「配置编程 Agent」按钮，弹出抽屉选择目标设备（`GET /api/v1/plugin-ide/targets`
   返回设备列表与各设备 coding-agent 的 probe/config_get 结果）、编程 Agent 类型（`codebuddy/kimi/deepseek/...`，不可用项禁用）
-  与可选模型；AI 辅助开发（`POST /api/v1/plugin-ide/ai`，含 `stage`）与提示词提炼会经所选设备上的编程 Agent 执行
+  与可选模型；下方卡片是智能开发流水线（流水线需求、架构、修复次数、AI 审查、发布/部署开关）。
+  `POST /api/v1/plugin-ide/ai`（含 `stage`）与提示词提炼会经所选设备上的编程 Agent 执行
   （不占 relay 本机），带设备但缺 `agent` 返回 400，未选设备时回退到当前账号的全局模型配置（未配置 503）。
 - 提示词库（`plugin_ide_prompts` / `plugin_ide_prompt_runs`）：首次访问自动落库 6 个阶段（generate/develop/debug/
   compile_fix/verify/iterate）内置提示词；抽屉支持列表（阶段/状态过滤、10 行分页）、新建/编辑、激活（同阶段唯一 active，

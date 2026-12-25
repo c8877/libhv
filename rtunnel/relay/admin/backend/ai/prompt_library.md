@@ -209,17 +209,19 @@
   relay（管理面同进程，无 root/流式，`plugin.read/write`）；client（本机，无 root/流式，
   `--plugin-dir` 默认 `~/.rtunnel/plugins`）。切换宿主自动套用默认元数据并关闭非 agent 的
   `root_call`/`stream`。
-- AI 辅助开发：顶部卡片输入自然语言需求（3 条示例），「AI 生成完整方案」调用
-  `POST /api/v1/plugin-ide/ai`（支持 `stage` 阶段提示词与可选目标 `devid`/`agent`/`model`：选了目标设备时经
-  该设备 coding-agent 插件执行，不选则复用当前账号的全局模型配置；全局支持 OpenAI 兼容接口与
+- 智能开发流水线：顶部工具栏有「配置编程 Agent」按钮（弹出抽屉配置目标设备/编程 Agent 类型/可选模型，数据来自
+  `GET /api/v1/plugin-ide/targets`）与「开发历史/我的项目/提示词库/新建/保存草稿」；页面不再有单独的「AI 辅助开发」卡片
+  （原生成方案入口已删除，方案生成由流水线的 generate 阶段完成）。流水线卡片内联填写「流水线需求」（可留空沿用项目
+  说明）、目标架构、编译失败最多修复次数、AI 审查、发布到插件中心与部署到设备，点「保存草稿并启动智能开发」调用
+  `POST /api/v1/plugin-ide/projects/:id/pipeline`（权限 `plugin.publish` 或 `plugin.write`）。
+  `POST /api/v1/plugin-ide/ai` 仅由流水线 generate 阶段与提示词提炼使用（支持 `stage` 阶段提示词与目标 `devid`/`agent`/`model`：
+  选了目标设备时经该设备 coding-agent 插件执行，不选则复用当前账号的全局模型配置；全局支持 OpenAI 兼容接口与
   CLI 提供方 `cli-codebuddy`/`cli-kimi`/`cli-deepseek`/`cli` 子进程调用；后端把启用字典/宿主能力当上下文，
-  强制过 IDE 校验且失败带原因重试一次），成功回填 5 步表单并展示摘要/假设说明/方案提示，
-  点「查看生成预览」直达结果；「AI 完善当前草稿」基于现有 spec 增改，已有草稿重新生成先确认
-  覆盖；AI 只回填不保存草稿，需要 `plugin.read`+`ai.chat`（目标设备另需设备权限与插件权限），
+  强制过 IDE 校验且失败带原因重试一次）。接口要求 `plugin.read`+`ai.chat`（目标设备另需设备权限与插件权限），
   带 devid 但缺 agent 400，未选设备且全局模型未配置 503、方案仍不合法 422、上游错误 502，写审计 `plugin.ide.ai`。
-- 设备编程 Agent 与提示词库：卡片顶部「设备编程 Agent 与智能开发」用 `GET /api/v1/plugin-ide/targets` 列设备与
-  coding-agent 可用 Agent（probe/config_get，显示版本/托管安装/模型/命令），可选择设备、Agent 类型与模型后调用
-  AI 或流水线。提示词库按阶段存库（generate/develop/debug/compile_fix/verify/iterate 各有一套内置种子，首次访问落库），
+- 设备编程 Agent 与提示词库：顶部「配置编程 Agent」按钮弹出抽屉，用 `GET /api/v1/plugin-ide/targets` 列设备与
+  coding-agent 可用 Agent（probe/config_get，显示版本/托管安装/模型/命令与可选模型下拉），选择目标设备、Agent 类型与模型后
+  由流水线与提示词提炼使用。提示词库按阶段存库（generate/develop/debug/compile_fix/verify/iterate 各有一套内置种子，首次访问落库），
   抽屉可 10 行分页查看/过滤、新建/编辑、激活（同阶段唯一 active，active 不可删）、删除，并查看运行记录
   （阶段/提示词/模型/目标设备 Agent/结果/耗时/操作人）；「AI 提炼」用 iterate 提示词与近期运行记录生成新版本
   （`source=ai`、`parent_id`、可立即激活，写 `plugin.ide.prompt.iterate` 审计与运行统计）；

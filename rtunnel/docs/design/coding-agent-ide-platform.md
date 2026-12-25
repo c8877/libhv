@@ -347,17 +347,17 @@ spec 约束摘要。
 
 ### 5.8 前端界面
 
-1. **设备编程 Agent 配置（「AI 辅助开发」卡片头部按钮 + 抽屉）**：
-   - 目标配置收进 `el-drawer`（「配置设备编程 Agent」），由「AI 辅助开发」卡片头部右侧「配置编程 Agent」按钮弹出；页面不再单独占用卡片展示标题、描述与目标摘要，以节省空间。
+1. **设备编程 Agent 配置（顶部工具栏按钮 + 抽屉）**：
+   - 目标配置收进 `el-drawer`（「配置设备编程 Agent」），由页面顶部工具栏「配置编程 Agent」按钮弹出（与开发历史/我的项目/提示词库/新建/保存草稿同排）；页面不保留单独的 AI 辅助开发卡片与目标摘要，以节省空间。
    - 抽屉内 `el-form`：设备 el-select（/api/v1/plugin-ide/targets 设备列表，显示在线状态）、
      Agent 类型 el-select（选中设备后加载该设备 coding-agent 的可用 Agent，显示版本/可用）、
      模型 el-select（可选，filterable/clearable/allow-create，选项来自 targets 返回的 Agent `models`；清空则用 Agent 默认模型，切换 Agent 时重置为该 Agent 默认模型），以及刷新设备/Agent 与 Agent 探测信息 `el-descriptions`。
    - 选择状态保存在组件内存，调用 /plugin-ide/ai 与流水线时带 devid/agent/model。
 2. **一键智能开发**：
-   - 按钮打开 el-dialog：需求摘要、目标（设备/Agent/模型）、架构（x86_64/armv7l）、
-     是否发布（publisher/changelog）、部署设备（默认目标设备）、最大修复次数。
+   - 页面内联卡片表单：流水线需求、目标架构（x86_64/armv7l/自动）、编译失败最多修复次数、AI 审查、
+     是否发布（publisher/changelog）、部署设备（默认目标设备）。
    - 启动前如未保存项目自动保存/创建；调用 pipeline 接口；轮询作业详情。
-   - 卡片内用 el-steps 或表格展示阶段状态（等待/运行/成功/失败）+ 错误 + 产物（包 sha、
+   - 卡片内用表格展示阶段状态（等待/运行/成功/失败）+ 错误 + 产物（包 sha、
      发布版本/状态、部署 batch），完成后刷新项目与开发历史。
 3. **提示词库**：
    - 顶部按钮打开 el-drawer，页签「提示词」与「运行记录」。

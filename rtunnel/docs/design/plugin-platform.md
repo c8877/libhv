@@ -795,7 +795,7 @@ trending 固定 7d/前 7d）。`deprecated` 在所有榜单位次乘以 0.5 或�
 | `/plugins?view=ops&sub=tags` | 平台运营 · 标签别名、标签合并与使用情况 | `plugin.moderate` |
 | `/plugins?view=develop&sub=guide` | 开发 · 开发指南 | `plugin.read` |
 | `/plugins?view=develop&sub=dev` | 开发 · 开发文档 | `plugin.read` |
-| `/plugins?view=develop&sub=ide` | 开发 · 插件 IDE（含 AI 辅助开发、扩展卡片/多页签与实现源码） | `plugin.read`；保存/删除需 `plugin.publish` 或 `plugin.write`；AI 生成/完善另需 `ai.chat` 与本账号已配置模型 |
+| `/plugins?view=develop&sub=ide` | 开发 · 插件 IDE（5 步表单、扩展卡片/多页签、实现源码、配置编程 Agent 与智能开发流水线） | `plugin.read`；保存/删除/启动流水线需 `plugin.publish` 或 `plugin.write`；流水线 generate/提示词提炼另需 `ai.chat` 与模型配置 |
 | `/plugins/:kind/:id` | 插件详情（概览、版本与更新日志、评分与评论、相似推荐、安装/部署/下载、本机状态） | `plugin.read` |
 
 旧链接 `?view=developers|review|recommendations|taxonomy|guide|dev|ide` 与 `?view=market&sub=...`
