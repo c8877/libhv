@@ -61,6 +61,16 @@ std::vector<std::string> stages() {
     return {"generate", "develop", "debug", "compile_fix", "verify", "iterate"};
 }
 
+const char* revisionRules() {
+    return R"PROMPT(
+本次是续开发，以下规则优先于上文针对骨架的约束：
+- 以 current_spec.source 为现有实现，按本次 intent 实际修改代码，保留未要求改动的功能。
+- spec.source 必须是完整文件而非 diff，保留全部 ABI 导出符号。
+- 如需变更操作、界面、需求、能力或验收用例，在 spec 同时返回相关完整字段；否则保留已有契约。
+- 源码中的 kOps/kUi 必须与 spec.ops/ui 一致。不得改动 kind 和 plugin 元数据。
+)PROMPT";
+}
+
 const char* stageDescription(const std::string& stage) {
     if (stage == "generate") return "自然语言生成完整插件 spec";
     if (stage == "develop") return "根据骨架实现完整插件源码";

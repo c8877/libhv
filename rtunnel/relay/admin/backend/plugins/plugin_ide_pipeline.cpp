@@ -299,6 +299,14 @@ bool resolveStages(const json& req, const std::string& kind, const std::string& 
     (void)plugin_id;
     out_stages.clear();
     err.clear();
+    if (jbool(req, "revise", false)) {
+        if (req.contains("stages") || jbool(req, "publish", false) || jbool(req, "deploy", false)) {
+            err = "续开发只执行开发、验证、编译与打包，请检查产物后单独发布或部署";
+            return false;
+        }
+        out_stages = {"develop", "verify", "compile", "package"};
+        return true;
+    }
     if (req.contains("stages") && req["stages"].is_array() && !req["stages"].empty()) {
         if (req["stages"].size() > 12) {
             err = "stages 最多 12 项";
@@ -348,7 +356,7 @@ bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor
                                   intent, dumpJ(stages), dumpJ(state), id, err)) return false;
     appendEvent(d, project_id, actor_label.empty() ? actor.username : actor_label,
                 "backend", "pipeline.start", "排队智能开发流水线", 0,
-                json{{"job_id", id}, {"stages", stages}});
+                json{{"job_id", id}, {"stages", stages}, {"revise", jbool(target_opts, "revise", false)}});
     job_id = id;
     return true;
 }
@@ -533,7 +541,12 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             std::string src = norm.contains("source") && norm["source"].is_string()
                                   ? norm["source"].get<std::string>()
                                   : std::string();
-            bool need = src.empty() || src.find("TODO") != std::string::npos ||
+            const bool revise = jbool(opts, "revise", false);
+            if (revise && src.empty()) {
+                serr = "已保存的源码为空，无法续开发";
+                return false;
+            }
+            bool need = revise || src.empty() || src.find("TODO") != std::string::npos ||
                         src.find("未实现") != std::string::npos;
             if (!need) {
                 detail_out["skipped"] = true;
@@ -565,6 +578,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             in.target = aiTarget();
             in.stage = "develop";
             in.mode = "develop";
+            in.revise = revise;
             in.intent = intent.empty() ? std::string("按需求实现完整的插件源码，替换所有占位实现") : intent;
             in.kind_hint = jstr(spec, "kind", "agent");
             in.current = norm;
@@ -594,7 +608,8 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                              {"source_bytes", (long long)jstr(spec, "source").size()},
                              {"model", out.model}, {"prompt_id", out.prompt_id},
                              {"prompt_version", out.prompt_version}});
-            appendEvent(dd, project_id, act.username, "ai", "project.update", "保存实现源码", 4,
+            appendEvent(dd, project_id, act.username, "ai", "project.update",
+                        revise ? "保存续开发源码" : "保存实现源码", 4,
                         json{{"job_id", id}, {"source_bytes", (long long)jstr(spec, "source").size()}}, &spec);
             return true;
         }
@@ -700,7 +715,12 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                     cerr = out.error.empty() ? "AI 修复调用失败" : out.error;
                     break;
                 }
-                spec = out.spec;
+                if (jbool(opts, "revise", false)) {
+                    spec = norm;
+                    spec["source"] = out.spec["source"];
+                } else {
+                    spec = out.spec;
+                }
                 if (!pluginide::normalizeSpec(spec, tax, norm, analysis, cerr)) {
                     if (cerr.empty()) cerr = "修复后的 spec 校验失败";
                     continue;

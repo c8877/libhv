@@ -1844,6 +1844,11 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiBad(ctx, serr.empty() ? "流水线阶段不合法" : serr);
         return;
     }
+    const bool revise = reqBool(req, "revise", false);
+    if (revise && (intent.empty() || !p.contains("spec") || js(p["spec"], "source").empty())) {
+        apiBad(ctx, "续开发需要已保存的源码和本次修改需求");
+        return;
+    }
     bool has_publish = false, has_deploy = false;
     for (const auto& s : stages) {
         if (s == "publish") has_publish = true;
@@ -1884,6 +1889,7 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
         opts["deploy_devids"] = json::array({js(target, "devid")});
     if (req.contains("max_fix")) opts["max_fix"] = reqInt(req, "max_fix", 2);
     opts["verify_ai"] = reqBool(req, "verify_ai", false);
+    if (revise) opts["revise"] = true;
     if (req.contains("kind_hint") && req["kind_hint"].is_string())
         opts["kind_hint"] = req["kind_hint"];
     if (target.contains("timeout_ms")) opts["timeout_ms"] = reqInt(target, "timeout_ms", 1800000);

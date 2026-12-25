@@ -88,13 +88,18 @@
         <div class="ide-ai-actions">
           <el-button @click="openPipelineTasks">开发任务</el-button>
           <el-button type="primary" :loading="pipeline.starting" :disabled="!canWrite || pipelineBusyForProject"
-                     @click="startPipeline">启动智能开发</el-button>
+                     @click="startPipeline()">启动智能开发</el-button>
+          <el-button v-if="projectId && form.sourceCode.trim() && !replay.active"
+                     :loading="pipeline.starting" :disabled="!canWrite || pipelineBusyForProject"
+                     @click="startPipeline(true)">续开发当前源码</el-button>
           <el-button :disabled="!pipeline.job" :loading="pipeline.polling"
                      @click="pollPipeline(true)">刷新进度</el-button>
           <el-button v-if="pipeline.running && canWrite" type="danger" plain :loading="pipeline.cancelling"
                      :disabled="!!pipeline.job?.cancel_requested"
                      @click="cancelPipeline">取消任务</el-button>
-          <span class="muted">只需填写需求即可启动：relay 通过设备编程 Agent 异步执行长任务；刷新页面后可从任务列表继续查看实时状态</span>
+          <span class="muted">{{ projectId && form.sourceCode.trim()
+            ? '续开发以已保存源码为准。修改草稿后请先保存；产物不会自动发布或部署。'
+            : '只需填写需求即可启动；刷新后可从开发任务列表继续查看进度。' }}</span>
         </div>
         <el-alert v-if="pipeline.error" type="error" :title="pipeline.error" show-icon
                   class="ide-ai-alert" @close="pipeline.error = ''" />
@@ -1901,9 +1906,14 @@ async function createProvisionalProject(intent) {
   historyCount.value += 1
   resetTrackingBaseline()
 }
-async function startPipeline() {
+async function startPipeline(revise = false) {
+  if (replay.active) return
   if (!canWrite.value) {
     ElMessage.warning('需要 plugin.publish 或 plugin.write 权限')
+    return
+  }
+  if (revise && !String(pipeline.intent || '').trim()) {
+    ElMessage.warning('请填写本次续开发的需求')
     return
   }
   if (!ideTarget.devid) {
@@ -1918,9 +1928,11 @@ async function startPipeline() {
   pipeline.error = ''
   try {
     const intent = String(pipeline.intent || '').trim()
-    const metaOk = metaRef.value ? await validateMeta(false) : true
+    const metaOk = revise || !metaRef.value || await validateMeta(false)
     let ready = false
-    if (metaOk) {
+    if (revise) {
+      ready = !!projectId.value
+    } else if (metaOk) {
       ready = await saveProject({ quiet: true, skipValidate: true })
       if (!ready) {
         pipeline.error = errorMsg.value || '保存草稿失败'
@@ -1946,8 +1958,9 @@ async function startPipeline() {
     const body = {
       devid: ideTarget.devid, agent: ideTarget.agent, model: ideTarget.model || '', intent,
       arch: pipeline.arch, max_fix: pipeline.max_fix, verify_ai: pipeline.verify_ai,
-      publish: pipeline.publish || pipeline.deploy, deploy: pipeline.deploy,
+      publish: !revise && (pipeline.publish || pipeline.deploy), deploy: !revise && pipeline.deploy,
     }
+    if (revise) body.revise = true
     if (body.publish) {
       if (pipeline.publisher.trim()) body.publisher = pipeline.publisher.trim()
       if (pipeline.changelog.trim()) body.changelog = pipeline.changelog.trim()

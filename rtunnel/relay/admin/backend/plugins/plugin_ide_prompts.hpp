@@ -23,6 +23,7 @@ struct ActivePrompt {
 std::string builtinPrompt(const std::string& stage);
 std::vector<std::string> stages();
 const char* stageDescription(const std::string& stage);
+const char* revisionRules();
 
 // 首次访问时把内置提示词写入 DB（每个 stage 至少一个 active）。
 void seedIfEmpty(AdminDb& db, const std::string& actor);

@@ -616,7 +616,6 @@ const h = require('../lib/harness')
   await p.locator('.ide-steps .step-link', { hasText: '生成与下载' }).click()
   await p.waitForTimeout(500)
   h.check('载入项目回填实现源码', (await p.locator('.ide-source-edit textarea').inputValue()) === CUSTOM_SRC)
-
   // ---- 开发历史：编辑自动记录、保存/下载/分析/更新事件、详情 diff ----
   const histPosts = []
   p.context().on('request', (req) => {
@@ -738,6 +737,29 @@ const h = require('../lib/harness')
   h.check('载入此步恢复前置快照内容',
     (await itemByLabel('插件描述').locator('textarea').inputValue()) === '由 UI 用例创建的演示插件',
     await itemByLabel('插件描述').locator('textarea').inputValue())
+  await p.locator('.ide-top-actions button', { hasText: '我的项目' }).click()
+  await p.locator('.el-drawer .proj-table .el-table__row').first().getByRole('button', { name: '载入', exact: true }).click()
+  const reviseButton = pipelineCard.getByRole('button', { name: '续开发当前源码' })
+  await pipelineCard.locator('textarea').first().fill('')
+  const startsBeforeRevise = pipelineStarts.length
+  await reviseButton.click()
+  await p.getByText('请填写本次续开发的需求', { exact: true }).waitFor()
+  h.check('续开发要求填写本次需求', pipelineStarts.length === startsBeforeRevise)
+  await pipelineCard.locator('textarea').first().fill('调整既有源码的返回字段')
+  const revisionRequests = []
+  const trackRevision = r => revisionRequests.push(r)
+  p.on('request', trackRevision)
+  await Promise.all([
+    p.waitForResponse(r => r.url().includes('/plugin-ide/projects/') && r.url().endsWith('/pipeline') && r.request().method() === 'POST'),
+    reviseButton.click(),
+  ])
+  p.off('request', trackRevision)
+  const revisionBody = pipelineStarts.at(-1).body
+  h.check('续开发以已保存项目提交且不发布或部署', revisionBody.revise === true &&
+    revisionBody.intent === '调整既有源码的返回字段' && revisionBody.publish === false && revisionBody.deploy === false, revisionBody)
+  h.check('续开发不通过编辑表单重写已保存项目', !revisionRequests.some(r =>
+    r.method() === 'PATCH' && r.url().includes('/plugin-ide/projects/')))
+
   // 删除项目
   await p.locator('.ide-top-actions button', { hasText: '我的项目' }).click()
   await p.waitForSelector('.el-drawer .proj-table', { timeout: 10000 })

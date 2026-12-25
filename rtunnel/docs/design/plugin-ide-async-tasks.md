@@ -259,6 +259,10 @@ task_engine_.add({"ide-pipeline", false, [this](long long now) { idePipelineTick
 ### 5.2 流水线状态机
 
 阶段顺序沿用现有：`generate → skeleton → develop → verify → compile → package [→ publish [→ deploy]]`。
+
+续开发（`revise:true`）要求已保存源码和本次需求，固定执行 `develop → verify → compile → package`。
+设备收到当前实现与新意图，不重生成骨架或更换插件身份；可同步更新操作和 UI 契约。输出不改源码则视为校验失败。
+新版本源码写入独立历史快照；检查产物后再单独发布和部署。
 runtime 用 `stage_index` 指向 `job.stages`（初始阶段名来自 `stages_json`），`substate` 表示当前阶段内步骤。
 
 通用阶段生命周期：

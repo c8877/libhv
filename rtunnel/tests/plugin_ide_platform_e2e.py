@@ -6,6 +6,7 @@ import os
 import shutil
 import sqlite3
 import sys
+import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -23,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import e2e  # noqa: E402
 from e2e import Admin, check, finish, start_agent, start_relay, stop, wait_http  # noqa: E402
 
-LOG = "/tmp/plugin-ide-platform-e2e"
+LOG = tempfile.mkdtemp(prefix="plugin-ide-platform-e2e-")
 TMP = os.path.join(LOG, "work")
 
 FAKE_CLI = r'''#!/usr/bin/env python3
@@ -40,8 +41,7 @@ if log:
     except Exception:
         pass
 prompt = args[-1] if args else ''
-idx = prompt.rfind('【用户】')
-user = prompt[idx + len('【用户】'):].strip() if idx >= 0 else ''
+user = prompt.split('【用户】', 1)[-1].split('【助手】', 1)[0].strip() if '【用户】' in prompt else ''
 payload = {}
 try:
     payload = json.loads(user)
@@ -142,6 +142,13 @@ def spec(src=None):
 if stage == 'generate':
     print(json.dumps({'summary': 'E2E 生成完整方案', 'notes': ['设备编程 Agent 已生成 spec'],
                       'spec': spec()}, ensure_ascii=False))
+elif stage == 'develop' and payload.get('revise'):
+    original = cur.get('source', '')
+    assert 'rt_plugin_entry' in original and 'TODO' not in original
+    revised = original if intent == 'revise-e2e no change' else original.replace('demo failed', 'revised demo failed')
+    print(json.dumps({'summary': 'E2E 续开发', 'notes': [], 'spec': {
+        'source': revised, 'kind': 'client', 'plugin': {'id': 'must-not-replace', 'version': '9.0.0'},
+    }}, ensure_ascii=False))
 elif stage == 'develop':
     broken = ('compile-fix' in intent) or ('compile-fix' in prompt)
     print(json.dumps({'summary': 'E2E 实现插件源码', 'notes': ['实现 about 操作'],
@@ -608,6 +615,49 @@ def main():
               st == 200 and generated.get("plugin", {}).get("id") == pspec.get("plugin", {}).get("id")
               and bool(skeleton) and skeleton != developed and developed == pspec.get("source"),
               sorted(snapshots))
+
+        # 续开发不会覆盖项目身份，不会把无改动的模型结果记成成功。
+        pipe = "/api/v1/plugin-ide/projects/%s/pipeline" % pid
+        target = {"devid": "dev1", "agent": "codebuddy", "arch": "all"}
+        st, res = adm.raw("POST", pipe, dict(target, revise=True, intent=""))
+        check("revision requires intent", st == 400 and "本次修改需求" in str(res), (st, res))
+        st, res = adm.raw("POST", pipe, dict(target, revise=True, intent="change", publish=True))
+        check("revision rejects auto publish", st == 400, (st, res))
+        st, res = adm.raw("POST", pipe, dict(target, revise=True, intent="change", stages=["generate"]))
+        check("revision rejects stage override", st == 400, (st, res))
+
+        def submit_revision(body):
+            st, res = adm.raw("POST", pipe, dict(target, **body))
+            meta = (res or {}).get("data") or {}
+            assert st == 200 and meta.get("job_id"), (st, res)
+            return meta, wait_pipeline(adm, meta["job_id"])
+
+        _, replay_job = submit_revision({"stages": ["develop"]})
+        check("ordinary develop still skips implemented source",
+              replay_job.get("status") == "succeeded" and
+              (stage_of(replay_job, "develop").get("detail") or {}).get("skipped") is True)
+        _, no_change = submit_revision({"revise": True, "intent": "revise-e2e no change"})
+        check("revision fails when device model leaves source unchanged",
+              no_change.get("status") == "failed" and "续开发未修改已有源码" in no_change.get("error", ""),
+              str(no_change)[:500])
+        _, unchanged = adm.raw("GET", "/api/v1/plugin-ide/projects/%s" % pid)
+        check("failed revision preserves saved spec", unchanged["data"]["spec"] == pspec)
+        revised_meta, revised = submit_revision({"revise": True, "intent": "revise-e2e change"})
+        check("revision stages run through package without generation or deployment",
+              revised_meta.get("stages") == ["develop", "verify", "compile", "package"] and
+              revised.get("status") == "succeeded" and
+              (stage_of(revised, "compile").get("detail") or {}).get("ok") is True, str(revised)[:500])
+        _, after_revision = adm.raw("GET", "/api/v1/plugin-ide/projects/%s" % pid)
+        revision_spec = after_revision["data"]["spec"]
+        check("revision uses original source and preserves normalized metadata",
+              revision_spec == dict(pspec, source=developed.replace("demo failed", "revised demo failed")))
+        _, hist = adm.raw("GET", "/api/v1/plugin-ide/projects/%s/events?page_size=50" % pid)
+        saved = next((e for e in hist["data"]["items"] if e["title"] == "保存续开发源码"), {})
+        _, detail = adm.raw("GET", "/api/v1/plugin-ide/projects/%s/events/%s" % (pid, saved.get("id", 0)))
+        event = (detail or {}).get("data") or {}
+        check("revision history restores its independent source snapshot",
+              bool(saved) and event.get("step") == 4 and event.get("snapshot_seq") == saved.get("seq") and
+              event.get("snapshot") == revision_spec)
 
         # 7) 流水线 compile_fix：develop 产坏源码，compile 失败后 AI 修复成功
         st, js = adm.raw("POST", "/api/v1/plugin-ide/projects", {

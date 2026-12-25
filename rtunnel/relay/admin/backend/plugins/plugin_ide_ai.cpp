@@ -302,6 +302,7 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
     vars["stage"] = stage;
     std::string system_prompt = pluginideprompt::render(ap.content, vars);
     if (system_prompt.empty()) system_prompt = pluginideprompt::builtinPrompt(stage);
+    if (in.revise) system_prompt += pluginideprompt::revisionRules();
 
     json compact_tax;
     std::string terr;
@@ -312,6 +313,7 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
     json payload = json::object();
     payload["mode"] = stage == "generate" ? in.mode : stage;
     payload["stage"] = stage;
+    if (in.revise) payload["revise"] = true;
     payload["kind_hint"] = in.kind_hint;
     payload["intent"] = in.intent;
     payload["taxonomy"] = compact_tax;
@@ -419,6 +421,10 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
         } else if (in.mode == "refine" && in.current.is_object()) {
             fillFromCurrent(raw_spec, in.current);
         }
+        if (in.revise) {
+            raw_spec["kind"] = in.current["kind"];
+            raw_spec["plugin"] = in.current["plugin"];
+        }
         if ((in.mode == "refine" || need_source) && in.current.is_object() &&
             in.current.contains("source") && in.current["source"].is_string() &&
             !in.current["source"].get<std::string>().empty() &&
@@ -449,6 +455,8 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
                 sverr = "没有返回修复/实现后的完整 source";
             } else if (src.empty()) {
                 sverr = "spec.source 为空，没有给出完整实现源码";
+            } else if (in.revise && src == jstr(in.current, "source")) {
+                sverr = "续开发未修改已有源码";
             } else if (src.find("TODO") != std::string::npos ||
                        src.find("未实现") != std::string::npos) {
                 sverr = "源码仍残留 TODO/未实现 占位，必须实现完整逻辑";

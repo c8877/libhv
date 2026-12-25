@@ -15,6 +15,7 @@ struct Input {
     nlohmann::json target = nlohmann::json::object(); // devid/agent/model/timeout_ms
     std::string stage = "generate";   // generate/develop/debug/compile_fix/verify
     std::string mode = "generate";    // generate/refine
+    bool revise = false;               // develop 针对现有实现，允许同步修订操作与界面契约
     std::string intent;
     std::string error;
     std::string kind_hint = "agent";

@@ -2924,7 +2924,8 @@ export const DOCS = [
     summary: '启动插件 IDE 智能开发流水线（生成/骨架/开发/验证/编译/打包/发布/部署）',
     params: [
       { name: 'id', in: 'path', desc: '项目 ID' },
-      { name: 'intent', in: 'body', desc: '需求意图（可选）' },
+      { name: 'intent', in: 'body', desc: '需求意图（续开发时必填）' },
+      { name: 'revise', in: 'body', desc: '按新需求修改已保存源码；仅开发、验证、编译及打包，不与 stages/publish/deploy 同用' },
       { name: 'devid', in: 'body', desc: '目标设备 ID（必填，经 coding-agent 调用编程 Agent）' },
       { name: 'agent', in: 'body', desc: '编程 Agent 类型：codebuddy-code/dsh/kimi 等' },
       { name: 'model', in: 'body', desc: '模型（可选）' },
