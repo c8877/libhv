@@ -510,6 +510,8 @@ def main():
                 '#include "plugin_meta_generated.h"',
                 '#include "rt_plugin_json.hpp"',
                 '#include <cstdlib>',
+                '#include <mntent.h>',
+                '#include <sys/statvfs.h>',
                 'static const char* kUi = "{}";',
                 'static const char* kOps = ' + kops_good + ';',
                 'extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugin_entry(void) {',
@@ -550,6 +552,12 @@ def main():
               comp.get("arch") in ("x86_64", "armv7l", "aarch64") and
               (comp.get("size") or 0) > 1000 and len(comp.get("sha256") or "") == 64,
               str(comp)[:300])
+        sp_internal = dict(sp, source='#include "base/hplatform.h"\n' + good_src)
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/verify", {"spec": sp_internal, "compile": True})
+        denied = (js or {}).get("data", {})
+        check("verify still rejects internal includes", st == 200 and denied.get("ok") is False and
+              "include 不在白名单内: base/hplatform.h" in str(denied.get("issues")), (st, denied))
+
         bad_src = good_src.replace('return nlohmann::json{{"ok", true}, {"data", nlohmann::json{{"op", op}}}};',
                                    'return nlohmann::json{{"ok", true}, {"data", nlohmann::json{{"op", op}}}}')
         sp_bad = base_spec(ptype, pcat)

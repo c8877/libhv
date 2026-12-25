@@ -1997,7 +1997,7 @@ bool verifySpec(const json& spec, const json& analysis, const std::vector<File>&
         if (source.find("未实现") != std::string::npos)
             add("error", "源码仍残留“未实现”占位返回，请实现完整逻辑");
 
-        // include 白名单：只允许标准头与插件 SDK 头，阻止引用仓库内部实现。
+        // include 白名单：允许标准头、指定系统头与插件 SDK 头，阻止引用仓库内部实现。
         static const std::set<std::string> kQuotedAllowed = {
             "rt_plugin.h", "plugin_meta_generated.h", "rt_plugin_json.hpp",
             "cpputil/json.hpp"};
@@ -2024,7 +2024,7 @@ bool verifySpec(const json& spec, const json& analysis, const std::vector<File>&
             "unistd.h", "fcntl.h", "poll.h", "dirent.h", "pthread.h", "netdb.h",
             "arpa/inet.h", "netinet/in.h", "sys/types.h", "sys/stat.h", "sys/wait.h",
             "sys/socket.h", "sys/ioctl.h", "sys/utsname.h", "sys/time.h", "ifaddrs.h",
-            "termios.h", "syslog.h", "utime.h"};
+            "termios.h", "syslog.h", "utime.h", "mntent.h", "sys/statvfs.h"};
         size_t pos = 0;
         while (pos < source.size()) {
             size_t nl = source.find('\n', pos);
