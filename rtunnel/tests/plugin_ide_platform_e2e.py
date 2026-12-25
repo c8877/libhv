@@ -27,7 +27,7 @@ LOG = "/tmp/plugin-ide-platform-e2e"
 TMP = os.path.join(LOG, "work")
 
 FAKE_CLI = r'''#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 args = sys.argv[1:]
 if '--version' in args or '-V' in args:
     print('codebuddy-code 9.9.9')
@@ -51,6 +51,11 @@ if not isinstance(payload, dict):
     payload = {}
 stage = 'iterate' if (payload.get('mode') == 'iterate' or 'current_prompt' in payload) else (payload.get('stage') or payload.get('mode') or 'generate')
 intent = payload.get('intent') or ''
+if stage == 'generate' and intent.startswith('async-e2e:'):
+    seconds = int(intent.split(':')[1])
+    for i in range(seconds):
+        print('async working %d' % i, file=sys.stderr, flush=True)
+        time.sleep(1)
 cur = payload.get('current_spec') if isinstance(payload.get('current_spec'), dict) else {}
 pid = 'ide-e2e-demo'
 if isinstance(cur.get('plugin'), dict) and cur['plugin'].get('id'):
@@ -231,7 +236,7 @@ def wait_pipeline(adm, job_id, timeout=90):
         st, js = adm.raw("GET", "/api/v1/plugin-ide/pipeline/%d" % job_id)
         if st == 200 and isinstance(js, dict) and isinstance(js.get("data"), dict):
             last = js["data"]
-            if last.get("status") in ("succeeded", "failed"):
+            if last.get("status") in ("succeeded", "failed", "cancelled", "timeout"):
                 return last
         time.sleep(0.25)
     return last
@@ -263,6 +268,7 @@ def main():
 
     relay = None
     agent = None
+    second_agent = None
     try:
         relay = start_relay(os.path.join(TMP, "admin.db"), os.path.join(LOG, "relay.log"))
         wait_http(relay.base, timeout=15)
@@ -639,10 +645,105 @@ def main():
         for act in ("ai.agent.plugin", "plugin.ide.ai", "plugin.ide.prompt.iterate",
                     "plugin.ide.pipeline", "plugin.commit", "plugin.deploy"):
             check("audit has " + act, st == 200 and act in body, act)
+
+        # 两台真实 agent 上的并发任务；用假 CLI 隔离输出、等待时间与外部模型。
+        second = os.path.join(TMP, "second")
+        second_env = env.copy()
+        second_env["RTUNNEL_PLUGIN_DIR"] = os.path.join(second, "plugins")
+        second_env["RTUNNEL_PLUGIN_STATE"] = os.path.join(second, "plugins.json")
+        for name in ("etc", "files", "plugins"):
+            os.makedirs(os.path.join(second, name), exist_ok=True)
+        second_agent = start_agent(relay, "dev2", os.path.join(LOG, "agent2.log"),
+                                   extra=["--config-file", os.path.join(second, "etc", "agent.json"),
+                                          "--file-dir", os.path.join(second, "files")], env=second_env)
+        st, r = call_plugin(adm, "dev2", True, "coding-agent", "config_set",
+                            {"agent": "codebuddy", "command": fake_bin, "timeout_ms": 30000})
+        check("async device uses test CLI", st == 200 and r.get("ok") is True, (st, r))
+
+        run_long = os.environ.get("RTUNNEL_IDE_E2E_LONG") == "1"
+        long_seconds = 123 if run_long else 24
+        jobs = []
+        for devid, seconds in (("dev1", long_seconds), ("dev2", 100)):
+            st, js = adm.raw("POST", "/api/v1/plugin-ide/projects", {
+                "project_name": "异步任务 " + devid, "spec": base_spec(ptype, pcat),
+            })
+            project = (js.get("data") or {}).get("id")
+            check("async project " + devid, st == 200 and project, (st, js))
+            started = time.monotonic()
+            st, js = adm.raw("POST", "/api/v1/plugin-ide/projects/%s/pipeline" % project, {
+                "intent": "async-e2e:%d" % seconds, "devid": devid, "agent": "codebuddy",
+                "stages": ["generate"], "target": {"timeout_ms": 180000},
+            })
+            elapsed = time.monotonic() - started
+            jid = (js.get("data") or {}).get("job_id")
+            check("async submit returns under 1s " + devid, st == 200 and jid and elapsed < 1,
+                  (st, js, elapsed))
+            jobs.append(jid)
+            st, js = adm.raw("POST", "/api/v1/plugin-ide/projects/%s/pipeline" % project, {
+                "devid": devid, "agent": "codebuddy", "stages": ["generate"],
+            })
+            check("async rejects concurrent writes to the same project " + devid, st == 409, (st, js))
+            st, js = adm.raw("DELETE", "/api/v1/plugin-ide/projects/%s" % project)
+            check("async cannot delete active project " + devid, st == 409, (st, js))
+
+        def live_job(jid, previous=None):
+            deadline = time.monotonic() + 22
+            row = {}
+            while time.monotonic() < deadline and jid:
+                st, res = adm.raw("GET", "/api/v1/plugin-ide/pipeline/%s" % jid)
+                row = res.get("data") or {}
+                progress = row.get("progress") or {}
+                if (row.get("status") == "running" and progress.get("device_job_id") and
+                        progress.get("output_bytes", 0) > 0 and
+                        (previous is None or row.get("heartbeat_ms", 0) > previous.get("heartbeat_ms", 0))):
+                    return row
+                if row.get("status") in ("failed", "cancelled", "timeout", "succeeded"):
+                    break
+                time.sleep(0.3)
+            check("async running with device heartbeat %s" % jid, False, (st, row) if jid else row)
+            return row
+
+        progress = [live_job(jid) for jid in jobs]
+        st, js = adm.raw("GET", "/api/v1/plugin-ide/pipeline?status=running")
+        items = (js.get("data") or {}).get("items") or []
+        check("async cross-project running list", st == 200 and set(jobs) == {i["id"] for i in items}, items)
+        st, js = adm.raw("GET", "/api/v1/plugin-ide/pipeline?status=running&devid=dev2")
+        items = (js.get("data") or {}).get("items") or []
+        check("async filter by device", st == 200 and [i["id"] for i in items] == jobs[1:], items)
+
+        relay_port = relay.port
+        relay.stop()
+        relay = start_relay(os.path.join(TMP, "admin.db"), os.path.join(LOG, "relay-restarted.log"),
+                            port=relay_port)
+        wait_http(relay.base, timeout=15)
+        adm = Admin(relay.base).login()
+        resumed = live_job(jobs[1], progress[1])
+        device_job = (progress[1].get("progress") or {}).get("device_job_id")
+        check("async resumes same device job after relay restart", device_job and
+              (resumed.get("progress") or {}).get("device_job_id") == device_job, resumed)
+        started = time.monotonic()
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/pipeline/%s/cancel" % jobs[1], {})
+        check("async cancel returns under 1s", st == 200 and time.monotonic() - started < 1, (st, js))
+        cancelled = wait_pipeline(adm, jobs[1], timeout=25)
+        check("async cancellation reaches relay terminal state", cancelled.get("status") == "cancelled", cancelled)
+        st, js = call_plugin(adm, "dev2", True, "coding-agent", "job_get", {"id": device_job})
+        check("async cancellation stops device job", st == 200 and
+              (js.get("data") or {}).get("state") == "cancelled", (st, js))
+        completed = wait_pipeline(adm, jobs[0], timeout=long_seconds + 25)
+        check("async completion survives relay restart", completed.get("status") == "succeeded", completed)
+        if run_long:
+            stage = stage_of(completed, "generate")
+            check("async device CLI exceeded old 115s limit", completed.get("status") == "succeeded" and
+                  stage.get("finished_ms", 0) - stage.get("started_ms", 0) > 115000, stage)
+
+        st, js = adm.raw("GET", "/api/v1/audit?limit=1000")
+        check("audit has plugin.ide.pipeline.cancel", st == 200 and
+              "plugin.ide.pipeline.cancel" in json.dumps(js, ensure_ascii=False), st)
         # 10) relay 存活
         st, js = adm.raw("GET", "/api/v1/plugin-ide/hosts")
         check("relay alive at end", st == 200, st)
     finally:
+        stop(second_agent)
         stop(agent)
         if relay is not None:
             relay.stop()

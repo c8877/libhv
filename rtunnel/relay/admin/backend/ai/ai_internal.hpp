@@ -6,6 +6,7 @@
 #include "cpputil/json.hpp"
 
 #include <cstddef>
+#include <functional>
 #include <string>
 
 // 预置厂商：用户只需要选一家、填 key；模型名有默认值，想换随手改。

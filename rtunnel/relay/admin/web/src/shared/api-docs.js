@@ -2951,11 +2951,29 @@ export const DOCS = [
     curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/projects/1/pipeline?page=1&page_size=10"`,
   },
   {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugin-ide/pipeline', minRole: 'operator',
+    summary: '跨项目查询智能开发流水线任务（可按状态/设备筛选）',
+    params: [
+      { name: 'status', in: 'query', desc: '状态筛选：queued/running/succeeded/failed/cancelled' },
+      { name: 'devid', in: 'query', desc: '目标设备 ID' },
+      { name: 'project_id', in: 'query', desc: '项目 ID' },
+      { name: 'page', in: 'query', desc: '页码，默认 1' },
+      { name: 'page_size', in: 'query', desc: '每页条数，默认 10' },
+    ],
+    note: '仅返回当前账号可见的作业；超管/plugin.write 可查看全部作业',
+  },
+  {
     group: 'plugin', method: 'GET', path: '/api/v1/plugin-ide/pipeline/:job_id', minRole: 'operator',
     summary: '查询智能开发流水线作业详情（阶段状态、详情与产物）',
     params: [{ name: 'job_id', in: 'path', desc: '流水线作业 ID' }],
     note: '返回 status/stage/target/stages/result/error/timestamps；仅作业所有者或 plugin.write/超管可读',
     curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/pipeline/1"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugin-ide/pipeline/:job_id/cancel', minRole: 'manager',
+    summary: '取消进行中的智能开发流水线作业',
+    params: [{ name: 'job_id', in: 'path', desc: '流水线作业 ID' }],
+    note: '仅作业所有者或 plugin.write/超管可操作；终态作业不可取消；写审计 plugin.ide.pipeline.cancel',
   },
 ]
 

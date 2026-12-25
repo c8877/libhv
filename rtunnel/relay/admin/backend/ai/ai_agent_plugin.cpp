@@ -7,6 +7,7 @@
 #include "device/plugin_perm.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <string>
 #include <thread>
@@ -138,7 +139,8 @@ bool aiAgentPluginComplete(const AdminDeps& d, const AiProfile& prof, const json
     if (timeout_s > 0) {
         int tmo = timeout_s * 1000 - 3000;
         if (tmo < 1000) tmo = 1000;
-        if (tmo > 115000) tmo = 115000;
+        if (op == "run" && tmo > 115000) tmo = 115000;
+        if (op == "job_start" && tmo > 3600000) tmo = 3600000;
         params["timeout_ms"] = tmo;
     }
 

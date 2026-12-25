@@ -5,6 +5,7 @@
 
 #include "sqlite3.h"
 
+#include <algorithm>
 #include <chrono>
 #include <string>
 
@@ -104,12 +105,18 @@ json rowJob(sqlite3_stmt* st) {
         {"created_ms", (long long)sqlite3_column_int64(st, 11)},
         {"updated_ms", (long long)sqlite3_column_int64(st, 12)},
         {"finished_ms", (long long)sqlite3_column_int64(st, 13)},
+        {"device_id", colText(st, 14)},
+        {"title", colText(st, 15)},
+        {"progress", parseObj(colText(st, 16))},
+        {"cancel_requested", sqlite3_column_int(st, 17) != 0},
+        {"heartbeat_ms", (long long)sqlite3_column_int64(st, 18)},
     };
 }
 
 const char* kJobCols =
     "id,project_id,owner_user_id,owner_username,status,stage,target_json,intent,stages_json,"
-    "result_json,error,created_ms,updated_ms,finished_ms";
+    "result_json,error,created_ms,updated_ms,finished_ms,device_id,title,progress_json,"
+    "cancel_requested,heartbeat_ms";
 
 } // namespace
 
@@ -500,16 +507,36 @@ bool AdminDb::pluginIdePromptRuns(const std::string& stage, long long project_id
 bool AdminDb::pluginIdeJobCreate(long long project_id, long long owner_user_id,
                                  const std::string& owner_username, const std::string& target_json,
                                  const std::string& intent, const std::string& stages_json,
-                                 long long& out_id, std::string& err) {
+                                 const std::string& state_json, long long& out_id, std::string& err) {
     std::lock_guard<std::mutex> lk(mu_);
-    long long now = nowMs();
     sqlite3_stmt* st = nullptr;
+    const char* check = "SELECT EXISTS(SELECT 1 FROM plugin_ide_projects WHERE id=?1),"
+                        "EXISTS(SELECT 1 FROM plugin_ide_jobs WHERE project_id=?1 AND status IN ('queued','running'))";
+    if (sqlite3_prepare_v2(db_, check, -1, &st, nullptr) != SQLITE_OK) {
+        err = "检查流水线项目失败";
+        return false;
+    }
+    sqlite3_bind_int64(st, 1, project_id);
+    const bool checked = sqlite3_step(st) == SQLITE_ROW;
+    const bool project_exists = checked && sqlite3_column_int(st, 0);
+    const bool busy = checked && sqlite3_column_int(st, 1);
+    sqlite3_finalize(st);
+    if (!checked || !project_exists || busy) {
+        err = !checked ? "检查流水线项目失败" : !project_exists ? "项目不存在" : "项目有进行中的开发任务";
+        return false;
+    }
+    const long long now = nowMs();
     std::string sql =
         "INSERT INTO plugin_ide_jobs(project_id,owner_user_id,owner_username,status,stage,"
-        "target_json,intent,stages_json,result_json,error,created_ms,updated_ms,finished_ms)"
-        " VALUES(?,?,?,'queued','',?,?,?,'{}','',?,?,0)";
+        "target_json,intent,stages_json,result_json,error,created_ms,updated_ms,finished_ms,"
+        "device_id,title,progress_json,cancel_requested,heartbeat_ms)"
+        " VALUES(?,?,?,'queued','',?,?,?,'{}','',?,?,0,?,?,?,?,?)";
     if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) {
         err = "创建流水线作业失败";
+        return false;
+    }
+    if (!exec("BEGIN IMMEDIATE", err)) {
+        sqlite3_finalize(st);
         return false;
     }
     sqlite3_bind_int64(st, 1, project_id);
@@ -520,40 +547,171 @@ bool AdminDb::pluginIdeJobCreate(long long project_id, long long owner_user_id,
     sqlite3_bind_text(st, 6, stages_json.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int64(st, 7, now);
     sqlite3_bind_int64(st, 8, now);
+    json target = json::parse(target_json, nullptr, false);
+    std::string devid = target.is_object() && target.contains("devid") && target["devid"].is_string()
+                            ? target["devid"].get<std::string>() : std::string();
+    size_t title_end = std::min<size_t>(120, intent.size());
+    while (title_end < intent.size() && (static_cast<unsigned char>(intent[title_end]) & 0xc0) == 0x80)
+        --title_end;
+    const std::string title = intent.substr(0, title_end);
+    sqlite3_bind_text(st, 9, devid.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 10, title.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 11, "{}", -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(st, 12, 0);
+    sqlite3_bind_int64(st, 13, now);
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     sqlite3_finalize(st);
+    const long long id = sqlite3_last_insert_rowid(db_);
+    if (ok) ok = putIdeRuntimeLocked(id, state_json, err) && exec("COMMIT", err);
     if (!ok) {
+        std::string ignored;
+        exec("ROLLBACK", ignored);
         err = "创建流水线作业失败";
         return false;
     }
-    out_id = sqlite3_last_insert_rowid(db_);
+    out_id = id;
     return true;
 }
 
-bool AdminDb::pluginIdeJobUpdate(long long id, const std::string& status, const std::string& stage,
-                                 const std::string& result_json, const std::string& error,
-                                 long long finished_ms, std::string& err) {
+bool AdminDb::pluginIdeJobProgress(long long id, const std::string& status, const std::string& stage,
+                                   const std::string& result_json, const std::string& error,
+                                   long long finished_ms, const std::string& progress_json,
+                                   long long heartbeat_ms, const std::string& state_json,
+                                   std::string& err) {
     std::lock_guard<std::mutex> lk(mu_);
-    long long now = nowMs();
     sqlite3_stmt* st = nullptr;
-    std::string sql =
-        "UPDATE plugin_ide_jobs SET status=?,stage=?,result_json=?,error=?,updated_ms=?,"
-        "finished_ms=CASE WHEN ?>0 THEN ? ELSE finished_ms END WHERE id=?";
-    if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) {
-        err = "更新流水线作业失败";
+    const char* sql = "UPDATE plugin_ide_jobs SET status=?,stage=?,result_json=?,error=?,"
+                      "progress_json=?,heartbeat_ms=?,updated_ms=?,"
+                      "finished_ms=CASE WHEN ?>0 THEN ? ELSE finished_ms END WHERE id=? "
+                      "AND status IN ('queued','running')";
+    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
+        err = "更新流水线进度失败";
         return false;
     }
+    long long now = nowMs();
     sqlite3_bind_text(st, 1, status.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 2, stage.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 3, result_json.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 4, error.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(st, 5, now);
-    sqlite3_bind_int64(st, 6, finished_ms);
-    sqlite3_bind_int64(st, 7, finished_ms);
-    sqlite3_bind_int64(st, 8, id);
+    sqlite3_bind_text(st, 5, progress_json.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 6, heartbeat_ms > 0 ? heartbeat_ms : now);
+    sqlite3_bind_int64(st, 7, now);
+    sqlite3_bind_int64(st, 8, finished_ms);
+    sqlite3_bind_int64(st, 9, finished_ms);
+    sqlite3_bind_int64(st, 10, id);
+    if (!exec("BEGIN IMMEDIATE", err)) {
+        sqlite3_finalize(st);
+        return false;
+    }
+    bool ok = sqlite3_step(st) == SQLITE_DONE && sqlite3_changes(db_) == 1;
+    sqlite3_finalize(st);
+    if (ok) ok = (state_json.empty() || putIdeRuntimeLocked(id, state_json, err)) && exec("COMMIT", err);
+    if (!ok) {
+        std::string ignored;
+        exec("ROLLBACK", ignored);
+    }
+    if (!ok) err = "更新流水线进度失败";
+    return ok;
+}
+
+bool AdminDb::pluginIdeJobRequestCancel(long long id, bool& changed, std::string& err) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    const char* sql = "UPDATE plugin_ide_jobs SET cancel_requested=1,updated_ms=? "
+                      "WHERE id=? AND status NOT IN ('succeeded','failed','cancelled','timeout')";
+    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
+        err = "请求取消流水线失败";
+        return false;
+    }
+    sqlite3_bind_int64(st, 1, nowMs());
+    sqlite3_bind_int64(st, 2, id);
+    bool ok = sqlite3_step(st) == SQLITE_DONE;
+    changed = ok && sqlite3_changes(db_) > 0;
+    sqlite3_finalize(st);
+    if (!ok) err = "请求取消流水线失败";
+    return ok;
+}
+
+bool AdminDb::pluginIdeJobListAll(const std::string& status, const std::string& devid,
+                                long long project_id, long long owner_user_id,
+                                int page, int page_size, std::string& json_out) {
+    if (page < 1) page = 1;
+    if (page_size < 1) page_size = 10;
+    if (page_size > 100) page_size = 100;
+    std::lock_guard<std::mutex> lk(mu_);
+    std::string where = " WHERE 1=1";
+    if (!status.empty()) where += " AND status=?";
+    if (!devid.empty()) where += " AND device_id=?";
+    if (project_id > 0) where += " AND project_id=?";
+    if (owner_user_id > 0) where += " AND owner_user_id=?";
+    auto bind = [&](sqlite3_stmt* st) {
+        int i = 1;
+        if (!status.empty()) sqlite3_bind_text(st, i++, status.c_str(), -1, SQLITE_TRANSIENT);
+        if (!devid.empty()) sqlite3_bind_text(st, i++, devid.c_str(), -1, SQLITE_TRANSIENT);
+        if (project_id > 0) sqlite3_bind_int64(st, i++, project_id);
+        if (owner_user_id > 0) sqlite3_bind_int64(st, i++, owner_user_id);
+        return i;
+    };
+    long long total = 0;
+    sqlite3_stmt* st = nullptr;
+    std::string count_sql = "SELECT COUNT(*) FROM plugin_ide_jobs" + where;
+    if (sqlite3_prepare_v2(db_, count_sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
+    bind(st);
+    if (sqlite3_step(st) == SQLITE_ROW) total = sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    std::string sql = std::string("SELECT ") + kJobCols + " FROM plugin_ide_jobs" + where +
+                      " ORDER BY CASE WHEN status IN ('queued','running') THEN 0 ELSE 1 END, updated_ms DESC, id DESC LIMIT ? OFFSET ?";
+    if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
+    int i = bind(st);
+    sqlite3_bind_int(st, i++, page_size);
+    sqlite3_bind_int64(st, i, (page - 1LL) * page_size);
+    json items = json::array();
+    while (sqlite3_step(st) == SQLITE_ROW) items.push_back(rowJob(st));
+    sqlite3_finalize(st);
+    json_out = json{{"items", items}, {"total", total}, {"page", page}, {"page_size", page_size}}.dump();
+    return true;
+}
+
+bool AdminDb::pluginIdeActiveIds(std::vector<long long>& ids) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    const char* sql = "SELECT id FROM plugin_ide_jobs WHERE status IN ('queued','running') ORDER BY id";
+    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
+    int rc;
+    while ((rc = sqlite3_step(st)) == SQLITE_ROW) ids.push_back(dbColInt(st, 0));
+    sqlite3_finalize(st);
+    return rc == SQLITE_DONE;
+}
+
+bool AdminDb::pluginIdeJobRuntimeGet(long long id, std::string& json_out, bool& found) {
+    found = false;
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    const char* sql = "SELECT state_json FROM plugin_ide_job_runtime WHERE job_id=?";
+    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(st, 1, id);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        found = true;
+        json_out = dbColText(st, 0);
+    }
+    sqlite3_finalize(st);
+    return true;
+}
+
+bool AdminDb::putIdeRuntimeLocked(long long id, const std::string& state_json, std::string& err) {
+    sqlite3_stmt* st = nullptr;
+    const char* sql = "INSERT INTO plugin_ide_job_runtime(job_id,state_json,updated_ms) VALUES(?,?,?) "
+                      "ON CONFLICT(job_id) DO UPDATE SET state_json=excluded.state_json,updated_ms=excluded.updated_ms";
+    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
+        err = "保存流水线 runtime 失败";
+        return false;
+    }
+    sqlite3_bind_int64(st, 1, id);
+    sqlite3_bind_text(st, 2, state_json.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 3, nowMs());
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     sqlite3_finalize(st);
-    if (!ok) err = "更新流水线作业失败";
+    if (!ok) err = "保存流水线 runtime 失败";
     return ok;
 }
 

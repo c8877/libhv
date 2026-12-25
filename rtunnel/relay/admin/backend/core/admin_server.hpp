@@ -1,4 +1,5 @@
 #pragma once
+#include <future>
 // relay 管理台后端：HttpServer 用多个 worker 线程跑 HTTP（--admin-threads），
 // 请求级身份放 thread_local tl_actor；所有 relay 状态访问经 hloop_post_event
 // 投递回 relay 线程执行（promise/future 同步），relay 状态因此永远只在 relay
@@ -114,6 +115,7 @@ private:
     // 各阶段的 tick 由 start() 注册进 task_engine_，这里只保留实现
     void distTick(long long now);        // file/ota 行级状态机（deploy/dist_scheduler.cpp）
     void pluginTick(long long now);      // 插件批量部署（plugins/plugin_scheduler.cpp）
+    void idePipelineTick(long long now); // IDE 异步流水线调度
     void relayBatchTick(long long now);  // 中继下发：批次推进（relay/relay_sync.cpp）
     void relaySyncTick(long long now);   // 中继下发：逐设备行
     // 任务收尾的统一出口：失败按策略重试或终止并记事件；成功写库并发事件。
@@ -148,6 +150,7 @@ private:
 
     // 任务阶段表：start() 里按「批次 -> 行级」顺序注册
     TaskEngine task_engine_;
+    std::map<long long, std::shared_future<nlohmann::json>> ide_requests_, ide_workers_;
     long long  relay_plugin_reap_ms_ = 0;   // relay 插件空闲回收上次检查时间
 
     // 常驻后台 worker：统一受 stop() 管理，避免 detached 线程在析构后访问 this

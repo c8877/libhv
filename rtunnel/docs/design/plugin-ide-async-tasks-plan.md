@@ -1,0 +1,131 @@
+# 插件 IDE 异步开发任务与多任务管理执行规划
+
+> 依据设计：`rtunnel/docs/design/plugin-ide-async-tasks.md`。
+> 原则：每阶段先实现/编译/测试再进入下一阶段；最终统一构建发布、133 自更新、插件发布部署、真实环境
+> 验证、桌面/手机截图审阅、清理与推送。执行状态在阶段末尾更新。
+
+## 当前执行结果
+
+- 已实现：设备侧 coding-agent 1.4.0、SQLite 任务/运行游标、Relay 定时调度、任务列表/取消 API 和 IDE 任务抽屉。
+- 本地双设备端到端：79/79；两个提交与取消接口均在 1 秒内返回，123 秒设备 CLI 跨 Relay 重启完成，取消在设备端确认。
+- IDE API、设备编程 Agent 和插件平台 API 回归通过；真实发布和浏览器截图按阶段 6–8 单独核验。
+
+## 阶段 0：基线与准备
+
+- 0.1 确认 `git status` 干净（当前 1.6.259，提交 `4ce459bc`）；本任务新增设计文档。
+- 0.2 跑一次现有基线：`python3 rtunnel/tests/plugin_ide_platform_e2e.py`、`cd rtunnel/relay/admin/web && npm run check:ui`（记录结果供回归对比）。
+- 0.3 确认 133 上 coding-agent 当前版本（1.3.6，不可覆盖），后续发布 1.4.0。
+
+## 阶段 1：设备端 coding-agent 异步任务（1.4.0）
+
+- 1.1 `plugin_coding_agent.cpp`：
+  - 拆分 `buildRunPlan` / `executeRunPlan`；`doRun` 保持同步 115s 行为不变。
+  - 改造 `runProcess` 支持 `RunCtrl*`（取消标记、字节计数、最近输出去 ANSI 尾部、输出活动时间）。
+  - 新增异步任务管理器（全局 map + mutex、最多 4 活跃、保留 64 条、request_id 幂等、后台线程执行 plan）。
+  - 新增 op `job_start/job_get/job_list/job_cancel` 与 `kOps` 声明；默认超时 1800000ms、上限 3600000ms。
+  - 导出 `rt_plugin_busy`、`rt_plugin_shutdown`；完善 `about` 文本。
+- 1.2 `plugin.json` 升 1.4.0、更新 changelog/description；更新 `README.md`。
+- 1.3 验证：
+  - 构建插件：`./rtunnel/deploy/build.sh --component plugin --kind agent --arch x86_64`（或本地 cmake 目标），
+    确认导出符号/不依赖 libhv。
+  - 单测/脚本：直接调用 `job_start/job_get/job_list/job_cancel`（fake CLI 支持延迟/输出/取消），校验
+    幂等、并发上限、超时/取消状态、进度字段；确认 `run` 同步行为回归。
+
+## 阶段 2：relay 数据层与任务列表/取消 API
+
+- 2.1 `core/db_schema.cpp`：`plugin_ide_jobs` 建表新增列 + `plugin_ide_job_runtime` 表/索引 + 老库 ALTER 迁移。
+- 2.2 `core/admin_db.hpp` + `plugins/admin_db_plugin_ide_ai.cpp`：
+  - `rowJob` 输出新增字段/解析 progress；`pluginIdeJobCreate` 写入 device_id/title（签名扩展并更新调用点）。
+  - 新增 `pluginIdeJobStateUpdate`、`pluginIdeActiveJobIds`、`pluginIdeJobListAll(filters)`、
+    `pluginIdeJobSetCancel`、runtime `Init/Get/Set`（含按 sync_token 写入 sync_result）。
+- 2.3 `plugins/api_plugin_ide.cpp`：
+  - `GET /api/v1/plugin-ide/pipeline` 跨项目/设备列表（权限过滤、筛选、分页、join 项目展示名）。
+  - `POST /api/v1/plugin-ide/pipeline/:job_id/cancel`（权限、终态校验、写审计、幂等）。
+  - 保留详情/项目列表接口与现有路由不变；`api-docs.js`/文档同步。
+- 2.4 验证：编译 relay；启动本地 relay 建库/迁移（新库与老库各一次），用 sqlite/HTTP 校验新列、列表筛选、
+  权限隔离（owner/管理）、取消写库与审计。
+
+## 阶段 3：relay 异步 AI 复用与流水线调度器
+
+- 3.1 `ai/ai_agent_plugin.cpp` + `ai/ai_internal.hpp`：
+  - 抽出异步校验/构造辅助：`aiAgentPluginAsyncStartPayload`（actor 归属/读权限/写权限校验 + 构造
+    coding-agent job_start 的 sysop payload + 参数/错误提示）、`aiAgentPluginAudit`（终态审计）。
+  - 同步 `aiAgentPluginComplete` 行为不变。
+- 3.2 `plugins/plugin_ide_ai.cpp/.hpp`：
+  - 抽出与同步 `call` 共用的消息构建与结果校验函数 `validateModelContent`（保持所有既有校验/纠错文案一致）。
+  - 新增 `buildAsyncCall` / `AsyncContext`、`processAsyncContent`、`recordAsyncRun` 等供调度器使用；
+    同步 `call/callRaw` 回归不变。
+- 3.3 新增 `plugins/plugin_ide_scheduler.cpp`（声明在 `plugin_ide_pipeline.hpp`，注册到
+  `AdminServer::start` 的 task_engine `ide-pipeline`）：
+  - runtime 状态机：enter/阶段分支、AI 准备、异步 rid 提交/等待、设备 job_get 轮询、结果校验/重试、
+    本地阶段（skeleton/verify/compile+fix/package/publish/deploy）执行、阶段/任务终态收尾、事件写入。
+  - 取消处理（所有 substate）、调用超时、设备离线重试、重启恢复（旧 rid 超时重发、request_id 幂等）。
+  - 全局非设备模型 `d.spawn` 同步兜底 + sync_token 结果回收。
+- 3.4 `plugins/plugin_ide_pipeline.cpp`：`start` 改为建 job + runtime 初始行即刻返回，移除后台线程执行；
+  保留 stages 解析与校验。
+- 3.5 验证：
+  - 本地编译通过；现有 `plugin_ide_api_test.py` 与 `plugin_ide_platform_e2e.py` 回归通过（pipeline 走异步路径）。
+  - 新增/扩展 e2e 覆盖：启动立即返回；fake CLI 延迟时列表/详情显示进行中与 progress；多设备/多任务并发；
+    取消；权限隔离；长任务（可设较长延迟/超时参数）不被 115s 截断；relay 重启恢复（若 harness 容易，否则单独脚本验证）。
+
+## 阶段 4：IDE 前端任务管理与实时进展
+
+- 4.1 `PluginIdePane.vue`：
+  - 任务列表区块（状态/设备筛选、刷新、10 行分页 `el-table` + `el-pagination`、查看/加载、取消确认）。
+  - 任务详情增强：阶段进度 `el-progress`、实时进展 `el-descriptions`（步骤/设备任务状态/耗时/输出字节/
+    最近输出）、心跳；cancelled 状态文案/类型；取消按钮。
+  - 页面挂载加载任务列表；选中任务载入详情+项目；`localStorage` 记住最近选择并在刷新/重进恢复；
+    启动后自动选中新任务；运行中任务列表/详情可见轮询（`useVisiblePoll`，禁止 `setInterval`）。
+  - 响应式：手机隐藏次要列、控件折行、无页内滚动。
+- 4.2 `rtunnel/tests/ui/admin/plugin-ide.js` 更新 mock 与断言（任务列表、选择加载、刷新恢复、取消）；
+  `npm run check:ui`、`npm run build`。
+- 4.3 文档同步：`rtunnel/docs/relay/admin.md`、`rtunnel/docs/plugin-guide.md`、
+  `rtunnel/docs/design/coding-agent-ide-platform.md` 相关章节、`ai/prompt_library.md` 能力手册、`api-docs.js`。
+
+## 阶段 5：自动化测试与回归
+
+- 5.1 新增 `rtunnel/tests/plugin_ide_async_e2e.py`（或扩展 `plugin_ide_platform_e2e.py`）：
+  - device async ops：job_start/job_get/job_list/job_cancel/幂等/并发上限/进度/超时。
+  - relay：任务列表/筛选/分页/权限；启动非阻塞（POST 响应时间短）；多设备并发任务；进度持续更新；
+    取消；同步 run 回归；全局模型兜底（如有现成 mock）；relay 重启恢复（使用停启 relay 同库同端口）。
+  - 长任务验证：fake CLI 延迟 >115s 或分段运行超过 115s 后仍成功（可作为单独慢用例手动执行记录）。
+- 5.2 回归集合：`plugin_ide_api_test.py`、`plugin_ide_platform_e2e.py`、`agent_plugin_ai_e2e.py`、
+  `plugin_platform_api_test.py`、`plugin_host_test`（如可跑）、`npm run check:ui`、`npm run build`、`npm run check:docs`。
+- 5.3 修复回归与问题，更新测试结果。
+
+## 阶段 6：构建、发布与真实环境升级
+
+- 6.1 代码收尾检查（`git status`），`git add` → `git commit -m "<单行中文>"`（pre-commit 自动升版本）。
+- 6.2 `rtunnel/deploy/build.sh --component all --arch x86_64 --build-type release --link static`；
+  构建/收集插件（含 coding-agent 1.4.0），校验包与符号。
+- 6.3 `publish.sh --component all --version <ver> --arch x86_64 --build-type release --link static --insecure`
+  发布 relay/agent/client；发布插件 `coding-agent 1.4.0` 到 133 仓库。
+- 6.4 133 relay 自更新（`POST /api/v1/relay/self-update` 或既有脚本），确认版本；设备 `d843aee615cd`
+  OTA 到新版本（注意 relay 重启后等设备重新上报 caps/file_dir 再分发，避免 1.6.259 遇到的
+  `path outside file_dir`）；部署 coding-agent 1.4.0 到设备并确认 loaded/enabled/版本。
+- 6.5 验证设备 `probe`/插件版本及 job ops 可用。
+
+## 阶段 7：真实环境端到端验证与截图审阅
+
+- 7.1 用临时 manager 账号（创建→赋权限组→登录 Cookie，验证后删除）在 133 Playwright 实测：
+  - 刷新/重进 IDE 页面能看到进行中任务列表并选择加载；
+  - 启动一个真实智能开发任务（只填需求），POST 立即返回；页面显示排队/执行中、阶段进度、设备任务状态、
+    耗时/输出字节/进展片段；
+  - 页面刷新后自动恢复任务列表与选中任务，继续实时更新直至完成（或失败），项目回写；
+  - 取消正在运行的任务并确认状态为已取消；
+  - 长耗时单任务不被固定超时打断：在真实设备上验证异步任务运行时间 >115s（例如临时 custom agent 包装
+    脚本输出进展并 sleep 130s 后返回，或通过真实编程 Agent 触发长任务；验证后恢复设备配置），或结合本地
+    fake CLI >115s 测试 + 真实任务异步完成证据；
+  - 不同设备/多任务管理：如 133 授权设备中只有一台在线，至少用真实任务列表+UI 用例覆盖设备筛选，并用
+    本地双 agent e2e 验证跨设备并发/筛选；若 133 有多台在线设备则用两台真机同时启动任务。
+- 7.2 桌面（1440）与手机（390x844）逐张查看截图：任务列表、任务详情/实时进展、取消确认、刷新恢复；
+  检查无页内滚动、无横向溢出、无错位/截断、无 JS/console 错误；发现问题修复后重新验证。
+- 7.3 审计核对：`plugin.ide.pipeline`、`ai.agent.plugin`、`plugin.ide.pipeline.cancel`、
+  `plugin.commit`、`plugin.deploy`；数据库任务/进度/runtime 状态符合预期。
+- 7.4 清理：删除临时账号/权限组/测试项目/任务/构建产物/临时脚本/截图；确认 `git status` 仅含本任务改动。
+
+## 阶段 8：最终收尾
+
+- 8.1 如验证阶段有修复：重新 commit（版本递增）→ build → publish → self-update → 插件发布部署 → 关键回归。
+- 8.2 更新本规划状态与设计文档“已完成/验证结果”；`git push github rtunnel`。
+- 8.3 汇报：版本、133 relay 状态、设备版本/插件版本、关键验证结果。

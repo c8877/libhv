@@ -714,12 +714,19 @@ public:
     bool pluginIdeJobCreate(long long project_id, long long owner_user_id,
                             const std::string& owner_username, const std::string& target_json,
                             const std::string& intent, const std::string& stages_json,
-                            long long& out_id, std::string& err);
-    bool pluginIdeJobUpdate(long long id, const std::string& status, const std::string& stage,
-                            const std::string& result_json, const std::string& error,
-                            long long finished_ms, std::string& err);
+                            const std::string& state_json, long long& out_id, std::string& err);
+    bool pluginIdeJobProgress(long long id, const std::string& status, const std::string& stage,
+                              const std::string& result_json, const std::string& error,
+                              long long finished_ms, const std::string& progress_json,
+                              long long heartbeat_ms, const std::string& state_json, std::string& err);
+    bool pluginIdeJobRequestCancel(long long id, bool& changed, std::string& err);
     bool pluginIdeJobGet(long long id, std::string& json_out, bool& found);
+    bool pluginIdeJobRuntimeGet(long long id, std::string& json_out, bool& found);
+    bool pluginIdeActiveIds(std::vector<long long>& ids);
     bool pluginIdeJobList(long long project_id, int page, int page_size, std::string& json_out);
+    bool pluginIdeJobListAll(const std::string& status, const std::string& devid,
+                             long long project_id, long long owner_user_id,
+                             int page, int page_size, std::string& json_out);
     // 开发者发布令牌（purpose=plugin_publish）：成员账号签发，仅显示一次明文。
     bool pluginDevTokenCreate(long long dev_id, long long user_id, const std::string& name,
                               long long expires_at_ms, const std::string& by,
@@ -741,6 +748,7 @@ public:
     void stats(DbStats& out) const;
 
 private:
+    bool putIdeRuntimeLocked(long long id, const std::string& state_json, std::string& err);
     bool exec(const char* sql, std::string& err);
     bool migrate(std::string& err);
     bool taskMigrateLegacy(std::string& err);   // 三张旧任务表 -> tasks/task_batches

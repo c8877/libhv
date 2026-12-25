@@ -41,7 +41,7 @@ bool jb(const json& j, const char* k, bool def = false) {
 }
 
 bool canManageAll(const AdminDeps& d, const AdminActor& a) {
-    return a.super || hasPermIn(d, "plugin.write") || a.id == 0;
+    return a.super || hasPermIn(d, "plugin.write");
 }
 
 bool loadTaxonomy(const AdminDeps& d, pluginplatform::Taxonomy& tax) {
@@ -478,6 +478,7 @@ void handleProjectDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string err;
     if (!d.db->pluginIdeProjectDelete(id, err)) {
         if (err == "项目不存在") apiNotFound(ctx, err);
+        else if (err == "项目有进行中的开发任务") apiError(ctx, HTTP_STATUS_CONFLICT, err);
         else apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err.empty() ? "删除失败" : err);
         return;
     }
@@ -844,7 +845,8 @@ json collectIdeTarget(const json& req) {
     if (req.contains("target") && req["target"].is_object()) target = req["target"];
     auto take = [&](const char* k) {
         if (!req.is_object() || !req.contains(k)) return;
-        if (!target.contains(k) || target[k].is_null() || target[k].get<std::string>().empty())
+        const auto it = target.find(k);
+        if (it == target.end() || it->is_null() || (it->is_string() && it->get<std::string>().empty()))
             target[k] = req[k];
     };
     take("devid");
@@ -1861,7 +1863,11 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiBad(ctx, "请选择目标设备（devid）");
         return;
     }
-    json opts = target;
+    if (!ownsDevidIn(d, js(target, "devid"))) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "目标设备不在授权范围内");
+        return;
+    }
+    json opts = json::object();
     opts["devid"] = js(target, "devid");
     opts["agent"] = js(target, "agent");
     opts["model"] = js(target, "model");
@@ -1880,15 +1886,13 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
     opts["verify_ai"] = reqBool(req, "verify_ai", false);
     if (req.contains("kind_hint") && req["kind_hint"].is_string())
         opts["kind_hint"] = req["kind_hint"];
-    if (req.contains("timeout_ms")) opts["timeout_ms"] = req["timeout_ms"];
+    if (target.contains("timeout_ms")) opts["timeout_ms"] = reqInt(target, "timeout_ms", 1800000);
     long long job_id = 0;
     std::string jerr;
     if (!pluginidepipeline::start(d, a, actor_label, id, opts, intent, stages, opts, job_id,
                                   jerr)) {
-        if (jerr.find("繁忙") != std::string::npos ||
-            jerr.find("不可用") != std::string::npos)
-            apiError(ctx, HTTP_STATUS_SERVICE_UNAVAILABLE,
-                     jerr.empty() ? "后台作业不可用" : jerr);
+        if (jerr == "项目有进行中的开发任务") apiError(ctx, HTTP_STATUS_CONFLICT, jerr);
+        else if (jerr == "项目不存在") apiNotFound(ctx, jerr);
         else
             apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR,
                      jerr.empty() ? "创建流水线作业失败" : jerr);
@@ -1930,6 +1934,55 @@ bool loadJobAllowed(const AdminDeps& d, const AdminActor& a, const HttpContextPt
         return false;
     }
     return true;
+}
+
+void handlePipelineAll(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor a = currentActorSnapshot();
+    std::string status = ctx->param("status");
+    std::string devid = ctx->param("devid");
+    long long pid = atoll(ctx->param("project_id").c_str());
+    int page = atoi(ctx->param("page").c_str());
+    int page_size = atoi(ctx->param("page_size").c_str());
+    if (page < 1) page = 1;
+    if (page_size < 1) page_size = 10;
+    if (page_size > 100) page_size = 100;
+    bool manage_all = canManageAll(d, a);
+    if (!manage_all && a.id <= 0) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权查看开发任务");
+        return;
+    }
+    long long owner = manage_all ? 0 : a.id;
+    std::string out;
+    if (!d.db->pluginIdeJobListAll(status, devid, pid, owner, page, page_size, out)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "查询流水线作业失败");
+        return;
+    }
+    json data = json::parse(out, nullptr, false);
+    apiJson(ctx, json{{"ok", true}, {"data", data.is_object() ? data : json::object()}});
+}
+
+void handlePipelineCancel(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor a = currentActorSnapshot();
+    json job;
+    if (!loadJobAllowed(d, a, ctx, job)) return;
+    std::string status = job.value("status", std::string());
+    if (status == "succeeded" || status == "failed" || status == "cancelled" || status == "timeout") {
+        apiError(ctx, HTTP_STATUS_CONFLICT, "流水线已经结束");
+        return;
+    }
+    long long id = atoll(ctx->param("job_id").c_str());
+    bool changed = false;
+    std::string err;
+    if (!d.db->pluginIdeJobRequestCancel(id, changed, err)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err.empty() ? "请求取消失败" : err);
+        return;
+    }
+    if (!changed) {
+        apiError(ctx, HTTP_STATUS_CONFLICT, "流水线已经结束");
+        return;
+    }
+    writeAudit(d, a.username, "plugin.ide.pipeline.cancel", "job=" + std::to_string(id));
+    apiJson(ctx, json{{"ok", true}, {"data", json{{"job_id", id}, {"cancel_requested", true}, {"changed", changed}}}});
 }
 
 void handlePipelineGet(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -2027,6 +2080,10 @@ void AdminServer::registerPluginIdeRoutes() {
             ::handlePipelineStart);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/projects/:id/pipeline",
             ::handlePipelineList);
+    onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/pipeline",
+            ::handlePipelineAll);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/pipeline/:job_id",
             ::handlePipelineGet);
+    onRoute(d, "plugin.publish|plugin.write", "POST", "/api/v1/plugin-ide/pipeline/:job_id/cancel",
+            ::handlePipelineCancel);
 }

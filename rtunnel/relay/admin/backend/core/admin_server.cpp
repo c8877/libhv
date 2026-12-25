@@ -224,6 +224,7 @@ int AdminServer::start(const AdminConfig& cfg) {
     task_engine_.add({"relay-rows", false, [this](long long now) { relaySyncTick(now); }});
     task_engine_.add({"file-ota", false, [this](long long now) { distTick(now); }});
     task_engine_.add({"plugin-deploy", false, [this](long long now) { pluginTick(now); }});
+    task_engine_.add({"ide-pipeline", false, [this](long long now) { idePipelineTick(now); }});
     task_engine_.add({"relay-plugins", false, [this](long long now) {
         if (now - relay_plugin_reap_ms_ < 30000) return;
         relay_plugin_reap_ms_ = now;

@@ -882,6 +882,58 @@ const h = require('../lib/harness')
   }))
   h.check('手机端历史详情无横向溢出', mhd.detail && mhd.sw <= mhd.iw + 1, mhd)
   await h.shot(m, 'plugin-ide-mobile-history')
+  // 两个任务的列表、筛选、进度恢复与确认取消；设备链路由后端 E2E 覆盖。
+  const mockJobs = ['dev1', 'dev2'].map((devid, i) => ({
+    id: 924010 + i, project_id: 400 + i, status: 'running', title: '异步开发 ' + devid,
+    device_id: devid, stage: 'develop', target: { devid, agent: 'codebuddy' },
+    progress: { stage_count: 6, phase: 'running', device_job_id: 'cg-' + i, elapsed_ms: 121000, output_bytes: 2048 },
+    created_ms: Date.now() - 127000, updated_ms: Date.now(), heartbeat_ms: Date.now(),
+    stages: [{ name: 'generate', status: 'succeeded' }, { name: 'develop', status: 'running', started_ms: Date.now() - 121000 }],
+  }))
+  for (const [page, size] of [[p, 'desktop'], [m, 'mobile']]) {
+    await page.setViewportSize(size === 'desktop' ? { width: 1440, height: 1000 } : { width: 390, height: 844 })
+    await page.route('**/api/v1/plugin-ide/pipeline?**', route => {
+      const qs = new URL(route.request().url()).searchParams
+      const items = mockJobs.filter(j => !qs.get('status') || j.status === qs.get('status'))
+      return route.fulfill({ json: { ok: true, data: { items, total: items.length } } })
+    })
+    await page.route(/\/api\/v1\/plugin-ide\/pipeline\/92401[01](?:\/cancel)?$/, route => {
+      const job = mockJobs.find(j => route.request().url().includes(String(j.id)))
+      if (route.request().method() === 'POST') {
+        job.status = 'cancelled'
+        job.error = '设备任务已取消'
+        job.cancel_requested = true
+      }
+      return route.fulfill({ json: { ok: true, data: job } })
+    })
+    await page.reload()
+    const open = page.getByRole('button', { name: '开发任务', exact: true })
+    await open.click()
+    const drawer = page.getByRole('dialog', { name: '智能开发任务' })
+    await drawer.getByText('异步开发 dev2', { exact: false }).waitFor()
+    await page.waitForFunction(() => {
+      const drawer = document.querySelector('.el-drawer[aria-label="智能开发任务"]')
+      return drawer && Math.abs(drawer.getBoundingClientRect().right - innerWidth) < 2
+    }, null, { timeout: 5000 })
+    h.check(size + ' 任务列表跨项目显示两台设备', await drawer.getByRole('button', { name: '查看' }).count() === 2)
+    await h.shot(page, 'plugin-ide-async-' + size + '-list')
+    await drawer.getByRole('row', { name: /924011/ }).getByRole('button', { name: '查看' }).click()
+    const detail = page.locator('.pipeline-job')
+    await detail.getByText('调度心跳').waitFor()
+    h.check(size + ' 显示所选任务的进度和设备状态', (await detail.innerText()).includes('121 秒') &&
+      (await detail.innerText()).includes('2.0 KB'))
+    await page.reload()
+    await detail.getByText(/#924011/).waitFor({ timeout: 15000 })
+    h.check(size + ' 刷新恢复所选任务', (await detail.innerText()).includes('设备执行'))
+    await detail.scrollIntoViewIfNeeded()
+    await h.shot(page, 'plugin-ide-async-' + size + '-detail')
+    if (size === 'mobile') {
+      await page.getByRole('button', { name: '取消任务', exact: true }).click()
+      await page.locator('.el-message-box .el-button--primary').click()
+      await detail.getByText('设备任务已取消', { exact: true }).waitFor()
+      h.check('任务取消后显示最终状态', (await detail.innerText()).includes('已取消'))
+    }
+  }
   await b.close()
   h.finish()
 })()

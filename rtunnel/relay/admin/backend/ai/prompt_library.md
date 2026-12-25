@@ -215,7 +215,10 @@
   说明）、目标架构、编译失败最多修复次数、AI 审查、发布到插件中心与部署到设备，点「启动智能开发」调用
   `POST /api/v1/plugin-ide/projects/:id/pipeline`（权限 `plugin.publish` 或 `plugin.write`）；只填开发需求即可启动，
   元数据必填项未填完不弹必填校验拦截，前端先建占位草稿项目（`ide-draft-*`）再由流水线 generate 阶段生成完整方案回填。
-  `POST /api/v1/plugin-ide/ai` 仅由流水线 generate 阶段与提示词提炼使用（支持 `stage` 阶段提示词与目标 `devid`/`agent`/`model`：
+  提交立即返回作业 ID；设备侧 coding-agent 1.4.0 异步执行（默认 30 分钟、单次上限 60 分钟），Relay 用数据库记录阶段和进度。
+  「开发任务」可按设备、状态筛选跨项目作业，刷新后仍可选择/恢复查看；只有所有者或有任务管理权限的人可读，写权限用户可请求取消。
+  取消不撤销已完成的发布或部署。同一项目同一时间只允许一条进行中的流水线，不同项目与设备可以并行。
+  `POST /api/v1/plugin-ide/ai` 是单独的 AI 生成接口，不是异步流水线的设备请求入口（支持 `stage` 阶段提示词与目标 `devid`/`agent`/`model`：
   选了目标设备时经该设备 coding-agent 插件执行，不选则复用当前账号的全局模型配置；全局支持 OpenAI 兼容接口与
   CLI 提供方 `cli-codebuddy`/`cli-kimi`/`cli-deepseek`/`cli` 子进程调用；后端把启用字典/宿主能力当上下文，
   强制过 IDE 校验且失败带原因重试一次）。接口要求 `plugin.read`+`ai.chat`（目标设备另需设备权限与插件权限），

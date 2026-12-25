@@ -4,6 +4,8 @@
 #include "core/admin_types.hpp"
 #include "cpputil/json.hpp"
 
+#include <future>
+#include <map>
 #include <string>
 
 namespace pluginidepipeline {
@@ -19,6 +21,10 @@ bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor
            long long project_id, const nlohmann::json& target_opts, const std::string& intent,
            const std::vector<std::string>& stages, const nlohmann::json& job_target_json,
            long long& job_id, std::string& err);
+
+// 仅当前进程的短 RPC / 本地阶段 future；其余状态全部在 SQLite。
+using Pending = std::map<long long, std::shared_future<nlohmann::json>>;
+void tick(const AdminDeps& d, long long now, Pending& requests, Pending& workers);
 
 // 供单独 publish/deploy 接口复用权限与状态校验（内部调用核心）。
 // 项目编译产物路径与包文件名辅助。

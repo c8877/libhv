@@ -6,6 +6,7 @@
 #include "rt_plugin_json.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <chrono>
@@ -13,8 +14,10 @@
 #include <cstring>
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <fcntl.h>
@@ -33,6 +36,10 @@ namespace {
 
 const int kMaxTimeoutMs = 115000;
 const int kDefaultTimeoutMs = 60000;
+const int kAsyncDefaultTimeoutMs = 1800000;
+const int kAsyncMaxTimeoutMs = 3600000;
+const size_t kMaxActiveJobs = 4;
+const size_t kMaxKeptJobs = 64;
 const size_t kMaxPromptBytes = 256 * 1024;
 const size_t kDefaultMaxOutputBytes = 65536;
 const size_t kMaxOutputBytes = 65536;
@@ -108,6 +115,30 @@ const char* kOps = R"JSON([
   "title": "执行编程 Agent",
   "write": true,
   "timeout_ms": 120000
+ },
+ {
+  "name": "job_start",
+  "title": "提交异步编程任务",
+  "write": true,
+  "timeout_ms": 10000
+ },
+ {
+  "name": "job_get",
+  "title": "查询异步编程任务",
+  "write": true,
+  "timeout_ms": 10000
+ },
+ {
+  "name": "job_list",
+  "title": "列出异步编程任务",
+  "write": true,
+  "timeout_ms": 10000
+ },
+ {
+  "name": "job_cancel",
+  "title": "取消异步编程任务",
+  "write": true,
+  "timeout_ms": 10000
  }
 ])JSON";
 
@@ -1550,11 +1581,41 @@ bool resolveAgentCommand(const std::string& agent, const AgentCfg& a,
     return resolveCommand(a.command, env, out);
 }
 
-// fork + execve 运行进程组，并发读 stdout/stderr，超时杀整个进程组。
+// 异步任务运行控制：取消标记、累计输出字节与最近输出去 ANSI 片段。
+struct RunCtrl {
+    std::atomic<bool> cancel{false};
+    std::atomic<bool> cancelled{false};
+    std::atomic<long long> bytes{0};
+    std::atomic<long long> last_output_ms{0};
+    std::mutex mu;
+    std::string tail;
+    void feed(const char* data, size_t n) {
+        if (!data || n == 0) return;
+        bytes.fetch_add((long long)n);
+        last_output_ms.store(nowMs());
+        std::lock_guard<std::mutex> lk(mu);
+        tail.append(data, n);
+        if (tail.size() > 4096) tail.erase(0, tail.size() - 4096);
+    }
+    std::string tailText() {
+        std::lock_guard<std::mutex> lk(mu);
+        return tail;
+    }
+    void reset() {
+        cancel.store(false);
+        cancelled.store(false);
+        bytes.store(0);
+        last_output_ms.store(0);
+        std::lock_guard<std::mutex> lk(mu);
+        tail.clear();
+    }
+};
+
+// fork + execve 运行进程组，并发读 stdout/stderr，超时/取消杀整个进程组。
 bool runProcess(const std::string& exe, const std::vector<std::string>& args,
                 const std::map<std::string, std::string>& env_over, const std::string& workdir,
                 int timeout_ms, std::string& out, std::string& err_out, int& exit_code,
-                bool& timed_out, bool& out_truncated, std::string& err) {
+                bool& timed_out, bool& out_truncated, std::string& err, RunCtrl* ctrl = nullptr) {
     out.clear();
     err_out.clear();
     exit_code = -1;
@@ -1639,6 +1700,10 @@ bool runProcess(const std::string& exe, const std::vector<std::string>& args,
     bool out_open = true, err_open = true, exited = false;
     int status = 0;
     char buf[8192];
+    if (ctrl) {
+        ctrl->bytes.store(0);
+        ctrl->last_output_ms.store(nowMs());
+    }
 
     while (true) {
         if (!exited) {
@@ -1646,6 +1711,14 @@ bool runProcess(const std::string& exe, const std::vector<std::string>& args,
             if (w == pid || w < 0) exited = true;
         }
         if (exited && !out_open && !err_open) break;
+        if (ctrl && ctrl->cancel.load()) {
+            ctrl->cancelled.store(true);
+            if (!exited) {
+                kill(-pid, SIGKILL);
+                kill(pid, SIGKILL);
+            }
+            break;
+        }
         if (nowMs() >= deadline) {
             if (!exited) {
                 timed_out = true;
@@ -1676,6 +1749,7 @@ bool runProcess(const std::string& exe, const std::vector<std::string>& args,
         if (oi >= 0 && (fds[oi].revents & (POLLIN | POLLHUP | POLLERR))) {
             ssize_t n = read(out_pipe[0], buf, sizeof buf);
             if (n > 0) {
+                if (ctrl) ctrl->feed(buf, (size_t)n);
                 if (out.size() < kMaxCaptureBytes) {
                     size_t room = kMaxCaptureBytes - out.size();
                     if ((size_t)n > room) {
@@ -1695,6 +1769,7 @@ bool runProcess(const std::string& exe, const std::vector<std::string>& args,
         if (ei >= 0 && (fds[ei].revents & (POLLIN | POLLHUP | POLLERR))) {
             ssize_t n = read(err_pipe[0], buf, sizeof buf);
             if (n > 0) {
+                if (ctrl) ctrl->feed(buf, (size_t)n);
                 if (err_out.size() < kMaxCaptureBytes) {
                     size_t room = kMaxCaptureBytes - err_out.size();
                     err_out.append(buf, std::min((size_t)n, room));
@@ -1714,6 +1789,10 @@ bool runProcess(const std::string& exe, const std::vector<std::string>& args,
         }
         status = st2;
         exited = true;
+    }
+    if (ctrl && ctrl->cancelled.load()) {
+        err = "任务已取消";
+        return false;
     }
     if (timed_out) {
         err = "执行超时（" + std::to_string(timeout_ms) + " ms）";
@@ -1886,6 +1965,9 @@ json doAbout() {
          "run 传 session_id 继续该会话（自动沿用历史会话的工作目录），新会话默认落在插件 data 目录的 workspace。\n";
     t += "管理台 AI 助手：模型设置选择「Agent 插件」，填设备、插件 coding-agent、操作 run，"
          "保存后 AI 对话、表单辅助与插件 IDE 都会经这个插件调用。\n";
+    t += "异步长任务：IDE 等长耗时开发任务使用 job_start 提交（默认超时 30 分钟，上限 60 分钟），"
+         "job_get 查看状态/耗时/输出字节/最近输出，job_list 列出任务，job_cancel 取消并终止进程组；"
+         "同一设备最多 4 个并发任务，request_id 支持幂等重试；run 保留同步短任务（上限 115 秒）。\n";
     t += "配置文件：" + (path.empty() ? std::string("（插件数据目录未初始化）") : path) + "\n";
     return okJson(json{{"text", t}});
 }
@@ -3756,23 +3838,43 @@ json doSessionGet(const json& p) {
     return okJson(doc);
 }
 
-json doRun(const json& p) {
+struct RunPlan {
+    std::string agent;
+    std::string model;
+    std::string session_id;
+    bool sess_agent = false;
+    std::string run_workdir;
+    std::string resolved;
+    std::map<std::string, std::string> env;
+    std::vector<std::string> args;
+    AgentCfg aeff;
+    size_t max_output_bytes = kDefaultMaxOutputBytes;
+    int timeout_ms = kDefaultTimeoutMs;
+};
+
+bool buildRunPlan(const json& p, int max_timeout_ms, bool async_mode, RunPlan& plan, std::string& err) {
+    err.clear();
     std::string prompt;
     bool hp = false;
-    std::string e;
-    if (!optStr(p, "prompt", prompt, hp, e)) return failJson(e);
-    if (!hp || trimCopy(prompt).empty()) return failJson("缺少 prompt");
-    if (prompt.size() > kMaxPromptBytes) return failJson("提示词过长（最大 256KB）");
+    if (!optStr(p, "prompt", prompt, hp, err)) return false;
+    if (!hp || trimCopy(prompt).empty()) {
+        err = "缺少 prompt";
+        return false;
+    }
+    if (prompt.size() > kMaxPromptBytes) {
+        err = "提示词过长（最大 256KB）";
+        return false;
+    }
 
     Config cfg;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (!loadConfigLocked(cfg, e)) return failJson(e);
+        if (!loadConfigLocked(cfg, err)) return false;
     }
 
     std::string agent;
     bool ha = false;
-    if (!optStr(p, "agent", agent, ha, e)) return failJson(e);
+    if (!optStr(p, "agent", agent, ha, err)) return false;
     agent = trimCopy(agent);
     if (agent.empty()) agent = cfg.default_agent;
     auto ait = cfg.agents.find(agent);
@@ -3782,42 +3884,54 @@ json doRun(const json& p) {
             if (!names.empty()) names += ", ";
             names += kv.first;
         }
-        return failJson("未知的 agent: " + clampUtf8(agent, 60) + "（可用：" + names + "）");
+        err = "未知的 agent: " + clampUtf8(agent, 60) + "（可用：" + names + "）";
+        return false;
     }
     const AgentCfg& a = ait->second;
-    if (trimCopy(a.command).empty())
-        return failJson("agent " + agent + " 还没有配置 command");
+    if (trimCopy(a.command).empty()) {
+        err = "agent " + agent + " 还没有配置 command";
+        return false;
+    }
     const bool sess_agent = (agent == "deepseek" || agent == "codebuddy" || agent == "kimi");
 
     std::string model;
     bool hm = false;
-    if (!optStr(p, "model", model, hm, e)) return failJson(e);
+    if (!optStr(p, "model", model, hm, err)) return false;
     model = trimCopy(model);
     if (model == "__default__") model.clear();
     if (model.empty()) model = a.model;
 
     std::string session_id;
     bool hsid = false;
-    if (!optStr(p, "session_id", session_id, hsid, e)) return failJson(e);
+    if (!optStr(p, "session_id", session_id, hsid, err)) return false;
     session_id = trimCopy(session_id);
     if (!session_id.empty()) {
-        if (!sessionIdOk(session_id))
-            return failJson("session_id 不合法（仅允许字母/数字/_/-，最长 96）");
-        if (!sess_agent) return failJson("agent " + agent + " 不支持按 session_id 续聊");
+        if (!sessionIdOk(session_id)) {
+            err = "session_id 不合法（仅允许字母/数字/_/-，最长 96）";
+            return false;
+        }
+        if (!sess_agent) {
+            err = "agent " + agent + " 不支持按 session_id 续聊";
+            return false;
+        }
     }
 
     std::string effort_in, perm_in;
     bool heff = false, hperm = false;
-    if (!optStr(p, "reasoning_effort", effort_in, heff, e)) return failJson(e);
-    if (!optStr(p, "permission_mode", perm_in, hperm, e)) return failJson(e);
+    if (!optStr(p, "reasoning_effort", effort_in, heff, err)) return false;
+    if (!optStr(p, "permission_mode", perm_in, hperm, err)) return false;
     effort_in = trimCopy(effort_in);
     perm_in = trimCopy(perm_in);
     if (effort_in == "__default__") effort_in.clear();
     if (perm_in == "__default__" || perm_in == "default") perm_in.clear();
-    if (!effort_in.empty() && !validEffortValue(agent, effort_in))
-        return failJson("reasoning_effort 不支持该值: " + clampUtf8(effort_in, 40));
-    if (!perm_in.empty() && !validPermissionValue(agent, perm_in))
-        return failJson("permission_mode 不支持该值: " + clampUtf8(perm_in, 40));
+    if (!effort_in.empty() && !validEffortValue(agent, effort_in)) {
+        err = "reasoning_effort 不支持该值: " + clampUtf8(effort_in, 40);
+        return false;
+    }
+    if (!perm_in.empty() && !validPermissionValue(agent, perm_in)) {
+        err = "permission_mode 不支持该值: " + clampUtf8(perm_in, 40);
+        return false;
+    }
 
     AgentCfg aeff = a;
     if (!effort_in.empty()) aeff.reasoning_effort = effort_in;
@@ -3825,16 +3939,18 @@ json doRun(const json& p) {
 
     long long tms = 0;
     bool ht = false;
-    if (!optInt(p, "timeout_ms", tms, ht, e)) return failJson(e);
-    int timeout_ms = ht ? (int)tms : a.timeout_ms;
+    if (!optInt(p, "timeout_ms", tms, ht, err)) return false;
+    long long timeout_ms = ht ? tms : (async_mode ? kAsyncDefaultTimeoutMs : (long long)a.timeout_ms);
     if (timeout_ms < 500) timeout_ms = 500;
-    if (timeout_ms > kMaxTimeoutMs) timeout_ms = kMaxTimeoutMs;
+    if (max_timeout_ms > 0 && timeout_ms > max_timeout_ms) timeout_ms = max_timeout_ms;
 
     std::map<std::string, std::string> env;
     std::string resolved;
-    if (!resolveAgentCommand(agent, a, env, resolved))
-        return failJson("找不到可执行的命令 " + clampUtf8(a.command, 120) + "（agent " + agent +
-                        "）：请先安装（install/update）或检查 command 与 env.PATH");
+    if (!resolveAgentCommand(agent, a, env, resolved)) {
+        err = "找不到可执行的命令 " + clampUtf8(a.command, 120) + "（agent " + agent +
+              "）：请先安装（install/update）或检查 command 与 env.PATH";
+        return false;
+    }
 
     // 会话续聊必须沿用会话记录的工作目录（各 CLI 的 session 校验录制 cwd），
     // 新会话落在插件数据目录的 workspace，避免随 agent 进程 cwd 漂移。
@@ -3843,18 +3959,28 @@ json doRun(const json& p) {
         if (!session_id.empty()) {
             json meta;
             std::string merr;
-            if (!runSessionHelper(agent, "meta", session_id, aeff, meta, merr))
-                return failJson("无法读取历史会话 " + session_id + "：" + merr);
+            if (!runSessionHelper(agent, "meta", session_id, aeff, meta, merr)) {
+                err = "无法读取历史会话 " + session_id + "：" + merr;
+                return false;
+            }
             std::string cwd = meta.value("cwd", std::string());
-            if (cwd.empty() || !dirExists(cwd))
-                return failJson("历史会话记录的工作目录不存在：" +
-                                clampUtf8(cwd.empty() ? std::string("(空)") : cwd, 200) +
-                                "，无法继续该会话");
+            if (cwd.empty() || !dirExists(cwd)) {
+                err = "历史会话记录的工作目录不存在：" +
+                      clampUtf8(cwd.empty() ? std::string("(空)") : cwd, 200) +
+                      "，无法继续该会话";
+                return false;
+            }
             run_workdir = cwd;
         } else if (run_workdir.empty()) {
-            if (g_data_dir.empty()) return failJson("插件数据目录未初始化");
+            if (g_data_dir.empty()) {
+                err = "插件数据目录未初始化";
+                return false;
+            }
             std::string ws = g_data_dir + "/agents/" + agent + "/workspace";
-            if (!ensureDirs(ws)) return failJson("无法创建 " + agent + " 工作目录");
+            if (!ensureDirs(ws)) {
+                err = "无法创建 " + agent + " 工作目录";
+                return false;
+            }
             run_workdir = ws;
         }
     }
@@ -3863,8 +3989,10 @@ json doRun(const json& p) {
     AgentCfg arun = a;
     normalizeHarnessArgs(agent, arun, extra);
     std::string perr;
-    if (!prepareAgentRun(agent, aeff, model, env, extra, perr))
-        return failJson(perr.empty() ? "准备模型配置失败" : perr);
+    if (!prepareAgentRun(agent, aeff, model, env, extra, perr)) {
+        err = perr.empty() ? "准备模型配置失败" : perr;
+        return false;
+    }
     if (agent == "deepseek") {
         auto has_arg = [&](const std::string& flag) {
             return std::find(arun.args.begin(), arun.args.end(), flag) != arun.args.end();
@@ -3885,38 +4013,78 @@ json doRun(const json& p) {
             extra.push_back(session_id);
         }
     }
-    std::vector<std::string> args = buildArgs(arun, prompt, model, extra);
+
+    plan = RunPlan();
+    plan.agent = agent;
+    plan.model = model;
+    plan.session_id = session_id;
+    plan.sess_agent = sess_agent;
+    plan.run_workdir = run_workdir;
+    plan.resolved = resolved;
+    plan.env = env;
+    plan.args = buildArgs(arun, prompt, model, extra);
+    plan.aeff = aeff;
+    plan.max_output_bytes = cfg.max_output_bytes;
+    plan.timeout_ms = (int)timeout_ms;
+    return true;
+}
+
+struct RunOutcome {
+    bool ok = false;
+    bool cancelled = false;
+    bool timed_out = false;
+    std::string error;
+    json data = json::object();
+};
+
+RunOutcome executeRunPlan(const RunPlan& plan, RunCtrl* ctrl) {
+    RunOutcome res;
     std::string out, errout, rerr;
     int code = -1;
     bool tout = false, trunc_out = false;
     long long t0 = nowMs();
-    bool ok = runProcess(resolved, args, env, run_workdir, timeout_ms, out, errout, code, tout,
-                         trunc_out, rerr);
+    bool ok = runProcess(plan.resolved, plan.args, plan.env, plan.run_workdir, plan.timeout_ms,
+                         out, errout, code, tout, trunc_out, rerr, ctrl);
     long long elapsed = nowMs() - t0;
 
     std::string reply, parsed_sid, out_err;
     bool parsed = false;
-    if (agent == "deepseek") parsed = parseDshJsonOutput(out, reply, parsed_sid);
-    else if (agent == "codebuddy") parsed = parseCodebuddyJsonOutput(out, reply, parsed_sid, out_err);
-    else if (agent == "kimi") parsed = parseKimiJsonOutput(out, reply, parsed_sid, out_err);
+    if (plan.agent == "deepseek") parsed = parseDshJsonOutput(out, reply, parsed_sid);
+    else if (plan.agent == "codebuddy") parsed = parseCodebuddyJsonOutput(out, reply, parsed_sid, out_err);
+    else if (plan.agent == "kimi") parsed = parseKimiJsonOutput(out, reply, parsed_sid, out_err);
     if (!ok) {
-        if (agent == "deepseek") {
-            std::string derr = dshErrorFromOutput(out);
-            if (!derr.empty()) return failJson(derr);
-        } else if (!out_err.empty()) {
-            return failJson(out_err);
+        if (ctrl && ctrl->cancelled.load()) {
+            res.cancelled = true;
+            res.error = "任务已取消";
+            return res;
         }
-        return failJson(rerr.empty() ? "CLI 执行失败" : rerr);
+        res.timed_out = tout;
+        if (plan.agent == "deepseek") {
+            std::string derr = dshErrorFromOutput(out);
+            if (!derr.empty()) {
+                res.error = derr;
+                return res;
+            }
+        } else if (!out_err.empty()) {
+            res.error = out_err;
+            return res;
+        }
+        res.error = rerr.empty() ? "CLI 执行失败" : rerr;
+        return res;
     }
     if (!parsed) reply = extractCliText(out);
-    if (!out_err.empty() && trimCopy(reply).empty()) return failJson(out_err);
+    if (!out_err.empty() && trimCopy(reply).empty()) {
+        res.error = out_err;
+        return res;
+    }
     reply = trimCopy(reply);
     if (reply.empty()) {
         std::string tail = clampUtf8(trimCopy(errout.empty() ? out : errout), 300);
-        return failJson(tail.empty() ? "CLI 没有返回内容" : "CLI 没有返回内容：" + tail);
+        res.error = tail.empty() ? "CLI 没有返回内容" : "CLI 没有返回内容：" + tail;
+        return res;
     }
     bool truncated = trunc_out;
-    size_t maxb = cfg.max_output_bytes;
+    size_t maxb = plan.max_output_bytes;
     if (maxb < 512) maxb = 512;
     if (maxb > kMaxOutputBytes) maxb = kMaxOutputBytes;
     if (reply.size() > maxb) {
@@ -3925,29 +4093,29 @@ json doRun(const json& p) {
     }
     sanitizeUtf8(reply);
 
-    std::string out_sid = !session_id.empty() ? session_id : parsed_sid;
+    std::string out_sid = !plan.session_id.empty() ? plan.session_id : parsed_sid;
     json sess_meta;
-    if (sess_agent && !out_sid.empty()) {
+    if (plan.sess_agent && !out_sid.empty()) {
         json m;
         std::string me;
-        if (runSessionHelper(agent, "meta", out_sid, aeff, m, me)) sess_meta = m;
+        if (runSessionHelper(plan.agent, "meta", out_sid, plan.aeff, m, me)) sess_meta = m;
     }
 
     json data;
-    data["agent"] = agent;
-    data["command"] = resolved;
-    data["model"] = model;
-    data["permission_mode"] = aeff.permission_mode;
-    data["reasoning_effort"] = aeff.reasoning_effort;
+    data["agent"] = plan.agent;
+    data["command"] = plan.resolved;
+    data["model"] = plan.model;
+    data["permission_mode"] = plan.aeff.permission_mode;
+    data["reasoning_effort"] = plan.aeff.reasoning_effort;
     data["reply"] = reply;
     data["text"] = reply;
     data["elapsed_ms"] = elapsed;
     data["exit_code"] = code;
     data["output_bytes"] = (long long)out.size();
     data["truncated"] = truncated;
-    if (sess_agent) {
+    if (plan.sess_agent) {
         data["session_id"] = out_sid;
-        data["session_cwd"] = run_workdir;
+        data["session_cwd"] = plan.run_workdir;
         if (sess_meta.is_object() && !sess_meta.empty()) {
             if (sess_meta.contains("title") && sess_meta["title"].is_string())
                 data["session_title"] = sess_meta["title"];
@@ -3966,7 +4134,323 @@ json doRun(const json& p) {
         data["text"] = reply;
         data["truncated"] = true;
     }
-    return okJson(data);
+    res.ok = true;
+    res.data = data;
+    return res;
+}
+
+json doRun(const json& p) {
+    RunPlan plan;
+    std::string err;
+    if (!buildRunPlan(p, kMaxTimeoutMs, false, plan, err)) return failJson(err);
+    RunOutcome r = executeRunPlan(plan, nullptr);
+    if (!r.ok) return failJson(r.error);
+    return okJson(r.data);
+}
+
+// ---- 异步长任务（job_start / job_get / job_list / job_cancel） ----
+struct AsyncJob {
+    std::string id;
+    std::string request_id;
+    std::string agent;
+    std::string model;
+    long long started_ms = 0;
+    long long updated_ms = 0;
+    long long finished_ms = 0;
+    long long timeout_ms = 0;
+    std::string state = "running";   // running/succeeded/failed/cancelled/timeout
+    std::string phase = "starting";  // starting/running/finalizing/done
+    std::string error;
+    json result = json::object();
+    std::shared_ptr<RunCtrl> ctrl;
+    std::thread th;
+    bool done = false;
+    bool cancel_requested = false;
+    std::mutex mu;
+};
+
+std::mutex g_jobs_mu;
+std::map<std::string, std::shared_ptr<AsyncJob>> g_jobs;
+std::atomic<long long> g_job_seq{0};
+
+std::string progressSnippet(const std::string& raw) {
+    std::string s = stripAnsi(raw);
+    s = trimCopy(s);
+    sanitizeUtf8(s);
+    if (s.size() > 1200) s = clampUtf8(s.substr(s.size() - 1200), 1200);
+    return s;
+}
+
+json jobSnapshot(const std::shared_ptr<AsyncJob>& j, bool full) {
+    long long now = nowMs();
+    std::lock_guard<std::mutex> lk(j->mu);
+    json d = json::object();
+    d["id"] = j->id;
+    d["job_id"] = j->id;
+    d["request_id"] = j->request_id;
+    d["agent"] = j->agent;
+    d["model"] = j->model;
+    d["state"] = j->state;
+    d["phase"] = j->phase;
+    d["started_ms"] = j->started_ms;
+    d["updated_ms"] = j->done ? j->updated_ms : now;
+    d["finished_ms"] = j->finished_ms;
+    d["timeout_ms"] = j->timeout_ms;
+    d["elapsed_ms"] = j->finished_ms > 0 ? (j->finished_ms - j->started_ms)
+                                        : (j->started_ms > 0 ? now - j->started_ms : 0);
+    d["cancel_requested"] = j->cancel_requested;
+    if (j->ctrl) {
+        d["output_bytes"] = j->ctrl->bytes.load();
+        d["last_output_ms"] = j->ctrl->last_output_ms.load();
+        d["progress"] = progressSnippet(j->ctrl->tailText());
+    } else {
+        d["output_bytes"] = 0;
+    }
+    if (j->state == "succeeded") {
+        if (full && j->result.is_object()) {
+            for (auto it = j->result.begin(); it != j->result.end(); ++it) d[it.key()] = it.value();
+        }
+        d["id"] = j->id;
+        d["job_id"] = j->id;
+        d["state"] = j->state;
+    } else if (!j->done) {
+        d["error"] = "";
+    } else {
+        d["error"] = j->error;
+    }
+    return d;
+}
+
+std::string jobIdParam(const json& p) {
+    if (!p.is_object()) return std::string();
+    auto pick = [&](const char* k) -> std::string {
+        auto it = p.find(k);
+        if (it != p.end() && it->is_string()) return trimCopy(it->get<std::string>());
+        return std::string();
+    };
+    std::string id = pick("id");
+    if (id.empty()) id = pick("job_id");
+    return id;
+}
+
+std::shared_ptr<AsyncJob> findJob(const std::string& id) {
+    std::lock_guard<std::mutex> lk(g_jobs_mu);
+    auto it = g_jobs.find(id);
+    return it == g_jobs.end() ? nullptr : it->second;
+}
+
+std::shared_ptr<AsyncJob> findByRequestId(const std::string& rid) {
+    if (rid.empty()) return nullptr;
+    std::lock_guard<std::mutex> lk(g_jobs_mu);
+    for (const auto& kv : g_jobs) {
+        if (kv.second && kv.second->request_id == rid) return kv.second;
+    }
+    return nullptr;
+}
+
+void pruneJobsLocked(std::vector<std::shared_ptr<AsyncJob>>& to_join) {
+    size_t total = g_jobs.size();
+    if (total <= kMaxKeptJobs) return;
+    // 先按完成时间收集终态任务，超过保留上限的淘汰；运行中的任务不能淘汰
+    std::vector<std::pair<long long, std::string>> done;
+    for (const auto& kv : g_jobs) {
+        if (!kv.second) continue;
+        std::lock_guard<std::mutex> jl(kv.second->mu);
+        if (kv.second->done) done.push_back({kv.second->finished_ms, kv.first});
+    }
+    std::sort(done.begin(), done.end());
+    size_t need = total > kMaxKeptJobs ? total - kMaxKeptJobs : 0;
+    for (size_t i = 0; i < done.size() && i < need; ++i) {
+        auto it = g_jobs.find(done[i].second);
+        if (it == g_jobs.end()) continue;
+        to_join.push_back(it->second);
+        g_jobs.erase(it);
+    }
+}
+
+json doJobStart(const json& p) {
+    std::string request_id;
+    if (p.is_object() && p.contains("request_id")) {
+        if (!p["request_id"].is_string()) return failJson("request_id 必须是字符串");
+        request_id = trimCopy(p["request_id"].get<std::string>());
+        if (request_id.size() > 128) return failJson("request_id 过长（最大 128）");
+    }
+    if (!request_id.empty()) {
+        auto ex = findByRequestId(request_id);
+        if (ex) return okJson(jobSnapshot(ex, false));
+    }
+    RunPlan plan;
+    std::string perr;
+    if (!buildRunPlan(p, kAsyncMaxTimeoutMs, true, plan, perr)) return failJson(perr);
+
+    std::shared_ptr<AsyncJob> job = std::make_shared<AsyncJob>();
+    std::vector<std::shared_ptr<AsyncJob>> to_join;
+    {
+        std::lock_guard<std::mutex> lk(g_jobs_mu);
+        if (!request_id.empty()) {
+            for (const auto& kv : g_jobs) {
+                if (kv.second && kv.second->request_id == request_id)
+                    return okJson(jobSnapshot(kv.second, false));
+            }
+        }
+        size_t active = 0;
+        for (const auto& kv : g_jobs) {
+            if (!kv.second) continue;
+            std::lock_guard<std::mutex> jl(kv.second->mu);
+            if (!kv.second->done) ++active;
+        }
+        if (active >= kMaxActiveJobs)
+            return failJson("同时进行的编程任务已达上限（4），请稍后再试");
+        long long now = nowMs();
+        long long seq = ++g_job_seq;
+        job->id = "cg-" + std::to_string((long long)getpid()) + "-" + std::to_string(now) + "-" +
+                  std::to_string(seq);
+        job->request_id = request_id;
+        job->agent = plan.agent;
+        job->model = plan.model;
+        job->started_ms = now;
+        job->updated_ms = now;
+        job->timeout_ms = plan.timeout_ms;
+        job->ctrl = std::make_shared<RunCtrl>();
+        g_jobs[job->id] = job;
+        pruneJobsLocked(to_join);
+    }
+    for (auto& j : to_join) {
+        if (j && j->th.joinable()) j->th.join();
+    }
+    try {
+        job->th = std::thread([job, plan]() mutable {
+            {
+                std::lock_guard<std::mutex> lk(job->mu);
+                job->phase = "running";
+                job->updated_ms = nowMs();
+            }
+            RunOutcome r = executeRunPlan(plan, job->ctrl.get());
+            std::lock_guard<std::mutex> lk(job->mu);
+            job->finished_ms = nowMs();
+            job->updated_ms = job->finished_ms;
+            job->done = true;
+            job->phase = "done";
+            if (r.ok) {
+                job->state = "succeeded";
+                job->result = r.data;
+            } else if (job->cancel_requested || (job->ctrl && job->ctrl->cancelled.load())) {
+                job->state = "cancelled";
+                job->error = "任务已取消";
+            } else if (r.timed_out) {
+                job->state = "timeout";
+                job->error = r.error.empty() ? "执行超时" : r.error;
+            } else {
+                job->state = "failed";
+                job->error = r.error.empty() ? "CLI 执行失败" : r.error;
+            }
+        });
+    } catch (const std::exception& e) {
+        std::lock_guard<std::mutex> lk(job->mu);
+        job->state = "failed";
+        job->phase = "done";
+        job->done = true;
+        job->finished_ms = job->updated_ms = nowMs();
+        job->error = std::string("启动任务线程失败: ") + e.what();
+        return failJson(job->error);
+    }
+    return okJson(jobSnapshot(job, false));
+}
+
+json doJobGet(const json& p) {
+    std::string id = jobIdParam(p);
+    if (id.empty()) return failJson("缺少任务 id");
+    auto job = findJob(id);
+    if (!job) return failJson("任务不存在或已过期");
+    return okJson(jobSnapshot(job, true));
+}
+
+json doJobList(const json& p) {
+    bool active_only = false;
+    if (p.is_object() && p.contains("active_only")) {
+        if (p["active_only"].is_boolean()) active_only = p["active_only"].get<bool>();
+        else if (p["active_only"].is_number()) active_only = p["active_only"].get<double>() != 0;
+    }
+    std::vector<std::shared_ptr<AsyncJob>> list;
+    {
+        std::lock_guard<std::mutex> lk(g_jobs_mu);
+        for (const auto& kv : g_jobs)
+            if (kv.second) list.push_back(kv.second);
+    }
+    int active_n = 0;
+    std::vector<std::pair<bool, json>> tmp;
+    for (auto& j : list) {
+        bool active = false;
+        {
+            std::lock_guard<std::mutex> lk(j->mu);
+            active = !j->done;
+            if (active) ++active_n;
+        }
+        if (active_only && !active) continue;
+        tmp.push_back({active, jobSnapshot(j, false)});
+    }
+    std::sort(tmp.begin(), tmp.end(), [](const std::pair<bool, json>& a, const std::pair<bool, json>& b) {
+        if (a.first != b.first) return a.first > b.first;
+        return a.second.value("started_ms", 0LL) > b.second.value("started_ms", 0LL);
+    });
+    json arr = json::array();
+    for (auto& it : tmp) {
+        if (arr.size() >= kMaxKeptJobs) break;
+        arr.push_back(it.second);
+    }
+    return okJson(json{{"items", arr}, {"total", (int)arr.size()}, {"active", active_n}});
+}
+
+json doJobCancel(const json& p) {
+    std::string id = jobIdParam(p);
+    std::string request_id = p.is_object() && p.contains("request_id") && p["request_id"].is_string()
+                                 ? p["request_id"].get<std::string>() : std::string();
+    if (id.empty() && request_id.empty()) return failJson("缺少任务 id 或 request_id");
+    auto job = id.empty() ? findByRequestId(request_id) : findJob(id);
+    if (!job) return failJson("任务不存在或已过期");
+    {
+        std::lock_guard<std::mutex> lk(job->mu);
+        if (!job->done) {
+            job->cancel_requested = true;
+            job->phase = "cancelling";
+            job->updated_ms = nowMs();
+            if (job->ctrl) job->ctrl->cancel.store(true);
+        }
+    }
+    return okJson(jobSnapshot(job, false));
+}
+
+int pluginBusy() {
+    std::vector<std::shared_ptr<AsyncJob>> list;
+    {
+        std::lock_guard<std::mutex> lk(g_jobs_mu);
+        for (const auto& kv : g_jobs)
+            if (kv.second) list.push_back(kv.second);
+    }
+    for (auto& j : list) {
+        std::lock_guard<std::mutex> lk(j->mu);
+        if (!j->done) return 1;
+    }
+    return 0;
+}
+
+void pluginShutdown() {
+    std::vector<std::shared_ptr<AsyncJob>> list;
+    {
+        std::lock_guard<std::mutex> lk(g_jobs_mu);
+        for (const auto& kv : g_jobs)
+            if (kv.second) list.push_back(kv.second);
+    }
+    for (auto& j : list) {
+        std::lock_guard<std::mutex> lk(j->mu);
+        if (!j->done) {
+            j->cancel_requested = true;
+            if (j->ctrl) j->ctrl->cancel.store(true);
+        }
+    }
+    for (auto& j : list) {
+        if (j && j->th.joinable()) j->th.join();
+    }
 }
 
 const char* uiJson() {
@@ -4012,10 +4496,22 @@ static json runPlugin(const std::string& name, const json& p) {
     if (name == "sessions") return doSessions(p);
     if (name == "session_get") return doSessionGet(p);
     if (name == "run") return doRun(p);
+    if (name == "job_start") return doJobStart(p);
+    if (name == "job_get") return doJobGet(p);
+    if (name == "job_list") return doJobList(p);
+    if (name == "job_cancel") return doJobCancel(p);
     return failJson("不支持的操作: " + name);
 }
 
 RT_PLUGIN_INVOKE(runPlugin, "编程 Agent 插件执行失败")
+
+extern "C" __attribute__((visibility("default"))) int rt_plugin_busy(void) {
+    return pluginBusy();
+}
+
+extern "C" __attribute__((visibility("default"))) void rt_plugin_shutdown(void) {
+    pluginShutdown();
+}
 
 extern "C" __attribute__((visibility("default"))) void rt_plugin_free(char* s) {
     free(s);

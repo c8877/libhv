@@ -347,12 +347,12 @@ class Relay(object):
 
 
 def start_relay(db_path, log_path, admin_token="admintok", extra=None, verbose=False,
-                docroot=False, env=None, files_dir=None):
+                docroot=False, env=None, files_dir=None, port=None):
     """起 relay，返回 Relay。端口自动分配，调用方不需要自己 free_port。
 
     docroot=True 时把管理台静态目录加到参数里（页面上有的接口在 tests 里也会用到）。
     """
-    port = free_port()
+    port = port if port is not None else free_port()
     admin_port = free_port()
     # 文件仓库默认放在库文件旁边：用例往 <db 目录>/files 里丢文件即可
     if files_dir is None:

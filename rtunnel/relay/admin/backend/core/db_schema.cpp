@@ -726,8 +726,15 @@ bool AdminDb::migrate(std::string& err) {
         " error TEXT NOT NULL DEFAULT '',"
         " created_ms INTEGER NOT NULL DEFAULT 0,"
         " updated_ms INTEGER NOT NULL DEFAULT 0,"
-        " finished_ms INTEGER NOT NULL DEFAULT 0);"
+        " finished_ms INTEGER NOT NULL DEFAULT 0,"
+        " device_id TEXT NOT NULL DEFAULT '',"
+        " title TEXT NOT NULL DEFAULT '',"
+        " progress_json TEXT NOT NULL DEFAULT '{}',"
+        " cancel_requested INTEGER NOT NULL DEFAULT 0,"
+        " heartbeat_ms INTEGER NOT NULL DEFAULT 0);"
         "CREATE INDEX IF NOT EXISTS idx_plugin_ide_jobs_project ON plugin_ide_jobs(project_id, id);"
+        "CREATE INDEX IF NOT EXISTS idx_plugin_ide_jobs_status ON plugin_ide_jobs(status, updated_ms);"
+        "CREATE INDEX IF NOT EXISTS idx_plugin_ide_jobs_owner ON plugin_ide_jobs(owner_user_id, id);"
 
         "UPDATE users SET role='admin' WHERE role='superadmin';"
         "UPDATE users SET role='viewer' WHERE role='user';",
@@ -881,6 +888,35 @@ bool AdminDb::migrate(std::string& err) {
         if (!exec("ALTER TABLE ai_form_prompts ADD COLUMN chips TEXT NOT NULL DEFAULT '[]'", err))
             return false;
     }
+    // 插件 IDE 流水线异步化：老库补设备/标题/进展/取消/心跳列与调度 runtime 表
+    if (!hasColumn("plugin_ide_jobs", "device_id")) {
+        if (!exec("ALTER TABLE plugin_ide_jobs ADD COLUMN device_id TEXT NOT NULL DEFAULT ''", err))
+            return false;
+    }
+    if (!hasColumn("plugin_ide_jobs", "title")) {
+        if (!exec("ALTER TABLE plugin_ide_jobs ADD COLUMN title TEXT NOT NULL DEFAULT ''", err))
+            return false;
+    }
+    if (!hasColumn("plugin_ide_jobs", "progress_json")) {
+        if (!exec("ALTER TABLE plugin_ide_jobs ADD COLUMN progress_json TEXT NOT NULL DEFAULT '{}'", err))
+            return false;
+    }
+    if (!hasColumn("plugin_ide_jobs", "cancel_requested")) {
+        if (!exec("ALTER TABLE plugin_ide_jobs ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0", err))
+            return false;
+    }
+    if (!hasColumn("plugin_ide_jobs", "heartbeat_ms")) {
+        if (!exec("ALTER TABLE plugin_ide_jobs ADD COLUMN heartbeat_ms INTEGER NOT NULL DEFAULT 0", err))
+            return false;
+    }
+    if (!exec("CREATE INDEX IF NOT EXISTS idx_plugin_ide_jobs_device ON plugin_ide_jobs(device_id, id)", err))
+        return false;
+    if (!exec("CREATE TABLE IF NOT EXISTS plugin_ide_job_runtime("
+              " job_id INTEGER PRIMARY KEY,"
+              " state_json TEXT NOT NULL DEFAULT '{}',"
+              " updated_ms INTEGER NOT NULL DEFAULT 0)",
+              err))
+        return false;
     // 内置条目：只补缺失的（INSERT OR IGNORE），用户改过或删掉的不动
     if (!aiFormSeed(err)) return false;
     // 插件开放平台字典与官方开发者种子（幂等）

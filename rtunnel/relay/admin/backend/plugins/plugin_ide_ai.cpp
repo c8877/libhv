@@ -178,7 +178,7 @@ bool prepareProfile(const AdminDeps& d, const AdminActor& actor, const std::stri
             tmo_ms = atoll(target["timeout_ms"].get<std::string>().c_str());
     }
     if (tmo_ms < 5000) tmo_ms = 5000;
-    if (tmo_ms > 115000) tmo_ms = 115000;
+    if (tmo_ms > 3600000) tmo_ms = 3600000;
     out.timeout_s = (int)((tmo_ms + 999) / 1000);
     out.devid = devid;
     out.agent = agent;
@@ -189,7 +189,8 @@ bool prepareProfile(const AdminDeps& d, const AdminActor& actor, const std::stri
         out.prof.provider = "agent-plugin";
         out.prof.agent_devid = devid;
         out.prof.agent_plugin = "coding-agent";
-        out.prof.agent_op = "run";
+        out.prof.agent_op = jstr(target, "op", "run");
+        if (out.prof.agent_op.empty()) out.prof.agent_op = "run";
         out.prof.agent_write = true;
         out.prof.agent_type = agent;
         out.prof.model = model;
@@ -345,7 +346,10 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
     for (int attempt = 0; attempt < 2 && !got; ++attempt) {
         json doc;
         std::string err;
-        if (!aiModelJson(d, pp.prof, msgs, max_tok, 0.2, pp.timeout_s, doc, err)) {
+        const bool completed = in.device_complete
+            ? in.device_complete(msgs, pp.timeout_s * 1000, doc, err)
+            : aiModelJson(d, pp.prof, msgs, max_tok, 0.2, pp.timeout_s, doc, err);
+        if (!completed) {
             out.error = err.empty() ? "AI 调用失败" : err;
             break;
         }
@@ -489,7 +493,7 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
     out.spec = final_spec;
     out.analysis = final_analysis;
     out.issues = final_issues;
-    out.summary = clampText(trimStr(final_doc.value("summary", std::string())), 240);
+    out.summary = clampText(trimStr(jstr(final_doc, "summary")), 240);
     if (final_doc.contains("notes") && final_doc["notes"].is_array()) {
         for (const auto& n : final_doc["notes"]) {
             if (out.notes.size() >= 4) break;

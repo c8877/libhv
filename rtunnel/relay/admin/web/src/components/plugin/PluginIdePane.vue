@@ -86,11 +86,15 @@
           </div>
         </el-form>
         <div class="ide-ai-actions">
-          <el-button type="primary" :loading="pipeline.starting" :disabled="!canWrite || pipeline.running"
+          <el-button @click="openPipelineTasks">开发任务</el-button>
+          <el-button type="primary" :loading="pipeline.starting" :disabled="!canWrite || pipelineBusyForProject"
                      @click="startPipeline">启动智能开发</el-button>
-          <el-button :disabled="pipeline.running || !pipeline.job" :loading="pipeline.polling"
+          <el-button :disabled="!pipeline.job" :loading="pipeline.polling"
                      @click="pollPipeline(true)">刷新进度</el-button>
-          <span class="muted">只需填写需求即可启动：relay 通过设备编程 Agent 自动生成方案与源码，再按 generate → skeleton → develop → verify → compile → package 顺序执行；表单必填项不完整时由 AI 生成，开启发布/部署会追加对应阶段</span>
+          <el-button v-if="pipeline.running && canWrite" type="danger" plain :loading="pipeline.cancelling"
+                     :disabled="!!pipeline.job?.cancel_requested"
+                     @click="cancelPipeline">取消任务</el-button>
+          <span class="muted">只需填写需求即可启动：relay 通过设备编程 Agent 异步执行长任务；刷新页面后可从任务列表继续查看实时状态</span>
         </div>
         <el-alert v-if="pipeline.error" type="error" :title="pipeline.error" show-icon
                   class="ide-ai-alert" @close="pipeline.error = ''" />
@@ -99,7 +103,7 @@
             <el-descriptions-item label="作业">#{{ pipeline.job.id }} · 项目 #{{ pipeline.job.project_id }}</el-descriptions-item>
             <el-descriptions-item label="状态">
               <el-tag :type="jobStatusType(pipeline.job.status)" size="small">
-                {{ jobStatusText(pipeline.job.status) }}
+                {{ pipeline.running && pipeline.job.cancel_requested ? '正在取消' : jobStatusText(pipeline.job.status) }}
               </el-tag>
               <span v-if="pipeline.job.stage" class="muted"> · 当前阶段 {{ stageLabel(pipeline.job.stage) }}</span>
             </el-descriptions-item>
@@ -118,10 +122,22 @@
             <el-descriptions-item label="结果">
               <span v-if="pipeline.job.error" class="pipe-error">{{ pipeline.job.error }}</span>
               <span v-else-if="pipeline.job.status === 'succeeded'">全部阶段完成</span>
-              <span v-else class="muted">执行中…</span>
+              <span v-else class="muted">{{ pipeline.running ? '执行中…' : '—' }}</span>
+            </el-descriptions-item>
+            <el-descriptions-item v-if="pipeline.running" label="阶段进度">
+              <el-progress :percentage="pipelinePercent" :stroke-width="8" :format="() => pipelineStageCount" />
+            </el-descriptions-item>
+            <el-descriptions-item v-if="pipeline.job.heartbeat_ms" label="调度心跳">
+              {{ fmtTime(pipeline.job.heartbeat_ms) }}
+            </el-descriptions-item>
+            <el-descriptions-item v-if="pipelineProgress.device_job_id || pipelineProgress.phase" label="设备执行">
+              {{ pipelinePhaseText }}
+              <span v-if="pipelineProgress.device_job_id" class="muted">
+                · {{ Math.floor((pipelineProgress.elapsed_ms || 0) / 1000) }} 秒 · 输出 {{ fmtBytes(pipelineProgress.output_bytes) }}
+              </span>
             </el-descriptions-item>
           </el-descriptions>
-          <el-table :data="pipeline.job.stages || []" size="small" class="pipe-table">
+          <el-table :data="pipelineStages" size="small" class="pipe-table">
             <el-table-column label="阶段" width="110">
               <template #default="{ row }">{{ stageLabel(row.name) }}</template>
             </el-table-column>
@@ -153,6 +169,36 @@
         </div>
       </div>
     </el-card>
+
+    <el-drawer v-model="pipeline.tasksOpen" title="智能开发任务" :size="isPhone ? '100%' : '920px'">
+      <div class="pipeline-opts task-toolbar">
+        <el-select v-model="pipeline.taskStatus" clearable placeholder="全部状态" class="w140" @change="resetPipelineTaskPage">
+          <el-option label="排队中" value="queued" /><el-option label="运行中" value="running" />
+          <el-option label="成功" value="succeeded" /><el-option label="失败" value="failed" />
+          <el-option label="已取消" value="cancelled" /><el-option label="超时" value="timeout" />
+        </el-select>
+        <el-select v-model="pipeline.taskDevid" clearable filterable placeholder="全部设备" class="w220" @change="resetPipelineTaskPage">
+          <el-option v-for="dv in ideTarget.devices" :key="dv.devid" :label="dv.name || dv.devid" :value="dv.devid" />
+        </el-select>
+        <el-button @click="loadPipelineTasks">刷新</el-button>
+      </div>
+      <AsyncState :loading="pipeline.tasksLoading" :error="pipeline.tasksError" :empty="!pipeline.tasks.length" empty-text="暂无开发任务" retryable @retry="loadPipelineTasks">
+        <el-table :data="pipeline.tasks" size="small">
+          <el-table-column label="任务" min-width="150">
+            <template #default="{ row }">
+              <div>#{{ row.id }} · {{ row.title || '智能开发' }}</div>
+              <div v-if="isPhone" class="muted">{{ row.device_id }} · {{ stageLabel(row.stage) }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="!isPhone" label="设备" min-width="130" prop="device_id" show-overflow-tooltip />
+          <el-table-column label="状态" width="84"><template #default="{ row }"><el-tag size="small" :type="jobStatusType(row.status)">{{ row.cancel_requested && row.status === 'running' ? '正在取消' : jobStatusText(row.status) }}</el-tag></template></el-table-column>
+          <el-table-column v-if="!isPhone" label="阶段" width="100"><template #default="{ row }">{{ stageLabel(row.stage) }}</template></el-table-column>
+          <el-table-column v-if="!isPhone" label="更新时间" width="140"><template #default="{ row }">{{ fmtTime(row.updated_ms) }}</template></el-table-column>
+          <el-table-column label="操作" width="80"><template #default="{ row }"><el-button link type="primary" @click="selectPipelineTask(row)">查看</el-button></template></el-table-column>
+        </el-table>
+        <div class="list-pager"><el-pagination :current-page="pipeline.tasksPage" :page-size="pipeline.tasksPageSize" :total="pipeline.tasksTotal" :layout="isPhone ? 'prev, pager, next' : 'prev, pager, next, total'" :pager-count="5" background @current-change="(p) => { pipeline.tasksPage = p; loadPipelineTasks() }" /></div>
+      </AsyncState>
+    </el-drawer>
 
     <el-drawer v-model="targetDrawerOpen" title="配置设备编程 Agent" :size="isPhone ? '100%' : '640px'"
                class="target-drawer">
@@ -1311,7 +1357,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Api } from '@/shared/api.js'
 import { timeShort as fmtTime } from '@/shared/utils.js'
-import { can } from '@/shared/store.js'
+import { auth, can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
 import { enabledCategories, enabledTypes, loadTaxonomy, taxonomy } from '@/shared/plugin-taxonomy.js'
 import AsyncState from '@/components/AsyncState.vue'
@@ -1584,6 +1630,8 @@ function jobStatusText(s) {
   if (s === 'running') return '执行中'
   if (s === 'succeeded') return '已完成'
   if (s === 'failed') return '失败'
+  if (s === 'cancelled') return '已取消'
+  if (s === 'timeout') return '超时'
   return s || '未知'
 }
 function jobStatusType(s) {
@@ -1595,8 +1643,8 @@ function jobStatusType(s) {
 function stageStatusText(s) {
   if (s === 'running') return '执行中'
   if (s === 'succeeded') return '成功'
-  if (s === 'failed') return '失败'
-  return s || '待执行'
+  if (s === 'failed' || s === 'cancelled' || s === 'timeout') return jobStatusText(s)
+  return '待执行'
 }
 function stageStatusType(s) {
   if (s === 'succeeded') return 'success'
@@ -1642,8 +1690,20 @@ function stageDetailLines(row) {
 const pipeline = reactive({
   intent: '', arch: 'all', max_fix: 2, verify_ai: false, publish: false, deploy: false,
   publisher: '', changelog: '', deploy_devids: [],
-  starting: false, running: false, polling: false, error: '', job: null, syncedJobId: 0,
+  starting: false, running: false, polling: false, cancelling: false, error: '', job: null, syncedJobId: 0,
+  tasksOpen: false, tasksLoading: false, tasksError: '', tasks: [], tasksTotal: 0, tasksPage: 1, tasksPageSize: 10,
+  taskStatus: '', taskDevid: '',
 })
+const pipelineProgress = computed(() => pipeline.job?.progress || {})
+const pipelineStages = computed(() => (pipeline.job?.stages || []).map(s => typeof s === 'string' ? { name: s } : s))
+const pipelineDone = computed(() => pipelineStages.value.filter(s => s.status === 'succeeded').length)
+const pipelineTotal = computed(() => pipelineProgress.value.stage_count || pipelineStages.value.length)
+const pipelineStageCount = computed(() => pipelineDone.value + ' / ' + pipelineTotal.value)
+const pipelinePercent = computed(() => pipelineTotal.value ? Math.round(100 * pipelineDone.value / pipelineTotal.value) : 0)
+const pipelinePhaseText = computed(() => ({ starting: '准备中', running: '编程中', cancelling: '正在取消',
+  waiting_capacity: '等待设备空闲', done: '已结束' })[pipelineProgress.value.phase] || '等待设备响应')
+const pipelineBusyForProject = computed(() => pipeline.running && pipeline.job?.project_id === projectId.value)
+const pipelineJobKey = computed(() => 'plugin-ide:last-pipeline-job:' + auth.me?.id)
 const pipelineResult = computed(() => {
   const stages = (pipeline.job && pipeline.job.stages) || []
   const by = (name) => (stages.find((s) => s.name === name) || {}).detail || {}
@@ -1682,11 +1742,11 @@ const pipelineResult = computed(() => {
 function onPipelineDeployChange(v) {
   if (v) pipeline.publish = true
 }
-async function syncPipelineProject() {
-  if (!projectId.value) return
+async function syncPipelineProject(job) {
+  if (!projectId.value || projectId.value !== job.project_id) return
   try {
-    const r = await Api.get('/api/v1/plugin-ide/projects/' + projectId.value)
-    if (!r || r.ok !== true || !r.data) return
+    const r = await Api.get('/api/v1/plugin-ide/projects/' + job.project_id)
+    if (projectId.value !== job.project_id || pipeline.job?.id !== job.id || !r || r.ok !== true || !r.data) return
     const d = r.data
     suppressTracking = true
     applySpec(d.spec || {})
@@ -1698,12 +1758,92 @@ async function syncPipelineProject() {
     suppressTracking = false
   }
 }
+let pipelineListRequest = 0
+let pipelineSelectionRequest = 0
+async function loadPipelineTasks(background = false) {
+  if (background && pipeline.tasksLoading) return
+  const request = ++pipelineListRequest
+  if (!background) pipeline.tasksLoading = true
+  pipeline.tasksError = ''
+  try {
+    const qs = new URLSearchParams({ page: String(pipeline.tasksPage), page_size: String(pipeline.tasksPageSize) })
+    if (pipeline.taskStatus) qs.set('status', pipeline.taskStatus)
+    if (pipeline.taskDevid) qs.set('devid', pipeline.taskDevid)
+    const r = await Api.get('/api/v1/plugin-ide/pipeline?' + qs.toString())
+    if (!r || r.ok !== true) throw new Error((r && r.error) || '加载开发任务失败')
+    if (request !== pipelineListRequest) return
+    const d = r.data || {}
+    pipeline.tasks = d.items || []
+    pipeline.tasksTotal = d.total || 0
+  } catch (e) {
+    if (request === pipelineListRequest && !background) pipeline.tasksError = e.message || String(e)
+  } finally {
+    if (request === pipelineListRequest) pipeline.tasksLoading = false
+  }
+}
+function resetPipelineTaskPage() {
+  pipeline.tasksPage = 1
+  return loadPipelineTasks()
+}
+function openPipelineTasks() {
+  pipeline.tasksOpen = true
+  resetPipelineTaskPage()
+}
+const pipelineTaskPoll = useVisiblePoll(() => loadPipelineTasks(true), 2500, { autoStart: false, immediate: false })
+watch(() => pipeline.tasksOpen, open => open ? pipelineTaskPoll.start() : pipelineTaskPoll.stop())
+async function selectPipelineTask(row, silent = false) {
+  const request = ++pipelineSelectionRequest
+  try {
+    const r = await Api.get('/api/v1/plugin-ide/pipeline/' + row.id)
+    if (!r || r.ok !== true) throw new Error((r && r.error) || '读取开发任务失败')
+    if (request !== pipelineSelectionRequest) return false
+    pipeline.job = r.data || row
+    pipeline.error = ''
+    localStorage.setItem(pipelineJobKey.value, String(pipeline.job.id))
+    pipeline.running = ['queued', 'running'].includes(pipeline.job.status)
+    pipeline.tasksOpen = false
+    if (pipeline.running) pipelinePoll.start()
+    else pipelinePoll.stop()
+    return true
+  } catch (e) {
+    if (!silent && request === pipelineSelectionRequest) {
+      pipeline.error = e.message || String(e)
+      ElMessage.error(pipeline.error)
+    }
+    return false
+  }
+}
+async function cancelPipeline() {
+  const jobId = pipeline.job?.id
+  if (!jobId || pipeline.cancelling || pipeline.job.cancel_requested) return
+  try {
+    await ElMessageBox.confirm('确定请求取消此任务？已生效的发布或部署不会撤销。', '取消开发任务', { type: 'warning' })
+  } catch (e) { return }
+  pipeline.cancelling = true
+  try {
+    const r = await Api.post('/api/v1/plugin-ide/pipeline/' + jobId + '/cancel', {})
+    if (!r || r.ok !== true) throw new Error((r && r.error) || '取消开发任务失败')
+    if (pipeline.job?.id === jobId) {
+      pipeline.job.cancel_requested = true
+      await pollPipeline(true)
+    }
+  } catch (e) {
+    pipeline.error = e.message || String(e)
+    ElMessage.error(pipeline.error)
+  } finally {
+    pipeline.cancelling = false
+  }
+}
+
 async function pollPipeline(manual) {
-  if (!pipeline.job || !pipeline.job.id || pipeline.polling) return
+  const jobId = pipeline.job?.id
+  if (!jobId || pipeline.polling) return
   pipeline.polling = true
   try {
-    const r = await Api.get('/api/v1/plugin-ide/pipeline/' + pipeline.job.id)
+    const r = await Api.get('/api/v1/plugin-ide/pipeline/' + jobId)
+    if (pipeline.job?.id !== jobId) return
     if (!r || r.ok !== true) throw new Error((r && r.error) || '读取流水线作业失败')
+    pipeline.error = ''
     pipeline.job = r.data || pipeline.job
     const st = pipeline.job.status
     pipeline.running = st === 'queued' || st === 'running'
@@ -1711,10 +1851,11 @@ async function pollPipeline(manual) {
       pipelinePoll.stop()
       if (st === 'succeeded' && pipeline.syncedJobId !== pipeline.job.id) {
         pipeline.syncedJobId = pipeline.job.id
-        await syncPipelineProject()
+        await syncPipelineProject(pipeline.job)
       }
     }
   } catch (e) {
+    if (pipeline.job?.id !== jobId) return
     const msg = e.message || String(e)
     pipeline.error = msg
     if (manual) ElMessage.error(msg)
@@ -1824,6 +1965,8 @@ async function startPipeline() {
     }
     pipeline.syncedJobId = 0
     pipeline.running = true
+    ++pipelineSelectionRequest
+    localStorage.setItem(pipelineJobKey.value, String(d.job_id))
     pipelinePoll.start()
     await pollPipeline(true)
     ElMessage.success('智能开发流水线已启动（作业 #' + d.job_id + '）')
@@ -2948,6 +3091,7 @@ function resetForm() {
   detailPanels.value = []
   errorMsg.value = ''
   step.value = 0
+  ++pipelineSelectionRequest
   pipeline.job = null
   pipeline.running = false
   pipeline.error = ''
@@ -3181,11 +3325,15 @@ onMounted(async () => {
     ideTarget.model = saved.model
   }
   await Promise.all([loadHosts(), loadTaxonomy().catch(() => null),
-    loadIdeTargets(saved ? saved.devid : '')])
+    loadIdeTargets(saved ? saved.devid : ''), loadPipelineTasks()])
   if (!form.plugin.id && !form.plugin.name) {
     const p = defaultPlugin(form.kind)
     Object.assign(form.plugin, p)
   }
+  const savedJobId = Number(localStorage.getItem(pipelineJobKey.value) || 0)
+  if (savedJobId && await selectPipelineTask({ id: savedJobId }, true)) return
+  const active = pipeline.tasks.find(j => ['queued', 'running'].includes(j.status))
+  if (active) await selectPipelineTask(active, true)
 })
 
 onBeforeUnmount(() => {

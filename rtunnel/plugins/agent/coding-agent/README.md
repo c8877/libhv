@@ -39,6 +39,10 @@
     从 `session.resume_hint` 取 session_id、assistant 行取最终文本。
   输入框选择的模型/规格/权限按次覆盖配置；`run` 统一返回 `session_id/session_cwd/session_title/session_turns/session_updated_at`。
 - **执行**：`run` 用 fork+exec 启动独立进程组，并发读 stdout/stderr，超时杀进程组，输出按 UTF-8 截断。
+- **异步长任务**：`job_start` 提交后立即返回任务快照，后台线程执行 CLI；`job_get` 查看状态/阶段/耗时/输出字节/最近输出，
+  `job_list` 列出任务（`active` 优先、按开始时间倒序），`job_cancel` 取消并杀掉进程组。默认超时 30 分钟、上限 60 分钟，
+  支持 `request_id` 幂等（重复提交返回同一任务），并发上限 4、保留最近 64 个任务；运行中导出 `rt_plugin_busy` 阻止空闲回收，
+  宿主卸载时 `rt_plugin_shutdown` 取消并回收所有任务线程。
 
 ## 限制
 
@@ -61,4 +65,8 @@
 | `update` | 是 | `{agent, version?}` 更新托管目录中的命令 |
 | `sessions` | 否 | `{agent?, limit?}` 读取 codebuddy/kimi/deepseek 最近 N（≤100）个历史会话（标题/工作区/模型/更新时间） |
 | `session_get` | 否 | `{agent?, session_id}` 读取单个会话消息（最近 80 条、最多 110KB，截断标记；跳过 reasoning/think 与工具事件） |
-| `run` | 是 | `{prompt, agent?, model?, session_id?, reasoning_effort?, permission_mode?, timeout_ms?}` 执行并返回 reply/text；三个 Agent 传 session_id 时按历史会话 cwd 续聊并返回 session_* 元数据 |
+| `run` | 是 | `{prompt, agent?, model?, session_id?, reasoning_effort?, permission_mode?, timeout_ms?}` 同步执行并返回 reply/text（超时上限 115s）；三个 Agent 传 session_id 时按历史会话 cwd 续聊并返回 session_* 元数据 |
+| `job_start` | 是 | `{prompt, agent?, model?, session_id?, reasoning_effort?, permission_mode?, timeout_ms?, request_id?}` 提交异步长任务（默认 30 分钟、上限 60 分钟），立即返回 `{job_id, state, phase, started_ms, ...}`；`request_id` 幂等 |
+| `job_get` | 否 | `{id}` 查看任务快照（`state/phase/elapsed_ms/timeout_ms/cancel_requested/output_bytes/last_output_ms/progress`），成功时合并 `reply/text/session_*` 结果 |
+| `job_list` | 否 | `{active_only?}` 列出任务，返回 `{items,total,active}`（运行中优先、按开始时间倒序，最多 64 条） |
+| `job_cancel` | 是 | `{id}` 请求取消，终止 CLI 进程组并置 `phase=cancelling`，任务随后进入 `cancelled` |

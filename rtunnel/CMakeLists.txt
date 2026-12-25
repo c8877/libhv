@@ -134,6 +134,7 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_ide_ai.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_ide_compile.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_ide_pipeline.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_ide_scheduler.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/api_plugin_ide.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/api_relay_plugins.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/relay/plugin_host.cpp

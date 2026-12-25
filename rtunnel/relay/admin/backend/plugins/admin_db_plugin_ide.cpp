@@ -194,8 +194,9 @@ bool AdminDb::pluginIdeProjectUpdate(long long id, const std::string& kind,
 bool AdminDb::pluginIdeProjectDelete(long long id, std::string& err) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db_, "DELETE FROM plugin_ide_projects WHERE id=?", -1, &st, nullptr) !=
-        SQLITE_OK) {
+    const char* sql = "DELETE FROM plugin_ide_projects WHERE id=?1 AND NOT EXISTS("
+                      "SELECT 1 FROM plugin_ide_jobs WHERE project_id=?1 AND status IN ('queued','running'))";
+    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
         err = "删除 IDE 项目失败";
         return false;
     }
@@ -208,7 +209,14 @@ bool AdminDb::pluginIdeProjectDelete(long long id, std::string& err) {
         return false;
     }
     if (n == 0) {
-        err = "项目不存在";
+        if (sqlite3_prepare_v2(db_, "SELECT 1 FROM plugin_ide_projects WHERE id=?", -1, &st, nullptr) != SQLITE_OK) {
+            err = "删除 IDE 项目失败";
+            return false;
+        }
+        sqlite3_bind_int64(st, 1, id);
+        const int rc = sqlite3_step(st);
+        sqlite3_finalize(st);
+        err = rc == SQLITE_ROW ? "项目有进行中的开发任务" : rc == SQLITE_DONE ? "项目不存在" : "删除 IDE 项目失败";
         return false;
     }
     sqlite3_stmt* ev = nullptr;
