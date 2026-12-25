@@ -3044,7 +3044,7 @@ function applySpec(spec) {
     tabs.forEach((t) => {
       if (Array.isArray(t.cards)) navCards = navCards.concat(t.cards)
     })
-    if (tabs.length > 1) ElMessage.warning('当前表单只编辑单页签，其余页签的卡片已合并展示；保存前请留意页签结构')
+    if (tabs.length > 1 && !replay.active) ElMessage.warning('当前表单只编辑单页签，其余页签的卡片已合并展示；保存前请留意页签结构')
   } else if (Array.isArray(ui.cards)) {
     navCards = ui.cards
   }
