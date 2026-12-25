@@ -817,6 +817,28 @@ bool actorOwnsDevidIde(const AdminDeps& d, const AdminActor& a, const std::strin
     return a.devices.count(devid) > 0;
 }
 
+bool ideDeviceKnown(const AdminDeps& d, const std::string& devid) {
+    if (devid.empty()) return false;
+    if (d.db != nullptr) {
+        std::vector<DeviceMeta> metas;
+        if (d.db->resDevicesMetaList(metas)) {
+            for (const auto& m : metas) {
+                if (m.devid == devid) return true;
+            }
+        }
+    }
+    bool found = false;
+    if (d.relay != nullptr) {
+        callRelayVia(d, [&]() {
+            for (const auto& b : d.relay->deviceBriefs()) {
+                if (b.devid == devid) { found = true; break; }
+            }
+            return std::string("1");
+        });
+    }
+    return found;
+}
+
 json collectIdeTarget(const json& req) {
     json target = json::object();
     if (req.contains("target") && req["target"].is_object()) target = req["target"];
@@ -1046,6 +1068,60 @@ void handleIdeTargets(const AdminDeps& d, const HttpContextPtr& ctx) {
                                     {"agents", agents},
                                     {"default_agent", default_agent},
                                     {"probe_error", probe_error}}}});
+}
+
+const char* kIdeTargetPrefKey = "plugin_ide_target";
+
+json ideTargetFromPref(const std::string& raw) {
+    json out = json{{"devid", ""}, {"agent", ""}, {"model", ""}};
+    if (raw.empty()) return out;
+    json p = json::parse(raw, nullptr, false);
+    if (!p.is_object()) return out;
+    out["devid"] = p.contains("devid") && p["devid"].is_string() ? p["devid"].get<std::string>() : "";
+    out["agent"] = p.contains("agent") && p["agent"].is_string() ? p["agent"].get<std::string>() : "";
+    out["model"] = p.contains("model") && p["model"].is_string() ? p["model"].get<std::string>() : "";
+    return out;
+}
+
+void handleIdeTargetGet(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor actor = currentActorSnapshot();
+    json data = json{{"devid", ""}, {"agent", ""}, {"model", ""}};
+    if (d.db) {
+        std::map<std::string, std::string> prefs;
+        if (d.db->getUserPrefs(actor.id, prefs)) {
+            auto it = prefs.find(kIdeTargetPrefKey);
+            if (it != prefs.end()) data = ideTargetFromPref(it->second);
+        }
+    }
+    apiJson(ctx, json{{"ok", true}, {"data", data}});
+}
+
+void handleIdeTargetSet(const AdminDeps& d, const HttpContextPtr& ctx) {
+    AdminActor actor = currentActorSnapshot();
+    json req = reqBodyObj(ctx);
+    std::string devid = ideAiTrim(reqStr(req, "devid"));
+    std::string agent = ideAiTrim(reqStr(req, "agent"));
+    std::string model = ideAiTrim(reqStr(req, "model"));
+    if (devid.size() > 128 || agent.size() > 64 || model.size() > 128) {
+        apiBad(ctx, "目标配置字段过长");
+        return;
+    }
+    if (!devid.empty() && (!actorOwnsDevidIde(d, actor, devid) || !ideDeviceKnown(d, devid))) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "设备不在授权范围内");
+        return;
+    }
+    if (devid.empty()) {
+        agent.clear();
+        model.clear();
+    }
+    json data = json{{"devid", devid}, {"agent", agent}, {"model", model}};
+    if (d.db == nullptr || !d.db->setUserPref(actor.id, kIdeTargetPrefKey, data.dump())) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "保存目标配置失败");
+        return;
+    }
+    writeAudit(d, actor.username, "plugin.ide.target",
+               devid.empty() ? "clear" : devid + " agent=" + agent + " model=" + model);
+    apiJson(ctx, json{{"ok", true}, {"data", data}});
 }
 
 void handlePromptsList(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -1926,6 +2002,8 @@ void AdminServer::registerPluginIdeRoutes() {
     onRoute(d, "plugin.publish|plugin.write", "POST", "/api/v1/plugin-ide/projects/:id/events",
             ::handleProjectEventsAppend);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/targets", ::handleIdeTargets);
+    onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/target", ::handleIdeTargetGet);
+    onRoute(d, "plugin.read", "PUT", "/api/v1/plugin-ide/target", ::handleIdeTargetSet);
     onRoute(d, "plugin.read", "POST", "/api/v1/plugin-ide/verify", ::handleIdeVerify);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/prompts", ::handlePromptsList);
     onRoute(d, "plugin.publish|plugin.write", "POST", "/api/v1/plugin-ide/prompts",

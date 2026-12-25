@@ -2778,6 +2778,23 @@ export const DOCS = [
     curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/targets?devid=d843aee615cd"`,
   },
   {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugin-ide/target', minRole: 'operator',
+    summary: '读取当前登录账号保存的插件 IDE 编程 Agent 目标配置（设备/Agent/模型）',
+    note: '按登录账号保存在 user_prefs（key plugin_ide_target），返回 {devid, agent, model}；未保存时三个字段均为空字符串，账号之间互不共享；需要 plugin.read',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/target"`,
+  },
+  {
+    group: 'plugin', method: 'PUT', path: '/api/v1/plugin-ide/target', minRole: 'operator',
+    summary: '保存当前登录账号的插件 IDE 编程 Agent 目标配置（设备/Agent/模型）',
+    params: [
+      { name: 'devid', in: 'body', desc: '目标设备 ID；空串表示清空配置' },
+      { name: 'agent', in: 'body', desc: '编程 Agent 类型（codebuddy/kimi/deepseek/...）' },
+      { name: 'model', in: 'body', desc: '可选模型；空表示使用 Agent 默认模型' },
+    ],
+    note: '需要 plugin.read；按登录账号写入 user_prefs，多账号互不共享；设备不在当前账号授权范围返回 403；清空时 agent/model 一并清空；写审计 plugin.ide.target',
+    curl: `curl -sS -X PUT -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' -d '{"devid":"d843aee615cd","agent":"deepseek","model":"deepseek-v4-pro"}' "$RT/api/v1/plugin-ide/target"`,
+  },
+  {
     group: 'plugin', method: 'POST', path: '/api/v1/plugin-ide/verify', minRole: 'operator',
     summary: '插件 IDE 静态验证当前规格，可选编译 C++ 动态库',
     params: [

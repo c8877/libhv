@@ -381,6 +381,36 @@ def main():
               _tvals("deepseek") == ["deepseek-flash", "deepseek-v4-pro"],
               (_tvals("codebuddy")[:3], _tvals("kimi")[:3], _tvals("deepseek")))
 
+        # 2.1) 目标配置按账号保存（user_prefs: plugin_ide_target）
+        st, js = adm.raw("GET", "/api/v1/plugin-ide/target")
+        tinit = (js or {}).get("data") or {}
+        check("target prefs get shape",
+              st == 200 and isinstance(tinit.get("devid"), str) and
+              isinstance(tinit.get("agent"), str) and isinstance(tinit.get("model"), str),
+              (st, str(js)[:200]))
+        st, js = adm.raw("PUT", "/api/v1/plugin-ide/target",
+                         {"devid": "dev1", "agent": "deepseek", "model": "deepseek-v4-pro"})
+        tp = (js or {}).get("data") or {}
+        check("target prefs save",
+              st == 200 and tp.get("devid") == "dev1" and tp.get("agent") == "deepseek" and
+              tp.get("model") == "deepseek-v4-pro", (st, str(js)[:200]))
+        st, js = adm.raw("GET", "/api/v1/plugin-ide/target")
+        check("target prefs get",
+              st == 200 and ((js or {}).get("data") or {}).get("devid") == "dev1" and
+              ((js or {}).get("data") or {}).get("model") == "deepseek-v4-pro", (st, str(js)[:200]))
+        st, js = adm.raw("PUT", "/api/v1/plugin-ide/target",
+                         {"devid": "not-my-device", "agent": "deepseek", "model": "x"})
+        check("target prefs unauthorized device 403", st == 403, (st, str(js)[:200]))
+        st, js = adm.raw("PUT", "/api/v1/plugin-ide/target",
+                         {"devid": "", "agent": "deepseek", "model": "x"})
+        tpc = (js or {}).get("data") or {}
+        check("target prefs clear",
+              st == 200 and tpc.get("devid") == "" and tpc.get("agent") == "" and tpc.get("model") == "",
+              (st, str(js)[:200]))
+        st, js = adm.raw("GET", "/api/v1/plugin-ide/target")
+        check("target prefs cleared get",
+              st == 200 and ((js or {}).get("data") or {}).get("devid") == "", (st, str(js)[:200]))
+
         # 3) IDE AI 目标化（经设备 coding-agent）
         st, js = adm.raw("POST", "/api/v1/plugin-ide/ai", {
             "mode": "generate", "intent": "做一个演示日志插件", "kind": "agent",

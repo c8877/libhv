@@ -213,7 +213,7 @@
       </el-descriptions>
       <template #footer>
         <div class="target-drawer-foot">
-          <span class="muted">配置作用于智能开发流水线，并会自动记住在本浏览器，下次进入无需重配</span>
+          <span class="muted">配置按当前登录账号保存，下次登录进入自动恢复</span>
           <el-button type="primary" @click="closeTargetDrawer">完成</el-button>
         </div>
       </template>
@@ -1449,23 +1449,28 @@ const ideTarget = reactive({
   devid: '', agent: '', model: '',
 })
 const targetDrawerOpen = ref(false)
-const TARGET_PREFS_KEY = 'rt_plugin_ide_target'
 const selectedAgentInfo = computed(() =>
   ideTarget.agents.find((a) => a.agent === ideTarget.agent) || null)
-function readTargetPrefs() {
+let targetSaveChain = Promise.resolve()
+async function fetchSavedTarget() {
   try {
-    const o = JSON.parse(localStorage.getItem(TARGET_PREFS_KEY) || 'null')
-    if (!o || typeof o !== 'object' || !o.devid) return null
-    return { devid: String(o.devid), agent: String(o.agent || ''), model: String(o.model || '') }
+    const r = await Api.get('/api/v1/plugin-ide/target')
+    if (!r || r.ok !== true) return null
+    const d = r.data || {}
+    if (!d.devid) return null
+    return { devid: String(d.devid), agent: String(d.agent || ''), model: String(d.model || '') }
   } catch (e) { return null }
 }
 function saveTargetPrefs() {
-  try {
-    if (!ideTarget.devid) { localStorage.removeItem(TARGET_PREFS_KEY); return }
-    localStorage.setItem(TARGET_PREFS_KEY, JSON.stringify({
-      devid: ideTarget.devid, agent: ideTarget.agent || '', model: ideTarget.model || '',
-    }))
-  } catch (e) { /* 隐私模式忽略 */ }
+  const body = {
+    devid: ideTarget.devid || '',
+    agent: ideTarget.devid ? (ideTarget.agent || '') : '',
+    model: ideTarget.devid ? (ideTarget.model || '') : '',
+  }
+  targetSaveChain = targetSaveChain
+    .then(() => Api.put('/api/v1/plugin-ide/target', body))
+    .catch(() => {})
+  return targetSaveChain
 }
 function openTargetDrawer() {
   if (!ideTarget.loading && !ideTarget.devices.length) loadIdeTargets(ideTarget.devid || '')
@@ -1525,17 +1530,25 @@ async function loadIdeTargets(devidArg) {
       ideTarget.agent = ''
       ideTarget.model = ''
     }
+    if (dv) saveTargetPrefs()
   } catch (e) {
     ideTarget.error = e.message || String(e)
   } finally {
     ideTarget.loading = false
   }
-  saveTargetPrefs()
 }
 function onTargetDeviceChange(v) {
+  const dev = typeof v === 'string' ? v : ''
+  ideTarget.devid = dev
   ideTarget.agent = ''
   ideTarget.model = ''
-  loadIdeTargets(typeof v === 'string' ? v : '')
+  if (!dev) {
+    ideTarget.agents = []
+    ideTarget.default_agent = ''
+    ideTarget.error = ''
+    saveTargetPrefs()
+  }
+  loadIdeTargets(dev)
 }
 function onTargetAgentChange(v) {
   const info = ideTarget.agents.find((a) => a.agent === v)
@@ -3100,7 +3113,7 @@ async function removeProject(row) {
 }
 
 onMounted(async () => {
-  const saved = readTargetPrefs()
+  const saved = await fetchSavedTarget()
   if (saved) {
     ideTarget.devid = saved.devid
     ideTarget.agent = saved.agent

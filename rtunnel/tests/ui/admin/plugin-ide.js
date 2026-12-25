@@ -76,6 +76,19 @@ const h = require('../lib/harness')
     default: agent === 'codebuddy', install_package: agent + '-pkg',
   }, extra || {})
   let targetsWithDev = 0
+  let savedTarget = { devid: '', agent: '', model: '' }
+  const targetPuts = []
+  await p.route('**/api/v1/plugin-ide/target', async (route) => {
+    if (route.request().method() === 'PUT') {
+      const b = route.request().postDataJSON() || {}
+      savedTarget = { devid: b.devid || '', agent: b.agent || '', model: b.model || '' }
+      targetPuts.push(savedTarget)
+    }
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ ok: true, data: savedTarget }),
+    })
+  })
   await p.route('**/api/v1/plugin-ide/targets**', async (route) => {
     const u = new URL(route.request().url())
     const devid = u.searchParams.get('devid') || ''
@@ -202,7 +215,11 @@ const h = require('../lib/harness')
     h.check('关闭抽屉后无内联配置表单，按钮与流水线表单可用',
       rowVis === 0 && btnVis && formVis, { rowVis, btnVis, formVis })
   }
-  // 刷新页面后自动恢复上次保存的目标配置（浏览器本地持久化）
+  await p.waitForTimeout(400)
+  h.check('目标配置保存到当前账号（PUT /plugin-ide/target）',
+    targetPuts.length > 0 && savedTarget.devid === 'dev1' && savedTarget.agent === 'kimi' &&
+    savedTarget.model === 'deepseek/deepseek-flash', { savedTarget, puts: targetPuts.length })
+  // 刷新页面后自动恢复上次保存的目标配置（账号数据库持久化）
   await p.reload()
   await p.waitForSelector('.plugin-ide', { timeout: 25000 })
   await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
@@ -225,13 +242,13 @@ const h = require('../lib/harness')
   await reloadDrawer.locator('.target-drawer-foot button', { hasText: '完成' }).click()
   await reloadDrawer.waitFor({ state: 'hidden', timeout: 6000 })
   // 保存的设备不在当前账号可见列表时自动清空
-  await p.evaluate(() => localStorage.setItem('rt_plugin_ide_target',
-    JSON.stringify({ devid: 'ghost-dev', agent: 'kimi', model: 'ghost-model' })))
+  savedTarget = { devid: 'ghost-dev', agent: 'kimi', model: 'ghost-model' }
   await p.reload()
   await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
-  await p.waitForTimeout(700)
-  h.check('失效/无权限设备自动清空本机保存配置',
-    (await p.evaluate(() => localStorage.getItem('rt_plugin_ide_target'))) === null)
+  await p.waitForTimeout(1500)
+  h.check('失效/无权限设备自动清空账号保存配置',
+    savedTarget.devid === '' && savedTarget.agent === '' && savedTarget.model === '',
+    savedTarget)
   await p.reload()
   await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
   await p.waitForTimeout(500)
