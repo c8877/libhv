@@ -511,6 +511,7 @@ def main():
                 '#include "rt_plugin_json.hpp"',
                 '#include <cstdlib>',
                 '#include <mntent.h>',
+                '#include <pwd.h>',
                 '#include <sys/statvfs.h>',
                 'static const char* kUi = "{}";',
                 'static const char* kOps = ' + kops_good + ';',

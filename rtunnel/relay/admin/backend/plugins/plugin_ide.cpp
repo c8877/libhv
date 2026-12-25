@@ -2021,7 +2021,7 @@ bool verifySpec(const json& spec, const json& analysis, const std::vector<File>&
             "type_traits", "typeindex", "typeinfo", "unordered_map", "unordered_set",
             "utility", "valarray", "vector", "cstdbool", "cstddef", "cstdint",
             // POSIX 常用头
-            "unistd.h", "fcntl.h", "poll.h", "dirent.h", "pthread.h", "netdb.h",
+            "unistd.h", "fcntl.h", "poll.h", "dirent.h", "pthread.h", "netdb.h", "pwd.h",
             "arpa/inet.h", "netinet/in.h", "sys/types.h", "sys/stat.h", "sys/wait.h",
             "sys/socket.h", "sys/ioctl.h", "sys/utsname.h", "sys/time.h", "ifaddrs.h",
             "termios.h", "syslog.h", "utime.h", "mntent.h", "sys/statvfs.h"};
