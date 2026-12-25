@@ -352,7 +352,7 @@ spec 约束摘要。
    - 抽屉内 `el-form`：设备 el-select（/api/v1/plugin-ide/targets 设备列表，显示在线状态）、
      Agent 类型 el-select（选中设备后加载该设备 coding-agent 的可用 Agent，显示版本/可用）、
      模型 el-select（可选，filterable/clearable/allow-create，选项来自 targets 返回的 Agent `models`；清空则用 Agent 默认模型，切换 Agent 时重置为该 Agent 默认模型），以及刷新设备/Agent 与 Agent 探测信息 `el-descriptions`。
-   - 选择状态保存在组件内存，调用 /plugin-ide/ai 与流水线时带 devid/agent/model。
+   - 选择状态随改随存浏览器本地 `localStorage`（key `rt_plugin_ide_target`：devid/agent/model），再次打开 IDE 或刷新页面时自动恢复并重新拉取该设备的 targets；若保存的设备已不在当前账号可见设备列表里则自动清空并删除本机保存。调用 /plugin-ide/ai 与流水线时带 devid/agent/model。
 2. **一键智能开发**：
    - 页面内联卡片表单：流水线需求、目标架构（x86_64/armv7l/自动）、编译失败最多修复次数、AI 审查、
      是否发布（publisher/changelog）、部署设备（默认目标设备）。

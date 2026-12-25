@@ -177,7 +177,7 @@
         <el-form-item label="模型（可选）" class="target-item">
           <el-select v-model="ideTarget.model" filterable clearable allow-create default-first-option
                      :disabled="!ideTarget.devid" :loading="ideTarget.loading"
-                     :placeholder="modelPlaceholder" class="w-full">
+                     :placeholder="modelPlaceholder" class="w-full" @change="saveTargetPrefs">
             <el-option v-for="m in (selectedAgentInfo && selectedAgentInfo.models) || []" :key="m.value"
                        :label="m.label || m.value" :value="m.value" />
           </el-select>
@@ -213,8 +213,8 @@
       </el-descriptions>
       <template #footer>
         <div class="target-drawer-foot">
-          <span class="muted">配置作用于当前 IDE 会话：智能开发流水线会使用该目标设备与编程 Agent</span>
-          <el-button type="primary" @click="targetDrawerOpen = false">完成</el-button>
+          <span class="muted">配置作用于智能开发流水线，并会自动记住在本浏览器，下次进入无需重配</span>
+          <el-button type="primary" @click="closeTargetDrawer">完成</el-button>
         </div>
       </template>
     </el-drawer>
@@ -1449,11 +1449,31 @@ const ideTarget = reactive({
   devid: '', agent: '', model: '',
 })
 const targetDrawerOpen = ref(false)
+const TARGET_PREFS_KEY = 'rt_plugin_ide_target'
 const selectedAgentInfo = computed(() =>
   ideTarget.agents.find((a) => a.agent === ideTarget.agent) || null)
+function readTargetPrefs() {
+  try {
+    const o = JSON.parse(localStorage.getItem(TARGET_PREFS_KEY) || 'null')
+    if (!o || typeof o !== 'object' || !o.devid) return null
+    return { devid: String(o.devid), agent: String(o.agent || ''), model: String(o.model || '') }
+  } catch (e) { return null }
+}
+function saveTargetPrefs() {
+  try {
+    if (!ideTarget.devid) { localStorage.removeItem(TARGET_PREFS_KEY); return }
+    localStorage.setItem(TARGET_PREFS_KEY, JSON.stringify({
+      devid: ideTarget.devid, agent: ideTarget.agent || '', model: ideTarget.model || '',
+    }))
+  } catch (e) { /* 隐私模式忽略 */ }
+}
 function openTargetDrawer() {
-  if (!ideTarget.devices.length) loadIdeTargets(ideTarget.devid || '')
+  if (!ideTarget.loading && !ideTarget.devices.length) loadIdeTargets(ideTarget.devid || '')
   targetDrawerOpen.value = true
+}
+function closeTargetDrawer() {
+  saveTargetPrefs()
+  targetDrawerOpen.value = false
 }
 function agentOptionLabel(ag) {
   const ver = ag.version || ag.installed_version || ''
@@ -1475,8 +1495,17 @@ async function loadIdeTargets(devidArg) {
     const r = await Api.get('/api/v1/plugin-ide/targets' + (qs.toString() ? '?' + qs.toString() : ''))
     if (!r || r.ok !== true) throw new Error((r && r.error) || '加载设备与编程 Agent 失败')
     const d = r.data || {}
-    ideTarget.devices = d.devices || []
-    if (dv) {
+    const devices = d.devices || []
+    ideTarget.devices = devices
+    if (dv && !devices.some((x) => x && x.devid === dv)) {
+      // 设备已不在当前账号授权范围内：清掉失效的本机保存目标
+      ideTarget.devid = ''
+      ideTarget.agents = []
+      ideTarget.default_agent = ''
+      ideTarget.agent = ''
+      ideTarget.model = ''
+      ideTarget.error = ''
+    } else if (dv) {
       ideTarget.devid = d.devid || dv
       ideTarget.agents = d.agents || []
       ideTarget.default_agent = d.default_agent || ''
@@ -1490,6 +1519,7 @@ async function loadIdeTargets(devidArg) {
       const info = ideTarget.agents.find((a) => a.agent === ideTarget.agent)
       if (info && info.model && !ideTarget.model) ideTarget.model = info.model
     } else {
+      ideTarget.devid = ''
       ideTarget.agents = []
       ideTarget.default_agent = ''
       ideTarget.agent = ''
@@ -1500,15 +1530,17 @@ async function loadIdeTargets(devidArg) {
   } finally {
     ideTarget.loading = false
   }
+  saveTargetPrefs()
 }
 function onTargetDeviceChange(v) {
   ideTarget.agent = ''
   ideTarget.model = ''
-  loadIdeTargets(v || '')
+  loadIdeTargets(typeof v === 'string' ? v : '')
 }
 function onTargetAgentChange(v) {
   const info = ideTarget.agents.find((a) => a.agent === v)
   ideTarget.model = (info && info.model) || ''
+  saveTargetPrefs()
 }
 function targetPayload() {
   const t = {}
@@ -3068,7 +3100,14 @@ async function removeProject(row) {
 }
 
 onMounted(async () => {
-  await Promise.all([loadHosts(), loadTaxonomy().catch(() => null), loadIdeTargets('')])
+  const saved = readTargetPrefs()
+  if (saved) {
+    ideTarget.devid = saved.devid
+    ideTarget.agent = saved.agent
+    ideTarget.model = saved.model
+  }
+  await Promise.all([loadHosts(), loadTaxonomy().catch(() => null),
+    loadIdeTargets(saved ? saved.devid : '')])
   if (!form.plugin.id && !form.plugin.name) {
     const p = defaultPlugin(form.kind)
     Object.assign(form.plugin, p)

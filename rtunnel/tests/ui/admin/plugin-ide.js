@@ -202,6 +202,39 @@ const h = require('../lib/harness')
     h.check('关闭抽屉后无内联配置表单，按钮与流水线表单可用',
       rowVis === 0 && btnVis && formVis, { rowVis, btnVis, formVis })
   }
+  // 刷新页面后自动恢复上次保存的目标配置（浏览器本地持久化）
+  await p.reload()
+  await p.waitForSelector('.plugin-ide', { timeout: 25000 })
+  await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
+  await p.waitForTimeout(800)
+  await p.locator('.ide-top-actions button', { hasText: '配置编程 Agent' }).click()
+  const reloadDrawer = p.locator('.el-drawer').filter({ hasText: '配置设备编程 Agent' }).first()
+  await reloadDrawer.waitFor({ state: 'visible', timeout: 8000 })
+  await p.waitForTimeout(500)
+  const savedTargetItem = (label) => reloadDrawer.locator('.target-item').filter({
+    has: p.locator('.el-form-item__label', { hasText: label }),
+  }).first()
+  const restoredText = [
+    await savedTargetItem('目标设备').innerText(),
+    await savedTargetItem('编程 Agent 类型').innerText(),
+    await savedTargetItem('模型（可选）').innerText(),
+  ].join(' / ')
+  h.check('刷新后自动恢复上次保存的目标设备/Agent/模型',
+    restoredText.includes('测试设备') && restoredText.includes('kimi') &&
+    restoredText.includes('DeepSeek V4.1 Flash'), restoredText)
+  await reloadDrawer.locator('.target-drawer-foot button', { hasText: '完成' }).click()
+  await reloadDrawer.waitFor({ state: 'hidden', timeout: 6000 })
+  // 保存的设备不在当前账号可见列表时自动清空
+  await p.evaluate(() => localStorage.setItem('rt_plugin_ide_target',
+    JSON.stringify({ devid: 'ghost-dev', agent: 'kimi', model: 'ghost-model' })))
+  await p.reload()
+  await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
+  await p.waitForTimeout(700)
+  h.check('失效/无权限设备自动清空本机保存配置',
+    (await p.evaluate(() => localStorage.getItem('rt_plugin_ide_target'))) === null)
+  await p.reload()
+  await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
+  await p.waitForTimeout(500)
 
   // ---- 三宿主框架 ----
   const tabCount = await p.locator('.host-tabs .el-tabs__item').count()

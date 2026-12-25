@@ -221,7 +221,8 @@
   带 devid 但缺 agent 400，未选设备且全局模型未配置 503、方案仍不合法 422、上游错误 502，写审计 `plugin.ide.ai`。
 - 设备编程 Agent 与提示词库：顶部「配置编程 Agent」按钮弹出抽屉，用 `GET /api/v1/plugin-ide/targets` 列设备与
   coding-agent 可用 Agent（probe/config_get，显示版本/托管安装/模型/命令与可选模型下拉），选择目标设备、Agent 类型与模型后
-  由流水线与提示词提炼使用。提示词库按阶段存库（generate/develop/debug/compile_fix/verify/iterate 各有一套内置种子，首次访问落库），
+  由流水线与提示词提炼使用；选择保存在浏览器 localStorage（`rt_plugin_ide_target`），刷新或再次进入自动恢复，
+  设备不在当前账号授权范围时自动清空。提示词库按阶段存库（generate/develop/debug/compile_fix/verify/iterate 各有一套内置种子，首次访问落库），
   抽屉可 10 行分页查看/过滤、新建/编辑、激活（同阶段唯一 active，active 不可删）、删除，并查看运行记录
   （阶段/提示词/模型/目标设备 Agent/结果/耗时/操作人）；「AI 提炼」用 iterate 提示词与近期运行记录生成新版本
   （`source=ai`、`parent_id`、可立即激活，写 `plugin.ide.prompt.iterate` 审计与运行统计）；
