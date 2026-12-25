@@ -42,6 +42,8 @@
         <div class="ide-card-head">
           <span>AI 辅助开发</span>
           <span class="muted">描述插件要做什么，AI 生成宿主、元数据、需求分析、ops 与界面卡片；回填后仍可逐项修改</span>
+          <span class="spacer" />
+          <el-button size="small" type="primary" plain @click="openTargetDrawer">配置编程 Agent</el-button>
         </div>
       </template>
       <el-input v-model="ai.intent" type="textarea" :rows="isPhone ? 3 : 2" resize="vertical"
@@ -76,43 +78,8 @@
       </div>
     </el-card>
 
-    <!-- 设备编程 Agent 与智能开发流水线：目标配置收进抽屉，卡片内仅展示当前目标摘要 -->
+    <!-- 智能开发流水线：目标配置由上方「配置编程 Agent」按钮弹出抽屉，卡片内不占空间 -->
     <el-card shadow="never" class="ide-card ide-pipeline">
-      <template #header>
-        <div class="ide-card-head">
-          <span>设备编程 Agent 与智能开发</span>
-          <span class="muted">选择设备与设备上的编程 Agent 类型，经 rtunnel-agent 的 coding-agent 插件完成生成、开发、调试、验证、编译、打包、发布与部署</span>
-          <span class="spacer" />
-          <el-button size="small" type="primary" plain @click="openTargetDrawer">配置编程 Agent</el-button>
-        </div>
-      </template>
-      <el-alert v-if="ideTarget.error" type="warning" :title="ideTarget.error" :closable="false"
-                show-icon class="ide-ai-alert target-card-alert" />
-      <el-descriptions :column="isPhone ? 1 : 3" border size="small" class="target-summary">
-        <el-descriptions-item label="目标设备">
-          <template v-if="ideTarget.devid">
-            {{ (selectedDeviceInfo && selectedDeviceInfo.name) || ideTarget.devid }}
-            <span v-if="selectedDeviceInfo && selectedDeviceInfo.name" class="muted mono"> · {{ ideTarget.devid }}</span>
-            <el-tag v-if="selectedDeviceInfo && !selectedDeviceInfo.online" size="small" type="warning">离线</el-tag>
-          </template>
-          <span v-else class="muted">未选择（点击右上角「配置编程 Agent」）</span>
-        </el-descriptions-item>
-        <el-descriptions-item label="编程 Agent">
-          <template v-if="selectedAgentInfo">
-            {{ selectedAgentInfo.agent }}
-            <span class="mono"> {{ selectedAgentInfo.version || selectedAgentInfo.installed_version || '-' }}</span>
-            <el-tag size="small" :type="selectedAgentInfo.available ? 'success' : 'danger'">
-              {{ selectedAgentInfo.available ? '可用' : '不可用' }}
-            </el-tag>
-          </template>
-          <span v-else class="muted">未选择</span>
-        </el-descriptions-item>
-        <el-descriptions-item label="模型">
-          {{ ideTarget.model || (selectedAgentInfo && selectedAgentInfo.model) || 'Agent 默认' }}
-        </el-descriptions-item>
-      </el-descriptions>
-      <el-alert v-if="!ideTarget.devid" type="info" :closable="false" show-icon class="ide-ai-alert target-card-alert"
-                title="未选择目标设备时，上方 AI 辅助开发使用 relay 的全局模型配置；选择设备后将通过 rtunnel-agent 调用该设备上的编程 Agent" />
       <div class="pipeline-form">
         <el-form label-position="top" class="pipeline-el-form">
           <el-form-item label="流水线需求（可留空沿用上方 AI 需求）">
@@ -1534,8 +1501,6 @@ const ideTarget = reactive({
   devid: '', agent: '', model: '',
 })
 const targetDrawerOpen = ref(false)
-const selectedDeviceInfo = computed(() =>
-  ideTarget.devices.find((d) => d.devid === ideTarget.devid) || null)
 const selectedAgentInfo = computed(() =>
   ideTarget.agents.find((a) => a.agent === ideTarget.agent) || null)
 function openTargetDrawer() {
@@ -3396,16 +3361,12 @@ onBeforeUnmount(() => {
 .target-row :deep(.el-form-item) { margin-bottom: 10px; }
 .target-row .w-full { width: 100%; }
 .opt-meta { margin-left: 8px; font-size: 12px; }
-.target-summary { margin: 8px 0; }
-.target-summary :deep(.el-descriptions__table) { table-layout: fixed; }
-.target-summary :deep(.el-descriptions__content) { white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
-.target-card-alert { margin: 8px 0; }
 .target-desc { margin: 8px 0; }
 .target-desc :deep(.el-descriptions__table) { table-layout: fixed; }
 .target-desc :deep(.el-descriptions__content) { white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
 .target-drawer-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .target-drawer-foot .muted { flex: 1 1 220px; }
-.pipeline-form { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--el-border-color-lighter); }
+.pipeline-form { margin: 0; padding: 0; }
 .pipeline-opts { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
 .pipeline-opts :deep(.el-form-item) { margin-bottom: 10px; }
 .pipeline-opts .w140 { width: 140px; }
