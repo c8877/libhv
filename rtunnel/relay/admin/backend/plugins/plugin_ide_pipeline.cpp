@@ -522,7 +522,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             detail_out["has_source"] = spec.contains("source") && spec["source"].is_string() &&
                                        !spec["source"].get<std::string>().empty();
             appendEvent(dd, project_id, act.username, "backend", "ui.load_skeleton",
-                        "生成项目骨架", 1,
+                        "生成项目骨架", 4,
                         json{{"job_id", id}, {"files", (int)files.size()}}, &spec);
             return true;
         }
@@ -594,7 +594,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                              {"source_bytes", (long long)jstr(spec, "source").size()},
                              {"model", out.model}, {"prompt_id", out.prompt_id},
                              {"prompt_version", out.prompt_version}});
-            appendEvent(dd, project_id, act.username, "ai", "project.update", "保存实现源码", 2,
+            appendEvent(dd, project_id, act.username, "ai", "project.update", "保存实现源码", 4,
                         json{{"job_id", id}, {"source_bytes", (long long)jstr(spec, "source").size()}}, &spec);
             return true;
         }
@@ -749,7 +749,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             detail_out["fixes"] = fixes;
             if (!res.output.empty()) detail_out["output"] = res.output;
             appendEvent(dd, project_id, act.username, "backend", "project.compile",
-                        "编译插件动态库", 3,
+                        "编译插件动态库", fixes > 0 ? 4 : 3,
                         json{{"job_id", id}, {"ok", true}, {"arch", res.arch},
                              {"size", res.size}, {"sha256", res.sha256}, {"fixes", fixes},
                              {"elapsed_ms", res.elapsed_ms}}, fixes > 0 ? &spec : nullptr);

@@ -18,7 +18,7 @@ const char* kDevelopPrompt = R"PROMPT(你是 rtunnel 插件 IDE 的源码实现�
 规则：
 1. spec.source 必须是完整、可直接编译的 C++ 源码（<=240KB），保留 current_spec.source 中已有的 kOps、kUi、常量、helper 与全部导出符号；把每个 TODO / 未实现 / 占位返回替换为真实实现逻辑，不得保留 TODO 或“未实现”字样。
 2. 只使用标准 C/C++ 头文件与骨架已包含的头文件（rt_plugin.h、plugin_meta_generated.h、rt_plugin_json.hpp、cpputil/json.hpp）；不要 include 仓库内部其他头文件；需要特权时使用骨架已有的 g_host/rootCall/strParam/intParam/dataPath 等；不要调用不存在的宿主 API。
-3. 保持 kOps 与 current_spec.ops 一致、kUi 与 current_spec.ui 一致，op 名称、参数、返回字段与界面卡片绑定不能改动；实现要有输入校验与清晰的错误返回（{ok:false,error:"..."}）。
+3. 保持 kOps 与 current_spec.ops 一致、kUi 与 current_spec.ui 一致，op 名称、参数、返回字段与界面卡片绑定不能改动。成功返回 {ok:true,data:{...}}，业务返回字段必须位于 data 内；失败返回 {ok:false,error:"..."}，并校验输入。
 4. 同一插件源码内不要依赖外部文件、线程或未声明函数；资源释放、缓冲区与字符串长度要做边界检查；输出 JSON 中的源码必须正确转义换行与引号。
 5. 若某个 op 需要真实业务逻辑而信息不足，按 requirements/ops 描述给出合理且可运行的实现，并在 notes 写明假设。
 6. 只输出一个 JSON 对象，不要调用工具、不要输出思考过程或 markdown。

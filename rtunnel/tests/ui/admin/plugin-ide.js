@@ -297,7 +297,8 @@ const h = require('../lib/harness')
   await pipeDrawer.locator('.target-drawer-foot button', { hasText: '完成' }).click()
   await pipeDrawer.waitFor({ state: 'hidden', timeout: 6000 })
   await p.waitForTimeout(300)
-  await p.locator('.ide-pipeline textarea').first().fill('实现一个 modbus 数据采集插件，支持 modbus-rtu/udp/tcp 与数据表格配置')
+  const longIntent = '实现一个 modbus 数据采集插件。' + '支持配置并校验输入。'.repeat(160)
+  await p.locator('.ide-pipeline textarea').first().fill(longIntent)
   const provRespP = p.waitForResponse((r) => r.url().endsWith('/api/v1/plugin-ide/projects') &&
     r.request().method() === 'POST', { timeout: 15000 })
   await p.locator('.ide-pipeline .ide-ai-actions button', { hasText: '启动智能开发' }).click()
@@ -322,7 +323,7 @@ const h = require('../lib/harness')
   h.check('流水线启动请求携带需求与目标设备/Agent/模型',
     pipelineStarts.length === 1 &&
     pipelineStarts[0].url.includes('/projects/' + provId + '/pipeline') &&
-    String(pipelineStarts[0].body.intent || '').includes('modbus') &&
+    pipelineStarts[0].body.intent === longIntent &&
     pipelineStarts[0].body.devid === 'dev1' && pipelineStarts[0].body.agent === 'codebuddy' &&
     pipelineStarts[0].body.model === 'deepseek-v4.1-flash',
     JSON.stringify(pipelineStarts).slice(0, 400))

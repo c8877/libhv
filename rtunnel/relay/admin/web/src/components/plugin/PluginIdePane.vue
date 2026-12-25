@@ -1865,15 +1865,15 @@ async function pollPipeline(manual) {
 }
 const pipelinePoll = useVisiblePoll(() => pollPipeline(false), 2000, { autoStart: false, immediate: false })
 async function createProvisionalProject(intent) {
-  const text = String(intent || '').trim().replace(/\s+/g, ' ')
+  const text = Array.from(String(intent || '').trim().replace(/\s+/g, ' '))
   const spec = {
     kind: form.kind || 'agent',
     plugin: {
       id: 'ide-draft-' + Date.now().toString(36),
-      name: text ? text.slice(0, 24) : '待生成插件',
+      name: text.slice(0, 24).join('') || '待生成插件',
       version: '0.1.0',
       arch: form.plugin.arch || 'all',
-      description: text ? text.slice(0, 300) : '由插件 IDE 智能开发流水线自动生成',
+      description: '由插件 IDE 智能开发流水线自动生成',
       publisher: '',
       type: form.plugin.type || 'tool',
       category: form.plugin.category || 'other',
@@ -1885,7 +1885,7 @@ async function createProvisionalProject(intent) {
       changelog: '首个版本：由插件 IDE 智能开发流水线生成',
     },
     requirements: {
-      background: text.slice(0, 1000), goal: '', users: '', inputs: '', outputs: '',
+      background: text.slice(0, 1000).join(''), goal: '', users: '', inputs: '', outputs: '',
       non_goals: '', constraints: '', acceptance: '', scenarios: [],
     },
     capabilities: { root_call: false, background: false, persist_data: false, stream: false },
@@ -3317,23 +3317,26 @@ async function removeProject(row) {
   }
 }
 
-onMounted(async () => {
-  const saved = await fetchSavedTarget()
-  if (saved) {
-    ideTarget.devid = saved.devid
-    ideTarget.agent = saved.agent
-    ideTarget.model = saved.model
-  }
-  await Promise.all([loadHosts(), loadTaxonomy().catch(() => null),
-    loadIdeTargets(saved ? saved.devid : ''), loadPipelineTasks()])
-  if (!form.plugin.id && !form.plugin.name) {
-    const p = defaultPlugin(form.kind)
-    Object.assign(form.plugin, p)
-  }
+onMounted(() => {
+  if (!form.plugin.id && !form.plugin.name) Object.assign(form.plugin, defaultPlugin(form.kind))
+  loadHosts()
+  loadTaxonomy().catch(() => null)
+  fetchSavedTarget().then(saved => {
+    if (saved) {
+      ideTarget.devid = saved.devid
+      ideTarget.agent = saved.agent
+      ideTarget.model = saved.model
+    }
+    return loadIdeTargets(saved ? saved.devid : '')
+  })
   const savedJobId = Number(localStorage.getItem(pipelineJobKey.value) || 0)
-  if (savedJobId && await selectPipelineTask({ id: savedJobId }, true)) return
-  const active = pipeline.tasks.find(j => ['queued', 'running'].includes(j.status))
-  if (active) await selectPipelineTask(active, true)
+  const selection = savedJobId ? selectPipelineTask({ id: savedJobId }, true) : Promise.resolve(false)
+  const initialRequest = pipelineSelectionRequest
+  Promise.all([selection, loadPipelineTasks()]).then(([found]) => {
+    if (found || initialRequest !== pipelineSelectionRequest) return
+    const active = pipeline.tasks.find(j => ['queued', 'running'].includes(j.status))
+    if (active) selectPipelineTask(active, true)
+  })
 })
 
 onBeforeUnmount(() => {
