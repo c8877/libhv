@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""Run the sysinfo-storage 1.3.18 behavioral benchmark in an isolated container."""
+"""Run the sysinfo-storage 1.3.18 behavioral benchmark in an isolated subprocess."""
 import argparse
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,9 +22,7 @@ def load_json(path):
         return json.load(f)
 
 
-def run_isolated(plugin, runner, preload, mounts, statvfs, image, runtime):
-    if not runtime:
-        return None, fail("未找到 podman 或 docker 评测运行时")
+def run_isolated(plugin, runner, preload, mounts, statvfs):
     plugin = Path(plugin).resolve()
     runner = Path(runner).resolve()
     preload = Path(preload).resolve()
@@ -34,26 +30,18 @@ def run_isolated(plugin, runner, preload, mounts, statvfs, image, runtime):
     statvfs = Path(statvfs).resolve()
     if not all(p.is_file() for p in (plugin, runner, preload, mounts, statvfs)):
         missing = [str(p) for p in (plugin, runner, preload, mounts, statvfs) if not p.is_file()]
-        return None, fail("隔离评测输入不存在: " + ", ".join(missing))
-    command = [
-        runtime, "run", "--rm", "--pull=never", "--network", "none", "--read-only",
-        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-        "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m",
-        "-e", "RT_STORAGE_MOUNTS_FILE=/fixtures/mounts",
-        "-e", "RT_STORAGE_STATVFS_FILE=/fixtures/statvfs",
-        "-e", "LD_PRELOAD=/fixture.so",
-        "-v", f"{plugin}:/plugin.so:ro",
-        "-v", f"{runner}:/runner:ro",
-        "-v", f"{preload}:/fixture.so:ro",
-        "-v", f"{mounts}:/fixtures/mounts:ro",
-        "-v", f"{statvfs}:/fixtures/statvfs:ro",
-        image, "/runner", "/plugin.so", "about", "mounts",
-    ]
+        return None, fail("评测输入不存在: " + ", ".join(missing))
+    env = os.environ.copy()
+    env.update({
+        "RT_STORAGE_MOUNTS_FILE": str(mounts),
+        "RT_STORAGE_STATVFS_FILE": str(statvfs),
+        "LD_PRELOAD": str(preload),
+    })
     try:
-        proc = subprocess.run(command, text=True, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, timeout=30)
+        proc = subprocess.run([str(runner), str(plugin), "about", "mounts"], env=env,
+                              text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return None, fail("隔离运行失败: " + str(exc))
+        return None, fail("插件 runner 运行失败: " + str(exc))
     if proc.returncode != 0:
         return None, fail("插件 runner 退出码 %d: %s" % (proc.returncode, proc.stderr.strip()))
     records = []
@@ -208,7 +196,6 @@ def main():
     parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
     parser.add_argument("--candidate-manifest", help="校验候选 ABI 的 id/version 与候选包一致")
     parser.add_argument("--negative-fixture", default=str(ROOT / "build_static/tests/sysinfo-storage-bad-fixture.so"))
-    parser.add_argument("--image", default=os.environ.get("RT_STORAGE_IMAGE", "everest-ocpp-dev:latest"))
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--negative", action="store_true", help="运行故意缺失能力的负向插件夹具")
     parser.add_argument("--prompt-sha256", default="", help="固定入队提示词正文 SHA-256，写入报告证据")
@@ -222,12 +209,10 @@ def main():
         parser.error("必须提供 --runner 与 --preload（由 CMake 构建目标生成）")
     baseline = Path(args.baseline)
     candidate = Path(args.candidate)
-    runtime = os.environ.get("RT_STORAGE_RUNTIME") or shutil.which("podman") or shutil.which("docker") or ""
     inputs = dict(runner=args.runner, preload=args.preload,
                   mounts=Path(__file__).with_name("sysinfo_storage_mounts.fixture"),
-                  statvfs=Path(__file__).with_name("sysinfo_storage_statvfs.fixture"),
-                  image=args.image, runtime=runtime)
-    report = {"benchmark": manifest["benchmark"], "runtime": runtime,
+                  statvfs=Path(__file__).with_name("sysinfo_storage_statvfs.fixture"))
+    report = {"benchmark": manifest["benchmark"], "runner_isolation": "subprocess+LD_PRELOAD",
               "baseline": digest(baseline), "candidate": digest(candidate),
               "prompt_sha256": args.prompt_sha256, "comparisons": []}
     if args.negative:

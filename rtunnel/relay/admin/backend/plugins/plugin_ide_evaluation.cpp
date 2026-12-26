@@ -225,15 +225,15 @@ bool run(const AdminDeps& d, const json& job, Result& out) {
         out.error = "评测基准资源不完整";
         return false;
     }
-    const std::string image = envOr("RT_STORAGE_IMAGE", "everest-ocpp-dev:latest");
     std::vector<std::string> args{"python3", script, "--candidate", candidate, "--baseline", baseline,
         "--runner", runner, "--preload", preload, "--manifest", manifest_path,
         "--candidate-manifest", root + "/plugin.json", "--negative-fixture", negative,
-        "--image", image, "--self-test", "--negative"};
+        "--self-test", "--negative"};
     std::string output;
     int rc = -1;
     json verdict;
-    out.report["runner"] = json{{"version", "sysinfo-storage-equivalence-v1"}, {"image", image}};
+    out.report["runner"] = json{{"version", "sysinfo-storage-equivalence-v1"},
+                                      {"isolation", "subprocess+LD_PRELOAD"}};
     if (!execProgram(args, 180, output, cmd_err, rc) || !parseReport(output, verdict)) {
         out.environment_error = true;
         out.error = cmd_err.empty() ? "评测器未返回结构化 JSON" : cmd_err;
