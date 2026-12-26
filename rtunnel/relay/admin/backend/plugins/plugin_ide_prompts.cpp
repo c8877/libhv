@@ -65,7 +65,8 @@ const char* revisionRules() {
     return R"PROMPT(
 本次是续开发，以下规则优先于上文针对骨架的约束：
 - 以 current_spec.source 为现有实现，按本次 intent 实际修改代码，保留未要求改动的功能。
-- spec.source 必须是完整文件而非 diff，保留全部 ABI 导出符号。
+- 局部修改优先只返回 {"summary":"…","spec":{"source_edits":[{"old":"原始片段","new":"新片段"}]}}。old 必须从 current_spec.source 逐字复制且只出现一次；在原文件中各处互不重叠，不用行号或统一 diff；new 可为空以删除。可用一小段有唯一上下文的 old 在其前后插入代码。
+- 不要同时返回 source 和 source_edits。只有大范围重写才返回完整 spec.source；无论哪种方式均须保留全部 ABI 导出符号。
 - 如需变更操作、界面、需求、能力或验收用例，在 spec 同时返回相关完整字段；否则保留已有契约。
 - 源码中的 kOps/kUi 必须与 spec.ops/ui 一致。不得改动 kind 和 plugin 元数据。
 )PROMPT";

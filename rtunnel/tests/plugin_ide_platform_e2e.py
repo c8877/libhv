@@ -146,8 +146,17 @@ if stage == 'develop' and intent.startswith('revise-e2e truncated'):
         print(json.dumps({'type': 'result', 'result': prefix + 'x' * 70000 + '"}}'}))
     else:
         assert 'TRUNCATED_ANSWER_' not in prompt
-        revised = cur['source'].replace('demo failed', 'recovered demo failed')
-        print(json.dumps({'summary': 'E2E 截断后成功重试', 'spec': {'source': revised}}, ensure_ascii=False))
+        assert '不要回传整份源码' in prompt
+        print(json.dumps({'summary': 'E2E 截断后成功重试', 'spec': {'source_edits': [
+            {'old': 'revised demo failed', 'new': 'recovered demo failed'},
+            {'old': '#include "rt_plugin.h"', 'new': '// 片段替换\n#include "rt_plugin.h"'},
+        ]}}, ensure_ascii=False))
+elif stage == 'develop' and intent.startswith('revise-e2e bad edit'):
+    edits = [
+        {'old': 'recovered demo failed', 'new': 'must not be applied'},
+        {'old': 'demo failed', 'new': 'overlap'},
+    ] if intent.endswith('overlap') else [{'old': '"', 'new': ''}]
+    print(json.dumps({'spec': {'source_edits': edits}}))
 elif stage == 'generate':
     print(json.dumps({'summary': 'E2E 生成完整方案', 'notes': ['设备编程 Agent 已生成 spec'],
                       'spec': spec()}, ensure_ascii=False))
@@ -682,6 +691,19 @@ def main():
               retried.get("status") == "succeeded" and
               (stage_of(retried, "develop").get("detail") or {}).get("summary") == "E2E 截断后成功重试",
               str(retried)[:500])
+
+        _, revised_after_retry = adm.raw("GET", "/api/v1/plugin-ide/projects/%s" % pid)
+        merged = dict(revision_spec, source=revision_spec["source"]
+                      .replace("revised demo failed", "recovered demo failed")
+                      .replace('#include "rt_plugin.h"', '// 片段替换\n#include "rt_plugin.h"'))
+        check("exact edits save full source and leave other fields unchanged",
+              revised_after_retry["data"]["spec"] == merged)
+        for mode, error in (("overlap", "不能重叠"), ("ambiguous", "精确匹配一次")):
+            _, bad_edit = submit_revision({"revise": True, "intent": "revise-e2e bad edit " + mode})
+            check("reject " + mode + " edits before saving", bad_edit.get("status") == "failed" and
+                  error in bad_edit.get("error", ""), str(bad_edit)[:500])
+        _, after_bad_edits = adm.raw("GET", "/api/v1/plugin-ide/projects/%s" % pid)
+        check("invalid source edits leave the last saved spec intact", after_bad_edits["data"]["spec"] == merged)
 
         oversized = base_spec(ptype, pcat, pid="ide-e2e-large")
         rng = random.Random(2026)

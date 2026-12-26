@@ -9,6 +9,7 @@
 
 #include "cpputil/json.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <map>
@@ -61,6 +62,43 @@ void fillFromCurrent(json& raw, const json& cur) {
             fillFromCurrent(raw[it.key()], it.value());
         }
     }
+}
+
+bool applySourceEdits(const json& edits, std::string& source, std::string& err) {
+    if (!edits.is_array() || edits.empty() || edits.size() > 32 || source.empty()) {
+        err = "source_edits 需要已有源码和 1–32 处替换";
+        return false;
+    }
+    struct Edit {
+        size_t begin, end;
+        std::string replacement;
+    };
+    std::vector<Edit> changes;
+    for (size_t i = 0; i < edits.size(); ++i) {
+        const auto& edit = edits[i];
+        const std::string anchor = jstr(edit, "old");
+        const std::string label = "source_edits 第 " + std::to_string(i + 1) + " 处：";
+        if (anchor.empty() || !edit.contains("new") || !edit["new"].is_string()) {
+            err = label + "old 须为非空字符串，new 须为字符串";
+            return false;
+        }
+        const size_t begin = source.find(anchor);
+        if (begin == std::string::npos || source.find(anchor, begin + 1) != std::string::npos) {
+            err = label + "old 必须在原源码中精确匹配一次";
+            return false;
+        }
+        changes.push_back({begin, begin + anchor.size(), jstr(edit, "new")});
+    }
+    std::sort(changes.begin(), changes.end(), [](const Edit& a, const Edit& b) { return a.begin < b.begin; });
+    for (size_t i = 1; i < changes.size(); ++i) {
+        if (changes[i - 1].end > changes[i].begin) {
+            err = "source_edits 的替换范围不能重叠";
+            return false;
+        }
+    }
+    for (auto it = changes.rbegin(); it != changes.rend(); ++it)
+        source.replace(it->begin, it->end - it->begin, it->replacement);
+    return true;
 }
 
 json parseModelJson(const std::string& text) {
@@ -302,7 +340,8 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
     vars["stage"] = stage;
     std::string system_prompt = pluginideprompt::render(ap.content, vars);
     if (system_prompt.empty()) system_prompt = pluginideprompt::builtinPrompt(stage);
-    if (in.revise) system_prompt += pluginideprompt::revisionRules();
+    const bool can_edit_source = in.revise && stage == "develop";
+    if (can_edit_source) system_prompt += pluginideprompt::revisionRules();
 
     json compact_tax;
     std::string terr;
@@ -313,7 +352,7 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
     json payload = json::object();
     payload["mode"] = stage == "generate" ? in.mode : stage;
     payload["stage"] = stage;
-    if (in.revise) payload["revise"] = true;
+    if (can_edit_source) payload["revise"] = true;
     payload["kind_hint"] = in.kind_hint;
     payload["intent"] = in.intent;
     payload["taxonomy"] = compact_tax;
@@ -353,6 +392,12 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
         msgs.push_back(json{{"role", "user"}, {"content", instruction}});
     };
 
+    const std::string truncationRetry = can_edit_source
+        ? "输出被截断了。不要回传整份源码。依据 current_spec.source，仅用 spec.source_edits 返回唯一锚点替换，"
+          "只在必要时附上变更的完整字段，输出一个闭合的 JSON。"
+        : "输出被截断了。请直接输出完整 JSON，精简说明文字与无关字段，"
+          "只保留必要内容，spec 必须完整闭合。";
+
     for (int attempt = 0; attempt < 2 && !got; ++attempt) {
         json doc;
         std::string err;
@@ -375,6 +420,10 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
             out.model = doc["model"].get<std::string>();
         if (content.empty()) {
             last_violation = finish == "length" ? "模型输出被截断，未形成完整 JSON" : "模型没有返回内容";
+            if (attempt == 0 && finish == "length" && can_edit_source) {
+                retryWith(truncationRetry, {});
+                continue;
+            }
             break;
         }
         final_content = content;
@@ -409,8 +458,7 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
             if (attempt == 0) {
                 if (finish == "length") max_tok = 8192;
                 retryWith(finish == "length"
-                              ? "输出被截断了。请直接输出完整 JSON，精简说明文字与无关字段，"
-                                "只保留必要内容，spec 必须完整闭合。"
+                              ? truncationRetry
                               : "上一条没有返回可用的 JSON。只输出那一个 JSON 对象，"
                                 "包含 summary、notes、spec，不要任何解释、前后缀或 markdown。",
                           {});
@@ -419,6 +467,23 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
             break;
         }
         bool need_source = stage == "develop" || stage == "debug" || stage == "compile_fix";
+        if (raw_spec.contains("source_edits")) {
+            std::string revised = jstr(in.current, "source"), edit_error;
+            if (!can_edit_source) edit_error = "source_edits 仅用于续开发";
+            else if (raw_spec.contains("source")) edit_error = "source 与 source_edits 不能同时返回";
+            else if (finish == "length") edit_error = "源码替换结果被截断";
+            else applySourceEdits(raw_spec["source_edits"], revised, edit_error);
+            if (!edit_error.empty()) {
+                last_violation = edit_error;
+                if (attempt == 0 && can_edit_source) {
+                    retryWith(edit_error + "。请基于未修改的 current_spec.source 返回正确且不重叠的替换。", {});
+                    continue;
+                }
+                break;
+            }
+            raw_spec.erase("source_edits");
+            raw_spec["source"] = std::move(revised);
+        }
         bool had_src = raw_spec.contains("source") && raw_spec["source"].is_string() &&
                        !raw_spec["source"].get<std::string>().empty();
         if (need_source && in.current.is_object() && !in.current.empty()) {
