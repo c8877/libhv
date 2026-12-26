@@ -179,7 +179,9 @@ std::string RelayServer::takeProcResult(uint32_t rid) {
     return s;
 }
 
-bool RelayServer::startSysopQuery(const char* devid, const std::string& json, uint32_t& rid, std::string& err) {
+bool RelayServer::startSysopQuery(const char* devid, const std::string& json, uint32_t& rid,
+                                  std::string& err, bool* permanent) {
+    if (permanent) *permanent = false;
     RelayConn* a = findAgent(devid);
     if (!a || !a->io) {
         err = "device offline";
@@ -192,6 +194,7 @@ bool RelayServer::startSysopQuery(const char* devid, const std::string& json, ui
     if (payload.size() + 2 > rtnp::MAX_PAYLOAD) {
         std::string gz;
         if (!gzipCompress(payload, gz)) {
+            if (permanent) *permanent = true;
             err = "请求过大且压缩失败";
             return false;
         }
@@ -199,6 +202,7 @@ bool RelayServer::startSysopQuery(const char* devid, const std::string& json, ui
         payload += gz;
     }
     if (payload.size() + 2 > rtnp::MAX_PAYLOAD) {
+        if (permanent) *permanent = true;
         err = "请求过大（压缩后仍超过单帧上限）";
         return false;
     }
@@ -206,6 +210,7 @@ bool RelayServer::startSysopQuery(const char* devid, const std::string& json, ui
     rtnp::Writer w;
     w.strn(payload.data(), payload.size());
     if (w.err || w.len > rtnp::MAX_PAYLOAD) {
+        if (permanent) *permanent = true;
         err = "请求编码失败";
         return false;
     }

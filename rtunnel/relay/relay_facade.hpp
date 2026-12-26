@@ -148,7 +148,7 @@ public:
                                 std::string& err) = 0;
     virtual std::string takeProcResult(uint32_t rid) = 0;
     virtual bool startSysopQuery(const char* devid, const std::string& json, uint32_t& rid,
-                                 std::string& err) = 0;
+                                 std::string& err, bool* permanent = nullptr) = 0;
     virtual std::string takeSysopResult(uint32_t rid) = 0;
 
     // ---- 事件与用量 ------------------------------------------------------

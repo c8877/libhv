@@ -3,6 +3,7 @@
 IDE AI 目标化、提示词库/提炼、静态验证与编译、发布部署及智能开发流水线。"""
 import json
 import os
+import random
 import shutil
 import sqlite3
 import sys
@@ -41,7 +42,7 @@ if log:
     except Exception:
         pass
 prompt = args[-1] if args else ''
-user = prompt.split('【用户】', 1)[-1].split('【助手】', 1)[0].strip() if '【用户】' in prompt else ''
+user = prompt.split('【用户】', 1)[-1].split('【用户】', 1)[0].split('【助手】', 1)[0].strip() if '【用户】' in prompt else ''
 payload = {}
 try:
     payload = json.loads(user)
@@ -139,7 +140,15 @@ def spec(src=None):
         s['source'] = src
     return s
 
-if stage == 'generate':
+if stage == 'develop' and intent.startswith('revise-e2e truncated'):
+    prefix = '{"spec":{"source":"TRUNCATED_ANSWER_'
+    if '输出被截断了。' not in prompt:
+        print(json.dumps({'type': 'result', 'result': prefix + 'x' * 70000 + '"}}'}))
+    else:
+        assert 'TRUNCATED_ANSWER_' not in prompt
+        revised = cur['source'].replace('demo failed', 'recovered demo failed')
+        print(json.dumps({'summary': 'E2E 截断后成功重试', 'spec': {'source': revised}}, ensure_ascii=False))
+elif stage == 'generate':
     print(json.dumps({'summary': 'E2E 生成完整方案', 'notes': ['设备编程 Agent 已生成 spec'],
                       'spec': spec()}, ensure_ascii=False))
 elif stage == 'develop' and payload.get('revise'):
@@ -667,6 +676,29 @@ def main():
         check("revision history restores its independent source snapshot",
               bool(saved) and event.get("step") == 4 and event.get("snapshot_seq") == saved.get("seq") and
               event.get("snapshot") == revision_spec)
+
+        _, retried = submit_revision({"revise": True, "intent": "revise-e2e truncated"})
+        check("truncated device answer is retried without sending the partial JSON",
+              retried.get("status") == "succeeded" and
+              (stage_of(retried, "develop").get("detail") or {}).get("summary") == "E2E 截断后成功重试",
+              str(retried)[:500])
+
+        oversized = base_spec(ptype, pcat, pid="ide-e2e-large")
+        rng = random.Random(2026)
+        oversized["source"] = revision_spec["source"] + "\n// " + "".join(rng.choices("0123456789abcdef", k=100000)) + "\n"
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/projects", {
+            "project_name": "IDE E2E 大请求", "spec": oversized,
+        })
+        large_pid = (js.get("data") or {}).get("id")
+        assert st == 200 and large_pid, (st, js)
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/projects/%s/pipeline" % large_pid,
+                         dict(target, revise=True, intent="拒绝无法入帧的开发请求"))
+        large_id = (js.get("data") or {}).get("job_id")
+        assert st == 200 and large_id, (st, js)
+        large_job = wait_pipeline(adm, large_id, timeout=20)
+        check("unsendable request reports frame limit instead of waiting for an ACK",
+              large_job.get("status") == "failed" and "无法发送设备请求" in large_job.get("error", "") and
+              "超过单帧上限" in large_job.get("error", ""), str(large_job)[:500])
 
         # 7) 流水线 compile_fix：develop 产坏源码，compile 失败后 AI 修复成功
         st, js = adm.raw("POST", "/api/v1/plugin-ide/projects", {

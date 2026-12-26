@@ -1063,10 +1063,11 @@ bool postDeviceRequest(const AdminDeps& d, Pending& pending, long long id, const
                 } else {
                     uint32_t sent = 0;
                     std::string err;
-                    if (relay->startSysopQuery(devid.c_str(), payload, sent, err))
+                    bool permanent = false;
+                    if (relay->startSysopQuery(devid.c_str(), payload, sent, err, &permanent))
                         reply->set_value(json{{"rid", sent}});
                     else
-                        reply->set_value(json{{"transport_error", err}});
+                        reply->set_value(json{{"transport_error", err}, {"permanent", permanent}});
                 }
             } catch (...) {
                 reply->set_value(json{{"transport_error", "设备通道异常"}});
@@ -1096,10 +1097,11 @@ json completion(const json& snap, const json& previous) {
     if (state != "succeeded")
         return json{{"error", jstr(snap, "error", "设备编程任务失败")}, {"terminal", state}};
     const std::string text = jstr(snap, "reply", jstr(snap, "text", jstr(snap, "content")));
-    if (trimStr(text).empty()) return json{{"error", "设备编程任务未返回内容"}};
+    const bool truncated = jbool(snap, "truncated");
+    if (trimStr(text).empty() && !truncated) return json{{"error", "设备编程任务未返回内容"}};
     const std::string model = jstr(snap, "model");
     return json{{"doc", json{{"model", model.empty() ? jstr(previous, "model") : model},
-                              {"choices", json::array({json{{"finish_reason", "stop"},
+                              {"choices", json::array({json{{"finish_reason", truncated ? "length" : "stop"},
                                  {"message", json{{"content", text}}}}})}}}};
 }
 
@@ -1162,7 +1164,10 @@ void tickJob(const AdminDeps& d, long long now, long long id, Pending& requests,
         }
         if (!cancel && now >= jint(remote, device_job.empty() ? "submit_until" : "get_until")) {
             requests.erase(id);
-            finish("timeout", device_job.empty() ? "设备未能确认接收开发任务" : "未能取回设备任务结果");
+            std::string error = device_job.empty() ? "设备未能确认接收开发任务" : "未能取回设备任务结果";
+            const std::string transport = jstr(remote, "transport_error");
+            if (!transport.empty()) error += "：" + transport;
+            finish("timeout", error);
             return;
         }
         if (requests.count(id)) {
@@ -1170,10 +1175,19 @@ void tickJob(const AdminDeps& d, long long now, long long id, Pending& requests,
             if (!takeReady(requests, id, response)) return;
             // 保留发送完成的请求编号，稍后只取非阻塞回执。
             if (jint(response, "rid") > 0) {
+                remote.erase("transport_error");
                 remote["rid"] = response.at("rid");
                 remote["rid_until"] = now + 15000;
                 persist(state.value("device_progress", json::object()));
                 return;
+            }
+            const std::string transport = jstr(response, "transport_error");
+            if (!transport.empty()) {
+                if (!cancel && jbool(response, "permanent")) {
+                    finishRemote(json{{"error", "无法发送设备请求：" + transport}});
+                    return;
+                }
+                remote["transport_error"] = transport;
             }
             const std::string body = jstr(response, "body");
             if (body.empty() && jint(remote, "rid") && now < jint(remote, "rid_until")) return;

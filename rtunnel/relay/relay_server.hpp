@@ -429,7 +429,8 @@ public:
     void         netCachePut(const std::string& key, const std::string& json);
     bool         startProcQuery(const char* devid, const std::string& json, uint32_t& rid, std::string& err);
     std::string  takeProcResult(uint32_t rid);
-    bool         startSysopQuery(const char* devid, const std::string& json, uint32_t& rid, std::string& err);
+    bool         startSysopQuery(const char* devid, const std::string& json, uint32_t& rid,
+                                 std::string& err, bool* permanent = nullptr) override;
     std::string  takeSysopResult(uint32_t rid);
     // 详情页打开期间让 agent 每 30s 预采样（同一设备 15s 内只下发一次）
     void         warmDevice(const char* devid, uint32_t ttl_ms = 120000);

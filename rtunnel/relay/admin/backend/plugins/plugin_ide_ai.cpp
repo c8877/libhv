@@ -344,6 +344,14 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
     std::string final_content;
     bool got = false;
     std::string last_violation;
+    auto retryWith = [&](const std::string& instruction, const std::string& previous) {
+        if (!previous.empty()) {
+            std::string excerpt = clampText(previous, 4096);
+            if (excerpt.size() < previous.size()) excerpt += "（仅保留上一版开头，源码以 current_spec 为准）";
+            msgs.push_back(json{{"role", "assistant"}, {"content", std::move(excerpt)}});
+        }
+        msgs.push_back(json{{"role", "user"}, {"content", instruction}});
+    };
 
     for (int attempt = 0; attempt < 2 && !got; ++attempt) {
         json doc;
@@ -366,7 +374,7 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
         if (doc.contains("model") && doc["model"].is_string() && !doc["model"].get<std::string>().empty())
             out.model = doc["model"].get<std::string>();
         if (content.empty()) {
-            last_violation = "模型没有返回内容";
+            last_violation = finish == "length" ? "模型输出被截断，未形成完整 JSON" : "模型没有返回内容";
             break;
         }
         final_content = content;
@@ -400,14 +408,12 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
                                                 : "模型没有返回可用的 spec 对象";
             if (attempt == 0) {
                 if (finish == "length") max_tok = 8192;
-                msgs.push_back(json{{"role", "assistant"},
-                                    {"content", content.empty() ? std::string("（空）") : content}});
-                msgs.push_back(json{{"role", "user"},
-                                    {"content", finish == "length"
-                                                    ? "输出被截断了。请直接输出完整 JSON，精简说明文字与无关字段，"
-                                                      "只保留必要内容，spec 必须完整闭合。"
-                                                    : "上一条没有返回可用的 JSON。只输出那一个 JSON 对象，"
-                                                      "包含 summary、notes、spec，不要任何解释、前后缀或 markdown。"}});
+                retryWith(finish == "length"
+                              ? "输出被截断了。请直接输出完整 JSON，精简说明文字与无关字段，"
+                                "只保留必要内容，spec 必须完整闭合。"
+                              : "上一条没有返回可用的 JSON。只输出那一个 JSON 对象，"
+                                "包含 summary、notes、spec，不要任何解释、前后缀或 markdown。",
+                          {});
                 continue;
             }
             break;
@@ -437,11 +443,9 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
         if (!pluginide::normalizeSpec(raw_spec, tax, spec, analysis, nerr)) {
             last_violation = nerr.empty() ? "spec 校验失败" : nerr;
             if (attempt == 0) {
-                msgs.push_back(json{{"role", "assistant"}, {"content", content}});
-                msgs.push_back(json{{"role", "user"},
-                                    {"content", "上一版 spec 未通过插件 IDE 校验：" + last_violation +
-                                                    "。请修正并输出完整 JSON（格式与字段要求不变，"
-                                                    "spec 要完整，不要只给 diff）。"}});
+                retryWith("上一版 spec 未通过插件 IDE 校验：" + last_violation +
+                              "。请修正并输出完整 JSON（格式与字段要求不变，spec 要完整，不要只给 diff）。",
+                          content);
                 continue;
             }
             break;
@@ -464,9 +468,7 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
             if (!sverr.empty()) {
                 last_violation = sverr;
                 if (attempt == 0) {
-                    msgs.push_back(json{{"role", "assistant"}, {"content", content}});
-                    msgs.push_back(json{{"role", "user"},
-                                        {"content", sverr + "。请输出包含修复后完整 source 的 JSON。"}});
+                    retryWith(sverr + "。请输出包含修复后完整 source 的 JSON。", content);
                     continue;
                 }
                 break;
