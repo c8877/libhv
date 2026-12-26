@@ -162,7 +162,10 @@ def host_ui(ui):
     ui = json.loads(json.dumps(ui))
     if not isinstance(ui, dict):
         return ui
-    # On the current host both versions render the same table/fs primitives.
+    # Host normalizes a schema with nav to nav; the legacy top-level cards mirror is
+    # an IDE editing convenience and is not part of the rendered descriptor contract.
+    if "nav" in ui and isinstance(ui["nav"], list):
+        ui.pop("cards", None)
     if type(ui.get("schema_version")) is int and ui["schema_version"] in (3, 4):
         ui["schema_version"] = 3
     for card in find_cards(ui):
