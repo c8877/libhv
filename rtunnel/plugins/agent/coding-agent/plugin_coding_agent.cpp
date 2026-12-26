@@ -12,10 +12,12 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <initializer_list>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -195,6 +197,35 @@ json permissionOptions(const std::string& agent) {
     return options;
 }
 
+// 工作模式 = Agent 组合/预设（用哪些工具、系统提示词与调用工作流），与执行权限（沙箱/审批）完全独立。
+// deepseek: dsh --profile sdk-preset 的 agent-preset-registry 默认预设；
+// codebuddy: --tool-mode（标准 cli / PTC / 极简 / 创造）；kimi 没有等价的工作模式预设。
+json modeOptions(const std::string& agent) {
+    auto opt = [](const char* value, const char* label) {
+        return json{{"value", value}, {"label", label}};
+    };
+    json options = json::array();
+    if (agent == "codebuddy") {
+        options.push_back(opt("cli", "标准模式（cli）"));
+        options.push_back(opt("ptc", "PTC 模式（ptc）"));
+        options.push_back(opt("minimal", "极简模式（minimal）"));
+        options.push_back(opt("create", "创造模式（create）"));
+    } else if (agent == "deepseek") {
+        options.push_back(opt("standard", "标准模式（standard）"));
+        options.push_back(opt("chat", "对话模式（chat）"));
+        options.push_back(opt("ptc", "PTC 模式（ptc）"));
+        options.push_back(opt("minimal", "极简模式（minimal）"));
+        options.push_back(opt("cordis", "Cordis 模式（cordis）"));
+    }
+    return options;
+}
+
+std::string defaultModeFor(const std::string& agent) {
+    if (agent == "deepseek") return "standard";
+    if (agent == "codebuddy") return "cli";
+    return std::string();
+}
+
 std::string buildUiJson() {
     auto agentLabel = [](const std::string& agent) -> std::string {
         if (agent == "codebuddy") return "codebuddy（codebuddy-code）";
@@ -208,28 +239,31 @@ std::string buildUiJson() {
     auto modelOptions = [&](const std::string& agent) { return modelOptionList(agent); };
     auto configFieldsFor = [&](const std::string& agent) {
         json fields = json::array();
-        std::string keyHint, basePlaceholder, baseHint, modelHint, specHint, permHint;
+        std::string keyHint, basePlaceholder, baseHint, modelHint, specHint, permHint, modeHint;
         if (agent == "codebuddy") {
             keyHint = "保存到插件数据目录（0600），运行写 CODEBUDDY_API_KEY；不回显";
             basePlaceholder = "如 https://api.example.com/v1，留空用 CLI 默认";
             baseHint = "保存空值会清除；运行写 CODEBUDDY_BASE_URL";
             modelHint = "运行时追加 --model <ID>；可下拉选择或直接输入";
             specHint = "推理强度→--effort；上下文→--context-window";
-            permHint = "映射 --permission-mode（仅规划/自动编辑/跳过权限等）";
+            permHint = "映射 --permission-mode（仅规划/自动编辑/跳过权限等），与工作模式独立";
+            modeHint = "映射 --tool-mode（设置 CODEBUDDY_CODE_MODE_ENABLED 启用 PTC/极简）；需模型支持 code_mode，否则回退标准模式";
         } else if (agent == "kimi") {
             keyHint = "保存到插件数据目录（0600），生成隔离 Kimi 配置；不回显";
             basePlaceholder = "默认 https://api.moonshot.cn/v1";
             baseHint = "填写 Key/模型后生成隔离配置；空值恢复默认";
             modelHint = "运行时追加 --model <别名>；托管配置映射真实模型 ID";
             specHint = "写入 Kimi 配置 [thinking] effort（需 API Key）";
-            permHint = "映射 -y/--yolo、--auto 或 --plan";
+            permHint = "映射 -y/--yolo、--auto 或 --plan，与工作模式独立";
+            modeHint = "";
         } else {
             keyHint = "保存到插件数据目录（0600），运行写 DEEPSEEK_API_KEY；不回显";
             basePlaceholder = "默认 https://api.deepseek.com/anthropic";
             baseHint = "运行写 DEEPSEEK_BASE_URL；空值恢复默认";
             modelHint = "写入 dsh --patch（dsh 没有 --model 参数）";
             specHint = "写入 dsh patch reasoningEffort（off/low/high/max）";
-            permHint = "映射 DSH_PERMISSION_MODE（只读/工作区写/完全访问）";
+            permHint = "映射 DSH_PERMISSION_MODE（只读/工作区写/完全访问），与工作模式独立";
+            modeHint = "映射 agent-preset-registry 默认预设：standard 33 工具直调 / ptc 仅 run_code / chat / minimal / cordis；续聊沿用会话记录的预设";
         }
         fields.push_back(json{
             {"key", "api_key"}, {"label", "API Key"}, {"type", "password"},
@@ -247,6 +281,16 @@ std::string buildUiJson() {
             {"allow_create", true}, {"options", mopts},
             {"placeholder", "选择或输入模型 ID"}, {"hint", modelHint}
         });
+        const json woptsAgent = modeOptions(agent);
+        if (!woptsAgent.empty()) {
+            json wopts = json::array();
+            wopts.push_back(opt("__default__", "跟随默认（标准模式）"));
+            for (const auto& o : woptsAgent) wopts.push_back(o);
+            fields.push_back(json{
+                {"key", "mode"}, {"label", "工作模式"}, {"type", "select"},
+                {"options", wopts}, {"placeholder", "选择工作模式"}, {"hint", modeHint}
+            });
+        }
         if (agent == "codebuddy") {
             json eopts = json::array();
             eopts.push_back(opt("__default__", "（使用 CLI 默认）"));
@@ -483,7 +527,7 @@ std::string buildUiJson() {
                 {"config_get_op", "config_get"}, {"config_set_op", "config_set"},
                 {"config_fields", configFieldsFor(agent)},
                 {"models", modelOptions(agent)},
-                {"efforts", efforts}, {"permissions", perms},
+                {"efforts", efforts}, {"permissions", perms}, {"modes", modeOptions(agent)},
                 {"brand", agent}, {"brand_tag", brandTag}, {"product_name", product},
                 {"workspace_label", wsLabel},
                 {"placeholder", "描述你想让 " + product + " 做什么；Enter 发送，Shift + Enter 换行"},
@@ -534,6 +578,7 @@ std::string buildUiJson() {
         cfgCols.push_back(json{{"key", "base_url"}, {"label", "Base URL"}, {"min_width", 150}});
         cfgCols.push_back(json{{"key", "reasoning_effort"}, {"label", "规格/强度"}, {"width", 96}});
         cfgCols.push_back(json{{"key", "context_window"}, {"label", "上下文窗口"}, {"width", 100}});
+        cfgCols.push_back(json{{"key", "mode"}, {"label", "工作模式"}, {"min_width", 120}});
         cfgCols.push_back(json{{"key", "permission_mode"}, {"label", "权限"}, {"min_width", 110}});
         cfgCols.push_back(json{{"key", "command"}, {"label", "命令"}, {"min_width", 170}});
         cfgCols.push_back(json{{"key", "installed_version"}, {"label", "已安装版本"}, {"min_width", 110}});
@@ -787,7 +832,8 @@ struct AgentCfg {
     std::string base_url;
     std::string reasoning_effort; // codebuddy --effort / kimi thinking.effort / dsh reasoningEffort
     std::string context_window;   // codebuddy --context-window
-    std::string permission_mode;  // codebuddy --permission-mode / kimi -y|--auto|--plan / dsh DSH_PERMISSION_MODE
+    std::string mode;             // 工作模式：codebuddy --tool-mode / dsh agent-preset-registry 默认预设
+    std::string permission_mode;  // 执行权限：codebuddy --permission-mode / kimi -y|--auto|--plan / dsh DSH_PERMISSION_MODE
     // 安装/更新元数据（schema=2，可选）：npm 包或管理员自定义安装命令
     std::string npm_package;
     std::string npm_bin;
@@ -1117,6 +1163,7 @@ bool parseAgentCfg(const json& j, AgentCfg& a, std::string& err) {
     if (!parseStr("base_url", a.base_url, 300, false)) return false;
     if (!parseStr("reasoning_effort", a.reasoning_effort, 32, false)) return false;
     if (!parseStr("context_window", a.context_window, 32, false)) return false;
+    if (!parseStr("mode", a.mode, 40, false)) return false;
     if (!parseStr("permission_mode", a.permission_mode, 40, false)) return false;
     if (j.contains("managed") && j["managed"].is_boolean()) a.managed = j["managed"].get<bool>();
     if (!parseStr("installed_version", a.installed_version, 120, false)) return false;
@@ -1276,6 +1323,7 @@ bool saveConfigLocked(const Config& cfg, std::string& err) {
         if (!a.base_url.empty()) x["base_url"] = a.base_url;
         if (!a.reasoning_effort.empty()) x["reasoning_effort"] = a.reasoning_effort;
         if (!a.context_window.empty()) x["context_window"] = a.context_window;
+        if (!a.mode.empty()) x["mode"] = a.mode;
         if (!a.permission_mode.empty()) x["permission_mode"] = a.permission_mode;
         x["managed"] = a.managed;
         if (!a.installed_version.empty()) x["installed_version"] = a.installed_version;
@@ -1350,6 +1398,15 @@ bool validEffortValue(const std::string& agent, const std::string& v) {
     return v.size() <= 32 && controlFree(v);
 }
 
+bool validModeValue(const std::string& agent, const std::string& v) {
+    const json options = modeOptions(agent);
+    return !options.empty() && !v.empty() && v.size() <= 40 && controlFree(v) && [&]() {
+        for (const auto& item : options)
+            if (item["value"] == v) return true;
+        return false;
+    }();
+}
+
 bool validPermissionValue(const std::string& agent, const std::string& v) {
     const json options = permissionOptions(agent);
     if (options.empty()) return v.size() <= 40 && controlFree(v);
@@ -1393,16 +1450,31 @@ std::string kimiActualModel(const std::string& alias) {
     return alias;
 }
 
-// 运行前准备：把 API Key / Base URL / 权限 / 推理强度转成环境变量、配置文件和额外参数。
+std::atomic<long long> g_patch_seq{0};
+
+std::string dshRunPatchPath() {
+    return g_data_dir + "/agents/deepseek/run-" + std::to_string((long long)getpid()) + "-" +
+           std::to_string(nowMs()) + "-" + std::to_string(++g_patch_seq) + ".patch.yml";
+}
+
+// 运行前准备：把 API Key / Base URL / 工作模式 / 权限 / 推理强度转成环境变量、配置文件和额外参数。
+// dsh_sdk_patch 非空时按 SDK JSON-RPC 运行方式写独立 --patch（工作模式默认预设 + 模型/规格），
+// 返回补丁路径由调用方传给 dsh --profile sdk-preset 并在运行后清理。
 bool prepareAgentRun(const std::string& agent, const AgentCfg& a, const std::string& model,
                      std::map<std::string, std::string>& env, std::vector<std::string>& extra,
-                     std::string& err) {
+                     std::string& err, std::string* dsh_sdk_patch = nullptr) {
     std::string keyVar, baseVar;
     agentKeyVars(agent, keyVar, baseVar);
     if (!keyVar.empty() && !a.api_key.empty()) env[keyVar] = a.api_key;
     if (!baseVar.empty() && !a.base_url.empty()) env[baseVar] = a.base_url;
 
     if (agent == "codebuddy") {
+        if (!a.mode.empty()) {
+            // 工作模式独立于权限：--tool-mode 选工作组合；PTC/极简需要能力开关。
+            if (a.mode == "ptc" || a.mode == "minimal") env["CODEBUDDY_CODE_MODE_ENABLED"] = "1";
+            extra.push_back("--tool-mode");
+            extra.push_back(a.mode);
+        }
         if (!a.permission_mode.empty() && a.permission_mode != "default") {
             if (a.permission_mode == "yolo") {
                 extra.push_back("-y");
@@ -1466,7 +1538,8 @@ bool prepareAgentRun(const std::string& agent, const AgentCfg& a, const std::str
         }
     } else if (agent == "deepseek") {
         if (!a.permission_mode.empty()) env["DSH_PERMISSION_MODE"] = a.permission_mode;
-        bool needPatch = !model.empty() || !a.reasoning_effort.empty();
+        const bool sdk_mode = dsh_sdk_patch != nullptr;
+        bool needPatch = sdk_mode || !model.empty() || !a.reasoning_effort.empty();
         if (needPatch && g_data_dir.empty()) {
             err = "插件数据目录未初始化";
             return false;
@@ -1478,7 +1551,22 @@ bool prepareAgentRun(const std::string& agent, const AgentCfg& a, const std::str
                 return false;
             }
             env["DSH_HOME"] = home;
-            if (needPatch) {
+            if (sdk_mode) {
+                // 每次运行独立补丁：默认工作模式预设与模型/规格都在一份 --patch 里，
+                // 并发任务互不覆盖；工作模式只影响 Agent 组合，权限仍由 DSH_PERMISSION_MODE。
+                std::string m = model.empty() ? std::string("deepseek-flash") : model;
+                std::string wm = a.mode.empty() ? std::string("standard") : a.mode;
+                std::string patch = "- id: agent-preset-registry\n  config:\n    default: ";
+                patch += json(wm).dump();
+                patch += "\n- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: ";
+                patch += json(m).dump();
+                patch += "\n";
+                if (!a.reasoning_effort.empty())
+                    patch += std::string("    reasoningEffort: ") + json(a.reasoning_effort).dump() + "\n";
+                std::string ppath = dshRunPatchPath();
+                if (!writeFileAtomic(ppath, patch, err)) return false;
+                *dsh_sdk_patch = ppath;
+            } else if (needPatch) {
                 std::string m = model.empty() ? std::string("deepseek-flash") : model;
                 std::string patch = "- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: ";
                 patch += json(m).dump();
@@ -2182,6 +2270,7 @@ json buildProbeItems(const Config& cfg, const std::string& only_agent, bool chec
         it["command"] = a.command;
         it["model"] = a.model;
         it["models"] = modelOptionList(kv.first);
+        it["modes"] = modeOptions(kv.first);
         it["permissions"] = permissionOptions(kv.first);
         it["timeout_ms"] = a.timeout_ms;
         it["default"] = (kv.first == cfg.default_agent);
@@ -2358,6 +2447,7 @@ json doConfigGet(const json& p) {
         it["base_url"] = effBase;
         it["reasoning_effort"] = a.reasoning_effort;
         it["context_window"] = a.context_window;
+        it["mode"] = a.mode;
         it["permission_mode"] = a.permission_mode;
         it["managed"] = a.managed;
         it["installed_version"] = a.installed_version;
@@ -2373,6 +2463,7 @@ json doConfigGet(const json& p) {
                 a.reasoning_effort.empty() ? "__default__" : a.reasoning_effort;
             current["context_window"] =
                 a.context_window.empty() ? "__default__" : a.context_window;
+            current["mode"] = a.mode.empty() ? "__default__" : a.mode;
             current["permission_mode"] =
                 a.permission_mode.empty() ? "__default__" : a.permission_mode;
             current["api_key_set"] = !effKey.empty();
@@ -2507,6 +2598,17 @@ json doConfigSet(const json& p) {
             any = true;
         }
     }
+    if (p.contains("mode")) {
+        if (!optStr(p, "mode", s, h, e)) return failJson(e);
+        if (h) {
+            s = trimCopy(s);
+            if (s == "__default__" || s == "default") s.clear();
+            if (!s.empty() && !validModeValue(agent, s))
+                return failJson("mode 不支持该值: " + clampUtf8(s, 40));
+            a.mode = s;
+            any = true;
+        }
+    }
     if (p.contains("permission_mode")) {
         if (!optStr(p, "permission_mode", s, h, e)) return failJson(e);
         if (h) {
@@ -2585,6 +2687,7 @@ json doConfigSet(const json& p) {
     data["agent"] = agent;
     data["command"] = a.command;
     data["model"] = a.model;
+    data["mode"] = a.mode;
     data["permission_mode"] = a.permission_mode;
     data["api_key_set"] = !agentEffectiveKey(agent, a).empty();
     data["timeout_ms"] = a.timeout_ms;
@@ -3840,8 +3943,11 @@ json doSessionGet(const json& p) {
 struct RunPlan {
     std::string agent;
     std::string model;
-    std::string mode;
+    std::string mode;            // 工作模式（生效值；与权限无关）
+    std::string prompt;
     std::string session_id;
+    bool dsh_sdk = false;        // deepseek 走 dsh --profile sdk-preset JSON-RPC
+    std::string dsh_patch_path;  // 本次运行生成的 --patch，结束后清理
     bool sess_agent = false;
     std::string run_workdir;
     std::string resolved;
@@ -3927,13 +4033,13 @@ bool buildRunPlan(const json& p, int max_timeout_ms, bool async_mode, RunPlan& p
     if (effort_in == "__default__") effort_in.clear();
     if (perm_in == "__default__" || perm_in == "default") perm_in.clear();
     if (mode_in == "__default__" || mode_in == "default") mode_in.clear();
-    if (!mode_in.empty() && !perm_in.empty() && mode_in != perm_in) {
-        err = "mode 与 permission_mode 不能同时指定不同值";
-        return false;
-    }
-    if (perm_in.empty()) perm_in = mode_in;
     if (!effort_in.empty() && !validEffortValue(agent, effort_in)) {
         err = "reasoning_effort 不支持该值: " + clampUtf8(effort_in, 40);
+        return false;
+    }
+    // 工作模式与执行权限是两个独立维度：各自校验、各自生效，不再互相别名或冲突。
+    if (!mode_in.empty() && !validModeValue(agent, mode_in)) {
+        err = "mode 不支持该值: " + clampUtf8(mode_in, 40);
         return false;
     }
     if (!perm_in.empty() && !validPermissionValue(agent, perm_in)) {
@@ -3943,7 +4049,18 @@ bool buildRunPlan(const json& p, int max_timeout_ms, bool async_mode, RunPlan& p
 
     AgentCfg aeff = a;
     if (!effort_in.empty()) aeff.reasoning_effort = effort_in;
+    if (!mode_in.empty()) aeff.mode = mode_in;
     if (!perm_in.empty()) aeff.permission_mode = perm_in;
+    const std::string eff_mode = aeff.mode.empty() ? defaultModeFor(agent) : aeff.mode;
+    std::string dsh_profile = "headless";
+    if (agent == "deepseek") {
+        for (size_t i = 0; i < a.args.size(); ++i) {
+            if (a.args[i] == "--profile" && i + 1 < a.args.size()) dsh_profile = a.args[i + 1];
+            else if (a.args[i].rfind("--profile=", 0) == 0) dsh_profile = a.args[i].substr(10);
+        }
+    }
+    // deepseek 默认配置（headless）改走 sdk-preset JSON-RPC；显式配了其它 profile 保留旧路径。
+    const bool dsh_sdk = (agent == "deepseek" && (dsh_profile == "headless" || dsh_profile == "sdk-preset"));
 
     long long tms = 0;
     bool ht = false;
@@ -3997,45 +4114,563 @@ bool buildRunPlan(const json& p, int max_timeout_ms, bool async_mode, RunPlan& p
     AgentCfg arun = a;
     normalizeHarnessArgs(agent, arun, extra);
     std::string perr;
-    if (!prepareAgentRun(agent, aeff, model, env, extra, perr)) {
+    std::string sdk_patch;
+    if (!prepareAgentRun(agent, aeff, model, env, extra, perr, dsh_sdk ? &sdk_patch : nullptr)) {
+        if (!sdk_patch.empty()) unlink(sdk_patch.c_str());
         err = perr.empty() ? "准备模型配置失败" : perr;
         return false;
     }
-    if (agent == "deepseek") {
-        auto has_arg = [&](const std::string& flag) {
-            return std::find(arun.args.begin(), arun.args.end(), flag) != arun.args.end();
-        };
-        if (!has_arg("--json")) extra.push_back("--json");
-        if (!session_id.empty() && !has_arg("--session-id")) {
-            extra.push_back("--session-id");
-            extra.push_back(session_id);
+    std::vector<std::string> final_args;
+    if (dsh_sdk) {
+        // SDK JSON-RPC 模式：进程只负责握手/会话事件，提示词通过协议传递，不带 {prompt}/--json/--session-id。
+        std::vector<std::string> sdk_args;
+        for (size_t i = 0; i < arun.args.size(); ++i) {
+            const std::string& s = arun.args[i];
+            if (s == "{prompt}" || s == "{extra}") continue;
+            if (s == "--profile") {
+                if (i + 1 < arun.args.size()) ++i;
+                continue;
+            }
+            if (s.rfind("--profile=", 0) == 0) continue;
+            if (s == "--patch") {
+                if (i + 1 < arun.args.size()) ++i;
+                continue;
+            }
+            if (s == "--json" || s == "--session-id" || s == "--session") {
+                if (s == "--session-id" && i + 1 < arun.args.size()) ++i;
+                continue;
+            }
+            sdk_args.push_back(s);
         }
-    } else if (agent == "codebuddy") {
-        if (!session_id.empty()) {
-            extra.push_back("--resume");
-            extra.push_back(session_id);
+        sdk_args.push_back("--profile");
+        sdk_args.push_back("sdk-preset");
+        sdk_args.push_back("--patch");
+        sdk_args.push_back(sdk_patch);
+        final_args = sdk_args;
+    } else {
+        if (agent == "deepseek") {
+            auto has_arg = [&](const std::string& flag) {
+                return std::find(arun.args.begin(), arun.args.end(), flag) != arun.args.end();
+            };
+            if (!has_arg("--json")) extra.push_back("--json");
+            if (!session_id.empty() && !has_arg("--session-id")) {
+                extra.push_back("--session-id");
+                extra.push_back(session_id);
+            }
+        } else if (agent == "codebuddy") {
+            if (!session_id.empty()) {
+                extra.push_back("--resume");
+                extra.push_back(session_id);
+            }
+        } else if (agent == "kimi") {
+            if (!session_id.empty()) {
+                extra.push_back("--session");
+                extra.push_back(session_id);
+            }
         }
-    } else if (agent == "kimi") {
-        if (!session_id.empty()) {
-            extra.push_back("--session");
-            extra.push_back(session_id);
-        }
+        final_args = buildArgs(arun, prompt, model, extra);
     }
 
     plan = RunPlan();
     plan.agent = agent;
     plan.model = model;
-    plan.mode = perm_in;
+    plan.mode = eff_mode;
+    plan.prompt = prompt;
     plan.session_id = session_id;
     plan.sess_agent = sess_agent;
+    plan.dsh_sdk = dsh_sdk;
+    plan.dsh_patch_path = sdk_patch;
     plan.run_workdir = run_workdir;
     plan.resolved = resolved;
     plan.env = env;
-    plan.args = buildArgs(arun, prompt, model, extra);
+    plan.args = final_args;
     plan.aeff = aeff;
     plan.max_output_bytes = cfg.max_output_bytes;
     plan.timeout_ms = (int)timeout_ms;
     return true;
+}
+
+struct DshSdkRunResult {
+    bool ok = false;
+    bool cancelled = false;
+    bool timed_out = false;
+    int exit_code = -1;
+    std::string error;
+    std::string reply;
+    std::string session_id;
+};
+
+// deepseek-harness 工作模式执行：dsh --profile sdk-preset + --patch(agent-preset-registry 默认预设)，
+// 通过 SDK JSON-RPC(stdio) 驱动：initialize → (session/resume) → session/query → 事件流直到 idle → shutdown。
+// 工作模式只决定 Agent 组合（工具/提示词/流程），权限由进程环境 DSH_PERMISSION_MODE 及 resume 的 permissionMode 独立控制。
+DshSdkRunResult runDshSdk(const RunPlan& plan, RunCtrl* ctrl) {
+    DshSdkRunResult res;
+    int in_pipe[2] = {-1, -1};
+    int out_pipe[2] = {-1, -1};
+    int err_pipe[2] = {-1, -1};
+    int in_fd = -1, out_fd = -1, err_fd = -1;
+    pid_t pid = -1;
+    int status = 0;
+    bool reaped = false;
+
+    auto hardStop = [&]() {
+        if (in_fd >= 0) { close(in_fd); in_fd = -1; }
+        if (out_fd >= 0) { close(out_fd); out_fd = -1; }
+        if (err_fd >= 0) { close(err_fd); err_fd = -1; }
+        if (pid > 0 && !reaped) {
+            kill(-pid, SIGKILL);
+            kill(pid, SIGKILL);
+            int st = 0;
+            while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+            }
+            status = st;
+            reaped = true;
+        }
+    };
+
+    if (pipe(in_pipe) != 0 || pipe(out_pipe) != 0 || pipe(err_pipe) != 0) {
+        res.error = "创建 dsh 管道失败";
+        if (in_pipe[0] >= 0) { close(in_pipe[0]); close(in_pipe[1]); }
+        if (out_pipe[0] >= 0) { close(out_pipe[0]); close(out_pipe[1]); }
+        if (err_pipe[0] >= 0) { close(err_pipe[0]); close(err_pipe[1]); }
+        return res;
+    }
+
+    std::map<std::string, std::string> envmap = effectiveEnv(plan.env);
+    std::vector<std::string> envs;
+    envs.reserve(envmap.size());
+    for (const auto& kv : envmap) envs.push_back(kv.first + "=" + kv.second);
+    std::vector<char*> envp;
+    envp.reserve(envs.size() + 1);
+    for (auto& s : envs) envp.push_back(const_cast<char*>(s.c_str()));
+    envp.push_back(nullptr);
+
+    std::vector<std::string> argv_s;
+    argv_s.reserve(plan.args.size() + 1);
+    argv_s.push_back(plan.resolved);
+    for (const auto& a : plan.args) argv_s.push_back(a);
+    std::vector<char*> argv;
+    argv.reserve(argv_s.size() + 1);
+    for (auto& s : argv_s) argv.push_back(const_cast<char*>(s.c_str()));
+    argv.push_back(nullptr);
+
+    pid = fork();
+    if (pid < 0) {
+        res.error = std::string("fork 失败: ") + strerror(errno);
+        close(in_pipe[0]); close(in_pipe[1]);
+        close(out_pipe[0]); close(out_pipe[1]);
+        close(err_pipe[0]); close(err_pipe[1]);
+        return res;
+    }
+    if (pid == 0) {
+        setpgid(0, 0);
+        if (!plan.run_workdir.empty() && chdir(plan.run_workdir.c_str()) != 0) _exit(126);
+        if (dup2(in_pipe[0], STDIN_FILENO) < 0 || dup2(out_pipe[1], STDOUT_FILENO) < 0 ||
+            dup2(err_pipe[1], STDERR_FILENO) < 0)
+            _exit(126);
+        close(in_pipe[0]); close(in_pipe[1]);
+        close(out_pipe[0]); close(out_pipe[1]);
+        close(err_pipe[0]); close(err_pipe[1]);
+        execve(plan.resolved.c_str(), argv.data(), envp.data());
+        _exit(127);
+    }
+
+    close(in_pipe[0]);
+    close(out_pipe[1]);
+    close(err_pipe[1]);
+    in_fd = in_pipe[1];
+    out_fd = out_pipe[0];
+    err_fd = err_pipe[0];
+    fcntl(in_fd, F_SETFL, fcntl(in_fd, F_GETFL) | O_NONBLOCK);
+    fcntl(out_fd, F_SETFL, fcntl(out_fd, F_GETFL) | O_NONBLOCK);
+    fcntl(err_fd, F_SETFL, fcntl(err_fd, F_GETFL) | O_NONBLOCK);
+
+    const long long start_ms = nowMs();
+    long long deadline = start_ms + (plan.timeout_ms > 0 ? plan.timeout_ms : 1000);
+    std::deque<json> msgs;
+    std::string linebuf, stderr_buf;
+    bool out_eof = false, err_eof = false;
+
+    auto readMore = [&](int wait_ms) {
+        struct pollfd fds[2];
+        int nf = 0, oi = -1, ei = -1;
+        if (!out_eof && out_fd >= 0) {
+            fds[nf].fd = out_fd;
+            fds[nf].events = POLLIN | POLLHUP | POLLERR;
+            fds[nf].revents = 0;
+            oi = nf++;
+        }
+        if (!err_eof && err_fd >= 0) {
+            fds[nf].fd = err_fd;
+            fds[nf].events = POLLIN | POLLHUP | POLLERR;
+            fds[nf].revents = 0;
+            ei = nf++;
+        }
+        if (nf == 0) {
+            usleep(20000);
+            return;
+        }
+        int pr = poll(fds, nf, wait_ms);
+        if (pr <= 0) return;
+        char buf[8192];
+        if (oi >= 0 && (fds[oi].revents & (POLLIN | POLLHUP | POLLERR))) {
+            while (true) {
+                ssize_t n = read(out_fd, buf, sizeof buf);
+                if (n > 0) {
+                    if (ctrl) ctrl->feed(buf, (size_t)n);
+                    linebuf.append(buf, (size_t)n);
+                    size_t pos;
+                    while ((pos = linebuf.find('\n')) != std::string::npos) {
+                        std::string line = trimCopy(linebuf.substr(0, pos));
+                        linebuf.erase(0, pos + 1);
+                        if (line.empty()) continue;
+                        json j = json::parse(line, nullptr, false);
+                        if (!j.is_discarded() && j.is_object()) msgs.push_back(j);
+                    }
+                } else if (n == 0) {
+                    out_eof = true;
+                    break;
+                } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    break;
+                } else if (errno == EINTR) {
+                    continue;
+                } else {
+                    out_eof = true;
+                    break;
+                }
+            }
+        }
+        if (ei >= 0 && (fds[ei].revents & (POLLIN | POLLHUP | POLLERR))) {
+            while (true) {
+                ssize_t n = read(err_fd, buf, sizeof buf);
+                if (n > 0) {
+                    if (ctrl) ctrl->feed(buf, (size_t)n);
+                    stderr_buf.append(buf, (size_t)n);
+                    if (stderr_buf.size() > 8192) stderr_buf.erase(0, stderr_buf.size() - 8192);
+                } else if (n == 0) {
+                    err_eof = true;
+                    break;
+                } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    break;
+                } else if (errno == EINTR) {
+                    continue;
+                } else {
+                    err_eof = true;
+                    break;
+                }
+            }
+        }
+    };
+
+    auto takeMsg = [&](json& out, std::string& e) -> bool {
+        while (msgs.empty()) {
+            if (ctrl && ctrl->cancel.load()) {
+                res.cancelled = true;
+                e = "任务已取消";
+                return false;
+            }
+            long long now = nowMs();
+            if (now >= deadline) {
+                res.timed_out = true;
+                e = "执行超时（" + std::to_string(plan.timeout_ms) + " ms）";
+                return false;
+            }
+            int wait_ms = (int)std::min<long long>(deadline - now, 100);
+            readMore(wait_ms);
+            if (msgs.empty() && out_eof) {
+                readMore(0);
+                if (msgs.empty()) {
+                    std::string tail = clampUtf8(trimCopy(stderr_buf), 500);
+                    e = tail.empty() ? "dsh 进程提前退出" : "dsh 进程提前退出：" + tail;
+                    return false;
+                }
+            }
+        }
+        out = msgs.front();
+        msgs.pop_front();
+        return true;
+    };
+
+    auto writeText = [&](const std::string& s, std::string& e) -> bool {
+        size_t off = 0;
+        while (off < s.size()) {
+            if (ctrl && ctrl->cancel.load()) {
+                res.cancelled = true;
+                e = "任务已取消";
+                return false;
+            }
+            if (nowMs() >= deadline) {
+                res.timed_out = true;
+                e = "执行超时（" + std::to_string(plan.timeout_ms) + " ms）";
+                return false;
+            }
+            ssize_t n = write(in_fd, s.data() + off, s.size() - off);
+            if (n > 0) {
+                off += (size_t)n;
+                continue;
+            }
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                struct pollfd pf;
+                pf.fd = in_fd;
+                pf.events = POLLOUT;
+                pf.revents = 0;
+                poll(&pf, 1, 100);
+                continue;
+            }
+            e = std::string("写入 dsh 失败: ") + strerror(errno);
+            return false;
+        }
+        return true;
+    };
+
+    auto sendReq = [&](long long id, const char* method, const json& params, std::string& e) -> bool {
+        json req;
+        req["jsonrpc"] = "2.0";
+        req["id"] = id;
+        req["method"] = method;
+        if (!params.is_null()) req["params"] = params;
+        return writeText(req.dump() + "\n", e);
+    };
+
+    auto waitResp = [&](long long id, json& resp, std::string& e) -> bool {
+        std::vector<json> def;
+        while (true) {
+            json m;
+            if (!takeMsg(m, e)) return false;
+            if (m.contains("id") && m["id"].is_number() && (long long)m["id"].get<double>() == id) {
+                resp = m;
+                for (auto it = def.rbegin(); it != def.rend(); ++it) msgs.push_front(*it);
+                return true;
+            }
+            def.push_back(m);
+        }
+    };
+
+    auto rpcError = [](const json& resp) -> std::string {
+        if (!resp.is_object() || !resp.contains("error")) return std::string();
+        const json& er = resp["error"];
+        if (er.is_string()) return er.get<std::string>();
+        if (er.is_object()) {
+            std::string m = er.contains("message") && er["message"].is_string()
+                                ? er["message"].get<std::string>() : std::string();
+            if (m.empty()) return er.dump();
+            return m;
+        }
+        return er.dump();
+    };
+
+    auto failFast = [&]() -> DshSdkRunResult {
+        hardStop();
+        return res;
+    };
+
+    std::string e;
+    json resp;
+
+    // 1) initialize：进程级 SDK 握手（cwd 为本次会话工作目录）。
+    json init_params;
+    init_params["cwd"] = plan.run_workdir.empty() ? std::string("/") : plan.run_workdir;
+    init_params["provider"] = "deepseek-official";
+    init_params["model"] = plan.model.empty() ? std::string("deepseek-flash") : plan.model;
+    if (!sendReq(1, "initialize", init_params, e) || !waitResp(1, resp, e)) {
+        if (!res.cancelled && !res.timed_out) res.error = e;
+        return failFast();
+    }
+    if (!rpcError(resp).empty()) {
+        res.error = "dsh initialize 失败：" + rpcError(resp);
+        return failFast();
+    }
+
+    // 2) 新会话由客户端生成 session id；续聊先 session/resume 恢复已有日志。
+    std::string sid = plan.session_id;
+    const bool resumed = !sid.empty();
+    if (resumed) {
+        json rp;
+        rp["sessionId"] = sid;
+        if (!plan.aeff.permission_mode.empty()) rp["permissionMode"] = plan.aeff.permission_mode;
+        if (!sendReq(2, "session/resume", rp, e) || !waitResp(2, resp, e)) {
+            if (!res.cancelled && !res.timed_out) res.error = e;
+            return failFast();
+        }
+        if (!rpcError(resp).empty()) {
+            res.error = "dsh 恢复会话失败：" + rpcError(resp);
+            return failFast();
+        }
+    } else {
+        std::random_device rd;
+        char hex[33];
+        for (int i = 0; i < 16; ++i) snprintf(hex + i * 2, 3, "%02x", (unsigned)(rd() & 0xff));
+        hex[32] = '\0';
+        sid = std::string("session-") + hex;
+    }
+
+    // 3) session/query 提交提示词（返回 messageId 后事件异步流式推送）。
+    json qp;
+    qp["sessionId"] = sid;
+    json blocks = json::array();
+    json text_block;
+    text_block["type"] = "text";
+    text_block["text"] = plan.prompt;
+    blocks.push_back(text_block);
+    qp["contentBlocks"] = blocks;
+    if (!sendReq(3, "session/query", qp, e) || !waitResp(3, resp, e)) {
+        if (!res.cancelled && !res.timed_out) res.error = e;
+        return failFast();
+    }
+    if (!rpcError(resp).empty()) {
+        res.error = "dsh 提交提示词失败：" + rpcError(resp);
+        return failFast();
+    }
+    std::string command_id;
+    if (resp.contains("result") && resp["result"].is_object() &&
+        resp["result"].value("kind", std::string()) == "command") {
+        command_id = resp["result"].contains("execution") ? resp["result"]["execution"].dump() : "1";
+    }
+
+    // 4) 折叠 session.event：取最终 assistant/message 文本；turn/end 判定完成或失败；session.status idle 结束。
+    std::string last_text, all_text, turn_kind, turn_error, query_completed_text;
+    bool command_done = false;
+    bool idle = false;
+    while (true) {
+        json m;
+        if (!takeMsg(m, e)) {
+            if (!res.cancelled && !res.timed_out) res.error = e;
+            return failFast();
+        }
+        std::string method = m.value("method", std::string());
+        if (method == "session.status") {
+            if (m.contains("params") && m["params"].is_object()) {
+                const json& pr = m["params"];
+                if (pr.value("sessionId", std::string()) == sid &&
+                    pr.value("status", std::string()) == "idle") {
+                    idle = true;
+                    break;
+                }
+            }
+        } else if (method == "session.query.completed") {
+            if (m.contains("params") && m["params"].is_object()) {
+                const json& pr = m["params"];
+                if (pr.value("sessionId", std::string()) == sid) {
+                    command_done = true;
+                    query_completed_text = pr.value("finalResponse", std::string());
+                    if (!command_id.empty()) break;
+                }
+            }
+        } else if (method == "session.event") {
+            if (!m.contains("params") || !m["params"].is_object()) continue;
+            const json& pr = m["params"];
+            if (pr.value("sessionId", std::string()) != sid) continue;
+            if (!pr.contains("event") || !pr["event"].is_object()) continue;
+            const json& ev = pr["event"];
+            std::string et = ev.value("type", std::string());
+            const json* data = (ev.contains("data") && ev["data"].is_object()) ? &ev["data"] : nullptr;
+            if (et == "assistant/message" && data) {
+                std::string txt;
+                if (data->contains("message") && (*data)["message"].is_object()) {
+                    const json& msg = (*data)["message"];
+                    if (msg.contains("content")) {
+                        const json& c = msg["content"];
+                        if (c.is_string()) {
+                            txt = c.get<std::string>();
+                        } else if (c.is_array()) {
+                            for (const auto& b : c) {
+                                if (b.is_object() && b.value("type", std::string()) == "text" &&
+                                    b.contains("text") && b["text"].is_string())
+                                    txt += b["text"].get<std::string>();
+                            }
+                        }
+                    }
+                }
+                if (!txt.empty()) {
+                    last_text = txt;
+                    if (!all_text.empty()) all_text += "\n";
+                    all_text += txt;
+                }
+            } else if (et == "turn/end" && data) {
+                if (data->contains("reason") && (*data)["reason"].is_object()) {
+                    const json& reason = (*data)["reason"];
+                    turn_kind = reason.value("kind", std::string());
+                    if (reason.contains("error")) {
+                        const json& er = reason["error"];
+                        if (er.is_string()) turn_error = er.get<std::string>();
+                        else if (er.is_object()) {
+                            turn_error = er.contains("message") && er["message"].is_string()
+                                             ? er["message"].get<std::string>() : std::string();
+                            if (turn_error.empty()) turn_error = er.dump();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (void)idle;
+
+    std::string reply;
+    if (!command_id.empty() && !query_completed_text.empty()) reply = query_completed_text;
+    else reply = !last_text.empty() ? last_text : all_text;
+    if (turn_kind == "error") {
+        res.error = turn_error.empty() ? "dsh 执行失败（error）" : turn_error;
+        return failFast();
+    }
+    if (turn_kind == "blocked") {
+        res.error = "dsh 执行被阻止（blocked）";
+        return failFast();
+    }
+    if (turn_kind == "aborted") {
+        res.error = turn_error.empty() ? "dsh 执行被中止（aborted）" : turn_error;
+        return failFast();
+    }
+    if (turn_kind == "interrupted" || turn_kind == "forked") {
+        res.error = "dsh 执行未正常完成（" + turn_kind + "）";
+        return failFast();
+    }
+    if (trimCopy(reply).empty()) {
+        res.error = turn_kind == "max-tokens" ? "dsh 达到 token 上限且没有返回内容"
+                                               : (command_done ? "CLI 没有返回内容" : "dsh 没有返回内容");
+        return failFast();
+    }
+    reply = trimCopy(reply);
+    res.ok = true;
+    res.reply = reply;
+    res.session_id = sid;
+
+    // 5) shutdown 并回收进程；收尾阶段的异常不覆盖已拿到的回复。
+    std::string se;
+    json sresp;
+    long long keep_deadline = deadline;
+    deadline = std::min(deadline, nowMs() + 3000);
+    bool shut_sent = sendReq(4, "shutdown", json(), se);
+    if (shut_sent) waitResp(4, sresp, se);
+    deadline = keep_deadline;
+    if (in_fd >= 0) { close(in_fd); in_fd = -1; }
+    if (out_fd >= 0) { close(out_fd); out_fd = -1; }
+    if (err_fd >= 0) { close(err_fd); err_fd = -1; }
+    if (!reaped && pid > 0) {
+        long long end = nowMs() + 1500;
+        while (nowMs() < end) {
+            pid_t w = waitpid(pid, &status, WNOHANG);
+            if (w == pid || w < 0) {
+                reaped = true;
+                break;
+            }
+            usleep(20000);
+        }
+        if (!reaped) {
+            kill(-pid, SIGKILL);
+            kill(pid, SIGKILL);
+            int st = 0;
+            while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+            }
+            status = st;
+            reaped = true;
+        }
+    }
+    if (reaped) {
+        if (WIFEXITED(status)) res.exit_code = WEXITSTATUS(status);
+        else if (WIFSIGNALED(status)) res.exit_code = 128 + WTERMSIG(status);
+    }
+    return res;
 }
 
 struct RunOutcome {
@@ -4052,15 +4687,32 @@ RunOutcome executeRunPlan(const RunPlan& plan, RunCtrl* ctrl) {
     int code = -1;
     bool tout = false, trunc_out = false;
     long long t0 = nowMs();
-    bool ok = runProcess(plan.resolved, plan.args, plan.env, plan.run_workdir, plan.timeout_ms,
-                         out, errout, code, tout, trunc_out, rerr, ctrl);
-    long long elapsed = nowMs() - t0;
-
+    bool ok = false;
     std::string reply, parsed_sid, out_err;
     bool parsed = false;
-    if (plan.agent == "deepseek") parsed = parseDshJsonOutput(out, reply, parsed_sid);
-    else if (plan.agent == "codebuddy") parsed = parseCodebuddyJsonOutput(out, reply, parsed_sid, out_err);
-    else if (plan.agent == "kimi") parsed = parseKimiJsonOutput(out, reply, parsed_sid, out_err);
+    if (plan.dsh_sdk) {
+        DshSdkRunResult r = runDshSdk(plan, ctrl);
+        if (!plan.dsh_patch_path.empty()) unlink(plan.dsh_patch_path.c_str());
+        if (!r.ok) {
+            res.cancelled = r.cancelled;
+            res.timed_out = r.timed_out;
+            res.error = r.error.empty() ? "dsh 执行失败" : r.error;
+            return res;
+        }
+        ok = true;
+        code = r.exit_code;
+        out = r.reply;
+        reply = r.reply;
+        parsed_sid = r.session_id;
+        parsed = true;
+    } else {
+        ok = runProcess(plan.resolved, plan.args, plan.env, plan.run_workdir, plan.timeout_ms,
+                        out, errout, code, tout, trunc_out, rerr, ctrl);
+        if (plan.agent == "deepseek") parsed = parseDshJsonOutput(out, reply, parsed_sid);
+        else if (plan.agent == "codebuddy") parsed = parseCodebuddyJsonOutput(out, reply, parsed_sid, out_err);
+        else if (plan.agent == "kimi") parsed = parseKimiJsonOutput(out, reply, parsed_sid, out_err);
+    }
+    long long elapsed = nowMs() - t0;
     if (!ok) {
         if (ctrl && ctrl->cancelled.load()) {
             res.cancelled = true;
@@ -4165,6 +4817,7 @@ struct AsyncJob {
     std::string agent;
     std::string model;
     std::string mode;
+    std::string permission_mode;
     long long started_ms = 0;
     long long updated_ms = 0;
     long long finished_ms = 0;
@@ -4202,6 +4855,7 @@ json jobSnapshot(const std::shared_ptr<AsyncJob>& j, bool full) {
     d["agent"] = j->agent;
     d["model"] = j->model;
     d["mode"] = j->mode;
+    d["permission_mode"] = j->permission_mode;
     d["state"] = j->state;
     d["phase"] = j->phase;
     d["started_ms"] = j->started_ms;
@@ -4321,6 +4975,7 @@ json doJobStart(const json& p) {
         job->agent = plan.agent;
         job->model = plan.model;
         job->mode = plan.mode;
+        job->permission_mode = plan.aeff.permission_mode;
         job->started_ms = now;
         job->updated_ms = now;
         job->timeout_ms = plan.timeout_ms;

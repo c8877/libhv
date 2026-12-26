@@ -89,7 +89,7 @@ rtunnel-agent 插件宿主 → coding-agent 插件（1.4.0）
 
 | op | write | timeout_ms（声明） | 参数 | 返回 / 说明 |
 |---|---|---|---|---|
-| `job_start` | 是 | 10000 | 同 `run` 的 prompt/agent/model/session_id/reasoning_effort/permission_mode/timeout_ms，另加可选 `request_id`（≤128） | 立即返回 `{job_id, state:"running", started_ms, timeout_ms, agent, model}`；参数校验同步完成（缺 prompt/未知 agent/命令不可执行等直接失败，不创建任务） |
+| `job_start` | 是 | 10000 | 同 `run` 的 prompt/agent/model/session_id/reasoning_effort/mode/permission_mode/timeout_ms，另加可选 `request_id`（≤128） | 立即返回 `{job_id, state:"running", started_ms, timeout_ms, agent, model, mode, permission_mode}`；参数校验同步完成（缺 prompt/未知 agent/命令不可执行等直接失败，不创建任务） |
 | `job_get` | 是（保护编程输出） | 10000 | `id`（或 `job_id`） | 返回任务快照；不存在/过期返回 `ok:false`（错误含“任务不存在或已过期”） |
 | `job_list` | 是（保护编程输出） | 10000 | `active_only`（可选 bool） | 返回最近/进行中任务快照数组（进行中优先，最多 64 条；`reply/text` 等大字段省略） |
 | `job_cancel` | 是 | 10000 | `id`（或 `job_id`） | 设置取消标记并终止子进程组；立即返回快照（`cancel_requested:true`），线程在 100ms 内收尾并置 `state:"cancelled"` |

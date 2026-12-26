@@ -35,10 +35,83 @@ if '--version' in args or '-V' in args:
     print('codebuddy-code 9.9.9')
     sys.exit(0)
 log = os.environ.get('FAKE_CLI_LOG')
+if '--profile' in args and 'sdk-preset' in args:
+    patch_text = ''
+    if '--patch' in args:
+        try:
+            patch_text = open(args[args.index('--patch') + 1], encoding='utf-8').read()
+        except Exception:
+            patch_text = ''
+    info = {'sdk': True, 'args': args, 'patch': patch_text,
+            'dsh_permission_mode': os.environ.get('DSH_PERMISSION_MODE'),
+            'resume': None, 'initialize': None, 'queries': []}
+    def flush_log():
+        if not log:
+            return
+        try:
+            with open(log, 'a') as lf:
+                print(json.dumps(info, ensure_ascii=False), file=lf)
+        except Exception:
+            pass
+    sid = 'session-fake'
+    for raw in sys.stdin:
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            msg = json.loads(raw)
+        except Exception:
+            continue
+        mid = msg.get('id')
+        method = msg.get('method') or ''
+        params = msg.get('params') or {}
+        if method == 'initialize':
+            info['initialize'] = params
+            print(json.dumps({'jsonrpc': '2.0', 'id': mid,
+                              'result': {'serverInfo': {'name': 'deepseek-harness-sdk-runtime',
+                                                        'version': '0.0.1'}}}), flush=True)
+        elif method == 'session/resume':
+            info['resume'] = params
+            sid = params.get('sessionId') or sid
+            print(json.dumps({'jsonrpc': '2.0', 'id': mid, 'result': {}}), flush=True)
+        elif method == 'session/query':
+            sid = params.get('sessionId') or sid
+            blocks = params.get('contentBlocks') or []
+            text = ''.join(b.get('text', '') for b in blocks if isinstance(b, dict))
+            info['queries'].append(text)
+            print(json.dumps({'jsonrpc': '2.0', 'id': mid,
+                              'result': {'kind': 'prompt', 'messageId': 'msg-1'}}), flush=True)
+            if 'async-e2e:' in text:
+                try:
+                    secs = int(text.split('async-e2e:', 1)[1].strip().split('"')[0].strip())
+                    for i in range(secs):
+                        print('async working %d' % i, file=sys.stderr, flush=True)
+                        time.sleep(1)
+                except Exception:
+                    pass
+            reply = 'ECHO:' + text
+            print(json.dumps({'jsonrpc': '2.0', 'method': 'session.event',
+                              'params': {'sessionId': sid, 'event': {
+                                  'type': 'assistant/message',
+                                  'data': {'message': {'content': [{'type': 'text', 'text': reply}]}}}}}), flush=True)
+            print(json.dumps({'jsonrpc': '2.0', 'method': 'session.event',
+                              'params': {'sessionId': sid, 'event': {
+                                  'type': 'turn/end', 'data': {'reason': {'kind': 'completed'}}}}}), flush=True)
+            print(json.dumps({'jsonrpc': '2.0', 'method': 'session.status',
+                              'params': {'sessionId': sid, 'status': 'idle'}}), flush=True)
+        elif method == 'shutdown':
+            print(json.dumps({'jsonrpc': '2.0', 'id': mid, 'result': {}}), flush=True)
+            flush_log()
+            sys.exit(0)
+        else:
+            print(json.dumps({'jsonrpc': '2.0', 'id': mid, 'result': {}}), flush=True)
+    flush_log()
+    sys.exit(0)
 if log:
     try:
         with open(log, 'a') as f:
-            f.write(json.dumps({'args': args, 'dsh_permission_mode': os.environ.get('DSH_PERMISSION_MODE')}) + '\n')
+            f.write(json.dumps({'args': args, 'dsh_permission_mode': os.environ.get('DSH_PERMISSION_MODE'),
+                                'codebuddy_code_mode': os.environ.get('CODEBUDDY_CODE_MODE_ENABLED')}) + '\n')
     except Exception:
         pass
 prompt = args[-1] if args else ''
@@ -420,26 +493,51 @@ def main():
               set(_pvals("kimi")) >= {"yolo", "auto", "plan"} and
               set(_pvals("deepseek")) >= {"read-only", "workspace-write", "danger-full-access"},
               (_pvals("codebuddy"), _pvals("kimi"), _pvals("deepseek")))
+        def _mvals(agent):
+            return [p.get("value") for p in (tags.get(agent, {}).get("modes") or [])
+                    if isinstance(p, dict)]
+        check("targets working modes pass through",
+              set(_mvals("codebuddy")) >= {"cli", "ptc", "minimal", "create"} and
+              set(_mvals("deepseek")) >= {"standard", "chat", "ptc", "minimal", "cordis"} and
+              _mvals("kimi") == [],
+              (_mvals("codebuddy"), _mvals("kimi"), _mvals("deepseek")))
 
         # 2.1) 目标配置按账号保存（user_prefs: plugin_ide_target）
         st, js = adm.raw("GET", "/api/v1/plugin-ide/target")
         tinit = (js or {}).get("data") or {}
         check("target prefs get shape",
               st == 200 and isinstance(tinit.get("devid"), str) and
-              isinstance(tinit.get("agent"), str) and isinstance(tinit.get("model"), str),
+              isinstance(tinit.get("agent"), str) and isinstance(tinit.get("model"), str) and
+              isinstance(tinit.get("permission_mode"), str),
               (st, str(js)[:200]))
         st, js = adm.raw("PUT", "/api/v1/plugin-ide/target",
                          {"devid": "dev1", "agent": "deepseek", "model": "deepseek-v4-pro",
-                          "mode": "workspace-write"})
+                          "mode": "ptc", "permission_mode": "workspace-write"})
         tp = (js or {}).get("data") or {}
         check("target prefs save",
               st == 200 and tp.get("devid") == "dev1" and tp.get("agent") == "deepseek" and
-              tp.get("model") == "deepseek-v4-pro" and tp.get("mode") == "workspace-write", (st, str(js)[:200]))
+              tp.get("model") == "deepseek-v4-pro" and tp.get("mode") == "ptc" and
+              tp.get("permission_mode") == "workspace-write", (st, str(js)[:200]))
         st, js = adm.raw("GET", "/api/v1/plugin-ide/target")
         check("target prefs get",
               st == 200 and ((js or {}).get("data") or {}).get("devid") == "dev1" and
               ((js or {}).get("data") or {}).get("model") == "deepseek-v4-pro" and
-              ((js or {}).get("data") or {}).get("mode") == "workspace-write", (st, str(js)[:200]))
+              ((js or {}).get("data") or {}).get("mode") == "ptc" and
+              ((js or {}).get("data") or {}).get("permission_mode") == "workspace-write",
+              (st, str(js)[:200]))
+        # 旧版本把权限值存在 mode 里：读取时自动迁移到 permission_mode 并清空 mode
+        st, js = adm.raw("PUT", "/api/v1/plugin-ide/target",
+                         {"devid": "dev1", "agent": "deepseek", "model": "deepseek-v4-pro",
+                          "mode": "workspace-write"})
+        legacy = (js or {}).get("data") or {}
+        check("target prefs legacy mode migrates to permission_mode",
+              st == 200 and legacy.get("mode") == "" and
+              legacy.get("permission_mode") == "workspace-write", (st, str(js)[:200]))
+        st, js = adm.raw("GET", "/api/v1/plugin-ide/target")
+        check("target prefs legacy migration persisted",
+              st == 200 and ((js or {}).get("data") or {}).get("mode") == "" and
+              ((js or {}).get("data") or {}).get("permission_mode") == "workspace-write",
+              (st, str(js)[:200]))
         st, created_other = adm.raw("POST", "/api/v1/users", {
             "username": "ide-other", "password": "ideother1", "role": "manager"})
         check("create isolation account", st == 200, (st, str(created_other)[:200]))
@@ -456,7 +554,8 @@ def main():
         tpc = (js or {}).get("data") or {}
         check("target prefs clear",
               st == 200 and tpc.get("devid") == "" and tpc.get("agent") == "" and
-              tpc.get("model") == "" and tpc.get("mode") == "", (st, str(js)[:200]))
+              tpc.get("model") == "" and tpc.get("mode") == "" and
+              tpc.get("permission_mode") == "", (st, str(js)[:200]))
         st, js = adm.raw("GET", "/api/v1/plugin-ide/target")
         check("target prefs cleared get",
               st == 200 and ((js or {}).get("data") or {}).get("devid") == "", (st, str(js)[:200]))
@@ -465,7 +564,7 @@ def main():
         st, js = adm.raw("POST", "/api/v1/plugin-ide/ai", {
             "mode": "generate", "intent": "做一个演示日志插件", "kind": "agent",
             "devid": "dev1", "agent": "codebuddy", "model": "e2e-model",
-            "target": {"mode": "acceptEdits"},
+            "target": {"mode": "create", "permission_mode": "acceptEdits"},
         })
         ad = (js or {}).get("data", {})
         check("IDE AI via device agent", st == 200 and (js or {}).get("ok") is True and
@@ -486,27 +585,57 @@ def main():
             args_text = ""
         check("device agent got model args", "--model" in args_text and "e2e-model" in args_text,
               args_text[-300:])
-        check("device agent got mode permission args",
+        check("device agent got independent mode and permission args",
+              "--tool-mode" in args_text and "create" in args_text and
               "--permission-mode" in args_text and "acceptEdits" in args_text, args_text[-500:])
-        for ag, mode, expected_flag, expected_env in (
-            ("kimi", "plan", "--plan", None), ("deepseek", "workspace-write", None, "workspace-write"),
+        for ag, perm, expected_flag, expected_env, expected_mode in (
+            ("kimi", "plan", "--plan", None, ""),
+            ("deepseek", "workspace-write", None, "workspace-write", "standard"),
         ):
             st, r = call_plugin(adm, "dev1", True, "coding-agent", "run", {
-                "prompt": "permission mapping " + ag, "agent": ag, "mode": mode,
+                "prompt": "permission mapping " + ag, "agent": ag, "permission_mode": perm,
             })
             with open(cli_log) as f:
                 launch = json.loads(list(f)[-1])
             check("device CLI permission mapping " + ag, st == 200 and r.get("ok") is True and
-                  (r.get("data") or {}).get("permission_mode") == mode and
+                  (r.get("data") or {}).get("permission_mode") == perm and
+                  (r.get("data") or {}).get("mode") == expected_mode and
                   (expected_flag is None or expected_flag in launch["args"]) and
                   (expected_env is None or launch["dsh_permission_mode"] == expected_env),
                   (st, str(r)[:260], launch))
-        st, r = call_plugin(adm, "dev1", True, "coding-agent", "job_start", {
-            "prompt": "conflicting permission modes", "agent": "codebuddy", "mode": "plan",
-            "permission_mode": "acceptEdits",
+            if ag == "deepseek":
+                check("deepseek sdk uses default working mode patch",
+                      launch.get("sdk") is True and 'default: "standard"' in (launch.get("patch") or "") and
+                      launch.get("initialize", {}).get("model") == "deepseek-flash",
+                      launch)
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "run", {
+            "prompt": "deepseek separate mode and permission", "agent": "deepseek",
+            "mode": "ptc", "permission_mode": "read-only",
         })
-        check("device rejects conflicting permission modes", st == 200 and r.get("ok") is False and
-              "不能同时指定不同值" in r.get("error", ""), (st, r))
+        dd = (r.get("data") or {}) if isinstance(r, dict) else {}
+        with open(cli_log) as f:
+            launch = json.loads(list(f)[-1])
+        check("device deepseek independent mode and permission",
+              st == 200 and r.get("ok") is True and dd.get("mode") == "ptc" and
+              dd.get("permission_mode") == "read-only" and launch.get("sdk") is True and
+              'default: "ptc"' in (launch.get("patch") or "") and
+              launch.get("dsh_permission_mode") == "read-only" and
+              any("deepseek separate mode and permission" in q for q in (launch.get("queries") or [])),
+              (st, str(r)[:260], launch))
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "run", {
+            "prompt": "codebuddy separate mode and permission", "agent": "codebuddy",
+            "mode": "ptc", "permission_mode": "acceptEdits", "model": "e2e-model",
+        })
+        cb = (r.get("data") or {}) if isinstance(r, dict) else {}
+        with open(cli_log) as f:
+            launch = json.loads(list(f)[-1])
+        args_list = launch.get("args") or []
+        check("device codebuddy independent mode and permission",
+              st == 200 and r.get("ok") is True and cb.get("mode") == "ptc" and
+              cb.get("permission_mode") == "acceptEdits" and
+              "--tool-mode" in args_list and "ptc" in args_list and
+              "--permission-mode" in args_list and "acceptEdits" in args_list and
+              launch.get("codebuddy_code_mode") == "1", (st, str(r)[:260], launch))
         st, js = adm.raw("POST", "/api/v1/plugin-ide/ai", {
             "mode": "generate", "intent": "缺 agent", "devid": "dev1",
         })
@@ -653,7 +782,7 @@ def main():
         check("project created", st == 200 and pid, (st, str(js)[:240]))
         st, js = adm.raw("POST", "/api/v1/plugin-ide/projects/%s/pipeline" % pid, {
             "intent": "生成一个演示 about 操作插件", "devid": "dev1", "agent": "codebuddy",
-            "model": "e2e-model", "mode": "dontAsk",
+            "model": "e2e-model", "mode": "create", "permission_mode": "dontAsk",
             "arch": "all", "max_fix": 2, "verify_ai": False, "publish": False, "deploy": False,
         })
         job_id = ((js or {}).get("data") or {}).get("job_id")
@@ -662,14 +791,17 @@ def main():
               {"generate", "skeleton", "develop", "verify", "compile", "package"},
               (st, str(js)[:300]))
         job = wait_pipeline(adm, job_id)
-        check("pipeline target restores mode", job.get("target", {}).get("mode") == "dontAsk",
+        check("pipeline target restores mode and permission",
+              job.get("target", {}).get("mode") == "create" and
+              job.get("target", {}).get("permission_mode") == "dontAsk",
               str(job.get("target"))[:240])
         check("pipeline succeeded", job.get("status") == "succeeded", str(job)[:500])
         try:
             cli_args = open(cli_log).read()
         except Exception:
             cli_args = ""
-        check("pipeline device job_start receives mode",
+        check("pipeline device job_start receives mode and permission",
+              "--tool-mode" in cli_args and "create" in cli_args and
               "--permission-mode" in cli_args and "dontAsk" in cli_args, cli_args[-500:])
         check("pipeline compile stage", stage_of(job, "compile").get("status") == "succeeded" and
               (stage_of(job, "compile").get("detail") or {}).get("ok") is True,
@@ -689,9 +821,10 @@ def main():
         started = next((e for e in events if e.get("kind") == "pipeline.start"), {})
         est, er = adm.raw("GET", "/api/v1/plugin-ide/projects/%s/events/%s" % (pid, started.get("id", 0)))
         replay_detail = ((er or {}).get("data") or {}).get("detail") or {}
-        check("pipeline replay records submitted permission mode", est == 200 and
-              replay_detail.get("permission_mode") == "dontAsk" and replay_detail.get("job_id") == job_id,
-              replay_detail)
+        check("pipeline replay records submitted mode and permission", est == 200 and
+              replay_detail.get("mode") == "create" and
+              replay_detail.get("permission_mode") == "dontAsk" and
+              replay_detail.get("job_id") == job_id, replay_detail)
         snapshots = {}
         for event in events:
             if not event.get("has_snapshot"):
@@ -895,7 +1028,8 @@ def main():
             started = time.monotonic()
             st, js = adm.raw("POST", "/api/v1/plugin-ide/projects/%s/pipeline" % project, {
                 "intent": "async-e2e:%d" % seconds, "devid": devid, "agent": "codebuddy",
-                "stages": ["generate"], "target": {"timeout_ms": 180000, "mode": "plan"},
+                "stages": ["generate"],
+                "target": {"timeout_ms": 180000, "mode": "ptc", "permission_mode": "plan"},
             })
             elapsed = time.monotonic() - started
             jid = (js.get("data") or {}).get("job_id")
@@ -944,7 +1078,8 @@ def main():
         device_job = (progress[1].get("progress") or {}).get("device_job_id")
         check("async resumes same device job after relay restart", device_job and
               (resumed.get("progress") or {}).get("device_job_id") == device_job and
-              (resumed.get("target") or {}).get("mode") == "plan", resumed)
+              (resumed.get("target") or {}).get("mode") == "ptc" and
+              (resumed.get("target") or {}).get("permission_mode") == "plan", resumed)
         started = time.monotonic()
         st, js = adm.raw("POST", "/api/v1/plugin-ide/pipeline/%s/cancel" % jobs[1], {})
         check("async cancel returns under 1s", st == 200 and time.monotonic() - started < 1, (st, js))
@@ -954,7 +1089,9 @@ def main():
         device_jobs = (js.get("data") or {}).get("items") or []
         device_cancelled = next((j for j in device_jobs if j.get("id") == device_job), {})
         check("async cancellation stops device job", st == 200 and
-              device_cancelled.get("state") == "cancelled" and device_cancelled.get("mode") == "plan",
+              device_cancelled.get("state") == "cancelled" and
+              device_cancelled.get("mode") == "ptc" and
+              device_cancelled.get("permission_mode") == "plan",
               (st, device_cancelled, js.get("error")))
         completed = wait_pipeline(adm, jobs[0], timeout=long_seconds + 25)
         check("async completion survives relay restart", completed.get("status") == "succeeded", completed)

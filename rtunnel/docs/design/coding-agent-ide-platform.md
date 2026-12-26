@@ -108,6 +108,7 @@ rtunnel-agent 插件宿主 → coding-agent 插件
       "base_url": "https://api.example.com/v1",
       "reasoning_effort": "high",
       "context_window": "400k",
+      "mode": "cli",
       "permission_mode": "acceptEdits",
       "env": {"PATH": "..."},
       "workdir": "/tmp",
@@ -127,11 +128,15 @@ rtunnel-agent 插件宿主 → coding-agent 插件
 - 新增字段均可选：`npm_package`（≤200）、`npm_bin`（≤100）、`install_command`（≤1000，可含
   `{prefix}`、`{version}`、`{package}` 占位）、`managed`、`installed_version`、`installed_path`、
   `installed_at`。`config_set` 可修改 `npm_package/npm_bin/install_command`，安装状态只由 install/update 写。
-- 模型配置字段：`api_key`/`base_url`/`reasoning_effort`/`context_window`/`permission_mode`（均可选，`api_key` 不回显、`config_get` 只返回 `api_key_status`）。
-  codebuddy 运行时写入 `CODEBUDDY_API_KEY/CODEBUDDY_BASE_URL` 与 `--model/--effort/--context-window/--permission-mode`；
+- 模型配置字段：`api_key`/`base_url`/`reasoning_effort`/`context_window`/`mode`/`permission_mode`（均可选，`api_key` 不回显、`config_get` 只返回 `api_key_status`）。
+  **工作模式 `mode` 与执行权限 `permission_mode` 是两个独立维度**：前者决定 Agent 组合（工具/系统提示词/工作流，如 DeepSeek `standard` 33 工具直调 vs `ptc` 仅 `run_code`，CodeBuddy `cli/ptc/minimal/create`，Kimi 无预设），
+  后者只决定沙箱/审批（CodeBuddy `--permission-mode`/`-y`、Kimi `-y/--auto/--plan`、DSH `DSH_PERMISSION_MODE`）；两者可同时指定任意组合，互不别名。
+  codebuddy 运行时写入 `CODEBUDDY_API_KEY/CODEBUDDY_BASE_URL` 与 `--model/--effort/--context-window/--tool-mode/--permission-mode`（`ptc`/`minimal` 额外设置 `CODEBUDDY_CODE_MODE_ENABLED=1`，模型未声明 `code_mode` 时 CLI 回退标准模式）；
   kimi 填了 API Key/Base URL/推理强度时在 `<data>/agents/kimi/home/config.toml` 生成隔离配置（`KIMI_CODE_HOME`）并追加 `-y/--auto/--plan`；
-  dsh 写入 `DEEPSEEK_API_KEY/DEEPSEEK_BASE_URL/DSH_PERMISSION_MODE`，隔离 `DSH_HOME`，模型与推理强度写 `--patch` 的 `agent-default-model`；
-  默认参数改为 `--profile headless {prompt}`（v2 旧默认加载时自动迁移，不动用户自定义参数）。
+  dsh 写入 `DEEPSEEK_API_KEY/DEEPSEEK_BASE_URL/DSH_PERMISSION_MODE`，隔离 `DSH_HOME`；默认走 `dsh --profile sdk-preset --patch <每次运行独立补丁>` 的 SDK JSON-RPC（stdio）：
+  补丁写 `agent-preset-registry.config.default=<mode>` 与 `agent-default-model` 的模型/推理强度，工作模式决定预设；`run` 走 initialize → (session/resume) → session/query → session.event 折叠到 idle → shutdown，
+  续聊经 `session/resume` 传 `permissionMode` 应用当前权限（历史会话沿用日志记录的预设）；显式配置了其它 `--profile` 时保留旧 CLI 路径。
+  默认参数仍为 `--profile headless {prompt}`（v2 旧默认加载时自动迁移，不动用户自定义参数）；SDK 路径忽略其中的 `headless`/`{prompt}`/`--json`/`--session-id`。
 - 已有 `env` 仍按“配置覆盖进程环境”合并；安装状态不改变用户显式设置的 env（只在解析命令时自动补全
   managed bin 到 PATH）。
 
@@ -142,7 +147,7 @@ rtunnel-agent 插件宿主 → coding-agent 插件
 | `about` | 否 | 5000 | — | 使用说明（含安装/更新/配置/调用路径） |
 | `probe` | 否 | 20000 | — | 每个 Agent 的 available/resolved/version/installed_version/managed/install_package |
 | `config_get` | 否 | 5000 | — | 配置总览（env 只回键名），含安装字段 |
-| `config_set` | 是 | 5000 | agent, api_key, clear_api_key, base_url, model, reasoning_effort, context_window, permission_mode, command, args, model_args, env, workdir, timeout_ms, max_output_bytes, set_default, npm_package, npm_bin, install_command | 保存配置（原子写 0600） |
+| `config_set` | 是 | 5000 | agent, api_key, clear_api_key, base_url, model, reasoning_effort, context_window, mode, permission_mode, command, args, model_args, env, workdir, timeout_ms, max_output_bytes, set_default, npm_package, npm_bin, install_command | 保存配置（原子写 0600） |
 | `install` | 是 | 300000 | agent, version? | 未安装则安装；已安装则提示并可改用 update；返回版本/路径/输出摘要 |
 | `update` | 是 | 300000 | agent, version? | 重新安装最新/指定版本并原子更新配置中的命令路径 |
 | `run` | 是 | 120000 | prompt, agent?, model?, timeout_ms? | 执行 CLI，解析为文本 reply |

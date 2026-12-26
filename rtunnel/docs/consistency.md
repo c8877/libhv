@@ -1102,6 +1102,7 @@ PY
   枚举，增删模式时可能出现界面可选而执行拒绝。三处界面/探测与校验应共用设备侧字典；
   以 `plugin_ide_platform_e2e.py` 的模式下拉、拒绝非法值和 CLI 实参断言验收。
   **已处理**：高级配置、会话、probe 和执行校验均复用 `permissionOptions`；回归覆盖三种 Agent 实参。
+  （2026-12-26 起工作模式单独用 `modeOptions`，与 `permissionOptions` 两个维度，见文末对应章节。）
 
 - **复用现有 AI 能力，不另建模型客户端**：`api_plugin_ide.cpp` 的 `POST /api/v1/plugin-ide/ai`
   复用 `ai/ai_internal.hpp` 的 `loadAiProfile`（按账号模型配置与密钥隔离）、`aiModelJson`
@@ -1154,3 +1155,30 @@ PY
     载入提示/手机端步骤与溢出截图审阅）；同步 `plugin-dev.md` §11、`plugin-guide.md` 3.3、
     `design/plugin-center.md`、`design/plugin-platform.md` §9、`design/plugin-ide-plan.md` 与
     `ai/prompt_library.md`。
+
+## 2026-12-26 工作模式与执行权限分离（coding-agent 配置修正）
+
+- **问题**：`coding-agent` 1.4.1 / Relay 1.6.270 把「工作模式」和「执行权限」混成同一个 `mode`（界面
+  「模式（权限）」）；Agent 预设（DeepSeek standard/ptc/chat/minimal/cordis，CodeBuddy --tool-mode
+  cli/ptc/minimal/create）与沙箱/审批（DSH read-only/workspace-write/danger-full-access，CodeBuddy
+  --permission-mode/-y，Kimi -y/--auto/--plan）实为两个独立维度。
+- **已处理**：
+  - `plugins/agent/coding-agent/plugin_coding_agent.cpp`：新增 `mode`（工作模式）/`modeOptions`/`defaultModeFor`
+    与已有 `permission_mode` 独立解析、持久化、probe 下发（`modes`/`permissions`）、config_get/config_set、
+    run/job_start 校验与执行。DeepSeek 默认 `--profile headless` 改走 `--profile sdk-preset --patch` 每次运行
+    独立补丁（`agent-preset-registry.default` + `agent-default-model`），stdio JSON-RPC
+    `initialize → (session/resume) → session/query → events → session.status idle → shutdown`，权限仍走
+    `DSH_PERMISSION_MODE` 与 resume `permissionMode`；CodeBuddy 工作模式映射 `--tool-mode`（ptc/minimal 设
+    `CODEBUDDY_CODE_MODE_ENABLED=1`），权限仍 `--permission-mode`/`-y`；Kimi 无工作模式字段。
+  - `relay/admin/backend/plugins/plugin_ide_mode.hpp`：旧账号偏好/流水线 options 里把权限值误存进 `mode`
+    的迁移字典与 `split/migrate` 单点；`api_plugin_ide.cpp`、`plugin_ide_ai.cpp`、`plugin_ide_pipeline.cpp`
+    共用，`AiProfile.agent_mode/agent_permission_mode` 与 `target.mode/target.permission_mode` 各自传递，
+    replay detail 同时记录两者；`ai/prompt_library.md`、`api-docs.js` 与设计文档同步。
+  - `PluginIdePane.vue` / `PluginCards.vue`：抽屉、会话输入条、任务详情和历史详情分别显示「工作模式」与
+    「编程权限」，账号偏好保存/恢复两者，切换 Agent 清空无效选项。
+- **验收**：`agent_plugin_ai_e2e.py` 83/83（DSH SDK 每运行独立补丁、模式与权限独立 patch/env、旧会话续聊
+  resume；codebuddy/kimi 参数）；`plugin_ide_platform_e2e.py` 117/117（targets `modes` 下发、旧 `mode`
+  权限迁移、/ai/提示词提炼/流水线/异步任务/replay 双字段、拒绝非法 mode、CodeBuddy/DeepSeek 独立组合）；
+  `plugin_ide_api_test.py` 通过；`admin/plugin-ide` UI 135/135（工作模式/编程权限分别选择与持久化、kimi 无
+  工作模式字段、任务详情与手机端历史详情标签）；`npm run check:ui`、`build` 通过。本机以假 CLI/本地
+  JSON-RPC 假 dsh 覆盖，设备真实 CodeBuddy/Kimi 仍需实机凭据验证。

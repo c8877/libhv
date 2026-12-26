@@ -70,20 +70,29 @@ const h = require('../lib/harness')
     typeof m === 'string' ? { value: m, label: m } : { value: m.value, label: m.label })
   const DEFAULT_MODEL = { codebuddy: 'deepseek-v4.1-flash', kimi: 'kimi-code/k3.1-pro', deepseek: 'deepseek-flash', custom: '' }
   const PERMISSIONS = { codebuddy: ['acceptEdits', 'plan'], kimi: ['auto', 'plan'], deepseek: ['read-only', 'workspace-write'] }
+  const MODES = {
+    codebuddy: [['cli', '标准模式（cli）'], ['ptc', 'PTC 模式（ptc）'], ['minimal', '极简模式（minimal）'], ['create', '创造模式（create）']],
+    kimi: [],
+    deepseek: [['standard', '标准模式（standard）'], ['chat', '对话模式（chat）'], ['ptc', 'PTC 模式（ptc）'], ['minimal', '极简模式（minimal）'], ['cordis', 'Cordis 模式（cordis）']],
+  }
   const targetAgent = (agent, extra) => Object.assign({
     agent, available: true, version: '1.0.0', installed_version: '1.0.0', managed: true,
     command: agent + '-cli', resolved: '/usr/local/bin/' + agent + '-cli',
     model: DEFAULT_MODEL[agent] || '', models: mkModels(agent),
+    modes: (MODES[agent] || []).map(([value, label]) => ({ value, label })),
     permissions: (PERMISSIONS[agent] || []).map(value => ({ value, label: value })),
     default: agent === 'codebuddy', install_package: agent + '-pkg',
   }, extra || {})
   let targetsWithDev = 0
-  let savedTarget = { devid: '', agent: '', model: '', mode: '' }
+  let savedTarget = { devid: '', agent: '', model: '', mode: '', permission_mode: '' }
   const targetPuts = []
   await p.route('**/api/v1/plugin-ide/target', async (route) => {
     if (route.request().method() === 'PUT') {
       const b = route.request().postDataJSON() || {}
-      savedTarget = { devid: b.devid || '', agent: b.agent || '', model: b.model || '', mode: b.mode || '' }
+      savedTarget = {
+        devid: b.devid || '', agent: b.agent || '', model: b.model || '',
+        mode: b.mode || '', permission_mode: b.permission_mode || '',
+      }
       targetPuts.push(savedTarget)
     }
     return route.fulfill({
@@ -140,7 +149,10 @@ const h = require('../lib/harness')
           ok: true,
           data: {
             id: 910258, project_id: 0, status: 'failed', stage: 'generate',
-            target: { devid: 'dev1', agent: 'codebuddy', model: 'deepseek-v4.1-flash', mode: 'acceptEdits' },
+            target: {
+              devid: 'dev1', agent: 'codebuddy', model: 'deepseek-v4.1-flash',
+              mode: 'create', permission_mode: 'acceptEdits',
+            },
             stages: [], error: 'mock 停止', created_ms: 1, finished_ms: 2,
           },
         }),
@@ -215,14 +227,21 @@ const h = require('../lib/harness')
   await waitDropdownClosed()
   await p.waitForTimeout(200)
   h.check('可下拉选择模型', (await modelItem.innerText()).includes('glm-5.4'), await modelItem.innerText())
-  const modeItem = targetItem('模式（权限）')
-  const chooseMode = async (item, mode) => {
+  const modeItem = targetItem('工作模式')
+  const permItem = targetItem('编程权限')
+  h.check('抽屉同时提供工作模式与编程权限下拉', (await modeItem.locator('.el-select').count()) === 1 &&
+    (await permItem.locator('.el-select').count()) === 1)
+  const chooseMode = async (item, value) => {
     await item.locator('.el-select__wrapper').click()
     const opts = p.locator('.el-select-dropdown:visible .el-select-dropdown__item')
-    await opts.getByText(mode, { exact: true }).click()
+    await opts.filter({ hasText: value }).first().click()
     await waitDropdownClosed()
   }
-  await chooseMode(modeItem, 'acceptEdits')
+  await chooseMode(modeItem, 'ptc')
+  await chooseMode(permItem, 'acceptEdits')
+  h.check('工作模式与权限分别可选', (await modeItem.innerText()).includes('ptc') &&
+    (await permItem.innerText()).includes('acceptEdits'),
+    { mode: await modeItem.innerText(), permission: await permItem.innerText() })
   await h.shot(p, 'plugin-ide-permission-desktop')
   // 切换 Agent 类型 → 模型重置为新 Agent 默认模型，下拉切换为新清单
   await targetItem('编程 Agent 类型').locator('.el-select__wrapper').click()
@@ -242,8 +261,9 @@ const h = require('../lib/harness')
   await p.waitForTimeout(200)
   h.check('kimi 下拉选择生效', (await modelItem.innerText()).includes('DeepSeek V4.1 Flash'),
     await modelItem.innerText())
-  h.check('切换 Agent 后清除旧权限模式', !(await modeItem.innerText()).includes('acceptEdits'))
-  await chooseMode(modeItem, 'auto')
+  h.check('切换 Agent 后清除旧权限模式', !(await targetItem('编程权限').innerText()).includes('acceptEdits'))
+  h.check('kimi 无工作模式字段', (await targetItem('工作模式').count()) === 0)
+  await chooseMode(targetItem('编程权限'), 'auto')
   // 关闭抽屉后页面恢复紧凑布局，无内联配置表单，流水线表单可继续操作
   await targetDrawer.locator('.target-drawer-foot button', { hasText: '完成' }).click()
   await targetDrawer.waitFor({ state: 'hidden', timeout: 6000 })
@@ -258,7 +278,8 @@ const h = require('../lib/harness')
   await p.waitForTimeout(400)
   h.check('目标配置保存到当前账号（PUT /plugin-ide/target）',
     targetPuts.length > 0 && savedTarget.devid === 'dev1' && savedTarget.agent === 'kimi' &&
-    savedTarget.model === 'deepseek/deepseek-flash' && savedTarget.mode === 'auto', { savedTarget, puts: targetPuts.length })
+    savedTarget.model === 'deepseek/deepseek-flash' && savedTarget.mode === '' &&
+    savedTarget.permission_mode === 'auto', { savedTarget, puts: targetPuts.length })
   // 刷新页面后自动恢复上次保存的目标配置（账号数据库持久化）
   await p.reload()
   await p.waitForSelector('.plugin-ide', { timeout: 25000 })
@@ -275,20 +296,25 @@ const h = require('../lib/harness')
     await savedTargetItem('目标设备').innerText(),
     await savedTargetItem('编程 Agent 类型').innerText(),
     await savedTargetItem('模型（可选）').innerText(),
-    await savedTargetItem('模式（权限）').innerText(),
+    await savedTargetItem('编程权限').innerText(),
   ].join(' / ')
-  h.check('刷新后自动恢复上次保存的目标设备/Agent/模型/权限',
+  const restoredModeCount = await reloadDrawer.locator('.target-item').filter({
+    has: p.locator('.el-form-item__label', { hasText: '工作模式' }),
+  }).count()
+  h.check('刷新后自动恢复上次保存的目标设备/Agent/模型/权限（kimi 无工作模式）',
     restoredText.includes('测试设备') && restoredText.includes('kimi') &&
-    restoredText.includes('DeepSeek V4.1 Flash') && restoredText.includes('auto'), restoredText)
+    restoredText.includes('DeepSeek V4.1 Flash') && restoredText.includes('auto') &&
+    restoredModeCount === 0, { restoredText, restoredModeCount })
   await reloadDrawer.locator('.target-drawer-foot button', { hasText: '完成' }).click()
   await reloadDrawer.waitFor({ state: 'hidden', timeout: 6000 })
   // 保存的设备不在当前账号可见列表时自动清空
-  savedTarget = { devid: 'ghost-dev', agent: 'kimi', model: 'ghost-model' }
+  savedTarget = { devid: 'ghost-dev', agent: 'kimi', model: 'ghost-model', mode: 'ptc', permission_mode: 'auto' }
   await p.reload()
   await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
   await p.waitForTimeout(1500)
   h.check('失效/无权限设备自动清空账号保存配置',
-    savedTarget.devid === '' && savedTarget.agent === '' && savedTarget.model === '',
+    savedTarget.devid === '' && savedTarget.agent === '' && savedTarget.model === '' &&
+    savedTarget.mode === '' && savedTarget.permission_mode === '',
     savedTarget)
   await p.reload()
   await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
@@ -308,7 +334,8 @@ const h = require('../lib/harness')
     const el = document.querySelector('.el-drawer .target-desc')
     return el && el.innerText.includes('codebuddy')
   }, null, { timeout: 10000 })
-  await chooseMode(targetItem('模式（权限）'), 'acceptEdits')
+  await chooseMode(targetItem('工作模式'), 'create')
+  await chooseMode(targetItem('编程权限'), 'acceptEdits')
   await pipeDrawer.locator('.target-drawer-foot button', { hasText: '完成' }).click()
   await pipeDrawer.waitFor({ state: 'hidden', timeout: 6000 })
   await p.waitForTimeout(300)
@@ -335,16 +362,20 @@ const h = require('../lib/harness')
     String(provJson && provJson.data && provJson.data.spec && provJson.data.spec.plugin &&
       provJson.data.spec.plugin.id || '').startsWith('ide-draft-'),
     JSON.stringify(provJson).slice(0, 260))
-  h.check('流水线启动请求携带需求与目标设备/Agent/模型/权限',
+  h.check('流水线启动请求携带需求与目标设备/Agent/模型/工作模式/权限',
     pipelineStarts.length === 1 &&
     pipelineStarts[0].url.includes('/projects/' + provId + '/pipeline') &&
     pipelineStarts[0].body.intent === longIntent &&
     pipelineStarts[0].body.devid === 'dev1' && pipelineStarts[0].body.agent === 'codebuddy' &&
-    pipelineStarts[0].body.model === 'deepseek-v4.1-flash' && pipelineStarts[0].body.mode === 'acceptEdits',
+    pipelineStarts[0].body.model === 'deepseek-v4.1-flash' &&
+    pipelineStarts[0].body.mode === 'create' &&
+    pipelineStarts[0].body.permission_mode === 'acceptEdits',
     JSON.stringify(pipelineStarts).slice(0, 400))
-  h.check('启动后展示作业及提交的权限模式', (await p.locator('.pipeline-job').innerText()).includes('#910258') &&
-    (await p.locator('.pipeline-job').innerText()).includes('acceptEdits'),
-    await p.locator('.pipeline-job').innerText())
+  const pipelineJobText = await p.locator('.pipeline-job').innerText()
+  h.check('启动后展示作业及提交的工作模式与权限',
+    pipelineJobText.includes('#910258') && pipelineJobText.includes('工作模式') &&
+    pipelineJobText.includes('create') && pipelineJobText.includes('编程权限') &&
+    pipelineJobText.includes('acceptEdits'), pipelineJobText)
   // 清理：重置表单并删除占位项目，避免影响后续用例
   await p.locator('.ide-top-actions button', { hasText: '新建' }).click()
   const provConfirm = p.locator('.el-message-box')
@@ -892,12 +923,14 @@ const h = require('../lib/harness')
     return {
       drawer: !!d, sw: document.documentElement.scrollWidth, iw: window.innerWidth,
       modelSelect: !!(d && d.querySelector('.target-item .el-select')),
-      permission: !!d && d.innerText.includes('模式（权限）'),
+      permission: !!d && d.innerText.includes('编程权限'),
+      noLegacyLabel: !!d && !d.innerText.includes('模式（权限）'),
       cols: row ? getComputedStyle(row).gridTemplateColumns.split(' ').length : 0,
     }
   })
   h.check('手机端编程 Agent 配置抽屉打开且单列不溢出',
-    mt.drawer && mt.modelSelect && mt.permission && mt.cols === 1 && mt.sw <= mt.iw + 1, mt)
+    mt.drawer && mt.modelSelect && mt.permission && mt.noLegacyLabel &&
+    mt.cols === 1 && mt.sw <= mt.iw + 1, mt)
   await h.shot(m, 'plugin-ide-permission-mobile')
   await mtDrawer.locator('.target-drawer-foot button', { hasText: '完成' }).click()
   await m.waitForTimeout(400)
@@ -938,7 +971,7 @@ const h = require('../lib/harness')
   const browserReplay = m.locator('.hist-detail')
   await browserReplay.getByRole('button', { name: '从这一步回放' }).click()
   await browserReplay.getByText('workspace-write', { exact: true }).waitFor()
-  h.check('回放事件详情显示提交时的权限模式', await browserReplay.getByText('模式（权限）', { exact: true }).isVisible())
+  h.check('回放事件详情显示提交时的权限模式', await browserReplay.getByText('编程权限', { exact: true }).isVisible())
   await h.shot(m, 'plugin-ide-mobile-history')
   // 两个任务的列表、筛选、进度恢复与确认取消；设备链路由后端 E2E 覆盖。
   const mockJobs = ['dev1', 'dev2'].map((devid, i) => ({

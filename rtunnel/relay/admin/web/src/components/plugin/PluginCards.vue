@@ -186,6 +186,11 @@
                         <el-option v-for="o in chatOptionsWithCurrent(c.efforts, chatOf(c).effort)" :key="o.value"
                                    :label="o.label" :value="o.value" />
                       </el-select>
+                      <el-select v-if="(c.modes || []).length" v-model="chatOf(c).mode" size="small" clearable
+                                 placeholder="默认工作模式" class="harness-sel">
+                        <el-option v-for="o in chatOptionsWithCurrent(c.modes, chatOf(c).mode)" :key="o.value"
+                                   :label="o.label" :value="o.value" />
+                      </el-select>
                       <el-select v-model="chatOf(c).perm" size="small" clearable placeholder="默认权限" class="harness-sel">
                         <el-option v-for="o in chatOptionsWithCurrent(c.permissions, chatOf(c).perm)" :key="o.value"
                                    :label="o.label" :value="o.value" />
@@ -200,7 +205,7 @@
                 <div class="harness-foot">
                   <span>{{ chatOf(c).currentId ? '继续历史会话' : '新会话' }}</span>
                   <span class="spacer" />
-                  <span>模型/规格/权限留空则跟随右上角配置</span>
+                  <span>模型/规格/工作模式/权限留空则跟随右上角配置</span>
                 </div>
               </div>
             </section>
@@ -1000,7 +1005,7 @@ function st(c) {
         inited: false, currentId: '', title: '', cwd: '', workspace: '', turns: 0,
         messages: [], loadingSession: false, sending: false, input: '', sessionErr: '',
         cfgLoaded: false, cfgOpen: false, cfgSaving: false, cfgForm: {}, cfgCurrent: {},
-        model: '', effort: '', perm: '', sideOpen: false,
+        model: '', effort: '', mode: '', perm: '', sideOpen: false,
       },
       // 表单提交成功后的回滚倒计时（网络地址应用等危险配置）
       rollback: null,
@@ -1253,6 +1258,7 @@ function syncChatSelectors(c) {
   const pick = (v) => (v && v !== '__default__' ? v : '')
   ch.model = pick(cur.model)
   ch.effort = pick(cur.reasoning_effort)
+  ch.mode = pick(cur.mode)
   ch.perm = pick(cur.permission_mode)
 }
 async function loadChatConfig(c, keepSel) {
@@ -1268,6 +1274,7 @@ async function loadChatConfig(c, keepSel) {
       base_url: cur.base_url || '',
       model: cur.model || '__default__',
       reasoning_effort: cur.reasoning_effort || '__default__',
+      mode: cur.mode || '__default__',
       permission_mode: cur.permission_mode || '__default__',
       clear_api_key: false,
       set_default: item.default === true,
@@ -1413,9 +1420,11 @@ async function sendChat(c) {
   const params = { agent: chatAgent(c), prompt: text }
   const model = chatSelValue(ch.model)
   const effort = chatSelValue(ch.effort)
+  const mode = chatSelValue(ch.mode)
   const perm = chatSelValue(ch.perm)
   if (model) params.model = model
   if (effort) params.reasoning_effort = effort
+  if (mode) params.mode = mode
   if (perm) params.permission_mode = perm
   if (ch.currentId) params.session_id = ch.currentId
   const msg = { role: 'user', text }

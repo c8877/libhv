@@ -9,6 +9,7 @@
 #include "plugins/plugin_ide.hpp"
 #include "plugins/plugin_ide_ai.hpp"
 #include "plugins/plugin_ide_compile.hpp"
+#include "plugins/plugin_ide_mode.hpp"
 #include "plugins/plugin_ide_prompts.hpp"
 #include "plugins/plugin_meta.hpp"
 #include "plugins/plugin_publish.hpp"
@@ -343,7 +344,9 @@ bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor
         err = "数据库未就绪";
         return false;
     }
-    json state{{"stage_index", 0}, {"target_opts", target_opts}, {"stages", stages},
+    json norm_opts = target_opts.is_object() ? target_opts : json::object();
+    pluginidemode::migrate(norm_opts);
+    json state{{"stage_index", 0}, {"target_opts", norm_opts}, {"stages", stages},
                {"nonce", AdminDb::randomHex(16)}, {"actor_label", actor_label},
                {"actor", json{{"id", actor.id}, {"username", actor.username}, {"role", actor.role},
                                {"token_id", actor.token_id}, {"super", actor.super}, {"perms", actor.perms},
@@ -356,8 +359,9 @@ bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor
                                   intent, dumpJ(stages), dumpJ(state), id, err)) return false;
     appendEvent(d, project_id, actor_label.empty() ? actor.username : actor_label,
                 "backend", "pipeline.start", "排队智能开发流水线", 0,
-                json{{"job_id", id}, {"stages", stages}, {"revise", jbool(target_opts, "revise", false)},
-                     {"permission_mode", jstr(target_opts, "mode")}});
+                json{{"job_id", id}, {"stages", stages}, {"revise", jbool(norm_opts, "revise", false)},
+                     {"mode", jstr(norm_opts, "mode")},
+                     {"permission_mode", jstr(norm_opts, "permission_mode")}});
     job_id = id;
     return true;
 }
@@ -370,7 +374,10 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                   json state, const json& row, const std::string& name) {
     const long long id = jint(job, "id");
     const long long project_id = jint(job, "project_id");
-    const json& opts = state.at("target_opts");
+    json opts = state.contains("target_opts") && state["target_opts"].is_object()
+                    ? state["target_opts"] : json::object();
+    pluginidemode::migrate(opts);
+    state["target_opts"] = opts;
     const std::string label = jstr(state, "actor_label", act.username);
     const std::string intent = jstr(job, "intent");
     const int max_fix = (int)std::max(0LL, std::min(5LL, jint(opts, "max_fix", 2)));
@@ -383,6 +390,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
     auto aiTarget = [&]() {
         return json{{"devid", jstr(opts, "devid")}, {"agent", jstr(opts, "agent")},
                     {"model", jstr(opts, "model")}, {"mode", jstr(opts, "mode")},
+                    {"permission_mode", jstr(opts, "permission_mode")},
                     {"timeout_ms", jint(opts, "timeout_ms", 1800000)}};
     };
     size_t call_index = 0, compile_index = 0;
@@ -403,7 +411,8 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                                    {"params", json{{"prompt", aiCliPrompt(messages)},
                                                    {"agent", jstr(opts, "agent")},
                                                    {"model", jstr(opts, "model")},
-                                                   {"permission_mode", jstr(opts, "mode")},
+                                                   {"mode", jstr(opts, "mode")},
+                                                   {"permission_mode", jstr(opts, "permission_mode")},
                                                    {"timeout_ms", timeout}}},
                                    {"submit_until", nowMs() + 120000}};
             throw PendingDeviceCall{};

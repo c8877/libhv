@@ -135,6 +135,7 @@ bool aiAgentPluginComplete(const AdminDeps& d, const AiProfile& prof, const json
     json params;
     params["prompt"] = aiCliPrompt(messages);
     if (!prof.agent_type.empty()) params["agent"] = prof.agent_type;
+    if (!prof.agent_mode.empty()) params["mode"] = prof.agent_mode;
     if (!prof.agent_permission_mode.empty()) params["permission_mode"] = prof.agent_permission_mode;
     if (!prof.model.empty()) params["model"] = prof.model;
     if (timeout_s > 0) {

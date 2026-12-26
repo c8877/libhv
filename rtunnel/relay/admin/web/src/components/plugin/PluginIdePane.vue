@@ -124,8 +124,11 @@
             <el-descriptions-item label="模型">
               {{ (pipeline.job.target && pipeline.job.target.model) || '默认' }}
             </el-descriptions-item>
-            <el-descriptions-item label="模式">
+            <el-descriptions-item label="工作模式">
               {{ (pipeline.job.target && pipeline.job.target.mode) || '跟随 Agent 默认' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="编程权限">
+              {{ (pipeline.job.target && pipeline.job.target.permission_mode) || '跟随 Agent 默认' }}
             </el-descriptions-item>
             <el-descriptions-item label="结果">
               <span v-if="pipeline.job.error" class="pipe-error">{{ pipeline.job.error }}</span>
@@ -228,14 +231,23 @@
                        :label="agentOptionLabel(ag)" :value="ag.agent" :disabled="!ag.available" />
           </el-select>
         </el-form-item>
-        <el-form-item label="模式（权限）" class="target-item">
+        <el-form-item v-if="selectedAgentInfo && (selectedAgentInfo.modes || []).length" label="工作模式" class="target-item">
           <el-select v-model="ideTarget.mode" filterable clearable default-first-option
+                     :disabled="!ideTarget.devid || !selectedAgentInfo" :loading="ideTarget.loading"
+                     placeholder="跟随 Agent 默认" class="w-full" @change="saveTargetPrefs">
+            <el-option v-for="m in selectedAgentInfo.modes || []" :key="m.value"
+                       :label="m.label || m.value" :value="m.value" />
+          </el-select>
+          <div class="field-hint">决定 Agent 的工作方式（工具/提示词/流程）：如 DeepSeek 标准模式 33 个工具直调，PTC 模式只暴露 run_code；与编程权限独立。续聊历史会话沿用会话记录的预设。</div>
+        </el-form-item>
+        <el-form-item label="编程权限" class="target-item">
+          <el-select v-model="ideTarget.permission_mode" filterable clearable default-first-option
                      :disabled="!ideTarget.devid || !selectedAgentInfo" :loading="ideTarget.loading"
                      placeholder="跟随 Agent 默认" class="w-full" @change="saveTargetPrefs">
             <el-option v-for="m in (selectedAgentInfo && selectedAgentInfo.permissions) || []" :key="m.value"
                        :label="m.label || m.value" :value="m.value" />
           </el-select>
-          <div class="field-hint">留空跟随设备上的 Agent 配置。此项只影响执行权限，不改变模型规格。</div>
+          <div class="field-hint">只影响执行权限（沙箱/审批），不改变工作模式与模型规格；留空跟随设备上的 Agent 配置。</div>
         </el-form-item>
         <el-form-item label="模型（可选）" class="target-item">
           <el-select v-model="ideTarget.model" filterable clearable allow-create default-first-option
@@ -1509,7 +1521,7 @@ const hasDraft = computed(() => !!projectId.value || !!(form.plugin.id || '').tr
 // ---- 设备编程 Agent 目标（经 rtunnel-agent 的 coding-agent 插件调用） ----
 const ideTarget = reactive({
   loading: false, error: '', devices: [], agents: [], default_agent: '',
-  devid: '', agent: '', model: '', mode: '',
+  devid: '', agent: '', model: '', mode: '', permission_mode: '',
 })
 const targetDrawerOpen = ref(false)
 const selectedAgentInfo = computed(() =>
@@ -1524,7 +1536,7 @@ async function fetchSavedTarget() {
     if (!d.devid) return null
     return {
       devid: String(d.devid), agent: String(d.agent || ''), model: String(d.model || ''),
-      mode: String(d.mode || '')
+      mode: String(d.mode || ''), permission_mode: String(d.permission_mode || '')
     }
   } catch (e) { return null }
 }
@@ -1534,6 +1546,7 @@ function saveTargetPrefs() {
     agent: ideTarget.devid ? (ideTarget.agent || '') : '',
     model: ideTarget.devid ? (ideTarget.model || '') : '',
     mode: ideTarget.devid ? (ideTarget.mode || '') : '',
+    permission_mode: ideTarget.devid ? (ideTarget.permission_mode || '') : '',
   }
   targetSaveChain = targetSaveChain
     .then(() => Api.put('/api/v1/plugin-ide/target', body))
@@ -1580,6 +1593,7 @@ async function loadIdeTargets(devidArg) {
       ideTarget.agent = ''
       ideTarget.model = ''
       ideTarget.mode = ''
+      ideTarget.permission_mode = ''
       ideTarget.error = ''
     } else if (dv) {
       ideTarget.devid = d.devid || dv
@@ -1592,9 +1606,17 @@ async function loadIdeTargets(devidArg) {
         const pick = (def && def.available ? def : avail || def || ideTarget.agents[0]) || null
         ideTarget.agent = pick ? pick.agent : ''
         ideTarget.mode = ''
+        ideTarget.permission_mode = ''
       }
       const info = ideTarget.agents.find((a) => a.agent === ideTarget.agent)
       if (info && info.model && !ideTarget.model) ideTarget.model = info.model
+      // 保存的目标选项在当前 Agent 不存在（或换过 Agent/版本）时清空，避免把无效值提交给设备。
+      if (info) {
+        const modeVals = (info.modes || []).map((x) => x && x.value)
+        const permVals = (info.permissions || []).map((x) => x && x.value)
+        if (ideTarget.mode && !modeVals.includes(ideTarget.mode)) ideTarget.mode = ''
+        if (ideTarget.permission_mode && !permVals.includes(ideTarget.permission_mode)) ideTarget.permission_mode = ''
+      }
     } else {
       ideTarget.devid = ''
       ideTarget.agents = []
@@ -1602,6 +1624,7 @@ async function loadIdeTargets(devidArg) {
       ideTarget.agent = ''
       ideTarget.model = ''
       ideTarget.mode = ''
+      ideTarget.permission_mode = ''
     }
     if (dv) saveTargetPrefs()
   } catch (e) {
@@ -1617,6 +1640,7 @@ function onTargetDeviceChange(v) {
   ideTarget.agent = ''
   ideTarget.model = ''
   ideTarget.mode = ''
+  ideTarget.permission_mode = ''
   if (!dev) {
     ideTarget.default_agent = ''
     ideTarget.error = ''
@@ -1628,6 +1652,7 @@ function onTargetAgentChange(v) {
   const info = ideTarget.agents.find((a) => a.agent === v)
   ideTarget.model = (info && info.model) || ''
   ideTarget.mode = ''
+  ideTarget.permission_mode = ''
   saveTargetPrefs()
 }
 function targetPayload() {
@@ -1637,6 +1662,7 @@ function targetPayload() {
     t.agent = ideTarget.agent
     if (ideTarget.model) t.model = ideTarget.model
     if (ideTarget.mode) t.mode = ideTarget.mode
+    if (ideTarget.permission_mode) t.permission_mode = ideTarget.permission_mode
   }
   return t
 }
@@ -1982,7 +2008,7 @@ async function startPipeline(revise = false) {
     if (!ready) return
     const body = {
       devid: ideTarget.devid, agent: ideTarget.agent, model: ideTarget.model || '',
-      mode: ideTarget.mode || '', intent,
+      mode: ideTarget.mode || '', permission_mode: ideTarget.permission_mode || '', intent,
       arch: pipeline.arch, max_fix: pipeline.max_fix, verify_ai: pipeline.verify_ai,
       publish: !revise && (pipeline.publish || pipeline.deploy), deploy: !revise && pipeline.deploy,
     }
@@ -1999,7 +2025,7 @@ async function startPipeline(revise = false) {
     const d = r.data || {}
     pipeline.job = {
       id: d.job_id, project_id: projectId.value, status: 'queued', stage: '',
-      target: { devid: body.devid, agent: body.agent, model: body.model, mode: body.mode },
+      target: { devid: body.devid, agent: body.agent, model: body.model, mode: body.mode, permission_mode: body.permission_mode },
       stages: [], error: '', created_ms: Date.now(), finished_ms: 0,
     }
     pipeline.syncedJobId = 0
@@ -2261,19 +2287,19 @@ const replay = reactive({
 const historyTitle = computed(() => '开发历史' + (history.projectName ? ' · ' + history.projectName : ''))
 const historyLastText = computed(() => (history.lastMs ? fmtTime(history.lastMs) : '—'))
 const HIST_DETAIL_LABELS = {
-  intent: '需求描述', mode: '模式', model: '模型', summary: '摘要',
+  intent: '需求描述', mode: '工作模式', model: '模型', summary: '摘要',
   notes: '假设与说明', warnings: '告警/提示', filename: '文件名',
   sha256: 'SHA256', size: '字节大小', warning_count: '告警数',
   files_count: '生成文件数', file: '骨架文件', ok: '结果',
   project_name: '项目名', kind: '宿主', plugin_id: '插件 ID',
-  status: '状态', error: '错误', permission_mode: '模式（权限）',
+  status: '状态', error: '错误', permission_mode: '编程权限',
 }
 const histDetailItems = computed(() => {
   const det = (history.detail && history.detail.detail) || {}
   const out = []
   for (const k of Object.keys(det)) {
     const v = det[k]
-    if (v === undefined || v === null || (v === '' && k !== 'permission_mode')) continue
+    if (v === undefined || v === null || (v === '' && k !== 'permission_mode' && k !== 'mode')) continue
     const label = HIST_DETAIL_LABELS[k] || k
     if (Array.isArray(v)) {
       out.push({ key: k, label, list: v.map((x) => (typeof x === 'object' && x !== null ? JSON.stringify(x) : String(x))) })
@@ -3366,6 +3392,7 @@ onMounted(() => {
       ideTarget.agent = saved.agent
       ideTarget.model = saved.model
       ideTarget.mode = saved.mode
+      ideTarget.permission_mode = saved.permission_mode
     }
     return loadIdeTargets(saved ? saved.devid : '')
   })

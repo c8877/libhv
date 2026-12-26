@@ -42,7 +42,8 @@ struct AiProfile {
     bool        agent_write = true;
     // 设备端 coding-agent 里要使用的 Agent 名（codebuddy/kimi/deepseek 等）；空则用其默认
     std::string agent_type;
-    std::string agent_permission_mode;  // IDE 本次请求的覆盖值，不写入全局模型配置。
+    std::string agent_mode;             // 工作模式（Agent 预设/组合），IDE 本次请求的覆盖值。
+    std::string agent_permission_mode;  // 执行权限（沙箱/审批），与工作模式独立，不写入全局模型配置。
     // 请求线程快照（后台线程里 tl_actor 为空，鉴权/归属必须用这份）
     AdminActor  actor;
     bool        actor_set = false;

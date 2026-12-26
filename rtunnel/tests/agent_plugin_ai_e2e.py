@@ -49,12 +49,84 @@ def call_plugin(adm, devid, write, plugin, op, params):
     return post_plugin(adm, devid, payload)
 
 
+SDK_FAKE = r'''import json, os, sys
+args = globals().get('args') or sys.argv[1:]
+log = os.environ.get('FAKE_CLI_LOG')
+patch = ''
+if '--patch' in args:
+    try:
+        patch = open(args[args.index('--patch') + 1], encoding='utf-8').read()
+    except Exception:
+        patch = ''
+info = {'sdk': True, 'args': args, 'cwd': os.getcwd(), 'patch': patch,
+        'dsh_permission_mode': os.environ.get('DSH_PERMISSION_MODE'),
+        'initialize': None, 'resume': None, 'queries': []}
+def flush_log():
+    if not log:
+        return
+    try:
+        with open(log, 'a') as lf:
+            print(json.dumps(info, ensure_ascii=False), file=lf)
+    except Exception:
+        pass
+sid = 'session-sdk'
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    try:
+        msg = json.loads(raw)
+    except Exception:
+        continue
+    mid = msg.get('id')
+    method = msg.get('method') or ''
+    params = msg.get('params') or {}
+    if method == 'initialize':
+        info['initialize'] = params
+        print(json.dumps({'jsonrpc': '2.0', 'id': mid,
+                          'result': {'serverInfo': {'name': 'deepseek-harness-sdk-runtime',
+                                                    'version': '0.0.1'}}}), flush=True)
+    elif method == 'session/resume':
+        info['resume'] = params
+        sid = params.get('sessionId') or sid
+        print(json.dumps({'jsonrpc': '2.0', 'id': mid, 'result': {}}), flush=True)
+    elif method == 'session/query':
+        sid = params.get('sessionId') or sid
+        blocks = params.get('contentBlocks') or []
+        text = ''.join(b.get('text', '') for b in blocks if isinstance(b, dict))
+        info['queries'].append(text)
+        print(json.dumps({'jsonrpc': '2.0', 'id': mid,
+                          'result': {'kind': 'prompt', 'messageId': 'msg-1'}}), flush=True)
+        reply = 'ECHO:deep check' if text.strip() == 'deep check' else ('DSH-REPLY:' + text)
+        print(json.dumps({'jsonrpc': '2.0', 'method': 'session.event',
+                          'params': {'sessionId': sid, 'event': {
+                              'type': 'assistant/message',
+                              'data': {'message': {'content': [{'type': 'text', 'text': reply}]}}}}}), flush=True)
+        print(json.dumps({'jsonrpc': '2.0', 'method': 'session.event',
+                          'params': {'sessionId': sid, 'event': {
+                              'type': 'turn/end', 'data': {'reason': {'kind': 'completed'}}}}}), flush=True)
+        print(json.dumps({'jsonrpc': '2.0', 'method': 'session.status',
+                          'params': {'sessionId': sid, 'status': 'idle'}}), flush=True)
+    elif method == 'shutdown':
+        print(json.dumps({'jsonrpc': '2.0', 'id': mid, 'result': {}}), flush=True)
+        flush_log()
+        sys.exit(0)
+    else:
+        print(json.dumps({'jsonrpc': '2.0', 'id': mid, 'result': {}}), flush=True)
+flush_log()
+sys.exit(0)
+'''
+
+
 def main():
     shutil.rmtree(LOG, ignore_errors=True)
     for d in (TMP, os.path.join(TMP, "etc"), os.path.join(TMP, "files"),
               os.path.join(TMP, "plugins"), os.path.join(TMP, "bin")):
         os.makedirs(d, exist_ok=True)
     cli_log = os.path.join(TMP, "cli_args.txt")
+    sdk_fake = os.path.join(TMP, "bin", "sdk_fake.py")
+    with open(sdk_fake, "w", encoding="utf-8") as f:
+        f.write(SDK_FAKE)
     fake = os.path.join(TMP, "bin", "codebuddy-code")
     with open(fake, "w") as f:
         f.write("#!/usr/bin/env python3\n"
@@ -62,6 +134,9 @@ def main():
                 "args = sys.argv[1:]\n"
                 "if '--version' in args or '-V' in args:\n"
                 "    print('codebuddy-code 9.9.9')\n"
+                "    sys.exit(0)\n"
+                "if '--profile' in args and 'sdk-preset' in args:\n"
+                "    exec(compile(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sdk_fake.py')).read(), 'sdk_fake.py', 'exec'), {'args': args})\n"
                 "    sys.exit(0)\n"
                 "log = os.environ.get('FAKE_CLI_LOG')\n"
                 "if log:\n"
@@ -285,7 +360,10 @@ def main():
               "config_deepseek" not in ds_cards and "run_deepseek" not in ds_cards and
               chat_card.get("load") == "sessions" and chat_card.get("run_op") == "run" and
               len(chat_card.get("config_fields") or []) >= 5 and
-              any(x.get("key") == "base_url" for x in (chat_card.get("config_fields") or [])),
+              any(x.get("key") == "base_url" for x in (chat_card.get("config_fields") or [])) and
+              any(x.get("key") == "mode" for x in (chat_card.get("config_fields") or [])) and
+              [m.get("value") for m in (chat_card.get("modes") or []) if isinstance(m, dict)] ==
+              ["standard", "chat", "ptc", "minimal", "cordis"],
               (list(ds_cards), str(chat_card)[:300]))
         cb_tab = next((t for t in (tc.get("tabs") or []) if t.get("id") == "codebuddy"), {})
         cb_cards = {c.get("id"): c for c in flatten_tab_cards(cb_tab.get("cards"))}
@@ -295,7 +373,7 @@ def main():
               cb_chat.get("type") == "harness_chat" and
               "config_codebuddy" not in cb_cards and "run_codebuddy" not in cb_cards and
               all(k in cfg_keys for k in ("api_key", "base_url", "model", "reasoning_effort",
-                                          "context_window", "permission_mode", "clear_api_key")),
+                                          "mode", "context_window", "permission_mode", "clear_api_key")),
               (list(cb_cards), cfg_keys))
         km_tab = next((t for t in (tc.get("tabs") or []) if t.get("id") == "kimi"), {})
         km_cards = {c.get("id"): c for c in flatten_tab_cards(km_tab.get("cards"))}
@@ -306,7 +384,7 @@ def main():
               "config_kimi" not in km_cards and "run_kimi" not in km_cards and
               km_chat.get("params", {}).get("agent") == "kimi" and
               all(k in km_keys for k in ("api_key", "base_url", "model", "reasoning_effort",
-                                         "permission_mode")),
+                                         "permission_mode")) and "mode" not in km_keys,
               (list(km_cards), km_keys))
         adv_card = cb_cards.get("adv_codebuddy") or {}
         adv_keys = [f.get("key") for f in (adv_card.get("fields") or []) if isinstance(f, dict)]
@@ -337,7 +415,7 @@ def main():
               "--effort" in args_text and "high" in args_text and
               "--context-window" in args_text and "400k" in args_text, args_text[-400:])
 
-        # 5b) deepseek(dsh)：--profile headless + --patch 模型/推理强度
+        # 5b) deepseek(dsh)：--profile sdk-preset JSON-RPC + 每运行独立 --patch（工作模式/模型/规格）
         st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set", {
             "agent": "deepseek", "command": fake, "model": "deepseek-v4-pro",
             "reasoning_effort": "high", "permission_mode": "read-only",
@@ -348,25 +426,52 @@ def main():
                             {"agent": "deepseek", "prompt": "deep check"})
         rd = r.get("data") if isinstance(r, dict) else {}
         check("deepseek run with patch", st == 200 and r.get("ok") is True and
-              rd.get("reply") == "ECHO:deep check" and rd.get("model") == "deepseek-v4-pro",
+              rd.get("reply") == "ECHO:deep check" and rd.get("model") == "deepseek-v4-pro" and
+              rd.get("mode") == "standard" and rd.get("permission_mode") == "read-only",
               (st, str(r)[:300]))
         try:
-            dl = open(cli_log).read().strip().splitlines()[-1]
+            dl = json.loads(open(cli_log).read().strip().splitlines()[-1])
         except Exception:
-            dl = ""
-        check("deepseek args use headless + patch",
-              "'--profile', 'headless', '--patch'" in dl and "profile.patch.yml" in dl,
-              dl[:300])
-        patch_found = []
-        for root, _dirs, files in os.walk(TMP):
-            for fn in files:
-                if fn == "profile.patch.yml":
-                    patch_found.append(os.path.join(root, fn))
-        ptext = open(patch_found[0], encoding="utf-8").read() if patch_found else ""
-        check("deepseek patch has model/effort",
-              bool(patch_found) and "deepseek-v4-pro" in ptext and
-              'reasoningEffort: "high"' in ptext and "sk-ds-e2e" not in ptext,
-              ptext[:300])
+            dl = {}
+        dtext = dl.get("patch", "") if isinstance(dl, dict) else ""
+        check("deepseek args use sdk-preset + unique patch",
+              dl.get("sdk") is True and "--profile" in (dl.get("args") or []) and
+              "sdk-preset" in (dl.get("args") or []) and "--patch" in (dl.get("args") or []) and
+              dl.get("dsh_permission_mode") == "read-only",
+              str(dl)[:300])
+        check("deepseek patch has mode/model/effort",
+              'default: "standard"' in dtext and "deepseek-v4-pro" in dtext and
+              'reasoningEffort: "high"' in dtext and "sk-ds-e2e" not in dtext,
+              dtext[:300])
+        leftover = []
+        ds_dir = os.path.join(TMP, "plugins", "plugins", "coding-agent", "agents", "deepseek")
+        for root, _dirs, files in os.walk(ds_dir):
+            leftover += [fn for fn in files if fn.startswith("run-") and fn.endswith(".patch.yml")]
+        check("deepseek run patch cleaned up", not leftover, leftover)
+
+        # 工作模式与执行权限互相独立：mode 改 Agent 预设、permission_mode 改沙箱/审批
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set",
+                            {"agent": "deepseek", "mode": "ptc"})
+        check("config_set deepseek working mode", st == 200 and r.get("ok") is True and
+              (r.get("data") or {}).get("mode") == "ptc", (st, str(r)[:260]))
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "run", {
+            "agent": "deepseek", "prompt": "deep check", "permission_mode": "workspace-write"})
+        md = r.get("data") if isinstance(r, dict) else {}
+        try:
+            ml = json.loads(open(cli_log).read().strip().splitlines()[-1])
+        except Exception:
+            ml = {}
+        mtext = ml.get("patch", "") if isinstance(ml, dict) else ""
+        check("deepseek mode and permission independent",
+              st == 200 and r.get("ok") is True and md.get("mode") == "ptc" and
+              md.get("permission_mode") == "workspace-write" and
+              'default: "ptc"' in mtext and ml.get("dsh_permission_mode") == "workspace-write" and
+              ml.get("initialize", {}).get("model") == "deepseek-v4-pro",
+              (st, str(r)[:260], str(ml)[:300]))
+        st, r = call_plugin(adm, "dev1", True, "coding-agent", "config_set",
+                            {"agent": "deepseek", "mode": "__default__"})
+        check("config_set deepseek reset mode", st == 200 and r.get("ok") is True and
+              (r.get("data") or {}).get("mode") == "", (st, str(r)[:200]))
 
         # 5b2) deepseek-harness 会话历史：sessions/session_get 只读 op 与 --session-id 续聊
         import time as _time
@@ -451,6 +556,9 @@ def main():
             "args = sys.argv[1:]\n"
             "if '--version' in args:\n"
             "    print('dsh 0.3.0-e2e'); sys.exit(0)\n"
+            "if '--profile' in args and 'sdk-preset' in args:\n"
+            "    exec(compile(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sdk_fake.py')).read(), 'sdk_fake.py', 'exec'), {'args': args})\n"
+            "    sys.exit(0)\n"
             "log = os.environ.get('FAKE_CLI_LOG')\n"
             "if log:\n"
             "    with open(log, 'a') as lf:\n"
@@ -476,18 +584,24 @@ def main():
         check("deepseek new session returns session_id and overrides",
               st == 200 and r.get("ok") is True and
               nd.get("reply") == "DSH-REPLY:new session" and
-              nd.get("session_id") == "session-created-e2e" and
+              (nd.get("session_id") or "").startswith("session-") and
+              len(nd.get("session_id") or "") >= 16 and
               nd.get("reasoning_effort") == "low" and
+              nd.get("mode") == "standard" and
               nd.get("permission_mode") == "workspace-write" and
               nd.get("session_cwd") == expect_ws and os.path.isdir(expect_ws),
               (st, str(r)[:400]))
         try:
-            nlog = open(cli_log).read().strip().splitlines()[-1]
+            nlog = json.loads(open(cli_log).read().strip().splitlines()[-1])
         except Exception:
-            nlog = ""
-        check("deepseek new session uses --json and workspace cwd",
-              "'--json'" in nlog and "|cwd=" + expect_ws in nlog and
-              "'--session-id'" not in nlog, nlog[:400])
+            nlog = {}
+        check("deepseek new session uses sdk JSON-RPC and workspace cwd",
+              nlog.get("sdk") is True and nlog.get("cwd") == expect_ws and
+              "--profile" in (nlog.get("args") or []) and "sdk-preset" in (nlog.get("args") or []) and
+              "--json" not in (nlog.get("args") or []) and
+              nlog.get("resume") is None and
+              'default: "standard"' in (nlog.get("patch") or "") and
+              'reasoningEffort: "low"' in (nlog.get("patch") or ""), str(nlog)[:400])
         st, r = call_plugin(adm, "dev1", True, "coding-agent", "run", {
             "agent": "deepseek", "prompt": "continue history",
             "session_id": "session-e2e-history"})
@@ -500,12 +614,15 @@ def main():
               cd.get("session_title") == "历史会话 E2E",
               (st, str(r)[:400]))
         try:
-            clog = open(cli_log).read().strip().splitlines()[-1]
+            clog = json.loads(open(cli_log).read().strip().splitlines()[-1])
         except Exception:
-            clog = ""
+            clog = {}
         check("deepseek resume passes session-id and recorded cwd",
-              "'--session-id', 'session-e2e-history'" in clog and
-              "|cwd=" + hist_work in clog and "'--json'" in clog, clog[:400])
+              clog.get("sdk") is True and clog.get("cwd") == hist_work and
+              (clog.get("resume") or {}).get("sessionId") == "session-e2e-history" and
+              (clog.get("resume") or {}).get("permissionMode") == "read-only" and
+              any("continue history" in q for q in (clog.get("queries") or [])),
+              str(clog)[:400])
         st, r = call_plugin(adm, "dev1", True, "coding-agent", "run", {
             "agent": "deepseek", "prompt": "bad session", "session_id": "session-missing-e2e"})
         check("deepseek resume missing session fails",

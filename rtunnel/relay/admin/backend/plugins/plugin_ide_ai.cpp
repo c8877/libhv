@@ -3,6 +3,7 @@
 
 #include "ai/ai_internal.hpp"
 #include "plugins/plugin_ide.hpp"
+#include "plugins/plugin_ide_mode.hpp"
 #include "plugins/plugin_ide_prompts.hpp"
 #include "plugins/plugin_meta.hpp"
 #include "plugins/plugin_service.hpp"
@@ -231,7 +232,11 @@ bool prepareProfile(const AdminDeps& d, const AdminActor& actor, const std::stri
         if (out.prof.agent_op.empty()) out.prof.agent_op = "run";
         out.prof.agent_write = true;
         out.prof.agent_type = agent;
-        out.prof.agent_permission_mode = trimStr(jstr(target, "mode"));
+        std::string mode_in = trimStr(jstr(target, "mode"));
+        std::string perm_in = trimStr(jstr(target, "permission_mode"));
+        pluginidemode::split(mode_in, perm_in, mode_in, perm_in);
+        out.prof.agent_mode = mode_in;
+        out.prof.agent_permission_mode = perm_in;
         out.prof.model = model;
     } else {
         out.prof = loadAiProfile(*d.db, d.cfg ? d.cfg->db_path : std::string(),

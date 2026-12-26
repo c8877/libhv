@@ -220,14 +220,16 @@
   「开发任务」可按设备、状态筛选跨项目作业，刷新后仍可选择/恢复查看；只有所有者或有任务管理权限的人可读，写权限用户可请求取消。
   「开发历史」可回放新流水线保存的方案、骨架、实现和编译修复源码；回放不会再次编译、发布或部署。旧历史没有保存的版本无法补回。
   取消不撤销已完成的发布或部署。同一项目同一时间只允许一条进行中的流水线，不同项目与设备可以并行。
-  `POST /api/v1/plugin-ide/ai` 是单独的 AI 生成接口，不是异步流水线的设备请求入口（支持 `stage` 阶段提示词与目标 `devid`/`agent`/`model`；设备执行权限用 `target.mode`，顶层 `mode` 仍是 generate/refine：
+  `POST /api/v1/plugin-ide/ai` 是单独的 AI 生成接口，不是异步流水线的设备请求入口（支持 `stage` 阶段提示词与目标 `devid`/`agent`/`model`；设备工作模式用 `target.mode`（如 DeepSeek standard/ptc、CodeBuddy cli/ptc/minimal/create），执行权限用独立的 `target.permission_mode`（沙箱/审批，如 read-only/workspace-write/danger-full-access、acceptEdits 等）；顶层 `mode` 仍是 generate/refine：
   选了目标设备时经该设备 coding-agent 插件执行，不选则复用当前账号的全局模型配置；全局支持 OpenAI 兼容接口与
   CLI 提供方 `cli-codebuddy`/`cli-kimi`/`cli-deepseek`/`cli` 子进程调用；后端把启用字典/宿主能力当上下文，
   强制过 IDE 校验且失败带原因重试一次）。接口要求 `plugin.read`+`ai.chat`（目标设备另需设备权限与插件权限），
   带 devid 但缺 agent 400，未选设备且全局模型未配置 503、方案仍不合法 422、上游错误 502，写审计 `plugin.ide.ai`。
 - 设备编程 Agent 与提示词库：顶部「配置编程 Agent」按钮弹出抽屉，用 `GET /api/v1/plugin-ide/targets` 列设备与
-  coding-agent 可用 Agent（probe/config_get，显示版本/托管安装/模型/命令及可选模型和权限下拉），选择目标设备、Agent 类型、模型和「模式（权限）」后
-  由流水线与提示词提炼使用；模式留空跟随设备配置，与模型推理规格分开，提交模式随任务和开发历史保存。
+  coding-agent 可用 Agent（probe/config_get，显示版本/托管安装/模型/命令及可选模型、工作模式和执行权限下拉），选择目标设备、Agent 类型、模型、
+  「工作模式」和「编程权限」后由流水线与提示词提炼使用；工作模式决定 Agent 组合（工具/提示词/流程，如 DeepSeek 标准模式 33 工具直调 vs PTC 仅 run_code），
+  编程权限只决定沙箱/审批（如 read-only/workspace-write/danger-full-access），两者相互独立且都与模型推理规格分开；留空跟随设备配置，
+  提交值随任务和开发历史保存；旧版存进 mode 的权限值读取时自动迁到 permission_mode。
   选择按登录账号保存在数据库 user_prefs（key `plugin_ide_target`，接口
   `GET/PUT /api/v1/plugin-ide/target`），刷新或换浏览器再次进入自动恢复，账号之间互不共享；
   设备不在当前账号授权范围时自动清空。提示词库按阶段存库（generate/develop/debug/compile_fix/verify/iterate 各有一套内置种子，首次访问落库），
