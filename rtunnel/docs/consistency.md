@@ -563,6 +563,7 @@ agent 侧另有 `agent_main.cpp:42,89`、`agent_app.hpp:78`。
 | P0 | A3 安装验收判据、A5 install.sh 公共段、A4 打包脚本公共段、B1 前端产物 | 全部已处理 | 直接决定“装没装上”和“包里是不是新页面” |
 | P1 | A1 RTNP 编解码、A2 静态站点、A6 服务管理通道、A7 卡片 stream 通道 | 全部已处理 | 协议与通道分叉，改动时容易只改一半 |
 | P2 | A8 插件样板、A9 e2e harness、A10 前端格式化、A11 AI/MCP 工具、A12 成功响应 | 全部已处理 | 纯可维护性，改动面大但风险低 |
+| P2 | A27 编程 Agent 权限枚举 | 已处理 | 下拉、探测与执行校验共用设备字典 |
 | P3 | 第 2、3 节其余条目；A26 串口旧实现合并；第 8 节文档漂移与旧兼容分支 | B2/B3/B4/B5/C1/C2/C3/A26 已处理；第 8 节 G1–G7 已全部处理 | 文档与流程、功能入口收敛，随手可做 |
 
 验收方式（建议固化成脚本或 CI 步骤）：
@@ -1095,6 +1096,12 @@ PY
   实测构建并 lint 通过（验证后已移除临时插件源与产物）；`npm run check:docs/check:ui/build` 通过。
 
 ## 2026-12-23 插件 IDE AI 辅助开发
+
+- **A27 编程 Agent 权限枚举重复**：`plugins/agent/coding-agent/plugin_coding_agent.cpp:276`
+  的高级配置、`:445` 的会话下拉、`:1356` 的执行校验以及本次新增的 `:2187` 探测各自维护
+  枚举，增删模式时可能出现界面可选而执行拒绝。三处界面/探测与校验应共用设备侧字典；
+  以 `plugin_ide_platform_e2e.py` 的模式下拉、拒绝非法值和 CLI 实参断言验收。
+  **已处理**：高级配置、会话、probe 和执行校验均复用 `permissionOptions`；回归覆盖三种 Agent 实参。
 
 - **复用现有 AI 能力，不另建模型客户端**：`api_plugin_ide.cpp` 的 `POST /api/v1/plugin-ide/ai`
   复用 `ai/ai_internal.hpp` 的 `loadAiProfile`（按账号模型配置与密钥隔离）、`aiModelJson`

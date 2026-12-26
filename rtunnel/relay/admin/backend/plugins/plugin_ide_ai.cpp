@@ -231,6 +231,7 @@ bool prepareProfile(const AdminDeps& d, const AdminActor& actor, const std::stri
         if (out.prof.agent_op.empty()) out.prof.agent_op = "run";
         out.prof.agent_write = true;
         out.prof.agent_type = agent;
+        out.prof.agent_permission_mode = trimStr(jstr(target, "mode"));
         out.prof.model = model;
     } else {
         out.prof = loadAiProfile(*d.db, d.cfg ? d.cfg->db_path : std::string(),

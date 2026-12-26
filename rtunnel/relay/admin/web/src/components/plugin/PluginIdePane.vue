@@ -124,6 +124,9 @@
             <el-descriptions-item label="模型">
               {{ (pipeline.job.target && pipeline.job.target.model) || '默认' }}
             </el-descriptions-item>
+            <el-descriptions-item label="模式">
+              {{ (pipeline.job.target && pipeline.job.target.mode) || '跟随 Agent 默认' }}
+            </el-descriptions-item>
             <el-descriptions-item label="结果">
               <span v-if="pipeline.job.error" class="pipe-error">{{ pipeline.job.error }}</span>
               <span v-else-if="pipeline.job.status === 'succeeded'">全部阶段完成</span>
@@ -224,6 +227,15 @@
             <el-option v-for="ag in ideTarget.agents" :key="ag.agent"
                        :label="agentOptionLabel(ag)" :value="ag.agent" :disabled="!ag.available" />
           </el-select>
+        </el-form-item>
+        <el-form-item label="模式（权限）" class="target-item">
+          <el-select v-model="ideTarget.mode" filterable clearable default-first-option
+                     :disabled="!ideTarget.devid || !selectedAgentInfo" :loading="ideTarget.loading"
+                     placeholder="跟随 Agent 默认" class="w-full" @change="saveTargetPrefs">
+            <el-option v-for="m in (selectedAgentInfo && selectedAgentInfo.permissions) || []" :key="m.value"
+                       :label="m.label || m.value" :value="m.value" />
+          </el-select>
+          <div class="field-hint">留空跟随设备上的 Agent 配置。此项只影响执行权限，不改变模型规格。</div>
         </el-form-item>
         <el-form-item label="模型（可选）" class="target-item">
           <el-select v-model="ideTarget.model" filterable clearable allow-create default-first-option
@@ -1497,19 +1509,23 @@ const hasDraft = computed(() => !!projectId.value || !!(form.plugin.id || '').tr
 // ---- 设备编程 Agent 目标（经 rtunnel-agent 的 coding-agent 插件调用） ----
 const ideTarget = reactive({
   loading: false, error: '', devices: [], agents: [], default_agent: '',
-  devid: '', agent: '', model: '',
+  devid: '', agent: '', model: '', mode: '',
 })
 const targetDrawerOpen = ref(false)
 const selectedAgentInfo = computed(() =>
   ideTarget.agents.find((a) => a.agent === ideTarget.agent) || null)
 let targetSaveChain = Promise.resolve()
+let targetProbeSeq = 0
 async function fetchSavedTarget() {
   try {
     const r = await Api.get('/api/v1/plugin-ide/target')
     if (!r || r.ok !== true) return null
     const d = r.data || {}
     if (!d.devid) return null
-    return { devid: String(d.devid), agent: String(d.agent || ''), model: String(d.model || '') }
+    return {
+      devid: String(d.devid), agent: String(d.agent || ''), model: String(d.model || ''),
+      mode: String(d.mode || '')
+    }
   } catch (e) { return null }
 }
 function saveTargetPrefs() {
@@ -1517,6 +1533,7 @@ function saveTargetPrefs() {
     devid: ideTarget.devid || '',
     agent: ideTarget.devid ? (ideTarget.agent || '') : '',
     model: ideTarget.devid ? (ideTarget.model || '') : '',
+    mode: ideTarget.devid ? (ideTarget.mode || '') : '',
   }
   targetSaveChain = targetSaveChain
     .then(() => Api.put('/api/v1/plugin-ide/target', body))
@@ -1543,12 +1560,14 @@ const modelPlaceholder = computed(() =>
 )
 async function loadIdeTargets(devidArg) {
   const dv = typeof devidArg === 'string' ? devidArg : ideTarget.devid
+  const seq = ++targetProbeSeq
   ideTarget.loading = true
   ideTarget.error = ''
   try {
     const qs = new URLSearchParams()
     if (dv) qs.set('devid', dv)
     const r = await Api.get('/api/v1/plugin-ide/targets' + (qs.toString() ? '?' + qs.toString() : ''))
+    if (seq !== targetProbeSeq) return
     if (!r || r.ok !== true) throw new Error((r && r.error) || '加载设备与编程 Agent 失败')
     const d = r.data || {}
     const devices = d.devices || []
@@ -1560,17 +1579,19 @@ async function loadIdeTargets(devidArg) {
       ideTarget.default_agent = ''
       ideTarget.agent = ''
       ideTarget.model = ''
+      ideTarget.mode = ''
       ideTarget.error = ''
     } else if (dv) {
       ideTarget.devid = d.devid || dv
       ideTarget.agents = d.agents || []
       ideTarget.default_agent = d.default_agent || ''
       ideTarget.error = d.probe_error || ''
-      if (!ideTarget.agents.some((a) => a.agent === ideTarget.agent)) {
+      if (!ideTarget.error && !ideTarget.agents.some((a) => a.agent === ideTarget.agent)) {
         const def = ideTarget.agents.find((a) => a.agent === ideTarget.default_agent)
         const avail = ideTarget.agents.find((a) => a.available)
         const pick = (def && def.available ? def : avail || def || ideTarget.agents[0]) || null
         ideTarget.agent = pick ? pick.agent : ''
+        ideTarget.mode = ''
       }
       const info = ideTarget.agents.find((a) => a.agent === ideTarget.agent)
       if (info && info.model && !ideTarget.model) ideTarget.model = info.model
@@ -1580,21 +1601,23 @@ async function loadIdeTargets(devidArg) {
       ideTarget.default_agent = ''
       ideTarget.agent = ''
       ideTarget.model = ''
+      ideTarget.mode = ''
     }
     if (dv) saveTargetPrefs()
   } catch (e) {
-    ideTarget.error = e.message || String(e)
+    if (seq === targetProbeSeq) ideTarget.error = e.message || String(e)
   } finally {
-    ideTarget.loading = false
+    if (seq === targetProbeSeq) ideTarget.loading = false
   }
 }
 function onTargetDeviceChange(v) {
   const dev = typeof v === 'string' ? v : ''
   ideTarget.devid = dev
+  ideTarget.agents = []
   ideTarget.agent = ''
   ideTarget.model = ''
+  ideTarget.mode = ''
   if (!dev) {
-    ideTarget.agents = []
     ideTarget.default_agent = ''
     ideTarget.error = ''
     saveTargetPrefs()
@@ -1604,6 +1627,7 @@ function onTargetDeviceChange(v) {
 function onTargetAgentChange(v) {
   const info = ideTarget.agents.find((a) => a.agent === v)
   ideTarget.model = (info && info.model) || ''
+  ideTarget.mode = ''
   saveTargetPrefs()
 }
 function targetPayload() {
@@ -1612,6 +1636,7 @@ function targetPayload() {
     t.devid = ideTarget.devid
     t.agent = ideTarget.agent
     if (ideTarget.model) t.model = ideTarget.model
+    if (ideTarget.mode) t.mode = ideTarget.mode
   }
   return t
 }
@@ -1956,7 +1981,8 @@ async function startPipeline(revise = false) {
     }
     if (!ready) return
     const body = {
-      devid: ideTarget.devid, agent: ideTarget.agent, model: ideTarget.model || '', intent,
+      devid: ideTarget.devid, agent: ideTarget.agent, model: ideTarget.model || '',
+      mode: ideTarget.mode || '', intent,
       arch: pipeline.arch, max_fix: pipeline.max_fix, verify_ai: pipeline.verify_ai,
       publish: !revise && (pipeline.publish || pipeline.deploy), deploy: !revise && pipeline.deploy,
     }
@@ -1973,7 +1999,7 @@ async function startPipeline(revise = false) {
     const d = r.data || {}
     pipeline.job = {
       id: d.job_id, project_id: projectId.value, status: 'queued', stage: '',
-      target: { devid: body.devid, agent: body.agent, model: body.model },
+      target: { devid: body.devid, agent: body.agent, model: body.model, mode: body.mode },
       stages: [], error: '', created_ms: Date.now(), finished_ms: 0,
     }
     pipeline.syncedJobId = 0
@@ -2196,7 +2222,7 @@ async function runPromptIterate() {
       stage: it.stage, guidance: it.guidance, count: it.count, activate: it.activate,
       project_id: projectId.value || 0,
     }
-    if (ideTarget.devid) Object.assign(body, targetPayload())
+    if (ideTarget.devid) body.target = targetPayload()
     const r = await Api.post('/api/v1/plugin-ide/prompts/iterate', body)
     if (!r || r.ok !== true) throw new Error((r && r.error) || 'AI 提炼失败')
     const d = r.data || {}
@@ -2240,21 +2266,21 @@ const HIST_DETAIL_LABELS = {
   sha256: 'SHA256', size: '字节大小', warning_count: '告警数',
   files_count: '生成文件数', file: '骨架文件', ok: '结果',
   project_name: '项目名', kind: '宿主', plugin_id: '插件 ID',
-  status: '状态', error: '错误',
+  status: '状态', error: '错误', permission_mode: '模式（权限）',
 }
 const histDetailItems = computed(() => {
   const det = (history.detail && history.detail.detail) || {}
   const out = []
   for (const k of Object.keys(det)) {
     const v = det[k]
-    if (v === undefined || v === null || v === '') continue
+    if (v === undefined || v === null || (v === '' && k !== 'permission_mode')) continue
     const label = HIST_DETAIL_LABELS[k] || k
     if (Array.isArray(v)) {
       out.push({ key: k, label, list: v.map((x) => (typeof x === 'object' && x !== null ? JSON.stringify(x) : String(x))) })
     } else if (typeof v === 'object') {
       out.push({ key: k, label, text: JSON.stringify(v) })
     } else {
-      out.push({ key: k, label, text: typeof v === 'boolean' ? (v ? '是' : '否') : String(v) })
+      out.push({ key: k, label, text: v === '' ? '跟随 Agent 默认' : (typeof v === 'boolean' ? (v ? '是' : '否') : String(v)) })
     }
   }
   return out
@@ -3339,6 +3365,7 @@ onMounted(() => {
       ideTarget.devid = saved.devid
       ideTarget.agent = saved.agent
       ideTarget.model = saved.model
+      ideTarget.mode = saved.mode
     }
     return loadIdeTargets(saved ? saved.devid : '')
   })

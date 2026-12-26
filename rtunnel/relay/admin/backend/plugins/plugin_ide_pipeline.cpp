@@ -356,7 +356,8 @@ bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor
                                   intent, dumpJ(stages), dumpJ(state), id, err)) return false;
     appendEvent(d, project_id, actor_label.empty() ? actor.username : actor_label,
                 "backend", "pipeline.start", "排队智能开发流水线", 0,
-                json{{"job_id", id}, {"stages", stages}, {"revise", jbool(target_opts, "revise", false)}});
+                json{{"job_id", id}, {"stages", stages}, {"revise", jbool(target_opts, "revise", false)},
+                     {"permission_mode", jstr(target_opts, "mode")}});
     job_id = id;
     return true;
 }
@@ -381,7 +382,8 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
 
     auto aiTarget = [&]() {
         return json{{"devid", jstr(opts, "devid")}, {"agent", jstr(opts, "agent")},
-                    {"model", jstr(opts, "model")}, {"timeout_ms", jint(opts, "timeout_ms", 1800000)}};
+                    {"model", jstr(opts, "model")}, {"mode", jstr(opts, "mode")},
+                    {"timeout_ms", jint(opts, "timeout_ms", 1800000)}};
     };
     size_t call_index = 0, compile_index = 0;
     auto& calls = state["calls"];
@@ -400,7 +402,9 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                                                       std::to_string(call_index)},
                                    {"params", json{{"prompt", aiCliPrompt(messages)},
                                                    {"agent", jstr(opts, "agent")},
-                                                   {"model", jstr(opts, "model")}, {"timeout_ms", timeout}}},
+                                                   {"model", jstr(opts, "model")},
+                                                   {"permission_mode", jstr(opts, "mode")},
+                                                   {"timeout_ms", timeout}}},
                                    {"submit_until", nowMs() + 120000}};
             throw PendingDeviceCall{};
         };

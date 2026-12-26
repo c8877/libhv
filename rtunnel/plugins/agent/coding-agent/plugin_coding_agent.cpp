@@ -172,6 +172,29 @@ json modelOptionList(const std::string& agent) {
     return arr;
 }
 
+json permissionOptions(const std::string& agent) {
+    auto opt = [](const char* value, const char* label) {
+        return json{{"value", value}, {"label", label}};
+    };
+    json options = json::array();
+    if (agent == "codebuddy") {
+        options.push_back(opt("acceptEdits", "自动接受编辑（acceptEdits）"));
+        options.push_back(opt("plan", "仅规划 / 只读（plan）"));
+        options.push_back(opt("dontAsk", "未授权直接拒绝（dontAsk）"));
+        options.push_back(opt("bypassPermissions", "跳过权限检查（bypassPermissions）"));
+        options.push_back(opt("auto", "自动模式（auto）"));
+    } else if (agent == "kimi") {
+        options.push_back(opt("yolo", "YOLO（-y / --yolo）"));
+        options.push_back(opt("auto", "全部自动（--auto）"));
+        options.push_back(opt("plan", "仅规划（--plan）"));
+    } else if (agent == "deepseek") {
+        options.push_back(opt("read-only", "只读（read-only）"));
+        options.push_back(opt("workspace-write", "工作区可写（workspace-write）"));
+        options.push_back(opt("danger-full-access", "完全访问（danger-full-access）"));
+    }
+    return options;
+}
+
 std::string buildUiJson() {
     auto agentLabel = [](const std::string& agent) -> std::string {
         if (agent == "codebuddy") return "codebuddy（codebuddy-code）";
@@ -272,23 +295,8 @@ std::string buildUiJson() {
                 {"options", eopts}, {"placeholder", "使用 CLI 默认"}, {"hint", specHint}
             });
         }
-        json popts = json::array();
-        popts.push_back(opt("__default__", "默认（跟随 CLI）"));
-        if (agent == "codebuddy") {
-            popts.push_back(opt("acceptEdits", "自动接受编辑（acceptEdits）"));
-            popts.push_back(opt("plan", "仅规划 / 只读（plan）"));
-            popts.push_back(opt("dontAsk", "未授权直接拒绝（dontAsk）"));
-            popts.push_back(opt("bypassPermissions", "跳过权限检查（bypassPermissions）"));
-            popts.push_back(opt("auto", "自动模式（auto）"));
-        } else if (agent == "kimi") {
-            popts.push_back(opt("yolo", "按需询问（-y / --yolo）"));
-            popts.push_back(opt("auto", "全部自动（--auto）"));
-            popts.push_back(opt("plan", "仅规划（--plan）"));
-        } else {
-            popts.push_back(opt("read-only", "只读（read-only）"));
-            popts.push_back(opt("workspace-write", "工作区可写（workspace-write）"));
-            popts.push_back(opt("danger-full-access", "完全访问（danger-full-access）"));
-        }
+        json popts = json::array({opt("__default__", "默认（跟随 CLI）")});
+        for (const auto& item : permissionOptions(agent)) popts.push_back(item);
         fields.push_back(json{
             {"key", "permission_mode"}, {"label", "编程权限"}, {"type", "select"},
             {"options", popts}, {"placeholder", "选择权限"}, {"hint", permHint}
@@ -442,7 +450,7 @@ std::string buildUiJson() {
             // 非 custom Agent 统一为会话式工作台（harness_chat）：左侧最近 100 个历史会话、
             // 中间消息流、底部输入与模型/规格/权限选择，模型配置收进右上角抽屉。
             json efforts = json::array();
-            json perms = json::array();
+            const json perms = permissionOptions(agent);
             if (agent == "codebuddy") {
                 efforts.push_back(opt("minimal", "minimal（最快）"));
                 efforts.push_back(opt("low", "low（低）"));
@@ -450,26 +458,15 @@ std::string buildUiJson() {
                 efforts.push_back(opt("high", "high（高）"));
                 efforts.push_back(opt("xhigh", "xhigh（很高）"));
                 efforts.push_back(opt("max", "max（最高）"));
-                perms.push_back(opt("acceptEdits", "自动接受编辑（acceptEdits）"));
-                perms.push_back(opt("plan", "仅规划 / 只读（plan）"));
-                perms.push_back(opt("dontAsk", "未授权直接拒绝（dontAsk）"));
-                perms.push_back(opt("bypassPermissions", "跳过权限检查（bypassPermissions）"));
-                perms.push_back(opt("auto", "自动模式（auto）"));
             } else if (agent == "kimi") {
                 efforts.push_back(opt("low", "low（低）"));
                 efforts.push_back(opt("high", "high（高）"));
                 efforts.push_back(opt("max", "max（最高）"));
-                perms.push_back(opt("yolo", "按需询问（-y / --yolo）"));
-                perms.push_back(opt("auto", "全部自动（--auto）"));
-                perms.push_back(opt("plan", "仅规划（--plan）"));
             } else {
                 efforts.push_back(opt("off", "off（关闭思考）"));
                 efforts.push_back(opt("low", "low（低）"));
                 efforts.push_back(opt("high", "high（高）"));
                 efforts.push_back(opt("max", "max（最高）"));
-                perms.push_back(opt("read-only", "只读（read-only）"));
-                perms.push_back(opt("workspace-write", "工作区可写（workspace-write）"));
-                perms.push_back(opt("danger-full-access", "完全访问（danger-full-access）"));
             }
             std::string product = agent == "codebuddy" ? "CodeBuddy Code"
                                 : (agent == "kimi" ? "Kimi Code" : "DeepSeek Harness");
@@ -1354,11 +1351,12 @@ bool validEffortValue(const std::string& agent, const std::string& v) {
 }
 
 bool validPermissionValue(const std::string& agent, const std::string& v) {
-    if (agent == "codebuddy")
-        return inStrList(v, {"acceptEdits", "plan", "dontAsk", "bypassPermissions", "auto"});
-    if (agent == "kimi") return inStrList(v, {"yolo", "auto", "plan"});
-    if (agent == "deepseek") return inStrList(v, {"read-only", "workspace-write", "danger-full-access"});
-    return v.size() <= 40 && controlFree(v);
+    const json options = permissionOptions(agent);
+    if (options.empty()) return v.size() <= 40 && controlFree(v);
+    for (const auto& item : options) {
+        if (item["value"] == v) return true;
+    }
+    return false;
 }
 
 bool validContextWindowValue(const std::string& v) {
@@ -2184,6 +2182,7 @@ json buildProbeItems(const Config& cfg, const std::string& only_agent, bool chec
         it["command"] = a.command;
         it["model"] = a.model;
         it["models"] = modelOptionList(kv.first);
+        it["permissions"] = permissionOptions(kv.first);
         it["timeout_ms"] = a.timeout_ms;
         it["default"] = (kv.first == cfg.default_agent);
         it["available"] = ok;
@@ -3841,6 +3840,7 @@ json doSessionGet(const json& p) {
 struct RunPlan {
     std::string agent;
     std::string model;
+    std::string mode;
     std::string session_id;
     bool sess_agent = false;
     std::string run_workdir;
@@ -3916,14 +3916,22 @@ bool buildRunPlan(const json& p, int max_timeout_ms, bool async_mode, RunPlan& p
         }
     }
 
-    std::string effort_in, perm_in;
-    bool heff = false, hperm = false;
+    std::string effort_in, perm_in, mode_in;
+    bool heff = false, hperm = false, hmode = false;
     if (!optStr(p, "reasoning_effort", effort_in, heff, err)) return false;
     if (!optStr(p, "permission_mode", perm_in, hperm, err)) return false;
+    if (!optStr(p, "mode", mode_in, hmode, err)) return false;
     effort_in = trimCopy(effort_in);
     perm_in = trimCopy(perm_in);
+    mode_in = trimCopy(mode_in);
     if (effort_in == "__default__") effort_in.clear();
     if (perm_in == "__default__" || perm_in == "default") perm_in.clear();
+    if (mode_in == "__default__" || mode_in == "default") mode_in.clear();
+    if (!mode_in.empty() && !perm_in.empty() && mode_in != perm_in) {
+        err = "mode 与 permission_mode 不能同时指定不同值";
+        return false;
+    }
+    if (perm_in.empty()) perm_in = mode_in;
     if (!effort_in.empty() && !validEffortValue(agent, effort_in)) {
         err = "reasoning_effort 不支持该值: " + clampUtf8(effort_in, 40);
         return false;
@@ -4017,6 +4025,7 @@ bool buildRunPlan(const json& p, int max_timeout_ms, bool async_mode, RunPlan& p
     plan = RunPlan();
     plan.agent = agent;
     plan.model = model;
+    plan.mode = perm_in;
     plan.session_id = session_id;
     plan.sess_agent = sess_agent;
     plan.run_workdir = run_workdir;
@@ -4105,6 +4114,7 @@ RunOutcome executeRunPlan(const RunPlan& plan, RunCtrl* ctrl) {
     data["agent"] = plan.agent;
     data["command"] = plan.resolved;
     data["model"] = plan.model;
+    data["mode"] = plan.mode;
     data["permission_mode"] = plan.aeff.permission_mode;
     data["reasoning_effort"] = plan.aeff.reasoning_effort;
     data["reply"] = reply;
@@ -4154,6 +4164,7 @@ struct AsyncJob {
     std::string request_id;
     std::string agent;
     std::string model;
+    std::string mode;
     long long started_ms = 0;
     long long updated_ms = 0;
     long long finished_ms = 0;
@@ -4190,6 +4201,7 @@ json jobSnapshot(const std::shared_ptr<AsyncJob>& j, bool full) {
     d["request_id"] = j->request_id;
     d["agent"] = j->agent;
     d["model"] = j->model;
+    d["mode"] = j->mode;
     d["state"] = j->state;
     d["phase"] = j->phase;
     d["started_ms"] = j->started_ms;
@@ -4308,6 +4320,7 @@ json doJobStart(const json& p) {
         job->request_id = request_id;
         job->agent = plan.agent;
         job->model = plan.model;
+        job->mode = plan.mode;
         job->started_ms = now;
         job->updated_ms = now;
         job->timeout_ms = plan.timeout_ms;

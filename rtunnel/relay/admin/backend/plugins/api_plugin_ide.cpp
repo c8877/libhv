@@ -840,7 +840,7 @@ bool ideDeviceKnown(const AdminDeps& d, const std::string& devid) {
     return found;
 }
 
-json collectIdeTarget(const json& req) {
+json collectIdeTarget(const json& req, bool has_top_level_permission_mode = true) {
     json target = json::object();
     if (req.contains("target") && req["target"].is_object()) target = req["target"];
     auto take = [&](const char* k) {
@@ -852,6 +852,7 @@ json collectIdeTarget(const json& req) {
     take("devid");
     take("agent");
     take("model");
+    if (has_top_level_permission_mode) take("mode");
     take("timeout_ms");
     return target;
 }
@@ -909,7 +910,7 @@ int handleIdeAi(const AdminDeps& d, const HttpContextPtr& ctx) {
         else
             intent = "检查当前方案，补齐缺失内容并修正不一致；保持原有意图与已填对的字段。";
     }
-    json target = collectIdeTarget(req);
+    json target = collectIdeTarget(req, false);
     std::string error_text = clampText(ideAiTrim(reqStr(req, "error")), 8000);
     long long project_id = reqInt(req, "project_id", 0);
     std::string tgt_devid = target.is_object() ? ideAiTrim(js(target, "devid")) : std::string();
@@ -1047,6 +1048,8 @@ void handleIdeTargets(const AdminDeps& d, const HttpContextPtr& ctx) {
                         if (!it.is_object()) continue;
                         json models = json::array();
                         if (it.contains("models") && it["models"].is_array()) models = it["models"];
+                        json permissions = json::array();
+                        if (it.contains("permissions") && it["permissions"].is_array()) permissions = it["permissions"];
                         agents.push_back(json{
                             {"agent", js(it, "agent")},
                             {"available", jb(it, "available", false)},
@@ -1057,6 +1060,7 @@ void handleIdeTargets(const AdminDeps& d, const HttpContextPtr& ctx) {
                             {"resolved", js(it, "resolved")},
                             {"model", js(it, "model")},
                             {"models", models},
+                            {"permissions", permissions},
                             {"default", jb(it, "default", false)},
                             {"install_package", js(it, "install_package")}});
                     }
@@ -1075,19 +1079,20 @@ void handleIdeTargets(const AdminDeps& d, const HttpContextPtr& ctx) {
 const char* kIdeTargetPrefKey = "plugin_ide_target";
 
 json ideTargetFromPref(const std::string& raw) {
-    json out = json{{"devid", ""}, {"agent", ""}, {"model", ""}};
+    json out = json{{"devid", ""}, {"agent", ""}, {"model", ""}, {"mode", ""}};
     if (raw.empty()) return out;
     json p = json::parse(raw, nullptr, false);
     if (!p.is_object()) return out;
     out["devid"] = p.contains("devid") && p["devid"].is_string() ? p["devid"].get<std::string>() : "";
     out["agent"] = p.contains("agent") && p["agent"].is_string() ? p["agent"].get<std::string>() : "";
     out["model"] = p.contains("model") && p["model"].is_string() ? p["model"].get<std::string>() : "";
+    out["mode"] = p.contains("mode") && p["mode"].is_string() ? p["mode"].get<std::string>() : "";
     return out;
 }
 
 void handleIdeTargetGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     AdminActor actor = currentActorSnapshot();
-    json data = json{{"devid", ""}, {"agent", ""}, {"model", ""}};
+    json data = json{{"devid", ""}, {"agent", ""}, {"model", ""}, {"mode", ""}};
     if (d.db) {
         std::map<std::string, std::string> prefs;
         if (d.db->getUserPrefs(actor.id, prefs)) {
@@ -1104,7 +1109,8 @@ void handleIdeTargetSet(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string devid = ideAiTrim(reqStr(req, "devid"));
     std::string agent = ideAiTrim(reqStr(req, "agent"));
     std::string model = ideAiTrim(reqStr(req, "model"));
-    if (devid.size() > 128 || agent.size() > 64 || model.size() > 128) {
+    std::string mode = ideAiTrim(reqStr(req, "mode"));
+    if (devid.size() > 128 || agent.size() > 64 || model.size() > 128 || mode.size() > 64) {
         apiBad(ctx, "目标配置字段过长");
         return;
     }
@@ -1115,14 +1121,15 @@ void handleIdeTargetSet(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (devid.empty()) {
         agent.clear();
         model.clear();
+        mode.clear();
     }
-    json data = json{{"devid", devid}, {"agent", agent}, {"model", model}};
+    json data = json{{"devid", devid}, {"agent", agent}, {"model", model}, {"mode", mode}};
     if (d.db == nullptr || !d.db->setUserPref(actor.id, kIdeTargetPrefKey, data.dump())) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "保存目标配置失败");
         return;
     }
     writeAudit(d, actor.username, "plugin.ide.target",
-               devid.empty() ? "clear" : devid + " agent=" + agent + " model=" + model);
+               devid.empty() ? "clear" : devid + " agent=" + agent + " model=" + model + " mode=" + mode);
     apiJson(ctx, json{{"ok", true}, {"data", data}});
 }
 
@@ -1876,6 +1883,7 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
     opts["devid"] = js(target, "devid");
     opts["agent"] = js(target, "agent");
     opts["model"] = js(target, "model");
+    opts["mode"] = js(target, "mode");
     if (req.contains("arch") && req["arch"].is_string()) opts["arch"] = req["arch"];
     opts["publish"] = has_publish;
     opts["deploy"] = has_deploy;
@@ -1907,7 +1915,7 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
     writeAudit(d, a.username, "plugin.ide.pipeline",
                "start project=" + std::to_string(id) + " job=" + std::to_string(job_id) +
                    " devid=" + js(target, "devid") + " agent=" + js(target, "agent") +
-                   " stages=" + std::to_string((int)stages.size()));
+                   " mode=" + js(target, "mode") + " stages=" + std::to_string((int)stages.size()));
     apiJson(ctx, json{{"ok", true},
                       {"data", json{{"job_id", job_id}, {"stages", stages}}}});
 }
