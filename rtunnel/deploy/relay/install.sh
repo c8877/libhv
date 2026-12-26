@@ -385,6 +385,12 @@ inst_refuse_downgrade "$CUR_VER" "$M_VERSION" "$FORCE" || exit 6
 
 mkdir -p "$BIN" "$STATE" "$PREFIX/service" "$CONF_DIR" "$STATE_DIR"
 
+# 安装在二进制同一前缀下，不依赖 SQLite 路径或启动工作目录。
+if [ -d "$PKG_DIR/benchmarks" ]; then
+    mkdir -p "$PREFIX/benchmarks"
+    cp -a "$PKG_DIR/benchmarks/." "$PREFIX/benchmarks/"
+fi
+
 # 动态链接包随包带 lib/libhv.so：装到 prefix/lib（启动器和自更新都以 rtunnel 运行）
 inst_install_lib "$PKG_DIR" "$PREFIX" || { echo "安装 libhv.so 失败" >&2; exit 4; }
 
@@ -500,6 +506,7 @@ done
 if [ "$(id -u)" = 0 ] && id -u "$RUN_USER" >/dev/null 2>&1; then
     chown "$RUN_USER:$RUN_USER" "$PREFIX" "$PREFIX/service" 2>/dev/null || true
     chown -R "$RUN_USER:$RUN_USER" "$BIN" "$STATE" 2>/dev/null || true
+    [ -d "$PREFIX/benchmarks" ] && chown -R "$RUN_USER:$RUN_USER" "$PREFIX/benchmarks" 2>/dev/null || true
     [ -d "$PREFIX/lib" ] && chown -R "$RUN_USER:$RUN_USER" "$PREFIX/lib" 2>/dev/null || true
     [ -d "$PREFIX/deploy" ] && chown -R "$RUN_USER:$RUN_USER" "$PREFIX/deploy" 2>/dev/null || true
     for f in "$PREFIX/install.sh" "$PREFIX/install_common.sh" "$PREFIX/rt-bootstrap.sh" \

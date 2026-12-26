@@ -203,14 +203,17 @@ std::string ideAiSystemPrompt() {
         "1. 只能使用 context.taxonomy 里启用的 type 与 category key，且 category 必须归属该 type；"
         "ui.category 是中文显示分组名，不是字典 key。\n"
         "2. plugin.publisher 固定为空字符串 \"\"（发布前由用户选择自己所属的开发者），不要写 official 或杜撰 devkey；"
-        "plugin.id 不要用 demo-hello 之类常见占位名；plugin.description 写清能力与边界，<=500 字。\n"
+        "plugin.id 不要用 demo-hello 之类常见占位名；plugin.description 写清能力与边界，<=500 字。"
+        "tags/keywords 每项 2-20 字符，只允许小写字母、数字、中文、短横线和点；路径与代码字段写在需求或操作描述里。\n"
         "3. requirements 全部使用中文并有实质内容：background/goal/users/inputs/outputs/non_goals/constraints/"
         "acceptance 都要填，scenarios 2-4 条业务场景；verification.scenarios 2-4 条，含 name/steps/expected。\n"
         "4. ops 必须 1-6 个，覆盖需求但不要凑数；name 小写字母开头、a-z0-9_、<=40 位且互不重复；"
         "title <=80 字，description <=500 字，timeout_ms 在 100-120000；params/returns 各 <=20，desc <=200 字。"
         "只有会改变状态/写入数据/执行动作的 op 才写 write=true，纯查询写 false。"
         "select 参数可以附加 options:[{\"label\":\"\",\"value\":\"\"}]。\n"
-        "5. ui.cards 1-4 张，id 小写字母开头、a-z0-9-、<=40 位且唯一，title <=80 字；每张卡片只能引用 ops 里已声明的 op：\n"
+        "5. 一般使用 ui.cards 1-4 张；需求指定页签 ID/名称或需要多页签时使用 ui.nav:[{id,label,cards:[...]}]，不要依赖默认页签。"
+        "需求指定的操作标题、超时、展示顺序、卡片字段、列宽、格式、空态、刷新和联动都是验收项，逐项写进规格，不用通用默认值覆盖。"
+        "卡片 id 小写字母开头、a-z0-9-、<=40 位且唯一，title <=80 字；每张卡片只能引用 ops 里已声明的 op：\n"
         "   - kv: {\"id\":\"overview\",\"type\":\"kv\",\"title\":\"概览\",\"load\":\"<只读op>\",\"columns\":2,"
         "\"items\":[{\"label\":\"名称\",\"key\":\"<返回字段名>\",\"format\":\"mono|tag|bytes|kbytes|duration|bool|percent|progress\"}]}；"
         "items 至少 1 项，展示 load op 的返回字段。\n"
@@ -352,12 +355,28 @@ void handleProjectGet(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权访问该项目");
         return;
     }
+    json stored = p.contains("spec") && p["spec"].is_object() ? p["spec"] : json::object();
+    if (jb(p, "evaluation") && stored.empty()) {
+        long long history_count = 0;
+        d.db->pluginIdeEventCount(id, history_count);
+        apiJson(ctx, json{{"ok", true}, {"data", json{{"id", p.value("id", 0LL)},
+                                      {"owner_user_id", p.value("owner_user_id", 0LL)},
+                                      {"owner_username", js(p, "owner_username")},
+                                      {"kind", js(p, "kind", "agent")},
+                                      {"plugin_id", js(p, "plugin_id")},
+                                      {"project_name", js(p, "project_name")},
+                                      {"created_ms", p.value("created_ms", 0LL)},
+                                      {"updated_ms", p.value("updated_ms", 0LL)},
+                                      {"history_count", history_count}, {"evaluation", true},
+                                      {"spec", json::object()}, {"analysis", json::object()},
+                                      {"files", json::array()}}}});
+        return;
+    }
     pluginplatform::Taxonomy tax;
     if (!loadTaxonomy(d, tax)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取插件字典失败");
         return;
     }
-    json stored = p.contains("spec") && p["spec"].is_object() ? p["spec"] : json::object();
     json spec, analysis;
     std::string err;
     if (!pluginide::normalizeSpec(stored, tax, spec, analysis, err)) {
@@ -380,6 +399,7 @@ void handleProjectGet(const AdminDeps& d, const HttpContextPtr& ctx) {
               {"created_ms", p.value("created_ms", 0LL)},
               {"updated_ms", p.value("updated_ms", 0LL)},
               {"history_count", history_count},
+              {"evaluation", jb(p, "evaluation")},
               {"spec", spec},
               {"analysis", analysis},
               {"files", filesJson(files)}};
@@ -405,6 +425,10 @@ void handleProjectUpdate(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     if (!projectAllowed(d, a, p)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权修改该项目");
+        return;
+    }
+    if (jb(p, "evaluation")) {
+        apiError(ctx, HTTP_STATUS_CONFLICT, "只读盲测项目不能修改");
         return;
     }
     json req = reqBodyObj(ctx);
@@ -479,7 +503,8 @@ void handleProjectDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string err;
     if (!d.db->pluginIdeProjectDelete(id, err)) {
         if (err == "项目不存在") apiNotFound(ctx, err);
-        else if (err == "项目有进行中的开发任务") apiError(ctx, HTTP_STATUS_CONFLICT, err);
+        else if (err == "项目有进行中的开发任务" || err == "项目是只读盲测项目")
+            apiError(ctx, HTTP_STATUS_CONFLICT, err);
         else apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err.empty() ? "删除失败" : err);
         return;
     }
@@ -1286,6 +1311,27 @@ void handlePromptActivate(const AdminDeps& d, const HttpContextPtr& ctx) {
     apiJson(ctx, json{{"ok", true}, {"data", item.is_object() ? item : json::object()}});
 }
 
+void handlePromptEvaluationReport(const AdminDeps&, const HttpContextPtr& ctx) {
+    apiError(ctx, HTTP_STATUS_GONE, "评测报告由 Relay 内部 runner 自动生成，不能手工提交");
+}
+
+void handlePromptEvaluations(const AdminDeps& d, const HttpContextPtr& ctx) {
+    long long prompt_id = atoll(ctx->param("id").c_str());
+    if (prompt_id <= 0) {
+        apiNotFound(ctx, "提示词不存在");
+        return;
+    }
+    int page = atoi(ctx->param("page").c_str());
+    int page_size = atoi(ctx->param("page_size").c_str());
+    std::string out;
+    if (!d.db->pluginIdePromptEvaluations(prompt_id, page, page_size, out)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "查询提示词评测报告失败");
+        return;
+    }
+    json data = json::parse(out, nullptr, false);
+    apiJson(ctx, json{{"ok", true}, {"data", data.is_object() ? data : json::object()}});
+}
+
 void handlePromptDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
     AdminActor a = currentActorSnapshot();
     long long id = atoll(ctx->param("id").c_str());
@@ -1631,6 +1677,10 @@ void handleProjectPublish(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权发布该项目");
         return;
     }
+    if (jb(p, "evaluation")) {
+        apiError(ctx, HTTP_STATUS_CONFLICT, "只读盲测项目不能发布");
+        return;
+    }
     if (!actorPermAllowed(a, "plugin.write") && !actorPermAllowed(a, "plugin.publish")) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "缺少 plugin.publish / plugin.write 权限");
         return;
@@ -1777,6 +1827,10 @@ void handleProjectDeploy(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     if (!projectAllowed(d, a, p)) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权部署该项目");
+        return;
+    }
+    if (jb(p, "evaluation")) {
+        apiError(ctx, HTTP_STATUS_CONFLICT, "只读盲测项目不能部署");
         return;
     }
     if (!actorPermAllowed(a, "plugin.write")) {
@@ -1927,7 +1981,8 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string jerr;
     if (!pluginidepipeline::start(d, a, actor_label, id, opts, intent, stages, opts, job_id,
                                   jerr)) {
-        if (jerr == "项目有进行中的开发任务") apiError(ctx, HTTP_STATUS_CONFLICT, jerr);
+        if (jerr == "项目有进行中的开发任务" || jerr == "盲测项目不允许再次开发")
+            apiError(ctx, HTTP_STATUS_CONFLICT, jerr);
         else if (jerr == "项目不存在") apiNotFound(ctx, jerr);
         else
             apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR,
@@ -1971,6 +2026,138 @@ bool loadJobAllowed(const AdminDeps& d, const AdminActor& a, const HttpContextPt
         return false;
     }
     return true;
+}
+
+void handleEvaluationStart(const AdminDeps& d, const HttpContextPtr& ctx) {
+    const AdminActor actor = currentActorSnapshot();
+    const json req = reqBodyObj(ctx);
+    for (const auto& field : {"project_id", "spec", "source", "intent", "publish", "deploy", "stages", "revise"}) {
+        if (req.contains(field)) {
+            apiBad(ctx, std::string("盲测请求不接受字段: ") + field);
+            return;
+        }
+    }
+    const std::string benchmark = reqStr(req, "benchmark");
+    if (benchmark != "sysinfo-storage-1.3.18-v1") {
+        apiBad(ctx, "未知的盲测基准");
+        return;
+    }
+    const std::string intent = R"REQ(实现一个 Linux rtunnel Agent 存储信息插件，插件 ID 用 ide-bench-storage。只声明两个无参数、只读操作 about 和 mounts；未知操作应返回失败。about 返回 data.text，说明容量表与复用的文件管理功能。mounts 返回 data.rows/count。读取 /proc/mounts，解码设备和路径中的八进制转义 040/011/012/134；只接受设备来源 /dev/ 或真实文件系统 ext2/ext3/ext4/xfs/btrfs/f2fs/vfat/exfat/ntfs/ntfs3/overlay/ubifs/jffs2/nfs/nfs4/cifs/iso9660，排除 tmpfs/devtmpfs/proc/sysfs/squashfs 与 /dev/loop*。按挂载点去重并按路径升序；statvfs 失败的挂载点跳过。每行字段 mount、fstype、dev、total_kb、used_kb、free_kb、use_pct、readonly。总量用 f_blocks，可用用 f_bavail，乘 f_frsize（为零用 f_bsize）后转为 KiB；已用为总量减可用且不为负数；使用率为向下取整的整数百分比，总量为零则返回零。只读状态用 ST_RDONLY。读挂载表失败须区别于无有效挂载点。不要扫描目录或启动后台任务。
+操作显示名固定为「插件说明」和「挂载点容量」；about 用宿主默认超时，mounts 用 8000 ms。不要额外设置操作权限。
+界面使用宿主 Element Plus schema：分组「快照」、标题「存储」、顺序 90。使用显式文件页签（ID files、名称「文件」），内有两张通栏卡片：
+1. storage-mounts，标题「挂载点」，说明「容量每 15 秒刷新；点击行切换下方文件管理的根目录」，空态「没有可显示的挂载点」。每页 10 行、每 15 秒刷新、读取 mounts 的 rows，按 mount 单选并自动选中。依次展示：挂载点（mount，min_width 160，mono）、类型（fstype，width 100，不设 format）、设备（dev，min_width 160，mono）、总量/已用/可用（total_kb/used_kb/free_kb，各 width 110，kbytes）、使用率（use_pct，width 120，progress，80/90 阈值）。
+2. storage-files，标题「文件管理」，说明「点击上方挂载点切换当前根目录；与设备详情「文件」页签共用 FileManagerCard + fs-ui（走设备 fs WS 通道，权限与设备文件页一致）」。复用宿主 fs 卡片，根路径随当前所选行的 mount 切换，不实现文件操作接口或另写前端。
+返还完整规格、真实实现和可验证契约。)REQ";
+    json opts = collectIdeTarget(req);
+    if (req.contains("target") && req.at("target").is_object()) {
+        for (const auto& field : {"devid", "agent", "model", "mode", "permission_mode", "timeout_ms"}) {
+            if (req.at("target").contains(field) && req.contains(field) &&
+                req.at("target").at(field) != req.at(field)) {
+                apiBad(ctx, std::string("target 与顶层字段不一致: ") + field);
+                return;
+            }
+        }
+    }
+    const std::string devid = js(opts, "devid");
+    if (devid.empty() || js(opts, "agent").empty() || js(opts, "model").empty() ||
+        js(opts, "model") == "__default__" || js(opts, "permission_mode").empty()) {
+        apiBad(ctx, "盲测必须固定目标设备、编程 Agent、模型和执行权限");
+        return;
+    }
+    if (!actorOwnsDevidIde(d, actor, devid)) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "目标设备不在授权范围内");
+        return;
+    }
+    opts = json{{"devid", devid}, {"agent", js(opts, "agent")}, {"model", js(opts, "model")},
+                {"mode", js(opts, "mode")}, {"permission_mode", js(opts, "permission_mode")},
+                {"timeout_ms", reqInt(opts, "timeout_ms", 1800000)}, {"arch", "x86_64"},
+                {"kind_hint", "agent"}, {"max_fix", 2}, {"verify_ai", false}};
+    const json picks = req.contains("prompt_versions") && req.at("prompt_versions").is_object()
+                           ? req.at("prompt_versions") : json::object();
+    if (req.contains("prompt_versions") && !req.at("prompt_versions").is_object()) {
+        apiBad(ctx, "prompt_versions 必须是对象");
+        return;
+    }
+    const std::set<std::string> ai_stages{"generate", "develop", "verify", "compile_fix"};
+    for (auto it = picks.begin(); it != picks.end(); ++it) {
+        if (!ai_stages.count(it.key()) || !it.value().is_object() || reqInt(it.value(), "id", 0) <= 0 ||
+            reqStr(it.value(), "sha256").size() != 64) {
+            apiBad(ctx, "无效的盲测提示词版本，须指定有效阶段、ID 和正文 SHA-256");
+            return;
+        }
+    }
+    json snapshots = json::object(), selected = json::object();
+    for (const auto& stage : ai_stages) {
+        pluginideprompt::ActivePrompt prompt;
+        std::string err;
+        if (picks.contains(stage)) {
+            const json& pick = picks.at(stage);
+            const long long id = reqInt(pick, "id", 0);
+            bool found = false;
+            std::string raw;
+            if (!d.db->pluginIdePromptGet(id, raw, found)) {
+                apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取提示词失败");
+                return;
+            }
+            const json row = json::parse(raw, nullptr, false);
+            if (!found || js(row, "stage") != stage) {
+                apiBad(ctx, "提示词不属于所选阶段: " + stage);
+                return;
+            }
+            prompt.id = id;
+            prompt.stage = stage;
+            prompt.version = row.at("version").get<int>();
+            prompt.name = js(row, "name");
+            prompt.content = js(row, "content");
+            if (rtutil::sha256Hex(prompt.content) != reqStr(pick, "sha256")) {
+                apiError(ctx, HTTP_STATUS_CONFLICT, "提示词正文已变化: " + stage);
+                return;
+            }
+        } else if (!pluginideprompt::activePrompt(*d.db, stage, actor.username, prompt, err)) {
+            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err);
+            return;
+        }
+        selected[stage] = json{{"id", prompt.id}, {"version", prompt.version},
+                                {"sha256", rtutil::sha256Hex(prompt.content)}};
+        snapshots[stage] = selected.at(stage);
+        snapshots[stage]["stage"] = stage;
+        snapshots[stage]["name"] = prompt.name;
+        snapshots[stage]["content"] = prompt.content;
+    }
+    const json evaluation{{"benchmark", benchmark}, {"intent_sha256", rtutil::sha256Hex(intent)},
+                          {"prompts", selected}};
+    json public_target = opts;
+    public_target["evaluation"] = evaluation;
+    const std::vector<std::string> stages{"generate", "skeleton", "develop", "verify", "compile", "package", "evaluation"};
+    long long project_id = 0, job_id = 0;
+    std::string err;
+    if (!pluginidepipeline::start(d, actor, currentActorLabel(), project_id, opts, intent, stages,
+                                  public_target, job_id, err, snapshots)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err);
+        return;
+    }
+    writeAudit(d, actor.username, "plugin.ide.evaluation.start",
+               "benchmark=" + benchmark + " project=" + std::to_string(project_id) + " job=" + std::to_string(job_id));
+    apiJson(ctx, json{{"ok", true}, {"data", json{{"project_id", project_id}, {"job_id", job_id},
+                                                {"stages", stages}, {"evaluation", evaluation}}}});
+}
+
+void handlePipelineArtifact(const AdminDeps& d, const HttpContextPtr& ctx) {
+    const AdminActor actor = currentActorSnapshot();
+    json job;
+    if (!loadJobAllowed(d, actor, ctx, job)) return;
+    std::string filename, sha, bytes, err;
+    if (!pluginidepipeline::readArtifact(d, job, filename, sha, bytes, err)) {
+        if (err.empty()) apiNotFound(ctx, "作业没有可下载制品");
+        else apiError(ctx, HTTP_STATUS_CONFLICT, err);
+        return;
+    }
+    ctx->response->content_type = APPLICATION_OCTET_STREAM;
+    ctx->response->headers["Content-Type"] = "application/gzip";
+    ctx->response->headers["Content-Disposition"] = "attachment; filename=\"" + filename + "\"";
+    ctx->response->headers["X-Package-SHA256"] = sha;
+    ctx->response->headers["Cache-Control"] = "no-store";
+    ctx->send(bytes);
 }
 
 void handlePipelineAll(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -2101,6 +2288,8 @@ void AdminServer::registerPluginIdeRoutes() {
     onRoute(d, "plugin.publish|plugin.write", "PATCH", "/api/v1/plugin-ide/prompts/:id",
             ::handlePromptPatch);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/prompts/runs", ::handlePromptRuns);
+    onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/prompts/:id/evaluations", ::handlePromptEvaluations);
+    onRoute(d, "plugin.read", "POST", "/api/v1/plugin-ide/prompts/evaluations", ::handlePromptEvaluationReport);
     onRouteAsync(d, "plugin.read", "POST", "/api/v1/plugin-ide/prompts/iterate",
                  ::handlePromptIterate);
     onRoute(d, "plugin.publish|plugin.write", "POST",
@@ -2117,6 +2306,10 @@ void AdminServer::registerPluginIdeRoutes() {
             ::handlePipelineStart);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/projects/:id/pipeline",
             ::handlePipelineList);
+    onRoute(d, "plugin.publish|plugin.write", "POST", "/api/v1/plugin-ide/evaluations",
+            ::handleEvaluationStart);
+    onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/pipeline/:job_id/artifact",
+            ::handlePipelineArtifact);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/pipeline",
             ::handlePipelineAll);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/pipeline/:job_id",

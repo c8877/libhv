@@ -674,7 +674,7 @@ public:
                                 long long& out_id, std::string& err);
     bool pluginIdeProjectUpdate(long long id, const std::string& kind, const std::string& plugin_id,
                                 const std::string& project_name, const std::string& spec_json,
-                                std::string& err);
+                                std::string& err, bool from_pipeline = false);
     bool pluginIdeProjectDelete(long long id, std::string& err);
     // 插件 IDE 开发历史事件（按项目 seq 递增）：列表/详情/追加/计数，删除项目级联清理。
     bool pluginIdeEventList(long long project_id, int page, int page_size, bool order_asc,
@@ -702,7 +702,13 @@ public:
                                const std::string& description, bool set_status,
                                const std::string& status, std::string& err);
     bool pluginIdePromptActivate(long long id, std::string& stage_out, std::string& err);
+    bool pluginIdePromptPromotionCheck(long long id, std::string& err);
     bool pluginIdePromptDelete(long long id, std::string& err);
+    bool pluginIdePromptEvaluationRecordInternal(long long prompt_id, const std::string& benchmark_id,
+                                                 const std::string& report_json, const std::string& actor,
+                                                 long long& out_id, std::string& err);
+    bool pluginIdePromptEvaluations(long long prompt_id, int page, int page_size,
+                                    std::string& json_out);
     bool pluginIdePromptActive(const std::string& stage, std::string& json_out, bool& found);
     bool pluginIdePromptRecordRun(long long prompt_id, const std::string& stage, long long project_id,
                                   const std::string& devid, const std::string& agent,
@@ -711,7 +717,7 @@ public:
                                   const std::string& actor, long long& run_id, std::string& err);
     bool pluginIdePromptRuns(const std::string& stage, long long project_id, int page,
                              int page_size, std::string& json_out);
-    bool pluginIdeJobCreate(long long project_id, long long owner_user_id,
+    bool pluginIdeJobCreate(long long& project_id, long long owner_user_id,
                             const std::string& owner_username, const std::string& target_json,
                             const std::string& intent, const std::string& stages_json,
                             const std::string& state_json, long long& out_id, std::string& err);

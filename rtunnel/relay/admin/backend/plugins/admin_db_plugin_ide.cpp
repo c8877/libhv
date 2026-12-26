@@ -32,6 +32,7 @@ json rowProject(sqlite3_stmt* st, bool with_spec) {
     if (with_spec) {
         json sp = json::parse(colText(st, 6), nullptr, false);
         j["spec"] = sp.is_object() ? sp : json::object();
+        j["evaluation"] = sqlite3_column_int(st, 9) != 0;
     }
     return j;
 }
@@ -89,8 +90,9 @@ bool AdminDb::pluginIdeProjectGet(long long id, std::string& json_out, bool& fou
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
     if (sqlite3_prepare_v2(db_,
-            "SELECT id,owner_user_id,owner_username,kind,plugin_id,project_name,spec_json,created_ms,updated_ms"
-            " FROM plugin_ide_projects WHERE id=?",
+            "SELECT id,owner_user_id,owner_username,kind,plugin_id,project_name,spec_json,created_ms,updated_ms,"
+            " EXISTS(SELECT 1 FROM plugin_ide_jobs j WHERE j.project_id=p.id AND json_type(j.target_json,'$.evaluation')='object')"
+            " FROM plugin_ide_projects p WHERE id=?",
             -1, &st, nullptr) != SQLITE_OK)
         return false;
     sqlite3_bind_int64(st, 1, id);
@@ -150,7 +152,7 @@ bool AdminDb::pluginIdeProjectCreate(long long owner_user_id, const std::string&
 
 bool AdminDb::pluginIdeProjectUpdate(long long id, const std::string& kind,
                                      const std::string& plugin_id, const std::string& project_name,
-                                     const std::string& spec_json, std::string& err) {
+                                     const std::string& spec_json, std::string& err, bool from_pipeline) {
     if (plugin_id.empty() || project_name.empty()) {
         err = "项目名与插件 id 不能为空";
         return false;
@@ -166,7 +168,9 @@ bool AdminDb::pluginIdeProjectUpdate(long long id, const std::string& kind,
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
     if (sqlite3_prepare_v2(db_,
-            "UPDATE plugin_ide_projects SET kind=?,plugin_id=?,project_name=?,spec_json=?,updated_ms=? WHERE id=?",
+            "UPDATE plugin_ide_projects SET kind=?1,plugin_id=?2,project_name=?3,spec_json=?4,updated_ms=?5 WHERE id=?6 "
+            "AND (?7 OR NOT EXISTS(SELECT 1 FROM plugin_ide_jobs WHERE project_id=?6 "
+            "AND json_type(target_json,'$.evaluation')='object'))",
             -1, &st, nullptr) != SQLITE_OK) {
         err = "更新 IDE 项目失败";
         return false;
@@ -177,6 +181,7 @@ bool AdminDb::pluginIdeProjectUpdate(long long id, const std::string& kind,
     sqlite3_bind_text(st, 4, spec_json.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int64(st, 5, nowMs());
     sqlite3_bind_int64(st, 6, id);
+    sqlite3_bind_int(st, 7, from_pipeline);
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     int n = sqlite3_changes(db_);
     sqlite3_finalize(st);
@@ -185,7 +190,7 @@ bool AdminDb::pluginIdeProjectUpdate(long long id, const std::string& kind,
         return false;
     }
     if (n == 0) {
-        err = "项目不存在";
+        err = from_pipeline ? "项目不存在" : "项目不存在或为只读盲测项目";
         return false;
     }
     return true;
@@ -195,7 +200,8 @@ bool AdminDb::pluginIdeProjectDelete(long long id, std::string& err) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
     const char* sql = "DELETE FROM plugin_ide_projects WHERE id=?1 AND NOT EXISTS("
-                      "SELECT 1 FROM plugin_ide_jobs WHERE project_id=?1 AND status IN ('queued','running'))";
+                      "SELECT 1 FROM plugin_ide_jobs WHERE project_id=?1 AND status IN ('queued','running')) AND NOT EXISTS("
+                      "SELECT 1 FROM plugin_ide_jobs WHERE project_id=?1 AND json_type(target_json,'$.evaluation')='object')";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
         err = "删除 IDE 项目失败";
         return false;
@@ -216,6 +222,18 @@ bool AdminDb::pluginIdeProjectDelete(long long id, std::string& err) {
         sqlite3_bind_int64(st, 1, id);
         const int rc = sqlite3_step(st);
         sqlite3_finalize(st);
+        if (rc == SQLITE_ROW) {
+            sqlite3_stmt* ev = nullptr;
+            if (sqlite3_prepare_v2(db_, "SELECT 1 FROM plugin_ide_jobs WHERE project_id=? AND json_type(target_json,'$.evaluation')='object' LIMIT 1", -1, &ev, nullptr) == SQLITE_OK) {
+                sqlite3_bind_int64(ev, 1, id);
+                const bool evaluation = sqlite3_step(ev) == SQLITE_ROW;
+                sqlite3_finalize(ev);
+                if (evaluation) {
+                    err = "项目是只读盲测项目";
+                    return false;
+                }
+            }
+        }
         err = rc == SQLITE_ROW ? "项目有进行中的开发任务" : rc == SQLITE_DONE ? "项目不存在" : "删除 IDE 项目失败";
         return false;
     }

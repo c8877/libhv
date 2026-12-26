@@ -2862,6 +2862,21 @@ export const DOCS = [
     curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/prompts/runs?page=1&page_size=10"`,
   },
   {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugin-ide/prompts/:id/evaluations', minRole: 'operator',
+    summary: '查询提示词等效评测报告',
+    params: [{ name: 'id', in: 'path', desc: '提示词 ID' }, { name: 'page', in: 'query', desc: '页码' },
+             { name: 'page_size', in: 'query', desc: '每页条数，默认 10' }],
+    note: '返回 benchmark、报告状态、报告摘要、报告 SHA-256；用于晋升门禁审计',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/prompts/1/evaluations?page=1&page_size=10"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugin-ide/prompts/evaluations', minRole: 'manager',
+    summary: '手工评测报告接口已停用',
+    params: [],
+    note: '评测报告只能由 Relay 内部隔离 runner 在盲测流水线结束时自动生成；该接口返回 410，不能手工提交 passed/equivalence。',
+    curl: '',
+  },
+  {
     group: 'plugin', method: 'POST', path: '/api/v1/plugin-ide/prompts/iterate', minRole: 'operator',
     summary: 'AI 根据运行统计提炼提示词新版本（异步，默认保存为草稿）',
     params: [
@@ -2956,6 +2971,26 @@ export const DOCS = [
     ],
     note: '仅项目所有者或 plugin.write/超管可读',
     curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/projects/1/pipeline?page=1&page_size=10"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugin-ide/evaluations', minRole: 'manager',
+    summary: '从固定人工基准启动盲测开发作业',
+    params: [
+      { name: 'benchmark', in: 'body', desc: '当前支持 sysinfo-storage-1.3.18-v1' },
+      { name: 'devid', in: 'body', desc: '目标设备 ID，必须固定' },
+      { name: 'agent', in: 'body', desc: '编程 Agent 类型，必须固定' },
+      { name: 'model', in: 'body', desc: '模型，必须固定' },
+      { name: 'mode', in: 'body', desc: '工作模式，必须固定' },
+      { name: 'permission_mode', in: 'body', desc: '执行权限，必须固定' },
+      { name: 'prompt_versions', in: 'body', desc: '可选的阶段提示词 {id,sha256} 选择；入队时固定正文' },
+    ],
+    note: '自动创建只读评测项目，固定提示词快照，运行 generate/skeleton/develop/verify/compile/package/evaluation；evaluation 由 Relay 隔离 runner 执行并将结构化报告写入数据库，禁止发布、部署和手工改写',
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugin-ide/pipeline/:job_id/artifact', minRole: 'operator',
+    summary: '下载已完成流水线的作业绑定插件包',
+    params: [{ name: 'job_id', in: 'path', desc: '已成功完成 package 阶段的作业 ID' }],
+    note: '仅作业所有者或 plugin.write/超管可读；服务端核对路径、字节数和 SHA-256 后返回',
   },
   {
     group: 'plugin', method: 'GET', path: '/api/v1/plugin-ide/pipeline', minRole: 'operator',

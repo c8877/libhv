@@ -18,9 +18,14 @@ bool resolveStages(const nlohmann::json& req, const std::string& kind,
 
 // 创建作业并提交后台执行；返回 job_id。
 bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor_label,
-           long long project_id, const nlohmann::json& target_opts, const std::string& intent,
+           long long& project_id, const nlohmann::json& target_opts, const std::string& intent,
            const std::vector<std::string>& stages, const nlohmann::json& job_target_json,
-           long long& job_id, std::string& err);
+           long long& job_id, std::string& err,
+           const nlohmann::json& prompt_snapshots = nlohmann::json::object());
+
+// 仅返回与已完成作业的打包记录一致的字节。
+bool readArtifact(const AdminDeps& d, const nlohmann::json& job, std::string& filename,
+                  std::string& sha256, std::string& bytes, std::string& err, bool for_evaluation = false);
 
 // 仅当前进程的短 RPC / 本地阶段 future；其余状态全部在 SQLite。
 using Pending = std::map<long long, std::shared_future<nlohmann::json>>;

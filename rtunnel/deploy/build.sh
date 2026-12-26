@@ -163,6 +163,10 @@ case "$COMPONENT" in
     all)    TARGETS=(rtunnel-relay-embedded rtunnel-client rtunnel-agent rtunnel-agent-noweb
                      rtunnel-agent-root rtunnel-plugins) ;;
 esac
+if [ "$COMPONENT" = all ] || [ "$COMPONENT" = relay ]; then
+    TARGETS+=(rtunnel_agent_sysinfo_storage_plugin rtunnel-sysinfo-storage-abi-runner
+              rtunnel-sysinfo-storage-fixture-preload rtunnel-sysinfo-storage-bad-fixture)
+fi
 echo "编译 ${#TARGETS[@]} 个目标（-j$JOBS）"
 cmake --build "$BUILD_DIR" -j"$JOBS" --target "${TARGETS[@]}"
 

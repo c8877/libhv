@@ -1182,3 +1182,9 @@ PY
   `plugin_ide_api_test.py` 通过；`admin/plugin-ide` UI 135/135（工作模式/编程权限分别选择与持久化、kimi 无
   工作模式字段、任务详情与手机端历史详情标签）；`npm run check:ui`、`build` 通过。本机以假 CLI/本地
   JSON-RPC 假 dsh 覆盖，设备真实 CodeBuddy/Kimi 仍需实机凭据验证。
+
+### 盲测对比：IDE 描述符默认值不等于行为差异
+
+- **证据**：`plugin_ide.cpp:516` 为卡片补 `span=2` 和 `refresh_ms=0`，`plugin_ide.cpp:1818` 生成 schema v4，`plugin_host.cpp:215` 识别操作标题、读写性、超时、权限而不读取说明字段。真实作业 #43 的挂载读取链接到 glibc `fopen64`，旧夹具只拦 `fopen`。
+- **已处理**：`tests/sysinfo_storage_equivalence.py` 按宿主解释比较等效默认值，并逐字段报告真正差异；`tests/sysinfo_storage_fixture_preload.c` 覆盖两种入口。待测候选仍须匹配实际超时、布局和响应，不把编译成功算等效。
+- **验收**：`plugin_ide_platform_e2e.py` 的正向夹具使用 `fopen64`，负向占位制品仍失败；真实 #43 使用新夹具回放时容量输出与基准一致，但超时与界面仍有差异。

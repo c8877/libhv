@@ -134,6 +134,7 @@ set(RTUNNEL_ADMIN_SOURCES
     ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_ide_ai.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_ide_compile.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_ide_pipeline.cpp
+    ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_ide_evaluation.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/plugin_ide_scheduler.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/api_plugin_ide.cpp
     ${RTUNNEL_ADMIN_BACKEND}/plugins/api_relay_plugins.cpp
@@ -552,6 +553,24 @@ target_include_directories(rtunnel-ota-pkg-test PRIVATE
                            ${CMAKE_CURRENT_SOURCE_DIR}
                            ${CMAKE_CURRENT_SOURCE_DIR}/..)
 # 管理面请求参数校验：只依赖 json，脱离 relay/DB 也能跑
+# sysinfo-storage 1.3.18 等效评测：ABI runner + libc 夹具注入
+add_executable(rtunnel-sysinfo-storage-abi-runner tests/sysinfo_storage_abi_runner.cpp)
+target_include_directories(rtunnel-sysinfo-storage-abi-runner PRIVATE
+                           ${CMAKE_CURRENT_SOURCE_DIR}
+                           ${CMAKE_CURRENT_SOURCE_DIR}/plugin
+                           ${CMAKE_CURRENT_SOURCE_DIR}/..
+                           ${CMAKE_CURRENT_SOURCE_DIR}/cpputil)
+target_link_libraries(rtunnel-sysinfo-storage-abi-runner dl)
+add_library(rtunnel-sysinfo-storage-bad-fixture MODULE tests/sysinfo_storage_bad_fixture.c)
+target_include_directories(rtunnel-sysinfo-storage-bad-fixture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/plugin)
+set_target_properties(rtunnel-sysinfo-storage-bad-fixture PROPERTIES
+                      PREFIX "" OUTPUT_NAME "sysinfo-storage-bad-fixture"
+                      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+add_library(rtunnel-sysinfo-storage-fixture-preload MODULE tests/sysinfo_storage_fixture_preload.c)
+set_target_properties(rtunnel-sysinfo-storage-fixture-preload PROPERTIES
+                      PREFIX "" OUTPUT_NAME "sysinfo-storage-fixture-preload"
+                      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+
 add_executable(rtunnel-plugin-platform-test tests/plugin_platform_test.cpp
                relay/admin/backend/plugins/plugin_meta.cpp
                relay/admin/backend/plugins/plugin_rank.cpp)

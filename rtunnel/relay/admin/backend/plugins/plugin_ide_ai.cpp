@@ -323,11 +323,16 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
     if (out.model.empty()) out.model = pp.agent;
     if (out.model.empty()) out.model = pp.prof.provider;
 
-    pluginideprompt::ActivePrompt ap;
+    auto ap = in.prompt_snapshot;
     std::string ap_err;
-    if (!pluginideprompt::activePrompt(*d.db, stage, in.actor.username.empty() ? "system"
-                                                                               : in.actor.username,
-                                       ap, ap_err)) {
+    if (in.blind && (ap.stage != stage || ap.content.empty())) {
+        out.error = "评测作业缺少提示词快照: " + stage;
+        return false;
+    }
+    if (ap.content.empty() &&
+        !pluginideprompt::activePrompt(*d.db, stage, in.actor.username.empty() ? "system"
+                                                                                : in.actor.username,
+                                        ap, ap_err)) {
         out.error = ap_err.empty() ? "读取提示词失败" : ap_err;
         return false;
     }
@@ -367,7 +372,7 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
     if (!in.error.empty()) payload["error"] = clampText(in.error, 8000);
     if (!in.intent.empty()) payload["intent"] = in.intent;
     if (in.current.is_object() && !in.current.empty()) payload["current_spec"] = in.current;
-    if (in.project_id > 0) payload["project_id"] = in.project_id;
+    if (!in.blind && in.project_id > 0) payload["project_id"] = in.project_id;
 
     json msgs = json::array({
         json{{"role", "system"}, {"content", system_prompt}},

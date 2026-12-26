@@ -168,6 +168,24 @@ build_relay() {
         cp -a "$webdir/." "$d/web/dist/"
     fi
 
+    # Relay 内部提示词等效评测所需的固定 benchmark 资源，随 Relay 包部署到安装前缀下的 benchmarks。
+    local evaldir="$d/benchmarks/sysinfo-storage"
+    mkdir -p "$evaldir"
+    cp "$BUILD_DIR/plugins/agent/sysinfo-storage/libsysinfo-storage.so" "$evaldir/libsysinfo-storage.so"
+    cp "$BUILD_DIR/bin/rtunnel-sysinfo-storage-abi-runner" "$evaldir/rtunnel-sysinfo-storage-abi-runner"
+    cp "$BUILD_DIR/tests/sysinfo-storage-fixture-preload.so" "$evaldir/sysinfo-storage-fixture-preload.so"
+    cp "$ROOT/rtunnel/tests/sysinfo_storage_equivalence.py" "$evaldir/sysinfo_storage_equivalence.py"
+    cp "$ROOT/rtunnel/tests/sysinfo_storage_benchmark.json" "$evaldir/sysinfo_storage_benchmark.json"
+    cp "$ROOT/rtunnel/tests/sysinfo_storage_mounts.fixture" "$evaldir/sysinfo_storage_mounts.fixture"
+    cp "$ROOT/rtunnel/tests/sysinfo_storage_statvfs.fixture" "$evaldir/sysinfo_storage_statvfs.fixture"
+    cp "$BUILD_DIR/tests/sysinfo-storage-bad-fixture.so" "$evaldir/sysinfo-storage-bad-fixture.so"
+    chmod 0755 "$evaldir/rtunnel-sysinfo-storage-abi-runner" "$evaldir/sysinfo_storage_equivalence.py"
+    local elf
+    for elf in "$evaldir"/*.so "$evaldir/rtunnel-sysinfo-storage-abi-runner"; do
+        pkg_check_arch "$ARCH" "$elf"
+        pkg_strip_bin "$elf"
+    done
+
     local got; got=$(pkg_version_of "$d/bin/rtunnel-relay")
     [ "$got" = "$VER" ] || { echo "relay 版本自检失败: $VER vs ${got:-?}" >&2; exit 1; }
 

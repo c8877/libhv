@@ -2,6 +2,7 @@
 #include "core/admin_db.hpp"
 
 #include "cpputil/json.hpp"
+#include "common/sha256.hpp"
 
 #include "sqlite3.h"
 
@@ -203,6 +204,10 @@ bool AdminDb::pluginIdePromptCreate(const std::string& stage, const std::string&
         return false;
     }
     std::string st = status == "draft" || status == "archived" ? status : "active";
+    if (st == "active" && source != "builtin") {
+        err = "提示词候选必须先通过等效评测，不能直接激活";
+        return false;
+    }
     std::lock_guard<std::mutex> lk(mu_);
     long long ver = 1;
     sqlite3_stmt* stmt = nullptr;
@@ -273,6 +278,21 @@ bool AdminDb::pluginIdePromptUpdate(long long id, bool set_content, const std::s
         err = "status 只能是 active/draft/archived";
         return false;
     }
+    if (set_content) {
+        sqlite3_stmt* current = nullptr;
+        std::lock_guard<std::mutex> lk(mu_);
+        if (sqlite3_prepare_v2(db_, "SELECT status FROM plugin_ide_prompts WHERE id=?", -1, &current, nullptr) != SQLITE_OK) {
+            err = "查询提示词状态失败";
+            return false;
+        }
+        sqlite3_bind_int64(current, 1, id);
+        const bool active = sqlite3_step(current) == SQLITE_ROW && colText(current, 0) == "active";
+        sqlite3_finalize(current);
+        if (active || (set_status && status == "active")) {
+            err = "active 提示词正文不可直接修改，请创建新的 draft 版本并通过评测后激活";
+            return false;
+        }
+    }
     if (set_status && status == "active") {
         std::string stage_out;
         if (!pluginIdePromptActivate(id, stage_out, err)) return false;
@@ -318,7 +338,186 @@ bool AdminDb::pluginIdePromptUpdate(long long id, bool set_content, const std::s
     return true;
 }
 
+bool AdminDb::pluginIdePromptPromotionCheck(long long id, std::string& err) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT stage, source, content FROM plugin_ide_prompts WHERE id=?", -1, &st, nullptr) != SQLITE_OK) {
+        err = "查询提示词晋升状态失败";
+        return false;
+    }
+    sqlite3_bind_int64(st, 1, id);
+    if (sqlite3_step(st) != SQLITE_ROW) {
+        sqlite3_finalize(st);
+        err = "提示词不存在";
+        return false;
+    }
+    const std::string stage = colText(st, 0);
+    const std::string source = colText(st, 1);
+    const std::string content = colText(st, 2);
+    sqlite3_finalize(st);
+    if (source == "builtin") return true;
+    const std::string benchmark = "sysinfo-storage-1.3.18-v1";
+    if (sqlite3_prepare_v2(db_,
+            "SELECT e.report_json,e.report_sha256,j.status FROM plugin_ide_prompt_evaluations e "
+            "JOIN plugin_ide_jobs j ON j.id=e.evaluation_job_id "
+            "WHERE e.prompt_id=? AND e.benchmark_id=? AND j.status IN ('succeeded','failed') "
+            "AND json_extract(j.target_json,'$.evaluation.benchmark')=e.benchmark_id "
+            "ORDER BY e.id DESC LIMIT 1", -1, &st, nullptr) != SQLITE_OK) {
+        err = "查询提示词评测状态失败";
+        return false;
+    }
+    sqlite3_bind_int64(st, 1, id);
+    sqlite3_bind_text(st, 2, benchmark.c_str(), -1, SQLITE_TRANSIENT);
+    bool found = false;
+    std::string report_text;
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        report_text = colText(st, 0);
+        found = colText(st, 2) == "succeeded" && colText(st, 1) == rtutil::sha256Hex(report_text);
+    }
+    sqlite3_finalize(st);
+    const json report = json::parse(report_text, nullptr, false);
+    bool hard_ok = report.is_object() && report.value("hard_items", json::array()).is_array() &&
+                   !report.value("hard_items", json::array()).empty();
+    if (hard_ok) {
+        for (const auto& item : report["hard_items"]) {
+            if (!item.is_object() || !item.value("passed", false)) { hard_ok = false; break; }
+        }
+    }
+    const bool passed = found && report.is_object() &&
+                        report.value("producer", std::string()) == "relay-evaluation-runner" &&
+                        report.value("passed", false) &&
+                        hard_ok && report.value("regression_free", false) &&
+                        report.value("equivalence", false) &&
+                        report.value("environment_errors", 1) == 0 &&
+                        report.value("prompt_sha256", std::string()) == rtutil::sha256Hex(content);
+    if (!passed) {
+        err = "提示词候选未通过等效评测门禁，不能激活: " + stage;
+        return false;
+    }
+    return true;
+}
+
+bool AdminDb::pluginIdePromptEvaluationRecordInternal(long long prompt_id, const std::string& benchmark_id,
+                                                      const std::string& report_json, const std::string& actor,
+                                                      long long& out_id, std::string& err) {
+    const json report = json::parse(report_json, nullptr, false);
+    if (!report.is_object()) {
+        err = "评测报告必须是 JSON 对象";
+        return false;
+    }
+    const bool passed = report.value("passed", false);
+    const std::string status = passed ? "passed" : "failed";
+    const std::string hash = rtutil::sha256Hex(report_json);
+    const json runner = report.value("runner", json::object());
+    const json candidate = report.value("candidate_artifact", json::object());
+    const json baseline = report.value("baseline", json::object());
+    const json candidate_digest = report.value("candidate", json::object());
+    const long long evaluation_job_id = report.value("evaluation_job_id", 0LL);
+    const int prompt_version = report.value("prompt_version", 0);
+    const std::string prompt_sha256 = report.value("prompt_sha256", std::string());
+    const std::string device_id = report.value("device_id", std::string());
+    const std::string agent = report.value("agent", std::string());
+    const std::string model = report.value("model", std::string());
+    const std::string working_mode = report.value("working_mode", report.value("mode", std::string()));
+    const std::string permission_mode = report.value("permission_mode", std::string());
+    const std::string runner_version = runner.value("version", runner.value("script", std::string()));
+    const std::string package_sha256 = report.value("candidate_package_sha256", candidate.value("sha256", std::string()));
+    const long long package_bytes = report.value("candidate_package_bytes", candidate.value("bytes", 0LL));
+    const std::string candidate_so_sha256 = report.value("candidate_so_sha256", candidate_digest.value("sha256", std::string()));
+    const std::string baseline_json = baseline.is_object() ? baseline.dump() : std::string("{}");
+    const std::string candidate_json = candidate.is_object() ? candidate.dump() : candidate_digest.dump();
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_,
+            "INSERT INTO plugin_ide_prompt_evaluations(prompt_id,benchmark_id,status,report_json,report_sha256,"
+            "evaluation_job_id,prompt_version,prompt_sha256,device_id,agent,model,working_mode,permission_mode,"
+            "runner_version,candidate_package_sha256,candidate_package_bytes,candidate_so_sha256,"
+            "baseline_artifact_json,candidate_artifact_json,created_by,created_ms) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", -1, &st, nullptr) != SQLITE_OK) {
+        err = "写入提示词评测报告失败";
+        return false;
+    }
+    int bind = 1;
+    sqlite3_bind_int64(st, bind++, prompt_id);
+    sqlite3_bind_text(st, bind++, benchmark_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, bind++, status.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, bind++, report_json.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, bind++, hash.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, bind++, evaluation_job_id);
+    sqlite3_bind_int(st, bind++, prompt_version);
+    sqlite3_bind_text(st, bind++, prompt_sha256.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, bind++, device_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, bind++, agent.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, bind++, model.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, bind++, working_mode.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, bind++, permission_mode.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, bind++, runner_version.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, bind++, package_sha256.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, bind++, package_bytes);
+    sqlite3_bind_text(st, bind++, candidate_so_sha256.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, bind++, baseline_json.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, bind++, candidate_json.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, bind++, actor.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, bind++, nowMs());
+    const bool ok = sqlite3_step(st) == SQLITE_DONE;
+    sqlite3_finalize(st);
+    if (!ok) {
+        err = "写入提示词评测报告失败";
+        return false;
+    }
+    out_id = sqlite3_last_insert_rowid(db_);
+    return true;
+}
+
+bool AdminDb::pluginIdePromptEvaluations(long long prompt_id, int page, int page_size,
+                                         std::string& json_out) {
+    if (page < 1) page = 1;
+    if (page_size < 1) page_size = 10;
+    if (page_size > 100) page_size = 100;
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_,
+            "SELECT id,benchmark_id,status,report_json,report_sha256,evaluation_job_id,prompt_version,prompt_sha256,"
+            "device_id,agent,model,working_mode,permission_mode,runner_version,candidate_package_sha256,"
+            "candidate_package_bytes,candidate_so_sha256,baseline_artifact_json,candidate_artifact_json,created_by,created_ms "
+            "FROM plugin_ide_prompt_evaluations WHERE prompt_id=? ORDER BY id DESC LIMIT ? OFFSET ?",
+            -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(st, 1, prompt_id);
+    sqlite3_bind_int(st, 2, page_size);
+    sqlite3_bind_int(st, 3, (page - 1) * page_size);
+    json items = json::array();
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        items.push_back(json{{"id", (long long)sqlite3_column_int64(st, 0)},
+                             {"benchmark_id", colText(st, 1)}, {"status", colText(st, 2)},
+                             {"report", json::parse(colText(st, 3), nullptr, false)},
+                             {"report_sha256", colText(st, 4)},
+                             {"evaluation_job_id", (long long)sqlite3_column_int64(st, 5)},
+                             {"prompt_version", sqlite3_column_int(st, 6)},
+                             {"prompt_sha256", colText(st, 7)}, {"device_id", colText(st, 8)},
+                             {"agent", colText(st, 9)}, {"model", colText(st, 10)},
+                             {"working_mode", colText(st, 11)}, {"permission_mode", colText(st, 12)},
+                             {"runner_version", colText(st, 13)},
+                             {"candidate_package_sha256", colText(st, 14)},
+                             {"candidate_package_bytes", (long long)sqlite3_column_int64(st, 15)},
+                             {"candidate_so_sha256", colText(st, 16)},
+                             {"baseline_artifact", json::parse(colText(st, 17), nullptr, false)},
+                             {"candidate_artifact", json::parse(colText(st, 18), nullptr, false)},
+                             {"created_by", colText(st, 19)},
+                             {"created_ms", (long long)sqlite3_column_int64(st, 20)}});
+    }
+    sqlite3_finalize(st);
+    if (sqlite3_prepare_v2(db_, "SELECT COUNT(*) FROM plugin_ide_prompt_evaluations WHERE prompt_id=?",
+                           -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(st, 1, prompt_id);
+    long long total = 0;
+    if (sqlite3_step(st) == SQLITE_ROW) total = sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    json_out = json{{"items", items}, {"total", total}, {"page", page}, {"page_size", page_size}}.dump();
+    return true;
+}
+
 bool AdminDb::pluginIdePromptActivate(long long id, std::string& stage_out, std::string& err) {
+    if (!pluginIdePromptPromotionCheck(id, err)) return false;
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
     if (sqlite3_prepare_v2(db_, "SELECT stage FROM plugin_ide_prompts WHERE id=?", -1, &st,
@@ -504,28 +703,66 @@ bool AdminDb::pluginIdePromptRuns(const std::string& stage, long long project_id
     return true;
 }
 
-bool AdminDb::pluginIdeJobCreate(long long project_id, long long owner_user_id,
+bool AdminDb::pluginIdeJobCreate(long long& project_id, long long owner_user_id,
                                  const std::string& owner_username, const std::string& target_json,
                                  const std::string& intent, const std::string& stages_json,
                                  const std::string& state_json, long long& out_id, std::string& err) {
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
-    const char* check = "SELECT EXISTS(SELECT 1 FROM plugin_ide_projects WHERE id=?1),"
-                        "EXISTS(SELECT 1 FROM plugin_ide_jobs WHERE project_id=?1 AND status IN ('queued','running'))";
-    if (sqlite3_prepare_v2(db_, check, -1, &st, nullptr) != SQLITE_OK) {
-        err = "检查流水线项目失败";
-        return false;
-    }
-    sqlite3_bind_int64(st, 1, project_id);
-    const bool checked = sqlite3_step(st) == SQLITE_ROW;
-    const bool project_exists = checked && sqlite3_column_int(st, 0);
-    const bool busy = checked && sqlite3_column_int(st, 1);
-    sqlite3_finalize(st);
-    if (!checked || !project_exists || busy) {
-        err = !checked ? "检查流水线项目失败" : !project_exists ? "项目不存在" : "项目有进行中的开发任务";
-        return false;
-    }
+    const auto target = json::parse(target_json, nullptr, false);
+    const bool evaluation = target.is_object() && target.contains("evaluation");
     const long long now = nowMs();
+    long long pid = project_id;
+    if (pid > 0) {
+        const char* check = "SELECT EXISTS(SELECT 1 FROM plugin_ide_projects WHERE id=?1),"
+                            "EXISTS(SELECT 1 FROM plugin_ide_jobs WHERE project_id=?1 AND status IN ('queued','running')),"
+                            "EXISTS(SELECT 1 FROM plugin_ide_jobs WHERE project_id=?1 AND json_type(target_json,'$.evaluation')='object')";
+        if (sqlite3_prepare_v2(db_, check, -1, &st, nullptr) != SQLITE_OK) {
+            err = "检查流水线项目失败";
+            return false;
+        }
+        sqlite3_bind_int64(st, 1, pid);
+        const bool checked = sqlite3_step(st) == SQLITE_ROW;
+        const bool project_exists = checked && sqlite3_column_int(st, 0);
+        const bool busy = checked && sqlite3_column_int(st, 1);
+        const bool frozen = checked && sqlite3_column_int(st, 2);
+        sqlite3_finalize(st);
+        if (!checked || !project_exists || busy || frozen) {
+            err = !checked ? "检查流水线项目失败" : !project_exists ? "项目不存在" :
+                  frozen ? "盲测项目不允许再次开发" : "项目有进行中的开发任务";
+            return false;
+        }
+    } else if (!evaluation) {
+        err = "项目不存在";
+        return false;
+    }
+    if (!exec("BEGIN IMMEDIATE", err)) return false;
+    auto rollback = [&]() {
+        std::string ignored;
+        exec("ROLLBACK", ignored);
+        return false;
+    };
+    if (!pid) {
+        const char* create = "INSERT INTO plugin_ide_projects(owner_user_id,owner_username,kind,"
+                             "project_name,created_ms,updated_ms) VALUES(?,?,'agent',?,?,?)";
+        if (sqlite3_prepare_v2(db_, create, -1, &st, nullptr) != SQLITE_OK) {
+            err = "创建盲测项目失败";
+            return rollback();
+        }
+        const std::string name = "盲测 · " + target.at("evaluation").at("benchmark").get<std::string>();
+        sqlite3_bind_int64(st, 1, owner_user_id);
+        sqlite3_bind_text(st, 2, owner_username.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 3, name.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(st, 4, now);
+        sqlite3_bind_int64(st, 5, now);
+        const bool created = sqlite3_step(st) == SQLITE_DONE;
+        sqlite3_finalize(st);
+        if (!created) {
+            err = "创建盲测项目失败";
+            return rollback();
+        }
+        pid = sqlite3_last_insert_rowid(db_);
+    }
     std::string sql =
         "INSERT INTO plugin_ide_jobs(project_id,owner_user_id,owner_username,status,stage,"
         "target_json,intent,stages_json,result_json,error,created_ms,updated_ms,finished_ms,"
@@ -533,13 +770,9 @@ bool AdminDb::pluginIdeJobCreate(long long project_id, long long owner_user_id,
         " VALUES(?,?,?,'queued','',?,?,?,'{}','',?,?,0,?,?,?,?,?)";
     if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) {
         err = "创建流水线作业失败";
-        return false;
+        return rollback();
     }
-    if (!exec("BEGIN IMMEDIATE", err)) {
-        sqlite3_finalize(st);
-        return false;
-    }
-    sqlite3_bind_int64(st, 1, project_id);
+    sqlite3_bind_int64(st, 1, pid);
     sqlite3_bind_int64(st, 2, owner_user_id);
     sqlite3_bind_text(st, 3, owner_username.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(st, 4, target_json.c_str(), -1, SQLITE_TRANSIENT);
@@ -547,7 +780,6 @@ bool AdminDb::pluginIdeJobCreate(long long project_id, long long owner_user_id,
     sqlite3_bind_text(st, 6, stages_json.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int64(st, 7, now);
     sqlite3_bind_int64(st, 8, now);
-    json target = json::parse(target_json, nullptr, false);
     std::string devid = target.is_object() && target.contains("devid") && target["devid"].is_string()
                             ? target["devid"].get<std::string>() : std::string();
     size_t title_end = std::min<size_t>(120, intent.size());
@@ -564,11 +796,10 @@ bool AdminDb::pluginIdeJobCreate(long long project_id, long long owner_user_id,
     const long long id = sqlite3_last_insert_rowid(db_);
     if (ok) ok = putIdeRuntimeLocked(id, state_json, err) && exec("COMMIT", err);
     if (!ok) {
-        std::string ignored;
-        exec("ROLLBACK", ignored);
         err = "创建流水线作业失败";
-        return false;
+        return rollback();
     }
+    project_id = pid;
     out_id = id;
     return true;
 }

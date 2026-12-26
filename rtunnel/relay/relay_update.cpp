@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <cctype>
+#include <dirent.h>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -129,6 +130,47 @@ bool copyFileAtomic(const std::string& src, const std::string& dest, mode_t mode
         return false;
     }
     return true;
+}
+
+bool copyTreeFiles(const std::string& src, const std::string& dst, std::string& err) {
+    struct stat st {};
+    if (lstat(src.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
+        err = "更新资源目录不存在: " + src;
+        return false;
+    }
+    if (!rtfs::mkdirs(dst)) {
+        err = "创建更新资源目录失败: " + dst;
+        return false;
+    }
+    DIR* dir = opendir(src.c_str());
+    if (!dir) {
+        err = "打开更新资源目录失败: " + src;
+        return false;
+    }
+    bool ok = true;
+    while (dirent* ent = readdir(dir)) {
+        const std::string name = ent->d_name;
+        if (name == "." || name == "..") continue;
+        const std::string from = src + "/" + name;
+        const std::string to = dst + "/" + name;
+        struct stat child {};
+        if (lstat(from.c_str(), &child) != 0) {
+            err = "读取更新资源失败: " + from;
+            ok = false;
+            break;
+        }
+        if (S_ISDIR(child.st_mode)) {
+            ok = copyTreeFiles(from, to, err);
+        } else if (S_ISREG(child.st_mode)) {
+            ok = copyFileAtomic(from, to, child.st_mode & 0777, to + ".tmp", err);
+        } else {
+            err = "更新资源包含不支持的文件类型: " + from;
+            ok = false;
+        }
+        if (!ok) break;
+    }
+    closedir(dir);
+    return ok;
 }
 
 // 跑 <new-binary> --version，2s 超时；输出必须与目标版本完全一致
@@ -378,6 +420,12 @@ bool relayInstallSelf(const std::string& pkg_abs, const std::string& version,
         }
         if (!copyFileAtomic(pkg_lib, libdir + "/libhv.so", 0755, libdir + "/.libhv.so.tmp", err))
             return false;
+    }
+    // 自更新也同步包内运行时资源，避免新加入的 benchmark/夹具只存在于暂存目录。
+    const std::string pkg_benchmarks = pkgroot + "/benchmarks";
+    if (access(pkg_benchmarks.c_str(), F_OK) == 0 &&
+        !copyTreeFiles(pkg_benchmarks, prefix + "/benchmarks", err)) {
+        return false;
     }
     if (!switchLinkAtomic(bin, next_slot, err)) return false;
 

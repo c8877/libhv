@@ -695,6 +695,30 @@ bool AdminDb::migrate(std::string& err) {
         " created_ms INTEGER NOT NULL DEFAULT 0,"
         " updated_ms INTEGER NOT NULL DEFAULT 0);"
         "CREATE INDEX IF NOT EXISTS idx_plugin_ide_prompts_stage ON plugin_ide_prompts(stage, status, updated_ms);"
+        "CREATE TABLE IF NOT EXISTS plugin_ide_prompt_evaluations("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " prompt_id INTEGER NOT NULL,"
+        " benchmark_id TEXT NOT NULL,"
+        " status TEXT NOT NULL DEFAULT 'failed',"
+        " report_json TEXT NOT NULL DEFAULT '{}',"
+        " report_sha256 TEXT NOT NULL DEFAULT '',"
+        " evaluation_job_id INTEGER NOT NULL DEFAULT 0,"
+        " prompt_version INTEGER NOT NULL DEFAULT 0,"
+        " prompt_sha256 TEXT NOT NULL DEFAULT '',"
+        " device_id TEXT NOT NULL DEFAULT '',"
+        " agent TEXT NOT NULL DEFAULT '',"
+        " model TEXT NOT NULL DEFAULT '',"
+        " working_mode TEXT NOT NULL DEFAULT '',"
+        " permission_mode TEXT NOT NULL DEFAULT '',"
+        " runner_version TEXT NOT NULL DEFAULT '',"
+        " candidate_package_sha256 TEXT NOT NULL DEFAULT '',"
+        " candidate_package_bytes INTEGER NOT NULL DEFAULT 0,"
+        " candidate_so_sha256 TEXT NOT NULL DEFAULT '',"
+        " baseline_artifact_json TEXT NOT NULL DEFAULT '{}',"
+        " candidate_artifact_json TEXT NOT NULL DEFAULT '{}',"
+        " created_by TEXT NOT NULL DEFAULT '',"
+        " created_ms INTEGER NOT NULL DEFAULT 0);"
+        "CREATE INDEX IF NOT EXISTS idx_plugin_ide_prompt_evaluations_prompt ON plugin_ide_prompt_evaluations(prompt_id, created_ms);"
         "CREATE TABLE IF NOT EXISTS plugin_ide_prompt_runs("
         " id INTEGER PRIMARY KEY AUTOINCREMENT,"
         " prompt_id INTEGER NOT NULL DEFAULT 0,"
@@ -887,6 +911,34 @@ bool AdminDb::migrate(std::string& err) {
     if (!hasColumn("ai_form_prompts", "chips")) {
         if (!exec("ALTER TABLE ai_form_prompts ADD COLUMN chips TEXT NOT NULL DEFAULT '[]'", err))
             return false;
+    }
+    // 提示词等效评测报告的运行元数据：老库逐列补齐，保证晋升证据可追溯。
+    const char* eval_cols[] = {
+        "evaluation_job_id INTEGER NOT NULL DEFAULT 0",
+        "prompt_version INTEGER NOT NULL DEFAULT 0",
+        "prompt_sha256 TEXT NOT NULL DEFAULT ''",
+        "device_id TEXT NOT NULL DEFAULT ''",
+        "agent TEXT NOT NULL DEFAULT ''",
+        "model TEXT NOT NULL DEFAULT ''",
+        "working_mode TEXT NOT NULL DEFAULT ''",
+        "permission_mode TEXT NOT NULL DEFAULT ''",
+        "runner_version TEXT NOT NULL DEFAULT ''",
+        "candidate_package_sha256 TEXT NOT NULL DEFAULT ''",
+        "candidate_package_bytes INTEGER NOT NULL DEFAULT 0",
+        "candidate_so_sha256 TEXT NOT NULL DEFAULT ''",
+        "baseline_artifact_json TEXT NOT NULL DEFAULT '{}'",
+        "candidate_artifact_json TEXT NOT NULL DEFAULT '{}'"
+    };
+    const char* eval_names[] = {
+        "evaluation_job_id", "prompt_version", "prompt_sha256", "device_id", "agent", "model",
+        "working_mode", "permission_mode", "runner_version", "candidate_package_sha256",
+        "candidate_package_bytes", "candidate_so_sha256", "baseline_artifact_json", "candidate_artifact_json"
+    };
+    for (size_t i = 0; i < sizeof(eval_cols) / sizeof(eval_cols[0]); ++i) {
+        if (!hasColumn("plugin_ide_prompt_evaluations", eval_names[i])) {
+            const std::string sql = std::string("ALTER TABLE plugin_ide_prompt_evaluations ADD COLUMN ") + eval_cols[i];
+            if (!exec(sql.c_str(), err)) return false;
+        }
     }
     // 插件 IDE 流水线异步化：老库补设备/标题/进展/取消/心跳列与调度 runtime 表
     if (!hasColumn("plugin_ide_jobs", "device_id")) {

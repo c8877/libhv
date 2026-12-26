@@ -119,20 +119,11 @@ bool activePrompt(AdminDb& db, const std::string& stage, const std::string& acto
         return false;
     }
     if (!found) {
-        // 没有 active 时退而取该 stage 最新一条（如被全部归档）
-        std::string list;
-        if (db.pluginIdePromptList(stage, "", 1, 1, list)) {
-            json lj = json::parse(list, nullptr, false);
-            if (lj.is_object() && lj.contains("items") && lj["items"].is_array() &&
-                !lj["items"].empty()) {
-                js = lj["items"][0].dump();
-                found = true;
-            }
-        }
-    }
-    if (!found) {
-        err = "没有可用的提示词: " + stage;
-        return false;
+        out = ActivePrompt{};
+        out.stage = stage;
+        out.name = stage;
+        out.content = builtinPrompt(stage);
+        return true;
     }
     json j = json::parse(js, nullptr, false);
     if (!j.is_object()) {

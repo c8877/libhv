@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """插件 IDE 平台端到端验收：coding-agent 安装/配置/probe、目标设备编程 Agent、
 IDE AI 目标化、提示词库/提炼、静态验证与编译、发布部署及智能开发流水线。"""
+import hashlib
 import json
 import os
 import random
@@ -132,6 +133,8 @@ if stage == 'generate' and intent.startswith('async-e2e:'):
         time.sleep(1)
 cur = payload.get('current_spec') if isinstance(payload.get('current_spec'), dict) else {}
 pid = 'ide-e2e-demo'
+if 'ide-bench-storage' in prompt or '存储信息插件' in prompt or '挂载点容量' in prompt:
+    pid = 'ide-bench-storage'
 if isinstance(cur.get('plugin'), dict) and cur['plugin'].get('id'):
     pid = cur['plugin']['id']
 ptype = os.environ.get('IDE_FAKE_TYPE', 'tool')
@@ -139,7 +142,18 @@ pcat = os.environ.get('IDE_FAKE_CAT', 'other')
 ns = pid.replace('-', '_')
 
 def source(broken=False):
-    ops = [{'name': 'about', 'title': '说明', 'write': False, 'timeout_ms': 5000}]
+    if pid == 'ide-bench-storage':
+        # 固定的正向测试制品，不是 AI 生成证明。
+        if '--model' not in args or args[args.index('--model') + 1] != 'e2e-storage-incomplete':
+            with open(os.environ['IDE_STORAGE_REFERENCE_SOURCE'], encoding='utf-8') as f:
+                return (f.read().replace('rt_plugin_meta_sysinfo_storage', 'rt_plugin_meta_ide_bench_storage')
+                        .replace('fopen("/proc/mounts",', 'fopen64("/proc/mounts",'))
+        ops = [
+            {'name': 'about', 'title': '插件说明', 'write': False, 'timeout_ms': 5000},
+            {'name': 'mounts', 'title': '挂载点容量', 'write': False, 'timeout_ms': 8000},
+        ]
+    else:
+        ops = [{'name': 'about', 'title': '说明', 'write': False, 'timeout_ms': 5000}]
     kops = json.dumps(json.dumps(ops, ensure_ascii=False, separators=(',', ':')), ensure_ascii=False)
     lines = [
         '#include "rt_plugin.h"',
@@ -192,18 +206,35 @@ def spec(src=None):
             'constraints': '无特权', 'non_goals': '不做持久化',
         },
         'capabilities': {'root_call': False, 'background': False, 'persist_data': False, 'stream': False},
-        'ops': [{
+        'ops': ([
+            {'name': 'about', 'title': '插件说明', 'description': '返回容量表与文件管理复用说明', 'write': False,
+             'timeout_ms': 5000, 'params': [], 'returns': [{'key': 'text', 'type': 'string', 'desc': '说明'}]},
+            {'name': 'mounts', 'title': '挂载点容量', 'description': '读取 /proc/mounts 并计算 statvfs 容量', 'write': False,
+             'timeout_ms': 8000, 'params': [], 'returns': [{'key': 'rows', 'type': 'array', 'desc': '挂载点列表'},
+                                                            {'key': 'count', 'type': 'number', 'desc': '挂载点数量'}]},
+        ] if pid == 'ide-bench-storage' else [{
             'name': 'about', 'title': '说明', 'description': '返回运行说明', 'write': False,
             'timeout_ms': 5000, 'params': [],
             'returns': [{'key': 'op', 'type': 'string', 'desc': '操作名'}],
-        }],
-        'ui': {
+        }]),
+        'ui': ({
+            'schema_version': 3, 'title': '存储', 'category': '快照', 'order': 90,
+            'nav': [{'id': 'files', 'label': '文件', 'cards': [
+                {'id': 'storage-mounts', 'type': 'table', 'title': '挂载点', 'load': 'mounts',
+                 'data_path': 'rows', 'page_size': 10, 'refresh_ms': 15000,
+                 'columns': [{'key': 'mount', 'label': '挂载点'}, {'key': 'fstype', 'label': '类型'},
+                             {'key': 'dev', 'label': '设备'}, {'key': 'total_kb', 'label': '总量'},
+                             {'key': 'used_kb', 'label': '已用'}, {'key': 'free_kb', 'label': '可用'},
+                             {'key': 'use_pct', 'label': '使用率', 'format': 'progress',
+                              'warn_at': 80, 'danger_at': 90}],
+                 'select': 'single', 'select_key': 'mount', 'auto_select': True},
+                {'id': 'storage-files', 'type': 'fs', 'title': '文件管理', 'path_from_sel': 'mount'},
+            ]}]
+        } if pid == 'ide-bench-storage' else {
             'title': 'IDE E2E', 'category': '工具', 'order': 100,
-            'cards': [{
-                'id': 'summary', 'type': 'kv', 'title': '概览', 'load': 'about', 'columns': 2,
-                'items': [{'label': '操作', 'key': 'op'}],
-            }],
-        },
+            'cards': [{'id': 'summary', 'type': 'kv', 'title': '概览', 'load': 'about', 'columns': 2,
+                      'items': [{'label': '操作', 'key': 'op'}]}],
+        }),
         'verification': {
             'notes': '由 IDE 流水线编译验证',
             'scenarios': [{'name': '读取说明', 'expected': '返回 ok', 'steps': ['调用 about']}],
@@ -396,6 +427,8 @@ def main():
         env["FAKE_CLI_LOG"] = cli_log
         env["IDE_FAKE_TYPE"] = ptype
         env["IDE_FAKE_CAT"] = pcat
+        env["IDE_STORAGE_REFERENCE_SOURCE"] = os.path.join(
+            ROOT, "rtunnel", "plugins", "agent", "sysinfo-storage", "storage_plugin.cpp")
         agent = start_agent(relay, "dev1", os.path.join(LOG, "agent.log"),
                             extra=["--config-file", os.path.join(TMP, "etc", "rtunnel-agent.json"),
                                    "--file-dir", os.path.join(TMP, "files")],
@@ -665,10 +698,22 @@ def main():
         check("prompt patch", st == 200 and ((js or {}).get("data") or {}).get("description") == "e2e updated",
               (st, str(js)[:260]))
         st, js = adm.raw("POST", "/api/v1/plugin-ide/prompts/%s/activate" % npid, {})
-        check("prompt activate", st == 200 and ((js or {}).get("data") or {}).get("status") == "active",
+        check("unassessed prompt activation rejected", st == 400 and "评测" in str(js),
+              (st, str(js)[:260]))
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/prompts/evaluations", {
+            "prompt_id": npid, "benchmark": "sysinfo-storage-1.3.18-v1",
+            "report": {"passed": True, "equivalence": True, "regression_free": True,
+                       "environment_errors": 0, "hard_items": [{"name": "abi", "passed": True}]},
+        })
+        check("manual prompt evaluation report rejected", st == 410,
+              (st, str(js)[:260]))
+        # 未评测候选保持不可激活；真实 runner 报告由盲测 evaluation 阶段写入，
+        # 本地平台回归不伪造通过报告。
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/prompts/%s/activate" % npid, {})
+        check("unassessed prompt remains inactive", st == 400 and "评测" in str(js),
               (st, str(js)[:260]))
         st, js = adm.raw("DELETE", "/api/v1/plugin-ide/prompts/%s" % npid)
-        check("active prompt delete rejected", st == 400, (st, str(js)[:200]))
+        check("unassessed prompt delete", st == 200, (st, str(js)[:200]))
 
         st, js = adm.raw("POST", "/api/v1/plugin-ide/prompts/iterate", {
             "stage": "generate", "guidance": "更简洁并强调校验", "activate": False, "count": 5,
@@ -691,10 +736,107 @@ def main():
         # 恢复 generate 的内置激活版本，避免影响后续流水线提示词文本（仍走设备 Agent）
         st, js = adm.raw("POST", "/api/v1/plugin-ide/prompts/%s/activate" % gen_prompt.get("id"), {})
         check("restore builtin generate prompt", st == 200, (st, str(js)[:200]))
-        st, js = adm.raw("DELETE", "/api/v1/plugin-ide/prompts/%s" % npid)
-        check("delete non-active prompt after switch", st == 200, (st, str(js)[:200]))
+        check("non-active prompt already deleted after rejected activation", True)
 
-        # 5) 静态验证 + 真实 g++ 编译
+        # 5) 盲测基准：固定提示词正文，自动创建隔离项目，禁止评测项目写入/发布/部署
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/prompts", {
+            "stage": "generate", "name": "E2E 盲测快照提示词",
+            "description": "仅用于验证入队时固定正文",
+            "content": "E2E 盲测 generate snapshot {{intent}}", "status": "draft",
+        })
+        eval_prompt = (js or {}).get("data") or {}
+        check("evaluation snapshot prompt created", st == 200 and eval_prompt.get("id"),
+              (st, str(js)[:240]))
+        prompt_rows = {x.get("stage"): x for x in pd.get("items", [])
+                       if isinstance(x, dict) and x.get("status") == "active"}
+        prompt_rows["generate"] = eval_prompt
+        prompt_versions = {}
+        for stage in ("generate", "develop", "verify", "compile_fix"):
+            row = prompt_rows.get(stage) or {}
+            content = row.get("content") or ""
+            prompt_versions[stage] = {"id": row.get("id"),
+                                      "sha256": hashlib.sha256(content.encode()).hexdigest()}
+        eval_body = {
+            "benchmark": "sysinfo-storage-1.3.18-v1",
+            "devid": "dev1", "agent": "codebuddy", "model": "e2e-model",
+            "mode": "create", "permission_mode": "dontAsk",
+            "timeout_ms": 180000, "prompt_versions": prompt_versions,
+        }
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/evaluations", dict(eval_body,
+            target=dict((k, eval_body[k]) for k in ("devid", "agent", "model", "mode",
+                                                     "permission_mode", "timeout_ms")),
+            devid="dev2"))
+        check("evaluation rejects target field conflict", st == 400, (st, str(js)[:260]))
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/evaluations", eval_body)
+        eval_data = (js or {}).get("data") or {}
+        eval_pid, eval_jid = eval_data.get("project_id"), eval_data.get("job_id")
+        check("evaluation starts fixed storage benchmark", st == 200 and eval_pid and eval_jid and
+              eval_data.get("evaluation", {}).get("benchmark") == "sysinfo-storage-1.3.18-v1",
+              (st, str(js)[:360]))
+        original_snapshot_prompt = eval_prompt.get("content")
+        st, js = adm.raw("PATCH", "/api/v1/plugin-ide/prompts/%s" % eval_prompt["id"],
+                         {"content": "E2E 盲测正文被修改，不应进入已入队作业"})
+        check("evaluation prompt can be edited after enqueue", st == 200, (st, str(js)[:220]))
+        st, js = adm.raw("PATCH", "/api/v1/plugin-ide/projects/%s" % eval_pid,
+                         {"project_name": "tamper evaluation"})
+        check("evaluation project rejects PATCH", st == 409, (st, str(js)[:220]))
+        st, js = adm.raw("DELETE", "/api/v1/plugin-ide/projects/%s" % eval_pid)
+        check("evaluation project rejects DELETE", st == 409, (st, str(js)[:220]))
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/projects/%s/pipeline" % eval_pid,
+                         {"devid": "dev1", "agent": "codebuddy", "model": "e2e-model"})
+        check("evaluation project rejects second pipeline", st == 409, (st, str(js)[:220]))
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/projects/%s/publish" % eval_pid, {})
+        check("evaluation project rejects publish", st == 409, (st, str(js)[:220]))
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/projects/%s/deploy" % eval_pid,
+                         {"devids": ["dev1"]})
+        check("evaluation project rejects deploy", st == 409, (st, str(js)[:220]))
+        eval_job = wait_pipeline(adm, eval_jid, timeout=120)
+        eval_result = eval_job.get("result") or {}
+        eval_snapshots = eval_result.get("prompt_snapshots") or {}
+        eval_detail = stage_of(eval_job, "evaluation").get("detail") or {}
+        check("equivalent test fixture passes internal evaluation", eval_job.get("status") == "succeeded" and
+              eval_detail.get("passed") is True and eval_detail.get("equivalence") is True and
+              eval_detail.get("environment_errors") == 0 and
+              stage_of(eval_job, "package").get("status") == "succeeded" and
+              not any(s.get("name") in ("publish", "deploy") for s in eval_job.get("stages", [])),
+              (eval_job.get("error"), eval_detail.get("comparisons")))
+        check("evaluation keeps prompt snapshot after edit",
+              eval_snapshots.get("generate", {}).get("content") == original_snapshot_prompt and
+              eval_snapshots.get("generate", {}).get("sha256") == prompt_versions["generate"]["sha256"],
+              str(eval_snapshots.get("generate", {}))[:300])
+        st, reports = adm.raw("GET", "/api/v1/plugin-ide/prompts/%s/evaluations" % eval_prompt["id"])
+        items = ((reports or {}).get("data") or {}).get("items") or []
+        report = next((x for x in items if x.get("evaluation_job_id") == eval_jid), {})
+        check("internal report binds prompt snapshot and candidate artifact", st == 200 and
+              report.get("status") == "passed" and
+              (report.get("report") or {}).get("producer") == "relay-evaluation-runner" and
+              report.get("prompt_sha256") == prompt_versions["generate"]["sha256"] and
+              len(report.get("report_sha256") or "") == 64 and
+              report.get("candidate_package_sha256") == stage_of(eval_job, "package").get("detail", {}).get("sha256") and
+              report.get("candidate_so_sha256") == stage_of(eval_job, "compile").get("detail", {}).get("sha256"),
+              (st, list(report)))
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/prompts/%s/activate" % eval_prompt["id"], {})
+        check("passing old snapshot cannot promote edited prompt", st == 400 and "评测" in str(js), (st, js))
+
+        incomplete = dict(eval_body, model="e2e-storage-incomplete",
+                          prompt_versions={k: v for k, v in prompt_versions.items() if k != "generate"})
+        st, js = adm.raw("POST", "/api/v1/plugin-ide/evaluations", incomplete)
+        incomplete_id = ((js or {}).get("data") or {}).get("job_id")
+        incomplete_job = wait_pipeline(adm, incomplete_id, timeout=120) if incomplete_id else {}
+        detail = stage_of(incomplete_job, "evaluation").get("detail") or {}
+        check("compiled placeholder fails real behavior comparison", st == 200 and
+              stage_of(incomplete_job, "package").get("status") == "succeeded" and
+              incomplete_job.get("status") == "failed" and detail.get("classification") == "implementation_error" and
+              detail.get("passed") is False and any(c.get("status") == "failed" and c.get("side") == "candidate"
+                                                   for c in detail.get("comparisons", [])),
+              (st, incomplete_job.get("error"), detail.get("comparisons")))
+        st, pj = adm.raw("GET", "/api/v1/plugin-ide/projects/%s" % eval_pid)
+        check("evaluation project is marked read-only", st == 200 and
+              ((pj or {}).get("data") or {}).get("evaluation") is True, (st, str(pj)[:240]))
+        st, js = adm.raw("DELETE", "/api/v1/plugin-ide/prompts/%s" % eval_prompt["id"])
+        check("delete evaluation draft prompt after run", st == 200, (st, str(js)[:220]))
+
+        # 6) 静态验证 + 真实 g++ 编译
         import importlib.util
         # 构造一个带完整好源码的 spec（与假 CLI 同结构）
         good_src = None
@@ -810,6 +952,11 @@ def main():
         check("pipeline package artifact", stage_of(job, "package").get("status") == "succeeded" and
               bool(pkg.get("path")) and (pkg.get("size") or 0) > 100,
               str(stage_of(job, "package"))[:320])
+        st, headers, artifact = adm.raw_bytes("GET", "/api/v1/plugin-ide/pipeline/%s/artifact" % job_id)
+        check("pipeline artifact download binds job sha256", st == 200 and
+              headers.get("X-Package-SHA256") == pkg.get("sha256") and
+              hashlib.sha256(artifact).hexdigest() == pkg.get("sha256") and
+              len(artifact) == pkg.get("size"), (st, headers.get("X-Package-SHA256"), len(artifact)))
         # 项目已回写源码与产物
         st, pj = adm.raw("GET", "/api/v1/plugin-ide/projects/%s" % pid)
         pspec = ((pj or {}).get("data") or {}).get("spec") or {}

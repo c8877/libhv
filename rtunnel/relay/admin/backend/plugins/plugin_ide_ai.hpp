@@ -2,6 +2,7 @@
 #pragma once
 
 #include "core/admin_types.hpp"
+#include "plugins/plugin_ide_prompts.hpp"
 #include "cpputil/json.hpp"
 
 #include <functional>
@@ -22,6 +23,8 @@ struct Input {
     std::string plugin_id;
     nlohmann::json current = nlohmann::json::object();
     long long project_id = 0;
+    pluginideprompt::ActivePrompt prompt_snapshot;
+    bool blind = false;
     // 流水线提供设备补全传输；独立 IDE 操作仍走同步 provider。
     std::function<bool(const nlohmann::json&, int, nlohmann::json&, std::string&)> device_complete;
 };

@@ -455,6 +455,14 @@ class Admin(object):
     def ok(self, method, path, body=None):
         return self.raw(method, path, body)[1]
 
+    def raw_bytes(self, method, path):
+        req = urllib.request.Request(self.base + path, method=method)
+        try:
+            with self.op.open(req, timeout=10) as r:
+                return r.status, dict(r.headers), r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, dict(e.headers), e.read()
+
     def login(self, token=None):
         token = token or self.token
         for path, body in (

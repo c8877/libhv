@@ -11,6 +11,7 @@
 #include "plugins/plugin_ide_compile.hpp"
 #include "plugins/plugin_ide_mode.hpp"
 #include "plugins/plugin_ide_prompts.hpp"
+#include "plugins/plugin_ide_evaluation.hpp"
 #include "plugins/plugin_meta.hpp"
 #include "plugins/plugin_publish.hpp"
 #include "plugins/plugin_repo.hpp"
@@ -136,7 +137,7 @@ bool saveSpec(const AdminDeps& d, long long project_id, const json& spec, std::s
     std::string plugin_id = jstr(p, "id", jstr(row, "plugin_id"));
     std::string project_name = jstr(row, "project_name");
     if (project_name.empty()) project_name = jstr(p, "name", plugin_id);
-    if (!d.db->pluginIdeProjectUpdate(project_id, kind, plugin_id, project_name, spec.dump(), err)) {
+    if (!d.db->pluginIdeProjectUpdate(project_id, kind, plugin_id, project_name, spec.dump(), err, true)) {
         if (err.empty()) err = "保存项目方案失败";
         return false;
     }
@@ -221,6 +222,8 @@ bool writeJob(const RunCtx& c, const std::string& status, const std::string& sta
     json res{{"stages", c.stages_result}};
     if (finished) {
         res["job_id"] = c.job_id;
+        if (state.contains("prompt_snapshots") && state["prompt_snapshots"].is_object())
+            res["prompt_snapshots"] = state["prompt_snapshots"];
         for (const auto& rec : c.stages_result) {
             const std::string name = jstr(rec, "name");
             if ((name == "compile" || name == "publish") && jstr(rec, "status") == "succeeded")
@@ -294,6 +297,28 @@ std::string buildDir(const AdminDeps& d, long long project_id, const std::string
     return stateDirOf(d) + "/ide_builds/" + std::to_string(project_id) + "/" + version + "/" + arch;
 }
 
+bool readArtifact(const AdminDeps& d, const json& job, std::string& filename,
+                  std::string& sha256, std::string& bytes, std::string& err, bool for_evaluation) {
+    const auto status = jstr(job, "status");
+    if (status != "succeeded" && !(job.at("target").contains("evaluation") &&
+        jstr(job, "stage") == "evaluation" && (status == "failed" || (for_evaluation && status == "running")))) return false;
+    for (const auto& rec : job.at("stages")) {
+        if (jstr(rec, "name") != "package" || jstr(rec, "status") != "succeeded") continue;
+        const auto& detail = rec.at("detail");
+        filename = jstr(detail, "file");
+        sha256 = jstr(detail, "sha256");
+        const std::string path = buildDir(d, jint(job, "project_id"), jstr(detail, "version"),
+                                          jstr(detail, "arch")) + "/jobs/" +
+                                 std::to_string(jint(job, "id")) + "/" + filename;
+        if (path != jstr(detail, "path") || !readFileBytes(path, bytes)) return false;
+        if ((long long)bytes.size() == jint(detail, "size") && rtutil::sha256Hex(bytes) == sha256)
+            return true;
+        err = "制品与作业打包记录不一致";
+        return false;
+    }
+    return false;
+}
+
 bool resolveStages(const json& req, const std::string& kind, const std::string& plugin_id,
                    std::vector<std::string>& out_stages, std::string& err) {
     (void)kind;
@@ -336,9 +361,9 @@ bool resolveStages(const json& req, const std::string& kind, const std::string& 
 }
 
 bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor_label,
-           long long project_id, const json& target_opts, const std::string& intent,
+           long long& project_id, const json& target_opts, const std::string& intent,
            const std::vector<std::string>& stages, const json& job_target_json, long long& job_id,
-           std::string& err) {
+           std::string& err, const json& prompt_snapshots) {
     err.clear();
     if (!d.db) {
         err = "数据库未就绪";
@@ -354,14 +379,15 @@ bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor
                                {"global_scope", actor.global_scope}, {"tenant_id", actor.tenant_id},
                                {"is_client", actor.is_client}, {"client_id", actor.client_id}}},
                {"stages_result", json::array()}, {"calls", json::array()}, {"compiles", json::array()}};
+    if (!prompt_snapshots.empty()) state["prompt_snapshots"] = prompt_snapshots;
     long long id = 0;
     if (!d.db->pluginIdeJobCreate(project_id, actor.id, actor.username, dumpJ(job_target_json),
                                   intent, dumpJ(stages), dumpJ(state), id, err)) return false;
+    json detail{{"job_id", id}, {"stages", stages}, {"revise", jbool(norm_opts, "revise", false)},
+                {"mode", jstr(norm_opts, "mode")}, {"permission_mode", jstr(norm_opts, "permission_mode")}};
+    if (job_target_json.contains("evaluation")) detail["evaluation"] = job_target_json.at("evaluation");
     appendEvent(d, project_id, actor_label.empty() ? actor.username : actor_label,
-                "backend", "pipeline.start", "排队智能开发流水线", 0,
-                json{{"job_id", id}, {"stages", stages}, {"revise", jbool(norm_opts, "revise", false)},
-                     {"mode", jstr(norm_opts, "mode")},
-                     {"permission_mode", jstr(norm_opts, "permission_mode")}});
+                "backend", "pipeline.start", "排队智能开发流水线", 0, detail);
     job_id = id;
     return true;
 }
@@ -396,7 +422,17 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
     size_t call_index = 0, compile_index = 0;
     auto& calls = state["calls"];
     auto& compiles = state["compiles"];
+    const bool blind = job.at("target").contains("evaluation");
     auto complete = [&](pluginideai::Input& in, pluginideai::Output& out) {
+        in.blind = blind;
+        if (blind) {
+            const auto snap = state.value("prompt_snapshots", json::object()).value(in.stage, json::object());
+            in.prompt_snapshot.id = jint(snap, "id");
+            in.prompt_snapshot.version = (int)jint(snap, "version");
+            in.prompt_snapshot.stage = jstr(snap, "stage");
+            in.prompt_snapshot.name = jstr(snap, "name");
+            in.prompt_snapshot.content = jstr(snap, "content");
+        }
         in.device_complete = [&](const json& messages, int timeout, json& doc, std::string& error) {
             if (call_index < calls.size()) {
                 const auto& result = calls.at(call_index++);
@@ -435,6 +471,10 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
     auto runStage = [&](const std::string& name, json& detail_out, std::string& serr) -> bool {
         serr.clear();
         detail_out = json::object();
+        if (blind && (name == "publish" || name == "deploy")) {
+            serr = "评测作业不能发布或部署";
+            return false;
+        }
         if (name == "generate") {
             bool need = !intent.empty() ||
                         !spec.contains("ops") || !spec["ops"].is_array() || spec["ops"].empty();
@@ -655,6 +695,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                 in.project_id = project_id;
                 pluginideai::Output out;
                 if (complete(in, out)) {
+                    detail_out["ai_reviewed"] = true;
                     ai_issues = out.issues;
                 } else {
                     detail_out["ai_verify_error"] = out.error;
@@ -789,6 +830,69 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             return true;
         }
 
+        if (name == "evaluation") {
+            if (!blind) {
+                serr = "只有盲测流水线可以执行等效评测";
+                return false;
+            }
+            json eval_job = job;
+            eval_job["status"] = "running";
+            eval_job["stage"] = "evaluation";
+            eval_job["stages"] = state.at("stages_result");
+            pluginideeval::Result evaluation;
+            pluginideeval::run(dd, eval_job, evaluation);
+            detail_out = std::move(evaluation.report);
+            detail_out["producer"] = "relay-evaluation-runner";
+            detail_out["evaluation_job_id"] = id;
+            detail_out["passed"] = evaluation.passed;
+            detail_out["classification"] = evaluation.passed ? "passed" :
+                evaluation.environment_error ? "environment_error" : "implementation_error";
+            if (!detail_out.contains("environment_errors"))
+                detail_out["environment_errors"] = evaluation.environment_error ? 1 : 0;
+            const json& target = job.at("target");
+            detail_out["device_id"] = jstr(target, "devid");
+            detail_out["agent"] = jstr(target, "agent");
+            detail_out["model"] = jstr(target, "model");
+            detail_out["working_mode"] = jstr(target, "mode");
+            detail_out["permission_mode"] = jstr(target, "permission_mode");
+            detail_out["error"] = evaluation.error;
+            const auto& snapshots = state.at("prompt_snapshots");
+            std::string record_error;
+            json evaluation_ids = json::object();
+            for (auto it = snapshots.begin(); it != snapshots.end(); ++it) {
+                bool used = false;
+                for (const auto& stage : state.at("stages_result")) {
+                    if (jstr(stage, "status") != "succeeded") continue;
+                    const std::string stage_name = jstr(stage, "name");
+                    const auto& stage_detail = stage.at("detail");
+                    if (it.key() == "compile_fix") used |= stage_name == "compile" && jint(stage_detail, "fixes") > 0;
+                    else if (it.key() == "verify") used |= stage_name == "verify" && jbool(stage_detail, "ai_reviewed");
+                    else used |= stage_name == it.key();
+                }
+                if (!used) continue;
+                json report = detail_out;
+                const long long prompt_id = jint(it.value(), "id");
+                report["prompt_id"] = prompt_id;
+                report["prompt_version"] = jint(it.value(), "version");
+                report["prompt_stage"] = it.key();
+                const std::string benchmark = jstr(target.at("evaluation"), "benchmark");
+                report["benchmark"] = benchmark;
+                report["prompt_sha256"] = jstr(it.value(), "sha256");
+                long long eval_id = 0;
+                if (!dd.db->pluginIdePromptEvaluationRecordInternal(prompt_id, benchmark, dumpJ(report),
+                                                                    act.username, eval_id, record_error)) {
+                    serr = record_error;
+                    return false;
+                }
+                evaluation_ids[it.key()] = eval_id;
+            }
+            detail_out["prompt_evaluations"] = std::move(evaluation_ids);
+            if (!evaluation.passed) serr = evaluation.error.empty() ? "等效评测失败" : evaluation.error;
+            appendEvent(dd, project_id, act.username, "backend", "prompt.evaluation",
+                        evaluation.passed ? "提示词等效评测通过" : "提示词等效评测未通过", 4, detail_out);
+            return evaluation.passed;
+        }
+
         if (name == "package") {
             json norm, analysis;
             if (!normalizeCurrent(norm, analysis, serr)) return false;
@@ -803,6 +907,17 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                 return false;
             std::string so;
             if (!loadSoBytes(dd, project_id, norm, arch, so, serr)) return false;
+            const std::string so_sha = rtutil::sha256Hex(so);
+            if (blind) {
+                std::string compiled_sha;
+                for (const auto& rec : state.at("stages_result"))
+                    if (jstr(rec, "name") == "compile" && jstr(rec, "status") == "succeeded")
+                        compiled_sha = jstr(rec.at("detail"), "sha256");
+                if (compiled_sha != so_sha) {
+                    serr = "编译产物与当前评测作业不一致";
+                    return false;
+                }
+            }
             json mf = norm["plugin"];
             mf["schema"] = 2;
             std::string readme = readmeFromFiles(files, kind, id);
@@ -815,7 +930,8 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                 serr = terr.empty() ? "打包失败" : terr;
                 return false;
             }
-            std::string dir = buildDir(dd, project_id, version, arch);
+            std::string dir = buildDir(dd, project_id, version, arch) + "/jobs/" +
+                              std::to_string(jint(job, "id"));
             if (!rtfs::mkdirs(dir, 0755)) {
                 serr = "无法创建构建产物目录";
                 return false;
@@ -834,7 +950,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             detail_out["size"] = (long long)targz.size();
             detail_out["arch"] = arch;
             detail_out["version"] = version;
-            detail_out["so_sha256"] = rtutil::sha256Hex(so);
+            detail_out["so_sha256"] = so_sha;
             appendEvent(dd, project_id, act.username, "backend", "project.package",
                         "打包插件包", 3,
                         json{{"job_id", id}, {"file", filename}, {"sha256", sha},

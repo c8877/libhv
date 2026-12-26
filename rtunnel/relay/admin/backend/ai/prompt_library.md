@@ -235,9 +235,13 @@
   设备不在当前账号授权范围时自动清空。提示词库按阶段存库（generate/develop/debug/compile_fix/verify/iterate 各有一套内置种子，首次访问落库），
   抽屉可 10 行分页查看/过滤、新建/编辑、激活（同阶段唯一 active，active 不可删）、删除，并查看运行记录
   （阶段/提示词/模型/目标设备 Agent/结果/耗时/操作人）；「AI 提炼」用 iterate 提示词与近期运行记录生成新版本
-  （`source=ai`、`parent_id`、可立即激活，写 `plugin.ide.prompt.iterate` 审计与运行统计）；
+  （`source=ai`、`parent_id`，写 `plugin.ide.prompt.iterate` 审计与运行统计）；候选提示词不能跳过等效评测直接激活。
   接口：GET/POST `/api/v1/plugin-ide/prompts`、PATCH/DELETE `prompts/:id`、POST `prompts/:id/activate`、
   GET `prompts/runs`、POST `prompts/iterate`。
+- 提示词等效盲测：`POST /api/v1/plugin-ide/evaluations` 用固定 `sysinfo-storage-1.3.18-v1` 创建空项目，
+  固定设备、编程 Agent、模型、工作模式、执行权限与提示词快照；不接收已有规格、源码或自填意图，不能发布部署。
+  从生成、实现、编译、打包进入内部容器评测；区分实现失败与镜像等环境问题。报告由 Relay 生成并绑定作业、提示词快照和制品摘要，
+  手工提交返回 410；`GET /api/v1/plugin-ide/prompts/:id/evaluations` 可查结果。编译通过不等于行为等效。
 - 验证、编译与一键智能开发：`POST /api/v1/plugin-ide/verify` 做静态校验（导出符号、无 TODO/未实现、include 白名单、
   spec/元数据/README 等），`compile:true` 用内嵌 SDK 与 relay 本机 g++ 真实编译 `.so` 并校验 ELF 架构/大小/SHA256。
   `POST /api/v1/plugin-ide/projects/:id/pipeline` 启动后台流水线，默认阶段
