@@ -185,6 +185,7 @@
   再次提交覆盖；POST 返回 summary 与 mine）、DELETE .../reviews/mine、管理员 PATCH
   .../reviews/:review_id {status: visible|hidden} 隐藏评论；只有 published 插件可评分；评分变化影响详情统计
   stats（rating_avg/rating_count/review_count）与排行榜。详情页「评分与评论」提交/修改/删除，管理员在评论行隐藏/恢复。
+  可在评论输入框直接粘贴或拖入一张截图（PNG/JPEG/WebP，不超过 8 MiB），缩略图留在同一输入框内；点击缩略图可画红框，截图、文字和标注一起提交。
 - 榜单与推荐：GET /api/v1/plugins/rankings?kind=&dimension=hot|rating|downloads|installs|new|trending&
   window=7d|30d|all&q=&type=&category=&tag=&page=；GET /api/v1/plugins/recommended?slot=featured|banner|kind_top|
   category_top&kind=&limit=；GET /api/v1/plugins/:kind/:id/similar；管理接口 /api/v1/plugins/recommendations

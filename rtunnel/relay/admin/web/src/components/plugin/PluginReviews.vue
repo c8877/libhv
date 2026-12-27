@@ -35,33 +35,32 @@
       <el-alert v-if="!published" type="info" :closable="false" show-icon class="rev-alert"
                 title="只有已发布的插件可以评分/评论" />
       <el-form v-else ref="formRef" :model="form" :rules="rules" label-width="84px" size="small"
-               class="rev-form" @paste.capture="pasteImage">
+               class="rev-form" :disabled="loading || saving">
         <el-form-item label="评分" prop="score">
           <el-rate v-model="form.score" :texts="SCORE_TEXTS" show-text />
         </el-form-item>
         <el-form-item label="评论" prop="content">
-          <el-input v-model="form.content" type="textarea" :rows="3" maxlength="1000" show-word-limit
-                    placeholder="说明遇到的问题（最多 1000 字，可留空只打分）" />
-        </el-form-item>
-        <el-form-item label="问题截图">
-          <!-- ui-allow: 图片标注需要在原图坐标上绘制红色矩形，Element Plus 没有对应组件能力。 -->
-          <el-upload class="rev-upload" drag :auto-upload="false" :show-file-list="false"
-                     accept="image/png,image/jpeg,image/webp" :on-change="selectImage">
-            <el-button type="primary" plain>选择或拖入图片</el-button>
-            <template #tip><div class="el-upload__tip">可在评论框中直接粘贴截图；单张 PNG/JPEG/WebP 不超过 8 MiB</div></template>
-          </el-upload>
-          <div v-if="imageDraft" class="rev-image-editor">
-            <img :src="imageDraft.url" alt="待提交的问题截图" draggable="false" />
-            <!-- ui-allow: SVG 仅用于在图片原始坐标上绘制用户指定的红框，Element Plus 没有图片标注能力。 -->
-            <svg class="rev-image-overlay" viewBox="0 0 100 100" preserveAspectRatio="none"
-                 @pointerdown="startBox" @pointermove="moveBox" @pointerup="finishBox" @pointercancel="finishBox">
-              <rect v-for="(box, index) in imageDraft.annotations" :key="index"
-                    :x="box.x * 100" :y="box.y * 100" :width="box.width * 100" :height="box.height * 100"
-                    fill="transparent" stroke="#ff0000" stroke-width="0.7" vector-effect="non-scaling-stroke" />
-            </svg>
+          <div class="rev-composer" @paste.capture="pasteImage" @dragover="allowImageDrop" @drop="dropImage">
+            <div v-if="imageDraft" class="rev-composer-image">
+              <el-button class="rev-image-thumb" plain aria-label="查看并标注截图" @click="marking = true">
+                <img :src="imageDraft.url" alt="待提交的问题截图" />
+              </el-button>
+              <div class="rev-image-actions">
+                <el-button link type="primary" @click="marking = true">
+                  {{ imageDraft.annotations.length ? '标注（' + imageDraft.annotations.length + '）' : '画红框' }}
+                </el-button>
+                <el-button link type="danger" @click="clearImage">移除</el-button>
+              </div>
+            </div>
+            <el-input v-model="form.content" type="textarea" :rows="3" maxlength="1000" show-word-limit
+                      placeholder="描述遇到的问题，也可以直接粘贴截图" />
+            <div class="rev-composer-tools">
+              <el-upload :auto-upload="false" :show-file-list="false" accept="image/png,image/jpeg,image/webp" :on-change="selectImage">
+                <el-button text :icon="Plus" aria-label="添加截图">截图</el-button>
+              </el-upload>
+              <span class="muted small">支持粘贴或拖入一张截图</span>
+            </div>
           </div>
-          <div v-if="imageDraft" class="rev-image-help">在截图上拖动鼠标或手指画红框，可画多个区域。{{ imageDraft.annotations.length }} 个标注</div>
-          <el-button v-if="imageDraft" link type="danger" size="small" @click="clearImage">移除截图</el-button>
         </el-form-item>
         <el-form-item label="版本">
           <el-input v-model="form.version" placeholder="评价的版本，如 1.2.0（可选）" class="rev-ver" />
@@ -135,6 +134,26 @@
         </div>
       </template>
     </el-card>
+    <el-dialog v-model="marking" title="标注截图" :width="isPhone ? 'calc(100% - 24px)' : '720px'" @closed="drawing = null">
+      <template v-if="imageDraft">
+        <div class="rev-image-editor">
+          <img :src="imageDraft.url" alt="用于标注的问题截图" draggable="false" />
+          <!-- ui-allow: SVG 只用于在原图坐标上绘制红框，Element Plus 没有图片标注能力。 -->
+          <svg class="rev-image-overlay" viewBox="0 0 100 100" preserveAspectRatio="none"
+               @pointerdown="startBox" @pointermove="moveBox" @pointerup="finishBox" @pointercancel="drawing = null">
+            <rect v-for="(box, index) in [...imageDraft.annotations, ...(drawing ? [drawing] : [])]" :key="index"
+                  :x="box.x * 100" :y="box.y * 100" :width="box.width * 100" :height="box.height * 100"
+                  fill="none" stroke="#ff0000" stroke-width="1.5" vector-effect="non-scaling-stroke" />
+          </svg>
+        </div>
+        <div class="muted small">在截图上拖动鼠标或手指画红框。已标注 {{ imageDraft.annotations.length }} / 16 个区域。</div>
+      </template>
+      <template #footer>
+        <el-button :disabled="!imageDraft?.annotations.length" @click="imageDraft.annotations.pop()">撤销上一个</el-button>
+        <el-button type="primary" @click="marking = false">完成</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="adopt.open" title="采纳插件反馈" :width="isPhone ? 'calc(100% - 24px)' : '560px'">
       <el-descriptions :column="1" :label-width="88" border size="small">
         <el-descriptions-item label="问题版本">{{ adopt.row?.version || '未注明' }}</el-descriptions-item>
@@ -158,8 +177,9 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Plus } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
 import { auth, can } from '@/shared/store.js'
@@ -225,6 +245,7 @@ const summary = reactive({ rating_avg: 0, rating_count: 0, review_count: 0, rati
 const mine = ref(null)
 const form = reactive({ score: 0, content: '', version: '' })
 const imageDraft = ref(null)
+const marking = ref(false)
 const drawing = ref(null)
 const formRef = ref(null)
 const saving = ref(false)
@@ -254,6 +275,7 @@ function distPct(star) {
 }
 
 function setImage(file) {
+  if (loading.value || saving.value) return
   if (!file || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
     ElMessage.warning('只支持 PNG、JPEG 或 WebP 图片')
     return
@@ -262,7 +284,7 @@ function setImage(file) {
     ElMessage.warning('图片不能超过 8 MiB')
     return
   }
-  if (imageDraft.value?.url) URL.revokeObjectURL(imageDraft.value.url)
+  clearImage()
   imageDraft.value = { file, url: URL.createObjectURL(file), annotations: [] }
 }
 function selectImage(uploadFile) { setImage(uploadFile?.raw) }
@@ -274,7 +296,17 @@ function pasteImage(event) {
   event.preventDefault()
   setImage(file)
 }
+function allowImageDrop(event) {
+  if (Array.from(event.dataTransfer?.types || []).includes('Files')) event.preventDefault()
+}
+function dropImage(event) {
+  const files = event.dataTransfer?.files
+  if (!files?.length) return
+  event.preventDefault()
+  setImage(files[0])
+}
 function clearImage() {
+  marking.value = false
   if (imageDraft.value?.url) URL.revokeObjectURL(imageDraft.value.url)
   imageDraft.value = null
   drawing.value = null
@@ -287,7 +319,11 @@ function pointInOverlay(event) {
   }
 }
 function startBox(event) {
-  if (!imageDraft.value) return
+  if (!imageDraft.value || event.button !== 0) return
+  if (imageDraft.value.annotations.length >= 16) {
+    ElMessage.warning('最多标注 16 个区域')
+    return
+  }
   event.currentTarget.setPointerCapture?.(event.pointerId)
   const p = pointInOverlay(event)
   drawing.value = { start: p, x: p.x, y: p.y, width: 0, height: 0 }
@@ -304,10 +340,12 @@ function moveBox(event) {
     height: Math.abs(p.y - start.y),
   }
 }
-function finishBox() {
-  if (!drawing.value) return
-  if (drawing.value.width >= 0.01 && drawing.value.height >= 0.01)
-    imageDraft.value.annotations.push({ ...drawing.value, color: '#ff0000', shape_type: 'rect', label: '' })
+function finishBox(event) {
+  if (!drawing.value || !imageDraft.value) return
+  moveBox(event)
+  const { x, y, width, height } = drawing.value
+  if (width >= 0.01 && height >= 0.01)
+    imageDraft.value.annotations.push({ x, y, width, height, color: '#ff0000', shape_type: 'rect', label: '' })
   drawing.value = null
 }
 
@@ -440,6 +478,7 @@ watch(() => props.defaultVersion, (v) => {
 watch(() => [props.kind, props.pluginId], () => {
   page.value = 1
   adopt.open = false
+  clearImage()
   feedbackProjects.value = []
   rows.value = []
   total.value = 0
@@ -452,6 +491,8 @@ onMounted(() => {
   if (props.defaultVersion) form.version = props.defaultVersion
   load()
 })
+
+onUnmounted(clearImage)
 
 defineExpose({ reload: load })
 </script>
@@ -477,11 +518,18 @@ defineExpose({ reload: load })
 .rev-mine { margin-left: 6px; }
 .rev-hidden { margin-left: 6px; }
 .rev-content { white-space: pre-wrap; word-break: break-word; }
-.rev-upload { max-width: 520px; }
-.rev-image-editor { position: relative; display: inline-block; max-width: min(100%, 640px); margin-top: 8px; line-height: 0; cursor: crosshair; touch-action: none; }
-.rev-image-editor img { display: block; max-width: 100%; max-height: 420px; border-radius: 4px; }
+.rev-composer { width: 100%; min-width: 0; border: 1px solid var(--el-border-color); border-radius: var(--el-border-radius-base); }
+.rev-composer:focus-within { border-color: var(--el-color-primary); }
+.rev-composer :deep(.el-textarea__inner) { box-shadow: none; }
+.rev-composer-image { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px 0; }
+.rev-composer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 2px 10px 6px; }
+.rev-image-actions { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.rev-image-actions .el-button + .el-button { margin-left: 0; }
+.rev-image-thumb { width: 82px; height: 64px; padding: 0; overflow: hidden; flex: none; }
+.rev-image-thumb img { display: block; width: 80px; height: 62px; object-fit: contain; }
+.rev-image-editor { position: relative; width: fit-content; max-width: 100%; margin: 0 auto 8px; line-height: 0; cursor: crosshair; touch-action: none; }
+.rev-image-editor img { display: block; width: auto; height: auto; max-width: 100%; max-height: 56vh; }
 .rev-image-overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
-.rev-image-help { color: var(--el-text-color-secondary); font-size: 12px; margin-top: 4px; }
 .rev-attachments { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 5px 0; }
 .rev-thumb { width: 56px; height: 42px; object-fit: cover; border: 1px solid var(--el-border-color); border-radius: 3px; }
 .small { font-size: 12px; }

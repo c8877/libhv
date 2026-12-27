@@ -1081,8 +1081,10 @@ const h = require('../lib/harness')
       versions: [{ version: '0.1.0', arch: 'x86_64', state: 'published', size: 24000, mtime_ms: review.updated_ms }],
     } }))
     await page.goto(h.A + '/#/plugins/agent/ai-log-viewer?tab=reviews')
-    const reviewText = page.locator('.rev-form textarea').first()
+    const composer = page.locator('.rev-composer')
+    const reviewText = composer.locator('textarea')
     await reviewText.waitFor({ timeout: 15000 })
+    await page.waitForFunction(() => !document.querySelector('.rev-composer textarea').disabled)
     const description = '粘贴截图时列表没有刷新'
     await reviewText.focus()
     await page.evaluate(text => navigator.clipboard.writeText(text), description)
@@ -1093,29 +1095,42 @@ const h = require('../lib/harness')
       const blob = await response.blob()
       await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
     }, review.attachments[0].url)
-    await reviewText.focus()
     await page.keyboard.press('Control+V')
-    const preview = page.getByAltText('待提交的问题截图')
+    const preview = composer.getByAltText('待提交的问题截图')
     await preview.waitFor({ timeout: 5000 })
     await preview.evaluate(img => img.decode())
     const dimensions = await preview.evaluate(img => ({
       naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight,
       width: img.clientWidth, height: img.clientHeight,
     }))
-    h.check(size + ' 评论框粘贴截图并显示可见预览', dimensions.naturalWidth === 400 && dimensions.naturalHeight === 180 &&
-      dimensions.width >= 160 && dimensions.height >= 70, JSON.stringify(dimensions))
-    h.check(size + ' 粘贴截图后文字描述仍保留', (await reviewText.inputValue()) === description, await reviewText.inputValue())
-    const overlay = page.locator('.rev-image-overlay')
+    h.check(size + ' 截图缩略图出现在评论输入框内', dimensions.naturalWidth === 400 && dimensions.naturalHeight === 180 &&
+      dimensions.width >= 64 && dimensions.height >= 48, JSON.stringify(dimensions))
+    h.check(size + ' 粘贴后保留评论文字和输入焦点', (await reviewText.inputValue()) === description &&
+      await reviewText.evaluate(el => document.activeElement === el))
+    await page.keyboard.press('End')
+    await page.keyboard.insertText('。')
+    await composer.getByRole('button', { name: '移除', exact: true }).click()
+    await preview.waitFor({ state: 'hidden' })
+    h.check(size + ' 移除截图不影响续写的文字', (await reviewText.inputValue()) === description + '。')
+    await reviewText.focus()
+    await page.keyboard.press('Control+V')
+    await composer.getByRole('button', { name: '查看并标注截图' }).click()
+    const marker = page.getByRole('dialog', { name: '标注截图' })
+    const overlay = marker.locator('.rev-image-overlay')
+    await marker.getByAltText('用于标注的问题截图').evaluate(img => img.decode())
     await overlay.scrollIntoViewIfNeeded()
     const box = await overlay.boundingBox()
     await page.mouse.move(box.x + box.width * 0.04, box.y + box.height * 0.46)
     await page.mouse.down()
     await page.mouse.move(box.x + box.width * 0.48, box.y + box.height * 0.8)
     await page.mouse.up()
-    await overlay.locator('rect').waitFor()
-    await page.locator('.rev-form').screenshot({
-      path: process.env.UI_ARTIFACTS + '/plugin-review-paste-' + size + '.png', animations: 'disabled',
-    })
+    await marker.getByText('已标注 1 / 16 个区域', { exact: false }).waitFor()
+    await marker.screenshot({ path: process.env.UI_ARTIFACTS + '/plugin-review-mark-' + size + '.png', animations: 'disabled' })
+    await marker.getByRole('button', { name: '完成' }).click()
+    await marker.waitFor({ state: 'hidden' })
+    await composer.getByRole('button', { name: '标注（1）' }).waitFor()
+    await composer.evaluate(el => el.scrollIntoView({ block: 'center' }))
+    await composer.screenshot({ path: process.env.UI_ARTIFACTS + '/plugin-review-paste-' + size + '.png', animations: 'disabled' })
     await page.locator('.rev-form .el-rate__item').nth(2).click()
     const [submission] = await Promise.all([
       page.waitForRequest(req => req.method() === 'POST' && new URL(req.url()).pathname === feedbackApi + '/reviews'),
@@ -1124,7 +1139,7 @@ const h = require('../lib/harness')
     const body = submission.postDataJSON()
     const png = Buffer.from(body.image_base64 || '', 'base64')
     const [rect] = body.annotations || []
-    h.check(size + ' 截图、文字与红框一次提交', body.content === description && body.image_mime === 'image/png' &&
+    h.check(size + ' 截图、文字与红框一次提交', body.content === description + '。' && body.image_mime === 'image/png' &&
       png.length > 24 && png.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
       png.readUInt32BE(16) === 400 && png.readUInt32BE(20) === 180 &&
       body.annotations?.length === 1 && rect.shape_type === 'rect' && rect.color === '#ff0000' &&
