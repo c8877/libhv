@@ -12,6 +12,9 @@ import urllib.error
 import urllib.request
 import base64
 import threading
+import struct
+import zlib
+from plugin_ide_api_test import mk_spec
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -400,7 +403,7 @@ def main():
         r = raw_req("GET", BASE + "/api/v1/plugins/agent/acme-demo/reviews", headers=bearer(atk_root))
         check("review listed", r.status == 200 and len((r.json or {}).get("items", [])) == 1, r.body[:300])
 
-        # screenshot feedback: atomic BLOB review submission, annotation round-trip, analysis history and confirmation gate
+        # screenshot feedback: atomic multi-BLOB review submission, exact deduplication, ordered vision evidence
         r = adm.req("PUT", "/api/v1/ai/config", {
             "provider": "custom", "endpoint": "http://127.0.0.1:%d/v1" % model_port,
             "model": "vision-test"
@@ -408,72 +411,113 @@ def main():
         check("vision model configured", r.status == 200, (r.status, r.body[:200]))
         r = adm.req("PUT", "/api/v1/ai/key", {"key": "sk-vision-test-123456"})
         check("vision model key configured", r.status == 200, (r.status, r.body[:200]))
-        tiny_png = base64.b64encode(bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6360000000020001e221bc330000000049454e44ae426082")).decode()
-        screenshot_body = {"score": 5, "content": "截图反馈：红框区域需要修正", "version": "1.0.0",
-                          "image_mime": "image/png", "image_base64": tiny_png,
-                          "annotations": [{"shape_type": "rect", "x": 0.1, "y": 0.2, "width": 0.3, "height": 0.4,
-                                           "color": "#ff0000", "label": "问题区域"}]}
+        def png_chunk(tag, data):
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+        def png(color, padding=0):
+            return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) +
+                    png_chunk(b"IDAT", zlib.compress(b"\x00" + color)) +
+                    (png_chunk(b"tEXt", b"Test\x00" + b"x" * padding) if padding else b"") + png_chunk(b"IEND", b""))
+
+        png1, png2 = png(b"\xff\x00\x00"), png(b"\x00\xff\x00")
+        b64 = lambda data: base64.b64encode(data).decode()
+        review_path = "/api/v1/plugins/agent/acme-demo/reviews"
+        rect1 = {"shape_type": "rect", "x": 0.1, "y": 0.2, "width": 0.3, "height": 0.4, "color": "#ff0000", "label": "第一张"}
+        rect2 = {"shape_type": "rect", "x": 0.2, "y": 0.1, "width": 0.4, "height": 0.2, "color": "#ff0000", "label": "第二张"}
+        screenshot_body = {"score": 5, "content": "多截图反馈：两个区域需要修正", "version": "1.0.0",
+                          "images": [
+                              {"image_mime": "image/png", "image_base64": b64(png1), "annotations": [rect1]},
+                              {"image_mime": "image/png", "image_base64": b64(png2), "annotations": [rect2]},
+                          ]}
         r = adm2.req("POST", "/api/v1/plugins/agent/acme-demo/reviews", screenshot_body)
-        check("screenshot review atomic submit", r.status == 200 and (r.json or {}).get("review_id", 0) > 0, (r.status, r.body[:300]))
+        check("multi-screenshot review atomic submit", r.status == 200 and (r.json or {}).get("review_id", 0) > 0, (r.status, r.body[:300]))
         screenshot_review_id = (r.json or {}).get("review_id", 0)
         r = adm2.req("GET", "/api/v1/plugins/agent/acme-demo/reviews?review_id=%d" % screenshot_review_id)
         screenshot_review = ((r.json or {}).get("items") or [{}])[0]
         attachments = screenshot_review.get("attachments") or []
-        check("screenshot annotation persisted", r.status == 200 and len(attachments) == 1 and len(attachments[0].get("annotations") or []) == 1,
-              r.body[:400])
+        check("multi-screenshot order and annotations persisted", r.status == 200 and len(attachments) == 2 and
+              attachments[0].get("annotations", [])[0].get("label") == "第一张" and
+              attachments[1].get("annotations", [])[0].get("label") == "第二张", r.body[:500])
         if attachments:
             r = adm2.req("GET", "/api/v1/plugins/agent/acme-demo/reviews/%d/attachments/%d" %
                          (screenshot_review_id, attachments[0].get("id", 0)))
             check("screenshot private BLOB read", r.status == 200 and r.body.startswith("\ufffdPNG"), (r.status, r.body[:20]))
         else:
             check("screenshot private BLOB read", False, r.body[:300])
-        # Boundary validation: malformed image, invalid annotation, and annotation count limit.
+        duplicate_body = {**screenshot_body, "images": screenshot_body["images"] + [screenshot_body["images"][0]]}
+        rr = adm2.req("POST", "/api/v1/plugins/agent/acme-demo/reviews", duplicate_body)
+        check("duplicate screenshot rejected atomically", rr.status == 400 and "重复" in rr.body, (rr.status, rr.body[:240]))
+        r = adm2.req("GET", "/api/v1/plugins/agent/acme-demo/reviews?review_id=%d" % screenshot_review_id)
+        after_duplicate = ((r.json or {}).get("items") or [{}])[0].get("attachments") or []
+        check("duplicate rejection keeps original set", len(after_duplicate) == 2, r.body[:300])
         for name, body in [
-            ("truncated PNG rejected", {**screenshot_body, "image_base64": base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()}),
-            ("invalid annotation rejected", {**screenshot_body, "annotations": [{"shape_type": "rect", "x": 0.9, "y": 0.2, "width": 0.2, "height": 0.1, "color": "#ff0000"}]}),
-            ("too many annotations rejected", {**screenshot_body, "annotations": [{"shape_type": "rect", "x": 0.01, "y": 0.01, "width": 0.01, "height": 0.01, "color": "#ff0000"}] * 17}),
+            ("truncated PNG rejected", {**screenshot_body, "images": [{**screenshot_body["images"][0], "image_base64": b64(b"\\x89PNG\\r\\n\\x1a\\n")}] }),
+            ("invalid annotation rejected", {**screenshot_body, "images": [{**screenshot_body["images"][0], "annotations": [{"shape_type": "rect", "x": 0.9, "y": 0.2, "width": 0.2, "height": 0.1, "color": "#ff0000"}]}] }),
+            ("too many annotations rejected", {**screenshot_body, "images": [{**screenshot_body["images"][0], "annotations": [rect1] * 17}] }),
         ]:
             rr = adm2.req("POST", "/api/v1/plugins/agent/acme-demo/reviews", body)
             check(name, rr.status == 400, (rr.status, rr.body[:220]))
         VisionModel.calls.clear()
         r = adm2.req("POST", "/api/v1/plugins/agent/acme-demo/reviews/%d/feedback-analyze" % screenshot_review_id,
                      {"review_id": screenshot_review_id, "attachment_id": attachments[0].get("id", 0) if attachments else 0,
-                      "text": screenshot_body["content"]})
+                      "text": "must not replace stored review text"})
         calls = VisionModel.calls
         last = calls[-1] if calls else {}
         contents = [m.get("content") for m in last.get("messages", []) if m.get("role") == "user"]
         prompt_parts = contents[0] if contents and isinstance(contents[0], list) else []
-        prompt_text = next((x.get("text", "") for x in prompt_parts if isinstance(x, dict) and x.get("type") == "text"), "")
-        has_image = any(isinstance(x, dict) and x.get("type") == "image_url" for x in prompt_parts)
-        check("screenshot vision analysis succeeds", r.status == 200 and (r.json or {}).get("analysis_id", 0) > 0,
+        prompt_texts = [x.get("text", "") for x in prompt_parts if isinstance(x, dict) and x.get("type") == "text"]
+        image_parts = [x for x in prompt_parts if isinstance(x, dict) and x.get("type") == "image_url"]
+        check("multi-screenshot vision analysis succeeds", r.status == 200 and (r.json or {}).get("analysis_id", 0) > 0,
               (r.status, r.body[:300]))
-        check("vision request contains screenshot", has_image, json.dumps(last, ensure_ascii=False)[:300])
-        try:
-            prompt_json = json.loads(prompt_text)
-        except Exception:
-            prompt_json = {}
-        rects = ((prompt_json.get("red_rectangle_evidence") or {}).get("rectangles")
-                 if isinstance(prompt_json, dict) else []) or []
-        check("vision request contains red-box coordinates",
-              len(rects) == 1 and rects[0].get("x") == 0.1 and rects[0].get("y") == 0.2 and
-              rects[0].get("width") == 0.3 and rects[0].get("height") == 0.4 and
-              rects[0].get("label") == "问题区域",
-              prompt_text[:500])
+        check("vision request contains stored text and screenshots in order",
+              [part["type"] for part in prompt_parts] == ["text", "text", "image_url", "text", "image_url"] and
+              json.loads(prompt_texts[0])["feedback_text"] == screenshot_body["content"] and
+              [json.loads(text)["image_number"] for text in prompt_texts[1:]] == [1, 2] and
+              [json.loads(text)["red_rectangle_evidence"]["annotations"] for text in prompt_texts[1:]] == [[rect1], [rect2]] and
+              [part["image_url"]["url"] for part in image_parts] == ["data:image/png;base64," + b64(x) for x in (png1, png2)],
+              json.dumps(last, ensure_ascii=False)[:500])
         analysis_id = (r.json or {}).get("analysis_id", 0)
         r = adm2.req("GET", "/api/v1/plugins/agent/acme-demo/reviews/%d/feedback-history" % screenshot_review_id)
         analyses = (r.json or {}).get("data", {}).get("analyses", []) if r.json else []
         saved = next((x for x in analyses if x.get("id") == analysis_id), {})
-        evidence = (saved.get("input") or {}).get("red_rectangle_evidence") or {}
-        saved_rects = evidence.get("rectangles") or []
-        check("analysis history persists red-box evidence",
-              r.status == 200 and len(saved_rects) == 1 and saved_rects[0].get("label") == "问题区域" and
-              saved_rects[0].get("x") == 0.1 and evidence.get("image_width") == 1 and evidence.get("image_height") == 1,
-              r.body[:600])
-        # The following confirms route binding and stale/unverified confirmation rejection.
-        r = adm2.req("POST", "/api/v1/plugins/agent/acme-demo/reviews/%d/feedback-confirm" % screenshot_review_id,
-                     {"review_id": screenshot_review_id, "attachment_id": attachments[0].get("id", 0) if attachments else 0,
-                      "analysis_id": 999999, "project_id": 1, "intent": "确认截图问题", "spec_sha256": "bad"})
-        check("unverified screenshot confirmation rejected", r.status in (400, 403, 404, 409), (r.status, r.body[:240]))
+        evidence = (saved.get("input") or {}).get("attachments") or []
+        check("analysis history persists all evidence", r.status == 200 and len(evidence) == 2 and
+              evidence[0].get("annotations", [])[0].get("label") == "第一张" and
+              evidence[1].get("annotations", [])[0].get("label") == "第二张", r.body[:700])
+        r = adm2.req("POST", "/api/v1/plugin-ide/projects", {"project_name": "截图确认测试", "spec": mk_spec("acme-demo")})
+        project_id = (r.json or {}).get("data", {}).get("id", 0)
+        check("feedback project created", r.status == 200 and project_id > 0, (r.status, r.body[:240]))
+        confirm_path = f"{review_path}/{screenshot_review_id}/feedback-confirm"
+        confirm_body = {"review_id": screenshot_review_id, "attachment_id": attachments[0]["id"],
+                        "analysis_id": analysis_id, "project_id": project_id, "intent": "确认截图问题"}
+        r = adm2.req("POST", confirm_path, {**confirm_body, "analysis_id": 999999})
+        check("unverified screenshot confirmation rejected", r.status == 409, (r.status, r.body[:240]))
+        r = adm2.req("POST", confirm_path, confirm_body)
+        check("multi-screenshot confirmation succeeds", r.status == 200, (r.status, r.body[:240]))
+        refs = [{"id": att["id"], "annotations": att["annotations"]} for att in attachments]
+        r = adm2.req("POST", review_path, {**screenshot_body, "images": [refs[0], {**refs[1], "annotations": []}]})
+        edited = (r.json or {}).get("mine", {}).get("attachments", [])
+        check("second screenshot annotation edited without reordering", r.status == 200 and len(edited) == 2 and
+              edited[0]["id"] == refs[0]["id"] and edited[1]["sha256"] == attachments[1]["sha256"] and
+              edited[1]["annotations"] == [], (r.status, r.body[:300]))
+        r = adm2.req("POST", confirm_path, confirm_body)
+        check("changing only the second screenshot invalidates old analysis", r.status == 409, (r.status, r.body[:240]))
+        r = adm2.req("GET", attachments[1]["url"])
+        check("old analyzed attachment remains available in history", r.status == 200, (r.status, r.body[:20]))
+        r = adm2.req("POST", review_path, {**screenshot_body, "images": [refs[0]]})
+        check("remove only one screenshot", r.status == 200 and len((r.json or {}).get("mine", {}).get("attachments", [])) == 1,
+              (r.status, r.body[:240]))
+        r = adm2.req("POST", review_path, {**screenshot_body, "images": []})
+        check("explicit empty images removes remaining screenshots", r.status == 200 and (r.json or {}).get("mine", {}).get("attachments") == [],
+              (r.status, r.body[:240]))
+        for name, entries, error in [
+            ("too many screenshots rejected", [refs[0]] * 7, "6 张"),
+            ("oversize screenshot rejected", [{"image_mime": "image/png", "image_base64": b64(png(b"abc", 8 << 20))}], "8 MiB"),
+            ("total screenshot size rejected", [{"image_mime": "image/png", "image_base64": b64(png(bytes([i, 0, 0]), 6 << 20))}
+                                                 for i in range(3)], "16 MiB"),
+        ]:
+            r = adm2.req("POST", review_path, {**screenshot_body, "images": entries})
+            check(name, r.status == 400 and error in r.body, (r.status, r.body[:240]))
 
         r = raw_req("GET", BASE + "/api/v1/plugins/agent/acme-demo", headers=bearer(atk_root))
         st = (r.json or {}).get("stats", {})

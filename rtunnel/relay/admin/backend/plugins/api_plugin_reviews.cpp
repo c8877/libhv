@@ -74,7 +74,7 @@ bool imageMeta(const std::string& body, const std::string& mime, int& width, int
         }
         if (!have_ihdr || !have_iend) return false;
     } else if (mime == "image/webp") {
-        if (body.size() < 16 || body.compare(0, 4, "RIFF", 4) != 0 || body.compare(8, 4, "WEBP", 4) != 0) return false;
+        if (body.size() < 20 || body.compare(0, 4, "RIFF", 4) != 0 || body.compare(8, 4, "WEBP", 4) != 0) return false;
         const unsigned int riff_size = (unsigned int)(unsigned char)body[4] | ((unsigned int)(unsigned char)body[5] << 8) |
                                        ((unsigned int)(unsigned char)body[6] << 16) | ((unsigned int)(unsigned char)body[7] << 24);
         if (riff_size < 8 || (size_t)riff_size + 8 > body.size()) return false;
@@ -124,6 +124,20 @@ bool imageMeta(const std::string& body, const std::string& mime, int& width, int
     return width > 0 && height > 0 && width <= 12000 && height <= 12000;
 }
 
+bool validReviewAnnotations(const json& annotations) {
+    if (!annotations.is_array() || annotations.size() > 16) return false;
+    for (const auto& box : annotations) {
+        if (!box.is_object() || (box.contains("shape_type") && box["shape_type"] != "rect") ||
+            (box.contains("color") && box["color"] != "#ff0000") ||
+            (box.contains("label") && (!box["label"].is_string() || box["label"].get_ref<const std::string&>().size() > 120))) return false;
+        for (const auto* key : {"x", "y", "width", "height"})
+            if (!box.contains(key) || !box[key].is_number()) return false;
+        const double x = box["x"], y = box["y"], w = box["width"], h = box["height"];
+        if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1.000001 || y + h > 1.000001) return false;
+    }
+    return true;
+}
+
 bool readReviewImage(const AdminDeps& d, const HttpContextPtr& ctx, long long review_id) {
     if (review_id <= 0) { apiBad(ctx, "图片参数不合法"); return false; }
     const auto a = currentActorSnapshot();
@@ -157,18 +171,7 @@ void handleReviewAttachment(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     const long long review_id = atoll(ctx->param("review_id").c_str());
     json annotations = json::parse(ctx->param("annotations"), nullptr, false);
-    if (annotations.is_discarded() || !annotations.is_array() || annotations.size() > 16) { apiBad(ctx, "图片标注格式不合法"); return; }
-    for (const auto& box : annotations) {
-        if (!box.is_object() || box.value("shape_type", std::string("rect")) != "rect" ||
-            box.value("color", std::string("#ff0000")) != "#ff0000" || box.value("label", std::string()).size() > 120) {
-            apiBad(ctx, "图片标注格式不合法"); return;
-        }
-        const double x = box.value("x", -1.0), y = box.value("y", -1.0);
-        const double w = box.value("width", -1.0), h = box.value("height", -1.0);
-        if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1.000001 || y + h > 1.000001) {
-            apiBad(ctx, "图片标注坐标必须在 0-1 范围内"); return;
-        }
-    }
+    if (!validReviewAnnotations(annotations)) { apiBad(ctx, "图片标注格式或坐标不合法"); return; }
     long long aid = 0; std::string err;
     if (!d.db->pluginReviewAttachmentSave(review_id, kind, id, a.id, mime, width, height,
                                           body, annotations, aid, err)) {
@@ -195,10 +198,6 @@ void handleReviewFeedbackAnalyze(const AdminDeps& d, const HttpContextPtr& ctx) 
         (!manager && (developer <= 0 || !d.db->pluginDevMemberRole(developer, a.id, role, derr) || role.empty()))) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "只有插件维护者可以分析该反馈"); return;
     }
-    std::string mime, image;
-    if (!d.db->pluginReviewAttachmentGet(kind, id, rid, aid, a.id, manager, manager, mime, image)) {
-        apiNotFound(ctx, "图片不存在或无权访问"); return;
-    }
     const std::string subject = aiSubject(a);
     AiProfile prof = loadAiProfile(*d.db, d.cfg->db_path, subject);
     if (!prof.ready()) { apiError(ctx, HTTP_STATUS_CONFLICT, prof.missing()); return; }
@@ -206,48 +205,31 @@ void handleReviewFeedbackAnalyze(const AdminDeps& d, const HttpContextPtr& ctx) 
         apiError(ctx, HTTP_STATUS_CONFLICT, "截图分析必须使用支持多模态图片的 HTTP 视觉模型，不能使用 CLI 或 Agent 插件 provider");
         return;
     }
-    std::string attachment_sha256, annotations_json, meta_mime;
-    int image_width = 0, image_height = 0;
-    if (!d.db->pluginReviewAttachmentMeta(kind, id, rid, aid, attachment_sha256,
-                                          annotations_json, meta_mime, image_width, image_height) ||
-        meta_mime != mime || attachment_sha256 != rtutil::sha256Hex(image)) {
-        apiError(ctx, HTTP_STATUS_CONFLICT, "截图标注证据已失效，请重新上传并分析");
-        return;
+    json input;
+    std::vector<AdminDb::ReviewImage> images;
+    if (!d.db->pluginReviewAnalysisInput(kind, id, rid, input, images) || images.empty() || images.front().id != aid) {
+        apiError(ctx, HTTP_STATUS_CONFLICT, "截图已变更，请刷新反馈后重新分析"); return;
     }
-    const json annotations = json::parse(annotations_json, nullptr, false);
-    if (annotations.is_discarded() || !annotations.is_array()) {
-        apiError(ctx, HTTP_STATUS_CONFLICT, "截图标注数据损坏，请重新上传并分析");
-        return;
+    json parts = json::array({json{{"type", "text"}, {"text", json{{"feedback_text", input.at("text")},
+        {"instruction", "依次查看所有编号截图，坐标为原图左上角的 0-1 归一化坐标。区分可见内容与评论文字中的推测。"}}.dump()}}});
+    size_t idx = 0;
+    for (const auto& image : images) {
+        const auto& evidence = input.at("attachments").at(idx);
+        parts.push_back(json{{"type", "text"}, {"text", json{{"image_number", ++idx}, {"red_rectangle_evidence", evidence}}.dump()}});
+        const std::string data_url = "data:" + image.mime + ";base64," +
+            hv::Base64Encode(reinterpret_cast<const unsigned char*>(image.bytes.data()), (unsigned int)image.bytes.size());
+        parts.push_back(json{{"type", "image_url"}, {"image_url", json{{"url", data_url}}}});
     }
-    const json annotation_evidence = json{
-        {"coordinate_space", "normalized"},
-        {"image_width", image_width},
-        {"image_height", image_height},
-        {"rectangles", annotations},
-    };
-    const std::string text = reqStr(req, "text");
-    const json prompt_context = json{
-        {"feedback_text", text},
-        {"red_rectangle_evidence", annotation_evidence},
-        {"instruction", "优先检查红框区域。坐标为相对于原图左上角的 0-1 归一化坐标；区分截图中真实可见内容与评论文字中的推测。"},
-    };
-    const std::string data_url = "data:" + mime + ";base64," +
-                                 hv::Base64Encode(reinterpret_cast<const unsigned char*>(image.data()), (unsigned int)image.size());
-    json messages = json::array({json{{"role", "system"}, {"content", "你是插件反馈分析器。只根据截图、红框坐标证据和文字反馈识别可复现的界面或功能问题，返回 JSON：problem、evidence、hypotheses、acceptance。必须在 evidence 中说明红框对应的可见内容；不要提出未被证据支持的修改。"}},
-                                 json{{"role", "user"}, {"content", json::array({
-                                     json{{"type", "text"}, {"text", prompt_context.dump()}},
-                                     json{{"type", "image_url"}, {"image_url", json{{"url", data_url}}}},
-                                 })}}});
+    const json messages = json::array({
+        json{{"role", "system"}, {"content", "你是插件反馈分析器。只根据截图、红框坐标和反馈文字识别可复现的问题，返回 JSON：problem、evidence、hypotheses、acceptance。在 evidence 中引用截图编号和可见内容，不提出无证据的修改。"}},
+        json{{"role", "user"}, {"content", std::move(parts)}}});
     {
         std::string event_err;
         d.db->pluginFeedbackEventAdd(rid, 0, "analysis.started", a.id,
-                                     json{{"attachment_id", aid}, {"model", prof.provider}, {"mime", mime}}, event_err);
+                                     json{{"attachment_id", aid}, {"image_count", images.size()}, {"model", prof.provider}}, event_err);
     }
     json result; std::string err;
     const bool ok = aiModelJson(d, prof, messages, 2048, 0.1, 120, result, err);
-    const json input{{"review_id", rid}, {"attachment_id", aid}, {"sha256", rtutil::sha256Hex(image)},
-                      {"mime", mime}, {"text", text}, {"red_rectangle_evidence", annotation_evidence},
-                      {"annotation_evidence_sha256", rtutil::sha256Hex(annotation_evidence.dump())}};
     long long analysis_id = 0;
     if (!d.db->pluginFeedbackAnalysisSave(rid, 0, prof.provider, ok ? "succeeded" : "failed", input,
                                           ok ? result : json{{"error", err}}, AdminDb::nowMs(), analysis_id, err)) {
@@ -257,7 +239,7 @@ void handleReviewFeedbackAnalyze(const AdminDeps& d, const HttpContextPtr& ctx) 
         std::string event_err;
         d.db->pluginFeedbackEventAdd(rid, 0, ok ? "analysis.succeeded" : "analysis.failed", a.id,
                                      json{{"analysis_id", analysis_id}, {"model", prof.provider},
-                                          {"mime", mime}, {"attachment_id", aid},
+                                          {"attachment_id", aid}, {"image_count", images.size()},
                                           {"error", ok ? std::string() : err}}, event_err);
     }
     if (!ok) { apiError(ctx, HTTP_STATUS_BAD_GATEWAY, err.empty() ? "图片分析失败" : err); return; }
@@ -413,39 +395,45 @@ void handleReviewUpsert(const AdminDeps& d, const HttpContextPtr& ctx) {
     int score = (int)reqInt(req, "score", 0);
     std::string content = reqStr(req, "content");
     std::string version = reqStr(req, "version");
-    AdminDb::ReviewImage review_image;
-    const AdminDb::ReviewImage* review_image_ptr = nullptr;
-    if (req.contains("image_base64") || req.contains("image_mime") || req.contains("annotations")) {
-        const std::string mime = reqStr(req, "image_mime");
-        const std::string encoded = reqStr(req, "image_base64");
-        json annotations = req.contains("annotations") && req["annotations"].is_array()
-            ? req["annotations"] : json::array();
-        const std::string image = hv::Base64Decode(encoded.c_str(), (unsigned)encoded.size());
-        int width = 0, height = 0;
-        if (encoded.empty() || image.empty() || image.size() > 8 * 1024 * 1024 ||
-            (mime != "image/png" && mime != "image/jpeg" && mime != "image/webp") ||
-            !imageMeta(image, mime, width, height) || annotations.size() > 16) {
-            apiBad(ctx, "只支持有效的 PNG/JPEG/WebP 图片，且不超过 8 MiB");
-            return;
+    std::vector<AdminDb::ReviewImage> images;
+    const bool legacy_image = req.contains("image_base64") || req.contains("image_mime") || req.contains("annotations");
+    const bool replace_images = req.contains("images") || legacy_image;
+    if (replace_images) {
+        if (req.contains("images") && legacy_image) { apiBad(ctx, "请使用同一种截图提交格式"); return; }
+        const json entries = legacy_image ? json::array({req}) : std::move(req["images"]);
+        if (!entries.is_array() || entries.size() > AdminDb::kReviewImageCount) {
+            apiBad(ctx, "每条评论最多添加 6 张截图"); return;
         }
-        for (const auto& box : annotations) {
-            if (!box.is_object() || box.value("shape_type", std::string("rect")) != "rect" ||
-                box.value("color", std::string("#ff0000")) != "#ff0000" ||
-                box.value("label", std::string()).size() > 120) {
-                apiBad(ctx, "图片标注格式不合法"); return;
+        size_t incoming_bytes = 0;
+        for (const auto& entry : entries) {
+            if (!entry.is_object()) { apiBad(ctx, "截图格式不合法"); return; }
+            AdminDb::ReviewImage image;
+            image.annotations = entry.value("annotations", json::array());
+            if (!validReviewAnnotations(image.annotations)) { apiBad(ctx, "图片标注格式或坐标不合法"); return; }
+            if (!legacy_image && entry.contains("id")) {
+                image.id = reqInt(entry, "id", 0);
+                if (image.id <= 0 || entry.contains("image_base64") || entry.contains("image_mime")) {
+                    apiBad(ctx, "已有截图引用不合法"); return;
+                }
+            } else {
+                image.mime = reqStr(entry, "image_mime");
+                const auto base64 = entry.find("image_base64");
+                if (base64 == entry.end() || !base64->is_string()) { apiBad(ctx, "缺少截图内容"); return; }
+                const auto& encoded = base64->get_ref<const std::string&>();
+                if (encoded.empty() || encoded.size() > (AdminDb::kReviewImageBytes + 2u) / 3u * 4u || encoded.size() % 4u ||
+                    encoded.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") != std::string::npos) {
+                    apiBad(ctx, "截图编码不合法或单张超过 8 MiB"); return;
+                }
+                image.bytes = hv::Base64Decode(encoded.c_str(), (unsigned)encoded.size());
+                if (image.bytes.empty() || image.bytes.size() > AdminDb::kReviewImageBytes ||
+                    !imageMeta(image.bytes, image.mime, image.width, image.height)) {
+                    apiBad(ctx, "只支持有效的 PNG/JPEG/WebP 图片，单张不超过 8 MiB"); return;
+                }
+                incoming_bytes += image.bytes.size();
+                if (incoming_bytes > AdminDb::kReviewTotalBytes) { apiBad(ctx, "截图总大小不能超过 16 MiB"); return; }
             }
-            const double x = box.value("x", -1.0), y = box.value("y", -1.0);
-            const double w = box.value("width", -1.0), h = box.value("height", -1.0);
-            if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1.000001 || y + h > 1.000001) {
-                apiBad(ctx, "图片标注坐标必须在 0-1 范围内"); return;
-            }
+            images.push_back(std::move(image));
         }
-        review_image.mime = mime;
-        review_image.bytes = image;
-        review_image.width = width;
-        review_image.height = height;
-        review_image.annotations = annotations;
-        review_image_ptr = &review_image;
     }
     if (score < 1 || score > 5) {
         apiBad(ctx, "评分必须是 1-5 星");
@@ -477,7 +465,7 @@ void handleReviewUpsert(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     long long review_id = 0;
     if (!d.db->pluginReviewUpsert(kind, id, a.id, a.username, score, content, version, err,
-                                  review_id, review_image_ptr, false)) {
+                                  review_id, replace_images ? &images : nullptr)) {
         apiBad(ctx, err.empty() ? "写入评分失败" : err);
         return;
     }

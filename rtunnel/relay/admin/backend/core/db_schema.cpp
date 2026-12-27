@@ -604,6 +604,7 @@ bool AdminDb::migrate(std::string& err) {
         " width INTEGER NOT NULL,"
         " height INTEGER NOT NULL DEFAULT 0,"
         " size_bytes INTEGER NOT NULL DEFAULT 0,"
+        " position INTEGER NOT NULL DEFAULT 0,"
         " storage_path TEXT NOT NULL DEFAULT '',"
         " thumb_path TEXT NOT NULL DEFAULT '',"
         " image BLOB NOT NULL,"
@@ -830,6 +831,8 @@ bool AdminDb::migrate(std::string& err) {
         }
         return found;
     };
+    if (!hasColumn("plugin_review_attachments", "position") &&
+        !exec("ALTER TABLE plugin_review_attachments ADD COLUMN position INTEGER NOT NULL DEFAULT 0", err)) return false;
     if (!hasColumn("plugin_review_attachments", "image") &&
         !exec("ALTER TABLE plugin_review_attachments ADD COLUMN image BLOB NOT NULL DEFAULT X''", err)) return false;
     if (!hasColumn("plugin_review_attachments", "annotations_json") &&

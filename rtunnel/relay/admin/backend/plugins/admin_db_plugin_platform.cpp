@@ -1660,8 +1660,8 @@ bool AdminDb::pluginPlatformSnapshot(std::string& json_out) {
 // ---------------------------------------------------------------- 评论/评分
 
 static bool reviewImages(sqlite3* db, const std::string& kind, const std::string& id, long long rid, json& out) {
-    DbStmt q(db, "SELECT id,sha256,mime,width,height,annotations_json FROM plugin_review_attachments "
-                 "WHERE review_id=? AND active=1 ORDER BY id");
+    DbStmt q(db, "SELECT id,sha256,mime,width,height,annotations_json,size_bytes FROM plugin_review_attachments "
+                 "WHERE review_id=? AND active=1 ORDER BY position,id");
     q.b(rid);
     if (!q.ok()) return false;
     out = json::array();
@@ -1670,7 +1670,7 @@ static bool reviewImages(sqlite3* db, const std::string& kind, const std::string
         const auto aid = dbColInt(q.get(), 0);
         out.push_back(json{{"id", aid}, {"sha256", jstr(q.get(), 1)}, {"mime", jstr(q.get(), 2)},
                            {"width", sqlite3_column_int(q.get(), 3)}, {"height", sqlite3_column_int(q.get(), 4)},
-                           {"annotations", json::parse(jstr(q.get(), 5), nullptr, false)},
+                           {"annotations", json::parse(jstr(q.get(), 5), nullptr, false)}, {"size_bytes", dbColInt(q.get(), 6)},
                            {"url", "/api/v1/plugins/" + kind + "/" + id + "/reviews/" +
                                    std::to_string(rid) + "/attachments/" + std::to_string(aid)}});
     }
@@ -1680,7 +1680,7 @@ static bool reviewImages(sqlite3* db, const std::string& kind, const std::string
 bool AdminDb::pluginReviewUpsert(const std::string& kind, const std::string& id, long long user_id,
                                  const std::string& username, int score, const std::string& content,
                                  const std::string& version, std::string& err, long long& review_id,
-                                 const ReviewImage* image, bool remove_image) {
+                                 const std::vector<ReviewImage>* images) {
     std::lock_guard<std::mutex> lk(mu_);
     if (!exec("BEGIN", err)) return false;
     auto rollback = [&]() {
@@ -1691,7 +1691,7 @@ bool AdminDb::pluginReviewUpsert(const std::string& kind, const std::string& id,
     };
     if (score < 1 || score > 5 || content.size() > 1000) {
         err = score < 1 || score > 5 ? "评分必须是 1-5 星" : "评论内容最多 1000 字";
-        return false;
+        return rollback();
     }
     const auto now = nowMs();
     {
@@ -1706,24 +1706,56 @@ bool AdminDb::pluginReviewUpsert(const std::string& kind, const std::string& id,
         if (!q.b(kind).b(id).b(user_id).row()) return rollback();
         review_id = dbColInt(q.get(), 0);
     }
-    if (image || remove_image) {
-        // 仅保留已进入图片分析历史的旧截图，避免反复换图无限堆积未使用的附件。
-        DbStmt prune(db_, "DELETE FROM plugin_review_attachments WHERE review_id=?1 AND active=1 AND NOT EXISTS("
-                          "SELECT 1 FROM plugin_feedback_analyses f WHERE f.review_id=?1 "
-                          "AND json_extract(f.input_json,'$.attachment_id')=plugin_review_attachments.id)");
-        if (!prune.b(review_id).done()) return rollback();
-        DbStmt retire(db_, "UPDATE plugin_review_attachments SET active=0 WHERE review_id=? AND active=1");
-        if (!retire.b(review_id).done()) return rollback();
-    }
-    if (image) {
-        DbStmt q(db_, "INSERT INTO plugin_review_attachments(review_id,kind,plugin_id,user_id,sha256,mime,width,height,size_bytes,storage_path,thumb_path,annotations_json,active,created_ms,image) "
-                      "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)");
-        if (!q.ok()) return rollback();
-        q.b(review_id).b(kind).b(id).b(user_id).b(rtutil::sha256Hex(image->bytes)).b(image->mime)
-            .b(image->width).b(image->height).b((long long)image->bytes.size()).b(std::string()).b(std::string())
-            .b(image->annotations.dump()).b(now);
-        if (sqlite3_bind_blob(q.get(), 14, image->bytes.data(), (int)image->bytes.size(), SQLITE_TRANSIENT) != SQLITE_OK || !q.done())
-            return rollback();
+    if (images) {
+        json active;
+        if (!reviewImages(db_, kind, id, review_id, active)) return rollback();
+        std::vector<long long> keep;
+        std::set<std::string> hashes;
+        long long total = 0;
+        for (const auto& image : *images) {
+            std::string sha;
+            if (image.id > 0) {
+                const auto it = std::find_if(active.begin(), active.end(), [&](const json& row) { return row.at("id") == image.id; });
+                if (it == active.end()) { err = "截图已变更，请刷新评论"; return rollback(); }
+                sha = it->at("sha256").get<std::string>();
+                total += it->at("size_bytes").get<long long>();
+                if (it->at("annotations") == image.annotations) keep.push_back(image.id);
+                else {
+                    DbStmt copy(db_, "INSERT INTO plugin_review_attachments(review_id,kind,plugin_id,user_id,sha256,mime,width,height,size_bytes,position,storage_path,thumb_path,annotations_json,created_ms,image) "
+                                     "SELECT review_id,kind,plugin_id,user_id,sha256,mime,width,height,size_bytes,position,storage_path,thumb_path,?,?,image FROM plugin_review_attachments WHERE id=?");
+                    if (!copy.b(image.annotations.dump()).b(now).b(image.id).done()) return rollback();
+                    keep.push_back(sqlite3_last_insert_rowid(db_));
+                }
+            } else {
+                sha = rtutil::sha256Hex(image.bytes);
+                total += image.bytes.size();
+                DbStmt q(db_, "INSERT INTO plugin_review_attachments(review_id,kind,plugin_id,user_id,sha256,mime,width,height,size_bytes,position,storage_path,thumb_path,annotations_json,created_ms,image) "
+                              "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+                if (!q.ok()) return rollback();
+                q.b(review_id).b(kind).b(id).b(user_id).b(sha).b(image.mime).b(image.width).b(image.height)
+                    .b((long long)image.bytes.size()).b((int)keep.size()).b(std::string()).b(std::string()).b(image.annotations.dump()).b(now);
+                if (sqlite3_bind_blob(q.get(), 15, image.bytes.data(), (int)image.bytes.size(), SQLITE_TRANSIENT) != SQLITE_OK || !q.done())
+                    return rollback();
+                keep.push_back(sqlite3_last_insert_rowid(db_));
+            }
+            if (!hashes.insert(sha).second) { err = "有重复截图，请移除后提交"; return rollback(); }
+            if (total > kReviewTotalBytes) { err = "截图总大小不能超过 16 MiB"; return rollback(); }
+        }
+        for (size_t pos = 0; pos < keep.size(); ++pos) {
+            DbStmt order(db_, "UPDATE plugin_review_attachments SET position=? WHERE id=?");
+            if (!order.b((int)pos).b(keep[pos]).done()) return rollback();
+        }
+        for (const auto& att : active) {
+            const long long aid = att.at("id").get<long long>();
+            if (std::find(keep.begin(), keep.end(), aid) != keep.end()) continue;
+            DbStmt prune(db_, "DELETE FROM plugin_review_attachments WHERE id=?1 AND NOT EXISTS("
+                              "SELECT 1 FROM plugin_feedback_analyses f WHERE f.review_id=?2 AND ("
+                              "json_extract(f.input_json,'$.attachment_id')=?1 OR EXISTS("
+                              "SELECT 1 FROM json_each(f.input_json,'$.attachments') e WHERE json_extract(e.value,'$.id')=?1)))");
+            if (!prune.b(aid).b(review_id).done()) return rollback();
+            DbStmt retire(db_, "UPDATE plugin_review_attachments SET active=0 WHERE id=?");
+            if (!retire.b(aid).done()) return rollback();
+        }
     }
     if (!recalcRatingStats(db_, kind, id) || !exec("COMMIT", err)) return rollback();
     return true;
@@ -1745,18 +1777,52 @@ bool AdminDb::pluginReviewAttachmentGet(const std::string& kind, const std::stri
     return true;
 }
 
-bool AdminDb::pluginReviewAttachmentMeta(const std::string& kind, const std::string& id, long long review_id,
-                                         long long attachment_id, std::string& sha256,
-                                         std::string& annotations_json, std::string& mime,
-                                         int& width, int& height) {
-    std::lock_guard<std::mutex> lk(mu_);
-    DbStmt q(db_, "SELECT a.sha256,a.annotations_json,a.mime,a.width,a.height FROM plugin_review_attachments a "
-                  "JOIN plugin_reviews r ON r.id=a.review_id WHERE r.kind=? AND r.plugin_id=? "
-                  "AND r.id=? AND a.id=?");
-    if (!q.b(kind).b(id).b(review_id).b(attachment_id).row()) return false;
-    sha256 = jstr(q.get(), 0); annotations_json = jstr(q.get(), 1); mime = jstr(q.get(), 2);
-    width = sqlite3_column_int(q.get(), 3); height = sqlite3_column_int(q.get(), 4);
+static bool reviewAnalysisEvidence(sqlite3* db, const std::string& kind, const std::string& id, long long rid, json& input) {
+    DbStmt q(db, "SELECT updated_ms,content FROM plugin_reviews WHERE kind=? AND plugin_id=? AND id=? AND status='visible'");
+    if (!q.b(kind).b(id).b(rid).row()) return false;
+    json attachments;
+    if (!reviewImages(db, kind, id, rid, attachments) || attachments.empty()) return false;
+    for (auto& att : attachments) {
+        if (!att.at("annotations").is_array()) return false;
+        att.erase("url");
+        att.erase("size_bytes");
+    }
+    input = json{{"review_id", rid}, {"review_updated_ms", dbColInt(q.get(), 0)}, {"text", jstr(q.get(), 1)},
+                 {"attachments", std::move(attachments)}};
     return true;
+}
+
+bool AdminDb::pluginReviewAnalysisInput(const std::string& kind, const std::string& id, long long review_id,
+                                        json& input, std::vector<ReviewImage>& images) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!reviewAnalysisEvidence(db_, kind, id, review_id, input)) return false;
+    for (const auto& att : input.at("attachments")) {
+        const long long aid = att.at("id").get<long long>();
+        DbStmt q(db_, "SELECT image FROM plugin_review_attachments WHERE id=?");
+        if (!q.b(aid).row()) return false;
+        const auto* bytes = static_cast<const char*>(sqlite3_column_blob(q.get(), 0));
+        if (!bytes) return false;
+        ReviewImage image;
+        image.id = aid;
+        image.mime = att.at("mime").get<std::string>();
+        image.bytes.assign(bytes, sqlite3_column_bytes(q.get(), 0));
+        if (rtutil::sha256Hex(image.bytes) != att.at("sha256")) return false;
+        images.push_back(std::move(image));
+    }
+    return true;
+}
+
+static bool matchesReviewAnalysis(sqlite3* db, const std::string& kind, const std::string& id, long long rid,
+                                  long long aid, const json& analyzed, const json& single_evidence, const std::string& sha) {
+    json current;
+    if (!analyzed.is_object() || !reviewAnalysisEvidence(db, kind, id, rid, current)) return false;
+    const auto& attachments = current.at("attachments");
+    if (attachments.empty() || attachments.front().at("id") != aid) return false;
+    if (analyzed.contains("attachments")) return analyzed == current;
+    // A historical single-image result cannot confirm a multi-image review.
+    return attachments.size() == 1 && analyzed.value("attachment_id", 0LL) == aid &&
+           analyzed.value("sha256", std::string()) == sha && analyzed.value("text", std::string()) == current.at("text") &&
+           analyzed.value("red_rectangle_evidence", json::object()) == single_evidence;
 }
 
 bool AdminDb::pluginFeedbackAnalysisSave(long long review_id, long long job_id, const std::string& model,
@@ -1892,23 +1958,24 @@ bool AdminDb::pluginFeedbackConfirmationCreate(const std::string& kind, const st
                                           {"image_height", image_height},
                                           {"rectangles", current_annotations}};
     const json parsed_input = json::parse(analysis_input, nullptr, false);
-    if (!current_annotations.is_array() || !parsed_input.is_object() ||
-        parsed_input.value("red_rectangle_evidence", json::object()) != annotation_evidence) {
+    if (!current_annotations.is_array() ||
+        !matchesReviewAnalysis(db_, kind, id, review_id, attachment_id, parsed_input, annotation_evidence, attachment_sha)) {
         err = "分析使用的截图红框证据已失效，请重新分析"; return false;
     }
-    const std::string annotations_sha = rtutil::sha256Hex(annotation_evidence.dump());
+    const std::string annotations_sha = rtutil::sha256Hex(parsed_input.contains("attachments") ? parsed_input.at("attachments").dump() : annotation_evidence.dump());
     const std::string analysis_sha = rtutil::sha256Hex(analysis_result);
     DbStmt ins(db_, "INSERT INTO plugin_feedback_confirmations(review_id,attachment_id,analysis_id,project_id,user_id,intent,spec_sha256,review_updated_ms,attachment_sha256,annotations_sha256,analysis_sha256,created_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(review_id,attachment_id,analysis_id,project_id,spec_sha256) DO UPDATE SET user_id=excluded.user_id,intent=excluded.intent,review_updated_ms=excluded.review_updated_ms,attachment_sha256=excluded.attachment_sha256,annotations_sha256=excluded.annotations_sha256,analysis_sha256=excluded.analysis_sha256,created_ms=excluded.created_ms");
     if (!ins.b(review_id).b(attachment_id).b(analysis_id).b(project_id).b(user_id).b(intent).b(spec_sha256)
             .b(review_updated_ms).b(attachment_sha).b(annotations_sha).b(analysis_sha).b(nowMs()).done()) {
         err = "保存反馈确认失败"; return false;
     }
-    confirmation_id = sqlite3_last_insert_rowid(db_);
+    DbStmt saved(db_, "SELECT id FROM plugin_feedback_confirmations WHERE review_id=? AND attachment_id=? AND analysis_id=? AND project_id=? AND spec_sha256=?");
+    if (!saved.b(review_id).b(attachment_id).b(analysis_id).b(project_id).b(spec_sha256).row()) return false;
+    confirmation_id = dbColInt(saved.get(), 0);
     out = json{{"id", confirmation_id}, {"review_id", review_id}, {"attachment_id", attachment_id},
                {"analysis_id", analysis_id}, {"project_id", project_id}, {"review_updated_ms", review_updated_ms},
                {"attachment_sha256", attachment_sha}, {"annotations_sha256", annotations_sha},
                {"analysis_sha256", analysis_sha}, {"spec_sha256", spec_sha256}, {"intent", intent}};
-    (void)analysis_input;
     return true;
 }
 
@@ -1940,12 +2007,13 @@ bool AdminDb::pluginFeedbackConfirmationGet(long long confirmation_id, const std
     const json analysis_input = json::parse(jstr(q.get(), 15), nullptr, false);
     const std::string current_analysis_result = jstr(q.get(), 16);
     const std::string current_analysis_sha = rtutil::sha256Hex(current_analysis_result);
-    if (!parsed_annotations.is_array() || !analysis_input.is_object() ||
-        analysis_input.value("red_rectangle_evidence", json::object()) != current_evidence ||
+    const auto aid = dbColInt(q.get(), 1);
+    if (!parsed_annotations.is_array() ||
+        !matchesReviewAnalysis(db_, kind, id, review_id, aid, analysis_input, current_evidence, current_attachment_sha) ||
         stored_intent != intent || stored_spec != spec_sha256 ||
         sqlite3_column_int64(q.get(), 6) != current_review_ms ||
         jstr(q.get(), 7) != current_attachment_sha ||
-        jstr(q.get(), 8) != rtutil::sha256Hex(current_evidence.dump()) ||
+        jstr(q.get(), 8) != rtutil::sha256Hex(analysis_input.contains("attachments") ? analysis_input.at("attachments").dump() : current_evidence.dump()) ||
         jstr(q.get(), 9) != current_analysis_sha) return false;
     out = json{{"id", sqlite3_column_int64(q.get(), 0)}, {"attachment_id", sqlite3_column_int64(q.get(), 1)},
                {"analysis_id", sqlite3_column_int64(q.get(), 2)}, {"user_id", sqlite3_column_int64(q.get(), 3)},
@@ -1954,6 +2022,7 @@ bool AdminDb::pluginFeedbackConfirmationGet(long long confirmation_id, const std
                {"annotations_sha256", jstr(q.get(), 8)}, {"analysis_sha256", current_analysis_sha},
                {"annotations", parsed_annotations},
                {"analysis", json::parse(current_analysis_result, nullptr, false)}};
+    if (analysis_input.contains("attachments")) out["attachments"] = analysis_input.at("attachments");
     return true;
 }
 

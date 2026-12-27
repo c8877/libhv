@@ -1943,7 +1943,7 @@ export const DOCS = [
       { name: 'kind', in: 'path', desc: '插件类型' },
       { name: 'id', in: 'path', desc: '插件 ID' },
     ],
-    body: `{ "score": 5, "content": "开箱即用", "version": "1.0.0" }`,
+    body: `{ "score": 5, "content": "开箱即用", "version": "1.0.0", "images": [{ "image_mime": "image/png", "image_base64": "...", "annotations": [] }] }`,
     curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' \\
   -d '{"score":5,"content":"开箱即用","version":"1.0.0"}' \\
   "$RT/api/v1/plugins/agent/sysop-host/reviews"`,
@@ -1952,7 +1952,7 @@ export const DOCS = [
   {
     group: 'plugin', method: 'POST', path: '/api/v1/plugins/:kind/:id/reviews/:review_id/attachments', minRole: 'operator',
     summary: '上传评论截图及红框标注',
-    note: '仅管理台登录账号可写；PNG/JPEG/WebP，单张不超过 8 MiB，最多 16 个归一化矩形标注；图片保存在 Relay 私有数据库中，不进入文件仓库',
+    note: '仅管理台登录账号可写；评论可原子提交 images 数组，最多 6 张、单张不超过 8 MiB、总大小不超过 16 MiB；同一评论内按 SHA-256 拒绝重复截图；每张最多 16 个归一化红色矩形标注；图片保存在 Relay 私有数据库中，不进入文件仓库',
   },
   {
     group: 'plugin', method: 'GET', path: '/api/v1/plugins/:kind/:id/reviews/:review_id/attachments/:attachment_id', minRole: 'operator',

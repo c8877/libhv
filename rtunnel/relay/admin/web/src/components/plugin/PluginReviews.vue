@@ -41,24 +41,23 @@
         </el-form-item>
         <el-form-item label="评论" prop="content">
           <div class="rev-composer" @paste.capture="pasteImage" @dragover="allowImageDrop" @drop="dropImage">
-            <div v-if="imageDraft" class="rev-composer-image">
-              <el-button class="rev-image-thumb" plain aria-label="查看并标注截图" @click="marking = true">
-                <img :src="imageDraft.url" alt="待提交的问题截图" />
-              </el-button>
-              <div class="rev-image-actions">
-                <el-button link type="primary" @click="marking = true">
-                  {{ imageDraft.annotations.length ? '标注（' + imageDraft.annotations.length + '）' : '画红框' }}
+            <div v-if="images.length" class="rev-composer-images">
+              <div v-for="(image, index) in images" :key="image.url" class="rev-composer-image">
+                <el-button class="rev-image-thumb" plain :aria-label="'查看并标注截图 ' + (index + 1)" @click="markedImage = image; marking = true">
+                  <img :src="image.url" :alt="'待提交的问题截图 ' + (index + 1)" />
                 </el-button>
-                <el-button link type="danger" @click="clearImage">移除</el-button>
+                <el-button class="rev-image-remove" circle size="small" :icon="Close" :aria-label="'移除截图 ' + (index + 1)"
+                           @click="removeImage(image)" />
+                <span v-if="image.annotations.length" class="rev-image-count muted">{{ image.annotations.length }} 个红框</span>
               </div>
             </div>
             <el-input v-model="form.content" type="textarea" :rows="3" maxlength="1000" show-word-limit
                       placeholder="描述遇到的问题，也可以直接粘贴截图" />
             <div class="rev-composer-tools">
-              <el-upload :auto-upload="false" :show-file-list="false" accept="image/png,image/jpeg,image/webp" :on-change="selectImage">
+              <el-upload multiple :auto-upload="false" :show-file-list="false" accept="image/png,image/jpeg,image/webp" :on-change="selectImage">
                 <el-button text :icon="Plus" aria-label="添加截图">截图</el-button>
               </el-upload>
-              <span class="muted small">支持粘贴或拖入一张截图</span>
+              <span class="muted small">支持粘贴或拖入截图 · {{ images.length }} / {{ MAX_IMAGES }} 张</span>
             </div>
           </div>
         </el-form-item>
@@ -66,7 +65,7 @@
           <el-input v-model="form.version" placeholder="评价的版本，如 1.2.0（可选）" class="rev-ver" />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="saving" @click="submit">
+          <el-button type="primary" :loading="saving" :disabled="adding" @click="submit">
             {{ mine ? '更新评分' : '提交评分' }}
           </el-button>
           <el-button v-if="mine" :loading="saving" @click="removeMine">删除我的评分</el-button>
@@ -134,22 +133,22 @@
         </div>
       </template>
     </el-card>
-    <el-dialog v-model="marking" title="标注截图" :width="isPhone ? 'calc(100% - 24px)' : '720px'" @closed="drawing = null">
-      <template v-if="imageDraft">
+    <el-dialog v-model="marking" :title="'标注截图 ' + (images.indexOf(markedImage) + 1)" :width="isPhone ? 'calc(100% - 24px)' : '720px'" @closed="drawing = null">
+      <template v-if="markedImage">
         <div class="rev-image-editor">
-          <img :src="imageDraft.url" alt="用于标注的问题截图" draggable="false" />
+          <img :src="markedImage.url" alt="用于标注的问题截图" draggable="false" />
           <!-- ui-allow: SVG 只用于在原图坐标上绘制红框，Element Plus 没有图片标注能力。 -->
           <svg class="rev-image-overlay" viewBox="0 0 100 100" preserveAspectRatio="none"
                @pointerdown="startBox" @pointermove="moveBox" @pointerup="finishBox" @pointercancel="drawing = null">
-            <rect v-for="(box, index) in [...imageDraft.annotations, ...(drawing ? [drawing] : [])]" :key="index"
+            <rect v-for="(box, index) in [...markedImage.annotations, ...(drawing ? [drawing] : [])]" :key="index"
                   :x="box.x * 100" :y="box.y * 100" :width="box.width * 100" :height="box.height * 100"
                   fill="none" stroke="#ff0000" stroke-width="1.5" vector-effect="non-scaling-stroke" />
           </svg>
         </div>
-        <div class="muted small">在截图上拖动鼠标或手指画红框。已标注 {{ imageDraft.annotations.length }} / 16 个区域。</div>
+        <div class="muted small">在截图上拖动鼠标或手指画红框。已标注 {{ markedImage.annotations.length }} / 16 个区域。</div>
       </template>
       <template #footer>
-        <el-button :disabled="!imageDraft?.annotations.length" @click="imageDraft.annotations.pop()">撤销上一个</el-button>
+        <el-button :disabled="!markedImage?.annotations.length" @click="markedImage.annotations.pop()">撤销上一个</el-button>
         <el-button type="primary" @click="marking = false">完成</el-button>
       </template>
     </el-dialog>
@@ -179,7 +178,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
+import { Close, Plus } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
 import { auth, can } from '@/shared/store.js'
@@ -244,7 +243,14 @@ const loading = ref(false)
 const summary = reactive({ rating_avg: 0, rating_count: 0, review_count: 0, ratings: [0, 0, 0, 0, 0] })
 const mine = ref(null)
 const form = reactive({ score: 0, content: '', version: '' })
-const imageDraft = ref(null)
+const MAX_IMAGES = 6
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024
+const MAX_TOTAL_BYTES = 16 * 1024 * 1024
+const images = ref([])
+const markedImage = ref(null)
+const adding = ref(false)
+let imageQueue = Promise.resolve()
+let imageEpoch = 0
 const marking = ref(false)
 const drawing = ref(null)
 const formRef = ref(null)
@@ -274,27 +280,91 @@ function distPct(star) {
   return Math.round((n / totalCount) * 100)
 }
 
-function setImage(file) {
-  if (loading.value || saving.value) return
+function revokeImageUrl(image) {
+  if (image?.file && image.url?.startsWith('blob:')) URL.revokeObjectURL(image.url)
+}
+function clearImages() {
+  imageEpoch++
+  adding.value = false
+  marking.value = false
+  images.value.forEach(revokeImageUrl)
+  images.value = []
+  markedImage.value = null
+  drawing.value = null
+}
+async function duplicateImage(file) {
+  const candidates = images.value.filter(image => image.size_bytes === file.size)
+  if (!candidates.length) return false
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  const digest = globalThis.crypto?.subtle ? await crypto.subtle.digest('SHA-256', bytes) : null
+  const sha = digest && [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, '0')).join('')
+  for (const image of candidates) {
+    if (sha && image.sha256) {
+      if (sha === image.sha256) return true
+      continue
+    }
+    const existing = image.file || await (async () => {
+      const response = await fetch(image.url, { mode: 'same-origin' })
+      if (!response.ok) throw new Error('读取已保存截图失败')
+      return response.blob()
+    })()
+    const previous = new Uint8Array(await existing.arrayBuffer())
+    if (previous.length === bytes.length && bytes.every((byte, i) => byte === previous[i])) return true
+  }
+  return false
+}
+async function appendImage(file, epoch) {
+  if (epoch !== imageEpoch || loading.value || saving.value) return
   if (!file || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
     ElMessage.warning('只支持 PNG、JPEG 或 WebP 图片')
     return
   }
-  if (file.size > 8 * 1024 * 1024) {
-    ElMessage.warning('图片不能超过 8 MiB')
+  if (!file.size || file.size > MAX_IMAGE_BYTES) {
+    ElMessage.warning('单张截图须大于 0 且不超过 8 MiB')
     return
   }
-  clearImage()
-  imageDraft.value = { file, url: URL.createObjectURL(file), annotations: [] }
+  const duplicate = await duplicateImage(file)
+  if (epoch !== imageEpoch) return
+  if (duplicate) {
+    ElMessage.info('这张截图已添加')
+    return
+  }
+  if (images.value.length >= MAX_IMAGES) {
+    ElMessage.warning('每条评论最多添加 6 张截图')
+    return
+  }
+  if (images.value.reduce((sum, image) => sum + image.size_bytes, file.size) > MAX_TOTAL_BYTES) {
+    ElMessage.warning('截图总大小不能超过 16 MiB')
+    return
+  }
+  images.value.push({ file, url: URL.createObjectURL(file), size_bytes: file.size, annotations: [] })
 }
-function selectImage(uploadFile) { setImage(uploadFile?.raw) }
+function queueImages(files) {
+  const list = [...(files || [])].filter(Boolean)
+  if (!list.length || loading.value || saving.value) return
+  const epoch = imageEpoch
+  adding.value = true
+  const pending = imageQueue.then(async () => {
+    for (const file of list) await appendImage(file, epoch)
+  }).catch(() => {
+    if (epoch === imageEpoch) ElMessage.error('读取截图失败')
+  }).finally(() => {
+    if (epoch === imageEpoch && imageQueue === pending) adding.value = false
+  })
+  imageQueue = pending
+}
+function selectImage(uploadFile) { queueImages([uploadFile?.raw]) }
 function pasteImage(event) {
   const clipboard = event.clipboardData
-  const item = [...(clipboard?.items || [])].find(i => i.type.startsWith('image/'))
-  const file = item?.getAsFile() || [...(clipboard?.files || [])].find(f => f.type.startsWith('image/'))
-  if (!file) return
+  const files = [...(clipboard?.items || [])]
+    .filter(item => item.type.startsWith('image/'))
+    .map(item => item.getAsFile())
+    .filter(Boolean)
+  const fallback = [...(clipboard?.files || [])].filter(file => file.type.startsWith('image/'))
+  const imagesToAdd = files.length ? files : fallback
+  if (!imagesToAdd.length) return
   event.preventDefault()
-  setImage(file)
+  queueImages(imagesToAdd)
 }
 function allowImageDrop(event) {
   if (Array.from(event.dataTransfer?.types || []).includes('Files')) event.preventDefault()
@@ -303,13 +373,27 @@ function dropImage(event) {
   const files = event.dataTransfer?.files
   if (!files?.length) return
   event.preventDefault()
-  setImage(files[0])
+  queueImages(files)
 }
-function clearImage() {
-  marking.value = false
-  if (imageDraft.value?.url) URL.revokeObjectURL(imageDraft.value.url)
-  imageDraft.value = null
-  drawing.value = null
+function removeImage(image) {
+  const index = images.value.indexOf(image)
+  if (index < 0) return
+  if (markedImage.value === image) {
+    marking.value = false
+    markedImage.value = null
+    drawing.value = null
+  }
+  revokeImageUrl(image)
+  images.value.splice(index, 1)
+}
+function setMineImages(attachments) {
+  clearImages()
+  for (const att of Array.isArray(attachments) ? attachments : []) {
+    images.value.push({
+      id: Number(att.id), url: att.url, size_bytes: Number(att.size_bytes || 0),
+      sha256: att.sha256, annotations: Array.isArray(att.annotations) ? att.annotations.map(box => ({ ...box })) : [],
+    })
+  }
 }
 function pointInOverlay(event) {
   const rect = event.currentTarget.getBoundingClientRect()
@@ -319,8 +403,8 @@ function pointInOverlay(event) {
   }
 }
 function startBox(event) {
-  if (!imageDraft.value || event.button !== 0) return
-  if (imageDraft.value.annotations.length >= 16) {
+  if (!markedImage.value || event.button !== 0) return
+  if (markedImage.value.annotations.length >= 16) {
     ElMessage.warning('最多标注 16 个区域')
     return
   }
@@ -341,11 +425,11 @@ function moveBox(event) {
   }
 }
 function finishBox(event) {
-  if (!drawing.value || !imageDraft.value) return
+  if (!drawing.value || !markedImage.value) return
   moveBox(event)
   const { x, y, width, height } = drawing.value
   if (width >= 0.01 && height >= 0.01)
-    imageDraft.value.annotations.push({ x, y, width, height, color: '#ff0000', shape_type: 'rect', label: '' })
+    markedImage.value.annotations.push({ x, y, width, height, color: '#ff0000', shape_type: 'rect', label: '' })
   drawing.value = null
 }
 
@@ -355,10 +439,12 @@ function applyMine(m) {
     form.score = Number(m.score) || 0
     form.content = m.content || ''
     form.version = m.version || ''
+    setMineImages(m.attachments)
   } else {
     form.score = 0
     form.content = ''
     form.version = ''
+    clearImages()
   }
   if (formRef.value) formRef.value.clearValidate()
 }
@@ -398,25 +484,27 @@ async function load() {
 }
 
 async function submit() {
-  if (!formRef.value) return
+  if (!formRef.value || adding.value || saving.value || loading.value) return
   try {
     await formRef.value.validate()
   } catch (e) {
     return
   }
+  if (adding.value || saving.value || loading.value) return
   saving.value = true
   try {
-    const body = { score: form.score, content: form.content, version: form.version }
-    if (imageDraft.value) {
-      const att = imageDraft.value
+    const body = { score: form.score, content: form.content, version: form.version, images: [] }
+    for (const att of images.value) {
+      if (att.id && !att.file) {
+        body.images.push({ id: att.id, annotations: att.annotations })
+        continue
+      }
       const bytes = new Uint8Array(await att.file.arrayBuffer())
       let binary = ''
       for (let i = 0; i < bytes.length; i += 0x8000) {
         binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
       }
-      body.image_mime = att.file.type
-      body.image_base64 = btoa(binary)
-      body.annotations = att.annotations
+      body.images.push({ image_mime: att.file.type, image_base64: btoa(binary), annotations: att.annotations })
     }
     const r = await Api.post(base.value, body)
     if (r && r.summary) {
@@ -426,7 +514,6 @@ async function submit() {
       summary.ratings = Array.isArray(r.summary.ratings) ? r.summary.ratings : [0, 0, 0, 0, 0]
     }
     if (r && 'mine' in r) applyMine(r.mine)
-    clearImage()
     ElMessage.success('已提交评分')
     page.value = 1
     await load()
@@ -478,7 +565,6 @@ watch(() => props.defaultVersion, (v) => {
 watch(() => [props.kind, props.pluginId], () => {
   page.value = 1
   adopt.open = false
-  clearImage()
   feedbackProjects.value = []
   rows.value = []
   total.value = 0
@@ -492,7 +578,7 @@ onMounted(() => {
   load()
 })
 
-onUnmounted(clearImage)
+onUnmounted(clearImages)
 
 defineExpose({ reload: load })
 </script>
@@ -521,10 +607,11 @@ defineExpose({ reload: load })
 .rev-composer { width: 100%; min-width: 0; border: 1px solid var(--el-border-color); border-radius: var(--el-border-radius-base); }
 .rev-composer:focus-within { border-color: var(--el-color-primary); }
 .rev-composer :deep(.el-textarea__inner) { box-shadow: none; }
-.rev-composer-image { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px 0; }
+.rev-composer-images { display: flex; flex-wrap: wrap; gap: 8px 10px; padding: 8px 10px 0; }
+.rev-composer-image { position: relative; width: 82px; line-height: 1.5; }
+.rev-image-remove { position: absolute; top: 2px; right: 2px; }
+.rev-image-count { display: block; text-align: center; font-size: 12px; }
 .rev-composer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 2px 10px 6px; }
-.rev-image-actions { display: flex; flex-wrap: wrap; gap: 4px 8px; }
-.rev-image-actions .el-button + .el-button { margin-left: 0; }
 .rev-image-thumb { width: 82px; height: 64px; padding: 0; overflow: hidden; flex: none; }
 .rev-image-thumb img { display: block; width: 80px; height: 62px; object-fit: contain; }
 .rev-image-editor { position: relative; width: fit-content; max-width: 100%; margin: 0 auto 8px; line-height: 0; cursor: crosshair; touch-action: none; }

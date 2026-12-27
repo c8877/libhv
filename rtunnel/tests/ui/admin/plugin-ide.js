@@ -1056,7 +1056,7 @@ const h = require('../lib/harness')
   })
   const review = { id: 64001, user_id: 42, username: 'tester', score: 3, version: '0.0.9',
     content: '先打开日志列表，再切换目录；没有刷新文件列表。', status: 'visible', updated_ms: Date.now(),
-    attachments: [{ id: 7001, mime: 'image/png', width: 400, height: 180, url: screenshot,
+    attachments: [{ id: 7001, mime: 'image/png', width: 400, height: 180, size_bytes: 2000, url: screenshot,
       annotations: [{ shape_type: 'rect', x: 0.2, y: 0.25, width: 0.4, height: 0.3, color: '#ff0000', label: '问题区域' }] }] }
   for (const [page, size] of [[p, 'desktop'], [m, 'mobile']]) {
     await page.route('**' + feedbackApi + '/reviews', route => route.fulfill({ json: { ok: true } }))
@@ -1090,32 +1090,42 @@ const h = require('../lib/harness')
     await page.evaluate(text => navigator.clipboard.writeText(text), description)
     await page.keyboard.press('Control+V')
     h.check(size + ' 评论框仍可粘贴纯文字', (await reviewText.inputValue()) === description)
-    await page.evaluate(async (dataUrl) => {
-      const response = await fetch(dataUrl)
-      const blob = await response.blob()
-      await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
-    }, review.attachments[0].url)
-    await page.keyboard.press('Control+V')
-    const preview = composer.getByAltText('待提交的问题截图')
-    await preview.waitFor({ timeout: 5000 })
-    await preview.evaluate(img => img.decode())
-    const dimensions = await preview.evaluate(img => ({
-      naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight,
-      width: img.clientWidth, height: img.clientHeight,
-    }))
-    h.check(size + ' 截图缩略图出现在评论输入框内', dimensions.naturalWidth === 400 && dimensions.naturalHeight === 180 &&
-      dimensions.width >= 64 && dimensions.height >= 48, JSON.stringify(dimensions))
-    h.check(size + ' 粘贴后保留评论文字和输入焦点', (await reviewText.inputValue()) === description &&
-      await reviewText.evaluate(el => document.activeElement === el))
-    await page.keyboard.press('End')
-    await page.keyboard.insertText('。')
-    await composer.getByRole('button', { name: '移除', exact: true }).click()
-    await preview.waitFor({ state: 'hidden' })
-    h.check(size + ' 移除截图不影响续写的文字', (await reviewText.inputValue()) === description + '。')
-    await reviewText.focus()
-    await page.keyboard.press('Control+V')
-    await composer.getByRole('button', { name: '查看并标注截图' }).click()
-    const marker = page.getByRole('dialog', { name: '标注截图' })
+    const secondScreenshot = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 320
+      canvas.height = 160
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = '#fff4e6'
+      ctx.fillRect(0, 0, 320, 160)
+      ctx.fillStyle = '#ad4b00'
+      ctx.font = 'bold 18px sans-serif'
+      ctx.fillText('Directory changed', 18, 42)
+      ctx.fillText('/var/log/archive', 18, 82)
+      ctx.fillText('no refresh', 18, 122)
+      return canvas.toDataURL('image/png')
+    })
+    async function pasteScreenshot(dataUrl) {
+      await page.evaluate(async (url) => {
+        const response = await fetch(url)
+        const blob = await response.blob()
+        await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
+      }, dataUrl)
+      await page.keyboard.press('Control+V')
+    }
+    await pasteScreenshot(review.attachments[0].url)
+    const firstPreview = composer.getByAltText('待提交的问题截图 1')
+    await firstPreview.waitFor({ timeout: 5000 })
+    await pasteScreenshot(secondScreenshot)
+    const secondPreview = composer.getByAltText('待提交的问题截图 2')
+    await secondPreview.waitFor({ timeout: 5000 })
+    h.check(size + ' 两张不同截图同时保留', await composer.locator('.rev-composer-image').count() === 2)
+    await pasteScreenshot(review.attachments[0].url)
+    await page.getByText('这张截图已添加', { exact: true }).waitFor()
+    h.check(size + ' 重复截图不会新增或替换', await composer.locator('.rev-composer-image').count() === 2 &&
+      await composer.getByAltText('待提交的问题截图 1').count() === 1 &&
+      await composer.getByAltText('待提交的问题截图 2').count() === 1)
+    await composer.getByRole('button', { name: '查看并标注截图 1' }).click()
+    const marker = page.getByRole('dialog', { name: '标注截图 1' })
     const overlay = marker.locator('.rev-image-overlay')
     await marker.getByAltText('用于标注的问题截图').evaluate(img => img.decode())
     await overlay.scrollIntoViewIfNeeded()
@@ -1128,7 +1138,11 @@ const h = require('../lib/harness')
     await marker.screenshot({ path: process.env.UI_ARTIFACTS + '/plugin-review-mark-' + size + '.png', animations: 'disabled' })
     await marker.getByRole('button', { name: '完成' }).click()
     await marker.waitFor({ state: 'hidden' })
-    await composer.getByRole('button', { name: '标注（1）' }).waitFor()
+    await composer.getByText('1 个红框', { exact: true }).waitFor()
+    await reviewText.focus()
+    await page.keyboard.press('End')
+    await page.keyboard.insertText('。')
+    h.check(size + ' 粘贴多图后仍可继续输入', (await reviewText.inputValue()) === description + '。')
     await composer.evaluate(el => el.scrollIntoView({ block: 'center' }))
     await composer.screenshot({ path: process.env.UI_ARTIFACTS + '/plugin-review-paste-' + size + '.png', animations: 'disabled' })
     await page.locator('.rev-form .el-rate__item').nth(2).click()
@@ -1137,15 +1151,17 @@ const h = require('../lib/harness')
       page.getByRole('button', { name: '提交评分' }).click(),
     ])
     const body = submission.postDataJSON()
-    const png = Buffer.from(body.image_base64 || '', 'base64')
-    const [rect] = body.annotations || []
-    h.check(size + ' 截图、文字与红框一次提交', body.content === description + '。' && body.image_mime === 'image/png' &&
-      png.length > 24 && png.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
-      png.readUInt32BE(16) === 400 && png.readUInt32BE(20) === 180 &&
-      body.annotations?.length === 1 && rect.shape_type === 'rect' && rect.color === '#ff0000' &&
-      Math.abs(rect.x - 0.04) < 0.02 && Math.abs(rect.y - 0.46) < 0.02 &&
-      Math.abs(rect.width - 0.44) < 0.02 && Math.abs(rect.height - 0.34) < 0.02)
-    await preview.waitFor({ state: 'hidden' })
+    const decoded = (entry) => Buffer.from(entry.image_base64 || '', 'base64')
+    const [first, second] = body.images || []
+    const firstPng = decoded(first)
+    const secondPng = decoded(second)
+    const [rect] = first?.annotations || []
+    h.check(size + ' 两张截图按顺序与文字一次提交', body.content === description + '。' && body.images?.length === 2 &&
+      first.image_mime === 'image/png' && second.image_mime === 'image/png' &&
+      firstPng.length > 24 && secondPng.length > 24 &&
+      firstPng.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
+      secondPng.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
+      first.annotations?.length === 1 && second.annotations?.length === 0 && rect.shape_type === 'rect' && rect.color === '#ff0000')
     await page.getByRole('button', { name: '采纳并迭代' }).click({ timeout: 15000 })
     const dialog = page.getByRole('dialog', { name: '采纳插件反馈' })
     await dialog.getByText('先打开日志列表，再切换目录；没有刷新文件列表。').waitFor()

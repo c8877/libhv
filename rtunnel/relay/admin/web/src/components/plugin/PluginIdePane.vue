@@ -1888,8 +1888,8 @@ async function analyzeFeedbackImage() {
     const r = await Api.post(base + '/reviews/' + f.review.id + '/feedback-analyze', {
       review_id: f.review.id,
       attachment_id: att.id,
-      text: f.review.content || '',
     })
+    if (f !== feedbackDraft.value) return
     if (!r?.ok || !r.analysis_id) throw new Error(r?.error || '截图分析失败')
     feedbackAnalysis.value = {
       analysis_id: r.analysis_id,
@@ -1910,9 +1910,20 @@ async function loadFeedbackAnalysisHistory() {
   try {
     const base = '/api/v1/plugins/' + encodeURIComponent(form.kind) + '/' + encodeURIComponent(form.plugin.id)
     const r = await Api.get(base + '/reviews/' + f.review.id + '/feedback-history')
+    if (f !== feedbackDraft.value) return
     const analyses = Array.isArray(r?.data?.analyses) ? r.data.analyses : []
-    const item = [...analyses].reverse().find(x => x.status === 'succeeded' &&
-      Number(x.input?.attachment_id || 0) === Number(att.id))
+    const item = [...analyses].reverse().find(x => {
+      if (x.status !== 'succeeded') return false
+      const input = x.input
+      const current = f.review.attachments
+      if (input?.text !== f.review.content) return false
+      if (!Array.isArray(input.attachments)) {
+        return current.length === 1 && Number(input.attachment_id) === Number(att.id) && input.sha256 === att.sha256
+      }
+      return Number(input.review_updated_ms) === Number(f.review.updated_ms) &&
+        input.attachments.length === current.length && input.attachments.every((item, i) =>
+          Number(item.id) === Number(current[i].id) && item.sha256 === current[i].sha256)
+    })
     if (item) feedbackAnalysis.value = { analysis_id: item.id, data: item.result || {}, confirmed: false, confirming: false }
   } catch (e) {
     feedbackAnalysisError.value = e.message || String(e)

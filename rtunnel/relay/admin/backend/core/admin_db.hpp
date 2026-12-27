@@ -643,7 +643,9 @@ public:
                                std::string& err);
     bool pluginPlatformSnapshot(std::string& json_out);
 
+    enum : int { kReviewImageCount = 6, kReviewImageBytes = 8 * 1024 * 1024, kReviewTotalBytes = 16 * 1024 * 1024 };
     struct ReviewImage {
+        long long id = 0;
         std::string mime, bytes;
         int width = 0, height = 0;
         nlohmann::json annotations;
@@ -651,7 +653,7 @@ public:
     bool pluginReviewUpsert(const std::string& kind, const std::string& id, long long user_id,
                             const std::string& username, int score, const std::string& content,
                             const std::string& version, std::string& err, long long& review_id,
-                            const ReviewImage* image, bool remove_image);
+                            const std::vector<ReviewImage>* images);
     bool pluginReviewAttachmentGet(const std::string& kind, const std::string& id, long long review_id,
                                    long long attachment_id, long long viewer_user_id, bool moderate,
                                    bool history_access, std::string& mime, std::string& bytes);
@@ -670,10 +672,8 @@ public:
                                        const std::string& version, const std::string& arch,
                                        const std::string& event_type, long long actor_id,
                                        const nlohmann::json& detail, std::string& err);
-    bool pluginReviewAttachmentMeta(const std::string& kind, const std::string& id, long long review_id,
-                                    long long attachment_id, std::string& sha256,
-                                    std::string& annotations_json, std::string& mime,
-                                    int& width, int& height);
+    bool pluginReviewAnalysisInput(const std::string& kind, const std::string& id, long long review_id,
+                                   nlohmann::json& input, std::vector<ReviewImage>& images);
     bool pluginFeedbackConfirmationCreate(const std::string& kind, const std::string& id,
                                           long long review_id, long long attachment_id,
                                           long long analysis_id, long long project_id,
