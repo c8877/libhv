@@ -61,11 +61,45 @@ void handleReviewsList(const AdminDeps& d, const HttpContextPtr& ctx) {
     AdminActor a = currentActorSnapshot();
     bool include_hidden = hasPermIn(d, "plugin.review") || hasPermIn(d, "plugin.write");
     std::string out;
-    if (!d.db->pluginReviewsList(kind, id, page, page_size, include_hidden, a.id, out)) {
+    const long long review_id = atoll(ctx->param("review_id").c_str());
+    if (!d.db->pluginReviewsList(kind, id, page, page_size, include_hidden, a.id, out, review_id)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "查询评论失败");
         return;
     }
-    ctx->send(out);
+    auto result = json::parse(out, nullptr, false);
+    if (!result.is_object()) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "评论数据损坏");
+        return;
+    }
+    apiJson(ctx, result);
+}
+
+void handleFeedbackProjects(const AdminDeps& d, const HttpContextPtr& ctx) {
+    const auto kind = ctx->param("kind"), id = ctx->param("id");
+    if (!validPluginTarget(kind, id)) { apiBad(ctx, "kind/id 不合法"); return; }
+    const auto a = currentActorSnapshot();
+    const bool manage = hasPermIn(d, "plugin.write");
+    long long developer = 0;
+    bool exists = false;
+    if (!d.db->pluginProfileOwner(kind, id, developer, exists)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "查询插件归属失败");
+        return;
+    }
+    if (!exists) { apiNotFound(ctx, "插件不存在"); return; }
+    std::string role, err;
+    if (!manage && (developer <= 0 || !d.db->pluginDevMemberRole(developer, a.id, role, err) || role.empty())) {
+        apiError(ctx, HTTP_STATUS_FORBIDDEN, "只能采纳所属插件的反馈");
+        return;
+    }
+    json projects;
+    if (!d.db->pluginIdeFeedbackProjects(kind, id, manage ? 0 : a.id, a.id, a.token_id, projects)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "查询插件 IDE 项目失败");
+        return;
+    }
+    for (auto& p : projects)
+        if (p.contains("session_target") && !ownsDevidIn(d, reqStr(p["session_target"], "devid")))
+            p.erase("session_target");
+    apiJson(ctx, json{{"ok", true}, {"data", projects}});
 }
 
 void handleReviewUpsert(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -181,6 +215,8 @@ void handleReviewSetStatus(const AdminDeps& d, const HttpContextPtr& ctx) {
 
 void AdminServer::registerPluginReviewsRoutes() {
     AdminDeps d = deps();
+    onRoute(d, "plugin.publish|plugin.write", "GET", "/api/v1/plugins/:kind/:id/feedback-projects",
+            ::handleFeedbackProjects);
     onRoute(d, "auth", "GET", "/api/v1/plugins/:kind/:id/reviews", ::handleReviewsList);
     onRoute(d, "auth", "POST", "/api/v1/plugins/:kind/:id/reviews", ::handleReviewUpsert);
     onRoute(d, "auth", "DELETE", "/api/v1/plugins/:kind/:id/reviews/mine",

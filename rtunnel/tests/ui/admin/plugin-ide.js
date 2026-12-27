@@ -1026,6 +1026,47 @@ const h = require('../lib/harness')
       h.check('任务取消后显示最终状态', (await detail.innerText()).includes('已取消'))
     }
   }
+  // 评论、关联项目和确认表单在真实前端渲染；设备会话及发布制品另由 API E2E 验证。
+  const feedbackProject = { ...AI_SPEC, source: CUSTOM_SRC }
+  const createdResp = await p.request.post(h.A + '/api/v1/plugin-ide/projects', {
+    data: { project_name: '日志查看器原开发项目', spec: feedbackProject },
+  })
+  const feedbackProjectId = (await createdResp.json()).data.id
+  const feedbackApi = '/api/v1/plugins/agent/ai-log-viewer'
+  const review = { id: 64001, user_id: 42, username: 'tester', score: 3, version: '0.0.9',
+    content: '先打开日志列表，再切换目录；没有刷新文件列表。', status: 'visible', updated_ms: Date.now() }
+  for (const [page, size] of [[p, 'desktop'], [m, 'mobile']]) {
+    await page.route('**' + feedbackApi + '/reviews?**', route => route.fulfill({ json: {
+      items: [review], total: 1, summary: { rating_avg: 3, rating_count: 1, review_count: 1 }, mine: null,
+    } }))
+    await page.route('**' + feedbackApi + '/feedback-projects', route => route.fulfill({ json: { ok: true, data: [
+      { id: feedbackProjectId, project_name: '日志查看器原开发项目', base_version: '0.1.0', linked: true,
+        session_target: { devid: 'dev1', agent: 'codebuddy' } },
+    ] } }))
+    await page.route('**' + feedbackApi, route => route.fulfill({ json: {
+      id: 'ai-log-viewer', name: '日志查看器', kind: 'agent', state: 'published',
+      versions: [{ version: '0.1.0', arch: 'x86_64', state: 'published', size: 24000, mtime_ms: review.updated_ms }],
+    } }))
+    await page.goto(h.A + '/#/plugins/agent/ai-log-viewer?tab=reviews')
+    await page.getByRole('button', { name: '采纳并迭代' }).click({ timeout: 15000 })
+    const dialog = page.getByRole('dialog', { name: '采纳插件反馈' })
+    await dialog.getByText('先打开日志列表，再切换目录；没有刷新文件列表。').waitFor()
+    await dialog.screenshot({ path: process.env.UI_ARTIFACTS + '/plugin-feedback-' + size + '-adopt.png', animations: 'disabled' })
+    await dialog.getByRole('button', { name: '到 IDE 确认' }).click()
+    const panel = page.locator('.feedback-context').first()
+    await panel.getByText('源码基线', { exact: true }).waitFor()
+    h.check(size + ' 反馈和源码基线区分显示', (await panel.innerText()).includes('0.0.9') && (await panel.innerText()).includes('0.1.0'))
+    const confirm = page.getByRole('button', { name: '确认采纳并启动迭代' })
+    h.check(size + ' 采纳不会自动启动或发布', await confirm.isVisible() &&
+      await page.getByText('发布到插件中心', { exact: true }).count() === 0 &&
+      await page.locator('.pipeline-job').count() === 0)
+    await panel.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: process.env.UI_ARTIFACTS + '/plugin-feedback-' + size + '-confirm.png', animations: 'disabled' })
+    if (size === 'mobile') {
+      await confirm.scrollIntoViewIfNeeded()
+      await page.screenshot({ path: process.env.UI_ARTIFACTS + '/plugin-feedback-mobile-actions.png', animations: 'disabled' })
+    }
+  }
   await b.close()
   h.finish()
 })()

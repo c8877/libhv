@@ -204,6 +204,11 @@
 - 入口：管理台「插件中心 → 开发 → 插件 IDE」（`#/plugins?view=develop&sub=ide`），查看/分析/下载自己的项目需
   `plugin.read`；保存草稿、修改、删除需 `plugin.publish` 或 `plugin.write`，管理员与
   `plugin.write` 可见/管理全部项目。「我的项目」抽屉按 10 行分页，支持搜索、载入、下载、删除。
+- 插件反馈迭代：在已发布插件详情「评分与评论」选择文字评论 →「采纳并迭代」→ 打开原 IDE 项目。
+  开发者确认需求、源码基线、修复版本和设备 Agent 后才开始，只执行开发/静态验证/编译/打包；
+  用户评论不会自己启动任务。设备上的原会话仍可用时续接；找不到时明确标记新会话，以保存的源码为准。
+  在线对话不等于完成用户场景回归。下载候选包回归后，在成功任务点「确认回归并提交修复版本」，
+  填写已执行的步骤、结果和更新说明；现有发布审核通过后原评论显示修复版本。
 - 三类宿主框架卡展示差异：agent（rtunnel-agent 设备侧，`root_call`/`stream` 支持，源码
   `rtunnel/plugins/agent/<id>/`，插件目录 `/opt/data/plugins`，权限 device.plugin.read/write）；
   relay（管理面同进程，无 root/流式，`plugin.read/write`）；client（本机，无 root/流式，

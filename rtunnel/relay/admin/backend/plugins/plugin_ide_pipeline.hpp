@@ -27,6 +27,10 @@ bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor
 bool readArtifact(const AdminDeps& d, const nlohmann::json& job, std::string& filename,
                   std::string& sha256, std::string& bytes, std::string& err, bool for_evaluation = false);
 
+bool publishFeedbackArtifact(const AdminDeps& d, const AdminActor& actor, const nlohmann::json& job,
+                             const std::string& verification, const std::string& changelog,
+                             nlohmann::json& result, int& status, std::string& err);
+
 // 仅当前进程的短 RPC / 本地阶段 future；其余状态全部在 SQLite。
 using Pending = std::map<long long, std::shared_future<nlohmann::json>>;
 void tick(const AdminDeps& d, long long now, Pending& requests, Pending& workers);

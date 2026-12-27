@@ -736,6 +736,30 @@ bool AdminDb::pluginIdeJobCreate(long long& project_id, long long owner_user_id,
         err = "项目不存在";
         return false;
     }
+    if (target.is_object() && target.contains("feedback")) {
+        const auto& f = target.at("feedback");
+        const char* sql =
+            "SELECT j.status,EXISTS(SELECT 1 FROM plugin_versions v WHERE v.ide_feedback_job_id=j.id "
+            "AND v.ide_feedback_job_id>0 AND v.state!='rejected') FROM plugin_ide_jobs j "
+            "WHERE json_type(j.target_json,'$.feedback')='object' "
+            "AND json_extract(j.target_json,'$.feedback.review_id')=?1 "
+            "AND json_extract(j.target_json,'$.feedback.updated_ms')=?2 "
+            "AND (j.status IN ('queued','running') OR EXISTS(SELECT 1 FROM plugin_versions v "
+            "WHERE v.ide_feedback_job_id=j.id AND v.ide_feedback_job_id>0 AND v.state!='rejected')) LIMIT 1";
+        if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
+            err = "检查反馈迭代失败";
+            return false;
+        }
+        sqlite3_bind_int64(st, 1, f.at("review_id").get<long long>());
+        sqlite3_bind_int64(st, 2, f.at("updated_ms").get<long long>());
+        const int rc = sqlite3_step(st);
+        const bool released = rc == SQLITE_ROW && sqlite3_column_int(st, 1) != 0;
+        sqlite3_finalize(st);
+        if (rc != SQLITE_DONE) {
+            err = rc != SQLITE_ROW ? "检查反馈迭代失败" : released ? "该反馈已有提交或发布的修复" : "该反馈已有进行中的迭代";
+            return false;
+        }
+    }
     if (!exec("BEGIN IMMEDIATE", err)) return false;
     auto rollback = [&]() {
         std::string ignored;

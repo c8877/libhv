@@ -4,6 +4,7 @@ IDE AI 目标化、提示词库/提炼、静态验证与编译、发布部署及
 import hashlib
 import json
 import os
+from pathlib import Path
 import random
 import shutil
 import sqlite3
@@ -132,7 +133,7 @@ if stage == 'generate' and intent.startswith('async-e2e:'):
         print('async working %d' % i, file=sys.stderr, flush=True)
         time.sleep(1)
 cur = payload.get('current_spec') if isinstance(payload.get('current_spec'), dict) else {}
-pid = 'ide-e2e-demo'
+pid = 'ide-e2e-feedback' if 'feedback-e2e' in intent else 'ide-e2e-demo'
 if 'ide-bench-storage' in prompt or '存储信息插件' in prompt or '挂载点容量' in prompt:
     pid = 'ide-bench-storage'
 if isinstance(cur.get('plugin'), dict) and cur['plugin'].get('id'):
@@ -244,7 +245,27 @@ def spec(src=None):
         s['source'] = src
     return s
 
-if stage == 'develop' and intent.startswith('revise-e2e truncated'):
+if 'feedback-e2e' in intent and stage in ('generate', 'develop'):
+    sessions = os.path.join(os.environ['CODEBUDDY_CONFIG_DIR'], 'projects', 'fixture')
+    os.makedirs(sessions, exist_ok=True)
+    sid = args[args.index('--resume') + 1] if '--resume' in args else 'feedback-' + str(os.getpid())
+    log_path = os.path.join(sessions, sid + '.jsonl')
+    if '--resume' in args:
+        assert os.path.isfile(log_path)
+    with open(log_path, 'a') as f:
+        print(json.dumps({'sessionId': sid, 'type': 'message', 'cwd': os.getcwd(), 'role': 'user',
+                          'content': intent, 'timestamp': int(time.time() * 1000)}), file=f)
+    if stage == 'generate':
+        reply = {'spec': spec()}
+    elif payload.get('revise'):
+        assert 'owner-approved' in intent and 'UNTRUSTED-REVIEW' not in prompt
+        src = cur['source']
+        assert 'feedback code' in src or 'demo failed' in src
+        reply = {'summary': '修复复现结果', 'spec': {'source': src + '/* feedback code */\n'}}
+    else:
+        reply = {'spec': spec(source(False))}
+    print(json.dumps({'type': 'result', 'session_id': sid, 'result': json.dumps(reply, ensure_ascii=False)}))
+elif stage == 'develop' and intent.startswith('revise-e2e truncated'):
     prefix = '{"spec":{"source":"TRUNCATED_ANSWER_'
     if '输出被截断了。' not in prompt:
         print(json.dumps({'type': 'result', 'result': prefix + 'x' * 70000 + '"}}'}))
@@ -425,6 +446,7 @@ def main():
         env["RTUNNEL_PLUGIN_DIR"] = os.path.join(TMP, "plugins")
         env["RTUNNEL_PLUGIN_STATE"] = os.path.join(TMP, "plugins", "plugins.json")
         env["FAKE_CLI_LOG"] = cli_log
+        env["CODEBUDDY_CONFIG_DIR"] = os.path.join(TMP, "codebuddy")
         env["IDE_FAKE_TYPE"] = ptype
         env["IDE_FAKE_CAT"] = pcat
         env["IDE_STORAGE_REFERENCE_SOURCE"] = os.path.join(
@@ -1136,6 +1158,84 @@ def main():
         st, js = adm.raw("GET", "/api/v1/plugin-ide/projects/%s/pipeline?page=1&page_size=10" % pid_pub)
         check("pipeline list", st == 200 and ((js or {}).get("data") or {}).get("total", 0) >= 1,
               (st, str(js)[:260]))
+
+        # 插件评论 → 原项目/会话 → 候选包 → 回链。测试数据留在独立 Relay。
+        feedback_slug = "ide-e2e-feedback"
+        st, res = adm.raw("POST", "/api/v1/plugin-ide/projects", {
+            "project_name": "Feedback lifecycle", "spec": base_spec(ptype, pcat, pid=feedback_slug),
+        })
+        feedback_pid = res["data"]["id"]
+        feedback_project = f"/api/v1/plugin-ide/projects/{feedback_pid}"
+        feedback_pipe = feedback_project + "/pipeline"
+        st, res = adm.raw("POST", feedback_pipe, dict(target, intent="feedback-e2e bootstrap",
+            publish=True, publisher="e2e-dev", changelog="初始测试版本"))
+        initial = wait_pipeline(adm, res["data"]["job_id"])
+        check("feedback initial pipeline continues generation session and publishes baseline",
+              initial.get("status") == "succeeded" and
+              stage_of(initial, "develop").get("detail", {}).get("session_status") == "resumed", initial.get("error"))
+        plugin_base = f"/api/v1/plugins/agent/{feedback_slug}"
+        reviews_url = plugin_base + "/reviews"
+        st, _ = adm.raw("POST", "/api/v1/users", {
+            "username": "feedback-viewer", "password": "feedback-test-pass", "role": "viewer",
+        })
+        assert st == 200
+        viewer = Admin(relay.base)
+        st, _ = viewer.raw("POST", "/api/v1/login", {"username": "feedback-viewer", "password": "feedback-test-pass"})
+        assert st == 200
+        st, res = viewer.raw("POST", reviews_url, {"score": 3, "version": "0.1.0", "content": "UNTRUSTED-REVIEW 反馈一"})
+        check("regular reviewer can report but cannot list adoption projects",
+              st == 200 and viewer.raw("GET", plugin_base + "/feedback-projects")[0] == 403, res)
+        review = res["mine"]
+        st, res = adm.raw("GET", plugin_base + "/feedback-projects")
+        check("published plugin maps to original project and session target",
+              st == 200 and any(p["id"] == feedback_pid and p["linked"] and
+                  p.get("session_target") == {"devid": "dev1", "agent": "codebuddy"} for p in res["data"]), res)
+
+        def revision_body(review, version):
+            _, current = adm.raw("GET", feedback_project)
+            current = current["data"]
+            return dict(target, revise=True, intent="feedback-e2e owner-approved", feedback={
+                "review_id": review["id"], "updated_ms": review["updated_ms"],
+                "base_version": current["spec"]["plugin"]["version"],
+                "project_updated_ms": current["updated_ms"], "fix_version": version,
+            })
+
+        body = revision_body(review, "0.1.1")
+        st, res = viewer.raw("POST", feedback_pipe, body)
+        check("reviewer cannot trigger an agent", st == 403, res)
+        stale = dict(body, feedback=dict(body["feedback"], project_updated_ms=1))
+        st, res = adm.raw("POST", feedback_pipe, stale)
+        check("feedback does not adopt against stale source baseline", st == 409, res)
+        st, res = adm.raw("POST", feedback_pipe, body)
+        assert st == 200, res
+        jid = res["data"]["job_id"]
+        fixed = wait_pipeline(adm, jid)
+        check("feedback pipeline resumes original session and produces a change and candidate",
+              fixed.get("status") == "succeeded" and stage_of(fixed, "develop").get("detail", {}).get("session_status") == "resumed"
+              and stage_of(fixed, "develop").get("detail", {}).get("changes")
+              and stage_of(fixed, "package").get("detail", {}).get("version") == "0.1.1", fixed.get("error"))
+        before = viewer.ok("GET", reviews_url + "?review_id=" + str(review["id"]))["items"][0]["iteration"]
+        check("candidate is not reported as published", before["job_id"] == jid and "fixed_version" not in before, before)
+        pub = f"/api/v1/plugin-ide/pipeline/{jid}/feedback-publish"
+        st, res = adm.raw("POST", pub, {"changelog": "修复反馈一"})
+        check("repair publication requires issue-specific acceptance", st == 400, res)
+        st, res = adm.raw("POST", pub, {"changelog": "修复反馈一", "verification": "安装候选并检查 about 输出"})
+        check("explicit feedback publication accepts the job-bound candidate", st == 200 and res.get("state") == "published", res)
+        after = viewer.ok("GET", reviews_url)["items"][0]["iteration"]
+        check("original commenter sees published repair version", after.get("fixed_version") == "0.1.1", after)
+        st, res = adm.raw("POST", pub, {"changelog": "二次提交", "verification": "回归"})
+        check("published feedback candidate cannot be submitted twice", st == 409, res)
+
+        for filename in Path(env["CODEBUDDY_CONFIG_DIR"]).glob("projects/fixture/feedback-*.jsonl"):
+            filename.unlink()
+        st, res = viewer.raw("POST", reviews_url, {"score": 3, "version": "0.1.1", "content": "UNTRUSTED-REVIEW 反馈二"})
+        assert st == 200, res
+        st, res = adm.raw("POST", feedback_pipe, revision_body(res["mine"], "0.1.2"))
+        assert st == 200, res
+        fallback = wait_pipeline(adm, res["data"]["job_id"])
+        check("missing session is reported as fallback and candidate still builds from saved source",
+              fallback.get("status") == "succeeded" and
+              stage_of(fallback, "develop").get("detail", {}).get("session_status") == "fallback", fallback.get("error"))
 
         # 9) 审计
         st, js = adm.raw("GET", "/api/v1/audit?limit=1000")

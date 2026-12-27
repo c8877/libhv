@@ -9,6 +9,7 @@
 #include "plugins/plugin_ide_pipeline.hpp"
 #include "plugins/plugin_ide_prompts.hpp"
 #include "plugins/plugin_publish.hpp"
+#include "plugins/plugin_meta.hpp"
 #include "core/hash_util.hpp"
 #include "common/fs_util.hpp"
 #include "plugins/plugin_repo.hpp"
@@ -16,6 +17,7 @@
 
 #include "cpputil/json.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -1784,7 +1786,7 @@ void handleProjectPublish(const AdminDeps& d, const HttpContextPtr& ctx) {
     json cresp;
     int cstatus = 200;
     std::string cerr2;
-    bool cok = pluginpublish::commitCore(d, a, creq, cresp, cstatus, cerr2);
+    bool cok = pluginpublish::commitCore(d, a, creq, cresp, cstatus, cerr2, id);
     if (!cok) {
         std::string msg = cerr2;
         if (cresp.is_object() && cresp.contains("error") && cresp["error"].is_string())
@@ -1931,6 +1933,65 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiBad(ctx, "续开发需要已保存的源码和本次修改需求");
         return;
     }
+    json feedback;
+    if (req.contains("feedback")) {
+        if (!revise || !req["feedback"].is_object()) {
+            apiBad(ctx, "只有续开发可以采纳评论");
+            return;
+        }
+        const auto& input = req["feedback"];
+        const std::string kind = js(p, "kind"), plugin = js(p, "plugin_id");
+        const long long rid = reqInt(input, "review_id", 0);
+        const std::string version = reqStr(input, "fix_version");
+        if (rid <= 0 || !pluginrepo::validVersion(version) ||
+            !pluginplatform::validSemver(version)) {
+            apiBad(ctx, "需要有效的评论和修复版本");
+            return;
+        }
+        const bool manage = canManageAll(d, a);
+        long long developer = 0;
+        bool exists = false;
+        std::string err, role, latest;
+        if (!d.db->pluginProfileOwner(kind, plugin, developer, exists) ||
+            !d.db->pluginVersionMaxPublished(kind, plugin, latest)) {
+            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取插件归属或版本失败");
+            return;
+        }
+        if (!exists || (!manage && (developer <= 0 ||
+            !d.db->pluginDevMemberRole(developer, a.id, role, err) || role.empty()))) {
+            apiError(ctx, HTTP_STATUS_FORBIDDEN, "只能采纳所属插件的反馈");
+            return;
+        }
+        if (latest.empty() || pluginplatform::compareSemver(version, latest) <= 0) {
+            apiBad(ctx, latest.empty() ? "只能迭代已有发布版本的插件" : "修复版本必须大于 " + latest);
+            return;
+        }
+        json projects;
+        if (!d.db->pluginIdeFeedbackProjects(kind, plugin, manage ? 0 : a.id, a.id, a.token_id, projects) ||
+            !d.db->pluginIdeFeedbackReview(kind, plugin, rid, feedback)) {
+            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取反馈或关联项目失败");
+            return;
+        }
+        if (std::none_of(projects.begin(), projects.end(), [&](const json& r) { return reqInt(r, "id", 0) == id; })) {
+            apiError(ctx, HTTP_STATUS_CONFLICT, "请选择该插件关联的可续开发项目");
+            return;
+        }
+        if (!feedback.is_object() || ideAiTrim(js(feedback, "content")).empty() ||
+            reqInt(feedback, "updated_ms", 0) != reqInt(input, "updated_ms", -1)) {
+            apiError(ctx, HTTP_STATUS_CONFLICT, "评论已变更、被隐藏或没有反馈内容，请刷新重试");
+            return;
+        }
+        const auto& spec = p.at("spec");
+        const auto base_version = js(spec.value("plugin", json::object()), "version");
+        if (reqStr(input, "base_version") != base_version ||
+            reqInt(input, "project_updated_ms", -1) != reqInt(p, "updated_ms", 0)) {
+            apiError(ctx, HTTP_STATUS_CONFLICT, "项目基线已变更，请重新打开该反馈");
+            return;
+        }
+        feedback.update(json{{"kind", kind}, {"plugin_id", plugin}, {"review_id", rid},
+                             {"fix_version", version}, {"base_version", base_version},
+                             {"spec_sha256", rtutil::sha256Hex(spec.dump())}});
+    }
     bool has_publish = false, has_deploy = false;
     for (const auto& s : stages) {
         if (s == "publish") has_publish = true;
@@ -1960,6 +2021,14 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
     opts["model"] = js(target, "model");
     opts["mode"] = js(target, "mode");
     opts["permission_mode"] = js(target, "permission_mode");
+    if (feedback.is_object()) {
+        const auto provider = js(target, "agent");
+        if (provider != "codebuddy" && provider != "kimi" && provider != "deepseek") {
+            apiBad(ctx, "反馈迭代要求可用的 CodeBuddy、Kimi 或 DeepSeek 编程 Agent");
+            return;
+        }
+        opts["permission_mode"] = provider == "deepseek" ? "read-only" : "plan";
+    }
     if (req.contains("arch") && req["arch"].is_string()) opts["arch"] = req["arch"];
     opts["publish"] = has_publish;
     opts["deploy"] = has_deploy;
@@ -1974,6 +2043,7 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (req.contains("max_fix")) opts["max_fix"] = reqInt(req, "max_fix", 2);
     opts["verify_ai"] = reqBool(req, "verify_ai", false);
     if (revise) opts["revise"] = true;
+    if (feedback.is_object()) opts["feedback"] = feedback;
     if (req.contains("kind_hint") && req["kind_hint"].is_string())
         opts["kind_hint"] = req["kind_hint"];
     if (target.contains("timeout_ms")) opts["timeout_ms"] = reqInt(target, "timeout_ms", 1800000);
@@ -1981,7 +2051,8 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
     std::string jerr;
     if (!pluginidepipeline::start(d, a, actor_label, id, opts, intent, stages, opts, job_id,
                                   jerr)) {
-        if (jerr == "项目有进行中的开发任务" || jerr == "盲测项目不允许再次开发")
+        if (jerr == "项目有进行中的开发任务" || jerr == "盲测项目不允许再次开发" ||
+            jerr == "该反馈已有进行中的迭代" || jerr == "该反馈已有提交或发布的修复")
             apiError(ctx, HTTP_STATUS_CONFLICT, jerr);
         else if (jerr == "项目不存在") apiNotFound(ctx, jerr);
         else
@@ -2160,6 +2231,32 @@ void handlePipelineArtifact(const AdminDeps& d, const HttpContextPtr& ctx) {
     ctx->send(bytes);
 }
 
+void handleFeedbackPublish(const AdminDeps& d, const HttpContextPtr& ctx) {
+    const auto actor = currentActorSnapshot();
+    json job;
+    if (!loadJobAllowed(d, actor, ctx, job)) return;
+    const auto req = reqBodyObj(ctx);
+    const std::string verification = ideAiTrim(reqStr(req, "verification"));
+    const std::string changelog = ideAiTrim(reqStr(req, "changelog"));
+    if (verification.empty() || verification.size() > 4000 || changelog.empty() || changelog.size() > 4000) {
+        apiBad(ctx, "请填写已执行的问题回归及结果、更新说明（各最多 4000 字节）");
+        return;
+    }
+    int status = 200;
+    std::string err;
+    json result;
+    if (!pluginidepipeline::publishFeedbackArtifact(d, actor, job, verification, changelog, result, status, err)) {
+        apiError(ctx, status, err.empty() ? "提交修复版本失败" : err);
+        return;
+    }
+    const auto pid = reqInt(job, "project_id", 0), jid = reqInt(job, "id", 0);
+    recordIdeEvent(d, pid, actor.username, "backend", "project.publish", "提交反馈修复版本", 4,
+                   json{{"job_id", jid}, {"state", js(result, "state")}, {"verification", verification},
+                        {"version", js(result.value("data", json::object()), "version")}}, json());
+    writeAudit(d, actor.username, "plugin.ide.feedback.publish", "project=" + std::to_string(pid) + " job=" + std::to_string(jid));
+    apiJson(ctx, result);
+}
+
 void handlePipelineAll(const AdminDeps& d, const HttpContextPtr& ctx) {
     AdminActor a = currentActorSnapshot();
     std::string status = ctx->param("status");
@@ -2213,6 +2310,13 @@ void handlePipelineGet(const AdminDeps& d, const HttpContextPtr& ctx) {
     AdminActor a = currentActorSnapshot();
     json job;
     if (!loadJobAllowed(d, a, ctx, job)) return;
+    std::string state;
+    if (job.at("target").contains("feedback") &&
+        !d.db->pluginIdeFeedbackRelease(reqInt(job, "id", 0), state)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取反馈发布状态失败");
+        return;
+    }
+    if (!state.empty()) job["feedback_release"] = state;
     apiJson(ctx, json{{"ok", true}, {"data", job}});
 }
 
@@ -2308,6 +2412,8 @@ void AdminServer::registerPluginIdeRoutes() {
             ::handlePipelineList);
     onRoute(d, "plugin.publish|plugin.write", "POST", "/api/v1/plugin-ide/evaluations",
             ::handleEvaluationStart);
+    onRoute(d, "plugin.publish|plugin.write", "POST", "/api/v1/plugin-ide/pipeline/:job_id/feedback-publish",
+            ::handleFeedbackPublish);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/pipeline/:job_id/artifact",
             ::handlePipelineArtifact);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/pipeline",

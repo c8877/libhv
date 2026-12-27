@@ -6,9 +6,12 @@
 #include "device/plugin_perm.hpp"
 #include "common/logging.hpp"
 #include "core/hash_util.hpp"
+#include "agent/ota_pkg.hpp"
+#include "common/gzip_util.hpp"
 #include "plugins/plugin_ide.hpp"
 #include "plugins/plugin_ide_ai.hpp"
 #include "plugins/plugin_ide_compile.hpp"
+#include "plugins/plugin_ide_history.hpp"
 #include "plugins/plugin_ide_mode.hpp"
 #include "plugins/plugin_ide_prompts.hpp"
 #include "plugins/plugin_ide_evaluation.hpp"
@@ -319,6 +322,83 @@ bool readArtifact(const AdminDeps& d, const json& job, std::string& filename,
     return false;
 }
 
+bool publishFeedbackArtifact(const AdminDeps& d, const AdminActor& actor, const json& job,
+                             const std::string& verification, const std::string& changelog,
+                             json& result, int& status, std::string& err) {
+    status = 409;
+    const auto feedback = job.at("target").value("feedback", json::object());
+    if (feedback.empty() || jstr(job, "status") != "succeeded") {
+        err = "只能提交已通过流水线的反馈迭代候选包";
+        return false;
+    }
+    std::string filename, hash, bytes;
+    if (!readArtifact(d, job, filename, hash, bytes, err)) {
+        if (err.empty()) err = "反馈迭代没有可用候选包";
+        return false;
+    }
+    static std::mutex feedback_publish_mu;
+    std::lock_guard<std::mutex> lock(feedback_publish_mu);
+    const auto kind = jstr(feedback, "kind"), id = jstr(feedback, "plugin_id"), version = jstr(feedback, "fix_version");
+    json reviews;
+    if (!d.db->pluginIdeFeedbackReview(kind, id, jint(feedback, "review_id"), reviews)) {
+        status = 500;
+        err = "无法读取原反馈";
+        return false;
+    }
+    if (jint(reviews, "updated_ms") != jint(feedback, "updated_ms")) {
+        err = "原评论已变更或隐藏，请对当前反馈重新确认";
+        return false;
+    }
+    std::string review_json;
+    if (!d.db->pluginReviewsList(kind, id, 1, 1, false, actor.id, review_json, jint(feedback, "review_id"))) {
+        status = 500;
+        err = "无法读取反馈修复状态";
+        return false;
+    }
+    const auto review_data = json::parse(review_json, nullptr, false);
+    const auto items = review_data.value("items", json::array());
+    if (items.empty() || jint(items.front(), "updated_ms") != jint(feedback, "updated_ms")) {
+        err = "原评论已变更，请重新确认";
+        return false;
+    }
+    const auto iteration = items.front().value("iteration", json::object());
+    if (jint(iteration, "job_id") != jint(job, "id") || jstr(iteration, "release_state") == "pending" ||
+        iteration.contains("fixed_version")) {
+        err = "只能提交该反馈的最新候选包，且未提交审核或发布";
+        return false;
+    }
+    json package;
+    for (const auto& rec : job.at("stages"))
+        if (jstr(rec, "name") == "package") package = rec.at("detail");
+    const auto arch = jstr(package, "arch"), name = "lib" + id + ".so";
+    std::string incoming = "plugins/_incoming/" + kind + "/" + AdminDb::randomHex(8), dir;
+    if (!d.cfg || d.cfg->file_dir.empty() || !adminRepoPath(d.cfg->file_dir, incoming, dir) || !rtfs::mkdirs(dir, 0700)) {
+        status = 500;
+        err = "无法创建发布暂存目录";
+        return false;
+    }
+    struct Cleanup { std::string path; ~Cleanup() { rtfs::removeTree(path); } } cleanup{dir};
+    std::string tar, meta_text, doc, so;
+    if (!gzipDecompress(bytes.data(), bytes.size(), tar, 40 * 1024 * 1024) || !rtopkg::isTar(tar) ||
+        !rtopkg::extract(tar, dir, err) || !readFileBytes(dir + "/plugin.json", meta_text) ||
+        !readFileBytes(dir + "/README.md", doc) || !readFileBytes(dir + "/" + name, so) ||
+        rtutil::sha256Hex(so) != jstr(package, "so_sha256")) {
+        err = "候选制品解包或校验失败";
+        return false;
+    }
+    json meta = json::parse(meta_text, nullptr, false);
+    if (!meta.is_object() || jstr(meta, "version") != version || jstr(meta, "id") != id) {
+        err = "候选制品与反馈版本不一致";
+        return false;
+    }
+    const json req{{"kind", kind}, {"id", id}, {"version", version}, {"arch", arch},
+                   {"dir", incoming}, {"name", name}, {"doc", doc}, {"meta", meta},
+                   {"label", jstr(meta, "name", id)}, {"description", jstr(meta, "description")},
+                   {"changelog", changelog}};
+    return pluginpublish::commitCore(d, actor, req, result, status, err, jint(job, "project_id"),
+                                    jint(job, "id"), verification);
+}
+
 bool resolveStages(const json& req, const std::string& kind, const std::string& plugin_id,
                    std::vector<std::string>& out_stages, std::string& err) {
     (void)kind;
@@ -386,6 +466,7 @@ bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor
     json detail{{"job_id", id}, {"stages", stages}, {"revise", jbool(norm_opts, "revise", false)},
                 {"mode", jstr(norm_opts, "mode")}, {"permission_mode", jstr(norm_opts, "permission_mode")}};
     if (job_target_json.contains("evaluation")) detail["evaluation"] = job_target_json.at("evaluation");
+    if (norm_opts.contains("feedback")) detail["feedback"] = norm_opts.at("feedback");
     appendEvent(d, project_id, actor_label.empty() ? actor.username : actor_label,
                 "backend", "pipeline.start", "排队智能开发流水线", 0, detail);
     job_id = id;
@@ -423,6 +504,17 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
     auto& calls = state["calls"];
     auto& compiles = state["compiles"];
     const bool blind = job.at("target").contains("evaluation");
+    const json feedback = opts.value("feedback", json::object());
+    const bool from_feedback = !feedback.empty();
+    const std::string devid = jstr(opts, "devid"), agent = jstr(opts, "agent");
+    const bool track_session = !blind && (name == "generate" || name == "develop") &&
+                               (agent == "deepseek" || agent == "codebuddy" || agent == "kimi");
+    std::string session, session_status;
+    auto saveSession = [&]() {
+        if (session.empty() || dd.db->pluginIdeSessionSet(project_id, act.id, act.token_id, devid, agent, session)) return true;
+        err = "保存编程会话关联失败";
+        return false;
+    };
     auto complete = [&](pluginideai::Input& in, pluginideai::Output& out) {
         in.blind = blind;
         if (blind) {
@@ -433,12 +525,22 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             in.prompt_snapshot.name = jstr(snap, "name");
             in.prompt_snapshot.content = jstr(snap, "content");
         }
+        if (track_session && (name == "develop" || !calls.empty()) &&
+            !dd.db->pluginIdeSessionGet(project_id, act.id, act.token_id, devid, agent, session)) {
+            out.error = "读取项目编程会话失败";
+            return false;
+        }
         in.device_complete = [&](const json& messages, int timeout, json& doc, std::string& error) {
             if (call_index < calls.size()) {
                 const auto& result = calls.at(call_index++);
                 error = jstr(result, "error");
                 if (!error.empty()) return false;
                 doc = result.at("doc");
+                if (track_session) {
+                    session = jstr(result, "session_id");
+                    if (session_status.empty() || jstr(result, "session_status") == "fallback")
+                        session_status = jstr(result, "session_status");
+                }
                 return true;
             }
             state["remote"] = json{{"request_id", jstr(state, "nonce") + "-" +
@@ -451,6 +553,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                                                    {"permission_mode", jstr(opts, "permission_mode")},
                                                    {"timeout_ms", timeout}}},
                                    {"submit_until", nowMs() + 120000}};
+            if (track_session && !session.empty()) state["remote"]["params"]["session_id"] = session;
             throw PendingDeviceCall{};
         };
         return pluginideai::call(dd, in, out);
@@ -504,6 +607,8 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                             json{{"error", serr}, {"job_id", id}, {"prompt_id", out.prompt_id}});
                 return false;
             }
+            if (!saveSession()) { serr = err; return false; }
+            if (!blind) detail_out["session_status"] = track_session ? session_status : "unsupported";
             spec = out.spec;
             std::string save_err;
             if (!saveSpec(dd, project_id, spec, save_err)) {
@@ -595,6 +700,10 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                                   ? norm["source"].get<std::string>()
                                   : std::string();
             const bool revise = jbool(opts, "revise", false);
+            if (from_feedback && rtutil::sha256Hex(spec.dump()) != jstr(feedback, "spec_sha256")) {
+                serr = "项目基线已变更，未应用反馈；请重新确认基线";
+                return false;
+            }
             if (revise && src.empty()) {
                 serr = "已保存的源码为空，无法续开发";
                 return false;
@@ -633,6 +742,9 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             in.mode = "develop";
             in.revise = revise;
             in.intent = intent.empty() ? std::string("按需求实现完整的插件源码，替换所有占位实现") : intent;
+            if (from_feedback)
+                in.intent = "本轮仅按维护者确认的需求修改；以 current_spec 为准，原会话中较旧的源码只作历史参考。"
+                            "版本由平台更新。只返回 JSON，不执行工具或写入工作目录。\n" + in.intent;
             in.kind_hint = jstr(spec, "kind", "agent");
             in.current = norm;
             in.plugin_id = jstr(norm["plugin"], "id");
@@ -645,6 +757,12 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                             json{{"error", serr}, {"job_id", id}, {"prompt_id", out.prompt_id}});
                 return false;
             }
+            if (from_feedback) {
+                out.spec["plugin"]["version"] = jstr(feedback, "fix_version");
+                detail_out["changes"] = pluginide::diffJson(spec, out.spec);
+            }
+            if (!saveSession()) { serr = err; return false; }
+            if (!blind) detail_out["session_status"] = track_session ? session_status : "unsupported";
             spec = out.spec;
             std::string save_err;
             if (!saveSpec(dd, project_id, spec, save_err)) {
@@ -908,13 +1026,13 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             std::string so;
             if (!loadSoBytes(dd, project_id, norm, arch, so, serr)) return false;
             const std::string so_sha = rtutil::sha256Hex(so);
-            if (blind) {
+            if (blind || from_feedback) {
                 std::string compiled_sha;
                 for (const auto& rec : state.at("stages_result"))
                     if (jstr(rec, "name") == "compile" && jstr(rec, "status") == "succeeded")
                         compiled_sha = jstr(rec.at("detail"), "sha256");
                 if (compiled_sha != so_sha) {
-                    serr = "编译产物与当前评测作业不一致";
+                    serr = "编译产物与当前作业不一致";
                     return false;
                 }
             }
@@ -951,6 +1069,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             detail_out["arch"] = arch;
             detail_out["version"] = version;
             detail_out["so_sha256"] = so_sha;
+            if (from_feedback) detail_out["review_id"] = jint(feedback, "review_id");
             appendEvent(dd, project_id, act.username, "backend", "project.package",
                         "打包插件包", 3,
                         json{{"job_id", id}, {"file", filename}, {"sha256", sha},
@@ -1019,7 +1138,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             std::string cerr;
             std::string who = act.username.empty() ? std::string("plugin-ide") : act.username;
             AdminActor actor_copy = act;
-            bool cok = pluginpublish::commitCore(dd, actor_copy, creq, cresp, cstatus, cerr);
+            bool cok = pluginpublish::commitCore(dd, actor_copy, creq, cresp, cstatus, cerr, project_id);
             if (!cok) {
                 std::string msg = cerr;
                 if (cresp.is_object() && cresp.contains("error") && cresp["error"].is_string())
@@ -1229,7 +1348,15 @@ json completion(const json& snap, const json& previous) {
     const bool truncated = jbool(snap, "truncated");
     if (trimStr(text).empty() && !truncated) return json{{"error", "设备编程任务未返回内容"}};
     const std::string model = jstr(snap, "model");
-    return json{{"doc", json{{"model", model.empty() ? jstr(previous, "model") : model},
+    const std::string requested = jstr(previous, "session_id");
+    std::string session = jstr(snap, "session_id");
+    if (session.size() > 96 || session.find_first_not_of(
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos) session.clear();
+    if (!requested.empty() && session != requested)
+        return json{{"error", "设备未确认续接项目原会话"}};
+    const char* session_status = jbool(previous, "ide_session_fallback") ? "fallback" :
+                                 !requested.empty() ? "resumed" : !session.empty() ? "new" : "unavailable";
+    return json{{"session_id", session}, {"session_status", session_status}, {"doc", json{{"model", model.empty() ? jstr(previous, "model") : model},
                               {"choices", json::array({json{{"finish_reason", truncated ? "length" : "stop"},
                                  {"message", json{{"content", text}}}}})}}}};
 }
@@ -1335,6 +1462,18 @@ void tickJob(const AdminDeps& d, long long now, long long id, Pending& requests,
                     if (op == "job_cancel" && missing) finish("cancelled", "设备上没有待取消的任务");
                     else if (op == "job_get" && missing) finish("cancelled", "设备任务已结束或丢失");
                     else { remote["next_ms"] = now + 1000; persist(); }
+                } else if (op == "job_start" && remote.at("params").contains("session_id") &&
+                           (error.find("会话不存在或已删除") != std::string::npos ||
+                            error.find("会话文件不存在") != std::string::npos ||
+                            error.find("历史会话记录的工作目录不存在") != std::string::npos)) {
+                    // 设备在创建作业前已确认会话不可用；工作目录错误之外的配置/传输故障不换会话。
+                    remote["params"].erase("session_id");
+                    remote["params"]["ide_session_fallback"] = true;
+                    remote["request_id"] = jstr(remote, "request_id") + "-new";
+                    remote["submit_until"] = now + 120000;
+                    remote["next_ms"] = now;
+                    remote["submitted"] = false;
+                    persist(json{{"phase", "session_fallback"}});
                 } else if (op == "job_start" && error.find("任务已达上限") != std::string::npos) {
                     remote["next_ms"] = now + 3000;
                     persist(json{{"phase", "waiting_capacity"}});

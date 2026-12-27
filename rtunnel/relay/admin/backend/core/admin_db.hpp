@@ -633,7 +633,9 @@ public:
                            const nlohmann::json& meta, const std::string& changelog,
                            const std::string& sha256, const std::string& pkg_sha256,
                            const std::string& signature, long long size, long long pkg_size,
-                           long long submitted_by, long long developer_id, std::string& err);
+                           long long submitted_by, long long developer_id, std::string& err,
+                           long long ide_project_id = 0, long long ide_feedback_job_id = 0,
+                           const std::string& ide_verification = {});
     bool pluginVersionSetState(const std::string& kind, const std::string& id,
                                const std::string& version, const std::string& arch,
                                const std::string& new_state, long long reviewer,
@@ -648,8 +650,18 @@ public:
                                 std::string& err);
     bool pluginReviewSetStatus(const std::string& kind, const std::string& id, long long review_id,
                                const std::string& status, std::string& err);
+    bool pluginIdeFeedbackRelease(long long job_id, std::string& state);
+    bool pluginIdeFeedbackReview(const std::string& kind, const std::string& id, long long review_id,
+                                 nlohmann::json& review);
+    bool pluginIdeFeedbackProjects(const std::string& kind, const std::string& id, long long owner,
+                                   long long user, long long token, nlohmann::json& projects);
+    bool pluginIdeSessionGet(long long project, long long user, long long token, const std::string& devid,
+                             const std::string& agent, std::string& session);
+    bool pluginIdeSessionSet(long long project, long long user, long long token, const std::string& devid,
+                             const std::string& agent, const std::string& session);
     bool pluginReviewsList(const std::string& kind, const std::string& id, int page, int page_size,
-                           bool include_hidden, long long viewer_user_id, std::string& json_out);
+                           bool include_hidden, long long viewer_user_id, std::string& json_out,
+                           long long review_id = 0);
     bool pluginRecordMetric(const std::string& kind, const std::string& id, const std::string& event);
 
     bool pluginRecommendationsList(const std::string& slot, const std::string& kind, bool admin_view,

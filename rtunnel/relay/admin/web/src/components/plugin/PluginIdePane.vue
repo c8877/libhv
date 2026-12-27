@@ -40,13 +40,29 @@
     <!-- 智能开发流水线：目标配置由顶部「配置编程 Agent」按钮弹出抽屉 -->
     <el-card shadow="never" class="ide-card ide-pipeline">
       <div class="pipeline-form">
-        <el-form label-position="top" class="pipeline-el-form">
-          <el-form-item label="开发需求（用自然语言描述即可，留空则沿用当前项目已有方案）">
+        <el-alert v-if="feedbackError" type="error" :title="feedbackError" :closable="false" show-icon class="ide-ai-alert" />
+        <el-card v-if="feedbackDraft" shadow="never" class="feedback-context">
+          <template #header>采纳反馈 #{{ feedbackDraft.review.id }}</template>
+          <el-descriptions :column="isPhone ? 1 : 2" :label-width="88" border size="small">
+            <el-descriptions-item label="问题版本">{{ feedbackDraft.review.version || '未注明' }}</el-descriptions-item>
+            <el-descriptions-item label="源码基线">{{ feedbackDraft.base }} · 项目 #{{ feedbackDraft.project }}</el-descriptions-item>
+            <el-descriptions-item label="会话" :span="isPhone ? 1 : 2">{{ feedbackTargetText }}</el-descriptions-item>
+            <el-descriptions-item label="反馈原文" :span="isPhone ? 1 : 2"><div class="feedback-copy">{{ feedbackDraft.review.content }}</div></el-descriptions-item>
+          </el-descriptions>
+          <el-alert type="info" :closable="false" show-icon class="ide-ai-alert"
+                    title="反馈原文仅供查阅。只有下方经你确认的修改需求会交给编程 Agent。本任务使用只读／规划权限，不自动发布或部署。" />
+        </el-card>
+        <el-form ref="feedbackStartForm" :model="pipeline" :rules="feedbackStartRules" label-position="top" class="pipeline-el-form">
+          <el-form-item :prop="feedbackDraft ? 'intent' : undefined"
+                        :label="feedbackDraft ? '确认本次修改需求（请核对范围和验收标准）' : '开发需求（用自然语言描述即可，留空则沿用当前项目已有方案）'">
             <el-input v-model="pipeline.intent" type="textarea" :rows="2" resize="vertical"
                       placeholder="描述要开发的插件，例如：做一个 Agent 插件列出日志文件并查看最后 100 行"
                       maxlength="4000" show-word-limit />
           </el-form-item>
           <div class="pipeline-opts">
+            <el-form-item v-if="feedbackDraft" label="修复版本" prop="fix_version">
+              <el-input v-model="pipeline.fix_version" maxlength="40" placeholder="例如 1.2.1" class="w140" />
+            </el-form-item>
             <el-form-item label="目标架构">
               <el-select v-model="pipeline.arch" class="w140">
                 <el-option v-for="a in ARCHS" :key="a"
@@ -59,15 +75,15 @@
             <el-form-item label="AI 审查">
               <el-switch v-model="pipeline.verify_ai" />
             </el-form-item>
-            <el-form-item label="发布到插件中心">
+            <el-form-item v-if="!feedbackDraft" label="发布到插件中心">
               <el-switch v-model="pipeline.publish" :disabled="!canWrite" />
             </el-form-item>
-            <el-form-item label="部署到设备">
+            <el-form-item v-if="!feedbackDraft" label="部署到设备">
               <el-switch v-model="pipeline.deploy" :disabled="!canWrite"
                          @change="onPipelineDeployChange" />
             </el-form-item>
           </div>
-          <div v-if="pipeline.publish || pipeline.deploy" class="pipeline-opts">
+          <div v-if="!feedbackDraft && (pipeline.publish || pipeline.deploy)" class="pipeline-opts">
             <el-form-item v-if="pipeline.publish" label="发布者（可选）">
               <el-input v-model="pipeline.publisher" clearable placeholder="默认使用插件元数据 publisher"
                         class="w220" />
@@ -87,23 +103,27 @@
         </el-form>
         <div class="ide-ai-actions">
           <el-button @click="openPipelineTasks">开发任务</el-button>
-          <el-button type="primary" :loading="pipeline.starting" :disabled="!canWrite || pipelineBusyForProject"
+          <el-button v-if="!feedbackDraft" type="primary" :loading="pipeline.starting" :disabled="!canWrite || pipelineBusyForProject"
                      @click="startPipeline()">启动智能开发</el-button>
           <el-button v-if="projectId && form.sourceCode.trim() && !replay.active"
                      :loading="pipeline.starting" :disabled="!canWrite || pipelineBusyForProject"
-                     @click="startPipeline(true)">续开发当前源码</el-button>
+                     :type="feedbackDraft ? 'primary' : 'default'"
+                     @click="startPipeline(true)">{{ feedbackDraft ? '确认采纳并启动迭代' : '续开发当前源码' }}</el-button>
+          <el-button v-if="feedbackDraft" @click="clearFeedbackDraft">退出反馈确认</el-button>
           <el-button :disabled="!pipeline.job" :loading="pipeline.polling"
                      @click="pollPipeline(true)">刷新进度</el-button>
           <el-button v-if="pipeline.running && canWrite" type="danger" plain :loading="pipeline.cancelling"
                      :disabled="!!pipeline.job?.cancel_requested"
                      @click="cancelPipeline">取消任务</el-button>
-          <span class="muted">{{ projectId && form.sourceCode.trim()
+          <span v-if="!feedbackDraft" class="muted">{{ projectId && form.sourceCode.trim()
             ? '续开发以已保存源码为准。修改草稿后请先保存；产物不会自动发布或部署。'
             : '只需填写需求即可启动；刷新后可从开发任务列表继续查看进度。' }}</span>
         </div>
         <el-alert v-if="pipeline.error" type="error" :title="pipeline.error" show-icon
                   class="ide-ai-alert" @close="pipeline.error = ''" />
         <div v-if="pipeline.job" class="pipeline-job">
+          <el-alert v-if="jobFeedback" type="info" :closable="false" show-icon class="ide-ai-alert"
+                    :title="'反馈 #' + jobFeedback.review_id + ' · 问题版本 ' + (jobFeedback.reported_version || '未注明') + ' · 修复版本 ' + jobFeedback.fix_version" />
           <el-descriptions :column="isPhone ? 1 : 3" border size="small" class="preview-desc">
             <el-descriptions-item label="作业">#{{ pipeline.job.id }} · 项目 #{{ pipeline.job.project_id }}</el-descriptions-item>
             <el-descriptions-item label="状态">
@@ -169,6 +189,17 @@
               </template>
             </el-table-column>
           </el-table>
+          <div v-if="feedbackChanges.length" class="pipeline-result">
+            <div class="ide-sec-title">修改摘要</div>
+            <el-collapse>
+              <el-collapse-item v-for="(d, i) in feedbackChanges" :key="d.path + i" :title="d.path || '规格'" :name="i">
+                <el-descriptions :column="1" border size="small">
+                  <el-descriptions-item v-if="d.before !== undefined" label="原内容"><div class="feedback-copy mono">{{ d.before }}</div></el-descriptions-item>
+                  <el-descriptions-item v-if="d.after !== undefined" label="新内容"><div class="feedback-copy mono">{{ d.after }}</div></el-descriptions-item>
+                </el-descriptions>
+              </el-collapse-item>
+            </el-collapse>
+          </div>
           <div v-if="pipelineResult.length" class="pipeline-result">
             <div class="ide-sec-title">产物与发布部署结果</div>
             <el-descriptions :column="isPhone ? 1 : 2" border size="small">
@@ -177,9 +208,32 @@
               </el-descriptions-item>
             </el-descriptions>
           </div>
+          <div v-if="jobFeedback && pipeline.job.status === 'succeeded'" class="ide-ai-actions">
+            <el-button @click="downloadFeedbackPackage">下载候选包</el-button>
+            <el-tag v-if="pipeline.job.feedback_release" size="small">{{ ({ published: '修复已发布', pending: '修复待审核', rejected: '修复已驳回', unlisted: '修复版本已下架', deprecated: '修复版本已废弃' })[pipeline.job.feedback_release] }}</el-tag>
+            <el-button v-if="canWrite && !pipeline.job.feedback_release && releasedJob !== pipeline.job.id" type="primary"
+                       @click="feedbackPublish.open = true">确认回归并提交修复版本</el-button>
+            <el-button link type="primary" @click="goToFeedback">返回插件评论</el-button>
+          </div>
         </div>
       </div>
     </el-card>
+
+    <el-dialog v-model="feedbackPublish.open" title="提交反馈修复版本" :width="isPhone ? 'calc(100% - 24px)' : '560px'">
+      <el-alert type="warning" :closable="false" show-icon title="流水线完成不代表用户问题已复现并修复。请先使用该候选包执行针对性回归。" />
+      <el-form ref="feedbackPublishForm" :model="feedbackPublish" :rules="feedbackPublishRules" label-position="top" class="feedback-context">
+        <el-form-item label="已执行的回归步骤和结果" prop="verification">
+          <el-input v-model="feedbackPublish.verification" type="textarea" :rows="3" maxlength="1600" show-word-limit />
+        </el-form-item>
+        <el-form-item label="版本更新说明" prop="changelog">
+          <el-input v-model="feedbackPublish.changelog" type="textarea" :rows="2" maxlength="1600" show-word-limit />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="feedbackPublish.open = false">取消</el-button>
+        <el-button type="primary" :loading="feedbackPublish.busy" @click="submitFeedbackRelease">确认提交</el-button>
+      </template>
+    </el-dialog>
 
     <el-drawer v-model="pipeline.tasksOpen" title="智能开发任务" :size="isPhone ? '100%' : '920px'">
       <div class="pipeline-opts task-toolbar">
@@ -1384,6 +1438,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useRoute, useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
 import { timeShort as fmtTime } from '@/shared/utils.js'
 import { auth, can } from '@/shared/store.js'
@@ -1392,6 +1447,8 @@ import { enabledCategories, enabledTypes, loadTaxonomy, taxonomy } from '@/share
 import AsyncState from '@/components/AsyncState.vue'
 import { useVisiblePoll } from '@/shared/useVisiblePoll.js'
 
+const route = useRoute()
+const router = useRouter()
 const STEPS = ['宿主与元数据', '需求分析', '功能建模 ops', '界面建模', '生成与下载']
 // 手机宽度下五步标题挤一行会逐字折行，用短标题
 const STEP_SHORT = ['元数据', '需求', 'ops', '界面', '生成']
@@ -1730,6 +1787,8 @@ function stageDetailLines(row) {
   if (Array.isArray(d.ai_issues) && d.ai_issues.length) {
     out.push('AI 审查：' + d.ai_issues.map((x) => (x.severity || '') + ':' + (x.message || '')).join('；').slice(0, 300))
   }
+  if (d.session_status) out.push('编程会话：' + ({ resumed: '已续接原会话', fallback: '原会话失效，已新建会话',
+    new: '已新建会话', unavailable: '设备未返回会话标识', unsupported: '该 Agent 不支持续接' })[d.session_status])
   if (d.ai_verify_error) out.push('AI 审查失败：' + d.ai_verify_error)
   if (d.arch) out.push('架构：' + d.arch)
   if (d.size !== undefined) out.push('大小：' + fmtBytes(d.size))
@@ -1744,12 +1803,68 @@ function stageDetailLines(row) {
   return out
 }
 const pipeline = reactive({
-  intent: '', arch: 'all', max_fix: 2, verify_ai: false, publish: false, deploy: false,
+  intent: '', fix_version: '', arch: 'all', max_fix: 2, verify_ai: false, publish: false, deploy: false,
   publisher: '', changelog: '', deploy_devids: [],
   starting: false, running: false, polling: false, cancelling: false, error: '', job: null, syncedJobId: 0,
   tasksOpen: false, tasksLoading: false, tasksError: '', tasks: [], tasksTotal: 0, tasksPage: 1, tasksPageSize: 10,
   taskStatus: '', taskDevid: '',
 })
+const feedbackDraft = ref(null)
+const feedbackError = ref('')
+const feedbackStartForm = ref(null)
+const feedbackPublishForm = ref(null)
+const feedbackPublish = reactive({ open: false, busy: false, verification: '', changelog: '' })
+const releasedJob = ref(0)
+const feedbackStartRules = {
+  intent: [{ required: true, whitespace: true, message: '请确认本次修改需求', trigger: 'blur' }],
+  fix_version: [{ required: true, pattern: /^[0-9]+[.][0-9]+[.][0-9]+([-+][0-9A-Za-z.+-]+)?$/,
+    message: '请输入有效版本号，例如 1.2.1', trigger: 'blur' }],
+}
+const feedbackPublishRules = {
+  verification: [{ required: true, whitespace: true, message: '请记录已执行的回归及结果', trigger: 'blur' }],
+  changelog: [{ required: true, whitespace: true, message: '请填写更新说明', trigger: 'blur' }],
+}
+const jobFeedback = computed(() => pipeline.job?.target?.feedback)
+const feedbackChanges = computed(() => jobFeedback.value ?
+  pipelineStages.value.find(s => s.name === 'develop')?.detail?.changes?.slice(0, 20) || [] : [])
+const feedbackTargetText = computed(() => {
+  const target = feedbackDraft.value?.target
+  if (!target) return '没有可用的已绑定会话，将基于已保存源码开始新会话'
+  if (ideTarget.devid !== target.devid || ideTarget.agent !== target.agent) return '当前选择不是原 Agent；会使用当前目标已有会话或新建会话'
+  return '优先尝试续接 ' + target.agent + ' 的原会话；会话失效时基于保存的源码重新开始'
+})
+function clearFeedbackDraft() {
+  feedbackDraft.value = null
+  pipeline.intent = ''
+  pipeline.fix_version = ''
+  router.replace({ path: '/plugins', query: { view: 'develop', sub: 'ide' } })
+}
+function goToFeedback() {
+  const f = jobFeedback.value
+  if (f) router.push({ path: '/plugins/' + encodeURIComponent(f.kind) + '/' + encodeURIComponent(f.plugin_id), query: { tab: 'reviews' } })
+}
+function downloadFeedbackPackage() {
+  window.open('/api/v1/plugin-ide/pipeline/' + pipeline.job.id + '/artifact', '_blank', 'noopener')
+}
+async function submitFeedbackRelease() {
+  if (!await feedbackPublishForm.value?.validate().catch(() => false)) return
+  const jid = pipeline.job.id
+  feedbackPublish.busy = true
+  try {
+    const result = await Api.post('/api/v1/plugin-ide/pipeline/' + jid + '/feedback-publish', {
+      verification: feedbackPublish.verification, changelog: feedbackPublish.changelog,
+    })
+    if (!result?.ok) throw new Error(result?.error || '提交失败')
+    releasedJob.value = jid
+    feedbackPublish.open = false
+    ElMessage.success(result.state === 'published' ? '修复已发布，原评论已回链' : '修复已提交审核，通过后将回链原评论')
+    await pollPipeline(false)
+  } catch (e) {
+    ElMessage.error(e.message || String(e))
+  } finally {
+    feedbackPublish.busy = false
+  }
+}
 const pipelineProgress = computed(() => pipeline.job?.progress || {})
 const pipelineStages = computed(() => (pipeline.job?.stages || []).map(s => typeof s === 'string' ? { name: s } : s))
 const pipelineDone = computed(() => pipelineStages.value.filter(s => s.status === 'succeeded').length)
@@ -1757,7 +1872,7 @@ const pipelineTotal = computed(() => pipelineProgress.value.stage_count || pipel
 const pipelineStageCount = computed(() => pipelineDone.value + ' / ' + pipelineTotal.value)
 const pipelinePercent = computed(() => pipelineTotal.value ? Math.round(100 * pipelineDone.value / pipelineTotal.value) : 0)
 const pipelinePhaseText = computed(() => ({ starting: '准备中', running: '编程中', cancelling: '正在取消',
-  waiting_capacity: '等待设备空闲', done: '已结束' })[pipelineProgress.value.phase] || '等待设备响应')
+  waiting_capacity: '等待设备空闲', session_fallback: '原会话失效，准备新会话', done: '已结束' })[pipelineProgress.value.phase] || '等待设备响应')
 const pipelineBusyForProject = computed(() => pipeline.running && pipeline.job?.project_id === projectId.value)
 const pipelineJobKey = computed(() => 'plugin-ide:last-pipeline-job:' + auth.me?.id)
 const pipelineResult = computed(() => {
@@ -1963,6 +2078,7 @@ async function startPipeline(revise = false) {
     ElMessage.warning('需要 plugin.publish 或 plugin.write 权限')
     return
   }
+  if (feedbackDraft.value && (!revise || !await feedbackStartForm.value?.validate().catch(() => false))) return
   if (revise && !String(pipeline.intent || '').trim()) {
     ElMessage.warning('请填写本次续开发的需求')
     return
@@ -2013,6 +2129,10 @@ async function startPipeline(revise = false) {
       publish: !revise && (pipeline.publish || pipeline.deploy), deploy: !revise && pipeline.deploy,
     }
     if (revise) body.revise = true
+    const f = feedbackDraft.value
+    if (f) body.feedback = { review_id: f.review.id, updated_ms: f.review.updated_ms, fix_version: pipeline.fix_version.trim(),
+      base_version: f.base, project_updated_ms: f.updated }
+
     if (body.publish) {
       if (pipeline.publisher.trim()) body.publisher = pipeline.publisher.trim()
       if (pipeline.changelog.trim()) body.changelog = pipeline.changelog.trim()
@@ -2023,6 +2143,7 @@ async function startPipeline(revise = false) {
     const r = await Api.post('/api/v1/plugin-ide/projects/' + projectId.value + '/pipeline', body)
     if (!r || r.ok !== true) throw new Error((r && r.error) || '启动流水线失败')
     const d = r.data || {}
+    if (f) clearFeedbackDraft()
     pipeline.job = {
       id: d.job_id, project_id: projectId.value, status: 'queued', stage: '',
       target: { devid: body.devid, agent: body.agent, model: body.model, mode: body.mode, permission_mode: body.permission_mode },
@@ -3349,6 +3470,7 @@ async function openProject(id) {
     resetTrackingBaseline()
     projects.open = false
     ElMessage.success('已载入项目：' + (projectName.value || ('#' + projectId.value)))
+    return d
   } catch (e) {
     projects.error = e.message || String(e)
   } finally {
@@ -3382,21 +3504,48 @@ async function removeProject(row) {
   }
 }
 
+async function openFeedbackRoute() {
+  const q = route.query
+  const reviewId = Number(q.feedback || 0), pid = Number(q.project || 0)
+  if (!reviewId || !pid || !q.review_kind || !q.review_plugin) return null
+  try {
+    const base = '/api/v1/plugins/' + encodeURIComponent(q.review_kind) + '/' + encodeURIComponent(q.review_plugin)
+    const [reviews, choices] = await Promise.all([
+      Api.get(base + '/reviews?review_id=' + reviewId), Api.get(base + '/feedback-projects'),
+    ])
+    const project = choices?.data?.find(p => p.id === pid)
+    const review = reviews?.items?.find(r => r.id === reviewId && r.content?.trim() && r.status !== 'hidden')
+    if (!project || !review) throw new Error('反馈或关联项目不可用，请返回插件评论重试')
+    const d = await openProject(pid)
+    if (!d) throw new Error('无法打开反馈关联项目')
+    const version = d.spec?.plugin?.version || ''
+    feedbackDraft.value = { project: pid, review, base: version, updated: d.updated_ms, target: project.session_target }
+    pipeline.intent = review.content
+    const ver = version.match(/^([0-9]+)[.]([0-9]+)[.]([0-9]+)/)
+    pipeline.fix_version = ver ? ver[1] + '.' + ver[2] + '.' + (Number(ver[3]) + 1) : ''
+    return project.session_target || null
+  } catch (e) {
+    feedbackError.value = e.message || String(e)
+    return null
+  }
+}
 onMounted(() => {
   if (!form.plugin.id && !form.plugin.name) Object.assign(form.plugin, defaultPlugin(form.kind))
   loadHosts()
   loadTaxonomy().catch(() => null)
-  fetchSavedTarget().then(saved => {
+  Promise.all([fetchSavedTarget(), openFeedbackRoute()]).then(([saved, original]) => {
+    if (original && (saved?.devid !== original.devid || saved?.agent !== original.agent)) saved = original
     if (saved) {
       ideTarget.devid = saved.devid
       ideTarget.agent = saved.agent
-      ideTarget.model = saved.model
-      ideTarget.mode = saved.mode
-      ideTarget.permission_mode = saved.permission_mode
+      ideTarget.model = saved.model || ''
+      ideTarget.mode = saved.mode || ''
+      ideTarget.permission_mode = saved.permission_mode || ''
     }
     return loadIdeTargets(saved ? saved.devid : '')
   })
-  const savedJobId = Number(localStorage.getItem(pipelineJobKey.value) || 0)
+  if (route.query.feedback) return
+  const savedJobId = Number(route.query.job || localStorage.getItem(pipelineJobKey.value) || 0)
   const selection = savedJobId ? selectPipelineTask({ id: savedJobId }, true) : Promise.resolve(false)
   const initialRequest = pipelineSelectionRequest
   Promise.all([selection, loadPipelineTasks()]).then(([found]) => {
@@ -3414,6 +3563,8 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.feedback-context { margin: 10px 0; }
+.feedback-copy { white-space: pre-wrap; overflow-wrap: anywhere; }
 .plugin-ide { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .ide-top { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .ide-top-text { flex: 1 1 320px; min-width: 0; }

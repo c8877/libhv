@@ -778,6 +778,19 @@ bool AdminDb::migrate(std::string& err) {
         }
         return found;
     };
+    if (!hasColumn("plugin_versions", "ide_project_id") &&
+        !exec("ALTER TABLE plugin_versions ADD COLUMN ide_project_id INTEGER NOT NULL DEFAULT 0", err)) return false;
+    if (!hasColumn("plugin_versions", "ide_feedback_job_id") &&
+        !exec("ALTER TABLE plugin_versions ADD COLUMN ide_feedback_job_id INTEGER NOT NULL DEFAULT 0", err)) return false;
+    if (!hasColumn("plugin_versions", "ide_verification") &&
+        !exec("ALTER TABLE plugin_versions ADD COLUMN ide_verification TEXT NOT NULL DEFAULT ''", err)) return false;
+    if (!exec("CREATE INDEX IF NOT EXISTS idx_plugin_versions_ide_feedback ON plugin_versions(ide_feedback_job_id) WHERE ide_feedback_job_id>0;"
+              "CREATE INDEX IF NOT EXISTS idx_plugin_ide_feedback ON plugin_ide_jobs(json_extract(target_json,'$.feedback.review_id')) "
+              "WHERE json_type(target_json,'$.feedback')='object';"
+              "CREATE TABLE IF NOT EXISTS plugin_ide_sessions("
+              " project_id INTEGER NOT NULL, user_id INTEGER NOT NULL, token_id INTEGER NOT NULL,"
+              " devid TEXT NOT NULL, agent TEXT NOT NULL, session_id TEXT NOT NULL,"
+              " PRIMARY KEY(project_id,user_id,token_id,devid,agent));", err)) return false;
     // 角色不再直接授予权限：老库把「未显式分组」的账号补进对应内置组，再删掉旧标记。
     // 显式分过组（perm_explicit=1）但不属于任何组的账号保持零权限；
     // 例外：role=admin 的账号没有组时补进超级组，避免唯一管理员被锁在门外。

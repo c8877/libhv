@@ -85,6 +85,75 @@ bool AdminDb::pluginIdeProjectList(const std::string& q, const std::string& kind
     return true;
 }
 
+bool AdminDb::pluginIdeFeedbackProjects(const std::string& kind, const std::string& id, long long owner,
+                                         long long user, long long token, json& projects) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    const char* sql =
+        "SELECT p.id,p.project_name,json_extract(p.spec_json,'$.plugin.version'),"
+        " (SELECT json_object('devid',s.devid,'agent',s.agent) FROM plugin_ide_sessions s"
+        " WHERE s.project_id=p.id AND s.user_id=?4 AND s.token_id=?5 ORDER BY s.rowid DESC LIMIT 1),"
+        " EXISTS(SELECT 1 FROM plugin_versions v WHERE v.kind=?1 AND v.plugin_id=?2 AND v.ide_project_id=p.id) AS linked"
+        " FROM plugin_ide_projects p WHERE p.kind=?1 AND p.plugin_id=?2 AND (?3=0 OR p.owner_user_id=?3)"
+        " AND length(json_extract(p.spec_json,'$.source'))>0"
+        " AND NOT EXISTS(SELECT 1 FROM plugin_ide_jobs j WHERE j.project_id=p.id AND json_type(j.target_json,'$.evaluation')='object')"
+        " AND (EXISTS(SELECT 1 FROM plugin_versions v WHERE v.kind=?1 AND v.plugin_id=?2 AND v.ide_project_id=p.id)"
+        " OR NOT EXISTS(SELECT 1 FROM plugin_versions v WHERE v.kind=?1 AND v.plugin_id=?2 AND v.ide_project_id>0))"
+        " ORDER BY linked DESC,p.updated_ms DESC,p.id DESC LIMIT 50";
+    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_text(st, 1, kind.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 3, owner);
+    sqlite3_bind_int64(st, 4, user);
+    sqlite3_bind_int64(st, 5, token);
+    projects = json::array();
+    int rc;
+    while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
+        json project{{"id", sqlite3_column_int64(st, 0)}, {"project_name", colText(st, 1)},
+                     {"base_version", colText(st, 2)}, {"linked", sqlite3_column_int(st, 4) != 0}};
+        const auto target = json::parse(colText(st, 3), nullptr, false);
+        if (target.is_object()) project["session_target"] = target;
+        projects.push_back(std::move(project));
+    }
+    sqlite3_finalize(st);
+    return rc == SQLITE_DONE;
+}
+
+bool AdminDb::pluginIdeSessionGet(long long project, long long user, long long token, const std::string& devid,
+                                  const std::string& agent, std::string& session) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT session_id FROM plugin_ide_sessions "
+                                 "WHERE project_id=? AND user_id=? AND token_id=? AND devid=? AND agent=?",
+                           -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(st, 1, project);
+    sqlite3_bind_int64(st, 2, user);
+    sqlite3_bind_int64(st, 3, token);
+    sqlite3_bind_text(st, 4, devid.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 5, agent.c_str(), -1, SQLITE_TRANSIENT);
+    const int rc = sqlite3_step(st);
+    if (rc == SQLITE_ROW) session = colText(st, 0);
+    sqlite3_finalize(st);
+    return rc == SQLITE_DONE || rc == SQLITE_ROW;
+}
+
+bool AdminDb::pluginIdeSessionSet(long long project, long long user, long long token, const std::string& devid,
+                                  const std::string& agent, const std::string& session) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, "INSERT OR REPLACE INTO plugin_ide_sessions VALUES(?,?,?,?,?,?)",
+                           -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(st, 1, project);
+    sqlite3_bind_int64(st, 2, user);
+    sqlite3_bind_int64(st, 3, token);
+    sqlite3_bind_text(st, 4, devid.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 5, agent.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 6, session.c_str(), -1, SQLITE_TRANSIENT);
+    const bool ok = sqlite3_step(st) == SQLITE_DONE;
+    sqlite3_finalize(st);
+    return ok;
+}
+
 bool AdminDb::pluginIdeProjectGet(long long id, std::string& json_out, bool& found) {
     found = false;
     std::lock_guard<std::mutex> lk(mu_);
@@ -170,7 +239,8 @@ bool AdminDb::pluginIdeProjectUpdate(long long id, const std::string& kind,
     if (sqlite3_prepare_v2(db_,
             "UPDATE plugin_ide_projects SET kind=?1,plugin_id=?2,project_name=?3,spec_json=?4,updated_ms=?5 WHERE id=?6 "
             "AND (?7 OR NOT EXISTS(SELECT 1 FROM plugin_ide_jobs WHERE project_id=?6 "
-            "AND json_type(target_json,'$.evaluation')='object'))",
+            "AND (json_type(target_json,'$.evaluation')='object' OR "
+            "(status IN ('queued','running') AND json_type(target_json,'$.feedback')='object'))))",
             -1, &st, nullptr) != SQLITE_OK) {
         err = "更新 IDE 项目失败";
         return false;
@@ -190,7 +260,7 @@ bool AdminDb::pluginIdeProjectUpdate(long long id, const std::string& kind,
         return false;
     }
     if (n == 0) {
-        err = from_pipeline ? "项目不存在" : "项目不存在或为只读盲测项目";
+        err = from_pipeline ? "项目不存在" : "项目不存在、为只读盲测项目或有正在执行的反馈迭代";
         return false;
     }
     return true;

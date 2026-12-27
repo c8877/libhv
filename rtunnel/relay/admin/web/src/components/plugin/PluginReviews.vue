@@ -82,7 +82,15 @@
               <div class="muted small">
                 {{ row.version ? '版本 ' + row.version + ' · ' : '' }}
                 {{ fmtTime(row.updated_ms || row.created_ms) }}
+                <el-tag v-if="row.iteration" size="small" effect="plain"
+                        :type="row.iteration.fixed_version ? 'success' : 'info'" class="rev-hidden">
+                  {{ iterationText(row.iteration) }}
+                </el-tag>
                 <el-tag v-if="row.status === 'hidden'" size="small" type="info" class="rev-hidden">已隐藏</el-tag>
+              </div>
+              <div v-if="feedbackProjects.length && row.content?.trim() && row.status !== 'hidden'" class="rev-actions">
+                <el-button v-if="row.iteration" link type="primary" size="small" @click="viewIteration(row)">查看迭代</el-button>
+                <el-button v-if="canAdopt(row)" link type="primary" size="small" @click="openAdopt(row)">采纳并迭代</el-button>
               </div>
             </template>
           </el-table-column>
@@ -101,12 +109,32 @@
         </div>
       </template>
     </el-card>
+    <el-dialog v-model="adopt.open" title="采纳插件反馈" :width="isPhone ? 'calc(100% - 24px)' : '560px'">
+      <el-descriptions :column="1" :label-width="88" border size="small">
+        <el-descriptions-item label="问题版本">{{ adopt.row?.version || '未注明' }}</el-descriptions-item>
+        <el-descriptions-item label="反馈原文"><div class="rev-content">{{ adopt.row?.content }}</div></el-descriptions-item>
+      </el-descriptions>
+      <el-form label-position="top" class="rev-adopt">
+        <el-form-item label="基于哪个 IDE 项目修复">
+          <el-select v-model="adopt.projectId" class="w-full">
+            <el-option v-for="p in feedbackProjects" :key="p.id" :value="p.id"
+                       :label="p.project_name + ' · ' + p.base_version + ' · #' + p.id" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <el-alert type="info" :closable="false" show-icon title="打开 IDE 后确认修改范围、修复版本和编程 Agent；此处不会启动任务。" />
+      <template #footer>
+        <el-button @click="adopt.open = false">取消</el-button>
+        <el-button type="primary" :disabled="!adopt.projectId" @click="prepareIteration">到 IDE 确认</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
 import { auth, can } from '@/shared/store.js'
 import { timeShort as fmtTime } from '@/shared/utils.js'
@@ -121,6 +149,39 @@ const props = defineProps({
   defaultVersion: { type: String, default: '' },
 })
 const { isPhone } = useBreakpoint()
+const router = useRouter()
+const feedbackProjects = ref([])
+const adopt = reactive({ open: false, row: null, projectId: 0 })
+function iterationText(it) {
+  if (it.fixed_version) {
+    const state = { unlisted: '修复已下架', deprecated: '修复已废弃' }[it.release_state] || '已发布修复'
+    return state + ' ' + it.fixed_version + ' · ' + it.fixed_arch
+  }
+  if (it.release_state === 'pending') return '修复待审核'
+  if (it.release_state === 'rejected') return '修复未获发布'
+  return ({ queued: '迭代排队中', running: '迭代中', succeeded: '候选包待验证',
+    failed: '迭代失败', cancelled: '迭代已取消', timeout: '迭代超时' })[it.status] || '已采纳'
+}
+function canAdopt(row) {
+  const it = row.iteration
+  return !it || (!it.fixed_version && it.release_state !== 'pending' && !['queued', 'running'].includes(it.status))
+}
+function openAdopt(row) {
+  adopt.row = row
+  adopt.projectId = feedbackProjects.value[0]?.id || 0
+  adopt.open = true
+}
+function prepareIteration() {
+  const row = adopt.row
+  const p = feedbackProjects.value.find(p => p.id === adopt.projectId)
+  if (!row || !p) return
+  adopt.open = false
+  router.push({ path: '/plugins', query: { view: 'develop', sub: 'ide', project: p.id,
+    feedback: row.id, review_kind: props.kind, review_plugin: props.pluginId } })
+}
+function viewIteration(row) {
+  router.push({ path: '/plugins', query: { view: 'develop', sub: 'ide', job: row.iteration.job_id } })
+}
 const SCORE_TEXTS = ['很差', '较差', '一般', '不错', '很棒']
 
 const base = computed(() => '/api/v1/plugins/' + encodeURIComponent(props.kind) +
@@ -185,8 +246,13 @@ async function load() {
     const q = new URLSearchParams()
     q.set('page', String(page.value))
     q.set('page_size', String(per))
-    const r = await Api.get(base.value + '?' + q.toString())
+    const [r, projects] = await Promise.all([
+      Api.get(base.value + '?' + q.toString()),
+      can('plugin.publish') || can('plugin.write')
+        ? Api.get(base.value.replace(/reviews$/, 'feedback-projects')).catch(() => null) : null,
+    ])
     if (my !== seq) return
+    feedbackProjects.value = projects?.data || []
     rows.value = (r && r.items) || []
     total.value = (r && r.total) || rows.value.length
     if (r && r.summary) {
@@ -275,6 +341,8 @@ watch(() => props.defaultVersion, (v) => {
 })
 watch(() => [props.kind, props.pluginId], () => {
   page.value = 1
+  adopt.open = false
+  feedbackProjects.value = []
   rows.value = []
   total.value = 0
   applyMine(null)
@@ -291,6 +359,8 @@ defineExpose({ reload: load })
 </script>
 
 <style scoped>
+.rev-adopt { margin-top: 14px; }
+.rev-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .rev-pane { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .rev-card :deep(.el-card__header) { padding: 10px 14px; }
 .rev-card :deep(.el-card__body) { padding: 14px; }

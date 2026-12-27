@@ -1226,14 +1226,16 @@ bool AdminDb::pluginVersionSave(const std::string& kind, const std::string& id,
                                 const std::string& changelog, const std::string& sha256,
                                 const std::string& pkg_sha256, const std::string& signature,
                                 long long size, long long pkg_size, long long submitted_by,
-                                long long developer_id, std::string& err) {
+                                long long developer_id, std::string& err, long long ide_project_id,
+                                long long ide_feedback_job_id, const std::string& ide_verification) {
     std::lock_guard<std::mutex> lk(mu_);
     long long now = nowMs();
     if (!exec("BEGIN", err)) return false;
     auto finish = [&](bool ok) {
-        if (ok) exec("COMMIT", err);
-        else exec("ROLLBACK", err);
-        return ok;
+        if (ok && exec("COMMIT", err)) return true;
+        std::string ignored;
+        exec("ROLLBACK", ignored);
+        return false;
     };
     {
         std::string st0;
@@ -1334,13 +1336,15 @@ bool AdminDb::pluginVersionSave(const std::string& kind, const std::string& id,
         if (sqlite3_prepare_v2(db_,
                 "INSERT INTO plugin_versions(kind,plugin_id,version,arch,state,changelog,meta_json,sha256,"
                 " pkg_sha256,signature,size,pkg_size,submitted_by,submitted_ms,reviewed_by,reviewed_ms,"
-                " reject_reason,published_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,'',?)"
+                " reject_reason,published_ms,ide_project_id,ide_feedback_job_id,ide_verification)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,'',?,?,?,?)"
                 " ON CONFLICT(kind,plugin_id,version,arch) DO UPDATE SET state=excluded.state,"
                 " changelog=excluded.changelog, meta_json=excluded.meta_json, sha256=excluded.sha256,"
                 " pkg_sha256=excluded.pkg_sha256, signature=excluded.signature, size=excluded.size,"
                 " pkg_size=excluded.pkg_size, submitted_by=excluded.submitted_by,"
                 " submitted_ms=excluded.submitted_ms, reviewed_by=0, reviewed_ms=0, reject_reason='',"
-                " published_ms=excluded.published_ms",
+                " published_ms=excluded.published_ms,ide_project_id=excluded.ide_project_id,"
+                " ide_feedback_job_id=excluded.ide_feedback_job_id,ide_verification=excluded.ide_verification",
                 -1, &st, nullptr) != SQLITE_OK)
             return finish(false);
         sqlite3_bind_text(st, 1, kind.c_str(), -1, SQLITE_TRANSIENT);
@@ -1358,6 +1362,9 @@ bool AdminDb::pluginVersionSave(const std::string& kind, const std::string& id,
         sqlite3_bind_int64(st, 13, submitted_by);
         sqlite3_bind_int64(st, 14, now);
         sqlite3_bind_int64(st, 15, pub_ms);
+        sqlite3_bind_int64(st, 16, ide_project_id);
+        sqlite3_bind_int64(st, 17, ide_feedback_job_id);
+        sqlite3_bind_text(st, 18, ide_verification.c_str(), -1, SQLITE_TRANSIENT);
         bool ok = sqlite3_step(st) == SQLITE_DONE;
         sqlite3_finalize(st);
         if (!ok) return finish(false);
@@ -1744,17 +1751,16 @@ bool AdminDb::pluginReviewSetStatus(const std::string& kind, const std::string& 
     };
     sqlite3_stmt* st = nullptr;
     if (sqlite3_prepare_v2(db_,
-            "UPDATE plugin_reviews SET status=?,updated_ms=? WHERE id=? AND kind=? AND plugin_id=?",
+            "UPDATE plugin_reviews SET status=? WHERE id=? AND kind=? AND plugin_id=?",
             -1, &st, nullptr) != SQLITE_OK) {
         finish(false);
         err = "更新评论状态失败";
         return false;
     }
     sqlite3_bind_text(st, 1, status.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(st, 2, nowMs());
-    sqlite3_bind_int64(st, 3, review_id);
-    sqlite3_bind_text(st, 4, kind.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 5, id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 2, review_id);
+    sqlite3_bind_text(st, 3, kind.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 4, id.c_str(), -1, SQLITE_TRANSIENT);
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     int n = sqlite3_changes(db_);
     sqlite3_finalize(st);
@@ -1764,9 +1770,39 @@ bool AdminDb::pluginReviewSetStatus(const std::string& kind, const std::string& 
     return finish(true);
 }
 
+bool AdminDb::pluginIdeFeedbackRelease(long long job_id, std::string& state) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT state FROM plugin_versions WHERE ide_feedback_job_id>0 "
+                                 "AND ide_feedback_job_id=?1 LIMIT 1", -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(st, 1, job_id);
+    const int rc = sqlite3_step(st);
+    if (rc == SQLITE_ROW) state = jstr(st, 0);
+    sqlite3_finalize(st);
+    return rc == SQLITE_ROW || rc == SQLITE_DONE;
+}
+
+bool AdminDb::pluginIdeFeedbackReview(const std::string& kind, const std::string& id,
+                                      long long review_id, json& review) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT content,version,updated_ms FROM plugin_reviews "
+                                 "WHERE kind=? AND plugin_id=? AND id=? AND status='visible'",
+                           -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_text(st, 1, kind.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 2, id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 3, review_id);
+    const int rc = sqlite3_step(st);
+    if (rc == SQLITE_ROW)
+        review = json{{"content", jstr(st, 0)}, {"reported_version", jstr(st, 1)},
+                      {"updated_ms", sqlite3_column_int64(st, 2)}};
+    sqlite3_finalize(st);
+    return rc == SQLITE_DONE || rc == SQLITE_ROW;
+}
+
 bool AdminDb::pluginReviewsList(const std::string& kind, const std::string& id, int page,
                                 int page_size, bool include_hidden, long long viewer_user_id,
-                                std::string& json_out) {
+                                std::string& json_out, long long review_id) {
     if (page < 1) page = 1;
     if (page_size < 1) page_size = 20;
     if (page_size > 50) page_size = 50;
@@ -1774,6 +1810,7 @@ bool AdminDb::pluginReviewsList(const std::string& kind, const std::string& id, 
     json out;
     std::string where = "kind=? AND plugin_id=?";
     if (!include_hidden) where += " AND status='visible'";
+    if (review_id > 0) where += " AND id=?";
     int total = 0;
     {
         sqlite3_stmt* st = nullptr;
@@ -1781,6 +1818,7 @@ bool AdminDb::pluginReviewsList(const std::string& kind, const std::string& id, 
         if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
         sqlite3_bind_text(st, 1, kind.c_str(), -1, SQLITE_TRANSIENT);
         sqlite3_bind_text(st, 2, id.c_str(), -1, SQLITE_TRANSIENT);
+        if (review_id > 0) sqlite3_bind_int64(st, 3, review_id);
         if (sqlite3_step(st) == SQLITE_ROW) total = (int)sqlite3_column_int64(st, 0);
         sqlite3_finalize(st);
     }
@@ -1793,8 +1831,10 @@ bool AdminDb::pluginReviewsList(const std::string& kind, const std::string& id, 
         if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
         sqlite3_bind_text(st, 1, kind.c_str(), -1, SQLITE_TRANSIENT);
         sqlite3_bind_text(st, 2, id.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int(st, 3, page_size);
-        sqlite3_bind_int(st, 4, (page - 1) * page_size);
+        if (review_id > 0) sqlite3_bind_int64(st, 3, review_id);
+        const int idx = review_id > 0 ? 4 : 3;
+        sqlite3_bind_int(st, idx, page_size);
+        sqlite3_bind_int64(st, idx + 1, (static_cast<long long>(page) - 1) * page_size);
         while (sqlite3_step(st) == SQLITE_ROW) {
             items.push_back(json{{"id", sqlite3_column_int64(st, 0)},
                                  {"user_id", sqlite3_column_int64(st, 1)}, {"username", jstr(st, 2)},
@@ -1808,6 +1848,43 @@ bool AdminDb::pluginReviewsList(const std::string& kind, const std::string& id, 
         out["total"] = total;
         out["page"] = page;
         out["page_size"] = page_size;
+    }
+    {
+        sqlite3_stmt* st = nullptr;
+        const char* sql =
+            "SELECT j.id,j.project_id,j.status,v.version,v.state,v.arch "
+            "FROM plugin_ide_jobs j LEFT JOIN plugin_versions v ON v.ide_feedback_job_id=j.id "
+            "AND v.ide_feedback_job_id>0 AND v.kind=?3 AND v.plugin_id=?4 "
+            "WHERE json_type(j.target_json,'$.feedback')='object' "
+            "AND json_extract(j.target_json,'$.feedback.review_id')=?1 "
+            "AND json_extract(j.target_json,'$.feedback.updated_ms')=?2 "
+            "AND json_extract(j.target_json,'$.feedback.kind')=?3 "
+            "AND json_extract(j.target_json,'$.feedback.plugin_id')=?4 "
+            "ORDER BY CASE WHEN v.state IN ('published','unlisted','deprecated') THEN 1 ELSE 0 END DESC,j.id DESC LIMIT 1";
+        if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
+        for (auto& item : out["items"]) {
+            sqlite3_bind_int64(st, 1, item.at("id").get<long long>());
+            sqlite3_bind_int64(st, 2, item.at("updated_ms").get<long long>());
+            sqlite3_bind_text(st, 3, kind.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 4, id.c_str(), -1, SQLITE_TRANSIENT);
+            const int rc = sqlite3_step(st);
+            if (rc == SQLITE_ROW) {
+                const std::string version = jstr(st, 3), state = jstr(st, 4);
+                json iteration{{"job_id", sqlite3_column_int64(st, 0)},
+                               {"project_id", sqlite3_column_int64(st, 1)}, {"status", jstr(st, 2)},
+                               {"release_state", state}};
+                if (state == "published" || state == "unlisted" || state == "deprecated") {
+                    iteration["fixed_version"] = version;
+                    iteration["fixed_arch"] = jstr(st, 5);
+                }
+                item["iteration"] = std::move(iteration);
+            } else if (rc != SQLITE_DONE) {
+                sqlite3_finalize(st);
+                return false;
+            }
+            sqlite3_reset(st);
+        }
+        sqlite3_finalize(st);
     }
     {
         json summary;

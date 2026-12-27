@@ -515,7 +515,8 @@ void handlePluginRepoDelete(const AdminDeps& d, const HttpContextPtr& ctx) {
 namespace pluginpublish {
 
 bool commitCore(const AdminDeps& d, const AdminActor& actor, const json& req, json& resp,
-                int& status, std::string& err) {
+                int& status, std::string& err, long long ide_project_id,
+                long long ide_feedback_job_id, const std::string& ide_verification) {
     resp = json::object();
     status = HTTP_STATUS_OK;
     err.clear();
@@ -785,7 +786,8 @@ bool commitCore(const AdminDeps& d, const AdminActor& actor, const json& req, js
     bool direct = can_write || actorPermAllowed(actor, "plugin.review") || trusted_direct;
     std::string new_state = direct ? "published" : "pending";
     if (!d.db->pluginVersionSave(kind, id, version, arch, new_state, mf, changelog, p.sha256,
-                                 p.pkg_sha256, sig_hex, p.size, p.pkg_size, actor.id, dev_id, err)) {
+                                 p.pkg_sha256, sig_hex, p.size, p.pkg_size, actor.id, dev_id, err,
+                                 ide_project_id, ide_feedback_job_id, ide_verification)) {
         std::string rerr;
         pluginrepo::remove(d.cfg->file_dir, kind, id, version, arch, rerr);
         { status = HTTP_STATUS_BAD_REQUEST; if (err.empty()) err = "保存插件版本失败"; return false; }

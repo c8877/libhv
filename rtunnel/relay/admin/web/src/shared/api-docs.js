@@ -1918,6 +1918,11 @@ export const DOCS = [
   "$RT/api/v1/plugins/agent/sysop-host/state"`,
   },
   {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/:kind/:id/feedback-projects', minRole: 'manager',
+    summary: '查询可采纳该插件反馈的 IDE 项目及会话目标',
+    note: '需要发布权限与插件归属，项目仍按其所有者授权；不返回会话 ID',
+  },
+  {
     group: 'plugin', method: 'GET', path: '/api/v1/plugins/:kind/:id/reviews', minRole: 'operator',
     summary: '插件评分与评论列表（分页）',
     note: '返回 items/total/summary/mine；summary.ratings 是 1-5 星的 5 元数组；hidden 评论只有审核员可见',
@@ -2957,6 +2962,7 @@ export const DOCS = [
       { name: 'deploy', in: 'body', desc: '是否追加部署到设备阶段' },
       { name: 'deploy_devids', in: 'body', desc: '部署目标设备数组' },
       { name: 'stages', in: 'body', desc: '自定义阶段数组（可选）' },
+      { name: 'feedback', in: 'body', desc: '仅续开发：review_id、updated_ms、base_version、project_updated_ms、fix_version' },
     ],
     note: '需要 plugin.publish 或 plugin.write；异步执行，返回 job_id 与 stages；写审计 plugin.ide.pipeline 并记录阶段事件',
     curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' -d '{"intent":"日志查看插件","devid":"d843aee615cd","agent":"dsh","publish":true}' "$RT/api/v1/plugin-ide/projects/1/pipeline"`,
@@ -2985,6 +2991,16 @@ export const DOCS = [
       { name: 'prompt_versions', in: 'body', desc: '可选的阶段提示词 {id,sha256} 选择；入队时固定正文' },
     ],
     note: '自动创建只读评测项目，固定提示词快照，运行 generate/skeleton/develop/verify/compile/package/evaluation；evaluation 由 Relay 隔离 runner 执行并将结构化报告写入数据库，禁止发布、部署和手工改写',
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugin-ide/pipeline/:job_id/feedback-publish', minRole: 'manager',
+    summary: '确认问题回归后提交已验证的反馈迭代候选包',
+    params: [
+      { name: 'job_id', in: 'path', desc: '已成功的反馈迭代作业' },
+      { name: 'verification', in: 'body', desc: '维护者已执行的回归步骤与结果' },
+      { name: 'changelog', in: 'body', desc: '版本更新说明' },
+    ],
+    note: '校验作业绑定候选包，按现有审核规则入库；发布后原评论显示修复版本',
   },
   {
     group: 'plugin', method: 'GET', path: '/api/v1/plugin-ide/pipeline/:job_id/artifact', minRole: 'operator',
