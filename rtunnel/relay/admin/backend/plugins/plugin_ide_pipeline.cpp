@@ -469,6 +469,16 @@ bool start(const AdminDeps& d, const AdminActor& actor, const std::string& actor
     if (norm_opts.contains("feedback")) detail["feedback"] = norm_opts.at("feedback");
     appendEvent(d, project_id, actor_label.empty() ? actor.username : actor_label,
                 "backend", "pipeline.start", "排队智能开发流水线", 0, detail);
+    const json feedback = norm_opts.value("feedback", json::object());
+    const long long review_id = jint(feedback, "review_id");
+    if (review_id > 0) {
+        std::string event_err;
+        if (!d.db->pluginFeedbackEventAdd(review_id, id, "iteration.started", actor.id,
+                                          json{{"job_id", id}, {"project_id", project_id},
+                                               {"fix_version", jstr(feedback, "fix_version")},
+                                               {"base_version", jstr(feedback, "base_version")}}, event_err))
+            logf_w_("[ide-pipeline] feedback event iteration.started: %s", event_err.c_str());
+    }
     job_id = id;
     return true;
 }
@@ -506,7 +516,17 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
     const bool blind = job.at("target").contains("evaluation");
     const json feedback = opts.value("feedback", json::object());
     const bool from_feedback = !feedback.empty();
+    json feedback_context = feedback.value("context", json::object());
     const std::string devid = jstr(opts, "devid"), agent = jstr(opts, "agent");
+    auto recordFeedbackEvent = [&](const std::string& type, const json& detail) {
+        if (!from_feedback) return;
+        const long long review_id = jint(feedback, "review_id");
+        if (review_id <= 0) return;
+        std::string event_err;
+        if (!dd.db->pluginFeedbackEventAdd(review_id, id, type, act.id, detail, event_err))
+            logf_w_("[ide-pipeline] feedback event %s: %s", type.c_str(), event_err.c_str());
+    };
+    if (from_feedback && feedback_context.empty()) feedback_context = json::object();
     const bool track_session = !blind && (name == "generate" || name == "develop") &&
                                (agent == "deepseek" || agent == "codebuddy" || agent == "kimi");
     std::string session, session_status;
@@ -609,6 +629,9 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             }
             if (!saveSession()) { serr = err; return false; }
             if (!blind) detail_out["session_status"] = track_session ? session_status : "unsupported";
+            if (track_session && (session_status == "resumed" || session_status == "fallback"))
+                recordFeedbackEvent(std::string("session.") + session_status,
+                                    json{{"job_id", id}, {"project_id", project_id}, {"agent", agent}});
             spec = out.spec;
             std::string save_err;
             if (!saveSpec(dd, project_id, spec, save_err)) {
@@ -746,6 +769,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                 in.intent = "本轮仅按维护者确认的需求修改；以 current_spec 为准，原会话中较旧的源码只作历史参考。"
                             "版本由平台更新。只返回 JSON，不执行工具或写入工作目录。\n" + in.intent;
             in.kind_hint = jstr(spec, "kind", "agent");
+            in.feedback_context = feedback_context;
             in.current = norm;
             in.plugin_id = jstr(norm["plugin"], "id");
             in.project_id = project_id;
@@ -763,6 +787,9 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             }
             if (!saveSession()) { serr = err; return false; }
             if (!blind) detail_out["session_status"] = track_session ? session_status : "unsupported";
+            if (track_session && (session_status == "resumed" || session_status == "fallback"))
+                recordFeedbackEvent(std::string("session.") + session_status,
+                                    json{{"job_id", id}, {"project_id", project_id}, {"agent", agent}});
             spec = out.spec;
             std::string save_err;
             if (!saveSpec(dd, project_id, spec, save_err)) {

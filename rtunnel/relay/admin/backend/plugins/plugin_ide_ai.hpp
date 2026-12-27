@@ -21,6 +21,7 @@ struct Input {
     std::string error;
     std::string kind_hint = "agent";
     std::string plugin_id;
+    nlohmann::json feedback_context = nlohmann::json::object();
     nlohmann::json current = nlohmann::json::object();
     long long project_id = 0;
     pluginideprompt::ActivePrompt prompt_snapshot;

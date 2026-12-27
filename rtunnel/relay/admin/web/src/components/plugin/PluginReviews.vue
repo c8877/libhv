@@ -35,13 +35,33 @@
       <el-alert v-if="!published" type="info" :closable="false" show-icon class="rev-alert"
                 title="只有已发布的插件可以评分/评论" />
       <el-form v-else ref="formRef" :model="form" :rules="rules" label-width="84px" size="small"
-               class="rev-form">
+               class="rev-form" @paste.capture="pasteImage">
         <el-form-item label="评分" prop="score">
           <el-rate v-model="form.score" :texts="SCORE_TEXTS" show-text />
         </el-form-item>
         <el-form-item label="评论" prop="content">
           <el-input v-model="form.content" type="textarea" :rows="3" maxlength="1000" show-word-limit
-                    placeholder="说说使用体验（最多 1000 字，可留空只打分）" />
+                    placeholder="说明遇到的问题（最多 1000 字，可留空只打分）" />
+        </el-form-item>
+        <el-form-item label="问题截图">
+          <!-- ui-allow: 图片标注需要在原图坐标上绘制红色矩形，Element Plus 没有对应组件能力。 -->
+          <el-upload class="rev-upload" drag :auto-upload="false" :show-file-list="false"
+                     accept="image/png,image/jpeg,image/webp" :on-change="selectImage">
+            <el-button type="primary" plain>选择或拖入图片</el-button>
+            <template #tip><div class="el-upload__tip">可在评论框中直接粘贴截图；单张 PNG/JPEG/WebP 不超过 8 MiB</div></template>
+          </el-upload>
+          <div v-if="imageDraft" class="rev-image-editor">
+            <img :src="imageDraft.url" alt="待提交的问题截图" draggable="false" />
+            <!-- ui-allow: SVG 仅用于在图片原始坐标上绘制用户指定的红框，Element Plus 没有图片标注能力。 -->
+            <svg class="rev-image-overlay" viewBox="0 0 100 100" preserveAspectRatio="none"
+                 @pointerdown="startBox" @pointermove="moveBox" @pointerup="finishBox" @pointercancel="finishBox">
+              <rect v-for="(box, index) in imageDraft.annotations" :key="index"
+                    :x="box.x * 100" :y="box.y * 100" :width="box.width * 100" :height="box.height * 100"
+                    fill="transparent" stroke="#ff0000" stroke-width="0.7" vector-effect="non-scaling-stroke" />
+            </svg>
+          </div>
+          <div v-if="imageDraft" class="rev-image-help">在截图上拖动鼠标或手指画红框，可画多个区域。{{ imageDraft.annotations.length }} 个标注</div>
+          <el-button v-if="imageDraft" link type="danger" size="small" @click="clearImage">移除截图</el-button>
         </el-form-item>
         <el-form-item label="版本">
           <el-input v-model="form.version" placeholder="评价的版本，如 1.2.0（可选）" class="rev-ver" />
@@ -79,6 +99,12 @@
           <el-table-column label="评论" min-width="200">
             <template #default="{ row }">
               <div class="rev-content">{{ row.content || '（无文字评论）' }}</div>
+              <div v-if="row.attachments?.length" class="rev-attachments">
+                <a v-for="att in row.attachments" :key="att.id" :href="att.url" target="_blank" rel="noopener">
+                  <img :src="att.url" :alt="'反馈截图 ' + att.id" class="rev-thumb" />
+                </a>
+                <span class="muted small">{{ row.attachments.length }} 张截图{{ row.attachments.some(a => a.annotations?.length) ? '，含红框' : '' }}</span>
+              </div>
               <div class="muted small">
                 {{ row.version ? '版本 ' + row.version + ' · ' : '' }}
                 {{ fmtTime(row.updated_ms || row.created_ms) }}
@@ -198,6 +224,8 @@ const loading = ref(false)
 const summary = reactive({ rating_avg: 0, rating_count: 0, review_count: 0, ratings: [0, 0, 0, 0, 0] })
 const mine = ref(null)
 const form = reactive({ score: 0, content: '', version: '' })
+const imageDraft = ref(null)
+const drawing = ref(null)
 const formRef = ref(null)
 const saving = ref(false)
 const busyId = ref(0)
@@ -223,6 +251,64 @@ function distPct(star) {
   if (!totalCount) return 0
   const n = hist.value[star - 1] || 0
   return Math.round((n / totalCount) * 100)
+}
+
+function setImage(file) {
+  if (!file || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+    ElMessage.warning('只支持 PNG、JPEG 或 WebP 图片')
+    return
+  }
+  if (file.size > 8 * 1024 * 1024) {
+    ElMessage.warning('图片不能超过 8 MiB')
+    return
+  }
+  if (imageDraft.value?.url) URL.revokeObjectURL(imageDraft.value.url)
+  imageDraft.value = { file, url: URL.createObjectURL(file), annotations: [] }
+}
+function selectImage(uploadFile) { setImage(uploadFile?.raw) }
+function pasteImage(event) {
+  const clipboard = event.clipboardData
+  const item = [...(clipboard?.items || [])].find(i => i.type.startsWith('image/'))
+  const file = item?.getAsFile() || [...(clipboard?.files || [])].find(f => f.type.startsWith('image/'))
+  if (!file) return
+  event.preventDefault()
+  setImage(file)
+}
+function clearImage() {
+  if (imageDraft.value?.url) URL.revokeObjectURL(imageDraft.value.url)
+  imageDraft.value = null
+  drawing.value = null
+}
+function pointInOverlay(event) {
+  const rect = event.currentTarget.getBoundingClientRect()
+  return {
+    x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+    y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+  }
+}
+function startBox(event) {
+  if (!imageDraft.value) return
+  event.currentTarget.setPointerCapture?.(event.pointerId)
+  const p = pointInOverlay(event)
+  drawing.value = { start: p, x: p.x, y: p.y, width: 0, height: 0 }
+}
+function moveBox(event) {
+  if (!drawing.value) return
+  const p = pointInOverlay(event)
+  const start = drawing.value.start
+  drawing.value = {
+    start,
+    x: Math.min(start.x, p.x),
+    y: Math.min(start.y, p.y),
+    width: Math.abs(p.x - start.x),
+    height: Math.abs(p.y - start.y),
+  }
+}
+function finishBox() {
+  if (!drawing.value) return
+  if (drawing.value.width >= 0.01 && drawing.value.height >= 0.01)
+    imageDraft.value.annotations.push({ ...drawing.value, color: '#ff0000', shape_type: 'rect', label: '' })
+  drawing.value = null
 }
 
 function applyMine(m) {
@@ -283,6 +369,17 @@ async function submit() {
   saving.value = true
   try {
     const body = { score: form.score, content: form.content, version: form.version }
+    if (imageDraft.value) {
+      const att = imageDraft.value
+      const bytes = new Uint8Array(await att.file.arrayBuffer())
+      let binary = ''
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+      }
+      body.image_mime = att.file.type
+      body.image_base64 = btoa(binary)
+      body.annotations = att.annotations
+    }
     const r = await Api.post(base.value, body)
     if (r && r.summary) {
       summary.rating_avg = Number(r.summary.rating_avg || 0)
@@ -291,6 +388,7 @@ async function submit() {
       summary.ratings = Array.isArray(r.summary.ratings) ? r.summary.ratings : [0, 0, 0, 0, 0]
     }
     if (r && 'mine' in r) applyMine(r.mine)
+    clearImage()
     ElMessage.success('已提交评分')
     page.value = 1
     await load()
@@ -379,6 +477,13 @@ defineExpose({ reload: load })
 .rev-mine { margin-left: 6px; }
 .rev-hidden { margin-left: 6px; }
 .rev-content { white-space: pre-wrap; word-break: break-word; }
+.rev-upload { max-width: 520px; }
+.rev-image-editor { position: relative; display: inline-block; max-width: min(100%, 640px); margin-top: 8px; line-height: 0; cursor: crosshair; touch-action: none; }
+.rev-image-editor img { display: block; max-width: 100%; max-height: 420px; border-radius: 4px; }
+.rev-image-overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
+.rev-image-help { color: var(--el-text-color-secondary); font-size: 12px; margin-top: 4px; }
+.rev-attachments { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 5px 0; }
+.rev-thumb { width: 56px; height: 42px; object-fit: cover; border: 1px solid var(--el-border-color); border-radius: 3px; }
 .small { font-size: 12px; }
 .muted { color: var(--el-text-color-secondary); }
 @media (max-width: 599px) {

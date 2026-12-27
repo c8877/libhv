@@ -4,7 +4,8 @@ const h = require('../lib/harness')
 
 ;(async () => {
   const b = await h.launch()
-  const { page: p, errs } = await h.openPage(b, { viewport: { width: 1440, height: 1000 } })
+  const { page: p, errs, ctx: pctx } = await h.openPage(b, { viewport: { width: 1440, height: 1000 } })
+  await pctx.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {})
   await h.login(p)
 
   // ---- 插件 IDE 演示 spec（接口创建项目与手机端历史用） ----
@@ -881,7 +882,8 @@ const h = require('../lib/harness')
   h.check('桌面端无 JS 错误', errs.length === 0, errs)
 
   // ---- 手机视口不横向溢出 ----
-  const { page: m, errs: merrs } = await h.openPage(b, { viewport: { width: 390, height: 844 } })
+  const { page: m, errs: merrs, ctx: mctx } = await h.openPage(b, { viewport: { width: 390, height: 844 } })
+  await mctx.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {})
   await h.login(m)
   await m.goto(h.A + '/#/plugins?view=develop&sub=ide')
   await m.waitForSelector('.host-tabs .el-tabs__item', { timeout: 20000 })
@@ -1033,9 +1035,31 @@ const h = require('../lib/harness')
   })
   const feedbackProjectId = (await createdResp.json()).data.id
   const feedbackApi = '/api/v1/plugins/agent/ai-log-viewer'
+  const screenshot = await p.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 400
+    canvas.height = 180
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = '#f2f5fa'
+    ctx.fillRect(0, 0, 400, 180)
+    ctx.fillStyle = '#27496d'
+    ctx.fillRect(0, 0, 400, 38)
+    ctx.fillStyle = '#fff'
+    ctx.font = 'bold 17px sans-serif'
+    ctx.fillText('Log viewer', 16, 25)
+    ctx.fillStyle = '#263445'
+    ctx.font = '15px monospace'
+    ctx.fillText('Directory: /var/log/current', 16, 68)
+    ctx.fillText('service-old.log', 16, 103)
+    ctx.fillText('access-old.log', 16, 133)
+    return canvas.toDataURL('image/png')
+  })
   const review = { id: 64001, user_id: 42, username: 'tester', score: 3, version: '0.0.9',
-    content: '先打开日志列表，再切换目录；没有刷新文件列表。', status: 'visible', updated_ms: Date.now() }
+    content: '先打开日志列表，再切换目录；没有刷新文件列表。', status: 'visible', updated_ms: Date.now(),
+    attachments: [{ id: 7001, mime: 'image/png', width: 400, height: 180, url: screenshot,
+      annotations: [{ shape_type: 'rect', x: 0.2, y: 0.25, width: 0.4, height: 0.3, color: '#ff0000', label: '问题区域' }] }] }
   for (const [page, size] of [[p, 'desktop'], [m, 'mobile']]) {
+    await page.route('**' + feedbackApi + '/reviews', route => route.fulfill({ json: { ok: true } }))
     await page.route('**' + feedbackApi + '/reviews?**', route => route.fulfill({ json: {
       items: [review], total: 1, summary: { rating_avg: 3, rating_count: 1, review_count: 1 }, mine: null,
     } }))
@@ -1043,11 +1067,70 @@ const h = require('../lib/harness')
       { id: feedbackProjectId, project_name: '日志查看器原开发项目', base_version: '0.1.0', linked: true,
         session_target: { devid: 'dev1', agent: 'codebuddy' } },
     ] } }))
+    await page.route('**' + feedbackApi + '/reviews/' + review.id + '/feedback-history', route => route.fulfill({ json: {
+      ok: true, data: { analyses: [], events: [] },
+    } }))
+    await page.route('**' + feedbackApi + '/reviews/' + review.id + '/feedback-analyze', route => route.fulfill({ json: {
+      ok: true, analysis_id: 8001, data: { problem: '截图红框区域未刷新', evidence: ['红框区域显示旧内容'], acceptance: ['切换目录后列表更新'] },
+    } }))
+    await page.route('**' + feedbackApi + '/reviews/' + review.id + '/feedback-confirm', route => route.fulfill({ json: {
+      ok: true, data: { id: 9001, review_id: review.id, attachment_id: 7001, analysis_id: 8001, project_id: feedbackProjectId },
+    } }))
     await page.route('**' + feedbackApi, route => route.fulfill({ json: {
       id: 'ai-log-viewer', name: '日志查看器', kind: 'agent', state: 'published',
       versions: [{ version: '0.1.0', arch: 'x86_64', state: 'published', size: 24000, mtime_ms: review.updated_ms }],
     } }))
     await page.goto(h.A + '/#/plugins/agent/ai-log-viewer?tab=reviews')
+    const reviewText = page.locator('.rev-form textarea').first()
+    await reviewText.waitFor({ timeout: 15000 })
+    const description = '粘贴截图时列表没有刷新'
+    await reviewText.focus()
+    await page.evaluate(text => navigator.clipboard.writeText(text), description)
+    await page.keyboard.press('Control+V')
+    h.check(size + ' 评论框仍可粘贴纯文字', (await reviewText.inputValue()) === description)
+    await page.evaluate(async (dataUrl) => {
+      const response = await fetch(dataUrl)
+      const blob = await response.blob()
+      await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
+    }, review.attachments[0].url)
+    await reviewText.focus()
+    await page.keyboard.press('Control+V')
+    const preview = page.getByAltText('待提交的问题截图')
+    await preview.waitFor({ timeout: 5000 })
+    await preview.evaluate(img => img.decode())
+    const dimensions = await preview.evaluate(img => ({
+      naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight,
+      width: img.clientWidth, height: img.clientHeight,
+    }))
+    h.check(size + ' 评论框粘贴截图并显示可见预览', dimensions.naturalWidth === 400 && dimensions.naturalHeight === 180 &&
+      dimensions.width >= 160 && dimensions.height >= 70, JSON.stringify(dimensions))
+    h.check(size + ' 粘贴截图后文字描述仍保留', (await reviewText.inputValue()) === description, await reviewText.inputValue())
+    const overlay = page.locator('.rev-image-overlay')
+    await overlay.scrollIntoViewIfNeeded()
+    const box = await overlay.boundingBox()
+    await page.mouse.move(box.x + box.width * 0.04, box.y + box.height * 0.46)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width * 0.48, box.y + box.height * 0.8)
+    await page.mouse.up()
+    await overlay.locator('rect').waitFor()
+    await page.locator('.rev-form').screenshot({
+      path: process.env.UI_ARTIFACTS + '/plugin-review-paste-' + size + '.png', animations: 'disabled',
+    })
+    await page.locator('.rev-form .el-rate__item').nth(2).click()
+    const [submission] = await Promise.all([
+      page.waitForRequest(req => req.method() === 'POST' && new URL(req.url()).pathname === feedbackApi + '/reviews'),
+      page.getByRole('button', { name: '提交评分' }).click(),
+    ])
+    const body = submission.postDataJSON()
+    const png = Buffer.from(body.image_base64 || '', 'base64')
+    const [rect] = body.annotations || []
+    h.check(size + ' 截图、文字与红框一次提交', body.content === description && body.image_mime === 'image/png' &&
+      png.length > 24 && png.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
+      png.readUInt32BE(16) === 400 && png.readUInt32BE(20) === 180 &&
+      body.annotations?.length === 1 && rect.shape_type === 'rect' && rect.color === '#ff0000' &&
+      Math.abs(rect.x - 0.04) < 0.02 && Math.abs(rect.y - 0.46) < 0.02 &&
+      Math.abs(rect.width - 0.44) < 0.02 && Math.abs(rect.height - 0.34) < 0.02)
+    await preview.waitFor({ state: 'hidden' })
     await page.getByRole('button', { name: '采纳并迭代' }).click({ timeout: 15000 })
     const dialog = page.getByRole('dialog', { name: '采纳插件反馈' })
     await dialog.getByText('先打开日志列表，再切换目录；没有刷新文件列表。').waitFor()
@@ -1056,10 +1139,21 @@ const h = require('../lib/harness')
     const panel = page.locator('.feedback-context').first()
     await panel.getByText('源码基线', { exact: true }).waitFor()
     h.check(size + ' 反馈和源码基线区分显示', (await panel.innerText()).includes('0.0.9') && (await panel.innerText()).includes('0.1.0'))
+    h.check(size + ' 反馈截图和红框已回显', (await panel.locator('.feedback-image').count()) === 1 &&
+      (await panel.locator('.feedback-image-overlay rect').count()) === 1)
     const confirm = page.getByRole('button', { name: '确认采纳并启动迭代' })
     h.check(size + ' 采纳不会自动启动或发布', await confirm.isVisible() &&
       await page.getByText('发布到插件中心', { exact: true }).count() === 0 &&
       await page.locator('.pipeline-job').count() === 0)
+    const analyze = page.getByRole('button', { name: '分析截图', exact: true })
+    await analyze.click()
+    await page.getByText('截图红框区域未刷新', { exact: false }).waitFor()
+    h.check(size + ' 维护者可查看截图分析结果', (await panel.innerText()).includes('截图红框区域未刷新'))
+    const acknowledge = page.locator('.feedback-confirm-row .el-checkbox').filter({ hasText: '我已核对截图' })
+    await acknowledge.click()
+    await page.getByRole('button', { name: '确认分析并绑定源码基线', exact: true }).click()
+    await page.getByText('已确认，可提交给编程 Agent', { exact: true }).waitFor()
+    h.check(size + ' 分析确认后才允许启动迭代', (await panel.innerText()).includes('已确认，可提交给编程 Agent'))
     await panel.scrollIntoViewIfNeeded()
     await page.screenshot({ path: process.env.UI_ARTIFACTS + '/plugin-feedback-' + size + '-confirm.png', animations: 'disabled' })
     if (size === 'mobile') {

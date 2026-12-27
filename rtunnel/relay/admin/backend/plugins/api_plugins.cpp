@@ -793,6 +793,15 @@ bool commitCore(const AdminDeps& d, const AdminActor& actor, const json& req, js
         { status = HTTP_STATUS_BAD_REQUEST; if (err.empty()) err = "保存插件版本失败"; return false; }
         return false;
     }
+    if (ide_feedback_job_id > 0) {
+        std::string event_err;
+        d.db->pluginFeedbackVersionEventAdd(kind, id, version, arch,
+                                            new_state == "published" ? "candidate.published" : "candidate.created",
+                                            actor.id,
+                                            json{{"version", version}, {"arch", arch}, {"state", new_state},
+                                                 {"ide_project_id", ide_project_id}, {"job_id", ide_feedback_job_id}},
+                                            event_err);
+    }
     writeAudit(d, actor.username, "plugin.commit",
                "commit " + kind + "/" + id + " " + version + " " + arch + " publisher=" +
                    publisher + " state=" + new_state + " size=" + std::to_string(p.size));

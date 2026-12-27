@@ -593,6 +593,57 @@ bool AdminDb::migrate(std::string& err) {
         " created_ms INTEGER NOT NULL DEFAULT 0,"
         " updated_ms INTEGER NOT NULL DEFAULT 0,"
         " UNIQUE(kind,plugin_id,user_id));"
+        "CREATE TABLE IF NOT EXISTS plugin_review_attachments("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " review_id INTEGER NOT NULL REFERENCES plugin_reviews(id) ON DELETE CASCADE,"
+        " kind TEXT NOT NULL DEFAULT '',"
+        " plugin_id TEXT NOT NULL DEFAULT '',"
+        " user_id INTEGER NOT NULL DEFAULT 0,"
+        " sha256 TEXT NOT NULL DEFAULT '',"
+        " mime TEXT NOT NULL,"
+        " width INTEGER NOT NULL,"
+        " height INTEGER NOT NULL DEFAULT 0,"
+        " size_bytes INTEGER NOT NULL DEFAULT 0,"
+        " storage_path TEXT NOT NULL DEFAULT '',"
+        " thumb_path TEXT NOT NULL DEFAULT '',"
+        " image BLOB NOT NULL,"
+        " annotations_json TEXT NOT NULL,"
+        " active INTEGER NOT NULL DEFAULT 1,"
+        " created_ms INTEGER NOT NULL);"
+        "CREATE INDEX IF NOT EXISTS idx_plugin_review_attachments_review ON plugin_review_attachments(review_id,created_ms);"
+        "CREATE TABLE IF NOT EXISTS plugin_feedback_analyses("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " review_id INTEGER NOT NULL,"
+        " job_id INTEGER NOT NULL DEFAULT 0,"
+        " model TEXT NOT NULL DEFAULT '',"
+        " status TEXT NOT NULL,"
+        " input_json TEXT NOT NULL DEFAULT '{}',"
+        " result_json TEXT NOT NULL DEFAULT '{}',"
+        " created_ms INTEGER NOT NULL DEFAULT 0,"
+        " finished_ms INTEGER NOT NULL DEFAULT 0);"
+        "CREATE TABLE IF NOT EXISTS plugin_feedback_events("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " review_id INTEGER NOT NULL,"
+        " job_id INTEGER NOT NULL DEFAULT 0,"
+        " event_type TEXT NOT NULL,"
+        " actor_id INTEGER NOT NULL DEFAULT 0,"
+        " detail_json TEXT NOT NULL DEFAULT '{}',"
+        " created_ms INTEGER NOT NULL DEFAULT 0);"
+        "CREATE INDEX IF NOT EXISTS idx_plugin_feedback_analyses_review ON plugin_feedback_analyses(review_id,id);"
+        "CREATE TABLE IF NOT EXISTS plugin_feedback_confirmations("
+        " id INTEGER PRIMARY KEY AUTOINCREMENT, review_id INTEGER NOT NULL, attachment_id INTEGER NOT NULL,"
+        " analysis_id INTEGER NOT NULL, project_id INTEGER NOT NULL, user_id INTEGER NOT NULL,"
+        " intent TEXT NOT NULL DEFAULT '', spec_sha256 TEXT NOT NULL DEFAULT '',"
+        " review_updated_ms INTEGER NOT NULL DEFAULT 0, attachment_sha256 TEXT NOT NULL DEFAULT '',"
+        " annotations_sha256 TEXT NOT NULL DEFAULT '', analysis_sha256 TEXT NOT NULL DEFAULT '',"
+        " created_ms INTEGER NOT NULL DEFAULT 0,"
+        " UNIQUE(review_id,attachment_id,analysis_id,project_id,spec_sha256));"
+        "CREATE INDEX IF NOT EXISTS idx_plugin_feedback_confirmations_review ON plugin_feedback_confirmations(review_id,id);"
+        "CREATE TRIGGER IF NOT EXISTS plugin_review_cleanup AFTER DELETE ON plugin_reviews BEGIN"
+        " DELETE FROM plugin_review_attachments WHERE review_id=OLD.id;"
+        " DELETE FROM plugin_feedback_analyses WHERE review_id=OLD.id;"
+        " DELETE FROM plugin_feedback_events WHERE review_id=OLD.id;"
+        " DELETE FROM plugin_feedback_confirmations WHERE review_id=OLD.id; END;"
         "CREATE TABLE IF NOT EXISTS plugin_stats("
         " kind TEXT NOT NULL,"
         " plugin_id TEXT NOT NULL,"
@@ -765,6 +816,7 @@ bool AdminDb::migrate(std::string& err) {
         err)) return false;
 
     // 增量迁移：老库补列
+    // 图片附件从文件路径迁移到数据库私有 BLOB；旧列仍保留以兼容已有数据库，新的读写只使用 BLOB。
     auto hasColumn = [&](const char* table, const char* col) {
         std::string sql = std::string("PRAGMA table_info(") + table + ")";
         sqlite3_stmt* st = nullptr;
@@ -778,6 +830,12 @@ bool AdminDb::migrate(std::string& err) {
         }
         return found;
     };
+    if (!hasColumn("plugin_review_attachments", "image") &&
+        !exec("ALTER TABLE plugin_review_attachments ADD COLUMN image BLOB NOT NULL DEFAULT X''", err)) return false;
+    if (!hasColumn("plugin_review_attachments", "annotations_json") &&
+        !exec("ALTER TABLE plugin_review_attachments ADD COLUMN annotations_json TEXT NOT NULL DEFAULT '[]'", err)) return false;
+    if (!hasColumn("plugin_review_attachments", "active") &&
+        !exec("ALTER TABLE plugin_review_attachments ADD COLUMN active INTEGER NOT NULL DEFAULT 1", err)) return false;
     if (!hasColumn("plugin_versions", "ide_project_id") &&
         !exec("ALTER TABLE plugin_versions ADD COLUMN ide_project_id INTEGER NOT NULL DEFAULT 0", err)) return false;
     if (!hasColumn("plugin_versions", "ide_feedback_job_id") &&

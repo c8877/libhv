@@ -1950,6 +1950,31 @@ export const DOCS = [
     resp: `{ "ok": true, "data": { "id": 1, "score": 5, "content": "开箱即用", "status": "visible" }, "summary": { "rating_avg": 5, "rating_count": 1, "ratings": [0,0,0,0,1] }, "mine": { "id": 1, "score": 5 } }`,
   },
   {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugins/:kind/:id/reviews/:review_id/attachments', minRole: 'operator',
+    summary: '上传评论截图及红框标注',
+    note: '仅管理台登录账号可写；PNG/JPEG/WebP，单张不超过 8 MiB，最多 16 个归一化矩形标注；图片保存在 Relay 私有数据库中，不进入文件仓库',
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/:kind/:id/reviews/:review_id/attachments/:attachment_id', minRole: 'operator',
+    summary: '读取有权限的评论截图',
+    note: '评论作者、审核员或公开可见评论的读取者可访问；URL 只经过评论与插件双重绑定校验',
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugins/:kind/:id/reviews/:review_id/feedback-history', minRole: 'operator',
+    summary: '读取评论分析与迭代历史',
+    note: '路由严格绑定 kind/plugin/review；审核员可看隐藏评论，普通账号只看公开记录',
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugins/:kind/:id/reviews/:review_id/feedback-analyze', minRole: 'manager',
+    summary: '使用已配置的视觉模型分析评论截图',
+    note: '仅插件维护者或审核员可调用；原图只作为本次模型请求输入，不写入提示词或文件仓库；分析结果必须由维护者确认后才能进入编程 Agent',
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugins/:kind/:id/reviews/:review_id/feedback-confirm', minRole: 'manager',
+    summary: '确认评论截图分析结果',
+    note: '绑定评论修订号、截图哈希、标注哈希、分析结果哈希和 IDE 源码基线；过期或被替换的内容会被拒绝',
+  },
+  {
     group: 'plugin', method: 'DELETE', path: '/api/v1/plugins/:kind/:id/reviews/mine', minRole: 'operator',
     summary: '删除我的评分与评论',
     params: [

@@ -643,9 +643,49 @@ public:
                                std::string& err);
     bool pluginPlatformSnapshot(std::string& json_out);
 
+    struct ReviewImage {
+        std::string mime, bytes;
+        int width = 0, height = 0;
+        nlohmann::json annotations;
+    };
     bool pluginReviewUpsert(const std::string& kind, const std::string& id, long long user_id,
                             const std::string& username, int score, const std::string& content,
-                            const std::string& version, std::string& err);
+                            const std::string& version, std::string& err, long long& review_id,
+                            const ReviewImage* image, bool remove_image);
+    bool pluginReviewAttachmentGet(const std::string& kind, const std::string& id, long long review_id,
+                                   long long attachment_id, long long viewer_user_id, bool moderate,
+                                   bool history_access, std::string& mime, std::string& bytes);
+    bool pluginReviewAttachmentSave(long long review_id, const std::string& kind, const std::string& id,
+                                    long long user_id, const std::string& mime, int width, int height,
+                                    const std::string& bytes, const nlohmann::json& annotations,
+                                    long long& attachment_id, std::string& err);
+    bool pluginFeedbackAnalysisSave(long long review_id, long long job_id, const std::string& model,
+                                    const std::string& status, const nlohmann::json& input,
+                                    const nlohmann::json& result, long long finished_ms,
+                                    long long& analysis_id, std::string& err);
+    bool pluginFeedbackAnalysisGet(long long review_id, long long analysis_id, nlohmann::json& out);
+    bool pluginFeedbackEventAdd(long long review_id, long long job_id, const std::string& event_type,
+                                long long actor_id, const nlohmann::json& detail, std::string& err);
+    bool pluginFeedbackVersionEventAdd(const std::string& kind, const std::string& id,
+                                       const std::string& version, const std::string& arch,
+                                       const std::string& event_type, long long actor_id,
+                                       const nlohmann::json& detail, std::string& err);
+    bool pluginReviewAttachmentMeta(const std::string& kind, const std::string& id, long long review_id,
+                                    long long attachment_id, std::string& sha256,
+                                    std::string& annotations_json, std::string& mime,
+                                    int& width, int& height);
+    bool pluginFeedbackConfirmationCreate(const std::string& kind, const std::string& id,
+                                          long long review_id, long long attachment_id,
+                                          long long analysis_id, long long project_id,
+                                          long long user_id, const std::string& intent,
+                                          const std::string& spec_sha256, long long& confirmation_id,
+                                          nlohmann::json& out, std::string& err);
+    bool pluginFeedbackConfirmationGet(long long confirmation_id, const std::string& kind,
+                                       const std::string& id, long long review_id,
+                                       long long project_id, const std::string& intent,
+                                       const std::string& spec_sha256, nlohmann::json& out);
+    bool pluginFeedbackHistory(const std::string& kind, const std::string& id, long long review_id,
+                               bool moderate, nlohmann::json& out);
     bool pluginReviewDeleteMine(const std::string& kind, const std::string& id, long long user_id,
                                 std::string& err);
     bool pluginReviewSetStatus(const std::string& kind, const std::string& id, long long review_id,

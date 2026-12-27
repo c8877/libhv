@@ -178,6 +178,11 @@ void handleReviewApprove(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiBad(ctx, err.empty() ? "审核通过失败" : err);
         return;
     }
+    {
+        std::string event_err;
+        d.db->pluginFeedbackVersionEventAdd(kind, id, version, arch, "candidate.approved", a.id,
+                                            json{{"version", version}, {"arch", arch}, {"changed", changed}}, event_err);
+    }
     writeAudit(d, a.username, "plugin.review.approve",
                "approve " + kind + "/" + id + " " + version +
                    (arch.empty() ? " (all arch)" : " " + arch) + " changed=" +
@@ -217,6 +222,11 @@ void handleReviewReject(const AdminDeps& d, const HttpContextPtr& ctx) {
                                      changed, err)) {
         apiBad(ctx, err.empty() ? "驳回失败" : err);
         return;
+    }
+    {
+        std::string event_err;
+        d.db->pluginFeedbackVersionEventAdd(kind, id, version, arch, "candidate.rejected", a.id,
+                                            json{{"version", version}, {"arch", arch}, {"changed", changed}, {"reason", reason}}, event_err);
     }
     writeAudit(d, a.username, "plugin.review.reject",
                "reject " + kind + "/" + id + " " + version + " reason=" + reason);

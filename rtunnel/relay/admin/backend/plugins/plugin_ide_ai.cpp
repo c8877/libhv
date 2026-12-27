@@ -371,6 +371,8 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
     payload["limits"] = pluginide::hostCatalog().value("limits", json::object());
     if (!in.error.empty()) payload["error"] = clampText(in.error, 8000);
     if (!in.intent.empty()) payload["intent"] = in.intent;
+    if (in.feedback_context.is_object() && !in.feedback_context.empty())
+        payload["feedback_context"] = in.feedback_context;
     if (in.current.is_object() && !in.current.empty()) payload["current_spec"] = in.current;
     if (!in.blind && in.project_id > 0) payload["project_id"] = in.project_id;
 

@@ -1983,14 +1983,33 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
         }
         const auto& spec = p.at("spec");
         const auto base_version = js(spec.value("plugin", json::object()), "version");
+        const std::string spec_sha256 = rtutil::sha256Hex(spec.dump());
         if (reqStr(input, "base_version") != base_version ||
             reqInt(input, "project_updated_ms", -1) != reqInt(p, "updated_ms", 0)) {
             apiError(ctx, HTTP_STATUS_CONFLICT, "项目基线已变更，请重新打开该反馈");
             return;
         }
+        json feedback_context{{"review_text", js(feedback, "content")},
+                               {"review_id", rid}, {"updated_ms", reqInt(feedback, "updated_ms", 0)}};
+        const json attachments = feedback.value("attachments", json::array());
+        if (!attachments.is_array()) {
+            apiError(ctx, HTTP_STATUS_CONFLICT, "评论截图数据损坏，请刷新重试");
+            return;
+        }
+        if (!attachments.empty()) {
+            const long long confirmation_id = reqInt(input, "confirmation_id", 0);
+            json confirmation;
+            if (!d.db->pluginFeedbackConfirmationGet(confirmation_id, kind, plugin, rid, id, intent,
+                                                     spec_sha256, confirmation)) {
+                apiError(ctx, HTTP_STATUS_CONFLICT, "截图分析尚未由维护者确认，或确认内容已过期");
+                return;
+            }
+            feedback_context["visual_analysis"] = confirmation;
+        }
         feedback.update(json{{"kind", kind}, {"plugin_id", plugin}, {"review_id", rid},
                              {"fix_version", version}, {"base_version", base_version},
-                             {"spec_sha256", rtutil::sha256Hex(spec.dump())}});
+                             {"spec_sha256", spec_sha256},
+                             {"context", feedback_context}});
     }
     bool has_publish = false, has_deploy = false;
     for (const auto& s : stages) {
@@ -2253,6 +2272,16 @@ void handleFeedbackPublish(const AdminDeps& d, const HttpContextPtr& ctx) {
     recordIdeEvent(d, pid, actor.username, "backend", "project.publish", "提交反馈修复版本", 4,
                    json{{"job_id", jid}, {"state", js(result, "state")}, {"verification", verification},
                         {"version", js(result.value("data", json::object()), "version")}}, json());
+    const auto feedback = job.value("target", json::object()).value("feedback", json::object());
+    const long long review_id = reqInt(feedback, "review_id", 0);
+    if (review_id > 0) {
+        std::string event_err;
+        d.db->pluginFeedbackEventAdd(review_id, jid, "candidate.submitted", actor.id,
+                                     json{{"job_id", jid}, {"project_id", pid},
+                                          {"version", js(result.value("data", json::object()), "version")},
+                                          {"verification", verification}, {"changelog", changelog},
+                                          {"state", js(result, "state")}}, event_err);
+    }
     writeAudit(d, actor.username, "plugin.ide.feedback.publish", "project=" + std::to_string(pid) + " job=" + std::to_string(jid));
     apiJson(ctx, result);
 }

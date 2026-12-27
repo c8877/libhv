@@ -10,6 +10,9 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import base64
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RELAY = os.path.join(ROOT, "build/bin/rtunnel-relay")
@@ -83,6 +86,32 @@ def wait_http(base, timeout=15):
             time.sleep(0.05)
     raise RuntimeError("not ready " + base)
 
+class VisionModel(BaseHTTPRequestHandler):
+    calls = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        size = int(self.headers.get("Content-Length") or 0)
+        payload = json.loads(self.rfile.read(size).decode() or "{}")
+        VisionModel.calls.append(payload)
+        body = json.dumps({
+            "choices": [{"message": {"role": "assistant", "content": json.dumps({
+                "problem": "红框区域存在可见布局问题",
+                "evidence": ["红框坐标对应原图中的目标区域"],
+                "hypotheses": ["布局约束不足"],
+                "acceptance": ["红框区域不再出现该问题"]
+            }, ensure_ascii=False)}}],
+            "model": payload.get("model", "vision-test")
+        }, ensure_ascii=False).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
 def fake_elf(machine=62, salt=b"x"):
     b = bytearray(64)
     b[0:4] = b"\x7fELF"
@@ -143,6 +172,9 @@ def main():
     for x in os.listdir(LOG):
         if x.startswith("bd-"):
             shutil.rmtree(os.path.join(LOG, x), ignore_errors=True)
+    model_port = 19335
+    model = ThreadingHTTPServer(("127.0.0.1", model_port), VisionModel)
+    threading.Thread(target=model.serve_forever, daemon=True).start()
     logf = open(os.path.join(LOG, "relay.log"), "w")
     proc = subprocess.Popen(
         [RELAY, "--host", "127.0.0.1", "--port", str(RLY),
@@ -367,6 +399,82 @@ def main():
         check("review score range rejected", r.status == 400, (r.status, r.body[:160]))
         r = raw_req("GET", BASE + "/api/v1/plugins/agent/acme-demo/reviews", headers=bearer(atk_root))
         check("review listed", r.status == 200 and len((r.json or {}).get("items", [])) == 1, r.body[:300])
+
+        # screenshot feedback: atomic BLOB review submission, annotation round-trip, analysis history and confirmation gate
+        r = adm.req("PUT", "/api/v1/ai/config", {
+            "provider": "custom", "endpoint": "http://127.0.0.1:%d/v1" % model_port,
+            "model": "vision-test"
+        })
+        check("vision model configured", r.status == 200, (r.status, r.body[:200]))
+        r = adm.req("PUT", "/api/v1/ai/key", {"key": "sk-vision-test-123456"})
+        check("vision model key configured", r.status == 200, (r.status, r.body[:200]))
+        tiny_png = base64.b64encode(bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6360000000020001e221bc330000000049454e44ae426082")).decode()
+        screenshot_body = {"score": 5, "content": "截图反馈：红框区域需要修正", "version": "1.0.0",
+                          "image_mime": "image/png", "image_base64": tiny_png,
+                          "annotations": [{"shape_type": "rect", "x": 0.1, "y": 0.2, "width": 0.3, "height": 0.4,
+                                           "color": "#ff0000", "label": "问题区域"}]}
+        r = adm2.req("POST", "/api/v1/plugins/agent/acme-demo/reviews", screenshot_body)
+        check("screenshot review atomic submit", r.status == 200 and (r.json or {}).get("review_id", 0) > 0, (r.status, r.body[:300]))
+        screenshot_review_id = (r.json or {}).get("review_id", 0)
+        r = adm2.req("GET", "/api/v1/plugins/agent/acme-demo/reviews?review_id=%d" % screenshot_review_id)
+        screenshot_review = ((r.json or {}).get("items") or [{}])[0]
+        attachments = screenshot_review.get("attachments") or []
+        check("screenshot annotation persisted", r.status == 200 and len(attachments) == 1 and len(attachments[0].get("annotations") or []) == 1,
+              r.body[:400])
+        if attachments:
+            r = adm2.req("GET", "/api/v1/plugins/agent/acme-demo/reviews/%d/attachments/%d" %
+                         (screenshot_review_id, attachments[0].get("id", 0)))
+            check("screenshot private BLOB read", r.status == 200 and r.body.startswith("\ufffdPNG"), (r.status, r.body[:20]))
+        else:
+            check("screenshot private BLOB read", False, r.body[:300])
+        # Boundary validation: malformed image, invalid annotation, and annotation count limit.
+        for name, body in [
+            ("truncated PNG rejected", {**screenshot_body, "image_base64": base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()}),
+            ("invalid annotation rejected", {**screenshot_body, "annotations": [{"shape_type": "rect", "x": 0.9, "y": 0.2, "width": 0.2, "height": 0.1, "color": "#ff0000"}]}),
+            ("too many annotations rejected", {**screenshot_body, "annotations": [{"shape_type": "rect", "x": 0.01, "y": 0.01, "width": 0.01, "height": 0.01, "color": "#ff0000"}] * 17}),
+        ]:
+            rr = adm2.req("POST", "/api/v1/plugins/agent/acme-demo/reviews", body)
+            check(name, rr.status == 400, (rr.status, rr.body[:220]))
+        VisionModel.calls.clear()
+        r = adm2.req("POST", "/api/v1/plugins/agent/acme-demo/reviews/%d/feedback-analyze" % screenshot_review_id,
+                     {"review_id": screenshot_review_id, "attachment_id": attachments[0].get("id", 0) if attachments else 0,
+                      "text": screenshot_body["content"]})
+        calls = VisionModel.calls
+        last = calls[-1] if calls else {}
+        contents = [m.get("content") for m in last.get("messages", []) if m.get("role") == "user"]
+        prompt_parts = contents[0] if contents and isinstance(contents[0], list) else []
+        prompt_text = next((x.get("text", "") for x in prompt_parts if isinstance(x, dict) and x.get("type") == "text"), "")
+        has_image = any(isinstance(x, dict) and x.get("type") == "image_url" for x in prompt_parts)
+        check("screenshot vision analysis succeeds", r.status == 200 and (r.json or {}).get("analysis_id", 0) > 0,
+              (r.status, r.body[:300]))
+        check("vision request contains screenshot", has_image, json.dumps(last, ensure_ascii=False)[:300])
+        try:
+            prompt_json = json.loads(prompt_text)
+        except Exception:
+            prompt_json = {}
+        rects = ((prompt_json.get("red_rectangle_evidence") or {}).get("rectangles")
+                 if isinstance(prompt_json, dict) else []) or []
+        check("vision request contains red-box coordinates",
+              len(rects) == 1 and rects[0].get("x") == 0.1 and rects[0].get("y") == 0.2 and
+              rects[0].get("width") == 0.3 and rects[0].get("height") == 0.4 and
+              rects[0].get("label") == "问题区域",
+              prompt_text[:500])
+        analysis_id = (r.json or {}).get("analysis_id", 0)
+        r = adm2.req("GET", "/api/v1/plugins/agent/acme-demo/reviews/%d/feedback-history" % screenshot_review_id)
+        analyses = (r.json or {}).get("data", {}).get("analyses", []) if r.json else []
+        saved = next((x for x in analyses if x.get("id") == analysis_id), {})
+        evidence = (saved.get("input") or {}).get("red_rectangle_evidence") or {}
+        saved_rects = evidence.get("rectangles") or []
+        check("analysis history persists red-box evidence",
+              r.status == 200 and len(saved_rects) == 1 and saved_rects[0].get("label") == "问题区域" and
+              saved_rects[0].get("x") == 0.1 and evidence.get("image_width") == 1 and evidence.get("image_height") == 1,
+              r.body[:600])
+        # The following confirms route binding and stale/unverified confirmation rejection.
+        r = adm2.req("POST", "/api/v1/plugins/agent/acme-demo/reviews/%d/feedback-confirm" % screenshot_review_id,
+                     {"review_id": screenshot_review_id, "attachment_id": attachments[0].get("id", 0) if attachments else 0,
+                      "analysis_id": 999999, "project_id": 1, "intent": "确认截图问题", "spec_sha256": "bad"})
+        check("unverified screenshot confirmation rejected", r.status in (400, 403, 404, 409), (r.status, r.body[:240]))
+
         r = raw_req("GET", BASE + "/api/v1/plugins/agent/acme-demo", headers=bearer(atk_root))
         st = (r.json or {}).get("stats", {})
         check("stats rating aggregated", abs(st.get("rating_avg", 0) - 5.0) < 1e-6 and st.get("rating_count") == 1, str(st))
@@ -483,6 +591,8 @@ def main():
         proc.terminate()
         try: proc.wait(timeout=5)
         except Exception: proc.kill()
+        model.shutdown()
+        model.server_close()
     print("FAILURES:", len(FAILS), FAILS)
     return 1 if FAILS else 0
 

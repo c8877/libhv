@@ -87,4 +87,9 @@ export const Api = {
     body: JSON.stringify(body || {}),
   }),
   del: (p) => req(p, { method: 'DELETE' }),
+  upload: (p, body, mime) => req(p, {
+    method: 'POST',
+    headers: { 'Content-Type': mime || 'application/octet-stream' },
+    body,
+  }),
 }

@@ -48,9 +48,49 @@
             <el-descriptions-item label="源码基线">{{ feedbackDraft.base }} · 项目 #{{ feedbackDraft.project }}</el-descriptions-item>
             <el-descriptions-item label="会话" :span="isPhone ? 1 : 2">{{ feedbackTargetText }}</el-descriptions-item>
             <el-descriptions-item label="反馈原文" :span="isPhone ? 1 : 2"><div class="feedback-copy">{{ feedbackDraft.review.content }}</div></el-descriptions-item>
+            <el-descriptions-item v-if="feedbackDraft.review.attachments?.length" label="问题截图" :span="isPhone ? 1 : 2">
+              <div class="feedback-images">
+                <!-- ui-allow: Element Plus 没有图片标注预览组件，这里仅叠加不可交互的已保存红框。 -->
+                <!-- ui-allow: 图片标注 SVG 不是弹层或交互控件，仅用于在原图上显示服务端保存的矩形。 -->
+                <!-- ui-allow: 该包裹层仅用于定位图片上的标注，非弹层遮罩。 -->
+                <div v-for="att in feedbackDraft.review.attachments" :key="att.id" class="feedback-image-wrap">
+                  <img :src="att.url" :alt="'反馈截图 ' + att.id" class="feedback-image" />
+                  <!-- ui-allow: Element Plus 没有图片标注预览组件，此 SVG 仅显示服务端保存的红框。 -->
+                  <svg v-if="att.annotations?.length" class="feedback-image-overlay" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                    <rect v-for="(box, index) in att.annotations" :key="index"
+                          :x="Number(box.x || 0) * 100" :y="Number(box.y || 0) * 100"
+                          :width="Number(box.width || 0) * 100" :height="Number(box.height || 0) * 100"
+                          fill="none" stroke="#ff0000" stroke-width="1.2" vector-effect="non-scaling-stroke" />
+                  </svg>
+                </div>
+              </div>
+            </el-descriptions-item>
           </el-descriptions>
           <el-alert type="info" :closable="false" show-icon class="ide-ai-alert"
-                    title="反馈原文仅供查阅。只有下方经你确认的修改需求会交给编程 Agent。本任务使用只读／规划权限，不自动发布或部署。" />
+                    title="反馈原文仅供查阅。截图需要先由维护者分析并确认；只有下方经你确认的修改需求会交给编程 Agent。本任务使用只读／规划权限，不自动发布或部署。" />
+          <el-alert v-if="feedbackAnalysisError" type="error" :closable="false" show-icon class="ide-ai-alert"
+                    :title="feedbackAnalysisError" />
+          <el-card v-if="feedbackDraft.review.attachments?.length" shadow="never" class="feedback-analysis">
+            <template #header>截图分析</template>
+            <el-alert v-if="!feedbackAnalysis" type="warning" :closable="false" show-icon
+                      title="尚未分析截图。请先点击下方按钮，由已配置的视觉模型结合反馈文字和红框分析。" />
+            <el-card v-else shadow="never" class="feedback-analysis-result">
+              <template #header>分析结果</template>
+              <pre class="feedback-analysis-text">{{ JSON.stringify(feedbackAnalysis.data || feedbackAnalysis.result || feedbackAnalysis, null, 2) }}</pre>
+            </el-card>
+            <el-descriptions v-if="feedbackAnalysis" :column="1" border size="small" class="feedback-confirm-status">
+              <el-descriptions-item label="确认状态">{{ feedbackConfirmation ? '已确认，可提交给编程 Agent' : '待维护者确认' }}</el-descriptions-item>
+            </el-descriptions>
+            <div class="feedback-confirm-row">
+              <el-button v-if="!feedbackAnalysis" type="primary" size="small" :loading="feedbackAnalysisLoading"
+                         @click="analyzeFeedbackImage">分析截图</el-button>
+              <template v-else-if="!feedbackConfirmation">
+                <el-checkbox v-model="feedbackAnalysis.confirmed">我已核对截图、红框和分析结果，同意按下方修改需求迭代</el-checkbox>
+                <el-button type="primary" size="small" :disabled="!feedbackAnalysis.confirmed"
+                           :loading="feedbackAnalysis.confirming" @click="confirmFeedbackAnalysis">确认分析并绑定源码基线</el-button>
+              </template>
+            </div>
+          </el-card>
         </el-card>
         <el-form ref="feedbackStartForm" :model="pipeline" :rules="feedbackStartRules" label-position="top" class="pipeline-el-form">
           <el-form-item :prop="feedbackDraft ? 'intent' : undefined"
@@ -1811,6 +1851,10 @@ const pipeline = reactive({
 })
 const feedbackDraft = ref(null)
 const feedbackError = ref('')
+const feedbackAnalysis = ref(null)
+const feedbackAnalysisLoading = ref(false)
+const feedbackAnalysisError = ref('')
+const feedbackConfirmation = ref(null)
 const feedbackStartForm = ref(null)
 const feedbackPublishForm = ref(null)
 const feedbackPublish = reactive({ open: false, busy: false, verification: '', changelog: '' })
@@ -1833,8 +1877,73 @@ const feedbackTargetText = computed(() => {
   if (ideTarget.devid !== target.devid || ideTarget.agent !== target.agent) return '当前选择不是原 Agent；会使用当前目标已有会话或新建会话'
   return '优先尝试续接 ' + target.agent + ' 的原会话；会话失效时基于保存的源码重新开始'
 })
+async function analyzeFeedbackImage() {
+  const f = feedbackDraft.value
+  const att = f?.review?.attachments?.[0]
+  if (!f || !att) return
+  feedbackAnalysisLoading.value = true
+  feedbackAnalysisError.value = ''
+  try {
+    const base = '/api/v1/plugins/' + encodeURIComponent(form.kind) + '/' + encodeURIComponent(form.plugin.id)
+    const r = await Api.post(base + '/reviews/' + f.review.id + '/feedback-analyze', {
+      review_id: f.review.id,
+      attachment_id: att.id,
+      text: f.review.content || '',
+    })
+    if (!r?.ok || !r.analysis_id) throw new Error(r?.error || '截图分析失败')
+    feedbackAnalysis.value = {
+      analysis_id: r.analysis_id,
+      data: r.data || {},
+      confirmed: false,
+      confirming: false,
+    }
+  } catch (e) {
+    feedbackAnalysisError.value = e.message || String(e)
+  } finally {
+    feedbackAnalysisLoading.value = false
+  }
+}
+async function loadFeedbackAnalysisHistory() {
+  const f = feedbackDraft.value
+  const att = f?.review?.attachments?.[0]
+  if (!f || !att) return
+  try {
+    const base = '/api/v1/plugins/' + encodeURIComponent(form.kind) + '/' + encodeURIComponent(form.plugin.id)
+    const r = await Api.get(base + '/reviews/' + f.review.id + '/feedback-history')
+    const analyses = Array.isArray(r?.data?.analyses) ? r.data.analyses : []
+    const item = [...analyses].reverse().find(x => x.status === 'succeeded' &&
+      Number(x.input?.attachment_id || 0) === Number(att.id))
+    if (item) feedbackAnalysis.value = { analysis_id: item.id, data: item.result || {}, confirmed: false, confirming: false }
+  } catch (e) {
+    feedbackAnalysisError.value = e.message || String(e)
+  }
+}
+async function confirmFeedbackAnalysis() {
+  const f = feedbackDraft.value
+  const analysis = feedbackAnalysis.value
+  if (!f || !analysis || !analysis.confirmed) return
+  const att = f.review.attachments?.[0]
+  if (!att) return
+  analysis.confirming = true
+  feedbackAnalysisError.value = ''
+  try {
+    const r = await Api.post('/api/v1/plugins/' + encodeURIComponent(form.kind) + '/' + encodeURIComponent(form.plugin.id) + '/reviews/' + f.review.id + '/feedback-confirm', {
+      review_id: f.review.id, attachment_id: att.id, analysis_id: analysis.analysis_id || analysis.id, project_id: f.project,
+      intent: String(pipeline.intent || '').trim(),
+    })
+    if (!r?.ok) throw new Error(r?.error || '确认反馈分析失败')
+    feedbackConfirmation.value = r.data
+    ElMessage.success('已确认截图分析，可以启动迭代')
+  } catch (e) {
+    feedbackAnalysisError.value = e.message || String(e)
+  } finally {
+    analysis.confirming = false
+  }
+}
 function clearFeedbackDraft() {
   feedbackDraft.value = null
+  feedbackAnalysis.value = null
+  feedbackConfirmation.value = null
   pipeline.intent = ''
   pipeline.fix_version = ''
   router.replace({ path: '/plugins', query: { view: 'develop', sub: 'ide' } })
@@ -2079,6 +2188,10 @@ async function startPipeline(revise = false) {
     return
   }
   if (feedbackDraft.value && (!revise || !await feedbackStartForm.value?.validate().catch(() => false))) return
+  if (revise && feedbackDraft.value?.review?.attachments?.length && !feedbackConfirmation.value) {
+    ElMessage.warning('请先分析截图并确认分析结果，再启动反馈迭代')
+    return
+  }
   if (revise && !String(pipeline.intent || '').trim()) {
     ElMessage.warning('请填写本次续开发的需求')
     return
@@ -2131,7 +2244,8 @@ async function startPipeline(revise = false) {
     if (revise) body.revise = true
     const f = feedbackDraft.value
     if (f) body.feedback = { review_id: f.review.id, updated_ms: f.review.updated_ms, fix_version: pipeline.fix_version.trim(),
-      base_version: f.base, project_updated_ms: f.updated }
+      base_version: f.base, project_updated_ms: f.updated,
+      ...(feedbackConfirmation.value ? { confirmation_id: feedbackConfirmation.value.confirmation_id || feedbackConfirmation.value.id } : {}) }
 
     if (body.publish) {
       if (pipeline.publisher.trim()) body.publisher = pipeline.publisher.trim()
@@ -3520,6 +3634,7 @@ async function openFeedbackRoute() {
     if (!d) throw new Error('无法打开反馈关联项目')
     const version = d.spec?.plugin?.version || ''
     feedbackDraft.value = { project: pid, review, base: version, updated: d.updated_ms, target: project.session_target }
+    await loadFeedbackAnalysisHistory()
     pipeline.intent = review.content
     const ver = version.match(/^([0-9]+)[.]([0-9]+)[.]([0-9]+)/)
     pipeline.fix_version = ver ? ver[1] + '.' + ver[2] + '.' + (Number(ver[3]) + 1) : ''
@@ -3565,6 +3680,23 @@ onBeforeUnmount(() => {
 <style scoped>
 .feedback-context { margin: 10px 0; }
 .feedback-copy { white-space: pre-wrap; overflow-wrap: anywhere; }
+.feedback-images { display: flex; gap: 8px; flex-wrap: wrap; }
+.feedback-image-wrap { position: relative; display: inline-block; max-width: min(100%, 360px); max-height: 260px; line-height: 0; }
+.feedback-image { display: block; max-width: 100%; max-height: 260px; object-fit: contain; border: 1px solid var(--el-border-color); border-radius: 4px; }
+.feedback-image-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.feedback-analysis { margin-top: 10px; }
+.feedback-analysis-result { margin-top: 10px; }
+.feedback-analysis-result :deep(.el-card__header) { padding: 8px 12px; font-size: 13px; }
+.feedback-analysis-result :deep(.el-card__body) { padding: 10px 12px; }
+.feedback-analysis-text { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; margin: 0; min-width: 0; font-size: 12px; line-height: 1.55; }
+.feedback-confirm-status { margin-top: 10px; }
+.feedback-confirm-status :deep(.el-descriptions__label) { white-space: nowrap; width: 88px; }
+@media (max-width: 599px) {
+  .feedback-analysis-result :deep(.el-card__body) { padding: 8px 10px; }
+  .feedback-analysis-text { font-size: 11px; line-height: 1.45; }
+  .feedback-confirm-status :deep(.el-descriptions__label) { width: 64px; }
+}
+.feedback-confirm-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
 .plugin-ide { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .ide-top { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .ide-top-text { flex: 1 1 320px; min-width: 0; }

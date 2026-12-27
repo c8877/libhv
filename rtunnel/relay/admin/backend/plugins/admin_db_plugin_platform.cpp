@@ -1,6 +1,7 @@
 // 插件开放平台 DB 层：开发者/档案/版本状态/评论/指标/字典/推荐位。
 // 所有方法内部持有 AdminDb::mu_，SQL 直接走 db_；事务只在本文件内开启。
 #include "core/admin_db.hpp"
+#include "core/db_stmt.hpp"
 
 #include "plugins/plugin_meta.hpp"
 
@@ -18,6 +19,8 @@
 #include <map>
 #include <set>
 #include <string>
+#include <vector>
+#include <unistd.h>
 
 using nlohmann::json;
 
@@ -1656,84 +1659,350 @@ bool AdminDb::pluginPlatformSnapshot(std::string& json_out) {
 
 // ---------------------------------------------------------------- 评论/评分
 
+static bool reviewImages(sqlite3* db, const std::string& kind, const std::string& id, long long rid, json& out) {
+    DbStmt q(db, "SELECT id,sha256,mime,width,height,annotations_json FROM plugin_review_attachments "
+                 "WHERE review_id=? AND active=1 ORDER BY id");
+    q.b(rid);
+    if (!q.ok()) return false;
+    out = json::array();
+    int rc;
+    while ((rc = sqlite3_step(q.get())) == SQLITE_ROW) {
+        const auto aid = dbColInt(q.get(), 0);
+        out.push_back(json{{"id", aid}, {"sha256", jstr(q.get(), 1)}, {"mime", jstr(q.get(), 2)},
+                           {"width", sqlite3_column_int(q.get(), 3)}, {"height", sqlite3_column_int(q.get(), 4)},
+                           {"annotations", json::parse(jstr(q.get(), 5), nullptr, false)},
+                           {"url", "/api/v1/plugins/" + kind + "/" + id + "/reviews/" +
+                                   std::to_string(rid) + "/attachments/" + std::to_string(aid)}});
+    }
+    return rc == SQLITE_DONE;
+}
+
 bool AdminDb::pluginReviewUpsert(const std::string& kind, const std::string& id, long long user_id,
                                  const std::string& username, int score, const std::string& content,
-                                 const std::string& version, std::string& err) {
-    if (score < 1 || score > 5) {
-        err = "评分必须是 1-5 星";
+                                 const std::string& version, std::string& err, long long& review_id,
+                                 const ReviewImage* image, bool remove_image) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!exec("BEGIN", err)) return false;
+    auto rollback = [&]() {
+        std::string ignored;
+        exec("ROLLBACK", ignored);
+        if (err.empty()) err = "保存评分失败";
+        return false;
+    };
+    if (score < 1 || score > 5 || content.size() > 1000) {
+        err = score < 1 || score > 5 ? "评分必须是 1-5 星" : "评论内容最多 1000 字";
         return false;
     }
-    if (content.size() > 1000) {
-        err = "评论内容最多 1000 字";
+    const auto now = nowMs();
+    {
+        DbStmt q(db_, "INSERT INTO plugin_reviews(kind,plugin_id,user_id,username,score,content,version,status,"
+                      "created_ms,updated_ms) VALUES(?,?,?,?,?,?,?,'visible',?,?) "
+                      "ON CONFLICT(kind,plugin_id,user_id) DO UPDATE SET username=excluded.username,score=excluded.score,"
+                      "content=excluded.content,version=excluded.version,updated_ms=MAX(updated_ms+1,excluded.updated_ms)");
+        if (!q.b(kind).b(id).b(user_id).b(username).b(score).b(content).b(version).b(now).b(now).done()) return rollback();
+    }
+    {
+        DbStmt q(db_, "SELECT id FROM plugin_reviews WHERE kind=? AND plugin_id=? AND user_id=?");
+        if (!q.b(kind).b(id).b(user_id).row()) return rollback();
+        review_id = dbColInt(q.get(), 0);
+    }
+    if (image || remove_image) {
+        // 仅保留已进入图片分析历史的旧截图，避免反复换图无限堆积未使用的附件。
+        DbStmt prune(db_, "DELETE FROM plugin_review_attachments WHERE review_id=?1 AND active=1 AND NOT EXISTS("
+                          "SELECT 1 FROM plugin_feedback_analyses f WHERE f.review_id=?1 "
+                          "AND json_extract(f.input_json,'$.attachment_id')=plugin_review_attachments.id)");
+        if (!prune.b(review_id).done()) return rollback();
+        DbStmt retire(db_, "UPDATE plugin_review_attachments SET active=0 WHERE review_id=? AND active=1");
+        if (!retire.b(review_id).done()) return rollback();
+    }
+    if (image) {
+        DbStmt q(db_, "INSERT INTO plugin_review_attachments(review_id,kind,plugin_id,user_id,sha256,mime,width,height,size_bytes,storage_path,thumb_path,annotations_json,active,created_ms,image) "
+                      "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)");
+        if (!q.ok()) return rollback();
+        q.b(review_id).b(kind).b(id).b(user_id).b(rtutil::sha256Hex(image->bytes)).b(image->mime)
+            .b(image->width).b(image->height).b((long long)image->bytes.size()).b(std::string()).b(std::string())
+            .b(image->annotations.dump()).b(now);
+        if (sqlite3_bind_blob(q.get(), 14, image->bytes.data(), (int)image->bytes.size(), SQLITE_TRANSIENT) != SQLITE_OK || !q.done())
+            return rollback();
+    }
+    if (!recalcRatingStats(db_, kind, id) || !exec("COMMIT", err)) return rollback();
+    return true;
+}
+
+bool AdminDb::pluginReviewAttachmentGet(const std::string& kind, const std::string& id, long long review_id,
+                                        long long attachment_id, long long viewer_user_id, bool moderate,
+                                        bool history_access, std::string& mime, std::string& bytes) {
+    std::lock_guard<std::mutex> lk(mu_);
+    DbStmt q(db_, "SELECT a.mime,a.image FROM plugin_review_attachments a JOIN plugin_reviews r ON r.id=a.review_id "
+                  "WHERE r.kind=? AND r.plugin_id=? AND r.id=? AND a.id=? "
+                  "AND ((a.active=1 AND (r.status='visible' OR r.user_id=? OR ?)) OR (? AND (r.status='visible' OR ?)))");
+    if (!q.b(kind).b(id).b(review_id).b(attachment_id).b(viewer_user_id).b((int)moderate)
+            .b((int)history_access).b((int)moderate).row()) return false;
+    mime = jstr(q.get(), 0);
+    const auto* data = static_cast<const char*>(sqlite3_column_blob(q.get(), 1));
+    if (!data) return false;
+    bytes.assign(data, sqlite3_column_bytes(q.get(), 1));
+    return true;
+}
+
+bool AdminDb::pluginReviewAttachmentMeta(const std::string& kind, const std::string& id, long long review_id,
+                                         long long attachment_id, std::string& sha256,
+                                         std::string& annotations_json, std::string& mime,
+                                         int& width, int& height) {
+    std::lock_guard<std::mutex> lk(mu_);
+    DbStmt q(db_, "SELECT a.sha256,a.annotations_json,a.mime,a.width,a.height FROM plugin_review_attachments a "
+                  "JOIN plugin_reviews r ON r.id=a.review_id WHERE r.kind=? AND r.plugin_id=? "
+                  "AND r.id=? AND a.id=?");
+    if (!q.b(kind).b(id).b(review_id).b(attachment_id).row()) return false;
+    sha256 = jstr(q.get(), 0); annotations_json = jstr(q.get(), 1); mime = jstr(q.get(), 2);
+    width = sqlite3_column_int(q.get(), 3); height = sqlite3_column_int(q.get(), 4);
+    return true;
+}
+
+bool AdminDb::pluginFeedbackAnalysisSave(long long review_id, long long job_id, const std::string& model,
+                                          const std::string& status, const json& input, const json& result,
+                                          long long finished_ms, long long& analysis_id, std::string& err) {
+    if (review_id <= 0 || status.empty() || status.size() > 32) { err = "反馈分析参数不合法"; return false; }
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    const char* sql = "INSERT INTO plugin_feedback_analyses(review_id,job_id,model,status,input_json,result_json,created_ms,finished_ms)"
+                      " SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM plugin_reviews WHERE id=?1 AND status='visible')";
+    if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) { err = "保存反馈分析失败"; return false; }
+    const std::string in = input.dump(), out = result.dump();
+    sqlite3_bind_int64(st, 1, review_id); sqlite3_bind_int64(st, 2, job_id);
+    sqlite3_bind_text(st, 3, model.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 4, status.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 5, in.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 6, out.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(st, 7, nowMs()); sqlite3_bind_int64(st, 8, finished_ms);
+    const bool ok = sqlite3_step(st) == SQLITE_DONE && sqlite3_changes(db_) == 1;
+    if (ok) analysis_id = sqlite3_last_insert_rowid(db_);
+    sqlite3_finalize(st);
+    if (!ok) err = "保存反馈分析失败";
+    return ok;
+}
+
+bool AdminDb::pluginReviewAttachmentSave(long long review_id, const std::string& kind, const std::string& id,
+                                           long long user_id, const std::string& mime, int width, int height,
+                                           const std::string& bytes, const json& annotations,
+                                           long long& attachment_id, std::string& err) {
+    std::lock_guard<std::mutex> lk(mu_);
+    if (bytes.empty() || !annotations.is_array() || annotations.size() > 16) { err = "图片附件参数不合法"; return false; }
+    if (!exec("BEGIN", err)) return false;
+    auto fail = [&]() { std::string ignored; exec("ROLLBACK", ignored); if (err.empty()) err = "保存图片附件失败"; return false; };
+    DbStmt own(db_, "SELECT 1 FROM plugin_reviews WHERE id=? AND kind=? AND plugin_id=? AND user_id=?");
+    if (!own.b(review_id).b(kind).b(id).b(user_id).row()) { err = "评论不存在或无权修改"; return fail(); }
+    DbStmt q(db_, "INSERT INTO plugin_review_attachments(review_id,kind,plugin_id,user_id,sha256,mime,width,height,size_bytes,storage_path,thumb_path,annotations_json,created_ms,image) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    if (!q.ok()) return fail();
+    q.b(review_id).b(kind).b(id).b(user_id).b(rtutil::sha256Hex(bytes)).b(mime).b(width).b(height)
+        .b((long long)bytes.size()).b(std::string()).b(std::string()).b(annotations.dump()).b(nowMs());
+    if (sqlite3_bind_blob(q.get(), 14, bytes.data(), (int)bytes.size(), SQLITE_TRANSIENT) != SQLITE_OK || !q.done()) return fail();
+    attachment_id = sqlite3_last_insert_rowid(db_);
+    DbStmt off(db_, "UPDATE plugin_review_attachments SET active=0 WHERE review_id=? AND id<>?");
+    if (!off.b(review_id).b(attachment_id).done()) return fail();
+    if (!exec("COMMIT", err)) return fail();
+    return true;
+}
+
+bool AdminDb::pluginFeedbackEventAdd(long long review_id, long long job_id, const std::string& event_type,
+                                    long long actor_id, const json& detail, std::string& err) {
+    if (review_id <= 0 || event_type.empty() || event_type.size() > 64 || !detail.is_object()) {
+        err = "反馈事件参数不合法";
         return false;
     }
     std::lock_guard<std::mutex> lk(mu_);
-    if (!exec("BEGIN", err)) return false;
-    auto finish = [&](bool ok) {
-        if (ok) exec("COMMIT", err);
-        else exec("ROLLBACK", err);
-        return ok;
-    };
-    long long now = nowMs();
+    DbStmt q(db_, "INSERT INTO plugin_feedback_events(review_id,job_id,event_type,actor_id,detail_json,created_ms) "
+                  "SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM plugin_reviews WHERE id=?)");
+    if (!q.b(review_id).b(job_id).b(event_type).b(actor_id).b(detail.dump()).b(nowMs()).b(review_id).done() ||
+        sqlite3_changes(db_) != 1) {
+        err = "保存反馈事件失败";
+        return false;
+    }
+    return true;
+}
+
+bool AdminDb::pluginFeedbackVersionEventAdd(const std::string& kind, const std::string& id,
+                                             const std::string& version, const std::string& arch,
+                                             const std::string& event_type, long long actor_id,
+                                             const json& detail, std::string& err) {
+    if (kind.empty() || id.empty() || version.empty() || event_type.empty() || !detail.is_object()) {
+        err = "反馈版本事件参数不合法";
+        return false;
+    }
+    std::lock_guard<std::mutex> lk(mu_);
+    DbStmt q(db_, "SELECT json_extract(j.target_json,'$.feedback.review_id'),j.id "
+                  "FROM plugin_versions v JOIN plugin_ide_jobs j ON j.id=v.ide_feedback_job_id "
+                  "WHERE v.kind=? AND v.plugin_id=? AND v.version=? "
+                  "AND (?='' OR v.arch=?) AND v.ide_feedback_job_id>0 LIMIT 1");
+    if (!q.b(kind).b(id).b(version).b(arch).b(arch).row()) {
+        err = "反馈版本关联作业不存在";
+        return false;
+    }
+    const long long review_id = sqlite3_column_int64(q.get(), 0);
+    const long long job_id = sqlite3_column_int64(q.get(), 1);
+    if (review_id <= 0) { err = "反馈版本缺少原评论"; return false; }
+    DbStmt ins(db_, "INSERT INTO plugin_feedback_events(review_id,job_id,event_type,actor_id,detail_json,created_ms) VALUES(?,?,?,?,?,?)");
+    if (!ins.b(review_id).b(job_id).b(event_type).b(actor_id).b(detail.dump()).b(nowMs()).done()) {
+        err = "保存反馈版本事件失败";
+        return false;
+    }
+    return true;
+}
+
+bool AdminDb::pluginFeedbackAnalysisGet(long long review_id, long long analysis_id, json& out) {
+    std::lock_guard<std::mutex> lk(mu_);
+    DbStmt q(db_, "SELECT input_json,result_json FROM plugin_feedback_analyses WHERE review_id=? AND id=? AND status='succeeded'");
+    if (!q.ok()) return false;
+    q.b(review_id).b(analysis_id);
+    const auto rc = sqlite3_step(q.get());
+    if (rc == SQLITE_ROW) out = json{{"input", json::parse(jstr(q.get(), 0), nullptr, false)},
+                                    {"result", json::parse(jstr(q.get(), 1), nullptr, false)}};
+    return rc == SQLITE_ROW || rc == SQLITE_DONE;
+}
+
+bool AdminDb::pluginFeedbackConfirmationCreate(const std::string& kind, const std::string& id,
+                                                   long long review_id, long long attachment_id,
+                                                   long long analysis_id, long long project_id,
+                                                   long long user_id, const std::string& intent,
+                                                   const std::string& spec_sha256, long long& confirmation_id,
+                                                   json& out, std::string& err) {
+    if (review_id <= 0 || attachment_id <= 0 || analysis_id <= 0 || project_id <= 0 || user_id <= 0 ||
+        intent.empty() || intent.size() > 4000 || spec_sha256.empty()) {
+        err = "反馈确认参数不合法"; return false;
+    }
+    std::lock_guard<std::mutex> lk(mu_);
+    DbStmt q(db_, "SELECT r.updated_ms,a.sha256,a.annotations_json,a.width,a.height,f.input_json,f.result_json "
+                  "FROM plugin_reviews r JOIN plugin_review_attachments a ON a.review_id=r.id "
+                  "JOIN plugin_feedback_analyses f ON f.review_id=r.id "
+                  "WHERE r.kind=? AND r.plugin_id=? AND r.id=? AND a.id=? AND a.active=1 "
+                  "AND f.id=? AND f.status='succeeded' AND r.status='visible'");
+    if (!q.b(kind).b(id).b(review_id).b(attachment_id).b(analysis_id).row()) {
+        err = "反馈、截图或分析结果不存在"; return false;
+    }
+    const long long review_updated_ms = sqlite3_column_int64(q.get(), 0);
+    const std::string attachment_sha = jstr(q.get(), 1);
+    const std::string annotations = jstr(q.get(), 2);
+    const int image_width = sqlite3_column_int(q.get(), 3);
+    const int image_height = sqlite3_column_int(q.get(), 4);
+    const std::string analysis_input = jstr(q.get(), 5);
+    const std::string analysis_result = jstr(q.get(), 6);
+    const json current_annotations = json::parse(annotations, nullptr, false);
+    const json annotation_evidence = json{{"coordinate_space", "normalized"},
+                                          {"image_width", image_width},
+                                          {"image_height", image_height},
+                                          {"rectangles", current_annotations}};
+    const json parsed_input = json::parse(analysis_input, nullptr, false);
+    if (!current_annotations.is_array() || !parsed_input.is_object() ||
+        parsed_input.value("red_rectangle_evidence", json::object()) != annotation_evidence) {
+        err = "分析使用的截图红框证据已失效，请重新分析"; return false;
+    }
+    const std::string annotations_sha = rtutil::sha256Hex(annotation_evidence.dump());
+    const std::string analysis_sha = rtutil::sha256Hex(analysis_result);
+    DbStmt ins(db_, "INSERT INTO plugin_feedback_confirmations(review_id,attachment_id,analysis_id,project_id,user_id,intent,spec_sha256,review_updated_ms,attachment_sha256,annotations_sha256,analysis_sha256,created_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(review_id,attachment_id,analysis_id,project_id,spec_sha256) DO UPDATE SET user_id=excluded.user_id,intent=excluded.intent,review_updated_ms=excluded.review_updated_ms,attachment_sha256=excluded.attachment_sha256,annotations_sha256=excluded.annotations_sha256,analysis_sha256=excluded.analysis_sha256,created_ms=excluded.created_ms");
+    if (!ins.b(review_id).b(attachment_id).b(analysis_id).b(project_id).b(user_id).b(intent).b(spec_sha256)
+            .b(review_updated_ms).b(attachment_sha).b(annotations_sha).b(analysis_sha).b(nowMs()).done()) {
+        err = "保存反馈确认失败"; return false;
+    }
+    confirmation_id = sqlite3_last_insert_rowid(db_);
+    out = json{{"id", confirmation_id}, {"review_id", review_id}, {"attachment_id", attachment_id},
+               {"analysis_id", analysis_id}, {"project_id", project_id}, {"review_updated_ms", review_updated_ms},
+               {"attachment_sha256", attachment_sha}, {"annotations_sha256", annotations_sha},
+               {"analysis_sha256", analysis_sha}, {"spec_sha256", spec_sha256}, {"intent", intent}};
+    (void)analysis_input;
+    return true;
+}
+
+bool AdminDb::pluginFeedbackConfirmationGet(long long confirmation_id, const std::string& kind,
+                                              const std::string& id, long long review_id,
+                                              long long project_id, const std::string& intent,
+                                              const std::string& spec_sha256, json& out) {
+    if (confirmation_id <= 0 || review_id <= 0 || project_id <= 0 || intent.empty() || spec_sha256.empty()) return false;
+    std::lock_guard<std::mutex> lk(mu_);
+    DbStmt q(db_, "SELECT c.id,c.attachment_id,c.analysis_id,c.user_id,c.intent,c.spec_sha256,c.review_updated_ms,c.attachment_sha256,c.annotations_sha256,c.analysis_sha256,r.updated_ms,a.sha256,a.annotations_json,a.width,a.height,f.input_json,f.result_json "
+                  "FROM plugin_feedback_confirmations c JOIN plugin_reviews r ON r.id=c.review_id "
+                  "JOIN plugin_review_attachments a ON a.id=c.attachment_id AND a.review_id=r.id "
+                  "JOIN plugin_feedback_analyses f ON f.id=c.analysis_id AND f.review_id=r.id "
+                  "WHERE c.id=? AND r.kind=? AND r.plugin_id=? AND c.review_id=? AND c.project_id=? "
+                  "AND r.status='visible' AND a.active=1 AND f.status='succeeded'");
+    if (!q.b(confirmation_id).b(kind).b(id).b(review_id).b(project_id).row()) return false;
+    const std::string stored_intent = jstr(q.get(), 4);
+    const std::string stored_spec = jstr(q.get(), 5);
+    const long long current_review_ms = sqlite3_column_int64(q.get(), 10);
+    const std::string current_attachment_sha = jstr(q.get(), 11);
+    const std::string current_annotations = jstr(q.get(), 12);
+    const int image_width = sqlite3_column_int(q.get(), 13);
+    const int image_height = sqlite3_column_int(q.get(), 14);
+    const json parsed_annotations = json::parse(current_annotations, nullptr, false);
+    const json current_evidence = json{{"coordinate_space", "normalized"},
+                                       {"image_width", image_width},
+                                       {"image_height", image_height},
+                                       {"rectangles", parsed_annotations}};
+    const json analysis_input = json::parse(jstr(q.get(), 15), nullptr, false);
+    const std::string current_analysis_result = jstr(q.get(), 16);
+    const std::string current_analysis_sha = rtutil::sha256Hex(current_analysis_result);
+    if (!parsed_annotations.is_array() || !analysis_input.is_object() ||
+        analysis_input.value("red_rectangle_evidence", json::object()) != current_evidence ||
+        stored_intent != intent || stored_spec != spec_sha256 ||
+        sqlite3_column_int64(q.get(), 6) != current_review_ms ||
+        jstr(q.get(), 7) != current_attachment_sha ||
+        jstr(q.get(), 8) != rtutil::sha256Hex(current_evidence.dump()) ||
+        jstr(q.get(), 9) != current_analysis_sha) return false;
+    out = json{{"id", sqlite3_column_int64(q.get(), 0)}, {"attachment_id", sqlite3_column_int64(q.get(), 1)},
+               {"analysis_id", sqlite3_column_int64(q.get(), 2)}, {"user_id", sqlite3_column_int64(q.get(), 3)},
+               {"intent", stored_intent}, {"spec_sha256", stored_spec},
+               {"review_updated_ms", current_review_ms}, {"attachment_sha256", current_attachment_sha},
+               {"annotations_sha256", jstr(q.get(), 8)}, {"analysis_sha256", current_analysis_sha},
+               {"annotations", parsed_annotations},
+               {"analysis", json::parse(current_analysis_result, nullptr, false)}};
+    return true;
+}
+
+bool AdminDb::pluginFeedbackHistory(const std::string& kind, const std::string& id, long long review_id,
+                                     bool moderate, json& out) {
+    std::lock_guard<std::mutex> lk(mu_);
+    DbStmt review(db_, "SELECT status FROM plugin_reviews WHERE kind=? AND plugin_id=? AND id=?");
+    if (!review.b(kind).b(id).b(review_id).row() || (!moderate && jstr(review.get(), 0) != "visible")) return false;
     sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db_,
-            "INSERT INTO plugin_reviews(kind,plugin_id,user_id,username,score,content,version,status,"
-            " created_ms,updated_ms) VALUES(?,?,?,?,?,?,?,'visible',?,?)"
-            " ON CONFLICT(kind,plugin_id,user_id) DO UPDATE SET username=excluded.username,"
-            " score=excluded.score, content=excluded.content, version=excluded.version,"
-            " updated_ms=excluded.updated_ms",
-            -1, &st, nullptr) != SQLITE_OK) {
-        finish(false);
-        err = "写入评分失败";
-        return false;
+    out = json{{"analyses", json::array()}, {"events", json::array()}};
+    if (sqlite3_prepare_v2(db_, "SELECT id,job_id,model,status,input_json,result_json,created_ms,finished_ms FROM plugin_feedback_analyses WHERE review_id=? ORDER BY id",
+                           -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(st, 1, review_id);
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        json input = json::parse(jstr(st, 4), nullptr, false);
+        json result = json::parse(jstr(st, 5), nullptr, false);
+        out["analyses"].push_back(json{{"id", sqlite3_column_int64(st, 0)}, {"job_id", sqlite3_column_int64(st, 1)},
+                                             {"model", jstr(st, 2)}, {"status", jstr(st, 3)},
+                                             {"input", input.is_object() ? input : json::object()},
+                                             {"result", result.is_object() ? result : json::object()},
+                                             {"created_ms", sqlite3_column_int64(st, 6)},
+                                             {"finished_ms", sqlite3_column_int64(st, 7)}});
     }
-    sqlite3_bind_text(st, 1, kind.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 2, id.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(st, 3, user_id);
-    sqlite3_bind_text(st, 4, username.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(st, 5, score);
-    sqlite3_bind_text(st, 6, content.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 7, version.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(st, 8, now);
-    sqlite3_bind_int64(st, 9, now);
-    bool ok = sqlite3_step(st) == SQLITE_DONE;
     sqlite3_finalize(st);
-    if (!ok) {
-        finish(false);
-        err = "写入评分失败";
-        return false;
+    if (sqlite3_prepare_v2(db_, "SELECT id,job_id,event_type,actor_id,detail_json,created_ms FROM plugin_feedback_events WHERE review_id=? ORDER BY id",
+                           -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(st, 1, review_id);
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        json detail = json::parse(jstr(st, 4), nullptr, false);
+        out["events"].push_back(json{{"id", sqlite3_column_int64(st, 0)}, {"job_id", sqlite3_column_int64(st, 1)},
+                                          {"event_type", jstr(st, 2)}, {"actor_id", sqlite3_column_int64(st, 3)},
+                                          {"detail", detail.is_object() ? detail : json::object()},
+                                          {"created_ms", sqlite3_column_int64(st, 5)}});
     }
-    if (!recalcRatingStats(db_, kind, id)) return finish(false);
-    return finish(true);
+    sqlite3_finalize(st);
+    return true;
 }
 
 bool AdminDb::pluginReviewDeleteMine(const std::string& kind, const std::string& id, long long user_id,
                                      std::string& err) {
     std::lock_guard<std::mutex> lk(mu_);
     if (!exec("BEGIN", err)) return false;
-    auto finish = [&](bool ok) {
-        if (ok) exec("COMMIT", err);
-        else exec("ROLLBACK", err);
-        return ok;
-    };
-    sqlite3_stmt* st = nullptr;
-    if (sqlite3_prepare_v2(db_,
-            "DELETE FROM plugin_reviews WHERE kind=? AND plugin_id=? AND user_id=?", -1, &st,
-            nullptr) != SQLITE_OK) {
-        finish(false);
-        err = "删除评分失败";
-        return false;
-    }
-    sqlite3_bind_text(st, 1, kind.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(st, 2, id.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(st, 3, user_id);
-    bool ok = sqlite3_step(st) == SQLITE_DONE;
-    int n = sqlite3_changes(db_);
-    sqlite3_finalize(st);
-    if (!ok) { finish(false); err = "删除评分失败"; return false; }
-    if (n == 0) { finish(false); err = "还没有评分/评论"; return false; }
-    if (!recalcRatingStats(db_, kind, id)) return finish(false);
-    return finish(true);
+    DbStmt q(db_, "DELETE FROM plugin_reviews WHERE kind=? AND plugin_id=? AND user_id=?");
+    if (q.b(kind).b(id).b(user_id).done() && sqlite3_changes(db_) == 1 && recalcRatingStats(db_, kind, id) && exec("COMMIT", err))
+        return true;
+    if (err.empty()) err = "评论不存在或无法删除";
+    std::string ignored;
+    exec("ROLLBACK", ignored);
+    return false;
 }
 
 bool AdminDb::pluginReviewSetStatus(const std::string& kind, const std::string& id,
@@ -1797,7 +2066,8 @@ bool AdminDb::pluginIdeFeedbackReview(const std::string& kind, const std::string
         review = json{{"content", jstr(st, 0)}, {"reported_version", jstr(st, 1)},
                       {"updated_ms", sqlite3_column_int64(st, 2)}};
     sqlite3_finalize(st);
-    return rc == SQLITE_DONE || rc == SQLITE_ROW;
+    if (rc == SQLITE_ROW) return reviewImages(db_, kind, id, review_id, review["attachments"]);
+    return rc == SQLITE_DONE;
 }
 
 bool AdminDb::pluginReviewsList(const std::string& kind, const std::string& id, int page,
@@ -1836,12 +2106,15 @@ bool AdminDb::pluginReviewsList(const std::string& kind, const std::string& id, 
         sqlite3_bind_int(st, idx, page_size);
         sqlite3_bind_int64(st, idx + 1, (static_cast<long long>(page) - 1) * page_size);
         while (sqlite3_step(st) == SQLITE_ROW) {
-            items.push_back(json{{"id", sqlite3_column_int64(st, 0)},
-                                 {"user_id", sqlite3_column_int64(st, 1)}, {"username", jstr(st, 2)},
-                                 {"score", (int)sqlite3_column_int(st, 3)}, {"content", jstr(st, 4)},
-                                 {"version", jstr(st, 5)}, {"status", jstr(st, 6)},
-                                 {"created_ms", sqlite3_column_int64(st, 7)},
-                                 {"updated_ms", sqlite3_column_int64(st, 8)}});
+            const long long rid = sqlite3_column_int64(st, 0);
+            json item{{"id", rid},
+                      {"user_id", sqlite3_column_int64(st, 1)}, {"username", jstr(st, 2)},
+                      {"score", (int)sqlite3_column_int(st, 3)}, {"content", jstr(st, 4)},
+                      {"version", jstr(st, 5)}, {"status", jstr(st, 6)},
+                      {"created_ms", sqlite3_column_int64(st, 7)},
+                      {"updated_ms", sqlite3_column_int64(st, 8)}, {"attachments", json::array()}};
+            if (!reviewImages(db_, kind, id, rid, item["attachments"])) { sqlite3_finalize(st); return false; }
+            items.push_back(std::move(item));
         }
         sqlite3_finalize(st);
         out["items"] = items;
@@ -1931,6 +2204,7 @@ bool AdminDb::pluginReviewsList(const std::string& kind, const std::string& id, 
             }
             sqlite3_finalize(st);
         }
+        if (mine.is_object() && !reviewImages(db_, kind, id, mine.at("id").get<long long>(), mine["attachments"])) return false;
         out["mine"] = mine;
     }
     json_out = out.dump();
