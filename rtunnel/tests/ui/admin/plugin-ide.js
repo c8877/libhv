@@ -2,12 +2,22 @@
 // 生成文件列表、保存草稿、项目抽屉、下载触发与删除。
 const h = require('../lib/harness')
 
+async function openWorkspaceMenuItem(page, label) {
+  await page.getByRole('button', { name: '更多工具', exact: true }).click()
+  await page.getByRole('menuitem', { name: label, exact: true }).click()
+}
+
+function targetConfigButton(page) {
+  return page.locator('.ide-chat-composer .ide-target-summary').getByRole('button')
+}
+
 async function shotIde(page, name) {
   await page.locator('.el-message').filter({ hasText: /^已登录$/ }).waitFor({ state: 'hidden' })
   await page.screenshot({ path: h.ART + '/plugin-ide-' + name + '.png', animations: 'disabled' })
 }
 
 async function checkFocusedChat(page, name) {
+  await page.locator('.plugin-ide.ide-focus-mode .ide-conversation.is-focused').waitFor({ state: 'visible' })
   const fit = await page.locator('.ide-conversation').evaluate(card => {
     const main = card.closest('#main')
     const bounds = main.getBoundingClientRect()
@@ -190,7 +200,7 @@ async function pasteScreenshot(page, dataUrl) {
               devid: 'dev1', agent: 'codebuddy', model: 'deepseek-v4.1-flash',
               mode: 'create', permission_mode: 'acceptEdits',
             },
-            stages: [], error: 'mock 停止', created_ms: 1, finished_ms: 2,
+            stages: [], error: 'mock 停止', created_ms: Date.now() - 45000, finished_ms: Date.now(),
           },
         }),
       })
@@ -200,18 +210,18 @@ async function pasteScreenshot(page, dataUrl) {
 
   await p.goto(h.A + '/#/plugins?view=develop&sub=ide')
   await p.waitForSelector('.plugin-ide', { timeout: 25000 })
-  await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
+  await p.waitForSelector('.ide-chat-composer', { timeout: 15000 })
   await p.waitForTimeout(600)
   h.check('插件 IDE 页签可打开', p.url().includes('view=develop') && p.url().includes('sub=ide'), p.url())
   h.check('无只读提示（管理员可写）', (await p.locator('.ide-alert', { hasText: '当前账号没有' }).count()) === 0)
 
   // ---- 设备编程 Agent 配置：顶部「配置编程 Agent」按钮弹出抽屉，页面无 AI 辅助卡片与目标摘要 ----
-  const pipelineCard = p.locator('.ide-pipeline')
+  const pipelineCard = p.locator('.ide-task-summary')
   const waitDropdownClosed = () => p.waitForFunction(() => [...document.querySelectorAll('.el-select-dropdown')].every((d) => {
     const rect = d.getBoundingClientRect()
     return rect.width === 0 || rect.height === 0 || getComputedStyle(d).visibility === 'hidden'
   }), null, { timeout: 5000 })
-  const configBtn = p.locator('.ide-top-actions button', { hasText: '配置编程 Agent' })
+  const configBtn = targetConfigButton(p)
   const pageText = await p.locator('.plugin-ide').innerText()
   h.check('顶部有配置编程 Agent 按钮，普通开发只保留会话输入且无重复人工入口',
     (await configBtn.count()) === 1 && (await p.locator('.ide-ai').count()) === 0 &&
@@ -324,9 +334,9 @@ async function pasteScreenshot(page, dataUrl) {
   // 刷新页面后自动恢复上次保存的目标配置（账号数据库持久化）
   await p.reload()
   await p.waitForSelector('.plugin-ide', { timeout: 25000 })
-  await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
+  await p.waitForSelector('.ide-chat-composer', { timeout: 15000 })
   await p.waitForTimeout(800)
-  await p.locator('.ide-top-actions button', { hasText: '配置编程 Agent' }).click()
+  await targetConfigButton(p).click()
   const reloadDrawer = p.locator('.el-drawer').filter({ hasText: '配置设备编程 Agent' }).first()
   await reloadDrawer.waitFor({ state: 'visible', timeout: 8000 })
   await p.waitForTimeout(500)
@@ -351,18 +361,18 @@ async function pasteScreenshot(page, dataUrl) {
   // 保存的设备不在当前账号可见列表时自动清空
   savedTarget = { devid: 'ghost-dev', agent: 'kimi', model: 'ghost-model', mode: 'ptc', permission_mode: 'auto' }
   await p.reload()
-  await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
+  await p.waitForSelector('.ide-chat-composer', { timeout: 15000 })
   await p.waitForTimeout(1500)
   h.check('失效/无权限设备自动清空账号保存配置',
     savedTarget.devid === '' && savedTarget.agent === '' && savedTarget.model === '' &&
     savedTarget.mode === '' && savedTarget.permission_mode === '',
     savedTarget)
   await p.reload()
-  await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
+  await p.waitForSelector('.ide-chat-composer', { timeout: 15000 })
   await p.waitForTimeout(500)
 
   // ---- 会话优先：输入框直接创建项目、保存消息、粘贴多图并启动流水线 ----
-  const targetBtn = p.locator('.ide-top-actions button', { hasText: '配置编程 Agent' })
+  const targetBtn = targetConfigButton(p)
   await targetBtn.click()
   const pipeDrawer = p.locator('.el-drawer').filter({ hasText: '配置设备编程 Agent' }).first()
   await pipeDrawer.waitFor({ state: 'visible', timeout: 8000 })
@@ -400,7 +410,7 @@ async function pasteScreenshot(page, dataUrl) {
   h.check('会话发送按钮存在且不回退人工表单',
     await composer.getByRole('button', { name: '发送并开发' }).count() === 1 &&
     await p.locator('.pipeline-el-form').count() === 0 &&
-    (await p.locator('.ide-pipeline').count()) === 1)
+    (await p.locator('.ide-task-summary').count()) === 1)
   const message = p.locator('.ide-chat-msg').filter({ hasText: intent })
   await message.getByAltText('会话截图 2', { exact: true }).waitFor()
   const savedMessage = (await messageResponse.json()).data
@@ -408,13 +418,27 @@ async function pasteScreenshot(page, dataUrl) {
     messageResponse.request().postDataJSON().images.length === 2 &&
     pipelineResponse.request().postDataJSON().conversation_message_id === savedMessage.id &&
     await message.locator('.ide-chat-image').count() === 2)
-  for (const img of await message.locator('.ide-chat-image').all()) await img.evaluate(el => el.decode())
-  await p.locator('.ide-top-actions button', { hasText: '规范与模板检查' }).click()
+  for (const img of await message.getByAltText(/^会话截图 [12]$/).all()) await img.evaluate(el => el.decode())
+  await shotIde(p, 'workspace-desktop')
+  await p.getByRole('button', { name: '任务详情', exact: true }).click()
+  const currentTask = p.getByRole('dialog', { name: '开发任务详情' })
+  await currentTask.getByText(/#910258/).first().waitFor()
+  h.check('任务详情打开时不退出当前会话', await message.count() === 1)
+  await p.waitForTimeout(400)
+  await shotIde(p, 'task-desktop')
+  await currentTask.getByRole('button', { name: /关闭|Close/ }).click()
+  await currentTask.waitFor({ state: 'hidden' })
+  await openWorkspaceMenuItem(p, '规范与模板检查')
   const specDrawer = p.locator('.spec-drawer')
   await specDrawer.waitFor({ state: 'visible', timeout: 5000 })
   const specText = await specDrawer.innerText()
   h.check('人工表单放入规范抽屉', specText.includes('人工填表模式仅用于核对') &&
     specText.includes('插件 ID') && specText.includes('检查当前规范'), specText.slice(0, 240))
+  const stepsText = await specDrawer.locator('.ide-steps').innerText()
+  for (const s of ['宿主与元数据', '需求分析', '功能建模 ops', '界面建模', '生成与下载']) {
+    h.check('步骤包含: ' + s, stepsText.includes(s), stepsText)
+  }
+  h.check('规范抽屉步骤计数 1/5', (await specDrawer.locator('.ide-actions').innerText()).includes('步骤 1 / 5'))
   await shotIde(p, 'spec-desktop')
   await specDrawer.locator('.el-drawer__close-btn').click()
   await specDrawer.waitFor({ state: 'hidden' })
@@ -425,45 +449,51 @@ async function pasteScreenshot(page, dataUrl) {
   await p.locator('.ide-conversation .ide-card-head button', { hasText: '退出放大' }).click()
 
   // ---- 三宿主框架 ----
-  const tabCount = await p.locator('.host-tabs .el-tabs__item').count()
+  await openWorkspaceMenuItem(p, '三类宿主框架')
+  const hostDrawer = p.locator('.el-drawer').filter({ hasText: '三类宿主框架' }).first()
+  await hostDrawer.waitFor({ state: 'visible', timeout: 8000 })
+  await p.waitForTimeout(400)
+  const tabCount = await hostDrawer.locator('.host-tabs .el-tabs__item').count()
   h.check('宿主框架用 el-tabs 组织三类宿主', tabCount === 3, tabCount)
-  const segText = await p.locator('.host-tabs .el-tabs__nav').innerText()
+  const segText = await hostDrawer.locator('.host-tabs .el-tabs__nav').innerText()
   h.check('宿主页签含 Agent/Relay/Client', segText.includes('Agent 插件') && segText.includes('Relay 插件') && segText.includes('Client 插件'), segText)
-  h.check('默认选中 Agent 页签', (await p.locator('.host-tabs .el-tabs__item.is-active').innerText()).includes('Agent 插件'))
-  const hostText = await p.locator('.host-tabs .el-tab-pane:visible').innerText()
+  h.check('默认选中 Agent 页签', (await hostDrawer.locator('.host-tabs .el-tabs__item.is-active').innerText()).includes('Agent 插件'))
+  const hostText = await hostDrawer.locator('.host-tabs .el-tab-pane:visible').innerText()
   for (const k of ['rtunnel/plugins/agent/', 'root_call 支持', 'stream 支持',
     'device.plugin.read（读 op/查看）']) {
     h.check('Agent 宿主页签包含: ' + k, hostText.includes(k), hostText.slice(0, 300))
   }
   h.check('同一时刻只显示当前宿主详情', !hostText.includes('rtunnel/plugins/relay/'), hostText.slice(0, 200))
-  const stepsText = await specDrawer.locator('.ide-steps').textContent()
-  for (const s of ['宿主与元数据', '需求分析', '功能建模 ops', '界面建模', '生成与下载']) {
-    h.check('步骤包含: ' + s, stepsText.includes(s), stepsText)
-  }
-  h.check('主操作区步骤计数 1/5', (await p.locator('.ide-actions').innerText()).includes('步骤 1 / 5'))
+  await shotIde(p, 'hosts-desktop')
 
   // 切换宿主页签：Relay 后显示 Relay 详情，再切回 Agent
-  await p.locator('.host-tabs .el-tabs__item', { hasText: 'Relay 插件' }).click()
+  await hostDrawer.locator('.host-tabs .el-tabs__item', { hasText: 'Relay 插件' }).click()
   await p.waitForTimeout(500)
-  h.check('切换 Relay 页签后高亮 Relay', (await p.locator('.host-tabs .el-tabs__item.is-active').innerText()).includes('Relay 插件'))
-  const relayText = await p.locator('.host-tabs .el-tab-pane:visible').innerText()
+  h.check('切换 Relay 页签后高亮 Relay', (await hostDrawer.locator('.host-tabs .el-tabs__item.is-active').innerText()).includes('Relay 插件'))
+  const relayText = await hostDrawer.locator('.host-tabs .el-tab-pane:visible').innerText()
   h.check('Relay 页签显示 Relay 宿主详情', relayText.includes('rtunnel/plugins/relay/') && relayText.includes('rtunnel-relay'), relayText.slice(0, 300))
   h.check('Relay 页签标记能力差异', relayText.includes('root_call 不支持') && relayText.includes('stream 不支持'), relayText.slice(0, 400))
-  await p.locator('.host-tabs .el-tabs__item', { hasText: 'Agent 插件' }).click()
+  await hostDrawer.locator('.host-tabs .el-tabs__item', { hasText: 'Agent 插件' }).click()
   await p.waitForTimeout(400)
-  h.check('切回 Agent 页签', (await p.locator('.host-tabs .el-tabs__item.is-active').innerText()).includes('Agent 插件'))
+  h.check('切回 Agent 页签', (await hostDrawer.locator('.host-tabs .el-tabs__item.is-active').innerText()).includes('Agent 插件'))
+  await hostDrawer.locator('.el-drawer__close-btn').click()
+  await hostDrawer.waitFor({ state: 'hidden' })
 
   // 会话与人工表单使用独立测试项目，避免混入会话项目的快照。
-  await p.getByRole('button', { name: '新建', exact: true }).click()
-  await p.locator('.el-message-box__btns .el-button--primary').click()
-  await p.locator('.el-message-box').waitFor({ state: 'hidden' })
+  await chatInput.fill('未发送的修改建议')
+  await openWorkspaceMenuItem(p, '新建会话')
+  const switchConfirm = p.getByRole('dialog', { name: '切换项目' })
+  await switchConfirm.locator('.el-button--primary').click()
+  await switchConfirm.waitFor({ state: 'hidden' })
+  await p.getByRole('heading', { name: '新会话', exact: true }).waitFor()
+  h.check('确认新建会话后清空未发送草稿', (await chatInput.inputValue()) === '')
   const chatProjectId = (await projectResponse.json()).data.id
   const removed = await p.request.delete(h.A + '/api/v1/plugin-ide/projects/' + chatProjectId)
   if (!removed.ok()) throw new Error('未能清理本次临时会话项目')
 
   const specActions = specDrawer.locator('.ide-actions')
   const openSpec = async () => {
-    await p.getByRole('button', { name: '规范与模板检查', exact: true }).click()
+    await openWorkspaceMenuItem(p, '规范与模板检查')
     await specDrawer.waitFor({ state: 'visible' })
   }
   const closeSpec = async () => {
@@ -471,7 +501,7 @@ async function pasteScreenshot(page, dataUrl) {
     await specDrawer.waitFor({ state: 'hidden' })
   }
   // ---- 备用人工表单：通过规范抽屉进行完整模板校验 ----
-  await p.locator('.ide-top-actions button', { hasText: '规范与模板检查' }).click()
+  await openWorkspaceMenuItem(p, '规范与模板检查')
   await specDrawer.waitFor({ state: 'visible', timeout: 5000 })
   await p.waitForTimeout(700)
 
@@ -640,11 +670,11 @@ async function pasteScreenshot(page, dataUrl) {
   await specDrawer.locator('.ide-source-edit textarea').fill(CUSTOM_SRC)
   h.check('实现源码字符计数显示', (await srcSec.innerText()).includes('已填写 ' + CUSTOM_SRC.length + ' 字符'),
     await srcSec.innerText())
-  await p.locator('.ide-actions').last().locator('button', { hasText: '生成预览' }).click()
+  await specDrawer.getByRole('button', { name: '生成预览', exact: true }).click()
   await p.waitForSelector('.preview-desc', { timeout: 15000 })
   await p.waitForTimeout(500)
-  const prevText = await p.locator('.plugin-ide').innerText()
-  h.check('预览摘要含插件 ID', prevText.includes('ui-demo'))
+  const prevText = await specDrawer.innerText()
+  h.check('预览摘要含插件 ID', prevText.includes('ui-demo') && prevText.includes('UI 演示插件'), prevText.slice(0, 300))
   h.check('预览无错误告警', (await p.locator('.ide-alert').filter({ hasText: '失败' }).count()) === 0)
   const heads = await p.locator('.ide-collapse .el-collapse-item__header').allInnerTexts()
   const joined = heads.join(' | ')
@@ -680,7 +710,7 @@ async function pasteScreenshot(page, dataUrl) {
   // ---- 保存草稿 + 下载触发 ----
   await specDrawer.locator('.el-drawer__close-btn').click()
   await specDrawer.waitFor({ state: 'hidden', timeout: 6000 })
-  await p.locator('.ide-top-actions button', { hasText: '保存草稿' }).click()
+  await openSpec(); await specActions.getByRole('button', { name: '保存草稿' }).click()
   await p.waitForSelector('.el-message--success:has-text("草稿已保存")', { timeout: 12000 })
   const msg = await p.locator('.el-message', { hasText: '草稿已保存' }).last().innerText()
   h.check('保存草稿成功提示', msg.includes('草稿已保存'), msg)
@@ -691,7 +721,6 @@ async function pasteScreenshot(page, dataUrl) {
   p.context().on('request', (req) => {
     if (/\/api\/v1\/plugin-ide\/projects\/\d+\/download$/.test(req.url())) dlUrl = req.url()
   })
-  await openSpec()
   await specActions.getByRole('button', { name: '下载项目包' }).click()
   await p.waitForTimeout(1200)
   h.check('下载按钮触发项目包请求', /\/download$/.test(dlUrl), dlUrl)
@@ -743,16 +772,19 @@ async function pasteScreenshot(page, dataUrl) {
   const editEv = histPosts.some((b) => (b.items || [b]).some((x) => x.kind === 'ui.edit' &&
     x.spec && x.spec.plugin && x.spec.plugin.description === '历史编辑描述'))
   h.check('表单编辑自动记录 ui.edit 事件（含快照）', editEv, JSON.stringify(histPosts).slice(0, 240))
+  await specDrawer.locator('.ide-steps .step-link', { hasText: '生成与下载' }).click()
+  await p.waitForTimeout(500)
   const analyzeResp = p.waitForResponse((r) => r.url().includes('/api/v1/plugin-ide/analyze') && r.request().method() === 'POST' && r.status() === 200, { timeout: 15000 })
-  await p.locator('.ide-actions').last().locator('button', { hasText: '生成预览' }).click()
+  await specDrawer.getByRole('button', { name: '生成预览', exact: true }).click()
   await analyzeResp
   await p.waitForTimeout(800)
   const anEv = histPosts.some((b) => (b.items || [b]).some((x) => x.kind === 'project.analyze'))
   h.check('生成预览记录 project.analyze 事件', anEv, JSON.stringify(histPosts).slice(0, 240))
   await closeSpec()
-  await p.locator('.ide-top-actions button', { hasText: '保存草稿' }).click()
+  await openSpec(); await specActions.getByRole('button', { name: '保存草稿' }).click()
   await p.waitForTimeout(1200)
-  const histBtn = p.locator('.ide-top-actions button', { hasText: '开发历史' })
+  await closeSpec()
+  const histBtn = p.locator('.ide-conversation-head button', { hasText: '开发历史' })
   h.check('工具栏开发历史按钮显示计数', (await histBtn.innerText()).includes('开发历史 ('), await histBtn.innerText())
   await histBtn.click()
   await p.waitForSelector('.hist-wrap .hist-table .el-table__row', { timeout: 10000 })
@@ -829,7 +861,7 @@ async function pasteScreenshot(page, dataUrl) {
     (await p.locator('.plugin-ide.replaying').count()) === 0)
 
   // ---- 载入任意一步到表单：无快照事件回退最近前置快照 ----
-  await p.locator('.ide-top-actions button', { hasText: '开发历史' }).click()
+  await p.locator('.ide-conversation-head button', { hasText: '开发历史' }).click()
   await p.waitForSelector('.hist-wrap .hist-table .el-table__row', { timeout: 10000 })
   await p.waitForTimeout(600)
   await p.locator('.hist-table .el-table__row', { hasText: '下载项目包' }).first().click()
@@ -853,7 +885,11 @@ async function pasteScreenshot(page, dataUrl) {
     await itemByLabel('插件描述').locator('textarea').inputValue())
   await closeSpec()
   await p.locator('.ide-top-actions button', { hasText: '我的项目' }).click()
+  await p.waitForSelector('.el-drawer .proj-table .el-table__row', { timeout: 10000 })
   await p.locator('.el-drawer .proj-table .el-table__row').first().getByRole('button', { name: '载入', exact: true }).click()
+  const reloadCurrentConfirm = p.getByRole('dialog', { name: '切换项目' })
+  if (await reloadCurrentConfirm.count()) await reloadCurrentConfirm.locator('.el-button--primary').click()
+  await p.waitForSelector('.el-drawer .proj-table', { state: 'hidden', timeout: 10000 })
   // 续开发也从同一个会话输入框发起，不再依赖主页面第二套 pipeline 表单
   const reviseComposer = p.locator('.ide-chat-composer')
   const reviseInput = reviseComposer.locator('textarea')
@@ -878,7 +914,8 @@ async function pasteScreenshot(page, dataUrl) {
   await p.locator('.ide-top-actions button', { hasText: '我的项目' }).click()
   await p.waitForSelector('.el-drawer .proj-table', { timeout: 10000 })
   await p.waitForTimeout(600)
-  await p.locator('.el-drawer .proj-table .el-table__row').first().locator('button', { hasText: '删除' }).click()
+  await p.locator('.el-drawer .proj-table .el-table__row').first().getByRole('button', { name: '项目更多操作' }).click()
+  await p.getByRole('menuitem', { name: '删除项目', exact: true }).click()
   await p.waitForSelector('.el-message-box', { timeout: 8000 })
   await p.locator('.el-message-box__btns .el-button--primary').click()
   await p.waitForTimeout(1000)
@@ -940,7 +977,7 @@ async function pasteScreenshot(page, dataUrl) {
   await closeSpec()
   const multiTabWarning = p.locator('.el-message', { hasText: '当前表单只编辑单页签' })
   await multiTabWarning.first().waitFor({ state: 'hidden' })
-  await p.locator('.ide-top-actions button', { hasText: '开发历史' }).click()
+  await p.locator('.ide-conversation-head button', { hasText: '开发历史' }).click()
   await p.locator('.hist-replay-bar button', { hasText: '从头回放' }).click()
   await p.waitForFunction(() => /第 1 \/ \d+ 步/.test(document.querySelector('.ide-replay-banner')?.textContent || ''))
   h.check('多页签历史进入只读回放不再弹编辑提示', (await multiTabWarning.count()) === 0)
@@ -954,18 +991,24 @@ async function pasteScreenshot(page, dataUrl) {
   await mctx.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {})
   await h.login(m)
   await m.goto(h.A + '/#/plugins?view=develop&sub=ide')
-  await m.waitForSelector('.host-tabs .el-tabs__item', { timeout: 20000 })
+  await m.waitForSelector('.ide-chat-composer', { timeout: 20000 })
   await m.waitForTimeout(600)
+  await shotIde(m, 'workspace-mobile')
   await m.locator('.ide-conversation').getByRole('button', { name: '放大会话' }).click()
   await checkFocusedChat(m, '手机端')
   await shotIde(m, 'chat-mobile')
   await m.getByRole('button', { name: '退出放大' }).click()
-  await m.getByRole('button', { name: '规范与模板检查', exact: true }).click()
+  await openWorkspaceMenuItem(m, '规范与模板检查')
   const mobileSpec = m.locator('.spec-drawer')
   await mobileSpec.getByRole('button', { name: '下一步' }).waitFor()
+  await m.waitForTimeout(400)
   await shotIde(m, 'spec-mobile')
   await mobileSpec.locator('.el-drawer__close-btn').click()
   await mobileSpec.waitFor({ state: 'hidden' })
+  await openWorkspaceMenuItem(m, '三类宿主框架')
+  const mobileHostDrawer = m.locator('.el-drawer').filter({ hasText: '三类宿主框架' }).first()
+  await mobileHostDrawer.waitFor({ state: 'visible', timeout: 8000 })
+  await m.waitForTimeout(400)
   const mw = await m.evaluate(() => {
     const pane = document.querySelector('.host-tabs .el-tab-pane:not([style*="display: none"])')
     const row = pane && pane.querySelector('.host-desc .el-descriptions__table tr')
@@ -979,8 +1022,8 @@ async function pasteScreenshot(page, dataUrl) {
   h.check('手机端无横向溢出', mw.sw <= mw.iw + 1, mw)
   h.check('手机端宿主页签完整', mw.tabs === 3, mw)
   const topM = await m.evaluate(() => {
-    const btn = [...document.querySelectorAll('.ide-top-actions button')].find((x) => x.innerText.includes('配置编程 Agent'))
-    const pipe = document.querySelector('.ide-pipeline')
+    const btn = document.querySelector('.ide-chat-composer .ide-target-summary button')
+    const pipe = document.querySelector('.ide-task-summary')
     return {
       topBtn: !!btn,
       aiCard: !!document.querySelector('.ide-ai'),
@@ -993,8 +1036,11 @@ async function pasteScreenshot(page, dataUrl) {
   h.check('手机端顶部有配置编程 Agent 按钮、无 AI 卡片且没有重复人工开发卡片',
     topM.topBtn && !topM.aiCard && !topM.pipeline && !topM.duplicateForm && topM.sw <= topM.iw + 1, topM)
   h.check('手机端宿主详情单列（每行标签+值）', mw.rowCells === 2, mw)
+  await shotIde(m, 'hosts-mobile')
+  await mobileHostDrawer.locator('.el-drawer__close-btn').click()
+  await mobileHostDrawer.waitFor({ state: 'hidden' })
   // 手机端：编程 Agent 配置抽屉（按钮弹出、单列、无横向溢出）
-  await m.locator('.ide-top-actions button', { hasText: '配置编程 Agent' }).click()
+  await targetConfigButton(m).click()
   const mtDrawer = m.locator('.el-drawer').filter({ hasText: '配置设备编程 Agent' }).first()
   await mtDrawer.waitFor({ state: 'visible', timeout: 8000 })
   await m.waitForTimeout(300)
@@ -1030,7 +1076,9 @@ async function pasteScreenshot(page, dataUrl) {
   await m.locator('.ide-top-actions button', { hasText: '我的项目' }).click()
   await m.waitForSelector('.el-drawer .proj-table', { timeout: 10000 })
   await m.waitForTimeout(500)
-  await m.locator('.el-drawer .proj-table .el-table__row', { hasText: '手机历史' }).first().locator('button', { hasText: '历史' }).click()
+  const mobileHistoryRow = m.locator('.el-drawer .proj-table .el-table__row', { hasText: '手机历史' }).first()
+  await mobileHistoryRow.getByRole('button', { name: '项目更多操作' }).click()
+  await m.getByRole('menuitem', { name: '开发历史', exact: true }).click()
   await m.waitForSelector('.hist-wrap', { timeout: 10000 })
   await m.waitForTimeout(800)
   const mh = await m.evaluate(() => ({

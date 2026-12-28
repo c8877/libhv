@@ -352,22 +352,23 @@ spec 约束摘要。
 
 ### 5.8 前端界面
 
-1. **设备编程 Agent 配置（顶部工具栏按钮 + 抽屉）**：
-   - 目标配置收进 `el-drawer`（「配置设备编程 Agent」），由页面顶部工具栏「配置编程 Agent」按钮弹出（与开发历史/我的项目/提示词库/新建/保存草稿同排）；页面不保留单独的 AI 辅助开发卡片与目标摘要，以节省空间。
+1. **设备编程 Agent 配置（会话输入区按钮 + 抽屉）**：
+   - 目标配置收进 `el-drawer`（「配置设备编程 Agent」），由会话输入区上方的「配置编程 Agent」按钮弹出；页面顶部工具栏只保留「我的项目」「开发任务」和「更多工具」菜单（新建会话/规范与模板检查/三类宿主框架/提示词库），会话卡片头部保留「开发历史」和「放大会话」。页面不保留单独的 AI 辅助开发卡片与目标摘要，以节省空间。
    - 抽屉内 `el-form`：设备 el-select（/api/v1/plugin-ide/targets 设备列表，显示在线状态）、
      Agent 类型 el-select（选中设备后加载该设备 coding-agent 的可用 Agent，显示版本/可用）、
      模型 el-select（可选，filterable/clearable/allow-create，选项来自 targets 返回的 Agent `models`；清空则用 Agent 默认模型，切换 Agent 时重置为该 Agent 默认模型），以及刷新设备/Agent 与 Agent 探测信息 `el-descriptions`。
    - 选择状态按登录账号保存到数据库 `user_prefs`（key `plugin_ide_target`，JSON：devid/agent/model），接口 `GET/PUT /api/v1/plugin-ide/target`（需要 plugin.read；PUT 校验设备在当前账号授权范围内，写审计 `plugin.ide.target`）；再次打开 IDE 或刷新页面时自动恢复并重新拉取该设备的 targets，多账号互不共享；若保存的设备已不在当前账号可见设备列表里则自动清空并保存。调用 /plugin-ide/ai 与流水线时带 devid/agent/model。
-2. **一键智能开发**：
-   - 页面内联卡片表单：开发需求、目标架构（x86_64/armv7l/自动）、编译失败最多修复次数、AI 审查、
-     是否发布（publisher/changelog）、部署设备（默认目标设备）。
+2. **智能编程会话**：
+   - 首屏是「智能编程会话」卡片：自然语言输入 + 多图粘贴（去重、保留首次出现顺序）+ 唯一发送按钮；提交后自动
+     创建项目并启动异步任务，后续轮次在同一项目继续。会话卡片可放大到主内容区。
+   - 目标架构、编译失败最多修复次数、AI 审查、是否发布/部署等选项在「规范与模板检查」抽屉和构建选项里，不占首屏。
    - 只填开发需求即可启动，元数据必填项未填完不拦截：前端先创建占位草稿项目（合法最小 spec，插件 id
      `ide-draft-*`），由流水线 generate 阶段用设备编程 Agent 生成完整方案并回写到项目和表单；元数据完整时先静默保存草稿。
      调用 pipeline 接口；轮询作业详情。
    - 卡片内用表格展示阶段状态（等待/运行/成功/失败）+ 错误 + 产物（包 sha、
      发布版本/状态、部署 batch），完成后刷新项目与开发历史。
 3. **提示词库**：
-   - 顶部按钮打开 el-drawer，页签「提示词」与「运行记录」。
+   - 「更多工具」菜单打开 el-drawer，页签「提示词」与「运行记录」。
    - 提示词表（el-table + el-pagination 每页 10 行，禁止页内滚动）：stage/name/version/status/source/
      使用次数/成功率/更新时间；操作：查看编辑（el-dialog + textarea + save）、激活、删除。
    - 「AI 提炼新版本」按钮：选 stage + guidance，调用 iterate，返回后刷新并提示新版本号。

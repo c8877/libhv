@@ -1,5 +1,6 @@
 <template>
-  <div class="panel">
+  <PluginIdePane v-if="view === 'develop' && sub === 'ide'" />
+  <div v-else class="panel">
     <div class="panel-head">
       <h2>插件中心</h2>
       <span class="muted">按任务分成四块：插件市场（发现/全部插件）、发布与部署（审核/部署任务/开发者）、平台运营（推荐/分类）、开发（指南/文档/IDE）</span>
@@ -192,17 +193,18 @@
       </div>
     </template>
 
-    <!-- 开发：指南 / 文档 / 插件 IDE -->
+    <!-- 开发资料保留在插件中心；IDE 以完整工作台呈现 -->
     <template v-else-if="view === 'develop'">
-      <el-tabs v-model="sub" class="plg-tabs" @tab-change="onSubChange">
-        <el-tab-pane label="开发指南" name="guide" />
-        <el-tab-pane label="开发文档" name="dev" />
-        <el-tab-pane v-if="canRead" label="插件 IDE" name="ide" />
-      </el-tabs>
-      <div v-if="sub === 'guide' || sub === 'dev'" class="plg-doc">
+      <div class="plg-browse-head">
+        <el-tabs v-model="sub" class="plg-tabs" @tab-change="onSubChange">
+          <el-tab-pane label="开发指南" name="guide" />
+          <el-tab-pane label="开发文档" name="dev" />
+        </el-tabs>
+        <el-button v-if="canRead" type="primary" plain @click="onSubChange('ide')">打开插件 IDE</el-button>
+      </div>
+      <div class="plg-doc">
         <PluginDocPane :kind="sub" />
       </div>
-      <PluginIdePane v-else-if="sub === 'ide'" />
     </template>
 
     <!-- 上传：先传 .so 到 plugins/_incoming/<kind>，再带完整 v2 meta 入库 -->
@@ -880,20 +882,6 @@ defineExpose({ reload: reloadAll })
 </script>
 
 <style scoped>
-.panel:has(> .ide-focus-mode) {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 100%;
-  box-sizing: border-box;
-  padding: 0;
-  margin: 0;
-  border: 0;
-  background: none;
-  box-shadow: none;
-}
-.panel:has(> .ide-focus-mode) > :is(.panel-head, .plg-notice, .plg-views, .plg-tabs) { display: none; }
-.panel > .ide-focus-mode { flex: 1 1 auto; min-height: 100%; }
 .panel-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .panel-head h2 { margin: 0; }
 .spacer { flex: 1; }

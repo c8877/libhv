@@ -202,9 +202,9 @@
 
 ## plugin-ide | 插件IDE,插件 ide,ide,在线开发,生成模板,需求分析,功能建模,验证规划,项目包,plugin-ide,pluginide,apply-to-libhv,verify.sh,编程agent,智能开发,流水线,提示词库,设备编程agent
 
-- 入口：管理台「插件中心 → 开发 → 插件 IDE」（`#/plugins?view=develop&sub=ide`），查看/分析/下载自己的项目需
+- 入口：管理台「插件中心 → 开发 → 插件 IDE」（`#/plugins?view=develop&sub=ide`），独立直出整页工作台；查看/分析/下载自己的项目需
   `plugin.read`；保存草稿、修改、删除需 `plugin.publish` 或 `plugin.write`，管理员与
-  `plugin.write` 可见/管理全部项目。「我的项目」抽屉按 10 行分页，支持搜索、载入、下载、删除。
+  `plugin.write` 可见/管理全部项目。顶部「我的项目」抽屉按 10 行分页，支持搜索、载入、下载、删除（行操作收在「项目更多操作」菜单）。
 - 日常开发在「智能编程会话」输入需求或修改意见，支持直接粘贴多张 PNG/JPEG/WebP 截图（相同内容去重）。
   放大后占用管理台主内容区；人工表单在「规范与模板检查」抽屉。项目历史和私有截图在 Relay 分页保留，
   独立于设备上保存的编程 Agent 会话。带图时由已配置的 HTTP 视觉模型分析，设备编程 Agent 接收结构化观察结果，不接收原图；
@@ -220,15 +220,17 @@
   relay（管理面同进程，无 root/流式，`plugin.read/write`）；client（本机，无 root/流式，
   `--plugin-dir` 默认 `~/.rtunnel/plugins`）。切换宿主自动套用默认元数据并关闭非 agent 的
   `root_call`/`stream`。
-- 智能开发流水线：顶部工具栏有「配置编程 Agent」按钮（弹出抽屉配置目标设备/编程 Agent 类型/可选模型，数据来自
-  `GET /api/v1/plugin-ide/targets`）与「开发历史/我的项目/提示词库/新建/保存草稿」；页面不再有单独的「AI 辅助开发」卡片
-  （原生成方案入口已删除，方案生成由流水线的 generate 阶段完成）。流水线卡片内联填写「流水线需求」（可留空沿用项目
-  说明）、目标架构、编译失败最多修复次数、AI 审查、发布到插件中心与部署到设备，点「启动智能开发」调用
-  `POST /api/v1/plugin-ide/projects/:id/pipeline`（权限 `plugin.publish` 或 `plugin.write`）；只填开发需求即可启动，
+- 智能开发：页面独立直出，顶部工具栏是「我的项目」「开发任务」与「更多工具」菜单（新建会话、规范与模板检查、
+  三类宿主框架、提示词库）；会话卡片头部是「开发历史」与「放大会话」；会话输入区上方是「配置编程 Agent」按钮
+  （弹出抽屉配置目标设备/编程 Agent 类型/可选模型，数据来自 `GET /api/v1/plugin-ide/targets`）。日常开发在「智能编程会话」
+  用自然语言输入需求或修改意见并点「发送并开发」，支持粘贴多张截图并去重；提交调用
+  `POST /api/v1/plugin-ide/projects/:id/pipeline`（权限 `plugin.publish` 或 `plugin.write`），自动创建项目；
   元数据必填项未填完不弹必填校验拦截，前端先建占位草稿项目（`ide-draft-*`）再由流水线 generate 阶段生成完整方案回填。
-  已保存源码的项目可填新需求并点击「续开发当前源码」：从现有实现开始修改，不重新生成方案或骨架；执行开发、验证、编译和打包，留存源码快照，需检查产物后另行发布或部署。局部修改可由编程 Agent 只返回源码里的唯一匹配片段；Relay 还原完整源码后仍走同样的验证、编译和快照流程。
+  有已保存源码的项目可在会话里继续提需求，续开发从现有实现开始修改，不重新生成方案或骨架；执行开发、验证、编译和打包，
+  留存源码快照，需检查产物后另行发布或部署。局部修改可由编程 Agent 只返回源码里的唯一匹配片段；Relay 还原完整源码后
+  仍走同样的验证、编译和快照流程。人工填表（5 步表单、生成预览、保存草稿、下载项目包）收在「更多工具 → 规范与模板检查」抽屉。
   提交立即返回作业 ID；设备侧 coding-agent 1.4.0 异步执行（默认 30 分钟、单次上限 60 分钟），Relay 用数据库记录阶段和进度。
-  「开发任务」可按设备、状态筛选跨项目作业，刷新后仍可选择/恢复查看；只有所有者或有任务管理权限的人可读，写权限用户可请求取消。
+  「开发任务」抽屉可按状态/设备筛选并按项目过滤，刷新后仍可选择/恢复查看；只有所有者或有任务管理权限的人可读，写权限用户可请求取消。
   「开发历史」可回放新流水线保存的方案、骨架、实现和编译修复源码；回放不会再次编译、发布或部署。旧历史没有保存的版本无法补回。
   取消不撤销已完成的发布或部署。同一项目同一时间只允许一条进行中的流水线，不同项目与设备可以并行。
   `POST /api/v1/plugin-ide/ai` 是单独的 AI 生成接口，不是异步流水线的设备请求入口（支持 `stage` 阶段提示词与目标 `devid`/`agent`/`model`；设备工作模式用 `target.mode`（如 DeepSeek standard/ptc、CodeBuddy cli/ptc/minimal/create），执行权限用独立的 `target.permission_mode`（沙箱/审批，如 read-only/workspace-write/danger-full-access、acceptEdits 等）；顶层 `mode` 仍是 generate/refine：
@@ -236,7 +238,7 @@
   CLI 提供方 `cli-codebuddy`/`cli-kimi`/`cli-deepseek`/`cli` 子进程调用；后端把启用字典/宿主能力当上下文，
   强制过 IDE 校验且失败带原因重试一次）。接口要求 `plugin.read`+`ai.chat`（目标设备另需设备权限与插件权限），
   带 devid 但缺 agent 400，未选设备且全局模型未配置 503、方案仍不合法 422、上游错误 502，写审计 `plugin.ide.ai`。
-- 设备编程 Agent 与提示词库：顶部「配置编程 Agent」按钮弹出抽屉，用 `GET /api/v1/plugin-ide/targets` 列设备与
+- 设备编程 Agent 与提示词库：会话输入区上方「配置编程 Agent」按钮弹出抽屉，用 `GET /api/v1/plugin-ide/targets` 列设备与
   coding-agent 可用 Agent（probe/config_get，显示版本/托管安装/模型/命令及可选模型、工作模式和执行权限下拉），选择目标设备、Agent 类型、模型、
   「工作模式」和「编程权限」后由流水线与提示词提炼使用；工作模式决定 Agent 组合（工具/提示词/流程，如 DeepSeek 标准模式 33 工具直调 vs PTC 仅 run_code），
   编程权限只决定沙箱/审批（如 read-only/workspace-write/danger-full-access），两者相互独立且都与模型推理规格分开；留空跟随设备配置，
@@ -244,7 +246,7 @@
   选择按登录账号保存在数据库 user_prefs（key `plugin_ide_target`，接口
   `GET/PUT /api/v1/plugin-ide/target`），刷新或换浏览器再次进入自动恢复，账号之间互不共享；
   设备不在当前账号授权范围时自动清空。提示词库按阶段存库（generate/develop/debug/compile_fix/verify/iterate 各有一套内置种子，首次访问落库），
-  抽屉可 10 行分页查看/过滤、新建/编辑、激活（同阶段唯一 active，active 不可删）、删除，并查看运行记录
+  「更多工具 → 提示词库」抽屉可 10 行分页查看/过滤、新建/编辑、激活（同阶段唯一 active，active 不可删）、删除，并查看运行记录
   （阶段/提示词/模型/目标设备 Agent/结果/耗时/操作人）；「AI 提炼」用 iterate 提示词与近期运行记录生成新版本
   （`source=ai`、`parent_id`，写 `plugin.ide.prompt.iterate` 审计与运行统计）；候选提示词不能跳过等效评测直接激活。
   接口：GET/POST `/api/v1/plugin-ide/prompts`、PATCH/DELETE `prompts/:id`、POST `prompts/:id/activate`、

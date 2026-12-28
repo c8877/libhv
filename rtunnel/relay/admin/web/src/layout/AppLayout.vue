@@ -367,7 +367,7 @@ html.dark .side {
 .who { display: flex; flex-direction: column; line-height: 1.5; }
 .who span { font-size: 12px; color: var(--el-text-color-secondary); }
 .page { --page-pad: 24px; flex: 1; padding: var(--page-pad); min-width: 0; overflow-y: auto; }
-.page:has(> .panel > .ide-focus-mode) { container-type: size; }
+.page:has(> .ide-focus-mode) { container-type: size; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 
 .tabbar { display: none; }
 

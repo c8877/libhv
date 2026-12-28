@@ -1,32 +1,31 @@
 <template>
-  <div class="plugin-ide" :class="{ replaying: replay.active, 'ide-focus-mode': conversation.focus }">
-    <div class="ide-top">
-      <div class="ide-top-text">
-        <h3>插件 IDE</h3>
-        <div class="muted">
-          通过对话开发 Agent / Relay / Client 插件。人工表单保留在「规范与模板检查」中。
-        </div>
+  <div ref="workspace" class="plugin-ide" :class="{ 'ide-focus-mode': conversation.focus, replaying: replay.active }">
+    <header v-if="!conversation.focus" class="ide-workspace-head">
+      <div class="ide-head-title">
+        <el-button link :icon="ArrowLeft" @click="router.push({ path: '/plugins', query: { view: 'develop', sub: 'guide' } })">插件中心</el-button>
+        <h1>插件 IDE</h1>
       </div>
-      <div class="ide-top-actions">
-        <el-button :disabled="!projectId" @click="openHistory">
-          {{ historyCount ? '开发历史 (' + historyCount + ')' : '开发历史' }}
-        </el-button>
-        <el-button @click="openProjects">我的项目</el-button>
-        <el-button @click="openPrompts">提示词库</el-button>
-        <el-button @click="openPipelineTasks">开发任务</el-button>
-        <el-button @click="newProject">新建</el-button>
-        <el-button @click="openTargetDrawer">配置编程 Agent</el-button>
-        <el-button @click="openSpecDrawer">规范与模板检查</el-button>
-        <el-button type="primary" :disabled="!canWrite" :loading="saving" @click="saveProject">
-          保存草稿
-        </el-button>
+      <div v-if="!feedbackMode" class="ide-top-actions">
+        <el-button :icon="FolderOpened" :disabled="workspaceBusy || replay.active" @click="openProjects">我的项目</el-button>
+        <el-button :icon="List" :disabled="workspaceBusy || replay.active" @click="openPipelineTasks">开发任务</el-button>
+        <el-dropdown trigger="click" :disabled="workspaceBusy || replay.active" @command="onWorkspaceCommand">
+          <el-button :icon="MoreFilled" aria-label="更多工具" :disabled="workspaceBusy || replay.active" />
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-if="canWrite && hasDraft" command="new">新建会话</el-dropdown-item>
+              <el-dropdown-item command="spec">规范与模板检查</el-dropdown-item>
+              <el-dropdown-item command="hosts">三类宿主框架</el-dropdown-item>
+              <el-dropdown-item divided command="prompts">提示词库</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
-    </div>
+    </header>
 
     <el-alert v-if="!canWrite" type="info" :closable="false" show-icon class="ide-alert"
-              title="当前账号没有 plugin.publish / plugin.write 权限：可以填写表单并生成预览，但不能保存草稿；下载项目包需要是项目所有者或管理员" />
-    <el-alert v-if="errorMsg" type="error" :title="errorMsg" show-icon class="ide-alert"
-              @close="errorMsg = ''" />
+              title="当前为只读模式。发送开发需求或保存草稿需要 plugin.publish 或 plugin.write 权限。" />
+    <el-alert v-if="projectRestoreError" type="error" :title="projectRestoreError" show-icon class="ide-alert"
+              @close="projectRestoreError = ''" />
     <el-alert v-if="replay.active" type="warning" :closable="false" show-icon class="ide-alert ide-replay-banner"
               :title="'正在回放开发历史：第 ' + (replay.index + 1) + ' / ' + replay.total + ' 步 · ' + ((replay.event && replay.event.title) || '')">
       <div class="replay-actions">
@@ -38,279 +37,343 @@
       </div>
     </el-alert>
 
-    <el-card shadow="never" class="ide-card ide-conversation">
+    <el-card v-if="!feedbackMode" shadow="never" class="ide-card ide-conversation"
+              :class="{ 'is-focused': conversation.focus }">
       <template #header>
-        <div class="ide-card-head">
-          <span>智能编程会话</span>
-          <span v-if="projectName" class="muted">{{ projectName }}</span>
-          <span class="spacer" />
-          <el-tag v-if="conversation.loading" size="small">读取中</el-tag>
-          <el-tag v-else-if="conversation.total" size="small">{{ conversation.total }} 条消息</el-tag>
-          <el-button size="small" @click="conversation.focus = !conversation.focus">{{ conversation.focus ? '退出放大' : '放大会话' }}</el-button>
+        <div class="ide-card-head ide-conversation-head">
+          <div class="ide-project-identity">
+            <span class="muted">智能编程会话</span>
+            <h2>{{ projectName || (projectId ? '项目 #' + projectId : '新会话') }}</h2>
+            <div v-if="projectId" class="muted">{{ hostLabel }}<template v-if="form.plugin.id && !form.plugin.id.startsWith('ide-draft-')"> · {{ form.plugin.id }} · v{{ form.plugin.version }}</template></div>
+          </div>
+          <div class="ide-context-actions">
+            <el-button v-if="projectId && !conversation.focus" size="small" :icon="Clock" :disabled="workspaceBusy || replay.active" @click="openHistory">
+              {{ historyCount ? '开发历史 (' + historyCount + ')' : '开发历史' }}
+            </el-button>
+            <el-button size="small" :icon="FullScreen" @click="toggleConversationFocus">
+              {{ conversation.focus ? '退出放大' : '放大会话' }}
+            </el-button>
+          </div>
         </div>
       </template>
-      <AsyncState :loading="conversation.loading" :error="conversation.historyError" :empty="!conversation.items.length" empty-text="还没有会话消息，输入需求开始智能开发" retryable @retry="loadConversation">
+      <el-alert v-if="projectJobError" type="warning" :title="projectJobError" show-icon @close="projectJobError = ''" />
+      <section v-if="visibleJob" class="ide-task-summary" aria-label="当前开发任务">
+        <div class="ide-task-summary-main">
+          <div class="ide-task-summary-title">
+            <strong>{{ visibleJob.target?.feedback ? '反馈迭代' : '开发任务' }} #{{ visibleJob.id }}</strong>
+            <el-tag size="small" :type="jobStatusType(visibleJob.status)">{{ taskStatusLabel(visibleJob) }}</el-tag>
+            <span v-if="visibleJob.stage" class="muted">{{ stageLabel(visibleJob.stage) }}</span>
+          </div>
+          <el-progress v-if="pipelineBusyForProject && jobStageTotal(visibleJob)" :percentage="jobPercent(visibleJob)" :stroke-width="6" :format="() => jobStageCount(visibleJob)" />
+          <div v-if="pipeline.current.error || visibleJob.error" class="pipe-error">{{ pipeline.current.error || visibleJob.error }}</div>
+          <div v-else-if="visibleJob.target?.feedback && visibleJob.status === 'succeeded' && !visibleJob.feedback_release" class="muted">候选包已生成，尚未发布。请先独立回归。</div>
+        </div>
+        <el-button size="small" :disabled="replay.active" @click="openCurrentTaskDetail">任务详情</el-button>
+      </section>
+      <AsyncState :loading="conversation.loading || projects.loadingProject" :error="conversation.historyError" :empty="!conversation.items.length"
+                  :empty-text="projectId ? '项目还没有会话消息' : '描述你想开发的插件'"
+                  :empty-hint="projectId ? '发送一条需求，在此项目中开始或继续开发。' : '说清要解决的问题和期望结果；发送后会自动创建项目。'"
+                  retryable @retry="loadConversation">
         <div class="ide-chat-messages">
           <div v-for="msg in conversation.items" :key="msg.id" class="ide-chat-msg" :class="'is-' + msg.role">
-            <div class="ide-chat-role">{{ msg.role === 'user' ? (msg.source === 'feedback' ? '已采纳评论' : '你') : msg.role === 'assistant' ? '编程 Agent' : '系统' }}<span class="muted"> · {{ fmtTime(msg.ts_ms) }}</span></div>
-            <div class="ide-chat-bubble"><div v-if="msg.text" class="ide-chat-text">{{ msg.text }}</div>
+            <div class="ide-chat-role">
+              <strong>{{ msg.role === 'user' ? (msg.source === 'feedback' ? '已采纳评论' : '你') : msg.role === 'assistant' ? '编程 Agent' : '系统' }}</strong>
+              <span class="muted">{{ fmtTime(msg.ts_ms) }}</span>
+            </div>
+            <div class="ide-chat-bubble">
+              <div v-if="msg.role === 'assistant' && (msg.meta?.stage || sessionLabel(msg.meta?.session_status))" class="ide-message-meta">
+                <el-tag v-if="msg.meta?.stage" size="small" effect="plain">{{ stageLabel(msg.meta.stage) }}</el-tag>
+                <el-tag v-if="sessionLabel(msg.meta?.session_status)" size="small" effect="plain" :type="msg.meta.session_status === 'resumed' ? 'success' : 'info'">
+                  {{ sessionLabel(msg.meta.session_status) }}
+                </el-tag>
+              </div>
+              <div v-if="msg.text" class="ide-chat-text">{{ msg.text }}</div>
+              <el-descriptions v-if="msg.source === 'feedback' && msg.meta?.maintainer_intent" :column="1" border size="small" :label-width="98" class="ide-feedback-intent">
+                <el-descriptions-item label="已确认修改"><span class="ide-chat-text">{{ msg.meta.maintainer_intent }}</span></el-descriptions-item>
+              </el-descriptions>
               <ul v-if="msg.meta?.vision?.observations?.length" class="ide-chat-evidence">
                 <li v-for="(observation, index) in msg.meta.vision.observations" :key="index">{{ observation }}</li>
               </ul>
               <div v-if="msg.attachments?.length" class="ide-chat-images">
-                <!-- ui-allow: Element Plus 没有聊天截图附件组件；这里只展示私有 API 返回的图片缩略图。 -->
-                <img v-for="att in msg.attachments" :key="att.id" class="ide-chat-image" :src="messageImageUrl(msg, att)" :alt="'会话截图 ' + (att.position + 1)" />
+                <el-image v-for="(att, index) in msg.attachments" :key="att.id" class="ide-chat-image" :src="messageImageUrl(msg, att)"
+                          :alt="'会话截图 ' + (att.position + 1)" fit="contain" :initial-index="index"
+                          :preview-src-list="msg.attachments.map(a => messageImageUrl(msg, a))" preview-teleported />
               </div>
             </div>
           </div>
         </div>
       </AsyncState>
-      <el-pagination v-if="conversation.total > conversationPageSize" :current-page="conversation.page"
-                     :page-size="conversationPageSize" :total="conversation.total" :pager-count="5"
-                     layout="prev, pager, next" @current-change="loadConversationPage" />
-      <el-alert v-if="conversation.error" type="error" :closable="false" show-icon :title="conversation.error">
-        <el-button v-if="conversation.pending" size="small" :disabled="conversation.sending || pipeline.running"
-                   @click="sendConversation(true)">重试已保存的消息</el-button>
-      </el-alert>
+      <div v-if="conversation.total > conversationPageSize" class="ide-chat-pager">
+        <span class="muted">{{ conversation.page === 1 ? '最新消息' : '较早消息' }} · 共 {{ conversation.total }} 条</span>
+        <el-pagination :current-page="conversation.page" :page-size="conversationPageSize" :total="conversation.total" :pager-count="5"
+                       layout="prev, pager, next" @current-change="loadConversationPage" />
+      </div>
       <div class="ide-chat-composer" @paste.capture="pasteConversationImage">
+        <el-alert v-if="conversation.error" type="error" :closable="false" show-icon :title="conversation.error">
+          <el-button v-if="conversation.pending" size="small" :disabled="workspaceBusy || replay.active || pipelineBusyForProject"
+                     @click="sendConversation(true)">重试已保存的消息</el-button>
+        </el-alert>
+        <div class="ide-composer-context">
+          <el-form v-if="!projectId" inline class="ide-host-select">
+            <el-form-item label="插件宿主">
+              <el-select v-model="form.kind" aria-label="插件宿主" size="small" :disabled="!canWrite || workspaceBusy || replay.active" @change="onKindChange">
+                <el-option v-for="host in HOST_OPTIONS" :key="host.value" :label="host.label" :value="host.value" />
+              </el-select>
+            </el-form-item>
+          </el-form>
+          <div class="ide-target-summary" :class="{ 'needs-setup': !targetReady && !ideTarget.loading }">
+            <div class="ide-target-caption">
+              <span>{{ targetSummary }}</span>
+              <span v-if="targetReady && ideTarget.model" class="muted">{{ ideTarget.model }}</span>
+            </div>
+            <el-button link type="primary" :icon="Setting" :disabled="workspaceBusy || replay.active" @click="openTargetDrawer">
+              {{ targetReady ? '更改配置' : '配置编程 Agent' }}
+            </el-button>
+          </div>
+        </div>
         <div v-if="conversation.images.length" class="ide-chat-drafts">
           <div v-for="(image, index) in conversation.images" :key="image.key" class="ide-chat-draft">
             <img :src="image.url" :alt="'待发送截图 ' + (index + 1)" />
-            <el-button circle size="small" type="danger" @click="removeConversationImage(index)">×</el-button>
+            <el-button circle size="small" type="danger" :aria-label="'移除截图 ' + (index + 1)" @click="removeConversationImage(index)">×</el-button>
           </div>
         </div>
-        <el-input v-model="conversation.input" type="textarea" :rows="3" resize="vertical" maxlength="4000" show-word-limit
-                  placeholder="描述要实现或修改的内容，也可以直接粘贴截图；Ctrl/Command + Enter 发送" @keydown="onConversationKeydown" />
+        <el-input ref="chatInput" v-model="conversation.input" type="textarea" :rows="3" resize="vertical" maxlength="4000" show-word-limit
+                  aria-label="开发需求" :disabled="!canWrite || replay.active || conversation.sending"
+                  :placeholder="projectId ? '描述本轮要修改的内容，可直接粘贴截图' : '例如：做一个只读插件，列出日志文件并查看最后 100 行'"
+                  @keydown="onConversationKeydown" />
         <div class="ide-chat-actions">
-          <el-upload :auto-upload="false" :show-file-list="false" multiple accept="image/png,image/jpeg,image/webp" :on-change="selectConversationImages">
-            <el-button>添加截图</el-button>
+          <el-upload :auto-upload="false" :show-file-list="false" multiple accept="image/png,image/jpeg,image/webp" :on-change="selectConversationImages"
+                     :disabled="!canWrite || replay.active || conversation.sending">
+            <el-button :icon="Picture" :disabled="!canWrite || replay.active || conversation.sending">添加截图</el-button>
           </el-upload>
-          <span class="muted">{{ conversation.images.length ? '已选 ' + conversation.images.length + ' 张截图（重复图片会忽略）' : '支持 PNG / JPEG / WebP，最多 6 张' }}</span>
+          <span class="muted ide-attachment-hint">{{ conversation.images.length ? '已选 ' + conversation.images.length + ' 张 · 重复图片已忽略' : '可直接粘贴截图 · 最多 6 张' }}</span>
           <span class="spacer" />
-          <el-button type="primary" :loading="conversation.sending" :disabled="!canWrite || replay.active || pipeline.running || (!conversation.input.trim() && !conversation.images.length)" @click="sendConversation()">发送并开发</el-button>
+          <span v-if="pipelineBusyForProject" class="muted">本项目任务进行中</span>
+          <el-button type="primary" :loading="conversation.sending" :disabled="!canWrite || workspaceBusy || !targetReady || replay.active || pipelineBusyForProject || (!conversation.input.trim() && !conversation.images.length)"
+                     :title="!targetReady ? '请先配置可用的设备编程 Agent' : 'Ctrl 或 Command + Enter'" @click="sendConversation()">发送并开发</el-button>
         </div>
       </div>
     </el-card>
 
-    <!-- 反馈迭代确认与开发任务详情；普通开发统一从上方智能会话发起 -->
-    <el-card v-if="feedbackDraft || pipeline.job || pipeline.error || feedbackError" shadow="never" class="ide-card ide-pipeline">
-      <div class="pipeline-form">
-        <el-alert v-if="feedbackError" type="error" :title="feedbackError" :closable="false" show-icon class="ide-ai-alert" />
-        <el-card v-if="feedbackDraft" shadow="never" class="feedback-context">
-          <template #header>采纳反馈 #{{ feedbackDraft.review.id }}</template>
-          <el-descriptions :column="isPhone ? 1 : 2" :label-width="88" border size="small">
-            <el-descriptions-item label="问题版本">{{ feedbackDraft.review.version || '未注明' }}</el-descriptions-item>
-            <el-descriptions-item label="源码基线">{{ feedbackDraft.base }} · 项目 #{{ feedbackDraft.project }}</el-descriptions-item>
-            <el-descriptions-item label="会话" :span="isPhone ? 1 : 2">{{ feedbackTargetText }}</el-descriptions-item>
-            <el-descriptions-item label="反馈原文" :span="isPhone ? 1 : 2"><div class="feedback-copy">{{ feedbackDraft.review.content }}</div></el-descriptions-item>
-            <el-descriptions-item v-if="feedbackDraft.review.attachments?.length" label="问题截图" :span="isPhone ? 1 : 2">
-              <div class="feedback-images">
-                <!-- ui-allow: Element Plus 没有图片标注预览组件，这里仅叠加不可交互的已保存红框。 -->
-                <!-- ui-allow: 图片标注 SVG 不是弹层或交互控件，仅用于在原图上显示服务端保存的矩形。 -->
-                <!-- ui-allow: 该包裹层仅用于定位图片上的标注，非弹层遮罩。 -->
-                <div v-for="att in feedbackDraft.review.attachments" :key="att.id" class="feedback-image-wrap">
-                  <img :src="att.url" :alt="'反馈截图 ' + att.id" class="feedback-image" />
-                  <!-- ui-allow: Element Plus 没有图片标注预览组件，此 SVG 仅显示服务端保存的红框。 -->
-                  <svg v-if="att.annotations?.length" class="feedback-image-overlay" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-                    <rect v-for="(box, index) in att.annotations" :key="index"
-                          :x="Number(box.x || 0) * 100" :y="Number(box.y || 0) * 100"
-                          :width="Number(box.width || 0) * 100" :height="Number(box.height || 0) * 100"
-                          fill="none" stroke="#ff0000" stroke-width="1.2" vector-effect="non-scaling-stroke" />
-                  </svg>
-                </div>
-              </div>
-            </el-descriptions-item>
-          </el-descriptions>
-          <el-alert type="info" :closable="false" show-icon class="ide-ai-alert"
-                    title="反馈原文仅供查阅。截图需要先由维护者分析并确认；只有下方经你确认的修改需求会交给编程 Agent。本任务使用只读／规划权限，不自动发布或部署。" />
-          <el-alert v-if="feedbackAnalysisError" type="error" :closable="false" show-icon class="ide-ai-alert"
-                    :title="feedbackAnalysisError" />
-          <el-card v-if="feedbackDraft.review.attachments?.length" shadow="never" class="feedback-analysis">
-            <template #header>截图分析</template>
-            <el-alert v-if="!feedbackAnalysis" type="warning" :closable="false" show-icon
-                      title="尚未分析截图。请先点击下方按钮，由已配置的视觉模型结合反馈文字和红框分析。" />
-            <el-card v-else shadow="never" class="feedback-analysis-result">
-              <template #header>分析结果</template>
-              <pre class="feedback-analysis-text">{{ JSON.stringify(feedbackAnalysis.data || feedbackAnalysis.result || feedbackAnalysis, null, 2) }}</pre>
-            </el-card>
-            <el-descriptions v-if="feedbackAnalysis" :column="1" border size="small" class="feedback-confirm-status">
-              <el-descriptions-item label="确认状态">{{ feedbackConfirmation ? '已确认，可提交给编程 Agent' : '待维护者确认' }}</el-descriptions-item>
+    <el-card v-if="feedbackMode" shadow="never" class="ide-card feedback-context">
+      <template #header>
+        <div class="ide-card-head ide-conversation-head">
+          <div class="ide-project-identity">
+            <span v-if="projectName" class="muted">{{ projectName }}</span>
+            <h2>采纳反馈<span v-if="feedbackDraft"> #{{ feedbackDraft.review.id }}</span></h2>
+          </div>
+          <el-button size="small" :disabled="pipeline.starting" @click="clearFeedbackDraft">退出反馈确认</el-button>
+        </div>
+      </template>
+      <AsyncState :loading="feedbackLoading" :error="feedbackError" retryable @retry="prepareWorkspaceTarget">
+        <template v-if="feedbackDraft">
+          <section class="ide-feedback-section" aria-labelledby="ide-feedback-evidence">
+            <h3 id="ide-feedback-evidence">1. 核对原反馈</h3>
+            <el-descriptions :column="isPhone ? 1 : 2" :label-width="92" border size="small" class="ide-overview-desc">
+              <el-descriptions-item label="问题版本">{{ feedbackDraft.review.version || '未注明' }}</el-descriptions-item>
+              <el-descriptions-item label="源码基线">{{ feedbackDraft.base }} · 项目 #{{ feedbackDraft.project }}</el-descriptions-item>
             </el-descriptions>
-            <div class="feedback-confirm-row">
-              <el-button v-if="!feedbackAnalysis" type="primary" size="small" :loading="feedbackAnalysisLoading"
-                         @click="analyzeFeedbackImage">分析截图</el-button>
-              <template v-else-if="!feedbackConfirmation">
-                <el-checkbox v-model="feedbackAnalysis.confirmed">我已核对截图、红框和分析结果，同意按下方修改需求迭代</el-checkbox>
-                <el-button type="primary" size="small" :disabled="!feedbackAnalysis.confirmed"
+            <p class="feedback-copy">{{ feedbackDraft.review.content }}</p>
+            <template v-if="feedbackHasImages">
+              <div class="feedback-images">
+                <!-- ui-allow: Element Plus 不支持在图片预览中叠加已保存的红框。 -->
+                <figure v-for="(att, index) in feedbackDraft.review.attachments" :key="att.id" class="feedback-image-item">
+                  <div class="feedback-image-wrap">
+                    <img :src="att.url" :alt="'反馈截图 ' + (index + 1)" class="feedback-image" />
+                    <!-- ui-allow: 不交互的 SVG，只在原图上还原坐标。 -->
+                    <svg v-if="att.annotations?.length" class="feedback-image-overlay" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                      <rect v-for="(box, i) in att.annotations" :key="i"
+                            :x="Number(box.x || 0) * 100" :y="Number(box.y || 0) * 100"
+                            :width="Number(box.width || 0) * 100" :height="Number(box.height || 0) * 100"
+                            fill="none" stroke="#ff0000" stroke-width="1.5" vector-effect="non-scaling-stroke" />
+                    </svg>
+                  </div>
+                  <figcaption class="muted">截图 {{ index + 1 }}<template v-if="att.annotations?.length"> · {{ att.annotations.length }} 个标注</template></figcaption>
+                </figure>
+              </div>
+              <el-alert v-if="feedbackAnalysisError" type="error" :closable="false" show-icon :title="feedbackAnalysisError" />
+              <div v-if="!feedbackAnalysis" class="ide-ai-actions">
+                <el-button :loading="feedbackAnalysisLoading" @click="analyzeFeedbackImage">分析截图</el-button>
+                <span class="muted">结合反馈文字、截图和红框。分析结果需由维护者核对。</span>
+              </div>
+              <el-descriptions v-else :column="1" :label-width="96" border size="small" class="ide-overview-desc feedback-analysis-result">
+                <el-descriptions-item v-for="field in feedbackAnalysisFields" :key="field.key" :label="field.label">
+                  <ul v-if="Array.isArray(field.value)" class="ide-chat-evidence">
+                    <li v-for="(entry, i) in field.value" :key="i">{{ typeof entry === 'string' ? entry : JSON.stringify(entry) }}</li>
+                  </ul>
+                  <span v-else class="feedback-copy">{{ typeof field.value === 'string' ? field.value : JSON.stringify(field.value) }}</span>
+                </el-descriptions-item>
+                <el-descriptions-item v-if="!feedbackAnalysisFields.length" label="分析结果">
+                  <pre class="feedback-analysis-text">{{ JSON.stringify(feedbackAnalysis.data, null, 2) }}</pre>
+                </el-descriptions-item>
+              </el-descriptions>
+            </template>
+          </section>
+
+          <section class="ide-feedback-section" aria-labelledby="ide-feedback-scope">
+            <h3 id="ide-feedback-scope">2. 确认迭代范围</h3>
+            <div class="ide-target-summary" :class="{ 'needs-setup': !targetReady && !ideTarget.loading }">
+              <div class="ide-target-caption"><span>{{ targetSummary }}</span><span class="muted">{{ feedbackTargetText }}</span></div>
+              <el-button link type="primary" :icon="Setting" :disabled="pipeline.starting" @click="openTargetDrawer">配置编程 Agent</el-button>
+            </div>
+            <el-form ref="feedbackStartForm" :model="pipeline" :rules="feedbackStartRules" label-position="top" class="pipeline-el-form"
+                     :disabled="!canWrite || pipeline.starting || !!feedbackAnalysis?.confirming">
+              <el-form-item prop="intent" label="本轮修改需求">
+                <el-input v-model="pipeline.intent" type="textarea" :rows="3" resize="vertical"
+                          placeholder="写明要改什么、哪些行为保持不变，以及如何验收" maxlength="4000" show-word-limit />
+              </el-form-item>
+              <el-form-item label="修复版本" prop="fix_version">
+                <el-input v-model="pipeline.fix_version" maxlength="40" placeholder="例如 1.2.1" class="w140" />
+              </el-form-item>
+              <el-collapse>
+                <el-collapse-item title="构建选项" name="build">
+                  <div class="pipeline-opts">
+                    <el-form-item label="目标架构">
+                      <el-select v-model="pipeline.arch" class="w140">
+                        <el-option v-for="a in ARCHS" :key="a" :label="a === 'all' ? '自动（宿主架构）' : a" :value="a" />
+                      </el-select>
+                    </el-form-item>
+                    <el-form-item label="编译失败最多修复次数">
+                      <el-input-number v-model="pipeline.max_fix" :min="0" :max="5" class="w140" />
+                    </el-form-item>
+                    <el-form-item label="AI 审查"><el-switch v-model="pipeline.verify_ai" /></el-form-item>
+                  </div>
+                </el-collapse-item>
+              </el-collapse>
+            </el-form>
+            <div v-if="feedbackAnalysis" class="feedback-confirm-row">
+              <el-tag v-if="feedbackConfirmation" size="small" type="success">已确认，可提交给编程 Agent</el-tag>
+              <template v-else>
+                <el-checkbox v-model="feedbackAnalysis.confirmed" :disabled="!canWrite || feedbackAnalysis.confirming">我已核对截图、红框和分析结果</el-checkbox>
+                <el-button size="small" :disabled="!canWrite || !feedbackAnalysis.confirmed || !pipeline.intent.trim()"
                            :loading="feedbackAnalysis.confirming" @click="confirmFeedbackAnalysis">确认分析并绑定源码基线</el-button>
               </template>
             </div>
-          </el-card>
-        </el-card>
-        <el-form v-if="feedbackDraft" ref="feedbackStartForm" :model="pipeline" :rules="feedbackStartRules" label-position="top" class="pipeline-el-form">
-          <el-form-item :prop="feedbackDraft ? 'intent' : undefined"
-                        :label="feedbackDraft ? '确认本次修改需求（请核对范围和验收标准）' : '开发需求（用自然语言描述即可，留空则沿用当前项目已有方案）'">
-            <el-input v-model="pipeline.intent" type="textarea" :rows="2" resize="vertical"
-                      placeholder="描述要开发的插件，例如：做一个 Agent 插件列出日志文件并查看最后 100 行"
-                      maxlength="4000" show-word-limit />
-          </el-form-item>
-          <div class="pipeline-opts">
-            <el-form-item v-if="feedbackDraft" label="修复版本" prop="fix_version">
-              <el-input v-model="pipeline.fix_version" maxlength="40" placeholder="例如 1.2.1" class="w140" />
-            </el-form-item>
-            <el-form-item label="目标架构">
-              <el-select v-model="pipeline.arch" class="w140">
-                <el-option v-for="a in ARCHS" :key="a"
-                           :label="a === 'all' ? '自动（宿主架构）' : a" :value="a" />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="编译失败最多修复次数">
-              <el-input-number v-model="pipeline.max_fix" :min="0" :max="5" class="w140" />
-            </el-form-item>
-            <el-form-item label="AI 审查">
-              <el-switch v-model="pipeline.verify_ai" />
-            </el-form-item>
-            <el-form-item v-if="!feedbackDraft" label="发布到插件中心">
-              <el-switch v-model="pipeline.publish" :disabled="!canWrite" />
-            </el-form-item>
-            <el-form-item v-if="!feedbackDraft" label="部署到设备">
-              <el-switch v-model="pipeline.deploy" :disabled="!canWrite"
-                         @change="onPipelineDeployChange" />
-            </el-form-item>
-          </div>
-          <div v-if="!feedbackDraft && (pipeline.publish || pipeline.deploy)" class="pipeline-opts">
-            <el-form-item v-if="pipeline.publish" label="发布者（可选）">
-              <el-input v-model="pipeline.publisher" clearable placeholder="默认使用插件元数据 publisher"
-                        class="w220" />
-            </el-form-item>
-            <el-form-item v-if="pipeline.publish" label="更新说明（可选）">
-              <el-input v-model="pipeline.changelog" clearable placeholder="默认首个版本说明"
-                        class="w220" />
-            </el-form-item>
-            <el-form-item v-if="pipeline.deploy" label="部署目标设备" class="deploy-devids-item">
-              <el-select v-model="pipeline.deploy_devids" multiple collapse-tags collapse-tags-tooltip
-                         filterable placeholder="默认部署到目标设备" class="w-full">
-                <el-option v-for="dv in ideTarget.devices" :key="dv.devid"
-                           :label="(dv.name || dv.devid) + (dv.online ? '' : '（离线）')" :value="dv.devid" />
-              </el-select>
-            </el-form-item>
-          </div>
-        </el-form>
-        <div class="ide-ai-actions">
-          <el-button v-if="feedbackDraft && projectId && form.sourceCode.trim() && !replay.active" type="primary"
-                     :loading="pipeline.starting" :disabled="!canWrite || pipelineBusyForProject"
-                     @click="startPipeline(true)">确认采纳并启动迭代</el-button>
-          <el-button v-if="feedbackDraft" @click="clearFeedbackDraft">退出反馈确认</el-button>
-          <el-button :disabled="!pipeline.job" :loading="pipeline.polling"
-                     @click="pollPipeline(true)">刷新进度</el-button>
-          <el-button v-if="pipeline.running && canWrite" type="danger" plain :loading="pipeline.cancelling"
-                     :disabled="!!pipeline.job?.cancel_requested"
-                     @click="cancelPipeline">取消任务</el-button>
-          <span v-if="feedbackDraft" class="muted">确认后仅执行 develop → verify → compile → package，不自动发布或部署。</span>
-        </div>
-        <el-alert v-if="pipeline.error" type="error" :title="pipeline.error" show-icon
-                  class="ide-ai-alert" @close="pipeline.error = ''" />
-        <div v-if="pipeline.job" class="pipeline-job">
-          <el-alert v-if="jobFeedback" type="info" :closable="false" show-icon class="ide-ai-alert"
-                    :title="'反馈 #' + jobFeedback.review_id + ' · 问题版本 ' + (jobFeedback.reported_version || '未注明') + ' · 修复版本 ' + jobFeedback.fix_version" />
-          <el-descriptions :column="isPhone ? 1 : 3" border size="small" class="preview-desc">
-            <el-descriptions-item label="作业">#{{ pipeline.job.id }} · 项目 #{{ pipeline.job.project_id }}</el-descriptions-item>
-            <el-descriptions-item label="状态">
-              <el-tag :type="jobStatusType(pipeline.job.status)" size="small">
-                {{ pipeline.running && pipeline.job.cancel_requested ? '正在取消' : jobStatusText(pipeline.job.status) }}
-              </el-tag>
-              <span v-if="pipeline.job.stage" class="muted"> · 当前阶段 {{ stageLabel(pipeline.job.stage) }}</span>
-            </el-descriptions-item>
-            <el-descriptions-item label="目标">
-              {{ (pipeline.job.target && pipeline.job.target.devid) || '—' }}
-              <span v-if="pipeline.job.target && pipeline.job.target.agent" class="muted">
-                / {{ pipeline.job.target.agent }}
-              </span>
-            </el-descriptions-item>
-            <el-descriptions-item label="开始 / 完成">
-              {{ fmtTime(pipeline.job.created_ms) }} / {{ pipeline.job.finished_ms ? fmtTime(pipeline.job.finished_ms) : '—' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="模型">
-              {{ (pipeline.job.target && pipeline.job.target.model) || '默认' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="工作模式">
-              {{ (pipeline.job.target && pipeline.job.target.mode) || '跟随 Agent 默认' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="编程权限">
-              {{ (pipeline.job.target && pipeline.job.target.permission_mode) || '跟随 Agent 默认' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="结果">
-              <span v-if="pipeline.job.error" class="pipe-error">{{ pipeline.job.error }}</span>
-              <span v-else-if="pipeline.job.status === 'succeeded'">全部阶段完成</span>
-              <span v-else class="muted">{{ pipeline.running ? '执行中…' : '—' }}</span>
-            </el-descriptions-item>
-            <el-descriptions-item v-if="pipeline.running" label="阶段进度">
-              <el-progress :percentage="pipelinePercent" :stroke-width="8" :format="() => pipelineStageCount" />
-            </el-descriptions-item>
-            <el-descriptions-item v-if="pipeline.job.heartbeat_ms" label="调度心跳">
-              {{ fmtTime(pipeline.job.heartbeat_ms) }}
-            </el-descriptions-item>
-            <el-descriptions-item v-if="pipelineProgress.device_job_id || pipelineProgress.phase" label="设备执行">
-              {{ pipelinePhaseText }}
-              <span v-if="pipelineProgress.device_job_id" class="muted">
-                · {{ Math.floor((pipelineProgress.elapsed_ms || 0) / 1000) }} 秒 · 输出 {{ fmtBytes(pipelineProgress.output_bytes) }}
-              </span>
-            </el-descriptions-item>
-          </el-descriptions>
-          <el-table :data="pipelineStages" size="small" class="pipe-table">
-            <el-table-column label="阶段" width="110">
-              <template #default="{ row }">{{ stageLabel(row.name) }}</template>
-            </el-table-column>
-            <el-table-column label="状态" width="96">
-              <template #default="{ row }">
-                <el-tag size="small" :type="stageStatusType(row.status)">
-                  {{ stageStatusText(row.status) }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="耗时" width="90">
-              <template #default="{ row }">{{ stageDuration(row) }}</template>
-            </el-table-column>
-            <el-table-column label="详情" min-width="240">
-              <template #default="{ row }">
-                <div v-for="(line, li) in stageDetailLines(row)" :key="li" class="pipe-line">{{ line }}</div>
-                <div v-if="row.error" class="pipe-error">{{ row.error }}</div>
-              </template>
-            </el-table-column>
-          </el-table>
-          <div v-if="feedbackChanges.length" class="pipeline-result">
-            <div class="ide-sec-title">修改摘要</div>
-            <el-collapse>
-              <el-collapse-item v-for="(d, i) in feedbackChanges" :key="d.path + i" :title="d.path || '规格'" :name="i">
-                <el-descriptions :column="1" border size="small">
-                  <el-descriptions-item v-if="d.before !== undefined" label="原内容"><div class="feedback-copy mono">{{ d.before }}</div></el-descriptions-item>
-                  <el-descriptions-item v-if="d.after !== undefined" label="新内容"><div class="feedback-copy mono">{{ d.after }}</div></el-descriptions-item>
-                </el-descriptions>
-              </el-collapse-item>
-            </el-collapse>
-          </div>
-          <div v-if="pipelineResult.length" class="pipeline-result">
-            <div class="ide-sec-title">产物与发布部署结果</div>
-            <el-descriptions :column="isPhone ? 1 : 2" border size="small">
-              <el-descriptions-item v-for="it in pipelineResult" :key="it.label" :label="it.label">
-                <span class="mono pipe-result-val">{{ it.value }}</span>
-              </el-descriptions-item>
-            </el-descriptions>
-          </div>
-          <div v-if="jobFeedback && pipeline.job.status === 'succeeded'" class="ide-ai-actions">
-            <el-button @click="downloadFeedbackPackage">下载候选包</el-button>
-            <el-tag v-if="pipeline.job.feedback_release" size="small">{{ ({ published: '修复已发布', pending: '修复待审核', rejected: '修复已驳回', unlisted: '修复版本已下架', deprecated: '修复版本已废弃' })[pipeline.job.feedback_release] }}</el-tag>
-            <el-button v-if="canWrite && !pipeline.job.feedback_release && releasedJob !== pipeline.job.id" type="primary"
-                       @click="feedbackPublish.open = true">确认回归并提交修复版本</el-button>
-            <el-button link type="primary" @click="goToFeedback">返回插件评论</el-button>
-          </div>
-        </div>
-      </div>
+            <el-alert v-if="feedbackSubmitError" type="error" :title="feedbackSubmitError" show-icon @close="feedbackSubmitError = ''" />
+            <el-alert v-if="!form.sourceCode.trim()" type="warning" :closable="false" show-icon title="关联项目没有已保存的源码，不能启动反馈迭代。" />
+            <div class="ide-feedback-footer">
+              <span class="muted">只生成候选包，不自动发布或部署。发布前必须独立回归。</span>
+              <el-button type="primary" :loading="pipeline.starting"
+                         :disabled="!canWrite || !targetReady || workspaceBusy || pipelineBusyForProject || !form.sourceCode.trim() || !pipeline.intent.trim() || (feedbackHasImages && !feedbackConfirmation)"
+                         @click="startFeedbackIteration">确认采纳并启动迭代</el-button>
+            </div>
+          </section>
+        </template>
+      </AsyncState>
     </el-card>
 
-    <el-dialog v-model="feedbackPublish.open" title="提交反馈修复版本" :width="isPhone ? 'calc(100% - 24px)' : '560px'">
+    <el-drawer v-model="pipeline.detailOpen" title="开发任务详情" :size="isPhone ? '100%' : 'min(780px, 100%)'" append-to-body @close="closeTaskDetail">
+      <el-alert v-if="displayedTask.error" type="error" :title="displayedTask.error" show-icon @close="displayedTask.error = ''" />
+      <div v-if="detailJob" class="pipeline-job">
+        <div class="ide-task-identity">
+          <strong>{{ detailJob.title || '任务 #' + detailJob.id }}</strong>
+          <span class="muted">#{{ detailJob.id }} · 项目 #{{ detailJob.project_id }}</span>
+        </div>
+        <el-alert v-if="jobFeedback" type="info" :closable="false" show-icon
+                  :title="'反馈 #' + jobFeedback.review_id + ' · 问题版本 ' + (jobFeedback.reported_version || '未注明') + ' · 修复版本 ' + jobFeedback.fix_version" />
+        <el-descriptions :column="isPhone ? 1 : 2" :label-width="92" border size="small" class="ide-overview-desc">
+          <el-descriptions-item label="状态">
+            <el-tag :type="jobStatusType(detailJob.status)" size="small">{{ taskStatusLabel(detailJob) }}</el-tag>
+            <span v-if="detailJob.stage" class="muted"> · 当前阶段 {{ stageLabel(detailJob.stage) }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="目标">
+            {{ (detailJob.target && detailJob.target.devid) || '—' }}
+            <span v-if="detailJob.target && detailJob.target.agent" class="muted">
+              / {{ detailJob.target.agent }}
+            </span>
+          </el-descriptions-item>
+          <el-descriptions-item label="开始 / 完成">
+            {{ fmtTime(detailJob.created_ms) }} / {{ detailJob.finished_ms ? fmtTime(detailJob.finished_ms) : '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="模型">
+            {{ (detailJob.target && detailJob.target.model) || '默认' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="工作模式">
+            {{ (detailJob.target && detailJob.target.mode) || '跟随 Agent 默认' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="编程权限">
+            {{ (detailJob.target && detailJob.target.permission_mode) || '跟随 Agent 默认' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="结果">
+            <span v-if="detailJob.error" class="pipe-error">{{ detailJob.error }}</span>
+            <span v-else-if="detailJob.status === 'succeeded'">全部阶段完成</span>
+            <span v-else class="muted">{{ isJobActive(detailJob) ? '执行中…' : '—' }}</span>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="isJobActive(detailJob)" label="阶段进度">
+            <el-progress :percentage="jobPercent(detailJob)" :stroke-width="8" :format="() => jobStageCount(detailJob)" />
+          </el-descriptions-item>
+          <el-descriptions-item v-if="detailJob.heartbeat_ms" label="调度心跳">
+            {{ fmtTime(detailJob.heartbeat_ms) }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="pipelineProgress.device_job_id || pipelineProgress.phase" label="设备执行">
+            {{ pipelinePhaseText }}
+            <span v-if="pipelineProgress.device_job_id" class="muted">
+              · {{ Math.floor((pipelineProgress.elapsed_ms || 0) / 1000) }} 秒 · 输出 {{ fmtBytes(pipelineProgress.output_bytes) }}
+            </span>
+          </el-descriptions-item>
+        </el-descriptions>
+        <section v-if="canDownloadArtifact || jobFeedback" class="pipeline-result">
+          <h3>候选与回归</h3>
+          <el-alert v-if="canDownloadArtifact && !detailJob.feedback_release && !pipelineResult.some(it => it.label === '发布结果')"
+                    type="info" :closable="false" show-icon title="打包完成不代表已发布或通过真实环境回归。" />
+          <div class="ide-ai-actions">
+            <el-button v-if="canDownloadArtifact" type="primary" plain @click="downloadPipelineArtifact">下载候选包</el-button>
+            <el-tag v-if="detailJob.feedback_release" size="small">{{ ({ published: '修复已发布', pending: '修复待审核', rejected: '修复已驳回', unlisted: '修复版本已下架', deprecated: '修复版本已废弃' })[detailJob.feedback_release] }}</el-tag>
+            <el-button v-if="jobFeedback && canDownloadArtifact && canWrite && !detailJob.feedback_release && releasedJob !== detailJob.id"
+                       @click="feedbackPublish.open = true">确认回归并提交修复版本</el-button>
+            <el-button v-if="jobFeedback" link type="primary" @click="goToFeedback">返回插件评论</el-button>
+          </div>
+        </section>
+        <section v-if="pipelineStages.length" class="pipeline-result">
+          <h3>执行阶段</h3>
+          <el-collapse v-model="stagePanels">
+            <el-collapse-item v-for="(row, index) in pipelineStages" :key="index" :name="index">
+              <template #title>
+                <div class="ide-stage-heading">
+                  <strong>{{ stageLabel(row.name) }}</strong>
+                  <el-tag size="small" :type="stageStatusType(row.status)">{{ stageStatusText(row.status) }}</el-tag>
+                  <span class="muted">{{ stageDuration(row) }}</span>
+                </div>
+              </template>
+              <div v-for="(line, li) in row.lines" :key="li" class="pipe-line">{{ line }}</div>
+              <div v-if="row.error" class="pipe-error">{{ row.error }}</div>
+              <span v-else-if="!row.lines.length" class="muted">暂无额外详情</span>
+            </el-collapse-item>
+          </el-collapse>
+        </section>
+        <div v-if="feedbackChanges.length" class="pipeline-result">
+          <h3>修改摘要</h3>
+          <el-collapse>
+            <el-collapse-item v-for="(d, i) in feedbackChanges" :key="d.path + i" :title="d.path || '规格'" :name="i">
+              <el-descriptions :column="1" border size="small">
+                <el-descriptions-item v-if="d.before !== undefined" label="原内容"><div class="feedback-copy mono">{{ d.before }}</div></el-descriptions-item>
+                <el-descriptions-item v-if="d.after !== undefined" label="新内容"><div class="feedback-copy mono">{{ d.after }}</div></el-descriptions-item>
+              </el-descriptions>
+            </el-collapse-item>
+          </el-collapse>
+        </div>
+        <div v-if="pipelineResult.length" class="pipeline-result">
+          <h3>产物与发布部署结果</h3>
+          <el-descriptions :column="isPhone ? 1 : 2" :label-width="92" border size="small" class="ide-overview-desc">
+            <el-descriptions-item v-for="it in pipelineResult" :key="it.label" :label="it.label">
+              <span class="mono pipe-result-val">{{ it.value }}</span>
+            </el-descriptions-item>
+          </el-descriptions>
+        </div>
+      </div>
+      <template v-if="detailJob" #footer>
+        <div class="ide-task-footer">
+          <el-button v-if="detailJob.project_id !== projectId" type="primary" plain :disabled="workspaceBusy" @click="openTaskProject">打开所属项目</el-button>
+          <el-button :loading="displayedTask.polling" @click="pollPipeline(true)">刷新进度</el-button>
+          <el-button v-if="isJobActive(detailJob) && canWrite" type="danger" plain :loading="pipeline.cancelling"
+                     :disabled="!!detailJob.cancel_requested" @click="cancelPipeline">取消任务</el-button>
+        </div>
+      </template>
+    </el-drawer>
+
+    <el-dialog v-model="feedbackPublish.open" title="提交反馈修复版本" :width="isPhone ? 'calc(100% - 24px)' : '560px'" append-to-body>
       <el-alert type="warning" :closable="false" show-icon title="流水线完成不代表用户问题已复现并修复。请先使用该候选包执行针对性回归。" />
-      <el-form ref="feedbackPublishForm" :model="feedbackPublish" :rules="feedbackPublishRules" label-position="top" class="feedback-context">
+      <el-form ref="feedbackPublishForm" :model="feedbackPublish" :rules="feedbackPublishRules" label-position="top" class="feedback-publish-form">
         <el-form-item label="已执行的回归步骤和结果" prop="verification">
           <el-input v-model="feedbackPublish.verification" type="textarea" :rows="3" maxlength="1600" show-word-limit />
         </el-form-item>
@@ -324,9 +387,10 @@
       </template>
     </el-dialog>
 
-    <el-drawer v-model="pipeline.tasksOpen" title="智能开发任务" :size="isPhone ? '100%' : '920px'">
+    <el-drawer v-model="pipeline.tasksOpen" title="智能开发任务" :size="isPhone ? '100%' : 'min(920px, 100%)'" append-to-body>
       <div class="pipeline-opts task-toolbar">
-        <el-select v-model="pipeline.taskStatus" clearable placeholder="全部状态" class="w140" @change="resetPipelineTaskPage">
+        <el-checkbox v-if="projectId" v-model="pipeline.taskProjectOnly" @change="resetPipelineTaskPage">仅当前项目</el-checkbox>
+        <el-select v-model="pipeline.taskStatus" clearable placeholder="全部状态" aria-label="任务状态" class="w140" @change="resetPipelineTaskPage">
           <el-option label="排队中" value="queued" /><el-option label="运行中" value="running" />
           <el-option label="成功" value="succeeded" /><el-option label="失败" value="failed" />
           <el-option label="已取消" value="cancelled" /><el-option label="超时" value="timeout" />
@@ -354,8 +418,8 @@
       </AsyncState>
     </el-drawer>
 
-    <el-drawer v-model="targetDrawerOpen" title="配置设备编程 Agent" :size="isPhone ? '100%' : '640px'"
-               class="target-drawer">
+    <el-drawer v-model="targetDrawerOpen" title="配置设备编程 Agent" :size="isPhone ? '100%' : 'min(640px, 100%)'"
+               class="target-drawer" append-to-body>
       <el-form label-position="top" class="target-row">
         <el-form-item label="目标设备" class="target-item">
           <el-select v-model="ideTarget.devid" filterable clearable placeholder="选择已授权的设备"
@@ -437,23 +501,13 @@
       </template>
     </el-drawer>
 
-    <!-- 三类宿主框架（仅第一步展示，页签切换即选用对应宿主） -->
-    <el-card v-if="step === 0" shadow="never" class="ide-card">
-      <template #header>
-        <div class="ide-card-head">
-          <span>三类宿主插件框架</span>
-          <span class="muted">按宿主分流：Agent（设备侧）/ Relay（管理面同进程）/ Client（客户端本机），切换页签即选用</span>
-        </div>
-      </template>
+    <el-drawer v-model="hostsOpen" title="三类宿主框架" :size="isPhone ? '100%' : 'min(900px, 100%)'" append-to-body>
+      <p class="muted host-reference-hint">查看各宿主的目录、权限与能力。浏览页签不会改变当前项目的宿主。</p>
       <AsyncState :loading="hostsLoading" :error="hostsError" :empty="!hosts.length"
                   empty-text="暂无宿主框架目录" retryable @retry="loadHosts">
-        <el-tabs v-model="form.kind" class="host-tabs" @tab-change="onKindChange">
+        <el-tabs v-model="hostReferenceKind" class="host-tabs">
           <el-tab-pane v-for="h in hosts" :key="h.kind" :name="h.kind" :label="h.name">
             <div class="host-pane">
-              <div class="host-pane-head">
-                <el-tag size="small" effect="plain">{{ h.kind }}</el-tag>
-                <span class="muted">当前宿主：切换页签会套用该宿主的默认元数据与能力边界</span>
-              </div>
               <el-descriptions :column="isPhone ? 1 : 2" border size="small"
                                :label-width="isPhone ? '80px' : '104px'" class="host-desc">
                 <el-descriptions-item label="宿主">{{ h.host }}</el-descriptions-item>
@@ -482,24 +536,30 @@
           </el-tab-pane>
         </el-tabs>
       </AsyncState>
-    </el-card>
+    </el-drawer>
 
-    <el-drawer v-model="conversation.specOpen" title="规范与模板检查" :size="isPhone ? '100%' : '920px'" class="spec-drawer">
+    <el-drawer v-model="conversation.specOpen" title="规范与模板检查" :size="isPhone ? '100%' : 'min(920px, 100%)'" class="spec-drawer" append-to-body>
       <el-steps :active="step" align-center finish-status="success" class="ide-steps">
         <el-step v-for="(s, i) in STEPS" :key="s">
           <template #title>
-            <span class="step-link" :class="{ current: i === step }" @click="goStep(i)">{{ isPhone ? STEP_SHORT[i] : s }}</span>
+            <el-button link class="step-link" :class="{ current: i === step }" :disabled="replay.active" @click="goStep(i)">{{ isPhone ? STEP_SHORT[i] : s }}</el-button>
           </template>
         </el-step>
       </el-steps>
-      <div class="muted spec-drawer-hint">人工填表模式仅用于核对当前插件是否符合宿主规范、UI Schema 和模板要求；真正开发请回到上方智能编程会话。</div>
-      <div class="spec-drawer-actions"><el-button type="primary" :loading="analyzing" @click="analyze(true)">检查当前规范</el-button><el-tag v-if="preview" type="success">已有规范预览</el-tag></div>
-      <el-form ref="metaRef" :model="form" :rules="metaRules" label-position="top" class="ide-form">
+      <div class="muted spec-drawer-hint">人工填表模式仅用于核对宿主规范、UI Schema 和模板。开始开发或继续迭代，请回到会话。</div>
+      <div class="spec-drawer-actions"><el-button :loading="analyzing" :disabled="replay.active" @click="checkSpecPreview">检查当前规范</el-button><el-tag v-if="preview" type="success">已有规范预览</el-tag></div>
+      <el-alert v-if="errorMsg" type="error" :title="errorMsg" show-icon class="ide-alert" @close="errorMsg = ''" />
+      <el-form ref="metaRef" :model="form" :rules="metaRules" label-position="top" class="ide-form" :disabled="replay.active">
       <!-- 1. 宿主与元数据 -->
       <template v-if="step === 0">
         <div class="ide-section">
           <div class="ide-sec-title">基础信息</div>
           <div class="form-grid">
+            <el-form-item label="插件宿主">
+              <el-select v-model="form.kind" :disabled="!!projectId" class="w-full" @change="onKindChange">
+                <el-option v-for="host in HOST_OPTIONS" :key="host.value" :label="host.label" :value="host.value" />
+              </el-select>
+            </el-form-item>
             <el-form-item label="项目名称（草稿名）">
               <el-input v-model="projectName" placeholder="留空时使用插件名称" />
             </el-form-item>
@@ -1126,23 +1186,23 @@
       </el-form>
       <template #footer>
         <div class="ide-actions">
-          <el-button :disabled="step === 0" @click="step = Math.max(0, step - 1)">上一步</el-button>
+          <el-button :disabled="step === 0 || replay.active" @click="step = Math.max(0, step - 1)">上一步</el-button>
           <span class="muted">步骤 {{ step + 1 }} / {{ STEPS.length }}</span>
           <span class="spacer" />
-          <el-button :loading="analyzing" @click="analyze(true)">生成预览</el-button>
-          <el-button v-if="step < STEPS.length - 1" type="primary" @click="nextStep">下一步</el-button>
-          <el-button v-else type="primary" :loading="downloading" :disabled="!projectId" @click="downloadProject">
+          <el-button v-if="canWrite" :disabled="replay.active || pipelineBusyForProject" :loading="saving" @click="saveProject">保存草稿</el-button>
+          <el-button v-if="step < STEPS.length - 1" type="primary" :disabled="replay.active" @click="nextStep">下一步</el-button>
+          <el-button v-else type="primary" :loading="downloading" :disabled="!projectId || replay.active" @click="downloadProject">
             下载项目包
           </el-button>
         </div>
         <div v-if="step === STEPS.length - 1 && !projectId" class="muted ide-download-hint">
-          请先点击右上角「保存草稿」，保存后即可下载 tar.gz 项目包。
+          先在此处保存草稿，再下载项目包。
         </div>
       </template>
     </el-drawer>
 
     <!-- 项目草稿列表 -->
-    <el-drawer v-model="projects.open" title="插件 IDE 项目" :size="isPhone ? '100%' : '780px'">
+    <el-drawer v-model="projects.open" title="我的项目" :size="isPhone ? '100%' : 'min(780px, 100%)'" append-to-body>
       <div class="proj-bar">
         <el-input v-model="projects.q" clearable placeholder="搜索项目名 / 插件 ID" class="proj-search"
                   @keyup.enter="searchProjects" />
@@ -1153,42 +1213,52 @@
           <el-option label="Client" value="client" />
         </el-select>
         <el-button @click="searchProjects">查询</el-button>
+        <el-button v-if="canWrite" type="primary" plain :disabled="workspaceBusy" @click="newProject">新建会话</el-button>
       </div>
       <AsyncState :loading="projects.loading" :error="projects.error"
                   :empty="!projects.items.length" empty-text="还没有保存的 IDE 项目" retryable
-                  @retry="loadProjects">
-        <el-table :data="projects.items" size="small" class="proj-table">
-          <el-table-column label="项目名" min-width="130" prop="project_name" show-overflow-tooltip />
-          <el-table-column label="插件" min-width="130" show-overflow-tooltip>
+                  @retry="loadProjects" compact>
+        <el-table v-loading="projects.loadingProject" :data="projects.items" size="small" class="proj-table" table-layout="fixed">
+          <el-table-column label="项目" min-width="136">
             <template #default="{ row }">
-              <span class="mono">{{ row.plugin_id }}</span>
+              <div class="ide-table-name">{{ row.project_name }}</div>
+              <div class="muted ide-table-name">{{ row.plugin_id }}<template v-if="isPhone"> · {{ row.kind }}</template></div>
             </template>
           </el-table-column>
-          <el-table-column label="宿主" width="80" prop="kind" />
-          <el-table-column label="所有者" width="100" prop="owner_username" show-overflow-tooltip />
-          <el-table-column label="更新时间" width="140">
+          <el-table-column v-if="!isPhone" label="宿主" width="72" prop="kind" />
+          <el-table-column v-if="!isPhone" label="所有者" width="92" prop="owner_username" show-overflow-tooltip />
+          <el-table-column v-if="!isPhone" label="更新时间" width="132">
             <template #default="{ row }">{{ fmtTime(row.updated_ms) }}</template>
           </el-table-column>
-          <el-table-column label="操作" :width="isPhone ? 220 : 240">
+          <el-table-column label="操作" width="138">
             <template #default="{ row }">
-              <el-button link type="primary" size="small" @click="openProject(row.id)">载入</el-button>
-              <el-button link type="primary" size="small" @click="openProjectHistory(row)">历史</el-button>
-              <el-button link type="primary" size="small" @click="downloadById(row.id)">下载</el-button>
-              <el-button link type="danger" size="small" :disabled="!canWrite" @click="removeProject(row)">删除</el-button>
+              <div class="ide-row-actions">
+                <el-button link type="primary" :disabled="workspaceBusy" @click="selectProject(row)">载入</el-button>
+                <el-dropdown trigger="click" :disabled="workspaceBusy" @command="onProjectCommand($event, row)">
+                  <el-button link :icon="MoreFilled" aria-label="项目更多操作" :disabled="workspaceBusy" />
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="history">开发历史</el-dropdown-item>
+                      <el-dropdown-item command="download">下载项目包</el-dropdown-item>
+                      <el-dropdown-item v-if="canWrite" divided command="remove">删除项目</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </div>
             </template>
           </el-table-column>
         </el-table>
         <div class="list-pager">
           <el-pagination :current-page="projects.page" :page-size="projects.pageSize"
-                         :total="projects.total" layout="prev, pager, next, total" background
+                         :total="projects.total" :pager-count="5" :layout="isPhone ? 'prev, pager, next' : 'prev, pager, next, total'" background
                          @current-change="onProjectPage" />
         </div>
       </AsyncState>
     </el-drawer>
 
     <!-- 开发历史与回放 -->
-    <el-drawer v-model="history.open" :title="historyTitle" :size="isPhone ? '100%' : '860px'"
-               :modal="false" @closed="onHistoryClosed">
+    <el-drawer v-model="history.open" :title="historyTitle" :size="isPhone ? '100%' : 'min(860px, 100%)'"
+               :modal="false" append-to-body @closed="onHistoryClosed">
       <div class="hist-wrap">
         <el-descriptions :column="isPhone ? 1 : 3" border size="small" class="hist-summary">
           <el-descriptions-item label="项目">{{ history.projectName || ('#' + history.projectId) }}</el-descriptions-item>
@@ -1315,7 +1385,7 @@
     </el-drawer>
 
     <!-- 提示词库：版本、激活、AI 提炼与运行统计 -->
-    <el-drawer v-model="prompts.open" title="插件 IDE 提示词库" :size="isPhone ? '100%' : '980px'">
+    <el-drawer v-model="prompts.open" title="插件 IDE 提示词库" :size="isPhone ? '100%' : 'min(980px, 100%)'" append-to-body>
       <div class="prompt-wrap">
         <el-alert v-if="!canWrite" type="info" :closable="false" show-icon
                   title="当前账号没有 plugin.publish / plugin.write 权限：可以查看提示词与运行记录，不能新建、编辑、激活或删除" />
@@ -1531,6 +1601,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { ArrowLeft, Clock, FolderOpened, FullScreen, List, MoreFilled, Picture, Setting } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
 import { timeShort as fmtTime } from '@/shared/utils.js'
@@ -1546,6 +1617,11 @@ const STEPS = ['宿主与元数据', '需求分析', '功能建模 ops', '界面
 // 手机宽度下五步标题挤一行会逐字折行，用短标题
 const STEP_SHORT = ['元数据', '需求', 'ops', '界面', '生成']
 const ARCHS = ['all', 'x86_64', 'armv7l', 'aarch64']
+const HOST_OPTIONS = [
+  { value: 'agent', label: 'Agent · 设备侧' },
+  { value: 'relay', label: 'Relay · 中继侧' },
+  { value: 'client', label: 'Client · 客户端' },
+]
 const PARAM_TYPES = ['string', 'number', 'boolean', 'select', 'array', 'object']
 const FIELD_TYPES = ['text', 'textarea', 'number', 'switch', 'select', 'radio', 'checkbox', 'date', 'time']
 const FORMATS = ['mono', 'tag', 'bytes', 'kbytes', 'duration', 'bool', 'percent', 'progress', 'ms', 'time']
@@ -1565,6 +1641,8 @@ const canWrite = computed(() => can('plugin.publish') || can('plugin.write'))
 const hostsData = ref({ hosts: [], cards: [], limits: {} })
 const hostsLoading = ref(false)
 const hostsError = ref('')
+const hostsOpen = ref(false)
+const hostReferenceKind = ref('agent')
 const hosts = computed(() => (hostsData.value.hosts && hostsData.value.hosts.length ? hostsData.value.hosts : []))
 const cardTypes = computed(() => (hostsData.value.cards && hostsData.value.cards.length ? hostsData.value.cards : FALLBACK_CARD_TYPES))
 const limits = computed(() => hostsData.value.limits || {})
@@ -1654,6 +1732,9 @@ function defaultForm(kind) {
 }
 
 const form = reactive(defaultForm('agent'))
+const workspace = ref(null)
+const chatInput = ref(null)
+const hostLabel = computed(() => HOST_OPTIONS.find(h => h.value === form.kind)?.label || form.kind)
 const conversationPageSize = 20
 const conversation = reactive({ loading: false, sending: false, error: '', historyError: '', input: '', items: [], images: [], focus: false, specOpen: false, page: 1, total: 0, pending: null })
 let conversationLoad = 0
@@ -1661,6 +1742,15 @@ let conversationDraft = 0
 let conversationQueue = Promise.resolve()
 const projectName = ref('')
 const projectId = ref(0)
+const projectRestoreError = ref('')
+const projectJobError = ref('')
+const projectJobLoading = ref(false)
+let savedSource = ''
+const projectKey = computed(() => 'plugin-ide:current-project:' + auth.me?.id)
+watch(projectId, id => {
+  if (id) localStorage.setItem(projectKey.value, String(id))
+  else localStorage.removeItem(projectKey.value)
+})
 const step = ref(0)
 const metaRef = ref(null)
 const errorMsg = ref('')
@@ -1669,18 +1759,45 @@ const saving = ref(false)
 const downloading = ref(false)
 const preview = ref(null)
 const detailPanels = ref([])
-const hasDraft = computed(() => !!projectId.value || !!(form.plugin.id || '').trim() ||
-  !!(form.plugin.name || '').trim() || form.ops.length > 1 || form.ui.cards.length > 1 ||
-  !!(form.sourceCode || '').trim())
+const hasDraft = computed(() => !!projectId.value || !!conversation.input.trim() || !!conversation.images.length ||
+  !!(projectName.value || '').trim() || JSON.stringify(form) !== JSON.stringify(defaultForm(form.kind)))
+const workspaceBusy = computed(() => projects.loadingProject || projectJobLoading.value || conversation.sending || pipeline.starting || saving.value)
+
+function resetWorkspaceScroll() {
+  workspace.value?.closest('.page')?.scrollTo({ top: 0 })
+}
+function toggleConversationFocus() {
+  conversation.focus = !conversation.focus
+  nextTick(resetWorkspaceScroll)
+}
+function onWorkspaceCommand(command) {
+  if (command === 'new') newProject()
+  if (command === 'spec') openSpecDrawer()
+  if (command === 'hosts') {
+    hostReferenceKind.value = form.kind
+    hostsOpen.value = true
+  }
+  if (command === 'prompts') openPrompts()
+}
 
 // ---- 设备编程 Agent 目标（经 rtunnel-agent 的 coding-agent 插件调用） ----
 const ideTarget = reactive({
-  loading: false, error: '', devices: [], agents: [], default_agent: '',
+  initializing: true, loading: false, error: '', devices: [], agents: [], default_agent: '',
   devid: '', agent: '', model: '', mode: '', permission_mode: '',
 })
 const targetDrawerOpen = ref(false)
 const selectedAgentInfo = computed(() =>
   ideTarget.agents.find((a) => a.agent === ideTarget.agent) || null)
+const selectedDevice = computed(() => ideTarget.devices.find(d => d.devid === ideTarget.devid))
+const targetLoading = computed(() => ideTarget.initializing || ideTarget.loading)
+const targetReady = computed(() => !targetLoading.value && !ideTarget.error && !!selectedDevice.value?.online && !!selectedAgentInfo.value?.available)
+const targetSummary = computed(() => {
+  if (targetLoading.value) return '正在检查编程 Agent…'
+  if (!ideTarget.devid) return ideTarget.error ? '无法读取编程目标' : '尚未配置编程 Agent'
+  const device = selectedDevice.value?.name || ideTarget.devid
+  if (!targetReady.value) return device + (selectedDevice.value?.online ? ' · 编程 Agent 不可用' : ' · 设备离线')
+  return device + ' · ' + ideTarget.agent
+})
 let targetSaveChain = Promise.resolve()
 let targetProbeSeq = 0
 async function fetchSavedTarget() {
@@ -1830,6 +1947,10 @@ const STAGE_LABELS = {
   compile_fix: 'AI 修复编译', iterate: '提示词提炼',
 }
 function stageLabel(s) { return STAGE_LABELS[s] || s || '—' }
+function sessionLabel(status) {
+  return ({ resumed: '已续接原会话', fallback: '原会话失效，已新建', new: '已新建会话',
+    unavailable: '未取得会话标识', unsupported: '该 Agent 不支持续接' })[status] || ''
+}
 function fmtBytes(n) {
   const v = Number(n) || 0
   if (v >= 1024 * 1024) return (v / 1024 / 1024).toFixed(1) + ' MB'
@@ -1885,8 +2006,7 @@ function stageDetailLines(row) {
   if (Array.isArray(d.ai_issues) && d.ai_issues.length) {
     out.push('AI 审查：' + d.ai_issues.map((x) => (x.severity || '') + ':' + (x.message || '')).join('；').slice(0, 300))
   }
-  if (d.session_status) out.push('编程会话：' + ({ resumed: '已续接原会话', fallback: '原会话失效，已新建会话',
-    new: '已新建会话', unavailable: '设备未返回会话标识', unsupported: '该 Agent 不支持续接' })[d.session_status])
+  if (sessionLabel(d.session_status)) out.push('编程会话：' + sessionLabel(d.session_status))
   if (d.ai_verify_error) out.push('AI 审查失败：' + d.ai_verify_error)
   if (d.arch) out.push('架构：' + d.arch)
   if (d.size !== undefined) out.push('大小：' + fmtBytes(d.size))
@@ -1901,14 +2021,29 @@ function stageDetailLines(row) {
   return out
 }
 const pipeline = reactive({
-  intent: '', fix_version: '', arch: 'all', max_fix: 2, verify_ai: false, publish: false, deploy: false,
-  publisher: '', changelog: '', deploy_devids: [],
-  starting: false, running: false, polling: false, cancelling: false, error: '', job: null, syncedJobId: 0,
+  intent: '', fix_version: '', arch: 'all', max_fix: 2, verify_ai: false,
+  starting: false, cancelling: false, detailOpen: false,
+  current: { job: null, polling: false, error: '' },
+  detail: { job: null, polling: false, error: '' },
   tasksOpen: false, tasksLoading: false, tasksError: '', tasks: [], tasksTotal: 0, tasksPage: 1, tasksPageSize: 10,
-  taskStatus: '', taskDevid: '',
+  taskStatus: '', taskDevid: '', taskProjectOnly: false,
 })
 const feedbackDraft = ref(null)
 const feedbackError = ref('')
+const feedbackSubmitError = ref('')
+const feedbackLoading = ref(Boolean(route.query.feedback))
+const feedbackMode = computed(() => Boolean(route.query.feedback))
+const feedbackHasImages = computed(() => !!feedbackDraft.value?.review?.attachments?.length)
+const feedbackAnalysisFields = computed(() => {
+  const data = feedbackAnalysis.value?.data || {}
+  return Object.entries({ problem: '问题', evidence: '可见证据', hypotheses: '待验证推测', acceptance: '验收建议' })
+    .filter(([key]) => data[key]?.length || (data[key] && typeof data[key] === 'object' && !Array.isArray(data[key])))
+    .map(([key, label]) => ({ key, label, value: data[key] }))
+})
+watch(() => pipeline.intent.trim(), () => {
+  feedbackConfirmation.value = null
+  if (feedbackAnalysis.value) feedbackAnalysis.value.confirmed = false
+}, { flush: 'sync' })
 const feedbackAnalysis = ref(null)
 const feedbackAnalysisLoading = ref(false)
 const feedbackAnalysisError = ref('')
@@ -1926,10 +2061,23 @@ const feedbackPublishRules = {
   verification: [{ required: true, whitespace: true, message: '请记录已执行的回归及结果', trigger: 'blur' }],
   changelog: [{ required: true, whitespace: true, message: '请填写更新说明', trigger: 'blur' }],
 }
-const jobFeedback = computed(() => pipeline.job?.target?.feedback)
+function isJobActive(job) { return job?.status === 'queued' || job?.status === 'running' }
+function taskStatusLabel(job) { return isJobActive(job) && job.cancel_requested ? '正在取消' : jobStatusText(job?.status) }
+const visibleJob = computed(() => pipeline.current.job)
+const pipelineBusyForProject = computed(() => isJobActive(visibleJob.value))
+const displayedTask = computed(() => pipeline.detail.job ? pipeline.detail : pipeline.current)
+const detailJob = computed(() => displayedTask.value.job)
+const jobFeedback = computed(() => detailJob.value?.target?.feedback)
+const stagePanels = ref([])
+watch(() => detailJob.value?.id, () => {
+  stagePanels.value = []
+  feedbackPublish.verification = ''
+  feedbackPublish.changelog = ''
+})
 const feedbackChanges = computed(() => jobFeedback.value ?
   pipelineStages.value.find(s => s.name === 'develop')?.detail?.changes?.slice(0, 20) || [] : [])
 const feedbackTargetText = computed(() => {
+  if (targetLoading.value) return '正在检查原开发会话的运行目标。'
   const target = feedbackDraft.value?.target
   if (!target) return '没有可用的已绑定会话，将基于已保存源码开始新会话'
   if (ideTarget.devid !== target.devid || ideTarget.agent !== target.agent) return '当前选择不是原 Agent；会使用当前目标已有会话或新建会话'
@@ -2001,6 +2149,7 @@ async function confirmFeedbackAnalysis() {
       intent: String(pipeline.intent || '').trim(),
     })
     if (!r?.ok) throw new Error(r?.error || '确认反馈分析失败')
+    if (f !== feedbackDraft.value || analysis !== feedbackAnalysis.value) return
     feedbackConfirmation.value = r.data
     ElMessage.success('已确认截图分析，可以启动迭代')
   } catch (e) {
@@ -2015,18 +2164,22 @@ function clearFeedbackDraft() {
   feedbackConfirmation.value = null
   pipeline.intent = ''
   pipeline.fix_version = ''
+  feedbackError.value = ''
+  feedbackSubmitError.value = ''
   router.replace({ path: '/plugins', query: { view: 'develop', sub: 'ide' } })
+  nextTick(resetWorkspaceScroll)
 }
 function goToFeedback() {
   const f = jobFeedback.value
   if (f) router.push({ path: '/plugins/' + encodeURIComponent(f.kind) + '/' + encodeURIComponent(f.plugin_id), query: { tab: 'reviews' } })
 }
-function downloadFeedbackPackage() {
-  window.open('/api/v1/plugin-ide/pipeline/' + pipeline.job.id + '/artifact', '_blank', 'noopener')
+function downloadPipelineArtifact() {
+  window.open('/api/v1/plugin-ide/pipeline/' + displayedTask.value.job.id + '/artifact', '_blank', 'noopener')
 }
 async function submitFeedbackRelease() {
   if (!await feedbackPublishForm.value?.validate().catch(() => false)) return
-  const jid = pipeline.job.id
+  const task = displayedTask.value
+  const jid = task.job.id
   feedbackPublish.busy = true
   try {
     const result = await Api.post('/api/v1/plugin-ide/pipeline/' + jid + '/feedback-publish', {
@@ -2036,25 +2189,29 @@ async function submitFeedbackRelease() {
     releasedJob.value = jid
     feedbackPublish.open = false
     ElMessage.success(result.state === 'published' ? '修复已发布，原评论已回链' : '修复已提交审核，通过后将回链原评论')
-    await pollPipeline(false)
+    await refreshTask(task)
   } catch (e) {
     ElMessage.error(e.message || String(e))
   } finally {
     feedbackPublish.busy = false
   }
 }
-const pipelineProgress = computed(() => pipeline.job?.progress || {})
-const pipelineStages = computed(() => (pipeline.job?.stages || []).map(s => typeof s === 'string' ? { name: s } : s))
-const pipelineDone = computed(() => pipelineStages.value.filter(s => s.status === 'succeeded').length)
-const pipelineTotal = computed(() => pipelineProgress.value.stage_count || pipelineStages.value.length)
-const pipelineStageCount = computed(() => pipelineDone.value + ' / ' + pipelineTotal.value)
-const pipelinePercent = computed(() => pipelineTotal.value ? Math.round(100 * pipelineDone.value / pipelineTotal.value) : 0)
+const pipelineProgress = computed(() => detailJob.value?.progress || {})
+const pipelineStages = computed(() => (detailJob.value?.stages || []).map(s =>
+  typeof s === 'string' ? { name: s, lines: [] } : { ...s, lines: stageDetailLines(s) }))
+function jobStageTotal(job) { return job?.progress?.stage_count || job?.stages?.length || 0 }
+function jobStageDone(job) { return (job?.stages || []).filter(s => s.status === 'succeeded').length }
+function jobStageCount(job) { return jobStageDone(job) + ' / ' + jobStageTotal(job) }
+function jobPercent(job) {
+  const total = jobStageTotal(job)
+  return total ? Math.round(100 * jobStageDone(job) / total) : 0
+}
 const pipelinePhaseText = computed(() => ({ starting: '准备中', running: '编程中', cancelling: '正在取消',
   waiting_capacity: '等待设备空闲', session_fallback: '原会话失效，准备新会话', done: '已结束' })[pipelineProgress.value.phase] || '等待设备响应')
-const pipelineBusyForProject = computed(() => pipeline.running && pipeline.job?.project_id === projectId.value)
-const pipelineJobKey = computed(() => 'plugin-ide:last-pipeline-job:' + auth.me?.id)
+const canDownloadArtifact = computed(() => detailJob.value?.status === 'succeeded' &&
+  pipelineStages.value.some(s => s.name === 'package' && s.status === 'succeeded' && s.detail?.file))
 const pipelineResult = computed(() => {
-  const stages = (pipeline.job && pipeline.job.stages) || []
+  const stages = pipelineStages.value
   const by = (name) => (stages.find((s) => s.name === name) || {}).detail || {}
   const out = []
   const c = by('compile')
@@ -2088,23 +2245,28 @@ const pipelineResult = computed(() => {
   }
   return out
 })
-function onPipelineDeployChange(v) {
-  if (v) pipeline.publish = true
-}
 async function syncPipelineProject(job) {
-  if (!projectId.value || projectId.value !== job.project_id) return
+  if (projectId.value !== job.project_id) return
   try {
     const r = await Api.get('/api/v1/plugin-ide/projects/' + job.project_id)
-    if (projectId.value !== job.project_id || pipeline.job?.id !== job.id || !r || r.ok !== true || !r.data) return
+    if (projectId.value !== job.project_id || pipeline.current.job?.id !== job.id) return
+    if (!r?.ok || !r.data) throw new Error(r?.error || '读取项目失败')
     const d = r.data
+    savedSource = d.spec?.source || ''
+    if (replay.active || JSON.stringify(currentSpecSnapshot()) !== savedFormBaseline || projectName.value !== savedProjectName) {
+      projectJobError.value = '任务已更新已保存的源码，当前规范编辑未被覆盖。打开项目可查看最新版本。'
+      return
+    }
     suppressTracking = true
+    projectName.value = d.project_name || projectName.value
     applySpec(d.spec || {})
     setPreview({ spec: d.spec || {}, analysis: d.analysis || {}, files: d.files || [] })
     await nextTick()
     suppressTracking = false
-    resetTrackingBaseline()
+    markSavedForm()
   } catch (e) {
     suppressTracking = false
+    projectJobError.value = '已完成任务，但未能刷新项目，请重新载入项目。'
   }
 }
 let pipelineListRequest = 0
@@ -2118,6 +2280,7 @@ async function loadPipelineTasks(background = false) {
     const qs = new URLSearchParams({ page: String(pipeline.tasksPage), page_size: String(pipeline.tasksPageSize) })
     if (pipeline.taskStatus) qs.set('status', pipeline.taskStatus)
     if (pipeline.taskDevid) qs.set('devid', pipeline.taskDevid)
+    if (pipeline.taskProjectOnly && projectId.value) qs.set('project_id', String(projectId.value))
     const r = await Api.get('/api/v1/plugin-ide/pipeline?' + qs.toString())
     if (!r || r.ok !== true) throw new Error((r && r.error) || '加载开发任务失败')
     if (request !== pipelineListRequest) return
@@ -2135,85 +2298,148 @@ function resetPipelineTaskPage() {
   return loadPipelineTasks()
 }
 function openPipelineTasks() {
+  pipeline.taskProjectOnly = !!projectId.value
   pipeline.tasksOpen = true
   resetPipelineTaskPage()
 }
 const pipelineTaskPoll = useVisiblePoll(() => loadPipelineTasks(true), 2500, { autoStart: false, immediate: false })
 watch(() => pipeline.tasksOpen, open => open ? pipelineTaskPoll.start() : pipelineTaskPoll.stop())
-async function selectPipelineTask(row, silent = false) {
-  const request = ++pipelineSelectionRequest
+async function loadProjectTask(id) {
+  projectJobLoading.value = true
+  projectJobError.value = ''
+  pipeline.current.job = null
+  pipeline.current.error = ''
   try {
-    const r = await Api.get('/api/v1/plugin-ide/pipeline/' + row.id)
-    if (!r || r.ok !== true) throw new Error((r && r.error) || '读取开发任务失败')
-    if (request !== pipelineSelectionRequest) return false
-    pipeline.job = r.data || row
-    pipeline.error = ''
-    localStorage.setItem(pipelineJobKey.value, String(pipeline.job.id))
-    pipeline.running = ['queued', 'running'].includes(pipeline.job.status)
-    pipeline.tasksOpen = false
-    if (pipeline.running) pipelinePoll.start()
-    else pipelinePoll.stop()
-    return true
+    const r = await Api.get('/api/v1/plugin-ide/pipeline?project_id=' + id + '&page_size=1')
+    if (!r?.ok) throw new Error(r?.error || '加载项目任务失败')
+    if (id !== projectId.value) return
+    pipeline.current.job = r.data?.items?.find(job => job.project_id === id) || null
   } catch (e) {
-    if (!silent && request === pipelineSelectionRequest) {
-      pipeline.error = e.message || String(e)
-      ElMessage.error(pipeline.error)
-    }
-    return false
+    if (id === projectId.value) projectJobError.value = e.message || String(e)
+  } finally {
+    projectJobLoading.value = false
   }
 }
+function syncTaskQuery(jobId) {
+  if (Number(route.query.job || 0) === Number(jobId || 0)) return
+  const query = { ...route.query }
+  if (jobId) query.job = String(jobId)
+  else delete query.job
+  router.replace({ path: route.path, query })
+}
+function openCurrentTaskDetail() {
+  if (!visibleJob.value) return
+  pipeline.detail.job = visibleJob.value
+  pipeline.detail.error = pipeline.current.error
+  pipeline.detailOpen = true
+  syncTaskQuery(visibleJob.value.id)
+}
+function closeTaskDetail() {
+  pipeline.detail.job = null
+  pipeline.detail.error = ''
+  syncTaskQuery(0)
+}
+async function selectPipelineTask(row) {
+  const request = ++pipelineSelectionRequest
+  pipeline.tasksError = ''
+  try {
+    const r = await Api.get('/api/v1/plugin-ide/pipeline/' + row.id)
+    if (!r?.ok || !r.data) throw new Error(r?.error || '读取开发任务失败')
+    if (request !== pipelineSelectionRequest) return
+    pipeline.detail.job = r.data
+    pipeline.detail.error = ''
+    pipeline.tasksOpen = false
+    pipeline.detailOpen = true
+    syncTaskQuery(r.data.id)
+  } catch (e) {
+    if (request !== pipelineSelectionRequest) return
+    if (pipeline.tasksOpen) pipeline.tasksError = e.message || String(e)
+    else projectRestoreError.value = e.message || String(e)
+  }
+}
+async function openTaskProject() {
+  const job = detailJob.value
+  if (!job || workspaceBusy.value || !await confirmProjectSwitch()) return
+  const opened = await openProject(job.project_id)
+  if (opened) pipeline.detailOpen = false
+  else ElMessage.error(projects.error || '无法打开所属项目')
+}
 async function cancelPipeline() {
-  const jobId = pipeline.job?.id
-  if (!jobId || pipeline.cancelling || pipeline.job.cancel_requested) return
+  const task = displayedTask.value
+  const jobId = task.job?.id
+  if (!jobId || pipeline.cancelling || task.job.cancel_requested) return
   try {
     await ElMessageBox.confirm('确定请求取消此任务？已生效的发布或部署不会撤销。', '取消开发任务', { type: 'warning' })
   } catch (e) { return }
   pipeline.cancelling = true
   try {
     const r = await Api.post('/api/v1/plugin-ide/pipeline/' + jobId + '/cancel', {})
-    if (!r || r.ok !== true) throw new Error((r && r.error) || '取消开发任务失败')
-    if (pipeline.job?.id === jobId) {
-      pipeline.job.cancel_requested = true
-      await pollPipeline(true)
+    if (!r?.ok) throw new Error(r?.error || '取消开发任务失败')
+    for (const slot of [pipeline.current, pipeline.detail]) {
+      if (slot.job?.id === jobId) slot.job.cancel_requested = true
     }
+    if (task.job?.id === jobId) await refreshTask(task, true)
   } catch (e) {
-    pipeline.error = e.message || String(e)
-    ElMessage.error(pipeline.error)
+    if (task.job?.id === jobId) task.error = e.message || String(e)
+    ElMessage.error(e.message || String(e))
   } finally {
     pipeline.cancelling = false
   }
 }
-
-async function pollPipeline(manual) {
-  const jobId = pipeline.job?.id
-  if (!jobId || pipeline.polling) return
-  pipeline.polling = true
+async function refreshTask(task, manual = false) {
+  const before = task.job
+  if (!before || task.polling) return
+  task.polling = true
   try {
-    const r = await Api.get('/api/v1/plugin-ide/pipeline/' + jobId)
-    if (pipeline.job?.id !== jobId) return
-    if (!r || r.ok !== true) throw new Error((r && r.error) || '读取流水线作业失败')
-    pipeline.error = ''
-    pipeline.job = r.data || pipeline.job
-    const st = pipeline.job.status
-    pipeline.running = st === 'queued' || st === 'running'
-    if (!pipeline.running) {
-      pipelinePoll.stop()
-      if (st === 'succeeded' && pipeline.syncedJobId !== pipeline.job.id) {
-        pipeline.syncedJobId = pipeline.job.id
-        await syncPipelineProject(pipeline.job)
+    const r = await Api.get('/api/v1/plugin-ide/pipeline/' + before.id)
+    if (task.job?.id !== before.id) return
+    if (!r?.ok || !r.data) throw new Error(r?.error || '读取流水线作业失败')
+    const job = r.data
+    const currentBefore = pipeline.current.job
+    const updatesCurrent = task === pipeline.current || currentBefore?.id === job.id
+    task.error = ''
+    task.job = job
+    if (updatesCurrent) {
+      pipeline.current.job = job
+      pipeline.current.error = ''
+    }
+    if (pipeline.detail.job?.id === job.id) {
+      pipeline.detail.job = job
+      pipeline.detail.error = ''
+    }
+    if (updatesCurrent && isJobActive(currentBefore) && !isJobActive(job) && projectId.value === job.project_id) {
+      projectJobLoading.value = true
+      try {
+        if (job.status === 'succeeded') await syncPipelineProject(job)
+        await loadConversation()
+      } finally {
+        projectJobLoading.value = false
       }
-      if (!pipeline.running) await loadConversation()
     }
   } catch (e) {
-    if (pipeline.job?.id !== jobId) return
-    const msg = e.message || String(e)
-    pipeline.error = msg
-    if (manual) ElMessage.error(msg)
+    if (task.job?.id !== before.id) return
+    task.error = e.message || String(e)
+    if (manual) ElMessage.error(task.error)
   } finally {
-    pipeline.polling = false
+    task.polling = false
   }
 }
-const pipelinePoll = useVisiblePoll(() => pollPipeline(false), 2000, { autoStart: false, immediate: false })
+function pollPipeline(manual) { return refreshTask(displayedTask.value, manual) }
+const pipelinePoll = useVisiblePoll(async () => {
+  if (pipelineBusyForProject.value) await refreshTask(pipeline.current)
+  if (pipeline.detailOpen && isJobActive(pipeline.detail.job) && pipeline.detail.job.id !== visibleJob.value?.id) {
+    await refreshTask(pipeline.detail)
+  }
+}, 2000, { immediate: false })
+watch(() => pipelineBusyForProject.value || (pipeline.detailOpen && isJobActive(pipeline.detail.job)),
+  active => active ? pipelinePoll.start() : pipelinePoll.stop())
+
+function trackProjectJob(jobId, stages, target) {
+  pipeline.current.job = { id: jobId, project_id: projectId.value, status: 'queued', target, stages: stages || [], created_ms: Date.now() }
+  pipeline.current.error = ''
+  projectJobError.value = ''
+  refreshTask(pipeline.current)
+}
 async function createProvisionalProject(intent) {
   const text = Array.from(String(intent || '').trim().replace(/\s+/g, ' '))
   const spec = {
@@ -2319,13 +2545,13 @@ async function loadConversation() {
   }
 }
 async function sendConversation(retry = false) {
-  if (!canWrite.value || replay.active || conversation.sending || pipeline.running) return
+  if (!canWrite.value || replay.active || workspaceBusy.value || feedbackMode.value || pipelineBusyForProject.value) return
   if (!retry && !conversation.input.trim() && !conversation.images.length) return
   if (retry && !conversation.pending) return
   conversation.sending = true
   conversation.error = ''
   try {
-    if (!ideTarget.devid || !ideTarget.agent) throw new Error('请先配置设备编程 Agent')
+    if (!targetReady.value) { openTargetDrawer(); return }
     if (!retry) {
       await conversationQueue
       const text = conversation.input.trim()
@@ -2343,109 +2569,44 @@ async function sendConversation(retry = false) {
     }
     if (!conversation.pending) return
     const id = projectId.value
-    const body = { devid: ideTarget.devid, agent: ideTarget.agent, model: ideTarget.model || '', mode: ideTarget.mode || '', permission_mode: ideTarget.permission_mode || '', intent: conversation.pending.intent, revise: !!String(form.sourceCode || '').trim(), max_fix: pipeline.max_fix, verify_ai: pipeline.verify_ai, conversation_message_id: conversation.pending.id }
+    const body = { devid: ideTarget.devid, agent: ideTarget.agent, model: ideTarget.model || '', mode: ideTarget.mode || '', permission_mode: ideTarget.permission_mode || '', intent: conversation.pending.intent, revise: !!savedSource.trim(), max_fix: pipeline.max_fix, verify_ai: pipeline.verify_ai, conversation_message_id: conversation.pending.id }
     const r = await Api.post('/api/v1/plugin-ide/projects/' + id + '/pipeline', body)
     if (!r?.ok) throw new Error(r?.error || '启动会话开发失败')
     if (id !== projectId.value) return
     conversation.pending = null
-    pipeline.job = { id: r.data.job_id, project_id: id, status: 'queued', target: body, stages: [], created_ms: Date.now(), finished_ms: 0 }
-    pipeline.running = true; localStorage.setItem(pipelineJobKey.value, String(r.data.job_id)); pipelinePoll.start(); await pollPipeline(true)
-  } catch (e) { conversation.error = e.message || String(e); ElMessage.error(conversation.error) } finally { conversation.sending = false }
+    trackProjectJob(r.data.job_id, r.data.stages, body)
+    await nextTick()
+    chatInput.value?.textarea?.scrollIntoView({ block: 'nearest' })
+  } catch (e) { conversation.error = e.message || String(e) } finally { conversation.sending = false }
 }
 function openSpecDrawer() { conversation.specOpen = true }
+async function checkSpecPreview() {
+  if (await analyze(true)) step.value = STEPS.length - 1
+}
 
-async function startPipeline(revise = false) {
-  if (replay.active) return
-  if (!canWrite.value) {
-    ElMessage.warning('需要 plugin.publish 或 plugin.write 权限')
-    return
-  }
-  if (feedbackDraft.value && (!revise || !await feedbackStartForm.value?.validate().catch(() => false))) return
-  if (revise && feedbackDraft.value?.review?.attachments?.length && !feedbackConfirmation.value) {
-    ElMessage.warning('请先分析截图并确认分析结果，再启动反馈迭代')
-    return
-  }
-  if (revise && !String(pipeline.intent || '').trim()) {
-    ElMessage.warning('请填写本次续开发的需求')
-    return
-  }
-  if (!ideTarget.devid) {
-    ElMessage.warning('请先在顶部「配置编程 Agent」选择目标设备')
-    return
-  }
-  if (!ideTarget.agent) {
-    ElMessage.warning('请先在顶部「配置编程 Agent」选择设备上的编程 Agent 类型')
-    return
-  }
+async function startFeedbackIteration() {
+  const feedback = feedbackDraft.value
+  if (!feedback || projectId.value !== feedback.project || !canWrite.value || replay.active || workspaceBusy.value ||
+      pipelineBusyForProject.value || !targetReady.value || !savedSource.trim() ||
+      (feedbackHasImages.value && !feedbackConfirmation.value)) return
   pipeline.starting = true
-  pipeline.error = ''
+  feedbackSubmitError.value = ''
   try {
-    const intent = String(pipeline.intent || '').trim()
-    const metaOk = revise || !metaRef.value || await validateMeta(false)
-    let ready = false
-    if (revise) {
-      ready = !!projectId.value
-    } else if (metaOk) {
-      ready = await saveProject({ quiet: true, skipValidate: true })
-      if (!ready) {
-        pipeline.error = errorMsg.value || '保存草稿失败'
-        ElMessage.error(pipeline.error)
-        return
-      }
-    } else if (projectId.value) {
-      // 已有项目：表单未填完时不必保存，流水线按需求重新生成或沿用项目已有方案
-      if (metaRef.value) metaRef.value.clearValidate()
-      ready = true
-    } else if (intent) {
-      // 只有需求即可启动：先建一个占位草稿项目，generate 阶段由设备编程 Agent 生成完整方案并覆盖
-      if (metaRef.value) metaRef.value.clearValidate()
-      await createProvisionalProject(intent)
-      ready = true
-    } else {
-      if (metaRef.value) metaRef.value.clearValidate()
-      await validateMeta(true)
-      ElMessage.warning('请填写开发需求，或先补全必填的插件信息')
-      return
-    }
-    if (!ready) return
+    if (!await feedbackStartForm.value?.validate().catch(() => false)) return
     const body = {
-      devid: ideTarget.devid, agent: ideTarget.agent, model: ideTarget.model || '',
-      mode: ideTarget.mode || '', permission_mode: ideTarget.permission_mode || '', intent,
+      ...targetPayload(), intent: pipeline.intent.trim(), revise: true,
       arch: pipeline.arch, max_fix: pipeline.max_fix, verify_ai: pipeline.verify_ai,
-      publish: !revise && (pipeline.publish || pipeline.deploy), deploy: !revise && pipeline.deploy,
+      feedback: { review_id: feedback.review.id, updated_ms: feedback.review.updated_ms,
+        fix_version: pipeline.fix_version.trim(), base_version: feedback.base, project_updated_ms: feedback.updated,
+        ...(feedbackConfirmation.value ? { confirmation_id: feedbackConfirmation.value.confirmation_id || feedbackConfirmation.value.id } : {}) },
     }
-    if (revise) body.revise = true
-    const f = feedbackDraft.value
-    if (f) body.feedback = { review_id: f.review.id, updated_ms: f.review.updated_ms, fix_version: pipeline.fix_version.trim(),
-      base_version: f.base, project_updated_ms: f.updated,
-      ...(feedbackConfirmation.value ? { confirmation_id: feedbackConfirmation.value.confirmation_id || feedbackConfirmation.value.id } : {}) }
-
-    if (body.publish) {
-      if (pipeline.publisher.trim()) body.publisher = pipeline.publisher.trim()
-      if (pipeline.changelog.trim()) body.changelog = pipeline.changelog.trim()
-    }
-    if (body.deploy) {
-      body.deploy_devids = pipeline.deploy_devids.length ? [...pipeline.deploy_devids] : [ideTarget.devid]
-    }
-    const r = await Api.post('/api/v1/plugin-ide/projects/' + projectId.value + '/pipeline', body)
-    if (!r || r.ok !== true) throw new Error((r && r.error) || '启动流水线失败')
-    const d = r.data || {}
-    if (f) clearFeedbackDraft()
-    pipeline.job = {
-      id: d.job_id, project_id: projectId.value, status: 'queued', stage: '',
-      target: { devid: body.devid, agent: body.agent, model: body.model, mode: body.mode, permission_mode: body.permission_mode },
-      stages: [], error: '', created_ms: Date.now(), finished_ms: 0,
-    }
-    pipeline.syncedJobId = 0
-    pipeline.running = true
-    ++pipelineSelectionRequest
-    localStorage.setItem(pipelineJobKey.value, String(d.job_id))
-    pipelinePoll.start()
-    await pollPipeline(true)
-    ElMessage.success('智能开发流水线已启动（作业 #' + d.job_id + '）')
+    const r = await Api.post('/api/v1/plugin-ide/projects/' + feedback.project + '/pipeline', body)
+    if (!r?.ok) throw new Error(r?.error || '启动反馈迭代失败')
+    clearFeedbackDraft()
+    trackProjectJob(r.data.job_id, r.data.stages, { ...targetPayload(), feedback: body.feedback })
+    await loadConversationPage(1)
   } catch (e) {
-    pipeline.error = e.message || String(e)
-    ElMessage.error(pipeline.error)
+    feedbackSubmitError.value = e.message || String(e)
   } finally {
     pipeline.starting = false
   }
@@ -2721,6 +2882,8 @@ const histDetailItems = computed(() => {
 })
 
 let trackingBaseline = ''
+let savedFormBaseline = ''
+let savedProjectName = ''
 let suppressTracking = false
 let pendingEditTimer = null
 let eventQueue = []
@@ -2736,6 +2899,11 @@ function resetTrackingBaseline() {
   clearPendingEdit()
   const sp = currentSpecSnapshot()
   trackingBaseline = sp ? JSON.stringify(sp) : ''
+}
+function markSavedForm() {
+  resetTrackingBaseline()
+  savedFormBaseline = trackingBaseline
+  savedProjectName = projectName.value
 }
 watch(form, () => {
   if (!projectId.value || !canWrite.value || suppressTracking || replay.active) return
@@ -3036,7 +3204,7 @@ async function openHistory() {
   await loadHistory()
 }
 async function openProjectHistory(row) {
-  await openProject(row.id)
+  await selectProject(row)
   if (projectId.value === row.id) await openHistory()
 }
 async function loadStepToForm() {
@@ -3535,18 +3703,31 @@ function setPreview(data) {
 }
 
 async function goStep(i) {
-  if (i === step.value) return
+  if (i === step.value || replay.active) return
   if (i > 0 && step.value === 0) {
     if (!(await validateMeta(true))) return
   }
   step.value = i
 }
 
-function newProject() {
-  if (!hasDraft.value) { resetForm(); return }
-  ElMessageBox.confirm('新建会清空当前表单，未保存的内容将丢失。', '新建插件 IDE 项目', { type: 'warning' })
-    .then(async () => { await flushEvents(); resetForm() })
-    .catch(() => {})
+async function confirmProjectSwitch() {
+  if (!conversation.input.trim() && !conversation.images.length &&
+      JSON.stringify(currentSpecSnapshot()) === savedFormBaseline &&
+      projectName.value === savedProjectName) return true
+  try {
+    await ElMessageBox.confirm('切换后，未发送的文字、截图和未保存的规范修改会丢失。已保存的消息和任务不受影响。',
+      '切换项目', { type: 'warning' })
+    return true
+  } catch (e) { return false }
+}
+async function newProject() {
+  if (workspaceBusy.value || !await confirmProjectSwitch()) return
+  await flushEvents()
+  resetForm()
+  projects.open = false
+  resetWorkspaceScroll()
+  await nextTick()
+  chatInput.value?.focus({ preventScroll: true })
 }
 function resetForm() {
   stopReplay()
@@ -3557,6 +3738,7 @@ function resetForm() {
   history.projectId = 0
   const kind = form.kind || 'agent'
   projectId.value = 0
+  savedSource = ''
   resetConversation()
   suppressTracking = true
   Object.assign(form, defaultForm(kind))
@@ -3565,16 +3747,13 @@ function resetForm() {
   detailPanels.value = []
   errorMsg.value = ''
   step.value = 0
-  ++pipelineSelectionRequest
-  pipeline.job = null
-  pipeline.running = false
-  pipeline.error = ''
-  pipeline.intent = ''
-  pipeline.syncedJobId = 0
-  pipelinePoll.stop()
+  pipeline.current.job = null
+  pipeline.current.error = ''
+  projectJobError.value = ''
+  projectRestoreError.value = ''
   if (metaRef.value) metaRef.value.clearValidate()
   suppressTracking = false
-  resetTrackingBaseline()
+  markSavedForm()
 }
 
 // ---- 分析/保存/下载 ----
@@ -3631,12 +3810,12 @@ async function loadSkeleton() {
   }
 }
 
-async function saveProject(opts = {}) {
+async function saveProject() {
   if (!canWrite.value) {
     ElMessage.warning('需要 plugin.publish 或 plugin.write 权限')
     return false
   }
-  if (!opts.skipValidate && !(await validateMeta(true))) return false
+  if (replay.active || pipelineBusyForProject.value || !(await validateMeta(true))) return false
   const wasNew = !projectId.value
   await flushEvents()
   saving.value = true
@@ -3661,12 +3840,12 @@ async function saveProject(opts = {}) {
     projectId.value = newId
     projectName.value = r.data.project_name || name
     historyCount.value = wasNew ? 1 : historyCount.value + 1
-    resetTrackingBaseline()
-    if (!opts.quiet) ElMessage.success('草稿已保存（#' + projectId.value + '），可随时下载项目包')
+    savedSource = spec.source || ''
+    markSavedForm()
+    ElMessage.success('草稿已保存（#' + projectId.value + '），可随时下载项目包')
     return true
   } catch (e) {
     setErr(e, '保存失败')
-    if (!opts.quiet) ElMessage.error(errorMsg.value)
     return false
   } finally {
     saving.value = false
@@ -3698,7 +3877,7 @@ function riskType(risk) {
 
 // ---- 项目列表抽屉 ----
 const projects = reactive({
-  open: false, loading: false, error: '', items: [], total: 0, page: 1, pageSize: 10,
+  open: false, loading: false, loadingProject: false, error: '', items: [], total: 0, page: 1, pageSize: 10,
   q: '', kind: '',
 })
 async function loadProjects() {
@@ -3734,37 +3913,52 @@ function onProjectPage(p) {
   projects.page = p
   loadProjects()
 }
-async function openProject(id) {
-  await flushEvents()
-  projects.loading = true
+async function selectProject(row) {
+  if (workspaceBusy.value || (projectId.value !== row.id && !await confirmProjectSwitch())) return
+  if (projectId.value === row.id) {
+    if (!await confirmProjectSwitch()) return
+    await openProject(row.id, { discardDraft: true })
+    return
+  }
+  await openProject(row.id)
+}
+function onProjectCommand(command, row) {
+  if (command === 'history') openProjectHistory(row)
+  if (command === 'download') downloadById(row.id)
+  if (command === 'remove') removeProject(row)
+}
+async function openProject(id, { discardDraft = false } = {}) {
+  projects.loadingProject = true
   projects.error = ''
   try {
+    await flushEvents()
     const r = await Api.get('/api/v1/plugin-ide/projects/' + id)
-    if (!r || r.ok !== true) throw new Error((r && r.error) || '读取项目失败')
-    const d = r.data || {}
+    if (!r?.ok) throw new Error(r?.error || '读取项目失败')
+    const d = r.data
     stopReplay()
     clearPendingEdit()
     eventQueue = []
     suppressTracking = true
     applySpec(d.spec || {})
-    if (projectId.value !== (d.id || id)) resetConversation()
+    savedSource = d.spec?.source || ''
+    if (discardDraft || projectId.value !== (d.id || id)) resetConversation()
     projectId.value = d.id || id
-    await loadConversation()
     projectName.value = d.project_name || ''
     historyCount.value = Number(d.history_count) || 0
     setPreview({ spec: d.spec || {}, analysis: d.analysis || {}, files: d.files || [] })
     step.value = 0
     errorMsg.value = ''
+    projects.open = false
     await nextTick()
     suppressTracking = false
-    resetTrackingBaseline()
-    projects.open = false
-    ElMessage.success('已载入项目：' + (projectName.value || ('#' + projectId.value)))
+    markSavedForm()
+    resetWorkspaceScroll()
+    await Promise.all([loadConversation(), loadProjectTask(projectId.value)])
     return d
   } catch (e) {
     projects.error = e.message || String(e)
   } finally {
-    projects.loading = false
+    projects.loadingProject = false
   }
 }
 async function removeProject(row) {
@@ -3779,14 +3973,8 @@ async function removeProject(row) {
     if (r && r.ok !== true) throw new Error(r.error || '删除失败')
     ElMessage.success('已删除草稿')
     if (projectId.value === row.id) {
-      stopReplay()
-      clearPendingEdit()
-      eventQueue = []
-      projectId.value = 0
-      preview.value = null
-      historyCount.value = 0
       if (history.projectId === row.id) history.open = false
-      resetTrackingBaseline()
+      resetForm()
     }
     await loadProjects()
   } catch (e) {
@@ -3797,7 +3985,10 @@ async function removeProject(row) {
 async function openFeedbackRoute() {
   const q = route.query
   const reviewId = Number(q.feedback || 0), pid = Number(q.project || 0)
-  if (!reviewId || !pid || !q.review_kind || !q.review_plugin) return null
+  if (!reviewId || !pid || !q.review_kind || !q.review_plugin) {
+    feedbackError.value = '反馈入口不完整，请从插件评论重新打开。'
+    return null
+  }
   try {
     const base = '/api/v1/plugins/' + encodeURIComponent(q.review_kind) + '/' + encodeURIComponent(q.review_plugin)
     const [reviews, choices] = await Promise.all([
@@ -3810,8 +4001,8 @@ async function openFeedbackRoute() {
     if (!d) throw new Error('无法打开反馈关联项目')
     const version = d.spec?.plugin?.version || ''
     feedbackDraft.value = { project: pid, review, base: version, updated: d.updated_ms, target: project.session_target }
-    await loadFeedbackAnalysisHistory()
     pipeline.intent = review.content
+    await loadFeedbackAnalysisHistory()
     const ver = version.match(/^([0-9]+)[.]([0-9]+)[.]([0-9]+)/)
     pipeline.fix_version = ver ? ver[1] + '.' + ver[2] + '.' + (Number(ver[3]) + 1) : ''
     return project.session_target || null
@@ -3820,11 +4011,10 @@ async function openFeedbackRoute() {
     return null
   }
 }
-onMounted(() => {
-  if (!form.plugin.id && !form.plugin.name) Object.assign(form.plugin, defaultPlugin(form.kind))
-  loadHosts()
-  loadTaxonomy().catch(() => null)
-  Promise.all([fetchSavedTarget(), openFeedbackRoute()]).then(([saved, original]) => {
+async function restoreTarget(original = null) {
+  ideTarget.initializing = true
+  try {
+    let saved = await fetchSavedTarget()
     if (original && (saved?.devid !== original.devid || saved?.agent !== original.agent)) saved = original
     if (saved) {
       ideTarget.devid = saved.devid
@@ -3833,17 +4023,54 @@ onMounted(() => {
       ideTarget.mode = saved.mode || ''
       ideTarget.permission_mode = saved.permission_mode || ''
     }
-    return loadIdeTargets(saved ? saved.devid : '')
-  })
-  if (route.query.feedback) return
-  const savedJobId = Number(route.query.job || localStorage.getItem(pipelineJobKey.value) || 0)
-  const selection = savedJobId ? selectPipelineTask({ id: savedJobId }, true) : Promise.resolve(false)
-  const initialRequest = pipelineSelectionRequest
-  Promise.all([selection, loadPipelineTasks()]).then(([found]) => {
-    if (found || initialRequest !== pipelineSelectionRequest) return
-    const active = pipeline.tasks.find(j => ['queued', 'running'].includes(j.status))
-    if (active) selectPipelineTask(active, true)
-  })
+    await loadIdeTargets(saved ? saved.devid : '')
+  } finally {
+    ideTarget.initializing = false
+  }
+}
+async function prepareWorkspaceTarget() {
+  feedbackLoading.value = true
+  feedbackError.value = ''
+  try {
+    const original = await openFeedbackRoute()
+    if (feedbackMode.value) await restoreTarget(original)
+  } finally {
+    feedbackLoading.value = false
+  }
+}
+watch(() => [route.query.feedback, route.query.project, route.query.review_kind, route.query.review_plugin], () => {
+  if (route.path === '/plugins' && feedbackMode.value) prepareWorkspaceTarget()
+})
+watch(() => route.query.job, job => {
+  if (route.path !== '/plugins' || feedbackMode.value) return
+  const id = Number(job || 0)
+  if (!id) {
+    if (pipeline.detailOpen && Number(pipeline.detail.job?.id || 0) === Number(detailJob.value?.id || 0)) {
+      pipeline.detail.job = null
+      pipeline.detailOpen = false
+    }
+    return
+  }
+  if (pipeline.detail.job?.id === id && pipeline.detailOpen) return
+  selectPipelineTask({ id })
+})
+onMounted(() => {
+  markSavedForm()
+  loadHosts()
+  loadTaxonomy().catch(() => null)
+  if (feedbackMode.value) {
+    prepareWorkspaceTarget()
+    return
+  }
+  restoreTarget()
+  const rememberedId = Number(localStorage.getItem(projectKey.value) || 0)
+  const jobId = Number(route.query.job || 0)
+  if (rememberedId > 0) {
+    openProject(rememberedId).then(project => {
+      if (!project) projectRestoreError.value = '未能恢复上次打开的项目：' + (projects.error || '项目不可用')
+    })
+  }
+  if (jobId > 0) selectPipelineTask({ id: jobId })
 })
 
 onBeforeUnmount(() => {
@@ -3855,40 +4082,47 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.feedback-context { margin: 10px 0; }
-.feedback-copy { white-space: pre-wrap; overflow-wrap: anywhere; }
-.feedback-images { display: flex; gap: 8px; flex-wrap: wrap; }
-.feedback-image-wrap { position: relative; display: inline-block; max-width: min(100%, 360px); max-height: 260px; line-height: 0; }
-.feedback-image { display: block; max-width: 100%; max-height: 260px; object-fit: contain; border: 1px solid var(--el-border-color); border-radius: 4px; }
-.feedback-image-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.feedback-analysis { margin-top: 10px; }
-.feedback-analysis-result { margin-top: 10px; }
-.feedback-analysis-result :deep(.el-card__header) { padding: 8px 12px; font-size: 13px; }
-.feedback-analysis-result :deep(.el-card__body) { padding: 10px 12px; }
-.feedback-analysis-text { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; margin: 0; min-width: 0; font-size: 12px; line-height: 1.55; }
-.feedback-confirm-status { margin-top: 10px; }
-.feedback-confirm-status :deep(.el-descriptions__label) { white-space: nowrap; width: 88px; }
-@media (max-width: 599px) {
-  .feedback-analysis-result :deep(.el-card__body) { padding: 8px 10px; }
-  .feedback-analysis-text { font-size: 11px; line-height: 1.45; }
-  .feedback-confirm-status :deep(.el-descriptions__label) { width: 64px; }
+.plugin-ide { display: flex; flex-direction: column; gap: 16px; min-width: 0; max-width: 1100px; margin-inline: auto; }
+.plugin-ide.ide-focus-mode {
+  flex: 1 0 auto;
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  gap: 0;
 }
-.feedback-confirm-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
-.plugin-ide { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.ide-top { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
-.ide-top-text { flex: 1 1 320px; min-width: 0; }
-.ide-top-text h3 { margin: 0 0 4px; font-size: 16px; }
-.ide-top-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.ide-workspace-head, .ide-head-title, .ide-top-actions, .ide-context-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ide-workspace-head { justify-content: space-between; gap: 12px; }
+.ide-head-title { gap: 14px; }
+.ide-head-title h1 { margin: 0; font-size: 19px; line-height: 1.35; }
+.ide-top-actions .el-button, .ide-context-actions .el-button, .ide-row-actions .el-button { margin-inline-start: 0; }
 .ide-alert { margin: 0; }
-.ide-card { border-radius: 8px; }
+.ide-card { border-radius: var(--app-radius); }
+.ide-conversation :deep(.el-card__body) > .as-box { flex: 1 1 auto; }
+.ide-conversation :deep(.el-card__body) > .as-box:not(.err) { margin-block: 0; }
 .ide-card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.ide-ai-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-.ide-ai-actions .muted { margin-left: 2px; }
-.ide-ai-alert { margin-top: 8px; }
-
+.ide-conversation-head { justify-content: space-between; align-items: flex-start; }
+.ide-project-identity { display: grid; gap: 4px; flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.ide-project-identity h2 { margin: 0; font-size: 18px; line-height: 1.35; }
+.ide-feedback-section { display: grid; gap: 12px; }
+.ide-feedback-section + .ide-feedback-section { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--el-border-color-lighter); }
+.ide-feedback-section h3, .pipeline-result h3 { font-size: 14px; margin: 0; }
+.ide-feedback-section > .feedback-copy { margin: 0; line-height: 1.6; }
+.feedback-copy { white-space: pre-wrap; overflow-wrap: anywhere; }
+.feedback-images { display: flex; gap: 12px; flex-wrap: wrap; }
+.feedback-image-item { margin: 0; max-width: 100%; }
+.feedback-image-item figcaption { padding-top: 4px; }
+.feedback-image-wrap { position: relative; display: inline-block; max-width: min(100%, 360px); vertical-align: top; line-height: 0; }
+.feedback-image { display: block; max-width: 100%; max-height: 250px; width: auto; height: auto; outline: 1px solid var(--el-border-color); border-radius: 4px; }
+.feedback-image-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.feedback-analysis-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font-size: 12px; line-height: 1.55; }
+.feedback-confirm-row, .ide-feedback-footer, .ide-task-footer, .ide-ai-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.feedback-confirm-row :deep(.el-checkbox) { max-width: 100%; height: auto; }
+.feedback-confirm-row :deep(.el-checkbox__label) { white-space: normal; }
+.ide-feedback-footer { justify-content: space-between; }
+.feedback-publish-form, .ide-ai-alert { margin-top: 12px; }
+.host-reference-hint { margin: 0 0 8px; }
 .host-tabs :deep(.el-tabs__header) { margin-bottom: 10px; }
 .host-tabs :deep(.el-tabs__item) { font-size: 14px; }
-.host-pane-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .host-desc :deep(.el-descriptions__table) { table-layout: fixed; }
 .host-desc :deep(.el-descriptions__label) { white-space: nowrap; word-break: keep-all; }
 .host-desc :deep(.el-descriptions__content) { white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
@@ -3897,9 +4131,8 @@ onBeforeUnmount(() => {
 .host-note { font-size: 12px; line-height: 1.5; color: var(--el-text-color-regular); }
 .ide-tag { margin: 2px 4px 2px 0; }
 .ide-steps { margin: 4px 0; }
-.step-link { cursor: pointer; }
-.step-link:hover { color: var(--el-color-primary); }
-.step-link.current { cursor: default; }
+.step-link { padding: 0; font: inherit; height: auto; }
+.step-link.current { font-weight: 600; }
 .ide-form { display: block; min-width: 0; }
 .ide-section { border: 1px solid var(--el-border-color-lighter); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
 .ide-sec-title { font-weight: 600; margin-bottom: 8px; }
@@ -3954,7 +4187,7 @@ onBeforeUnmount(() => {
 }
 .spacer { flex: 1; }
 .ide-download-hint { font-size: 12px; }
-.muted { color: var(--el-text-color-secondary); font-size: 12px; }
+.muted { font-size: 12px; }
 .mono { font-family: var(--el-font-family-mono, monospace); }
 .proj-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .proj-search { flex: 1 1 200px; }
@@ -3964,13 +4197,7 @@ onBeforeUnmount(() => {
 .ide-replay-banner { border-left: 4px solid var(--el-color-warning); }
 .replay-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .replay-actions .el-button { margin-left: 0; }
-.plugin-ide.replaying .ide-top,
-.plugin-ide.replaying .ide-card,
-.plugin-ide.replaying .ide-steps,
-.plugin-ide.replaying .ide-form,
-.plugin-ide.replaying .ide-actions,
-.plugin-ide.replaying .ide-download-hint,
-.plugin-ide.replaying .ide-alert:not(.ide-replay-banner) { pointer-events: none; opacity: .72; }
+.plugin-ide.replaying .ide-chat-composer { opacity: .72; }
 .hist-wrap { display: flex; flex-direction: column; gap: 10px; min-width: 200px; }
 .hist-summary :deep(.el-descriptions__table) { table-layout: fixed; }
 .hist-summary :deep(.el-descriptions__content),
@@ -4010,42 +4237,76 @@ onBeforeUnmount(() => {
 .target-desc :deep(.el-descriptions__content) { white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
 .target-drawer-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .target-drawer-foot .muted { flex: 1 1 220px; }
-.pipeline-form { margin: 0; padding: 0; }
+.ide-conversation { display: flex; flex-direction: column; min-height: clamp(420px, calc(100vh - 220px), 600px); transition: none; }
+.ide-conversation :deep(.el-card__body) { display: flex; flex: 1; flex-direction: column; gap: 12px; min-width: 0; }
+.ide-conversation :deep(.el-card__body) > * { width: 100%; max-width: 860px; box-sizing: border-box; margin-inline: auto; }
+.ide-conversation :deep(.as-box:not(.err)) { padding-block: 28px; margin-block: auto; }
+.ide-conversation :deep(.as-t) { font-size: 15px; font-weight: 600; }
+.ide-conversation :deep(.as-d) { margin-top: 4px; color: var(--el-text-color-regular); }
 .ide-focus-mode > :not(.ide-conversation) { display: none; }
-.ide-focus-mode { height: 100%; min-height: 100%; }
-.ide-focus-mode .ide-conversation { display: flex; flex: 1 1 auto; min-height: 100%; flex-direction: column; }
-.ide-focus-mode .ide-conversation :deep(.el-card__body) { display: flex; flex: 1; flex-direction: column; }
-.ide-focus-mode .ide-chat-composer { margin-top: auto; padding-top: 12px; }
-.ide-chat-messages { display: flex; flex-direction: column; gap: 12px; padding: 4px; }
-.ide-chat-evidence { margin: 6px 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
-.ide-chat-msg { max-width: min(86%, 860px); }
+.ide-focus-mode > .ide-conversation {
+  flex: 1 0 auto;
+  min-height: 0;
+  max-width: none;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ide-focus-mode > .ide-conversation :deep(.el-card__body) {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.ide-task-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; background: var(--el-fill-color-lighter); }
+.ide-task-summary-main { min-width: 0; flex: 1 1 170px; }
+.ide-task-summary-title, .ide-stage-heading, .ide-message-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ide-task-summary-main :deep(.el-progress) { margin-top: 6px; }
+.ide-chat-messages { display: flex; flex-direction: column; gap: 16px; }
+.ide-chat-evidence { margin: 4px 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.ide-chat-msg { min-width: 0; max-width: 88%; }
 .ide-chat-msg.is-user { align-self: flex-end; }
 .ide-chat-msg.is-assistant, .ide-chat-msg.is-system { align-self: flex-start; }
-.ide-chat-role { color: var(--el-text-color-secondary); font-size: 12px; margin-bottom: 4px; }
+.ide-chat-role { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 12px; margin-bottom: 5px; }
+.ide-chat-role strong { font-weight: 600; }
 .ide-chat-bubble { border: 1px solid var(--el-border-color-lighter); border-radius: 10px; padding: 10px 12px; background: var(--el-fill-color-lighter); }
-.ide-chat-msg.is-user .ide-chat-bubble { background: var(--el-color-primary-light-9); }
-.ide-chat-text { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; line-height: 1.6; }
-.ide-chat-images, .ide-chat-drafts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-.ide-chat-image, .ide-chat-draft img { width: 120px; height: 88px; object-fit: contain; border: 1px solid var(--el-border-color); border-radius: 6px; background: #fff; }
+.ide-chat-msg.is-user .ide-chat-bubble { background: var(--el-color-primary-light-9); border-color: var(--el-color-primary-light-7); }
+.ide-chat-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.ide-message-meta { margin-bottom: 6px; }
+.ide-feedback-intent { margin-top: 8px; }
+.ide-chat-images, .ide-chat-drafts { display: flex; gap: 8px; flex-wrap: wrap; }
+.ide-chat-images { margin-top: 8px; }
+.ide-chat-image, .ide-chat-draft img { width: 112px; height: 78px; object-fit: contain; border: 1px solid var(--el-border-color); border-radius: 6px; background: var(--el-bg-color); }
 .ide-chat-draft { position: relative; line-height: 0; }
-.ide-chat-draft .el-button { position: absolute; top: -8px; right: -8px; }
-.ide-chat-composer { margin-top: 12px; }
-.ide-chat-actions, .spec-drawer-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-.ide-chat-actions .spacer, .ide-card-head .spacer { flex: 1; }
-.spec-drawer-hint { line-height: 1.6; margin-bottom: 12px; }
-.spec-drawer-form { padding-bottom: 16px; }
+.ide-chat-draft .el-button { position: absolute; top: 3px; right: 3px; }
+.ide-chat-pager { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.ide-chat-composer { display: flex; flex-direction: column; gap: 10px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--el-border-color-lighter); }
+.ide-composer-context, .ide-chat-actions, .spec-drawer-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ide-composer-context { align-items: stretch; }
+.ide-host-select :deep(.el-form-item) { margin: 0; align-items: center; height: 100%; }
+.ide-host-select :deep(.el-select) { width: 140px; }
+.ide-target-summary { display: flex; align-items: center; gap: 4px 10px; justify-content: space-between; flex: 1 1 230px; min-width: 0; padding: 6px 10px; border-radius: 6px; background: var(--el-fill-color-light); }
+.ide-target-summary.needs-setup { background: var(--el-color-warning-light-9); }
+.ide-target-caption { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.ide-target-summary .el-button { flex: none; }
+.spec-drawer-hint { line-height: 1.6; margin-bottom: 8px; }
+.spec-drawer-actions, .spec-drawer .ide-alert { margin-bottom: 12px; }
 
-.pipeline-opts { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
+.pipeline-opts { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: flex-start; }
 .pipeline-opts :deep(.el-form-item) { margin-bottom: 10px; }
-.pipeline-opts .w140 { width: 140px; }
-.pipeline-opts .w220 { width: 220px; }
-.deploy-devids-item { flex: 1 1 260px; min-width: 200px; }
-.pipeline-job { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-.pipe-table { width: 100%; }
+.task-toolbar { margin-bottom: 10px; align-items: center; }
+.ide-table-name, .ide-task-identity, .ide-overview-desc :deep(.el-descriptions__content) { overflow-wrap: anywhere; }
+.ide-row-actions { display: flex; align-items: center; gap: 14px; }
+.ide-overview-desc :deep(.el-descriptions__table) { table-layout: fixed; }
+.ide-overview-desc :deep(.el-descriptions__label) { white-space: nowrap; }
+.pipeline-job { display: flex; flex-direction: column; gap: 14px; }
+.ide-task-identity { display: grid; gap: 4px; }
+.ide-task-footer { justify-content: flex-end; }
+.ide-task-footer .el-button, .ide-ai-actions .el-button { margin-inline-start: 0; }
 .pipe-line { font-size: 12px; line-height: 1.6; white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
 .pipe-error { color: var(--el-color-danger); font-size: 12px; line-height: 1.6; white-space: normal; word-break: break-word; overflow-wrap: anywhere; }
 .pipe-result-val { font-size: 12px; white-space: normal; word-break: break-all; }
-.pipeline-result { margin-top: 4px; }
+.pipeline-result { display: grid; gap: 8px; }
 .prompt-wrap { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .prompt-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
 .prompt-stage { width: 170px; }
@@ -4056,8 +4317,18 @@ onBeforeUnmount(() => {
 .prompt-ops .el-button { margin-left: 0; }
 .iterate-hint { margin-left: 8px; }
 @media (max-width: 599px) {
-  .ide-conversation { --el-card-padding: 14px; }
-  .ide-chat-actions .muted { order: 1; flex-basis: 100%; }
+  .plugin-ide { gap: 12px; }
+  .ide-workspace-head { gap: 10px; }
+  .ide-top-actions { width: 100%; }
+  .ide-conversation { --el-card-padding: 14px; min-height: 0; }
+  .ide-project-identity { flex-basis: 140px; }
+  .ide-conversation :deep(.as-box:not(.err)) { padding-block: 8px; }
+  .ide-composer-context { gap: 6px; }
+  .ide-target-summary { flex-basis: 100%; }
+  .ide-chat-msg { max-width: 95%; }
+  .ide-chat-image, .ide-chat-draft img { width: 86px; height: 64px; }
+  .ide-chat-actions .ide-attachment-hint { order: 1; flex-basis: 100%; }
+  .ide-feedback-footer .el-button { width: 100%; }
   .target-row { grid-template-columns: 1fr; }
   .pipeline-opts .el-form-item { flex: 1 1 100%; }
   .pipeline-opts .w140, .pipeline-opts .w220 { width: 100%; }
@@ -4066,14 +4337,13 @@ onBeforeUnmount(() => {
   .prompt-ops .el-button { flex: 1 1 auto; }
   .iterate-hint { margin-left: 0; flex: 1 1 100%; }
   .hist-replay-status { margin-left: 0; flex: 1 1 100%; }
-  .ide-top-actions { width: 100%; }
-  .ide-top-actions .el-button { flex: 1; margin-left: 0; }
   .form-grid { grid-template-columns: 1fr; }
   .w120, .w140, .w220, .col-num, .proj-kind { width: 100%; }
   .ide-actions .spacer { display: none; }
   .ide-actions .el-button { flex: 1 1 auto; margin-left: 0; }
   .ide-code { font-size: 11px; }
   .ide-ai-actions .el-button { flex: 1 1 auto; margin-left: 0; }
-  .ide-ai-actions .muted { flex: 1 1 100%; margin-left: 0; }
+  .ide-ai-actions .muted { flex: 1 1 100%; }
+  .ide-actions .el-button + .el-button, .target-drawer-foot .el-button { margin-inline-start: 0; }
 }
 </style>

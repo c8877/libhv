@@ -511,13 +511,16 @@ ops 为 `about` / `probe` / `config_get` / `config_set` / `run` / `install` / `u
 
 ### 插件 IDE：设备编程 Agent 与智能开发流水线
 
-- 「插件中心 → 开发 → 插件 IDE」顶部工具栏有「配置编程 Agent」按钮，弹出抽屉选择目标设备（`GET /api/v1/plugin-ide/targets`
-  返回设备列表与各设备 coding-agent 的 probe/config_get 结果）、编程 Agent 类型（`codebuddy/kimi/deepseek/...`，不可用项禁用）
-  与可选模型（按登录账号保存在 user_prefs，接口 `GET/PUT /api/v1/plugin-ide/target`，多账号不共享，写审计
-  `plugin.ide.target`）；下方卡片是智能开发流水线（开发需求、架构、修复次数、AI 审查、发布/部署开关）。
-  只填开发需求即可点「启动智能开发」：元数据必填项未填完时不弹必填校验拦截，前端自动创建占位草稿项目（`ide-draft-*` 合法 spec）
-  再调 `POST /api/v1/plugin-ide/projects/:id/pipeline`，generate 阶段由设备编程 Agent 生成完整方案并将项目/表单回写为正式 spec；
-  元数据完整时仍先静默保存草稿再启动。
+- 「插件中心 → 开发 → 插件 IDE」独立直出（不再套插件中心头部、一级页签和二级页签），顶部工具栏有
+  「我的项目」「开发任务」和「更多工具」菜单（新建会话、规范与模板检查、三类宿主框架、提示词库）；
+  会话卡片头部有「开发历史」和「放大会话」。会话输入区上方「配置编程 Agent」弹出抽屉选择目标设备
+  （`GET /api/v1/plugin-ide/targets` 返回设备列表与各设备 coding-agent 的 probe/config_get 结果）、编程 Agent 类型
+  （`codebuddy/kimi/deepseek/...`，不可用项禁用）与可选模型（按登录账号保存在 user_prefs，接口
+  `GET/PUT /api/v1/plugin-ide/target`，多账号不共享，写审计 `plugin.ide.target`）。
+  日常开发在智能编程会话输入需求或修改意见，点「发送并开发」；只填需求即可，元数据必填项未填完时不弹必填校验拦截，
+  前端先创建占位草稿项目（`ide-draft-*` 合法 spec）再调 `POST /api/v1/plugin-ide/projects/:id/pipeline`，
+  generate 阶段由设备编程 Agent 生成完整方案并将项目/表单回写为正式 spec；元数据完整时仍先静默保存草稿再启动。
+  人工填表（5 步表单、生成预览、保存草稿、下载项目包）收在「更多工具 → 规范与模板检查」抽屉。
   `POST /api/v1/plugin-ide/ai`（含 `stage`）与提示词提炼会经所选设备上的编程 Agent 执行
   （不占 relay 本机），带设备但缺 `agent` 返回 400，未选设备时回退到当前账号的全局模型配置（未配置 503）。
 - 提示词库（`plugin_ide_prompts` / `plugin_ide_prompt_runs`）：首次访问自动落库 6 个阶段（generate/develop/debug/
