@@ -48,96 +48,6 @@ bool loginAccountOnly(const AdminActor& a) {
     return true;
 }
 
-bool imageMeta(const std::string& body, const std::string& mime, int& width, int& height) {
-    width = height = 0;
-    if (mime == "image/png") {
-        if (body.size() < 33 || body.compare(0, 8, "\x89PNG\r\n\x1a\n", 8) != 0) return false;
-        auto be32 = [&](size_t p) { return (int)((unsigned char)body[p] << 24 | (unsigned char)body[p + 1] << 16 |
-                                                   (unsigned char)body[p + 2] << 8 | (unsigned char)body[p + 3]); };
-        size_t p = 8; bool have_ihdr = false, have_iend = false;
-        while (p + 12 <= body.size()) {
-            const size_t len = (size_t)(unsigned int)be32(p);
-            if (len > body.size() - p - 12) return false;
-            const size_t data = p + 8;
-            const std::string type = body.substr(p + 4, 4);
-            if (!have_ihdr) {
-                if (type != "IHDR" || len != 13) return false;
-                width = be32(data); height = be32(data + 4);
-                have_ihdr = true;
-            }
-            if (type == "IEND") {
-                if (len != 0) return false;
-                have_iend = true;
-                break;
-            }
-            p += 12 + len;
-        }
-        if (!have_ihdr || !have_iend) return false;
-    } else if (mime == "image/webp") {
-        if (body.size() < 20 || body.compare(0, 4, "RIFF", 4) != 0 || body.compare(8, 4, "WEBP", 4) != 0) return false;
-        const unsigned int riff_size = (unsigned int)(unsigned char)body[4] | ((unsigned int)(unsigned char)body[5] << 8) |
-                                       ((unsigned int)(unsigned char)body[6] << 16) | ((unsigned int)(unsigned char)body[7] << 24);
-        if (riff_size < 8 || (size_t)riff_size + 8 > body.size()) return false;
-        const std::string chunk = body.substr(12, 4);
-        const unsigned int chunk_size = (unsigned int)(unsigned char)body[16] | ((unsigned int)(unsigned char)body[17] << 8) |
-                                       ((unsigned int)(unsigned char)body[18] << 16) | ((unsigned int)(unsigned char)body[19] << 24);
-        if ((size_t)chunk_size > body.size() - 20) return false;
-        if (chunk == "VP8X") {
-            if (chunk_size < 10) return false;
-            width = 1 + (unsigned char)body[24] + ((unsigned char)body[25] << 8) + ((unsigned char)body[26] << 16);
-            height = 1 + (unsigned char)body[27] + ((unsigned char)body[28] << 8) + ((unsigned char)body[29] << 16);
-        } else if (chunk == "VP8 " ) {
-            if (chunk_size < 10 || (unsigned char)body[23] != 0x9d || (unsigned char)body[24] != 0x01 || (unsigned char)body[25] != 0x2a) return false;
-            width = ((unsigned char)body[26] | ((unsigned char)body[27] << 8)) & 0x3fff;
-            height = ((unsigned char)body[28] | ((unsigned char)body[29] << 8)) & 0x3fff;
-        } else if (chunk == "VP8L") {
-            if (chunk_size < 5 || (unsigned char)body[20] != 0x2f) return false;
-            width = 1 + ((unsigned char)body[21] | (((unsigned char)body[22] & 0x3f) << 8));
-            height = 1 + ((((unsigned char)body[22] >> 6) | ((unsigned char)body[23] << 2) | (((unsigned char)body[24] & 0x0f) << 10)));
-        } else return false;
-    } else if (mime == "image/jpeg") {
-        if (body.size() < 4 || (unsigned char)body[0] != 0xff || (unsigned char)body[1] != 0xd8) return false;
-        size_t p = 2; bool have_sof = false, have_eoi = false;
-        while (p + 4 < body.size()) {
-            if ((unsigned char)body[p++] != 0xff) continue;
-            while (p < body.size() && (unsigned char)body[p] == 0xff) ++p;
-            if (p >= body.size()) break;
-            unsigned char marker = (unsigned char)body[p++];
-            if (marker == 0xd8 || marker == 0xd9 || (marker >= 0xd0 && marker <= 0xd7)) continue;
-            if (p + 2 > body.size()) break;
-            int len = ((unsigned char)body[p] << 8) | (unsigned char)body[p + 1];
-            if (len < 2 || p + len > body.size()) break;
-            const bool sof = (marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) ||
-                             (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf);
-            if (sof && len >= 7) {
-                height = ((unsigned char)body[p + 3] << 8) | (unsigned char)body[p + 4];
-                width = ((unsigned char)body[p + 5] << 8) | (unsigned char)body[p + 6];
-                have_sof = true;
-                break;
-            }
-            p += len;
-        }
-        if (body.size() < 2 || (unsigned char)body[body.size() - 2] != 0xff || (unsigned char)body[body.size() - 1] != 0xd9) return false;
-        have_eoi = true;
-        if (!have_sof || !have_eoi) return false;
-    } else return false;
-    return width > 0 && height > 0 && width <= 12000 && height <= 12000;
-}
-
-bool validReviewAnnotations(const json& annotations) {
-    if (!annotations.is_array() || annotations.size() > 16) return false;
-    for (const auto& box : annotations) {
-        if (!box.is_object() || (box.contains("shape_type") && box["shape_type"] != "rect") ||
-            (box.contains("color") && box["color"] != "#ff0000") ||
-            (box.contains("label") && (!box["label"].is_string() || box["label"].get_ref<const std::string&>().size() > 120))) return false;
-        for (const auto* key : {"x", "y", "width", "height"})
-            if (!box.contains(key) || !box[key].is_number()) return false;
-        const double x = box["x"], y = box["y"], w = box["width"], h = box["height"];
-        if (x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 1.000001 || y + h > 1.000001) return false;
-    }
-    return true;
-}
-
 bool readReviewImage(const AdminDeps& d, const HttpContextPtr& ctx, long long review_id) {
     if (review_id <= 0) { apiBad(ctx, "图片参数不合法"); return false; }
     const auto a = currentActorSnapshot();
@@ -166,12 +76,12 @@ void handleReviewAttachment(const AdminDeps& d, const HttpContextPtr& ctx) {
     int width = 0, height = 0;
     if (body.empty() || body.size() > 8 * 1024 * 1024 ||
         (mime != "image/png" && mime != "image/jpeg" && mime != "image/webp") ||
-        !imageMeta(body, mime, width, height)) {
+        !pluginsvc::imageMeta(body, mime, width, height)) {
         apiBad(ctx, "只支持有效的 PNG/JPEG/WebP 图片，且不超过 8 MiB"); return;
     }
     const long long review_id = atoll(ctx->param("review_id").c_str());
     json annotations = json::parse(ctx->param("annotations"), nullptr, false);
-    if (!validReviewAnnotations(annotations)) { apiBad(ctx, "图片标注格式或坐标不合法"); return; }
+    if (!pluginsvc::validReviewAnnotations(annotations)) { apiBad(ctx, "图片标注格式或坐标不合法"); return; }
     long long aid = 0; std::string err;
     if (!d.db->pluginReviewAttachmentSave(review_id, kind, id, a.id, mime, width, height,
                                           body, annotations, aid, err)) {
@@ -215,10 +125,7 @@ void handleReviewFeedbackAnalyze(const AdminDeps& d, const HttpContextPtr& ctx) 
     size_t idx = 0;
     for (const auto& image : images) {
         const auto& evidence = input.at("attachments").at(idx);
-        parts.push_back(json{{"type", "text"}, {"text", json{{"image_number", ++idx}, {"red_rectangle_evidence", evidence}}.dump()}});
-        const std::string data_url = "data:" + image.mime + ";base64," +
-            hv::Base64Encode(reinterpret_cast<const unsigned char*>(image.bytes.data()), (unsigned int)image.bytes.size());
-        parts.push_back(json{{"type", "image_url"}, {"image_url", json{{"url", data_url}}}});
+        pluginsvc::appendVisionImage(parts, ++idx, evidence, image);
     }
     const json messages = json::array({
         json{{"role", "system"}, {"content", "你是插件反馈分析器。只根据截图、红框坐标和反馈文字识别可复现的问题，返回 JSON：problem、evidence、hypotheses、acceptance。在 evidence 中引用截图编号和可见内容，不提出无证据的修改。"}},
@@ -409,7 +316,7 @@ void handleReviewUpsert(const AdminDeps& d, const HttpContextPtr& ctx) {
             if (!entry.is_object()) { apiBad(ctx, "截图格式不合法"); return; }
             AdminDb::ReviewImage image;
             image.annotations = entry.value("annotations", json::array());
-            if (!validReviewAnnotations(image.annotations)) { apiBad(ctx, "图片标注格式或坐标不合法"); return; }
+            if (!pluginsvc::validReviewAnnotations(image.annotations)) { apiBad(ctx, "图片标注格式或坐标不合法"); return; }
             if (!legacy_image && entry.contains("id")) {
                 image.id = reqInt(entry, "id", 0);
                 if (image.id <= 0 || entry.contains("image_base64") || entry.contains("image_mime")) {
@@ -426,7 +333,7 @@ void handleReviewUpsert(const AdminDeps& d, const HttpContextPtr& ctx) {
                 }
                 image.bytes = hv::Base64Decode(encoded.c_str(), (unsigned)encoded.size());
                 if (image.bytes.empty() || image.bytes.size() > AdminDb::kReviewImageBytes ||
-                    !imageMeta(image.bytes, image.mime, image.width, image.height)) {
+                    !pluginsvc::imageMeta(image.bytes, image.mime, image.width, image.height)) {
                     apiBad(ctx, "只支持有效的 PNG/JPEG/WebP 图片，单张不超过 8 MiB"); return;
                 }
                 incoming_bytes += image.bytes.size();

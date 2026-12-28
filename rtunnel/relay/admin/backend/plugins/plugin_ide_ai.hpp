@@ -47,6 +47,10 @@ struct Output {
     long long duration_ms = 0;
 };
 
+bool analyzeConversationImages(const AdminDeps& d, const AdminActor& actor, long long project_id,
+                               long long message_id, const std::string& intent,
+                               nlohmann::json& evidence, std::string& err);
+
 // 同步调用（在后台线程执行）；执行提示词渲染、模型/Agent 调用、spec 校验、运行记录与统计更新。
 bool call(const AdminDeps& d, const Input& in, Output& out);
 

@@ -370,13 +370,11 @@ rtunnel-client plugin delete --id ID --version V --arch A [--kind K]
 
 ## 11. 插件 IDE 与项目包 {#ide}
 
-管理台「插件中心 → 开发 → 插件 IDE」（`#/plugins?view=develop&sub=ide`，组件 `PluginIdePane.vue`）用表单生成
-插件骨架与文档。**生成逻辑只在后端 `relay/admin/backend/plugins/plugin_ide.{hpp,cpp}` 一份**：
-`hostCatalog()` 宿主目录、`normalizeSpec()` 校验规范化与 `buildAnalysis()` 分析、
-`generateFiles()` 生成 12 个文件、`packageProject()` 打包 tar.gz；HTTP 路由在
-`api_plugin_ide.cpp`，草稿表 `plugin_ide_projects`（只存 `spec_json`，读取时重新规范化、
-分析与生成，不存文件树），管理方法在 `admin_db_plugin_ide.cpp`。前端只做表单与预览，不改写
-规范、不另维护模板。
+管理台「插件中心 → 开发 → 插件 IDE」默认通过「智能编程会话」持续开发。首次发送创建项目，后续轮次在同一项目中保存；输入框可粘贴多张截图，相同内容保留首次出现。会话可以放大到管理台主区域。人工填表、规范校验和项目包下载保留在「规范与模板检查」抽屉。
+
+带图会话先由已配置的 HTTP 视觉模型分析，然后把结构化观察结果交给设备编程 Agent；视觉分析失败会停止本轮开发。项目历史不依赖设备是否还能续接原会话。采纳评论后，文字、截图和红框保留在同一项目的会话中；候选包仍须独立回归、审核、发布和部署。
+
+**生成逻辑只在后端 `relay/admin/backend/plugins/plugin_ide.{hpp,cpp}` 一份**：`hostCatalog()` 提供宿主目录，`normalizeSpec()` 和 `buildAnalysis()` 校验并分析，`generateFiles()` 和 `packageProject()` 生成文件并打包。草稿存规范与源码，不存生成文件树；前端不另维护模板。
 
 **接口与权限**
 

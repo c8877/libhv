@@ -2,6 +2,42 @@
 // 生成文件列表、保存草稿、项目抽屉、下载触发与删除。
 const h = require('../lib/harness')
 
+async function shotIde(page, name) {
+  await page.locator('.el-message').filter({ hasText: /^已登录$/ }).waitFor({ state: 'hidden' })
+  await page.screenshot({ path: h.ART + '/plugin-ide-' + name + '.png', animations: 'disabled' })
+}
+
+async function checkFocusedChat(page, name) {
+  const fit = await page.locator('.ide-conversation').evaluate(card => {
+    const main = card.closest('#main')
+    const bounds = main.getBoundingClientRect()
+    const css = getComputedStyle(main)
+    const panel = card.getBoundingClientRect()
+    const body = card.querySelector('.el-card__body')
+    const actions = card.querySelector('.ide-chat-actions').getBoundingClientRect()
+    return {
+      top: panel.top - (bounds.top + parseFloat(css.paddingTop)),
+      left: panel.left - (bounds.left + parseFloat(css.paddingLeft)),
+      right: bounds.left + main.clientWidth - parseFloat(css.paddingRight) - panel.right,
+      bottom: bounds.top + main.clientHeight - parseFloat(css.paddingBottom) - panel.bottom,
+      composerGap: panel.bottom - actions.bottom,
+      overflow: body.scrollWidth - body.clientWidth,
+      nestedScroll: [getComputedStyle(body).overflowY, getComputedStyle(card.querySelector('.ide-chat-messages') || body).overflowY],
+    }
+  })
+  h.check(name + ' 放大会话占满主内容区，输入区位于底部且无内层滚动',
+    [fit.top, fit.left, fit.right, fit.bottom].every(n => Math.abs(n) <= 2) && fit.composerGap <= 22 &&
+    fit.overflow <= 1 && fit.nestedScroll.every(mode => mode !== 'auto' && mode !== 'scroll'), fit)
+}
+
+async function pasteScreenshot(page, dataUrl) {
+  await page.evaluate(async url => {
+    const blob = await (await fetch(url)).blob()
+    await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
+  }, dataUrl)
+  await page.keyboard.press('Control+V')
+}
+
 ;(async () => {
   const b = await h.launch()
   const { page: p, errs, ctx: pctx } = await h.openPage(b, { viewport: { width: 1440, height: 1000 } })
@@ -321,71 +357,65 @@ const h = require('../lib/harness')
   await p.waitForSelector('.host-tabs .el-tabs__item', { timeout: 15000 })
   await p.waitForTimeout(500)
 
-  // ---- 只填需求即可启动智能开发（必填元数据不完整时建占位项目，由 AI 生成方案）----
-  await p.locator('.ide-top-actions button', { hasText: '配置编程 Agent' }).click()
+  // ---- 会话优先：输入框直接创建项目、保存消息、粘贴多图并启动流水线 ----
+  const targetBtn = p.locator('.ide-top-actions button', { hasText: '配置编程 Agent' })
+  await targetBtn.click()
   const pipeDrawer = p.locator('.el-drawer').filter({ hasText: '配置设备编程 Agent' }).first()
   await pipeDrawer.waitFor({ state: 'visible', timeout: 8000 })
-  await pipeDrawer.locator('.target-item').filter({
-    has: p.locator('.el-form-item__label', { hasText: '目标设备' }),
-  }).first().locator('.el-select__wrapper').click()
+  await pipeDrawer.locator('.target-item').filter({ has: p.locator('.el-form-item__label', { hasText: '目标设备' }) }).first().locator('.el-select__wrapper').click()
   await p.waitForSelector('.el-select-dropdown:visible .el-select-dropdown__item', { timeout: 5000 })
   await p.locator('.el-select-dropdown:visible .el-select-dropdown__item', { hasText: '测试设备' }).first().click()
   await waitDropdownClosed()
-  await p.waitForFunction(() => {
-    const el = document.querySelector('.el-drawer .target-desc')
-    return el && el.innerText.includes('codebuddy')
-  }, null, { timeout: 10000 })
-  await chooseMode(targetItem('工作模式'), 'create')
-  await chooseMode(targetItem('编程权限'), 'acceptEdits')
   await pipeDrawer.locator('.target-drawer-foot button', { hasText: '完成' }).click()
   await pipeDrawer.waitFor({ state: 'hidden', timeout: 6000 })
-  await p.waitForTimeout(300)
-  const longIntent = '实现一个 modbus 数据采集插件。' + '支持配置并校验输入。'.repeat(160)
-  await p.locator('.ide-pipeline textarea').first().fill(longIntent)
-  const provRespP = p.waitForResponse((r) => r.url().endsWith('/api/v1/plugin-ide/projects') &&
-    r.request().method() === 'POST', { timeout: 15000 })
-  await p.locator('.ide-pipeline .ide-ai-actions button', { hasText: '启动智能开发' }).click()
-  const provResp = await provRespP
-  const provJson = await provResp.json().catch(() => ({}))
-  const provId = provJson && provJson.data && provJson.data.id
-  await p.waitForFunction(() => {
-    const btn = [...document.querySelectorAll('.ide-pipeline .ide-ai-actions button')]
-      .find((x) => x.innerText.includes('启动智能开发'))
-    return btn && !btn.classList.contains('is-disabled')
-  }, null, { timeout: 10000 })
-  await p.waitForTimeout(600)
-  const provErrors = await p.locator('.ide-form .el-form-item__error').count()
-  const provStep = await p.locator('.ide-actions').innerText()
-  h.check('只填需求点启动不拦截填表、不跳步、无必填报错',
-    provResp.status() === 200 && provId > 0 && provErrors === 0 && provStep.includes('步骤 1 / 5'),
-    { status: provResp.status(), provId, provErrors, provStep })
-  h.check('自动创建占位草稿项目且 spec 有效',
-    String(provJson && provJson.data && provJson.data.spec && provJson.data.spec.plugin &&
-      provJson.data.spec.plugin.id || '').startsWith('ide-draft-'),
-    JSON.stringify(provJson).slice(0, 260))
-  h.check('流水线启动请求携带需求与目标设备/Agent/模型/工作模式/权限',
-    pipelineStarts.length === 1 &&
-    pipelineStarts[0].url.includes('/projects/' + provId + '/pipeline') &&
-    pipelineStarts[0].body.intent === longIntent &&
-    pipelineStarts[0].body.devid === 'dev1' && pipelineStarts[0].body.agent === 'codebuddy' &&
-    pipelineStarts[0].body.model === 'deepseek-v4.1-flash' &&
-    pipelineStarts[0].body.mode === 'create' &&
-    pipelineStarts[0].body.permission_mode === 'acceptEdits',
-    JSON.stringify(pipelineStarts).slice(0, 400))
-  const pipelineJobText = await p.locator('.pipeline-job').innerText()
-  h.check('启动后展示作业及提交的工作模式与权限',
-    pipelineJobText.includes('#910258') && pipelineJobText.includes('工作模式') &&
-    pipelineJobText.includes('create') && pipelineJobText.includes('编程权限') &&
-    pipelineJobText.includes('acceptEdits'), pipelineJobText)
-  // 清理：重置表单并删除占位项目，避免影响后续用例
-  await p.locator('.ide-top-actions button', { hasText: '新建' }).click()
-  const provConfirm = p.locator('.el-message-box')
-  if (await provConfirm.count()) {
-    await provConfirm.locator('.el-button--primary').click()
-    await p.waitForTimeout(400)
-  }
-  if (provId) await p.request.delete(h.A + '/api/v1/plugin-ide/projects/' + provId)
-  await p.waitForTimeout(300)
+  const intent = '通过会话实现一个日志查看插件'
+  const composer = p.locator('.ide-chat-composer')
+  const chatInput = composer.locator('textarea')
+  await chatInput.fill(intent)
+  await chatInput.focus()
+  const chatScreens = await p.evaluate(() => ['#327bfa', '#168052'].map(color => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 100
+    canvas.height = 60
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = color
+    ctx.fillRect(0, 0, 100, 60)
+    return canvas.toDataURL('image/png')
+  }))
+  for (const url of [...chatScreens, chatScreens[0]]) await pasteScreenshot(p, url)
+  await composer.getByAltText('待发送截图 2').waitFor()
+  h.check('会话粘贴两张不同截图且保留输入文字', (await chatInput.inputValue()) === intent)
+  const projectResp = p.waitForResponse(r => r.url().endsWith('/api/v1/plugin-ide/projects') && r.request().method() === 'POST')
+  const messageResp = p.waitForResponse(r => r.url().includes('/plugin-ide/projects/') && r.url().endsWith('/messages') && r.request().method() === 'POST')
+  const pipelineResp = p.waitForResponse(r => r.url().includes('/plugin-ide/projects/') && r.url().endsWith('/pipeline') && r.request().method() === 'POST')
+  await composer.getByRole('button', { name: '发送并开发' }).click()
+  const projectResponse = await projectResp
+  const messageResponse = await messageResp
+  const pipelineResponse = await pipelineResp
+  h.check('会话首轮自动创建项目', projectResponse.status() === 200 && messageResponse.status() === 200 && pipelineResponse.status() === 200)
+  h.check('会话发送按钮存在且不回退人工表单', await composer.getByRole('button', { name: '发送并开发' }).count() === 1)
+  const message = p.locator('.ide-chat-msg').filter({ hasText: intent })
+  await message.getByAltText('会话截图 2', { exact: true }).waitFor()
+  const savedMessage = (await messageResponse.json()).data
+  h.check('会话只发送两张不同截图，且通过消息 ID 启动开发',
+    messageResponse.request().postDataJSON().images.length === 2 &&
+    pipelineResponse.request().postDataJSON().conversation_message_id === savedMessage.id &&
+    await message.locator('.ide-chat-image').count() === 2)
+  for (const img of await message.locator('.ide-chat-image').all()) await img.evaluate(el => el.decode())
+  await p.locator('.ide-top-actions button', { hasText: '规范与模板检查' }).click()
+  const specDrawer = p.locator('.spec-drawer')
+  await specDrawer.waitFor({ state: 'visible', timeout: 5000 })
+  const specText = await specDrawer.innerText()
+  h.check('人工表单放入规范抽屉', specText.includes('人工填表模式仅用于核对') &&
+    specText.includes('插件 ID') && specText.includes('检查当前规范'), specText.slice(0, 240))
+  await shotIde(p, 'spec-desktop')
+  await specDrawer.locator('.el-drawer__close-btn').click()
+  await specDrawer.waitFor({ state: 'hidden' })
+  const focusBtn = p.locator('.ide-conversation .ide-card-head button', { hasText: '放大会话' })
+  await focusBtn.click()
+  await checkFocusedChat(p, '桌面端')
+  await shotIde(p, 'chat-desktop')
+  await p.locator('.ide-conversation .ide-card-head button', { hasText: '退出放大' }).click()
 
   // ---- 三宿主框架 ----
   const tabCount = await p.locator('.host-tabs .el-tabs__item').count()
@@ -399,7 +429,7 @@ const h = require('../lib/harness')
     h.check('Agent 宿主页签包含: ' + k, hostText.includes(k), hostText.slice(0, 300))
   }
   h.check('同一时刻只显示当前宿主详情', !hostText.includes('rtunnel/plugins/relay/'), hostText.slice(0, 200))
-  const stepsText = await p.locator('.ide-steps').innerText()
+  const stepsText = await specDrawer.locator('.ide-steps').textContent()
   for (const s of ['宿主与元数据', '需求分析', '功能建模 ops', '界面建模', '生成与下载']) {
     h.check('步骤包含: ' + s, stepsText.includes(s), stepsText)
   }
@@ -416,15 +446,37 @@ const h = require('../lib/harness')
   await p.waitForTimeout(400)
   h.check('切回 Agent 页签', (await p.locator('.host-tabs .el-tabs__item.is-active').innerText()).includes('Agent 插件'))
 
+  // 会话与人工表单使用独立测试项目，避免混入会话项目的快照。
+  await p.getByRole('button', { name: '新建', exact: true }).click()
+  await p.locator('.el-message-box__btns .el-button--primary').click()
+  await p.locator('.el-message-box').waitFor({ state: 'hidden' })
+  const chatProjectId = (await projectResponse.json()).data.id
+  const removed = await p.request.delete(h.A + '/api/v1/plugin-ide/projects/' + chatProjectId)
+  if (!removed.ok()) throw new Error('未能清理本次临时会话项目')
+
+  const specActions = specDrawer.locator('.ide-actions')
+  const openSpec = async () => {
+    await p.getByRole('button', { name: '规范与模板检查', exact: true }).click()
+    await specDrawer.waitFor({ state: 'visible' })
+  }
+  const closeSpec = async () => {
+    await specDrawer.locator('.el-drawer__close-btn').click()
+    await specDrawer.waitFor({ state: 'hidden' })
+  }
+  // ---- 备用人工表单：通过规范抽屉进行完整模板校验 ----
+  await p.locator('.ide-top-actions button', { hasText: '规范与模板检查' }).click()
+  await specDrawer.waitFor({ state: 'visible', timeout: 5000 })
+  await p.waitForTimeout(700)
+
   // ---- 步骤 1：必填校验 ----
-  await p.locator('.ide-actions button', { hasText: '下一步' }).click()
+  await specActions.getByRole('button', { name: '下一步' }).click()
   await p.waitForTimeout(700)
   const errorCount = await p.locator('.el-form-item__error').count()
   h.check('必填项校验拦截下一步', errorCount >= 3, errorCount)
-  h.check('校验失败停留在步骤 1', (await p.locator('.ide-actions').innerText()).includes('步骤 1 / 5'),
-    await p.locator('.ide-actions').innerText())
+  h.check('校验失败停留在步骤 1', (await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText()).includes('步骤 1 / 5'),
+    await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText())
 
-  const itemByLabel = (label) => p.locator('.ide-form .el-form-item').filter({
+  const itemByLabel = (label) => specDrawer.locator('.ide-form .el-form-item').filter({
     has: p.locator('.el-form-item__label', { hasText: label }),
   }).first()
   const choose = async (sel, text) => {
@@ -442,54 +494,54 @@ const h = require('../lib/harness')
   await itemByLabel('显示名称').locator('input').fill('UI 演示插件')
   await itemByLabel('插件描述').locator('textarea').fill('由 UI 用例创建的演示插件')
   await p.waitForTimeout(200)
-  await p.locator('.ide-actions button', { hasText: '下一步' }).click()
+  await specActions.getByRole('button', { name: '下一步' }).click()
   await p.waitForTimeout(700)
-  h.check('metadata 通过进入步骤 2', (await p.locator('.ide-actions').innerText()).includes('步骤 2 / 5'),
-    await p.locator('.ide-actions').innerText())
+  h.check('metadata 通过进入步骤 2', (await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText()).includes('步骤 2 / 5'),
+    await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText())
 
   // ---- 步骤 2：需求分析 ----
-  await p.locator('.ide-section', { hasText: '需求分析' }).waitFor({ timeout: 5000 })
-  await p.locator('.ide-form .el-form-item', { hasText: '需求背景' }).locator('textarea').fill('设备侧需要一个可验证的演示插件')
-  await p.locator('.ide-form .el-form-item', { hasText: '目标' }).first().locator('textarea').fill('读取演示条目并展示概览')
-  await p.locator('.ide-form .el-form-item', { hasText: '使用角色' }).locator('input').fill('设备管理员')
-  await p.locator('.ide-actions button', { hasText: '下一步' }).click()
+  await specDrawer.locator('.ide-section', { hasText: '需求分析' }).waitFor({ timeout: 5000 })
+  await specDrawer.locator('.ide-form .el-form-item', { hasText: '需求背景' }).locator('textarea').fill('设备侧需要一个可验证的演示插件')
+  await specDrawer.locator('.ide-form .el-form-item', { hasText: '目标' }).first().locator('textarea').fill('读取演示条目并展示概览')
+  await specDrawer.locator('.ide-form .el-form-item', { hasText: '使用角色' }).locator('input').fill('设备管理员')
+  await specActions.getByRole('button', { name: '下一步' }).click()
   await p.waitForTimeout(500)
-  h.check('进入步骤 3 功能建模', (await p.locator('.ide-actions').innerText()).includes('步骤 3 / 5'),
-    await p.locator('.ide-actions').innerText())
+  h.check('进入步骤 3 功能建模', (await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText()).includes('步骤 3 / 5'),
+    await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText())
 
   // ---- 步骤 3：ops 建模 ----
-  h.check('默认有 1 个操作', (await p.locator('.op-card').count()) === 1, await p.locator('.op-card').count())
-  await p.locator('button', { hasText: '添加操作' }).click()
+  h.check('默认有 1 个操作', (await specDrawer.locator('.op-card').count()) === 1, await specDrawer.locator('.op-card').count())
+  await specDrawer.locator('button', { hasText: '添加操作' }).click()
   await p.waitForTimeout(300)
-  h.check('添加操作后 2 个', (await p.locator('.op-card').count()) === 2, await p.locator('.op-card').count())
-  await p.locator('.op-card').nth(1).locator('button', { hasText: '删除' }).first().click()
+  h.check('添加操作后 2 个', (await specDrawer.locator('.op-card').count()) === 2, await specDrawer.locator('.op-card').count())
+  await specDrawer.locator('.op-card').nth(1).locator('button', { hasText: '删除' }).first().click()
   await p.waitForTimeout(300)
-  h.check('删除操作后回到 1 个', (await p.locator('.op-card').count()) === 1, await p.locator('.op-card').count())
+  h.check('删除操作后回到 1 个', (await specDrawer.locator('.op-card').count()) === 1, await specDrawer.locator('.op-card').count())
   // 给第一个操作添加参数并填写
-  await p.locator('.op-card').first().locator('button', { hasText: '添加参数' }).click()
+  await specDrawer.locator('.op-card').first().locator('button', { hasText: '添加参数' }).click()
   await p.waitForTimeout(300)
-  const prow = p.locator('.op-card').first().locator('.sub-row').first()
+  const prow = specDrawer.locator('.op-card').first().locator('.sub-row').first()
   await prow.locator('input[placeholder="参数名"]').fill('limit')
   await prow.locator('input[placeholder="参数说明"]').fill('最多返回条数')
   // 再见一个写操作，验证写操作与表单卡片绑定（警告应消失）
-  await p.locator('button', { hasText: '添加操作' }).click()
+  await specDrawer.locator('button', { hasText: '添加操作' }).click()
   await p.waitForTimeout(300)
-  const op2 = p.locator('.op-card').nth(1)
+  const op2 = specDrawer.locator('.op-card').nth(1)
   await op2.locator('input[placeholder^="list_items"]').fill('do_thing')
   await op2.locator('.el-form-item', { hasText: '显示标题' }).locator('input').fill('执行写入')
   await op2.locator('.el-form-item', { hasText: '写操作' }).locator('.el-switch').click()
   await p.waitForTimeout(200)
-  await p.locator('.ide-actions button', { hasText: '下一步' }).click()
+  await specActions.getByRole('button', { name: '下一步' }).click()
   await p.waitForTimeout(500)
-  h.check('进入步骤 4 界面建模', (await p.locator('.ide-actions').innerText()).includes('步骤 4 / 5'),
-    await p.locator('.ide-actions').innerText())
+  h.check('进入步骤 4 界面建模', (await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText()).includes('步骤 4 / 5'),
+    await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText())
 
   // ---- 步骤 4：界面卡片 ----
-  h.check('默认有 1 张卡片', (await p.locator('.op-card').count()) === 1, await p.locator('.op-card').count())
-  await p.locator('button', { hasText: '添加卡片' }).click()
+  h.check('默认有 1 张卡片', (await specDrawer.locator('.op-card').count()) === 1, await specDrawer.locator('.op-card').count())
+  await specDrawer.locator('button', { hasText: '添加卡片' }).click()
   await p.waitForTimeout(300)
-  h.check('添加卡片后 2 张', (await p.locator('.op-card').count()) === 2, await p.locator('.op-card').count())
-  const card2 = p.locator('.op-card').nth(1)
+  h.check('添加卡片后 2 张', (await specDrawer.locator('.op-card').count()) === 2, await specDrawer.locator('.op-card').count())
+  const card2 = specDrawer.locator('.op-card').nth(1)
   await cItem(card2, '卡片类型').locator('.el-select').click()
   await p.waitForTimeout(400)
   await p.locator('.el-select-dropdown__item:visible', { hasText: '表单' }).first().click()
@@ -508,9 +560,9 @@ const h = require('../lib/harness')
   await cItem(card2, '不随页面刷新（no_refresh）').locator('.el-switch').click()
   await p.waitForTimeout(200)
   // 新增表格卡片，验证行选择、空数据文案、列宽/阈值与标签
-  await p.locator('button', { hasText: '添加卡片' }).click()
+  await specDrawer.locator('button', { hasText: '添加卡片' }).click()
   await p.waitForTimeout(300)
-  const card3 = p.locator('.op-card').nth(2)
+  const card3 = specDrawer.locator('.op-card').nth(2)
   await cItem(card3, '卡片类型').locator('.el-select').click()
   await p.waitForTimeout(400)
   const typeOpts = (await p.locator('.el-select-dropdown__item:visible').allInnerTexts()).join('|')
@@ -539,9 +591,9 @@ const h = require('../lib/harness')
   await colNums.nth(2).locator('input').fill('80')
   await colNums.nth(3).locator('input').fill('90')
   // 文件管理卡片：不绑定 op，用表格 select_key 联动
-  await p.locator('button', { hasText: '添加卡片' }).click()
+  await specDrawer.locator('button', { hasText: '添加卡片' }).click()
   await p.waitForTimeout(300)
-  const card4 = p.locator('.op-card').nth(3)
+  const card4 = specDrawer.locator('.op-card').nth(3)
   await choose(cItem(card4, '卡片类型').locator('.el-select'), '文件管理')
   await cItem(card4, '卡片 ID').locator('input').fill('files-fs')
   await cItem(card4, '标题').locator('input').fill('文件管理')
@@ -549,9 +601,9 @@ const h = require('../lib/harness')
   h.check('文件管理卡片提示复用宿主 FileManagerCard',
     (await card4.innerText()).includes('FileManagerCard'))
   // 控制台卡片：绑定 load/submit 与输出路径
-  await p.locator('button', { hasText: '添加卡片' }).click()
+  await specDrawer.locator('button', { hasText: '添加卡片' }).click()
   await p.waitForTimeout(300)
-  const card5 = p.locator('.op-card').nth(4)
+  const card5 = specDrawer.locator('.op-card').nth(4)
   await choose(cItem(card5, '卡片类型').locator('.el-select'), '控制台')
   await cItem(card5, '卡片 ID').locator('input').fill('diag-con')
   await cItem(card5, '标题').locator('input').fill('诊断控制台')
@@ -561,27 +613,27 @@ const h = require('../lib/harness')
   await cItem(card5, '结果标题').locator('input').fill('输出')
   await cItem(card5, '空输出文案').locator('input').fill('暂无输出')
   await h.shot(p, 'plugin-ide-step4')
-  await p.locator('.ide-actions button', { hasText: '下一步' }).click()
+  await specActions.getByRole('button', { name: '下一步' }).click()
   await p.waitForTimeout(500)
-  h.check('进入步骤 5 生成与下载', (await p.locator('.ide-actions').innerText()).includes('步骤 5 / 5'),
-    await p.locator('.ide-actions').innerText())
+  h.check('进入步骤 5 生成与下载', (await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText()).includes('步骤 5 / 5'),
+    await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText())
   h.check('未保存时显示下载提示', (await p.locator('.ide-download-hint').count()) === 1)
 
   // ---- 步骤 5：实现源码（载入骨架 / 手写实现覆盖 cpp） ----
-  const srcSec = p.locator('.ide-section', { hasText: '实现源码（可选）' })
+  const srcSec = specDrawer.locator('.ide-section', { hasText: '实现源码（可选）' })
   await srcSec.locator('button', { hasText: '载入当前骨架' }).click()
   await p.waitForFunction(() => {
     const ta = document.querySelector('.ide-source-edit textarea')
     return ta && ta.value.includes('rt_plugin_entry')
   }, { timeout: 15000 })
-  const skel = await p.locator('.ide-source-edit textarea').inputValue()
+  const skel = await specDrawer.locator('.ide-source-edit textarea').inputValue()
   h.check('载入当前骨架生成 ABI3 源码', skel.includes('rt_plugin_entry') && skel.includes('RT_PLUGIN_INVOKE') &&
     skel.includes('list_items'), skel.slice(0, 120))
   const CUSTOM_SRC = '#include "rt_plugin.h"\nextern "C" int rt_plugin_entry(const rt_plugin_api* a) { (void)a; return 0; }\nRT_PLUGIN_INVOKE(runPlugin, "custom failure")\n'
-  await p.locator('.ide-source-edit textarea').fill(CUSTOM_SRC)
+  await specDrawer.locator('.ide-source-edit textarea').fill(CUSTOM_SRC)
   h.check('实现源码字符计数显示', (await srcSec.innerText()).includes('已填写 ' + CUSTOM_SRC.length + ' 字符'),
     await srcSec.innerText())
-  await p.locator('.ide-actions button', { hasText: '生成预览' }).click()
+  await p.locator('.ide-actions').last().locator('button', { hasText: '生成预览' }).click()
   await p.waitForSelector('.preview-desc', { timeout: 15000 })
   await p.waitForTimeout(500)
   const prevText = await p.locator('.plugin-ide').innerText()
@@ -619,6 +671,8 @@ const h = require('../lib/harness')
   await h.shot(p, 'plugin-ide-step5')
 
   // ---- 保存草稿 + 下载触发 ----
+  await specDrawer.locator('.el-drawer__close-btn').click()
+  await specDrawer.waitFor({ state: 'hidden', timeout: 6000 })
   await p.locator('.ide-top-actions button', { hasText: '保存草稿' }).click()
   await p.waitForSelector('.el-message--success:has-text("草稿已保存")', { timeout: 12000 })
   const msg = await p.locator('.el-message', { hasText: '草稿已保存' }).last().innerText()
@@ -630,9 +684,12 @@ const h = require('../lib/harness')
   p.context().on('request', (req) => {
     if (/\/api\/v1\/plugin-ide\/projects\/\d+\/download$/.test(req.url())) dlUrl = req.url()
   })
-  await p.locator('.ide-actions button', { hasText: '下载项目包' }).click()
+  await openSpec()
+  await specActions.getByRole('button', { name: '下载项目包' }).click()
   await p.waitForTimeout(1200)
   h.check('下载按钮触发项目包请求', /\/download$/.test(dlUrl), dlUrl)
+
+  await closeSpec()
 
   // ---- 我的项目抽屉 ----
   await p.locator('.ide-top-actions button', { hasText: '我的项目' }).click()
@@ -647,23 +704,24 @@ const h = require('../lib/harness')
   // 载入项目
   await rows.first().locator('button', { hasText: '载入' }).click()
   await p.waitForTimeout(900)
+  await openSpec()
   const loadedName = await itemByLabel('项目名称（草稿名）').locator('input').inputValue()
   const loadedId = await itemByLabel('插件 ID').locator('input').inputValue()
   h.check('载入项目回填项目名', loadedName === 'UI 端到端演示', loadedName)
   h.check('载入项目回填插件 ID', loadedId === 'ui-demo', loadedId)
-  await p.locator('.ide-steps .step-link', { hasText: '界面建模' }).click()
+  await specDrawer.locator('.ide-steps .step-link', { hasText: '界面建模' }).click()
   await p.waitForTimeout(500)
-  const loadedTbl = p.locator('.op-card').nth(2)
+  const loadedTbl = specDrawer.locator('.op-card').nth(2)
   h.check('载入项目回填表格行选择/列配置',
     (await loadedTbl.locator('.el-form-item', { hasText: '行唯一键（select_key）' }).locator('input').inputValue()) === 'name' &&
     (await loadedTbl.locator('.col-num').nth(1).locator('input').inputValue()) === '160',
     await loadedTbl.innerText().then((x) => x.slice(0, 200)))
-  const loadedFs = p.locator('.op-card').nth(3)
+  const loadedFs = specDrawer.locator('.op-card').nth(3)
   h.check('载入项目回填 fs 卡片',
     (await loadedFs.locator('.el-form-item', { hasText: '路径来源字段（path_from_sel）' }).locator('input').inputValue()) === 'name')
-  await p.locator('.ide-steps .step-link', { hasText: '生成与下载' }).click()
+  await specDrawer.locator('.ide-steps .step-link', { hasText: '生成与下载' }).click()
   await p.waitForTimeout(500)
-  h.check('载入项目回填实现源码', (await p.locator('.ide-source-edit textarea').inputValue()) === CUSTOM_SRC)
+  h.check('载入项目回填实现源码', (await specDrawer.locator('.ide-source-edit textarea').inputValue()) === CUSTOM_SRC)
   // ---- 开发历史：编辑自动记录、保存/下载/分析/更新事件、详情 diff ----
   const histPosts = []
   p.context().on('request', (req) => {
@@ -671,7 +729,7 @@ const h = require('../lib/harness')
       try { histPosts.push(req.postDataJSON()) } catch (e) { histPosts.push({}) }
     }
   })
-  await p.locator('.ide-steps .step-link', { hasText: '宿主与元数据' }).click()
+  await specDrawer.locator('.ide-steps .step-link', { hasText: '宿主与元数据' }).click()
   await p.waitForTimeout(400)
   await itemByLabel('插件描述').locator('textarea').fill('历史编辑描述')
   await p.waitForTimeout(1900)
@@ -679,11 +737,12 @@ const h = require('../lib/harness')
     x.spec && x.spec.plugin && x.spec.plugin.description === '历史编辑描述'))
   h.check('表单编辑自动记录 ui.edit 事件（含快照）', editEv, JSON.stringify(histPosts).slice(0, 240))
   const analyzeResp = p.waitForResponse((r) => r.url().includes('/api/v1/plugin-ide/analyze') && r.request().method() === 'POST' && r.status() === 200, { timeout: 15000 })
-  await p.locator('.ide-actions button', { hasText: '生成预览' }).click()
+  await p.locator('.ide-actions').last().locator('button', { hasText: '生成预览' }).click()
   await analyzeResp
   await p.waitForTimeout(800)
   const anEv = histPosts.some((b) => (b.items || [b]).some((x) => x.kind === 'project.analyze'))
   h.check('生成预览记录 project.analyze 事件', anEv, JSON.stringify(histPosts).slice(0, 240))
+  await closeSpec()
   await p.locator('.ide-top-actions button', { hasText: '保存草稿' }).click()
   await p.waitForTimeout(1200)
   const histBtn = p.locator('.ide-top-actions button', { hasText: '开发历史' })
@@ -719,21 +778,21 @@ const h = require('../lib/harness')
   let bannerText = await p.locator('.ide-replay-banner').innerText()
   h.check('从头回放从第 1 步开始并进入只读回放态',
     /第 1 \/ \d+ 步/.test(bannerText) && (await p.locator('.plugin-ide.replaying').count()) === 1,
-    (bannerText.slice(0, 160), await p.locator('.ide-actions').innerText()))
+    (bannerText.slice(0, 160), await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText()))
   h.check('回放初始步骤与表单跟随创建快照',
-    (await p.locator('.ide-actions').innerText()).includes('步骤 1 / 5') &&
+    (await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText()).includes('步骤 1 / 5') &&
     (await itemByLabel('插件描述').locator('textarea').inputValue()) === '由 UI 用例创建的演示插件',
-    await p.locator('.ide-actions').innerText())
+    await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText())
   await p.locator('.hist-replay-bar button', { hasText: '下一步' }).click()
   await p.waitForTimeout(500)
   bannerText = await p.locator('.ide-replay-banner').innerText()
   h.check('回放到下载事件跳到第 5 步', /第 2 \/ \d+ 步/.test(bannerText) &&
-    (await p.locator('.ide-actions').innerText()).includes('步骤 5 / 5'),
-    (bannerText.slice(0, 120), await p.locator('.ide-actions').innerText()))
+    (await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText()).includes('步骤 5 / 5'),
+    (bannerText.slice(0, 120), await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText()))
   await p.locator('.hist-replay-bar button', { hasText: '上一步' }).click()
   await p.waitForTimeout(500)
-  h.check('回放上一步回到第 1 步', (await p.locator('.ide-actions').innerText()).includes('步骤 1 / 5'),
-    await p.locator('.ide-actions').innerText())
+  h.check('回放上一步回到第 1 步', (await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText()).includes('步骤 1 / 5'),
+    await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText())
   await p.keyboard.press('Escape')
   await p.waitForSelector('.hist-wrap', { state: 'hidden', timeout: 6000 })
   h.check('关闭历史抽屉保留回放横幅', (await p.locator('.ide-replay-banner').count()) === 1 &&
@@ -744,7 +803,7 @@ const h = require('../lib/harness')
   await p.waitForTimeout(500)
   bannerText = await p.locator('.ide-replay-banner').innerText()
   h.check('横幅下一步回放到编辑事件并回填表单',
-    /第 3 \/ \d+ 步/.test(bannerText) && (await p.locator('.ide-actions').innerText()).includes('步骤 1 / 5') &&
+    /第 3 \/ \d+ 步/.test(bannerText) && (await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText()).includes('步骤 1 / 5') &&
     (await itemByLabel('插件描述').locator('textarea').inputValue()) === '历史编辑描述',
     (bannerText.slice(0, 160), await itemByLabel('插件描述').locator('textarea').inputValue()))
   await h.shot(p, 'plugin-ide-replay')
@@ -777,14 +836,15 @@ const h = require('../lib/harness')
   await p.waitForSelector('.el-message--success:has-text("已载入第 2 步方案到表单")', { timeout: 8000 })
   await p.keyboard.press('Escape')
   await p.waitForSelector('.hist-wrap', { state: 'hidden', timeout: 6000 })
-  await p.waitForTimeout(300)
-  h.check('载入此步恢复对应步骤', (await p.locator('.ide-actions').innerText()).includes('步骤 5 / 5'),
-    await p.locator('.ide-actions').innerText())
-  await p.locator('.ide-steps .step-link', { hasText: '宿主与元数据' }).click()
+  await openSpec()
+  h.check('载入此步恢复对应步骤', (await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText()).includes('步骤 5 / 5'),
+    await p.locator('.ide-actions').filter({ hasText: /步骤/ }).last().innerText())
+  await specDrawer.locator('.ide-steps .step-link', { hasText: '宿主与元数据' }).click()
   await p.waitForTimeout(400)
   h.check('载入此步恢复前置快照内容',
     (await itemByLabel('插件描述').locator('textarea').inputValue()) === '由 UI 用例创建的演示插件',
     await itemByLabel('插件描述').locator('textarea').inputValue())
+  await closeSpec()
   await p.locator('.ide-top-actions button', { hasText: '我的项目' }).click()
   await p.locator('.el-drawer .proj-table .el-table__row').first().getByRole('button', { name: '载入', exact: true }).click()
   const reviseButton = pipelineCard.getByRole('button', { name: '续开发当前源码' })
@@ -861,15 +921,17 @@ const h = require('../lib/harness')
   await p.waitForTimeout(900)
   const navWarn = (await p.locator('.el-message').allInnerTexts()).join(' | ')
   h.check('载入多页签项目提示只编辑单页签', /当前表单只编辑单页签/.test(navWarn), navWarn)
-  await p.locator('.ide-steps .step-link', { hasText: '界面建模' }).click()
+  await openSpec()
+  await specDrawer.locator('.ide-steps .step-link', { hasText: '界面建模' }).click()
   await p.waitForTimeout(400)
-  h.check('多页签卡片扁平合并到表单', (await p.locator('.op-card').count()) === 2,
-    await p.locator('.op-card').count())
+  h.check('多页签卡片扁平合并到表单', (await specDrawer.locator('.op-card').count()) === 2,
+    await specDrawer.locator('.op-card').count())
   await p.setViewportSize({ width: 390, height: 844 })
   await p.waitForTimeout(500)
   const mStep = await p.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }))
   h.check('手机端卡片表单无横向溢出', mStep.sw <= mStep.iw + 1, mStep)
   await h.shot(p, 'plugin-ide-mobile-step4')
+  await closeSpec()
   const multiTabWarning = p.locator('.el-message', { hasText: '当前表单只编辑单页签' })
   await multiTabWarning.first().waitFor({ state: 'hidden' })
   await p.locator('.ide-top-actions button', { hasText: '开发历史' }).click()
@@ -888,6 +950,16 @@ const h = require('../lib/harness')
   await m.goto(h.A + '/#/plugins?view=develop&sub=ide')
   await m.waitForSelector('.host-tabs .el-tabs__item', { timeout: 20000 })
   await m.waitForTimeout(600)
+  await m.locator('.ide-conversation').getByRole('button', { name: '放大会话' }).click()
+  await checkFocusedChat(m, '手机端')
+  await shotIde(m, 'chat-mobile')
+  await m.getByRole('button', { name: '退出放大' }).click()
+  await m.getByRole('button', { name: '规范与模板检查', exact: true }).click()
+  const mobileSpec = m.locator('.spec-drawer')
+  await mobileSpec.getByRole('button', { name: '下一步' }).waitFor()
+  await shotIde(m, 'spec-mobile')
+  await mobileSpec.locator('.el-drawer__close-btn').click()
+  await mobileSpec.waitFor({ state: 'hidden' })
   const mw = await m.evaluate(() => {
     const pane = document.querySelector('.host-tabs .el-tab-pane:not([style*="display: none"])')
     const row = pane && pane.querySelector('.host-desc .el-descriptions__table tr')
@@ -1104,22 +1176,14 @@ const h = require('../lib/harness')
       ctx.fillText('no refresh', 18, 122)
       return canvas.toDataURL('image/png')
     })
-    async function pasteScreenshot(dataUrl) {
-      await page.evaluate(async (url) => {
-        const response = await fetch(url)
-        const blob = await response.blob()
-        await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
-      }, dataUrl)
-      await page.keyboard.press('Control+V')
-    }
-    await pasteScreenshot(review.attachments[0].url)
+    await pasteScreenshot(page, review.attachments[0].url)
     const firstPreview = composer.getByAltText('待提交的问题截图 1')
     await firstPreview.waitFor({ timeout: 5000 })
-    await pasteScreenshot(secondScreenshot)
+    await pasteScreenshot(page, secondScreenshot)
     const secondPreview = composer.getByAltText('待提交的问题截图 2')
     await secondPreview.waitFor({ timeout: 5000 })
     h.check(size + ' 两张不同截图同时保留', await composer.locator('.rev-composer-image').count() === 2)
-    await pasteScreenshot(review.attachments[0].url)
+    await pasteScreenshot(page, review.attachments[0].url)
     await page.getByText('这张截图已添加', { exact: true }).waitFor()
     h.check(size + ' 重复截图不会新增或替换', await composer.locator('.rev-composer-image').count() === 2 &&
       await composer.getByAltText('待提交的问题截图 1').count() === 1 &&

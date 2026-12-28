@@ -8,6 +8,7 @@
 #include "sqlite3.h"
 
 #include <cstdlib>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -548,6 +549,160 @@ bool AdminDb::pluginIdeEventAppend(long long project_id, const std::string& acto
             {"has_snapshot", has_snapshot}, {"snapshot_hash", hash}, {"dedup", false}};
     json_out = ev.dump(-1, ' ', false, json::error_handler_t::replace);
     return true;
+}
+
+
+bool AdminDb::pluginIdeMessageList(long long project_id, int page, int page_size, bool latest_first, std::string& json_out) {
+    if (page < 1) page = 1;
+    if (page_size < 1) page_size = 100;
+    if (page_size > 500) page_size = 500;
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    long long total = 0;
+    if (sqlite3_prepare_v2(db_, "SELECT COUNT(*) FROM plugin_ide_messages WHERE project_id=?", -1, &st, nullptr) != SQLITE_OK)
+        return false;
+    sqlite3_bind_int64(st, 1, project_id);
+    if (sqlite3_step(st) == SQLITE_ROW) total = sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    const std::string sql = std::string("SELECT id,ts_ms,actor_id,role,source,kind,text,meta_json FROM plugin_ide_messages WHERE project_id=? ORDER BY id ") +
+        (latest_first ? "DESC" : "ASC") + " LIMIT ? OFFSET ?";
+    if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK)
+        return false;
+    sqlite3_bind_int64(st, 1, project_id);
+    sqlite3_bind_int(st, 2, page_size);
+    sqlite3_bind_int64(st, 3, (page - 1LL) * page_size);
+    json items = json::array();
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        const long long mid = sqlite3_column_int64(st, 0);
+        json meta = json::parse(colText(st, 7), nullptr, false);
+        if (!meta.is_object()) meta = json::object();
+        json item{{"id", mid}, {"project_id", project_id}, {"ts_ms", (long long)sqlite3_column_int64(st, 1)},
+                  {"actor_id", (long long)sqlite3_column_int64(st, 2)}, {"role", colText(st, 3)},
+                  {"source", colText(st, 4)}, {"kind", colText(st, 5)}, {"text", colText(st, 6)}, {"meta", meta},
+                  {"attachments", json::array()}};
+        sqlite3_stmt* at = nullptr;
+        if (sqlite3_prepare_v2(db_, "SELECT id,position,mime,width,height,sha256,annotations_json FROM plugin_ide_message_attachments WHERE message_id=? ORDER BY position ASC", -1, &at, nullptr) == SQLITE_OK) {
+            sqlite3_bind_int64(at, 1, mid);
+            while (sqlite3_step(at) == SQLITE_ROW) {
+                json annotations = json::parse(colText(at, 6), nullptr, false);
+                if (!annotations.is_array()) annotations = json::array();
+                item["attachments"].push_back(json{{"id", (long long)sqlite3_column_int64(at, 0)},
+                    {"position", sqlite3_column_int(at, 1)}, {"mime", colText(at, 2)},
+                    {"width", sqlite3_column_int(at, 3)}, {"height", sqlite3_column_int(at, 4)},
+                    {"sha256", colText(at, 5)}, {"annotations", annotations}});
+            }
+            sqlite3_finalize(at);
+        }
+        items.push_back(std::move(item));
+    }
+    sqlite3_finalize(st);
+    json_out = json{{"items", items}, {"total", total}, {"page", page}, {"page_size", page_size}}.dump();
+    return true;
+}
+
+bool AdminDb::pluginIdeMessageAppend(long long project_id, long long actor_id, const std::string& role,
+                                     const std::string& source, const std::string& kind,
+                                     const std::string& text, const json& meta,
+                                     const std::vector<ReviewImage>* images, std::string& json_out,
+                                     std::string& err) {
+    if (project_id <= 0 || (role != "user" && role != "assistant" && role != "system")) { err = "会话消息参数不合法"; return false; }
+    if (text.size() > 64 * 1024 || meta.dump().size() > 128 * 1024) { err = "会话消息过大"; return false; }
+    const std::vector<ReviewImage> empty;
+    const auto& in = images ? *images : empty;
+    if (in.size() > kReviewImageCount) { err = "会话最多添加 6 张截图"; return false; }
+    size_t total = 0;
+    std::vector<const ReviewImage*> unique;
+    std::set<std::string> seen;
+    for (const auto& image : in) {
+        if (image.bytes.empty() || image.bytes.size() > kReviewImageBytes) { err = "截图内容不合法或超过 8 MiB"; return false; }
+        total += image.bytes.size();
+        if (total > kReviewTotalBytes) { err = "截图总大小不能超过 16 MiB"; return false; }
+        const std::string sha = rtutil::sha256Hex(image.bytes);
+        if (seen.insert(sha).second) unique.push_back(&image);
+    }
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT 1 FROM plugin_ide_projects WHERE id=?", -1, &st, nullptr) != SQLITE_OK) { err = "查询 IDE 项目失败"; return false; }
+    sqlite3_bind_int64(st, 1, project_id);
+    const bool exists = sqlite3_step(st) == SQLITE_ROW;
+    sqlite3_finalize(st);
+    if (!exists) { err = "项目不存在"; return false; }
+    if (sqlite3_exec(db_, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) != SQLITE_OK) { err = "写入会话失败"; return false; }
+    auto rollback = [&]() { sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr); return false; };
+    const long long now = nowMs();
+    if (sqlite3_prepare_v2(db_, "INSERT INTO plugin_ide_messages(project_id,ts_ms,actor_id,role,source,kind,text,meta_json) VALUES(?,?,?,?,?,?,?,?)", -1, &st, nullptr) != SQLITE_OK) { err = "创建会话消息失败"; return rollback(); }
+    sqlite3_bind_int64(st, 1, project_id); sqlite3_bind_int64(st, 2, now); sqlite3_bind_int64(st, 3, actor_id);
+    sqlite3_bind_text(st, 4, role.c_str(), -1, SQLITE_TRANSIENT); sqlite3_bind_text(st, 5, source.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(st, 6, kind.c_str(), -1, SQLITE_TRANSIENT); sqlite3_bind_text(st, 7, text.c_str(), -1, SQLITE_TRANSIENT);
+    const std::string meta_text = meta.is_object() ? meta.dump(-1, ' ', false, json::error_handler_t::replace) : "{}";
+    sqlite3_bind_text(st, 8, meta_text.c_str(), -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(st) != SQLITE_DONE) { sqlite3_finalize(st); err = "创建会话消息失败"; return rollback(); }
+    sqlite3_finalize(st);
+    const long long message_id = sqlite3_last_insert_rowid(db_);
+    int position = 0;
+    json attachments = json::array();
+    for (const auto* image : unique) {
+        const std::string sha = rtutil::sha256Hex(image->bytes);
+        const std::string annotations = image->annotations.is_array() ? image->annotations.dump() : "[]";
+        if (sqlite3_prepare_v2(db_, "INSERT INTO plugin_ide_message_attachments(message_id,position,mime,width,height,sha256,annotations_json,image) VALUES(?,?,?,?,?,?,?,?)", -1, &st, nullptr) != SQLITE_OK) { err = "保存会话截图失败"; return rollback(); }
+        sqlite3_bind_int64(st, 1, message_id); sqlite3_bind_int(st, 2, position); sqlite3_bind_text(st, 3, image->mime.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int(st, 4, image->width); sqlite3_bind_int(st, 5, image->height); sqlite3_bind_text(st, 6, sha.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(st, 7, annotations.c_str(), -1, SQLITE_TRANSIENT); sqlite3_bind_blob(st, 8, image->bytes.data(), (int)image->bytes.size(), SQLITE_TRANSIENT);
+        if (sqlite3_step(st) != SQLITE_DONE) { sqlite3_finalize(st); err = "保存会话截图失败"; return rollback(); }
+        sqlite3_finalize(st);
+        attachments.push_back(json{{"id", sqlite3_last_insert_rowid(db_)}, {"position", position}, {"mime", image->mime}, {"width", image->width}, {"height", image->height}, {"sha256", sha}, {"annotations", image->annotations.is_array() ? image->annotations : json::array()}});
+        ++position;
+    }
+    if (sqlite3_exec(db_, "COMMIT", nullptr, nullptr, nullptr) != SQLITE_OK) { err = "提交会话消息失败"; return rollback(); }
+    json_out = json{{"id", message_id}, {"project_id", project_id}, {"ts_ms", now}, {"actor_id", actor_id},
+                    {"role", role}, {"source", source}, {"kind", kind}, {"text", text},
+                    {"meta", meta.is_object() ? meta : json::object()}, {"attachments", attachments}}.dump();
+    return true;
+}
+
+bool AdminDb::pluginIdeMessageImages(long long project_id, long long message_id, long long actor_id,
+                                     const char* source, bool read_bytes, std::vector<ReviewImage>& images) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    const std::string sql = std::string("SELECT a.id,a.mime,a.annotations_json,") + (read_bytes ? "a.image" : "NULL") +
+        " FROM plugin_ide_messages m LEFT JOIN plugin_ide_message_attachments a ON a.message_id=m.id"
+        " WHERE m.project_id=? AND m.id=? AND m.actor_id=? AND m.role='user' AND m.source=? ORDER BY a.position";
+    if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(st, 1, project_id);
+    sqlite3_bind_int64(st, 2, message_id);
+    sqlite3_bind_int64(st, 3, actor_id);
+    sqlite3_bind_text(st, 4, source, -1, SQLITE_STATIC);
+    images.clear();
+    bool found = false;
+    int rc;
+    while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
+        found = true;
+        if (sqlite3_column_type(st, 0) == SQLITE_NULL) continue;
+        ReviewImage image;
+        image.id = sqlite3_column_int64(st, 0);
+        image.mime = colText(st, 1);
+        image.annotations = json::parse(colText(st, 2), nullptr, false);
+        if (read_bytes && sqlite3_column_bytes(st, 3) > 0)
+            image.bytes.assign(static_cast<const char*>(sqlite3_column_blob(st, 3)), sqlite3_column_bytes(st, 3));
+        images.push_back(std::move(image));
+    }
+    sqlite3_finalize(st);
+    return found && rc == SQLITE_DONE;
+}
+
+bool AdminDb::pluginIdeMessageAttachmentGet(long long project_id, long long message_id, long long attachment_id,
+                                            long long viewer_user_id, bool manager, std::string& mime,
+                                            std::string& bytes) {
+    std::lock_guard<std::mutex> lk(mu_);
+    sqlite3_stmt* st = nullptr;
+    if (sqlite3_prepare_v2(db_, "SELECT p.owner_user_id,a.mime,a.image FROM plugin_ide_projects p JOIN plugin_ide_messages m ON m.project_id=p.id JOIN plugin_ide_message_attachments a ON a.message_id=m.id WHERE p.id=? AND m.id=? AND a.id=?", -1, &st, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(st, 1, project_id); sqlite3_bind_int64(st, 2, message_id); sqlite3_bind_int64(st, 3, attachment_id);
+    if (sqlite3_step(st) != SQLITE_ROW) { sqlite3_finalize(st); return false; }
+    const long long owner = sqlite3_column_int64(st, 0);
+    if (!manager && owner != viewer_user_id) { sqlite3_finalize(st); return false; }
+    const char* m = (const char*)sqlite3_column_text(st, 1); const void* blob = sqlite3_column_blob(st, 2); const int n = sqlite3_column_bytes(st, 2);
+    mime = m ? m : ""; bytes.assign(blob ? (const char*)blob : "", blob ? n : 0);
+    sqlite3_finalize(st); return !mime.empty() && !bytes.empty();
 }
 
 bool AdminDb::pluginIdeEventCount(long long project_id, long long& out) {

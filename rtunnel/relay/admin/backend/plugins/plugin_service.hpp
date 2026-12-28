@@ -3,6 +3,7 @@
 #pragma once
 
 #include "core/admin_types.hpp"
+#include "core/admin_db.hpp"
 #include "plugins/plugin_meta.hpp"
 #include "plugins/plugin_rank.hpp"
 #include "plugins/plugin_repo.hpp"
@@ -17,6 +18,10 @@ std::string pluginKey(const std::string& kind, const std::string& id);
 std::string versionKey(const std::string& kind, const std::string& id, const std::string& version,
                        const std::string& arch);
 std::string utcDayOffset(int offset_days);
+bool imageMeta(const std::string& body, const std::string& mime, int& width, int& height);
+bool validReviewAnnotations(const nlohmann::json& annotations);
+void appendVisionImage(nlohmann::json& parts, size_t number, const nlohmann::json& evidence,
+                       const AdminDb::ReviewImage& image);
 
 struct Win {
     long long installs_7d = 0;

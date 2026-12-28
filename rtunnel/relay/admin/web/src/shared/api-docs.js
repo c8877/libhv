@@ -2969,6 +2969,27 @@ export const DOCS = [
     curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' -d '{"devids":["d843aee615cd"]}' "$RT/api/v1/plugin-ide/projects/1/deploy"`,
   },
   {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugin-ide/projects/:id/messages', minRole: 'operator',
+    summary: '读取插件 IDE 项目完整对话历史（含私有截图元数据）',
+    params: [{ name: 'id', in: 'path', desc: '项目 ID' }, { name: 'page', in: 'query', desc: '页码' }, { name: 'page_size', in: 'query', desc: '每页条数，最大 500' }],
+    note: '仅项目所有者或 plugin.write/超管可读；截图使用单独附件接口读取',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/projects/1/messages?page=1&page_size=500"`,
+  },
+  {
+    group: 'plugin', method: 'POST', path: '/api/v1/plugin-ide/projects/:id/messages', minRole: 'manager',
+    summary: '向插件 IDE 项目追加用户会话（可含最多 6 张截图）',
+    params: [{ name: 'id', in: 'path', desc: '项目 ID' }, { name: 'text', in: 'body', desc: '需求或反馈文字' }, { name: 'images', in: 'body', desc: '截图数组' }],
+    note: '需要 plugin.publish 或 plugin.write；截图私有存储并按 sha256 去重',
+    curl: `curl -sS -X POST -H "Authorization: Bearer $ATK" -H 'Content-Type: application/json' -d '{"role":"user","text":"继续开发","images":[]}' "$RT/api/v1/plugin-ide/projects/1/messages"`,
+  },
+  {
+    group: 'plugin', method: 'GET', path: '/api/v1/plugin-ide/projects/:id/messages/:message_id/attachments/:attachment_id', minRole: 'operator',
+    summary: '读取插件 IDE 会话中的私有截图',
+    params: [{ name: 'id', in: 'path', desc: '项目 ID' }, { name: 'message_id', in: 'path', desc: '消息 ID' }, { name: 'attachment_id', in: 'path', desc: '附件 ID' }],
+    note: '仅项目所有者或 plugin.write/超管可读',
+    curl: `curl -sS -H "Authorization: Bearer $ATK" "$RT/api/v1/plugin-ide/projects/1/messages/1/attachments/1"`,
+  },
+  {
     group: 'plugin', method: 'POST', path: '/api/v1/plugin-ide/projects/:id/pipeline', minRole: 'manager',
     summary: '启动插件 IDE 智能开发流水线（生成/骨架/开发/验证/编译/打包/发布/部署）',
     params: [

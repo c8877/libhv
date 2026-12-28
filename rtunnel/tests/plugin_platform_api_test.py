@@ -631,12 +631,51 @@ def main():
 
         # 14) audit trail (via audit API?)
         # optional: check relay log errors
+        # Plugin IDE 项目会话：消息顺序、重复图片去重、私有附件、越权读取。
+        sess = adm
+        atk = atk_root
+        sess2 = viewer
+        atk2 = ""
+        ide_spec = mk_spec('conversation-test')
+        cr = sess.req('POST', '/api/v1/plugin-ide/projects', {'project_name': '会话截图测试', 'spec': ide_spec}, headers=bearer(atk))
+        check('create IDE conversation project', cr.status == 200, cr.body)
+        ide_id = (cr.json or {}).get('data', {}).get('id', 0)
+        png_bytes = png(bytes([30, 80, 120]), 0)
+        encoded = base64.b64encode(png_bytes).decode()
+        msg = {'role': 'user', 'text': '继续检查截图中的布局', 'images': [
+            {'image_mime': 'image/png', 'image_base64': encoded, 'annotations': []},
+            {'image_mime': 'image/png', 'image_base64': encoded, 'annotations': []},
+        ]}
+        mr = sess.req('POST', f'/api/v1/plugin-ide/projects/{ide_id}/messages', msg, headers=bearer(atk))
+        check('IDE conversation message accepts image', mr.status == 200, mr.body)
+        mi = (mr.json or {}).get('data', {})
+        check('IDE conversation duplicate image suppressed', len(mi.get('attachments', [])) == 1, mi)
+        lr = sess.req('GET', f'/api/v1/plugin-ide/projects/{ide_id}/messages?order=desc&page=1&page_size=20', headers=bearer(atk))
+        check('IDE conversation history returns total and attachment', lr.status == 200 and (lr.json or {}).get('data', {}).get('total') == 1,
+              lr.body)
+        att = ((lr.json or {}).get('data', {}).get('items') or [{}])[0].get('attachments') or [{}]
+        aid = att[0].get('id', 0)
+        areq = urllib.request.Request(BASE + f'/api/v1/plugin-ide/projects/{ide_id}/messages/{mi.get("id", 0)}/attachments/{aid}', headers=bearer(atk))
+        try:
+            with urllib.request.urlopen(areq, timeout=10) as aresp:
+                abody = aresp.read()
+                astatus = aresp.status
+        except urllib.error.HTTPError as e:
+            astatus, abody = e.code, e.read()
+        check('IDE conversation attachment private read', astatus == 200 and abody[:8] == png_bytes[:8], (astatus, len(abody)))
+        # 另一个账号不能直接访问项目附件。
+        bad = sess2.req('GET', f'/api/v1/plugin-ide/projects/{ide_id}/messages/{mi.get("id", 0)}/attachments/{aid}')
+        check('IDE conversation attachment cross-account denied', bad.status in (403, 404), str(bad.status))
+
+
+
     finally:
         proc.terminate()
         try: proc.wait(timeout=5)
         except Exception: proc.kill()
         model.shutdown()
         model.server_close()
+
     print("FAILURES:", len(FAILS), FAILS)
     return 1 if FAILS else 0
 

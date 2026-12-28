@@ -13,7 +13,9 @@
 #include "core/hash_util.hpp"
 #include "common/fs_util.hpp"
 #include "plugins/plugin_repo.hpp"
+#include "plugins/plugin_service.hpp"
 #include "common/sha256.hpp"
+#include "hv/base64.h"
 
 #include "cpputil/json.hpp"
 
@@ -601,6 +603,82 @@ void recordIdeEvent(const AdminDeps& d, long long project_id, const std::string&
     d.db->pluginIdeEventAppend(project_id, actor, source, kind, title, step,
                                detail.dump(-1, ' ', false, json::error_handler_t::replace), snap, out,
                                err);
+}
+
+void handleProjectMessagesList(const AdminDeps& d, const HttpContextPtr& ctx) {
+    const long long id = projectId(ctx);
+    if (id <= 0) { apiNotFound(ctx, "项目不存在"); return; }
+    const AdminActor a = currentActorSnapshot();
+    json p; bool found = false;
+    if (!loadProject(d, id, p, found)) { apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取项目失败"); return; }
+    if (!found) { apiNotFound(ctx, "项目不存在"); return; }
+    if (!projectAllowed(d, a, p)) { apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权查看该项目会话"); return; }
+    int page = atoi(ctx->param("page").c_str());
+    int page_size = atoi(ctx->param("page_size").c_str());
+    std::string out;
+    if (!d.db->pluginIdeMessageList(id, page, page_size, ctx->param("order") == "desc", out)) { apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "查询项目会话失败"); return; }
+    json data = json::parse(out, nullptr, false);
+    apiJson(ctx, json{{"ok", true}, {"data", data.is_object() ? data : json::object()}});
+}
+
+void handleProjectMessageAttachment(const AdminDeps& d, const HttpContextPtr& ctx) {
+    const long long id = projectId(ctx), mid = atoll(ctx->param("message_id").c_str()), aid = atoll(ctx->param("attachment_id").c_str());
+    if (id <= 0 || mid <= 0 || aid <= 0) { apiNotFound(ctx, "截图不存在"); return; }
+    const AdminActor a = currentActorSnapshot();
+    json p; bool found = false;
+    if (!loadProject(d, id, p, found)) { apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取项目失败"); return; }
+    if (!found) { apiNotFound(ctx, "项目不存在"); return; }
+    if (!projectAllowed(d, a, p)) { apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权查看该项目截图"); return; }
+    std::string mime, bytes;
+    if (!d.db->pluginIdeMessageAttachmentGet(id, mid, aid, a.id, canManageAll(d, a), mime, bytes)) { apiNotFound(ctx, "截图不存在"); return; }
+    ctx->setContentType(mime.c_str());
+    ctx->response->headers["Cache-Control"] = "private, no-store";
+    ctx->response->headers["X-Content-Type-Options"] = "nosniff";
+    ctx->send(bytes);
+}
+
+void handleProjectMessageAppend(const AdminDeps& d, const HttpContextPtr& ctx) {
+    const long long id = projectId(ctx);
+    if (id <= 0) { apiNotFound(ctx, "项目不存在"); return; }
+    const AdminActor a = currentActorSnapshot();
+    json p; bool found = false;
+    if (!loadProject(d, id, p, found)) { apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取项目失败"); return; }
+    if (!found) { apiNotFound(ctx, "项目不存在"); return; }
+    if (!projectAllowed(d, a, p)) { apiError(ctx, HTTP_STATUS_FORBIDDEN, "无权写入该项目会话"); return; }
+    const json req = reqBodyObj(ctx);
+    if (reqStr(req, "role") != "user") { apiBad(ctx, "前端只能追加 user 会话消息"); return; }
+    const std::string requested_kind = reqStr(req, "kind");
+    const std::string requested_source = reqStr(req, "source", "ui");
+    if (!requested_kind.empty() && requested_kind != "chat") { apiBad(ctx, "会话消息 kind 不合法"); return; }
+    if (requested_source != "ui") { apiBad(ctx, "前端只能写入 ui 会话消息"); return; }
+    const std::string text = ideAiTrim(reqStr(req, "text"));
+    const json entries = req.value("images", json::array());
+    if (!entries.is_array() || entries.size() > AdminDb::kReviewImageCount) { apiBad(ctx, "images 必须是最多 6 张截图的数组"); return; }
+    std::vector<AdminDb::ReviewImage> images;
+    size_t total_image_bytes = 0;
+    for (const auto& entry : entries) {
+        if (!entry.is_object()) { apiBad(ctx, "截图格式不合法"); return; }
+        AdminDb::ReviewImage image;
+        image.mime = reqStr(entry, "image_mime");
+        const std::string encoded = reqStr(entry, "image_base64");
+        if (encoded.empty() || encoded.size() > (AdminDb::kReviewImageBytes + 2u) / 3u * 4u || encoded.size() % 4u ||
+            encoded.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=") != std::string::npos) { apiBad(ctx, "截图编码不合法或超过 8 MiB"); return; }
+        image.bytes = hv::Base64Decode(encoded.c_str(), (unsigned)encoded.size());
+        image.annotations = entry.value("annotations", json::array());
+        if (image.bytes.empty() || image.bytes.size() > AdminDb::kReviewImageBytes || !pluginsvc::validReviewAnnotations(image.annotations) ||
+            !pluginsvc::imageMeta(image.bytes, image.mime, image.width, image.height)) { apiBad(ctx, "只支持有效的 PNG/JPEG/WebP 图片和合法红框"); return; }
+        total_image_bytes += image.bytes.size();
+        if (total_image_bytes > AdminDb::kReviewTotalBytes) { apiBad(ctx, "截图总大小不能超过 16 MiB"); return; }
+        images.push_back(std::move(image));
+    }
+    if (text.empty() && images.empty()) { apiBad(ctx, "请输入需求或粘贴截图"); return; }
+    json meta = req.value("meta", json::object());
+    if (!meta.is_object()) meta = json::object();
+    std::string out, err;
+    if (!d.db->pluginIdeMessageAppend(id, a.id, "user", "ui", "chat", text, meta, &images, out, err)) { apiError(ctx, HTTP_STATUS_CONFLICT, err.empty() ? "写入会话失败" : err); return; }
+    json item = json::parse(out, nullptr, false);
+    writeAudit(d, a.username, "plugin.ide.message", "project=" + std::to_string(id));
+    apiJson(ctx, json{{"ok", true}, {"data", item.is_object() ? item : json::object()}});
 }
 
 void handleProjectEventsList(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -1933,7 +2011,25 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiBad(ctx, "续开发需要已保存的源码和本次修改需求");
         return;
     }
+    long long conversation_message_id = 0;
+    if (req.contains("conversation_message_id")) {
+        conversation_message_id = reqInt(req, "conversation_message_id", 0);
+        std::vector<AdminDb::ReviewImage> attachments;
+        if (req.contains("feedback") || conversation_message_id <= 0 ||
+            !d.db->pluginIdeMessageImages(id, conversation_message_id, a.id, "ui", false, attachments)) {
+            apiBad(ctx, "会话消息不属于当前项目和账号，或不能用于发起开发");
+            return;
+        }
+        if (!attachments.empty()) {
+            const auto profile = loadAiProfile(*d.db, d.cfg->db_path, aiSubject(a));
+            if (!profile.ready() || profile.is_agent || profile.is_cli) {
+                apiBad(ctx, "会话截图需要在 AI 模型配置中选择支持图片的 HTTP 模型");
+                return;
+            }
+        }
+    }
     json feedback;
+    long long feedback_message_id = 0;
     if (req.contains("feedback")) {
         if (!revise || !req["feedback"].is_object()) {
             apiBad(ctx, "只有续开发可以采纳评论");
@@ -2006,10 +2102,42 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
             }
             feedback_context["visual_analysis"] = confirmation;
         }
+        feedback_context["source_baseline"] = json{{"version", base_version},
+                                                        {"sha256", rtutil::sha256Hex(js(spec, "source"))},
+                                                        {"bytes", (long long)js(spec, "source").size()}};
+        feedback_context["maintainer_intent"] = intent;
         feedback.update(json{{"kind", kind}, {"plugin_id", plugin}, {"review_id", rid},
                              {"fix_version", version}, {"base_version", base_version},
                              {"spec_sha256", spec_sha256},
                              {"context", feedback_context}});
+
+        std::vector<AdminDb::ReviewImage> feedback_images;
+        if (!attachments.empty()) {
+            json analysis_input;
+            if (!d.db->pluginReviewAnalysisInput(kind, plugin, rid, analysis_input, feedback_images) ||
+                feedback_images.size() != attachments.size()) {
+                apiError(ctx, HTTP_STATUS_CONFLICT, "反馈截图读取失败，未写入项目会话");
+                return;
+            }
+            for (size_t i = 0; i < feedback_images.size(); ++i)
+                feedback_images[i].annotations = attachments[i].value("annotations", json::array());
+        }
+        std::string message_out, message_err;
+        if (!d.db->pluginIdeMessageAppend(
+                id, a.id, "user", "feedback", "feedback",
+                js(feedback_context, "review_text"), feedback_context,
+                feedback_images.empty() ? nullptr : &feedback_images,
+                message_out, message_err)) {
+            apiError(ctx, HTTP_STATUS_CONFLICT,
+                     message_err.empty() ? "写入反馈会话失败" : message_err);
+            return;
+        }
+        const json message = json::parse(message_out, nullptr, false);
+        feedback_message_id = message.is_object() ? message.value("id", 0LL) : 0;
+        if (feedback_message_id <= 0) {
+            apiError(ctx, HTTP_STATUS_CONFLICT, "写入反馈会话失败");
+            return;
+        }
     }
     bool has_publish = false, has_deploy = false;
     for (const auto& s : stages) {
@@ -2062,7 +2190,9 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (req.contains("max_fix")) opts["max_fix"] = reqInt(req, "max_fix", 2);
     opts["verify_ai"] = reqBool(req, "verify_ai", false);
     if (revise) opts["revise"] = true;
+    if (conversation_message_id > 0) opts["conversation_message_id"] = conversation_message_id;
     if (feedback.is_object()) opts["feedback"] = feedback;
+    if (feedback_message_id > 0) opts["conversation_message_id"] = feedback_message_id;
     if (req.contains("kind_hint") && req["kind_hint"].is_string())
         opts["kind_hint"] = req["kind_hint"];
     if (target.contains("timeout_ms")) opts["timeout_ms"] = reqInt(target, "timeout_ms", 1800000);
@@ -2405,6 +2535,12 @@ void AdminServer::registerPluginIdeRoutes() {
             ::handleProjectDelete);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/projects/:id/download",
             ::handleProjectDownload);
+    onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/projects/:id/messages",
+            ::handleProjectMessagesList);
+    onRoute(d, "plugin.publish|plugin.write", "POST", "/api/v1/plugin-ide/projects/:id/messages",
+            ::handleProjectMessageAppend);
+    onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/projects/:id/messages/:message_id/attachments/:attachment_id",
+            ::handleProjectMessageAttachment);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/projects/:id/events",
             ::handleProjectEventsList);
     onRoute(d, "plugin.read", "GET", "/api/v1/plugin-ide/projects/:id/events/:eid",

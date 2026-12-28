@@ -202,9 +202,7 @@
       <div v-if="sub === 'guide' || sub === 'dev'" class="plg-doc">
         <PluginDocPane :kind="sub" />
       </div>
-      <div v-else-if="sub === 'ide'">
-        <PluginIdePane />
-      </div>
+      <PluginIdePane v-else-if="sub === 'ide'" />
     </template>
 
     <!-- 上传：先传 .so 到 plugins/_incoming/<kind>，再带完整 v2 meta 入库 -->
@@ -882,6 +880,20 @@ defineExpose({ reload: reloadAll })
 </script>
 
 <style scoped>
+.panel:has(> .ide-focus-mode) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 100%;
+  box-sizing: border-box;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.panel:has(> .ide-focus-mode) > :is(.panel-head, .plg-notice, .plg-views, .plg-tabs) { display: none; }
+.panel > .ide-focus-mode { flex: 1 1 auto; min-height: 100%; }
 .panel-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .panel-head h2 { margin: 0; }
 .spacer { flex: 1; }

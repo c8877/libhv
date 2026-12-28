@@ -1,11 +1,10 @@
 <template>
-  <div class="plugin-ide" :class="{ replaying: replay.active }">
+  <div class="plugin-ide" :class="{ replaying: replay.active, 'ide-focus-mode': conversation.focus }">
     <div class="ide-top">
       <div class="ide-top-text">
         <h3>插件 IDE</h3>
         <div class="muted">
-          Agent / Relay / Client 三类宿主统一框架。填写表单即可生成需求分析、功能模型、设计方案、
-          实现验证规划、模板源码和接入脚本，保存后可下载到本地交给编程 Agent 继续实现。
+          通过对话开发 Agent / Relay / Client 插件。人工表单保留在「规范与模板检查」中。
         </div>
       </div>
       <div class="ide-top-actions">
@@ -16,6 +15,7 @@
         <el-button @click="openPrompts">提示词库</el-button>
         <el-button @click="newProject">新建</el-button>
         <el-button @click="openTargetDrawer">配置编程 Agent</el-button>
+        <el-button @click="openSpecDrawer">规范与模板检查</el-button>
         <el-button type="primary" :disabled="!canWrite" :loading="saving" @click="saveProject">
           保存草稿
         </el-button>
@@ -36,6 +36,60 @@
         <span class="muted">回放期间表单只读，退出后保留当前步骤内容</span>
       </div>
     </el-alert>
+
+    <el-card shadow="never" class="ide-card ide-conversation">
+      <template #header>
+        <div class="ide-card-head">
+          <span>智能编程会话</span>
+          <span v-if="projectName" class="muted">{{ projectName }}</span>
+          <span class="spacer" />
+          <el-tag v-if="conversation.loading" size="small">读取中</el-tag>
+          <el-tag v-else-if="conversation.total" size="small">{{ conversation.total }} 条消息</el-tag>
+          <el-button size="small" @click="conversation.focus = !conversation.focus">{{ conversation.focus ? '退出放大' : '放大会话' }}</el-button>
+        </div>
+      </template>
+      <AsyncState :loading="conversation.loading" :error="conversation.historyError" :empty="!conversation.items.length" empty-text="还没有会话消息，输入需求开始智能开发" retryable @retry="loadConversation">
+        <div class="ide-chat-messages">
+          <div v-for="msg in conversation.items" :key="msg.id" class="ide-chat-msg" :class="'is-' + msg.role">
+            <div class="ide-chat-role">{{ msg.role === 'user' ? (msg.source === 'feedback' ? '已采纳评论' : '你') : msg.role === 'assistant' ? '编程 Agent' : '系统' }}<span class="muted"> · {{ fmtTime(msg.ts_ms) }}</span></div>
+            <div class="ide-chat-bubble"><div v-if="msg.text" class="ide-chat-text">{{ msg.text }}</div>
+              <ul v-if="msg.meta?.vision?.observations?.length" class="ide-chat-evidence">
+                <li v-for="(observation, index) in msg.meta.vision.observations" :key="index">{{ observation }}</li>
+              </ul>
+              <div v-if="msg.attachments?.length" class="ide-chat-images">
+                <!-- ui-allow: Element Plus 没有聊天截图附件组件；这里只展示私有 API 返回的图片缩略图。 -->
+                <img v-for="att in msg.attachments" :key="att.id" class="ide-chat-image" :src="messageImageUrl(msg, att)" :alt="'会话截图 ' + (att.position + 1)" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </AsyncState>
+      <el-pagination v-if="conversation.total > conversationPageSize" :current-page="conversation.page"
+                     :page-size="conversationPageSize" :total="conversation.total" :pager-count="5"
+                     layout="prev, pager, next" @current-change="loadConversationPage" />
+      <el-alert v-if="conversation.error" type="error" :closable="false" show-icon :title="conversation.error">
+        <el-button v-if="conversation.pending" size="small" :disabled="conversation.sending || pipeline.running"
+                   @click="sendConversation(true)">重试已保存的消息</el-button>
+      </el-alert>
+      <div class="ide-chat-composer" @paste.capture="pasteConversationImage">
+        <div v-if="conversation.images.length" class="ide-chat-drafts">
+          <div v-for="(image, index) in conversation.images" :key="image.key" class="ide-chat-draft">
+            <img :src="image.url" :alt="'待发送截图 ' + (index + 1)" />
+            <el-button circle size="small" type="danger" @click="removeConversationImage(index)">×</el-button>
+          </div>
+        </div>
+        <el-input v-model="conversation.input" type="textarea" :rows="3" resize="vertical" maxlength="4000" show-word-limit
+                  placeholder="描述要实现或修改的内容，也可以直接粘贴截图；Ctrl/Command + Enter 发送" @keydown="onConversationKeydown" />
+        <div class="ide-chat-actions">
+          <el-upload :auto-upload="false" :show-file-list="false" multiple accept="image/png,image/jpeg,image/webp" :on-change="selectConversationImages">
+            <el-button>添加截图</el-button>
+          </el-upload>
+          <span class="muted">{{ conversation.images.length ? '已选 ' + conversation.images.length + ' 张截图（重复图片会忽略）' : '支持 PNG / JPEG / WebP，最多 6 张' }}</span>
+          <span class="spacer" />
+          <el-button type="primary" :loading="conversation.sending" :disabled="!canWrite || replay.active || pipeline.running || (!conversation.input.trim() && !conversation.images.length)" @click="sendConversation()">发送并开发</el-button>
+        </div>
+      </div>
+    </el-card>
 
     <!-- 智能开发流水线：目标配置由顶部「配置编程 Agent」按钮弹出抽屉 -->
     <el-card shadow="never" class="ide-card ide-pipeline">
@@ -435,15 +489,17 @@
       </AsyncState>
     </el-card>
 
-    <el-steps :active="step" align-center finish-status="success" class="ide-steps">
-      <el-step v-for="(s, i) in STEPS" :key="s">
-        <template #title>
-          <span class="step-link" :class="{ current: i === step }" @click="goStep(i)">{{ isPhone ? STEP_SHORT[i] : s }}</span>
-        </template>
-      </el-step>
-    </el-steps>
-
-    <el-form ref="metaRef" :model="form" :rules="metaRules" label-position="top" class="ide-form">
+    <el-drawer v-model="conversation.specOpen" title="规范与模板检查" :size="isPhone ? '100%' : '920px'" class="spec-drawer">
+      <el-steps :active="step" align-center finish-status="success" class="ide-steps">
+        <el-step v-for="(s, i) in STEPS" :key="s">
+          <template #title>
+            <span class="step-link" :class="{ current: i === step }" @click="goStep(i)">{{ isPhone ? STEP_SHORT[i] : s }}</span>
+          </template>
+        </el-step>
+      </el-steps>
+      <div class="muted spec-drawer-hint">人工填表模式仅用于核对当前插件是否符合宿主规范、UI Schema 和模板要求；真正开发请回到上方智能编程会话。</div>
+      <div class="spec-drawer-actions"><el-button type="primary" :loading="analyzing" @click="analyze(true)">检查当前规范</el-button><el-tag v-if="preview" type="success">已有规范预览</el-tag></div>
+      <el-form ref="metaRef" :model="form" :rules="metaRules" label-position="top" class="ide-form">
       <!-- 1. 宿主与元数据 -->
       <template v-if="step === 0">
         <div class="ide-section">
@@ -1072,21 +1128,23 @@
           </template>
         </AsyncState>
       </template>
-    </el-form>
-
-    <div class="ide-actions">
-      <el-button :disabled="step === 0" @click="step = Math.max(0, step - 1)">上一步</el-button>
-      <span class="muted">步骤 {{ step + 1 }} / {{ STEPS.length }}</span>
-      <span class="spacer" />
-      <el-button :loading="analyzing" @click="analyze(true)">生成预览</el-button>
-      <el-button v-if="step < STEPS.length - 1" type="primary" @click="nextStep">下一步</el-button>
-      <el-button v-else type="primary" :loading="downloading" :disabled="!projectId" @click="downloadProject">
-        下载项目包
-      </el-button>
-    </div>
-    <div v-if="step === STEPS.length - 1 && !projectId" class="muted ide-download-hint">
-      请先点击右上角「保存草稿」，保存后即可下载 tar.gz 项目包。
-    </div>
+      </el-form>
+      <template #footer>
+        <div class="ide-actions">
+          <el-button :disabled="step === 0" @click="step = Math.max(0, step - 1)">上一步</el-button>
+          <span class="muted">步骤 {{ step + 1 }} / {{ STEPS.length }}</span>
+          <span class="spacer" />
+          <el-button :loading="analyzing" @click="analyze(true)">生成预览</el-button>
+          <el-button v-if="step < STEPS.length - 1" type="primary" @click="nextStep">下一步</el-button>
+          <el-button v-else type="primary" :loading="downloading" :disabled="!projectId" @click="downloadProject">
+            下载项目包
+          </el-button>
+        </div>
+        <div v-if="step === STEPS.length - 1 && !projectId" class="muted ide-download-hint">
+          请先点击右上角「保存草稿」，保存后即可下载 tar.gz 项目包。
+        </div>
+      </template>
+    </el-drawer>
 
     <!-- 项目草稿列表 -->
     <el-drawer v-model="projects.open" title="插件 IDE 项目" :size="isPhone ? '100%' : '780px'">
@@ -1601,6 +1659,11 @@ function defaultForm(kind) {
 }
 
 const form = reactive(defaultForm('agent'))
+const conversationPageSize = 20
+const conversation = reactive({ loading: false, sending: false, error: '', historyError: '', input: '', items: [], images: [], focus: false, specOpen: false, page: 1, total: 0, pending: null })
+let conversationLoad = 0
+let conversationDraft = 0
+let conversationQueue = Promise.resolve()
 const projectName = ref('')
 const projectId = ref(0)
 const step = ref(0)
@@ -2144,6 +2207,7 @@ async function pollPipeline(manual) {
         pipeline.syncedJobId = pipeline.job.id
         await syncPipelineProject(pipeline.job)
       }
+      if (!pipeline.running) await loadConversation()
     }
   } catch (e) {
     if (pipeline.job?.id !== jobId) return
@@ -2189,9 +2253,112 @@ async function createProvisionalProject(intent) {
   if (!r || r.ok !== true) throw new Error((r && r.error) || '创建待开发项目失败')
   projectId.value = r.data.id
   projectName.value = r.data.project_name || name
+  await loadConversation()
   historyCount.value += 1
   resetTrackingBaseline()
 }
+function messageImageUrl(msg, att) {
+  return '/api/v1/plugin-ide/projects/' + msg.project_id + '/messages/' + msg.id + '/attachments/' + att.id
+}
+function removeConversationImage(index) {
+  const [image] = conversation.images.splice(index, 1)
+  if (image) URL.revokeObjectURL(image.url)
+}
+function clearConversationImages() {
+  ++conversationDraft
+  for (const image of conversation.images) URL.revokeObjectURL(image.url)
+  conversation.images = []
+}
+function resetConversation() {
+  ++conversationLoad
+  clearConversationImages()
+  Object.assign(conversation, { items: [], input: '', error: '', historyError: '', loading: false, total: 0, page: 1, pending: null })
+}
+function queueConversationFiles(files) {
+  const draft = conversationDraft
+  conversationQueue = conversationQueue.then(async () => {
+    for (const file of files) {
+      if (draft !== conversationDraft) return
+      if (!file || !/^image\/(png|jpeg|webp)$/.test(file.type) || !file.size || file.size > 8 * 1024 * 1024) {
+        ElMessage.warning('仅支持不超过 8 MiB 的 PNG、JPEG 或 WebP 截图')
+        continue
+      }
+      const buf = new Uint8Array(await file.arrayBuffer())
+      if (draft !== conversationDraft) return
+      let binary = ''
+      for (let i = 0; i < buf.length; i += 0x8000) binary += String.fromCharCode(...buf.subarray(i, i + 0x8000))
+      const base64 = btoa(binary)
+      if (conversation.images.some(x => x.image_base64 === base64)) continue
+      if (conversation.images.length >= 6 || conversation.images.reduce((n, x) => n + x.size, 0) + file.size > 16 * 1024 * 1024) {
+        ElMessage.warning('每条消息最多 6 张截图，合计不超过 16 MiB')
+        continue
+      }
+      conversation.images.push({ key: base64, size: file.size, url: URL.createObjectURL(file), image_mime: file.type, image_base64: base64, annotations: [] })
+    }
+  }).catch(() => ElMessage.error('读取截图失败'))
+}
+function selectConversationImages(uploadFile) { queueConversationFiles([uploadFile?.raw]) }
+function pasteConversationImage(event) {
+  const files = [...(event.clipboardData?.items || [])].filter(x => x.type.startsWith('image/')).map(x => x.getAsFile()).filter(Boolean)
+  if (files.length) { event.preventDefault(); queueConversationFiles(files) }
+}
+function onConversationKeydown(event) { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); sendConversation() } }
+async function loadConversationPage(page) {
+  conversation.page = page
+  await loadConversation()
+}
+async function loadConversation() {
+  const id = projectId.value, serial = ++conversationLoad
+  if (!id) { conversation.items = []; conversation.total = 0; return }
+  conversation.loading = true; conversation.historyError = ''
+  try {
+    const r = await Api.get('/api/v1/plugin-ide/projects/' + id + '/messages?order=desc&page=' + conversation.page + '&page_size=' + conversationPageSize)
+    if (serial !== conversationLoad || id !== projectId.value) return
+    if (!r?.ok) throw new Error(r?.error || '加载会话历史失败')
+    conversation.items = [...(r.data?.items || [])].reverse()
+    conversation.total = r.data?.total || 0
+  } catch (e) {
+    if (serial === conversationLoad) conversation.historyError = e.message || String(e)
+  } finally {
+    if (serial === conversationLoad) conversation.loading = false
+  }
+}
+async function sendConversation(retry = false) {
+  if (!canWrite.value || replay.active || conversation.sending || pipeline.running) return
+  if (!retry && !conversation.input.trim() && !conversation.images.length) return
+  if (retry && !conversation.pending) return
+  conversation.sending = true
+  conversation.error = ''
+  try {
+    if (!ideTarget.devid || !ideTarget.agent) throw new Error('请先配置设备编程 Agent')
+    if (!retry) {
+      await conversationQueue
+      const text = conversation.input.trim()
+      const images = conversation.images.map(x => ({ image_mime: x.image_mime, image_base64: x.image_base64, annotations: x.annotations }))
+      const intent = text || '根据会话中的截图和上下文继续开发'
+      if (!projectId.value) await createProvisionalProject(intent)
+      const id = projectId.value
+      const saved = await Api.post('/api/v1/plugin-ide/projects/' + id + '/messages', { role: 'user', text, images })
+      if (!saved?.ok || !saved.data?.id) throw new Error(saved?.error || '保存会话消息失败')
+      if (id !== projectId.value) return
+      conversation.pending = { id: saved.data.id, intent }
+      conversation.input = ''
+      clearConversationImages()
+      await loadConversationPage(1)
+    }
+    if (!conversation.pending) return
+    const id = projectId.value
+    const body = { devid: ideTarget.devid, agent: ideTarget.agent, model: ideTarget.model || '', mode: ideTarget.mode || '', permission_mode: ideTarget.permission_mode || '', intent: conversation.pending.intent, revise: !!String(form.sourceCode || '').trim(), max_fix: pipeline.max_fix, verify_ai: pipeline.verify_ai, conversation_message_id: conversation.pending.id }
+    const r = await Api.post('/api/v1/plugin-ide/projects/' + id + '/pipeline', body)
+    if (!r?.ok) throw new Error(r?.error || '启动会话开发失败')
+    if (id !== projectId.value) return
+    conversation.pending = null
+    pipeline.job = { id: r.data.job_id, project_id: id, status: 'queued', target: body, stages: [], created_ms: Date.now(), finished_ms: 0 }
+    pipeline.running = true; localStorage.setItem(pipelineJobKey.value, String(r.data.job_id)); pipelinePoll.start(); await pollPipeline(true)
+  } catch (e) { conversation.error = e.message || String(e); ElMessage.error(conversation.error) } finally { conversation.sending = false }
+}
+function openSpecDrawer() { conversation.specOpen = true }
+
 async function startPipeline(revise = false) {
   if (replay.active) return
   if (!canWrite.value) {
@@ -3395,6 +3562,7 @@ function resetForm() {
   history.projectId = 0
   const kind = form.kind || 'agent'
   projectId.value = 0
+  resetConversation()
   suppressTracking = true
   Object.assign(form, defaultForm(kind))
   projectName.value = ''
@@ -3584,7 +3752,9 @@ async function openProject(id) {
     eventQueue = []
     suppressTracking = true
     applySpec(d.spec || {})
+    if (projectId.value !== (d.id || id)) resetConversation()
     projectId.value = d.id || id
+    await loadConversation()
     projectName.value = d.project_name || ''
     historyCount.value = Number(d.history_count) || 0
     setPreview({ spec: d.spec || {}, analysis: d.analysis || {}, files: d.files || [] })
@@ -3682,6 +3852,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  resetConversation()
   clearPendingEdit()
   clearReplayTimer()
   flushEvents()
@@ -3845,6 +4016,30 @@ onBeforeUnmount(() => {
 .target-drawer-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .target-drawer-foot .muted { flex: 1 1 220px; }
 .pipeline-form { margin: 0; padding: 0; }
+.ide-focus-mode > :not(.ide-conversation) { display: none; }
+.ide-focus-mode { height: 100%; min-height: 100%; }
+.ide-focus-mode .ide-conversation { display: flex; flex: 1 1 auto; min-height: 100%; flex-direction: column; }
+.ide-focus-mode .ide-conversation :deep(.el-card__body) { display: flex; flex: 1; flex-direction: column; }
+.ide-focus-mode .ide-chat-composer { margin-top: auto; padding-top: 12px; }
+.ide-chat-messages { display: flex; flex-direction: column; gap: 12px; padding: 4px; }
+.ide-chat-evidence { margin: 6px 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.ide-chat-msg { max-width: min(86%, 860px); }
+.ide-chat-msg.is-user { align-self: flex-end; }
+.ide-chat-msg.is-assistant, .ide-chat-msg.is-system { align-self: flex-start; }
+.ide-chat-role { color: var(--el-text-color-secondary); font-size: 12px; margin-bottom: 4px; }
+.ide-chat-bubble { border: 1px solid var(--el-border-color-lighter); border-radius: 10px; padding: 10px 12px; background: var(--el-fill-color-lighter); }
+.ide-chat-msg.is-user .ide-chat-bubble { background: var(--el-color-primary-light-9); }
+.ide-chat-text { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; line-height: 1.6; }
+.ide-chat-images, .ide-chat-drafts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.ide-chat-image, .ide-chat-draft img { width: 120px; height: 88px; object-fit: contain; border: 1px solid var(--el-border-color); border-radius: 6px; background: #fff; }
+.ide-chat-draft { position: relative; line-height: 0; }
+.ide-chat-draft .el-button { position: absolute; top: -8px; right: -8px; }
+.ide-chat-composer { margin-top: 12px; }
+.ide-chat-actions, .spec-drawer-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.ide-chat-actions .spacer, .ide-card-head .spacer { flex: 1; }
+.spec-drawer-hint { line-height: 1.6; margin-bottom: 12px; }
+.spec-drawer-form { padding-bottom: 16px; }
+
 .pipeline-opts { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
 .pipeline-opts :deep(.el-form-item) { margin-bottom: 10px; }
 .pipeline-opts .w140 { width: 140px; }
@@ -3866,6 +4061,8 @@ onBeforeUnmount(() => {
 .prompt-ops .el-button { margin-left: 0; }
 .iterate-hint { margin-left: 8px; }
 @media (max-width: 599px) {
+  .ide-conversation { --el-card-padding: 14px; }
+  .ide-chat-actions .muted { order: 1; flex-basis: 100%; }
   .target-row { grid-template-columns: 1fr; }
   .pipeline-opts .el-form-item { flex: 1 1 100%; }
   .pipeline-opts .w140, .pipeline-opts .w220 { width: 100%; }

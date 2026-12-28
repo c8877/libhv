@@ -739,6 +739,17 @@ public:
                               const std::string& snapshot_json, std::string& json_out,
                               std::string& err);
     bool pluginIdeEventCount(long long project_id, long long& out);
+    bool pluginIdeMessageList(long long project_id, int page, int page_size, bool latest_first, std::string& json_out);
+    bool pluginIdeMessageImages(long long project_id, long long message_id, long long actor_id,
+                                const char* source, bool read_bytes, std::vector<ReviewImage>& images);
+    bool pluginIdeMessageAppend(long long project_id, long long actor_id, const std::string& role,
+                                const std::string& source, const std::string& kind,
+                                const std::string& text, const nlohmann::json& meta,
+                                const std::vector<ReviewImage>* images, std::string& json_out,
+                                std::string& err);
+    bool pluginIdeMessageAttachmentGet(long long project_id, long long message_id, long long attachment_id,
+                                       long long viewer_user_id, bool manager, std::string& mime,
+                                       std::string& bytes);
     // 插件 IDE 提示词库 / 运行记录 / 流水线作业。
     bool pluginIdePromptList(const std::string& stage, const std::string& status, int page,
                              int page_size, std::string& json_out);

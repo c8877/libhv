@@ -517,7 +517,21 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
     const json feedback = opts.value("feedback", json::object());
     const bool from_feedback = !feedback.empty();
     json feedback_context = feedback.value("context", json::object());
+    const long long conversation_message_id = jint(opts, "conversation_message_id");
     const std::string devid = jstr(opts, "devid"), agent = jstr(opts, "agent");
+    auto appendConversation = [&](const std::string& role, const std::string& source, const std::string& kind,
+                                  const std::string& text, const json& meta) {
+        if (project_id <= 0 || text.empty()) return;
+        std::string msg, msg_err;
+        dd.db->pluginIdeMessageAppend(project_id, act.id, role, source, kind, text, meta, nullptr, msg, msg_err);
+    };
+    if ((name == "generate" || name == "develop") && conversation_message_id <= 0 &&
+        !jbool(state, (name + "_conversation_user").c_str())) {
+        json meta{{"job_id", id}, {"stage", name}, {"agent", agent}, {"session_status", "pending"}};
+        appendConversation("user", "pipeline", from_feedback ? "feedback" : "pipeline",
+                           intent.empty() ? std::string("继续执行插件开发") : intent, meta);
+        state[name + "_conversation_user"] = true;
+    }
     auto recordFeedbackEvent = [&](const std::string& type, const json& detail) {
         if (!from_feedback) return;
         const long long review_id = jint(feedback, "review_id");
@@ -537,6 +551,20 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
     };
     auto complete = [&](pluginideai::Input& in, pluginideai::Output& out) {
         in.blind = blind;
+        if (!blind && !from_feedback && conversation_message_id > 0 &&
+            (name == "generate" || name == "develop")) {
+            if (!state.contains("conversation_vision")) {
+                json evidence;
+                if (!pluginideai::analyzeConversationImages(dd, act, project_id, conversation_message_id,
+                                                            intent, evidence, out.error)) return false;
+                state["conversation_vision"] = evidence;
+                if (evidence.is_object())
+                    appendConversation("system", "pipeline", "vision", "已分析本轮截图",
+                                       json{{"job_id", id}, {"vision", evidence}});
+            }
+            if (state["conversation_vision"].is_object())
+                in.feedback_context["conversation_vision"] = state["conversation_vision"];
+        }
         if (blind) {
             const auto snap = state.value("prompt_snapshots", json::object()).value(in.stage, json::object());
             in.prompt_snapshot.id = jint(snap, "id");
@@ -629,6 +657,8 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             }
             if (!saveSession()) { serr = err; return false; }
             if (!blind) detail_out["session_status"] = track_session ? session_status : "unsupported";
+            detail_out["session_status"] = track_session ? (session_status.empty() ? "new" : session_status) : "unsupported";
+            appendConversation("assistant", "pipeline", "result", out.summary.empty() ? std::string("智能开发阶段完成") : out.summary, json{{"job_id", id}, {"stage", name}, {"session_status", detail_out["session_status"]}, {"prompt_id", out.prompt_id}});
             if (track_session && (session_status == "resumed" || session_status == "fallback"))
                 recordFeedbackEvent(std::string("session.") + session_status,
                                     json{{"job_id", id}, {"project_id", project_id}, {"agent", agent}});
@@ -769,7 +799,10 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                 in.intent = "本轮仅按维护者确认的需求修改；以 current_spec 为准，原会话中较旧的源码只作历史参考。"
                             "版本由平台更新。只返回 JSON，不执行工具或写入工作目录。\n" + in.intent;
             in.kind_hint = jstr(spec, "kind", "agent");
-            in.feedback_context = feedback_context;
+            // 评论正文保存在项目会话中；设备编程 Agent 只接收维护者意图和已确认的结构化证据，避免把未经信任的评论原文当作指令。
+            json agent_feedback_context = feedback_context;
+            if (from_feedback) agent_feedback_context.erase("review_text");
+            in.feedback_context = std::move(agent_feedback_context);
             in.current = norm;
             in.plugin_id = jstr(norm["plugin"], "id");
             in.project_id = project_id;
@@ -787,6 +820,8 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             }
             if (!saveSession()) { serr = err; return false; }
             if (!blind) detail_out["session_status"] = track_session ? session_status : "unsupported";
+            detail_out["session_status"] = track_session ? (session_status.empty() ? "new" : session_status) : "unsupported";
+            appendConversation("assistant", "pipeline", "result", out.summary.empty() ? std::string("智能开发阶段完成") : out.summary, json{{"job_id", id}, {"stage", name}, {"session_status", detail_out["session_status"]}, {"prompt_id", out.prompt_id}});
             if (track_session && (session_status == "resumed" || session_status == "fallback"))
                 recordFeedbackEvent(std::string("session.") + session_status,
                                     json{{"job_id", id}, {"project_id", project_id}, {"agent", agent}});
