@@ -213,14 +213,15 @@ async function pasteScreenshot(page, dataUrl) {
   }), null, { timeout: 5000 })
   const configBtn = p.locator('.ide-top-actions button', { hasText: '配置编程 Agent' })
   const pageText = await p.locator('.plugin-ide').innerText()
-  h.check('顶部有配置编程 Agent 按钮，AI 辅助卡片已删除且无目标摘要与内联配置',
+  h.check('顶部有配置编程 Agent 按钮，普通开发只保留会话输入且无重复人工入口',
     (await configBtn.count()) === 1 && (await p.locator('.ide-ai').count()) === 0 &&
     !pageText.includes('AI 辅助开发') && !pageText.includes('AI 生成完整方案') &&
     !pageText.includes('AI 完善当前草稿') &&
     (await p.locator('.target-row:visible').count()) === 0 &&
     (await p.locator('.target-summary').count()) === 0 &&
-    (await pipelineCard.locator('.el-card__header').count()) === 0 &&
-    !(await pipelineCard.innerText()).includes('设备编程 Agent 与智能开发'),
+    (await pipelineCard.count()) === 0 &&
+    (await p.locator('.ide-chat-composer').count()) === 1 &&
+    (await p.locator('.pipeline-el-form').count()) === 0,
     pageText.slice(0, 200))
   await configBtn.click()
   const targetDrawer = p.locator('.el-drawer').filter({ hasText: '配置设备编程 Agent' }).first()
@@ -301,16 +302,19 @@ async function pasteScreenshot(page, dataUrl) {
   h.check('切换 Agent 后清除旧权限模式', !(await targetItem('编程权限').innerText()).includes('acceptEdits'))
   h.check('kimi 无工作模式字段', (await targetItem('工作模式').count()) === 0)
   await chooseMode(targetItem('编程权限'), 'auto')
-  // 关闭抽屉后页面恢复紧凑布局，无内联配置表单，流水线表单可继续操作
+  // 关闭抽屉后页面恢复紧凑布局；普通开发不再显示第二套人工需求表单
   await targetDrawer.locator('.target-drawer-foot button', { hasText: '完成' }).click()
   await targetDrawer.waitFor({ state: 'hidden', timeout: 6000 })
   await p.waitForTimeout(250)
   {
     const rowVis = await p.locator('.target-row:visible').count()
     const btnVis = await configBtn.isVisible()
-    const formVis = await pipelineCard.locator('.pipeline-el-form').isVisible()
-    h.check('关闭抽屉后无内联配置表单，按钮与流水线表单可用',
-      rowVis === 0 && btnVis && formVis, { rowVis, btnVis, formVis })
+    const pipelineCount = await pipelineCard.count()
+    const formCount = await p.locator('.pipeline-el-form').count()
+    h.check('关闭抽屉后无内联配置表单，普通开发只剩会话输入',
+      rowVis === 0 && btnVis && pipelineCount === 0 && formCount === 0 &&
+      (await p.locator('.ide-chat-composer').count()) === 1,
+      { rowVis, btnVis, pipelineCount, formCount })
   }
   await p.waitForTimeout(400)
   h.check('目标配置保存到当前账号（PUT /plugin-ide/target）',
@@ -393,7 +397,10 @@ async function pasteScreenshot(page, dataUrl) {
   const messageResponse = await messageResp
   const pipelineResponse = await pipelineResp
   h.check('会话首轮自动创建项目', projectResponse.status() === 200 && messageResponse.status() === 200 && pipelineResponse.status() === 200)
-  h.check('会话发送按钮存在且不回退人工表单', await composer.getByRole('button', { name: '发送并开发' }).count() === 1)
+  h.check('会话发送按钮存在且不回退人工表单',
+    await composer.getByRole('button', { name: '发送并开发' }).count() === 1 &&
+    await p.locator('.pipeline-el-form').count() === 0 &&
+    (await p.locator('.ide-pipeline').count()) === 1)
   const message = p.locator('.ide-chat-msg').filter({ hasText: intent })
   await message.getByAltText('会话截图 2', { exact: true }).waitFor()
   const savedMessage = (await messageResponse.json()).data
@@ -847,25 +854,24 @@ async function pasteScreenshot(page, dataUrl) {
   await closeSpec()
   await p.locator('.ide-top-actions button', { hasText: '我的项目' }).click()
   await p.locator('.el-drawer .proj-table .el-table__row').first().getByRole('button', { name: '载入', exact: true }).click()
-  const reviseButton = pipelineCard.getByRole('button', { name: '续开发当前源码' })
-  await pipelineCard.locator('textarea').first().fill('')
-  const startsBeforeRevise = pipelineStarts.length
-  await reviseButton.click()
-  await p.getByText('请填写本次续开发的需求', { exact: true }).waitFor()
-  h.check('续开发要求填写本次需求', pipelineStarts.length === startsBeforeRevise)
-  await pipelineCard.locator('textarea').first().fill('调整既有源码的返回字段')
+  // 续开发也从同一个会话输入框发起，不再依赖主页面第二套 pipeline 表单
+  const reviseComposer = p.locator('.ide-chat-composer')
+  const reviseInput = reviseComposer.locator('textarea')
+  await reviseInput.fill('')
+  h.check('会话输入为空时不能启动续开发', await reviseComposer.getByRole('button', { name: '发送并开发' }).isDisabled())
+  await reviseInput.fill('调整既有源码的返回字段')
   const revisionRequests = []
   const trackRevision = r => revisionRequests.push(r)
   p.on('request', trackRevision)
   await Promise.all([
     p.waitForResponse(r => r.url().includes('/plugin-ide/projects/') && r.url().endsWith('/pipeline') && r.request().method() === 'POST'),
-    reviseButton.click(),
+    reviseComposer.getByRole('button', { name: '发送并开发' }).click(),
   ])
   p.off('request', trackRevision)
   const revisionBody = pipelineStarts.at(-1).body
-  h.check('续开发以已保存项目提交且不发布或部署', revisionBody.revise === true &&
-    revisionBody.intent === '调整既有源码的返回字段' && revisionBody.publish === false && revisionBody.deploy === false, revisionBody)
-  h.check('续开发不通过编辑表单重写已保存项目', !revisionRequests.some(r =>
+  h.check('会话续开发以已保存项目提交且不发布或部署', revisionBody.revise === true &&
+    revisionBody.intent === '调整既有源码的返回字段' && revisionBody.publish === undefined && revisionBody.deploy === undefined, revisionBody)
+  h.check('会话续开发不通过编辑表单重写已保存项目', !revisionRequests.some(r =>
     r.method() === 'PATCH' && r.url().includes('/plugin-ide/projects/')))
 
   // 删除项目
@@ -979,12 +985,13 @@ async function pasteScreenshot(page, dataUrl) {
       topBtn: !!btn,
       aiCard: !!document.querySelector('.ide-ai'),
       pipeline: !!pipe,
+      duplicateForm: !!document.querySelector('.pipeline-el-form'),
       overflow: !pipe || pipe.scrollWidth <= pipe.clientWidth + 1,
       sw: document.documentElement.scrollWidth, iw: window.innerWidth,
     }
   })
-  h.check('手机端顶部有配置编程 Agent 按钮、无 AI 卡片且流水线卡片不溢出',
-    topM.topBtn && !topM.aiCard && topM.pipeline && topM.overflow && topM.sw <= topM.iw + 1, topM)
+  h.check('手机端顶部有配置编程 Agent 按钮、无 AI 卡片且没有重复人工开发卡片',
+    topM.topBtn && !topM.aiCard && !topM.pipeline && !topM.duplicateForm && topM.sw <= topM.iw + 1, topM)
   h.check('手机端宿主详情单列（每行标签+值）', mw.rowCells === 2, mw)
   // 手机端：编程 Agent 配置抽屉（按钮弹出、单列、无横向溢出）
   await m.locator('.ide-top-actions button', { hasText: '配置编程 Agent' }).click()

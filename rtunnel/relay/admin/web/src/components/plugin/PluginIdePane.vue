@@ -13,6 +13,7 @@
         </el-button>
         <el-button @click="openProjects">我的项目</el-button>
         <el-button @click="openPrompts">提示词库</el-button>
+        <el-button @click="openPipelineTasks">开发任务</el-button>
         <el-button @click="newProject">新建</el-button>
         <el-button @click="openTargetDrawer">配置编程 Agent</el-button>
         <el-button @click="openSpecDrawer">规范与模板检查</el-button>
@@ -91,8 +92,8 @@
       </div>
     </el-card>
 
-    <!-- 智能开发流水线：目标配置由顶部「配置编程 Agent」按钮弹出抽屉 -->
-    <el-card shadow="never" class="ide-card ide-pipeline">
+    <!-- 反馈迭代确认与开发任务详情；普通开发统一从上方智能会话发起 -->
+    <el-card v-if="feedbackDraft || pipeline.job || pipeline.error || feedbackError" shadow="never" class="ide-card ide-pipeline">
       <div class="pipeline-form">
         <el-alert v-if="feedbackError" type="error" :title="feedbackError" :closable="false" show-icon class="ide-ai-alert" />
         <el-card v-if="feedbackDraft" shadow="never" class="feedback-context">
@@ -146,7 +147,7 @@
             </div>
           </el-card>
         </el-card>
-        <el-form ref="feedbackStartForm" :model="pipeline" :rules="feedbackStartRules" label-position="top" class="pipeline-el-form">
+        <el-form v-if="feedbackDraft" ref="feedbackStartForm" :model="pipeline" :rules="feedbackStartRules" label-position="top" class="pipeline-el-form">
           <el-form-item :prop="feedbackDraft ? 'intent' : undefined"
                         :label="feedbackDraft ? '确认本次修改需求（请核对范围和验收标准）' : '开发需求（用自然语言描述即可，留空则沿用当前项目已有方案）'">
             <el-input v-model="pipeline.intent" type="textarea" :rows="2" resize="vertical"
@@ -196,22 +197,16 @@
           </div>
         </el-form>
         <div class="ide-ai-actions">
-          <el-button @click="openPipelineTasks">开发任务</el-button>
-          <el-button v-if="!feedbackDraft" type="primary" :loading="pipeline.starting" :disabled="!canWrite || pipelineBusyForProject"
-                     @click="startPipeline()">启动智能开发</el-button>
-          <el-button v-if="projectId && form.sourceCode.trim() && !replay.active"
+          <el-button v-if="feedbackDraft && projectId && form.sourceCode.trim() && !replay.active" type="primary"
                      :loading="pipeline.starting" :disabled="!canWrite || pipelineBusyForProject"
-                     :type="feedbackDraft ? 'primary' : 'default'"
-                     @click="startPipeline(true)">{{ feedbackDraft ? '确认采纳并启动迭代' : '续开发当前源码' }}</el-button>
+                     @click="startPipeline(true)">确认采纳并启动迭代</el-button>
           <el-button v-if="feedbackDraft" @click="clearFeedbackDraft">退出反馈确认</el-button>
           <el-button :disabled="!pipeline.job" :loading="pipeline.polling"
                      @click="pollPipeline(true)">刷新进度</el-button>
           <el-button v-if="pipeline.running && canWrite" type="danger" plain :loading="pipeline.cancelling"
                      :disabled="!!pipeline.job?.cancel_requested"
                      @click="cancelPipeline">取消任务</el-button>
-          <span v-if="!feedbackDraft" class="muted">{{ projectId && form.sourceCode.trim()
-            ? '续开发以已保存源码为准。修改草稿后请先保存；产物不会自动发布或部署。'
-            : '只需填写需求即可启动；刷新后可从开发任务列表继续查看进度。' }}</span>
+          <span v-if="feedbackDraft" class="muted">确认后仅执行 develop → verify → compile → package，不自动发布或部署。</span>
         </div>
         <el-alert v-if="pipeline.error" type="error" :title="pipeline.error" show-icon
                   class="ide-ai-alert" @close="pipeline.error = ''" />
