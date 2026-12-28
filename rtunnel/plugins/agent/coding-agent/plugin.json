@@ -3,7 +3,7 @@
   "id": "coding-agent",
   "kind": "agent",
   "name": "编程 Agent",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "arch": "all",
   "description": "在设备上安装、更新、配置并执行编程 CLI（codebuddy-code / kimi / deepseek-harness(dsh) 或自定义包装器），供管理台 AI 助手与插件 IDE 经 agent-plugin provider 调用",
   "publisher": "official",
@@ -24,5 +24,5 @@
   "license": "BSD-3-Clause",
   "host_min": "1.6.0",
   "default_enabled": true,
-  "changelog": "拆分工作模式（DeepSeek 预设 standard/ptc/chat/minimal/cordis、CodeBuddy --tool-mode）与执行权限（独立 permission_mode）；DeepSeek 默认改用 sdk-preset JSON-RPC 每次运行独立补丁"
+  "changelog": "拆分工作模式（DeepSeek 预设 standard/ptc/chat/minimal/cordis、CodeBuddy --tool-mode）与执行权限（独立 permission_mode）；DeepSeek 默认改用 sdk-preset JSON-RPC 每次运行独立补丁；构建可复现（移除编译日期）"
 }

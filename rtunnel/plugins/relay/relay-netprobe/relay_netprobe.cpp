@@ -435,7 +435,7 @@ extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugi
         rt_plugin_meta_relay_netprobe::arch,
         nullptr,
         rt_plugin_meta_relay_netprobe::default_enabled,
-        __DATE__,
+        "",
         rt_plugin_meta_relay_netprobe::kind,
         rt_plugin_meta_relay_netprobe::host_min,
     };

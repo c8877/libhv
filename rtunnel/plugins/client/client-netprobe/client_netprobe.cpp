@@ -433,7 +433,7 @@ extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugi
         rt_plugin_meta_client_netprobe::arch,
         nullptr,
         rt_plugin_meta_client_netprobe::default_enabled,
-        __DATE__,
+        "",
         rt_plugin_meta_client_netprobe::kind,
         rt_plugin_meta_client_netprobe::host_min,
     };

@@ -307,7 +307,7 @@ const rt_plugin_desc kDesc = {
     rt_plugin_meta_sysop_svc::arch,
     nullptr,
     rt_plugin_meta_sysop_svc::default_enabled,
-    __DATE__,
+    "",
     rt_plugin_meta_sysop_svc::kind,
     rt_plugin_meta_sysop_svc::host_min,
 };

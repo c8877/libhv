@@ -39,7 +39,7 @@ extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugi
         "all",
         nullptr,
         1,
-        __DATE__,
+        "",
         TEST_PLUGIN_KIND,
         TEST_PLUGIN_HOST_MIN,
     };

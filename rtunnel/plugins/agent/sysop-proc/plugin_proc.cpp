@@ -380,7 +380,7 @@ const rt_plugin_desc kDesc = {
     rt_plugin_meta_sysop_proc::arch,
     nullptr,
     rt_plugin_meta_sysop_proc::default_enabled,
-    __DATE__,
+    "",
     rt_plugin_meta_sysop_proc::kind,
     rt_plugin_meta_sysop_proc::host_min,
 };

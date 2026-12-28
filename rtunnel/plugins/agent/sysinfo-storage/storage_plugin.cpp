@@ -203,7 +203,7 @@ const rt_plugin_desc kDesc = {
     rt_plugin_meta_sysinfo_storage::arch,
     nullptr,
     rt_plugin_meta_sysinfo_storage::default_enabled,
-    __DATE__,
+    "",
     rt_plugin_meta_sysinfo_storage::kind,
     rt_plugin_meta_sysinfo_storage::host_min,
 };

@@ -5140,7 +5140,7 @@ extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugi
         rt_plugin_meta_coding_agent::arch,
         nullptr,
         rt_plugin_meta_coding_agent::default_enabled,
-        __DATE__,
+        "",
         rt_plugin_meta_coding_agent::kind,
         rt_plugin_meta_coding_agent::host_min,
     };

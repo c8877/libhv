@@ -269,7 +269,7 @@ extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugi
         rt_plugin_meta_lan_scan::arch,
         nullptr,
         rt_plugin_meta_lan_scan::default_enabled,
-        __DATE__,
+        "",
         rt_plugin_meta_lan_scan::kind,
         rt_plugin_meta_lan_scan::host_min,
     };

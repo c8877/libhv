@@ -47,7 +47,7 @@ API 列表见 [接口文档](#/docs)，筛选分组 `plugin`。
 - `ops_json`：op 声明 JSON 数组，未声明的 op 会被宿主直接拒绝；格式：
   `[{"name":"list","title":"列表","write":false,"timeout_ms":9000}]`。
 - `doc_md`：通常写 `nullptr`，优先使用包内 `README.md`。
-- `build_time`：通常写 `__DATE__`。
+- `build_time`：固定写 `""`（不要用 `__DATE__`/`__TIME__`，保证同一份源码重复构建产物一致）。
 
 ### 2.3 宿主 API（`rt_host_api`）
 

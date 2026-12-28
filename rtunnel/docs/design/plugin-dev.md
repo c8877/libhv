@@ -86,12 +86,13 @@ const rt_plugin_desc kDesc = {
     rt_plugin_meta_sysop_svc::arch,
     nullptr,             // doc_md；包里的 README.md 优先
     rt_plugin_meta_sysop_svc::default_enabled,
-    __DATE__,
+    "",                  // build_time：固定空串，保证同一份源码构建结果一致
 };
 ```
 
 规则：
 
+- **可复现构建**：`build_time` 固定写 `""`，不要用 `__DATE__`/`__TIME__`；同一份源码重复构建的 `.so` 应一致，否则同版本发布会因 sha256 变化被误判为新产物，已发布版本也会被重复提交并触发不可覆盖校验。
 - **元数据唯一来源是 `plugin.json`**：`id`（必须等于目录名）、`name`、`version`、
   `description`、`arch` 缺一不可，`default_enabled` 缺省为 false；改版本只改
   `plugin.json`，`kDesc` 编译期自动跟随，不要再手写第二份字符串。

@@ -1882,7 +1882,7 @@ bool generateFiles(const json& spec, const json& analysis, std::vector<File>& fi
     cpp += "        RT_PLUGIN_ABI,\n        rt_plugin_meta_" + ns + "::id,\n        rt_plugin_meta_" + ns + "::name,\n";
     cpp += "        rt_plugin_meta_" + ns + "::version,\n        rt_plugin_meta_" + ns + "::description,\n";
     cpp += "        kUi,\n        kOps,\n        rt_plugin_meta_" + ns + "::arch,\n        nullptr,\n";
-    cpp += "        rt_plugin_meta_" + ns + "::default_enabled,\n        __DATE__,\n";
+    cpp += "        rt_plugin_meta_" + ns + "::default_enabled,\n        \"\",\n";
     cpp += "        rt_plugin_meta_" + ns + "::kind,\n        rt_plugin_meta_" + ns + "::host_min,\n    };\n";
     cpp += "    return &kDesc;\n}\n\n";
     cpp += "static json runPlugin(const std::string& op, const json& p) {\n";

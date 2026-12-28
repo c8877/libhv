@@ -196,7 +196,7 @@ extern "C" __attribute__((visibility("default"))) const rt_plugin_desc* rt_plugi
         rt_plugin_meta_demo_hello::arch,
         nullptr,
         rt_plugin_meta_demo_hello::default_enabled,
-        __DATE__,
+        "",
         rt_plugin_meta_demo_hello::kind,
         rt_plugin_meta_demo_hello::host_min,
     };

@@ -914,6 +914,7 @@ defineExpose({ reload: reloadAll })
 .plg-kind-label { font-size: 12px; color: var(--el-text-color-secondary); }
 .plg-kind-seg { max-width: 100%; }
 .plg-sub-body { padding-top: 14px; min-width: 0; }
+.plg-doc { min-width: 0; padding-top: 4px; }
 .plg-sub-intro { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 0 0 8px; font-size: 13px; font-weight: 600; }
 .plg-sub-intro .muted { font-weight: 400; }
 .plg-sub-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 4px 0 10px; }
@@ -948,7 +949,6 @@ defineExpose({ reload: reloadAll })
 .plg-cell-sub { margin-top: 4px; display: flex; flex-direction: column; gap: 4px; }
 .plg-cell-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
 .plg-cell-err { margin-top: 4px; font-size: 12px; color: var(--el-color-danger); line-height: 1.4; word-break: break-all; }
-.bd-plugins { display: flex; flex-wrap: wrap; gap: 6px; }
 @media (max-width: 599px) {
   .panel-head { flex-wrap: wrap; row-gap: 8px; }
   .panel-head > .muted { display: none; }

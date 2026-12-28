@@ -507,7 +507,7 @@ const rt_plugin_desc kDesc = {
     rt_plugin_meta_sysinfo_proc::arch,
     nullptr,
     rt_plugin_meta_sysinfo_proc::default_enabled,
-    __DATE__,
+    "",
     rt_plugin_meta_sysinfo_proc::kind,
     rt_plugin_meta_sysinfo_proc::host_min,
 };
