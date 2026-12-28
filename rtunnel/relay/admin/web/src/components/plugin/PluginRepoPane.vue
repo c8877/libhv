@@ -57,7 +57,7 @@
       <el-table ref="tableRef" :data="rows" v-loading="loading" row-key="id" class="plg-table"
                 @selection-change="onSelection">
         <el-table-column v-if="selectable && !isPhone" type="selection" width="44" />
-        <el-table-column label="插件" :min-width="isPhone ? 0 : 220">
+        <el-table-column label="插件" :min-width="isPhone ? 0 : 200" show-overflow-tooltip>
           <template #default="{ row }">
             <div class="plg-name">
               <el-link type="primary" :underline="false" @click="$emit('detail', row)">{{ row.name }}</el-link>
@@ -80,35 +80,36 @@
               <div class="plg-cell-line">
                 <span class="muted">下载 {{ row.stats?.download_count || 0 }}</span>
                 <span class="muted">安装 {{ row.stats?.install_count || 0 }}</span>
+                <span class="muted">评分 {{ Number(row.stats?.rating_avg || 0).toFixed(1) }} ({{ row.stats?.rating_count || 0 }})</span>
                 <span class="muted">{{ fmtTime(row.updated_ms) }}</span>
               </div>
             </div>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isPhone" label="类型/分类" width="130">
+        <el-table-column v-if="!isPhone" label="类型/分类" width="104">
           <template #default="{ row }">
             <div>{{ typeName(row.type) }}</div>
             <div class="muted small">{{ categoryName(row.category) }}</div>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isPhone" label="开发者" width="140">
+        <el-table-column v-if="!isPhone" label="开发者" width="108">
           <template #default="{ row }">
             <span>{{ row.publisher?.name || row.publisher?.devkey || '—' }}</span>
             <div v-if="row.publisher?.devkey" class="muted small mono">{{ row.publisher.devkey }}</div>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isPhone" label="评分" width="150">
+        <el-table-column v-if="!isPhone" label="评分" width="108">
           <template #default="{ row }">
             <el-rate :model-value="Number(row.stats?.rating_avg || 0)" disabled allow-half size="small" />
             <span class="muted small">{{ Number(row.stats?.rating_avg || 0).toFixed(1) }} ({{ row.stats?.rating_count || 0 }})</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isPhone" label="下载 / 安装" width="130">
+        <el-table-column v-if="!isPhone" label="下载 / 安装" width="96">
           <template #default="{ row }">
             <span>{{ row.stats?.download_count || 0 }} / {{ row.stats?.install_count || 0 }}</span>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isPhone" label="版本" width="130">
+        <el-table-column v-if="!isPhone" label="版本" width="98">
           <template #default="{ row }">
             <el-tag size="small" effect="plain">{{ latestVer(row)?.version || row.latest_version || '—' }}</el-tag>
             <span v-if="row.state && row.state !== 'published'" class="state-tag">
@@ -116,15 +117,15 @@
             </span>
           </template>
         </el-table-column>
-        <el-table-column v-if="kind === 'relay' && !isPhone" label="当前 relay" width="150">
+        <el-table-column v-if="kind === 'relay' && !isPhone" label="当前 relay" width="112">
           <template #default="{ row }">
             <el-tag size="small" effect="plain" :type="relayStateType(row)">{{ relayStateText(row) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isPhone" label="更新时间" width="150">
+        <el-table-column v-if="!isPhone" label="更新时间" width="118">
           <template #default="{ row }">{{ fmtTime(row.updated_ms || latestVer(row)?.mtime_ms) }}</template>
         </el-table-column>
-        <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 70 : 250">
+        <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 70 : (kind === 'relay' ? 196 : (kind === 'client' ? 188 : 176))">
           <template #default="{ row }">
             <el-dropdown v-if="isPhone" trigger="click" @command="(c) => onAction(c, row)">
               <el-button size="small">更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
@@ -320,12 +321,13 @@ defineExpose({ reload: load, clearSelection, latestVer })
 
 <style scoped>
 .repo-pane { min-width: 0; }
-.plg-repo-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; flex-wrap: wrap; }
+.plg-repo-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; padding: 10px 12px 2px; border: 1px solid var(--el-border-color-lighter); border-radius: 10px; background: var(--el-fill-color-light); }
 .plg-repo-bar :deep(.el-form-item) { margin-bottom: 8px; margin-right: 8px; }
 .repo-q { width: 240px; }
 .w120 { width: 120px; }
 .w140 { width: 140px; }
 .w150 { width: 150px; }
+.plg-table { width: 100%; }
 .plg-table { width: 100%; }
 .plg-name { font-weight: 500; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .plg-id { font-size: 12px; color: var(--el-text-color-secondary); }

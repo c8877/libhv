@@ -2,10 +2,10 @@
   <div class="disc-pane">
     <div v-if="featured.length" class="disc-feat">
       <div class="disc-sec-title">
-        <span>推荐插件</span>
+        <span>发现精选</span>
         <span class="muted small">运营推荐优先，不足由榜单算法补位</span>
       </div>
-      <div class="disc-cards">
+      <div class="disc-cards" :class="{ 'is-many': featured.length > 3 }">
         <el-card v-for="p in featured" :key="p.kind + '/' + p.id" shadow="hover" class="disc-card"
                  @click="$emit('detail', p)">
           <div class="disc-card-head">
@@ -17,15 +17,17 @@
             </el-tag>
           </div>
           <div class="disc-card-desc muted">{{ p.description || '—' }}</div>
-          <div class="disc-card-row">
-            <el-rate :model-value="Number(p.stats?.rating_avg || 0)" disabled allow-half size="small" />
-            <span class="muted small">{{ Number(p.stats?.rating_avg || 0).toFixed(1) }} ({{ p.stats?.rating_count || 0 }})</span>
-          </div>
-          <div class="disc-card-row">
-            <span class="muted small">下载 {{ p.stats?.download_count || 0 }} · 安装 {{ p.stats?.install_count || 0 }}</span>
-          </div>
-          <div class="disc-card-tags">
-            <el-tag v-for="t in (p.tags || []).slice(0, 4)" :key="t" size="small" effect="plain">{{ t }}</el-tag>
+          <div class="disc-card-meta">
+            <div class="disc-card-row">
+              <el-rate :model-value="Number(p.stats?.rating_avg || 0)" disabled allow-half size="small" />
+              <span class="muted small">{{ Number(p.stats?.rating_avg || 0).toFixed(1) }} ({{ p.stats?.rating_count || 0 }})</span>
+            </div>
+            <div class="disc-card-row">
+              <span class="muted small">下载 {{ p.stats?.download_count || 0 }} · 安装 {{ p.stats?.install_count || 0 }}</span>
+            </div>
+            <div v-if="p.tags?.length" class="disc-card-tags">
+              <el-tag v-for="t in (p.tags || []).slice(0, 4)" :key="t" size="small" effect="plain">{{ t }}</el-tag>
+            </div>
           </div>
           <div class="disc-card-foot">
             <span class="muted small">{{ p.publisher?.name || p.publisher?.devkey || '—' }}</span>
@@ -35,9 +37,11 @@
       </div>
     </div>
 
-    <div class="disc-sec-title">
-      <span>插件榜单</span>
-      <el-segmented v-model="dim" :options="DIMS" size="small" @change="onFilter" />
+    <div class="disc-sec-head">
+      <div class="disc-sec-title">
+        <span>插件榜单</span>
+        <el-segmented v-model="dim" :options="DIMS" size="small" @change="onFilter" />
+      </div>
     </div>
 
     <el-form inline size="small" class="disc-bar" @submit.prevent>
@@ -63,8 +67,8 @@
       <el-form-item>
         <el-segmented v-model="window" :options="WINDOWS" size="small" @change="onFilter" />
       </el-form-item>
-      <el-form-item>
-        <span class="muted">共 {{ total }} 个</span>
+      <el-form-item class="disc-bar-total">
+        <span class="muted small">共 {{ total }} 个</span>
       </el-form-item>
     </el-form>
 
@@ -85,6 +89,12 @@
             <div class="muted small mono">{{ row.id }}</div>
             <div class="disc-tags">
               <el-tag v-for="t in (row.tags || []).slice(0, 3)" :key="t" size="small" effect="plain">{{ t }}</el-tag>
+            </div>
+            <div v-if="isPhone" class="disc-row-meta muted small">
+              <span>{{ typeName(row.type) }} · {{ categoryName(row.category) }}</span>
+              <span>评分 {{ Number(row.stats?.rating_avg || 0).toFixed(1) }} ({{ row.stats?.rating_count || 0 }})</span>
+              <span>下载 {{ row.stats?.download_count || 0 }} · 安装 {{ row.stats?.install_count || 0 }}</span>
+              <span>版本 {{ row.latest_version || '—' }} · {{ fmtTime(row.updated_ms) }}</span>
             </div>
           </template>
         </el-table-column>
@@ -252,17 +262,23 @@ defineExpose({ reload: () => Promise.all([loadFeatured(), loadRank()]) })
 
 <style scoped>
 .disc-pane { min-width: 0; }
-.disc-sec-title { display: flex; align-items: center; gap: 10px; margin: 6px 0 10px; font-weight: 500; flex-wrap: wrap; }
-.disc-feat { margin-bottom: 14px; }
-.disc-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-.disc-card { cursor: pointer; }
-.disc-card :deep(.el-card__body) { padding: 12px; display: flex; flex-direction: column; gap: 6px; }
-.disc-card-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.disc-card-desc { font-size: 12px; line-height: 1.45; min-height: 34px; }
+.disc-sec-title { display: flex; align-items: center; gap: 10px; margin: 0; font-weight: 600; flex-wrap: wrap; }
+.disc-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 8px 0 10px; }
+.disc-feat { margin-bottom: 18px; }
+.disc-feat > .disc-sec-title { margin-bottom: 10px; }
+.disc-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr)); gap: 12px; }
+.disc-cards.is-many { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.disc-card { cursor: pointer; min-width: 0; transition: border-color .18s, box-shadow .18s, transform .18s; }
+.disc-card:hover { border-color: color-mix(in srgb, var(--el-color-primary) 34%, var(--el-border-color)); }
+.disc-card :deep(.el-card__body) { padding: 14px; display: flex; flex-direction: column; gap: 8px; height: 100%; }
+.disc-card-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 24px; }
+.disc-card-head .el-link { font-weight: 650; }
+.disc-card-desc { font-size: 12.5px; line-height: 1.55; min-height: 38px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.disc-card-meta { display: flex; flex-direction: column; gap: 6px; margin-top: auto; }
 .disc-card-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .disc-card-tags { display: flex; gap: 4px; flex-wrap: wrap; }
-.disc-card-foot { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-.disc-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.disc-card-foot { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; padding-top: 4px; border-top: 1px solid var(--el-border-color-lighter); }
+.disc-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px 2px; border: 1px solid var(--el-border-color-lighter); border-radius: 10px; background: var(--el-fill-color-light); }
 .disc-bar :deep(.el-form-item) { margin-bottom: 8px; margin-right: 8px; }
 .w110 { width: 110px; }
 .w130 { width: 130px; }

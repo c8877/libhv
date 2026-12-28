@@ -1,29 +1,29 @@
 <template>
   <div class="rec-pane">
     <template v-if="section === 'slots'">
-        <el-form inline size="small" class="rec-bar" @submit.prevent>
-          <el-form-item>
-            <el-select v-model="fSlot" placeholder="全部推荐位" clearable class="w150" @change="loadRecs">
-              <el-option v-for="s in SLOTS" :key="s.value" :label="s.label" :value="s.value" />
-            </el-select>
-          </el-form-item>
-          <el-form-item>
-            <el-select v-model="fKind" placeholder="全部类型" clearable class="w130" @change="loadRecs">
-              <el-option label="Agent" value="agent" />
-              <el-option label="Relay" value="relay" />
-              <el-option label="Client" value="client" />
-            </el-select>
-          </el-form-item>
-          <el-form-item>
-            <el-button :loading="loading" @click="loadRecs">刷新</el-button>
-          </el-form-item>
-          <el-form-item>
-            <el-button type="primary" @click="openAdd">添加推荐</el-button>
-          </el-form-item>
-          <el-form-item>
-            <span class="muted">共 {{ recs.length }} 条，人工推荐优先，不足按补位算法补齐</span>
-          </el-form-item>
-        </el-form>
+        <div class="rec-bar-wrap">
+          <el-form inline size="small" class="rec-bar" @submit.prevent>
+            <el-form-item>
+              <el-select v-model="fSlot" placeholder="全部推荐位" clearable class="w160" @change="loadRecs">
+                <el-option v-for="s in SLOTS" :key="s.value" :label="s.label" :value="s.value" />
+              </el-select>
+            </el-form-item>
+            <el-form-item>
+              <el-select v-model="fKind" placeholder="全部类型" clearable class="w130" @change="loadRecs">
+                <el-option label="Agent" value="agent" />
+                <el-option label="Relay" value="relay" />
+                <el-option label="Client" value="client" />
+              </el-select>
+            </el-form-item>
+            <el-form-item>
+              <el-button :loading="loading" @click="loadRecs">刷新</el-button>
+            </el-form-item>
+            <el-form-item class="rec-bar-add">
+              <el-button type="primary" @click="openAdd">添加推荐</el-button>
+            </el-form-item>
+          </el-form>
+          <div class="rec-hint muted small">共 {{ recs.length }} 条 · 人工推荐优先，不足时按补位算法补齐</div>
+        </div>
 
         <AsyncState v-if="!loading && !recs.length" :empty="true" empty-text="还没有人工推荐" />
         <template v-else>
@@ -82,74 +82,98 @@
     <template v-else-if="section === 'ranking'">
         <el-alert type="info" :closable="false" show-icon class="rec-alert"
                   title="综合热度 = 100 × Σ(权重 × 归一化指标) / Σ权重；修改后立即影响榜单与推荐补位" />
-        <el-form ref="cfgFormRef" :model="cfg" label-width="130px" size="small" class="rec-form">
-          <el-card shadow="never" class="rec-card">
-            <template #header><span>热度权重（0-1）</span></template>
-            <el-form-item label="7 日安装">
-              <el-input-number v-model="cfg.weights.installs_7d" :min="0" :max="1" :step="0.05" :precision="2" />
-            </el-form-item>
-            <el-form-item label="30 日安装">
-              <el-input-number v-model="cfg.weights.installs_30d" :min="0" :max="1" :step="0.05" :precision="2" />
-            </el-form-item>
-            <el-form-item label="7 日下载">
-              <el-input-number v-model="cfg.weights.downloads_7d" :min="0" :max="1" :step="0.05" :precision="2" />
-            </el-form-item>
-            <el-form-item label="评分权重">
-              <el-input-number v-model="cfg.weights.rating" :min="0" :max="1" :step="0.05" :precision="2" />
-            </el-form-item>
-            <el-form-item label="新鲜度权重">
-              <el-input-number v-model="cfg.weights.freshness" :min="0" :max="1" :step="0.05" :precision="2" />
-            </el-form-item>
-            <el-form-item label="安装成功率权重">
-              <el-input-number v-model="cfg.weights.success" :min="0" :max="1" :step="0.05" :precision="2" />
-            </el-form-item>
-            <el-form-item label="贝叶斯先验票数 c">
-              <el-input-number v-model="cfg.weights.bayes_c" :min="0" :max="1000" :step="5" />
-            </el-form-item>
-            <el-form-item label="贝叶斯先验均分 m">
-              <el-input-number v-model="cfg.weights.bayes_m" :min="0" :max="5" :step="0.1" :precision="1" />
-            </el-form-item>
-            <el-form-item label="新鲜度衰减天数">
-              <el-input-number v-model="cfg.weights.freshness_days" :min="1" :max="3650" :step="1" />
-            </el-form-item>
-          </el-card>
-
-          <el-card shadow="never" class="rec-card">
-            <template #header><span>推荐位补位算法</span></template>
-            <el-form-item v-for="f in FALLBACKS" :key="f.key" :label="f.label">
-              <el-select v-model="cfg.fallback[f.key]" class="w160">
-                <el-option v-for="d in DIMS" :key="d.value" :label="d.label" :value="d.value" />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="单次补位上限">
-              <el-input-number v-model="cfg.fallback.limit_max" :min="1" :max="50" :step="1" />
-            </el-form-item>
-          </el-card>
-
-          <el-card shadow="never" class="rec-card">
-            <template #header><span>发布审核模式</span></template>
-            <el-form-item label="审核模式">
-              <el-radio-group v-model="cfg.review_mode">
-                <el-radio value="always">全部审核（always）</el-radio>
-                <el-radio value="trusted">可信开发者直发（trusted）</el-radio>
-              </el-radio-group>
-              <div class="muted small rec-tip">
-                always：除具备 plugin.write / plugin.review 外，发布一律进入待审核；
-                trusted：auto_publish 的开发者可直接发布，其余仍待审核。
+        <el-form ref="cfgFormRef" :model="cfg" label-position="top" size="small" class="rec-form">
+          <el-card shadow="never" class="rec-card rec-card-weights">
+            <template #header>
+              <div class="rec-card-head">
+                <span>热度权重（0-1）</span>
+                <span class="muted small">数值越大，该指标在综合热度中的占比越高</span>
               </div>
-            </el-form-item>
+            </template>
+            <div class="rec-fields rec-fields-3">
+              <el-form-item label="7 日安装">
+                <el-input-number v-model="cfg.weights.installs_7d" :min="0" :max="1" :step="0.05" :precision="2" controls-position="right" />
+              </el-form-item>
+              <el-form-item label="30 日安装">
+                <el-input-number v-model="cfg.weights.installs_30d" :min="0" :max="1" :step="0.05" :precision="2" controls-position="right" />
+              </el-form-item>
+              <el-form-item label="7 日下载">
+                <el-input-number v-model="cfg.weights.downloads_7d" :min="0" :max="1" :step="0.05" :precision="2" controls-position="right" />
+              </el-form-item>
+              <el-form-item label="评分权重">
+                <el-input-number v-model="cfg.weights.rating" :min="0" :max="1" :step="0.05" :precision="2" controls-position="right" />
+              </el-form-item>
+              <el-form-item label="新鲜度权重">
+                <el-input-number v-model="cfg.weights.freshness" :min="0" :max="1" :step="0.05" :precision="2" controls-position="right" />
+              </el-form-item>
+              <el-form-item label="安装成功率权重">
+                <el-input-number v-model="cfg.weights.success" :min="0" :max="1" :step="0.05" :precision="2" controls-position="right" />
+              </el-form-item>
+              <el-form-item label="贝叶斯先验票数 c">
+                <el-input-number v-model="cfg.weights.bayes_c" :min="0" :max="1000" :step="5" controls-position="right" />
+              </el-form-item>
+              <el-form-item label="贝叶斯先验均分 m">
+                <el-input-number v-model="cfg.weights.bayes_m" :min="0" :max="5" :step="0.1" :precision="1" controls-position="right" />
+              </el-form-item>
+              <el-form-item label="新鲜度衰减天数">
+                <el-input-number v-model="cfg.weights.freshness_days" :min="1" :max="3650" :step="1" controls-position="right" />
+              </el-form-item>
+            </div>
           </el-card>
 
-          <el-form-item>
-            <el-button type="primary" :loading="saving" @click="saveCfg">保存配置</el-button>
-            <el-button :loading="cfgLoading" @click="loadCfg">重新读取</el-button>
-          </el-form-item>
+          <div class="rec-side">
+            <el-card shadow="never" class="rec-card">
+              <template #header>
+                <div class="rec-card-head">
+                  <span>推荐位补位算法</span>
+                  <span class="muted small">人工推荐不足时按此维度补齐</span>
+                </div>
+              </template>
+              <div class="rec-fields rec-fields-2">
+                <el-form-item v-for="f in FALLBACKS" :key="f.key" :label="f.label">
+                  <el-select v-model="cfg.fallback[f.key]">
+                    <el-option v-for="d in DIMS" :key="d.value" :label="d.label" :value="d.value" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="单次补位上限">
+                  <el-input-number v-model="cfg.fallback.limit_max" :min="1" :max="50" :step="1" controls-position="right" />
+                </el-form-item>
+              </div>
+            </el-card>
+
+            <el-card shadow="never" class="rec-card">
+              <template #header>
+                <div class="rec-card-head">
+                  <span>发布审核模式</span>
+                  <span class="muted small">控制开发者发布是否需要人工审核</span>
+                </div>
+              </template>
+              <el-form-item label="审核模式">
+                <el-radio-group v-model="cfg.review_mode" class="rec-radio">
+                  <el-radio value="always">全部审核（always）</el-radio>
+                  <el-radio value="trusted">可信开发者直发（trusted）</el-radio>
+                </el-radio-group>
+                <div class="muted small rec-tip">
+                  always：除具备 plugin.write / plugin.review 外，发布一律进入待审核；
+                  trusted：auto_publish 的开发者可直接发布，其余仍待审核。
+                </div>
+              </el-form-item>
+            </el-card>
+          </div>
+
+          <div class="rec-actions">
+            <span class="muted small">保存后随即生效于插件市场榜单、推荐位和发布审核判断。</span>
+            <div class="rec-actions-btns">
+              <el-button :loading="cfgLoading" @click="loadCfg">重新读取</el-button>
+              <el-button type="primary" :loading="saving" @click="saveCfg">保存配置</el-button>
+            </div>
+          </div>
         </el-form>
     </template>
 
     <el-dialog v-model="dlg.open" :title="dlg.id ? '编辑推荐' : '添加推荐'"
-               :width="isPhone ? '94%' : '560px'" :close-on-click-modal="false">
-      <el-form ref="dlgFormRef" :model="dlg.form" :rules="dlgRules" label-width="92px" size="small">
+               :width="isPhone ? '94%' : '600px'" :close-on-click-modal="false" class="rec-dialog">
+      <el-form ref="dlgFormRef" :model="dlg.form" :rules="dlgRules" label-position="top" size="small" class="rec-dlg-form">
         <template v-if="!dlg.id">
           <el-form-item label="推荐位" prop="slot">
             <el-select v-model="dlg.form.slot" class="w-full">
@@ -415,23 +439,84 @@ defineExpose({ reload: () => Promise.all([loadRecs(), loadCfg()]) })
 
 <style scoped>
 .rec-pane { min-width: 0; }
-.rec-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.rec-bar :deep(.el-form-item) { margin-bottom: 8px; margin-right: 8px; }
+.rec-bar-wrap {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 10px 12px 2px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
+}
+.rec-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
+.rec-bar :deep(.el-form-item) { margin-bottom: 8px; margin-right: 0; }
+.rec-bar .rec-bar-add { margin-left: auto; }
+.rec-hint { padding: 8px 0 8px; line-height: 20px; }
+.rec-table { width: 100%; }
+.rec-table :deep(.el-table__inner-wrapper) { overflow-x: auto; }
+.rec-table :deep(.el-table__body-wrapper) { overflow-x: visible; }
+.rec-alert { margin-bottom: 12px; }
+.rec-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr);
+  gap: 12px;
+  align-items: start;
+  width: 100%;
+  max-width: 1180px;
+}
+.rec-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.rec-card { min-width: 0; }
+.rec-card :deep(.el-card__header) { padding: 10px 14px; }
+.rec-card :deep(.el-card__body) { padding: 14px 14px 10px; }
+.rec-card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-weight: 600; }
+.rec-fields { display: grid; gap: 0 14px; }
+.rec-fields-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.rec-fields-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.rec-form :deep(.el-form-item) { margin-bottom: 12px; }
+.rec-form :deep(.el-form-item__label) { padding-bottom: 4px; line-height: 1.4; }
+.rec-form :deep(.el-input-number),
+.rec-form :deep(.el-select) { width: 100%; }
+.rec-tip { margin-top: 6px; line-height: 1.55; }
+.rec-radio { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; height: auto; flex-wrap: wrap; }
+.rec-radio :deep(.el-radio) { margin-right: 0; height: 26px; }
+.rec-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
+}
+.rec-actions-btns { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.rec-dlg-form :deep(.el-form-item) { margin-bottom: 14px; }
+.rec-dlg-form :deep(.el-input-number) { width: 100%; }
+.rec-tip-inline { margin-left: 8px; }
 .w130 { width: 130px; }
 .w150 { width: 150px; }
 .w160 { width: 160px; }
 .w-full { width: 100%; }
-.rec-table { width: 100%; }
-.rec-alert { margin-bottom: 10px; }
-.rec-form { max-width: 720px; }
-.rec-card { margin-bottom: 12px; }
-.rec-card :deep(.el-card__header) { padding: 10px 14px; }
-.rec-card :deep(.el-card__body) { padding: 14px 14px 2px; }
-.rec-tip { margin-top: 4px; line-height: 1.5; }
-.rec-tip-inline { margin-left: 8px; }
 .small { font-size: 12px; }
 .muted { color: var(--el-text-color-secondary); }
+@media (max-width: 1099px) {
+  .rec-form { grid-template-columns: minmax(0, 1fr); }
+  .rec-fields-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 599px) {
+  .rec-bar-wrap { padding: 10px 10px 2px; }
+  .rec-bar .rec-bar-add { margin-left: 0; }
+  .rec-hint { padding-top: 0; }
+  .rec-fields-3, .rec-fields-2 { grid-template-columns: minmax(0, 1fr); }
   .w130, .w150, .w160 { width: 100%; }
+  .rec-bar :deep(.el-form-item) { width: 100%; }
+  .rec-bar :deep(.el-select) { width: 100%; }
+  .rec-actions { align-items: flex-start; }
+  .rec-actions-btns { width: 100%; justify-content: flex-end; }
 }
 </style>

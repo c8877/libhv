@@ -4,7 +4,7 @@
         <div class="tx-bar">
           <el-button type="primary" size="small" @click="openType()">新建类型</el-button>
           <el-button size="small" :loading="loading" @click="reload">刷新</el-button>
-          <span class="muted small">共 {{ taxonomy.types.length }} 个类型，停用后新发布不能使用</span>
+          <span class="tx-hint muted small">共 {{ taxonomy.types.length }} 个类型 · 停用后新发布不能使用</span>
         </div>
         <el-table :data="pagedTypes" v-loading="loading" size="small" class="tx-table">
           <el-table-column label="key" width="140">
@@ -43,7 +43,7 @@
         <div class="tx-bar">
           <el-button type="primary" size="small" @click="openCat()">新建分类</el-button>
           <el-button size="small" :loading="loading" @click="reload">刷新</el-button>
-          <span class="muted small">共 {{ taxonomy.categories.length }} 个分类（每个分类归属一个类型）</span>
+          <span class="tx-hint muted small">共 {{ taxonomy.categories.length }} 个分类 · 每个分类归属一个类型</span>
         </div>
         <el-table :data="pagedCats" v-loading="loading" size="small" class="tx-table">
           <el-table-column label="key" width="150">
@@ -82,8 +82,11 @@
     </template>
 
     <template v-else-if="section === 'tags'">
-        <el-card shadow="never" class="tx-card">
-          <template #header><span>标签别名（搜索与展示时把别名归并到主标签）</span></template>
+        <div class="tx-tags-layout">
+        <el-card shadow="never" class="tx-card tx-card-alias">
+          <template #header>
+            <div class="tx-card-head"><span>标签别名</span><span class="muted small">搜索与展示时把别名归并到主标签</span></div>
+          </template>
           <el-form inline size="small" @submit.prevent>
             <el-form-item label="别名">
               <el-input v-model="al.alias" placeholder="legacy-tag" class="w160" />
@@ -118,8 +121,10 @@
           </div>
         </el-card>
 
-        <el-card shadow="never" class="tx-card">
-          <template #header><span>合并标签（把 from 的使用记录与别名合并到 to）</span></template>
+        <el-card shadow="never" class="tx-card tx-card-merge">
+          <template #header>
+            <div class="tx-card-head"><span>合并标签</span><span class="muted small">把 from 的使用记录与别名合并到 to</span></div>
+          </template>
           <el-form inline size="small" @submit.prevent>
             <el-form-item label="从">
               <el-select v-model="mg.from" filterable placeholder="待合并标签" class="w180">
@@ -136,10 +141,14 @@
                          @click="mergeTags">合并</el-button>
             </el-form-item>
           </el-form>
+          <div class="muted small tx-merge-tip">合并后源标签将并入目标标签，使用数同步累加；操作不可撤销，请先核对。</div>
         </el-card>
+        </div>
 
-        <el-card shadow="never" class="tx-card">
-          <template #header><span>标签使用情况（共 {{ taxonomy.tags.length }} 个）</span></template>
+        <el-card shadow="never" class="tx-card tx-card-usage">
+          <template #header>
+            <div class="tx-card-head"><span>标签使用情况</span><span class="muted small">共 {{ taxonomy.tags.length }} 个</span></div>
+          </template>
           <el-table :data="pagedTags" size="small" class="tx-table">
             <el-table-column label="标签" min-width="180">
               <template #default="{ row }"><span class="mono">{{ row.tag }}</span></template>
@@ -159,8 +168,8 @@
         </el-card>
     </template>
 
-    <el-dialog v-model="dlg.open" :title="dlgTitle" :width="isPhone ? '94%' : '520px'" :close-on-click-modal="false">
-      <el-form ref="dlgFormRef" :model="dlg.form" :rules="dlgRules" label-width="92px" size="small">
+    <el-dialog v-model="dlg.open" :title="dlgTitle" :width="isPhone ? '94%' : '540px'" :close-on-click-modal="false" class="tx-dialog">
+      <el-form ref="dlgFormRef" :model="dlg.form" :rules="dlgRules" label-position="top" size="small" class="tx-dlg-form">
         <el-form-item label="key" prop="key">
           <el-input v-model="dlg.form.key" :disabled="dlg.editing" placeholder="小写字母/数字/-_，<=32" />
         </el-form-item>
@@ -362,18 +371,57 @@ defineExpose({ reload })
 
 <style scoped>
 .tx-pane { min-width: 0; }
-.tx-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.tx-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
+}
+.tx-hint { margin-left: auto; }
 .tx-table { width: 100%; }
-.tx-card { margin-bottom: 12px; }
+.tx-table :deep(.el-table__inner-wrapper) { overflow-x: auto; }
+.tx-table :deep(.el-table__body-wrapper) { overflow-x: visible; }
+.tx-table :deep(.el-table__empty-block) { min-height: 120px; }
+.tx-tags-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(280px, 1fr);
+  gap: 12px;
+  align-items: start;
+  margin-bottom: 12px;
+}
+.tx-card { min-width: 0; margin-bottom: 0; }
 .tx-card :deep(.el-card__header) { padding: 10px 14px; }
-.tx-card :deep(.el-card__body) { padding: 12px 14px 4px; }
+.tx-card :deep(.el-card__body) { padding: 14px 14px 10px; }
+.tx-card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-weight: 600; }
+.tx-card-alias :deep(.el-form) { display: flex; align-items: flex-start; gap: 0 10px; flex-wrap: wrap; }
+.tx-card-alias :deep(.el-form-item) { margin-bottom: 10px; margin-right: 0; }
+.tx-card-merge :deep(.el-form) { display: flex; align-items: flex-start; gap: 0 10px; flex-wrap: wrap; }
+.tx-card-merge :deep(.el-form-item) { margin-bottom: 10px; margin-right: 0; }
+.tx-merge-tip { margin: 0 0 6px; line-height: 1.55; }
+.tx-card-usage { margin-top: 0; }
+.tx-card-usage :deep(.list-pager) { margin-top: 10px; }
 .w160 { width: 160px; }
 .w180 { width: 180px; }
 .w-full { width: 100%; }
+.tx-dlg-form :deep(.el-form-item) { margin-bottom: 14px; }
+.tx-dlg-form :deep(.el-input-number) { width: 100%; }
 .mono { font-family: var(--el-font-family-mono, monospace); }
 .small { font-size: 12px; }
 .muted { color: var(--el-text-color-secondary); }
+@media (max-width: 999px) {
+  .tx-tags-layout { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 599px) {
+  .tx-hint { margin-left: 0; flex-basis: 100%; }
   .w160, .w180 { width: 100%; }
+  .tx-card-alias :deep(.el-form-item),
+  .tx-card-merge :deep(.el-form-item) { width: 100%; }
+  .tx-card-alias :deep(.el-select),
+  .tx-card-merge :deep(.el-select) { width: 100%; }
 }
 </style>

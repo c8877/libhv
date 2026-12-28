@@ -41,7 +41,7 @@
       <el-table ref="tableRef" :data="rows" v-loading="loading" size="small" class="rvq-table"
                 row-key="rowKey" @selection-change="onSelection">
         <el-table-column v-if="canReview && !isPhone" type="selection" width="44" />
-        <el-table-column label="插件" :min-width="isPhone ? 0 : 220">
+        <el-table-column label="插件" :min-width="isPhone ? 0 : 200">
           <template #default="{ row }">
             <div class="rvq-name">
               <el-link type="primary" :underline="false" @click="$emit('detail', row)">
@@ -66,19 +66,19 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isPhone" label="版本 / 架构" width="140">
+        <el-table-column v-if="!isPhone" label="版本 / 架构" width="108">
           <template #default="{ row }">
             <span class="mono">{{ row.version }}</span>
             <div class="muted small mono">{{ row.arch }}</div>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isPhone" label="开发者" width="130">
+        <el-table-column v-if="!isPhone" label="开发者" width="108">
           <template #default="{ row }">
             <span>{{ row.developer?.name || row.developer?.devkey || '—' }}</span>
             <div v-if="row.developer?.devkey" class="muted small mono">{{ row.developer.devkey }}</div>
           </template>
         </el-table-column>
-        <el-table-column v-if="!isPhone" label="提交" width="150">
+        <el-table-column v-if="!isPhone" label="提交" width="120">
           <template #default="{ row }">
             <div>{{ row.username || '—' }}</div>
             <div class="muted small">{{ fmtTime(row.submitted_ms) }}</div>
@@ -95,7 +95,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 76 : 210">
+        <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 76 : 176">
           <template #default="{ row }">
             <el-dropdown v-if="isPhone" trigger="click" @command="(c) => onAction(c, row)">
               <el-button size="small">操作<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
@@ -447,11 +447,12 @@ defineExpose({ reload: load, clearSelection })
 
 <style scoped>
 .rvq-pane { min-width: 0; }
-.rvq-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rvq-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px 2px; margin-bottom: 10px; border: 1px solid var(--el-border-color-lighter); border-radius: 10px; background: var(--el-fill-color-light); }
 .rvq-bar :deep(.el-form-item) { margin-bottom: 8px; margin-right: 8px; }
 .w130 { width: 130px; }
 .w160 { width: 160px; }
 .rvq-table { width: 100%; }
+.rvq-table :deep(.el-table__inner-wrapper) { overflow-x: auto; }
 .rvq-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 500; }
 .rvq-kind { font-size: 11px; }
 .rvq-tags { margin-top: 3px; display: flex; gap: 4px; flex-wrap: wrap; }

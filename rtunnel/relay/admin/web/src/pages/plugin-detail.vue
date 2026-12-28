@@ -1,22 +1,29 @@
 <template>
   <div class="panel">
-    <div class="panel-head">
+    <div class="panel-head pd-head">
       <el-button text class="back" @click="back">
         <el-icon><ArrowLeft /></el-icon>返回
       </el-button>
-      <h2>{{ item.name || id }}</h2>
-      <el-tag size="small" effect="plain" class="pd-kind">{{ kindLabel }}</el-tag>
-      <el-tag size="small" effect="plain" class="pd-id">{{ item.id || id }}</el-tag>
+      <div class="pd-title">
+        <h2>{{ item.name || id }}</h2>
+        <div class="pd-identity">
+          <el-tag size="small" effect="plain" class="pd-kind">{{ kindLabel }}</el-tag>
+          <el-tag size="small" effect="plain" class="pd-id">{{ item.id || id }}</el-tag>
+        </div>
+      </div>
       <span class="spacer" />
-      <el-button v-if="kind === 'agent'" :disabled="!canWrite || !latest" @click="deploy()">部署…</el-button>
-      <el-button v-else-if="kind === 'relay'" :disabled="!canWrite || !latest" :loading="relayBusy"
-                 @click="installRelay(latest)">安装到本 relay…</el-button>
-      <el-button v-else :disabled="!latest" @click="copyInstallCmd(latest)">复制安装命令</el-button>
-      <el-button :disabled="!latest" @click="download(latest)">下载最新版</el-button>
-      <el-button :loading="loading" @click="load">刷新</el-button>
+      <div class="pd-actions">
+        <el-button v-if="kind === 'agent'" type="primary" :disabled="!canWrite || !latest" @click="deploy()">部署…</el-button>
+        <el-button v-else-if="kind === 'relay'" type="primary" :disabled="!canWrite || !latest" :loading="relayBusy"
+                   @click="installRelay(latest)">安装到本 relay…</el-button>
+        <el-button v-else type="primary" :disabled="!latest" @click="copyInstallCmd(latest)">复制安装命令</el-button>
+        <el-button :disabled="!latest" @click="download(latest)">下载最新版</el-button>
+        <el-button :loading="loading" @click="load">刷新</el-button>
+      </div>
     </div>
 
-    <div v-if="item.description" class="pd-desc">{{ item.description }}</div>
+    <div class="pd-top">
+      <div v-if="item.description" class="pd-desc">{{ item.description }}</div>
 
     <div class="pd-meta">
       <template v-if="latest">
@@ -35,28 +42,34 @@
     </div>
 
     <div class="pd-summary">
-      <el-tag v-if="badgeOf('verified')" size="small" type="success" effect="plain">已认证</el-tag>
-      <el-tag v-if="badgeOf('official')" size="small" effect="plain">官方</el-tag>
-      <el-tag v-if="badgeOf('featured')" size="small" type="warning" effect="plain">推荐</el-tag>
-      <el-tag v-if="item.state" size="small" :type="stateTypeOf(item.state)">
-        {{ stateLabelOf(item.state) }}
-      </el-tag>
-      <span v-if="item.publisher && (item.publisher.name || item.publisher.devkey)" class="pd-pub">
-        <el-link type="primary" :underline="false" @click="goDevelopers">
-          {{ item.publisher.name || item.publisher.devkey }}
-        </el-link>
-        <span v-if="item.publisher.devkey" class="muted mono small">{{ item.publisher.devkey }}</span>
-        <el-tag v-if="item.publisher.verified" size="small" type="success" effect="plain">已认证</el-tag>
-      </span>
-      <span class="muted small">{{ typeName(item.type) }} / {{ categoryName(item.category) }}</span>
-      <span class="pd-rating">
-        <el-rate :model-value="Number(item.stats?.rating_avg || 0)" disabled allow-half size="small" />
-        <span class="muted small">
-          {{ Number(item.stats?.rating_avg || 0).toFixed(1) }} ({{ item.stats?.rating_count || 0 }})
+      <div class="pd-summary-main">
+        <el-tag v-if="item.state" size="small" :type="stateTypeOf(item.state)">
+          {{ stateLabelOf(item.state) }}
+        </el-tag>
+        <el-tag v-if="badgeOf('verified')" size="small" type="success" effect="plain">已认证</el-tag>
+        <el-tag v-if="badgeOf('official')" size="small" effect="plain">官方</el-tag>
+        <el-tag v-if="badgeOf('featured')" size="small" type="warning" effect="plain">推荐</el-tag>
+        <span v-if="item.publisher && (item.publisher.name || item.publisher.devkey)" class="pd-pub">
+          <el-link type="primary" :underline="false" @click="goDevelopers">
+            {{ item.publisher.name || item.publisher.devkey }}
+          </el-link>
+          <span v-if="item.publisher.devkey" class="muted mono small">{{ item.publisher.devkey }}</span>
+          <el-tag v-if="item.publisher.verified" size="small" type="success" effect="plain">已认证</el-tag>
         </span>
-      </span>
-      <span class="muted small">下载 {{ item.stats?.download_count || 0 }} · 安装 {{ item.stats?.install_count || 0 }}</span>
-      <el-tag v-for="t in (item.tags || []).slice(0, 6)" :key="t" size="small" effect="plain">{{ t }}</el-tag>
+        <span class="pd-divider" />
+        <span class="muted small">{{ typeName(item.type) }} / {{ categoryName(item.category) }}</span>
+        <span class="pd-rating">
+          <el-rate :model-value="Number(item.stats?.rating_avg || 0)" disabled allow-half size="small" />
+          <span class="muted small">
+            {{ Number(item.stats?.rating_avg || 0).toFixed(1) }} ({{ item.stats?.rating_count || 0 }})
+          </span>
+        </span>
+        <span class="muted small">下载 {{ item.stats?.download_count || 0 }} · 安装 {{ item.stats?.install_count || 0 }}</span>
+      </div>
+      <div v-if="(item.tags || []).length" class="pd-tags">
+        <el-tag v-for="t in (item.tags || []).slice(0, 6)" :key="t" size="small" effect="plain">{{ t }}</el-tag>
+      </div>
+    </div>
     </div>
 
     <el-tabs v-model="tab" class="pd-tabs">
@@ -160,7 +173,7 @@
           </el-table-column>
           <el-table-column v-if="!isPhone" prop="changelog" label="变更记录" min-width="140"
                            show-overflow-tooltip />
-          <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 70 : (kind === 'agent' ? 220 : 260)">
+          <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 70 : (kind === 'agent' ? 210 : 248)">
             <template #default="{ row }">
               <el-dropdown v-if="isPhone" trigger="click" @command="(c) => onVerAction(c, row)">
                 <el-button size="small">操作<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
@@ -970,20 +983,38 @@ onMounted(() => {
 
 <style scoped>
 .panel-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.panel-head h2 { margin: 0; font-size: 16px; font-weight: 650; }
-.panel-head .back { padding-left: 0; }
+.pd-head { align-items: flex-start; gap: 8px 10px; margin-bottom: 10px; }
+.panel-head h2 { margin: 0; font-size: 17px; font-weight: 650; line-height: 1.35; }
+.panel-head .back { padding-left: 0; height: 32px; }
+.pd-title { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.pd-identity { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pd-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .spacer { flex: 1; }
 .pd-id { font-family: var(--el-font-family-mono, monospace); }
-.pd-desc { margin: -4px 0 10px; color: var(--el-text-color-secondary); }
+.pd-top { min-width: 0; }
+.pd-desc { margin: 0 0 8px; color: var(--el-text-color-secondary); line-height: 1.55; }
 .pd-meta {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
-  margin-bottom: 12px; font-size: 12px;
+  margin-bottom: 10px; font-size: 12px;
 }
 .pd-meta .mono { font-family: var(--el-font-family-mono, monospace); }
-.pd-tabs { margin-top: 2px; }
-.pd-summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -2px 0 10px; font-size: 12px; }
+.pd-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
+  font-size: 12px;
+}
+.pd-summary-main,
+.pd-tags { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pd-divider { width: 1px; height: 12px; background: var(--el-border-color); margin: 0 2px; }
 .pd-pub { display: inline-flex; align-items: center; gap: 4px; }
 .pd-rating { display: inline-flex; align-items: center; gap: 4px; }
+.pd-tabs { margin-top: 0; }
 .pd-overview { margin-bottom: 12px; }
 .pd-ml { margin-left: 6px; }
 .pd-tag { margin-right: 4px; margin-bottom: 2px; }
@@ -992,11 +1023,28 @@ onMounted(() => {
 .pd-sim-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 500; }
 .small { font-size: 12px; }
 .pd-table { width: 100%; }
+.pd-table { width: 100%; }
 .pd-latest { margin-left: 6px; }
-.pd-doc-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.pd-doc-bar,
+.pd-ver-bar,
+.pd-jobs-bar,
+.pd-relay-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
+}
+.pd-doc-bar .muted,
+.pd-ver-bar .muted,
+.pd-jobs-bar .muted,
+.pd-relay-bar .muted { font-size: 12px; }
+.pd-relay-bar .mono { font-family: var(--el-font-family-mono, monospace); }
 .w200 { width: 200px; }
-.pd-jobs-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.pd-ver-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .pd-arch { width: 132px; }
 .pd-cmp-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; }
 .pd-badge { margin-left: 6px; }
@@ -1004,18 +1052,20 @@ onMounted(() => {
 .pd-cell-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
 .pd-cell-desc { font-size: 12px; color: var(--el-text-color-secondary); }
 .pd-cell-err { margin-top: 4px; font-size: 12px; color: var(--el-color-danger); word-break: break-all; }
-.pd-relay-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; }
-.pd-relay-bar .mono { font-family: var(--el-font-family-mono, monospace); }
 .pd-alert { margin-bottom: 10px; }
 .pd-cats { margin-bottom: 10px; }
 .pd-guide { margin-top: 4px; }
 .pd-cmd-row { display: flex; align-items: flex-start; gap: 8px; }
 .pd-cmd { flex: 1; white-space: pre-wrap; word-break: break-all; font-size: 12px; }
 .pd-cmd-tip { margin-top: 4px; font-size: 12px; }
+.pd-desc-block { margin-top: 4px; }
 @media (max-width: 599px) {
-  .panel-head { gap: 6px; row-gap: 8px; }
+  .pd-head { gap: 6px; row-gap: 8px; }
   .panel-head h2 { font-size: 15px; }
-  .pd-doc-bar { flex-wrap: wrap; }
+  .pd-actions { width: 100%; justify-content: flex-start; }
+  .pd-actions :deep(.el-button) { margin-left: 0; }
+  .pd-summary { padding: 9px 10px; }
+  .pd-divider { display: none; }
   .pd-doc-bar .w200 { width: 100%; }
 }
 </style>

@@ -136,11 +136,14 @@
   （同源 Markdown，带目录跳转），覆盖账号与发布令牌、创建插件、ABI 3/plugin.json v2/ops/UI schema、构建 lint、
   发布审核、部署调用、升级回滚、评分排行与排障；用户问插件怎么开发/怎么发布/示例配置，先指向这两个页签。
   「插件市场」（`#/plugins?view=market`）顶部按宿主筛选 Agent / Relay / Client（`&tab=agent|relay|client`），
-  子页签「发现（榜单/搜索）」（`sub=discover`）|「全部插件（仓库与版本）」（`sub=repo`）。
+  子页签「发现（发现精选卡片 + 榜单/搜索/时间窗）」（`sub=discover`）|「全部插件（仓库与版本）」（`sub=repo`）。
   「发布与部署」（`#/plugins?view=publish`）子页签「审核队列/我的发布」（`sub=review`）|「部署任务」（`sub=jobs`）|
   「开发者」（`sub=developers`）。「平台运营」（`#/plugins?view=ops`）子页签「推荐位」（`sub=slots`）|
   「榜单与审核」（`sub=ranking`）|「插件类型」（`sub=types`）|「功能分类」（`sub=categories`）|「标签与别名」（`sub=tags`）。
   旧链接 `?view=developers|review|recommendations|taxonomy|guide|dev|ide` 自动兼容。
+  插件中心页头简短说明 + 上传/刷新，二级内容统一浅底工具条卡片；上传/部署/批次对话框桌面双列、
+  手机单列；榜单与审核配置桌面双栏（热度权重 / 补位与审核模式），标签与别名页桌面双栏（别名 / 合并）
+  + 下方标签使用情况。
   仓库按插件聚合版本，可上传 .so/tar.gz（v2 元数据：类型/分类/
   标签/关键词/发布者等 + Markdown）、查看文档、下载、删除版本；Agent 部署任务按批次显示阶段与错误；
   Relay 显示「当前 relay」并可安装到本 relay，详情页「本机状态与界面」用 schema 渲染并直接调用；

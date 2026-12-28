@@ -3,7 +3,7 @@
     <el-card shadow="never" class="rev-card">
       <template #header>
         <div class="rev-head">
-          <span>评分汇总</span>
+          <span class="rev-title">评分汇总</span>
           <span class="spacer" />
           <el-button size="small" :loading="loading" @click="load">刷新</el-button>
         </div>
@@ -28,13 +28,13 @@
     <el-card shadow="never" class="rev-card">
       <template #header>
         <div class="rev-head">
-          <span>{{ mine ? '修改我的评分' : '写评分/评论' }}</span>
+          <span class="rev-title">{{ mine ? '修改我的评分' : '写评分/评论' }}</span>
           <span v-if="mine" class="muted small">当前 {{ mine.score }} 星</span>
         </div>
       </template>
       <el-alert v-if="!published" type="info" :closable="false" show-icon class="rev-alert"
                 title="只有已发布的插件可以评分/评论" />
-      <el-form v-else ref="formRef" :model="form" :rules="rules" label-width="84px" size="small"
+      <el-form v-else ref="formRef" :model="form" :rules="rules" label-position="top" size="small"
                class="rev-form" :disabled="loading || saving">
         <el-form-item label="评分" prop="score">
           <el-rate v-model="form.score" :texts="SCORE_TEXTS" show-text />
@@ -76,20 +76,20 @@
     <el-card shadow="never" class="rev-card">
       <template #header>
         <div class="rev-head">
-          <span>评论列表</span>
+          <span class="rev-title">评论列表</span>
           <span class="muted small">共 {{ total }} 条</span>
         </div>
       </template>
       <AsyncState v-if="!loading && !rows.length" :empty="true" empty-text="还没有评论" />
       <template v-else>
         <el-table :data="rows" v-loading="loading" size="small" class="rev-table">
-          <el-table-column label="用户" width="150">
+          <el-table-column label="用户" :width="isPhone ? 90 : 140">
             <template #default="{ row }">
               <span>{{ row.username || '—' }}</span>
               <el-tag v-if="row.user_id === mineId" size="small" effect="plain" class="rev-mine">我</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="评分" width="150">
+          <el-table-column label="评分" :width="isPhone ? 116 : 150">
             <template #default="{ row }">
               <el-rate :model-value="row.score" disabled size="small" />
             </template>
@@ -118,7 +118,7 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column v-if="canModerate" label="操作" width="110">
+          <el-table-column v-if="canModerate" label="操作" width="100" fixed="right">
             <template #default="{ row }">
               <el-button link type="primary" size="small" :loading="busyId === row.id"
                          @click="toggleHidden(row)">
@@ -585,33 +585,63 @@ defineExpose({ reload: load })
 
 <style scoped>
 .rev-adopt { margin-top: 14px; }
-.rev-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.rev-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .rev-pane { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.rev-card { min-width: 0; }
 .rev-card :deep(.el-card__header) { padding: 10px 14px; }
 .rev-card :deep(.el-card__body) { padding: 14px; }
 .rev-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .rev-head .spacer { flex: 1; }
+.rev-title { font-weight: 600; }
 .rev-avg { margin-left: 8px; font-weight: 600; }
-.rev-dist { margin-top: 12px; display: flex; flex-direction: column; gap: 4px; }
+.rev-dist {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
+}
 .rev-dist-row { display: flex; align-items: center; gap: 8px; }
 .rev-star { width: 40px; font-size: 12px; color: var(--el-text-color-secondary); }
 .rev-bar { flex: 1; }
 .rev-count { width: 36px; text-align: right; font-size: 12px; }
-.rev-alert { margin-bottom: 4px; }
-.rev-form { max-width: 720px; }
-.rev-ver { width: 220px; }
+.rev-alert { margin-bottom: 8px; }
+.rev-form { max-width: none; display: flex; flex-direction: column; gap: 0; }
+.rev-form :deep(.el-form-item) { margin-bottom: 14px; }
+.rev-form :deep(.el-form-item__label) { padding-bottom: 4px; line-height: 1.4; }
+.rev-ver { width: 240px; }
 .rev-table { width: 100%; }
+.rev-table :deep(.el-table__inner-wrapper) { overflow-x: auto; }
+.rev-table :deep(.el-table__body-wrapper) { overflow-x: visible; }
 .rev-mine { margin-left: 6px; }
 .rev-hidden { margin-left: 6px; }
 .rev-content { white-space: pre-wrap; word-break: break-word; }
-.rev-composer { width: 100%; min-width: 0; border: 1px solid var(--el-border-color); border-radius: var(--el-border-radius-base); }
+.rev-composer {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--el-border-color);
+  border-radius: var(--el-border-radius-base);
+  background: var(--el-bg-color);
+  overflow: hidden;
+}
 .rev-composer:focus-within { border-color: var(--el-color-primary); }
 .rev-composer :deep(.el-textarea__inner) { box-shadow: none; }
 .rev-composer-images { display: flex; flex-wrap: wrap; gap: 8px 10px; padding: 8px 10px 0; }
 .rev-composer-image { position: relative; width: 82px; line-height: 1.5; }
 .rev-image-remove { position: absolute; top: 2px; right: 2px; }
 .rev-image-count { display: block; text-align: center; font-size: 12px; }
-.rev-composer-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 2px 10px 6px; }
+.rev-composer-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  padding: 4px 10px 6px;
+  border-top: 1px solid var(--el-border-color-lighter);
+  background: var(--el-fill-color-lighter);
+}
 .rev-image-thumb { width: 82px; height: 64px; padding: 0; overflow: hidden; flex: none; }
 .rev-image-thumb img { display: block; width: 80px; height: 62px; object-fit: contain; }
 .rev-image-editor { position: relative; width: fit-content; max-width: 100%; margin: 0 auto 8px; line-height: 0; cursor: crosshair; touch-action: none; }
@@ -622,6 +652,8 @@ defineExpose({ reload: load })
 .small { font-size: 12px; }
 .muted { color: var(--el-text-color-secondary); }
 @media (max-width: 599px) {
+  .rev-card :deep(.el-card__body) { padding: 12px; }
   .rev-ver { width: 100%; }
+  .rev-form :deep(.el-form-item) { margin-bottom: 12px; }
 }
 </style>

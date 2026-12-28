@@ -10,11 +10,11 @@
       <el-form-item>
         <el-button :loading="loading" @click="load">刷新</el-button>
       </el-form-item>
-      <el-form-item v-if="canManage">
-        <el-button type="primary" @click="openCreate">新建开发者</el-button>
+      <el-form-item class="dev-bar-add">
+        <el-button v-if="canManage" type="primary" @click="openCreate">新建开发者</el-button>
       </el-form-item>
-      <el-form-item>
-        <span class="muted">共 {{ total }} 个开发者</span>
+      <el-form-item class="dev-bar-total">
+        <span class="muted small">共 {{ total }} 个开发者</span>
       </el-form-item>
     </el-form>
 
@@ -45,7 +45,7 @@
         <el-table-column v-if="!isPhone" label="创建时间" width="150">
           <template #default="{ row }">{{ fmtTime(row.created_ms) }}</template>
         </el-table-column>
-        <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 76 : 160">
+        <el-table-column :label="isPhone ? '' : '操作'" :width="isPhone ? 76 : 130" fixed="right">
           <template #default="{ row }">
             <el-dropdown v-if="isPhone" trigger="click" @command="(c) => onAction(c, row)">
               <el-button size="small">操作<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
@@ -72,8 +72,8 @@
     </template>
 
     <!-- 新建开发者 -->
-    <el-dialog v-model="cr.open" title="新建开发者" :width="isPhone ? '94%' : '520px'" :close-on-click-modal="false">
-      <el-form ref="crFormRef" :model="cr.form" :rules="crRules" label-width="92px" size="small">
+    <el-dialog v-model="cr.open" title="新建开发者" :width="isPhone ? '94%' : '560px'" :close-on-click-modal="false" class="dev-dialog">
+      <el-form ref="crFormRef" :model="cr.form" :rules="crRules" label-position="top" size="small" class="dev-dlg-form">
         <el-form-item label="devkey" prop="devkey">
           <el-input v-model="cr.form.devkey" placeholder="2-24 位小写字母开头，可含数字和 -" />
         </el-form-item>
@@ -102,10 +102,16 @@
     </el-dialog>
 
     <!-- 开发者详情抽屉 -->
-    <el-drawer v-model="dt.open" :title="dtTitle" :size="isPhone ? '100%' : '760px'" destroy-on-close>
+    <el-drawer v-model="dt.open" :size="isPhone ? '100%' : '760px'" destroy-on-close class="dev-drawer">
+      <template #header>
+        <div class="dev-drawer-head">
+          <span class="dev-drawer-title">{{ dtTitle }}</span>
+          <span v-if="dt.dev" class="muted small">开发者资料、成员与发布令牌</span>
+        </div>
+      </template>
       <div v-if="dt.loading && !dt.dev" class="muted">读取中…</div>
       <template v-else-if="dt.dev">
-        <el-tabs v-model="dt.tab">
+        <el-tabs v-model="dt.tab" class="dev-tabs">
           <el-tab-pane label="基本信息" name="info">
             <el-descriptions :column="1" border size="small" class="dev-desc">
               <el-descriptions-item label="devkey"><span class="mono">{{ dt.dev.devkey }}</span></el-descriptions-item>
@@ -120,7 +126,7 @@
               <el-descriptions-item label="创建时间">{{ fmtTime(dt.dev.created_ms) }}</el-descriptions-item>
               <el-descriptions-item label="更新时间">{{ fmtTime(dt.dev.updated_ms) }}</el-descriptions-item>
             </el-descriptions>
-            <el-form ref="edFormRef" :model="ed" :rules="edRules" label-width="92px" size="small" class="dev-form">
+            <el-form ref="edFormRef" :model="ed" :rules="edRules" label-position="top" size="small" class="dev-form">
               <el-form-item label="名称" prop="name">
                 <el-input v-model="ed.name" />
               </el-form-item>
@@ -134,22 +140,22 @@
                 <el-input v-model="ed.contact" />
               </el-form-item>
               <template v-if="canManage">
-                <el-form-item label="已认证">
+                <el-form-item label="已认证" class="dev-switch-item">
                   <el-switch v-model="ed.verified" />
                   <span class="muted dev-hint">认证开发者显示徽标</span>
                 </el-form-item>
-                <el-form-item label="自动发布">
+                <el-form-item label="自动发布" class="dev-switch-item">
                   <el-switch v-model="ed.auto_publish" />
                   <span class="muted dev-hint">审核模式 trusted 时可信开发者直接发布</span>
                 </el-form-item>
-                <el-form-item label="状态">
+                <el-form-item label="状态" class="dev-switch-item">
                   <el-radio-group v-model="ed.status">
                     <el-radio value="active">正常</el-radio>
                     <el-radio value="suspended">停用</el-radio>
                   </el-radio-group>
                 </el-form-item>
               </template>
-              <el-form-item>
+              <el-form-item class="dev-form-actions">
                 <el-button type="primary" :loading="ed.saving" :disabled="!canEdit(dt.dev)" @click="saveEdit">保存</el-button>
               </el-form-item>
             </el-form>
@@ -550,22 +556,60 @@ defineExpose({ reload: load })
 
 <style scoped>
 .dev-pane { min-width: 0; }
-.dev-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.dev-bar :deep(.el-form-item) { margin-bottom: 8px; margin-right: 8px; }
-.dev-q { width: 240px; }
+.dev-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 10px 12px 2px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
+}
+.dev-bar :deep(.el-form-item) { margin-bottom: 8px; margin-right: 0; }
+.dev-bar-add { margin-left: auto; }
+.dev-bar-total { margin-left: 4px; }
+.dev-q { width: 260px; }
 .dev-table { width: 100%; }
+.dev-table :deep(.el-table__inner-wrapper) { overflow-x: auto; }
+.dev-table :deep(.el-table__body-wrapper) { overflow-x: visible; }
 .dev-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 500; }
 .dev-cell-sub { margin-top: 4px; display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
-.dev-desc { margin-bottom: 12px; }
+.dev-desc { margin-bottom: 14px; }
 .dev-ml { margin-left: 6px; }
-.dev-form { max-width: 560px; }
+.dev-drawer-head { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dev-drawer-title { font-size: 16px; font-weight: 600; line-height: 1.35; word-break: break-word; }
+.dev-tabs :deep(.el-tabs__header) { margin-bottom: 14px; }
+.dev-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+  max-width: none;
+}
+.dev-form :deep(.el-form-item:nth-child(2)),
+.dev-form :deep(.el-form-item:nth-child(4)) { grid-column: 1 / -1; }
+.dev-form :deep(.el-form-item) { margin-bottom: 14px; }
+.dev-form :deep(.el-textarea) { width: 100%; }
+.dev-switch-item :deep(.el-form-item__content) { min-height: 28px; }
+.dev-form-actions { grid-column: 1 / -1; padding-top: 2px; }
 .dev-hint { margin-left: 8px; font-size: 12px; }
-.dev-alert { margin-bottom: 10px; }
-.dev-add { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.dev-add :deep(.el-form-item) { margin-bottom: 10px; margin-right: 8px; }
+.dev-alert { margin-bottom: 12px; }
+.dev-add {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  padding: 10px 12px 2px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
+}
+.dev-add :deep(.el-form-item) { margin-bottom: 8px; margin-right: 0; }
 .dev-token-row { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0; }
 .dev-token { flex: 1; word-break: break-all; font-size: 12px; }
-.dev-tip { margin-top: 8px; line-height: 1.5; }
+.dev-tip { margin-top: 10px; line-height: 1.55; }
+.dev-dlg-form :deep(.el-form-item) { margin-bottom: 14px; }
 .w110 { width: 110px; }
 .w130 { width: 130px; }
 .w160 { width: 160px; }
@@ -576,6 +620,14 @@ defineExpose({ reload: load })
 .small { font-size: 12px; }
 .muted { color: var(--el-text-color-secondary); }
 @media (max-width: 599px) {
-  .dev-q, .w110, .w130, .w160, .w180, .w200 { width: 100%; }
+  .dev-bar { padding: 10px 10px 2px; }
+  .dev-bar-add { margin-left: 0; }
+  .dev-bar-total { flex-basis: 100%; }
+  .dev-q { width: 100%; }
+  .dev-bar :deep(.el-form-item) { width: 100%; }
+  .dev-form { grid-template-columns: minmax(0, 1fr); }
+  .dev-form :deep(.el-form-item:nth-child(2)),
+  .dev-form :deep(.el-form-item:nth-child(4)) { grid-column: auto; }
+  .w110, .w130, .w160, .w180, .w200 { width: 100%; }
 }
 </style>

@@ -206,7 +206,7 @@ typedef struct rt_host_api {
 ### 3.2 页面结构（含开放平台视图）
 
 ```
-插件中心（页头：标题 + 副标题 + [上传插件] [刷新]）
+插件中心（页头：标题 + 简短说明 + [上传插件] [刷新]）
 ├─ el-alert permNotice（无权限深链回退提示）
 └─ el-tabs.plg-views（一级视图，按任务分组）
    ├─ 插件市场 market
@@ -224,29 +224,42 @@ typedef struct rt_host_api {
 层级固定为两级：一级按任务分组，二级每个页签只做一件事；`PluginRecommendPane` 与
 `PluginTaxonomyPane` 通过 `section` prop 渲染单个分区，内部不再有第三层 `el-tabs`。
 
-- **插件市场**：`PluginDiscoverPane`（推荐位卡片 + 榜单维度/时间窗/类型/分类/标签/搜索，分页 20，
-  复用 `usePaged`）；`PluginRepoPane`（props: kind，三 kind 共用仓库表、筛选、搜索、分页、空态与详情跳转；
-  Agent 支持多选批量部署与「部署任务」，Relay 显示本机状态与「安装到本 relay」，Client 给复制安装命令）；
+- **插件市场**：`PluginDiscoverPane`（「发现精选」自适应卡片网格 + 榜单维度/时间窗/类型/分类/标签/搜索，
+  分页 20，复用 `usePaged`；发现页总数只在榜单标题右侧显示一次）；`PluginRepoPane`（props: kind，
+  三 kind 共用仓库表、浅底工具条、筛选、搜索、分页、空态与详情跳转；收紧列宽，手机端插件格汇总版本/开发者/
+  评分/时间；Agent 支持多选批量部署与「部署任务」，Relay 显示本机状态与「安装到本 relay」，Client 给复制安装命令）；
   上传对话框字段完整 v2（kind/id/名称/版本/架构/publisher/type/category/tags/keywords/license/
-  homepage/description/changelog/Markdown 说明/.so），先分片上传再 `commit`，按返回状态进入审核或仓库。
-- **开发者**（`PluginDevelopersPane`）：列表搜索/分页、新建开发者；详情抽屉分「基本信息/成员/发布令牌/插件」，
-  成员管理按 owner/管理员权限；发布令牌明文只显示一次（`atk-` 一次性展示 + 复制按钮），重新打开不再出现。
+  homepage/description/changelog/Markdown 说明/.so），桌面 720px 双栏、按「发布信息 / 二进制与文档」分组，
+  先分片上传再 `commit`，按返回状态进入审核或仓库。
+- **开发者**（`PluginDevelopersPane`）：浅底工具条搜索/分页、新建开发者；详情抽屉分「基本信息/成员/发布令牌/插件」，
+  基本信息桌面双列、手机单列，成员管理按 owner/管理员权限；发布令牌明文只显示一次（`atk-` 一次性展示 + 复制按钮），
+  重新打开不再出现。
 - **审核**（`PluginReviewQueue`）：按状态/类型/publisher 过滤，行操作预览（`el-drawer` + `MarkdownView`）、
   通过、驳回（必填原因 1–500 字）、下架/废弃/重新上架；支持勾选批量通过；无 `plugin.review` 的开发者只看到
   「我的发布」（`mine=1`）且没有审核/驳回按钮。
-- **评分与评论**（详情页 `PluginReviews`）：均分/人数/评论数 + 1–5 星分布条、写/改评分（`el-rate` +
-  `el-form` 校验）、提交/更新/删除我的评分、评论分页列表，管理员可隐藏/恢复评论。
-- **详情页** `/plugins/:kind/:id`：页头（名称/kind/ID/状态/开发者/类型分类/评分/下载安装/标签 + 主操作）；
-  页签「概览 / 版本 / 说明 / [Relay 本机状态与界面] / [Client 安装与使用] / 评分与评论 / 相似推荐 / [Agent 部署记录]」，
-  概览/评分/相似推荐 lazy 加载；相似推荐展示相似度、理由、操作；部署记录成功行可「查看界面」直达设备插件页。
-- **平台运营 · 推荐位**（`PluginRecommendPane section="slots"`）：推荐位人工增删改（slot/kind/plugin/sort/生效时间窗/备注，分页 20）。
-- **平台运营 · 榜单与审核**（`section="ranking"`）：配置热度权重/补位算法/审核模式并保存，签名位、补位与有效期在服务端解析。
-- **平台运营 · 插件类型 / 功能分类 / 标签与别名**（`PluginTaxonomyPane`）：类型/分类新建编辑（启用状态、
+- **评分与评论**（详情页 `PluginReviews`）：均分/人数/评论数 + 浅底 1–5 星分布条、写/改评分（`el-rate` +
+  `el-form` 校验，标签置顶）、提交/更新/删除我的评分、评论分页列表，管理员可隐藏/恢复评论；
+  评论输入框保持粘贴/拖入多图、去重、红框标注，不做页内二次滚动。
+- **详情页** `/plugins/:kind/:id`：页头左侧为名称与 kind/ID，右侧集中主操作；描述、最新版 meta、
+  浅底摘要条（状态/徽标/开发者/类型分类/评分/下载安装与标签）统一收在页头下方；页签
+  「概览 / 版本 / 说明 / [Relay 本机状态与界面] / [Client 安装与使用] / 评分与评论 / 相似推荐 / [Agent 部署记录]」，
+  版本/说明/部署记录/本机状态工具条统一为浅底条；概览/评分/相似推荐 lazy 加载；相似推荐展示相似度、
+  理由、操作；部署记录成功行可「查看界面」直达设备插件页。
+- **平台运营 · 推荐位**（`PluginRecommendPane section="slots"`）：浅底工具条 + 推荐位人工增删改
+  （slot/kind/plugin/sort/生效时间窗/备注，分页 20），手机端操作收进下拉。
+- **平台运营 · 榜单与审核**（`section="ranking"`）：桌面双栏配置，左栏热度权重（3 列数值输入），
+  右栏上下为推荐位补位算法与发布审核模式，底部粘性行动条保存/重读；手机单列。
+- **平台运营 · 插件类型 / 功能分类 / 标签与别名**（`PluginTaxonomyPane`）：类型/分类浅底工具条与统一表格；标签页
+  桌面双栏（标签别名表单+列表 / 合并标签），下方通栏为标签使用情况；类型/分类新建编辑（启用状态、
   所属类型、排序），标签别名增删，标签合并（旧标签变别名）；只维护登记字典，不旁路 `plugin-taxonomy` 接口。
 - **卡片渲染复用**：`PluginCards.vue` 传输层可注入（`call(pluginId, op, params)` / `subscribe`）。
   设备页用 WS `plugin-rpc`；relay 详情页用 HTTP `/api/v1/relay-plugins/:id/call`；client 本地控制台用本地 API。
 - 所有列表分页 20、禁止页内二次滚动、只用 Element Plus 组件与 `AsyncState`/`usePaged`/`useVisiblePoll`，
   遵守 `npm run check:ui`；插件的分类/类型字典共用 `src/shared/plugin-taxonomy.js` 缓存。
+- **视觉与布局约定**：页头简短说明不重复；一级/二级页签固定两级，二级内容统一包在 `.plg-sub-body`；
+  各页工具条使用浅底圆角卡片（`.rec-bar-wrap` / `.tx-bar` / `.dev-bar` / `.plg-repo-bar` /
+  `.rvq-bar` / `.pd-ver-bar` 等），表格不设固定列遮挡、宽度按容器收敛，手机端仅保留主列 +
+  `更多` 下拉；详情/开发者/上传/部署对话框桌面双列、手机单列。
 
 ### 3.3 客户端本地控制台
 

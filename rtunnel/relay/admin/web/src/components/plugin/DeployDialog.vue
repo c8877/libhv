@@ -1,26 +1,29 @@
 <template>
-  <el-dialog v-model="open" title="部署到设备" :width="isPhone ? '94%' : '700px'"
-             :close-on-click-modal="false">
-    <el-form :model="form" label-width="96px" class="plg-form">
-      <el-form-item label="插件">
-        <span class="dd-plugin">{{ plugin?.name }}</span>
-        <span class="mono muted dd-id">{{ plugin?.id }}</span>
-      </el-form-item>
-      <el-form-item label="版本">
-        <el-select v-model="form.ver" class="w220">
-          <el-option v-for="v in versions" :key="v.version + v.arch"
-                     :label="v.version + ' · ' + v.arch" :value="v.version + '|' + v.arch" />
-        </el-select>
-        <span class="muted dd-hint">安装/升级用这个版本；其它动作可不带</span>
-      </el-form-item>
-      <el-form-item label="动作">
-        <el-select v-model="form.action" class="w200">
-          <el-option v-for="a in ACTIONS" :key="a.value" :label="a.label" :value="a.value" />
-        </el-select>
-        <span class="muted dd-hint">{{ actionHint }}</span>
-      </el-form-item>
+  <el-dialog v-model="open" title="部署到设备" :width="isPhone ? '94%' : '680px'"
+             :close-on-click-modal="false" class="dd-dialog">
+    <div class="dd-target">
+      <span class="dd-target-label">目标插件</span>
+      <span class="dd-plugin">{{ plugin?.name }}</span>
+      <span class="mono muted dd-id">{{ plugin?.id }}</span>
+    </div>
+    <el-form :model="form" label-position="top" class="plg-form dd-form">
+      <div class="dd-grid">
+        <el-form-item label="版本">
+          <el-select v-model="form.ver" class="w-full">
+            <el-option v-for="v in versions" :key="v.version + v.arch"
+                       :label="v.version + ' · ' + v.arch" :value="v.version + '|' + v.arch" />
+          </el-select>
+          <span class="muted dd-hint">安装/升级用这个版本；其它动作可不带</span>
+        </el-form-item>
+        <el-form-item label="动作">
+          <el-select v-model="form.action" class="w-full">
+            <el-option v-for="a in ACTIONS" :key="a.value" :label="a.label" :value="a.value" />
+          </el-select>
+          <span class="muted dd-hint">{{ actionHint }}</span>
+        </el-form-item>
+      </div>
       <el-form-item v-if="groups.length" label="按分组">
-        <el-select v-model="groupPick" clearable filterable class="w260" :loading="groupBusy"
+        <el-select v-model="groupPick" clearable filterable class="w-full" :loading="groupBusy"
                    placeholder="选一个权限组，一次填入组内设备"
                    @change="pickGroup">
           <el-option v-for="g in groups" :key="g.id" :label="g.name" :value="g.id">
@@ -45,7 +48,7 @@
         </el-select>
       </el-form-item>
     </el-form>
-    <el-alert type="info" :closable="false" show-icon
+    <el-alert type="info" :closable="false" show-icon class="dd-note"
               title="安装会先把包推到设备，再调用设备插件接口；加载/卸载/回滚直接下发指令。" />
     <template #footer>
       <el-button @click="open = false">取消</el-button>
@@ -177,8 +180,28 @@ defineExpose({ openWith })
 .w220 { width: 220px; }
 .w200 { width: 200px; }
 .w-full { width: 100%; }
-.dd-plugin { font-weight: 500; }
-.dd-id { margin-left: 8px; font-size: 12px; }
-.dd-hint { margin-left: 8px; font-size: 12px; color: var(--el-text-color-secondary); }
+.dd-target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  margin-bottom: 14px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
+}
+.dd-target-label { font-size: 12px; color: var(--el-text-color-secondary); }
+.dd-plugin { font-weight: 600; }
+.dd-id { font-size: 12px; }
+.dd-form :deep(.el-form-item) { margin-bottom: 14px; }
+.dd-form :deep(.el-form-item__label) { padding-bottom: 4px; line-height: 1.4; }
+.dd-form :deep(.el-select) { width: 100%; }
+.dd-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
+.dd-hint { display: block; margin-top: 3px; font-size: 12px; line-height: 1.45; color: var(--el-text-color-secondary); }
+.dd-note { margin-top: 2px; }
 .dd-dev-tag { float: right; }
+@media (max-width: 599px) {
+  .dd-grid { grid-template-columns: minmax(0, 1fr); }
+}
 </style>

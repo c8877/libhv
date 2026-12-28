@@ -1,9 +1,9 @@
 <template>
   <PluginIdePane v-if="view === 'develop' && sub === 'ide'" />
-  <div v-else class="panel">
-    <div class="panel-head">
+  <div v-else class="panel plg-page">
+    <div class="panel-head plg-head">
       <h2>插件中心</h2>
-      <span class="muted">按任务分成四块：插件市场（发现/全部插件）、发布与部署（审核/部署任务/开发者）、平台运营（推荐/分类）、开发（指南/文档/IDE）</span>
+      <span class="muted plg-lead">发现、发布与运营插件</span>
       <span class="spacer" />
       <el-button v-if="canWrite" type="primary" @click="openUpload">上传插件</el-button>
       <el-button @click="reloadAll">刷新</el-button>
@@ -27,16 +27,15 @@
           <el-tab-pane label="全部插件" name="repo" />
         </el-tabs>
         <div class="plg-kind-filter">
-          <span class="plg-kind-label">宿主类型</span>
           <el-segmented v-model="kindTab" :options="KIND_OPTIONS" class="plg-kind-seg" @change="onKindChange" />
         </div>
       </div>
 
-      <div v-if="sub === 'discover'">
+      <div v-if="sub === 'discover'" class="plg-sub-body">
         <PluginDiscoverPane :kind="kindTab" :revisions="revisions" @detail="goDetail" />
       </div>
 
-      <div v-else-if="sub === 'repo'">
+      <div v-else-if="sub === 'repo'" class="plg-sub-body">
         <PluginRepoPane
           :key="kindTab"
           ref="repoPane"
@@ -58,7 +57,7 @@
 
     <!-- 发布与部署：审核/我的发布、部署任务、开发者 -->
     <template v-else-if="view === 'publish'">
-      <el-tabs v-model="sub" class="plg-tabs" @tab-change="onSubChange">
+      <el-tabs v-model="sub" class="plg-tabs plg-section-tabs" @tab-change="onSubChange">
         <el-tab-pane v-if="canReview || canPublish" :label="canReview ? '审核队列' : '我的发布'" name="review" />
         <el-tab-pane name="jobs">
           <template #label>
@@ -68,7 +67,7 @@
         <el-tab-pane label="开发者" name="developers" />
       </el-tabs>
 
-      <div v-if="sub === 'review'">
+      <div v-if="sub === 'review'" class="plg-sub-body">
         <PluginReviewQueue
           :key="canReview ? 'rev-all' : 'mine-all'"
           default-state="pending"
@@ -78,12 +77,10 @@
           @changed="onReviewChanged"
         />
       </div>
-      <div v-else-if="sub === 'jobs'">
-        <div class="plg-sub-head">
-          <div>
-            <div class="plg-sec-title">Agent 插件部署任务</div>
-            <div class="muted">查看插件安装/卸载到设备的执行结果；重试与取消需要 plugin.write 权限</div>
-          </div>
+      <div v-else-if="sub === 'jobs'" class="plg-sub-body">
+        <div class="plg-sub-intro">
+          <span>Agent 插件部署任务</span>
+          <span class="muted">查看安装、卸载与版本切换的执行结果；重试与取消需要 plugin.write 权限</span>
         </div>
         <div class="plg-jobs-bar">
           <el-segmented v-model="jobState" size="small" :options="JOB_STATES" />
@@ -171,7 +168,7 @@
                          layout="prev, pager, next, total" background />
         </div>
       </div>
-      <div v-else-if="sub === 'developers'">
+      <div v-else-if="sub === 'developers'" class="plg-sub-body">
         <PluginDevelopersPane @detail="goDetail" />
       </div>
     </template>
@@ -185,10 +182,10 @@
         <el-tab-pane label="功能分类" name="categories" />
         <el-tab-pane label="标签与别名" name="tags" />
       </el-tabs>
-      <div v-if="sub === 'slots' || sub === 'ranking'">
+      <div v-if="sub === 'slots' || sub === 'ranking'" class="plg-sub-body">
         <PluginRecommendPane :section="sub" @detail="goDetail" />
       </div>
-      <div v-else-if="sub === 'types' || sub === 'categories' || sub === 'tags'">
+      <div v-else-if="sub === 'types' || sub === 'categories' || sub === 'tags'" class="plg-sub-body">
         <PluginTaxonomyPane :section="sub" />
       </div>
     </template>
@@ -200,7 +197,7 @@
           <el-tab-pane label="开发指南" name="guide" />
           <el-tab-pane label="开发文档" name="dev" />
         </el-tabs>
-        <el-button v-if="canRead" type="primary" plain @click="onSubChange('ide')">打开插件 IDE</el-button>
+        <el-button v-if="canRead" type="primary" @click="onSubChange('ide')">打开插件 IDE</el-button>
       </div>
       <div class="plg-doc">
         <PluginDocPane :kind="sub" />
@@ -208,16 +205,18 @@
     </template>
 
     <!-- 上传：先传 .so 到 plugins/_incoming/<kind>，再带完整 v2 meta 入库 -->
-    <el-dialog v-model="up.open" title="上传插件" :width="isPhone ? '94%' : '680px'"
-               :close-on-click-modal="false">
+    <el-dialog v-model="up.open" title="上传插件" :width="isPhone ? '94%' : '720px'"
+               :close-on-click-modal="false" class="plg-upload-dlg">
       <el-alert v-if="uploadPendingHint" type="info" :closable="false" show-icon class="plg-upload-hint"
                 title="新版本入库后进入待审核，审核通过后才会公开；具备 plugin.write 权限可直接发布" />
-      <el-form ref="upFormRef" :model="up.form" :rules="upRules" label-width="100px" class="plg-form">
+      <div class="plg-upload-intro muted">上传插件二进制并补齐发布元数据；带 * 为入库必填项。</div>
+      <el-form ref="upFormRef" :model="up.form" :rules="upRules" label-position="top" class="plg-form plg-upload-form">
+        <div class="up-sec-title">发布信息</div>
         <el-form-item label="类型" prop="kind">
-          <el-select v-model="up.form.kind" class="w160">
+          <el-select v-model="up.form.kind" class="w-full">
             <el-option v-for="k in KINDS" :key="k.value" :label="k.label" :value="k.value" />
           </el-select>
-          <span class="muted plg-hint">插件会进入对应类型的仓库；id 在三类间全局唯一</span>
+          <span class="muted plg-hint">进入对应类型仓库；id 在三类间全局唯一</span>
         </el-form-item>
         <el-form-item label="插件 ID" prop="id">
           <el-input v-model="up.form.id" placeholder="sysop-host（小写字母开头，可含 - _）" />
@@ -226,9 +225,9 @@
           <el-input v-model="up.form.label" placeholder="显示名，留空用 ID" />
         </el-form-item>
         <el-form-item label="版本" required>
-          <div class="plg-inline">
-            <el-input v-model="up.form.version" placeholder="1.0.0（SemVer）" class="w160" />
-            <el-select v-model="up.form.arch" class="w140">
+          <div class="plg-inline up-version">
+            <el-input v-model="up.form.version" placeholder="1.0.0（SemVer）" />
+            <el-select v-model="up.form.arch">
               <el-option v-for="a in ARCHS" :key="a" :label="a" :value="a" />
             </el-select>
           </div>
@@ -237,11 +236,11 @@
           <el-input v-model="up.form.publisher" placeholder="开发者 devkey（留空自动推断当前账号所属开发者）" />
         </el-form-item>
         <el-form-item label="类型/分类" required>
-          <div class="plg-inline">
-            <el-select v-model="up.form.type" placeholder="插件类型" class="w160" @change="onUpType">
+          <div class="plg-inline up-tax">
+            <el-select v-model="up.form.type" placeholder="插件类型" @change="onUpType">
               <el-option v-for="t in enabledTypes()" :key="t.key" :label="t.name + ' (' + t.key + ')'" :value="t.key" />
             </el-select>
-            <el-select v-model="up.form.category" placeholder="功能分类" class="w180">
+            <el-select v-model="up.form.category" placeholder="功能分类">
               <el-option v-for="c in upCats" :key="c.key" :label="c.name + ' (' + c.key + ')'" :value="c.key" />
             </el-select>
           </div>
@@ -259,22 +258,16 @@
           </el-select>
         </el-form-item>
         <el-form-item label="许可证" prop="license">
-          <el-input v-model="up.form.license" placeholder="BSD-3-Clause" class="w200" />
+          <el-input v-model="up.form.license" placeholder="BSD-3-Clause" />
         </el-form-item>
         <el-form-item label="主页" prop="homepage">
           <el-input v-model="up.form.homepage" placeholder="https://...（可选）" />
         </el-form-item>
-        <el-form-item label="说明" prop="description">
+        <el-form-item label="说明" prop="description" class="up-full">
           <el-input v-model="up.form.description" placeholder="一句话说明，列表里显示" />
         </el-form-item>
-        <el-form-item label="变更记录" prop="changelog">
-          <el-input v-model="up.form.changelog" placeholder="本版本改了什么（新版本必填）" />
-        </el-form-item>
-        <el-form-item label="说明（Markdown）" prop="doc">
-          <el-input v-model="up.form.doc" type="textarea" :rows="8"
-                    placeholder="# 插件名，至少两个 ## 分节（功能 / 操作 / 权限）；支持表格与围栏代码" />
-        </el-form-item>
-        <el-form-item label="插件文件" required>
+        <div class="up-sec-title">二进制与文档</div>
+        <el-form-item label="插件文件" required class="up-full">
           <el-upload :auto-upload="false" :limit="1" accept=".so" :on-change="onFile"
                      :on-remove="() => (up.file = null)">
             <el-button>选择 .so</el-button>
@@ -283,7 +276,14 @@
             </template>
           </el-upload>
         </el-form-item>
-        <el-progress v-if="up.pct > 0" :percentage="up.pct" :stroke-width="6" />
+        <el-form-item label="变更记录" prop="changelog" class="up-full">
+          <el-input v-model="up.form.changelog" placeholder="本版本改了什么（新版本必填）" />
+        </el-form-item>
+        <el-form-item label="说明（Markdown）" prop="doc" class="up-full">
+          <el-input v-model="up.form.doc" type="textarea" :rows="8"
+                    placeholder="# 插件名，至少两个 ## 分节（功能 / 操作 / 权限）；支持表格与围栏代码" />
+        </el-form-item>
+        <el-progress v-if="up.pct > 0" :percentage="up.pct" :stroke-width="6" class="up-full" />
       </el-form>
       <template #footer>
         <el-button @click="up.open = false">取消</el-button>
@@ -293,16 +293,15 @@
 
     <DeployDialog ref="deployDlg" @created="onDeployed" />
 
-    <el-dialog v-model="bd.open" title="批量部署" :width="isPhone ? '94%' : '720px'"
-               :close-on-click-modal="false">
-      <el-form label-width="96px" class="plg-form">
-        <el-form-item label="插件">
-          <div class="bd-plugins">
-            <el-tag v-for="p in sel" :key="p.id" size="small" effect="plain">{{ p.name }}</el-tag>
-          </div>
-        </el-form-item>
-        <el-form-item label="动作">
-          <el-select v-model="bd.action" class="w200">
+    <el-dialog v-model="bd.open" title="批量部署" :width="isPhone ? '94%' : '680px'"
+               :close-on-click-modal="false" class="plg-batch-dlg">
+      <div class="bd-plugins">
+        <span class="bd-label">已选插件（{{ sel.length }}）</span>
+        <el-tag v-for="p in sel" :key="p.id" size="small" effect="plain">{{ p.name }}</el-tag>
+      </div>
+      <el-form label-position="top" class="plg-form plg-batch-form">
+        <el-form-item label="动作" required>
+          <el-select v-model="bd.action" class="w-full">
             <el-option v-for="a in BATCH_ACTIONS" :key="a.value" :label="a.label" :value="a.value" />
           </el-select>
           <span class="muted plg-hint">
@@ -882,21 +881,56 @@ defineExpose({ reload: reloadAll })
 </script>
 
 <style scoped>
-.panel-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.panel-head h2 { margin: 0; }
+.plg-page { min-width: 0; }
+.plg-head { align-items: center; gap: 10px; margin-bottom: 10px; }
+.plg-head h2 { margin: 0; font-size: 17px; }
+.plg-lead { font-size: 12.5px; }
 .spacer { flex: 1; }
-.plg-notice { margin: 6px 0 4px; }
-.plg-views { margin-top: 6px; }
+.plg-notice { margin: 6px 0 10px; }
+.plg-views { margin-top: 2px; }
+.plg-views :deep(.el-tabs__header) { margin-bottom: 8px; }
 .plg-tabs { margin-top: 2px; }
-.plg-browse-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.plg-section-tabs :deep(.el-tabs__header) { margin-bottom: 12px; }
+.bd-plugins {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
+}
+.bd-label { font-size: 12px; color: var(--el-text-color-secondary); margin-right: 2px; }
+.plg-batch-form :deep(.el-form-item) { margin-bottom: 14px; }
+.plg-batch-form :deep(.el-select) { width: 100%; }
+.plg-batch-form .plg-hint { display: block; margin-top: 3px; font-size: 12px; line-height: 1.45; }
+.plg-browse-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 2px 0 8px; border-bottom: 1px solid var(--el-border-color-lighter); }
 .plg-browse-head .plg-tabs { flex: 1 1 240px; min-width: 0; }
+.plg-browse-head .plg-tabs :deep(.el-tabs__header) { margin: 0; }
+.plg-browse-head .plg-tabs :deep(.el-tabs__nav-wrap::after) { display: none; }
 .plg-kind-filter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .plg-kind-label { font-size: 12px; color: var(--el-text-color-secondary); }
 .plg-kind-seg { max-width: 100%; }
+.plg-sub-body { padding-top: 14px; min-width: 0; }
+.plg-sub-intro { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 0 0 8px; font-size: 13px; font-weight: 600; }
+.plg-sub-intro .muted { font-weight: 400; }
 .plg-sub-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 4px 0 10px; }
 .plg-sec-title { font-weight: 600; margin-bottom: 2px; }
 .plg-table { width: 100%; }
 .plg-upload-hint { margin-bottom: 10px; }
+.plg-upload-intro { margin: 4px 0 14px; line-height: 1.5; }
+.plg-upload-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; }
+.plg-upload-form :deep(.el-form-item) { margin-bottom: 14px; }
+.plg-upload-form .up-sec-title,
+.plg-upload-form .up-full { grid-column: 1 / -1; }
+.plg-upload-form :deep(.el-select), .plg-upload-form :deep(.el-input) { width: 100%; }
+.plg-upload-form :deep(.plg-inline) { width: 100%; }
+.up-sec-title { margin: 4px 0 10px; padding-top: 14px; border-top: 1px solid var(--el-border-color-lighter); font-size: 13px; font-weight: 600; color: var(--el-text-color-primary); }
+.up-sec-title:first-child { padding-top: 0; border-top: 0; }
+.up-version { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(120px, 1fr); gap: 8px; width: 100%; }
+.up-tax { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; }
 .mono { font-family: var(--el-font-family-mono, monospace); }
 .w140 { width: 140px; }
 .w160 { width: 160px; }
@@ -904,7 +938,7 @@ defineExpose({ reload: reloadAll })
 .w200 { width: 200px; }
 .w220 { width: 220px; }
 .w-full { width: 100%; }
-.plg-jobs-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.plg-jobs-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; padding: 10px 12px 2px; border: 1px solid var(--el-border-color-lighter); border-radius: 10px; background: var(--el-fill-color-light); }
 .batch-n { margin-top: 2px; font-size: 12px; color: var(--el-text-color-secondary); }
 .plg-hint { margin-left: 8px; font-size: 12px; color: var(--el-text-color-secondary); }
 .plg-file { margin-top: 4px; }
@@ -918,6 +952,9 @@ defineExpose({ reload: reloadAll })
 @media (max-width: 599px) {
   .panel-head { flex-wrap: wrap; row-gap: 8px; }
   .panel-head > .muted { display: none; }
+  .plg-upload-form { display: block; }
+  .plg-browse-head { gap: 8px; }
+  .plg-browse-head .plg-tabs { flex-basis: 100%; }
   .w140, .w160, .w180, .w200, .w220 { width: 100%; }
 }
 </style>
