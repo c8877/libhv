@@ -267,7 +267,15 @@ rtunnel_add_plugin(client client-netprobe)
   对齐指纹，升级后只需重新部署一次 M 版插件（更早的插件没有拿宿主指纹，才会报这句）。发布 helper 变更的批次里，用插件中心
   把受影响的插件按同版本重发一次，或删掉已安装版本回落到随包版本。
 
-## 8. 构建、打包与发布（唯一流程）
+## 8. 插件 IDE 自动交付闭环
+
+普通新建开发不是只生成源码：默认执行 generate → skeleton → develop → verify → compile → package → publish → deploy。发布前自动递增 patch 版本，并把版本同步到项目 spec、编译生成的描述符和仓库清单。relay 插件在当前 Relay 安装、启用并调用无参只读 op；agent 插件等待编程 Agent 所在设备的部署任务结束，再逐台执行 plugin_enable 和只读 plugin_call；client 插件只报告需要客户端本机安装验证，不伪造远程部署成功。
+
+生成阶段可用 `clarification` 返回阻塞性问题。Relay 将该轮作业持久化为 `needs_confirmation`，保留会话中的问题及计划阶段，且不执行后续阶段。回答在同一项目创建一轮新作业，继续原阶段计划与目标；若无法续接 Agent 会话，显式标明回退或不支持。
+
+续开发与反馈迭代显式关闭 publish/deploy，只生成候选包；候选包必须独立回归、人工确认后再发布。已恢复旧项目但输入明显的新插件或新宿主需求时，IDE 先要求新建会话，避免把新需求写进旧插件。
+
+## 9. 构建、打包与发布（唯一流程）
 
 插件是独立分发的产物，编译、优化级别、strip、导出符号与上传发布都在统一入口里，
 不跟宿主工程的 `CMAKE_BUILD_TYPE` 走（以前 x86_64 按 Release 出 `-O3`、ARM 按

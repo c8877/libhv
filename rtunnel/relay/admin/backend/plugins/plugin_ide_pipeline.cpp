@@ -18,6 +18,7 @@
 #include "plugins/plugin_meta.hpp"
 #include "plugins/plugin_publish.hpp"
 #include "plugins/plugin_repo.hpp"
+#include "plugin/plugin_host.hpp"
 #include "common/fs_util.hpp"
 #include "common/sha256.hpp"
 
@@ -31,6 +32,7 @@
 #include <set>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 using nlohmann::json;
@@ -207,6 +209,152 @@ std::string readmeFromFiles(const std::vector<pluginide::File>& files, const std
 const char* kStagesOrder[] = {"generate", "skeleton", "develop", "verify", "compile",
                               "package",  "publish",  "deploy"};
 
+// 普通开发完成后自动发布并安装部署验证；续开发、反馈迭代仍只产出候选包。
+bool autoPublishRequested(const json& req) {
+    if (jbool(req, "revise", false) || jbool(req, "no_publish", false)) return false;
+    if (req.is_object() && req.contains("publish") && req["publish"].is_boolean() &&
+        !req["publish"].get<bool>())
+        return false;
+    return true;
+}
+
+bool autoDeployRequested(const json& req) {
+    if (!autoPublishRequested(req) || jbool(req, "no_deploy", false)) return false;
+    if (req.is_object() && req.contains("deploy") && req["deploy"].is_boolean() &&
+        !req["deploy"].get<bool>())
+        return false;
+    return true;
+}
+
+std::string bumpPatch(const std::string& version) {
+    std::string core = version;
+    size_t cut = core.find_first_of("-+");
+    if (cut != std::string::npos) core = core.substr(0, cut);
+    std::vector<std::string> parts;
+    size_t s = 0;
+    while (s <= core.size()) {
+        size_t d = core.find('.', s);
+        parts.push_back(core.substr(s, d == std::string::npos ? std::string::npos : d - s));
+        if (d == std::string::npos) break;
+        s = d + 1;
+    }
+    if (parts.size() != 3) return "0.1.0";
+    for (const auto& part : parts) {
+        if (part.empty() || part.find_first_not_of("0123456789") != std::string::npos)
+            return "0.1.0";
+    }
+    unsigned long long major = strtoull(parts[0].c_str(), nullptr, 10);
+    unsigned long long minor = strtoull(parts[1].c_str(), nullptr, 10);
+    unsigned long long patch = strtoull(parts[2].c_str(), nullptr, 10);
+    return std::to_string(major) + "." + std::to_string(minor) + "." + std::to_string(patch + 1);
+}
+
+std::string bumpedVersionFor(const AdminDeps& d, const std::string& kind, const std::string& id,
+                             const std::string& current) {
+    std::string max_pub;
+    if (d.db) d.db->pluginVersionMaxPublished(kind, id, max_pub);
+    if (!max_pub.empty() && pluginplatform::compareSemver(current, max_pub) <= 0)
+        return bumpPatch(max_pub);
+    return current.empty() ? "0.1.0" : current;
+}
+
+// 当前账号只有一个开发者成员身份时自动作为 publisher；已保存 spec 的 publisher 若是
+// 该账号所属开发者则沿用。无法自动判断时返回 false，由请求显式指定 publisher。
+bool resolveAutoPublisher(const AdminDeps& d, const AdminActor& actor, const json& spec,
+                          std::string& out, std::string& err) {
+    out.clear();
+    std::string mlist;
+    if (!d.db || !d.db->pluginDevMembershipList(actor.id, mlist)) {
+        err = "读取开发者成员关系失败";
+        return false;
+    }
+    json mj = json::parse(mlist, nullptr, false);
+    if (!mj.is_array() || mj.empty()) {
+        err = "当前账号不属于任何开发者，自动发布前请先创建/加入开发者";
+        return false;
+    }
+    const json& p = spec.contains("plugin") && spec["plugin"].is_object() ? spec["plugin"]
+                                                                          : json::object();
+    const std::string current = jstr(p, "publisher");
+    if (!current.empty() && current != "official") {
+        for (const auto& m : mj) {
+            if (m.is_object() && jstr(m, "devkey") == current) {
+                out = current;
+                return true;
+            }
+        }
+    }
+    if (mj.size() == 1 && mj[0].is_object() && mj[0].contains("devkey") &&
+        mj[0]["devkey"].is_string() && !mj[0]["devkey"].get<std::string>().empty()) {
+        out = mj[0]["devkey"].get<std::string>();
+        return true;
+    }
+    err = "当前账号属于多个开发者，自动发布需要显式指定 publisher";
+    return false;
+}
+
+bool isPlaceholderSpec(const json& spec) {
+    const json& p = spec.contains("plugin") && spec["plugin"].is_object() ? spec["plugin"]
+                                                                          : json::object();
+    const std::string id = jstr(p, "id");
+    return id.rfind("ide-draft-", 0) == 0;
+}
+
+// 普通开发若插件已有发布版本，先递增 patch 并回写 spec，确保编译进 .so 的描述符
+// 与发布清单版本一致，且不会撞上「版本已发布且不可覆盖」。
+bool prepareAutoPublishVersionImpl(const AdminDeps& dd, const AdminActor& act, long long project_id,
+                                   json& state, json& spec, const json& opts, std::string& err) {
+    if (!autoPublishRequested(opts) || isPlaceholderSpec(spec)) return true;
+    json norm, analysis;
+    pluginplatform::Taxonomy tax;
+    if (!loadTaxonomy(dd, tax, err)) return false;
+    if (!pluginide::normalizeSpec(spec, tax, norm, analysis, err)) {
+        if (err.empty()) err = "当前 spec 校验失败";
+        return false;
+    }
+    std::string kind = jstr(norm, "kind", "agent");
+    std::string plugin_id = jstr(norm["plugin"], "id");
+    std::string version = jstr(norm["plugin"], "version", "0.1.0");
+    std::string bumped = bumpedVersionFor(dd, kind, plugin_id, version);
+    bool changed = bumped != version;
+    if (changed) norm["plugin"]["version"] = bumped;
+    std::string pub_override = jstr(opts, "publisher");
+    if (!pub_override.empty()) {
+        if (jstr(norm["plugin"], "publisher") != pub_override) {
+            norm["plugin"]["publisher"] = pub_override;
+            changed = true;
+        }
+    } else {
+        std::string current_pub = jstr(norm["plugin"], "publisher");
+        std::string pub, perr;
+        if (!resolveAutoPublisher(dd, act, norm, pub, perr)) {
+            if (current_pub.empty() || current_pub == "official") {
+                err = perr;
+                return false;
+            }
+        } else if (!pub.empty() && current_pub != pub) {
+            norm["plugin"]["publisher"] = pub;
+            changed = true;
+        }
+    }
+    if (!changed) return true;
+    std::string next_chg = jstr(opts, "changelog");
+    if (next_chg.empty()) next_chg = "自动开发版本 " + bumped;
+    norm["plugin"]["changelog"] = next_chg;
+    json analysis2;
+    if (!pluginide::normalizeSpec(norm, tax, spec, analysis2, err)) {
+        if (err.empty()) err = "自动递增版本后的 spec 校验失败";
+        return false;
+    }
+    std::string save_err;
+    if (!saveSpec(dd, project_id, spec, save_err)) {
+        err = save_err;
+        return false;
+    }
+    state["auto_version"] = bumped;
+    return true;
+}
+
 bool knownStage(const std::string& s) {
     for (const char* x : kStagesOrder)
         if (s == x) return true;
@@ -225,11 +373,13 @@ bool writeJob(const RunCtx& c, const std::string& status, const std::string& sta
     json res{{"stages", c.stages_result}};
     if (finished) {
         res["job_id"] = c.job_id;
+        if (status == "needs_confirmation") res["planned_stages"] = state.at("stages");
         if (state.contains("prompt_snapshots") && state["prompt_snapshots"].is_object())
             res["prompt_snapshots"] = state["prompt_snapshots"];
         for (const auto& rec : c.stages_result) {
             const std::string name = jstr(rec, "name");
-            if ((name == "compile" || name == "publish") && jstr(rec, "status") == "succeeded")
+            if ((name == "compile" || name == "publish" || name == "deploy") &&
+                jstr(rec, "status") == "succeeded")
                 res[name] = rec.at("detail");
         }
     }
@@ -294,6 +444,11 @@ bool loadSoBytes(const AdminDeps& d, long long project_id, const json& spec,
 }
 
 } // namespace
+
+bool prepareAutoPublishVersion(const AdminDeps& d, const AdminActor& actor, long long project_id,
+                               json& state, json& spec, const json& opts, std::string& err) {
+    return prepareAutoPublishVersionImpl(d, actor, project_id, state, spec, opts, err);
+}
 
 std::string buildDir(const AdminDeps& d, long long project_id, const std::string& version,
                      const std::string& arch) {
@@ -435,8 +590,8 @@ bool resolveStages(const json& req, const std::string& kind, const std::string& 
         return !out_stages.empty();
     }
     out_stages = {"generate", "skeleton", "develop", "verify", "compile", "package"};
-    if (jbool(req, "publish", false)) out_stages.push_back("publish");
-    if (jbool(req, "deploy", false)) out_stages.push_back("deploy");
+    if (jbool(req, "publish", false) || autoPublishRequested(req)) out_stages.push_back("publish");
+    if (jbool(req, "deploy", false) || autoDeployRequested(req)) out_stages.push_back("deploy");
     return true;
 }
 
@@ -487,6 +642,78 @@ namespace {
 
 struct PendingDeviceCall {};
 
+// 从 spec 中选一个只读、无必填参数的操作用于安装后的真实调用验证。
+bool pickVerifyOp(const json& spec, std::string& op_name) {
+    op_name.clear();
+    if (!spec.is_object() || !spec.contains("ops") || !spec["ops"].is_array()) return false;
+    for (const auto& op : spec["ops"]) {
+        if (!op.is_object()) continue;
+        if (jbool(op, "write", false)) continue;
+        bool needs_params = false;
+        if (op.contains("params") && op["params"].is_array()) {
+            for (const auto& prm : op["params"]) {
+                if (prm.is_object() && jbool(prm, "required", false)) {
+                    needs_params = true;
+                    break;
+                }
+            }
+        }
+        if (needs_params) continue;
+        op_name = jstr(op, "name");
+        if (!op_name.empty()) return true;
+    }
+    return false;
+}
+
+json callDevicePluginRaw(const AdminDeps& d, const std::string& devid, const std::string& op,
+                         const json& params, int timeout_ms, std::string& err,
+                         const std::function<void(const std::string&)>& note = nullptr) {
+    err.clear();
+    if (!d.relay) { err = "relay 数据面未就绪"; return json::object(); }
+    auto* relay = d.relay;
+    const std::string payload = dumpJ(json{{"op", op}, {"params", params}});
+    auto start = std::make_shared<std::promise<json>>();
+    if (!relay->postToLoop([relay, start, devid, payload]() {
+            uint32_t rid = 0;
+            std::string serr;
+            bool permanent = false;
+            if (relay->startSysopQuery(devid.c_str(), payload, rid, serr, &permanent))
+                start->set_value(json{{"rid", rid}});
+            else
+                start->set_value(json{{"error", serr.empty() ? std::string("设备离线") : serr}});
+        })) {
+        err = "relay 事件循环不可用";
+        return json::object();
+    }
+    json sres = start->get_future().get();
+    if (jint(sres, "rid") <= 0) {
+        err = jstr(sres, "error", "设备请求发送失败");
+        return json::object();
+    }
+    uint32_t rid = (uint32_t)jint(sres, "rid");
+    const long long deadline = nowMs() + std::max(2000, timeout_ms);
+    if (note) note("等待设备返回");
+    while (nowMs() < deadline) {
+        auto take = std::make_shared<std::promise<std::string>>();
+        if (!relay->postToLoop([relay, take, rid]() {
+                take->set_value(relay->takeSysopResult(rid));
+            })) {
+            err = "relay 事件循环不可用";
+            return json::object();
+        }
+        std::string body = take->get_future().get();
+        if (!body.empty()) {
+            json out = json::parse(body, nullptr, false);
+            if (out.is_object()) return out;
+            err = "设备返回了非法 JSON";
+            return json::object();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    }
+    err = "设备插件调用超时";
+    return json::object();
+}
+
 json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                   json state, const json& row, const std::string& name) {
     const long long id = jint(job, "id");
@@ -498,8 +725,9 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
     const std::string label = jstr(state, "actor_label", act.username);
     const std::string intent = jstr(job, "intent");
     const int max_fix = (int)std::max(0LL, std::min(5LL, jint(opts, "max_fix", 2)));
-    const std::string arch_req = jstr(opts, "arch");
     json spec = row.value("spec", json::object());
+    const std::string device_arch = jstr(opts, "device_arch");
+    const std::string arch_req = jstr(opts, "arch", jstr(spec, "kind") == "agent" ? device_arch : std::string());
     pluginplatform::Taxonomy tax;
     std::string err;
     if (!loadTaxonomy(dd, tax, err)) return json{{"error", err}};
@@ -573,7 +801,9 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             in.prompt_snapshot.name = jstr(snap, "name");
             in.prompt_snapshot.content = jstr(snap, "content");
         }
-        if (track_session && (name == "develop" || !calls.empty()) &&
+        const bool confirming = name == "generate" && jint(opts, "confirmation_job_id") > 0;
+        in.clarification_context = opts.value("clarification_context", json());
+        if (track_session && (name == "develop" || confirming || !calls.empty()) &&
             !dd.db->pluginIdeSessionGet(project_id, act.id, act.token_id, devid, agent, session)) {
             out.error = "读取项目编程会话失败";
             return false;
@@ -602,6 +832,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                                                    {"timeout_ms", timeout}}},
                                    {"submit_until", nowMs() + 120000}};
             if (track_session && !session.empty()) state["remote"]["params"]["session_id"] = session;
+            else if (track_session && confirming) state["remote"]["params"]["ide_session_fallback"] = true;
             throw PendingDeviceCall{};
         };
         return pluginideai::call(dd, in, out);
@@ -609,14 +840,28 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
     auto compile = [&](const json& norm, const std::string& src, const std::string& arch,
                        pluginidecompile::Result& res, std::string& error) {
         if (compile_index < compiles.size()) {
-            error = jstr(compiles.at(compile_index++), "error");
+            const auto& previous = compiles.at(compile_index++);
+            error = jstr(previous, "error");
+            res.toolchain_error = jbool(previous, "toolchain_error");
             return false;
         }
         ++compile_index;
         if (pluginidecompile::compileAndSave(norm, src, arch, stateDirOf(dd), project_id, res, error))
             return true;
-        compiles.push_back(json{{"error", error}});
+        compiles.push_back(json{{"error", error}, {"toolchain_error", res.toolchain_error}});
         return false;
+    };
+    auto maybeBumpBeforeCompile = [&]() -> bool {
+        if (blind || from_feedback) return true;
+        // 只有本次请求确实包含 publish 阶段时才改版本；显式 stages 只编译/打包不能
+        // 因为默认策略而修改项目版本。
+        if (!jbool(opts, "auto_publish", false) || !jbool(opts, "publish", false)) return true;
+        std::string berr;
+        if (!prepareAutoPublishVersion(dd, act, project_id, state, spec, opts, berr)) {
+            err = berr;
+            return false;
+        }
+        return true;
     };
 
     auto runStage = [&](const std::string& name, json& detail_out, std::string& serr) -> bool {
@@ -640,6 +885,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             in.target = aiTarget();
             in.stage = "generate";
             in.mode = "generate";
+            in.allow_clarification = !blind;
             in.intent = intent.empty() ? std::string("生成完整可用的插件方案") : intent;
             in.kind_hint = jstr(opts, "kind_hint",
                                 jstr(spec, "kind", jstr(row, "kind", "agent")));
@@ -656,12 +902,22 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                 return false;
             }
             if (!saveSession()) { serr = err; return false; }
-            if (!blind) detail_out["session_status"] = track_session ? session_status : "unsupported";
-            detail_out["session_status"] = track_session ? (session_status.empty() ? "new" : session_status) : "unsupported";
-            appendConversation("assistant", "pipeline", "result", out.summary.empty() ? std::string("智能开发阶段完成") : out.summary, json{{"job_id", id}, {"stage", name}, {"session_status", detail_out["session_status"]}, {"prompt_id", out.prompt_id}});
-            if (track_session && (session_status == "resumed" || session_status == "fallback"))
-                recordFeedbackEvent(std::string("session.") + session_status,
-                                    json{{"job_id", id}, {"project_id", project_id}, {"agent", agent}});
+            detail_out["session_status"] = track_session ? (session_status.empty() ? "unavailable" : session_status) : "unsupported";
+            if (!out.clarification.empty()) {
+                json meta{{"job_id", id}, {"stage", name}, {"session_status", detail_out["session_status"]},
+                          {"prompt_id", out.prompt_id}};
+                std::string message;
+                if (!dd.db->pluginIdeMessageAppend(project_id, act.id, "assistant", "pipeline", "clarification",
+                                                   out.clarification, meta, nullptr, message, serr)) return false;
+                detail_out["clarification"] = out.clarification;
+                detail_out["prompt_id"] = out.prompt_id;
+                detail_out["prompt_version"] = out.prompt_version;
+                if (state.contains("conversation_vision") && state["conversation_vision"].is_object())
+                    detail_out["conversation_vision"] = state["conversation_vision"];
+                return true;
+            }
+            appendConversation("assistant", "pipeline", "result", out.summary.empty() ? std::string("智能开发阶段完成") : out.summary,
+                               json{{"job_id", id}, {"stage", name}, {"session_status", detail_out["session_status"]}, {"prompt_id", out.prompt_id}});
             spec = out.spec;
             std::string save_err;
             if (!saveSpec(dd, project_id, spec, save_err)) {
@@ -899,6 +1155,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
         }
 
         if (name == "compile") {
+            if (!maybeBumpBeforeCompile()) { serr = err; return false; }
             json norm, analysis;
             if (!normalizeCurrent(norm, analysis, serr)) return false;
             std::string src = norm.contains("source") && norm["source"].is_string()
@@ -924,7 +1181,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             pluginidecompile::Result res;
             std::string cerr;
             bool ok = compile(norm, src, arch, res, cerr);
-            while (!ok && fixes < max_fix) {
+            while (!ok && !res.toolchain_error && fixes < max_fix) {
                 ++fixes;
                 pluginideai::Input in;
                 in.actor = act;
@@ -985,6 +1242,8 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                 ok = compile(norm, src, arch, res, cerr);
             }
             if (!ok) {
+                detail_out["fixes"] = fixes;
+                detail_out["toolchain_error"] = res.toolchain_error;
                 serr = "编译失败" + (fixes > 0 ? "（已修复 " + std::to_string(fixes) + " 次）" : "") +
                        "：" + cerr;
                 appendEvent(dd, project_id, act.username, "backend", "project.compile",
@@ -993,8 +1252,9 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                                  {"error", cerr}});
                 return false;
             }
-            if (fixes > 0 && !saveSpec(dd, project_id, spec, serr)) return false;
+            if ((fixes > 0 || state.contains("auto_version")) && !saveSpec(dd, project_id, spec, serr)) return false;
             detail_out["ok"] = true;
+            if (state.contains("auto_version")) detail_out["auto_version"] = state.at("auto_version");
             detail_out["arch"] = res.arch;
             detail_out["size"] = res.size;
             detail_out["sha256"] = res.sha256;
@@ -1100,6 +1360,7 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             }
             json mf = norm["plugin"];
             mf["schema"] = 2;
+            mf["arch"] = arch;
             std::string readme = readmeFromFiles(files, kind, id);
             std::vector<pluginrepo::TarFile> tf;
             tf.emplace_back("plugin.json", dumpJ(mf) + "\n", 0644);
@@ -1165,7 +1426,13 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             json mf = norm["plugin"];
             mf["schema"] = 2;
             std::string pub_override = jstr(opts, "publisher");
-            if (!pub_override.empty()) mf["publisher"] = pub_override;
+            if (!pub_override.empty()) {
+                mf["publisher"] = pub_override;
+            } else if (autoPublishRequested(opts)) {
+                std::string auto_pub, perr;
+                if (resolveAutoPublisher(dd, act, norm, auto_pub, perr) && !auto_pub.empty())
+                    mf["publisher"] = auto_pub;
+            }
             std::string chg_override = jstr(opts, "changelog");
             if (!chg_override.empty()) mf["changelog"] = chg_override;
             if (!mf.contains("changelog") || !mf["changelog"].is_string() ||
@@ -1216,6 +1483,15 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             detail_out["arch"] = arch;
             detail_out["job_id"] = id;
             std::string state = jstr(cresp, "state");
+            // 只有已发布版本才允许安装；待审核状态如实返回，不冒充已发布。
+            if (state == "pending" && jbool(opts, "deploy", false)) {
+                serr = "插件已提交审核（pending），等待审核通过后可单独部署验证";
+                appendEvent(dd, project_id, who, "backend", "project.publish", "插件进入待审核", 4,
+                            json{{"job_id", id}, {"version", version}, {"arch", arch},
+                                 {"state", state}, {"plugin_id", plugin_id},
+                                 {"error", serr}});
+                return false;
+            }
             appendEvent(dd, project_id, who, "backend", "project.publish", "发布插件到仓库", 4,
                         json{{"job_id", id}, {"version", version}, {"arch", arch},
                              {"state", state}, {"plugin_id", plugin_id}});
@@ -1227,13 +1503,121 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
                 serr = "缺少 plugin.write 权限，不能部署插件";
                 return false;
             }
-            std::string kind = jstr(spec, "kind", "agent");
-            std::string plugin_id = jstr(spec["plugin"], "id");
-            std::string version = jstr(spec["plugin"], "version", "0.1.0");
+            const std::string kind = jstr(spec, "kind", "agent");
+            const std::string plugin_id = jstr(spec["plugin"], "id");
+            const std::string version = jstr(opts, "deploy_version", jstr(spec["plugin"], "version", "0.1.0"));
             std::string arch;
-            if (!pluginidecompile::resolveArch(arch_req, jstr(spec["plugin"], "arch", "all"), arch,
-                                               serr))
+            if (!pluginidecompile::resolveArch(arch_req, jstr(spec["plugin"], "arch", "all"), arch, serr))
                 return false;
+            detail_out = json{{"host", kind}, {"version", version}, {"arch", arch}, {"job_id", id}};
+            std::string verify_op, verify_err;
+            const bool can_verify = pickVerifyOp(spec, verify_op);
+            pluginrepo::Pkg pkg;
+            if (kind == "relay" || kind == "client") {
+                if (!dd.cfg || dd.cfg->file_dir.empty()) {
+                    serr = "relay 未配置文件仓库（file_dir）";
+                    return false;
+                }
+                if (!pluginrepo::find(dd.cfg->file_dir, kind, plugin_id, version, arch, pkg, serr))
+                    return false;
+                std::string vstate;
+                if (!dd.db->pluginVersionState(kind, plugin_id, pkg.version, pkg.arch, vstate) ||
+                    (vstate != "published" && vstate != "deprecated")) {
+                    serr = "插件版本未发布（当前状态: " + (vstate.empty() ? std::string("未知") : vstate) + "）";
+                    return false;
+                }
+            }
+
+            if (kind == "relay") {
+                if (arch != pluginidecompile::hostArch()) {
+                    serr = "当前 Relay 不能安装 " + arch + " 架构的插件";
+                    return false;
+                }
+                auto finish = [&]() {
+                    appendEvent(dd, project_id, act.username, "backend", "project.deploy",
+                                serr.empty() ? "Relay 插件部署完成" : "Relay 插件部署验证失败", 4,
+                                json{{"job_id", id}, {"result", detail_out}, {"error", serr}});
+                    return serr.empty();
+                };
+                detail_out["verification"] = json{{"attempted", false}, {"ok", false}};
+                detail_out["installed"] = false;
+                if (pkg.pkg_rel.empty()) { serr = "仓库里缺少该版本的 tar.gz 安装包"; return finish(); }
+                std::string abs, data;
+                if (!adminRepoPath(dd.cfg->file_dir, pkg.pkg_rel, abs) || !readFileBytes(abs, data)) {
+                    serr = "读取插件包失败";
+                    return finish();
+                }
+                if (pkg.pkg_sha256.empty() || rtutil::sha256Hex(data) != pkg.pkg_sha256) {
+                    serr = "插件包校验失败（缺少 SHA256 或 SHA256 不一致）";
+                    return finish();
+                }
+                const std::string pkg_name = pkg.pkg_rel.substr(pkg.pkg_rel.find_last_of('/') + 1);
+                std::string out_id, out_ver;
+                const bool installed = rtplug::install(pkg_name, data, verify_err, &out_id, &out_ver);
+                rtplug::PluginInfo info;
+                if (out_id != plugin_id || out_ver != version || !rtplug::get(plugin_id, info) ||
+                    info.active_version != version) {
+                    serr = "安装未确认目标版本：" + (verify_err.empty() ? version : verify_err);
+                    return finish();
+                }
+                detail_out["installed"] = true;
+                detail_out["installed_version"] = info.active_version;
+                if (!installed) detail_out["install_error"] = verify_err;
+                verify_err.clear();
+                const bool enabled = rtplug::enable(plugin_id, verify_err);
+                const bool got_info = rtplug::get(plugin_id, info);
+                detail_out["enabled"] = got_info && info.enabled;
+                detail_out["loaded"] = got_info && info.loaded;
+                if (!enabled || !got_info || !info.enabled || !info.loaded || info.active_version != version) {
+                    serr = "插件已安装但未能启用目标版本：" + (verify_err.empty() ? version : verify_err);
+                    return finish();
+                }
+                auto& verification = detail_out["verification"];
+                if (!can_verify) {
+                    verification["reason"] = "插件没有无必填参数的只读操作，未执行调用验证";
+                    return finish();
+                }
+                rtplug::OpInfo oi;
+                verification["op"] = verify_op;
+                if (!rtplug::opInfo(plugin_id, verify_op, oi) || oi.write) {
+                    serr = "已安装的插件未声明只读验证操作：" + verify_op;
+                    verification["reason"] = serr;
+                    return finish();
+                }
+                bool timed_out = false;
+                const auto cr = rtplug::call(plugin_id, verify_op, "{}", std::max(2000, std::min(30000, oi.timeout_ms)), &timed_out);
+                const json parsed = json::parse(cr.body, nullptr, false);
+                const bool call_ok = !timed_out && jbool(parsed, "ok", false);
+                verification["attempted"] = true;
+                verification["ok"] = call_ok;
+                if (!call_ok) {
+                    verification["reason"] = timed_out ? "调用超时" : jstr(parsed, "error", "未返回成功结果");
+                    serr = "插件已安装但调用验证失败：" + jstr(verification, "reason");
+                }
+                return finish();
+            }
+
+            // Client 插件没有 relay 侧远程安装队列，只如实记录需在客户端本机安装验证。
+            if (kind == "client") {
+                detail_out["host"] = "client";
+                detail_out["skipped"] = true;
+                detail_out["reason"] = "client 插件已发布到插件中心；client 插件没有 relay 侧远程安装队列，需在目标客户端控制台/CLI 本机安装验证";
+                detail_out["verification"] = json{{"attempted", false}, {"ok", false},
+                                                   {"reason", "需客户端本机安装验证"}};
+                detail_out["version"] = version;
+                detail_out["arch"] = arch;
+                detail_out["job_id"] = id;
+                appendEvent(dd, project_id, act.username, "backend", "project.deploy",
+                            "Client 插件已发布，需在本机安装验证", 4,
+                            json{{"job_id", id}, {"version", version}, {"arch", arch},
+                                 {"host", "client"}, {"reason", detail_out["reason"]}});
+                return true;
+            }
+
+            if (kind != "agent") {
+                serr = "不支持的插件宿主类型: " + kind;
+                return false;
+            }
             json devids = json::array();
             if (opts.contains("deploy_devids") && opts["deploy_devids"].is_array())
                 devids = opts["deploy_devids"];
@@ -1242,6 +1626,32 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             if (devids.empty()) {
                 serr = "未指定部署设备（deploy_devids 为空）";
                 return false;
+            }
+            if (jbool(opts, "wait_deploy", true) &&
+                (!actorPermAllowed(act, "device.plugin.write") || !actorPermAllowed(act, "device.plugin.read"))) {
+                serr = "缺少 device.plugin.write 或 device.plugin.read 权限，不能在设备上启用和调用验证";
+                return false;
+            }
+            if (dd.relay) {
+                for (const auto& item : devids) {
+                    if (!item.is_string() || (!act.super && !act.all_devices && !act.devices.count(item.get<std::string>()))) {
+                        serr = "部署设备不在授权范围内";
+                        return false;
+                    }
+                }
+                const std::string mismatch = callRelayVia(dd, [dd, devids, arch]() {
+                    for (const auto& item : devids) {
+                        if (!item.is_string()) continue;
+                        const std::string device = item.get<std::string>();
+                        const std::string actual = dd.relay->agentArch(device.c_str());
+                        if (!actual.empty() && actual != arch) return device + "（" + actual + "）";
+                    }
+                    return std::string();
+                });
+                if (!mismatch.empty()) {
+                    serr = "目标设备架构与插件包 " + arch + " 不匹配，或无法确认设备架构：" + mismatch;
+                    return false;
+                }
             }
             json dreq;
             dreq["action"] = "install";
@@ -1269,15 +1679,100 @@ json executeStage(const AdminDeps& dd, const AdminActor& act, const json& job,
             detail_out = dresp.is_object() && dresp.contains("data") && dresp["data"].is_object()
                              ? dresp["data"]
                              : json::object();
+            detail_out["host"] = "agent";
             detail_out["version"] = version;
             detail_out["arch"] = arch;
             detail_out["job_id"] = id;
+            std::string batch = jstr(detail_out, "batch_id");
+            const int created = detail_out.value("created", 0);
+            const bool partial = !detail_out.value("skipped", json::array()).empty();
+            if (batch.empty() || created <= 0) {
+                serr = "未创建任何设备部署任务，请检查设备授权和安装包";
+                return false;
+            }
+            if (partial) serr = "部分目标未创建部署任务，请查看跳过原因";
+            if (jbool(opts, "wait_deploy", true)) {
+                const long long deadline = nowMs() + 200000;
+                json jobs = json::object();
+                bool all_done = false;
+                while (nowMs() < deadline) {
+                    std::string raw;
+                    if (dd.db->pluginJobs(batch, std::vector<std::string>(), raw)) {
+                        json parsed = json::parse(raw, nullptr, false);
+                        if (parsed.is_object()) {
+                            jobs = parsed;
+                            all_done = jobs.value("items", json::array()).size() == (size_t)created;
+                            for (const auto& it : jobs.value("items", json::array())) {
+                                std::string st = jstr(it, "status");
+                                if (st == "queued" || st == "running") { all_done = false; break; }
+                            }
+                            if (all_done) break;
+                        }
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                }
+                detail_out["jobs"] = jobs.value("items", json::array());
+                detail_out["summary"] = jobs.value("summary", json::object());
+                detail_out["wait_timed_out"] = !all_done;
+                json verify = json::array();
+                bool any_failed = !all_done || partial;
+                for (const auto& it : detail_out["jobs"]) {
+                    std::string devid_it = jstr(it, "devid");
+                    json vr;
+                    vr["devid"] = devid_it;
+                    std::string st = jstr(it, "status");
+                    vr["install_status"] = st;
+                    vr["install_error"] = jstr(it, "error");
+                    if (st != "success") {
+                        any_failed = true;
+                        vr["verification"] = json{{"attempted", false}, {"ok", false},
+                                                   {"reason", std::string("安装未成功")}};
+                        verify.push_back(vr);
+                        continue;
+                    }
+                    // 设备端模板默认禁用，先用 plugin_enable 打开，再调用只读操作验证。
+                    json en = callDevicePluginRaw(dd, devid_it, "plugin_enable",
+                                                  json{{"id", plugin_id}}, 10000, verify_err);
+                    const auto active = en.value("data", json::object());
+                    vr["active_version"] = jstr(active, "version");
+                    bool en_ok = jbool(en, "ok", false) && jbool(active, "loaded", false) &&
+                                 jstr(active, "version") == version;
+                    vr["enabled"] = en_ok;
+                    if (!en_ok && !verify_err.empty()) {
+                        vr["enable_error"] = verify_err;
+                    } else if (!en_ok) {
+                        vr["enable_error"] = jstr(en, "error", "未确认目标版本已加载");
+                    }
+                    if (!en_ok) any_failed = true;
+                    if (can_verify && en_ok) {
+                        json call = callDevicePluginRaw(dd, devid_it, "plugin_call",
+                                                        json{{"id", plugin_id}, {"op", verify_op},
+                                                             {"params", json::object()}},
+                                                        33000, verify_err);
+                        bool call_ok = call.is_object() && jbool(call, "ok", false);
+                        vr["verification"] = json{{"attempted", true}, {"ok", call_ok},
+                                                   {"op", verify_op},
+                                                   {"reason", call_ok ? std::string() :
+                                                       (!verify_err.empty() ? verify_err
+                                                                            : jstr(call, "error"))}};
+                        if (!call_ok) any_failed = true;
+                    } else {
+                        vr["verification"] = json{{"attempted", false}, {"ok", false},
+                                                   {"reason", en_ok ? "插件没有无必填参数的只读操作，未执行调用验证" : "未启用目标版本"}};
+                    }
+                    verify.push_back(vr);
+                }
+                detail_out["verify_items"] = verify;
+                detail_out["verified"] = !any_failed && can_verify && !verify.empty();
+                if (!any_failed && !can_verify) detail_out["reason"] = "设备已部署并启用，未执行调用验证";
+                if (any_failed) serr = "部署或设备端调用验证未通过，请查看逐台结果";
+            }
             appendEvent(dd, project_id, act.username, "backend", "project.deploy",
                         "部署插件到设备", 4,
                         json{{"job_id", id}, {"version", version}, {"arch", arch},
-                             {"batch_id", detail_out.value("batch_id", std::string())},
+                             {"batch_id", batch},
                              {"created", detail_out.value("created", 0)}});
-            return true;
+            return serr.empty();
         }
         serr = "未知阶段: " + name;
         return false;
@@ -1451,7 +1946,8 @@ void tickJob(const AdminDeps& d, long long now, long long id, Pending& requests,
         endStage(c, rec, status, detail, error);
         if (writeJob(c, status, name, state, error, true))
             appendEvent(d, c.project_id, actor.username, "backend", "pipeline.done",
-                         status == "cancelled" ? "取消流水线" : "流水线未完成", 4,
+                         status == "cancelled" ? "取消流水线" :
+                         status == "needs_confirmation" ? "等待用户补充需求" : "流水线未完成", 4,
                          json{{"job_id", id}, {"status", status}, {"stage", name}, {"error", error}});
     };
     auto persist = [&](json progress = json::object()) {
@@ -1623,6 +2119,11 @@ void tickJob(const AdminDeps& d, long long now, long long id, Pending& requests,
         const std::string error = jstr(response, "error");
         const json detail = response.value("detail", json::object());
         if (!error.empty()) { finish("failed", name + ": " + error, detail); return; }
+        if (!jstr(detail, "clarification").empty()) {
+            if (cancel) finish("cancelled", "用户请求取消", detail);
+            else finish("needs_confirmation", "", detail);
+            return;
+        }
         endStage(c, rec, "succeeded", detail, "");
         if (cancel && index + 1 < stages.size()) {
             if (writeJob(c, "cancelled", name, state, "当前阶段已生效，后续阶段未执行", true))

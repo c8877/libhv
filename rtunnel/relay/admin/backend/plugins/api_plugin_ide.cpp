@@ -7,6 +7,7 @@
 #include "plugins/plugin_ide_compile.hpp"
 #include "plugins/plugin_ide_mode.hpp"
 #include "plugins/plugin_ide_pipeline.hpp"
+#include "plugins/plugin_ide_evaluation.hpp"
 #include "plugins/plugin_ide_prompts.hpp"
 #include "plugins/plugin_publish.hpp"
 #include "plugins/plugin_meta.hpp"
@@ -98,6 +99,20 @@ bool projectAllowed(const AdminDeps& d, const AdminActor& a, const json& p) {
 
 long long projectId(const HttpContextPtr& ctx) {
     return atoll(ctx->param("id").c_str());
+}
+
+bool ideAutoPublishRequested(const json& req) {
+    if (reqBool(req, "revise", false) || reqBool(req, "no_publish", false)) return false;
+    if (req.contains("publish") && req["publish"].is_boolean() && !req["publish"].get<bool>())
+        return false;
+    return true;
+}
+
+bool ideAutoDeployRequested(const json& req) {
+    if (!ideAutoPublishRequested(req) || reqBool(req, "no_deploy", false)) return false;
+    if (req.contains("deploy") && req["deploy"].is_boolean() && !req["deploy"].get<bool>())
+        return false;
+    return true;
 }
 
 void recordIdeEvent(const AdminDeps& d, long long project_id, const std::string& actor,
@@ -1765,6 +1780,16 @@ void handleProjectPublish(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "缺少 plugin.publish / plugin.write 权限");
         return;
     }
+    std::string latest_jobs;
+    if (!d.db->pluginIdeJobList(id, 1, 1, latest_jobs)) {
+        apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "检查项目最新任务失败");
+        return;
+    }
+    const auto jobs = json::parse(latest_jobs).at("items");
+    if (!jobs.empty() && js(jobs.front(), "status") == "needs_confirmation") {
+        apiError(ctx, HTTP_STATUS_CONFLICT, "请先补充当前任务的需求");
+        return;
+    }
     pluginplatform::Taxonomy tax;
     if (!loadTaxonomy(d, tax)) {
         apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取插件字典失败");
@@ -1785,6 +1810,26 @@ void handleProjectPublish(const AdminDeps& d, const HttpContextPtr& ctx) {
         return;
     }
     json req = reqBodyObj(ctx);
+    json publish_opts{{"auto_publish", true}, {"publish", true},
+                      {"publisher", reqStr(req, "publisher")}, {"changelog", reqStr(req, "changelog")}};
+    json publish_state;
+    if (!pluginidepipeline::prepareAutoPublishVersion(d, a, id, publish_state, spec, publish_opts, err)) {
+        apiBad(ctx, "发布前准备失败: " + err);
+        return;
+    }
+    source = spec.contains("source") && spec["source"].is_string()
+                 ? spec["source"].get<std::string>() : std::string();
+    if (source.empty()) {
+        apiBad(ctx, "源码为空，请先实现插件源码");
+        return;
+    }
+    analysis = json::object();
+    json renorm;
+    if (!pluginide::normalizeSpec(spec, tax, renorm, analysis, err)) {
+        apiBad(ctx, "发布前 spec 校验失败: " + err);
+        return;
+    }
+    spec = std::move(renorm);
     std::string arch, aerr;
     if (!pluginidecompile::resolveArch(reqStr(req, "arch"), js(spec["plugin"], "arch", "all"),
                                        arch, aerr)) {
@@ -1917,61 +1962,52 @@ void handleProjectDeploy(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "缺少 plugin.write 权限");
         return;
     }
-    json raw = p.contains("spec") && p["spec"].is_object() ? p["spec"] : json::object();
-    std::string version = js(raw.contains("plugin") && raw["plugin"].is_object() ? raw["plugin"]
-                                                                                  : json::object(),
-                             "version", "0.1.0");
-    std::string spec_arch = js(raw.contains("plugin") && raw["plugin"].is_object() ? raw["plugin"]
-                                                                                    : json::object(),
-                               "arch", "all");
-    json req = reqBodyObj(ctx);
-    std::string req_version = reqStr(req, "version");
-    if (!req_version.empty()) version = req_version;
-    std::string arch, aerr;
-    if (!pluginidecompile::resolveArch(reqStr(req, "arch"), spec_arch, arch, aerr)) {
-        apiBad(ctx, aerr);
+    const auto meta = p.value("spec", json::object()).value("plugin", json::object());
+    const auto kind = js(p, "kind", "agent");
+    const json req = reqBodyObj(ctx);
+    const std::string version = reqStr(req, "version", js(meta, "version"));
+    if (!pluginrepo::validVersion(version)) {
+        apiBad(ctx, "version 不合法");
         return;
     }
-    json devids = json::array();
-    if (req.contains("devids") && req["devids"].is_array())
-        devids = req["devids"];
-    else if (req.contains("deploy_devids") && req["deploy_devids"].is_array())
-        devids = req["deploy_devids"];
-    if (devids.empty()) {
-        apiBad(ctx, "devids 不能为空");
+    const json devids = req.value("devids", req.value("deploy_devids", json::array()));
+    std::string requested_arch = reqStr(req, "arch");
+    if (kind == "agent") {
+        if (!devids.is_array() || devids.empty()) {
+            apiBad(ctx, "devids 不能为空");
+            return;
+        }
+        for (const auto& device : devids) {
+            if (!device.is_string() || !ownsDevidIn(d, device.get<std::string>())) {
+                apiError(ctx, HTTP_STATUS_FORBIDDEN, "部署设备不在授权范围内");
+                return;
+            }
+        }
+        if ((requested_arch.empty() || requested_arch == "all") && d.relay) {
+            const std::string device = devids.front().get<std::string>();
+            requested_arch = callRelayVia(d, [d, device]() { return d.relay->agentArch(device.c_str()); });
+        }
+    }
+    std::string arch, err;
+    if (!pluginidecompile::resolveArch(requested_arch, js(meta, "arch", "all"), arch, err)) {
+        apiBad(ctx, err);
         return;
     }
-    json dreq;
-    dreq["action"] = "install";
-    dreq["kind"] = js(raw, "kind", "agent");
-    dreq["id"] = js(raw["plugin"], "id");
-    dreq["version"] = version;
-    dreq["arch"] = arch;
-    dreq["devids"] = devids;
-    json dresp;
-    int dstatus = 200;
-    std::string derr;
-    bool dok = pluginpublish::deployCore(d, a, dreq, dresp, dstatus, derr);
-    if (!dok) {
-        std::string msg = derr;
-        if (dresp.is_object() && dresp.contains("error") && dresp["error"].is_string())
-            msg = dresp["error"].get<std::string>();
-        writeAudit(d, a.username, "plugin.ide.deploy",
-                   "id=" + std::to_string(id) + " ok=0 error=" + clampText(msg, 160));
-        apiError(ctx, dstatus == 200 ? HTTP_STATUS_BAD_REQUEST : dstatus,
-                 msg.empty() ? "部署失败" : msg);
+    const json opts{{"arch", arch}, {"deploy_version", version}, {"deploy_devids", devids},
+                    {"wait_deploy", reqBool(req, "wait_deploy", true)}};
+    const std::vector<std::string> stages{"deploy"};
+    long long job_id = 0;
+    if (!pluginidepipeline::start(d, a, currentActorLabel(), id, opts, "", stages, opts, job_id, err)) {
+        if (err == "项目有进行中的开发任务" || err == "盲测项目不允许再次开发" || err == "请先补充当前任务的需求")
+            apiError(ctx, HTTP_STATUS_CONFLICT, err);
+        else if (err == "项目不存在") apiNotFound(ctx, err);
+        else apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, err.empty() ? "创建部署验证作业失败" : err);
         return;
     }
     writeAudit(d, a.username, "plugin.ide.deploy",
-               "id=" + std::to_string(id) + " plugin=" + js(raw, "kind", "agent") + "/" +
-                   js(raw["plugin"], "id") + " " + version + " " + arch);
-    recordIdeEvent(d, id, a.username, "backend", "project.deploy", "部署插件到设备", 4,
-                   json{{"ok", true}, {"version", version}, {"arch", arch},
-                        {"batch_id", dresp.contains("data") && dresp["data"].is_object()
-                                         ? dresp["data"].value("batch_id", std::string())
-                                         : std::string()}},
-                   json());
-    apiJson(ctx, dresp);
+               "id=" + std::to_string(id) + " job=" + std::to_string(job_id) + " " + kind + "/" +
+                   js(meta, "id") + " " + version + " " + arch);
+    apiJson(ctx, json{{"ok", true}, {"data", json{{"job_id", job_id}, {"stages", stages}}}});
 }
 
 void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
@@ -1999,10 +2035,41 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
     }
     json req = reqBodyObj(ctx);
     std::string intent = clampText(ideAiTrim(reqStr(req, "intent")), 4000);
+    const long long confirmation_id = reqInt(req, "confirmation_job_id", 0);
+    json confirmation_target, clarification_context;
     std::vector<std::string> stages;
     std::string serr;
-    if (!pluginidepipeline::resolveStages(req, js(p, "kind", "agent"), js(p, "plugin_id"), stages,
-                                          serr)) {
+    if (req.contains("confirmation_job_id")) {
+        if (confirmation_id <= 0 || intent.empty() || req.contains("feedback") || reqBool(req, "revise", false)) {
+            apiBad(ctx, "请在原项目中补充本次需求，不能同时发起续开发或反馈迭代");
+            return;
+        }
+        bool found_job = false;
+        std::string raw;
+        if (!d.db->pluginIdeJobGet(confirmation_id, raw, found_job)) {
+            apiError(ctx, HTTP_STATUS_INTERNAL_SERVER_ERROR, "读取待确认任务失败");
+            return;
+        }
+        const auto prior = found_job ? json::parse(raw, nullptr, false) : json();
+        if (!prior.is_object() || reqInt(prior, "project_id", 0) != id ||
+            reqInt(prior, "owner_user_id", 0) != a.id || js(prior, "status") != "needs_confirmation") {
+            apiError(ctx, HTTP_STATUS_CONFLICT, "待确认任务不属于当前项目和账号，或已失效");
+            return;
+        }
+        confirmation_target = prior.at("target");
+        const auto& result = prior.at("result");
+        const auto& detail = result.at("stages").back().at("detail");
+        stages = result.at("planned_stages").get<std::vector<std::string>>();
+        clarification_context = confirmation_target.value("clarification_context", json::object());
+        if (!clarification_context.contains("original_intent")) clarification_context["original_intent"] = js(prior, "intent");
+        auto& turns = clarification_context["turns"];
+        if (turns.is_null()) turns = json::array();
+        turns.push_back(json{{"question", js(detail, "clarification")}, {"answer", intent}});
+        if (turns.size() > 4) turns.erase(turns.begin());
+        if (detail.contains("conversation_vision"))
+            clarification_context["previous_vision"] = detail.at("conversation_vision");
+    } else if (!pluginidepipeline::resolveStages(req, js(p, "kind", "agent"), js(p, "plugin_id"), stages,
+                                                 serr)) {
         apiBad(ctx, serr.empty() ? "流水线阶段不合法" : serr);
         return;
     }
@@ -2149,11 +2216,11 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "缺少 plugin.publish / plugin.write 权限");
         return;
     }
-    if (has_deploy && !actorPermAllowed(a, "plugin.write")) {
+    if (has_deploy && !has_publish && !actorPermAllowed(a, "plugin.write")) {
         apiError(ctx, HTTP_STATUS_FORBIDDEN, "缺少 plugin.write 权限");
         return;
     }
-    json target = collectIdeTarget(req);
+    const json target = confirmation_id > 0 ? confirmation_target : collectIdeTarget(req);
     if (!target.contains("devid") || js(target, "devid").empty()) {
         apiBad(ctx, "请选择目标设备（devid）");
         return;
@@ -2176,9 +2243,20 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
         }
         opts["permission_mode"] = provider == "deepseek" ? "read-only" : "plan";
     }
-    if (req.contains("arch") && req["arch"].is_string()) opts["arch"] = req["arch"];
+    const auto requested_arch = reqStr(req, "arch");
+    if (!requested_arch.empty() && requested_arch != "all") opts["arch"] = requested_arch;
+    const std::string target_device = js(target, "devid");
+    if (d.relay) {
+        const std::string device_arch = callRelayVia(d, [d, target_device]() { return d.relay->agentArch(target_device.c_str()); });
+        if (device_arch == "x86_64" || device_arch == "armv7l" || device_arch == "aarch64")
+            opts["device_arch"] = device_arch;
+    }
     opts["publish"] = has_publish;
     opts["deploy"] = has_deploy;
+    opts["auto_publish"] = ideAutoPublishRequested(req);
+    opts["auto_deploy"] = ideAutoDeployRequested(req);
+    opts["wait_deploy"] = reqBool(req, "wait_deploy", true);
+    if (reqBool(req, "suggested_new_project", false)) opts["suggested_new_project"] = true;
     if (req.contains("publisher") && req["publisher"].is_string())
         opts["publisher"] = req["publisher"];
     if (req.contains("changelog") && req["changelog"].is_string())
@@ -2196,12 +2274,20 @@ void handlePipelineStart(const AdminDeps& d, const HttpContextPtr& ctx) {
     if (req.contains("kind_hint") && req["kind_hint"].is_string())
         opts["kind_hint"] = req["kind_hint"];
     if (target.contains("timeout_ms")) opts["timeout_ms"] = reqInt(target, "timeout_ms", 1800000);
+    if (confirmation_id > 0) {
+        opts = std::move(confirmation_target);
+        opts.erase("conversation_message_id");
+        if (conversation_message_id > 0) opts["conversation_message_id"] = conversation_message_id;
+        opts["confirmation_job_id"] = confirmation_id;
+        opts["clarification_context"] = std::move(clarification_context);
+    }
     long long job_id = 0;
     std::string jerr;
     if (!pluginidepipeline::start(d, a, actor_label, id, opts, intent, stages, opts, job_id,
                                   jerr)) {
         if (jerr == "项目有进行中的开发任务" || jerr == "盲测项目不允许再次开发" ||
-            jerr == "该反馈已有进行中的迭代" || jerr == "该反馈已有提交或发布的修复")
+            jerr == "该反馈已有进行中的迭代" || jerr == "该反馈已有提交或发布的修复" ||
+            jerr == "请先补充当前任务的需求" || jerr == "待确认任务已不是当前任务")
             apiError(ctx, HTTP_STATUS_CONFLICT, jerr);
         else if (jerr == "项目不存在") apiNotFound(ctx, jerr);
         else
@@ -2258,7 +2344,7 @@ void handleEvaluationStart(const AdminDeps& d, const HttpContextPtr& ctx) {
         }
     }
     const std::string benchmark = reqStr(req, "benchmark");
-    if (benchmark != "sysinfo-storage-1.3.18-v1") {
+    if (benchmark != pluginideeval::kStorageBenchmark) {
         apiBad(ctx, "未知的盲测基准");
         return;
     }
@@ -2446,7 +2532,7 @@ void handlePipelineCancel(const AdminDeps& d, const HttpContextPtr& ctx) {
     json job;
     if (!loadJobAllowed(d, a, ctx, job)) return;
     std::string status = job.value("status", std::string());
-    if (status == "succeeded" || status == "failed" || status == "cancelled" || status == "timeout") {
+    if (status != "queued" && status != "running") {
         apiError(ctx, HTTP_STATUS_CONFLICT, "流水线已经结束");
         return;
     }

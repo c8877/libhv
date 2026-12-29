@@ -178,29 +178,52 @@ async function pasteScreenshot(page, dataUrl) {
     })
   })
   const pipelineStarts = []
+  const clarification = '请补充要读取的日志目录和最大行数。'
+  const plannedStages = ['generate', 'skeleton', 'develop', 'verify', 'compile', 'package', 'publish', 'deploy']
+  await p.route('**/api/v1/plugin-ide/projects/*/messages?**', async route => {
+    const first = pipelineStarts[0]
+    const request = route.request()
+    if (request.method() !== 'GET' || !first || request.url().split('/messages?')[0] !== first.url.slice(0, -'/pipeline'.length))
+      return route.continue()
+    const upstream = await route.fetch()
+    if (!upstream.ok()) return route.fulfill({ response: upstream })
+    const body = await upstream.json()
+    if (body.data?.items) {
+      body.data.items.unshift({ id: 910258, project_id: Number(first.url.split('/').at(-2)), role: 'assistant',
+        source: 'pipeline', kind: 'clarification', text: clarification, ts_ms: Date.now(),
+        meta: { stage: 'generate', session_status: 'new' } })
+      body.data.total++
+    }
+    return route.fulfill({ response: upstream, json: body })
+  })
   await p.route('**/api/v1/plugin-ide/projects/*/pipeline', async (route) => {
     if (route.request().method() === 'POST') {
       pipelineStarts.push({ url: route.request().url(), body: route.request().postDataJSON() || {} })
       return route.fulfill({
         status: 200, contentType: 'application/json',
-        body: JSON.stringify({ ok: true, data: { job_id: 910258, stages: ['generate', 'skeleton', 'develop', 'verify', 'compile', 'package'] } }),
+        body: JSON.stringify({ ok: true, data: { job_id: pipelineStarts.length === 1 ? 910258 : 910259, stages: plannedStages } }),
       })
     }
     return route.continue()
   })
   await p.route('**/api/v1/plugin-ide/pipeline/*', async (route) => {
     if (route.request().method() === 'GET') {
+      const jobId = Number(route.request().url().split('/').at(-1))
+      const pending = jobId === 910258
+      const project = pending ? pipelineStarts[0] : pipelineStarts.at(-1)
       return route.fulfill({
         status: 200, contentType: 'application/json',
         body: JSON.stringify({
           ok: true,
           data: {
-            id: 910258, project_id: 0, status: 'failed', stage: 'generate',
+            id: jobId, project_id: Number(project?.url.split('/').at(-2) || 0), status: pending ? 'needs_confirmation' : 'failed', stage: 'generate',
             target: {
               devid: 'dev1', agent: 'codebuddy', model: 'deepseek-v4.1-flash',
               mode: 'create', permission_mode: 'acceptEdits',
             },
-            stages: [], error: 'mock 停止', created_ms: Date.now() - 45000, finished_ms: Date.now(),
+            stages: pending ? [{ name: 'generate', status: 'needs_confirmation', detail: { clarification } }] : [],
+            result: pending ? { planned_stages: plannedStages } : {}, error: pending ? '' : 'mock 停止',
+            created_ms: Date.now() - 45000, finished_ms: Date.now(),
           },
         }),
       })
@@ -408,7 +431,7 @@ async function pasteScreenshot(page, dataUrl) {
   const pipelineResponse = await pipelineResp
   h.check('会话首轮自动创建项目', projectResponse.status() === 200 && messageResponse.status() === 200 && pipelineResponse.status() === 200)
   h.check('会话发送按钮存在且不回退人工表单',
-    await composer.getByRole('button', { name: '发送并开发' }).count() === 1 &&
+    await composer.getByRole('button', { name: /发送并开发|提交补充需求/ }).count() === 1 &&
     await p.locator('.pipeline-el-form').count() === 0 &&
     (await p.locator('.ide-task-summary').count()) === 1)
   const message = p.locator('.ide-chat-msg').filter({ hasText: intent })
@@ -424,10 +447,28 @@ async function pasteScreenshot(page, dataUrl) {
   const currentTask = p.getByRole('dialog', { name: '开发任务详情' })
   await currentTask.getByText(/#910258/).first().waitFor()
   h.check('任务详情打开时不退出当前会话', await message.count() === 1)
+  await currentTask.getByText('待补充需求，后续阶段未执行').waitFor()
+  h.check('待确认的任务不显示已完成，发布与部署仍待执行',
+    await currentTask.getByText('全部阶段完成', { exact: true }).count() === 0 &&
+    await currentTask.getByText('待执行', { exact: true }).count() === 7)
   await p.waitForTimeout(400)
   await shotIde(p, 'task-desktop')
   await currentTask.getByRole('button', { name: /关闭|Close/ }).click()
   await currentTask.waitFor({ state: 'hidden' })
+  const reply = composer.getByRole('button', { name: '提交补充需求' })
+  await reply.waitFor()
+  await p.locator('.ide-chat-msg').getByText(clarification, { exact: true }).waitFor()
+  h.check('待补充时显示原编程 Agent 且不提供更改入口',
+    await composer.getByText(/原编程 Agent：.*codebuddy/).count() === 1 &&
+    await composer.getByRole('button', { name: '更改配置' }).count() === 0)
+  await chatInput.fill('只读列出 /var/log/app，最多 10 行。')
+  const answerResp = p.waitForResponse(r => r.url() === pipelineResponse.url() && r.request().method() === 'POST')
+  await reply.click()
+  const answer = await answerResp
+  const answerBody = answer.request().postDataJSON()
+  h.check('补充需求从同一会话提交并关联暂停任务', answer.status() === 200 &&
+    answerBody.confirmation_job_id === 910258 && answerBody.conversation_message_id > savedMessage.id &&
+    !("publish" in answerBody) && !("devid" in answerBody))
   await openWorkspaceMenuItem(p, '规范与模板检查')
   const specDrawer = p.locator('.spec-drawer')
   await specDrawer.waitFor({ state: 'visible', timeout: 5000 })
@@ -907,20 +948,52 @@ async function pasteScreenshot(page, dataUrl) {
   const revisionBody = pipelineStarts.at(-1).body
   h.check('会话续开发以已保存项目提交且不发布或部署', revisionBody.revise === true &&
     revisionBody.intent === '调整既有源码的返回字段' && revisionBody.publish === undefined && revisionBody.deploy === undefined, revisionBody)
+  const oldProjectPath = new URL(pipelineStarts.at(-1).url).pathname.slice(0, -'/pipeline'.length)
+  const newIntent = '新建一个 relay 插件管理 sqlite 数据库'
+  await reviseInput.fill(newIntent)
+  await reviseInput.focus()
+  for (const url of [...chatScreens, chatScreens[0]]) await pasteScreenshot(p, url)
+  await reviseComposer.getByAltText('待发送截图 2').waitFor()
+  const newProject = p.waitForResponse(r => r.url().endsWith('/api/v1/plugin-ide/projects') && r.request().method() === 'POST')
+  const newMessage = p.waitForResponse(r => r.url().endsWith('/messages') && r.request().method() === 'POST')
+  const newPipeline = p.waitForResponse(r => r.url().endsWith('/pipeline') && r.request().method() === 'POST')
+  await reviseComposer.getByRole('button', { name: '发送并开发' }).click()
+  await p.getByRole('button', { name: '新建并继续' }).click()
+  const [created, saved, started] = await Promise.all([newProject, newMessage, newPipeline])
+  const newProjectId = (await created.json()).data.id
+  const newProjectPath = '/api/v1/plugin-ide/projects/' + newProjectId
+  const body = started.request().postDataJSON()
+  const messageBody = saved.request().postDataJSON()
+  h.check('新插件需求确认后切换到 Relay 项目并自动发布部署', newProjectPath !== oldProjectPath &&
+    created.request().postDataJSON().spec.kind === 'relay' && new URL(started.url()).pathname === newProjectPath + '/pipeline' &&
+    body.kind_hint === 'relay' && body.revise === false && body.publish === true && body.deploy === true, body)
+  const imageColors = await p.evaluate(async images => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const ctx = canvas.getContext('2d')
+    return Promise.all(images.map(async x => {
+      const img = new Image()
+      img.src = 'data:' + x.image_mime + ';base64,' + x.image_base64
+      await img.decode()
+      ctx.drawImage(img, 0, 0, 1, 1)
+      return Array.from(ctx.getImageData(0, 0, 1, 1).data).join(',')
+    }))
+  }, messageBody.images)
+  h.check('新需求与去重截图仅写入新项目并绑定本轮作业', saved.ok() && new URL(saved.url()).pathname === newProjectPath + '/messages' &&
+    body.conversation_message_id === (await saved.json()).data.id && messageBody.text === newIntent &&
+    imageColors.join(';') === '50,123,250,255;22,128,82,255', imageColors)
   h.check('会话续开发不通过编辑表单重写已保存项目', !revisionRequests.some(r =>
     r.method() === 'PATCH' && r.url().includes('/plugin-ide/projects/')))
 
-  // 删除项目
+  // 删除新项目后仍须保留旧项目。
   await p.locator('.ide-top-actions button', { hasText: '我的项目' }).click()
-  await p.waitForSelector('.el-drawer .proj-table', { timeout: 10000 })
-  await p.waitForTimeout(600)
-  await p.locator('.el-drawer .proj-table .el-table__row').first().getByRole('button', { name: '项目更多操作' }).click()
+  const newRow = p.locator('.el-drawer .proj-table .el-table__row').filter({ hasText: created.request().postDataJSON().project_name })
+  await newRow.getByRole('button', { name: '项目更多操作' }).click()
   await p.getByRole('menuitem', { name: '删除项目', exact: true }).click()
   await p.waitForSelector('.el-message-box', { timeout: 8000 })
   await p.locator('.el-message-box__btns .el-button--primary').click()
-  await p.waitForTimeout(1000)
-  const left = await p.locator('.el-drawer .proj-table .el-table__row').count()
-  h.check('删除草稿后列表为空', left === 0, left)
+  await newRow.waitFor({ state: 'hidden' })
+  h.check('删除新草稿后旧项目仍保留', (await p.request.get(h.A + oldProjectPath)).ok())
   await p.keyboard.press('Escape')
   await p.waitForTimeout(300)
 

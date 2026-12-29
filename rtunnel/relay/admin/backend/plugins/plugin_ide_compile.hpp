@@ -18,6 +18,7 @@ struct Result {
     std::string error;
     int exit_code = 0;
     bool timed_out = false;
+    bool toolchain_error = false;
     long long elapsed_ms = 0;
 };
 
@@ -27,9 +28,6 @@ std::string hostArch();
 // 解析编译架构：请求 arch 优先，其次 spec.plugin.arch；all/空 → 主机架构。
 bool resolveArch(const std::string& requested, const std::string& spec_arch, std::string& out,
                  std::string& err);
-
-// 查找 C++ 编译器（RTUNNEL_IDE_CXX，然后 PATH 里的 g++ / c++）
-std::string findCompiler(std::string& err);
 
 // 编译源码；state_dir 非空时把 .so 保存到 <state_dir>/ide_builds/<project_id>/<version>/<arch>/
 bool compileAndSave(const nlohmann::json& spec, const std::string& source, const std::string& arch,

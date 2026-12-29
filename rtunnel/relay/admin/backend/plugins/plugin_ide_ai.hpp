@@ -26,6 +26,8 @@ struct Input {
     long long project_id = 0;
     pluginideprompt::ActivePrompt prompt_snapshot;
     bool blind = false;
+    bool allow_clarification = false;
+    nlohmann::json clarification_context;
     // 流水线提供设备补全传输；独立 IDE 操作仍走同步 provider。
     std::function<bool(const nlohmann::json&, int, nlohmann::json&, std::string&)> device_complete;
 };
@@ -37,6 +39,7 @@ struct Output {
     nlohmann::json issues = nlohmann::json::array();
     nlohmann::json notes = nlohmann::json::array();
     std::string summary;
+    std::string clarification;
     std::string raw_content;
     std::string model;
     std::string devid;

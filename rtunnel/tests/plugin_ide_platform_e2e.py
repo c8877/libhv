@@ -8,6 +8,7 @@ from pathlib import Path
 import random
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -32,6 +33,7 @@ TMP = os.path.join(LOG, "work")
 
 FAKE_CLI = r'''#!/usr/bin/env python3
 import json, os, sys, time
+from pathlib import Path
 args = sys.argv[1:]
 if '--version' in args or '-V' in args:
     print('codebuddy-code 9.9.9')
@@ -138,6 +140,11 @@ if 'ide-bench-storage' in prompt or '存储信息插件' in prompt or '挂载点
     pid = 'ide-bench-storage'
 if isinstance(cur.get('plugin'), dict) and cur['plugin'].get('id'):
     pid = cur['plugin']['id']
+kind = cur.get('kind') or payload.get('kind_hint') or 'agent'
+for delivery_host in ('relay', 'client'):
+    if 'delivery-e2e-' + delivery_host in intent:
+        kind = delivery_host
+        pid = 'ide-e2e-' + delivery_host
 ptype = os.environ.get('IDE_FAKE_TYPE', 'tool')
 pcat = os.environ.get('IDE_FAKE_CAT', 'other')
 ns = pid.replace('-', '_')
@@ -192,7 +199,7 @@ def source(broken=False):
 
 def spec(src=None):
     s = {
-        'kind': 'agent',
+        'kind': kind,
         'plugin': {
             'id': pid, 'name': 'IDE E2E 演示插件', 'version': '0.1.0', 'arch': 'all',
             'description': '由设备编程 Agent 生成的演示插件', 'publisher': 'e2e-dev',
@@ -245,7 +252,28 @@ def spec(src=None):
         s['source'] = src
     return s
 
-if 'feedback-e2e' in intent and stage in ('generate', 'develop'):
+if ('clarify-e2e' in intent or payload.get('clarification_context')) and stage in ('generate', 'develop'):
+    sessions = Path(os.environ['CODEBUDDY_CONFIG_DIR']) / 'projects' / 'fixture'
+    sessions.mkdir(parents=True, exist_ok=True)
+    sid = args[args.index('--resume') + 1] if '--resume' in args else 'clarify-' + str(os.getpid())
+    file = sessions / (sid + '.jsonl')
+    context = payload.get('clarification_context') or {}
+    if context:
+        assert '--resume' in args and file.is_file()
+        assert context.get('original_intent') == 'clarify-e2e: 列出业务日志'
+        assert context.get('turns')[-1] == {'question': '请补充日志目录和验收条件？', 'answer': '只读列出 /var/log/app，最多 10 行。'}
+    with file.open('a') as f:
+        print(json.dumps({'sessionId': sid, 'type': 'message', 'cwd': os.getcwd(), 'role': 'user',
+                          'content': intent, 'timestamp': int(time.time() * 1000)}), file=f)
+    if stage == 'generate' and not context:
+        assert 'clarification' in prompt
+        reply = {'clarification': '请补充日志目录和验收条件？', 'spec': spec()}
+    elif stage == 'generate':
+        reply = {'spec': spec()}
+    else:
+        reply = {'spec': spec(source(False))}
+    print(json.dumps({'type': 'result', 'session_id': sid, 'result': json.dumps(reply, ensure_ascii=False)}))
+elif 'feedback-e2e' in intent and stage in ('generate', 'develop'):
     sessions = os.path.join(os.environ['CODEBUDDY_CONFIG_DIR'], 'projects', 'fixture')
     os.makedirs(sessions, exist_ok=True)
     sid = args[args.index('--resume') + 1] if '--resume' in args else 'feedback-' + str(os.getpid())
@@ -386,7 +414,7 @@ def wait_pipeline(adm, job_id, timeout=90):
         st, js = adm.raw("GET", "/api/v1/plugin-ide/pipeline/%d" % job_id)
         if st == 200 and isinstance(js, dict) and isinstance(js.get("data"), dict):
             last = js["data"]
-            if last.get("status") in ("succeeded", "failed", "cancelled", "timeout"):
+            if last.get("status") in ("succeeded", "failed", "cancelled", "timeout", "needs_confirmation"):
                 return last
         time.sleep(0.25)
     return last
@@ -723,7 +751,7 @@ def main():
         check("unassessed prompt activation rejected", st == 400 and "评测" in str(js),
               (st, str(js)[:260]))
         st, js = adm.raw("POST", "/api/v1/plugin-ide/prompts/evaluations", {
-            "prompt_id": npid, "benchmark": "sysinfo-storage-1.3.18-v1",
+            "prompt_id": npid, "benchmark": "sysinfo-storage-1.3.19-v1",
             "report": {"passed": True, "equivalence": True, "regression_free": True,
                        "environment_errors": 0, "hard_items": [{"name": "abi", "passed": True}]},
         })
@@ -779,7 +807,7 @@ def main():
             prompt_versions[stage] = {"id": row.get("id"),
                                       "sha256": hashlib.sha256(content.encode()).hexdigest()}
         eval_body = {
-            "benchmark": "sysinfo-storage-1.3.18-v1",
+            "benchmark": "sysinfo-storage-1.3.19-v1",
             "devid": "dev1", "agent": "codebuddy", "model": "e2e-model",
             "mode": "create", "permission_mode": "dontAsk",
             "timeout_ms": 180000, "prompt_versions": prompt_versions,
@@ -793,8 +821,10 @@ def main():
         eval_data = (js or {}).get("data") or {}
         eval_pid, eval_jid = eval_data.get("project_id"), eval_data.get("job_id")
         check("evaluation starts fixed storage benchmark", st == 200 and eval_pid and eval_jid and
-              eval_data.get("evaluation", {}).get("benchmark") == "sysinfo-storage-1.3.18-v1",
+              eval_data.get("evaluation", {}).get("benchmark") == "sysinfo-storage-1.3.19-v1",
               (st, str(js)[:360]))
+        if not eval_pid or not eval_jid:
+            return finish()
         original_snapshot_prompt = eval_prompt.get("content")
         st, js = adm.raw("PATCH", "/api/v1/plugin-ide/prompts/%s" % eval_prompt["id"],
                          {"content": "E2E 盲测正文被修改，不应进入已入队作业"})
@@ -947,12 +977,12 @@ def main():
         st, js = adm.raw("POST", "/api/v1/plugin-ide/projects/%s/pipeline" % pid, {
             "intent": "生成一个演示 about 操作插件", "devid": "dev1", "agent": "codebuddy",
             "model": "e2e-model", "mode": "create", "permission_mode": "dontAsk",
-            "arch": "all", "max_fix": 2, "verify_ai": False, "publish": False, "deploy": False,
+            "arch": "all", "max_fix": 2,
         })
         job_id = ((js or {}).get("data") or {}).get("job_id")
         check("pipeline start", st == 200 and job_id and
               set(((js or {}).get("data") or {}).get("stages") or []) >=
-              {"generate", "skeleton", "develop", "verify", "compile", "package"},
+              {"generate", "skeleton", "develop", "verify", "compile", "package", "publish", "deploy"},
               (st, str(js)[:300]))
         job = wait_pipeline(adm, job_id)
         check("pipeline target restores mode and permission",
@@ -967,6 +997,8 @@ def main():
         check("pipeline device job_start receives mode and permission",
               "--tool-mode" in cli_args and "create" in cli_args and
               "--permission-mode" in cli_args and "dontAsk" in cli_args, cli_args[-500:])
+        check("pipeline default auto publish deploy stages", stage_of(job, "publish").get("name") == "publish" and
+              stage_of(job, "deploy").get("name") == "deploy", str(job)[:500])
         check("pipeline compile stage", stage_of(job, "compile").get("status") == "succeeded" and
               (stage_of(job, "compile").get("detail") or {}).get("ok") is True,
               str(stage_of(job, "compile"))[:320])
@@ -1148,8 +1180,109 @@ def main():
               stage_of(jobp, "publish").get("status") == "succeeded" and
               pubd.get("state") == "published" and bool(pubd.get("version")),
               str(jobp)[:600])
-        check("deploy pipeline succeeded", stage_of(jobp, "deploy").get("status") == "succeeded" and
-              bool(depd.get("batch_id")), str(stage_of(jobp, "deploy"))[:360])
+        devices = depd.get("verify_items") or []
+        check("agent deploy verifies the active version and calls the real plugin", jobp.get("status") == "succeeded" and
+              depd.get("host") == "agent" and bool(depd.get("batch_id")) and depd.get("verified") is True and
+              len(devices) == 1 and devices[0].get("devid") == "dev1" and devices[0].get("enabled") is True and
+              devices[0].get("active_version") == pubd.get("version") and
+              devices[0].get("verification", {}).get("ok") is True, depd)
+
+        for host in ("relay", "client"):
+            spec = dict(base_spec(ptype, pcat, pid="ide-e2e-" + host), kind=host)
+            st, res = adm.raw("POST", "/api/v1/plugin-ide/projects", {"project_name": host, "spec": spec})
+            assert st == 200, res
+            path = "/api/v1/plugin-ide/projects/%d" % res["data"]["id"]
+            st, res = adm.raw("POST", path + "/pipeline", dict(target, intent="delivery-e2e-" + host))
+            assert st == 200, res
+            delivery = wait_pipeline(adm, res["data"]["job_id"])
+            pub = stage_of(delivery, "publish").get("detail", {})
+            dep = stage_of(delivery, "deploy").get("detail", {})
+            ver = dep.get("verification", {})
+            check(host + " automatic delivery publishes the artifact", pub.get("state") == "published" and
+                  delivery.get("status") == "succeeded" and dep.get("host") == host, (delivery.get("error"), dep))
+            if host == "relay":
+                check("relay installs, enables, and calls the published version", dep.get("installed_version") == pub.get("version") and
+                      dep.get("installed") and dep.get("enabled") and dep.get("loaded") and
+                      ver.get("attempted") and ver.get("ok") and ver.get("op") == "about", dep)
+                st, res = adm.raw("POST", path + "/deploy", {})
+                assert st == 200, res
+                redeploy = wait_pipeline(adm, res["data"]["job_id"])
+                check("manual relay deploy uses the same verification stage", res["data"].get("stages") == ["deploy"] and
+                      redeploy.get("status") == "succeeded" and
+                      stage_of(redeploy, "deploy").get("detail", {}).get("verification", {}).get("ok") is True,
+                      redeploy.get("error"))
+            else:
+                check("client delivery never claims remote installation", dep.get("skipped") is True and
+                      ver.get("attempted") is False and dep.get("installed") is None, dep)
+        arm_cxx = os.environ.get("RTUNNEL_IDE_CXX_ARMV7L") or "/opt/mp135/local/arm-linux-gnueabi-g++"
+        if shutil.which(arm_cxx) and os.uname().machine == "x86_64":
+            missing_arm_libs = []
+            for lib in ("libstdc++.a", "libgcc.a"):
+                probe = subprocess.run([arm_cxx, "-print-file-name=" + lib], capture_output=True, text=True, timeout=5)
+                lib_path = probe.stdout.strip()
+                if probe.returncode != 0 or lib_path == lib or not Path(lib_path).is_file():
+                    missing_arm_libs.append(lib)
+            st, res = adm.raw("POST", "/api/v1/plugin-ide/projects/%s/pipeline" % pid_pub,
+                             dict(target, arch="armv7l", stages=["compile", "package"], max_fix=2))
+            assert st == 200, res
+            arm_job = wait_pipeline(adm, res["data"]["job_id"])
+            arm_compile = stage_of(arm_job, "compile").get("detail", {})
+            if missing_arm_libs:
+                check("incomplete ARM SDK stops before package or AI source repair", arm_job.get("status") == "failed" and
+                      missing_arm_libs[0] in arm_job.get("error", "") and arm_compile.get("toolchain_error") is True and
+                      arm_compile.get("fixes") == 0 and not stage_of(arm_job, "package"), arm_job.get("error"))
+            else:
+                binary = Path(arm_compile["path"]).read_bytes() if arm_compile.get("path") else b""
+                check("explicit armv7l build produces ARM ELF without publishing", arm_job.get("status") == "succeeded" and
+                      arm_compile.get("arch") == "armv7l" and binary[:5] == b"\x7fELF\x01" and
+                      int.from_bytes(binary[18:20], "little") == 40 and
+                      stage_of(arm_job, "package").get("detail", {}).get("arch") == "armv7l" and
+                      not stage_of(arm_job, "publish"), arm_job.get("error"))
+        # 模型提问优先于同一响应里的方案；补充后续接同一设备会话和原交付范围。
+        st, res = adm.raw("POST", "/api/v1/plugin-ide/projects",
+                          {"project_name": "IDE 需求澄清", "spec": base_spec(ptype, pcat)})
+        assert st == 200, res
+        clarify_pid = res["data"]["id"]
+        clarify_project = "/api/v1/plugin-ide/projects/%s" % clarify_pid
+        first_intent = "clarify-e2e: 列出业务日志"
+        st, res = adm.raw("POST", clarify_project + "/pipeline",
+                          dict(target, intent=first_intent, publish=False, deploy=False, max_fix=0))
+        assert st == 200, res
+        question_job = wait_pipeline(adm, res["data"]["job_id"])
+        gen = stage_of(question_job, "generate")
+        check("clarification stops even if the model also returns a spec",
+              question_job.get("status") == "needs_confirmation" and question_job.get("finished_ms", 0) > 0 and
+              not question_job.get("error") and gen.get("status") == "needs_confirmation" and
+              gen.get("detail", {}).get("clarification") == "请补充日志目录和验收条件？" and
+              len(question_job.get("stages", [])) == 1 and not stage_of(question_job, "compile") and
+              not stage_of(question_job, "publish") and not stage_of(question_job, "deploy"), question_job.get("error"))
+        st, res = adm.raw("GET", clarify_project + "/messages")
+        items = (res or {}).get("data", {}).get("items", [])
+        check("clarification appears in the original conversation", st == 200 and any(
+              m.get("kind") == "clarification" and m.get("text") == "请补充日志目录和验收条件？" and
+              m.get("meta", {}).get("job_id") == question_job["id"] for m in items), (st, items))
+        st, res = adm.raw("POST", clarify_project + "/pipeline", dict(target, stages=["package"]))
+        st_pub, pub_res = adm.raw("POST", clarify_project + "/publish", {})
+        st_cancel, cancel_res = adm.raw("POST", "/api/v1/plugin-ide/pipeline/%s/cancel" % question_job["id"], {})
+        check("paused project rejects bypass, publication and cancellation", (st, st_pub, st_cancel) == (409, 409, 409),
+              (st, res, st_pub, pub_res, st_cancel, cancel_res))
+        answer = "只读列出 /var/log/app，最多 10 行。"
+        st, res = adm.raw("POST", clarify_project + "/messages", {"role": "user", "text": answer})
+        assert st == 200, res
+        answer_body = {"confirmation_job_id": question_job["id"], "conversation_message_id": res["data"]["id"],
+                       "intent": answer, "devid": "not-the-original-device", "publish": True, "deploy": True}
+        st, res = adm.raw("POST", clarify_project + "/pipeline", answer_body)
+        assert st == 200, res
+        answered = wait_pipeline(adm, res["data"]["job_id"])
+        check("answer resumes original Agent session and preserves original delivery scope",
+              answered.get("status") == "succeeded" and answered.get("project_id") == clarify_pid and
+              answered.get("target", {}).get("devid") == target["devid"] and
+              stage_of(answered, "generate").get("detail", {}).get("session_status") == "resumed" and
+              stage_of(answered, "develop").get("detail", {}).get("session_status") == "resumed" and
+              stage_of(answered, "package").get("status") == "succeeded" and
+              not stage_of(answered, "publish") and not stage_of(answered, "deploy"), answered.get("error"))
+        st, res = adm.raw("POST", clarify_project + "/pipeline", answer_body)
+        check("used clarification cannot be submitted again", st == 409, (st, res))
         # 命令式编译端点（已发布项目再次编译）与列表
         st, js = adm.raw("POST", "/api/v1/plugin-ide/projects/%s/compile" % pid_pub, {"arch": "all"})
         cdata = (js or {}).get("data") or {}

@@ -7,6 +7,8 @@
 
 namespace pluginideeval {
 
+constexpr char kStorageBenchmark[] = "sysinfo-storage-1.3.19-v1";
+
 struct Result {
     bool passed = false;
     bool environment_error = false;

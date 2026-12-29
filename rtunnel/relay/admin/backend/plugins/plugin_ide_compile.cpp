@@ -182,31 +182,36 @@ bool resolveArch(const std::string& requested, const std::string& spec_arch, std
         err = "不支持的编译架构: " + arch;
         return false;
     }
-    std::string host = hostArch();
-    if (!host.empty() && arch != host) {
-        err = "relay 只能编译本机架构 " + host + "，不能编译 " + arch +
-              "（请在对应架构的 relay 上编译）";
-        return false;
-    }
     out = arch;
     return true;
 }
 
-std::string findCompiler(std::string& err) {
-    const char* env = getenv("RTUNNEL_IDE_CXX");
+static std::string findCompiler(const std::string& arch, std::string& err) {
+    const bool native = arch == hostArch();
+    const char* env_key = native ? "RTUNNEL_IDE_CXX" :
+                          arch == "armv7l" ? "RTUNNEL_IDE_CXX_ARMV7L" :
+                          arch == "aarch64" ? "RTUNNEL_IDE_CXX_AARCH64" : "RTUNNEL_IDE_CXX_X86_64";
+    const char* env = getenv(env_key);
     if (env && *env) {
-        std::string c = env;
-        if (c.find('/') == std::string::npos) c = exeInPath(c);
+        std::string c = strchr(env, '/') ? env : exeInPath(env);
         if (!c.empty() && access(c.c_str(), X_OK) == 0) return c;
-        err = std::string("环境变量 RTUNNEL_IDE_CXX 指定的编译器不可执行: ") + env;
+        err = std::string("环境变量 ") + env_key + " 指定的编译器不可执行";
         return std::string();
     }
-    const char* names[] = {"g++", "c++"};
-    for (const char* n : names) {
-        std::string p = exeInPath(n);
+    if (native) {
+        for (const char* name : {"g++", "c++"}) {
+            const std::string p = exeInPath(name);
+            if (!p.empty()) return p;
+        }
+    } else {
+        const char* name = arch == "armv7l" ? "arm-linux-gnueabi-g++" :
+                           arch == "aarch64" ? "aarch64-linux-gnu-g++" : "x86_64-linux-gnu-g++";
+        if (arch == "armv7l" && access("/opt/mp135/local/arm-linux-gnueabi-g++", X_OK) == 0)
+            return "/opt/mp135/local/arm-linux-gnueabi-g++";
+        const std::string p = exeInPath(name);
         if (!p.empty()) return p;
     }
-    err = "找不到 C++ 编译器（g++/c++），请安装 g++ 或设置 RTUNNEL_IDE_CXX";
+    err = "Relay 没有 " + arch + " 的 C++ 编译器，请安装工具链或设置 " + env_key;
     return std::string();
 }
 
@@ -250,8 +255,23 @@ bool compileAndSave(const json& spec, const std::string& source, const std::stri
     if (!resolveArch(arch, jstr(p, "arch", "all"), a, err)) return false;
     out.arch = a;
 
-    std::string compiler = findCompiler(err);
-    if (compiler.empty()) return false;
+    std::string compiler = findCompiler(a, err);
+    if (compiler.empty()) {
+        out.toolchain_error = true;
+        return false;
+    }
+    if (a != hostArch()) {
+        for (const char* lib : {"libstdc++.a", "libgcc.a"}) {
+            const auto check = rtchild::runArgv({compiler, std::string("-print-file-name=") + lib}, 5, 4096);
+            const auto end = check.out.find_last_not_of(" \t\r\n");
+            const auto path = end == std::string::npos ? std::string() : check.out.substr(0, end + 1);
+            if (check.exit_code != 0 || check.timed_out || check.spawn_failed || path == lib || access(path.c_str(), R_OK) != 0) {
+                err = "Relay 的 " + a + " 交叉工具链缺少可用的 " + lib + "；请配置含目标静态运行库的工具链";
+                out.toolchain_error = true;
+                return false;
+            }
+        }
+    }
 
     char tmpl[] = "/tmp/rtunnel-ide-XXXXXX";
     char* tmp = mkdtemp(tmpl);
@@ -271,6 +291,8 @@ bool compileAndSave(const json& spec, const std::string& source, const std::stri
         return false;
     }
     std::string e2;
+    json build_spec = spec;
+    build_spec["plugin"]["arch"] = a;
     if (!writeAll(sdk + "/rt_plugin.h",
                   blobText(kIdeSdkRtPluginBlob, kIdeSdkRtPluginBlobLen, kIdeSdkRtPluginBlobGzip,
                            "rt_plugin.h"),
@@ -283,7 +305,7 @@ bool compileAndSave(const json& spec, const std::string& source, const std::stri
                   blobText(kIdeSdkNlohmannJsonBlob, kIdeSdkNlohmannJsonBlobLen,
                            kIdeSdkNlohmannJsonBlobGzip, "json.hpp"),
                   e2) ||
-        !writeAll(sdk + "/plugin_meta_generated.h", genMetaHeader(spec), e2)) {
+        !writeAll(sdk + "/plugin_meta_generated.h", genMetaHeader(build_spec), e2)) {
         err = "写入编译 SDK 失败: " + e2;
         return false;
     }

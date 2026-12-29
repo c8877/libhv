@@ -303,12 +303,14 @@ spec 约束摘要。
 - 前三个文件在构建期嵌入 relay 二进制（CMake 生成 `ide_sdk_embedded.h`，raw string 存储），
   运行时写入每次编译的临时目录，保证 relay 单文件自更新后仍可编译。
 - 编译命令：`g++ -std=c++11 -shared -fPIC -O2 -fvisibility=hidden -Wl,--gc-sections
-  -I <tmp>/sdk -o lib<id>.so src.cpp`；找编译器顺序：配置 `RTUNNEL_IDE_CXX`、`g++`、`c++`；
-  找不到返回明确错误（不静默跳过）。
+  -I <tmp>/sdk -o lib<id>.so src.cpp`；本机编译器按 `RTUNNEL_IDE_CXX`、`g++`、`c++` 查找；
+  跨架构可设置 `RTUNNEL_IDE_CXX_ARMV7L`、`RTUNNEL_IDE_CXX_AARCH64` 或 `RTUNNEL_IDE_CXX_X86_64`，
+  未配置时查找仓库约定的 MP135 工具链或 PATH 中对应的交叉编译器；找不到明确报错。
+  交叉工具链须提供 `libstdc++.a` 和 `libgcc.a`；缺失时停止编译和打包，不交给 AI 改源码，也不改为动态链接。
 - 安全：不经过 shell（argv 直传）；源文件 include 白名单校验；临时目录随作业清理；
   编译超时（30s）与输出截断；编译产物落盘前验证 ELF 存在与架构（与请求 arch 匹配）。
-- arch 判定：请求 arch 优先；缺省用 spec.plugin.arch（`all` 时按 relay 主机架构映射 x86_64/armv7l，
-  映射失败报错）。
+- arch 判定：显式请求优先；Agent 流水线默认按编程设备上报架构，其他情况按 spec.plugin.arch；
+  配置为 `all` 且无设备架构时使用 Relay 本机架构。Relay 插件只能安装本机架构产物。
 
 ### 5.5 发布/部署复用
 

@@ -248,7 +248,7 @@ bool run(const AdminDeps& d, const json& job, Result& out) {
     out.environment_error = rc == 2 || verdict.value("environment_errors", 0) != 0;
     out.passed = rc == 0 && verdict.value("passed", false) && verdict.value("equivalence", false) &&
                  verdict.value("regression_free", false) && verdict.value("environment_errors", 1) == 0 &&
-                 verdict.value("benchmark", std::string()) == "sysinfo-storage-1.3.18-v1" &&
+                 verdict.value("benchmark", std::string()) == kStorageBenchmark &&
                  verdict.value("candidate", json::object()).value("sha256", std::string()) == candidate_so_sha;
     if (!out.passed) out.error = out.environment_error ? "评测环境异常" : "候选插件未通过等效评测";
     return !out.environment_error;

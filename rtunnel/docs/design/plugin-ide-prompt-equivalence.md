@@ -2,7 +2,7 @@
 
 ## 设计
 
-以已有人工插件的可观察行为为标准，不以源码相似度、编译通过或已有 IDE 草稿为标准。基准版本固定人工插件版本、需求文本、运行环境、比较规则；更新任一项后重新跑现行版与候选版。第一条基准是只读的 `sysinfo-storage 1.3.18`，后续逐个增加只读采集基准；写操作另需隔离设备和可重置夹具。
+以已有人工插件的可观察行为为标准，不以源码相似度、编译通过或已有 IDE 草稿为标准。基准版本固定人工插件版本、需求文本、运行环境、比较规则；更新任一项后重新跑现行版与候选版。第一条基准是只读的 `sysinfo-storage 1.3.19`，后续逐个增加只读采集基准；写操作另需隔离设备和可重置夹具。
 
 - 开发端只收到同一份需求、IDE 宿主能力与本次生成的模型/骨架；不接收人工源码、基准输出、评测脚本或旧候选。评测须从新项目开始。
 - 比较时只替换被评测阶段的提示词，其它阶段、设备、模型、工作模式、权限、修复预算保持一致。Relay 作业入队时固定提示词内容，不能用运行中编辑的版本替换。
@@ -20,7 +20,7 @@
 
 仓库内提供固定基准清单与系统调用夹具：
 
-- `tests/sysinfo_storage_benchmark.json` 固定 `sysinfo-storage-1.3.18-v1` 的 ABI、`about/mounts`、返回字段、容量口径、表格分页/刷新/列和 `fs.path_from_sel`。
+- `tests/sysinfo_storage_benchmark.json` 固定 `sysinfo-storage-1.3.19-v1` 的 ABI、`about/mounts`、返回字段、容量口径、表格分页/刷新/列和 `fs.path_from_sel`。
 - `tests/sysinfo_storage_mounts.fixture` 与 `tests/sysinfo_storage_statvfs.fixture` 固定同一组挂载输入；`sysinfo_storage_fixture_preload.c` 只把插件读取的 `/proc/mounts` 和 `statvfs` 重定向到夹具，不向宿主写入。
 - `tests/sysinfo_storage_abi_runner.cpp` 在独立进程中通过 ABI 3 的 `entry/init/invoke/free` 调用插件，只注入禁用 root 的最小 agent host API，并输出 JSON 描述和结果。
 - `tests/sysinfo_storage_equivalence.py` 使用独立 ABI runner、`LD_PRELOAD` 系统调用夹具和固定输入文件运行人工插件和候选插件，比较 ABI/操作/真实响应/UI schema，并能用 `--self-test` 验证故意删除 UI 能力会失败。

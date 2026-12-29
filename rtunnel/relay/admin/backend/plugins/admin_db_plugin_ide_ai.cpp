@@ -1,5 +1,6 @@
 // 插件 IDE 智能开发：提示词库、运行记录与流水线作业 DB 层。
 #include "core/admin_db.hpp"
+#include "plugins/plugin_ide_evaluation.hpp"
 
 #include "cpputil/json.hpp"
 #include "common/sha256.hpp"
@@ -356,7 +357,7 @@ bool AdminDb::pluginIdePromptPromotionCheck(long long id, std::string& err) {
     const std::string content = colText(st, 2);
     sqlite3_finalize(st);
     if (source == "builtin") return true;
-    const std::string benchmark = "sysinfo-storage-1.3.18-v1";
+    const std::string benchmark = pluginideeval::kStorageBenchmark;
     if (sqlite3_prepare_v2(db_,
             "SELECT e.report_json,e.report_sha256,j.status FROM plugin_ide_prompt_evaluations e "
             "JOIN plugin_ide_jobs j ON j.id=e.evaluation_job_id "
@@ -716,7 +717,9 @@ bool AdminDb::pluginIdeJobCreate(long long& project_id, long long owner_user_id,
     if (pid > 0) {
         const char* check = "SELECT EXISTS(SELECT 1 FROM plugin_ide_projects WHERE id=?1),"
                             "EXISTS(SELECT 1 FROM plugin_ide_jobs WHERE project_id=?1 AND status IN ('queued','running')),"
-                            "EXISTS(SELECT 1 FROM plugin_ide_jobs WHERE project_id=?1 AND json_type(target_json,'$.evaluation')='object')";
+                            "EXISTS(SELECT 1 FROM plugin_ide_jobs WHERE project_id=?1 AND json_type(target_json,'$.evaluation')='object'),"
+                            "(SELECT id FROM plugin_ide_jobs WHERE project_id=?1 AND status='needs_confirmation' "
+                            "AND id=(SELECT MAX(id) FROM plugin_ide_jobs WHERE project_id=?1))";
         if (sqlite3_prepare_v2(db_, check, -1, &st, nullptr) != SQLITE_OK) {
             err = "检查流水线项目失败";
             return false;
@@ -726,10 +729,16 @@ bool AdminDb::pluginIdeJobCreate(long long& project_id, long long owner_user_id,
         const bool project_exists = checked && sqlite3_column_int(st, 0);
         const bool busy = checked && sqlite3_column_int(st, 1);
         const bool frozen = checked && sqlite3_column_int(st, 2);
+        const long long pending = checked ? sqlite3_column_int64(st, 3) : 0;
         sqlite3_finalize(st);
         if (!checked || !project_exists || busy || frozen) {
             err = !checked ? "检查流水线项目失败" : !project_exists ? "项目不存在" :
                   frozen ? "盲测项目不允许再次开发" : "项目有进行中的开发任务";
+            return false;
+        }
+        const long long confirming = target.is_object() ? target.value("confirmation_job_id", 0LL) : 0;
+        if (pending != confirming) {
+            err = confirming > 0 ? "待确认任务已不是当前任务" : "请先补充当前任务的需求";
             return false;
         }
     } else if (!evaluation) {
@@ -873,7 +882,7 @@ bool AdminDb::pluginIdeJobRequestCancel(long long id, bool& changed, std::string
     std::lock_guard<std::mutex> lk(mu_);
     sqlite3_stmt* st = nullptr;
     const char* sql = "UPDATE plugin_ide_jobs SET cancel_requested=1,updated_ms=? "
-                      "WHERE id=? AND status NOT IN ('succeeded','failed','cancelled','timeout')";
+                      "WHERE id=? AND status IN ('queued','running')";
     if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) {
         err = "请求取消流水线失败";
         return false;

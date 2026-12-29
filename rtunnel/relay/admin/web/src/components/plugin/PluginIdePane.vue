@@ -82,7 +82,8 @@
             </div>
             <div class="ide-chat-bubble">
               <div v-if="msg.role === 'assistant' && (msg.meta?.stage || sessionLabel(msg.meta?.session_status))" class="ide-message-meta">
-                <el-tag v-if="msg.meta?.stage" size="small" effect="plain">{{ stageLabel(msg.meta.stage) }}</el-tag>
+                <el-tag v-if="msg.kind === 'clarification'" size="small" type="warning">需求待确认</el-tag>
+                <el-tag v-else-if="msg.meta?.stage" size="small" effect="plain">{{ stageLabel(msg.meta.stage) }}</el-tag>
                 <el-tag v-if="sessionLabel(msg.meta?.session_status)" size="small" effect="plain" :type="msg.meta.session_status === 'resumed' ? 'success' : 'info'">
                   {{ sessionLabel(msg.meta.session_status) }}
                 </el-tag>
@@ -109,6 +110,8 @@
                        layout="prev, pager, next" @current-change="loadConversationPage" />
       </div>
       <div class="ide-chat-composer" @paste.capture="pasteConversationImage">
+        <el-alert v-if="confirmationJob" type="warning" :closable="false" show-icon
+                  title="待补充需求" description="开发已暂停。补充后从原项目和原编程 Agent 继续；确认前不会编译、发布或部署。" />
         <el-alert v-if="conversation.error" type="error" :closable="false" show-icon :title="conversation.error">
           <el-button v-if="conversation.pending" size="small" :disabled="workspaceBusy || replay.active || pipelineBusyForProject"
                      @click="sendConversation(true)">重试已保存的消息</el-button>
@@ -121,12 +124,12 @@
               </el-select>
             </el-form-item>
           </el-form>
-          <div class="ide-target-summary" :class="{ 'needs-setup': !targetReady && !ideTarget.loading }">
+          <div class="ide-target-summary" :class="{ 'needs-setup': !confirmationJob && !targetReady && !ideTarget.loading }">
             <div class="ide-target-caption">
-              <span>{{ targetSummary }}</span>
-              <span v-if="targetReady && ideTarget.model" class="muted">{{ ideTarget.model }}</span>
+              <span>{{ confirmationJob ? '原编程 Agent：' + confirmationTargetLabel : targetSummary }}</span>
+              <span v-if="composerTargetModel" class="muted">{{ composerTargetModel }}</span>
             </div>
-            <el-button link type="primary" :icon="Setting" :disabled="workspaceBusy || replay.active" @click="openTargetDrawer">
+            <el-button v-if="!confirmationJob" link type="primary" :icon="Setting" :disabled="workspaceBusy || replay.active" @click="openTargetDrawer">
               {{ targetReady ? '更改配置' : '配置编程 Agent' }}
             </el-button>
           </div>
@@ -139,7 +142,7 @@
         </div>
         <el-input ref="chatInput" v-model="conversation.input" type="textarea" :rows="3" resize="vertical" maxlength="4000" show-word-limit
                   aria-label="开发需求" :disabled="!canWrite || replay.active || conversation.sending"
-                  :placeholder="projectId ? '描述本轮要修改的内容，可直接粘贴截图' : '例如：做一个只读插件，列出日志文件并查看最后 100 行'"
+                  :placeholder="confirmationJob ? '请回答编程 Agent 的问题，可附截图' : projectId ? '描述本轮要修改的内容，可直接粘贴截图' : '例如：做一个只读插件，列出日志文件并查看最后 100 行'"
                   @keydown="onConversationKeydown" />
         <div class="ide-chat-actions">
           <el-upload :auto-upload="false" :show-file-list="false" multiple accept="image/png,image/jpeg,image/webp" :on-change="selectConversationImages"
@@ -149,8 +152,8 @@
           <span class="muted ide-attachment-hint">{{ conversation.images.length ? '已选 ' + conversation.images.length + ' 张 · 重复图片已忽略' : '可直接粘贴截图 · 最多 6 张' }}</span>
           <span class="spacer" />
           <span v-if="pipelineBusyForProject" class="muted">本项目任务进行中</span>
-          <el-button type="primary" :loading="conversation.sending" :disabled="!canWrite || workspaceBusy || !targetReady || replay.active || pipelineBusyForProject || (!conversation.input.trim() && !conversation.images.length)"
-                     :title="!targetReady ? '请先配置可用的设备编程 Agent' : 'Ctrl 或 Command + Enter'" @click="sendConversation()">发送并开发</el-button>
+          <el-button type="primary" :loading="conversation.sending" :disabled="!canWrite || workspaceBusy || (!confirmationJob && !targetReady) || replay.active || pipelineBusyForProject || (!conversation.input.trim() && !conversation.images.length)"
+                     :title="!confirmationJob && !targetReady ? '请先配置可用的设备编程 Agent' : 'Ctrl 或 Command + Enter'" @click="sendConversation()">{{ confirmationJob ? '提交补充需求' : '发送并开发' }}</el-button>
         </div>
       </div>
     </el-card>
@@ -296,7 +299,9 @@
           </el-descriptions-item>
           <el-descriptions-item label="结果">
             <span v-if="detailJob.error" class="pipe-error">{{ detailJob.error }}</span>
+            <span v-else-if="detailJob.status === 'succeeded' && jobHasAutoPublish(detailJob)" class="pipe-ok">{{ jobResultSummary(detailJob) }}</span>
             <span v-else-if="detailJob.status === 'succeeded'">全部阶段完成</span>
+            <span v-else-if="detailJob.status === 'needs_confirmation'">待补充需求，后续阶段未执行</span>
             <span v-else class="muted">{{ isJobActive(detailJob) ? '执行中…' : '—' }}</span>
           </el-descriptions-item>
           <el-descriptions-item v-if="isJobActive(detailJob)" label="阶段进度">
@@ -316,6 +321,8 @@
           <h3>候选与回归</h3>
           <el-alert v-if="canDownloadArtifact && !detailJob.feedback_release && !pipelineResult.some(it => it.label === '发布结果')"
                     type="info" :closable="false" show-icon title="打包完成不代表已发布或通过真实环境回归。" />
+          <el-alert v-if="detailJob.status === 'succeeded' && jobHasAutoPublish(detailJob) && !pipelineResult.some(it => it.label === '发布结果')"
+                    type="warning" :closable="false" show-icon title="自动发布未完成：请检查发布阶段结果或补发。" />
           <div class="ide-ai-actions">
             <el-button v-if="canDownloadArtifact" type="primary" plain @click="downloadPipelineArtifact">下载候选包</el-button>
             <el-tag v-if="detailJob.feedback_release" size="small">{{ ({ published: '修复已发布', pending: '修复待审核', rejected: '修复已驳回', unlisted: '修复版本已下架', deprecated: '修复版本已废弃' })[detailJob.feedback_release] }}</el-tag>
@@ -394,6 +401,7 @@
           <el-option label="排队中" value="queued" /><el-option label="运行中" value="running" />
           <el-option label="成功" value="succeeded" /><el-option label="失败" value="failed" />
           <el-option label="已取消" value="cancelled" /><el-option label="超时" value="timeout" />
+          <el-option label="待补充需求" value="needs_confirmation" />
         </el-select>
         <el-select v-model="pipeline.taskDevid" clearable filterable placeholder="全部设备" class="w220" @change="resetPipelineTaskPage">
           <el-option v-for="dv in ideTarget.devices" :key="dv.devid" :label="dv.name || dv.devid" :value="dv.devid" />
@@ -1964,24 +1972,25 @@ function jobStatusText(s) {
   if (s === 'failed') return '失败'
   if (s === 'cancelled') return '已取消'
   if (s === 'timeout') return '超时'
+  if (s === 'needs_confirmation') return '待补充需求'
   return s || '未知'
 }
 function jobStatusType(s) {
   if (s === 'succeeded') return 'success'
   if (s === 'failed') return 'danger'
-  if (s === 'running') return 'warning'
+  if (s === 'running' || s === 'needs_confirmation') return 'warning'
   return 'info'
 }
 function stageStatusText(s) {
   if (s === 'running') return '执行中'
   if (s === 'succeeded') return '成功'
-  if (s === 'failed' || s === 'cancelled' || s === 'timeout') return jobStatusText(s)
+  if (s === 'failed' || s === 'cancelled' || s === 'timeout' || s === 'needs_confirmation') return jobStatusText(s)
   return '待执行'
 }
 function stageStatusType(s) {
   if (s === 'succeeded') return 'success'
   if (s === 'failed') return 'danger'
-  if (s === 'running') return 'warning'
+  if (s === 'running' || s === 'needs_confirmation') return 'warning'
   return 'info'
 }
 function stageDuration(row) {
@@ -1992,6 +2001,7 @@ function stageDuration(row) {
 function stageDetailLines(row) {
   const d = (row && row.detail) || {}
   const out = []
+  if (d.clarification) out.push('待补充：' + d.clarification)
   if (d.skipped) out.push('跳过：' + (d.reason || '无需执行'))
   if (d.summary) out.push('摘要：' + d.summary)
   if (d.model) out.push('模型：' + d.model)
@@ -2015,8 +2025,36 @@ function stageDetailLines(row) {
   if (d.file) out.push('包文件：' + d.file)
   if (d.elapsed_ms !== undefined) out.push('耗时：' + d.elapsed_ms + ' ms')
   if (d.fixes !== undefined) out.push('修复次数：' + d.fixes)
-  if (d.state) out.push('状态：' + d.state)
+  if (d.state) out.push('发布状态：' + d.state)
+  if (d.publisher) out.push('发布者：' + d.publisher)
   if (d.batch_id) out.push('部署批次：' + d.batch_id)
+  if (d.host) out.push('宿主：' + d.host)
+  if (d.installed !== undefined) out.push('安装：' + (d.installed ? '成功' : '失败'))
+  if (d.installed_version) out.push('已安装版本：' + d.installed_version)
+  if (d.enabled !== undefined) out.push('启用：' + (d.enabled ? '是' : '否'))
+  if (d.loaded !== undefined) out.push('已加载：' + (d.loaded ? '是' : '否'))
+  if (d.skipped === true) out.push('跳过：' + (d.reason || '无需执行'))
+  else if (d.reason) out.push('说明：' + d.reason)
+  if (d.wait_timed_out) out.push('等待设备任务超时')
+  if (Array.isArray(d.skipped)) for (const item of d.skipped) out.push('未部署 ' + item.devid + '：' + item.error)
+  if (d.verification && typeof d.verification === 'object') {
+    const v = d.verification
+    out.push('调用验证：' + (v.attempted ? (v.ok ? '通过' : '失败') : '未执行') +
+      (v.op ? '（' + v.op + '）' : '') + (v.reason ? ' · ' + v.reason : ''))
+  }
+  if (Array.isArray(d.verify_items)) {
+    for (const v of d.verify_items) {
+      out.push('设备 ' + (v.devid || '-') + '：安装 ' + (v.install_status || '-') +
+        (v.enabled !== undefined ? ' · 启用 ' + (v.enabled ? '是' : '否') : '') +
+        (v.active_version ? ' · 激活版本 ' + v.active_version : '') +
+        (v.enable_error ? ' · ' + v.enable_error : '') +
+        (v.verification ? ' · 调用验证 ' + (v.verification.ok ? '通过' : (v.verification.attempted ? '失败' : '未执行')) : ''))
+    }
+  }
+  if (Array.isArray(d.jobs) && d.jobs.length) {
+    for (const j of d.jobs) out.push('设备任务 ' + (j.devid || '-') + '：' + (j.status || '-') + (j.error ? ' · ' + j.error : ''))
+  }
+  if (d.summary && typeof d.summary === 'object') out.push('部署汇总：' + Object.entries(d.summary).map(([k, v]) => k + '=' + v).join('，'))
   if (d.output) out.push('编译输出：' + String(d.output).trim().slice(0, 300))
   return out
 }
@@ -2064,6 +2102,13 @@ const feedbackPublishRules = {
 function isJobActive(job) { return job?.status === 'queued' || job?.status === 'running' }
 function taskStatusLabel(job) { return isJobActive(job) && job.cancel_requested ? '正在取消' : jobStatusText(job?.status) }
 const visibleJob = computed(() => pipeline.current.job)
+const confirmationJob = computed(() => visibleJob.value?.status === 'needs_confirmation' ? visibleJob.value : null)
+const confirmationTargetLabel = computed(() => {
+  const { devid, agent } = confirmationJob.value?.target || {}
+  const device = ideTarget.devices.find(d => d.devid === devid)?.name || devid
+  return [device, agent].filter(Boolean).join(' · ')
+})
+const composerTargetModel = computed(() => confirmationJob.value ? confirmationJob.value.target?.model : targetReady.value ? ideTarget.model : '')
 const pipelineBusyForProject = computed(() => isJobActive(visibleJob.value))
 const displayedTask = computed(() => pipeline.detail.job ? pipeline.detail : pipeline.current)
 const detailJob = computed(() => displayedTask.value.job)
@@ -2197,8 +2242,12 @@ async function submitFeedbackRelease() {
   }
 }
 const pipelineProgress = computed(() => detailJob.value?.progress || {})
-const pipelineStages = computed(() => (detailJob.value?.stages || []).map(s =>
-  typeof s === 'string' ? { name: s, lines: [] } : { ...s, lines: stageDetailLines(s) }))
+const pipelineStages = computed(() => {
+  const job = detailJob.value
+  const stages = job?.stages || []
+  const rows = job?.result?.planned_stages?.map(name => stages.find(stage => stage.name === name) || name) || stages
+  return rows.map(s => typeof s === 'string' ? { name: s, lines: [] } : { ...s, lines: stageDetailLines(s) })
+})
 function jobStageTotal(job) { return job?.progress?.stage_count || job?.stages?.length || 0 }
 function jobStageDone(job) { return (job?.stages || []).filter(s => s.status === 'succeeded').length }
 function jobStageCount(job) { return jobStageDone(job) + ' / ' + jobStageTotal(job) }
@@ -2210,6 +2259,26 @@ const pipelinePhaseText = computed(() => ({ starting: '准备中', running: '编
   waiting_capacity: '等待设备空闲', session_fallback: '原会话失效，准备新会话', done: '已结束' })[pipelineProgress.value.phase] || '等待设备响应')
 const canDownloadArtifact = computed(() => detailJob.value?.status === 'succeeded' &&
   pipelineStages.value.some(s => s.name === 'package' && s.status === 'succeeded' && s.detail?.file))
+function jobHasAutoPublish(job) {
+  const names = (job?.stages || []).map(s => typeof s === 'string' ? s : s.name)
+  return names.includes('publish')
+}
+function jobResultSummary(job) {
+  const stages = pipelineStages.value
+  const by = (name) => (stages.find((s) => s.name === name) || {}).detail || {}
+  const pub = by('publish')
+  const dep = by('deploy')
+  if (pub.state && pub.state !== 'published') return '已提交审核（未发布，未安装验证）'
+  if (dep.host === 'relay' && dep.installed) {
+    const v = dep.verification?.ok ? '并调用验证通过' : (dep.verification?.attempted ? '，调用验证未通过' : '，未执行调用验证')
+    return '已发布并安装到当前 Relay' + v
+  }
+  if (dep.host === 'client' && dep.skipped) return '已发布到插件中心；client 需本机安装验证'
+  if (dep.host === 'agent' && dep.verified) return '已发布并部署到设备，调用验证通过'
+  if (dep.batch_id) return dep.reason || '已发布并提交设备部署'
+  if (pub.state === 'published') return '已发布到插件中心'
+  return '全部阶段完成'
+}
 const pipelineResult = computed(() => {
   const stages = pipelineStages.value
   const by = (name) => (stages.find((s) => s.name === name) || {}).detail || {}
@@ -2233,15 +2302,39 @@ const pipelineResult = computed(() => {
   if (pub.state) {
     out.push({
       label: '发布结果',
-      value: 'state=' + pub.state + ' · ' + (pub.version || '') + ' · ' + (pub.arch || ''),
+      value: 'state=' + pub.state + ' · ' + (pub.version || '') + ' · ' + (pub.arch || '') +
+        (pub.publisher ? ' · 发布者 ' + pub.publisher : ''),
     })
   }
   const dep = by('deploy')
-  if (dep.batch_id || dep.version) {
+  if (dep.host === 'relay') {
+    const v = dep.verification || {}
+    out.push({
+      label: 'Relay 安装',
+      value: (dep.installed ? '已安装 ' : '安装失败 ') + (dep.installed_version || dep.version || '') +
+        ' · 启用 ' + (dep.enabled ? '是' : '否') + ' · 加载 ' + (dep.loaded ? '是' : '否') +
+        ' · 调用验证 ' + (v.attempted ? (v.ok ? '通过' : '失败') : '未执行') +
+        ((v.op) ? '（' + v.op + '）' : '') + (v.reason ? ' · ' + v.reason : ''),
+    })
+  } else if (dep.host === 'client') {
+    out.push({ label: 'Client 部署', value: dep.reason || '需在客户端本机安装验证' })
+  } else if (dep.batch_id || dep.version) {
+    const summary = dep.summary && Object.keys(dep.summary).length
+      ? Object.entries(dep.summary).map(([k, v]) => k + '=' + v).join('，') : ''
     out.push({
       label: '部署结果',
-      value: 'batch=' + (dep.batch_id || '-') + ' · ' + (dep.version || '') + ' · ' + (dep.arch || ''),
+      value: 'batch=' + (dep.batch_id || '-') + ' · ' + (dep.version || '') + ' · ' + (dep.arch || '') +
+        (summary ? ' · ' + summary : '') +
+        (dep.verified !== undefined ? ' · 调用验证 ' + (dep.verified ? '通过' : '未通过') : ''),
     })
+    if (Array.isArray(dep.verify_items) && dep.verify_items.length) {
+      out.push({
+        label: '设备验证',
+        value: dep.verify_items.map((v) => (v.devid || '-') + '：' +
+          (v.verification && v.verification.ok ? '通过' : (v.verification && v.verification.attempted ? '失败' : '未验证')) +
+          (v.verification && v.verification.reason ? '（' + v.verification.reason + '）' : '')).join('；'),
+      })
+    }
   }
   return out
 })
@@ -2524,6 +2617,46 @@ function pasteConversationImage(event) {
   if (files.length) { event.preventDefault(); queueConversationFiles(files) }
 }
 function onConversationKeydown(event) { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); sendConversation() } }
+function requestedHostFromIntent(text) {
+  const s = String(text || '').toLowerCase()
+  if (/\brelay\b|中继/.test(s)) return 'relay'
+  if (/\bclient\b|客户端/.test(s)) return 'client'
+  if (/\bagent\b|设备端|设备插件/.test(s)) return 'agent'
+  return ''
+}
+function intentLooksLikeNewProject(text) {
+  const s = String(text || '').trim()
+  if (!s) return false
+  const requested = requestedHostFromIntent(s)
+  if (requested && requested !== form.kind) return true
+  return /新建(?:开发)?任务|新建(?:一个)?插件|开发一个|创建一个|做一个|全新插件/.test(s)
+}
+async function switchToNewConversationKeepingDraft(intent) {
+  await conversationQueue
+  const text = conversation.input
+  const images = conversation.images.map(x => ({ ...x }))
+  const requested = requestedHostFromIntent(intent)
+  await flushEvents()
+  resetForm()
+  if (requested) form.kind = requested
+  conversation.input = text
+  conversation.images = images.map(x => ({ ...x, url: 'data:' + x.image_mime + ';base64,' + x.image_base64 }))
+  await nextTick()
+  chatInput.value?.focus({ preventScroll: true })
+}
+async function confirmNewProjectIntent(intent) {
+  const requested = requestedHostFromIntent(intent)
+  const hostText = requested && requested !== form.kind ? '，且目标宿主从 ' + form.kind + ' 改为 ' + requested : ''
+  try {
+    await ElMessageBox.confirm(
+      '当前会话已有插件源码。检测到这更像是新的插件需求' + hostText + '。确认后会新建项目，原项目和会话历史保留。',
+      '新建插件项目', { type: 'warning', confirmButtonText: '新建并继续', cancelButtonText: '继续当前项目', distinguishCancelAndClose: true })
+    return 'new'
+  } catch (e) {
+    if (e === 'cancel') return 'current'
+    return 'abort'
+  }
+}
 async function loadConversationPage(page) {
   conversation.page = page
   await loadConversation()
@@ -2551,7 +2684,13 @@ async function sendConversation(retry = false) {
   conversation.sending = true
   conversation.error = ''
   try {
-    if (!targetReady.value) { openTargetDrawer(); return }
+    const confirmation = confirmationJob.value
+    if (!confirmation && !targetReady.value) { openTargetDrawer(); return }
+    if (!confirmation && !retry && projectId.value && savedSource.trim() && intentLooksLikeNewProject(conversation.input)) {
+      const action = await confirmNewProjectIntent(conversation.input)
+      if (action === 'abort') return
+      if (action === 'new') await switchToNewConversationKeepingDraft(conversation.input)
+    }
     if (!retry) {
       await conversationQueue
       const text = conversation.input.trim()
@@ -2568,11 +2707,15 @@ async function sendConversation(retry = false) {
       await loadConversationPage(1)
     }
     if (!conversation.pending) return
-    const id = projectId.value
-    const body = { devid: ideTarget.devid, agent: ideTarget.agent, model: ideTarget.model || '', mode: ideTarget.mode || '', permission_mode: ideTarget.permission_mode || '', intent: conversation.pending.intent, revise: !!savedSource.trim(), max_fix: pipeline.max_fix, verify_ai: pipeline.verify_ai, conversation_message_id: conversation.pending.id }
-    const r = await Api.post('/api/v1/plugin-ide/projects/' + id + '/pipeline', body)
+    const activeId = projectId.value
+    const revise = !confirmation && !!savedSource.trim()
+    const body = confirmation
+      ? { confirmation_job_id: confirmation.id, intent: conversation.pending.intent, conversation_message_id: conversation.pending.id }
+      : { ...targetPayload(), intent: conversation.pending.intent, revise, max_fix: pipeline.max_fix, verify_ai: pipeline.verify_ai, conversation_message_id: conversation.pending.id }
+    if (!confirmation && !revise) { body.publish = true; body.deploy = true; body.kind_hint = form.kind }
+    const r = await Api.post('/api/v1/plugin-ide/projects/' + activeId + '/pipeline', body)
     if (!r?.ok) throw new Error(r?.error || '启动会话开发失败')
-    if (id !== projectId.value) return
+    if (activeId !== projectId.value) return
     conversation.pending = null
     trackProjectJob(r.data.job_id, r.data.stages, body)
     await nextTick()
@@ -2594,7 +2737,7 @@ async function startFeedbackIteration() {
   try {
     if (!await feedbackStartForm.value?.validate().catch(() => false)) return
     const body = {
-      ...targetPayload(), intent: pipeline.intent.trim(), revise: true,
+      ...targetPayload(), intent: pipeline.intent.trim(), revise: true, publish: false, deploy: false,
       arch: pipeline.arch, max_fix: pipeline.max_fix, verify_ai: pipeline.verify_ai,
       feedback: { review_id: feedback.review.id, updated_ms: feedback.review.updated_ms,
         fix_version: pipeline.fix_version.trim(), base_version: feedback.base, project_updated_ms: feedback.updated,

@@ -10,7 +10,7 @@
 
 namespace pluginidepipeline {
 
-// 解析请求里的流水线阶段（默认到 package；publish/deploy 由 publish/deploy 标志追加）。
+// 解析请求里的流水线阶段；新建默认发布部署，续开发默认止于打包。
 // 失败返回 false 并给 err。结果写入 out_stages。
 bool resolveStages(const nlohmann::json& req, const std::string& kind,
                    const std::string& plugin_id, std::vector<std::string>& out_stages,
@@ -35,7 +35,11 @@ bool publishFeedbackArtifact(const AdminDeps& d, const AdminActor& actor, const 
 using Pending = std::map<long long, std::shared_future<nlohmann::json>>;
 void tick(const AdminDeps& d, long long now, Pending& requests, Pending& workers);
 
-// 供单独 publish/deploy 接口复用权限与状态校验（内部调用核心）。
+// 供单独 publish/deploy 接口复用自动版本与 publisher 处理。
+bool prepareAutoPublishVersion(const AdminDeps& d, const AdminActor& actor, long long project_id,
+                               nlohmann::json& state, nlohmann::json& spec,
+                               const nlohmann::json& opts, std::string& err);
+
 // 项目编译产物路径与包文件名辅助。
 std::string buildDir(const AdminDeps& d, long long project_id, const std::string& version,
                      const std::string& arch);

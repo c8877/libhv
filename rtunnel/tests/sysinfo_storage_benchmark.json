@@ -1,7 +1,7 @@
 {
-  "benchmark": "sysinfo-storage-1.3.18-v1",
+  "benchmark": "sysinfo-storage-1.3.19-v1",
   "plugin": "sysinfo-storage",
-  "version": "1.3.18",
+  "version": "1.3.19",
   "kind": "agent",
   "abi": 3,
   "request": {

@@ -396,6 +396,10 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
     if (system_prompt.empty()) system_prompt = pluginideprompt::builtinPrompt(stage);
     const bool can_edit_source = in.revise && stage == "develop";
     if (can_edit_source) system_prompt += pluginideprompt::revisionRules();
+    if (in.allow_clarification)
+        system_prompt += "\n若缺少决定宿主能力、数据范围或验收结果的必要信息，"
+                         "仅返回 {\"clarification\":\"要用户回答的具体问题\"}，不要猜测或生成 spec。"
+                         "只询问确实阻塞开发的问题。";
 
     json compact_tax;
     std::string terr;
@@ -414,6 +418,10 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
     payload["limits"] = pluginide::hostCatalog().value("limits", json::object());
     if (!in.error.empty()) payload["error"] = clampText(in.error, 8000);
     if (!in.intent.empty()) payload["intent"] = in.intent;
+    if (in.clarification_context.is_object()) {
+        payload["clarification_context"] = in.clarification_context;
+        system_prompt += "\n澄清上下文包含原需求和用户逐轮补充；综合它们理解完整需求，以最新补充为准。";
+    }
     if (in.feedback_context.is_object() && !in.feedback_context.empty())
         payload["feedback_context"] = in.feedback_context;
     if (in.current.is_object() && !in.current.empty()) payload["current_spec"] = in.current;
@@ -505,6 +513,18 @@ bool call(const AdminDeps& d, const Input& in, Output& out) {
             break;
         }
 
+        if (in.allow_clarification && finish != "length") {
+            std::string question = trimStr(jstr(parsed, "clarification"));
+            const std::string summary = trimStr(jstr(parsed, "summary"));
+            if (question.empty() && (summary.find("待确认") == 0 || summary.find("需求待确认") == 0))
+                question = summary;
+            if (!question.empty()) {
+                out.clarification = clampText(question, 800);
+                final_doc = parsed;
+                got = true;
+                break;
+            }
+        }
         json raw_spec = parsed.contains("spec") && parsed["spec"].is_object() ? parsed["spec"]
                                                                                : json::object();
         if (raw_spec.empty() && parsed.contains("plugin") && parsed.contains("ops")) raw_spec = parsed;
