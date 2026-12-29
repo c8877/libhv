@@ -22,6 +22,14 @@ export function actionLabel(a) {
   return m[a] || a
 }
 
+export function relayPluginStatus(item) {
+  if (!item) return { label: '未安装', type: 'info' }
+  if (item.error) return { label: '异常', type: 'danger' }
+  if (!item.enabled) return { label: '已停用', type: 'info' }
+  if (item.loaded) return { label: '已加载', type: 'success' }
+  return { label: '空闲待命', type: 'info' }
+}
+
 export function isDone(st) {
   return ['success', 'failed', 'timeout', 'canceled'].includes(st)
 }

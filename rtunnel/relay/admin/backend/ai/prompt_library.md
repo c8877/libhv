@@ -146,7 +146,9 @@
   + 下方标签使用情况。
   仓库按插件聚合版本，可上传 .so/tar.gz（v2 元数据：类型/分类/
   标签/关键词/发布者等 + Markdown）、查看文档、下载、删除版本；Agent 部署任务按批次显示阶段与错误；
-  Relay 显示「当前 relay」并可安装到本 relay，详情页「本机状态与界面」用 schema 渲染并直接调用；
+  Relay 市场显示「当前 Relay」并可安装到本机。使用已安装插件从仪表盘或侧栏的「Relay 本机插件」进入
+  （`#/relay-plugins`），选「打开功能」（`?plugin=<id>`），不需要市场仍有该条目。活动版本取本机而非市场最新版；
+  「空闲待命」表示已启用、调用时加载。查看界面、使用说明和只读调用需 plugin.read，管理与写操作需 plugin.write。
   Client 给出 `rtunnel-client client-plugin install --id … --rt … --atk-file …` 命令。详情路由
   `/#/plugins/<agent|relay|client>/<id>`，页签含概览/版本/说明/评分与评论/相似推荐/[部署记录 或
   本机状态与界面 或 安装与使用]。权限 plugin.read / plugin.write / plugin.publish / plugin.review /

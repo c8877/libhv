@@ -405,6 +405,7 @@ html.dark .side {
 }
 @media (max-width: 599px) {
   .topbar { padding: 0 14px; gap: 8px; height: 56px; }
+  .crumb { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .relay-info, .uname, .brand-mini .bname, .update-chip { display: none; }
   /* 顶栏图标按钮按触摸目标放大，保持 56px 栏高内居中 */
   .hamburger, .icon-btn { min-width: 36px; min-height: 36px; }

@@ -444,18 +444,18 @@
           <el-row align="middle" class="plg-drawer-entry">
             <el-text type="info" size="small">{{ selText(c.sub || '') }}</el-text>
             <span class="spacer" />
-            <el-text v-if="!opAllowed(c, { op: c.submit })" type="info" size="small">
+            <el-text v-if="!opAllowed(c, { op: c.submit, write: c.write })" type="info" size="small">
               {{ isLocal ? '本地页只读' : '需要写权限' }}
             </el-text>
             <el-button type="primary" size="small"
-                       :disabled="!available || !opAllowed(c, { op: c.submit }) || (c.disabled_without_sel && !selection.row)"
+                       :disabled="!available || !opAllowed(c, { op: c.submit, write: c.write }) || (c.disabled_without_sel && !selection.row)"
                        @click="openFormDrawer(c)">{{ selText(c.trigger || c.title || '修改') }}</el-button>
           </el-row>
         </template>
 
         <template v-else-if="c.type === 'form'">
           <el-form :ref="(el) => setFormRef(c, el)" :model="st(c).form" :rules="rulesOf(c)"
-                   label-width="96px" class="plg-form"
+                   label-width="96px" :label-position="isPhone ? 'top' : 'right'" class="plg-form"
                    :class="{ 'plg-form-2col': cardSpan(c) === 2 && visibleFields(c).length >= 3 }" @submit.prevent>
             <el-form-item v-for="f in visibleFields(c)" :key="f.key" :label="f.label" :prop="f.key">
               <div class="plg-field-row">
@@ -493,10 +493,10 @@
                         :fields="aiFieldsOf(c)" :values="st(c).form" :context="aiContext(c)"
                         @apply="applyAi(c, $event)" />
               <el-button type="primary" :loading="st(c).saving"
-                         :disabled="!opAllowed(c, { op: c.submit }) || !available"
+                         :disabled="!opAllowed(c, { op: c.submit, write: c.write }) || !available"
                          @click="submitForm(c)">{{ c.submit_text || '提交' }}</el-button>
               <span v-if="c.submit_hint" class="plg-hint">{{ c.submit_hint }}</span>
-              <span v-if="!opAllowed(c, { op: c.submit })" class="plg-hint">
+              <span v-if="!opAllowed(c, { op: c.submit, write: c.write })" class="plg-hint">
                 {{ isLocal ? '本地页只读，写操作请在管理台执行' : '需要「管理插件」权限' }}
               </span>
             </div>
@@ -604,7 +604,7 @@
               </el-form-item>
               <el-form-item v-if="c.submit || c.ai_form">
                 <el-button v-if="c.submit" type="primary" size="small" :loading="st(c).console.running"
-                           :disabled="!opAllowed(c, { op: c.submit }) || !available"
+                           :disabled="!opAllowed(c, { op: c.submit, write: c.write }) || !available"
                            @click="runConsole(c, null, true)">{{ c.submit_text || '执行' }}</el-button>
                 <AiAssist v-if="c.ai_form" mode="form" :form-key="c.ai_form" :devid="devid"
                           :fields="aiFieldsOf(c)" :values="st(c).form" :context="aiContext(c)"
@@ -614,7 +614,7 @@
             <el-space v-if="(c.presets || []).length" wrap class="plg-console-presets">
               <el-tag v-if="c.presets_label" size="small" type="info" effect="plain" class="plg-presets-label">{{ c.presets_label }}</el-tag>
               <el-button v-for="pr in c.presets" :key="pr.label" size="small" plain
-                         :disabled="!opAllowed(c, { op: c.submit }) || !available"
+                         :disabled="!opAllowed(c, { op: c.submit, write: c.write }) || !available"
                          @click="runConsole(c, pr, false)">{{ pr.label }}</el-button>
             </el-space>
             <el-row align="middle" class="plg-console-head">
@@ -806,7 +806,7 @@
                append-to-body class="plg-form-drawer">
       <template v-if="formDlg.card">
         <el-form :ref="(el) => setFormRef(formDlg.card, el)" :model="st(formDlg.card).form"
-                 :rules="rulesOf(formDlg.card)" label-width="96px" class="plg-form" @submit.prevent>
+                 :rules="rulesOf(formDlg.card)" label-width="96px" :label-position="isPhone ? 'top' : 'right'" class="plg-form" @submit.prevent>
           <el-form-item v-for="f in visibleFields(formDlg.card)" :key="f.key" :label="f.label" :prop="f.key">
             <div class="plg-field-row">
               <el-radio-group v-if="f.type === 'radio'" v-model="st(formDlg.card).form[f.key]">
@@ -862,7 +862,7 @@
           <span class="spacer" />
           <el-button @click="formDlg.open = false">取消</el-button>
           <el-button type="primary" :loading="st(formDlg.card).saving"
-                     :disabled="!opAllowed(formDlg.card, { op: formDlg.card.submit })"
+                     :disabled="!opAllowed(formDlg.card, { op: formDlg.card.submit, write: formDlg.card.write })"
                      @click="submitForm(formDlg.card)">{{ formDlg.card.submit_text || '保存' }}</el-button>
         </div>
       </template>
@@ -944,7 +944,7 @@ const props = defineProps({
   // 插件停用时不去调用 op（否则按钮点了只会报「未加载」），只渲染静态结构；
   // 按需加载下 enabled 但未加载是正常态，调用会自动把插件拉起来
   available: { type: Boolean, default: true },
-  // 传输层注入：{ call(pluginId, op, params, write) => Promise<envelope> }。
+  // 传输层注入：{ call(pluginId, op, params, write) => Promise<envelope>, writePerm? }。
   // client 本地控制台等非管理台宿主传入自己的调用实现，不依赖管理台 WS/HTTP。
   transport: { type: Object, default: null },
 })
@@ -1048,6 +1048,9 @@ function noteLoaded(pid, r) {
   emit('loaded', pid)
 }
 function call(op, params, target, forceWrite) {
+  if (props.transport?.writePerm && !props.available) {
+    return Promise.resolve({ ok: false, error: '插件已停用' })
+  }
   const pid = target || props.pluginId
   const write = forceWrite === true || (pid === props.pluginId && props.writeOps.includes(op))
   if (props.transport && typeof props.transport.call === 'function') {
@@ -1072,19 +1075,20 @@ function canWriteCard(c) {
 }
 // 单条动作是否可执行：写 op 的管理台权限由插件声明的 perm 决定
 function opAllowed(c, a) {
+  if (props.transport?.writePerm && !props.available) return false
   if (!a) return true
   const isWrite = a.write === true || props.writeOps.includes(a.op)
   if (!isWrite) return true
   if (props.isLocal) return !c.readonly_local
-  return can(props.opPerms[a.op] || 'device.plugin.write')
+  return can(props.transport?.writePerm || props.opPerms[a.op] || 'device.plugin.write')
 }
 
 // 设备本地页没有插件数据通道（agent 内嵌页只暴露 HTTP），仍走原来的拉取方式
 function busOf() {
-  return props.isLocal ? null : pluginBus(props.devid)
+  return props.isLocal || props.transport ? null : pluginBus(props.devid)
 }
 function useBus() {
-  return !props.isLocal && !!busOf()
+  return !!busOf()
 }
 function subKey(c) {
   return props.pluginId + '#' + cardKey(c)
@@ -1243,7 +1247,7 @@ function chatTotal(c) {
 function chatWriteAllowed(c, op) {
   if (!props.canWrite || !props.available) return false
   if (props.isLocal) return !c.readonly_local
-  return can(props.opPerms[op] || 'device.plugin.write')
+  return can(props.transport?.writePerm || props.opPerms[op] || 'device.plugin.write')
 }
 function chatConfigWritable(c) { return chatWriteAllowed(c, c.config_set_op || 'config_set') }
 function chatOptionsWithCurrent(list, cur) {
@@ -2668,7 +2672,7 @@ async function submitRowEdit() {
 }
 
 function canMeta() {
-  return !props.isLocal && can('device.plugin.write')
+  return !props.isLocal && !props.transport && can('device.plugin.write')
 }
 function metaKeyOf(c, row) {
   const v = c.meta_key ? row[c.meta_key] : ''
@@ -3375,6 +3379,10 @@ function openStream(c) {
   const s = st(c).stream
   s.err = ''
   s.buf = ''
+  if (props.transport?.writePerm) {
+    s.err = '当前宿主不支持此插件的流式通道'
+    return
+  }
   if (props.isLocal) {
     // 设备本地页没有插件流通道（agent 内嵌页只暴露 HTTP/插件调用）
     s.err = '本地页不支持流式通道，请在管理台打开'
@@ -3912,7 +3920,7 @@ onBeforeUnmount(() => {
   .plg-card :deep(.el-card__header) { padding: 10px 10px 0; }
   .plg-card :deep(.el-card__body) { padding: 0 10px 10px; }
   .plg-form-acts { padding-left: 0; }
-  .plg-form :deep(.el-form-item__label) { width: 78px !important; }
+  .plg-form :deep(.el-form-item__label) { width: auto !important; height: auto; line-height: 1.45; }
   .plg-num { width: 100%; }
   .plg-pager { justify-content: center; }
   /* 卡片头：标题与控件一行，说明独占第二行，避免标题被挤成竖排 */

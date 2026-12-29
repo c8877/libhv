@@ -34,10 +34,10 @@
       </template>
       <span class="muted">{{ versionCount }} 个版本 · {{ versions.length }} 个构建</span>
       <template v-if="kind === 'relay'">
-        <el-tag v-if="relayItem" size="small" :type="relayItem.loaded ? 'success' : 'warning'" effect="plain">
-          本 relay {{ relayItem.loaded ? '已加载' : '未加载' }} v{{ relayItem.active_version || relayItem.version || '' }}
+        <el-tag size="small" :type="relayStatus.type" effect="plain">
+          本机 {{ relayStatus.label }}<template v-if="relayItem"> v{{ relayItem.active_version || relayItem.version }}</template>
         </el-tag>
-        <el-tag v-else size="small" type="info" effect="plain">本 relay 未安装</el-tag>
+        <router-link v-if="relayItem" class="pd-link" :to="relayLink">打开本机功能</router-link>
       </template>
     </div>
 
@@ -224,59 +224,15 @@
         <el-empty v-else description="该版本没有说明文档" :image-size="54" />
       </el-tab-pane>
 
-      <el-tab-pane v-if="kind === 'relay'" label="本机状态与界面" name="relay">
-        <div class="pd-relay-bar">
-          <template v-if="relayItem">
-            <el-tag size="small" :type="relayItem.loaded ? 'success' : 'warning'" effect="plain">
-              {{ relayItem.loaded ? '已加载' : '未加载' }}
-            </el-tag>
-            <span class="mono">v{{ relayItem.active_version || relayItem.version || '' }}</span>
-            <span class="muted">启用 {{ relayItem.enabled ? '是' : '否' }}</span>
-            <span v-if="relayItem.previous_version" class="muted">上一版本 {{ relayItem.previous_version }}</span>
+      <el-tab-pane v-if="kind === 'relay'" label="本机状态与界面" name="relay" lazy>
+        <RelayPluginRuntime v-if="tab === 'relay' && relayItem" :key="relayItem.id" :item="relayItem" @refresh="loadRelay" />
+        <AsyncState v-else :loading="relayLoading" :error="relayError" error-title="无法读取 Relay 本机状态"
+                    :empty="!relayItem" empty-text="本机未安装该插件" @retry="loadRelay">
+          <template #action>
+            <el-button v-if="canWrite && latest" size="small" type="primary" :loading="relayBusy"
+                       @click="installRelay(latest)">安装最新版</el-button>
           </template>
-          <span v-else class="muted">本 relay 未安装该插件</span>
-          <span class="spacer" />
-          <el-button size="small" @click="reloadRelay">刷新</el-button>
-          <template v-if="relayItem">
-            <el-button v-if="!relayItem.enabled || !relayItem.loaded" size="small" :disabled="!canWrite"
-                       :loading="relayBusy" @click="relayAction('load')">加载</el-button>
-            <el-button v-if="relayItem.loaded" size="small" :disabled="!canWrite"
-                       :loading="relayBusy" @click="relayAction('unload')">卸载</el-button>
-            <el-button size="small" :disabled="!canWrite" :loading="relayBusy"
-                       @click="relayAction('reload')">重载</el-button>
-            <el-button v-if="relayItem.previous_version" size="small" :disabled="!canWrite"
-                       :loading="relayBusy" @click="relayAction('rollback')">回滚到 {{ relayItem.previous_version }}</el-button>
-            <el-button size="small" type="danger" plain :disabled="!canWrite"
-                       :loading="relayBusy" @click="removeRelay">移除</el-button>
-          </template>
-          <el-button v-else size="small" type="primary" :disabled="!canWrite || !latest"
-                     :loading="relayBusy" @click="installRelay(latest)">安装最新版</el-button>
-        </div>
-        <el-alert v-if="relaySchemaNote" type="warning" :closable="false" show-icon
-                  :title="relaySchemaNote" class="pd-alert" />
-        <template v-if="relayItem">
-          <el-alert v-if="!relayItem.enabled" type="info" :closable="false" show-icon
-                    title="插件已停用，界面暂时只读" class="pd-alert" />
-          <el-skeleton v-if="relaySchemaLoading" :rows="6" animated />
-          <template v-else-if="relayCards.length">
-            <el-segmented v-if="relayNavOptions.length > 1" v-model="relayState.cat"
-                          :options="relayNavOptions" size="small" class="pd-cats" />
-            <PluginCards
-              :key="id + '@' + (relayItem.active_version || '') + '#' + relayState.cat"
-              :cards="relayCards"
-              devid="relay"
-              :plugin-id="id"
-              :is-local="true"
-              :write-ops="relayWriteOps"
-              :op-perms="relayOpPerms"
-              :can-write="canWrite && relayItem.enabled"
-              :available="relayItem.enabled"
-              :transport="relayTransport"
-              @loaded="onRelayLoaded"
-            />
-          </template>
-          <el-empty v-else description="该插件没有提供界面（只有接口）" :image-size="54" />
-        </template>
+        </AsyncState>
       </el-tab-pane>
 
       <el-tab-pane v-if="kind === 'client'" label="安装与使用" name="guide">
@@ -500,15 +456,14 @@ import { usePaged } from '@/shared/usePaged.js'
 import { bytesIec as bytes, timeShort as fmtTime, cmpVersion, copyText } from '@/shared/utils.js'
 import { can } from '@/shared/store.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
-import { schemaNote } from '@/shared/plugin-schema.js'
 import MarkdownView from '@/components/MarkdownView.vue'
 import AsyncState from '@/components/AsyncState.vue'
 import DeployDialog from '@/components/plugin/DeployDialog.vue'
-import PluginCards from '@/components/plugin/PluginCards.vue'
+import RelayPluginRuntime from '@/components/plugin/RelayPluginRuntime.vue'
 import PluginReviews from '@/components/plugin/PluginReviews.vue'
 import { loadTaxonomy, typeName, categoryName } from '@/shared/plugin-taxonomy.js'
 import {
-  actionLabel, isDone, isFailed, jobError, statusLabel, statusType,
+  actionLabel, isDone, isFailed, jobError, relayPluginStatus, statusLabel, statusType,
 } from '@/shared/plugin-actions.js'
 
 const route = useRoute()
@@ -586,35 +541,15 @@ const { page: jobPage, per: jobPer, rows: pagedJobs } = usePaged(jobs, { per: 20
 // 设备版本对比：仓库里是「有什么」，这里回答「谁在用哪一版」
 const cmp = reactive({ open: false, busy: false, rows: [], summary: '' })
 
-// relay 本机状态与界面
-const relayState = reactive({ item: null, schema: null, schemaLoading: false, cat: '' })
+// 仓库详情只读取本机状态；运行界面与独立本机页共用。
+const relayItem = ref(null)
 const relayBusy = ref(false)
-const relayItem = computed(() => relayState.item)
-const relayUi = computed(() => (relayState.schema && relayState.schema.schema) || {})
-const relayNav = computed(() => (Array.isArray(relayUi.value.nav) ? relayUi.value.nav : []))
-const relayNavOptions = computed(() => relayNav.value.map((g) => ({ label: g.label || g.id, value: g.id })))
-const relayCards = computed(() => {
-  const nav = relayNav.value
-  if (nav.length) {
-    const g = nav.find((x) => x.id === relayState.cat) || nav[0]
-    return (g && Array.isArray(g.cards)) ? g.cards : []
-  }
-  return Array.isArray(relayUi.value.cards) ? relayUi.value.cards : []
-})
-const relaySchemaNote = computed(() => schemaNote(relayState.schema && relayState.schema.schema_version))
-const relayWriteOps = computed(() => ((relayItem.value && relayItem.value.ops) || [])
-  .filter((o) => o.write).map((o) => o.name))
-const relayOpPerms = computed(() => {
-  const m = {}
-  for (const op of relayWriteOps.value) m[op] = 'plugin.write'
-  return m
-})
-const relayTransport = {
-  call(pid, op, params) {
-    return Api.post('/api/v1/relay-plugins/' + encodeURIComponent(pid) + '/call',
-      { op, params: params || {} })
-  },
-}
+const relayLoading = ref(true)
+const relayError = ref('')
+const relayStatus = computed(() => relayLoading.value && !relayItem.value
+  ? { label: '状态读取中', type: 'info' }
+  : relayError.value ? { label: '状态读取失败', type: 'warning' } : relayPluginStatus(relayItem.value))
+const relayLink = computed(() => ({ path: '/relay-plugins', query: { plugin: id.value } }))
 
 // client 安装与使用命令
 const origin = computed(() => (typeof window !== 'undefined' && window.location ? window.location.origin : ''))
@@ -665,6 +600,7 @@ async function load() {
     ElMessage.error('读取插件失败：' + (e.message || e))
   } finally {
     loading.value = false
+    if (kind.value === 'relay') loadRelay()
   }
 }
 
@@ -737,47 +673,21 @@ function deployTo(row) {
 }
 
 let relaySeq = 0
-let relaySchemaSeq = 0
 async function loadRelay() {
-  if (kind.value !== 'relay') return
   const seq = ++relaySeq
+  if (kind.value !== 'relay') return
+  relayLoading.value = true
+  relayError.value = ''
   try {
     const r = await Api.get('/api/v1/relay-plugins')
     if (seq !== relaySeq) return
-    const it = ((r && r.items) || []).find((x) => x.id === id.value) || null
-    relayState.item = it
+    if (!Array.isArray(r?.items)) throw new Error('宿主未返回插件列表')
+    relayItem.value = r.items.find((it) => it.id === id.value) || null
   } catch (e) {
-    if (seq === relaySeq) relayState.item = null
-  }
-}
-
-async function loadRelaySchema() {
-  if (kind.value !== 'relay' || !relayState.item) {
-    relayState.schema = null
-    return
-  }
-  const seq = ++relaySchemaSeq
-  relayState.schemaLoading = true
-  try {
-    const r = await Api.get('/api/v1/relay-plugins/' + encodeURIComponent(id.value) + '/schema')
-    if (seq !== relaySchemaSeq) return
-    relayState.schema = r || null
-    const nav = (r && r.schema && Array.isArray(r.schema.nav)) ? r.schema.nav : []
-    relayState.cat = (nav[0] && nav[0].id) || ''
-  } catch (e) {
-    if (seq === relaySchemaSeq) relayState.schema = null
+    if (seq === relaySeq) relayError.value = e.message
   } finally {
-    if (seq === relaySchemaSeq) relayState.schemaLoading = false
+    if (seq === relaySeq) relayLoading.value = false
   }
-}
-
-async function reloadRelay() {
-  await loadRelay()
-  await loadRelaySchema()
-}
-
-async function onRelayLoaded() {
-  await loadRelay()
 }
 
 async function installRelay(v) {
@@ -792,54 +702,14 @@ async function installRelay(v) {
   }
   relayBusy.value = true
   try {
-    await Api.post('/api/v1/relay-plugins/install', { id: id.value, version: ver, arch })
+    const r = await Api.post('/api/v1/relay-plugins/install', { id: id.value, version: ver, arch })
+    if (r?.ok !== true) throw new Error(r?.error || '宿主未确认安装成功')
     ElMessage.success('已安装到本 relay')
-    await reloadRelay()
+    tab.value = 'relay'
   } catch (e) {
     ElMessage.error('安装失败：' + (e.message || e))
   } finally {
-    relayBusy.value = false
-  }
-}
-
-async function relayAction(action) {
-  if (action === 'unload') {
-    try {
-      await ElMessageBox.confirm('卸载 ' + id.value + '？插件会从内存里卸载，下次调用按需重新加载。',
-        '卸载', { type: 'warning' })
-    } catch (e) {
-      return
-    }
-  }
-  relayBusy.value = true
-  try {
-    await Api.post('/api/v1/relay-plugins/' + encodeURIComponent(id.value) + '/action', { action })
-    const label = { load: '已加载', unload: '已卸载', reload: '已重载', rollback: '已回滚' }[action] || '操作完成'
-    ElMessage.success(label)
-    await reloadRelay()
-  } catch (e) {
-    ElMessage.error('操作失败：' + (e.message || e))
-  } finally {
-    relayBusy.value = false
-  }
-}
-
-async function removeRelay() {
-  try {
-    await ElMessageBox.confirm('从本 relay 移除 ' + id.value + ' 的全部版本？', '移除插件',
-      { type: 'warning' })
-  } catch (e) {
-    return
-  }
-  relayBusy.value = true
-  try {
-    await Api.post('/api/v1/relay-plugins/' + encodeURIComponent(id.value) + '/action', { action: 'remove' })
-    ElMessage.success('已移除')
-    relayState.schema = null
     await loadRelay()
-  } catch (e) {
-    ElMessage.error('移除失败：' + (e.message || e))
-  } finally {
     relayBusy.value = false
   }
 }
@@ -942,7 +812,6 @@ function onJobAction(cmd, row) {
 watch(tab, (t) => {
   if (t === 'doc' && !doc.text) loadDoc()
   if (t === 'jobs' && kind.value === 'agent') loadJobs()
-  if (t === 'relay' && kind.value === 'relay') reloadRelay()
 })
 
 // 列表页用 ?tab= 深链到某个页签（免费版本 / 说明 / 部署记录 / 概览 / 评分 / 相似）
@@ -961,8 +830,10 @@ async function loadCurrent() {
   docVer.value = ''
   doc.text = ''
   cmp.open = false
-  relayState.item = null
-  relayState.schema = null
+  ++relaySeq
+  relayItem.value = null
+  relayError.value = ''
+  relayLoading.value = true
   if (route.query.tab && DETAIL_TABS.includes(String(route.query.tab))) {
     tab.value = String(route.query.tab)
   }
@@ -1027,8 +898,7 @@ onMounted(() => {
 .pd-latest { margin-left: 6px; }
 .pd-doc-bar,
 .pd-ver-bar,
-.pd-jobs-bar,
-.pd-relay-bar {
+.pd-jobs-bar {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1041,9 +911,8 @@ onMounted(() => {
 }
 .pd-doc-bar .muted,
 .pd-ver-bar .muted,
-.pd-jobs-bar .muted,
-.pd-relay-bar .muted { font-size: 12px; }
-.pd-relay-bar .mono { font-family: var(--el-font-family-mono, monospace); }
+.pd-jobs-bar .muted { font-size: 12px; }
+.pd-link { color: var(--el-color-primary); }
 .w200 { width: 200px; }
 .pd-arch { width: 132px; }
 .pd-cmp-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; }
@@ -1053,7 +922,6 @@ onMounted(() => {
 .pd-cell-desc { font-size: 12px; color: var(--el-text-color-secondary); }
 .pd-cell-err { margin-top: 4px; font-size: 12px; color: var(--el-color-danger); word-break: break-all; }
 .pd-alert { margin-bottom: 10px; }
-.pd-cats { margin-bottom: 10px; }
 .pd-guide { margin-top: 4px; }
 .pd-cmd-row { display: flex; align-items: flex-start; gap: 8px; }
 .pd-cmd { flex: 1; white-space: pre-wrap; word-break: break-all; font-size: 12px; }

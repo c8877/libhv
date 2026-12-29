@@ -117,9 +117,11 @@
             </span>
           </template>
         </el-table-column>
-        <el-table-column v-if="kind === 'relay' && !isPhone" label="当前 relay" width="112">
+        <el-table-column v-if="kind === 'relay' && !isPhone" label="当前 Relay" width="132">
           <template #default="{ row }">
-            <el-tag size="small" effect="plain" :type="relayStateType(row)">{{ relayStateText(row) }}</el-tag>
+            <el-tag size="small" effect="plain" :type="relayStatus(row).type">{{ relayStatus(row).label }}</el-tag>
+            <div v-if="relayLocal(row)" class="muted small mono">{{ relayLocal(row).active_version || relayLocal(row).version }}</div>
+            <router-link v-if="relayLocal(row)" class="plg-link small" :to="relayLink(row)">打开本机功能</router-link>
           </template>
         </el-table-column>
         <el-table-column v-if="!isPhone" label="更新时间" width="118">
@@ -132,6 +134,7 @@
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="detail">详情</el-dropdown-item>
+                  <el-dropdown-item v-if="kind === 'relay' && relayLocal(row)" command="relay">打开本机功能</el-dropdown-item>
                   <el-dropdown-item v-if="kind === 'agent'" command="deploy" :disabled="!canWrite">部署…</el-dropdown-item>
                   <el-dropdown-item v-if="kind === 'relay'" command="install" :disabled="!canWrite">安装到本 relay…</el-dropdown-item>
                   <el-dropdown-item v-if="kind === 'client'" command="copy">复制安装命令</el-dropdown-item>
@@ -170,7 +173,9 @@ import { Search, ArrowDown } from '@element-plus/icons-vue'
 import { Api } from '@/shared/api.js'
 import { bytesIec as bytes, timeShort as fmtTime } from '@/shared/utils.js'
 import { useBreakpoint } from '@/shared/useBreakpoint.js'
+import { useRouter } from 'vue-router'
 import { can } from '@/shared/store.js'
+import { relayPluginStatus } from '@/shared/plugin-actions.js'
 import {
   enabledCategories, enabledTypes, loadTaxonomy, taxonomy, typeName, categoryName,
 } from '@/shared/plugin-taxonomy.js'
@@ -182,8 +187,11 @@ const props = defineProps({
   canWrite: { type: Boolean, default: false },
   selectable: { type: Boolean, default: false },
   relayState: { type: Object, default: () => ({}) },
+  relayLoading: { type: Boolean, default: false },
+  relayError: { type: String, default: '' },
   revisions: { type: Number, default: 0 },
 })
+const router = useRouter()
 const { isPhone } = useBreakpoint()
 const canManageStates = computed(() =>
   can('plugin.write') || can('plugin.review') || can('plugin.publish'))
@@ -225,18 +233,15 @@ function stateType(s) {
   return 'success'
 }
 function relayLocal(row) {
-  return (props.relayState && props.relayState[row.id]) || null
+  return Object.hasOwn(props.relayState, row.id) ? props.relayState[row.id] : null
 }
-function relayStateText(row) {
-  const r = relayLocal(row)
-  if (!r) return '未安装'
-  if (r.loaded) return '已加载 v' + (r.active_version || r.version || '')
-  return '未加载 v' + (r.active_version || r.version || '')
+function relayStatus(row) {
+  if (props.relayError) return { label: '状态读取失败', type: 'warning' }
+  if (props.relayLoading && !relayLocal(row)) return { label: '读取中', type: 'info' }
+  return relayPluginStatus(relayLocal(row))
 }
-function relayStateType(row) {
-  const r = relayLocal(row)
-  if (!r) return 'info'
-  return r.loaded ? 'success' : 'warning'
+function relayLink(row) {
+  return { path: '/relay-plugins', query: { plugin: row.id } }
 }
 
 async function load() {
@@ -287,6 +292,7 @@ function onSelection(v) {
 function onAction(cmd, row) {
   const v = latestVer(row)
   if (cmd === 'detail') emit('detail', row)
+  else if (cmd === 'relay') router.push(relayLink(row))
   else if (cmd === 'deploy') emit('deploy', row, v)
   else if (cmd === 'install') emit('install-relay', row, v)
   else if (cmd === 'copy') emit('copy-cmd', row, v)
@@ -331,6 +337,7 @@ defineExpose({ reload: load, clearSelection, latestVer })
 .plg-table { width: 100%; }
 .plg-name { font-weight: 500; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .plg-id { font-size: 12px; color: var(--el-text-color-secondary); }
+.plg-link { color: var(--el-color-primary); }
 .plg-tags { margin-top: 4px; display: flex; gap: 4px; flex-wrap: wrap; }
 .mono { font-family: var(--el-font-family-mono, monospace); }
 .small { font-size: 12px; }

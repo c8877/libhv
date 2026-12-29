@@ -5,6 +5,7 @@
       <h2>插件中心</h2>
       <span class="muted plg-lead">发现、发布与运营插件</span>
       <span class="spacer" />
+      <el-button @click="router.push('/relay-plugins')">Relay 本机插件</el-button>
       <el-button v-if="canWrite" type="primary" @click="openUpload">上传插件</el-button>
       <el-button @click="reloadAll">刷新</el-button>
     </div>
@@ -43,6 +44,8 @@
           :can-write="canWrite"
           :selectable="kindTab === 'agent'"
           :relay-state="relayLocal"
+          :relay-loading="relayLoading"
+          :relay-error="relayError"
           :revisions="revisions"
           @detail="goDetail"
           @deploy="openDeploy"
@@ -394,6 +397,8 @@ const permNotice = ref('')
 const revisions = ref(0)
 
 const relayLocal = ref({})
+const relayLoading = ref(true)
+const relayError = ref('')
 const repoPane = ref(null)
 const deployDlg = ref(null)
 const sel = ref([])
@@ -520,14 +525,20 @@ function onReviewChanged() {
   revisions.value++
 }
 
+let relaySeq = 0
 async function loadRelayState() {
+  const seq = ++relaySeq
+  relayLoading.value = true
+  relayError.value = ''
   try {
     const r = await Api.get('/api/v1/relay-plugins')
-    const m = {}
-    for (const it of (r && r.items) || []) m[it.id] = it
-    relayLocal.value = m
+    if (seq !== relaySeq) return
+    if (!Array.isArray(r?.items)) throw new Error('宿主未返回插件列表')
+    relayLocal.value = Object.fromEntries(r.items.map((it) => [it.id, it]))
   } catch (e) {
-    relayLocal.value = {}
+    if (seq === relaySeq) relayError.value = e.message
+  } finally {
+    if (seq === relaySeq) relayLoading.value = false
   }
 }
 
@@ -689,12 +700,14 @@ async function installRelay(row, v) {
     return
   }
   try {
-    await Api.post('/api/v1/relay-plugins/install', { id: row.id, version: ver, arch })
+    const r = await Api.post('/api/v1/relay-plugins/install', { id: row.id, version: ver, arch })
+    if (r?.ok !== true) throw new Error(r?.error || '宿主未确认安装成功')
     ElMessage.success('已安装到本 relay')
-    await loadRelayState()
-    revisions.value++
   } catch (e) {
     ElMessage.error('安装失败：' + (e.message || e))
+  } finally {
+    await loadRelayState()
+    revisions.value++
   }
 }
 function onPaneSelection(rows) {

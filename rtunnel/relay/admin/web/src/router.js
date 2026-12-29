@@ -36,6 +36,7 @@ const routes = [
   { path: '/playbooks', component: () => import('./pages/playbooks.vue'), meta: { title: '自愈' } },
   { path: '/tasks/:id', component: () => import('./pages/tasks/[id].vue'), meta: { title: '任务详情' } },
   { path: '/ota', component: () => import('./pages/ota.vue'), meta: { title: 'Agent 升级' } },
+  { path: '/relay-plugins', component: () => import('./pages/relay-plugins.vue'), meta: { title: 'Relay 本机插件' } },
   { path: '/plugins', component: () => import('./pages/plugins.vue'), meta: { title: '插件中心' } },
   { path: '/plugins/:kind/:id', component: () => import('./pages/plugin-detail.vue'), meta: { title: '插件详情' } },
   { path: '/relay-list', component: () => import('./pages/relay-list.vue'), meta: { title: '中继列表' } },

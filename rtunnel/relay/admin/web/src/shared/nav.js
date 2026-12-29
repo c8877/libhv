@@ -3,7 +3,7 @@
 // 避免同一个名字在两处维护、改一处漏一处。
 export const NAV_GROUPS = [
   {
-    // 首页两项不折叠，但同样给一个组标题：否则它们和下面的组标题不是同级字号
+    // 工作台常用入口不折叠，但保留与其他分组同级的组标题
     key: 'home',
     flat: true,
     label: '工作台',
@@ -11,6 +11,7 @@ export const NAV_GROUPS = [
       { path: '/', icon: 'Odometer', perm: 'device.view' },
       { path: '/assistant', icon: 'ChatDotRound', perm: 'ai.chat' },
       { path: '/ai-forms', icon: 'EditPen', perm: 'ai.chat' },
+      { path: '/relay-plugins', icon: 'Cpu', perm: 'plugin.read' },
     ],
   },
   {

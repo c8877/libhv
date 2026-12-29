@@ -103,12 +103,15 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { Api } from '@/shared/api.js'
 import { can, overview, relayUpdate } from '@/shared/store.js'
 import { bytes, duration, time } from '@/shared/utils.js'
 import { usePolling } from '@/shared/usePolling.js'
 import { iconOf } from '@/shared/icons.js'
+import { canVisit } from '@/shared/nav.js'
 
+const router = useRouter()
 const o = ref(overview.data)
 // 常用功能区入口：只做导航，表单与操作留在对应页面；按页面权限过滤
 const QUICK_ENTRIES = [
@@ -117,12 +120,14 @@ const QUICK_ENTRIES = [
   { title: 'Agent 升级', desc: '按架构选择安装包做 OTA 升级', to: '/ota', icon: 'Refresh',
     perm: ['dist.write', 'device.view', 'repo.read'] },
   { title: '文件仓库', desc: '安装包、客户端与插件的上传下载', to: '/files', icon: 'FolderOpened', perm: 'repo.read' },
+  { title: router.resolve('/relay-plugins').meta.title, desc: '打开当前 Relay 已安装的插件功能', to: '/relay-plugins', icon: 'Cpu' },
   { title: '插件中心', desc: 'Agent / Relay / Client 插件的仓库、版本与部署', to: '/plugins', icon: 'Box', perm: 'plugin.read' },
   { title: '任务中心', desc: '分发、OTA 与插件部署任务', to: '/tasks', icon: 'List', perm: 'dist.read' },
   { title: '批量分发', desc: '向多台设备下发文件或命令', to: '/distribute', icon: 'Upload', perm: 'dist.write' },
   { title: 'AI 助手', desc: '平台巡检、查询与操作辅助', to: '/assistant', icon: 'ChatDotRound', perm: 'ai.chat' },
 ]
 const quickEntries = computed(() => QUICK_ENTRIES.filter((e) => {
+  if (!e.perm) return canVisit(e.to, can)
   const ps = Array.isArray(e.perm) ? e.perm : [e.perm]
   return ps.every((p) => can(p))
 }))

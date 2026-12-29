@@ -797,6 +797,7 @@ trending 固定 7d/前 7d）。`deprecated` 在所有榜单位次乘以 0.5 或�
 | `/plugins?view=develop&sub=dev` | 开发 · 开发文档 | `plugin.read` |
 | `/plugins?view=develop&sub=ide` | 开发 · 插件 IDE（5 步表单、扩展卡片/多页签、实现源码、配置编程 Agent 与智能开发流水线） | `plugin.read`；保存/删除/启动流水线需 `plugin.publish` 或 `plugin.write`；流水线 generate/提示词提炼另需 `ai.chat` 与模型配置 |
 | `/plugins/:kind/:id` | 插件详情（概览、版本与更新日志、评分与评论、相似推荐、安装/部署/下载、本机状态） | `plugin.read` |
+| `/relay-plugins[?plugin=<id>]` | Relay 本机插件：已安装列表、活动版本、功能与使用说明；不依赖仓库条目 | `plugin.read`；管理和写调用需 `plugin.write` |
 
 旧链接 `?view=developers|review|recommendations|taxonomy|guide|dev|ide` 与 `?view=market&sub=...`
 在 `applyRoute()` 中自动改写为新视图路由。权限不足的视图/页签不渲染入口（「平台运营」页签
@@ -819,6 +820,11 @@ trending 固定 7d/前 7d）。`deprecated` 在所有榜单位次乘以 0.5 或�
   复制安装命令（client）、下载；批量部署保留（仅 agent，published 版本）。列宽按容器收敛、不设固定
   列遮挡，手机端只留插件列（版本/开发者/评分/下载安装/时间汇总）+「更多」下拉。分页每页 20
   （保持 `usePaged`/`el-pagination`）。
+
+**Relay 本机插件**
+- 从仪表盘、侧栏或插件中心打开。列表只读当前宿主，市场删除、下架或读取失败不影响本机功能。
+- 用 `?plugin=<id>` 深链打开 schema 卡片、使用说明及折叠管理区。市场仍负责查找和安装；三个运行态按
+  启用/加载区分，异常单独提示。
 
 **插件详情页**
 - 头部：左侧名称与 kind/ID，右侧集中主操作（部署/安装到本 relay/复制安装命令/下载/刷新）；描述、

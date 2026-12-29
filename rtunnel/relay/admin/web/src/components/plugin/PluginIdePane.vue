@@ -364,6 +364,7 @@
           <el-descriptions :column="isPhone ? 1 : 2" :label-width="92" border size="small" class="ide-overview-desc">
             <el-descriptions-item v-for="it in pipelineResult" :key="it.label" :label="it.label">
               <span class="mono pipe-result-val">{{ it.value }}</span>
+              <el-button v-if="it.to" link type="primary" @click="router.push(it.to)">打开本机功能</el-button>
             </el-descriptions-item>
           </el-descriptions>
         </div>
@@ -2311,6 +2312,7 @@ const pipelineResult = computed(() => {
     const v = dep.verification || {}
     out.push({
       label: 'Relay 安装',
+      to: dep.installed && pub.plugin_id ? { path: '/relay-plugins', query: { plugin: pub.plugin_id } } : null,
       value: (dep.installed ? '已安装 ' : '安装失败 ') + (dep.installed_version || dep.version || '') +
         ' · 启用 ' + (dep.enabled ? '是' : '否') + ' · 加载 ' + (dep.loaded ? '是' : '否') +
         ' · 调用验证 ' + (v.attempted ? (v.ok ? '通过' : '失败') : '未执行') +
