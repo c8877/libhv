@@ -192,18 +192,6 @@ if [ "$COMPONENT" = all ] || [ "$COMPONENT" = agent ] || [ "$COMPONENT" = plugin
     fi
 fi
 
-if [ -z "$VER" ]; then
-    for cand in "$BUILD_DIR/bin/rtunnel-relay-embedded" "$BUILD_DIR/bin/rtunnel-relay" \
-                "$BUILD_DIR/bin/rtunnel-client" "$BUILD_DIR/bin/rtunnel-agent-noweb" \
-                "$BUILD_DIR/bin/rtunnel-agent"; do
-        [ -x "$cand" ] || continue
-        VER="$(pkg_version_of "$cand" || true)"
-        [ -n "$VER" ] && break
-    done
-fi
-[ -n "$VER" ] || { echo "无法获取版本，请用 --version 指定" >&2; exit 1; }
-pkg_check_version "$VER"
-
 PKG_ENV=(
     RTUNNEL_ARCH="$ARCH"
     RTUNNEL_BUILD_TYPE="$BUILD_TYPE"
@@ -227,4 +215,5 @@ fi
 PKG_ARGS=(--component "$COMPONENT" --variant "$VARIANT"
           --arch "$ARCH" --build-type "$BUILD_TYPE" --link "$LINK")
 [ -n "$OUT" ] && PKG_ARGS+=(--out "$OUT")
-env "${PKG_ENV[@]}" bash "$ROOT/rtunnel/deploy/build_packages.sh" "$VER" "${PKG_ARGS[@]}"
+[ -n "$VER" ] && PKG_ARGS+=("$VER")
+env "${PKG_ENV[@]}" bash "$ROOT/rtunnel/deploy/build_packages.sh" "${PKG_ARGS[@]}"

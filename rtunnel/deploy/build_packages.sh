@@ -114,11 +114,18 @@ if [ "$COMPONENT" = all ] || [ "$COMPONENT" = agent ]; then
 fi
 
 if [ -z "$VER" ]; then
-    for cand in "$RELAY_BIN" "$CLIENT_BIN" "$LITE" "$WEB"; do
-        if [ -x "$cand" ]; then
-            VER="$(pkg_version_of "$cand" || true)"
-            [ -n "$VER" ] && break
-        fi
+    # 单组件打包只从本次选中的产物取版本，忽略构建目录里的其他旧二进制。
+    case "$COMPONENT:$VARIANT" in
+        all:*|relay:*) VERSION_BINS=("$RELAY_BIN") ;;
+        client:*)      VERSION_BINS=("$CLIENT_BIN") ;;
+        agent:lite)    VERSION_BINS=("$LITE") ;;
+        agent:web)     VERSION_BINS=("$WEB") ;;
+        agent:all)     VERSION_BINS=("$LITE" "$WEB") ;;
+    esac
+    for cand in "${VERSION_BINS[@]}"; do
+        [ -x "$cand" ] || continue
+        VER="$(pkg_version_of "$cand" || true)"
+        [ -n "$VER" ] && break
     done
 fi
 [ -n "$VER" ] || { echo "无法获取版本，请显式传入：$0 1.4.130" >&2; exit 1; }
